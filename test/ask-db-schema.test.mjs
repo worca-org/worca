@@ -28,7 +28,7 @@ test('fresh DB: user_version = SCHEMA_VERSION, the five ask tables, indexes, the
   for (const t of [...ASK_TABLES, 'ask_worktrees']) assert.ok(tableNames(db).includes(t), `${t} exists`);
   assert.ok(indexNames(db).includes('idx_ask_messages_thread'));
   assert.deepEqual(cols(db, 'ask_threads'),
-    ['id', 'title', 'created_at', 'updated_at', 'model', 'effort', 'session_id', 'context', 'totals', 'created_by', 'mcp_off', 'contexts', 'agent_mode', 'engine', 'mode', 'composer', 'archived_at', 'pinned_at', 'group_id']);   // v37 owner, v45 MCP picker choices, v46 context chips, v51 agent mode, v53 engine appended, v54 composer mode + canvas, v75 archive + pin, v76 topic group
+    ['id', 'title', 'created_at', 'updated_at', 'model', 'effort', 'session_id', 'context', 'totals', 'created_by', 'mcp_off', 'contexts', 'agent_mode', 'engine', 'mode', 'composer', 'archived_at', 'pinned_at', 'group_id', 'workflow_pin']);   // v37 owner, v45 MCP picker choices, v46 context chips, v51 agent mode, v53 engine appended, v54 composer mode + canvas, v75 archive + pin, v76 topic group, v102 workflow pin
   assert.deepEqual(cols(db, 'ask_messages'),
     ['id', 'thread_id', 'seq', 'role', 'text', 'blocks', 'status', 'reason', 'model', 'effort', 'usage', 'cost_usd', 'duration_ms', 'created_at', 'engine', 'superseded_by']);   // v83 (#943): the engine a reply ran on; v97: the voice merge that replaced the row
   // ALTER TABLE ADD COLUMN appends, so the v27 columns (#398) are LAST.
@@ -107,6 +107,8 @@ test('ladder: data-carrying column adds — v26→v27 ask_attachments gains kind
       migrate(db);
       assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
       assert.ok(cols(db, 'ask_threads').includes('contexts'));
+      assert.equal(cols(db, 'ask_threads').at(-1), 'workflow_pin', 'v102: an older DB gains the workflow pin, read NULL');
+      assert.equal(db.prepare('SELECT workflow_pin FROM ask_threads WHERE id = ?').get('ask_00000001').workflow_pin, null);
       const row = db.prepare('SELECT context, contexts FROM ask_threads WHERE id = ?').get('ask_00000001');
       assert.equal(row.contexts, null, 'a pre-v46 chat has no recorded contexts (no indicator)');
       assert.equal(row.context, '{"view":"settings"}', 'the last-context column is untouched');

@@ -178,3 +178,27 @@ test('fit: each painter that changes the row refits after its change (the last m
   assert.deepEqual([r.fit, r.last.ext], ['6', true], 'setComposerExt gives back (its early return)');
   ctx.panel.destroy();
 });
+
+test('the workflow pill is Advanced-only and kept while pinned; a tip and no native title', async () => {
+  const pinned = { id: 'ask_00000001', title: 'T', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {},
+    workflowPin: 'wf_lean_build', workflow: { id: 'wf_lean_build', name: 'Lean', missing: false } };
+  const fetchHandler = (url, opts) => {
+    if (url === '/api/ask/threads/ask_00000001' && (!opts.method || opts.method === 'GET')) {
+      return { ok: true, status: 200, json: async () => ({ thread: pinned, messages: [], attachments: [], runLinks: [], worktrees: [], inFlight: null }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  const ctx = makePanel({ fetchHandler });
+  ctx.panel.open();
+  const btn = ctx.doc.querySelector('[data-ask-wf-btn]');
+  assert.deepEqual([btn.dataset.minLevel, 'levelKeep' in btn.dataset, btn.dataset.tip, btn.getAttribute('aria-label'), btn.hasAttribute('title'), btn.getAttribute('aria-haspopup')],
+    ['advanced', false, 'Chat workflow: Any workflow', 'Chat workflow: Any workflow', false, 'menu']);
+  assert.deepEqual([btn.querySelectorAll('svg').length, btn.querySelector('.ask-wf-label').textContent, !!btn.querySelector('.ask-scope-dot')], [1, 'Any workflow', true]);
+  await ctx.panel.open({ threadId: 'ask_00000001' });
+  for (let i = 0; i < 4; i++) await ctx.tick();
+  assert.deepEqual([btn.dataset.levelKeep, btn.dataset.tip, btn.hasAttribute('title')], ['1', 'Chat workflow: Lean', false], 'a pinned chat keeps the pill at Simple, so the pin can be cleared');
+  ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click();
+  await ctx.tick();
+  assert.equal('levelKeep' in btn.dataset, false, 'unpinned again: Advanced-only');
+  ctx.panel.destroy();
+});

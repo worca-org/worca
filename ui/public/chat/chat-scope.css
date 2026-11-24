@@ -11,6 +11,11 @@
 .ask-scope-check{flex:none;display:inline-flex;justify-content:flex-end;width:16px;margin-left:auto;}
 .ask-scope-check > .ask-model-check{margin-left:0;}
 .ask-scope-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono);font-size:11px;color:var(--ink-2);}
+/* The workflow pill (the chat's pinned workflow). It shares display:inline-flex with .ask-scope-btn, so it needs its own
+   hidden twin; a pin on a workflow that is gone reads muted and struck. Its menu sits where the scope menu does. */
+.ask-wf-btn[hidden]{display:none;}
+.ask-wf-btn.is-missing > .ask-scope-label{color:var(--ink-3);text-decoration:line-through;}
+.ask-pop-wf{left:var(--ask-col-inset);bottom:calc(var(--ask-box-top) + 6px);width:300px;max-height:min(420px,70%);overflow-y:auto;}
 /* The Workflows composer's scope menu (workflows/menu.mjs) keeps the one kind chip on the right, as the Ask menu does (B8). */
 .wfv-menu-item > .kind-chip{margin-left:auto;}
 /* The run card's `Where it runs` sub-line (ask-panel.mjs updateTargetSub): the kind chip between the name and the branch words (B10). */

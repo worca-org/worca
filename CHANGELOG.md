@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Chat: pin a workflow for a chat
+
+- **An optional workflow pill in the Chat composer** (Advanced and above), next to the Requirements button. It pins Auto, Default, Lean or a saved workflow on the chat; **Any workflow** (the default for every new chat) clears it, and Ask then picks the workflow as before. The pin is stored on the chat. At the Simple level the pill shows only while a workflow is pinned.
+- **While a workflow is pinned, Ask proposes runs with it.** The context block names it, a `propose_run` without a workflow takes it, and one that names another workflow (or a run preset with another workflow) is refused with a message that names the pin. Memory defragment, Shaper and a workflow saved from a card of the same chat still pass. A pinned workflow that is gone shows as **Missing workflow** and is ignored.
+- The run card's workflow menu still changes one run only. The browser-extension sidebar has no workflow pill; a pin set in the app applies there too. See [Chat](docs/chat.md#an-optional-workflow-per-chat).
+- `PATCH /api/ask/threads/:id` and `POST /api/ask/threads` take `workflowPin`; thread payloads carry `workflow` (`{ id, name, missing }` or null); `GET /api/workflows` rows carry `pinnable`. Schema v102 adds `ask_threads.workflow_pin`.
+
 ### Remotes through an SSH Host alias (#1476)
 
 - A remote through a `~/.ssh/config` Host alias (`git@github-work:me/repo.git`) now counts as the host the alias names: Worca asks `ssh -G` (no connection) and re-parses the URL with the real host, so a pull request from a fork cloned that way goes to `upstream` instead of failing with "Head ref must be a branch", and an Azure DevOps alias gets its org and project. git keeps the URL as written. ssh missing, failing or slow keeps the alias host, and the next lookup asks again; real answers are cached per process.
