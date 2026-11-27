@@ -89,7 +89,8 @@ import { noModelLines } from './role-defaults.mjs';
 import { defragSlotPair, utilityModelFor } from './settings-cascade.mjs';
 import { resolveDefragModel, agentPairText } from './memory-defrag-model.mjs';
 import { withRole, roleOf } from './model-roles.mjs';
-import { describeScanModels } from './workspace-scan-run.mjs';
+import { describeScanModels, pickEngine } from './workspace-scan-run.mjs';
+import { pinsSubagentModel } from '../shared/engine-switch.mjs';
 import { assembleShape, normalizeShape, ShapeError } from '../shared/graph/assemble.mjs';
 import { blockingIssues } from '../shared/graph/verdict.mjs';
 import { RECIPE_SHAPES } from './auto/recipes.mjs';
@@ -423,13 +424,15 @@ export class GraphOrchestrator extends RunHarness {
    */
   _scanModelPins() {
     if (!this._isWorkspaceScan()) return null;
-    if ((this.claude.engine || 'claude') !== 'claude') {
-      const slot = utilityModelFor(this.claude.engine, 'workspaceScan', { workspace: true });
+    const engine = this.claude.engine || 'claude';
+    const m = this.opts.scanModels;
+    const picked = m && typeof m === 'object' && m.scanModel && pickEngine(m) === engine;
+    if (!picked && engine !== 'claude') {
+      const slot = utilityModelFor(engine, 'workspaceScan', { workspace: true });
       if (!slot.model) return null;
       return { agentPair: { model: slot.model, effort: slot.effort }, subagentPin: null };
     }
-    const m = this.opts.scanModels;
-    if (!m || typeof m !== 'object' || !m.scanModel) return null;
+    if (!picked) return null;
     this._log('orchestrator', 'info', `Workspace scan models: ${describeScanModels(m)} (${m.source || 'explicit'})`);
     if (m.warning) {
       this._log('orchestrator', 'warn', m.warning);
@@ -437,7 +440,7 @@ export class GraphOrchestrator extends RunHarness {
     }
     return {
       agentPair: { model: m.scanModel, effort: m.scanEffort || null },
-      subagentPin: { model: m.agentModel, effort: m.agentEffort },
+      subagentPin: pinsSubagentModel(engine) ? { model: m.agentModel, effort: m.agentEffort } : null,
     };
   }
 

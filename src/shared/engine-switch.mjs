@@ -89,6 +89,15 @@ export function chatSwitchChanges(from, to) {
   return out;
 }
 
+/** The engines whose run path pins a project-agent (sub-agent) model different from the node's: Claude, through the Task
+ *  tool's aliases. Every other engine runs its sub-agents on the node's model. */
+export const SUBAGENT_MODEL_ENGINES = Object.freeze(['claude']);
+
+/** Can a run on `engine` pin a distinct sub-agent model? A missing engine is Claude. */
+export function pinsSubagentModel(engine) {
+  return SUBAGENT_MODEL_ENGINES.includes(engine || 'claude');
+}
+
 /** The engines still in beta: every engine picker marks them. */
 export const BETA_ENGINES = Object.freeze(ENGINE_NAMES.filter((e) => ENGINES[e].beta));
 

@@ -51,7 +51,7 @@ test('assertWorkspaceScanInput: null clears; a pick comes back in catalog casing
   assert.deepEqual(assertWorkspaceScanInput(PICK, CATALOG), { ...PICK, scanModel: 'claude-opus-5-5' });
   assert.deepEqual(assertWorkspaceScanInput({ ...PICK, scanModel: 'local-llm', scanEffort: '' }, CATALOG),
     { ...PICK, scanModel: 'local-llm', scanEffort: null }, 'no effort = the model default');
-  assert.throws(() => assertWorkspaceScanInput([]), /must be \{ scanModel/);
+  assert.throws(() => assertWorkspaceScanInput([]), /must be \{ engine\?, scanModel/);
   assert.throws(() => assertWorkspaceScanInput({ ...PICK, agentModel: 'haiku' }), /agentModel must be one of sonnet \| opus \| fable/);
   assert.throws(() => assertWorkspaceScanInput({ ...PICK, agentEffort: 'low' }), /agentEffort must be one of/);
   assert.throws(() => assertWorkspaceScanInput({ ...PICK, scanEffort: 'turbo' }), /scanEffort must be one of/);

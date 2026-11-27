@@ -528,7 +528,11 @@ export function checkNewWorkspace(input = {}) {
 export function scanModelsPick(input) {
   const raw = input && typeof input === 'object' ? input : null;
   return raw
-    ? { scanModel: raw.scanModel, scanEffort: raw.scanEffort ?? null, agentModel: raw.agentModel, agentEffort: raw.agentEffort }
+    ? {
+      scanModel: raw.scanModel, scanEffort: raw.scanEffort ?? null, agentModel: raw.agentModel, agentEffort: raw.agentEffort,
+      ...(typeof raw.engine === 'string' && raw.engine ? { engine: raw.engine } : {}),
+      ...(raw.allowUnguardedEngine === true ? { allowUnguardedEngine: true } : {}),
+    }
     : null;
 }
 
@@ -1004,11 +1008,12 @@ export async function readWorkspaceMap(id) {
  * redacts every string it keeps (D21 — the synthesizer is an LLM that may quote a credential it
  * read in a checkout), so every writer, finalize or a direct caller, stores the same safe shape.
  * @param {string} id
- * @param {{description?:string, map?:object|null, synthesis?:object|null, scanModels?:object|null}} result
+ * @param {{description?:string, map?:object|null, synthesis?:object|null, scanModels?:object|null, replaceScanModels?:object|null}} result
+ * (`replaceScanModels`: the stored pick a re-scan passed over because it ran on another engine; `scanModels` replaces it only if it is still stored)
  * @returns {Promise<object>} the annotated workspace
  * @throws err(code: NOT_FOUND)
  */
-export async function saveWorkspaceScanResult(id, { description = '', map = null, synthesis = null, scanModels = null } = {}) {
+export async function saveWorkspaceScanResult(id, { description = '', map = null, synthesis = null, scanModels = null, replaceScanModels = null } = {}) {
   getDb();
   // Member keys are computed before the write lock is taken (projectKey may spawn git). A member
   // change blocks while a scan owns the workspace (the server's live-run guard), so they hold for
@@ -1034,7 +1039,8 @@ export async function saveWorkspaceScanResult(id, { description = '', map = null
     // keeps its own write (createWorkspace) — this param is simply not passed there. cur is re-read
     // inside this write lock, so a pick landing mid-finalize is respected, never clobbered.
     let savedScanModels = cur.scanModels;
-    if (!cur.scanModels && pick) {
+    // Replace only while the stored pick is still the one the scan skipped: a pick saved mid-scan is respected.
+    if (pick && (!cur.scanModels || (replaceScanModels && JSON.stringify(cur.scanModels) === JSON.stringify(scanModelsPick(replaceScanModels))))) {
       prepare('UPDATE workspaces SET scan_models_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(pick), now, id);
       savedScanModels = pick;
     }

@@ -3,6 +3,12 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Workspace scans run on any engine
+
+**A Workspace scan can carry an engine, and its models are checked against that engine.**
+
+The engine is stored in the scan pick, so automatic re-scans reuse it. A non-Claude engine falls back to its own Workspace scan setting, then the Everyday tasks role, then Worca's default, and asks when none exists.
+
 ## Vault commands need your own terminal
 
 **worca secrets export, reset and ack now run only in a terminal, after you type a word they show.**

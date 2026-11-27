@@ -485,3 +485,17 @@ test('shared cliDecides helpers', () => {
   assert.equal(decidesLabel('Claude Code'), 'Let Claude Code decide');
   assert.equal(toolDecidesText('GitHub Copilot'), "GitHub Copilot decides: Worca can't know which model runs");
 });
+
+test('scanFallbackPicks: Claude has none; codex gets the helper slot, the role, then Worca\'s default, in that order', async () => {
+  const { scanFallbackPicks } = await import('../src/core/model-roles.mjs');
+  assert.deepEqual(scanFallbackPicks('claude', {}), []);
+  const owners = () => ['codex'];
+  const utilityModelFor = (engine, slot, o) => (engine === 'codex' && slot === 'workspaceScan' && o.workspace ? { model: 'gpt-5.5', effort: 'high' } : null);
+  const roles = { codex: { everyday: { model: 'gpt-5.5', effort: 'low' } } };
+  const got = scanFallbackPicks('codex', { utilityModelFor, roles, owners });
+  assert.deepEqual(got.map(([s]) => s), ['engine-setting', 'role', 'engine-default']);
+  assert.deepEqual(got[0][1], { engine: 'codex', scanModel: 'gpt-5.5', scanEffort: 'high', agentModel: null, agentEffort: null });
+  assert.equal(got[1][1].agentModel, null);
+  assert.deepEqual(scanFallbackPicks('codex', { roles: {}, owners }).map(([s]) => s), ['engine-default'], 'unset slots are left out');
+  assert.deepEqual(scanFallbackPicks('gemini', { roles: {}, owners }), []);
+});

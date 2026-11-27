@@ -95,6 +95,26 @@ export function withScanRole(stored, defaults, deps = {}) {
   return role ? { ...defaults, scanModel: role.model, ...(role.effort ? { scanEffort: role.effort } : {}) } : null;
 }
 
+/** The picks a Workspace scan on a non-Claude `engine` falls back to when no scan pick fits, in order, as
+ *  `[source, pick]`: the engine's Workspace scan helper slot ('engine-setting', `deps.utilityModelFor`: the settings
+ *  cascade imports this module, so the caller passes it), the Everyday tasks role on that engine ('role'), then Worca's
+ *  default for it ('engine-default'). A slot with no model is left out; Claude (which has its own chain) gets [].
+ *  @returns {Array<['engine-setting'|'role'|'engine-default', {engine:string, scanModel:string, scanEffort:(string|null), agentModel:null, agentEffort:null}]>} */
+export function scanFallbackPicks(engine, deps = {}) {
+  if (!engine || engine === 'claude') return [];
+  const pick = (m) => ({ engine, scanModel: m.model, scanEffort: m.effort || null, agentModel: null, agentEffort: null });
+  const out = [];
+  let slot = null;
+  try { slot = typeof deps.utilityModelFor === 'function' ? deps.utilityModelFor(engine, 'workspaceScan', { workspace: true }) : null; } catch { slot = null; }
+  if (slot && slot.model) out.push(['engine-setting', pick(slot)]);
+  const r = roleOf('workspaceScan') || 'everyday';
+  const role = resolveRoleModel(engine, r, deps);
+  if (role) out.push(['role', pick(role)]);
+  const dflt = roleDefaultFor(engine, 'everyday', { claudeAuth: deps.claudeAuth });
+  if (dflt) out.push(['engine-default', pick(dflt)]);
+  return out;
+}
+
 /** What a role shows when no source on this machine serves the team's model (D13, AC-5.3). */
 export const NO_SOURCE_LINE = 'None of your sources offer it.';
 
