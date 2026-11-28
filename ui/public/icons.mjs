@@ -79,6 +79,7 @@ export const ICONS = Object.freeze({
   skill: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"></path>',
   layers: '<path d="M12 3l9 4.5-9 4.5-9-4.5z"></path><path d="M3 12l9 4.5 9-4.5"></path><path d="M3 16.5l9 4.5 9-4.5"></path>',
   summary: '<rect x="4" y="4" width="16" height="16" rx="2"></rect><path d="M8 9.5h8M8 13h8M8 16.5h5"></path>',
+  logs: '<path d="M4 6h16M4 12h16M4 18h10"></path>',   // the Logs tab's lines, for its row under More
   none: '<rect x="5" y="5" width="14" height="14" rx="3" stroke-dasharray="3 3"></rect>',
   off: '<circle cx="12" cy="12" r="8.5"></circle><path d="M6 18L18 6"></path>',   // switched off (board 34)
   // The Design stage (ui/public/design/): the hide-cursors toggle, the viewport switch, and an agent's Stop.

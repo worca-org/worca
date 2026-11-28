@@ -209,7 +209,7 @@ Agents. "More" appears only when the line does not hold them all (`tab-fold.mjs`
 level rule): the tabs fold into it one at a time from the right end, until the line fits. They come back in reverse order
 as the width grows, and "More" goes away with the last of them. The line never wraps and never scrolls. "More" is a
 `.tab`-styled button (`.tab-more`, never `role=tab`) with a 12px `chevron-down` and `aria-haspopup="menu"`, opening the
-shared menu (`toggleMenu`): one row per folded tab with its icon (Task, Diff / Changes, Q&A and Logs have none), its name
+shared menu (`toggleMenu`): one row per folded tab with its icon, its name
 and its count as the hint. Overview, the open tab and "More" are never folded: an open tab past the fold point is the
 last one on the line, just before "More". The label is "More", never "…", which is the run's ⋯ menu.
 The group page's tabs (Runs, Overview, Decisions, Logs; Logs at Expert) do not fold. A marked Shaper feature's page

@@ -412,10 +412,8 @@ try {
     && narrow.all.every((t) => narrow.row.includes(t) !== narrow.menu.includes(t)), narrow);
   check('1f', '1f the header has no box; it, the waiting question and the tabs share their left and right edges',
     narrow.border === '0px' && narrow.background === 'rgba(0, 0, 0, 0)' && level(narrow.edges.left) && level(narrow.edges.right), narrow);
-  // The reading tabs name no menu icon (`menuIcon` in RD_TABS); every other row leads with its own.
-  const PLAIN = ['Task', 'Diff', 'Changes', 'Q&A', 'Logs'];
-  check('1f', '1f each More row is one 30px line: the icon (a reading tab may have none), the name, then the count',
-    narrow.rows.length >= 1 && narrow.rows.every((r) => r.oneLine && r.h <= 34 && (r.icon || PLAIN.includes(r.name))), narrow.rows);
+  check('1f', '1f each More row is one 30px line: the icon, the name, then the count',
+    narrow.rows.length >= 1 && narrow.rows.every((r) => r.oneLine && r.h <= 34 && r.icon), narrow.rows);
   const onTabs = [];
   for (const key of ['overview', 'task', 'qa', 'logs', 'workflow']) {
     await ev(`document.querySelector('#run-detail .rd-tab[data-sec="${key}"]').click();0`);
