@@ -15,6 +15,9 @@ import { buildFacts, factRow, setFactText, syncFacts } from '../run-page-head.mj
 import { fold, buildCheckFold } from './check-row.mjs';
 import { splitIntentLead } from '../chat/intent.mjs';
 import { stepHead, stepSender, errLine, ownButton } from './step-card.mjs';
+import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
+import { careStepStop } from '../../../src/shared/shape/step-stops.mjs';
+import { renderStopActions } from './stop-anatomy.mjs';
 import { careRunCount } from '../../../src/shared/shape/slices.mjs';
 import { careWord, effortOn } from './effort-word.mjs';
 import { effortLineModel, renderEffortPicker, usd } from './effort-line.mjs';
@@ -283,7 +286,9 @@ export function renderCareStart(doc, pq, deps = {}) {
   let sel = pick;
   const el = doc.createElement('div');
   el.className = 'care-start';
-  el.appendChild(stepHead(doc, deps.title || (effortOn(doc) ? 'Your turn: pick the effort' : 'Your turn: how much care?'), deps.chip || 'Start'));
+  // Slice 9 (D7): a marked run with the flag on (`describe`) words its head and foot from the shared description.
+  const desc = deps.describe === true ? describeStop(careStepStop(pq), { plain: deps.plain === true }) : null;
+  el.appendChild(stepHead(doc, desc ? desc.title : deps.title || (effortOn(doc) ? 'Your turn: pick the effort' : 'Your turn: how much care?'), deps.chip || 'Start'));
   const kv = buildFacts(doc, CARE_ROWS.map(([k, l]) => [k, k === 'care' ? careWord(doc) : l]));
   const value = (key) => factRow(kv, key).querySelector('.rd-kv-v');
   const careKey = factRow(kv, 'care').querySelector('.rd-kv-k');
@@ -388,13 +393,21 @@ export function renderCareStart(doc, pq, deps = {}) {
   const send = stepSender({ ...deps, doc, submit: (payload) => {
     go.disabled = true;
     if (picker) picker.setBusy(true);
-    return Promise.resolve().then(() => deps.submit(payload)).finally(() => { go.disabled = false; if (picker) picker.setBusy(false); });
+    return new Promise((resolve) => resolve(deps.submit(payload))).finally(() => { go.disabled = false; if (picker) picker.setBusy(false); });
   } }, err);
-  go = ownButton(doc, 'btn-sm btn-primary care-go', 'Start requirements', () => send({ care: { position: sel } }));
-  const foot = doc.createElement('div');
-  foot.className = 'qpanel-foot plan-actions';
-  foot.appendChild(go);
-  el.appendChild(foot);
+  if (desc) {
+    const row = renderStopActions(doc, desc, { onMain: () => send({ care: { position: sel } }) });
+    row.classList.add('qpanel-foot');
+    go = row.querySelector('.stopa-main');
+    go.classList.add('care-go');
+    el.appendChild(row);
+  } else {
+    go = ownButton(doc, 'btn-sm btn-primary care-go', 'Start requirements', () => send({ care: { position: sel } }));
+    const foot = doc.createElement('div');
+    foot.className = 'qpanel-foot plan-actions';
+    foot.appendChild(go);
+    el.appendChild(foot);
+  }
   return {
     el,
     render: (panel) => panel.appendChild(el),

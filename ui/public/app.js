@@ -7243,7 +7243,7 @@ registerAskRenderer('workflow', {
 registerAskRenderer('care', {
   title: (pq) => stepTitle(pq),
   render: (panel, pq, ctx) => {
-    const body = renderCareStart(ctx.doc || document, pq, { ...stepDeps(ctx, pq), submit: (p) => stepPost(ctx.run, p) });
+    const body = renderCareStart(ctx.doc || document, pq, { ...stepDeps(ctx, pq), ...stepStopDeps(ctx, pq, panel), submit: (p) => stepPost(ctx.run, p) });
     panel.__care = body;
     body.render(panel);
   },
@@ -7261,7 +7261,7 @@ registerAskRenderer('prototype', {
     const home = readOnly && r && r.pipelineId ? stopHomeFor(r.pipelineId, repaint, pq.id) : null;
     const marked = home && Array.isArray(SLICE_INFO.get(r.pipelineId)?.owns);
     const answerHref = marked && home.featureId && !home.threadId ? groupHrefOf({ groupKind: 'feature', groupId: home.featureId }) : null;
-    panel.__proto = renderPrototypeBody(panel, pq, { ...stepDeps(ctx, pq), readOnly, ...(answerHref ? { answerHref } : {}), confirm: confirmModal, submit: (p) => stepPost(ctx.run, p),
+    panel.__proto = renderPrototypeBody(panel, pq, { ...stepDeps(ctx, pq), ...stepStopDeps(ctx, pq, panel), readOnly, ...(answerHref ? { answerHref } : {}), confirm: confirmModal, submit: (p) => stepPost(ctx.run, p),
       reduced: () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches),
       subscribe: (msg, fn) => { if (state.ws && state.wsReady) state.ws.send(JSON.stringify(msg)); return onPrototypeFrame(fn); } });
     // A repaint (disposeQpanel) ends the live build's frame subscription and its animation.
@@ -7278,8 +7278,8 @@ registerAskRenderer('plan', {
   render: (panel, pq, ctx) => (pq.stop
     ? renderGateCard(panel, pq, { ...stepDeps(ctx, pq), ...stopDeps(ctx, pq, panel), tagLevel, submit: (p) => stepPost(ctx.run, p) })
     : pq.plan && pq.plan.outline
-    ? renderOutlineBody(panel, pq, outlineBodyDeps(ctx))
-    : renderPlanBody(panel, pq, planBodyDeps(ctx))),
+    ? renderOutlineBody(panel, pq, { ...outlineBodyDeps(ctx), ...stepStopDeps(ctx, pq, panel) })
+    : renderPlanBody(panel, pq, { ...planBodyDeps(ctx), ...stepStopDeps(ctx, pq, panel) })),
   setErrors: (panel, errors) => { if (panel && panel.__plan) panel.__plan.setErrors(errors); },
 });
 
@@ -7311,6 +7311,16 @@ function stopDeps(ctx, pq, panel) {
   if (small) panel.__stopRepaint = repaint; else delete panel.__stopRepaint;      // run 7: the lead's wording lands later
   return { readOnly: !small && runScreen, describe: small, plain: small && stopLead.plain(), runTitle: (r && r.title) || '', ...(small && runScreen ? { runPage: true } : {}), ...(small ? { findings: true } : {}), ...(held ? { held } : {}), ...(pick ? { pick } : {}),
     ...(small && info?.stop?.refused ? { refused: info.stop.refused } : {}) };   // slice 3 (D11): why a held answer was not sent
+}
+
+/** Slice 9 (D7): a marked run's Start, Requirements, Prototype and Split steps draw the shared stop anatomy with the
+ *  flag on. Only the Prototype's remark stop has two wordings, so only it repaints when the lead's wording lands. */
+function stepStopDeps(ctx, pq, panel) {
+  const r = ctx.run;
+  const on = flagOn('shaperSmallRuns') && smallRunsAsk(pq);
+  if (on && pq.kind === 'prototype' && pq.prototype?.moment === 'remark') panel.__stopRepaint = () => { if (panel.isConnected && r.pendingQuestion === pq) renderQpanel(r, panel.parentElement); };
+  else delete panel.__stopRepaint;
+  return on ? { describe: true, plain: stopLead.plain() } : {};
 }
 
 /** Run 7: the one lead the stop cards word themselves for; a change of wording repaints every open stop once. */

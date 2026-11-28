@@ -191,11 +191,12 @@ test('a stop with no describer gives null: the Verifier\'s and no stop', async (
   for (const [name, stop] of Object.entries(others)) assert.equal(describeStop(stop, { check: FAIL }), null, name);
 });
 
-test('STOP_DESCRIBERS is the registry: a Map of the eight run stops, whose plan-check entry matches the stop and describes it', async () => {
+test('STOP_DESCRIBERS is the registry: a Map of the eight run stops and the four steps, whose plan-check entry matches the stop and describes it', async () => {
   const { STOP_DESCRIBERS } = await load();
   assert.ok(STOP_DESCRIBERS instanceof Map);
   assert.deepEqual([...STOP_DESCRIBERS.keys()].sort(),
-    ['held', 'implementer', 'objection', 'outline', 'plan-check', 'requirement-change', 'requirement-keep', 'stopped']);
+    ['held', 'implementer', 'objection', 'outline', 'plan-check', 'prototype', 'requirement-change', 'requirement-keep', 'requirements',
+      'split', 'start', 'stopped']);
   const entry = STOP_DESCRIBERS.get('plan-check');
   assert.equal(typeof entry.match, 'function');
   assert.equal(typeof entry.describe, 'function');
@@ -204,8 +205,10 @@ test('STOP_DESCRIBERS is the registry: a Map of the eight run stops, whose plan-
 
 test('the module builds no payload of its own: no decision literal in it', async () => {
   await load();
-  const src = readFileSync(join(ROOT, 'src/shared/shape/stop-description.mjs'), 'utf8');
-  assert.doesNotMatch(src, /\bdecision['"]?\s*:/);
+  for (const file of ['src/shared/shape/stop-description.mjs', 'src/shared/shape/step-stops.mjs']) {
+    const src = readFileSync(join(ROOT, file), 'utf8');
+    assert.doesNotMatch(src, /\bdecision['"]?\s*:/, file);
+  }
 });
 
 test('R-arch-1: the stop words are written once, in the shared module, and in no file under ui/public', () => {
@@ -224,13 +227,19 @@ test('R-arch-1: the stop words are written once, in the shared module, and in no
   // "is held" stay in today's unmarked DOM, so they are not scanned.
   const RUN_STOP_WORDS = [/Your turn: settle/, /settle the clash/, /Keep [^\n'"`]{0,40} as agreed/, /objects in run/, /objects on /,
     /Build [^\n'"`]{0,40}as outlined/, /and re-plan run/, /for this concern/, /goes on and takes in finished work/];
+  // Slice 9: the step stops' own phrases, written once, in src/shared/shape/step-stops.mjs.
+  const STEP_WORDS = ['Effort is fixed after Start', 'A requirement can still change later', 'you confirm before the split',
+    'the split follows now. Cannot be undone', 'Design starts a fresh build', 'this version becomes the reference', 'and rebuild its screens',
+    'Pause and Stop stay', 'and keep the split', 'the whole task is planned as one run', 'Your turn: plan it as one?'];
   const hits = [];
   for (const file of walk(join(ROOT, 'ui/public'))) {
     const text = readFileSync(file, 'utf8');
-    for (const w of WORDS) if (text.includes(w)) hits.push(`${relative(ROOT, file).split(sep).join('/')}: ${w}`);
+    for (const w of [...WORDS, ...STEP_WORDS]) if (text.includes(w)) hits.push(`${relative(ROOT, file).split(sep).join('/')}: ${w}`);
     for (const w of RUN_STOP_WORDS) if (w.test(text)) hits.push(`${relative(ROOT, file).split(sep).join('/')}: ${w.source}`);
   }
   assert.deepEqual(hits, []);
   const shared = readFileSync(join(ROOT, 'src/shared/shape/stop-description.mjs'), 'utf8');
   assert.deepEqual(WORDS.filter((w) => !shared.includes(w)), [], 'the shared module holds the words');
+  const steps = readFileSync(join(ROOT, 'src/shared/shape/step-stops.mjs'), 'utf8').replaceAll('\\\'', '\'');
+  assert.deepEqual(STEP_WORDS.filter((w) => !steps.includes(w)), [], 'the step module holds the step words');
 });

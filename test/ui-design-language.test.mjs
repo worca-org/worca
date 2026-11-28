@@ -1501,6 +1501,26 @@ test('gallery: Stop anatomy: stop-anatomy.mjs has its guide entry', async () => 
   assert.deepEqual(missing, []);
 });
 
+test('gallery: Stop anatomy names the step descriptions, the four step hosts, the off other button and where the ⋯ sits', () => {
+  const guide = readFileSync(GUIDE, 'utf8');
+  const at = guide.indexOf(`\n${STOPA_HEADING}\n`);
+  assert.ok(at >= 0, `the section "${STOPA_HEADING}"`);
+  const section = guide.slice(at + 1).split(/\n##+ /)[0];
+  const missing = ['src/shared/shape/step-stops.mjs', 'ui/public/shape/proposal.mjs', 'ui/public/shape/requirements-body.mjs',
+    'ui/public/shape/prototype-body.mjs', 'ui/public/shape/outline-body.mjs', 'test/ui-shape-step-stops-anatomy.test.mjs']
+    .filter((file) => !section.includes(file));
+  if (!/off other|other button[^.]{0,80}?\boff\b/i.test(section)) missing.push('the off other button');
+  if (!/⋯[^.]{0,120}?after[^.]{0,80}?main|after[^.]{0,80}?main[^.]{0,120}?⋯/i.test(section)) missing.push('the ⋯ after the main button');
+  assert.deepEqual(missing, []);
+});
+
+test('.stopa-* rules: a row that ends in the card\'s ⋯ puts its Then line above, so the ⋯ stays beside the main button', () => {
+  const css = readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8');
+  const body = (sel) => rules(css).filter((r) => !r.media && r.sel.split(',').map((x) => x.trim()).includes(sel)).map((r) => r.body).join(';');
+  assert.match(body('.stopa-actions:has(> .plan-more) > .stopa-then'), /flex-basis:\s*100%/);
+  assert.match(body('.plan-actions.stopa-actions > .plan-more'), /margin-left:\s*0\b/);
+});
+
 test('.stopa-* rules: in shape-it.css only, tokens only, still; .stop-actions keeps its one rule', () => {
   const found = cssFiles().flatMap((f) => rules(readFileSync(f, 'utf8')).map((r) => ({ ...r, file: rel(f) })));
   const own = found.filter((r) => /\.stopa-/.test(r.sel));

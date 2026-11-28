@@ -15,6 +15,7 @@
 // stop's own question text drawn under its title (null when the title says it all).
 import { OUTLINE_FINDINGS_LINE } from './run-stops.mjs';
 import { resumeLabel, heldResumeTitle } from './run-status.mjs';
+import { STEP_DESCRIBERS } from './step-stops.mjs';
 
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 const count = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -223,6 +224,8 @@ export const STOP_DESCRIBERS = new Map([
     match: (stop) => stop.reason === 'stopped' && Number.isInteger(stop.run),
     describe: describeStopped,
   }],
+  // Slice 9: the Start, Requirements, Prototype and Split steps (step-stops.mjs).
+  ...STEP_DESCRIBERS,
 ]);
 
 const STOPPED_STATES = new Set(['stopped', 'error', 'failed']);
@@ -248,7 +251,7 @@ export function stoppedRunStop(halted, { resumeAfter = null, resumeHeld = null, 
  * The stop's description for a reader: `plain` for a plain-register lead, `runTitle` the run's own title, `check` the
  * plan check the stop was made from (null: it could not run). Null for a non-object stop or one no describer matches.
  * @returns {{key:string, title:string, body:string|null, main:{label:string,value:string}|null, then:string|null,
- *   other:{label:string,value:string}|null, offReason:string|null}|null}
+ *   other:{label:string,value:string,offReason?:string}|null, offReason:string|null}|null}
  */
 export function describeStop(stop, { plain = false, runTitle = '', check = null } = {}) {
   if (!stop || typeof stop !== 'object') return null;

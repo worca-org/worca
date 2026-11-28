@@ -902,6 +902,37 @@ test('stop anatomy guide: every other run stop of D7 is listed in both wordings,
   assert.match(part, /stopped[^|]{0,200}?(?:footer|stop list|failed (?:run's )?line)/i, 'where the stopped stop sits');
 });
 
+// ---- slice 9 (R-po-4): the Start, Requirements, Prototype and Split rows of D7, in the same guide --------------------
+const STEP_STOP_ROWS = {
+  start: ['Your turn: pick the effort', 'Start requirements', /the roles write about [^|]{1,20}? requirements?\. Effort is fixed after Start/],
+  requirements: [/Your turn: agree [^|]{1,20}? requirements?/, /\bAgree [^|]{1,20}? requirements?\b/,
+    'the prototype is offered. A requirement can still change later', 'the runs are proposed. A requirement can still change later', 'Ask for changes'],
+  'requirements, a check fails': [/Your turn: fix [^|]{1,20}? requirement/, /Ask for changes to [^|]{1,20}? requirement/, 'the roles write another round'],
+  'prototype offered': ['Your turn: prototype the screens first?', 'Build the prototype', /Design['’]s agents build the screens; you confirm before the split/,
+    'Skip the prototype'],
+  'prototype offered, Lean': ['Your turn: skip the prototype?', 'the split follows now. Cannot be undone'],
+  'prototype did not build': ['Your turn: the prototype did not build', 'Build the prototype again', 'Design starts a fresh build'],
+  'prototype built': ['Your turn: confirm the prototype', /Confirm the prototype of [^|]{1,20}? screens?/,
+    'this version becomes the reference; the split follows. No undo.', 'Send remark'],
+  'a remark changes a requirement': [/Change [^|]{1,40}? and rebuild its screens/, 'Change it and rebuild its screens',
+    'the requirement is rewritten and Design rebuilds its screens', /Keep [^|]{1,40}? as it is(?! agreed)/, 'Keep it as it is'],
+  split: [/Your turn: approve [^|]{1,20}? runs/, /Start [^|]{1,20}? runs, one after another/, 'run 1 starts now, the rest follow. Pause and Stop stay'],
+  'split, objections open': [/Your turn: [^|]{1,20}? objections? (?:is|are) open/, /Start [^|]{1,20}? runs and keep the split/,
+    /run 1 starts now\. Recorded as [^|]{1,20}? objections? kept/],
+  'split, a rule nobody can waive': ['Your turn: fix the split'],
+  'split, one run left': ['Your turn: plan it as one?', 'Plan it as one', 'the whole task is planned as one run'],
+};
+
+test('stop anatomy guide: the twelve Start, Requirements, Prototype and Split rows of D7 are listed in both wordings', () => {
+  const part = smallPart('One anatomy for every stop');
+  for (const [name, terms] of Object.entries(STEP_STOP_ROWS)) assert.deepEqual(missing(part, terms), [], name);
+});
+
+test('stop anatomy guide: it says what moved to the card\'s menu on the Split and Prototype steps', () => {
+  const part = smallPart('One anatomy for every stop');
+  assert.deepEqual(missing(part, [/menu|⋯/, /Don['’]t split \(plan it as one\)/, 'Fix all']), []);
+});
+
 test('design system: the Stop anatomy section names the feature controls and stop list hosts; a held stop has no other button', () => {
   const part = designPart('Stop anatomy (checked)');
   assert.deepEqual(missing(part, ['ui/public/shape/feature-actions.mjs', 'ui/public/shape/stop-list.mjs', /held stop[^.]{0,40}?no other button/i]), []);

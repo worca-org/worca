@@ -11,6 +11,9 @@ import { icon } from '../icons.mjs';
 import { mountPrototypeBuild } from './prototype-build.mjs';
 import { careCell } from '../../../src/shared/shape/feature-record.mjs';
 import { REMARK_MAX } from '../../../src/shared/shape/prototype.mjs';
+import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
+import { prototypeStepStop } from '../../../src/shared/shape/step-stops.mjs';
+import { renderStopActions } from './stop-anatomy.mjs';
 
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 const usd = (n) => `$${(Number(n) || 0).toFixed(2)}`;
@@ -57,7 +60,8 @@ function moreButton(doc, { extra = null, send, confirm }) {
 
 /**
  * Draws the step's moment into `panel`. `pq.prototype` is the ask's body (moment plus the step's view); `deps` is the
- * step deps (`doc`, `title`, `chip`, `submit`, `confirm`, `register`: 'plain' names no requirement id, `subscribe` and
+ * step deps (`doc`, `title`, `chip`, `submit`, `confirm`, `register`: 'plain' names no requirement id, `describe` and
+ * `plain`: slice 9's shared head and action row for a marked run, worded plain for a plain lead, `subscribe` and
  * `reduced` for the live build, `readOnly`: the run side panel, which draws the moment with no control to answer it;
  * `answerHref`: with readOnly, the feature page of a feature with no chat, linked as where to answer it).
  * @returns {{setErrors: (errors: object[]) => void, destroy: () => void}}
@@ -66,9 +70,12 @@ export function renderPrototypeBody(panel, pq, deps = {}) {
   const doc = deps.doc || panel.ownerDocument;
   const p = (pq && pq.prototype) || {};
   const moment = momentOf(p);
-  const plain = deps.register === 'plain';
+  // Slice 9 (D7, D8): described, an answerable moment reads its head and action row from the shared description; the
+  // other choice is the row's other button and the ⋯ holds Stop only. The working moments keep today's.
+  const desc = deps.describe === true ? describeStop(prototypeStepStop(p), { plain: deps.plain === true }) : null;
+  const plain = deps.describe === true ? deps.plain === true : deps.register === 'plain';
   const h = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-  panel.appendChild(stepHead(doc, deps.title || prototypeTitle(p), deps.chip || 'Prototype'));
+  panel.appendChild(stepHead(doc, desc ? desc.title : deps.title || prototypeTitle(p), deps.chip || 'Prototype'));
   const body = h('div', 'plan-body plan-card proto-body srows');
   const live = h('div', 'sr-only proto-live');
   live.setAttribute('aria-live', 'polite');
@@ -77,7 +84,15 @@ export function renderPrototypeBody(panel, pq, deps = {}) {
   live.textContent = detail ? `${word} · ${detail}` : word;
   const err = errLine(doc);
   const send = stepSender(deps, err);
-  const foot = h('div', 'qpanel-foot plan-actions');
+  let foot = h('div', 'qpanel-foot plan-actions');
+  // The described action row: each button posts its option's own decision; `hooks` names the main's existing class.
+  const ANSWERS = new Set(['build', 'skip', 'confirm', 'change', 'keep']);
+  const answer = (part) => () => { if (part && ANSWERS.has(part.value)) send({ decision: part.value }); };
+  const describedRow = (hook, more) => {
+    foot = renderStopActions(doc, desc, { onMain: answer(desc.main), onOther: answer(desc.other), more });
+    foot.classList.add('qpanel-foot');
+    if (hook) foot.querySelector('.stopa-main').classList.add(hook);
+  };
   // The run side panel shows the step but answers it nowhere: the feature card holds its controls (R-ux-1).
   const readOnly = deps.readOnly === true;
   const mounted = [];
@@ -105,7 +120,8 @@ export function renderPrototypeBody(panel, pq, deps = {}) {
     const BUILD = { label: 'Build prototype', onSelect: () => send({ decision: 'build' }) };
     const SKIP = { label: 'Skip the prototype', onSelect: () => send({ decision: 'skip' }) };
     const [primary, extra] = offer.primary === 'skip' ? [SKIP, BUILD] : [BUILD, SKIP];
-    if (!readOnly) foot.append(ownButton(doc, 'btn-sm btn-primary proto-go', primary.label, primary.onSelect), moreButton(doc, { extra, send, confirm: deps.confirm }));
+    if (!readOnly && desc) describedRow('proto-go', moreButton(doc, { send, confirm: deps.confirm }));
+    else if (!readOnly) foot.append(ownButton(doc, 'btn-sm btn-primary proto-go', primary.label, primary.onSelect), moreButton(doc, { extra, send, confirm: deps.confirm }));
   } else if (moment === 'built') {
     body.append(well({ settled: true }));
     if (Array.isArray(p.findings) && p.findings.length && p.offer && p.offer.review) {
@@ -126,13 +142,16 @@ export function renderPrototypeBody(panel, pq, deps = {}) {
     rows.append(...buildCheckRows(doc, { items: [{ id: plain ? '' : r.id || '', idCol: true, label: pr.text || '', pass: true, mark: 'wait', ariaLabel: 'changed requirement', note: `Example: ${pr.example || ''}` }] }));
     const was = h('div', 'proto-was', `Was: ${pr.was || ''}`);
     body.append(rows, was);
-    if (!readOnly) {
+    if (!readOnly && desc) describedRow('proto-change', moreButton(doc, { send, confirm: deps.confirm }));
+    else if (!readOnly) {
       foot.append(ownButton(doc, 'btn-sm btn-primary proto-change', 'Change requirement', () => send({ decision: 'change' })),
         moreButton(doc, { extra: { label: 'Keep the requirement', onSelect: () => send({ decision: 'keep' }) }, send, confirm: deps.confirm }));
     }
-  } else if (moment === 'failed' && readOnly) {
+  } else if (moment === 'failed' && (readOnly || desc)) {
     const why = (p.findings || []).map((f) => f.text).join(' · ');
     if (why) body.append(h('p', 'proto-quote', why));
+    // Described: the findings are the quote and the two answers the row (no ⋯: the page bar's Stop stays the way out).
+    if (!readOnly) describedRow(null, null);
   } else if (moment === 'failed') {
     failedQuestion();
   } else {
@@ -188,7 +207,8 @@ export function renderPrototypeBody(panel, pq, deps = {}) {
       setTimeout(() => field.focus(), 0);
     }
     sync();
-    foot.append(ownButton(doc, 'btn-sm btn-primary proto-confirm', 'Confirm prototype', () => send({ decision: 'confirm' })), moreButton(doc, { send, confirm: deps.confirm }));
+    if (desc) describedRow('proto-confirm', moreButton(doc, { send, confirm: deps.confirm }));
+    else foot.append(ownButton(doc, 'btn-sm btn-primary proto-confirm', 'Confirm prototype', () => send({ decision: 'confirm' })), moreButton(doc, { send, confirm: deps.confirm }));
   }
 
   /** The failed moment's question: Build again (Worca's pick) or Skip the prototype. */

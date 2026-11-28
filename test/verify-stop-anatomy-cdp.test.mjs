@@ -78,6 +78,31 @@ test('it pairs the scenarios with the six run stills', () => {
   assert.deepEqual(missingFrom(src, stills.map((s) => [`still D-run-${s}`, new RegExp(`D-run-${s}(?![\\w]|-product)`)])), []);
 });
 
+// Slice 9: the twelve step rows are proof scenarios too (STEP_SCENARIOS, named by their row), with the Split's ⋯ opened.
+test('it shoots the twelve step scenarios, seeded as the marked run\'s Care, Requirements, Prototype and Split asks, and the Split\'s ⋯', () => {
+  const src = source();
+  const rows = ['start', 'requirements', 'requirements-fix', 'prototype-offered', 'prototype-offered-lean', 'prototype-failed', 'prototype-built',
+    'prototype-remark', 'split', 'split-objections', 'split-refused', 'split-one'];
+  assert.deepEqual(missingFrom(src, [
+    ['STEP_SCENARIOS', /\bSTEP_SCENARIOS\b/],
+    ...rows.map((s) => [`scenario ${s}`, quoted(s)]),
+    ['a Care ask', /kind:\s*'care'/],
+    ['a Prototype ask', /kind:\s*'prototype'/],
+    ['the small-runs marker', /\bsmallRuns\b/],
+    ['the Split\'s ⋯', /plan-more/],
+    ['the Chat card surface, named like the other surfaces', quoted('chat-card')],
+  ]), []);
+});
+
+test('it pairs the step scenarios with the thirteen step stills', () => {
+  const src = source();
+  // The Start still is one per theme; the others carry the theme as a suffix, like the run stills.
+  const stills = ['B-effort-start-worca-pick', 'D-requirements-agree(?!-product)', 'D-requirements-agree-product', 'D-requirements-no-example',
+    'D-prototype-offered(?!-lean)', 'D-prototype-offered-lean', 'D-prototype-failed', 'D-prototype-built', 'D-prototype-change',
+    'D-split-approve', 'D-split-objections', 'D-split-refused', 'D-split-one-run'];
+  assert.deepEqual(missingFrom(src, stills.map((s) => [`still ${s}`, new RegExp(s)])), []);
+});
+
 test('it runs sandboxed: a temp HOME and WORCA_HOME, the mock engine and the flag, its own port, the cap, "incomplete" first', () => {
   const src = source();
   assert.match(src, /mkdtemp/);

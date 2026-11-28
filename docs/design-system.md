@@ -460,6 +460,17 @@ and the stop list, `ui/public/shape/stop-list.mjs`, on a failed run's line. Each
 head's title (`.ask-mcard-title`), the body line when there is one, then the action row. A held stop has no other
 button. With no stop list (an unmarked feature, or the flag off) both hosts draw their row as before.
 
+The four feature steps of a marked run draw it too, from `src/shared/shape/step-stops.mjs` (registered in
+`STOP_DESCRIBERS`), tested by `test/ui-shape-step-stops-anatomy.test.mjs`: the Start card
+(`ui/public/shape/proposal.mjs`), the Requirements card (`ui/public/shape/requirements-body.mjs`), the Prototype card
+(`ui/public/shape/prototype-body.mjs`) and the Split card (`ui/public/shape/outline-body.mjs`). Each keeps its own body
+and its existing hook class on the drawn buttons (`care-go`, `plan-approve`, `plan-ask-changes`, `proto-go`,
+`proto-confirm`, `proto-change`, `outline-approve`), and the row carries `.qpanel-foot`. A card's ⋯ (the shared
+`.plan-more`) closes the row, after the main button, so the DOM reads Then, other, main, ⋯. An off other button (Agree
+while a requirement check fails) is drawn like an off main: `aria-disabled`, focusable, its reason as tooltip and
+`aria-description`; the Then line stays while only the other button is off. In a row that carries a ⋯ the Then line
+takes the line above the buttons, so the ⋯ never wraps alone.
+
 Four parts: the head's title "Your turn: …"; one main button named by its result; a "Then: …" line in the action row,
 left of the buttons; at most one other button. In the DOM the row reads Then, other, main, so Tab reaches the other
 button first and the focus rule lands on the main one. "Then:" is a class-less `<strong>`, the sentence follows in

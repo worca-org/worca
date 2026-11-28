@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
-import { SEND_FAILED, smallRunsAsk, stepChip, stepTitle, stepKind, isStepCard, isRequirementsAsk, stepSender, stepHead, renderGateCard, renderRecoveryCard, questionFocusTarget }
+import { SEND_FAILED, answerFieldOpen, smallRunsAsk, stepChip, stepTitle, stepKind, isStepCard, isRequirementsAsk, stepSender, stepHead, renderGateCard, renderRecoveryCard, questionFocusTarget }
   from '../ui/public/shape/step-card.mjs';
 import { gateStop, planStop, concernStop } from '../src/shared/shape/run-stops.mjs';
 
@@ -793,4 +793,88 @@ test('with `describe`, a held answer, the read-only panel and the Verifier\'s ga
   const gaps = mountStop(pq, { describe: true, findings: true });
   assert.equal(gaps.$$('.qpanel[data-kind="gaps"]').length, 1);
   assert.equal(gaps.$$('.stopa-actions').length, 0);
+});
+
+// ── slice 9 (R-po-4, D8): the Split and the failing Requirements step on the one anatomy, in each of the four hosts ──
+const SPLIT_AGREED = ['R-po-1', 'R-po-2', 'R-qa-1', 'R-sec-1'].map((id) => ({ id, text: `text of ${id}` }));
+const splitRun = (n, id, dependsOn) => ({ id: `s${n}`, title: `Slice ${n}`, goal: `Make part ${n} possible for people`, inScope: ['a'], outOfScope: ['b'],
+  acceptance: ['GET /api/x returns 200'], dependsOn, requirements: [id], estimate: 'medium' });
+const FOUR_RUNS = { why: 'w', agreed: SPLIT_AGREED, leftOut: [], confirmed: [],
+  slices: SPLIT_AGREED.map((a, i) => splitRun(i + 1, a.id, i ? [`s${i}`] : [])) };
+const markedSplit = (outline) => ({ id: 'q-split-4', kind: 'plan', nodeId: 'plan', plan: { port: 'plan', round: 1, revisable: true, nodeId: 'plan', outline,
+  smallRuns: true, care: 'balanced', requirements: SPLIT_AGREED, challenge: { roles: [], challenger: true, rounds: 1, open: 0 } } });
+// How each surface wraps its question panel: the Chat card, the feature page, the run page and the run side panel.
+const FOUR_HOSTS = {
+  'the Chat card': (el) => { el.className = 'chat-rc-q'; },
+  'the feature page': (el) => { el.className = 'shape-feature-ask'; },
+  'the run page': (el) => { el.id = 'run-detail'; },
+  'the run side panel': (el) => { el.dataset.presentation = 'panel'; },
+};
+/** `pq` drawn by its own body, described, inside a host in a fresh document with small runs on. */
+async function mountDescribed(pq, wrap = () => {}) {
+  const d = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns design"><body></body></html>', { pretendToBeVisual: true }).window.document;
+  const parent = d.body.appendChild(d.createElement('div'));
+  wrap(parent);
+  const panel = parent.appendChild(d.createElement('div'));
+  panel.className = 'qpanel';
+  const posts = [];
+  const deps = { doc: d, run: {}, extras: true, describe: true, plain: false, title: stepTitle(pq), chip: stepChip(pq), confirm: async () => true,
+    submit: async (p) => { posts.push(p); return true; } };
+  if (pq.plan.outline) (await import('../ui/public/shape/outline-body.mjs')).renderOutlineBody(panel, pq, deps);
+  else (await import('../ui/public/shape/plan-body.mjs')).renderPlanBody(panel, pq, deps);
+  return { d, parent, panel, posts, $: (s) => panel.querySelector(s), $$: (s) => [...panel.querySelectorAll(s)] };
+}
+
+for (const [where, wrap] of Object.entries(FOUR_HOSTS)) {
+  test(`R-qa-9: at the Split, ${where} reads "Your turn: approve 4 runs", "Start 4 runs, one after another" and the Then line, with "Stop" in the card's menu`, async () => {
+    const m = await mountDescribed(markedSplit(FOUR_RUNS), wrap);
+    assert.equal(m.$('.ask-mcard-title').textContent, 'Your turn: approve 4 runs');
+    assert.deepEqual(m.$$('.stopa-main').map((b) => b.textContent), ['Start 4 runs, one after another']);
+    assert.equal(m.$('.stopa-then')?.textContent, 'Then: run 1 starts now, the rest follow. Pause and Stop stay.');
+    assert.deepEqual(m.$$('.stopa-other').map((b) => b.textContent), ['Ask for changes']);
+    assert.equal(m.$$('.stopa-actions button').some((b) => b.textContent === 'Stop'), false, 'Stop is not a button of the row');
+    m.$('.plan-more').click();
+    const items = [...m.d.querySelectorAll('.wfv-menu .wfv-menu-item')].map((b) => b.textContent);
+    (await import('../ui/public/workflows/menu.mjs')).closeMenus();
+    assert.deepEqual(items, ['Don\'t split (plan it as one)', 'Stop']);
+    assert.equal(answerFieldOpen(m.parent), false);
+    m.$('.stopa-main').click();
+    await flush();
+    assert.deepEqual(m.posts, [{ decision: 'approve' }]);
+  });
+}
+
+test('R-qa-10: the Split whose rule nobody can waive draws no main button, only "Ask for changes", and the host\'s bar no primary', async () => {
+  const broken = { ...FOUR_RUNS, confirmed: [{ id: 'R-sec-1', role: 'Legal' }] };
+  for (const [where, wrap] of Object.entries(FOUR_HOSTS)) {
+    const m = await mountDescribed(markedSplit(broken), wrap);
+    assert.equal(m.$$('.stopa-main').length, 0, where);
+    assert.deepEqual(m.$$('.stopa-other').map((b) => b.textContent), ['Ask for changes'], where);
+    assert.equal(m.$$('.stopa-then').length, 0, where);
+    assert.equal(m.$$('.btn-primary').filter((b) => !b.closest('[hidden]')).length, 0, where);
+    assert.equal(answerFieldOpen(m.parent), true, where);
+  }
+});
+
+test('R-qa-11: while a check fails, "Agree 16 requirements" is aria-disabled with the app\'s reason as tooltip and aria-description', async () => {
+  const list = Array.from({ length: 17 }, (_, i) => ({ id: `R-po-${i + 1}`, text: `The export keeps rule ${i + 1}` }));
+  const items = list.map((c) => ({ id: c.id, label: `${c.id} · ${c.text}`, pass: true, example: 'case' }));
+  items.push({ id: 'R-po-1', label: 'R-po-1 · no example', pass: false, code: 'no-example', detail: 'no example yet' });
+  const pq = { id: 'q-req-16', kind: 'plan', nodeId: 'requirements', plan: { round: 1, revisable: true, nodeId: 'requirements', smallRuns: true, lead: 'architect', decisions: [],
+    criteria: { ok: false, passed: 17, total: 18, items, criteria: list } } };
+  const reason = '1 requirement has no example yet: ask for changes';
+  for (const [where, wrap] of Object.entries(FOUR_HOSTS)) {
+    const m = await mountDescribed(pq, wrap);
+    const agree = m.$$('button').find((b) => b.textContent === 'Agree 16 requirements');
+    assert.ok(agree, `${where}: "Agree 16 requirements" is drawn`);
+    assert.equal(agree.getAttribute('aria-disabled'), 'true', where);
+    assert.equal(agree.getAttribute('title'), reason, where);
+    assert.equal(agree.getAttribute('aria-description'), reason, where);
+    // The main button (Ask for changes) is on, so the Then line stays (brief D7).
+    assert.equal(m.$('.stopa-main')?.textContent, 'Ask for changes to 1 requirement', where);
+    assert.equal(m.$('.stopa-then')?.textContent, 'Then: the roles write another round.', where);
+    agree.click();
+    await flush();
+    assert.deepEqual(m.posts, [], where);
+  }
 });

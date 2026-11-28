@@ -167,3 +167,40 @@ test('switching the lead flips the held and the stopped block titles between the
     assert.deepEqual(titles(), TECHNICAL_TITLES, 'and back');
   } finally { release(lead || 'product'); for (const b of built) { b.dispose(); b.el.remove(); } _resetAnswerer(); }
 });
+
+// ── slice 9: the Prototype's remark stop is the one step stop with two wordings, so it alone repaints with the lead ──
+const REMARK = { moment: 'remark', remark: { id: 'R-ux-2', text: 'show dark mode',
+  proposed: { text: 'The preview shows dark mode', example: 'Dark theme: dark preview', was: 'The preview shows light mode' } } };
+const OFFERED = { moment: 'offered', offer: { primary: 'build', menu: 'skip', review: false }, requirements: [{ id: 'R-ux-1', text: 'The editor shows a preview' }] };
+const protoRun = (prototype) => ({ ...stopRun(), pendingQuestion: { id: app.uid('proto-'), kind: 'prototype', prototype } });
+
+test('slice 9: an open remark stop repaints from the technical to the plain wording once the lead turns plain; the other moments register no repaint', async () => {
+  const ctx = await openRunPage();
+  /** The profile is read again by a freshly mounted feature page. */
+  const readLead = async (value) => {
+    _resetAnswerer();
+    lead = value;
+    ctx.go(`feature/${app.uid('feat_remark_')}`);
+    await ctx.settle(12);
+  };
+  const built = [];
+  try {
+    await readLead('architect');
+    const changing = protoRun(REMARK);
+    const offering = protoRun(OFFERED);
+    ctx.dispatch({ type: 'hello', runs: [changing, offering] });
+    await ctx.settle(4);
+    built.push(card(ctx, changing), card(ctx, offering));
+    await ctx.settle(8);
+    const [remarkCard, offeredCard] = built;
+    assert.equal(titleOf(remarkCard.el), 'Your turn: change R-ux-2?', 'technical for an architect');
+    assert.deepEqual(buttonsOf(remarkCard.el).slice(0, 2), ['Keep R-ux-2 as it is', 'Change R-ux-2 and rebuild its screens']);
+    assert.equal(titleOf(offeredCard.el), 'Your turn: prototype the screens first?');
+    assert.equal(typeof remarkCard.el.querySelector('.qpanel').__stopRepaint, 'function', 'the remark stop can be repainted');
+    assert.equal(offeredCard.el.querySelector('.qpanel').__stopRepaint, undefined, 'one wording: nothing to repaint');
+    await readLead('product');
+    assert.equal(titleOf(remarkCard.el), 'Your turn: change the requirement?', 'the lead lands: plain');
+    assert.deepEqual(buttonsOf(remarkCard.el).slice(0, 2), ['Keep it as it is', 'Change it and rebuild its screens']);
+    assert.equal(remarkCard.el.querySelector('.qpanel').textContent.includes('R-ux-2'), false, 'no requirement id in plain');
+  } finally { release(lead || 'product'); for (const b of built) { b.dispose(); b.el.remove(); } _resetAnswerer(); }
+});

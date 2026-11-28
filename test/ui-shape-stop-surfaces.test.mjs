@@ -103,3 +103,118 @@ test('R-arch-1 (R-qa-9): the plan-check stop\'s title comes from the shared desc
     assert.deepEqual(await titlesOnEverySurface(), { card: 'Your turn: swapped', page: 'Your turn: swapped', panel: 'Your turn: swapped' });
   } finally { STOP_DESCRIBERS.set('plan-check', original); }
 });
+
+// ── slice 9 (R-po-4): the step stops, drawn by the real app on every surface ────────────────────────────────────────
+const AGREED = ['R-po-1', 'R-po-2', 'R-qa-1', 'R-sec-1'].map((id) => ({ id, text: `text of ${id}` }));
+const OUTLINE = { why: 'w', agreed: AGREED, leftOut: [], confirmed: [], slices: AGREED.map((a, i) => ({ id: `s${i + 1}`, title: `Part ${i + 1}`,
+  goal: `Make part ${i + 1} possible for people`, inScope: ['a'], outOfScope: ['b'], acceptance: ['GET /api/x returns 200'], dependsOn: i ? [`s${i}`] : [],
+  requirements: [a.id], estimate: 'medium' })) };
+const splitAsk = (marked = true) => ({ id: app.uid('split-step-'), kind: 'plan', nodeId: 'plan', plan: { port: 'plan', round: 1, revisable: true, nodeId: 'plan',
+  outline: OUTLINE, ...(marked ? { smallRuns: true, care: 'balanced', requirements: AGREED, challenge: { roles: [], challenger: true, rounds: 1, open: 0 } } : {}) } });
+
+/** A feature whose planning run asks `pq`, with that run's answers recorded. */
+async function stepRun(pq) {
+  const pid = app.uid('p-step-');
+  const runId = app.uid('r-step-');
+  const fid = app.uid('feat_step_');
+  const posts = [];
+  const feature = { id: fid, title: 'Run tags', projectKey: 'acme', status: 'active', approveEach: false, total: 0, done: 0, halted: null, open: true,
+    replacedBy: null, replan: null, log: [], slices: [], asks: [], ask: null, originPipelineId: pid, ship: { ready: false, mode: null } };
+  const groups = { groups: [{ id: fid, kind: 'feature', title: 'Run tags', projectKey: null, smallRuns: true, cost: { usd: 0, byPipeline: {} }, planning: null,
+    members: [{ position: 1, title: 'Planning', pipelineId: pid, projectKey: 'acme', ticketId: null, status: 'running', pr: null, ticket: null, adhoc: false, after: null }] }] };
+  const ctx = await openRunPage({ fetchHandler: (url, opts) => {
+    if (url === `/api/runs/${runId}/answer`) { posts.push(JSON.parse(opts.body)); return json({ ok: true }); }
+    return url.startsWith('/api/run-groups') ? json(groups) : url.startsWith(`/api/shape/features/${fid}`) ? json(feature) : null;
+  } });
+  const run = { runId, pipelineId: pid, title: 'Run tags', projectDir: '/tmp/p', status: 'running', kind: 'run', startedAt: '2026-01-01T00:00:00Z', pendingQuestion: pq };
+  ctx.dispatch({ type: 'hello', runs: [run] });
+  ctx.dispatch({ type: 'run-groups-changed' });
+  await ctx.settle(6);
+  const chatCard = () => {
+    const doc = ctx.window.document;
+    const built = chatCardBuilder('progress')(
+      { kind: 'card', id: app.uid('card-step-'), state: 'tracked', card: { type: 'progress', pipelineId: pid, runId, projectKey: 'p', title: 'Run tags' } },
+      { doc, win: ctx.window, fetch: (...a) => ctx.window.fetch(...a), openRunPanel() {}, openArtifact() {}, announce() {} });
+    doc.body.appendChild(built.el);
+    return built;
+  };
+  return { ctx, runId, fid, posts, chatCard };
+}
+/** What the one question panel under `root` reads: title, main, Then and the ⋯ items. */
+async function stepOn(ctx, root, where) {
+  const panel = root?.querySelector('.qpanel');
+  assert.ok(panel?.querySelector('.ask-mcard-title'), `${where}: the step card is drawn`);
+  const read = (s) => panel.querySelector(s)?.textContent ?? null;
+  const more = panel.querySelector('.plan-more');
+  let menu = null;
+  if (more) {
+    more.click();
+    menu = [...ctx.window.document.querySelectorAll('.wfv-menu .wfv-menu-item')].map((b) => b.textContent);
+    more.click();
+    await ctx.settle(1);
+  }
+  return { title: read('.ask-mcard-title'), main: read('.stopa-main'), then: read('.stopa-then'), menu };
+}
+
+test('R-po-4 (R-qa-9): the Split reads the same title, main and Then, with "Stop" in its menu, on the chat card, the feature page, the run page and the run panel', async () => {
+  const want = { title: 'Your turn: approve 4 runs', main: 'Start 4 runs, one after another',
+    then: 'Then: run 1 starts now, the rest follow. Pause and Stop stay.', menu: ['Don\'t split (plan it as one)', 'Stop'] };
+  const { ctx, runId, fid, posts, chatCard } = await stepRun(splitAsk());
+  const doc = ctx.window.document;
+  const built = chatCard();
+  try {
+    await ctx.settle(8);
+    assert.deepEqual(await stepOn(ctx, built.el, 'the chat card'), want, 'the chat card');
+    ctx.go(`feature/${fid}`);
+    await ctx.settle(12);
+    assert.deepEqual(await stepOn(ctx, doc.querySelector('#runs-pane #group-detail .gpage .gpage-question'), 'the feature page'), want, 'the feature page');
+    ctx.go(`running/${runId}`);
+    await ctx.settle(12);
+    assert.deepEqual(await stepOn(ctx, doc.querySelector('#run-detail .rd-questions'), 'the run page'), want, 'the run page');
+    ctx.go(`chat/new/run/${runId}`);
+    await ctx.settle(12);
+    const screen = doc.querySelector('[data-chat-panel] .crp-host > .rd');
+    assert.equal(screen?.dataset.presentation, 'panel');
+    assert.deepEqual(await stepOn(ctx, screen, 'the run panel'), want, 'the run panel');
+    // The posted answer is today's: the main approves the split.
+    screen.querySelector('.qpanel .stopa-main').click();
+    await ctx.settle(6);
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].decision, 'approve');
+    assert.equal(posts[0].feedback, undefined);
+  } finally { built.dispose(); built.el.remove(); }
+});
+
+for (const [name, pq, title] of [
+  ['Start', () => ({ id: app.uid('care-step-'), kind: 'care', care: { facts: { requirements: 16 }, pick: { position: 'thorough', reason: 'r' } } }), 'Your turn: pick the effort'],
+  ['Requirements', () => ({ id: app.uid('req-step-'), kind: 'plan', nodeId: 'requirements', plan: { round: 1, revisable: true, nodeId: 'requirements', smallRuns: true, lead: 'architect', decisions: [],
+    criteria: { ok: true, passed: 1, total: 1, items: [{ id: 'R-po-1', label: 'R-po-1 · Export', pass: true, example: 'e' }], criteria: [{ id: 'R-po-1', text: 'Export' }] } } }), 'Your turn: agree 1 requirement'],
+  ['Prototype', () => ({ id: app.uid('proto-step-'), kind: 'prototype', prototype: { moment: 'offered', offer: { primary: 'build', menu: 'skip', review: false },
+    requirements: [{ id: 'R-ux-1', text: 'The editor shows a preview' }] } }), 'Your turn: prototype the screens first?'],
+]) {
+  test(`R-po-4: the app draws the described ${name} stop on the chat card`, async () => {
+    const { ctx, chatCard } = await stepRun(pq());
+    const built = chatCard();
+    try {
+      await ctx.settle(8);
+      const got = await stepOn(ctx, built.el, 'the chat card');
+      assert.equal(got.title, title);
+      assert.ok(got.main, 'the described main button');
+      assert.match(got.then || '', /^Then: /);
+    } finally { built.dispose(); built.el.remove(); }
+  });
+}
+
+test('R-arch-8: the app describes a marked ask only: an unmarked Split keeps today\'s card, and so does every ask with the flag off', async () => {
+  const { applyFlags } = await import('../ui/public/flags.mjs');
+  for (const [name, marked, flag] of [['marked, flag on', true, true], ['unmarked', false, true], ['marked, flag off', true, false]]) {
+    const { ctx, chatCard } = await stepRun(splitAsk(marked));
+    applyFlags({ shaperSmallRuns: flag }, ctx.window.document);
+    const built = chatCard();
+    try {
+      await ctx.settle(8);
+      assert.ok(built.el.querySelector('.qpanel .outline-body'), `${name}: the Split is drawn`);
+      assert.equal(!!built.el.querySelector('.qpanel .stopa-actions'), marked && flag, name);
+    } finally { built.dispose(); built.el.remove(); applyFlags({ shaperSmallRuns: true }, ctx.window.document); }
+  }
+});

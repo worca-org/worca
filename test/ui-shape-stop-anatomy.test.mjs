@@ -24,7 +24,7 @@ const DESC = Object.freeze({
 });
 
 /** The row for `desc`, mounted in a shown question panel, with its clicks recorded. */
-async function mount(desc = DESC) {
+async function mount(desc = DESC, { more = null } = {}) {
   const { renderStopActions } = await load();
   const dom = trackDom(new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true }));
   const doc = dom.window.document;
@@ -32,7 +32,8 @@ async function mount(desc = DESC) {
   const panel = root.appendChild(doc.createElement('div'));
   panel.className = 'qpanel';
   const clicks = [];
-  const row = renderStopActions(doc, desc, { onMain: () => clicks.push('main'), onOther: () => clicks.push('other') });
+  const row = renderStopActions(doc, desc, { onMain: () => clicks.push('main'), onOther: () => clicks.push('other'),
+    ...(more ? { more: more(doc) } : {}) });
   panel.appendChild(row);
   return { doc, root, panel, row, clicks, $: (s) => row.querySelector(s), $$: (s) => [...row.querySelectorAll(s)] };
 }
@@ -154,4 +155,50 @@ test('css: the row wraps to the end with an 8px gap; the Then line takes the roo
   assert.match(then.flex || '', /^1 1 16em$/);
   assert.match(then['min-width'] || '', /^0(?:px)?$/);
   assert.equal(then.color, 'var(--ink-2)');
+});
+
+// ── slice 9: the step stops: an off other button, and the card's ⋯ at the end of the row ─────────────────────────────
+const OFF_OTHER = { label: 'Agree 16 requirements', value: 'approve', offReason: '1 requirement has no example yet: ask for changes' };
+const dots = (doc) => {
+  const b = doc.createElement('button');
+  b.type = 'button';
+  b.className = 'btn btn-quiet btn-icon plan-more';
+  return b;
+};
+
+test('R-arch-10: an off other button is aria-disabled with its reason as tooltip and aria-description, stays in the Tab order and posts nothing', async () => {
+  const { doc, row, $, clicks } = await mount({ ...DESC, other: OFF_OTHER });
+  const other = $('.stopa-other');
+  assert.equal(other.textContent, OFF_OTHER.label);
+  assert.equal(other.getAttribute('aria-disabled'), 'true');
+  assert.equal(other.getAttribute('title'), OFF_OTHER.offReason);
+  assert.equal(other.getAttribute('aria-description'), OFF_OTHER.offReason);
+  assert.equal(other.hasAttribute('disabled'), false, 'never the disabled attribute');
+  assert.notEqual(other.getAttribute('tabindex'), '-1');
+  other.focus();
+  assert.equal(doc.activeElement, other);
+  assert.equal(row.textContent.includes(OFF_OTHER.offReason), false, 'no visible reason line');
+  other.click();
+  assert.deepEqual(clicks, []);
+  const main = $('.stopa-main');
+  assert.equal(main.hasAttribute('aria-disabled'), false, 'the main is still on');
+  assert.equal(main.hasAttribute('title'), false);
+  main.click();
+  assert.deepEqual(clicks, ['main']);
+});
+
+test('D4: the Then line goes only while the main button is off: an off other keeps it', async () => {
+  const { $ } = await mount({ ...DESC, other: OFF_OTHER });
+  assert.equal($('.stopa-other').getAttribute('aria-disabled'), 'true');
+  assert.equal($('.stopa-then')?.textContent, `Then: ${THEN}`);
+});
+
+test('R-arch-10: the card\'s ⋯ (`more`) is appended after the main button; a row with no main keeps data-no-primary with it', async () => {
+  const { row, $ } = await mount(DESC, { more: dots });
+  assert.equal(row.lastElementChild, $('.plan-more'));
+  assert.equal($('.plan-more').previousElementSibling, $('.stopa-main'));
+  const noMain = await mount({ ...DESC, main: null }, { more: dots });
+  assert.equal(noMain.row.lastElementChild, noMain.$('.plan-more'));
+  assert.equal(noMain.row.hasAttribute('data-no-primary'), true);
+  assert.equal(answerFieldOpen(noMain.root), true);
 });

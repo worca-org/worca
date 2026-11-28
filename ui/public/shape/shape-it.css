@@ -301,6 +301,9 @@ div.gpage-question[data-stop] .qpanel-head{display:none;}
    buttons and wraps above them when the card is narrow. */
 .stopa-actions{justify-content:flex-end;}
 .stopa-then{flex:1 1 16em;min-width:0;margin:0;color:var(--ink-2);}
+/* Slice 9: a step card's ⋯ closes its row beside the main button; its Then line then takes the line above. */
+.stopa-actions:has(> .plan-more) > .stopa-then{flex-basis:100%;}
+.plan-actions.stopa-actions > .plan-more{margin-left:0;}
 /* Too narrow for a failing row's words side by side: its detail goes under its label. */
 @container shape-reqs-rows (max-width:320px){
   .shape-reqs .plan-check-row:has(.plan-check-detail){display:grid;grid-template-columns:1em minmax(0,1fr);}

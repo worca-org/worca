@@ -1031,6 +1031,37 @@ does.
 | The run stopped (stopped, error or failed) | technical | Your turn: run 5 stopped | Resume run 5 (Resume after run 4 when it would wait) | Re-plan the rest | run 5 goes on and takes in finished work first. |
 | | plain | Your turn: Secrets and the CI send check stopped | Resume the run | Re-plan the rest | the run goes on and takes in finished work first. |
 
+The four feature steps of a run started with the flag (Start, Requirements, Prototype and Split) have the same anatomy.
+Each card keeps its own content (the Effort line and its Estimate row, the role folds, the prototype and its remark
+field, the runs and their checks) and takes its title and action row from the shared description. Only the remark row
+has two wordings; the other rows read the same for every lead. While a requirement check fails, Agree is the other
+button, off: it gives its reason as its tooltip and `aria-description`, and the Then line stays, because the main button
+(Ask for changes) is on. The Then line goes only while the main button is off. On a card that can no longer be revised,
+Agree is the off main button, with no other button and no Then line. The Split re-reads its row on every edit, so a
+merge or a removal changes the count at once. Open objections stay as rows above the action row, whose two buttons are
+their two answers.
+
+The card's menu (⋯) closes the action row. On the Split it holds Fix all (while a check fails and the card can be
+revised), Don't split (plan it as one) and Stop. On the Prototype it holds Stop only: Skip, Build and Keep are the other
+button. The failed prototype has no menu; its way to stop is the feature's Stop in the page bar. Start and Requirements
+have no menu.
+
+| Step | Wording | Title | Main | Other | Then |
+|---|---|---|---|---|---|
+| Start | both | Your turn: pick the effort | Start requirements | (none) | the roles write about 16 requirements. Effort is fixed after Start. |
+| Requirements | both | Your turn: agree 16 requirements | Agree 16 requirements | Ask for changes | the prototype is offered. A requirement can still change later. (with no screen requirement, or Design off: the runs are proposed. A requirement can still change later.) |
+| Requirements, a check fails | both | Your turn: fix 1 requirement | Ask for changes to 1 requirement | Agree 16 requirements, off, with the app's reason | the roles write another round. |
+| Prototype offered | both | Your turn: prototype the screens first? | Build the prototype | Skip the prototype | Design's agents build the screens; you confirm before the split. |
+| Prototype offered, Lean | both | Your turn: skip the prototype? | Skip the prototype | Build the prototype | the split follows now. Cannot be undone. |
+| Prototype did not build | both | Your turn: the prototype did not build | Build the prototype again | Skip the prototype | Design starts a fresh build. |
+| Prototype built | both | Your turn: confirm the prototype | Confirm the prototype of 3 screens | (none; Send remark stays above the row) | this version becomes the reference; the split follows. No undo. |
+| A remark changes a requirement | technical | Your turn: change R-ux-2? | Change R-ux-2 and rebuild its screens | Keep R-ux-2 as it is | the requirement is rewritten and Design rebuilds its screens. |
+| | plain | Your turn: change the requirement? | Change it and rebuild its screens | Keep it as it is | the requirement is rewritten and Design rebuilds its screens. |
+| Split | both | Your turn: approve 4 runs | Start 4 runs, one after another | Ask for changes | run 1 starts now, the rest follow. Pause and Stop stay. |
+| Split, objections open | both | Your turn: 2 objections are open | Start 4 runs and keep the split | Ask for changes | run 1 starts now. Recorded as 2 objections kept. |
+| Split, a rule nobody can waive fails | both | Your turn: fix the split | (none) | Ask for changes | (none) |
+| Split, one run left | both | Your turn: plan it as one? | Plan it as one | Ask for changes | the whole task is planned as one run. |
+
 ### Held resumes
 
 With the flag on, a Resume of a paused run of a marked feature while another run of the feature is going is held: the

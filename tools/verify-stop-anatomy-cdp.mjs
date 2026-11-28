@@ -13,6 +13,11 @@
 // each measured inside the container that draws it: the question stops in the feature page's open stop (`.qpanel`), the
 // held and stopped runs in a Chat feature card's controls, the failed run on its stop line. Each shot is paired with its
 // D-run-{scenario}-{theme} still (shots/ of the mock) in stop-anatomy-proof.md; nothing compares pixels.
+// Slice 9: then the twelve step rows of D7 (STEP_SCENARIOS: Start, Requirements, Prototype, Split), each seeded as run 3's
+// pending ask (a Care, a Requirements plan with `smallRuns`, a Prototype and a Split plan with `smallRuns`), on the feature
+// page in light and dark at 1280px and 360px; the Split also on the Chat card, the run page and the run panel at 1280px
+// light, and once with its ⋯ opened. Per shot: title, primaries, Then, other, the ⋯ items, the off button's AX
+// description, every part inside its card and no horizontal scroll; each shot is paired with its still by name.
 // NOT part of `npm test`: it needs Chrome. It writes the verdict "incomplete" first and stops with "timeout" after 30
 // minutes. Run: H=$(mktemp -d "$TMPDIR/x.XXXXXX"); env -u FORCE_COLOR HOME=$H VERIFY_PORT=4961 SHOTS_DIR=… STILLS_DIR=… node --disable-warning=ExperimentalWarning tools/verify-stop-anatomy-cdp.mjs
 import { spawn, execFileSync } from 'node:child_process';
@@ -80,6 +85,7 @@ const askStore = await imp('../src/core/ask/store.mjs');
 const { normalizeOutline } = await imp('../src/shared/shape/slices.mjs');
 const { planStop, gateStop } = await imp('../src/shared/shape/run-stops.mjs');
 const { describeStop, heldRunStop, stoppedRunStop } = await imp('../src/shared/shape/stop-description.mjs');
+const { careStepStop, requirementsStepStop, prototypeStepStop, splitStepStop } = await imp('../src/shared/shape/step-stops.mjs');
 srv = server;
 await new Promise((r, rej) => { srv.once('error', (err) => rej(new Error(`cannot listen on VERIFY_PORT ${process.env.VERIFY_PORT}: ${err.message}`))); srv.listen(Number(process.env.VERIFY_PORT || 0), '127.0.0.1', r); });
 const base = `http://127.0.0.1:${srv.address().port}`;
@@ -186,6 +192,70 @@ const RUN_SCENARIOS = [
     want: (plain) => describeStop(stoppedRunStop({ index: 2, state: 'stopped' }, { rest: true }), { plain, runTitle: title(STOPPED, 2) }), still: 'D-run-stopped' },
   { name: 'stopped-failed', lead: 'architect', thread: FAILED.thread, box: '.chat-rc li.chat-rc-stop .chat-rc-stop-body .stopa-block',
     want: (plain) => describeStop(stoppedRunStop({ index: 2, state: 'failed' }, { rest: true }), { plain, runTitle: title(FAILED, 2) }), still: 'D-run-stopped' },
+];
+// ---- slice 9: the step stops, each run 3's pending ask in turn; the Chat card surface is a thread tracking run 3.
+const STEP_THREAD = askStore.createThread({ title: 'Secrets' });
+{
+  const cardId = askStore.newAskId('card');
+  askStore.appendMessage(STEP_THREAD.id, { role: 'assistant', status: 'done', text: 'Secrets.', blocks: [{ kind: 'card', id: cardId, state: 'tracked',
+    card: { type: 'progress', pipelineId: id(3), runId: RUN_ID, projectKey: pkey, title: RUN_TITLE, status: 'running' } }] });
+  askStore.linkRun(STEP_THREAD.id, { runId: RUN_ID, cardId, pipelineId: id(3), status: 'running' });
+}
+const CARE = { size: 'large', facts: { touches: ['payments'], requirements: 16, subsystems: [], screens: false, size: 'large' },
+  pick: { position: 'thorough', reason: 'Worca picks Thorough: it touches payments' },
+  positions: Object.fromEntries(['lean', 'balanced', 'thorough'].map((k) => [k, { description: `${k[0].toUpperCase()}${k.slice(1)} effort for this task` }])),
+  estimateCap: null, history: {}, names: { everyday: 'Sonnet', strong: 'Opus', second: 'GPT' }, modelsLine: null };
+const STEP_REQS = Array.from({ length: 16 }, (_, i) => ({ id: i < 4 ? `R-ux-${i + 1}` : `R-po-${i - 3}`, text: `The secret rule ${i + 1} holds` }));
+const reqCriteria = (noExample = []) => {
+  const items = STEP_REQS.map((r) => ({ id: r.id, label: `${r.id} · ${r.text}`, pass: true, example: noExample.includes(r.id) ? null : `case for ${r.id}` }));
+  for (const rid of noExample) items.push({ id: rid, label: `${rid} · no example`, pass: false, code: 'no-example', detail: 'no example yet' });
+  return { ok: !noExample.length, passed: STEP_REQS.length, total: items.length, items, criteria: STEP_REQS };
+};
+const reqAsk = (n, noExample) => ({ id: `req-proof-${n}`, kind: 'plan', nodeId: 'n_requirements', executionId: `x:n_requirements:${n}`,
+  plan: { nodeId: 'n_requirements', port: 'plan', file: 'requirements.md', round: 1, revisable: true, smallRuns: true, decisions: [], criteria: reqCriteria(noExample) } });
+const SCREEN_REQS = STEP_REQS.slice(0, 2);
+const protoAsk = (n, prototype) => ({ id: `proto-proof-${n}`, kind: 'prototype', nodeId: 'n_prototype', executionId: `x:n_prototype:${n}`, prototype });
+const OFFER = (primary) => ({ moment: 'offered', offer: { primary, menu: primary === 'skip' ? 'build' : 'skip', review: false }, requirements: SCREEN_REQS, screenIds: SCREEN_REQS.map((r) => r.id) });
+const BUILT = { moment: 'built', offer: { primary: 'build', menu: 'skip', review: false }, costUsd: 0, findings: [],
+  screens: SCREEN_REQS.map((r, i) => ({ section: `s${i}`, name: `Screen ${i + 1}`, ids: [r.id], pieces: [{ tag: 'h1', text: `Screen ${i + 1}` }] })) };
+const REMARK = { moment: 'remark', remark: { id: 'R-ux-2', text: 'show the masked value',
+  proposed: { text: 'The send log shows the secret masked', example: 'Retry: the log reads ****', was: 'The send log hides the secret' } } };
+const SPLIT_AGREED = ['R-po-1', 'R-po-2', 'R-qa-1', 'R-sec-1'].map((rid) => ({ id: rid, text: `text of ${rid}` }));
+const splitOutline = (count, confirmed = []) => ({ why: 'Secrets never leave in a CI send.', agreed: SPLIT_AGREED, leftOut: [], confirmed,
+  slices: Array.from({ length: count }, (_, i) => ({ id: `s${i + 1}`, title: `Secrets part ${i + 1}`, goal: `Make part ${i + 1} possible for people`, inScope: ['a'],
+    outOfScope: ['b'], acceptance: ['GET /api/x returns 200'], dependsOn: i ? [`s${i}`] : [],
+    requirements: count === 1 ? SPLIT_AGREED.map((a) => a.id) : count === 2 ? (i ? ['R-qa-1'] : ['R-po-1', 'R-po-2']) : [SPLIT_AGREED[i].id], estimate: 'medium' })) });
+const OPEN_OBJECTION = { id: 'f2', severity: 'major', section: 'split', fix: 'Too many runs for one send check', status: 'open', ids: [] };
+const splitAsk = (n, outline, open = []) => ({ id: `split-proof-${n}`, kind: 'plan', nodeId: 'n_plan', executionId: `x:n_plan:${n}`,
+  plan: { nodeId: 'n_plan', port: 'plan', round: 1, revisable: true, outline, smallRuns: true, care: 'balanced', runSize: 3,
+    requirements: SPLIT_AGREED.map((a) => ({ ...a, example: `example of ${a.id}`, role: 'Product' })),
+    challenge: { roles: [{ key: 'devil', label: 'Challenger', findings: open }], challenger: true, rounds: 1, open: open.length } } });
+const NO_EXAMPLE = '1 requirement has no example yet: ask for changes';
+// `want` is the shared description of the same input; the Requirements Then names the prototype only with Design on, so
+// either Then is accepted there (`thenAny`).
+const STEP_SCENARIOS = [
+  { name: 'start', pq: { id: 'care-proof-1', kind: 'care', nodeId: 'n_care', executionId: 'x:n_care:1', care: CARE }, still: 'B-effort-start-worca-pick',
+    want: careStepStop({ care: CARE }) },
+  { name: 'requirements', pq: reqAsk(1, []), still: 'D-requirements-agree', thenAny: true,
+    want: requirementsStepStop({ agreed: 16, failing: 0, revisable: true, prototypeNext: true }) },
+  { name: 'requirements', lead: 'product', pq: reqAsk(2, []), still: 'D-requirements-agree-product', thenAny: true,
+    want: requirementsStepStop({ agreed: 16, failing: 0, revisable: true, prototypeNext: true }) },
+  { name: 'requirements-fix', pq: reqAsk(3, ['R-po-1']), still: 'D-requirements-no-example', offOther: NO_EXAMPLE,
+    want: requirementsStepStop({ agreed: 15, failing: 1, revisable: true, agreeOff: NO_EXAMPLE }) },
+  { name: 'prototype-offered', pq: protoAsk(1, OFFER('build')), still: 'D-prototype-offered', menu: ['Stop'], want: prototypeStepStop(OFFER('build')) },
+  { name: 'prototype-offered-lean', pq: protoAsk(2, OFFER('skip')), still: 'D-prototype-offered-lean', menu: ['Stop'], want: prototypeStepStop(OFFER('skip')) },
+  { name: 'prototype-failed', pq: protoAsk(3, { moment: 'failed', findings: [{ role: 'design', text: 'the build timed out', objection: false }] }),
+    still: 'D-prototype-failed', want: prototypeStepStop({ moment: 'failed' }) },
+  { name: 'prototype-built', pq: protoAsk(4, BUILT), still: 'D-prototype-built', menu: ['Stop'], want: prototypeStepStop(BUILT) },
+  { name: 'prototype-remark', pq: protoAsk(5, REMARK), still: 'D-prototype-change', menu: ['Stop'], want: prototypeStepStop(REMARK) },
+  { name: 'prototype-remark', lead: 'product', pq: protoAsk(6, REMARK), still: 'D-prototype-change', menu: ['Stop'], want: prototypeStepStop(REMARK) },
+  { name: 'split', pq: splitAsk(1, splitOutline(4)), still: 'D-split-approve', menu: ['Don\'t split (plan it as one)', 'Stop'],
+    surfaces: ['chat-card', 'run-page', 'run-panel'], openMenu: true, want: splitStepStop({ n: 4, revisable: true }) },
+  { name: 'split-objections', more: true, pq: splitAsk(2, splitOutline(4), [OPEN_OBJECTION]), still: 'D-split-objections',
+    want: splitStepStop({ n: 4, objections: 1, revisable: true }) },
+  { name: 'split-refused', more: true, pq: splitAsk(3, splitOutline(2, [{ id: 'R-sec-1', role: 'Legal' }])), still: 'D-split-refused',
+    want: splitStepStop({ n: 2, refused: true, revisable: true }) },
+  { name: 'split-one', more: true, pq: splitAsk(4, splitOutline(1)), still: 'D-split-one-run', want: splitStepStop({ n: 1, revisable: true }) },
 ];
 const WANT = Object.fromEntries(WORDINGS.map((w) => [w, describeStop(STOP, { check: CHECK, plain: w === 'plain', runTitle: RUN_TITLE })]));
 log(`server ${base} · feature ${feature.id} · run ${RUN_ID}`);
@@ -407,6 +477,88 @@ for (const sc of RUN_SCENARIOS) {
     }
   }
 }
+// ---- slice 9: the step stops, in the card that draws them.
+const STEP_ROOT = { 'feature-page': '#group-detail .gpage', 'chat-card': '.chat-rc', 'run-page': '#run-detail .rd-questions',
+  'run-panel': '[data-chat-panel] .crp-host > .rd' };
+const STEP_HASH = { 'feature-page': `#feature/${feature.id}`, 'chat-card': `#chat/${STEP_THREAD.id}`, 'run-page': `#running/${RUN_ID}`, 'run-panel': `#chat/new/run/${RUN_ID}` };
+const stepRow = (surface) => `(() => { ${VIS} const roots = vis(document.querySelectorAll(${JSON.stringify(STEP_ROOT[surface])}));
+  for (const r of roots) { const row = vis(r.querySelectorAll('.qpanel .stopa-actions'))[0]; if (row) return row; } return null; })()`;
+const MEASURE_STEP = (surface) => `(() => { ${VIS}
+  const row = ${stepRow(surface)};
+  const panel = row.closest('.qpanel');
+  const card = (panel.closest('.chat-rc') || panel).getBoundingClientRect();
+  const parts = [panel.querySelector('.ask-mcard-title'), ...row.children].filter(Boolean);
+  const outside = parts.filter((p) => { const q = p.getBoundingClientRect(); return q.left < Math.max(card.left, 0) - 1 || q.right > Math.min(card.right, window.innerWidth) + 1; })
+    .map((p) => p.className || p.tagName);
+  const off = [...row.querySelectorAll('[aria-disabled="true"]')].map((b) => ({ text: b.textContent, title: b.title, desc: b.getAttribute('aria-description') }));
+  const se = document.scrollingElement;
+  return { title: panel.querySelector('.ask-mcard-title')?.textContent || null, primaries: vis(panel.querySelectorAll('.btn-primary')).map((b) => b.textContent),
+    main: row.querySelector('.stopa-main')?.textContent || null, other: row.querySelector('.stopa-other')?.textContent || null,
+    then: row.querySelector('.stopa-then')?.textContent || null, more: !!row.querySelector('.plan-more'), off, outside,
+    scrollWidth: se.scrollWidth, clientWidth: se.clientWidth }; })()`;
+const OPEN_MORE = (surface) => `(() => { const b = (${stepRow(surface)})?.querySelector('.plan-more'); if (!b) return null; b.click();
+  return [...document.querySelectorAll('.wfv-menu .wfv-menu-item')].map((x) => x.textContent); })()`;
+async function axOf(surface, sel) {
+  const { result } = await cdp('Runtime.evaluate', { expression: `(${stepRow(surface)})?.querySelector(${JSON.stringify(sel)})` });
+  if (!result.objectId) return null;
+  const { nodes } = await cdp('Accessibility.getPartialAXTree', { objectId: result.objectId, fetchRelatives: false });
+  return { role: nodes[0].role?.value, name: nodes[0].name?.value, description: nodes[0].description?.value ?? null };
+}
+const stepShots = [];
+for (const sc of STEP_SCENARIOS) {
+  runs.get(RUN_ID).pendingQuestion = sc.pq;
+  const leadOf = sc.lead || 'architect';
+  if (leadOf !== lead) { await send('PUT', '/api/answerer', { lead: leadOf }); lead = leadOf; }
+  const plain = leadOf === 'product';
+  const want = describeStop(sc.want, { plain });
+  const label = `${sc.name}${plain ? '-product' : ''}`;
+  const grid = [...THEMES.flatMap((theme) => WIDTHS.map((w) => ({ surface: 'feature-page', theme, w }))),
+    ...(sc.surfaces || []).map((surface) => ({ surface, theme: 'light', w: 1280 })), ...(sc.openMenu ? [{ surface: 'feature-page', theme: 'light', w: 1280, menu: true }] : [])];
+  for (const { surface, theme, w, menu } of grid) {
+    await width(w);
+    const where = `step ${label} ${surface} ${theme} ${w}px${menu ? ' ⋯' : ''}`;
+    turn += 1;
+    await open(`${base}/?s=${turn}${STEP_HASH[surface]}`);
+    await ev(SKIP_WELCOME);
+    await setTheme(theme);
+    // The feature page and the Chat card list run 3's ask as a closed line: open it, as for the run stops.
+    if (surface === 'feature-page' || surface === 'chat-card') {
+      const LINE = 'li.chat-rc-stop[data-run="3"] button.chat-rc-stop-line';
+      await waitFor(`(() => { ${VIS} return vis(document.querySelectorAll(${JSON.stringify(STEP_ROOT[surface])})).some((r) =>
+        vis(r.querySelectorAll('.qpanel .stopa-actions')).length > 0 || vis(r.querySelectorAll(${JSON.stringify(LINE)})).length > 0); })()`,
+      `${where}: the ask or its line`);
+      await ev(`(() => { ${VIS} const r = vis(document.querySelectorAll(${JSON.stringify(STEP_ROOT[surface])}))[0];
+        if (!r || vis(r.querySelectorAll('.qpanel .stopa-actions')).length) return 0;
+        const b = vis(r.querySelectorAll(${JSON.stringify(LINE)}))[0]; if (b) b.click(); return b ? 1 : 0; })()`);
+    }
+    const name = `stop-anatomy-step-${label}-${surface}-${theme}-${w}${menu ? '-menu' : ''}`;
+    if (!(await waitFor(`(() => { const r = ${stepRow(surface)}; return !!r && r.closest('.qpanel').querySelector('.ask-mcard-title')?.textContent === ${JSON.stringify(want.title)}; })()`,
+      `${where}: the title in its card`, 20000))) { await shot(`${name}-missing.png`); continue; }
+    await ev('document.querySelectorAll(".toast-x").forEach((x) => x.click()); window.scrollTo(0, 0); document.activeElement?.blur?.(); 0');
+    await sleep(300);
+    const m = await ev(MEASURE_STEP(surface));
+    // The ask sits below the fold on a long page: bring its card into view before the ⋯ opens and the shot.
+    await ev(`(() => { (${stepRow(surface)})?.closest('.qpanel')?.scrollIntoView({ block: 'center' }); return 0; })()`);
+    await sleep(200);
+    const items = sc.menu || menu ? await ev(OPEN_MORE(surface)) : null;
+    const offAx = sc.offOther ? await axOf(surface, '.stopa-other') : null;
+    results.measures.push({ step: label, surface, theme, width: w, ...m, menu: items, offAx });
+    check(m.primaries.length === (want.main ? 1 : 0) && (!want.main || m.primaries[0] === want.main.label), `${where}: the one main (${JSON.stringify(m.primaries)})`);
+    check(m.other === (want.other ? want.other.label : null), `${where}: the other button (${m.other})`);
+    check(sc.thenAny ? /^Then: the (prototype is offered|runs are proposed)\. A requirement can still change later\.$/.test(m.then || '')
+      : m.then === (want.then ? `Then: ${want.then}` : null), `${where}: the Then line (${m.then})`);
+    if (sc.menu) check(JSON.stringify(items) === JSON.stringify(sc.menu), `${where}: the ⋯ items (${JSON.stringify(items)})`);
+    else if (!menu) check(m.more === !!sc.more, `${where}: ${sc.more ? 'its ⋯ closes the row' : 'no ⋯'}`);
+    if (sc.offOther) check(offAx && offAx.description === sc.offOther && m.off.length === 1 && m.off[0].title === sc.offOther,
+      `${where}: the off Agree says why as tooltip and AX description (${JSON.stringify(offAx)})`);
+    check(m.outside.length === 0, `${where}: inside its card (${m.outside.join(', ')})`);
+    if (w === 360) check(m.scrollWidth <= m.clientWidth, `${where}: no horizontal scroll (scrollWidth ${m.scrollWidth} <= clientWidth ${m.clientWidth})`);
+    if (plain) check(!/R-[a-z]+-\d/.test([m.title, m.main, m.other].join(' ')), `${where}: no requirement id in plain`);
+    await sleep(200);
+    stepShots.push({ label, surface, theme, w, still: sc.still, file: await shot(`${name}.png`) });
+    if (items) await ev('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); 0');
+  }
+}
 check(errors.length === 0, `no page exceptions (${errors.slice(0, 3).join(' | ')})`);
 
 // ---- the proof: each shot beside its still (the layout reference for the four parts' placement, not the words).
@@ -426,6 +578,11 @@ const md = ['# Stop anatomy proof', '', `Verdict: ${failed ? `FAIL (${failed})` 
   'no still to pair; stopped-failed reuses the stopped still.', '',
   '| Scenario | Theme | Width | App shot | Still |', '|---|---|---|---|---|',
   ...runShots.map(({ sc, theme, w, file }) => `| ${sc.name} | ${theme} | ${w} | ${path.basename(file)} | ${sc.still ? `${STILLS ? `${STILLS}/` : ''}${sc.still}-${theme}.png` : 'no still to pair'} |`),
+  '', '## The step stops (slice 9)', '',
+  'Each step row beside its still, light and dark (the Start still is one per theme). The mock\'s sample content, its',
+  'screen count before a build and its visible reason line are not built; a follow-up is never a ticket.', '',
+  '| Step | Surface | Theme | Width | App shot | Still |', '|---|---|---|---|---|---|',
+  ...stepShots.map((x) => `| ${x.label} | ${x.surface} | ${x.theme} | ${x.w} | ${path.basename(x.file)} | ${STILLS ? `${STILLS}/` : ''}${x.still}-${x.theme}.png |`),
   '', '## Checks', '', ...results.checks.map((c) => `- ${c.ok ? 'ok' : 'FAIL'} ${c.what}`), ''];
 await writeFile(path.join(SHOTS, 'stop-anatomy-proof.md'), md.join('\n'));
 writeLog(failed ? 'fail' : 'pass');

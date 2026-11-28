@@ -22,7 +22,10 @@ export function swapOpen(b, region, cancel, onOpen, onClose) {
   b.setAttribute('aria-expanded', 'false');
   const show = (open) => { region.hidden = !open; b.hidden = open; b.setAttribute('aria-expanded', String(open)); };
   b.addEventListener('click', () => { show(true); if (onOpen) onOpen(); });
-  cancel.addEventListener('click', (e) => { e.stopPropagation(); show(false); if (onClose) onClose(); b.focus(); });
+  // A repainted row wires the same `cancel` to its new button: the earlier button's listener goes.
+  if (cancel.__swapClose) cancel.removeEventListener('click', cancel.__swapClose);
+  cancel.__swapClose = (e) => { e.stopPropagation(); show(false); if (onClose) onClose(); b.focus(); };
+  cancel.addEventListener('click', cancel.__swapClose);
   return b;
 }
 

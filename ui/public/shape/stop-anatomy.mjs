@@ -1,7 +1,9 @@
 // ui/public/shape/stop-anatomy.mjs — the action row of a described stop (docs/design-system.md "Stop anatomy"): the
 // "Then: …" line, at most one other button and the one main button, in that order, from the shared description
 // (src/shared/shape/stop-description.mjs). An off main button stays focusable and says why in its tooltip and
-// aria-description, never in a visible line. The row keeps `.plan-actions`, the foot the focus rule reads.
+// aria-description, never in a visible line; so does an off other button (slice 9: Agree while a requirement check
+// fails), which keeps the Then line, since only an off main drops it. `more` (a card's ⋯) closes the row, after the
+// main button. The row keeps `.plan-actions`, the foot the focus rule reads.
 
 function rowButton(doc, cls, text, onClick, off = null) {
   const b = doc.createElement('button');
@@ -20,8 +22,9 @@ function rowButton(doc, cls, text, onClick, off = null) {
   return b;
 }
 
-/** The action row for `desc` ({then, main, other, offReason}); `onMain` / `onOther` answer the stop. */
-export function renderStopActions(doc, desc, { onMain = () => {}, onOther = () => {} } = {}) {
+/** The action row for `desc` ({then, main, other, offReason}; `other.offReason` turns the other button off);
+ *  `onMain` / `onOther` answer the stop, `more` is appended last. */
+export function renderStopActions(doc, desc, { onMain = () => {}, onOther = () => {}, more = null } = {}) {
   const row = doc.createElement('div');
   row.className = 'plan-actions stopa-actions';
   const off = desc.main && desc.offReason ? desc.offReason : null;
@@ -33,8 +36,9 @@ export function renderStopActions(doc, desc, { onMain = () => {}, onOther = () =
     then.append(strong, ` ${desc.then}`);
     row.appendChild(then);
   }
-  if (desc.other) row.appendChild(rowButton(doc, 'btn-quiet stopa-other', desc.other.label, onOther));
+  if (desc.other) row.appendChild(rowButton(doc, 'btn-quiet stopa-other', desc.other.label, onOther, desc.other.offReason || null));
   if (desc.main) row.appendChild(rowButton(doc, 'btn-primary stopa-main', desc.main.label, onMain, off));
   else row.dataset.noPrimary = '';
+  if (more) row.appendChild(more);
   return row;
 }
