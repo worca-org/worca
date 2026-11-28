@@ -1454,3 +1454,63 @@ test('feature card tiles: only the card with tiles is a container; at 520px they
   assert.deepEqual(values.filter(({ p }) => /^(?:animation|transition|box-shadow|text-shadow|filter)/.test(p)).map(({ r, p, v }) => where(r, `${p}:${v}`)), [], 'still');
   assert.deepEqual(own.filter((r) => /data-theme|prefers-color-scheme/.test(`${r.sel} ${r.media}`)).map((r) => where(r, 'theme rule')), [], 'the tokens switch the theme');
 });
+
+// ---- Stop anatomy (R-arch-1): its guide entry; the stopa- classes live in shape-it.css only, tokens only, still ----
+const STOPA_MODULE = 'ui/public/shape/stop-anatomy.mjs';
+const STOPA_HEADING = '### Stop anatomy (checked)';
+const STOPA_OWN = ['stopa-actions', 'stopa-then', 'stopa-main', 'stopa-other'];
+// The two buttons are hooks on the shared .btn: a guide row each, no rule of their own.
+const STOPA_HOOKS = ['stopa-main', 'stopa-other'];
+const STOPA_SHARED = ['plan-actions', 'btn', 'btn-primary', 'btn-quiet'];
+const cssFiles = () => walk(join(ROOT, 'ui/public')).filter((f) => f.endsWith('.css'));
+
+test('gallery: Stop anatomy: stop-anatomy.mjs has its guide entry', async () => {
+  const missing = [];
+  const guide = readFileSync(GUIDE, 'utf8');
+  const at = guide.indexOf(`\n${STOPA_HEADING}\n`);
+  const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
+  if (at < 0) missing.push(`guide: the section "${STOPA_HEADING}"`);
+  else if (at < guide.indexOf('\n### Role row (checked)\n')) missing.push('guide: the section comes after "Role row (checked)"');
+  for (const file of [STOPA_MODULE, 'test/ui-shape-stop-anatomy.test.mjs', 'ui/public/shape/step-card.mjs', 'src/shared/shape/stop-description.mjs']) {
+    if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
+  }
+  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
+  for (const [what, re] of [['"Then:"', /Then:/], ['aria-disabled', /aria-disabled/], ['aria-description', /aria-description/],
+    ['at most one other button', /at most one/i], ['the 360px rule', /360/], ['--ink-2', /--ink-2(?![-\w])/]]) {
+    if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
+  }
+  // The classes the real painter emits.
+  const emitted = new Set();
+  try {
+    const { renderStopActions } = await import(`../${STOPA_MODULE}`);
+    const doc = new JSDOM('<!doctype html><body></body>').window.document;
+    const desc = { main: { label: 'Main', value: 'a' }, then: 'it goes on.', other: { label: 'Other', value: 'b' }, offReason: null };
+    for (const d of [desc, { ...desc, offReason: 'Blocked' }]) {
+      const row = renderStopActions(doc, d, { onMain: () => {}, onOther: () => {} });
+      for (const el of [row, ...row.querySelectorAll('*')]) {
+        if (el.tagName === 'STRONG' && el.hasAttribute('class')) missing.push('painter: the "Then:" <strong> has no class');
+        for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c) emitted.add(c);
+      }
+    }
+  } catch (e) { missing.push(`module: ${STOPA_MODULE} does not paint (${e.message.split('\n')[0]})`); }
+  for (const c of STOPA_OWN) if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
+  for (const c of new Set([...STOPA_OWN, ...[...emitted].filter((x) => !STOPA_SHARED.includes(x))])) {
+    if (!new RegExp(`^\\|[^|\\n]*\\|\\s*\`\\.${c}\`\\s*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
+    if (!STOPA_HOOKS.includes(c) && !ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('.stopa-* rules: in shape-it.css only, tokens only, still; .stop-actions keeps its one rule', () => {
+  const found = cssFiles().flatMap((f) => rules(readFileSync(f, 'utf8')).map((r) => ({ ...r, file: rel(f) })));
+  const own = found.filter((r) => /\.stopa-/.test(r.sel));
+  assert.ok(own.length > 0, 'the .stopa-* rules exist');
+  assert.deepEqual([...new Set(own.map((r) => r.file))], ['ui/public/shape/shape-it.css']);
+  assert.deepEqual(found.filter((r) => /\.stop-actions(?![-\w])/.test(r.sel)).map((r) => r.file), ['ui/public/runs/running-detail-tab.css']);
+  const values = own.flatMap((r) => decls(r.body, '[\\w-]+').map(([p, v]) => ({ r, p, v })));
+  assert.deepEqual(values.filter(({ v }) => /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(|(?<![-\w])(?:white|black)(?![-\w])/i.test(v))
+    .map(({ r, p, v }) => `${r.file} ${r.sel} ${p}:${v}`), [], 'no raw colour');
+  assert.deepEqual(values.filter(({ p }) => /^(?:animation|transition|box-shadow|text-shadow|filter)/.test(p))
+    .map(({ r, p, v }) => `${r.file} ${r.sel} ${p}:${v}`), [], 'still');
+  assert.deepEqual(own.filter((r) => /data-theme|prefers-color-scheme|data-rail|stillhet/i.test(`${r.sel} ${r.media}`)).map((r) => r.sel), [], 'classic tokens, no theme rule');
+});

@@ -631,3 +631,165 @@ test('R-ux-4: without `findings` (flag off) the answerable gate stop draws 0 iss
   assert.equal($$('.issues, .plan-checks').length, 0);
   assert.equal($$('.btn-primary').length, 1);
 });
+
+// ── A described stop (the plan check): one anatomy from the shared description, only when the host asks (`describe`) ──
+const P_TITLE = 'Your turn: run 4\'s plan failed 2 of 5 checks';
+const P_PLAIN = { describe: true, findings: true, plain: true, runTitle: 'Run 4 · Secrets and the CI send check' };
+const payloadOf = (pq, value) => pq.stop.options.find((o) => o.value === value).payload;
+
+test('a described plan stop: the description title heads the card, then the findings list and the action row; no tiles, no question text', () => {
+  const { panel, $, $$ } = mountStop(P_STOP, { describe: true, findings: true });
+  assert.equal($$('.ask-mcard-title').length, 1);
+  assert.equal($('.ask-mcard-title').textContent, P_TITLE, 'the counts are pq.plan.check\'s: 3 of 5, however many items fail');
+  assert.equal($('.ask-mcard-kind').textContent, 'Plan');
+  assert.equal($$('.qopt').length, 0);
+  assert.equal(panel.textContent.includes(P_STOP.stop.text), false, 'the title already says it');
+  assert.deepEqual(texts($$('.plan-check-row .plan-check-label')), ['Has tests']);
+  assert.equal($$('.stopa-actions').length, 1);
+  assert.ok(precedes($('.step-head'), $('.plan-checks')) && precedes($('.plan-checks'), $('.stopa-actions')), 'head, findings, action row');
+  assert.equal($('.stopa-then').textContent, 'Then: the Planner rewrites the plan, then the run builds.');
+  assert.deepEqual(texts($$('button')), ['Build run 4\'s plan as it is', 'Re-plan run 4 for the 2 failed checks']);
+  assert.deepEqual(texts($$('.btn-primary')), ['Re-plan run 4 for the 2 failed checks']);
+  assert.equal(questionFocusTarget(panel), $('.stopa-main'));
+});
+
+test('a described plan stop reads plain for a plain lead, with the run\'s own title and no run number or requirement id', () => {
+  const { panel, $, $$ } = mountStop(P_STOP, P_PLAIN);
+  assert.equal($('.ask-mcard-title').textContent, 'Your turn: the plan of Secrets and the CI send check failed 2 of 5 checks');
+  assert.deepEqual(texts($$('button')), ['Build the plan as it is', 'Re-plan it for the 2 failed checks']);
+  for (const el of [$('.ask-mcard-title'), $('.stopa-actions')]) {
+    assert.doesNotMatch(el.textContent, /\brun \d/i);
+    assert.doesNotMatch(el.textContent, /R-[a-z]+-\d/);
+  }
+  assert.equal(panel.querySelectorAll('.qopt').length, 0);
+});
+
+test('a described plan stop on the run page keeps the head\'s one-column marker', () => {
+  const { panel } = mountStop(P_STOP, { describe: true, findings: true, runPage: true });
+  assert.ok(panel.firstElementChild.matches('.ask-mcard-head[data-stop]'));
+  assert.equal(panel.querySelector('.ask-mcard-title').textContent, P_TITLE);
+});
+
+test('a described plan stop whose check could not run says so, from pq.plan.check', () => {
+  const pq = { id: 'plan-nocheck', kind: 'plan', plan: { round: 1, check: null }, stop: planStop({ run: 4, check: null }) };
+  const { $, $$ } = mountStop(pq, { describe: true, findings: true });
+  assert.equal($('.ask-mcard-title').textContent, 'Your turn: run 4\'s plan check could not run');
+  assert.deepEqual(texts($$('button')), ['Build run 4\'s plan as it is', 'Re-plan run 4']);
+});
+
+test('R-arch-8: main posts the revise option\'s payload and other the approve option\'s, as today', async () => {
+  for (const deps of [{ describe: true, findings: true }, P_PLAIN, { describe: true, findings: true, runPage: true }]) {
+    const main = mountStop(P_STOP, deps);
+    main.$('.stopa-main').click();
+    await flush();
+    assert.deepEqual(main.posts, [payloadOf(P_STOP, 'revise')]);
+    assert.deepEqual(main.posts[0], planStop({ run: 4, check: { ok: false, passed: 3, total: 5, items: [] } }).options[0].payload);
+    const other = mountStop(P_STOP, deps);
+    other.$('.stopa-other').click();
+    await flush();
+    assert.deepEqual(other.posts, [{ decision: 'approve' }]);
+  }
+});
+
+test('a described stop ignores a tile pick: there are no tiles, and main still answers with its own option', async () => {
+  const { $, posts } = mountStop(P_STOP, { describe: true, findings: true, pick: 'approve' });
+  assert.equal($('.stopa-main').textContent, 'Re-plan run 4 for the 2 failed checks');
+  $('.stopa-main').click();
+  await flush();
+  assert.deepEqual(posts, [payloadOf(P_STOP, 'revise')]);
+});
+
+test('a described stop sends one answer at a time and never sets its buttons disabled meanwhile', async () => {
+  let release;
+  const { panel, $, posts } = mountStop(P_STOP, { describe: true, findings: true }, () => new Promise((r) => { release = r; }));
+  $('.stopa-main').click();
+  await flush();
+  assert.deepEqual([$('.stopa-main').disabled, $('.stopa-other').disabled], [false, false]);
+  $('.stopa-main').click();
+  $('.stopa-other').click();
+  await flush();
+  assert.deepEqual(posts, [payloadOf(P_STOP, 'revise')]);
+  assert.equal(panel.__stopBusy, true, 'a refused second press leaves the first post marked in flight');
+  let repaints = 0;
+  panel.__stopRepaint = () => { repaints += 1; };
+  panel.__stopStale = true;                     // app.js repaintOpenStops skipped this panel while busy
+  release(true);
+  await flush();
+  assert.equal(panel.__stopBusy, false);
+  assert.equal(repaints, 1, 'the skipped repaint is replayed once the post settles');
+  assert.equal(panel.__stopStale, false);
+});
+
+test('a described stop\'s failed send reads "Not sent: …" and keeps the focus on the pressed button', async () => {
+  const proto = doc.defaultView.HTMLButtonElement.prototype;
+  const desc = Object.getOwnPropertyDescriptor(proto, 'disabled');
+  // Chromium blurs a focused button when it is disabled; jsdom's blur() skips a disabled one, so blur first.
+  Object.defineProperty(proto, 'disabled', { configurable: true, get() { return desc.get.call(this); },
+    set(v) { if (v) this.blur(); desc.set.call(this, v); } });
+  try {
+    for (const sel of ['.stopa-main', '.stopa-other']) {
+      let panel = null;
+      const card = mountStop(P_STOP, { describe: true, findings: true }, async () => {
+        for (const b of panel.querySelectorAll('button')) b.disabled = true;     // setPanelBusy(r, true)
+        await flush();
+        for (const b of panel.querySelectorAll('button')) b.disabled = false;    // the failure re-enables
+        return 'the server answered 500';
+      });
+      panel = card.panel;
+      const pressed = card.$(sel);
+      assert.ok(pressed, sel);
+      pressed.focus();
+      pressed.click();
+      await flush(); await flush();
+      assert.equal(card.$('.plan-err').textContent, 'Not sent: the server answered 500', sel);
+      assert.equal(card.$('.plan-err').hidden, false);
+      assert.equal(doc.activeElement, pressed, sel);
+      assert.equal(card.$(sel), pressed, 'the same button, not a rebuilt one');
+    }
+  } finally { Object.defineProperty(proto, 'disabled', desc); }
+});
+
+test('a described stop a held answer was refused for says why, once, above its action row', () => {
+  const reason = 'runs 2 and 3 clash in src/a.mjs';
+  const { $, $$ } = mountStop(P_STOP, { describe: true, findings: true, refused: reason });
+  const alerts = $$('.plan-err:not([hidden])');
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].getAttribute('role'), 'alert');
+  assert.equal(alerts[0].textContent, `Not sent: ${reason}`);
+  assert.ok(precedes(alerts[0], $('.stopa-actions')));
+});
+
+test('R-arch-9: without `describe` the same plan stop draws today\'s two tiles and the "Re-plan" go label', () => {
+  for (const deps of [{}, { findings: true }, { findings: true, runPage: true }]) {
+    const { panel, $, $$ } = mountStop(P_STOP, deps);
+    assert.equal($$('.qopt').length, 2, JSON.stringify(deps));
+    assert.deepEqual(texts($$('.btn-primary')), ['Re-plan']);
+    assert.equal($('.ask-mcard-title').textContent, P_STOP.stop.head);
+    assert.equal($$('.stopa-actions').length, 0);
+    assert.equal(panel.textContent.includes(P_STOP.stop.text), true);
+  }
+});
+
+test('R-qa-11: with `describe`, gate, concern and outline stops still draw their tiles', () => {
+  for (const pq of [G_STOP, C_STOP, outlineStop('plan-outline-described')]) {
+    const { $, $$ } = mountStop(pq, { describe: true, findings: true });
+    assert.equal($$('.qopt').length, 2, pq.id);
+    assert.equal($('.ask-mcard-title').textContent, pq.stop.head);
+    assert.equal($$('.stopa-actions').length, 0);
+  }
+});
+
+test('with `describe`, a held answer, the read-only panel and the Verifier\'s gaps keep their own drawing', async () => {
+  const held = mountStop(P_STOP, { describe: true, findings: true, held: { value: 'revise' } });
+  assert.equal(held.$$('button, .ask-mcard-title, .stopa-actions').length, 0);
+  assert.equal(held.$('.chat-rc-log-text').textContent, 're-plan · decided by you');
+  const readOnly = mountStop(P_STOP, { describe: true, readOnly: true });
+  assert.equal(readOnly.$$('button, .ask-mcard-title, .stopa-actions').length, 0);
+  assert.equal(readOnly.$$('.plan-checks').length, 1);
+  const { verifyStop } = await import('../src/shared/shape/verifier.mjs');
+  const pq = { id: 'verify-described', kind: 'gate', nodeId: 'n_verify', issues: [],
+    stop: verifyStop({ gaps: [{ id: 'R-po-2', why: 'no email' }], round: 1, fixCycles: 2 }) };
+  const gaps = mountStop(pq, { describe: true, findings: true });
+  assert.equal(gaps.$$('.qpanel[data-kind="gaps"]').length, 1);
+  assert.equal(gaps.$$('.stopa-actions').length, 0);
+});

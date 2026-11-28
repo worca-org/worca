@@ -15,6 +15,8 @@ import { noteTitle } from '../../../src/shared/shape/outline-note.mjs';
 import { paintFeatureLog } from './feature-card.mjs';
 import { renderChangeRule } from './req-change.mjs';
 import { effortOn } from './effort-word.mjs';
+import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
+import { renderStopActions } from './stop-anatomy.mjs';
 
 export const SEND_FAILED = 'Could not send your answer. Try again.';
 const CHIP = { care: 'Start', prototype: 'Prototype', clarify: 'Clarify', plan: 'Plan', outline: 'Runs', gate: 'Gate', recovery: 'Recovery' };
@@ -290,6 +292,9 @@ function renderStopCard(panel, pq, deps) {
     if (list) panel.appendChild(list);
     return;
   }
+  // Run 7 (brief D1 to D4): with small runs on (`describe`), a stop the shared description knows draws its anatomy.
+  const desc = deps.describe
+    ? describeStop(stop, { plain: !!deps.plain, runTitle: deps.runTitle || '', check: pq.plan?.check ?? null }) : null;
   // A held answer is one finished-step row (the feature card's step log row), with no head, chip or box: the row's
   // own text is the only "Run 8" in the stop's area (owner review d0ab08b1b).
   const held = deps.held && stop.options.find((o) => o.value === deps.held.value);
@@ -300,7 +305,7 @@ function renderStopCard(panel, pq, deps) {
     paintFeatureLog(doc, log, [{ key: `stop-${pq.id}`, run: stop.run, text: stopDoneText(stop, held.payload).replace(/^Run \d+: /, '') }]);
     panel.appendChild(log);
   } else {
-    const head = panel.appendChild(stepHead(doc, deps.title, deps.chip));
+    const head = panel.appendChild(stepHead(doc, desc ? desc.title : deps.title, deps.chip));
     if (deps.runPage) head.dataset.stop = '';                // shape-it.css: one column from the first paint
   }
   if (held) return;
@@ -317,6 +322,7 @@ function renderStopCard(panel, pq, deps) {
     panel.appendChild(q);
     return;
   }
+  if (desc) { renderDescribedStop(panel, pq, deps, desc); return; }
   const optionOf = (v) => stop.options.find((o) => o.value === v) || stop.options.find((o) => o.value === stop.pick);
   const q = buildChatQuestion(doc, {
     id: `stop-${pq.id}`, heading: stop.head, head: false, numbers: false,
@@ -364,6 +370,37 @@ function renderStopCard(panel, pq, deps) {
     if (opts) opts.before(err); else if (foot) foot.before(err); else q.el.prepend(err);
   }
   panel.appendChild(q.el);
+}
+
+/** A described stop's body under its head: the findings list, a refused held answer's reason, then the action row
+ *  (Then, other, main). Each button posts its option's own payload through the one sender; the tiles and the
+ *  question text are not drawn, as the title already says it. */
+function renderDescribedStop(panel, pq, deps, desc) {
+  const { doc } = deps;
+  const stop = pq.stop;
+  const list = stopFindings(doc, pq, { answerable: true });
+  if (list) panel.appendChild(list);
+  if (deps.refused) {
+    const refused = errLine(doc);
+    refused.textContent = `Not sent: ${deps.refused}`;
+    refused.hidden = false;
+    panel.appendChild(refused);
+  }
+  const err = errLine(doc);
+  const send = stepSender(deps, err);
+  const answer = (part) => () => {
+    const o = part && stop.options.find((x) => x.value === part.value);
+    if (!o) return;
+    // The lead's repaint (app.js repaintOpenStops) skips a panel while its post is in flight and marks it stale; the
+    // first press owns the flag, and a skipped repaint is replayed once that post settles.
+    if (panel.__stopBusy) return;
+    panel.__stopBusy = true;
+    send(o.payload).finally(() => {
+      panel.__stopBusy = false;
+      if (panel.__stopStale) { panel.__stopStale = false; if (typeof panel.__stopRepaint === 'function') panel.__stopRepaint(); }
+    });
+  };
+  panel.append(err, renderStopActions(doc, desc, { onMain: answer(desc.main), onOther: answer(desc.other) }));
 }
 
 /** Gate (cycle limit). deps: { doc, title, chip, wireCopy, tagLevel(el, level), submit, readOnly?, runPage?, findings?, held?, pick?, refused? }. A small runs

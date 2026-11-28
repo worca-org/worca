@@ -847,3 +847,35 @@ test('overview roles guide: the roles, their badge order and count, and narrowin
     /Design · \d+ runs?|\{Role\} · \{n\} runs/, 'Show all', /R-[a-z]+-\d+, R-[a-z]+-\d+ · built/, /\d+ requirements · built/,
     'waiting for you']), []);
 });
+
+// ---- One anatomy for every stop (R-arch-1): the four parts and the plan-check row, then the row for no check ---------
+test('stop anatomy guide: "One anatomy for every stop" gives the four parts, the off reason and the plan-check row in both wordings', () => {
+  const small = DOCS['shape-it-first.md'].text();
+  const at = small.indexOf('\n### One anatomy for every stop\n');
+  assert.ok(at >= 0, 'the heading "### One anatomy for every stop" under Small runs');
+  assert.ok(at > small.indexOf('\n### Open stops on the card\n'), 'after "Open stops on the card"');
+  const part = smallPart('One anatomy for every stop');
+  assert.deepEqual(missing(part, [/Your turn:/, /main button/i, /Then:/, /(?:at most one )?other button/i, /at most one/i,
+    /tooltip/i, /aria-description/,
+    // The plan check, technical and plain (a run number or title may be written as a placeholder or an example).
+    /Your turn: run [^|]{1,20}?['’]s plan failed [^|]{1,40}?checks?/,
+    /Re-plan run [^|]{1,20}? for the [^|]{1,30}?failed checks?/,
+    /Build run [^|]{1,20}?['’]s plan as it is/,
+    /Your turn: the plan of [^|]{1,60}? failed [^|]{1,40}?checks?/,
+    /Re-plan it for the [^|]{1,30}?failed checks?/,
+    'Build the plan as it is',
+    'the Planner rewrites the plan, then the run builds',
+    // The check that could not run.
+    /Your turn: run [^|]{1,20}?['’]s plan check could not run/,
+    /Your turn: the plan check of [^|]{1,60}? could not run/]), []);
+  assert.ok(part.search(/plan check could not run|plan check of [^|]{1,60}? could not run/) > part.search(/plan failed/),
+    'the could-not-run row sits under the plan-check row');
+});
+
+test('design system: the Stop anatomy section names its module, test, description, parts and off state', () => {
+  const part = designPart('Stop anatomy (checked)');
+  assert.ok(part, 'the "### Stop anatomy (checked)" section');
+  assert.deepEqual(missing(part, ['ui/public/shape/stop-anatomy.mjs', 'test/ui-shape-stop-anatomy.test.mjs', 'ui/public/shape/step-card.mjs',
+    'src/shared/shape/stop-description.mjs', '`.stopa-actions`', '`.stopa-then`', '`.stopa-main`', '`.stopa-other`',
+    /Then:/, /at most one/i, 'aria-disabled', 'aria-description', /360/]), []);
+});

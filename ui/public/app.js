@@ -127,6 +127,7 @@ import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsL
 import { paintRunStatus, paintStateLine, stageBarOf, syncActions, pauseResumeOwn, sliceHeadModel } from './run-status-card.mjs';
 import { buildGroupPage, paintGroupPage, runReceipts, groupPrList, showCard } from './group-page.mjs';
 import { overviewLeadOf } from './shape/overview-card.mjs';
+import { createStopLead } from './shape/stop-lead.mjs';
 import { paintGroupShip, resetGroupShip } from './ship-group-dialog.mjs';
 import { setShipDialogOpener, shipReason } from './shape/ship-card.mjs';
 import { pageModel, runCrumbs, paintCrumbs, syncFacts, groupHrefOf } from './run-page-head.mjs';
@@ -6691,7 +6692,7 @@ function askFileUrl(r, pq, index) {
 /** A panel body that owns resources (the workflow graph) registers panel.__dispose; run it before any rebuild. */
 function disposeQpanel(panel) {
   if (panel && typeof panel.__dispose === 'function') { try { panel.__dispose(); } catch { /* never block a repaint */ } }
-  if (panel) panel.__dispose = null;
+  if (panel) { panel.__dispose = null; delete panel.__stopRepaint; }
 }
 /** A34: the paths that destroy panel DOM WITHOUT renderQpanel/clearQpanel (openRunDetail,
  *  closeRunDetail) all go through destroyGraphMounts — dispose there. */
@@ -7303,8 +7304,20 @@ function stopDeps(ctx, pq, panel) {
   const info = r && r.pipelineId ? sliceInfoFor(r.pipelineId, repaint) : null;
   const held = info && info.stop && info.stop.held ? { value: info.stop.value } : null;
   const pick = typeof panel.__stopPick === 'string' ? panel.__stopPick : null;   // the person's pick across a repaint
-  return { readOnly: !small && runScreen, ...(small && runScreen ? { runPage: true } : {}), ...(small ? { findings: true } : {}), ...(held ? { held } : {}), ...(pick ? { pick } : {}),
+  if (small) panel.__stopRepaint = repaint; else delete panel.__stopRepaint;      // run 7: the lead's wording lands later
+  return { readOnly: !small && runScreen, describe: small, plain: small && stopLead.plain(), runTitle: (r && r.title) || '', ...(small && runScreen ? { runPage: true } : {}), ...(small ? { findings: true } : {}), ...(held ? { held } : {}), ...(pick ? { pick } : {}),
     ...(small && info?.stop?.refused ? { refused: info.stop.refused } : {}) };   // slice 3 (D11): why a held answer was not sent
+}
+
+/** Run 7: the one lead the stop cards word themselves for; a change of wording repaints every open stop once. */
+const stopLead = createStopLead({ onChange: repaintOpenStops });
+if (flagOn('shaperSmallRuns')) void stopLead.refresh();
+onFlagChange('shaperSmallRuns', (on) => { if (on) void stopLead.refresh(); });
+function repaintOpenStops() {
+  for (const panel of document.querySelectorAll('.qpanel')) {
+    if (!panel.isConnected || typeof panel.__stopRepaint !== 'function') continue;
+    if (panel.__stopBusy) panel.__stopStale = true; else panel.__stopRepaint();   // a busy panel repaints when its post settles
+  }
 }
 
 /** A stop's held state as read from its slice info (and, slice 3, a refused held answer's reason): '' when neither. */
@@ -36809,7 +36822,7 @@ async function mountGroupPage(host, { route, id, tab, reentered = false, at = ''
       // Shaper slice 4 (D18): the Overview card's wording, read once per mount; technical until a plain lead is known.
       GROUP_PAGE.plain = false;
       GROUP_PAGE.lead = null;
-      if (flagOn('shaperSmallRuns')) void overviewLeadOf().then((p) => { if (GROUP_PAGE.id === id && (p.plain !== GROUP_PAGE.plain || p.lead !== GROUP_PAGE.lead)) { GROUP_PAGE.plain = p.plain; GROUP_PAGE.lead = p.lead; scheduleGroupPagePaint(); } });
+      if (flagOn('shaperSmallRuns')) void overviewLeadOf().then((p) => { stopLead.set(p); if (GROUP_PAGE.id === id && (p.plain !== GROUP_PAGE.plain || p.lead !== GROUP_PAGE.lead)) { GROUP_PAGE.plain = p.plain; GROUP_PAGE.lead = p.lead; scheduleGroupPagePaint(); } });
       // F47: a replaced feature id carries on as the newest one; the route answers the current id, or 404.
       GROUP_PAGE.resolving = true;
       const ticket = groupFeatureTicket();

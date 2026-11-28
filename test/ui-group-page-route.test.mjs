@@ -755,8 +755,15 @@ test('item 6: a stop on the feature page marks its slot; one primary, the bar of
     assert.equal(slot.querySelectorAll('.ask-mcard-title').length, 1);
     const bar = shownButtons(gp.querySelector('.gpage-actions')).map((b) => b.textContent);
     const primaries = shownButtons(gp).filter((b) => b.classList.contains('btn-primary')).map((b) => b.textContent);
-    if (flag) { assert.deepEqual(bar, []); assert.deepEqual(primaries, ['Re-plan']); }
-    else assert.ok(bar.length >= 1, 'dev\'s bar keeps its answer');
+    // Flag on: the plan-check stop from the shared description. Flag off: its two tiles and the "Re-plan" go label.
+    assert.equal(slot.querySelector('.ask-mcard-title').textContent, flag ? 'Your turn: run 2\'s plan failed 5 of 8 checks' : P_STOP.stop.head);
+    assert.equal(slot.querySelectorAll('.qopt').length, flag ? 0 : 2, `flag ${flag}`);
+    assert.equal(slot.querySelectorAll('.stopa-main').length, flag ? 1 : 0, `flag ${flag}`);
+    if (flag) { assert.deepEqual(bar, []); assert.deepEqual(primaries, ['Re-plan run 2 for the 5 failed checks']); }
+    else {
+      assert.ok(bar.length >= 1, 'dev\'s bar keeps its answer');
+      assert.deepEqual(shownButtons(slot).filter((b) => b.classList.contains('btn-primary')).map((b) => b.textContent), ['Re-plan']);
+    }
     gp.querySelector('.gpage-more').dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true }));
     await ctx.settle(6);
     const items = [...ctx.window.document.querySelectorAll('[role^="menuitem"]')].map((x) => x.textContent.trim());
@@ -924,17 +931,18 @@ test('the open, unanswered stop is the page\'s question, whichever member is cur
   await ctx.settle(12);
   const slot = pageOf(ctx).querySelector('.gpage-question');
   assert.equal(slot.hidden, false, 'run 2\'s question is on the page');
-  assert.ok(slot.textContent.includes('Run 2 · the plan check did not pass'));
+  assert.ok(slot.textContent.includes('Your turn: run 2\'s plan failed 5 of 8 checks'));
   // Run 1 stops too: the question on screen is not swapped under the person.
   ctx.dispatch({ type: 'question', runId: 'r1', ...stopOf(1) });
   await ctx.settle(8);
-  assert.ok(slot.textContent.includes('Run 2 · the plan check did not pass'));
+  assert.ok(slot.textContent.includes('Your turn: run 2\'s plan failed 5 of 8 checks'));
   // Run 2's answer is held: run 1's open stop takes the place.
   members = [live(1, false), live(2, true)];
   ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
   await ctx.settle(12);
-  assert.ok(slot.textContent.includes('Run 1 · the plan check did not pass'), slot.textContent);
-  assert.equal(slot.querySelectorAll('.qopt').length, P_STOP.stop.options.length, 'a member run\'s stop draws its tiles');
+  assert.ok(slot.textContent.includes('Your turn: run 1\'s plan failed 5 of 8 checks'), slot.textContent);
+  assert.equal(slot.querySelectorAll('.qopt').length, 0, 'a member run\'s plan-check stop draws no tiles');
+  assert.equal(slot.querySelectorAll('.stopa-main').length, 1, 'it draws the one anatomy');
   clickOn(ctx, slot.querySelector('.btn-primary'));
   await ctx.settle(6);
   assert.deepEqual(posts.map((x) => [x.runId, x.id]), [['r1', 'plan-1']]);

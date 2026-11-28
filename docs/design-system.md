@@ -445,6 +445,31 @@ pressed state and the focus carry it.
 | narrowed line | `.gpage-narrow-line` | the polite live region: "Design · 2 runs", empty when nothing is narrowed |
 | show all | `.gpage-narrow-all` | the quiet `btn btn-sm btn-quiet` that clears the filter, only while narrowed |
 
+### Stop anatomy (checked)
+One anatomy for every open stop of a marked run, on every surface that draws it (the feature's chat card, the feature
+page's open stop, the run page and its side panel). The words come from one shared description,
+`src/shared/shape/stop-description.mjs` (`describeStop`, `STOP_DESCRIBERS`); the action row is painted by
+`ui/public/shape/stop-anatomy.mjs` (`renderStopActions`), hosted by `ui/public/shape/step-card.mjs`, and tested by
+`test/ui-shape-stop-anatomy.test.mjs`. A stop the description does not know yet draws its question as before.
+
+Four parts: the head's title "Your turn: …"; one main button named by its result; a "Then: …" line in the action row,
+left of the buttons; at most one other button. In the DOM the row reads Then, other, main, so Tab reaches the other
+button first and the focus rule lands on the main one. "Then:" is a class-less `<strong>`, the sentence follows in
+`--ink-2`. The row wraps: at 360px the Then line goes above the buttons, with no horizontal scroll.
+
+Off: a main button that cannot answer yet carries `aria-disabled="true"` (never the `disabled` attribute), stays in the
+tab order, posts nothing, and gives its reason as its tooltip (`title`) and its `aria-description`, never as a visible
+line; no Then line is drawn while it is off. Each button posts the stop option its description names, so the answers are
+the stop's own. No new colour, no motion, no theme rule; the buttons are the shared `.btn`, `.btn-primary` and
+`.btn-quiet`, in the shared `.plan-actions` foot.
+
+| Part | Class | Means |
+|---|---|---|
+| action row | `.stopa-actions` | the row (with `.plan-actions`): wraps, aligned to the end, 8px gap |
+| then | `.stopa-then` | "Then: …", the room left of the buttons, in `--ink-2`; above the buttons when narrow |
+| main | `.stopa-main` | the one primary, named by its result; a hook on the shared `.btn-primary` |
+| other | `.stopa-other` | at most one quiet button; a hook on the shared `.btn-quiet` |
+
 ### Gap question
 The Verifier's question when a round finds gaps: one question per gap, before any run is added. The module is
 `ui/public/shape/gap-question.mjs` (`buildGapQuestion`), tested by `test/ui-shape-gap-question.test.mjs`; the step card

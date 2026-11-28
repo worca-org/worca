@@ -176,7 +176,8 @@
 .chat-rc-stop-q{flex:1 1 100%;min-width:0;}
 /* Slice 13: the stop line is the step card's head (run and kind once); the question text below keeps the reason. */
 .chat-rc-stop-body > .chat-rc-stop-q{margin-top:0;}
-.chat-rc-stop-q .qpanel .step-head{display:none;}
+/* Run 7: a described stop (its action row, flag on) keeps its title as the visible head. */
+.chat-rc-stop-q .qpanel:not(:has(.stopa-actions)) .step-head{display:none;}
 .chat-rc-stop-err{color:var(--red-ink);font-size:var(--fs-meta);}
 /* Slice 12 (R-ux-5): an open stop's line is a Row button (.row-btn), closed until pressed, with a third column for its
    chevron, which turns down while the line is open (no motion). The 4px inline inset keeps the hover wash and the focus
@@ -296,6 +297,10 @@ div.gpage-question[data-stop] .qpanel-head{display:none;}
    evidence) would leave the question a sliver here, so its card is one column. */
 .rd-questions .qpanel[data-kind="gate"]:has(> :is([data-stop], .chat-rc-log)){grid-template-columns:minmax(0,1fr);row-gap:4px;}
 .rd-questions .qpanel[data-kind="gate"]:has(> :is([data-stop], .chat-rc-log)) > .issues{grid-column:1;}
+/* Stop anatomy (docs/design-system.md): the action row of a described stop. "Then: …" takes the room left of the
+   buttons and wraps above them when the card is narrow. */
+.stopa-actions{justify-content:flex-end;}
+.stopa-then{flex:1 1 16em;min-width:0;margin:0;color:var(--ink-2);}
 /* Too narrow for a failing row's words side by side: its detail goes under its label. */
 @container shape-reqs-rows (max-width:320px){
   .shape-reqs .plan-check-row:has(.plan-check-detail){display:grid;grid-template-columns:1em minmax(0,1fr);}

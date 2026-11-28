@@ -977,6 +977,25 @@ run that cannot start waits on you. The card keeps its `2 of 16 runs done` after
 once (the stop lines, failed runs included), and nothing at zero. A second answer to a listed stop, from another open
 view, is refused as before.
 
+### One anatomy for every stop
+
+With the flag on, an open stop reads the same on every surface (the Chat card, the feature page, the run page and its
+side panel), from one shared description. It has four parts: the title "Your turn: …"; one main button, named by what it
+does; a "Then: …" line in the action row, left of the buttons, saying what happens next; at most one other button. When
+the main button cannot answer yet, it stays focusable and gives its reason as its tooltip and its `aria-description`,
+never as a visible line. Each button sends the stop's own answer, the same as before.
+
+The wording follows your lead: a plain lead (Product, UX, Compliance) reads the run's own title, with no run number and
+no requirement id; no lead, or any other lead, reads the technical form. With the flag off, a stop shows its question as
+before. A stop listed below has its anatomy; the other stops still show their question.
+
+| Stop | Wording | Title | Main | Other | Then |
+|---|---|---|---|---|---|
+| The plan check did not pass | technical | Your turn: run 3's plan failed 2 of 5 checks | Re-plan run 3 for the 2 failed checks | Build run 3's plan as it is | the Planner rewrites the plan, then the run builds. |
+| | plain | Your turn: the plan of Secrets and the CI send check failed 2 of 5 checks | Re-plan it for the 2 failed checks | Build the plan as it is | the Planner rewrites the plan, then the run builds. |
+| The plan check could not run | technical | Your turn: run 3's plan check could not run | Re-plan run 3 | Build run 3's plan as it is | the Planner rewrites the plan, then the run builds. |
+| | plain | Your turn: the plan check of Secrets and the CI send check could not run | Re-plan it | Build the plan as it is | the Planner rewrites the plan, then the run builds. |
+
 ### Held resumes
 
 With the flag on, a Resume of a paused run of a marked feature while another run of the feature is going is held: the

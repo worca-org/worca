@@ -201,3 +201,11 @@ test('concern, check and objection stop texts are unchanged', () => {
   assert.equal(concernStop({ run: 3, concern: CONCERN, decidedBefore: true }).text,
     'The Implementer still objects after a re-plan: Store jobs in the DB.');
 });
+
+test('R-arch-1: the shared description reads the plan-check stop as a title in the technical and the plain wording', async () => {
+  const { describeStop } = await import('../src/shared/shape/stop-description.mjs');
+  const stop = planStop({ run: 3, check: FAIL });
+  assert.equal(describeStop(stop, { check: FAIL }).title, 'Your turn: run 3\'s plan failed 2 of 5 checks');
+  assert.equal(describeStop(stop, { check: FAIL, plain: true, runTitle: 'Run 3 · Secrets and the CI send check' }).title,
+    'Your turn: the plan of Secrets and the CI send check failed 2 of 5 checks');
+});

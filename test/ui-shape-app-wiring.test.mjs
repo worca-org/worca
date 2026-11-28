@@ -1058,9 +1058,37 @@ async function openStopRun(pq, route, { slice = { featureId: 'feat-1', index: 4,
   return { ctx, doc, screen, bar: screen.querySelector('.rd-actions'), q: () => screen.querySelector('.qpanel'), posts, info, off };
 }
 
+// The plan-check stop is drawn from the shared description: one anatomy, no tiles.
+test('flag on: the run page and the run side panel draw the plan-check stop\'s four parts; main posts the revise payload, the other posts approve', async () => {
+  const pq = { ...C3_PLAN_STOP, stop: { ...C3_PLAN_STOP.stop, run: 4, node: 'n_refine' } };
+  const payloadOf = (value) => pq.stop.options.find((o) => o.value === value).payload;
+  for (const route of ['running/run-rr', 'chat/new/run/run-rr']) {
+    for (const [button, value] of [['.stopa-main', 'revise'], ['.stopa-other', 'approve']]) {
+      const { ctx, q, bar, posts, off } = await openStopRun(pq, route);
+      const label = `${route} ${button}`;
+      try {
+        assert.equal(q().querySelectorAll('.qopt').length, 0, label);
+        assert.equal(q().querySelector('.ask-mcard-title').textContent, 'Your turn: run 4\'s plan failed 2 of 5 checks', label);
+        assert.equal(q().textContent.includes(pq.stop.text), false, `${label}: the title already says it`);
+        assert.equal(q().querySelectorAll('.stopa-main').length, 1, label);
+        assert.equal(q().querySelectorAll('.stopa-other').length, 1, label);
+        assert.equal(q().querySelector('.stopa-then').textContent, 'Then: the Planner rewrites the plan, then the run builds.', label);
+        assert.deepEqual(visiblePrimaries(q()).map((b) => b.textContent), ['Re-plan run 4 for the 2 failed checks'], label);
+        assert.equal(q().querySelector('.stopa-other').textContent, 'Build run 4\'s plan as it is', label);
+        assert.ok(q().querySelector('.ask-mcard-head[data-stop]'), `${label}: the one-column marker`);
+        assert.equal(q().querySelectorAll('a.rd-fact-link, .stop-home').length, 0, label);
+        assert.equal(barAnswer(bar), null, `${label}: the card's primary is the one primary`);
+        click(ctx, q().querySelector(button));
+        await ctx.settle(4);
+        assert.deepEqual(posts, [{ runId: 'run-rr', id: pq.id, payload: payloadOf(value) }], label);
+      } finally { off(); }
+    }
+  }
+});
+
 test('flag on: the run page and the run side panel draw the stop\'s card: every option, one primary naming the pick, which posts it', async () => {
   for (const route of ['running/run-rr', 'chat/new/run/run-rr']) {
-    for (const pq of [C3_PLAN_STOP, C3_GATE_STOP]) {
+    for (const pq of [C3_GATE_STOP]) {
       const { ctx, q, bar, posts, off } = await openStopRun(pq, route);
       const label = `${route} ${pq.id}`;
       assert.equal(q().querySelectorAll('.qopt').length, pq.stop.options.length, label);
