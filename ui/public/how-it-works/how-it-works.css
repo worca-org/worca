@@ -15,6 +15,13 @@
 .chat-head > .page-howto{flex:none;}
 /* An intro row (.topbar): level with the intro's first line, however far the text wraps. */
 .topbar > .howto-slot{align-self:flex-start;}
+/* A narrow phone (360px and under, chat-shell.css's tier): Schedules' intro, Schedule a run and the button no longer
+   fit one line. The intro takes the first line; the pair wraps under it and keeps to the right, the button in the corner. */
+@media (max-width:360px){
+  .view[data-view="schedules"] .topbar{flex-wrap:wrap;row-gap:12px;}
+  .view[data-view="schedules"] .topbar > div:first-child{flex:1 1 100%;min-width:0;}
+  .view[data-view="schedules"] .topbar > .topbar-actions{margin-left:auto;}
+}
 /* Beside a sync chip (Team metrics, Team policy): 8px from it (the row's gap is 24px), centred on it. */
 .sync-chip:not([hidden]) + .howto-slot{margin-left:-16px;align-self:center;}
 /* A tabs row (Marketplace, Connectors, Models): on the actions' line (their 4px under) and 8px from them. The row's

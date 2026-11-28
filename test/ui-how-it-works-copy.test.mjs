@@ -116,6 +116,18 @@ test('the room a row leaves the button fits a touch screen\'s 40px icon button t
   assert.match(css, /\.chat-head > \.page-howto\{flex:none;?\}/, 'the chat head\'s button keeps its size beside a long title, as the head\'s other buttons do');
 });
 
+test('Schedules on a narrow phone: the intro takes a line of its own, the pair wraps under it and keeps to the right', () => {
+  // At 290px the row holds 258px; the intro's longest word, the 24px gap, Schedule a run and the button need 275px
+  // (tools/verify-theme-cdp.mjs measures it: "no sideways scroll: #schedules at 290px").
+  const css = read('ui/public/how-it-works/how-it-works.css');
+  const at = css.indexOf('@media (max-width:360px){');
+  assert.ok(at >= 0, 'the narrow tier (the same 360px as chat-shell.css)');
+  const tier = css.slice(at, css.indexOf('\n}', at));
+  assert.match(tier, /\.view\[data-view="schedules"\] \.topbar\{[^}]*flex-wrap:wrap/, 'the row wraps');
+  assert.match(tier, /\.view\[data-view="schedules"\] \.topbar > div:first-child\{flex:1 1 100%;min-width:0;?\}/, 'the intro takes the first line');
+  assert.match(tier, /\.view\[data-view="schedules"\] \.topbar > \.topbar-actions\{margin-left:auto;?\}/, 'the pair keeps to the right: the button stays in the corner');
+});
+
 test('copy never names Stillhet-only areas', () => {
   for (const id of newIds) assert.doesNotMatch(guideText(guideFor(id)), /\b(Insights|Tasks)\b/, id);
 });
