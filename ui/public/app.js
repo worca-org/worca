@@ -90,7 +90,7 @@ const GROUP_PAGE = { host: null, route: '', id: '', tab: 'runs', featureId: '', 
 import { icon, iconSvg } from './icons.mjs';
 import { subagentAliasLabel, subagentAliasTitle, roleOf, ROLE_LABELS, toolDecidesText } from '../../src/shared/model-roles.mjs';
 import { HELPER_JOBS } from '../../src/shared/model-jobs.mjs';
-import { CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_ROW, CHAT_SOURCE_BRANCH_INFO, CHAT_SOURCE_BRANCH_MODES, CHAT_SOURCE_BRANCH_LABELS, normalizeChatSourceBranch } from '../../src/shared/chat-source-branch.mjs';
+import { CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_INFO, CHAT_SOURCE_BRANCH_MODES, CHAT_SOURCE_BRANCH_LABELS, DEFAULT_CHAT_SOURCE_BRANCH } from '../../src/shared/chat-source-branch.mjs';
 import { paintMarkedSelect } from './models/brand-marks.mjs';
 import { telemetrySlotHtml, paintTelemetry } from './run-telemetry-view.mjs';
 import { copyButton, copyFromButton, flashCopy, writeClipboard } from './copy-button.mjs';
@@ -102,7 +102,6 @@ import { alreadyApplied, noteBoot } from './ws-seq.mjs';
 import { createAlerts, mountAlertsCard } from './alerts.mjs';
 import { createConnection, paintConnectionBanner } from './connection-state.mjs';
 import { actionError, httpError } from './action-errors.mjs';
-import { paintWhatsNew, markWhatsNewSeen } from './whats-new.mjs';
 import { createLogDrawer } from './log-drawer.mjs';
 import { mountRunsResize } from './runs-resize.mjs';
 import { decorFromState, applyDecor, isGraphManifest, ledgerRows } from './graph/run-decor.mjs';
@@ -1131,6 +1130,8 @@ const el = {
   projAddDetect: $('#proj-add-detect'),
   projAddRoot: $('#proj-add-root'),
   projAddGitRow: $('#proj-add-git-row'),
+  projAddSourceBranchField: $('#proj-add-source-branch-field'),
+  projAddSourceBranch: $('#proj-add-source-branch'),
   projAddGit: $('#proj-add-git'),
   projCloneUrl: $('#proj-clone-url'),
   projCloneBranch: $('#proj-clone-branch'),
@@ -14663,7 +14664,7 @@ const PD_TABS = [
   { key: 'overview', label: 'Overview', level: 'simple', badge: () => null, visible: () => true, build: (sec, key) => buildPdOverview(sec, key) },
   { key: 'team', label: 'Team', level: 'expert', badge: () => null, visible: () => true, build: (sec, key) => buildPdTeam(sec, key) },
   { key: 'memory', label: 'Memory', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdMemory(sec, key) },
-  { key: 'settings', label: 'Settings', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdSettings(sec, key) },
+  { key: 'settings', label: 'Settings', level: 'simple', badge: () => null, visible: () => true, build: (sec, key) => buildPdSettings(sec, key) },
   { key: 'mcp', label: 'Sets', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdMcp(sec, key) },
   { key: 'actions', needsGit: true, label: 'Actions', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdActions(sec, key) },
   // Git event automations (#711): shown while the gitAutomations flag is on (read when the page opens).
@@ -14899,10 +14900,11 @@ function buildPdSettings(sec, key) {
   if (!p) return;
   const host = document.createElement('div'); host.className = 'pd-settings'; sec.appendChild(host);
   mountProjectSettings(host, { projectKey: p.key, projectDir: p.path, onTest: testModelRow, confirm: (o) => confirmModal({ ...o, danger: true }) });
-  const brief = document.createElement('div'); brief.className = 'pd-house-brief'; sec.appendChild(brief);
+  // At Simple the tab shows Chat runs: source branch only (project-settings-view tags its own cards).
+  const brief = tagLevel(document.createElement('div'), 'advanced'); brief.className = 'pd-house-brief'; sec.appendChild(brief);
   mountHouseBrief(brief, { projectKey: p.key });
-  sec.appendChild(buildPdNightCard(p));
-  sec.appendChild(buildReadinessSettingsCard(p.key));
+  sec.appendChild(tagLevel(buildPdNightCard(p), 'advanced'));
+  sec.appendChild(tagLevel(buildReadinessSettingsCard(p.key), 'advanced'));
 }
 
 // The project's Away mode layer (project_config.extra.nightMode): fields set here beat the
@@ -15412,6 +15414,8 @@ function openProjectAddModal(path, { mode = 'folder', onAdded = null } = {}) {
   el.projAddLocation.value = '';
   el.projAddLocation.title = '';
   projAddProbed = null;
+  projAddProbedVcs = null;
+  if (el.projAddSourceBranch) el.projAddSourceBranch.value = DEFAULT_CHAT_SOURCE_BRANCH;
   // A clone still running from an earlier open is not this open's: its project is never reported to onAdded.
   projAddOnAdded = typeof onAdded === 'function' && !cloneFollow ? onAdded : null;
   if (el.projCloneUrl) {
@@ -15449,6 +15453,7 @@ let projAddRefused = false;  // the live check refused: Create project / Add pro
 let projAddSeq = 0;          // the live check's sequence: a stale answer is dropped
 let projAddTimer = null;
 let projAddProbed = null;    // the folder path the probe last answered for: Folder's Add waits for it
+let projAddProbedVcs = null; // the probed folder's vcs ('git' | 'none' | null), as the detect row shows it
 let projAddAutoName = '';   // the Name the Folder path proposed: a name typed over it is the user's and stays
 let projAddAction = null;   // #693: the Folder pane's Add <root> / Open <name> action, or null
 
@@ -15476,6 +15481,7 @@ function setProjAddMode(mode) {
   el.projAddFolderPane.hidden = !isFolder;
   el.projAddClonePane.hidden = !isClone;
   el.projAddGitRow.hidden = !isNew;          // Folder shows it from the detect row
+  syncProjAddSourceBranch();
   el.projAddSave.textContent = isNew ? 'Create project' : isClone ? 'Clone and add' : 'Add project';
   setProjAddMsg(isClone && cloneFollow ? `Cloning ${cloneFollow.url} …` : '');
   setProjAddRefused(false);                  // also syncs the controls (a running clone locks the Clone tab)
@@ -15498,6 +15504,35 @@ function setProjAddRefused(on) {
 /** Use git rides the request only while its row shows and git is here. */
 function projAddGitOn() {
   return !el.projAddGitRow.hidden && gitOn() && el.projAddGit.checked;
+}
+
+/** Chat runs: source branch shows only for a project that will use git: a clone, Use git on, or a folder that is a
+ *  repository. Like the Use git row, git missing hides it (data-needs-git). */
+function syncProjAddSourceBranch() {
+  if (!el.projAddSourceBranchField) return;
+  el.projAddSourceBranchField.hidden = !(projAddMode === 'clone' || projAddGitOn() || (projAddMode === 'folder' && projAddProbedVcs === 'git'));
+}
+
+/** The pick as a request field: only while the field shows, and only when it differs from the default, so a project
+ *  added without a pick keeps no value of its own. */
+function projAddSourceBranchBody() {
+  if (!el.projAddSourceBranchField || el.projAddSourceBranchField.hidden || !gitOn()) return {};
+  const value = el.projAddSourceBranch.value;
+  return value === DEFAULT_CHAT_SOURCE_BRANCH ? {} : { chatSourceBranch: value };
+}
+
+/** The field's words, from the shared module (the HTML shell is empty). */
+function fillProjAddSourceBranch() {
+  const field = el.projAddSourceBranchField;
+  if (!field) return;
+  field.querySelector('label').textContent = CHAT_SOURCE_BRANCH_SETTING;
+  field.querySelector('.hint').textContent = CHAT_SOURCE_BRANCH_INFO;
+  el.projAddSourceBranch.replaceChildren(...CHAT_SOURCE_BRANCH_MODES.map((m) => {
+    const opt = document.createElement('option');
+    opt.value = m; opt.textContent = CHAT_SOURCE_BRANCH_LABELS[m];
+    return opt;
+  }));
+  el.projAddSourceBranch.value = DEFAULT_CHAT_SOURCE_BRANCH;
 }
 
 function scheduleProjAddCheck(ms = PROBE_DEBOUNCE_MS) {
@@ -15570,6 +15605,8 @@ function paintProjAddDetect(p) {
   setProjAddRefused(m.refused);
   el.projAddGitRow.hidden = !m.useGit;
   if (!m.useGit) el.projAddGit.checked = false;
+  projAddProbedVcs = p?.vcs ?? null;
+  syncProjAddSourceBranch();
   // #693: a nested folder offers its repository root (or the registered root's page); a worca-made nested repo says how to fix it.
   projAddAction = m.action || null;
   if (el.projAddRoot) {
@@ -15606,6 +15643,7 @@ let clonePoll = null;
 function syncProjAddControls() {
   const cloning = !!cloneFollow;
   for (const n of [el.projCloneUrl, el.projCloneBranch, el.projCloneName]) if (n) n.disabled = projAddBusy || cloning;
+  if (el.projAddSourceBranch) el.projAddSourceBranch.disabled = projAddMode === 'clone' && (projAddBusy || cloning);
   if (el.projAddTabs) for (const t of el.projAddTabs.querySelectorAll('.md-tab')) t.disabled = projAddBusy;
   // A refused live check (New's name, Folder's path) keeps Create project / Add project off too.
   if (el.projAddSave) el.projAddSave.disabled = projAddBusy || (projAddMode === 'clone' && cloning) || projAddRefused;
@@ -15623,6 +15661,7 @@ async function saveProjectClone() {
   const name = el.projCloneName.value.trim();
   if (branch) body.branch = branch;
   if (name) body.name = name;
+  Object.assign(body, projAddSourceBranchBody());
   projAddBusy = true;
   syncProjAddControls();
   setProjAddMsg(`Cloning ${url} …`);
@@ -15729,7 +15768,7 @@ async function saveProjectNew() {
     const res = await fetch('/api/projects/create', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, ...(useGit ? { useGit: true } : {}) }),
+      body: JSON.stringify({ name, ...(useGit ? { useGit: true } : {}), ...projAddSourceBranchBody() }),
     });
     const data = await safeJson(res);
     if (!res.ok) {
@@ -15773,7 +15812,7 @@ async function saveProjectAdd() {
     const res = await fetch('/api/projects', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, path, ...(useGit ? { useGit: true } : {}) }),
+      body: JSON.stringify({ name, path, ...(useGit ? { useGit: true } : {}), ...projAddSourceBranchBody() }),
     });
     const data = await safeJson(res);
     if (!res.ok) { setProjAddMsg(data.error || `HTTP ${res.status}`, 'err'); return; }
@@ -16084,9 +16123,10 @@ if (el.projAddSave) {
     if (el.projAddName.value === projAddAutoName) { projAddAutoName = basenameOf(el.projAddPath.value.trim()) || ''; el.projAddName.value = projAddAutoName; }
     scheduleProjAddCheck();
   });
-  el.projAddGit.addEventListener('change', () => { if (projAddMode === 'new') scheduleProjAddCheck(0); });
+  fillProjAddSourceBranch();
+  el.projAddGit.addEventListener('change', () => { syncProjAddSourceBranch(); if (projAddMode === 'new') scheduleProjAddCheck(0); });
   // git found or lost while New or the Folder pane (with a path) shows: re-check, so the No git chip and Use git follow (S61).
-  onGitFlip(() => { if (!el.projectAddModal.classList.contains('hidden') && (projAddMode === 'new' || (projAddMode === 'folder' && el.projAddPath.value.trim()))) scheduleProjAddCheck(0); });
+  onGitFlip(() => { syncProjAddSourceBranch(); if (!el.projectAddModal.classList.contains('hidden') && (projAddMode === 'new' || (projAddMode === 'folder' && el.projAddPath.value.trim()))) scheduleProjAddCheck(0); });
   const browseProjAddInWorca = () => openFolderBrowser(el.projAddPath.value.trim(), fillProjAdd, {
     multiple: true, onSelectMany: (paths) => projectsViewPicks(paths, { fill: fillProjAdd }),
   });
@@ -17131,7 +17171,6 @@ async function loadSettings() {
     paintTagDimsSettings(data);
     paintNightSettings(data);
     paintSyncSettings(data);
-    paintChatRunsSettings(data);
     paintNetworkWaitSettings(data);
     paintRunLimitsSettings(data);
     paintSmartNamingSettings(data);
@@ -18035,32 +18074,6 @@ document.getElementById('syncDefaultsSave')?.addEventListener('click', saveSyncD
 document.getElementById('syncDefaultsReset')?.addEventListener('click', (e) => postSyncDefaults(
   { sync: null }, { button: e.currentTarget, gate: false, busy: 'Resetting…', done: 'Reset' }));
 settingsCardDirty('syncDefaultsSave');
-
-// Settings › Runs › Chat runs: source branch — which branch a chat run card starts from when the chat names none.
-// The card's words all come from the shared module (the HTML shell is empty), so the card, the chat and the server agree.
-function paintChatRunsSettings(data) {
-  const card = document.getElementById('chat-runs-settings-card');
-  const sel = document.getElementById('chatRunsSourceBranch');
-  if (!card || !sel) return;
-  card.querySelector('h2').textContent = CHAT_SOURCE_BRANCH_SETTING;
-  card.querySelector(`label[for="chatRunsSourceBranch"]`).textContent = CHAT_SOURCE_BRANCH_ROW;
-  const tip = document.getElementById('chatRunsInfo');
-  tip.setAttribute('aria-label', `About ${CHAT_SOURCE_BRANCH_SETTING}`);
-  tip.querySelector('.tip-content').textContent = CHAT_SOURCE_BRANCH_INFO;
-  if (sel.options.length !== CHAT_SOURCE_BRANCH_MODES.length) {
-    sel.replaceChildren(...CHAT_SOURCE_BRANCH_MODES.map((m) => {
-      const opt = document.createElement('option');
-      opt.value = m; opt.textContent = CHAT_SOURCE_BRANCH_LABELS[m];
-      return opt;
-    }));
-  }
-  sel.value = normalizeChatSourceBranch(data && data.chat && data.chat.sourceBranch);
-  settingsCardPainted('chatRunsSave');
-}
-document.getElementById('chatRunsSave')?.addEventListener('click', (e) => postSettingsCard(
-  { chat: { sourceBranch: document.getElementById('chatRunsSourceBranch').value } },
-  { card: document.getElementById('chat-runs-settings-card'), paint: paintChatRunsSettings, dirty: settingsCardDirty('chatRunsSave'), button: e.currentTarget }));
-settingsCardDirty('chatRunsSave');
 
 // Settings › Runs › Wait for the network (network-wait.mjs).
 function paintNetworkWaitSettings(data) {
@@ -28368,7 +28381,19 @@ async function paintHdPublish(screen, record, data) {
   // What is shown stays while the state is read again (hdSyncPr repaints this seconds after the page paints): the
   // head's button row is laid out around this button, so hiding it for the read's round trip shifts the other
   // buttons under the pointer and back. Only an answer, or a gate that needs no read, changes it.
-  const none = () => { btn.hidden = true; note.hidden = true; };
+  // Issue 1692: a single run's answer is the card's (run-head.mjs: the branch row's words, the head's Publish). These
+  // two nodes then show only for a workspace, and for a run whose card has no route (CSS, by data-scope).
+  const single = record.target !== 'workspace';
+  btn.dataset.scope = note.dataset.scope = single ? 'run' : 'workspace';
+  const toCard = (members) => {
+    const m = single && members[0] ? members[0] : null;
+    const next = m ? { state: m.state === 'unpublished' || m.state === 'moved' ? m.state : 'published', remote: m.remote || '' } : null;
+    const was = JSON.stringify(screen._headPublish || null);
+    screen._headPublish = next;
+    screen._headPublishMembers = m ? members : [];
+    if (was !== JSON.stringify(next)) paintHdHead(screen, hdCurrentRecord(record), data);
+  };
+  const none = () => { btn.hidden = true; note.hidden = true; toCard([]); };
   if (!(gitOn() && isGitRun(hdRunOf(record, data)))) return none();
   const status = String((data && data.state && data.state.status) || record.status || '').toLowerCase();
   if (!PUBLISH_FINISHED.has(status) || !record.id) return none();
@@ -28390,6 +28415,7 @@ async function paintHdPublish(screen, record, data) {
   } catch { /* no answer: nothing to offer */ }
   if (gen !== publishPaintGen) return;              // a newer paint decides
   if (!members.length) return none();
+  toCard(members);
   const pub = members.filter((m) => m.remote && m.state !== 'unpublished');
   if (pub.length) {
     note.textContent = record.target === 'workspace'
@@ -29357,7 +29383,10 @@ function paintHdBase(screen, record, data) {
   // check runs on open), unless an action's result or a pending resolution has something to say.
   const shown = members.filter((m) => hdBaseNeedsLine(m));
   box.hidden = !shown.length;
+  // Issue 1692: a single run's check is the card's (baseLineOf); this list then shows only where the card has no route.
+  box.dataset.scope = record.target === 'workspace' ? 'workspace' : 'run';
   list.replaceChildren(...shown.map((m) => hdBaseItem(screen, record, data, m)));
+  if (box.dataset.scope === 'run' && histDetailState && histDetailState.screen === screen) paintHdHead(screen, hdCurrentRecord(record), data);
   if (members.length) hdBaseAuto(screen, record, data, members);
 }
 
@@ -29953,15 +29982,14 @@ function detailTabsOf(screen) {
 //   initial   — (ctx) => key for the initially active tab; first visible otherwise
 //   buildArgs — (ctx) => extra args appended after `sec`, evaluated at ACTIVATION
 //               time so a builder sees late-corrected context (History's record)
-//   overflow  — { row: string[] }, opt-in. The keys in `row` are the default row; when
-//               two or more of the OTHER tabs are shown they go under a "More" menu. A
-//               row that does not fit the bar folds into it too (foldTabs: a lone other
-//               tab first, then the row from the right; never Overview or the open tab),
-//               and the open one under More joins the row just before it. A table entry
-//               may carry `menuIcon` (an icons.mjs name) for its menu row. The screen's
-//               state `relayout()` recomputes this after a level, git, visibility or
-//               size change (a ResizeObserver on the bar and its buttons, released by
-//               `dispose()`); without `overflow` it does nothing.
+//   overflow  — {}, opt-in: any object turns the width fold on. Every shown tab sits on
+//               the one line in table order; those the measured bar does not hold go under
+//               a "More" menu (foldTabs: from the right end; never Overview or the open tab,
+//               which is then drawn last, just before More). An unmeasured bar folds nothing.
+//               A table entry may carry `menuIcon` (an icons.mjs name) for its menu row.
+//               The screen's state `relayout()` recomputes this after a level, git,
+//               visibility or size change (a ResizeObserver on the bar and its buttons,
+//               released by `dispose()`); without `overflow` it does nothing.
 function initDetailTabs(screen, tabs, ctx, opts) {
   const {
     tabsSel, secsSel, tabClass, secClass, badgeClass, idPrefix,
@@ -30082,19 +30110,18 @@ function initDetailTabs(screen, tabs, ctx, opts) {
       if (!more.isConnected) bar.append(more);
     }
     const width = (node) => node.getBoundingClientRect().width;
-    const shown = (inRow) => [...cells].filter(([k]) => overflow.row.includes(k) === inRow && inBar(k))
-      .map(([key, { btn }]) => ({ key, width: width(btn) }));
+    const tabs = [...cells].filter(([k]) => inBar(k)).map(([key, { btn }]) => ({ key, width: width(btn) }));
     const active = [...cells.keys()].find((k) => cells.get(k).btn.classList.contains('active'));
-    return foldTabs({ row: shown(true), rest: shown(false), active, avail, gap: px(css.columnGap), more: width(more) });
+    return foldTabs({ tabs, active, avail, gap: px(css.columnGap), more: width(more) });
   }
-  // The row's order: the tabs in the row, the ones under More (CSS draws only the open one), then More. With nothing
-  // under it there is no More, and every tab keeps its table place.
+  // The line's order: the unfolded tabs, the folded ones (CSS draws only the open one), then More. With nothing folded
+  // there is no More, and every tab keeps its table place.
   function relayout() {
     if (!overflow) return;
     const had = document.activeElement;
     const fold = measureFold();
-    for (const [k, { btn }] of cells) btn.toggleAttribute('data-overflow', overflow.row.includes(k) ? fold.extra.includes(k) : fold.rest);
-    const use = fold.rest || fold.extra.length > 0;
+    for (const [k, { btn }] of cells) btn.toggleAttribute('data-overflow', fold.includes(k));
+    const use = fold.length > 0;
     const all = [...cells.values()].map((c) => c.btn);
     const over = (b) => b.hasAttribute('data-overflow');
     const order = use ? [...all.filter((b) => !over(b)), ...all.filter(over), more] : all;
@@ -30179,12 +30206,6 @@ function hdAwayOthers(data) {
   return all.filter((d) => d && (d.choice == null || !['clarify', 'questions', 'form'].includes(d.kind)));
 }
 
-/** The run pages' row tabs (initDetailTabs `overflow`) in priority order; the others go under "More". At a narrow
- *  width the row's right-most tabs fold in too (foldTabs). `qa` is the page's own Q&A key. */
-function runTabRow(qa) {
-  return { row: ['overview', 'task', 'diff', 'changes', 'artifacts', qa, 'logs'] };
-}
-
 const HD_TABS = [
   // File count = filesNew + filesChanged ONLY: deleted files carry status 'D'
   // INSIDE changedFiles (results.mjs:22-53; NEW_STATUS is {A,C}) and are ALSO
@@ -30196,14 +30217,14 @@ const HD_TABS = [
   // opens Workflow.
   { key: 'overview', label: 'Overview', level: 'simple', badge: () => null, visible: () => true, build: (...a) => buildHdOverview(...a) },
   // The run's prompt, second: what it was asked, right after what it did.
-  { key: 'task', label: 'Task', level: 'simple', badge: () => null, visible: () => true, build: (...a) => buildHdTask(...a) },
-  { key: 'diff', label: 'Diff', level: 'simple', needsGit: true,
+  { key: 'task', label: 'Task', menuIcon: 'tab-task', level: 'simple', badge: () => null, visible: () => true, build: (...a) => buildHdTask(...a) },
+  { key: 'diff', label: 'Diff', menuIcon: 'tab-diff', level: 'simple', needsGit: true,
     badge: (d) => { const r = gitOnlyResults(d.results, (d.folderMembers || []).map((m) => m.memberKey)); return r && r.summary ? String((r.summary.filesNew || 0) + (r.summary.filesChanged || 0)) : null; },
     visible: (d) => isGitRun(d.state), build: (...a) => buildHdDiff(...a) },
   // Folder runs (Projects, any way): what the run changed on its copy, in place of Diff and Actions (it made no
   // branch). Simple: a person who works in a plain folder lands the run from here.
   // P5: a workspace run with Folder members (`d.folderMembers`, initHdTabs) shows it too, one section per member.
-  { key: 'changes', label: 'Changes', level: 'simple',
+  { key: 'changes', label: 'Changes', menuIcon: 'tab-changes', level: 'simple',
     badge: (d) => { const fm = d.folderMembers || []; const n = fm.length ? memberChangesTotal(fm) : ((changesCounts(d.changes) || {}).total || 0); return n ? String(n) : null; },
     visible: (d) => isFolderRun(d.state) || (d.folderMembers || []).length > 0,
     build: (sec, record, data) => {
@@ -30234,10 +30255,10 @@ const HD_TABS = [
       if (g && g.parentElement !== sec) sec.appendChild(g);
       if (sec.__drawer) sec.appendChild(sec.__drawer.el);   // the step log drawer stays under the graph
     } },
-  { key: 'clarify', label: 'Q&A', level: 'simple',
+  { key: 'clarify', label: 'Q&A', menuIcon: 'tab-qa', level: 'simple',
     badge: (d) => String(hdClarifyCount(d)),
     visible: (d) => hdClarifyCount(d) > 0, build: (...a) => buildHdClarify(...a) },
-  { key: 'logs', label: 'Logs', level: 'expert', badge: () => null,
+  { key: 'logs', label: 'Logs', menuIcon: 'tab-logs', level: 'expert', badge: () => null,
     visible: (d) => Array.isArray(d.artifacts) && d.artifacts.some((a) => a && a.kind === 'live-log'),
     build: (...a) => buildHdLogs(...a) },
   // Session groups (Task 58): only on a run that has a session (its summaries, or a session in its manifest).
@@ -30260,7 +30281,7 @@ function initHdTabs(screen, record, data) {
     tabsSel: '.hd-tabs', secsSel: '.hd-sections',
     tabClass: 'hd-tab', secClass: 'hd-sec', badgeClass: 'hd-tab-badge',
     idPrefix: 'hd',
-    overflow: runTabRow('clarify'),
+    overflow: {},
     // hdCurrentRecord(), NOT the captured `record`: build() runs at CLICK time,
     // and refreshHdFromRow REPLACES histDetailState.record (deep link, and every
     // pipelines-changed forced reload). Closing over the load-time object is
@@ -32320,17 +32341,17 @@ const RD_TABS = [
     build: (sec, ctx) => buildRdOverview(sec, ctx),
   },
   {
-    key: 'task', label: 'Task', icon: HD_TAB_ICONS.task, level: 'simple',
+    key: 'task', label: 'Task', menuIcon: 'tab-task', icon: HD_TAB_ICONS.task, level: 'simple',
     badge: () => null, visible: () => true,
     build: (sec, ctx) => buildRdTask(sec, ctx),
   },
   {
-    key: 'diff', label: 'Diff', icon: HD_TAB_ICONS.diff, level: 'simple', needsGit: true,
+    key: 'diff', label: 'Diff', menuIcon: 'tab-diff', icon: HD_TAB_ICONS.diff, level: 'simple', needsGit: true,
     badge: (ctx) => rdDiffBadge(ctx.run),
     visible: (ctx) => isGitRun(ctx.run),
     build: (sec, ctx) => buildRdDiff(sec, ctx),
   },
-  { key: 'changes', label: 'Changes', icon: HD_TAB_ICONS.changes, level: 'simple', badge: (ctx) => { const fm = rdFolderMembers(ctx.run); const n = fm.length ? memberChangesTotal(fm) : ((changesCounts(rdFolderChanges(ctx.run)) || {}).total || 0); return n ? String(n) : null; }, visible: (ctx) => isFolderRun(ctx.run) || rdFolderMembers(ctx.run).length > 0, build: (sec, ctx) => buildRdChanges(sec, ctx) },
+  { key: 'changes', label: 'Changes', menuIcon: 'tab-changes', icon: HD_TAB_ICONS.changes, level: 'simple', badge: (ctx) => { const fm = rdFolderMembers(ctx.run); const n = fm.length ? memberChangesTotal(fm) : ((changesCounts(rdFolderChanges(ctx.run)) || {}).total || 0); return n ? String(n) : null; }, visible: (ctx) => isFolderRun(ctx.run) || rdFolderMembers(ctx.run).length > 0, build: (sec, ctx) => buildRdChanges(sec, ctx) },
   {
     key: 'artifacts', label: 'Artifacts', menuIcon: 'cube', icon: HD_TAB_ICONS.artifacts, level: 'advanced',
     badge: (ctx) => {
@@ -32352,12 +32373,12 @@ const RD_TABS = [
     build: (sec, ctx) => buildRdWorkflow(sec, ctx),
   },
   {
-    key: 'qa', label: 'Q&A', icon: HD_TAB_ICONS.clarify, level: 'simple',
+    key: 'qa', label: 'Q&A', menuIcon: 'tab-qa', icon: HD_TAB_ICONS.clarify, level: 'simple',
     badge: () => null, visible: () => true,
     build: (sec, ctx) => buildRdQa(sec, ctx),
   },
   {
-    key: 'logs', label: 'Logs', icon: HD_TAB_ICONS.logs, level: 'advanced',
+    key: 'logs', label: 'Logs', menuIcon: 'tab-logs', icon: HD_TAB_ICONS.logs, level: 'advanced',
     badge: () => null, visible: () => true,
     build: (sec, ctx) => buildRdLogs(sec, ctx),
   },
@@ -32390,7 +32411,7 @@ function initRdTabs(screen, r) {
     secClass: 'rd-sec',
     badgeClass: 'rd-tab-badge',
     idPrefix: 'rd',
-    overflow: runTabRow('qa'),
+    overflow: {},
   });
 }
 
@@ -40074,7 +40095,7 @@ function paintPrCta(slot, { state = 'none', href = '', onClick = null, cls = '',
  *  a live run has none), `m` the page model, `kept` screen._headKept, `repaint` the page's head painter.
  *  Side effect: it starts the PR status reads it needs (the feed's, and each open workspace member's through
  *  ensurePrStatus); a landed member read calls `repaint`, which then finds it cached, so it cannot loop. */
-function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = null, kept, repaint, liveSource = '', liveBranch = '', pipelineId = '' }) {
+function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = null, kept, repaint, liveSource = '', liveBranch = '', pipelineId = '', published = null, baseLine = null }) {
   // recHasNoRemote reads the status the Projects page loads: a run opened first asks for it, once, and repaints when it lands.
   if (!syncChipsLoaded && rec && rec.target !== 'workspace' && typeof repaint === 'function') { syncChipsWaiters.add(repaint); refreshSyncChips(); }
   const ws = !!rec && rec.target === 'workspace' && hasWsMembers(rec);
@@ -40122,6 +40143,8 @@ function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = 
     push: !!rec && !!rec.sameAsSource && rec.target !== 'workspace' && rec.mergeBack?.merged === true && !!rec.sourceBranch,
     notMergedBack: !!rec && !!rec.sameAsSource && rec.mergeBack?.merged === false,
     pushState: (rec && rec.push) || null,
+    // Issue 1692: the saved page's branch facts (paintHdPublish's answer, the stored base check); null elsewhere.
+    published: ws ? null : published, baseLine: ws ? null : baseLine,
   };
 }
 
@@ -40140,10 +40163,13 @@ function paintRunHead(screen, f, h) {
   const head = headModel(f);
   const block = screen.querySelector('.rd-sheet .run-status');
   const m = sliceHeadModel(head.status ? { ...f.m, ...head.status, lineSaysState: false } : f.m, f.sliceStatus);
-  paintRunStatus(block, m, { lead: false });
+  // Issue 1692: a finished run whose card has a route says its reason in the state line; the card keeps no head row.
+  const route = routeModel(f);
+  const inLine = !!route && head.key !== 'live';
+  paintRunStatus(block, m, { lead: false, rest: !inLine });
   // `screen` is the saved page's glance: the header is the run screen's.
   const line = screen.closest('.rd, .hd')?.querySelector('.run-state-line');
-  paintStateLine(line, m, { stageBar: stageBarOf(m) });
+  paintStateLine(line, m, { stageBar: stageBarOf(m), rest: inLine });
   const slot = screen.querySelector('.rd-head-acts .rd-pr-slot');
   const c = head.cta;
   if (!c) paintPrCta(slot, { state: 'none' });
@@ -40154,7 +40180,12 @@ function paintRunHead(screen, f, h) {
   renderHeadButtons(screen.querySelector('.rd-head-acts'), head, slot, h);
   if (slot && slot._prMenuOpen) slot._prMenuOpen(f);
   // storage: app.js's guarded localStorage (reading window.localStorage throws with site data blocked).
-  renderRoute(screen.querySelector('.rd-route'), routeModel(f), { ...h, storage: localStorage, onCopy: (btn, name) => copyFromButton(btn, name) });
+  // Issue 1692: the head's buttons end the route's current row; with no route they stay in the card's head.
+  const acts = slot ? slot.parentNode : screen.querySelector('.rd-head-acts');
+  const home = screen.querySelector('.rd-sheet-head');
+  renderRoute(screen.querySelector('.rd-route'), route, { ...h, storage: localStorage, onCopy: (btn, name) => copyFromButton(btn, name), acts, actsHome: home });
+  // With its buttons on the route and nothing left to say, the card's head row is gone (a workspace's may get a Publish).
+  if (home) home.classList.toggle('is-bare', !f.workspace && !!acts && acts.parentNode !== home && !block?.querySelector(':scope > :not([hidden])'));
   return head;
 }
 
@@ -40178,13 +40209,37 @@ function paintHdHead(screen, record, data) {
     folder: bar ? { state: bar.state, total: changesCounts(changes).total, dir: record.projectDir || '' } : null,
     canTry: hdCanTry(record, st, held.retained, held.provisional),
     tryIt: tryFactsOf(rec),                             // past Check out: its setup, then the first service
+    published: screen._headPublish || null, baseLine: baseLineOf(record, data),
   });
+  const now = () => [hdCurrentRecord(record), (histDetailState && histDetailState.screen === screen && histDetailState.data) || data];
   paintRunHead(glance, f, headHandlers(glance, () => hdCurrentRecord(record), { kept, ctaCls: 'hd-g-pr', folderTotal: f.folder ? f.folder.total : 0,
-    onCreate: () => { const b = screen.querySelector('.hd-pr'); if (b) b.click(); }, onActions: () => hdGoDetails('actions') }));
+    onCreate: () => { const b = screen.querySelector('.hd-pr'); if (b) b.click(); }, onActions: () => hdGoDetails('actions'),
+    branch: {
+      publish: () => { const [r, d] = now(); const ms = screen._headPublishMembers || []; if (ms.length) openPublishModal(screen, r, d, ms.filter((x) => x.state !== 'diverged')); },
+      base: (action, b) => { const [r, d] = now(); const m = hdBaseMembers(r, d)[0]; if (m) hdBaseAction(screen, r, d, m, action, b); },
+    } }));
 }
 
+/** Issue 1692: the run's stored base check as the route shows it (run-head.mjs baseLines), or null: a workspace keeps
+ *  its per-repository lines, and a branch that needs nothing has no line. `recheck` and `prOpen` are hdBaseItem's rules. */
+function baseLineOf(record, data) {
+  const st = (data && data.state) || {};
+  if (!gitOn() || record.target === 'workspace' || st.target === 'workspace') return null;
+  const status = String(st.status || record.status || '').toLowerCase();
+  if (!BASE_FINISHED.has(status) || !record.id || !isGitRun(hdRunOf(record, data))) return null;
+  const m = hdBaseMembers(record, data)[0];
+  if (!m || !hdBaseNeedsLine(m)) return null;
+  const md = baseCheckModel(m.rec);
+  const quiet = ['none', 'up-to-date', 'no-branch'].includes(md.status);   // shown only for a pending resolution or an answer
+  return { tone: md.tone, label: quiet ? '' : md.label, when: md.when, files: md.files, more: md.more, canUpdate: md.canUpdate, canResolve: md.canResolve,
+    recheck: md.status === 'error' || m.resolving, prOpen: m.prOpen, msg: (hdBaseMsgsFor === record.id && hdBaseMsgs.get('')) || null };   // another run's answer is never shown
+}
+
+/** Issue 1692: a head button's id to its base-check route (hdBaseAction). */
+const BRANCH_ACTIONS = Object.freeze({ 'base-update': 'update-branch', 'base-recheck': 'base-check', 'base-pipeline': 'resolve-pipeline', 'base-terminal': 'resolve-terminal' });
+
 /** Slice 3 (D11): the head buttons' and the route's calls. `cur()` re-reads the record at click time. */
-function headHandlers(screen, cur, { onCreate, kept, ctaCls = '', folderTotal = 0, onActions = null }) {
+function headHandlers(screen, cur, { onCreate, kept, ctaCls = '', folderTotal = 0, onActions = null, branch = null }) {
   const scopeOf = (memberKey) => { const rec = cur(); return { id: rec.id, projectKey: rec.projectKey, ...(memberKey ? { memberKey } : {}) }; };
   const feed = () => screen.querySelector('.rd-pr-feed');
   return {
@@ -40206,7 +40261,14 @@ function headHandlers(screen, cur, { onCreate, kept, ctaCls = '', folderTotal = 
       if (id === 'apply-kept') return kept && kept.onApply(b);
       if (id === 'discard-folder') return folderDiscardFlow({ pipelineId: rec.id, total: folderTotal });
       if (id === 'apply-folder') return folderApplyFlow({ pipelineId: rec.id, opener: b });
+      // Issue 1692: the branch's own buttons (the saved page gives `branch`).
+      if (id === 'publish') return branch && branch.publish();
+      if (BRANCH_ACTIONS[id]) return branch && branch.base(BRANCH_ACTIONS[id], b);
       return undefined;
+    },
+    onHeadMenu(b, anchor, main) {
+      openMenu({ doc: document, anchor, align: 'end', label: b.label,
+        items: b.menu.map((it) => ({ label: it.label, icon: it.icon, onSelect: () => this.onHead(it.id, main) })) });
     },
     onMenu: (anchor, f) => {
       // Opens at once from the cache (Copy PR link needs no status); a cold or failed read only lacks the Watch item.
@@ -41695,7 +41757,6 @@ function showWelcome({ force = false } = {}) {
   const modal = document.getElementById('welcome-modal');
   if (!modal || (!force && (gs.welcomeShown || gs.status?.welcomeSeen))) return;
   gs.welcomeShown = true;
-  try { markWhatsNewSeen(localStorage); } catch { /* blocked storage: the note just shows */ }   // nothing is "new" to a new install
   if (gsWelcomeUnbind) { gsWelcomeUnbind(); gsWelcomeUnbind = null; }   // A6: never two sets of door listeners
   setMobileNavOpen(false);   // a phone drawer opened before the onboarding fetch landed must not stay up behind the dialog
   const close = () => { modal.classList.add('hidden'); if (gsWelcomeUnbind) { gsWelcomeUnbind(); gsWelcomeUnbind = null; } worca.maybeDialog(); };
@@ -42786,10 +42847,6 @@ function showView(name, param = '') {
       openGroupPane(name, decodeURIComponent(rawId), tab, { reentered: prevView !== 'feature' && prevView !== 'group', at });
     }
     paintRunsList();
-    // §5a.9: the one-time What's new note above the list (idempotent; gone for good after Got it).
-    paintWhatsNew(document.getElementById('runs-whats-new'), {
-      storage: { getItem: (k) => localStorage.getItem(k), setItem: (k, v) => localStorage.setItem(k, v) },
-      focusAfter: document.querySelector('.runs-head-title') });
     syncRunsPane();
   }
   if (name === 'stats') loadStatsView();

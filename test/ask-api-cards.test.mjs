@@ -15,14 +15,13 @@ import { WebSocket } from 'ws';
 import http from 'node:http';
 
 import { useTempHome } from './helpers/temp-home.mjs';
-import { useCurrentSourceBranch } from './helpers/source-branch-current.mjs';
+import { setCurrentSourceBranch, useSandboxHome } from './helpers/source-branch-current.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { holdMockTurn, isToolResult } from './helpers/ask-hold.mjs';
 
 useTempHome(after);
-// Branchless chat cards on git repos keep today's path: "Chat runs: source branch" = Current (checked out).
-useCurrentSourceBranch(after);
+useSandboxHome(after);
 
 const origCwd = process.cwd();
 let cwdSandbox = null;
@@ -63,6 +62,7 @@ before(async () => {
   const { addProject, listProjects } = await import('../src/core/projects.mjs');
   await addProject({ name: 'demo', path: projectDir });
   await addProject({ name: 'demo2', path: projectDir2 });
+  await setCurrentSourceBranch(projectDir, projectDir2);   // the cards name no branch
   projectKey = (await listProjects()).find((p) => p.path === projectDir).key;
   const wsRes = await fetch(`${base}/api/workspaces`, {
     method: 'POST', headers: JSONH,

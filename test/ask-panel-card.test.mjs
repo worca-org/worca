@@ -3217,7 +3217,7 @@ test('ask-panel-card: direct card, flag on, small or no size', async () => {
 });
 
 // ── Chat runs: source branch (plan steps 8–9): the card's gate comes from GET /api/run-defaults' chatSourceBranch ──
-const PICK_HINT = 'Pick a source branch to start this run. Set in Settings › Runs › Chat runs: source branch.';
+const PICK_HINT = "Pick a source branch to start this run. Set in this project's Settings › Chat › Chat runs: source branch.";
 // Shaper ask screens, slice 2 (flag shaperSmallRuns): the card reads the role sent with the message it answers, or
 // offers the picker as its first fact row; Shape requirements never waits for a role and reads no profile at start.
 const sentMessage = (role) => ['Shape this task first: propose a run with `shape`.', ...(role ? [`Asking as: ${role}.`] : []), 'Add export'].join('\n\n');
@@ -3531,7 +3531,7 @@ test('source branch, workspace card: the members that need a branch, the default
       assert.equal(cardEl.querySelector('.ask-card-member-src[data-project-key="proj-00000001"]').placeholder, 'Pick a branch…');
       assert.equal(cardEl.querySelector('.ask-card-member-src[data-project-key="lib-00000002"]').placeholder, 'auto');
       const hint = branchHint(cardEl);
-      assert.equal(hint.textContent, 'Pick a source branch for: proj. Set in Settings › Runs › Chat runs: source branch.');
+      assert.equal(hint.textContent, "Pick a source branch for: proj. Set in this project's Settings › Chat › Chat runs: source branch.");
       assert.equal(hint.parentElement, def.closest('.ask-rp-field'));
       assert.equal(cardEl.querySelector('details.ask-card-members-src').open, false);
       assert.ok(def.getAttribute('aria-describedby').split(' ').includes(hint.id));
@@ -3566,17 +3566,17 @@ test('source branch, workspace card: the members that need a branch, the default
       const cardEl = ctx.doc.querySelector('.ask-card');
       cardEl.querySelector('[data-ask-card-start]').click();
       for (let i = 0; i < 4; i++) await ctx.tick();
-      assert.equal(branchHint(cardEl).textContent, 'Pick a source branch for: proj. Set in Settings › Runs › Chat runs: source branch.');
+      assert.equal(branchHint(cardEl).textContent, "Pick a source branch for: proj. Set in this project's Settings › Chat › Chat runs: source branch.");
       assert.equal(cardEl.querySelector('[data-ask-card-start]').disabled, true);
       assert.equal(cardEl.querySelector('.ask-card-err').textContent, '');
     } },
-    { name: 'D16: one project and one user source → Settings › Runs; both project → the project variant', run: async () => {
-      const mixed = await openWithCard(WS_CARD, { sourceBranchMode: 'ask', sourceBranchSources: { 'proj-00000001': 'project', 'lib-00000002': 'user' } });
-      for (let i = 0; i < 3; i++) await mixed.tick();
-      assert.equal(branchHint(mixed.doc.querySelector('.ask-card')).textContent, 'Pick a source branch for: proj, lib. Set in Settings › Runs › Chat runs: source branch.');
-      const both = await openWithCard(WS_CARD, { sourceBranchMode: 'ask', sourceBranchSource: 'project' });
-      for (let i = 0; i < 3; i++) await both.tick();
-      assert.equal(branchHint(both.doc.querySelector('.ask-card')).textContent, "Pick a source branch for: proj, lib. Set in this project's Settings › Chat › Chat runs: source branch.");
+    { name: 'the members hint always names the project\'s Settings, whatever the sources', run: async () => {
+      const where = "Pick a source branch for: proj, lib. Set in this project's Settings › Chat › Chat runs: source branch.";
+      for (const rec of [{ sourceBranchSources: { 'proj-00000001': 'project', 'lib-00000002': 'default' } }, { sourceBranchSource: 'default' }, { sourceBranchSource: 'project' }]) {
+        const ctx = await openWithCard(WS_CARD, { sourceBranchMode: 'ask', ...rec });
+        for (let i = 0; i < 3; i++) await ctx.tick();
+        assert.equal(branchHint(ctx.doc.querySelector('.ask-card')).textContent, where, JSON.stringify(rec));
+      }
     } },
   ]);
 });

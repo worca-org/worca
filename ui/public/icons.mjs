@@ -79,6 +79,12 @@ export const ICONS = Object.freeze({
   skill: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"></path>',
   layers: '<path d="M12 3l9 4.5-9 4.5-9-4.5z"></path><path d="M3 12l9 4.5 9-4.5"></path><path d="M3 16.5l9 4.5 9-4.5"></path>',
   summary: '<rect x="4" y="4" width="16" height="16" rx="2"></rect><path d="M8 9.5h8M8 13h8M8 16.5h5"></path>',
+  // The run pages' reading tabs, for their rows under More: the glyphs their tabs wear (app.js HD_TAB_ICONS).
+  'tab-task': '<rect x="5" y="4" width="14" height="17" rx="2"></rect><path d="M9 4.5V3h6v1.5M9 10h6M9 14h6M9 18h3"></path>',
+  'tab-diff': '<path d="M6 3h8l4 4v14H6z"></path><path d="M14 3v4h4"></path>',
+  'tab-changes': '<path d="M6 3h8l4 4v14H6z"></path><path d="M14 3v4h4"></path><path d="M12 11v6M9 14h6"></path>',
+  'tab-qa': '<path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-6.5L8 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z"></path><path d="M9.9 9.1a2.2 2.2 0 1 1 3.2 2c-.7.4-1.1.9-1.1 1.6M12 14.9h.01"></path>',
+  'tab-logs': '<path d="M4 6h16M4 12h16M4 18h10"></path>',
   none: '<rect x="5" y="5" width="14" height="14" rx="3" stroke-dasharray="3 3"></rect>',
   off: '<circle cx="12" cy="12" r="8.5"></circle><path d="M6 18L18 6"></path>',   // switched off (board 34)
   // The Design stage (ui/public/design/): the hide-cursors toggle, the viewport switch, and an agent's Stop.

@@ -23,8 +23,6 @@
                 </button>
               </div>
               <div class="runs-label-filter" id="runs-label-filter" data-flag="runLabels" aria-label="Label filter" hidden></div>
-              <!-- Runs redesign §5a.9: the one-time What's new note (whats-new.mjs), above the list. -->
-              <div id="runs-whats-new" hidden></div>
               <div class="runs-list" id="runs-list" aria-label="Runs" aria-live="polite"></div>
               <!-- The selection's actions (runs-selection.mjs): each shows how many runs it applies to. -->
               <div class="runs-bulk" id="runs-bulk" role="toolbar" aria-label="Selected runs" hidden>
@@ -312,6 +310,13 @@
                   </div>
                   <!-- s2: where the work is (run-head.mjs renderRoute): the run's places in order, at every level. -->
                   <div class="rd-route" hidden></div>
+                  <!-- Issue 1692: the branch facts live in the card. A single run's are the route's own lines; these two show
+                       for a workspace (one line per repository) and for a run whose card has no route.
+                       "Published to <remote>/<branch>" (#618), and the stored base check of each branch (#620, paintHdBase). -->
+                  <p class="hd-published hint mono" hidden data-min-level="advanced" data-needs-git></p>
+                  <div class="hd-base-check" data-needs-git hidden>
+                    <ul class="hd-base-members"></ul>
+                  </div>
                   <!-- Run 3 (D8): the facts block, one row per fact and one place to edit it. The Project row's value is the
                        old meta line (paintPageHead owns its first text node). -->
                   <dl class="rd-kv" aria-label="Run facts">
@@ -347,12 +352,6 @@
                   <button type="button" class="btn btn-primary hd-push" hidden data-min-level="advanced" data-needs-git></button>
                 </div>
                 <div class="run-state-line" aria-live="off"></div>
-                <!-- "Published to <remote>/<branch>" (#618): its own line, so a long branch never squeezes the title. -->
-                <p class="hd-published hint mono" hidden data-min-level="advanced" data-needs-git></p>
-                <!-- Base conflicts (#620): the stored check of each branch against its base. Painted by paintHdBase. -->
-                <div class="hd-base-check" data-needs-git hidden>
-                  <ul class="hd-base-members"></ul>
-                </div>
                 <!-- Workspace runs: one line per member repo (View PR, open or merged / No changes).
                      Painted by paintHdPr; never shown for a single-project run. -->
                 <ul class="hd-pr-repos" hidden data-min-level="advanced" data-needs-git aria-label="Pull requests per repository"></ul>

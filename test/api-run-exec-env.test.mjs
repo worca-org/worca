@@ -123,7 +123,8 @@ test('a chat card start without execEnv runs where the card said; an explicit em
     return { askThreadId: t.id, askCardId: id };
   };
   // A card start names no source branch: "Chat runs: source branch" Current lets it start on the checked-out one.
-  await saveUser({ chat: { sourceBranch: 'current' } });
+  const { writeProjectSettings } = await import('../src/core/settings-cascade.mjs');
+  writeProjectSettings({ projectDir }, { 'chat.sourceBranch': 'current' });
   try {
     for (const [name, extra, want] of [['no key', {}, 'e2b'], ['Default', { execEnv: '' }, 'local'], ['Local', { execEnv: 'local' }, 'local']]) {
       const r = await post('/api/run', { projectDir, prompt: 'demo task', mock: true, ...extra, ...seed() });
@@ -131,7 +132,7 @@ test('a chat card start without execEnv runs where the card said; an explicit em
       assert.equal(runs.get(r.body.runId).orch.execEnvKind, want, name);
       await stopAndSettle(runs, (e) => e.id === r.body.runId);
     }
-  } finally { await saveUser({}); }
+  } finally { writeProjectSettings({ projectDir }, { 'chat.sourceBranch': null }); }
 });
 
 test('an explicit local beats a user default of e2b and adds no run option (the merge runs rely on it)', async () => {

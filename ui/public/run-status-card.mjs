@@ -93,8 +93,9 @@ export function statusSplit(m, { stageBar = false } = {}) {
 }
 
 /** Paint the run page's state line into `host` (idempotent): the dot or symbol, the state word and the step. Its nodes
- *  are built once, so a live repaint never takes the focus off a line that links to the questions. */
-export function paintStateLine(host, m, { stageBar = false } = {}) {
+ *  are built once, so a live repaint never takes the focus off a line that links to the questions.
+ *  `rest` (issue 1692, a finished run whose card has a route): the line also says the reason the card would. */
+export function paintStateLine(host, m, { stageBar = false, rest = false } = {}) {
   if (!host || !m) return;
   const doc = host.ownerDocument;
   if (!host.__sl) {
@@ -107,7 +108,8 @@ export function paintStateLine(host, m, { stageBar = false } = {}) {
   const { dot, word, step } = host.__sl;
   const sp = statusSplit(m, { stageBar });
   paintStatusDot(dot, m);
-  const said = sp.step ? `${SEP}${sp.step}` : '';
+  const after = [sp.step, rest ? sp.rest : ''].filter(Boolean).join(SEP);
+  const said = after ? `${SEP}${after}` : '';
   if (word.textContent !== sp.head) word.textContent = sp.head;
   if (step.textContent !== said) step.textContent = said;
   step.hidden = !said;
@@ -130,8 +132,9 @@ export function kindLabel(row) {
 /** Paint the status block into `host` (idempotent): dot or symbol, status text, group bar, current run bar.
  *  `hold` (the group page, slice 3): a live group's member between runs keeps the last bar, edge still.
  *  `lead: false` (the run pages): the state line under the title already shows the dot, the word and the step, so the
- *  block shows only statusSplit's `rest`, and no head at all when nothing is left. The data-* facts stay whole. */
-export function paintRunStatus(host, m, { hold = false, lead = true, detailHref } = {}) {
+ *  block shows only statusSplit's `rest`, and no head at all when nothing is left. The data-* facts stay whole.
+ *  `rest: false` (issue 1692): the state line says the rest too, so the block keeps only its bars and role rows. */
+export function paintRunStatus(host, m, { hold = false, lead = true, rest = true, detailHref } = {}) {
   if (!host || !m) return;
   const doc = host.ownerDocument;
   if (!host.__rs) {
@@ -162,7 +165,7 @@ export function paintRunStatus(host, m, { hold = false, lead = true, detailHref 
   const st = statusText(m, { stageBar: !g && show });
   host.dataset.text = st.text;                       // the one-line "State · detail" (lists and tests read this form)
   if (word.textContent !== st.head) word.textContent = st.head;
-  const said = lead ? st.detail : statusSplit(m, { stageBar: !g && show }).rest;
+  const said = lead ? st.detail : rest ? statusSplit(m, { stageBar: !g && show }).rest : '';
   if (typeof detailHref === 'string') {
     // Slice 7 (D7): the status is one link (the hold's reason, to the Ship card); no title opens over it.
     let link = host.__rs.link;

@@ -46,15 +46,18 @@ test('the card sentences', () => {
   assert.equal(SOURCE_BRANCH_TEXT.invalid, 'chat.sourceBranch must be one of current | ask | require');
 });
 
-test('where: the project variant only when every source is project (D16)', () => {
-  const runs = 'Set in Settings › Runs › Chat runs: source branch.';
-  const project = "Set in this project's Settings › Chat › Chat runs: source branch.";
-  assert.equal(SOURCE_BRANCH_TEXT.where('project'), project);
-  assert.equal(SOURCE_BRANCH_TEXT.where('user'), runs);
-  assert.equal(SOURCE_BRANCH_TEXT.where('default'), runs);
-  assert.equal(SOURCE_BRANCH_TEXT.where(['project', 'project']), project);
-  assert.equal(SOURCE_BRANCH_TEXT.where(['project', 'user']), runs);
-  assert.equal(SOURCE_BRANCH_TEXT.where([]), runs);
+test('where is the single project sentence', () => {
+  assert.equal(typeof SOURCE_BRANCH_TEXT.where, 'string');
+  assert.equal(SOURCE_BRANCH_TEXT.where, "Set in this project's Settings › Chat › Chat runs: source branch.");
+});
+
+test('perProject refuses a user-level write and says where the setting lives', () => {
+  assert.ok(SOURCE_BRANCH_TEXT.perProject.startsWith('chat.sourceBranch is set per project.'));
+  assert.ok(SOURCE_BRANCH_TEXT.perProject.endsWith(SOURCE_BRANCH_TEXT.where));
+});
+
+test('nothing in the module points at a global Settings card', () => {
+  assert.ok(!read('src/shared/chat-source-branch.mjs').includes('Settings › Runs'));
 });
 
 test('the assistant-facing refusals tell it to ask the user', () => {

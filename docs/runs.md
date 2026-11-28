@@ -166,8 +166,10 @@ the run didn't finish, the work stays on its own branch, and you get the command
 
 ### Chat runs: source branch
 
-A run proposed in a chat starts from the branch the chat names. When it names none, the setting **Chat runs: source
-branch** (Settings › Runs) decides, and a project can override it under its Settings › Chat:
+A run proposed in a chat starts from the branch the chat names. When it names none, the project's setting **Chat runs:
+source branch** decides. Set it per project, on the project page under **Settings › Chat** (shown in every interface
+mode, Simple included). You can also pick it in **Add project**, for a project that uses git. A project with no choice
+of its own uses **Ask me on the card**:
 
 - **Ask me on the card** (the default): the run card shows its Source branch field at every interface mode, with
   "Pick a branch…" and a hint, and Start stays off until you pick one. A Start from Discord, Slack or Telegram of
@@ -216,9 +218,9 @@ or API token. A run started from a GitHub issue closes the issue on merge, and a
 per changed repo. Afterwards the button becomes **View PR**. A workspace run's button reads **View PRs** and lists each
 repository's PR; in the dialog, each repository row shows its own **View PR** link once its PR is open.
 
-To push the branch without a PR, use **Publish branch** (Advanced). Once the branch has commits the remote doesn't,
-the same button reads **Push changes** and sends them to the remote the branch is already on. A branch that already
-has a PR never offers **Publish branch**.
+To push the branch without a PR, use **Publish** on the branch's row in **Where the work is** (Advanced). Once the
+branch has commits the remote doesn't, the same button reads **Push changes** and sends them to the remote the branch is
+already on. A branch that already has a PR never offers **Publish**. The row also says where the branch is published.
 
 #### Shipping from a fork
 
@@ -250,8 +252,8 @@ unreachable), Worca tries again ten minutes later.
 The reviewer list takes GitHub login names; on Bitbucket, list the account UUID (`{…}`). Azure DevOps already
 counts every reviewer.
 
-After a run, Worca also checks whether the branch still merges into its base. If it does, you get **Update
-branch**. If it conflicts, you get **Resolve in a pipeline** or **Resolve in a terminal**.
+After a run, Worca also checks whether the branch still merges into its base. If it does, you get **Update**. If it
+conflicts, you get **Fix conflicts**, with **Fix in terminal** in its menu.
 
 ### Mock mode
 

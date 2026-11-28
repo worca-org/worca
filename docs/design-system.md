@@ -155,10 +155,13 @@ Every pull request button and link looks the same everywhere (`test/ui-pr-contro
    labels in it are nouns ("Into", "Push remote", "Draft").
 5. Links. A PR text link (`.rd-prs-link`, the route's PR link `.rd-fact-link`, `.chat-rc-watch-pr`, `.ask-prcard-link`, `.ask-shipcard-pr`,
    `.hd-pr-repo-link`) is `--blue-ink-strong`, weight 600.
-Placement: on the run page the PR control sits in the card's head at every level (`.rd-sheet-head > .rd-head-acts`, the
-`.rd-pr-slot` among the head buttons: Try it, Create PR, Push, Fix conflicts, Ask for changes, Discard / Apply, How to
-merge, Report), centred on the status line, with at most one primary; under 420px of head width the buttons wrap onto
-their own row below the status, on the left edge. View PR is a split button `View PR │ ▾`
+Placement: on the run page the PR control sits in the head's button group at every level (`.rd-head-acts`, the
+`.rd-pr-slot` among the head buttons: Try it, Publish, Update, Re-check, Create PR, Push, Fix conflicts, Ask for changes,
+Discard / Apply, How to merge, Report), with at most one primary, last. The group ends the current row of "Where the
+work is" (`.rd-route-row.has-acts`; a folded route's one line), so every button of the branch is in that box; under
+420px of route width it wraps under the row, on the text's edge. A card with no route keeps the group in its head
+(`.rd-sheet-head`), centred on the status line. A button with other ways is one split (`.rd-head-split`, the PR
+control's shape): `Fix conflicts │ ▾` holds "Fix in terminal". View PR is a split button `View PR │ ▾`
 (`.btn-split.mini.rd-pr-split`): the main half opens the PR, the ▾ (PR scope) holds Watch (Advanced and above), Copy PR
 link and Fix conflicts (while the PR conflicts). A workspace run has one `View PRs ▾` button that lists each member's PR.
 The group page has the same head: Create PR, View PR ▾ or View PRs ▾ on the status line; View PRs ▾ holds each PR, then
@@ -203,16 +206,15 @@ on the row below, with 7px switch padding (a 311px History drawer leaves 283px).
 shows, so its selects keep their content width and search shares the switch row with copy.
 ### Tabs
 `.tabs` / `.tab`: underline tabs, 32px, never boxed (checked).
-Overflow under "More" is opt-in per row (`initDetailTabs` `overflow`); only the run pages use it. Their row holds the
-reading tabs, in table order: Overview, Task, Diff / Changes, Artifacts, Q&A and Logs. The
-other tabs go under "More": a `.tab`-styled button (`.tab-more`, never `role=tab`) with a 12px `chevron-down` and
-`aria-haspopup="menu"`, opening the shared menu (`toggleMenu`): one row per tab with its icon, its name, its count as
-the hint and the open one checked. An open overflow tab joins the row, lit, just before "More", and leaves it when
-another tab opens. With fewer than two shown tabs to hold, a row that fits has no "More" and the tab keeps its usual
-place. The label is "More", never "…", which is the run's ⋯ menu.
-A row that does not fit its width folds into "More" by itself (`tab-fold.mjs`; no setting and no level rule): a lone
-other tab first, then the row tabs one at a time from the right end, until it fits. They come back in reverse order as
-the width grows, up to the default row and never past it. Overview, the open tab and "More" are never folded.
+Overflow under "More" is opt-in per row (`initDetailTabs` `overflow`); only the run pages use it. Every shown tab sits
+on the one line, in table order: Overview, Task, Diff / Changes, Artifacts, Actions, Workflow, Q&A, Logs, Sessions,
+Agents. "More" appears only when the line does not hold them all (`tab-fold.mjs`, by measured width; no setting and no
+level rule): the tabs fold into it one at a time from the right end, until the line fits. They come back in reverse order
+as the width grows, and "More" goes away with the last of them. The line never wraps and never scrolls. "More" is a
+`.tab`-styled button (`.tab-more`, never `role=tab`) with a 12px `chevron-down` and `aria-haspopup="menu"`, opening the
+shared menu (`toggleMenu`): one row per folded tab with its icon, its name
+and its count as the hint. Overview, the open tab and "More" are never folded: an open tab past the fold point is the
+last one on the line, just before "More". The label is "More", never "…", which is the run's ⋯ menu.
 The group page's tabs (Runs, Overview, Decisions, Logs; Logs at Expert) do not fold. A marked Shaper feature's page
 (flag `shaperSmallRuns`) reads Overview, Requirements, Decisions, Cost, Log instead, with the tabs directly under the
 title and the status card inside Overview as its first thing: Log is offered at every UI level there,
@@ -523,8 +525,9 @@ your confirmation reads "Needs your confirmation: R-ux-2", linked to its Ship ca
 On the run page the state is not the card's: the header's state line under the title says it on every tab
 (`.run-state-line`: the dot or symbol, the state word at 13px / 600, then "· step or stage" in `--ink-2`, one line, the
 step cut with "…"). The card's head shows only what that line does not say, a reason, a timing or a verdict ("cost
-limit", "not in dev yet") on the head buttons' line, and nothing otherwise: the head buttons then take a row of their
-own and the card starts at its progress bar. While a question waits, the state line and the card's status block both
+limit") on the head buttons' line, and nothing otherwise. A finished run whose card has a route says that reason in
+the state line too ("Needs you · conflicts with dev", "Ready to ship · not in dev yet"), its buttons end the route's
+current row, and the card has no head row: it starts at "Where the work is". While a question waits, the state line and the card's status block both
 lead to it. Both are painted from one model (`statusSplit`), so their words and colour cannot differ.
 
 A card with its own title
@@ -874,6 +877,9 @@ a coloured word for a state.
   `--ink-2` labels, 13px values, one row per fact and one place to edit it; a quiet button that leads a value pulls back
   by its padding so its text sits on the value column), then the tiles (`--fs-stat` sans values with tabular figures,
   `--pad-tile` padding). No PR bar, no kept-work, merge-back or Apply box: their actions are head buttons.
+  The branch's own facts are lines of the route, never of the header: the branch row says "published to origin" or
+  "not published", and the base check (`.rd-route-check`, the tone dot, then its files in mono) sits under the row that
+  waits: the pull request's while one is open, else the branch's. Those lines carry no buttons.
   On the group page a live update never moves the card. Once a stage bar has painted, between two runs or before a
   run's stages are known, it keeps its last paint (its edge still) until the next run has a bar. It hides only when a
   run needs you through its PR, or the group fails, stops or ends. This is the group page's one exception to "waiting

@@ -189,7 +189,8 @@ The **Auto** workflow option is available for both targets — a project and a w
 | "Scheduled" group (runs due within 24 h) | S — it only exists when something is scheduled |
 | Needs-input pill and banner; clarify questions; Auto proposal ("Review the workflow": preview that opens a pan/zoom popup, Accept) — all answered on the run page | S |
 | Recovery prompt, cycle gate, cost-pause banner | all |
-| Run page card head: the status line, the head buttons (Try it and its next step: Checking out… / Setting up…, Start <service>, Open :port and Stop, a failed setup's error, Create PR, Push, View PR │ ▾, Fix conflicts, Ask for changes, Discard / Apply to branch, How to merge, Discard / Apply to folder, Report) and the route (Where the work is) | S |
+| Run page card head: the status line, the head buttons (Try it and its next step: Checking out… / Setting up…, Start <service>, Open :port and Stop, a failed setup's error, Create PR, Push, View PR │ ▾, Fix conflicts, Ask for changes, Discard / Apply to branch, How to merge, Discard / Apply to folder, Report), at the end of the route's current row, and the route (Where the work is) with the branch's facts: where it is published and its base check | S |
+| Run page, the branch's own buttons in that group: Publish / Push changes, Update, Re-check, Fix conflicts │ ▾ with Fix in terminal | A |
 | View PR ▾ › Watch | A |
 | Summary card › a live checkout: the Results row with Discard / Unlink | S |
 | Summary card › the Actions row value (`Local copy open · since 18:12`, `Try it on this machine`) and the Actions tab's Download patch | A |
@@ -212,7 +213,7 @@ The **Auto** workflow option is available for both targets — a project and a w
 | Runs list: Delete (the action bar and the row ⋯ menu); Add to group… and Remove from group (the row ⋯ menu); their keys ⌫, G and ⇧G | A |
 | Run page: "Add to group…" on the Group row of a run in no group, the same as in the list's row menu | A |
 | Resume menu: Resume at HH:MM (when the limit resets) | A |
-| Run page (one level): the header, with no box (the run's name, Run after, Pause/Resume, Stop and ⋯ ending the title row, and under it the state line, state · step, on every tab), a waiting question above the tabs on every tab, then the tabs: Overview, Task, Diff/Changes, Artifacts (at Simple only on a run without a project), Q&A and Logs, the others under "More" (at Simple, Workflow stays in the row; a row too narrow for its tabs folds the last ones under "More"); the run card is the Overview tab's body: the status line (only the reason, timing or verdict the state line leaves out), the Cost tags row, the result actions; on a wide pane its right column holds time · cost (with its Away mode share) · changes, the verdict and, while the run goes, its fogged workflow framed on the running step(s) (a click opens the Workflow tab); parallel steps (Now) | S |
+| Run page (one level): the header, with no box (the run's name, Run after, Pause/Resume, Stop and ⋯ ending the title row, and under it the state line, state · step, on every tab), a waiting question above the tabs on every tab, then the tabs, on one line in table order: Overview, Task, Diff/Changes, Artifacts (at Simple only on a run without a project), Actions, Workflow, Q&A, Logs, Sessions, Agents, each at its own level, with "More" only when the line is too narrow; the run card is the Overview tab's body: the status line (only the reason, timing or verdict the state line leaves out), the Cost tags row, the result actions; on a wide pane its right column holds time · cost (with its Away mode share) · changes, the verdict and, while the run goes, its fogged workflow framed on the running step(s) (a click opens the Workflow tab); parallel steps (Now) | S |
 | Task tab (second): the prompt in full as markdown and the Run setup card, which shows each choice at the level the New run form shows it: workflow, Away mode, mock run (S); engine (kept visible when it is not Claude), guardrails, human in the loop, source branch, MCP servers off, code graph, each agent's model and effort (A); each agent's sub-agents and questions, each loop's round budget (E) | S |
 | Run progress: the bar under the status line (Plan · Build · Review · Ready, blue / amber / green), its text ("Build · task 2 of 4") in place of "Step: …", the chain's overall bar ("Run 2 of 3"), the Runs list's group bar and group row with its ⌄ | S |
 | Run page: the execution environment in the status line (the sandbox's label, "waiting for a Docker slot", "building the sandbox image, first use…" while the Local sandbox builds its image) and a waiting question's "Answer by HH:MM" line on a sandbox run | all (rule 1) |
@@ -328,9 +329,10 @@ inside the view.
 
 | Element | Level |
 |---|---|
-| Projects list, add, project page Overview, remove, Use git (Folder projects) and Link remote (Git projects without origin) | S |
+| Projects list, add (with **Chat runs: source branch** for a project that uses git), project page Overview, remove, Use git (Folder projects) and Link remote (Git projects without origin) | S |
 | Agent readiness chip (Projects row, project page header) and its report, incl. Not used here / Undo and Recheck | S — status of the project a run starts in; its Settings links open the project Settings tab by deep link |
-| Project Settings tab: Agent readiness card (Detect / Used / Not used per tool, skipped checks) | A — the tab's level |
+| Project page Settings › Chat › Chat runs: source branch (at Simple it is the only row of the tab: every other card and row there is Advanced or higher) | S |
+| Project Settings tab: Agent readiness card (Detect / Used / Not used per tool, skipped checks) | A |
 | Project Memory tab (view and edit files) | A |
 | Memory: the "Held for review" badge on a file a sandbox run wrote, and its Approve button (Save on any other file) | A — with the Memory tab |
 | Project Memory tab › Team view (Local · Team · Both choice, note states, share existing notes, Compare, Undo seeding); project Settings › Team memory | A |

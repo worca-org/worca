@@ -840,3 +840,128 @@ test('s7: the tip is styled with existing tokens, hidden at rest, shown on the h
   assert.doesNotMatch(all, /transition|animation/);
   assert.doesNotMatch(all, /#[0-9a-fA-F]{3,8}\b|rgba?\(/, 'no new colour');
 });
+
+// --- issue 1692: the branch's facts and buttons live in the route ------------------------------------------------
+
+const PUB = { state: 'published', remote: 'origin' };
+const BASE_CONFLICTS = { tone: 'red', label: 'Conflicts in 2 files', when: 'checked just now', files: ['a.js', 'b.js'], more: 1, canResolve: true };
+const BASE_CLEAN = { tone: 'blue', label: 'dev is 3 commits ahead, merges cleanly', files: [], more: 0, canUpdate: true };
+const BASE_ERROR = { tone: 'amber', label: 'Could not check against dev', files: [], more: 0, recheck: true };
+const words = (parts) => parts.map((p) => p.text).join('');
+const branchOf = (f) => routeModel({ branch: 'feat/x', ...f }).rows[0];
+
+test('1692 head: the branch buttons join the one group, the primary last', () => {
+  const rows = [
+    ['not published', F({ published: { state: 'unpublished', remote: '' } }), ['try', 'publish'], 'create'],
+    ['local commits not pushed', F({ published: { state: 'moved', remote: 'origin' } }), ['try', 'publish'], 'create'],
+    ['published and current', F({ published: PUB }), ['try'], 'create'],
+    ['the base moved on', F({ published: PUB, baseLine: BASE_CLEAN }), ['try', 'base-update'], 'create'],
+    ['the check failed', F({ published: PUB, baseLine: BASE_ERROR }), ['try', 'base-recheck'], 'create'],
+    ['conflicts, no pull request', F({ published: PUB, baseLine: BASE_CONFLICTS }), ['base-pipeline'], null],
+    ['conflicts at Simple: the head stays whole', F({ level: 'simple', published: PUB, baseLine: BASE_CONFLICTS }), ['try'], 'create'],
+    ['an open pull request with conflicts', F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: { watching: false, status: 'idle' } }, published: PUB,
+      baseLine: { ...BASE_CONFLICTS, prOpen: true } }), ['fix-conflicts'], 'view'],
+    ['an open pull request a watch is fixing', F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: { watching: true, status: 'fixing' } }, published: PUB,
+      baseLine: { ...BASE_CONFLICTS, prOpen: true } }), ['base-terminal'], 'view'],
+  ];
+  for (const [name, f, want, cta] of rows) {
+    const h = headModel(f);
+    assert.deepEqual(ids(h), want, name);
+    assert.equal(h.cta ? h.cta.state : null, cta, `${name}: the pull request control`);
+  }
+  assert.equal(headModel(F({ published: { state: 'unpublished' } })).before[1].label, 'Publish');
+  assert.equal(headModel(F({ published: { state: 'moved' } })).before[1].label, 'Push changes');
+  assert.equal(headModel(F({ baseLine: BASE_CLEAN })).before[1].label, 'Update');
+  for (const f of [F({ published: PUB, baseLine: BASE_CONFLICTS }),
+    F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: { watching: false, status: 'idle' } }, baseLine: { ...BASE_CONFLICTS, prOpen: true } })]) {
+    const fix = headModel(f).after.at(-1);
+    assert.deepEqual([fix.label, fix.primary, fix.menu.map((x) => [x.id, x.label])], ['Fix conflicts', true, [['base-terminal', 'Fix in terminal']]]);
+  }
+  // Every branch button is Advanced and up, as it was under the title.
+  for (const b of [...headModel(F({ published: { state: 'unpublished' }, baseLine: BASE_CLEAN })).before.slice(1), headModel(F({ baseLine: BASE_CONFLICTS })).after[0]]) {
+    assert.equal(b.minLevel, 'advanced', b.id);
+  }
+});
+
+test('1692 head: never on a live run, a workspace, kept work or a folder copy', () => {
+  const facts = { published: { state: 'unpublished' }, baseLine: BASE_CONFLICTS };
+  for (const [name, f] of [['live', F({ m: M('working'), ...facts })], ['workspace', F({ workspace: { members: [] }, ...facts })],
+    ['kept', F({ kept: { provisional: false }, ...facts })], ['folder', F({ mode: 'folder', gitChrome: false, folder: { state: 'pending', total: 1 }, ...facts })]]) {
+    assert.equal(ids(headModel(f)).some((id) => id === 'publish' || id.startsWith('base-')), false, name);
+  }
+});
+
+test('1692 route: the branch row says where it is published; the base check is lines of the row that waits', () => {
+  assert.equal(words(branchOf(F({ published: PUB })).second), "This run's branch · changes done · published to origin");
+  assert.equal(words(branchOf(F({ published: { state: 'unpublished', remote: '' } })).second), "This run's branch · changes done · not published");
+  assert.equal(words(branchOf(F({ published: { state: 'moved', remote: 'up' } })).second), "This run's branch · changes done · published to up");
+  assert.equal(words(branchOf(F()).second), "This run's branch · changes done", 'not known: nothing said');
+
+  const row = branchOf(F({ published: PUB, baseLine: { ...BASE_CONFLICTS, msg: { text: 'Could not open the terminal: no', err: true } } }));
+  assert.equal(row.state, 'problem', 'conflicts make the branch row the one that waits');
+  assert.deepEqual(row.second.filter((p) => p.line).map((p) => [p.kind, p.text, p.tone || '']),
+    [['check', 'Conflicts in 2 files', 'red'], ['text', 'Could not open the terminal: no', 'bad'], ['file', 'a.js', ''], ['file', 'b.js', ''], ['file', '…and 1 more', '']]);
+  assert.equal(row.second.find((p) => p.kind === 'check').title, 'checked just now');
+  assert.equal(branchOf(F({ baseLine: BASE_CLEAN })).state, 'done', 'a base that merges cleanly is no problem');
+  const noPr = routeModel(F({ branch: 'feat/x', baseLine: BASE_CONFLICTS }));
+  assert.equal(noPr.current, 0);
+  assert.equal(words(noPr.rows[1].second), 'Opens once the conflicts are resolved');
+  assert.equal(words(routeModel(F({ branch: 'feat/x' })).rows[1].second), 'Not opened yet');
+
+  // An open pull request owns the check: its row carries the lines, the branch row none.
+  const withPr = routeModel(F({ branch: 'feat/x', m: CONFLICTS, pr: OPEN, prStatus: {}, published: PUB, baseLine: { ...BASE_CONFLICTS, prOpen: true } }));
+  assert.deepEqual(withPr.rows.map((r) => r.second.filter((p) => p.kind === 'check').length), [0, 1, 0]);
+  assert.equal(withPr.rows[0].state, 'done');
+  assert.equal(withPr.current, 1);
+});
+
+test('1692 render: the check line and its files; a split button; the group ends the current row and goes home again', () => {
+  const d = doc();
+  d.body.innerHTML = '<div class="home"><div class="acts"><div class="slot"></div></div></div><div class="route"></div>';
+  const [home, acts, slot, host] = ['.home', '.acts', '.slot', '.route'].map((s) => d.querySelector(s));
+  const calls = [];
+  const h = { onHead: (id) => calls.push(id), onHeadMenu: (b, anchor, main) => calls.push(['menu', b.id, anchor.dataset.head, main.dataset.head]),
+    storage: { getItem: () => null, setItem() {} }, acts, actsHome: home };
+  const f = F({ branch: 'feat/x', published: PUB, baseLine: BASE_CONFLICTS });
+  renderHeadButtons(acts, headModel(f), slot, h);
+  renderRoute(host, routeModel(f), h);
+
+  const row = host.querySelector('.rd-route-row[aria-current="step"]');
+  assert.equal(acts.parentNode, row, 'the group ends the current row');
+  assert.equal(row.className, 'rd-route-row is-problem has-acts');
+  const check = row.querySelector('.rd-route-second > .rd-route-check');
+  assert.deepEqual([check.textContent, check.className, check.title], ['Conflicts in 2 files', 'rd-route-check hd-base-pill tone-red is-line', 'checked just now']);
+  assert.deepEqual([...row.querySelectorAll('.rd-route-second > .rd-route-file')].map((x) => [x.textContent, x.className]),
+    [['a.js', 'rd-route-file mono is-line'], ['b.js', 'rd-route-file mono is-line'], ['…and 1 more', 'rd-route-file mono is-line']]);
+
+  const split = acts.querySelector('.btn-split.rd-head-split');
+  const [main, more] = split.children;
+  assert.deepEqual([main.dataset.head, main.textContent, main.className, split.dataset.minLevel], ['base-pipeline', 'Fix conflicts', 'btn btn-primary rd-head-btn', 'advanced']);
+  assert.deepEqual([more.dataset.head, more.getAttribute('aria-haspopup'), more.getAttribute('aria-label'), more.classList.contains('btn-primary')],
+    ['base-pipeline-more', 'menu', 'More ways: Fix conflicts', true]);
+  main.click(); more.click();
+  assert.deepEqual(calls, ['base-pipeline', ['menu', 'base-pipeline', 'base-pipeline-more', 'base-pipeline']]);
+
+  // A rebuild of the route (another model) keeps the same group node, on the new current row.
+  const clean = F({ branch: 'feat/x', published: PUB, baseLine: BASE_CLEAN });
+  renderHeadButtons(acts, headModel(clean), slot, h);
+  renderRoute(host, routeModel(clean), h);
+  assert.equal(d.querySelector('.acts'), acts);
+  assert.equal(acts.parentNode, host.querySelector('.rd-route-row[aria-current="step"]'));
+  assert.equal(host.querySelectorAll('.has-acts').length, 1);
+  // A folded end state: the group ends the one line.
+  const merged = F({ branch: 'feat/x', m: M('merged', { dot: 'violet' }), pr: { ...OPEN, state: 'MERGED' } });
+  renderHeadButtons(acts, headModel(merged), slot, h);
+  acts.hidden = false;
+  renderRoute(host, routeModel(merged), h);
+  assert.equal(acts.parentNode, host.querySelector('.rd-route-fold'));
+  // No route, or nothing to show: back in the card's head.
+  renderRoute(host, null, h);
+  assert.equal(acts.parentNode, home);
+  renderRoute(host, routeModel(clean), h);
+  assert.equal(acts.parentNode.classList.contains('rd-route-row'), true);
+  acts.hidden = true;
+  renderRoute(host, routeModel(clean), h);
+  assert.equal(acts.parentNode, home, 'a hidden group never takes a row');
+  assert.equal(host.querySelectorAll('.has-acts').length, 0);
+});

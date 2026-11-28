@@ -540,21 +540,18 @@ test('a NEW question replaces the panel even though one was already painted', as
 
 // --- T7: tabs ---------------------------------------------------------------
 
-test('Details has nine tabs, the reading tabs in the row and the rest under More; the route picks the open one', async () => {
+test('Details has nine tabs on one line in table order; no More while unmeasured; the route picks the open one', async () => {
   const ctx = await bootRunning();
   await openRun(ctx);
   const { window } = ctx;
   const tabs = [...window.document.querySelectorAll('#run-detail .rd-tab')];
-  assert.deepEqual(tabs.map((b) => b.dataset.sec), ['overview', 'task', 'diff', 'artifacts', 'qa', 'logs', 'actions', 'workflow', 'agents']);
+  assert.deepEqual(tabs.map((b) => b.dataset.sec), ['overview', 'task', 'diff', 'artifacts', 'actions', 'workflow', 'qa', 'logs', 'agents']);
   assert.match(tabs[0].textContent, /Overview/);
   assert.match(tabs[1].textContent, /Task/);
-  assert.match(tabs[6].textContent, /Actions/);
-  assert.match(tabs[5].textContent, /Logs/);
-  assert.match(tabs[4].textContent, /Q&A/);
-  click(window, window.document.querySelector('#run-detail .rd-tabs > .tab-more'));
-  assert.deepEqual([...window.document.querySelectorAll('body > .wfv-menu .wfv-menu-l')].map((n) => n.textContent),
-    ['Actions', 'Workflow', 'Agents']);
-  click(window, window.document.querySelector('#run-detail .rd-tabs > .tab-more'));
+  assert.match(tabs[4].textContent, /Actions/);
+  assert.match(tabs[7].textContent, /Logs/);
+  assert.match(tabs[6].textContent, /Q&A/);
+  assert.equal(window.document.querySelector('#run-detail .rd-tabs > .tab-more'), null);
   // openRun lands on #running/r1/details/logs.
   assert.equal(window.document.querySelector('#run-detail .rd').dataset.mode, 'details');
   assert.ok(tabOf(window, 'logs').classList.contains('active'), 'the routed tab is open');
@@ -1143,13 +1140,15 @@ test('a finished run: its headline, the facts, what to check, Create pull reques
   assert.equal(rd.querySelectorAll('.rd-head-acts .btn-primary').length, 1);
   assert.deepEqual([...rd.querySelectorAll('.rd-pr-slot > *')].map((b) => b.querySelector(':scope > .ic svg').innerHTML),
     [ICONS['pr-create']]);
-  // PR controls (design system): a 32px primary at its natural width, 16px glyph, in the card's head.
+  // PR controls (design system): a 32px primary at its natural width, 16px glyph, at the end of the route's current row.
   assert.deepEqual([...pr.classList], ['btn', 'btn-primary', 'rd-create-pr']);
   assert.equal(pr.querySelector('.ic').style.width, '16px');
-  assert.equal(pr.closest('.rd-head-acts').parentElement, rd.querySelector('.rd-sheet-head'));
   const route = rd.querySelector('.rd-route');
+  assert.equal(pr.closest('.rd-head-acts').parentElement, route.querySelector('.rd-route-row[aria-current="step"]'));
+  assert.equal(pr.closest('.rd-route-row').className, 'rd-route-row is-done has-acts', 'the branch row: the last place the work reached');
+  assert.equal(rd.querySelector('.rd-sheet-head').classList.contains('is-bare'), true, 'the card keeps no head row');
   assert.deepEqual([...route.querySelectorAll('.rd-route-row .rd-route-dot')].map((d) => d.getAttribute('aria-label')), ['Done', 'Not yet', 'Not yet']);
-  assert.equal(route.querySelectorAll('.rd-route-row')[1].querySelector('.rd-route-second').textContent, 'Not opened yet · Create PR from the button above');
+  assert.equal(route.querySelectorAll('.rd-route-row')[1].querySelector('.rd-route-second').textContent, 'Not opened yet');
   assert.equal(rd.querySelector('.rd-actions [data-model-action="ship"]'), null, 'no second Create PR in the bar');
   assert.equal(result.querySelector('.rd-follow-up'), null, 'no follow-up CTA on the card');
   const after = rd.querySelector('.rd-header .rd-row1 > .rd-bar-end .rd-after');
@@ -1185,7 +1184,8 @@ test('a finished run whose branch has only a closed pull request: Create pull re
   assert.ok(pr, 'a closed PR still offers Create pull request');
   assert.equal(rd.querySelector('.rd-sheet .run-status').dataset.line, 'Ready to ship · the PR was closed');
   // Folded (a fresh store's default): the end state's one line.
-  assert.equal(rd.querySelector('.rd-route .rd-route-fold.is-closed').textContent, 'o/r#7 closed without merging');
+  assert.equal(rd.querySelector('.rd-route .rd-route-fold.is-closed .rd-route-fold-tx').textContent, 'o/r#7 closed without merging');
+  assert.equal(pr.closest('.rd-head-acts').parentElement, rd.querySelector('.rd-route .rd-route-fold'), 'the buttons end the folded line');
   click(window, pr);
   assert.equal(window.location.hash, `#history/${KEY}/${P1}`);
   window.dispatchEvent(new window.Event('hashchange'));
@@ -1248,7 +1248,7 @@ test('slice 3: an open PR is View PR │ ▾ in the card head and the route\'s p
   assert.equal(caret.getAttribute('aria-expanded'), 'false');
   assert.equal(scr.querySelector('.rd-bar-end .rd-actions [data-model-action="open-pr"]'), null, 'the bar has no View PR');
   const rows = [...scr.querySelectorAll('.rd-route .rd-route-row')];
-  assert.deepEqual(rows.map((x) => x.className.replace('rd-route-row ', '').replace(' is-linked', '')), ['is-done', 'is-review', 'is-future']);
+  assert.deepEqual(rows.map((x) => x.className.replace('rd-route-row ', '').replace(' is-linked', '')), ['is-done', 'is-review has-acts', 'is-future']);
   assert.equal(rows[1].getAttribute('aria-current'), 'step');
   const link = rows[1].querySelector('.rd-route-place a.rd-fact-link');
   assert.match(link.textContent, /#\d+$/);
@@ -2600,7 +2600,7 @@ test('D2: flag off: no .rd-run-facts, no /slice ask from the Overview, dev\'s Ag
   assert.equal(tabOf(window, 'agents').hidden, false);
   assert.equal(visibleAgentsPlaces(window), 2, 'dev: the tab and C2\'s box');
   assert.deepEqual([...window.document.querySelectorAll('#run-detail .rd-tab')].map((b) => b.dataset.sec),
-    ['overview', 'task', 'diff', 'artifacts', 'qa', 'logs', 'actions', 'workflow', 'agents']);
+    ['overview', 'task', 'diff', 'artifacts', 'actions', 'workflow', 'qa', 'logs', 'agents']);
 });
 
 // --- The run time is the engine's elapsed clock; the summed step time is "agent time" ----------

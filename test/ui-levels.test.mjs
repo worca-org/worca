@@ -92,6 +92,15 @@ test('every nav item, Settings tab and card, and detail tab declares an explicit
         for (const l of levels) assert.match(l, LEVEL_RE);
       }
     } },
+    { name: 'the project page Settings tab is Simple; its house brief, Away mode and readiness cards stay Advanced', run: () => {
+      const tabs = app.slice(app.indexOf('const PD_TABS = ['), app.indexOf('\n];', app.indexOf('const PD_TABS = [')));
+      assert.match(tabs, /key: 'settings', label: 'Settings', level: 'simple'/);
+      const start = app.indexOf('function buildPdSettings(');
+      const build = app.slice(start, app.indexOf('\n}', start));
+      assert.match(build, /const brief = tagLevel\(document\.createElement\('div'\), 'advanced'\)/);
+      assert.match(build, /sec\.appendChild\(tagLevel\(buildPdNightCard\(p\), 'advanced'\)\)/);
+      assert.match(build, /sec\.appendChild\(tagLevel\(buildReadinessSettingsCard\(p\.key\), 'advanced'\)\)/);
+    } },
     { name: 'every data-min-level / data-max-level value in the shell is a real level', run: () => {
       for (const m of html.matchAll(/data-(?:min|max)-level="([^"]*)"/g)) assert.match(m[1], LEVEL_RE, m[0]);
     } },
