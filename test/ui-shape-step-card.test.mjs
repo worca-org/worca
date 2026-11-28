@@ -770,12 +770,13 @@ test('R-arch-9: without `describe` the same plan stop draws today\'s two tiles a
   }
 });
 
-test('R-qa-11: with `describe`, gate, concern and outline stops still draw their tiles', () => {
+test('slice 8: with `describe`, gate, concern and outline stops draw the anatomy: a "Your turn" title, two buttons, no tiles', () => {
   for (const pq of [G_STOP, C_STOP, outlineStop('plan-outline-described')]) {
     const { $, $$ } = mountStop(pq, { describe: true, findings: true });
-    assert.equal($$('.qopt').length, 2, pq.id);
-    assert.equal($('.ask-mcard-title').textContent, pq.stop.head);
-    assert.equal($$('.stopa-actions').length, 0);
+    assert.equal($$('.qopt').length, 0, pq.id);
+    assert.match($('.ask-mcard-title').textContent, /^Your turn: /, pq.id);
+    assert.equal($$('.stopa-actions').length, 1, pq.id);
+    assert.deepEqual([$$('.stopa-main').length, $$('.stopa-other').length, $$('.btn-primary').length], [1, 1, 1], pq.id);
   }
 });
 

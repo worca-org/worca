@@ -9,6 +9,10 @@
 // horizontal scroll at 360px (scrollWidth <= clientWidth), and in the plain wording no run number and no requirement id
 // in the four parts. Writes the PNGs (stop-anatomy-{surface}-{wording}-{theme}-{w}.png, each paired with its
 // D-stop-on-{surface} still in STILLS_DIR), stop-anatomy-measure.json and stop-anatomy-proof.md to SHOTS_DIR.
+// Slice 8: then the other run stops of brief D7, one scenario each (RUN_SCENARIOS), light and dark at 1280px and 360px,
+// each measured inside the container that draws it: the question stops in the feature page's open stop (`.qpanel`), the
+// held and stopped runs in a Chat feature card's controls, the failed run on its stop line. Each shot is paired with its
+// D-run-{scenario}-{theme} still (shots/ of the mock) in stop-anatomy-proof.md; nothing compares pixels.
 // NOT part of `npm test`: it needs Chrome. It writes the verdict "incomplete" first and stops with "timeout" after 30
 // minutes. Run: H=$(mktemp -d "$TMPDIR/x.XXXXXX"); env -u FORCE_COLOR HOME=$H VERIFY_PORT=4961 SHOTS_DIR=… STILLS_DIR=… node --disable-warning=ExperimentalWarning tools/verify-stop-anatomy-cdp.mjs
 import { spawn, execFileSync } from 'node:child_process';
@@ -71,10 +75,11 @@ const { server, runs } = await imp('../ui/server.mjs');
 const { getDb } = await imp('../src/core/db.mjs');
 const { projectKey } = await imp('../src/core/store.mjs');
 const { writeStoreMeta } = await imp('../src/core/artifacts.mjs');
-const { createSliceFeature } = await imp('../src/core/shape/features.mjs');
+const { createSliceFeature, setClashHold } = await imp('../src/core/shape/features.mjs');
+const askStore = await imp('../src/core/ask/store.mjs');
 const { normalizeOutline } = await imp('../src/shared/shape/slices.mjs');
-const { planStop } = await imp('../src/shared/shape/run-stops.mjs');
-const { describeStop } = await imp('../src/shared/shape/stop-description.mjs');
+const { planStop, gateStop } = await imp('../src/shared/shape/run-stops.mjs');
+const { describeStop, heldRunStop, stoppedRunStop } = await imp('../src/shared/shape/stop-description.mjs');
 srv = server;
 await new Promise((r, rej) => { srv.once('error', (err) => rej(new Error(`cannot listen on VERIFY_PORT ${process.env.VERIFY_PORT}: ${err.message}`))); srv.listen(Number(process.env.VERIFY_PORT || 0), '127.0.0.1', r); });
 const base = `http://127.0.0.1:${srv.address().port}`;
@@ -121,6 +126,67 @@ const RUN_ID = `run-${id(3)}`;
     plan: { nodeId: 'n_refine', port: 'plan', file: 'plan.md', round: 1, revisable: true, check: CHECK }, stop: STOP };
   runs.set(RUN_ID, { id: RUN_ID, kind: 'run', pipelineId: id(3), title: RUN_TITLE, status: 'running', events: [], pendingQuestion, projectDir: proj, startedAt: now, orch });
 }
+// ---- slice 8: one marked feature per held or stopped scenario, each shown on a Chat feature card (its thread's progress
+// card on the feature's first run). Run 1 is done; `states` are runs 2…: done, stopped, a failed ticket, or a ticket
+// left scheduled (held: "Ask before each run" is on, and the clash scenario also carries the clash hold).
+const CLASH_REASON = 'runs 2 and 3 clash in src/a.mjs';
+function seedFeature(name, states, { approveEach = false } = {}) {
+  const pid = (n) => `stopa-${name}-${n}`;
+  const titles = [1, ...states].map((_, i) => `Charts ${name.replace(/-/g, ' ')} part ${i + 1}`);
+  const reqs = titles.map((_, i) => `R-po-${i + 11}`);
+  const outline = normalizeOutline({ why: 'Charts open for their viewers.', leftOut: [], slices: titles.map((title, i) => ({ id: `s${i + 1}`,
+    title, goal: `Goal ${i + 1}`, inScope: [], outOfScope: [], acceptance: [`ok ${i + 1}`], dependsOn: [], estimate: 'medium', requirements: [reqs[i]] })) },
+  { agreed: reqs.map((id, i) => ({ id, text: `${titles[i]} works` })), smallRuns: true }).outline;
+  pipeline(pid(1), 'done', titles[0], { source: 'main', feature: `feat/${pid(1)}` });
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true }), pid(1));
+  const f = createSliceFeature({ pipelineId: pid(1), projectDir: proj, title: `Charts ${name}`, outline, approveEach,
+    perspectives: ['product', 'architect'], workflowId: 'wf_shape', smallRuns: true });
+  const ticketOf = (n) => getDb().prepare('SELECT ticket_id FROM shape_feature_slices WHERE feature_id = ? AND idx = ?').get(f.id, n).ticket_id;
+  states.forEach((state, i) => {
+    const n = i + 2;
+    if (state === 'done' || state === 'stopped') {
+      pipeline(pid(n), state, titles[n - 1], { source: `feat/${pid(n - 1)}`, feature: `feat/${pid(n)}` });
+      getDb().prepare("UPDATE scheduled_runs SET status = 'fired', pipeline_id = ? WHERE id = ?").run(pid(n), ticketOf(n));
+    } else if (state === 'failed') getDb().prepare("UPDATE scheduled_runs SET status = 'failed', fail_reason = 'the run could not start' WHERE id = ?").run(ticketOf(n));
+  });
+  const thread = askStore.createThread({ title: `Charts ${name}` });
+  const cardId = askStore.newAskId('card');
+  askStore.appendMessage(thread.id, { role: 'assistant', status: 'done', text: `Charts ${name}.`, blocks: [{ kind: 'card', id: cardId, state: 'tracked',
+    card: { type: 'progress', pipelineId: pid(1), runId: pid(1), projectKey: pkey, title: `Charts ${name}`, status: 'done' } }] });
+  askStore.linkRun(thread.id, { runId: pid(1), cardId, pipelineId: pid(1), status: 'done' });
+  return { feature: f, thread: thread.id, titles, ticketOf };
+}
+const HELD_CLASH = seedFeature('held-clash', ['done', 'done', 'scheduled'], { approveEach: true });
+setClashHold(HELD_CLASH.ticketOf(4), { reason: CLASH_REASON, runs: [2, 3], files: ['src/a.mjs'], at: Date.now() });
+const HELD_ASK = seedFeature('held-ask', ['scheduled'], { approveEach: true });
+const STOPPED = seedFeature('stopped', ['stopped']);
+const FAILED = seedFeature('stopped-failed', ['failed']);
+
+// The question stops: run 3 of the first feature asks each in turn (its pending question is swapped, then the page reloads).
+const QSTOP = (stop, extra) => ({ executionId: `x:${stop.node || 'n_refine'}:2`, nodeId: stop.node || 'n_refine', stop, ...extra });
+const REQ = { kind: 'requirement', title: 'Members only is too strict', detail: 'A shared chart link must open for a visitor.', requirements: ['R-po-2'] };
+const CHANGE = { ...REQ, proposals: [{ id: 'R-po-2', from: `${TITLES[2]} works`, text: 'Anyone with the link opens the chart', landsAs: 'waiting', landsRun: 3 }] };
+const ISSUES = [{ severity: 'major', title: 'Token leaks into the send log', detail: 'The CI send prints the token on a retry.' }];
+const changeQ = QSTOP(planStop({ run: 3, concern: CHANGE, node: 'n_refine' }), { id: 'plan-n_refine-2', kind: 'plan', concern: CHANGE,
+  plan: { nodeId: 'n_refine', port: 'plan', file: 'plan.md', round: 2, revisable: true } });
+const keepQ = QSTOP(planStop({ run: 3, concern: REQ, node: 'n_refine' }), { id: 'plan-n_refine-3', kind: 'plan', concern: REQ,
+  plan: { nodeId: 'n_refine', port: 'plan', file: 'plan.md', round: 3, revisable: true } });
+const gateQ = QSTOP(gateStop({ run: 3, issues: ISSUES, fixCycles: 3, nodeId: 'n_review' }), { id: 'gate-n_review-1', kind: 'gate', issues: ISSUES });
+const title = (f, n) => f.titles[n - 1];
+const RUN_SCENARIOS = [
+  { name: 'requirement-change', lead: 'architect', pq: changeQ, still: 'D-run-requirement-change' },
+  { name: 'requirement-change-product', lead: 'product', pq: changeQ, still: 'D-run-requirement-change-product' },
+  { name: 'requirement-no-text', lead: 'architect', pq: keepQ, still: 'D-run-requirement-no-text' },
+  { name: 'objection', lead: 'architect', pq: gateQ, still: 'D-run-objection' },
+  { name: 'held-clash', lead: 'architect', thread: HELD_CLASH.thread, box: '.chat-rc .chat-rc-factions .shape-feature-held',
+    want: (plain) => describeStop(heldRunStop({ index: 4, reason: CLASH_REASON, runs: [2, 3] }), { plain, runTitle: title(HELD_CLASH, 4) }), still: 'D-run-held-clash' },
+  { name: 'held-ask', lead: 'architect', thread: HELD_ASK.thread, box: '.chat-rc .chat-rc-factions .shape-feature-held',
+    want: (plain) => describeStop(heldRunStop({ index: 2 }), { plain, runTitle: title(HELD_ASK, 2) }), still: null },
+  { name: 'stopped', lead: 'architect', thread: STOPPED.thread, box: '.chat-rc .chat-rc-factions .stopa-block',
+    want: (plain) => describeStop(stoppedRunStop({ index: 2, state: 'stopped' }, { rest: true }), { plain, runTitle: title(STOPPED, 2) }), still: 'D-run-stopped' },
+  { name: 'stopped-failed', lead: 'architect', thread: FAILED.thread, box: '.chat-rc li.chat-rc-stop .chat-rc-stop-body .stopa-block',
+    want: (plain) => describeStop(stoppedRunStop({ index: 2, state: 'failed' }, { rest: true }), { plain, runTitle: title(FAILED, 2) }), still: 'D-run-stopped' },
+];
 const WANT = Object.fromEntries(WORDINGS.map((w) => [w, describeStop(STOP, { check: CHECK, plain: w === 'plain', runTitle: RUN_TITLE })]));
 log(`server ${base} · feature ${feature.id} · run ${RUN_ID}`);
 
@@ -281,6 +347,66 @@ for (const wording of WORDINGS) {
     }
   }
 }
+// ---- slice 8: the other run stops, each in the container that draws it.
+const BOX = (sc) => (sc.box ? `(() => { ${VIS} return vis(document.querySelectorAll(${JSON.stringify(sc.box)}))[0] || null; })()`
+  : `(() => { const r = ${rowIn('feature-page')}; return r ? r.closest('.qpanel') : null; })()`);
+const MEASURE_BOX = (sc) => `(() => { ${VIS}
+  const box = ${BOX(sc)};
+  const row = box.querySelector('.stopa-actions');
+  const r = box.getBoundingClientRect();
+  // Every part inside the block, and the block inside its card (a Chat card or the page) and the viewport.
+  const card = (box.closest('.chat-rc') || box).getBoundingClientRect();
+  const left = Math.max(r.left, card.left, 0); const right = Math.min(r.right, card.right, window.innerWidth);
+  const parts = [box, box.querySelector('.ask-mcard-title'), ...box.querySelectorAll('.stopa-actions > *')].filter(Boolean);
+  const out = parts.filter((p) => { const q = p.getBoundingClientRect(); return q.left < Math.max(card.left, 0) - 1 || q.right > Math.min(card.right, window.innerWidth) + 1
+    || (p !== box && (q.left < left - 1 || q.right > right + 1)); }).map((p) => p.className || p.tagName);
+  const se = document.scrollingElement;
+  return { title: box.querySelector('.ask-mcard-title')?.textContent || null,
+    primaries: vis(box.querySelectorAll('.btn-primary')).map((b) => b.textContent),
+    order: row ? [...row.children].map((c) => [...c.classList].find((x) => x.startsWith('stopa-')) || c.tagName.toLowerCase()) : [],
+    other: box.querySelector('.stopa-other')?.textContent || null, then: box.querySelector('.stopa-then')?.textContent || null,
+    tiles: box.querySelectorAll('.qopt').length, outside: out, scrollWidth: se.scrollWidth, clientWidth: se.clientWidth }; })()`;
+const runShots = [];
+let lead = 'product';
+for (const sc of RUN_SCENARIOS) {
+  if (sc.pq) runs.get(RUN_ID).pendingQuestion = sc.pq;
+  if (sc.lead !== lead) { await send('PUT', '/api/answerer', { lead: sc.lead }); lead = sc.lead; }
+  const plain = sc.lead === 'product';
+  const want = sc.pq ? describeStop(sc.pq.stop, { plain, runTitle: RUN_TITLE }) : sc.want(plain);
+  for (const theme of THEMES) {
+    for (const w of WIDTHS) {
+      await width(w);
+      const where = `scenario ${sc.name} ${theme} ${w}px`;
+      turn += 1;
+      if (sc.pq) {
+        if (!(await reach('feature-page', theme))) { await shot(`stop-anatomy-run-${sc.name}-${theme}-${w}-missing.png`); continue; }
+      } else {
+        await open(`${base}/?s=${turn}#chat/${sc.thread}`);
+        await ev(SKIP_WELCOME);
+        await setTheme(theme);
+      }
+      if (!(await waitFor(`(() => { const b = ${BOX(sc)}; return !!b && b.querySelector('.ask-mcard-title')?.textContent === ${JSON.stringify(want.title)}; })()`,
+        `${where}: the ${plain ? 'plain' : 'technical'} title in its container`, 20000))) { await shot(`stop-anatomy-run-${sc.name}-${theme}-${w}-missing.png`); continue; }
+      await ev('document.querySelectorAll(".toast-x").forEach((x) => x.click()); window.scrollTo(0, 0); document.activeElement?.blur?.(); 0');
+      await sleep(300);
+      const m = await ev(MEASURE_BOX(sc));
+      results.measures.push({ scenario: sc.name, theme, width: w, ...m });
+      check(m.primaries.length === 1 && m.primaries[0] === want.main.label, `${where}: exactly one visible primary, the main (${JSON.stringify(m.primaries)})`);
+      check(m.other === (want.other ? want.other.label : null), `${where}: the other button (${m.other})`);
+      check(m.then === (want.then ? `Then: ${want.then}` : null), `${where}: the Then line (${m.then})`);
+      check(m.tiles === 0, `${where}: no option tiles (${m.tiles})`);
+      check(m.outside.length === 0, `${where}: every part inside its container and its card (${m.outside.join(', ')})`);
+      if (w === 360) check(m.scrollWidth <= m.clientWidth, `${where}: no horizontal scroll (scrollWidth ${m.scrollWidth} <= clientWidth ${m.clientWidth})`);
+      if (plain) {
+        const words = [m.title, want.main.label, m.then, m.other].filter(Boolean).join(' | ');
+        check(!/\brun \d/i.test(words) && !/R-[a-z]+-\d/.test(words), `${where}: no run number and no requirement id (${words})`);
+      }
+      await ev(`(() => { ${BOX(sc)}?.scrollIntoView({ block: 'center' }); return 0; })()`);
+      await sleep(200);
+      runShots.push({ sc, theme, w, file: await shot(`stop-anatomy-run-${sc.name}-${theme}-${w}.png`) });
+    }
+  }
+}
 check(errors.length === 0, `no page exceptions (${errors.slice(0, 3).join(' | ')})`);
 
 // ---- the proof: each shot beside its still (the layout reference for the four parts' placement, not the words).
@@ -293,6 +419,13 @@ const md = ['# Stop anatomy proof', '', `Verdict: ${failed ? `FAIL (${failed})` 
   'not for the words. The run page and run panel stills show D6 (a stopped run naming its stop), which a later slice owns:',
   'that difference is expected here.', '',
   '| Surface | Wording | Theme | Width | App shot | Still |', '|---|---|---|---|---|---|', ...rows,
+  '', '## The other run stops (slice 8)', '',
+  'Each scenario beside its D-run still. Differences seen: the mock draws the held and the stopped run as stop lines above',
+  'the runs; this slice keeps their places (the held run in the feature controls, the stopped run in the controls\' footer,',
+  'a failed run on its stop line). The mock\'s sample content (its feature, names and numbers) is not built. held-ask has',
+  'no still to pair; stopped-failed reuses the stopped still.', '',
+  '| Scenario | Theme | Width | App shot | Still |', '|---|---|---|---|---|',
+  ...runShots.map(({ sc, theme, w, file }) => `| ${sc.name} | ${theme} | ${w} | ${path.basename(file)} | ${sc.still ? `${STILLS ? `${STILLS}/` : ''}${sc.still}-${theme}.png` : 'no still to pair'} |`),
   '', '## Checks', '', ...results.checks.map((c) => `- ${c.ok ? 'ok' : 'FAIL'} ${c.what}`), ''];
 await writeFile(path.join(SHOTS, 'stop-anatomy-proof.md'), md.join('\n'));
 writeLog(failed ? 'fail' : 'pass');

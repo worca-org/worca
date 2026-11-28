@@ -15,6 +15,7 @@ import { confirmHold } from '../../../src/shared/shape/ship-ledger.mjs';
 import { runStatus } from '../../../src/shared/shape/run-status.mjs';
 import { stopLinesOf } from './stop-list.mjs';
 import { effortOn } from './effort-word.mjs';
+import { describesRunStops } from './feature-actions.mjs';
 
 export const SLICE_STATE_LABELS = Object.freeze({
   planned: 'Planned', starting: 'Starting', shaping: 'Planning', questions: 'Waiting for your answers', approval: 'Waiting for your plan approval',
@@ -40,12 +41,15 @@ function controlsOf(view, cur, m) {
   const resumeAfter = haltedSlice && Number.isInteger(haltedSlice.resumeAfter) ? haltedSlice.resumeAfter : null;
   // Slice 16 (D9): the halted run's Resume is held for its turn after run N.
   const resumeHeld = haltedSlice && haltedSlice.heldResume && Number.isInteger(haltedSlice.heldResume.after) ? haltedSlice.heldResume.after : null;
+  // Slice 8 (Decision 16): a marked view's held and stopped runs are described stops; an unmarked one gains no key.
+  const describe = describesRunStops(view);
   return {
     // C5: a halted Verifier is Resume too (resumeFeature starts a fresh check); Re-plan the rest stays the runs'.
     featureId: view.id, active, halted: active && (!!view.halted || (!!view.verify && view.verify.state === 'halted')),
     rest: active && !!(view.open || view.halted),
     approveEach: view.approveEach !== false, planPipelineId: view.originPipelineId || null,
-    held: view.held ? { index: view.held.index, ...(view.held.reason ? { reason: view.held.reason } : {}) } : null,
+    held: view.held ? { index: view.held.index, ...(view.held.reason ? { reason: view.held.reason } : {}),
+      ...(describe && Array.isArray(view.held.runs) ? { runs: view.held.runs } : {}) } : null,
     target: cur ? { index: cur.index, runId: (m && m.runId) || cur.runId || null, pipelineId: cur.pipelineId || null,
       status: m ? String(m.status || '') : TARGET_STATUS[cur.state] || null,
       // A run waiting at a question still reports `running`: it asks (Pause is off) while this tab sees its ask or the
@@ -53,6 +57,7 @@ function controlsOf(view, cur, m) {
       asks: (m && asks(m)) || cur.state === 'approval' || cur.state === 'questions' } : null,
     ...(resumeAfter !== null ? { resumeAfter } : {}),
     ...(resumeHeld !== null ? { resumeHeld } : {}),
+    ...(describe ? { describe: true, haltedRun: view.halted ? { index: view.halted.index, state: view.halted.state } : null } : {}),
   };
 }
 
@@ -70,6 +75,10 @@ function shapingModel(own, log) {
  *     target: {index: number, runId: string|null, pipelineId: string|null, status: string|null, asks: boolean}|null}|null,
  *   notesLine: string|null, watch: {text: string, prUrl: string|null}|null}}
  */
+/** Slice 8: the feature view's controls with no current run (the feature page's stop list reads `describe`, `rest`,
+ *  `haltedRun`, `resumeAfter` and `resumeHeld` from them). */
+export function featureControls(view) { return view ? controlsOf(view, null, null) : null; }
+
 export function featureCardModel({ own = null, card = null, snapOf = () => null } = {}) {
   const view = (card && card.feature) || null;
   if (!view) return shapingModel(own, (card && card.log) || []);

@@ -989,12 +989,47 @@ The wording follows your lead: a plain lead (Product, UX, Compliance) reads the 
 no requirement id; no lead, or any other lead, reads the technical form. With the flag off, a stop shows its question as
 before. A stop listed below has its anatomy; the other stops still show their question.
 
+Under the title, a question stop keeps the body it showed before: its question line, its findings or the outline note,
+and for a proposed change its new texts and the "How a change lands" fold. Then comes the action row. The answers Away
+mode and `--yes` give are unchanged: a proposed change still answers Keep it.
+
+Two kinds of stop are not questions, and each keeps its place. A held run's stop sits in the feature controls, where its
+Start now was; a held stop has no other button. A stopped run's stop sits in the feature controls' footer, where Resume
+and Re-plan the rest were; for a failed run it sits on that run's failed line in the stop list instead, and the footer
+then drops both buttons (Re-plan the rest stays in ⋯). On the feature page the stop draws on the Requirements tab,
+and the page bar drops its Resume there when that Resume acts on the stopped run. The Runs tab keeps the bar's plain
+Resume for a stopped run that has no failed line. A paused run is not a stop. A failed run's title also reads
+"stopped", while its line keeps "Run 5 failed". The Then of a proposed change follows the first proposal, as the fold
+does.
+
 | Stop | Wording | Title | Main | Other | Then |
 |---|---|---|---|---|---|
 | The plan check did not pass | technical | Your turn: run 3's plan failed 2 of 5 checks | Re-plan run 3 for the 2 failed checks | Build run 3's plan as it is | the Planner rewrites the plan, then the run builds. |
 | | plain | Your turn: the plan of Secrets and the CI send check failed 2 of 5 checks | Re-plan it for the 2 failed checks | Build the plan as it is | the Planner rewrites the plan, then the run builds. |
 | The plan check could not run | technical | Your turn: run 3's plan check could not run | Re-plan run 3 | Build run 3's plan as it is | the Planner rewrites the plan, then the run builds. |
 | | plain | Your turn: the plan check of Secrets and the CI send check could not run | Re-plan it | Build the plan as it is | the Planner rewrites the plan, then the run builds. |
+| A requirement would have to change, with a new text | technical | Your turn: change R-arch-2? | Change R-arch-2 and re-plan run 5 | Keep R-arch-2 as agreed | R-arch-2 changes now; run 5 plans from the new text. No undo. |
+| | plain | Your turn: change the requirement? | Change it and re-plan | Keep it as agreed | the requirement changes now; this run plans from the new text. No undo. |
+| … the run that owns it has not started, or waits | technical | (as above) | (as above) | (as above) | R-arch-2 changes now; run 7 plans from the new text. No undo. |
+| | plain | (as above) | (as above) | (as above) | the requirement changes now; the run that owns it plans from the new text. No undo. |
+| … the run that owns it is running | technical | (as above) | (as above) | (as above) | R-arch-2 changes now; run 7 stops and re-plans. No undo. |
+| | plain | (as above) | (as above) | (as above) | the requirement changes now; the run that owns it stops and re-plans. No undo. |
+| … the run that owns it is finished | technical | (as above) | (as above) | (as above) | R-arch-2 changes now; run 11 is added. No undo. |
+| | plain | (as above) | (as above) | (as above) | the requirement changes now; one run is added. No undo. |
+| A requirement would have to change, with no new text | technical | Your turn: keep R-arch-2 or stop run 5 | Keep R-arch-2 and build run 5 | Stop run 5 so R-arch-2 can change | run 5 builds the plan as written. |
+| | plain | Your turn: keep the requirement or stop this run | Keep it and build | Stop this run so it can change | the run builds the plan as written. |
+| The outline would have to change | technical | Your turn: the outline does not fit run 2 | Build run 2 as outlined | Stop run 2 | the plan is built as written. |
+| | plain | Your turn: the outline does not fit Secrets and the CI send check | Build it as outlined | Stop this run | the plan is built as written. |
+| A role objects after the fix cycles | technical | Your turn: Security objects in run 8 | Run one more fix cycle for Security | Accept run 8 with 1 finding open | fixers and reviewers run once more. It can be paused. |
+| | plain | Your turn: Security objects on Secrets and the CI send check | Run one more fix cycle for Security | Accept it with 1 finding open | fixers and reviewers run once more. It can be paused. |
+| The Implementer still objects | technical | Your turn: the Implementer objects to run 3's plan | Build run 3's plan as written | Re-plan run 3 for this concern | the run builds the plan as written. |
+| | plain | Your turn: the Implementer objects to the plan of Secrets and the CI send check | Build the plan as written | Re-plan it for this concern | the run builds the plan as written. |
+| Held: the runs it builds on clash | technical | Your turn: settle the clash in run 7 | Start run 7 after settling the clash | (none) | run 7 starts once runs 4 and 6 no longer clash. |
+| | plain | Your turn: settle a clash before Secrets and the CI send check | Start it after settling the clash | (none) | it starts once the two no longer clash. |
+| Held by Ask before each run | technical | Your turn: start run 7 | Start run 7 now | (none) | run 7 starts and the rest follow. |
+| | plain | Your turn: start Secrets and the CI send check | Start it now | (none) | it starts and the rest follow. |
+| The run stopped (stopped, error or failed) | technical | Your turn: run 5 stopped | Resume run 5 (Resume after run 4 when it would wait) | Re-plan the rest | run 5 goes on and takes in finished work first. |
+| | plain | Your turn: Secrets and the CI send check stopped | Resume the run | Re-plan the rest | the run goes on and takes in finished work first. |
 
 ### Held resumes
 

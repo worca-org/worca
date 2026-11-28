@@ -4,6 +4,7 @@
 import { test, before, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runPageOn } from './helpers/run-page-boot.mjs';
+import { confirmDialog, cancelDialog } from './helpers/confirm-modal.mjs';
 import { REPLAY_FRAMES } from './helpers/run-states.mjs';
 import { SIXTEEN_RUN_LINKS } from './helpers/shape-sixteen-runs.mjs';
 import { applyFlags } from '../ui/public/flags.mjs';
@@ -1072,8 +1073,11 @@ test('the marked feature page\'s Requirements shows the held reason, and a frame
   const { ctx } = await d3Boot({ feature: () => json(feature), groups: S7_GROUPS });
   ctx.go('feature/feat_1/requirements');
   await ctx.settle(10);
-  const why = () => pageOf(ctx).querySelector('.gpage-panel[data-tab="requirements"] .gpage-overview .shape-feature-held-why')?.textContent;
-  assert.equal(why(), 'Run 9 waits for you to start', 'the fixture: the card draws the held row');
+  const held0 = () => pageOf(ctx).querySelector('.gpage-panel[data-tab="requirements"] .gpage-overview .shape-feature-held');
+  const why = () => held0()?.querySelector('.shape-feature-held-why')?.textContent;
+  // Slice 8: a marked feature's held run is a described stop: its title says it, with no reason line.
+  assert.equal(held0()?.querySelector('.ask-mcard-title')?.textContent, 'Your turn: start run 9', 'the fixture: the card draws the held stop');
+  assert.equal(why(), undefined);
   for (const reason of ['runs 2 and 4 clash in src/a.mjs', 'runs 2 and 4 clash in src/b.mjs']) {
     feature = held(reason);
     ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
@@ -1753,19 +1757,19 @@ const s12Stop = (run) => ({ id: `q${run}`, kind: 'gate', nodeId: 'n_review', iss
     { value: 'continue', label: 'Accept as is', sub: 'Ships with it', go: 'Accept as is', short: 'accepted', payload: { decision: 'continue' } }] } });
 const S12_CLARIFY = { id: 'q2', kind: 'clarify', nodeId: 'n_clarify', questions: [{ id: 'c1', question: 'Where?', options: ['Redis', 'Disk'] }] };
 const s12Slice = (index, state) => s7Sl(index, state, state === 'questions' ? s7Stop('check') : {});
-const S12_RUN_STATUS = { done: 'done', questions: 'running', running: 'running', paused: 'paused', error: 'error' };
+const S12_RUN_STATUS = { done: 'done', questions: 'running', running: 'running', paused: 'paused', error: 'error', stopped: 'interrupted' };
 /** The marked feature page over `states` (run number → slice state). `asked` is the runs the view lists (default: the
  *  runs at a stop), `failed` the listed runs that failed; every run that is not done is live in this tab, and a run at a
  *  stop asks `question(run)`. */
-async function s12Open({ states, asked = null, failed = [], question = s12Stop } = {}) {
+async function s12Open({ states, asked = null, failed = [], question = s12Stop, over = {} } = {}) {
   const numbers = Object.keys(states).map(Number);
   const view = (at, list) => ({ ...s7Feature(list.map((i) => ({ ...s7Ask(i, failed.includes(i)), ...(at[i] === 'questions' && question(i).kind === 'clarify' ? { kind: 'questions', reason: null } : {}) }))),
-    total: numbers.length, done: numbers.filter((i) => at[i] === 'done').length, slices: numbers.map((i) => s12Slice(i, at[i])) });
+    total: numbers.length, done: numbers.filter((i) => at[i] === 'done').length, slices: numbers.map((i) => s12Slice(i, at[i])), ...over });
   let feature = view(states, asked || numbers.filter((i) => states[i] === 'questions'));
   const groups = { groups: [{ ...GROUPS.groups[0], smallRuns: true, members: numbers.map((i) => ({ ...d3Member(i), status: S12_RUN_STATUS[states[i]], slice: s12Slice(i, states[i]) })) }] };
   const posts = [];
   const record = (url, o) => {
-    if (url === '/api/answer' || /^\/api\/runs\/[^/]+\/answer$/.test(url) || url === '/api/shape/features/feat_1/resume') {
+    if (url === '/api/answer' || /^\/api\/runs\/[^/]+\/answer$/.test(url) || /^\/api\/shape\/features\/[^/]+\/(resume|replan)$/.test(url)) {
       posts.push({ url, body: JSON.parse(o.body) });
       return json({ ok: true });
     }
@@ -1800,7 +1804,8 @@ async function s12Open({ states, asked = null, failed = [], question = s12Stop }
   const barAnswer = () => shownButtons(gp().querySelector('.gpage-actions')).filter((b) => b.dataset.modelAction === 'answer');
   const chips = () => [...gp().querySelectorAll('.rd-title-row [data-need]')].map((c) => c.textContent);
   const refresh = async (at, list2) => { feature = view(at, list2); ctx.dispatch({ type: 'shape-feature', id: 'feat_1' }); await ctx.settle(12); };
-  return { ctx, doc, gp, list, lines, line, press, cards, slot, barAnswer, chips, refresh, posts };
+  const swap = (f) => { feature = f; };
+  return { ctx, doc, gp, list, lines, line, press, cards, slot, barAnswer, chips, refresh, swap, posts };
 }
 const S12_STATES = { 1: 'done', 2: 'questions', 3: 'questions', 4: 'questions', 5: 'paused' };
 
@@ -1859,11 +1864,55 @@ test('S12 (D7) feature page: a paused run the view still lists gets no line, and
 
 test('S12 (D11) feature page: a failed line\'s Resume posts the feature resume route for that run', async () => {
   const p = await s12Open({ states: { 1: 'done', 2: 'questions', 3: 'error' }, asked: [2, 3], failed: [3] });
-  const resume = p.line(3)?.querySelector('button.chat-rc-stop-resume');
+  // Slice 8: the marked feature's failed line draws the stopped stop; its main button is today's Resume of run 3.
+  const resume = p.line(3)?.querySelector('button.stopa-main');
   assert.ok(resume, 'the failed line has its Resume');
+  assert.equal(resume.textContent, 'Resume run 3');
   resume.click();
   await p.ctx.settle(8);
   assert.deepEqual(p.posts, [{ url: '/api/shape/features/feat_1/resume', body: { index: 3 } }]);
+});
+
+test('slice 8 feature page: a marked feature\'s failed line draws "Your turn: run 3 stopped"; Re-plan the rest asks first', async () => {
+  const p = await s12Open({ states: { 1: 'done', 2: 'questions', 3: 'error' }, asked: [2, 3], failed: [3], over: { open: true } });
+  const body = p.line(3).querySelector('.chat-rc-stop-body');
+  assert.equal(body.querySelector('.ask-mcard-title')?.textContent, 'Your turn: run 3 stopped');
+  assert.deepEqual([...body.querySelectorAll('button')].map((b) => b.textContent), ['Re-plan the rest', 'Resume run 3']);
+  assert.deepEqual(shownButtons(p.gp()).filter((b) => /^Resume\b/.test(b.textContent)).map((b) => b.textContent), ['Resume run 3'], 'one Resume on the page');
+  body.querySelector('.stopa-other').click();
+  await cancelDialog(p.ctx.window);
+  await p.ctx.settle(4);
+  assert.deepEqual(p.posts, [], 'a declined confirm posts nothing');
+  p.line(3).querySelector('.stopa-other').click();
+  await confirmDialog(p.ctx.window);
+  await p.ctx.settle(8);
+  assert.deepEqual(p.posts, [{ url: '/api/shape/features/feat_1/replan', body: {} }]);
+});
+
+test('slice 8 feature page: a person-stopped run reads "Your turn: run 3 stopped" with one Resume, the bar draws none', async () => {
+  const p = await s12Open({ states: { 1: 'done', 2: 'done', 3: 'stopped' }, asked: [],
+    over: { open: true, halted: { index: 3, state: 'stopped', waiting: [] } } });
+  // The Requirements tab mounts the Shaper view next to the bar.
+  await p.ctx.go('feature/feat_1/requirements');
+  await p.ctx.settle(12);
+  const gp = p.gp();
+  const titles = [...gp.querySelectorAll('.ask-mcard-title')].filter((t) => !t.closest('[hidden]')).map((t) => t.textContent);
+  assert.deepEqual(titles, ['Your turn: run 3 stopped'], gp.textContent);
+  assert.deepEqual(shownButtons(gp).filter((b) => /^Resume\b/.test(b.textContent)).map((b) => b.textContent), ['Resume run 3'], 'one Resume on the page');
+  assert.deepEqual(shownButtons(gp.querySelector('.gpage-actions')).filter((b) => ['resume', 'replan'].includes(b.dataset.modelAction)), [], 'the bar draws no Resume');
+});
+
+test('feature page: Re-plan the rest posts for the feature open when it was pressed, never another one', async () => {
+  const p = await s12Open({ states: { 1: 'done', 2: 'questions', 3: 'error' }, asked: [2, 3], failed: [3], over: { open: true } });
+  p.line(3).querySelector('.stopa-other').click();
+  await p.ctx.settle(2);
+  // Another feature opens while the confirm is up.
+  p.swap({ ...s7Feature([]), id: 'feat_2', open: true });
+  p.ctx.go('feature/feat_2');
+  await p.ctx.settle(2);
+  await confirmDialog(p.ctx.window);
+  await p.ctx.settle(8);
+  assert.equal(p.posts.some((x) => /feat_2/.test(x.url)), false, JSON.stringify(p.posts));
 });
 
 test('S12 (D11) feature page: a Clarify opened on its line is answered for that line\'s run', async () => {

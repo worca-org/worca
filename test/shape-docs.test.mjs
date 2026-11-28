@@ -872,6 +872,41 @@ test('stop anatomy guide: "One anatomy for every stop" gives the four parts, the
     'the could-not-run row sits under the plan-check row');
 });
 
+// ---- slice 8 (R-qa-2): the other run stops of D7 in the same guide, in both wordings ----------------------------------
+const RUN_STOP_ROWS = {
+  'requirement change with a new text': [/Your turn: change [^|]{1,40}?\?/, /Change [^|]{1,40}? and re-plan run/, 'Change it and re-plan',
+    /Keep [^|]{1,40}? as agreed/, 'Keep it as agreed'],
+  'its Then variants': [/changes? now; run [^|]{1,20}? plans from the new text\. No undo\./, /stops and re-plans\. No undo\./,
+    /run [^|]{1,20}? is added\. No undo\./, 'the requirement changes now; one run is added. No undo.'],
+  'requirement change with no text': [/Your turn: keep [^|]{1,40}? or stop run/, 'Your turn: keep the requirement or stop this run',
+    /Keep [^|]{1,40}? and build run/, 'Keep it and build', /run [^|]{1,20}? builds the plan as written\./, /Stop run [^|]{1,20}? so [^|]{1,40}? can change/,
+    'Stop this run so it can change'],
+  outline: [/Your turn: the outline does not fit run/, /Your turn: the outline does not fit (?!run )/, /Build run [^|]{1,20}? as outlined/,
+    'Build it as outlined', 'the plan is built as written', 'Stop this run'],
+  'a role objects': [/Your turn: [^|]{1,40}? objects? in run/, /Your turn: [^|]{1,40}? objects? on /, /Run one more fix cycle for/,
+    'fixers and reviewers run once more. It can be paused.', /Accept run [^|]{1,20}? with [^|]{1,30}? open/, /Accept it with [^|]{1,30}? open/],
+  'the Implementer objects': [/Your turn: the Implementer objects to run [^|]{1,20}?['’]s plan/, 'Your turn: the Implementer objects to the plan of',
+    /Build run [^|]{1,20}?['’]s plan as written/, 'Build the plan as written', /Re-plan run [^|]{1,20}? for this concern/, 'Re-plan it for this concern'],
+  'held on a clash': [/Your turn: settle the clash in run/, 'Your turn: settle a clash before', /Start run [^|]{1,20}? after settling the clash/,
+    'Start it after settling the clash', /once runs [^|]{1,30}? no longer clash/, 'it starts once the two no longer clash'],
+  'held by Ask before each run': ['Ask before each run', /Your turn: start run/, /Start run [^|]{1,20}? now/, 'Start it now',
+    /run [^|]{1,20}? starts and the rest follow/, 'it starts and the rest follow'],
+  'run stopped': [/Your turn: run [^|]{1,20}? stopped/, /Your turn: (?!run )[^|]{1,60}? stopped/, /Resume run/, 'Resume the run', /after run/,
+    /run [^|]{1,20}? goes on and takes in finished work first/, 'the run goes on and takes in finished work first', 'Re-plan the rest'],
+};
+
+test('stop anatomy guide: every other run stop of D7 is listed in both wordings, with where held and stopped stops sit', () => {
+  const part = smallPart('One anatomy for every stop');
+  for (const [name, terms] of Object.entries(RUN_STOP_ROWS)) assert.deepEqual(missing(part, terms), [], name);
+  assert.match(part, /held[^|]{0,200}?(?:controls|stop list|footer|failed (?:run's )?line)/i, 'where the held stop sits');
+  assert.match(part, /stopped[^|]{0,200}?(?:footer|stop list|failed (?:run's )?line)/i, 'where the stopped stop sits');
+});
+
+test('design system: the Stop anatomy section names the feature controls and stop list hosts; a held stop has no other button', () => {
+  const part = designPart('Stop anatomy (checked)');
+  assert.deepEqual(missing(part, ['ui/public/shape/feature-actions.mjs', 'ui/public/shape/stop-list.mjs', /held stop[^.]{0,40}?no other button/i]), []);
+});
+
 test('design system: the Stop anatomy section names its module, test, description, parts and off state', () => {
   const part = designPart('Stop anatomy (checked)');
   assert.ok(part, 'the "### Stop anatomy (checked)" section');

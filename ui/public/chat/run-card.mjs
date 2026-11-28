@@ -39,7 +39,7 @@ import { namedAnswer, forgetAnswer, REQUIREMENTS_AGREED } from '../shape/step-re
 import { isRequirementsAsk, answerFieldOpen } from '../shape/step-card.mjs';
 import { renderChecklistGroups } from '../shape/checklist-view.mjs';
 import { checkLine, roundCheck } from '../shape/plan-text.mjs';
-import { paintFeatureActions } from '../shape/feature-actions.mjs';
+import { paintFeatureActions, REPLAN_CONFIRM, haltedResumeOf, noteStopHost } from '../shape/feature-actions.mjs';
 import { paintStopList, stopLinesOf } from '../shape/stop-list.mjs';
 import { renderAskChanges } from './ask-changes.mjs';
 import { roundsModel, liveRound } from './rounds.mjs';
@@ -376,6 +376,9 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
   let resumeListed = false;   // slice 6 (D14): a failed line holds the halted run's Resume, so the footer and ⋯ do not
   const stopByKey = new Map();   // slice 6 (D10): the line kept per key, so a line's delegate reads its current ask
   const ref = () => runRefOf(id, last);
+  /** Slice 8: the lead's plain wording (app.js), and a run's own title from the feature view. */
+  const stopPlain = () => typeof controls.stopPlain === 'function' && controls.stopPlain() === true;
+  const sliceTitleOf = (index) => ((fview && Array.isArray(fview.slices) ? fview.slices.find((s) => s.index === index) : null)?.title || '');
   /** D11: the run whose ask is the open step — the asking member's snapshot, else this card's run. */
   const stepSnap = (s) => (fm && fm.step && fm.step.snap) || s;
   const stepRef = () => (fm && fm.step && fm.step.pipelineId && fm.step.pipelineId !== ref().pipelineId
@@ -416,6 +419,9 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     openPlan,
     // Item 10: a footer action moved into ⋯ while a stop is open runs the footer's own handler (syncActions' last one).
     modelAct: (aid, b) => (typeof footActions.__onAction === 'function' ? footActions.__onAction(aid, b) : undefined),
+    // Slice 8: the held and stopped stops' wording (the lead's, read when painted) and the run they name.
+    get plain() { return stopPlain(); },
+    runTitleOf: (index) => sliceTitleOf(index),
   };
 
   // #959: the chip names a group only (kindLabel's `Feature/Chain/Group · N runs`), and Shaping for the feature a
@@ -527,6 +533,17 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       send: (payload, pq) => { const l = stopByKey.get(line.key); if (l && l.ref) call(controls.answer, l.ref, pq.id, payload); },
     }),
     resume: (index) => (fm && fm.controls ? call(controls.featureAct, fm.controls.featureId, 'resume', { index }) : Promise.resolve({ ok: false })),
+    // Slice 8: a marked feature's failed line draws the stopped stop, whose Re-plan the rest asks first, as the footer's.
+    get describe() { return !!(fm && fm.controls && fm.controls.describe); },
+    get plain() { return stopPlain(); },
+    get rest() { return !!(fm && fm.controls && fm.controls.rest); },
+    resumeOf: (index) => haltedResumeOf(fm && fm.controls, index),
+    runTitleOf: (index) => sliceTitleOf(index),
+    replan: async () => {
+      if (!fm || !fm.controls) return { ok: false };
+      const ok = typeof controls.confirm === 'function' ? await controls.confirm(REPLAN_CONFIRM) : true;
+      return ok ? call(controls.featureAct, fm.controls.featureId, 'replan', {}) : { ok: true };
+    },
     focusOut: () => { focusFoot = true; },
   };
 
@@ -1034,7 +1051,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     if (fc) paintFeatureActions(doc, fActions, fc, featureDeps, { omit: m.actions, stopOpen, resumeListed,
       moved: moved.map((id) => ({ id, ...(id === 'resume' && resumeText ? { label: resumeText } : {}), ...(disable[id] ? { disabled: disable[id] } : {}) })) });
     // Clear the sig too: else the next feature paint's sig matches and returns early, leaving an empty host.
-    else { fActions.replaceChildren(); fActions.hidden = true; delete fActions.dataset.sig; }
+    else { fActions.replaceChildren(); fActions.hidden = true; delete fActions.dataset.sig; noteStopHost(fActions, null); }
     // A footer with nothing visible stays hidden (a Ready run whose Create PR is the result's own button).
     foot.hidden = ![...footActions.children, ...fActions.children].some((b) => !b.hidden) && footErr.hidden;
   }

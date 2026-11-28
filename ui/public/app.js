@@ -411,11 +411,11 @@ import { revalidate as revalidateAttached } from './requirements-attach/revalida
 import { renderPlanBody } from './shape/plan-body.mjs';
 import { renderOutlineBody } from './shape/outline-body.mjs';
 import { renderFeature, featureModelOf, renderFeatureRequirements, paintFeatureDecisions, markOpen } from './shape/feature-view.mjs';
-import { shipWaitText, featureStateLine, paintFeatureLog } from './shape/feature-card.mjs';
+import { shipWaitText, featureStateLine, paintFeatureLog, featureControls } from './shape/feature-card.mjs';
 import { featureCostModel } from './shape/feature-cost.mjs';
 import { stopLinesOf } from './shape/stop-list.mjs';
 import { renderReleaseRow } from './shape/release-row.mjs';
-import { featureFocusOf, focusFeatureControl, featureMenuItems, paintResumeMenuTurn } from './shape/feature-actions.mjs';
+import { featureFocusOf, focusFeatureControl, featureMenuItems, paintResumeMenuTurn, repaintStopHosts, REPLAN_CONFIRM, haltedResumeOf, drawsStoppedStop } from './shape/feature-actions.mjs';
 import { decorateShapingQuestions } from './shape/questions.mjs';
 import { isShapingRun, shaperWait } from './shape/plan-text.mjs';
 import { stepChip, stepTitle, isStepCard, renderGateCard, renderRecoveryCard, questionFocusTarget, answerFieldOpen, smallRunsAsk } from './shape/step-card.mjs';
@@ -679,6 +679,9 @@ async function paintShapeFeature(host) {
       return res && res.ok ? { ok: true } : { ok: false, error: host.__shapeErr };
     },
     runsOpen: !!opts.runsOpen,
+    // Slice 8: the held and stopped stops' wording, and the run they name
+    get plain() { return flagOn('shaperSmallRuns') && stopLead.plain(); },
+    runTitleOf: (index) => (f.slices || []).find((s) => s.index === index)?.title || '',
     ...(opts.shipFirst ? { shipFirst: true } : {}),           // slice 6 (D4): the feature page's Requirements tab
     ...(opts.ask ? { mountAsk: (slot, step) => featureMountAsk(host, slot, step) } : {}),
     ...(host.__shapeFallback ? { focusFallback: host.__shapeFallback } : {}),
@@ -7319,6 +7322,7 @@ function repaintOpenStops() {
     if (!panel.isConnected || typeof panel.__stopRepaint !== 'function') continue;
     if (panel.__stopBusy) panel.__stopStale = true; else panel.__stopRepaint();   // a busy panel repaints when its post settles
   }
+  repaintStopHosts();   // slice 8: the feature controls' held and stopped stops, and a failed line's stop
 }
 
 /** A stop's held state as read from its slice info (and, slice 3, a refused held answer's reason): '' when neither. */
@@ -34752,6 +34756,7 @@ const chatRunControls = {
     return postAnswer(r, payload);
   },
   paintQuestion: chatPaintQuestion,
+  stopPlain: () => flagOn('shaperSmallRuns') && stopLead.plain(),   // slice 8: the held and stopped stops' wording
   paintPrototypeWork: chatPaintPrototypeWork,
   releaseQuestion: chatReleaseQuestion,
   /** Shaper s3: a feature card's Resume / Re-plan the rest / Cancel the rest / Ask before each run. */
@@ -36869,6 +36874,14 @@ function featureLineOf(row) {
   const snapOf = memberSnapOf(row);
   return { stateLine: featureStateLine(GROUP_PAGE.feature, { snapOf }), needCount: stopLinesOf(GROUP_PAGE.feature, { snapOf }).length };
 }
+/** Slice 8: the feature page's Shaper view draws the halted run as its described stopped stop, and the group bar's Resume
+ *  acts on that run (its current member). */
+function stoppedStopOwnsResume(row) {
+  const c = featureControls(GROUP_PAGE.feature);
+  if (!drawsStoppedStop(c) || !row.model || !Array.isArray(row.model.actions)) return false;
+  const cur = [...(row.planning ? [row.planning] : []), ...row.members].find((mb) => mb.model === row.model.current) || null;
+  return !!cur && cur.position === c.haltedRun.index;
+}
 /** A group row's member snapshots by pipeline id (the feature page's state line, need count and stop list read them). */
 function memberSnapOf(row) {
   return (pid) => { const mb = row.members.find((x) => x.pipelineId === pid); return (mb && mb.snap) || null; };
@@ -36891,6 +36904,19 @@ function groupStopDeps(gp) {
       send: (payload) => { const r = live(line.key); if (r) void postAnswer(r, payload); },
     }),
     resume: (index) => chatRunControls.featureAct(GROUP_PAGE.featureId || GROUP_PAGE.id, 'resume', { index }),
+    // Slice 8: a marked feature's failed line draws the stopped stop (the Chat card's wiring), read when painted.
+    get describe() { return !!featureControls(GROUP_PAGE.feature)?.describe; },
+    get plain() { return flagOn('shaperSmallRuns') && stopLead.plain(); },
+    get rest() { return !!featureControls(GROUP_PAGE.feature)?.rest; },
+    resumeOf: (index) => haltedResumeOf(featureControls(GROUP_PAGE.feature), index),
+    runTitleOf: (index) => ((GROUP_PAGE.feature && GROUP_PAGE.feature.slices) || []).find((s) => s.index === index)?.title || '',
+    // The feature open when Re-plan was pressed: another one opened during the confirm is never re-planned.
+    replan: async () => {
+      const fid = GROUP_PAGE.featureId || GROUP_PAGE.id;
+      if (!(await confirmModal(REPLAN_CONFIRM))) return { ok: true };
+      if ((GROUP_PAGE.featureId || GROUP_PAGE.id) !== fid) return { ok: false, error: 'This feature is no longer open.' };
+      return chatRunControls.featureAct(fid, 'replan', {});
+    },
     focusOut: () => { gp.__stopDeps.focusPending = true; },
   };
   return gp.__stopDeps;
@@ -36936,7 +36962,11 @@ function paintGroupPageNow() {
   // Small runs: the runs are done but the feature is not ready to ship (the Verifier checks, asks or stopped): say so, as
   // the Runs list's held row does, never "Ready to ship".
   const hold = it.hold || (route === 'feature' && GROUP_PAGE.requirements ? shipWaitText(GROUP_PAGE.feature) : '');
-  const row = groupRow(hold ? { ...it, hold } : it, { now: Date.now() });
+  const row0 = groupRow(hold ? { ...it, hold } : it, { now: Date.now() });
+  // Slice 8: on the tab that mounts the Shaper view, a marked feature's stopped run is its described stop (Resume and
+  // Re-plan the rest). When the bar's Resume acts on that same run, the bar leaves both out: the Resume shows once.
+  const row = route === 'feature' && tab === (GROUP_PAGE.requirements ? 'requirements' : 'overview') && stoppedStopOwnsResume(row0)
+    ? { ...row0, model: { ...row0.model, actions: row0.model.actions.filter((a) => a !== 'resume' && a !== 'replan') } } : row0;
   if (!host.__gp) {
     host.__gp = buildGroupPage(document);
     // Run 4 (D2): a Shaper card set or changed its primary's label: the bar's Answer follows it.

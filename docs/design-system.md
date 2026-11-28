@@ -454,6 +454,12 @@ page's open stop, the run page and its side panel). The words come from one shar
 `ui/public/shape/stop-anatomy.mjs` (`renderStopActions`), hosted by `ui/public/shape/step-card.mjs`, and tested by
 `test/ui-shape-stop-anatomy.test.mjs`. A stop the description does not know yet draws its question as before.
 
+Two more hosts draw it for the runs that are not questions (`test/ui-shape-run-stops-anatomy.test.mjs`): the feature
+controls, `ui/public/shape/feature-actions.mjs`, for a held run (in `.shape-feature-held`) and a stopped run's footer;
+and the stop list, `ui/public/shape/stop-list.mjs`, on a failed run's line. Each block is `.stopa-block`: the step
+head's title (`.ask-mcard-title`), the body line when there is one, then the action row. A held stop has no other
+button. With no stop list (an unmarked feature, or the flag off) both hosts draw their row as before.
+
 Four parts: the head's title "Your turn: …"; one main button named by its result; a "Then: …" line in the action row,
 left of the buttons; at most one other button. In the DOM the row reads Then, other, main, so Tab reaches the other
 button first and the focus rule lands on the main one. "Then:" is a class-less `<strong>`, the sentence follows in
@@ -471,6 +477,7 @@ the stop's own. No new colour, no motion, no theme rule; the buttons are the sha
 | then | `.stopa-then` | "Then: …", the room left of the buttons, in `--ink-2`; above the buttons when narrow |
 | main | `.stopa-main` | the one primary, named by its result; a hook on the shared `.btn-primary` |
 | other | `.stopa-other` | at most one quiet button; a hook on the shared `.btn-quiet` |
+| block | `.stopa-block` | a held or stopped stop in the feature controls or a failed line: title, body, row, stacked |
 
 ### Gap question
 The Verifier's question when a round finds gaps: one question per gap, before any run is added. The module is

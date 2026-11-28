@@ -111,3 +111,59 @@ test('the feature page\'s lead read feeds the same wording the stop cards read',
     } finally { built.dispose(); built.el.remove(); }
   } finally { _resetAnswerer(); }
 });
+
+// ── slice 8 (R-qa-2): the held and stopped blocks of a feature card follow the lead too ─────────────────────────────
+const HELD_RUN = 'Secrets and the CI send check';
+const STOPPED_RUN = 'Export the charts';
+/** A marked feature whose run 4 is held for a clash, or whose run 5 stopped. */
+function featureView(kind, originPipelineId) {
+  const states = kind === 'held' ? ['done', 'done', 'done', 'held'] : ['done', 'done', 'done', 'done', 'stopped'];
+  const titles = ['Part 1', 'Part 2', 'Part 3', kind === 'held' ? HELD_RUN : 'Part 4', STOPPED_RUN];
+  return { id: `feat_${originPipelineId}`, title: 'Charts', status: 'active', total: states.length, done: states.filter((s) => s === 'done').length, open: true,
+    halted: kind === 'held' ? null : { index: 5, state: 'stopped', waiting: [] },
+    held: kind === 'held' ? { index: 4, ticketId: 't4', reason: 'runs 2 and 3 clash in src/a.mjs', runs: [2, 3] } : null,
+    approveEach: false, ask: null, asks: [], log: [], originPipelineId, ship: { ready: false, mode: null },
+    slices: states.map((state, i) => ({ index: i + 1, title: titles[i], state, runId: null, pipelineId: state === 'held' ? null : `${originPipelineId}-${i + 1}`,
+      ticketId: `t${i + 1}`, pr: null, kind: 'build', waitsFor: [], buildsOn: [], nextTurn: false, cannotStart: false, stop: null })) };
+}
+function featureCards(ctx) {
+  const runs = ['held', 'stopped'].map((kind) => ({ kind, runId: app.uid('r-feature-'), pipelineId: app.uid('p-feature-') }));
+  ctx.dispatch({ type: 'hello', runs: runs.map((r) => ({ runId: r.runId, pipelineId: r.pipelineId, title: 'Charts', projectDir: '/tmp/p', status: 'done',
+    kind: 'run', startedAt: '2026-01-01T00:00:00Z' })) });
+  return () => runs.map((r) => {
+    const doc = ctx.window.document;
+    const json_ = { pipelineId: r.pipelineId, feature: featureView(r.kind, r.pipelineId), log: [], smallRuns: true };
+    const built = chatCardBuilder('progress')(
+      { kind: 'card', id: app.uid('card-feature-'), state: 'tracked', card: { type: 'progress', pipelineId: r.pipelineId, runId: r.runId, projectKey: 'p', title: 'Charts' } },
+      { doc, win: ctx.window, fetch: (...a) => ctx.window.fetch(...a), openRunPanel() {}, openArtifact() {}, announce() {}, shaperCard: () => json_ });
+    doc.body.appendChild(built.el);
+    return built;
+  });
+}
+
+test('switching the lead flips the held and the stopped block titles between the technical and the plain wording', async () => {
+  const ctx = await openRunPage();
+  /** The profile is read again by a freshly mounted feature page. */
+  const readLead = async (value) => {
+    _resetAnswerer();
+    lead = value;
+    ctx.go(`feature/${app.uid('feat_lead_')}`);
+    await ctx.settle(12);
+  };
+  let built = [];
+  try {
+    await readLead('architect');
+    const build = featureCards(ctx);
+    await ctx.settle(4);
+    built = build();
+    await ctx.settle(8);
+    const titles = () => built.map((b) => b.el.querySelector('.chat-rc-factions .ask-mcard-title')?.textContent);
+    assert.ok(built.every((b) => b.el.querySelector('.chat-rc-factions button')), 'both cards paint their feature controls');
+    const TECHNICAL_TITLES = ['Your turn: settle the clash in run 4', 'Your turn: run 5 stopped'];
+    assert.deepEqual(titles(), TECHNICAL_TITLES);
+    await readLead('product');
+    assert.deepEqual(titles(), [`Your turn: settle a clash before ${HELD_RUN}`, `Your turn: ${STOPPED_RUN} stopped`], 'the lead lands: plain');
+    await readLead('architect');
+    assert.deepEqual(titles(), TECHNICAL_TITLES, 'and back');
+  } finally { release(lead || 'product'); for (const b of built) { b.dispose(); b.el.remove(); } _resetAnswerer(); }
+});

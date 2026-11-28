@@ -28,6 +28,7 @@ async function describe(check, opts = {}) {
 test('R-arch-1: the plan-check stop in the technical wording: title, main, then, other and no off reason', async () => {
   const expected = {
     key: 'plan-check',
+    body: null,
     title: 'Your turn: run 3\'s plan failed 2 of 5 checks',
     main: { label: 'Re-plan run 3 for the 2 failed checks', value: 'revise' },
     then: THEN,
@@ -42,6 +43,7 @@ test('R-arch-1: the plan-check stop in the plain wording names the run\'s title,
   const d = await describe(FAIL, { plain: true, runTitle: RUN_TITLE });
   assert.deepEqual(d, {
     key: 'plan-check',
+    body: null,
     title: `Your turn: the plan of ${TITLE} failed 2 of 5 checks`,
     main: { label: 'Re-plan it for the 2 failed checks', value: 'revise' },
     then: THEN,
@@ -113,6 +115,7 @@ test('a plan check that could not run (no check object) gets its own words in bo
   const stop = stopFor(null);
   const technical = {
     key: 'plan-check',
+    body: null,
     title: 'Your turn: run 3\'s plan check could not run',
     main: { label: 'Re-plan run 3', value: 'revise' },
     then: THEN,
@@ -121,6 +124,7 @@ test('a plan check that could not run (no check object) gets its own words in bo
   };
   const plain = {
     key: 'plan-check',
+    body: null,
     title: `Your turn: the plan check of ${TITLE} could not run`,
     main: { label: 'Re-plan it', value: 'revise' },
     then: THEN,
@@ -165,13 +169,20 @@ test('the plan-check stop is a check stop with no form from any node but the Ver
   assert.equal(describeStop({ ...stop, form: 'gaps' }, { check: FAIL }), null, 'a form');
 });
 
-test('a stop with no describer yet gives null: gate, requirement, outline, concern, Verifier and no stop', async () => {
+test('each run stop has its describer: gate, requirement, outline and the Implementer\'s concern', async () => {
+  const { describeStop } = await load();
+  const described = {
+    objection: gateStop({ run: 8, issues: [{ severity: 'major', title: 'Token leaks' }], fixCycles: 3, nodeId: 'n_review' }),
+    'requirement-keep': planStop({ run: 5, check: FAIL, concern: { title: 'too strict', kind: 'requirement', requirements: ['R-arch-2'] } }),
+    outline: planStop({ run: 5, outlineChange: 'The split no longer fits.' }),
+    implementer: concernStop({ run: 5, concern: { title: 'Use the DB' }, decidedBefore: true }),
+  };
+  for (const [key, stop] of Object.entries(described)) assert.equal(describeStop(stop, { check: FAIL })?.key, key, key);
+});
+
+test('a stop with no describer gives null: the Verifier\'s and no stop', async () => {
   const { describeStop } = await load();
   const others = {
-    gate: gateStop({ run: 8, issues: [{ severity: 'major', title: 'Token leaks' }], fixCycles: 3, nodeId: 'n_review' }),
-    requirement: planStop({ run: 5, check: FAIL, concern: { title: 'too strict', kind: 'requirement', requirements: ['R-arch-2'] } }),
-    outline: planStop({ run: 5, outlineChange: 'The split no longer fits.' }),
-    concern: concernStop({ run: 5, concern: { title: 'Use the DB' }, decidedBefore: true }),
     verifier: verifyStop({ gaps: [{ id: 'R-po-2', why: 'no email' }], round: 1, fixCycles: 2 }),
     none: null,
     missing: undefined,
@@ -180,10 +191,11 @@ test('a stop with no describer yet gives null: gate, requirement, outline, conce
   for (const [name, stop] of Object.entries(others)) assert.equal(describeStop(stop, { check: FAIL }), null, name);
 });
 
-test('STOP_DESCRIBERS is the registry: a Map whose plan-check entry matches the stop and describes it', async () => {
+test('STOP_DESCRIBERS is the registry: a Map of the eight run stops, whose plan-check entry matches the stop and describes it', async () => {
   const { STOP_DESCRIBERS } = await load();
   assert.ok(STOP_DESCRIBERS instanceof Map);
-  assert.deepEqual([...STOP_DESCRIBERS.keys()], ['plan-check']);
+  assert.deepEqual([...STOP_DESCRIBERS.keys()].sort(),
+    ['held', 'implementer', 'objection', 'outline', 'plan-check', 'requirement-change', 'requirement-keep', 'stopped']);
   const entry = STOP_DESCRIBERS.get('plan-check');
   assert.equal(typeof entry.match, 'function');
   assert.equal(typeof entry.describe, 'function');
@@ -196,7 +208,7 @@ test('the module builds no payload of its own: no decision literal in it', async
   assert.doesNotMatch(src, /\bdecision['"]?\s*:/);
 });
 
-test('R-arch-1: the plan-check words are written once, in the shared module, and in no file under ui/public', () => {
+test('R-arch-1: the stop words are written once, in the shared module, and in no file under ui/public', () => {
   const walk = (dir, out = []) => {
     for (const name of readdirSync(dir)) {
       if (name === 'node_modules' || name === 'vendor') continue;
@@ -207,10 +219,16 @@ test('R-arch-1: the plan-check words are written once, in the shared module, and
     return out;
   };
   const WORDS = ['s plan failed', 'Re-plan run ', 'Re-plan it for'];
+  // The other run stops' phrases, each narrow enough to miss today's words ("keeps the requirement as agreed", "can't be
+  // built as outlined", "objects only"). "Resume run", "Re-plan the rest", "Start now", "Keep it", "Change it" and
+  // "is held" stay in today's unmarked DOM, so they are not scanned.
+  const RUN_STOP_WORDS = [/Your turn: settle/, /settle the clash/, /Keep [^\n'"`]{0,40} as agreed/, /objects in run/, /objects on /,
+    /Build [^\n'"`]{0,40}as outlined/, /and re-plan run/, /for this concern/, /goes on and takes in finished work/];
   const hits = [];
   for (const file of walk(join(ROOT, 'ui/public'))) {
     const text = readFileSync(file, 'utf8');
     for (const w of WORDS) if (text.includes(w)) hits.push(`${relative(ROOT, file).split(sep).join('/')}: ${w}`);
+    for (const w of RUN_STOP_WORDS) if (w.test(text)) hits.push(`${relative(ROOT, file).split(sep).join('/')}: ${w.source}`);
   }
   assert.deepEqual(hits, []);
   const shared = readFileSync(join(ROOT, 'src/shared/shape/stop-description.mjs'), 'utf8');

@@ -58,6 +58,26 @@ test('it writes the PNGs beside their stills, the measures and the proof into SH
   ]), []);
 });
 
+// Slice 8: the other run stops are proof scenarios too, each measured inside its own container and paired with its still.
+test('it shoots the eight run-stop scenarios, each measured in the container that draws it', () => {
+  const src = source();
+  const scenarios = ['requirement-change', 'requirement-change-product', 'requirement-no-text', 'objection', 'held-clash', 'held-ask', 'stopped', 'stopped-failed'];
+  assert.deepEqual(missingFrom(src, [
+    ...scenarios.map((s) => [`scenario ${s}`, quoted(s)]),
+    // The question stops on the feature page's open stop; the held rows in the controls' held block; the failed run's stop
+    // on its line. (The stopped footer block sits in the same controls host.)
+    ['the open stop\'s panel', /\.qpanel/],
+    ['the held block', /\.shape-feature-held/],
+    ['the failed line\'s body', /\.chat-rc-stop-body/],
+  ]), []);
+});
+
+test('it pairs the scenarios with the six run stills', () => {
+  const src = source();
+  const stills = ['requirement-change', 'requirement-change-product', 'requirement-no-text', 'stopped', 'objection', 'held-clash'];
+  assert.deepEqual(missingFrom(src, stills.map((s) => [`still D-run-${s}`, new RegExp(`D-run-${s}(?![\\w]|-product)`)])), []);
+});
+
 test('it runs sandboxed: a temp HOME and WORCA_HOME, the mock engine and the flag, its own port, the cap, "incomplete" first', () => {
   const src = source();
   assert.match(src, /mkdtemp/);

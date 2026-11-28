@@ -12,6 +12,10 @@ import { runStatus, stopLineText } from '../../../src/shared/shape/run-status.mj
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { markDot, paintStatusDot, renderStatusDot } from '../status-dot.mjs';
 import { icon } from '../icons.mjs';
+import { describeStop, stoppedRunStop } from '../../../src/shared/shape/stop-description.mjs';
+import { stepHead } from './step-card.mjs';
+import { renderStopActions } from './stop-anatomy.mjs';
+import { noteStopHost, FAILED } from './feature-actions.mjs';
 
 const isObj = (x) => !!x && typeof x === 'object';
 
@@ -88,33 +92,63 @@ function openLine(doc, entry, line, deps) {
   if (line.ref) deps.paintQuestion(line.ref, entry.qHost);
 }
 
+/** Slice 8: a failed run's stop, described (`deps.describe`: a marked feature), in the lead's wording. Re-plan the rest
+ *  shows only while the feature offers it (`deps.rest`). */
+function failedDesc(line, deps) {
+  if (!deps.describe) return null;
+  // `resumeOf(n)`: the halted run's own resumeAfter / resumeHeld (its Resume held for its turn), {} for another run.
+  const held = typeof deps.resumeOf === 'function' ? deps.resumeOf(line.index) || {} : {};
+  const stop = stoppedRunStop({ index: line.index, state: 'failed' }, { ...held, rest: typeof deps.replan === 'function' && deps.rest === true });
+  return stop ? describeStop(stop, { plain: !!deps.plain, runTitle: typeof deps.runTitleOf === 'function' ? deps.runTitleOf(line.index) || '' : '' }) : null;
+}
+
 function buildFailed(doc, entry, line, deps) {
-  const btn = doc.createElement('button');
-  btn.type = 'button';
-  btn.className = 'btn btn-sm chat-rc-stop-resume';
-  btn.textContent = 'Resume';
+  const desc = failedDesc(line, deps);
+  entry.descSig = desc ? JSON.stringify(desc) : null;
   const err = doc.createElement('span');
   err.className = 'chat-rc-stop-err';
   err.setAttribute('role', 'status');
   err.hidden = true;
-  btn.addEventListener('click', () => {
-    if (entry.inflight || btn.disabled) return;
-    const hadFocus = doc.activeElement === btn;
+  let btn = null;
+  let other = null;
+  /** One post at a time: `b` is the pressed button. Both buttons are off while it runs; a refusal shows in `err`. */
+  const post = (b, call, failText) => {
+    if (entry.inflight || b.disabled) return;
+    const hadFocus = doc.activeElement === b;
     entry.inflight = true;
-    btn.disabled = true;
+    for (const x of [btn, other]) if (x) x.disabled = true;
     err.hidden = true;
     err.textContent = '';
-    Promise.resolve(deps.resume(entry.index)).then((r) => r, (e) => ({ ok: false, error: (e && e.message) || String(e) })).then((r) => {
+    Promise.resolve().then(call).then((r) => r, (e) => ({ ok: false, error: (e && e.message) || String(e) })).then((r) => {
       entry.inflight = false;
-      btn.disabled = false;
-      if (r && r.ok === false) { err.textContent = r.error || 'Resume failed'; err.hidden = false; }
+      for (const x of [btn, other]) if (x) x.disabled = false;
+      if (r && r.ok === false) { err.textContent = r.error || failText; err.hidden = false; }
       // Rule focus-after-disable: Chromium blurred the button when it was disabled; give the focus back.
-      if (hadFocus) { entry.refocus = true; if (btn.isConnected) { btn.focus(); entry.refocus = false; } }
+      if (hadFocus) { entry.refocus = true; if (b.isConnected) { b.focus(); entry.refocus = false; } }
     });
-  });
-  entry.body.append(btn, err);
+  };
+  const resume = () => post(btn, () => deps.resume(entry.index), 'Resume failed');
+  if (desc) {
+    // Slice 8 (brief D7): the stopped stop, its title and action row. Main is today's resume of this run, other the
+    // feature's Re-plan the rest (deps.replan asks first). The line itself keeps "Run N failed".
+    const replan = () => post(other, () => deps.replan(), FAILED);
+    const actions = renderStopActions(doc, desc, { onMain: resume, onOther: replan });
+    btn = actions.querySelector('.stopa-main');
+    other = actions.querySelector('.stopa-other');
+    const block = doc.createElement('div');
+    block.className = 'stopa-block';
+    block.append(stepHead(doc, desc.title, ''), actions, err);
+    entry.body.appendChild(block);
+  } else {
+    btn = doc.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-sm chat-rc-stop-resume';
+    btn.textContent = 'Resume';
+    btn.addEventListener('click', resume);
+    entry.body.append(btn, err);
+    btn.setAttribute('aria-label', `Resume run ${line.index}`);
+  }
   Object.assign(entry, { btn, err });
-  btn.setAttribute('aria-label', `Resume run ${line.index}`);
 }
 
 /** The line's row: a Row button for an open stop (dot, text, chevron), today's plain div for a failed run. */
@@ -202,6 +236,15 @@ export function paintStopList(doc, host, lines, deps) {
       entry.failed = line.failed;
       buildRow(doc, state, entry, line.failed);
       if (line.failed) buildFailed(doc, entry, line, deps);
+    } else if (line.failed && !entry.inflight) {
+      // Slice 8: a described failed line follows the lead's wording (or the description switching on or off).
+      const desc = failedDesc(line, deps);
+      if ((desc ? JSON.stringify(desc) : null) !== entry.descSig) {
+        const had = entry.body.contains(doc.activeElement);
+        entry.body.replaceChildren();
+        buildFailed(doc, entry, line, deps);
+        if (had && entry.btn) entry.btn.focus();
+      }
     }
     // chatPaintQuestion rebuilds only when the question (or the run asking it) changes, so a repaint keeps typed text.
     if (!line.failed && line.ref && line.key === state.openKey) deps.paintQuestion(line.ref, entry.qHost);
@@ -210,6 +253,7 @@ export function paintStopList(doc, host, lines, deps) {
     if (host.children[i] !== entry.li) host.insertBefore(entry.li, host.children[i] || null);
   });
   host.hidden = !lines.length;
+  noteStopHost(host, deps.describe && lines.some((l) => l.failed) ? () => paintStopList(doc, host, lines, deps) : null);
   if (lost && focusIn) {
     const at = lines[Math.min(openAt, lines.length - 1)];
     const target = at && focusTarget(kept.get(at.key));

@@ -840,7 +840,8 @@ test('S6 card busy: four lines, 0 step cards, and the slot stays hidden; opening
     const c = s4Card(S6_SLICES, { view: asksView(), controls, snaps });
     assert.deepEqual(stopTexts(c), S6_TEXTS);
     assert.equal(stopTexts(c)[0], 'Run 2 · plan approval · holds up 7, 8, 12, 15, 16');
-    assert.equal(stopRow(c, 5).querySelector('.chat-rc-stop-resume').getAttribute('aria-label'), 'Resume run 5');
+    // Slice 8: a marked feature's failed line draws the stopped stop, whose main button names the run.
+    assert.equal(stopRow(c, 5).querySelector('.stopa-main').textContent, 'Resume run 5');
     assert.equal(stopCards(c).length, 0, 'no step card while every line is closed');
     assert.equal(c.built.el.querySelector('.s6-approve'), null);
     assert.equal(qSecOf(c).hidden, true);
@@ -938,7 +939,7 @@ test('S6 Resume once: the failed line holds the only Resume (no footer, no ⋯ i
     const el = c.built.el;
     assert.equal(el.querySelector('.chat-rc-factions [data-act="feature-resume"]'), null, 'no footer Resume');
     const resumes = [...el.querySelectorAll('button')].filter((b) => !b.hidden && /^Resume/.test(b.textContent.trim()));
-    assert.deepEqual(resumes.map((b) => b.getAttribute('aria-label')), ['Resume run 5']);
+    assert.deepEqual(resumes.map((b) => b.textContent.trim()), ['Resume run 5'], 'slice 8: the stopped stop\'s main button');
     el.querySelector('.chat-rc-factions [data-act="feature-more"]').click();
     const items = [...c.doc.querySelectorAll('.wfv-menu-item')].map((i) => i.textContent.trim());
     assert.ok(items.includes('Cancel the rest'), items.join());
@@ -953,6 +954,62 @@ test('S6 Resume once: the failed line holds the only Resume (no footer, no ⋯ i
     closeMenus();
     c.done();
   }
+});
+
+// ── slice 8 (R-qa-2): the card's own held and stopped stops, wired to the feature's actions ────────────────────────
+/** s6Controls with the card's confirm recorded and answered by `answer`. */
+function s8Controls(answer = true) {
+  const six = s6Controls();
+  six.log.confirmed = [];
+  six.controls.confirm = async (o) => { six.log.confirmed.push(o.title); return answer; };
+  return six;
+}
+const posted = (log) => log.acted.map(([id, action, body]) => [id, action, body || {}]);
+
+test('S8 card: a failed run\'s line draws the stopped stop; Resume posts the run\'s index, Re-plan the rest asks and posts, once each', async () => {
+  const { controls, log } = s8Controls();
+  const c = s4Card(S6_SLICES, { view: asksView([A5]), controls });
+  const el = c.built.el;
+  assert.equal(stopRow(c, 5).querySelector('.ask-mcard-title')?.textContent, 'Your turn: run 5 stopped');
+  const named = (re) => [...el.querySelectorAll('button')].filter((b) => !b.hidden && re.test(b.textContent.trim())).map((b) => b.textContent.trim());
+  assert.deepEqual(named(/^Resume/), ['Resume run 5']);
+  assert.deepEqual(named(/^Re-plan the rest$/), ['Re-plan the rest'], 'the footer gives both up to the line');
+  assert.equal(el.querySelector('.chat-rc-factions [data-act="feature-replan"]'), null);
+  stopRow(c, 5).querySelector('.stopa-main').click();
+  await tickOnce();
+  assert.deepEqual(posted(log), [['feat-1', 'resume', { index: 5 }]]);
+  stopRow(c, 5).querySelector('.stopa-other').click();
+  await tickOnce(); await tickOnce();
+  assert.deepEqual(log.confirmed, ['Re-plan the rest']);
+  assert.deepEqual(posted(log).slice(1), [['feat-1', 'replan', {}]]);
+  c.done();
+});
+
+test('S8 card: declining the re-plan confirm on the failed line posts nothing', async () => {
+  const { controls, log } = s8Controls(false);
+  const c = s4Card(S6_SLICES, { view: asksView([A5]), controls });
+  const other = stopRow(c, 5).querySelector('.stopa-other');
+  assert.ok(other, 'the stopped stop\'s other button');
+  other.click();
+  await tickOnce(); await tickOnce();
+  assert.deepEqual(log.confirmed, ['Re-plan the rest']);
+  assert.deepEqual(log.acted, []);
+  c.done();
+});
+
+test('S8 card: a run held for a clash reads as a stop in the card\'s controls; its button posts today\'s Start now', async () => {
+  const slices = [S(1, 'done'), S(2, 'done'), S(3, 'done'), S(4, 'held', { buildsOn: [2, 3] })];
+  const { controls, log } = s8Controls();
+  const c = s4Card(slices, { controls, view: { asks: [], ask: null, halted: null, open: true,
+    held: { index: 4, ticketId: 't4', reason: 'runs 2 and 3 clash in src/a.mjs', runs: [2, 3] } } });
+  const foot = c.built.el.querySelector('.chat-rc-factions');
+  assert.equal(foot.querySelector('.ask-mcard-title')?.textContent, 'Your turn: settle the clash in run 4');
+  assert.equal(foot.querySelector('.stopa-then')?.textContent, 'Then: run 4 starts once runs 2 and 3 no longer clash.');
+  assert.equal(foot.querySelectorAll('.stopa-other').length, 0);
+  foot.querySelector('.stopa-main').click();
+  await tickOnce();
+  assert.deepEqual(posted(log), [['feat-1', 'start', {}]]);
+  c.done();
 });
 
 test('S6 off: flag off, an unmarked card, or no entries appends no stop list; a Verifier step stays in the slot', () => {

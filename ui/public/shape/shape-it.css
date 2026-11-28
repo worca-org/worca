@@ -462,6 +462,11 @@ a.rd-crumb:hover{color:var(--ink);text-decoration:underline;}
 .shape-feature-held{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;}
 .shape-feature-held-word{font-weight:600;}
 .shape-feature-held-why{color:var(--ink-2);}
+/* Stop anatomy: a held or stopped stop in the feature controls or on a failed line, its title over its row. */
+.stopa-block{display:flex;flex-direction:column;align-items:stretch;gap:6px;flex:1 1 100%;min-width:0;}
+/* A footer that holds one takes the card's full width, so the block wraps inside the card instead of running past it. */
+.chat-rc-foot:has(.stopa-block){flex-wrap:wrap;}
+:is(.chat-rc-factions, .shape-feature-actions):has(> .stopa-block){flex:1 1 100%;min-width:0;}
 /* Run 3 (D1): the group page's host in the Runs pane (#group-detail); .gpage pads itself like the run page. Its loading,
    gone and error lines sit under the bar's Back with the run page's gutter. */
 .feature-page{padding:0;}

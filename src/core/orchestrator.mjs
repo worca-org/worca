@@ -45,6 +45,7 @@ import { clarifyCounts, shapeScoreOf } from './shape/stats.mjs';
 import { PLAN_ASK_KIND, validatePlanAnswer, validateOutlineAnswer, renderPlanFeedback, SHAPING_FEEDBACK_PREVIEW } from './shape/run.mjs';
 import { createSliceFeature, retireFeaturesOf, earlierSliceChanges, featureClarify, featureNotes, featureView, carriedRequirements } from './shape/features.mjs';
 import { changeCaseOf } from '../shared/shape/req-change.mjs';
+import { planRequirementChange } from './shape/changes.mjs';
 import { fileSha, planOutputOf } from './shape/outline-file.mjs';
 import { splitRules, smallRunsOfFeature, careOfFeature, prototypeOfFeature, originPipelineOfFeature, shaperSmallRunsOn } from './shape/small-runs.mjs';
 import { runPrototypeStep, validatePrototypeAnswer, PROTOTYPE_ASK_KIND } from './shape/prototype-step.mjs';
@@ -1884,8 +1885,17 @@ export class GraphOrchestrator extends RunHarness {
       const owner = slices.find((s) => (s.requirements?.ids || []).includes(id));
       return !owner ? 'none' : owner.index === sl.index ? 'waiting' : changeCaseOf(owner.state);
     };
+    // Slice 8 (D4): the run that takes it, by the change path's own pure planner (writes nothing): this run, the owner,
+    // or the run a finished owner's change appends.
+    const landsRun = (p) => {
+      try {
+        const e = planRequirementChange(slices, [{ id: p.id, from: p.from, to: p.text }], { asker: sl.index }).plan.entries[0];
+        const n = e.self ? sl.index : (e.added ?? e.run ?? sl.index);
+        return Number.isInteger(n) ? { landsRun: n } : {};
+      } catch { return {}; }
+    };
     const proposals = concern.proposals.map((p) => ({ ...p, from: agreed.find((a) => a.id === p.id)?.text, landsAs: landsAs(p.id) }))
-      .filter((p) => typeof p.from === 'string');
+      .filter((p) => typeof p.from === 'string').map((p) => ({ ...p, ...landsRun(p) }));
     const rest = { ...concern };
     delete rest.proposals;
     return proposals.length ? { ...rest, proposals } : rest;

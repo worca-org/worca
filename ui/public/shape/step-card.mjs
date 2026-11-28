@@ -372,14 +372,33 @@ function renderStopCard(panel, pq, deps) {
   panel.appendChild(q.el);
 }
 
-/** A described stop's body under its head: the findings list, a refused held answer's reason, then the action row
- *  (Then, other, main). Each button posts its option's own payload through the one sender; the tiles and the
- *  question text are not drawn, as the title already says it. */
+/** A described stop's body under its head: its question line (`desc.body`, the plan-check stop has none), the outline
+ *  note fold or the findings list, a proposed change's new texts and how it lands, a refused held answer's reason,
+ *  then the action row (Then, other, main). Each button posts its option's own payload through the one sender; the
+ *  tiles are not drawn. */
 function renderDescribedStop(panel, pq, deps, desc) {
   const { doc } = deps;
   const stop = pq.stop;
-  const list = stopFindings(doc, pq, { answerable: true });
+  if (desc.body) {
+    const line = doc.createElement('div');
+    line.className = 'qtext';
+    const t = doc.createElement('span');
+    t.className = 'qtext-t';
+    t.textContent = desc.body;
+    line.appendChild(t);
+    panel.appendChild(line);
+  }
+  // An outline change's note is its finding: the rest of the Planner's note folds under the question line.
+  const note = stop.reason === 'requirement' && !pq.concern && pq.plan?.outlineChange
+    ? buildNoteBody(doc, pq.plan.outlineChange, { key: `stop:${pq.id}`, dropTitle: true }) : null;
+  const list = note ? note.el : stopFindings(doc, pq, { answerable: true });
   if (list) panel.appendChild(list);
+  if (stop.reason === 'requirement' && Array.isArray(stop.change)) {
+    const texts = doc.createElement('div');
+    texts.className = 'plan-checks srows req-change-texts';
+    texts.append(...buildCheckRows(doc, { items: stop.change.map((c) => ({ id: c.id, idCol: true, label: `“${c.to}”`, pass: true, mark: 'none', ariaLabel: 'new text' })) }));
+    panel.append(texts, renderChangeRule(doc, stop.landsAs || 'none'));
+  }
   if (deps.refused) {
     const refused = errLine(doc);
     refused.textContent = `Not sent: ${deps.refused}`;

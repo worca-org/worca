@@ -1461,7 +1461,8 @@ test('E1 small runs: slice 4 is held while runs 2 and 3 clash; Start now answers
     assert.equal(getTicket(t4).failReason, null);
     const v = await view(w.f.id);
     assert.equal(v.approveEach, false);
-    assert.deepEqual(v.held, { index: 4, ticketId: t4, reason });
+    // Slice 8 (D9): the clash's run numbers travel with the reason, for the held stop's "runs 2 and 3".
+    assert.deepEqual(v.held, { index: 4, ticketId: t4, reason, runs: [2, 3] });
     // Start now with the clash unsettled: refused with the reason, and nothing starts.
     const refused = await start();
     assert.deepEqual([refused.status, await refused.json()], [409, { error: reason, code: 'DEPENDENCY_CLASH' }]);
@@ -1547,7 +1548,7 @@ test("E2 (R-qa-2) small runs: run 4's built-on branch moves after the clash chec
     assert.deepEqual({ status: ticket.status, pipelineId: ticket.pipelineId, forced: ticket.forced, failReason: ticket.failReason },
       { status: 'scheduled', pipelineId: null, forced: false, failReason: null });
     // 2, 3. The feature holds on the clash.
-    assert.deepEqual(featureView(w.f.id).held, { index: 4, ticketId: t4, reason });
+    assert.deepEqual(featureView(w.f.id).held, { index: 4, ticketId: t4, reason, runs: [2, 3] });
     assert.equal(featureView(w.f.id).slices.find((s) => s.index === 4).state, 'held');
     // 4. No failed-run notice.
     assert.deepEqual(runErrorNotices(t4), []);
