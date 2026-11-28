@@ -118,6 +118,24 @@ test('Edit opens the pane, fills fields via .value (markup inert), and PUTs the 
   assert.equal(puts[0].markdown, MD_XSS + 'edited\n');
 });
 
+test('the card\'s Edit hides while its editor is open and comes back once Cancel closes it', async () => {
+  const { window } = await boot();
+  await goAgents(window, 'docsWriter');
+  const card = window.document.querySelector('.agent-card[data-agent-key="docsWriter"]');
+  const edit = card.querySelector('.agent-edit');
+  click(window, edit);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(card.querySelector('.agent-edit-pane').hidden, false, 'editor open');
+  assert.equal(edit.hidden, true, 'a second Edit would only repaint the open editor and drop unsaved work');
+  assert.equal(card.querySelector('.agent-delete').hidden, false, 'Delete stays');
+  click(window, card.querySelector('.agent-edit-cancel'));
+  assert.equal(card.querySelector('.agent-edit-pane').hidden, true, 'editor closed');
+  assert.equal(edit.hidden, false, 'Edit is back once the editor is closed');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(window.document.getElementById('wfv-sheet').hidden, true, 'Cancel closes the agent sheet');
+  assert.equal(window.location.hash, '#workflows');
+});
+
 test('a derived description is shown as a placeholder, never pre-filled, and never PUT back', async () => {
   const puts = [];
   const derived = AGENTS[2];

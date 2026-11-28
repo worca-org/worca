@@ -675,7 +675,7 @@ test('the agent wizard asks before Escape drops a running generation or its draf
   } finally { globalThis.fetch = real; }
 });
 
-test('Save in the agent edit sheet lands on the saved agent: #workflows/agents/<key>, its card unfolded, the focus on its Edit — never <body>', async () => {
+test('Save in the agent edit sheet saves and closes the sheet, as Cancel does', async () => {
   const { window: w, requests } = await boot();
   const doc = w.document;
   await go(w, 'workflows/agents/docsWriter/edit');
@@ -689,17 +689,12 @@ test('Save in the agent edit sheet lands on the saved agent: #workflows/agents/<
   save.click();
   await tick(8);
   assert.ok(requests.some((r) => r.method === 'PUT' && r.url.endsWith('/api/agents/docsWriter')), 'saved');
-  assert.equal(w.location.hash, '#workflows/agents/docsWriter', 'the address names the agent, no longer its editor');
-  const card = doc.querySelector('#agents-list .agent-card');
-  assert.equal(card.querySelector('.agent-head').getAttribute('aria-expanded'), 'true', 'the saved agent is unfolded');
-  assert.equal(doc.activeElement, card.querySelector('.agent-edit'), 'the focus is on its Edit');
-  doc.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  await tick(6);
-  assert.equal(doc.getElementById('wfv-sheet').hidden, true, 'Escape reaches the sheet again and closes it (nothing is unsaved)');
+  assert.equal(doc.getElementById('wfv-sheet').hidden, true, 'the sheet closes once the agent is saved');
   assert.equal(w.location.hash, '#workflows');
+  assert.notEqual(doc.activeElement, doc.body, 'the focus is handed back, never <body>');
 });
 
-test('a save that lands after its sheet closed leaves the address alone; a saved agent the reload lacks hands the focus to Close', async () => {
+test('a save that lands after its sheet closed leaves the address alone; a saved agent the reload lacks still closes the sheet, the focus on the Library toggle', async () => {
   const edit = async (w) => {
     await go(w, 'workflows/agents/docsWriter/edit');
     await tick(4);
@@ -728,13 +723,14 @@ test('a save that lands after its sheet closed leaves the address alone; a saved
         assert.equal(w.location.hash, '#workflows');
       } finally { globalThis.fetch = real; }
     } },
-    { name: 'the reloaded list lacks the agent: the focus goes to the sheet\'s Close, never <body>', run: async () => {
+    { name: 'the reloaded list lacks the agent: the sheet closes, the focus on the Library toggle, never <body>', run: async () => {
       const { window: w } = await boot();
       await edit(w);
       w.__setAgents(AGENTS.filter((a) => a.key !== 'docsWriter'));
       w.document.querySelector('#agents-list .agent-edit-save').click();
       await tick(8);
-      assert.equal(w.document.activeElement.id, 'wfv-sheet-close');
+      assert.equal(w.document.getElementById('wfv-sheet').hidden, true);
+      assert.equal(w.document.activeElement.id, 'wfv-lib-toggle');
     } },
   ]);
 });

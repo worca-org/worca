@@ -68,7 +68,7 @@
 /* One menu (docs/design-system.md › Menu): openMenu's .wfv-menu, the sidebar flyouts (.nav-fly), the composer pickers
    (.ask-pop) and the split-button menus (.btn-split-menu) all wear .menu for the box and
    .menu-item for a row. Each family keeps its own position, width and z-index only. */
-.menu{padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-menu);font-size:var(--fs-body);}
+.menu{padding:4px;background:var(--menu);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-menu);font-size:var(--fs-body);}
 .menu-item{display:flex;align-items:center;gap:10px;width:100%;min-height:30px;padding:4px 9px;border:0;border-radius:var(--r-sm);
   background:none;color:var(--ink);text-align:left;font:inherit;cursor:pointer;}
 .menu-item:hover,.menu-item:focus-visible{background:var(--hover);outline:none;}

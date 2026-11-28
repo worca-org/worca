@@ -5,6 +5,9 @@
 #how-it-works-modal .wg-card{width:min(640px,100%);}
 /* The "new" mark: the same small round dot and token as the Ask Worca one (.topnav-ask-dot), hidden once the area is seen. */
 .page-howto,.wfv-howto{position:relative;}
+/* Alone on the page, the quiet button has no fill at rest: in dark it keeps a thin edge so it is found on the black page
+   (--field-line: none in light). */
+.page-howto,.wfv-howto{border-color:var(--field-line);}
 .howto-new{position:absolute;top:4px;right:4px;width:6px;height:6px;clip-path:circle(50%);background:var(--slate);}
 .howto-new[hidden]{display:none;}
 /* A page's slot for its button: the last control on the page's own top row. Unfilled, it takes no room and no gap. */

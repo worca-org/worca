@@ -13070,7 +13070,15 @@ async function openAgentEdit(card, a) {
   });
   pane.__agentBase = agentEditSnap(pane);   // what "unsaved changes" is measured against (agentEditDirty)
   pane.hidden = false;
-  pane.querySelector('.agent-edit-cancel').onclick = () => { disposeAgentForm(pane); pane.hidden = true; };
+  // The editor is open: a second Edit would only repaint it from disk and drop the unsaved work, so it hides until
+  // Cancel / Save closes the pane.
+  const editBtn = card.querySelector('.agent-edit');
+  editBtn.hidden = true;
+  // Cancel is the explicit discard: in the agent sheet it closes the sheet (no confirm), elsewhere only the pane.
+  pane.querySelector('.agent-edit-cancel').onclick = () => {
+    disposeAgentForm(pane); pane.hidden = true; editBtn.hidden = false;
+    if (wfvSheet === 'agent') wfvGoCanvas();
+  };
   // #555: a refusal is a card alert directly above this row of buttons.
   pane.querySelector('.agent-edit-save').closest('.actions')?.setAttribute('data-card-actions', '');
   pane.querySelector('.agent-edit-save').onclick = () => saveAgentEdit(card, a, pane);
@@ -13102,6 +13110,7 @@ async function saveAgentEdit(card, a, pane) {
   const { data } = r;
   disposeAgentForm(pane);   // the editors' highlight debounce must not outlive a pane loadAgentsView() replaces
   pane.hidden = true;
+  card.querySelector('.agent-edit').hidden = false;
   invalidateAgentCaches();
   // The save SUCCEEDED. `updatedVariants` is the workspace variants this port
   // change was propagated into (a success); `warnings` names the saved pipelines
@@ -13113,14 +13122,10 @@ async function saveAgentEdit(card, a, pane) {
   parts.push(...warns);
   setAgentsMsg(parts.join(' '), warns.length ? 'warn' : 'ok');
   await loadAgentsView();
-  // The agent sheet then shows the saved agent: its address (no longer …/edit), its card unfolded, the focus on its
-  // Edit — loadAgentsView replaced the focused card, and on <body> Escape no longer reaches the sheet. Not when the
-  // sheet closed or moved to another agent during the PUT (the teardown clears agentSheetKey).
+  // The agent sheet then closes, as Cancel does — the toast says it saved, and wfvCloseSheet hands the focus back to
+  // the opener. Not when the sheet closed or moved to another agent during the PUT (the teardown clears agentSheetKey).
   if (state.agentSheetKey !== a.key) return;
-  try { window.history.replaceState(null, '', `#workflows/agents/${a.key}`); } catch { /* sandboxed */ }
-  const fresh = [...el.agentsList.querySelectorAll('.agent-card')].find((c) => c.dataset.agentKey === a.key);
-  if (fresh) toggleAgentDetail(fresh);
-  wfvRefocus(fresh && fresh.querySelector('.agent-edit'));
+  wfvGoCanvas();
 }
 
 if (el.agentsList) {

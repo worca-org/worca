@@ -39,6 +39,7 @@ body.view-runs .main{display:flex;flex-direction:column;overflow:hidden;padding:
    so two of them never read as one block. The ring stays when the row is selected (only the fill changes). */
 .runs-item.is-needs{background:color-mix(in srgb,var(--amber) 8%,transparent);border-radius:var(--r-sm);border-bottom-color:transparent;box-shadow:inset 0 0 0 1px var(--amber-ring);margin-top:6px;}
 .runs-item:has(> a.runs-row.selected){background:var(--row-selected);border-radius:var(--r-sm);border-bottom-color:transparent;}
+.runs-item:has(> a.runs-row.selected):has(> .runs-members){background:var(--row-group);}
 /* One highlight at a time: a group whose run is open takes the lighter fill as one block over its whole row only while
    collapsed (no .runs-members); expanded, the open member row is the highlight (it is .selected) and the group keeps
    its divider. The item is painted, not its cells: .runs-pick/.runs-row-tail have fixed heights and would notch it. */
@@ -147,7 +148,7 @@ button.runs-sec-head:focus-visible{outline:2px solid var(--ink);outline-offset:-
 .runs-bulk{position:sticky;bottom:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px;background:var(--panel);border-top:1px solid var(--line);}
 .runs-bulk[hidden]{display:none;}
 .runs-bulk-n{margin-right:auto;font-weight:600;}
-.group-picker{position:fixed;z-index:60;width:320px;max-width:calc(100vw - 16px);max-height:60vh;overflow:auto;background:var(--panel);
+.group-picker{position:fixed;z-index:60;width:320px;max-width:calc(100vw - 16px);max-height:60vh;overflow:auto;background:var(--menu);
   border:1px solid var(--line-2);border-radius:var(--r-sm);padding:8px;box-shadow:var(--shadow-menu);}
 .gp-row{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:8px;align-items:center;width:100%;padding:6px 4px;border:0;background:none;text-align:left;color:inherit;cursor:pointer;}
 .gp-row:hover{background:var(--hover);}
@@ -168,7 +169,7 @@ button.runs-sec-head:focus-visible{outline:2px solid var(--ink);outline-offset:-
 .runs-list[aria-busy="true"]{cursor:progress;}
 .runs-count{font:600 var(--fs-caption) var(--sans);color:var(--ink-2);}   /* --ink-3 is ~2.6:1: small text needs --ink-2 */
 /* P7: the Runs list's 3px line, live rows only. */
-.runs-row-prog{display:block;height:3px;margin-top:5px;border-radius:var(--r-xs);background:var(--field);overflow:hidden;}
+.runs-row-prog{display:block;height:3px;margin-top:5px;border-radius:var(--r-xs);background:var(--track);overflow:hidden;}
 .runs-row-prog > i{display:block;height:100%;width:0;background:var(--ink-2);transition:width .6s ease;}
 .runs-note{margin:0;padding:18px 12px;color:var(--ink-2);font-size:13px;text-align:center;}
 .runs-note-err{color:var(--red-ink);}
