@@ -126,7 +126,7 @@ import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
 import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintStageBlocks, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded } from './runs-list.mjs';
 import { paintRunStatus, paintStateLine, stageBarOf, syncActions, pauseResumeOwn, sliceHeadModel } from './run-status-card.mjs';
 import { buildGroupPage, paintGroupPage, runReceipts, groupPrList, showCard } from './group-page.mjs';
-import { overviewPlainOf } from './shape/overview-card.mjs';
+import { overviewLeadOf } from './shape/overview-card.mjs';
 import { paintGroupShip, resetGroupShip } from './ship-group-dialog.mjs';
 import { setShipDialogOpener, shipReason } from './shape/ship-card.mjs';
 import { pageModel, runCrumbs, paintCrumbs, syncFacts, groupHrefOf } from './run-page-head.mjs';
@@ -36790,7 +36790,7 @@ async function mountGroupPage(host, { route, id, tab, reentered = false, at = ''
   const fresh = GROUP_PAGE.host !== host || GROUP_PAGE.route !== route || GROUP_PAGE.id !== id;
   if (fresh || tab !== 'requirements') GROUP_PAGE.at = '';   // slice 6 (D14): another feature or tab drops Mark and ship's reveal
   if (at === 'ship') GROUP_PAGE.at = 'ship';                  // Shaper slice 7 (D6): #feature/ID/requirements/ship, after the reset
-  if (reentered && host.__gp) delete host.__gp.__order;   // small runs slice 10 (D6): Show order is closed again on a return
+  if (reentered && host.__gp) { delete host.__gp.__order; delete host.__gp.__roleFilter; }   // small runs slice 10 (D6), Shaper slice 6 (D9): Show order is closed and no role narrows on a return
   Object.assign(GROUP_PAGE, { host, route, id, tab, reentered, ...(fresh ? { featureId: '', gone: false, failed: false, resolving: false, unmarked: 0, stackedOnly: false, feature: null, requirements: false, memberKey: '', memberPending: '', memberFailed: '' } : {}) });
   if (fresh) {
     groupMessage(host, 'feature-page-loading', 'Loading group…');
@@ -36808,7 +36808,8 @@ async function mountGroupPage(host, { route, id, tab, reentered = false, at = ''
     if (route === 'feature') {
       // Shaper slice 4 (D18): the Overview card's wording, read once per mount; technical until a plain lead is known.
       GROUP_PAGE.plain = false;
-      if (flagOn('shaperSmallRuns')) void overviewPlainOf().then((p) => { if (GROUP_PAGE.id === id && p !== GROUP_PAGE.plain) { GROUP_PAGE.plain = p; scheduleGroupPagePaint(); } });
+      GROUP_PAGE.lead = null;
+      if (flagOn('shaperSmallRuns')) void overviewLeadOf().then((p) => { if (GROUP_PAGE.id === id && (p.plain !== GROUP_PAGE.plain || p.lead !== GROUP_PAGE.lead)) { GROUP_PAGE.plain = p.plain; GROUP_PAGE.lead = p.lead; scheduleGroupPagePaint(); } });
       // F47: a replaced feature id carries on as the newest one; the route answers the current id, or 404.
       GROUP_PAGE.resolving = true;
       const ticket = groupFeatureTicket();
@@ -36924,7 +36925,7 @@ function paintGroupPageNow() {
   paintGroupPage(host.__gp, { row, project: row.groupName || '', tab, overview: row.groupKind === 'feature', logs: layout || levelAtLeast('expert'), labels,
     unmarked: route === 'feature' ? GROUP_PAGE.unmarked : 0, stackedOnly: route === 'feature' && GROUP_PAGE.stackedOnly,
     requirements: layout, ...(layout ? { shortState: memberShortWord, status: featureRowStatus(row), ship: groupShipOf(GROUP_PAGE.feature), ...featureLineOf(row), stops, order: (GROUP_PAGE.feature && GROUP_PAGE.feature.slices) || null,
-      expert: levelAtLeast('expert'), cost: featureCostModel(it, row.costUsd), markOpen: markOpen(GROUP_PAGE.feature), feature: GROUP_PAGE.feature, plain: GROUP_PAGE.plain,
+      expert: levelAtLeast('expert'), cost: featureCostModel(it, row.costUsd), markOpen: markOpen(GROUP_PAGE.feature), feature: GROUP_PAGE.feature, plain: GROUP_PAGE.plain, lead: GROUP_PAGE.lead,
       ...(typeof GROUP_PAGE.feature?.hasChat === 'boolean' ? { hasChat: GROUP_PAGE.feature.hasChat } : {}) } : {}) }, {
     onAction: (aid, b) => groupAction(row, aid, b),
     onMore: (anchor) => openGroupMoreMenu(anchor, row),

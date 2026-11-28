@@ -139,3 +139,22 @@
    card 520px wide or narrower stands them two by two, a lone third spanning the row, as the run page's facts do. */
 .gpage-card:has(> .gpage-tiles){container:gpage-card / inline-size;}
 @container gpage-card (max-width:520px){.gpage-tiles > .rd-stats{grid-template-columns:repeat(2,minmax(0,1fr));}.gpage-tiles > .rd-stats[data-n="3"] > div:last-child{grid-column:1 / -1;}}
+/* Shaper slice 6 (R-ux-2): the Requirements row's roles (overview-roles.mjs), a row-first grid of 2 columns, 1 at a card
+   520px wide or narrower. Rows are divided by one --line (none above the first row of a column, none on the pressed row);
+   the badge is the neutral .badge chip. The narrowed line takes no space until a role is pressed. Only existing tokens. */
+.ov-roles{flex:1 1 100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px;}
+/* Each role is the shared Row button (.row-btn: hover fill, corner, focus ring); only its row layout, divider and pressed
+   fill are its own. The badge on the pressed --field row takes --panel, so the chip keeps its edge. */
+.ov-roles > .ov-role{display:flex;align-items:center;gap:6px;width:auto;min-width:0;min-height:32px;padding:4px 6px;border-top:1px solid var(--line);}
+.ov-roles > .ov-role:nth-child(-n+2){border-top-color:transparent;}
+.ov-roles > .ov-role[aria-pressed="true"]{background:var(--field);border-top-color:transparent;}
+.ov-role[aria-pressed="true"] > .badge{background:var(--panel);}
+.ov-role > .ic{flex:0 0 auto;color:var(--ink-2);}
+.ov-role-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ov-role-count{margin-left:auto;white-space:nowrap;color:var(--ink-2);font-variant-numeric:tabular-nums;}
+@container gpage-card (max-width:520px){
+  .ov-roles{grid-template-columns:minmax(0,1fr);}
+  .ov-roles > .ov-role:nth-child(2):not([aria-pressed="true"]){border-top-color:var(--line);}
+}
+.gpage-narrow.is-on{display:flex;align-items:center;gap:8px;margin:8px 0;padding:4px 4px 4px 12px;background:var(--field);border-radius:var(--r-ctrl);}
+.gpage-narrow.is-on > .gpage-narrow-line{flex:1 1 auto;min-width:0;}

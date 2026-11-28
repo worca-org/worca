@@ -16,6 +16,7 @@ import { showOrderOffered, renderRunOrderMap, markRunOrderMap } from './shape/ru
 import { renderFeatureCost } from './shape/feature-cost.mjs';
 import { paintStopList } from './shape/stop-list.mjs';
 import { OVERVIEW_LABELS, overviewCardModel, paintOverviewCard } from './shape/overview-card.mjs';
+import { narrowedRunsOf, narrowLine, paintRolePressed } from './shape/overview-roles.mjs';
 
 export const GROUP_TABS = Object.freeze([['runs', 'Runs'], ['overview', 'Overview'], ['decisions', 'Decisions'], ['logs', 'Logs']]);
 const el = (doc, tag, cls, text = '') => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
@@ -311,6 +312,97 @@ function paintShowOrder(root, node) {
   if (open) markRunOrderMap(body.querySelector('.rom'), root.querySelector('.gpage-runs')?.__links?.shown() ?? null);
 }
 
+/** Slice 6 (D11): the narrowed line's host, right before the runs table, in the feature layout only (created and
+ *  removed, so other pages keep dev's DOM). Its span is a polite live region that is never hidden: empty while nothing
+ *  is narrowed. "Show all" exists only while narrowed. */
+function syncNarrow(root, on) {
+  const runsHost = root.querySelector('.gpage-runs');
+  let wrap = root.querySelector('.gpage-narrow');
+  if (!on) { wrap?.remove(); return null; }
+  if (!wrap) {
+    const doc = root.ownerDocument;
+    wrap = el(doc, 'div', 'gpage-narrow');
+    const line = el(doc, 'span', 'gpage-narrow-line');
+    line.setAttribute('aria-live', 'polite');
+    wrap.append(line);
+    wrap.addEventListener('click', (e) => {
+      if (!e.target.closest('.gpage-narrow-all') || !root.__roleFilter) return;
+      const { role } = root.__roleFilter;
+      setRoleFilter(root, null);
+      [...root.querySelectorAll('.gpage-card > .gpage-labels button.ov-role')].find((b) => b.dataset.role === role)?.focus();
+    });
+  }
+  if (runsHost.previousElementSibling !== wrap) runsHost.before(wrap);
+  return wrap;
+}
+
+/** Slice 6 (D10, D12): a press on a role button narrows the runs to that role; a press on the pressed role clears it.
+ *  Bound once on the card; the buttons themselves carry no listener, so a rebuild needs no rebinding. */
+function bindRolePress(root, card) {
+  if (card.__rolePress) return;
+  card.__rolePress = true;
+  card.addEventListener('click', (e) => {
+    const b = e.target.closest('button.ov-role');
+    if (!b || !card.contains(b) || !root.__runsPart) return;
+    const f = root.__roleFilter;
+    setRoleFilter(root, f && f.role === b.dataset.role ? null : b.dataset.role);
+  });
+}
+
+function setRoleFilter(root, role) {
+  if (role) root.__roleFilter = { gid: root.__runsPart.row.groupId, role };
+  else delete root.__roleFilter;
+  paintRunsPart(root);
+  paintRolePressed(root.querySelector('.gpage-card > .gpage-labels'), role);
+}
+
+/** Slice 6 (D8, D10): Show order, the runs table and the Ship line, from the last paint's view. With a role filter in
+ *  the feature layout, the line names the role and its runs, Show order gives way, the table lists only the role's runs
+ *  (each with its ids and one word; none with 0 runs) and the Ship line is hidden. */
+function paintRunsPart(root) {
+  const doc = root.ownerDocument;
+  const { view, row } = root.__runsPart;
+  const layout = !!view.requirements;
+  syncShowOrder(root, view.order || null, row.groupId);   // slice 10 (D4): Show order, above the rows
+  const wrap = syncNarrow(root, layout);
+  const f = layout ? root.__roleFilter : null;
+  const narrowed = f ? narrowedRunsOf(view.feature, f.role, { plain: view.plain === true }) : null;
+  const order = root.querySelector('.gpage-panel[data-tab="runs"] > .gpage-order');
+  if (order && order.hidden !== !!f) order.hidden = !!f;
+  if (wrap) {
+    wrap.classList.toggle('is-on', !!f);
+    const line = wrap.querySelector('.gpage-narrow-line');
+    let all = wrap.querySelector(':scope > .gpage-narrow-all');
+    if (f) {
+      const label = (root.__roleLabels && root.__roleLabels.get(f.role)) || f.role;
+      const text = narrowLine(label, narrowed.positions.length);
+      if (line.textContent !== text) line.replaceChildren(el(doc, 'b', '', label), doc.createTextNode(text.slice(label.length)));
+      if (!all) {
+        all = el(doc, 'button', 'btn btn-sm btn-quiet gpage-narrow-all', 'Show all');
+        all.type = 'button';
+        wrap.append(all);
+      }
+    } else {
+      if (line.firstChild) line.replaceChildren();
+      all?.remove();
+    }
+  }
+  const runsHost = root.querySelector('.gpage-runs');
+  const shown = f ? { ...row, planning: null, members: (row.members || []).filter((mb) => narrowed.positions.includes(mb.position)) } : row;
+  const status = f && view.status
+    ? (mb) => { const st = view.status(mb); return { ...(st || {}), mark: st ? st.mark : null, word: narrowed.words.get(mb.position) }; }
+    : f ? (mb) => ({ mark: null, word: narrowed.words.get(mb.position) }) : view.status;
+  const hide = !!f && !narrowed.positions.length;
+  if (runsHost.hidden !== hide) runsHost.hidden = hide;
+  runsHost.__links.repaint(row.groupId, () => keepUnchanged(runsHost, [view.shortState || status
+    ? renderMemberRows(doc, shown, { oneLine: true, shortState: view.shortState || null,
+      ...(status ? { status, buildsOn: (mb) => mb.slice?.buildsOn ?? null } : {}) }) : renderMemberRows(doc, shown)]));
+  const line = f ? '' : groupShipLine(row, { stackedOnly: !!view.stackedOnly, ...(typeof view.hasChat === 'boolean' ? { hasChat: view.hasChat } : {}) });
+  const ship = root.querySelector('.gpage-ship');
+  ship.textContent = line;
+  ship.hidden = !line;
+}
+
 /** One ship flow (D11): a group's Create PR and View PR(s) live on the status line (docs/design-system.md
  *  "Placement"), never in the bar, for features, chains and user groups alike. */
 export function headerActions(m) {
@@ -341,7 +433,8 @@ export function groupPrList(row) {
 /** Shaper slice 4 (D8, D20): the Overview card's label rows and "Where the work is", right after the status head, only
  *  in the feature layout (created and removed, never only hidden, so other pages keep dev's DOM). Off also drops the run
  *  bar's name the layout gave it. */
-function ensureOverviewParts(card, on) {
+function ensureOverviewParts(root, card, on) {
+  bindRolePress(root, card);
   const labels = card.querySelector(':scope > .gpage-labels');
   const route = card.querySelector(':scope > .gpage-route');
   const tiles = card.querySelector(':scope > .gpage-tiles');
@@ -479,10 +572,17 @@ export function paintGroupPage(root, view, deps) {
   // Shaper slice 4 (D1, D4, D20): the feature layout's card — no head button, the label rows, "Where the work is" and
   // the current run's bar shown only while that run goes or asks. Outside the layout the head is painted as before.
   const card = root.querySelector('.gpage-card');
-  ensureOverviewParts(card, layout);
+  ensureOverviewParts(root, card, layout);
+  root.__runsPart = { view, row, deps };
   if (layout) {
     clearHead(card.querySelector('.rd-head-acts'), card.querySelector('.rd-pr-slot'));
-    paintOverviewCard(card, overviewCardModel(view.feature, row, { plain: view.plain === true, costUsd: view.cost ? view.cost.totalUsd : row.costUsd }));
+    const om = overviewCardModel(view.feature, row, { plain: view.plain === true, costUsd: view.cost ? view.cost.totalUsd : row.costUsd, lead: view.lead || null });
+    paintOverviewCard(card, om);
+    // Slice 6 (D9): the role filter holds for this feature and a role still listed only.
+    const f = root.__roleFilter;
+    if (f && (f.gid !== row.groupId || !om || !om.roles.some((r) => r.key === f.role))) delete root.__roleFilter;
+    if (om) root.__roleLabels = new Map(om.roles.map((r) => [r.key, r.label]));
+    paintRolePressed(card.querySelector(':scope > .gpage-labels'), root.__roleFilter ? root.__roleFilter.role : null);
   } else if (deps.paintHead) {
     deps.paintHead(root.querySelector('.gpage-card .rd-head-acts'), root.querySelector('.gpage-card .rd-pr-slot'),
       groupHead({ state: m.state, prs: groupPrList(row), unmarked: view.unmarked || 0, ship: view.ship || null }));
@@ -499,16 +599,9 @@ export function paintGroupPage(root, view, deps) {
   syncMarkShip(root, layout && !!view.markOpen);   // after the tabs: a removed, focused button focuses the selected one
   // Slice 3: a frame that changes nothing in the table keeps its nodes (a focused row, the scroll anchor).
   // s8 (D6, D14): the link marks, the kept run and a focused row survive the repaint; another feature drops the keep.
-  syncShowOrder(root, view.order || null, row.groupId);   // slice 10 (D4): Show order, above the rows
+  if (!layout) delete root.__roleFilter;
+  paintRunsPart(root);
   if (stops) syncStopList(root, stops, deps.stopDeps);
-  const runsHost = root.querySelector('.gpage-runs');
-  runsHost.__links.repaint(row.groupId, () => keepUnchanged(runsHost, [view.shortState || view.status
-    ? renderMemberRows(doc, row, { oneLine: true, shortState: view.shortState || null,
-      ...(view.status ? { status: view.status, buildsOn: (mb) => mb.slice?.buildsOn ?? null } : {}) }) : renderMemberRows(doc, row)]));
-  const line = groupShipLine(row, { stackedOnly: !!view.stackedOnly, ...(typeof view.hasChat === 'boolean' ? { hasChat: view.hasChat } : {}) });
-  const ship = root.querySelector('.gpage-ship');
-  ship.textContent = line;
-  ship.hidden = !line;
   // D12: the rows carry no listeners, so keepUnchanged may keep or replace them (a focused run link moves to its successor).
   if (tab === 'requirements') {
     if (layout) deps.mountOverview(root.querySelector('.gpage-overview'), { shipFirst: true });   // slice 6 (D3): Ship card first

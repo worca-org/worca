@@ -884,7 +884,17 @@ A feature started without a chat has no feature card, so both texts say to answe
   Effort; then "Where the work is"; then the Project row (and Labels when there are any), then the tiles: runs done ("3 of 5"), requirements built ("4 of 9"), cost (only once there is one) and time from the feature's start (to its ship time once shipped). Goal is the feature's stored goal, else the
   first sentence of its request; with neither the row is left out. The Effort row is the read-only Effort line with the
   feature's number of runs ("Balanced · 5 runs") and Worca's stored reason in its tooltip, and no cost, since the feature
-  holds no estimate. Requirements names the roles that hold a requirement. "Where the work is" has three rows: the
+  holds no estimate. Requirements lists the roles that hold a requirement, plus the asking role (your profile's lead)
+  first, then the Requirements tab's order, two columns (one on a narrow card). Each role is one button: a dot, the role's
+  icon, its name, one badge and "{b} of {m}" built, as the requirements tile counts them. The badge is the first that
+  fits: your mark (a confirmed requirement waits for your mark at Ship), asks (the asking role), building (a run that
+  builds one of its requirements goes, or is waiting for you), done (all built), shaping (no run of the feature has
+  started yet), supports. Its name reads "Design, building, 1 of 3 requirements built". Pressing a role narrows the
+  runs to the ones that build its requirements: the line "Design · 2 runs" with Show all takes Show order's place, the
+  Ship line is hidden, the open stops stay, and each run row reads that role's ids and one word ("R-ux-1, R-ux-2 · built",
+  "R-ux-3 · building"; plain wording "2 requirements · built"). A role with no run reads "Compliance · 0 runs" and no
+  table. Pressing it again, or Show all, brings the whole table back; the filter is not in the address and a return to
+  the page starts with none. "Where the work is" has three rows: the
   feature's branch ("3 of 5 runs are in it", "All 5 runs are in it", or, before any run finished, the branch the feature
   started from with "Nothing is in it yet"), the Pull request ("Opens at Ship", "Opens after your 2 marks", "#12 is open"
   or "#12 to #14 are open", each number a link to its PR; after Ship with no open PR the row stays with no state words),

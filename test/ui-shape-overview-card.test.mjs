@@ -240,10 +240,26 @@ test('model: the Goal, the Effort values and the role names come from the featur
   const m = await modelOf({ ledger: ROLE_LEDGER });
   assert.equal(m.goal, 'People tag runs and filter by tag.');
   assert.deepEqual(m.effort, { chosen: 'balanced', pick: 'thorough', reason: 'Worca picks Thorough: it touches payments', runs: 5 });
-  assert.deepEqual(m.roles, ['Product', 'Engineering', 'Design', 'Compliance', 'QA'], 'CONFIRM_ROLES order, each once');
+  const labels = (model) => model.roles.map((r) => r.label);
+  assert.deepEqual(labels(m), ['Product', 'Engineering', 'Design', 'Compliance', 'QA'], 'CONFIRM_ROLES order, each once');
   assert.equal((await modelOf({ runs: [] })).effort.runs, null, 'no run: no count');
   assert.deepEqual((await modelOf({ ledger: [] })).roles, []);
-  assert.deepEqual((await modelOf({ ledger: [{ id: 'R-po-1' }, { id: 'R-ux-1', shown: false }] })).roles, ['Product'], 'only entries the server gave a status');
+  assert.deepEqual(labels(await modelOf({ ledger: [{ id: 'R-po-1' }, { id: 'R-ux-1', shown: false }] })), ['Product'], 'only entries the server gave a status');
+});
+
+test('model: the lead\'s role comes first and asks; no lead, or a lead with no role, asks nothing', async () => {
+  const { overviewCardModel } = await load();
+  const roles = (lead) => overviewCardModel(featureOf({ ledger: ROLE_LEDGER }), rowOf(THREE_OF_FIVE), lead === undefined ? undefined : { lead }).roles;
+  for (const [lead, first] of [['architect', 'Engineering'], ['ux', 'Design'], ['compliance', 'Compliance']]) {
+    const got = roles(lead);
+    assert.deepEqual([got[0]?.label, got[0]?.badge], [first, 'asks'], `lead ${lead}`);
+    assert.equal(got.filter((r) => r.badge === 'asks').length, 1, `lead ${lead}: one asking role`);
+  }
+  for (const lead of [undefined, null, 'nobody', 'release']) {
+    const got = roles(lead);
+    assert.equal(got[0]?.label, 'Product', `lead ${lead}`);
+    assert.equal(got.some((r) => r.badge === 'asks'), false, `lead ${lead}`);
+  }
 });
 
 test('label rows: Goal, Effort and Requirements, in the fact style', () => {
@@ -253,7 +269,72 @@ test('label rows: Goal, Effort and Requirements, in the fact style', () => {
   assert.deepEqual([...labels.querySelectorAll(':scope > .rd-kv-row')].map((r) => [r.dataset.fact, r.querySelector('.rd-kv-k').textContent, r.hidden]),
     [['goal', 'Goal', false], ['effort', 'Effort', false], ['requirements', 'Requirements', false]]);
   assert.equal(labelValue(p.root, 'goal'), 'People tag runs and filter by tag.');
-  assert.equal(labelValue(p.root, 'requirements'), 'Product, Engineering, Design, Compliance, QA');
+  assert.deepEqual([...labelRow(p.root, 'requirements').querySelectorAll('.rd-kv-v .ov-role-name')].map((n) => n.textContent),
+    ['Product', 'Engineering', 'Design', 'Compliance', 'QA']);
+});
+
+const roleButtons = (root) => [...labelRow(root, 'requirements').querySelectorAll('.rd-kv-v > .ov-roles > button.ov-role')];
+
+test('Requirements row: one button per role, with its icon and its full name, the lead\'s role first', () => {
+  // Run 4, the one going, builds a Product requirement.
+  const p = page({ ledger: ROLE_LEDGER, slices: [{}, {}, {}, { requirements: { ids: ['R-po-1'] } }], view: { lead: 'ux' } });
+  const buttons = roleButtons(p.root);
+  assert.deepEqual(buttons.map((b) => [b.dataset.role, b.getAttribute('aria-pressed'), b.getAttribute('aria-label')]), [
+    ['design', 'false', 'Design, asks, 0 of 1 requirements built'],
+    ['product', 'false', 'Product, building, 0 of 2 requirements built'],
+    ['engineering', 'false', 'Engineering, supports, 0 of 1 requirements built'],
+    ['compliance', 'false', 'Compliance, supports, 0 of 1 requirements built'],
+    ['qa', 'false', 'QA, supports, 0 of 1 requirements built'],
+  ]);
+  for (const b of buttons) {
+    assert.equal(b.querySelectorAll(':scope > .status-dot[aria-hidden="true"]').length, 1, `${b.dataset.role}: one dot`);
+    assert.equal(b.querySelectorAll(':scope > .ic[aria-hidden="true"] svg').length, 1, `${b.dataset.role}: its icon`);
+    assert.equal(b.querySelectorAll(':scope > .badge').length, 1, `${b.dataset.role}: one badge`);
+  }
+});
+
+test('Requirements row: an unchanged repaint keeps the button nodes and the focus, and records nothing', () => {
+  const p = page({ ledger: ROLE_LEDGER });
+  const before = roleButtons(p.root);
+  assert.equal(before.length, 5, 'the fixture: five roles');
+  before[2].focus();
+  const observer = new p.doc.defaultView.MutationObserver(() => {});
+  observer.observe(labelRow(p.root, 'requirements'), { childList: true, subtree: true, attributes: true, characterData: true });
+  p.paint();
+  p.paint();
+  assert.deepEqual(observer.takeRecords().map((r) => `${r.type} ${r.target.className} ${r.attributeName || ''}`), []);
+  observer.disconnect();
+  roleButtons(p.root).forEach((b, i) => assert.equal(b, before[i], `button ${i}`));
+  assert.equal(p.doc.activeElement, before[2]);
+});
+
+test('Requirements row: no role, no button, and the row is hidden', () => {
+  const p = page({ ledger: ROLE_LEDGER });
+  assert.equal(roleButtons(p.root).length, 5, 'the fixture: five roles');
+  p.paint({ ledger: [] });
+  assert.equal(p.root.querySelector('.ov-role'), null);
+  assert.equal(labelRow(p.root, 'requirements').hidden, true);
+  p.paint({ ledger: ROLE_LEDGER });
+  assert.equal(labelRow(p.root, 'requirements').hidden, false);
+  assert.equal(roleButtons(p.root).length, 5);
+});
+
+test('lead read: the plain wording and the lead together; a failed or refused read is technical with no lead', async () => {
+  const { overviewLeadOf } = await load();
+  assert.equal(typeof overviewLeadOf, 'function', 'overview-card.mjs exports overviewLeadOf');
+  const asked = [];
+  const answers = (lead) => async (url) => { asked.push(url); return { ok: true, json: async () => ({ lead }) }; };
+  try {
+    for (const [lead, plain] of [['product', true], ['ux', true], ['architect', false], ['qa', false], [null, false]]) {
+      _resetAnswerer();
+      assert.deepEqual(await overviewLeadOf(answers(lead)), { plain, lead }, `lead ${lead}`);
+    }
+    assert.deepEqual([...new Set(asked)], ['/api/answerer']);
+    _resetAnswerer();
+    assert.deepEqual(await overviewLeadOf(async () => { throw new Error('the server is down'); }), { plain: false, lead: null });
+    _resetAnswerer();
+    assert.deepEqual(await overviewLeadOf(async () => ({ ok: false, status: 500, json: async () => ({ lead: 'product' }) })), { plain: false, lead: null });
+  } finally { _resetAnswerer(); }
 });
 
 test('label rows: a goal is text, never HTML', () => {

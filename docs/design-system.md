@@ -256,6 +256,9 @@ dot through `markDot` (`ui/public/status-dot.mjs`). This table lists every `.sta
 | grey ring | `.status-dot.is-grey-ring` | waiting; a Shaper run that waits for runs, cannot start, or is free without the turn, or is held on a clash, also one found as it sets up |
 | ink ring | `.status-dot.is-ink-ring` | the Shaper run with the next turn (`next`) |
 | dashed ring | `.status-dot.is-dashed-ring` | a Shaper stop answer held for its turn (`after run 3`), 12px, `--ink-3`, no glyph |
+
+Exception: the feature page's role row ("Role row" below) draws a static peach dot, with no pulse, for a role with an
+open mark or a building run: it marks a role's state, not a live run.
 ### Run row link marks (checked)
 A Shaper small-runs run row on the Chat card and the feature page's Runs tab shows its links when you point at it
 (hover or keyboard focus): a 3px ink bar left of each row it builds on, and a dashed one left of each row that builds on
@@ -403,6 +406,44 @@ figures, the label `--fs-meta` in `--ink-2`; no motion, no shadow, no theme rule
 | agent time | `.run-agent-time` | the run page's ticking agent time value; no rule of its own |
 | files | `.fc-tile` | a folder run's changed files counts, in the stat face |
 | feature host | `.gpage-tiles` | the Overview card's tile row host after the Project row, in the feature layout only; never `.rd-facts`, so it never ticks |
+
+### Role row (checked)
+The Overview card's Requirements row on the feature page, in the feature layout only. The module is
+`ui/public/shape/overview-roles.mjs` (`overviewRolesOf`, `narrowedRunsOf`, `narrowLine`, `renderOverviewRoles`,
+`paintRolePressed`); `ui/public/shape/overview-card.mjs` paints it and `ui/public/group-page.mjs` narrows the runs. Tested by
+`test/ui-shape-overview-roles.test.mjs`. Every badge, dot, count and word comes from the module.
+
+Each role that holds a requirement, plus the asking role (the profile's lead) first, is one button: the status dot, the
+role's icon (`ROLE_ICONS` of the role picker, `person` for Release), its name, exactly one badge and "{b} of {m}" built.
+The badge is the first match of: your mark, asks, building, done, shaping (only before any run of the feature started),
+supports. The dot follows the role's state, not its badge: peach with an open mark or a building run (static, no pulse),
+else green when every requirement is built, else grey.
+
+Pressing a role narrows the runs table to the runs that build its requirements: the narrowed line ("Design · 2 runs")
+with Show all takes Show order's place, each row reads the role's ids and one word, the Ship line is hidden and the open
+stops stay. Pressing it again or Show all restores the table; another role switches in one step. A role with 0 runs shows
+the line alone ("Compliance · 0 runs") and no table. The filter is page state, never in the address. A later Verifier row
+must stay out of a narrowed table.
+
+Rules: a row-first grid of 2 columns, 1 when the card is 520px or narrower; rows divided by one `--line` (none above the
+first row of a column, none on the pressed row); each role is the shared Row button (`.row-btn`: transparent, `--hover`
+on hover, its corner and focus ring), `--field` when pressed, where its badge takes `--panel`; the name is cut with "…",
+the badge and the count never wrap. No new colour,
+no motion, no theme rule. Keyboard: each role is a button (Tab, Enter or Space); Show all moves the focus to the role it
+cleared. Screen readers: each button reads "Design, building, 1 of 3 requirements built" with `aria-pressed`; the narrowed
+line is a polite live region that announces each narrowing, the 0 runs line too; clearing announces nothing, and the
+pressed state and the focus carry it.
+
+| Part | Class | Means |
+|---|---|---|
+| grid | `.ov-roles` | the roles, 2 columns, 1 on a card 520px or narrower |
+| role | `.ov-role` | one role button (with `.row-btn`), `aria-pressed`, named in full |
+| name | `.ov-role-name` | the role's name, cut with "…" |
+| badge | `.badge` | the one neutral chip; no badge rule of its own |
+| count | `.ov-role-count` | "{b} of {m}" at the right |
+| narrowed host | `.gpage-narrow` | right before the runs table; no box until `.is-on` (a `--field` band) |
+| narrowed line | `.gpage-narrow-line` | the polite live region: "Design · 2 runs", empty when nothing is narrowed |
+| show all | `.gpage-narrow-all` | the quiet `btn btn-sm btn-quiet` that clears the filter, only while narrowed |
 
 ### Gap question
 The Verifier's question when a round finds gaps: one question per gap, before any run is added. The module is

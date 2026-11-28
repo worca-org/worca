@@ -1233,17 +1233,18 @@ test('S12: when the last stop leaves, the list stays hidden and empty, the open 
   assert.deepEqual(visibleBar(p.root).map((b) => b.dataset.modelAction), ['answer']);
 });
 
-test('S12: with view.order offered, the Overview panel reads .gpage-card, ol.chat-rc-stops, .gpage-order, .gpage-runs, on the first paint and after Show order is removed and rebuilt', () => {
+test('S12: with view.order offered, the Overview panel reads .gpage-card, ol.chat-rc-stops, .gpage-order, the empty .gpage-narrow, .gpage-runs, on the first paint and after Show order is removed and rebuilt', () => {
   const p = s12Page();
   const stops = s12Lines([2, 3, 4]);
-  const order = ['gpage-card', 'chat-rc-stops', 'gpage-order', 'gpage-runs'];
+  const order = ['gpage-card', 'chat-rc-stops', 'gpage-order', 'gpage-narrow', 'gpage-runs'];
   p.paint({ stops, order: orderRows(SIXTEEN) });
-  assert.deepEqual(p.kids().slice(0, 4), order, 'first paint');
+  assert.deepEqual(p.kids().slice(0, 5), order, 'first paint');
   p.paint({ stops, order: orderRows(SIX_CHAIN) });  // not offered: removed
-  assert.deepEqual(p.kids().slice(0, 3), ['gpage-card', 'chat-rc-stops', 'gpage-runs']);
+  assert.deepEqual(p.kids().slice(0, 4), ['gpage-card', 'chat-rc-stops', 'gpage-narrow', 'gpage-runs']);
   assert.equal(p.q('.gpage-order'), null);
   p.paint({ stops, order: orderRows(SIXTEEN) });    // built again: it goes under the card, and the list back above it
-  assert.deepEqual(p.kids().slice(0, 4), order, 'after a rebuild');
+  assert.deepEqual(p.kids().slice(0, 5), order, 'after a rebuild');
+  assert.equal(p.q('.gpage-narrow').textContent, '', 'nothing is narrowed: it says nothing');
 });
 
 test('S12: lines listed, all closed: the head shows no Answer and .gpage-question stays hidden, on the Runs tab and on the Cost tab', () => {
@@ -1329,11 +1330,12 @@ test('R-po-1 the card is moved, never rebuilt: the same .gpage-card before, duri
   assert.equal(card.nextElementSibling, root.querySelector('.gpage-tabs'));
 });
 
-test('R-po-1 under the card: the stops, Show order, the runs table and the Ship line, in that order', () => {
+test('R-po-1 under the card: the stops, Show order, the narrowed line\'s host, the runs table and the Ship line, in that order', () => {
   const p = s12Page();
   p.paint({ stops: s12Lines([2, 3]), order: orderRows(SIXTEEN) });
   assert.deepEqual([...p.panel().children].map((c) => c.classList[0]),
-    ['gpage-card', 'chat-rc-stops', 'gpage-order', 'gpage-runs', 'gpage-ship']);
+    ['gpage-card', 'chat-rc-stops', 'gpage-order', 'gpage-narrow', 'gpage-runs', 'gpage-ship']);
+  assert.equal(p.q('.gpage-narrow').textContent, '', 'nothing is narrowed: it says nothing');
   assert.equal(p.list().children.length, 2);
   // Closed stop lines: no step card is mounted until a line is pressed.
   assert.deepEqual(p.cards(), []);
@@ -1582,3 +1584,22 @@ test('the Runs and Total cost rows: hidden in the layout in every state, painted
   }
 });
 
+// ── Slice 6 (R-ux-2): the role buttons and the narrowed line belong to the feature layout alone ──
+test('outside the feature layout there is no role button and no narrowed line (flag off, an unmarked feature, a user group)', () => {
+  const st = OV_STATES.find((x) => x.name === 'working');
+  const found = () => ['.ov-roles', '.ov-role', '.gpage-narrow', '.gpage-narrow-line', '.gpage-narrow-all'];
+  for (const groupKind of ['feature', 'user']) {
+    const { root } = s6Root();
+    const off = ovView(st, { requirements: false, row: { ...rowOf(st.runs), groupKind } });
+    const none = () => found().filter((sel) => root.querySelector(sel));
+    paintGroupPage(root, off, ovHeadDeps([]));
+    assert.deepEqual(none(), [], `${groupKind}: a page never in the layout`);
+    assert.equal(root.querySelector('.gpage-ship').hidden, !root.querySelector('.gpage-ship').textContent, groupKind);
+    paintGroupPage(root, ovView(st), s6Deps());
+    assert.ok(root.querySelector('.gpage-card button.ov-role'), 'the layout lists the roles');
+    assert.ok(root.querySelector('.gpage-panel[data-tab="runs"] > .gpage-narrow + .gpage-runs'), 'and has the narrowed line\'s host');
+    paintGroupPage(root, off, ovHeadDeps([]));
+    assert.deepEqual(none(), [], `${groupKind}: the layout turned off again`);
+    assert.equal(root.querySelector('.gpage-runs').hidden, false, groupKind);
+  }
+});

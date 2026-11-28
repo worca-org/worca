@@ -822,3 +822,28 @@ test('design system: Route names the feature page\'s three rows, and Card head s
     cardHead: missing(designPart('Card head'), [/feature page[^.]*no button/i]),
   }, { route: [], cardHead: [] });
 });
+
+// ---- Overview roles (slice 6, R-ux-2): the role row and the narrowed runs -----------------------------------------
+const BADGE_ORDER = /your mark[\s\S]{0,250}?\basks\b[\s\S]{0,250}?\bbuilding\b[\s\S]{0,250}?\bdone\b[\s\S]{0,250}?\bshaping\b[\s\S]{0,250}?\bsupports\b/;
+
+test('design system: the Role row section, after Stat tiles, names the module, its test, the parts and the badge order', () => {
+  const design = read('design-system.md');
+  const at = design.indexOf('\n### Role row (checked)\n');
+  assert.ok(at >= 0, 'the section "### Role row (checked)"');
+  assert.ok(at > design.indexOf('\n### Stat tiles (checked)\n'), 'after "Stat tiles (checked)"');
+  const part = designPart('Role row (checked)');
+  assert.deepEqual(missing(part, ['ui/public/shape/overview-roles.mjs', 'test/ui-shape-overview-roles.test.mjs', BADGE_ORDER,
+    ...['ov-roles', 'ov-role', 'ov-role-name', 'badge', 'ov-role-count', 'gpage-narrow', 'gpage-narrow-line', 'gpage-narrow-all']
+      .map((c) => `\`.${c}\``),
+    /peach/, /green/, /grey/, /520/, 'aria-pressed', /polite/i, /0 runs/, /focus/i]), []);
+});
+
+test('design system: Status dot and symbols names the role row\'s static peach dot as an exception', () => {
+  assert.deepEqual(missing(designPart('Status dot and symbols (checked)'), [/role row[^.]*peach[^.]*(?:static|no pulse|never pulses|does not pulse)|role row[^.]*(?:static|no pulse|never pulses|does not pulse)[^.]*peach|peach[^.]*role row[^.]*(?:static|no pulse|never pulses|does not pulse)/i]), []);
+});
+
+test('overview roles guide: the roles, their badge order and count, and narrowing the runs in both wordings', () => {
+  assert.deepEqual(missing(slices['shape-it-first.md'], [/asking role/i, BADGE_ORDER, /\{b\} of \{m\}|\d+ of \d+ requirements built/,
+    /Design · \d+ runs?|\{Role\} · \{n\} runs/, 'Show all', /R-[a-z]+-\d+, R-[a-z]+-\d+ · built/, /\d+ requirements · built/,
+    'waiting for you']), []);
+});

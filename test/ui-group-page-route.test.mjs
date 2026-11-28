@@ -2109,3 +2109,74 @@ test('overview card through the app: a failed answerer read keeps the technical 
   } finally { _resetAnswerer(); }
 });
 
+// ── Overview roles (slice 6, R-ux-2): app.js hands the page the lead and drops the role filter on a re-entry ──
+/** A marked feature page over 2 runs with an Engineering, a Product and a Compliance requirement. */
+async function rolesApp(answerer) {
+  const feature = { ...FEATURE, ...featureOf({ runs: ['done', 'working'], ledger: [{ id: 'R-po-1', built: true }, { id: 'R-arch-1' }, { id: 'R-comp-1', role: 'compliance' }],
+    slices: [{ requirements: { ids: ['R-po-1'] } }, { requirements: { ids: ['R-arch-1'] } }] }) };
+  const asked = [];
+  const answer = { next: answerer };
+  const { ctx } = await d3Boot({ groups: smallGroups({ members: [d3Member(1), { ...d3Member(2), status: 'running' }] }), feature: () => json(feature),
+    extra: (url) => (url === '/api/answerer' ? (asked.push(url), answer.next()) : null) });
+  const mount = async () => {
+    ctx.go('group/g_1');                    // another page first: the feature page is a fresh mount
+    await ctx.settle(6);
+    _resetAnswerer();                       // the profile is cached per page load: this mount's own read
+    ctx.go('feature/feat_1');
+    await ctx.settle(12);
+  };
+  await mount();
+  const gp = () => pageOf(ctx).querySelector('.gpage');
+  const roles = () => [...gp().querySelectorAll('.gpage-card button.ov-role')];
+  const names = () => roles().map((b) => b.getAttribute('aria-label'));
+  const keys = () => [...gp().querySelectorAll('.gpage-runs .run-member')].map((li) => li.dataset.key);
+  return { ctx, asked, answer, mount, gp, roles, names, keys };
+}
+
+test('overview roles through the app: an Engineering lead\'s role is listed first and asks, with the wording still technical', async () => {
+  try {
+    const p = await rolesApp(() => json({ lead: 'architect' }));
+    assert.ok(p.asked.length >= 1, 'the page asked for the answerer profile');
+    assert.deepEqual(p.names(), ['Engineering, asks, 0 of 1 requirements built', 'Product, done, 1 of 1 requirements built',
+      'Compliance, supports, 0 of 1 requirements built']);
+    assert.equal(routeRows(p.gp())[0][0], 'feat/p3', 'technical');
+  } finally { _resetAnswerer(); }
+});
+
+test('overview roles through the app: leaving the page and re-entering it leaves no role pressed', async () => {
+  try {
+    const p = await rolesApp(() => json({ lead: 'architect' }));
+    const all = p.keys();
+    const first = p.roles()[0];
+    assert.ok(first, 'a role button');
+    first.click();
+    assert.equal(p.roles()[0].getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(p.keys(), ['p2'], 'narrowed to the Engineering run');
+    p.ctx.dispatch({ type: 'run-groups-changed' });
+    p.ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
+    await p.ctx.settle(12);
+    assert.deepEqual(p.keys(), ['p2'], 'a live repaint keeps the filter');
+    p.ctx.go('runs');
+    await p.ctx.settle(10);
+    p.ctx.go('feature/feat_1');
+    await p.ctx.settle(10);
+    assert.deepEqual(p.roles().map((b) => b.getAttribute('aria-pressed')), ['false', 'false', 'false']);
+    assert.deepEqual(p.keys(), all, 'the whole table');
+    assert.equal(p.gp().querySelector('.gpage-narrow-line').textContent, '');
+    assert.equal(p.gp().querySelector('.gpage-narrow-all'), null);
+    assert.equal(p.roles()[0].getAttribute('aria-label'), 'Engineering, asks, 0 of 1 requirements built', 'the lead is kept on a re-entry');
+  } finally { _resetAnswerer(); }
+});
+
+test('overview roles through the app: a fresh mount never keeps the last lead', async () => {
+  try {
+    const p = await rolesApp(() => json({ lead: 'architect' }));
+    assert.match(p.names()[0] || '', /^Engineering, asks,/, 'the fixture: the lead asks');
+    p.answer.next = () => json({ error: 'the server is busy' }, 500);
+    await p.mount();
+    assert.equal(p.names().length, 3);
+    assert.deepEqual(p.names().filter((n) => n.includes(', asks,')), []);
+    assert.match(p.names()[0], /^Product,/);
+  } finally { _resetAnswerer(); }
+});
+

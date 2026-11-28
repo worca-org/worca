@@ -101,6 +101,11 @@ const clockOf = (at) => { const d = at ? new Date(at) : null; return d && !Numbe
 const MARK_NAMES = Object.freeze({ check: 'met', live: 'in progress', wait: 'waiting', '?': 'needs you', paused: 'paused', x: 'not met', none: 'dropped' });
 const RELEASE = Object.freeze({ key: 'release', label: 'Release' });
 
+/** The role key of an owned requirement id, by its id prefix (a CONFIRM_ROLES key; none is Release). */
+export function requirementRoleOf(id) {
+  return roleOfPerspective(criterionPerspective(id, { smallRuns: true })) || RELEASE.key;
+}
+
 /** The ship ledger's entries in agreed order (`f.requirementKinds`), each with its role key (a confirmed one's own role,
  *  an owned one's by its id prefix; none is Release). Only entries the server gave a status (`shown`). */
 export function ledgerEntries(f) {
@@ -108,7 +113,7 @@ export function ledgerEntries(f) {
   const byId = new Map([...(sr.owned || []).map((e) => [e.id, { e, owned: true }]), ...(sr.confirmed || []).map((e) => [e.id, { e, owned: false }])]);
   const order = Array.isArray(f.requirementKinds) && f.requirementKinds.length ? f.requirementKinds.map((k) => k.id) : [...byId.keys()];
   return order.map((id) => byId.get(id)).filter((x) => x && x.e.shown).map(({ e, owned }) => ({ e, owned,
-    role: owned ? roleOfPerspective(criterionPerspective(e.id, { smallRuns: true })) || RELEASE.key : e.role }));
+    role: owned ? requirementRoleOf(e.id) : e.role }));
 }
 
 /**

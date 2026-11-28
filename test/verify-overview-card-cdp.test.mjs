@@ -56,6 +56,40 @@ test('it measures the four tiles: their order under the Project row, one row wid
   assert.equal(/s5, not built here|s5 removes them/.test(src), false, 'the proof\'s regions say the tiles are built');
 });
 
+test('it shoots the three role states, compared with their C-roles stills', () => {
+  const src = source();
+  // assert.ok, not assert.match: a miss names what is missing instead of printing the whole script.
+  const missing = [];
+  for (const state of ['roles-your-mark', 'roles-filter-design', 'roles-filter-asking-stop']) {
+    if (!new RegExp(`['"\`]${state}['"\`]`).test(src)) missing.push(`state ${state}`);
+  }
+  for (const still of ['C-roles-your-mark-', 'C-roles-filter-design-', 'C-roles-filter-asking-stop-']) {
+    if (!src.includes(still)) missing.push(`compared with ${still}*`);
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('it measures the pressed role, the narrowed line, what gives way, the stops, and the 360px role column', () => {
+  const src = source();
+  const needles = [
+    ['the role buttons', /\.ov-role\b/],
+    ['the pressed state', /aria-pressed/],
+    ['the narrowed line', /gpage-narrow-line/],
+    ['its live region', /aria-live/],
+    ['the Ship line', /gpage-ship/],
+    ['Show order', /gpage-order/],
+    ['the open stops', /chat-rc-stops/],
+    ['a long role name', /ov-role-name/],
+    ['its ellipsis', /ellipsis|textOverflow/],
+    // R-qa-14: a name actually cut at 360px (asserted, not only styled), and shots tall enough for the narrowed parts.
+    ['a name that is cut', /cut && [^\n]*ellipsis/],
+    ['the stops list present', /the stops list present/],
+    ['a shot down to the runs', /captureBeyondViewport|tallShot/],
+    ['a role with no run', /0 runs/],
+  ];
+  assert.deepEqual(needles.filter(([, re]) => !re.test(src)).map(([what]) => what), []);
+});
+
 test('it writes the PNGs, the measures and the proof against the Overview stills into SHOTS_DIR', () => {
   const src = source();
   assert.match(src, /SHOTS_DIR/);

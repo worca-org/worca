@@ -9,7 +9,8 @@ import { ledgerEntries, markOpen } from './feature-view.mjs';
 import { loadAnswerer } from '../answerer.mjs';
 import { isPlainLead } from '../../../src/shared/answerer.mjs';
 import { STAGE_LABEL } from '../../../src/shared/run-progress.mjs';
-import { CONFIRM_ROLES } from '../../../src/shared/shape/feature-record.mjs';
+import { roleOfPerspective } from '../../../src/shared/shape/feature-record.mjs';
+import { overviewRolesOf, renderOverviewRoles } from './overview-roles.mjs';
 import { statTiles } from '../stat-tiles.mjs';
 import { fmtUsd, fmtDur } from '../graph/run-decor.mjs';
 
@@ -66,13 +67,6 @@ export function routeRowsOf(feature, done, total, { plain = false, markCount = 0
   return { rows, fold: null, current: Math.max(0, current) };
 }
 
-/** D12: the names of the roles that hold a ledger entry, in CONFIRM_ROLES order. */
-function rolesOf(feature) {
-  if (!feature.ship || !feature.ship.smallRuns) return [];
-  const held = new Set(ledgerEntries(feature).map((x) => x.role));
-  return CONFIRM_ROLES.filter((r) => held.has(r.key)).map((r) => r.label);
-}
-
 /** Slice 5 (D7 to D11): the tiles at the foot of the card: runs done, requirements built (none without a requirement),
  *  cost (none before there is one, spelled as the Cost tab's Total), time (the feature's span; none without a start). */
 function tilesOf(feature, done, total, costUsd, now) {
@@ -94,7 +88,7 @@ function tilesOf(feature, done, total, costUsd, now) {
 
 /** The card's model (pure; null without a feature or a row). `row` is the page's groupRow output; `costUsd` is the
  *  feature's cost (the Cost tab's Total), `now` the clock for a feature not shipped yet. */
-export function overviewCardModel(feature, row, { plain = false, costUsd, now = Date.now() } = {}) {
+export function overviewCardModel(feature, row, { plain = false, costUsd, now = Date.now(), lead = null } = {}) {
   if (!feature || !row || !row.model) return null;
   const m = row.model;
   const ov = feature.overview || {};
@@ -112,11 +106,23 @@ export function overviewCardModel(feature, row, { plain = false, costUsd, now = 
     goal: typeof ov.goal === 'string' ? ov.goal : '',
     effort: { chosen: care.position || null, pick: care.worcaPick || null, reason: typeof ov.reason === 'string' ? ov.reason : '',
       runs: Array.isArray(feature.slices) && feature.slices.length ? feature.slices.length : null },
-    roles: rolesOf(feature),
+    roles: overviewRolesOf(feature, { asking: roleOfPerspective(lead) }),   // slice 6 (R-ux-2): the lead's role asks
     route: routeRowsOf(feature, done, total, { plain, markCount: marks }),
     runBar: { show: !!cur && GOING.has(cur.state) && !held, name: cur ? runBarName(n, stage, { plain }) : '' },
     tiles: tilesOf(feature, done, total, costUsd, now),
   };
+}
+
+/** Slice 6 (D12): the role buttons are rebuilt only when a role's key, badge, dot or count changes; a rebuild gives the
+ *  focus back to the button of the same role. No role paints the row empty, so syncFacts hides it. */
+function paintRoles(host, roles) {
+  const sig = JSON.stringify(roles.map((r) => [r.key, r.badge, r.dot, r.built, r.total]));
+  if (host.dataset.sig === sig) return;
+  host.dataset.sig = sig;
+  const a = host.ownerDocument.activeElement;
+  const had = a && host.contains(a) && a.matches('button.ov-role') ? a.dataset.role : null;
+  host.replaceChildren(...(roles.length ? [renderOverviewRoles(host.ownerDocument, roles)] : []));
+  if (had) [...host.querySelectorAll('button.ov-role')].find((b) => b.dataset.role === had)?.focus();
 }
 
 const setAttr = (node, name, value) => { if (node.getAttribute(name) !== value) node.setAttribute(name, value); };
@@ -135,7 +141,7 @@ export function paintOverviewCard(card, model) {
       host.dataset.sig = sig;
       host.replaceChildren(...(e.chosen || e.pick ? [renderEffortLine(doc, effortLineModel(e))] : []));
     }
-    setFactText(labels, 'requirements', model.roles.join(', '));
+    paintRoles(factRow(labels, 'requirements').querySelector('.rd-kv-v'), model.roles);
     syncFacts(labels);
   }
   renderRoute(card.querySelector(':scope > .gpage-route'), model.route, {});
@@ -154,7 +160,16 @@ export function paintOverviewCard(card, model) {
   if (model.runBar.name) setAttr(bar, 'aria-label', model.runBar.name);
 }
 
+/** D18, slice 6 (D3): the person's lead and whether the card reads plain (only for a plain lead). A failed read is
+ *  technical with no lead. */
+export function overviewLeadOf(fetchFn) {
+  return Promise.resolve().then(() => loadAnswerer(fetchFn)).then((p) => {
+    const lead = p && typeof p.lead === 'string' ? p.lead : null;
+    return { plain: isPlainLead(lead), lead };
+  }).catch(() => ({ plain: false, lead: null }));
+}
+
 /** D18: whether the card reads plain: only for a plain lead; no lead, another lead or a failed read is technical. */
 export function overviewPlainOf(fetchFn) {
-  return Promise.resolve().then(() => loadAnswerer(fetchFn)).then((p) => isPlainLead(p && p.lead)).catch(() => false);
+  return overviewLeadOf(fetchFn).then((r) => r.plain);
 }

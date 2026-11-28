@@ -28,25 +28,30 @@ export function rowOf(names, { prs = {}, hold = null } = {}) {
     members: model.members.map((m, i) => ({ position: i + 1, title: `Slice ${i + 1}`, pipelineId: `p${i + 1}`, href: `#running/r${i + 1}`, runId: `r${i + 1}`, model: m, cost: 1 })) };
 }
 
-const ownedEntry = ({ id, built = false, shown = true }, i) => ({ id, text: `Requirement ${id}`, run: i + 1, status: built ? 'holds' : 'building',
-  ...(shown ? { shown: { owner: `run ${i + 1}`, role: null, word: built ? 'met' : 'being built', text: `run ${i + 1} · ${built ? 'met' : 'being built'}`, mark: built ? 'check' : 'live' } } : {}) });
-const confirmedEntry = ({ id, role, state = 'waiting', shown = true }) => {
+const ownedEntry = ({ id, built = false, shown = true, mark = null, run = null }, i) => { const n = run ?? i + 1; return { id, text: `Requirement ${id}`, run: n, status: built ? 'holds' : 'building',
+  ...(shown ? { shown: { owner: `run ${n}`, role: null, word: built ? 'met' : 'being built', text: `run ${n} · ${built ? 'met' : 'being built'}`, mark: mark || (built ? 'check' : 'live') } } : {}) }; };
+const confirmedEntry = ({ id, role, state = 'waiting', shown = true, mark = null }) => {
   const met = state === 'confirmed';
   return { id, text: `Requirement ${id}`, role, roleLabel: role, state, mark: met ? 'met' : null, reason: null, at: null,
-    ...(shown ? { shown: { owner: 'confirmed by a person', role, word: met ? 'met' : role, text: `confirmed by a person · ${met ? 'met' : role}`, mark: met ? 'check' : 'wait' } } : {}) };
+    ...(shown ? { shown: { owner: 'confirmed by a person', role, word: met ? 'met' : role, text: `confirmed by a person · ${met ? 'met' : role}`, mark: mark || (met ? 'check' : 'wait') } } : {}) };
 };
 
 /**
- * A marked feature's view. `runs`: names of RUN, one per run. `ledger`: [{id, built?}] owned by a run, or
- * [{id, role, state?}] confirmed by a person, in agreed order. `overview`: featureView's new key (null omits it).
+ * A marked feature's view. `runs`: names of RUN, one per run. `ledger`: [{id, built?, run?}] owned by a run (`run`
+ * defaults to its place among the owned ones), or
+ * [{id, role, state?}] confirmed by a person, in agreed order; either may name its `shown.mark` as `mark`. `overview`:
+ * featureView's new key (null omits it). `slices`: per run, in run order, what to lay over that slice: `state`, `stop`,
+ * `requirements: { ids }` (the ids the run builds).
  */
 export function featureOf({ runs = ['done', 'done', 'done', 'working', 'scheduled'], prs = {}, ledger = [{ id: 'R-po-1', built: true }, { id: 'R-ux-1' }],
   overview = { goal: 'People tag runs and filter by tag.', branch: 'feat/p3', started: 'dev', reason: 'Worca picks Thorough: it touches payments' },
-  care = { position: 'balanced', chosenBy: 'person', worcaPick: 'thorough' }, base = 'main', held = null, mode = null, ready = null } = {}) {
+  care = { position: 'balanced', chosenBy: 'person', worcaPick: 'thorough' }, base = 'main', held = null, mode = null, ready = null,
+  slices: over = [] } = {}) {
   const done = runs.filter((n) => n === 'done').length;
   const owned = ledger.filter((e) => !e.role).map(ownedEntry);
   const confirmed = ledger.filter((e) => e.role).map(confirmedEntry);
-  const slices = runs.map((n, i) => ({ index: i + 1, title: `Slice ${i + 1}`, state: SLICE_STATE[n], pipelineId: n === 'scheduled' ? null : `p${i + 1}`, pr: prs[i + 1] || null }));
+  const slices = runs.map((n, i) => ({ index: i + 1, title: `Slice ${i + 1}`, state: SLICE_STATE[n], pipelineId: n === 'scheduled' ? null : `p${i + 1}`, pr: prs[i + 1] || null,
+    ...(over[i] || {}) }));
   const order = slices.map((s) => ({ index: s.index, pipelineId: s.pipelineId, title: s.title, pr: s.pr, onto: null }));
   return {
     id: 'feat_1', title: 'Run tags', projectKey: 'acme', status: 'active', total: runs.length, done, held, care,
