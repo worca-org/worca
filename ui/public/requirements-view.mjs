@@ -553,14 +553,18 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const mq = sheetQuery();
     // not while the page is hidden (another view is shown): nothing outside this view may stay inert
     if (!sheet || !mq || !mq.matches || host.closest('.hidden, [hidden]')) return;
+    // The page's live regions (the message line, the subtitle) keep announcing. An element that holds one is walked, not
+    // skipped: the region stays live and everything else in it (the intro row's How it works button) is inert like the page.
+    const live = (el) => el === msgEl || el === subEl;
+    const holdsLive = (el) => (msgEl && el.contains(msgEl)) || (subEl && el.contains(subEl));
+    const hold = (el) => {
+      if (live(el) || el.inert || el.classList.contains('req-dlg-wrap')) return;
+      if (holdsLive(el)) { for (const kid of el.children) hold(kid); return; }
+      el.inert = true; el.setAttribute('inert', '');
+      sheetInert.push(el);
+    };
     for (let node = sheet; node && node !== document.body && node.parentElement; node = node.parentElement) {
-      for (const sib of node.parentElement.children) {
-        if (sib === node || sib.inert || sib.classList.contains('req-dlg-wrap')) continue;
-        // the page's live regions (the message line, the subtitle) keep announcing
-        if ((msgEl && sib.contains(msgEl)) || (subEl && sib.contains(subEl))) continue;
-        sib.inert = true; sib.setAttribute('inert', '');
-        sheetInert.push(sib);
-      }
+      for (const sib of node.parentElement.children) if (sib !== node) hold(sib);
     }
   }
   const sheetMq = sheetQuery();
