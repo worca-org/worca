@@ -6,10 +6,9 @@ import { foldTabs } from '../ui/public/tab-fold.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const tabs = (...pairs) => pairs.map(([key, width]) => ({ key, width }));
-// A run page's ten tabs in table order. Gap 10, More 50, the tool icons 118.
+// A run page's ten tabs in table order. Gap 10, More 50.
 const TABS = tabs(['overview', 100], ['task', 60], ['diff', 60], ['artifacts', 90], ['actions', 80], ['workflow', 90],
   ['qa', 60], ['logs', 60], ['sessions', 80], ['agents', 70]);
-const ICONS = 118;
 const fold = (over = {}) => foldTabs({ tabs: TABS, active: 'overview', avail: 1000, gap: 10, more: 50, ...over });
 // All ten drawn: 750 of tabs and 9 gaps.
 const ALL = 840;
@@ -48,25 +47,11 @@ test('the gaps and More count once something folds; More is not counted while no
   ]);
 });
 
-test('the end width (and its gap) is reserved; end 0 costs nothing', async () => {
-  await checkRows([
-    { name: 'the icons and their gap fit', run: () => assert.deepEqual(fold({ end: ICONS, avail: ALL + ICONS + 10 }), []) },
-    { name: 'the gap tips it', run: () => assert.deepEqual(fold({ end: ICONS, avail: ALL + ICONS + 9 }), ['agents']) },
-    { name: 'a width that fits without the icons folds with them', run: () => {
-      assert.deepEqual(fold({ avail: ALL }), []);
-      // 820 with Agents folded, plus 128: 948, 858, 788.
-      assert.deepEqual(fold({ avail: ALL, end: ICONS }), ['agents', 'sessions', 'logs']);
-    } },
-    { name: 'end 0', run: () => assert.deepEqual(fold({ avail: ALL, end: 0 }), []) },
-    { name: 'an end width that is not finite', run: () => assert.deepEqual(fold({ avail: ALL, end: Number.NaN }), []) },
-  ]);
-});
-
 test('Overview and the open tab are never folded', async () => {
   await checkRows([
     { name: 'the open tab is skipped', run: () => assert.deepEqual(fold({ active: 'agents', avail: ALL - 1 }), ['sessions']) },
     { name: 'a tiny bar keeps Overview, the open tab and More', run: () => assert.deepEqual(
-      fold({ active: 'actions', avail: 1, end: ICONS }), RIGHT_TO_LEFT.filter((k) => k !== 'actions')) },
+      fold({ active: 'actions', avail: 1 }), RIGHT_TO_LEFT.filter((k) => k !== 'actions')) },
     // Overview, Task, the open Agents and More: 280 and 3 gaps.
     { name: 'the open tab past the fold point takes room', run: () => assert.deepEqual(
       fold({ active: 'agents', avail: 310 }), RIGHT_TO_LEFT.slice(1, 8)) },
@@ -76,7 +61,7 @@ test('Overview and the open tab are never folded', async () => {
 
 test('an unmeasured bar folds nothing', async () => {
   await checkRows([0, -1, Number.NaN, undefined].map((avail) => (
-    { name: `avail ${avail}`, run: () => assert.deepEqual(foldTabs({ tabs: TABS, active: 'overview', avail, gap: 10, more: 50, end: ICONS }), []) }
+    { name: `avail ${avail}`, run: () => assert.deepEqual(foldTabs({ tabs: TABS, active: 'overview', avail, gap: 10, more: 50 }), []) }
   )));
 });
 
@@ -89,14 +74,12 @@ test('empty input and widths that are not finite never throw', async () => {
 });
 
 test('monotone: every narrower bar folds at least what a wider one folds, in the same order', () => {
-  for (const end of [0, ICONS]) {
-    for (const active of ['overview', 'diff', 'actions', 'agents', null]) {
-      let wider = fold({ active, end, avail: 1100 });
-      for (let avail = 1100; avail >= 1; avail--) {
-        const now = fold({ active, end, avail });
-        assert.deepEqual(now.slice(0, wider.length), wider, `${active}, end ${end}, at ${avail}px`);
-        wider = now;
-      }
+  for (const active of ['overview', 'diff', 'actions', 'agents', null]) {
+    let wider = fold({ active, avail: 1100 });
+    for (let avail = 1100; avail >= 1; avail--) {
+      const now = fold({ active, avail });
+      assert.deepEqual(now.slice(0, wider.length), wider, `${active}, at ${avail}px`);
+      wider = now;
     }
   }
 });

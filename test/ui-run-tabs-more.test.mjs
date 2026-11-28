@@ -1,5 +1,5 @@
 // test/ui-run-tabs-more.test.mjs — the run pages' tab line: every tab on it, "More" only for those it cannot hold
-// (initDetailTabs opts.overflow), the tool icons at its end, across both pages, the interface levels, git and the kinds
+// (initDetailTabs opts.overflow), across both pages, the interface levels, git and the kinds
 // of run; and the plain header's CSS. The engine itself is covered by test/ui-detail-tabs.test.mjs. These boot the real
 // app.js: the matrix is which tabs each page's own table, level, git and repaint paths leave on the line.
 import { test } from 'node:test';
@@ -59,21 +59,13 @@ const ARTIFACT_FRAMES = [
 const stateFrame = (over = {}) => ({ type: 'state', runId: 'r1', id: 'p1', status: 'running', steps: [], subAgents: [],
   sessionHosts: { s1: {} }, branch: { source: 'main', feature: 'worca-cc/dark-p1', worktreeDir: '/tmp/wt' }, ...over });
 
-/** The four tool icons' width: 28px each, 2px apart. */
-const ICONS = 118;
-
-/** jsdom does no layout: a width for every run-page tab, its More button and the tool icons, a bar as wide as the test
- *  says, and a ResizeObserver and frames the test drives. All ten tabs draw 700px, 818px with the icons. */
+/** jsdom does no layout: a width for every run-page tab and its More button, a bar as wide as the test says, and a
+ *  ResizeObserver and frames the test drives. All ten tabs draw 700px. */
 function fakeLayout(window) {
   const widths = { overview: 80, task: 50, diff: 70, artifacts: 100, qa: 55, clarify: 55, logs: 55, actions: 70, workflow: 80, sessions: 80, agents: 60 };
   let room = 0;
-  let icons = ICONS;
   const bars = (node) => node.classList.contains('rd-tabs') || node.classList.contains('hd-tabs');
   Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return bars(this) ? room : 0; } });
-  const rect = window.Element.prototype.getBoundingClientRect;
-  window.HTMLElement.prototype.getBoundingClientRect = function () {
-    return this.classList.contains('tool-icons') ? { width: icons } : rect.call(this);
-  };
   window.HTMLButtonElement.prototype.getBoundingClientRect = function () {
     return { width: this.classList.contains('tab-more') ? 60 : widths[this.dataset.sec] || 0 };
   };
@@ -87,10 +79,9 @@ function fakeLayout(window) {
   const frames = [];
   window.requestAnimationFrame = (fn) => frames.push(fn);
   window.cancelAnimationFrame = () => {};
-  /** The bar is now `px` wide (and its icons `iconsPx`; 0 = hidden): its observer reports it, and the frame runs. */
-  const resize = (bar, px, iconsPx = ICONS) => {
+  /** The bar is now `px` wide: its observer reports it, and the frame runs. */
+  const resize = (bar, px) => {
     room = px;
-    icons = iconsPx;
     const watching = observers.filter((o) => o.live && o.targets.includes(bar));
     assert.equal(watching.length, 1, 'one live observer on the bar');
     watching[0].cb([]);
@@ -113,7 +104,7 @@ async function openLive({ level = 'expert', route = 'running/r1', hello = {}, st
   ctx.go(route);
   await ctx.settle(8);
   const p = page(ctx.window, 'rd');
-  return { ctx, ...p, resize: (px, icons) => fake.resize(p.bar(), px, icons) };
+  return { ctx, ...p, resize: (px) => fake.resize(p.bar(), px) };
 }
 
 const SAVED = {
@@ -132,7 +123,7 @@ async function openSaved({ level = 'expert', route = 'details/overview', detail 
   await openDetail(ctx, route);
   for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
   const p = page(ctx.window, 'hd');
-  return { ctx, ...p, resize: (px, icons) => fake.resize(p.bar(), px, icons) };
+  return { ctx, ...p, resize: (px) => fake.resize(p.bar(), px) };
 }
 
 // Table order, as both pages draw it when nothing folds.
@@ -242,7 +233,7 @@ test('a deep link into the last tab: lit in its place when wide, drawn just befo
     p.resize(1200);
     assert.equal(p.active(), 'agents');
     allOnLine(p, row);
-    p.resize(NARROW, 0);
+    p.resize(NARROW);
     assert.equal(p.active(), 'agents');
     assert.deepEqual(p.row(), ['overview', 'task', 'agents']);
     assert.ok(!names(p.menu()).includes('Agents'), 'it is on the line, so it is not under More');
@@ -264,7 +255,7 @@ test('a click on the live graph opens Workflow in its table place', async () => 
 
 test('a menu pick opens the tab, puts it in the address and focuses it; Esc returns to More', async () => {
   const p = await openLive({ layout: true });
-  p.resize(NARROW, 0);
+  p.resize(NARROW);
   const more = p.more();
   assert.equal(more.getAttribute('aria-haspopup'), 'menu');
   assert.equal(more.getAttribute('role'), null);
@@ -284,7 +275,7 @@ test('a menu pick opens the tab, puts it in the address and focuses it; Esc retu
 
 test('counts update: the menu reads the badge when it opens, and every tab keeps its button on the line', async () => {
   const p = await openLive({ layout: true });
-  p.resize(NARROW, 0);
+  p.resize(NARROW);
   assert.equal(p.btn('artifacts').querySelector('.rd-tab-badge').textContent, '2');
   p.ctx.dispatch({ type: 'artifact', runId: 'r1', kind: 'review', path: 'reviews/review.md', nodeId: null, executionId: null, cycle: null });
   p.ctx.dispatch(stateFrame({ subAgents: [{ id: 'a1', label: 'Explore', status: 'running' }] }));
@@ -300,7 +291,7 @@ test('the Actions dot still lands on the Actions button under More', async () =>
   const running = [{ instanceId: `act:${ROW.id}:${KEY}:run`, runId: ROW.id, member: KEY, actionId: 'run', label: 'Run', kind: 'service',
     status: 'ready', ports: { PORT: 4417 }, url: 'http://localhost:4417', startedAt: Date.now(), histKey: KEY, workspaceId: null, runTitle: 'Log UX' }];
   const p = await openSaved({ detail: { ...SAVED, results: RESULTS }, arms: (url) => (url.endsWith('/api/actions/running') ? ok(running) : null), layout: true });
-  p.resize(NARROW, 0);
+  p.resize(NARROW);
   p.ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'actions-changed', action: 'start' }) });
   for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
   assert.ok(p.btn('actions').hasAttribute('data-overflow'));
@@ -341,7 +332,7 @@ test('a tab hidden while the page is open leaves the line: a Care run merges Age
 
 // --- the width fit (tab-fold.mjs) --------------------------------------------
 
-// A 375px screen leaves the bar 311px inside the page's 32px gutters; the icons are hidden there (terminal-pane.css).
+// A 375px screen leaves the bar 311px inside the page's 32px gutters.
 const NARROW = 311;
 const PAGES = [
   { name: 'live', open: openLive, route: 'running/r1/details/logs', row: LIVE_ROW, qa: 'qa' },
@@ -354,10 +345,10 @@ test('wide: every tab on the line in table order, no More', async () => {
     p.resize(1200);
     allOnLine(p, row);
     assert.equal(p.menu(), null);
-    p.resize(780);                                          // 700 of tabs fit; the icons' 118 do not leave the room
-    assert.deepEqual(p.row(), without(row, 'sessions', 'agents'));
-    p.resize(780, 0);
+    p.resize(700);                                          // exactly the tabs' width
     allOnLine(p, row);
+    p.resize(699);                                          // Agents gives way, and More's 60 takes Sessions too
+    assert.deepEqual(p.row(), without(row, 'sessions', 'agents'));
   } })));
 });
 
@@ -365,15 +356,15 @@ test('narrow (375px): the tabs fold from the right end, Overview and the open ta
   await checkRows(PAGES.map(({ name, open, route, row, qa }) => ({ name, run: async () => {
     const p = await open({ route, layout: true });
     assert.equal(p.active(), 'logs');
-    p.resize(NARROW, 0);
+    p.resize(NARROW);
     assert.deepEqual(p.row(), ['overview', 'task', 'logs']);
     assert.equal(p.active(), 'logs');
     assert.deepEqual(names(p.menu()), ['Diff', 'Artifacts', 'Actions', 'Workflow', 'Q&A', 'Sessions', 'Agents']);
     assert.ok(p.menu().includes('Artifacts 2'), 'a folded tab keeps its count');
-    p.resize(1, 0);
+    p.resize(1);
     assert.deepEqual(p.row(), ['overview', 'logs']);
     assert.ok(p.more());
-    p.resize(360, 0);
+    p.resize(360);
     assert.deepEqual(p.row(), ['overview', 'task', 'diff', 'logs'], 'back in reverse order');
     assert.ok(p.btn('artifacts').hasAttribute('data-overflow') && p.btn(qa).hasAttribute('data-overflow'));
     p.resize(1200);
@@ -384,31 +375,13 @@ test('narrow (375px): the tabs fold from the right end, Overview and the open ta
 test('open a folded tab from More: it joins the line, lit, and another gives way', async () => {
   await checkRows(PAGES.map(({ name, open }) => ({ name, run: async () => {
     const p = await open({ layout: true });
-    p.resize(NARROW, 0);
+    p.resize(NARROW);
     assert.deepEqual(p.row(), ['overview', 'task', 'diff']);
     p.pick('Artifacts');
     for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
     assert.equal(p.active(), 'artifacts');
     assert.deepEqual(p.row(), ['overview', 'task', 'artifacts']);
     assert.equal(p.doc.activeElement, p.btn('artifacts'));
-  } })));
-});
-
-test('the tool icons end the tab line on both pages, the header bar has none', async () => {
-  await checkRows(PAGES.map(({ name, open }) => ({ name, run: async () => {
-    const p = await open({ layout: true });
-    const prefix = p.bar().classList.contains('rd-tabs') ? 'rd' : 'hd';
-    const host = p.bar().querySelector(':scope > .tool-icons');
-    assert.ok(host?.hasAttribute('data-tool-icons'));
-    assert.equal(host.getAttribute('role'), 'group');
-    assert.equal(host.getAttribute('aria-label'), 'Tools');
-    assert.equal(p.bar().lastElementChild, host);
-    assert.ok(host.querySelectorAll('button.tool-icon').length >= 3, 'the tool panel filled it');
-    const bar = p.bar().closest(`.${prefix}`).querySelector('.rd-bar-end');
-    assert.equal(bar.querySelector('.tool-icons, .tool-icon'), null);
-    p.resize(1);
-    assert.equal(p.bar().lastElementChild, host);
-    assert.equal(host.previousElementSibling, p.more());
   } })));
 });
 
@@ -438,11 +411,6 @@ test('the run headers have no box and sit on the body\'s edges; .pd-header keeps
   assert.equal(panel.padding, '0');
   assert.match(panel.margin, /^\d+px 16px 0$/);
   assert.equal(rule('runs/running-detail-tab.css', '.tabs > .tab[data-overflow]:not(.active)').display, 'none');
-  const icons = rule('runs/running-detail-tab.css', '.tabs > .tool-icons');
-  assert.deepEqual([icons['margin-left'], icons['align-self'], icons.position, icons.top], ['auto', 'center', 'relative', '-3px']);
-  assert.equal(rule('runs/running-detail-tab.css', '.tabs:is(.rd-tabs,.hd-tabs)')['overflow-x'], 'hidden');
-  // The last icon sits on the clipping line's edge: its focus ring is drawn inward, as a tab's is.
-  assert.equal(rule('runs/running-detail-tab.css', '.tabs > .tool-icons > .btn:focus-visible')['outline-offset'], '-2px');
-  // The group and feature pages wear .rd-tabs too, and never fold: their line keeps its scroll.
-  assert.equal(rule('runs/running-detail-tab.css', '.tabs.gpage-tabs')['overflow-x'], 'auto');
+  // The run pages' line never scrolls; the group and feature pages wear .rd-tabs too and never fold, so they keep theirs.
+  assert.equal(rule('runs/running-detail-tab.css', '.tabs:is(.rd-tabs,.hd-tabs):not(.gpage-tabs)')['overflow-x'], 'hidden');
 });

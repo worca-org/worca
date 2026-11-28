@@ -29880,17 +29880,14 @@ function detailTabsOf(screen) {
 //   initial   — (ctx) => key for the initially active tab; first visible otherwise
 //   buildArgs — (ctx) => extra args appended after `sec`, evaluated at ACTIVATION
 //               time so a builder sees late-corrected context (History's record)
-//   overflow  — { end?: string }, opt-in: any object turns the width fold on. Every shown
-//               tab sits on the one line in table order; those the measured bar does not
-//               hold go under a "More" menu (foldTabs: from the right end; never Overview
-//               or the open tab, which is then drawn last, just before More). An unmeasured
-//               bar folds nothing. `end` selects one direct child of the bar that the
-//               template places there (the run pages' tool icons): the same node is kept
-//               across a rebuild, stays the bar's last child, and its width is reserved.
+//   overflow  — {}, opt-in: any object turns the width fold on. Every shown tab sits on
+//               the one line in table order; those the measured bar does not hold go under
+//               a "More" menu (foldTabs: from the right end; never Overview or the open tab,
+//               which is then drawn last, just before More). An unmeasured bar folds nothing.
 //               A table entry may carry `menuIcon` (an icons.mjs name) for its menu row.
 //               The screen's state `relayout()` recomputes this after a level, git,
-//               visibility or size change (a ResizeObserver on the bar, its buttons and
-//               the end node, released by `dispose()`); without `overflow` it does nothing.
+//               visibility or size change (a ResizeObserver on the bar and its buttons,
+//               released by `dispose()`); without `overflow` it does nothing.
 function initDetailTabs(screen, tabs, ctx, opts) {
   const {
     tabsSel, secsSel, tabClass, secClass, badgeClass, idPrefix,
@@ -29901,7 +29898,6 @@ function initDetailTabs(screen, tabs, ctx, opts) {
   if (!bar || !secs) return;   // a screen whose template lacks the two hosts
   detailTabState.get(screen)?.menu?.close();   // never a menu left anchored to a button this rebuild drops
   detailTabState.get(screen)?.dispose();       // nor an observer left watching those buttons
-  const end = overflow?.end ? bar.querySelector(`:scope > ${overflow.end}`) : null;   // looked up before the reset
   bar.innerHTML = '';
   bar.classList.add('tabs');
   // The run card lives in the Overview section (adoptRunCard): park it back at the screen's top level, so the
@@ -29947,7 +29943,6 @@ function initDetailTabs(screen, tabs, ctx, opts) {
     cells.set(t.key, { tab: t, btn, sec });
     btn.addEventListener('click', () => activate(t.key));
   }
-  if (end) bar.append(end);   // the same node, with what its owner put in it
   function activate(key) {
     // TWO PHASES on purpose. Building inside the toggle loop means a throwing
     // builder aborts the loop mid-iteration: every cell after the active one keeps
@@ -30010,15 +30005,15 @@ function initDetailTabs(screen, tabs, ctx, opts) {
     const avail = bar.clientWidth - px(css.paddingLeft) - px(css.paddingRight);
     if (avail > 0) {
       for (const { btn } of cells.values()) btn.removeAttribute('data-overflow');
-      if (!more.isConnected) bar.insertBefore(more, end);
+      if (!more.isConnected) bar.append(more);
     }
     const width = (node) => node.getBoundingClientRect().width;
     const tabs = [...cells].filter(([k]) => inBar(k)).map(([key, { btn }]) => ({ key, width: width(btn) }));
     const active = [...cells.keys()].find((k) => cells.get(k).btn.classList.contains('active'));
-    return foldTabs({ tabs, active, avail, gap: px(css.columnGap), more: width(more), end: end ? width(end) : 0 });
+    return foldTabs({ tabs, active, avail, gap: px(css.columnGap), more: width(more) });
   }
-  // The line's order: the unfolded tabs, the folded ones (CSS draws only the open one), More, then the end node. With
-  // nothing folded there is no More, and every tab keeps its table place.
+  // The line's order: the unfolded tabs, the folded ones (CSS draws only the open one), then More. With nothing folded
+  // there is no More, and every tab keeps its table place.
   function relayout() {
     if (!overflow) return;
     const had = document.activeElement;
@@ -30027,16 +30022,11 @@ function initDetailTabs(screen, tabs, ctx, opts) {
     const use = fold.length > 0;
     const all = [...cells.values()].map((c) => c.btn);
     const over = (b) => b.hasAttribute('data-overflow');
-    const line = use ? [...all.filter((b) => !over(b)), ...all.filter(over), more] : all;
-    const order = end ? [...line, end] : line;
+    const order = use ? [...all.filter((b) => !over(b)), ...all.filter(over), more] : all;
     const gone = !use && (had === more || !!state.menu?.el.contains(had));   // the focus is on More or in its menu
     if (!use) { state.menu?.close(); more.remove(); }
-    // Move only when the order changed: moving a focused button drops its focus. The end node itself never moves, so a
-    // control in it keeps the focus too.
-    if (order.length !== bar.children.length || order.some((n, i) => n !== bar.children[i])) {
-      if (end) end.before(...line);
-      else bar.append(...line);
-    }
+    // Move only when the order changed: moving a focused button drops its focus.
+    if (order.length !== bar.children.length || order.some((n, i) => n !== bar.children[i])) bar.append(...order);
     const folded = all.includes(had) && over(had) && !had.classList.contains('active');   // a focused tab just left the row
     if (folded) more.focus({ preventScroll: true });
     else if (had && had !== document.activeElement && (gone || order.includes(had))) {
@@ -30067,11 +30057,11 @@ function initDetailTabs(screen, tabs, ctx, opts) {
   const want = initial ? initial(ctx) : null;
   const first = [...cells.keys()].find(showsTab);
   activate(showsTab(want) ? want : (first || cells.keys().next().value));
-  // The buttons and the end node too: a badge count or an icon that appears takes room without resizing the bar.
-  // Through `window.` like the file's other ResizeObserver sites.
+  // The buttons too: a badge count that grows takes room without resizing the bar. Through `window.` like the file's
+  // other ResizeObserver sites.
   if (overflow && typeof window.ResizeObserver === 'function') {
     observer = new window.ResizeObserver(schedule);
-    for (const node of [bar, ...[...cells.values()].map((c) => c.btn), more, ...(end ? [end] : [])]) observer.observe(node);
+    for (const node of [bar, ...[...cells.values()].map((c) => c.btn), more]) observer.observe(node);
   }
 }
 // A mode change can hide the tab that is open. Its pill would vanish with the section still up, so
@@ -30189,7 +30179,7 @@ function initHdTabs(screen, record, data) {
     tabsSel: '.hd-tabs', secsSel: '.hd-sections',
     tabClass: 'hd-tab', secClass: 'hd-sec', badgeClass: 'hd-tab-badge',
     idPrefix: 'hd',
-    overflow: { end: '.tool-icons' },
+    overflow: {},
     // hdCurrentRecord(), NOT the captured `record`: build() runs at CLICK time,
     // and refreshHdFromRow REPLACES histDetailState.record (deep link, and every
     // pipelines-changed forced reload). Closing over the load-time object is
@@ -32319,7 +32309,7 @@ function initRdTabs(screen, r) {
     secClass: 'rd-sec',
     badgeClass: 'rd-tab-badge',
     idPrefix: 'rd',
-    overflow: { end: '.tool-icons' },
+    overflow: {},
   });
 }
 

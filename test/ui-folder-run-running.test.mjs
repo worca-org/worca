@@ -176,7 +176,6 @@ test('the tab bar rebuilt for a Folder run keeps the open tab', async () => {
   assert.equal($(ctx, '.rd-tab.active').dataset.sec, 'workflow');
   assert.equal($(ctx, '.rd-tab.active').nextElementSibling.dataset.sec, 'qa', 'in its table place');
   assert.equal($(ctx, '.rd-tabs > .tab-more'), null);
-  assert.equal($(ctx, '.rd-tabs').lastElementChild.className, 'tool-icons');
 });
 
 test('a finished git run while git is missing: no pull-request placeholder, a line that names no hidden control', async () => {

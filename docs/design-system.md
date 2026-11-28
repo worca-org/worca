@@ -210,10 +210,8 @@ level rule): the tabs fold into it one at a time from the right end, until the l
 as the width grows, and "More" goes away with the last of them. The line never wraps and never scrolls. "More" is a
 `.tab`-styled button (`.tab-more`, never `role=tab`) with a 12px `chevron-down` and `aria-haspopup="menu"`, opening the
 shared menu (`toggleMenu`): one row per folded tab with its icon (Task, Diff / Changes, Q&A and Logs have none), its name
-and its count as the hint. Overview, the open tab, "More" and the tool icons are never folded: an open tab past the fold
-point is the last one on the line, just before "More". The label is "More", never "…", which is the run's ⋯ menu.
-The tool panel's icons (28px quiet icon buttons, 2px apart) end the run pages' tab line, and the fold reserves their
-width.
+and its count as the hint. Overview, the open tab and "More" are never folded: an open tab past the fold point is the
+last one on the line, just before "More". The label is "More", never "…", which is the run's ⋯ menu.
 The group page's tabs (Runs, Overview, Decisions, Logs; Logs at Expert) do not fold. A marked Shaper feature's page
 (flag `shaperSmallRuns`) reads Runs, Requirements, Decisions, Cost, Log instead: Log is offered at every UI level there,
 because it holds the step log, while its "Open logs" rows stay Expert-only. Its Cost table (`.gpage-cost`) is the
@@ -703,8 +701,8 @@ above them, never a boxed tab, and never a colour of a tab's own.
   the Cost tags row in the run page's facts block, never stacked inside a tile. The value is sans with tabular figures.
 - Run and group pages share one head: the bar (Back, a 28px chevron `Back to Runs`, in every layout; the breadcrumb
   `Runs › Run tags › Run 2` beside it when the list stands beside the page; Run after; on the right the one primary
-  action (on a run page Pause/Resume), Stop, ⋯; a run page's tool icons sit on its tab line, not in the bar), the title
-  (one line, cut with "…" where the column ends; the cut is CSS only, the stored name is whole, its tooltip holds it, and the bar repeats it once the title scrolls away). A run page's title has no kind chip:
+  action, Stop, ⋯), the title (one line, cut with "…" where the column ends; the cut is CSS only, the stored name is
+  whole, its tooltip holds it, and the bar repeats it once the title scrolls away). A run page's title has no kind chip:
   a run in a group has no group row in its facts block, and the breadcrumb names and links its group. A group page's
   title keeps its kind chip (`Feature` / `Chain` / `Group`). The run page's header has no box: its edges are the tabs'
   and the content's, and under the title row it holds the state line (see Card head); `.pd-header` (project and

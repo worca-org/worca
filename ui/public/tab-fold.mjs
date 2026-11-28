@@ -10,17 +10,15 @@ const px = (n) => (Number.isFinite(n) ? n : 0);
  * @param {number} o.avail    the bar's inner width; not above 0 means unmeasured, which folds nothing
  * @param {number} o.gap      the flex column gap
  * @param {number} o.more     More's width, counted only once something folds
- * @param {number} [o.end]    the trailing node's width (the tool icons); 0 = none or hidden
  * @returns {string[]}  the folded keys, right to left; empty = nothing folds, no More. A narrower bar only ever adds
  *   to what a wider one folds.
  */
-export function foldTabs({ tabs, active, avail, gap, more, end = 0 }) {
+export function foldTabs({ tabs, active, avail, gap, more }) {
   const folded = [];
   if (!(avail > 0)) return folded;
   const fits = () => {
     const widths = tabs.filter((t) => !folded.includes(t.key)).map((t) => px(t.width));
     if (folded.length) widths.push(px(more));
-    if (px(end) > 0) widths.push(end);
     const drawn = widths.reduce((sum, w) => sum + w, 0) + px(gap) * (widths.length - 1);
     return drawn <= avail + 0.5;   // sub-pixel rounding
   };

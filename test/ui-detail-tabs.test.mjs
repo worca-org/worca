@@ -254,24 +254,22 @@ const overflowTable = () => [
   { key: 'e', label: 'Epsilon', menuIcon: 'agent', level: 'expert', badge: () => null },
 ].map((t) => ({ ...t, visible: () => true, build: (sec) => { sec.textContent = t.key; } }));
 
-/** `end`: the bar is seeded with a trailing node (a template's tool icons), named to the engine by `overflow.end`. */
-async function overflowScreen({ level = 'expert', ctx = { n: 13 }, end = false, overflow = end ? { end: '.x-end' } : {}, initial = null } = {}) {
+async function overflowScreen({ level = 'expert', ctx = { n: 13 }, overflow = {}, initial = null } = {}) {
   const app = await boot();
   const { window } = app;
   const doc = window.document;
   doc.documentElement.dataset.level = level;
   const screen = makeScreen(window, 'rd');
   const bar = screen.querySelector('.rd-tabs');
-  if (end) bar.innerHTML = '<span class="x-end"><button type="button">Tool</button></span>';
   const opts = { ...optsFor('rd'), overflow, ...(initial ? { initial: () => initial } : {}) };
   const init = () => window.__np.initDetailTabs(screen, overflowTable(), ctx, opts);
   init();
   const tabs = () => window.__np.detailTabsOf(screen);
   const btn = (k) => bar.querySelector(`.rd-tab[data-sec="${k}"]`);
   const more = () => bar.querySelector('.tab-more');
-  const name = (n) => n.dataset.sec || (n.classList.contains('tab-more') ? 'more' : 'end');
+  const name = (n) => n.dataset.sec || 'more';
   const keys = () => [...bar.children].map(name);
-  // What the CSS draws: every tab but a non-active overflow one (and a hidden or gated one), then More and the end node.
+  // What the CSS draws: every tab but a non-active overflow one (and a hidden or gated one), then More.
   const drawn = () => [...bar.children].filter((n) => !n.hidden && !(n.hasAttribute('data-overflow') && !n.classList.contains('active'))
     && RANK[n.dataset.minLevel || 'simple'] <= RANK[doc.documentElement.dataset.level]).map(name);
   const menu = () => doc.querySelector('body > .wfv-menu');
@@ -442,19 +440,17 @@ test('overflow: a rebuild closes the menu it opened and builds one More', async 
 
 // --- the width fit: the tabs fold into More when the line does not hold them (tab-fold.mjs; the decision is test/ui-tab-fold.test.mjs) ---
 
-// jsdom does no layout, so a test says how wide each button (and the end node) is and how much room the bar has. Gap 10,
+// jsdom does no layout, so a test says how wide each button is and how much room the bar has. Gap 10,
 // bar padding 6 + 4. All five tabs draw 540px; with e folded 490, d too 380, b too 270, c too 160.
 async function fitScreen({ observer = true, ...over } = {}) {
   const s = await overflowScreen(over);
   const { window } = s;
-  const widths = { a: 100, c: 100, b: 100, d: 100, e: 100, more: 50, end: 40 };
+  const widths = { a: 100, c: 100, b: 100, d: 100, e: 100, more: 50 };
   let room = 0;
   window.HTMLButtonElement.prototype.getBoundingClientRect = function () {
     const drawn = this.isConnected && !(this.hasAttribute('data-overflow') && !this.classList.contains('active'));   // display:none has no width
     return { width: drawn ? widths[this.dataset.sec || 'more'] || 0 : 0 };
   };
-  const end = s.bar.querySelector('.x-end');
-  if (end) end.getBoundingClientRect = () => ({ width: widths.end });
   Object.defineProperty(s.bar, 'clientWidth', { configurable: true, get: () => (room ? room + 10 : 0) });
   s.bar.setAttribute('style', 'column-gap:10px;padding:0 4px 0 6px');
   const observers = [];
@@ -528,56 +524,6 @@ test('width: More leaves when the line fits again', async () => {
   assert.equal(s.bar.querySelector('[data-overflow]'), null);
   assert.deepEqual(s.keys(), ['a', 'c', 'b', 'd', 'e']);
   assert.equal(s.doc.activeElement, s.btn('a'), 'More held the focus: the open tab takes it');
-});
-
-test('width: the end node stays last, survives a rebuild with its children, its width is reserved, and it is observed', async () => {
-  const s = await fitScreen({ end: true });
-  const end = s.bar.querySelector('.x-end');
-  const tool = end.firstElementChild;
-  await checkRows([
-    { name: 'the same node, with its children, after a rebuild', run: () => {
-      s.init();
-      assert.equal(s.bar.querySelector('.x-end'), end);
-      assert.equal(end.firstElementChild, tool);
-      assert.deepEqual(s.keys(), ['a', 'c', 'b', 'd', 'e', 'end']);
-    } },
-    { name: 'observed, as the tabs are', run: () => assert.ok(s.observers.at(-1).targets.includes(end)) },
-    { name: 'its width and gap count', run: () => {
-      s.fit(590);
-      assert.equal(s.more(), null);
-      s.fit(589);                                             // without it the line would fit down to 540
-      assert.deepEqual(s.folded(), ['e']);
-      assert.deepEqual(s.keys(), ['a', 'c', 'b', 'd', 'e', 'more', 'end']);
-    } },
-    { name: 'last in the narrowest bar', run: () => {
-      s.fit(1);
-      assert.deepEqual(s.drawn(), ['a', 'more', 'end']);
-      assert.equal(s.bar.lastElementChild, end);
-    } },
-    { name: 'a hidden end node costs nothing, and showing it re-fits', run: () => {
-      s.widths.end = 0;
-      s.fit(540);
-      assert.equal(s.more(), null);
-      assert.equal(s.bar.lastElementChild, end);
-      s.widths.end = 40;
-      s.fit(540);
-      assert.deepEqual(s.folded(), ['e']);
-    } },
-    { name: 'a focused control in it keeps the focus while the tabs move', run: () => {
-      s.fit(320);
-      s.tabs().activate('d');
-      assert.deepEqual(s.keys(), ['a', 'd', 'c', 'b', 'e', 'more', 'end']);
-      tool.focus();
-      s.fit(590);
-      assert.deepEqual(s.keys(), ['a', 'c', 'b', 'd', 'e', 'end']);
-      assert.equal(s.doc.activeElement, tool);
-    } },
-    { name: 'a selector that matches no child is none', run: async () => {
-      const none = await fitScreen({ overflow: { end: '.x-missing' } });
-      none.fit(540);
-      assert.deepEqual(none.keys(), ['a', 'c', 'b', 'd', 'e']);
-    } },
-  ]);
 });
 
 test('width: a folded tab opened from More joins the line, lit, and another folds instead', async () => {
