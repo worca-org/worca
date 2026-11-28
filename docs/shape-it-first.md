@@ -173,13 +173,13 @@ None of the checks blocks approval. On the card:
 - **Stop**, in ⋯, ends the run.
 
 **The Split step, with small runs on.** A run started with the `shaperSmallRuns` flag asks three times before it
-builds: Start (Care), Requirements, and the Split; the Prototype may also ask, before the Split.
+builds: Start (Effort), Requirements, and the Split; the Prototype may also ask, before the Split.
 Before the Split is shown, the roles challenge the cut once per run:
 the run's roles and, at Balanced and Thorough, the **Challenger** (the Devil's advocate perspective). Each round is
 one spawn of the plan review step's agent. The objections go back to the Planner's own session, which refines the
-outline once per round that raised any. Care sets the rounds and the run size:
+outline once per round that raised any. Effort sets the rounds and the run size:
 
-| Care | Challenge rounds | Challenger | Requirements per run |
+| Effort | Challenge rounds | Challenger | Requirements per run |
 | --- | --- | --- | --- |
 | Lean | 1 | no | 1 to 3 |
 | Balanced | 1 | yes | 1 to 3 |
@@ -189,7 +189,7 @@ A workflow with no plan review step is not challenged, and the card says `Not ch
 workflow`. The card shows each run as one fold row: its title and requirement ids, then **Owns**, **Starts from** and
 **Checked by** when unfolded. With the flag on, Starts from names the runs a run builds on (`waits for runs 4, 6`,
 `waits for no run`). The checks fold and one challenge fold follow (`Challenged by 3 roles and the Challenger ·
-1 change`), then the Care chosen at the start. There is no "Ask me before each run" switch: runs follow one after
+1 change`), then the Effort chosen at the start. There is no "Ask me before each run" switch: runs follow one after
 another. Objections still open after the last round are one question, **Keep the split** or **Ask for changes**, and
 approving over them is recorded as `Runs approved · 2 objections kept`.
 
@@ -575,7 +575,7 @@ Shaper's Requirements step is a hold, like the plan approval, and it has its own
   question, an open objection or a requirement with no example is open. Every requirement has an example, shown as
   `e.g. …`; one without reads `no example yet`, **Agree requirements** is blocked with `1 requirement has no example
   yet: ask for changes`, and the server refuses the approval too. A disagreement between two roles is one question,
-  and the requirements it is about read `in question: the decision above`. Care sets the review rounds: Lean one round
+  and the requirements it is about read `in question: the decision above`. Effort sets the review rounds: Lean one round
   by your lead's role and Product, Balanced one round by every picked role, Thorough up to 3 rounds, stopping early on a
   clean round. Compliance can be picked as a perspective and as your lead. A run started without a lead (the API or
   the CLI) leads as your saved lead, else Product.
@@ -614,7 +614,7 @@ API: `pr: { open?, slices? }` in the `POST /api/run` body (a bad value is a 400 
 
 With the `shaperSmallRuns` flag on, a Shaper feature is built as small runs: each run owns at most a few requirements,
 and the feature ships as one PR or as one PR per run, stacked ([Ship](#ship)). The flag is read when the planning run starts, and that run carries a
-small-runs marker. The Split and its Care table are in [Plan in slices](#plan-in-slices), and the role folds of the
+small-runs marker. The Split and its Effort table are in [Plan in slices](#plan-in-slices), and the role folds of the
 Requirements card in [Requirements first](#requirements-first).
 
 **The words.** On screen, nothing says "small runs" except the Labs entry's title, Shaper small runs. The Labs
@@ -673,7 +673,7 @@ once more, or the no-model line with Open Models. It stays until your next edit 
 
 The feature has one card, and its step heads read as the card shows them:
 
-1. **Start**: the Care position.
+1. **Start**: the Effort position.
 2. **Requirements**: the roles agree the requirements.
 3. **Prototype**: asked when a requirement is about a screen and Design is on. Lean picks **Skip the
    prototype**, Balanced and Thorough **Build prototype**; the other choice is in ⋯. With no screen requirement, or with
@@ -682,7 +682,7 @@ The feature has one card, and its step heads read as the card shows them:
 5. **Ship**.
 
 Between Runs and Ship the card shows two states, not steps. **Build** goes run by run: the Planner, the role plan
-review, a Test writer separate from the Implementer when Care asks for one, the Implementer and the reviewers. The
+review, a Test writer separate from the Implementer when Effort asks for one, the Implementer and the reviewers. The
 **Verifier** then checks the feature as a whole. While a gap it found is being built, the card reads "Working"; once a
 check is clean, or you choose to ship with the gap, it reads "Ready to ship".
 
@@ -706,13 +706,13 @@ and commit), then answer again. A resume whose take-in clashes does not start: t
 with the clash reason, and the audit names the clash. An automatic resume (scheduled or network) is refused the same way
 and is not retried until you Resume. Settle it the same way, on the paused run's branch, then Resume again.
 
-### Care and its record
+### Effort and its record
 
 Start offers Lean, Balanced and Thorough, with Worca's pick and its reason. A position other than the pick is recorded as
-your choice ("Worca recommended …"). Care is fixed after Start: pausing and resuming keep it. It is recorded as one line,
-`Care: Balanced · Worca's pick`, shown on the Ship card, in each PR body and in the feature page's Decisions. Once the
+your choice ("Worca recommended …"). Effort is fixed after Start: pausing and resuming keep it. It is recorded as one line,
+`Effort: Balanced · Worca's pick`, shown on the Ship card, in each PR body and in the feature page's Decisions. Once the
 feature is finished, the line adds the outcome (requirements met, gaps found at the end, changes after ship). Without a
-finished outcome, no figures are shown.
+finished outcome, no figures are shown. With the flag off, a feature started with it on still reads "Care" in each of these places.
 
 Start's Size row reads, for example, `Large · about 16 requirements · about 8 runs`: the run count at Worca's pick
 (`· one run` for one), which stays put while you try another position. It is the one place a number of runs is shown, so
@@ -743,7 +743,7 @@ With the flag on, One ships the whole feature as one PR, from the latest finishe
 run has a pull request of its own, and the dialog and the server name it: "Run 2 already has pull request #40 open" (or
 "Run 2's pull request #40 is already merged"); N stacked stays offered. When that branch lacks a finished run's work
 (runs that finished out of order), One is refused with `HEAD_MISSING_WORK`: create one PR per run. The one PR opens with
-the feature's Care line and its Not met / Dropped lines, once, then a section per run with its `Satisfies:` line,
+the feature's Effort line and its Not met / Dropped lines, once, then a section per run with its `Satisfies:` line,
 carried runs included; a carried run's draft is closed. With the PR setting "One PR for the whole feature", the PR
 auto-finisher opens that one PR once every run is done, and no run opens one of its own. With the flag off, One stays
 refused with `STACKED_ONLY` ("small runs ship a PR per run"), as before.
@@ -815,7 +815,7 @@ with the gap counts as clean. What follows from it:
   `NOT_READY`, names the pull requests made so far and pushes nothing more. Ship again once the Verifier has checked the
   work, or **Resume** on the feature page, if it reads "Stopped".
 
-Each PR body has exactly one `Care: …` line, then one line per requirement marked Not met or Dropped
+Each PR body has exactly one `Effort: …` line, then one line per requirement marked Not met or Dropped
 (`Not met: R-comp-4 · the reason`).
 
 ### Runs stop, change and the Verifier
@@ -869,7 +869,7 @@ A feature started without a chat has no feature card, so both texts say to answe
   comes when all 5 runs are done, on this page.", Chat home's Answer on one of its runs, or on its Verifier's question,
   opens its feature page, and the run panel's Prototype stop links "Answer it on the feature page".
 - **The feature page**: Runs, Requirements (each with its owner run or confirming role, and its status) and Decisions
-  with the Care line, and Show order on its Runs tab. Its run rows are one line with the same short words as the card and the Runs list ("waiting for
+  with the Effort line, and Show order on its Runs tab. Its run rows are one line with the same short words as the card and the Runs list ("waiting for
   you", "waits for run 8", "done"). Its head button reads "Create N PRs" and follows the Ship card: until the
   feature is ready to ship (the Verifier still checks, or waits for your answer) and while the ledger blocks it, it is
   off and the status line says why. An open stop shows its own head and primary, and the page offers no Re-plan beside

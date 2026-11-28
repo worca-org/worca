@@ -2,6 +2,7 @@
 // group page / Plans tab (feature-view.mjs shipBlock). Chrome: .ask-card .ask-mcard (style.css "Chat P2: Action cards").
 import { CREATE_PR_LABEL, VIEW_PR_LABEL, VIEW_PRS_LABEL, createPrLabel } from '../ship-words.mjs';
 import { icon } from '../icons.mjs';
+import { careWord } from './effort-word.mjs';
 import { renderAskChanges } from '../chat/ask-changes.mjs';
 import { buildCheckFold, buildCheckRows, checkMark } from './check-row.mjs';
 import { checkLine } from './plan-text.mjs';
@@ -327,7 +328,7 @@ function smallRunsShip(doc, h, m, handlers) {
   const careRow = () => {
     const kv = h('dl', 'rd-kv ask-shipcard-care');
     const r = h('div', 'rd-kv-row'); r.dataset.fact = 'care';
-    r.append(h('dt', 'rd-kv-k', 'Care'), h('dd', 'rd-kv-v', [sr.care.choice, sr.care.outcome].filter(Boolean).join(' · ')));
+    r.append(h('dt', 'rd-kv-k', careWord(doc)), h('dd', 'rd-kv-v', [sr.care.choice, sr.care.outcome].filter(Boolean).join(' · ')));
     kv.appendChild(r);
     return kv;
   };

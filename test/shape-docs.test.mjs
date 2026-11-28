@@ -45,9 +45,9 @@ test('each doc\'s new text names shaperSmallRuns, stacked Ship, ACCEPTANCE_INCOM
   assert.deepEqual(out, []);
 });
 
-test('shape-it-first\'s new section states Care is fixed after Start, the three marks with the reason rule, run 1 included, finish order, the Runs chip, and that the Requirements page is not changed', () => {
+test('shape-it-first\'s new section states Effort is fixed after Start, the three marks with the reason rule, run 1 included, finish order, the Runs chip, and that the Requirements page is not changed', () => {
   const gone = missing(slices['shape-it-first.md'], [
-    'Care is fixed after Start', 'pausing and resuming keep it',
+    'Effort is fixed after Start', 'pausing and resuming keep it',
     'Met, Not met or Dropped', 'Not met and Dropped need a one-line reason of at most 300 characters', 'Only Met counts as met',
     'ships the whole feature as one PR', 'already has pull request', 'STACKED_ONLY', 'run 1 (the planning run) included', 'in the order the runs finished',
     'ACCEPTANCE_INCOMPLETE', 'NOT_READY', 'on record for the exact head it would ship', 'nothing of the feature is live, finishing, interrupted or pending', 'It is checked again when you press Ship', 'before each pull request Ship opens and after the changelog commit', 'a re-plan, **Resume** and a run\'s own **Create PR** are refused with `SHIPPING`', 'still opening when **One** ships refuses that ship with `HAS_SLICE_PR`', 'once more when the feature would be recorded as shipped', 'With no check on record, Ship is not ready', 'a new series, round 1', 'its chip reads "Runs"', 'The Requirements page is not changed',
@@ -95,8 +95,11 @@ test('each quoted state word equals its export\'s output', () => {
     kinds: [{ id: 'R-comp-4', kind: 'confirmed', role: 'compliance' }], runs: [] });
   const care = careRecordLine({ position: 'balanced', chosenBy: 'default', worcaPick: null });
   assert.ok(care.startsWith('Care: '));
+  // With the flag on the same record reads Effort, and that is the line the guide quotes.
+  const effort = careRecordLine({ position: 'balanced', chosenBy: 'default', worcaPick: null }, { effort: true });
+  assert.ok(effort.startsWith('Effort: '), effort);
   const words = [VERIFY_WORDS.gaps, VERIFY_WORDS.clean, MARK_WORDS.met, MARK_WORDS['not-met'], MARK_WORDS.dropped,
-    care, `"${ledger.reason}"`];
+    effort, `"${ledger.reason}"`];
   assert.equal(ledger.reason, 'Waiting for you to confirm R-comp-4');
   const gone = words.filter((w) => !slices['shape-it-first.md'].includes(w));
   assert.deepEqual(gone.map((w) => `shape-it-first.md: ${w}`), []);
@@ -262,7 +265,7 @@ test('slice 4: the Ship part says the PRs follow the real branches, which run ge
 test('the Ship part says One ships the whole feature as one PR, when it is off and refused, and what the one PR carries', () => {
   const part = smallPart('Ship');
   assert.deepEqual(missing(part, ['ships the whole feature as one PR', 'already has pull request #', 'HEAD_MISSING_WORK', 'STACKED_ONLY',
-    'small runs ship a PR per run', 'Satisfies', /\bCare\b/, /carried/i]), []);
+    'small runs ship a PR per run', 'Satisfies', /\bEffort\b/, /carried/i]), []);
   assert.doesNotMatch(flat(read('shape-it-first.md')), /Ship is stacked only|ships stacked only/);
   // The older lines that said a small-runs feature never ships as one PR are gone.
   assert.doesNotMatch(flat(read('shape-it-first.md')), /A small-runs feature opens nothing this way|the feature ships as one PR per run\./);
@@ -761,9 +764,18 @@ test('slice 9 (R-rel-1): shape-it-first, chat-home and models name the role pick
   assert.deepEqual(out, Object.fromEntries(Object.keys(passages).map((where) => [where, []])));
 });
 
-test('slice 9: Care and its record says the Size row is the one place with a number of runs, at Worca\'s pick; Composer bar lists the size words; the flag row names the Size row', () => {
+test('the guides call the level Effort, and shape-it-first says a marked feature with the flag off still reads "Care"', () => {
   assert.deepEqual({
-    care: missing(smallPart('Care and its record'), [/about \d+ runs/, 'one place', 'at Worca\'s pick']),
+    record: missing(smallPart('Effort and its record'), [/reads "Care"/]),
+    flagRow: missing(slices['feature-flags.md'], ['Effort, fixed after Start']),
+    levels: missing(read('ui-levels.md'), ['the Effort row', 'the Effort dial']),
+    oldHeading: /\n### Care and its record\n/.test(read('shape-it-first.md')),
+  }, { record: [], flagRow: [], levels: [], oldHeading: false });
+});
+
+test('slice 9: Effort and its record says the Size row is the one place with a number of runs, at Worca\'s pick; Composer bar lists the size words; the flag row names the Size row', () => {
+  assert.deepEqual({
+    care: missing(smallPart('Effort and its record'), [/about \d+ runs/, 'one place', 'at Worca\'s pick']),
     composerBar: missing(designPart('Composer bar'), SIZE_WORDS),
     flagRow: missing(slices['feature-flags.md'], ['Size row']),
   }, { care: [], composerBar: [], flagRow: [] });

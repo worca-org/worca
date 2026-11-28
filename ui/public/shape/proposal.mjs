@@ -16,6 +16,7 @@ import { fold, buildCheckFold } from './check-row.mjs';
 import { splitIntentLead } from '../chat/intent.mjs';
 import { stepHead, stepSender, errLine, ownButton } from './step-card.mjs';
 import { careRunCount } from '../../../src/shared/shape/slices.mjs';
+import { careWord, effortOn } from './effort-word.mjs';
 import { CARE_LABELS, CARE_POSITIONS, CARE_TABLE, careCell, careGivesUp, careGivesUpSentence } from '../../../src/shared/shape/feature-record.mjs';
 
 /** The facts line: `Large task · ≈ $31 · ~84 min` (the shaped choice's estimate), or `no estimate yet`. */
@@ -280,8 +281,8 @@ export function renderCareStart(doc, pq, deps = {}) {
   let sel = pick;
   const el = doc.createElement('div');
   el.className = 'care-start';
-  el.appendChild(stepHead(doc, deps.title || 'Your turn: how much care?', deps.chip || 'Start'));
-  const kv = buildFacts(doc, CARE_ROWS);
+  el.appendChild(stepHead(doc, deps.title || (effortOn(doc) ? 'Your turn: pick the effort' : 'Your turn: how much care?'), deps.chip || 'Start'));
+  const kv = buildFacts(doc, CARE_ROWS.map(([k, l]) => [k, k === 'care' ? careWord(doc) : l]));
   const value = (key) => factRow(kv, key).querySelector('.rd-kv-v');
   const careKey = factRow(kv, 'care').querySelector('.rd-kv-k');
   careKey.id = `care-k-${++careSeq}`;

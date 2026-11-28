@@ -161,6 +161,17 @@ test('careChoiceText: careRecordLine is "Care: " plus it, as before', () => {
     "a person who kept Worca's pick reads as Worca's pick, never 'your choice · Worca recommended Balanced'");
 });
 
+test('careOutcome { effort: true }: only the line\'s first word changes; choice and outcome are the same', () => {
+  const figures = { requirementsMet: { met: 1, total: 9 }, gapsAtEnd: 1, changesAfterShip: 0 };
+  const care = { position: 'thorough', chosenBy: 'default', worcaPick: 'thorough' };
+  const was = careOutcome(care, figures, { met: 3, total: 4 });
+  const now = careOutcome(care, figures, { met: 3, total: 4 }, { effort: true });
+  assert.equal(now.line, "Effort: Thorough · Worca's pick · 3 of 4 built requirements met · 1 gap found at the end · 0 changes after ship so far");
+  assert.deepEqual([now.choice, now.outcome], [was.choice, was.outcome]);
+  assert.ok(was.line.startsWith('Care: '), 'with no option, today\'s line');
+  assert.equal(careOutcome(null, null, { met: 0, total: 0 }, { effort: true }).line, "Effort: Balanced · Worca's pick");
+});
+
 // ---- Slice 4 (R-po-1): why One is off, in the words the dialog and the server share ----
 const at = (n) => `https://github.com/me/repo/pull/${n}`;
 

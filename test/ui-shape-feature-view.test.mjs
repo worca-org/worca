@@ -449,6 +449,23 @@ test('Requirements and Decisions paint nothing without ship.smallRuns', () => {
   assert.equal(host.childNodes.length, 0);
 });
 
+test('Effort, flag on: the Decisions care row reads "Effort: …" and the Ship card\'s row beside it reads "Effort"', () => {
+  const base = d3Feature();
+  const care = careOutcome({ position: 'balanced', chosenBy: 'worca', worcaPick: 'balanced' }, null, base.ship.smallRuns.met, { effort: true });
+  const f = { ...base, ship: { ...base.ship, smallRuns: { ...base.ship.smallRuns, care } } };
+  try {
+    doc.documentElement.dataset.flags = 'shaperSmallRuns';
+    const host = doc.createElement('div');
+    doc.body.replaceChildren(host);
+    paintFeatureDecisions(doc, host, f);
+    const label = host.querySelector('[data-fact="care"] .plan-check-label').textContent;
+    assert.match(label, /^Effort: Balanced/);
+    const ship = renderShipCard(doc, { phase: 'ready', featureId: 'f_d3', title: 'x', runs: 4, smallRuns: f.ship.smallRuns }, {});
+    assert.equal(ship.querySelector('[data-fact="care"] dt').textContent, 'Effort');
+    assert.equal(label, `Effort: ${ship.querySelector('[data-fact="care"] dd').textContent}`);
+  } finally { delete doc.documentElement.dataset.flags; }
+});
+
 test('Decisions, with and without a key care log line: one [data-fact=care] row first, text === care.line === \'Care: \' + Ship card care dd, with and without figures; every other f.log line follows in order, each named decided', () => {
   const logs = [null, [{ key: 'care', run: null, text: 'Care: Lean · your pick', detail: [] }, { key: 'outline', run: null, text: 'Split into 4 runs', detail: ['Run 2 · Export'] },
     { key: 'r2-plan', run: 2, text: 'Plan approved', detail: [] }]];

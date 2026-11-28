@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { careStartAsk, careAnswerValidator } from '../src/core/shape/care-start.mjs';
 import { GRAPH_SHAPE_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
+import { careRecordLine } from '../src/shared/shape/feature-record.mjs';
 
 const AGENTS = [...new Set(GRAPH_SHAPE_WORKFLOW.nodes.filter((n) => n.kind === 'agent').map((n) => n.key))];
 const historyOf = (n) => () => new Map(AGENTS.map((a) => [a, { cost: Array(n).fill(1), ms: Array(n).fill(60_000) }]));
@@ -64,6 +65,13 @@ test('never throws: a failing estimate or figures read gives null / not enough h
     assert.equal(s.history[p].enough, false);
   }
   assert.equal(warned.length, 1);
+  assert.match(warned[0], /^Care: estimate: db gone; history: db gone$/);
+});
+
+test('flag on (effort): the failing-read warn is worded Effort', async () => {
+  const warned = [];
+  await ask({ effort: true }, { history: () => { throw new Error('db gone'); }, warn: (m) => warned.push(m) });
+  assert.deepEqual(warned, ['Effort: estimate: db gone']);
 });
 
 test('careAnswerValidator: the server\'s pick, reason and facts whatever the payload carries; a bad position is refused', async () => {
@@ -77,6 +85,23 @@ test('careAnswerValidator: the server\'s pick, reason and facts whatever the pay
   for (const bad of [null, {}, { care: { position: 'max' } }, { care: 'lean' }]) {
     assert.deepEqual(v(bad), { ok: false, errors: [{ field: 'care', message: 'Care must be Lean, Balanced or Thorough.' }] });
   }
+});
+
+// ── Effort in place of Care (R-po-3): the validator's refusal and the receipt of a kept pick ──
+test('careAnswerValidator { effort: true }: an unknown level is refused on field care in Effort words; off, today\'s text', async () => {
+  const start = await ask();
+  const bad = { care: { position: 'max' } };
+  assert.deepEqual(careAnswerValidator(start, { effort: true })(bad),
+    { ok: false, errors: [{ field: 'care', message: 'Effort must be Lean, Balanced or Thorough.' }] });
+  assert.deepEqual(careAnswerValidator(start, { effort: false })(bad),
+    { ok: false, errors: [{ field: 'care', message: 'Care must be Lean, Balanced or Thorough.' }] });
+});
+
+test('a kept Thorough pick\'s receipt reads "Effort: Thorough · Worca\'s pick"', async () => {
+  const start = await ask();
+  const out = careAnswerValidator(start, { effort: true })({ care: { position: 'thorough' } });
+  assert.equal(out.ok, true);
+  assert.equal(careRecordLine(out.payload, { effort: true }), "Effort: Thorough · Worca's pick");
 });
 
 test('no model id literal in the module', () => {

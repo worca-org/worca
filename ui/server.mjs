@@ -474,7 +474,7 @@ import { shaperSmallRunsOn } from '../src/core/shape/small-runs.mjs';
 import { featureView, currentFeatureId, featureOfPipeline, featuresOfTickets, cancelRest, resumeFeature,
   rechainWaiting, replanRest, setApproveEach, recordShapePlan, listShapePlans, chainFeature,
   sliceOfPipeline, slicePrPreamble, featureShipSuggestion, recordSliceDraft, recordShip, clearShip, featureShipInput,
-  liveSliceFrom, liveSliceResuming, shaperCard, featureThread, addFeatureNote, appendFeatureRun, liveRoundOf, acceptanceRefusal, featureHoldsTicket, chatShipCardOffered, stackedPrBase, shipOrder, sliceNeedsPr, isSlicePreambleLine } from '../src/core/shape/features.mjs';
+  liveSliceFrom, liveSliceResuming, shaperCard, featureThread, addFeatureNote, appendFeatureRun, liveRoundOf, acceptanceRefusal, featureHoldsTicket, chatShipCardOffered, stackedPrBase, shipOrder, sliceNeedsPr, refreshedSliceBody } from '../src/core/shape/features.mjs';
 import { smallRunsChainGate, sliceFireStart, sliceCombineGate, oneShipCheck, shipHeadRow, shipHeadBase, recordSettledFigures, recordShipCommit, shipCover, shipStopped, SHIPPING, featureShipping, roundWhileShipping, oneShipRaced, createHeldStops, featureOfAnyPipeline, holdAfterSetupClash, resumeTakeInVerdict, whereToAnswerOf } from '../src/core/shape/chain.mjs';
 import { roundsOf, roundOrigin, nextRound, setRoundOutcome } from '../src/core/shape/rounds.mjs';
 import { changesCard, applyChanges, applyRoute, landingFacts, landingFactsOfFeature, shapeToolCheck, threadWork, shapeThreadFacts, createRequirementChanges } from '../src/core/shape/changes.mjs';
@@ -5094,14 +5094,9 @@ async function refreshSliceBody(prUrl, pid, repoDir) {
   if (REST_PR_FORGES.has(forgeOfPrUrl(prUrl))) return null;
   const cur = await readPrBody({ projectDir: repoDir, prUrl });
   if (!cur.ok || !cur.body.startsWith('Part of ')) return null;
-  // The preamble: the "Part of" line, a blank line, the "- Slice" list; it ends at the first blank line after the list.
-  const lines = cur.body.split('\n');
-  let end = 1; while (isSlicePreambleLine(lines[end])) end += 1;   // the agreed ids, the Care and Not met / Dropped lines (D1)
-  while (end < lines.length && lines[end] === '') end += 1;
-  while (end < lines.length && lines[end].startsWith('- Slice ')) end += 1;
-  const fresh = slicePrPreamble(pid);
-  if (!fresh) return null;
-  return editPrBody({ projectDir: repoDir, prUrl, body: [fresh, ...lines.slice(end)].join('\n') });
+  // The preamble ("Part of", its lines, the "- Slice" list) is swapped for the fresh one; the tail stays (refreshedSliceBody).
+  const body = refreshedSliceBody(cur.body, slicePrPreamble(pid));
+  return body === null ? null : editPrBody({ projectDir: repoDir, prUrl, body });
 }
 /** Ship's `finishing` probe: a run still finishing, or one with a round that started and may have no row yet. */
 const shipBusy = (pid) => isFinishingRun(pid) || [...runs.values()].some((e) => !e.settled && e.orch?.branchOpts?.roundOf?.pipelineId === pid);

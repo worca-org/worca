@@ -1509,6 +1509,7 @@ test('B1: chatShipCardOffered is false for a marked feature, true otherwise', ()
 // ---- Shaper small runs B2: the Care saved at the Start step -----------------------------------------------------------
 const START_CARE = { position: 'lean', chosenBy: 'person', worcaPick: 'thorough', reason: 'Worca picks Thorough: it touches payments',
   facts: { touches: ['payments'], requirements: 3, subsystems: [], screens: false, size: 'small' }, at: '2026-11-21T10:00:00.000Z' };
+const slicePreambleOf = (pid) => FEATURES.slicePrPreamble(pid);
 const markWithCare = (pid) => getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?')
   .run(JSON.stringify({ questions: { asked: 0, skipped: 0 }, revises: [], shapeScore: null, smallRuns: true, care: START_CARE }), pid);
 
@@ -1536,6 +1537,53 @@ test('B2: createSliceFeature with smallRuns writes Care with the flag off; small
   const b = mk(2, { care: START_CARE });
   assert.deepEqual(careRow(b.id), { position: 'balanced', chosenBy: 'default', worcaPick: null });
 }));
+
+// ---- Effort in place of Care (R-po-3, R-arch-2): a wording change only, read from the live flag -----------------------
+const careColumns = (id) => ({ ...getDb().prepare('SELECT care, care_chosen_by, care_worca_pick FROM shape_features WHERE id = ?').get(id) });
+
+test('Effort: a stored care level still loads and shows as "Effort: Balanced" with the flag on; the columns keep care', () => {
+  const pid = pipe('running');
+  const { id } = withSmallRuns(true, () => mk(2, { pipelineId: pid }));
+  mark(pid);
+  withSmallRuns(true, () => {
+    const v = featureView(id);
+    assert.equal(v.ship.smallRuns.care.line, "Effort: Balanced · Worca's pick");
+    assert.equal(v.ship.smallRuns.care.choice, "Balanced · Worca's pick");
+    assert.deepEqual(v.care, DEFAULT_CARE, 'the field keeps its name and value');
+    assert.match(slicePreambleOf(pid), /^Effort: Balanced · Worca's pick$/m);
+    assert.doesNotMatch(slicePreambleOf(pid), /^Care: /m);
+  });
+  withSmallRuns(false, () => {
+    assert.equal(featureView(id).ship.smallRuns.care.line, "Care: Balanced · Worca's pick", 'flag off: as before');
+    assert.match(slicePreambleOf(pid), /^Care: Balanced · Worca's pick$/m);
+  });
+  assert.deepEqual(careColumns(id), { care: 'balanced', care_chosen_by: 'default', care_worca_pick: null });
+});
+
+test('Effort: the Decisions row of a stored Care audit line reads Effort with the flag on, before and after the split', () => {
+  const line = "Care **lean** · Worca's pick **thorough**.";
+  const words = (word) => `${word}: Lean · your choice · Worca recommended Thorough`;
+  const solo = pipe('running');
+  markWithCare(solo);
+  appendAuditById(solo, line);
+  const pid = pipe('running');
+  const { id } = withSmallRuns(true, () => mk(2, { pipelineId: pid }));
+  markWithCare(pid);
+  appendAuditById(pid, line);
+  for (const [on, word] of [[true, 'Effort'], [false, 'Care']]) {
+    withSmallRuns(on, () => {
+      assert.equal(shaperCard(solo, { shaped: () => true }).log[0].text, words(word), `card before the split, flag ${on}`);
+      assert.equal(featureView(id, { oneCard: true }).log[0].text, words(word), `feature log, flag ${on}`);
+      assert.equal(shaperCard(pid).log[0].text, words(word), `card after the split, flag ${on}`);
+    });
+  }
+});
+
+test('Effort: createSliceFeature refuses an unknown level in Effort words with the flag on, with the same code', () => {
+  const bad = { care: { position: 'max' }, smallRuns: true };
+  withSmallRuns(true, () => assert.throws(() => mk(2, bad), { code: 'CARE_POSITION_UNKNOWN', message: 'Effort must be Lean, Balanced or Thorough.' }));
+  withSmallRuns(false, () => assert.throws(() => mk(2, bad), { code: 'CARE_POSITION_UNKNOWN', message: 'Care must be Lean, Balanced or Thorough.' }));
+});
 
 // ---- Shaper small runs C1: the Prototype step's record on the card ---------------------------------------------------
 const PROTO = { v: 1, state: 'confirmed', screenIds: ['R-ux-1'], designId: 'd_1', buildId: 'b_1', round: 1, version: 2,

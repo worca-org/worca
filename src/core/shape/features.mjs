@@ -86,7 +86,7 @@ function featureRecord({ care, requirementKinds, replaces, outline }) {
     ? getDb().prepare('SELECT care, care_chosen_by, care_worca_pick, requirement_kinds FROM shape_features WHERE id = ?').get(String(replaces)) : null;
   const keptKinds = () => Object.fromEntries(requirementKindsOf(j(kept.requirement_kinds, null), outline)
     .filter((k) => k.kind === 'confirmed').map(({ id, kind, role }) => [id, { kind, role }]));
-  const c = normalizeCare(care === null && kept ? careOfRow(kept) : care);
+  const c = normalizeCare(care === null && kept ? careOfRow(kept) : care, { effort: shaperSmallRunsOn() });
   const k = c.ok ? normalizeRequirementKinds(requirementKinds === null && kept ? keptKinds() : requirementKinds, agreed.map((a) => a.id)) : c;
   if (!k.ok) throw Object.assign(new Error(k.error), { code: k.code });
   return { care: c.care, kinds: agreed.length ? JSON.stringify(k.kinds) : null };
@@ -312,7 +312,7 @@ function smallRunsShip(f, slices, verify) {
       onto: base && base !== root && prev && prev.pr && prev.pr.url ? (prev.pr.number ?? null) : null };
   });
   const carried = on && chain ? carriedOf(chain, slices, prOf) : [];
-  return { ...ledger, care: careOutcome(careOfRow(f), featureFigures(f.id), ledger.met), base: baseName(f.project_dir, root), order,
+  return { ...ledger, care: careOutcome(careOfRow(f), featureFigures(f.id), ledger.met, { effort: on }), base: baseName(f.project_dir, root), order,
     ...(chain ? { along: true } : {}), ...(on ? { newPrs: newPrCount(order) } : {}), ...(carried.length ? { carried } : {}) };
 }
 
@@ -469,7 +469,7 @@ function featureLog(f, slices, oneCard = false, changes = [], verify = null) {
     }),
     replan,
     rounds: slices.flatMap((s) => (s.rounds || []).map((r) => ({ run: s.index, ...r }))),
-    oneCard, changes,
+    oneCard, changes, effort: shaperSmallRunsOn(),
     // Small runs C5 (D13): the Verifier's receipts, after the changes.
     ...(verify ? { verify } : {}),
   });
@@ -948,7 +948,7 @@ export function shaperCard(pipelineId, { live = () => null, finishing = () => fa
   // B2 (D18): the Care saved at the Start step, for a marked run; absent until Start is answered.
   const care = marked ? careOfPipeline(feature ? feature.originPipelineId : pid) : null;
   return { pipelineId: pid, feature,
-    log: feature ? feature.log : buildDecisionLog({ clarify: clarifyOf(pid), origin: auditTexts(pid), oneCard: marked }),
+    log: feature ? feature.log : buildDecisionLog({ clarify: clarifyOf(pid), origin: auditTexts(pid), oneCard: marked, effort: shaperSmallRunsOn() }),
     ...(marked ? { smallRuns: true } : {}), ...(care ? { care } : {}),
     // C1 (D12): the Prototype step's state, for a marked card with a record.
     ...protoKey(marked ? prototypeOfPipeline(feature ? feature.originPipelineId : pid) : null) };
@@ -1095,15 +1095,26 @@ export function slicePrPreamble(pipelineId) {
   return `Part of ${t(f.title)}: slice ${at.idx} of ${rows.length}\n${ids.length ? `Satisfies: ${ids.join(', ')}\n` : ''}${care}\n${others.join('\n')}`;
 }
 
-/** A line of a slice PR's preamble that sits under "Part of" (the agreed ids, the Care line and the Not met / Dropped
- *  lines carePrLines adds): refreshSliceBody skips these before it swaps in the fresh preamble. */
-export const isSlicePreambleLine = (line) => /^(Satisfies|Care|Not met|Dropped): /.test(String(line || ''));
+/** A line of a slice PR's preamble that sits under "Part of" (the agreed ids, the Care or Effort line and the Not met /
+ *  Dropped lines carePrLines adds): refreshedSliceBody skips these before it swaps in the fresh preamble. */
+export const isSlicePreambleLine = (line) => /^(Satisfies|Care|Effort|Not met|Dropped): /.test(String(line || ''));
 
-/** A marked feature's `Care: …` PR line, from the live ledger and the recorded figures (careOutcome), then one line per
+/** A slice PR's body with its preamble swapped for `fresh`: the "Part of" line, the preamble lines under it, blank lines,
+ *  then the "- Slice" list go; the tail stays as written. Null when the body is not a slice body or `fresh` is empty. */
+export function refreshedSliceBody(body, fresh) {
+  if (typeof body !== 'string' || !body.startsWith('Part of ') || !fresh) return null;
+  const lines = body.split('\n');
+  let end = 1; while (isSlicePreambleLine(lines[end])) end += 1;
+  while (end < lines.length && lines[end] === '') end += 1;
+  while (end < lines.length && lines[end].startsWith('- Slice ')) end += 1;
+  return [fresh, ...lines.slice(end)].join('\n');
+}
+
+/** A marked feature's `Care: …` (flag on: `Effort: …`) PR line, from the live ledger and the recorded figures (careOutcome), then one line per
  *  requirement marked Not met or Dropped, with its reason (owner direction da6198d8d). */
 function carePrLines(f) {
   const ledger = ledgerOf(f, verifyView(f));
-  return [careOutcome(careOfRow(f), featureFigures(f.id), ledger.met).line, ...unmetLines(ledger).map(oneLine)].join('\n');
+  return [careOutcome(careOfRow(f), featureFigures(f.id), ledger.met, { effort: shaperSmallRunsOn() }).line, ...unmetLines(ledger).map(oneLine)].join('\n');
 }
 
 /** L6, D14: each done earlier slice's last review summary and changed files (results.json), oldest first. */

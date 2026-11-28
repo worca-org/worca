@@ -7209,7 +7209,7 @@ registerAskRenderer('workflow', {
 });
 // Shaper small runs B2: the Start step (the Care ask) of a marked planning run; a 422 paints under the dial.
 registerAskRenderer('care', {
-  title: () => 'Your turn: how much care?',
+  title: (pq) => stepTitle(pq),
   render: (panel, pq, ctx) => {
     const body = renderCareStart(ctx.doc || document, pq, { ...stepDeps(ctx, pq), submit: (p) => stepPost(ctx.run, p) });
     panel.__care = body;

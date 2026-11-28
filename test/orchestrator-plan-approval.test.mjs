@@ -492,7 +492,7 @@ async function marked(fn) {
 }
 const PAY = 'take payments';            // no size: Worca picks Thorough ("it touches payments, and its size is not known")
 const answerCare = (position, extra = {}) => (q, orch) => orch.answer(q.id, { care: { position, ...extra } });
-const careAudit = (pid) => auditOf(pid).filter((t) => t.startsWith('Care **'));
+const careAudit = (pid) => auditOf(pid).filter((t) => /^(Care|Effort) \*\*/.test(t));   // either word, so a wrong one shows
 const cellsOf = (orch) => Object.fromEntries(orch.getState().stepper.graph.nodes.filter((c) => c.kind === 'agent').map((c) => [c.id, c.model]));
 
 test('B2: a marked run raises exactly 1 care ask, before Clarify, with care on the frame; an unmarked run raises none', async () => {
@@ -516,7 +516,7 @@ test('B2: answering Lean under a Thorough pick stores chosenBy person with the p
   assert.deepEqual([care.position, care.chosenBy, care.worcaPick], ['lean', 'person', 'thorough']);
   assert.equal(care.reason, h.asked[0].care.pick.reason);
   assert.deepEqual(careOfPipeline(pid), care);
-  assert.deepEqual(careAudit(pid), ["Care **lean** · Worca's pick **thorough**."]);
+  assert.deepEqual(careAudit(pid), ["Effort **lean** · Worca's pick **thorough**."]);
   for (const [id, model] of Object.entries(cellsOf(h.orch))) assert.equal(model, ROLES.everyday.model, id);
   assert.equal(h.orch.getState().stepper.careFill.position, 'lean');
 });
@@ -576,7 +576,7 @@ test('B2: a bad position throws INVALID_ANSWER and leaves shape_stats without ca
     await x.done; return x;
   });
   assert.equal(refused?.code, 'INVALID_ANSWER');
-  assert.deepEqual(refused.errors, [{ field: 'care', message: 'Care must be Lean, Balanced or Thorough.' }]);
+  assert.deepEqual(refused.errors, [{ field: 'care', message: 'Effort must be Lean, Balanced or Thorough.' }]);
   assert.equal(statsOf(h.orch.getState().id).care.position, 'balanced');
 });
 
@@ -594,7 +594,7 @@ test('B2: --yes stores the pick with chosenBy default and exactly one audit line
   const h = await marked(async () => { const x = start({ projectDir: gitDir('b2-yes'), prompt: PAY, auto: true, onCare: () => {} }, approveAll); await x.done; return x; });
   const pid = h.orch.getState().id;
   assert.deepEqual([statsOf(pid).care.position, statsOf(pid).care.chosenBy], ['thorough', 'default']);
-  assert.deepEqual(careAudit(pid), ["Care **thorough** · Worca's pick **thorough**."]);
+  assert.deepEqual(careAudit(pid), ["Effort **thorough** · Worca's pick **thorough**."]);
 });
 
 test('B2: an Away-owned --yes marked run passes Start with chosenBy default', async () => {
@@ -683,7 +683,7 @@ test('B2: a re-plan copies the feature\'s Care and asks nothing', async () => {
   const care = statsOf(h.orch.getState().id).care;
   assert.deepEqual([care.position, care.chosenBy, care.worcaPick], ['lean', 'person', 'thorough']);
   assert.equal(cellsOf(h.orch).n_plan, ROLES.everyday.model);
-  assert.deepEqual(careAudit(h.orch.getState().id), ["Care **lean** · Worca's pick **thorough**."], 'the copy writes one Care audit line');
+  assert.deepEqual(careAudit(h.orch.getState().id), ["Effort **lean** · Worca's pick **thorough**."], 'the copy writes one Effort audit line');
 });
 
 test('B2: a slice run of a marked Lean feature resolves with the saved Care (every Default agent on everyday) and asks nothing; of an unmarked one it is untouched', async () => {

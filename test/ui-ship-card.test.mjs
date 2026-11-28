@@ -452,6 +452,23 @@ test('D1 done: N PRs open, no step head, the Care row once above one .srows row 
   assert.equal(el.querySelectorAll('a[href]').length, 0, 'no raw links');
 });
 
+test('Effort: the Ship card\'s level row reads "Effort" with the flag on and "Care" with it off, ready and done; the value is unchanged', () => {
+  const sr = { ...DONE_SR, care: { choice: "Balanced · Worca's pick", outcome: '2 of 3 built requirements met', line: 'x' } };
+  for (const phase of ['ready', 'applied']) {
+    for (const [flags, word] of [['shaperSmallRuns', 'Effort'], ['', 'Care']]) {
+      const doc = docOf();
+      doc.documentElement.dataset.flags = flags;
+      const el = renderShipCard(doc, { phase, featureId: `feat_effort${++srFeature}`, title: 'Charts', runs: 3, smallRuns: sr,
+        result: phase === 'applied' ? { mode: 'stacked' } : null }, {});
+      doc.body.appendChild(el);
+      const rows = el.querySelectorAll('.rd-kv-row[data-fact="care"]');
+      assert.equal(rows.length, 1, `${phase} ${flags}`);
+      assert.equal(rows[0].querySelector('dt').textContent, word, `${phase} ${flags}`);
+      assert.equal(rows[0].querySelector('dd').textContent, "Balanced · Worca's pick · 2 of 3 built requirements met", `${phase} ${flags}`);
+    }
+  }
+});
+
 // ---- A feature shipped as one PR: every run holds the same url, and the card counts it once (R-po-1) ----
 const ONE_URL = 'https://x/pull/40';
 const ONE_SR = SR({ ...READY_SR, base: 'main', order: [1, 2, 3, 4, 5].map((i) => ({ index: i, pipelineId: `p${i}`, title: `Slice ${i}`,

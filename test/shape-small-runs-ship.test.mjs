@@ -125,6 +125,7 @@ const noChangelog = (w) => {
   }
 };
 const careLines = (body) => (String(body).match(/^Care: /gm) || []).length;
+const effortLines = (body) => (String(body).match(/^Effort: /gm) || []).length;
 const SMALL_ON = { WORCA_FLAGS: 'shaperSmallRuns' };
 const CHECK_AT = '2026-01-01T00:00:00.000Z';   // cleanCheck's `at`
 const PER_RUN_REASON = 'small runs ship a PR per run';   // the flag-off reason, word for word as before
@@ -177,8 +178,8 @@ shipT('One: 5 finished runs and no PR, so One is enabled, and a One ship opens o
   const body = argOf(created[0], '--body');
   assert.deepEqual(body.match(/^## Slice \d+:/gm), [1, 2, 3, 4, 5].map((k) => `## Slice ${k}:`));
   assert.deepEqual(body.match(/^Satisfies: .*$/gm), [1, 2, 3].map((k) => `Satisfies: R-po-${k}`), 'each owning run\'s requirement marks');
-  assert.equal(careLines(body), 1, body);
-  assert.ok(body.startsWith("Care: Balanced · Worca's pick"), body.slice(0, 120));
+  assert.deepEqual([effortLines(body), careLines(body)], [1, 0], body);
+  assert.ok(body.startsWith("Effort: Balanced · Worca's pick"), body.slice(0, 120));
   assert.deepEqual(prUrls(w), w.pids.map(() => 'https://github.com/me/repo/pull/1'), 'every run records the one PR');
   assert.equal(featureView(w.f.id).ship.mode, 'one');
 }, SMALL_ON);
@@ -253,19 +254,36 @@ shipT('One with the flag off is refused with the reason as before', async () => 
   assert.equal(groupShipChoice(await dialogView(w.f.id, false)).oneOff, PER_RUN_REASON, 'the dialog says what the server says');
 });
 
-shipT('D7: only a marked feature\'s one PR body gets a preamble: the Care line, then each Dropped line, once', async () => {
+shipT('D7: only a marked feature\'s one PR body gets a preamble: the Effort line, then each Dropped line, once', async () => {
   const seen = []; forge(seen);
   const w = fiveRuns();
   assert.equal((await confirm(w.f.id, { id: 'R-comp-4', mark: 'dropped', reason: 'Out of scope' })).status, 200);
   const input = await featureShipInput(featureView(w.f.id));
-  assert.match(String(input.preamble), /^Care: [^\n]+\nDropped: R-comp-4 · Out of scope$/);
+  assert.match(String(input.preamble), /^Effort: [^\n]+\nDropped: R-comp-4 · Out of scope$/);
   assert.equal('preamble' in await featureShipInput(featureView(plainWorld().f.id)), false, 'an unmarked feature has no preamble key');
   const r = await ship(w.f.id, 'one');
   assert.equal(r.status, 200, await r.clone().text());
   const body = argOf(ghCalls(seen, 'create')[0], '--body');
   assert.ok(body.startsWith(`${input.preamble}\n\n## Slice 1:`), body.slice(0, 200));
-  assert.equal(careLines(body), 1);
+  assert.deepEqual([effortLines(body), careLines(body)], [1, 0], body);
   assert.equal(body.match(/^Dropped: R-comp-4 /gm).length, 1);
+}, SMALL_ON);
+
+shipT('Effort, flag on: each stacked slice PR body holds one Effort line and no Care line, created and refreshed', async () => {
+  const seen = []; const bodies = forge(seen);
+  const w = fiveRuns();
+  assert.equal((await confirm(w.f.id, { id: 'R-comp-4' })).status, 200);
+  const r = await ship(w.f.id, 'stacked');
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.equal(bodies.size, 5);
+  for (const body of bodies.values()) assert.deepEqual([effortLines(body), careLines(body)], [1, 0], body);
+  const edits = ghCalls(seen, 'edit');
+  assert.ok(edits.length >= 1, 'the bodies are refreshed once every PR exists');
+  for (const e of edits) {
+    const body = argOf(e, '--body');
+    assert.deepEqual([effortLines(body), careLines(body)], [1, 0], body);
+    assert.match(body, /What changed\.$/);
+  }
 }, SMALL_ON);
 
 shipT('R-arch-1 (pr-auto-finish): after a One ship merges, every run\'s requirement marks are recorded, every run is finished, and no run has its own PR', async () => {
@@ -422,7 +440,7 @@ for (const mode of ['stacked', 'one']) {
     assert.equal(r.status, 200, await r.clone().text());
     assert.equal(featureView(b.f.id).ship.smallRuns, undefined);
     assert.equal(shape(on, b), shape(off, a));
-    assert.ok(ghCalls(on, 'create').every((x) => careLines(argOf(x, '--body')) === 0));
+    assert.ok(ghCalls(on, 'create').every((x) => careLines(argOf(x, '--body')) === 0 && effortLines(argOf(x, '--body')) === 0));
   }, { WORCA_FLAGS: 'shaperSmallRuns' });
 }
 

@@ -868,7 +868,7 @@ async function d3Cells(phase, theme, width, want) {
     await sleep(500);
     const f = await ev(D3_DEC_FACTS);
     results.lists.push({ list: `d3 decisions facts ${phase}`, theme, width, ...f });
-    check(f && f.care === 1 && f.first && /^Care: Balanced/.test(f.careText || '') && !f.careCut, `decisions, ${at}: one Care row, first, its label whole (${JSON.stringify(f && [f.care, f.careText, f.careCut])})`);
+    check(f && f.care === 1 && f.first && /^Effort: Balanced/.test(f.careText || '') && !f.careCut, `decisions, ${at}: one Effort row, first, its label whole (${JSON.stringify(f && [f.care, f.careText, f.careCut])})`);
     check(f && f.lines.length > 0 && f.decided && f.folded && f.idLines.every((n) => n <= 1) && !f.overflow,
       `decisions, ${at}: the log lines, each named decided, folds closed, ids on one line, no overflow (${JSON.stringify(f && f.lines)})`);
     judge(`d3 decisions ${phase}`, theme, await ev(MEASURE(D3_DECS, 'li:not([data-fact="care"]) > .plan-check-row', '.plan-check-mark', '.plan-check-text')), { width, oneLine: true });

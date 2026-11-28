@@ -244,6 +244,20 @@ test('B2: the care ask is a step card: chip Start, title "Your turn: how much ca
   assert.equal(stepKind(CARE), 'care');
 });
 
+test('Effort: the care ask\'s title is "Your turn: pick the effort" with the flag on, today\'s with it off', () => {
+  const CARE = { id: 'care-1', kind: 'care', care: { pick: { position: 'balanced' } } };
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  try {
+    // stepTitle takes no document: it reads the page's.
+    globalThis.document = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>').window.document;
+    assert.equal(stepTitle(CARE), 'Your turn: pick the effort');
+    assert.equal(stepChip(CARE, {}), 'Start');
+    globalThis.document = new JSDOM('<!doctype html><body></body>').window.document;
+    assert.equal(stepTitle(CARE), 'Your turn: how much care?');
+  } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+});
+
 test('smallRunsAsk: the small-runs marker is read from the open ask alone (Care, or a plan stamped smallRuns)', () => {
   assert.equal(smallRunsAsk({ kind: 'care' }), true);
   assert.equal(smallRunsAsk({ kind: 'plan', plan: { smallRuns: true } }), true);

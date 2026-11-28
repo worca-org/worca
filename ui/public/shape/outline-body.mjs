@@ -15,6 +15,7 @@ import { toggleMenu } from '../workflows/menu.mjs';
 import { icon } from '../icons.mjs';
 import { makeSwitch } from '../switch.mjs';
 import { flagOn } from '../flags.mjs';
+import { careWord } from './effort-word.mjs';
 
 /** "3 runs · v2 · why" — the round only after the first, the why when set. */
 export function outlineSummary(outline, round = 1) {
@@ -247,7 +248,7 @@ function renderSplitBody(panel, pq, deps) {
   const challenge = challengeFold();
   const careKv = h('dl', 'rd-kv split-care');
   const careRow = h('div', 'rd-kv-row'); careRow.dataset.fact = 'care';
-  careRow.append(h('dt', 'rd-kv-k', 'Care'), h('dd', 'rd-kv-v', `${CARE_LABELS[care] || CARE_LABELS.balanced} · chosen at the start`));
+  careRow.append(h('dt', 'rd-kv-k', careWord(doc)), h('dd', 'rd-kv-v', `${CARE_LABELS[care] || CARE_LABELS.balanced} · chosen at the start`));
   careKv.appendChild(careRow);
   const question = ch.open > 0 ? objectionsQuestion() : null;
   body.append(capLine, summary, list, under, checks.line, checks.rows, ...challenge, careKv, ...(question ? [question.el] : []));

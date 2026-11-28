@@ -1,7 +1,7 @@
 // src/core/shape/care-start.mjs — Shaper small runs B2: the Start step's ask. It composes the feature's size, Worca's Care
 // pick and its reason, an estimate and a description per position, the project's History per position, the install's
 // model names and the line naming the models a person set; and it validates the answer, keeping only the position.
-import { CARE_LABELS, CARE_POSITIONS, careDescription, careFactsOf, worcaCarePick } from '../../shared/shape/feature-record.mjs';
+import { CARE_LABELS, CARE_POSITIONS, careDescription, careFactsOf, worcaCarePick, careLabel } from '../../shared/shape/feature-record.mjs';
 import { GRAPH_SHAPE_WORKFLOW } from '../graph/builtin-workflows.mjs';
 import { careEstimates, estimateGraph, stepHistory } from './estimate.mjs';
 import { figuresByCare, NOT_ENOUGH_HISTORY } from './measure.mjs';
@@ -49,9 +49,9 @@ function historyOf(entry, position) {
 /**
  * The Start step's ask body (`{ kind: 'care', care }`). Never throws: a failing estimate or figures read gives null /
  * "not enough history yet" and one warn. `fillNotes` is the orchestrator's own resolveGraph probe (its registry and
- * agents dir). Seams: `deps.history`, `deps.figures`, `deps.roleModel(engine, 'everyday'|'deep'|'second')`, `deps.warn`.
+ * agents dir); `effort` words the warn "Effort". Seams: `deps.history`, `deps.figures`, `deps.roleModel(engine, 'everyday'|'deep'|'second')`, `deps.warn`.
  */
-export async function careStartAsk({ prompt, size, projectDir = null, engine = 'claude', fillNotes = null, deps = {} } = {}) {
+export async function careStartAsk({ prompt, size, projectDir = null, engine = 'claude', fillNotes = null, effort = false, deps = {} } = {}) {
   const facts = careFactsOf({ prompt, size });
   const pick = worcaCarePick(facts);
   const failed = [];
@@ -59,7 +59,7 @@ export async function careStartAsk({ prompt, size, projectDir = null, engine = '
   try { perRun = estimateGraph(GRAPH_SHAPE_WORKFLOW, (deps.history || stepHistory)()); } catch (err) { failed.push(`estimate: ${err?.message || err}`); }
   let figures = {};
   try { figures = (deps.figures || figuresByCare)({ projectDir }) || {}; } catch (err) { failed.push(`history: ${err?.message || err}`); }
-  if (failed.length) (deps.warn || ((m) => console.warn(`[worca] ${m}`)))(`Care: ${failed.join('; ')}`);
+  if (failed.length) (deps.warn || ((m) => console.warn(`[worca] ${m}`)))(`${careLabel(effort)}: ${failed.join('; ')}`);
   const nameOf = async (role) => {
     try { return (await (deps.roleModel || ((e, r) => installModelName(e, r, projectDir)))(engine, role)) || null; } catch { return null; }
   };
@@ -78,11 +78,11 @@ export async function careStartAsk({ prompt, size, projectDir = null, engine = '
 }
 
 /** The `validate` of a Care ask: only `payload.care.position` is read from the client; who chose it, Worca's pick, the
- *  reason and the facts come from the ask the server raised. `now` is a test seam. */
-export function careAnswerValidator(start, { now = () => new Date() } = {}) {
+ *  reason and the facts come from the ask the server raised. `now` is a test seam; `effort` words the refusal "Effort". */
+export function careAnswerValidator(start, { now = () => new Date(), effort = false } = {}) {
   return (payload) => {
     const position = payload && typeof payload === 'object' && payload.care && typeof payload.care === 'object' ? payload.care.position : null;
-    if (!CARE_POSITIONS.includes(position)) return { ok: false, errors: CARE_REFUSED.map((e) => ({ ...e })) };
+    if (!CARE_POSITIONS.includes(position)) return { ok: false, errors: CARE_REFUSED.map((e) => ({ ...e, ...(effort ? { message: `${careLabel(true)} must be Lean, Balanced or Thorough.` } : {}) })) };
     const worcaPick = start?.pick?.position ?? null;
     return { ok: true, payload: {
       position, chosenBy: position === worcaPick ? 'default' : 'person', worcaPick,

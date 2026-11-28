@@ -767,6 +767,21 @@ test('flag on, a small card: a sent role changes nothing (chips, no picker, no l
   assert.equal('lead' in ui.body().shape, false);
 });
 
+// ── Effort in place of Care (R-po-3, R-qa-9): the Start card's row label and its own title, by the live flag ──
+test('Effort, flag on: the Start card\'s row reads "Effort" (it still names the dial) and the title "Your turn: pick the effort"', () => {
+  const { panel, row } = careBody(CARE_PQ(), { title: undefined }, { flags: 'shaperSmallRuns' });
+  assert.equal(row('care').querySelector('.rd-kv-k').textContent, 'Effort');
+  assert.equal(panel.querySelector('.seg').getAttribute('aria-labelledby'), row('care').querySelector('.rd-kv-k').id);
+  assert.equal(panel.querySelector('.ask-mcard-title').textContent, 'Your turn: pick the effort');
+});
+
+test('Effort, flag off: the Start card\'s row reads "Care" and the title "Your turn: how much care?", also after a flag-on render', () => {
+  careBody(CARE_PQ(), { title: undefined }, { flags: 'shaperSmallRuns' });
+  const { panel, row } = careBody(CARE_PQ(), { title: undefined });
+  assert.equal(row('care').querySelector('.rd-kv-k').textContent, 'Care');
+  assert.equal(panel.querySelector('.ask-mcard-title').textContent, 'Your turn: how much care?');
+});
+
 // ── Ask screens slice 9 (R-po-5, R-ux-6): under shaperSmallRuns the Start card's Size row adds the number of runs at
 // Worca's pick, the one place the screens show that number; the pick reason then leaves the requirement count to it.
 const FLAG = { flags: 'shaperSmallRuns' };

@@ -2,7 +2,7 @@
 // once (featureView's `ship.smallRuns`): the requirement rows (owned by a run, or confirmed by a person in a role), the
 // block reason while a confirmed one waits, the Not met / Dropped lines and the Care outcome line. Pure; the server computes it and every surface
 // reads the result.
-import { CONFIRM_ROLES, careChoiceText } from './feature-record.mjs';
+import { CONFIRM_ROLES, careChoiceText, careLabel } from './feature-record.mjs';
 import { MARK_WORDS, requirementStatus } from './req-status.mjs';
 
 export { MARK_WORDS };
@@ -191,10 +191,10 @@ export function unmetLines(ledger) {
 
 /** The Care row and PR line: the choice, and the outcome once the feature has recorded figures. `met` is the live
  *  ledger's count; only the gaps and the changes after ship come from the figures. → {choice, outcome, line} */
-export function careOutcome(care, figures, met) {
+export function careOutcome(care, figures, met, { effort = false } = {}) {
   const choice = careChoiceText(care);
   const m = met || { met: 0, total: 0 };
   const outcome = figures ? `${m.met} of ${m.total} built requirements met · ${plural(Number(figures.gapsAtEnd) || 0, 'gap')} found at the end`
     + ` · ${Number(figures.changesAfterShip) || 0} changes after ship so far` : null;
-  return { choice, outcome, line: `Care: ${choice}${outcome ? ` · ${outcome}` : ''}` };
+  return { choice, outcome, line: `${careLabel(effort)}: ${choice}${outcome ? ` · ${outcome}` : ''}` };
 }

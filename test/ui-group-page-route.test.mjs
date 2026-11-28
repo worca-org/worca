@@ -404,7 +404,7 @@ const D3_SR = (w2 = 'being built') => ({
   confirmed: [{ id: 'R-comp-1', text: 'A signed copy is kept', role: 'compliance', roleLabel: 'Compliance', state: 'waiting', mark: null, reason: null, at: null,
     shown: { owner: 'confirmed by a person', role: 'Compliance', word: 'Compliance', text: 'confirmed by a person · Compliance', mark: 'wait' } }],
   waiting: ['R-comp-1'], blocked: true, reason: 'Waiting for Compliance to confirm R-comp-1', met: { met: 2, total: 3 }, unmet: [],
-  care: { choice: "Balanced · Worca's pick", outcome: null, line: "Care: Balanced · Worca's pick" }, base: 'main', order: [],
+  care: { choice: "Balanced · Worca's pick", outcome: null, line: "Effort: Balanced · Worca's pick" }, base: 'main', order: [],
 });
 const D3_FEATURE = (w2, log = [{ key: 'outline', run: null, text: 'Split into 2 runs', detail: [] }, { key: 'r2', run: 2, text: 'Plan approved', detail: [] }]) => ({
   ...FEATURE, ready: false, log, requirementKinds: [{ id: 'R-po-1', kind: 'owned', run: 1 }, { id: 'R-po-2', kind: 'owned', run: 2 }, { id: 'R-comp-1', kind: 'confirmed', role: 'compliance' }],
@@ -447,7 +447,7 @@ test('D3: a marked feature with the flag on shows Runs, Requirements, Decisions,
   await ctx.settle(10);
   const dec = gp.querySelector('.gpage-decisions');
   assert.ok(dec.classList.contains('shape-feature-decisions'));
-  assert.deepEqual([...dec.querySelectorAll(':scope > ul > li .plan-check-label')].map((x) => x.textContent), ["Care: Balanced · Worca's pick", 'Split into 2 runs', 'Plan approved']);
+  assert.deepEqual([...dec.querySelectorAll(':scope > ul > li .plan-check-label')].map((x) => x.textContent), ["Effort: Balanced · Worca's pick", 'Split into 2 runs', 'Plan approved']);
   assert.equal(dec.querySelector('.gpage-decision'), null, 'not the per-run receipts');
   ctx.go('feature/feat_1');
   await ctx.settle(6);

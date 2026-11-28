@@ -38,13 +38,17 @@ export function roleKey(role) {
   return CONFIRM_ROLES.some((r) => r.key === k) ? k : null;
 }
 
+/** The word a person reads for a feature's level: "Effort" while shaperSmallRuns is on (the caller reads the flag;
+ *  shared code never does), else today's "Care". */
+export const careLabel = (effort) => (effort ? 'Effort' : 'Care');
+
 /** A feature's Care choice as it is stored. Nothing passed is the default.
  *  @returns {{ok: true, care: {position, chosenBy, worcaPick}} | {ok: false, code: string, error: string}} */
-export function normalizeCare(raw) {
+export function normalizeCare(raw, { effort = false } = {}) {
   if (raw === null || raw === undefined) return { ok: true, care: CARE_DEFAULT };
-  if (!isObject(raw) || !CARE_POSITIONS.includes(raw.position)) return refuse('CARE_POSITION_UNKNOWN', 'Care must be Lean, Balanced or Thorough.');
+  if (!isObject(raw) || !CARE_POSITIONS.includes(raw.position)) return refuse('CARE_POSITION_UNKNOWN', `${careLabel(effort)} must be Lean, Balanced or Thorough.`);
   const chosenBy = raw.chosenBy ?? CARE_DEFAULT.chosenBy;
-  if (!CARE_CHOSEN_BY.includes(chosenBy)) return refuse('CARE_CHOSEN_BY_UNKNOWN', 'Care is chosen by default or by a person.');
+  if (!CARE_CHOSEN_BY.includes(chosenBy)) return refuse('CARE_CHOSEN_BY_UNKNOWN', `${careLabel(effort)} is chosen by default or by a person.`);
   const worcaPick = raw.worcaPick ?? null;
   if (worcaPick !== null && !CARE_POSITIONS.includes(worcaPick)) return refuse('CARE_PICK_UNKNOWN', "Worca's pick must be Lean, Balanced, Thorough or none.");
   return { ok: true, care: { position: raw.position, chosenBy, worcaPick } };
@@ -294,8 +298,8 @@ export function careChoiceText(care) {
 }
 
 /** The fixed fact a feature's Care reads as after Start. */
-export function careRecordLine(care) {
-  return `Care: ${careChoiceText(care)}`;
+export function careRecordLine(care, { effort = false } = {}) {
+  return `${careLabel(effort)}: ${careChoiceText(care)}`;
 }
 
 const REASON_MAX = 200;

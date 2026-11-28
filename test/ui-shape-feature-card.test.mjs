@@ -11,6 +11,7 @@ import { groupModel } from '../src/shared/run-model.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { appendAuditById } from '../src/core/artifacts.mjs';
 import { createThread, linkRun } from '../src/core/ask/store.mjs';
 import { shaperCard, liveSliceFrom } from '../src/core/shape/features.mjs';
 import { createRunCardController } from '../ui/public/chat/run-card.mjs';
@@ -342,6 +343,25 @@ test('B2 oneCardModel: S0 needs-you for an open care ask, S0 working for a marke
   assert.equal(after.receipts[0].text, 'Care: Lean · your choice · Worca recommended Thorough');
   const s2 = oneCardModel({ own: shapingOwn(), card: { ...marked(null, [CARE_LINE]), care: { position: 'lean' } } });
   assert.equal(s2.state, 'S2', 'after Start, the roles write the requirements');
+});
+
+test('Effort, flag on: the S0 detail reads "Pick the effort, …" and the first receipt, from the server\'s log, starts "Effort: "', async () => {
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  const pid = 'p-effort-card';
+  seedPipelineRow({ id: pid });
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true }), pid);
+  appendAuditById(pid, "Care **lean** · Worca's pick **thorough**.");
+  try {
+    await withEnvVars({ WORCA_FLAGS: 'shaperSmallRuns' }, () => {
+      globalThis.document = trackDom(new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>')).window.document;
+      const ask = oneCardModel({ own: shapingOwn(PQ_CARE), card: marked(null, []) });
+      assert.equal(ask.detail, 'Pick the effort, then the roles write the requirements');
+      const built = shaperCard(pid, { shaped: () => true });
+      const after = oneCardModel({ own: shapingOwn(PQ_CL), card: { ...built, care: { position: 'lean' } } });
+      assert.equal(after.receipts[0].text, 'Effort: Lean · your choice · Worca recommended Thorough');
+    });
+  } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
 });
 
 // Small runs B4 (D12): the host's bar reads the card's foot; a refused Split gives it no primary to mirror.

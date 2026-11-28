@@ -14,6 +14,7 @@ import { VERIFY_WORDS } from '../../../src/shared/shape/verifier.mjs';
 import { confirmHold } from '../../../src/shared/shape/ship-ledger.mjs';
 import { runStatus } from '../../../src/shared/shape/run-status.mjs';
 import { stopLinesOf } from './stop-list.mjs';
+import { effortOn } from './effort-word.mjs';
 
 export const SLICE_STATE_LABELS = Object.freeze({
   planned: 'Planned', starting: 'Starting', shaping: 'Planning', questions: 'Waiting for your answers', approval: 'Waiting for your plan approval',
@@ -115,7 +116,7 @@ const SPLIT_PROPOSED = 'Runs proposed, one after another · check, then approve'
 /** The state line's detail per state (Screens and states). k and n: runs done and runs; q: the open ask's questions. */
 const ONE_DETAIL = Object.freeze({
   // B2 (D18): the Start step, asking (the Care ask is open) or working (Worca sizes it before the ask opens).
-  S0: ({ start }) => (start ? 'Pick the Care, then the roles write the requirements' : 'Worca sizes the feature'),
+  S0: ({ start }) => (start ? `Pick the ${effortOn() ? 'effort' : 'Care'}, then the roles write the requirements` : 'Worca sizes the feature'),
   S1: ({ q }) => `${plural(q, 'decision')}, then you agree the requirements`,
   S2: () => 'The roles write the requirements',
   S3: () => 'Agree the requirements, then the Split',

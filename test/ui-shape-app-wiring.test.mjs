@@ -632,6 +632,20 @@ test('Chat side panel, the Care ask (only asked on a small-runs run): the bar\'s
   assert.equal(barAnswer(bar).classList.contains('btn-primary'), false);
 });
 
+test('Effort: the care ask\'s registered title (the bar and headings read it) follows the flag, as the step card\'s does', async () => {
+  const pq = { id: 'care-1', kind: 'care', care: { pick: { position: 'thorough', reason: 'r' } } };
+  const ctx = await bootApp({ fetchHandler: recordAnswers('run-rr', []) });
+  const { applyFlags } = await import('../ui/public/flags.mjs');
+  const { askRendererFor } = await import('../ui/public/ask/registry.mjs');
+  const title = () => askRendererFor('care').title(pq);
+  try {
+    applyFlags({ shaperSmallRuns: true }, ctx.window.document);
+    assert.equal(title(), 'Your turn: pick the effort');
+    applyFlags({ shaperSmallRuns: false }, ctx.window.document);
+    assert.equal(title(), 'Your turn: how much care?');
+  } finally { applyFlags({ shaperSmallRuns: false }, ctx.window.document); }
+});
+
 // C1 web UI review: the Prototype ask is answered on the feature card only; the side panel shows it with no button.
 test('Chat side panel, the Prototype ask: its rows show, but no step button, remark field or bar answer', async () => {
   const { screen, bar } = await openPanelRun({ id: 'proto-1', kind: 'prototype', prototype: { moment: 'offered',
