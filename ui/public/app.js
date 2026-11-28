@@ -396,6 +396,7 @@ import { registerAskRenderer, askRendererFor, askKindOf } from './ask/registry.m
 import { activeAgents, snapshotFromState } from './ask-run-card.mjs';
 import { mountRunAgents } from './shape/run-agents.mjs';
 import { mountRunFacts } from './shape/run-facts.mjs';
+import { mountRunStopHome, runStopHomeModel } from './shape/run-stop-home.mjs';
 import { runAgentRows, memberShortWord } from '../../src/shared/shape/run-agents.mjs';
 import { memberStatusOf, resumeAfterOf, resumeLabel, resumeNote } from '../../src/shared/shape/run-status.mjs';
 import { registerChatRunCard } from './chat/run-card.mjs';
@@ -31964,13 +31965,16 @@ function hdRunPlaces(wrap, record, data) {
     agents.append(sub);   // under the rows
   };
   let facts = null;
+  const stopHome = document.createElement('div');
   const paintFacts = (info) => {
     if (info && 'owns' in info) {
       if (!facts) {
         facts = document.createElement('div');
         facts.className = 'rd-run-facts';
         if (agents) agents.before(facts); else wrap.appendChild(facts);
+        facts.before(stopHome);
       }
+      mountRunStopHome(stopHome, runStopHomeModel(info, { plain: stopLead.plain() }));   // run 10 (D6)
       mountRunFacts(facts, info);
     }
     paintAgents(info);
@@ -33490,8 +33494,9 @@ function buildRdOverview(sec, ctx) {
   // Shaper small runs D2 (D16): the run's facts host is made only once a /slice answer carries `owns` (a marked feature,
   // flag on), so every other Overview keeps dev's DOM. The facts and the Agents rows' detail paint from the same answer.
   let facts = null;
+  const stopHome = document.createElement('div');   // run 10 (D6): a stopped run's stop line, first in the facts area
   const ensureFactsHost = () => {
-    if (!facts) { facts = document.createElement('div'); facts.className = 'rd-run-facts'; agents.before(facts); }
+    if (!facts) { facts = document.createElement('div'); facts.className = 'rd-run-facts'; agents.before(facts); facts.before(stopHome); }
     return facts;
   };
   let last = ctx;
@@ -33522,8 +33527,8 @@ function buildRdOverview(sec, ctx) {
     last = c;
     rdOvStateBanner(banner, c.run);
     const info = flagOn('shaperSmallRuns') && c.run.pipelineId ? sliceInfoFor(c.run.pipelineId, repaint) : null;
-    if (info && 'owns' in info) mountRunFacts(ensureFactsHost(), info);
-    else if (facts && info) mountRunFacts(facts, null);
+    if (info && 'owns' in info) { mountRunFacts(ensureFactsHost(), info); mountRunStopHome(stopHome, runStopHomeModel(info, { plain: stopLead.plain() })); }
+    else if (facts && info) { mountRunFacts(facts, null); mountRunStopHome(stopHome, null); }
     paintAgents(c.run, info);
     paintRdChecklists(checklists, c.run);
     paintRunSkills(skills, c.run.skillMount);

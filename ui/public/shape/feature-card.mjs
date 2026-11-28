@@ -57,7 +57,9 @@ function controlsOf(view, cur, m) {
       asks: (m && asks(m)) || cur.state === 'approval' || cur.state === 'questions' } : null,
     ...(resumeAfter !== null ? { resumeAfter } : {}),
     ...(resumeHeld !== null ? { resumeHeld } : {}),
-    ...(describe ? { describe: true, haltedRun: view.halted ? { index: view.halted.index, state: view.halted.state } : null } : {}),
+    ...(describe ? { describe: true, haltedRun: view.halted ? { index: view.halted.index, state: view.halted.state } : null,
+      // Run 10 (D7): a halted Verifier check with no halted run is the Verifier stopped stop.
+      verifyHalted: active && !view.halted && !!view.verify && view.verify.state === 'halted' } : {}),
   };
 }
 
@@ -172,7 +174,8 @@ function shipDetail(view) {
   return 'Ready to ship';
 }
 /** C5: a stopped or failed Verifier run's line: the card's Resume starts a fresh check (resumeFeature). */
-const VERIFY_HALTED = 'The Verifier stopped · Resume checks again';
+const VERIFY_STOPPED = 'The Verifier stopped';
+const VERIFY_HALTED = `${VERIFY_STOPPED} · Resume checks again`;
 const VERIFY_WAIT = Object.freeze({ verifying: 'The Verifier is checking the feature', gaps: 'The Verifier found a gap', asking: 'The Verifier waits for your answer',
   paused: 'The Verifier is paused', halted: VERIFY_HALTED, clean: 'Worca is finishing a run', accepted: 'Worca is finishing a run' });
 /** Why a small-runs feature whose runs are done cannot ship yet (featureView's `ship.ready` is false), for the feature
@@ -296,7 +299,10 @@ export function oneCardModel({ own = null, card = null, snapOf = () => null } = 
   const vx = verify ? { verify, word: confirm ? ICON_WORD.ask : heldShip ? ICON_WORD.scheduled : VERIFY_WORDS[verify.state] || null } : {};
   // Slice 7 (D5): S8 leads with the feature's state line and keeps its runs-done figure after it.
   const stateLine = state === 'S8' ? featureStateLine(view, { snapOf }) : null;
-  const line = verify && verify.state === 'halted' && state === 'S8' ? VERIFY_HALTED : stateLine ? `${stateLine} · ${detail}` : detail;
+  // Run 10 (decision 11): while the Verifier stopped stop draws (a marked, active feature with no halted run), the line
+  // names no Resume button that is not there.
+  const stopDraws = describesRunStops(view) && view.status === 'active' && !view.halted;
+  const line = verify && verify.state === 'halted' && state === 'S8' ? (stopDraws ? VERIFY_STOPPED : VERIFY_HALTED) : stateLine ? `${stateLine} · ${detail}` : detail;
   const need = Array.isArray(view && view.asks) ? { need: stopLinesOf(view, { snapOf }).length } : {};
   // Small runs C4 (D17): the requirement change the Build step's notice shows, while its landing run is not done.
   return { state, step, detail: line, question, receipts: base.log, runs: !!view, kindWord: FEATURE_KIND, base, change: (view && view.change) || null, ...vx, ...need };

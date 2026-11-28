@@ -405,6 +405,12 @@ a.rd-crumb:hover{color:var(--ink);text-decoration:underline;}
 /* Small runs C2: the Overview's Agents section (.srows rows) sits like the Perspective checklists above. D2: so does the
    run's facts box (Starts from, Owns) above it. */
 .run-agents,.run-facts{margin:12px 0;gap:6px;padding-top:0;}
+/* Run 10 (D6): a stopped run's stop line, first in the facts: its title, then one link to where it is answered; no buttons. */
+.stop-home{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:12px 0 0;}
+.stop-home-title{font-weight:600;}
+/* Run 10 (D5): the gap question's off main reads off, as the Requirements card's off Agree (buttons-component.css). */
+.qpanel[data-kind="gaps"] .stopa-main[aria-disabled="true"]{opacity:.45;cursor:not-allowed;}
+.qpanel[data-kind="gaps"] .stopa-main[aria-disabled="true"]:hover{background-color:var(--ink);}
 .shape-cl-title{font-size:13px;margin:0;color:var(--ink-2);}
 .shape-cl-cycle{border:1px solid var(--line);border-radius:var(--r-ctrl);padding:6px 10px;background:var(--panel);
   display:flex;flex-direction:column;align-items:flex-start;gap:6px;}

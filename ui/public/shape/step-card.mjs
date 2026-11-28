@@ -317,7 +317,9 @@ function renderStopCard(panel, pq, deps) {
       err.hidden = false;
       panel.appendChild(err);
     }
-    const q = buildGapQuestion(doc, stop, { submit: deps.submit });
+    // Run 10 (D5): described, the main button follows the picks (src/shared/shape/verifier.mjs).
+    const describe = desc ? (picks) => describeStop(stop, { plain: !!deps.plain, picks }) : null;
+    const q = buildGapQuestion(doc, stop, { submit: deps.submit, describe });
     panel.__gaps = q;                                       // app.js: a 422's marks land under their gaps
     panel.appendChild(q);
     return;

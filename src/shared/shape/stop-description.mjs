@@ -16,6 +16,8 @@
 import { OUTLINE_FINDINGS_LINE } from './run-stops.mjs';
 import { resumeLabel, heldResumeTitle } from './run-status.mjs';
 import { STEP_DESCRIBERS } from './step-stops.mjs';
+import { VERIFIER_DESCRIBERS } from './verifier.mjs';
+import { SHIP_DESCRIBERS } from './ship-stops.mjs';
 
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 const count = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -224,8 +226,12 @@ export const STOP_DESCRIBERS = new Map([
     match: (stop) => stop.reason === 'stopped' && Number.isInteger(stop.run),
     describe: describeStopped,
   }],
+  // Run 10: the Verifier's gaps question and its stopped check (verifier.mjs).
+  ...VERIFIER_DESCRIBERS,
   // Slice 9: the Start, Requirements, Prototype and Split steps (step-stops.mjs).
   ...STEP_DESCRIBERS,
+  // Run 10: the Ship rows (ship-stops.mjs); the Ship card adopts them in a later run.
+  ...SHIP_DESCRIBERS,
 ]);
 
 const STOPPED_STATES = new Set(['stopped', 'error', 'failed']);
@@ -249,14 +255,15 @@ export function stoppedRunStop(halted, { resumeAfter = null, resumeHeld = null, 
 
 /**
  * The stop's description for a reader: `plain` for a plain-register lead, `runTitle` the run's own title, `check` the
- * plan check the stop was made from (null: it could not run). Null for a non-object stop or one no describer matches.
+ * plan check the stop was made from (null: it could not run), `picks` the Verifier gaps' picks (gap id → {answer, text};
+ * null: Worca's pick for every gap). Null for a non-object stop or one no describer matches.
  * @returns {{key:string, title:string, body:string|null, main:{label:string,value:string}|null, then:string|null,
  *   other:{label:string,value:string,offReason?:string}|null, offReason:string|null}|null}
  */
-export function describeStop(stop, { plain = false, runTitle = '', check = null } = {}) {
+export function describeStop(stop, { plain = false, runTitle = '', check = null, picks = null } = {}) {
   if (!stop || typeof stop !== 'object') return null;
   for (const [, d] of STOP_DESCRIBERS) {
-    if (d.match(stop)) return d.describe(stop, { plain: plain === true, runTitle, check });
+    if (d.match(stop)) return d.describe(stop, { plain: plain === true, runTitle, check, picks });
   }
   return null;
 }

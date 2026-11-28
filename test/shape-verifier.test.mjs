@@ -515,3 +515,151 @@ test("s11 verifierRunTitle: a title that starts with 'Verifier', with the round 
   assert.equal(V.verifierRunTitle('Sign-up', 2), 'Verifier · Sign-up · round 2');
   for (const round of [undefined, null, 0, -1, 1.5, 'x']) assert.equal(V.verifierRunTitle('Sign-up', round), 'Verifier · Sign-up', String(round));
 });
+
+// ── Run 10 (D5, D7, R-ux-6): the two Verifier rows of brief D7 on the shared stop description ─────────────────────────
+// The module is imported inside each test, so each row fails on its own until its describer exists.
+const stopWords = () => import('../src/shared/shape/stop-description.mjs');
+const WORDINGS = [['technical', false], ['plain', true]];
+const gapIds = ['R-po-2', 'R-ux-1', 'R-qa-3'];
+const rowStop = (n, over = {}) => verifyStop({ gaps: gapIds.slice(0, n).map((id) => ({ id, why: `${id} is missing` })), round: 1,
+  texts: { 'R-po-2': 'People export every run', 'R-ux-1': 'The list is dense', 'R-qa-3': 'Exports are checked' }, ...over });
+/** Picks as the gap question holds them: gap id → {answer, text}. */
+const picksOf = (...answers) => Object.fromEntries(answers.map(([answer, text = ''], i) => [gapIds[i], { answer, text }]));
+const SHIP = ['ship', 'covered by a later feature'];
+const CHANGED = ['change', 'People export open runs'];
+const FIXED = ['fix'];
+const WHY_FIRST = 'Why it can ship as is first';
+const TEXT_FIRST = 'The requirement as it should read first';
+
+/** The row `picks` reads in one wording, through the real registry. */
+async function gapRow(stop, picks, plain) {
+  const { describeStop } = await stopWords();
+  const d = describeStop(stop, { plain, ...(picks ? { picks } : {}) });
+  assert.ok(d, 'the Verifier gaps stop is described');
+  return d;
+}
+
+const GAP_ROWS = [
+  { name: 'one fix', picks: [FIXED], main: 'Add 1 fix run, then check again',
+    then: 'the fix run starts without asking; the Verifier checks again.' },
+  { name: 'two fixes', picks: [FIXED, FIXED], main: 'Add 2 fix runs, then check again',
+    then: 'the fix runs start without asking; the Verifier checks again.' },
+  { name: 'one ships', picks: [SHIP], main: 'Ship with 1 gap', then: 'the gap is listed at Ship with your reason. Nothing starts.' },
+  { name: 'one changes', picks: [CHANGED], main: 'Change R-po-2, then check again', plainMain: 'Change it, then check again',
+    then: 'a change run builds the new text; the Verifier checks again.' },
+  { name: 'one fix and one ships', picks: [FIXED, SHIP], main: 'Add 1 fix run, ship 1 gap, then check again',
+    then: 'the fix run starts without asking; the Verifier checks again. The gap is listed at Ship with your reason.' },
+  { name: 'one ships, then one fix (the parts keep the order fix, ship, change)', picks: [SHIP, FIXED],
+    main: 'Add 1 fix run, ship 1 gap, then check again',
+    then: 'the fix run starts without asking; the Verifier checks again. The gap is listed at Ship with your reason.' },
+];
+
+for (const row of GAP_ROWS) {
+  test(`D7 Verifier gaps, ${row.name}: title, main, Then and no other button, in both wordings`, async () => {
+    const stop = rowStop(row.picks.length);
+    const k = row.picks.length;
+    for (const [wording, plain] of WORDINGS) {
+      const d = await gapRow(stop, picksOf(...row.picks), plain);
+      assert.equal(d.key, 'verifier-gaps', wording);
+      assert.equal(d.title, `Your turn: answer ${k} ${k === 1 ? 'gap' : 'gaps'}`, wording);
+      assert.equal(d.body, stop.text, `${wording}: the stop's own text is the body`);
+      assert.deepEqual(d.main, { label: (plain && row.plainMain) || row.main, value: 'answer' }, wording);
+      assert.equal(d.then, row.then, wording);
+      assert.equal(d.other, null, wording);
+      assert.equal(d.offReason, null, wording);
+    }
+  });
+}
+
+test('D7 Verifier gaps: with no picks every gap reads as Worca\'s pick, a fix run', async () => {
+  const stop = rowStop(2);
+  for (const [wording, plain] of WORDINGS) {
+    const d = await gapRow(stop, null, plain);
+    assert.equal(d.main.label, 'Add 2 fix runs, then check again', wording);
+    assert.equal(d.then, 'the fix runs start without asking; the Verifier checks again.', wording);
+    assert.equal(d.offReason, null, wording);
+  }
+});
+
+test('D5: several changed requirements are counted: ids in the technical form, a count in the plain one', async () => {
+  const picks = picksOf(CHANGED, ['change', 'One line per run']);
+  const technical = await gapRow(rowStop(2), picks, false);
+  assert.match(technical.main.label, /^Change R-po-2(?:,| and) R-ux-1, then check again$/);
+  assert.equal((await gapRow(rowStop(2), picks, true)).main.label, 'Change 2 requirements, then check again');
+});
+
+test('D5: inside a mixed label the change part is lowercase, and plain wording names no id', async () => {
+  const picks = picksOf(FIXED, CHANGED);
+  assert.equal((await gapRow(rowStop(2), picks, false)).main.label, 'Add 1 fix run, change R-ux-1, then check again');
+  assert.equal((await gapRow(rowStop(2), picks, true)).main.label, 'Add 1 fix run, change the requirement, then check again');
+});
+
+test('D5 (R-ux-6): the main is off, with its reason and no Then, until every pick has its text', async () => {
+  const cases = [
+    ['a ship with no reason', [['ship', '']], WHY_FIRST],
+    ['a ship with a blank reason', [['ship', '   ']], WHY_FIRST],
+    ['a change with a blank text', [['change', '  ']], TEXT_FIRST],
+    ['the first gap lacking its text, in gap order', [['change', ''], ['ship', '']], TEXT_FIRST],
+    ['the same the other way round', [['ship', ''], ['change', '']], WHY_FIRST],
+    ['a fix beside a ship with no reason', [FIXED, ['ship', '']], WHY_FIRST],
+  ];
+  for (const [name, picks, reason] of cases) {
+    for (const [wording, plain] of WORDINGS) {
+      const d = await gapRow(rowStop(picks.length), picksOf(...picks), plain);
+      assert.equal(d.offReason, reason, `${name}, ${wording}`);
+      assert.equal(d.then, null, `${name}, ${wording}: no Then while off`);
+      assert.equal(d.main.value, 'answer', `${name}: the main stays, off`);
+    }
+  }
+  const on = await gapRow(rowStop(2), picksOf(SHIP, CHANGED), false);
+  assert.equal(on.offReason, null, 'every pick has its text');
+});
+
+test('D5: gaps Away mode already answered are not counted in the title', async () => {
+  const stop = verifyStop({ gaps: [{ id: 'R-po-2', why: 'no email', kind: 'judgement' }], round: 1,
+    decided: [{ id: 'R-po-1', answer: 'fix', by: 'away' }] });
+  for (const [wording, plain] of WORDINGS) {
+    const d = await gapRow(stop, null, plain);
+    assert.equal(d.title, 'Your turn: answer 1 gap', wording);
+    assert.equal(d.main.label, 'Add 1 fix run, then check again', wording);
+  }
+});
+
+test('D5: the gaps description posts nothing of its own: main names the stop\'s one answer option', async () => {
+  const stop = rowStop(1);
+  const d = await gapRow(stop, null, false);
+  assert.deepEqual(stop.options.find((o) => o.value === d.main.value)?.payload, { decision: 'answer' });
+});
+
+test('verifierStoppedStop: only a halted Verifier check is a stop, with the one resume option', () => {
+  assert.equal(typeof V.verifierStoppedStop, 'function', 'verifier.mjs exports verifierStoppedStop');
+  assert.deepEqual(V.verifierStoppedStop({ state: 'halted', pipelineId: 'pv' }),
+    { reason: 'verifier-stopped', run: null, node: 'n_verify', options: [{ value: 'resume' }] });
+  for (const verify of [null, undefined, {}, ...V.VERIFY_VIEW_STATES.filter((s) => s !== 'halted').map((state) => ({ state }))]) {
+    assert.equal(V.verifierStoppedStop(verify), null, JSON.stringify(verify));
+  }
+});
+
+test('D7 Verifier stopped: title, body, main, Then and no other button, the same in both wordings', async () => {
+  assert.equal(typeof V.verifierStoppedStop, 'function', 'verifier.mjs exports verifierStoppedStop');
+  const { describeStop } = await stopWords();
+  const stop = V.verifierStoppedStop({ state: 'halted', pipelineId: 'pv' });
+  for (const [wording, plain] of WORDINGS) {
+    assert.deepEqual(describeStop(stop, { plain }), {
+      key: 'verifier-stopped',
+      title: 'Your turn: the Verifier stopped',
+      body: 'The check did not finish. Nothing is added or shipped until it runs again.',
+      main: { label: 'Run the Verifier check again', value: 'resume' },
+      then: 'a fresh check starts.',
+      other: null,
+      offReason: null,
+    }, wording);
+  }
+});
+
+test('VERIFIER_DESCRIBERS: the two Verifier rows, gaps then stopped, and the registry reads them', async () => {
+  assert.ok(Array.isArray(V.VERIFIER_DESCRIBERS), 'verifier.mjs exports VERIFIER_DESCRIBERS');
+  assert.deepEqual(V.VERIFIER_DESCRIBERS.map(([key]) => key), ['verifier-gaps', 'verifier-stopped']);
+  const { STOP_DESCRIBERS } = await stopWords();
+  for (const [key, entry] of V.VERIFIER_DESCRIBERS) assert.equal(STOP_DESCRIBERS.get(key), entry, key);
+});

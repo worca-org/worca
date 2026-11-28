@@ -298,7 +298,7 @@ test('R-qa-10: a run held for its turn: Resume is aria-disabled with the reason 
   assert.deepEqual(t.acted, []);
 });
 
-test('a paused run is not a stop, and a halted Verifier has no run: both keep today\'s Resume', () => {
+test('a paused run is not a stop, and a halt with no run and no halted Verifier names none: both keep today\'s Resume', () => {
   for (const haltedRun of [{ index: 5, state: 'paused' }, null]) {
     const t = mountActions(HALTED({ describe: true, haltedRun }));
     assert.equal(t.$$('.stopa-actions, .ask-mcard-title').length, 0, JSON.stringify(haltedRun));
@@ -369,13 +369,81 @@ test('view to DOM: a marked view with a failed run 5 carries it as haltedRun and
   assert.equal(mountActions(c).$('.ask-mcard-title')?.textContent, 'Your turn: run 5 stopped');
 });
 
-test('view to DOM: a marked view whose only halt is the Verifier has haltedRun null and today\'s Resume', () => {
+test('view to DOM: a marked view whose only halt is the Verifier has haltedRun null and draws the Verifier stopped stop', () => {
   const c = controlsOf(VERIFY_VIEW());
   assert.equal(c.halted, true);
   assert.equal(c.haltedRun, null);
+  assert.equal(c.verifyHalted, true);
   const t = mountActions(c);
-  assert.equal(t.$('[data-act="feature-resume"]')?.textContent, 'Resume');
-  assert.equal(t.$$('.stopa-actions').length, 0);
+  assert.equal(t.$('.ask-mcard-title')?.textContent, 'Your turn: the Verifier stopped');
+  assert.equal(t.$('.shape-feature-held.stopa-block .stopa-main')?.textContent, 'Run the Verifier check again');
+  assert.equal(t.$$('.stopa-actions').length, 1);
+  assert.deepEqual(t.texts(), ['Run the Verifier check again', 'Re-plan the rest'], 'the footer\'s Resume is left out');
+});
+
+// ── run 10 (D7, R-qa-11): the halted Verifier's stop on the feature controls ────────────────────────────────────────
+const VERIFY_BODY = 'The check did not finish. Nothing is added or shipped until it runs again.';
+
+test('D7 Verifier stopped: title, body, main and Then in both wordings, no other button; main is today\'s Resume', async () => {
+  for (const wording of ['technical', 'plain']) {
+    const c = controlsOf(VERIFY_VIEW());
+    const t = mountActions(c, { deps: { plain: wording === 'plain' } });
+    assert.equal(t.$('.ask-mcard-title')?.textContent, 'Your turn: the Verifier stopped', wording);
+    assert.equal(times(t.host, VERIFY_BODY), 1, `${wording}: the body once`);
+    assert.equal(t.$('.stopa-main')?.textContent, 'Run the Verifier check again', wording);
+    assert.equal(t.$('.stopa-then')?.textContent, 'Then: a fresh check starts.', wording);
+    assert.equal(t.$$('.stopa-other').length, 0, `${wording}: no other button`);
+    assert.equal(t.$$('.btn-primary').length, 1, wording);
+    assert.equal(t.$('.stopa-main').dataset.act, 'feature-resume', `${wording}: today's control, so focus follows it`);
+    assert.ok(t.$('[data-act="feature-more"]'), 'the ⋯ stays');
+    t.$('.stopa-main').click();
+    await settle(); await settle();
+    assert.deepEqual(t.acted, [['resume', null]], wording);
+    assert.deepEqual(t.acted, await todays(c, 'feature-resume'), `${wording}: today's Resume`);
+  }
+});
+
+test('D7 Verifier stopped: Re-plan the rest stays where it is, and a refused resume says why under the stop', async () => {
+  const c = controlsOf(VERIFY_VIEW({ open: true }));
+  const t = mountActions(c, { reply: { ok: false, error: 'the check is still locked' } });
+  assert.deepEqual(t.texts().sort(), ['Re-plan the rest', 'Run the Verifier check again']);
+  assert.ok(t.$('[data-act="feature-replan"]'));
+  assert.equal(t.$$('.stopa-block [data-act="feature-replan"]').length, 0, 'not part of the stop');
+  t.$('.stopa-main').click();
+  await settle(); await settle();
+  assert.equal(t.$('.shape-feature-err').textContent, 'the check is still locked');
+  assert.equal(t.$('.shape-feature-err').hidden, false);
+  assert.deepEqual(mountActions(controlsOf(VERIFY_VIEW({ open: false }))).texts(), ['Run the Verifier check again'], 'nothing left to re-plan');
+});
+
+test('D7 Verifier stopped: a halted run wins, so only one stop draws', () => {
+  const c = controlsOf(FAILED_VIEW({ verify: { state: 'halted', pipelineId: 'pv' } }));
+  assert.equal(c.verifyHalted, false);
+  const t = mountActions(c);
+  assert.equal(t.$$('.stopa-block').length, 1);
+  assert.equal(t.$('.ask-mcard-title').textContent, 'Your turn: run 5 stopped');
+});
+
+test('D7 Verifier stopped: only a halted check of an active feature is the stop', () => {
+  for (const [name, view] of Object.entries({
+    paused: VERIFY_VIEW({ verify: { state: 'paused', pipelineId: 'pv' } }),
+    asking: VERIFY_VIEW({ verify: { state: 'asking', pipelineId: 'pv' } }),
+    'not active': VERIFY_VIEW({ status: 'done' }),
+    'no check': VERIFY_VIEW({ verify: null }),
+  })) {
+    const c = controlsOf(view);
+    assert.equal(c.verifyHalted, false, name);
+    assert.equal(mountActions(c).host.textContent.includes('the Verifier stopped'), false, name);
+  }
+});
+
+test('D7 Verifier stopped: an open stop question, or a host whose own footer draws Resume, keeps the block out', () => {
+  const c = controlsOf(VERIFY_VIEW());
+  const open = mountActions(c, { options: { stopOpen: true } });
+  assert.equal(open.$$('.stopa-block').length, 0);
+  const own = mountActions(c, { options: { omit: ['resume'] } });
+  assert.equal(own.$$('.stopa-block').length, 0);
+  assert.deepEqual(own.texts(), ['Re-plan the rest'], 'the Resume shows once, on the host\'s footer');
 });
 
 test('view to controls: an unmarked view carries none of describe, haltedRun or held.runs', () => {
@@ -384,6 +452,7 @@ test('view to controls: an unmarked view carries none of describe, haltedRun or 
     const c = controlsOf(bare);
     assert.equal('describe' in c, false);
     assert.equal('haltedRun' in c, false);
+    assert.equal('verifyHalted' in c, false);
     assert.deepEqual(c.held, bare.held ? { index: 7, reason: CLASH } : null);
   }
 });
@@ -401,6 +470,8 @@ function mountList(extra = {}) {
   const lines = stopLinesOf({ asks: [FAILED_ASK], slices: [{ index: 5, state: 'error' }] });
   const paint = () => paintStopList(doc, host, lines, deps);
   paint();
+  // Run 10 (D10): a described failed line paints closed; press it open before its body is read.
+  if (extra.describe) host.querySelector('li[data-run="5"] button.chat-rc-stop-line')?.click();
   const body = () => host.querySelector('li[data-run="5"] .chat-rc-stop-body');
   return { doc, host, log, paint, body, $: (s) => body().querySelector(s), answer: (r) => answers.shift()(r) };
 }

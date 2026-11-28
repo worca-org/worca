@@ -5,11 +5,16 @@
 // under the gap it names. Pure: DOM only through `doc`. The stop's words are src/shared/shape/verifier.mjs's.
 // Slice 10 (D12): the gaps Away mode already answered read as `.meta` lines above the questions (no answers of their
 // own), and a gap held for the person says why under its title.
+// Run 10 (D5): with `describe` (a flag-started feature) the question draws the stop anatomy (stop-anatomy.mjs): the
+// stop's text is its body line, and the one main button follows the picks and names them ("Add 1 fix run, ship 1 gap,
+// then check again"). It is aria-disabled with the reason, never `disabled`, until every pick has its text, and busy
+// while sending. The posted body is the same.
 import { buildChatQuestion } from '../chat/question.mjs';
 import { ANSWERED_BY_WORDS } from '../../../src/shared/shape/verifier.mjs';
 import { CONFIRM_REASON_MAX } from '../../../src/shared/shape/ship-ledger.mjs';
 import { CHANGE_TEXT_MAX } from '../../../src/shared/shape/req-change.mjs';
 import { errLine } from './step-card.mjs';
+import { renderStopActions } from './stop-anatomy.mjs';
 
 const SEND_FAILED = 'Answer not sent';
 const REASON_HINT = 'Why it can ship as is';
@@ -19,9 +24,10 @@ const blank = (v) => !String(v || '').trim();
 /**
  * `stop` = verifyStop's (form 'gaps'); `submit(payload)` resolves true, or the refusal (a string) / false.
  * → HTMLElement (the question; its panel is `.qpanel[data-kind=gaps]`), with `setErrors(errors)` for a 422's
- * `[{path: 'answers.R-po-2', message}]`.
+ * `[{path: 'answers.R-po-2', message}]`. `describe(picks)` (gap id → {answer, text}) gives the shared description, or null
+ * for today's "Send answers".
  */
-export function buildGapQuestion(doc, stop, { submit, busy = false } = {}) {
+export function buildGapQuestion(doc, stop, { submit, busy = false, describe = null } = {}) {
   const h = (tag, cls, text) => {
     const n = doc.createElement(tag);
     if (cls) n.className = cls;
@@ -33,9 +39,19 @@ export function buildGapQuestion(doc, stop, { submit, busy = false } = {}) {
   const sendOpt = (Array.isArray(stop.options) ? stop.options : [])[0] || { label: 'Send answers' };
   let picks = new Map(gaps.map((g) => [g.id, stop.pick]));
   let sending = !!busy;
+  let rows = [];
+  /** The picks as the shared description reads them: each gap's answer and the text that answer needs. */
+  const pickTexts = () => Object.fromEntries(gaps.map((g) => {
+    const answer = picks.get(g.id);
+    const r = rows.find((x) => x.g.id === g.id);
+    const text = !r ? '' : answer === 'ship' ? r.reason.value : answer === 'change' ? r.text.value : '';
+    return [g.id, { answer, text }];
+  }));
+  const first = typeof describe === 'function' ? describe(pickTexts()) : null;
 
   const q = buildChatQuestion(doc, {
-    id: 'stop-gaps', heading: stop.head, head: false, numbers: false, foot: false,
+    // Described, the step head carries the title: the heading only names the section (aria-label).
+    id: 'stop-gaps', heading: first ? first.title : stop.head, head: false, numbers: false, foot: false,
     questions: gaps.map((g) => ({ id: g.id, text: g.id, why: g.why, options: answers.map((a) => ({ value: a.value, label: a.label, sub: a.sub })) })),
     preset: new Map(gaps.map((g) => [g.id, stop.pick])),
     submitLabel: () => sendOpt.label,
@@ -46,10 +62,11 @@ export function buildGapQuestion(doc, stop, { submit, busy = false } = {}) {
   panel.dataset.kind = 'gaps';
   const decided = Array.isArray(stop.decided) ? stop.decided : [];
   panel.prepend(...decided.map((a) => h('div', 'qwhy meta', `${a.id} → fix · ${ANSWERED_BY_WORDS.away}`)));
+  if (first && first.body) panel.prepend(h('div', 'qwhy', first.body));
 
   /** A field types: a letter in it is never an answer's key (buildChatQuestion's panel keys). */
   const typing = (el) => { el.addEventListener('keydown', (e) => e.stopPropagation()); el.addEventListener('input', paint); return el; };
-  const rows = gaps.map((g) => {
+  rows = gaps.map((g) => {
     const block = [...panel.querySelectorAll('.qblock')].find((b) => b.dataset.q === g.id);
     if (typeof g.hold === 'string' && g.hold) block.querySelector('.qtext')?.appendChild(h('span', 'qwhy', `Held for you: ${g.hold}`));
     const reason = typing(h('input', 'input input-sm'));
@@ -62,13 +79,18 @@ export function buildGapQuestion(doc, stop, { submit, busy = false } = {}) {
     block.append(reason, text, err);
     return { g, block, reason, text, err };
   });
-  const foot = h('div', 'qpanel-foot plan-actions');
   const footErr = errLine(doc);
-  const go = h('button', 'btn btn-primary', sendOpt.label);
-  go.type = 'button';
-  go.dataset.qpanelSubmit = '';
-  foot.appendChild(go);
-  panel.append(footErr, foot);
+  let go = null;
+  let actions = null;
+  if (first) panel.append(footErr);
+  else {
+    const foot = h('div', 'qpanel-foot plan-actions');
+    go = h('button', 'btn btn-primary', sendOpt.label);
+    go.type = 'button';
+    go.dataset.qpanelSubmit = '';
+    foot.appendChild(go);
+    panel.append(footErr, foot);
+  }
 
   const say = (el, msg) => { el.textContent = msg; el.hidden = !msg; };
   const clearErrors = () => { for (const r of rows) say(r.err, ''); say(footErr, ''); };
@@ -89,7 +111,27 @@ export function buildGapQuestion(doc, stop, { submit, busy = false } = {}) {
       r.reason.disabled = sending; r.text.disabled = sending;
     }
     for (const t of panel.querySelectorAll('.qopt')) t.disabled = sending;
-    go.disabled = sending || !complete();
+    if (first) paintActions();
+    else go.disabled = sending || !complete();
+  }
+  /** The described action row, rebuilt from the picks; the focus moves only when the old main had it. */
+  function paintActions() {
+    const desc = describe(pickTexts()) || first;
+    const had = !!actions && doc.activeElement === actions.querySelector('.stopa-main');
+    const row = renderStopActions(doc, desc, { onMain: send });
+    const main = row.querySelector('.stopa-main');
+    if (main) {
+      main.dataset.qpanelSubmit = '';
+      if (sending) {                                         // busy, not blocked: no reason; focus stays (no `disabled`)
+        main.setAttribute('aria-disabled', 'true');
+        main.setAttribute('aria-busy', 'true');
+        main.removeAttribute('title');
+        main.removeAttribute('aria-description');
+      }
+    }
+    if (actions) actions.replaceWith(row); else panel.appendChild(row);
+    actions = row;
+    if (had && main) main.focus();
   }
   const payload = () => ({ decision: 'answer', answers: rows.map(({ g, reason, text }) => {
     const v = picks.get(g.id);
@@ -97,8 +139,7 @@ export function buildGapQuestion(doc, stop, { submit, busy = false } = {}) {
     if (v === 'change') return { id: g.id, answer: 'change', text: text.value.replace(/\s+/g, ' ').trim() };
     return { id: g.id, answer: 'fix' };
   }) });
-  go.addEventListener('click', (e) => {
-    e.stopPropagation();
+  function send() {
     if (sending || !complete()) return;
     clearErrors();
     sending = true;
@@ -113,7 +154,8 @@ export function buildGapQuestion(doc, stop, { submit, busy = false } = {}) {
         else if (!marked) show(SEND_FAILED);
         paint();
       }, (err) => { sending = false; show((err && err.message) || SEND_FAILED); paint(); });
-  });
+  }
+  if (go) go.addEventListener('click', (e) => { e.stopPropagation(); send(); });
 
   paint();
   q.el.setErrors = (errors) => {

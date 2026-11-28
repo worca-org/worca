@@ -117,3 +117,25 @@ test('it runs sandboxed: a temp HOME and WORCA_HOME, the mock engine and the fla
   assert.doesNotMatch(src, /process\.env\.PORT\b/);
   assert.match(src, /'--remote-debugging-port=0'/);
 });
+
+// Run 10 (R-qa-4): the Verifier's rows and a stopped run's page and panel (D6) are proof scenarios too.
+test('it shoots the Verifier scenarios, seeded as the gap question and a halted check', () => {
+  const src = source();
+  assert.deepEqual(missingFrom(src, [
+    ['VERIFIER_SCENARIOS', /\bVERIFIER_SCENARIOS\b/],
+    ...['gap-fix', 'gap-ship', 'gap-change'].map((s) => [`scenario ${s}`, quoted(s)]),
+    ['a gap stop built by verifyStop', /\bverifyStop\b/],
+    ['a halted check', /['"`]halted['"`]/],
+  ]), []);
+});
+
+test('it pairs them, and the stopped run\'s page and panel, with their stills', () => {
+  const src = source();
+  const stills = ['D-verifier-gap-fix', 'D-verifier-gap-ship', 'D-verifier-gap-change', 'D-verifier-stopped'];
+  assert.deepEqual(missingFrom(src, [
+    ...stills.map((s) => [`still ${s}`, new RegExp(s)]),
+    ['the stopped run\'s line on its page and panel', /\.stop-home/],
+    ['its link', /rd-fact-link/],
+    ['the recorded differences', /recorded differences/i],
+  ]), []);
+});

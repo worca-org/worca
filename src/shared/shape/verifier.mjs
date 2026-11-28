@@ -390,3 +390,78 @@ export function verifierRunTitle(featureTitle, round) {
   const base = `Verifier · ${featureTitle}`;
   return Number.isInteger(round) && round > 0 ? `${base} · round ${round}` : base;
 }
+
+// ── Run 10 (D5, D7): the Verifier's two stops on the shared description (stop-description.mjs spreads
+// VERIFIER_DESCRIBERS into STOP_DESCRIBERS). The gaps' main button follows the per-gap picks and names them; it is off,
+// with the reason, until every pick has the text it needs. A button names an option by `value`, never a payload.
+
+/** The halted Verifier check (featureView.verify) as a stop-shaped input; null for any other state. */
+export function verifierStoppedStop(verify) {
+  if (!verify || verify.state !== 'halted') return null;
+  return { reason: 'verifier-stopped', run: null, node: 'n_verify', options: [{ value: 'resume' }] };
+}
+
+const isBlank = (v) => !String(v || '').trim();
+const GAP_OFF = Object.freeze({ ship: 'Why it can ship as is first', change: 'The requirement as it should read first' });
+const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** One gap's pick: `picks[id]` ({answer, text}), else Worca's pick with no text. */
+function pickOf(stop, picks, id) {
+  const p = picks && typeof picks === 'object' ? picks[id] : null;
+  const answer = p && GAP_ANSWER_VALUES.has(p.answer) ? p.answer : stop.pick;
+  return { answer, text: p && typeof p.text === 'string' ? p.text : '' };
+}
+
+/** The change part of the main label: ids in the technical form, "it" or a count in the plain one. */
+function changePart(ids, plain, mixed) {
+  if (!plain) return `${mixed ? 'change' : 'Change'} ${joinNames(ids)}`;
+  if (ids.length === 1) return mixed ? 'change the requirement' : 'Change it';
+  return `${mixed ? 'change' : 'Change'} ${ids.length} requirements`;
+}
+
+function describeGaps(stop, { plain, picks }) {
+  const gaps = stop.gaps;
+  const chosen = gaps.map((g) => ({ id: g.id, ...pickOf(stop, picks, g.id) }));
+  const ids = (v) => chosen.filter((p) => p.answer === v).map((p) => p.id);
+  const fix = ids('fix').length; const ship = ids('ship').length; const change = ids('change');
+  const lacking = chosen.find((p) => (p.answer === 'ship' || p.answer === 'change') && isBlank(p.text));
+  const offReason = lacking ? GAP_OFF[lacking.answer] : null;
+  const runs = fix > 0 || change.length > 0;
+  let label;
+  if (!runs) label = `Ship with ${plural(ship, 'gap')}`;
+  else {
+    const parts = [
+      fix ? `add ${plural(fix, 'fix run')}` : '',
+      ship ? `ship ${plural(ship, 'gap')}` : '',
+      change.length ? changePart(change, plain, true) : '',
+    ].filter(Boolean);
+    label = parts.length === 1 && change.length ? `${changePart(change, plain, false)}, then check again`
+      : `${capital(parts.join(', '))}, then check again`;
+  }
+  const listed = ship === 1 ? 'the gap is listed at Ship with your reason' : 'the gaps are listed at Ship with your reasons';
+  let then;
+  if (!runs) then = `${listed}. Nothing starts.`;
+  else {
+    const clauses = [
+      fix ? (fix === 1 ? 'the fix run starts without asking' : 'the fix runs start without asking') : '',
+      change.length ? (change.length === 1 ? 'a change run builds the new text' : `${change.length} change runs build the new texts`) : '',
+    ].filter(Boolean);
+    then = `${clauses.join(', ')}; the Verifier checks again.${ship ? ` ${capital(listed)}.` : ''}`;
+  }
+  return {
+    key: 'verifier-gaps', title: `Your turn: answer ${plural(gaps.length, 'gap')}`, body: stop.text ?? null,
+    main: { label, value: 'answer' }, then: offReason ? null : then, other: null, offReason,
+  };
+}
+
+const describeVerifierStopped = () => ({
+  key: 'verifier-stopped', title: 'Your turn: the Verifier stopped',
+  body: 'The check did not finish. Nothing is added or shipped until it runs again.',
+  main: { label: 'Run the Verifier check again', value: 'resume' }, then: 'a fresh check starts.', other: null, offReason: null,
+});
+
+/** The registry entries stop-description.mjs spreads into STOP_DESCRIBERS, after the stopped run. */
+export const VERIFIER_DESCRIBERS = [
+  ['verifier-gaps', { match: (stop) => stop.node === 'n_verify' && stop.form === 'gaps' && Array.isArray(stop.gaps), describe: describeGaps }],
+  ['verifier-stopped', { match: (stop) => stop.reason === 'verifier-stopped', describe: describeVerifierStopped }],
+];

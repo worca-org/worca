@@ -1002,6 +1002,18 @@ Resume for a stopped run that has no failed line. A paused run is not a stop. A 
 "stopped", while its line keeps "Run 5 failed". The Then of a proposed change follows the first proposal, as the fold
 does.
 
+A failed run's line in the stop list paints closed, like an open stop's line, and keeps its short text "Run 5 failed ·
+holds up 6"; it opens on a press to its stop, and a second press closes it. A stopped or failed run's own page and its
+side panel name the stop ("Your turn: run 5 stopped") first in the Overview, with one link to where it is answered (the
+feature's card in Chat, else the feature page) and no buttons. A run that asks keeps its answer buttons there.
+
+The Verifier's two stops have the anatomy too. When a round finds gaps, the gap question keeps one question per gap,
+and its one main button follows your picks and names them: "Add 1 fix run, ship 1 gap, then check again". The parts
+keep the order fix, ship, change. Until every pick has its text, the main button is off, with the reason of the first
+gap that lacks it: "Why it can ship as is first" for a ship with no reason, "The requirement as it should read first"
+for a change with no text. When the Verifier itself stopped, its stop sits in the feature controls, where Resume was,
+and the card's line reads "The Verifier stopped". The answers sent are the same as before.
+
 | Stop | Wording | Title | Main | Other | Then |
 |---|---|---|---|---|---|
 | The plan check did not pass | technical | Your turn: run 3's plan failed 2 of 5 checks | Re-plan run 3 for the 2 failed checks | Build run 3's plan as it is | the Planner rewrites the plan, then the run builds. |
@@ -1030,6 +1042,21 @@ does.
 | | plain | Your turn: start Secrets and the CI send check | Start it now | (none) | it starts and the rest follow. |
 | The run stopped (stopped, error or failed) | technical | Your turn: run 5 stopped | Resume run 5 (Resume after run 4 when it would wait) | Re-plan the rest | run 5 goes on and takes in finished work first. |
 | | plain | Your turn: Secrets and the CI send check stopped | Resume the run | Re-plan the rest | the run goes on and takes in finished work first. |
+| The Verifier found gaps, a fix run each | both | Your turn: answer 2 gaps | Add 2 fix runs, then check again | (none) | the fix runs start without asking; the Verifier checks again. |
+| … one gap ships with a reason | both | Your turn: answer 1 gap | Ship with 1 gap | (none) | the gap is listed at Ship with your reason. Nothing starts. |
+| … one requirement changes | technical | Your turn: answer 1 gap | Change R-po-2, then check again | (none) | a change run builds the new text; the Verifier checks again. |
+| | plain | Your turn: answer 1 gap | Change it, then check again | (none) | a change run builds the new text; the Verifier checks again. |
+| … one fix and one ship | both | Your turn: answer 2 gaps | Add 1 fix run, ship 1 gap, then check again | (none) | the fix run starts without asking; the Verifier checks again. The gap is listed at Ship with your reason. |
+| … a ship with no reason, or a change with no text | both | (as above) | off: Why it can ship as is first, or The requirement as it should read first | (none) | (none while off) |
+| The Verifier stopped | both | Your turn: the Verifier stopped | Run the Verifier check again | (none) | a fresh check starts. |
+
+Under the Verifier stopped title, its body reads "The check did not finish. Nothing is added or shipped until it runs
+again."
+
+Ship rows: the Ship step has its words in the shared description too, for a later run to draw. With requirements left
+to mark it reads "Your turn: mark 2 requirements", and Create PR is off with "Blocked: 2 to mark, 1 note to answer";
+with only notes open, "Your turn: answer 1 note"; when ready, "Your turn: create the PR", then "the branch is pushed and
+one PR opens. No agents run." The Ship card does not draw these words yet: it keeps its own until a later run.
 
 The four feature steps of a run started with the flag (Start, Requirements, Prototype and Split) have the same anatomy.
 Each card keeps its own content (the Effort line and its Estimate row, the role folds, the prototype and its remark

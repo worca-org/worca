@@ -552,6 +552,12 @@ test('C3: a not-started chain run with no stop reads \'waits for run 2\' on the 
     const gaps = m(vw('gaps', [...DONE4, { index: 5, state: 'planned', pipelineId: null, rounds: [], kind: 'change' }]));
     assert.deepEqual([gaps.state, gaps.word, gaps.detail], ['S8', 'Working', '4 of 5 runs done']);
   });
+  // Run 10 (D7, decision 11): while the Verifier stopped stop draws, the status line names no button that is not there.
+  test('run 10: a marked, active feature\'s halted Verifier reads "The Verifier stopped"; the others keep today\'s line', () => {
+    const marked = m({ ...vw('halted'), status: 'active', asks: [] });
+    assert.deepEqual([marked.state, marked.word, marked.detail], ['S8', 'Stopped', 'The Verifier stopped']);
+    assert.equal(m({ ...vw('halted'), status: 'active' }).detail, 'The Verifier stopped · Resume checks again', 'unmarked');
+  });
   test('C5: S9 unchanged without verify; a clean check then a new change run is plain S8 (no word)', () => {
     const plain = vw('clean'); delete plain.verify;
     const s9 = m(plain);
@@ -840,9 +846,12 @@ test('S6 card busy: four lines, 0 step cards, and the slot stays hidden; opening
     const c = s4Card(S6_SLICES, { view: asksView(), controls, snaps });
     assert.deepEqual(stopTexts(c), S6_TEXTS);
     assert.equal(stopTexts(c)[0], 'Run 2 · plan approval · holds up 7, 8, 12, 15, 16');
-    // Slice 8: a marked feature's failed line draws the stopped stop, whose main button names the run.
+    // Slice 8: a marked feature's failed line draws the stopped stop, whose main button names the run. Run 10 (D10):
+    // the line paints closed and opens on a press.
+    assert.equal(stopRow(c, 5).querySelector('.stopa-main'), null, 'closed when painted');
+    openStop(c, 5);
     assert.equal(stopRow(c, 5).querySelector('.stopa-main').textContent, 'Resume run 5');
-    assert.equal(stopCards(c).length, 0, 'no step card while every line is closed');
+    assert.equal(stopCards(c).length, 0, 'no step card: every question line is closed');
     assert.equal(c.built.el.querySelector('.s6-approve'), null);
     assert.equal(qSecOf(c).hidden, true);
     const list = c.built.el.querySelector('ol.chat-rc-stops');
@@ -938,6 +947,9 @@ test('S6 Resume once: the failed line holds the only Resume (no footer, no ⋯ i
     const c = s4Card(S6_SLICES, { view: asksView(asks), controls });
     const el = c.built.el;
     assert.equal(el.querySelector('.chat-rc-factions [data-act="feature-resume"]'), null, 'no footer Resume');
+    assert.deepEqual([...el.querySelectorAll('button')].filter((b) => !b.hidden && /^Resume/.test(b.textContent.trim())), [],
+      'run 10 (D10): no Resume while the failed line is closed');
+    openStop(c, 5);
     const resumes = [...el.querySelectorAll('button')].filter((b) => !b.hidden && /^Resume/.test(b.textContent.trim()));
     assert.deepEqual(resumes.map((b) => b.textContent.trim()), ['Resume run 5'], 'slice 8: the stopped stop\'s main button');
     el.querySelector('.chat-rc-factions [data-act="feature-more"]').click();
@@ -970,6 +982,7 @@ test('S8 card: a failed run\'s line draws the stopped stop; Resume posts the run
   const { controls, log } = s8Controls();
   const c = s4Card(S6_SLICES, { view: asksView([A5]), controls });
   const el = c.built.el;
+  openStop(c, 5);                                    // run 10 (D10): the failed line paints closed
   assert.equal(stopRow(c, 5).querySelector('.ask-mcard-title')?.textContent, 'Your turn: run 5 stopped');
   const named = (re) => [...el.querySelectorAll('button')].filter((b) => !b.hidden && re.test(b.textContent.trim())).map((b) => b.textContent.trim());
   assert.deepEqual(named(/^Resume/), ['Resume run 5']);
@@ -988,6 +1001,7 @@ test('S8 card: a failed run\'s line draws the stopped stop; Resume posts the run
 test('S8 card: declining the re-plan confirm on the failed line posts nothing', async () => {
   const { controls, log } = s8Controls(false);
   const c = s4Card(S6_SLICES, { view: asksView([A5]), controls });
+  openStop(c, 5);                                    // run 10 (D10): the failed line paints closed
   const other = stopRow(c, 5).querySelector('.stopa-other');
   assert.ok(other, 'the stopped stop\'s other button');
   other.click();
@@ -1212,9 +1226,10 @@ test('s7 T8 (R-qa-7): oneCardModel busy: the state line, then the runs-done figu
   const allDone = [1, 2, 3, 4].map((i) => S(i, 'done'));
   const verifier = (state) => ({ state, round: 1, fixCycles: 2, held: 3, owned: 4, gaps: [], gapsFound: 0, pipelineId: 'pv', ticketId: 'tv' });
   const halted = model(VIEW(allDone, asksView([], { halted: null, verify: verifier('halted') })), {});
-  assert.deepEqual([halted.state, halted.detail, halted.need], ['S8', 'The Verifier stopped · Resume checks again', 0]);
+  // Run 10 (decision 11): a marked, active feature draws the Verifier stopped stop, so its line names no Resume.
+  assert.deepEqual([halted.state, halted.detail, halted.need], ['S8', 'The Verifier stopped', 0]);
   const gaps = model(VIEW([...allDone, S(5, 'running')], asksView([], { halted: null, verify: verifier('halted') })), {});
-  assert.deepEqual([gaps.state, gaps.detail], ['S8', 'The Verifier stopped · Resume checks again'], 'halted while gap runs build');
+  assert.deepEqual([gaps.state, gaps.detail], ['S8', 'The Verifier stopped'], 'halted while gap runs build');
   const sv = model(VIEW(allDone, asksView([], { halted: null, verify: verifier('verifying') })), {});
   assert.deepEqual([sv.state, sv.detail], ['SV', 'the Verifier walks the main flow · 4 of 4 runs done']);
   const asking = model(VIEW(allDone, asksView([], { halted: null, verify: verifier('asking') })), {});

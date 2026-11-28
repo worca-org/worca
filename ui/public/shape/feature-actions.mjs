@@ -9,6 +9,7 @@ import { paintStatusDot } from '../status-dot.mjs';
 import { ACTION_LABEL, RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { resumeLabel, heldResumeNote, heldResumeTitle } from '../../../src/shared/shape/run-status.mjs';
 import { describeStop, heldRunStop, stoppedRunStop } from '../../../src/shared/shape/stop-description.mjs';
+import { verifierStoppedStop } from '../../../src/shared/shape/verifier.mjs';
 import { stepHead } from './step-card.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
 
@@ -49,9 +50,16 @@ export function drawsStoppedStop(c) {
   return !!(c && c.describe && c.active && c.halted && stoppedRunStop(c.haltedRun, c));
 }
 
-/** The held run's and the stopped run's description in the controls `c` (null: today's row or footer). */
+/** Run 10 (D7): the controls `c` draw their halted Verifier check as the described Verifier stopped stop, so a host
+ *  whose own footer offers Resume leaves it out there. */
+export function drawsVerifierStop(c) {
+  return !!(c && c.describe && c.active && c.verifyHalted);
+}
+
+/** The held run's, the stopped run's and the halted Verifier's description in the controls `c` (null: today's row or
+ *  footer). */
 function describedOf(c, deps, { stopOpen, resumeListed, omit }) {
-  if (!c || !c.describe || !c.active || stopOpen) return { held: null, stopped: null };
+  if (!c || !c.describe || !c.active || stopOpen) return { held: null, stopped: null, verifier: null };
   const ctx = (index) => ({ plain: !!deps.plain, runTitle: typeof deps.runTitleOf === 'function' ? deps.runTitleOf(index) || '' : '' });
   const heldStop = !c.halted && c.held ? heldRunStop(c.held) : null;
   // A host whose own footer draws Resume (`omit`) keeps it: the Resume shows once.
@@ -60,6 +68,7 @@ function describedOf(c, deps, { stopOpen, resumeListed, omit }) {
     held: heldStop ? describeStop(heldStop, ctx(heldStop.run)) : null,
     // Decision 14: when the failed stop line holds the stop, neither block nor button shows here.
     stopped: stoppedStop ? (resumeListed ? false : describeStop(stoppedStop, ctx(stoppedStop.run))) : null,
+    verifier: drawsVerifierStop(c) && !omit.includes('resume') ? describeStop(verifierStoppedStop({ state: 'halted' }), ctx(null)) : null,
   };
 }
 
@@ -151,17 +160,18 @@ export function focusFeatureControl(host, act, fallback = null) {
 export function paintFeatureActions(doc, host, c, deps, { omit = [], menu: withMenu = true, stopOpen = false, moved = [], resumeListed = false } = {}) {
   const desc = describedOf(c, deps, { stopOpen, resumeListed, omit });
   // Slice 8: a described held run draws its stop for Start now; a described stopped run its stop for Resume and Re-plan.
-  const drawn = new Set([...(desc.held ? ['start'] : []), ...(desc.stopped !== null ? ['resume', 'replan'] : [])]);
+  // Run 10: the Verifier stopped stop draws Resume only; Re-plan the rest stays where it is.
+  const drawn = new Set([...(desc.held ? ['start'] : []), ...(desc.stopped !== null ? ['resume', 'replan'] : []), ...(desc.verifier ? ['resume'] : [])]);
   const buttons = featureButtons(c, { stopOpen, resumeListed }).filter((b) => !drawn.has(b.key) && (b.key === 'start' || !omit.includes(b.key))
     && (b.key === 'pause' ? !!deps.pause : b.key === 'stop' ? !!deps.stop : true));
   const held = c && c.active && !c.halted && c.held ? c.held : null;
-  noteStopHost(host, desc.held || desc.stopped ? () => paintFeatureActions(doc, host, c, deps, { omit, menu: withMenu, stopOpen, moved, resumeListed }) : null);
+  noteStopHost(host, desc.held || desc.stopped || desc.verifier ? () => paintFeatureActions(doc, host, c, deps, { omit, menu: withMenu, stopOpen, moved, resumeListed }) : null);
   const menu = withMenu ? featureMenu(c, { moved, stopOpen, resumeListed }) : [];
   // Set before the signature check: a host hidden by the caller (run-card.mjs, a non-feature paint) must reappear
   // even when the controls it shows did not change. An error (a Ship as failure on a finished feature) shows on its own.
-  host.hidden = !buttons.length && !menu.length && !deps.error && !desc.held && !desc.stopped;
+  host.hidden = !buttons.length && !menu.length && !deps.error && !desc.held && !desc.stopped && !desc.verifier;
   // The held run's number is in the sig: run 3 held after run 2 started repaints with the same buttons.
-  const sig = JSON.stringify([buttons, menu, held, deps.error || null, ...(desc.held || desc.stopped ? [desc] : [])]);
+  const sig = JSON.stringify([buttons, menu, held, deps.error || null, ...(desc.held || desc.stopped || desc.verifier ? [desc] : [])]);
   if (host.dataset.sig === sig) return;          // the handlers keep the deps of the last rebuild: hosts pass stable deps
   host.dataset.sig = sig;
   const had = featureFocusOf(doc, host);
@@ -239,6 +249,7 @@ export function paintFeatureActions(doc, host, c, deps, { omit = [], menu: withM
   let row = null;
   if (desc.held) stopBlock('shape-feature-held stopa-block', desc.held, ['start']);
   else if (desc.stopped) stopBlock('stopa-block', desc.stopped, ['resume', 'replan']);
+  else if (desc.verifier) stopBlock('shape-feature-held stopa-block', desc.verifier, ['resume']);
   else if (held) {
     row = doc.createElement('div'); row.className = 'shape-feature-held';
     const dot = doc.createElement('span');                        // paintStatusDot owns its className

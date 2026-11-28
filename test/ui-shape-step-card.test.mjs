@@ -780,7 +780,7 @@ test('slice 8: with `describe`, gate, concern and outline stops draw the anatomy
   }
 });
 
-test('with `describe`, a held answer, the read-only panel and the Verifier\'s gaps keep their own drawing', async () => {
+test('with `describe`, a held answer and the read-only panel keep their own drawing; the Verifier\'s gaps draw their anatomy', async () => {
   const held = mountStop(P_STOP, { describe: true, findings: true, held: { value: 'revise' } });
   assert.equal(held.$$('button, .ask-mcard-title, .stopa-actions').length, 0);
   assert.equal(held.$('.chat-rc-log-text').textContent, 're-plan · decided by you');
@@ -792,7 +792,36 @@ test('with `describe`, a held answer, the read-only panel and the Verifier\'s ga
     stop: verifyStop({ gaps: [{ id: 'R-po-2', why: 'no email' }], round: 1, fixCycles: 2 }) };
   const gaps = mountStop(pq, { describe: true, findings: true });
   assert.equal(gaps.$$('.qpanel[data-kind="gaps"]').length, 1);
-  assert.equal(gaps.$$('.stopa-actions').length, 0);
+  // Run 10 (D5): one question per gap still, answered through the one anatomy.
+  assert.equal(gaps.$$('.stopa-actions').length, 1);
+  assert.equal(gaps.$('.ask-mcard-title').textContent, 'Your turn: answer 1 gap');
+  assert.deepEqual(gaps.$$('.btn-primary').map((b) => b.textContent), ['Add 1 fix run, then check again']);
+  assert.equal(gaps.$$('.stopa-other').length, 0);
+  assert.equal(gaps.$$('.verify-gaps').length, 0);
+});
+
+test('run 10 (D5): a described Verifier gaps stop on the step card names the picks in the lead\'s wording and posts today\'s answer', async () => {
+  const { verifyStop } = await import('../src/shared/shape/verifier.mjs');
+  const stop = verifyStop({ gaps: [{ id: 'R-po-2', why: 'no email' }], round: 1, texts: { 'R-po-2': 'Sign-up sends mail' } });
+  for (const [plain, changed] of [[false, 'Change R-po-2, then check again'], [true, 'Change it, then check again']]) {
+    const pq = { id: `verify-words-${plain}`, kind: 'gate', nodeId: 'n_verify', issues: [], stop };
+    const { $, $$, posts } = mountStop(pq, { describe: true, plain, findings: true });
+    const pick = (value) => $(`.qopt[data-value="${value}"]`).click();
+    pick('change');
+    assert.equal($('.stopa-main')?.textContent, changed, `plain ${plain}`);
+    pick('ship');
+    assert.equal($('.stopa-main').textContent, 'Ship with 1 gap');
+    assert.equal($('.stopa-main').getAttribute('aria-description'), 'Why it can ship as is first');
+    $('.stopa-main').click();
+    await flush();
+    assert.deepEqual(posts, [], 'off: nothing posted');
+    const reason = $$('input.input').find((el) => !el.closest('[hidden], .hidden'));
+    reason.value = 'covered by a later feature';
+    reason.dispatchEvent(new reason.ownerDocument.defaultView.Event('input', { bubbles: true }));
+    $('.stopa-main').click();
+    await flush();
+    assert.deepEqual(posts, [{ decision: 'answer', answers: [{ id: 'R-po-2', answer: 'ship', reason: 'covered by a later feature' }] }]);
+  }
 });
 
 // ── slice 9 (R-po-4, D8): the Split and the failing Requirements step on the one anatomy, in each of the four hosts ──

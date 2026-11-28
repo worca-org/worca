@@ -12,6 +12,7 @@ import { namedAnswer } from '../ui/public/shape/step-receipt.mjs';
 import { chatCardBuilder } from '../ui/public/chat/extensions.mjs';
 import { gateStop, planStop } from '../src/shared/shape/run-stops.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { detailOn, openDetail, ROW, DETAIL } from './helpers/history-detail-boot.mjs';
 
 const click = (ctx, el) => el.dispatchEvent(new ctx.window.Event('click', { bubbles: true }));
 const res = (status, body) => Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => body });
@@ -1086,17 +1087,27 @@ test('flag on: the run page and the run side panel draw the plan-check stop\'s f
   }
 });
 
+/** C3_GATE_STOP as the one anatomy draws it: the shared description's title, main (the pick) and other. */
+const C3_GATE_WORDS = { title: 'Your turn: Security objects in run 8', main: 'Run one more fix cycle for Security',
+  other: 'Accept run 8 with 1 finding open' };
+/** The action buttons of a described stop, in the order drawn: the other, then the main. */
+const stopButtons = (root) => [...root.querySelectorAll('.stopa-actions button')].map((b) => b.textContent);
+
 test('flag on: the run page and the run side panel draw the stop\'s card: every option, one primary naming the pick, which posts it', async () => {
   for (const route of ['running/run-rr', 'chat/new/run/run-rr']) {
     for (const pq of [C3_GATE_STOP]) {
       const { ctx, q, bar, posts, off } = await openStopRun(pq, route);
       const label = `${route} ${pq.id}`;
-      assert.equal(q().querySelectorAll('.qopt').length, pq.stop.options.length, label);
+      assert.equal(q().querySelectorAll('.stopa-main').length, 1, label);
+      assert.equal(q().querySelectorAll('.stopa-other').length, 1, label);
+      assert.deepEqual(stopButtons(q()), [C3_GATE_WORDS.other, C3_GATE_WORDS.main], label);
+      assert.equal(stopButtons(q()).length, pq.stop.options.length, `${label}: every option has its button`);
       const pick = pq.stop.options.find((o) => o.value === pq.stop.pick);
       const prim = visiblePrimaries(q());
       assert.equal(prim.length, 1, label);
-      assert.equal(prim[0].textContent, pick.go, label);
-      assert.ok(q().textContent.includes(pq.stop.head), label);
+      assert.equal(prim[0].textContent, C3_GATE_WORDS.main, label);
+      assert.ok(prim[0].classList.contains('stopa-main'), label);
+      assert.ok(q().textContent.includes(C3_GATE_WORDS.title), label);
       assert.ok(q().querySelector('.ask-mcard-head[data-stop]'), `${label}: the one-column marker`);
       assert.equal(q().querySelectorAll('a.rd-fact-link, .stop-home').length, 0, label);
       assert.equal(barAnswer(bar), null, `${label}: the card's primary is the one primary`);
@@ -1111,8 +1122,9 @@ test('flag on: the run page and the run side panel draw the stop\'s card: every 
 test('flag on: the Verifier\'s stop on the run page is interactive', async () => {
   const pq = { ...C3_GATE_STOP, id: 'verify-9' };
   const { q, off } = await openStopRun(pq, 'running/run-rr', { slice: { verifier: true, featureId: 'feat-1', threadId: null } });
-  assert.ok(q().textContent.includes(C3_GATE_STOP.stop.head));
-  assert.equal(q().querySelectorAll('.qopt').length, 2);
+  assert.ok(q().textContent.includes(C3_GATE_WORDS.title));
+  assert.equal(q().querySelectorAll('.stopa-main').length, 1);
+  assert.equal(q().querySelectorAll('.stopa-other').length, 1);
   assert.equal(visiblePrimaries(q()).length, 1);
   assert.equal(q().querySelector('a.rd-fact-link'), null);
   off();
@@ -1141,9 +1153,10 @@ test('slice 3, flag on: a held answer refused at delivery reopens the stop on th
   await ctx.settle(4);
   const frame = async (stop) => { info.current = slice(stop); ctx.dispatch({ type: 'shape-feature', id: 'feat-1' }); await ctx.settle(6); };
   await frame({ held: true, value: 'another', after: 7 });
-  assert.equal(q().querySelectorAll('.qopt').length, 0, 'held');
+  assert.equal(q().querySelectorAll('.stopa-main, .stopa-other, .qopt').length, 0, 'held');
   await frame({ held: false, refused: 'runs 2 and 3 clash in src/a.mjs' });
-  assert.equal(q().querySelectorAll('.qopt').length, C3_GATE_STOP.stop.options.length, 'the stop is open again');
+  assert.equal(q().querySelectorAll('.stopa-main').length, 1, 'the stop is open again');
+  assert.equal(stopButtons(q()).length, C3_GATE_STOP.stop.options.length, 'the stop is open again: every option');
   assert.deepEqual([...q().querySelectorAll('.plan-err:not([hidden])')].map((e) => e.textContent), ['Not sent: runs 2 and 3 clash in src/a.mjs']);
   off();
 });
@@ -1155,12 +1168,14 @@ test('flag on: a delivered answer (question-resolved) clears the stop on the run
     { doc, win: ctx.window, fetch: (...a) => ctx.window.fetch(...a), openRunPanel() {}, openArtifact() {}, announce() {} });
   doc.body.appendChild(built.el);
   await ctx.settle(6);
-  assert.equal(built.el.querySelectorAll('.qpanel .qopt').length, 2, 'the feature card draws the same stop');
-  assert.equal(doc.querySelectorAll('#run-detail .qpanel .qopt').length, 2);
+  assert.equal(built.el.querySelectorAll('.qpanel .stopa-main').length, 1, 'the feature card draws the same stop');
+  assert.deepEqual(stopButtons(built.el.querySelector('.qpanel')), [C3_GATE_WORDS.other, C3_GATE_WORDS.main], 'with both options');
+  assert.equal(doc.querySelectorAll('#run-detail .qpanel .stopa-main').length, 1);
+  assert.equal(doc.querySelectorAll('#run-detail .qpanel .stopa-actions button').length, 2);
   ctx.dispatch({ type: 'question-resolved', runId: 'run-rr', id: C3_GATE_STOP.id });
   await ctx.settle(6);
-  assert.equal(doc.querySelectorAll('#run-detail .qpanel .qopt').length, 0, 'the run page');
-  assert.equal(built.el.querySelectorAll('.qpanel .qopt').length, 0, 'the feature card');
+  assert.equal(doc.querySelectorAll('#run-detail .qpanel .stopa-main, #run-detail .qpanel .stopa-actions button').length, 0, 'the run page');
+  assert.equal(built.el.querySelectorAll('.qpanel .stopa-main, .qpanel .stopa-actions button').length, 0, 'the feature card');
   built.dispose();
   off();
 });
@@ -1170,10 +1185,95 @@ test('flag on: a stop already answered elsewhere: the run page card says so and 
     { reply: () => res(409, { error: 'this stop is already answered', code: 'STOP_ANSWERED' }) });
   click(ctx, visiblePrimaries(q())[0]);
   await ctx.settle(6);
-  const err = q().querySelector('.chat-rc-q-err');
-  assert.equal(err && err.textContent, 'Not sent: this stop is already answered');
-  assert.equal(q().querySelectorAll('.qopt').length, 2);
+  assert.deepEqual([...q().querySelectorAll('.plan-err:not([hidden])')].map((e) => e.textContent), ['Not sent: this stop is already answered']);
+  assert.deepEqual(stopButtons(q()), [C3_GATE_WORDS.other, C3_GATE_WORDS.main], 'the options are drawn again');
+  assert.equal(q().querySelectorAll('.stopa-main').length, 1);
   off();
+});
+
+// ---- run 10 (D6): a stopped run's page and panel name the stop and link to it, with no answer controls ---------------
+const STOPPED_SLICE = (over = {}) => ({ featureId: 'feat-1', threadId: 'ask_1', index: 4, total: 5, sliceTitle: 'Part four', state: 'stopped',
+  owns: [], startsFrom: { kind: 'feature', branch: 'main', text: 'the feature branch: nothing is finished yet' }, ...over });
+const ANSWER_CONTROLS = '.stopa-actions, .stopa-main, .stopa-other, .qopt, [data-qpanel-submit]';
+function assertStopHome(screen, { href, link }, where) {
+  const lines = screen.querySelectorAll('.stop-home');
+  assert.equal(lines.length, 1, `${where}: one stop line`);
+  assert.ok(lines[0].textContent.includes('Your turn: run 4 stopped'), `${where}: ${lines[0].textContent}`);
+  const links = lines[0].querySelectorAll('a.rd-fact-link');
+  assert.equal(links.length, 1, where);
+  assert.equal(links[0].getAttribute('href'), href, where);
+  assert.equal(links[0].textContent, link, where);
+  assert.equal(lines[0].querySelectorAll('button, input, textarea, select').length, 0, `${where}: no control in the line`);
+  assert.equal(screen.querySelectorAll(ANSWER_CONTROLS).length, 0, `${where}: no answer controls`);
+  const facts = screen.querySelector('.run-facts');
+  assert.ok(facts, `${where}: the run's facts`);
+  assert.ok(lines[0].compareDocumentPosition(facts) & 4, `${where}: the stop line comes before the facts`);
+}
+const IN_CHAT = { href: '#chat/ask_1', link: 'Answer it on the feature\'s card in Chat' };
+const ON_PAGE = { href: '#feature/feat-1', link: 'Answer it on the feature page' };
+
+/** A stopped (or failed) live run on `route`, its `/slice` answer `slice`. */
+async function openStoppedRun(route, slice, { flag = true, status = 'stopped' } = {}) {
+  const { applyFlags } = await import('../ui/public/flags.mjs');
+  const sliceGet = (url) => (url === `/api/shape/pipelines/${PRR}/slice` ? res(200, slice) : null);
+  const ctx = await bootApp({ fetchHandler: recordAnswers('run-rr', [], sliceGet) });
+  applyFlags({ shaperSmallRuns: flag }, ctx.window.document);
+  ctx.wsBox.ws.dispatch('open', {});
+  ctx.dispatch({ type: 'hello', runs: [rrRun({ status, pendingQuestion: null })] });
+  ctx.go(route);
+  await ctx.settle(10);
+  const doc = ctx.window.document;
+  const screen = route.startsWith('chat/') ? doc.querySelector('[data-chat-panel] .crp-host > .rd') : doc.querySelector('#run-detail');
+  return { ctx, doc, screen, off: () => applyFlags({ shaperSmallRuns: false }, doc) };
+}
+
+test('run 10 (R-qa-10): flag on, a stopped or failed run\'s page and panel show its stop title and one link, with no answer controls', async () => {
+  for (const [state, status, thread, want] of [['stopped', 'stopped', 'ask_1', IN_CHAT], ['error', 'error', null, ON_PAGE],
+    ['failed', 'error', 'ask_1', IN_CHAT]]) {
+    for (const route of ['running/run-rr', 'chat/new/run/run-rr']) {
+      PRR = app.uid('p-stop-');
+      const { screen, off } = await openStoppedRun(route, STOPPED_SLICE({ state, threadId: thread }), { status });
+      try { assertStopHome(screen, want, `${route} ${state}`); } finally { off(); }
+    }
+  }
+});
+
+test('run 10: no stop line for a run that is not stopped, with the flag off, or for a run that asks', async () => {
+  for (const [name, slice, opts] of [['paused', STOPPED_SLICE({ state: 'paused' }), { status: 'paused' }],
+    ['running', STOPPED_SLICE({ state: 'running' }), { status: 'running' }], ['flag off', STOPPED_SLICE(), { flag: false }]]) {
+    PRR = app.uid('p-stop-');
+    const { screen, off } = await openStoppedRun('running/run-rr', slice, opts);
+    try { assert.equal(screen.querySelectorAll('.stop-home').length, 0, name); } finally { off(); }
+  }
+  PRR = app.uid('p-stop-');
+  const { screen, q, off } = await openStopRun(C3_GATE_STOP, 'running/run-rr',
+    { slice: STOPPED_SLICE({ state: 'questions', index: 8, stop: { reason: 'objection', held: false } }) });
+  try {
+    assert.equal(screen.querySelectorAll('.stop-home').length, 0, 'a question stop is answered here');
+    assert.equal(q().querySelectorAll('.stopa-main').length, 1);
+  } finally { off(); }
+});
+
+test('run 10 (R-qa-10): flag on, a saved stopped run\'s page shows the same line and no answer controls; flag off none', async () => {
+  const { applyFlags } = await import('../ui/public/flags.mjs');
+  for (const [flag, status] of [[true, 'stopped'], [true, 'error'], [false, 'stopped']]) {
+    const ctx = await detailOn(app).detail({
+      rows: [{ ...ROW, status }], detail: { ...DETAIL, state: { ...DETAIL.state, status } },
+      arms: (url) => (url.endsWith(`/api/shape/pipelines/${ROW.id}/slice`) ? res(200, STOPPED_SLICE({ state: status })) : null),
+    });
+    const doc = ctx.window.document;
+    applyFlags({ shaperSmallRuns: flag }, doc);
+    try {
+      // The app keeps a pipeline's /slice answer across resets, and every saved page here has the one id.
+      ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'schedules-changed' }) });
+      await app.settle(4);
+      await openDetail(ctx, 'details/overview');
+      await app.settle(10);
+      const screen = doc.querySelector('#hist-detail');
+      if (flag) assertStopHome(screen, IN_CHAT, `saved ${status}`);
+      else assert.equal(screen.querySelectorAll('.stop-home').length, 0, 'flag off');
+    } finally { applyFlags({ shaperSmallRuns: false }, doc); }
+  }
 });
 
 test('C3: a plan-kind stop is drawn by the gate card on the feature card: one primary naming the pick', async () => {

@@ -8,6 +8,8 @@
 // Slice 12 (R-ux-5): the same list also sits first in the feature page's Runs panel (group-page.mjs). An open stop's
 // line is a Row button, closed when first painted: a closed line mounts no step card, opening one mounts exactly one
 // (and closes any other open line), closing it unmounts it. A paused run is not a stop, so it gets no line.
+// Run 10 (D10): a described failed run's line (`deps.describe`, a marked feature) is such a Row button too, with today's
+// short text: closed when painted, a press opens it to its described stopped stop, closing it unmounts that.
 import { runStatus, stopLineText } from '../../../src/shared/shape/run-status.mjs';
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { markDot, paintStatusDot, renderStatusDot } from '../status-dot.mjs';
@@ -61,9 +63,11 @@ function dropBody(entry, deps, { empty = true } = {}) {
   Object.assign(entry, { qHost: null, dispose: null, btn: null, err: null, inflight: false, refocus: false });
 }
 
-/** Close an open-stop line: its step card is released and unmounted, its body hidden and unlabelled. */
+/** Close an open-stop line: its step card (or a failed line's stop) is released and unmounted, its body hidden and
+ *  unlabelled. */
 function closeLine(entry, deps) {
   dropBody(entry, deps);
+  entry.descSig = null;
   entry.line.setAttribute('aria-expanded', 'false');
   entry.line.removeAttribute('aria-controls');
   for (const a of ['role', 'aria-labelledby']) entry.body.removeAttribute(a);
@@ -81,13 +85,15 @@ function buildOpen(doc, entry, line, deps) {
   entry.dispose = deps.bindQuestion(qHost, line);
 }
 
-/** Open an open-stop line: its body becomes the button's region and mounts that run's one step card. */
+/** Open a line: its body becomes the button's region and mounts that run's one step card, or a described failed
+ *  run's stopped stop. */
 function openLine(doc, entry, line, deps) {
   entry.line.setAttribute('aria-expanded', 'true');
   entry.line.setAttribute('aria-controls', entry.body.id);
   entry.body.setAttribute('role', 'region');
   entry.body.setAttribute('aria-labelledby', entry.line.id);
   entry.body.hidden = false;
+  if (line.failed) { buildFailed(doc, entry, line, deps); return; }
   buildOpen(doc, entry, line, deps);
   if (line.ref) deps.paintQuestion(line.ref, entry.qHost);
 }
@@ -151,12 +157,14 @@ function buildFailed(doc, entry, line, deps) {
   Object.assign(entry, { btn, err });
 }
 
-/** The line's row: a Row button for an open stop (dot, text, chevron), today's plain div for a failed run. */
-function buildRow(doc, state, entry, failed) {
-  const row = doc.createElement(failed ? 'div' : 'button');
-  row.className = failed ? 'chat-rc-stop-line' : 'chat-rc-stop-line row-btn';
+/** The line's row: a Row button for an open stop or a described failed run (dot, text, chevron), today's plain div for
+ *  an undescribed failed run. */
+function buildRow(doc, state, entry, failed, described) {
+  const plainFailed = failed && !described;
+  const row = doc.createElement(plainFailed ? 'div' : 'button');
+  row.className = plainFailed ? 'chat-rc-stop-line' : 'chat-rc-stop-line row-btn';
   row.append(entry.dot, entry.text);
-  if (!failed) {
+  if (!plainFailed) {
     row.type = 'button';
     row.id = `${state.prefix}-${entry.key}`;
     row.setAttribute('aria-expanded', 'false');
@@ -165,11 +173,11 @@ function buildRow(doc, state, entry, failed) {
   }
   if (entry.line) entry.line.replaceWith(row); else entry.li.prepend(row);
   entry.line = row;
-  entry.body.hidden = !failed;
+  entry.body.hidden = !plainFailed;
 }
 
-/** The control that owns a line's focus: its Row button, or a failed line's Resume. */
-const focusTarget = (entry) => (entry.failed ? entry.btn : entry.line);
+/** The control that owns a line's focus: its Row button, or an undescribed failed line's Resume. */
+const focusTarget = (entry) => (entry.failed && !entry.described ? entry.btn : entry.line);
 
 /**
  * Paint `lines` into `host` (an `ol.chat-rc-stops`), keyed by `line.key` (D17). Every open-stop line paints closed; a
@@ -185,7 +193,7 @@ export function paintStopList(doc, host, lines, deps) {
     state = { lines: new Map(), openKey: null, prefix: `stopline-${hostSeq}`, deps, current: new Map() };
     state.press = (key) => {
       const entry = state.lines.get(key);
-      if (!entry || entry.failed) return;
+      if (!entry || (entry.failed && !entry.described)) return;
       const was = state.openKey;
       if (was) { const open = state.lines.get(was); if (open) closeLine(open, state.deps); state.openKey = null; }
       if (was === key) return;
@@ -222,21 +230,23 @@ export function paintStopList(doc, host, lines, deps) {
       body.className = 'chat-rc-stop-body';
       body.id = `${state.prefix}-${line.key}-body`;
       li.append(body);
-      entry = { key: line.key, li, line: null, dot, text, body, failed: null, index: line.index, qHost: null, dispose: null, btn: null, err: null, inflight: false, refocus: false };
+      entry = { key: line.key, li, line: null, dot, text, body, failed: null, described: null, index: line.index, qHost: null, dispose: null, btn: null, err: null, inflight: false, refocus: false };
       kept.set(line.key, entry);
     }
     entry.index = line.index;
     entry.li.dataset.run = String(line.index);
     paintStatusDot(entry.dot, dotOf(line));
     if (entry.text.textContent !== line.text) { entry.text.textContent = line.text; entry.text.title = line.text; }
-    if (entry.failed !== line.failed) {
+    const described = line.failed && !!deps.describe;
+    if (entry.failed !== line.failed || entry.described !== described) {
       if (entry.failed !== null) {
         if (line.key === state.openKey) { closeLine(entry, deps); state.openKey = null; lost = true; } else dropBody(entry, deps);
       }
       entry.failed = line.failed;
-      buildRow(doc, state, entry, line.failed);
-      if (line.failed) buildFailed(doc, entry, line, deps);
-    } else if (line.failed && !entry.inflight) {
+      entry.described = described;
+      buildRow(doc, state, entry, line.failed, described);
+      if (line.failed && !described) buildFailed(doc, entry, line, deps);
+    } else if (line.failed && !entry.inflight && (!described || line.key === state.openKey)) {
       // Slice 8: a described failed line follows the lead's wording (or the description switching on or off).
       const desc = failedDesc(line, deps);
       if ((desc ? JSON.stringify(desc) : null) !== entry.descSig) {

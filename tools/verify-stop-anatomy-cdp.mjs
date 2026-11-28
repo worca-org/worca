@@ -18,6 +18,11 @@
 // page in light and dark at 1280px and 360px; the Split also on the Chat card, the run page and the run panel at 1280px
 // light, and once with its ⋯ opened. Per shot: title, primaries, Then, other, the ⋯ items, the off button's AX
 // description, every part inside its card and no horizontal scroll; each shot is paired with its still by name.
+// Run 10: then the Verifier's two stops (VERIFIER_SCENARIOS): its gap question on the Verifier run's page (gap-fix as
+// Worca picks it, gap-ship with the reason still blank, so the main is off with its reason, gap-change), and its halted
+// check (a Verifier ticket that failed) in a Chat feature card's controls; and D6, a stopped run's page and run panel,
+// whose `.stop-home` line names the stop with one link and no buttons. Light and dark at 1280px and 360px, each paired
+// with its D-verifier-* / D-run-stopped / D-stop-on-run-* still; the proof's notes list the recorded differences.
 // NOT part of `npm test`: it needs Chrome. It writes the verdict "incomplete" first and stops with "timeout" after 30
 // minutes. Run: H=$(mktemp -d "$TMPDIR/x.XXXXXX"); env -u FORCE_COLOR HOME=$H VERIFY_PORT=4961 SHOTS_DIR=… STILLS_DIR=… node --disable-warning=ExperimentalWarning tools/verify-stop-anatomy-cdp.mjs
 import { spawn, execFileSync } from 'node:child_process';
@@ -86,6 +91,8 @@ const { normalizeOutline } = await imp('../src/shared/shape/slices.mjs');
 const { planStop, gateStop } = await imp('../src/shared/shape/run-stops.mjs');
 const { describeStop, heldRunStop, stoppedRunStop } = await imp('../src/shared/shape/stop-description.mjs');
 const { careStepStop, requirementsStepStop, prototypeStepStop, splitStepStop } = await imp('../src/shared/shape/step-stops.mjs');
+const { verifyStop, verifierStoppedStop } = await imp('../src/shared/shape/verifier.mjs');
+const { startVerifyCheck } = await imp('../src/core/shape/verifier.mjs');
 srv = server;
 await new Promise((r, rej) => { srv.once('error', (err) => rej(new Error(`cannot listen on VERIFY_PORT ${process.env.VERIFY_PORT}: ${err.message}`))); srv.listen(Number(process.env.VERIFY_PORT || 0), '127.0.0.1', r); });
 const base = `http://127.0.0.1:${srv.address().port}`;
@@ -167,6 +174,26 @@ setClashHold(HELD_CLASH.ticketOf(4), { reason: CLASH_REASON, runs: [2, 3], files
 const HELD_ASK = seedFeature('held-ask', ['scheduled'], { approveEach: true });
 const STOPPED = seedFeature('stopped', ['stopped']);
 const FAILED = seedFeature('stopped-failed', ['failed']);
+// ---- run 10: the Verifier's halted check (its ticket failed before it ran: the check reads 'halted'), the Verifier's
+// gap question on its own live run, and the stopped run of STOPPED as a live run (D6: its page and panel).
+const VSTOP = seedFeature('verifier-stopped', ['done']);
+const vcheck = startVerifyCheck(VSTOP.feature.id);
+if (vcheck) getDb().prepare("UPDATE scheduled_runs SET status = 'failed', fail_reason = 'the check could not start' WHERE id = ?").run(vcheck.ticketId);
+const GAPS = verifyStop({ gaps: [{ id: 'R-po-2', why: 'the CI send still prints the token on a retry' }], round: 1,
+  texts: { 'R-po-2': `${TITLES[2]} works` } });
+const VRUN_ID = 'run-sv000001';
+pipeline('sv000001', 'running', 'Verifier · Secrets', { source: 'feat/sa3', feature: 'feat/sa3' });
+const liveRun = (runId, pipelineId, status, title, nodeId, pendingQuestion) => {
+  const orch = new EventEmitter();
+  orch.state = { status, pipelineId, active: [], steps: [{ nodeId, status: status === 'running' ? 'start' : status }], shaping: { approved: null } };
+  orch.getState = () => orch.state;
+  for (const m of ['pause', 'stop', 'answer']) orch[m] = () => true;
+  runs.set(runId, { id: runId, kind: 'run', pipelineId, title, status, events: [], pendingQuestion, projectDir: proj, startedAt: now, orch });
+};
+liveRun(VRUN_ID, 'sv000001', 'running', 'Verifier · Secrets', 'n_verify',
+  { id: 'verify-gaps-1', kind: 'gate', nodeId: 'n_verify', executionId: 'x:n_verify:1', issues: [], stop: GAPS });
+const D6_RUN_ID = 'run-stopa-stopped-2';
+liveRun(D6_RUN_ID, 'stopa-stopped-2', 'stopped', STOPPED.titles[1], 'n_implement', null);
 
 // The question stops: run 3 of the first feature asks each in turn (its pending question is swapped, then the page reloads).
 const QSTOP = (stop, extra) => ({ executionId: `x:${stop.node || 'n_refine'}:2`, nodeId: stop.node || 'n_refine', stop, ...extra });
@@ -191,7 +218,31 @@ const RUN_SCENARIOS = [
   { name: 'stopped', lead: 'architect', thread: STOPPED.thread, box: '.chat-rc .chat-rc-factions .stopa-block',
     want: (plain) => describeStop(stoppedRunStop({ index: 2, state: 'stopped' }, { rest: true }), { plain, runTitle: title(STOPPED, 2) }), still: 'D-run-stopped' },
   { name: 'stopped-failed', lead: 'architect', thread: FAILED.thread, box: '.chat-rc li.chat-rc-stop .chat-rc-stop-body .stopa-block',
+    // Run 10 (D10): the failed line paints closed; the proof presses it open first.
+    press: '.chat-rc li.chat-rc-stop button.chat-rc-stop-line[aria-expanded="false"]',
     want: (plain) => describeStop(stoppedRunStop({ index: 2, state: 'failed' }, { rest: true }), { plain, runTitle: title(FAILED, 2) }), still: 'D-run-stopped' },
+];
+const WHY_FIRST = 'Why it can ship as is first';
+/** Each gap scenario: the pick pressed on the gap question (none: Worca's pick), and the description it should draw. */
+const VERIFIER_SCENARIOS = [
+  { name: 'gap-fix', pick: null, still: 'D-verifier-gap-fix', want: () => describeStop(GAPS, { picks: null }) },
+  { name: 'gap-ship', pick: 'ship', still: 'D-verifier-gap-ship', want: () => describeStop(GAPS, { picks: { 'R-po-2': { answer: 'ship', text: '' } } }) },
+  { name: 'gap-change', pick: 'change', still: 'D-verifier-gap-change',
+    want: () => describeStop(GAPS, { picks: { 'R-po-2': { answer: 'change', text: `${TITLES[2]} works` } } }) },
+  { name: 'stopped', thread: VSTOP.thread, still: 'D-verifier-stopped', want: () => describeStop(verifierStoppedStop({ state: 'halted' })) },
+];
+/** D6: the stopped run's page and its run panel. */
+const D6_CELLS = [
+  { name: 'run-page', hash: `#running/${D6_RUN_ID}`, root: '#run-detail, #hist-detail', still: 'D-stop-on-run-page' },
+  { name: 'run-panel', hash: `#chat/new/run/${D6_RUN_ID}`, root: '[data-chat-panel]', still: 'D-stop-on-run-panel' },
+];
+/** The recorded differences against the stills (plan: "Recorded differences against the stills"). */
+const RECORDED_DIFFERENCES = [
+  'D-run-stopped: no closed "Run 5 stopped" line above the runs; the stopped stop draws as the controls\' block (a stopped run has no stop line today).',
+  'D-verifier-gap-*, D-verifier-stopped: no closed "Verifier · 1 gap found" line; the stop is the open question (or the controls\' block) in its current slot.',
+  'D-verifier-gap-ship (reason blank): no Then line while the main button is off; the reason is its tooltip and aria-description.',
+  'D-run-stopped, D6 cells: a failed run\'s closed line reads "Run 2 failed", while its opened stop and the run page\'s stop line read "Your turn: run 2 stopped".',
+  'D-stop-on-run-page, D-stop-on-run-panel: proven on a stopped run; a run that asks keeps its answer buttons there.',
 ];
 // ---- slice 9: the step stops, each run 3's pending ask in turn; the Chat card surface is a thread tracking run 3.
 const STEP_THREAD = askStore.createThread({ title: 'Secrets' });
@@ -455,6 +506,9 @@ for (const sc of RUN_SCENARIOS) {
         await ev(SKIP_WELCOME);
         await setTheme(theme);
       }
+      if (sc.press && await waitFor(`(() => { ${VIS} return vis(document.querySelectorAll(${JSON.stringify(sc.press)})).length > 0; })()`, `${where}: the closed line`)) {
+        await ev(`(() => { ${VIS} vis(document.querySelectorAll(${JSON.stringify(sc.press)}))[0].click(); return 0; })()`);
+      }
       if (!(await waitFor(`(() => { const b = ${BOX(sc)}; return !!b && b.querySelector('.ask-mcard-title')?.textContent === ${JSON.stringify(want.title)}; })()`,
         `${where}: the ${plain ? 'plain' : 'technical'} title in its container`, 20000))) { await shot(`stop-anatomy-run-${sc.name}-${theme}-${w}-missing.png`); continue; }
       await ev('document.querySelectorAll(".toast-x").forEach((x) => x.click()); window.scrollTo(0, 0); document.activeElement?.blur?.(); 0');
@@ -474,6 +528,99 @@ for (const sc of RUN_SCENARIOS) {
       await ev(`(() => { ${BOX(sc)}?.scrollIntoView({ block: 'center' }); return 0; })()`);
       await sleep(200);
       runShots.push({ sc, theme, w, file: await shot(`stop-anatomy-run-${sc.name}-${theme}-${w}.png`) });
+    }
+  }
+}
+// ---- run 10: the Verifier's stops. The gap question on the Verifier run's page: its block is the step card that holds
+// the gaps panel; the halted check in the Chat feature card's controls.
+const VBOX = (sc) => (sc.thread ? `(() => { ${VIS} return vis(document.querySelectorAll('.chat-rc .chat-rc-factions .stopa-block'))[0] || null; })()`
+  : `(() => { ${VIS} const g = vis(document.querySelectorAll('#run-detail .qpanel[data-kind="gaps"]'))[0]; let b = g;
+    while (b && !b.querySelector('.ask-mcard-title')) b = b.parentElement; return b || null; })()`);
+const MEASURE_VBOX = (sc) => `(() => { ${VIS}
+  const box = ${VBOX(sc)}; const main = box.querySelector('.stopa-main'); const se = document.scrollingElement;
+  return { title: box.querySelector('.ask-mcard-title')?.textContent || null, primaries: vis(box.querySelectorAll('.btn-primary')).map((b) => b.textContent),
+    main: main ? { label: main.textContent, off: main.getAttribute('aria-disabled') === 'true', disabled: main.disabled, tab: main.tabIndex,
+      title: main.getAttribute('title'), desc: main.getAttribute('aria-description') } : null,
+    then: box.querySelector('.stopa-then')?.textContent || null, others: box.querySelectorAll('.stopa-other').length,
+    visibleReason: ${JSON.stringify(WHY_FIRST)} && box.textContent.includes(${JSON.stringify(WHY_FIRST)}),
+    scrollWidth: se.scrollWidth, clientWidth: se.clientWidth }; })()`;
+const verifierShots = [];
+if (lead !== 'architect') { await send('PUT', '/api/answerer', { lead: 'architect' }); lead = 'architect'; }
+check(!!vcheck, 'the halted Verifier check is seeded (startVerifyCheck, then its ticket failed)');
+for (const sc of VERIFIER_SCENARIOS) {
+  const want = sc.want();
+  for (const theme of THEMES) {
+    for (const w of WIDTHS) {
+      await width(w);
+      const where = `verifier ${sc.name} ${theme} ${w}px`;
+      turn += 1;
+      await open(`${base}/?s=${turn}${sc.thread ? `#chat/${sc.thread}` : `#running/${VRUN_ID}`}`);
+      await ev(SKIP_WELCOME);
+      await setTheme(theme);
+      if (!(await waitFor(`!!${VBOX(sc)}`, `${where}: the stop`))) { await shot(`stop-anatomy-verifier-${sc.name}-${theme}-${w}-missing.png`); continue; }
+      if (sc.pick) await ev(`(() => { const t = ${VBOX(sc)}.querySelector('.qopt[data-value="${sc.pick}"]'); if (t) t.click(); return 0; })()`);
+      if (!(await waitFor(`(${VBOX(sc)})?.querySelector('.stopa-main')?.textContent === ${JSON.stringify(want.main.label)}`, `${where}: the main "${want.main.label}"`))) {
+        await shot(`stop-anatomy-verifier-${sc.name}-${theme}-${w}-missing.png`); continue;
+      }
+      await ev('document.querySelectorAll(".toast-x").forEach((x) => x.click()); window.scrollTo(0, 0); document.activeElement?.blur?.(); 0');
+      await sleep(300);
+      const m = await ev(MEASURE_VBOX(sc));
+      results.measures.push({ scenario: `verifier-${sc.name}`, theme, width: w, ...m });
+      check(m.title === want.title, `${where}: the title (${m.title})`);
+      check(m.primaries.length === 1 && m.primaries[0] === want.main.label, `${where}: exactly one visible primary, the main (${JSON.stringify(m.primaries)})`);
+      check(m.others === 0, `${where}: no other button`);
+      check(m.then === (want.then ? `Then: ${want.then}` : null), `${where}: the Then line (${m.then})`);
+      if (want.offReason) {
+        check(m.main.off && !m.main.disabled && m.main.tab >= 0 && m.main.title === want.offReason && m.main.desc === want.offReason,
+          `${where}: the off main is aria-disabled, reachable, with "${want.offReason}" as tooltip and aria-description`);
+        check(!m.visibleReason, `${where}: no visible reason line`);
+      } else check(!m.main.off && !m.main.disabled, `${where}: the main is on`);
+      if (w === 360) check(m.scrollWidth <= m.clientWidth, `${where}: no horizontal scroll (scrollWidth ${m.scrollWidth} <= clientWidth ${m.clientWidth})`);
+      await ev(`(() => { ${VBOX(sc)}?.scrollIntoView({ block: 'center' }); return 0; })()`);
+      await sleep(200);
+      verifierShots.push({ name: `verifier ${sc.name}`, theme, w, still: sc.still, file: await shot(`stop-anatomy-verifier-${sc.name}-${theme}-${w}.png`) });
+    }
+  }
+}
+// ---- run 10 (D6): a stopped run's page and panel name the stop once, with one link and no buttons.
+const D6_TITLE = describeStop(stoppedRunStop({ index: 2, state: 'stopped' }), { runTitle: STOPPED.titles[1] }).title;
+// The root is the one holding a visible line: a full-screen panel is fixed, so the root itself has no offsetParent.
+const D6_ROOT = (cell) => `[...document.querySelectorAll(${JSON.stringify(cell.root)})].find((r) => vis(r.querySelectorAll('.stop-home')).length)`;
+const D6_LINE = (cell) => `(() => { ${VIS} const root = ${D6_ROOT(cell)};
+  return root ? vis(root.querySelectorAll('.stop-home'))[0] || null : null; })()`;
+const MEASURE_D6 = (cell) => `(() => { ${VIS} const root = ${D6_ROOT(cell)};
+  const lines = vis(root.querySelectorAll('.stop-home')); const line = lines[0]; const se = document.scrollingElement;
+  const links = [...line.querySelectorAll('a.rd-fact-link')];
+  return { lines: lines.length, text: line.textContent, links: links.map((a) => ({ href: a.getAttribute('href'), text: a.textContent })),
+    buttons: line.querySelectorAll('button, input, textarea, select').length,
+    controls: root.querySelectorAll('.stopa-actions, .stopa-main, .stopa-other, .qopt').length,
+    scrollWidth: se.scrollWidth, clientWidth: se.clientWidth }; })()`;
+for (const cell of D6_CELLS) {
+  for (const theme of THEMES) {
+    for (const w of WIDTHS) {
+      await width(w);
+      const where = `D6 ${cell.name} ${theme} ${w}px`;
+      turn += 1;
+      await open(`${base}/?s=${turn}${cell.hash}`);
+      await ev(SKIP_WELCOME);
+      await setTheme(theme);
+      // A settled run's page can redirect to its saved page: the stop line is then in its Details › Overview.
+      if (!(await ev(`!!${D6_LINE(cell)}`)) && /^#history\//.test(await ev('location.hash'))) {
+        await sleep(1500);
+        if (!(await ev(`!!${D6_LINE(cell)}`))) await ev(`(() => { if (!/\/details/.test(location.hash)) location.hash += '/details/overview'; return 0; })()`);
+      }
+      if (!(await waitFor(`!!${D6_LINE(cell)}`, `${where}: the stop line`))) { await shot(`stop-anatomy-d6-${cell.name}-${theme}-${w}-missing.png`); continue; }
+      await ev('document.querySelectorAll(".toast-x").forEach((x) => x.click()); document.activeElement?.blur?.(); 0');
+      await sleep(300);
+      const m = await ev(MEASURE_D6(cell));
+      results.measures.push({ scenario: `d6-${cell.name}`, theme, width: w, ...m });
+      check(m.lines === 1 && m.text.includes(D6_TITLE), `${where}: one .stop-home naming "${D6_TITLE}" (${m.text})`);
+      check(m.links.length === 1 && m.links[0].href === `#chat/${STOPPED.thread}`, `${where}: one rd-fact-link to the feature's card (${JSON.stringify(m.links)})`);
+      check(m.buttons === 0 && m.controls === 0, `${where}: no buttons and no answer controls (${m.buttons}, ${m.controls})`);
+      if (w === 360) check(m.scrollWidth <= m.clientWidth, `${where}: no horizontal scroll (scrollWidth ${m.scrollWidth} <= clientWidth ${m.clientWidth})`);
+      await ev(`(() => { ${D6_LINE(cell)}?.scrollIntoView({ block: 'center' }); return 0; })()`);
+      await sleep(200);
+      verifierShots.push({ name: `D6 ${cell.name}`, theme, w, still: cell.still, file: await shot(`stop-anatomy-d6-${cell.name}-${theme}-${w}.png`) });
     }
   }
 }
@@ -568,8 +715,8 @@ const rows = results.measures.map((m) => `| ${m.surface} | ${m.wording} | ${m.th
 const md = ['# Stop anatomy proof', '', `Verdict: ${failed ? `FAIL (${failed})` : 'pass'} · ${new Date().toISOString()} · Expert`, '',
   'The plan-check stop has no mock still of its own ("D7, not drawn" in the mocks README). The D-stop-on-* stills are the',
   'layout reference for the four parts\' placement (title, Then line left of the buttons, at most one other button, one main),',
-  'not for the words. The run page and run panel stills show D6 (a stopped run naming its stop), which a later slice owns:',
-  'that difference is expected here.', '',
+  'not for the words. The run page and run panel stills show D6 (a stopped run naming its stop): run 10 proves it on a',
+  'stopped run below; a run that asks keeps its answer buttons.', '',
   '| Surface | Wording | Theme | Width | App shot | Still |', '|---|---|---|---|---|---|', ...rows,
   '', '## The other run stops (slice 8)', '',
   'Each scenario beside its D-run still. Differences seen: the mock draws the held and the stopped run as stop lines above',
@@ -578,6 +725,10 @@ const md = ['# Stop anatomy proof', '', `Verdict: ${failed ? `FAIL (${failed})` 
   'no still to pair; stopped-failed reuses the stopped still.', '',
   '| Scenario | Theme | Width | App shot | Still |', '|---|---|---|---|---|',
   ...runShots.map(({ sc, theme, w, file }) => `| ${sc.name} | ${theme} | ${w} | ${path.basename(file)} | ${sc.still ? `${STILLS ? `${STILLS}/` : ''}${sc.still}-${theme}.png` : 'no still to pair'} |`),
+  '', '## The Verifier stops and the stopped run\'s page (run 10)', '',
+  'Each shot beside its still. Recorded differences:', '', ...RECORDED_DIFFERENCES.map((d) => `- ${d}`), '',
+  '| Scenario | Theme | Width | App shot | Still |', '|---|---|---|---|---|',
+  ...verifierShots.map((x) => `| ${x.name} | ${x.theme} | ${x.w} | ${path.basename(x.file)} | ${STILLS ? `${STILLS}/` : ''}${x.still}-${x.theme}.png |`),
   '', '## The step stops (slice 9)', '',
   'Each step row beside its still, light and dark (the Start still is one per theme). The mock\'s sample content, its',
   'screen count before a build and its visible reason line are not built; a follow-up is never a ticket.', '',

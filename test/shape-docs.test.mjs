@@ -945,3 +945,37 @@ test('design system: the Stop anatomy section names its module, test, descriptio
     'src/shared/shape/stop-description.mjs', '`.stopa-actions`', '`.stopa-then`', '`.stopa-main`', '`.stopa-other`',
     /Then:/, /at most one/i, 'aria-disabled', 'aria-description', /360/]), []);
 });
+
+// ---- Run 10 (D5, D6, D10, D7's Ship rows): the Verifier rows, picks naming the main, the closed failed line, Ship ----
+const VERIFIER_STOP_ROWS = {
+  'verifier gaps': [/Your turn: answer [^|]{1,20}? gaps?/, /Add [^|]{1,30}?fix runs?, then check again/, /Ship with [^|]{1,20}? gaps?/,
+    /Change [^|]{1,30}?, then check again/, /the fix run(?:s|\(s\))? start(?:s|\(s\))? without asking; the Verifier checks again\./,
+    'listed at Ship with your reason', 'a change run builds the new text; the Verifier checks again', 'Why it can ship as is first',
+    'The requirement as it should read first'],
+  'verifier stopped': ['Your turn: the Verifier stopped', 'The check did not finish. Nothing is added or shipped until it runs again.',
+    'Run the Verifier check again', 'a fresh check starts.'],
+};
+
+test('stop anatomy guide: the Verifier gaps and Verifier stopped rows are listed, with their off reasons', () => {
+  const part = smallPart('One anatomy for every stop');
+  for (const [name, terms] of Object.entries(VERIFIER_STOP_ROWS)) assert.deepEqual(missing(part, terms), [], name);
+});
+
+test('stop anatomy guide: picks name the main button, and a failed run\'s line opens on a press', () => {
+  const part = smallPart('One anatomy for every stop');
+  assert.deepEqual(missing(part, [/picks?[^.|]{0,120}?main button|main button[^.|]{0,120}?picks?/i,
+    /failed[^.|]{0,160}?(?:opens? on a press|press(?:ing)?[^.|]{0,40}?opens?|paints? closed|closed (?:until|when))/i]), []);
+});
+
+test('guide: the Ship rows are written, and say the Ship card draws them later', () => {
+  const small = flat(DOCS['shape-it-first.md'].text());
+  const at = small.indexOf('Ship rows');
+  assert.ok(at >= 0, 'a "Ship rows" paragraph under Small runs');
+  assert.deepEqual(missing(small.slice(at, at + 700), [/description/i, /card[^.]{0,120}?(?:later|not yet)|(?:later|not yet)[^.]{0,120}?card/i]), []);
+});
+
+test('design system: Stop anatomy says the main follows the picks, and names the stopped run\'s line with no buttons', () => {
+  const part = designPart('Stop anatomy (checked)');
+  assert.deepEqual(missing(part, [/main[^.|]{0,80}?follows[^.|]{0,40}?picks?|picks?[^.|]{0,80}?main/i, '.stop-home',
+    /no buttons?/i]), []);
+});

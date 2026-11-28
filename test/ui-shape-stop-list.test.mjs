@@ -551,3 +551,138 @@ test('R-arch-7: the card and the feature page paint their lines through paintSto
     assert.equal(src.match(/chat-rc-stop-(?:line|text|body|q|chev|resume|err)\b/g), null, `${file} builds no line node of its own`);
   }
 });
+
+// ---- Run 10 (D10): a described failed run's line paints closed, reads today's short text and opens on a press --------
+const E5_TEXT = TEXTS[2];
+/** The list of a described (marked) feature: Resume and Re-plan the rest recorded on `log`. */
+async function described(opts) {
+  const c = await setup(opts);
+  c.log.replanned = 0;
+  Object.assign(c.deps, { describe: true, rest: true, plain: false, runTitleOf: (n) => `Run ${n} · Part ${n}`,
+    replan: () => { c.log.replanned += 1; return Promise.resolve({ ok: true }); } });
+  c.body = (run) => c.row(run).querySelector('.chat-rc-stop-body');
+  c.buttons = (run) => [...c.body(run).querySelectorAll('button')].map((b) => b.textContent);
+  return c;
+}
+
+test('D10: a described failed line paints closed: a Row button with today\'s short text, a chevron and an empty body', async () => {
+  const c = await described();
+  c.paint([E5]);
+  const line = c.btn(5);
+  assert.ok(line, 'the failed line is a button');
+  assert.ok(line.classList.contains('row-btn'), line.className);
+  assert.equal(line.type, 'button');
+  assert.ok(line.id);
+  assert.equal(line.getAttribute('aria-expanded'), 'false');
+  assert.equal(line.hasAttribute('aria-controls'), false);
+  assert.equal(line.querySelector('.chat-rc-stop-text').textContent, E5_TEXT);
+  assert.ok(line.querySelector('span.chat-rc-stop-chev[aria-hidden="true"]'));
+  assert.equal(line.querySelector('.status-dot').dataset.symbol, 'alert', 'the run\'s own failed mark');
+  assert.equal(c.body(5).children.length, 0);
+  assert.equal(c.body(5).hidden, true);
+  assert.equal(c.host.querySelectorAll('.stopa-actions, .ask-mcard-title').length, 0);
+  assert.equal(c.row(5).querySelector('.chat-rc-stop-body button'), null);
+  c.paint([E5]);
+  assert.equal(c.body(5).children.length, 0, 'a repaint opens nothing');
+});
+
+test('R-qa-12: a described failed line opens on a press to its four parts, and a second press closes it', async () => {
+  const c = await described();
+  c.paint([E5]);
+  c.press(5);
+  const line = c.btn(5);
+  assert.equal(line.getAttribute('aria-expanded'), 'true');
+  assert.equal(line.getAttribute('aria-controls'), c.body(5).id);
+  assert.equal(c.body(5).getAttribute('role'), 'region');
+  assert.equal(c.body(5).getAttribute('aria-labelledby'), line.id);
+  assert.equal(c.body(5).hidden, false);
+  assert.equal(c.body(5).querySelector('.ask-mcard-title').textContent, 'Your turn: run 5 stopped');
+  assert.equal(c.body(5).querySelector('.stopa-main').textContent, 'Resume run 5');
+  assert.equal(c.body(5).querySelector('.stopa-then').textContent, 'Then: run 5 goes on and takes in finished work first.');
+  assert.equal(c.body(5).querySelector('.stopa-other').textContent, 'Re-plan the rest');
+  assert.deepEqual(c.log.painted, [], 'a failed run has no question');
+  assert.deepEqual(c.log.bound, []);
+  c.paint([E5]);
+  assert.equal(c.body(5).querySelectorAll('.stopa-actions').length, 1, 'a repaint keeps one stop');
+  c.press(5);
+  assert.equal(c.btn(5).getAttribute('aria-expanded'), 'false');
+  assert.equal(c.body(5).children.length, 0);
+  assert.equal(c.body(5).hidden, true);
+});
+
+test('D10: the opened failed line posts today\'s resume and re-plan', async () => {
+  const c = await described();
+  c.paint([E5]);
+  c.press(5);
+  c.body(5).querySelector('.stopa-main').click();
+  await settle();
+  assert.deepEqual(c.log.resumed, [5]);
+  c.answer({ ok: true });
+  await settle(); await settle();
+  c.body(5).querySelector('.stopa-other').click();
+  await settle();
+  assert.equal(c.log.replanned, 1);
+});
+
+test('D10: one open line at a time, across open stops and failed runs', async () => {
+  const c = await described();
+  c.paint();
+  c.press(2);
+  const host2 = c.qHostOf(2);
+  c.press(5);
+  assert.deepEqual(c.log.released, [host2], 'the open stop\'s card is released');
+  assert.equal(c.btn(2).getAttribute('aria-expanded'), 'false');
+  assert.equal(c.cards().length, 0);
+  assert.deepEqual(c.buttons(5), ['Re-plan the rest', 'Resume run 5']);
+  c.press(4);
+  assert.equal(c.btn(5).getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(c.buttons(5), []);
+  assert.equal(c.cards().length, 1);
+});
+
+test('D10: the lead\'s wording repaints the failed line only while it is open', async () => {
+  const { repaintStopHosts } = await import('../ui/public/shape/feature-actions.mjs');
+  const c = await described();
+  c.paint([E5]);
+  c.deps.plain = true;
+  repaintStopHosts();
+  assert.deepEqual(c.buttons(5), [], 'a closed line mounts nothing on a repaint');
+  assert.equal(c.btn(5)?.getAttribute('aria-expanded'), 'false');
+  c.press(5);
+  assert.equal(c.body(5).querySelector('.ask-mcard-title').textContent, 'Your turn: Part 5 stopped');
+  c.deps.plain = false;
+  repaintStopHosts();
+  assert.equal(c.body(5).querySelector('.ask-mcard-title').textContent, 'Your turn: run 5 stopped');
+  assert.equal(c.body(5).querySelectorAll('.stopa-actions').length, 1);
+});
+
+test('D10: an open run that fails turns into a closed line and does not open by itself', async () => {
+  const c = await described();
+  c.paint();
+  c.press(2);
+  const host2 = c.qHostOf(2);
+  c.paint([failed(2, [7, 8, 12, 15, 16]), E4, E11]);
+  assert.deepEqual(c.log.released, [host2]);
+  assert.equal(c.btn(2)?.getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(c.buttons(2), []);
+  assert.equal(c.row(2).querySelector('.chat-rc-stop-text').textContent, 'Run 2 failed · holds up 7, 8, 12, 15, 16');
+});
+
+test('D10: when the open line leaves with the focus inside, the focus lands on the failed run\'s line', async () => {
+  const c = await described();
+  c.paint([E4, E5]);
+  c.press(4);
+  c.row(4).querySelector('input').focus();
+  c.paint([E5]);
+  assert.ok(c.btn(5), 'the failed line is a button');
+  assert.equal(c.doc.activeElement, c.btn(5));
+  assert.equal(c.btn(5).getAttribute('aria-expanded'), 'false');
+});
+
+test('D10: with no `describe` the failed line stays open, with today\'s Resume', async () => {
+  const c = await setup();
+  c.paint([E5]);
+  assert.equal(c.btn(5), null);
+  assert.equal(c.row(5).querySelector('.chat-rc-stop-body').hidden, false);
+  assert.equal(c.row(5).querySelector('.chat-rc-stop-resume').textContent, 'Resume');
+});

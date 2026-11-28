@@ -1865,6 +1865,9 @@ test('S12 (D7) feature page: a paused run the view still lists gets no line, and
 test('S12 (D11) feature page: a failed line\'s Resume posts the feature resume route for that run', async () => {
   const p = await s12Open({ states: { 1: 'done', 2: 'questions', 3: 'error' }, asked: [2, 3], failed: [3] });
   // Slice 8: the marked feature's failed line draws the stopped stop; its main button is today's Resume of run 3.
+  // Run 10 (D10): the line paints closed and opens on a press.
+  assert.equal(p.line(3)?.querySelector('button.stopa-main'), null, 'closed when painted');
+  await p.press(3);
   const resume = p.line(3)?.querySelector('button.stopa-main');
   assert.ok(resume, 'the failed line has its Resume');
   assert.equal(resume.textContent, 'Resume run 3');
@@ -1876,6 +1879,8 @@ test('S12 (D11) feature page: a failed line\'s Resume posts the feature resume r
 test('slice 8 feature page: a marked feature\'s failed line draws "Your turn: run 3 stopped"; Re-plan the rest asks first', async () => {
   const p = await s12Open({ states: { 1: 'done', 2: 'questions', 3: 'error' }, asked: [2, 3], failed: [3], over: { open: true } });
   const body = p.line(3).querySelector('.chat-rc-stop-body');
+  assert.equal(body.querySelector('button'), null, 'run 10 (D10): closed when painted');
+  await p.press(3);
   assert.equal(body.querySelector('.ask-mcard-title')?.textContent, 'Your turn: run 3 stopped');
   assert.deepEqual([...body.querySelectorAll('button')].map((b) => b.textContent), ['Re-plan the rest', 'Resume run 3']);
   assert.deepEqual(shownButtons(p.gp()).filter((b) => /^Resume\b/.test(b.textContent)).map((b) => b.textContent), ['Resume run 3'], 'one Resume on the page');
@@ -1904,6 +1909,7 @@ test('slice 8 feature page: a person-stopped run reads "Your turn: run 3 stopped
 
 test('feature page: Re-plan the rest posts for the feature open when it was pressed, never another one', async () => {
   const p = await s12Open({ states: { 1: 'done', 2: 'questions', 3: 'error' }, asked: [2, 3], failed: [3], over: { open: true } });
+  await p.press(3);                                  // run 10 (D10): the failed line paints closed
   p.line(3).querySelector('.stopa-other').click();
   await p.ctx.settle(2);
   // Another feature opens while the confirm is up.

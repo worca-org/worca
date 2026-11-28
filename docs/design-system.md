@@ -490,6 +490,16 @@ the stop's own. No new colour, no motion, no theme rule; the buttons are the sha
 | other | `.stopa-other` | at most one quiet button; a hook on the shared `.btn-quiet` |
 | block | `.stopa-block` | a held or stopped stop in the feature controls or a failed line: title, body, row, stacked |
 
+The Verifier's gap question (below) draws the anatomy too: its main follows the picks and is rebuilt on every pick or
+keystroke, with the focus kept where it was; while it sends, the main carries `aria-busy` and `aria-disabled` with no
+reason. The halted Verifier's stop is a `.stopa-block` in the feature controls. A described failed line in the stop list
+is a Row button, closed when painted, that opens to its `.stopa-block`.
+
+A stopped or failed run's page and side panel (`ui/public/shape/run-stop-home.mjs`, tested by
+`test/ui-shape-run-stop-home.test.mjs`) name the stop in one `.stop-home` line, first in the Overview's facts: the
+title, then one `a.rd-fact-link` to where it is answered. It has no buttons, and the line exists only while the run is
+stopped, so a run that asks has no `.stop-home`.
+
 ### Gap question
 The Verifier's question when a round finds gaps: one question per gap, before any run is added. The module is
 `ui/public/shape/gap-question.mjs` (`buildGapQuestion`), tested by `test/ui-shape-gap-question.test.mjs`; the step card
@@ -508,7 +518,7 @@ Verifier calls this a judgement call".
 | decided | `.qwhy.meta` | a gap Away mode answered, above the first `.qblock`, `--ink-2` at 13px as the why; no answers |
 | held | `.qtext .qwhy` | after the why: "Held for you: " and the kind's reason, only on a gap that is not plain |
 | error | `.plan-err` (the step card's `errLine`) | a refusal, said once, under the gap it names (else above the button) |
-| send | `.qpanel-foot` `button.btn.btn-primary` | the one primary, "Send answers"; off until every gap has its answer and the text it needs |
+| send | `.qpanel-foot` `button.btn.btn-primary` | the one primary, "Send answers"; off until every gap has its answer and the text it needs. With the flag on (a marked feature) the stop anatomy's `.stopa-main` takes its place, named by the picks |
 
 ### Ship card notes
 The Verifier's notes outside the verdicts, on a marked feature's Ship card (`ui/public/shape/ship-card.mjs`, tested by

@@ -180,10 +180,9 @@ test('each run stop has its describer: gate, requirement, outline and the Implem
   for (const [key, stop] of Object.entries(described)) assert.equal(describeStop(stop, { check: FAIL })?.key, key, key);
 });
 
-test('a stop with no describer gives null: the Verifier\'s and no stop', async () => {
+test('a stop with no describer gives null: no stop and a text', async () => {
   const { describeStop } = await load();
   const others = {
-    verifier: verifyStop({ gaps: [{ id: 'R-po-2', why: 'no email' }], round: 1, fixCycles: 2 }),
     none: null,
     missing: undefined,
     text: 'plan-check',
@@ -191,12 +190,25 @@ test('a stop with no describer gives null: the Verifier\'s and no stop', async (
   for (const [name, stop] of Object.entries(others)) assert.equal(describeStop(stop, { check: FAIL }), null, name);
 });
 
-test('STOP_DESCRIBERS is the registry: a Map of the eight run stops and the four steps, whose plan-check entry matches the stop and describes it', async () => {
+test('run 10 (R-arch-7): the Verifier\'s gaps stop and its stopped check are described', async () => {
+  const { describeStop } = await load();
+  const gaps = verifyStop({ gaps: [{ id: 'R-po-2', why: 'no email' }], round: 1, fixCycles: 2 });
+  assert.equal(describeStop(gaps, { check: FAIL })?.key, 'verifier-gaps');
+  const { verifierStoppedStop } = await import('../src/shared/shape/verifier.mjs');
+  assert.equal(typeof verifierStoppedStop, 'function', 'verifier.mjs exports verifierStoppedStop');
+  assert.equal(describeStop(verifierStoppedStop({ state: 'halted' }))?.key, 'verifier-stopped');
+});
+
+test('STOP_DESCRIBERS is the registry: a Map of the run stops, the Verifier\'s two, the four steps and Ship, whose plan-check entry matches the stop and describes it', async () => {
   const { STOP_DESCRIBERS } = await load();
   assert.ok(STOP_DESCRIBERS instanceof Map);
   assert.deepEqual([...STOP_DESCRIBERS.keys()].sort(),
     ['held', 'implementer', 'objection', 'outline', 'plan-check', 'prototype', 'requirement-change', 'requirement-keep', 'requirements',
-      'split', 'start', 'stopped']);
+      'ship', 'split', 'start', 'stopped', 'verifier-gaps', 'verifier-stopped']);
+  // R-arch-7: the Verifier's two sit between the stopped run and the steps.
+  const keys = [...STOP_DESCRIBERS.keys()];
+  assert.deepEqual(keys.slice(keys.indexOf('stopped'), keys.indexOf('stopped') + 3), ['stopped', 'verifier-gaps', 'verifier-stopped']);
+  assert.ok(keys.indexOf('verifier-stopped') < keys.indexOf('start'), 'before the step rows');
   const entry = STOP_DESCRIBERS.get('plan-check');
   assert.equal(typeof entry.match, 'function');
   assert.equal(typeof entry.describe, 'function');
@@ -205,7 +217,7 @@ test('STOP_DESCRIBERS is the registry: a Map of the eight run stops and the four
 
 test('the module builds no payload of its own: no decision literal in it', async () => {
   await load();
-  for (const file of ['src/shared/shape/stop-description.mjs', 'src/shared/shape/step-stops.mjs']) {
+  for (const file of ['src/shared/shape/stop-description.mjs', 'src/shared/shape/step-stops.mjs', 'src/shared/shape/ship-stops.mjs']) {
     const src = readFileSync(join(ROOT, file), 'utf8');
     assert.doesNotMatch(src, /\bdecision['"]?\s*:/, file);
   }
