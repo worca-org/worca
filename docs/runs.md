@@ -166,8 +166,10 @@ the run didn't finish, the work stays on its own branch, and you get the command
 
 ### Chat runs: source branch
 
-A run proposed in a chat starts from the branch the chat names. When it names none, the setting **Chat runs: source
-branch** (Settings › Runs) decides, and a project can override it under its Settings › Chat:
+A run proposed in a chat starts from the branch the chat names. When it names none, the project's setting **Chat runs:
+source branch** decides. Set it per project, on the project page under **Settings › Chat** (shown in every interface
+mode, Simple included). You can also pick it in **Add project**, for a project that uses git. A project with no choice
+of its own uses **Ask me on the card**:
 
 - **Ask me on the card** (the default): the run card shows its Source branch field at every interface mode, with
   "Pick a branch…" and a hint, and Start stays off until you pick one. A Start from Discord, Slack or Telegram of

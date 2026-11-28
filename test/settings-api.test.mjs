@@ -570,14 +570,30 @@ test('chat.summariseCommands defaults on, saves false, rejects a non-boolean (#9
   assert.equal(typeof body.error, 'string');
 });
 
-test('chat.sourceBranch: a bad value is 400 on field chat.sourceBranch and writes nothing', async () => {
+test('chat.sourceBranch at user level is refused: 400 on field chat.sourceBranch, names the project\'s Settings, writes nothing', async () => {
   const file = join(home, '.worca-cc', 'settings.json');
   await postJson({ enforceTags: false });   // the file exists before the byte comparison
   const before = readFileSync(file, 'utf8');
-  const r = await fetch(`${base}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat: { sourceBranch: 'x' } }) });
-  assert.equal(r.status, 400);
-  assert.equal((await r.json()).field, 'chat.sourceBranch');
-  assert.equal(readFileSync(file, 'utf8'), before);
+  for (const value of ['require', 'x', null]) {
+    const r = await postJson({ chat: { sourceBranch: value }, enforceTags: true });
+    assert.equal(r.status, 400, String(value));
+    const body = await r.json();
+    assert.equal(body.field, 'chat.sourceBranch');
+    assert.match(body.error, /is set per project\. Set in this project's Settings › Chat › Chat runs: source branch\./);
+    assert.equal(readFileSync(file, 'utf8'), before, 'nothing is written');
+  }
+});
+
+test('a stale stored chat.sourceBranch survives a chat.suggestions POST as it was', async () => {
+  const file = join(home, '.worca-cc', 'settings.json');
+  await postJson({ enforceTags: false });
+  const stored = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...stored, chat: { ...stored.chat, sourceBranch: 'someday' } }));
+  assert.equal((await postJson({ chat: { suggestions: false } })).status, 200);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).chat.sourceBranch, 'someday');
+  const got = (await (await fetch(`${base}/api/settings`)).json()).chat;
+  assert.equal('sourceBranch' in got, false, 'GET never reports it');
+  writeFileSync(file, JSON.stringify(stored));
 });
 
 test('POST modelRoles: a model outside the catalog or a bad effort is 400 and writes nothing; ids are stored canonical', async () => {

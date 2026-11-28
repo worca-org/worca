@@ -16,7 +16,7 @@ import { fieldsForRun } from './policy/effective.mjs';
 import { MODEL_ENGINES, HELPER_ENGINES, ASK_ENGINES } from './model-env.mjs';
 import { NIGHT_FIELDS, NIGHT_DEFAULTS, fieldError as nightFieldError } from './night/config.mjs';
 import { PR_OPEN, PR_SLICES } from '../shared/pr-auto.mjs';
-import { CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_MODES, DEFAULT_CHAT_SOURCE_BRANCH, SOURCE_BRANCH_TEXT, normalizeChatSourceBranch } from '../shared/chat-source-branch.mjs';
+import { CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_MODES, CHAT_SOURCE_BRANCH_SETTING, DEFAULT_CHAT_SOURCE_BRANCH, SOURCE_BRANCH_TEXT, normalizeChatSourceBranch } from '../shared/chat-source-branch.mjs';
 import { EXEC_ENVS, selectExecEnv } from './exec-env/index.mjs';
 import { getExecBackend } from './exec-env/registry.mjs';
 import { remoteRefusesDefault } from './exec-env/policy.mjs';
@@ -87,11 +87,11 @@ const SCALARS = [
   scalar({ id: 'memory.defrag.files', path: ['memory', 'defrag', 'files'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_DEFRAG_FILES }),
   scalar({ id: 'memory.defrag.bytesPct', path: ['memory', 'defrag', 'bytesPct'], check: SETTING_CHECKS.pct, def: DEFAULT_MEMORY_DEFRAG_BYTES_PCT }),
   scalar({ id: 'memory.defrag.alwaysOnBytes', path: ['memory', 'defrag', 'alwaysOnBytes'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_DEFRAG_ALWAYS_ON_BYTES }),
-  // Chat runs: source branch. No team layer. A present value outside the modes reads 'ask' at ITS layer (D4), so a
-  // corrupt project value never falls through to the user's 'current'; writes still refuse it.
+  // Chat runs: source branch. Project only (no user layer, no team layer): a value an older Worca left in
+  // settings.json is never read. A present value outside the modes reads 'ask' at the project layer (D4); writes refuse it.
   { ...scalar({ id: CHAT_SOURCE_BRANCH_ID, path: ['chat', 'sourceBranch'], check: (value) => CHAT_SOURCE_BRANCH_MODES.includes(value),
     def: DEFAULT_CHAT_SOURCE_BRANCH, hint: SOURCE_BRANCH_TEXT.invalid.slice(CHAT_SOURCE_BRANCH_ID.length + 1),
-    readUser: (ctx) => presentMode(dig(ctx.settings(), ['chat', 'sourceBranch'])) }),
+    readUser: () => undefined }),
   readProject: (ctx) => presentMode(dig(ctx.projectSettings(), ['chat', 'sourceBranch'])) },
   // Project-only (not scalar()): scalar() defaults readUser to the user layer, which would inherit.
   { id: 'readiness.ignore', path: ['readiness', 'ignore'], store: 'settings', default: [],
@@ -272,6 +272,15 @@ export function writeProjectSettings(scope, patch, { roles = null } = {}) {
     prepare(`INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra) VALUES (?, ?, '[]', NULL, ?)
       ON CONFLICT(project_key) DO UPDATE SET steps = excluded.steps, extra = excluded.extra`).run(key, JSON.stringify(steps), JSON.stringify(extra));
   });
+}
+
+/** Add project's "Chat runs: source branch" pick, written once the project is registered (null or undefined = no own
+ *  value). The project exists by now, so a failed write is logged and the add still succeeds: it reads 'ask', the safe
+ *  side. Callers check the value first (assertChatSourceBranchInput), before they create anything. */
+export function applyCreationSourceBranch(projectDir, value) {
+  if (value === null || value === undefined) return;
+  try { writeProjectSettings({ projectDir }, { [CHAT_SOURCE_BRANCH_ID]: value }); }
+  catch (error) { console.warn(`worca: "${CHAT_SOURCE_BRANCH_SETTING}" was not saved for ${projectDir}: ${error.message}`); }
 }
 
 export function hasProjectSetting(id, scope) {

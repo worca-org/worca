@@ -18,7 +18,7 @@ function withDefaults(deps = {}) {
   const gitOn = deps.gitOn || gitAvailable;
   return {
     gitOn,
-    // An unregistered target (no row) reads the cascade with no project: the user value.
+    // An unregistered target (no row) reads the cascade with no project: the default.
     modeOf: deps.modeOf || ((key) => chatSourceBranchMode(key ? { projectKey: key } : null)),
     // The Start rule: a registered Folder project, or any target while git is missing, runs as Folder.
     workModeOf: deps.workModeOf || ((t) => workModeForStart({ projectDir: t.path }, { getProjectByPath: () => t.row || null, gitAvailable: gitOn })),
@@ -51,7 +51,7 @@ export function branchNeeds(targets, branches, deps = {}) {
   return out;
 }
 
-/** GET /api/run-defaults' `chatSourceBranch`: the first target's mode (a project) or the user layer's (a workspace). */
+/** GET /api/run-defaults' `chatSourceBranch`: the first target's mode (a project) or the default (a workspace). */
 export function cardBranchGate(targets, deps = {}) {
   const d = withDefaults(deps);
   const list = Array.isArray(targets) ? targets : [];

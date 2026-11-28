@@ -90,7 +90,7 @@ const GROUP_PAGE = { host: null, route: '', id: '', tab: 'runs', featureId: '', 
 import { icon, iconSvg } from './icons.mjs';
 import { subagentAliasLabel, subagentAliasTitle, roleOf, ROLE_LABELS, toolDecidesText } from '../../src/shared/model-roles.mjs';
 import { HELPER_JOBS } from '../../src/shared/model-jobs.mjs';
-import { CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_ROW, CHAT_SOURCE_BRANCH_INFO, CHAT_SOURCE_BRANCH_MODES, CHAT_SOURCE_BRANCH_LABELS, normalizeChatSourceBranch } from '../../src/shared/chat-source-branch.mjs';
+import { CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_INFO, CHAT_SOURCE_BRANCH_MODES, CHAT_SOURCE_BRANCH_LABELS, DEFAULT_CHAT_SOURCE_BRANCH } from '../../src/shared/chat-source-branch.mjs';
 import { paintMarkedSelect } from './models/brand-marks.mjs';
 import { telemetrySlotHtml, paintTelemetry } from './run-telemetry-view.mjs';
 import { copyButton, copyFromButton, flashCopy, writeClipboard } from './copy-button.mjs';
@@ -1128,6 +1128,8 @@ const el = {
   projAddDetect: $('#proj-add-detect'),
   projAddRoot: $('#proj-add-root'),
   projAddGitRow: $('#proj-add-git-row'),
+  projAddSourceBranchField: $('#proj-add-source-branch-field'),
+  projAddSourceBranch: $('#proj-add-source-branch'),
   projAddGit: $('#proj-add-git'),
   projCloneUrl: $('#proj-clone-url'),
   projCloneBranch: $('#proj-clone-branch'),
@@ -14648,7 +14650,7 @@ const PD_TABS = [
   { key: 'overview', label: 'Overview', level: 'simple', badge: () => null, visible: () => true, build: (sec, key) => buildPdOverview(sec, key) },
   { key: 'team', label: 'Team', level: 'expert', badge: () => null, visible: () => true, build: (sec, key) => buildPdTeam(sec, key) },
   { key: 'memory', label: 'Memory', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdMemory(sec, key) },
-  { key: 'settings', label: 'Settings', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdSettings(sec, key) },
+  { key: 'settings', label: 'Settings', level: 'simple', badge: () => null, visible: () => true, build: (sec, key) => buildPdSettings(sec, key) },
   { key: 'mcp', label: 'Sets', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdMcp(sec, key) },
   { key: 'actions', needsGit: true, label: 'Actions', level: 'advanced', badge: () => null, visible: () => true, build: (sec, key) => buildPdActions(sec, key) },
   // Git event automations (#711): shown while the gitAutomations flag is on (read when the page opens).
@@ -14884,10 +14886,11 @@ function buildPdSettings(sec, key) {
   if (!p) return;
   const host = document.createElement('div'); host.className = 'pd-settings'; sec.appendChild(host);
   mountProjectSettings(host, { projectKey: p.key, projectDir: p.path, onTest: testModelRow, confirm: (o) => confirmModal({ ...o, danger: true }) });
-  const brief = document.createElement('div'); brief.className = 'pd-house-brief'; sec.appendChild(brief);
+  // At Simple the tab shows Chat runs: source branch only (project-settings-view tags its own cards).
+  const brief = tagLevel(document.createElement('div'), 'advanced'); brief.className = 'pd-house-brief'; sec.appendChild(brief);
   mountHouseBrief(brief, { projectKey: p.key });
-  sec.appendChild(buildPdNightCard(p));
-  sec.appendChild(buildReadinessSettingsCard(p.key));
+  sec.appendChild(tagLevel(buildPdNightCard(p), 'advanced'));
+  sec.appendChild(tagLevel(buildReadinessSettingsCard(p.key), 'advanced'));
 }
 
 // The project's Away mode layer (project_config.extra.nightMode): fields set here beat the
@@ -15397,6 +15400,8 @@ function openProjectAddModal(path, { mode = 'folder', onAdded = null } = {}) {
   el.projAddLocation.value = '';
   el.projAddLocation.title = '';
   projAddProbed = null;
+  projAddProbedVcs = null;
+  if (el.projAddSourceBranch) el.projAddSourceBranch.value = DEFAULT_CHAT_SOURCE_BRANCH;
   // A clone still running from an earlier open is not this open's: its project is never reported to onAdded.
   projAddOnAdded = typeof onAdded === 'function' && !cloneFollow ? onAdded : null;
   if (el.projCloneUrl) {
@@ -15434,6 +15439,7 @@ let projAddRefused = false;  // the live check refused: Create project / Add pro
 let projAddSeq = 0;          // the live check's sequence: a stale answer is dropped
 let projAddTimer = null;
 let projAddProbed = null;    // the folder path the probe last answered for: Folder's Add waits for it
+let projAddProbedVcs = null; // the probed folder's vcs ('git' | 'none' | null), as the detect row shows it
 let projAddAutoName = '';   // the Name the Folder path proposed: a name typed over it is the user's and stays
 let projAddAction = null;   // #693: the Folder pane's Add <root> / Open <name> action, or null
 
@@ -15461,6 +15467,7 @@ function setProjAddMode(mode) {
   el.projAddFolderPane.hidden = !isFolder;
   el.projAddClonePane.hidden = !isClone;
   el.projAddGitRow.hidden = !isNew;          // Folder shows it from the detect row
+  syncProjAddSourceBranch();
   el.projAddSave.textContent = isNew ? 'Create project' : isClone ? 'Clone and add' : 'Add project';
   setProjAddMsg(isClone && cloneFollow ? `Cloning ${cloneFollow.url} …` : '');
   setProjAddRefused(false);                  // also syncs the controls (a running clone locks the Clone tab)
@@ -15483,6 +15490,35 @@ function setProjAddRefused(on) {
 /** Use git rides the request only while its row shows and git is here. */
 function projAddGitOn() {
   return !el.projAddGitRow.hidden && gitOn() && el.projAddGit.checked;
+}
+
+/** Chat runs: source branch shows only for a project that will use git: a clone, Use git on, or a folder that is a
+ *  repository. Like the Use git row, git missing hides it (data-needs-git). */
+function syncProjAddSourceBranch() {
+  if (!el.projAddSourceBranchField) return;
+  el.projAddSourceBranchField.hidden = !(projAddMode === 'clone' || projAddGitOn() || (projAddMode === 'folder' && projAddProbedVcs === 'git'));
+}
+
+/** The pick as a request field: only while the field shows, and only when it differs from the default, so a project
+ *  added without a pick keeps no value of its own. */
+function projAddSourceBranchBody() {
+  if (!el.projAddSourceBranchField || el.projAddSourceBranchField.hidden || !gitOn()) return {};
+  const value = el.projAddSourceBranch.value;
+  return value === DEFAULT_CHAT_SOURCE_BRANCH ? {} : { chatSourceBranch: value };
+}
+
+/** The field's words, from the shared module (the HTML shell is empty). */
+function fillProjAddSourceBranch() {
+  const field = el.projAddSourceBranchField;
+  if (!field) return;
+  field.querySelector('label').textContent = CHAT_SOURCE_BRANCH_SETTING;
+  field.querySelector('.hint').textContent = CHAT_SOURCE_BRANCH_INFO;
+  el.projAddSourceBranch.replaceChildren(...CHAT_SOURCE_BRANCH_MODES.map((m) => {
+    const opt = document.createElement('option');
+    opt.value = m; opt.textContent = CHAT_SOURCE_BRANCH_LABELS[m];
+    return opt;
+  }));
+  el.projAddSourceBranch.value = DEFAULT_CHAT_SOURCE_BRANCH;
 }
 
 function scheduleProjAddCheck(ms = PROBE_DEBOUNCE_MS) {
@@ -15555,6 +15591,8 @@ function paintProjAddDetect(p) {
   setProjAddRefused(m.refused);
   el.projAddGitRow.hidden = !m.useGit;
   if (!m.useGit) el.projAddGit.checked = false;
+  projAddProbedVcs = p?.vcs ?? null;
+  syncProjAddSourceBranch();
   // #693: a nested folder offers its repository root (or the registered root's page); a worca-made nested repo says how to fix it.
   projAddAction = m.action || null;
   if (el.projAddRoot) {
@@ -15591,6 +15629,7 @@ let clonePoll = null;
 function syncProjAddControls() {
   const cloning = !!cloneFollow;
   for (const n of [el.projCloneUrl, el.projCloneBranch, el.projCloneName]) if (n) n.disabled = projAddBusy || cloning;
+  if (el.projAddSourceBranch) el.projAddSourceBranch.disabled = projAddMode === 'clone' && (projAddBusy || cloning);
   if (el.projAddTabs) for (const t of el.projAddTabs.querySelectorAll('.md-tab')) t.disabled = projAddBusy;
   // A refused live check (New's name, Folder's path) keeps Create project / Add project off too.
   if (el.projAddSave) el.projAddSave.disabled = projAddBusy || (projAddMode === 'clone' && cloning) || projAddRefused;
@@ -15608,6 +15647,7 @@ async function saveProjectClone() {
   const name = el.projCloneName.value.trim();
   if (branch) body.branch = branch;
   if (name) body.name = name;
+  Object.assign(body, projAddSourceBranchBody());
   projAddBusy = true;
   syncProjAddControls();
   setProjAddMsg(`Cloning ${url} …`);
@@ -15714,7 +15754,7 @@ async function saveProjectNew() {
     const res = await fetch('/api/projects/create', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, ...(useGit ? { useGit: true } : {}) }),
+      body: JSON.stringify({ name, ...(useGit ? { useGit: true } : {}), ...projAddSourceBranchBody() }),
     });
     const data = await safeJson(res);
     if (!res.ok) {
@@ -15758,7 +15798,7 @@ async function saveProjectAdd() {
     const res = await fetch('/api/projects', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, path, ...(useGit ? { useGit: true } : {}) }),
+      body: JSON.stringify({ name, path, ...(useGit ? { useGit: true } : {}), ...projAddSourceBranchBody() }),
     });
     const data = await safeJson(res);
     if (!res.ok) { setProjAddMsg(data.error || `HTTP ${res.status}`, 'err'); return; }
@@ -16069,9 +16109,10 @@ if (el.projAddSave) {
     if (el.projAddName.value === projAddAutoName) { projAddAutoName = basenameOf(el.projAddPath.value.trim()) || ''; el.projAddName.value = projAddAutoName; }
     scheduleProjAddCheck();
   });
-  el.projAddGit.addEventListener('change', () => { if (projAddMode === 'new') scheduleProjAddCheck(0); });
+  fillProjAddSourceBranch();
+  el.projAddGit.addEventListener('change', () => { syncProjAddSourceBranch(); if (projAddMode === 'new') scheduleProjAddCheck(0); });
   // git found or lost while New or the Folder pane (with a path) shows: re-check, so the No git chip and Use git follow (S61).
-  onGitFlip(() => { if (!el.projectAddModal.classList.contains('hidden') && (projAddMode === 'new' || (projAddMode === 'folder' && el.projAddPath.value.trim()))) scheduleProjAddCheck(0); });
+  onGitFlip(() => { syncProjAddSourceBranch(); if (!el.projectAddModal.classList.contains('hidden') && (projAddMode === 'new' || (projAddMode === 'folder' && el.projAddPath.value.trim()))) scheduleProjAddCheck(0); });
   const browseProjAddInWorca = () => openFolderBrowser(el.projAddPath.value.trim(), fillProjAdd, {
     multiple: true, onSelectMany: (paths) => projectsViewPicks(paths, { fill: fillProjAdd }),
   });
@@ -17116,7 +17157,6 @@ async function loadSettings() {
     paintTagDimsSettings(data);
     paintNightSettings(data);
     paintSyncSettings(data);
-    paintChatRunsSettings(data);
     paintNetworkWaitSettings(data);
     paintRunLimitsSettings(data);
     paintSmartNamingSettings(data);
@@ -18020,32 +18060,6 @@ document.getElementById('syncDefaultsSave')?.addEventListener('click', saveSyncD
 document.getElementById('syncDefaultsReset')?.addEventListener('click', (e) => postSyncDefaults(
   { sync: null }, { button: e.currentTarget, gate: false, busy: 'Resetting…', done: 'Reset' }));
 settingsCardDirty('syncDefaultsSave');
-
-// Settings › Runs › Chat runs: source branch — which branch a chat run card starts from when the chat names none.
-// The card's words all come from the shared module (the HTML shell is empty), so the card, the chat and the server agree.
-function paintChatRunsSettings(data) {
-  const card = document.getElementById('chat-runs-settings-card');
-  const sel = document.getElementById('chatRunsSourceBranch');
-  if (!card || !sel) return;
-  card.querySelector('h2').textContent = CHAT_SOURCE_BRANCH_SETTING;
-  card.querySelector(`label[for="chatRunsSourceBranch"]`).textContent = CHAT_SOURCE_BRANCH_ROW;
-  const tip = document.getElementById('chatRunsInfo');
-  tip.setAttribute('aria-label', `About ${CHAT_SOURCE_BRANCH_SETTING}`);
-  tip.querySelector('.tip-content').textContent = CHAT_SOURCE_BRANCH_INFO;
-  if (sel.options.length !== CHAT_SOURCE_BRANCH_MODES.length) {
-    sel.replaceChildren(...CHAT_SOURCE_BRANCH_MODES.map((m) => {
-      const opt = document.createElement('option');
-      opt.value = m; opt.textContent = CHAT_SOURCE_BRANCH_LABELS[m];
-      return opt;
-    }));
-  }
-  sel.value = normalizeChatSourceBranch(data && data.chat && data.chat.sourceBranch);
-  settingsCardPainted('chatRunsSave');
-}
-document.getElementById('chatRunsSave')?.addEventListener('click', (e) => postSettingsCard(
-  { chat: { sourceBranch: document.getElementById('chatRunsSourceBranch').value } },
-  { card: document.getElementById('chat-runs-settings-card'), paint: paintChatRunsSettings, dirty: settingsCardDirty('chatRunsSave'), button: e.currentTarget }));
-settingsCardDirty('chatRunsSave');
 
 // Settings › Runs › Wait for the network (network-wait.mjs).
 function paintNetworkWaitSettings(data) {

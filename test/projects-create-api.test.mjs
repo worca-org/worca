@@ -10,6 +10,8 @@ import { join } from 'node:path';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { _testing as gitTesting } from '../src/core/git-available.mjs';
 import { displayPath } from '../src/core/projects.mjs';
+import { resolveSetting } from '../src/core/settings-cascade.mjs';
+import { SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
 import { createTicket, listTickets } from '../src/core/scheduler.mjs';
 import { gitDir as makeGitDir } from './helpers/git-dir.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
@@ -342,4 +344,30 @@ test('POST /api/projects/:key/git-init: Folder → Git, link, refusals, and Remo
       assert.equal(existsSync(join(made.project.path, '.git')), true, 'the folder (now with git history) stays');
     } },
   ]);
+});
+
+const sourceBranchOf = (dir) => { const r = resolveSetting('chat.sourceBranch', { projectDir: dir }); return { value: r.value, source: r.source }; };
+
+test('create with chatSourceBranch "require" stores it on the new project; without it the project has no own value', async () => {
+  const picked = await post('/api/projects/create', { name: 'sb-require', chatSourceBranch: 'require' });
+  assert.equal(picked.status, 201, await picked.clone().text());
+  assert.deepEqual(sourceBranchOf((await picked.json()).project.path), { value: 'require', source: 'project' });
+  const plain = await post('/api/projects/create', { name: 'sb-none' });
+  assert.equal(plain.status, 201);
+  assert.deepEqual(sourceBranchOf((await plain.json()).project.path), { value: 'ask', source: 'default' });
+});
+
+test('create with a bad chatSourceBranch is 400 INVALID_SETTING and creates no folder or project row', async () => {
+  const r = await post('/api/projects/create', { name: 'sb-bad', useGit: true, chatSourceBranch: 'x' });
+  assert.equal(r.status, 400);
+  assert.deepEqual(await r.json(), { error: SOURCE_BRANCH_TEXT.invalid, code: 'INVALID_SETTING' });
+  assert.equal(existsSync(join(root, 'sb-bad')), false);
+  const list = (await (await fetch(`${base}/api/projects`)).json()).projects;
+  assert.equal(list.some((p) => p.name === 'sb-bad'), false);
+});
+
+test('a create dry run ignores chatSourceBranch', async () => {
+  const r = await post('/api/projects/create', { name: 'sb-dry', chatSourceBranch: 'x', dryRun: true });
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.equal(existsSync(join(root, 'sb-dry')), false);
 });

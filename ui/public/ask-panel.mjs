@@ -6547,7 +6547,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         if (!need || (control && control.value)) return { ...none, need, field, control };
         const list = local.branchList;
         const hint = list.status === 'failed' ? SOURCE_BRANCH_TEXT.failed : list.status === 'empty' ? SOURCE_BRANCH_TEXT.empty
-          : `${SOURCE_BRANCH_TEXT.pick} ${SOURCE_BRANCH_TEXT.where(g.status === 'ok' ? g.needs.map((n) => n.source) : 'user')}`;
+          : `${SOURCE_BRANCH_TEXT.pick} ${SOURCE_BRANCH_TEXT.where}`;
         return { loading: false, need, blocked: true, hint, field, control };
       }
       const control = rootEl.querySelector('.ask-card-source-input');
@@ -6556,13 +6556,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (!gitOn(doc) || (members.length && members.every((m) => m.folder))) return none;
       if (g.status === 'loading') return { ...none, loading: true, blocked: true, field, control };
       // D12: a failed read asks for every member the card shows a source field for.
-      const needs = g.status === 'ok' ? g.needs : members.filter((m) => !m.folder).map((m) => ({ key: m.projectKey, name: m.name, source: 'user' }));
+      const needs = g.status === 'ok' ? g.needs : members.filter((m) => !m.folder).map((m) => ({ key: m.projectKey, name: m.name }));
       const own = (key) => { const inp = rootEl.querySelector(`.ask-card-member-src[data-project-key="${key}"]`); return inp ? inp.value.trim() : ''; };
       const covered = !!(control && control.value.trim());
       const order = (k) => { const i = members.findIndex((m) => m.projectKey === k); return i < 0 ? members.length : i; };
       const open = covered ? [] : needs.filter((n) => !own(n.key)).sort((a, b) => order(a.key) - order(b.key));
       const nameOf = (n) => (members.find((m) => m.projectKey === n.key) || {}).name || n.name || n.key;
-      const hint = open.length ? `${SOURCE_BRANCH_TEXT.members(open.map(nameOf))} ${SOURCE_BRANCH_TEXT.where(open.map((n) => n.source))}` : '';
+      const hint = open.length ? `${SOURCE_BRANCH_TEXT.members(open.map(nameOf))} ${SOURCE_BRANCH_TEXT.where}` : '';
       return { loading: false, need: needs.length > 0, blocked: open.length > 0, hint, field, control, needs };
     }
     /** Repaint the branch hint, aria-describedby, the level keep and the workspace placeholders, then every button. */

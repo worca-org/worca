@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { useCurrentSourceBranch } from './helpers/source-branch-current.mjs';
+import { setCurrentSourceBranch, useSandboxHome } from './helpers/source-branch-current.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { shipKit, stubShip, withShip, ghCalls } from './helpers/ship-world.mjs';
@@ -18,8 +18,7 @@ import { editRunLabels, readRunLabels } from '../src/core/run-labels-store.mjs';
 import { createThread, linkRun as askLinkRun, listMessages, appendMessage as askAppendMessage } from '../src/core/ask/store.mjs';
 
 useTempHome(after);
-// Branchless chat cards on git repos keep today's path: "Chat runs: source branch" = Current (checked out).
-useCurrentSourceBranch(after);
+useSandboxHome(after);
 
 let srv, base, wsBase, runs;
 const JSONH = { 'Content-Type': 'application/json' };
@@ -706,12 +705,20 @@ test('guardrails: a feature\'s landing facts read each slice\'s stored set from 
   assert.equal(facts.feature.slices[0].guardrailsId, 'secure');
 });
 
+/** A project a branchless chat card can start on: registered, with "Chat runs: source branch" on Current. */
+async function registerOnCurrentBranch(name, dir) {
+  const { addProject } = await import('../src/core/projects.mjs');
+  await addProject({ name, path: dir });
+  await setCurrentSourceBranch(dir);
+}
+
 test('guardrails: a workspace Chat-card start with no set and a Permissive default lands on Normal and its run says so', { timeout: 120000 }, async () => {
   const { addProject } = await import('../src/core/projects.mjs');
   const { createWorkspace } = await import('../src/core/workspaces.mjs');
   await onPermissiveDefault(async () => {
     const dirs = [gitDir('gr-ws-a'), gitDir('gr-ws-b')];
     for (const [i, d] of dirs.entries()) await addProject({ name: `grws${i}`, path: d });
+    await setCurrentSourceBranch(...dirs);   // the card names no branch
     const ws = await createWorkspace({ name: 'gr ws', projectPaths: dirs });
     const thread = createThread();
     const cardId = askAppendMessage(thread.id, { role: 'assistant', text: '', status: 'done',
@@ -733,6 +740,7 @@ test('guardrails: a workspace Chat-card start with no set and a Permissive defau
 test('guardrails: a Chat-card start moved to Normal on an engine other than Claude is refused up front with the way out', async () => {
   await onPermissiveDefault(async () => {
     const dir = gitDir('gr-engine');
+    await registerOnCurrentBranch('grengine', dir);
     const thread = createThread();
     const cardId = askAppendMessage(thread.id, { role: 'assistant', text: '', status: 'done',
       blocks: [{ kind: 'card', id: 'card_9b000001', state: 'proposed', card: { projectDir: dir, brief: 'x', workflowId: 'wf_default', guardrailsId: 'normal' } }] }).blocks[0].id;
@@ -748,6 +756,7 @@ test('guardrails: a Chat-card start moved to Normal on an engine other than Clau
 test('guardrails: a run proposal card with no set picked lands on Normal; an explicit pick (Permissive too) is kept; no card keeps the default', async () => {
   await onPermissiveDefault(async () => {
     const dir = gitDir('gr-card');
+    await registerOnCurrentBranch('grcard', dir);
     const thread = createThread();
     const card = (n) => askAppendMessage(thread.id, { role: 'assistant', text: '', status: 'done',
       blocks: [{ kind: 'card', id: `card_9c00000${n}`, state: 'proposed', card: { projectDir: dir, brief: 'x', workflowId: 'wf_default', guardrailsId: 'normal' } }] }).blocks[0].id;
