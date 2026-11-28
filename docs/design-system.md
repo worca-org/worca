@@ -339,6 +339,45 @@ without a row here, or when the CSS has a `.chat-rc-stop*` class without one.
 | Resume | `.chat-rc-stop-resume` | a failed run's Resume, the shared `.btn.btn-sm`, no rule of its own |
 | error | `.chat-rc-stop-err` | Resume's error, `role="status"`, `--red-ink`, `--fs-meta` |
 
+### Effort line (checked)
+A feature's effort level as one line: "Lean", a 4px track in three stretches, "Thorough". The module is
+`ui/public/shape/effort-line.mjs` (`effortLineModel` is the pure model, `renderEffortLine` the read-only painter,
+`renderEffortPicker` the picker, all through one DOM builder), tested by `test/ui-shape-effort-line.test.mjs`. Its one
+host today is the Start card, `ui/public/shape/proposal.mjs` `renderCareStart`, while `shaperSmallRuns` is on; with the
+flag off the Start card keeps its three-way control (`segmented`) and the visible reason line. Each mark means one
+thing: the fill is Worca's pick (no pick, no fill), the upper arrow is the person's choice with its label (the level,
+then `≈ $` when that level has an estimate, then its runs), the lower arrow is the plain task word of Worca's pick
+(Simple, Medium or Complex task; none without a pick). The fill never moves when the person picks. Worca's reasoning is
+in the tooltip only, never a visible line.
+
+Tokens: the fill, the upper arrow and label, a checked or hovered dot's ring and the focus ring are `--ink`; the lower
+arrow, the task word, the end words and an unchecked dot's ring are `--ink-2`; the track is `--line-2`; the dot's centre
+is `--panel`. Type is `--fs-meta`. Bars are 4px with 2px gaps; no motion, no shadow, no state colour, no theme rule (the
+tokens carry light and dark). The arrows are CSS borders, never a glyph.
+
+Read-only, the line is `role="img"` and its `aria-label` is the tooltip, character for character; its parts are
+`aria-hidden`. As a picker, the track is a `role="radiogroup"` named by the row label (`aria-labelledby`) and described
+by the tooltip (`aria-description`); the stretches are `span[role=radio]`, each with its level's tail as
+`aria-description`. One tab stop roves with `aria-checked`: Left and Up pick the level before, Right and Down the one
+after, with no wrap; a click picks and focuses. While the answer posts the picker is busy: the group and every radio are
+`aria-disabled="true"`, keys and clicks are ignored, the cursor is default and no colour changes. At 360px the line fits
+the card: the ends never shrink, the labels sit in three `minmax(0,1fr)` columns and may wrap inside the body's fixed
+height, so a pick never shifts the card.
+
+| Part | Class | Means |
+|---|---|---|
+| line | `.effort-line` | the root: a flex row; `role="img"` read-only, `.is-picker` as the picker; its `title` is the tooltip |
+| end | `.effort-end` | "Lean" and "Thorough" in `--ink-2`, never shrinking |
+| body | `.effort-body` | the fixed-height middle: the upper row, the track, the lower row |
+| upper row | `.effort-upper` | the person's choice: `data-at` places the arrow and aligns the label |
+| arrow | `.effort-arrow` | an empty span drawn with CSS borders at its stretch's middle: `.is-down` in `--ink` above, `.is-up` in `--ink-2` below |
+| label | `.effort-label` | "Balanced · 3 runs" in `--ink`, weight 600 |
+| track | `.effort-track` | three stretches 2px apart; the picker's `role="radiogroup"` |
+| stretch | `.effort-stretch` | a 28px hit box a third wide; its `::before` is the 4px bar, `--line-2`, `--ink` when `.is-filled`; the picker's `role="radio"` |
+| stop dot | `.effort-stop-dot` | the 8px dot in a stretch: `--panel` centre, 1.5px ring `--ink-2`, `--ink` when checked or hovered |
+| lower row | `.effort-lower` | Worca's pick as a task word; absent without a pick, its height kept |
+| word | `.effort-word` | "Complex task" in `--ink-2` |
+
 ### Gap question
 The Verifier's question when a round finds gaps: one question per gap, before any run is added. The module is
 `ui/public/shape/gap-question.mjs` (`buildGapQuestion`), tested by `test/ui-shape-gap-question.test.mjs`; the step card

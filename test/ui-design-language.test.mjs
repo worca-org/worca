@@ -1317,3 +1317,76 @@ test('s16: the six "waiting for you" and "failed" row word selectors use --amber
   assert.deepEqual(got, want);
 });
 
+// ---- The Effort line (R-ux-1): its guide entry; the four ink tokens only, 4px bars, 2px gaps, still ----
+const EFFORT_MODULE = 'ui/public/shape/effort-line.mjs';
+const EFFORT_HEADING = '### Effort line (checked)';
+const EFFORT_OWN = ['effort-line', 'effort-end', 'effort-body', 'effort-upper', 'effort-arrow', 'effort-label', 'effort-track',
+  'effort-stretch', 'effort-stop-dot', 'effort-lower', 'effort-word'];
+
+test('gallery: effort-line.mjs has its guide entry', async () => {
+  const missing = [];
+  const guide = readFileSync(GUIDE, 'utf8');
+  const at = guide.indexOf(`\n${EFFORT_HEADING}\n`);
+  const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
+  if (at < 0) missing.push(`guide: the section "${EFFORT_HEADING}"`);
+  else if (at < guide.indexOf('\n### Open stop list (checked)\n')) missing.push('guide: the section comes after "Open stop list (checked)"');
+  for (const file of [EFFORT_MODULE, 'test/ui-shape-effort-line.test.mjs', 'ui/public/shape/proposal.mjs']) {
+    if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
+  }
+  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
+  for (const [what, re] of [['the fill', /\bfill/i], ['the arrows', /\barrow/i], ['--ink', /--ink(?![-\w])/], ['--ink-2', /--ink-2(?![-\w])/],
+    ['--line-2', /--line-2(?![-\w])/], ['role=img', /role="?img|\brole\b[^.\n]*\bimg\b/], ['the radiogroup', /radiogroup/],
+    ['the busy state', /\bbusy\b/i], ['the 360px rule', /360/]]) {
+    if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
+  }
+  // The classes the real painters emit: the read-only line and the picker.
+  const emitted = new Set();
+  try {
+    const { effortLineModel, renderEffortLine, renderEffortPicker } = await import(`../${EFFORT_MODULE}`);
+    const doc = new JSDOM('<!doctype html><body></body>').window.document;
+    const model = effortLineModel({ chosen: 'balanced', pick: 'thorough', runs: 3 });
+    for (const root of [renderEffortLine(doc, model), renderEffortPicker(doc, model, { labelledBy: 'k', onPick: () => {} }).el]) {
+      for (const el of [root, ...root.querySelectorAll('*')]) {
+        for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c && !/^is-[\w-]+$/.test(c)) emitted.add(c);
+      }
+    }
+  } catch (e) { missing.push(`module: ${EFFORT_MODULE} does not paint (${e.message.split('\n')[0]})`); }
+  for (const c of EFFORT_OWN) if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
+  for (const c of emitted) {
+    if (!new RegExp(`^\\|[^|\\n]*\\|\\s*\`\\.${c}\`\\s*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
+    if (!ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('.effort-* rules: tokens --ink, --ink-2, --line-2, --panel only, 4px bars, 2px gaps, no motion or shadow', () => {
+  const own = ALL.filter((r) => /\.effort-/.test(r.sel));
+  assert.ok(own.length > 0, 'the .effort-* rules exist');
+  const paint = own.flatMap((r) => decls(r.body, 'color|background(?:-color|-image)?|border(?:-(?:top|bottom|left|right))?(?:-color)?|outline(?:-color)?|fill|stroke')
+    .map(([p, v]) => ({ r, p, v })));
+  const other = paint.flatMap(({ r, p, v }) => [...v.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1])
+    .filter((t) => !['--ink', '--ink-2', '--line-2', '--panel'].includes(t)).map((t) => where(r, `${p}:${t}`)));
+  assert.deepEqual(other, [], 'no other colour token, so no state colour');
+  assert.deepEqual(paint.filter(({ v }) => /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(|(?<![-\w])(?:white|black)(?![-\w])/i.test(v))
+    .map(({ r, p, v }) => where(r, `${p}:${v}`)), [], 'no raw colour');
+  const motion = own.flatMap((r) => decls(r.body, 'animation[\\w-]*|transition[\\w-]*|box-shadow|text-shadow|filter').map(([p, v]) => where(r, `${p}:${v}`)));
+  assert.deepEqual(motion, [], 'a still line');
+  assert.deepEqual(own.filter((r) => /data-theme|prefers-color-scheme/.test(`${r.sel} ${r.media}`)).map((r) => where(r, 'theme rule')), [], 'the tokens switch the theme');
+  assert.deepEqual(own.flatMap((r) => decls(r.body, 'font|font-size')
+    .filter(([, v]) => !/var\(--fs-meta\)|^inherit$/.test(v)).map(([p, v]) => where(r, `${p}:${v}`))), [], 'the only type size is --fs-meta');
+  // Per selector part, outside any media block.
+  const of = (test) => own.filter((r) => !r.media && splitTop(r.sel).some((s) => test(s.trim())));
+  const val = (test, prop) => of(test).flatMap((r) => decls(r.body, prop).map(([, v]) => v));
+  const bar = (s) => /\.effort-stretch(?![-\w])[^ ]*::before$/.test(s) && !s.includes('.is-filled');
+  assert.ok(val(bar, 'height').includes('4px'), 'the bars are 4px');
+  assert.ok(val(bar, 'background(?:-color)?').includes('var(--line-2)'), 'the track is --line-2');
+  assert.ok(val((s) => s.includes('.is-filled') && s.endsWith('::before'), 'background(?:-color)?').includes('var(--ink)'), 'the fill is --ink');
+  assert.ok(val((s) => /\.effort-track(?![-\w])/.test(s), 'gap|column-gap|grid-column-gap').includes('2px'), 'the stretches stand 2px apart');
+  assert.ok(val((s) => /\.effort-stretch(?:\[[^\]]*\])?$/.test(s), 'height').includes('28px'), 'a 28px hit box');
+  assert.ok(val((s) => /\.effort-stop-dot$/.test(s), 'background(?:-color)?').includes('var(--panel)'), 'the stop dot\'s centre is --panel');
+  assert.ok(val((s) => /\.effort-stretch(?![-\w]).*:focus-visible$/.test(s), 'outline').includes('2px solid var(--ink)'), 'the app\'s focus ring');
+  const disabled = of((s) => s.includes('[aria-disabled'));
+  assert.ok(disabled.flatMap((r) => decls(r.body, 'cursor')).some(([, v]) => v === 'default'), 'a busy radio takes cursor:default');
+  assert.deepEqual(disabled.flatMap((r) => decls(r.body, 'color|background[\\w-]*|border[\\w-]*|opacity').map(([p, v]) => where(r, `${p}:${v}`))), [],
+    'busy changes no colour');
+});

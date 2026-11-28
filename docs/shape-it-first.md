@@ -715,8 +715,15 @@ feature is finished, the line adds the outcome (requirements met, gaps found at 
 finished outcome, no figures are shown. With the flag off, a feature started with it on still reads "Care" in each of these places.
 
 Start's Size row reads, for example, `Large · about 16 requirements · about 8 runs`: the run count at Worca's pick
-(`· one run` for one), which stays put while you try another position. It is the one place a number of runs is shown, so
-the pick's reason leaves the requirement count to it, and the composer says the size in words only.
+(`· one run` for one), which stays put while you try another position. The Size row is the one place the run count at
+Worca's pick is shown; the Effort line's upper label shows the runs at the level you choose. So the pick's reason leaves
+the requirement count to it, and the composer says the size in words only.
+
+While the flag is on, Start's Effort row is the Effort line: "Lean", a track in three stretches, "Thorough". The fill is
+Worca's pick, the upper arrow your choice with its label (for example `Balanced · 3 runs`, with `≈ $` first when there is
+an estimate), and the lower arrow the plain task word (Simple, Medium or Complex task). Worca's reason is in the line's
+tooltip, never a visible line. You pick with a click or the arrow keys. With the flag off, Start keeps the three-way
+control and the reason line under it, also for a feature started with the flag.
 
 ### Owned and confirmed requirements
 

@@ -3,6 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+import { renderCareStart } from '../ui/public/shape/proposal.mjs';
 import { careStartAsk, careAnswerValidator } from '../src/core/shape/care-start.mjs';
 import { GRAPH_SHAPE_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
 import { careRecordLine } from '../src/shared/shape/feature-record.mjs';
@@ -102,6 +104,24 @@ test('a kept Thorough pick\'s receipt reads "Effort: Thorough · Worca\'s pick"'
   const out = careAnswerValidator(start, { effort: true })({ care: { position: 'thorough' } });
   assert.equal(out.ok, true);
   assert.equal(careRecordLine(out.payload, { effort: true }), "Effort: Thorough · Worca's pick");
+});
+
+// ── The Effort line (R-ux-1): the level the Start card's picker posts is what the validator stores ──
+test('the Start card\'s Effort line: Worca picked Thorough, Left chooses Balanced, and the validator stores balanced as the person\'s choice', async () => {
+  const start = await ask({ effort: true });
+  assert.equal(start.pick.position, 'thorough', 'fixture: Worca\'s pick');
+  const win = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>').window;
+  const card = renderCareStart(win.document, { id: 'care-1', kind: 'care', care: start }, { submit: () => true });
+  card.render(win.document.body);
+  const radios = [...win.document.querySelectorAll('[role="radiogroup"] [role="radio"]')];
+  assert.equal(radios.length, 3, 'the picker is a radiogroup of three');
+  radios[2].focus();
+  radios[2].dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+  const payload = card.collect();
+  assert.deepEqual(payload, { care: { position: 'balanced' } });
+  const out = careAnswerValidator(start, { effort: true })(payload);
+  assert.equal(out.ok, true);
+  assert.deepEqual([out.payload.position, out.payload.chosenBy, out.payload.worcaPick], ['balanced', 'person', 'thorough']);
 });
 
 test('no model id literal in the module', () => {

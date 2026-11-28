@@ -379,6 +379,9 @@ function careBody(pq = CARE_PQ(), deps = {}, { flags } = {}) {
   return { d, panel, r, posted, row: (k) => panel.querySelector(`.rd-kv-row[data-fact="${k}"]`) };
 }
 const seg = (panel) => [...panel.querySelector('.care-start > .rd-kv .seg').children];
+/** The Effort line's three radios (shaperSmallRuns on: the Start card's picker). */
+const radios = (panel) => [...panel.querySelectorAll('.care-start > .rd-kv [role="radiogroup"] [role="radio"]')];
+const checkedOf = (panel) => radios(panel).map((r) => r.getAttribute('aria-checked'));
 const click = (b) => b.dispatchEvent(new b.ownerDocument.defaultView.MouseEvent('click', { bubbles: true }));
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -771,7 +774,7 @@ test('flag on, a small card: a sent role changes nothing (chips, no picker, no l
 test('Effort, flag on: the Start card\'s row reads "Effort" (it still names the dial) and the title "Your turn: pick the effort"', () => {
   const { panel, row } = careBody(CARE_PQ(), { title: undefined }, { flags: 'shaperSmallRuns' });
   assert.equal(row('care').querySelector('.rd-kv-k').textContent, 'Effort');
-  assert.equal(panel.querySelector('.seg').getAttribute('aria-labelledby'), row('care').querySelector('.rd-kv-k').id);
+  assert.equal(row('care').querySelector('[role="radiogroup"]').getAttribute('aria-labelledby'), row('care').querySelector('.rd-kv-k').id);
   assert.equal(panel.querySelector('.ask-mcard-title').textContent, 'Your turn: pick the effort');
 });
 
@@ -795,6 +798,8 @@ const realPQ = (prompt, size) => {
 };
 const sizeText = (body) => body.row('size').querySelector('.rd-kv-v').textContent;
 const reasonText = (body) => body.row('care').querySelector('.cap').textContent;
+/** Flag on: the reason is only in the Effort line's tooltip. */
+const tipText = (body) => body.row('care').querySelector('.effort-line')?.getAttribute('title');
 /** The runs careEstimates multiplies by at a position: with a per-run figure of 1 minute, the minutes are the runs. */
 const estimateRuns = (requirements, position) => careEstimates({ requirements, perRun: { costUsd: 1, minutes: 1 } })[position].minutes;
 
@@ -846,23 +851,24 @@ test('slice 9 renderCareStart: one run reads "· one run"; no size or no count a
 });
 
 test('slice 9 renderCareStart: the reason drops the requirement count, so it shows once', () => {
-  for (const [facts, original, flagOnReason] of [
+  for (const [facts, original, flagOnTip] of [
     [{ requirements: 16, subsystems: [] },
       'Worca picks Balanced: it touches nothing sensitive, about 16 requirements',
-      'Worca picks Balanced: it touches nothing sensitive'],
+      'Medium task: it touches nothing sensitive. Worca suggested Balanced (≈ $18). You chose it.'],
     [{ requirements: 3, subsystems: ['server'] },
       'Worca picks Lean: about 3 requirements in one part (the server), no screen',
-      'Worca picks Lean: in one part (the server), no screen'],
+      'Simple task: in one part (the server), no screen. Worca suggested Lean (≈ $18). You chose it.'],
     [{ requirements: 3, subsystems: [] },
       'Worca picks Lean: about 3 requirements, nothing sensitive, no screen',
-      'Worca picks Lean: nothing sensitive, no screen'],
+      'Simple task: nothing sensitive, no screen. Worca suggested Lean (≈ $18). You chose it.'],
   ]) {
     const size = facts.requirements === 16 ? 'large' : 'small';
     const pick = worcaCarePick({ touches: [], screens: false, size, ...facts });
     assert.equal(pick.reason, original, 'fixture: the reason Worca really writes');
     const pq = CARE_PQ({ size, facts: { touches: [], screens: false, size, ...facts }, pick });
     const on = careBody(pq, {}, FLAG);
-    assert.equal(reasonText(on), flagOnReason);
+    assert.equal(tipText(on), flagOnTip);
+    assert.equal(on.row('care').querySelector('.cap'), null, 'flag on: no visible reason line');
     const count = new RegExp(`about ${facts.requirements} requirements`, 'g');
     assert.equal((on.panel.textContent.match(count) || []).length, 1, `${original}: "about N requirements" shows once`);
     assert.equal(pq.care.pick.reason, original, 'the recorded reason is not changed');
@@ -879,8 +885,8 @@ test('slice 9 renderCareStart: the run count stays at Worca\'s pick and shows on
   assert.equal(sizeText(body), want);
   assert.deepEqual(factCounts(), ['about 8 runs']);
   for (const [i, name] of [[0, 'Lean'], [1, 'Balanced'], [2, 'Thorough']]) {
-    click(seg(body.panel)[i]);
-    assert.equal(seg(body.panel)[i].getAttribute('aria-pressed'), 'true', `${name} selected`);
+    click(radios(body.panel)[i]);
+    assert.equal(radios(body.panel)[i]?.getAttribute('aria-checked'), 'true', `${name} selected`);
     assert.equal(sizeText(body), want, `${name} selected: the Size row is unchanged`);
     assert.deepEqual(factCounts(), ['about 8 runs'], `${name} selected: one run count`);
   }
@@ -897,4 +903,181 @@ test('slice 9 renderCareStart: flag off, the Size row is today\'s and names no r
     assert.equal(sizeText(body), want, `${position} ${size}`);
     assert.doesNotMatch(sizeText(body), /\bruns?\b/);
   }
+});
+
+// ── The Effort line on the Start card (R-ux-1): drawn only while shaperSmallRuns is on; with the flag off the card stays
+// today's, the three-way control and the visible reason line included, also for a feature started with the flag. ──
+/** The acceptance example's ask: 8 requirements, Worca's pick Thorough, no history. */
+const EXAMPLE_PQ = () => CARE_PQ({ facts: { touches: ['payments'], requirements: 8, subsystems: [], screens: false, size: 'large' },
+  positions: { lean: { description: 'Lean does', estimate: null }, balanced: { description: 'Balanced does', estimate: null }, thorough: { description: 'Thorough does', estimate: null } },
+  estimateCap: null });
+const noPickPQ = () => CARE_PQ({ pick: null });
+const arrow = (n, k) => n.dispatchEvent(new n.ownerDocument.defaultView.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+const filledCount = (panel) => panel.querySelectorAll('.effort-stretch.is-filled').length;
+
+test('Effort line, flag on: the care row shows one .effort-line and no .seg; a radiogroup "Effort" of Lean, Balanced and Thorough with one tab stop', () => {
+  const { panel, row } = careBody(CARE_PQ(), {}, FLAG);
+  assert.equal(row('care').querySelectorAll('.effort-line').length, 1);
+  assert.equal(panel.querySelectorAll('.effort-line').length, 1);
+  assert.equal(panel.querySelector('.seg'), null);
+  assert.equal(row('care').querySelector('.cap'), null, 'the reason is never a visible line');
+  assert.doesNotMatch(panel.textContent, /Worca picks/);
+  const group = row('care').querySelector('[role="radiogroup"]');
+  const label = panel.ownerDocument.getElementById(group.getAttribute('aria-labelledby'));
+  assert.equal(label, row('care').querySelector('.rd-kv-k'));
+  assert.equal(label.textContent, 'Effort');
+  assert.deepEqual(radios(panel).map((r) => r.getAttribute('aria-label')), ['Lean', 'Balanced', 'Thorough']);
+  assert.deepEqual(radios(panel).map((r) => r.getAttribute('tabindex')), ['-1', '-1', '0']);
+});
+
+test('Effort line, flag on: Worca\'s pick is preselected with data-preset; below it the Gives up row shows and the preset goes, back at it both return', () => {
+  const { panel, row } = careBody(CARE_PQ(), {}, FLAG);
+  assert.deepEqual(checkedOf(panel), ['false', 'false', 'true']);
+  const pickRadio = radios(panel)[2];
+  assert.equal(pickRadio.dataset.preset, '1');
+  assert.equal(panel.querySelectorAll('[data-preset]').length, 1);
+  assert.equal(row('gives').hidden, true);
+  click(radios(panel)[0]);
+  assert.deepEqual(checkedOf(panel), ['true', 'false', 'false']);
+  assert.equal(pickRadio.dataset.preset, undefined);
+  assert.equal(row('gives').querySelector('.care-gives').firstChild.textContent, careGivesUpSentence('lean', 'thorough'));
+  assert.equal(row('does').querySelector('.rd-kv-v').textContent, 'Lean does');
+  assert.equal(row('estimate').querySelector('b').textContent, 'Lean ≈ $18');
+  assert.equal(panel.querySelector('.care-fold .plan-fold-text').textContent, 'What Lean does');
+  assert.equal(filledCount(panel), 3, 'the fill stays at Worca\'s pick');
+  click(radios(panel)[2]);
+  assert.equal(pickRadio.dataset.preset, '1');
+  assert.equal(row('gives').hidden, true);
+});
+
+test('Effort line, flag on: the upper label shows the estimate and the runs at the chosen level', () => {
+  const { panel, row } = careBody(CARE_PQ(), {}, FLAG);
+  const label = () => panel.querySelector('.effort-label')?.textContent;
+  assert.equal(label(), 'Thorough · ≈ $24 · 8 runs');
+  click(radios(panel)[1]);
+  assert.equal(label(), 'Balanced · ≈ $18 · 6 runs');
+  assert.deepEqual(radios(panel).map((r) => r.getAttribute('aria-description')), ['≈ $18 · 6 runs', '≈ $18 · 6 runs', '≈ $24 · 8 runs']);
+  assert.equal(sizeText({ row }), 'Large · about 16 requirements · about 8 runs', 'the Size row keeps the runs at Worca\'s pick');
+});
+
+test('Effort line, flag on: Worca picked Thorough, Left chooses Balanced, no history; Start posts care=balanced', async () => {
+  const { panel, posted } = careBody(EXAMPLE_PQ(), {}, FLAG);
+  radios(panel)[2].focus();
+  arrow(radios(panel)[2], 'ArrowLeft');
+  assert.deepEqual(checkedOf(panel), ['false', 'true', 'false']);
+  assert.equal(panel.ownerDocument.activeElement, radios(panel)[1]);
+  assert.equal(filledCount(panel), 3);
+  assert.equal(panel.querySelector('.effort-label').textContent, 'Balanced · 3 runs');
+  assert.equal(panel.querySelector('.effort-word').textContent, 'Complex task');
+  assert.equal(panel.querySelector('.effort-lower').dataset.at, 'thorough');
+  const tip = panel.querySelector('.effort-line').getAttribute('title');
+  assert.ok(tip.endsWith('No estimate: not enough history yet.'), tip);
+  assert.equal(panel.querySelector('[role="radiogroup"]').getAttribute('aria-description'), tip);
+  click(panel.querySelector('.btn-primary'));
+  await settle();
+  assert.deepEqual(posted, [{ care: { position: 'balanced' } }]);
+});
+
+test('Effort line, flag on: Start posts exactly {care:{position}} for every level, and onPick hears each change', async () => {
+  for (const [i, position] of [[0, 'lean'], [1, 'balanced'], [2, 'thorough']]) {
+    const picks = [];
+    const { panel, posted, r } = careBody(CARE_PQ(), { onPick: (p) => picks.push(p) }, FLAG);
+    click(radios(panel)[i]);
+    assert.deepEqual(r.collect(), { care: { position } });
+    click(panel.querySelector('.btn-primary'));
+    await settle();
+    assert.deepEqual(posted, [{ care: { position } }]);
+    assert.deepEqual(picks, position === 'thorough' ? [] : [position]);
+  }
+});
+
+test('Effort line, flag on: with no pick the track is unfilled with no lower arrow or word, no data-preset and no Gives up row at any level', async () => {
+  for (const pq of [noPickPQ(), CARE_PQ({ pick: { position: 'max', reason: 'r' } })]) {
+    const { panel, row, posted } = careBody(pq, {}, FLAG);
+    assert.deepEqual(checkedOf(panel), ['false', 'true', 'false'], 'Balanced is preselected, as today');
+    for (const i of [1, 0, 2]) {
+      click(radios(panel)[i]);
+      assert.equal(filledCount(panel), 0);
+      assert.equal(panel.querySelector('.effort-lower'), null);
+      assert.equal(panel.querySelector('.effort-word'), null);
+      assert.equal(panel.querySelector('[data-preset]'), null);
+      assert.equal(row('gives').hidden, true, 'no Gives up row');
+    }
+    assert.match(panel.querySelector('.effort-line').getAttribute('title'), /^Worca made no suggestion\. You chose Thorough/);
+    click(panel.querySelector('.btn-primary'));
+    await settle();
+    assert.deepEqual(posted, [{ care: { position: 'thorough' } }]);
+  }
+});
+
+test('state: busy', async () => {
+  let release = null;
+  const picks = [];
+  const { panel, r } = careBody(CARE_PQ(), { onPick: (p) => picks.push(p), submit: () => new Promise((res) => { release = res; }) }, FLAG);
+  const go = panel.querySelector('.btn-primary');
+  click(go);
+  await settle();
+  assert.equal(go.disabled, true);
+  assert.equal(panel.querySelector('[role="radiogroup"]').getAttribute('aria-disabled'), 'true');
+  assert.deepEqual(radios(panel).map((x) => x.getAttribute('aria-disabled')), ['true', 'true', 'true']);
+  radios(panel)[2].focus();
+  arrow(radios(panel)[2], 'ArrowLeft');
+  click(radios(panel)[0]);
+  assert.deepEqual(checkedOf(panel), ['false', 'false', 'true'], 'a key or a click changes nothing');
+  assert.deepEqual(picks, []);
+  assert.deepEqual(r.collect(), { care: { position: 'thorough' } });
+  release(true);
+  await settle(); await settle();
+  assert.equal(go.disabled, false);
+  assert.deepEqual(radios(panel).map((x) => x.getAttribute('aria-disabled') === 'true'), [false, false, false]);
+  arrow(radios(panel)[2], 'ArrowLeft');
+  assert.deepEqual(checkedOf(panel), ['false', 'true', 'false']);
+});
+
+test('state: 422', async () => {
+  let r = null;
+  const deps = { submit: () => { r.setErrors([{ field: 'care', message: 'Effort must be Lean, Balanced or Thorough.' }]); return false; } };
+  const body = careBody(CARE_PQ(), deps, FLAG);
+  r = body.r;
+  const { d, panel } = body;
+  // Chromium blurs a focused button when it is disabled (focus-after-disable): blur first, then set.
+  const proto = d.defaultView.HTMLButtonElement.prototype;
+  const desc = Object.getOwnPropertyDescriptor(proto, 'disabled');
+  Object.defineProperty(proto, 'disabled', { configurable: true, get: desc.get, set(v) { if (v) this.blur(); desc.set.call(this, v); } });
+  click(radios(panel)[0]);
+  const go = panel.querySelector('.btn-primary');
+  go.focus();
+  click(go);
+  assert.equal(go.disabled, true);
+  await settle(); await settle();
+  const err = panel.querySelector('.plan-err');
+  assert.equal(err.hidden, false);
+  assert.equal(err.textContent, 'Effort must be Lean, Balanced or Thorough.');
+  assert.ok(err.closest('.rd-kv-row[data-fact="care"]'), 'under the line');
+  assert.deepEqual(checkedOf(panel), ['true', 'false', 'false'], 'the selection is kept');
+  assert.deepEqual(radios(panel).map((x) => x.getAttribute('aria-disabled') === 'true'), [false, false, false]);
+  assert.equal(go.disabled, false);
+  assert.equal(d.activeElement, go);
+  assert.deepEqual(r.collect(), { care: { position: 'lean' } });
+});
+
+test('flag off: the Start card stays today\'s, also for a feature started with the flag: the three-way control, the visible reason line and no Effort line', async () => {
+  careBody(CARE_PQ(), {}, FLAG); // the flag is read at each render, also after a flag-on card
+  const pq = realPQ('Add card payments to checkout', 'large');
+  const { panel, row, posted } = careBody(pq);
+  assert.equal(panel.querySelector('.effort-line'), null);
+  assert.equal(panel.querySelector('[role="radiogroup"], [role="radio"]'), null);
+  assert.equal(panel.querySelectorAll('.seg').length, 1);
+  assert.deepEqual(seg(panel).map((b) => b.textContent), ['Lean', 'Balanced', 'Thorough']);
+  assert.deepEqual(seg(panel).map((b) => b.getAttribute('aria-pressed')), ['false', 'false', 'true']);
+  assert.equal(reasonText({ row }), pq.care.pick.reason, 'the reason is a visible line, as today');
+  assert.equal(row('care').querySelector('.rd-kv-k').textContent, 'Care');
+  click(seg(panel)[1]);
+  click(panel.querySelector('.btn-primary'));
+  await settle();
+  assert.deepEqual(posted, [{ care: { position: 'balanced' } }]);
+  // The same ask with the flag on draws the line instead.
+  const on = careBody(pq, {}, FLAG);
+  assert.equal(on.panel.querySelectorAll('.effort-line').length, 1);
+  assert.equal(on.panel.querySelector('.seg'), null);
 });

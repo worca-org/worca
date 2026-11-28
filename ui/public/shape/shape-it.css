@@ -581,3 +581,36 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .srows.runs-members .runs-item.is-check > .runs-pick{padding-left:0;grid-template-columns:16px 12px;}
 .srows.runs-members .runs-item.is-check > .runs-pick > .ic{color:var(--ink-3);}
 .runs-item.is-needs > .srows.runs-members > .runs-item.is-check:last-child{margin:0 1px 1px;border-radius:0 0 var(--r-sm) var(--r-sm);}
+/* The Effort line (R-ux-1, effort-line.mjs): "Lean", a 4px track in three stretches, "Thorough". The fill is Worca's
+   pick, the upper arrow the person's choice, the lower arrow the plain task word. Each stretch is a 28px hit box whose
+   ::before draws its bar and which holds an 8px stop dot. The body keeps both label rows' height, so a pick never shifts
+   the card; each arrow sits at its stretch's middle. Ink tokens only, no motion. */
+.effort-line{display:flex;align-items:center;gap:8px;width:100%;min-width:0;max-width:440px;font-size:var(--fs-meta);color:var(--ink-2);}
+/* The fact row's value is one flex line: the block holding the line takes the row's width. */
+.rd-kv-v > div:has(> .effort-line){flex:1 1 auto;min-width:0;}
+.effort-end{flex-shrink:0;color:var(--ink-2);white-space:nowrap;}
+.effort-body{flex:1 1 auto;min-width:0;height:76px;display:grid;grid-template-rows:minmax(0,1fr) 28px minmax(0,1fr);}
+.effort-upper,.effort-lower{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:2px;min-width:0;}
+.effort-upper{grid-row:1;align-items:end;padding-bottom:7px;}
+.effort-lower{grid-row:3;align-items:start;padding-top:7px;}
+.effort-label,.effort-word{grid-column:1 / -1;min-width:0;line-height:1.25;}
+.effort-label{color:var(--ink);font-weight:600;}
+.effort-word{color:var(--ink-2);}
+.effort-upper[data-at="lean"] > .effort-label,.effort-lower[data-at="lean"] > .effort-word{justify-self:start;text-align:start;}
+.effort-upper[data-at="balanced"] > .effort-label,.effort-lower[data-at="balanced"] > .effort-word{justify-self:center;text-align:center;}
+.effort-upper[data-at="thorough"] > .effort-label,.effort-lower[data-at="thorough"] > .effort-word{justify-self:end;text-align:end;}
+.effort-arrow{position:absolute;width:0;height:0;margin-left:-5px;border:5px solid transparent;pointer-events:none;}
+.effort-arrow.is-down{bottom:0;border-top-color:var(--ink);border-bottom-width:0;}
+.effort-arrow.is-up{top:0;border-bottom-color:var(--ink-2);border-top-width:0;}
+[data-at="lean"] > .effort-arrow{left:calc((100% - 4px) / 6);}
+[data-at="balanced"] > .effort-arrow{left:50%;}
+[data-at="thorough"] > .effort-arrow{left:calc(100% - (100% - 4px) / 6);}
+.effort-track{grid-row:2;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;align-items:center;}
+.effort-stretch{position:relative;display:block;height:28px;border-radius:var(--r-xs);}
+.effort-stretch::before{content:"";position:absolute;left:0;right:0;top:12px;height:4px;background:var(--line-2);}
+.effort-stretch.is-filled::before{background:var(--ink);}
+.effort-stop-dot{position:absolute;left:50%;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;box-sizing:border-box;border-radius:50%;background:var(--panel);border:1.5px solid var(--ink-2);}
+.effort-line.is-picker .effort-stretch{cursor:pointer;}
+.effort-line.is-picker .effort-stretch:hover .effort-stop-dot,.effort-stretch[aria-checked="true"] .effort-stop-dot{border-color:var(--ink);}
+.effort-stretch:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;}
+.effort-line.is-picker .effort-stretch[aria-disabled="true"]{cursor:default;}
