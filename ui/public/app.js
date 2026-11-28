@@ -113,7 +113,8 @@ import { foldTabs } from './tab-fold.mjs';
 import { workModeOf, isGitRun, isFolderRun, isNoProjectRun, NO_PROJECT_KEY, projectKind, kindChip, RUN_KIND_CHIP, folderMembersOf } from './run-kind.mjs';
 import { changesCounts, filesWord, renderCountsNode, applyBarModel, paintApplyBar, runChangesUrl, openApplyDialog, discardChanges, CHANGE_SIGN, CHANGE_WORD } from './folder-changes.mjs';
 import { runProgress, progressWidth } from '../../src/shared/run-progress.mjs';
-import { runElapsedMs, runHeadlineMs, showAgentTime } from '../../src/shared/run-elapsed.mjs';
+import { runElapsedMs, runHeadlineMs } from '../../src/shared/run-elapsed.mjs';
+import { glanceTiles as glanceTilesOf } from './stat-tiles.mjs';
 import { claudeCheckedWhere } from '../../src/shared/claude-sign-in.mjs';
 import { renderEngineSetup, paintSetupDocsLink, setupTitle, setupStatusLine, setupCheckedLine } from './engine-setup.mjs';
 import { engineSetup } from '../../src/shared/engine-setup.mjs';
@@ -39869,48 +39870,7 @@ const costTagsFact = (tags, projectDir, onLoad, target = 'project') => {
   return (tags || []).length || missing.length ? { tags: tags || [], missing } : null;
 };
 
-function glanceTiles({ summary = null, liveFiles = null, activeMs = null, agentMs = null, cost = null, costNote = '', ticking = false, changes = null, diffHref = '' } = {}) {
-  const tiles = document.createElement('div');
-  tiles.className = 'rd-stats';
-  const tile = (big, small, cls = '') => {
-    const t = document.createElement('div');
-    const b = document.createElement('b');
-    if (cls) b.className = cls;
-    if (typeof big === 'string') b.textContent = big; else b.appendChild(big);
-    const sm = document.createElement('span');
-    sm.textContent = small;
-    t.append(b, sm);
-    return t;
-  };
-  if (activeMs != null) tiles.append(tile(fmtDuration(activeMs) || '0s', 'time', ticking ? 'run-time' : ''));
-  // Agent time: the summed step time, only when parallel work made it larger than the run time.
-  if (activeMs != null && showAgentTime(agentMs, activeMs, fmtDuration)) {
-    const agent = tile(fmtDuration(agentMs), 'agent time', ticking ? 'run-agent-time' : '');
-    agent.title = 'Total time of all agents, parallel work added up';
-    tiles.append(agent);
-  }
-  if (cost != null) tiles.append(tile(fmtUsd(cost), costNote || 'cost'));
-  if (changes) tiles.append(tile(renderCountsNode(document, changes), 'files changed', 'fc-tile'));
-  else if (summary) {
-    const files = (summary.filesNew || 0) + (summary.filesChanged || 0);
-    const filesTile = tile(hdFileCountsNode(document, { added: summary.linesAdded || 0, removed: summary.linesRemoved || 0 }),
-      `${files} file${files === 1 ? '' : 's'} changed`);
-    if (diffHref) {
-      // The tile opens the diff, like the Overview's "Open the diff" (audit F-22).
-      const a = document.createElement('a');
-      a.className = 'rd-stat-link';
-      a.href = diffHref;
-      const counts = filesTile.querySelector('b');
-      counts.replaceWith(a);
-      a.appendChild(counts);
-    }
-    tiles.append(filesTile);
-  } else if (liveFiles != null) {
-    tiles.append(tile(String(liveFiles), `file${liveFiles === 1 ? '' : 's'} changed`));
-  }
-  tiles.dataset.n = String(tiles.childElementCount);
-  return tiles.childElementCount ? tiles : null;
-}
+function glanceTiles(opts) { return glanceTilesOf(document, opts, { duration: fmtDuration, usd: fmtUsd, fileCounts: hdFileCountsNode }); }
 // The run's cost tags in the facts block's Cost tags row (D15, run 3 D8; its dt is the label). The chips, then a dashed
 // slot per missing required key; on a finished run paintHdTags appends its Add / Edit control last (D16).
 function costTagsRow(doc, { tags, missing }) {

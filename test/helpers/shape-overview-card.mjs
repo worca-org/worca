@@ -59,6 +59,10 @@ export function featureOf({ runs = ['done', 'done', 'done', 'working', 'schedule
   };
 }
 
+/** R-po-2's example ledger: 9 requirements, 4 built (3 runs are done in the page that goes with it). */
+export const NINE_FOUR_BUILT = Object.freeze([...['R-po-1', 'R-po-2', 'R-ux-1', 'R-arch-1'].map((id) => ({ id, built: true })),
+  ...['R-po-3', 'R-ux-2', 'R-arch-2', 'R-qa-1'].map((id) => ({ id })), { id: 'R-comp-1', role: 'compliance' }]);
+
 // ── DOM readers ──────────────────────────────────────────────────────────────────────────────────────────────────────
 /** [place, second line, row state] of each "Where the work is" row. */
 export const routeRows = (root) => [...root.querySelectorAll('.gpage-card .gpage-route .rd-route-row')].map((r) => [
@@ -69,3 +73,6 @@ export const routeRow = (root, place) => [...root.querySelectorAll('.gpage-card 
 /** A label row (Goal, Effort, Requirements) by its fact key. */
 export const labelRow = (root, key) => root.querySelector(`.gpage-card > .gpage-labels > .rd-kv-row[data-fact="${key}"]`);
 export const labelValue = (root, key) => labelRow(root, key)?.querySelector('.rd-kv-v').textContent ?? null;
+/** [value, label] of each tile at the foot of the card (slice 5: runs done, requirements built, cost, time). */
+export const tilesOf = (root) => [...root.querySelectorAll('.gpage-card > .gpage-tiles > .rd-stats > div')]
+  .map((t) => [t.querySelector('b').textContent, t.querySelector(':scope > span').textContent]);

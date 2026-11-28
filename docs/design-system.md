@@ -379,6 +379,31 @@ height, so a pick never shifts the card.
 | lower row | `.effort-lower` | Worca's pick as a task word; absent without a pick, its height kept |
 | word | `.effort-word` | "Complex task" in `--ink-2` |
 
+### Stat tiles (checked)
+A row of number tiles, each the value above its label. The module is `ui/public/stat-tiles.mjs`: `statTiles(doc, tiles)`
+builds the row from `{ value, label, cls?, title?, href? }` specs, and `glanceTiles(doc, opts, fmt)` maps the run page's
+facts onto it with the formatters its host passes. Its hosts are the live and saved run pages (`ui/public/app.js`, which
+passes its own `fmtDuration`, `fmtUsd` and line counts) and the feature page's Overview card in the feature layout
+(`ui/public/shape/overview-card.mjs`: runs done, requirements built, cost, time, spelled with `run-decor.mjs`'s `fmtUsd`
+and `fmtDur`, so the cost reads as the Cost tab's Total). Tested by `test/ui-stat-tiles.test.mjs`,
+`test/stat-tiles-run-page-snapshot.test.mjs` (the run page's tiles, frozen byte for byte) and
+`test/ui-shape-overview-card.test.mjs`.
+
+Rules: tiles hold numbers only, never an id or a sentence; the label sits under the value. Tiles stand in one row while
+they fit, and 2 × 2 when the run page's facts are 420px or narrower, or the feature card is 520px or narrower; a lone third
+tile spans the row. There is no cost tile before there is a cost. A tile is read, never pressed: only the run page's files
+tile is a link (to the diff). Tokens: the tile is `--field` with `--r-ctrl`, the value `--fs-stat` bold in tabular
+figures, the label `--fs-meta` in `--ink-2`; no motion, no shadow, no theme rule.
+
+| Part | Class | Means |
+|---|---|---|
+| row | `.rd-stats` | the grid of tiles; `data-n` holds the tile count |
+| link | `.rd-stat-link` | the run page's files tile wrapped as a link to the diff, the text colour kept |
+| time | `.run-time` | the run page's ticking time value, rewritten in place each second; no rule of its own |
+| agent time | `.run-agent-time` | the run page's ticking agent time value; no rule of its own |
+| files | `.fc-tile` | a folder run's changed files counts, in the stat face |
+| feature host | `.gpage-tiles` | the Overview card's tile row host after the Project row, in the feature layout only; never `.rd-facts`, so it never ticks |
+
 ### Gap question
 The Verifier's question when a round finds gaps: one question per gap, before any run is added. The module is
 `ui/public/shape/gap-question.mjs` (`buildGapQuestion`), tested by `test/ui-shape-gap-question.test.mjs`; the step card

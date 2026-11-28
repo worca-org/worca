@@ -1345,7 +1345,7 @@ test('R-ux-3 example: a feature with an open mark shows the five tabs and "Mark 
   assert.equal(p.doc.activeElement, s6Card(p));
 });
 
-test('R-arch-2 example: 5 runs at $2, a Verifier round at $1 and a failed round at $0.50 read $11.50 on the Cost tab, the Total cost fact and the group row', async () => {
+test('R-arch-2 example: 5 runs at $2, a Verifier round at $1 and a failed round at $0.50 read $11.50 on the Cost tab, the Overview\'s cost tile and the group row', async () => {
   const cost = s6Cost(5, [['pvfail', 1, 0.5, 'error'], ['pvdone', 1, 1, 'done']]);
   const p = await s6Open({ n: 5, groups: s6Groups(5, cost), hash: 'feature/feat_1/cost' });
   assert.equal(s6Selected(p.gp()), 'cost');
@@ -1353,7 +1353,12 @@ test('R-arch-2 example: 5 runs at $2, a Verifier round at $1 and a failed round 
   const rows = s6CostRows(p);
   assert.equal(rows.length, 7, 'each pipeline once');
   assert.deepEqual(rows.slice(5), [['Verifier · round 1 · failed', '$0.50'], ['Verifier · round 1', '$1.00']]);
-  assert.equal(p.q('.gpage-card .rd-kv-row[data-fact="cost"] .rd-kv-v').textContent, '$11.50');
+  const tile = [...p.gp().querySelectorAll('.gpage-card > .gpage-tiles > .rd-stats > div')].find((t) => t.querySelector(':scope > span').textContent === 'cost');
+  assert.equal(tile?.querySelector('b').textContent, p.q('.gpage-panel[data-tab="cost"] .gpage-cost tfoot td[data-label="Cost"]').textContent,
+    'the cost tile reads the Cost tab\'s Total cell');
+  assert.equal(tile.querySelector('b').textContent, '$11.50');
+  assert.equal(p.q('.gpage-card .rd-kv-row[data-fact="cost"]').hidden, true, 'the Total cost row is gone from the Overview');
+  assert.equal(p.q('.gpage-card .rd-kv-row[data-fact="runs"]').hidden, true, 'and the Runs row');
   assert.equal(p.doc.querySelector('.runs-item[data-row-key="chain:feat_1"] > a.runs-row .runs-cost')?.textContent, '$11.50');
 });
 
@@ -1394,9 +1399,9 @@ test('R-ux-3: the header keeps what it has today beside Mark and ship', async ()
   assert.equal(p.q('.gpage-more').hidden, false);
   assert.deepEqual(headControls(p.ctx), [], 'Overview card: no button in the status head');
   assert.equal(prRowText(p.ctx), 'Opens after your 1 mark');
-  // The label rows (Goal, Effort, Requirements) are their own block; the facts block is unchanged.
+  // The label rows (Goal, Effort, Requirements) are their own block; the tiles stand for the Runs and Total cost rows.
   assert.deepEqual([...p.gp().querySelectorAll('.gpage-card > .rd-kv:not(.gpage-labels) > .rd-kv-row:not([hidden]) .rd-kv-k')].map((x) => x.textContent).filter((x) => x !== 'Project'),
-    ['Runs', 'Total cost']);
+    []);
   await p.go('feature/feat_1/requirements');
   assert.match(shipCreate(p.ctx).textContent, /^Create 6 PRs/);
 });

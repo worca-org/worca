@@ -589,7 +589,8 @@ function overviewOf(f, slices) {
     const prompt = getDb().prepare('SELECT prompt FROM pipelines WHERE id = ?').get(String(f.origin_pipeline_id))?.prompt ?? null;
     return featureOverviewOf({ why: f.outline && f.outline.why, prompt,
       finished: slices.filter((s) => s.state === 'done').map((s) => ({ index: s.index, branch: workBranchOf(branchOf(s.pipelineId)) })),
-      started: baseName(f.project_dir, featureRootSource(f.id)), reason: careOfPipeline(f.origin_pipeline_id)?.reason });
+      started: baseName(f.project_dir, featureRootSource(f.id)), reason: careOfPipeline(f.origin_pipeline_id)?.reason,
+      createdAt: f.created_at, shippedAt: f.ship_mode ? f.shipped_at : null });
   } catch { return featureOverviewOf({}); }
 }
 

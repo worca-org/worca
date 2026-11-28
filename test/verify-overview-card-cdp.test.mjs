@@ -38,6 +38,24 @@ test('it measures the 360px fit, the head without a button, the run bar and its 
   assert.match(src, /['"`]Tab['"`]/);
 });
 
+test('it measures the four tiles: their order under the Project row, one row wide, 2 × 2 at a 520px card, labels above at 420px, no focus stop', () => {
+  const src = source();
+  // assert.ok, not assert.match: a miss names what is missing instead of printing the whole script.
+  const needles = [
+    ['the card order', /rd-sheet-head,labels,route,rd-kv,tiles/],
+    ['the tiles', /\.gpage-tiles/],
+    ...['runs done', 'requirements built', 'cost', 'time'].map((label) => [`the ${label} tile`, new RegExp(`['"\`]${label}['"\`]`)]),
+    ['rows and columns from the tiles\' positions', /getBoundingClientRect/],
+    ['a 520px card', /\b520\b/],
+    ['a 420px card', /\b420\b/],
+    ['the label of a fact row', /rd-kv-k/],
+    ['the value of a fact row', /rd-kv-v/],
+    ['nothing in the tiles takes the focus', /tabindex|focusable/i],
+  ];
+  assert.deepEqual(needles.filter(([, re]) => !re.test(src)).map(([what]) => what), []);
+  assert.equal(/s5, not built here|s5 removes them/.test(src), false, 'the proof\'s regions say the tiles are built');
+});
+
 test('it writes the PNGs, the measures and the proof against the Overview stills into SHOTS_DIR', () => {
   const src = source();
   assert.match(src, /SHOTS_DIR/);

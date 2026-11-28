@@ -344,21 +344,27 @@ export function groupPrList(row) {
 function ensureOverviewParts(card, on) {
   const labels = card.querySelector(':scope > .gpage-labels');
   const route = card.querySelector(':scope > .gpage-route');
+  const tiles = card.querySelector(':scope > .gpage-tiles');
   if (!on) {
-    if (!labels && !route) return;
+    if (!labels && !route && !tiles) return;
     labels?.remove();
     route?.remove();
+    tiles?.remove();
     const bar = card.querySelector('.run-status-bar');
     if (bar) for (const a of ['role', 'aria-label', 'tabindex']) bar.removeAttribute(a);
     return;
   }
-  if (labels && route) return;
+  if (labels && route && tiles) return;
   const doc = card.ownerDocument;
-  const kv = labels || buildFacts(doc, OVERVIEW_LABELS);
-  kv.classList.add('gpage-labels');
-  const host = route || el(doc, 'div', 'rd-route gpage-route');
-  host.hidden = true;
-  card.querySelector(':scope > .rd-sheet-head').after(kv, host);
+  if (!labels || !route) {
+    const kv = labels || buildFacts(doc, OVERVIEW_LABELS);
+    kv.classList.add('gpage-labels');
+    const host = route || el(doc, 'div', 'rd-route gpage-route');
+    host.hidden = true;
+    card.querySelector(':scope > .rd-sheet-head').after(kv, host);
+  }
+  // Slice 5 (D6): the tile row's host, right after the facts block. Never .rd-facts, which the run page's painter owns.
+  if (!tiles) card.querySelector(':scope > .rd-kv:not(.gpage-labels)').after(el(doc, 'div', 'gpage-tiles'));
 }
 
 /** Shaper slice 4 (D4): in the feature layout the status head holds no button: the PR slot and the head buttons are
@@ -443,9 +449,10 @@ export function paintGroupPage(root, view, deps) {
   setFactText(kv, 'project', view.project || '');
   // Said once: while the group bar shows, its label carries "{done} done"; the Runs fact then gives the total alone.
   const runs = `${total} run${total === 1 ? '' : 's'}`;
-  setFactText(kv, 'runs', groupBarShows(pm) ? runs : `${runs} · ${done} done`);
+  // Slice 5 (D13): in the feature layout the tiles carry the runs and the cost, so both rows are painted empty (hidden).
+  setFactText(kv, 'runs', layout ? '' : groupBarShows(pm) ? runs : `${runs} · ${done} done`);
   // groupRow's costUsd is always a number: a group with no cost yet says nothing, never "$0.00".
-  setFactText(kv, 'cost', row.costUsd > 0 ? fmtUsd(row.costUsd) : '');
+  setFactText(kv, 'cost', !layout && row.costUsd > 0 ? fmtUsd(row.costUsd) : '');
   const labelsHost = factRow(kv, 'labels').querySelector('.rd-kv-v');
   const labels = view.labels || [];
   if (labelsHost.dataset.sig !== labels.join('\n')) {
@@ -475,7 +482,7 @@ export function paintGroupPage(root, view, deps) {
   ensureOverviewParts(card, layout);
   if (layout) {
     clearHead(card.querySelector('.rd-head-acts'), card.querySelector('.rd-pr-slot'));
-    paintOverviewCard(card, overviewCardModel(view.feature, row, { plain: view.plain === true }));
+    paintOverviewCard(card, overviewCardModel(view.feature, row, { plain: view.plain === true, costUsd: view.cost ? view.cost.totalUsd : row.costUsd }));
   } else if (deps.paintHead) {
     deps.paintHead(root.querySelector('.gpage-card .rd-head-acts'), root.querySelector('.gpage-card .rd-pr-slot'),
       groupHead({ state: m.state, prs: groupPrList(row), unmarked: view.unmarked || 0, ship: view.ship || null }));

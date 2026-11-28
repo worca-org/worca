@@ -135,3 +135,7 @@
 /* Shaper slice 4 (D9): the Overview card's label rows. Goal and Effort read as one block (no line between them); the
    Requirements row keeps the facts' divider. Only existing tokens. */
 .gpage-card > .gpage-labels > .rd-kv-row[data-fact="effort"]{border-top:0;}
+/* Shaper slice 5 (D14): the Overview card's tiles (stat-tiles.mjs). Only the card that holds them measures itself, so a
+   card 520px wide or narrower stands them two by two, a lone third spanning the row, as the run page's facts do. */
+.gpage-card:has(> .gpage-tiles){container:gpage-card / inline-size;}
+@container gpage-card (max-width:520px){.gpage-tiles > .rd-stats{grid-template-columns:repeat(2,minmax(0,1fr));}.gpage-tiles > .rd-stats[data-n="3"] > div:last-child{grid-column:1 / -1;}}

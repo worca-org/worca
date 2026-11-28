@@ -1,7 +1,8 @@
 // test/shape-feature-overview.test.mjs — what the feature page's Overview card reads from the server
 // (src/core/shape/feature-overview.mjs and featureView's `overview` key): the Goal (the stored goal, else the request's
-// first sentence), the latest finished run's work branch, the branch the feature started from, and Worca's stored
-// reason for its Effort pick. The key exists only with the flag on for a feature started with it.
+// first sentence), the latest finished run's work branch, the branch the feature started from, Worca's stored reason for
+// its Effort pick, and the span of the time tile (the feature's start, and its ship time once shipped). The key exists
+// only with the flag on for a feature started with it.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -12,7 +13,7 @@ import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { shaperSmallRunsOn } from '../src/core/shape/small-runs.mjs';
-import { createSliceFeature, featureView } from '../src/core/shape/features.mjs';
+import { createSliceFeature, featureView, recordShip, clearShip } from '../src/core/shape/features.mjs';
 
 // Loaded per test, so a missing module fails each helper test by name instead of the whole file at once.
 const load = () => import('../src/core/shape/feature-overview.mjs');
@@ -65,12 +66,24 @@ test('featureOverviewOf: the last finished branch, the start branch and the reas
   const { featureOverviewOf } = await load();
   const full = featureOverviewOf({ why: 'W', finished: [{ index: 1, branch: 'feat/a' }, { index: 2, branch: 'feat/b' }, { index: 3, branch: null }],
     started: '  dev ', reason: 'it touches payments' });
-  assert.deepEqual({ ...full }, { goal: 'W', branch: 'feat/b', started: 'dev', reason: 'it touches payments' });
+  assert.deepEqual({ ...full }, { goal: 'W', branch: 'feat/b', started: 'dev', reason: 'it touches payments', since: null, until: null });
   assert.ok(Object.isFrozen(full), 'frozen');
-  const empty = { goal: '', branch: null, started: null, reason: '' };
+  const empty = { goal: '', branch: null, started: null, reason: '', since: null, until: null };
   assert.deepEqual({ ...featureOverviewOf({}) }, empty);
   assert.deepEqual({ ...featureOverviewOf({ why: 7, prompt: 7, finished: [], started: '  ', reason: null }) }, empty);
   assert.deepEqual({ ...featureOverviewOf({ finished: [{ index: 1, branch: '' }], started: null, reason: 7 }) }, empty);
+});
+
+test('featureOverviewOf: since and until are the given times, last in the key order, or null', async () => {
+  const { featureOverviewOf } = await load();
+  const spanned = featureOverviewOf({ createdAt: '2026-11-28T10:00:00.000Z', shippedAt: '2026-11-28T11:30:00.000Z' });
+  assert.equal(spanned.since, '2026-11-28T10:00:00.000Z');
+  assert.equal(spanned.until, '2026-11-28T11:30:00.000Z');
+  assert.deepEqual(Object.keys(spanned), ['goal', 'branch', 'started', 'reason', 'since', 'until']);
+  for (const none of [undefined, null, '', 7, {}]) {
+    const o = featureOverviewOf({ createdAt: none, shippedAt: none });
+    assert.deepEqual([o.since, o.until], [null, null], JSON.stringify(none));
+  }
 });
 
 // ── featureView ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -96,6 +109,7 @@ function withSmallRuns(on, fn) {
     if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev;
   }
 }
+const featureRow = (id) => getDb().prepare('SELECT created_at, shipped_at, ship_mode FROM shape_features WHERE id = ?').get(id);
 /** A 4-run feature, runs 1 and 2 done and run 3 started. `marked`: started with the flag (the origin run's shape_stats). */
 function seeded({ marked = true, why = 'People tag runs and filter by tag.', prompt = 'Add run tags. Then export them.', care = START_CARE } = {}) {
   getDb().prepare("UPDATE scheduled_runs SET status = 'canceled' WHERE status = 'scheduled'").run();
@@ -116,14 +130,33 @@ test('featureView: a marked feature with the flag on carries overview: goal, lat
   const f = seeded();
   const view = withSmallRuns(true, () => featureView(f.id));
   assert.deepEqual(view.slices.map((s) => s.state), ['done', 'done', 'starting', 'planned'], 'the fixture: runs 1 and 2 done');
-  assert.deepEqual({ ...view.overview }, { goal: 'People tag runs and filter by tag.', branch: `feat/${f.runs[1]}`, started: 'dev', reason: REASON });
+  assert.deepEqual({ ...view.overview }, { goal: 'People tag runs and filter by tag.', branch: `feat/${f.runs[1]}`, started: 'dev', reason: REASON,
+    since: featureRow(f.id).created_at, until: null });
 });
 
 test('featureView: with no stored goal the origin run\'s request gives the Goal; with no finished run no branch; with no stored care no reason', () => {
   const f = seeded({ why: '', care: null });
   getDb().prepare("UPDATE pipelines SET status = 'running' WHERE id IN (?, ?)").run(f.runs[0], f.runs[1]);
   const view = withSmallRuns(true, () => featureView(f.id));
-  assert.deepEqual({ ...view.overview }, { goal: 'Add run tags.', branch: null, started: 'dev', reason: '' });
+  assert.deepEqual({ ...view.overview }, { goal: 'Add run tags.', branch: null, started: 'dev', reason: '',
+    since: featureRow(f.id).created_at, until: null });
+});
+
+test('featureView: since is the stored created_at; until is the ship time while a ship is recorded, and null again once it is cleared', () => {
+  const f = seeded();
+  const overview = () => withSmallRuns(true, () => featureView(f.id)).overview;
+  const { created_at: created } = featureRow(f.id);
+  assert.ok(Number.isFinite(Date.parse(created)), 'the fixture: a stored start time');
+  assert.deepEqual([overview().since, overview().until], [created, null], 'before Ship');
+  assert.equal(recordShip(f.id, { mode: 'stacked', now: Date.parse(created) + 3_600_000 }), true);
+  const shipped = featureRow(f.id).shipped_at;
+  assert.equal(shipped, new Date(Date.parse(created) + 3_600_000).toISOString(), 'the fixture');
+  assert.deepEqual([overview().since, overview().until], [created, shipped], 'shipped');
+  assert.equal(clearShip(f.id), true);
+  assert.deepEqual([overview().since, overview().until], [created, null], 'the ship withdrawn');
+  // Only a recorded ship ends the span: a left-over time with no ship mode does not.
+  getDb().prepare('UPDATE shape_features SET shipped_at = ? WHERE id = ?').run(shipped, f.id);
+  assert.equal(overview().until, null);
 });
 
 /** featureView's keys at checkpoint ddd47b1f8 for this feature with the flag off. */

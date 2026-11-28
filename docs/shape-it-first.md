@@ -881,7 +881,7 @@ A feature started without a chat has no feature card, so both texts say to answe
   and detail; the status head has no button), the runs-done bar ("3 done"), and the current run's Plan / Build / Review /
   Ready bar, shown only while a run goes or waits for your answer and named "Run 4: Build" (or "The run going now: Build"
   for a Product, UX or Compliance lead); then the label rows Goal, Effort and Requirements, with no line between Goal and
-  Effort; then "Where the work is"; then the Project row and the other facts. Goal is the feature's stored goal, else the
+  Effort; then "Where the work is"; then the Project row (and Labels when there are any), then the tiles: runs done ("3 of 5"), requirements built ("4 of 9"), cost (only once there is one) and time from the feature's start (to its ship time once shipped). Goal is the feature's stored goal, else the
   first sentence of its request; with neither the row is left out. The Effort row is the read-only Effort line with the
   feature's number of runs ("Balanced · 5 runs") and Worca's stored reason in its tooltip, and no cost, since the feature
   holds no estimate. Requirements names the roles that hold a requirement. "Where the work is" has three rows: the

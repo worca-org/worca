@@ -8,7 +8,9 @@
 // `working` and `paused` at 360px too. It measures the 360px fit (scrollWidth <= clientWidth), no button in
 // .rd-sheet-head, the label rows and the three "Where the work is" rows, the run bar hidden while paused, Tab reaching
 // the run bar and its name in the accessibility tree ("Run 4: Build", or "The run going now: Build" for the Product
-// lead). Writes the PNGs, overview-card-measure.json and overview-card-proof.md (each shot paired with its still in
+// lead). Slice 5: the four tiles under the Project row ("runs done", "requirements built", "cost", "time") in one row at
+// 1280px, 2 × 2 at a 520px card, the label rows' labels above their values at a 420px card (both in light only), the
+// Runs and Total cost rows hidden, the panel's order under the card, and nothing focusable in the tiles. Writes the PNGs, overview-card-measure.json and overview-card-proof.md (each shot paired with its still in
 // STILLS_DIR) to SHOTS_DIR.
 // NOT part of `npm test`: it needs Chrome. It writes the verdict "incomplete" first and stops with "timeout" after 30
 // minutes. Run: H=$(mktemp -d "$TMPDIR/x.XXXXXX"); env -u FORCE_COLOR HOME=$H VERIFY_PORT=4958 SHOTS_DIR=… STILLS_DIR=… node --disable-warning=ExperimentalWarning tools/verify-overview-card-cdp.mjs
@@ -28,6 +30,9 @@ if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BI
 const THEMES = ['light', 'dark'];
 const WIDE = 1280;
 const NARROW = 360;
+const CARD_WIDTHS = [520, 420];   // layout cells, light only: the viewport is set so the measured .gpage-card is this wide
+const TILE_LABELS = ['runs done', 'requirements built', 'cost', 'time'];
+const UNDER_CARD = ['chat-rc-stops', 'gpage-order', 'gpage-runs', 'gpage-ship'];
 const STILLS = process.env.STILLS_DIR || '';
 const T0 = Date.now();
 const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
@@ -88,7 +93,7 @@ writeStoreMeta(pkey, 'project', { key: pkey, name: 'Proof', path: proj });
 const now = new Date().toISOString();
 const pipeline = (id, status, title, branch) => getDb().prepare(`INSERT INTO pipelines (id, project_key, target, title, status, phase,
   cycle, started_at, updated_at, total_cost_usd, total_active_ms, branch, prompt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-  .run(id, pkey, 'project', title, status, status, 0, now, now, 0, 0, JSON.stringify(branch), 'Let people tag runs. Then filter by tag.');
+  .run(id, pkey, 'project', title, status, status, 0, now, now, status === 'done' ? 2.3 : 0, 0, JSON.stringify(branch), 'Let people tag runs. Then filter by tag.');
 const TITLES = ['Store tags', 'Run tags', 'Filter by tag', 'Tag chips', 'Export tags'];
 // One agreed requirement per run, owned by a Product or an Engineering run: the Requirements row names those roles.
 const REQS = ['R-po-1', 'R-arch-1', 'R-po-2', 'R-arch-2', 'R-po-3'];
@@ -221,7 +226,17 @@ const MEASURE = `(() => {
   const se = document.scrollingElement;
   const bar = c.querySelector('.run-status-bar');
   return { headButtons: c.querySelectorAll('.rd-sheet-head :is(button, [role="button"])').length,
-    order: [...c.children].map((x) => x.classList.contains('gpage-labels') ? 'labels' : x.classList.contains('gpage-route') ? 'route' : x.classList[0]),
+    order: [...c.children].map((x) => x.classList.contains('gpage-labels') ? 'labels' : x.classList.contains('gpage-route') ? 'route'
+      : x.classList.contains('gpage-tiles') ? 'tiles' : x.classList[0]),
+    cardWidth: Math.round(c.getBoundingClientRect().width),
+    facts: [...c.querySelectorAll(':scope > .rd-kv:not(.gpage-labels) > .rd-kv-row:not([hidden]) .rd-kv-k')].map((x) => x.textContent),
+    tiles: [...c.querySelectorAll(':scope > .gpage-tiles > .rd-stats > div')].map((t) => { const r = t.getBoundingClientRect();
+      return { value: t.querySelector('b').textContent, label: t.querySelector(':scope > span').textContent, top: Math.round(r.top), left: Math.round(r.left) }; }),
+    // A tile is read, never pressed: no focusable element (a link, a control or a tabindex) inside the row.
+    tileFocusable: c.querySelectorAll('.gpage-tiles :is(a[href], button, input, select, textarea, [tabindex])').length,
+    labelsAbove: [...c.querySelectorAll(':scope > .gpage-labels > .rd-kv-row:not([hidden])')].map((r) =>
+      r.querySelector('.rd-kv-k').getBoundingClientRect().bottom <= r.querySelector('.rd-kv-v').getBoundingClientRect().top + 1),
+    under: [...c.parentElement.children].slice([...c.parentElement.children].indexOf(c) + 1).map((x) => x.classList[0]),
     labels: [...c.querySelectorAll(':scope > .gpage-labels > .rd-kv-row:not([hidden]) .rd-kv-k')].map((x) => x.textContent),
     effort: c.querySelector('.gpage-labels .effort-label')?.textContent ?? null,
     route: [...c.querySelectorAll('.gpage-route .rd-route-row')].map((r) => [r.querySelector('.rd-route-place').textContent, r.querySelector('.rd-route-second').textContent]),
@@ -278,7 +293,9 @@ async function proveState(state, id, widths) {
       results.measures.push({ state, theme, width: w, ...m });
       const where = `${state} ${theme} ${w}px`;
       check(m.headButtons === 0, `${where}: no button in .rd-sheet-head`);
-      check(m.order.slice(0, 4).join(',') === 'rd-sheet-head,labels,route,rd-kv', `${where}: head, label rows, Where the work is, facts (${m.order.join(', ')})`);
+      check(m.order.slice(0, 5).join(',') === 'rd-sheet-head,labels,route,rd-kv,tiles', `${where}: head, label rows, Where the work is, facts, tiles (${m.order.join(', ')})`);
+      check(m.facts.join(',') === 'Project', `${where}: the only fact row shown is Project (${m.facts.join(', ')})`);
+      checkTiles(m, where, w === WIDE ? 'row' : null);
       check(JSON.stringify(m.route) === JSON.stringify(ROUTE[state]), `${where}: the route reads ${JSON.stringify(m.route)}`);
       check(m.labels.join(',') === 'Goal,Effort,Requirements', `${where}: the label rows ${m.labels.join(', ')}`);
       check(m.effort === 'Balanced · 5 runs', `${where}: the Effort row reads ${m.effort}`);
@@ -288,6 +305,40 @@ async function proveState(state, id, widths) {
       if (w === NARROW) check(m.scrollWidth <= m.clientWidth, `${where}: no sideways scroll (scrollWidth ${m.scrollWidth} <= clientWidth ${m.clientWidth})`);
       await shot(`${state}-${w}-${theme}`);
     }
+  }
+  if (state === 'working') await proveCardWidths(state);
+}
+/** The tiles in TILE_LABELS order, none focusable; `layout` 'row' (one row) or 'grid' (2 × 2). */
+function checkTiles(m, where, layout) {
+  const labels = m.tiles.map((t) => t.label);
+  check(labels.length === 4 && labels.join(',') === TILE_LABELS.join(','), `${where}: the tiles ${JSON.stringify(m.tiles.map((t) => [t.value, t.label]))}`);
+  check(m.tileFocusable === 0, `${where}: nothing in .gpage-tiles takes the focus (${m.tileFocusable})`);
+  const order = m.under.filter((c) => UNDER_CARD.includes(c));
+  check(order.join(',') === UNDER_CARD.filter((c) => order.includes(c)).join(',') && order.includes('gpage-runs'),
+    `${where}: under the card ${m.under.join(', ')}`);
+  const tops = new Set(m.tiles.map((t) => t.top)); const lefts = new Set(m.tiles.map((t) => t.left));
+  if (layout === 'row') check(tops.size === 1 && lefts.size === 4, `${where}: the tiles stand in one row (${tops.size} × ${lefts.size})`);
+  if (layout === 'grid') check(tops.size === 2 && lefts.size === 2, `${where}: the tiles stand 2 × 2 (${tops.size} rows, ${lefts.size} columns)`);
+}
+/** Light only: a viewport that makes the card 520px (tiles 2 × 2) and 420px (label rows' labels above their values). The
+ *  card's offset from the viewport is measured at 360px; a card width more than 2px off fails. */
+async function proveCardWidths(state) {
+  await setTheme('light');
+  await width(NARROW);
+  await sleep(300);
+  const offset = NARROW - (await ev(MEASURE)).cardWidth;
+  for (const card of CARD_WIDTHS) {
+    await width(card + offset);
+    await ev('window.scrollTo(0, 0); document.activeElement?.blur?.(); 0');
+    await sleep(300);
+    const m = await ev(MEASURE);
+    results.measures.push({ state, theme: 'light', width: card + offset, card, ...m });
+    const where = `${state} light card ${card}px`;
+    check(Math.abs(m.cardWidth - card) <= 2, `${where}: the card measures ${m.cardWidth}px (viewport ${card + offset})`);
+    check(m.scrollWidth <= m.clientWidth, `${where}: no sideways scroll (${m.scrollWidth} <= ${m.clientWidth})`);
+    checkTiles(m, where, card === 520 ? 'grid' : null);
+    if (card === 420) check(m.labelsAbove.length > 0 && m.labelsAbove.every(Boolean), `${where}: each label row's .rd-kv-k sits above its .rd-kv-v (${m.labelsAbove})`);
+    await shot(`${state}-card${card}-light`);
   }
 }
 await proveState('working', IDS.working, [WIDE, NARROW]);
@@ -302,19 +353,22 @@ check(errors.length === 0, `no page exceptions (${errors.slice(0, 3).join(' | ')
 
 // ---- the proof: each shot beside its still.
 const STILL = { working: 'A-overview-working-', paused: 'A-overview-paused-', 'open-pr': 'A-overview-shipped-', 'working-product': 'A-overview-working-product-' };
-const still = (state, theme, w) => `${STILLS ? `${STILLS}/` : ''}${w === NARROW ? 'A-overview-narrow-' : STILL[state]}${theme}.png`;
+const still = (state, theme, w, card) => `${STILLS ? `${STILLS}/` : ''}${w === NARROW || card ? 'A-overview-narrow-' : STILL[state]}${theme}.png`;
 const REGIONS = [
   ['The status head: dot, state word and detail, no button', 'slice 4, matches'],
   ['The runs-done bar "3 done" and the current run\'s Plan / Build / Review / Ready bar', 'slice 4, matches'],
   ['The label rows Goal, Effort and Requirements (Requirements as role names only; dots and counts are s6)', 'slice 4, matches'],
   ['"Where the work is": branch, Pull request, base', 'slice 4, matches'],
-  ['The Project row and the facts under it', 'slice 4 keeps Runs and Total cost; s5 removes them'],
-  ['The four tiles', 's5, not built here'],
+  ['The facts: Project only (Labels when there are any); Runs and Total cost are hidden', 'slice 5, matches'],
+  ['The four tiles: runs done, requirements built, cost, time; 2 × 2 at a 520px card', 'slice 5, built here; the time reads "58m 0s" where the mock prints "58m", the run page\'s shape'],
   ['The head\'s one button', 's11, not built here'],
   ['The sample content: the proof\'s seeded runs, not the mock\'s email feature', 'not built (the brief)'],
 ];
 const rows = [];
-for (const m of results.measures) rows.push(`| ${m.state} | ${m.theme} | ${m.width} | overview-card-${m.state}-${m.width}-${m.theme}.png | ${still(m.state, m.theme, m.width)} |`);
+for (const m of results.measures) {
+  const png = m.card ? `overview-card-${m.state}-card${m.card}-${m.theme}.png` : `overview-card-${m.state}-${m.width}-${m.theme}.png`;
+  rows.push(`| ${m.state} | ${m.theme} | ${m.card ? `${m.width} (card ${m.card})` : m.width} | ${png} | ${still(m.state, m.theme, m.width, m.card)} |`);
+}
 const md = ['# Overview status card proof', '', `Verdict: ${failed ? `FAIL (${failed})` : 'pass'} · ${new Date().toISOString()} · Expert`, '',
   '| State | Theme | Width | App shot | Still |', '|---|---|---|---|---|', ...rows,
   '', '## Regions', '', ...REGIONS.map(([r, mark]) => `- ${r} (${mark})`), '',

@@ -23,7 +23,7 @@ import { groupRow } from '../ui/public/runs-list.mjs';
 import { stopLinesOf } from '../ui/public/shape/stop-list.mjs';
 import { sixteenSlices, ORDER_STATES } from './helpers/shape-order-slices.mjs';
 import { renderHeadButtons } from '../ui/public/run-head.mjs';
-import { rowOf, featureOf, prOf, routeRows, labelValue } from './helpers/shape-overview-card.mjs';
+import { rowOf, featureOf, prOf, routeRows, labelValue, tilesOf, NINE_FOUR_BUILT } from './helpers/shape-overview-card.mjs';
 
 useTempHome(after, 'worca-group-page-s4-');
 const trackDom = useDomRelease(afterEach);
@@ -1335,6 +1335,9 @@ test('R-po-1 under the card: the stops, Show order, the runs table and the Ship 
   assert.deepEqual([...p.panel().children].map((c) => c.classList[0]),
     ['gpage-card', 'chat-rc-stops', 'gpage-order', 'gpage-runs', 'gpage-ship']);
   assert.equal(p.list().children.length, 2);
+  // Closed stop lines: no step card is mounted until a line is pressed.
+  assert.deepEqual(p.cards(), []);
+  assert.deepEqual(p.log.painted, []);
 });
 
 test('R-po-1 a second paint with nothing changed records no childList mutation on .gpage or the Overview panel', () => {
@@ -1532,7 +1535,7 @@ test('overview card: 3 of 5 runs done reads 3 done and 3 of 5 runs are in it', (
   assert.equal(bar.getAttribute('aria-label'), 'Run 4: Build');
   assert.equal(labelValue(root, 'goal'), 'People tag runs and filter by tag.');
   assert.deepEqual([...root.querySelectorAll('.gpage-card > .rd-kv:not(.gpage-labels) > .rd-kv-row:not([hidden]) .rd-kv-k')].map((x) => x.textContent),
-    ['Project', 'Runs', 'Total cost'], 'the facts stay in this slice');
+    ['Project'], 'the tiles stand for the Runs and Total cost rows');
 });
 
 test('overview card: view.plain gives the plain wording; without it the card is technical', () => {
@@ -1545,10 +1548,9 @@ test('overview card: view.plain gives the plain wording; without it the card is 
   assert.equal(routeRows(root)[0][0], 'feat/p3');
 });
 
-// R-po-2's example. Its four tiles and the cost tile belong to slice 5 (out of scope here).
-test('R-po-2 example: 3 of 5 runs done and 4 of 9 requirements built shows "3 done" and the Pull request row "Opens at Ship"', () => {
-  const ledger = [...['R-po-1', 'R-po-2', 'R-ux-1', 'R-arch-1'].map((id) => ({ id, built: true })),
-    ...['R-po-3', 'R-ux-2', 'R-arch-2', 'R-qa-1'].map((id) => ({ id })), { id: 'R-comp-1', role: 'compliance' }];
+// R-po-2's example. The fixture's feature has no start time, so it draws no time tile.
+test('R-po-2 example: 3 of 5 runs done and 4 of 9 requirements built shows "3 done", the Pull request row "Opens at Ship" and the tile "4 of 9"', () => {
+  const ledger = NINE_FOUR_BUILT;
   const st = { name: 'example', runs: [...OV_DONE3, 'working', 'scheduled'], ledger };
   const feature = featureOf({ runs: st.runs, ledger });
   const all = [...feature.ship.smallRuns.owned, ...feature.ship.smallRuns.confirmed];
@@ -1558,5 +1560,25 @@ test('R-po-2 example: 3 of 5 runs done and 4 of 9 requirements built shows "3 do
   assert.equal(root.querySelector('.gpage-card .run-status-group .run-chain-label').textContent, '3 done');
   assert.deepEqual(routeRows(root).find((r) => r[0] === 'Pull request'), ['Pull request', 'Opens at Ship', 'future']);
   assert.equal(ovHeadControls(root), 0);
+  assert.deepEqual(tilesOf(root), [['3 of 5', 'runs done'], ['4 of 9', 'requirements built'], ['$11.50', 'cost']]);
+});
+
+test('the Runs and Total cost rows: hidden in the layout in every state, painted as today outside it', () => {
+  const factsOf = (root) => ['project', 'runs', 'cost'].map((key) => {
+    const row = root.querySelector(`.gpage-card > .rd-kv:not(.gpage-labels) > [data-fact="${key}"]`);
+    return [key, row.hidden];
+  });
+  for (const st of OV_STATES) {
+    const { root } = s6Root();
+    paintGroupPage(root, ovView(st), ovHeadDeps([]));
+    assert.deepEqual(factsOf(root), [['project', false], ['runs', true], ['cost', true]], st.name);
+    assert.equal(root.querySelectorAll('.gpage-card > .gpage-tiles > .rd-stats').length, 1, st.name);
+    paintGroupPage(root, ovView(st, { requirements: false }), ovHeadDeps([]));
+    assert.deepEqual(factsOf(root), [['project', false], ['runs', false], ['cost', false]], `${st.name}, outside the layout`);
+    const value = (key) => root.querySelector(`.gpage-card > .rd-kv > [data-fact="${key}"] .rd-kv-v`).textContent;
+    assert.match(value('runs'), /^\d+ runs( · \d+ done)?$/, st.name);
+    assert.equal(value('cost'), '$4.20', st.name);
+    assert.equal(root.querySelector('.gpage-tiles'), null, `${st.name}: no tile host outside the layout`);
+  }
 });
 

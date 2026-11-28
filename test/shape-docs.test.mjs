@@ -803,7 +803,10 @@ test('overview card guide: the card\'s parts in order, the branch and Pull reque
   const small = slices['shape-it-first.md'];
   assert.deepEqual(missing(small, [/Where the work is/, /\d+ done|\{d\} done|runs-done bar/i, /Goal[^.]*Effort[^.]*Requirements/,
     'Nothing is in it yet', /runs are in it/, 'Opens at Ship', /Opens after your/, /is open/, /are open/, /base branch/i,
-    /The run going now/, /Project row/i]), []);
+    /The run going now/, /Project row/i,
+    // Slice 5: the Project row, then the four tiles, in place of the Runs and Total cost facts.
+    /Project row[^.]*tiles[^.]*runs done[^.]*requirements built[^.]*cost[^.]*time/i]), []);
+  assert.doesNotMatch(small, /Project row and the other facts/, 'the Runs and Total cost rows are gone from this Overview');
 });
 
 test('overview card guide: the status head has no button, the Effort row says the runs and Worca\'s reason, and the PR actions sit in ⋯', () => {

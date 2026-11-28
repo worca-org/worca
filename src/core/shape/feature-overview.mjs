@@ -38,8 +38,9 @@ export function firstSentence(text) {
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 
-/** featureView's `overview` key (D17). `finished`: [{index, branch}] of the done runs in run order. Frozen. */
-export function featureOverviewOf({ why, prompt, finished, started, reason } = {}) {
+/** featureView's `overview` key (D17). `finished`: [{index, branch}] of the done runs in run order. `createdAt` and
+ *  `shippedAt` give the time tile's span (`since`, `until`), each an ISO string or null. Frozen. */
+export function featureOverviewOf({ why, prompt, finished, started, reason, createdAt, shippedAt } = {}) {
   const goal = str(why) || firstSentence(prompt);
   const names = Array.isArray(finished) ? finished.map((x) => str(x && x.branch)).filter(Boolean) : [];
   return Object.freeze({
@@ -47,5 +48,7 @@ export function featureOverviewOf({ why, prompt, finished, started, reason } = {
     branch: names.length ? names.at(-1) : null,
     started: str(started) || null,
     reason: typeof reason === 'string' ? reason.slice(0, REASON_MAX) : '',
+    since: str(createdAt) || null,
+    until: str(shippedAt) || null,
   });
 }

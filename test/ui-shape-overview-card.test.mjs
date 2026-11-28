@@ -1,6 +1,7 @@
 // test/ui-shape-overview-card.test.mjs — the feature page's Overview card (R-po-2, ui/public/shape/overview-card.mjs):
-// the pure model (Goal, Effort, role names, the "Where the work is" rows, the current run's bar), the wording switch and
-// the painted card as group-page.mjs hosts it. Every value comes from real state; a missing one leaves its row out.
+// the pure model (Goal, Effort, role names, the "Where the work is" rows, the current run's bar, the four tiles), the
+// wording switch and the painted card as group-page.mjs hosts it. Every value comes from real state; a missing one leaves
+// its row or tile out.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -9,7 +10,8 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { cssRules } from './helpers/css-rules.mjs';
 import { buildGroupPage, paintGroupPage } from '../ui/public/group-page.mjs';
 import { _resetAnswerer } from '../ui/public/answerer.mjs';
-import { rowOf, featureOf, prOf, routeRows, routeRow, labelRow, labelValue } from './helpers/shape-overview-card.mjs';
+import { rowOf, featureOf, prOf, routeRows, routeRow, labelRow, labelValue, tilesOf, NINE_FOUR_BUILT } from './helpers/shape-overview-card.mjs';
+import { featureCostModel } from '../ui/public/shape/feature-cost.mjs';
 
 // Loaded per test, so a missing module fails each test by name instead of the whole file at once.
 const load = () => import('../ui/public/shape/overview-card.mjs');
@@ -32,15 +34,18 @@ const branchRow = (m) => rowsOf(m).find((r) => r[0] === 'branch');
 const prRow = (m) => rowsOf(m).find((r) => r[0] === 'pr');
 
 /** The page as app.js paints it in the feature layout, in a document, with a repaint. */
-function page({ runs = THREE_OF_FIVE, plain, prs, ...over } = {}) {
+function page({ runs = THREE_OF_FIVE, plain, prs, costUsd, ...over } = {}) {
   const doc = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
   const root = buildGroupPage(doc);
   doc.body.append(root);
   const deps = { onAction: () => {}, onTab: () => {}, mountQuestion: () => {}, mountOverview: () => {}, mountDecisions: () => {}, logsHref: (mb) => mb.href || '#' };
   const paint = (next = {}) => {
-    const o = { runs, plain, prs, ...over, ...next };
-    paintGroupPage(root, { row: rowOf(o.runs, { prs: o.prs || {} }), project: 'acme', tab: 'runs', overview: true, logs: true, requirements: true,
-      feature: featureOf({ ...o, prs: o.prs || {} }), ...(o.plain === undefined ? {} : { plain: o.plain }) }, deps);
+    const o = { runs, plain, prs, costUsd, ...over, ...next };
+    const row = rowOf(o.runs, { prs: o.prs || {} });
+    if (o.costUsd !== undefined) row.costUsd = o.costUsd;
+    paintGroupPage(root, { row, project: 'acme', tab: 'runs', overview: true, logs: true, requirements: o.layout !== false,
+      feature: featureOf({ ...o, prs: o.prs || {} }), ...(o.plain === undefined ? {} : { plain: o.plain }),
+      ...(o.view || {}) }, deps);
   };
   paint();
   return { doc, root, paint, card: () => root.querySelector('.gpage-card'), bar: () => root.querySelector('.gpage-card .run-status-bar') };
@@ -289,13 +294,13 @@ test('missing values: rows left out', () => {
 });
 
 // ── the painted card ─────────────────────────────────────────────────────────────────────────────────────────────────
-test('card order: status head, label rows, Where the work is, then the Project facts and the question', () => {
+test('card order: status head, label rows, Where the work is, the Project row, the tiles and the question', () => {
   const p = page();
   const kids = [...p.card().children];
-  assert.equal(kids.length, 5, kids.map((c) => c.className).join(' | '));
-  const is = ['.rd-sheet-head', 'dl.rd-kv.gpage-labels', 'div.gpage-route', 'dl.rd-kv:not(.gpage-labels)', '.gpage-question'];
+  assert.equal(kids.length, 6, kids.map((c) => c.className).join(' | '));
+  const is = ['.rd-sheet-head', 'dl.rd-kv.gpage-labels', 'div.gpage-route', 'dl.rd-kv:not(.gpage-labels)', 'div.gpage-tiles', '.gpage-question'];
   is.forEach((sel, i) => assert.ok(kids[i].matches(sel), `child ${i + 1} is ${sel}, not ${kids[i].className}`));
-  assert.deepEqual([...kids[3].querySelectorAll(':scope > .rd-kv-row:not([hidden]) .rd-kv-k')].map((x) => x.textContent), ['Project', 'Runs', 'Total cost']);
+  assert.deepEqual([...kids[3].querySelectorAll(':scope > .rd-kv-row:not([hidden]) .rd-kv-k')].map((x) => x.textContent), ['Project']);
   assert.equal(kids[3].querySelector('[data-fact="project"] .rd-kv-v').textContent, 'acme');
 });
 
@@ -389,3 +394,185 @@ test('paint: a changed feature repaints the Goal, the Effort line and the route'
   assert.ok(effort().title.startsWith('Complex task: it moves money.'), effort().title);
   assert.deepEqual(routeRows(p.root)[0], ['feat/p4', '4 of 5 runs are in it', 'working']);
 });
+
+// ── the four tiles (slice 5): runs done, requirements built, cost, time ──────────────────────────────────────────────
+const SINCE = '2026-11-28T10:00:00.000Z';
+const MINUTES = (n) => n * 60_000;
+const NOW_MS = Date.parse(SINCE) + MINUTES(58);
+const spanned = (more = {}) => ({ goal: 'G', branch: 'feat/p3', started: 'dev', reason: '', since: SINCE, until: null, ...more });
+const FOUR = [['3 of 5', 'runs done'], ['4 of 9', 'requirements built'], ['$11.50', 'cost'], ['58m 0s', 'time']];
+
+/** [value, label] of the model's tiles, painted at `now` with a feature cost of `costUsd`. */
+async function modelTiles(opts = {}) {
+  // Spread, not parameter defaults: a case that passes `costUsd: undefined` must reach the model as undefined.
+  const { runs, ledger, overview, costUsd, now, plain, feature } = { runs: THREE_OF_FIVE, ledger: NINE_FOUR_BUILT, overview: spanned(),
+    costUsd: 11.5, now: NOW_MS, plain: false, feature: null, ...opts };
+  const { overviewCardModel } = await load();
+  const m = overviewCardModel(feature || featureOf({ runs, ledger, overview }), rowOf(runs), { plain, costUsd, now });
+  assert.ok(Array.isArray(m.tiles), 'the model lists the tiles');
+  const keys = m.tiles.map((t) => t.key);
+  assert.ok(keys.every((k) => typeof k === 'string' && k) && new Set(keys).size === keys.length, `a key per tile: ${keys}`);
+  return m.tiles.map((t) => [t.value, t.label]);
+}
+const labelsOfTiles = (tiles) => tiles.map((t) => t[1]);
+
+test('tiles: 3 of 5 runs done, 4 of 9 requirements built, $11.50 and a 58 minute span, in both wordings', async () => {
+  const ledger = NINE_FOUR_BUILT;
+  const f = featureOf({ ledger });
+  const all = [...f.ship.smallRuns.owned, ...f.ship.smallRuns.confirmed];
+  assert.deepEqual([all.filter((e) => e.shown.mark === 'check').length, all.length], [4, 9], 'the fixture: 4 of 9 built');
+  assert.equal(f.ship.smallRuns.met.met, 0, 'the fixture: ship.smallRuns.met is not the count the tile shows');
+  assert.deepEqual(await modelTiles(), FOUR);
+  assert.deepEqual(await modelTiles({ plain: true }), FOUR, 'no tile holds an id, so plain wording changes nothing');
+});
+
+test('tiles: runs done counts finished runs only', async () => {
+  assert.deepEqual((await modelTiles({ runs: NONE_DONE }))[0], ['0 of 5', 'runs done']);
+  assert.deepEqual((await modelTiles({ runs: ALL_DONE }))[0], ['5 of 5', 'runs done']);
+});
+
+test('tiles: requirements built counts the checked entries of the shown ledger, a person\'s confirmation included', async () => {
+  const ledger = [{ id: 'R-po-1', built: true }, { id: 'R-ux-1' }, { id: 'R-comp-1', role: 'compliance', state: 'confirmed' },
+    { id: 'R-comp-2', role: 'compliance' }, { id: 'R-po-2', built: true, shown: false }];
+  assert.deepEqual((await modelTiles({ ledger }))[1], ['2 of 4', 'requirements built']);
+  assert.deepEqual((await modelTiles({ ledger: [{ id: 'R-po-1' }] }))[1], ['0 of 1', 'requirements built'], 'none built is still said');
+});
+
+test('tiles: no requirement in the ledger, or no ledger at all, leaves the requirements tile out', async () => {
+  const without = ['runs done', 'cost', 'time'];
+  assert.deepEqual(labelsOfTiles(await modelTiles({ ledger: [] })), without);
+  const feature = { ...featureOf({ overview: spanned() }), ship: { ready: false, mode: null } };
+  assert.deepEqual(labelsOfTiles(await modelTiles({ feature })), without);
+});
+
+test('tiles: cost is the feature\'s cost as the Cost tab spells it, and there is none before there is a cost', async () => {
+  for (const costUsd of [11.5, 1234.56, 0.004]) {
+    const total = featureCostModel({ members: [] }, costUsd);
+    const tile = (await modelTiles({ costUsd })).find((t) => t[1] === 'cost');
+    const spelled = { 11.5: '$11.50', 1234.56: '$1234.56', 0.004: '<$0.01' }[costUsd];
+    assert.equal(total.totalUsd, costUsd, 'the fixture: the Cost tab\'s Total');
+    assert.deepEqual(tile, [spelled, 'cost'], `cost ${costUsd}`);
+  }
+  for (const costUsd of [0, undefined, null]) {
+    assert.deepEqual(labelsOfTiles(await modelTiles({ costUsd })), ['runs done', 'requirements built', 'time'], `cost ${costUsd}`);
+  }
+  assert.deepEqual(labelsOfTiles(await modelTiles({ costUsd: 0, ledger: [] })), ['runs done', 'time'], 'both left out: two tiles');
+});
+
+test('tiles: time runs from the feature\'s start to now', async () => {
+  const at = async (now, overview = spanned()) => (await modelTiles({ overview, now })).find((t) => t[1] === 'time');
+  assert.deepEqual(await at(Date.parse(SINCE) + 45_000), ['45s', 'time']);
+  assert.deepEqual(await at(Date.parse(SINCE) + MINUTES(125)), ['2h 5m', 'time']);
+  assert.deepEqual(await at(Date.parse(SINCE) - MINUTES(1)), ['0s', 'time'], 'never negative');
+  assert.deepEqual(await at(NOW_MS, spanned({ until: 'not a date' })), ['58m 0s', 'time'], 'an unreadable end: still running');
+});
+
+test('tiles: a shipped feature\'s time ends at its ship time, whatever the clock says', async () => {
+  const overview = spanned({ until: new Date(Date.parse(SINCE) + MINUTES(90)).toISOString() });
+  for (const now of [NOW_MS, NOW_MS + MINUTES(10_000)]) {
+    assert.deepEqual((await modelTiles({ runs: ALL_DONE, overview, now })).find((t) => t[1] === 'time'), ['1h 30m', 'time'], `now ${now}`);
+  }
+});
+
+test('tiles: no readable start, no time tile', async () => {
+  const cases = { 'no overview': null, 'no since': spanned({ since: null }), 'an unreadable since': spanned({ since: 'not a date' }),
+    'a view without the key': { goal: 'G', branch: 'feat/p3', started: 'dev', reason: '' } };
+  for (const [name, overview] of Object.entries(cases)) {
+    assert.deepEqual(labelsOfTiles(await modelTiles({ overview })), ['runs done', 'requirements built', 'cost'], name);
+  }
+});
+
+test('tiles: without a clock given, the time runs to the current time', async (t) => {
+  const { overviewCardModel } = await load();
+  t.mock.method(Date, 'now', () => NOW_MS);
+  const m = overviewCardModel(featureOf({ overview: spanned() }), rowOf(THREE_OF_FIVE), { costUsd: 1 });
+  assert.equal((m.tiles || []).find((x) => x.label === 'time')?.value, '58m 0s');
+});
+
+test('painted tiles: the shared tile row at the foot of the card, from the Cost tab\'s Total', (t) => {
+  t.mock.method(Date, 'now', () => NOW_MS);
+  const cost = { rows: [{ key: 'p1', num: 1, label: 'Slice 1', usd: 11.5 }], totalLabel: 'Total', totalUsd: 11.5 };
+  // The group row's cost differs, so the tile can only have read the Cost tab's model.
+  const p = page({ ledger: NINE_FOUR_BUILT, overview: spanned(), view: { cost } });
+  const host = p.root.querySelector('.gpage-card > .gpage-tiles');
+  assert.ok(host, 'the tile host');
+  assert.equal(host.classList.contains('rd-facts'), false, 'never the run page\'s facts host');
+  assert.equal(p.root.querySelector('.gpage-card .rd-facts'), null);
+  assert.equal(host.previousElementSibling, p.card().querySelector(':scope > .rd-kv:not(.gpage-labels)'));
+  assert.deepEqual([...host.children].map((c) => `${c.className} ${c.dataset.n}`), ['rd-stats 4']);
+  assert.deepEqual(tilesOf(p.root), FOUR);
+});
+
+test('painted tiles: without a cost model the row\'s cost is shown; at 0 there is no cost tile', () => {
+  const p = page({ overview: spanned({ until: new Date(NOW_MS).toISOString() }), ledger: NINE_FOUR_BUILT });
+  assert.deepEqual(tilesOf(p.root).find((x) => x[1] === 'cost'), ['$4.20', 'cost']);
+  p.paint({ costUsd: 0 });
+  assert.deepEqual(tilesOf(p.root).map((x) => x[1]), ['runs done', 'requirements built', 'time']);
+  assert.equal(p.root.querySelector('.gpage-tiles > .rd-stats').dataset.n, '3');
+  assert.doesNotMatch(p.root.querySelector('.gpage-tiles').textContent, /\$/, 'no cost is stated before there is one');
+  p.paint({ costUsd: 0, ledger: [] });
+  assert.deepEqual(tilesOf(p.root).map((x) => x[1]), ['runs done', 'time']);
+  assert.equal(p.root.querySelector('.gpage-tiles > .rd-stats').dataset.n, '2');
+});
+
+test('the Runs and Total cost rows are hidden in the layout and painted as today outside it', () => {
+  const p = page();
+  const facts = () => p.card().querySelector(':scope > .rd-kv:not(.gpage-labels)');
+  const row = (key) => facts().querySelector(`:scope > [data-fact="${key}"]`);
+  for (const key of ['runs', 'cost']) assert.equal(row(key).hidden, true, `${key} in the layout`);
+  assert.equal(row('project').hidden, false);
+  p.paint({ layout: false });
+  assert.deepEqual(['project', 'runs', 'cost'].map((key) => [row(key).hidden, row(key).querySelector('.rd-kv-v').textContent]),
+    [[false, 'acme'], [false, '5 runs'], [false, '$4.20']]);
+  p.paint({ layout: true });
+  for (const key of ['runs', 'cost']) assert.equal(row(key).hidden, true, `${key} back in the layout`);
+});
+
+test('R-arch-9 the tile host exists only while the layout is on: on, off, on again', () => {
+  const p = page({ layout: false });
+  const hosts = () => p.root.querySelectorAll('.gpage-tiles').length;
+  assert.equal(hosts(), 0, 'never in the flag-off DOM');
+  for (const [layout, count] of [[true, 1], [true, 1], [false, 0], [true, 1]]) {
+    p.paint({ layout });
+    assert.equal(hosts(), count, `layout ${layout}`);
+  }
+  assert.equal(p.root.querySelectorAll('.gpage-tiles > .rd-stats').length, 1, 'painted again');
+});
+
+test('painted tiles: a card with no progress bar still gets its tiles', async () => {
+  const { overviewCardModel, paintOverviewCard } = await load();
+  const doc = trackDom(new JSDOM('<!doctype html><body><div class="gpage-card"><div class="gpage-tiles"></div></div></body>')).window.document;
+  const card = doc.querySelector('.gpage-card');
+  paintOverviewCard(card, overviewCardModel(featureOf({ runs: THREE_OF_FIVE, ledger: NINE_FOUR_BUILT, overview: spanned() }), rowOf(THREE_OF_FIVE),
+    { costUsd: 11.5, now: NOW_MS }));
+  assert.deepEqual(tilesOf(doc), FOUR);
+});
+
+test('painted tiles: an unchanged repaint keeps the nodes and records nothing; a changed one repaints them', async () => {
+  const { overviewCardModel, paintOverviewCard } = await load();
+  const p = page({ ledger: NINE_FOUR_BUILT });
+  const host = p.root.querySelector('.gpage-card > .gpage-tiles');
+  assert.ok(host, 'the tile host');
+  const first = host.firstElementChild;
+  const observer = new p.doc.defaultView.MutationObserver(() => {});
+  observer.observe(host, { childList: true, characterData: true, subtree: true });
+  const paint = (costUsd) => paintOverviewCard(p.card(), overviewCardModel(featureOf({ ledger: NINE_FOUR_BUILT }), rowOf(THREE_OF_FIVE), { costUsd }));
+  p.paint();
+  paint(4.2);
+  assert.deepEqual(observer.takeRecords().map((r) => r.target.className), []);
+  assert.equal(host.firstElementChild, first);
+  paint(9);
+  observer.disconnect();
+  assert.deepEqual(tilesOf(p.root).find((x) => x[1] === 'cost'), ['$9.00', 'cost']);
+  assert.equal(host.children.length, 1, 'one row, replaced');
+});
+
+test('painted tiles: no ticking class or anchor, and nothing the Tab key reaches', () => {
+  const p = page({ ledger: NINE_FOUR_BUILT, overview: spanned() });
+  const host = p.root.querySelector('.gpage-card > .gpage-tiles');
+  assert.equal(tilesOf(p.root).length, 4, 'the fixture: four tiles');
+  assert.equal(host.querySelector('.run-time, .run-agent-time, [data-since]'), null, 'the run page\'s ticker never writes here');
+  assert.equal(host.querySelector('a, button, input, select, textarea, [tabindex], [role="button"]'), null);
+  assert.equal(host.querySelector('[aria-hidden="true"]'), null, 'a screen reader reads every value and label');
+});
+

@@ -10,6 +10,8 @@ import { loadAnswerer } from '../answerer.mjs';
 import { isPlainLead } from '../../../src/shared/answerer.mjs';
 import { STAGE_LABEL } from '../../../src/shared/run-progress.mjs';
 import { CONFIRM_ROLES } from '../../../src/shared/shape/feature-record.mjs';
+import { statTiles } from '../stat-tiles.mjs';
+import { fmtUsd, fmtDur } from '../graph/run-decor.mjs';
 
 /** The card's label rows, a second fact block (D8). */
 export const OVERVIEW_LABELS = Object.freeze([['goal', 'Goal'], ['effort', 'Effort'], ['requirements', 'Requirements']]);
@@ -71,8 +73,28 @@ function rolesOf(feature) {
   return CONFIRM_ROLES.filter((r) => held.has(r.key)).map((r) => r.label);
 }
 
-/** The card's model (pure; null without a feature or a row). `row` is the page's groupRow output. */
-export function overviewCardModel(feature, row, { plain = false } = {}) {
+/** Slice 5 (D7 to D11): the tiles at the foot of the card: runs done, requirements built (none without a requirement),
+ *  cost (none before there is one, spelled as the Cost tab's Total), time (the feature's span; none without a start). */
+function tilesOf(feature, done, total, costUsd, now) {
+  const tiles = [{ key: 'runs', value: `${done} of ${total}`, label: 'runs done' }];
+  const entries = feature.ship && feature.ship.smallRuns ? ledgerEntries(feature) : [];
+  if (entries.length) {
+    const built = entries.filter((x) => x.e.shown.mark === 'check').length;
+    tiles.push({ key: 'requirements', value: `${built} of ${entries.length}`, label: 'requirements built' });
+  }
+  if (costUsd > 0) tiles.push({ key: 'cost', value: fmtUsd(costUsd), label: 'cost' });
+  const ov = feature.overview || {};
+  const since = Date.parse(ov.since);
+  if (Number.isFinite(since)) {
+    const until = Date.parse(ov.until);
+    tiles.push({ key: 'time', value: fmtDur(Math.max(0, (Number.isFinite(until) ? until : now) - since)), label: 'time' });
+  }
+  return tiles;
+}
+
+/** The card's model (pure; null without a feature or a row). `row` is the page's groupRow output; `costUsd` is the
+ *  feature's cost (the Cost tab's Total), `now` the clock for a feature not shipped yet. */
+export function overviewCardModel(feature, row, { plain = false, costUsd, now = Date.now() } = {}) {
   if (!feature || !row || !row.model) return null;
   const m = row.model;
   const ov = feature.overview || {};
@@ -93,6 +115,7 @@ export function overviewCardModel(feature, row, { plain = false } = {}) {
     roles: rolesOf(feature),
     route: routeRowsOf(feature, done, total, { plain, markCount: marks }),
     runBar: { show: !!cur && GOING.has(cur.state) && !held, name: cur ? runBarName(n, stage, { plain }) : '' },
+    tiles: tilesOf(feature, done, total, costUsd, now),
   };
 }
 
@@ -116,6 +139,13 @@ export function paintOverviewCard(card, model) {
     syncFacts(labels);
   }
   renderRoute(card.querySelector(':scope > .gpage-route'), model.route, {});
+  // D15: the tile row is replaced only when its text changes, so a frame that changes nothing records no mutation.
+  const tiles = card.querySelector(':scope > .gpage-tiles');
+  const tileSig = (model.tiles || []).map((t) => `${t.value} ${t.label}`).join('|');
+  if (tiles && tiles.dataset.sig !== tileSig) {
+    tiles.dataset.sig = tileSig;
+    tiles.replaceChildren(...[statTiles(doc, model.tiles.map(({ value, label }) => ({ value, label })))].filter(Boolean));
+  }
   const bar = card.querySelector('.run-status-bar');
   if (!bar) return;
   if (bar.hidden !== !model.runBar.show) bar.hidden = !model.runBar.show;

@@ -1390,3 +1390,67 @@ test('.effort-* rules: tokens --ink, --ink-2, --line-2, --panel only, 4px bars, 
   assert.deepEqual(disabled.flatMap((r) => decls(r.body, 'color|background[\\w-]*|border[\\w-]*|opacity').map(([p, v]) => where(r, `${p}:${v}`))), [],
     'busy changes no colour');
 });
+
+// ---- Stat tiles (R-arch-3): the shared builder's guide entry, and the feature card's narrow layout ------------------
+const TILES_MODULE = 'ui/public/stat-tiles.mjs';
+const TILES_HEADING = '### Stat tiles (checked)';
+const TILES_OWN = ['rd-stats', 'rd-stat-link', 'run-time', 'run-agent-time', 'fc-tile'];
+// The run page's ticking hooks: a guide row each, no tile rule of their own.
+const TILES_HOOKS = ['run-time', 'run-agent-time'];
+
+test('gallery: Stat tiles: stat-tiles.mjs has its guide entry', async () => {
+  const missing = [];
+  const guide = readFileSync(GUIDE, 'utf8');
+  const at = guide.indexOf(`\n${TILES_HEADING}\n`);
+  const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
+  if (at < 0) missing.push(`guide: the section "${TILES_HEADING}"`);
+  else if (at < guide.indexOf('\n### Effort line (checked)\n')) missing.push('guide: the section comes after "Effort line (checked)"');
+  for (const file of [TILES_MODULE, 'test/ui-stat-tiles.test.mjs', 'test/stat-tiles-run-page-snapshot.test.mjs',
+    'test/ui-shape-overview-card.test.mjs', 'ui/public/app.js', 'ui/public/shape/overview-card.mjs']) {
+    if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
+  }
+  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
+  for (const [what, re] of [['numbers only', /numbers only/i], ['the label under the value', /label[^.]*under[^.]*value/i],
+    ['2 × 2', /2\s*(?:×|x|by)\s*2|two by two/i], ['the 520px card', /520/], ['no cost tile before there is a cost', /no cost tile/i]]) {
+    if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
+  }
+  // The classes the real builder emits: a ticking row with agent time, a folder changes tile and a linked files tile.
+  const emitted = new Set();
+  try {
+    const { glanceTiles } = await import(`../${TILES_MODULE}`);
+    const doc = new JSDOM('<!doctype html><body></body>').window.document;
+    const fmt = { duration: (ms) => `${ms}ms`, usd: (n) => `$${n}`, fileCounts: (d) => d.createElement('span') };
+    for (const opts of [{ activeMs: 1, agentMs: 2, ticking: true, cost: 1, changes: { added: 1 } }, { summary: { filesNew: 1 }, diffHref: '#d' }]) {
+      const row = glanceTiles(doc, opts, fmt);
+      for (const el of [row, ...row.querySelectorAll('*')]) {
+        if (el.closest('.fc-counts')) continue;   // the counts node is folder-changes.mjs's part
+        for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c && !/^is-[\w-]+$/.test(c)) emitted.add(c);
+      }
+    }
+  } catch (e) { missing.push(`module: ${TILES_MODULE} does not paint (${e.message.split('\n')[0]})`); }
+  for (const c of TILES_OWN) if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
+  // .gpage-tiles is the feature card's host, drawn by group-page.mjs.
+  for (const c of new Set([...TILES_OWN, ...emitted, 'gpage-tiles'])) {
+    if (!new RegExp(`^\\|[^|\\n]*\\|\\s*\`\\.${c}\`\\s*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
+    if (!TILES_HOOKS.includes(c) && !ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('feature card tiles: only the card with tiles is a container; at 520px they stand two by two, a third spanning; tokens only', () => {
+  const tight = (sel) => sel.replace(/\s*>\s*/g, '>');
+  const own = ALL.filter((r) => /\.gpage-tiles(?![-\w])|@container gpage-card(?![-\w])/.test(`${r.sel} ${r.media}`));
+  assert.ok(own.length > 0, 'the .gpage-tiles rules exist');
+  const containers = ALL.filter((r) => /(?:^|;)\s*container(?:-name)?:\s*gpage-card(?![-\w])/.test(r.body));
+  assert.deepEqual(containers.map((r) => [tight(r.sel), r.media]), [['.gpage-card:has(>.gpage-tiles)', '']], 'no other card is the container');
+  assert.match(containers[0].body, /container:\s*gpage-card\s*\/\s*inline-size/);
+  const narrow = own.filter((r) => /@container gpage-card \(max-width:\s*520px\)/.test(r.media));
+  const bodyOf = (sel) => narrow.filter((r) => splitTop(r.sel).some((s) => tight(s) === sel)).map((r) => r.body).join(';');
+  assert.match(bodyOf('.gpage-tiles>.rd-stats'), /grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/, 'two by two');
+  assert.match(bodyOf('.gpage-tiles>.rd-stats[data-n="3"]>div:last-child'), /grid-column:\s*1\s*\/\s*-1/, 'a lone third tile spans the row');
+  const values = [...own, ...containers].flatMap((r) => decls(r.body, '[\\w-]+').map(([p, v]) => ({ r, p, v })));
+  assert.deepEqual(values.filter(({ v }) => /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(|(?<![-\w])(?:white|black)(?![-\w])/i.test(v))
+    .map(({ r, p, v }) => where(r, `${p}:${v}`)), [], 'no raw colour');
+  assert.deepEqual(values.filter(({ p }) => /^(?:animation|transition|box-shadow|text-shadow|filter)/.test(p)).map(({ r, p, v }) => where(r, `${p}:${v}`)), [], 'still');
+  assert.deepEqual(own.filter((r) => /data-theme|prefers-color-scheme/.test(`${r.sel} ${r.media}`)).map((r) => where(r, 'theme rule')), [], 'the tokens switch the theme');
+});
