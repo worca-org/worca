@@ -104,12 +104,14 @@ const PAIRS = [
   ['--ink-2', '--hover', 4.5],   // the Marketplace "off" chip (.mk-chip-off)
   ['--ink-2', '--line', 4.5],   // the Marketplace counts (.mk-count in the tabs and group heads, LC-P3-18)
   ['--slate-ink', '--slate-bg', 4.5],   // .badge.slate: the Official and policy badges
+  ['--ink', '--menu', 4.5], ['--ink-2', '--menu', 4.5],   // menus and popovers (.menu and the pickers)
 ];
 const DARK_ONLY = [   // light fails these today (spec §7.4 baseline); dark must not
   ['--ink-3', '--panel', 4.5], ['--ink-3', '--bg', 4.5], ['--ink-3', '--field', 4.5], ['--ink-3', '--field-focus', 4.5], ['--ink-3', '--surface', 4.5], ['--ink-3', '--canvas-2', 4.5], ['--ink-3', '--amber-wash', 4.5],
   ['--on-ink', '--ink-3', 4.5], ['--h-green-ink', '--green-bg', 4.5],
   ...['green', 'peach', 'red', 'blue', 'violet', 'amber', 'teal', 'pink', 'indigo', 'lime', 'cocoa', 'slate'].flatMap((f) => [[`--${f}-ink`, `--${f}-bg`, 4.5], [`--${f}-ink`, '--panel', 4.5], [`--${f}`, '--panel', 3], [`--${f}`, '--surface', 3], ['--on-status', `--${f}`, 4.5]]),
   ['--amber-ink', '--amber-wash', 4.5], ['--seq', '--panel', 3], ['--seq', '--canvas-2', 3],
+  ['--ink-3', '--hover', 4.5], ['--ink-3', '--menu', 4.5], ['--menu', '--panel', 1.05],   // a hovered row's meta; the menu a step off its panel (its --line-2 edge and shadow do the rest)
   ['--line-2', '--panel', 1.5], ['--amber-wash', '--panel', 1.08], ['--surface', '--field', 1.1], ['--panel', '--bg', 1.1],
 ];
 test('theme: light and dark arms clear the spec minimums', async () => {

@@ -115,7 +115,7 @@
    open panel must never cover Back, Pause or Stop. */
 .rd:has(> .rd-details > .rd-header > .cost-pop:not([hidden])) > .rd-bar,.hd:has(> .hd-details > .hd-header > .cost-pop:not([hidden])) > .hd-bar{z-index:7;}
 .cost-pop{position:absolute;z-index:1;box-sizing:border-box;min-width:220px;max-width:calc(100% - 16px);padding:10px 12px;
-  background:var(--panel);color:var(--ink);border:1px solid var(--line-2);border-radius:var(--r-card);
+  background:var(--menu);color:var(--ink);border:1px solid var(--line-2);border-radius:var(--r-card);
   box-shadow:var(--shadow-menu);font:400 var(--fs-body) var(--sans);}
 .cost-pop[hidden]{display:none;}
 .cost-bd{display:grid;grid-template-columns:1fr auto;gap:4px 16px;}
