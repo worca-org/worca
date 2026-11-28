@@ -1621,6 +1621,12 @@ export function updatePipelineTitle(pipelineId, title) {
   }
 }
 
+let prRecordedHook = null;
+/** One listener told when a run's recorded PR (or a member's) is new or changes state: `(pipelineId, memberKey|null)`. */
+export function onPrRecorded(fn) { prRecordedHook = typeof fn === 'function' ? fn : null; }
+function tellPrRecorded(pipelineId, memberKey) {
+  if (prRecordedHook) { try { prRecordedHook(pipelineId, memberKey); } catch { /* a listener's own trouble */ } }
+}
 /**
  * Persist the last observed PR facts on the pipeline row (spec §6.8).
  * Best-effort (PR facts are re-observable); NEVER touches updated_at — the
@@ -1631,13 +1637,20 @@ export function updatePipelineTitle(pipelineId, title) {
 export function persistPrState(pipelineId, pr) {
   if (!pipelineId || !pr || !pr.url) return;
   try {
+    let changed = false;
     tx(() => {
+      const was = getDb().prepare('SELECT pr_url, pr_state, pr_verdict FROM pipelines WHERE id = ?').get(pipelineId);
+      let wasDraft = false;
+      try { wasDraft = !!(was?.pr_verdict && JSON.parse(was.pr_verdict).draft); } catch { /* unreadable: not a draft */ }
+      changed = !was || was.pr_url !== pr.url || (was.pr_state ?? 'OPEN') !== (pr.state ?? 'OPEN')
+        || (!!pr.verdict && !!pr.verdict.draft !== wasDraft);   // Draft to Ready changes the chip too
       getDb().prepare(
         `UPDATE pipelines SET pr_url = ?, pr_number = ?, pr_state = ?, pr_checked_at = ?,
            pr_verdict = COALESCE(?, pr_verdict) WHERE id = ?`,
       ).run(pr.url, pr.number ?? null, pr.state ?? 'OPEN', new Date().toISOString(),
         pr.verdict ? JSON.stringify(pr.verdict) : null, pipelineId);   // the verdict is written when the lookup read one, kept otherwise
     });
+    if (changed) tellPrRecorded(pipelineId, null);
   } catch { /* best-effort */ }
 }
 
@@ -1678,7 +1691,10 @@ export function persistMemberPrState(pipelineId, memberKey, pr) {
   if (!pipelineId || !memberKey || !pr || !pr.url) return;
   const now = new Date().toISOString();
   try {
+    let changed = false;
     tx(() => {
+      const was = getDb().prepare('SELECT pr_url, pr_state FROM pipeline_member_prs WHERE pipeline_id = ? AND member_key = ?').get(pipelineId, memberKey);
+      changed = !was || was.pr_url !== pr.url || was.pr_state !== String(pr.state || 'OPEN').toUpperCase();
       getDb().prepare(`
         INSERT INTO pipeline_member_prs (pipeline_id, member_key, pr_url, pr_number, pr_state, pr_checked_at)
         VALUES (?, ?, ?, ?, ?, ?)
@@ -1692,6 +1708,7 @@ export function persistMemberPrState(pipelineId, memberKey, pr) {
           .run(rollup.url, rollup.number, rollup.state, now, pipelineId);
       }
     });
+    if (changed) tellPrRecorded(pipelineId, memberKey);
   } catch { /* best-effort */ }
 }
 

@@ -2127,6 +2127,11 @@ function handleServerMessage(msg) {
     return;
   }
 
+  if (msg.type === 'run-pr-changed') {
+    for (const fn of [...runPrListeners]) { try { fn(msg.pipelineId, msg.memberKey || null); } catch (e) { console.warn('run pr listener:', e); } }
+    return;
+  }
+
   if (msg.type === 'pr-watch-changed') {
     // Exact identity: the run's store key, its id and (a workspace's) member.
     refreshRdPrStatus(msg.projectKey, msg.pipelineId, msg.memberKey || '');
@@ -19886,6 +19891,7 @@ function destroyActionsIn(root) {
 // ---- running actions: sidebar card, header pill, tab dots, History badges ----
 /** Called after every refresh of state.actionsRunning: the tool panel's Browser tabs and its + page (issue 1064). */
 const runningActionsListeners = new Set();
+const runPrListeners = new Set();   // run-pr-changed: a run's PR was recorded or changed state
 async function refreshRunningActions() {
   const r = await actionsCall('GET', '/api/actions/running');
   if (r.ok && Array.isArray(r.data)) state.actionsRunning = r.data;
@@ -45279,6 +45285,7 @@ const overviewDeps = {
   workspaceOf: (id) => { const w = workspaceById(id); return w ? { name: w.name } : null; },
   actionsRunning: () => state.actionsRunning || [],
   onActions: (fn) => { runningActionsListeners.add(fn); return () => runningActionsListeners.delete(fn); },
+  onRunPr: (fn) => { runPrListeners.add(fn); return () => runPrListeners.delete(fn); },
   stopAction: (s) => stopActionInstance(s),
   openService: (s) => openServiceInBrowser(s),
   showSession: (id) => toolPanel?.showSession(id),
