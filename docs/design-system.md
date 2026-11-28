@@ -155,10 +155,13 @@ Every pull request button and link looks the same everywhere (`test/ui-pr-contro
    labels in it are nouns ("Into", "Push remote", "Draft").
 5. Links. A PR text link (`.rd-prs-link`, the route's PR link `.rd-fact-link`, `.chat-rc-watch-pr`, `.ask-prcard-link`, `.ask-shipcard-pr`,
    `.hd-pr-repo-link`) is `--blue-ink-strong`, weight 600.
-Placement: on the run page the PR control sits in the card's head at every level (`.rd-sheet-head > .rd-head-acts`, the
-`.rd-pr-slot` among the head buttons: Try it, Create PR, Push, Fix conflicts, Ask for changes, Discard / Apply, How to
-merge, Report), centred on the status line, with at most one primary; under 420px of head width the buttons wrap onto
-their own row below the status, on the left edge. View PR is a split button `View PR │ ▾`
+Placement: on the run page the PR control sits in the head's button group at every level (`.rd-head-acts`, the
+`.rd-pr-slot` among the head buttons: Try it, Publish, Update, Re-check, Create PR, Push, Fix conflicts, Ask for changes,
+Discard / Apply, How to merge, Report), with at most one primary, last. The group ends the current row of "Where the
+work is" (`.rd-route-row.has-acts`; a folded route's one line), so every button of the branch is in that box; under
+420px of route width it wraps under the row, on the text's edge. A card with no route keeps the group in its head
+(`.rd-sheet-head`), centred on the status line. A button with other ways is one split (`.rd-head-split`, the PR
+control's shape): `Fix conflicts │ ▾` holds "Fix in terminal". View PR is a split button `View PR │ ▾`
 (`.btn-split.mini.rd-pr-split`): the main half opens the PR, the ▾ (PR scope) holds Watch (Advanced and above), Copy PR
 link and Fix conflicts (while the PR conflicts). A workspace run has one `View PRs ▾` button that lists each member's PR.
 The group page has the same head: Create PR, View PR ▾ or View PRs ▾ on the status line; View PRs ▾ holds each PR, then
@@ -392,8 +395,9 @@ your confirmation reads "Needs your confirmation: R-ux-2", linked to its Ship ca
 On the run page the state is not the card's: the header's state line under the title says it on every tab
 (`.run-state-line`: the dot or symbol, the state word at 13px / 600, then "· step or stage" in `--ink-2`, one line, the
 step cut with "…"). The card's head shows only what that line does not say, a reason, a timing or a verdict ("cost
-limit", "not in dev yet") on the head buttons' line, and nothing otherwise: the head buttons then take a row of their
-own and the card starts at its progress bar. While a question waits, the state line and the card's status block both
+limit") on the head buttons' line, and nothing otherwise. A finished run whose card has a route says that reason in
+the state line too ("Needs you · conflicts with dev", "Ready to ship · not in dev yet"), its buttons end the route's
+current row, and the card has no head row: it starts at "Where the work is". While a question waits, the state line and the card's status block both
 lead to it. Both are painted from one model (`statusSplit`), so their words and colour cannot differ.
 
 A card with its own title
@@ -735,6 +739,9 @@ a coloured word for a state.
   `--ink-2` labels, 13px values, one row per fact and one place to edit it; a quiet button that leads a value pulls back
   by its padding so its text sits on the value column), then the tiles (`--fs-stat` sans values with tabular figures,
   `--pad-tile` padding). No PR bar, no kept-work, merge-back or Apply box: their actions are head buttons.
+  The branch's own facts are lines of the route, never of the header: the branch row says "published to origin" or
+  "not published", and the base check (`.rd-route-check`, the tone dot, then its files in mono) sits under the row that
+  waits: the pull request's while one is open, else the branch's. Those lines carry no buttons.
   On the group page a live update never moves the card. Once a stage bar has painted, between two runs or before a
   run's stages are known, it keeps its last paint (its edge still) until the next run has a bar. It hides only when a
   run needs you through its PR, or the group fails, stops or ends. This is the group page's one exception to "waiting

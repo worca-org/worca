@@ -1661,7 +1661,7 @@ test('History glance: the card head\'s Create PR (every level), View PR │ ▾,
       const glance = ctx.window.document.querySelector('#hist-detail .hd-glance');
       const slot = glance.querySelector('.rd-pr-slot');
       assert.equal(slot.closest('.hd-result'), null, 'outside the result host paintHdGlance rebuilds');
-      assert.equal(slot.parentElement, glance.querySelector('.rd-sheet-main > .rd-sheet-head > .rd-head-acts'), 'the control sits in the head');
+      assert.equal(slot.parentElement, glance.querySelector('.rd-sheet-main > .rd-route .rd-route-row[aria-current="step"] > .rd-head-acts'), "the control ends the route's current row");
       assert.equal(glance.querySelector('.rd-pr-box'), null, 'no PR bar');
       assert.equal(glance.querySelector('.rd-result [data-rd-cta]'), null, 'nothing PR-shaped under Results');
       const steps = [...glance.querySelectorAll('.rd-route .rd-route-row')];
@@ -2314,8 +2314,12 @@ test('saved run: the state line says the state on every tab; the card repeats ne
   assert.equal(line.querySelector('.run-state-word').textContent, head);
   assert.equal(card.querySelector('.run-status-word').hidden, true);
   assert.equal(card.querySelector('.status-dot').hidden, true);
-  assert.equal(card.querySelector('.run-status-detail').textContent, rest.join(' · '));
-  assert.equal(card.querySelector('.run-status-head').hidden, !rest.length);
+  // Issue 1692: this finished run's card has a route, so the line says the reason too and the card's head row is gone.
+  assert.equal(line.textContent, card.dataset.text);
+  assert.equal(line.querySelector('.run-state-step').textContent, rest.length ? ` · ${rest.join(' · ')}` : '');
+  assert.equal(card.querySelector('.run-status-detail').textContent, '');
+  assert.equal(card.querySelector('.run-status-head').hidden, true);
+  assert.equal(card.closest('.rd-sheet-head').classList.contains('is-bare'), true);
   // The row's refresh repaints the same node.
   await deliverRows(ctx, [{ ...ROW, mtime: 2 }]);
   assert.equal(doc.querySelector('#hist-detail .hd-header > .run-state-line'), line);

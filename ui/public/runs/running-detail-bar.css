@@ -178,6 +178,27 @@
 .rd-route-second > .is-line{display:block;}
 .rd-route-fold{display:flex;align-items:center;gap:12px;margin:0;min-width:0;font-size:var(--fs-body);color:var(--ink);}
 .rd-route-fold-tx{min-width:0;overflow-wrap:anywhere;}
+/* Issue 1692: the head's buttons (.rd-head-acts, the same node the card's head holds) end the route's current row or
+   its folded line: one group, the primary last. The 32px buttons keep the row's 20px line. Narrow: under the row. */
+.rd-route{container:rd-route / inline-size;}
+.rd-route-row.has-acts{grid-template-columns:20px minmax(0,1fr) auto;}
+.rd-route-row > .rd-head-acts{grid-column:3;grid-row:1;align-self:start;display:flex;align-items:center;gap:8px;margin:-6px 0;}
+.rd-route-fold > .rd-head-acts{display:flex;align-items:center;gap:8px;flex:none;margin:-6px 0 -6px auto;}
+@container rd-route (max-width:420px){
+  .rd-route-row > .rd-head-acts{grid-column:2;grid-row:2;justify-self:start;flex-wrap:wrap;margin:8px 0 0;max-width:100%;}
+  .rd-route-fold{flex-wrap:wrap;}
+  .rd-route-fold > .rd-head-acts{flex-wrap:wrap;margin:0;}
+}
+/* The card's head row with nothing left in it: gone, and the route starts the card. */
+.rd-sheet-head.is-bare{display:none;}
+.rd-sheet-head.is-bare + .rd-route{border-top:0;padding-top:0;}
+/* The base check and its files, lines of the row that waits (the pill's tone dot is .hd-base-pill's). */
+.rd-route-second > .rd-route-check.is-line{display:flex;margin-top:6px;font-weight:500;}
+.rd-route-second > .rd-route-file.is-line{margin-left:14px;font-size:12px;overflow-wrap:anywhere;}
+/* A single run's branch facts are the route's: the card's two plain lines show only while it has no route, and never
+   their buttons (the head's group has them). A workspace keeps its lines, one per repository. */
+.rd-sheet-main:has(> .rd-route:not([hidden])) > :is(.hd-published,.hd-base-check)[data-scope="run"]{display:none;}
+.hd-publish[data-scope="run"],.hd-base-check[data-scope="run"] .btn{display:none;}
 .rd-fact-tx.is-merged{color:var(--violet-ink);}
 /* The route's second-line parts (run-head.mjs renderRoute): links, Watch / Commit it yourself, plain words. */
 .rd-fact-link{color:var(--blue-ink-strong);font-weight:500;text-decoration:none;}

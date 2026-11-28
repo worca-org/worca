@@ -216,9 +216,9 @@ or API token. A run started from a GitHub issue closes the issue on merge, and a
 per changed repo. Afterwards the button becomes **View PR**. A workspace run's button reads **View PRs** and lists each
 repository's PR; in the dialog, each repository row shows its own **View PR** link once its PR is open.
 
-To push the branch without a PR, use **Publish branch** (Advanced). Once the branch has commits the remote doesn't,
-the same button reads **Push changes** and sends them to the remote the branch is already on. A branch that already
-has a PR never offers **Publish branch**.
+To push the branch without a PR, use **Publish** on the branch's row in **Where the work is** (Advanced). Once the
+branch has commits the remote doesn't, the same button reads **Push changes** and sends them to the remote the branch is
+already on. A branch that already has a PR never offers **Publish**. The row also says where the branch is published.
 
 #### Shipping from a fork
 
@@ -250,8 +250,8 @@ unreachable), Worca tries again ten minutes later.
 The reviewer list takes GitHub login names; on Bitbucket, list the account UUID (`{…}`). Azure DevOps already
 counts every reviewer.
 
-After a run, Worca also checks whether the branch still merges into its base. If it does, you get **Update
-branch**. If it conflicts, you get **Resolve in a pipeline** or **Resolve in a terminal**.
+After a run, Worca also checks whether the branch still merges into its base. If it does, you get **Update**. If it
+conflicts, you get **Fix conflicts**, with **Fix in terminal** in its menu.
 
 ### Mock mode
 
