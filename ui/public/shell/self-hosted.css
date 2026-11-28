@@ -27,6 +27,8 @@
   --sess-head:light-dark(#E9E9E8,#1C1C1C);
   --sess-line:light-dark(#D4D4D2,#333333);
   --panel:light-dark(#FFFFFF,#151515);
+  /* A card's head band (the run proposal): slate in light, the neutral head-band step in dark. */
+  --card-head:light-dark(#E8ECF0,#1C1C1C);
   /* Menus and popovers: one step above the panel in dark; white like the panel in light. */
   --menu:light-dark(#FFFFFF,#1C1C1C);
   --side-bg:light-dark(#FAFAFA,#0D0D0D);
@@ -35,12 +37,19 @@
   --side-sel-bg:light-dark(#EFEFEF,#333333);
   --surface:light-dark(#FFFFFF,#333333);
   --field:light-dark(#F6F6F4,#0D0D0D);
+  /* A field's edge: none in light; in dark the sunken #0D0D0D fill needs an edge to show on the black page. */
+  --field-line:light-dark(rgba(0,0,0,0),#3A3A3A);
   /* The selected Runs row: a translucent ink step, so it darkens (light) or lightens (dark) whatever it sits on and still
      shows over the Needs-you amber tint (--field there was 1.01:1). 1.17:1 on the panel light, 1.24:1 dark; --ink-2 on it
      stays at 5.2:1 or more, the tint included; its PR chips take the -ink-strong shades (4.5:1 or more, .runs-pr).
      --row-open is half of it, so the two keep their step. */
   --row-selected:color-mix(in srgb,var(--ink) 8%,transparent);
   --row-open:color-mix(in srgb,var(--row-selected) 50%,transparent);
+  /* A selected group with its members open: in dark a calmer step than --row-selected, so the block of rows does not read
+     as one heavy grey slab (#1C1C1C over the panel). Light keeps --row-selected's ink 8%. */
+  --row-group:light-dark(rgba(25,25,27,.08),rgba(237,237,237,.04));
+  /* A thin progress track inside a row: --field in light; in dark a grey that shows on the panel and on a row fill. */
+  --track:light-dark(#F6F6F4,#2A2A2A);
   --field-focus:light-dark(#FFFFFF,#151515);
   --ink:light-dark(#19191B,#EDEDED);
   --ink-2:light-dark(#5C5C63,#B4B4B4);
@@ -174,7 +183,7 @@
   --pad-card:24px;--pad-tile:16px;
   /* Named color-mix recipes (› Colour): a recipe used twice is a token. Per-element ones (var(--c), currentColor) stay inline. */
   --btn-hover:color-mix(in srgb,var(--ink) 7%,var(--panel));
-  --quiet-hover:color-mix(in srgb,var(--ink) 7%,transparent);
+  --quiet-hover:color-mix(in srgb,var(--ink) 7%,light-dark(rgba(0,0,0,0),rgba(237,237,237,.08)));   /* ink 7% in light; about 14% in dark, where 7% is lost on the black page */
   --danger-hover:color-mix(in srgb,var(--ink) 7%,var(--red-bg));
   --danger-solid-hover:color-mix(in srgb,var(--ink) 12%,var(--red-ink-strong));
   --amber-ring:color-mix(in srgb,var(--amber) 55%,var(--line-2));

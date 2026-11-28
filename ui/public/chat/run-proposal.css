@@ -3,7 +3,7 @@
    is written at higher specificity than the rule it replaces. Tokens only. */
 .ask-card.ask-rp{gap:0;padding:0;overflow:hidden;border-radius:var(--r-card);border:1.5px solid var(--line-2);animation:wr-rise .26s cubic-bezier(.2,.7,.3,1) both;}
 .ask-rp>*{min-width:0;}
-.ask-rp-head{padding:16px 18px 14px;background:var(--slate-bg);border-bottom:1px solid var(--line);}
+.ask-rp-head{padding:16px 18px 14px;background:var(--card-head);border-bottom:1px solid var(--line);}
 .ask-rp-eyebrow{display:flex;align-items:center;gap:8px;height:20px;}
 .ask-rp-kicker{font-family:var(--sans);font-size:12px;color:var(--slate-ink);font-weight:600;}
 .ask-rp-kicker::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--slate);margin-right:7px;vertical-align:1px;}
