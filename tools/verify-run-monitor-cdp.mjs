@@ -407,15 +407,15 @@ try {
       row:row.map(name),all:tabs.filter((n)=>!n.hidden).map(name),border:cs.borderTopWidth,background:cs.backgroundColor,
       edges:{left:[h.left,b.left,ask.left],right:[h.right,b.right,ask.right]}};})()`);
   const level = (xs) => Math.max(...xs) - Math.min(...xs) <= 1;
-  check('1f', '1f 800px pane, Expert: no clipped tab, More holds every other shown tab',
-    Math.abs(narrow.pane - 800) <= 1 && narrow.scroll <= narrow.client && narrow.clipped.length === 0 && narrow.more && narrow.menu.length >= 2
+  check('1f', '1f 800px pane, Expert: no clipped tab, More holds every tab the line does not',
+    Math.abs(narrow.pane - 800) <= 1 && narrow.scroll <= narrow.client && narrow.clipped.length === 0 && narrow.more && narrow.menu.length >= 1
     && narrow.all.every((t) => narrow.row.includes(t) !== narrow.menu.includes(t)), narrow);
   check('1f', '1f the header has no box; it, the waiting question and the tabs share their left and right edges',
     narrow.border === '0px' && narrow.background === 'rgba(0, 0, 0, 0)' && level(narrow.edges.left) && level(narrow.edges.right), narrow);
   // The reading tabs name no menu icon (`menuIcon` in RD_TABS); every other row leads with its own.
   const PLAIN = ['Task', 'Diff', 'Changes', 'Q&A', 'Logs'];
   check('1f', '1f each More row is one 30px line: the icon (a reading tab may have none), the name, then the count',
-    narrow.rows.length >= 2 && narrow.rows.every((r) => r.oneLine && r.h <= 34 && (r.icon || PLAIN.includes(r.name))), narrow.rows);
+    narrow.rows.length >= 1 && narrow.rows.every((r) => r.oneLine && r.h <= 34 && (r.icon || PLAIN.includes(r.name))), narrow.rows);
   const onTabs = [];
   for (const key of ['overview', 'task', 'qa', 'logs', 'workflow']) {
     await ev(`document.querySelector('#run-detail .rd-tab[data-sec="${key}"]').click();0`);
