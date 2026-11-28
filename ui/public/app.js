@@ -30114,14 +30114,14 @@ const HD_TABS = [
   // opens Workflow.
   { key: 'overview', label: 'Overview', level: 'simple', badge: () => null, visible: () => true, build: (...a) => buildHdOverview(...a) },
   // The run's prompt, second: what it was asked, right after what it did.
-  { key: 'task', label: 'Task', menuIcon: 'tasks', level: 'simple', badge: () => null, visible: () => true, build: (...a) => buildHdTask(...a) },
-  { key: 'diff', label: 'Diff', menuIcon: 'file', level: 'simple', needsGit: true,
+  { key: 'task', label: 'Task', menuIcon: 'tab-task', level: 'simple', badge: () => null, visible: () => true, build: (...a) => buildHdTask(...a) },
+  { key: 'diff', label: 'Diff', menuIcon: 'tab-diff', level: 'simple', needsGit: true,
     badge: (d) => { const r = gitOnlyResults(d.results, (d.folderMembers || []).map((m) => m.memberKey)); return r && r.summary ? String((r.summary.filesNew || 0) + (r.summary.filesChanged || 0)) : null; },
     visible: (d) => isGitRun(d.state), build: (...a) => buildHdDiff(...a) },
   // Folder runs (Projects, any way): what the run changed on its copy, in place of Diff and Actions (it made no
   // branch). Simple: a person who works in a plain folder lands the run from here.
   // P5: a workspace run with Folder members (`d.folderMembers`, initHdTabs) shows it too, one section per member.
-  { key: 'changes', label: 'Changes', menuIcon: 'diff', level: 'simple',
+  { key: 'changes', label: 'Changes', menuIcon: 'tab-changes', level: 'simple',
     badge: (d) => { const fm = d.folderMembers || []; const n = fm.length ? memberChangesTotal(fm) : ((changesCounts(d.changes) || {}).total || 0); return n ? String(n) : null; },
     visible: (d) => isFolderRun(d.state) || (d.folderMembers || []).length > 0,
     build: (sec, record, data) => {
@@ -30152,10 +30152,10 @@ const HD_TABS = [
       if (g && g.parentElement !== sec) sec.appendChild(g);
       if (sec.__drawer) sec.appendChild(sec.__drawer.el);   // the step log drawer stays under the graph
     } },
-  { key: 'clarify', label: 'Q&A', menuIcon: 'question', level: 'simple',
+  { key: 'clarify', label: 'Q&A', menuIcon: 'tab-qa', level: 'simple',
     badge: (d) => String(hdClarifyCount(d)),
     visible: (d) => hdClarifyCount(d) > 0, build: (...a) => buildHdClarify(...a) },
-  { key: 'logs', label: 'Logs', menuIcon: 'logs', level: 'expert', badge: () => null,
+  { key: 'logs', label: 'Logs', menuIcon: 'tab-logs', level: 'expert', badge: () => null,
     visible: (d) => Array.isArray(d.artifacts) && d.artifacts.some((a) => a && a.kind === 'live-log'),
     build: (...a) => buildHdLogs(...a) },
   // Session groups (Task 58): only on a run that has a session (its summaries, or a session in its manifest).
@@ -32238,17 +32238,17 @@ const RD_TABS = [
     build: (sec, ctx) => buildRdOverview(sec, ctx),
   },
   {
-    key: 'task', label: 'Task', menuIcon: 'tasks', icon: HD_TAB_ICONS.task, level: 'simple',
+    key: 'task', label: 'Task', menuIcon: 'tab-task', icon: HD_TAB_ICONS.task, level: 'simple',
     badge: () => null, visible: () => true,
     build: (sec, ctx) => buildRdTask(sec, ctx),
   },
   {
-    key: 'diff', label: 'Diff', menuIcon: 'file', icon: HD_TAB_ICONS.diff, level: 'simple', needsGit: true,
+    key: 'diff', label: 'Diff', menuIcon: 'tab-diff', icon: HD_TAB_ICONS.diff, level: 'simple', needsGit: true,
     badge: (ctx) => rdDiffBadge(ctx.run),
     visible: (ctx) => isGitRun(ctx.run),
     build: (sec, ctx) => buildRdDiff(sec, ctx),
   },
-  { key: 'changes', label: 'Changes', menuIcon: 'diff', icon: HD_TAB_ICONS.changes, level: 'simple', badge: (ctx) => { const fm = rdFolderMembers(ctx.run); const n = fm.length ? memberChangesTotal(fm) : ((changesCounts(rdFolderChanges(ctx.run)) || {}).total || 0); return n ? String(n) : null; }, visible: (ctx) => isFolderRun(ctx.run) || rdFolderMembers(ctx.run).length > 0, build: (sec, ctx) => buildRdChanges(sec, ctx) },
+  { key: 'changes', label: 'Changes', menuIcon: 'tab-changes', icon: HD_TAB_ICONS.changes, level: 'simple', badge: (ctx) => { const fm = rdFolderMembers(ctx.run); const n = fm.length ? memberChangesTotal(fm) : ((changesCounts(rdFolderChanges(ctx.run)) || {}).total || 0); return n ? String(n) : null; }, visible: (ctx) => isFolderRun(ctx.run) || rdFolderMembers(ctx.run).length > 0, build: (sec, ctx) => buildRdChanges(sec, ctx) },
   {
     key: 'artifacts', label: 'Artifacts', menuIcon: 'cube', icon: HD_TAB_ICONS.artifacts, level: 'advanced',
     badge: (ctx) => {
@@ -32270,12 +32270,12 @@ const RD_TABS = [
     build: (sec, ctx) => buildRdWorkflow(sec, ctx),
   },
   {
-    key: 'qa', label: 'Q&A', menuIcon: 'question', icon: HD_TAB_ICONS.clarify, level: 'simple',
+    key: 'qa', label: 'Q&A', menuIcon: 'tab-qa', icon: HD_TAB_ICONS.clarify, level: 'simple',
     badge: () => null, visible: () => true,
     build: (sec, ctx) => buildRdQa(sec, ctx),
   },
   {
-    key: 'logs', label: 'Logs', menuIcon: 'logs', icon: HD_TAB_ICONS.logs, level: 'advanced',
+    key: 'logs', label: 'Logs', menuIcon: 'tab-logs', icon: HD_TAB_ICONS.logs, level: 'advanced',
     badge: () => null, visible: () => true,
     build: (sec, ctx) => buildRdLogs(sec, ctx),
   },
