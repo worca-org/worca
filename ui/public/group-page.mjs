@@ -15,6 +15,7 @@ import { bindRunLinks } from './run-links.mjs';
 import { showOrderOffered, renderRunOrderMap, markRunOrderMap } from './shape/run-order-map.mjs';
 import { renderFeatureCost } from './shape/feature-cost.mjs';
 import { paintStopList } from './shape/stop-list.mjs';
+import { OVERVIEW_LABELS, overviewCardModel, paintOverviewCard } from './shape/overview-card.mjs';
 
 export const GROUP_TABS = Object.freeze([['runs', 'Runs'], ['overview', 'Overview'], ['decisions', 'Decisions'], ['logs', 'Logs']]);
 const el = (doc, tag, cls, text = '') => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
@@ -337,6 +338,41 @@ export function groupPrList(row) {
   return out;
 }
 
+/** Shaper slice 4 (D8, D20): the Overview card's label rows and "Where the work is", right after the status head, only
+ *  in the feature layout (created and removed, never only hidden, so other pages keep dev's DOM). Off also drops the run
+ *  bar's name the layout gave it. */
+function ensureOverviewParts(card, on) {
+  const labels = card.querySelector(':scope > .gpage-labels');
+  const route = card.querySelector(':scope > .gpage-route');
+  if (!on) {
+    if (!labels && !route) return;
+    labels?.remove();
+    route?.remove();
+    const bar = card.querySelector('.run-status-bar');
+    if (bar) for (const a of ['role', 'aria-label', 'tabindex']) bar.removeAttribute(a);
+    return;
+  }
+  if (labels && route) return;
+  const doc = card.ownerDocument;
+  const kv = labels || buildFacts(doc, OVERVIEW_LABELS);
+  kv.classList.add('gpage-labels');
+  const host = route || el(doc, 'div', 'rd-route gpage-route');
+  host.hidden = true;
+  card.querySelector(':scope > .rd-sheet-head').after(kv, host);
+}
+
+/** Shaper slice 4 (D4): in the feature layout the status head holds no button: the PR slot and the head buttons are
+ *  emptied and hidden (the Pull request row of "Where the work is" stands for the slot). */
+function clearHead(acts, slot) {
+  for (const c of [...acts.children]) if (c !== slot) c.remove();
+  slot.replaceChildren();
+  slot.hidden = true;
+  delete slot.dataset.sig;
+  delete slot.dataset.state;
+  delete acts.dataset.sig;
+  acts.hidden = true;
+}
+
 /** Slice 7 (D7): the need count, the neutral kind chip after the kind chip; created on a non-zero count, removed at zero. */
 function paintNeed(kindEl, text) {
   let chip = kindEl.parentElement.querySelector(':scope > .kind-chip[data-need]');
@@ -402,7 +438,7 @@ export function paintGroupPage(root, view, deps) {
   paintRunStatus(root.querySelector('.gpage-card .run-status'), pm, { hold: true,   // run 3 (D10); slice 3: keep the last bar
     ...(confirm && layout ? { detailHref: featureShipHref(row.groupId) } : {}) });
   // Run 3 (D15): the facts block — Project, Runs, Total cost, Labels (the read-only union of the members' labels).
-  const kv = root.querySelector('.gpage-card > .rd-kv');
+  const kv = root.querySelector('.gpage-card > .rd-kv:not(.gpage-labels)');
   const { done, total } = m.count;
   setFactText(kv, 'project', view.project || '');
   // Said once: while the group bar shows, its label carries "{done} done"; the Runs fact then gives the total alone.
@@ -433,7 +469,14 @@ export function paintGroupPage(root, view, deps) {
   syncActions(root.querySelector('.gpage-actions'), headerActions(m), { own: { stop }, pool: [stop], onAction: deps.onAction,
     disable: { 'ask-changes': "Ask for changes from the run's chat" }, labels: { answer: deps.answerLabel ? deps.answerLabel() : '', resume: deps.resumeLabel ? deps.resumeLabel() : '' },
     plain: answerFieldOpen(question) ? ['answer'] : [], ...(stopOpen ? { skip: ['answer'] } : {}) });
-  if (deps.paintHead) {
+  // Shaper slice 4 (D1, D4, D20): the feature layout's card — no head button, the label rows, "Where the work is" and
+  // the current run's bar shown only while that run goes or asks. Outside the layout the head is painted as before.
+  const card = root.querySelector('.gpage-card');
+  ensureOverviewParts(card, layout);
+  if (layout) {
+    clearHead(card.querySelector('.rd-head-acts'), card.querySelector('.rd-pr-slot'));
+    paintOverviewCard(card, overviewCardModel(view.feature, row, { plain: view.plain === true }));
+  } else if (deps.paintHead) {
     deps.paintHead(root.querySelector('.gpage-card .rd-head-acts'), root.querySelector('.gpage-card .rd-pr-slot'),
       groupHead({ state: m.state, prs: groupPrList(row), unmarked: view.unmarked || 0, ship: view.ship || null }));
   }

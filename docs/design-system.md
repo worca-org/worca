@@ -443,6 +443,9 @@ chip, as the run page title (a PR fix run's fix line leads with "PR fix run"); a
 (`Feature · 3 runs`, `Shaping`), as the group page title. Titles are static or short ("Change Away mode?"); dynamic
 names go in the target or meta line (`.ask-mcard-target`); a title that can still grow (a run or feature name) gets
 an ellipsis and its text as a tooltip. Chips say the kind or state once; the line after a chip never repeats its word.
+
+In the feature layout (`shaperSmallRuns`, a feature started with it) the feature page's status head has no button: no
+Create PR and no View PR ▾. Create N PRs is on the Ship card, and the PR actions are in the page bar's ⋯ menu.
 ### Route
 The run page card's read-only "Where the work is" route (`.rd-route`, `ui/public/run-head.mjs` `routeModel` /
 `renderRoute`), under the status line after a `--line` divider, at every level from the start of the run. The label
@@ -469,6 +472,11 @@ list keeps the `prChip` with its state word, since a list row has no circle. At 
 pushed, applied or discarded, every changed workspace member merged) the route folds to one line (`.rd-route-fold`,
 for example "Merged into dev · worca/worka-cc#905") with a `Show route` / `Hide route` toggle (`.rd-route-toggle`,
 `aria-expanded`); the choice is remembered once for every run page (`worca-cc.run.showRoute`).
+
+The feature page (feature layout) draws the same Route in its Overview card (`.gpage-route`), never folded, with three
+rows: the feature's branch, the Pull request and the base branch. Their status lines read how many runs are in the
+branch ("3 of 5 runs are in it", "Nothing is in it yet"), when the PR opens or which PRs are open ("Opens at Ship",
+"#12 is open"), and "When the feature ships".
 ### Workflow canvas: session tray
 One session (2–4 consecutive agent steps run together) is drawn as a tray behind its member cards, in the
 `.gv-sessions` layer (z 0, before the wire SVG, so wires and the glass cards stay on top). Anatomy: the tray

@@ -26,6 +26,7 @@ import { CHANGES_MAX } from '../../shared/shape/req-change.mjs';
 import { PLAN_ASK_KIND } from './run.mjs';
 import { SHAPE_SLICE_REQ_WORKFLOW_ID, SHAPE_UX_SLICE_REQ_WORKFLOW_ID } from '../graph/builtin-workflows.mjs';
 import { roundsOf } from './rounds.mjs';
+import { featureOverviewOf } from './feature-overview.mjs';
 import { refuseWhileShipping } from './ship-lock.mjs';
 import { verifyView, startVerifyCheck, stillFinishing, roundOpen, shipRuleOn, checkFindings } from './verifier.mjs';
 import { getWatch, stoppedWatchFact } from '../pr-watch.mjs';
@@ -577,7 +578,19 @@ export function featureView(id, { live = () => null, finishing = () => false, on
     ...(verify ? { verify } : {}),
     // Shaper slice 7 (D10): whether a chat follows a marked feature (flag on); read each view, stored nowhere.
     ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { hasChat: featureThread(f.id) !== null } : {}),
+    // Slice 4 (D17): what the Overview card reads (Goal, branch, start branch, Worca's reason), under the same gate.
+    ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { overview: overviewOf(f, slices) } : {}),
   };
+}
+
+/** Slice 4 (D17): the Overview card's inputs from reads this module already has; a DB error gives the empty forms. */
+function overviewOf(f, slices) {
+  try {
+    const prompt = getDb().prepare('SELECT prompt FROM pipelines WHERE id = ?').get(String(f.origin_pipeline_id))?.prompt ?? null;
+    return featureOverviewOf({ why: f.outline && f.outline.why, prompt,
+      finished: slices.filter((s) => s.state === 'done').map((s) => ({ index: s.index, branch: workBranchOf(branchOf(s.pipelineId)) })),
+      started: baseName(f.project_dir, featureRootSource(f.id)), reason: careOfPipeline(f.origin_pipeline_id)?.reason });
+  } catch { return featureOverviewOf({}); }
 }
 
 const FAILED_RUN = new Set(['error', 'failed']);   // run-status.mjs FAILED: the red "!"

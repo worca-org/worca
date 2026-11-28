@@ -1,0 +1,130 @@
+// ui/public/shape/overview-card.mjs — the feature page's Overview status card (Shaper slice 4, R-po-2), in the feature
+// layout only: the label rows (Goal, Effort, Requirements), "Where the work is" (branch, Pull request, base) and the
+// current run's bar, named and shown only while that run goes or asks. One pure model (every text on the card comes
+// from it), one idempotent painter, and the lead read that picks the plain or the technical wording (D18).
+import { renderRoute } from '../run-head.mjs';
+import { setFactText, factRow, syncFacts } from '../run-page-head.mjs';
+import { effortLineModel, renderEffortLine } from './effort-line.mjs';
+import { ledgerEntries, markOpen } from './feature-view.mjs';
+import { loadAnswerer } from '../answerer.mjs';
+import { isPlainLead } from '../../../src/shared/answerer.mjs';
+import { STAGE_LABEL } from '../../../src/shared/run-progress.mjs';
+import { CONFIRM_ROLES } from '../../../src/shared/shape/feature-record.mjs';
+
+/** The card's label rows, a second fact block (D8). */
+export const OVERVIEW_LABELS = Object.freeze([['goal', 'Goal'], ['effort', 'Effort'], ['requirements', 'Requirements']]);
+
+const FEATURE_BRANCH = "The feature's branch";
+const GOING = new Set(['starting', 'working', 'needs-you']);
+const text = (t) => ({ kind: 'text', text: t });
+const mono = (t) => ({ kind: 'mono', text: t });
+const link = (pr) => ({ kind: 'link', text: `#${pr.number}`, href: pr.url });
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** D7: the run bar's accessible name. */
+export function runBarName(n, stage, { plain = false } = {}) {
+  if (plain) return stage ? `The run going now: ${stage}` : 'The run going now';
+  return stage ? `Run ${n}: ${stage}` : `Run ${n}`;
+}
+
+/** D15: the feature's open, non-draft PRs, one per number, ascending. */
+function openPrs(feature) {
+  const byNumber = new Map();
+  for (const s of feature.slices || []) {
+    const pr = s && s.pr;
+    if (pr && pr.state === 'OPEN' && !pr.draft && Number.isInteger(pr.number) && pr.url && !byNumber.has(pr.number)) byNumber.set(pr.number, pr);
+  }
+  return [...byNumber.values()].sort((a, b) => a.number - b.number);
+}
+
+/** D13 to D16: "Where the work is" as renderRoute reads it: branch, Pull request, base (left out with no base). */
+export function routeRowsOf(feature, done, total, { plain = false, markCount = 0 } = {}) {
+  const ov = feature.overview || {};
+  const rows = [];
+  // D14: the branch row.
+  const named = done > 0 ? ov.branch : ov.started;
+  rows.push({ kind: 'branch', state: done === 0 ? 'future' : done >= total ? 'done' : 'working',
+    place: [!plain && named ? mono(named) : text(FEATURE_BRANCH)],
+    second: [text(done === 0 ? 'Nothing is in it yet' : done >= total ? `All ${total} runs are in it` : `${done} of ${total} runs are in it`)] });
+  // D15: the Pull request row, always drawn.
+  const open = openPrs(feature);
+  const shipped = !!(feature.ship && feature.ship.mode);
+  let pr;
+  if (open.length === 1) pr = { state: 'review', second: [link(open[0]), text(' is open')] };
+  else if (open.length > 1) pr = { state: 'review', second: [link(open[0]), text(' to '), link(open.at(-1)), text(' are open')] };
+  else if (markCount > 0) pr = { state: 'future', second: [text(`Opens after your ${plural(markCount, 'mark')}`)] };
+  else if (!shipped) pr = { state: 'future', second: [text('Opens at Ship')] };
+  else pr = { state: 'done', second: [] };
+  rows.push({ kind: 'pr', state: pr.state, place: [text('Pull request')], second: pr.second });
+  // D16: the base row.
+  const base = feature.ship && feature.ship.smallRuns && feature.ship.smallRuns.base;
+  if (base) rows.push({ kind: 'target', state: 'future', place: [plain ? text('The base branch') : mono(base)], second: [text('When the feature ships')] });
+  let current = rows.findIndex((r) => r.state === 'working' || r.state === 'review');
+  if (current < 0) current = rows.map((r) => r.state !== 'future').lastIndexOf(true);
+  return { rows, fold: null, current: Math.max(0, current) };
+}
+
+/** D12: the names of the roles that hold a ledger entry, in CONFIRM_ROLES order. */
+function rolesOf(feature) {
+  if (!feature.ship || !feature.ship.smallRuns) return [];
+  const held = new Set(ledgerEntries(feature).map((x) => x.role));
+  return CONFIRM_ROLES.filter((r) => held.has(r.key)).map((r) => r.label);
+}
+
+/** The card's model (pure; null without a feature or a row). `row` is the page's groupRow output. */
+export function overviewCardModel(feature, row, { plain = false } = {}) {
+  if (!feature || !row || !row.model) return null;
+  const m = row.model;
+  const ov = feature.overview || {};
+  const care = feature.care || {};
+  const total = (m.count && m.count.total) || 0;
+  const done = (m.count && m.count.done) || 0;
+  const marks = markOpen(feature) ? (feature.ship.smallRuns.confirmed || []).filter((e) => e && (e.state === 'waiting' || e.state === 'needs-reason')).length : 0;
+  // D6, D7: the current member's bar, while it goes or asks and is not held for a clash.
+  const at = (row.members || []).findIndex((mb) => mb.model === m.current);
+  const cur = at >= 0 ? m.current : null;
+  const n = at + 1;
+  const held = !!(feature.held && feature.held.reason && feature.held.index === n);
+  const stage = cur && cur.progress ? STAGE_LABEL[cur.progress.stage] || '' : '';
+  return {
+    goal: typeof ov.goal === 'string' ? ov.goal : '',
+    effort: { chosen: care.position || null, pick: care.worcaPick || null, reason: typeof ov.reason === 'string' ? ov.reason : '',
+      runs: Array.isArray(feature.slices) && feature.slices.length ? feature.slices.length : null },
+    roles: rolesOf(feature),
+    route: routeRowsOf(feature, done, total, { plain, markCount: marks }),
+    runBar: { show: !!cur && GOING.has(cur.state) && !held, name: cur ? runBarName(n, stage, { plain }) : '' },
+  };
+}
+
+const setAttr = (node, name, value) => { if (node.getAttribute(name) !== value) node.setAttribute(name, value); };
+
+/** Paint the model into the card (idempotent: an equal model changes no node). */
+export function paintOverviewCard(card, model) {
+  if (!card || !model) return;
+  const doc = card.ownerDocument;
+  const labels = card.querySelector(':scope > .gpage-labels');
+  if (labels) {
+    setFactText(labels, 'goal', model.goal);
+    const host = factRow(labels, 'effort').querySelector('.rd-kv-v');
+    const e = model.effort;
+    const sig = JSON.stringify(e);
+    if (host.dataset.sig !== sig) {
+      host.dataset.sig = sig;
+      host.replaceChildren(...(e.chosen || e.pick ? [renderEffortLine(doc, effortLineModel(e))] : []));
+    }
+    setFactText(labels, 'requirements', model.roles.join(', '));
+    syncFacts(labels);
+  }
+  renderRoute(card.querySelector(':scope > .gpage-route'), model.route, {});
+  const bar = card.querySelector('.run-status-bar');
+  if (!bar) return;
+  if (bar.hidden !== !model.runBar.show) bar.hidden = !model.runBar.show;
+  setAttr(bar, 'role', 'group');
+  setAttr(bar, 'tabindex', '0');
+  if (model.runBar.name) setAttr(bar, 'aria-label', model.runBar.name);
+}
+
+/** D18: whether the card reads plain: only for a plain lead; no lead, another lead or a failed read is technical. */
+export function overviewPlainOf(fetchFn) {
+  return Promise.resolve().then(() => loadAnswerer(fetchFn)).then((p) => isPlainLead(p && p.lead)).catch(() => false);
+}

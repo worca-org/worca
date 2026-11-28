@@ -797,3 +797,25 @@ test('slice 9: Effort and its record says the Size row is the one place with a n
     flagRow: missing(slices['feature-flags.md'], ['Size row']),
   }, { care: [], composerBar: [], flagRow: [] });
 });
+
+// ---- Overview status card (slice 4, R-po-2): the card's parts, its readings and the PR actions in ⋯ ----------------
+test('overview card guide: the card\'s parts in order, the branch and Pull request readings, and the Project row', () => {
+  const small = slices['shape-it-first.md'];
+  assert.deepEqual(missing(small, [/Where the work is/, /\d+ done|\{d\} done|runs-done bar/i, /Goal[^.]*Effort[^.]*Requirements/,
+    'Nothing is in it yet', /runs are in it/, 'Opens at Ship', /Opens after your/, /is open/, /are open/, /base branch/i,
+    /The run going now/, /Project row/i]), []);
+});
+
+test('overview card guide: the status head has no button, the Effort row says the runs and Worca\'s reason, and the PR actions sit in ⋯', () => {
+  const small = slices['shape-it-first.md'];
+  assert.deepEqual(missing(small, [/status head[^.]*no button/i, /Effort row[^.]*runs[^.]*reason|Effort row[^.]*reason[^.]*runs/i,
+    /View PR[^.]*⋯|⋯[^.]*View PR/]), []);
+  assert.doesNotMatch(small, /Its head button reads/, 'the feature page\'s head has no Create PR any more');
+});
+
+test('design system: Route names the feature page\'s three rows, and Card head says its status head has no button', () => {
+  assert.deepEqual({
+    route: missing(designPart('Route'), [/feature (?:page|layout)/i, /branch[^.]*Pull request[^.]*base/i]),
+    cardHead: missing(designPart('Card head'), [/feature page[^.]*no button/i]),
+  }, { route: [], cardHead: [] });
+});

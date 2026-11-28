@@ -877,9 +877,22 @@ A feature started without a chat has no feature card, so both texts say to answe
   opens its feature page, and the run panel's Prototype stop links "Answer it on the feature page".
 - **The feature page**: Overview (the status card, then the runs), Requirements (each with its owner run or confirming
   role, and its status) and Decisions with the Effort line, and Show order on its Overview tab. Its run rows are one line with the same short words as the card and the Runs list ("waiting for
-  you", "waits for run 8", "done"). Its head button reads "Create N PRs" and follows the Ship card: until the
-  feature is ready to ship (the Verifier still checks, or waits for your answer) and while the ledger blocks it, it is
-  off and the status line says why. An open stop shows its own head and primary, and the page offers no Re-plan beside
+  you", "waits for run 8", "done"). The Overview's status card reads, top to bottom: the status head (dot, state word
+  and detail; the status head has no button), the runs-done bar ("3 done"), and the current run's Plan / Build / Review /
+  Ready bar, shown only while a run goes or waits for your answer and named "Run 4: Build" (or "The run going now: Build"
+  for a Product, UX or Compliance lead); then the label rows Goal, Effort and Requirements, with no line between Goal and
+  Effort; then "Where the work is"; then the Project row and the other facts. Goal is the feature's stored goal, else the
+  first sentence of its request; with neither the row is left out. The Effort row is the read-only Effort line with the
+  feature's number of runs ("Balanced · 5 runs") and Worca's stored reason in its tooltip, and no cost, since the feature
+  holds no estimate. Requirements names the roles that hold a requirement. "Where the work is" has three rows: the
+  feature's branch ("3 of 5 runs are in it", "All 5 runs are in it", or, before any run finished, the branch the feature
+  started from with "Nothing is in it yet"), the Pull request ("Opens at Ship", "Opens after your 2 marks", "#12 is open"
+  or "#12 to #14 are open", each number a link to its PR; after Ship with no open PR the row stays with no state words),
+  and the base branch ("When the feature ships"). Plain wording names no branch: "The feature's branch", "The base
+  branch". Create N PRs is on the Ship card, which follows the ledger: until the feature is ready to ship (the Verifier
+  still checks, or waits for your answer) and while the ledger blocks it, it is off and the status line says why. What
+  View PR ▾ offered (open, Copy PR link, Watch, Fix conflicts, Watch PRs, Copy PR links) is in the page bar's ⋯ menu.
+  An open stop shows its own head and primary, and the page offers no Re-plan beside
   it; the Verifier's stop is asked here too.
   Its tabs read Overview, Requirements, Decisions, Cost, Log, at every UI level, directly under the title. The status
   card is the first thing in Overview, with the open stops, Show order, the runs and the Ship line under it;

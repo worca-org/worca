@@ -132,3 +132,6 @@
 /* QA 8: the group heading keeps a sane width (one line, cut with "…"); the kind chip wraps under it when there is no room. */
 .gpage .rd-title-row{flex-wrap:wrap;}
 .gpage .gpage-title{flex:1 1 160px;min-width:min(100%,160px);}
+/* Shaper slice 4 (D9): the Overview card's label rows. Goal and Effort read as one block (no line between them); the
+   Requirements row keeps the facts' divider. Only existing tokens. */
+.gpage-card > .gpage-labels > .rd-kv-row[data-fact="effort"]{border-top:0;}

@@ -103,7 +103,7 @@ const RELEASE = Object.freeze({ key: 'release', label: 'Release' });
 
 /** The ship ledger's entries in agreed order (`f.requirementKinds`), each with its role key (a confirmed one's own role,
  *  an owned one's by its id prefix; none is Release). Only entries the server gave a status (`shown`). */
-function ledgerEntries(f) {
+export function ledgerEntries(f) {
   const sr = f.ship.smallRuns;
   const byId = new Map([...(sr.owned || []).map((e) => [e.id, { e, owned: true }]), ...(sr.confirmed || []).map((e) => [e.id, { e, owned: false }])]);
   const order = Array.isArray(f.requirementKinds) && f.requirementKinds.length ? f.requirementKinds.map((k) => k.id) : [...byId.keys()];

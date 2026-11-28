@@ -22,6 +22,8 @@ import { icon } from '../ui/public/icons.mjs';
 import { groupRow } from '../ui/public/runs-list.mjs';
 import { stopLinesOf } from '../ui/public/shape/stop-list.mjs';
 import { sixteenSlices, ORDER_STATES } from './helpers/shape-order-slices.mjs';
+import { renderHeadButtons } from '../ui/public/run-head.mjs';
+import { rowOf, featureOf, prOf, routeRows, labelValue } from './helpers/shape-overview-card.mjs';
 
 useTempHome(after, 'worca-group-page-s4-');
 const trackDom = useDomRelease(afterEach);
@@ -1413,3 +1415,148 @@ test('R-po-1 a card inside a panel keeps the page\'s 22px gap under it (one scop
   const css = readFileSync(new URL('../ui/public/runs/group-page.css', import.meta.url), 'utf8');
   assert.match(css, /^\.gpage-panel\s*>\s*\.gpage-card\s*\{\s*margin:\s*0 0 22px;?\s*\}/m);
 });
+
+// ── Overview status card (slice 4, R-po-2): a head with no button, the two bars, the label rows, Where the work is ──
+const OV_DONE3 = ['done', 'done', 'done'];
+const OV_ALL = [...OV_DONE3, 'done', 'done'];
+/** The seven states: the run names, the group's hold, the view keys app.js adds and the feature's own facts. */
+const OV_STATES = [
+  { name: 'working', runs: [...OV_DONE3, 'working', 'scheduled'] },
+  { name: 'needs you', runs: [...OV_DONE3, 'asking', 'scheduled'] },
+  { name: 'paused', runs: [...OV_DONE3, 'paused', 'scheduled'] },
+  { name: 'verifying', runs: OV_ALL, hold: 'The Verifier is checking the feature', view: { ship: { n: 5, blocked: true, reason: 'The Verifier is checking the feature' } } },
+  { name: 'ready, marks open', runs: OV_ALL, hold: 'Needs your confirmation: R-ux-2', ledger: [{ id: 'R-ux-2', role: 'design' }],
+    view: { markOpen: true, ship: { n: 5, blocked: true, reason: 'Waiting for you to confirm R-ux-2' } } },
+  { name: 'ready', runs: OV_ALL, view: { ship: { n: 5, blocked: false, reason: '' } } },
+  { name: 'in review', runs: OV_ALL, mode: 'stacked', prs: Object.fromEntries([1, 2, 3, 4, 5].map((n) => [n, prOf(n)])) },
+];
+const ovView = (st, more = {}) => {
+  const prs = st.prs || {};
+  return s6View({ row: rowOf(st.runs, { prs, hold: st.hold || null }), cost: S6_COST,
+    feature: featureOf({ runs: st.runs, prs, mode: st.mode || null, ...(st.ledger ? { ledger: st.ledger } : {}) }), ...(st.view || {}), ...more });
+};
+/** A head painter that draws what app.js's does: the PR slot's control and the head buttons. */
+const ovHeadDeps = (calls) => ({ ...s6Deps(), paintHead: (acts, slot, head) => {
+  calls.push(head);
+  const button = slot.ownerDocument.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Create PR';
+  slot.hidden = false;
+  slot.replaceChildren(button);
+  renderHeadButtons(acts, head, slot, { onHead: () => {} });
+} });
+const ovHeadControls = (root) => root.querySelectorAll('.gpage-card .rd-sheet-head :is(button, [role="button"])').length;
+
+test('overview head: no button in any state', () => {
+  const found = [];
+  for (const st of OV_STATES) {
+    const { root } = s6Root();
+    const calls = [];
+    paintGroupPage(root, ovView(st), ovHeadDeps(calls));
+    const acts = root.querySelector('.gpage-card .rd-sheet-head > .rd-head-acts');
+    found.push([st.name, ovHeadControls(root), calls.length, !acts || (acts.hidden && acts.textContent === '')]);
+    assert.ok(root.querySelector('.gpage-card .run-status .run-status-head .status-dot'), `${st.name}: the dot`);
+    assert.ok(root.querySelector('.gpage-card .run-status .run-status-word').textContent, `${st.name}: the state word`);
+  }
+  assert.deepEqual(found, OV_STATES.map((st) => [st.name, 0, 0, true]));
+});
+
+test('overview head: a head painted outside the layout is emptied when the layout comes on, and painted again when it goes', () => {
+  const { root } = s6Root();
+  const calls = [];
+  const st = OV_STATES.find((x) => x.name === 'in review');
+  paintGroupPage(root, ovView(st, { requirements: false }), ovHeadDeps(calls));
+  assert.equal(ovHeadControls(root) > 0, true, 'the fixture: today\'s head holds its control');
+  paintGroupPage(root, ovView(st), ovHeadDeps(calls));
+  assert.equal(ovHeadControls(root), 0);
+  assert.equal(calls.length, 1, 'the layout never calls paintHead');
+  assert.ok(root.querySelector('.gpage-card > .gpage-labels') && root.querySelector('.gpage-card > .gpage-route'), 'the layout\'s parts');
+  paintGroupPage(root, ovView(st, { requirements: false }), ovHeadDeps(calls));
+  assert.equal(calls.length, 2);
+  const acts = root.querySelector('.gpage-card .rd-sheet-head > .rd-head-acts');
+  assert.equal(acts.hidden, false);
+  assert.ok(acts.querySelector(':scope > .rd-pr-slot > button'), 'the PR slot again');
+  assert.equal(root.querySelector('.gpage-labels'), null);
+  assert.equal(root.querySelector('.gpage-route'), null);
+});
+
+test('layout off (flag off, an unmarked feature, a user group): no label rows, no route, and the PR slot is painted as today', () => {
+  const st = OV_STATES.find((x) => x.name === 'working');
+  for (const groupKind of ['feature', 'user']) {
+    const { root } = s6Root();
+    const calls = [];
+    paintGroupPage(root, ovView(st, { requirements: false, row: { ...rowOf(st.runs), groupKind } }), ovHeadDeps(calls));
+    assert.equal(calls.length, 1, groupKind);
+    assert.ok(root.querySelector('.gpage-card .rd-sheet-head > .rd-head-acts > .rd-pr-slot > button'), groupKind);
+    assert.equal(root.querySelector('.gpage-labels'), null, groupKind);
+    assert.equal(root.querySelector('.gpage-route'), null, groupKind);
+    assert.deepEqual([...root.querySelector('.gpage-card').children].map((c) => c.className.split(' ')[0]), ['rd-sheet-head', 'rd-kv', 'gpage-question'], groupKind);
+  }
+});
+
+/** The bar at checkpoint ddd47b1f8: its children, and the model buttons as [id, text, hidden]. */
+const OV_BAR = (stopShown, markShip = false) => ['btn btn-sm btn-quiet btn-icon gpage-back', 'rd-crumbs', 'gpage-spacer',
+  ...(markShip ? ['btn btn-primary gpage-markship'] : []), 'gpage-actions', `btn btn-danger gpage-stop${stopShown ? '' : ' [hidden]'}`,
+  'btn btn-quiet btn-icon gpage-more'];
+const OV_BARS = {
+  working: { bar: OV_BAR(true), buttons: [['pause', 'Pause', false]] },
+  'needs you': { bar: OV_BAR(true), buttons: [['answer', 'Answer', false]] },
+  paused: { bar: OV_BAR(true), buttons: [['resume', 'Resume', false]] },
+  verifying: { bar: OV_BAR(false), buttons: [] },
+  'ready, marks open': { bar: OV_BAR(false, true), buttons: [] },
+  ready: { bar: OV_BAR(false), buttons: [] },
+  'in review': { bar: OV_BAR(false), buttons: [] },
+};
+test('page bar: the buttons equal the checkpoint\'s per state', () => {
+  for (const st of OV_STATES) {
+    const { root } = s6Root();
+    paintGroupPage(root, ovView(st), ovHeadDeps([]));
+    assert.deepEqual({
+      bar: [...root.querySelectorAll('.gpage-bar > *')].map((c) => `${c.className}${c.hidden ? ' [hidden]' : ''}`),
+      buttons: [...root.querySelectorAll('.gpage-actions [data-model-action]')].map((b) => [b.dataset.modelAction, b.textContent, b.hidden]),
+    }, OV_BARS[st.name], st.name);
+  }
+});
+
+test('overview card: 3 of 5 runs done reads 3 done and 3 of 5 runs are in it', () => {
+  const { root } = s6Root();
+  paintGroupPage(root, ovView(OV_STATES[0]), s6Deps());
+  const group = root.querySelector('.gpage-card .run-status-group');
+  assert.equal(group.hidden, false);
+  assert.equal(group.querySelector('.run-chain-label').textContent, '3 done');
+  assert.deepEqual(routeRows(root)[0], ['feat/p3', '3 of 5 runs are in it', 'working']);
+  // Top to bottom: the runs-done bar, then the current run's bar under it.
+  const bar = root.querySelector('.gpage-card .run-status-bar');
+  assert.equal(bar.hidden, false);
+  assert.equal(group.nextElementSibling, bar);
+  assert.equal(bar.getAttribute('aria-label'), 'Run 4: Build');
+  assert.equal(labelValue(root, 'goal'), 'People tag runs and filter by tag.');
+  assert.deepEqual([...root.querySelectorAll('.gpage-card > .rd-kv:not(.gpage-labels) > .rd-kv-row:not([hidden]) .rd-kv-k')].map((x) => x.textContent),
+    ['Project', 'Runs', 'Total cost'], 'the facts stay in this slice');
+});
+
+test('overview card: view.plain gives the plain wording; without it the card is technical', () => {
+  const { root } = s6Root();
+  paintGroupPage(root, ovView(OV_STATES[0], { plain: true }), s6Deps());
+  assert.equal(root.querySelector('.gpage-card .run-status-bar').getAttribute('aria-label'), 'The run going now: Build');
+  assert.equal(routeRows(root)[0][0], 'The feature\'s branch');
+  paintGroupPage(root, ovView(OV_STATES[0], { plain: false }), s6Deps());
+  assert.equal(root.querySelector('.gpage-card .run-status-bar').getAttribute('aria-label'), 'Run 4: Build');
+  assert.equal(routeRows(root)[0][0], 'feat/p3');
+});
+
+// R-po-2's example. Its four tiles and the cost tile belong to slice 5 (out of scope here).
+test('R-po-2 example: 3 of 5 runs done and 4 of 9 requirements built shows "3 done" and the Pull request row "Opens at Ship"', () => {
+  const ledger = [...['R-po-1', 'R-po-2', 'R-ux-1', 'R-arch-1'].map((id) => ({ id, built: true })),
+    ...['R-po-3', 'R-ux-2', 'R-arch-2', 'R-qa-1'].map((id) => ({ id })), { id: 'R-comp-1', role: 'compliance' }];
+  const st = { name: 'example', runs: [...OV_DONE3, 'working', 'scheduled'], ledger };
+  const feature = featureOf({ runs: st.runs, ledger });
+  const all = [...feature.ship.smallRuns.owned, ...feature.ship.smallRuns.confirmed];
+  assert.deepEqual([all.filter((e) => e.shown.mark === 'check').length, all.length], [4, 9], 'the fixture: 4 of 9 built');
+  const { root } = s6Root();
+  paintGroupPage(root, ovView(st), s6Deps());
+  assert.equal(root.querySelector('.gpage-card .run-status-group .run-chain-label').textContent, '3 done');
+  assert.deepEqual(routeRows(root).find((r) => r[0] === 'Pull request'), ['Pull request', 'Opens at Ship', 'future']);
+  assert.equal(ovHeadControls(root), 0);
+});
+
