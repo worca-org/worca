@@ -344,6 +344,26 @@ test('Run now is an extra run: it does not use up a series that ends after N run
   assert.equal(s.status, 'ended');
 });
 
+test('an occurrence started early is not planned again: the next run is the one after it', async () => {
+  const rule = { ...nightly, end: { type: 'count', count: 2 } };
+  const { schedule, ticket } = createSchedule({ title: 'Early', projectDir: DIR, request: REQ, rule, now: T0 });
+  assert.equal(ticket.runAt, '2026-09-19T00:00:00.000Z');
+  requestRunNow(ticket.id, { now: T0 });
+  await runDueTickets({ now: T0 + 1000, start: okStart() });
+  assert.equal(getTicket(ticket.id).status, 'fired');
+  let s = getSchedule(schedule.id);
+  assert.equal(s.runsCount, 1, 'an occurrence started early counts');
+  assert.equal(s.nextRunAt, '2026-09-20T00:00:00.000Z', 'not the slot that just ran');
+  assert.deepEqual(listTickets({ scheduleId: schedule.id }).map((t) => t.runAt), ['2026-09-20T00:00:00.000Z']);
+
+  // Nothing fires in the started slot; the series ends after its second run.
+  assert.deepEqual((await runDueTickets({ now: Date.parse(ticket.runAt) + 1000, start: okStart() })).fired, []);
+  await runDueTickets({ now: Date.parse('2026-09-20T00:00:01Z'), start: okStart() });
+  s = getSchedule(schedule.id);
+  assert.equal(s.runsCount, 2);
+  assert.equal(s.status, 'ended');
+});
+
 test('a ticket owned by a live `--wait` process is left alone; a dead owner hands it back', async () => {
   const mine = createTicket({ projectDir: DIR, runAtMs: T0, request: REQ, ownerPid: 4242, ownerHost: hostname(), now: T0 - HOUR });
   let out = await runDueTickets({ now: T0 + 1000, start: okStart(), pid: 1, pidAlive: (p) => p === 4242 });

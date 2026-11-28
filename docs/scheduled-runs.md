@@ -163,6 +163,8 @@ moves past the gap; one that occurs twice fires once.
   pauses itself and says so. Every failure is reported either way.
 - Editing a schedule **replaces** its pending occurrence. *Run now* adds one extra
   run; the series does not shift, and the extra run does not count towards a `count` end.
+  A planned run started before its time (`worca schedule run-now` with that run's own id)
+  is that occurrence: it counts, and the next run is the one after it.
 
 The rule maths, the sentence ("Every weekday at 02:00", "Every 15 minutes, 09:00–18:00, weekdays",
 "Every day at 09:00, 13:00 and 17:00") and the parsers live in
