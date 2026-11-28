@@ -431,12 +431,12 @@ const liveP2 = (ctx, status) => {
   ctx.dispatch({ type: 'state', runId: 'r2', id: 'p2', status, steps: [], active: [] });
 };
 
-test('D3: a marked feature with the flag on shows Runs, Requirements, Decisions, Cost, Log; #feature/ID/requirements selects Requirements (aria-selected=true); Decisions paints the feature log; Runs lists the planning run as run 1', async () => {
+test('D3: a marked feature with the flag on shows Overview, Requirements, Decisions, Cost, Log; #feature/ID/requirements selects Requirements (aria-selected=true); Decisions paints the feature log; Overview lists the planning run as run 1', async () => {
   const { ctx } = await d3Boot({ feature: () => json(D3_FEATURE('being built')) });
   ctx.go('feature/feat_1/requirements');
   await ctx.settle(10);
   const gp = pageOf(ctx).querySelector('.gpage');
-  assert.deepEqual([...gp.querySelectorAll('.gpage-tabs .rd-tab')].map((t) => t.textContent), ['Runs', 'Requirements', 'Decisions', 'Cost', 'Log']);
+  assert.deepEqual([...gp.querySelectorAll('.gpage-tabs .rd-tab')].map((t) => t.textContent), ['Overview', 'Requirements', 'Decisions', 'Cost', 'Log']);
   assert.equal(gp.querySelector('.rd-tab[aria-selected="true"]').dataset.tab, 'requirements');
   assert.equal(ctx.window.location.hash, '#feature/feat_1/requirements');
   assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 · being built');
@@ -616,12 +616,14 @@ test('D3: a Decisions deep link whose receipts resolve after the feature keeps t
   await ctx.settle(4);
   ctx.dispatch({ type: 'run-groups-changed' });     // a repaint while the feature is still in flight: the receipts start
   await ctx.settle(8);
-  assert.ok(releaseDecisions, 'paintGroupDecisions started');
+  // R-po-1 (D7): with the flag on, the Decisions deep link is held too, so dev's receipts never start before the feature.
+  assert.equal(pageOf(ctx).querySelector('.gpage'), null, 'held: no page while the feature is in flight');
+  assert.equal(releaseDecisions, undefined, 'paintGroupDecisions did not start under the hold');
   releaseFeature();
   await ctx.settle(10);
   const dec = pageOf(ctx).querySelector('.gpage-decisions');
   assert.ok(dec.querySelector('[data-fact="care"]'), 'the feature log');
-  releaseDecisions();
+  if (releaseDecisions) releaseDecisions();
   await ctx.settle(10);
   assert.ok(dec.querySelector('[data-fact="care"]'), 'the late receipts did not paint over it');
   assert.equal(dec.querySelector('.gpage-decision'), null);
@@ -1018,14 +1020,14 @@ test('s7 R-arch-9: with the flag off the marked feature page has no count and ke
   assert.doesNotMatch(gp.querySelector('.gpage-card .run-status').textContent, /next: run/);
 });
 
-// A run held on a clash: the feature page's card, under Requirements (the old overview address opens it), shows the
-// reason each shape-feature frame brings.
+// A run held on a clash: the feature page's card, under Requirements, shows the reason each shape-feature frame
+// brings.
 test('the marked feature page\'s Requirements shows the held reason, and a frame that changes only the reason repaints it', async () => {
   const slices = S7_SLICES.map((x) => (x.index === 9 ? s7Sl(9, 'held', { pipelineId: null }) : x));
   const held = (reason) => ({ ...s7Feature([]), slices, held: { index: 9, ticketId: 't9', ...(reason ? { reason } : {}) } });
   let feature = held(null);
   const { ctx } = await d3Boot({ feature: () => json(feature), groups: S7_GROUPS });
-  ctx.go('feature/feat_1/overview');
+  ctx.go('feature/feat_1/requirements');
   await ctx.settle(10);
   const why = () => pageOf(ctx).querySelector('.gpage-panel[data-tab="requirements"] .gpage-overview .shape-feature-held-why')?.textContent;
   assert.equal(why(), 'Run 9 waits for you to start', 'the fixture: the card draws the held row');
@@ -1163,14 +1165,14 @@ const s11Groups = (view) => ({ groups: [{ ...GROUPS.groups[0], smallRuns: true, 
   ticketId: sl.pipelineId ? null : sl.ticketId, status: S11_STATUS[sl.state], ticket: sl.pipelineId ? null : { status: 'scheduled' }, slice: sl })) }] });
 // The Verifier's state: runs 1–3 done, run 4 paused, run 5 not started, run 6 working.
 const S11_PAUSED_FIRST = ['done', 'done', 'done', 'paused', 'planned', 'running'];
-/** The feature page on its Overview tab, where the footer and the Shaper view's own controls are both mounted. `show(next)`
+/** The feature page on its Requirements tab, where the footer and the Shaper view's own controls are both mounted. `show(next)`
  *  delivers a feature frame; the run groups stop answering first, so only the feature fetch can repaint the page. */
 async function s11Page(first) {
   let feature = first;
   let stall = false;
   const { ctx, calls } = await d3Boot({ feature: () => json(feature), groups: s11Groups(first),
     extra: (url) => (stall && url.startsWith('/api/run-groups') ? new Promise(() => {}) : null) });
-  ctx.go('feature/feat_1/overview');
+  ctx.go('feature/feat_1/requirements');
   await ctx.settle(12);
   const footer = () => [...pageOf(ctx).querySelectorAll('.gpage-actions [data-model-action="resume"]')].filter((b) => !b.hidden);
   const resumes = () => shownButtons(pageOf(ctx).querySelector('.gpage')).filter((b) => /^Resume\b/.test(b.textContent)).map((b) => b.textContent);
@@ -1225,8 +1227,8 @@ test('R-ux-2 example: on run 6, the control reads that it resumes after run 4 (r
   assert.deepEqual(resumes(), ['Resume after run 4']);
 });
 
-// ── Feature page slice 6 (R-ux-3, R-arch-2): Runs · Requirements · Decisions · Cost · Log, Mark and ship ──────────
-const S6_TABS = ['Runs', 'Requirements', 'Decisions', 'Cost', 'Log'];
+// ── Feature page slice 6 (R-ux-3, R-arch-2): Overview · Requirements · Decisions · Cost · Log, Mark and ship ──────
+const S6_TABS = ['Overview', 'Requirements', 'Decisions', 'Cost', 'Log'];
 const S6_RUNS = (n) => Array.from({ length: n }, (_, i) => i + 1);
 const s6Log = () => [{ key: 'outline', run: null, text: 'Split into 6 runs', detail: [] }, { key: 'r1-plan', run: 1, text: 'Plan approved', detail: [] }];
 /** The small-runs ledger of a ready feature: one confirmed requirement, waiting for its mark unless `state` says so. */
@@ -1418,27 +1420,52 @@ test('R-ux-3: with no step lines Log says "No steps yet."; a feature frame bring
   }
 });
 
-test('R-ux-3: the old #feature/ID/overview address opens Requirements with the Ship card', async () => {
+test('R-po-1: the old #feature/ID/overview address opens the Overview tab', async () => {
   const p = await s6Open({ hash: 'feature/feat_1/overview' });
-  assert.equal(s6Selected(p.gp()), 'requirements');
+  assert.equal(s6Selected(p.gp()), 'runs');
+  assert.equal(p.q('.rd-tab[data-tab="runs"]').textContent, 'Overview');
   assert.equal(p.gp().querySelector('.rd-tab[data-tab="overview"]'), null);
-  assert.ok(s6Card(p));
+  assert.equal(p.q('.gpage-panel[data-tab="runs"]').hidden, false);
+  assert.ok(p.q('.gpage-panel[data-tab="runs"] > .gpage-card:first-child'), 'the status card is first in it');
 });
 
-test('R-ux-3: a cost, logs or overview deep link shows Loading group… until the feature resolves', async () => {
-  for (const [hash, tab] of [['cost', 'cost'], ['logs', 'logs'], ['overview', 'requirements']]) {
+test('R-arch-11: every flag-on feature deep link shows Loading group… until the feature resolves, then opens its tab', async () => {
+  for (const [tail, tab] of [['', 'runs'], ['/runs', 'runs'], ['/decisions', 'decisions'], ['/cost', 'cost'], ['/logs', 'logs'],
+    ['/overview', 'runs'], ['/requirements', 'requirements']]) {
+    const address = `feature/feat_1${tail}`;
     const held = [];
     const { ctx } = await d3Boot({ groups: s6Groups(), feature: () => new Promise((r) => { held.push(() => r(new Response(JSON.stringify(s6Feature()), { status: 200, headers: { 'content-type': 'application/json' } }))); }) });
-    ctx.go(`feature/feat_1/${hash}`);
+    ctx.go(address);
     await ctx.settle(4);
     ctx.dispatch({ type: 'run-groups-changed' });
     await ctx.settle(8);
-    assert.equal(pageOf(ctx).querySelector('.gpage'), null, `${hash}: no Runs flash`);
-    assert.equal(pageOf(ctx).querySelector('.feature-page-loading').textContent, 'Loading group…', hash);
+    assert.equal(pageOf(ctx).querySelector('.gpage'), null, `${address}: no paint in the old arrangement`);
+    assert.equal(pageOf(ctx).querySelector('.feature-page-loading').textContent, 'Loading group…', address);
     for (const release of held.splice(0)) release();
     await ctx.settle(10);
-    assert.equal(s6Selected(pageOf(ctx).querySelector('.gpage')), tab, hash);
+    const gp = pageOf(ctx).querySelector('.gpage');
+    assert.equal(s6Selected(gp), tab, address);
+    assert.ok(gp.querySelector('.gpage-panel[data-tab="runs"] > .gpage-card:first-child'), `${address}: the card is in Overview`);
   }
+});
+
+test('R-po-1: with the flag on, a feature started without it is held too, then shows today\'s page', async () => {
+  let release;
+  const { ctx } = await d3Boot({ feature: () => new Promise((r) => { release = () => r(new Response(JSON.stringify(FEATURE), { status: 200, headers: { 'content-type': 'application/json' } })); }) });
+  ctx.go('feature/feat_1');
+  await ctx.settle(4);
+  ctx.dispatch({ type: 'run-groups-changed' });
+  await ctx.settle(8);
+  assert.equal(pageOf(ctx).querySelector('.gpage'), null, 'held until its view says it is unmarked');
+  assert.equal(pageOf(ctx).querySelector('.feature-page-loading').textContent, 'Loading group…');
+  release();
+  await ctx.settle(10);
+  const gp = pageOf(ctx).querySelector('.gpage');
+  assert.deepEqual([...gp.querySelectorAll('.gpage-tabs .rd-tab')].map((t) => t.textContent), ['Runs', 'Overview', 'Decisions', 'Logs']);
+  assert.equal(s6Selected(gp), 'runs');
+  const card = gp.querySelector(':scope > .gpage-card');
+  assert.ok(card, 'the card stays above the tabs');
+  assert.equal(card.nextElementSibling, gp.querySelector('.gpage-tabs'));
 });
 
 test('R-ux-3: Runs, then Requirements, then Log fetch the feature once; Requirements paints from the page\'s view with no loading line; another host still fetches', async () => {
@@ -1462,6 +1489,8 @@ test('R-ux-3: the flag turned off on the open page brings back Overview and Logs
   const p = await s6Open({ hash: 'feature/feat_1/requirements' });
   assert.deepEqual(s6Shown(p.gp()), S6_TABS);
   const overview = p.q('.gpage-overview');
+  const card = p.q('.gpage-card');
+  assert.equal(card.parentElement, p.q('.gpage-panel[data-tab="runs"]'), 'flag on: the card is in the Overview panel');
   const { applyFlags } = await import('../ui/public/flags.mjs');
   applyFlags({ shaperSmallRuns: false }, p.doc);
   p.ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
@@ -1469,6 +1498,8 @@ test('R-ux-3: the flag turned off on the open page brings back Overview and Logs
   assert.deepEqual(s6Shown(p.gp()), ['Runs', 'Overview', 'Decisions', 'Logs']);
   assert.equal(p.q('.gpage-markship, .gpage-cost, .gpage-steplog'), null);
   assert.equal(p.q('.gpage-panel[data-tab="overview"] .gpage-overview'), overview, 'the same node');
+  assert.equal(p.gp().querySelector(':scope > .gpage-card'), card, 'the same card, back above the tabs');
+  assert.equal(card.nextElementSibling, p.q('.gpage-tabs'));
 });
 
 // R-qa-1: with the flag off, a small-runs feature's page keeps the tabs, fetches and loading lines of checkpoint 217b540b4.
@@ -1727,7 +1758,8 @@ test('R-ux-5 feature page: 3 stops and 1 paused run give 3 lines above the rows 
   const p = await s12Open({ states: S12_STATES });
   const panel = p.gp().querySelector('.gpage-panel[data-tab="runs"]');
   assert.ok(p.list(), 'the feature page lists its stops');
-  assert.equal(panel.firstElementChild, p.list(), 'first in the Runs panel');
+  assert.equal(panel.firstElementChild, p.gp().querySelector('.gpage-card'), 'the status card first in the Overview panel');
+  assert.equal(panel.firstElementChild.nextElementSibling, p.list(), 'the stops right under it');
   assert.deepEqual(p.lines().map((li) => li.dataset.run), ['2', '3', '4']);
   assert.deepEqual(p.lines().map((li) => li.querySelector('.chat-rc-stop-text').textContent), ['Run 2 · plan approval', 'Run 3 · plan approval', 'Run 4 · plan approval']);
   assert.equal(panel.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]'), null, 'no new heading');
@@ -1802,4 +1834,123 @@ test('S12 (D6) feature page: the only open line leaves with the focus inside: th
   assert.equal(p.lines().length, 0);
   const runs = p.gp().querySelector('.gpage-runs');
   assert.ok(runs.contains(p.doc.activeElement), `focus is on ${p.doc.activeElement.tagName}.${p.doc.activeElement.className}`);
+});
+
+// ── Slice 3 of the stops outline (R-po-1): the tabs under the title, Overview first, the status card inside it ──────
+test('R-po-1 example: #feature/ID, /runs and /overview show Overview with the status card first inside it; /requirements/ship still opens the Ship card', async () => {
+  for (const hash of ['feature/feat_1', 'feature/feat_1/runs', 'feature/feat_1/overview']) {
+    const p = await s7cOpen({ hash });
+    const gp = p.gp();
+    assert.deepEqual(s6Shown(gp), S6_TABS, hash);
+    assert.equal(s6Selected(gp), 'runs', hash);
+    assert.equal(gp.querySelector('.rd-tab[aria-selected="true"]').textContent, 'Overview', hash);
+    assert.deepEqual([...gp.children].slice(0, 3).map((c) => c.classList[0]), ['gpage-bar', 'gpage-head', 'gpage-tabs'], `${hash}: the tabs directly under the title`);
+    const panel = gp.querySelector('.gpage-panel[data-tab="runs"]');
+    assert.equal(panel.hidden, false, hash);
+    assert.equal(panel.firstElementChild, gp.querySelector('.gpage-card'), `${hash}: the status card is the first thing in Overview`);
+    assert.equal(gp.querySelector(':scope > .gpage-card'), null, `${hash}: not a sibling above the tabs`);
+  }
+  const p = await s7cOpen({ hash: 'feature/feat_1/requirements/ship' });
+  assert.equal(s6Selected(p.gp()), 'requirements');
+  assert.ok(s6Card(p), 'the Ship card');
+  assert.equal(p.doc.activeElement, s6Card(p));
+  assert.ok(p.q('.gpage-panel[data-tab="runs"] > .gpage-card'), 'the status card stays in Overview');
+});
+
+test('R-po-1: the other tab addresses select the same tabs, and the status card stays in the Overview panel', async () => {
+  const p = await s6Open();
+  for (const tab of ['requirements', 'decisions', 'cost', 'logs']) {
+    await p.go(`feature/feat_1/${tab}`);
+    assert.equal(s6Selected(p.gp()), tab);
+    const panel = p.q('.gpage-panel[data-tab="runs"]');
+    assert.equal(panel.hidden, true, tab);
+    assert.equal(p.q('.gpage-card').parentElement, panel, tab);
+    assert.equal(p.gp().querySelectorAll('.gpage-card').length, 1, tab);
+  }
+});
+
+test('R-po-1: the bar\'s Answer on any other tab selects Overview and focuses the question in the status card', async () => {
+  for (const tab of ['requirements', 'decisions', 'cost', 'logs']) {
+    const p = await s6Open({ feature: () => json(D3_FEATURE('being built')), groups: smallGroups(), hash: `feature/feat_1/${tab}` });
+    p.ctx.dispatch({ type: 'hello', runs: [stopRun(S12_CLARIFY)] });
+    await p.ctx.settle(12);
+    const answer = p.q('.gpage-actions [data-model-action="answer"]');
+    assert.ok(answer && !answer.hidden, `${tab}: the fixture: the bar offers Answer`);
+    assert.ok(p.q('.gpage-card .gpage-question .qpanel'), `${tab}: the fixture: the card asks the question`);
+    assert.equal(s6Selected(p.gp()), tab);
+    answer.focus();
+    answer.click();
+    await p.ctx.settle(10);
+    assert.equal(p.ctx.window.location.hash, '#feature/feat_1', tab);
+    assert.equal(s6Selected(p.gp()), 'runs', tab);
+    assert.equal(p.q('.gpage-panel[data-tab="runs"]').hidden, false, tab);
+    const slot = p.q('.gpage-panel[data-tab="runs"] > .gpage-card .gpage-question');
+    assert.ok(slot && slot.contains(p.doc.activeElement),
+      `${tab}: focus is on ${p.doc.activeElement.tagName}.${p.doc.activeElement.className}`);
+  }
+});
+
+/** A ready 2-run marked feature on its Overview tab with the group Create PR dialog open; a stacked ship gives both
+ *  runs a pull request. */
+async function s3ShipDialog() {
+  const base = s6Groups(2);
+  let groups = base;
+  const posts = [];
+  const { ctx } = await d3Boot({ feature: () => json(s6Feature({ n: 2, state: 'confirmed' })), groups: base,
+    extra: (url, o) => {
+      if (url.startsWith('/api/run-groups')) return json(groups);
+      if (url.startsWith('/api/pr/remotes')) return json({ ok: true, chain: ['main'], remotes: [], defaults: {} });
+      if (url.startsWith('/api/history')) return json({ pipelines: s6History(2) });
+      if (url === '/api/shape/features/feat_1/ship') {
+        posts.push(JSON.parse(o.body));
+        const pr = (n) => ({ url: `https://github.com/me/repo/pull/${n}`, number: n, state: 'OPEN' });
+        groups = { groups: [{ ...base.groups[0], members: base.groups[0].members.map((m) => ({ ...m, pr: pr(m.position) })) }, base.groups[1]] };
+        return json({ ok: true, mode: 'stacked' });
+      }
+      return null;
+    } });
+  ctx.go('feature/feat_1');
+  await ctx.settle(12);
+  const doc = ctx.window.document;
+  const slot = () => pageOf(ctx).querySelector('.gpage-card .rd-pr-slot');
+  const opener = slot().querySelector('button');
+  assert.equal(opener.disabled, false, 'the fixture: Create PR is on');
+  opener.focus();
+  opener.click();
+  await ctx.settle(10);
+  const modal = doc.getElementById('shipit-modal');
+  assert.equal(modal.classList.contains('hidden'), false, 'the fixture: the dialog is open');
+  ctx.go('feature/feat_1/cost');                         // the address moves on while the dialog is open
+  await ctx.settle(10);
+  const gp = () => pageOf(ctx).querySelector('.gpage');
+  assert.equal(s6Selected(gp()), 'cost');
+  assert.equal(modal.classList.contains('hidden'), false, 'the fixture: the dialog stays open');
+  const onOverview = () => {
+    assert.equal(ctx.window.location.hash, '#feature/feat_1');
+    assert.equal(s6Selected(gp()), 'runs');
+    assert.equal(gp().querySelector('.gpage-panel[data-tab="runs"]').hidden, false);
+    assert.ok(slot().closest('.gpage-panel[data-tab="runs"]'), 'the focused control is in the open panel');
+  };
+  return { ctx, doc, modal, slot, posts, onOverview };
+}
+
+test('R-po-1: Cancel of the group Create PR from another tab selects Overview and focuses the card\'s Create PR', async () => {
+  const p = await s3ShipDialog();
+  p.modal.querySelector('.shipit-cancel').click();
+  await p.ctx.settle(10);
+  assert.equal(p.modal.classList.contains('hidden'), true);
+  p.onOverview();
+  assert.equal(p.doc.activeElement, p.slot().querySelector('button'));
+});
+
+test('R-po-1: a group Create PR that finishes while another tab is open selects Overview and focuses the card\'s PR control', async () => {
+  const p = await s3ShipDialog();
+  p.modal.querySelector('.shipit-ok').click();
+  await p.ctx.settle(12);
+  assert.equal(p.posts.length, 1, 'the fixture: the ship was posted');
+  assert.equal(p.modal.classList.contains('hidden'), true);
+  p.onOverview();
+  assert.equal(p.slot().dataset.state, 'view');
+  assert.ok(p.slot().contains(p.doc.activeElement) && p.doc.activeElement.matches('button, a'),
+    `focus is on ${p.doc.activeElement.tagName}.${p.doc.activeElement.className}`);
 });

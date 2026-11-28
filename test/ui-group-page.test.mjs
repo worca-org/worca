@@ -10,7 +10,7 @@ import { buildGroupPage, paintGroupPage, GROUP_TABS, runReceipts, groupPrList, s
 import * as GroupPage from '../ui/public/group-page.mjs';
 import { ACTION_LABEL } from '../src/shared/run-model.mjs';
 import { RUN_STATE_ROWS, NOW, REPLAY_FRAMES } from './helpers/run-states.mjs';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -647,7 +647,8 @@ test('s10 first paint closed: one Show order toggle above the rows, with the run
   assert.equal(t.tagName, 'BUTTON');
   assert.equal(t.getAttribute('type'), 'button');
   for (const c of ['btn', 'btn-sm', 'btn-quiet']) assert.ok(t.classList.contains(c), c);
-  assert.equal(p.panel().firstElementChild, p.q('.gpage-order'), 'first in the Runs panel');
+  assert.equal(p.panel().firstElementChild, p.q('.gpage-card'), 'the status card is first in the Overview panel');
+  assert.equal(p.q('.gpage-order').previousElementSibling, p.q('.gpage-card'), 'Show order right under the card');
   assert.ok(p.q('.gpage-order').compareDocumentPosition(p.q('.gpage-runs')) & 4, 'before the rows');
   assert.match(p.body().id, /^gpage-order-\d+$/);
   assert.equal(t.getAttribute('aria-controls'), p.body().id);
@@ -881,7 +882,7 @@ test('s11: deps.resumeLabel names the footer Resume; without it, or when it is e
   assert.deepEqual(resumes(), ['Resume'], 'an empty label');
 });
 
-// ── Feature page slice 6 (R-ux-3): the tabs Runs · Requirements · Decisions · Cost · Log, and Mark and ship ──────
+// ── Feature page slice 6 (R-ux-3): the tabs Overview · Requirements · Decisions · Cost · Log, and Mark and ship ──────
 const S6_TABS = ['runs', 'requirements', 'decisions', 'cost', 'logs'];
 const s6Doc = () => trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
 const s6Root = () => { const doc = s6Doc(); const root = buildGroupPage(doc); doc.body.append(root); return { doc, root }; };
@@ -889,8 +890,12 @@ const s6TabIds = (root) => [...root.querySelectorAll('.gpage-tabs .rd-tab')].map
 const s6Shown = (root) => [...root.querySelectorAll('.gpage-tabs .rd-tab')].filter((t) => !t.hidden).map((t) => t.textContent);
 const s6Panel = (root, id) => root.querySelector(`.gpage-panel[data-tab="${id}"]`);
 const s6Selected = (root) => root.querySelector('.rd-tab[aria-selected="true"]').dataset.tab;
+/** The feature layout's tab labels (R-po-1): the first tab keeps the id `runs` and reads "Overview". */
+const S6_LABELS = ['Overview', 'Requirements', 'Decisions', 'Cost', 'Log'];
+const s6Labels = (root) => [...root.querySelectorAll('.gpage-tabs .rd-tab')].map((t) => t.textContent);
 /** The skeleton's tabs and panels, as buildGroupPage draws them. */
 const s6Shape = (root) => ({
+  root: [...root.children].map((c) => c.className),
   tabs: [...root.querySelectorAll('.gpage-tabs .rd-tab')].map((t) => [t.dataset.tab, t.textContent, t.className, t.getAttribute('type'), t.getAttribute('role')]),
   panels: [...root.querySelectorAll(':scope > .gpage-panel')].map((p) => [p.dataset.tab, p.className, p.getAttribute('role'), [...p.children].map((c) => c.className)]),
 });
@@ -900,13 +905,16 @@ const s6Deps = (calls = {}) => ({ ...NOOP, mountRequirements: () => null,
   mountOverview: (...a) => { (calls.overview ||= []).push(a); }, mountStepLog: (...a) => { (calls.steps ||= []).push(a); },
   onMarkShip: () => { calls.mark = (calls.mark || 0) + 1; } });
 
-test('syncFeatureLayout: the tabs read Runs, Requirements, Decisions, Cost, Log, and the Overview\'s node is the first child of Requirements', () => {
+test('syncFeatureLayout: the tabs read Overview, Requirements, Decisions, Cost, Log, the status card is first in the Overview panel, and the Overview\'s node is first in Requirements', () => {
   const { root } = s6Root();
   const overview = root.querySelector('.gpage-overview');
   GroupPage.syncFeatureLayout(root, true);
   GroupPage.syncFeatureLayout(root, true);
   assert.deepEqual(s6TabIds(root), S6_TABS, 'once each');
-  assert.deepEqual([...root.querySelectorAll('.gpage-tabs .rd-tab')].map((t) => t.textContent), ['Runs', 'Requirements', 'Decisions', 'Cost', 'Log']);
+  assert.deepEqual(s6Labels(root), S6_LABELS);
+  assert.equal(s6Panel(root, 'runs').firstElementChild, root.querySelector('.gpage-card'), 'the status card is the first thing in Overview');
+  assert.equal(root.querySelector(':scope > .gpage-card'), null, 'not a sibling above the tabs');
+  assert.equal(root.querySelector('.gpage-head').nextElementSibling, root.querySelector('.gpage-tabs'), 'the tabs directly under the title');
   const cost = root.querySelector('.rd-tab[data-tab="cost"]');
   assert.ok(cost.matches('button.rd-tab.tab[type="button"][role="tab"]'));
   assert.ok(s6Panel(root, 'cost').matches('div.gpage-panel[role="tabpanel"]'));
@@ -923,6 +931,7 @@ test('R-arch-8: the layout turned on then off leaves the tabs, panels and Overvi
   const { doc, root } = s6Root();
   const overview = root.querySelector('.gpage-overview');
   GroupPage.syncFeatureLayout(root, true);
+  assert.ok(root.querySelector('.gpage-card').closest('.gpage-panel[data-tab="runs"]'), 'on: the card is in the Overview panel');
   root.querySelector('ul.gpage-logs').hidden = true;
   GroupPage.syncFeatureLayout(root, false);
   GroupPage.syncFeatureLayout(root, false);
@@ -938,7 +947,7 @@ test('a marked feature\'s page offers the five tabs; Requirements mounts the Ove
   const overview = root.querySelector('.gpage-overview');
   const calls = {};
   paintGroupPage(root, s6View({ tab: 'requirements' }), s6Deps(calls));
-  assert.deepEqual(s6Shown(root), ['Runs', 'Requirements', 'Decisions', 'Cost', 'Log']);
+  assert.deepEqual(s6Shown(root), S6_LABELS);
   assert.equal(s6Selected(root), 'requirements');
   assert.equal(calls.overview.length, 1);
   assert.equal(calls.overview[0][0], overview);
@@ -946,11 +955,15 @@ test('a marked feature\'s page offers the five tabs; Requirements mounts the Ove
   assert.equal(s6Panel(root, 'requirements').firstElementChild, overview);
 });
 
-test('in the layout the old overview address selects Requirements; without it Overview stays', () => {
+test('in the layout the old overview address selects the Overview tab; without it today\'s Overview stays', () => {
   const { root } = s6Root();
-  paintGroupPage(root, s6View({ tab: 'overview' }), s6Deps());
-  assert.equal(s6Selected(root), 'requirements');
-  assert.equal(s6Panel(root, 'requirements').hidden, false);
+  const calls = {};
+  paintGroupPage(root, s6View({ tab: 'overview' }), s6Deps(calls));
+  assert.equal(s6Selected(root), 'runs');
+  assert.equal(root.querySelector('.rd-tab[data-tab="runs"]').textContent, 'Overview');
+  assert.equal(s6Panel(root, 'runs').hidden, false);
+  assert.equal(s6Panel(root, 'requirements').hidden, true);
+  assert.equal(calls.overview, undefined, 'the Requirements tab\'s view is not mounted');
   paintGroupPage(root, s6View({ tab: 'overview', requirements: false }), s6Deps());
   assert.equal(s6Selected(root), 'overview', 'a repaint with the layout off restores Overview');
   assert.deepEqual(s6Shown(root), ['Runs', 'Overview', 'Decisions', 'Logs']);
@@ -1001,7 +1014,7 @@ test('the status line does not repeat the ship reason on the tab that shows the 
   };
   assert.ok(status('runs').includes(reason));
   assert.equal(status('requirements').includes(reason), false);
-  assert.equal(status('overview').includes(reason), false, 'the old address shows the Ship card too');
+  assert.ok(status('overview').includes(reason), 'the old address opens Overview, which has no Ship card');
 });
 
 test('Mark and ship: a primary button before the bar\'s actions while a mark is open; one node across repaints; removed when none is', () => {
@@ -1052,6 +1065,9 @@ test('R-arch-7: a page never in the layout gets no Cost tab, step log or Mark an
     paintGroupPage(root, s6View({ tab, requirements: false, markOpen: true }), s6Deps(calls));
     assert.equal(root.querySelector('.rd-tab[data-tab="cost"], .gpage-cost, .gpage-steplog, .gpage-markship'), null, tab);
     assert.deepEqual(s6TabIds(root), ['runs', 'overview', 'decisions', 'logs'], tab);
+    assert.equal(root.querySelector('.rd-tab[data-tab="runs"]').textContent, 'Runs', tab);
+    assert.equal(root.querySelector('.gpage-card').parentElement, root, `${tab}: the card stays above the tabs`);
+    assert.equal(root.querySelector('.gpage-card').nextElementSibling, root.querySelector('.gpage-tabs'), tab);
     assert.equal(s6Panel(root, 'overview').firstElementChild, overview, tab);
     assert.equal(root.querySelector('ul.gpage-logs').hidden, false, tab);
   }
@@ -1145,13 +1161,14 @@ function s12Page({ focusOut = null } = {}) {
 }
 const S12_HEADINGS = 'h1, h2, h3, h4, h5, h6, [role="heading"]';
 
-test('S12 feature layout with view.stops: the Runs panel\'s first child is ol.chat-rc-stops with 3 lines and 0 step cards; no heading added', () => {
+test('S12 feature layout with view.stops: ol.chat-rc-stops follows the status card in the Overview panel, with 3 lines and 0 step cards; no heading added', () => {
   const today = s12Page();
   today.paint();
   const p = s12Page();
   p.paint({ stops: s12Lines([2, 3, 4]) });
-  const list = p.panel().firstElementChild;
-  assert.ok(list.matches('ol.chat-rc-stops'), `the first child is ${list.tagName}.${list.className}`);
+  assert.equal(p.panel().firstElementChild, p.q('.gpage-card'), 'the status card first');
+  const list = p.q('.gpage-card').nextElementSibling;
+  assert.ok(list.matches('ol.chat-rc-stops'), `under the card: ${list.tagName}.${list.className}`);
   assert.equal(list.getAttribute('aria-label'), 'Open stops');
   assert.equal(list.hidden, false);
   assert.deepEqual([...list.querySelectorAll(':scope > li.chat-rc-stop')].map((li) => li.dataset.run), ['2', '3', '4']);
@@ -1163,7 +1180,7 @@ test('S12 feature layout with view.stops: the Runs panel\'s first child is ol.ch
   assert.equal(p.root.querySelectorAll(S12_HEADINGS).length, today.root.querySelectorAll(S12_HEADINGS).length, 'no new heading on the page');
   p.paint({ stops: s12Lines([2, 3, 4]) });
   assert.equal(p.root.querySelectorAll('ol.chat-rc-stops').length, 1, 'one list');
-  assert.equal(p.panel().firstElementChild, list, 'the same node');
+  assert.equal(p.q('.gpage-card').nextElementSibling, list, 'the same node, still under the card');
 });
 
 test('S12: opening line 2 mounts 1 step card and .gpage-question stays hidden when the current member is listed', () => {
@@ -1214,17 +1231,17 @@ test('S12: when the last stop leaves, the list stays hidden and empty, the open 
   assert.deepEqual(visibleBar(p.root).map((b) => b.dataset.modelAction), ['answer']);
 });
 
-test('S12: with view.order offered, the Runs panel reads ol.chat-rc-stops, .gpage-order, .gpage-runs, on the first paint and after Show order is removed and rebuilt', () => {
+test('S12: with view.order offered, the Overview panel reads .gpage-card, ol.chat-rc-stops, .gpage-order, .gpage-runs, on the first paint and after Show order is removed and rebuilt', () => {
   const p = s12Page();
   const stops = s12Lines([2, 3, 4]);
-  const order = ['chat-rc-stops', 'gpage-order', 'gpage-runs'];
+  const order = ['gpage-card', 'chat-rc-stops', 'gpage-order', 'gpage-runs'];
   p.paint({ stops, order: orderRows(SIXTEEN) });
-  assert.deepEqual(p.kids().slice(0, 3), order, 'first paint');
+  assert.deepEqual(p.kids().slice(0, 4), order, 'first paint');
   p.paint({ stops, order: orderRows(SIX_CHAIN) });  // not offered: removed
-  assert.deepEqual(p.kids().slice(0, 2), ['chat-rc-stops', 'gpage-runs']);
+  assert.deepEqual(p.kids().slice(0, 3), ['gpage-card', 'chat-rc-stops', 'gpage-runs']);
   assert.equal(p.q('.gpage-order'), null);
-  p.paint({ stops, order: orderRows(SIXTEEN) });    // built again: it prepends itself, so the list is put back on top
-  assert.deepEqual(p.kids().slice(0, 3), order, 'after a rebuild');
+  p.paint({ stops, order: orderRows(SIXTEEN) });    // built again: it goes under the card, and the list back above it
+  assert.deepEqual(p.kids().slice(0, 4), order, 'after a rebuild');
 });
 
 test('S12: lines listed, all closed: the head shows no Answer and .gpage-question stays hidden, on the Runs tab and on the Cost tab', () => {
@@ -1281,4 +1298,118 @@ test('s18 group page: with every run in an open PR the head reads the failed rou
   assert.equal(link?.textContent, hold, held.textContent);
   assert.equal(link.getAttribute('href'), '#feature/feat_1/requirements/ship');
   assert.doesNotMatch(held.textContent, /In review/);
+});
+
+// ── Slice 3 of the stops outline (R-po-1): the tabs under the title, Overview first, the status card inside it ──────
+const s3Card = (root) => root.querySelector('.gpage-card');
+/** An observer of `nodes`; `taken()` gives the records seen since the last call. */
+const s3Observe = (doc, nodes, init) => {
+  const observer = new doc.defaultView.MutationObserver(() => {});
+  for (const n of nodes) observer.observe(n, init);
+  return { taken: () => observer.takeRecords(), stop: () => observer.disconnect() };
+};
+const s3Records = (records) => records.map((r) => `${r.type} ${r.target.className}${r.attributeName ? ` [${r.attributeName}]` : ''}`);
+
+test('R-po-1 the card is moved, never rebuilt: the same .gpage-card before, during and after the layout', () => {
+  const { root } = s6Root();
+  const card = s3Card(root);
+  const cards = () => [...root.querySelectorAll('.gpage-card')];
+  assert.equal(card.parentElement, root);
+  assert.equal(cards().length, 1);
+  GroupPage.syncFeatureLayout(root, true);
+  assert.deepEqual(cards(), [card]);
+  assert.equal(card.parentElement, s6Panel(root, 'runs'), 'on: in the Overview panel');
+  assert.equal(s6Panel(root, 'runs').firstElementChild, card);
+  GroupPage.syncFeatureLayout(root, false);
+  assert.deepEqual(cards(), [card]);
+  assert.equal(card.parentElement, root, 'off: back under .gpage');
+  assert.equal(card.previousElementSibling, root.querySelector('.gpage-head'));
+  assert.equal(card.nextElementSibling, root.querySelector('.gpage-tabs'));
+});
+
+test('R-po-1 under the card: the stops, Show order, the runs table and the Ship line, in that order', () => {
+  const p = s12Page();
+  p.paint({ stops: s12Lines([2, 3]), order: orderRows(SIXTEEN) });
+  assert.deepEqual([...p.panel().children].map((c) => c.classList[0]),
+    ['gpage-card', 'chat-rc-stops', 'gpage-order', 'gpage-runs', 'gpage-ship']);
+  assert.equal(p.list().children.length, 2);
+});
+
+test('R-po-1 a second paint with nothing changed records no childList mutation on .gpage or the Overview panel', () => {
+  const p = s12Page();
+  const view = { stops: s12Lines([2, 3]), order: orderRows(SIXTEEN) };
+  p.paint(view);
+  assert.equal(p.panel().firstElementChild, s3Card(p.root), 'the fixture: the card is in the Overview panel');
+  const seen = s3Observe(p.doc, [p.root, p.panel()], { childList: true });
+  p.paint(view);
+  assert.deepEqual(s3Records(seen.taken()), []);
+  seen.stop();
+});
+
+test('R-po-1 focus in the card survives the move, on and off', () => {
+  const { doc, root } = s6Root();
+  const button = doc.createElement('button');
+  button.type = 'button';
+  root.querySelector('.gpage-card .rd-head-acts').append(button);
+  const refocus = [];
+  const focus = button.focus.bind(button);
+  button.focus = (...args) => { refocus.push(args[0]); focus(...args); };
+  button.focus();
+  for (const on of [true, false]) {
+    refocus.length = 0;
+    GroupPage.syncFeatureLayout(root, on);
+    assert.equal(s3Card(root).parentElement, on ? s6Panel(root, 'runs') : root, `layout ${on}: the card moved`);
+    assert.equal(doc.activeElement, button, `layout ${on}`);
+    assert.deepEqual(refocus, [{ preventScroll: true }], `layout ${on}: refocused once, without scrolling`);
+    refocus.length = 0;
+    GroupPage.syncFeatureLayout(root, on);
+    assert.deepEqual(refocus, [], `layout ${on}: no move, no refocus`);
+  }
+});
+
+test('R-po-1 the labels hold at every level: Overview, Requirements, Decisions, Cost, Log', () => {
+  for (const expert of [false, true]) {
+    const { root } = s6Root();
+    paintGroupPage(root, s6View({ expert }), s6Deps());
+    assert.deepEqual(s6Shown(root), S6_LABELS, `expert ${expert}`);
+    assert.deepEqual(s6TabIds(root), S6_TABS, `expert ${expert}: no new tab id`);
+  }
+});
+
+test('R-po-1 showCard selects Overview only when the card sits in a hidden panel', () => {
+  assert.equal(typeof GroupPage.showCard, 'function', 'group-page.mjs exports showCard');
+  const { doc, root } = s6Root();
+  const tabs = [];
+  const deps = { ...s6Deps(), onTab: (t) => tabs.push(t) };
+  paintGroupPage(root, s6View({ tab: 'requirements' }), deps);
+  const card = s3Card(root);
+  assert.equal(GroupPage.showCard(root), card);
+  assert.deepEqual(tabs, ['runs'], 'the hash follows');
+  for (const t of root.querySelectorAll('.gpage-tabs .rd-tab')) {
+    assert.equal(t.getAttribute('aria-selected'), String(t.dataset.tab === 'runs'), t.dataset.tab);
+    assert.equal(t.classList.contains('active'), t.dataset.tab === 'runs', t.dataset.tab);
+  }
+  for (const panel of root.querySelectorAll('.gpage-panel')) assert.equal(panel.hidden, panel.dataset.tab !== 'runs', panel.dataset.tab);
+  // Already on Overview: nothing changes.
+  const everything = { subtree: true, childList: true, attributes: true, characterData: true };
+  let seen = s3Observe(doc, [root], everything);
+  tabs.length = 0;
+  assert.equal(GroupPage.showCard(root), card);
+  assert.deepEqual(tabs, []);
+  assert.deepEqual(s3Records(seen.taken()), []);
+  seen.stop();
+  // Flag off: the card is never in a panel, whatever tab is open.
+  paintGroupPage(root, s6View({ tab: 'decisions', requirements: false }), deps);
+  seen = s3Observe(doc, [root], everything);
+  tabs.length = 0;
+  assert.equal(GroupPage.showCard(root), card);
+  assert.deepEqual(tabs, []);
+  assert.deepEqual(s3Records(seen.taken()), []);
+  assert.equal(s6Selected(root), 'decisions');
+  seen.stop();
+});
+
+test('R-po-1 a card inside a panel keeps the page\'s 22px gap under it (one scoped rule)', () => {
+  const css = readFileSync(new URL('../ui/public/runs/group-page.css', import.meta.url), 'utf8');
+  assert.match(css, /^\.gpage-panel\s*>\s*\.gpage-card\s*\{\s*margin:\s*0 0 22px;?\s*\}/m);
 });

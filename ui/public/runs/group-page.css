@@ -76,6 +76,8 @@
 .gpage-actions{display:inline-flex;gap:6px;}
 .gpage-ship{margin:8px 0 0;font-size:13px;color:var(--ink-2);}
 .gpage-ship[hidden],.gpage-panel[hidden],.gpage-question[hidden]{display:none;}
+/* R-po-1 (A1): in the feature layout the status card opens the Overview panel, with the page's gap under it. */
+.gpage-panel > .gpage-card{margin:0 0 22px;}
 /* Feature page slice 6: the Log tab's step log under the Open logs rows, and the Cost table's run number (the member
    rows' number style). Only existing tokens. */
 .gpage-steplog{display:grid;gap:8px;margin-top:16px;}

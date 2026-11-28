@@ -124,7 +124,7 @@ import { worktreeNoticeModel, worktreeRowState, retainedCommands, recoveryPatchK
 import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
 import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintStageBlocks, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded } from './runs-list.mjs';
 import { paintRunStatus, paintStateLine, stageBarOf, syncActions, pauseResumeOwn, sliceHeadModel } from './run-status-card.mjs';
-import { buildGroupPage, paintGroupPage, runReceipts, groupPrList } from './group-page.mjs';
+import { buildGroupPage, paintGroupPage, runReceipts, groupPrList, showCard } from './group-page.mjs';
 import { paintGroupShip, resetGroupShip } from './ship-group-dialog.mjs';
 import { setShipDialogOpener, shipReason } from './shape/ship-card.mjs';
 import { pageModel, runCrumbs, paintCrumbs, syncFacts, groupHrefOf } from './run-page-head.mjs';
@@ -27401,7 +27401,8 @@ async function groupShipBase(pipelineId, projectKey) {
 }
 /** D20: after a group page ship, focus the slot's control, else the status line. */
 function focusGroupHead() {
-  const card = document.querySelector('#group-detail .gpage-card');
+  const gp = document.querySelector('#group-detail .gpage');
+  const card = gp ? showCard(gp) : null;   // R-po-1 (D12): from another tab, Overview is selected first
   if (!card) return;
   const slot = card.querySelector('.rd-pr-slot');
   const ctl = slot && !slot.hidden ? slot.querySelector('button, a') : null;
@@ -27472,7 +27473,11 @@ async function groupShip(row, slot, btn = null) {
   if (viaSlot) paintPrCta(slot, { state: 'pending' });
   if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
   // Where Cancel returns focus: the head button, else the slot's Create PR as the repaint rebuilds it.
-  const opener = btn || { isConnected: true, focus: () => { const c = slot && slot.querySelector('button'); if (c) c.focus(); } };
+  const opener = btn || { isConnected: true, focus: () => {
+    const gp = slot && slot.closest('.gpage');
+    if (gp) showCard(gp);                                 // R-po-1 (D12): the card's Create PR, never a hidden one
+    const c = slot && slot.querySelector('button'); if (c) c.focus();
+  } };
   try {
     if (row.groupKind === 'feature') await openFeatureShip(row.groupId, { opener });
     else if (row.groupKind === 'user') openUserGroupShip(row, { opener });
@@ -34645,6 +34650,7 @@ function runAction(ref0, id, btn = null, m = null) {
  *  click (stepSender's busy guard stops a second post). Any other Answer takes the person to the question. */
 function answerOrApprove(btn, ref = {}) {
   const root = (btn && btn.closest('.chat-rc, .gpage, .rd')) || document;
+  if (root !== document && root.matches('.gpage')) showCard(root);   // R-po-1 (D12): the question sits in Overview
   const own = root.querySelector('.qpanel:not(.hidden) .plan-actions:not([hidden]) .btn-primary:not([disabled])');
   if (own && btn && btn.textContent === own.textContent) { own.click(); return undefined; }
   return focusQuestionOf(btn, ref);
@@ -34654,6 +34660,7 @@ function answerOrApprove(btn, ref = {}) {
 function focusQuestionOf(btn, ref = {}) {
   // `.rd` is the run template's root, so the Chat run panel's copy of the run page (not inside #run-detail) is found too.
   const root = (btn && btn.closest('.chat-rc, .gpage, .rd')) || document;
+  if (root !== document && root.matches('.gpage')) showCard(root);   // R-po-1 (D12)
   const q = questionFocusTarget(root);
   if (q) { if (typeof q.scrollIntoView === 'function') q.scrollIntoView({ block: 'nearest' }); q.focus(); return; }
   if (ref.runId) location.hash = rdHash(ref.runId);
@@ -36851,9 +36858,9 @@ function groupStopDeps(gp) {
 function paintGroupPageNow() {
   const { host, route, id, tab } = GROUP_PAGE;
   if (!host || !host.isConnected || host.closest('.view.hidden') || !(el.groupShell && el.groupShell.classList.contains('detail-open'))) return;
-  // Small runs D3: a Requirements deep link keeps "Loading group…" while its feature is fetched (no Runs flash). Slice 6
-  // (D6): so do the tabs whose place the marked feature's layout decides (flag on): Cost, Log and the old Overview address.
-  if (route === 'feature' && (tab === 'requirements' || (flagOn('shaperSmallRuns') && ['cost', 'logs', 'overview'].includes(tab))) && GROUP_PAGE.resolving && !host.__gp) return;
+  // Small runs D3: a Requirements deep link keeps "Loading group…" while its feature is fetched (no Runs flash). R-po-1
+  // (D7, A1): with the flag on, every feature address does, so no page paints in the old arrangement (card above the tabs).
+  if (route === 'feature' && (tab === 'requirements' || flagOn('shaperSmallRuns')) && GROUP_PAGE.resolving && !host.__gp) return;
   const gid = GROUP_PAGE.featureId || id;
   const it = !GROUP_PAGE.gone && state.runGroupsLoaded ? runsGroupItems().find((g) => g.id === gid) : null;
   if (!it && !GROUP_PAGE.gone && (state.runGroupsFailed || GROUP_PAGE.failed)) {

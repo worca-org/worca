@@ -136,14 +136,18 @@ const tabPanel = (doc, id) => {
 };
 const setLabel = (t, text) => { if (t && t.textContent !== text) t.textContent = text; };
 
-/** Feature page slice 6 (D2, D3): a marked feature's tabs Runs · Requirements · Decisions · Cost · Log, only while it
- *  applies. Nodes are created and removed, never only hidden. On: the Overview tab goes, its `.gpage-overview` node
- *  (moved, never rebuilt) is the Requirements panel's first child, a Cost tab and panel follow Decisions, Logs reads
- *  "Log" and its panel gains the step-log part. Off restores the skeleton buildGroupPage draws. Idempotent. */
+/** Feature page slice 6 (D2, D3): a marked feature's tabs Overview · Requirements · Decisions · Cost · Log, only while
+ *  it applies. Nodes are created and removed, never only hidden. On: the old Overview tab goes, its `.gpage-overview`
+ *  node (moved, never rebuilt) is the Requirements panel's first child, a Cost tab and panel follow Decisions, Logs reads
+ *  "Log" and its panel gains the step-log part; R-po-1: the first tab (id `runs`) reads "Overview" and the status card
+ *  is its panel's first child. Off restores the skeleton buildGroupPage draws. Idempotent. */
 export function syncFeatureLayout(root, on) {
   const doc = root.ownerDocument;
   const q = (sel) => root.querySelector(sel);
   const overview = q('.gpage-overview');
+  const card = q('.gpage-card');
+  const runsTab = q('.gpage-tabs .rd-tab[data-tab="runs"]');
+  const runsPanel = q('.gpage-panel[data-tab="runs"]');
   const logsTab = q('.gpage-tabs .rd-tab[data-tab="logs"]');
   const logsPanel = q('.gpage-panel[data-tab="logs"]');
   if (on) {
@@ -156,8 +160,13 @@ export function syncFeatureLayout(root, on) {
     if (!q('.gpage-panel[data-tab="cost"]')) q('.gpage-panel[data-tab="decisions"]').after(tabPanel(doc, 'cost'));
     setLabel(logsTab, 'Log');
     if (!logsPanel.querySelector(':scope > .gpage-steplog')) logsPanel.append(el(doc, 'div', 'gpage-steplog'));
+    // R-po-1 (A1, A2): the first tab reads Overview and opens with the status card (moved, never rebuilt).
+    setLabel(runsTab, 'Overview');
+    if (card.parentElement !== runsPanel || runsPanel.firstElementChild !== card) keepFocus(card, () => runsPanel.prepend(card));
     return;
   }
+  setLabel(runsTab, 'Runs');
+  if (card.parentElement !== root) keepFocus(card, () => q('.gpage-tabs').before(card));
   if (!q('.gpage-panel[data-tab="overview"]')) {
     q('.gpage-tabs .rd-tab[data-tab="runs"]').after(tabButton(doc, 'overview', 'Overview'));
     const p = tabPanel(doc, 'overview');
@@ -171,6 +180,37 @@ export function syncFeatureLayout(root, on) {
   setLabel(logsTab, 'Logs');
   const list = logsPanel.querySelector(':scope > ul.gpage-logs');
   if (list.hidden) list.hidden = false;
+}
+
+/** R-po-1 (D3): run `move`, then refocus what had the focus inside `node` (a reparent blurs it in Chromium). */
+function keepFocus(node, move) {
+  const a = node.ownerDocument.activeElement;
+  const had = a && a !== node && node.contains(a) ? a : null;
+  move();
+  if (had) had.focus({ preventScroll: true });
+}
+
+/** R-po-1 (D12): the status card, reachable from every tab. When it sits in a hidden panel (the feature layout on
+ *  another tab), the Overview tab (id `runs`) is selected in place and `__onTab('runs')` lets the hash follow. */
+export function showCard(root) {
+  const card = root.querySelector('.gpage-card');
+  const panel = card.closest('.gpage-panel');
+  if (!panel || !panel.hidden) return card;
+  for (const t of root.querySelectorAll('.gpage-tabs .rd-tab')) {
+    t.setAttribute('aria-selected', String(t.dataset.tab === 'runs'));
+    t.classList.toggle('active', t.dataset.tab === 'runs');
+  }
+  for (const p of root.querySelectorAll('.gpage-panel')) p.hidden = p.dataset.tab !== 'runs';
+  if (root.__onTab) root.__onTab('runs');
+  return card;
+}
+
+/** R-po-1 (D4): put `node` first in `panel`, right after an in-panel status card when there is one. A no-op when it is
+ *  already there, so a repaint moves nothing. With no card in the panel (flag off) it is today's prepend. */
+function placeTop(panel, node) {
+  const anchor = panel.querySelector(':scope > .gpage-card');
+  if (anchor) { if (anchor.nextElementSibling !== node) anchor.after(node); return; }
+  if (panel.firstElementChild !== node) panel.prepend(node);
 }
 
 /** Slice 6 (D13): "Mark and ship", the bar's primary while a mark is open, just before `.gpage-actions`. Created and
@@ -196,8 +236,9 @@ export function syncMarkShip(root, on) {
 const ORDER_HINT = 'A run sits to the right of every run it builds on. While a run is held back, only the links holding it are drawn; once none is, every link is drawn faint.';
 let orderIds = 0;
 
-/** Slice 12 (D9): the Runs tab's stop list, the Chat card's component (stop-list.mjs), the panel's first child. It is made
- *  only once a line is listed, then kept (painted empty and hidden), and put back on top when Show order prepends itself. */
+/** Slice 12 (D9): the Runs tab's stop list, the Chat card's component (stop-list.mjs), the panel's first child (after the
+ *  status card in the feature layout). It is made only once a line is listed, then kept (painted empty and hidden), and
+ *  put back on top when Show order places itself. */
 function syncStopList(root, lines, stopDeps) {
   const panel = root.querySelector('.gpage-panel[data-tab="runs"]');
   let list = panel.querySelector(':scope > ol.chat-rc-stops');
@@ -206,7 +247,7 @@ function syncStopList(root, lines, stopDeps) {
     list = el(root.ownerDocument, 'ol', 'chat-rc-stops');
     list.setAttribute('aria-label', 'Open stops');
   }
-  if (panel.firstElementChild !== list) panel.prepend(list);
+  placeTop(panel, list);
   paintStopList(root.ownerDocument, list, lines, stopDeps);
 }
 
@@ -249,7 +290,7 @@ function buildShowOrder(root, panel) {
   });
   bar.append(t);
   node.append(bar, body);
-  panel.prepend(node);
+  placeTop(panel, node);
   return node;
 }
 
@@ -337,12 +378,12 @@ export function paintGroupPage(root, view, deps) {
   root.__onAction = deps.onAction;
   root.__onMore = deps.onMore || null;
   root.__onMarkShip = deps.onMarkShip || null;
-  // Slice 6 (D6, D7): in the feature layout, Log is offered at every level, Cost exists, and the old Overview address
-  // opens Requirements (it holds the Ship card). The tab is resolved first: the status line reads it (D15).
+  // Slice 6 (D6, D7): in the feature layout, Log is offered at every level and Cost exists. R-po-1 (D5): the old
+  // Overview address opens the first tab, which reads Overview there. The tab is resolved first: the status line reads it (D15).
   const layout = !!view.requirements;
   const offered = (id) => (layout ? id !== 'overview'
     : (id !== 'overview' || !!view.overview) && (id !== 'logs' || !!view.logs) && id !== 'requirements' && id !== 'cost');
-  const want = layout && view.tab === 'overview' ? 'requirements' : view.tab;
+  const want = layout && view.tab === 'overview' ? 'runs' : view.tab;
   const tab = (GROUP_TABS.some(([id]) => id === want) || want === 'requirements' || want === 'cost') && offered(want) ? want : 'runs';
   const title = root.querySelector('.gpage-title');
   title.textContent = row.title;

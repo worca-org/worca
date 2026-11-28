@@ -295,7 +295,7 @@ Overview, Decisions and Logs tabs; the feature's log, actions and Ship block sit
 under Overview, and the open step's card sits in the page's status card. Saved
 notes show on the feature's chat card. The step card itself is the same on the run
 page, in Chat and on the group page. With small runs on, a marked feature's page has
-Runs, Requirements, Decisions, Cost and Log tabs instead (see "The feature page" below).
+Overview, Requirements, Decisions, Cost and Log tabs instead, directly under the title (see "The feature page" below).
 With small runs on, a run's stop (Plan approval,
 a failed plan check, Split, Verifier gaps) draws the same card, with the same
 actions, on the feature's card in Chat, on the group page, on the run page and in
@@ -875,15 +875,16 @@ A feature started without a chat has no feature card, so both texts say to answe
   answer controls. With the flag on, a feature no chat started gets no chat card: its waiting line reads "Ship card
   comes when all 5 runs are done, on this page.", Chat home's Answer on one of its runs, or on its Verifier's question,
   opens its feature page, and the run panel's Prototype stop links "Answer it on the feature page".
-- **The feature page**: Runs, Requirements (each with its owner run or confirming role, and its status) and Decisions
-  with the Effort line, and Show order on its Runs tab. Its run rows are one line with the same short words as the card and the Runs list ("waiting for
+- **The feature page**: Overview (the status card, then the runs), Requirements (each with its owner run or confirming
+  role, and its status) and Decisions with the Effort line, and Show order on its Overview tab. Its run rows are one line with the same short words as the card and the Runs list ("waiting for
   you", "waits for run 8", "done"). Its head button reads "Create N PRs" and follows the Ship card: until the
   feature is ready to ship (the Verifier still checks, or waits for your answer) and while the ledger blocks it, it is
   off and the status line says why. An open stop shows its own head and primary, and the page offers no Re-plan beside
   it; the Verifier's stop is asked here too.
-  Its tabs read Runs, Requirements, Decisions, Cost, Log, at every UI level. The Ship card sits at the top of
-  Requirements, above the requirement folds, with the feature's actions under them; the old `#feature/…/overview`
-  address opens Requirements. While a mark is open (the feature is ready to ship and a confirmed requirement still waits
+  Its tabs read Overview, Requirements, Decisions, Cost, Log, at every UI level, directly under the title. The status
+  card is the first thing in Overview, with the open stops, Show order, the runs and the Ship line under it;
+  `#feature/…/runs` and the old `#feature/…/overview` address open Overview too. The Ship card sits at the top of
+  Requirements, above the requirement folds, with the feature's actions under them. While a mark is open (the feature is ready to ship and a confirmed requirement still waits
   for its mark or a reason), the page bar shows **Mark and ship**: it opens Requirements, scrolls to the Ship card and
   focuses it. Log holds the per-run "Open logs" rows (Expert only) and then the step log, the lines the card's log
   shows ("No steps yet." before the first). The Cost tab lists each run with its cost: Planning, each numbered run,

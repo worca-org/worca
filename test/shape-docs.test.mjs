@@ -184,10 +184,11 @@ test('s10: a Show order part before Off names the Runs tab, 5 runs, plain chain,
     'one sentence says it is not on the Chat card or the Runs sidebar');
 });
 
-test('s10: the feature page bullet of "The four places" names Show order on its Runs tab', () => {
+// R-po-1: the marked feature page's first tab, which holds the runs and Show order, reads Overview.
+test('s10: the feature page bullet of "The four places" names Show order on its Overview tab', () => {
   const bullet = smallPart('The four places').split(/ - \*\*/).find((b) => b.startsWith('The feature page**')) || '';
   assert.ok(bullet, 'the feature page bullet');
-  assert.deepEqual(missing(bullet, [/Show order[^.]*Runs tab/]), []);
+  assert.deepEqual(missing(bullet, [/Show order[^.]*Overview tab/]), []);
 });
 
 test('s10 closing (R-rel-1): Small runs describes next and no word, the open stop list, the link marks and Show order', () => {
@@ -328,9 +329,25 @@ test('design system lists .shipit-prs-carried and .ask-shipcard-carried', () => 
 // Feature page slice 6 (R-ux-3, R-arch-2): the five tabs, Mark and ship, and the Cost tab with the Verifier.
 test('feature page guide: the five tabs in order, the Ship card on Requirements, the step log in Log, and Mark and ship', () => {
   const doc = flat(read('shape-it-first.md'));
-  assert.deepEqual(missing(doc, [/Runs, Requirements, Decisions, Cost(?:,| and) Log\b/, 'Mark and ship',
+  assert.deepEqual(missing(doc, [/Overview, Requirements, Decisions, Cost(?:,| and) Log\b/, 'Mark and ship',
     /Ship card[^.]*(?:top of|first)[^.]*Requirements|Requirements[^.]*Ship card[^.]*(?:top|first)|Ship card[^.]*Requirements[^.]*(?:top|first)/i,
     /step log/i]), []);
+});
+
+// R-po-1: Overview is the first tab, the status card opens it, and the old addresses land there.
+test('feature page guide: the status card sits first in Overview, and no stale tab list or overview address remains', () => {
+  const doc = flat(read('shape-it-first.md'));
+  assert.deepEqual(missing(doc, [/status card is (?:the )?first[^.]*Overview|Overview[^.]*(?:opens|starts) with the (?:page's )?status card/i,
+    /#feature\/[^`]*\/overview/]), []);
+  assert.doesNotMatch(doc, /Runs, Requirements, Decisions/);
+  assert.doesNotMatch(doc, /overview` address opens Requirements/);
+});
+
+test('design system: the marked feature page\'s tabs sit under the title, Overview first with the status card inside', () => {
+  const doc = flat(read('design-system.md'));
+  assert.deepEqual(missing(doc, [/Overview, Requirements, Decisions, Cost(?:,| and) Log\b/, /tabs[^.]*under the title/i,
+    /status card[^.]*(?:inside|in) (?:the )?Overview|Overview[^.]*(?:opens|starts) with the (?:page's )?status card/i]), []);
+  assert.doesNotMatch(doc, /Runs, Requirements, Decisions, Cost/);
 });
 
 test('feature page guide: the Cost tab counts each Verifier round once and marks a failed or stopped one', () => {
