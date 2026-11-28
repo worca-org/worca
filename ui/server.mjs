@@ -4185,10 +4185,10 @@ async function fireTicket(ticket) {
   const combine = await sliceCombineGate(ticket, own, combineGateDeps); if (combine) return combine;   // small runs: a clash holds it
   // Every occurrence of a series needs its own feature branch: the local date, plus the time
   // when the series runs several times a day — except a run on its source branch, which has
-  // none of its own (the server ignores featureBranch for it).
+  // none of its own (the server ignores featureBranch for it). A Run now extra stamps to the second (#1486).
   if (ticket.scheduleId && body.sameAsSource !== true && typeof body.featureBranch === 'string' && body.featureBranch.trim()) {
     const s = getSchedule(ticket.scheduleId);
-    const stamp = s && s.rule && s.tz ? occurrenceStamp(Date.parse(ticket.runAt), s.rule) : ticket.runAt.slice(0, 10).replace(/-/g, '');
+    const stamp = occurrenceStamp(Date.parse(ticket.runAt), s && s.rule && s.tz ? s.rule : { tz: 'UTC' }, { extra: !!ticket.extraRun });
     body.featureBranch = `${body.featureBranch.trim()}-${stamp}`;
   }
   // A "Run now" click names its clicker for this one firing (scheduleVerb records it).
@@ -4423,7 +4423,7 @@ const BRANCH_SETTLED = new Set(['done', 'stopped', 'error', 'interrupted']);
 //   verb 'patch'     a ticket: { scheduledFor?, ifMissed?, graceMin? }
 //                    a series: { title?, rule?, overlap?, maxFailures?, ifMissed?, graceMin? }
 //   verb 'delete'    cancel a one-off ticket, or delete a series
-//   verb 'run-now'   start a ticket now, or one extra occurrence of a series
+//   verb 'run-now'   start a ticket now, or one extra run of a series (not an occurrence)
 //   verb 'pause' | 'resume' | 'skip-next'   a series only
 async function scheduleVerb(verb, id, body = {}, { by = null } = {}) {
   const found = findScheduleItem(id);

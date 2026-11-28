@@ -146,6 +146,19 @@ export function createSchedulesView({ tabsHost = null, feedHost, onceHost, repea
     await load();
   }
 
+  // #1482: one click, one run or one skip. A series whose Run now or Skip next request is in flight keeps
+  // both buttons disabled until the request and the reload after it finish — across repaints too (the
+  // server's schedules-changed event reloads the list mid-request) — and a click meanwhile is ignored.
+  // A local server finishes before a double click's second click lands, so that click (`detail` 2+, the
+  // browser's count of a double click's clicks) is ignored as well.
+  const busy = new Set();
+  async function holdSeries(e, id, run) {
+    if (e.detail > 1 || busy.has(id)) return;
+    busy.add(id);
+    paintList();
+    try { await run(); } finally { busy.delete(id); paintList(); }
+  }
+
   // ── rows ───────────────────────────────────────────────────────────────────
   // Who made / last changed it (step 2's display rule lives in app.js: deps.personLabel/personShown
   // return '' unless the deployment has per-person sign-ins; 'you' for the viewer).
@@ -299,14 +312,15 @@ export function createSchedulesView({ tabsHost = null, feedHost, onceHost, repea
 
     const acts = h('div', { class: 'sched-acts' });
     if (!ended) {
-      const runNow = h('button', { type: 'button', class: 'btn btn-sm', text: 'Run now', title: 'Start one extra run now. The schedule itself does not shift' });
-      runNow.addEventListener('click', () => act(async () => {
+      const held = busy.has(s.id);
+      const runNow = h('button', { type: 'button', class: 'btn btn-sm', text: 'Run now', title: 'Start one extra run now. The schedule itself does not shift', disabled: held });
+      runNow.addEventListener('click', (e) => holdSeries(e, s.id, () => act(async () => {
         const out = await api('POST', `/api/schedules/${s.id}/run-now`);
         if (out.status === 'failed') throw new Error(out.failReason || 'The run could not be started.');
         if (out.status === 'fired' && deps.openRun) deps.openRun({ runId: out.runId });
-      }, 'Run started', 'start the run now'));
-      const skip = h('button', { type: 'button', class: 'btn btn-sm', text: 'Skip next', hidden: paused });
-      skip.addEventListener('click', () => act(() => api('POST', `/api/schedules/${s.id}/skip-next`), 'Next run skipped'));
+      }, 'Run started', 'start the run now')));
+      const skip = h('button', { type: 'button', class: 'btn btn-sm', text: 'Skip next', hidden: paused, disabled: held });
+      skip.addEventListener('click', (e) => holdSeries(e, s.id, () => act(() => api('POST', `/api/schedules/${s.id}/skip-next`), 'Next run skipped')));
       const edit = h('button', { type: 'button', class: 'btn btn-sm', text: 'Edit' });
       edit.addEventListener('click', async () => {
         const res = await openScheduleSheet({ mode: 'series', runTitle: s.title || '', defaults: model.defaults, initial: { rule: s.rule, overlap: s.overlap, maxFailures: s.maxFailures, ifMissed: s.ifMissed, graceMin: s.graceMin } });

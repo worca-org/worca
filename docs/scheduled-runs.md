@@ -48,7 +48,7 @@ another system is referenced, and read when the run starts.
 | External task (plugin source, e.g. a GitHub issue) | reference only | fetched through `getTask`, as every run does; network / rate-limit / timeout errors retry with backoff inside the grace window, anything else fails at once |
 | Workflow, guardrail set | validated, id stored | validated again, current definition used |
 | Source branch | ref validated | worktree cut from the tip at start |
-| Feature branch | name stored | a series appends `-YYYYMMDD` (plus `-HHMM` when it runs several times a day) so each occurrence has its own branch |
+| Feature branch | name stored | a series appends `-YYYYMMDD` (plus `-HHMM` when it runs several times a day) so each occurrence has its own branch; a *Run now* run appends `-YYYYMMDD-HHMMSS`, so it does not share an occurrence's branch, nor an earlier *Run now*'s |
 | Models, run config, tools | — | resolved in preflight, as today |
 | Total cost budget | warning only | enforced; a blocked budget fails the ticket |
 
@@ -152,7 +152,7 @@ moves past the gap; one that occurs twice fires once.
 - The time range cannot cross midnight: use two schedules or a `times` list.
 - Around a daylight-saving change a sub-daily slot that does not exist has no run, and a
   repeated hour runs once. A once-a-day time still moves past the gap.
-- `until` is the last local date (all its slots run); `count` counts runs.
+- `until` is the last local date (all its slots run); `count` counts the series' own runs (a *Run now* run is extra and does not count).
 
 - **Overlap** (`skip` · `queue` · `start`): what to do when the previous occurrence is
   still starting, running or pausing. `queue` holds one occurrence until the previous
@@ -162,7 +162,9 @@ moves past the gap; one that occurs twice fires once.
   and a paused run do not; a successful run resets it. At the limit the schedule
   pauses itself and says so. Every failure is reported either way.
 - Editing a schedule **replaces** its pending occurrence. *Run now* adds one extra
-  occurrence; the series does not shift.
+  run; the series does not shift, and the extra run does not count towards a `count` end.
+  A planned run started before its time (`worca schedule run-now` with that run's own id)
+  is that occurrence: it counts, and the next run is the one after it.
 
 The rule maths, the sentence ("Every weekday at 02:00", "Every 15 minutes, 09:00–18:00, weekdays",
 "Every day at 09:00, 13:00 and 17:00") and the parsers live in
