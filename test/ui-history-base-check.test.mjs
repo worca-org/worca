@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { settle, go, click, ok, fail, deliverRows, ROW, DETAIL, KEY, detailOn, historyFetch } from './helpers/history-detail-boot.mjs';
 import { minLevelFor } from '../ui/public/ui-level.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
 
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: historyFetch() });
 const openDetailPage = detailOn(app).detail;
@@ -72,6 +73,8 @@ test('conflicts: the pill, the files and both Resolve buttons; no Update branch'
   assert.equal(shown(btn(li, 'hd-base-terminal')), true);
   assert.equal(shown(btn(li, 'hd-base-recheck')), false, 'the check runs on open: no Re-check here');
   assert.ok(['btn', 'btn-sm'].every((c) => btn(li, 'hd-base-pipeline').classList.contains(c)), 'the house small button');
+  assertRunIcon(btn(li, 'hd-base-pipeline'), 'Resolve in a pipeline');
+  for (const other of ['hd-base-terminal', 'hd-base-update', 'hd-base-recheck']) assertNoRunIcon(btn(li, other));
 });
 
 test('an open PR: no Resolve in a pipeline here (its Overview row has Resolve); the terminal stays', async () => {

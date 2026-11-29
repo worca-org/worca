@@ -59,7 +59,7 @@ import { createTagInput, fetchTagVocabulary, createTagRulesLine } from './tag-in
 import { INTENTS, splitIntentLead } from './chat/intent.mjs';
 import { homeIcon } from './chat/home-icons.mjs';
 import { NO_PROJECT_LABEL, scopeFromContext, scopeKind, scopeIcon, kindChip, projectKind } from './chat/scope-ui.mjs';
-import { icon, ICONS as ICON_NAMES } from './icons.mjs';
+import { icon, ICONS as ICON_NAMES, runIcon, setRunButton } from './icons.mjs';
 import { withoutChips } from './ask-page-chips.mjs';
 import { sideSuggestions } from './ask-side-suggest.mjs';
 import { makeSwitch } from './switch.mjs';
@@ -5029,7 +5029,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       btn.disabled = false;   // the flip frame re-renders the card on success
     };
     const target = series ? block.scheduleId : block.runId;
-    const runNow = make('button', 'btn btn-sm btn-quiet ask-card-not-now', 'Run now');
+    const runNow = make('button', 'btn btn-sm btn-quiet ask-card-not-now');
+    setRunButton(runNow, 'Run now');
     runNow.type = 'button';
     runNow.addEventListener('click', () => call('POST', `/api/schedules/${target}/run-now`, runNow));
     const cancel = make('button', 'btn btn-sm btn-quiet ask-card-not-now', series ? 'Delete schedule' : 'Cancel schedule');
@@ -5466,6 +5467,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const destructive = card.action === 'cancel' || card.action === 'delete';
       const apply = btn(destructive ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary', SC_APPLY_LABEL[card.action] || 'Apply', 'data-ask-sc-apply',
         card.action === 'run_now' ? null : WF_ICO.save);
+      if (card.action === 'run_now') setRunButton(apply, 'Run now');
       apply.addEventListener('click', () => postCard(block, rootEl, { state: 'applied' }, apply));
       actions.append(make('span', 'ask-card-actions-spacer'), decline, apply);
       rootEl.appendChild(actions);
@@ -6330,7 +6332,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
     // footer
     const foot = make('footer', 'ask-rp-foot');
-    const openNp = make('button', 'link-btn ask-card-open-np', '↗ Open in New run');
+    const openNp = make('button', 'link-btn ask-card-open-np');
+    setRunButton(openNp, 'Open in New run');
     openNp.type = 'button';
     openNp.setAttribute('data-ask-card-open-np', '');
     openNp.dataset.minLevel = 'advanced';
@@ -6344,10 +6347,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const startBtn = make('button', 'btn btn-sm btn-primary');
     startBtn.type = 'button';
     startBtn.setAttribute('data-ask-card-start', '');
-    const play = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');   // filled, unlike svgIcon's stroked glyphs
-    play.setAttribute('viewBox', '0 0 24 24'); play.setAttribute('fill', 'currentColor'); play.setAttribute('aria-hidden', 'true');
-    const playPath = doc.createElementNS('http://www.w3.org/2000/svg', 'path'); playPath.setAttribute('d', 'M6 4l14 8-14 8V4Z');
-    play.appendChild(playPath); startBtn.appendChild(play);
+    const play = runIcon(doc);   // not setRunButton: the label stays a text node, which the relabels below rewrite
+    startBtn.appendChild(play);
     startBtn.appendChild(doc.createTextNode('Start run'));
     // A proposal Ask Worca scheduled starts at its (possibly changed) time; any other starts now.
     startBtn.addEventListener('click', () => startCard(block, rootEl, local, local.schedulePick || null));
@@ -6388,7 +6389,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       play.replaceWith(svgIcon(CLOCK_ICO, 13, 2.2));
       startBtn.lastChild.textContent = 'Schedule';
       startBtn.setAttribute('data-ask-card-schedule-go', '');
-      laterBtn.textContent = 'Start now';
+      setRunButton(laterBtn, 'Start now');
       laterBtn.title = 'Start this run now instead';
       laterBtn.setAttribute('data-ask-card-start-now', '');
       laterBtn.addEventListener('click', () => startCard(block, rootEl, local));

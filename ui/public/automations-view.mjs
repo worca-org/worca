@@ -5,7 +5,7 @@
 // app.js owns the fetches and the dialogs; this module only renders and calls back. Every string from GitHub or Azure
 // DevOps (titles, logins) goes through textContent.
 import { makeSwitch } from './switch.mjs';
-import { icon } from './icons.mjs';
+import { icon, setRunButton } from './icons.mjs';
 import { toggleMenu } from './workflows/menu.mjs';
 import { VIEW_PR_LABEL, VIEW_PRS_LABEL } from './ship-words.mjs';
 
@@ -165,7 +165,7 @@ function waitingSection(doc, queue = [], cb = {}, { names = null } = {}) {
     if (e.reason === 'daily-cap') line.title = DAILY_WAIT_TIP;
     row.append(top, line);
     const acts = h(doc, 'div', 'pl-actions');
-    if (cb.onStartNow) acts.append(btn(doc, 'Start now', 'btn btn-sm', () => cb.onStartNow(e)));
+    if (cb.onStartNow) acts.append(setRunButton(btn(doc, '', 'btn btn-sm', () => cb.onStartNow(e)), 'Start now'));
     if (cb.onRemoveQueued) acts.append(btn(doc, 'Remove', 'btn btn-sm', () => cb.onRemoveQueued(e)));
     if (acts.childNodes.length) row.append(acts);
     sec.append(row);
