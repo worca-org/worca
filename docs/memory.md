@@ -54,8 +54,12 @@ name, a one-line description of when it matters, and optional `paths` so it
 loads only when a matching file is read. Worca stamps the source and the date.
 Click **Save** to keep your edit, or **Delete** to remove the file.
 
-The **History** card keeps a snapshot of every write. Click **Restore** on a
-snapshot to go back to it. History shows from the **Expert** level. The health card, with its
+The **History** card lists snapshots of the scope. Each one holds every file
+the scope had just before a change. Click **Restore** on a snapshot to put the
+whole scope back as it was then: files added since are removed, and the others
+get the text they had then. Worca takes a snapshot of the current files first,
+so you can restore that one to go forward again.
+History shows from the **Expert** level. The health card, with its
 **Defragment** button, also shows from Expert, except that an overdue or failing store always shows it.
 
 ## What runs write
@@ -80,11 +84,20 @@ needed. The secret check still runs first and stops a push that holds a secret.
 A project whose team memory is set to **Team: team notes only** does not load
 its other local notes into runs. A run that writes a note with the name of one
 of them replaces it, and the run's log says so in one line. With team memory on,
-that note is then shared with the team. Click **Restore** in **History** to
-bring back the note it replaced.
+that note is then shared with the team. The note it replaced is kept in a
+**History** snapshot.
 
-**History** keeps the last 20 snapshots of each scope. Click **Restore** on one
-to bring back a note a run replaced or removed.
+**History** keeps the last 20 snapshots of each scope. Each step of a run that
+changes a note takes one first, so a note the run replaced or removed is in that
+snapshot. **Restore** does not bring back one note: it puts the whole scope
+back, so the notes written since that snapshot are removed too.
+
+To get one note back and keep the rest, open its file in the snapshot's folder
+on the machine that runs Worca, paste the text into the note and click **Save**.
+The folder is `memory/.history/global/<snapshot>/` for Global and
+`memory/.history/projects/<projectKey>/<snapshot>/` for a project, under
+`~/.worca-cc` by default ([storage.md](storage.md)). Hover a row in **History**
+to see the snapshot's name.
 
 A scope that is full (50 files by default) refuses a run's new notes until you
 defragment it. Changes and removals of existing notes still go in. The health

@@ -19349,7 +19349,7 @@ function createMemoryController({ host, msgEl, scopeKey, hostProject = null, nav
     if (!name) return;
     const ok = await confirmModal({
       title: 'Delete memory file',
-      message: `Delete “${name}.md”? A snapshot stays in this scope's History, so it can be restored.`,
+      message: `Delete “${name}.md”? A snapshot stays in this scope's History. Restoring it puts the whole scope back as it is now, not only this file.`,
       confirmLabel: 'Delete', danger: true,
     });
     if (!ok) return;

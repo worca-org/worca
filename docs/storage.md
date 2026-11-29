@@ -152,6 +152,8 @@ project's working tree, so nothing is ever committed to your repo.
     repos/<owner~repo>/                  git worktree of the project repo, detached at origin/worca-policy
     locks/<owner~repo>.lock              cross-process lock for enable / follow / publish
   memory/                               agent memory notes: global/ and projects/<projectKey>/
+    .history/<scope>/<snapshot>/        the Memory page's History: the last 20 snapshots of a scope (`global` or
+                                        `projects/<projectKey>`), each a copy of every note it had just before a change
   team-memory/                          team memory (phases 1a and 1b; projects/ only for projects with memory.team on)
     projects/<projectKey>/
       team.json                         last fetched snapshot of origin/worca-memory (what runs and chats load)

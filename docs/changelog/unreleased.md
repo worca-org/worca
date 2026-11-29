@@ -11,7 +11,7 @@ After each step of a run on this machine, the notes its agents added, changed or
 
 A run in a sandbox (Docker or E2B) still proposes its notes. They wait under **Waiting for approval** on the Memory page, with the proposals older runs left, and you approve or reject each one as before.
 
-History keeps the last 20 snapshots of each scope, so **Restore** brings back a note a run replaced or removed. A full scope refuses new notes until a defragment, and a repeating schedule can run the defragment with no one there.
+History keeps the last 20 snapshots of each scope, and each step of a run that changes a note takes one first. **Restore** puts the whole scope back as it was at a snapshot, so it also removes the notes written since. A full scope refuses new notes until a defragment, and a repeating schedule can run the defragment with no one there.
 
 Chips: Memory · Runs · Team memory
 

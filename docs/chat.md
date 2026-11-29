@@ -205,8 +205,9 @@ File paths and web links in answers, and the assistant's own tab tools, open in 
 ## Memory
 
 Say "remember …" or state a lasting preference, and Ask saves it to Worca's memory. Global memory is for how you
-work. Project memory is for facts about one repository. Pipeline agents load the same memory. You can view, edit,
-delete or restore it on Settings › **Memory** and on a project's **Memory** tab. More in [Memory](memory.md).
+work. Project memory is for facts about one repository. Pipeline agents load the same memory. You can view, edit or
+delete a note, and restore an earlier snapshot of the notes, on Settings › **Memory** and on a project's **Memory**
+tab. More in [Memory](memory.md).
 
 - A run loads memory as it was when the run started, and a resume loads that same set. Each step records which set
   it loaded (a sha256 in the step record; the files are in the run's `memory.json`).
