@@ -15,11 +15,13 @@ const model = (id, state, summary) => ({ kind: 'card', id, state, card: { type: 
 const row = (id, seq, role, text, blocks = [], over = {}) => ({ id, threadId: TID, seq, role, text, blocks, status: role === 'user' ? null : 'done', createdAt: AT, ...over });
 const CHAT = () => [
   row('askm_u0000001', 1, 'user', 'Run the tests'),
-  row('askm_00000001', 2, 'assistant', 'ok then', [model('card_000000aa', 'proposed', 'Add a model'), cmd(1), cmd(2), model('card_000000bb', 'declined', 'Not that one')]),
+  row('askm_00000001', 2, 'assistant', 'ok then', [model('card_000000aa', 'proposed', 'Add a model'), cmd(1), cmd(2),
+    model('card_000000ab', 'applied', 'Save a model'), model('card_000000bb', 'declined', 'Not that one')]),
   row('askm_u0000002', 3, 'user', 'And again'),
   row('askm_00000002', 4, 'assistant', '', [{ kind: 'notice', text: 'The endpoint was unreachable.', errorClass: 'network' }], { status: 'error' }),
 ];
-const LABELS = ['Run the tests, You · 2m ago', 'step 1, 2 commands', 'Add a model, Proposed', 'And again, You · 2m ago', 'The endpoint was unreachable., Failed · 2m ago'];
+const LABELS = ['Add a model, Proposed', 'Save a model, Proposal', 'The endpoint was unreachable., Failed · 2m ago'];
+const cards = (c) => [...c.doc.querySelectorAll('.ask-transcript-col .ask-card:not(.ask-cmd)')];
 
 const opened = [];
 afterEach(() => { for (const c of opened.splice(0)) { try { c.panel.destroy(); } catch { /* gone */ } c.window.close(); } });
@@ -67,11 +69,11 @@ async function openAnchors({ messages = CHAT(), threadOver = {}, deps = {}, flag
   return { ...ctx, geo, t, $, track, ticks, labels, push, start, press, settle };
 }
 
-test('anchors follow transcript order: user rows, command stacks, cards, the failed reply; declined drop off', async () => {
+test('anchors are the events, in transcript order: cards and the failed reply; no message, command or declined card', async () => {
   const c = await openAnchors();
   assert.equal(c.track().hidden, false);
   assert.deepEqual(c.labels(), LABELS);
-  assert.deepEqual(c.ticks().map((b) => b.dataset.tone), ['you', 'other', 'wait', 'you', 'fail']);
+  assert.deepEqual(c.ticks().map((b) => b.dataset.tone), ['wait', 'ok', 'fail']);
   c.panel.onHello([]);                                              // a structural repaint
   await c.settle();
   assert.equal(c.track().parentNode, c.$('.chat-convo'), 'the track stays in the conversation, never in the column');
@@ -79,30 +81,20 @@ test('anchors follow transcript order: user rows, command stacks, cards, the fai
   assert.deepEqual(c.labels(), LABELS);
 });
 
-for (const summaries of [true, false]) {
-  test(`a command stack and a failed reply jump to what shows them (summaries ${summaries ? 'on' : 'off'})`, async () => {
-    const c = await openAnchors({ flags: { commandSummaries: summaries } });
-    c.ticks()[1].click();
-    assert.equal(c.geo.jumps.at(-1).el, summaries ? c.$('.ask-cmd-group') : c.$('.ask-card.ask-cmd'));
-    c.ticks()[4].click();
-    assert.equal(c.geo.jumps.at(-1).el, c.$('.ask-notice'));
-    c.ticks()[0].click();
-    assert.equal(c.geo.jumps.at(-1).el, c.$('.ask-msg-user'));
-  });
-}
-
-test('an unclassified failed reply anchors on its error line', async () => {
-  const c = await openAnchors({ messages: [row('askm_u0000001', 1, 'user', 'Go'), row('askm_00000001', 2, 'assistant', '', [], { status: 'error' })] });
-  assert.deepEqual(c.labels(), ['Go, You · 2m ago', 'This turn ended with an error., Failed · 2m ago']);
+test('a tick jumps to what shows its event: the card, or the failed reply\'s notice', async () => {
+  const c = await openAnchors();
   c.ticks()[1].click();
-  assert.equal(c.geo.jumps.at(-1).el, c.$('.ask-error-line'));
+  assert.equal(c.geo.jumps.at(-1).el, cards(c)[1]);
+  c.ticks()[2].click();
+  assert.equal(c.geo.jumps.at(-1).el, c.$('.ask-notice'));
 });
 
-test("a command's end re-tones its tick, in full mode too", async () => {
-  const c = await openAnchors({ flags: { commandSummaries: false } });
-  c.panel.pushServerFrame({ type: 'ask-command', threadId: TID, command: { blockId: 't-0000000002:2', status: 'done', exitCode: 1, tail: '' } });
-  c.flush();
-  assert.equal(c.ticks()[1].dataset.tone, 'fail');
+test('an unclassified failed reply anchors on its error line', async () => {
+  const c = await openAnchors({ messages: [row('askm_00000001', 1, 'assistant', 'ok', [model('card_000000aa', 'proposed', 'Add a model')]),
+    row('askm_00000002', 2, 'assistant', '', [], { status: 'error' })] });
+  assert.deepEqual(c.labels(), ['Add a model, Proposed', 'This turn ended with an error., Failed · 2m ago']);
+  c.ticks()[1].click();
+  assert.equal(c.geo.jumps.at(-1).el, c.$('.ask-error-line'));
 });
 
 test('dock host and design threads draw no track', async () => {
@@ -122,8 +114,9 @@ test('dock host and design threads draw no track', async () => {
   assert.equal(d.press(']').defaultPrevented, false);
 });
 
-test('a new chat, and a chat with fewer than 2 anchors, draw no track', async () => {
-  const c = await openAnchors({ messages: [row('askm_u0000001', 1, 'user', 'Only me')] });
+test('a new chat, and a chat with fewer than 2 events, draw no track', async () => {
+  const c = await openAnchors({ messages: [row('askm_u0000001', 1, 'user', 'Go'), row('askm_u0000002', 2, 'user', 'And again'),
+    row('askm_00000001', 3, 'assistant', 'ok', [cmd(1), model('card_000000aa', 'proposed', 'Add a model')])] });
   assert.equal(c.track().hidden, true);
   const d = await openAnchors();
   d.panel.open({ threadId: null });
@@ -164,20 +157,18 @@ test('a wheel over the track scrolls the transcript as the reader\'s own scroll'
 test('the jump focuses and highlights for 1.2s', async (t) => {
   const c = await openAnchors();
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const target = c.$('.ask-msg-user');
-  target.setAttribute('data-ask-enter', '');
+  const target = cards(c)[0];
   c.ticks()[0].click();
   assert.equal(c.doc.activeElement, target);
   assert.equal(target.getAttribute('tabindex'), '-1');
   assert.deepEqual(c.geo.jumps.at(-1).opts, { block: 'center', behavior: 'smooth' });
   assert.equal(target.classList.contains('chat-anchor-hit'), true);
-  assert.equal(target.hasAttribute('data-ask-enter'), false, 'the row does not rise again when the ring goes');
   t.mock.timers.tick(1199);
   assert.equal(target.classList.contains('chat-anchor-hit'), true);
   t.mock.timers.tick(1);
   assert.equal(target.classList.contains('chat-anchor-hit'), false);
   c.ticks()[0].click();
-  c.ticks()[3].click();
+  c.ticks()[2].click();
   assert.equal(c.doc.querySelectorAll('.chat-anchor-hit').length, 1, 'one ring at a time');
 });
 
@@ -190,16 +181,18 @@ test('reduced motion jumps without a smooth scroll', async () => {
 
 test('] and [ step through the anchors', async () => {
   const c = await openAnchors();
-  const rows = () => c.geo.jumps.map((j) => j.el);
-  c.geo.top = 0;                                                    // the middle of the view is 100px down
-  assert.equal(c.press('[').defaultPrevented, true);
+  Object.defineProperty(c.t, 'clientHeight', { value: 5000, configurable: true });   // every event on screen
+  c.geo.top = 0;
+  const order = [...cards(c), c.$('.ask-notice')];
+  const last = () => c.geo.jumps.at(-1).el;
+  c.ticks()[1].click();
   assert.equal(c.press(']').defaultPrevented, true);
-  assert.equal(rows().length, 2);
-  const order = [c.$('.ask-msg-user'), c.$('.ask-card.ask-cmd'), c.$('.ask-card:not(.ask-cmd)')];
-  assert.ok(order.includes(rows()[0]));
-  assert.equal(order.indexOf(rows()[1]), order.indexOf(rows()[0]) + 1, '] goes one anchor on from the last jump');
+  assert.equal(last(), order[2], '] goes one event on from the last jump');
   assert.equal(c.press('[').defaultPrevented, true);
-  assert.equal(rows()[2], rows()[0], 'and [ one back');
+  assert.equal(last(), order[1]);
+  assert.equal(c.press('[').defaultPrevented, true);
+  assert.equal(last(), order[0]);
+  assert.equal(c.press('[').defaultPrevented, false, 'nothing before the first');
 });
 
 test('[ typed in the composer is not prevented and does not scroll', async () => {

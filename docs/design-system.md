@@ -753,17 +753,16 @@ the composer. A row rises in (`data-ask-enter`) only the first time the page sho
 never rises on its own. No part of a chat card is a pill; inner corners stay at or under the card's 8px.
 ### Chat anchors
 The Chat page's conversation has an anchor track (`ui/public/chat/anchors.mjs`, `ui/public/chat/chat-anchors.css`): a
-20px strip (`.chat-anchors`) just right of the text column that shows the chat's moments (your messages, and the cards
-that stand for work or ask for something) and jumps to them. It stays put while the transcript scrolls, and a wheel over
-it scrolls the transcript. It is hidden at
+20px strip (`.chat-anchors`) just right of the text column that shows the chat's events (the cards that stand for work
+or ask for something, and failed replies) and jumps to them. Your messages and commands are not events: they crowded the
+track. It stays put while the transcript scrolls, and a wheel over it scrolls the transcript. It is hidden at
 760px and below, where it would cover the column, and with fewer than 2 anchors; the side column and a design's chat
 have none. A 1px `--line-2` hairline carries a 3px band (`--ink-3`, half strength) for the part on screen. Ticks are
 placed by each anchor's offset in the transcript, never spread evenly; they show while the track is hovered or holds
-focus. A tick is a button named "name, line": 14×2px, 7px for your message, 20px on hover or focus. Its colour:
+focus. A tick is a button named "name, line": 14×2px, 20px on hover or focus. Its colour:
 
 | Anchor | Token |
 |---|---|
-| Your message | `--ink-3` |
 | Waiting for you | `--amber` |
 | Failed | `--red` |
 | Done | `--ink` |

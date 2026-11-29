@@ -10,7 +10,6 @@
 .chat-anchor{position:absolute;left:0;width:20px;height:10px;margin:-4px 0 0;padding:0;border:0;border-radius:var(--r-xs);background:transparent;cursor:pointer;opacity:0;transition:opacity .12s;}
 .chat-anchors:hover .chat-anchor,.chat-anchors:focus-within .chat-anchor{opacity:1;}
 .chat-anchor::before{content:"";position:absolute;top:4px;left:0;right:0;width:14px;height:2px;margin:0 auto;}
-.chat-anchor[data-tone="you"]::before{width:7px;background:var(--ink-3);}
 .chat-anchor[data-tone="wait"]::before{background:var(--amber);}
 .chat-anchor[data-tone="fail"]::before{background:var(--red);}
 .chat-anchor[data-tone="ok"]::before{background:var(--ink);}
@@ -24,13 +23,12 @@
 .chat-anchor-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 13px var(--sans);}
 .chat-anchor-line{font:400 12px var(--sans);color:var(--ink-2);}
 /* A jump rings its target and fades. The selectors outrank the chat's no-animation rule for cards. */
-.chat-convo .ask-msg .chat-anchor-hit,.chat-convo .ask-msg.chat-anchor-hit{box-shadow:0 0 0 2px var(--line-2);animation:chat-anchor-hit 1.2s ease-in forwards;}
-.chat-convo .ask-msg.chat-anchor-hit{border-radius:var(--r-card);}
+.chat-convo .ask-msg .chat-anchor-hit{box-shadow:0 0 0 2px var(--line-2);animation:chat-anchor-hit 1.2s ease-in forwards;}
 @keyframes chat-anchor-hit{from{box-shadow:0 0 0 2px var(--line-2);}to{box-shadow:0 0 0 2px transparent;}}
 @media (max-width:760px){
   .chat-anchors{display:none;}
 }
 @media (prefers-reduced-motion:reduce){
   .chat-anchor{transition:none;}
-  .chat-anchor-card,.chat-convo .ask-msg .chat-anchor-hit,.chat-convo .ask-msg.chat-anchor-hit{animation:none;}
+  .chat-anchor-card,.chat-convo .ask-msg .chat-anchor-hit{animation:none;}
 }

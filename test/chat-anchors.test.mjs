@@ -20,28 +20,9 @@ const runEl = (state, text) => node(`<div class="ask-card ask-rc"><div class="ru
 
 // ---- anchorOf ---------------------------------------------------------------------------------------------------
 
-test('anchorOf: user: the first non-empty line, collapsed; "You · time"; no state mark', () => {
-  const a = of({ kind: 'user', row: row({ id: 'u1', role: 'user', text: '\n\n  Fix   the\tlogin  \nsecond line' }), el: node() });
-  assert.deepEqual([a.key, a.kind, a.tone, a.name, a.line, a.label, a.mark],
-    ['u:u1', 'you', 'you', 'Fix the login', 'You · at t', 'Fix the login, You · at t', null]);
-  assert.equal(of({ kind: 'user', row: row({ role: 'user', text: '  ' }), el: node() }).name, 'Your message');
-  assert.equal(anchorOf({ kind: 'user', row: row({ role: 'user', text: 'x' }), el: node() }).line, 'You', 'no time, no dangling separator');
-});
-
-test('anchorOf: user: the name is the words the bubble shows, never the intent lead or the quoted block', async () => {
-  const { intentText } = await import('../ui/public/chat/intent.mjs');
-  const { formatQuotedMessage } = await import('../ui/public/pinpoint-model.mjs');
-  const name = (text) => of({ kind: 'user', row: row({ role: 'user', text }), el: node() }).name;
-  assert.equal(name(intentText('shape', 'A tea shop')), 'A tea shop');
-  assert.equal(name(formatQuotedMessage({ text: 'old words', src: 'Run' }, 'Why this?')), 'Why this?');
-  assert.equal(name(formatQuotedMessage({ text: 'old words' }, '')), 'Your message');
-});
-
-test('anchorOf: a synthetic row (a notice in a user row) is not an anchor, quiet or not', () => {
-  for (const quiet of [true, false]) {
-    const r = row({ role: 'user', text: 'The card was saved.', blocks: [{ kind: 'notice', synthetic: true, quiet, text: 'Saved' }] });
-    assert.equal(of({ kind: 'user', row: r, el: node() }), null);
-  }
+test('anchorOf: only events: your messages and commands are no anchors', () => {
+  assert.equal(of({ kind: 'user', row: row({ role: 'user', text: 'Fix the login' }), el: node() }), null);
+  assert.equal(of(cardItem(card('command', 'command', { command: 'npm test' }))), null);
 });
 
 test('anchorOf: run: tone follows .run-status data-state, line is its data-text', () => {
@@ -165,24 +146,11 @@ test('anchorOf: declined cards drop off, and so does a "Not now" run proposal', 
   }
 });
 
-test('anchorOf: commands: 1 command / 3 commands, named by the first, toned by the views', () => {
-  const cmd = (id, over = {}) => ({ kind: 'card', id, state: 'command', card: { type: 'command', blockId: id, command: `run ${id}`, summary: null, ...over } });
-  const item = (blocks, views) => ({ kind: 'commands', row: row(), blocks, views, el: node() });
-  const ok = { status: 'done', exitCode: 0 };
-  const one = of(item([cmd('c1')], [null]));
-  assert.deepEqual([one.key, one.kind, one.tone, one.name, one.line, one.mark], ['s:c1', 'commands', 'other', 'run c1', '1 command', null]);
-  const three = of(item([cmd('c1', { summary: 'Install' }), cmd('c2'), cmd('c3')], [ok, ok, ok]));
-  assert.deepEqual([three.name, three.line, three.tone, three.mark.state], ['Install', '3 commands', 'ok', 'ready']);
-  const failed = of(item([cmd('c1'), cmd('c2')], [ok, { status: 'done', exitCode: 1 }]));
-  assert.deepEqual([failed.tone, failed.mark.state], ['fail', 'failed']);
-  assert.equal(of(item([cmd('c1'), cmd('c2')], [ok, { status: 'running' }])).tone, 'other');
-});
-
 test('collectAnchors keeps document order and drops the nulls', () => {
   const items = [
-    { kind: 'user', row: row({ id: 'u1', role: 'user', text: 'one' }), el: node() },
+    cardItem(card('question', 'proposed', { question: 'one' })),
     cardItem(card('receipt', 'applied')),
-    cardItem(card('question', 'proposed', { question: 'two' })),
+    { kind: 'reply-error', row: row({ status: 'error', errorMessage: 'two' }), el: node() },
   ];
   assert.deepEqual(collectAnchors(items, { when }).map((a) => a.name), ['one', 'two']);
 });
@@ -254,7 +222,7 @@ test('stepTarget: the last jump leads while it is on screen, and the middle rule
 const opened = [];
 afterEach(() => { for (const t of opened.splice(0)) { t.track.destroy(); t.window.close(); } });
 
-/** A 1000px chat in a 200px scrollport, `offsets.length` user messages at `offsets` (content px). */
+/** A 1000px chat in a 200px scrollport, `offsets.length` proposals at `offsets` (content px). */
 function rig(offsets = [0, 300, 900], { winWidth = 1200, items = null } = {}) {
   const { window } = new JSDOM('<!doctype html><html><body></body></html>');
   const doc = window.document;
@@ -278,7 +246,7 @@ function rig(offsets = [0, 300, 900], { winWidth = 1200, items = null } = {}) {
   Object.defineProperty(scroller, 'scrollTop', { get: () => top, set: (v) => { writes.push(v); top = v; }, configurable: true });
   const msg = (offset, i) => {
     const el = column.appendChild(doc.createElement('div'));
-    const it = { kind: 'user', row: row({ id: `u${i}`, role: 'user', text: `message ${i}` }), el, offset };
+    const it = { kind: 'card', row: row(), block: { kind: 'card', id: `c${i}`, state: 'proposed', card: { type: 'model', summary: `change ${i}` } }, el, offset };
     el.getBoundingClientRect = () => rect(220, 102 + it.offset - top, 760, 20);
     return it;
   };
@@ -308,8 +276,8 @@ test('the track: a labelled group in the host with a hairline, a hidden band, na
   assert.equal(t.track.el.querySelector('.chat-anchors-band').getAttribute('aria-hidden'), 'true');
   assert.deepEqual([t.track.el.style.left, t.track.el.style.top, t.track.el.style.height], ['892px', '68px', '536px']);
   const ticks = t.ticks();
-  assert.deepEqual(ticks.map((b) => b.getAttribute('aria-label')), ['message 0, You · at t', 'message 1, You · at t', 'message 2, You · at t']);
-  assert.deepEqual(ticks.map((b) => [b.type, b.dataset.tone, b.dataset.key]), [['button', 'you', 'u:u0'], ['button', 'you', 'u:u1'], ['button', 'you', 'u:u2']]);
+  assert.deepEqual(ticks.map((b) => b.getAttribute('aria-label')), ['change 0, Proposed', 'change 1, Proposed', 'change 2, Proposed']);
+  assert.deepEqual(ticks.map((b) => [b.type, b.dataset.tone, b.dataset.key]), [['button', 'wait', 'c:c0'], ['button', 'wait', 'c:c1'], ['button', 'wait', 'c:c2']]);
   assert.deepEqual(ticks.map((b) => b.style.top), ['0px', `${Math.round(0.3 * 536)}px`, `${Math.round(0.9 * 536)}px`]);
   const cards = t.track.el.querySelectorAll('.pp-pop.chat-anchor-card');
   assert.equal(cards.length, 1);
@@ -343,12 +311,12 @@ test('hover keeps tick nodes, shows one card level with the tick and to its left
   const card = t.card();
   assert.equal(t.track.cardOpen(), true);
   assert.ok(card.classList.contains('is-open'));
-  assert.equal(card.querySelector('.chat-anchor-name').textContent, 'message 1');
-  assert.equal(card.querySelector('.chat-anchor-line').textContent, 'You · at t');
-  assert.equal(card.querySelector('.status-dot'), null, 'a message has no state mark');
+  assert.equal(card.querySelector('.chat-anchor-name').textContent, 'change 1');
+  assert.equal(card.querySelector('.chat-anchor-line').textContent, 'Proposed');
+  assert.equal(card.querySelector('.status-dot'), null, 'a proposal has no state mark');
   assert.deepEqual([card.style.left, card.style.top], ['984px', '305px'], 'jsdom gives the card no box of its own');
   t.over(before[2]);
-  assert.equal(card.querySelector('.chat-anchor-name').textContent, 'message 2');
+  assert.equal(card.querySelector('.chat-anchor-name').textContent, 'change 2');
   assert.deepEqual(t.ticks(), before, 'the same nodes');
   assert.ok(t.ticks().every((n, i) => n === before[i]));
   t.track.el.dispatchEvent(new t.window.Event('pointerleave'));

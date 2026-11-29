@@ -1,25 +1,21 @@
 // ui/public/chat/anchors.mjs — the chat's anchor track: a slim strip beside the conversation that shows where the
-// chat's moments are (the person's messages, and the cards that stand for work or ask for something) and jumps to
-// them. Pure classifiers and geometry, plus mountAnchorTrack. The panel (ask-panel.mjs) hands the items over and does
+// chat's events are (the cards that stand for work or ask for something, and failed replies) and jumps to them. Pure classifiers and geometry, plus mountAnchorTrack. The panel (ask-panel.mjs) hands the items over and does
 // every scroll: nothing here writes the transcript's scrollTop.
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
-import { isFailed } from '../ask-command-group.mjs';
 import { PROGRESS_CARD_TYPE } from '../ask-run-card.mjs';
 import { ASK_COMPOSER_CARD_TYPES } from '../ask-composer-cards.mjs';
 import { isEngineSetupNotice } from '../ask-engine.mjs';
-import { parseQuotedMessage } from '../pinpoint-model.mjs';
 import { renderStatusDot } from '../status-dot.mjs';
 import { QUESTION_TYPE } from './question-card.mjs';
 import { SCOPE_SWITCH_TYPE } from './scope-switch-card.mjs';
-import { splitIntentLead } from './intent.mjs';
 
 /** Every card type is in one of these two lists, and a test fails for a new type in neither. A card with no type is a
  *  run proposal. These ask for something or stand for work: */
 export const ANCHOR_TYPES = new Set([PROGRESS_CARD_TYPE, QUESTION_TYPE, ...ASK_COMPOSER_CARD_TYPES, SCOPE_SWITCH_TYPE,
   'ship', 'pull-request', 'run-stop', 'changes', 'route', 'req-change', 'metrics', 'policy', 'proxy', 'away', 'schedule',
   'model', 'web', 'clone', 'project', 'workspace', 'actions', 'mcp', 'workflow', 'script-approval', 'environment']);
-/** And these are no anchor of their own: receipts and file lists only show what happened; a command is anchored by its
- *  stack; a canvas edit is the Workflows chat's and a design card a design chat's, and neither chat has the track. */
+/** And these are no anchor: receipts and file lists only show what happened; commands are too many to be events; a
+ *  canvas edit is the Workflows chat's and a design card a design chat's, and neither chat has the track. */
 export const NOT_ANCHOR_TYPES = new Set(['receipt', 'files', 'command', 'canvas-edit', 'design-round', 'design-questions',
   'design-sound']);
 const GONE_STATES = new Set(['declined', 'dismissed']);        // "Not now": the stub drops off the track
@@ -61,32 +57,16 @@ function cardAnchor({ block, el }, timed) {
   return make('proposed', toneOf(state), cardTitle(card, 'Proposal'), state === 'proposed' ? 'Proposed' : 'Proposal');
 }
 
-/** One transcript item → its anchor, or null. `item`: {kind:'user'|'reply-error', row, el}, {kind:'card', row, block,
- *  el} or {kind:'commands', row, blocks, views, el} (one back-to-back command stack and its command views). `when(iso)`
- *  words a time ('' when it cannot). */
+/** One transcript item → its anchor, or null. `item`: {kind:'card', row, block, el} or {kind:'reply-error', row, el}.
+ *  Only events are anchors: never a message of the person's or a command. `when(iso)` words a time ('' when it
+ *  cannot). */
 export function anchorOf(item, { when = () => '' } = {}) {
   const { row, el } = item;
   const timed = (words) => [words, when(row.createdAt)].filter(Boolean).join(' · ');
-  if (item.kind === 'user') {
-    // A synthetic row is a notice worca wrote for the model, not a message of the person's.
-    if ((row.blocks || []).some((b) => b && b.kind === 'notice' && b.synthetic)) return null;
-    // The words the bubble shows: no intent lead, no quoted block.
-    const own = parseQuotedMessage(splitIntentLead(row.text || '').text).rest;
-    return anchor(`u:${row.id}`, el, 'you', 'you', firstLine(own) || 'Your message', timed('You'));
-  }
   if (item.kind === 'reply-error') {
     const notice = (row.blocks || []).find((b) => b && b.kind === 'notice' && (b.errorClass || isEngineSetupNotice(b)));
     const name = firstLine(notice && notice.text) || firstLine(row.errorMessage) || 'This turn ended with an error.';
     return anchor(`e:${row.id}`, el, 'failed', 'fail', name, timed('Failed'), markOf('failed'));
-  }
-  if (item.kind === 'commands') {
-    const { blocks, views = [] } = item;
-    const first = (blocks[0] && blocks[0].card) || {};
-    const passed = (v) => !!v && v.status === 'done' && v.exitCode === 0;
-    const tone = views.some(isFailed) ? 'fail' : blocks.every((_, i) => passed(views[i])) ? 'ok' : 'other';
-    const n = blocks.length;
-    return anchor(`s:${blocks[0].id}`, el, 'commands', tone, firstLine(first.summary || first.command) || 'Command',
-      `${n} command${n === 1 ? '' : 's'}`, toneMark(tone));
   }
   return item.kind === 'card' ? cardAnchor(item, timed) : null;
 }

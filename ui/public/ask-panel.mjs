@@ -17,7 +17,7 @@ import { workflowPickerLabel } from './results-view.mjs';
 import { renderAutoProposal, AUTO_PROPOSAL_ORDER_CARD } from './auto-proposal.mjs';
 import { createRunProgressCard, snapshotFromState, PROGRESS_CARD_TYPE } from './ask-run-card.mjs';
 import { createCommandCard, createCommandGroup, COMMAND_CARD_TYPE } from './ask-command-card.mjs';
-import { commandRuns, commandStacks } from './ask-command-group.mjs';
+import { commandRuns } from './ask-command-group.mjs';
 import { buildTrace, scheduleTrace, playAssembly } from './auto-build.mjs';
 import { buildNodeConfigRows, buildRoleRows, pruneNodeSelection, modifiedFieldsOf, healForEngine } from './node-tunables.mjs';
 import { ENGINE_NAMES, engineLabel, isBetaEngine } from '../../src/shared/engine-switch.mjs';
@@ -7544,7 +7544,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           // #911: a reloaded group's words, total and fold (a failure opens it) come from these views too.
           const g = st.commandGroupOf.get(blockId);
           if (g) paintGroupHead(g);
-          st.anchors?.refresh();                                   // a full card says its exit in no data-state
           emitWatch('commands');                                   // a quiet running command sends no frame after a reload
         });
     }
@@ -7559,7 +7558,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       handle.update(view);
       const g = st.commandGroupOf.get(view.blockId);
       if (g) paintGroupHead(g);
-      st.anchors?.refresh();                                     // no flush follows a command frame
       emitWatch('commands');                                     // after the update: a listener reads runningCommands() now
       return;
     }
@@ -8831,33 +8829,19 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
 
   // ---- the anchor track (chat/anchors.mjs) ----------------------------------
-  /** The transcript's moments in order, each with the element that shows it. The Chat page's own thread only: none in
-   *  the side column, on the home or in a design's chat. */
+  /** The transcript's cards and failed replies in order, each with the element that shows it (anchors.mjs says which
+   *  are events). The Chat page's own thread only: none in the side column, on the home or in a design's chat. */
   function anchorItems() {
     if (st.host !== 'page' || el.page.dataset.view !== 'thread' || st.designThread || !st.model || !st.rowEls) return [];
     const items = [];
     const add = (item) => { if (item.el && item.el.isConnected) items.push(item); };
-    const live = st.model.live();
     for (const row of st.model.messages()) {
       const entry = st.rowEls.get(row.id);
-      if (!entry) continue;
-      if (row.role === 'user') { add({ kind: 'user', row, el: entry.el }); continue; }   // a user row holds no cards
+      if (!entry || row.role === 'user') continue;                   // a user row holds no cards
       // The cards in the order the row draws them (buildMessage): inside the answer first, then the rest.
       const blocks = (row.blocks || []).filter(Boolean);
-      const inline = inlineCards(row);
-      const cards = [...inline, ...blocks.filter((b) => b.kind === 'card' && !Number.isFinite(b.textAt))];
-      const isCommand = cards.map((b) => !!(b.card && b.card.type === COMMAND_CARD_TYPE));
-      const text = live && live.messageId === row.id ? live.text : row.text || '';
-      const stacks = new Map(commandStacks(isCommand, answerPieces(text, inline)));   // first index → last
-      for (let i = 0; i < cards.length; i += 1) {
-        const cardEl = st.cardEls?.get(cards[i].id)?.el;
-        if (!stacks.has(i)) { add({ kind: 'card', row, block: cards[i], el: cardEl }); continue; }
-        const stack = cards.slice(i, stacks.get(i) + 1);
-        const group = st.commandGroupOf.get(String(stack[0].card.blockId || ''));
-        add({ kind: 'commands', row, blocks: stack, el: group && group.box.el.contains(cardEl) ? group.box.el : cardEl,
-          views: stack.map((b) => st.commands.get(String(b.card.blockId || ''))?.view || null) });
-        i = stacks.get(i);
-      }
+      const cards = [...inlineCards(row), ...blocks.filter((b) => b.kind === 'card' && !Number.isFinite(b.textAt))];
+      for (const block of cards) add({ kind: 'card', row, block, el: st.cardEls?.get(block.id)?.el });
       if (row.status === 'error') {
         // The raw error line, else the classified notice that stands in for it (renderTail).
         const at = blocks.filter((b) => b.kind === 'notice').findIndex((b) => b.errorClass || isEngineSetupNotice(b));
@@ -8886,7 +8870,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     target.focus({ preventScroll: true });
     target.scrollIntoView({ block: 'center', behavior: motionOk() ? 'smooth' : 'auto' });
     clearAnchorHit();
-    target.removeAttribute('data-ask-enter');        // else the row rises again when the ring's animation ends
     void target.offsetWidth;                         // the same target again: restart the fade
     target.classList.add('chat-anchor-hit');
     st.anchorHit = { el: target, timer: setTimeout(clearAnchorHit, ANCHOR_HIT_MS) };
