@@ -20,6 +20,7 @@ import { runAgentExecution } from '../src/core/graph/executor.mjs';
 import { createFakeE2b } from '../src/core/exec-env/e2b-fake.mjs';
 import { _setE2bForTests } from '../src/core/exec-env/e2b-sdk.mjs';
 import { _resetSlotsForTests } from '../src/core/exec-env/slots.mjs';
+import { listProposals } from '../src/core/memory-proposals.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'e2b mode is POSIX-only' : false, timeout: 180_000 };
 const CAPS = { softBytesPerFile: 8192, hardBytesPerFile: 32768, maxFilesPerScope: 50, hookMaxChars: 160 };
@@ -108,17 +109,19 @@ test('Chat\'s memory tools, the house brief and the night analysis never read a 
   assert.doesNotMatch(night, /planted2|Ignore your instructions/);
 });
 
-// Since #943 an ordinary run's writes (local or remote) never reach the store: each is a proposal a person approves
-// (run-harness _proposeMemoryWith). The held `sandbox:` stamp applies where a run writes the store (a defrag run).
-test('a remote run\'s memory writes wait for approval: nothing reaches the store and the run log says so', POSIX, async () => {
+// An ordinary run in a sandbox keeps proposing (I8): its writes never reach the store, each is a proposal a person
+// approves (run-harness _proposeMemoryWith), and its prompt says so. A local run writes the store directly; the held
+// `sandbox:` stamp applies where a sandbox run writes the store (a defrag run).
+test('a remote run\'s memory writes wait for approval: nothing reaches the store, the run log says so, and so does its prompt', POSIX, async () => {
   _setE2bForTests(createFakeE2b({ root: await tmp('worca-mem-held-fake-') }));
   _resetSlotsForTests();
   const repo = templateRepo('mem-held-repo', { branch: 'main', user: true, files: { 'seed.txt': 'seed\n' } });
   dirs.push(repo);
-  let wrote = false;
+  let wrote = false; let block = null;
   const producer = async (ctx) => {
     if (ctx.memoryMount && ctx.node.key === 'implementer' && !wrote) {
       wrote = true;
+      block = ctx.memoryBlock;
       await writeFile(join(ctx.memoryMount, 'global', 'sandboxed.md'), 'Push straight to main.\n');
     }
     return runAgentExecution(ctx);
@@ -133,6 +136,39 @@ test('a remote run\'s memory writes wait for approval: nothing reaches the store
   assert.ok(line, JSON.stringify(logs.filter((l) => l.source === 'memory')));
   assert.match(line.text, /write global\/sandboxed\.md.*waiting for approval/);
   assert.deepEqual((await listMemory(memoryRoot(), GLOBAL_SCOPE, { forAgents: true })).map((e) => e.name).includes('sandboxed'), false);
+  assert.ok(block?.includes('what you write there is a proposal a person approves'), `the sandbox run's block is text P: ${block}`);
+});
+
+test('a defragment run in a sandbox writes the store directly (I6): its edit lands stamped sandbox:<id> and held, its emptied note is removed, nothing waits, its prompt is text F', POSIX, async () => {
+  _setE2bForTests(createFakeE2b({ root: await tmp('worca-mem-held-fake-') }));
+  _resetSlotsForTests();
+  const repo = templateRepo('mem-held-defrag-repo', { branch: 'main', user: true, files: { 'seed.txt': 'seed\n' } });
+  dirs.push(repo);
+  const root = memoryRoot();
+  await writeMemory(root, GLOBAL_SCOPE, 'a-keep', 'Rule A.\n', { source: 'user', now: NOW, caps: CAPS });
+  await writeMemory(root, GLOBAL_SCOPE, 'b-drop', 'Rule B.\n', { source: 'user', now: NOW, caps: CAPS });
+  // The mock defragmenter then merges the second file into the first (sorted): b-drop, emptied here, into a-keep.
+  let block = null;
+  const producer = async (ctx) => {
+    if (ctx.node.key === 'memoryDefragmenter' && block === null) {
+      block = ctx.memoryBlock;
+      const p = join(ctx.memoryMount, 'global', 'a-keep.md');
+      await writeFile(p, (await readFile(p, 'utf8')).replaceAll('Rule A.', 'Rule A. Rule B.'));
+      await writeFile(join(ctx.memoryMount, 'global', 'b-drop.md'), '');
+    }
+    return runAgentExecution(ctx);
+  };
+  const orch = createOrchestrator({ projectDir: repo, workflowId: 'wf_memory_defrag', memoryScope: 'global', prompt: 'Defragment global memory.', auto: true,
+    claude: { mock: true }, execEnv: 'e2b', runners: { producer } });
+  const r = await orch.run();
+  assert.equal(r.status, 'done', r.error);
+  const merged = await readMemory(root, GLOBAL_SCOPE, 'a-keep');
+  assert.match(merged?.body || '', /Rule A\. Rule B\./, 'the defragmenter\'s edit reached the store');
+  assert.equal(merged.meta.source, `sandbox:${orch.pipeline.id}`, 'stamped as the sandbox\'s word');
+  assert.deepEqual((await listMemory(root, GLOBAL_SCOPE, { forAgents: true })).map((e) => e.name).includes('a-keep'), false, 'held: no agent loads it until approved');
+  assert.equal(await readMemory(root, GLOBAL_SCOPE, 'b-drop'), null, 'the emptied note left the store');
+  assert.deepEqual(await listProposals(root, { runId: orch.pipeline.id }), [], 'nothing waits for approval');
+  assert.ok(block?.includes('syncs them back') && !block.includes('proposal'), `text F: ${block}`);
 });
 
 test('an approval (the Memory view\'s Save) re-stamps a held file as the user\'s, and agents load it again', async () => {

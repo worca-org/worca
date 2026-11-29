@@ -172,7 +172,7 @@ export function renderHealthCard(report, { doc = globalThis.document, host = nul
   return card;
 }
 
-/** Proposed notes (#943): what pipeline agents wrote, waiting for a person. One row per proposal with its text (and the
+/** Proposed notes (#943): what a run in a sandbox (or an earlier run) wrote, waiting for a person. One row per proposal with its text (and the
  *  note it replaces, folded), Approve and Reject (routing classes mem-prop-approve / mem-prop-reject, data-id). null when
  *  there is none, so a scope without proposals renders exactly as before. */
 export function renderProposals(list, { doc = globalThis.document, runInfo = () => null, locked = false } = {}) {
@@ -180,9 +180,9 @@ export function renderProposals(list, { doc = globalThis.document, runInfo = () 
   if (!items.length) return null;
   const wrap = h(doc, 'div', 'card mem-proposals');
   const head = h(doc, 'div', 'mem-list-head');
-  head.appendChild(h(doc, 'span', 'mem-list-title', `Proposed by runs (${items.length})`));
+  head.appendChild(h(doc, 'span', 'mem-list-title', `Waiting for approval (${items.length})`));
   wrap.appendChild(head);
-  wrap.appendChild(h(doc, 'small', 'hint', 'Runs never change memory themselves: each note an agent wrote waits here. Approve writes it (and shares it, when team memory is on); Reject drops it.'));
+  wrap.appendChild(h(doc, 'small', 'hint', 'Notes from runs in a sandbox and from earlier runs wait here; a run on this machine writes its notes itself. Approve writes a note (and shares it, when team memory is on); Reject drops it.'));
   for (const p of items) {
     const row = h(doc, 'div', 'mem-prop');
     row.dataset.id = p.id;

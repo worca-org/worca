@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
-import { MEMORY_BLOCK_INTRO, MEMORY_BLOCK_INTRO_READ } from '../src/core/memory-store.mjs';
+import { MEMORY_BLOCK_INTRO_LOCAL, MEMORY_BLOCK_INTRO_READ_LOCAL } from '../src/core/memory-store.mjs';
 import { ENGINE_PROJECT_FILES } from '../src/core/engines/project-files.mjs';
 
 useTempHome(after);
@@ -74,8 +74,9 @@ test('the memory block is worded per harness; every harness\'s project files are
   const o = withNodes(orch(), NODES());
   o.memory = { dirs: [{ label: 'Project', rel: 'project' }], mount: '/m', rules: null, team: [], entries: null };
   o._refreshMemoryBlock();
-  assert.ok(o._memoryBlockFor('planner', 'codex').includes(MEMORY_BLOCK_INTRO_READ));
-  assert.ok(o._memoryBlockFor('implementer').includes(MEMORY_BLOCK_INTRO));
+  // A local ordinary run: text L on every harness (C5).
+  assert.ok(o._memoryBlockFor('planner', 'codex').includes(MEMORY_BLOCK_INTRO_READ_LOCAL));
+  assert.ok(o._memoryBlockFor('implementer').includes(MEMORY_BLOCK_INTRO_LOCAL));
   const wt = mkdtempSync(join(tmpdir(), 'psh-cfg-'));
   const c = withNodes(orch(), { n: { nodeId: 'n', kind: 'agent', key: 'planner', model: 'x', engine: 'cursor' } });
   c.runCwd = wt; c.workDirs = new Map([['k', wt]]);
