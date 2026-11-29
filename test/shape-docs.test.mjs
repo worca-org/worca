@@ -1148,3 +1148,16 @@ test('s19: the Goal is the request\'s first sentence, never the split reason', (
     /open requirement's full text is in its tooltip/]), []);
   assert.doesNotMatch(small, /Goal is the feature's stored goal/);
 });
+
+// Refiner reads the message after Send.
+test('Refiner reads after Send: a paragraph after Refiner says one call before the first step, its 10 s limit and gates, and when nothing is read', () => {
+  const paragraphs = smallParagraphs();
+  const refiner = paragraphs.findIndex((p) => p.startsWith('**Refiner.**'));
+  const at = paragraphs.findIndex((p) => p.startsWith('**Refiner reads after Send.**'));
+  assert.ok(at >= 0, 'a "**Refiner reads after Send.**" paragraph in the Small runs section');
+  assert.ok(refiner >= 0 && at > refiner, 'after **Refiner.**');
+  const text = flat(paragraphs[at]);
+  assert.deepEqual(missing(text, [/\bswitch\b/i, /\bone call\b/i, /before the first step/i, /\b10\b/, /cost limit/i, /\bmodel\b/i, /\brate\b/i,
+    /chat card/i, /\bnothing is read\b/i]), []);
+  assert.doesNotMatch(text, HOME_PATH);
+});

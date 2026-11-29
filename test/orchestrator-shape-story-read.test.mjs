@@ -1,0 +1,351 @@
+// test/orchestrator-shape-story-read.test.mjs — the Refiner read in the engine: one call before a marked planning run's
+// first step (care-1), the story stored with that run and handed to the step, the same story after a reload, nothing
+// after a Stop or a Pause during the read, and a log of counts and reason codes only. Mock engine; the model runner is
+// the Guide's test seam.
+import { test, before, after, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { useTempHome } from './helpers/temp-home.mjs';
+import { gitDir } from './helpers/git-dir.mjs';
+import { createOrchestrator } from '../src/core/orchestrator.mjs';
+import { readPipelineForResume } from '../src/core/artifacts.mjs';
+import { getDb } from '../src/core/db.mjs';
+import { setTotalCostLimitUsd } from '../src/core/settings.mjs';
+import { recordCostDelta } from '../src/core/cost-budget.mjs';
+import { _setGuideCheckForTest, allowGuideCall, quotePromptText } from '../src/core/prompt-check/grade.mjs';
+import { GUIDE_CHECK_IDS, GUIDE_CHECK_LABELS } from '../src/shared/prompt-check/assessment.mjs';
+
+useTempHome(after);
+
+const ENV = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_FLAGS', 'WORCA_MOCK', 'ORCH_MOCK'];
+const prevEnv = {};
+let sandboxHome;
+before(async () => {
+  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-story-read-home-'));
+  for (const k of ENV) prevEnv[k] = process.env[k];
+  process.env.HOME = sandboxHome;
+  process.env.USERPROFILE = sandboxHome;
+  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+  process.env.WORCA_FLAGS = 'shaperSmallRuns';
+  delete process.env.WORCA_MOCK;
+  delete process.env.ORCH_MOCK;
+});
+afterEach(() => _setGuideCheckForTest(null));
+after(async () => {
+  for (const k of ENV) { if (prevEnv[k] === undefined) delete process.env[k]; else process.env[k] = prevEnv[k]; }
+  await rm(sandboxHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+});
+
+const MODEL = 'claude-sonnet-5-5';
+const pickModel = () => ({ model: MODEL });
+// Marker words that appear only in the sent message, the proposals and a runner's error: never in the run's own prompt.
+const MESSAGE = 'Zephyrquill ledger export for the finance team';
+const MARKERS = /zephyrquill|quokkaprop|vexilloerr/i;
+const REPLY = {
+  checks: {
+    who: { covered: false, proposal: 'Quokkaprop finance leads' },
+    what: { covered: true },
+    trigger: { covered: false, proposal: 'Quokkaprop every Monday' },
+    limits: { covered: false },
+    done: { covered: true },
+  },
+  size: 'large',
+};
+const COVERED = { checks: Object.fromEntries(GUIDE_CHECK_IDS.map((id) => [id, { covered: true }])), size: 'small' };
+const plain = (id) => GUIDE_CHECK_LABELS.plain[id];
+const STORY = {
+  revision: 1, size: 'large', register: 'plain',
+  parts: [
+    { id: 'who', label: plain('who'), text: 'Quokkaprop finance leads', by: 'refiner' },
+    { id: 'trigger', label: plain('trigger'), text: 'Quokkaprop every Monday', by: 'refiner' },
+  ],
+  removed: [{ id: 'limits', label: plain('limits'), by: 'refiner' }],
+};
+/** Installs a replying runner (and a model pick) in the seam; returns the calls it got. */
+function stub(reply = REPLY, extra = {}) {
+  const calls = [];
+  _setGuideCheckForTest({ pickModel, ...extra, run: async (o) => { calls.push(o); return { text: JSON.stringify(reply) }; } });
+  return calls;
+}
+
+const SHAPE = { perspectives: ['product', 'architect', 'qa'] };
+const withMessage = (refine = { text: MESSAGE, role: 'product' }, shape = {}) => ({ ...SHAPE, ...shape, refine });
+const statsOf = (pid) => JSON.parse(getDb().prepare('SELECT shape_stats FROM pipelines WHERE id = ?').get(pid)?.shape_stats || 'null');
+const auditOf = (pid) => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(pid).map((r) => r.text);
+const waitFor = async (pred, ms = 30000) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (pred()) return; await new Promise((r) => setTimeout(r, 10)); }
+  throw new Error('waitFor timed out');
+};
+const pauseAtCare = (_q, orch) => orch.pause();
+const pickCare = (q, orch) => orch.answer(q.id, { care: { position: q.care.pick.position } });
+
+/** Start (or resume) a mock Shaper run. By default it pauses at the first step; `cares` holds that ask's body and the
+ *  row's shape_stats as they were while the step was open. */
+function start({ onCare = pauseAtCare, ...opts } = {}) {
+  const orch = createOrchestrator({
+    projectDir: opts.projectDir || gitDir('story'), workflowId: 'wf_shape', prompt: 'take payments',
+    claude: { mock: true }, shape: withMessage(), startedBy: 'ana', ...opts,
+  });
+  const asked = [];
+  const cares = [];
+  const logs = [];
+  let unanswered;
+  const failFast = new Promise((_, reject) => { unanswered = reject; });
+  orch.on('log', (e) => logs.push(e));
+  orch.on('question', (q) => {
+    asked.push(q);
+    if (q.kind === 'care') {
+      cares.push({ q, care: q.care, stats: statsOf(orch.getState().id) });
+      setImmediate(() => onCare(q, orch));
+      return;
+    }
+    if (q.kind === 'plan') { setImmediate(() => orch.answer(q.id, { decision: 'approve' })); return; }
+    if (q.kind === 'clarify' || q.kind === 'questions') { setImmediate(() => orch.answer(q.id, { answers: [] })); return; }
+    if (q.kind === 'gate') { setImmediate(() => orch.answer(q.id, { decision: 'continue' })); return; }
+    unanswered(new Error(`unanswered ask kind ${q.kind}`));
+  });
+  const done = Promise.race([opts.resume ? orch.resume() : orch.run(), failFast]);
+  return { orch, asked, cares, logs, done };
+}
+const pidOf = (h) => h.orch.getState().id;
+async function paused(opts) {
+  const h = start(opts);
+  assert.equal((await h.done).status, 'paused');
+  assert.equal(h.cares.length, 1, 'the first step opened');
+  return h;
+}
+/** The run resumed from its row, paused again at the first step it asks. */
+const resumed = (h, projectDir) => paused({ projectDir, resume: readPipelineForResume(pidOf(h)), shape: undefined });
+const noStory = (h) => {
+  assert.equal(Object.hasOwn(h.cares[0].care, 'story'), false, 'no story on the first step');
+  assert.equal(Object.hasOwn(statsOf(pidOf(h)) || {}, 'story'), false, 'no story key in shape_stats');
+};
+const refinerLines = (h) => h.logs.filter((e) => String(e.text).startsWith('Refiner:'));
+
+test('R-qa-5 / R-arch-2: a start with a sent message makes exactly 1 Refiner call before the first step, which carries the stored story', { timeout: 60000 }, async () => {
+  const calls = stub();
+  let atAsk = null;
+  const h = await paused({ onCare: (q, orch) => { atAsk = calls.length; orch.pause(); } });
+  assert.equal(atAsk, 1, 'the call is made before the first step opens');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].model, MODEL);
+  assert.ok(calls[0].prompt.includes(quotePromptText(MESSAGE)), 'it reads the sent message');
+  assert.equal(h.cares[0].q.id, 'care-1');
+  assert.deepEqual(h.cares[0].care.story, STORY);
+  assert.deepEqual(h.cares[0].stats.story, STORY, 'R-arch-4: kept with the planning run while the step is open');
+  assert.deepEqual(statsOf(pidOf(h)).story, STORY);
+  assert.doesNotMatch(JSON.stringify(readPipelineForResume(pidOf(h))), /zephyrquill/i, 'the sent message is not kept for a resume');
+});
+
+test('R-arch-4: the story stays on the run after the first step is answered, with no further call', { timeout: 120000 }, async () => {
+  const calls = stub();
+  const h = start({ onCare: pickCare });
+  assert.equal((await h.done).status, 'done');
+  assert.equal(calls.length, 1);
+  const stats = statsOf(pidOf(h));
+  assert.deepEqual(stats.story, STORY);
+  assert.equal(typeof stats.care?.position, 'string', 'beside the saved Effort');
+});
+
+test('R-arch-4 / R-qa-11: a message that leaves nothing open is read once and stores no story key', { timeout: 60000 }, async () => {
+  const calls = stub(COVERED);
+  const h = await paused();
+  assert.equal(calls.length, 1);
+  noStory(h);
+});
+
+test('R-qa-5: a run with no sent message makes no call and stores no story', { timeout: 60000 }, async () => {
+  const calls = stub();
+  const h = await paused({ shape: SHAPE });
+  assert.equal(calls.length, 0);
+  noStory(h);
+  assert.deepEqual(refinerLines(h), []);
+});
+
+test('R-arch-11: with the flag off a run makes no call and stores no story, whatever its shape holds', { timeout: 60000 }, async () => {
+  const calls = stub();
+  process.env.WORCA_FLAGS = '';
+  try {
+    const h = start({ onCare: pickCare });
+    // No first step with the flag off: stop at the run's next question, or take its end.
+    h.orch.on('question', () => setImmediate(() => h.orch.stop()));
+    await h.done;
+    assert.equal(h.cares.length, 0);
+    assert.equal(calls.length, 0);
+    assert.equal(Object.hasOwn(statsOf(pidOf(h)) || {}, 'story'), false);
+  } finally { process.env.WORCA_FLAGS = 'shaperSmallRuns'; }
+});
+
+test('R-arch-2 (example): with the cost limit reached the first step opens without a story and no model call is made', { timeout: 60000 }, async (t) => {
+  const calls = stub();
+  await setTotalCostLimitUsd(1);
+  recordCostDelta({ pipelineId: 'cost-seed', amountUsd: 2, tsMs: Date.now() });
+  t.after(async () => {
+    await setTotalCostLimitUsd('');
+    getDb().prepare("DELETE FROM cost_ledger WHERE pipeline_id = 'cost-seed'").run();
+  });
+  const h = await paused();
+  assert.equal(calls.length, 0, 'no model call');
+  noStory(h);
+  assert.deepEqual(refinerLines(h).map((e) => e.text), ['Refiner: no story (cost limit)']);
+});
+
+test('R-qa-9: with no model the first step opens without a story and no model call is made', { timeout: 60000 }, async () => {
+  const calls = stub(REPLY, { pickModel: () => ({ model: null }) });
+  const h = await paused();
+  assert.equal(calls.length, 0);
+  noStory(h);
+  assert.deepEqual(refinerLines(h).map((e) => e.text), ['Refiner: no story (no model)']);
+});
+
+test('R-qa-9: with the starter\'s rate spent the first step opens without a story and no model call is made', { timeout: 60000 }, async () => {
+  const calls = stub(REPLY, { ratePerMin: 1 });
+  assert.equal(allowGuideCall('ana'), true, 'the run starter\'s one token is spent here');
+  const h = await paused();
+  assert.equal(calls.length, 0);
+  noStory(h);
+  assert.deepEqual(refinerLines(h).map((e) => e.text), ['Refiner: no story (rate limited)']);
+});
+
+test('a mock run with no test runner answers from the story mock', { timeout: 60000 }, async () => {
+  const { mockStoryReply, normalizeStoryReply } = await import('../src/core/shape/story-read.mjs');
+  const h = await paused();
+  const want = normalizeStoryReply(mockStoryReply(MESSAGE, 'plain'), { register: 'plain', text: MESSAGE }).proposals;
+  const got = h.cares[0].care.story;
+  assert.ok(got, 'a story from the mock');
+  assert.deepEqual(Object.fromEntries(got.parts.map((p) => [p.id, p.text])), want);
+  assert.ok(got.parts.every((p) => p.by === 'refiner'));
+});
+
+test('the register is the message\'s role, else the card\'s lead', { timeout: 60000 }, async () => {
+  stub();
+  const fromLead = await paused({ shape: withMessage({ text: MESSAGE, role: null }, { lead: 'product' }) });
+  assert.equal(fromLead.cares[0].care.story?.register, 'plain');
+  const fromRole = await paused({ shape: withMessage({ text: MESSAGE, role: 'qa' }, { lead: 'product' }) });
+  assert.equal(fromRole.cares[0].care.story?.register, 'technical');
+});
+
+test('R-arch-4 / R-qa-11: after a reload the first step shows the same parts, authors and revision, with no new call', { timeout: 90000 }, async () => {
+  const calls = stub();
+  const dir = gitDir('story-reload');
+  const first = await paused({ projectDir: dir });
+  assert.deepEqual(first.cares[0].care.story, STORY);
+  const again = await resumed(first, dir);
+  assert.equal(again.cares[0].q.id, 'care-1');
+  assert.deepEqual(again.cares[0].care.story, STORY);
+  assert.deepEqual(statsOf(pidOf(again)).story, STORY);
+  assert.equal(calls.length, 1, 'a resume never reads again');
+});
+
+test('R-arch-4 (example): after a reload the open first step shows the person\'s changed part and what is open', { timeout: 90000 }, async () => {
+  const calls = stub();
+  const dir = gitDir('story-changed');
+  const first = await paused({ projectDir: dir });
+  const stats = statsOf(pidOf(first));
+  assert.deepEqual(stats.story, STORY);
+  // The stored record as a later change leaves it: one part changed by the person, one removed by them, revision 3.
+  const changed = {
+    ...STORY, revision: 3,
+    parts: [{ ...STORY.parts[0], text: 'Only the finance lead', by: 'person' }],
+    removed: [{ id: 'trigger', label: plain('trigger'), by: 'person' }, ...STORY.removed],
+  };
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ ...stats, story: changed }), pidOf(first));
+  const again = await resumed(first, dir);
+  assert.deepEqual(again.cares[0].care.story, changed);
+  assert.equal(again.cares[0].care.story.removed.length, 2, 'the open count');
+  assert.deepEqual(statsOf(pidOf(again)).story, changed);
+  assert.equal(calls.length, 1);
+});
+
+/** A runner that answers only when its call is aborted (a late safety reply, so a broken abort fails and never hangs). */
+function held() {
+  const calls = [];
+  _setGuideCheckForTest({ pickModel, run: (o) => new Promise((resolve, reject) => {
+    calls.push(o);
+    const safety = setTimeout(() => resolve({ text: JSON.stringify(REPLY) }), 15000);
+    const stop = () => { clearTimeout(safety); reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); };
+    if (o.signal?.aborted) stop(); else o.signal?.addEventListener('abort', stop, { once: true });
+  }) });
+  return calls;
+}
+/** A run whose Refiner call is in flight: the first step has not opened. */
+async function reading(opts) {
+  const calls = held();
+  const h = start(opts);
+  await waitFor(() => calls.length === 1 || h.asked.length > 0);
+  if (calls.length !== 1) await h.done;
+  assert.equal(calls.length, 1, 'the Refiner call is made');
+  assert.equal(h.asked.length, 0, 'before the first step opens');
+  return { h, calls };
+}
+
+test('R-qa-11: a Stop during the read ends the run without waiting for the limit and stores nothing', { timeout: 60000 }, async () => {
+  const { h } = await reading();
+  const t0 = Date.now();
+  h.orch.stop();
+  assert.equal((await h.done).status, 'stopped');
+  assert.ok(Date.now() - t0 < 5000, `stopped after ${Date.now() - t0} ms`);
+  assert.equal(h.cares.length, 0);
+  assert.equal(Object.hasOwn(statsOf(pidOf(h)) || {}, 'story'), false);
+});
+
+test('R-qa-11: a Pause during the read pauses before the first step with no story; its resume reads nothing', { timeout: 90000 }, async () => {
+  const dir = gitDir('story-pause');
+  const { h } = await reading({ projectDir: dir });
+  const t0 = Date.now();
+  h.orch.pause();
+  assert.equal((await h.done).status, 'paused');
+  assert.ok(Date.now() - t0 < 5000, `paused after ${Date.now() - t0} ms`);
+  assert.equal(h.cares.length, 0, 'paused before the first step');
+  assert.equal(Object.hasOwn(statsOf(pidOf(h)) || {}, 'story'), false);
+  const calls = stub();
+  const again = await resumed(h, dir);
+  assert.equal(calls.length, 0);
+  noStory(again);
+});
+
+/** The run's log and audit hold no marker word, and its one Refiner line is `line`. */
+function assertQuiet(h, line) {
+  assert.deepEqual(refinerLines(h).map((e) => [e.level, e.text]), [['info', line]]);
+  assert.doesNotMatch(JSON.stringify(h.logs), MARKERS, `${line}: the run log`);
+  const audit = auditOf(pidOf(h));
+  assert.doesNotMatch(audit.join('\n'), MARKERS, `${line}: the audit trail`);
+  assert.equal(audit.some((t) => /Refiner/.test(t)), false, 'no audit line for the read');
+}
+
+test('R-qa-12 / R-arch-4: the run log holds counts and reason codes only, never the message, a proposal or an error', { timeout: 90000 }, async () => {
+  stub();
+  assertQuiet(await paused(), 'Refiner: story with 2 parts, 1 open');
+  stub(COVERED);
+  assertQuiet(await paused(), 'Refiner: nothing left open');
+  _setGuideCheckForTest({ pickModel, run: async () => { throw new Error(`Vexilloerr: cannot read ${MESSAGE}`); } });
+  const failed = await paused();
+  noStory(failed);
+  assertQuiet(failed, 'Refiner: no story (model call failed)');
+});
+
+test('R-arch-9 / R-qa-12: the engine reads with the 10 s limit; a read that times out opens the first step and logs the reason', { timeout: 60000 }, async (t) => {
+  // The 10 000 ms limit is shortened here, from the model pick to the call, so the test does not wait for it.
+  const real = AbortSignal.timeout;
+  const hold = setTimeout(() => {}, 15000);
+  t.after(() => { AbortSignal.timeout = real; clearTimeout(hold); });
+  const limits = [];
+  _setGuideCheckForTest({
+    pickModel: () => {
+      AbortSignal.timeout = (ms) => {
+        if (ms !== 10_000) return real.call(AbortSignal, ms);
+        limits.push(ms);
+        return real.call(AbortSignal, 40);
+      };
+      return { model: MODEL };
+    },
+    run: () => { AbortSignal.timeout = real; return new Promise(() => {}); },
+  });
+  const h = await paused();
+  assert.deepEqual(limits, [10_000]);
+  noStory(h);
+  assertQuiet(h, 'Refiner: no story (timeout)');
+});

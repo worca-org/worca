@@ -11,7 +11,9 @@ import { normalizeOutline, normalizeEdits, applyOutlineEdits, sliceRequirementId
 import { normalizePicks } from '../../shared/review/findings.mjs';
 import { validateDecisionPicks } from '../../shared/review/decisions.mjs';
 import { splitRulesOptions, shaperSmallRunsOn } from './small-runs.mjs';
-import { answererProfileFor } from '../settings.mjs';
+import { answererProfileFor, guidePrefsFor } from '../settings.mjs';
+import { listMessages, getThread } from '../ask/store.mjs';
+import { storySourceOf } from '../../shared/shape/story.mjs';
 import { splitApprovable, splitRefusedMessage } from './split-step.mjs';
 
 export const PLAN_ASK_KIND = 'plan';
@@ -147,12 +149,29 @@ export function resolveShapeRequest({ shape, workflowId }, { internal = false, p
  * started without a lead (the API, the CLI, a re-plan) leads as `person`'s saved lead, else Product; nothing is asked.
  * Only a run with a Requirements step takes it; a small run or a slice ticket keeps its shape as fired. `deps` are test seams.
  */
-export function resolveShapeStart({ shape, workflowId }, { internal = false, person = null, deps = {} } = {}) {
+export function resolveShapeStart({ shape, workflowId }, { internal = false, person = null, askLink = null, deps = {} } = {}) {
   const smallRuns = (deps.smallRunsOn || shaperSmallRunsOn)();
   const req = resolveShapeRequest({ shape, workflowId }, { internal, smallRuns });
-  if (!req.ok || !smallRuns || !req.shape || req.shape.lead !== undefined || req.shape.slice || !shapeRequirementsEligible(req.shape)) return req;
+  if (!req.ok || !smallRuns || !req.shape || req.shape.lead !== undefined || req.shape.slice || !shapeRequirementsEligible(req.shape)) {
+    return withRefine(req, { smallRuns, internal, person, askLink, deps });
+  }
   const lead = (deps.profileFor || answererProfileFor)(person, { smallRuns }).lead || 'product';
-  return resolveShapeRequest({ shape: { ...(shape || {}), lead }, workflowId }, { internal, smallRuns });
+  return withRefine(resolveShapeRequest({ shape: { ...(shape || {}), lead }, workflowId }, { internal, smallRuns }),
+    { smallRuns, internal, person, askLink, deps });
+}
+
+/** Refiner reads after Send (C1): `shape.refine = { text, role }`, the chat card's sent message, set only here and only
+ *  for a non-internal chat-card start of a planning shape with the person's Refiner switch on, from a thread the starter
+ *  owns (an ownerless or 'local' thread, or one `person` created): a start linked to another person's card reads nothing. */
+function withRefine(req, { smallRuns, internal, person, askLink, deps }) {
+  const s = req.ok ? req.shape : null;
+  if (!s || !smallRuns || internal || !askLink?.threadId || !askLink?.cardId || s.slice || s.replaces || s.verify) return req;
+  if (!(deps.guideOn || ((p) => guidePrefsFor(p).on))(person)) return req;
+  let owner;
+  try { owner = (deps.threadOf || getThread)(askLink.threadId)?.createdBy || null; } catch { return req; }
+  if (owner && owner !== 'local' && owner !== person) return req;
+  const source = storySourceOf((deps.messagesOf || listMessages)(askLink.threadId), askLink.cardId);
+  return source ? { ...req, shape: { ...s, refine: source } } : req;
 }
 
 /** The `plan` ask's validator (RunHarness.answer → 422 on {ok:false}). `conflicts` are the asked round's conflicts:

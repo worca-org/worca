@@ -639,6 +639,12 @@ with the model it runs on, or "Runs on no model yet (pick one in Models › Jobs
 hears the same sentence as the switch's description. A change applies from your next message and is announced once:
 "Refiner on." or "Refiner off.", or, when it cannot be saved, "Refiner stays on: the change was not saved."
 
+**Refiner reads after Send.** With the switch on, starting a Shaper chat card reads the message you sent once, before
+the first step opens: one call, with a 10 s limit, under the same cost limit, model and rate as the switch's job. The
+parts it filled in, and the ones it left open, are kept with the planning run, so a reload shows the same ones. With the
+switch off, or for a run not started from a chat card (New run, the CLI, the API, a scheduled or chained run, a re-plan,
+a slice), nothing is read. The run log holds only a count or a reason, never the message or what was filled in.
+
 **Quiet composer.** Before you press Send the composer shows nothing from Refiner: no line, no rows and no buttons
 between the field and the bar, and no call to the Refiner model while you type. The field keeps its height, and the
 message you send is your own words, exactly as typed.

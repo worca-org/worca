@@ -42,6 +42,8 @@ import { registryPortsFn } from './graph/registry-ports.mjs';
 import { applyAgreement, pendingAgreement, validateAgreement } from './requirements/attached-gate.mjs';
 import { checkPlan } from './shape/check.mjs';
 import { clarifyCounts, shapeScoreOf } from './shape/stats.mjs';
+import { readStory, storyLogLine } from './shape/story-read.mjs';
+import { guideRegister } from '../shared/prompt-check/assessment.mjs';
 import { PLAN_ASK_KIND, validatePlanAnswer, validateOutlineAnswer, renderPlanFeedback, SHAPING_FEEDBACK_PREVIEW } from './shape/run.mjs';
 import { createSliceFeature, retireFeaturesOf, earlierSliceChanges, featureClarify, featureNotes, featureView, carriedRequirements } from './shape/features.mjs';
 import { changeCaseOf } from '../shared/shape/req-change.mjs';
@@ -1126,7 +1128,7 @@ export class GraphOrchestrator extends RunHarness {
     // gate runs before the restore); a fresh run did it beside the engine gate. Either way, once.
     if (resuming) for (const line of await this._sessionGate()) await appendAudit(this.pipeline.dir, line);
     // Shaper small runs B2 (D5, D9): the Start step, before any node runs (a fresh run, or a resume at S0).
-    if (!resume || !this._resumeSnapshot) await this._careStart();
+    if (!resume || !this._resumeSnapshot) await this._careStart({ fresh: !resuming });
     const { ports, loops } = this.resolved;
     this.extrasFiles = await this._collectExtras();
     // The task document is pre-rendered ONCE: the Task card publishes it and
@@ -4599,11 +4601,13 @@ export class GraphOrchestrator extends RunHarness {
   /**
    * Shaper small runs B2: the Start step of a marked planning run (not a slice, not a re-plan) — the Care ask, asked once
    * (d-2). A re-plan copies the replaced feature's Care and asks nothing. Care saved but its models not yet adopted (a
-   * stop between the answer and the manifest patch) re-adopts once. Every other run: nothing.
+   * stop between the answer and the manifest patch) re-adopts once. A fresh chat-card start first reads the story
+   * (_storyRead). Every other run: nothing.
    */
-  async _careStart() {
+  async _careStart({ fresh = false } = {}) {
     const rec = this._shapeRec;
     if (!rec?.smallRuns || this.runShape?.slice) return;
+    if (fresh && !rec.care && !rec.story && this.runShape?.refine) await this._storyRead();
     const careFill = this.state.stepper?.careFill;
     if (!rec.care && this.runShape?.replaces) {
       const kept = careOfFeature(this.runShape.replaces);
@@ -4676,6 +4680,26 @@ export class GraphOrchestrator extends RunHarness {
     return notes;
   }
 
+  /** Refiner reads after Send (C1): the one read of the sent message (`runShape.refine`) on a fresh planning run, before
+   *  the Care ask. A story is kept in the shape record; the log line holds counts and a reason code only. Stop and Pause
+   *  end the read. */
+  async _storyRead() {
+    const refine = this.runShape.refine;
+    const result = await readStory({
+      storyKey: this.pipeline.id, text: refine.text, register: guideRegister(refine.role || this.runShape.lead),
+      viewer: this._runStarter(),
+    }, { mock: !!this.claude.mock, signal: AbortSignal.any([this.abort.signal, this.pauseAbort.signal]) });
+    this._log('orchestrator', 'info', storyLogLine(result));
+    const { refine: _read, ...kept } = this.runShape;   // the message is read once: never persisted, never read on a resume
+    this.runShape = kept;
+    if (result.ok && result.story) {
+      this._shapeRec.story = result.story;
+      await this._persist();
+    }
+    this._checkAbort();
+    this._checkPause();
+  }
+
   /** B2 (D5, D7, D9, D19): raise the Care ask and save the answer. Only `position` is read from any answer; the rest of
    *  the record is the ask's. Care is set on the line after the ask resolves, before any await, so a pause right after
    *  the answer persists it. */
@@ -4686,7 +4710,7 @@ export class GraphOrchestrator extends RunHarness {
       fillNotes, effort: shaperSmallRunsOn(), deps: { warn: (m) => this._log('orchestrator', 'warn', m) },
     });
     const validate = careAnswerValidator(start, { effort: shaperSmallRunsOn() });
-    const raw = await this._enqueueAsk(() => this._ask({ id: 'care-1', kind: 'care', care: start, validate }));
+    const raw = await this._enqueueAsk(() => this._ask({ id: 'care-1', kind: 'care', care: this._shapeRec.story ? { ...start, story: this._shapeRec.story } : start, validate }));
     // answer() hands back the validated record; --yes hands back the raw payload, which passes the validator here.
     const answered = raw && typeof raw === 'object' && typeof raw.position === 'string';
     const out = answered ? { ok: true, payload: raw } : validate(raw);
