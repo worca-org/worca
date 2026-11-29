@@ -2943,6 +2943,7 @@ test("s9: Acknowledge on the chat card's Ship step posts the note and the check 
   const view = oneView(['done', 'done', 'done'], { status: 'done', ship: { ready: true, mode: null, smallRuns }, log: [ONE_CL, ONE_L('Runs approved')] });
   const row = featureRow([DONE_RUN, DONE_RUN, DONE_RUN]);
   const f = mk({ controls: { paintQuestion: () => null, releaseQuestion() {}, memoFor: () => ({}), groupOf: () => row } });
+  applyFlags({ shaperSmallRuns: true }, f.doc);
   f.card.update(shaped(oneCard(view), {}, ...DONE_OWN));
   assert.ok(f.$('.chat-rc-ship [data-ship-card="ready"]'), 'the ready Ship card');
   const button = f.$('.chat-rc-ship [data-act="ship-ack-note-1"]');
@@ -2958,6 +2959,30 @@ test("s9: Acknowledge on the chat card's Ship step posts the note and the check 
     button.click();
     await settle(); await settle();
   } finally { globalThis.fetch = real; }
-  assert.deepEqual(sent, [['/api/shape/features/feat-1/acknowledge', 'POST', { checkAt, note: 'note-1' }]]);
-  assert.equal(f.$('.chat-rc-ship [data-act="ship-create"]').disabled, false);
+  // The Shaper's own calls only: with the flag on the page also reads the lead's wording (/api/answerer).
+  assert.deepEqual(sent.filter(([u]) => String(u).startsWith('/api/shape/')), [['/api/shape/features/feat-1/acknowledge', 'POST', { checkAt, note: 'note-1' }]]);
+  const create = f.$('.chat-rc-ship .stopa-main[data-act="ship-create"]');
+  assert.ok(create, 'Create PR in the stop anatomy');
+  assert.deepEqual([create.hasAttribute('disabled'), create.getAttribute('aria-disabled')], [false, null]);
+});
+
+// Run 12: the chat card passes the lead's wording to the Ship card, and repaints when it arrives.
+test("the chat card's Ship step takes the lead's wording: plain drops the id column, and a wording that arrives later repaints", () => {
+  const smallRuns = { confirmed: [{ id: 'R-comp-4', text: 'EU only', role: 'compliance', roleLabel: 'Compliance', state: 'waiting', mark: null, reason: null, at: null }],
+    owned: [], waiting: ['R-comp-4'], blocked: true, reason: 'Waiting for Compliance to confirm R-comp-4', met: { met: 0, total: 1 }, unmet: [],
+    care: { choice: "Balanced · Worca's pick", outcome: null, line: '' }, base: 'main', order: [{ index: 1, pipelineId: 'abcd1234', title: 'Part 1', pr: null, onto: null }] };
+  const view = oneView(['done', 'done', 'done'], { status: 'done', ship: { ready: true, mode: null, smallRuns }, log: [ONE_CL, ONE_L('Runs approved')] });
+  const row = featureRow([DONE_RUN, DONE_RUN, DONE_RUN]);
+  let plain = false;
+  const f = mk({ controls: { paintQuestion: () => null, releaseQuestion() {}, memoFor: () => ({}), groupOf: () => row, stopPlain: () => plain } });
+  applyFlags({ shaperSmallRuns: true }, f.doc);
+  const list = () => f.$('.chat-rc-ship .ask-shipcard-confirmed');
+  f.card.update(shaped(oneCard(view), {}, ...DONE_OWN));
+  assert.ok(list(), 'the To mark list');
+  assert.equal(list().classList.contains('is-plain'), false);
+  assert.ok(list().querySelector('.plan-check-id'));
+  plain = true;
+  f.card.update(shaped(oneCard(view), {}, ...DONE_OWN));
+  assert.equal(list().classList.contains('is-plain'), true);
+  assert.equal(list().querySelector('.plan-check-id'), null);
 });

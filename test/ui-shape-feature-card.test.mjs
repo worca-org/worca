@@ -440,8 +440,9 @@ const c2Snap = (pid, { careRun = C2_CARE, at = 'n_tests', status = 'running' } =
   source: 'live', runId: `run-${pid}` };
 };
 /** Paints a feature card (marked or not) whose member rows come from `members` (groupModel inputs) and `snaps`. */
-function c2Card({ marked = true, members, pids, snaps, slices = {}, view = {} }) {
+function c2Card({ marked = true, members, pids, snaps, slices = {}, view = {}, flag = false }) {
   const dom = trackDom(new JSDOM('<!doctype html><body></body>'));
+  if (flag) applyFlags({ shaperSmallRuns: true }, dom.window.document);
   const v = VIEW(pids.map((pid, i) => SL(i + 1, members[i].status === 'done' ? 'done' : 'running', { pipelineId: pid, runId: `run-${pid}`, ...(slices[i + 1] || {}) })),
     { originPipelineId: 'p0', ...view });
   const cardJson = { pipelineId: 'p0', feature: v, log: [], ...(marked ? { smallRuns: true } : {}) };
@@ -617,10 +618,17 @@ test('D1 one card: the ship step mounts the Ship card once: Met unpressed while 
     care: { choice: "Balanced · Worca's pick", outcome: null, line: '' }, base: 'main',
     order: [{ index: 1, pipelineId: 'p1', title: 'A', pr: null, onto: null }, { index: 2, pipelineId: 'p2', title: 'B', pr: null, onto: null }] });
   for (const blocked of [true, false]) {
-    const { built, ctl } = c2Card({ members, pids: ['p1', 'p2'], snaps: {}, view: { status: 'done', ship: { ready: true, mode: null, smallRuns: sr(blocked) } } });
+    const { built, ctl } = c2Card({ members, pids: ['p1', 'p2'], snaps: {}, flag: true, view: { status: 'done', ship: { ready: true, mode: null, smallRuns: sr(blocked) } } });
     const cards = built.el.querySelectorAll('.chat-rc-ship .ask-shipcard.is-small-runs');
     assert.equal(cards.length, 1);
-    assert.equal(built.el.querySelector('[data-act="ship-mark-R-comp-4-met"]').getAttribute('aria-pressed'), String(!blocked));
+    const met = built.el.querySelector('[data-act="ship-mark-R-comp-4-met"]');
+    const row = built.el.querySelector('.chat-rc-ship .ask-shipcard-confirmed .plan-check-row');
+    if (blocked) assert.equal(met.getAttribute('aria-pressed'), 'false');
+    else {
+      assert.equal(met, null, 'a marked row draws no picker');
+      assert.equal(row.querySelector('.ask-shipcard-by')?.textContent, 'Met by you');
+      assert.ok(row.querySelector('[data-act="ship-mark-R-comp-4-change"]'));
+    }
     assert.equal(built.el.querySelectorAll('.btn-primary').length, blocked ? 0 : 1);
     assert.equal(built.el.querySelector('[data-act="ship-create"]').textContent, 'Create 2 PRs');
     assert.equal([...built.el.querySelectorAll('button')].filter((b) => !b.hidden && /^Answer$/.test(b.textContent.trim())).length, 0);

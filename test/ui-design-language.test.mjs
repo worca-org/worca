@@ -1534,3 +1534,53 @@ test('.stopa-* rules: in shape-it.css only, tokens only, still; .stop-actions ke
     .map(({ r, p, v }) => `${r.file} ${r.sel} ${p}:${v}`), [], 'still');
   assert.deepEqual(own.filter((r) => /data-theme|prefers-color-scheme|data-rail|stillhet/i.test(`${r.sel} ${r.media}`)).map((r) => r.sel), [], 'classic tokens, no theme rule');
 });
+
+// ---- The Ship row grid (R-ux-3, R-ux-5): its guide entry; every class it adds has a table row and a CSS rule ----
+const SHIPGRID_HEADING = '### Ship row grid (checked)';
+// The classes the grid adds (the state ones, is-open, shows only after a press).
+const SHIPGRID_OWN = ['ask-shipcard-gridcard', 'ask-shipcard-grid', 'ask-shipcard-count', 'ask-shipcard-sect', 'ask-shipcard-sect-head', 'ask-shipcard-sect-count',
+  'ask-shipcard-ctl', 'ask-shipcard-by', 'plan-check-icon', 'is-plain', 'is-note'];
+// The Ship card's classes from before the grid: any other `ask-shipcard-*` the painter emits is the grid's.
+const SHIPGRID_EARLIER = ['ask-shipcard-stats', 'ask-shipcard-carried', 'ask-shipcard-mark', 'ask-shipcard-gap', 'ask-shipcard-care',
+  'ask-shipcard-confirmed', 'ask-shipcard-owned', 'ask-shipcard-notes', 'ask-shipcard-prs', 'ask-shipcard-unmet', 'ask-shipcard-reason',
+  'ask-shipcard-id', 'ask-shipcard-done'];
+
+test('gallery: Ship row grid (checked): the small-runs Ship card has its guide entry', async () => {
+  const missing = [];
+  const guide = readFileSync(GUIDE, 'utf8');
+  const at = guide.indexOf(`\n${SHIPGRID_HEADING}\n`);
+  const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
+  if (at < 0) missing.push(`guide: the section "${SHIPGRID_HEADING}"`);
+  else if (at < guide.indexOf(`\n${STOPA_HEADING}\n`)) missing.push(`guide: the section comes after "${STOPA_HEADING.slice(4)}"`);
+  for (const file of ['ui/public/shape/ship-card.mjs', 'ui/public/shape/check-row.mjs', 'src/shared/shape/ship-stops.mjs', 'test/ui-ship-card.test.mjs']) {
+    if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
+  }
+  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
+  for (const [what, re] of [['aria-disabled', /aria-disabled/], ['aria-description', /aria-description/], ['the 520px card', /520/], ['the 360px rule', /360/]]) {
+    if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
+  }
+  // The classes the real painter emits.
+  const emitted = new Set();
+  try {
+    const { renderShipCard } = await import('../ui/public/shape/ship-card.mjs');
+    const doc = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>').window.document;
+    const row = (id, state, mark = null, reason = null) => ({ id, text: `Text of ${id}`, role: 'design', roleLabel: 'Design', state, mark, reason, at: null });
+    const smallRuns = { confirmed: [row('R-ux-1', 'waiting'), row('R-ux-2', 'confirmed', 'not-met', 'later')], waiting: ['R-ux-1'], blocked: true, reason: 'x',
+      owned: [{ id: 'R-po-1', text: 'Owned', run: 1, status: 'holds' }], shippedGaps: [{ id: 'R-po-2', reason: 'later' }],
+      carried: [{ index: 2, by: 3, line: 'carried' }], care: { choice: 'Balanced', outcome: null }, base: 'main',
+      findings: { items: [{ id: 'note-1', text: 'a note', ack: null }], checkAt: '2026-11-27T10:00:00.000Z', open: 1 },
+      order: [{ index: 1, pipelineId: 'p1', title: 'A', pr: { number: 1, url: 'https://x/pull/1' }, onto: null }],
+      unmet: [{ id: 'R-ux-2', text: 'Text', mark: 'not-met', reason: 'later' }] };
+    for (const [phase, plain] of [['ready', false], ['ready', true], ['applied', false]]) {
+      const card = renderShipCard(doc, { phase, plain, featureId: `feat_grid_${phase}_${plain}`, title: 'T', runs: 2, smallRuns }, {});
+      for (const el of [card, ...card.querySelectorAll('*')]) for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c) emitted.add(c);
+    }
+  } catch (e) { missing.push(`module: ui/public/shape/ship-card.mjs does not paint (${e.message.split('\n')[0]})`); }
+  for (const c of SHIPGRID_OWN) if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
+  const added = [...emitted].filter((c) => c.startsWith('ask-shipcard-') && !SHIPGRID_EARLIER.includes(c));
+  for (const c of new Set([...SHIPGRID_OWN, ...added])) {
+    if (!new RegExp(`^\\|[^|\\n]*\\|[^|\\n]*\\.${c}(?![-\\w])[^|\\n]*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
+    if (!ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
+  }
+  assert.deepEqual(missing, []);
+});

@@ -29,7 +29,7 @@ export const featureModelOf = (f, snapOf) => featureCardModel({ card: { pipeline
 
 /** s4: the Ship card (ship-card.mjs) in place of the old Ship as block: the waiting line while runs go on, the ready
  *  card without Not now, the applied card once shipped; nothing for a canceled or re-planned feature. */
-function shipBlock(doc, f) {
+function shipBlock(doc, f, deps = {}) {
   const s = f.ship || {};
   const phase = s.mode ? 'applied' : s.ready ? 'ready' : f.status === 'active' ? 'waiting' : null;
   if (!phase) return doc.createDocumentFragment();
@@ -40,7 +40,7 @@ function shipBlock(doc, f) {
   const sr = s.smallRuns && phase !== 'waiting' ? s.smallRuns : null;
   const card = renderShipCard(doc, { phase, featureId: f.id, title: f.title, runs: f.total, ...(typeof f.hasChat === 'boolean' ? { hasChat: f.hasChat } : {}), files: s.files, added: s.linesAdded,
     deleted: s.linesRemoved, suggested: s.suggested, result: s.result || null, ...(s.acceptance ? { acceptance: s.acceptance } : {}),
-    ...(sr ? { smallRuns: sr, shipMode: s.mode || null } : {}) },
+    ...(sr ? { smallRuns: sr, shipMode: s.mode || null, plain: !!deps.plain } : {}) },
   sr ? { onConfirm: (id, mark, reason) => confirmRequirement(f.id, id, mark, reason),
     onAcknowledge: (note) => acknowledgeNote(f.id, sr.findings?.checkAt, note) } : s.acceptance ? { onMark: (entries) => saveAcceptance(f.id, entries) } : {});
   card.dataset.needsGit = '';   // shipping opens pull requests: hidden while git is missing (git-gate.mjs)
@@ -73,7 +73,7 @@ export function renderFeature(doc, f, deps) {
   if (m.step && deps.mountAsk) { const slot = h('div', 'shape-feature-ask'); el.appendChild(slot); deps.mountAsk(slot, m.step); }
   // Feature page slice 6 (D4): the Requirements tab shows the Ship card first; the step log lives on the Log tab, and
   // the Runs tab states the merge order.
-  if (deps.shipFirst) el.prepend(shipBlock(doc, f));
+  if (deps.shipFirst) el.prepend(shipBlock(doc, f, deps));
   else {
     const log = h('ol', 'chat-rc-log shape-feature-log'); log.setAttribute('aria-label', 'Steps');
     el.appendChild(log);
@@ -84,7 +84,7 @@ export function renderFeature(doc, f, deps) {
       order.dataset.needsGit = '';
       el.appendChild(order);
     }
-    el.appendChild(shipBlock(doc, f));
+    el.appendChild(shipBlock(doc, f, deps));
   }
   const foot = h('div', 'shape-feature-actions');
   el.appendChild(foot);

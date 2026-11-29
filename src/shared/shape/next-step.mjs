@@ -4,10 +4,9 @@
 // one result; none of them writes its own "Your turn" sentence. It never carries an option payload. Pure and
 // browser-safe.
 import { describeStop, stoppedRunStop, heldRunStop } from './stop-description.mjs';
-import { shipStop } from './ship-stops.mjs';
+import { shipStop, shipCounts } from './ship-stops.mjs';
 import { verifierStoppedStop } from './verifier.mjs';
 
-const OPEN_MARKS = new Set(['waiting', 'needs-reason']);
 const ACT_KEYS = new Set(['held', 'stopped', 'verifier-stopped']);
 const YOUR_TURN = /^Your turn: /;
 
@@ -49,11 +48,7 @@ function runCandidates(parts, questionOf) {
 /** The Ship step's stop when it is ready with its small-runs facts; null otherwise. */
 function shipOf(ship) {
   if (!ship || ship.ready !== true || !ship.smallRuns) return null;
-  const sr = ship.smallRuns;
-  const marks = (Array.isArray(sr.confirmed) ? sr.confirmed : []).filter((r) => r && OPEN_MARKS.has(r.state)).length;
-  const notes = sr.findings?.open ?? 0;
-  const prs = Number.isInteger(sr.newPrs) ? sr.newPrs : Array.isArray(sr.order) ? sr.order.length : 0;
-  return shipStop({ marks, notes, prs });
+  return shipStop(shipCounts(ship.smallRuns));
 }
 
 /** parts: the featureView pieces it reads; questionOf(pipelineId) → {stop, check} | null (server: live(pid).question). */

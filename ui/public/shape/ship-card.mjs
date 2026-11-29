@@ -8,9 +8,17 @@ import { buildCheckFold, buildCheckRows, checkMark } from './check-row.mjs';
 import { checkLine } from './plan-text.mjs';
 import { ledgerCheck } from '../../../src/shared/shape/acceptance.mjs';
 import { CONFIRM_REASON_MAX, MARK_WORDS, shippedGapLine, findingsReason, findingsState } from '../../../src/shared/shape/ship-ledger.mjs';
+import { flagOn } from '../flags.mjs';
+import { renderStopActions } from './stop-anatomy.mjs';
+import { ROLE_ICONS, NO_ROLE_ICON } from '../chat/role-picker.mjs';
+import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
+import { shipStop, shipCounts, shipCountLine, shipSectionCount } from '../../../src/shared/shape/ship-stops.mjs';
+import { perspectiveOfRole } from '../../../src/shared/shape/feature-record.mjs';
 
 const MINUS = '\u2212';
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+/** The card of feature `id` (matched on the dataset, never put into a selector). */
+const shipCardOf = (doc, id) => [...doc.querySelectorAll('[data-ship-feature]')].find((e) => e.dataset.shipFeature === String(id)) || null;
 const errorOf = (e) => String((e && e.body && e.body.error) || (e && e.message) || e || 'Something went wrong');
 
 /** '3 runs · 12 files · +840 −120'; unknown counts are left out. */
@@ -227,7 +235,11 @@ function shipCard(doc, m, handlers) {
     s.setAttribute('data-ship-card', 'declined');
     return { root: s, ledger: null };
   }
-  if (m.smallRuns && (m.phase === 'ready' || m.phase === 'applied')) return smallRunsShip(doc, h, m, handlers);
+  if (m.smallRuns && (m.phase === 'ready' || m.phase === 'applied')) {
+    // The row grid (run 12) is the flag's: flag off, a marked feature's card stays as it was (the flag-off golden).
+    const grid = flagOn('shaperSmallRuns', doc);
+    return grid && m.phase === 'ready' ? gridShip(doc, h, m, handlers) : smallRunsShip(doc, h, m, handlers, grid);
+  }
   const root = h('div', `ask-card ask-mcard ask-shipcard is-${m.phase}`);
   root.setAttribute('data-ship-card', m.phase);
   root.setAttribute('role', 'group');
@@ -318,6 +330,14 @@ const REASON_DRAFTS = new Map();
 const draftsOf = (featureId) => { const k = String(featureId || ''); if (!REASON_DRAFTS.has(k)) REASON_DRAFTS.set(k, new Map()); return REASON_DRAFTS.get(k); };
 const clock = (at) => { const d = at ? new Date(at) : null; return d && !Number.isNaN(d.getTime()) ? `${pad2(d.getHours())}:${pad2(d.getMinutes())}` : ''; };
 let srSeq = 0;
+/** The Ship card's Effort row (the .rd-kv fact row): the feature's level and its outcome. */
+function careRowOf(doc, h, sr) {
+  const kv = h('dl', 'rd-kv ask-shipcard-care');
+  const r = h('div', 'rd-kv-row'); r.dataset.fact = 'care';
+  r.append(h('dt', 'rd-kv-k', careWord(doc)), h('dd', 'rd-kv-v', [sr.care.choice, sr.care.outcome].filter(Boolean).join(' · ')));
+  kv.appendChild(r);
+  return kv;
+}
 
 /**
  * Feature D1: a marked feature's Ship. The model's `smallRuns` (featureView's ship.smallRuns) is read, never recomputed:
@@ -326,7 +346,7 @@ let srSeq = 0;
  * finish order with the Not met / Dropped lines (applied). A mark goes through `handlers.onConfirm(id, mark, reason)`; a
  * success repaints from the answer's `smallRuns`.
  */
-function smallRunsShip(doc, h, m, handlers) {
+function smallRunsShip(doc, h, m, handlers, grid = false) {
   let sr = m.smallRuns;
   const applied = m.phase === 'applied';
   const root = h('div', `ask-card ask-mcard ask-shipcard is-${m.phase} is-small-runs`);
@@ -339,13 +359,7 @@ function smallRunsShip(doc, h, m, handlers) {
   if (!handlers.titleShown) { const title = h('span', 'ask-mcard-title', m.title || ''); title.title = m.title || ''; head.appendChild(title); }
   const body = h('div', 'ask-mcard-body');
   root.append(head, body);
-  const careRow = () => {
-    const kv = h('dl', 'rd-kv ask-shipcard-care');
-    const r = h('div', 'rd-kv-row'); r.dataset.fact = 'care';
-    r.append(h('dt', 'rd-kv-k', careWord(doc)), h('dd', 'rd-kv-v', [sr.care.choice, sr.care.outcome].filter(Boolean).join(' · ')));
-    kv.appendChild(r);
-    return kv;
-  };
+  const careRow = () => careRowOf(doc, h, sr);
   const list = (cls, items) => { const l = h('div', `plan-checks srows ${cls}`); l.append(...buildCheckRows(doc, { items })); return l; };
   if (applied) {
     // Shipped as One: every run holds the same PR, so it is one row (the first run of each url), named by its runs.
@@ -360,13 +374,14 @@ function smallRunsShip(doc, h, m, handlers) {
     body.appendChild(h('div', 'ask-shipcard-stats', one ? 'one PR holding every run'
       : sr.along === true ? 'stacked along the real branches' : 'a PR per run, stacked in the order runs finished'));
     body.appendChild(careRow());
-    body.appendChild(list('ask-shipcard-prs', prs.map((o) => ({ id: `#${o.pr.number ?? ''}`, idCol: true, pass: true,
+    const gridCls = grid ? ' ask-shipcard-grid' : '';
+    body.appendChild(list(`ask-shipcard-prs${gridCls}`, prs.map((o) => ({ id: `#${o.pr.number ?? ''}`, idCol: true, pass: true,
       label: labelOf(o), note: o.onto ? `onto #${o.onto}` : `into ${sr.base || ''}`.trim(), ariaLabel: 'open' }))));
     // The Not met / Dropped requirements, as rows under the PRs (the PR descriptions carry the same lines: unmetLines).
     // Small runs D3 (D5): with the server's `shown` (on the confirmed entry of the same id), its text is the note.
     const unmet = Array.isArray(sr.unmet) ? sr.unmet : [];
     const shownOf = (id) => (sr.confirmed || []).find((c) => c.id === id)?.shown || null;
-    if (unmet.length) body.appendChild(list('ask-shipcard-unmet', unmet.map((u) => ({ id: u.id, idCol: true, label: u.text, pass: true, state: u.mark,
+    if (unmet.length) body.appendChild(list(`ask-shipcard-unmet${gridCls}`, unmet.map((u) => ({ id: u.id, idCol: true, label: u.text, pass: true, state: u.mark,
       ariaLabel: MARK_WORDS[u.mark].toLowerCase(), note: shownOf(u.id) ? shownOf(u.id).text : `${MARK_WORDS[u.mark]} · ${u.reason}` }))));
     const actions = h('div', 'ask-mcard-actions');
     actions.appendChild(h('span', 'ask-card-actions-spacer'));
@@ -576,6 +591,348 @@ function smallRunsShip(doc, h, m, handlers) {
       .catch((e) => { err.textContent = errorOf(e); })
       .finally(() => { opening = false; paint(); create.removeAttribute('aria-busy'); });
   });
+  paint();
+  return { root, ledger: null };
+}
+
+/**
+ * Run 12 (brief F1–F4, F7–F10): a marked feature's ready Ship with the flag on, on one row grid. The title and Create PR
+ * come from the shared stop description (describeStop(shipStop(shipCounts(sr)))); the count line and the section counts
+ * from ship-stops.mjs. Three sections: To mark (each row's control in the row: Met / Not met / Dropped while open, "Met by
+ * you" with a quiet Change once marked), Verifier notes (Acknowledge; Show / Hide while a note's one line is cut), and the
+ * fold of the rows the runs and the Verifier check. Create PR is drawn by renderStopActions: off through aria-disabled,
+ * with its reason as tooltip and aria-description, never `disabled`. Who marked and when lives in the row's tooltip only.
+ */
+function gridShip(doc, h, m, handlers) {
+  let sr = m.smallRuns;
+  const plain = m.plain === true;
+  const root = h('div', 'ask-card ask-mcard ask-shipcard ask-shipcard-gridcard is-ready is-small-runs');
+  root.setAttribute('data-ship-card', 'ready');
+  root.setAttribute('role', 'group');
+  root.setAttribute('aria-label', `Ship: ${m.title || ''}`);
+  if (m.featureId) root.dataset.shipFeature = m.featureId;
+  const head = h('div', 'ask-mcard-head');
+  head.appendChild(h('span', 'ask-mcard-kind', 'Ship'));
+  if (!handlers.titleShown) { const title = h('span', 'ask-mcard-title', m.title || ''); title.title = m.title || ''; head.appendChild(title); }
+  const body = h('div', 'ask-mcard-body');
+  root.append(head, body);
+  const seq = ++srSeq;
+  const stats = h('div', 'ask-shipcard-stats');
+  const countEl = h('div', 'ask-shipcard-count'); countEl.setAttribute('aria-live', 'polite');
+  const section = (key, label) => {
+    const sect = h('div', 'ask-shipcard-sect'); sect.setAttribute('role', 'group');
+    const id = `ask-shipcard-sect-${key}-${seq}`;
+    const sh = h('div', 'ask-shipcard-sect-head'); sh.id = id;
+    const n = h('span', 'ask-shipcard-sect-count');
+    sh.append(h('span', null, label), ' ', n);
+    sect.setAttribute('aria-labelledby', id);
+    const l = h('div', `plan-checks srows ask-shipcard-grid ask-shipcard-${key}`);
+    sect.append(sh, l);
+    return { sect, n, l };
+  };
+  const marks = section('confirmed', 'To mark');
+  if (plain) marks.l.classList.add('is-plain');
+  const notes = section('notes', 'Verifier notes');
+  const ownedEl = h('div', 'srows ask-shipcard-owned');
+  const carried = Array.isArray(sr.carried) ? sr.carried : [];
+  const carriedEl = carried.length ? h('ul', 'ask-shipcard-carried') : null;
+  for (const c of carried) { const li = h('li'); li.append(icon(doc, 'merge', 14), h('span', null, c.line)); carriedEl.appendChild(li); }
+  // Slice 8 (D12): one row per gap shipped as is, its sentence on the text column and "Your answer" in the control cell.
+  const gaps = Array.isArray(sr.shippedGaps) ? sr.shippedGaps : [];
+  const gapsEl = gaps.length ? h('div', 'plan-checks srows ask-shipcard-grid') : null;
+  const gapRows = buildCheckRows(doc, { items: gaps.map(() => ({ label: '', pass: true, textWrap: true, action: h('span', 'ask-shipcard-ctl', 'Your answer') })) });
+  gaps.forEach((g, i) => {
+    const row = gapRows[i];
+    row.classList.add('ask-shipcard-gap');
+    row.querySelector('.plan-check-mark').remove();             // a sentence, not a check: no mark
+    // R-comp-4 never breaks at its hyphens on a narrow screen: each requirement id is one unbreakable span.
+    const label = row.querySelector('.plan-check-label');
+    for (const part of String(shippedGapLine(g)).split(/(\bR-[A-Za-z0-9]+-\d+\b)/)) {
+      if (/^R-[A-Za-z0-9]+-\d+$/.test(part)) label.appendChild(h('span', 'ask-shipcard-id', part));
+      else if (part) label.appendChild(doc.createTextNode(part));
+    }
+    gapsEl.appendChild(row);
+  });
+  const careEl = h('div');
+  const err = h('div', 'ask-card-err'); err.setAttribute('aria-live', 'polite');
+  const actionsEl = h('div');
+  body.append(stats, countEl, marks.sect, notes.sect, ownedEl, ...(carriedEl ? [carriedEl] : []), ...(gapsEl ? [gapsEl] : []), careEl);
+  root.append(err, actionsEl);
+
+  let confirming = null;                                  // the id (requirement or note) whose answer is being sent
+  let opening = false;                                    // the Create PR dialog is opening
+  const drafts = draftsOf(m.featureId);                   // id → {mark, text}: Not met / Dropped picked, its reason not saved yet
+  const changing = new Set();                             // marked rows whose group Change reopened
+  const cut = new Set();                                  // notes whose one line is cut (measured)
+  const openNotes = new Set();                            // notes Show opened
+  const nameOf = (c) => (plain ? c.text : c.id);
+  /** The hollow wait mark in place of the row's ✕, keeping the mark's name. */
+  const waitMark = (row) => {
+    const old = row.querySelector('.plan-check-mark'); const w = checkMark(doc, 'wait');
+    w.setAttribute('aria-label', old.getAttribute('aria-label'));
+    row.replaceChild(w, old);
+  };
+  let create = null; let actSig = null;
+
+  const markRow = (c, row) => {
+    row.classList.add('ask-shipcard-mark');
+    // firstOpenControl (slice 11): the open state as a property of the row.
+    if (c.state === 'waiting' || c.state === 'needs-reason') row.__open = c.state;
+    if (c.state === 'confirmed' && c.mark) row.title = `${c.text} · ${MARK_WORDS[c.mark]} by you${clock(c.at) ? ` · ${clock(c.at)}` : ''}`;
+    const ctl = row.querySelector(':scope > .ask-shipcard-ctl');
+    const d = drafts.get(c.id);
+    const open = c.state !== 'confirmed' || !!d || changing.has(c.id);
+    if (open) {
+      const seg = h('div', 'seg seg-sm');
+      seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', `Mark ${nameOf(c)}`);
+      const shown = d ? d.mark : c.mark;
+      for (const [mk, label] of MARKS) {
+        const b = h('button', null, label); b.type = 'button'; b.dataset.act = `ship-mark-${c.id}-${mk}`;
+        b.setAttribute('aria-pressed', String(shown === mk));
+        b.disabled = !!confirming;
+        b.addEventListener('click', () => pick(c, mk));
+        seg.appendChild(b);
+      }
+      seg.addEventListener('keydown', (e) => { if (e.key === 'Escape' && c.state === 'confirmed') { e.preventDefault(); e.stopPropagation(); close(c); } });
+      ctl.appendChild(seg);
+    } else {
+      const change = h('button', 'btn btn-sm btn-quiet', 'Change'); change.type = 'button';
+      change.dataset.act = `ship-mark-${c.id}-change`;
+      change.setAttribute('aria-label', `Change the mark of ${nameOf(c)}`);
+      change.disabled = !!confirming;
+      change.addEventListener('click', () => reopen(c));
+      ctl.append(h('span', 'ask-shipcard-by', `${MARK_WORDS[c.mark]} by you`), change);
+    }
+    const due = d ? d.mark : c.state === 'needs-reason' ? c.mark : null;
+    if (due) {
+      const input = h('input', 'input input-sm'); input.type = 'text'; input.maxLength = CONFIRM_REASON_MAX;
+      input.dataset.act = `ship-mark-${c.id}-text`; input.placeholder = REASON_HINT[due];
+      input.setAttribute('aria-label', `${nameOf(c)}: ${REASON_HINT[due].toLowerCase()}`);
+      input.value = d && d.text != null ? d.text : c.mark === due && c.reason ? c.reason : '';
+      input.disabled = !!confirming;
+      input.addEventListener('input', () => { const cur = drafts.get(c.id); if (cur) cur.text = input.value; });
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); commit(c, due, input); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); input.__dropped = true; dropDraft(c, due); }
+      });
+      // Chromium blurs a focused node a repaint removes, while it is still connected: only a blur that leaves the
+      // field in the document commits (the repaint's card keeps the draft through REASON_DRAFTS).
+      input.addEventListener('blur', () => { queueMicrotask(() => commit(c, due, input)); });
+      row.appendChild(input);
+    } else if (c.reason) row.appendChild(h('div', 'ask-shipcard-reason', c.reason));
+    if (confirming === c.id) row.setAttribute('aria-busy', 'true');
+  };
+
+  const noteRow = (n, row) => {
+    row.classList.add('is-note');
+    if (openNotes.has(n.id)) row.classList.add('is-open');
+    if (n.ack) row.title = `${n.text} · acknowledged${clock(n.ack.at) ? ` · ${clock(n.ack.at)}` : ''}`;
+    else waitMark(row);
+    const ctl = row.querySelector(':scope > .ask-shipcard-ctl');
+    if (cut.has(n.id) || openNotes.has(n.id)) ctl.appendChild(moreButton(n, row));
+    if (!n.ack) {
+      const act = `ship-ack-${n.id}`;
+      const b = h('button', 'btn btn-sm', 'Acknowledge'); b.type = 'button'; b.dataset.act = act;
+      b.disabled = !!confirming;
+      b.addEventListener('click', () => acknowledge(n.id, act));
+      ctl.appendChild(b);
+    }
+  };
+  /** Show / Hide: the note's text wraps in place (no fold(): a cut note's text stays visible); the focus stays on it. */
+  function moreButton(n, row) {
+    const b = h('button', 'btn btn-sm btn-quiet'); b.type = 'button'; b.dataset.act = `ship-note-${n.id}-more`;
+    const word = h('span', null);
+    const chev = h('span', 'plan-chev', '›'); chev.setAttribute('aria-hidden', 'true');
+    b.append(word, chev);
+    const set = () => { const on = openNotes.has(n.id); word.textContent = on ? 'Hide' : 'Show'; b.setAttribute('aria-expanded', String(on)); row.classList.toggle('is-open', on); };
+    b.addEventListener('click', () => { if (openNotes.has(n.id)) openNotes.delete(n.id); else openNotes.add(n.id); set(); });
+    set();
+    return b;
+  }
+  /** Which notes are cut: measured after insertion and whenever the notes list changes width. An open note keeps Show. */
+  function measure() {
+    if (!notes.l.isConnected) return;
+    let changed = false;
+    for (const row of notes.l.querySelectorAll(':scope > [data-note]')) {
+      const id = row.dataset.note;
+      if (!id || openNotes.has(id)) continue;
+      const label = row.querySelector('.plan-check-label');
+      const isCut = !!label && label.scrollWidth > label.clientWidth;
+      if (isCut !== cut.has(id)) { changed = true; if (isCut) cut.add(id); else cut.delete(id); }
+    }
+    if (changed) { const a = doc.activeElement; const act = a && notes.l.contains(a) ? a.dataset.act : null; paintNotes(); if (act) focusAct(act); }
+  }
+  const win = doc.defaultView || globalThis;
+  const raf = typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame.bind(win) : null;
+  if (typeof win.ResizeObserver === 'function') new win.ResizeObserver(() => measure()).observe(notes.l);
+  if (raf) raf(() => measure());
+
+  const paintNotes = () => {
+    const items = sr.findings && Array.isArray(sr.findings.items) ? sr.findings.items : [];
+    const rows = buildCheckRows(doc, { items: items.map((n) => ({ label: n.text, pass: !!n.ack, ariaLabel: n.ack ? 'acknowledged' : 'open',
+      action: h('div', 'ask-shipcard-ctl'), data: { note: n.id } })) });
+    items.forEach((n, i) => noteRow(n, rows[i]));
+    notes.l.replaceChildren(...rows);
+    notes.sect.hidden = !rows.length;
+    if (!rows.length) notes.sect.remove();
+    else if (notes.sect.parentNode !== body) body.insertBefore(notes.sect, ownedEl);
+    notes.n.textContent = shipSectionCount('note', shipCounts(sr).notes, items.length);
+  };
+
+  const describe = () => {
+    const counts = shipCounts(sr);
+    const d = describeStop(shipStop(counts), { plain });
+    // Decision 4: Create is never on while the server says blocked; the case the description does not know (an
+    // unowned requirement) keeps "Waiting" with the server's reason.
+    const off = d.offReason || (sr.blocked ? sr.reason || 'Waiting' : null);
+    return { counts, d: { ...d, title: d.offReason || !sr.blocked ? d.title : 'Waiting', offReason: off } };
+  };
+
+  const paint = () => {
+    const { counts, d } = describe();
+    stats.textContent = d.title;
+    const line = shipCountLine({ marks: counts.marks, notes: counts.notes });
+    if (countEl.textContent !== line) countEl.textContent = line;   // set only when it changes: a repaint announces nothing
+    const confirmed = Array.isArray(sr.confirmed) ? sr.confirmed : [];
+    const rows = buildCheckRows(doc, { items: confirmed.map((c) => ({
+      ...(plain ? { textWrap: true } : { id: c.id, idCol: true }), label: c.text,
+      icon: { name: ROLE_ICONS[perspectiveOfRole(c.role)] || NO_ROLE_ICON, label: c.roleLabel || 'No role' },
+      pass: c.state === 'confirmed', ...(c.state === 'confirmed' && c.mark !== 'met' ? { state: c.mark } : {}), ...(c.shown ? { mark: c.shown.mark } : {}),
+      ariaLabel: c.state === 'waiting' ? 'waiting' : c.mark === 'met' ? 'confirmed' : MARK_WORDS[c.mark].toLowerCase(),
+      action: h('div', 'ask-shipcard-ctl') })) });
+    confirmed.forEach((c, i) => {
+      if (c.state === 'waiting') waitMark(rows[i]);
+      markRow(c, rows[i]);
+    });
+    marks.l.replaceChildren(...rows);
+    if (!rows.length) marks.sect.remove();
+    marks.n.textContent = shipSectionCount('mark', counts.marks, confirmed.length);
+    paintNotes();
+    if (!ownedEl.firstChild && sr.owned.length) {
+      const items = sr.owned.map((o) => (o.shown
+        ? { id: o.id, idCol: true, label: o.text, pass: o.shown.mark === 'check', mark: o.shown.mark, ariaLabel: o.shown.word, note: o.shown.text,
+          tip: `${o.id} · ${o.text} · ${o.shown.text}` }
+        : { id: o.id, idCol: true, label: o.text, pass: true,
+          note: `${o.run ? `run ${o.run}` : 'a run'} · ${o.status === 'gap-accepted' ? 'gap accepted' : 'holds'}` }));
+      const fold = buildCheckFold(doc, { items }, 'Requirements', { text: () => 'Checked by the runs and the Verifier' });
+      fold.rows.classList.add('ask-shipcard-grid');
+      fold.line.appendChild(h('span', 'ask-shipcard-sect-count', shipSectionCount('checked', 0, items.length)));
+      ownedEl.append(fold.line, fold.rows);
+    }
+    careEl.replaceChildren(careRowOf(doc, h, sr));
+    paintActions(d);
+  };
+  /** The actions row, rebuilt only when its words change; a focused Create keeps the focus on the new one. */
+  function paintActions(d) {
+    const sig = JSON.stringify([d.title, d.main && d.main.label, d.then, d.offReason]);
+    if (sig === actSig) return;
+    actSig = sig;
+    const had = !!create && doc.activeElement === create;
+    const row = renderStopActions(doc, d, { onMain: () => openCreate() });
+    create = row.querySelector('.stopa-main');
+    create.dataset.act = 'ship-create';
+    create.prepend(icon(doc, 'pr-create', 14));
+    // One primary per page: an off Create is not it (the state line's button is).
+    if (d.offReason) create.classList.remove('btn-primary');
+    actionsEl.replaceChildren(row);
+    if (had) create.focus();
+  }
+  function openCreate() {
+    if (!create || create.getAttribute('aria-disabled') === 'true' || confirming || opening) return;
+    err.textContent = '';
+    if (!openShipDialog) { err.textContent = 'Open the feature page to create its PR'; return; }
+    // D20: busy until the dialog is open (or the load failed), so a double click opens one dialog; never disabled.
+    const b = create;
+    opening = true; b.setAttribute('aria-busy', 'true');
+    Promise.resolve().then(() => openShipDialog(m.featureId, { opener: b, card: root }))
+      .catch((e) => { err.textContent = errorOf(e); })
+      .finally(() => { opening = false; b.removeAttribute('aria-busy'); });
+  }
+
+  /** The control `act` of this card, or of the card that replaced it (a repaint of the page or the chat card rebuilds it). */
+  const findAct = (act) => [...(root.isConnected ? root : shipCardOf(doc, m.featureId) || root)
+    .querySelectorAll('[data-act]')].find((e) => e.dataset.act === act) || null;
+  const focusAct = (...acts) => {
+    for (const act of acts) { const el = act && findAct(act); if (el && el.isConnected && !el.disabled) { el.focus(); return true; } }
+    return false;
+  };
+  const changeAct = (id) => `ship-mark-${id}-change`;
+  const markAct = (id, mk) => `ship-mark-${id}-${mk}`;
+  function reopen(c) {
+    if (confirming) return;
+    changing.add(c.id);
+    paint();
+    focusAct(markAct(c.id, c.mark || 'met'), markAct(c.id, 'met'));
+  }
+  /** Leave an open Change with nothing saved: the row returns to its saved state, the focus to Change. */
+  function close(c) {
+    changing.delete(c.id); drafts.delete(c.id);
+    paint();
+    focusAct(changeAct(c.id));
+  }
+  /** Escape in the reason field: the draft goes; the focus goes to the picked mark, or to Change on a row marked before. */
+  function dropDraft(c, mk) {
+    drafts.delete(c.id);
+    if (c.state === 'confirmed') { close(c); return; }
+    paint();
+    focusAct(markAct(c.id, mk));
+  }
+  function pick(c, mk) {
+    if (confirming) return;
+    const d = drafts.get(c.id);
+    if (c.state === 'confirmed' && c.mark === mk && !d) { close(c); return; }
+    if (mk === 'met') { drafts.delete(c.id); send(c.id, mk, '', markAct(c.id, mk)); return; }
+    if (d && d.mark === mk) { focusAct(`ship-mark-${c.id}-text`); return; }
+    // Not met / Dropped: the reason field opens (prefilled when it is the stored mark, to edit it).
+    drafts.set(c.id, { mark: mk, text: null });
+    paint();
+    focusAct(`ship-mark-${c.id}-text`);
+  }
+  function commit(c, mk, input) {
+    if (confirming || !input.isConnected || input.__dropped) return;
+    const text = input.value.replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    if (c.state === 'confirmed' && c.mark === mk && c.reason === text) { close(c); return; }
+    send(c.id, mk, text, markAct(c.id, mk));
+  }
+  async function send(id, mk, reason, act) {
+    err.textContent = '';
+    // Chromium blurs a disabled button: a page or chat repaint during the post gives the focus back here (featureFocusOf).
+    root.dataset.focus = changeAct(id);
+    confirming = id;
+    paint();
+    let r;
+    try { r = handlers.onConfirm ? await handlers.onConfirm(id, mk, reason) : { ok: false, error: 'Open the feature page to mark it' }; }
+    catch (e) { r = { ok: false, error: errorOf(e) }; }
+    confirming = null;
+    delete root.dataset.focus;
+    const ok = !!(r && r.ok);
+    if (ok) { drafts.delete(id); changing.delete(id); if (r.smallRuns) sr = r.smallRuns; }
+    else err.textContent = (r && r.error) || 'Something went wrong';
+    paint();
+    if (ok) focusAct(changeAct(id), act);
+    else focusAct(drafts.has(id) ? `ship-mark-${id}-text` : act, act, changeAct(id));
+  }
+  async function acknowledge(note, act) {
+    if (confirming) return;
+    err.textContent = '';
+    root.dataset.focus = act;                               // Chromium blurs a disabled button (as `send` above)
+    confirming = note;
+    paint();
+    let r;
+    try { r = handlers.onAcknowledge ? await handlers.onAcknowledge(note) : { ok: false, error: 'Open the feature page to acknowledge it' }; }
+    catch (e) { r = { ok: false, error: errorOf(e) }; }
+    confirming = null;
+    delete root.dataset.focus;
+    if (r && r.ok) { if (r.smallRuns) sr = r.smallRuns; }
+    else err.textContent = (r && r.error) || 'Something went wrong';
+    paint();
+    if (focusAct(act, `ship-note-${note}-more`)) return;
+    // No control left in the note's row: the row itself takes the focus.
+    const scope = root.isConnected ? root : shipCardOf(doc, m.featureId) || root;
+    const row = [...scope.querySelectorAll('.ask-shipcard-notes > [data-note]')].find((x) => x.dataset.note === note);
+    if (row) { row.setAttribute('tabindex', '-1'); row.focus(); }
+  }
   paint();
   return { root, ledger: null };
 }

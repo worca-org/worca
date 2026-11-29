@@ -282,7 +282,8 @@ test('D1: on the feature page, Not met with a typed reason and Enter posts the m
   assert.deepEqual(sent, [['/api/shape/features/f1/confirm', { id: 'R-comp-4', mark: 'not-met', reason: 'Legal has not signed' }]]);
 });
 
-test('D1 (R-fit-4): a page repaint while a mark is in flight gives the focus back to the mark (featureFocusOf, blur on disable)', async () => {
+test('D1 (R-fit-4): a page repaint while a mark is in flight keeps the focus in the row, on its Change (featureFocusOf, blur on disable)', async () => {
+  doc.documentElement.dataset.flags = 'shaperSmallRuns';
   const win = doc.defaultView;
   const proto = win.HTMLButtonElement.prototype;
   const desc = Object.getOwnPropertyDescriptor(proto, 'disabled');
@@ -304,8 +305,9 @@ test('D1 (R-fit-4): a page repaint while a mark is in flight gives the focus bac
     const act = featureFocusOf(doc, host);
     host.replaceChildren(renderFeature(doc, f(after), deps()));
     focusFeatureControl(host, act);
-    const fresh = q(host, '[data-act="ship-mark-R-comp-4-met"]');
-    assert.notEqual(fresh, met);
+    const fresh = q(host, '[data-act="ship-mark-R-comp-4-change"]');
+    assert.ok(fresh, 'the repainted row is marked: it reads Met by you with Change');
+    assert.ok(fresh.closest('.ask-shipcard-mark').textContent.includes('Met by you'));
     assert.equal(doc.activeElement, fresh);
     release({ ok: true, json: async () => ({ smallRuns: after }) });
     await flush(); await flush();
@@ -313,7 +315,25 @@ test('D1 (R-fit-4): a page repaint while a mark is in flight gives the focus bac
   } finally {
     globalThis.fetch = real;
     Object.defineProperty(proto, 'disabled', desc);
+    delete doc.documentElement.dataset.flags;
   }
+});
+
+// Run 12: both places renderFeature mounts the Ship card pass the lead's wording to it.
+test('the feature page\'s Ship card takes the lead\'s wording: plain drops the id column, technical keeps it (Ship first or last)', () => {
+  doc.documentElement.dataset.flags = 'shaperSmallRuns';
+  try {
+    for (const shipFirst of [false, true]) {
+      for (const plain of [true, false]) {
+        const f = feature({ id: `f_plain_${shipFirst}_${plain}`, status: 'done', done: 3, ship: { ready: true, mode: null, smallRuns: SR_WAIT() } });
+        const { el } = mount(f, { ...deps(), shipFirst, plain });
+        const list = el.querySelector('[data-ship-card] .ask-shipcard-confirmed');
+        assert.ok(list, `shipFirst ${shipFirst}: the To mark list`);
+        assert.equal(list.classList.contains('is-plain'), plain, `shipFirst ${shipFirst}, plain ${plain}`);
+        assert.equal(!!list.querySelector('.plan-check-id'), !plain, `shipFirst ${shipFirst}, plain ${plain}: the id column`);
+      }
+    }
+  } finally { delete doc.documentElement.dataset.flags; }
 });
 
 // ---- Shaper small runs D3: the feature page's Requirements (one fold per role) and Decisions ----
@@ -605,6 +625,7 @@ test('s9: Acknowledge on the feature page posts the note and the check to /ackno
     findings: { items: [{ id: 'note-1', text: 'the import test takes 40 s', ack: null }], checkAt, open: 1 } };
   const answered = { ...smallRuns, blocked: false, reason: null,
     findings: { items: [{ ...smallRuns.findings.items[0], ack: { by: 'ann', at: '2026-11-27T14:02:00.000Z' } }], checkAt, open: 0 } };
+  doc.documentElement.dataset.flags = 'shaperSmallRuns';
   const { el } = mount(feature({ status: 'done', done: 3, ship: { ready: true, mode: null, smallRuns } }));
   const button = q(el, '[data-act="ship-ack-note-1"]');
   assert.ok(button, 'the Acknowledge button on the feature page');
@@ -614,7 +635,9 @@ test('s9: Acknowledge on the feature page posts the note and the check to /ackno
   try {
     button.click();
     await flush(); await flush();
-  } finally { globalThis.fetch = real; }
+  } finally { globalThis.fetch = real; delete doc.documentElement.dataset.flags; }
   assert.deepEqual(sent, [['/api/shape/features/f1/acknowledge', 'POST', { checkAt, note: 'note-1' }]]);
-  assert.equal(q(el, '[data-act="ship-create"]').disabled, false);
+  const create = q(el, '.stopa-main[data-act="ship-create"]');
+  assert.ok(create, 'Create PR in the stop anatomy');
+  assert.deepEqual([create.hasAttribute('disabled'), create.getAttribute('aria-disabled')], [false, null]);
 });

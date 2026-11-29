@@ -59,7 +59,8 @@ export function checkMark(doc, kind, cls = '') {
  *  and its detail in one `.plan-check-text`, so the detail sits beside the label only when both fit on the line (an empty
  *  id keeps the column, so a list's texts share one x). `textWrap` (small runs C2) wraps them the same way with no id
  *  column. `data` fills the row's dataset (a null value is left out); `noteLead` ({text, href}) starts the note with a
- *  link. `markRole` (Guide rows) sets the mark's `role`, so its `aria-label` is read as an image's name. */
+ *  link. `markRole` (Guide rows) sets the mark's `role`, so its `aria-label` is read as an image's name. `icon` ({name, label},
+ *  the Ship row grid) draws the role's icon after the mark, an image named by `label`. */
 export function buildCheckRows(doc, check) {
   const h = (tag, cls, text) => { const e = doc.createElement(tag); e.className = cls; if (text != null) e.textContent = text; return e; };
   return (check && Array.isArray(check.items) ? check.items : []).map((it) => {
@@ -70,6 +71,14 @@ export function buildCheckRows(doc, check) {
     mark.setAttribute('aria-label', it.ariaLabel || (it.pass ? 'met' : 'unmet'));
     if (typeof it.markRole === 'string') mark.setAttribute('role', it.markRole);
     row.appendChild(mark);
+    // `icon` (the Ship row grid): the role's icon after the mark, named by the role; '' keeps the column, empty.
+    if (it.icon === '') { const e = h('span', 'plan-check-icon'); e.setAttribute('aria-hidden', 'true'); row.appendChild(e); }
+    else if (it.icon && it.icon.name) {
+      const e = h('span', 'plan-check-icon');
+      e.setAttribute('role', 'img'); e.setAttribute('aria-label', it.icon.label); e.title = it.icon.label;
+      e.appendChild(icon(doc, it.icon.name, 14));
+      row.appendChild(e);
+    }
     const noted = it.note != null;
     const idCol = !!it.idCol && typeof it.id === 'string';   // '' keeps the column, empty, so the text lines up
     if (it.tip) { row.title = it.tip; if (!idCol) row.appendChild(h('span', 'sr-only', noted && it.id ? it.id : it.tip)); }

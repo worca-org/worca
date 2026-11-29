@@ -98,3 +98,85 @@ test('SHIP_DESCRIBERS is the registry entry `ship`, and it matches only a ship s
     assert.equal(!!entry.match(other), false, other.reason);
   }
 });
+
+// ---- Run 12 (the Ship card on one row grid): the counts, the count line and the section counts, pure ----
+const need = async (name) => {
+  const mod = await load();
+  assert.equal(typeof mod[name], 'function', `ship-stops.mjs exports ${name}`);
+  return mod[name];
+};
+const mark = (state) => ({ id: `R-${state}`, state });
+
+test('shipCounts: marks count the waiting and needs-reason rows and skip the confirmed ones; notes are the open findings', async () => {
+  const shipCounts = await need('shipCounts');
+  const sr = { confirmed: [mark('waiting'), mark('needs-reason'), mark('confirmed'), mark('waiting')],
+    findings: { items: [], checkAt: '2026-11-27T10:00:00.000Z', open: 2 }, newPrs: 3, order: [{}, {}] };
+  assert.deepEqual(shipCounts(sr), { marks: 3, notes: 2, prs: 3 });
+});
+
+test('shipCounts: newPrs is read before the order; without it the order\'s length counts; nothing to count is 0', async () => {
+  const shipCounts = await need('shipCounts');
+  assert.equal(shipCounts({ confirmed: [], newPrs: 4, order: [{}, {}] }).prs, 4);
+  assert.equal(shipCounts({ confirmed: [], newPrs: 0, order: [{}, {}] }).prs, 0, 'an integer newPrs wins, 0 included');
+  assert.equal(shipCounts({ confirmed: [], order: [{}, {}] }).prs, 2);
+  assert.deepEqual(shipCounts({}), { marks: 0, notes: 0, prs: 0 });
+  for (const none of [null, undefined]) assert.deepEqual(shipCounts(none), { marks: 0, notes: 0, prs: 0 }, String(none));
+});
+
+test('shipCounts equals the counts next-step\'s Ship stop is made of: the status head and the card never disagree', async () => {
+  const [shipCounts, { shipStop }, { pickNextStop }] = await Promise.all([need('shipCounts'), load(), import('../src/shared/shape/next-step.mjs')]);
+  for (const sr of [
+    { confirmed: [mark('waiting'), mark('needs-reason'), mark('confirmed')], findings: { open: 1, items: [] }, newPrs: 3, order: [{}] },
+    { confirmed: [mark('confirmed')], order: [{}, {}] },
+    { confirmed: [], findings: { open: 2, items: [] }, order: [] },
+  ]) assert.deepEqual(pickNextStop({ ship: { ready: true, smallRuns: sr } }).stop, shipStop(shipCounts(sr)));
+});
+
+test('next-step counts nothing of its own: it calls shipCounts (R-arch-7)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/shared/shape/next-step.mjs', import.meta.url), 'utf8');
+  // assert.ok, not assert.match: a miss names what is missing instead of printing the whole module.
+  assert.ok(/import \{[^}]*\bshipCounts\b[^}]*\} from '\.\/ship-stops\.mjs';/.test(src), 'next-step.mjs imports shipCounts');
+  assert.ok(/shipCounts\(/.test(src), 'next-step.mjs calls shipCounts');
+  assert.equal(/OPEN_MARKS|needs-reason|findings\?\.open|newPrs/.test(src), false, 'the counting moved to ship-stops.mjs');
+});
+
+test('the Ship card holds no counting of its own either (R-arch-7)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../ui/public/shape/ship-card.mjs', import.meta.url), 'utf8');
+  for (const name of ['shipCounts', 'shipCountLine', 'shipSectionCount']) assert.ok(src.includes(`${name}(`), `ship-card.mjs calls ${name}`);
+});
+
+test('R-ux-3: shipCountLine joins the non-zero parts in order, "2 to mark · 1 fix run to add · 1 follow-up"', async () => {
+  const shipCountLine = await need('shipCountLine');
+  assert.equal(shipCountLine({ marks: 2, fixToAdd: 1, followUps: 1 }), '2 to mark · 1 fix run to add · 1 follow-up');
+  assert.equal(shipCountLine({ marks: 2, notes: 1 }), '2 to mark · 1 note to answer');
+  assert.equal(shipCountLine({ followUps: 2, fixAdded: 2, fixToAdd: 2, notes: 2, marks: 1 }),
+    '1 to mark · 2 notes to answer · 2 fix runs to add · 2 fix runs added · 2 follow-ups', 'the order is fixed');
+});
+
+test('shipCountLine: each part in the singular and the plural', async () => {
+  const shipCountLine = await need('shipCountLine');
+  for (const [parts, line] of [
+    [{ marks: 1 }, '1 to mark'], [{ marks: 3 }, '3 to mark'],
+    [{ notes: 1 }, '1 note to answer'], [{ notes: 6 }, '6 notes to answer'],
+    [{ fixToAdd: 1 }, '1 fix run to add'], [{ fixToAdd: 2 }, '2 fix runs to add'],
+    [{ fixAdded: 1 }, '1 fix run added'], [{ fixAdded: 2 }, '2 fix runs added'],
+    [{ followUps: 1 }, '1 follow-up'], [{ followUps: 2 }, '2 follow-ups'],
+  ]) assert.equal(shipCountLine(parts), line, JSON.stringify(parts));
+});
+
+test('shipCountLine: with nothing left it reads "Everything is marked and answered"', async () => {
+  const shipCountLine = await need('shipCountLine');
+  const done = 'Everything is marked and answered';
+  assert.equal(shipCountLine({ marks: 0, notes: 0, fixToAdd: 0, fixAdded: 0, followUps: 0 }), done);
+  assert.equal(shipCountLine({}), done);
+  assert.equal(shipCountLine(), done);
+});
+
+test('shipSectionCount: "{left} left" while open, "all {total} marked" or "answered" when done, the plain total for the checked rows', async () => {
+  const shipSectionCount = await need('shipSectionCount');
+  assert.deepEqual([shipSectionCount('mark', 3, 4), shipSectionCount('mark', 0, 4)], ['3 left', 'all 4 marked']);
+  assert.deepEqual([shipSectionCount('note', 1, 2), shipSectionCount('note', 0, 2)], ['1 left', 'all 2 answered']);
+  assert.equal(shipSectionCount('checked', 0, 14), '14');
+});

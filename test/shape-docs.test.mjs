@@ -554,9 +554,14 @@ test('s15 (R-qa-3): the guide\'s The words paragraph names the Labs title, the n
     'each run of this feature ships its own pull request']), []);
 });
 
-test('s15 (R-po-4): the guide says a note that is all that blocks Ship is said once, in the state line', () => {
-  assert.deepEqual(missing(smallPart('Ship'), [
-    'When a note is all that blocks Ship, the card says so once, in its state line, and the disabled Ship button is described by that line.']), []);
+// Run 12: the Ship card on one row grid. The old sentences (a state line describing a disabled button, a visible
+// acknowledged time) give way to the new ones.
+test('the guide\'s Ship section states the sections, the count line, the row grid, Met by you and Change, Show and Hide, and the off Create PR', () => {
+  const ship = smallPart('Ship');
+  assert.deepEqual(missing(ship, ['To mark', 'Verifier notes', 'Checked by the runs and the Verifier', 'Everything is marked and answered',
+    'Met by you', /\bChange\b/, /\bShow\b/, /\bHide\b/, 'Create PR', /\boff\b/i, /tooltip/i]), []);
+  assert.equal(ship.includes('the disabled Ship button is described by that line'), false, 'Create is described by its own reason');
+  assert.equal(ship.includes('An acknowledged note reads "acknowledged · 14:02".'), false, 'the time is in the tooltip only');
 });
 
 test('s15 (R-qa-3): design-system.md\'s Do and don\'t has the row that keeps "small runs" off the screen', () => {
@@ -568,8 +573,11 @@ test('s15 (R-qa-3): design-system.md\'s Do and don\'t has the row that keeps "sm
   assert.deepEqual(missing(dont, ['"small runs"', /tooltip/i, /aria label/i]), []);
 });
 
-test('s15 (R-po-4): design-system.md\'s Ship card notes says the state line describes Create and no reason line repeats it', () => {
-  assert.deepEqual(missing(designPart('Ship card notes'), ['.ask-shipcard-stats', /describes Create/, /no reason line repeats it/i]), []);
+test('design-system.md\'s Ship card notes says Create carries its own reason and no reason line is drawn', () => {
+  const part = designPart('Ship card notes');
+  assert.deepEqual(missing(part, ['aria-description', /tooltip/i, /no (?:visible )?reason line/i]), []);
+  assert.equal(/state line \(`\.ask-shipcard-stats`\)\s+says it and describes Create/.test(part), false, 'the old sentence is gone');
+  assert.equal(part.includes('"from the Verifier"'), false, 'the card draws no such line');
 });
 
 // ---- Slice 16 (R-qa-4, R-qa-5): held and refused words, row word contrast, and the lane clear of every number ------
@@ -980,11 +988,13 @@ test('stop anatomy guide: picks name the main button, and a failed run\'s line o
     /failed[^.|]{0,160}?(?:opens? on a press|press(?:ing)?[^.|]{0,40}?opens?|paints? closed|closed (?:until|when))/i]), []);
 });
 
-test('guide: the Ship rows are written, and say the Ship card draws them later', () => {
+test('guide: the Ship rows are written, and say the Ship card draws them', () => {
   const small = flat(DOCS['shape-it-first.md'].text());
   const at = small.indexOf('Ship rows');
   assert.ok(at >= 0, 'a "Ship rows" paragraph under Small runs');
-  assert.deepEqual(missing(small.slice(at, at + 700), [/description/i, /card[^.]{0,120}?(?:later|not yet)|(?:later|not yet)[^.]{0,120}?card/i]), []);
+  const rows = small.slice(at, at + 700);
+  assert.deepEqual(missing(rows, [/description/i, /card[^.]{0,80}?\bdraws?\b|\bdraws?\b[^.]{0,80}?card/i]), []);
+  assert.equal(/does not draw|not yet|a later run/i.test(rows), false, 'the card draws them now');
 });
 
 test('design system: Stop anatomy says the main follows the picks, and names the stopped run\'s line with no buttons', () => {

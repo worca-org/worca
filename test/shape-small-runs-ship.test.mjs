@@ -682,7 +682,7 @@ const getFeature = async (fid) => (await fetch(`${base}/api/shape/features/${fid
 const textsOf = (root, sel) => [...root.querySelectorAll(sel)].map((x) => x.textContent);
 /** The Ship card in its ready phase, drawn from the feature as GET answers it. */
 function shipCardOf(f) {
-  const doc = new JSDOM('<!doctype html><body></body>').window.document;
+  const doc = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>').window.document;
   return renderShipCard(doc, { phase: 'ready', featureId: f.id, title: f.title, runs: f.total, smallRuns: f.ship.smallRuns }, {});
 }
 const cardLabel = (f) => shipCardOf(f).querySelector('[data-act="ship-create"]').textContent;
@@ -860,7 +860,7 @@ shipT('s9 acceptance: a clean result with one note leaves Ship disabled until Ac
   const f = await getFeature(w.f.id);
   assert.equal(f.ship.ready, true, 'a note does not touch ship.ready');
   assert.deepEqual([f.ship.smallRuns.blocked, f.ship.smallRuns.reason], [true, NOTES_ONE]);
-  assert.equal(createButton(shipCardOf(f)).disabled, true);
+  assert.equal(createButton(shipCardOf(f)).getAttribute('aria-disabled'), 'true');
   const refused = await ship(w.f.id, 'one');
   assert.equal(refused.status, 409);
   assert.deepEqual(await refused.json(), { error: NOTES_ONE, code: 'FINDINGS_UNACKNOWLEDGED', missing: [], notes: ['note-1'] });
@@ -870,7 +870,7 @@ shipT('s9 acceptance: a clean result with one note leaves Ship disabled until Ac
   const { smallRuns } = await ok.json();
   assert.deepEqual([smallRuns.blocked, smallRuns.reason, smallRuns.findings.open], [false, null, 0]);
   assert.equal(typeof checkOf(w.f.id).acks['note-1'].at, 'string');
-  assert.equal(createButton(shipCardOf({ ...f, ship: { ...f.ship, smallRuns } })).disabled, false);
+  assert.equal(createButton(shipCardOf({ ...f, ship: { ...f.ship, smallRuns } })).getAttribute('aria-disabled'), null);
   // Apart from the notes key, the acknowledged ledger is the one a result with no note gives.
   const acked = outlineText(w.f.id);
   const { findings, ...rest } = featureView(w.f.id).ship.smallRuns;
@@ -914,7 +914,7 @@ shipT("R-po-4 example: all verdicts pass with one note about a slow test; with A
     onePrSetting(w);
     await prAutoFinisher().maybeShipOne(w.f.id);
     const f = await getFeature(w.f.id);
-    const doc = new JSDOM('<!doctype html><body></body>').window.document;
+    const doc = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>').window.document;
     const card = renderShipCard(doc, { phase: 'ready', featureId: f.id, title: f.title, runs: f.total, smallRuns: f.ship.smallRuns },
       { onAcknowledge: (note) => CARD.acknowledgeNote(f.id, f.ship.smallRuns.findings?.checkAt, note) });
     doc.body.appendChild(card);
@@ -922,18 +922,19 @@ shipT("R-po-4 example: all verdicts pass with one note about a slow test; with A
     const buttonsOf = () => [...card.querySelectorAll('.ask-shipcard-notes button')];
     assert.deepEqual(rows().map((r) => r.querySelector('.plan-check-label').textContent), [SLOW], 'the note is listed');
     assert.deepEqual(buttonsOf().map((b) => b.textContent), ['Acknowledge']);
-    assert.equal(createButton(card).disabled, true, 'Ship stays disabled');
+    assert.equal(createButton(card).getAttribute('aria-disabled'), 'true', 'Ship stays off');
+    assert.equal(createButton(card).getAttribute('aria-description'), 'Blocked: 1 note to answer');
     assert.equal('acks' in checkOf(w.f.id), false);
     assert.equal(ghCalls(seen, 'create').length, 0);
     const real = globalThis.fetch;
     globalThis.fetch = (u, init) => real(String(u).startsWith('/') ? `${base}${u}` : u, init);
     try {
       buttonsOf()[0].click();
-      await until(() => !createButton(card).disabled);
+      await until(() => createButton(card).getAttribute('aria-disabled') !== 'true');
     } finally { globalThis.fetch = real; }
-    assert.equal(createButton(card).disabled, false, "the owner's click unlocks Ship");
+    assert.equal(createButton(card).getAttribute('aria-disabled'), null, "the owner's click unlocks Ship");
     assert.deepEqual(buttonsOf(), []);
-    assert.match(rows()[0].querySelector('.plan-check-detail').textContent, /^acknowledged · \d\d:\d\d$/);
+    assert.match(rows()[0].title, / · acknowledged · \d\d:\d\d$/);
     assert.deepEqual(Object.keys(checkOf(w.f.id).acks), ['note-1']);
     await until(() => featurePrSetting(w.f.id).outcome?.status === 'opened');
     assert.equal(ghCalls(seen, 'create').length, 1);
@@ -952,7 +953,8 @@ shipT('s9 acceptance: a clean result with no findings opens no gate, and Ship is
   assert.deepEqual([f.ship.ready, f.ship.smallRuns.blocked, f.ship.smallRuns.reason], [true, false, null]);
   const card = shipCardOf(f);
   assert.equal(card.querySelector('.ask-shipcard-notes'), null);
-  assert.equal(createButton(card).disabled, false);
+  assert.equal(createButton(card).getAttribute('aria-disabled'), null);
+  assert.ok(createButton(card).matches('.stopa-main'), 'on, in the stop anatomy');
   const r = await ship(w.f.id, 'one');
   assert.equal(r.status, 200, await r.clone().text());
   assert.equal(ghCalls(seen, 'create').length, 1);

@@ -761,12 +761,25 @@ gap: covered by a later feature". The requirement's own row still reads "gap acc
 The Verifier can also leave notes that are not verdicts, such as "the import test takes 40 s". The Ship card lists each
 note of the check that rules Ship (a clean check, or one whose gaps you shipped) with its own **Acknowledge** button, and
 Ship stays disabled until every note is acknowledged: "Acknowledge the Verifier's note to ship" (`FINDINGS_UNACKNOWLEDGED`).
-An acknowledged note reads "acknowledged · 14:02". Only a person acknowledges a note. Away mode never acknowledges, and
+The time you acknowledged it ("acknowledged · 14:02") is in the note row's tooltip. Only a person acknowledges a note. Away mode never acknowledges, and
 neither do `--yes` or the PR auto-finisher: with "One PR for the whole feature" the one PR waits for you and opens once
 you acknowledge. Until then the feature reads the note's reason under Needs you on the Runs list, and the Runs badge
 counts it. A new check needs its own acknowledgement, even for the same note text. A clean result with no notes adds
-nothing, and Ship opens as before. When a note is all that blocks Ship, the card says so once, in its state line, and the
-disabled Ship button is described by that line.
+nothing, and Ship opens as before.
+
+The ready Ship card (with the flag on) reads top to bottom: the title from the shared description ("Your turn: mark 2
+requirements"), a count line ("2 to mark · 1 note to answer", or "Everything is marked and answered"), then three
+sections with counts: **To mark** ("2 left", or "all 3 marked"), **Verifier notes** ("1 left", or "all 2 answered") and
+**Checked by the runs and the Verifier** (a fold that starts shut, with its count). A section with no rows is not drawn.
+Each list is one row grid: the mark, the role's icon (named by the role), the requirement id (left out in plain
+wording), the text (two lines at most), and the control in the row. An open requirement has Met / Not met / Dropped;
+Not met and Dropped open the reason field under the text. A marked one reads "Met by you" (or "Not met by you",
+"Dropped by you") with a quiet **Change** that reopens it; Escape, or the mark already pressed, closes it again with
+nothing saved. Who marked it and when is in the row's tooltip. A note whose one line is cut gets **Show**, which wraps
+it in place and turns to **Hide**. On a card 520px wide or less the control goes under the text. Create PR is drawn by
+the stop anatomy: while anything is open it is off (`aria-disabled`, still reachable by Tab), and its reason, "Blocked: 2
+to mark, 1 note to answer", is its tooltip and its `aria-description`; no visible reason line is drawn. With the flag
+off the card stays as before.
 
 Stacked, with the flag on, opens one PR per run along
 the real branches: from the head back along each run's recorded base; each PR is based on the branch of the one before
@@ -1062,8 +1075,8 @@ and the card's line reads "The Verifier stopped". The answers sent are the same 
 Under the Verifier stopped title, its body reads "The check did not finish. Nothing is added or shipped until it runs
 again."
 
-Ship rows: the Ship step has its words in the shared description too; the Ship card does not draw them yet, a later
-run does. With requirements left to mark it reads "Your turn: mark 2 requirements", and Create PR is off with "Blocked: 2 to mark, 1 note to answer"; with only notes open,
+Ship rows: the Ship step has its words in the shared description too, and the Ship card draws them (title, Create PR
+and its Then line). With requirements left to mark it reads "Your turn: mark 2 requirements", and Create PR is off with "Blocked: 2 to mark, 1 note to answer"; with only notes open,
 "Your turn: answer 1 note"; when ready, "Your turn: create the PR", then "the branch is pushed and one PR opens. No
 agents run." The status head and the chat card's state line name the summarised main: **Mark {n} requirements** opens
 Requirements and focuses the first open mark, **Answer {k} notes** focuses the first unanswered note, and with nothing

@@ -573,7 +573,7 @@ export function featureView(id, { live = () => null, finishing = () => false, on
   const ch = changeKeys(f, slices);
   const halted = h ? { index: h.index, state: h.state, waiting } : null;
   const open = slices.some((s) => ['planned', 'missed', 'held'].includes(s.state));
-  const heldView = held ? { index: held.index, ticketId: held.ticketId, ...(clash ? { reason: clash.reason, ...(Array.isArray(clash.runs) ? { runs: clash.runs } : {}) } : {}) } : null;
+  const heldView = held ? { index: held.index, ticketId: held.ticketId, ...(clash ? { reason: clash.reason, ...(Array.isArray(clash.runs) ? { runs: clash.runs.slice().sort((a, b) => a - b) } : {}) } : {}) } : null;
   return {
     id: f.id, title: f.title, projectKey: projectKey(f.project_dir),   // a History link needs it (F28)
     status, approveEach: f.approve_each !== 0, total: slices.length, done,

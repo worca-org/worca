@@ -808,7 +808,7 @@ test('item 7: the feature page and the Runs list say the card\'s word for a stop
   assert.equal(gets, n, 'another feature\'s frame reads no groups');
 });
 
-test('item 8: a small-runs feature\'s Ship card reads Create 2 PRs, disabled with the reason in the page\'s text, then enabled and primary after the mark', async () => {
+test('item 8: a small-runs feature\'s Ship card reads Create 2 PRs, off with its reason as tooltip and description, then on and primary after the mark', async () => {
   const order = [{ index: 1, pipelineId: 'p1', title: 'A', pr: null, onto: null }, { index: 2, pipelineId: 'p2', title: 'B', pr: null, onto: null }];
   let smallRuns = { ...D3_SR('met'), order };
   const { ctx } = await d3Boot({ groups: smallGroups(), feature: () => json({ ...D3_FEATURE('met'), ship: { ...FEATURE.ship, smallRuns } }) });
@@ -822,14 +822,15 @@ test('item 8: a small-runs feature\'s Ship card reads Create 2 PRs, disabled wit
   ctx.go('feature/feat_1/requirements');
   await ctx.settle(10);
   const card = () => shipCreate(ctx).closest('[data-ship-card]');
-  const described = () => ctx.window.document.getElementById(shipCreate(ctx).getAttribute('aria-describedby') || '')?.textContent;
-  assert.deepEqual([shipCreate(ctx).textContent, shipCreate(ctx).disabled, shipCreate(ctx).classList.contains('btn-primary'), described()],
-    ['Create 2 PRs', true, false, reason]);
-  assert.ok(card().textContent.includes(reason));
+  const state = () => { const b = shipCreate(ctx); return [b.textContent, b.hasAttribute('disabled'), b.getAttribute('aria-disabled'), b.classList.contains('btn-primary'),
+    b.getAttribute('title'), b.getAttribute('aria-description')]; };
+  assert.deepEqual(state(), ['Create 2 PRs', false, 'true', false, 'Blocked: 1 to mark', 'Blocked: 1 to mark']);
+  assert.equal(card().querySelector('.ask-shipcard-why'), null, 'no visible reason line on the card');
+  assert.equal(card().querySelector('.ask-shipcard-count')?.textContent, '1 to mark');
   smallRuns = { ...smallRuns, waiting: [], blocked: false, reason: null, confirmed: smallRuns.confirmed.map((c) => ({ ...c, state: 'confirmed', mark: 'met' })) };
   ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
   await ctx.settle(10);
-  assert.deepEqual([shipCreate(ctx).textContent, shipCreate(ctx).disabled, shipCreate(ctx).classList.contains('btn-primary')], ['Create 2 PRs', false, true]);
+  assert.deepEqual(state(), ['Create 2 PRs', false, null, true, null, null]);
   ctx.go('feature/feat_1');
   await ctx.settle(10);
   assert.equal(gp.querySelector('.gpage-card .run-status').textContent.includes(reason), false);
@@ -1812,7 +1813,7 @@ test('s7: following the reason link sends no request', async () => {
   assert.deepEqual(p.ctx.calls.slice(sent).map((c) => `${c.opts.method || 'GET'} ${c.url}`).filter((c) => about(c.split(' ')[1])), []);
 });
 
-test('s7 R-ux-1: the disabled Create N PRs is on the Ship card with its reason and no native title, and unlocks once the mark lands', async () => {
+test('s7 R-ux-1: the off Create N PRs is on the Ship card with its reason as tooltip and description, and unlocks once the mark lands', async () => {
   let body = s7cFeature();
   let groups = s7cGroups();
   const { ctx } = await d3Boot({ groups: smallGroups(), feature: () => json(body), extra: (url) => (url.startsWith('/api/run-groups') ? json(groups)
@@ -1832,9 +1833,11 @@ test('s7 R-ux-1: the disabled Create N PRs is on the Ship card with its reason a
   await ctx.settle(12);
   const cta = () => shipCreate(ctx);
   assert.equal(cta().textContent, 'Create 6 PRs');
-  assert.equal(cta().disabled, true);
-  assert.equal(cta().getAttribute('title'), null);
-  assert.equal(ctx.window.document.getElementById(cta().getAttribute('aria-describedby') || '')?.textContent, S7C_REASON);
+  assert.equal(cta().hasAttribute('disabled'), false, 'reachable by Tab');
+  assert.equal(cta().getAttribute('aria-disabled'), 'true');
+  assert.equal(cta().getAttribute('title'), 'Blocked: 1 to mark');
+  assert.equal(cta().getAttribute('aria-description'), 'Blocked: 1 to mark');
+  assert.equal(cta().getAttribute('aria-describedby'), null);
   const base = s7cFeature();
   body = { ...base, ship: { ...base.ship, smallRuns: { ...base.ship.smallRuns, waiting: [], blocked: false, reason: null,
     confirmed: base.ship.smallRuns.confirmed.map((c) => ({ ...c, state: 'confirmed', mark: 'met' })) } } };
@@ -1843,6 +1846,8 @@ test('s7 R-ux-1: the disabled Create N PRs is on the Ship card with its reason a
   ctx.dispatch({ type: 'run-groups-changed' });
   await ctx.settle(12);
   assert.equal(cta().disabled, false);
+  assert.equal(cta().getAttribute('aria-disabled'), null);
+  assert.equal(cta().getAttribute('aria-description'), null);
   assert.equal(cta().getAttribute('aria-describedby'), null);
   ctx.go('feature/feat_1');
   await ctx.settle(12);

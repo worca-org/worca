@@ -2093,7 +2093,12 @@ test('clash hold: it holds the ticket and reads on the view with Ask me before e
   FEATURES.setClashHold(ticketId, hold);
   assert.deepEqual(FEATURES.clashHoldOf(ticketId), hold);
   assert.equal(holds(), true);
-  assert.deepEqual(featureView(fx.featureId).held, { index: 2, ticketId, reason: hold.reason });
+  assert.deepEqual(featureView(fx.featureId).held, { index: 2, ticketId, reason: hold.reason, runs: [2, 3] });
+  // The view lists the clashing runs in ascending numeric order, on a copy: the stored hold is not reordered.
+  FEATURES.setClashHold(ticketId, { ...hold, runs: [10, 9] });
+  assert.deepEqual(featureView(fx.featureId).held.runs, [9, 10]);
+  assert.deepEqual(FEATURES.clashHoldOf(ticketId).runs, [10, 9]);
+  FEATURES.setClashHold(ticketId, hold);
   getDb().prepare("UPDATE shape_features SET status = 'replanning' WHERE id = ?").run(fx.featureId);
   assert.equal(holds(), false, 'only an active feature holds');
   getDb().prepare("UPDATE shape_features SET status = 'active' WHERE id = ?").run(fx.featureId);

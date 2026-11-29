@@ -499,6 +499,34 @@ A stopped or failed run's page and side panel (`ui/public/shape/run-stop-home.mj
 title, then one `a.rd-fact-link` to where it is answered. It has no buttons, and the line exists only while the run is
 stopped, so a run that asks has no `.stop-home`.
 
+### Ship row grid (checked)
+The ready Ship card of a marked feature with the flag on (`ui/public/shape/ship-card.mjs`, tested by
+`test/ui-ship-card.test.mjs`). The title and Create PR come from the shared description (`describeShip` via
+`describeStop`); the counts, the count line and the section counts from `src/shared/shape/ship-stops.mjs`
+(`shipCounts`, `shipCountLine`, `shipSectionCount`), which the status head reads too. The rows are `buildCheckRows`
+rows (`ui/public/shape/check-row.mjs`), with the optional role icon. One grid per list, placed by named lines
+(`[mark] [icon] [id] [text] [ctl] [end]`), so the plain list, which has no id track, places the same. Create PR is the
+stop anatomy's `.stopa-main`: off with `aria-disabled` (never `disabled`), its reason as tooltip and
+`aria-description`, no Then line and no `.btn-primary` while off. The card is a size container: on a card 520px wide or
+less the control cell takes its own line under the text, left-aligned with it (a note's controls under the note); on a card
+under 300px (the chat card at 360px) it starts under the role icon, so the Met / Not met / Dropped group never leaves the
+card; at 360px nothing scrolls sideways.
+Tokens only, no colour of its own, no motion; rows are divided by `--line`.
+
+| Part | Class | Means |
+|---|---|---|
+| grid card | `.ask-shipcard-gridcard` | the root of the ready card with the row grid: the `ask-shipcard` container, its title line 600 and its count line; the other small-runs Ship cards keep their earlier look |
+| count line | `.ask-shipcard-count` | under the title, `--ink-2`, a polite live region; its text changes only when the counts do |
+| section | `.ask-shipcard-sect` | a named group (`aria-labelledby` its head), divided from the one above |
+| section head | `.ask-shipcard-sect-head` | the section's name, 600, with its count at the far right |
+| section count | `.ask-shipcard-sect-count` | "2 left", "all 3 marked", "all 2 answered", or the checked fold's total, `--ink-2` |
+| grid list | `.ask-shipcard-grid` | a list whose rows are the grid: mark · icon · id · text · control |
+| plain list | `.is-plain` | the plain wording's list: no id track, the same named lines |
+| role icon | `.plan-check-icon` | the role's 14px icon after the mark, `role=img`, named and titled by the role |
+| note row | `.is-note` | a Verifier note: no icon, no id, one line with an ellipsis; wraps when `.is-open` (Show) |
+| control | `.ask-shipcard-ctl` | the row's control cell: the Met / Not met / Dropped group, "Met by you" with Change, Acknowledge, Show / Hide, or "Your answer" |
+| marked by | `.ask-shipcard-by` | "Met by you", "Not met by you" or "Dropped by you", `--ink-2` |
+
 ### Gap question
 The Verifier's question when a round finds gaps: one question per gap, before any run is added. The module is
 `ui/public/shape/gap-question.mjs` (`buildGapQuestion`), tested by `test/ui-shape-gap-question.test.mjs`; the step card
@@ -521,17 +549,17 @@ Verifier calls this a judgement call".
 
 ### Ship card notes
 The Verifier's notes outside the verdicts, on a marked feature's Ship card (`ui/public/shape/ship-card.mjs`, tested by
-`test/ui-ship-card.test.mjs`), right after the shipped-gap lines. One `buildCheckRows` row per note, with its own
-Acknowledge button at the end of the row: the open stop list's per-line button pattern. Create stays disabled until every
-note is acknowledged. There is no heading and no "acknowledge all". It adds no class rule of its own: the list carries
-the marker class `ask-shipcard-notes` only. When the notes are all that blocks, the state line (`.ask-shipcard-stats`)
-says it and describes Create; no reason line repeats it.
+`test/ui-ship-card.test.mjs`). With the flag on they are the **Verifier notes** section of the Ship row grid (below),
+after To mark; with it off, right after the shipped-gap lines. One `buildCheckRows` row per note, with its own
+Acknowledge button in the row: the open stop list's per-line button pattern. Create stays off until every note is
+acknowledged. There is no "acknowledge all". Create carries its own reason as its tooltip and `aria-description`
+("Blocked: 1 note to answer"); no visible reason line is drawn, and the acknowledged time is in the row's tooltip only.
 
 | Part | Class | Means |
 |---|---|---|
 | list | `.plan-checks.srows.ask-shipcard-notes` | one row per note of the check that rules Ship, as text |
-| mark | `wait` → `check` (`checkMark`) | open, then acknowledged |
-| note | `.plan-check-detail` | "from the Verifier", then `acknowledged · 14:02` |
+| mark | `wait` → `check` (`checkMark`) | open, then acknowledged (named "open" / "acknowledged") |
+| row | `.plan-check-row.is-note` | the note on one line; tooltip "… · acknowledged · 14:02" once acknowledged |
 | button | `button.btn.btn-sm` "Acknowledge" | one per open note (`data-act="ship-ack-note-1"`); gone once acknowledged |
 | error | `.ask-card-err` | a refusal, such as a newer check; the button stays |
 
