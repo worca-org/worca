@@ -48,6 +48,58 @@ test('a "Follow-ups:" list in the tail is kept exactly once and in place', () =>
   }
 });
 
+// ── Slice 17 (R-po-6, D8): the last PR's refresh writes the "Follow-ups:" list right after the slice list ─────────────
+const NOTE = 'Translate the emails';
+const heads = (body) => count(body, /^Follow-ups:$/gm);
+
+test('R-arch-9: a refresh with follow-ups inserts the list after the slice list, before the tail', () => {
+  const out = FEATURES.refreshedSliceBody(bodyWith('Satisfies: R-po-1\nEffort: Thorough'), FRESH, [NOTE, 'Add rate limiting']);
+  assert.ok(out.startsWith(`${FRESH}\n\nFollow-ups:\n- ${NOTE}\n- Add rate limiting\n\n`), out);
+  assert.ok(out.endsWith('\nWhat changed.'), out);
+  assert.equal(heads(out), 1);
+  assert.equal(count(out, /^- Slice /gm), 2);
+});
+
+test('R-arch-9: a list already at the head of the tail is replaced, not repeated', () => {
+  const old = bodyWith('Satisfies: R-po-1\nEffort: Thorough', 'Follow-ups:\n- Old one\n- Old two\n\nWhat changed.');
+  const out = FEATURES.refreshedSliceBody(old, FRESH, ['New one']);
+  assert.equal(heads(out), 1, out);
+  assert.ok(out.startsWith(`${FRESH}\n\nFollow-ups:\n- New one\n`), out);
+  assert.doesNotMatch(out, /Old (one|two)/);
+  assert.ok(out.endsWith('\nWhat changed.'), out);
+});
+
+test('R-arch-9: a person\'s own "Follow-ups:" paragraph later in the tail is kept line for line', () => {
+  const mine = 'What changed.\n\nFollow-ups:\n- mine\n- also mine';
+  const out = FEATURES.refreshedSliceBody(bodyWith('Satisfies: R-po-1\nEffort: Thorough', mine), FRESH, [NOTE]);
+  assert.ok(out.startsWith(`${FRESH}\n\nFollow-ups:\n- ${NOTE}\n\n`), out);
+  assert.ok(out.endsWith(`\n${mine}`), out);
+  assert.equal(heads(out), 2);
+});
+
+test('R-arch-9: the same refresh twice gives the same body, with one list', () => {
+  const followUps = ['Slice 2 is slow', NOTE];     // a follow-up that reads like a slice line is no slice line
+  const once = FEATURES.refreshedSliceBody(bodyWith('Satisfies: R-po-1\nEffort: Thorough'), FRESH, followUps);
+  const twice = FEATURES.refreshedSliceBody(once, FRESH, followUps);
+  assert.equal(heads(once), 1, once);
+  assert.equal(twice, once);
+});
+
+test('R-sec-2: a hostile follow-up reaches a refreshed body only as escaped plain text', () => {
+  const out = FEATURES.refreshedSliceBody(bodyWith('Satisfies: R-po-1'), FRESH, ['<img src=x onerror=alert(1)>']);
+  assert.ok(out.includes('\n- \\<img src\\=x onerror\\=alert\\(1\\)\\>\n'), out);
+  assert.doesNotMatch(out, /(?<!\\)<img/, 'no unescaped <img');
+});
+
+test('R-arch-9: without follow-ups (no argument, null, an empty list, a non-list) the refresh is as before', () => {
+  const body = bodyWith('Satisfies: R-po-1\nEffort: Thorough', 'Follow-ups:\n- mine\n\nWhat changed.');
+  const today = `${FRESH}\n\nFollow-ups:\n- mine\n\nWhat changed.`;
+  assert.equal(FEATURES.refreshedSliceBody(body, FRESH), today);
+  for (const followUps of [null, [], 'x', undefined]) {
+    assert.equal(FEATURES.refreshedSliceBody(body, FRESH, followUps), today, String(followUps));
+  }
+});
+
 test('a body that does not start with "Part of " is left alone', () => {
   assert.equal(FEATURES.refreshedSliceBody('## What changed\n\nCare: Thorough', FRESH), null);
   assert.equal(FEATURES.refreshedSliceBody('', FRESH), null);

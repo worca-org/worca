@@ -779,7 +779,8 @@ With the flag on, each note of the latest check gets one answer instead of Ackno
 **Accept** ("Read and accepted as it is"), **Fix now** ("A fix run before shipping") and **Later** ("A follow-up the pull
 request lists"). An answered note reads "Accepted by you", "Fix run to add" or "Follow-up", with a quiet **Change** that
 opens the choices again. A note has one answer, stored on its check (`POST /api/shape/features/:id/note-answer`): Accept
-is the acknowledgement, and an answer switched later replaces it. Accept and Later settle the note. Fix now keeps Ship
+is the acknowledgement, and an answer switched later replaces it. Accept and Later settle the note; a Later note's text
+goes into the pull request's Follow-ups list (below). Fix now keeps Ship
 waiting until its fix run is added. While a note waits, the one PR's hold names it by position: "The feature's pull
 request waits for your answer to the Verifier's note 1 (Accept, Fix now or Later)." A new check asks again. With the flag
 off, the card keeps Acknowledge and a stored Fix now or Later reads as unanswered.
@@ -864,6 +865,29 @@ with the gap counts as clean. What follows from it:
 
 Each PR body has exactly one `Effort: …` line, then one line per requirement marked Not met or Dropped
 (`Not met: R-comp-4 · the reason`).
+
+**Follow-ups.** With the flag on, every note answered Later, across all the feature's checks, is a follow-up: one line
+per distinct note text, in check order then note order. A follow-up is a listed line, never a ticket or an issue. Ship
+lists them under a `Follow-ups:` heading, one `- ` line each: in the one PR right after the Effort line, or, stacked, only
+in the last PR of the stack (the run whose branch ships), right after its slice list, when Ship refreshes that PR's body;
+the Effort line stays in every stacked PR. Each line is plain text: line breaks become spaces, every ASCII punctuation
+mark gets a backslash escape (so `<img src=x>` shows as literal text), a closing reference ("Fixes #12", or a closing
+word before an issue URL) is written as plain words so merging closes no issue, and an `@` mention reaches no one. A note
+the secret scan flags is withheld: its line reads "A follow-up is withheld here: it may hold a secret. It is on the
+feature's Ship card." Past 8000 characters the last lines give way to "- and {n} more on the feature's Ship card". The
+Create PR dialog shows the row **Follow-ups** · "1 follow-up is listed in the pull request" (or "{n} follow-ups are
+listed in the pull request") only when there is one, before After it opens. Ship cannot edit the body of an Azure or
+Bitbucket pull request, so when the last listed PR is on Azure or Bitbucket, Stacked reads "1 follow-up cannot be listed
+in stacked pull requests here; choose One to list it" (plural "choose One to list them"). When the body that should list
+them was not written (that refresh failed, or One adopted an open pull request whose body it could not edit), the ship
+warns "slice 3: follow-ups not listed in its pull request: …" (or "the one pull request: …"), naming each follow-up, and
+the "PR created" toast turns into a warning that shows it until dismissed. The ready card's count line counts them
+("2 follow-ups"). The shipped card keeps a **Verifier notes** section after the Effort row: each note of the latest check
+with its outcome ("Accepted", "Fix run 13 added", "Follow-up"), then the earlier checks' follow-ups; an earlier accepted
+note has no row, and a listed text the latest check answered otherwise reads both, as in "Accepted · Follow-up". The
+Decisions log keeps one line per answered note, with no note text: `Note 2 → Follow-up · decided by you` always, and
+`Note 1 → Accepted · decided by you` for a feature started with the flag while the flag is on. With the flag off, and
+for a feature started without it, the bodies, the dialog and the log stay as before.
 
 ### Runs stop, change and the Verifier
 
@@ -1105,22 +1129,25 @@ and the card's line reads "The Verifier stopped". The answers sent are the same 
 | … one fix and one ship | both | Your turn: answer 2 gaps | Add 1 fix run, ship 1 gap, then check again | (none) | the fix run starts without asking; the Verifier checks again. The gap is listed at Ship with your reason. |
 | … a ship with no reason, or a change with no text | both | (as above) | off: Why it can ship as is first, or The requirement as it should read first | (none) | (none while off) |
 | The Verifier stopped | both | Your turn: the Verifier stopped | Run the Verifier check again | (none) | a fresh check starts. |
+| Ship: marks open | both | Your turn: mark {n} requirements | off: Create PR, Blocked: {n} to mark, {k} notes to answer | (none) | (none while off) |
+| Ship: notes open | both | Your turn: answer {k} notes | off: Create PR, Blocked: {k} notes to answer | (none) | (none while off) |
+| Ship: a fix run chosen | both | Your turn: add 1 fix run | Add 1 fix run, then check again | (none) | the fix run starts; the Verifier checks again. |
+| Ship: ready, one PR | both | Your turn: create the PR | Create PR | (none) | the branch is pushed and one PR opens. No agents run. |
+| Ship: ready, N PRs | both | Your turn: create {N} PRs | Create {N} PRs | (none) | the branches are pushed and {N} stacked PRs open. No agents run. |
 
 Under the Verifier stopped title, its body reads "The check did not finish. Nothing is added or shipped until it runs
 again."
 
-Ship rows: the Ship step has its words in the shared description too, and the Ship card draws them (title, Create PR
-and its Then line). With requirements left to mark it reads "Your turn: mark 2 requirements", and Create PR is off with "Blocked: 2 to mark, 1 note to answer"; with only notes open,
-"Your turn: answer 1 note"; when ready, "Your turn: create the PR", then "the branch is pushed and one PR opens. No
-agents run." The status head and the chat card's state line name the summarised main: **Mark {n} requirements** opens
-Requirements and focuses the first open mark, **Answer {k} notes** focuses the first unanswered note, and with nothing
-left Create N PRs opens the Create PR dialog under the word "Ready to ship".
+Ship rows: the Ship step has its words in the shared description too (the Ship rows of the table above, the same in
+both wordings), and the Ship card draws them (title, Create PR and its Then line). The status head and the chat card's
+state line name the summarised main: **Mark {n} requirements** opens Requirements and focuses the first open mark,
+**Answer {k} notes** focuses the first unanswered note, and with nothing left Create N PRs opens the Create PR dialog
+under the word "Ready to ship".
 
-Ship: a fix run chosen. With a Fix now note whose run is not added yet, both wordings read the same: "Your turn: add 1
-fix run" (or "add {a} fix runs"), the main **Add 1 fix run, then check again** (or "Add {a} fix runs, then check again")
-and "Then: the fix run starts; the Verifier checks again." (or "the fix runs start; the Verifier checks again."), with no
-other button. While a requirement or a note is still open, the main keeps that label, off with the open reason, and has
-no Then line. The status head and the chat card's state line name it under "Needs you" and post the same add.
+Ship: a fix run chosen, with several: "Your turn: add {a} fix runs", the main "Add {a} fix runs, then check again" and
+"the fix runs start; the Verifier checks again.". While a requirement or a note is still open, the main keeps that label,
+off with the open reason, and has no Then line. The status head and the chat card's state line name it under "Needs
+you" and post the same add.
 
 The four feature steps of a run started with the flag (Start, Requirements, Prototype and Split) have the same anatomy.
 Each card keeps its own content (the Effort line and its Estimate row, the role folds, the prototype and its remark

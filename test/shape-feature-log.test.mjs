@@ -288,3 +288,21 @@ test('s10 (R-po-5) a record with answeredBy adds one line per gap after its rece
   ]);
   assert.equal(new Set(log.map((r) => r.key)).size, log.length, 'keys are unique');
 });
+
+// ── Slice 17 (R-po-6, D17): the log's lines for answered notes ────────────────────────────────────────────────────────
+const ANSWER_BY = { by: 'ann', at: '2026-11-27T14:02:00.000Z' };
+const ANSWERED_CHECK = { checks: [{ round: 1, state: 'clean', gapRuns: [],
+  result: { held: ['R-po-1'], gaps: [], findings: [{ id: 'note-1', text: 'the import test takes 40 s' }, { id: 'note-2', text: '<img src=x onerror=alert(1)>' }] },
+  acks: { 'note-1': ANSWER_BY }, noteAnswers: { 'note-2': { answer: 'later', ...ANSWER_BY } } }] };
+const noteTexts = (log) => log.filter((r) => r.key.includes('-note-')).map((r) => r.text);
+
+test('s17: buildDecisionLog logs a Later note, and an accepted one only with noteAnswers: true', () => {
+  const plain = buildDecisionLog({ verify: ANSWERED_CHECK });
+  assert.deepEqual(noteTexts(plain), ['Note 2 → Follow-up · decided by you']);
+  assert.deepEqual(buildDecisionLog({ verify: ANSWERED_CHECK, noteAnswers: false }), plain);
+  const full = buildDecisionLog({ verify: ANSWERED_CHECK, noteAnswers: true });
+  assert.deepEqual(noteTexts(full), ['Note 1 → Accepted · decided by you', 'Note 2 → Follow-up · decided by you']);
+  assert.deepEqual(full.filter((r) => r.key.includes('-note-')).map((r) => [r.run, r.detail, r.kind]),
+    [[null, [], 'verify'], [null, [], 'verify']], 'a receipt row, with no note text in a detail');
+  assert.doesNotMatch(JSON.stringify(full), /<img|40 s/);
+});

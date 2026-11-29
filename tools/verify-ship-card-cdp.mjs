@@ -20,7 +20,9 @@
 // Later: notes-unanswered (two notes, none answered) and notes-all-accepted (both accepted), light and dark at 1280px and
 // 360px, each beside its H-notes still; slice 16 adds notes-one-fix-now (the main "Add 1 fix run, then check again", its
 // Then line "the fix run starts; the Verifier checks again.") and notes-fix-run-added ("Fix run N added", no Change, the
-// count line "1 fix run added"), with a keyboard walk that posts the add once. Then a keyboard walk: Tab to Accept, the group's name and each button's
+// count line "1 fix run added"), with a keyboard walk that posts the add once. Slice 17 adds notes-two-later-ready (the count line
+// "2 follow-ups"), notes-dialog-follow-ups (the Create PR dialog's Follow-ups row) and notes-shipped (the shipped card's
+// Verifier notes with their outcome words). Then a keyboard walk: Tab to Accept, the group's name and each button's
 // aria-description, Enter, the focus on the row's Change. Writes the PNGs, ship-card-measure.json,
 // narrow-sweep.md and ship-card-proof.md to SHOTS_DIR.
 // NOT part of `npm test`: it needs Chrome. It writes the verdict "incomplete" first and stops with "timeout" after 30
@@ -127,6 +129,8 @@ const SHIP_KINDS = Object.fromEntries(MARKS.map(([id, role]) => [id, { kind: 'co
 const READY_OUTLINE = outlineOf([]);
 const LONG_NOTE = 'CI will be red on the last PR: 2 template tests fail on this branch and pass on main, so the stack waits for a rerun before it can merge';
 const NOTE_PAIR = [LONG_NOTE, 'The export has no retry on a timeout'];
+// Slice 17: the earlier check of the shipped cell: its accepted note has no row after the latest check, its Later note does.
+const EARLY_NOTES = ['The import test takes 40 s', 'Translate the emails'];
 const FIX_RUN = 6;   // slice 16: the run a Fix now note's fix run was added as (the "run added, check not yet restarted" state)
 const CARE = { position: 'balanced', chosenBy: 'person', worcaPick: 'thorough', reason: 'Worca picks Thorough: it touches payments',
   facts: { touches: ['payments'], requirements: 3, subsystems: [], screens: false, size: 'small' }, at: now };
@@ -140,7 +144,8 @@ function liveRun(pid, { pendingQuestion = null, slice = null } = {}) {
   for (const m of ['pause', 'stop', 'answer']) orch[m] = () => true;
   runs.set(`run-${pid}`, { id: `run-${pid}`, kind: 'run', pipelineId: pid, status: 'running', events: [], pendingQuestion, projectDir: proj, startedAt: now, orch });
 }
-function seed(tag, title, { all = true, outline = SHIP_OUTLINE, kinds = SHIP_KINDS, notes = [], ask = false, at = null, accepted = false, fixNow = null } = {}) {
+function seed(tag, title, { all = true, outline = SHIP_OUTLINE, kinds = SHIP_KINDS, notes = [], ask = false, at = null, accepted = false, fixNow = null,
+  later = false, shipped = false } = {}) {
   const id = (n) => `${tag}00000${n}`;
   pipeline(id(1), 'done', `${title} · 1/5: ${TITLES[0]}`, { source: 'main', feature: `feat/${tag}1` });
   getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true, care: CARE }), id(1));
@@ -168,7 +173,18 @@ function seed(tag, title, { all = true, outline = SHIP_OUTLINE, kinds = SHIP_KIN
       // Slice 16: note 1 on Fix now (its fix run added as run `fixNow.run` when given) and note 2 accepted.
       ...(fixNow ? { noteAnswers: { 'note-1': { answer: 'fix', by: null, at, ...(Number.isInteger(fixNow.run) ? { run: fixNow.run } : {}) } },
         acks: { 'note-2': { by: null, at } } } : {}) }] };
+    // Slice 17: every note on Later (the ready card's count line, the dialog's Follow-ups row).
+    if (later) o.verify.checks[0].noteAnswers = Object.fromEntries(notes.map((_, i) => [`note-${i + 1}`, { answer: 'later', by: null, at }]));
+    // Slice 17, shipped: an earlier check with one accepted note and one Later note, then the latest check (note 1
+    // accepted, note 2 on Later), and the feature shipped stacked.
+    if (shipped) {
+      const latest = o.verify.checks[0];
+      o.verify.checks = [{ ...latest, round: 1, result: { held: [], gaps: [], findings: EARLY_NOTES.map((text, i) => ({ id: `note-${i + 1}`, text })) },
+        acks: { 'note-1': { by: null, at } }, noteAnswers: { 'note-2': { answer: 'later', by: null, at } } },
+      { ...latest, round: 2, acks: { 'note-1': { by: null, at } }, noteAnswers: { 'note-2': { answer: 'later', by: null, at } } }];
+    }
     getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify(o), f.id);
+    if (shipped) getDb().prepare("UPDATE shape_features SET ship_mode = 'stacked', shipped_at = ? WHERE id = ?").run(now, f.id);
   }
   return f.id;
 }
@@ -190,7 +206,9 @@ const IDS = { ship: seed('ad', 'Email for website X', { notes: [LONG_NOTE] }), m
   walk: seed('b3', 'Email, notes by keyboard', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now }),
   fixNow: seed('b4', 'Email, one Fix now', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, fixNow: {} }),
   fixAdded: seed('b5', 'Email, fix run added', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, fixNow: { run: FIX_RUN } }),
-  fixWalk: seed('b6', 'Email, Fix now by keyboard', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, fixNow: {} }) };
+  fixWalk: seed('b6', 'Email, Fix now by keyboard', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, fixNow: {} }),
+  twoLater: seed('b7', 'Email, two follow-ups', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, later: true }),
+  shipped: seed('b8', 'Email, shipped', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, shipped: true }) };
 const CHAT = { ship: chatOf('ad', 'Email for website X'), roles: chatOf('ac', 'Email, run 4 asks') };
 log(`server ${base} · features ${Object.entries(IDS).map(([s, id]) => `${s} ${id}`).join(', ')}`);
 
@@ -383,7 +401,8 @@ await cell('not-met-reason', IDS.marking, async () => {
 }, WIDE, { keepFocus: true });
 
 // ---- Slice 15: the Verifier notes, unanswered and all accepted, light and dark at 1280px and 360px.
-const NOTE_CELLS = ['notes-unanswered', 'notes-all-accepted', 'notes-one-fix-now', 'notes-fix-run-added'];
+const NOTE_CELLS = ['notes-unanswered', 'notes-all-accepted', 'notes-one-fix-now', 'notes-fix-run-added', 'notes-two-later-ready', 'notes-dialog-follow-ups',
+  'notes-shipped'];
 /** Each note row's control cell (the answer group, or its words and Change) inside the card and the row. */
 const NOTES_MEASURE = `(() => {
   const c = document.querySelector(${JSON.stringify(SHIP)}); if (!c) return null;
@@ -438,6 +457,67 @@ for (const w of [WIDE, NARROW]) {
   await noteCell('notes-all-accepted', IDS.accepted, w);
   await noteCell('notes-one-fix-now', IDS.fixNow, w);
   await noteCell('notes-fix-run-added', IDS.fixAdded, w);
+}
+
+// Slice 17: two notes on Later on the ready card ("2 follow-ups"), the Create PR dialog's Follow-ups row, and the shipped
+// card's Verifier notes (outcome words; the earlier check's accepted note has no row). Each beside its H-notes still.
+const SHIPPED = `${PAGE} [data-ship-card="applied"]`;
+const FOLLOW_UPS_ROW = `(() => {
+  const z = document.querySelector('#shipit-modal .shipit-follow-ups'); if (!z || !z.offsetParent) return null;
+  const label = z.querySelector('.shipit-zone-label'); const se = document.scrollingElement;
+  const d = document.querySelector('#shipit-modal .modal, #shipit-modal [role="dialog"]') || document.getElementById('shipit-modal');
+  return { texts: [...z.children].map((c) => c.textContent), labelledBy: z.getAttribute('aria-labelledby'), labelId: label?.id || null,
+    controls: z.querySelectorAll('button, input, select, textarea, a[href]').length,
+    beforeAfter: !!(z.compareDocumentPosition(document.querySelector('#shipit-modal .shipit-after')) & Node.DOCUMENT_POSITION_FOLLOWING),
+    scrollWidth: Math.max(se.scrollWidth, d.scrollWidth), clientWidth: Math.max(se.clientWidth, d.clientWidth) };
+})()`;
+const SHIPPED_NOTES = `(() => {
+  const c = document.querySelector(${JSON.stringify(SHIPPED)}); if (!c) return null; const se = document.scrollingElement;
+  const head = [...c.querySelectorAll('.ask-shipcard-sect-head')].find((n) => n.textContent.trim().startsWith('Verifier notes'));
+  const rows = [...c.querySelectorAll('.ask-shipcard-notes > .plan-check-row')].map((r) => ({ text: r.querySelector('.plan-check-label')?.textContent,
+    outcome: r.querySelector('.plan-check-detail')?.textContent ?? null, mark: r.querySelector('.plan-check-mark')?.getAttribute('aria-label') }));
+  const focusable = [...c.querySelectorAll('button, a[href], input')].filter((b) => b.offsetParent).map((b) => b.dataset.act || b.textContent.trim());
+  return { head: head?.textContent.replace(/\\s+/g, ' ').trim() || null, rows, focusable, scrollWidth: se.scrollWidth, clientWidth: se.clientWidth };
+})()`;
+for (const w of [WIDE, NARROW]) {
+  for (const theme of THEMES) {
+    await width(w); await setTheme(theme);
+    // notes-two-later-ready: the count line.
+    await goShip(IDS.twoLater); await quiet(); await scrollTo(`${SHIP} .ask-shipcard-notes`);
+    const m = await ev(SHIP_MEASURE(SHIP));
+    results.measures.push({ cell: 'notes-two-later-ready', theme, width: w, ...m });
+    const at = (cell) => `${cell} ${theme} ${w}px`;
+    check(m && m.count === '2 follow-ups', `${at('notes-two-later-ready')}: the count line reads "2 follow-ups" (${m?.count})`);
+    check(m && m.scrollWidth <= m.clientWidth && m.rowsInside, `${at('notes-two-later-ready')}: no sideways scroll (scrollWidth ${m?.scrollWidth} <= ${m?.clientWidth})`);
+    await shot(`notes-two-later-ready-${w}-${theme}`);
+    // notes-dialog-follow-ups: Create PR opens the dialog; its row has a label and a sentence, no control.
+    await ev(`document.querySelector(${JSON.stringify(`${SHIP} [data-act="ship-create"]`)})?.click();0`);
+    await waitFor(`!!${FOLLOW_UPS_ROW}`, `${at('notes-dialog-follow-ups')}: the dialog's Follow-ups row`);
+    await ev(`document.querySelector('#shipit-modal .shipit-follow-ups')?.scrollIntoView({ block: 'center' });0`); await sleep(200);
+    const row = await ev(FOLLOW_UPS_ROW);
+    results.measures.push({ cell: 'notes-dialog-follow-ups', theme, width: w, ...row });
+    check(row && row.texts.join(' · ') === 'Follow-ups · 2 follow-ups are listed in the pull request',
+      `${at('notes-dialog-follow-ups')}: the row reads "Follow-ups · 2 follow-ups are listed in the pull request" (${row?.texts?.join(' · ')})`);
+    check(row && row.labelledBy === row.labelId && row.labelId && row.controls === 0 && row.beforeAfter,
+      `${at('notes-dialog-follow-ups')}: named by its label (a screen reader reads "Follow-ups, 2 follow-ups are listed in the pull request"), no control, before After it opens`);
+    check(row && row.scrollWidth <= row.clientWidth, `${at('notes-dialog-follow-ups')}: no sideways scroll (scrollWidth ${row?.scrollWidth} <= ${row?.clientWidth})`);
+    await shot(`notes-dialog-follow-ups-${w}-${theme}`);
+    await ev(`document.querySelector('#shipit-modal .shipit-cancel')?.click();0`); await sleep(300);
+    // notes-shipped: the latest notes with their outcomes, then the earlier follow-up; the earlier accepted note is absent.
+    await ev(`location.hash=${JSON.stringify(`#feature/${IDS.shipped}/requirements`)};0`);
+    await waitFor(`!!document.querySelector(${JSON.stringify(`${SHIPPED} .ask-shipcard-notes`)})`, `${at('notes-shipped')}: the shipped card's Verifier notes`);
+    await sleep(400); await quiet(); await scrollTo(`${SHIPPED} .ask-shipcard-notes`);
+    const sh = await ev(SHIPPED_NOTES);
+    results.measures.push({ cell: 'notes-shipped', theme, width: w, ...sh });
+    check(sh && JSON.stringify(sh.rows.map((r) => [r.text, r.outcome])) === JSON.stringify([[LONG_NOTE, 'Accepted'], [NOTE_PAIR[1], 'Follow-up'], [EARLY_NOTES[1], 'Follow-up']]),
+      `${at('notes-shipped')}: the rows read Accepted, Follow-up, then the earlier Follow-up (${JSON.stringify(sh?.rows)})`);
+    check(sh && !sh.rows.some((r) => r.text === EARLY_NOTES[0]), `${at('notes-shipped')}: the earlier check's accepted note has no row`);
+    check(sh && /^Verifier notes 3$/.test(sh.head || ''), `${at('notes-shipped')}: the section head counts its rows (${sh?.head})`);
+    check(sh && sh.focusable.every((a) => a === 'ship-view-prs' || /^ship-note-.*-more$/.test(a)),
+      `${at('notes-shipped')}: Tab reaches only each Show and View PRs (${sh?.focusable?.join(', ')})`);
+    check(sh && sh.scrollWidth <= sh.clientWidth, `${at('notes-shipped')}: no sideways scroll (scrollWidth ${sh?.scrollWidth} <= ${sh?.clientWidth})`);
+    await shot(`notes-shipped-${w}-${theme}`);
+  }
 }
 // The keyboard: Tab reaches note 1's Accept; its group is named, each button carries its aria-description; Enter
 // answers it and the focus lands on the row's Change.

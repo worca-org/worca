@@ -1447,3 +1447,80 @@ test('s7 R-arch-4: the run panel\'s Prototype stop of a chat-less feature run li
   assert.deepEqual(await open({ featureId: 'feat_1', threadId: 't-1', owns: [] }), [], 'a feature with a chat answers on its card there');
   assert.deepEqual(await open(null), [], 'no known home: no link');
 });
+
+// ---- Slice 17 (R-po-6): app.js hands the Create PR dialog its follow-ups, and the ship's toast names an unlisted one ----
+
+const FOLLOW_UP_FEATURE = (extra = {}) => {
+  const f = SHIP_FEATURE();
+  return { ...f, ship: { ...f.ship, smallRuns: { confirmed: [], owned: [], waiting: [], blocked: false, reason: null, met: { met: 3, total: 3 },
+    care: { choice: 'Balanced', outcome: null, line: 'Effort: Balanced' }, base: 'dev',
+    order: [1, 2, 3].map((index) => ({ index, pipelineId: `p${index}`, title: `S${index}`, pr: null, onto: null })), ...extra } } };
+};
+/** Dismisses every toast by its own button, which clears its timer too. */
+const dismissToasts = (doc) => doc.querySelectorAll('#toasts > .toast .toast-x').forEach((b) => b.click());
+/** The feature page's Create PR dialog, open over `feature`. */
+async function openFollowUpDialog(feature, postHandler = null) {
+  const server = featureServer(); server.groups = doneGroup(); server.features.set('feat_1', feature);
+  if (postHandler) server.postHandler = postHandler;
+  const { ctx, page } = await openFeaturePage({ server });
+  const doc = ctx.window.document;
+  dismissToasts(doc);
+  // The flag is on while the dialog opens (One is offered, as in the app); the page itself was painted without it.
+  const had = doc.documentElement.dataset.flags;
+  doc.documentElement.dataset.flags = 'shaperSmallRuns';
+  try {
+    page.querySelector('.gpage-card .rd-pr-slot button').click();
+    await ctx.settle(4);
+  } finally {
+    if (had === undefined) delete doc.documentElement.dataset.flags; else doc.documentElement.dataset.flags = had;
+  }
+  const modal = doc.getElementById('shipit-modal');
+  assert.equal(modal.classList.contains('hidden'), false, 'the fixture: the dialog is open');
+  assert.equal(modal.querySelector('.shipit-prs input[value="one"]').disabled, false, 'the fixture: One is offered');
+  return { ctx, doc, modal, server };
+}
+const followUpRow = (modal) => {
+  const zone = modal.querySelector('.shipit-follow-ups');
+  return zone ? [...zone.children].map((c) => c.textContent) : null;
+};
+
+test('s17 D12: the feature\'s Create PR dialog shows its Follow-ups row, and says where Stacked cannot list them', async () => {
+  const { ctx, modal } = await openFollowUpDialog(FOLLOW_UP_FEATURE({ followUps: ['Translate the emails'], followUpsStackedOff: true }));
+  change(ctx, modal.querySelector('.shipit-prs input[value="one"]'));
+  assert.deepEqual(followUpRow(modal), ['Follow-ups', '1 follow-up is listed in the pull request']);
+  change(ctx, modal.querySelector('.shipit-prs input[value="stacked"]'));
+  assert.deepEqual(followUpRow(modal), ['Follow-ups', '1 follow-up cannot be listed in stacked pull requests here; choose One to list it']);
+  modal.querySelector('.shipit-cancel').click(); await ctx.settle(2);
+  assert.equal(modal.querySelector('.shipit-follow-ups'), null, 'closing removes the row');
+});
+
+test('s17 D12: a feature with no follow-up opens a dialog without the row', async () => {
+  const { ctx, modal } = await openFollowUpDialog(FOLLOW_UP_FEATURE());
+  assert.equal(followUpRow(modal), null);
+  modal.querySelector('.shipit-cancel').click(); await ctx.settle(2);
+});
+
+test('s17 D23: a ship that could not list a follow-up ends in a warning toast naming it', async () => {
+  const warning = 'slice 3: follow-ups not listed in its pull request: <img src=x onerror=alert(1)>';
+  const { ctx, doc, modal } = await openFollowUpDialog(FOLLOW_UP_FEATURE({ followUps: ['<img src=x onerror=alert(1)>'] }),
+    () => res(200, { ok: true, mode: 'stacked', warnings: [warning] }));
+  modal.querySelector('.shipit-ok').click();
+  await ctx.settle(6);
+  const toast = doc.querySelector('#toasts > .toast.warn');
+  assert.ok(toast, 'a warning toast');
+  assert.equal(toast.querySelector('.tt').textContent, 'PR created');
+  assert.equal(toast.querySelector('.td').textContent, warning, 'literal text');
+  assert.equal(toast.querySelector('img'), null);
+  assert.equal(doc.querySelector('#toasts > .toast.ok'), null, 'one toast');
+  dismissToasts(doc);
+});
+
+test('s17 R-qa-12: a ship with no follow-up warning keeps the "PR created" toast', async () => {
+  const { ctx, doc, modal } = await openFollowUpDialog(FOLLOW_UP_FEATURE(),
+    () => res(200, { ok: true, mode: 'stacked', warnings: ['slice 2: links not refreshed'] }));
+  modal.querySelector('.shipit-ok').click();
+  await ctx.settle(6);
+  const toasts = [...doc.querySelectorAll('#toasts > .toast')];
+  assert.deepEqual(toasts.map((t) => [t.classList.contains('ok'), t.querySelector('.tt').textContent, t.querySelector('.td')]), [[true, 'PR created', null]]);
+  dismissToasts(doc);
+});

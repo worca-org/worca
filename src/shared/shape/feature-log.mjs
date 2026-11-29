@@ -107,7 +107,7 @@ const byAway = (text, d) => (d.away ? `${text} · by Away mode` : text);
  *   `oneCard` (Shaper small runs B1, D7): the one card's words, "Requirements agreed" and "Runs approved"; without it a
  *   requirements line reads as the plan approval it was before B1, and the split keeps splitText.
  */
-export function buildDecisionLog({ clarify = null, origin = [], sliced = false, runs = [], slices = [], replan = null, rounds = [], oneCard = false, changes = [], verify = null, effort = false } = {}) {
+export function buildDecisionLog({ clarify = null, origin = [], sliced = false, runs = [], slices = [], replan = null, rounds = [], oneCard = false, changes = [], verify = null, effort = false, noteAnswers = false } = {}) {
   const out = [];
   const front = [];
   const qs = clarify && Array.isArray(clarify.questions) ? clarify.questions : [];
@@ -166,7 +166,7 @@ export function buildDecisionLog({ clarify = null, origin = [], sliced = false, 
   // Small runs C5 (D13): one receipt per Verifier check with a result (`verify` = the feature's outline.verify). `kind`
   // draws it as a .srows row, in the gap list's mark and text columns (owner direction d86d13181).
   // Slice 10 (D8): a check with `answeredBy` adds one line per answered gap after its receipt.
-  for (const { key, text } of verifyLogEntries(verify)) out.push({ key, run: null, text, detail: [], kind: 'verify' });
+  for (const { key, text } of verifyLogEntries(verify, { noteAnswers })) out.push({ key, run: null, text, detail: [], kind: 'verify' });
   out.unshift(...front.slice(0, 1));
   if (replan && replan.length) {
     out.push({ key: 'replan', run: null, text: replanText(replan), detail: [...replan].sort((a, b) => a - b).map((i) => { const s = sliceOf(i); return s ? `${i} · ${s.title}` : String(i); }) });

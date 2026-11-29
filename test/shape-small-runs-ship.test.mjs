@@ -88,15 +88,18 @@ function smallWorld({ order = [1, 3, 4, 2], root = null, slices = 4 } = {}) {
 const finish = (pid, i) => getDb().prepare(`INSERT INTO pipeline_steps (pipeline_id, key, status, updated_at) VALUES (?, ?, 'done', ?)`)
   .run(pid, `${i}:n_impl`, `2026-03-0${i + 1}T00:00:00Z`);
 
-/** The forge stub (`hold(cmd, args)` → a promise holds that command, then it succeeds): every argv recorded; `gh pr create` mints PR N and keeps the body it was sent, `gh pr view … body`
+/** The forge stub (`hold(cmd, args)` → a promise holds that command, then it succeeds; `answer(cmd, args)` → a result
+ *  replaces the stub's for that command): every argv recorded; `gh pr create` mints PR N and keeps the body it was sent, `gh pr view … body`
  *  answers that body plus a tail; a remote-tracking `refs/remotes/origin/dev` exists. */
-function forge(seen, { hold = () => null } = {}) {
+function forge(seen, { hold = () => null, answer = () => null } = {}) {
   let n = 0;
   const bodies = new Map();
   gitInfo.setRunner((cmd, args) => {
     const wait = hold(cmd, args);   // a promise holds that command until it settles
     if (wait) return wait.then(() => okRun(''));
     seen.push([cmd, ...args]);
+    const other = answer(cmd, args);
+    if (other) return other;
     if (cmd === 'gh' && args[0] === '--version') return okRun('gh 2.x');
     if (cmd === 'git' && args[0] === 'remote') return okRun(REMOTES_V);
     if (cmd === 'git' && args[0] === 'describe') return failRun('fatal: No names found');
@@ -159,7 +162,9 @@ async function dialogView(fid, oneOk) {
   const listed = sr && sr.along ? sr.order.map((o) => f.slices.find((x) => x.index === o.index)) : f.slices;
   const member = (x) => ({ position: x.index, pr: x.pr || null });
   return { kind: 'feature', members: listed.map(member), all: f.slices.map(member), suggested: f.ship.suggested, smallRuns: !!sr,
-    carried: (sr && sr.carried) || [], ...(oneOk ? { oneOk: true } : {}) };
+    carried: (sr && sr.carried) || [], ...(oneOk ? { oneOk: true } : {}),
+    // Slice 17 (D12): the follow-ups' count, and whether Stacked cannot carry them.
+    followUps: sr?.followUps?.length || 0, followUpsStackedOff: !!sr?.followUpsStackedOff };
 }
 
 // ── Slice 4: the whole feature as one pull request (R-po-1, R-arch-1, R-arch-6) ─────────────────────────────────────
@@ -1058,4 +1063,131 @@ shipT('s9 (R-qa-10): every refusal of /acknowledge answers its code and leaves t
   await comp(quiet);
   assert.equal((await ship(quiet.f.id, 'one')).status, 200);
   await refused(quiet.f.id, { checkAt: CHECK_AT, note: 'note-1' }, 409, { error: 'the feature already shipped' }, 'already shipped');
+}, SMALL_ON);
+
+// ── Slice 17 (R-po-6, R-sec-2): a Later note is listed in the pull request, end to end ────────────────────────────────
+const answerNoteAt = async (fid, note, answer) => {
+  const r = await post(`/api/shape/features/${fid}/note-answer`, { checkAt: CHECK_AT, note, answer });
+  assert.equal(r.status, 200, await r.clone().text());
+};
+const followUpHeads = (body) => (String(body).match(/^Follow-ups:$/gm) || []).length;
+/** The Create PR dialog painted from the live feature, as app.js opens it. → the modal. */
+async function dialogFor(fid) {
+  const modal = new JSDOM(readIndexHtml()).window.document.getElementById('shipit-modal');
+  paintGroupShip(modal, await dialogView(fid, true), { setLabel: () => {} });
+  return modal;
+}
+const followUpsZone = (modal) => {
+  const zone = modal.querySelector('.shipit-follow-ups');
+  return zone ? [...zone.children].map((c) => c.textContent) : null;
+};
+
+shipT('R-po-6 example: with one note on Later the dialog shows the Follow-ups row and only the last stacked PR body lists it', async () => {
+  const seen = []; const bodies = forge(seen);
+  const w = fiveRuns(notes(SLOW));
+  await comp(w);
+  await answerNoteAt(w.f.id, 'note-1', 'later');
+  assert.deepEqual((await getFeature(w.f.id)).ship.smallRuns.followUps, [SLOW]);
+  assert.deepEqual(followUpsZone(await dialogFor(w.f.id)), ['Follow-ups', '1 follow-up is listed in the pull request']);
+  const r = await ship(w.f.id, 'stacked');
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.deepEqual((await r.json()).warnings.filter((x) => /follow-up/i.test(x)), [], 'the list was written');
+  assert.equal(bodies.size, 5);
+  for (const body of bodies.values()) assert.equal(followUpHeads(body), 0, 'no PR is opened with the list');
+  const edits = ghCalls(seen, 'edit');
+  const listing = edits.filter((e) => followUpHeads(argOf(e, '--body')) > 0);
+  assert.deepEqual(listing.map((e) => e[3]), ['https://github.com/me/repo/pull/5'], 'the last PR of the stack, and no other');
+  const body = argOf(listing[0], '--body');
+  assert.equal(followUpHeads(body), 1, body);
+  assert.ok(body.includes(`\n\nFollow-ups:\n- ${SLOW}\n`), body);
+  assert.deepEqual([effortLines(body), careLines(body)], [1, 0], body);
+  assert.match(body, /What changed\.$/);
+}, SMALL_ON);
+
+/** `gh pr <verb> …` */
+const isPr = (verb) => (cmd, args) => cmd === 'gh' && args[0] === 'pr' && args[1] === verb;
+
+shipT('a stacked ship whose last PR body cannot be edited warns, naming the follow-up', async () => {
+  const seen = []; forge(seen, { answer: (cmd, args) => (isPr('edit')(cmd, args) ? failRun('HTTP 403') : null) });
+  const w = fiveRuns(notes(SLOW));
+  await comp(w);
+  await answerNoteAt(w.f.id, 'note-1', 'later');
+  const r = await ship(w.f.id, 'stacked');
+  assert.equal(r.status, 200, await r.clone().text());
+  const { warnings } = await r.json();
+  assert.ok(warnings.includes(`slice 5: follow-ups not listed in its pull request: ${SLOW}`), JSON.stringify(warnings));
+}, SMALL_ON);
+
+shipT('R-qa-9: a One ship with one Later note lists it once, after the Effort line', async () => {
+  const seen = []; forge(seen);
+  const w = fiveRuns(notes(SLOW));
+  await comp(w);
+  await answerNoteAt(w.f.id, 'note-1', 'later');
+  const input = await featureShipInput(featureView(w.f.id));
+  const r = await ship(w.f.id, 'one');
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.deepEqual((await r.json()).warnings.filter((x) => /follow-up/i.test(x)), []);
+  const body = argOf(ghCalls(seen, 'create')[0], '--body');
+  assert.ok(body.startsWith(`${input.preamble}\n\nFollow-ups:\n- ${SLOW}\n\n## Slice 1:`), body.slice(0, 300));
+  assert.equal(followUpHeads(body), 1);
+  assert.deepEqual([effortLines(body), careLines(body)], [1, 0], body);
+}, SMALL_ON);
+
+/** The forge already has an open PR (pull 3) for the head, and `gh pr edit` answers `edit()`. */
+const adopting = (edit) => (cmd, args) => {
+  if (isPr('create')(cmd, args)) return failRun('a pull request for branch "x" into branch "main" already exists:\nhttps://github.com/me/repo/pull/3');
+  return isPr('edit')(cmd, args) ? edit() : null;
+};
+
+for (const [name, edit, warned] of [['written', () => okRun(''), false], ['refused', () => failRun('HTTP 403'), true]]) {
+  shipT(`D9: a One ship that adopts an open PR whose body edit is ${name} ${warned ? 'warns' : 'warns nothing'}`, async () => {
+    const seen = []; forge(seen, { answer: adopting(edit) });
+    const w = fiveRuns(notes(SLOW));
+    await comp(w);
+    await answerNoteAt(w.f.id, 'note-1', 'later');
+    const r = await ship(w.f.id, 'one');
+    assert.equal(r.status, 200, await r.clone().text());
+    const edits = ghCalls(seen, 'edit');
+    assert.equal(edits.length, 1, 'the adopted PR is given the combined body');
+    assert.equal(followUpHeads(argOf(edits[0], '--body')), 1);
+    const warning = `the one pull request: follow-ups not listed in its pull request: ${SLOW}`;
+    const { warnings } = await r.json();
+    assert.equal(warnings.includes(warning), warned, JSON.stringify(warnings));
+  }, SMALL_ON);
+}
+
+shipT('flag on without a Later note: no body holds a Follow-ups list and the dialog has no Follow-ups row', async () => {
+  const seen = []; const bodies = forge(seen);
+  const w = fiveRuns(notes(SLOW));
+  await comp(w);
+  await answerNoteAt(w.f.id, 'note-1', 'accept');
+  assert.equal('followUps' in (await getFeature(w.f.id)).ship.smallRuns, false);
+  assert.equal(followUpsZone(await dialogFor(w.f.id)), null);
+  const r = await ship(w.f.id, 'stacked');
+  assert.equal(r.status, 200, await r.clone().text());
+  for (const body of [...bodies.values(), ...ghCalls(seen, 'edit').map((e) => argOf(e, '--body'))]) assert.equal(followUpHeads(body), 0, body);
+}, SMALL_ON);
+
+shipT('R-qa-13 acceptance: an accepted note of check 1 shows no row on the shipped card after check 2', async () => {
+  const seen = []; forge(seen);
+  const w = fiveRuns(notes('the export has no retry'));
+  await comp(w);
+  await answerNoteAt(w.f.id, 'note-1', 'accept');
+  // An earlier check: one accepted note and one on Later.
+  const outline = JSON.parse(outlineText(w.f.id));
+  const earlier = { ...outline.verify.checks[0], at: '2025-12-01T00:00:00.000Z', result: { held: [], gaps: [], findings: notes(SLOW, 'Translate the emails') },
+    acks: { 'note-1': { by: 'ann', at: '2025-12-01T00:00:00.000Z' } },
+    noteAnswers: { 'note-2': { answer: 'later', by: 'ann', at: '2025-12-01T00:00:00.000Z' } } };
+  getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?')
+    .run(JSON.stringify({ ...outline, verify: { checks: [earlier, ...outline.verify.checks] } }), w.f.id);
+  const r = await ship(w.f.id, 'one');
+  assert.equal(r.status, 200, await r.clone().text());
+  const f = await getFeature(w.f.id);
+  const doc = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>').window.document;
+  const card = renderShipCard(doc, { phase: 'applied', featureId: f.id, title: f.title, runs: f.total, smallRuns: f.ship.smallRuns, result: f.ship.result,
+    shipMode: f.ship.mode }, {});
+  const labels = [...card.querySelectorAll('.plan-check-label')].map((x) => x.textContent);
+  assert.ok(labels.includes('the export has no retry'), `the latest check's note is shown (${JSON.stringify(labels)})`);
+  assert.ok(labels.includes('Translate the emails'), 'the earlier follow-up is shown');
+  assert.ok(!labels.includes(SLOW), 'the earlier accepted note is not');
 }, SMALL_ON);

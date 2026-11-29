@@ -188,3 +188,24 @@ test('it shoots a note on Fix now and one with its fix run added, checking the a
     ['the H-notes stills', /H-notes-/],
   ]), []);
 });
+
+// Slice 17 (R-qa-4, R-ux-5, R-ux-6): two notes on Later on the ready card, the dialog's Follow-ups row, and the shipped
+// card are proof cells of the same script.
+const FOLLOW_UP_CELLS = ['notes-two-later-ready', 'notes-dialog-follow-ups', 'notes-shipped'];
+
+test('it shoots two follow-ups on the ready card, in the dialog and on the shipped card, each beside its H-notes still', () => {
+  const src = source();
+  assert.deepEqual(missingFrom(src, [
+    // NOTE_CELLS pairs each cell with its still: H-notes-{name without "notes-"}-{theme}.png.
+    ...FOLLOW_UP_CELLS.map((cell) => [`the cell ${cell} among the note cells`, new RegExp(`NOTE_CELLS\\s*=\\s*\\[[^\\]]*'${cell}'`)]),
+    ['the H-notes stills', /H-notes-\$\{name\.replace\(\/\^notes-\//],
+    ['the shipped card', /data-ship-card="applied"/],
+    ['the dialog row', /\.shipit-follow-ups/],
+    ['the count line', /2 follow-ups(?! are)/],
+    ['the dialog sentence', /2 follow-ups are listed in the pull request/],
+    ['two notes seeded on Later', /answer:\s*'later'/],
+    ['a shipped seed', /ship_mode/],
+    ['the shipped outcome words', /'Follow-up'|"Follow-up"|`Follow-up`/],
+    ['nothing scrolls sideways', /scrollWidth/],
+  ]), []);
+});

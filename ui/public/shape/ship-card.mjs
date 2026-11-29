@@ -14,7 +14,7 @@ import { ROLE_ICONS, NO_ROLE_ICON } from '../chat/role-picker.mjs';
 import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
 import { shipStop, shipCounts, shipCountLine, shipSectionCount } from '../../../src/shared/shape/ship-stops.mjs';
 import { perspectiveOfRole } from '../../../src/shared/shape/feature-record.mjs';
-import { NOTE_ANSWERS, noteSettled, answerGroupName, changeLabel, CHANGE_TIP, savingTip, fixRunAdded, pendingFixNotes, FIX_TEXT } from '../../../src/shared/shape/note-answers.mjs';
+import { NOTE_ANSWERS, noteOutcome, noteSettled, answerGroupName, changeLabel, CHANGE_TIP, savingTip, fixRunAdded, pendingFixNotes, FIX_TEXT } from '../../../src/shared/shape/note-answers.mjs';
 
 const MINUS = '\u2212';
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -384,6 +384,65 @@ function careRowOf(doc, h, sr) {
   return kv;
 }
 
+/** Show / Hide on a cut note: the note's text wraps in place (no fold(): a cut note's text stays visible); the focus
+ *  stays on it. `open` is the set of the keys Show opened. */
+function noteMoreButton(h, key, row, open) {
+  const b = h('button', 'btn btn-sm btn-quiet'); b.type = 'button'; b.dataset.act = `ship-note-${key}-more`;
+  const word = h('span', null);
+  const chev = h('span', 'plan-chev', '›'); chev.setAttribute('aria-hidden', 'true');
+  b.append(word, chev);
+  const set = () => { const on = open.has(key); word.textContent = on ? 'Hide' : 'Show'; b.setAttribute('aria-expanded', String(on)); row.classList.toggle('is-open', on); };
+  b.addEventListener('click', () => { if (open.has(key)) open.delete(key); else open.add(key); set(); });
+  set();
+  return b;
+}
+
+/** Slice 17 (D15, D16): the shipped card's "Verifier notes", read-only: one row per note of the latest check with its
+ *  outcome (noteOutcome), then one per follow-up no latest note holds. A latest note whose text is a follow-up reads its
+ *  outcome and "Follow-up". A cut note gets Show; nothing else is a control. No section when there is no row. */
+function shippedNotes(doc, h, sr, body) {
+  const items = sr.findings && Array.isArray(sr.findings.items) ? sr.findings.items : [];
+  const followUps = Array.isArray(sr.followUps) ? sr.followUps.filter((t) => typeof t === 'string') : [];
+  const later = NOTE_ANSWERS.later.done;
+  const rows = items.map((n, i) => {
+    const outcome = noteOutcome(n);
+    const note = outcome && outcome !== later && followUps.includes(n.text) ? `${outcome} · ${later}` : outcome;
+    return { key: `n${i + 1}`, text: n.text, note, pass: noteSettled(n) };
+  });
+  const latest = new Set(items.map((n) => n.text));
+  followUps.forEach((t, i) => { if (!latest.has(t)) rows.push({ key: `f${i + 1}`, text: t, note: later, pass: true }); });
+  if (!rows.length) return;
+  const id = `ask-shipcard-sect-shipped-notes-${++srSeq}`;
+  const sect = h('div', 'ask-shipcard-sect'); sect.setAttribute('role', 'group'); sect.setAttribute('aria-labelledby', id);
+  const sh = h('div', 'ask-shipcard-sect-head'); sh.id = id;
+  sh.append(h('span', null, 'Verifier notes'), ' ', h('span', 'ask-shipcard-sect-count', String(rows.length)));
+  const l = h('div', 'plan-checks srows ask-shipcard-grid ask-shipcard-notes');
+  // The outcome ends the row's control cell, after a cut note's Show, as the ready card's answered words do.
+  const els = buildCheckRows(doc, { items: rows.map((r) => ({ label: r.text, pass: r.pass, ariaLabel: r.note ? r.note.toLowerCase() : 'open',
+    action: h('div', 'ask-shipcard-ctl'), data: { note: r.key } })) });
+  els.forEach((row, i) => {
+    row.classList.add('is-note');
+    if (rows[i].note) row.querySelector(':scope > .ask-shipcard-ctl').appendChild(h('span', 'plan-check-detail', rows[i].note));
+  });
+  l.append(...els);
+  sect.append(sh, l);
+  body.appendChild(sect);
+  // Which notes are cut, measured once in place; a cut row gets Show.
+  const open = new Set();
+  const measure = () => {
+    if (!l.isConnected) return;
+    for (const row of els) {
+      const label = row.querySelector('.plan-check-label');
+      const ctl = row.querySelector(':scope > .ask-shipcard-ctl');
+      if (!label || !ctl || ctl.querySelector('button') || label.scrollWidth <= label.clientWidth) continue;
+      ctl.prepend(noteMoreButton(h, row.dataset.note, row, open));
+    }
+  };
+  const win = doc.defaultView || globalThis;
+  if (typeof win.ResizeObserver === 'function') new win.ResizeObserver(() => measure()).observe(l);
+  if (typeof win.requestAnimationFrame === 'function') win.requestAnimationFrame(() => measure());
+}
+
 /**
  * Feature D1: a marked feature's Ship. The model's `smallRuns` (featureView's ship.smallRuns) is read, never recomputed:
  * the confirmed rows, each with the classic `.seg-sm` Met / Not met / Dropped picker (Not met and Dropped save once their
@@ -419,6 +478,7 @@ function smallRunsShip(doc, h, m, handlers, grid = false) {
     body.appendChild(h('div', 'ask-shipcard-stats', one ? 'one PR holding every run'
       : sr.along === true ? 'stacked along the real branches' : 'a PR per run, stacked in the order runs finished'));
     body.appendChild(careRow());
+    if (grid) shippedNotes(doc, h, sr, body);
     const gridCls = grid ? ' ask-shipcard-grid' : '';
     body.appendChild(list(`ask-shipcard-prs${gridCls}`, prs.map((o) => ({ id: `#${o.pr.number ?? ''}`, idCol: true, pass: true,
       label: labelOf(o), note: o.onto ? `onto #${o.onto}` : `into ${sr.base || ''}`.trim(), ariaLabel: 'open' }))));
@@ -811,16 +871,7 @@ function gridShip(doc, h, m, handlers) {
     if (confirming === n.id) row.setAttribute('aria-busy', 'true');
   };
   /** Show / Hide: the note's text wraps in place (no fold(): a cut note's text stays visible); the focus stays on it. */
-  function moreButton(n, row) {
-    const b = h('button', 'btn btn-sm btn-quiet'); b.type = 'button'; b.dataset.act = `ship-note-${n.id}-more`;
-    const word = h('span', null);
-    const chev = h('span', 'plan-chev', '›'); chev.setAttribute('aria-hidden', 'true');
-    b.append(word, chev);
-    const set = () => { const on = openNotes.has(n.id); word.textContent = on ? 'Hide' : 'Show'; b.setAttribute('aria-expanded', String(on)); row.classList.toggle('is-open', on); };
-    b.addEventListener('click', () => { if (openNotes.has(n.id)) openNotes.delete(n.id); else openNotes.add(n.id); set(); });
-    set();
-    return b;
-  }
+  function moreButton(n, row) { return noteMoreButton(h, n.id, row, openNotes); }
   /** Which notes are cut: measured after insertion and whenever the notes list changes width. An open note keeps Show. */
   function measure() {
     if (!notes.l.isConnected) return;
@@ -866,7 +917,8 @@ function gridShip(doc, h, m, handlers) {
   const paint = () => {
     const { counts, d } = describe();
     stats.textContent = d.title;
-    const line = shipCountLine({ marks: counts.marks, notes: counts.notes, fixToAdd: counts.fixToAdd, fixAdded: counts.fixAdded });
+    const line = shipCountLine({ marks: counts.marks, notes: counts.notes, fixToAdd: counts.fixToAdd, fixAdded: counts.fixAdded,
+      followUps: sr.followUps?.length || 0 });
     if (countEl.textContent !== line) countEl.textContent = line;   // set only when it changes: a repaint announces nothing
     const confirmed = Array.isArray(sr.confirmed) ? sr.confirmed : [];
     const rows = buildCheckRows(doc, { items: confirmed.map((c) => ({

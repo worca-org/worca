@@ -2446,3 +2446,123 @@ test('next: 2 marks open at Ship give the main "Mark 2 requirements" (go mark); 
   assert.deepEqual(v.next.technical.main, { label: 'Mark 2 requirements', value: 'mark', go: 'mark', run: null });
   assert.equal(FEATURES.featureNextStep(fx.id, { finishing: (pid) => pid === fx.ids[1] })?.kind, 'working');
 }));
+
+// ── Slice 17 (R-po-6, R-sec-2): the follow-ups the Ship payload and the ship input carry, and the log's note lines ────
+const BY = { by: 'ann', at: '2026-11-27T14:02:00.000Z' };
+const LATER = { answer: 'later', ...BY };
+const FOLLOW = 'Translate the emails';
+const ACCEPTED = 'the import test takes 40 s';
+/** One stored clean Verifier check whose notes are `texts` (ids note-1…), answered by `answers` = { noteAnswers, acks }. */
+const notedCheck = (texts, { noteAnswers, acks } = {}, round = 1) => ({ round, ticketId: null, pipelineId: null, head: null, headSha: `sha${round}`,
+  state: 'clean', result: { held: [], gaps: [], findings: texts.map((text, i) => ({ id: `note-${i + 1}`, text })) }, gapRuns: [], extra: 0, fixCycles: 1,
+  at: `2026-11-27T1${round}:00:00.000Z`, ...(noteAnswers ? { noteAnswers } : {}), ...(acks ? { acks } : {}) });
+const putChecks = (fid, checks) => {
+  const outline = JSON.parse(getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(fid).outline);
+  getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify({ ...outline, verify: { checks } }), fid);
+};
+/** A marked 4-run feature, every run done in run order, with these checks. */
+function checkedFeature(checks) {
+  const fx = branchFeature({});
+  putChecks(fx.id, checks);
+  return fx;
+}
+const onePlusLater = () => [notedCheck([ACCEPTED, FOLLOW], { acks: { 'note-1': BY }, noteAnswers: { 'note-2': LATER } })];
+const acceptOnly = () => [notedCheck([ACCEPTED], { acks: { 'note-1': BY } })];
+const smallRunsOf = (id) => featureView(id).ship.smallRuns;
+const prUrlOn = (pid, url) => getDb().prepare("UPDATE pipelines SET pr_url = ?, pr_number = 9, pr_state = 'OPEN' WHERE id = ?").run(url, pid);
+const AZURE = 'https://dev.azure.com/acme/Shop/_git/api/pullrequest/9';
+const BITBUCKET = 'https://bitbucket.org/acme/api/pull-requests/12';
+const GITHUB = 'https://github.com/me/repo/pull/7';
+
+test('s17 R-arch-7: with the flag on, a marked feature\'s Ship payload lists the Later notes\' texts', () => withSmallRuns(true, () => {
+  const { id } = checkedFeature(onePlusLater());
+  assert.deepEqual(smallRunsOf(id).followUps, [FOLLOW]);
+}));
+
+test('s17 R-arch-11: followUps is absent with the flag off, for an unmarked feature and with no Later note', () => {
+  const later = checkedFeature(onePlusLater());
+  withSmallRuns(false, () => {
+    const sr = smallRunsOf(later.id);
+    assert.ok(sr, 'the marked feature keeps its small-runs Ship with the flag off');
+    assert.equal('followUps' in sr, false);
+    assert.equal('followUpsStackedOff' in sr, false);
+  });
+  withSmallRuns(true, () => {
+    const unmarked = mk(2);
+    putChecks(unmarked.id, onePlusLater());
+    assert.equal(smallRunsOf(unmarked.id), undefined);
+    assert.doesNotMatch(JSON.stringify(featureView(unmarked.id).ship), /followUps/);
+    for (const checks of [acceptOnly(), [notedCheck([FOLLOW])], [notedCheck([FOLLOW], { noteAnswers: { 'note-1': { answer: 'fix', ...BY } } })]]) {
+      const { id, p } = checkedFeature(checks);
+      prUrlOn(p[4], AZURE);
+      assert.equal('followUps' in smallRunsOf(id), false, JSON.stringify(checks[0].noteAnswers));
+      assert.equal('followUpsStackedOff' in smallRunsOf(id), false);
+    }
+  });
+});
+
+test('s17 D2: followUpsStackedOff is set only when the last listed PR is on Azure or Bitbucket', () => withSmallRuns(true, () => {
+  for (const [url, off] of [[AZURE, true], [BITBUCKET, true], [GITHUB, undefined]]) {
+    const { id, p } = checkedFeature(onePlusLater());
+    const last = smallRunsOf(id).order.at(-1).pipelineId;
+    assert.equal(last, p[4], 'the fixture: run 4 is listed last');
+    prUrlOn(last, url);
+    const sr = smallRunsOf(id);
+    assert.deepEqual([sr.followUps, sr.followUpsStackedOff], [[FOLLOW], off], url);
+  }
+  // Only the last PR decides: an earlier run's Azure PR changes nothing.
+  const { id, p } = checkedFeature(onePlusLater());
+  prUrlOn(p[1], AZURE);
+  prUrlOn(p[4], GITHUB);
+  assert.equal(smallRunsOf(id).followUpsStackedOff, undefined);
+}));
+
+test('s17: after a second check, a Later text of check 1 stays a follow-up and an accepted one does not', () => withSmallRuns(true, () => {
+  const { id } = checkedFeature([...onePlusLater(), notedCheck(['no retry on export'], { noteAnswers: { 'note-1': LATER } }, 2)]);
+  const sr = smallRunsOf(id);
+  assert.deepEqual(sr.followUps, [FOLLOW, 'no retry on export']);
+  // The fixture's branches have no tips, so the latest check reads halted and the ledger has no notes gate: read the
+  // check's notes from the Verifier view.
+  assert.deepEqual(featureView(id).verify.findings.map((i) => i.text), ['no retry on export'], 'the notes are the latest check\'s');
+}));
+
+test('s17 R-arch-7: the ship input carries the follow-ups beside the preamble, under the same condition as the payload', async () => {
+  const later = checkedFeature(onePlusLater());
+  await withSmallRunsAsync(true, async () => {
+    const input = await featureShipInput(featureView(later.id));
+    assert.deepEqual(input.followUps, [FOLLOW]);
+    assert.match(String(input.preamble), /^Effort: [^\n]+$/, 'the preamble is unchanged');
+    const unmarked = mk(2);
+    putChecks(unmarked.id, onePlusLater());
+    assert.equal('followUps' in await featureShipInput(featureView(unmarked.id)), false);
+    assert.equal('followUps' in await featureShipInput(featureView(checkedFeature(acceptOnly()).id)), false);
+  });
+  await withSmallRunsAsync(false, async () => {
+    assert.equal('followUps' in await featureShipInput(featureView(later.id)), false);
+  });
+});
+
+test('s17 R-sec-2, R-qa-11: a follow-up holding a token is withheld from the ship input, and the count is kept', () => withSmallRunsAsync(true, async () => {
+  const token = `ghp_${'a1B2'.repeat(9)}`;          // built here, so no token sits in this file
+  const { id } = checkedFeature([notedCheck([FOLLOW, `rotate ${token} now`], { noteAnswers: { 'note-1': LATER, 'note-2': LATER } })]);
+  const input = await featureShipInput(featureView(id));
+  const { WITHHELD_FOLLOW_UP, followUpsBlock, prPlainText } = await import('../src/shared/shape/follow-ups.mjs');
+  assert.deepEqual(input.followUps, [FOLLOW, WITHHELD_FOLLOW_UP]);
+  const block = followUpsBlock(input.followUps);
+  assert.ok(block.includes(`- ${prPlainText(WITHHELD_FOLLOW_UP)}`), block);
+  assert.ok(!block.includes(token) && !block.includes('ghp\\_') && !block.includes('ghp_'), 'the scan runs before any escape');
+}));
+
+test('s17 R-qa-14: the Decisions log holds the accepted note\'s line only for a marked feature with the flag on; the Later line always', () => {
+  const later = 'Note 2 → Follow-up · decided by you';
+  const accepted = 'Note 1 → Accepted · decided by you';
+  const lines = (id) => featureView(id).log.map((r) => r.text).filter((t) => /^Note \d+ →/.test(t));
+  const marked = checkedFeature(onePlusLater());
+  withSmallRuns(true, () => assert.deepEqual(lines(marked.id), [accepted, later]));
+  withSmallRuns(false, () => assert.deepEqual(lines(marked.id), [later]));
+  withSmallRuns(true, () => {
+    const unmarked = mk(2);
+    putChecks(unmarked.id, onePlusLater());
+    assert.deepEqual(lines(unmarked.id), [later]);
+  });
+});

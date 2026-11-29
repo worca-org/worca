@@ -1810,3 +1810,112 @@ test('D12: addFixRunsOf posts the pending Fix now notes of the check on the feat
   });
   assert.deepEqual(sent[0], ['/api/shape/features/f9/note-fix-runs', 'POST', 'application/json', { checkAt: AT, notes: ['note-2', 'note-4'] }]);
 });
+
+// ── Slice 17 (R-po-6, R-sec-2): follow-ups on the ready card's count line, and Verifier notes on the shipped card ─────
+const EARLIER = 'Translate the emails';
+/** The shipped card's "Verifier notes" section head, or undefined. */
+const notesHead = (el) => [...el.querySelectorAll('.ask-shipcard-sect-head')].find((n) => n.textContent.trim().startsWith('Verifier notes'));
+/** The shipped card's note rows: every check row that is no PR row and no Not met / Dropped row. */
+const shippedRows = (el) => [...el.querySelectorAll('.plan-check-row')].filter((r) => !r.closest('.ask-shipcard-prs, .ask-shipcard-unmet'));
+/** [text, outcome, the mark's name] of each. */
+const shippedNotes = (el) => shippedRows(el).map((r) => [r.querySelector('.plan-check-label').textContent,
+  r.querySelector('.plan-check-detail')?.textContent ?? null, r.querySelector('.plan-check-mark').getAttribute('aria-label')]);
+const comesBefore = (a, b) => !!(a.compareDocumentPosition(b) & a.ownerDocument.defaultView.Node.DOCUMENT_POSITION_FOLLOWING);
+/** A shipped marked feature: `items` = the latest check's notes, `followUps` = the feature's follow-ups. */
+const SHIPPED = (items, followUps, over = {}) => ({ ...DONE_SR, ...(items ? { findings: { items, checkAt: '2026-11-27T10:00:00.000Z', open: 0 } } : {}),
+  ...(followUps ? { followUps } : {}), ...over });
+const LATEST = () => [NOTE(1, ACKED), ANSWERED(2, 'later'), { id: 'note-3', text: 'the flaky test', ack: null, answer: 'fix', run: 13 }];
+
+test('s17 D13: a ready card with two follow-ups and nothing open reads "2 follow-ups" in its count line', () => {
+  const two = srCard(NOTED([ANSWERED(1, 'later'), ANSWERED(2, 'later')], { followUps: [...NOTE_TEXTS] }));
+  assert.equal(countLine(two.el).textContent, '2 follow-ups');
+  const one = srCard(NOTED([ANSWERED(1, 'later')], { followUps: [NOTE_TEXTS[0]] }));
+  assert.equal(countLine(one.el).textContent, '1 follow-up');
+  const open = srCard(NOTED([NOTE(2)], { followUps: [EARLIER] }));
+  assert.equal(countLine(open.el).textContent, '1 note to answer · 1 follow-up');
+  assert.equal(countLine(srCard(NOTED([ANSWERED(1, 'accept')])).el).textContent, 'Everything is marked and answered');
+});
+
+test('s17 R-qa-13: the shipped card lists the latest notes with their outcomes, then the earlier follow-ups', () => {
+  const { el } = srCard(SHIPPED(LATEST(), [NOTE_TEXTS[1], EARLIER]), { phase: 'applied' });
+  assert.ok(notesHead(el), 'a "Verifier notes" section');
+  assert.deepEqual(shippedNotes(el), [
+    [NOTE_TEXTS[0], 'Accepted', 'accepted'],
+    [NOTE_TEXTS[1], 'Follow-up', 'follow-up'],
+    ['the flaky test', 'Fix run 13 added', 'fix run 13 added'],
+    [EARLIER, 'Follow-up', 'follow-up'],
+  ]);
+  assert.equal(notesHead(el).querySelector('.ask-shipcard-sect-count')?.textContent, '4', 'the head counts the rows');
+  for (const row of shippedRows(el)) {
+    assert.ok(row.closest('.plan-checks.srows.ask-shipcard-grid'), 'on the row grid');
+  }
+});
+
+test('s17 D15: the notes section sits after the Effort row and before the PR rows, and holds no control', () => {
+  const { el } = srCard(SHIPPED(LATEST(), [EARLIER]), { phase: 'applied' });
+  const head = notesHead(el);
+  assert.ok(head, 'a "Verifier notes" section');
+  const care = el.querySelector('[data-fact="care"]');
+  const prs = el.querySelector('.ask-shipcard-prs');
+  assert.ok(comesBefore(care, head), 'after the Effort row');
+  const rows = shippedRows(el);
+  assert.ok(rows.length > 0 && rows.every((r) => comesBefore(head, r) && comesBefore(r, prs)), 'before the PR rows');
+  assert.deepEqual([...el.querySelectorAll('button')].map((b) => b.dataset.act), ['ship-view-prs'], 'read-only: no answer, no Change');
+});
+
+test('s17: the latest check\'s open note reads no outcome and is named "open"', () => {
+  const { el } = srCard(SHIPPED([NOTE(1)], null), { phase: 'applied' });
+  assert.deepEqual(shippedNotes(el), [[NOTE_TEXTS[0], null, 'open']]);
+});
+
+test('s17 D15: with only earlier follow-ups the section lists them', () => {
+  const { el } = srCard(SHIPPED(null, [EARLIER]), { phase: 'applied' });
+  assert.deepEqual(shippedNotes(el), [[EARLIER, 'Follow-up', 'follow-up']]);
+});
+
+test('s17 D16: a note listed in the pull request reads its latest outcome and "Follow-up", once', () => {
+  const { el } = srCard(SHIPPED([NOTE(1, ACKED), FIXED(2, 5)], [...NOTE_TEXTS]), { phase: 'applied' });
+  assert.deepEqual(shippedNotes(el).map(([text, outcome]) => [text, outcome]),
+    [[NOTE_TEXTS[0], 'Accepted · Follow-up'], [NOTE_TEXTS[1], 'Fix run 5 added · Follow-up']]);
+});
+
+test('s17 D15: no notes and no follow-ups: no section; and none with the flag off', () => {
+  const none = srCard(SHIPPED(null, null), { phase: 'applied' });
+  assert.equal(notesHead(none.el), undefined);
+  assert.deepEqual(shippedRows(none.el), []);
+  const off = srCard(SHIPPED(LATEST(), [EARLIER]), { phase: 'applied', flags: '' });
+  assert.equal(notesHead(off.el), undefined);
+  assert.deepEqual(shippedRows(off.el), []);
+  assert.doesNotMatch(off.el.textContent, /Verifier notes|Translate the emails/);
+});
+
+test('s17 R-sec-2: a note containing <img onerror=…> shows as literal text on the ready and the shipped card', () => {
+  const text = '<img src=x onerror=alert(1)>';
+  const earlier = '<img onerror=alert(2)>';
+  const items = [{ id: 'note-1', text, ack: null, answer: 'later' }];
+  const ready = srCard(NOTED(items, { followUps: [text] }));
+  assert.equal(noteRows(ready.el)[0]?.querySelector('.plan-check-label').textContent, text);
+  assert.equal(countLine(ready.el).textContent, '1 follow-up');
+  assert.equal(ready.el.querySelector('img'), null);
+  const { el } = srCard(SHIPPED(items, [text, earlier]), { phase: 'applied' });
+  assert.deepEqual(shippedNotes(el).map(([t, outcome]) => [t, outcome]), [[text, 'Follow-up'], [earlier, 'Follow-up']]);
+  assert.equal(el.querySelector('img'), null);
+});
+
+test('s17 D15: a cut note on the shipped card has Show, which opens to Hide with focus kept on it', async () => {
+  const layout = noteLayout(500);
+  try {
+    const { el, doc } = srCard(SHIPPED([NOTE(1, ACKED)], [EARLIER]), { phase: 'applied', prepare: layout.prepare });
+    await layout.settle();
+    const showOf = (i) => [...shippedRows(el)[i].querySelectorAll('button')].find((b) => ['Show', 'Hide'].includes(moreWord(b)));
+    assert.equal(shippedRows(el).length, 2);
+    for (const i of [0, 1]) {
+      assert.ok(showOf(i), `row ${i + 1} offers Show`);
+      assert.equal(showOf(i).getAttribute('aria-expanded'), 'false');
+    }
+    showOf(0).focus(); showOf(0).click(); await layout.settle();
+    assert.deepEqual([moreWord(showOf(0)), showOf(0).getAttribute('aria-expanded')], ['Hide', 'true']);
+    assert.equal(doc.activeElement, showOf(0));
+    assert.equal(moreWord(showOf(1)), 'Show', 'each note on its own');
+  } finally { layout.restore(); }
+});

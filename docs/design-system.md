@@ -150,7 +150,10 @@ Every pull request button and link looks the same everywhere (`test/ui-pr-contro
    the Ship card lists the same lines in `.ask-shipcard-carried` under its state line, and its "Create N PRs" counts
    only the PRs Ship will create; after a feature ships as one PR, its
    Shipped Ship card counts that PR once: "1 PR open", one row),
-   Title and description (with Draft), After it opens (Watch PR, Release). Its footer: a divider,
+   Title and description (with Draft), Follow-ups (`section.shipit-zone.shipit-follow-ups`, only when the feature has a
+   follow-up: its `.shipit-zone-label` "Follow-ups" names the zone, then one sentence, "1 follow-up is listed in the pull
+   request", or, while Stacked is picked on a forge whose bodies Ship cannot edit, "… cannot be listed in stacked pull
+   requests here; choose One to list it"; no control), After it opens (Watch PR, Release). Its footer: a divider,
    then Cancel and the primary on the right; "Try it first" is a secondary `.btn` on the left; one primary. Field
    labels in it are nouns ("Into", "Push remote", "Draft").
 5. Links. A PR text link (`.rd-prs-link`, the route's PR link `.rd-fact-link`, `.chat-rc-watch-pr`, `.ask-prcard-link`, `.ask-shipcard-pr`,
@@ -595,6 +598,12 @@ With the flag on, the button is a note answer group instead: `.seg.seg-sm` "Answ
 tooltip and `aria-description`. An answered note reads its words in `.ask-shipcard-by` ("Accepted by you", "Fix run to
 add", "Follow-up") with a quiet `btn btn-sm btn-quiet` Change, as a marked row does; a Fix now note keeps the wait mark.
 Once its fix run is added, a Fix now note reads "Fix run {n} added" with the check mark and no Change: the answer stays.
+The shipped card (`[data-ship-card="applied"]`, flag on) keeps a **Verifier notes** section after the Effort row and
+before the PR rows, with the same section head and row grid: one read-only row per note of the latest check, its outcome
+as the row's detail ("Accepted", "Fix run 13 added", "Follow-up"; an open note has none and is named "open"), then one
+row per earlier follow-up ("Follow-up"). A listed text the latest check answered otherwise reads both, as in "Accepted ·
+Follow-up". The only control is **Show** (then **Hide**) on a cut note, as on the ready card. The ready card's count line
+counts follow-ups ("2 follow-ups").
 
 | Part | Class | Means |
 |---|---|---|

@@ -1095,3 +1095,79 @@ test('s16: design-system.md says an added note has no Change, and the Ship main 
   assert.deepEqual(missing(designPart('Ship card notes'), [/Fix run (?:\{n\}|\d+) added/, /\bno\b[^.]{0,30}Change|Change is gone|without (?:a |the )?Change/i]), []);
   assert.deepEqual(missing(designPart('Ship row grid (checked)'), ['ship-fix-runs', /\bno\b[^.]{0,30}icon|without (?:a |the )?[^.]{0,20}icon/i]), []);
 });
+
+// Shaper small runs slice 17 (R-po-6, R-sec-2): the closing docs pass.
+/** The rows of the D7 table(s) under "One anatomy for every stop", as cells: [stop or step, wording, title, main, other, then]. */
+function anatomyRows() {
+  const small = DOCS['shape-it-first.md'].text();
+  const at = small.indexOf('\n### One anatomy for every stop\n');
+  assert.ok(at >= 0, 'the "### One anatomy for every stop" part');
+  const rest = small.slice(at + 1);
+  const end = rest.indexOf('\n### ', 1);
+  return (end < 0 ? rest : rest.slice(0, end)).split('\n')
+    .filter((l) => l.startsWith('|') && !/^\|\s*-{3}/.test(l) && !/^\|\s*(Stop|Step)\s*\|\s*Wording\s*\|/.test(l))
+    .map((l) => l.split('|').slice(1, -1).map((c) => c.trim()));
+}
+const SHIP_ROWS = {
+  'marks open': { title: /^Your turn: mark (?:\d+|\{n\}) requirements?$/ },
+  'notes open': { title: /^Your turn: answer (?:\d+|\{n\}|\{k\}) notes?$/ },
+  'a fix run chosen': { title: /^Your turn: add (?:\d+|\{a\}) fix runs?(?:\(s\))?$/, main: /Add (?:\d+|\{a\}) fix runs?(?:\(s\))?, then check again/,
+    then: /the fix runs?(?:\(s\))? starts?(?:\(s\))?; the Verifier checks again\./ },
+  'ready, one PR': { title: /^Your turn: create the PR$/, main: /Create PR/, then: /the branch is pushed and one PR opens\. No agents run\./ },
+  'ready, N PRs': { title: /^Your turn: create (?:\d+|\{[a-zA-Z]\}) PRs$/, main: /Create (?:\d+|\{[a-zA-Z]\}) PRs/,
+    then: /the branches are pushed and (?:\d+|\{[a-zA-Z]\}) stacked PRs open\. No agents run\./ },
+};
+
+test('s17 D21: the D7 table has a row for each Ship state: marks open, notes open, a fix run chosen, ready with one PR and with several', () => {
+  const rows = anatomyRows();
+  for (const [name, want] of Object.entries(SHIP_ROWS)) {
+    const row = rows.find((c) => want.title.test(c[2] || ''));
+    assert.ok(row, `a table row for Ship: ${name}`);
+    assert.equal(row.length, 6, `${name}: all six cells`);
+    if (want.main) assert.match(row[3], want.main, `${name}: main`);
+    if (want.then) assert.match(row[5], want.then, `${name}: Then`);
+  }
+});
+
+test('s17 D21: every D7 row names its wording (technical, plain or both), and each technical row has its plain partner', () => {
+  const rows = anatomyRows();
+  assert.ok(rows.length > 20, `the table's rows (${rows.length})`);
+  rows.forEach((c, i) => {
+    assert.ok(['technical', 'plain', 'both'].includes(c[1]), `row ${i + 1} wording "${c[1]}": ${c.join(' | ')}`);
+    assert.ok(c[2], `row ${i + 1} has a title: ${c.join(' | ')}`);
+    if (c[1] === 'technical') assert.deepEqual([rows[i + 1]?.[0], rows[i + 1]?.[1]], ['', 'plain'], `the plain partner of: ${c.join(' | ')}`);
+  });
+});
+
+test('s17: a Follow-ups paragraph names the last PR of a stack, both dialog sentences, the count line, the warning and the shipped card', () => {
+  const small = DOCS['shape-it-first.md'].text();
+  const lead = /^(?:\*\*|#{3,4} )Follow-ups\b/m.exec(small);
+  assert.ok(lead, 'a "Follow-ups" paragraph under Small runs');
+  const rest = small.slice(lead.index);
+  const end = rest.indexOf('\n### ', 1);
+  const part = flat(end < 0 ? rest : rest.slice(0, end));
+  assert.deepEqual(missing(part, ['Follow-ups:',
+    /last (?:PR|pull request) (?:of|in) (?:a|the) stack|last stacked (?:PR|pull request)|stack['’]s last (?:PR|pull request)/i,
+    /(?:1 follow-up is|\{n\} follow-ups are) listed in the pull request/,
+    /cannot be listed in stacked pull requests here; choose One to list (?:it|them)/,
+    /count line/i, /follow-ups not listed in its pull request/, /toast/i, /withheld/i, /escape/i,
+    'Accepted · Follow-up', /shipped card/i, /Decisions/, /Azure/, /Bitbucket/]), []);
+});
+
+test('s17: the guide\'s Ship part says where a Later note goes', () => {
+  assert.deepEqual(missing(smallPart('Ship'), [/Follow-ups/]), []);
+});
+
+test('s17 R-po-3: every "Care" left in docs/shape-it-first.md is in a flag-off statement', () => {
+  const lines = read('shape-it-first.md').split('\n');
+  const from = lines.findIndex((l) => l.startsWith('**A feature with the marker, flag off.**'));
+  const to = lines.findIndex((l) => l.startsWith('**Every feature, flag off.**'));
+  assert.ok(from >= 0 && to > from, 'the "A feature with the marker, flag off" part');
+  const stray = lines.filter((l, i) => /\bCare\b/.test(l) && !/flag off/i.test(l) && !(i >= from && i < to));
+  assert.deepEqual(stray, []);
+});
+
+test('s17: design-system.md names the dialog\'s Follow-ups zone and the shipped card\'s note rows', () => {
+  assert.deepEqual(missing(read('design-system.md'), ['.shipit-follow-ups']), []);
+  assert.deepEqual(missing(designPart('Ship card notes'), [/shipped/i, 'Accepted · Follow-up', /\bShow\b/]), []);
+});

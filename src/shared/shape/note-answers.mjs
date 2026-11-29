@@ -43,6 +43,18 @@ export function pendingFixNotes(items) {
 /** Slice 16: the row of a Fix now note once its run is added. */
 export const fixRunAdded = (n) => `Fix run ${n} added`;
 
+/** Slice 17: the word of an accepted note, on the shipped card and in the Decisions lines. */
+export const ACCEPTED_WORD = 'Accepted';
+
+/** Slice 17: the outcome of an answered note: "Accepted", "Fix run 13 added", "Fix run to add", "Follow-up", else null. */
+export function noteOutcome(item) {
+  if (!item || typeof item !== 'object') return null;
+  if (item.ack || item.answer === 'accept') return ACCEPTED_WORD;
+  if (item.answer === 'fix') return Number.isInteger(item.run) ? fixRunAdded(item.run) : NOTE_ANSWERS.fix.done;
+  if (item.answer === 'later') return NOTE_ANSWERS.later.done;
+  return null;
+}
+
 export const answerGroupName = (i) => `Answer note ${i}`;
 export const changeLabel = (i) => `Change the answer to note ${i}`;
 export const CHANGE_TIP = 'Opens the choices of this note again';

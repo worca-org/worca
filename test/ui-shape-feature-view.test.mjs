@@ -842,3 +842,23 @@ test('s13 flag off: renderFeatureRequirements with plain true equals plain false
   assert.equal(el.querySelector('[data-key="R-comp-1"] .plan-check-detail').textContent, 'waiting for you to confirm · Compliance', 'today\'s words');
   assert.equal(el.querySelector('[data-key="R-po-1"] .plan-check-detail').textContent, 'run 2 · met');
 });
+
+// ── Slice 17 (R-po-6): the Decisions tab keeps one line per answered note ─────────────────────────────────────────────
+test('s17: the Decisions tab lists one line per answered note; without the option (flag off) the rows are today\'s', async () => {
+  const { buildDecisionLog } = await import('../src/shared/shape/feature-log.mjs');
+  const BY = { by: 'ann', at: '2026-11-27T14:02:00.000Z' };
+  const verify = (noteAnswers) => ({ checks: [{ round: 1, state: 'clean', gapRuns: [],
+    result: { held: ['R-po-1'], gaps: [], findings: [{ id: 'note-1', text: 'slow' }, { id: 'note-2', text: 'no retry' }] },
+    acks: { 'note-1': BY }, ...(noteAnswers ? { noteAnswers } : {}) }] });
+  const rowsOf = (log) => {
+    const host = doc.createElement('div');
+    doc.body.replaceChildren(host);
+    paintFeatureDecisions(doc, host, d3Feature({ log }));
+    return [...host.querySelectorAll(':scope > ul.plan-checks > li')].slice(1).map((li) => li.querySelector('.plan-check-label').textContent);
+  };
+  const receipt = 'Verified: the 1 requirements owned by runs hold in the main flow';
+  assert.deepEqual(rowsOf(buildDecisionLog({ verify: verify({ 'note-2': { answer: 'later', ...BY } }), noteAnswers: true })),
+    [receipt, 'Note 1 → Accepted · decided by you', 'Note 2 → Follow-up · decided by you']);
+  // A flag-off feature holds acknowledgements only: its Decisions tab lists the receipt and nothing more.
+  assert.deepEqual(rowsOf(buildDecisionLog({ verify: verify(null), noteAnswers: false })), [receipt]);
+});

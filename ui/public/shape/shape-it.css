@@ -620,6 +620,9 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .ask-shipcard.is-small-runs .ask-shipcard-ctl:empty{display:none;}
 .ask-shipcard.is-small-runs .ask-shipcard-gap > .ask-shipcard-ctl{margin-block:0;}
 .ask-shipcard.is-small-runs .ask-shipcard-by{color:var(--ink-2);}
+/* Slice 17: a shipped note's outcome ends its control cell, after Show, at its own width. */
+.ask-shipcard.is-small-runs .ask-shipcard-ctl > .plan-check-detail{flex:none;}
+.ask-shipcard.is-small-runs.is-applied .ask-shipcard-grid > .plan-check-row > .ask-shipcard-ctl:not(:has(button)){margin-block:0;}
 .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .ask-shipcard-reason{grid-column:text / end;flex:none;}
 .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .input{grid-column:text / end;flex:none;max-width:none;width:100%;min-width:0;box-sizing:border-box;}
 /* A Verifier note: no icon, no id; one line with an ellipsis, the whole text once Show opens it. */

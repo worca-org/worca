@@ -5,7 +5,7 @@
 // and the card read it.
 import { oneLineText, CHANGE_TEXT_MAX, normalizeChange } from './req-change.mjs';
 import { reasonLine, CONFIRM_REASON_MAX } from './ship-ledger.mjs';
-import { NOTE_ANSWERS, fixRunAdded } from './note-answers.mjs';
+import { noteAnswerOf, noteOutcome } from './note-answers.mjs';
 
 /** The stored states of one check (`outline.verify.checks[].state`). */
 export const VERIFY_STATES = Object.freeze(['verifying', 'gaps', 'clean', 'accepted']);
@@ -313,7 +313,8 @@ function gapAnswerLine(a, run, by) {
 
 /** Slice 10 (D8): the card log's Verifier entries. Every verifyLines receipt at key `verify-N` (N = its index), and after
  *  the receipt of a check with `answeredBy`, one line per answered gap at `verify-N-ID`. A gap whose `answeredBy` value
- *  is unknown gets no line. Slice 16 (D16): then one line per Fix now note at `verify-N-ID` (the note id). */
+ *  is unknown gets no line. Slice 16 (D16): then one line per Fix now note at `verify-N-ID` (the note id); slice 17 (D17):
+ *  Later notes too, and accepted ones only with `opts.noteAnswers === true`. */
 export function verifyLogEntries(verify, opts = {}) {
   const out = [];
   let n = 0;
@@ -331,23 +332,25 @@ export function verifyLogEntries(verify, opts = {}) {
         out.push({ key: `${key}-${a.id}`, text: gapAnswerLine(a, runOf[a.id], by[a.id]) });
       }
     }
-    out.push(...fixAnswerEntries(c, key));
+    out.push(...noteAnswerEntries(c, key, { accept: opts.noteAnswers === true }));
   }
   return out;
 }
 
-/** Slice 16 (D16): after a check's gap lines, one line per note of that check on Fix now, by its 1-based position:
- *  `Note 1 → Fix run 13 added · decided by you`, or `Note 1 → Fix run to add · decided by you` before its run. Only the
- *  position and the run number enter the line, never the note's text. Not gated on the flag: only the flag's routes
- *  write `noteAnswers`. */
-function fixAnswerEntries(c, key) {
-  const answers = c.noteAnswers && typeof c.noteAnswers === 'object' ? c.noteAnswers : null;
-  const notes = answers && c.result && Array.isArray(c.result.findings) ? c.result.findings : [];
+/** Slices 16 and 17 (D16, D17): after a check's gap lines, one line per answered note of that check, by its 1-based
+ *  position, in note order, with its current answer's outcome (noteOutcome): `Note 1 → Fix run 13 added · decided by you`,
+ *  `Note 1 → Fix run to add · …`, `Note 2 → Follow-up · …`, and with `accept` `Note 3 → Accepted · …`. Only the position
+ *  and the run number enter the line, never the note's text. Fix now and Later are not gated on the flag: only the flag's
+ *  routes write `noteAnswers`. */
+function noteAnswerEntries(c, key, { accept = false } = {}) {
+  const notes = c.result && Array.isArray(c.result.findings) ? c.result.findings : [];
   const out = [];
   notes.forEach((n, i) => {
-    const a = n && typeof n.id === 'string' && Object.hasOwn(answers, n.id) ? answers[n.id] : null;
-    if (!a || typeof a !== 'object' || a.answer !== 'fix') return;
-    const what = Number.isInteger(a.run) ? fixRunAdded(a.run) : NOTE_ANSWERS.fix.done;
+    if (!n || typeof n.id !== 'string') return;
+    const answer = noteAnswerOf(c, n.id);
+    if (!answer || (answer === 'accept' && !accept)) return;
+    const run = answer === 'fix' ? c.noteAnswers[n.id].run : undefined;
+    const what = noteOutcome({ answer, ...(Number.isInteger(run) ? { run } : {}) });
     out.push({ key: `${key}-${n.id}`, text: `Note ${i + 1} → ${what} · decided by you` });
   });
   return out;

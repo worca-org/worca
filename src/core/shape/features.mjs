@@ -19,6 +19,9 @@ import { acceptanceGate, ledgerCheck } from '../../shared/shape/acceptance.mjs';
 import { shipLedger, unownedReason, confirmHold, findingsReason, careOutcome, unmetLines, newPrCount, carriedLine, needsNewPr } from '../../shared/shape/ship-ledger.mjs';
 import { rerunsOf } from '../../shared/shape/req-status.mjs';
 import { noteSettled } from '../../shared/shape/note-answers.mjs';
+import { followUpsOf, followUpsBlock, WITHHELD_FOLLOW_UP, FOLLOW_UPS_HEAD } from '../../shared/shape/follow-ups.mjs';
+import { scanSecrets } from '../secret-scan.mjs';
+import { forgeOfPrUrl, REST_PR_FORGES } from '../forge.mjs';
 import { latestChecklist, checklistMarkdown } from '../../shared/shape/review-checklist.mjs';
 import { buildDecisionLog } from '../../shared/shape/feature-log.mjs';
 import { stopOptionOf } from '../../shared/shape/run-stops.mjs';
@@ -316,8 +319,12 @@ function smallRunsShip(f, slices, verify) {
       onto: base && base !== root && prev && prev.pr && prev.pr.url ? (prev.pr.number ?? null) : null };
   });
   const carried = on && chain ? carriedOf(chain, slices, prOf) : [];
+  // Slice 17 (D2): the notes answered Later, and whether the last listed PR's forge keeps Ship from editing its body.
+  const followUps = on ? followUpsOf(f.outline?.verify) : [];
+  const stackedOff = followUps.length > 0 && REST_PR_FORGES.has(forgeOfPrUrl(order.at(-1)?.pr?.url));
   return { ...ledger, care: careOutcome(careOfRow(f), featureFigures(f.id), ledger.met, { effort: on }), base: baseName(f.project_dir, root), order,
-    ...(chain ? { along: true } : {}), ...(on ? { newPrs: newPrCount(order) } : {}), ...(carried.length ? { carried } : {}) };
+    ...(chain ? { along: true } : {}), ...(on ? { newPrs: newPrCount(order) } : {}), ...(carried.length ? { carried } : {}),
+    ...(followUps.length ? { followUps } : {}), ...(stackedOff ? { followUpsStackedOff: true } : {}) };
 }
 
 /** Slice 5 (D4, D5): `shipChain`'s carried runs as Ship shows them, in run order: `by` is the carrier's run index (an
@@ -483,7 +490,7 @@ function featureLog(f, slices, oneCard = false, changes = [], verify = null) {
     }),
     replan,
     rounds: slices.flatMap((s) => (s.rounds || []).map((r) => ({ run: s.index, ...r }))),
-    oneCard, changes, effort: shaperSmallRunsOn(),
+    oneCard, changes, effort: shaperSmallRunsOn(), noteAnswers: !!(smallRunsOfFeature(f.id) && shaperSmallRunsOn()),
     // Small runs C5 (D13): the Verifier's receipts, after the changes.
     ...(verify ? { verify } : {}),
   });
@@ -933,7 +940,15 @@ export async function featureShipInput(view) {
   const carried = view.slices.filter((s) => s.pipelineId && ids.has(s.pipelineId)).map(inputOf);
   // A marked feature's one PR opens with its Care line and its Not met / Dropped lines, once (slice PRs carry them each).
   const f = smallRunsOfFeature(view.id) ? featureRow(view.id) : null;
-  return { id: view.id, title: view.title, slices, ...(carried.length ? { carried } : {}), ...(f ? { preamble: carePrLines(f) } : {}) };
+  const followUps = f && shaperSmallRunsOn() ? followUpsForPr(f) : [];
+  return { id: view.id, title: view.title, slices, ...(carried.length ? { carried } : {}), ...(f ? { preamble: carePrLines(f) } : {}),
+    ...(followUps.length ? { followUps } : {}) };
+}
+
+/** Slice 17 (D4): a marked feature's follow-ups as its pull request lists them: a text the secret scan flags is replaced
+ *  by the fixed withheld line, which still counts as one follow-up. */
+function followUpsForPr(f) {
+  return followUpsOf(f.outline?.verify).map((t) => (scanSecrets(t).length > 0 ? WITHHELD_FOLLOW_UP : t));
 }
 
 /** F47: the newest feature in a Re-plan the rest chain (replaced_by), so a host pointed at an old feature shows the
@@ -1136,14 +1151,25 @@ export function slicePrPreamble(pipelineId) {
 export const isSlicePreambleLine = (line) => /^(Satisfies|Care|Effort|Not met|Dropped): /.test(String(line || ''));
 
 /** A slice PR's body with its preamble swapped for `fresh`: the "Part of" line, the preamble lines under it, blank lines,
- *  then the "- Slice" list go; the tail stays as written. Null when the body is not a slice body or `fresh` is empty. */
-export function refreshedSliceBody(body, fresh) {
+ *  then the "- Slice" list go; the tail stays as written. Null when the body is not a slice body or `fresh` is empty.
+ *  Slice 17 (D8): with `followUps` (a non-empty list) the "Follow-ups:" block comes right after the slice list. A block
+ *  already at the head of the tail (the heading and its `- ` lines) is replaced; anything later in the tail is kept. */
+export function refreshedSliceBody(body, fresh, followUps = null) {
   if (typeof body !== 'string' || !body.startsWith('Part of ') || !fresh) return null;
   const lines = body.split('\n');
   let end = 1; while (isSlicePreambleLine(lines[end])) end += 1;
   while (end < lines.length && lines[end] === '') end += 1;
   while (end < lines.length && lines[end].startsWith('- Slice ')) end += 1;
-  return [fresh, ...lines.slice(end)].join('\n');
+  if (!Array.isArray(followUps) || !followUps.length) return [fresh, ...lines.slice(end)].join('\n');
+  let head = end; while (head < lines.length && lines[head] === '') head += 1;
+  let rest = head;
+  if (lines[head] === FOLLOW_UPS_HEAD) {
+    rest = head + 1;
+    while (rest < lines.length && lines[rest].startsWith('- ')) rest += 1;
+    while (rest < lines.length && lines[rest] === '') rest += 1;
+  }
+  const tail = lines.slice(rest);
+  return [fresh, '', followUpsBlock(followUps), ...(tail.length ? ['', ...tail] : [])].join('\n');
 }
 
 /** A marked feature's `Care: …` (flag on: `Effort: …`) PR line, from the live ledger and the recorded figures (careOutcome), then one line per

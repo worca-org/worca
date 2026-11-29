@@ -125,6 +125,22 @@ test('R-arch-5: pendingFixNotes returns the ids of the notes still to add, in li
   assert.deepEqual(pendingFixNotes([]), []);
 });
 
+// ── Slice 17 (R-po-6, D14): one outcome word per answered note, for the shipped card and the Decisions lines ──────────
+test('R-arch-12: noteOutcome reads "Accepted", "Fix run 13 added", "Fix run to add", "Follow-up" or nothing', async () => {
+  const noteOutcome = await need('noteOutcome');
+  const ACCEPTED_WORD = await need('ACCEPTED_WORD');
+  assert.equal(ACCEPTED_WORD, 'Accepted');
+  assert.equal(noteOutcome({ ack: ACK, answer: 'accept' }), 'Accepted');
+  assert.equal(noteOutcome({ ack: ACK }), 'Accepted', 'an acknowledgement is an Accept');
+  assert.equal(noteOutcome({ ack: null, answer: 'accept' }), 'Accepted');
+  assert.equal(noteOutcome(fixItem(1, { run: 13 })), 'Fix run 13 added');
+  assert.equal(noteOutcome(fixItem(1)), 'Fix run to add');
+  assert.equal(noteOutcome({ ack: null, answer: 'later' }), 'Follow-up');
+  for (const open of [{ ack: null, answer: null }, { ack: null }, {}, null, undefined]) {
+    assert.equal(noteOutcome(open), null, JSON.stringify(open) ?? 'undefined');
+  }
+});
+
 test('fixRunAdded(13) reads "Fix run 13 added"', async () => {
   const fixRunAdded = await need('fixRunAdded');
   assert.equal(fixRunAdded(13), 'Fix run 13 added');

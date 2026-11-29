@@ -730,8 +730,10 @@ test('s16 verifyLogEntries: the note lines follow the check\'s gap lines, and ea
     ['verify-0', 'verify-0-R-po-1', 'verify-0-note-1', 'verify-1', 'verify-1-note-1']);
 });
 
-test('s16 verifyLogEntries: Later, a check without answers and an answer for a note the check lacks add no line; no line holds the note text', () => {
-  assert.deepEqual(noteLines({ checks: [notedCheck({ 'note-1': { answer: 'later', ...NOTE_BY } })] }), []);
+test('s16, s17 verifyLogEntries: Later adds its line; a check without answers and an answer for a note the check lacks add none; no line holds the note text', () => {
+  // Slice 17 (D17) changed this on purpose: Later now has a Decisions line.
+  assert.deepEqual(noteLines({ checks: [notedCheck({ 'note-1': { answer: 'later', ...NOTE_BY } })] }),
+    [{ key: 'verify-0-note-1', text: 'Note 1 → Follow-up · decided by you' }]);
   assert.deepEqual(noteLines({ checks: [notedCheck(null)] }), []);
   assert.deepEqual(noteLines({ checks: [notedCheck({ 'note-9': { answer: 'fix', ...NOTE_BY, run: 3 } })] }), []);
   const lines = V.verifyLogEntries({ checks: [notedCheck({ 'note-1': { answer: 'fix', ...NOTE_BY, run: 13 } })] });
@@ -748,4 +750,39 @@ test('s16 verifyLogEntries (D16): the stored answer is logged whatever the flag:
       assert.deepEqual(noteLines(verify).map((e) => e.text), ['Note 1 → Fix run 13 added · decided by you'], `flags "${flags}"`);
     }
   } finally { if (saved === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = saved; }
+});
+
+// ── Slice 17 (R-po-6, D17, R-qa-14): one Decisions line per answered note: Later always, Accept behind an option ──────
+test('s17 R-qa-14: Later is logged whatever the option; Accept only with noteAnswers: true', () => {
+  const verify = { checks: [notedCheck({ 'note-2': { answer: 'later', ...NOTE_BY } }, { acks: { 'note-1': NOTE_BY } })] };
+  const later = { key: 'verify-0-note-2', text: 'Note 2 → Follow-up · decided by you' };
+  assert.deepEqual(noteLines(verify), [later]);
+  for (const noteAnswers of [false, undefined, 'true', 1]) {
+    assert.deepEqual(V.verifyLogEntries(verify, { noteAnswers }).filter((e) => e.key.includes('-note-')), [later], String(noteAnswers));
+  }
+  assert.deepEqual(V.verifyLogEntries(verify, { noteAnswers: true }).filter((e) => e.key.includes('-note-')),
+    [{ key: 'verify-0-note-1', text: 'Note 1 → Accepted · decided by you' }, later]);
+});
+
+test('s17: an acknowledged note of a check with no other answer is logged with noteAnswers: true', () => {
+  const verify = { checks: [notedCheck(null, { acks: { 'note-2': NOTE_BY } })] };
+  assert.deepEqual(noteLines(verify), [], 'without the option the log is as before');
+  assert.deepEqual(V.verifyLogEntries(verify, { noteAnswers: true }).map((e) => e.text).slice(1), ['Note 2 → Accepted · decided by you']);
+});
+
+test('s17: one line per note, in note order, holding no note text', () => {
+  const findings = [1, 2, 3, 4].map((n) => ({ id: `note-${n}`, text: n === 1 ? HOSTILE : `note text ${n}` }));
+  const verify = { checks: [{ round: 1, state: 'clean', gapRuns: [], result: { held: [], gaps: [], findings },
+    acks: { 'note-3': NOTE_BY },
+    noteAnswers: { 'note-4': { answer: 'fix', ...NOTE_BY }, 'note-1': { answer: 'later', ...NOTE_BY },
+      'note-2': { answer: 'fix', ...NOTE_BY, run: 13 } } }] };
+  const lines = V.verifyLogEntries(verify, { noteAnswers: true });
+  assert.deepEqual(lines.map((e) => e.text).slice(1), [
+    'Note 1 → Follow-up · decided by you',
+    'Note 2 → Fix run 13 added · decided by you',
+    'Note 3 → Accepted · decided by you',
+    'Note 4 → Fix run to add · decided by you',
+  ]);
+  assert.deepEqual(lines.map((e) => e.key), ['verify-0', 'verify-0-note-1', 'verify-0-note-2', 'verify-0-note-3', 'verify-0-note-4']);
+  assert.equal(lines.some((e) => e.text.includes('<img') || e.text.includes('note text')), false);
 });
