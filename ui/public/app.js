@@ -525,6 +525,7 @@ const pinpointDraft = (quote, text) => openChat({ text, quote });
 let chatPanelRouter = null;    // (segments: ['<runId>', '<tab>'?]) => void — [] closes the panel
 let chatPanelContext = null;   // () => ({ runId?, pipelineId?, projectDir?, projectKey?, workspaceId?, runPage?, diffPath? })
 let chatEntryPending = false;  // openChat() is routing to a bare #chat: enterChatView reopens the LAST chat, not an unread one
+let chatComposerAdd = null;    // openChat()'s {quote, text} while it routes: enterChatView adds it to the chat that opens
 let pendingShapeEntry = null;   // the New run link (§3.6): {text}, armed once Chat home is open
 const chatDeps = {
   openRunPanel: (ref, opts) => chatOpenRunPage(ref, opts),
@@ -43514,6 +43515,11 @@ function enterChatView(param = '', prevView = null) {
   }
   askPanel?.open({ threadId });
   if (designStart) askPanel?.startDesign({ all: designAll });
+  if (chatComposerAdd) {
+    const add = chatComposerAdd;
+    chatComposerAdd = null;
+    chatAddToComposer(add);
+  }
   // The New run link's entry: consumed on ANY Chat entry, so a stale one (home never reached) can't arm a later visit.
   if (pendingShapeEntry) {
     const { text } = pendingShapeEntry;
@@ -43587,6 +43593,14 @@ function paintChatUnread(on) {
 for (const a of document.querySelectorAll('.brand a.logo, .brand a.logo-mark')) {
   a.addEventListener('click', (e) => { if (currentShownView === 'chat' && location.hash === '#chat') e.preventDefault(); });
 }
+/** openChat's quote and text, added to the composer of the chat on screen. */
+function chatAddToComposer({ quote, text }) {
+  // Pinpoint (#669): a quoted span rides above the composer as a chip and goes with the next message.
+  if (quote) askPanel?.setQuote(quote);
+  const add = String(text ?? '').trim();
+  if (add) askPanel?.appendToComposer(add);
+  else if (currentShownView === 'chat' || quote) document.querySelector('[data-chat-page] textarea.ask-input')?.focus();
+}
 /** Every Ask entry point outside the chat (R3): go to Chat — home, or that chat — then add `text` to the composer
  *  WITHOUT sending, so several can stack and the user presses send once. */
 function openChat({ text = '', threadId = null, quote = null } = {}) {
@@ -43608,14 +43622,12 @@ function openChat({ text = '', threadId = null, quote = null } = {}) {
   if (!(currentShownView === 'chat' && !id)) {
     const target = id ? `chat/${id}` : 'chat';
     chatEntryPending = !id;                    // a bare #chat from an entry point reopens the LAST chat (enterChatView)
+    chatComposerAdd = { quote, text };         // the composer is still the chat being left until the route lands
     if (location.hash.slice(1) === target) showView('chat', id);   // no hashchange fires for the same address
     else location.hash = target;
+    return;
   }
-  // Pinpoint (#669): a quoted span rides above the composer as a chip and goes with the next message.
-  if (quote) askPanel?.setQuote(quote);
-  const add = String(text ?? '').trim();
-  if (add) askPanel?.appendToComposer(add);
-  else if (currentShownView === 'chat' || quote) document.querySelector('[data-chat-page] textarea.ask-input')?.focus();
+  chatAddToComposer({ quote, text });
 }
 /** chatDeps.openRunPanel's P1 default (P4 swaps in the panel): the run's own page — Running while this tab has the
  *  run, else its History page. `opts.tab` opens that Details tab (Running calls Q&A `qa`, History `clarify`). */
