@@ -229,7 +229,7 @@ A review of the follow-up found rules that pointed at inputs the agents never ge
 - **Workspace review directive.** `workspaceFanOutDirective('review')` (fan-out and serial) in `src/core/phases.mjs` still said to skip every member with an empty diff, and the task prompt beat the agent body. Both now dispatch consumers of a changed member with the Reach question only, and judge against the request's goal.
 - **Workspace reviewer request.** `workspaceReviewer.meta.json` had no `wantsRequest`, so its prompt had no `## Original request`. It now has one.
 - **Slices to the integration task.** A slice's final note never reaches the integration task (the scheduler hands a slice only its task file and its siblings). A slice now writes a `<task>.reach.md` file beside its task file, and the integration task reads every one.
-- **Integration task edits.** The no-edit rule now binds only a slice with a `## Parallel siblings` block; a task with no siblings covers what its goal reaches. Rule 1 keeps "a file the step needs: record a deviation and stop that step".
+- **Integration task edits.** Only a task file that asks for the reach check (the integration task) covers what its goal reaches; every other task, siblings or not, names an out-of-list file in its `.reach.md` file (see the second review below). Rule 1 keeps "a file the step needs: record a deviation and stop that step".
 - **Later review cycles.** The reviewer never gets the implementer's note. From cycle 2 it searches for the same-shape sites of each earlier blocking issue itself.
 - **Clean workspace verdict.** With no changed project, the reviewer still asks consumers of what the plan names, and may then emit a clean verdict.
 - **Feature verifier.** A reader the verifier could not walk is named in `why` and no longer makes `holds` false on its own, since every gap starts a change run.
@@ -238,6 +238,21 @@ A review of the follow-up found rules that pointed at inputs the agents never ge
 - **Chat rule 4.** A complete plan from the user that already lists every reader may skip the planning step.
 
 Proof: the prompt snapshots (`UPDATE_PROMPT_SNAPSHOTS=1`) and resolved-graph fixtures (`UPDATE_RESOLVED_GRAPHS=1`) were regenerated, and the related suites were run.
+
+### Second review fixes (PR #1693)
+
+A second review found hand-offs that still went nowhere. Fixed:
+
+- **Workspace fix scope.** The workspace review raises an untouched reader in a consuming member, but the fix pass was told to edit only projects a task names. In fix mode, a member that a review issue names is now in scope (`workspaceFanOutDirective('task')`, fan-out and serial, and the implementer body's Workspace runs section).
+- **"No siblings" is not "the integration task".** Every task alone in its phase has no siblings, not only the last one. The rule now keys on the task file asking for the reach check: every other task names an out-of-list file in its `.reach.md` file (the `task` directive, `implementerBody`, and the body's reach paragraph).
+- **Rebuttals and left-alone readers.** These went to the final note, which no reviewer reads. They are now Reach and Rebuttal lines in the deviations record (`DEVIATIONS.md` or the plan's `## Implementation deviations` section). The code reviewer and the workspace reviewer read those lines before raising an issue again.
+- **Readers left out with a reason.** The code reviewer's and the workspace reviewer's Reach checks no longer raise a reader that the plan leaves out with a reason, which plan review already accepted.
+- **`siblingsBlock()` rule 1.** It now carries both cases, as the body does: a file the step needs stops the step; a file the goal reaches goes in the `.reach.md` file, and the step goes on.
+- **Promo review.** A beat shown only as text is major only when the storyboard names a component for it.
+- **Refiner claims.** The "Claims checked" list goes in the review JSON (issue or `fixed` details, and `summary`), since the refiner writes no review document.
+- **Wording.** The code reviewer's Workspace runs note, `docs/workflows.md` and `docs/architecture/architecture.c4` now say the workspace review also asks consuming members.
+
+Not changed: the code reviewer's choice to run the full suite still reads the implementer's final note (`agents/worca-cc-code-reviewer.md`, Running tests). That predates this PR.
 
 ### Follow-ups, not done here
 
