@@ -13,11 +13,15 @@ import { QUESTION_TYPE } from './question-card.mjs';
 import { SCOPE_SWITCH_TYPE } from './scope-switch-card.mjs';
 import { splitIntentLead } from './intent.mjs';
 
-/** The card types that ask for something or stand for work. Any other type is not an anchor. A card with no type is
- *  a run proposal. */
-const ANCHOR_TYPES = new Set([PROGRESS_CARD_TYPE, QUESTION_TYPE, ...ASK_COMPOSER_CARD_TYPES, SCOPE_SWITCH_TYPE,
+/** Every card type is in one of these two lists, and a test fails for a new type in neither. A card with no type is a
+ *  run proposal. These ask for something or stand for work: */
+export const ANCHOR_TYPES = new Set([PROGRESS_CARD_TYPE, QUESTION_TYPE, ...ASK_COMPOSER_CARD_TYPES, SCOPE_SWITCH_TYPE,
   'ship', 'pull-request', 'run-stop', 'changes', 'route', 'req-change', 'metrics', 'policy', 'proxy', 'away', 'schedule',
-  'model', 'web', 'clone', 'project', 'workspace', 'actions', 'mcp', 'workflow', 'script-approval']);
+  'model', 'web', 'clone', 'project', 'workspace', 'actions', 'mcp', 'workflow', 'script-approval', 'environment']);
+/** And these are no anchor of their own: receipts and file lists only show what happened; a command is anchored by its
+ *  stack; a canvas edit is the Workflows chat's and a design card a design chat's, and neither chat has the track. */
+export const NOT_ANCHOR_TYPES = new Set(['receipt', 'files', 'command', 'canvas-edit', 'design-round', 'design-questions',
+  'design-sound']);
 const GONE_STATES = new Set(['declined', 'dismissed']);        // "Not now": the stub drops off the track
 const DONE_STATES = new Set(['applied', 'saved', 'started', 'scheduled', 'answered']);
 const RUN_DONE = new Set(['ready', 'in-review', 'merged']);

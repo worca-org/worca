@@ -774,6 +774,7 @@ name, one line and the status dot where the moment has a state. Colour is never 
 state. A jump centres the target, moves focus to it and rings it (`.chat-anchor-hit`, a 2px `--line-2` ring that fades
 over 1.2s; no motion under reduced motion). `[` and `]` jump to the previous and next anchor outside text fields; the
 track is one tab stop, and the up and down arrows move between its ticks.
+A new card type goes into `ANCHOR_TYPES` or `NOT_ANCHOR_TYPES` (`anchors.mjs`); a test fails until it does.
 ### Composer bar
 The chat composer's row is compact (`.ask-composer-row[data-bar="compact"]`): project, Requirements and Sets are
 icon buttons, and each icon button names itself in a styled tooltip. The words sit in the button's `data-tip` (the

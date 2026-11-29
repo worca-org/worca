@@ -2,8 +2,11 @@
 // and how each reads, the track's geometry and keys, and the track's DOM (jsdom with stubbed layout).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
-import { anchorOf, collectAnchors, trackGeometry, trackRoom, anchorKeyAction, stepTarget, mountAnchorTrack } from '../ui/public/chat/anchors.mjs';
+import { ANCHOR_TYPES, NOT_ANCHOR_TYPES, anchorOf, collectAnchors, trackGeometry, trackRoom, anchorKeyAction, stepTarget, mountAnchorTrack } from '../ui/public/chat/anchors.mjs';
+import { cardTypeNames } from '../src/core/house-brief.mjs';
 import { RUN_STATES } from '../src/shared/run-model.mjs';
 
 const page = new JSDOM('<!doctype html><html><body></body></html>').window.document;
@@ -78,7 +81,7 @@ test('anchorOf: proposal kinds: a run proposal (no card type)', () => {
 
 test('anchorOf: proposal kinds: every proposing card type', () => {
   const types = ['pull-request', 'run-stop', 'changes', 'route', 'req-change', 'metrics', 'policy', 'proxy', 'away', 'schedule', 'model',
-    'web', 'clone', 'project', 'workspace', 'actions', 'mcp', 'workflow', 'agent-draft', 'script-draft', 'script-approval', 'scope-switch'];
+    'web', 'clone', 'project', 'workspace', 'actions', 'mcp', 'workflow', 'agent-draft', 'script-draft', 'script-approval', 'scope-switch', 'environment'];
   for (const type of types) {
     const a = of(cardItem(card(type, 'proposed', { summary: `About ${type}` })));
     assert.deepEqual([a && a.kind, a && a.tone, a && a.name, a && a.line, a && a.mark], ['proposed', 'wait', `About ${type}`, 'Proposed', null], type);
@@ -125,10 +128,34 @@ test('anchorOf: failure: a failed reply is a Failed anchor named by the notice, 
 });
 
 test('anchorOf: receipts, files, design cards, notices are not anchors', () => {
-  for (const type of ['receipt', 'files', 'environment', 'design-round', 'design-questions', 'design-sound', 'canvas-edit', 'something-new', 'command']) {
+  for (const type of [...NOT_ANCHOR_TYPES, 'something-new']) {
     for (const state of ['proposed', 'failed']) assert.equal(of(cardItem(card(type, state, { title: 'x' }))), null, `${type} ${state}`);
   }
   assert.equal(of({ kind: 'notice', row: row(), el: node() }), null);
+});
+
+/** Every card type the app declares: what the repo's own scanner finds, plus the type constants of a file that
+ *  registers a chat card. The track's own file is left out: it must not vouch for itself. */
+function declaredCardTypes() {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const found = new Set();
+  for (const dir of ['src', 'ui']) {
+    for (const rel of readdirSync(`${root}${dir}`, { recursive: true })) {
+      const path = `${dir}/${String(rel).replaceAll('\\', '/')}`;
+      if (!/\.(mjs|js)$/.test(path) || /\/(node_modules|vendor)\//.test(path)) continue;
+      if (path === 'ui/public/chat/anchors.mjs' || path === 'src/core/house-brief.mjs') continue;
+      const text = readFileSync(`${root}${path}`, 'utf8');
+      for (const type of cardTypeNames(text)) found.add(type);
+      if (text.includes('registerChatCard(')) for (const m of text.matchAll(/\b[A-Z_]+_TYPE = '([\w-]+)'/g)) found.add(m[1]);
+    }
+  }
+  return [...found].sort();
+}
+
+test('every card type the app declares is marked an anchor or not, once', () => {
+  assert.deepEqual([...ANCHOR_TYPES].filter((type) => NOT_ANCHOR_TYPES.has(type)), [], 'in both lists');
+  assert.deepEqual([...ANCHOR_TYPES, ...NOT_ANCHOR_TYPES].sort(), declaredCardTypes(),
+    'add a new card type to ANCHOR_TYPES or NOT_ANCHOR_TYPES in ui/public/chat/anchors.mjs, and drop a removed one');
 });
 
 test('anchorOf: declined cards drop off, and so does a "Not now" run proposal', () => {
