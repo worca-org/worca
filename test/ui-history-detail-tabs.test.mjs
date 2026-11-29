@@ -2236,13 +2236,30 @@ const SLICE_URL = `/api/shape/pipelines/${ROW.id}/slice`;
 const hdAgentsPlaces = (doc) => [...doc.querySelectorAll('#hist-detail .rd-run-agents')].filter((x) => !x.hidden).length
   + [...doc.querySelectorAll('#hist-detail .hd-tab[data-sec="agents"]')].filter((x) => !x.hidden).length;
 
+// A saved Care run of its own id (app.uid), flag on, open on its Overview; `slice()` answers its /slice ask. The page
+// keeps a pipeline's /slice answer for as long as it lives (app.js SLICE_INFO), and this file's tests share one page.
+// Earlier tests send live runs on ROW.id while the reset's route, Chat home, shows; Chat home re-reads the runs 250 ms
+// after a run frame (chat/home.mjs RUNS_COALESCE_MS) and asks /slice for each live run's pipeline. On a loaded machine
+// that re-read fires before those tests leave Chat home, and their answer (not a slice) stayed cached for ROW.id.
+async function openD2Run(slice) {
+  const id = app.uid('d2-');
+  const detail = { ...D2_CARE_DETAIL, state: { ...D2_CARE_DETAIL.state, id } };
+  const sliceUrl = `/api/shape/pipelines/${id}/slice`;
+  const detailUrl = `/api/history/${KEY}/${id}`;
+  const ctx = await bootDetail({ rows: [{ ...ROW, id }], detail,
+    arms: (url) => (url.endsWith(sliceUrl) ? slice() : url.endsWith(detailUrl) ? ok(detail) : null) });
+  ctx.sliceAsks = () => ctx.calls.filter((c) => c.url.endsWith(sliceUrl)).length;
+  applyFlags({ shaperSmallRuns: true }, ctx.window.document);
+  go(ctx.window, `history/${KEY}/${id}/details/overview`);   // openDetail, on this run
+  await settle(ctx.window);
+  return ctx;
+}
+
 test('D2 (D12): flag on, a saved Care run has 1 Agents place (no Agents tab, .rd-run-agents visible) and its facts, from a late /slice answer', async () => {
   let release;
   const late = new Promise((r) => { release = r; });
-  const ctx = await bootDetail({ detail: D2_CARE_DETAIL, arms: (url) => (url.endsWith(SLICE_URL) ? late.then(() => ok(D2_SLICE)) : null) });
-  applyFlags({ shaperSmallRuns: true }, ctx.window.document);
+  const ctx = await openD2Run(() => late.then(() => ok(D2_SLICE)));
   const doc = ctx.window.document;
-  await openDetail(ctx, 'details/overview');
   await settle(ctx.window, 6);
   assert.equal(doc.querySelector('#hist-detail .hd-tab[data-sec="agents"]'), null, 'the Agents tab is not shown');
   assert.equal(hdAgentsPlaces(doc), 1);
@@ -2252,6 +2269,7 @@ test('D2 (D12): flag on, a saved Care run has 1 Agents place (no Agents tab, .rd
   assert.equal(sub.dataset.minLevel, 'expert');
   assert.ok(sub.querySelector('.hd-ag-group, .rd-ag-group, .hint'), 'dev\'s sub-agent body');
   assert.equal(doc.querySelector('#hist-detail .rd-run-facts'), null, 'no facts node before the answer');
+  assert.equal(ctx.sliceAsks(), 1, 'the page asks for the run\'s slice');
   release();
   await settle(ctx.window, 8);
   const facts = doc.querySelectorAll('#hist-detail .rd-run-facts');
@@ -2263,13 +2281,11 @@ test('D2 (D12): flag on, a saved Care run has 1 Agents place (no Agents tab, .rd
 });
 
 test('D2 (D16): the saved page paints its facts at build from a cached /slice answer', async () => {
-  const ctx = await bootDetail({ detail: D2_CARE_DETAIL, arms: (url) => (url.endsWith(SLICE_URL) ? ok(D2_SLICE) : null) });
-  applyFlags({ shaperSmallRuns: true }, ctx.window.document);
+  const ctx = await openD2Run(() => ok(D2_SLICE));
   const doc = ctx.window.document;
-  await openDetail(ctx, 'details/overview');
   await settle(ctx.window, 8);
   assert.equal(doc.querySelectorAll('#hist-detail .rd-run-facts').length, 1);
-  const gets = () => ctx.calls.filter((c) => c.url.endsWith(SLICE_URL)).length;
+  const gets = ctx.sliceAsks;
   const n = gets();
   click(ctx.window, doc.querySelector('#hist-detail .hd-tab[data-sec="task"]'));
   await settle(ctx.window);

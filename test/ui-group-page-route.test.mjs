@@ -2160,8 +2160,9 @@ test('R-po-1: on every tab of the layout the bar draws no Answer, and the questi
 });
 
 /** A ready 2-run marked feature on its Requirements tab with the Ship card's Create PR dialog open (the status head has
- *  no Create PR in the feature layout); a stacked ship gives both runs a pull request. */
-async function s3ShipDialog() {
+ *  no Create PR in the feature layout); a stacked ship gives both runs a pull request. `hold` (a promise) keeps the
+ *  feature's answers after the ship back until it settles. */
+async function s3ShipDialog({ hold = null } = {}) {
   const base = s6Groups(2);
   let groups = base;
   const posts = [];
@@ -2170,7 +2171,7 @@ async function s3ShipDialog() {
   const shipped = () => ({ ...ready, slices: ready.slices.map((sl) => ({ ...sl, pr: pr(sl.index) })),
     ship: { ...ready.ship, ready: false, mode: 'stacked', smallRuns: { ...ready.ship.smallRuns,
       order: ready.ship.smallRuns.order.map((o) => ({ ...o, pr: pr(o.index) })) } } });
-  const { ctx } = await d3Boot({ feature: () => json(posts.length ? shipped() : ready), groups: base,
+  const { ctx } = await d3Boot({ feature: () => (posts.length && hold ? hold.then(() => json(shipped())) : json(posts.length ? shipped() : ready)), groups: base,
     extra: (url, o) => {
       if (url.startsWith('/api/run-groups')) return json(groups);
       if (url.startsWith('/api/pr/remotes')) return json({ ok: true, chain: ['main'], remotes: [], defaults: {} });
@@ -2224,6 +2225,25 @@ test('R-po-1: a Create PR that finishes keeps the focus on the Ship card, and th
   assert.deepEqual([...prRow(p.ctx).querySelectorAll('a.rd-fact-link')].map((a) => a.getAttribute('href')),
     ['https://github.com/me/repo/pull/1', 'https://github.com/me/repo/pull/2']);
   assert.deepEqual(headControls(p.ctx), []);
+});
+
+// The feature view's own reload after the ship can answer after the dialog's refocus (Node 22's Response.json() takes
+// more turns than Node 24's): its rebuild drops the control the refocus picked, and the focus stays in the Ship card.
+test('R-po-1: a Ship card repaint that lands after the dialog\'s refocus keeps the focus in the Ship card, not on ⋯', async () => {
+  let release;
+  const p = await s3ShipDialog({ hold: new Promise((r) => { release = r; }) });
+  p.modal.querySelector('.shipit-ok').click();
+  await p.ctx.settle(12);
+  assert.equal(p.posts.length, 1, 'the fixture: the ship was posted');
+  assert.equal(p.modal.classList.contains('hidden'), true);
+  const before = p.doc.activeElement;
+  assert.ok(before.closest('[data-ship-card="ready"]'), `the fixture: the refocus picked the unshipped card's ${before.tagName}.${before.className}`);
+  release();
+  await p.ctx.settle(12);
+  assert.equal(before.isConnected, false, 'the fixture: the rebuild dropped that control');
+  const a = p.doc.activeElement;
+  assert.ok(a.closest('[data-ship-card]'), `focus is on ${a.tagName}.${a.className}`);
+  assert.equal(a.dataset.act, 'ship-view-prs', 'the shipped card\'s first control');
 });
 
 // ── Overview card (slice 4, D21): the head's View PR ▾ is gone in the feature layout; its actions live in the ⋯ menu ──

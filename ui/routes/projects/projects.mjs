@@ -21,7 +21,7 @@ import { applyCreationSourceBranch } from '../../../src/core/settings-cascade.mj
 import { projectKey } from '../../../src/core/store.mjs';
 import path from 'node:path';
 import { HARDENED_CLONE_ONLY_TEXT, isHardenedBox } from '../../../src/core/security-posture.mjs';
-import { CLONE_JOBS, afterProjectRegistered, agentMayBeCaller, badRequest, detectTeamMemorySoon, emitChanged, fsAllowedRoots, fsLimitedHere, isFinishingRun, liveRunIds, noRawCommand, pinUiLevel, publicCloneJob, refuseAgentCaller, requireFsAllowed, runs, startCloneJob, tmProject } from '../../server.mjs';
+import { CLONE_JOBS, afterProjectRegistered, agentMayBeCaller, badRequest, broadcast, detectTeamMemorySoon, emitChanged, fsAllowedRoots, fsLimitedHere, isFinishingRun, liveRunIds, noRawCommand, pinUiLevel, publicCloneJob, refuseAgentCaller, requireFsAllowed, runs, startCloneJob, tmProject } from '../../server.mjs';
 import { readProjectActions, writeProjectActions } from '../../../src/core/config.mjs';
 import { detectDevServer, devServerAction } from '../../../src/core/dev-server.mjs';
 import { ActionConfigError } from '../../../src/core/actions/model.mjs';
@@ -311,7 +311,8 @@ app.delete('/api/projects', async (req, res) => {
       try { if (cancelForTarget({ projectDir: row.path })) emitChanged('schedules-changed', 'target-removed'); }
       catch (err) { console.error(`[worca-ui] schedule cleanup failed: ${err && err.message ? err.message : err}`); }
     }
-    emitChanged('projects-changed', 'deleted');
+    // Names the removed project, so every tab drops what is about it (its toasts).
+    broadcast({ type: 'projects-changed', action: 'deleted', key: row ? row.key : null });
     const out = { projects: await projectsForApi(projects) };
     if (folder) out.folder = { ...folder, displayPath: displayPath(folder.path) };
     if (folder && !folder.deleted) {

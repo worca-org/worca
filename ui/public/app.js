@@ -190,7 +190,7 @@ import { createFrameVerdicts } from './frame-verdicts.mjs';
 import { linkDecision, linkHint, sameAddress } from './chat-link-route.mjs';
 import { stateOfTarget } from './tool-tabs.mjs';
 import { filePreviewOf } from './chat/file-renderers.mjs';
-import { notify, announce, withButton, fieldError, clearFieldErrors, cardAlert, trackDirty, splitMessage, BUTTON_DONE_MS, feedbackIcon } from './feedback.mjs';
+import { notify, dismissSubject, projectSubject, announce, withButton, fieldError, clearFieldErrors, cardAlert, trackDirty, splitMessage, BUTTON_DONE_MS, feedbackIcon } from './feedback.mjs';
 import { layoutDialog, watchDialogEdges } from './dialog-layout.mjs';
 import { setEngineLocks, engineLock, applyEngineLocks } from './engine-locks.mjs';
 import { loadExecEnvs, execEnvKnown, execEnvLabel, execEnvTitle, execEnvTitleWithArticle, fillExecEnvSelect, setExecEnvSelectValue } from './exec-envs.mjs';
@@ -661,6 +661,8 @@ async function paintShapeFeature(host) {
   // its control itself (F39: in Chromium the disabled button has already lost the focus); a WS repaint reads it.
   const act = host.__shapeFocus || featureFocusOf(document, host);
   host.__shapeFocus = null;
+  const actSel = act ? `[data-act="${cssEscape(act)}"]` : '';
+  const inShip = !!act && !!host.querySelector(`[data-ship-card] ${actSel}`);
   // s3: one head-less view on every host (D12): the Plans tab with Pause/Stop, the group page's Overview without them.
   host.replaceChildren(renderFeature(document, f, {
     confirm: confirmModal,
@@ -690,7 +692,12 @@ async function paintShapeFeature(host) {
     ...(host.__shapeFallback ? { focusFallback: host.__shapeFallback } : {}),
   }));
   host.dataset.painted = id;
-  focusFeatureControl(host, act, host.__shapeFallback ? host.__shapeFallback() : null);
+  // D20: a Ship card control the rebuild dropped (the card repainted as shipped, maybe after the dialog's refocus picked
+  // a control of the old card) hands the focus to the rebuilt card, never to ⋯.
+  const kept = inShip ? host.querySelector(actSel) : null;
+  const card = inShip && !(kept && !kept.disabled) ? host.querySelector('[data-ship-card]') : null;
+  if (card) focusShipCard(card);
+  else focusFeatureControl(host, act, host.__shapeFallback ? host.__shapeFallback() : null);
   if (opts.inGroup) revealShipCard();                        // slice 6 (D14): Mark and ship waits for the card
 }
 /** Mount (or re-point) a host. F41: the run card calls it on every repaint (once a second), so it fetches only when
@@ -2136,6 +2143,11 @@ function handleServerMessage(msg) {
     return;
   }
 
+  if (msg.type === 'run-pr-changed') {
+    for (const fn of [...runPrListeners]) { try { fn(msg.pipelineId, msg.memberKey || null); } catch (e) { console.warn('run pr listener:', e); } }
+    return;
+  }
+
   if (msg.type === 'pr-watch-changed') {
     // Exact identity: the run's store key, its id and (a workspace's) member.
     refreshRdPrStatus(msg.projectKey, msg.pipelineId, msg.memberKey || '');
@@ -2272,6 +2284,7 @@ function handleServerMessage(msg) {
     return;
   }
   if (msg.type === 'projects-changed') {
+    if (msg.action === 'deleted' && msg.key) dismissSubject(projectSubject(msg.key));
     requirementsView.targetsChanged();   // its projects and workspaces are read again at the next paint
     askPanel?.optionsChanged();
     scheduleOnboardingRefresh();
@@ -13570,7 +13583,7 @@ async function projSyncNow(key) {
   repaint();
   let synced = false;
   try { await postProjectSync(key); synced = true; } catch (e) {   // the bar keeps its last state
-    notify({ tone: 'err', title: 'Sync failed', detail: e.message, key: `sync-${key}` });
+    notify({ tone: 'err', title: 'Sync failed', detail: e.message, key: `sync-${key}`, subject: projectSubject(key) });
   }
   projSyncBusy.delete(key);
   const slot = repaint();
@@ -13787,7 +13800,7 @@ async function syncChipNow(key, btn) {
   btn.disabled = true;
   btn.classList.add('busy');
   try { await postProjectSync(key); } catch (e) {   // the chip keeps its last state
-    notify({ tone: 'err', title: 'Sync failed', detail: e.message, key: `sync-${key}` });
+    notify({ tone: 'err', title: 'Sync failed', detail: e.message, key: `sync-${key}`, subject: projectSubject(key) });
   }
   // The chip was repainted (a new button) on success; this one only matters on failure.
   btn.disabled = false;
@@ -13808,7 +13821,7 @@ async function openChipSyncDialog(key, opener) {
     fallbackFocus: () => document.querySelector(`.pl-item[data-key="${cssEscape(key)}"] .pl-row`),
     onSync: async () => {
       try { return await postProjectSync(key); } catch (e) {
-        notify({ tone: 'err', title: 'Sync failed', detail: e.message, key: `sync-${key}` });
+        notify({ tone: 'err', title: 'Sync failed', detail: e.message, key: `sync-${key}`, subject: projectSubject(key) });
         return null;
       }
     },
@@ -19919,6 +19932,7 @@ function destroyActionsIn(root) {
 // ---- running actions: sidebar card, header pill, tab dots, History badges ----
 /** Called after every refresh of state.actionsRunning: the tool panel's Browser tabs and its + page (issue 1064). */
 const runningActionsListeners = new Set();
+const runPrListeners = new Set();   // run-pr-changed: a run's PR was recorded or changed state
 async function refreshRunningActions() {
   const r = await actionsCall('GET', '/api/actions/running');
   if (r.ok && Array.isArray(r.data)) state.actionsRunning = r.data;
@@ -27462,14 +27476,17 @@ function focusGroupHead() {
   if (!ctl) target.setAttribute('tabindex', '-1');
   target.focus({ preventScroll: true });
 }
+/** D20: focus a Ship card's first control, else the card itself. */
+function focusShipCard(at) {
+  const ctl = at.querySelector('a, button:not([disabled])');
+  if (!ctl) at.setAttribute('tabindex', '-1');
+  (ctl || at).focus({ preventScroll: true });
+}
 /** D20: after a Ship card ship, focus the card (it repaints as shipped), else its re-rendered copy. */
 const shipCardRefocus = (featureId, card) => () => {
   const at = card && card.isConnected ? card
     : [...document.querySelectorAll('[data-ship-feature]')].find((n) => n.dataset.shipFeature === featureId);
-  if (!at) return;
-  const ctl = at.querySelector('a, button:not([disabled])');
-  if (!ctl) at.setAttribute('tabindex', '-1');
-  (ctl || at).focus({ preventScroll: true });
+  if (at) focusShipCard(at);
 };
 /** The feature's dialog view, from GET /api/shape/features/:id (ship.suggested / linesAdded / hint). */
 async function openFeatureShip(featureId, { opener = null, card = null } = {}) {
@@ -45386,10 +45403,12 @@ const overviewDeps = {
   workspaceOf: (id) => { const w = workspaceById(id); return w ? { name: w.name } : null; },
   actionsRunning: () => state.actionsRunning || [],
   onActions: (fn) => { runningActionsListeners.add(fn); return () => runningActionsListeners.delete(fn); },
+  onRunPr: (fn) => { runPrListeners.add(fn); return () => runPrListeners.delete(fn); },
   stopAction: (s) => stopActionInstance(s),
   openService: (s) => openServiceInBrowser(s),
   showSession: (id) => toolPanel?.showSession(id),
   go: (hash) => { window.location.hash = hash; },
+  openRun: (ref, opts) => chatDeps.openRunPanel(ref, opts),   // a chat's run row: the run cards' opener (the chat's Run tab)
   openInPanel: (o) => chatDeps.openInPanel(o),
   openFiles: (o) => chatDeps.openFiles(o),
   openOutFile: (threadId, path) => openChatFile({ threadId, path, root: 'out' }),

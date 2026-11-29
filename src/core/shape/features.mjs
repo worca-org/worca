@@ -1458,7 +1458,8 @@ function nextTurnOf(f, rows, holdsByIndex, isHeld) {
  * Shaper small runs (D4): whether slice ticket `ticket` may start now. Its builds-on links (`dependsOn`) decide, not
  * the stored linear `after`: an unfinished or halted dependency → waiting; a missed, canceled, could-not-start or
  * archived one → bad (predecessorState's reason, the dependency's title). Then the feature runs one slice at a time:
- * another slice going, an earlier slice that is due and not held, or a finished run still merging back → waiting.
+ * another slice going, an earlier slice that is due and not held, or a finished run still merging back or still
+ * committing its work in its teardown (`isLive`: its run has not settled) → waiting.
  * → {state:'ok'|'waiting'} | {state:'bad', reason, title} | null (not a slice ticket, or a DB error). Never reads
  * ticketHeld (sliceState with held:false), so ticketHeld can call it.
  */
@@ -1479,7 +1480,9 @@ export function sliceGateState(ticket, { now = Date.now(), isLive = null, live =
     const featureHeld = featureHeldOf(f);
     const mine = rows.find((r) => r.index === at.index);
     if (others.some((r) => turnBefore(r, mine) && dueRow(r, () => sliceHolds(f, rows, r.index, { now, isLive, bySlice }), featureHeld))) return { state: 'waiting' };
-    if (others.some((r) => r.pipelineId && previousBranchesOf(r.pipelineId, { now })?.pending)) return { state: 'waiting' };
+    // A done run's work is on its branch only once its teardown committed it: the next slice starts from that branch.
+    const finishing = (r) => !!isLive && sliceState(r, live, { held: false }) === 'done' && isLive({ id: r.pipelineId, pipelineId: r.pipelineId });
+    if (others.some((r) => r.pipelineId && (previousBranchesOf(r.pipelineId, { now })?.pending || finishing(r)))) return { state: 'waiting' };
     return { state: 'ok' };
   } catch { return null; }
 }
