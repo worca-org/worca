@@ -237,6 +237,39 @@ test('mentioned: a quiet group after Runs, collapsed by default with a count; st
   assert.equal(e.sec('mentioned').hidden, true, 'no mentioned runs: the group is hidden');
 });
 
+test('runs: with openRun every chat run row (Runs, Mentioned, auto-fix sub-rows, the folded line) opens in the chat, never deps.go', async () => {
+  const opens = [];
+  const { deps, calls, state } = makeDeps({ openRun: (ref, opts) => opens.push([ref, opts]) });
+  state.overview.runs[0].fixes = [fix('bbbb0001', 1)];
+  state.overview.runs[1].fixes = [fix('bbbb0003', 1), fix('bbbb0004', 2), fix('bbbb0005', 3)];
+  state.overview.mentioned = [{ runId: 'r-9', pipelineId: 'aaaa0009', title: 'Elsewhere', status: 'done', phase: 'done', href: '#history/workspaces/wks-1/aaaa0009', source: 'fix',
+    fixes: [fix('bbbb0006', 1, { runId: 'r-f6', href: '#history/workspaces/wks-1/bbbb0006' })] }];
+  const o = mount(CHAT_VIEW, deps);
+  await tick();
+  const clicked = (id, i) => { o.row(id, i).click(); return opens.at(-1); };
+  const saved = (runId, pipelineId, key = { projectKey: 'app-0000aaaa' }) => [{ runId, pipelineId, ...key }, { threadId: TID }];
+  assert.deepEqual(clicked('runs', 0), saved('r-1', 'aaaa0001'), 'a Runs row: the ids and the project its History address names');
+  assert.deepEqual(clicked('runs', 1), saved('bbbb0001', 'bbbb0001'), 'a fix sub-row: the fix run, not its parent');
+  assert.deepEqual(clicked('runs', 3), saved('r-2', 'aaaa0002'), 'the folded line: the parent');
+  assert.deepEqual(clicked('mentioned', 0), saved('r-9', 'aaaa0009', { workspaceId: 'wks-1' }), 'a Mentioned row: a workspace run');
+  assert.deepEqual(clicked('mentioned', 1), saved('r-f6', 'bbbb0006', { workspaceId: 'wks-1' }), 'a mentioned run\'s fix sub-row');
+  // Live: the store's run id (a resumed run has a new one) and, for a row with no History address, its project key.
+  state.overview.runs[0].href = null;
+  deps.runStore.live.set('aaaa0001', { source: 'live', runId: 'r-1b', pipelineId: 'aaaa0001', projectKey: 'app-0000aaaa', title: 'First', status: 'running', active: [], run: { status: 'running' } });
+  deps.runStore.live.set('bbbb0001', { source: 'live', runId: 'r-f1', pipelineId: 'bbbb0001', title: 'fix', status: 'running', active: [], run: { status: 'running' } });
+  deps.runStore.live.set('aaaa0002', { source: 'live', runId: 'r-2b', pipelineId: 'aaaa0002', title: 'Second', status: 'running', active: [], run: { status: 'running' } });
+  const again = mount(CHAT_VIEW, deps);
+  await tick();
+  again.row('runs', 0).click();
+  assert.deepEqual(opens.at(-1), saved('r-1b', 'aaaa0001'), 'a live Runs row');
+  again.row('runs', 1).click();
+  assert.deepEqual(opens.at(-1), saved('r-f1', 'bbbb0001'), 'a live fix sub-row');
+  again.row('runs', 3).click();
+  assert.deepEqual(opens.at(-1), saved('r-2b', 'aaaa0002'), 'the folded line of a live parent');
+  assert.equal(opens.length, 8, 'one open per click');
+  assert.deepEqual(calls.go, [], 'the chat stays on screen: never a page route');
+});
+
 test('fetch after poke keeps live status (the store wins at draw time)', async () => {
   const { deps } = makeDeps();
   let release;

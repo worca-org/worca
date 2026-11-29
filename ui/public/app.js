@@ -45396,6 +45396,7 @@ const overviewDeps = {
   openService: (s) => openServiceInBrowser(s),
   showSession: (id) => toolPanel?.showSession(id),
   go: (hash) => { window.location.hash = hash; },
+  openRun: (ref, opts) => chatDeps.openRunPanel(ref, opts),   // a chat's run row: the run cards' opener (the chat's Run tab)
   openInPanel: (o) => chatDeps.openInPanel(o),
   openFiles: (o) => chatDeps.openFiles(o),
   openOutFile: (threadId, path) => openChatFile({ threadId, path, root: 'out' }),

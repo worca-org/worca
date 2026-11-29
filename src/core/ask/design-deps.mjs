@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getThread, listAttachments } from './store.mjs';
 import { designIdForThread } from '../design/chat-thread.mjs';
-import { getDesign, latestBuild, OPEN_BUILD_STATUSES } from '../design/store.mjs';
+import { CONTINUABLE_BUILD_STATUSES, getDesign, latestBuild, OPEN_BUILD_STATUSES } from '../design/store.mjs';
 import { designWorkDir } from '../design/paths.mjs';
 import { validatePlan } from '../design/plan.mjs';
 import { listProjects } from '../projects.mjs';
@@ -45,6 +45,11 @@ const DEFAULT_IO = {
 const fail = (error) => ({ ok: false, error });
 /** The build that holds the design, else null. Paused counts: P2 refuses a new round while one is open. */
 const openBuild = (b) => (b && OPEN_BUILD_STATUSES.includes(b.status) ? b : null);
+/** The build when it stopped unfinished (an error, a Stop, a restart) and Resume picks it up, else null. Nothing runs:
+ *  a new round can start, so the chat names why this one stopped (#1707) instead of calling it failed. */
+const unfinishedBuild = (b) => (b && !openBuild(b) && CONTINUABLE_BUILD_STATUSES.includes(b.status) ? b : null);
+/** A build as get_design reports it. */
+const buildFacts = (b) => ({ id: b.id, round: b.round, kind: b.kind ?? null, status: b.status, reason: b.reason ?? null });
 const running = (b) => `a build is running (round ${b.round})${b.status === 'paused'
   ? ', paused: the user can press Resume or Stop' : ': one build at a time, say what you will do when it ends'}`;
 
@@ -53,18 +58,21 @@ function designKit({ io, threadId }) {
   const now = () => {
     const id = io.designIdForThread(threadId);
     const design = id ? io.getDesign(id) : null;
-    return design ? { design, plan: io.readPlan(design), build: openBuild(io.latestBuild(design.id)) } : null;
+    if (!design) return null;
+    const latest = io.latestBuild(design.id);
+    return { design, plan: io.readPlan(design), build: openBuild(latest), unfinished: unfinishedBuild(latest) };
   };
   return {
     async get() {
       const s = now();
       if (!s) return fail(NO_DESIGN);
-      const { design: d, plan, build } = s;
+      const { design: d, plan, build, unfinished } = s;
       return {
         ok: true,
         design: { id: d.id, title: d.title, kind: d.kind, status: d.status, version: d.version, fast: d.fast === true, projectKey: d.projectKey ?? null },
         plan,
-        build: build ? { id: build.id, round: build.round, kind: build.kind ?? null, status: build.status } : null,
+        build: build ? buildFacts(build) : null,
+        unfinishedBuild: unfinished ? buildFacts(unfinished) : null,
         // Only files the user sent with a message: a show_files copy (no message) is not theirs to build with.
         attachments: (io.listAttachments(threadId) || []).filter((a) => a && a.messageId != null)
           .map((a) => ({ id: a.id, name: a.name, kind: a.kind, bytes: a.bytes })),
@@ -129,6 +137,7 @@ export async function designPromptBlock(thread, io = DEFAULT_IO) {
   if (!design) return `[design chat]\n(${NO_DESIGN})\n${DESIGN_BLOCK_END}`;
   let ready = null;
   try { ready = typeof io.picturesReady === 'function' ? !!io.picturesReady() : null; } catch { ready = null; }
-  return renderDesignBlock({ design, plan: io.readPlan(design), build: openBuild(io.latestBuild(design.id)), pins: thread.composer?.pins || [],
-    picturesReady: ready });
+  const latest = io.latestBuild(design.id);
+  return renderDesignBlock({ design, plan: io.readPlan(design), build: openBuild(latest), unfinishedBuild: unfinishedBuild(latest),
+    pins: thread.composer?.pins || [], picturesReady: ready });
 }
