@@ -907,3 +907,37 @@ test('R-qa-11: while a check fails, "Agree 16 requirements" is aria-disabled wit
     assert.deepEqual(m.posts, [], where);
   }
 });
+
+// ── One next step per feature (D7): a described stop tells its host the title it paints, for the head above it ───────
+test('next step: a described Split sets data-stop-title on its question host to the title it paints', async () => {
+  const m = await mountDescribed(markedSplit(FOUR_RUNS));
+  assert.equal(m.$('.ask-mcard-title').textContent, 'Your turn: approve 4 runs', 'the fixture');
+  assert.equal(m.parent.dataset.stopTitle, 'Your turn: approve 4 runs');
+  // The attribute follows the painted title, not the asked run count alone: with an objection open the title differs.
+  const objected = markedSplit(FOUR_RUNS);
+  objected.plan.challenge = { ...objected.plan.challenge, open: 1,
+    findings: [{ id: 'f1', role: 'qa', severity: 'major', title: 'Two runs overlap', detail: 'd', status: 'open' }] };
+  const o = await mountDescribed(objected);
+  assert.equal(o.$('.ask-mcard-title').textContent, 'Your turn: 1 objection is open', 'the fixture');
+  assert.equal(o.parent.dataset.stopTitle, 'Your turn: 1 objection is open');
+});
+
+test('next step: a described run stop sets data-stop-title, in the wording it paints', () => {
+  for (const [deps, title] of [[{ describe: true, findings: true }, P_TITLE],
+    [P_PLAIN, 'Your turn: the plan of Secrets and the CI send check failed 2 of 5 checks']]) {
+    const { panel } = mountStop(P_STOP, deps);
+    assert.equal(panel.parentElement.dataset.stopTitle, title);
+  }
+});
+
+test('next step: a flag-off card sets no data-stop-title, and takes away one an earlier paint left on the host', async () => {
+  const gate = mountStop(P_STOP, { findings: true });
+  assert.equal('stopTitle' in gate.panel.parentElement.dataset, false);
+  // The same host and a card that paints no described stop.
+  const parent = doc.body.appendChild(doc.createElement('div'));
+  parent.dataset.stopTitle = P_TITLE;
+  const panel = parent.appendChild(doc.createElement('div'));
+  panel.className = 'qpanel';
+  renderGateCard(panel, P_STOP, { doc, title: stepTitle(P_STOP), chip: stepChip(P_STOP), tagLevel: () => {}, submit: async () => true });
+  assert.equal('stopTitle' in parent.dataset, false);
+});

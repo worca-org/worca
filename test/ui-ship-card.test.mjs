@@ -3,6 +3,8 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { renderShipCard, buildShipChatCard, shipSummaryLine, setShipDialogOpener } from '../ui/public/shape/ship-card.mjs';
+// A namespace read, so a missing new export (firstOpenControl) fails only its own tests, not the whole file.
+import * as ShipCard from '../ui/public/shape/ship-card.mjs';
 // Slice 7: the judged ledger, as the server builds it with the flag on.
 import { shipLedger } from '../src/shared/shape/ship-ledger.mjs';
 import { icon } from '../ui/public/icons.mjs';
@@ -816,4 +818,38 @@ test('s9: a note is drawn as text, never as markup', () => {
   const { el } = srCard(NOTED([{ id: 'note-1', text, ack: null }]));
   assert.equal(noteRows(el)[0]?.querySelector('.plan-check-label').textContent, text);
   assert.equal(el.querySelector('.ask-shipcard-notes img'), null);
+});
+
+// ── One next step per feature (R-po-5, D9): the Ship card names the first open mark's or note's control ──────────────
+const firstOpen = (el, what) => {
+  assert.equal(typeof ShipCard.firstOpenControl, 'function', 'ship-card.mjs exports firstOpenControl');
+  return ShipCard.firstOpenControl(el, what);
+};
+const openRow = (id, state, mark = state === 'confirmed' ? 'met' : null, reason = null) => ({ ...SR_ROW(state, null, mark, reason), id });
+
+test('firstOpenControl(mark): the first open row in card order, skipping marked ones; its first button when none is pressed', () => {
+  const { el } = srCard(SR({ confirmed: [openRow('R-po-9', 'confirmed'), openRow('R-comp-4', 'waiting'), openRow('R-sec-2', 'waiting')], waiting: ['R-comp-4', 'R-sec-2'] }));
+  assert.equal(firstOpen(el, 'mark'), el.querySelector('[data-act="ship-mark-R-comp-4-met"]'));
+});
+
+test('firstOpenControl(mark): a row whose reason is missing gives its reason field, and the pressed button once the field has text', () => {
+  const { el } = srCard(SR({ confirmed: [openRow('R-po-9', 'confirmed'), openRow('R-comp-4', 'needs-reason', 'dropped'), openRow('R-sec-2', 'waiting')], waiting: ['R-sec-2'] }));
+  assert.ok(reasonIn(el), 'the fixture: the reason field is open');
+  assert.equal(firstOpen(el, 'mark'), reasonIn(el));
+  reasonIn(el).value = 'moved to the next release';
+  assert.equal(firstOpen(el, 'mark'), el.querySelector('[data-act="ship-mark-R-comp-4-dropped"]'));
+});
+
+test('firstOpenControl(answer): the first unanswered note\'s control, never an answered one or a mark', () => {
+  const { el } = srCard(NOTED([NOTE(1, ACKED), NOTE(2)], { confirmed: [openRow('R-comp-4', 'waiting')], waiting: ['R-comp-4'] }));
+  assert.equal(firstOpen(el, 'answer'), ackBtn(el, 2));
+  assert.equal(firstOpen(el, 'mark'), el.querySelector('[data-act="ship-mark-R-comp-4-met"]'));
+});
+
+test('firstOpenControl: null when nothing of that kind is open', () => {
+  const { el } = srCard(NOTED([NOTE(1, ACKED)]));
+  assert.equal(firstOpen(el, 'mark'), null);
+  assert.equal(firstOpen(el, 'answer'), null);
+  const ready = srCard(READY_SR).el;
+  assert.deepEqual([firstOpen(ready, 'mark'), firstOpen(ready, 'answer')], [null, null]);
 });

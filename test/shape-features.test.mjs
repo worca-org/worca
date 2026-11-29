@@ -3,6 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -2307,3 +2308,136 @@ test('small runs PR base (flag on): a run with no PR of its own whose source no 
   });
 });
 
+
+// ── One next step per feature (R-po-5, D2, D3): the live ask's stop reaches featureView, and only its words leave ───
+const NEXT_PQ = { id: 'g-next', kind: 'gate', stop: { reason: 'check', run: 2, node: 'n_refine', pick: 'revise', head: 'h', text: 't', findingsLine: 'f',
+  options: [{ value: 'revise', label: 'Re-plan', payload: { decision: 'revise', feedback: 'secret words' } },
+    { value: 'approve', label: 'Approve as is', payload: { decision: 'approve' } }] } };
+const NEXT_CHECK = { passed: 3, total: 5, ok: false, items: [] };
+const outlinePq = (n) => ({ id: 'out-1', kind: 'plan', plan: { outline: { why: 'w', slices: Array.from({ length: n }, (_, i) => slice(i + 1)) } } });
+
+test('next: liveSliceFrom keeps the asked stop and its check only with the flag on; flag off its output is today\'s', () => {
+  const input = { runId: 'r', status: 'running', pendingQuestion: { ...NEXT_PQ, plan: { check: NEXT_CHECK } } };
+  const off = withSmallRuns(false, () => liveSliceFrom(input));
+  assert.deepEqual(off, { runId: 'r', status: 'running', waiting: false, asking: true, approved: false, ask: { id: 'g-next', kind: 'gate' },
+    stop: { reason: 'check', held: false } });
+  const on = withSmallRuns(true, () => liveSliceFrom(input));
+  assert.deepEqual(on.question, { stop: NEXT_PQ.stop, check: NEXT_CHECK });
+  const { question, ...rest } = on;
+  assert.deepEqual(rest, off, 'nothing else changes');
+  assert.deepEqual(withSmallRuns(true, () => liveSliceFrom({ runId: 'r', status: 'running', pendingQuestion: NEXT_PQ })).question,
+    { stop: NEXT_PQ.stop, check: null });
+});
+
+test('next: an outline ask with no stop is the Split stop over the asked runs; a question with neither carries none', () => withSmallRuns(true, () => {
+  const split = liveSliceFrom({ runId: 'r', status: 'running', pendingQuestion: outlinePq(4) });
+  assert.deepEqual([split.question?.stop.reason, split.question?.stop.step, split.question?.stop.n, split.question?.check], ['step', 'split', 4, null]);
+  assert.equal('question' in liveSliceFrom({ runId: 'r', status: 'running', pendingQuestion: { id: 'c', kind: 'clarify', questions: [] } }), false);
+  assert.equal('question' in liveSliceFrom({ runId: 'r', status: 'running' }), false);
+}));
+
+/** A 3-run feature whose runs 1 and 2 are done and run 3 stopped; marked unless `marked` is false. */
+function stoppedAtThree({ marked = true } = {}) {
+  const origin = pipe('done');
+  const f = withSmallRuns(true, () => mk(3, { pipelineId: origin }));
+  setTicket(tickets(f.id)[1].ticket_id, 'fired', { pipelineId: pipe('done') });
+  const third = pipe('stopped');
+  setTicket(tickets(f.id)[2].ticket_id, 'fired', { pipelineId: third });
+  if (marked) mark(origin);
+  return { id: f.id, third };
+}
+
+test('next: a marked feature with stopped run 3 reads "Your turn: run 3 stopped", and featureNextStep returns the same', () => withSmallRuns(true, () => {
+  const { id } = stoppedAtThree();
+  const v = featureView(id);
+  assert.deepEqual([v.next?.kind, v.next?.key], ['stop', 'run-3']);
+  assert.equal(v.next.technical.title, 'Your turn: run 3 stopped');
+  assert.deepEqual(v.next.technical.main, { label: 'Resume run 3', value: 'resume', go: 'act', run: 3 });
+  assert.equal(v.next.plain.title, 'Your turn: Slice 3 stopped');
+  assert.equal(typeof FEATURES.featureNextStep, 'function', 'features.mjs exports featureNextStep');
+  assert.deepEqual(FEATURES.featureNextStep(id), v.next);
+  assert.equal(FEATURES.featureNextStep('feat_missing'), null);
+}));
+
+test('next: no key with the flag off or for an unmarked feature, and featureNextStep answers null', () => {
+  const marked = stoppedAtThree();
+  const plain = stoppedAtThree({ marked: false });
+  withSmallRuns(true, () => {
+    assert.equal('next' in featureView(marked.id), true, 'the control: marked, flag on');
+    assert.equal('next' in featureView(plain.id), false, 'unmarked');
+    assert.equal(FEATURES.featureNextStep(plain.id), null);
+  });
+  withSmallRuns(false, () => {
+    assert.equal('next' in featureView(marked.id), false, 'flag off');
+    assert.equal(FEATURES.featureNextStep(marked.id), null);
+  });
+});
+
+test('next: a live question is worded from its own stop, and the view carries no question and no option payload', () => withSmallRuns(true, () => {
+  const origin = pipe('done');
+  const f = mk(3, { pipelineId: origin });
+  const second = pipe('running');
+  setTicket(tickets(f.id)[1].ticket_id, 'fired', { pipelineId: second });
+  mark(origin);
+  const live = (pid) => (pid === second ? liveSliceFrom({ runId: 'r2', status: 'running', pendingQuestion: { ...NEXT_PQ, plan: { check: NEXT_CHECK } } }) : null);
+  const v = featureView(f.id, { live });
+  assert.equal(v.next?.technical.title, 'Your turn: run 2\'s plan failed 2 of 5 checks');
+  assert.deepEqual([v.next.key, v.next.technical.main.go], ['run-2', 'stop']);
+  // The 2 reads a client gets: the feature view and the run's card (which carries that view).
+  for (const sent of [v, shaperCard(origin, { live })]) {
+    const json = JSON.stringify(sent);
+    assert.match(json, /"next"/);
+    assert.doesNotMatch(json, /"question"/);
+    assert.doesNotMatch(json, /"payload"|secret words/);
+  }
+}));
+
+test('next: a re-planning feature whose Re-plan run asks its Split reads "Your turn: approve 4 runs" (key replan)', () => withSmallRuns(true, () => {
+  const origin = pipe('done');
+  const f = mk(2, { pipelineId: origin });
+  mark(origin);
+  const rp = pipe('running');
+  const t = createTicket({ title: 'Re-plan the rest', projectDir: root, request: {}, runAtMs: Date.now() });
+  getDb().prepare("UPDATE scheduled_runs SET status = 'fired', pipeline_id = ? WHERE id = ?").run(rp, t.id);
+  getDb().prepare("UPDATE shape_features SET status = 'replanning', replan_ticket_id = ? WHERE id = ?").run(t.id, f.id);
+  const v = featureView(f.id, { live: (pid) => (pid === rp ? liveSliceFrom({ runId: 'r-rp', status: 'running', pendingQuestion: outlinePq(4) }) : null) });
+  assert.deepEqual([v.next?.kind, v.next?.key, v.next?.technical.title], ['stop', 'replan', 'Your turn: approve 4 runs']);
+  assert.doesNotMatch(JSON.stringify(v), /"question"|"payload"/);
+}));
+
+/** A marked 2-run feature in a real repository whose clean Verifier check covers the head, with 2 marks open. */
+function readyWithTwoMarks() {
+  const dir = mkdtempSync(join(tmpdir(), 'worca-shape-features-next-'));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  git('init', '-q', '-b', 'main');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base');
+  const ids = [nextId(), nextId()];
+  const row = (id) => {
+    git('branch', `feat/${id}`);
+    seedPipelineRow({ id, projectKey: projectKey(dir), status: 'done', title: id, branch: { source: 'main', feature: `feat/${id}` } });
+  };
+  row(ids[0]);
+  const outline = kindsOutline();
+  outline.agreed.push({ id: 'R-ux-2', text: 'The words say who confirms' });
+  const f = createSliceFeature({ pipelineId: ids[0], projectDir: dir, title: 'Ready', outline, perspectives: ['product'], workflowId: 'wf_shape',
+    requirementKinds: { ...COMPLIANCE, 'R-ux-2': { kind: 'confirmed', role: 'Design' } } });
+  row(ids[1]);
+  setTicket(tickets(f.id)[1].ticket_id, 'fired', { pipelineId: ids[1] });
+  mark(ids[0]);
+  const check = { round: 1, ticketId: null, pipelineId: null, head: { pipelineId: ids[1] }, headSha: git('rev-parse', `feat/${ids[1]}`), state: 'clean',
+    result: { held: ['R-po-1', 'R-qa-1'], gaps: [], findings: [] }, gapRuns: [], extra: 0, fixCycles: 1, at: '2026-11-27T10:00:00.000Z' };
+  const stored = JSON.parse(getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(f.id).outline);
+  getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify({ ...stored, verify: { checks: [check] } }), f.id);
+  return { id: f.id, ids, remove: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+test('next: 2 marks open at Ship give the main "Mark 2 requirements" (go mark); a finishing run keeps the row out', (t) => withSmallRuns(true, () => {
+  const fx = readyWithTwoMarks();
+  t.after(fx.remove);
+  const v = featureView(fx.id);
+  assert.deepEqual([v.ship.ready, v.ship.smallRuns.waiting], [true, ['R-sec-1', 'R-ux-2']], 'the fixture: ready with 2 marks open');
+  assert.deepEqual([v.next?.kind, v.next?.key], ['ship', 'ship']);
+  assert.equal(v.next.technical.title, 'Your turn: mark 2 requirements');
+  assert.deepEqual(v.next.technical.main, { label: 'Mark 2 requirements', value: 'mark', go: 'mark', run: null });
+  assert.equal(FEATURES.featureNextStep(fx.id, { finishing: (pid) => pid === fx.ids[1] })?.kind, 'working');
+}));

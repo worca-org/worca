@@ -865,7 +865,10 @@ A feature started without a chat has no feature card, so both texts say to answe
   waits for you, failed or stopped is said on the group row (`Verifier round 2 failed · 1 gap`), so the feature is not
   ready yet: while a listed round checks, waits or failed, the group row says it instead of `Ready to ship`, which is
   said once, on the group row. A Verifier run started now
-  is titled `Verifier · Sign-up · round 2` wherever it shows alone.
+  is titled `Verifier · Sign-up · round 2` wherever it shows alone. With the flag on, a feature started with it says
+  its one next step as text, with the row's own time and the project ("Your turn: mark 2 requirements · 19:50 ·
+  worka-cc"), and sits in Needs you; a paused feature reads "Paused · Run 2 · Build"; while Worca works the row keeps
+  today's line. The row has no button: only its ⌄ and ⋯, and the ⋯ lists no Answer.
 - **The run panel and the Expert run page**: what the run owns, what it starts from, and one Agents place. With the flag
   off, the Agents tab and Overview stay as today. The facts add **Waits for** (left out when the run waits for nothing)
   and **Needed by** (`nothing` when no run builds on it). These facts show on a started run's page only: a run that has
@@ -878,7 +881,7 @@ A feature started without a chat has no feature card, so both texts say to answe
 - **The feature page**: Overview (the status card, then the runs), Requirements (each with its owner run or confirming
   role, and its status) and Decisions with the Effort line, and Show order on its Overview tab. Its run rows are one line with the same short words as the card and the Runs list ("waiting for
   you", "waits for run 8", "done"). The Overview's status card reads, top to bottom: the status head (dot, state word
-  and detail; the status head has no button), the runs-done bar ("3 done"), and the current run's Plan / Build / Review /
+  and detail, and the one main button of the feature's next step), the runs-done bar ("3 done"), and the current run's Plan / Build / Review /
   Ready bar, shown only while a run goes or waits for your answer and named "Run 4: Build" (or "The run going now: Build"
   for a Product, UX or Compliance lead); then the label rows Goal, Effort and Requirements, with no line between Goal and
   Effort; then "Where the work is"; then the Project row (and Labels when there are any), then the tiles: runs done ("3 of 5"), requirements built ("4 of 9"), cost (only once there is one) and time from the feature's start (to its ship time once shipped). Goal is the feature's stored goal, else the
@@ -907,9 +910,15 @@ A feature started without a chat has no feature card, so both texts say to answe
   Its tabs read Overview, Requirements, Decisions, Cost, Log, at every UI level, directly under the title. The status
   card is the first thing in Overview, with the open stops, Show order, the runs and the Ship line under it;
   `#feature/…/runs` and the old `#feature/…/overview` address open Overview too. The Ship card sits at the top of
-  Requirements, above the requirement folds, with the feature's actions under them. While a mark is open (the feature is ready to ship and a confirmed requirement still waits
-  for its mark or a reason), the page bar shows **Mark and ship**: it opens Requirements, scrolls to the Ship card and
-  focuses it. Log holds the per-run "Open logs" rows (Expert only) and then the step log, the lines the card's log
+  Requirements, above the requirement folds, with the feature's actions under them. The status head says the feature's
+  one next step, the same words the Runs list row and the chat card read: the state word ("Needs you", or "Ready to
+  ship" when nothing is left), the step as its detail ("Mark 2 requirements", "Run 3 stopped") and one main button.
+  While a mark is open (the feature is ready to ship and a confirmed requirement still waits for its mark or a reason),
+  the status head's main is **Mark {n} requirements**: it opens Requirements, scrolls to the Ship card and focuses the
+  first open mark. A question stop's main opens its line and focuses that stop's own main, so nothing is answered from
+  the head; a stopped or held run's main posts its Resume or Start. While any stop is open below the head, the head
+  shows no button and that stop's main is the page's one primary; while Worca works or the feature is paused it shows
+  none either. The page bar draws no primary and no Answer. Log holds the per-run "Open logs" rows (Expert only) and then the step log, the lines the card's log
   shows ("No steps yet." before the first). The Cost tab lists each run with its cost: Planning, each numbered run,
   each Verifier round, and one "Earlier tries and fix runs" row when those cost anything, then the Total, the same
   number as the group row. Verifier rounds count once each in the feature's cost, re-planned rounds included. A round
@@ -1053,10 +1062,12 @@ and the card's line reads "The Verifier stopped". The answers sent are the same 
 Under the Verifier stopped title, its body reads "The check did not finish. Nothing is added or shipped until it runs
 again."
 
-Ship rows: the Ship step has its words in the shared description too, for a later run to draw. With requirements left
-to mark it reads "Your turn: mark 2 requirements", and Create PR is off with "Blocked: 2 to mark, 1 note to answer";
-with only notes open, "Your turn: answer 1 note"; when ready, "Your turn: create the PR", then "the branch is pushed and
-one PR opens. No agents run." The Ship card does not draw these words yet: it keeps its own until a later run.
+Ship rows: the Ship step has its words in the shared description too; the Ship card does not draw them yet, a later
+run does. With requirements left to mark it reads "Your turn: mark 2 requirements", and Create PR is off with "Blocked: 2 to mark, 1 note to answer"; with only notes open,
+"Your turn: answer 1 note"; when ready, "Your turn: create the PR", then "the branch is pushed and one PR opens. No
+agents run." The status head and the chat card's state line name the summarised main: **Mark {n} requirements** opens
+Requirements and focuses the first open mark, **Answer {k} notes** focuses the first unanswered note, and with nothing
+left Create N PRs opens the Create PR dialog under the word "Ready to ship".
 
 The four feature steps of a run started with the flag (Start, Requirements, Prototype and Split) have the same anatomy.
 Each card keeps its own content (the Effort line and its Estimate row, the role folds, the prototype and its remark

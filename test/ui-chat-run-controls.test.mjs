@@ -583,3 +583,18 @@ test('S7: a held /api/resume answer keeps the paused copy and restores the Resum
   assert.equal(ctx.window.location.hash, hash, 'no navigation');
   assert.equal(doc.getElementById('toasts').textContent.includes('Could not resume'), false);
 });
+
+// Shaper slice 11 (D6): the chat card's state line falls back to the app's openShip when the card draws no Ship card.
+test('S11: chatRunControls.openShip opens the feature\'s Ship card for mark / answer, and the Create PR dialog for create', async () => {
+  const ctx = await bootApp({ fetchHandler: (url) => (url === '/api/shape/features/f%2F1'
+    ? Promise.resolve({ ok: false, status: 404, json: async () => ({ error: 'feature not found' }) }) : null) });
+  await ctx.settle();
+  const c = ctx.window.__np.chatRunControls;
+  assert.equal(typeof c.openShip, 'function');
+  assert.deepEqual(await c.openShip('f/1', 'mark'), { ok: true });
+  assert.equal(ctx.window.location.hash, '#feature/f%2F1/requirements');
+  const res = await c.openShip('f/1', 'create', null);
+  assert.equal(ctx.calls.filter((x) => x.url === '/api/shape/features/f%2F1').length, 1);
+  assert.deepEqual(res, { ok: false, error: 'Could not create PR: feature not found' });
+  assert.deepEqual(await c.openShip('', 'mark'), { ok: false });
+});

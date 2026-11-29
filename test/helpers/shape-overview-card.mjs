@@ -81,3 +81,5 @@ export const labelValue = (root, key) => labelRow(root, key)?.querySelector('.rd
 /** [value, label] of each tile at the foot of the card (slice 5: runs done, requirements built, cost, time). */
 export const tilesOf = (root) => [...root.querySelectorAll('.gpage-card > .gpage-tiles > .rd-stats > div')]
   .map((t) => [t.querySelector('b').textContent, t.querySelector(':scope > span').textContent]);
+/** Every primary a reader can see under \`root\`: a \`.btn-primary\` with no \`[hidden]\` on itself or an ancestor. */
+export const visiblePrimaries = (root) => [...root.querySelectorAll('.btn-primary')].filter((b) => !b.closest('[hidden]'));

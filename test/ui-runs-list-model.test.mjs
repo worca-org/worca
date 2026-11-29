@@ -15,6 +15,7 @@ import * as RL from '../ui/public/runs-list.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { fmtUsd } from '../ui/public/graph/run-decor.mjs';
+import { REPLAY_FRAMES } from './helpers/run-states.mjs';
 
 const NOW = new Date(2026, 8, 30, 15, 0).getTime();           // Wed Sep 30 2026, 15:00 local
 const at = (d, h, m) => new Date(2026, 8, d, h, m).toISOString();
@@ -1644,4 +1645,110 @@ test('s18 control: an In review feature with only a notes hold keeps its row; th
   assert.deepEqual(d.needs, []);
   assert.ok(d.sub.startsWith('In review · 1 PR'), d.sub);
   assert.equal(d.badge, 0);
+});
+
+// ── One next step per feature (R-po-5, R-qa-3, D10): the feature row says the server's next step, as text only. Its
+// time is the row's own time through rowTime (owner direction): no new elapsed form. `next` is the reader's wording.
+const NEXT_MS = Date.parse(at(30, 12, 34));
+const NEXT_IDS = ['nx1', 'nx2', 'nx3'];
+const NEXT_STEP = {
+  working: { kind: 'working', title: null, word: null },
+  paused: { kind: 'paused', title: null, word: 'Paused' },
+  stopped: { kind: 'stop', title: 'Your turn: run 3 stopped', word: 'Needs you' },
+  marks: { kind: 'ship', title: 'Your turn: mark 2 requirements', word: 'Needs you' },
+};
+const nextRuns = {
+  working: [{ status: 'done' }, { status: 'done' }, REPLAY_FRAMES[15]],
+  paused: [{ status: 'done' }, { ...REPLAY_FRAMES[15], status: 'paused', active: [], pauseReason: 'usage_limit' }],
+  stopped: [{ status: 'done' }, { status: 'done' }, { status: 'stopped' }],
+  marks: [{ status: 'done' }, { status: 'done' }, { status: 'done' }],
+};
+const nextGroup = (name, extra = {}) => ({ id: 'feat_next', groupKind: 'feature', title: 'Run tags', smallRuns: true, groupName: 'worca-cc', groupKey: 'worca-00000002',
+  members: nextRuns[name].map((run, i) => ({ position: i + 1, title: `Slice ${i + 1}`, pipelineId: NEXT_IDS[i], kind: 'hist', run })),
+  next: NEXT_STEP[name], ...extra });
+/** The feature's History rows: the newest ran at `ms`. */
+const nextHistory = (g, ms = NEXT_MS) => g.members.map((m, i) => histIt(m.pipelineId, { run: m.run, status: m.run.status, pr: null,
+  mtime: ms - (g.members.length - 1 - i) * 60_000 }));
+const nextDraw = (g, { ms = NEXT_MS, live = [] } = {}) => {
+  const model = buildRunsModel({ history: nextHistory(g, ms), live, groups: [g], now: NOW });
+  const host = doc.createElement('div');
+  host.append(...renderRunsList(doc, model));
+  const item = host.querySelector('.runs-item[data-row-key="chain:feat_next"]');
+  return { model, item, sub: item.querySelector(':scope > a.runs-row > .runs-row-sub').textContent,
+    needs: model.sections.find((s) => s.id === 'needs')?.rows.map((r) => r.groupId) || [] };
+};
+const nextLine = (g, ms = NEXT_MS, section = '') => listLine({ ...groupRow(g, { now: NOW }), activityMs: ms }, { section, time: rowTime(ms, NOW), now: NOW });
+
+test('next: the group row carries the server\'s next step; a group without one has no key', () => {
+  assert.deepEqual(groupRow(nextGroup('marks'), { now: NOW }).next, NEXT_STEP.marks);
+  const { next, ...plain } = nextGroup('marks');
+  assert.equal('next' in groupRow(plain, { now: NOW }), false);
+});
+
+test('next: 2 marks open read "Your turn: mark 2 requirements · 12:34 · worca-cc", the row\'s own time', () => {
+  assert.equal(rowTime(NEXT_MS, NOW), '12:34', 'the fixture');
+  for (const section of ['needs', 'running', '']) {
+    assert.equal(nextLine(nextGroup('marks'), NEXT_MS, section), 'Your turn: mark 2 requirements · 12:34 · worca-cc', section);
+  }
+  assert.equal(nextDraw(nextGroup('marks')).sub, 'Your turn: mark 2 requirements · 12:34 · worca-cc');
+});
+
+test('next: an older row says its weekday, as every row does (no elapsed form)', () => {
+  const friday = Date.parse(at(25, 19, 50));
+  assert.equal(nextDraw(nextGroup('stopped'), { ms: friday }).sub, 'Your turn: run 3 stopped · Fri · worca-cc');
+});
+
+test('next: in a list that spans projects the project shows once', () => {
+  const d = nextDraw(nextGroup('marks'), { live: [liveIt('other')] });
+  assert.equal(d.model.spansProjects, true, 'the fixture: 2 projects');
+  assert.equal(d.sub, 'Your turn: mark 2 requirements · 12:34 · worca-cc');
+  assert.equal(d.sub.split('worca-cc').length - 1, 1);
+});
+
+test('next: the step wins over a Verifier round\'s own line', () => {
+  const g = nextGroup('marks', { checks: [{ kind: 'check', round: 1, state: 'asking', gaps: 1, pipelineId: 'v1', runId: '', href: '#runs', cost: null }],
+    next: { kind: 'stop', title: 'Your turn: answer 1 gap', word: 'Needs you' } });
+  assert.equal(nextLine(g), 'Your turn: answer 1 gap · 12:34 · worca-cc');
+});
+
+test('next: a "Your turn" row sits in Needs you, even when no run itself needs you', () => {
+  const g = nextGroup('marks');
+  const { next, ...plain } = g;
+  assert.equal(groupRow(plain, { now: NOW }).needs, false, 'the fixture: no member needs you');
+  assert.equal(groupRow(g, { now: NOW }).needs, true);
+  assert.deepEqual(nextDraw(g).needs, ['feat_next']);
+  for (const name of ['paused', 'working']) {
+    const without = { ...nextGroup(name), next: undefined };
+    assert.equal(groupRow(nextGroup(name), { now: NOW }).needs, groupRow(without, { now: NOW }).needs, `${name}: unchanged`);
+  }
+});
+
+test('next: a paused feature reads "Paused · Run 2 · Build", also while an earlier run\'s PR needs you', () => {
+  assert.equal(nextLine(nextGroup('paused')), 'Paused · Run 2 · Build');
+  const failing = { status: 'done', pr: { url: 'https://github.com/o/r/pull/7', number: 7, state: 'OPEN', checks: { state: 'failing', failed: 1, total: 2 } } };
+  const g = nextGroup('paused', { members: [failing, nextRuns.paused[1]].map((run, i) => ({ position: i + 1, title: `Slice ${i + 1}`,
+    pipelineId: NEXT_IDS[i], kind: 'hist', run })) });
+  const { next, ...plain } = g;
+  assert.match(listLine(groupRow(plain, { now: NOW }), {}), /^Run 1 needs you/, 'the fixture: today\'s line names run 1');
+  for (const section of ['needs', 'running', '']) assert.equal(nextLine(g, NEXT_MS, section), 'Paused · Run 2 · Build', section);
+});
+
+test('next: while Worca works the row keeps today\'s line', () => {
+  const g = nextGroup('working');
+  const { next, ...plain } = g;
+  for (const section of ['needs', 'running', '']) {
+    assert.equal(nextLine(g, NEXT_MS, section), nextLine(plain, NEXT_MS, section), section);
+  }
+  assert.equal(nextDraw(g).sub, nextDraw(plain).sub);
+});
+
+test('R-qa-3: working, paused, stopped run 3 and marks open: the row\'s only buttons are its chevron and ⋯', () => {
+  for (const name of Object.keys(NEXT_STEP)) {
+    const { item, sub } = nextDraw(nextGroup(name));
+    const own = [...item.querySelectorAll(':scope > .runs-row-tail button, :scope > a.runs-row button, :scope > a.runs-row [role="button"]')];
+    assert.deepEqual(own.map((b) => (b.classList.contains('runs-expand') ? 'runs-expand' : b.classList.contains('runs-more') ? 'runs-more' : b.textContent)),
+      ['runs-expand', 'runs-more'], name);
+    if (NEXT_STEP[name].title) assert.ok(sub.startsWith(NEXT_STEP[name].title), `${name}: ${sub}`);
+    if (name === 'paused') assert.ok(sub.startsWith('Paused'), sub);
+  }
 });

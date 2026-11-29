@@ -18,6 +18,12 @@
 // at 1280px and 360px, paired with the C-roles-* stills; at 360px one column, no sideways scroll, a role name cut with
 // an ellipsis inside its button (the last role's button narrowed in the probe, so the name is really cut), and Compliance
 // narrowed to "0 runs" (the line alone, no table). Role shots are as tall as the page down to the runs and the stops.
+// Slice 11 (one next step, R-qa-4): the status head's one main in the cells `your-turn` (run 4's plan question, its stop
+// line closed) and `mark` (all runs done, 2 confirmed requirements waiting for their marks), in light and dark at 1280px
+// and 360px beside the A-overview-your-turn-* and A-overview-mark-* stills, and the chat card's `chat-your-turn` cell at
+// 1280px beside E-chat-card-your-turn-*. It checks 1 head main in your-turn and mark and 0 while paused, 0 .btn-primary
+// in .gpage-bar, Tab reaching the head main with its accessible name equal to its label, the Mark press landing the focus
+// inside [data-ship-card] on Requirements, and no sideways scroll at 360px.
 // NOT part of `npm test`: it needs Chrome. It writes the verdict "incomplete" first and stops with "timeout" after 30
 // minutes. Run: H=$(mktemp -d "$TMPDIR/x.XXXXXX"); env -u FORCE_COLOR HOME=$H VERIFY_PORT=4958 SHOTS_DIR=… STILLS_DIR=… node --disable-warning=ExperimentalWarning tools/verify-overview-card-cdp.mjs
 import { spawn, execFileSync } from 'node:child_process';
@@ -82,7 +88,8 @@ const { server, runs } = await imp('../ui/server.mjs');
 const { getDb } = await imp('../src/core/db.mjs');
 const { projectKey } = await imp('../src/core/store.mjs');
 const { writeStoreMeta } = await imp('../src/core/artifacts.mjs');
-const { createSliceFeature } = await imp('../src/core/shape/features.mjs');
+const { createSliceFeature, recordShapePlan } = await imp('../src/core/shape/features.mjs');
+const askStore = await imp('../src/core/ask/store.mjs');
 const { normalizeOutline } = await imp('../src/shared/shape/slices.mjs');
 const { planStop } = await imp('../src/shared/shape/run-stops.mjs');
 srv = server;
@@ -127,6 +134,14 @@ const ROLE_OUTLINE = normalizeOutline({ why: 'People tag runs and filter the Run
     dependsOn: [], estimate: 'medium', requirements: ROLE_OWNS[i] })) },
 { agreed: [...ROLE_OWNS.flat().map((id) => ({ id, text: `${id} works` })), { id: 'R-comp-1', text: 'Tags stay in the EU' }], smallRuns: true }).outline;
 const ROLE_KINDS = { 'R-comp-1': { kind: 'confirmed', role: 'compliance' } };
+// Slice 11: the Mark cell's feature, 2 confirmed requirements left to mark at Ship.
+const MARK_OUTLINE = normalizeOutline({ why: 'People tag runs and filter the Runs list by tag.', leftOut: [],
+  confirmed: [{ id: 'R-comp-1', role: 'compliance' }, { id: 'R-comp-2', role: 'compliance' }],
+  slices: TITLES.map((title, i) => ({ id: `s${i + 1}`, title, goal: `Goal ${i + 1}`, inScope: [], outOfScope: [], acceptance: [`ok ${i + 1}`],
+    dependsOn: [], estimate: 'medium', requirements: ROLE_OWNS[i] })) },
+{ agreed: [...ROLE_OWNS.flat().map((id) => ({ id, text: `${id} works` })), { id: 'R-comp-1', text: 'Tags stay in the EU' },
+  { id: 'R-comp-2', text: 'Tags are kept for a year' }], smallRuns: true }).outline;
+const MARK_KINDS = { ...ROLE_KINDS, 'R-comp-2': { kind: 'confirmed', role: 'compliance' } };
 function seed(tag, title, fourth, { shipped = false, all = false, outline = OUTLINE, kinds = null, ask = false } = {}) {
   const id = (n) => `${tag}00000${n}`;
   pipeline(id(1), 'done', `${title} · 1/5: ${TITLES[0]}`, { source: 'main', feature: `feat/${tag}1` });
@@ -162,7 +177,20 @@ function seed(tag, title, fourth, { shipped = false, all = false, outline = OUTL
 const IDS = { working: seed('ow', 'Run tags', 'running'), paused: seed('op', 'Run tags, paused', 'paused'),
   'open-pr': seed('or', 'Run tags, shipped', 'done', { shipped: true }),
   roles: seed('oq', 'Run tags, by role', 'running', { outline: ROLE_OUTLINE, kinds: ROLE_KINDS, ask: true }),
-  ship: seed('os', 'Run tags, at Ship', 'done', { all: true, outline: ROLE_OUTLINE, kinds: ROLE_KINDS }) };
+  ship: seed('os', 'Run tags, at Ship', 'done', { all: true, outline: ROLE_OUTLINE, kinds: ROLE_KINDS }),
+  // Slice 11: the Mark cell, and the chat card's feature (hex ids: the card reads its run over /api/ask/runs/:id).
+  mark: seed('om', 'Run tags, two marks', 'done', { all: true, outline: MARK_OUTLINE, kinds: MARK_KINDS }),
+  chat: seed('ac', 'Run tags, in chat', 'running', { outline: ROLE_OUTLINE, kinds: ROLE_KINDS, ask: true }) };
+const CHAT = (() => {
+  const thread = askStore.createThread({ title: 'Run tags, in chat' });
+  const cardId = askStore.newAskId('card');
+  askStore.appendMessage(thread.id, { role: 'user', text: 'Plan run tags in small runs' });
+  askStore.appendMessage(thread.id, { role: 'assistant', status: 'done', text: 'Here is the feature:',
+    blocks: [{ kind: 'card', id: cardId, state: 'tracked', card: { type: 'progress', pipelineId: 'ac000001', runId: 'run-ac000001', projectKey: pkey, title: 'Run tags, in chat', status: 'done' } }] });
+  askStore.linkRun(thread.id, { runId: 'run-ac000001', cardId, pipelineId: 'ac000001', status: 'done' });
+  recordShapePlan({ threadId: thread.id, cardId, title: 'Run tags, in chat' });
+  return { threadId: thread.id };
+})();
 log(`server ${base} · features ${Object.entries(IDS).map(([s, id]) => `${s} ${id}`).join(', ')}`);
 
 // ---- chrome + cdp
@@ -263,7 +291,11 @@ const MEASURE = `(() => {
   const c = document.querySelector(${JSON.stringify(CARD)});
   const se = document.scrollingElement;
   const bar = c.querySelector('.run-status-bar');
+  const shown = (n) => !n.closest('[hidden]') && !!n.offsetParent;
   return { headButtons: c.querySelectorAll('.rd-sheet-head :is(button, [role="button"])').length,
+    nextMain: [...c.querySelectorAll('.rd-sheet-head [data-act="next-main"]')].filter(shown).map((b) => b.textContent),
+    barPrimaries: [...document.querySelectorAll(${JSON.stringify(PAGE)} + ' .gpage-bar .btn-primary')].filter(shown).length,
+    word: c.querySelector('.run-status-word')?.textContent ?? null, detail: c.querySelector('.run-status-detail')?.textContent ?? null,
     order: [...c.children].map((x) => x.classList.contains('gpage-labels') ? 'labels' : x.classList.contains('gpage-route') ? 'route'
       : x.classList.contains('gpage-tiles') ? 'tiles' : x.classList[0]),
     cardWidth: Math.round(c.getBoundingClientRect().width),
@@ -331,6 +363,8 @@ async function proveState(state, id, widths) {
       results.measures.push({ state, theme, width: w, ...m });
       const where = `${state} ${theme} ${w}px`;
       check(m.headButtons === 0, `${where}: no button in .rd-sheet-head`);
+      check(m.barPrimaries === 0, `${where}: no .btn-primary in .gpage-bar (${m.barPrimaries})`);
+      if (state === 'paused') check(m.word === 'Paused', `${where}: the status head reads Paused (${m.word})`);
       check(m.order.slice(0, 5).join(',') === 'rd-sheet-head,labels,route,rd-kv,tiles', `${where}: head, label rows, Where the work is, facts, tiles (${m.order.join(', ')})`);
       check(m.facts.join(',') === 'Project', `${where}: the only fact row shown is Project (${m.facts.join(', ')})`);
       checkTiles(m, where, w === WIDE ? 'row' : null);
@@ -382,6 +416,70 @@ async function proveCardWidths(state) {
 await proveState('working', IDS.working, [WIDE, NARROW]);
 await proveState('paused', IDS.paused, [WIDE, NARROW]);
 await proveState('open-pr', IDS['open-pr'], [WIDE]);
+
+// ---- slice 11 (one next step): the status head's one main, still technical (no lead yet).
+const NEXT_WANT = { 'your-turn': { word: 'Needs you', main: 'Re-plan run 4' }, mark: { word: 'Needs you', main: 'Mark 2 requirements' } };
+/** Tab from the Overview tab until the head's main has the focus (at most 15 presses). */
+async function tabToMain() {
+  await ev(`document.querySelector(${JSON.stringify(`${PAGE} .gpage-tabs .rd-tab[data-tab="runs"]`)}).focus();0`);
+  let presses = 0;
+  while (presses < 15 && !(await ev('!!document.activeElement?.matches(\'[data-act="next-main"]\')'))) { await key('Tab'); presses += 1; }
+  return { presses, reached: await ev('document.activeElement?.matches(\'[data-act="next-main"]\') ?? false') };
+}
+async function proveNext(state, id) {
+  const want = NEXT_WANT[state];
+  await width(WIDE); await setTheme('light');
+  await go(id);
+  await waitFor(`!!document.querySelector(${JSON.stringify(`${CARD} .rd-sheet-head [data-act="next-main"]`)})`, `${state}: the head's main`, 10000);
+  const ax = await axName(`${CARD} .rd-sheet-head [data-act="next-main"]`);
+  results.ax[state] = ax;
+  check(ax?.role === 'button' && ax?.name === want.main, `${state} AX: the head's main is a button named "${want.main}" (${JSON.stringify(ax)})`);
+  results.keys[state] = await tabToMain();
+  check(results.keys[state].reached, `${state} keyboard: Tab from the Overview tab reaches the head's main (${results.keys[state].presses} presses)`);
+  for (const theme of THEMES) {
+    for (const w of [WIDE, NARROW]) {
+      await width(w); await setTheme(theme);
+      await ev('document.querySelectorAll(".toast-x").forEach((x) => x.click()); window.scrollTo(0, 0); document.activeElement?.blur?.(); 0');
+      await sleep(300);
+      const m = await ev(MEASURE);
+      results.measures.push({ state, theme, width: w, ...m });
+      const where = `${state} ${theme} ${w}px`;
+      check(JSON.stringify(m.nextMain) === JSON.stringify([want.main]), `${where}: exactly 1 main in the status head, "${want.main}" (${JSON.stringify(m.nextMain)})`);
+      check(m.word === want.word, `${where}: the state word reads ${want.word} (${m.word})`);
+      check(m.barPrimaries === 0, `${where}: no .btn-primary in .gpage-bar (${m.barPrimaries})`);
+      if (w === NARROW) check(m.scrollWidth <= m.clientWidth, `${where}: no sideways scroll (scrollWidth ${m.scrollWidth} <= clientWidth ${m.clientWidth})`);
+      await shot(`${state}-${w}-${theme}`);
+    }
+  }
+  if (state === 'mark') {
+    await width(WIDE); await setTheme('light');
+    await ev(`document.querySelector(${JSON.stringify(`${CARD} .rd-sheet-head [data-act="next-main"]`)}).click();0`);
+    const landed = await waitFor(`location.hash.endsWith('/requirements') && !!document.querySelector('[data-ship-card]')?.contains(document.activeElement)`,
+      'mark: the press lands the focus inside the Ship card', 10000);
+    const at = await ev('document.activeElement?.dataset?.act || document.activeElement?.tagName || null');
+    check(landed, `mark: the head's main opens Requirements and focuses ${at} inside [data-ship-card]`);
+  }
+}
+await proveNext('your-turn', IDS.roles);
+await proveNext('mark', IDS.mark);
+// The chat card's your-turn cell: the state line's main at the right of the word, 1280px.
+for (const theme of THEMES) {
+  await width(WIDE); await setTheme(theme);
+  await open(`${base}/?proof=overview-chat-${theme}#chat/${CHAT.threadId}`);
+  await ev(SKIP_WELCOME);
+  const sel = '.chat-rc .chat-rc-status [data-act="next-main"]';
+  if (await waitFor(`!!document.querySelector(${JSON.stringify(sel)})`, `chat-your-turn ${theme}: the state line's main`, 15000)) {
+    await ev(`document.querySelector(${JSON.stringify(sel)}).closest('.chat-rc').scrollIntoView({ block: 'start' }); document.activeElement?.blur?.(); 0`);
+    await sleep(300);
+    const c = await ev(`(() => { const card = document.querySelector('.chat-rc'); const shown = (n) => !n.closest('[hidden]') && !!n.offsetParent;
+      return { mains: [...card.querySelectorAll('[data-act="next-main"]')].filter(shown).map((b) => b.textContent),
+        primaries: [...card.querySelectorAll('.btn-primary')].filter(shown).length, word: card.querySelector('.chat-rc-status .run-status-word')?.textContent ?? null }; })()`);
+    results.measures.push({ state: 'chat-your-turn', theme, width: WIDE, ...c });
+    check(JSON.stringify(c.mains) === JSON.stringify(['Re-plan run 4']) && c.primaries === 1 && c.word === 'Needs you',
+      `chat-your-turn ${theme}: the state line reads Needs you with 1 main, the card's one primary (${JSON.stringify(c)})`);
+    await shot(`chat-your-turn-${WIDE}-${theme}`);
+  }
+}
 // The Product lead last, then a reload: the page reads the lead once per load.
 await post('PUT', '/api/answerer', { lead: 'product' });
 await open(`${base}/?proof=overview-product#feature/${IDS.working}`);
@@ -479,11 +577,14 @@ for (const [state, id, role] of ROLE_STATES) {
 check(errors.length === 0, `no page exceptions (${errors.slice(0, 3).join(' | ')})`);
 
 // ---- the proof: each shot beside its still.
-const STILL = { working: 'A-overview-working-', paused: 'A-overview-paused-', 'open-pr': 'A-overview-shipped-', 'working-product': 'A-overview-working-product-' };
+const STILL = { working: 'A-overview-working-', paused: 'A-overview-paused-', 'open-pr': 'A-overview-shipped-', 'working-product': 'A-overview-working-product-',
+  'your-turn': 'A-overview-your-turn-', mark: 'A-overview-mark-', 'chat-your-turn': 'E-chat-card-your-turn-' };
 const ROLE_STILL = { 'roles-your-mark': 'C-roles-your-mark-', 'roles-long-name': 'C-roles-your-mark-', 'roles-zero-runs': 'C-roles-filter-design-', 'roles-filter-design': 'C-roles-filter-design-', 'roles-filter-asking-stop': 'C-roles-filter-asking-stop-' };
-const still = (state, theme, w, card) => `${STILLS ? `${STILLS}/` : ''}${ROLE_STILL[state] || (w === NARROW || card ? 'A-overview-narrow-' : STILL[state])}${theme}.png`;
+// The your-turn and Mark cells have their own stills at every width (the mock draws them once).
+const OWN_STILL = new Set(['your-turn', 'mark', 'chat-your-turn']);
+const still = (state, theme, w, card) => `${STILLS ? `${STILLS}/` : ''}${ROLE_STILL[state] || (OWN_STILL.has(state) ? STILL[state] : w === NARROW || card ? 'A-overview-narrow-' : STILL[state])}${theme}.png`;
 const REGIONS = [
-  ['The status head: dot, state word and detail, no button', 'slice 4, matches'],
+  ['The status head: dot, state word and detail; no button while Worca works or the feature is paused', 'slice 4, matches'],
   ['The runs-done bar "3 done" and the current run\'s Plan / Build / Review / Ready bar', 'slice 4, matches'],
   ['The label rows Goal, Effort and Requirements', 'slice 4, matches'],
   ['The Requirements row: one button per role (dot, icon, name, one badge, "{b} of {m}"), the asking role first, 2 columns (1 at 360px)', 'slice 6, built here'],
@@ -491,7 +592,8 @@ const REGIONS = [
   ['"Where the work is": branch, Pull request, base', 'slice 4, matches'],
   ['The facts: Project only (Labels when there are any); Runs and Total cost are hidden', 'slice 5, matches'],
   ['The four tiles: runs done, requirements built, cost, time; 2 × 2 at a 520px card', 'slice 5, built here; the time reads "58m 0s" where the mock prints "58m", the run page\'s shape'],
-  ['The head\'s one button', 's11, not built here'],
+  ['The head\'s one main: "Re-plan run 4" on a closed stop, "Mark 2 requirements" at Ship, none while paused; none in the page bar', 'slice 11, built here'],
+  ['The chat card\'s state line: the same word and detail, and the main at its right', 'slice 11, built here'],
   ['The sample content: the proof\'s seeded runs, not the mock\'s email feature', 'not built (the brief)'],
 ];
 const rows = [];

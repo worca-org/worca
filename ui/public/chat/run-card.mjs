@@ -34,13 +34,15 @@ import { featureCardModel, oneCardModel, paintFeatureLog, needYouText } from '..
 import { buildCheckRows } from '../shape/check-row.mjs';
 import { verifyGapItems } from '../../../src/shared/shape/verifier.mjs';
 import { paintReqChange } from '../shape/req-change.mjs';
-import { renderShipCard, confirmRequirement, acknowledgeNote } from '../shape/ship-card.mjs';
+import { renderShipCard, confirmRequirement, acknowledgeNote, firstOpenControl } from '../shape/ship-card.mjs';
 import { namedAnswer, forgetAnswer, REQUIREMENTS_AGREED } from '../shape/step-receipt.mjs';
 import { isRequirementsAsk, answerFieldOpen } from '../shape/step-card.mjs';
 import { renderChecklistGroups } from '../shape/checklist-view.mjs';
 import { checkLine, roundCheck } from '../shape/plan-text.mjs';
 import { paintFeatureActions, REPLAN_CONFIRM, haltedResumeOf, noteStopHost } from '../shape/feature-actions.mjs';
-import { paintStopList, stopLinesOf } from '../shape/stop-list.mjs';
+import { paintStopList, stopLinesOf, openStopKey, openStopLine } from '../shape/stop-list.mjs';
+import { focusOncePainted, paintNextMain, runNextMain } from '../shape/next-step-main.mjs';
+import { detailOf } from '../../../src/shared/shape/next-step.mjs';
 import { renderAskChanges } from './ask-changes.mjs';
 import { roundsModel, liveRound } from './rounds.mjs';
 import { flagOn } from '../flags.mjs';
@@ -247,6 +249,8 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
   head.append(headDot, title, kind, h('span', 'ask-rc-spacer'), open);
   // NOT `status`: update() already has `const status` (the status string), which would shadow this element.
   const statusEl = h('div', 'chat-rc-status');
+  // Slice 11 (D7): the state line's one main (next-step-main.mjs), appended only once a marked feature has a step.
+  const nextHost = h('div', 'chat-rc-next');
   // Run labels (slice 1): read-only chips under the status line.
   const labelsEl = h('div', 'chat-rc-labels');
   labelsEl.setAttribute('aria-label', 'Labels');
@@ -373,6 +377,8 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
   let planSent = null;   // slice 4: the plan card's last approve attempt, named by its `plan-answer` event (D12)
   let stopLines = [];         // slice 6: the stop list's lines of the last paint (stop-list.mjs stopLinesOf)
   let fview = null;           // slice 11: the one card's feature view of the last paint (its slices name the Resume)
+  let nextShown = null;       // slice 11 (D7): the state line's next step and the model it was painted over
+  let smallOn = false;        // slice 11: the flag as the stop list's line read it this paint
   let resumeListed = false;   // slice 6 (D14): a failed line holds the halted run's Resume, so the footer and ⋯ do not
   const stopByKey = new Map();   // slice 6 (D10): the line kept per key, so a line's delegate reads its current ask
   const ref = () => runRefOf(id, last);
@@ -545,6 +551,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       return ok ? call(controls.featureAct, fm.controls.featureId, 'replan', {}) : { ok: true };
     },
     focusOut: () => { focusFoot = true; },
+    onOpenChange: () => paintNext(),   // slice 11 (D7): the state line hides its main while a line is open
   };
 
   function paintAgents(s) {
@@ -1043,7 +1050,9 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       own,
       // Small runs C3 (R-ux-4): a stop answers only through its own question (open or held), never the foot's Answer.
       skip: [...baseSkip, ...moved],
-      plain: answerFieldOpen(qBody) || (oneNow && painted) ? ['answer'] : [],
+      // Slice 11 (D7): while the feature has a step, its one primary is the state line's main or the open stop's own.
+      plain: nextShown && (nextShown.step.kind === 'stop' || nextShown.step.kind === 'ship') ? [...((m && m.actions) || [])]
+        : answerFieldOpen(qBody) || (oneNow && painted) ? ['answer'] : [],
       disable,
       labels: resumeText ? { resume: resumeText } : {},
       onAction: (aid, b) => (aid === 'ask-changes' ? askForChanges() : call(controls.act, target(), aid, b, m, curRow)),
@@ -1068,6 +1077,54 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     const gapsWord = !(one.verify && one.verify.state === 'gaps') || GAPS_BUILDING.has(m.state);
     if (one.word && gapsWord) o.word = one.word;
     return o;
+  }
+
+  /** Slice 11 (D2): the feature's next step in the reader's wording; null with the flag off or no step. */
+  function readerNext(one) {
+    const next = one && smallOn && fview && fview.next ? fview.next : null;
+    return next ? next[stopPlain() ? 'plain' : 'technical'] || null : null;
+  }
+
+  /** Slice 11 (D6): what the state line's main calls per `go`. Only `act` posts. */
+  const nextCtx = {
+    openShip: (go) => {
+      const own = shipEl.parentNode ? firstOpenControl(shipEl, go) : null;
+      if (own) { own.focus(); return { ok: true }; }
+      const fid = (fm && fm.controls && fm.controls.featureId) || (fview && fview.id);
+      return call(controls.openShip, fid, go);
+    },
+    openCreate: (btn) => call(controls.openShip, (fm && fm.controls && fm.controls.featureId) || (fview && fview.id), 'create', btn),
+    act: (value, body) => (fm && fm.controls && typeof controls.featureAct === 'function'
+      ? controls.featureAct(fm.controls.featureId, value, body) : Promise.resolve({ ok: false })),
+    openStop: (key) => {
+      if (stopsEl.parentNode && openStopLine(stopsEl, key)) {
+        focusOncePainted(() => { const li = [...stopsEl.querySelectorAll('li[data-key]')].find((l) => l.dataset.key === key); return li ? li.querySelector('.stopa-main') || li.querySelector('.plan-actions .btn-primary') : null; });
+        return;
+      }
+      focusOncePainted(() => (qSec.hidden ? null : qSec.querySelector('.stopa-main') || qSec.querySelector('.plan-actions .btn-primary')));
+    },
+  };
+
+  /** Slice 11 (D6, D7): the state line says the feature's next step and holds its one main, hidden while a stop is open
+   *  on the card (an opened line, a mounted step question, a described held / stopped / Verifier block, or the Ship card
+   *  with its Create on). While the re-plan's Split is mounted, the detail is that card's own title. */
+  function paintNext() {
+    if (!nextShown) { if (nextHost.parentNode) { paintNextMain(nextHost, null); nextHost.remove(); } return; }
+    const { step, base } = nextShown;
+    const asked = !!painted && !qSec.hidden;
+    if (step.kind === 'stop' || step.kind === 'ship') {
+      const split = step.key === 'replan' && asked && qBody.dataset.stopTitle ? detailOf(qBody.dataset.stopTitle) : null;
+      const line = split || step.detail || '';
+      paintRunStatus(statusEl, { ...base, state: step.word === 'Ready to ship' ? 'ready' : 'needs-you', word: step.word, line, barLine: line, lineSaysState: false });
+    } else if (step.kind === 'paused') {
+      paintRunStatus(statusEl, { ...base, state: 'paused', word: 'Paused' });
+    }
+    const open = (stopsEl.parentNode && openStopKey(stopsEl) !== null) || !!(painted && painted.stop) || asked
+      || !!fActions.querySelector('.stopa-main')
+      || !!(shipEl.parentNode && shipEl.querySelector('[data-act="ship-create"].btn-primary:not([disabled]):not([aria-disabled="true"])'));
+    if (!nextHost.parentNode) statusEl.append(nextHost);
+    const btn = paintNextMain(nextHost, step, { hidden: open, onPress: (st, b) => runNextMain(st, b, nextCtx) });
+    nextHost.hidden = !btn;
   }
 
   /** C5: the Verifier's run row (a paused or halted Verifier), one renderMemberRows row: dot, "Verifier" and its short
@@ -1139,7 +1196,8 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     fm = one ? one.base : shaperIn ? featureCardModel(shaperIn) : null;
     // Slice 6: a marked card with the flag on lists every open stop and failed run (none without `feature.asks`).
     fview = one && shaperIn.card ? shaperIn.card.feature || null : null;
-    stopLines = one && flagOn('shaperSmallRuns', doc) ? stopLinesOf(fview, { snapOf: shaperIn.snapOf }) : [];
+    // Slice 11: the same read gates the state line's next step (smallOn), so the card adds no flag read of its own.
+    stopLines = one && flagOn('shaperSmallRuns', doc) ? (smallOn = true, stopLinesOf(fview, { snapOf: shaperIn.snapOf })) : (smallOn = false, []);
     stopByKey.clear();
     for (const l of stopLines) stopByKey.set(l.key, l);
     resumeListed = stopLines.some((l) => l.failed && !!fview.halted && l.index === fview.halted.index);
@@ -1158,7 +1216,9 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     const m = curRow ? curRow.model : runModel(s ? modelInput(s, status, lr) : { status: 'starting' }, opts);
     lastM = s || curRow ? m : { ...m, actions: [] };
     paintStatusDot(headDot, m);
-    paintRunStatus(statusEl, one ? oneStatus(m, one) : m);
+    const base = one ? oneStatus(m, one) : m;
+    paintRunStatus(statusEl, base);
+    { const step = readerNext(one); nextShown = step && step.kind !== 'working' ? { step, base } : null; }
     const labels = flagOn('runLabels', doc) && s && Array.isArray(s.labels) ? s.labels : [];   // the card's own document (jsdom tests)
     const sig = labels.join('\n');
     if (sig !== labelsSig) { labelsSig = sig; labelsEl.replaceChildren(...labels.map((l) => labelChip(doc, l))); }
@@ -1238,6 +1298,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     paintWatch(m, (fm && fm.watch) || rm.watch);
     paintFoot(s);           // labels and disabled rules only
     paintActions(lastM, s); // last: the model decides what shows
+    paintNext();            // slice 11: after the stops, the question, the Ship card and the feature actions
     if (focusFoot) {
       focusFoot = false;
       const b = [...foot.querySelectorAll('button')].find((x) => !x.disabled && !x.closest('[hidden], .hidden'));

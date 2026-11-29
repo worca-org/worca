@@ -8,7 +8,7 @@
 import { applyOutlineEdits, checkSlices, outlineFixAllFeedback, settleLeftOut, objectionFeedback } from '../../../src/shared/shape/slices.mjs';
 import { CONFIRM_ROLES, CARE_LABELS } from '../../../src/shared/shape/feature-record.mjs';
 import { swapOpen, buildCheckFold, buildCheckRows, checkMark, fold } from './check-row.mjs';
-import { stepHead, stepSender, splitRefused, SPLIT_APPROVE_TITLE, SPLIT_FIX_TITLE } from './step-card.mjs';
+import { stepHead, stepSender, splitRefused, SPLIT_APPROVE_TITLE, SPLIT_FIX_TITLE, markStopTitle } from './step-card.mjs';
 import { findingList } from './role-rows.mjs';
 import { buildChatQuestion } from '../chat/question.mjs';
 import { toggleMenu } from '../workflows/menu.mjs';
@@ -236,6 +236,7 @@ function renderSplitBody(panel, pq, deps) {
   const head = stepHead(doc, deps.title, deps.chip);
   const title = head.querySelector('.ask-mcard-title');
   panel.appendChild(head);
+  if (!described) markStopTitle(panel, null);
   const body = h('div', 'plan-body plan-card outline-body split-body srows');
   const err = h('div', 'plan-err'); err.hidden = true; err.setAttribute('role', 'alert');
   const send = stepSender(deps, err);
@@ -296,6 +297,7 @@ function renderSplitBody(panel, pq, deps) {
   function paintDescribed(n, refused) {
     const desc = describeStop(splitStepStop({ n, refused, objections: ch.open, revisable: !!plan.revisable }), { plain: deps.plain === true });
     title.textContent = desc.title;
+    markStopTitle(panel, desc.title);   // slice 11 (D7): the status head reads the title this card paints
     const sig = JSON.stringify(desc);
     if (sig === rowSig) return;
     rowSig = sig;

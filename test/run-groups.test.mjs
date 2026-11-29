@@ -12,6 +12,10 @@ import { getStats } from '../src/core/stats.mjs';
 import { setWatch } from '../src/core/pr-watch.mjs';
 import { verifyStop } from '../src/shared/shape/verifier.mjs';
 import { JSDOM } from 'jsdom';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 useTempHome(after);
 const PROJECT = '/tmp/rg-proj';
@@ -766,4 +770,96 @@ test('s18: a stored feature with every run in an open PR reads the failed round 
     assert.deepEqual(['hold' in g, 'checks' in g], [false, false], 'flag off');
     assert.deepEqual([modelOf(g).state, modelOf(g).line], ['in-review', 'In review · 1 PR'], 'flag off');
   }
+});
+
+// ── One next step per feature (R-po-5, D2): a marked feature's group carries `next` ──────────────────────────────────
+/** A live overlay: run `pid` asks `stop` (a stop question with an option payload). */
+const askingLive = (pid, stop) => (p) => (p === pid ? liveSliceFrom({ runId: 'r-next', status: 'running', pendingQuestion: { id: 'g-next', kind: 'gate', stop } }) : null);
+const NEXT_STOP = { reason: 'check', run: 1, node: 'n_refine', pick: 'revise', head: 'h', text: 't', findingsLine: 'f',
+  options: [{ value: 'revise', label: 'Re-plan', payload: { decision: 'revise', feedback: 'secret words' } },
+    { value: 'approve', label: 'Approve as is', payload: { decision: 'approve' } }] };
+const featStatus = (id, status) => getDb().prepare('UPDATE shape_features SET status = ? WHERE id = ?').run(status, id);
+
+test('next: an active marked feature\'s group carries both wordings of its next step, with no option payload', () => {
+  const f = confirmFeature();
+  getDb().prepare('UPDATE pipelines SET status = ? WHERE id = ?').run('running', f.ids[1]);
+  const groups = withSmallRuns(true, () => listRunGroups({ live: askingLive(f.ids[1], { ...NEXT_STOP, run: 2 }) }));
+  const g = groups.find((x) => x.id === f.id);
+  assert.deepEqual([g.next?.kind, g.next?.key], ['stop', 'run-2']);
+  assert.equal(g.next.technical.title, 'Your turn: run 2\'s plan check could not run');
+  assert.equal(g.next.plain.title, 'Your turn: the plan check of Slice 2 could not run');
+  const json = JSON.stringify(groups);
+  assert.doesNotMatch(json, /"payload"|"question"|secret words/);
+});
+
+test('next: only an active or re-planning marked feature with the flag on; every other group keeps today\'s keys', () => {
+  const active = confirmFeature();
+  const replanning = confirmFeature();
+  featStatus(replanning.id, 'replanning');
+  const canceled = confirmFeature();
+  featStatus(canceled.id, 'canceled');
+  const plain = confirmFeature({ marked: false });
+  const loose = `p-next-loose-${n}`;
+  seedPipelineRow({ id: loose, title: 'Loose', status: 'done' });
+  const user = createRunGroup({ title: 'Loose', pipelineIds: [loose], by: 'ann' });
+  const on = withSmallRuns(true, () => listRunGroups());
+  const of = (id) => on.find((x) => x.id === id);
+  assert.ok(of(active.id).next, 'active');
+  assert.ok(of(replanning.id).next, 're-planning');
+  assert.equal('next' in of(canceled.id), false, 'canceled');
+  assert.equal('next' in of(plain.id), false, 'unmarked');
+  assert.equal('next' in of(user.id), false, 'a user group');
+  for (const g of withSmallRuns(false, () => listRunGroups())) assert.equal('next' in g, false, `flag off: ${g.id}`);
+});
+
+test('next: a re-planning feature\'s group reads its Re-plan run\'s Split ask', () => {
+  const f = confirmFeature();
+  const rp = `p-next-replan-${n}`;
+  seedPipelineRow({ id: rp, title: 'Re-plan', status: 'running' });
+  const ticket = `t-next-replan-${n}`;
+  getDb().prepare(`INSERT INTO scheduled_runs (id, status, pipeline_id, request, run_at, created_at, updated_at, title)
+    VALUES (?, 'fired', ?, '{}', ?, ?, ?, 'Re-plan the rest')`).run(ticket, rp, AT(1), AT(1), AT(1));
+  getDb().prepare("UPDATE shape_features SET status = 'replanning', replan_ticket_id = ? WHERE id = ?").run(ticket, f.id);
+  const slicesFour = [1, 2, 3, 4].map((i) => ({ id: `n${i}`, title: `New ${i}`, goal: 'g', inScope: [], outOfScope: [], acceptance: [], dependsOn: [], estimate: 'small' }));
+  const live = (p) => (p === rp ? withSmallRuns(true, () => liveSliceFrom({ runId: 'r-rp', status: 'running',
+    pendingQuestion: { id: 'out-1', kind: 'plan', plan: { outline: { why: 'w', slices: slicesFour } } } })) : null);
+  const g = withSmallRuns(true, () => listRunGroups({ live })).find((x) => x.id === f.id);
+  assert.deepEqual([g.next?.kind, g.next?.key, g.next?.technical.title], ['stop', 'replan', 'Your turn: approve 4 runs']);
+});
+
+/** A marked 2-run feature in a real repository whose clean Verifier check covers the head: ready to ship, 1 mark open. */
+function readyFeature() {
+  n += 1;
+  const dir = mkdtempSync(join(tmpdir(), 'worca-rg-next-'));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  git('init', '-q', '-b', 'main');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base');
+  const ids = [`p-ready-${n}-1`, `p-ready-${n}-2`];
+  for (const id of ids) git('branch', `feat/${id}`);
+  const row = (id, title) => seedPipelineRow({ id, title, status: 'done', branch: { source: 'main', feature: `feat/${id}` } });
+  row(ids[0], 'Shape it');
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run('{"smallRuns":true}', ids[0]);
+  const outline = { why: 'w', slices: [1, 2].map((i) => ({ id: `s${i}`, title: `Slice ${i}`, goal: 'g', inScope: [], outOfScope: [],
+    acceptance: [], dependsOn: [], estimate: 'small', ...(i === 1 ? { requirements: ['R-po-1'] } : {}) })),
+    agreed: [{ id: 'R-po-1', text: 'People see it' }, { id: 'R-ux-2', text: 'The words say who confirms' }], leftOut: [] };
+  const { id } = createSliceFeature({ pipelineId: ids[0], projectDir: dir, title: 'Ready', outline, perspectives: [], workflowId: 'wf_shape' });
+  getDb().prepare('UPDATE shape_features SET requirement_kinds = ? WHERE id = ?').run(JSON.stringify({ 'R-ux-2': { kind: 'confirmed', role: 'design' } }), id);
+  const t = getDb().prepare('SELECT ticket_id FROM shape_feature_slices WHERE feature_id = ? AND idx = 2').get(id).ticket_id;
+  row(ids[1], 'Slice 2');
+  getDb().prepare('UPDATE scheduled_runs SET status = \'fired\', pipeline_id = ? WHERE id = ?').run(ids[1], t);
+  const check = { round: 1, ticketId: null, pipelineId: null, head: { pipelineId: ids[1] }, headSha: git('rev-parse', `feat/${ids[1]}`), state: 'clean',
+    result: { held: ['R-po-1'], gaps: [], findings: [] }, gapRuns: [], extra: 0, fixCycles: 1, at: '2026-11-27T10:00:00.000Z' };
+  const stored = JSON.parse(getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(id).outline);
+  getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify({ ...stored, verify: { checks: [check] } }), id);
+  return { id, ids, dir, remove: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+test('next: the finishing probe keeps a finishing run\'s Ship row out', (t) => {
+  const f = readyFeature();
+  t.after(f.remove);
+  const of = (probes) => withSmallRuns(true, () => listRunGroups(probes)).find((x) => x.id === f.id);
+  const settled = of({ finishing: () => false });
+  assert.deepEqual([settled.next?.kind, settled.next?.technical.title], ['ship', 'Your turn: mark 1 requirement']);
+  const finishing = of({ finishing: (pid) => pid === f.ids[1] });
+  assert.equal(finishing.next?.kind, 'working', 'a run still finishing: no Ship row yet');
 });

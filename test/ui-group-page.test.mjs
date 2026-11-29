@@ -23,7 +23,9 @@ import { groupRow } from '../ui/public/runs-list.mjs';
 import { stopLinesOf } from '../ui/public/shape/stop-list.mjs';
 import { sixteenSlices, ORDER_STATES } from './helpers/shape-order-slices.mjs';
 import { renderHeadButtons } from '../ui/public/run-head.mjs';
-import { rowOf, featureOf, prOf, routeRows, labelValue, tilesOf, NINE_FOUR_BUILT } from './helpers/shape-overview-card.mjs';
+import { rowOf, featureOf, prOf, routeRows, labelValue, tilesOf, NINE_FOUR_BUILT, visiblePrimaries } from './helpers/shape-overview-card.mjs';
+// A namespace read, so a missing openStopLine fails only the tests that open a line.
+import * as StopList from '../ui/public/shape/stop-list.mjs';
 
 useTempHome(after, 'worca-group-page-s4-');
 const trackDom = useDomRelease(afterEach);
@@ -1019,44 +1021,17 @@ test('the status line does not repeat the ship reason on the tab that shows the 
   assert.ok(status('overview').includes(reason), 'the old address opens Overview, which has no Ship card');
 });
 
-test('Mark and ship: a primary button before the bar\'s actions while a mark is open; one node across repaints; removed when none is', () => {
+// One next step per feature (D8): "Mark and ship" is gone; the status head's main button stands for it.
+test('Mark and ship is gone: with an open mark the layout\'s page bar holds no .gpage-markship and no primary', () => {
   const { root } = s6Root();
   const calls = {};
-  const paint = (markOpen) => paintGroupPage(root, s6View({ markOpen }), s6Deps(calls));
-  paint(false);
-  assert.equal(root.querySelector('.gpage-markship'), null);
-  paint(true);
-  const b = root.querySelector('.gpage-bar > .gpage-markship');
-  assert.ok(b, 'in the page bar');
-  assert.ok(b.matches('button.btn.btn-primary[type="button"]'));
-  assert.equal(b.textContent, 'Mark and ship');
-  assert.equal(b.nextElementSibling, root.querySelector('.gpage-bar > .gpage-actions'));
-  for (const kept of ['.gpage-back', '.rd-crumbs', '.gpage-stop', '.gpage-more']) assert.ok(root.querySelector(`.gpage-bar > ${kept}`), `${kept} stays`);
-  b.focus();
-  paint(true);
-  assert.equal(root.querySelector('.gpage-markship'), b, 'the same node');
-  assert.equal(root.querySelectorAll('.gpage-markship').length, 1);
-  assert.equal(b.ownerDocument.activeElement, b);
-  b.click();
-  assert.equal(calls.mark, 1);
-  paint(false);
-  assert.equal(root.querySelector('.gpage-markship'), null, 'removed, not hidden');
-});
-
-test('syncMarkShip: removing the focused button moves focus to the selected tab; an unfocused one takes no focus', () => {
-  const { doc, root } = s6Root();
-  paintGroupPage(root, s6View({ tab: 'decisions' }), s6Deps());
-  GroupPage.syncMarkShip(root, true);
-  GroupPage.syncMarkShip(root, true);
-  assert.equal(root.querySelectorAll('.gpage-markship').length, 1);
-  root.querySelector('.gpage-markship').focus();
-  GroupPage.syncMarkShip(root, false);
-  assert.equal(root.querySelector('.gpage-markship'), null);
-  assert.equal(doc.activeElement, root.querySelector('.rd-tab[data-tab="decisions"]'));
-  GroupPage.syncMarkShip(root, true);
-  root.querySelector('.gpage-more').focus();
-  GroupPage.syncMarkShip(root, false);
-  assert.equal(doc.activeElement, root.querySelector('.gpage-more'));
+  for (const markOpen of [false, true, false]) {
+    paintGroupPage(root, s6View({ markOpen }), s6Deps(calls));
+    assert.equal(root.querySelector('.gpage-markship'), null, `markOpen ${markOpen}`);
+    assert.equal(root.querySelectorAll('.gpage-bar .btn-primary').length, 0, `markOpen ${markOpen}`);
+    for (const kept of ['.gpage-back', '.rd-crumbs', '.gpage-stop', '.gpage-more']) assert.ok(root.querySelector(`.gpage-bar > ${kept}`), `${kept} stays`);
+  }
+  assert.equal(GroupPage.syncMarkShip, undefined, 'group-page.mjs no longer exports syncMarkShip');
 });
 
 test('R-arch-7: a page never in the layout gets no Cost tab, step log or Mark and ship, and its Overview stays put', () => {
@@ -1215,7 +1190,8 @@ test('S12 R-arch-10: no view.stops (flag off, unmarked), none listed, or no feat
     assert.equal(p.q('.chat-rc-stops'), null, label);
     assert.deepEqual(p.log.mounted, [2], `${label}: the current member keeps its question`);
     assert.equal(p.q('.gpage-question').hidden, false, label);
-    assert.deepEqual(visibleBar(p.root).map((b) => b.dataset.modelAction), ['answer'], label);
+    // One next step (D8): in the feature layout the bar draws no Answer; outside it, today's bar.
+    assert.deepEqual(visibleBar(p.root).map((b) => b.dataset.modelAction), view.requirements === false ? ['answer'] : [], label);
   }
 });
 
@@ -1230,7 +1206,7 @@ test('S12: when the last stop leaves, the list stays hidden and empty, the open 
   assert.deepEqual(p.log.disposed, [3]);
   assert.equal(p.log.released.length, 1);
   assert.equal(p.log.mounted.at(-1), 2);
-  assert.deepEqual(visibleBar(p.root).map((b) => b.dataset.modelAction), ['answer']);
+  assert.deepEqual(visibleBar(p.root).map((b) => b.dataset.modelAction), [], 'one next step (D8): the layout\'s bar draws no Answer');
 });
 
 test('S12: with view.order offered, the Overview panel reads .gpage-card, ol.chat-rc-stops, .gpage-order, the empty .gpage-narrow, .gpage-runs, on the first paint and after Show order is removed and rebuilt', () => {
@@ -1250,8 +1226,8 @@ test('S12: with view.order offered, the Overview panel reads .gpage-card, ol.cha
 test('S12: lines listed, all closed: the head shows no Answer and .gpage-question stays hidden, on the Runs tab and on the Cost tab', () => {
   for (const tab of ['runs', 'cost']) {
     const control = s12Page();
-    control.paint({ tab });
-    assert.deepEqual(visibleBar(control.root).map((b) => b.dataset.modelAction), ['answer'], `${tab}: the fixture offers Answer with no list`);
+    control.paint({ tab, requirements: false });
+    assert.deepEqual(visibleBar(control.root).map((b) => b.dataset.modelAction), ['answer'], `${tab}: the fixture offers Answer outside the layout`);
     const p = s12Page();
     p.paint({ tab, stops: s12Lines([2, 3, 4]) });
     assert.equal(s6Selected(p.root), tab);
@@ -1452,18 +1428,212 @@ const ovHeadDeps = (calls) => ({ ...s6Deps(), paintHead: (acts, slot, head) => {
 } });
 const ovHeadControls = (root) => root.querySelectorAll('.gpage-card .rd-sheet-head :is(button, [role="button"])').length;
 
-test('overview head: no button in any state', () => {
-  const found = [];
-  for (const st of OV_STATES) {
-    const { root } = s6Root();
-    const calls = [];
-    paintGroupPage(root, ovView(st), ovHeadDeps(calls));
-    const acts = root.querySelector('.gpage-card .rd-sheet-head > .rd-head-acts');
-    found.push([st.name, ovHeadControls(root), calls.length, !acts || (acts.hidden && acts.textContent === '')]);
-    assert.ok(root.querySelector('.gpage-card .run-status .run-status-head .status-dot'), `${st.name}: the dot`);
-    assert.ok(root.querySelector('.gpage-card .run-status .run-status-word').textContent, `${st.name}: the state word`);
+// ── One next step per feature (R-po-5, R-qa-3, D6 to D8): the status head's one main button, and no primary in the bar ──
+/** The reader's step, as featureView's `next` carries it in one wording. */
+const nsStep = (kind, key, word, title, main = null) => ({ kind, key, word, title,
+  detail: title ? title.replace(/^Your turn: /, '').replace(/^./, (c) => c.toUpperCase()) : null, main, offReason: null });
+const nsShip = (title, label, go, word = 'Needs you') => nsStep('ship', 'ship', word, title, { label, value: go, go, run: null });
+const NS = {
+  closed: nsStep('stop', 'run-4', 'Needs you', 'Your turn: run 4\'s plan failed 2 of 5 checks', { label: 'Re-plan run 4', value: 'revise', go: 'stop', run: 4 }),
+  stopped: nsStep('stop', 'run-3', 'Needs you', 'Your turn: run 3 stopped', { label: 'Resume run 3', value: 'resume', go: 'act', run: 3 }),
+  verifier: nsStep('stop', 'verifier', 'Needs you', 'Your turn: answer 1 gap', { label: 'Add 1 fix run, then check again', value: 'answer', go: 'stop', run: null }),
+  replan: nsStep('stop', 'replan', 'Needs you', 'Your turn: approve 4 runs', { label: 'Start 4 runs, one after another', value: 'approve', go: 'stop', run: null }),
+  held: nsStep('stop', 'run-2', 'Needs you', 'Your turn: start run 2', { label: 'Start run 2 now', value: 'start', go: 'act', run: 2 }),
+  marks: nsShip('Your turn: mark 2 requirements', 'Mark 2 requirements', 'mark'),
+  notes: nsShip('Your turn: answer 1 note', 'Answer 1 note', 'answer'),
+  ready: nsShip('Your turn: create 3 PRs', 'Create 3 PRs', 'create', 'Ready to ship'),
+  paused: nsStep('paused', null, 'Paused', null),
+  working: nsStep('working', null, null, null),
+};
+const nsFailed = (index) => ({ index, runId: null, pipelineId: `p${index}`, id: null, kind: null, reason: null, failed: true, holdsUp: [] });
+/** The page with the app's two ways a stop opens below the head: its line in the stop list, and the question slot.
+ *  `slot(el)` fills the question slot itself (the Verifier's question, the Re-plan the rest Split). */
+function nsPage() {
+  const { doc, root } = s6Root();
+  const pressed = [];
+  let last = null;
+  let slotFill = null;
+  const primary = (label, cls = '') => `<button type="button" class="btn btn-primary ${cls}">${label}</button>`;
+  const stopDeps = {
+    paintQuestion: (ref, host) => {
+      const panel = host.querySelector('.qpanel');
+      if (!panel.querySelector('button')) { panel.innerHTML = primary('Re-plan run 4', 'stopa-main'); panel.classList.remove('hidden'); }
+      return null;
+    },
+    releaseQuestion: (host) => { const panel = host.querySelector('.qpanel'); if (panel) { panel.replaceChildren(); panel.classList.add('hidden'); } },
+    bindQuestion: () => () => {},
+    resume: async () => ({ ok: true }),
+    describe: true, plain: false, rest: false, runTitleOf: (n) => `Slice ${n}`, replan: async () => ({ ok: true }),
+    onOpenChange: () => paint(last),
+  };
+  const mountQuestion = (slot) => {
+    if (!slotFill) { slot.hidden = true; slot.replaceChildren(); delete slot.dataset.stop; delete slot.dataset.stopTitle; return; }
+    slot.hidden = false;
+    slotFill(slot, primary);
+  };
+  function paint(view) {
+    last = view;
+    slotFill = view.slot || null;
+    paintGroupPage(root, view, { ...s6Deps(), mountQuestion, stopDeps, onNextMain: (step, btn) => { pressed.push([step, btn]); } });
   }
-  assert.deepEqual(found, OV_STATES.map((st) => [st.name, 0, 0, true]));
+  const head = () => root.querySelector('.gpage-card .rd-sheet-head');
+  const list = () => root.querySelector('.gpage-panel[data-tab="runs"] > ol.chat-rc-stops');
+  const line = (run) => list()?.querySelector(`li[data-run="${run}"]`);
+  /** The page for the one-primary rule: the Overview panel and the page bar. */
+  const primaries = () => [...visiblePrimaries(s6Panel(root, 'runs')), ...visiblePrimaries(root.querySelector('.gpage-bar'))];
+  const open = (key) => {
+    assert.equal(typeof StopList.openStopLine, 'function', 'stop-list.mjs exports openStopLine');
+    assert.equal(StopList.openStopLine(list(), key), true, key);
+    paint(last);
+  };
+  return { doc, root, paint, head, list, line, open, primaries, pressed,
+    headButtons: () => [...head().querySelectorAll('button, [role="button"]')].filter((b) => !b.closest('[hidden]')),
+    word: () => head().querySelector('.run-status-word')?.textContent,
+    detail: () => head().querySelector('.run-status-detail')?.textContent,
+    state: () => root.querySelector('.gpage-card .run-status').dataset.state,
+    bar: () => [...root.querySelectorAll('.gpage-actions [data-model-action]')].filter((b) => !b.hidden) };
+}
+const nsView = (runs, next, more = {}) => ovView({ runs, ...(more.hold ? { hold: more.hold } : {}) }, { next, ...more });
+const NS_ASKING = [...OV_DONE3, 'asking', 'scheduled'];
+const NS_STOPPED = ['done', 'done', 'stopped', 'scheduled'];
+const NS_TABLE = [
+  { name: 'a closed stop', view: () => nsView(NS_ASKING, NS.closed, { stops: s12Lines([4]) }), head: 'Re-plan run 4' },
+  { name: 'an opened stop', view: () => nsView(NS_ASKING, NS.closed, { stops: s12Lines([4]) }), open: 'run-4', below: 'Re-plan run 4' },
+  { name: 'marks open', view: () => nsView(OV_ALL, NS.marks, { hold: 'Needs your confirmation: R-ux-2', markOpen: true }), head: 'Mark 2 requirements' },
+  { name: 'notes open', view: () => nsView(OV_ALL, NS.notes), head: 'Answer 1 note' },
+  { name: 'ship ready', view: () => nsView(OV_ALL, NS.ready), head: 'Create 3 PRs' },
+  { name: 'stopped run 3, closed', view: () => nsView(NS_STOPPED, NS.stopped, { stops: stopLinesOf({ asks: [nsFailed(3)], slices: [SL4(3, 'error')] }) }), head: 'Resume run 3' },
+  { name: 'stopped run 3, opened', view: () => nsView(NS_STOPPED, NS.stopped, { stops: stopLinesOf({ asks: [nsFailed(3)], slices: [SL4(3, 'error')] }) }),
+    open: 'run-3', below: 'Resume run 3' },
+  { name: 'the Verifier asks in the question slot', view: () => nsView(OV_ALL, NS.verifier, { slot: (slot, primary) => {
+    slot.dataset.stop = ''; slot.innerHTML = `<div class="qpanel">${primary('Add 1 fix run, then check again')}</div>`; } }), below: 'Add 1 fix run, then check again' },
+];
+
+test('overview head: exactly one primary on the page in each state with a step, in the head while the stop is closed, below once it is opened', () => {
+  for (const row of NS_TABLE) {
+    const p = nsPage();
+    p.paint(row.view());
+    if (row.open) p.open(row.open);
+    const label = row.head || row.below;
+    assert.deepEqual(p.primaries().map((b) => b.textContent), [label], row.name);
+    if (row.head) {
+      const [main] = p.headButtons();
+      assert.deepEqual(p.headButtons(), [p.primaries()[0]], `${row.name}: the head holds that one button`);
+      assert.equal(main.dataset.act, 'next-main', row.name);
+      assert.equal(main.closest('.rd-head-acts')?.hidden, false, row.name);
+    } else {
+      assert.deepEqual(p.headButtons(), [], `${row.name}: none in the head`);
+    }
+    if (row.open) assert.ok(p.line(Number(row.open.slice(4))).contains(p.primaries()[0]), `${row.name}: inside the stop line`);
+    assert.equal(p.root.querySelectorAll('.gpage-bar .btn-primary').length, 0, `${row.name}: none in the page bar`);
+    assert.equal(p.root.querySelector('.gpage-markship'), null, row.name);
+  }
+});
+
+test('overview head: the state word and detail are the next step\'s ("Needs you · Mark 2 requirements", "Ready to ship")', () => {
+  const p = nsPage();
+  for (const [name, view, word, detail, state] of [
+    ['marks', NS_TABLE[2].view(), 'Needs you', 'Mark 2 requirements', 'needs-you'],
+    ['notes', NS_TABLE[3].view(), 'Needs you', 'Answer 1 note', 'needs-you'],
+    ['ready', NS_TABLE[4].view(), 'Ready to ship', 'Create 3 PRs', 'ready'],
+    ['stopped', NS_TABLE[5].view(), 'Needs you', 'Run 3 stopped', 'needs-you'],
+  ]) {
+    p.paint(view);
+    assert.deepEqual([p.word(), p.detail(), p.state()], [word, detail, state], name);
+  }
+});
+
+test('overview head: the main button survives a repaint with its focus, and a press hands the step to the host', () => {
+  const p = nsPage();
+  p.paint(NS_TABLE[2].view());
+  const [main] = p.headButtons();
+  assert.ok(main, 'the head holds its main');
+  main.focus();
+  p.paint(NS_TABLE[2].view());
+  assert.equal(p.headButtons()[0], main, 'the same node');
+  assert.equal(p.doc.activeElement, main);
+  main.click();
+  assert.deepEqual(p.pressed.map(([step, btn]) => [step.main.go, btn === main]), [['mark', true]]);
+});
+
+test('overview head: closing the opened stop brings the head\'s main back', () => {
+  const p = nsPage();
+  p.paint(NS_TABLE[5].view());
+  p.open('run-3');
+  assert.deepEqual(p.headButtons(), []);
+  p.line(3).querySelector('button.chat-rc-stop-line').click();
+  assert.deepEqual(p.headButtons().map((b) => b.textContent), ['Resume run 3']);
+  assert.deepEqual(p.primaries().length, 1);
+});
+
+test('overview head: while the Re-plan the rest Split is mounted, the head reads that card\'s title and holds no button', () => {
+  const p = nsPage();
+  const view = nsView(['done', 'scheduled'], NS.replan, { slot: (slot, primary) => {
+    slot.dataset.stopTitle = 'Your turn: approve 3 runs';            // the person's edits left 3 runs; the server asked 4
+    slot.innerHTML = `<div class="qpanel">${primary('Start 3 runs, one after another')}</div>`; } });
+  p.paint(view);
+  assert.deepEqual([p.word(), p.detail()], ['Needs you', 'Approve 3 runs']);
+  assert.deepEqual(p.headButtons(), []);
+  assert.deepEqual(p.primaries().map((b) => b.textContent), ['Start 3 runs, one after another']);
+  // The card gone, the head reads the server's step again and holds its main.
+  p.paint({ ...view, slot: null });
+  assert.equal(p.detail(), 'Approve 4 runs');
+  assert.deepEqual(p.headButtons().map((b) => b.textContent), ['Start 4 runs, one after another']);
+});
+
+test('overview head: no button in any state while Worca works or the feature is paused; paused reads "Paused" and Resume is a plain bar button', () => {
+  for (const st of OV_STATES) {
+    const p = nsPage();
+    p.paint(ovView(st, { next: st.name === 'paused' ? NS.paused : NS.working }));
+    assert.deepEqual(p.headButtons(), [], st.name);
+    assert.equal(p.root.querySelectorAll('.gpage-bar .btn-primary').length, 0, st.name);
+    assert.equal(p.root.querySelector('.gpage-markship'), null, st.name);
+    assert.ok(p.word(), `${st.name}: the state word`);
+  }
+  const p = nsPage();
+  p.paint(nsView([...OV_DONE3, 'paused', 'scheduled'], NS.paused));
+  assert.deepEqual([p.word(), p.state()], ['Paused', 'paused']);
+  assert.deepEqual(p.primaries(), []);
+  assert.deepEqual(p.bar().filter((b) => b.dataset.modelAction === 'resume').map((b) => [b.textContent, b.classList.contains('btn-primary')]),
+    [['Resume', false]]);
+});
+
+test('overview head: the step\'s word keeps the Overview card\'s run bar as it was (hidden while paused, shown while a run goes)', () => {
+  const barHidden = (view) => { const p = nsPage(); p.paint(view); return p.root.querySelector('.gpage-card .run-status-bar')?.hidden ?? null; };
+  for (const [runs, next] of [[[...OV_DONE3, 'paused', 'scheduled'], NS.paused], [[...OV_DONE3, 'working', 'scheduled'], NS.working]]) {
+    const { next: _, ...without } = nsView(runs, next);
+    assert.equal(barHidden(nsView(runs, next)), barHidden(without), next.kind);
+  }
+  assert.equal(barHidden(nsView([...OV_DONE3, 'paused', 'scheduled'], NS.paused)), true, 'paused: hidden');
+});
+
+test('overview head: a head that had a main loses it when Worca goes back to work', () => {
+  const p = nsPage();
+  p.paint(NS_TABLE[2].view());
+  assert.equal(p.headButtons().length, 1);
+  p.paint(nsView([...OV_DONE3, 'working', 'scheduled'], NS.working));
+  assert.deepEqual(p.headButtons(), []);
+});
+
+test('page bar: the action the head\'s main already does is not drawn twice (a stopped run\'s Resume, a held run\'s Start)', () => {
+  const p = nsPage();
+  const actions = () => p.bar().map((b) => b.dataset.modelAction);
+  p.paint(nsView(['done', 'paused'], NS.paused));
+  assert.ok(actions().includes('resume'), 'the control: the bar offers Resume');
+  p.paint(nsView(['done', 'paused'], NS.stopped));
+  assert.equal(actions().includes('resume'), false, `a stopped run's Resume is the head's: ${actions().join()}`);
+  p.paint(nsView(['done', 'scheduled'], NS.working));
+  assert.ok(actions().includes('start-now'), 'the control: the bar offers Start now');
+  p.paint(nsView(['done', 'scheduled'], NS.held));
+  assert.equal(actions().includes('start-now'), false, `a held run's Start is the head's: ${actions().join()}`);
+  assert.deepEqual(p.headButtons().map((b) => b.textContent), ['Start run 2 now']);
+});
+
+test('overview head: outside the feature layout `next` is ignored: today\'s head and bar', () => {
+  const p = nsPage();
+  p.paint(nsView(NS_ASKING, NS.marks, { requirements: false }));
+  assert.equal(p.root.querySelector('[data-act="next-main"]'), null);
+  assert.deepEqual(p.bar().map((b) => b.dataset.modelAction), ['answer'], 'today\'s bar Answer');
 });
 
 test('overview head: a head painted outside the layout is emptied when the layout comes on, and painted again when it goes', () => {
@@ -1499,20 +1669,20 @@ test('layout off (flag off, an unmarked feature, a user group): no label rows, n
   }
 });
 
-/** The bar at checkpoint ddd47b1f8: its children, and the model buttons as [id, text, hidden]. */
-const OV_BAR = (stopShown, markShip = false) => ['btn btn-sm btn-quiet btn-icon gpage-back', 'rd-crumbs', 'gpage-spacer',
-  ...(markShip ? ['btn btn-primary gpage-markship'] : []), 'gpage-actions', `btn btn-danger gpage-stop${stopShown ? '' : ' [hidden]'}`,
-  'btn btn-quiet btn-icon gpage-more'];
+/** The feature layout's bar: its children, and the model buttons as [id, text, hidden]. One next step (D8): no Mark and
+ *  ship and no Answer; the head's main stands for them. */
+const OV_BAR = (stopShown) => ['btn btn-sm btn-quiet btn-icon gpage-back', 'rd-crumbs', 'gpage-spacer',
+  'gpage-actions', `btn btn-danger gpage-stop${stopShown ? '' : ' [hidden]'}`, 'btn btn-quiet btn-icon gpage-more'];
 const OV_BARS = {
   working: { bar: OV_BAR(true), buttons: [['pause', 'Pause', false]] },
-  'needs you': { bar: OV_BAR(true), buttons: [['answer', 'Answer', false]] },
+  'needs you': { bar: OV_BAR(true), buttons: [] },
   paused: { bar: OV_BAR(true), buttons: [['resume', 'Resume', false]] },
   verifying: { bar: OV_BAR(false), buttons: [] },
-  'ready, marks open': { bar: OV_BAR(false, true), buttons: [] },
+  'ready, marks open': { bar: OV_BAR(false), buttons: [] },
   ready: { bar: OV_BAR(false), buttons: [] },
   'in review': { bar: OV_BAR(false), buttons: [] },
 };
-test('page bar: the buttons equal the checkpoint\'s per state', () => {
+test('page bar: its buttons per state, and no primary in any', () => {
   for (const st of OV_STATES) {
     const { root } = s6Root();
     paintGroupPage(root, ovView(st), ovHeadDeps([]));
@@ -1520,6 +1690,7 @@ test('page bar: the buttons equal the checkpoint\'s per state', () => {
       bar: [...root.querySelectorAll('.gpage-bar > *')].map((c) => `${c.className}${c.hidden ? ' [hidden]' : ''}`),
       buttons: [...root.querySelectorAll('.gpage-actions [data-model-action]')].map((b) => [b.dataset.modelAction, b.textContent, b.hidden]),
     }, OV_BARS[st.name], st.name);
+    assert.equal(root.querySelectorAll('.gpage-bar .btn-primary').length, 0, `${st.name}: no primary in the bar`);
   }
 });
 

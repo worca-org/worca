@@ -10,7 +10,7 @@ import { SIXTEEN_RUN_LINKS } from './helpers/shape-sixteen-runs.mjs';
 import { applyFlags } from '../ui/public/flags.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { _resetAnswerer } from '../ui/public/answerer.mjs';
-import { featureOf, routeRows, labelValue } from './helpers/shape-overview-card.mjs';
+import { featureOf, routeRows, labelValue, visiblePrimaries } from './helpers/shape-overview-card.mjs';
 
 const member = (i) => ({ position: i, title: `Slice ${i}`, pipelineId: `p${i}`, ticketId: null, status: 'done', pr: null, ticket: null, adhoc: false, after: null });
 const GROUPS = { groups: [
@@ -1303,7 +1303,8 @@ const s6History = (n) => S6_RUNS(n).map((i) => ({ id: `p${i}`, projectKey: 'acme
 
 async function s6Open({ n = 6, feature = () => json(s6Feature({ n })), groups = s6Groups(n), hash = 'feature/feat_1', flag = true, level = '' } = {}) {
   const { ctx, calls } = await d3Boot({ flag, groups, feature,
-    extra: (url) => (url.startsWith('/api/history') ? json({ pipelines: s6History(n) }) : null) });
+    extra: (url) => (url.startsWith('/api/history') ? json({ pipelines: s6History(n) })
+      : url.startsWith('/api/pr/remotes') ? json({ ok: true, chain: ['main'], remotes: [], defaults: {} }) : null) });
   const doc = ctx.window.document;
   if (level) { doc.documentElement.dataset.level = level; doc.dispatchEvent(new ctx.window.Event('worca:level')); }
   const scrolls = [];
@@ -1322,13 +1323,33 @@ const s6CostRows = (p) => [...p.gp().querySelectorAll('.gpage-panel[data-tab="co
   .map((r) => [r.querySelector('td[data-label="Run"]').textContent, r.querySelector('td[data-label="Cost"]').textContent]);
 const s6Foot = (p) => p.q('.gpage-panel[data-tab="cost"] .gpage-cost tfoot')?.textContent;
 const s6Card = (p) => p.q('.gpage-panel[data-tab="requirements"] [data-ship-card]');
-const s6Button = (p) => p.q('.gpage-bar .gpage-markship');
+// One next step per feature (R-po-5): the head's main, and the reader's step as the server sends it in both wordings.
+const headMain = (p) => p.q('.gpage-card .rd-sheet-head [data-act="next-main"]');
+const nxWord = (p) => p.q('.gpage-card .run-status-word')?.textContent;
+const nxDetail = (p) => p.q('.gpage-card .run-status-detail')?.textContent;
+const nxReader = (kind, key, word, title, main = null) => ({ kind, key, word, title,
+  detail: title ? title.replace(/^Your turn: /, '').replace(/^./, (c) => c.toUpperCase()) : null, main, offReason: null });
+const nx = (technical, plain = technical) => ({ kind: technical.kind, key: technical.key, technical, plain });
+const nxShip = (title, label, go, word = 'Needs you') => nxReader('ship', 'ship', word, title, { label, value: go, go, run: null });
+const NX_ONE_MARK = nx(nxShip('Your turn: mark 1 requirement', 'Mark 1 requirement', 'mark'));
+const NX_STOPPED = nxReader('stop', 'run-3', 'Needs you', 'Your turn: run 3 stopped', { label: 'Resume run 3', value: 'resume', go: 'act', run: 3 });
+const nxPosts = (ctx) => ctx.calls.filter((c) => c.opts.method === 'POST' && c.url.startsWith('/api/shape/')).map((c) => c.url);
+/** A ready 6-run feature whose first confirmed row is marked and whose next 2 wait: R-comp-1 is the first open mark. */
+const nxMarksFeature = () => {
+  const base = s6Ledger(6, 'waiting');
+  const waiting = base.confirmed[0];
+  const smallRuns = { ...base, waiting: ['R-comp-1', 'R-ux-2'], confirmed: [
+    { ...waiting, id: 'R-po-9', state: 'confirmed', mark: 'met', shown: { ...waiting.shown, word: 'met', text: 'confirmed by a person · met', mark: 'check' } },
+    waiting, { ...waiting, id: 'R-ux-2' }] };
+  return s6Feature({ ship: { smallRuns }, over: { next: nx(nxShip('Your turn: mark 2 requirements', 'Mark 2 requirements', 'mark')) } });
+};
 const s6Lines = (p) => [...p.gp().querySelectorAll('.gpage-panel[data-tab="logs"] ol.shape-feature-log .chat-rc-log-text')].map((x) => x.textContent);
 
-test('R-ux-3 example: a feature with an open mark shows the five tabs and "Mark and ship"; the button opens Requirements at the Ship card; Cost lists 6 runs plus 2 Verifier rounds and a total equal to their sum; Log holds today\'s log lines and the step log', async () => {
-  const p = await s6Open();
+test('R-ux-3 example: a feature with an open mark shows the five tabs and "Mark 1 requirement" in the status head; the button opens Requirements at the first open mark; Cost lists 6 runs plus 2 Verifier rounds and a total equal to their sum; Log holds today\'s log lines and the step log', async () => {
+  const p = await s6Open({ feature: () => json(s6Feature({ over: { next: NX_ONE_MARK } })) });
   assert.deepEqual(s6Shown(p.gp()), S6_TABS);
-  assert.equal(s6Button(p)?.textContent, 'Mark and ship');
+  assert.equal(headMain(p)?.textContent, 'Mark 1 requirement');
+  assert.equal(p.q('.gpage-markship'), null);
   await p.go('feature/feat_1/cost');
   assert.equal(s6Selected(p.gp()), 'cost');
   const rows = s6CostRows(p);
@@ -1349,12 +1370,12 @@ test('R-ux-3 example: a feature with an open mark shows the five tabs and "Mark 
   assert.deepEqual(s6Lines(p), ['Split into 6 runs', 'Plan approved']);
   assert.ok(logs.querySelector('ul.gpage-logs').compareDocumentPosition(list) & p.ctx.window.Node.DOCUMENT_POSITION_FOLLOWING);
   await p.go('feature/feat_1');
-  s6Button(p).click();
+  headMain(p).click();
   await p.ctx.settle(12);
   assert.equal(p.ctx.window.location.hash, '#feature/feat_1/requirements');
   assert.equal(s6Selected(p.gp()), 'requirements');
   assert.ok(s6Card(p), 'the Ship card is in Requirements');
-  assert.equal(p.doc.activeElement, s6Card(p));
+  assert.equal(p.doc.activeElement, s6Card(p).querySelector('[data-act="ship-mark-R-comp-1-met"]'));
 });
 
 test('R-arch-2 example: 5 runs at $2, a Verifier round at $1 and a failed round at $0.50 read $11.50 on the Cost tab, the Overview\'s cost tile and the group row', async () => {
@@ -1374,43 +1395,157 @@ test('R-arch-2 example: 5 runs at $2, a Verifier round at $1 and a failed round 
   assert.equal(p.doc.querySelector('.runs-item[data-row-key="chain:feat_1"] > a.runs-row .runs-cost')?.textContent, '$11.50');
 });
 
-test('R-ux-3: Mark and ship opens Requirements with the Ship card first, scrolled into view and focused; a second click on Requirements does it again', async () => {
-  const p = await s6Open();
-  const b = s6Button(p);
-  assert.ok(b, 'Mark and ship shows with an open mark');
+test('R-qa-8: "Mark 2 requirements" opens Requirements, scrolls the Ship card into view, focuses the first open mark\'s control and posts nothing; a second press does it again', async () => {
+  const p = await s6Open({ feature: () => json(nxMarksFeature()) });
+  const b = headMain(p);
+  assert.ok(b, 'the status head holds the one main');
+  assert.equal(b.textContent, 'Mark 2 requirements');
   assert.ok(b.classList.contains('btn-primary'));
+  assert.deepEqual([nxWord(p), nxDetail(p)], ['Needs you', 'Mark 2 requirements']);
   b.click();
   await p.ctx.settle(12);
   assert.equal(p.ctx.window.location.hash, '#feature/feat_1/requirements');
   const card = s6Card(p);
   assert.ok(card);
   assert.equal(card.closest('[hidden]'), null, 'on screen');
-  assert.equal(card.getAttribute('tabindex'), '-1');
-  assert.equal(p.doc.activeElement, card);
+  const first = () => s6Card(p).querySelector('[data-act="ship-mark-R-comp-1-met"]');
+  assert.equal(p.doc.activeElement, first(), `focus is on ${p.doc.activeElement.outerHTML.slice(0, 120)}`);
   assert.deepEqual(p.scrolls.filter((x) => x.node === card).map((x) => x.arg), [{ block: 'start' }]);
   const panel = p.q('.gpage-panel[data-tab="requirements"]');
   assert.equal(panel.firstElementChild, p.q('.gpage-overview'));
   assert.equal(panel.firstElementChild.querySelector('.shape-feature').firstElementChild, card, 'the Ship card is the panel\'s first element');
   assert.ok(card.compareDocumentPosition(panel.querySelector('.shape-feature-reqs')) & p.ctx.window.Node.DOCUMENT_POSITION_FOLLOWING, 'above the requirement folds');
-  assert.equal(panel.querySelector('ol.shape-feature-log'), null, 'the step log moved to Log');
-  // Already on Requirements: the hash stays and the card takes the focus again.
-  s6Button(p).focus();
-  s6Button(p).click();
+  await p.go('feature/feat_1');
+  headMain(p).focus();
+  headMain(p).click();
   await p.ctx.settle(12);
-  assert.equal(p.ctx.window.location.hash, '#feature/feat_1/requirements');
-  assert.equal(p.doc.activeElement, s6Card(p));
+  assert.equal(p.doc.activeElement, first());
   assert.equal(p.scrolls.filter((x) => x.node === s6Card(p)).length, 2);
+  assert.deepEqual(nxPosts(p.ctx), [], 'no POST');
 });
 
-test('R-ux-3: the header keeps what it has today beside Mark and ship', async () => {
-  const p = await s6Open();
-  const b = s6Button(p);
-  assert.ok(b);
-  assert.equal(b.nextElementSibling, p.q('.gpage-bar > .gpage-actions'));
+test('R-po-5 example: with 2 marks open the Runs list row reads "Your turn: mark 2 requirements · {its time} · worca-cc", the head "Needs you · Mark 2 requirements", and the button focuses the first open mark', async () => {
+  const feature = nxMarksFeature();
+  const base = s6Groups(6);
+  const groups = { groups: [{ ...base.groups[0], next: feature.next }, base.groups[1]] };
+  const ran = new Date();
+  ran.setHours(0, 5, 0, 0);                            // today, so the row's own time is the clock: 00:05
+  const saved = s6History(6).map((h) => ({ ...h, projectName: 'worca-cc', mtime: ran.getTime() }));
+  const { ctx } = await d3Boot({ feature: () => json(feature), groups, extra: (url) => (url.startsWith('/api/history') ? json({ pipelines: saved }) : null) });
+  ctx.go('feature/feat_1');
+  await ctx.settle(12);
+  const p = { q: (sel) => pageOf(ctx).querySelector(sel) };
+  const row = ctx.window.document.querySelector('.runs-item[data-row-key="chain:feat_1"] > a.runs-row > .runs-row-sub');
+  assert.equal(row?.textContent, 'Your turn: mark 2 requirements · 00:05 · worca-cc');
+  assert.deepEqual([nxWord(p), nxDetail(p), headMain(p)?.textContent], ['Needs you', 'Mark 2 requirements', 'Mark 2 requirements']);
+  headMain(p).click();
+  await ctx.settle(12);
+  assert.equal(ctx.window.document.activeElement, p.q('[data-ship-card] [data-act="ship-mark-R-comp-1-met"]'));
+});
+
+test('R-qa-8: "Answer 1 note" opens Requirements and focuses the first unanswered note\'s control, posting nothing', async () => {
+  const findings = { items: [{ id: 'note-1', text: 'the import test takes 40 s', ack: { by: 'ann', at: '2026-11-27T14:02:00.000Z' } },
+    { id: 'note-2', text: 'the export has no retry', ack: null }], checkAt: '2026-11-27T10:00:00.000Z', open: 1 };
+  const smallRuns = { ...s6Ledger(6, 'confirmed'), findings, blocked: true, reason: "Acknowledge the Verifier's note to ship" };
+  const next = nx(nxShip('Your turn: answer 1 note', 'Answer 1 note', 'answer'));
+  const p = await s6Open({ feature: () => json(s6Feature({ ship: { smallRuns }, over: { next } })) });
+  assert.equal(headMain(p)?.textContent, 'Answer 1 note');
+  headMain(p).click();
+  await p.ctx.settle(12);
+  assert.equal(p.ctx.window.location.hash, '#feature/feat_1/requirements');
+  assert.equal(p.doc.activeElement, s6Card(p)?.querySelector('[data-act="ship-ack-note-2"]'));
+  assert.deepEqual(nxPosts(p.ctx), [], 'no POST');
+});
+
+test('ship ready: the head reads "Ready to ship · Create 6 PRs" and opens the Create PR dialog, posting nothing', async () => {
+  const next = nx(nxShip('Your turn: create 6 PRs', 'Create 6 PRs', 'create', 'Ready to ship'));
+  const p = await s6Open({ feature: () => json(s6Feature({ state: 'confirmed', over: { next } })) });
+  p.ctx.calls.length = 0;
+  assert.deepEqual([nxWord(p), nxDetail(p), headMain(p)?.textContent], ['Ready to ship', 'Create 6 PRs', 'Create 6 PRs']);
+  headMain(p).focus();
+  headMain(p).click();
+  await p.ctx.settle(12);
+  const modal = p.doc.getElementById('shipit-modal');
+  assert.equal(modal.classList.contains('hidden'), false, 'the Create PR dialog is open');
+  assert.deepEqual(nxPosts(p.ctx), [], 'no POST');
+});
+
+test('a stopped run 3: the head\'s "Resume run 3" posts the feature resume for run 3; a refusal shows its text in the head and changes nothing else', async () => {
+  for (const refused of [false, true]) {
+    const posts = [];
+    const feature = { ...s7Feature([s7Ask(3, true)]), total: 3, done: 2, open: true, halted: { index: 3, state: 'error', waiting: [] },
+      slices: [s12Slice(1, 'done'), s12Slice(2, 'done'), s12Slice(3, 'error')], next: nx(NX_STOPPED) };
+    const groups = { groups: [{ ...GROUPS.groups[0], smallRuns: true, members: [1, 2, 3].map((i) => ({ ...d3Member(i), status: i === 3 ? 'error' : 'done' })) }] };
+    const { ctx } = await d3Boot({ feature: () => json(feature), groups, extra: (url, o) => {
+      if (!o || o.method !== 'POST' || !url.startsWith('/api/shape/features/')) return null;
+      posts.push({ url, body: JSON.parse(o.body) });
+      return refused ? json({ error: 'Run 3 is already going' }, 409) : json({ ok: true });
+    } });
+    ctx.go('feature/feat_1');
+    await ctx.settle(12);
+    const p = { q: (sel) => pageOf(ctx).querySelector(sel) };
+    assert.equal(headMain(p)?.textContent, 'Resume run 3');
+    headMain(p).click();
+    await ctx.settle(12);
+    assert.deepEqual(posts, [{ url: '/api/shape/features/feat_1/resume', body: { index: 3 } }], `refused ${refused}`);
+    const alert = p.q('.gpage-card .rd-sheet-head [role="alert"]');
+    if (refused) assert.match(alert?.textContent || '', /Run 3 is already going/);
+    else assert.equal(alert?.textContent || '', '');
+    assert.equal(ctx.window.location.hash, '#feature/feat_1');
+  }
+});
+
+const NX_P_STOP = { ...P_STOP, id: 'q2' };
+test('R-arch-11: a plan check\'s head press opens its line and focuses the stop\'s own main, posting nothing; one primary before and after', async () => {
+  const next = nx(nxReader('stop', 'run-2', 'Needs you', 'Your turn: run 2\'s plan failed 5 of 8 checks',
+    { label: 'Re-plan run 2 for the 5 failed checks', value: 'revise', go: 'stop', run: 2 }));
+  const p = await s12Open({ states: { 1: 'done', 2: 'questions', 3: 'running' }, question: () => NX_P_STOP, over: { next } });
+  const primaries = () => [...visiblePrimaries(p.gp().querySelector('.gpage-panel[data-tab="runs"]')), ...visiblePrimaries(p.gp().querySelector('.gpage-bar'))];
+  const head = () => headMain({ q: (sel) => p.gp().querySelector(sel) });
+  assert.equal(head()?.textContent, 'Re-plan run 2 for the 5 failed checks');
+  assert.deepEqual(primaries(), [head()], 'closed: the head\'s is the one primary');
+  head().click();
+  await p.ctx.settle(12);
+  assert.equal(p.line(2).querySelector('button.chat-rc-stop-line').getAttribute('aria-expanded'), 'true');
+  const main = p.line(2).querySelector('.stopa-main');
+  assert.ok(main, 'the opened stop has its main');
+  assert.equal(p.doc.activeElement, main, `focus is on ${p.doc.activeElement.tagName}.${p.doc.activeElement.className}`);
+  assert.equal(head(), null, 'the head gives its main up while the stop is open');
+  assert.deepEqual(primaries(), [main]);
+  assert.deepEqual(p.posts, [], 'no POST');
+  await p.press(2);                                    // closed again
+  assert.deepEqual(primaries(), [head()], 'and the head has it back');
+});
+
+test('a plain-wording lead: the head reads the plain step and main', async () => {
+  try {
+    _resetAnswerer();
+    const next = nx(NX_STOPPED, nxReader('stop', 'run-3', 'Needs you', 'Your turn: Slice 3 stopped', { label: 'Resume the run', value: 'resume', go: 'act', run: 3 }));
+    const feature = { ...s7Feature([s7Ask(3, true)]), total: 3, done: 2, open: true, halted: { index: 3, state: 'error', waiting: [] },
+      slices: [s12Slice(1, 'done'), s12Slice(2, 'done'), s12Slice(3, 'error')], next };
+    const groups = { groups: [{ ...GROUPS.groups[0], smallRuns: true, members: [1, 2, 3].map((i) => ({ ...d3Member(i), status: i === 3 ? 'error' : 'done' })) }] };
+    const { ctx } = await d3Boot({ feature: () => json(feature), groups, extra: (url) => (url.startsWith('/api/answerer') ? json({ lead: 'product' }) : null) });
+    ctx.go('feature/feat_1');
+    await ctx.settle(16);
+    const p = { q: (sel) => pageOf(ctx).querySelector(sel) };
+    assert.deepEqual([nxDetail(p), headMain(p)?.textContent], ['Slice 3 stopped', 'Resume the run']);
+  } finally { _resetAnswerer(); }
+});
+
+test('flag off: a feature that carries a next step still has no button in the status head', async () => {
+  const p = await s6Open({ flag: false, feature: () => json(nxMarksFeature()) });
+  assert.equal(p.q('[data-act="next-main"]'), null);
+  assert.equal(p.q('.gpage-markship'), null);
+});
+
+test('R-ux-3: the header keeps what it has today, with no Mark and ship and no primary', async () => {
+  const p = await s6Open({ feature: () => json(nxMarksFeature()) });
+  assert.equal(p.q('.gpage-markship'), null);
+  assert.equal(p.gp().querySelectorAll('.gpage-bar .btn-primary').length, 0);
   for (const kept of ['.gpage-back', '.rd-crumbs', '.gpage-stop', '.gpage-more']) assert.ok(p.q(`.gpage-bar > ${kept}`), kept);
   assert.equal(p.q('.gpage-more').hidden, false);
-  assert.deepEqual(headControls(p.ctx), [], 'Overview card: no button in the status head');
-  assert.equal(prRowText(p.ctx), 'Opens after your 1 mark');
+  assert.deepEqual(headControls(p.ctx), [headMain(p)], 'the status head holds the one main and nothing else');
+  assert.equal(prRowText(p.ctx), 'Opens after your 2 marks');
   // The label rows (Goal, Effort, Requirements) are their own block; the tiles stand for the Runs and Total cost rows.
   assert.deepEqual([...p.gp().querySelectorAll('.gpage-card > .rd-kv:not(.gpage-labels) > .rd-kv-row:not([hidden]) .rd-kv-k')].map((x) => x.textContent).filter((x) => x !== 'Project'),
     []);
@@ -1434,16 +1569,19 @@ test('R-ux-3: no open mark, no Mark and ship: every mark made, the Verifier not 
   }
 });
 
-test('R-ux-3: Mark and ship goes with the last mark, and a focused button hands the focus to the selected tab', async () => {
-  let state = 'waiting';
-  const p = await s6Open({ feature: () => json(s6Feature({ state })) });
-  assert.ok(s6Button(p));
-  s6Button(p).focus();
-  state = 'confirmed';
+test('the head\'s main follows the step: the last mark made turns it into Create PRs, and Worca at work takes it away', async () => {
+  let feature = nxMarksFeature();
+  const p = await s6Open({ feature: () => json(feature) });
+  assert.equal(headMain(p)?.textContent, 'Mark 2 requirements');
+  feature = s6Feature({ state: 'confirmed', over: { next: nx(nxShip('Your turn: create 6 PRs', 'Create 6 PRs', 'create', 'Ready to ship')) } });
   p.ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
   await p.ctx.settle(12);
+  assert.deepEqual([headMain(p)?.textContent, nxWord(p)], ['Create 6 PRs', 'Ready to ship']);
+  feature = s6Feature({ state: 'confirmed', over: { next: nx(nxReader('working', null, null, null)) } });
+  p.ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
+  await p.ctx.settle(12);
+  assert.equal(headMain(p), null);
   assert.equal(p.q('.gpage-markship'), null);
-  assert.equal(p.doc.activeElement, p.q('.rd-tab[data-tab="runs"]'));
 });
 
 test('R-ux-3: Simple and Advanced show the same five tabs; Log holds the step log and no Open logs row', async () => {
@@ -1451,7 +1589,8 @@ test('R-ux-3: Simple and Advanced show the same five tabs; Log holds the step lo
     const p = await s6Open({ level, hash: 'feature/feat_1/logs' });
     assert.deepEqual(s6Shown(p.gp()), S6_TABS, level);
     assert.equal(s6Selected(p.gp()), 'logs', level);
-    assert.ok(s6Button(p), `${level}: Mark and ship`);
+    assert.equal(headMain(p)?.textContent ?? null, null, `${level}: no step, no main`);
+    assert.equal(p.q('.gpage-markship'), null, level);
     assert.equal(p.q('.gpage-panel[data-tab="logs"] ul.gpage-logs').hidden, true, level);
     assert.deepEqual(s6Lines(p), ['Split into 6 runs', 'Plan approved'], level);
   }
@@ -1974,24 +2113,18 @@ test('R-po-1: the other tab addresses select the same tabs, and the status card 
   }
 });
 
-test('R-po-1: the bar\'s Answer on any other tab selects Overview and focuses the question in the status card', async () => {
+test('R-po-1: on every tab of the layout the bar draws no Answer, and the question stays in the status card on Overview', async () => {
   for (const tab of ['requirements', 'decisions', 'cost', 'logs']) {
     const p = await s6Open({ feature: () => json(D3_FEATURE('being built')), groups: smallGroups(), hash: `feature/feat_1/${tab}` });
     p.ctx.dispatch({ type: 'hello', runs: [stopRun(S12_CLARIFY)] });
     await p.ctx.settle(12);
-    const answer = p.q('.gpage-actions [data-model-action="answer"]');
-    assert.ok(answer && !answer.hidden, `${tab}: the fixture: the bar offers Answer`);
     assert.ok(p.q('.gpage-card .gpage-question .qpanel'), `${tab}: the fixture: the card asks the question`);
     assert.equal(s6Selected(p.gp()), tab);
-    answer.focus();
-    answer.click();
-    await p.ctx.settle(10);
-    assert.equal(p.ctx.window.location.hash, '#feature/feat_1', tab);
-    assert.equal(s6Selected(p.gp()), 'runs', tab);
-    assert.equal(p.q('.gpage-panel[data-tab="runs"]').hidden, false, tab);
+    assert.deepEqual(shownButtons(p.q('.gpage-actions')).filter((b) => b.dataset.modelAction === 'answer'), [], tab);
+    assert.equal(p.gp().querySelectorAll('.gpage-bar .btn-primary').length, 0, tab);
+    await p.go('feature/feat_1');
     const slot = p.q('.gpage-panel[data-tab="runs"] > .gpage-card .gpage-question');
-    assert.ok(slot && slot.contains(p.doc.activeElement),
-      `${tab}: focus is on ${p.doc.activeElement.tagName}.${p.doc.activeElement.className}`);
+    assert.ok(slot && !slot.hidden && slot.querySelector('.qpanel'), `${tab}: the question on Overview`);
   }
 });
 

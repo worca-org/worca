@@ -298,6 +298,7 @@ function renderStopCard(panel, pq, deps) {
   // A held answer is one finished-step row (the feature card's step log row), with no head, chip or box: the row's
   // own text is the only "Run 8" in the stop's area (owner review d0ab08b1b).
   const held = deps.held && stop.options.find((o) => o.value === deps.held.value);
+  markStopTitle(panel, desc && !held ? desc.title : null);
   if (held) {
     const log = doc.createElement('ol');
     log.className = 'chat-rc-log';
@@ -424,10 +425,19 @@ function renderDescribedStop(panel, pq, deps, desc) {
   panel.append(err, renderStopActions(doc, desc, { onMain: answer(desc.main), onOther: answer(desc.other) }));
 }
 
+/** Slice 11 (D7): the question host carries the described title it paints (`data-stop-title`), so the status head above
+ *  it says the same; null takes it away. */
+export function markStopTitle(panel, title) {
+  const host = panel && panel.parentElement;
+  if (!host) return;
+  if (title) host.dataset.stopTitle = title; else delete host.dataset.stopTitle;
+}
+
 /** Gate (cycle limit). deps: { doc, title, chip, wireCopy, tagLevel(el, level), submit, readOnly?, runPage?, findings?, held?, pick?, refused? }. A small runs
  *  stop (`pq.stop`, a gate or a plan ask) draws as renderStopCard. */
 export function renderGateCard(panel, pq, deps) {
   if (pq && pq.stop) return renderStopCard(panel, pq, deps);
+  markStopTitle(panel, null);
   const { doc } = deps;
   const issues = Array.isArray(pq.issues) ? pq.issues : [];
   panel.appendChild(stepHead(doc, deps.title, deps.chip));

@@ -326,10 +326,13 @@ test('design system lists .shipit-prs-carried and .ask-shipcard-carried', () => 
   assert.deepEqual(missing(flat(read('design-system.md')), ['.shipit-prs-carried', '.shipit-prs-kept', '.ask-shipcard-carried']), []);
 });
 
-// Feature page slice 6 (R-ux-3, R-arch-2): the five tabs, Mark and ship, and the Cost tab with the Verifier.
-test('feature page guide: the five tabs in order, the Ship card on Requirements, the step log in Log, and Mark and ship', () => {
+// Feature page slice 6 (R-ux-3, R-arch-2): the five tabs and the Cost tab with the Verifier. One next step per feature:
+// "Mark {n} requirements" in the status head stands where "Mark and ship" was.
+test('feature page guide: the five tabs in order, the Ship card on Requirements, the step log in Log, and Mark {n} requirements in the status head', () => {
   const doc = flat(read('shape-it-first.md'));
-  assert.deepEqual(missing(doc, [/Overview, Requirements, Decisions, Cost(?:,| and) Log\b/, 'Mark and ship',
+  assert.doesNotMatch(doc, /Mark and ship/);
+  assert.deepEqual(missing(doc, [/Overview, Requirements, Decisions, Cost(?:,| and) Log\b/,
+    /status head[^.]*Mark (?:\{n\}|\d+) requirements|Mark (?:\{n\}|\d+) requirements[^.]*status head/i,
     /Ship card[^.]*(?:top of|first)[^.]*Requirements|Requirements[^.]*Ship card[^.]*(?:top|first)|Ship card[^.]*Requirements[^.]*(?:top|first)/i,
     /step log/i]), []);
 });
@@ -355,9 +358,10 @@ test('feature page guide: the Cost tab counts each Verifier round once and marks
   assert.deepEqual(missing(doc, [/Cost tab/i, /Verifier (?:rounds?|runs?)[^.]*\bonce\b/i, '· failed', '· stopped']), []);
 });
 
-test('design system: the feature page\'s Cost table, Mark and ship, and Log at every level', () => {
+test('design system: the feature page\'s Cost table and Log at every level, and no Mark and ship in the page bar', () => {
   const doc = flat(read('design-system.md'));
-  assert.deepEqual(missing(doc, ['Mark and ship', /\.gpage-cost|Cost table/, /\bLog\b[^.]*every (?:UI )?level/i]), []);
+  assert.deepEqual(missing(doc, [/\.gpage-cost|Cost table/, /\bLog\b[^.]*every (?:UI )?level/i]), []);
+  assert.doesNotMatch(doc, /Mark and ship|\.gpage-markship/);
 });
 
 // Slice 7 (R-ux-1, R-ux-2, R-arch-4): confirm in place.
@@ -809,18 +813,27 @@ test('overview card guide: the card\'s parts in order, the branch and Pull reque
   assert.doesNotMatch(small, /Project row and the other facts/, 'the Runs and Total cost rows are gone from this Overview');
 });
 
-test('overview card guide: the status head has no button, the Effort row says the runs and Worca\'s reason, and the PR actions sit in ⋯', () => {
+test('overview card guide: the status head has the one main button, the Effort row says the runs and Worca\'s reason, and the PR actions sit in ⋯', () => {
   const small = slices['shape-it-first.md'];
-  assert.deepEqual(missing(small, [/status head[^.]*no button/i, /Effort row[^.]*runs[^.]*reason|Effort row[^.]*reason[^.]*runs/i,
+  assert.deepEqual(missing(small, [/status head[^.]*\b(?:one|1) main\b/i, /Effort row[^.]*runs[^.]*reason|Effort row[^.]*reason[^.]*runs/i,
     /View PR[^.]*⋯|⋯[^.]*View PR/]), []);
+  assert.doesNotMatch(small, /status head has no button/i);
   assert.doesNotMatch(small, /Its head button reads/, 'the feature page\'s head has no Create PR any more');
 });
 
-test('design system: Route names the feature page\'s three rows, and Card head says its status head has no button', () => {
+test('next step guide: the Runs list bullet says the next step as text with the row\'s time and no button', () => {
+  const bullet = smallPart('The four places').split(/ - \*\*/).find((b) => /Runs list group row\*\*/.test(b)) || '';
+  assert.ok(bullet, 'the Runs list bullet');
+  assert.deepEqual(missing(bullet, [/next step|Your turn/i, /\btime\b/i, /no button/i]), []);
+});
+
+test('design system: Route names the feature page\'s three rows, and Card head says its status head holds the one main, hidden while a stop is open', () => {
   assert.deepEqual({
     route: missing(designPart('Route'), [/feature (?:page|layout)/i, /branch[^.]*Pull request[^.]*base/i]),
-    cardHead: missing(designPart('Card head'), [/feature page[^.]*no button/i]),
+    cardHead: missing(designPart('Card head'), [/feature page[^.]*\b(?:one|1) (?:main|primary)/i,
+      /hidden[^.]*stop[^.]*open|stop[^.]*open[^.]*hidden/i]),
   }, { route: [], cardHead: [] });
+  assert.doesNotMatch(designPart('Card head'), /status head has no button/i);
 });
 
 // ---- Overview roles (slice 6, R-ux-2): the role row and the narrowed runs -----------------------------------------
@@ -978,4 +991,13 @@ test('design system: Stop anatomy says the main follows the picks, and names the
   const part = designPart('Stop anatomy (checked)');
   assert.deepEqual(missing(part, [/main[^.|]{0,80}?follows[^.|]{0,40}?picks?|picks?[^.|]{0,80}?main/i, '.stop-home',
     /no buttons?/i]), []);
+});
+
+test('next step guide: the Ship rows paragraph says the summarised main in the status head and the place each opens', () => {
+  const text = DOCS['shape-it-first.md'].text();
+  const at = text.indexOf('Ship rows');
+  assert.ok(at >= 0, 'a "Ship rows" paragraph under Small runs');
+  const para = flat(text.slice(at).split(/\n\s*\n/)[0]);
+  assert.deepEqual(missing(para, [/Mark (?:\{n\}|\d+) requirements/, /Answer (?:\{k\}|\d+) notes?/, /status head/i,
+    /first open mark/i, /first (?:open|unanswered) note/i]), []);
 });

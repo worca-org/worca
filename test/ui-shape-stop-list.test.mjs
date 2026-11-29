@@ -686,3 +686,39 @@ test('D10: with no `describe` the failed line stays open, with today\'s Resume',
   assert.equal(c.row(5).querySelector('.chat-rc-stop-body').hidden, false);
   assert.equal(c.row(5).querySelector('.chat-rc-stop-resume').textContent, 'Resume');
 });
+
+// ── One next step per feature: the head's main asks which line is open, opens one, and learns of every press ─────────
+test('openStopKey and openStopLine: no line open, then run 3 once opened; onOpenChange fires once per press; an unknown key is refused', async () => {
+  const c = await described();
+  assert.equal(typeof c.mod.openStopKey, 'function', 'stop-list.mjs exports openStopKey');
+  assert.equal(typeof c.mod.openStopLine, 'function', 'stop-list.mjs exports openStopLine');
+  let changes = 0;
+  c.deps.onOpenChange = () => { changes += 1; };
+  c.paint([E2, failed(3, [])]);
+  assert.equal(c.mod.openStopKey(c.host), null);
+  assert.equal(changes, 0, 'a paint is no press');
+  assert.equal(c.mod.openStopLine(c.host, 'run-3'), true);
+  assert.equal(c.mod.openStopKey(c.host), 'run-3');
+  assert.equal(c.btn(3).getAttribute('aria-expanded'), 'true');
+  assert.equal(c.body(3).querySelector('.stopa-main')?.textContent, 'Resume run 3');
+  assert.equal(changes, 1);
+  // An open line stays open: asking again presses nothing.
+  assert.equal(c.mod.openStopLine(c.host, 'run-3'), true);
+  assert.equal(c.mod.openStopKey(c.host), 'run-3');
+  assert.equal(c.btn(3).getAttribute('aria-expanded'), 'true');
+  assert.equal(changes, 1);
+  assert.equal(c.mod.openStopLine(c.host, 'run-9'), false);
+  assert.equal(c.mod.openStopKey(c.host), 'run-3', 'the open line is kept');
+  assert.equal(changes, 1);
+});
+
+test('onOpenChange: the person\'s own presses count too, opening another line and closing it', async () => {
+  const c = await described();
+  const seen = [];
+  c.deps.onOpenChange = () => seen.push(c.mod.openStopKey(c.host));
+  c.paint([E2, failed(3, [])]);
+  c.press(2);
+  c.press(3);
+  c.press(3);
+  assert.deepEqual(seen, ['run-2', 'run-3', null]);
+});

@@ -186,6 +186,21 @@ const focusTarget = (entry) => (entry.failed && !entry.described ? entry.btn : e
  * to the line now at that position (else the last line), or to `deps.focusOut()` when no line is left.
  * @param {{paintQuestion: Function, releaseQuestion: Function, bindQuestion: Function, resume: Function, focusOut?: Function}} deps
  */
+/** Slice 11 (D7): the key of the line open in `list` (a host paintStopList painted), else null. */
+export function openStopKey(list) {
+  const state = list ? KEPT.get(list) : null;
+  return (state && state.openKey) || null;
+}
+
+/** Slice 11 (D6): opens line `key` of `list` when it is closed; false when no such line can open. */
+export function openStopLine(list, key) {
+  const state = list ? KEPT.get(list) : null;
+  const entry = state ? state.lines.get(key) : null;
+  if (!entry || (entry.failed && !entry.described)) return false;
+  if (state.openKey !== key) state.press(key);
+  return true;
+}
+
 export function paintStopList(doc, host, lines, deps) {
   let state = KEPT.get(host);
   if (!state) {
@@ -196,9 +211,12 @@ export function paintStopList(doc, host, lines, deps) {
       if (!entry || (entry.failed && !entry.described)) return;
       const was = state.openKey;
       if (was) { const open = state.lines.get(was); if (open) closeLine(open, state.deps); state.openKey = null; }
-      if (was === key) return;
-      state.openKey = key;
-      openLine(doc, entry, state.current.get(key), state.deps);
+      if (was !== key) {
+        state.openKey = key;
+        openLine(doc, entry, state.current.get(key), state.deps);
+      }
+      // Slice 11 (D7): the status head hides its main while a line is open.
+      if (typeof state.deps.onOpenChange === 'function') state.deps.onOpenChange();
     };
     KEPT.set(host, state);
   }

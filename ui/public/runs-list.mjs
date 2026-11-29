@@ -520,6 +520,9 @@ function needsWhy(row) {
   return m.state === 'failed' ? `${who} failed` : '';
 }
 
+/** One next step (R-po-5): the server's step (the reader's wording) waits on the person and has a title to say. */
+const isYourTurn = (next) => !!next && (next.kind === 'stop' || next.kind === 'ship') && !!next.title;
+
 /** §3.1 "say each thing once": the row's one status line. `section`: 'needs' | 'running' | '' (mixed). */
 export function listLine(row, { section = '', time = '' } = {}) {
   const m = row.model;
@@ -530,6 +533,14 @@ export function listLine(row, { section = '', time = '' } = {}) {
     // D5: a member's live fix round names itself: "Run 3 · Round 9 · merge dev in".
     const rd = m.current && m.current.state === 'working' ? m.current.round : null;
     const stage = rd ? and(`Round ${rd.n}`, rd.by === 'watch' ? rd.request : '') : m.current ? STAGED(m.current) : '';
+    // One next step (R-po-5, D10): a marked feature's step, said once as text with the row's own time and its project;
+    // a paused feature reads its pause, whatever an earlier run's reason line would say.
+    if (isYourTurn(row.next)) return and(row.next.title, time, row.groupName);
+    if (row.next && row.next.kind === 'paused') {
+      // The paused run, not the current one an earlier run's reason may name.
+      const pm = m.members.find((x) => x && x.state === 'paused');
+      return pm && pm !== m.current ? and('Paused', `Run ${m.members.indexOf(pm) + 1}`, STAGED(pm)) : and('Paused', p, stage);
+    }
     // Slice 11 (D7): a Verifier round that holds the group names itself, in every section.
     if (m.check) return and(m.line, time);
     if (row.needs) { const why = needsWhy(row); if (why) return why; }
@@ -632,6 +643,7 @@ export function groupRow(g, { now = Date.now() } = {}) {
   // failed puts the group in Needs you with that state's icon.
   const checks = Array.isArray(g.checks) ? g.checks.map((c) => ({ ...c, key: `check:${g.id}/${c.pipelineId}` })) : null;
   const checkNeeds = model.check && (model.state === 'needs-you' || model.state === 'failed') ? NEEDS_ICON_OF[model.state] : '';
+  const yourTurn = isYourTurn(g.next);
   return {
     kind: 'chain', groupKind: g.groupKind || 'chain', key: `chain:${g.id}`, groupId: String(g.id),
     // Run 3 (D3): every group row opens its own page in the pane; the current member's ids stay for the ⋯ and alerts.
@@ -639,7 +651,7 @@ export function groupRow(g, { now = Date.now() } = {}) {
     runId: (cur && cur.runId) || '', pipelineId: (cur && cur.pipelineId) || '', projectKey: '',
     title: String(g.title || '(untitled)'), status: '', groupKey: String(g.groupKey || ''), groupName: String(g.groupName || ''),
     // Slice 7 (D3): a feature held for your confirmation sits in Needs you too (no member asks: no icon).
-    by: '', unread: false, needs: members.some((mb) => mb.needs) || isNeedsYouHold(model.hold) || !!checkNeeds, time: '', sortMs: now, dispatchMs: firstAt, open: false,   // set by buildRunsModel (D29)
+    by: '', unread: false, needs: members.some((mb) => mb.needs) || isNeedsYouHold(model.hold) || !!checkNeeds || yourTurn, time: '', sortMs: now, dispatchMs: firstAt, open: false,   // set by buildRunsModel (D29)
     // cmpNeeds ranks by needsIcon || icon (ask, paused, fail); a group takes its most urgent member's.
     needsIcon: NEEDS_ICON.find((ic) => members.some((mb) => mb.needs && NEEDS_ICON_OF[mb.model.state] === ic)) || checkNeeds || '',
     model, count: model.count.text, members,
@@ -649,6 +661,8 @@ export function groupRow(g, { now = Date.now() } = {}) {
     planning, ...(checks ? { checks } : {}),
     // D2 (D1): a Shaper small-runs feature (the server's marker) says its cost on the row; every other group keeps dev's keys.
     ...(g.smallRuns ? { smallRuns: true } : {}),
+    // One next step (R-po-5): the feature's step in the reader's wording; a step that waits on the person needs you.
+    ...(g.next ? { next: g.next } : {}),
   };
 }
 
@@ -1094,7 +1108,8 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   const time = Number.isFinite(r.activityMs) ? rowTime(r.activityMs, now) : (r.time || '');
   // QA 3: a PR-driven member keeps the list's own line, so the model's reason line never sits next to its own chip.
   let line = level === 'member' && LIVE_MEMBER.has(r.model.state) && !r.model.prNeeds ? r.model.line : listLine(r, { section, time });
-  if (spansProjects && level === 'top' && r.groupName) line = and(line, r.groupName);
+  // A "Your turn" line already ends with the project (D10).
+  if (spansProjects && level === 'top' && r.groupName && !isYourTurn(r.next)) line = and(line, r.groupName);
   // #955: a member is one line: no state word its dot says, no project its group names, no label chips.
   if (level === 'member') line = dropLead(memberLine(r.model, line), r.kind === 'chat' ? parentWhere : '');
   // #1012: a staged member draws the four-section block, whose marks name its stage, so its line drops that word.

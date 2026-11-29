@@ -219,9 +219,8 @@ The group page's tabs (Runs, Overview, Decisions, Logs; Logs at Expert) do not f
 (flag `shaperSmallRuns`) reads Overview, Requirements, Decisions, Cost, Log instead, with the tabs directly under the
 title and the status card inside Overview as its first thing: Log is offered at every UI level there,
 because it holds the step log, while its "Open logs" rows stay Expert-only. Its Cost table (`.gpage-cost`) is the
-Table below with two columns, Run and Cost (`.num`), one row per run and the Total in `tfoot`. While a mark is open,
-**Mark and ship** (`.gpage-markship`, `.btn-primary`) is the page bar's primary, just before the bar's actions; it
-opens Requirements at the Ship card.
+Table below with two columns, Run and Cost (`.num`), one row per run and the Total in `tfoot`. Its page bar draws no
+primary: the feature's next step is the status head's one main (Card head).
 ### Filter chip
 `.filter-chip` (`aria-pressed`): 28px, 12px / 500, 1px `--line-2` border, 6px corner. Selected: `--field` fill, ink
 border, ink text. Never a solid ink fill. A count sits in `.n`. It is the only filter chip: `mv-filter`, `wfl-chip`,
@@ -566,8 +565,13 @@ chip, as the run page title (a PR fix run's fix line leads with "PR fix run"); a
 names go in the target or meta line (`.ask-mcard-target`); a title that can still grow (a run or feature name) gets
 an ellipsis and its text as a tooltip. Chips say the kind or state once; the line after a chip never repeats its word.
 
-In the feature layout (`shaperSmallRuns`, a feature started with it) the feature page's status head has no button: no
-Create PR and no View PR ▾. Create N PRs is on the Ship card, and the PR actions are in the page bar's ⋯ menu.
+In the feature layout (`shaperSmallRuns`, a feature started with it) the feature page's status head holds one main:
+the feature's next step (`ui/public/shape/next-step-main.mjs`, `button.btn.btn-primary[data-act="next-main"]`), the
+same node across repaints. It is hidden while a stop is open below it (an opened stop line, a mounted step question),
+where that stop's own main is the one primary, and absent while Worca works or the feature is paused. When off it
+carries `aria-disabled` and its reason as `title` and `aria-description`; a refusal shows in a
+`p.run-status-err[role="alert"]` beside it. The chat card's state line holds the same main at its right. There is no
+Create PR and no View PR ▾ in the head: Create N PRs is on the Ship card, and the PR actions are in the page bar's ⋯ menu.
 ### Route
 The run page card's read-only "Where the work is" route (`.rd-route`, `ui/public/run-head.mjs` `routeModel` /
 `renderRoute`), under the status line after a `--line` divider, at every level from the start of the run. The label

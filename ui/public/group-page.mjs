@@ -7,6 +7,7 @@ import { paintRunStatus, syncActions, renderMemberRows, groupShipLine, groupBarS
 import { fmtUsd } from './graph/run-decor.mjs';
 import { groupKindWord, pageModel, paintCrumbs, buildFacts, setFactText, factRow, syncFacts, GROUP_FACTS, featureShipHref } from './run-page-head.mjs';
 import { isNeedsYouHold } from '../../src/shared/shape/ship-ledger.mjs';
+import { detailOf } from '../../src/shared/shape/next-step.mjs';
 import { icon } from './icons.mjs';
 import { groupHead } from './run-head.mjs';
 import { answerFieldOpen } from './shape/step-card.mjs';
@@ -14,7 +15,8 @@ import { needYouText } from './shape/feature-card.mjs';
 import { bindRunLinks } from './run-links.mjs';
 import { showOrderOffered, renderRunOrderMap, markRunOrderMap } from './shape/run-order-map.mjs';
 import { renderFeatureCost } from './shape/feature-cost.mjs';
-import { paintStopList } from './shape/stop-list.mjs';
+import { paintStopList, openStopKey } from './shape/stop-list.mjs';
+import { paintNextMain } from './shape/next-step-main.mjs';
 import { OVERVIEW_LABELS, overviewCardModel, paintOverviewCard } from './shape/overview-card.mjs';
 import { narrowedRunsOf, narrowLine, paintRolePressed } from './shape/overview-roles.mjs';
 
@@ -213,25 +215,6 @@ function placeTop(panel, node) {
   const anchor = panel.querySelector(':scope > .gpage-card');
   if (anchor) { if (anchor.nextElementSibling !== node) anchor.after(node); return; }
   if (panel.firstElementChild !== node) panel.prepend(node);
-}
-
-/** Slice 6 (D13): "Mark and ship", the bar's primary while a mark is open, just before `.gpage-actions`. Created and
- *  removed, and the same node while on, so focus survives a repaint. Removing it while focused focuses the selected tab. */
-export function syncMarkShip(root, on) {
-  const bar = root.querySelector('.gpage-bar');
-  const b = bar.querySelector(':scope > .gpage-markship');
-  if (!on) {
-    if (!b) return;
-    const had = root.ownerDocument.activeElement === b;
-    b.remove();
-    if (had) root.querySelector('.gpage-tabs .rd-tab[aria-selected="true"]')?.focus();
-    return;
-  }
-  if (b) return;
-  const btn = el(root.ownerDocument, 'button', 'btn btn-primary gpage-markship', 'Mark and ship');
-  btn.type = 'button';
-  btn.addEventListener('click', () => { if (root.__onMarkShip) root.__onMarkShip(); });
-  bar.querySelector(':scope > .gpage-actions').before(btn);
 }
 
 // Small runs slice 10 (D9): the one readable line under Show order; only the drawing itself is aria-hidden.
@@ -463,13 +446,41 @@ function ensureOverviewParts(root, card, on) {
 /** Shaper slice 4 (D4): in the feature layout the status head holds no button: the PR slot and the head buttons are
  *  emptied and hidden (the Pull request row of "Where the work is" stands for the slot). */
 function clearHead(acts, slot) {
-  for (const c of [...acts.children]) if (c !== slot) c.remove();
+  // One next step (D12): the head's main is kept, so its focus survives; paintNextHead paints or removes it.
+  for (const c of [...acts.children]) if (c !== slot && !c.matches('[data-act="next-main"], p.run-status-err')) c.remove();
   slot.replaceChildren();
   slot.hidden = true;
   delete slot.dataset.sig;
   delete slot.dataset.state;
   delete acts.dataset.sig;
   acts.hidden = true;
+}
+
+
+/** One next step (D6, D7): the feature layout's status head says the feature's next step (`view.next`, the reader's
+ *  wording) and holds its one main, hidden while a stop is open below it (an opened stop line, a mounted stop question,
+ *  the re-plan's Split). While that Split is mounted, the head's detail is the card's own title. */
+function paintNextHead(root, view, pm, deps) {
+  const next = view.next || null;
+  const status = root.querySelector('.gpage-card .run-status');
+  const acts = root.querySelector('.gpage-card .rd-head-acts');
+  const question = root.querySelector('.gpage-question');
+  const list = root.querySelector('.gpage-panel[data-tab="runs"] > ol.chat-rc-stops');
+  const asked = !question.hidden;
+  // The Overview card decides whether the current run's bar shows (paintOverviewCard); a repaint here keeps that.
+  const bar = status.querySelector('.run-status-bar');
+  const barHidden = bar ? bar.hidden : null;
+  if (next && (next.kind === 'stop' || next.kind === 'ship')) {
+    const split = next.key === 'replan' && asked && question.dataset.stopTitle ? detailOf(question.dataset.stopTitle) : null;
+    paintRunStatus(status, { ...pm, state: next.word === 'Ready to ship' ? 'ready' : 'needs-you', word: next.word, line: split || next.detail || '',
+      lineSaysState: false }, { hold: true });
+  } else if (next && next.kind === 'paused') {
+    paintRunStatus(status, { ...pm, state: 'paused', word: 'Paused' }, { hold: true });
+  }
+  if (bar && bar.hidden !== barHidden) bar.hidden = barHidden;
+  const stopOpen = (list && openStopKey(list) !== null) || ('stop' in question.dataset && asked) || (!!next && next.key === 'replan' && asked);
+  const btn = paintNextMain(acts, next, { hidden: stopOpen, onPress: deps.onNextMain });
+  acts.hidden = !btn;
 }
 
 /** Slice 7 (D7): the need count, the neutral kind chip after the kind chip; created on a non-zero count, removed at zero. */
@@ -494,14 +505,15 @@ function paintNeed(kindEl, text) {
  * (small runs: the ledger the head's Create N PRs follows), stateLine?: string|null (small runs slice 7: the feature's state
  * line, featureStateLine, in place of the model's line), needCount?: number (slice 7: the stop lines, the head's chip),
  * order?: object[]|null (slice 10: a marked feature's featureView slices; the Runs tab offers Show order from them),
- * cost?: featureCostModel output, markOpen?: boolean, expert?: boolean (slice 6, in the feature layout only: the Cost
- * tab's table, the bar's Mark and ship, and whether the Log tab's Open logs rows show), stops?: stopLinesOf output
+ * cost?: featureCostModel output, expert?: boolean (slice 6, in the feature layout only: the Cost
+ * tab's table and whether the Log tab's Open logs rows show), next?: the reader's wording of featureView's `next` (slice
+ * 11, in the feature layout only: the status head's word, detail and one main), stops?: stopLinesOf output
  * (slice 12, in the feature layout only: the Runs tab's stop list) }.
  * `deps`: { onAction(id, btn), onTab(tab), onMore(anchor), mountQuestion(slot, member|null), answerLabel?(), resumeLabel?() (slice 11: the footer
  * Resume's text, '' for the plain word), mountOverview(host),
  * mountDecisions(host, row), mountRequirements?(host, row) → Node|null (D3, while `view.requirements`), logsHref(member),
  * labelChip(doc, label), paintHead?(acts, slot, head), mountStepLog?(host, row) (slice 6: the Log tab's step log),
- * onMarkShip?() (slice 6: Mark and ship), stopDeps? (slice 12: paintStopList's deps for the Runs tab's stop list) } — mountOverview gets `{ shipFirst: true }` on the layout's Requirements tab.
+ * onNextMain?(step, btn) (slice 11: the head's main, next-step-main.mjs), stopDeps? (slice 12: paintStopList's deps for the Runs tab's stop list) } — mountOverview gets `{ shipFirst: true }` on the layout's Requirements tab.
  * paintHead paints
  * groupHead's head (Create PR, View PR ▾, View PRs ▾) into the card head; without it the slot stays hidden.
  */
@@ -512,7 +524,6 @@ export function paintGroupPage(root, view, deps) {
   root.__onTab = deps.onTab;
   root.__onAction = deps.onAction;
   root.__onMore = deps.onMore || null;
-  root.__onMarkShip = deps.onMarkShip || null;
   // Slice 6 (D6, D7): in the feature layout, Log is offered at every level and Cost exists. R-po-1 (D5): the old
   // Overview address opens the first tab, which reads Overview there. The tab is resolved first: the status line reads it (D15).
   const layout = !!view.requirements;
@@ -566,9 +577,15 @@ export function paintGroupPage(root, view, deps) {
   deps.mountQuestion(question, listed ? null : current);
   // Small runs: an open stop's own primary is the page's one primary, as on the run page and the Chat card.
   const stopOpen = listed || ('stop' in question.dataset && !question.hidden);
-  syncActions(root.querySelector('.gpage-actions'), headerActions(m), { own: { stop }, pool: [stop], onAction: deps.onAction,
+  // One next step (D8): in the feature layout the bar draws no primary and no Answer, nor what the head's main does.
+  const hm = headerActions(m);
+  const main = layout && view.next && view.next.main ? view.next.main : null;
+  const layoutSkip = ['answer', ...(main && main.go === 'act' && main.value === 'resume' ? ['resume', 'replan'] : []),
+    ...(main && main.go === 'act' && main.value === 'start' ? ['start-now'] : [])];
+  syncActions(root.querySelector('.gpage-actions'), hm, { own: { stop }, pool: [stop], onAction: deps.onAction,
     disable: { 'ask-changes': "Ask for changes from the run's chat" }, labels: { answer: deps.answerLabel ? deps.answerLabel() : '', resume: deps.resumeLabel ? deps.resumeLabel() : '' },
-    plain: answerFieldOpen(question) ? ['answer'] : [], ...(stopOpen ? { skip: ['answer'] } : {}) });
+    plain: layout ? [...((hm && hm.actions) || [])] : answerFieldOpen(question) ? ['answer'] : [],
+    ...(layout ? { skip: layoutSkip } : stopOpen ? { skip: ['answer'] } : {}) });
   // Shaper slice 4 (D1, D4, D20): the feature layout's card — no head button, the label rows, "Where the work is" and
   // the current run's bar shown only while that run goes or asks. Outside the layout the head is painted as before.
   const card = root.querySelector('.gpage-card');
@@ -584,6 +601,7 @@ export function paintGroupPage(root, view, deps) {
     if (om) root.__roleLabels = new Map(om.roles.map((r) => [r.key, r.label]));
     paintRolePressed(card.querySelector(':scope > .gpage-labels'), root.__roleFilter ? root.__roleFilter.role : null);
   } else if (deps.paintHead) {
+    paintNextMain(card.querySelector('.rd-head-acts'), null);   // a head that was in the layout drops its main
     deps.paintHead(root.querySelector('.gpage-card .rd-head-acts'), root.querySelector('.gpage-card .rd-pr-slot'),
       groupHead({ state: m.state, prs: groupPrList(row), unmarked: view.unmarked || 0, ship: view.ship || null }));
   }
@@ -596,12 +614,12 @@ export function paintGroupPage(root, view, deps) {
     t.classList.toggle('active', t.dataset.tab === tab);
   }
   for (const p of root.querySelectorAll('.gpage-panel')) p.hidden = p.dataset.tab !== tab;
-  syncMarkShip(root, layout && !!view.markOpen);   // after the tabs: a removed, focused button focuses the selected one
   // Slice 3: a frame that changes nothing in the table keeps its nodes (a focused row, the scroll anchor).
   // s8 (D6, D14): the link marks, the kept run and a focused row survive the repaint; another feature drops the keep.
   if (!layout) delete root.__roleFilter;
   paintRunsPart(root);
   if (stops) syncStopList(root, stops, deps.stopDeps);
+  if (layout) paintNextHead(root, view, pm, deps);
   // D12: the rows carry no listeners, so keepUnchanged may keep or replace them (a focused run link moves to its successor).
   if (tab === 'requirements') {
     if (layout) deps.mountOverview(root.querySelector('.gpage-overview'), { shipFirst: true });   // slice 6 (D3): Ship card first

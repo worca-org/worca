@@ -29,6 +29,20 @@ export function shipReason(suggested, added) {
 // One ship flow: app.js registers the shared Create PR dialog on every boot (the last boot wins); every Ship card's
 // Create PR opens it.
 let openShipDialog = null;
+/** One next step (D9): the control the status head's "Mark N requirements" / "Answer N notes" focuses on the
+ *  small-runs Ship card: the first open mark's reason field while its reason is missing, else its pressed (else first)
+ *  button; the first unanswered note's control. Null when nothing of that kind is open. */
+export function firstOpenControl(card, what) {
+  if (!card) return null;
+  if (what === 'answer') return card.querySelector('[data-act^="ship-ack-"]:not([disabled])');
+  if (what !== 'mark') return null;
+  const row = [...card.querySelectorAll('.ask-shipcard-mark')].find((r) => r.__open) || null;
+  if (!row) return null;
+  const field = row.querySelector('input[data-act$="-text"]');
+  if (row.__open === 'needs-reason' && field && !field.value.trim()) return field;
+  return row.querySelector('button[aria-pressed="true"]') || row.querySelector('button');
+}
+
 export function setShipDialogOpener(fn) { openShipDialog = typeof fn === 'function' ? fn : null; }
 
 /** Shaper requirements s3 (R-arch-7): the one save of the acceptance ledger, for the chat card and the feature page.
@@ -413,6 +427,8 @@ function smallRunsShip(doc, h, m, handlers) {
   /** The classic ledger's picker (buildLedger): a `.seg-sm` group under the row, and the reason field while one is due. */
   const picker = (c) => {
     const wrap = h('div', 'ask-shipcard-mark');
+    // firstOpenControl (slice 11): the open state as a property, so the card's markup stays as it was (flag-off golden).
+    if (c.state === 'waiting' || c.state === 'needs-reason') wrap.__open = c.state;
     if (c.reason && !drafts.has(c.id)) wrap.appendChild(h('div', 'ask-shipcard-reason', c.reason));
     const seg = h('div', 'seg seg-sm');
     seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', `Mark ${c.id} as ${c.roleLabel}: ${c.text}`);

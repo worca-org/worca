@@ -24,6 +24,8 @@ import { stopOptionOf } from '../../shared/shape/run-stops.mjs';
 import { holdsUpOf, namedWaits, neededByOf } from '../../shared/shape/run-status.mjs';
 import { CHANGES_MAX } from '../../shared/shape/req-change.mjs';
 import { PLAN_ASK_KIND } from './run.mjs';
+import { splitStepStop } from '../../shared/shape/step-stops.mjs';
+import { nextStepOf } from '../../shared/shape/next-step.mjs';
 import { SHAPE_SLICE_REQ_WORKFLOW_ID, SHAPE_UX_SLICE_REQ_WORKFLOW_ID } from '../graph/builtin-workflows.mjs';
 import { roundsOf } from './rounds.mjs';
 import { featureOverviewOf } from './feature-overview.mjs';
@@ -433,8 +435,18 @@ export function liveSliceFrom({ runId, status, pendingQuestion = null, approved 
     ...(refused ? { refused } : {}), ...(going ? { going: true } : {}),
     // Slice 11 (D14): a Verifier gate's gap count, so its check row and group line can say it.
     ...(Array.isArray(pq.stop.gaps) ? { gapCount: pq.stop.gaps.length } : {}) } : null;
+  const question = shaperSmallRunsOn() ? questionOf(pq) : null;
   return { runId, status: String(status || ''), waiting: plan, asking: !!pq && !plan, approved: !!approved,
-    ask: pq ? { id: pq.id || null, kind: plan && pq.plan && pq.plan.outline ? 'outline' : pq.kind } : null, ...(stop ? { stop } : {}) };
+    ask: pq ? { id: pq.id || null, kind: plan && pq.plan && pq.plan.outline ? 'outline' : pq.kind } : null, ...(stop ? { stop } : {}),
+    ...(question ? { question } : {}) };
+}
+
+/** Slice 11 (D3): the stop the next step words a live ask from; server-internal, only its words leave (next-step.mjs). */
+function questionOf(pq) {
+  if (!pq) return null;
+  if (pq.stop && typeof pq.stop === 'object') return { stop: pq.stop, check: pq.plan?.check ?? null };
+  const slices = pq.plan?.outline?.slices;
+  return Array.isArray(slices) ? { stop: splitStepStop({ n: slices.length }), check: null } : null;
 }
 
 /** Slice 5 (D1): the overlay of a run being resumed at server start that has no usable runs-map entry yet. */
@@ -559,12 +571,13 @@ export function featureView(id, { live = () => null, finishing = () => false, on
     if (l && l.ask) ask = { index: null, runId: l.runId || null, pipelineId: verify.pipelineId, id: l.ask.id, kind: l.ask.kind };
   }
   const ch = changeKeys(f, slices);
+  const halted = h ? { index: h.index, state: h.state, waiting } : null;
+  const open = slices.some((s) => ['planned', 'missed', 'held'].includes(s.state));
+  const heldView = held ? { index: held.index, ticketId: held.ticketId, ...(clash ? { reason: clash.reason, ...(Array.isArray(clash.runs) ? { runs: clash.runs } : {}) } : {}) } : null;
   return {
     id: f.id, title: f.title, projectKey: projectKey(f.project_dir),   // a History link needs it (F28)
     status, approveEach: f.approve_each !== 0, total: slices.length, done,
-    halted: h ? { index: h.index, state: h.state, waiting } : null,
-    open: slices.some((s) => ['planned', 'missed', 'held'].includes(s.state)),
-    held: held ? { index: held.index, ticketId: held.ticketId, ...(clash ? { reason: clash.reason, ...(Array.isArray(clash.runs) ? { runs: clash.runs } : {}) } : {}) } : null,
+    halted, open, held: heldView,
     replacedBy: f.replaced_by || null, replan, slices, ship,
     originPipelineId: f.origin_pipeline_id, ask, ...(asks ? { asks } : {}), log: featureLog(f, slices, oneCard, ch.logged, f.outline.verify || null), notes: { ideas },
     // Shaper small runs A2: the record's 2 keys, last, only with the flag on or (B2, D20) for a marked feature; an unmarked
@@ -580,7 +593,15 @@ export function featureView(id, { live = () => null, finishing = () => false, on
     ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { hasChat: featureThread(f.id) !== null } : {}),
     // Slice 4 (D17): what the Overview card reads (Goal, branch, start branch, Worca's reason), under the same gate.
     ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { overview: overviewOf(f, slices) } : {}),
+    // Slice 11 (D2): the feature's one next step in both wordings, under the same gate; only words leave.
+    ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { next: nextStepOf({ status, asks: asks || [], slices, halted, held: heldView, replan, verify, ship, open },
+      { questionOf: (pid) => live(pid)?.question || null }) } : {}),
   };
+}
+
+/** Slice 11 (D2): the feature's next step as featureView words it; null when the view has none. */
+export function featureNextStep(id, { live, finishing } = {}) {
+  return featureView(id, { ...(live ? { live } : {}), ...(finishing ? { finishing } : {}) })?.next ?? null;
 }
 
 /** Slice 4 (D17): the Overview card's inputs from reads this module already has; a DB error gives the empty forms. */

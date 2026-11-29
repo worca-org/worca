@@ -26,7 +26,7 @@
 // the Labs entry's words (LABS_WORDS_ONLY=1 runs it alone): "small runs" only in its title, light and dark at 1280px;
 // the Verifier's Away answers (GAP_AWAY_ONLY=1 runs it alone): the Log tab's and the Chat card's "decided by" lines and the
 //   gap question with Away's answer and a held judgement call, light and dark;
-// the feature page tabs (FEATURE_TABS_ONLY=1 runs it alone): the Cost tab, Mark and ship to the Ship card on Requirements,
+// the feature page tabs (FEATURE_TABS_ONLY=1 runs it alone): the Cost tab, the status head's Mark to the Ship card on Requirements,
 //   and the Log tab, light and dark at 1280px, the Cost tab and the bar at 375px in light;
 // and one reduced-motion capture of Prototype building. A live phase then follows a REAL paced mock Design build
 // (WORCA_MOCK_DESIGN_MS=400) on the Chat card: the Lead row, a row per screen and pieces assembling, captured mid-build
@@ -1604,30 +1604,32 @@ async function featureTabsPhase() {
       check(after, `feature log, ${theme}: the Open logs rows, then the step log`);
       await capture(`feature-log-tab-${theme}.png`);
     }
-    // Mark and ship from a scrolled Runs tab: Requirements opens with its Ship card focused and inside the viewport.
+    // Slice 11: the status head's main ("Mark N requirements") from a scrolled Runs tab: Requirements opens with its Ship
+    // card inside the viewport and the focus on its first open mark.
     await go(page);
-    if (await waitFor("!!document.querySelector('#group-detail .gpage-markship')", `Mark and ship (${theme})`)) {
+    const MAIN = "#group-detail .gpage-card .rd-sheet-head [data-act=\"next-main\"]";
+    if (await waitFor(`!!document.querySelector('${MAIN}')`, `the head's Mark (${theme})`)) {
       await ev(`(() => { for (let n = document.querySelector('#group-detail .gpage'); n; n = n.parentElement) n.scrollTop = n.scrollHeight;
         document.scrollingElement.scrollTop = document.scrollingElement.scrollHeight; return true; })()`);
-      await ev("(() => { document.querySelector('#group-detail .gpage-markship').click(); return true; })()");
-      if (await waitFor("!!document.activeElement && document.activeElement.matches('#group-detail [data-ship-card]')", `the Ship card focused (${theme})`)) {
+      await ev(`(() => { document.querySelector('${MAIN}').click(); return true; })()`);
+      if (await waitFor("!!document.activeElement && !!document.activeElement.closest('#group-detail [data-ship-card]')", `the first open mark focused (${theme})`)) {
         await sleep(300);
-        const at = await ev(`(() => { const c = document.activeElement; const r = c.getBoundingClientRect();
+        const at = await ev(`(() => { const c = document.activeElement.closest('[data-ship-card]'); const r = c.getBoundingClientRect();
           const panel = c.closest('.gpage-panel'); return { hash: location.hash, tab: panel && panel.dataset.tab, first: !!panel && panel.firstElementChild.contains(c)
             && panel.firstElementChild.querySelector('.shape-feature').firstElementChild === c,
             inView: r.top >= 0 && r.top < innerHeight && r.left >= 0 && r.right <= innerWidth }; })()`);
         check(at.hash === `${page}/requirements` && at.tab === 'requirements' && at.first && at.inView,
-          `Mark and ship, ${theme}: Requirements with the Ship card first, focused and inside the viewport (${JSON.stringify(at)})`);
+          `the head's Mark, ${theme}: Requirements with the Ship card first, the focus inside it, in the viewport (${JSON.stringify(at)})`);
         await capture(`feature-requirements-ship-card-${theme}.png`);
       }
     }
     if (theme !== 'light') continue;
-    // 375px, light: the Cost table stacks, and the bar with Mark and ship never scrolls sideways.
+    // 375px, light: the Cost table stacks, and the page bar never scrolls sideways.
     await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 900, deviceScaleFactor: 1, mobile: false });
     await go(`${page}/cost`);
     if (await waitFor(`/\\$11\\.50/.test(${FOOT})`, 'the narrow Cost tab')) await capture('feature-cost-tab-narrow-light.png');
     await go(`${page}/requirements`);
-    if (await waitFor("!!document.querySelector('#group-detail .gpage-markship')", 'the narrow page bar')) {
+    if (await waitFor("!!document.querySelector('#group-detail .gpage-panel[data-tab=\"requirements\"]:not([hidden]) [data-ship-card]')", 'the narrow page bar')) {
       const bar = await ev("(() => { const b = document.querySelector('#group-detail .gpage-bar'); return { scrollWidth: b.scrollWidth, clientWidth: b.clientWidth }; })()");
       check(bar.scrollWidth <= bar.clientWidth, `the page bar at 375px fits (${JSON.stringify(bar)})`);
       await capture('feature-requirements-bar-narrow-light.png');

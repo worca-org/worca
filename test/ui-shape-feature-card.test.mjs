@@ -32,6 +32,7 @@ import { stopLinesOf } from '../ui/public/shape/stop-list.mjs';
 import { renderGateCard, stepChip, stepTitle } from '../ui/public/shape/step-card.mjs';
 import { planStop } from '../src/shared/shape/run-stops.mjs';
 import { shipLedger } from '../src/shared/shape/ship-ledger.mjs';
+import { visiblePrimaries } from './helpers/shape-overview-card.mjs';
 
 useTempHome(after, 'worca-shape-feature-card-');
 
@@ -1409,5 +1410,219 @@ test('s8: controls carry resumeAfter 4 from halted run 6, and none when the slic
     assert.match(shown.status, /Ready to ship/);
     assert.match(shown.status, /waiting for Design/);
     assert.doesNotMatch(shown.card, /Needs your confirmation|waiting for you to confirm|Needs you/);
+  });
+}
+
+// ── One next step per feature (R-po-5, R-qa-3, D7): the one card's state line reads `next` and holds the one main ───
+{
+  const reader = (kind, key, word, title, main = null) => ({ kind, key, word, title,
+    detail: title ? title.replace(/^Your turn: /, '').replace(/^./, (c) => c.toUpperCase()) : null, main, offReason: null });
+  /** featureView's `next`: both wordings, the plain one the technical one unless given. */
+  const nx = (technical, plain = technical) => ({ kind: technical.kind, key: technical.key, technical, plain });
+  const shipStep = (title, label, go, word = 'Needs you') => nx(reader('ship', 'ship', word, title, { label, value: go, go, run: null }));
+  const OBJECTS = nx(reader('stop', 'run-8', 'Needs you', 'Your turn: Security objects in run 8',
+    { label: 'Run one more fix cycle for Security', value: 'another', go: 'stop', run: 8 }));
+  const STOPPED = nx(reader('stop', 'run-3', 'Needs you', 'Your turn: run 3 stopped', { label: 'Resume run 3', value: 'resume', go: 'act', run: 3 }),
+    reader('stop', 'run-3', 'Needs you', 'Your turn: Part 3 stopped', { label: 'Resume the run', value: 'resume', go: 'act', run: 3 }));
+  const PAUSED = nx(reader('paused', null, 'Paused', null));
+  const WORKING = nx(reader('working', null, null, null));
+
+  const word = (c) => c.built.el.querySelector('.chat-rc-status .run-status-word').textContent;
+  const detail = (c) => c.built.el.querySelector('.chat-rc-status .run-status-detail').textContent;
+  const primaries = (c) => visiblePrimaries(c.built.el);
+  const mains = (c) => [...c.built.el.querySelectorAll('[data-act="next-main"]')].filter((b) => !b.closest('[hidden]'));
+  const resumes = (c) => [...c.built.el.querySelectorAll('button')].filter((b) => !b.closest('[hidden]') && /^Resume\b/.test(b.textContent.trim()));
+  const settle = async () => { for (let i = 0; i < 4; i++) await tickOnce(); };
+  /** s6Controls whose step card stub draws its own main as the app's stop anatomy does (`.stopa-main`). */
+  const nsControls = (over = {}) => {
+    const { controls, log } = s6Controls();
+    const paintQuestion = controls.paintQuestion;
+    log.opened = [];
+    return { log, controls: { ...controls,
+      paintQuestion: (ref, host) => { const r = paintQuestion(ref, host); host.querySelector('.s6-approve').classList.add('stopa-main'); return r; },
+      openShip: (...a) => { log.opened.push(a); return Promise.resolve({ ok: true }); }, ...over } };
+  };
+
+  const stopSlices = () => [S(1, 'done'), S(8, 'questions', { stop: { reason: 'objection', held: false } })];
+  const stopView = () => ({ asks: [s6Open(8, 'gate', 'objection', [])], ask: s6Open(8, 'gate', 'objection', []), open: false, next: OBJECTS });
+  const stoppedCard = (controls, next = STOPPED) => s4Card([S(1, 'done'), S(2, 'done'), S(3, 'error'), S(4, 'planned', { buildsOn: [3] })],
+    { controls, view: { asks: [{ ...A5, index: 3, pipelineId: 'p3', holdsUp: [4] }], ask: null, open: true,
+      halted: { index: 3, state: 'error', waiting: [4] }, next } });
+
+  const SHIP_ROW = (state) => ({ id: 'R-comp-4', text: 'EU only', role: 'compliance', roleLabel: 'Compliance', state,
+    mark: state === 'confirmed' ? 'met' : null, reason: null, at: state === 'confirmed' ? '2026-11-22T16:55:00Z' : null });
+  const ledgerOf = ({ marks = false, note = false }) => ({ confirmed: [SHIP_ROW(marks ? 'waiting' : 'confirmed')], owned: [], waiting: marks ? ['R-comp-4'] : [],
+    blocked: marks || note, reason: marks ? 'Waiting for Compliance to confirm R-comp-4' : note ? "Acknowledge the Verifier's note to ship" : null,
+    ...(note ? { findings: { items: [{ id: 'note-1', text: 'the import test takes 40 s', ack: null }], checkAt: '2026-11-27T10:00:00.000Z', open: 1 } } : {}),
+    met: { met: 0, total: 1 }, care: { choice: "Balanced · Worca's pick", outcome: null, line: '' }, base: 'main',
+    order: [1, 2, 3].map((i) => ({ index: i, pipelineId: `p${i}`, title: `Part ${i}`, pr: null, onto: null })) });
+  const shipCard = (sr, next, controls, ship = {}) => s4Card([S(1, 'done'), S(2, 'done'), S(3, 'done')],
+    { controls, view: { status: 'done', ship: { ready: true, mode: null, smallRuns: sr, ...ship }, next } });
+
+  const TABLE = [
+    { name: 'a closed stop', card: (c) => s4Card(stopSlices(), { controls: c, view: stopView() }), main: 'Run one more fix cycle for Security' },
+    { name: 'an opened stop', card: (c) => s4Card(stopSlices(), { controls: c, view: stopView() }), open: 8, below: 'Approve' },
+    { name: 'marks open', card: (c) => shipCard(ledgerOf({ marks: true }), shipStep('Your turn: mark 1 requirement', 'Mark 1 requirement', 'mark'), c), main: 'Mark 1 requirement' },
+    { name: 'notes open', card: (c) => shipCard(ledgerOf({ note: true }), shipStep('Your turn: answer 1 note', 'Answer 1 note', 'answer'), c), main: 'Answer 1 note' },
+    { name: 'ship ready', card: (c) => shipCard(ledgerOf({}), shipStep('Your turn: create 3 PRs', 'Create 3 PRs', 'create', 'Ready to ship'), c), below: 'Create 3 PRs' },
+  ];
+
+  test('R-qa-9 card: exactly one primary on the chat card in each state with a step: the state line\'s main, or the opened stop\'s or the Ship card\'s own', () => {
+    for (const row of TABLE) {
+      const c = row.card(nsControls().controls);
+      if (row.open) openStop(c, row.open);
+      assert.deepEqual(primaries(c).map((b) => b.textContent.trim()), [row.main || row.below], row.name);
+      assert.deepEqual(mains(c).map((b) => b.textContent), row.main ? [row.main] : [], `${row.name}: the state line's main`);
+      if (row.main) {
+        const [b] = mains(c);
+        assert.equal(b.closest('.chat-rc-stops, .chat-rc-q, .chat-rc-ship, .chat-rc-foot'), null, `${row.name}: on the state line`);
+      }
+      c.done();
+    }
+  });
+
+  test('next step card: the state word and detail are the next step\'s', () => {
+    for (const [i, expectedWord, expectedDetail] of [[0, 'Needs you', 'Security objects in run 8'], [2, 'Needs you', 'Mark 1 requirement'],
+      [3, 'Needs you', 'Answer 1 note'], [4, 'Ready to ship', 'Create 3 PRs']]) {
+      const c = TABLE[i].card(nsControls().controls);
+      assert.deepEqual([word(c), detail(c)], [expectedWord, expectedDetail], TABLE[i].name);
+      c.done();
+    }
+  });
+
+  test('R-arch-11 card: opening the stop takes the main away and closing it brings it back; the main opens the line, focuses its own main and posts nothing', async () => {
+    const { controls, log } = nsControls();
+    const c = s4Card(stopSlices(), { controls, view: stopView() });
+    openStop(c, 8);
+    assert.deepEqual(mains(c), []);
+    c.update({});
+    assert.deepEqual(mains(c), [], 'a repaint keeps it away');
+    stopButton(c, 8).click();
+    assert.deepEqual(mains(c).map((b) => b.textContent), ['Run one more fix cycle for Security']);
+    mains(c)[0].click();
+    await settle();
+    assert.equal(stopButton(c, 8).getAttribute('aria-expanded'), 'true');
+    const own = stopRow(c, 8).querySelector('.stopa-main');
+    assert.equal(c.doc.activeElement, own, `focus is on ${c.doc.activeElement.tagName}.${c.doc.activeElement.className}`);
+    assert.deepEqual([log.acted, log.answered], [[], []], 'no POST');
+    c.done();
+  });
+
+  test('R-qa-11 card: a stopped run 3 shows "Resume run 3" in the state line, then only in the stop once opened; the main posts that run\'s resume', async () => {
+    const { controls, log } = nsControls();
+    const c = stoppedCard(controls);
+    assert.deepEqual([word(c), detail(c)], ['Needs you', 'Run 3 stopped']);
+    assert.deepEqual(resumes(c).map((b) => b.textContent.trim()), ['Resume run 3']);
+    assert.deepEqual(resumes(c), mains(c), 'only the state line\'s');
+    mains(c)[0].click();
+    await settle();
+    assert.deepEqual(log.acted, [['feat-1', 'resume', { index: 3 }]]);
+    openStop(c, 3);
+    assert.deepEqual(mains(c), []);
+    assert.deepEqual(resumes(c).map((b) => b.textContent.trim()), ['Resume run 3']);
+    assert.ok(stopRow(c, 3).contains(resumes(c)[0]), 'only in the stop');
+    assert.equal(primaries(c).length, 1);
+    c.done();
+  });
+
+  test('next step card: a refused Resume shows its text on the card', async () => {
+    const { controls } = nsControls({ featureAct: () => Promise.resolve({ ok: false, error: 'Run 3 is already going' }) });
+    const c = stoppedCard(controls);
+    assert.equal(mains(c).length, 1);
+    mains(c)[0].click();
+    await settle();
+    assert.equal(c.built.el.querySelector('.run-status-err[role="alert"]')?.textContent, 'Run 3 is already going');
+    c.done();
+  });
+
+  test('next step card: a plain-wording lead reads the plain step', () => {
+    const { controls } = nsControls({ stopPlain: () => true });
+    const c = stoppedCard(controls);
+    assert.deepEqual([word(c), detail(c)], ['Needs you', 'Part 3 stopped']);
+    assert.deepEqual(mains(c).map((b) => b.textContent), ['Resume the run']);
+    c.done();
+  });
+
+  test('R-qa-13 card: a paused feature reads "Paused" with no main, and today\'s Resume control is unchanged', () => {
+    const paused = (next) => s4Card([S(1, 'done'), S(2, 'paused')], { controls: nsControls().controls,
+      memberOf: (sl) => (sl.state === 'done' ? { status: 'done', endReached: true } : { status: 'paused' }),
+      snaps: { p2: snap('p2', { status: 'paused' }) },
+      view: { halted: { index: 2, state: 'paused', waiting: [] }, open: false, ...(next ? { next } : {}) } });
+    const today = paused(null);
+    const control = (c) => [...c.built.el.querySelectorAll('button')].filter((b) => !b.closest('[hidden]') && /Resume/.test(`${b.textContent} ${b.getAttribute('aria-label') || ''}`))
+      .map((b) => [b.textContent.trim(), b.className]);
+    const want = control(today);
+    assert.ok(want.length, 'the fixture: today\'s card offers Resume');
+    today.done();
+    const c = paused(PAUSED);
+    assert.equal(word(c), 'Paused');
+    assert.deepEqual(mains(c), []);
+    assert.deepEqual(control(c), want);
+    c.done();
+  });
+
+  test('R-qa-10 card: while Worca works the state line has no main', () => {
+    const c = s4Card([S(1, 'done'), S(2, 'running')], { controls: nsControls().controls, view: { next: WORKING } });
+    assert.deepEqual(mains(c), []);
+    c.done();
+    // A main goes once the feature is back at work.
+    const s = stoppedCard(nsControls().controls);
+    assert.equal(mains(s).length, 1);
+    s.update({ asks: [], halted: null, next: WORKING });
+    assert.deepEqual(mains(s), []);
+    s.done();
+  });
+
+  test('next step card: "Mark 1 requirement" focuses the first open mark on the card\'s own Ship card, asking the app for nothing', async () => {
+    const { controls, log } = nsControls();
+    const c = TABLE[2].card(controls);
+    assert.equal(mains(c).length, 1);
+    mains(c)[0].click();
+    await settle();
+    assert.equal(c.doc.activeElement, c.built.el.querySelector('.chat-rc-ship [data-act="ship-mark-R-comp-4-met"]'),
+      `focus is on ${c.doc.activeElement.tagName}.${c.doc.activeElement.className}`);
+    assert.deepEqual([log.opened, log.acted], [[], []]);
+    c.done();
+  });
+
+  test('next step card: with no Ship card drawn the mark press asks the app to open the feature\'s Ship card, and posts nothing', async () => {
+    const { controls, log } = nsControls();
+    const c = shipCard(ledgerOf({ marks: true }), shipStep('Your turn: mark 1 requirement', 'Mark 1 requirement', 'mark'), controls, { ready: false });
+    assert.equal(c.built.el.querySelector('.chat-rc-ship'), null, 'the fixture: no Ship card on the card');
+    assert.equal(mains(c).length, 1);
+    mains(c)[0].click();
+    await settle();
+    assert.deepEqual(log.opened, [['feat-1', 'mark']]);
+    assert.deepEqual(log.acted, []);
+    c.done();
+  });
+
+  test('next step card: while the Re-plan the rest Split is mounted, the detail is that card\'s title and the state line has no main', () => {
+    const next = nx(reader('stop', 'replan', 'Needs you', 'Your turn: approve 4 runs', { label: 'Start 4 runs, one after another', value: 'approve', go: 'stop', run: null }));
+    const paintQuestion = (ref, host) => {
+      const panel = host.querySelector('.qpanel');
+      if (!panel.querySelector('button')) {
+        const b = host.ownerDocument.createElement('button');
+        b.type = 'button'; b.className = 'btn btn-primary stopa-main'; b.textContent = 'Start 3 runs, one after another';
+        panel.replaceChildren(b); panel.classList.remove('hidden');
+      }
+      host.dataset.stopTitle = 'Your turn: approve 3 runs';          // the person's edits left 3 runs; the server asked 4
+      return { id: 'q-split', kind: 'outline', heading: '', step: '', stepCard: true };
+    };
+    const c = s4Card([S(1, 'done'), S(2, 'canceled')], { controls: nsControls({ paintQuestion }).controls,
+      memberOf: (sl) => (sl.state === 'done' ? { status: 'done', endReached: true } : { ticket: { status: 'canceled' } }),
+      view: { status: 'replanning', replan: { ticketId: 't9', pipelineId: 'rp1', runId: 'run-rp1' },
+        ask: { index: null, runId: 'run-rp1', pipelineId: 'rp1', id: 'q-split', kind: 'outline' }, next } });
+    assert.deepEqual(primaries(c).map((b) => b.textContent), ['Start 3 runs, one after another']);
+    assert.deepEqual([word(c), detail(c)], ['Needs you', 'Approve 3 runs']);
+    assert.deepEqual(mains(c), []);
+    c.done();
+  });
+
+  test('next step card flag off: a card whose view carries `next` shows no main', () => {
+    const c = s4Card([S(1, 'done'), S(2, 'error')], { flag: false, controls: nsControls().controls, view: { halted: { index: 2, state: 'error', waiting: [] }, next: STOPPED } });
+    assert.equal(c.built.el.querySelector('[data-act="next-main"]'), null);
+    assert.doesNotMatch(c.built.el.querySelector('.chat-rc-status').textContent, /Needs you/);
+    c.done();
   });
 }

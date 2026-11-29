@@ -26,7 +26,7 @@ test('it shoots the working, paused, open-PR and Product-lead states in light an
   assert.match(src, /\/api\/answerer/, 'the Product lead is set over the API');
 });
 
-test('it measures the 360px fit, the head without a button, the run bar and its name in the accessibility tree, and the keyboard', () => {
+test('it measures the 360px fit, the status head, the run bar and its name in the accessibility tree, and the keyboard', () => {
   const src = source();
   assert.match(src, /scrollWidth/);
   assert.match(src, /clientWidth/);
@@ -88,6 +88,31 @@ test('it measures the pressed role, the narrowed line, what gives way, the stops
     ['a role with no run', /0 runs/],
   ];
   assert.deepEqual(needles.filter(([, re]) => !re.test(src)).map(([what]) => what), []);
+});
+
+// One next step per feature (R-qa-4): the head's one main in the your-turn and Mark cells, none while paused.
+test('it shoots the your-turn, Mark and paused cells and the chat card\'s your-turn cell, beside their stills', () => {
+  const src = source();
+  const missing = [];
+  for (const state of ['your-turn', 'mark', 'paused']) if (!new RegExp(`['"\`]${state}['"\`]`).test(src)) missing.push(`state ${state}`);
+  for (const still of ['A-overview-your-turn-', 'A-overview-mark-', 'A-overview-paused-', 'E-chat-card-your-turn-']) {
+    if (!src.includes(still)) missing.push(`compared with ${still}*`);
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('it checks the head\'s one main, no primary in the page bar, the Mark press on the Ship card and Tab to the main with its name', () => {
+  const src = source();
+  const needles = [
+    ['the head\'s main', /next-main/],
+    ['no primary in the page bar', /gpage-bar[^\n]*btn-primary/],
+    ['the Ship card', /data-ship-card/],
+    ['where the focus lands', /activeElement[^\n]*data-ship-card|data-ship-card[^\n]*activeElement|contains\(document\.activeElement\)/],
+    ['the accessibility tree', /Accessibility\.getPartialAXTree/],
+    ['Tab', /['"`]Tab['"`]/],
+  ];
+  assert.deepEqual(needles.filter(([, re]) => !re.test(src)).map(([what]) => what), []);
+  assert.equal(/s11, not built here/.test(src), false, 'the proof\'s regions say the head\'s one button is built');
 });
 
 test('it writes the PNGs, the measures and the proof against the Overview stills into SHOTS_DIR', () => {

@@ -296,8 +296,9 @@ test('the FEATURE_TABS_ONLY phase captures feature-cost-tab, feature-requirement
   assert.match(body, /THEMES/, 'both themes');
   assert.match(body, /1280/, 'at 1280px');
   assert.match(body, /375/, 'the narrow shots at 375px');
-  // The Mark and ship click, what it must leave behind, and the bar that must not overflow.
-  for (const needle of ['.gpage-markship', '[data-ship-card]', 'activeElement', 'scrollWidth', 'clientWidth']) assert.ok(body.includes(needle), needle);
+  // The status head's Mark press (it stands where Mark and ship was), what it must leave behind, and the bar that must not overflow.
+  for (const needle of ['next-main', '[data-ship-card]', 'activeElement', 'scrollWidth', 'clientWidth']) assert.ok(body.includes(needle), needle);
+  assert.equal(s.includes('.gpage-markship'), false, 'no check of the removed button');
   // The files, with these exact names (no prefix), in SHOTS_DIR.
   for (const surface of ['cost-tab', 'requirements-ship-card', 'log-tab']) {
     assert.match(s, new RegExp(`[\`'/]feature-${surface}-(\\$\\{theme\\}|light|dark)\\.png`), `the ${surface} screenshots`);
