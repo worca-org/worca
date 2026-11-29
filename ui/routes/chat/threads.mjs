@@ -335,7 +335,9 @@ app.delete('/api/ask/threads/:id', async (req, res) => {
   try {
     const t = askGetThread(id);
     if (!t) return res.status(404).json({ error: 'thread not found' });
-    await deleteAskThreadFully(id);
+    const r = await deleteAskThreadFully(id);
+    // No threadId, as ask-history-cleared: the row an owner lookup would read is gone.
+    if (r.deleted) broadcast({ type: 'ask-thread-deleted', threadIds: [id] });
     if (t.groupId) emitChanged('ask-groups-changed', 'removed');   // #948 s3: its delete may have dropped the group
     res.json({ ok: true });
   } catch (err) {

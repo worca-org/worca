@@ -185,7 +185,7 @@ import { createFrameVerdicts } from './frame-verdicts.mjs';
 import { linkDecision, linkHint, sameAddress } from './chat-link-route.mjs';
 import { stateOfTarget } from './tool-tabs.mjs';
 import { filePreviewOf } from './chat/file-renderers.mjs';
-import { notify, announce, withButton, fieldError, clearFieldErrors, cardAlert, trackDirty, splitMessage, BUTTON_DONE_MS, feedbackIcon } from './feedback.mjs';
+import { notify, dismissSubject, projectSubject, announce, withButton, fieldError, clearFieldErrors, cardAlert, trackDirty, splitMessage, BUTTON_DONE_MS, feedbackIcon } from './feedback.mjs';
 import { layoutDialog, watchDialogEdges } from './dialog-layout.mjs';
 import { setEngineLocks, engineLock, applyEngineLocks } from './engine-locks.mjs';
 import { loadExecEnvs, execEnvKnown, execEnvLabel, execEnvTitle, execEnvTitleWithArticle, fillExecEnvSelect, setExecEnvSelectValue } from './exec-envs.mjs';
@@ -2263,6 +2263,7 @@ function handleServerMessage(msg) {
     return;
   }
   if (msg.type === 'projects-changed') {
+    if (msg.action === 'deleted' && msg.key) dismissSubject(projectSubject(msg.key));
     requirementsView.targetsChanged();   // its projects and workspaces are read again at the next paint
     askPanel?.optionsChanged();
     scheduleOnboardingRefresh();
@@ -13537,7 +13538,7 @@ async function projSyncNow(key) {
   repaint();
   let synced = false;
   try { await postProjectSync(key); synced = true; } catch (e) {   // the bar keeps its last state
-    notify({ tone: 'err', title: 'Sync failed', detail: e.message, key: `sync-${key}` });
+    notify({ tone: 'err', title: 'Sync failed', detail: e.message, key: `sync-${key}`, subject: projectSubject(key) });
   }
   projSyncBusy.delete(key);
   const slot = repaint();
@@ -13754,7 +13755,7 @@ async function syncChipNow(key, btn) {
   btn.disabled = true;
   btn.classList.add('busy');
   try { await postProjectSync(key); } catch (e) {   // the chip keeps its last state
-    notify({ tone: 'err', title: 'Sync failed', detail: e.message, key: `sync-${key}` });
+    notify({ tone: 'err', title: 'Sync failed', detail: e.message, key: `sync-${key}`, subject: projectSubject(key) });
   }
   // The chip was repainted (a new button) on success; this one only matters on failure.
   btn.disabled = false;
@@ -13775,7 +13776,7 @@ async function openChipSyncDialog(key, opener) {
     fallbackFocus: () => document.querySelector(`.pl-item[data-key="${cssEscape(key)}"] .pl-row`),
     onSync: async () => {
       try { return await postProjectSync(key); } catch (e) {
-        notify({ tone: 'err', title: 'Sync failed', detail: e.message, key: `sync-${key}` });
+        notify({ tone: 'err', title: 'Sync failed', detail: e.message, key: `sync-${key}`, subject: projectSubject(key) });
         return null;
       }
     },

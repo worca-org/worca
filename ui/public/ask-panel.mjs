@@ -35,7 +35,7 @@ import { mcpSkipView, mcpCopyNote, skillSkipView } from './mcp-run-picker.mjs';
 import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotReady, SET_UP_HARNESS, needsHarness, moreHarnesses, notInstalledHarnesses, ASK_CHAT_ENGINES, isEngineSetupNotice, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel } from './ask-engine.mjs';
 import { formatQuotedMessage, parseQuotedMessage } from './pinpoint-model.mjs';
 import { ATTACH_MAX_MESSAGE_BYTES, bytesToBase64 as attachBase64, carriesFiles, checkAttachment, createPasteNamer, pastedFiles } from './attach-files.mjs';
-import { notify } from './feedback.mjs';
+import { notify, dismissSubject, chatSubject } from './feedback.mjs';
 import { currentLevel, levelShows, keepVisible } from './ui-level.mjs';
 import { chatCardBuilder, composerAddons } from './chat/extensions.mjs';
 import { keepFocus } from './chat/keep-focus.mjs';
@@ -2879,7 +2879,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!title || title === r.title) return;
     const res = await fetch(`/api/ask/threads/${encodeURIComponent(r.id)}`, { method: 'PATCH',
       headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }) }).catch(() => null);
-    if (!res || !res.ok) { notify({ tone: 'err', title: 'Could not rename the chat', detail: res ? (await res.json().catch(() => ({}))).error || '' : '' }, { doc }); return; }
+    if (!res || !res.ok) { notify({ tone: 'err', title: 'Could not rename the chat', detail: res ? (await res.json().catch(() => ({}))).error || '' : '', subject: chatSubject(r.id) }, { doc }); return; }
     if (r.id === st.threadId) paintTitle(title);
     loadHistory();
   }
@@ -3266,7 +3266,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!id || st.switching) return;
     // Never mid-reply: the server refuses it too (TURN_IN_FLIGHT). A row can be enabled still when the menu opened
     // before the reply began, so say why nothing happens.
-    const busyNote = () => notify({ tone: 'err', title: `Could not switch this chat to ${engineLabel(engine)}`, detail: 'A reply is running. Switch engines when it finishes.', key: `ask-engine-${id}` }, { doc });
+    const busyNote = () => notify({ tone: 'err', title: `Could not switch this chat to ${engineLabel(engine)}`, detail: 'A reply is running. Switch engines when it finishes.', key: `ask-engine-${id}`, subject: chatSubject(id) }, { doc });
     if (turnBusy()) { busyNote(); return; }
     st.switching = true;
     try {
@@ -3288,7 +3288,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const action = again ? { label: 'Review again', run: () => { void switchEngine(m, engine); } }
         : e && e.docsUrl ? { label: e.setupLabel || 'Set up', run: () => { try { win.open(e.docsUrl, '_blank', 'noopener'); } catch { /* blocked */ } } }
           : null;
-      notify({ tone: 'err', title: `Could not switch this chat to ${engineLabel(engine)}`, detail: (e && e.message) || 'network error', action, key: `ask-engine-${id}` }, { doc });
+      notify({ tone: 'err', title: `Could not switch this chat to ${engineLabel(engine)}`, detail: (e && e.message) || 'network error', action, key: `ask-engine-${id}`, subject: chatSubject(id) }, { doc });
       focusComposer();
     } finally {
       st.switching = false;
@@ -4058,7 +4058,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
   /** DELETE `url`; a refusal or a network failure raises an error toast in this panel's own
    *  document (#555). Returns true only when the server accepted it. */
-  async function deleteOrReport(url, title, key) {
+  async function deleteOrReport(url, title, key, subject = null) {
     let detail = '';
     try {
       const res = await fetch(url, { method: 'DELETE' });
@@ -4068,7 +4068,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     } catch (e) {
       detail = (e && e.message) || 'network error';
     }
-    notify({ tone: 'err', title, detail, key }, { doc });
+    notify({ tone: 'err', title, detail, key, subject }, { doc });
     return false;
   }
 
@@ -4080,7 +4080,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       danger: true,
     });
     if (!ok) return;
-    await deleteOrReport(`/api/ask/threads/${st.threadId}/worktrees/${w.worktreeId}`, 'Could not remove the worktree', `ask-wt-del-${w.worktreeId}`);
+    await deleteOrReport(`/api/ask/threads/${st.threadId}/worktrees/${w.worktreeId}`, 'Could not remove the worktree', `ask-wt-del-${w.worktreeId}`, chatSubject(st.threadId));
     await refreshWorktrees();   // the refetch shows the truth either way
   }
 
@@ -4200,7 +4200,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       danger: true,
     });
     if (!ok) { back(); return; }
-    if (!(await deleteOrReport(`/api/ask/threads/${t.id}`, 'Could not delete the chat', `ask-thread-del-${t.id}`))) { back(); return; }
+    if (!(await deleteOrReport(`/api/ask/threads/${t.id}`, 'Could not delete the chat', `ask-thread-del-${t.id}`, chatSubject(t.id)))) { back(); return; }
     if (readStoredThread() === t.id) storeThread(null);
     st.askedIn.delete(t.id);                         // a stopped turn's late reply never lights the Chat row for it
     if (st.unread && st.unreadThread === t.id) setUnread(false);   // the dot never points at a chat that is gone (as ask-history-cleared)
@@ -8532,6 +8532,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
   function pushServerFrame(frame) {
     if (st.destroyed || !frame) return;
+    // A deleted chat takes its toasts with it, in every tab; a clear that names none removed every chat's.
+    if (frame.type === 'ask-thread-deleted' || frame.type === 'ask-history-cleared') {
+      const ids = Array.isArray(frame.threadIds) ? frame.threadIds.map(chatSubject) : null;
+      if (ids) dismissSubject(ids, { doc });
+      else if (frame.type === 'ask-history-cleared') dismissSubject((s) => s.startsWith(chatSubject('')), { doc });
+      if (frame.type === 'ask-thread-deleted') return;
+    }
     if (chatsCol) chatsCol.onFrame(frame);   // #948 s2: before the ask-command branch below returns
     if (frame.type === 'ask-history-cleared') {
       // The chats it removed (every one when it names none) leave the "asked in" set, and a Chat row dot lit for one

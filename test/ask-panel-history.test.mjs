@@ -6,6 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel, key, deleteFromList } from './helpers/ask-panel-harness.mjs';
+import { notify, chatSubject } from '../ui/public/feedback.mjs';
 
 const NOW = Date.parse('2026-10-11T12:00:00');   // local noon: the groups follow the browser's own day
 const iso = (ms) => new Date(ms).toISOString();
@@ -559,4 +560,59 @@ test('below 1100px the head\'s New chat + closes the overlay, as a pick does (ne
   assert.equal(ctx.doc.querySelector('.ask-title').textContent, 'New chat');
   assert.deepEqual(routes.at(-1), [null, { replace: false }]);
   assert.equal(ctx.doc.activeElement, ctx.doc.querySelector('textarea.ask-input'), 'focus goes to the composer');
+});
+
+// ---- toasts about a chat leave with it ------------------------------------------------------------------------------
+const toastNames = (doc) => [...doc.querySelectorAll('#toasts > .toast .tt')].map((n) => n.textContent);
+const raiseChatToasts = (doc) => {
+  const raise = (title, subject) => notify({ tone: 'err', title, subject, timeout: 0 }, { doc });
+  raise('about A', chatSubject(LA_A));
+  raise('about X', chatSubject(LA_X));
+  raise('untagged');
+};
+
+test('ask-thread-deleted drops that chat\'s toasts, keeps others, and touches nothing else in the panel', async () => {
+  const ctx = makePanel({ fetchHandler: api({}), innerWidth: 1700 });
+  ctx.panel.open({ threadId: 'ask_00000001' });
+  await ticks(ctx);
+  ctx.flush();
+  raiseChatToasts(ctx.doc);
+  const state = () => [ctx.panel.threadId(), ctx.panel.root.dataset.view, ctx.panel.root.dataset.history, ctx.fetchCalls.length];
+  const before = state();
+  ctx.panel.pushServerFrame({ type: 'ask-thread-deleted', threadIds: [LA_A] });
+  assert.deepEqual(toastNames(ctx.doc), ['about X', 'untagged']);
+  // Even for the open chat the frame only takes its toasts along.
+  ctx.panel.pushServerFrame({ type: 'ask-thread-deleted', threadIds: ['ask_00000001'] });
+  await new Promise((r) => setTimeout(r, 320));                        // past THREADS_REFRESH_MS
+  await ticks(ctx);
+  assert.deepEqual(state(), before);
+});
+
+test('ask-history-cleared without ids drops every chat toast; with ids, only theirs', async () => {
+  const ctx = makePanel({ fetchHandler: api({}), innerWidth: 1700 });
+  ctx.panel.open();
+  await ticks(ctx);
+  raiseChatToasts(ctx.doc);
+  ctx.panel.pushServerFrame({ type: 'ask-history-cleared', threadIds: [LA_X] });
+  assert.deepEqual(toastNames(ctx.doc), ['about A', 'untagged']);
+  ctx.panel.pushServerFrame({ type: 'ask-history-cleared' });
+  assert.deepEqual(toastNames(ctx.doc), ['untagged']);
+});
+
+test('a failed rename raises an err toast tagged with the chat', async () => {
+  const base = api({});
+  const ctx = makePanel({
+    innerWidth: 1700,
+    fetchHandler: (url, opts) => ((opts.method || 'GET') === 'PATCH' ? { ok: false, status: 500, json: async () => ({ error: 'boom' }) } : base(url, opts)),
+    deps: { chatDeps: { prompt: async () => ({ title: 'Renamed chat' }) } },
+  });
+  ctx.panel.open();
+  await ticks(ctx);
+  ctx.flush();
+  moreOf(ctx, 'ask_00000002').click();
+  [...ctx.doc.querySelectorAll('.wfv-menu [role="menuitem"]')].find((b) => b.querySelector('.wfv-menu-l').textContent === 'Rename…').click();
+  await ticks(ctx, 6);
+  const toast = ctx.doc.querySelector('#toasts > .toast.err');
+  assert.equal(toast.querySelector('.tt').textContent, 'Could not rename the chat');
+  assert.equal(toast.dataset.subject, 'chat:ask_00000002');
 });

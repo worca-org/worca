@@ -352,6 +352,22 @@ test('projects-changed while a page is open: the list rebuilds and the page stay
   assert.match(lastToast(doc).title, /project "alpha" was removed/);
 });
 
+test('readiness toast leaves when its project is removed in any tab', async () => {
+  const { window } = await boot();                       // empty storage: no once-only guard yet
+  const doc = window.document;
+  const recv = (m) => app.wsBox.ws.dispatch('message', { data: JSON.stringify(m) });
+  for (const key of ['a', 'b']) recv({ type: 'readiness-added', projectKey: key, name: key, engine: 'Codex' });
+  const titles = ['a is missing agent instructions for Codex', 'b is missing agent instructions for Codex'];
+  assert.deepEqual(toastTitles(doc), titles);
+  recv({ type: 'projects-changed', action: 'deleted' });  // names no project: nothing to drop
+  assert.deepEqual(toastTitles(doc), titles);
+  recv({ type: 'projects-changed', action: 'created', key: 'a' });
+  assert.deepEqual(toastTitles(doc), titles);
+  recv({ type: 'projects-changed', action: 'deleted', key: 'a' });
+  assert.deepEqual(toastTitles(doc), [titles[1]]);
+  await tick(); await tick();
+});
+
 test('memory deep link opens the file on the Memory tab; the Memory pill is hash-first with one scope load; the Overview pill hides (not tears down) the section', async () => {
   // Each row boots: after the deep link the pill returns to the open file and the controller is already mounted.
   await checkRows([

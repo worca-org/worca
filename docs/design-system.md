@@ -565,8 +565,12 @@ Empty: one `.empty-line` (13px `--ink-2`) plus one quiet action. Loading: `aria-
 The line's first words are its `.el-t` span; an error line is `.empty-line.is-err` with `role="alert"`, its `.el-t` in
 `--red-ink-strong` and the reason in a plain span under it (the Design library, the Shaper's Requirements card).
 ### Toasts
-`notify({ tone, title, detail, action, key })` (`ui/public/feedback.mjs`): ok and info close after 5s, warn and err
-stay, never move focus.
+`notify({ tone, title, detail, action, key, timeout, subject })` (`ui/public/feedback.mjs`): ok and info close after
+5s; warn and err after 10s, 20s with an action; hover or focus pauses. An explicit `timeout` wins (0 stays). A toast
+never moves focus. A toast about one thing names it in `subject` (`projectSubject`, `chatSubject`):
+`dismissSubject` removes it when that project is removed or that chat is deleted.
+The stack rests at the bottom and lifts clear of any row that holds a `.btn-primary` (set `.btn-primary` on a row's
+primary action and no page needs a toast rule of its own).
 The title is at most 6 static words ("Could not open the workflow"). Names, ids and paths go in `detail`; a raw error
 goes in `detail` too, never in the title, and behind a Details action when it is long. The one named exception is Add
 to group's "Added to Auth rework": the group's name is the title, the item (or "3 runs") the detail (Group picker).
