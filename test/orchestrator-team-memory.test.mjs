@@ -22,6 +22,10 @@ import {
   teamMemoryRoot,
 } from '../src/core/memory-team.mjs';
 import { RUN_LOG_FILE } from '../src/core/run-log.mjs';
+import { listProposals } from '../src/core/memory-proposals.mjs';
+import { createFakeE2b } from '../src/core/exec-env/e2b-fake.mjs';
+import { _setE2bForTests } from '../src/core/exec-env/e2b-sdk.mjs';
+import { _resetSlotsForTests } from '../src/core/exec-env/slots.mjs';
 
 const skip = process.platform === 'win32' ? 'sh not portable to win32' : false;
 const root = mkdtempSync(join(tmpdir(), 'worca-orch-team-'));
@@ -183,6 +187,48 @@ test('the run log names a removal from the team as one: an agent emptying a shar
   assert.deepEqual(branchFiles(bare, TEAM_MEMORY_BRANCH).filter((f) => f.startsWith(`${TEAM_NOTES_REL}/`)), [], 'the removal reached the team');
   assert.equal(await readMemory(memoryRoot(), projectScope(key), 'gone-trap').catch(() => null), null, 'the followed deletion removed the local copy');
   assert.equal(await readMemory(memoryRoot(), projectScope(key), 'ci-trap'), null, 'the run\'s deletion is applied here');
+});
+
+// I8: a run in a sandbox (the fake E2B) proposes. Nothing it writes reaches the store, so nothing reaches the team.
+test('a run in a sandbox queues nothing for the team: a new project note and the emptying of a shared one wait as proposals, the store and the team branch keep what they had', { skip, timeout: 180000 }, async () => {
+  const { bare, dir, key } = await project('sandboxed');
+  await writeMemory(memoryRoot(), projectScope(key), 'ci-trap', note('Read when CI is red', 'Pin TZ=UTC.').replace('name: x', 'name: ci-trap'), { source: 'user', now: NOW });
+  await queueTeamChanges(key, ['ci-trap'], { flush: false });
+  assert.equal((await flushTeamMemory(key, { projectDir: dir })).ok, true);
+  const teamNotes = () => branchFiles(bare, TEAM_MEMORY_BRANCH).filter((f) => f.startsWith(`${TEAM_NOTES_REL}/`));
+  assert.deepEqual(teamNotes(), [`${TEAM_NOTES_REL}/ci-trap.md`], 'precondition: on the team');
+  const shared = (await readMemory(memoryRoot(), projectScope(key), 'ci-trap')).text;
+  const tip = git(bare, 'rev-parse', TEAM_MEMORY_BRANCH);
+  const fake = createFakeE2b({ root: mkdtempSync(join(root, 'e2b-fake-')) });
+  _setE2bForTests(fake);
+  _resetSlotsForTests();
+  try {
+    let done = false;
+    const orch = createOrchestrator({ projectDir: dir, workflowId: 'wf_quick-fix', prompt: 'demo', claude: { mock: true }, auto: true, execEnv: 'e2b', runners: { producer: async (ctx) => {
+      if (ctx.node.key === 'implementer' && !done) {
+        done = true;
+        await writeFile(join(ctx.memoryMount, 'project', 'new-trap.md'), note('Read before a release', 'Tag first.').replace('name: x', 'name: new-trap'));
+        await writeFile(join(ctx.memoryMount, 'project', 'ci-trap.md'), '');   // emptied = deleted (B19)
+      }
+      return runAgentExecution(ctx);
+    } } });
+    const r = await orch.run();
+    assert.equal(r.status, 'done', r.error);
+    assert.ok(done, 'the implementer ran with memory mounted');
+    assert.equal(fake.events.filter((e) => e.type === 'create').length, 1, 'the run ran in a sandbox');
+    await drainTeamMemoryFlushes();
+    assert.deepEqual(teamNotes(), [`${TEAM_NOTES_REL}/ci-trap.md`], 'the team keeps the shared note and gets no new one');
+    assert.equal(git(bare, 'rev-parse', TEAM_MEMORY_BRANCH), tip, 'nothing was pushed to the team branch');
+    for (const sub of ['outbox', 'inflight']) {
+      const d = join(teamMemoryRoot(), 'projects', key, sub);
+      assert.deepEqual(existsSync(d) ? await readdir(d) : [], [], `the run queued nothing for the team (${sub})`);
+    }
+    const lines = (await readFile(join(orch.getState().pipelineDir, RUN_LOG_FILE), 'utf8')).split('\n').filter((l) => /team memory/.test(l));
+    assert.ok(!lines.some((l) => /team memory: (sharing|removing)/.test(l)), `the run neither shares nor removes:\n${lines.join('\n')}`);
+    assert.equal((await readMemory(memoryRoot(), projectScope(key), 'ci-trap'))?.text, shared, 'the store keeps the shared note, its team marker too');
+    assert.equal(await readMemory(memoryRoot(), projectScope(key), 'new-trap'), null, 'and never takes the new one');
+    assert.deepEqual((await listProposals(memoryRoot(), { runId: orch.pipeline.id })).map((p) => [p.name, p.kind]).sort(), [['ci-trap', 'delete'], ['new-trap', 'write']], 'both wait for a person');
+  } finally { _setE2bForTests(null); }
 });
 
 test('a run never takes a note\'s team: line from its writable copy: a copy a team delete untracked while the run was live stays a local note (D12)', { skip, timeout: 120000 }, async () => {
