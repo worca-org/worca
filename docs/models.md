@@ -837,7 +837,7 @@ free model touching only the pipeline steps. Command summaries' redaction is bes
 switch in Settings › Chat turns the job off. A changed Command summaries model applies to new
 commands within a minute, while lines already written stay until a restart.
 
-*Refiner* is the quick check of a Shaper prompt in the chat composer, listed under Helper jobs only
+*Refiner* is the quick check of a Shaper prompt from the chat composer, made after you press Send, listed under Helper jobs only
 while the shaperSmallRuns flag is on (`shaperSmallRuns`). It takes a model and an effort, on the
 Claude Code tile only (`guideModel`, user-level); unset, it runs on the cheapest ready Claude model
 at its lowest effort. Change it at Models › Jobs › Helper jobs › Refiner: the composer's Refiner switch
@@ -846,11 +846,8 @@ alone: no chat, no files, no role name and no tools, from an empty folder. It ch
 the asker's wording, plain for Product, UX and Compliance and technical otherwise: who it is for,
 what they get, what starts it, its limits and how you know it worked. For each check it returns
 covered or one open question, plus a size of small, medium or large. A prompt over 8000 characters
-is not sent, and with the Refiner switch off nothing is sent. Write it out asks the same model for one short line per
-open gap and nothing else; it never returns the prompt, so the written text is your prompt unchanged plus one
-"(suggested)" line per filled gap. The check's wording follows the role picked in the composer's role picker, the
-composer shows the size as "Large: several runs", "Medium: a few runs" or "Small: one run", and Add on a gap row puts
-your own answer in with no model call. The setting is stored as `guideModel`, and its API fields and error codes keep the `guide` name.
+is not sent, and with the Refiner switch off nothing is sent. The check's wording follows the role picked in the
+composer's role picker. The composer makes no Refiner call before you press Send. The setting is stored as `guideModel`, and its API fields and error codes keep the `guide` name.
 
 The *Requirements interview* helper (the Requirements page's product briefs, code looks and interview
 rounds) runs on Claude only and is set per user. Unlike Memory defragment, it takes an effort without a

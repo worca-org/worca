@@ -8829,6 +8829,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     setPlaceholder: (text) => { st.basePlaceholder = typeof text === 'string' && text ? text : INPUT_PLACEHOLDER; updateSuggestion(); },
     focus: () => focusComposer(),
     announce: (text) => announce(text),
+    refit: () => { if (el.fitBar) el.fitBar(); },   // an add-on put a control in the bar or took one out
   };
   function mountAddons() {
     for (const addon of composerAddons()) {

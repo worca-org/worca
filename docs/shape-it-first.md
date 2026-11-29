@@ -631,47 +631,17 @@ role, and with no role the message is sent as before. The Shaper card reads the 
 [Requirements first](#requirements-first)), and Settings › Chat › Your role sets or clears it.
 
 **Refiner.** On screen the composer's prompt helper is named Refiner: its switch, its job at Models › Jobs › Helper jobs
-and its messages when a check or a write is refused. Stored and API fields, error codes and CSS classes keep the
-code name `guide` (`guideModel`, `GUIDE_*`, `.ask-guide-sw`).
+and its messages when a change is refused. Stored and API fields, error codes and CSS classes keep the code name `guide`
+(`guideModel`, `GUIDE_*`, `.ask-guide-sw`). With the Shaper pinned, the switch sits in the composer's bar, right before
+the model picker, at every level. Its tip, on hover and on keyboard focus, reads "Refiner fills in what your message
+leaves open, on the feature's card. Applies from your next message. Runs on Sonnet 5.5 (change it in Models › Jobs)."
+with the model it runs on, or "Runs on no model yet (pick one in Models › Jobs)." when there is none; a screen reader
+hears the same sentence as the switch's description. A change applies from your next message and is announced once:
+"Refiner on." or "Refiner off.", or, when it cannot be saved, "Refiner stays on: the change was not saved."
 
-**Guide checks.** With Guide on and the Shaper pinned, the composer checks the prompt 2 seconds after you stop typing,
-once it has 12 characters or more (spaces around it do not count) and has changed since the last check. The check
-carries the role you picked, so its wording is plain or technical. Picking another role while a result shows checks
-the prompt again at once for that role, and so does switching Guide back on over a prompt of 12 characters or more. It
-is never on send: Enter, Send and the send itself stop a pending check, and at most one check is out at a time, 30
-checks and writes a minute per person. An answer for text you have since changed is dropped. The Guide line reads "Checking your prompt…" while the first check runs, then the result: with a gap open a
-fold such as "Prompt 2/5 · 3 gaps", with none the size in words: "Prompt 5/5 · Large: several runs",
-"Prompt 5/5 · Medium: a few runs" or "Clear enough · Small: one run". A re-check keeps the last result with a quiet
-"checking…" after it. When Guide has no model the line reads "Guide has no model to run on." with an Open Models
-button that opens Models › Jobs › Helper jobs. Any other failed check reads "Guide is not answering right now." with
-a Try again button that checks the prompt once more at once. Sending works as it is in every case. Each new result is
-announced once to a screen reader, as in "Prompt 2 of 5, 3 gaps"; the same result again is not. The check sends the
-draft text to the Guide model set in Models › Jobs before you press Send; switch Guide off to keep drafts local
-until Send.
-
-**Guide rows.** The fold opens onto the five checks. They are shut by default and no result opens or shuts them; once
-you open them, your next prompts show them open, and that choice is kept for you alone. An open gap has a hollow mark,
-its label, the model's question only where it adds to the label, and an Add button; a covered point has a tick and its
-label. Add opens one field under its row. Your answer joins the end of the prompt on its own line, after the question
-the row shows without its question mark ("Who receives the emails: customers who reset a password or sign up"), or
-after the label when the row shows none: "Who is it for: people on the team". Your own words stay as they are, and the
-point counts as covered at once. Enter moves on to the next open gap's field, or back to the prompt when none is left;
-Escape closes the field and returns to the prompt. A check result that lands while a field is open waits until it
-closes. A draft closed without Add (Escape, typing in the prompt, shutting the rows, Send) is dropped. Add is not
-announced: the moved focus and the fold's new words are its only confirmation. Send works as it is with a field open.
-
-**Write it out.** While a result has a gap open, the line ends in one quiet "Write it out" button. It sends your draft
-to the Guide model, which fills only the open gaps; the line reads "Writing it out…" with "Stop". Stop, or typing in the
-prompt, ends it at once and keeps your words exactly as you left them, the typed letter included. When it lands, your
-text stays word for word at the start of the prompt and each filled gap follows on its own line, ending in
-"(suggested)": plain text you keep, change or delete. The caret goes right after the first "(suggested)". The line then
-reads "Guide filled 4 gaps · check them" with the size words and "Undo", which puts your text from before the write back
-exactly, line breaks and spaces included. Undo lasts until your first edit; after that the line shows the result again
-and the browser's own undo (Cmd/Ctrl+Z) undoes your edits. Send works as it is in both states: while writing it sends
-what you typed, and once written it sends the prompt as you see it. A failed write leaves the prompt untouched and
-says so on the line as a failed check does: "Guide is not answering right now." with a Try again button that writes
-once more, or the no-model line with Open Models. It stays until your next edit or the next result, which bring
-"Write it out" back. On a narrow composer the written line drops its size words whole rather than cutting them.
+**Quiet composer.** Before you press Send the composer shows nothing from Refiner: no line, no rows and no buttons
+between the field and the bar, and no call to the Refiner model while you type. The field keeps its height, and the
+message you send is your own words, exactly as typed.
 
 ### The card's steps
 
@@ -721,7 +691,7 @@ finished outcome, no figures are shown. With the flag off, a feature started wit
 Start's Size row reads, for example, `Large · about 16 requirements · about 8 runs`: the run count at Worca's pick
 (`· one run` for one), which stays put while you try another position. The Size row is the one place the run count at
 Worca's pick is shown; the Effort line's upper label shows the runs at the level you choose. So the pick's reason leaves
-the requirement count to it, and the composer says the size in words only.
+the requirement count to it.
 
 While the flag is on, Start's Effort row is the Effort line: "Lean", a track in three stretches, "Thorough". The fill is
 Worca's pick, the upper arrow your choice with its label (for example `Balanced · 3 runs`, with `≈ $` first when there is

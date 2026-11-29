@@ -77,13 +77,11 @@ test('cleanFill: at most 200 characters', async () => {
   assert.equal(cleanFill('a'.repeat(200)), 'a'.repeat(200));
 });
 
-test('appendAnswer lives in the shared module, and the composer exports that same function', async () => {
+test('appendAnswer lives in the shared module', async () => {
   const { appendAnswer } = await load();
   assert.equal(appendAnswer('', 'x'), 'x');
   assert.equal(appendAnswer('a\n', 'x'), 'a\nx');
   assert.equal(appendAnswer('a  ', 'x'), 'a  \nx');
-  const composer = await import('../ui/public/chat/guide-line.mjs');
-  assert.equal(composer.appendAnswer, appendAnswer);
 });
 
 test('R-po-4: composeWrittenOut keeps the prompt byte for byte at the start and adds one "(suggested)" line per filled gap', async () => {
