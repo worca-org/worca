@@ -1774,3 +1774,130 @@ test('outside the feature layout there is no role button and no narrowed line (f
     assert.equal(root.querySelector('.gpage-runs').hidden, false, groupKind);
   }
 });
+
+// ── Slice 14 (R-ux-4): the Verifier row on the Overview's runs table, never counted as a run done ───────────────────
+const s14Verify = (state, over = {}) => ({ state, round: 1, fixCycles: 0, held: 0, owned: 2, gaps: [], gapsFound: 0, head: null, headSha: null,
+  pipelineId: 'v1', ticketId: 'tv', ...over });
+/** A group row's check entry for the Verifier round `v1`, as groupRow gives it. */
+const s14Check = (state) => ({ kind: 'check', key: 'check:feat_1/v1', round: 1, state, gaps: null, pipelineId: 'v1', runId: '', href: '#history/k/v1', cost: 1 });
+/** The feature layout, all 5 runs done unless `runs` says otherwise, as app.js paints a marked feature (`shortState`
+ *  names each run in one word). */
+const s14View = (verify, { checks = null, runs = OV_ALL, ...more } = {}) => {
+  const row = rowOf(runs);
+  return s6View({ row: checks ? { ...row, checks } : row, cost: S6_COST, feature: featureOf({ runs, verify }), shortState: () => 'done', ...more });
+};
+const s14Rows = (root) => [...root.querySelectorAll('.gpage-runs .run-member[data-key="verifier"]')];
+const s14Cells = (li) => [...li.children].map((n) => n.className.split(' ')[0]);
+/** What one drawn Verifier row says: its title, word, shield tone, word ink and link. */
+const s14Said = (root) => {
+  const rows = s14Rows(root);
+  assert.equal(rows.length, 1, 'one Verifier row');
+  const title = rows[0].querySelector('.run-member-title');
+  return [title.textContent, rows[0].querySelector('.run-member-state').textContent, rows[0].querySelector('.vmark')?.dataset.tone,
+    rows[0].getAttribute('data-mark'), title.getAttribute('href')];
+};
+
+// R-ux-4's example, whole. "Peach" is the `checking` tone (its colour rule: test/ui-shape-verifier-mark.test.mjs).
+test('R-ux-4 example: the runs table shows a "Verifier · checking" row with a peach shield, lined up with the run rows, and the runs-done tile is unchanged', () => {
+  const { root } = s6Root();
+  paintGroupPage(root, s14View(null), s6Deps());
+  const tiles = tilesOf(root);
+  assert.deepEqual(tiles[0], ['5 of 5', 'runs done'], 'the fixture');
+  paintGroupPage(root, s14View(s14Verify('verifying'), { checks: [s14Check('verifying')] }), s6Deps());
+  const rows = [...root.querySelectorAll('.gpage-runs ol.run-members > li')];
+  const verifier = rows.filter((li) => li.dataset.line === 'Verifier · checking');
+  assert.equal(verifier.length, 1, 'a "Verifier · checking" row in the runs table');
+  assert.equal(verifier[0].firstElementChild.matches('.vmark[data-tone="checking"]'), true, 'a peach shield first, in the mark column');
+  assert.ok(rows.filter((li) => li !== verifier[0]).every((li) => li.firstElementChild.matches('.status-dot')), 'where every run row has its dot');
+  assert.equal(verifier[0].parentElement, rows[0].parentElement, 'one list with the run rows');
+  assert.deepEqual(tilesOf(root), tiles, 'the runs-done tile is unchanged');
+});
+
+test('s14 runs table: a checking Verifier is the last row, "Verifier" · "checking" with a peach shield in the mark column', () => {
+  const { root } = s6Root();
+  paintGroupPage(root, s14View(s14Verify('verifying'), { checks: [s14Check('verifying')] }), s6Deps());
+  assert.deepEqual(s14Said(root), ['Verifier', 'checking', 'checking', null, '#history/k/v1']);
+  const items = [...root.querySelectorAll('.gpage-runs ol.run-members > li')];
+  const last = items.at(-1);
+  assert.equal(last, s14Rows(root)[0], 'the last row of the runs table');
+  assert.equal(last.dataset.line, 'Verifier · checking');
+  assert.equal(items.length, OV_ALL.length + 2, 'Planning, the 5 runs, then the Verifier');
+  // The mark column: the shield is the first cell, where every run row has its dot; the other cells are the run rows'.
+  assert.ok(last.firstElementChild.classList.contains('vmark'), 'the shield in the mark column');
+  assert.equal(last.querySelector('.status-dot'), null);
+  assert.ok(items[1].firstElementChild.classList.contains('status-dot'), 'the fixture: a run row\'s mark is its dot');
+  assert.deepEqual(s14Cells(last).slice(1), s14Cells(items[1]).slice(1), 'same cells as the run rows');
+  assert.deepEqual(['.run-member-num', '.run-member-pr', '.run-member-cost'].map((c) => last.querySelector(c).textContent), ['', '', '']);
+  // Under the runs, before the line about Ship.
+  const table = root.querySelector('.gpage-panel[data-tab="runs"] > .gpage-runs');
+  assert.equal(table.nextElementSibling, root.querySelector('.gpage-panel[data-tab="runs"] > .gpage-ship'));
+});
+
+test('s14 runs table: waiting for you amber, halted with a failed check entry "failed" in the failed tone, stopped and paused grey; gaps, clean and accepted draw no row', () => {
+  const { root } = s6Root();
+  const paint = (state, checkState) => paintGroupPage(root, s14View(s14Verify(state), { checks: [s14Check(checkState)] }), s6Deps());
+  for (const [state, checkState, word, tone, mark] of [
+    ['asking', 'asking', 'waiting for you', 'waiting', 'ask'],
+    ['halted', 'failed', 'failed', 'failed', 'failed'],
+    ['halted', 'stopped', 'stopped', 'other', null],
+    ['paused', 'paused', 'paused', 'other', null],
+    ['verifying', 'verifying', 'checking', 'checking', null],
+  ]) {
+    paint(state, checkState);   // one page repainted: each state replaces the row before it
+    assert.deepEqual(s14Said(root), ['Verifier', word, tone, mark, '#history/k/v1'], `${state} / ${checkState}`);
+  }
+  for (const state of ['gaps', 'clean', 'accepted']) {
+    paint('verifying', 'verifying');
+    assert.equal(s14Rows(root).length, 1, `${state}: the row is there before`);
+    paint(state, 'passed');
+    assert.equal(s14Rows(root).length, 0, state);
+  }
+});
+
+test('s14 runs table: a halted Verifier with no check entry links to the feature\'s own page', () => {
+  const other = { ...s14Check('failed'), key: 'check:feat_1/v0', pipelineId: 'v0', href: '#history/k/v0' };
+  for (const [name, verify, checks] of [
+    ['no check entries', s14Verify('halted'), null],
+    ['only another round\'s entry', s14Verify('halted'), [other]],
+    ['no stored check, so no pipeline id', s14Verify('halted', { pipelineId: undefined }), [other]],
+  ]) {
+    const { root } = s6Root();
+    paintGroupPage(root, s14View(verify, { checks }), s6Deps());
+    assert.deepEqual(s14Said(root), ['Verifier', 'stopped', 'other', null, '#feature/feat_1'], name);
+  }
+});
+
+test('s14 runs table: the runs-done tile and the bar label read the same with the Verifier row', () => {
+  const read = (view) => {
+    const { root } = s6Root();
+    paintGroupPage(root, view, s6Deps());
+    return { rows: s14Rows(root).length, tiles: tilesOf(root), bar: root.querySelector('.gpage-card .run-status-group .run-chain-label')?.textContent ?? null };
+  };
+  // All 5 done draws the tile and no bar; 3 of 5 draws both.
+  for (const [runs, tile, bar] of [[OV_ALL, '5 of 5', null], [[...OV_DONE3, 'working', 'scheduled'], '3 of 5', '3 done']]) {
+    const without = read(s14View(null, { runs }));
+    assert.equal(without.rows, 0, 'no Verifier, no row');
+    assert.deepEqual([without.tiles[0], without.bar], [[tile, 'runs done'], bar], 'the fixture');
+    for (const state of ['verifying', 'asking', 'paused', 'halted']) {
+      const withRow = read(s14View(s14Verify(state), { runs, checks: [s14Check(state === 'halted' ? 'stopped' : state)] }));
+      assert.equal(withRow.rows, 1, `${tile} ${state}`);
+      assert.deepEqual([withRow.tiles, withRow.bar], [without.tiles, without.bar], `${tile} ${state}`);
+    }
+  }
+});
+
+test('s14 runs table: no Verifier row outside the feature layout', () => {
+  const verify = s14Verify('verifying');
+  const checks = [s14Check('verifying')];
+  for (const groupKind of ['feature', 'user']) {
+    const { root } = s6Root();
+    const off = s14View(verify, { requirements: false, row: { ...rowOf(OV_ALL), groupKind, checks } });
+    paintGroupPage(root, off, s6Deps());
+    assert.equal(s14Rows(root).length, 0, `${groupKind}: a page never in the layout (flag off, an unmarked feature)`);
+    assert.equal(root.querySelector('.gpage-runs .vmark'), null, groupKind);
+    paintGroupPage(root, s14View(verify, { checks }), s6Deps());
+    assert.equal(s14Rows(root).length, 1, `${groupKind}: the layout draws it`);
+    paintGroupPage(root, off, s6Deps());
+    assert.equal(s14Rows(root).length, 0, `${groupKind}: the layout turned off again`);
+  }
+});

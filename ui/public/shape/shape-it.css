@@ -155,7 +155,9 @@
 }
 /* 1px top border + 5 + 20 + 6 = 32px; the text starts 6px below the border-box top, as in the other rows. */
 .chat-rc-members .run-members.is-table.is-one-line > .run-member{align-items:start;min-height:32px;box-sizing:border-box;padding:5px 0 6px;line-height:20px;}
-.chat-rc-members .run-members.is-one-line > .run-member > .status-dot{justify-self:center;margin-top:6px;}
+.chat-rc-members .run-members.is-one-line > .run-member > :is(.status-dot, .vmark){justify-self:center;margin-top:6px;}
+/* Slice 14: the 16px Verifier mark on the plain 8px dot's centre (6 + 4 = 2 + 8). */
+.chat-rc-members .run-members.is-one-line > .run-member > .vmark{margin-top:2px;}
 /* C3: a run waiting on the person draws dev's 12px symbol dot (14px with an icon): the same centre, on the first line. */
 .chat-rc-members .run-members.is-one-line > .run-member > .status-dot.has-sym,
 .chat-rc-members .run-members.is-one-line > .run-member > .status-dot.is-dashed-ring{margin-top:4px;}
@@ -234,7 +236,7 @@ div.gpage-order-body > .gpage-order-hint{margin:0 0 8px;max-width:70ch;font-size
   .chat-rc-members .run-members.is-table.is-one-line > .run-member:has(> .run-member-pr:empty):has(> .run-member-cost:empty){grid-template-areas:"dot num main main";}
   .chat-rc-members .run-members.is-table.is-one-line > .run-member{grid-template-areas:"dot num main pr";}
   .chat-rc-members .run-members.is-table.is-one-line > .run-member:has(> .run-member-pr:empty){grid-template-areas:"dot num main main";}
-  .chat-rc-members .run-members.is-table.is-one-line > .run-member > .status-dot{grid-area:dot;}
+  .chat-rc-members .run-members.is-table.is-one-line > .run-member > :is(.status-dot, .vmark){grid-area:dot;}
   .chat-rc-members .run-members.is-table.is-one-line > .run-member > .run-member-num{grid-area:num;}
   .chat-rc-members .run-members.is-table.is-one-line > .run-member > .run-member-main{grid-area:main;}
   .chat-rc-members .run-members.is-table.is-one-line > .run-member > .run-member-pr{grid-area:pr;}
@@ -247,7 +249,8 @@ div.gpage-order-body > .gpage-order-hint{margin:0 0 8px;max-width:70ch;font-size
    `div.gpage…`: a rule that starts with .gpage would be the split tool's runs/group-page. */
 div.gpage-runs .run-members.is-table.is-one-line{grid-template-columns:16px 20px minmax(0,1fr) max-content 64px 16px;column-gap:8px;}
 div.gpage-runs .run-members.is-table.is-one-line > .run-member{align-items:start;min-height:32px;box-sizing:border-box;padding:5px 0 6px;line-height:20px;}
-div.gpage-runs .run-members.is-one-line > .run-member > .status-dot{justify-self:center;margin-top:6px;}
+div.gpage-runs .run-members.is-one-line > .run-member > :is(.status-dot, .vmark){justify-self:center;margin-top:6px;}
+div.gpage-runs .run-members.is-one-line > .run-member > .vmark{margin-top:2px;}
 div.gpage-runs .run-members.is-one-line > .run-member > .status-dot.has-sym,
 div.gpage-runs .run-members.is-one-line > .run-member > .status-dot.is-dashed-ring{margin-top:4px;}
 div.gpage-runs .run-members.is-one-line > .run-member > .status-dot.has-ic{margin-top:3px;}
@@ -662,13 +665,18 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .srows.run-facts .plan-check-text > .plan-check-label{flex:0 1 auto;}
 .srows.run-facts .plan-check-text > .plan-check-detail{flex:none;white-space:nowrap;}
 .srows.run-agents .plan-check-text{max-height:var(--row-line);overflow:hidden;}
-/* Slice 11 (D9, D11): a Verifier round's check row after a feature's runs, on the field ground, the shield in quiet ink
-   beside its dot in the pick column (no checkbox, no ⋯): the shield in the column's 16px indent, the dot on the members'
-   mark column. Inside a Needs you frame the ground stays inside the frame's 1px ring. Its word takes the data-mark inks above. */
-.srows.runs-members .runs-item.is-check{background:var(--field);}
-.srows.runs-members .runs-item.is-check > .runs-pick{padding-left:0;grid-template-columns:16px 12px;}
-.srows.runs-members .runs-item.is-check > .runs-pick > .ic{color:var(--ink-3);}
-.runs-item.is-needs > .srows.runs-members > .runs-item.is-check:last-child{margin:0 1px 1px;border-radius:0 0 var(--r-sm) var(--r-sm);}
+/* Slice 11 (D9, D11), slice 14 (G1, G2): a Verifier round's check row after a feature's runs, with no ground of its own:
+   the Verifier mark (shape/verifier-mark.mjs) sits in the pick column where the members' dot sits (no checkbox, no ⋯).
+   Its word takes the data-mark inks above. */
+/* Slice 14 (R-ux-4): the Verifier mark, a shield in the status dot's own tokens; no motion, no theme rule. */
+.vmark{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:none;}
+.vmark[data-tone="done"]{color:var(--green);}
+.vmark[data-tone="checking"]{color:var(--peach);}
+.vmark[data-tone="waiting"]{color:var(--amber);}
+.vmark[data-tone="failed"]{color:var(--red);}
+.vmark[data-tone="other"]{color:var(--ink-3);}
+/* The Runs list pick column is 12px inside its 16px indent: the 16px mark keeps the dot's centre (2px either side). */
+.runs-pick > .vmark{margin-inline:-2px;}
 /* The Effort line (R-ux-1, effort-line.mjs): "Lean", a 4px track in three stretches, "Thorough". The fill is Worca's
    pick, the upper arrow the person's choice, the lower arrow the plain task word. Each stretch is a 28px hit box whose
    ::before draws its bar and which holds an 8px stop dot. The body keeps both label rows' height, so a pick never shifts

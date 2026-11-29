@@ -92,7 +92,7 @@
   .run-members.is-table{grid-template-columns:12px 20px minmax(0,1fr) max-content;}
   .run-members.is-table > .run-member{grid-template-columns:subgrid;grid-template-areas:"dot num main go" ". . pr cost";}
   .run-members.is-table .run-member-num{grid-area:num}
-  .run-members.is-table .run-member > .status-dot{grid-area:dot}
+  .run-members.is-table .run-member > :is(.status-dot, .vmark){grid-area:dot}
   .run-members.is-table .run-member-main{grid-area:main}
   .run-members.is-table .run-member-pr{grid-area:pr}
   .run-members.is-table .run-member-cost{grid-area:cost}
@@ -106,7 +106,7 @@
   .run-members.is-table{grid-template-columns:12px 20px minmax(0,1fr) max-content;column-gap:8px;}
   .run-members.is-table > .run-member{grid-template-columns:subgrid;grid-template-areas:"dot num main main" ". . pr cost";}
   .run-members.is-table .run-member-num{grid-area:num}
-  .run-members.is-table .run-member > .status-dot{grid-area:dot}
+  .run-members.is-table .run-member > :is(.status-dot, .vmark){grid-area:dot}
   .run-members.is-table .run-member-main{grid-area:main}
   .run-members.is-table .run-member-pr{grid-area:pr}
   .run-members.is-table .run-member-cost{grid-area:cost}
@@ -120,7 +120,7 @@
   .run-members.is-table{grid-template-columns:12px 20px minmax(0,1fr) max-content;column-gap:8px;}
   .run-members.is-table > .run-member{grid-template-columns:subgrid;grid-template-areas:"dot num main main" ". . pr cost";}
   .run-members.is-table .run-member-num{grid-area:num}
-  .run-members.is-table .run-member > .status-dot{grid-area:dot}
+  .run-members.is-table .run-member > :is(.status-dot, .vmark){grid-area:dot}
   .run-members.is-table .run-member-main{grid-area:main}
   .run-members.is-table .run-member-pr{grid-area:pr}
   .run-members.is-table .run-member-cost{grid-area:cost}

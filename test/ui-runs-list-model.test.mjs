@@ -14,6 +14,7 @@ import { icon } from '../ui/public/icons.mjs';
 import * as RL from '../ui/public/runs-list.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { cssRules } from './helpers/css-rules.mjs';
 import { fmtUsd } from '../ui/public/graph/run-decor.mjs';
 import { REPLAY_FRAMES } from './helpers/run-states.mjs';
 
@@ -1469,7 +1470,7 @@ const checkItem = (c) => {
   const items = checkedHost(checkedFeature([V_CHECK(c)])).querySelectorAll('.runs-item[data-row-key="chain:feat_small"] > .runs-members > .runs-item[data-level="check"]');
   assert.equal(items.length, 1, 'one check row');
   const it = items[0];
-  return { it, a: it.querySelector(':scope > a.runs-row'), dot: it.querySelector(':scope > .runs-pick > .status-dot'),
+  return { it, a: it.querySelector(':scope > a.runs-row'), mark: it.querySelector(':scope > .runs-pick > .vmark'),
     sub: () => it.querySelector(':scope > a.runs-row > .runs-row-sub').textContent };
 };
 
@@ -1481,10 +1482,15 @@ test('s11 check row: after the runs, with the shield in the pick column, no chec
   assert.equal(c.it.nextElementSibling, null);
   assert.equal(c.it.querySelector('.runs-check'), null);
   assert.equal(c.it.querySelector('.runs-more'), null);
+  // Slice 14 (G2): the pick column holds the Verifier mark alone, where the members' dot sits.
   const shield = icon(doc, 'shield').querySelector('svg').innerHTML;
-  const drawn = [...c.it.querySelectorAll(':scope > .runs-pick > .ic')].find((x) => x.querySelector('svg')?.innerHTML === shield);
-  assert.ok(drawn, 'the shield icon');
-  assert.equal(drawn.getAttribute('aria-hidden'), 'true');
+  const pick = c.it.querySelector(':scope > .runs-pick');
+  assert.equal(pick.children.length, 1, 'one mark in the pick column');
+  assert.ok(pick.firstElementChild.classList.contains('vmark'), 'the Verifier mark');
+  assert.equal(c.it.querySelector('.status-dot'), null, 'no status dot beside it');
+  assert.equal(c.mark.dataset.tone, 'done', 'a gaps round is a finished check');
+  assert.equal(c.mark.querySelector('svg')?.innerHTML, shield, 'the shield icon');
+  assert.equal(c.mark.getAttribute('aria-hidden'), 'true');
   assert.ok(c.a.classList.contains('runs-row-check'));
   assert.equal(c.a.getAttribute('href'), '#history/k/v1');
   assert.equal(c.a.dataset.line, 'Verifier · round 2 · 1 gap');
@@ -1494,33 +1500,42 @@ test('s11 check row: after the runs, with the shield in the pick column, no chec
   assert.doesNotMatch(c.it.textContent, /Ready to ship/);
 });
 
-test('s11 check row: its dot and mark per state, named once for a screen reader', () => {
-  const gaps = checkItem({});
-  assert.ok(gaps.dot.classList.contains('is-red'));
-  assert.equal(gaps.it.dataset.mark, 'failed');
-  assert.equal(gaps.dot.getAttribute('aria-label'), 'Gaps found');
-  const failed = checkItem({ state: 'failed', gaps: null });
-  assert.equal(failed.sub(), 'failed');
-  assert.equal(failed.it.dataset.mark, 'failed');
-  assert.equal(failed.dot.getAttribute('aria-hidden'), 'true', 'the word already says failed');
-  assert.equal(failed.dot.hasAttribute('aria-label'), false);
+test('s14 check row: its mark\'s tone and word per state, named once for a screen reader', () => {
+  // state, gaps → the mark's tone, the row's word, the row's data-mark (its word's ink), the mark's label (null: hidden).
+  const CASES = [
+    ['gaps', 1, 'done', '1 gap', null, null],              // answered: reads done, plain ink, the word names it
+    ['gaps', null, 'done', 'gaps found', null, null],
+    ['passed', 0, 'done', 'passed', 'done', null],
+    ['verifying', null, 'checking', 'checking', 'live', null],
+    ['asking', 1, 'waiting', '1 gap', 'ask', 'Needs you'],
+    ['asking', null, 'waiting', 'needs you', 'ask', null],
+    ['failed', 1, 'failed', '1 gap', 'failed', 'Gaps found'],
+    ['failed', null, 'failed', 'failed', 'failed', null],  // the word already says failed
+    ['paused', null, 'other', 'paused', null, null],
+    ['stopped', null, 'other', 'stopped', null, null],
+  ];
+  assert.deepEqual([...new Set(CASES.map(([state]) => state))].sort(),
+    ['asking', 'failed', 'gaps', 'passed', 'paused', 'stopped', 'verifying'], 'every check row state');
+  for (const [state, gaps, tone, word, mark, label] of CASES) {
+    const at = `${state} ${gaps}`;
+    const c = checkItem({ state, gaps });
+    const pick = c.it.querySelector(':scope > .runs-pick');
+    assert.deepEqual([pick.children.length, c.it.querySelectorAll('.vmark').length, c.it.querySelectorAll('.status-dot').length],
+      [1, 1, 0], `${at}: one mark, no dot`);
+    assert.equal(c.mark.dataset.tone, tone, at);
+    assert.equal(c.sub(), word, at);
+    assert.equal(c.it.getAttribute('data-mark'), mark, at);
+    if (label) {
+      assert.deepEqual([c.mark.getAttribute('role'), c.mark.getAttribute('aria-label'), c.mark.hasAttribute('aria-hidden')],
+        ['img', label, false], at);
+    } else {
+      assert.deepEqual([c.mark.getAttribute('aria-hidden'), c.mark.hasAttribute('aria-label'), c.mark.hasAttribute('role')],
+        ['true', false, false], at);
+    }
+  }
   const asking = checkItem({ state: 'asking', gaps: 1, runId: 'rv', href: '#running/rv' });
-  assert.equal(asking.it.dataset.mark, 'ask');
-  assert.ok(asking.dot.classList.contains('is-amber'));
-  assert.equal(asking.dot.getAttribute('aria-label'), 'Needs you');
   assert.equal(asking.a.dataset.state, 'needs-you');
   assert.equal(asking.a.dataset.runId, 'rv');
-  for (const [state, cls, word] of [['paused', 'is-grey', 'paused'], ['stopped', 'is-dark-grey', 'stopped']]) {
-    const c = checkItem({ state, gaps: null });
-    assert.equal(c.sub(), word);
-    assert.equal(c.it.hasAttribute('data-mark'), false, state);
-    assert.ok(c.dot.classList.contains(cls), state);
-    assert.equal(c.dot.getAttribute('aria-hidden'), 'true', state);
-  }
-  const live = checkItem({ state: 'verifying', gaps: null });
-  assert.deepEqual([live.sub(), live.it.dataset.mark, live.dot.classList.contains('is-peach')], ['checking', 'live', true]);
-  const passed = checkItem({ state: 'passed', gaps: 0 });
-  assert.deepEqual([passed.sub(), passed.it.dataset.mark, passed.dot.classList.contains('is-green')], ['passed', 'done', true]);
 });
 
 test('s11 group row: the round\'s rows fold into the group, and a failed or asking round sits in Needs you with its icon', () => {
@@ -1588,11 +1603,14 @@ test('s11 group row: in Needs you its line is the Verifier line, not needsWhy\'s
   assert.match(sub, /^Verifier round 2 failed · 1 gap · \d\d:\d\d$/, 'the line, then the time (listLine: and(line, time))');
 });
 
-test('s11 css: the check row\'s ground is --field, with the shield in --ink-3', () => {
-  const css = readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  const rules = css.match(/[^{}]*\.is-check[^{}]*\{[^}]*\}/g) || [];
-  assert.ok(rules.some((r) => /\.srows\.runs-members[^{]*\.runs-item\.is-check/.test(r) && r.includes('var(--field)')), rules.join('\n'));
-  assert.ok(rules.some((r) => r.includes('var(--ink-3)')), rules.join('\n'));
+test('s14 css: the check row has no background of its own, in either theme', () => {
+  const rules = cssRules(readStyleCss()).filter((r) => r.sel.includes('.is-check') || r.media.includes('.is-check'));
+  const said = (list) => list.map((r) => `${r.media} ${r.sel} {${r.body.trim()}}`);
+  assert.deepEqual(said(rules.filter((r) => /(?:^|;)\s*background(?:-color|-image)?\s*:/.test(r.body))), [], 'no ground');
+  assert.deepEqual(said(rules.filter((r) => /data-theme|prefers-color-scheme/.test(`${r.sel} ${r.media}`))), [], 'no theme rule');
+  // G1: the shield sits in the members' own pick cell: no wider pick, no ink rule for a bare icon, no ground inset.
+  assert.deepEqual(said(rules.filter((r) => /\.is-check[^,]*>\s*\.runs-pick/.test(r.sel))), [], 'the members\' pick cell');
+  assert.deepEqual(said(rules.filter((r) => /\.is-check:last-child/.test(r.sel))), [], 'no inset for a ground');
 });
 
 // ── Slice 18 (D10, D11): a failed round or an open confirmation outranks In review on the Runs row and the badge ─────

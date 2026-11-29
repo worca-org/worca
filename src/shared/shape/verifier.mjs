@@ -385,6 +385,25 @@ export function checkRowDot(state, gaps) {
   return { ...ROW_DOT[s], label: Object.hasOwn(DOT_LABEL, s) && !named ? DOT_LABEL[s] : null };
 }
 
+/** Slice 14 (R-ux-4): the Verifier mark's tones (ui/public/shape/verifier-mark.mjs paints them). */
+export const VERIFIER_MARK_TONES = Object.freeze(['done', 'checking', 'waiting', 'failed', 'other']);
+const MARK_TONE = Object.freeze({ passed: 'done', gaps: 'done', verifying: 'checking', asking: 'waiting', failed: 'failed' });
+/** A check row state's mark tone. A finished round with gaps reads done; paused, stopped and anything unknown are other. */
+export function verifierMarkTone(state) {
+  return Object.hasOwn(MARK_TONE, state) ? MARK_TONE[state] : 'other';
+}
+
+const RUN_ROW_WORD = Object.freeze({ verifying: 'checking', asking: 'waiting for you', paused: 'paused', failed: 'failed', stopped: 'stopped' });
+/** The run-list Verifier row from featureView's `verify` (`{state, word, tone}`), or null when the Verifier is not
+ *  checking, waiting, paused or halted. A halted check splits by its run's status, as checkRowState does. */
+export function verifierRunRowOf(verify, { runStatus = null } = {}) {
+  const v = verify && verify.state;
+  let state = null;
+  if (v === 'verifying' || v === 'asking' || v === 'paused') state = v;
+  else if (v === 'halted') state = runStatus === 'failed' || runStatus === 'error' ? 'failed' : 'stopped';
+  return state ? { state, word: RUN_ROW_WORD[state], tone: verifierMarkTone(state) } : null;
+}
+
 /** A Verifier run's stored title: it starts with `Verifier`, so the run reads as one wherever it shows alone. */
 export function verifierRunTitle(featureTitle, round) {
   const base = `Verifier · ${featureTitle}`;

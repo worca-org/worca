@@ -1,0 +1,403 @@
+#!/usr/bin/env node
+// tools/verify-verifier-row-cdp.mjs — headless-Chrome proof of the Verifier row (Shaper slice 14, item G, R-qa-4, R-ux-5)
+// on the mock engine with shaperSmallRuns on, at Expert. Three marked features of 4 runs, all done (the seed of
+// verifierRowsPhase in tools/verify-small-runs-cards-cdp.mjs and of tools/verify-overview-card-cdp.mjs):
+// - `asking`: its Verifier run held live at its n_verify gaps stop, so featureView reads `asking` (a stored check never
+//   holds `asking`);
+// - `verifying`: its Verifier run live at n_verify;
+// - `done`: round 1 found a gap (answered, `gaps`) and round 2 passed (`clean`), both green.
+// Cells: runs-list-gap, runs-list-done, feature-page (asking), checking-card (verifying) and waiting-card (asking), in
+// light and dark at 1280px, and runs-list-gap, feature-page and checking-card at 360px too, each beside its
+// G-verifier-row-* still from STILLS_DIR. It measures the check row's and the Verifier row's transparent background, the
+// shield's centre against the run rows' dot (1px across, 2px down from the dot-to-title offset), its colour against a
+// probe .status-dot of the same tone, the runs-done tile, and no sideways scroll at 360px.
+// Writes the PNGs, verifier-row-measure.json and verifier-row-proof.md to SHOTS_DIR.
+// NOT part of `npm test`: it needs Chrome. It writes the verdict "incomplete" first and stops with "timeout" after 30
+// minutes. Run: H=$(mktemp -d "$TMPDIR/x.XXXXXX"); env -u FORCE_COLOR HOME=$H VERIFY_PORT=4937 SHOTS_DIR=… STILLS_DIR=… node --disable-warning=ExperimentalWarning tools/verify-verifier-row-cdp.mjs
+import { spawn, execFileSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const CAP_MS = 30 * 60 * 1000;
+const CHROME_PATHS = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'];
+const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p)) || CHROME_PATHS[0];
+const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0 ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
+if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
+const THEMES = ['light', 'dark'];
+const WIDE = 1280;
+const NARROW = 360;
+const STILLS = process.env.STILLS_DIR || '';
+const T0 = Date.now();
+const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
+
+let chrome = null; let srv = null; let home = null; let proj = null; let profile = null; let failed = 0;
+const results = { startedAt: new Date(T0).toISOString(), verdict: null, shots: [], measures: [], checks: [] };
+let logFile = null;
+const writeLog = (verdict) => { if (logFile) writeFileSync(logFile, JSON.stringify({ ...results, verdict }, null, 2) + '\n'); };
+async function shutdown(code) {
+  try { if (chrome) chrome.kill('SIGKILL'); } catch {}
+  try { if (srv) await new Promise((r) => srv.close(r)); } catch {}
+  for (const d of [home, proj, profile]) { try { if (d) await rm(d, { recursive: true, force: true }); } catch {} }
+  process.exit(code);
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection']) {
+  process.on(sig, (e) => { if (e && e.stack) console.error(e.stack); shutdown(1); });
+}
+setTimeout(() => { log('FAIL the 30-minute cap was reached'); writeLog('timeout'); shutdown(2); }, CAP_MS);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const check = (ok, what) => { results.checks.push({ ok: !!ok, what }); if (ok) log(`ok   ${what}`); else { failed += 1; log(`FAIL ${what}`); } };
+
+// ---- a sandboxed HOME and WORCA_HOME, the mock engine, the flag on, the server in process on VERIFY_PORT (else a free
+// port: never the inherited one, which is the host app's).
+home = await mkdtemp(path.join(tmpdir(), 'worca-vrow-home-'));
+process.env.HOME = home; process.env.USERPROFILE = home;
+process.env.WORCA_HOME = path.join(home, '.worca-cc');
+process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+process.env.WORCA_MOCK = '1';
+process.env.WORCA_FLAGS = 'shaperSmallRuns';
+const SHOTS = process.env.SHOTS_DIR || await mkdtemp(path.join(tmpdir(), 'worca-vrow-shots-'));
+await mkdir(SHOTS, { recursive: true });
+logFile = path.join(SHOTS, 'verifier-row-measure.json');
+writeLog('incomplete');
+proj = await mkdtemp(path.join(tmpdir(), 'worca-vrow-proj-'));
+for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: proj });
+await writeFile(path.join(proj, 'README.md'), '# verifier row proof\n');
+execFileSync('git', ['add', '-A'], { cwd: proj });
+execFileSync('git', ['commit', '-qm', 'init'], { cwd: proj });
+const imp = (rel) => import(new URL(rel, import.meta.url).href);
+const { server, runs } = await imp('../ui/server.mjs');
+const { getDb } = await imp('../src/core/db.mjs');
+const { projectKey } = await imp('../src/core/store.mjs');
+const { addProject } = await imp('../src/core/projects.mjs');
+const { writeStoreMeta } = await imp('../src/core/artifacts.mjs');
+const { createSliceFeature, recordShapePlan } = await imp('../src/core/shape/features.mjs');
+const askStore = await imp('../src/core/ask/store.mjs');
+const { normalizeOutline } = await imp('../src/shared/shape/slices.mjs');
+const { verifyStop } = await imp('../src/shared/shape/verifier.mjs');
+const { loadAgentRegistry } = await imp('../src/core/agent-registry.mjs');
+const { resolveGraph } = await imp('../src/core/workflows.mjs');
+const { buildGraphManifest } = await imp('../src/shared/graph/manifest.mjs');
+srv = server;
+await new Promise((r, rej) => { srv.once('error', (err) => rej(new Error(`cannot listen on VERIFY_PORT ${process.env.VERIFY_PORT}: ${err.message}`))); srv.listen(Number(process.env.VERIFY_PORT || 0), '127.0.0.1', r); });
+const base = `http://127.0.0.1:${srv.address().port}`;
+const post = async (method, url, body) => {
+  const r = await fetch(`${base}${url}`, { method, headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(`${method} ${url}: HTTP ${r.status} ${await r.text()}`);
+};
+await post('POST', '/api/settings', { uiLevel: 'expert' });
+
+// ---- the seed (verifierRowsPhase's helpers): 4 runs done per feature, the origin run carrying the small-runs marker.
+try { addProject({ name: 'Proof', path: proj }); } catch {}
+const key = projectKey(proj);
+writeStoreMeta(key, 'project', { key, name: 'Proof', path: proj });
+const now = new Date().toISOString();
+const pipeline = (id, status, title, stats = null) => getDb().prepare(`INSERT INTO pipelines (id, project_key, target, title, status, phase,
+  cycle, started_at, updated_at, total_cost_usd, total_active_ms, branch, shape_stats) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+  .run(id, key, 'project', title, status, status, 0, now, now, status === 'done' ? 1.2 : 0, 0, JSON.stringify({ source: 'main', feature: `feat/${id}` }), stats ? JSON.stringify(stats) : null);
+const TITLES = ['Store sign-ups in the project database', 'Send a welcome email from the email service',
+  'Show the sign-up form on the landing page', 'List new members on the admin page'];
+const AGREED = TITLES.map((t, i) => ({ id: `R-po-${i + 1}`, text: t, example: `example ${i + 1}` }));
+const outline = normalizeOutline({ why: 'proof', leftOut: [], slices: TITLES.map((title, i) => ({ id: `s${i + 1}`, title, goal: `Goal ${i + 1}`,
+  inScope: [], outOfScope: [], acceptance: [`ok ${i + 1}`], dependsOn: [], estimate: 'medium', requirements: [`R-po-${i + 1}`] })) }, { agreed: AGREED }).outline;
+const care = { position: 'balanced', chosenBy: 'person', worcaPick: 'balanced' };
+const careRec = { ...care, reason: 'Worca picks Balanced', facts: { touches: [], requirements: 4, subsystems: [], screens: false, size: null }, at: now };
+const reg = loadAgentRegistry();
+const vResolved = await resolveGraph(proj, 'wf_shape_verify', reg);
+const vStepper = buildGraphManifest(vResolved.template, vResolved.agentsByKey, { overlays: { nodes: vResolved.nodes, wires: vResolved.wires } });
+const step = (nodeId, status = 'done') => ({ key: `x:${nodeId}:1`, executionId: `x:${nodeId}:1`, nodeId, ordinal: 1, cycle: 1, status,
+  startedAt: now, activeMs: 1000, costUsd: 0 });
+/** A live Verifier run at n_verify: running, or held at its gaps stop when `pendingQuestion` is given. */
+function liveVerifier(pid, title, { pendingQuestion = null, runShape }) {
+  const orch = new EventEmitter();
+  orch.state = { id: pid, status: 'running', title, projectDir: proj, stepper: vStepper,
+    steps: [step('n_task'), step('n_verify', pendingQuestion ? 'done' : 'start')],
+    active: pendingQuestion ? [] : [{ nodeId: 'n_verify', executionId: 'x:n_verify:1' }], tokens: {}, wireDeliveries: {}, warnings: [], endReached: false };
+  orch.getState = () => orch.state;
+  orch.runShape = runShape;
+  for (const m of ['answer', 'pause', 'stop']) orch[m] = () => true;
+  const id = `run-${pid}`;
+  runs.set(id, { id, kind: 'run', pipelineId: pid, status: 'running', events: [], pendingQuestion, projectDir: proj, startedAt: Date.now(), orch, title, tags: [] });
+}
+function thread(title, pid) {
+  const th = askStore.createThread({ title });
+  const cardId = askStore.newAskId('card');
+  askStore.appendMessage(th.id, { role: 'user', text: `Plan ${title.toLowerCase()} in small runs` });
+  askStore.appendMessage(th.id, { role: 'assistant', status: 'done', text: 'Here is the feature:',
+    blocks: [{ kind: 'card', id: cardId, state: 'tracked', card: { type: 'progress', pipelineId: pid, runId: `run-${pid}`, projectKey: key, title, status: 'done' } }] });
+  askStore.linkRun(th.id, { runId: `run-${pid}`, cardId, pipelineId: pid, status: 'done' });
+  recordShapePlan({ threadId: th.id, cardId, title });
+  return th.id;
+}
+function seedFeature(tag, title) {
+  const pid = (k) => `vr${tag}00000${k}`;
+  pipeline(pid(1), 'done', title, { smallRuns: true, care: careRec });
+  const f = createSliceFeature({ pipelineId: pid(1), projectDir: proj, title, outline, perspectives: ['product', 'architect'], workflowId: 'wf_shape', smallRuns: true, care });
+  for (const k of [2, 3, 4]) {
+    pipeline(pid(k), 'done', `Run ${k} · ${TITLES[k - 1]}`);
+    const t = getDb().prepare('SELECT ticket_id FROM shape_feature_slices WHERE feature_id = ? AND idx = ?').get(f.id, k).ticket_id;
+    getDb().prepare("UPDATE scheduled_runs SET status = 'fired', pipeline_id = ? WHERE id = ?").run(pid(k), t);
+    getDb().prepare('UPDATE shape_feature_slices SET pipeline_id = ? WHERE feature_id = ? AND idx = ?').run(pid(k), f.id, k);
+  }
+  return { f, pid, threadId: thread(title, pid(1)) };
+}
+function setChecks(f, checks) {
+  const o = JSON.parse(getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(f.id).outline);
+  getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify({ ...o, verify: { checks } }), f.id);
+}
+/** A Verifier round's run: its pipelines row and its fired ticket, so the round is priced and listed. */
+function verifierRun(x, vpid, status, round) {
+  const title = `Verifier · ${x.f.title} · round ${round}`;
+  pipeline(vpid, status, title);
+  getDb().prepare(`INSERT INTO scheduled_runs (id, status, pipeline_id, request, run_at, created_at, updated_at, title)
+    VALUES (?, 'fired', ?, ?, ?, ?, ?, ?)`).run(`t-${vpid}`, vpid,
+    JSON.stringify({ workflowId: 'wf_shape_verify', shape: { verify: { featureId: x.f.id, round } } }), now, now, now, title);
+  return title;
+}
+const GAP = { id: 'R-po-2', why: 'sign-up never calls the email service', title: 'Call the email service from sign-up' };
+const vCheck = (x, vpid, state, over = {}) => ({ round: 1, ticketId: `t-${vpid}`, pipelineId: vpid, head: { index: 4, pipelineId: x.pid(4) }, headSha: null,
+  state, result: null, gapRuns: [], extra: 0, fixCycles: 2, at: now, ...over });
+const VERIFY = (fid, round) => ({ verify: { featureId: fid, round, fixCycles: 2, extra: 0, owned: AGREED.map((a) => a.id), head: { index: 4, pipelineId: 'x' } } });
+
+// asking: the round's gaps wait for an answer, the run held live at its n_verify gaps stop.
+const ASK = seedFeature('a', 'Sign-up');
+const ASK_RUN = 'vrav00001';
+const askTitle = verifierRun(ASK, ASK_RUN, 'running', 1);
+setChecks(ASK.f, [vCheck(ASK, ASK_RUN, 'verifying')]);
+const VSTOP = verifyStop({ gaps: [GAP], round: 1, fixCycles: 2, texts: Object.fromEntries(AGREED.map((a) => [a.id, a.text])) });
+liveVerifier(ASK_RUN, askTitle, { runShape: VERIFY(ASK.f.id, 1),
+  pendingQuestion: { id: 'verify-1-x:n_verify:1', kind: 'gate', nodeId: 'n_verify', executionId: 'x:n_verify:1', issues: [], stop: VSTOP } });
+// verifying: the Verifier checks.
+const CHK = seedFeature('c', 'Welcome email');
+const CHK_RUN = 'vrcv00001';
+const chkTitle = verifierRun(CHK, CHK_RUN, 'running', 1);
+setChecks(CHK.f, [vCheck(CHK, CHK_RUN, 'verifying')]);
+liveVerifier(CHK_RUN, chkTitle, { runShape: VERIFY(CHK.f.id, 1) });
+// done: round 1 found a gap (answered), round 2 passed.
+const DONE = seedFeature('d', 'Admin list');
+verifierRun(DONE, 'vrdv00001', 'done', 1);
+verifierRun(DONE, 'vrdv00002', 'done', 2);
+setChecks(DONE.f, [vCheck(DONE, 'vrdv00001', 'gaps', { result: { held: [], gaps: [GAP] } }),
+  vCheck(DONE, 'vrdv00002', 'clean', { round: 2, result: { held: AGREED.map((a) => a.id), gaps: [] } })]);
+log(`server ${base} · features asking ${ASK.f.id}, verifying ${CHK.f.id}, done ${DONE.f.id}`);
+
+// ---- chrome + cdp
+profile = await mkdtemp(path.join(tmpdir(), 'worca-vrow-profile-'));
+chrome = spawn(CHROME, ['--headless=new', ...SANDBOX, '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+  `--window-size=${WIDE},900`, '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', 'about:blank'],
+{ stdio: ['ignore', 'pipe', 'pipe'] });
+let wsUrl = null; let cdpPort = null;
+const deadline = Date.now() + 60_000;
+while (!wsUrl && Date.now() < deadline) {
+  try {
+    cdpPort ||= Number(readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]) || null;
+    if (!cdpPort) { await sleep(200); continue; }
+    const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
+    const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+    if (page) wsUrl = page.webSocketDebuggerUrl; else await sleep(200);
+  } catch { await sleep(250); }
+}
+if (!wsUrl) { console.error('no devtools target after 60s'); await shutdown(1); }
+const ws = new WebSocket(wsUrl);
+await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+let msgId = 0; const pending = new Map(); const errors = []; const loaded = [];
+ws.onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  if (m.id != null) { const p = pending.get(m.id); pending.delete(m.id); if (p) (m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result)); return; }
+  if (m.method === 'Page.loadEventFired') loaded.push(Date.now());
+  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+};
+function cdp(method, params = {}, ms = 15000) {
+  const id = ++msgId;
+  return new Promise((res, rej) => {
+    const to = setTimeout(() => { pending.delete(id); rej(new Error(`CDP TIMEOUT ${method}`)); }, ms);
+    pending.set(id, { res: (v) => { clearTimeout(to); res(v); }, rej: (er) => { clearTimeout(to); rej(er); } });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+}
+async function ev(expr) {
+  const r = await cdp('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}\n${expr.slice(0, 400)}`);
+  return r.result.value;
+}
+async function waitFor(expr, what, ms = 20000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (await ev(expr)) return true; await sleep(150); }
+  check(false, `waiting for ${what}`);
+  return false;
+}
+// A distinct query string per open: a same-URL navigation fires no load event.
+async function open(url) {
+  const n = loaded.length;
+  await cdp('Page.navigate', { url });
+  const end = Date.now() + 20000;
+  while (loaded.length === n && Date.now() < end) await sleep(100);
+  await sleep(600);
+}
+const width = (w, height = 1000) => cdp('Emulation.setDeviceMetricsOverride', { width: w, height, deviceScaleFactor: 1, mobile: false });
+async function setTheme(t) {
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  await ev(`document.documentElement.dataset.theme=${JSON.stringify(t)};0`);
+  await sleep(200);
+}
+const SKIP_WELCOME = `(() => { const m = document.getElementById('welcome-modal'); if (!m || m.classList.contains('hidden') || m.hidden) return 0;
+  const b = [...m.querySelectorAll('button')].find((x) => /^Skip\\b/.test(x.textContent.trim())); if (b) b.click(); return 1; })()`;
+const DISMISS = 'document.querySelectorAll(".toast-x, button[aria-label=\\"Dismiss\\"]").forEach((x) => x.click());0';
+async function shot(name, w, theme, sel) {
+  // As tall as the page down to the row measured, so the row is in the shot.
+  const bottom = sel ? await ev(`(() => { const n = document.querySelector(${JSON.stringify(sel)}); if (!n) return 0;
+    n.scrollIntoView({ block: 'center' }); return Math.ceil(n.getBoundingClientRect().bottom + window.scrollY); })()`) : 0;
+  if (bottom > 1000) { await width(w, bottom + 48); await sleep(300); }
+  const { data } = await cdp('Page.captureScreenshot', { format: 'png' });
+  const file = path.join(SHOTS, `verifier-row-${name}-${theme}-${w}.png`);
+  await writeFile(file, Buffer.from(data, 'base64'));
+  if (bottom > 1000) { await width(w); await sleep(150); }
+  results.shots.push(path.basename(file));
+  return path.basename(file);
+}
+
+// ---- the measure: `row` is the Verifier row, `list` the run list it sits in, `dotRow` a run row of that list.
+const MEASURE = (row, list, dotRow, title) => `(() => {
+  const r = document.querySelector(${JSON.stringify(row)});
+  const l = document.querySelector(${JSON.stringify(list)});
+  if (!r || !l) return { missing: !r ? 'row' : 'list' };
+  const d = l.querySelector(${JSON.stringify(dotRow)});
+  const mark = r.querySelector('.vmark');
+  const dot = d && d.querySelector('.status-dot');
+  const c = (n) => { const b = n.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; };
+  const t = (n) => n.querySelector(${JSON.stringify(title)});
+  const probe = (tone) => { const p = document.createElement('span'); p.className = 'status-dot is-' + tone; l.append(p);
+    const v = getComputedStyle(p).color; p.remove(); return v; };
+  const se = document.scrollingElement;
+  return { background: getComputedStyle(r).backgroundColor, marks: r.querySelectorAll('.vmark').length, dots: r.querySelectorAll('.status-dot').length,
+    tone: mark ? mark.dataset.tone : null, word: r.innerText.replace(/\\s+/g, ' ').trim(),
+    dx: mark && dot ? Math.abs(c(mark).x - c(dot).x) : null,
+    dyMark: mark && t(r) ? c(mark).y - c(t(r)).y : null, dyDot: dot && t(d) ? c(dot).y - c(t(d)).y : null,
+    color: mark ? getComputedStyle(mark).color : null,
+    probe: { green: probe('green'), peach: probe('peach'), amber: probe('amber'), red: probe('red') },
+    tile: document.querySelector('.gpage-tiles')?.innerText.replace(/\\s+/g, ' ').trim() ?? null,
+    scrollWidth: se.scrollWidth, clientWidth: se.clientWidth };
+})()`;
+const TONE_PROBE = { done: 'green', checking: 'peach', waiting: 'amber', failed: 'red' };
+const PAIRS = [];
+const colours = {};
+function judge(state, theme, w, m, tone, png) {
+  const at = `${state} ${theme} ${w}`;
+  results.measures.push({ state, theme, width: w, ...m });
+  if (m.missing) { check(false, `${at}: the ${m.missing} is drawn`); return; }
+  check(m.background === 'rgba(0, 0, 0, 0)', `${at}: no background of its own (${m.background})`);
+  check(m.marks === 1 && m.dots === 0, `${at}: one .vmark and no .status-dot in the row`);
+  check(m.tone === tone, `${at}: the ${tone} tone (${m.tone})`);
+  check(m.dx !== null && m.dx <= 1, `${at}: the shield within 1px across of the run rows' dot (${m.dx})`);
+  check(m.dyMark !== null && m.dyDot !== null && Math.abs(m.dyMark - m.dyDot) <= 2, `${at}: the shield within 2px down of the dot's offset to its title (${m.dyMark} vs ${m.dyDot})`);
+  if (TONE_PROBE[tone]) check(m.color === m.probe[TONE_PROBE[tone]], `${at}: the shield's colour is the ${TONE_PROBE[tone]} dot's (${m.color})`);
+  if (w === NARROW) check(m.scrollWidth <= m.clientWidth, `${at}: no sideways scroll (${m.scrollWidth} <= ${m.clientWidth})`);
+  if (!colours[theme]) colours[theme] = m.probe;
+  return png;
+}
+
+// ---- the cells
+const GROUP = (fid) => `.runs-item[data-row-key="chain:${fid}"]`;
+async function runsList(fid, theme, w, name) {
+  await width(w);
+  await open(`${base}/?${name}-${theme}-${w}#runs`);
+  await ev("localStorage.removeItem('worca-cc.runs.last');0");
+  await open(`${base}/?${name}-${theme}-${w}-b#runs`);
+  await ev(SKIP_WELCOME); await setTheme(theme);
+  if (!await waitFor(`!!document.querySelector(${JSON.stringify(GROUP(fid))})`, `${name}: the feature's group row (${theme} ${w})`)) return null;
+  await ev(`(() => { const b = document.querySelector(${JSON.stringify(`${GROUP(fid)} > .runs-row-tail .runs-expand`)});
+    if (b && b.getAttribute('aria-expanded') !== 'true') b.click(); return 0; })()`);
+  if (!await waitFor(`!!document.querySelector(${JSON.stringify(`${GROUP(fid)} .runs-item.is-check`)})`, `${name}: the check row (${theme} ${w})`)) return null;
+  await ev(DISMISS); await sleep(400);
+  return `${GROUP(fid)} > .runs-members`;
+}
+async function featurePage(fid, theme, w, name) {
+  await width(w);
+  await open(`${base}/?${name}-${theme}-${w}#runs`);
+  await ev(SKIP_WELCOME); await setTheme(theme);
+  await ev(`location.hash=${JSON.stringify(`#feature/${encodeURIComponent(fid)}`)};0`);
+  const ok = await waitFor('!!document.querySelector(\'#group-detail div.gpage-runs .run-member[data-key="verifier"]\')', `${name}: the Verifier row on the feature page (${theme} ${w})`);
+  await ev(DISMISS); await sleep(500);
+  return ok;
+}
+async function chatCard(threadId, theme, w, name) {
+  await width(w);
+  await open(`${base}/?${name}-${theme}-${w}#chat/${threadId}`);
+  await ev(SKIP_WELCOME); await setTheme(theme);
+  const ok = await waitFor('!!document.querySelector(\'.chat-rc-members .run-member[data-key="verifier"]\')', `${name}: the Verifier row on the chat card (${theme} ${w})`);
+  await ev(SKIP_WELCOME); await ev(DISMISS); await sleep(500);
+  return ok;
+}
+const still = (prefix, theme) => `${STILLS ? `${STILLS}/` : ''}${prefix}${theme}.png`;
+const RUNS_WORDS = 'the Runs list keeps today\'s words (`Verifier · round 1` / `1 gap`), not the mock\'s split; the mock\'s sample content is not built';
+const SAMPLE = 'the mock\'s sample content is not built';
+
+await cdp('Page.enable'); await cdp('Runtime.enable');
+await open(`${base}/?boot#runs`);
+check(String(await ev('document.documentElement.dataset.flags || ""')).includes('shaperSmallRuns'), 'the flag shaperSmallRuns is on');
+
+for (const theme of THEMES) {
+  for (const w of [WIDE, NARROW]) {
+    // runs-list-gap: the asking round, amber.
+    let list = await runsList(ASK.f.id, theme, w, 'runs-list-gap');
+    if (list) {
+      const row = `${list} > .runs-item.is-check`;
+      const png = await shot('runs-list-gap', w, theme, row);
+      judge('runs-list-gap', theme, w, await ev(MEASURE(row, list, '.runs-item:not(.is-check)', '.runs-row-title')), 'waiting', png);
+      PAIRS.push(['runs-list-gap', theme, w, png, still('G-verifier-row-runs-list-gap-', theme), RUNS_WORDS]);
+    }
+    // runs-list-done: round 1 gaps and round 2 passed, both green.
+    if (w === WIDE) {
+      list = await runsList(DONE.f.id, theme, w, 'runs-list-done');
+      if (list) {
+        const rows = await ev(`[...document.querySelectorAll(${JSON.stringify(`${list} > .runs-item.is-check`)})].map((r) => r.querySelector('.vmark')?.dataset.tone)`);
+        check(JSON.stringify(rows) === '["done","done"]', `runs-list-done ${theme}: two rounds, both done (${JSON.stringify(rows)})`);
+        const row = `${list} > .runs-item.is-check:last-child`;
+        const png = await shot('runs-list-done', w, theme, row);
+        judge('runs-list-done', theme, w, await ev(MEASURE(row, list, '.runs-item:not(.is-check)', '.runs-row-title')), 'done', png);
+        PAIRS.push(['runs-list-done', theme, w, png, still('G-verifier-row-runs-list-done-', theme), RUNS_WORDS]);
+      }
+    }
+    // feature-page: the asking Verifier, "waiting for you", amber; the runs-done tile counts the 4 runs only.
+    if (await featurePage(ASK.f.id, theme, w, 'feature-page')) {
+      const row = '#group-detail div.gpage-runs .run-member[data-key="verifier"]';
+      const png = await shot('feature-page', w, theme, row);
+      const m = await ev(MEASURE(row, '#group-detail div.gpage-runs ol.run-members', '.run-member:not([data-key="verifier"]):not([data-key="planning"])', '.run-member-title'));
+      judge('feature-page', theme, w, m, 'waiting', png);
+      check(m.word === 'Verifier waiting for you', `feature-page ${theme} ${w}: "Verifier" · "waiting for you" (${m.word})`);
+      check(/\b4 of 4 runs done\b/.test(m.tile || ''), `feature-page ${theme} ${w}: the runs done tile counts the runs only (${m.tile})`);
+      PAIRS.push(['feature-page', theme, w, png, still('G-verifier-row-feature-page-', theme), SAMPLE]);
+    }
+    // checking-card: the verifying Verifier, peach.
+    if (await chatCard(CHK.threadId, theme, w, 'checking-card')) {
+      const row = '.chat-rc-members .run-member[data-key="verifier"]';
+      const png = await shot('checking-card', w, theme, row);
+      judge('checking-card', theme, w, await ev(MEASURE(row, '.chat-rc-members ol.run-members', '.run-member:not([data-key="verifier"]):not([data-key="planning"])', '.run-member-title')), 'checking', png);
+      PAIRS.push(['checking-card', theme, w, png, still('G-verifier-row-checking-card-', theme),
+        `the still shows waiting for you; only the shield tone and word differ; ${SAMPLE}`]);
+    }
+    // waiting-card: the asking Verifier on the card, amber (the still's moment).
+    if (w === WIDE && await chatCard(ASK.threadId, theme, w, 'waiting-card')) {
+      const row = '.chat-rc-members .run-member[data-key="verifier"]';
+      const png = await shot('waiting-card', w, theme, row);
+      judge('waiting-card', theme, w, await ev(MEASURE(row, '.chat-rc-members ol.run-members', '.run-member:not([data-key="verifier"]):not([data-key="planning"])', '.run-member-title')), 'waiting', png);
+      PAIRS.push(['waiting-card', theme, w, png, still('G-verifier-row-checking-card-', theme), SAMPLE]);
+    }
+  }
+  const p = colours[theme];
+  if (p) check(p.peach !== p.amber, `${theme}: the checking (peach) and waiting (amber) colours differ (${p.peach} vs ${p.amber})`);
+}
+check(errors.length === 0, `no page exceptions${errors.length ? `: ${errors.slice(0, 3).join(' | ')}` : ''}`);
+
+// ---- the proof table
+const md = [`# Verifier row proof (slice 14, item G)`, '', `Verdict: ${failed ? `FAIL (${failed})` : 'pass'}`, '',
+  '| state | theme | width | png | still | deviation |', '|---|---|---|---|---|---|',
+  ...PAIRS.map(([state, theme, w, png, st, dev]) => `| ${state} | ${theme} | ${w} | ${png} | ${st} | ${dev || 'none'} |`), '',
+  '## Checks', '', ...results.checks.map((c) => `- ${c.ok ? 'ok' : 'FAIL'} ${c.what}`), ''];
+await writeFile(path.join(SHOTS, 'verifier-row-proof.md'), md.join('\n'));
+writeLog(failed ? 'fail' : 'pass');
+log(failed ? `FAIL ${failed} check(s)` : 'pass');
+await shutdown(failed ? 1 : 0);

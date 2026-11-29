@@ -1584,3 +1584,55 @@ test('gallery: Ship row grid (checked): the small-runs Ship card has its guide e
   }
   assert.deepEqual(missing, []);
 });
+
+// ---- The Verifier mark (R-ux-4, R-rel-2): its guide entry; its class has a table row and a CSS rule, tokens only ----
+const VMARK_HEADING = '### Verifier mark (checked)';
+const VMARK_TONES = [['done', '--green'], ['checking', '--peach'], ['waiting', '--amber'], ['failed', '--red'], ['other', '--ink-3']];
+
+test('gallery: Verifier mark (checked): verifier-mark.mjs has its guide entry', async () => {
+  const missing = [];
+  const guide = readFileSync(GUIDE, 'utf8');
+  const at = guide.indexOf(`\n${VMARK_HEADING}\n`);
+  const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
+  if (at < 0) missing.push(`guide: the section "${VMARK_HEADING}"`);
+  else {
+    if (at < guide.indexOf(`\n${SHIPGRID_HEADING}\n`)) missing.push(`guide: the section comes after "${SHIPGRID_HEADING.slice(4)}"`);
+    if (at > guide.indexOf('\n### Gap question\n')) missing.push('guide: the section comes before "Gap question"');
+  }
+  for (const file of ['ui/public/shape/verifier-mark.mjs', 'test/ui-shape-verifier-mark.test.mjs', 'ui/public/runs-list.mjs',
+    'ui/public/group-page.mjs', 'ui/public/chat/run-card.mjs']) {
+    if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
+  }
+  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
+  for (const [tone, token] of VMARK_TONES) {
+    if (!new RegExp(`${token}(?![-\\w])`).test(section)) missing.push(`guide: the token ${token}`);
+    const row = section.split('\n').some((l) => l.startsWith('|') && l.includes('.vmark[data-tone') && new RegExp(`\\b${tone}\\b`).test(l));
+    if (!row) missing.push(`guide: a table row for .vmark[data-tone] ${tone}`);
+  }
+  for (const [what, re] of [['never colour alone', /colou?r alone/i], ['aria-hidden', /aria-hidden/], ['select mode', /select/i],
+    ['the 360px rule', /360/], ['the flag', /shaperSmallRuns|\bflag\b/], ['a gaps round', /gaps/i]]) {
+    if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
+  }
+  // The classes the real painter emits (`ic` is the shared icon cell).
+  const emitted = new Set();
+  try {
+    const { verifierMark } = await import('../ui/public/shape/verifier-mark.mjs');
+    const doc = new JSDOM('<!doctype html><body></body>').window.document;
+    for (const [tone] of VMARK_TONES) {
+      const mark = verifierMark(doc, tone);
+      for (const el of [mark, ...mark.querySelectorAll('*')]) for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c && c !== 'ic') emitted.add(c);
+    }
+  } catch (e) { missing.push(`module: ui/public/shape/verifier-mark.mjs does not paint (${e.message.split('\n')[0]})`); }
+  if (!emitted.has('vmark')) missing.push('painter: .vmark not emitted');
+  for (const c of new Set(['vmark', ...emitted])) {
+    if (!new RegExp(`^\\|[^|\\n]*\\|[^|\\n]*\\.${c}(?![-\\w])[^|\\n]*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
+    if (!ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
+  }
+  // Tokens only, no motion, no theme rule.
+  for (const r of ALL.filter((x) => /\.vmark(?![-\w])/.test(x.sel))) {
+    if (/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|light-dark)\(/i.test(r.body)) missing.push(`css: a raw colour in ${r.sel}`);
+    if (/(?:^|;)\s*(?:animation|transition)[-\w]*\s*:/.test(r.body)) missing.push(`css: motion in ${r.sel}`);
+    if (/data-theme|prefers-color-scheme|data-rail|stillhet/i.test(`${r.sel} ${r.media}`)) missing.push(`css: a theme rule ${r.sel}`);
+  }
+  assert.deepEqual(missing, []);
+});

@@ -890,6 +890,11 @@ A feature started without a chat has no feature card, so both texts say to answe
   its one next step as text, with the row's own time and the project ("Your turn: mark 2 requirements · 19:50 ·
   worka-cc"), and sits in Needs you; a paused feature reads "Paused · Run 2 · Build"; while Worca works the row keeps
   today's line. The row has no button: only its ⌄ and ⋯, and the ⋯ lists no Answer.
+- **The Verifier row**: with the flag on, a feature started with it shows the Verifier as the last row of the feature
+  page's runs table and of the chat card's run list while it checks, waits for you, is paused or is stopped (or failed),
+  read from the feature's own Verifier state: "Verifier" and its word, with the Verifier mark (a shield in the state's
+  colour) where the run rows have their dot. It is never counted in the runs done, it is not drawn while the table is
+  narrowed to a role, and the Runs list's check rows carry the same mark on no ground of their own.
 - **The run panel and the Expert run page**: what the run owns, what it starts from, and one Agents place. With the flag
   off, the Agents tab and Overview stay as today. The facts add **Waits for** (left out when the run waits for nothing)
   and **Needed by** (`nothing` when no run builds on it). These facts show on a started run's page only: a run that has

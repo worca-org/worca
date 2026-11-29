@@ -19,6 +19,8 @@ import { paintStopList, openStopKey } from './shape/stop-list.mjs';
 import { paintNextMain } from './shape/next-step-main.mjs';
 import { OVERVIEW_LABELS, overviewCardModel, paintOverviewCard } from './shape/overview-card.mjs';
 import { narrowedRunsOf, narrowLine, paintRolePressed } from './shape/overview-roles.mjs';
+import { verifierRunRow } from './shape/verifier-mark.mjs';
+import { verifierRunRowOf } from '../../src/shared/shape/verifier.mjs';
 
 export const GROUP_TABS = Object.freeze([['runs', 'Runs'], ['overview', 'Overview'], ['decisions', 'Decisions'], ['logs', 'Logs']]);
 const el = (doc, tag, cls, text = '') => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
@@ -377,9 +379,17 @@ function paintRunsPart(root) {
     : f ? (mb) => ({ mark: null, word: narrowed.words.get(mb.position) }) : view.status;
   const hide = !!f && !narrowed.positions.length;
   if (runsHost.hidden !== hide) runsHost.hidden = hide;
-  runsHost.__links.repaint(row.groupId, () => keepUnchanged(runsHost, [view.shortState || status
-    ? renderMemberRows(doc, shown, { oneLine: true, shortState: view.shortState || null,
-      ...(status ? { status, buildsOn: (mb) => mb.slice?.buildsOn ?? null } : {}) }) : renderMemberRows(doc, shown)]));
+  // Slice 14 (G3): the Verifier row after the runs (never a member, so never counted), not while a role narrows.
+  const verify = layout && !f && view.feature ? view.feature.verify : null;
+  const chk = verify && verify.pipelineId ? (row.checks || []).find((c) => c.pipelineId === verify.pipelineId) : null;
+  const vr = verify ? verifierRunRowOf(verify, { runStatus: chk ? chk.state : null }) : null;
+  runsHost.__links.repaint(row.groupId, () => {
+    const ol = view.shortState || status
+      ? renderMemberRows(doc, shown, { oneLine: true, shortState: view.shortState || null,
+        ...(status ? { status, buildsOn: (mb) => mb.slice?.buildsOn ?? null } : {}) }) : renderMemberRows(doc, shown);
+    if (vr) ol.append(verifierRunRow(doc, vr, { href: chk && chk.href ? chk.href : `#feature/${encodeURIComponent(view.feature.id)}` }));
+    return keepUnchanged(runsHost, [ol]);
+  });
   const line = f ? '' : groupShipLine(row, { stackedOnly: !!view.stackedOnly, ...(typeof view.hasChat === 'boolean' ? { hasChat: view.hasChat } : {}) });
   const ship = root.querySelector('.gpage-ship');
   ship.textContent = line;

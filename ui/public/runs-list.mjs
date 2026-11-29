@@ -28,8 +28,9 @@ import { paintProgressBar, renderRowLine } from './run-progress-bar.mjs';
 import { renderStatusDot, markDot, staleLive } from './status-dot.mjs';
 import { fmtUsd } from './graph/run-decor.mjs';
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
-import { runModel, groupModel, finishedNeedsYou, WATCH_WHY, RUN_STATES } from '../../src/shared/run-model.mjs';
-import { checkRowWords, checkRowDot } from '../../src/shared/shape/verifier.mjs';
+import { runModel, groupModel, finishedNeedsYou, WATCH_WHY } from '../../src/shared/run-model.mjs';
+import { checkRowWords, checkRowDot, verifierMarkTone } from '../../src/shared/shape/verifier.mjs';
+import { verifierMark } from './shape/verifier-mark.mjs';
 import { kindChip } from './run-kind.mjs';
 import { memberShortWord } from '../../src/shared/shape/run-agents.mjs';
 import { memberStatusOf, HELD_TURN_WORD } from '../../src/shared/shape/run-status.mjs';
@@ -1185,8 +1186,8 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   return item;
 }
 
-/** Slice 11 (D9, D10, D16): one Verifier round after a group's runs, a member-level row: the shield and the dot in the
- *  pick column (no checkbox), its words, its cost on hover, no ⋯. It opens the round's run page. */
+/** Slice 11 (D9, D10, D16), slice 14 (G2): one Verifier round after a group's runs, a member-level row: the Verifier
+ *  mark in the pick column (no checkbox), its words, its cost on hover, no ⋯. It opens the round's run page. */
 function renderCheckRow(doc, c) {
   const words = checkRowWords(c);
   const dot = checkRowDot(c.state, c.gaps);
@@ -1194,14 +1195,12 @@ function renderCheckRow(doc, c) {
   item.className = 'runs-item is-check';
   item.dataset.rowKey = c.key;
   item.dataset.level = 'check';
-  if (dot.mark) item.dataset.mark = dot.mark;
+  // Slice 14 (G2): a gaps round is a finished check: done tone, plain word ink, and its word names it.
+  const gaps = c.state === 'gaps';
+  if (dot.mark && !gaps) item.dataset.mark = dot.mark;
   const pick = doc.createElement('span');
   pick.className = 'runs-pick';
-  const shield = icon(doc, 'shield', 12);
-  const base = { state: dot.runState, ...RUN_STATES[dot.runState] };
-  const d = renderStatusDot(doc, dot.mark ? markDot(base, dot.mark, dot.label) : base);
-  if (!dot.label) { d.removeAttribute('role'); d.removeAttribute('aria-label'); d.setAttribute('aria-hidden', 'true'); }
-  pick.append(shield, d);
+  pick.append(verifierMark(doc, verifierMarkTone(c.state), gaps ? null : dot.label));
   const a = doc.createElement('a');
   a.className = 'runs-row runs-row-check';
   a.setAttribute('href', c.href || '#runs');

@@ -46,7 +46,7 @@ const confirmedEntry = ({ id, role, state = 'waiting', shown = true, mark = null
 export function featureOf({ runs = ['done', 'done', 'done', 'working', 'scheduled'], prs = {}, ledger = [{ id: 'R-po-1', built: true }, { id: 'R-ux-1' }],
   overview = { goal: 'People tag runs and filter by tag.', branch: 'feat/p3', started: 'dev', reason: 'Worca picks Thorough: it touches payments' },
   care = { position: 'balanced', chosenBy: 'person', worcaPick: 'thorough' }, base = 'main', held = null, mode = null, ready = null,
-  slices: over = [] } = {}) {
+  slices: over = [], verify = null } = {}) {
   const done = runs.filter((n) => n === 'done').length;
   const owned = ledger.filter((e) => !e.role).map(ownedEntry);
   const confirmed = ledger.filter((e) => e.role).map(confirmedEntry);
@@ -56,6 +56,7 @@ export function featureOf({ runs = ['done', 'done', 'done', 'working', 'schedule
   return {
     id: 'feat_1', title: 'Run tags', projectKey: 'acme', status: 'active', total: runs.length, done, held, care,
     ...(overview === null ? {} : { overview }),
+    ...(verify ? { verify } : {}),
     requirementKinds: ledger.map((e, i) => (e.role ? { id: e.id, kind: 'confirmed', role: e.role } : { id: e.id, kind: 'owned', run: i + 1 })),
     slices,
     ship: { ready: ready ?? (done === runs.length && !mode), mode, smallRuns: { owned, confirmed, base,

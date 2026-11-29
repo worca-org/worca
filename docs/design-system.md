@@ -423,8 +423,7 @@ else green when every requirement is built, else grey.
 Pressing a role narrows the runs table to the runs that build its requirements: the narrowed line ("Design · 2 runs")
 with Show all takes Show order's place, each row reads the role's ids and one word, the Ship line is hidden and the open
 stops stay. Pressing it again or Show all restores the table; another role switches in one step. A role with 0 runs shows
-the line alone ("Compliance · 0 runs") and no table. The filter is page state, never in the address. A later Verifier row
-must stay out of a narrowed table.
+the line alone ("Compliance · 0 runs") and no table. The filter is page state, never in the address. The Verifier row stays out of a narrowed table, and Show all brings it back.
 
 Rules: a row-first grid of 2 columns, 1 when the card is 520px or narrower; rows divided by one `--line` (none above the
 first row of a column, none on the pressed row); each role is the shared Row button (`.row-btn`: transparent, `--hover`
@@ -532,6 +531,35 @@ The fold head icon: on the Requirements tab and the Requirements step, each role
 (`iconCell`, `.plan-check-icon`) after the mark, in the icon column, so the name starts on the rows' id line. It is
 named and titled by the role on purpose, as on the Ship rows, so its tooltip repeats the visible name; the visible name
 is `aria-hidden`, so a screen reader reads the role once.
+
+### Verifier mark (checked)
+The Verifier's mark in the mark column of every feature run list, with the flag on (`shaperSmallRuns`) and a feature
+started with it (`ui/public/shape/verifier-mark.mjs`, tested by `test/ui-shape-verifier-mark.test.mjs`). `verifierMark`
+paints a 12px shield in a 16px box, coloured by its tone from `verifierMarkTone` in `src/shared/shape/verifier.mjs`;
+`verifierRunRow` builds the run-list Verifier row from the run rows' own `renderMemberRows` cells, the mark in the dot's
+place, from `verifierRunRowOf(featureView.verify)`. Its hosts: the Runs list check row (`ui/public/runs-list.mjs`), the
+feature page's runs table (`ui/public/group-page.mjs`, the last row, after the runs and before the Ship line) and the
+chat card's run list (`ui/public/chat/run-card.mjs`). The row is drawn while the Verifier checks, waits for you, is
+paused or is stopped (or failed), never for gaps, clean or accepted, never in a table narrowed to a role, and never
+counted in the runs done.
+The state is never told by colour alone: the row's word always names it (`checking`, `waiting for you`, `paused`,
+`failed`, `stopped`; on the Runs list `1 gap`, `passed`). The mark is `aria-hidden` unless the word lacks the state (a
+Runs list round that says only `1 gap` while it waits is `role=img`, named "Needs you"); a gaps round, a finished check
+whose gaps were answered, reads done, so its mark is hidden and its word keeps plain ink. In the Runs list's select mode
+the mark stays visible, and the check row itself is not selectable. At 360px the mark keeps the dot's grid cell and
+nothing scrolls sideways.
+Tokens: the status dot's own `--green`, `--peach`, `--amber`, `--red` (the failed dot) and grey `--ink-3`, which are
+`light-dark()` already, so there is no theme rule. No new colour, no motion (a checking shield does not pulse), no
+ground: the check row has no background of its own.
+
+| Part | Class | Means |
+|---|---|---|
+| mark | `.vmark` | the shield in the mark column, a 16px box on the dot's cell and centre |
+| done | `.vmark[data-tone="done"]` | `--green`: the Verifier run finished, passed or gaps (a gaps round's word still says `1 gap`) |
+| checking | `.vmark[data-tone="checking"]` | `--peach`: the Verifier checks, static |
+| waiting | `.vmark[data-tone="waiting"]` | `--amber`: the round whose gaps wait for an answer |
+| failed | `.vmark[data-tone="failed"]` | `--red`: the Verifier run itself failed |
+| other | `.vmark[data-tone="other"]` | `--ink-3`: paused or stopped; a paused Verifier is stopped until resumed |
 
 ### Gap question
 The Verifier's question when a round finds gaps: one question per gap, before any run is added. The module is
@@ -968,9 +996,10 @@ a coloured word for a state.
   its title; a live member with stages draws the four-section block instead (a 2px bar, one step below the group
   row's 3px line, then the 11px Plan / Build / Review / Ready with its stage bold); its status names no step, only a
   state its dot does not say (needs you, paused). A member dispatched but not started yet (Starting) draws no progress. Its ⋯ stays 28px, centred.
-  A feature's Verifier round is a check row at the member level, after the runs (`.runs-item.is-check`): on the
-  `--field` ground, the shield icon and its dot in the pick column (no checkbox, no ⋯), `Verifier · round 2` and its
-  last word (`1 gap`, `checking`, `passed`). Its dot takes its mark from `RUN_MARK_DOTS` only. It is never selected
+  A feature's Verifier round is a check row at the member level, after the runs (`.runs-item.is-check`): no ground of
+  its own, the Verifier mark in the mark column in place of the dot, where the members' dot sits (no checkbox, no ⋯),
+  then `Verifier · round 2` and its last word (`1 gap`, `checking`, `passed`). The mark's shield takes its colour from
+  the tone map (`verifierMarkTone`): a finished round, gaps or passed, is done; see "Verifier mark". It is never selected
   (Space does nothing on it) and it never says `Ready to ship`: the group row says it. A failed Verifier round or an
   open confirmation outranks In review, also when every run has an open pull request.
 - Search is the top bar's "Search or ask" only. A list filter is chosen there ("Runs labelled hotfix", `label:hotfix`),

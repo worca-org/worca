@@ -455,8 +455,27 @@ test('s11: design-system.md\'s "Two row levels" paragraph describes the check ro
   assert.ok(at >= 0, 'the "Two row levels" paragraph');
   const rest = design.slice(at + 1);
   const next = rest.indexOf('\n- ', 1);
-  assert.deepEqual(missing(flat(next < 0 ? rest : rest.slice(0, next)), [/check row/i, '.is-check', '--field', /shield/i,
-    'RUN_MARK_DOTS', /checkbox/i, 'Ready to ship']), []);
+  const levels = flat(next < 0 ? rest : rest.slice(0, next));
+  assert.deepEqual(missing(levels, [/check row/i, '.is-check', /no ground/i, /shield/i,
+    'Verifier mark', /mark column/i, /checkbox/i, 'Ready to ship']), []);
+  // Slice 14 (G1): the old ground and dot sentences are gone.
+  assert.deepEqual(['--field', 'RUN_MARK_DOTS'].filter((t) => levels.includes(t)), []);
+});
+
+test('s14: design-system.md\'s Role row says the Verifier row stays out of a narrowed table', () => {
+  const part = designPart('Role row (checked)');
+  assert.deepEqual(missing(part, [/The Verifier row stays out of a narrowed table/i]), []);
+  assert.equal(part.includes('A later Verifier row'), false, 'the row is built now');
+});
+
+test('s14: shape-it-first names the Verifier row on the feature page and the chat card, never counted', () => {
+  const small = section(read('shape-it-first.md'), 'Small runs (`shaperSmallRuns`)');
+  // One paragraph or list item of its own.
+  const parts = small.split(/\n\s*\n|\n(?=- )/).map(flat);
+  const part = parts.find((p) => /Verifier row/.test(p) && /runs table/i.test(p) && /chat card/i.test(p)) || '';
+  assert.ok(part, 'a paragraph naming the Verifier row, the runs table and the chat card');
+  assert.deepEqual(missing(part, [/feature page/i, /\bcheck(?:s|ing)\b/i, /waits? for you|waiting for you/i, /\bpaused\b/i, /\bstopped\b/i,
+    /never counted|not counted|never counts/i, /runs done/i]), []);
 });
 
 // ---- Slice 12 (R-ux-5): closed stop lines, one step card, the feature page, paused runs, no Answer ------------------

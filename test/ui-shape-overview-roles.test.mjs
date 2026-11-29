@@ -338,9 +338,9 @@ function page(first = {}) {
   const state = { runs: RUNS, ledger: LEDGER, owns: OWNS, more: [], gid: 'feat_1', ...first };
   const paint = (next = {}) => {
     Object.assign(state, next);
-    const { runs, ledger, owns, more, gid, lead, plain, layout, tab, stops, mode } = state;
+    const { runs, ledger, owns, more, gid, lead, plain, layout, tab, stops, mode, verify } = state;
     const row = { ...rowOf(runs), groupId: gid };
-    const feature = featureOf({ runs, ledger, mode: mode || null, slices: owning(owns, more) });
+    const feature = featureOf({ runs, ledger, mode: mode || null, slices: owning(owns, more), verify: verify || null });
     state.row = row;
     paintGroupPage(root, { row, project: 'acme', tab: tab || 'runs', overview: true, logs: true, requirements: layout !== false, feature,
       order: ORDER, shortState: () => 'short', status: (mb) => ({ word: 'base word', mark: mb.position === 4 ? 'live' : 'done' }),
@@ -453,6 +453,19 @@ test('the open stops stay: the Ship line is hidden while narrowed and the stop l
   p.showAll().click();
   assert.equal(p.q('ol.chat-rc-stops').outerHTML, before);
   assert.equal(cardHash(), '#feature/feat_1');
+});
+
+test('s14 narrowed: the Verifier row is not drawn, and Show all brings it back', () => {
+  const p = page({ verify: { state: 'verifying', round: 1, pipelineId: 'v1', gaps: [], gapsFound: 0 } });
+  const verifier = () => [...p.root.querySelectorAll('.gpage-runs .run-member[data-key="verifier"]')].map((li) => li.dataset.line);
+  assert.deepEqual(verifier(), ['Verifier · checking'], 'the full table ends with the Verifier row');
+  p.button('design').click();
+  assert.deepEqual(verifier(), [], 'narrowed to a role');
+  assert.deepEqual(p.rows().map(([key]) => key), ['p2', 'p4'], 'the role\'s runs only');
+  p.paint();
+  assert.deepEqual(verifier(), [], 'a repaint keeps it away');
+  p.showAll().click();
+  assert.deepEqual(verifier(), ['Verifier · checking']);
 });
 
 test('press again restores the full table, Show order and the Ship line, and keeps the focus on the button', () => {

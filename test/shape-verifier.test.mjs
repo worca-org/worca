@@ -516,6 +516,41 @@ test("s11 verifierRunTitle: a title that starts with 'Verifier', with the round 
   for (const round of [undefined, null, 0, -1, 1.5, 'x']) assert.equal(V.verifierRunTitle('Sign-up', round), 'Verifier · Sign-up', String(round));
 });
 
+// ── Slice 14 (R-ux-4): the Verifier mark's tone, and the run-list Verifier row read from featureView's `verify` ──────
+test('verifierMarkTone: every CHECK_ROW_STATES value maps to its tone', () => {
+  need('verifierMarkTone');
+  assert.deepEqual(V.VERIFIER_MARK_TONES, ['done', 'checking', 'waiting', 'failed', 'other']);
+  assert.ok(Object.isFrozen(V.VERIFIER_MARK_TONES));
+  const TONES = { passed: 'done', gaps: 'done', verifying: 'checking', asking: 'waiting', failed: 'failed', paused: 'other', stopped: 'other' };
+  assert.deepEqual(Object.keys(TONES).sort(), [...V.CHECK_ROW_STATES].sort(), 'the fixture covers every row state');
+  for (const [state, tone] of Object.entries(TONES)) assert.equal(V.verifierMarkTone(state), tone, state);
+  for (const state of [null, undefined, '', 'x', 'toString']) assert.equal(V.verifierMarkTone(state), 'other', String(state));
+});
+
+test('verifierRunRowOf: four states give a row, halted splits by runStatus, the rest give null', () => {
+  need('verifierRunRowOf');
+  const of = (state, opts) => V.verifierRunRowOf({ state, round: 1, pipelineId: 'v1' }, opts);
+  assert.deepEqual(of('verifying'), { state: 'verifying', word: 'checking', tone: 'checking' });
+  assert.deepEqual(of('asking'), { state: 'asking', word: 'waiting for you', tone: 'waiting' });
+  assert.deepEqual(of('paused'), { state: 'paused', word: 'paused', tone: 'other' });
+  for (const runStatus of ['failed', 'error']) {
+    assert.deepEqual(of('halted', { runStatus }), { state: 'failed', word: 'failed', tone: 'failed' }, runStatus);
+  }
+  for (const runStatus of ['stopped', 'aborted', 'done', null, undefined]) {
+    assert.deepEqual(of('halted', { runStatus }), { state: 'stopped', word: 'stopped', tone: 'other' }, String(runStatus));
+  }
+  assert.deepEqual(of('halted'), { state: 'stopped', word: 'stopped', tone: 'other' }, 'no options: never started reads stopped');
+  // The run's status is read for `halted` only.
+  for (const [state, word] of [['verifying', 'checking'], ['asking', 'waiting for you'], ['paused', 'paused']]) {
+    assert.equal(of(state, { runStatus: 'failed' }).word, word, `${state} ignores the run status`);
+  }
+  for (const state of ['gaps', 'clean', 'accepted', 'x']) {
+    assert.equal(of(state, { runStatus: 'failed' }), null, state);
+  }
+  assert.equal(V.verifierRunRowOf(null), null);
+  assert.equal(V.verifierRunRowOf(undefined, { runStatus: 'failed' }), null);
+});
+
 // ── Run 10 (D5, D7, R-ux-6): the two Verifier rows of brief D7 on the shared stop description ─────────────────────────
 // The module is imported inside each test, so each row fails on its own until its describer exists.
 const stopWords = () => import('../src/shared/shape/stop-description.mjs');

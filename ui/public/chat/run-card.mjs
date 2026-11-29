@@ -32,7 +32,8 @@ import { heldAfterOf, heldResumeTitle, resumeAfterOf, resumeLabel, runStatus } f
 import { levelAtLeast } from '../ui-level.mjs';
 import { featureCardModel, oneCardModel, paintFeatureLog, needYouText } from '../shape/feature-card.mjs';
 import { buildCheckRows } from '../shape/check-row.mjs';
-import { verifyGapItems } from '../../../src/shared/shape/verifier.mjs';
+import { verifyGapItems, verifierRunRowOf } from '../../../src/shared/shape/verifier.mjs';
+import { verifierRunRow } from '../shape/verifier-mark.mjs';
 import { paintReqChange } from '../shape/req-change.mjs';
 import { renderShipCard, confirmRequirement, acknowledgeNote, firstOpenControl } from '../shape/ship-card.mjs';
 import { namedAnswer, forgetAnswer, REQUIREMENTS_AGREED } from '../shape/step-receipt.mjs';
@@ -1247,7 +1248,19 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     } else { membersEl.replaceChildren(); membersEl.hidden = true; } });
     // C5 (D12): a paused or stopped Verifier is one run row; its click opens the run, where dev's Resume lives.
     const vstate = one && one.verify ? one.verify.state : null;
-    if (vstate === 'paused' || vstate === 'halted') {
+    // Slice 14 (G3): with the flag on, the Verifier row reads featureView's own verify (the model's is state-filtered),
+    // while it checks, waits for you, is paused or is stopped, with its mark in the dot's place.
+    const fv = smallOn && fview ? fview.verify || null : null;
+    const fvSnap = fv ? shaperIn.snapOf(fv.pipelineId) : null;
+    const vr = fv ? verifierRunRowOf(fv, { runStatus: fvSnap ? fvSnap.status : null }) : null;
+    if (vr) {
+      const runRef = { ...ref(), pipelineId: fv.pipelineId, runId: (fvSnap && fvSnap.runId) || null, title: 'Verifier' };
+      const vrow = verifierRunRow(doc, vr, { href: progressRoute(runRef, fvSnap) });
+      vrow.querySelector('.run-member-title').addEventListener('click', (e) => { e.preventDefault(); call(ctx.openRunPanel, runRef, {}); });
+      const list = membersEl.querySelector('ol.run-members');
+      if (list) list.append(vrow); else membersEl.append(vrow.parentElement);
+      membersEl.hidden = false;
+    } else if (vstate === 'paused' || vstate === 'halted') {
       const vrow = verifierRow(one.verify, shaperIn.snapOf(one.verify.pipelineId));
       const list = membersEl.querySelector('ol.run-members');
       if (list) list.append(vrow); else membersEl.append(vrow.parentElement);

@@ -2803,6 +2803,69 @@ test('C5 one card: a halted or paused Verifier is one member row (renderMemberRo
   assert.equal(paintVf('verifying').$$('.run-member[data-key="verifier"]').length, 0);
 });
 
+// ── Slice 14 (R-ux-4, R-ux-6): with the flag on, the Verifier row shows while it checks, waits or is stopped ────────
+/** The card of `state` with the flag on. `runStatus` gives the Verifier's run a snapshot with that status. */
+function paintVfOn(state, runStatus = null) {
+  const f = paintVf(state);
+  applyFlags({ shaperSmallRuns: true }, f.doc);
+  const snap = vfCard(state);
+  if (runStatus) snap.shaper.snaps[VF_PID] = { source: 'history', status: runStatus, runId: 'run-v', pipelineId: VF_PID };
+  f.card.update(snap);
+  return f;
+}
+
+test('s14 one card: verifying, asking, halted and paused each draw one Verifier row with the shield\'s tone and word; halted with a snap status of failed reads "failed" in the failed tone, else "stopped" in grey', () => {
+  for (const [state, runStatus, word, tone, mark] of [
+    ['verifying', null, 'checking', 'checking', null],
+    ['asking', null, 'waiting for you', 'waiting', 'ask'],
+    ['paused', null, 'paused', 'other', null],
+    ['halted', null, 'stopped', 'other', null],
+    ['halted', 'stopped', 'stopped', 'other', null],
+    ['halted', 'failed', 'failed', 'failed', 'failed'],
+    ['halted', 'error', 'failed', 'failed', 'failed'],
+  ]) {
+    const at = `${state} ${runStatus}`;
+    const f = paintVfOn(state, runStatus);
+    const rows = f.$$('.chat-rc-members .run-member[data-key="verifier"]');
+    assert.equal(rows.length, 1, at);
+    const row = rows[0];
+    assert.equal(row, f.$$('.chat-rc-members .run-member').at(-1), `${at}: after the runs`);
+    assert.equal(row.querySelector('.run-member-title').textContent, 'Verifier', at);
+    assert.equal(row.querySelector('.run-member-state')?.textContent, word, at);
+    assert.equal(row.dataset.line, `Verifier · ${word}`, at);
+    assert.equal(row.querySelector('.vmark')?.dataset.tone, tone, at);
+    assert.equal(row.getAttribute('data-mark'), mark, at);
+    // The mark column: the shield where the run rows have their dot; every other cell as theirs.
+    const sib = f.$('.chat-rc-members .run-member:not([data-key="verifier"])');
+    const cells = (li) => [...li.children].map((n) => n.className.split(' ')[0]);
+    assert.deepEqual([cells(sib)[0], cells(row)[0]], ['status-dot', 'vmark'], at);
+    assert.deepEqual(cells(row).slice(1), cells(sib).slice(1), `${at}: same cells as its siblings`);
+    assert.equal(row.querySelector('.status-dot'), null, at);
+    // Keyboard and screen reader: the title link is the row's one control, in the Tab order; the word names the state.
+    const title = row.querySelector('.run-member-title');
+    assert.deepEqual([title.tagName, title.hasAttribute('href'), title.getAttribute('tabindex')], ['A', true, null], at);
+    assert.equal(row.querySelectorAll('a, button, [tabindex]').length, 1, `${at}: one control`);
+    assert.equal(row.querySelector('.vmark').getAttribute('aria-hidden'), 'true', at);
+    title.click();
+    const panel = f.calls.filter((c) => c[0] === 'panel');
+    assert.equal(panel.length, 1, at);
+    assert.equal(panel[0][1].pipelineId, VF_PID, at);
+    // Halted: the feature's Resume starts a fresh check (resumeFeature); paused: dev's Resume lives on its run.
+    assert.equal(f.$$('button').filter((b) => shownIn(b) && /^Resume$/.test(b.textContent)).length, state === 'halted' ? 1 : 0, at);
+    f.card.update(vfCard(state));
+    assert.equal(f.$$('.chat-rc-members .run-member[data-key="verifier"]').length, 1, `${at}: a repaint keeps one row`);
+  }
+});
+
+test('s14 one card: with the flag on, gaps, clean and accepted draw no Verifier row', () => {
+  for (const state of ['gaps', 'clean', 'accepted']) {
+    const f = paintVfOn('verifying');
+    assert.equal(f.$$('.run-member[data-key="verifier"]').length, 1, `${state}: the row is there while checking`);
+    f.card.update(vfCard(state));
+    assert.equal(f.$$('.run-member[data-key="verifier"]').length, 0, state);
+  }
+});
+
 // Item 6: the one card's Prototype building moment follows Design's frames through the app's own wiring (app.js
 // chatPaintPrototypeWork → the prototype renderer's subscribe): an app boot, since the subscription lives in app.js.
 test('one card in SP with the Prototype step building: Lead row, a row per screen, and pieces in the preview', async () => {
