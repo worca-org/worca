@@ -10,6 +10,8 @@
 // run (spec §3.6); `prDeduped` (true: another run on the same open PR raises it, so this one reads In review, D8);
 // `watch` ({status, reason, fixRuns}), the run's Watch PR (§3.6a, statuses of src/core/pr-watch.mjs).
 // `memberPrs` ([pr]), a workspace run's member PRs (#784): the PR chip rolls them up (memberPrState).
+// A run on its source branch: `sameAsSource`, `sourceBranch` and History's `mergeBack` ({merged, members?}); a refused
+// merge back raises the finished run to Needs you (notMergedBackOf).
 // Projects, any way: `workMode` ('folder' | 'none', else read off `branch.workMode`; anything else is a git run),
 // `changes` ({state, counts}, a Folder run's; else `branch.changes`) and `gitChrome` (false: a git run while git is
 // missing). A finished run of these ships nothing, so its `word` and line differ from RUN_STATES[state].word (finishedWords).
@@ -250,17 +252,29 @@ const prOf = (r, watch) => {
   return memberPrState(members) || prState(own ? { ...own, fixing: true } : r.pr) || inBaseChip(r);
 };
 
+/** A run on its source branch (History `sameAsSource`) whose merge back was refused: its work stays on the run's own
+ *  branch until a person lands it. Its source branch (or a stand-in), else null. A member not tried yet (`merged: null`,
+ *  teardown still going) is not refused; a run with a PR of its own lands through that PR. */
+function notMergedBackOf(r, pr) {
+  const mb = r.sameAsSource === true && !pr && r.mergeBack && typeof r.mergeBack === 'object' ? r.mergeBack : null;
+  if (!mb) return null;
+  const refused = Array.isArray(mb.members) ? mb.members.some((m) => m && m.merged === false) : mb.merged === false;
+  return refused ? String(r.sourceBranch || 'its source branch') : null;
+}
+
 /** A finished run that needs a person without a question: its PR fails checks or conflicts with no fix round on it
- *  (D31), or its Watch PR stopped for a person (D23). runs-list.mjs prNeedsOf reads this for the Needs you section.
- *  It does not read `status`: its callers (runs-list.mjs needsYou's `prNeeds && s === 'done'`) gate on a done run,
- *  as runModel's own watchNeeds does. */
+ *  (D31), its Watch PR stopped for a person (D23), or its merge back was refused. runs-list.mjs prNeedsOf reads this
+ *  for the Needs you section. It does not read `status`: its callers (runs-list.mjs needsYou's `prNeeds && s === 'done'`)
+ *  gate on a done run, as runModel's own watchNeeds does. */
 export function finishedNeedsYou(run) {
   const r = run || {};
+  const watch = watchOf(r.watch);
+  const pr = prOf(r, watch);
+  // A merge back is the run's own, a round's too: unlike its PR, its origin cannot land it.
+  if (notMergedBackOf(r, pr)) return true;
   // pr-fix-rounds-stacking D8: a PR's state belongs to the run that opened it; a round only reports its outcome.
   // `prDeduped`: another run on the same open PR already raises it (D8, runs-list.mjs dedupeRows).
   if (roundOf(r) || r.prDeduped) return false;
-  const watch = watchOf(r.watch);
-  const pr = prOf(r, watch);
   if (pr && (pr.id === 'merged' || pr.id === 'closed')) return false;
   return !!(watch && watch.stopped) || !!(pr && pr.needsYou);
 }
@@ -320,21 +334,25 @@ export function runModel(run, opts = {}) {
   const quiet = !!round || !!r.prDeduped;
   const watchNeeds = !quiet && !!(watch && watch.stopped) && String(r.status || '') === 'done' && r.pendingQuestion == null
     && !(pr && (pr.id === 'merged' || pr.id === 'closed'));
-  const state = watchNeeds ? 'needs-you' : stateOf(r, quiet && pr && pr.needsYou ? { ...pr, needsYou: false } : pr);
+  // A refused merge back (a round's too, never quieted): the work is not where the run put it, so a person lands it.
+  const unmerged = String(r.status || '') === 'done' && r.pendingQuestion == null ? notMergedBackOf(r, pr) : null;
+  const state = watchNeeds || unmerged ? 'needs-you' : stateOf(r, quiet && pr && pr.needsYou ? { ...pr, needsYou: false } : pr);
   const mode = workModeOf(r);
   const fin = state === 'ready' ? finishedWords(r, mode) : null;
   const prUnknown = state === 'ready' && !fin && !pr && r.prUnknown === true;
   const prog = r.status ? runProgress(r, opts.memo || null) : null;
   const meta = RUN_STATES[state];
   // A PR-driven Needs you has no question to answer; its line is the chip's reason (QA 3) and its action View PR (D31).
-  const prNeeds = !quiet && state === 'needs-you' && r.pendingQuestion == null && (watchNeeds || !!(pr && pr.needsYou));
-  const actions = fin ? [] : watchNeeds ? ['open-pr', 'ask-changes'] : prNeeds ? ['open-pr']
+  // `prNeeds` is every finished run's Needs you without a question: a refused merge back too (`notMergedBack` says
+  // which; the run page's How to merge is its way on, so it has no model action).
+  const prNeeds = !!unmerged || (!quiet && state === 'needs-you' && r.pendingQuestion == null && (watchNeeds || !!(pr && pr.needsYou)));
+  const actions = fin || unmerged ? [] : watchNeeds ? ['open-pr', 'ask-changes'] : prNeeds ? ['open-pr']
     // An interrupted run is never stopped: it archives, and resumes too unless it never can (no resume point, its project gone).
     : r.status === 'interrupted' ? (r.resumable === false ? ['archive'] : ['resume', 'archive'])
     // D18: a held run's start is the feature's one Start now, so its member row offers none of its own.
     : r.ticket && r.ticket.held ? ACTIONS[state].filter((a) => a !== 'start-now') : ACTIONS[state];
   const base = fin ? fin.line : prUnknown ? 'PR status unknown' : state === 'starting' && mode === 'folder' ? 'Copying the folder'
-    : watchNeeds ? watch.line : prNeeds ? prReasonLine(pr) : singleLine(state, r, prog, pr, opts);
+    : unmerged ? `Not merged back into ${unmerged}` : watchNeeds ? watch.line : prNeeds ? prReasonLine(pr) : singleLine(state, r, prog, pr, opts);
   const { line, lineSaysState } = roundLine(state, round, base, prog, prNeeds);
   // Beside a bar that names the stages (paintRunStatus), the line names only the step: "Working · Refine Plan".
   // '' when the step is the stage itself; null where the bar names no stage or the line is a round's own.
@@ -343,7 +361,7 @@ export function runModel(run, opts = {}) {
   // QA 6: "?" means Worca is asking. A run in Needs you through its PR (or a stopped Watch PR) is a plain amber dot.
   return { state, ...meta, ...(fin ? { word: fin.word } : {}), symbol: prNeeds ? null : meta.symbol, line, lineSaysState, barLine, actions: [...actions], pr, prNeeds,
     round, progress: prog, roles: liveRoleRows(r, { stage: prog ? prog.stage : null, criteria: opts.smallRunsOn === true && !!(r.stepper && r.stepper.careRun) }), ...(r.ticket && r.ticket.held ? { held: true } : {}),
-    ...(prUnknown ? { prUnknown: true, ...PR_UNKNOWN_LOOK } : {}) };
+    ...(prUnknown ? { prUnknown: true, ...PR_UNKNOWN_LOOK } : {}), ...(unmerged ? { notMergedBack: unmerged } : {}) };
 }
 
 // The PR states that are still open (a group is In review while each of its runs has one).

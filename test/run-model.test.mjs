@@ -565,3 +565,30 @@ test('s9 R-po-6: a pending checking row turns "Ready to ship" into the checking 
   const queued = of([passed, { round: 1, pipelineId: null, at: null, state: 'verifying', gaps: null, fixRuns: 0, pending: true }]);
   assert.deepEqual([queued.state, queued.line, queued.actions], ['working', `${CHECKING} · round 1`, []]);
 });
+
+test('a run on its source branch whose merge back was refused needs you, a round too: the line says where, no actions', () => {
+  const nm = { sameAsSource: true, sourceBranch: 'feat/scan', mergeBack: { merged: false } };
+  const done = R({ status: 'done', endReached: true, ...nm });
+  const m = runModel(done, OPTS);
+  assert.deepEqual([m.state, m.prNeeds, m.notMergedBack, m.line, m.symbol, m.actions], ['needs-you', true, 'feat/scan', 'Not merged back into feat/scan', null, []]);
+  assert.equal(finishedNeedsYou(nm), true);
+  // A round's own merge back is the round's (its PR is its origin's, D8).
+  const marker = { pipelineId: '2302da6f', round: 2, request: 'Finish the scan' };
+  const round = runModel({ ...done, round: marker }, OPTS);
+  assert.deepEqual([round.state, round.notMergedBack, round.line], ['needs-you', 'feat/scan', 'Not merged back into feat/scan']);
+  assert.equal(finishedNeedsYou({ ...nm, round: marker }), true);
+  // A group with such a member needs you; the member still counts as done.
+  const g = groupModel({ kind: 'chain', members: [R({ status: 'done', endReached: true }), done] }, OPTS);
+  assert.equal(g.state, 'needs-you');
+  assert.equal(g.count.text, '2/2');
+  // Merged back, a member not tried yet (teardown still going), a live run, or a PR of its own: no such need.
+  assert.equal(runModel({ ...done, mergeBack: { merged: true } }, OPTS).state, 'ready');
+  assert.equal(runModel({ ...done, mergeBack: { merged: false, members: [{ merged: null }] } }, OPTS).state, 'ready');
+  assert.equal(runModel({ ...done, mergeBack: { merged: false, members: [{ merged: true }, { merged: false }] } }, OPTS).notMergedBack, 'feat/scan');
+  assert.notEqual(runModel(R({ ...nm, ...inBuild }), OPTS).state, 'needs-you');
+  const withPr = runModel({ ...done, pr: PR }, OPTS);
+  assert.deepEqual([withPr.state, withPr.notMergedBack], ['in-review', undefined]);
+  assert.equal(finishedNeedsYou({ ...nm, pr: PR }), false);
+  // No source branch named: still says it, without a name.
+  assert.equal(runModel({ ...done, sourceBranch: null }, OPTS).line, 'Not merged back into its source branch');
+});

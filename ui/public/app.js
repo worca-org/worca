@@ -143,7 +143,7 @@ import { focusOncePainted, runNextMain } from './shape/next-step-main.mjs';
 import { pageModel, runCrumbs, paintCrumbs, syncFacts, groupHrefOf } from './run-page-head.mjs';
 import { rerunGate, rerunPrefill, rerunNotes, rerunLinkModel } from './run-rerun.mjs';
 import { headModel, headSplit, routeModel, routeGroupOf, renderHeadButtons, renderRoute, routeLabelId, prMenuItems, canResolvePr, showsFixConflicts, HD_PR_WATCH_ACTIVE,
-  hdPrWatchLabel, WATCH_HELP, pushLabel, pushTip, tryServiceOf, withTip, landingOf, prRef } from './run-head.mjs';
+  hdPrWatchLabel, WATCH_HELP, pushLabel, pushTip, tryServiceOf, withTip, landingOf, prRef, mergeBackWhy } from './run-head.mjs';
 import { delegateQuestion } from './question-delegate.mjs';
 import { loadRunsView, saveRunsView, viewChip, viewMenuItems } from './runs-view-menu.mjs';
 import { createRunsSelection, rowTarget, barModel, bulkBody, rangeKeys, labelTargets, pipelineTargets } from './runs-selection.mjs';
@@ -25713,6 +25713,17 @@ function shellSingleQuote(value) {
   return `'${String(value == null ? '' : value).replaceAll("'", "'\"'\"'")}'`;
 }
 
+/** A refused merge back's holder (checkout.mjs fastForwardSource): the run whose local copy (Worca's checkout) has the
+ *  source branch checked out, by its stored `holder`, else by the folder git named. Its title, '' when no listed run
+ *  still has that checkout (then the folder is someone else's, or the copy is gone). */
+function mergeBackHolderName(m) {
+  const at = Array.isArray(m && m.paths) ? m.paths[0] : '';
+  const holds = (p) => !!(p && p.checkout && (p.checkout.members || []).some((x) => x && !x.external && (!at || x.worktreeDir === at)));
+  const runs = state.historyAll || [];
+  const h = (m && m.holder ? runs.find((p) => p && p.id === m.holder) : null) || (at ? runs.find((p) => p && p.id !== m.holder && holds(p)) : null);
+  return h && holds(h) ? String(h.title || h.id) : '';
+}
+
 // Run on the source branch (branch.sameAsSource): which members' hidden branch could NOT be fast-forwarded into their
 // source, why, and the commands to merge by hand. Slice 3 (D12): the head's How to merge shows it in the viewer as plain
 // text (git stderr and branch names are data).
@@ -25746,14 +25757,20 @@ function mergeBackRecipe(m, p) {
       return { lead: 'The run’s last changes were never committed, so nothing could be merged. Recover them first with Apply to branch.', cmd: '' };
     case 'in-use': {
       const wt = Array.isArray(m.paths) && m.paths[0];
+      const holder = wt ? mergeBackHolderName(m) : '';
       return wt
-        ? { lead: `${m.source} is checked out in another worktree. Merge it there:`, cmd: `cd ${q(wt)} && ${ff} && ${del}` }
+        ? { lead: `${m.source} is checked out in ${holder ? `the local copy of “${holder}”` : 'another worktree'}. Merge it there:`, cmd: `cd ${q(wt)} && ${ff} && ${del}` }
         : { lead: `Finish or abort what is using ${m.source} (a rebase, a bisect or another worktree), then:`, cmd: inSource };
     }
     case 'missing':
       return { lead: `${m.source} no longer exists. Create it from the run’s work:`, cmd: `${cd}git branch ${src} ${br} && ${del}` };
-    case 'dirty':
-      return { lead: `Commit or stash your changes in ${m.source} first (or move the file in the way), then:`, cmd: inSource };
+    case 'dirty': {
+      // The changes are in the local copy that has the source checked out (fastForwardSource names it), else in the project.
+      const wt = Array.isArray(m.paths) && m.paths[0];
+      return wt
+        ? { lead: `Commit or stash the changes in ${wt} first (or move the file in the way), then:`, cmd: `cd ${q(wt)} && ${ff} && ${del}` }
+        : { lead: `Commit or stash your changes in ${m.source} first (or move the file in the way), then:`, cmd: inSource };
+    }
     case 'diverged':
       return { lead: `${m.source} has new commits, so it needs a real merge (or create a PR instead):`, cmd: `${cd}git switch ${src} && git merge ${br} && ${del}` };
     case 'not-done':
@@ -37986,10 +38003,14 @@ async function paintGroupDecisions(host, row) {
  *  status yet, so the loaded detail's state fills in. */
 /** The work mode the run model reads: a run without a project (its reserved key too), a Folder run, else git. */
 const modelWorkMode = (...xs) => (xs.some((x) => x && isNoProjectRun(x)) ? 'none' : xs.map(workModeOf).find((m) => m !== 'git') || 'git');
+/** A History record's merge-back facts for the run model (run-model notMergedBackOf): a run on its source branch whose
+ *  merge back was refused reads Needs you on the Runs list, the run page and the badge alike. {} for any other run. */
+const mergeBackFactsOf = (h) => (h && h.sameAsSource === true && h.mergeBack
+  ? { sameAsSource: true, sourceBranch: h.sourceBranch || null, mergeBack: h.mergeBack } : {});
 const histRun = (p, st = null) => ({ status: String((p && p.status) || (st && st.status) || '').toLowerCase(),
   pauseReason: (p && p.pauseReason) || '', pr: runPrFor(p, storedPrOf(p && p.id)), ...(p && p.inBase ? { inBase: p.inBase } : {}),
   ...(p && p.prUnknown ? { prUnknown: true } : {}),
-  ...(memberPrsOf(p).length ? { memberPrs: memberPrsOf(p) } : {}),
+  ...(memberPrsOf(p).length ? { memberPrs: memberPrsOf(p) } : {}), ...mergeBackFactsOf(p),
   // D24: passed through for the model; the saved state's branch carries a round marker on a frozen row.
   // A round's History row carries its marker as `roundOf` (run-model roundOf reads `.round`).
   round: (p && (p.round || p.roundOf)) || null, branch: (st && st.branch) || null, watch: (p && p.watch) || null,
@@ -40236,9 +40257,10 @@ function rdModelRun(r) {
   const memberPrs = memberPrsOf(h);                      // #784: a workspace run's member PRs roll into the chip
   const inBase = (h && h.inBase) || null;                // D8: the work is already in its base (History, local refs)
   const prUnknown = !!(h && h.prUnknown);
-  return pr || watch || memberPrs.length || inBase || prUnknown
+  const merge = mergeBackFactsOf(h);                     // a refused merge back reads Needs you here too
+  return pr || watch || memberPrs.length || inBase || prUnknown || merge.sameAsSource
     ? { ...base, ...(pr ? { pr } : {}), ...(watch ? { watch } : {}), ...(memberPrs.length ? { memberPrs } : {}), ...(inBase ? { inBase } : {}),
-      ...(prUnknown ? { prUnknown } : {}) } : base;
+      ...(prUnknown ? { prUnknown } : {}), ...merge } : base;
 }
 const rdModel = (r) => runModel(rdModelRun(r), { memo: memoFor(r.pipelineId || r.runId), smallRunsOn: flagOn('shaperSmallRuns') });
 /** Run page restyle run 07 (C13): the run PAGE's model. History rows never carry `watch`, so the page reads Needs you
@@ -40836,6 +40858,11 @@ function paintPrCta(slot, { state = 'none', href = '', onClick = null, cls = '',
  *  a live run has none), `m` the page model, `kept` screen._headKept, `repaint` the page's head painter.
  *  Side effect: it starts the PR status reads it needs (the feed's, and each open workspace member's through
  *  ensurePrStatus); a landed member read calls `repaint`, which then finds it cached, so it cannot loop. */
+/** The route's "Not merged back: …" words for a run whose merge back was refused (its first refused member), else ''. */
+function notMergedWhyOf(rec) {
+  const m = rec && rec.sameAsSource && Array.isArray(rec.mergeBack?.members) ? rec.mergeBack.members.find((x) => x && x.merged === false) : null;
+  return m ? mergeBackWhy(m, { holder: mergeBackHolderName(m) }) : '';
+}
 function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = null, kept, repaint, liveSource = '', liveBranch = '', pipelineId = '', published = null, baseLine = null, run = null, lineFacts = [] }) {
   // recHasNoRemote reads the status the Projects page loads: a run opened first asks for it, once, and repaints when it lands.
   if (!syncChipsLoaded && rec && rec.target !== 'workspace' && typeof repaint === 'function') { syncChipsWaiters.add(repaint); refreshSyncChips(); }
@@ -40889,6 +40916,7 @@ function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = 
     noRemote: !!rec && recHasNoRemote(rec),
     push: !!rec && !!rec.sameAsSource && rec.target !== 'workspace' && rec.mergeBack?.merged === true && !!rec.sourceBranch,
     notMergedBack: !!rec && !!rec.sameAsSource && rec.mergeBack?.merged === false,
+    notMergedWhy: notMergedWhyOf(rec),
     pushState: (rec && rec.push) || null,
     // Issue 1692: the saved page's branch facts (paintHdPublish's answer, the stored base check); null elsewhere.
     published: ws ? null : published, baseLine: ws ? null : baseLine,

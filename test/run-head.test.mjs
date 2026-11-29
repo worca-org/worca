@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readFileSync } from 'node:fs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
-import { headModel, groupHead, routeModel, routeGroupOf, landingOf, prRef, renderRoute, routeOpenWanted, setRouteOpen, ROUTE_OPEN_KEY,
+import { headModel, groupHead, routeModel, mergeBackWhy, routeGroupOf, landingOf, prRef, renderRoute, routeOpenWanted, setRouteOpen, ROUTE_OPEN_KEY,
   renderHeadButtons, prMenuItems, trackerWatchWords, canResolvePr, showsFixConflicts, hdPrWatchLabel, verdictWords,
   tryStep, tryServiceOf, prStopLine, routeEnds, routeLabelId, headSplit } from '../ui/public/run-head.mjs';
 import { icon, RUN_ICON } from '../ui/public/icons.mjs';   // the remote icon check, the run icon
@@ -528,6 +528,10 @@ const ROUTE_CASES = {
     ['branch', 'done', 'feat/x', 'Changes done'],
     ['branch', 'problem', 'dev', 'Not merged back yet · How to merge from the button above'],
     ['remote', 'future', 'origin/dev', 'Not pushed yet']], fold: null, current: 1 }],
+  '7b2 not merged back, saying why': [F({ notMergedBack: true, notMergedWhy: 'the local copy of “Scan” has it checked out', source: 'dev', branch: 'feat/x' }), { rows: [
+    ['branch', 'done', 'feat/x', 'Changes done'],
+    ['branch', 'problem', 'dev', 'Not merged back: the local copy of “Scan” has it checked out · How to merge from the button above'],
+    ['remote', 'future', 'origin/dev', 'Not pushed yet']], fold: null, current: 1 }],
   '7c pushed folds': [F({ push: true, source: 'dev', pushState: { state: 'pushed', remote: 'origin' } }), { rows: [
     ['branch', 'done', 'dev', 'Committed here on this machine'], ['remote', 'done', 'origin/dev', 'Pushed']],
     fold: ['done', 'Pushed to origin/dev'], current: 1 }],
@@ -576,8 +580,8 @@ const ROUTE_CASES = {
 };
 
 test('route: every mocked case returns its rows, states, status lines, fold and current row', () => {
-  // 14 mocked cases + 7b, 7c, 8b, the chain run and the group-still-loading case: a dropped case fails here.
-  assert.equal(Object.keys(ROUTE_CASES).length, 19);
+  // 14 mocked cases + 7b, 7b2, 7c, 8b, the chain run and the group-still-loading case: a dropped case fails here.
+  assert.equal(Object.keys(ROUTE_CASES).length, 20);
   for (const [name, [f, want]] of Object.entries(ROUTE_CASES)) assert.deepEqual(shape(routeModel(f)), want, name);
 });
 
@@ -1252,4 +1256,18 @@ test('route DOM, run pages: fold false draws no toggle and no label, labelEl nam
   renderRoute(host, routeModel(LIVE_F({ m: M('paused') })), { storage: store, fold: false, labelEl: title, iconSize: 14 });
   assert.equal(host.querySelector('.rd-route-dot').getAttribute('aria-label'), 'Paused');
   assert.ok(host.querySelector('.rd-route-dot').classList.contains('is-paused'));
+});
+
+test('mergeBackWhy: why a merge back was refused, in words, naming the run whose local copy holds the branch', () => {
+  const W = (kind, holder = '') => mergeBackWhy({ kind }, { holder });
+  assert.equal(W('in-use', 'Workspace scan: any engine'), 'the local copy of “Workspace scan: any engine” has it checked out');
+  assert.equal(W('in-use'), 'it is checked out in another folder');
+  assert.equal(W('dirty', 'Workspace scan'), 'the local copy of “Workspace scan” has uncommitted changes');
+  assert.equal(W('dirty'), 'it has uncommitted changes');
+  assert.equal(W('diverged'), 'it has new commits since the run started');
+  assert.equal(W('missing'), 'it no longer exists');
+  assert.equal(W('commit-failed'), "the run's last changes were not committed");
+  assert.equal(W('not-done'), 'the run did not finish');
+  assert.equal(W('failed'), 'the fast-forward failed');
+  assert.equal(mergeBackWhy(null), '');
 });

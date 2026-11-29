@@ -100,7 +100,7 @@ import { writeReadinessSnapshot } from './repo-readiness/snapshot.mjs';
 import { serialQueue } from './graph/human-evidence.mjs';
 import { deriveBranchName, uniqueBranch } from './naming.mjs';
 import { flagEnabled } from './flags.mjs';
-import { syncBaseForRun, ensureLocalBranch, fetchRemote, fastForwardTo, isSafeBranchName, runSyncOptions, INTERACTIVE_TIMEOUT_MS, mergeBaseBeforeRun, baseMovedAudit, checkBaseMerge, mergeBaseInto } from './git-sync.mjs';
+import { syncBaseForRun, ensureLocalBranch, fetchRemote, isSafeBranchName, runSyncOptions, INTERACTIVE_TIMEOUT_MS, mergeBaseBeforeRun, baseMovedAudit, checkBaseMerge, mergeBaseInto } from './git-sync.mjs';
 import { featureBase } from './shape/features.mjs';
 import { shaperSmallRunsOn, smallRunsAtStart, smallRunsOfFeature } from './shape/small-runs.mjs';
 import { latestFinishedSource, combineDependencies, combinedAudit, takeInVerdict, takeInClashAudit } from './shape/chain.mjs';
@@ -6274,9 +6274,11 @@ export class RunHarness extends EventEmitter {
     if (!branchRecord || branchRecord.sameAsSource !== true || this._isWorkspaceScan() || this._isTestTry()) return false;
     const source = branchRecord.source;
     const at = new Date().toISOString();
-    const notMerged = async (kind, reason, paths = null) => {
+    const notMerged = async (kind, reason, paths = null, holder = null) => {
       // paths: the worktree(s) holding the source checked out (kind in-use): the banner's commands run there.
-      branchRecord.mergeBack = { merged: false, kind, reason, at, ...(Array.isArray(paths) && paths.length ? { paths } : {}) };
+      // holder: the run whose Worca checkout that worktree is (checkout.mjs fastForwardSource), so the page can name it.
+      branchRecord.mergeBack = { merged: false, kind, reason, at, ...(Array.isArray(paths) && paths.length ? { paths } : {}),
+        ...(holder ? { holder } : {}) };
       this._log('worktree', 'warn', `${key}: not merged back into ${source} (${kind}): ${reason}`);
       if (this.pipeline) {
         await appendAudit(this.pipeline.dir, `Not merged back into \`${source}\` (\`${key}\`): ${reason}. The work stays on \`${info.branch}\`.`).catch(() => {});
@@ -6305,12 +6307,15 @@ export class RunHarness extends EventEmitter {
         return await notMerged('not-done', `the run ended ${this.state.status || 'early'}`);
       }
       if (!to) return await notMerged('failed', `could not read ${info.branch}`);
-      const r = await fastForwardTo(dir, { base: source, to, message: `worca: fast-forward ${source} to run ${this.pipeline?.id || ''}` });
-      if (!r.ok) return await notMerged(r.kind, r.error, r.paths);
-      branchRecord.mergeBack = { merged: true, sha: r.to, commits: r.commits, at };
-      this._log('worktree', 'info', `${key}: merged back into ${source} (${r.commits} commit(s), now ${r.to.slice(0, 10)})`);
+      // Lazy: checkout.mjs reads the DB (which run's checkout holds the source); no import cycle, no cost when unused.
+      const { fastForwardSource } = await import('./checkout.mjs');
+      const r = await fastForwardSource({ projectDir: dir, base: source, to, message: `worca: fast-forward ${source} to run ${this.pipeline?.id || ''}` });
+      if (!r.ok) return await notMerged(r.kind, r.error, r.paths, r.holder);
+      branchRecord.mergeBack = { merged: true, sha: r.to, commits: r.commits, at, ...(r.holder ? { holder: r.holder } : {}) };
+      const where = r.holder ? ` in the local copy of run ${r.holder}` : '';
+      this._log('worktree', 'info', `${key}: merged back into ${source}${where} (${r.commits} commit(s), now ${r.to.slice(0, 10)})`);
       if (this.pipeline) {
-        await appendAudit(this.pipeline.dir, `Merged back: \`${source}\` fast-forwarded to \`${r.to.slice(0, 10)}\` (${r.commits} commit(s), \`${key}\`).`).catch(() => {});
+        await appendAudit(this.pipeline.dir, `Merged back: \`${source}\` fast-forwarded to \`${r.to.slice(0, 10)}\`${where} (${r.commits} commit(s), \`${key}\`).`).catch(() => {});
       }
       return true;
     } catch (err) {
