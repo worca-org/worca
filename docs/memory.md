@@ -4,8 +4,8 @@ Memory is what Worca remembers across runs and chats: short markdown notes
 with rules and preferences that agents read before they work. There are three
 kinds. **Global** memory holds the rules every project shares. **Project**
 memory holds one project's own notes. **Team** memory shares a project's notes
-with your teammates. Runs never change memory themselves: they propose notes,
-and you decide which ones stay.
+with your teammates. A run on this machine writes its notes into memory
+itself. A run in a sandbox proposes them, and you decide which ones stay.
 
 ## Where to find it
 
@@ -54,25 +54,81 @@ name, a one-line description of when it matters, and optional `paths` so it
 loads only when a matching file is read. Worca stamps the source and the date.
 Click **Save** to keep your edit, or **Delete** to remove the file.
 
-The **History** card keeps a snapshot of every write. Click **Restore** on a
-snapshot to go back to it. History shows from the **Expert** level. The health card, with its
+The **History** card lists snapshots of the scope. Each one holds every file
+the scope had just before a change. Click **Restore** on a snapshot to put the
+whole scope back as it was then: files added since are removed, and the others
+get the text they had then. Worca takes a snapshot of the current files first,
+so you can restore that one to go forward again.
+History shows from the **Expert** level. The health card, with its
 **Defragment** button, also shows from Expert, except that an overdue or failing store always shows it.
 
-## Runs propose memory
+## What runs write
 
-While a run works, its agents can write a note. It does not go into memory
-straight away. It waits in a **Proposed by runs** list, at the top of the
-scope's **Memory** view below Expert, with the run it came from. Each proposal says whether
-it would **Add** a note, **Update** one or **Remove** one. An update lets you
-open **The note now** to see what it replaces.
+While a run works, its agents can add a note, change one or empty one. After
+each step of a run on this machine, those notes go straight into memory,
+stamped with the run they came from. No one has to approve them. The run's log
+says what changed, in a line such as `Memory: +1 ~0 -0 by implementer: added
+testing.md`. The run's later steps still load the notes the run started with.
+The next run loads the new ones.
+
+An agent can also change the notes a step loads, for example under an engine
+other than Claude Code. After each step, Worca puts them back as the run started
+with them, and the log counts each change as a failed write. When steps run side
+by side, the change is reported under the step that finished first, and a step
+that started before it was put back may have loaded it.
+
+When team memory is on, a project note a run adds or changes is shared with
+the team, and a shared note a run empties is removed from the team. No click is
+needed. The secret check still runs first and stops a push that holds a secret.
+
+A project whose team memory is set to **Team: team notes only** does not load
+its other local notes into runs. A run that writes a note with the name of one
+of them replaces it, and the run's log says so in one line. With team memory on,
+that note is then shared with the team. The note it replaced is kept in a
+**History** snapshot.
+
+**History** keeps the last 20 snapshots of each scope. Each step of a run that
+changes a note takes one first, so a note the run replaced or removed is in that
+snapshot. **Restore** does not bring back one note: it puts the whole scope
+back, so the notes written since that snapshot are removed too.
+
+To get one note back and keep the rest, open its file in the snapshot's folder
+on the machine that runs Worca, paste the text into the note and click **Save**.
+The folder is `memory/.history/global/<snapshot>/` for Global and
+`memory/.history/projects/<projectKey>/<snapshot>/` for a project, under
+`~/.worca-cc` by default ([storage.md](storage.md)). Hover a row in **History**
+to see the snapshot's name.
+
+A scope that is full (50 files by default) refuses a run's new notes until you
+defragment it. Changes and removals of existing notes still go in. The health
+card then shows **Defragment overdue** and says the scope is full.
+
+A repeating schedule can run the defragment for you, with no one there. Make one
+schedule per scope, for example:
+
+```bash
+worca --memory-scope global --workflow wf_memory_defrag --every "day 03:30"
+```
+
+See [scheduled-runs.md](scheduled-runs.md) for the schedule forms.
+
+To keep a run from loading or writing any notes, turn on **Run without memory**
+in the new-run form's **Advanced** section (Advanced level and up). No notes
+load and none are written. It helps when you want to compare a run with and
+without memory.
+
+### Notes waiting for approval
+
+A run in a sandbox (Docker or E2B) does not write memory itself. Its notes wait
+in a **Waiting for approval** list, at the top of the scope's **Memory** view
+below Expert, with the run they came from. Notes that runs of older Worca
+versions proposed wait there too. Each proposal says whether it would **Add** a
+note, **Update** one or **Remove** one. An update lets you open **The note now**
+to see what it replaces.
 
 - Click **Approve** to write the note. When team memory is on, it is shared
   too.
 - Click **Reject** to drop it.
-
-To keep a run from using or proposing any notes, turn on **Run without memory**
-in the new-run form's **Advanced** section (Advanced level and up). It helps when you want to compare a run with and without
-memory.
 
 ## Defragment
 

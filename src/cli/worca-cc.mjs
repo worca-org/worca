@@ -149,7 +149,7 @@ function parseArgs(argv) {
     featureBranch: undefined,
     onSourceBranch: false,
     memoryScope: undefined,
-    noMemory: false,        // --no-memory (#943): the run loads no memory notes and proposes none
+    noMemory: false,        // --no-memory (#943): the run loads no memory notes and writes none
     after: undefined,
     afterAny: false,
     sourceFromPrevious: false,
@@ -401,7 +401,7 @@ Options:
   --no-human               Auto workflow only: no proposal, no clarify, no agent questions (loop-budget, recovery, cost and error pauses still apply)
   --memory-scope <s>       Memory defragment workflow only: global | project — the scope the
                            run restructures (--workflow wf_memory_defrag needs it; no --prompt needed)
-  --no-memory              Run without worca memory: no notes load and none are proposed (to measure what memory is worth)
+  --no-memory              Run without worca memory: no notes load and none are written (to measure what memory is worth)
   --source-branch <name>   Branch to fork the per-run worktree from (default: current HEAD)
   --branch <name>          Feature branch name (default: claude proposes one)
   --on-source-branch       Commit onto the source branch itself: the run works on a hidden branch and
@@ -3523,8 +3523,8 @@ async function drainTeamPushes() {
 
 const MEMORY_HELP = `worca memory — agent memory
 
-  worca memory proposals [--json]                       The notes pipeline agents proposed, waiting for you (a run never
-                                                        writes memory itself; it starts with the notes as they were)
+  worca memory proposals [--json]                       Notes from runs in a sandbox and from earlier runs, waiting for you
+                                                        (a local run writes memory itself)
   worca memory proposals show <id>                      One proposal's text, and the note it replaces
   worca memory proposals approve <id>                   Write it to memory (shared with the team when team memory is on)
   worca memory proposals reject <id>                    Drop it

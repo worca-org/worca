@@ -3006,7 +3006,7 @@ const startRunHandler = async (req, res) => {
     const scopeReason = validateMemoryScope({ workflowId, memoryScope, isWorkspace: !!hasWorkspace });
     if (scopeReason) return badRequest(res, scopeReason);
     if (noProject && memoryScope === 'project') return badRequest(res, NO_PROJECT_ERRORS.memory);   // U13 + CONTRACT §3: global memory only
-    // #943: a run without memory — no notes load, none are proposed. A defragment run IS memory: never with it.
+    // #943: a run without memory — no notes load, none are written. A defragment run IS memory: never with it.
     if (body.noMemory != null && typeof body.noMemory !== 'boolean') return badRequest(res, 'noMemory must be true or false');
     const noMemory = body.noMemory === true;
     if (noMemory && memoryScope) return badRequest(res, 'noMemory cannot be set on a Memory defragment run');
