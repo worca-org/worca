@@ -147,6 +147,20 @@ test('a tick click unpins: streaming does not snap back, Jump to latest shows', 
   assert.equal(c.$('.ask-jump').hidden, false);
 });
 
+test('a wheel over the track scrolls the transcript as the reader\'s own scroll', async () => {
+  const c = await openAnchors();
+  c.start();
+  assert.equal(c.geo.top, 800, 'pinned at the end');
+  c.track().dispatchEvent(new c.window.WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+  assert.equal(c.geo.top, 680);
+  c.t.dispatchEvent(new c.window.Event('scroll'));
+  assert.equal(c.$('.ask-jump').hidden, false, 'unpinned');
+  c.track().dispatchEvent(new c.window.WheelEvent('wheel', { deltaY: 3, deltaMode: 1, bubbles: true }));
+  assert.equal(c.geo.top, 728, 'a line-mode wheel counts 16px a line');
+  c.track().dispatchEvent(new c.window.WheelEvent('wheel', { deltaY: -120, ctrlKey: true, bubbles: true }));
+  assert.equal(c.geo.top, 728, 'a pinch zoom is not a scroll');
+});
+
 test('the jump focuses and highlights for 1.2s', async (t) => {
   const c = await openAnchors();
   t.mock.timers.enable({ apis: ['setTimeout'] });

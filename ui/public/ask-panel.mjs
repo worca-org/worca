@@ -9016,6 +9016,12 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   // cannot take it. Mounted after the panel's own observers: it watches the conversation too, with its own.
   st.anchors = mountAnchorTrack({ doc, win, host: el.convo, scroller: el.transcript, column: el.transcriptCol, dock: el.chatDock,
     items: anchorItems, reveal: revealAnchor, when: (iso) => fmtStarted(iso, now()) || '', now, raf });
+  // The track lies over the transcript's gutter but outside the scroller: a wheel there scrolls the transcript too.
+  st.anchors.el.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) return;                           // a pinch zoom
+    noteScrollIntent();
+    el.transcript.scrollTop += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.transcript.clientHeight : 1);
+  }, { passive: true });
 
   function destroy() {
     if (st.destroyed) return;

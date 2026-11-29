@@ -754,7 +754,8 @@ never rises on its own. No part of a chat card is a pill; inner corners stay at 
 ### Chat anchors
 The Chat page's conversation has an anchor track (`ui/public/chat/anchors.mjs`, `ui/public/chat/chat-anchors.css`): a
 20px strip (`.chat-anchors`) just right of the text column that shows the chat's moments (your messages, and the cards
-that stand for work or ask for something) and jumps to them. It stays put while the transcript scrolls. It is hidden at
+that stand for work or ask for something) and jumps to them. It stays put while the transcript scrolls, and a wheel over
+it scrolls the transcript. It is hidden at
 760px and below, where it would cover the column, and with fewer than 2 anchors; the side column and a design's chat
 have none. A 1px `--line-2` hairline carries a 3px band (`--ink-3`, half strength) for the part on screen. Ticks are
 placed by each anchor's offset in the transcript, never spread evenly; they show while the track is hovered or holds
