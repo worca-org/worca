@@ -288,7 +288,7 @@ test('R-ux-1: the lead row reads Shaper pin, role picker, Guide switch', async (
   const input = s.swInput();
   assert.ok(input.matches('input.sw-input.ask-guide-sw-input[type="checkbox"][role="switch"]'));
   assert.equal(input.checked, true, 'on once offered');
-  assert.equal(row.querySelector('.switch-label').textContent, 'Guide');
+  assert.equal(row.querySelector('.switch-label').textContent, 'Refiner');
 });
 
 test('with no role picker the switch sits right after the pin, before anything else in the row', async () => {

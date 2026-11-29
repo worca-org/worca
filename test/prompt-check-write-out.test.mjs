@@ -38,7 +38,7 @@ test('assertGuideWriteInput: gaps that are not a non-empty list of distinct chec
   const { assertGuideWriteInput } = await load();
   for (const gaps of [undefined, null, [], 'who', {}, ['who', 'who'], ['admin'], ['who', 'admin'], [7], [null]]) {
     assert.throws(() => assertGuideWriteInput({ prompt: PROMPT, gaps }),
-      refusal('GUIDE_BAD_GAPS', 400, 'Guide needs the gaps to fill.'), JSON.stringify(gaps) ?? 'missing');
+      refusal('GUIDE_BAD_GAPS', 400, 'Refiner needs the gaps to fill.'), JSON.stringify(gaps) ?? 'missing');
   }
 });
 

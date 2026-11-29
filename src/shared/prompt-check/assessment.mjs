@@ -57,12 +57,12 @@ export function assertGuideCheckInput(body) {
   const role = obj ? body.role : undefined;
   const noRole = role === null || role === undefined || role === '';
   if (!noRole && !(typeof role === 'string' && answererLeadKeys({ smallRuns: true }).includes(role))) {
-    throw refusal('GUIDE_BAD_ROLE', 400, 'Guide does not know that role.');
+    throw refusal('GUIDE_BAD_ROLE', 400, 'Refiner does not know that role.');
   }
   const prompt = obj ? body.prompt : undefined;
-  if (typeof prompt !== 'string' || prompt.trim() === '') throw refusal('GUIDE_BAD_PROMPT', 400, 'Guide needs a prompt to check.');
+  if (typeof prompt !== 'string' || prompt.trim() === '') throw refusal('GUIDE_BAD_PROMPT', 400, 'Refiner needs a prompt to check.');
   if (prompt.length > GUIDE_PROMPT_MAX) {
-    throw refusal('GUIDE_PROMPT_TOO_LONG', 413, `The prompt is longer than Guide checks (${GUIDE_PROMPT_MAX} characters).`);
+    throw refusal('GUIDE_PROMPT_TOO_LONG', 413, `The prompt is longer than Refiner checks (${GUIDE_PROMPT_MAX} characters).`);
   }
   return { text: prompt, role: noRole ? null : role };
 }

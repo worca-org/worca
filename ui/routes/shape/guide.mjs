@@ -49,14 +49,14 @@ export function register(app) {
         throw err;
       }
       const viewer = askViewer(req);
-      if (guidePrefsFor(viewer).on === false) return refuse(res, 409, 'GUIDE_OFF', 'Guide is off.');
-      if (budgetStatus().blocked) return refuse(res, 429, 'GUIDE_COST_LIMIT', 'The cost limit is reached; Guide waits until it resets.');
+      if (guidePrefsFor(viewer).on === false) return refuse(res, 409, 'GUIDE_OFF', 'Refiner is off.');
+      if (budgetStatus().blocked) return refuse(res, 429, 'GUIDE_COST_LIMIT', 'The cost limit is reached; Refiner waits until it resets.');
       const { model, effort } = await guideCheckModel();
-      if (!model) return refuse(res, 503, 'GUIDE_NO_MODEL', 'Guide has no model to run on.');
+      if (!model) return refuse(res, 503, 'GUIDE_NO_MODEL', 'Refiner has no model to run on.');
       const key = viewer ?? 'local';
-      if (!allowGuideCall(key)) return refuse(res, 429, 'GUIDE_RATE_LIMITED', 'Guide has had many prompts in a short time; try again in a moment.');
+      if (!allowGuideCall(key)) return refuse(res, 429, 'GUIDE_RATE_LIMITED', 'Refiner has had many prompts in a short time; try again in a moment.');
       const ctl = claimGuideCheck(key);
-      if (!ctl) return refuse(res, 429, 'GUIDE_BUSY', 'Guide is busy; try again in a moment.');
+      if (!ctl) return refuse(res, 429, 'GUIDE_BUSY', 'Refiner is busy; try again in a moment.');
       const closed = new AbortController();
       res.on('close', () => { if (!res.writableEnded) closed.abort(); });
       try {
@@ -66,14 +66,14 @@ export function register(app) {
         });
         if (closed.signal.aborted || res.headersSent) return undefined;
         if (!r.ok && r.reason === 'aborted') return refuse(res, 409, 'GUIDE_SUPERSEDED', 'A newer check replaced this one.');
-        if (!r.ok) return refuse(res, 502, 'GUIDE_MODEL_FAILED', 'Guide is not answering right now.');
+        if (!r.ok) return refuse(res, 502, 'GUIDE_MODEL_FAILED', 'Refiner is not answering right now.');
         return res.json({ ...r.result, model: { id: model, label: modelLabelOf(model) } });
       } finally {
         releaseGuideCheck(key, ctl);
       }
     } catch {
       // Express 4 does not catch a rejected async handler; the body is fixed, never the error's message.
-      if (!res.headersSent) refuse(res, 500, 'GUIDE_CHECK_FAILED', 'Guide could not check the prompt.');
+      if (!res.headersSent) refuse(res, 500, 'GUIDE_CHECK_FAILED', 'Refiner could not check the prompt.');
       return undefined;
     }
   });
@@ -88,14 +88,14 @@ export function register(app) {
         throw err;
       }
       const viewer = askViewer(req);
-      if (guidePrefsFor(viewer).on === false) return refuse(res, 409, 'GUIDE_OFF', 'Guide is off.');
-      if (budgetStatus().blocked) return refuse(res, 429, 'GUIDE_COST_LIMIT', 'The cost limit is reached; Guide waits until it resets.');
+      if (guidePrefsFor(viewer).on === false) return refuse(res, 409, 'GUIDE_OFF', 'Refiner is off.');
+      if (budgetStatus().blocked) return refuse(res, 429, 'GUIDE_COST_LIMIT', 'The cost limit is reached; Refiner waits until it resets.');
       const { model, effort } = await guideCheckModel();
-      if (!model) return refuse(res, 503, 'GUIDE_NO_MODEL', 'Guide has no model to run on.');
+      if (!model) return refuse(res, 503, 'GUIDE_NO_MODEL', 'Refiner has no model to run on.');
       const key = viewer ?? 'local';
-      if (!allowGuideCall(key)) return refuse(res, 429, 'GUIDE_RATE_LIMITED', 'Guide has had many prompts in a short time; try again in a moment.');
+      if (!allowGuideCall(key)) return refuse(res, 429, 'GUIDE_RATE_LIMITED', 'Refiner has had many prompts in a short time; try again in a moment.');
       const ctl = claimGuideCheck(key);
-      if (!ctl) return refuse(res, 429, 'GUIDE_BUSY', 'Guide is busy; try again in a moment.');
+      if (!ctl) return refuse(res, 429, 'GUIDE_BUSY', 'Refiner is busy; try again in a moment.');
       const closed = new AbortController();
       res.on('close', () => { if (!res.writableEnded) closed.abort(); });
       try {
@@ -105,13 +105,13 @@ export function register(app) {
         });
         if (closed.signal.aborted || res.headersSent) return undefined;
         if (!r.ok && r.reason === 'aborted') return refuse(res, 409, 'GUIDE_SUPERSEDED', 'A newer check or write replaced this one.');
-        if (!r.ok) return refuse(res, 502, 'GUIDE_MODEL_FAILED', 'Guide is not answering right now.');
+        if (!r.ok) return refuse(res, 502, 'GUIDE_MODEL_FAILED', 'Refiner is not answering right now.');
         return res.json({ text: r.result.text, filled: r.result.filled, model: { id: model, label: modelLabelOf(model) } });
       } finally {
         releaseGuideCheck(key, ctl);
       }
     } catch {
-      if (!res.headersSent) refuse(res, 500, 'GUIDE_WRITE_FAILED', 'Guide could not write the prompt out.');
+      if (!res.headersSent) refuse(res, 500, 'GUIDE_WRITE_FAILED', 'Refiner could not write the prompt out.');
       return undefined;
     }
   });

@@ -630,6 +630,10 @@ line after the Shaper lead, for the model only: the bubble and the chat title ne
 role, and with no role the message is sent as before. The Shaper card reads the role sent with the message (see
 [Requirements first](#requirements-first)), and Settings › Chat › Your role sets or clears it.
 
+**Refiner.** On screen the composer's prompt helper is named Refiner: its switch, its job at Models › Jobs › Helper jobs
+and its messages when a check or a write is refused. Stored and API fields, error codes and CSS classes keep the
+code name `guide` (`guideModel`, `GUIDE_*`, `.ask-guide-sw`).
+
 **Guide checks.** With Guide on and the Shaper pinned, the composer checks the prompt 2 seconds after you stop typing,
 once it has 12 characters or more (spaces around it do not count) and has changed since the last check. The check
 carries the role you picked, so its wording is plain or technical. Picking another role while a result shows checks

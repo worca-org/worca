@@ -83,6 +83,13 @@ test('R-qa-7: flag off, both Guide routes are 404 and write nothing; the same se
     assert.equal(read.status, 404);
     assert.deepEqual(await read.json(), { error: 'not found' });
     assert.equal((await putPrefs({ on: false })).status, 404);
+    // The flag gate's own body: with the flag off no route says either name.
+    for (const [method, path, body] of [['GET', '/api/shape/guide'], ['PUT', '/api/shape/guide/prefs', { on: false }],
+      ['POST', '/api/shape/guide/check', { prompt: 'x' }], ['POST', '/api/shape/guide/write', { prompt: 'x', gaps: ['who'] }]]) {
+      const r = method === 'GET' ? await getGuide() : await send(method, path, body);
+      assert.equal(r.status, 404, `${method} ${path}`);
+      assert.doesNotMatch(await r.text(), /Guide|Refiner/, `${method} ${path}`);
+    }
     assert.equal(settingsBytes(), before);
   });
   await withFlags('shaperSmallRuns', async () => {
@@ -144,7 +151,7 @@ test('a refused prefs body is 400 BAD_GUIDE_PREFS and writes nothing', on(async 
     assert.equal(r.status, 400, JSON.stringify(body));
     const j = await r.json();
     assert.equal(j.error.code, 'BAD_GUIDE_PREFS', JSON.stringify(body));
-    assert.equal(j.error.message, 'Guide preferences take on, offerSeen and rowsOpen, each true or false');
+    assert.equal(j.error.message, 'Refiner preferences take on, offerSeen and rowsOpen, each true or false');
   }
   assert.equal(settingsBytes(), before);
 }));
@@ -201,7 +208,7 @@ test('settings: a Codex id, an unknown model and a bad effort are 400 naming gui
   seed({ guideModel: { model: 'claude-sonnet-5-5' } });
   const before = settingsBytes();
   for (const [bad, re] of [
-    [{ model: 'gpt-5.5', effort: 'high' }, /^“Guide model”: "gpt-5\.5" runs on OpenAI Codex\. This setting picks a model Claude Code can run\.$/],
+    [{ model: 'gpt-5.5', effort: 'high' }, /^“Refiner model”: "gpt-5\.5" runs on OpenAI Codex\. This setting picks a model Claude Code can run\.$/],
     [{ model: 'no-such-model' }, /The model “no-such-model” is not in the catalog/],
     [{ model: 'claude-haiku-4-5', effort: 'max' }, /does not offer effort "max"/],
     [{ model: '', effort: 'high' }, /“Effort” needs a model/],
@@ -316,7 +323,7 @@ test('R-qa-7 / R-arch-2: check: flag off is 404', async () => {
 test('R-qa-8 / R-arch-2 example: no-model and model-failure are distinct', on(async () => {
   seed({ answererProfiles: {} });
   const none = await stubModel(undefined, { pickModel: async () => ({ model: null, effort: null, source: 'default', stale: null }) });
-  await refused(await check({ prompt: PROMPT }), 503, 'GUIDE_NO_MODEL', 'Guide has no model to run on.');
+  await refused(await check({ prompt: PROMPT }), 503, 'GUIDE_NO_MODEL', 'Refiner has no model to run on.');
   assert.equal(none.length, 0, 'no model: nothing is called');
 
   for (const [note, answer] of [
@@ -325,7 +332,7 @@ test('R-qa-8 / R-arch-2 example: no-model and model-failure are distinct', on(as
   ]) {
     (await grade())._setGuideCheckForTest(null);
     const calls = await stubModel(answer);   // the real pick
-    await refused(await check({ prompt: PROMPT }), 502, 'GUIDE_MODEL_FAILED', 'Guide is not answering right now.', note);
+    await refused(await check({ prompt: PROMPT }), 502, 'GUIDE_MODEL_FAILED', 'Refiner is not answering right now.', note);
     assert.equal(calls.length, 1, note);
   }
 }));
@@ -362,9 +369,9 @@ test('R-qa-11 / R-sec-1: check refusals never call the model', on(async () => {
   seed({ answererProfiles: {} });
   let picks = 0;
   const calls = await stubModel(undefined, { pickModel: async () => { picks += 1; return { model: 'claude-sonnet-5-5', effort: null }; } });
-  const ROLE = ['GUIDE_BAD_ROLE', 'Guide does not know that role.'];
-  const EMPTY = ['GUIDE_BAD_PROMPT', 'Guide needs a prompt to check.'];
-  const LONG = ['GUIDE_PROMPT_TOO_LONG', 'The prompt is longer than Guide checks (8000 characters).'];
+  const ROLE = ['GUIDE_BAD_ROLE', 'Refiner does not know that role.'];
+  const EMPTY = ['GUIDE_BAD_PROMPT', 'Refiner needs a prompt to check.'];
+  const LONG = ['GUIDE_PROMPT_TOO_LONG', 'The prompt is longer than Refiner checks (8000 characters).'];
   for (const [body, status, [code, message]] of [
     [{ prompt: PROMPT, role: 'admin' }, 400, ROLE],
     [{ prompt: PROMPT, role: 7 }, 400, ROLE],
@@ -386,7 +393,7 @@ test('R-qa-13 / R-sec-2: with one viewer\'s Guide off the check is 409 GUIDE_OFF
   let picks = 0;
   const calls = await stubModel(undefined, { pickModel: async () => { picks += 1; return { model: 'claude-sonnet-5-5', effort: null }; } });
   assert.equal((await putPrefs({ on: false })).status, 200);
-  await refused(await check({ prompt: PROMPT }), 409, 'GUIDE_OFF', 'Guide is off.');
+  await refused(await check({ prompt: PROMPT }), 409, 'GUIDE_OFF', 'Refiner is off.');
   // The input gate comes before the switch.
   assert.equal((await check({ prompt: PROMPT, role: 'admin' })).status, 400);
   assert.equal(calls.length, 0);
@@ -396,7 +403,7 @@ test('R-qa-13 / R-sec-2: with one viewer\'s Guide off the check is 409 GUIDE_OFF
 
   await withIdentity(async () => {
     assert.equal((await putPrefs({ on: false }, as('first@example.com'))).status, 200);
-    await refused(await check({ prompt: PROMPT }, as('first@example.com')), 409, 'GUIDE_OFF', 'Guide is off.');
+    await refused(await check({ prompt: PROMPT }, as('first@example.com')), 409, 'GUIDE_OFF', 'Refiner is off.');
     assert.equal(calls.length, 1);
     await checked(await check({ prompt: PROMPT }, as('second@example.com')), 'technical', TECHNICAL);
     assert.equal(calls.length, 2);
@@ -413,9 +420,9 @@ test('a reached cost limit is 429 GUIDE_COST_LIMIT before the model pick; Guide 
     assert.equal(budgetStatus().blocked, true, 'fixture: the window is spent');
     let picks = 0;
     const calls = await stubModel(undefined, { pickModel: async () => { picks += 1; return { model: null }; } });
-    await refused(await check({ prompt: PROMPT }), 429, 'GUIDE_COST_LIMIT', 'The cost limit is reached; Guide waits until it resets.');
+    await refused(await check({ prompt: PROMPT }), 429, 'GUIDE_COST_LIMIT', 'The cost limit is reached; Refiner waits until it resets.');
     assert.equal((await putPrefs({ on: false })).status, 200);
-    await refused(await check({ prompt: PROMPT }), 409, 'GUIDE_OFF', 'Guide is off.');
+    await refused(await check({ prompt: PROMPT }), 409, 'GUIDE_OFF', 'Refiner is off.');
     assert.equal(calls.length, 0);
     assert.equal(picks, 0);
   } finally {
@@ -456,7 +463,7 @@ test('R-qa-14: past the cap a check is 429 GUIDE_BUSY with no new model call, an
     const calls = await stubModel(held.answer, { maxInflight: 1 });
     const first = check({ prompt: `HOLDMARK ${PROMPT}` }, as('first@example.com'));
     await held.reached(first);
-    await refused(await check({ prompt: PROMPT }, as('second@example.com')), 429, 'GUIDE_BUSY', 'Guide is busy; try again in a moment.');
+    await refused(await check({ prompt: PROMPT }, as('second@example.com')), 429, 'GUIDE_BUSY', 'Refiner is busy; try again in a moment.');
     assert.equal(calls.length, 1);
     held.release();
     await checked(await first, 'technical', TECHNICAL);
@@ -517,7 +524,7 @@ test('R-arch-10: a check logs no prompt text', on(async () => {
     const broken = await check(body);
     assert.equal(broken.status, 500);
     const text = await broken.text();
-    assert.deepEqual(JSON.parse(text), { error: { code: 'GUIDE_CHECK_FAILED', message: 'Guide could not check the prompt.' } });
+    assert.deepEqual(JSON.parse(text), { error: { code: 'GUIDE_CHECK_FAILED', message: 'Refiner could not check the prompt.' } });
     bodies.push(text);
     assert.equal(calls.length, 0);
   } finally { methods.forEach((m, i) => { console[m] = originals[i]; }); }
@@ -548,7 +555,7 @@ const WRITE_REPLY = JSON.stringify({
 });
 const writing = async () => ({ text: WRITE_REPLY });
 const writtenText = (prompt, labels) => `${prompt}\n${labels[1]}: one email per lead (suggested)\n${labels[4]}: it arrives on Monday (suggested)`;
-const GUIDE_FAILED = ['GUIDE_MODEL_FAILED', 'Guide is not answering right now.'];
+const GUIDE_FAILED = ['GUIDE_MODEL_FAILED', 'Refiner is not answering right now.'];
 const SUPERSEDED = ['GUIDE_SUPERSEDED', 'A newer check replaced this one.'];
 /** 200 with `{ text, filled, model }`. */
 async function wrote(r, prompt, labels) {
@@ -583,10 +590,10 @@ test('R-qa-7 / R-sec-1: write refusals (role, prompt, gaps) never pick or call t
   seed({ answererProfiles: {} });
   let picks = 0;
   const calls = await stubModel(writing, { pickModel: async () => { picks += 1; return { model: 'claude-sonnet-5-5', effort: null }; } });
-  const ROLE = ['GUIDE_BAD_ROLE', 'Guide does not know that role.'];
-  const EMPTY = ['GUIDE_BAD_PROMPT', 'Guide needs a prompt to check.'];
-  const LONG = ['GUIDE_PROMPT_TOO_LONG', 'The prompt is longer than Guide checks (8000 characters).'];
-  const GAPS = ['GUIDE_BAD_GAPS', 'Guide needs the gaps to fill.'];
+  const ROLE = ['GUIDE_BAD_ROLE', 'Refiner does not know that role.'];
+  const EMPTY = ['GUIDE_BAD_PROMPT', 'Refiner needs a prompt to check.'];
+  const LONG = ['GUIDE_PROMPT_TOO_LONG', 'The prompt is longer than Refiner checks (8000 characters).'];
+  const GAPS = ['GUIDE_BAD_GAPS', 'Refiner needs the gaps to fill.'];
   for (const [body, status, [code, message]] of [
     [{ prompt: PROMPT, role: 'admin', gaps: ASKED }, 400, ROLE],
     [{ prompt: PROMPT, role: 7, gaps: ASKED }, 400, ROLE],
@@ -631,7 +638,7 @@ test('write: no role is accepted and reads the technical labels', on(async () =>
 test('write: no model is 503; a throwing model, an unreadable reply and zero usable fills are 502', on(async () => {
   seed({ answererProfiles: {} });
   const none = await stubModel(writing, { pickModel: async () => ({ model: null, effort: null, source: 'default', stale: null }) });
-  await refused(await writeOut({ prompt: PROMPT, gaps: ASKED }), 503, 'GUIDE_NO_MODEL', 'Guide has no model to run on.');
+  await refused(await writeOut({ prompt: PROMPT, gaps: ASKED }), 503, 'GUIDE_NO_MODEL', 'Refiner has no model to run on.');
   assert.equal(none.length, 0, 'no model: nothing is called');
   for (const [note, answer] of [
     ['a throwing model', async () => { throw new Error('boom'); }],
@@ -652,7 +659,7 @@ test('write: with the viewer\'s Guide off it is 409 GUIDE_OFF with no model pick
   let picks = 0;
   const calls = await stubModel(writing, { pickModel: async () => { picks += 1; return { model: 'claude-sonnet-5-5', effort: null }; } });
   assert.equal((await putPrefs({ on: false })).status, 200);
-  await refused(await writeOut({ prompt: PROMPT, gaps: ASKED }), 409, 'GUIDE_OFF', 'Guide is off.');
+  await refused(await writeOut({ prompt: PROMPT, gaps: ASKED }), 409, 'GUIDE_OFF', 'Refiner is off.');
   assert.equal((await writeOut({ prompt: PROMPT, gaps: [] })).status, 400, 'the input gate comes before the switch');
   assert.equal(calls.length, 0);
   assert.equal(picks, 0);
@@ -668,7 +675,7 @@ test('write: a reached cost limit is 429 GUIDE_COST_LIMIT before the model pick'
     assert.equal(budgetStatus().blocked, true, 'fixture: the window is spent');
     let picks = 0;
     const calls = await stubModel(writing, { pickModel: async () => { picks += 1; return { model: 'claude-sonnet-5-5' }; } });
-    await refused(await writeOut({ prompt: PROMPT, gaps: ASKED }), 429, 'GUIDE_COST_LIMIT', 'The cost limit is reached; Guide waits until it resets.');
+    await refused(await writeOut({ prompt: PROMPT, gaps: ASKED }), 429, 'GUIDE_COST_LIMIT', 'The cost limit is reached; Refiner waits until it resets.');
     assert.equal(calls.length, 0);
     assert.equal(picks, 0);
   } finally {
@@ -724,7 +731,7 @@ test('R-arch-10: a check and a write share one slot per viewer: the newer one su
     const calls = await stubModel(both(held), { maxInflight: 1 });
     const first = check({ prompt: `HOLDMARK ${PROMPT}` }, as('first@example.com'));
     await held.reached(first);
-    await refused(await writeOut({ prompt: PROMPT, gaps: ASKED }, as('second@example.com')), 429, 'GUIDE_BUSY', 'Guide is busy; try again in a moment.');
+    await refused(await writeOut({ prompt: PROMPT, gaps: ASKED }, as('second@example.com')), 429, 'GUIDE_BUSY', 'Refiner is busy; try again in a moment.');
     assert.equal(calls.length, 1);
     held.release();
     await checked(await first, 'technical', TECHNICAL);
@@ -757,7 +764,7 @@ test('write: nothing logs the prompt text, and a broken route answers a fixed 50
     const broken = await writeOut(body);
     assert.equal(broken.status, 500);
     const text = await broken.text();
-    assert.deepEqual(JSON.parse(text), { error: { code: 'GUIDE_WRITE_FAILED', message: 'Guide could not write the prompt out.' } });
+    assert.deepEqual(JSON.parse(text), { error: { code: 'GUIDE_WRITE_FAILED', message: 'Refiner could not write the prompt out.' } });
     bodies.push(text);
     assert.equal(calls.length, 0);
   } finally { methods.forEach((m, i) => { console[m] = originals[i]; }); }
@@ -776,7 +783,7 @@ test('a write and a refused write leave settings.json byte-identical', on(async 
 
 test('the rate: each viewer may start a set number of check and write calls a minute; past it 429 GUIDE_RATE_LIMITED with no model call and no slot taken', on(async () => {
   seed({ answererProfiles: {} });
-  const RATE = ['GUIDE_RATE_LIMITED', 'Guide has had many prompts in a short time; try again in a moment.'];
+  const RATE = ['GUIDE_RATE_LIMITED', 'Refiner has had many prompts in a short time; try again in a moment.'];
   await withIdentity(async () => {
     let clock = 1_000_000;
     const held = holding();
@@ -803,3 +810,28 @@ test('the rate: each viewer may start a set number of check and write calls a mi
     await refused(await check({ prompt: PROMPT }, first), 429, ...RATE);
   });
 }));
+
+test('R-arch-3 example: the saved guideModel still applies under its old field; a refused call keeps its GUIDE_* code and says Refiner with the flag on, and today\'s wording with it off', async () => {
+  const saved = { model: 'claude-opus-5-5', effort: 'high' };
+  const { modelUses } = await import('../src/core/model-uses.mjs');
+  const useNames = () => (modelUses({ projects: false })[saved.model] || []).filter((u) => u.key === 'guide').map((u) => u.label);
+  try {
+    seed({ answererProfiles: {}, guideModel: saved });
+    await withFlags('shaperSmallRuns', async () => {
+      const settings = await getSettings();
+      assert.deepEqual(settings.guideModel, saved);
+      assert.equal(settings.guideModelEffective.source, 'settings');
+      const calls = await stubModel(async () => { throw new Error('boom'); });
+      await refused(await check({ prompt: PROMPT }), 502, 'GUIDE_MODEL_FAILED', 'Refiner is not answering right now.');
+      assert.equal(calls[0].model, saved.model, 'the saved model still applies');
+      assert.deepEqual(useNames(), ['Refiner']);
+    });
+    await withFlags(undefined, async () => {
+      const r = await check({ prompt: PROMPT });
+      assert.equal(r.status, 404);
+      assert.deepEqual(await r.json(), { error: 'not found' }, 'flag off: the flag gate answers, with neither name');
+      assert.deepEqual(useNames(), ['Guide'], 'flag off: where the saved pick is still listed, it reads as today');
+      assert.deepEqual(stored().guideModel, saved);
+    });
+  } finally { seed({ guideModel: undefined }); }
+});

@@ -2219,11 +2219,11 @@ export function guideModel() {
   };
   const m = isObj(v) ? v.model : undefined;
   if (typeof m !== 'string' || !m.trim() || m.length > DEFRAG_MODEL_MAX_LEN) {
-    warnOnce(v, 'Guide uses the cheapest ready Claude model');
+    warnOnce(v, 'Refiner uses the cheapest ready Claude model');
     return { model: null, effort: null };
   }
   const effort = typeof v.effort === 'string' && EFFORTS.includes(v.effort) ? v.effort : null;
-  if (v.effort !== undefined && v.effort !== null && effort === null) warnOnce(v, 'Guide uses the model\'s default effort');
+  if (v.effort !== undefined && v.effort !== null && effort === null) warnOnce(v, 'Refiner uses the model\'s default effort');
   return { model: m.trim(), effort };
 }
 
@@ -3947,7 +3947,7 @@ export function guidePrefsFor(person) {
 
 /** A prefs patch: an object of one or more of on, offerSeen, rowsOpen, each a boolean. Throws { code: 'BAD_GUIDE_PREFS' }. */
 export function assertGuidePrefsInput(patch) {
-  const bad = () => Object.assign(new Error('Guide preferences take on, offerSeen and rowsOpen, each true or false'), { code: 'BAD_GUIDE_PREFS' });
+  const bad = () => Object.assign(new Error('Refiner preferences take on, offerSeen and rowsOpen, each true or false'), { code: 'BAD_GUIDE_PREFS' });
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw bad();
   const keys = Object.keys(patch);
   if (!keys.length) throw bad();

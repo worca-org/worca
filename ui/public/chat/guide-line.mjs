@@ -318,7 +318,7 @@ export function createGuideLine({
     let guideSets = false;  // a write or Undo is setting the field: its input event is not the person's edit
     let writeFailure = null; // null | 'failed' | 'no-model': a write that failed, shown until the next edit or result
 
-    const sw = makeSwitch(doc, { label: 'Guide', rowClass: 'ask-guide-sw', inputClass: 'ask-guide-sw-input' });
+    const sw = makeSwitch(doc, { label: 'Refiner', rowClass: 'ask-guide-sw', inputClass: 'ask-guide-sw-input' });
     const line = doc.createElement('div');
     line.className = 'ask-guide';
     line.title = LINE_TITLE;

@@ -78,9 +78,9 @@ const refusal = (code, status, message) => (err) => {
   assert.deepEqual({ code: err.code, status: err.status, message: err.message }, { code, status, message });
   return true;
 };
-const BAD_ROLE = refusal('GUIDE_BAD_ROLE', 400, 'Guide does not know that role.');
-const BAD_PROMPT = refusal('GUIDE_BAD_PROMPT', 400, 'Guide needs a prompt to check.');
-const TOO_LONG = refusal('GUIDE_PROMPT_TOO_LONG', 413, 'The prompt is longer than Guide checks (8000 characters).');
+const BAD_ROLE = refusal('GUIDE_BAD_ROLE', 400, 'Refiner does not know that role.');
+const BAD_PROMPT = refusal('GUIDE_BAD_PROMPT', 400, 'Refiner needs a prompt to check.');
+const TOO_LONG = refusal('GUIDE_PROMPT_TOO_LONG', 413, 'The prompt is longer than Refiner checks (8000 characters).');
 
 test('R-sec-1: no role (absent, null, undefined, "") is accepted as null, and every known lead is kept', () => {
   for (const body of [{ prompt: 'Send a weekly digest' }, { prompt: 'Send a weekly digest', role: null },

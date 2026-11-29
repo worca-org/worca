@@ -664,8 +664,8 @@ test('ask screens s2 (R-po-6): Requirements first describes the flag-on card and
 // Shaper ask screens, slice 3: the Guide job on Models, and the Guide switch and line in the composer.
 test('ask screens s3 (R-arch-3): docs/models.md names the Guide job with its flag, under Helper jobs\' wording', () => {
   const blocks = read('models.md').split(/\n\n+/);
-  assert.ok(blocks.some((b) => /\bGuide\b/.test(b) && b.includes('shaperSmallRuns')), 'a paragraph names Guide and shaperSmallRuns together');
-  assert.match(read('models.md'), /^\|[^\n]*Helper jobs › Guide\b[^\n]*\|/m, 'a Guide row in the models table');
+  assert.ok(blocks.some((b) => /\bRefiner\b/.test(b) && b.includes('shaperSmallRuns')), 'a paragraph names Refiner and shaperSmallRuns together');
+  assert.match(read('models.md'), /^\|[^\n]*Helper jobs › Refiner\b[^\n]*\|/m, 'a Refiner row in the models table');
 });
 
 test('ask screens s3: the design system\'s Composer bar part describes the Guide switch and the one Guide line', () => {
@@ -674,12 +674,31 @@ test('ask screens s3: the design system\'s Composer bar part describes the Guide
     'New: Guide checks your idea for gaps before you send. Switch it off any time.', /ellipsis/i, /never wraps/i, /32px/, /40px/, /coarse/i]), []);
 });
 
+test('Refiner (R-arch-3): the Refiner paragraph of docs/models.md names the switch and the job, and says the setting, fields and codes keep guide', () => {
+  const text = guideJob();
+  assert.ok(text, 'a "*Refiner* is" paragraph, before the Requirements interview one');
+  assert.deepEqual(missing(text, ["composer's Refiner switch", 'Helper jobs › Refiner',
+    'The setting is stored as `guideModel`, and its API fields and error codes keep the `guide` name.']), []);
+  assert.doesNotMatch(text, /Guide switch|Helper jobs › Guide/);
+});
+
+test('Refiner (R-arch-3): a Refiner paragraph, right after Who is asking, names the switch, the job and its messages and says guide stays in code', () => {
+  const small = section(read('shape-it-first.md'), 'Small runs (`shaperSmallRuns`)');
+  const paragraphs = small.split(/\n\s*\n/).map((p) => p.trim());
+  const who = paragraphs.findIndex((p) => p.startsWith('**Who is asking.**'));
+  assert.ok(who >= 0, 'the "**Who is asking.**" paragraph');
+  const text = flat(paragraphs[who + 1] || '');
+  assert.ok(text.startsWith('**Refiner.**'), 'a "**Refiner.**" paragraph after **Who is asking.**');
+  assert.deepEqual(missing(text, [/\bswitch\b/i, 'Models › Jobs', /\bmessages\b/i, /\bfields\b/i, /error codes/i, /CSS classes/i, '`guide`']), []);
+  assert.doesNotMatch(text, HOME_PATH);
+});
+
 // Shaper ask screens, slice 4: what the Guide job is asked and what it returns.
 test('slice 4: the Guide paragraph of docs/models.md says what Guide is asked, what it returns and the 8000 limit', () => {
   const doc = read('models.md');
-  const at = doc.indexOf('\n*Guide* is ');
+  const at = doc.indexOf('\n*Refiner* is ');
   const end = doc.indexOf('\nThe *Requirements interview* helper', at);
-  assert.ok(at >= 0 && end > at, 'the Guide paragraph, before the Requirements interview one');
+  assert.ok(at >= 0 && end > at, 'the Refiner paragraph, before the Requirements interview one');
   assert.deepEqual(missing(flat(doc.slice(at, end)), [/\bfive\b|\b5\b/i, /\bcovered\b/i, /\bquestion\b/i, /\bplain\b/i, /\btechnical\b/i,
     /\bsmall\b/i, /\bmedium\b/i, /\blarge\b/i, /\b8,?000\b/]), []);
 });
@@ -779,18 +798,18 @@ test('slice 8: the design system\'s Composer bar part describes the line\'s Writ
 
 test('slice 8: the Guide paragraph of docs/models.md says what a write asks for and returns', () => {
   const doc = read('models.md');
-  const at = doc.indexOf('\n*Guide* is ');
+  const at = doc.indexOf('\n*Refiner* is ');
   const end = doc.indexOf('\nThe *Requirements interview* helper', at);
-  assert.ok(at >= 0 && end > at, 'the Guide paragraph, before the Requirements interview one');
+  assert.ok(at >= 0 && end > at, 'the Refiner paragraph, before the Requirements interview one');
   assert.deepEqual(missing(flat(doc.slice(at, end)), [/\bwrit(e|es|ing|ten)\b/i, /\bgaps?\b/i]), []);
 });
 
 // Shaper ask screens, slice 9 (R-rel-1): the last docs pass. Each guide's own Guide text names every part.
 const SIZE_WORDS = ['Large: several runs', 'Medium: a few runs', 'Small: one run'];
-/** The `*Guide* is …` paragraph of docs/models.md, up to the Requirements interview one (flattened), or ''. */
+/** The `*Refiner* is …` paragraph of docs/models.md, up to the Requirements interview one (flattened), or ''. */
 function guideJob() {
   const doc = read('models.md');
-  const at = doc.indexOf('\n*Guide* is ');
+  const at = doc.indexOf('\n*Refiner* is ');
   const end = doc.indexOf('\nThe *Requirements interview* helper', at);
   return at >= 0 && end > at ? flat(doc.slice(at, end)) : '';
 }
@@ -806,7 +825,9 @@ test('slice 9 (R-rel-1): shape-it-first, chat-home and models name the role pick
   const out = {};
   for (const [where, text] of Object.entries(passages)) {
     assert.ok(text, `${where}: found`);
-    out[where] = missing(text, [/Your role|role picker/, 'Guide', /\bcheck/i, /\bAdd\b/, 'Write it out', ...SIZE_WORDS]);
+    // The models paragraph reads the job's new name; the other two still describe the composer's Guide lines.
+    const name = where.startsWith('models.md') ? 'Refiner' : 'Guide';
+    out[where] = missing(text, [/Your role|role picker/, name, /\bcheck/i, /\bAdd\b/, 'Write it out', ...SIZE_WORDS]);
     assert.doesNotMatch(text, HOME_PATH, where);
   }
   assert.deepEqual(out, Object.fromEntries(Object.keys(passages).map((where) => [where, []])));
