@@ -4210,10 +4210,13 @@ async function fireTicket(ticket) {
 
 /** The host's in-memory view of a run: by run id, or by the pipeline id it became. liveRunEntry is the
  *  house lookup: it skips scans / agentgens / benches and, on a resumed lineage (D23), prefers the entry
- *  still driving the pipeline over a settled same-pipeline entry that sits earlier in Map order. */
+ *  still driving the pipeline over a settled same-pipeline entry that sits earlier in Map order. A run stays live
+ *  until it settles (isFinishingRun): its done frame comes before the teardown that commits its work to its branch,
+ *  and a chained run started on that frame branched off without that commit. */
 function liveProbe({ id, pipelineId }) {
   const e = liveRunEntry(id) || (pipelineId ? liveRunEntry(pipelineId) : null);
-  return !!e && !SETTLED_RUN.has(String(e.status || ''));
+  const pid = e?.pipelineId || pipelineId;
+  return (!!e && !SETTLED_RUN.has(String(e.status || ''))) || (!!pid && isFinishingRun(pid));
 }
 
 // Run on the source branch: the merge back happens in teardown, AFTER `done` — the history row a client
@@ -4235,9 +4238,9 @@ function afterRunSettled(orch) {
     }
     // PR when the run finishes, after the Ship card exists (a ship flips it); never throws.
     card = Promise.resolve(card).then(() => prAutoFinisher()?.afterSettled(st)).catch((err) => console.error(`[worca-ui] PR when done failed: ${err?.message || err}`));
-    if (!ranMergeBack(st)) return card;
-    emitChanged('pipelines-changed', 'updated');
-    setTimeout(() => { void schedulerTick(); }, 0);
+    if (ranMergeBack(st)) emitChanged('pipelines-changed', 'updated');
+    // A run chained after this one may start only now (liveProbe: live until settled), not at the next 30 s tick.
+    if (ranMergeBack(st) || (st?.id && dependentsOfRun({ pipelineId: st.id }).length)) setTimeout(() => { void schedulerTick(); }, 0);
   } catch { /* a refresh hint only */ }
   return card;
 }
@@ -4979,10 +4982,9 @@ async function stopPausedPipelineOnce(pipelineId, by = 'local') {
           prev = { orch: entry.orch, lastAction: entry.lastAction };   // restored unless the stop lands
           entry.orch = orch;
           entry.lastAction = { kind: 'stop', by: by || 'local', at: new Date().toISOString() };
-          // The pause latched both (its done frame): re-arm them so wireRun records the stop on
-          // a scheduled run's ticket feed and opens a waiting run chain at once.
+          // The pause latched it (its done frame): re-arm it so wireRun records the stop on a scheduled run's
+          // ticket feed. A waiting run chain opens below, once the stop has committed the work.
           entry._outcomeRecorded = false;
-          entry._chainNudged = false;
           wireRun(entry);                     // tab frames + chat notifier, on the same runId
         } else if (!isTestPipeline(pipelineId)) {   // D21: no chat notifier for a test try
           try { chatNotifier.attach(orch, { runId: pipelineId }); }
@@ -5004,12 +5006,10 @@ async function stopPausedPipelineOnce(pipelineId, by = 'local') {
   }
   cancelScheduledResumes(pipelineId, { by, reason: `the run was stopped${byActor(by || 'local')}` });
   emitChanged('pipelines-changed', 'stopped');
-  // Run chains without a wired entry: a run waiting on this one decides now, not at the next
-  // 30 s tick (a wired entry's done frame nudges them through wireRun).
-  if (!entry) {
-    try { if (dependentsOfRun({ pipelineId }).length) setTimeout(() => { void schedulerTick(); }, 0); }
-    catch (err) { console.error(`[worca-ui] chain nudge failed: ${err && err.message ? err.message : err}`); }
-  }
+  // Run chains: a run waiting on this one decides now, not at the next 30 s tick. Not on the stop's done frame: the
+  // teardown commits the work after it, and liveProbe holds the chain while the stop is in flight.
+  try { if (dependentsOfRun({ pipelineId }).length) setTimeout(() => { void schedulerTick(); }, 0); }
+  catch (err) { console.error(`[worca-ui] chain nudge failed: ${err && err.message ? err.message : err}`); }
   return { ...out, runId: entry ? entry.id : null };
 }
 
