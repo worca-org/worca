@@ -661,6 +661,8 @@ async function paintShapeFeature(host) {
   // its control itself (F39: in Chromium the disabled button has already lost the focus); a WS repaint reads it.
   const act = host.__shapeFocus || featureFocusOf(document, host);
   host.__shapeFocus = null;
+  const actSel = act ? `[data-act="${cssEscape(act)}"]` : '';
+  const inShip = !!act && !!host.querySelector(`[data-ship-card] ${actSel}`);
   // s3: one head-less view on every host (D12): the Plans tab with Pause/Stop, the group page's Overview without them.
   host.replaceChildren(renderFeature(document, f, {
     confirm: confirmModal,
@@ -690,7 +692,12 @@ async function paintShapeFeature(host) {
     ...(host.__shapeFallback ? { focusFallback: host.__shapeFallback } : {}),
   }));
   host.dataset.painted = id;
-  focusFeatureControl(host, act, host.__shapeFallback ? host.__shapeFallback() : null);
+  // D20: a Ship card control the rebuild dropped (the card repainted as shipped, maybe after the dialog's refocus picked
+  // a control of the old card) hands the focus to the rebuilt card, never to ⋯.
+  const kept = inShip ? host.querySelector(actSel) : null;
+  const card = inShip && !(kept && !kept.disabled) ? host.querySelector('[data-ship-card]') : null;
+  if (card) focusShipCard(card);
+  else focusFeatureControl(host, act, host.__shapeFallback ? host.__shapeFallback() : null);
   if (opts.inGroup) revealShipCard();                        // slice 6 (D14): Mark and ship waits for the card
 }
 /** Mount (or re-point) a host. F41: the run card calls it on every repaint (once a second), so it fetches only when
@@ -27462,14 +27469,17 @@ function focusGroupHead() {
   if (!ctl) target.setAttribute('tabindex', '-1');
   target.focus({ preventScroll: true });
 }
+/** D20: focus a Ship card's first control, else the card itself. */
+function focusShipCard(at) {
+  const ctl = at.querySelector('a, button:not([disabled])');
+  if (!ctl) at.setAttribute('tabindex', '-1');
+  (ctl || at).focus({ preventScroll: true });
+}
 /** D20: after a Ship card ship, focus the card (it repaints as shipped), else its re-rendered copy. */
 const shipCardRefocus = (featureId, card) => () => {
   const at = card && card.isConnected ? card
     : [...document.querySelectorAll('[data-ship-feature]')].find((n) => n.dataset.shipFeature === featureId);
-  if (!at) return;
-  const ctl = at.querySelector('a, button:not([disabled])');
-  if (!ctl) at.setAttribute('tabindex', '-1');
-  (ctl || at).focus({ preventScroll: true });
+  if (at) focusShipCard(at);
 };
 /** The feature's dialog view, from GET /api/shape/features/:id (ship.suggested / linesAdded / hint). */
 async function openFeatureShip(featureId, { opener = null, card = null } = {}) {
