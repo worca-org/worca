@@ -13,7 +13,7 @@ import { createWorkspace, readWorkspace, setWorkspaceScanPick } from '../src/cor
 
 useTempHome(after);
 
-let sandboxHome, srv, base, runs;
+let sandboxHome, srv, base, runs, _testing;
 const prevEnv = {};
 const created = [];
 const JSONH = { 'Content-Type': 'application/json' };
@@ -29,7 +29,7 @@ before(async () => {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ runs, _testing } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -134,4 +134,87 @@ test('PUT scan-models validates the pick against its engine', async () => {
   assert.equal(ok.status, 200);
   assert.deepEqual((await ok.json()).workspace.scanModels, CODEX_PICK);
   await setWorkspaceScanPick(ws.id, null);
+});
+
+test('afterMembersChanged(…,{seedPick:true}) on an engine with no model answers needsModel and stores no pick', async () => {
+  assert.equal((await send('POST', '/api/settings', { runEngine: 'gemini' })).status, 200);
+  try {
+    const ws = await createWorkspace({ name: 'WSE seed', projectPaths: [repo(), repo()] });
+    const before = runs.size;
+    _testing.setAutoRescan(true);
+    const out = await _testing.afterMembersChanged(ws, [], { seedPick: true });
+    assert.equal(out.needsModel, true);
+    assert.equal((await readWorkspace(ws.id)).scanModels, null, 'the needsModel marker is never stored as the pick');
+    assert.equal(runs.size, before);
+  } finally {
+    await send('POST', '/api/settings', { runEngine: null });
+    _testing.setAutoRescan(true);
+  }
+});
+
+test('a pick saved while a consented re-scan starts keeps its own value (no stale consent write)', async () => {
+  const ws = await createWorkspace({ name: 'WSE interleave', projectPaths: [repo(), repo()], scanModels: CODEX_PICK });
+  const OTHER = { ...CODEX_PICK, scanEffort: 'low' };
+  let saved = null;
+  runs.set = (k, v) => {
+    if (!saved) saved = setWorkspaceScanPick(ws.id, OTHER);   // no await before its tx: the write lands now
+    return Map.prototype.set.call(runs, k, v);
+  };
+  let runId = null;
+  try {
+    const r = await send('POST', `/api/workspaces/${ws.id}/scan`, { allowUnguardedEngine: true });
+    assert.equal(r.status, 200);
+    ({ runId } = await r.json());
+    await saved;
+    assert.deepEqual((await readWorkspace(ws.id)).scanModels, OTHER, 'the pick saved mid-start stands, with no consent');
+  } finally {
+    delete runs.set;
+    if (runId) await stopAndSettle(runs, (e) => e.id === runId);
+  }
+});
+
+test('a member change re-scans a consented codex workspace on codex', async () => {
+  const ws = await createWorkspace({ name: 'WSE auto ok', projectPaths: [repo(), repo()], scanModels: { ...CODEX_PICK, allowUnguardedEngine: true } });
+  _testing.setAutoRescan(true);
+  const out = await _testing.afterMembersChanged(ws, [], {});
+  assert.ok(out.runId, `a re-scan started: ${JSON.stringify(out)}`);
+  const entry = runs.get(out.runId);
+  assert.equal(entry.autoRescan, true);
+  assert.equal(entry.orch.claude.engine, 'codex');
+  await stopAndSettle(runs, (e) => e.id === out.runId);
+});
+
+test('without stored consent the member-change re-scan is skipped with the engine\'s refusal', async () => {
+  const ws = await createWorkspace({ name: 'WSE auto refused', projectPaths: [repo(), repo()], scanModels: CODEX_PICK });
+  const before = runs.size;
+  _testing.setAutoRescan(true);
+  const out = await _testing.afterMembersChanged(ws, [], {});
+  assert.match(out.skipped || '', /^engine codex:/);
+  assert.equal(runs.size, before);
+  assert.deepEqual((await readWorkspace(ws.id)).scanModels, CODEX_PICK);
+});
+
+test('a re-scan asked on gemini with no gemini model answers 428 and keeps the codex pick', async () => {
+  const ws = await createWorkspace({ name: 'WSE gemini ask', projectPaths: [repo(), repo()], scanModels: CODEX_PICK });
+  const before = runs.size;
+  const r = await send('POST', `/api/workspaces/${ws.id}/scan`, { engine: 'gemini' });
+  assert.equal(r.status, 428);
+  const j = await r.json();
+  assert.equal(j.code, 'SCAN_MODEL_REQUIRED');
+  assert.equal(j.engine, 'gemini');
+  assert.deepEqual((await readWorkspace(ws.id)).scanModels, CODEX_PICK);
+  assert.equal(runs.size, before);
+});
+
+test('a consented re-scan refused by a live run stores no consent', async () => {
+  const ws = await createWorkspace({ name: 'WSE live', projectPaths: [repo(), repo()], scanModels: CODEX_PICK });
+  runs.set('fake-live', { id: 'fake-live', kind: 'workspace-run', workspaceId: ws.id, status: 'running', orch: { workflowId: 'wf_workspace_scan', pause: () => ({}) }, events: [], pendingQuestion: null });
+  try {
+    const r = await send('POST', `/api/workspaces/${ws.id}/scan`, { allowUnguardedEngine: true });
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /a live run exists for this workspace/);
+    assert.deepEqual((await readWorkspace(ws.id)).scanModels, CODEX_PICK, 'a refused start records no consent');
+  } finally {
+    runs.delete('fake-live');
+  }
 });

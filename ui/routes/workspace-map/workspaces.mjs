@@ -11,7 +11,7 @@ import { scanEngineFor } from '../../../src/core/workspace-scan-engine.mjs';
 import { resolveRunEngine } from '../../../src/core/settings-cascade.mjs';
 import { workspaceScanModels } from '../../../src/core/settings.mjs';
 import { engineLabel } from '../../../src/shared/engine-switch.mjs';
-import { RESCAN_CHOICES, WORKSPACE_KEY_RE, addWorkspaceManualEdge, addWorkspaceMembers, checkNewWorkspace, deleteWorkspace, listWorkspaces, memoGitProbe, readWorkspace, readWorkspaceMap, readWorkspaceStacks, regenerateWorkspaceDescription, removeWorkspaceManualEdge, removeWorkspaceMember, scanMemberProblems, setWorkspaceEdgeState, setWorkspaceScanPick, updateWorkspace, updateWorkspaceStacks, workspaceMembers } from '../../../src/core/workspaces.mjs';
+import { RESCAN_CHOICES, WORKSPACE_KEY_RE, addWorkspaceManualEdge, addWorkspaceMembers, checkNewWorkspace, deleteWorkspace, listWorkspaces, memoGitProbe, readWorkspace, readWorkspaceMap, readWorkspaceStacks, recordScanConsent, regenerateWorkspaceDescription, removeWorkspaceManualEdge, removeWorkspaceMember, scanMemberProblems, setWorkspaceEdgeState, setWorkspaceScanPick, updateWorkspace, updateWorkspaceStacks, workspaceMembers } from '../../../src/core/workspaces.mjs';
 import { effectiveEdges } from '../../../src/shared/workspace-map/overrides.mjs';
 import { workspacePrView } from '../../../src/core/pr-auto.mjs';
 import { writeWorkspaceSettings } from '../../../src/core/workspace-settings.mjs';
@@ -437,7 +437,7 @@ app.post('/api/workspaces/:id/scan', async (req, res) => {
     // A consented start that keeps the stored pick records the consent on it, only after the start answered 200 (I3).
     const keepConsent = async () => {
       if (via.consent && !stored && !models.replacesPick && models.source !== 'explicit' && ws.scanModels && pickEngine(ws.scanModels) === engine) {
-        await setWorkspaceScanPick(ws.id, { ...ws.scanModels, allowUnguardedEngine: true });
+        await recordScanConsent(ws.id, { engine, pick: ws.scanModels });   // re-reads the pick inside the write (R-3)
       }
     };
     if (req.body && req.body.autoRescan === true) {

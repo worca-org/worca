@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import {
-  workspaceKey, listWorkspaces, readWorkspace, createWorkspace, saveWorkspaceScanResult, setWorkspaceScanPick,
+  workspaceKey, listWorkspaces, readWorkspace, createWorkspace, saveWorkspaceScanResult, setWorkspaceScanPick, recordScanConsent,
 } from '../src/core/workspaces.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { getDb, _resetForTests } from '../src/core/db.mjs';
@@ -230,6 +230,65 @@ test('setWorkspaceScanPick persists a pick, clears on null, stamps updated_at, r
   assert.equal(cleared.scanModels, null, 'null clears');
   assert.equal((await readWorkspace(ws.id)).scanModels, null, 'row returns null');
   await assert.rejects(() => setWorkspaceScanPick('no-such-workspace', pick), (e) => e && e.code === 'NOT_FOUND');
+});
+
+test('recordScanConsent stores the consent only while the current pick is the same non-Claude pick the scan used, inside the write', async () => {
+  const codex = { scanModel: 'gpt-5.5', scanEffort: null, agentModel: null, agentEffort: null, engine: 'codex' };
+  const fresh = async (name, scanModels) => createWorkspace({ name, projectPaths: [await freshRepo(), await freshRepo()], ...(scanModels ? { scanModels } : {}) });
+
+  // 1. the pick is unchanged: recorded, stored as the pick plus the consent
+  const same = await fresh('Consent Same', codex);
+  const r1 = await recordScanConsent(same.id, { engine: 'codex', pick: codex });
+  assert.equal(r1.recorded, true);
+  assert.deepEqual(r1.workspace.scanModels, { ...codex, allowUnguardedEngine: true });
+  assert.deepEqual((await readWorkspace(same.id)).scanModels, { ...codex, allowUnguardedEngine: true });
+
+  // 2. another codex model was saved before the call: not recorded, the changed pick stands
+  const changed = await fresh('Consent Changed', codex);
+  const other = { ...codex, scanEffort: 'low' };
+  await setWorkspaceScanPick(changed.id, other);
+  const r2 = await recordScanConsent(changed.id, { engine: 'codex', pick: codex });
+  assert.equal(r2.recorded, false);
+  assert.deepEqual((await readWorkspace(changed.id)).scanModels, other);
+
+  // 3. the pick became a Claude pick: not recorded
+  const claudePick = { scanModel: 'claude-sonnet-5', scanEffort: 'medium', agentModel: 'sonnet', agentEffort: 'medium' };
+  const toClaude = await fresh('Consent To Claude', codex);
+  await setWorkspaceScanPick(toClaude.id, claudePick);
+  assert.equal((await recordScanConsent(toClaude.id, { engine: 'codex', pick: codex })).recorded, false);
+  assert.deepEqual((await readWorkspace(toClaude.id)).scanModels, claudePick);
+
+  // 4. the pick was cleared: not recorded, still null
+  const cleared = await fresh('Consent Cleared', codex);
+  await setWorkspaceScanPick(cleared.id, null);
+  assert.equal((await recordScanConsent(cleared.id, { engine: 'codex', pick: codex })).recorded, false);
+  assert.equal((await readWorkspace(cleared.id)).scanModels, null);
+
+  // 5. engine claude over a codex pick: not recorded
+  const asClaude = await fresh('Consent As Claude', codex);
+  assert.equal((await recordScanConsent(asClaude.id, { engine: 'claude', pick: codex })).recorded, false);
+  assert.deepEqual((await readWorkspace(asClaude.id)).scanModels, codex);
+
+  // 6. an unknown id is NOT_FOUND
+  await assert.rejects(() => recordScanConsent('no-such-workspace', { engine: 'codex', pick: codex }), (e) => e && e.code === 'NOT_FOUND');
+
+  // 7. the same gemini pick, asked as codex: the engine check refuses it
+  const gemini = { ...codex, scanModel: 'gemini-3-pro', engine: 'gemini' };
+  const gem = await fresh('Consent Gemini', gemini);
+  assert.equal((await recordScanConsent(gem.id, { engine: 'codex', pick: gemini })).recorded, false);
+  assert.deepEqual((await readWorkspace(gem.id)).scanModels, gemini);
+
+  // 8. an explicit engine:'claude' pick, asked as claude: Claude never stores the consent
+  const explicitClaude = { ...claudePick, engine: 'claude' };
+  const ec = await fresh('Consent Explicit Claude', explicitClaude);
+  assert.equal((await recordScanConsent(ec.id, { engine: 'claude', pick: explicitClaude })).recorded, false);
+  assert.deepEqual((await readWorkspace(ec.id)).scanModels, explicitClaude);
+
+  // 9. no engine: not recorded, no throw
+  const none = await fresh('Consent No Engine', codex);
+  const r9 = await recordScanConsent(none.id, { engine: undefined, pick: codex });
+  assert.equal(r9.recorded, false);
+  assert.deepEqual(r9.workspace.scanModels, codex);
 });
 
 test('createWorkspace metricsProject: stored and returned, null when omitted, a non-member is BAD_REQUEST', async () => {

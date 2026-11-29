@@ -186,7 +186,8 @@ import { stateOfTarget } from './tool-tabs.mjs';
 import { filePreviewOf } from './chat/file-renderers.mjs';
 import { notify, announce, withButton, fieldError, clearFieldErrors, cardAlert, trackDirty, splitMessage, BUTTON_DONE_MS, feedbackIcon } from './feedback.mjs';
 import { layoutDialog, watchDialogEdges } from './dialog-layout.mjs';
-import { setEngineLocks, engineLock, applyEngineLocks } from './engine-locks.mjs';
+import { setEngineLocks, engineLock, applyEngineLocks, lockEngineOptions } from './engine-locks.mjs';
+import { scanEngineOptions, scanEngineShown, scanModelsOn, scanStartModel, scanListEmpty, scanRefusalEngine, scanPickToSend, scanLabels, scanNoteText } from './scan-engine-picks.mjs';
 import { loadExecEnvs, execEnvKnown, execEnvLabel, execEnvTitle, execEnvTitleWithArticle, fillExecEnvSelect, setExecEnvSelectValue } from './exec-envs.mjs';
 import { paintExecEnvStatusChip, watchExecEnvStatus } from './exec-env-status.mjs';
 import { paintExecEnvCardBackend, paintExecEnvCardValues, readExecEnvCard } from './exec-env-settings-card.mjs';
@@ -243,7 +244,7 @@ import { PORT_ID_RE, MAX_PORTS_PER_SIDE, PORT_TYPES, SYNC_EXECUTION_ID } from '.
 import { FORM_ID_RE, validateFormDef, normalizeAskBlock } from '../../src/shared/forms/form-def.mjs';
 import { ASK_LIMITS } from '../../src/shared/forms/catalog.mjs';
 import { WORKSPACE_MAX_PROJECTS, workspaceSizeLevel } from '../../src/shared/workspace-size.mjs';
-import { engineLabel, usageLimitSwitches, engineSwitchNote, engineReportsCost, ENGINE_NAMES, MODEL_ENGINE_NAMES, isBetaEngine, SIGN_IN_ENGINE_NAMES, SESSION_SUBAGENTS_VERIFIED } from '../../src/shared/engine-switch.mjs';
+import { engineLabel, usageLimitSwitches, engineSwitchNote, engineReportsCost, ENGINE_NAMES, MODEL_ENGINE_NAMES, isBetaEngine, SIGN_IN_ENGINE_NAMES, SESSION_SUBAGENTS_VERIFIED, engineChoiceLabel, pinsSubagentModel } from '../../src/shared/engine-switch.mjs';
 import { remoteRefusesDefault } from '../../src/shared/exec-env.mjs';
 import { runsOn, effortsOn, harnessesLabel, connectionKey, modelGroups, PROVIDER_LABELS, connectionOf } from '../../src/shared/connections.mjs';
 import {
@@ -10174,7 +10175,8 @@ function paintWsHeader(screen, w) {
   const stale = screen.querySelector('.pd-row1 .ws-stale');
   if (stale) stale.hidden = !(Array.isArray(w.exists) && w.exists.some((e) => !e));
   const label = screen.querySelector('.ws-scan-model-label');
-  if (label) label.textContent = w.scanModels ? `Scan: ${w.scanModels.scanModel}` : 'Set scan model';
+  const sp = w.scanModels;
+  if (label) label.textContent = sp ? `Scan: ${sp.scanModel}${sp.engine && sp.engine !== 'claude' ? ` · ${engineChoiceLabel(sp.engine)}` : ''}` : 'Set scan model';
   const meta = screen.querySelector('.pd-meta .ws-projects');
   if (meta) {
     const known = (peekTmScopes()?.workspaces || []).find((x) => x.id === w.id);
@@ -10897,10 +10899,16 @@ async function postWsMembers(id, body) {
       const saved = await putWorkspaceScanModels(id, pick);
       if (saved.error) trackWsRescan(id, { skipped: saved.error }, cleared);
       else {
-        const r = await fetch(`/api/workspaces/${encodeURIComponent(id)}/scan`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ models: pick, autoRescan: true }),
+        const post = (extra) => fetch(`/api/workspaces/${encodeURIComponent(id)}/scan`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ models: pick, autoRescan: true, ...extra }),
         }).catch((err) => ({ ok: false, status: 0, json: async () => ({ error: err.message }) }));
-        const d2 = await safeJson(r);
+        let r = await post({});
+        let d2 = await safeJson(r);
+        // The engine's guardrail refusal: when the consent lifts it, post once more with it; declined, the error skips it.
+        if (isEngineRefusal(d2, r.status)) {
+          const engine = scanRefusalEngine(d2, pick.engine);
+          if (await engineRefusalRetry(d2, r.status, engine, scanLabels(engine))) { r = await post({ allowUnguardedEngine: true }); d2 = await safeJson(r); }
+        }
         if (r.ok && d2.runId) trackWsRescan(id, { runId: d2.runId }, cleared);
         else trackWsRescan(id, { skipped: (d2 && d2.error) || `HTTP ${r.status}` }, cleared);
       }
@@ -11091,21 +11099,26 @@ async function rescanWorkspace(w) {
   await fetch('/api/workspaces/metrics-scan', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectPaths: w.projectPaths || [] }),
   }).catch(() => {});
-  const start = async (models) => {
+  const start = async (models, extra = {}) => {
     const res = await fetch(`/api/workspaces/${encodeURIComponent(w.id)}/scan`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(models ? { models } : {}),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...(models ? { models } : {}), ...extra }),
     });
     const data = await safeJson(res);
     if (data && data.code === 'SCAN_MODEL_REQUIRED') {
       const pick = await scanModelPrompt({
         title: 'Choose a scan model', okLabel: 'Scan',
         message: 'No scan model is saved for this workspace (or the saved one is no longer available). Pick the model to scan with — it is saved and reused for later re-scans.',
-        pick: w.scanModels || null,
+        pick: w.scanModels || null, engine: data.engine,
       });
       if (!pick) { setWdError(screen, 'Scan cancelled — choose a scan model to run the scan.'); return; }
       const saved = await putWorkspaceScanModels(w.id, pick);
       if (saved.error) { setWdError(screen, saved.error); return; }
       return start(pick);
+    }
+    // The engine's guardrail refusal: when the consent lifts it, start once more with it.
+    if (isEngineRefusal(data, res.status) && !extra.allowUnguardedEngine) {
+      const engine = scanRefusalEngine(data, (models && models.engine) || (w.scanModels && w.scanModels.engine));
+      if (await engineRefusalRetry(data, res.status, engine, scanLabels(engine))) return start(models, { allowUnguardedEngine: true });
     }
     if (!res.ok || !data.runId) { setWdError(screen, data.error || `HTTP ${res.status}`); return; }
     beginScanRun(data, w.name || w.id);
@@ -11206,8 +11219,10 @@ if (el.wsHowtoBtn) el.wsHowtoBtn.addEventListener('click', () => openWsGuide('le
 const SCAN_AGENT_ALIASES = ['sonnet', 'opus', 'fable'];
 const SCAN_EFFORTS = ['medium', 'high', 'xhigh', 'max'];
 const SCAN_MODELS_FALLBACK = { scanModel: 'claude-sonnet-5', scanEffort: 'medium', agentModel: 'sonnet', agentEffort: 'medium' };
-const WIZ_MODEL_IDS = { scanModel: 'wiz-scan-model', scanEffort: 'wiz-scan-effort', agentModel: 'wiz-agent-model', agentEffort: 'wiz-agent-effort' };
-const WS_SCAN_SETTINGS_IDS = { scanModel: 'wsScanModel', scanEffort: 'wsScanEffort', agentModel: 'wsAgentModel', agentEffort: 'wsAgentEffort' };
+const WIZ_MODEL_IDS = { engine: 'wiz-scan-engine', scanModel: 'wiz-scan-model', scanEffort: 'wiz-scan-effort', agentModel: 'wiz-agent-model', agentEffort: 'wiz-agent-effort', note: 'wiz-scan-note' };
+const WS_SCAN_SETTINGS_IDS = { engine: 'wsScanEngine', scanModel: 'wsScanModel', scanEffort: 'wsScanEffort', agentModel: 'wsAgentModel', agentEffort: 'wsAgentEffort', note: 'wsScanModelsNote' };
+// The five selects of an id map (its `note` is a hint line).
+const SCAN_PICKER_KEYS = ['engine', 'scanModel', 'scanEffort', 'agentModel', 'agentEffort'];
 let wizModelCatalog = [];
 // The wizard's Models column paint in flight (enterWizard): Scan awaits it, so a quick click never
 // sends the four still-empty selects (the scan route answers 400 to an empty pick).
@@ -11216,7 +11231,15 @@ let wizModelsPainted = Promise.resolve();
 // Everyday tasks role covers the scan (a re-scan would then ask for a model). Otherwise its re-scans follow the role.
 let wizScanTouched = false;
 let wizScanPickNeeded = true;
+// The wizard's Engine select was changed (the POST then names the engine), and the Settings GET it painted from.
+let wizEngineTouched = false;
+let wizScanData = {};
 let wsScanCatalog = [];
+// Settings › Runs › Workspaces: the GET it painted from, whether its engine select was changed since, and whether no
+// catalog model runs on the shown engine (Save then refuses).
+let wsScanData = {};
+let wsScanEngineTouched = false;
+let wsScanListEmpty = false;
 
 /** The pick a surface starts from: the stored one over the server's default (else Sonnet · medium). */
 function scanModelsFrom(data) {
@@ -11225,44 +11248,83 @@ function scanModelsFrom(data) {
   return { ...def, ...(stored || {}), scanEffort: (stored ? stored.scanEffort : def.scanEffort) || '' };
 }
 
-/** The scan agent's effort list is its model's own (the pair rule); a model the catalog does not
- *  know (a failed GET) keeps the value it had. '' = the model's default. */
-function paintScanEffort(ids, keep, catalog) {
+/** The scan agent's effort list is its model's own (the pair rule) — on another engine than Claude, the efforts that
+ *  engine runs it with; a model the catalog does not know (a failed GET) keeps the value it had. '' = the model's default. */
+function paintScanEffort(ids, keep, catalog, engine = 'claude') {
   const sm = document.getElementById(ids.scanModel);
   const se = document.getElementById(ids.scanEffort);
   if (!sm || !se) return;
   const m = catalog.find((x) => x && x.id === sm.value);
-  const efforts = m ? (Array.isArray(m.efforts) ? m.efforts : []) : (keep ? [keep] : []);
+  const efforts = m ? (engine === 'claude' ? (Array.isArray(m.efforts) ? m.efforts : []) : effortsOn(m, engine)) : (keep ? [keep] : []);
   se.innerHTML = '';
   if (!efforts.length) se.appendChild(option('', '(model default)'));
   for (const e of efforts) se.appendChild(option(e, e));
   se.value = efforts.includes(keep) ? keep : (efforts.includes('medium') ? 'medium' : (efforts[0] || ''));
 }
 
-/** Paint the four selects. The scan model list is the Auto card's (buildAutoModelOptions) without
- *  its "(default)" row — a scan always names its model. */
-function paintScanModelPickers(ids, pick, catalog) {
+/** Paint the engine select and the four model selects for `engine`. The scan model list is the Auto card's
+ *  (buildAutoModelOptions) for that engine, without its "(default)" row — a scan always names its model. A stored
+ *  model the catalog has but the engine does not run gives way to the engine's start model (scanStartModel); one the
+ *  catalog lacks stays as "(not installed)". The project-agent rows show only on an engine that pins them (Claude).
+ *  Answers { listEmpty, note }; the note is written to `ids.note` unless `writeNote` is false (the caller writes it).
+ *  `untouched`: nothing was changed yet (the note then names the order the server resolves an unsent pick in). */
+function paintScanModelPickers(ids, pick, catalog, { engine = 'claude', data = {}, writeNote = true, untouched = true } = {}) {
   const sm = document.getElementById(ids.scanModel);
   const am = document.getElementById(ids.agentModel);
   const ae = document.getElementById(ids.agentEffort);
-  if (!sm || !am || !ae) return;
-  const stale = !!pick.scanModel && catalog.length > 0 && !catalog.some((m) => m && m.id === pick.scanModel);
-  buildAutoModelOptions(sm, pick.scanModel || '', catalog, stale);
+  if (!sm || !am || !ae) return { listEmpty: false, note: '' };
+  const es = ids.engine ? document.getElementById(ids.engine) : null;
+  if (es) {
+    es.innerHTML = '';
+    for (const o of scanEngineOptions()) es.appendChild(option(o.value, o.label));
+    es.value = engine;
+    lockEngineOptions(es);
+  }
+  const list = scanModelsOn(catalog, engine, pick.scanModel || null);
+  let model = pick.scanModel || '';
+  if (model && catalog.some((m) => m && m.id === model) && !list.some((m) => m.id === model)) model = scanStartModel(engine, data, list) || '';
+  const stale = !!model && catalog.length > 0 && !catalog.some((m) => m && m.id === model);
+  buildAutoModelOptions(sm, model, catalog, stale, AUTO_MODEL_DEFAULT_LABEL, { engine });
   if (sm.options[0] && sm.options[0].value === '') sm.remove(0);
-  sm.value = pick.scanModel || '';
-  paintScanEffort(ids, pick.scanEffort || '', catalog);
+  sm.value = model;
+  paintScanEffort(ids, pick.scanEffort || '', catalog, engine);
   am.innerHTML = '';
   for (const v of SCAN_AGENT_ALIASES) { const o = option(v, subagentAliasLabel(v)); const t = subagentAliasTitle(v); if (t) o.title = t; am.appendChild(o); }
-  am.value = pick.agentModel;
+  am.value = pick.agentModel || SCAN_MODELS_FALLBACK.agentModel;
   ae.innerHTML = '';
   for (const e of SCAN_EFFORTS) ae.appendChild(option(e, e));
-  ae.value = pick.agentEffort;
+  ae.value = pick.agentEffort || SCAN_MODELS_FALLBACK.agentEffort;
+  const agents = pinsSubagentModel(engine);
+  for (const id of [ids.agentModel, ids.agentEffort]) { const f = document.getElementById(id)?.closest('.field'); if (f) f.hidden = !agents; }
+  const listEmpty = scanListEmpty(catalog, list);
+  const note = scanNoteText({ engine, listEmpty, untouched, hasPickForEngine: !!(pick && pick.engine === engine) });
+  if (writeNote && ids.note) setHintMsg(ids.note, note, listEmpty ? 'warn' : '');
+  return { listEmpty, note };
 }
 
-/** The four selects as the POST shape. */
+/** The five selects as strings ('' when empty). A hidden project-agent row reads ''. */
 function readScanModelPickers(ids) {
   const v = (k) => document.getElementById(ids[k])?.value || '';
-  return { scanModel: v('scanModel'), scanEffort: v('scanEffort'), agentModel: v('agentModel'), agentEffort: v('agentEffort') };
+  const shown = (k) => !document.getElementById(ids[k])?.closest('.field')?.hidden;
+  return { engine: v('engine'), scanModel: v('scanModel'), scanEffort: v('scanEffort'),
+    agentModel: shown('agentModel') ? v('agentModel') : '', agentEffort: shown('agentEffort') ? v('agentEffort') : '' };
+}
+
+/** A change of the engine select repaints the pickers for the new engine (the model stays when that engine runs it,
+ *  the efforts follow it, the agent rows show or hide) and tells the surface the engine was touched.
+ *  ctx: { catalog(), data(), touched(), after?(painted), writeNote? }. Answers the listener's remover. */
+function wireScanEngineChange(ids, ctx) {
+  const es = document.getElementById(ids.engine);
+  if (!es) return () => {};
+  const onChange = () => {
+    ctx.touched();
+    const raw = (k) => document.getElementById(ids[k])?.value || '';
+    const pick = { scanModel: raw('scanModel'), scanEffort: raw('scanEffort'), agentModel: raw('agentModel') || null, agentEffort: raw('agentEffort') || null, engine: es.value };
+    const painted = paintScanModelPickers(ids, pick, ctx.catalog(), { engine: es.value, data: ctx.data() || {}, writeNote: ctx.writeNote !== false, untouched: false });
+    if (ctx.after) ctx.after(painted);
+  };
+  es.addEventListener('change', onChange);
+  return () => es.removeEventListener('change', onChange);
 }
 
 // ---- The choose-a-scan-model window --------------------------------------------
@@ -11271,7 +11333,8 @@ function readScanModelPickers(ids) {
 // model, or the header's "Scan model" control, opens the window; Save resolves to the 4-field
 // pick, Clear to { __clear: true }, Cancel to null.
 const SCAN_MODEL_MODAL_IDS = {
-  scanModel: 'sm-scan-model', scanEffort: 'sm-scan-effort', agentModel: 'sm-agent-model', agentEffort: 'sm-agent-effort',
+  engine: 'sm-scan-engine', scanModel: 'sm-scan-model', scanEffort: 'sm-scan-effort', agentModel: 'sm-agent-model', agentEffort: 'sm-agent-effort',
+  note: 'sm-scan-note',
 };
 const SCAN_MODEL_CLEARED = { __clear: true };
 
@@ -11286,11 +11349,17 @@ const SCAN_MODEL_CLEARED = { __clear: true };
  *   canClear: show the "Clear saved model" action. Only the header control does — a required
  *   model window (a re-scan answered SCAN_MODEL_REQUIRED) must not offer to clear what it asks
  *   for.
+ *   engine: the engine the window opens on (a 428 names it), else the pick's, Settings', the default run engine.
+ *   Save is off until the pickers have painted, and while no catalog model runs on the shown engine.
  */
-function scanModelPrompt({ title = 'Choose a scan model', message = '', pick = null, okLabel = 'Save', canClear = false } = {}) {
+function scanModelPrompt({ title = 'Choose a scan model', message = '', pick = null, okLabel = 'Save', canClear = false, engine = null } = {}) {
   return new Promise((resolve) => {
     const m = el.scanModelModal;
     let modalCatalog = [];   // filled by paint; the effort cascade reads it (the pair rule)
+    let modalData = {};
+    let painted = false;
+    let engineTouched = false;
+    const okState = (listEmpty) => { el.scanModelOk.disabled = !painted || listEmpty; };
     const paint = async () => {
       let data = {};
       let catalog = [];
@@ -11300,12 +11369,16 @@ function scanModelPrompt({ title = 'Choose a scan model', message = '', pick = n
         if (res.ok) data = await safeJson(res);
       } catch { /* the fallback pick below */ }
       modalCatalog = catalog;
+      modalData = data;
       let start = pick || scanModelsFrom(data);
       if (catalog.length && (!start.scanModel || !catalog.some((x) => x && x.id === start.scanModel))) {
         const def = scanModelsFrom({ workspaceScanDefault: data.workspaceScanDefault });
         start = { ...start, scanModel: def.scanModel, scanEffort: def.scanEffort };
       }
-      paintScanModelPickers(SCAN_MODEL_MODAL_IDS, start, catalog);
+      const shown = engine || scanEngineShown({ pick, settingsPick: data.workspaceScan, runEngine: data.runEngine });
+      const res = paintScanModelPickers(SCAN_MODEL_MODAL_IDS, start, catalog, { engine: shown, data });
+      painted = true;
+      okState(res.listEmpty);
     };
     el.scanModelTitle.textContent = title;
     el.scanModelMessage.textContent = message;
@@ -11313,14 +11386,20 @@ function scanModelPrompt({ title = 'Choose a scan model', message = '', pick = n
     el.scanModelMessage.hidden = !message;
     el.scanModelClear.classList.toggle('hidden', !canClear);
     el.scanModelOk.textContent = okLabel;
+    okState(false);
     m.classList.remove('hidden');
     void paint().catch(() => { /* keeps the window up; the empty selects still Cancel */ });
     const sm = document.getElementById(SCAN_MODEL_MODAL_IDS.scanModel);
-    const onCascade = () => paintScanEffort(SCAN_MODEL_MODAL_IDS, document.getElementById(SCAN_MODEL_MODAL_IDS.scanEffort)?.value || '', modalCatalog);
+    const onCascade = () => paintScanEffort(SCAN_MODEL_MODAL_IDS, document.getElementById(SCAN_MODEL_MODAL_IDS.scanEffort)?.value || '', modalCatalog,
+      document.getElementById(SCAN_MODEL_MODAL_IDS.engine)?.value || 'claude');
     if (sm) sm.addEventListener('change', onCascade);
+    const unwireEngine = wireScanEngineChange(SCAN_MODEL_MODAL_IDS, {
+      catalog: () => modalCatalog, data: () => modalData, touched: () => { engineTouched = true; }, after: (res) => okState(res.listEmpty),
+    });
     const done = (value) => {
       m.classList.add('hidden');
       if (sm) sm.removeEventListener('change', onCascade);
+      unwireEngine();
       el.scanModelOk.removeEventListener('click', onOk);
       el.scanModelCancel.removeEventListener('click', onCancel);
       el.scanModelClear.removeEventListener('click', onClear);
@@ -11328,7 +11407,10 @@ function scanModelPrompt({ title = 'Choose a scan model', message = '', pick = n
       document.removeEventListener('keydown', onKey);
       resolve(value);
     };
-    const onOk = () => done(readScanModelPickers(SCAN_MODEL_MODAL_IDS));
+    const onOk = () => {
+      if (el.scanModelOk.disabled) return;   // not painted yet (the empty selects would post engine '')
+      done(scanPickToSend({ read: readScanModelPickers(SCAN_MODEL_MODAL_IDS), engineTouched, storedPick: pick }));
+    };
     const onCancel = () => done(null);
     const onClear = () => done(SCAN_MODEL_CLEARED);
     const onBackdrop = (e) => { if (e.target === m) done(null); };
@@ -11359,11 +11441,13 @@ async function putWorkspaceScanModels(id, pick) {
 /** The header control: open the window from the workspace's current saved pick. */
 async function changeWsScanModel(w) {
   if (!w) return;
-  const label = (p) => (p && p.scanModel ? `Scan: ${p.scanModel}` : 'Set scan model');
+  const p = w.scanModels;
+  const agents = p && p.agentModel ? `${p.agentModel} · ${p.agentEffort}` : 'project agents on the scan model';
+  const on = p && p.engine && p.engine !== 'claude' ? ` on ${engineLabel(p.engine)}` : '';
   const pick = await scanModelPrompt({
     title: 'Scan model', canClear: true, okLabel: 'Save',
-    message: w.scanModels
-      ? `This workspace re-scans with ${w.scanModels.scanModel} (${w.scanModels.agentModel} · ${w.scanModels.agentEffort}).`
+    message: p
+      ? `This workspace re-scans with ${p.scanModel} (${agents})${on}.`
       : 'No scan model is saved: a re-scan would ask you to pick one. Choose one to reuse, or clear to keep asking.',
     pick: w.scanModels || null,
   });
@@ -11645,8 +11729,12 @@ async function paintWizardModels() {
     wizModelCatalog = catalog;
     if (res.ok) data = await safeJson(res);
   } catch { /* the fallback pick below */ }
+  wizScanData = data;
   wizScanTouched = false;
-  wizScanPickNeeded = !data.workspaceScanFromRole;
+  wizEngineTouched = false;
+  const shown = scanEngineShown({ settingsPick: data.workspaceScan, runEngine: data.runEngine });
+  // Off Claude the server resolves its own fallbacks and answers 428 when none fits (that marks the pick needed).
+  wizScanPickNeeded = shown === 'claude' ? !data.workspaceScanFromRole : false;
   let pick = scanModelsFrom(data);
   // A stored scan model that left the catalog is never offered as this scan's pick: the scan
   // route checks a SENT pick strictly (400), so it would refuse every scan. Start from the
@@ -11656,10 +11744,11 @@ async function paintWizardModels() {
     const def = scanModelsFrom({ workspaceScanDefault: data.workspaceScanDefault });
     pick = { ...pick, scanModel: def.scanModel, scanEffort: def.scanEffort };
   }
-  paintScanModelPickers(WIZ_MODEL_IDS, pick, wizModelCatalog);
+  paintScanModelPickers(WIZ_MODEL_IDS, pick, wizModelCatalog, { engine: shown, data });
 }
-if (el.wizScanModel) el.wizScanModel.addEventListener('change', () => paintScanEffort(WIZ_MODEL_IDS, el.wizScanEffort?.value || '', wizModelCatalog));
-for (const id of Object.values(WIZ_MODEL_IDS)) document.getElementById(id)?.addEventListener('change', () => { wizScanTouched = true; });
+if (el.wizScanModel) el.wizScanModel.addEventListener('change', () => paintScanEffort(WIZ_MODEL_IDS, el.wizScanEffort?.value || '', wizModelCatalog, document.getElementById(WIZ_MODEL_IDS.engine)?.value || 'claude'));
+wireScanEngineChange(WIZ_MODEL_IDS, { catalog: () => wizModelCatalog, data: () => wizScanData, touched: () => { wizEngineTouched = true; } });
+for (const k of SCAN_PICKER_KEYS) document.getElementById(WIZ_MODEL_IDS[k])?.addEventListener('change', () => { wizScanTouched = true; });
 
 // Render one checkbox per onboarded project (disabled for !exists). Pre-checks
 // anything already in selectedPaths (re-scan). Enables Start only at 2+.
@@ -11791,12 +11880,31 @@ async function startWizardScan() {
     if (refused) { setWizStep1Error(refused); return; }
     await wizModelsPainted;   // never rejects (paintWizardModels catches its own fetches)
     if (state.wizard !== wiz) return;
-    const res = await fetch('/api/workspaces/scan', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectPaths: paths, name, ...(wizScanTouched || wizScanPickNeeded ? { models: readScanModelPickers(WIZ_MODEL_IDS) } : {}) }),
+    const read = readScanModelPickers(WIZ_MODEL_IDS);
+    const body = {
+      projectPaths: paths, name, ...(wizEngineTouched ? { engine: read.engine } : {}),
+      ...(wizScanTouched || wizScanPickNeeded ? { models: scanPickToSend({ read, engineTouched: wizEngineTouched, storedPick: wizScanData.workspaceScan }) } : {}),
+    };
+    const post = (extra) => fetch('/api/workspaces/scan', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ...extra }),
     });
-    const data = await safeJson(res);
-    if (!res.ok || !data.runId) { if (state.wizard === wiz) setWizStep1Error(data.error || `Scan failed (${res.status})`, data.code); return; }
+    let res = await post({});
+    let data = await safeJson(res);
+    // The engine's guardrail refusal: show it, and when the consent lifts it, post the same body once more with it.
+    if (isEngineRefusal(data, res.status)) {
+      const engine = scanRefusalEngine(data, read.engine);
+      if (await engineRefusalRetry(data, res.status, engine, scanLabels(engine))) {
+        if (state.wizard !== wiz) return;
+        res = await post({ allowUnguardedEngine: true });
+        data = await safeJson(res);
+      }
+    }
+    if (!res.ok || !data.runId) {
+      if (state.wizard !== wiz) return;
+      if (data.code === 'SCAN_MODEL_REQUIRED') wizScanPickNeeded = true;   // the next Scan sends the pickers
+      setWizStep1Error(data.error || `Scan failed (${res.status})`, data.code);
+      return;
+    }
     beginScanRun(data, name);
   } catch (err) {
     if (state.wizard === wiz) setWizStep1Error(err.message);
@@ -11841,6 +11949,8 @@ function setWizStep1Error(message, code) {
   if (code === 'claude-signed-out') { showClaudeSignedOut(hint, resetWizStep1Hint); return; }
   claudeSignedOutHints.delete(hint);
   hint.classList.add('err');
+  // No model fits the scan's engine: the server's sentence says what to do, and the model picker is where.
+  if (code === 'SCAN_MODEL_REQUIRED') { hint.textContent = message; el.wizScanModel?.focus(); return; }
   hint.textContent = `Scan error: ${message}`;
 }
 
@@ -18418,12 +18528,13 @@ const MODEL_GONE_TEXT = 'That model is no longer installed. Pick another, or use
 // Nothing painted (the settings or the model list failed to load): not a field problem.
 const MODEL_LIST_GONE = { title: 'Not saved', detail: 'The model list did not load. Reload the page to change this.' };
 const AUTO_MODEL_DEFAULT_LABEL = 'Default (Sonnet-class)';
-function buildAutoModelOptions(sel, stored, catalog, stale = false, defaultLabel = AUTO_MODEL_DEFAULT_LABEL) {
+function buildAutoModelOptions(sel, stored, catalog, stale = false, defaultLabel = AUTO_MODEL_DEFAULT_LABEL, { engine = 'claude' } = {}) {
   sel.innerHTML = '';
   sel.appendChild(option('', defaultLabel));
-  // Claude's utility slots (Auto, PR description, defragment, workspace scan): Claude models only (D10).
-  const models = catalog.filter((m) => m && runsOn(m, 'claude') && m.custom !== 'project' && (!m.hidden || m.id === stored) && (!m.needsSignIn || m.id === stored));
-  appendModelGroups(sel, models);
+  // Claude's utility slots (Auto, PR description, defragment): Claude models only (D10). The workspace scan passes
+  // the engine it runs on.
+  const models = scanModelsOn(catalog, engine, stored);
+  appendModelGroups(sel, models, { engine });
   // Only a MISSING model is condemned. fetchTitleModelCatalog returns [] on any
   // non-OK/throw, so an unreachable catalog would otherwise disable Save and Test on
   // a perfectly good setting — `stale` is the caller's verdict, not this list's.
@@ -18456,13 +18567,22 @@ async function testModelRow(id, btn) {
 async function paintWorkspaceScanModelsSettings(data) {
   if (!document.getElementById('wsScanModel')) return;
   wsScanCatalog = await fetchTitleModelCatalog();
+  wsScanData = data || {};
+  wsScanEngineTouched = false;
   const pick = scanModelsFrom(data);
-  paintScanModelPickers(WS_SCAN_SETTINGS_IDS, pick, wsScanCatalog);
-  // An EMPTY catalog is a failed GET, not an empty catalog: it condemns nothing (the Auto card's rule).
-  const stale = !!pick.scanModel && wsScanCatalog.length > 0 && !wsScanCatalog.some((m) => m && m.id === pick.scanModel);
+  const engine = scanEngineShown({ pick: data && data.workspaceScan, runEngine: data && data.runEngine });
+  const painted = paintScanModelPickers(WS_SCAN_SETTINGS_IDS, pick, wsScanCatalog, { engine, data: wsScanData, writeNote: false });
+  wsScanListEmpty = painted.listEmpty;
   syncSettingsSubKeep(keepVisible(document.getElementById('ws-scan-models-card'), !!(data && data.workspaceScan)));
-  setHintMsg('wsScanModelsNote', stale ? `Model "${pick.scanModel}" is no longer in the catalog. Scans fall back to the default.` : '', stale ? 'warn' : '');
+  paintWsScanNote(painted.note);
   settingsCardPainted('wsScanModelsSave');
+}
+/** The card's one note line, written after the stale check: a scan model the catalog lacks wins over the engine note.
+ *  An EMPTY catalog is a failed GET, not an empty catalog: it condemns nothing (the Auto card's rule). */
+function paintWsScanNote(note) {
+  const model = document.getElementById('wsScanModel')?.value || '';
+  const stale = !!model && wsScanCatalog.length > 0 && !wsScanCatalog.some((m) => m && m.id === model);
+  setHintMsg('wsScanModelsNote', stale ? `Model "${model}" is no longer in the catalog. Scans fall back to the default.` : note, stale ? 'warn' : (wsScanListEmpty ? 'warn' : ''));
 }
 function postWorkspaceScanModels(body, opts = {}) {
   return postSettingsCard(body, {
@@ -18471,15 +18591,21 @@ function postWorkspaceScanModels(body, opts = {}) {
   });
 }
 document.getElementById('wsScanModel')?.addEventListener('change', () => {
-  paintScanEffort(WS_SCAN_SETTINGS_IDS, document.getElementById('wsScanEffort')?.value || '', wsScanCatalog);
+  paintScanEffort(WS_SCAN_SETTINGS_IDS, document.getElementById('wsScanEffort')?.value || '', wsScanCatalog, document.getElementById('wsScanEngine')?.value || 'claude');
+});
+wireScanEngineChange(WS_SCAN_SETTINGS_IDS, {
+  catalog: () => wsScanCatalog, data: () => wsScanData, touched: () => { wsScanEngineTouched = true; }, writeNote: false,
+  after: (painted) => { wsScanListEmpty = painted.listEmpty; paintWsScanNote(painted.note); },
 });
 document.getElementById('wsScanModelsSave')?.addEventListener('click', (e) => {
   if (!wsScanCatalog.length) { cardAlert(document.getElementById('ws-scan-models-card'), MODEL_LIST_GONE); return; }
+  const read = readScanModelPickers(WS_SCAN_SETTINGS_IDS);
+  // No catalog model runs on the picked engine: the note says so, nothing is saved.
+  if (wsScanListEmpty) { setHintMsg('wsScanModelsNote', scanNoteText({ engine: read.engine, listEmpty: true }), 'warn'); return; }
   const sel = document.getElementById('wsScanModel');
   const opt = sel && sel.options[sel.selectedIndex];
   if (opt && opt.disabled) { fieldError(sel, MODEL_GONE_TEXT); return; }
-  const pick = readScanModelPickers(WS_SCAN_SETTINGS_IDS);
-  postWorkspaceScanModels({ workspaceScan: { ...pick, scanEffort: pick.scanEffort || null } }, { button: e.currentTarget });
+  postWorkspaceScanModels({ workspaceScan: scanPickToSend({ read, engineTouched: wsScanEngineTouched, storedPick: wsScanData.workspaceScan }) }, { button: e.currentTarget });
 });
 document.getElementById('wsScanModelsReset')?.addEventListener('click', (e) => postWorkspaceScanModels({ workspaceScan: null },
   { button: e.currentTarget, gate: false, busy: 'Resetting…', done: 'Reset' }));
@@ -24131,16 +24257,17 @@ async function confirmEngineSwitch(engine) {
 
 /** A resume the engine gate refused (409 engine-refused). */
 const isEngineRefusal = (data, status) => status === 409 && !!data && data.code === 'engine-refused';
-/** Show the gate's reason; when the consent lifts it, offer it. true = resend with allowUnguardedEngine. */
-async function engineRefusalRetry(data, status, engine) {
+/** Show the gate's reason; when the consent lifts it, offer it. true = resend with allowUnguardedEngine.
+ *  `labels`: { title, confirmLabel } for another start than a resume (a workspace scan); default: the resume's. */
+async function engineRefusalRetry(data, status, engine, labels = {}) {
   if (!isEngineRefusal(data, status)) return false;
   const name = engineLabel(data.engine || engine);
   const res = await confirmModal({
-    title: `Not resumed on ${name}`,
+    title: labels.title || `Not resumed on ${name}`,
     message: data.error || 'The engine refused this run.',
     messageTone: 'err',
     ...(data.overridable
-      ? { checkbox: { label: ENGINE_UNGUARDED_LABEL }, confirmLabel: `Resume on ${name}`, cancelLabel: 'Cancel' }
+      ? { checkbox: { label: ENGINE_UNGUARDED_LABEL }, confirmLabel: labels.confirmLabel || `Resume on ${name}`, cancelLabel: 'Cancel' }
       : { confirmLabel: 'OK', cancelLabel: 'Close' }),
   });
   return !!(data.overridable && res && res.ok && res.checked);

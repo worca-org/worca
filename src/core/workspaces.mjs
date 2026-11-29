@@ -1075,6 +1075,33 @@ export async function setWorkspaceScanPick(id, pick) {
 }
 
 /**
+ * Record a re-scan's guardrail consent on the workspace's pick, once the start answered 200. The pick is
+ * re-read inside the write: the consent is stored only while the current pick is still the non-Claude pick
+ * the scan used (same engine, same fields), so a pick saved while the scan started keeps its own value and
+ * never inherits a consent given for another one.
+ * @param {string} id
+ * @param {{engine:string, pick:object}} scan the engine the scan ran on and the pick it read
+ * @returns {Promise<{recorded:boolean, workspace:object}>}
+ * @throws err(code: NOT_FOUND)
+ */
+export async function recordScanConsent(id, { engine, pick } = {}) {
+  getDb();
+  const bare = (x) => JSON.stringify(scanModelsPick(x && { ...x, allowUnguardedEngine: undefined }));
+  const now = new Date().toISOString();
+  const out = tx(() => {
+    const cur = readEntry(id);
+    if (!cur) throw err(`workspace not found: ${id}`, 'NOT_FOUND');
+    const recorded = typeof engine === 'string' && engine !== 'claude'
+      && !!cur.scanModels && cur.scanModels.engine === engine && bare(cur.scanModels) === bare(pick);
+    if (!recorded) return { recorded, entry: cur };
+    const stored = scanModelsPick({ ...cur.scanModels, allowUnguardedEngine: true });
+    prepare('UPDATE workspaces SET scan_models_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(stored), now, id);
+    return { recorded, entry: { ...cur, scanModels: stored, updatedAt: now } };
+  });
+  return { recorded: out.recorded, workspace: annotate(out.entry) };
+}
+
+/**
  * "Regenerate description": re-render from the stored map + overrides, discarding a hand
  * edit; the origin becomes 'generated' again.
  * @param {string} id
