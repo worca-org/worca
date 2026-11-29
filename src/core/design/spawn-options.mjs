@@ -24,10 +24,13 @@ import { builderSystemPrompt, leadSystemPrompt } from './prompts.mjs';
 /** Lead and builder tools: files, the shell and the web (docs/design.md "What the agents can use"). No MCP, skills
  *  or Agent. */
 export const DESIGN_TOOLS = Object.freeze(['Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep', 'WebSearch', 'WebFetch']);
-/** `maxTurns` per `<role>:<stage>` (C-3). A rework or a retry of a section runs as its section's stage: `builder:first`,
- *  or `builder:change` in a change round. The plan stage leaves the lead room to look through the project, copy its
- *  pictures, and start the product and shoot its screens. */
-export const DESIGN_MAX_TURNS = Object.freeze({ 'lead:plan': 80, 'builder:first': 25, 'lead:integrate': 40, 'lead:change': 20, 'builder:change': 15 });
+/** `maxTurns` per `<role>:<stage>` (C-3): backstops against an agent stuck in a loop, not the size of the job. With no
+ *  per-run cost limit set nothing else stops a looping process, but normal work must never reach them: a change lead
+ *  that edits the shared files one `Edit` a turn used all of an earlier 20 (#1707). Each sits far above the stage's
+ *  normal work, the plan stage highest (it looks through the project, copies its pictures, starts the product and
+ *  shoots its screens). A rework or a retry of a section runs as its section's stage: `builder:first`, or
+ *  `builder:change` in a change round. */
+export const DESIGN_MAX_TURNS = Object.freeze({ 'lead:plan': 150, 'builder:first': 60, 'lead:integrate': 120, 'lead:change': 100, 'builder:change': 50 });
 
 const DEFAULT_EFFORT = Object.freeze({ lead: 'high', builder: 'medium' });
 
