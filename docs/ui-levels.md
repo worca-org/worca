@@ -455,6 +455,7 @@ missing (`data-needs-git`), at every level.
 | Tool panel beside the chat and run pages: the icon strip, Overview, Terminal, Browser, Files and Design tabs, Pick element | S — never level-gated; the chat's tab tools ride the `toolPanel` flag |
 | Chat tab: Links in answers (Open chat links in the panel) | S — behind the `toolPanel` flag |
 | Pinpoint (#669): select text in a chat answer, a Markdown artifact or the Diff tab for Copy · Explain · Alternatives · Disagree · Note / Comment · Quote / Send to chat; the composer's quote chip; an artifact's pending-changes tray (sent back to the run as one direction while it still takes directions); the diff's open-comments tray (Propose fix run) | all — follows the surface it is on |
+| Ask: the Chat page's anchor track beside the conversation (one tick per card or failed reply, its hover card, the `[` and `]` keys) | S — never level-gated: it only moves through the chat |
 | Ask: the run card's Pause / Resume / Stop, its answer receipt, its result (verdict, changes, top changed files) and the composer's "→ run" direction chip | S — the run card's controls, as on the Running card |
 | Ask: the run card's question (clarify, form, cycle gate, recovery, Auto proposal) | all (rule 1) — its own controls keep the run page's levels (Auto proposal Revise A, tunables E) |
 | Ask: Chat home default pin "Shaper" (can be unpinned, see [Chat home](chat-home.md)) | S |
