@@ -67,13 +67,18 @@ test('project create + delete each broadcast projects-changed to EVERY client', 
     body: JSON.stringify({ name: 'demo', path: homeDir }),
   });
   assert.equal(res.status, 200);
+  const { key } = (await res.json()).projects.find((p) => p.name === 'demo');
+  assert.ok(key, 'the created project answers its key');
   await waitFor(() =>
     a.msgs.some((m) => m.type === 'projects-changed' && m.action === 'created') &&
     b.msgs.some((m) => m.type === 'projects-changed' && m.action === 'created'));
 
   res = await fetch(`${httpBase}/api/projects?name=demo`, { method: 'DELETE' });
   assert.equal(res.status, 200);
-  await waitFor(() => a.msgs.some((m) => m.type === 'projects-changed' && m.action === 'deleted'));
+  const deletedOn = (c) => c.msgs.find((m) => m.type === 'projects-changed' && m.action === 'deleted');
+  await waitFor(() => deletedOn(a) && deletedOn(b));
+  // The frame names the removed project, so every tab can drop what is about it.
+  for (const c of [a, b]) assert.deepEqual(deletedOn(c), { type: 'projects-changed', action: 'deleted', key });
 
   a.ws.close(); b.ws.close();
 });
