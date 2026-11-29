@@ -223,8 +223,8 @@ test('the transcript\'s scrollport ends at the dock\'s top edge: its track never
   assert.equal(ruleBody('.chat-dock > .ask-jump'), 'bottom:100%;');
 });
 
-// ---- the anchor track (chat/chat-anchors.css) -----------------------------------------------------------------------
-const anchors = readFileSync(new URL('../ui/public/chat/chat-anchors.css', import.meta.url), 'utf8');
+// ---- the moment track (chat/chat-moments.css) -----------------------------------------------------------------------
+const anchors = readFileSync(new URL('../ui/public/chat/chat-moments.css', import.meta.url), 'utf8');
 const has = (selector, ...declarations) => {
   const body = ruleBody(selector);
   assert.ok(body !== null, `${selector} has a rule`);
@@ -232,51 +232,51 @@ const has = (selector, ...declarations) => {
 };
 
 test('chat anchors use the agreed tokens and no blue, violet, peach or green', () => {
-  has('.chat-anchors', 'position:absolute', 'width:20px');
-  has('.chat-anchors[hidden]', 'display:none');
-  has('.chat-anchors-line', 'width:1px', 'background:var(--line-2)');
-  has('.chat-anchors-band', 'width:3px', 'background:var(--ink-3)', 'opacity:.5');
-  has('.chat-anchor', 'height:10px', 'opacity:0', 'transition:opacity .12s', 'background:transparent');
-  assert.match(anchors, /\.chat-anchors:hover \.chat-anchor,\s*\.chat-anchors:focus-within \.chat-anchor\{opacity:1;\}/);
-  has('.chat-anchor::before', 'width:14px', 'height:2px');
+  has('.chat-moments', 'position:absolute', 'width:20px');
+  has('.chat-moments[hidden]', 'display:none');
+  has('.chat-moments-line', 'width:1px', 'background:var(--line-2)');
+  has('.chat-moments-band', 'width:3px', 'background:var(--ink-3)', 'opacity:.5');
+  has('.chat-moment', 'height:10px', 'opacity:0', 'transition:opacity .12s', 'background:transparent');
+  assert.match(anchors, /\.chat-moments:hover \.chat-moment,\s*\.chat-moments:focus-within \.chat-moment\{opacity:1;\}/);
+  has('.chat-moment::before', 'width:14px', 'height:2px');
   for (const [tone, token] of [['wait', '--amber'], ['fail', '--red'], ['ok', '--ink'], ['other', '--ink-2']]) {
-    has(`.chat-anchor[data-tone="${tone}"]::before`, `background:var(${token})`);
+    has(`.chat-moment[data-tone="${tone}"]::before`, `background:var(${token})`);
   }
-  assert.match(anchors, /\.chat-anchor:hover::before,\s*\.chat-anchor:focus-visible::before\{width:20px;\}/);
+  assert.match(anchors, /\.chat-moment:hover::before,\s*\.chat-moment:focus-visible::before\{width:20px;\}/);
   assert.doesNotMatch(anchors, /data-tone="you"/, 'your messages have no tick');
   assert.doesNotMatch(anchors, /--(?:blue|violet|peach|green)/);
 });
 
 test('chat anchors: the card is the .pp-pop chrome, capped at 260px and display:none at rest; the jump ring fades', () => {
-  has('.chat-anchor-card', 'display:none', 'width:auto', 'max-width:260px');
-  has('.chat-anchor-card.is-open', 'display:flex');
-  has('.chat-anchor-name', 'font:600 13px var(--sans)', 'text-overflow:ellipsis', 'overflow:hidden', 'white-space:nowrap');
-  has('.chat-anchor-line', 'font:400 12px var(--sans)', 'color:var(--ink-2)');
-  const at = css.indexOf('.chat-anchor-card{');
+  has('.chat-moment-card', 'display:none', 'width:auto', 'max-width:260px');
+  has('.chat-moment-card.is-open', 'display:flex');
+  has('.chat-moment-name', 'font:600 13px var(--sans)', 'text-overflow:ellipsis', 'overflow:hidden', 'white-space:nowrap');
+  has('.chat-moment-line', 'font:400 12px var(--sans)', 'color:var(--ink-2)');
+  const at = css.indexOf('.chat-moment-card{');
   assert.ok(at > css.indexOf('.pp-pop{'), 'the card rules come after the chrome they narrow');
-  has('.chat-convo .ask-msg .chat-anchor-hit', 'box-shadow:0 0 0 2px var(--line-2)', 'animation:chat-anchor-hit 1.2s ease-in forwards');
-  assert.match(anchors, /@keyframes chat-anchor-hit\{from\{box-shadow:0 0 0 2px var\(--line-2\);\}to\{box-shadow:0 0 0 2px transparent;\}\}/);
-  assert.ok(css.indexOf('.chat-convo .ask-msg .chat-anchor-hit') > css.indexOf('.chat-convo .ask-msg .ask-card{animation:none;}'), 'the ring plays on a card too');
+  has('.chat-convo .ask-msg .chat-moment-hit', 'box-shadow:0 0 0 2px var(--line-2)', 'animation:chat-moment-hit 1.2s ease-in forwards');
+  assert.match(anchors, /@keyframes chat-moment-hit\{from\{box-shadow:0 0 0 2px var\(--line-2\);\}to\{box-shadow:0 0 0 2px transparent;\}\}/);
+  assert.ok(css.indexOf('.chat-convo .ask-msg .chat-moment-hit') > css.indexOf('.chat-convo .ask-msg .ask-card{animation:none;}'), 'the ring plays on a card too');
 });
 
 test('chat anchors: gone at 760px and below, still under reduced motion, and kept out of the extension\'s slices', () => {
-  assert.match(anchors, /@media \(max-width:760px\)\{\s*\.chat-anchors\{display:none;\}\s*\}/);
+  assert.match(anchors, /@media \(max-width:760px\)\{\s*\.chat-moments\{display:none;\}\s*\}/);
   const still = anchors.slice(anchors.indexOf('@media (prefers-reduced-motion:reduce)'));
-  assert.match(still, /\.chat-anchor\{transition:none;\}/);
-  assert.match(still, /\.chat-anchor-card,\s*\.chat-convo \.ask-msg \.chat-anchor-hit\{animation:none;\}/);
+  assert.match(still, /\.chat-moment\{transition:none;\}/);
+  assert.match(still, /\.chat-moment-card,\s*\.chat-convo \.ask-msg \.chat-moment-hit\{animation:none;\}/);
   const list = JSON.parse(readFileSync(new URL('../ui/public/parts.json', import.meta.url), 'utf8')).css;
-  assert.ok(list.indexOf('chat/chat-anchors.css') > list.indexOf('chat/chat-home.css'), 'after pinpoint, outside the extension\'s marker slice');
-  assert.equal(list.indexOf('design/design.css'), list.indexOf('chat/chat-anchors.css') + 1, 'at the end of the block before Design: its header splits no other block');
+  assert.ok(list.indexOf('chat/chat-moments.css') > list.indexOf('chat/chat-home.css'), 'after pinpoint, outside the extension\'s marker slice');
+  assert.equal(list.indexOf('design/design.css'), list.indexOf('chat/chat-moments.css') + 1, 'at the end of the block before Design: its header splits no other block');
 });
 
 test('chat anchors: the part opens with a section header, so the block before it ends there', () => {
   assert.match(anchors, /^\/\* -{3,} [^\n]*? -{3,} \*\/\n/);
 });
 
-test('design-system.md has a Chat anchors entry', () => {
+test('design-system.md has a Chat moments entry', () => {
   const doc = readFileSync(new URL('../docs/design-system.md', import.meta.url), 'utf8');
-  const at = doc.indexOf('\n### Chat anchors\n');
+  const at = doc.indexOf('\n### Chat moments\n');
   assert.ok(at > doc.indexOf('\n### Chat cards\n'));
   const entry = doc.slice(at, doc.indexOf('\n### ', at + 5));
-  for (const word of ['ui/public/chat/anchors.mjs', '.chat-anchors', '760px', '.pp-pop', '`[`', '`]`', '--amber', '--red']) assert.ok(entry.includes(word), word);
+  for (const word of ['ui/public/chat/moments.mjs', '.chat-moments', '760px', '.pp-pop', '`[`', '`]`', '--amber', '--red']) assert.ok(entry.includes(word), word);
 });

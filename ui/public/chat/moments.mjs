@@ -1,5 +1,5 @@
-// ui/public/chat/anchors.mjs — the chat's anchor track: a slim strip beside the conversation that shows where the
-// chat's events are (the cards that stand for work or ask for something, and failed replies) and jumps to them. Pure classifiers and geometry, plus mountAnchorTrack. The panel (ask-panel.mjs) hands the items over and does
+// ui/public/chat/moments.mjs — the chat's moment track: a slim strip beside the conversation that shows where the
+// chat's events are (the cards that stand for work or ask for something, and failed replies) and jumps to them. Pure classifiers and geometry, plus mountMomentTrack. The panel (ask-panel.mjs) hands the items over and does
 // every scroll: nothing here writes the transcript's scrollTop.
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { PROGRESS_CARD_TYPE } from '../ask-run-card.mjs';
@@ -11,12 +11,12 @@ import { SCOPE_SWITCH_TYPE } from './scope-switch-card.mjs';
 
 /** Every card type is in one of these two lists, and a test fails for a new type in neither. A card with no type is a
  *  run proposal. These ask for something or stand for work: */
-export const ANCHOR_TYPES = new Set([PROGRESS_CARD_TYPE, QUESTION_TYPE, ...ASK_COMPOSER_CARD_TYPES, SCOPE_SWITCH_TYPE,
+export const MOMENT_CARD_TYPES = new Set([PROGRESS_CARD_TYPE, QUESTION_TYPE, ...ASK_COMPOSER_CARD_TYPES, SCOPE_SWITCH_TYPE,
   'ship', 'pull-request', 'run-stop', 'changes', 'route', 'req-change', 'metrics', 'policy', 'proxy', 'away', 'schedule',
   'model', 'web', 'clone', 'project', 'workspace', 'actions', 'mcp', 'workflow', 'script-approval', 'environment']);
 /** And these are no anchor: receipts and file lists only show what happened; commands are too many to be events; a
  *  canvas edit is the Workflows chat's and a design card a design chat's, and neither chat has the track. */
-export const NOT_ANCHOR_TYPES = new Set(['receipt', 'files', 'command', 'canvas-edit', 'design-round', 'design-questions',
+export const NOT_MOMENT_CARD_TYPES = new Set(['receipt', 'files', 'command', 'canvas-edit', 'design-round', 'design-questions',
   'design-sound']);
 const GONE_STATES = new Set(['declined', 'dismissed']);        // "Not now": the stub drops off the track
 const DONE_STATES = new Set(['applied', 'saved', 'started', 'scheduled', 'answered']);
@@ -32,7 +32,7 @@ const anchor = (key, el, kind, tone, name, line, mark = null) => ({ key, el, kin
 function cardAnchor({ block, el }, timed) {
   const card = block.card || {};
   const { state } = block;
-  if (GONE_STATES.has(state) || (card.type && !ANCHOR_TYPES.has(card.type))) return null;
+  if (GONE_STATES.has(state) || (card.type && !MOMENT_CARD_TYPES.has(card.type))) return null;
   const make = (kind, tone, name, line, mark) => anchor(`c:${block.id}`, el, kind, tone, name, line, mark);
   // A run proposal that started (or failed with a run) draws as the live run card.
   if (card.type === PROGRESS_CARD_TYPE || (!card.type && (state === 'started' || (state === 'failed' && !!block.runId)))) {
@@ -100,7 +100,7 @@ export function trackRoom({ winWidth, convoRect, scrollerRect, colRect, scrollba
 
 /** `[` the previous anchor, `]` the next one; null in a text field or with ⌘, Ctrl or Alt (Shift is fine: some
  *  layouts need it for brackets). */
-export function anchorKeyAction({ key, metaKey, ctrlKey, altKey, inField }) {
+export function momentKeyAction({ key, metaKey, ctrlKey, altKey, inField }) {
   if (inField || metaKey || ctrlKey || altKey) return null;
   return key === '[' ? 'prev' : key === ']' ? 'next' : null;
 }
@@ -121,21 +121,21 @@ export function stepTarget(offsets, { mid, top, bottom, dir, last }) {
  * The track in `host` (the conversation; it does not scroll). `items()`: the transcript's items in order;
  * `reveal(el)`: the panel scrolls to one; `raf`: the panel's frame scheduler.
  */
-export function mountAnchorTrack({ doc, win, host, scroller, column, dock, items, reveal, when, raf }) {
+export function mountMomentTrack({ doc, win, host, scroller, column, dock, items, reveal, when, raf }) {
   const make = (tag, cls, parent) => { const n = doc.createElement(tag); n.className = cls; if (parent) parent.appendChild(n); return n; };
-  const el = make('div', 'chat-anchors', host);
+  const el = make('div', 'chat-moments', host);
   el.setAttribute('role', 'group');
-  el.setAttribute('aria-label', 'Chat anchors');
+  el.setAttribute('aria-label', 'Chat moments');
   el.hidden = true;
-  make('div', 'chat-anchors-line', el);
-  const band = make('div', 'chat-anchors-band', el);
+  make('div', 'chat-moments-line', el);
+  const band = make('div', 'chat-moments-band', el);
   band.setAttribute('aria-hidden', 'true');
-  const ticks = make('div', 'chat-anchors-ticks', el);
-  const card = make('div', 'pp-pop chat-anchor-card', el);
+  const ticks = make('div', 'chat-moments-ticks', el);
+  const card = make('div', 'pp-pop chat-moment-card', el);
   card.setAttribute('role', 'tooltip');
-  const head = make('div', 'chat-anchor-head', card);
-  const name = make('b', 'chat-anchor-name', head);
-  const line = make('div', 'chat-anchor-line', card);
+  const head = make('div', 'chat-moment-head', card);
+  const name = make('b', 'chat-moment-name', head);
+  const line = make('div', 'chat-moment-line', card);
 
   let records = [];            // [{item, anchor}] of the last frame, in transcript order
   let offsets = [];            // each anchor's offset in the content, as that frame measured it
@@ -148,7 +148,7 @@ export function mountAnchorTrack({ doc, win, host, scroller, column, dock, items
   let dead = false;
 
   const indexOf = (key) => records.findIndex((r) => r.anchor.key === key);
-  const tickOf = (t) => (t && typeof t.closest === 'function' ? t.closest('button.chat-anchor') : null);
+  const tickOf = (t) => (t && typeof t.closest === 'function' ? t.closest('button.chat-moment') : null);
   const measure = () => {
     const base = scroller.getBoundingClientRect().top - scroller.scrollTop;
     return records.map((r) => r.item.el.getBoundingClientRect().top - base);
@@ -211,7 +211,7 @@ export function mountAnchorTrack({ doc, win, host, scroller, column, dock, items
     records.forEach(({ anchor: a }, i) => {
       let n = nodes.get(a.key);
       if (!n) {
-        n = make('button', 'chat-anchor');
+        n = make('button', 'chat-moment');
         n.type = 'button';
         n.tabIndex = -1;
         n.dataset.key = a.key;

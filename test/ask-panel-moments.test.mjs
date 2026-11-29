@@ -1,4 +1,4 @@
-// test/ask-panel-anchors.test.mjs — the anchor track in the Chat page (ask-panel.mjs over chat/anchors.mjs): which
+// test/ask-panel-moments.test.mjs — the moment track in the Chat page (ask-panel.mjs over chat/moments.mjs): which
 // anchors a chat gets, jumping and pinning, the [ and ] keys, Escape. jsdom lays nothing out, so the boxes are stubbed:
 // every element sits 10px further down than the one before it in the transcript.
 import { test, afterEach } from 'node:test';
@@ -59,8 +59,8 @@ async function openAnchors({ messages = CHAT(), threadOver = {}, deps = {}, flag
   const settle = async () => { for (let i = 0; i < 8; i++) await ctx.tick(); ctx.flush(); };
   await settle();
   const $ = (s) => ctx.doc.querySelector(s);
-  const track = () => $('.chat-anchors');
-  const ticks = () => [...ctx.doc.querySelectorAll('.chat-anchors button.chat-anchor')];
+  const track = () => $('.chat-moments');
+  const ticks = () => [...ctx.doc.querySelectorAll('.chat-moments button.chat-moment')];
   const labels = () => ticks().map((b) => b.getAttribute('aria-label'));
   let seq = 0;
   const push = (bare) => { seq += 1; ctx.panel.pushServerFrame({ ...bare, threadId: TID, messageId: LIVE, seq }); ctx.flush(); };
@@ -77,7 +77,7 @@ test('anchors are the events, in transcript order: cards and the failed reply; n
   c.panel.onHello([]);                                              // a structural repaint
   await c.settle();
   assert.equal(c.track().parentNode, c.$('.chat-convo'), 'the track stays in the conversation, never in the column');
-  assert.equal(c.$('.ask-transcript-col .chat-anchors'), null);
+  assert.equal(c.$('.ask-transcript-col .chat-moments'), null);
   assert.deepEqual(c.labels(), LABELS);
 });
 
@@ -162,14 +162,14 @@ test('the jump focuses and highlights for 1.2s', async (t) => {
   assert.equal(c.doc.activeElement, target);
   assert.equal(target.getAttribute('tabindex'), '-1');
   assert.deepEqual(c.geo.jumps.at(-1).opts, { block: 'center', behavior: 'smooth' });
-  assert.equal(target.classList.contains('chat-anchor-hit'), true);
+  assert.equal(target.classList.contains('chat-moment-hit'), true);
   t.mock.timers.tick(1199);
-  assert.equal(target.classList.contains('chat-anchor-hit'), true);
+  assert.equal(target.classList.contains('chat-moment-hit'), true);
   t.mock.timers.tick(1);
-  assert.equal(target.classList.contains('chat-anchor-hit'), false);
+  assert.equal(target.classList.contains('chat-moment-hit'), false);
   c.ticks()[0].click();
   c.ticks()[2].click();
-  assert.equal(c.doc.querySelectorAll('.chat-anchor-hit').length, 1, 'one ring at a time');
+  assert.equal(c.doc.querySelectorAll('.chat-moment-hit').length, 1, 'one ring at a time');
 });
 
 test('reduced motion jumps without a smooth scroll', async () => {
@@ -213,11 +213,11 @@ test('Esc dismisses the card first, then the open overlay', async () => {
   const c = await openAnchors();
   c.$('[data-chat-history-toggle], .chat-history-toggle').click();
   c.ticks()[0].dispatchEvent(new c.window.Event('pointerover', { bubbles: true }));
-  assert.ok(c.$('.chat-anchor-card.is-open'));
+  assert.ok(c.$('.chat-moment-card.is-open'));
   const esc = () => new c.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
   assert.equal(c.panel.ownsKey(esc()), true);
   assert.equal(c.press('Escape').defaultPrevented, true);
-  assert.equal(c.$('.chat-anchor-card.is-open'), null);
+  assert.equal(c.$('.chat-moment-card.is-open'), null);
   assert.equal(c.$('.chat-page').dataset.history, 'open', 'one Escape closes one thing');
   c.press('Escape');
   assert.equal(c.$('.chat-page').dataset.history, 'closed');
@@ -239,7 +239,7 @@ test('a new card refreshes the ticks without moving the scroll', async () => {
 
 test('a scroll moves the band; a conversation resize redraws the track; destroy disconnects', async () => {
   const c = await openAnchors();
-  const band = c.$('.chat-anchors-band');
+  const band = c.$('.chat-moments-band');
   const was = band.style.top;
   userScroll(c, c.t, 100);
   assert.notEqual(band.style.top, was);

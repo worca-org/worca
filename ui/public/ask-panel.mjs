@@ -58,7 +58,7 @@ import { NO_PROJECT_KEY, NO_PROJECT_NAME, NEEDS_REPO_NOTE } from '../../src/shar
 import { createTagInput, fetchTagVocabulary, createTagRulesLine } from './tag-input.mjs';
 import { INTENTS, splitIntentLead } from './chat/intent.mjs';
 import { homeIcon } from './chat/home-icons.mjs';
-import { mountAnchorTrack, anchorKeyAction } from './chat/anchors.mjs';
+import { mountMomentTrack, momentKeyAction } from './chat/moments.mjs';
 import { NO_PROJECT_LABEL, scopeFromContext, scopeKind, scopeIcon, kindChip, projectKind } from './chat/scope-ui.mjs';
 import { icon, ICONS as ICON_NAMES, runIcon, setRunButton } from './icons.mjs';
 import { withoutChips } from './ask-page-chips.mjs';
@@ -257,8 +257,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     commandsRowOpen: new Map(),  // blockId → the person's open choice on a summary row (#911); absent = none
     commandsGroupOpen: new Map(),  // a group's first blockId → the person's recorded fold (#911)
     commandGroupOf: new Map(),   // blockId → its group { ids, box, live } (#911), for the head's live total
-    anchors: null,         // the anchor track beside the conversation (chat/anchors.mjs)
-    anchorHit: null,       // { el, timer } while a jump's target wears its ring
+    moments: null,         // the moment track beside the conversation (chat/moments.mjs)
+    momentHit: null,       // { el, timer } while a jump's target wears its ring
     pinned: true,
     leftAt: null,          // #958: { threadId, top, pinned } recorded when the page hides; read on the next show
     restoreTop: null,      // #958: a scrollTop the next applyPin() writes back (a same-chat return, unpinned)
@@ -2402,7 +2402,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (hadFocus) focusComposer();
     }
     paintHistoryCurrent();
-    st.anchors?.refresh();                           // a view, host or thread switch: the track follows it
+    st.moments?.refresh();                           // a view, host or thread switch: the track follows it
   }
 
   /** A chat with a design (thread.designId) mounts its design (designChat, app.js) in the slot above the composer: the
@@ -2649,7 +2649,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     paintHistory();                                  // crossing 1100px turns the column into an overlay, or back
     relayoutCards();
     applyPin();
-    st.anchors?.refresh();
+    st.moments?.refresh();
     if (st.popover && st.popover.trigger === el.ctxBtn) anchorCtxPopover(st.popover.panel, el.ctxBtn);
   }
 
@@ -2670,13 +2670,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (e.target && typeof e.target.closest === 'function' && e.target.closest('.term-pane, [data-chat-panel]')) return false;
     // A menu or group picker the Chats column opened closes itself first: one Escape closes one thing.
     if (doc.querySelector('.wfv-menu, .group-picker')) return false;
-    return !!st.popover || historyOverlayOpen() || !!st.anchors?.cardOpen();
+    return !!st.popover || historyOverlayOpen() || !!st.moments?.cardOpen();
   }
 
   function onDocKeydown(e) {
     if (!ownsKey(e)) return;
     e.preventDefault();
-    if (st.anchors?.dismiss()) return;               // the anchor card sits on top: it goes first
+    if (st.moments?.dismiss()) return;               // the anchor card sits on top: it goes first
     if (st.popover) { closePopover({ focusTrigger: true }); return; }
     setHistoryOpen(false, { persist: false });       // the overlay (below 1100px) closes; focus back on its toggle
     try { historyToggle().focus(); } catch { /* detached */ }
@@ -2920,9 +2920,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       }
       return;
     }
-    // [ and ]: the previous or next anchor of the Chat page's conversation. In a text field the key types.
-    const jump = anchorKeyAction({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, inField });
-    if (jump && st.host === 'page' && st.anchors?.step(jump === 'next' ? 1 : -1)) { e.preventDefault(); return; }
+    // [ and ]: the previous or next moment of the Chat page's conversation. In a text field the key types.
+    const jump = momentKeyAction({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, inField });
+    if (jump && st.host === 'page' && st.moments?.step(jump === 'next' ? 1 : -1)) { e.preventDefault(); return; }
     if (e.key === '?' && !inField && !e.metaKey && !e.ctrlKey && !e.altKey && !st.popover && !doc.querySelector('.wfv-menu, .keys-modal')) {
       e.preventDefault();
       openChatKeys(t);
@@ -8731,7 +8731,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (st.open) void composerCards().sweep();   // a draft saved through its wizard is recorded saved
     if (st.open && describedGraphShowing()) void composerCards().describeGraphs();   // the graph wells' description footers
     applyPin();
-    st.anchors?.refresh();
+    st.moments?.refresh();
     updateAddons();                                  // CONTRACT §2: every render hands the add-ons the open chat
     // A row counts as SHOWN once a flush ends with it in the column. Marking it
     // inside renderTranscript() would be too early: loadThread paints once and the
@@ -8759,7 +8759,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
 
   function updatePinFromScroll() {
-    st.anchors?.paintBand();
+    st.moments?.paintBand();
     const t = el.transcript;
     // The scroll event of our OWN pin write (applyPin, jumpToLatest) can arrive after the column grew again (a card's
     // graph laying out): that is not the user leaving the bottom — stay pinned and follow. A user scroll up from
@@ -8835,8 +8835,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (el.jump) el.jump.hidden = true;
   }
 
-  // ---- the anchor track (chat/anchors.mjs) ----------------------------------
-  /** The transcript's cards and failed replies in order, each with the element that shows it (anchors.mjs says which
+  // ---- the moment track (chat/moments.mjs) ----------------------------------
+  /** The transcript's cards and failed replies in order, each with the element that shows it (moments.mjs says which
    *  are events). The Chat page's own thread only: none in the side column, on the home or in a design's chat. */
   function anchorItems() {
     if (st.host !== 'page' || el.page.dataset.view !== 'thread' || st.designThread || !st.model || !st.rowEls) return [];
@@ -8858,12 +8858,12 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     return items;
   }
 
-  const ANCHOR_HIT_MS = 1200;
-  function clearAnchorHit() {
-    if (!st.anchorHit) return;
-    clearTimeout(st.anchorHit.timer);
-    st.anchorHit.el.classList.remove('chat-anchor-hit');
-    st.anchorHit = null;
+  const MOMENT_HIT_MS = 1200;
+  function clearMomentHit() {
+    if (!st.momentHit) return;
+    clearTimeout(st.momentHit.timer);
+    st.momentHit.el.classList.remove('chat-moment-hit');
+    st.momentHit = null;
   }
   /** A jump to `target`: the reader leaves the bottom (so a stream cannot pull them back), the target takes the focus,
    *  the middle of the view and a ring. */
@@ -8876,10 +8876,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!target.hasAttribute('tabindex') && target.tabIndex < 0) target.setAttribute('tabindex', '-1');
     target.focus({ preventScroll: true });
     target.scrollIntoView({ block: 'center', behavior: motionOk() ? 'smooth' : 'auto' });
-    clearAnchorHit();
+    clearMomentHit();
     void target.offsetWidth;                         // the same target again: restart the fade
-    target.classList.add('chat-anchor-hit');
-    st.anchorHit = { el: target, timer: setTimeout(clearAnchorHit, ANCHOR_HIT_MS) };
+    target.classList.add('chat-moment-hit');
+    st.momentHit = { el: target, timer: setTimeout(clearMomentHit, MOMENT_HIT_MS) };
   }
 
   // ---- composer add-ons (worca Chat CONTRACT §2) ----------------------------
@@ -9002,12 +9002,12 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     }
   }
 
-  // The anchor track sits beside the scroller, never in it: it stays put, and renderTranscript's cleanup of the column
+  // The moment track sits beside the scroller, never in it: it stays put, and renderTranscript's cleanup of the column
   // cannot take it. Mounted after the panel's own observers: it watches the conversation too, with its own.
-  st.anchors = mountAnchorTrack({ doc, win, host: el.convo, scroller: el.transcript, column: el.transcriptCol, dock: el.chatDock,
+  st.moments = mountMomentTrack({ doc, win, host: el.convo, scroller: el.transcript, column: el.transcriptCol, dock: el.chatDock,
     items: anchorItems, reveal: revealAnchor, when: (iso) => fmtStarted(iso, now()) || '', now, raf });
   // The track lies over the transcript's gutter but outside the scroller: a wheel there scrolls the transcript too.
-  st.anchors.el.addEventListener('wheel', (e) => {
+  st.moments.el.addEventListener('wheel', (e) => {
     if (e.ctrlKey) return;                           // a pinch zoom
     noteScrollIntent();
     el.transcript.scrollTop += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.transcript.clientHeight : 1);
@@ -9035,8 +9035,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     win.removeEventListener('blur', onScrollRelease);
     win.removeEventListener('resize', onWinResize);
     win.removeEventListener('hashchange', onHashChange);
-    if (st.anchors) st.anchors.destroy();
-    clearAnchorHit();
+    if (st.moments) st.moments.destroy();
+    clearMomentHit();
     if (dockRo) { dockRo.disconnect(); dockRo = null; }
     if (clearRo) { clearRo.disconnect(); clearRo = null; }
     if (el.scopeRo) { el.scopeRo.disconnect(); el.scopeRo = null; }

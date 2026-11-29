@@ -1,11 +1,11 @@
-// test/chat-anchors.test.mjs — the chat's anchor track (ui/public/chat/anchors.mjs): which transcript items are anchors
+// test/chat-moments.test.mjs — the chat's moment track (ui/public/chat/moments.mjs): which transcript items are anchors
 // and how each reads, the track's geometry and keys, and the track's DOM (jsdom with stubbed layout).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
-import { ANCHOR_TYPES, NOT_ANCHOR_TYPES, anchorOf, collectAnchors, trackGeometry, trackRoom, anchorKeyAction, stepTarget, mountAnchorTrack } from '../ui/public/chat/anchors.mjs';
+import { MOMENT_CARD_TYPES, NOT_MOMENT_CARD_TYPES, anchorOf, collectAnchors, trackGeometry, trackRoom, momentKeyAction, stepTarget, mountMomentTrack } from '../ui/public/chat/moments.mjs';
 import { cardTypeNames } from '../src/core/house-brief.mjs';
 import { RUN_STATES } from '../src/shared/run-model.mjs';
 
@@ -109,7 +109,7 @@ test('anchorOf: failure: a failed reply is a Failed anchor named by the notice, 
 });
 
 test('anchorOf: receipts, files, design cards, notices are not anchors', () => {
-  for (const type of [...NOT_ANCHOR_TYPES, 'something-new']) {
+  for (const type of [...NOT_MOMENT_CARD_TYPES, 'something-new']) {
     for (const state of ['proposed', 'failed']) assert.equal(of(cardItem(card(type, state, { title: 'x' }))), null, `${type} ${state}`);
   }
   assert.equal(of({ kind: 'notice', row: row(), el: node() }), null);
@@ -124,7 +124,7 @@ function declaredCardTypes() {
     for (const rel of readdirSync(`${root}${dir}`, { recursive: true })) {
       const path = `${dir}/${String(rel).replaceAll('\\', '/')}`;
       if (!/\.(mjs|js)$/.test(path) || /\/(node_modules|vendor)\//.test(path)) continue;
-      if (path === 'ui/public/chat/anchors.mjs' || path === 'src/core/house-brief.mjs') continue;
+      if (path === 'ui/public/chat/moments.mjs' || path === 'src/core/house-brief.mjs') continue;
       const text = readFileSync(`${root}${path}`, 'utf8');
       for (const type of cardTypeNames(text)) found.add(type);
       if (text.includes('registerChatCard(')) for (const m of text.matchAll(/\b[A-Z_]+_TYPE = '([\w-]+)'/g)) found.add(m[1]);
@@ -133,10 +133,10 @@ function declaredCardTypes() {
   return [...found].sort();
 }
 
-test('every card type the app declares is marked an anchor or not, once', () => {
-  assert.deepEqual([...ANCHOR_TYPES].filter((type) => NOT_ANCHOR_TYPES.has(type)), [], 'in both lists');
-  assert.deepEqual([...ANCHOR_TYPES, ...NOT_ANCHOR_TYPES].sort(), declaredCardTypes(),
-    'add a new card type to ANCHOR_TYPES or NOT_ANCHOR_TYPES in ui/public/chat/anchors.mjs, and drop a removed one');
+test('every card type the app declares is marked a moment card or not, once', () => {
+  assert.deepEqual([...MOMENT_CARD_TYPES].filter((type) => NOT_MOMENT_CARD_TYPES.has(type)), [], 'in both lists');
+  assert.deepEqual([...MOMENT_CARD_TYPES, ...NOT_MOMENT_CARD_TYPES].sort(), declaredCardTypes(),
+    'add a new card type to MOMENT_CARD_TYPES or NOT_MOMENT_CARD_TYPES in ui/public/chat/moments.mjs, and drop a removed one');
 });
 
 test('anchorOf: declined cards drop off, and so does a "Not now" run proposal', () => {
@@ -192,12 +192,12 @@ test('trackRoom hides at 760px and when the gutter cannot hold it, or the height
   assert.equal(room({ dockTop: 102 + 16 + 8 + 48 }).height, 48);
 });
 
-test('anchorKeyAction: [ and ] only, never in a field or with a modifier', () => {
-  assert.equal(anchorKeyAction({ key: '[' }), 'prev');
-  assert.equal(anchorKeyAction({ key: ']' }), 'next');
-  assert.equal(anchorKeyAction({ key: '[', inField: true }), null);
-  for (const m of ['metaKey', 'ctrlKey', 'altKey']) assert.equal(anchorKeyAction({ key: ']', [m]: true }), null, m);
-  assert.equal(anchorKeyAction({ key: 'a' }), null);
+test('momentKeyAction: [ and ] only, never in a field or with a modifier', () => {
+  assert.equal(momentKeyAction({ key: '[' }), 'prev');
+  assert.equal(momentKeyAction({ key: ']' }), 'next');
+  assert.equal(momentKeyAction({ key: '[', inField: true }), null);
+  for (const m of ['metaKey', 'ctrlKey', 'altKey']) assert.equal(momentKeyAction({ key: ']', [m]: true }), null, m);
+  assert.equal(momentKeyAction({ key: 'a' }), null);
 });
 
 test('stepTarget: from the middle of the view, -1 past either end', () => {
@@ -253,13 +253,13 @@ function rig(offsets = [0, 300, 900], { winWidth = 1200, items = null } = {}) {
   const list = items ? items({ doc, column, rect, top: () => top }) : offsets.map(msg);
   const rafQueue = [];
   const revealed = [];
-  const track = mountAnchorTrack({ doc, win: window, host, scroller, column, dock, items: () => list,
+  const track = mountMomentTrack({ doc, win: window, host, scroller, column, dock, items: () => list,
     reveal: (el) => revealed.push(el), when, now: () => 0, raf: (fn) => rafQueue.push(fn) });
   const flush = () => { while (rafQueue.length) rafQueue.shift()(); };
   const t = { window, doc, host, scroller, column, track, list, layout, observers, rafQueue, revealed, writes, flush,
     scrollTo: (v) => { top = v; }, add: (offset) => { list.push(msg(offset, list.length)); },
-    ticks: () => [...track.el.querySelectorAll('button.chat-anchor')],
-    card: () => track.el.querySelector('.chat-anchor-card'),
+    ticks: () => [...track.el.querySelectorAll('button.chat-moment')],
+    card: () => track.el.querySelector('.chat-moment-card'),
     over: (n) => n.dispatchEvent(new window.Event('pointerover', { bubbles: true })) };
   opened.push(t);
   track.refresh();
@@ -271,15 +271,15 @@ test('the track: a labelled group in the host with a hairline, a hidden band, na
   const t = rig();
   assert.equal(t.track.el.parentNode, t.host);
   assert.deepEqual([t.track.el.className, t.track.el.getAttribute('role'), t.track.el.getAttribute('aria-label'), t.track.el.hidden],
-    ['chat-anchors', 'group', 'Chat anchors', false]);
-  assert.ok(t.track.el.querySelector('.chat-anchors-line'));
-  assert.equal(t.track.el.querySelector('.chat-anchors-band').getAttribute('aria-hidden'), 'true');
+    ['chat-moments', 'group', 'Chat moments', false]);
+  assert.ok(t.track.el.querySelector('.chat-moments-line'));
+  assert.equal(t.track.el.querySelector('.chat-moments-band').getAttribute('aria-hidden'), 'true');
   assert.deepEqual([t.track.el.style.left, t.track.el.style.top, t.track.el.style.height], ['892px', '68px', '536px']);
   const ticks = t.ticks();
   assert.deepEqual(ticks.map((b) => b.getAttribute('aria-label')), ['change 0, Proposed', 'change 1, Proposed', 'change 2, Proposed']);
   assert.deepEqual(ticks.map((b) => [b.type, b.dataset.tone, b.dataset.key]), [['button', 'wait', 'c:c0'], ['button', 'wait', 'c:c1'], ['button', 'wait', 'c:c2']]);
   assert.deepEqual(ticks.map((b) => b.style.top), ['0px', `${Math.round(0.3 * 536)}px`, `${Math.round(0.9 * 536)}px`]);
-  const cards = t.track.el.querySelectorAll('.pp-pop.chat-anchor-card');
+  const cards = t.track.el.querySelectorAll('.pp-pop.chat-moment-card');
   assert.equal(cards.length, 1);
   assert.equal(cards[0].getAttribute('role'), 'tooltip');
   assert.equal(t.track.cardOpen(), false);
@@ -311,12 +311,12 @@ test('hover keeps tick nodes, shows one card level with the tick and to its left
   const card = t.card();
   assert.equal(t.track.cardOpen(), true);
   assert.ok(card.classList.contains('is-open'));
-  assert.equal(card.querySelector('.chat-anchor-name').textContent, 'change 1');
-  assert.equal(card.querySelector('.chat-anchor-line').textContent, 'Proposed');
+  assert.equal(card.querySelector('.chat-moment-name').textContent, 'change 1');
+  assert.equal(card.querySelector('.chat-moment-line').textContent, 'Proposed');
   assert.equal(card.querySelector('.status-dot'), null, 'a proposal has no state mark');
   assert.deepEqual([card.style.left, card.style.top], ['984px', '305px'], 'jsdom gives the card no box of its own');
   t.over(before[2]);
-  assert.equal(card.querySelector('.chat-anchor-name').textContent, 'change 2');
+  assert.equal(card.querySelector('.chat-moment-name').textContent, 'change 2');
   assert.deepEqual(t.ticks(), before, 'the same nodes');
   assert.ok(t.ticks().every((n, i) => n === before[i]));
   t.track.el.dispatchEvent(new t.window.Event('pointerleave'));
@@ -344,7 +344,7 @@ test('the card shows the state mark and reads the line again when it opens', () 
   }) });
   t.list[0].el.firstChild.dataset.text = 'Working · Review';
   t.over(t.ticks()[0]);
-  assert.equal(t.card().querySelector('.chat-anchor-line').textContent, 'Working · Review');
+  assert.equal(t.card().querySelector('.chat-moment-line').textContent, 'Working · Review');
   assert.equal(t.card().querySelector('.status-dot').dataset.state, 'working');
   assert.equal(t.ticks()[0].getAttribute('aria-label'), 'run 0, Working · Review');
 });
@@ -379,7 +379,7 @@ test('roving tabindex: one tab stop, nearest the middle of the view; the arrows 
 
 test('scroll moves only the band', () => {
   const t = rig();
-  const band = () => t.track.el.querySelector('.chat-anchors-band').style;
+  const band = () => t.track.el.querySelector('.chat-moments-band').style;
   const before = t.ticks();
   const html = before.map((b) => `${b.style.top}|${b.getAttribute('aria-label')}`);
   assert.equal(band().top, '0px');
@@ -459,7 +459,7 @@ test('mounts without ResizeObserver or MutationObserver', () => {
   const { window } = new JSDOM('<!doctype html><html><body></body></html>');
   const doc = window.document;
   const div = () => doc.body.appendChild(doc.createElement('div'));
-  const track = mountAnchorTrack({ doc, win: { innerWidth: 1200 }, host: div(), scroller: div(), column: div(), dock: div(),
+  const track = mountMomentTrack({ doc, win: { innerWidth: 1200 }, host: div(), scroller: div(), column: div(), dock: div(),
     items: () => [], reveal() {}, when, now: () => 0, raf: (fn) => fn() });
   track.refresh();
   assert.equal(track.el.hidden, true);
