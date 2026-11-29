@@ -14,6 +14,8 @@
 // track at 521 and under it at 520, the fold "Estimate and what … does" opened by Enter and shut by Space, no sideways
 // scroll; plus not-ready (521, light), a 360px card (light) and the flag off (521, light). Each shot is paired with the
 // stills D-start-first-step-story, D-start-no-story and D-start-no-estimate.
+// An edited Story: 'story-changing' (a pencil clicked, its field focused) and 'story-removed-fill' (a removed part and
+// "Fill in again"), light and dark at 521, plus each in light at 360, beside E-start-story-edit and E-start-story-removed.
 // One live mock run (wf_shape) then waits at the Start ask (care-1), presses Left, clicks "Start requirements" and reads
 // the stored level. Writes the PNGs, effort-line-measure.json and effort-line-proof.md (each start shot paired with its
 // still B-effort-start-{state}-{theme}.png) to SHOTS_DIR.
@@ -432,6 +434,62 @@ for (const [state, cardWidth, theme] of FIRST_CELLS) {
   }
 }
 
+// ---- an edited Story (ui/public/shape/story-edit.mjs): 'story-changing' (a part's pencil clicked, its field focused) and
+// 'story-removed-fill' (a removed part, so the head counts it open and "Fill in again" shows), light and dark at a
+// 521px card, plus each in light at 360px; each beside its still (E-start-story-edit, E-start-story-removed).
+const EDIT_STORY = {
+  'story-changing': storyOf('plain', false),
+  'story-removed-fill': { ...storyOf('plain', false), revision: 2, parts: storyOf('plain', false).parts.filter((p) => p.id !== 'who'),
+    removed: [{ id: 'limits', by: 'refiner' }, { id: 'who', by: 'person' }] },
+};
+const EDIT_STILL = { 'story-changing': 'E-start-story-edit', 'story-removed-fill': 'E-start-story-removed' };
+const EDIT_CELLS = [...THEMES.flatMap((theme) => Object.keys(EDIT_STORY).map((state) => [state, 521, theme])),
+  ...Object.keys(EDIT_STORY).map((state) => [state, 360, 'light'])];
+const EDIT_MEASURE = `(() => {
+  const panel = document.querySelector('#effort-proof .qpanel');
+  const story = panel.querySelector('.care-story');
+  const box = panel.getBoundingClientRect();
+  const inside = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return b.left >= box.left - 0.5 && b.right <= box.right + 0.5; };
+  const field = story.querySelector('input');
+  const fill = [...story.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Fill in again') || null;
+  const headBtn = story.querySelector('button.plan-check-line');
+  const onHead = (() => { if (!fill || !headBtn || headBtn.contains(fill)) return false; const a = fill.getBoundingClientRect(); const b = headBtn.getBoundingClientRect(); return a.top < b.bottom && a.bottom > b.top && a.left >= b.right; })();
+  return { fillOnHead: onHead, field: !!field, fieldName: field?.getAttribute('aria-label') ?? null, fieldFocused: !!field && document.activeElement === field,
+    fieldInside: inside(field), fill: !!fill, fillInside: inside(fill), head: story.querySelector('.plan-fold-text')?.textContent ?? null,
+    scrollWidth: panel.scrollWidth, clientWidth: panel.clientWidth,
+    hostScrollWidth: document.getElementById('effort-proof').scrollWidth, hostClientWidth: document.getElementById('effort-proof').clientWidth };
+})()`;
+const editShots = [];
+await width(WIDE);
+for (const [state, cardWidth, theme] of EDIT_CELLS) {
+  const name = `${state}-${cardWidth}-${theme}`;
+  await ev(`${STORY_MOUNT}(${JSON.stringify(care({ facts: FIRST_FACTS, story: EDIT_STORY[state] }))}, ${cardWidth})`);
+  await setTheme(theme);
+  await waitFor('!!document.querySelector("#effort-proof .care-story")', `${name}: the Story`);
+  await sleep(120);
+  if (cardWidth <= 520) {   // the fold is shut on a narrow card: open it so the rows show
+    await ev('document.querySelector("#effort-proof .care-story button.plan-check-line")?.click(); 0');
+    await sleep(80);
+  }
+  if (state === 'story-changing') {
+    await ev('document.querySelector("#effort-proof .care-story .rd-kv-row button[aria-label^=\'Change: \']").click(); 0');
+    await sleep(80);
+  }
+  const m = await ev(EDIT_MEASURE);
+  results.measures.push({ state, theme, cardWidth, ...m });
+  if (state === 'story-changing') {
+    check(m.field && m.fieldFocused && m.fieldName === 'Who is it for', `${name}: the field is open, focused and named by its label (${m.fieldName})`);
+    check(m.fieldInside === true, `${name}: the field stays inside the card`);
+  } else {
+    check(m.fill && m.fillInside === true, `${name}: "Fill in again" shows inside the card`);
+    check(m.fillOnHead === true, `${name}: "Fill in again" sits at the end of the head line, beside the head`);
+    check(/· 2 open$/.test(m.head || ''), `${name}: the head counts the open parts (${m.head})`);
+  }
+  check(m.scrollWidth === m.clientWidth && m.hostScrollWidth === m.hostClientWidth, `${name}: no sideways scroll`);
+  editShots.push([name, state, cardWidth, theme]);
+  await shot(name);
+}
+
 // ---- the accessibility tree: the radiogroup, each radio after Tab, Left and Right; the read-only line.
 async function axOf(selector) {
   // The node by a fresh object handle: a DOM nodeId goes stale when the fixture repaints.
@@ -523,6 +581,9 @@ const md = ['# Effort line proof', '', `Verdict: ${failed ? `FAIL (${failed})` :
   '', '## The first step', '',
   '| Shot | Card clientWidth | Theme | Still |', '|---|---|---|---|',
   ...firstShots.map(([n, state, w, t]) => `| effort-${n}.png | ${w} | ${t} | ${FIRST_STILL[state] ? `${STILLS ? `${STILLS}/` : ''}${FIRST_STILL[state]}` : '(no still)'} |`),
+  '', '## An edited Story', '',
+  '| Shot | Card clientWidth | Theme | Still |', '|---|---|---|---|',
+  ...editShots.map(([n, state, w, t]) => `| effort-${n}.png | ${w} | ${t} | ${STILLS ? `${STILLS}/` : ''}${EDIT_STILL[state]}-${w <= 520 ? '420-light' : t}.png |`),
   '', 'The sentence and the Effort line\'s upper label, side by side (both state the runs at the picked Effort):', '',
   '| Shot | Sentence | Upper label |', '|---|---|---|',
   ...firstShots.filter(([, state]) => state !== 'flag-off').map(([n, , , , m]) => `| ${n} | ${m.why} | ${m.upper} |`),

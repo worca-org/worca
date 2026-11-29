@@ -1,12 +1,14 @@
 // ui/public/shape/story-fold.mjs — the Story on a feature's first step (flag shaperSmallRuns): the one fold, its head
 // counted by storyHead, one fact row per part Refiner filled in (label, the proposal on two lines, a pencil and an X),
-// the once-only sentence, and the 520px card rule (shut and label above at 520 or less). Read-only: the pencil and the
-// X act from a later step. Every story text is set through textContent and title only.
+// the once-only sentence, "Fill in again" at the end of the head line while a part is open, the status line, and the
+// 520px card rule (shut and label above at 520 or less). The pencil, the X and "Fill in again" act through story-edit.mjs, which also keeps the fold's
+// open state across the repaint an edit causes. Every story text is set through textContent and title only.
 import { buildCheckFold } from './check-row.mjs';
 import { buildFacts, syncFacts } from '../run-page-head.mjs';
 import { icon } from '../icons.mjs';
 import { storyHead } from '../../../src/shared/shape/story.mjs';
 import { NARROW_CARD_MAX, watchCardWidth } from './card-width.mjs';
+import { FILL_LABEL, FILL_TITLE, storyViewState, wireStoryEdits } from './story-edit.mjs';
 
 /** The sentence a person's first story shows, once (`story.intro`). The same in plain and technical wording. */
 export const STORY_INTRO = 'Refiner fills in what your message leaves open; the Refiner switch in the chat composer turns it off.';
@@ -37,22 +39,38 @@ function partRows(doc, story) {
   return kv;
 }
 
-/** `{ el, fit(card) }` for a normalized story. `fit` measures the card once it is attached (its clientWidth): the first
- *  width above 0 sets the open default unless the person has toggled the head, and every width sets `is-narrow`. */
-export function renderStoryFold(doc, story) {
+/** `{ el, fit(card), flushOpen() }` for a normalized story. `edit` = `{ pipelineId, send }` (story-edit.mjs). `fit`
+ *  measures the card once it is attached (its clientWidth): the first width above 0 sets the open default unless the
+ *  person has toggled the head, and every width sets `is-narrow`; then a pending edit result takes the focus. */
+export function renderStoryFold(doc, story, { edit = {} } = {}) {
+  const view = storyViewState(edit.pipelineId);
   const el = doc.createElement('section');
   el.className = 'care-story';
   const head = storyHead(story);
   let line = null;
   let rows = null;
+  let fill = null;
+  if (story.removed.length > 0) {
+    fill = doc.createElement('button');
+    fill.type = 'button';
+    fill.className = 'btn btn-sm btn-quiet care-story-fill';
+    fill.textContent = FILL_LABEL;
+    fill.title = FILL_TITLE;
+  }
   if (story.parts.length) {
     ({ line, rows } = buildCheckFold(doc, story, 'Story', { open: true, text: () => head, rows: (d, s) => [partRows(d, s)] }));
-    el.append(line);
+    // The head line: the fold's head button, then "Fill in again" beside it (a sibling, never inside the button).
+    const headLine = doc.createElement('div');
+    headLine.className = 'care-story-head';
+    headLine.append(line);
+    if (fill) headLine.append(fill);
+    el.append(headLine);
   } else {
-    const p = doc.createElement('p');
-    p.className = 'plan-fold-text';
-    p.textContent = head;
-    el.append(p);
+    const headText = doc.createElement('p');
+    headText.className = 'plan-fold-text';
+    headText.textContent = head;
+    el.append(headText);
+    if (fill) el.append(fill);
   }
   if (story.intro === true) {
     const note = doc.createElement('p');
@@ -61,10 +79,19 @@ export function renderStoryFold(doc, story) {
     el.append(note);
   }
   if (rows) el.append(rows);
+  const status = doc.createElement('p');
+  status.className = 'cap care-story-status';
+  status.setAttribute('role', 'status');
+  el.append(status);
 
-  let toggled = false;
+  let toggled = typeof view.storyOpen === 'boolean';
+  if (line && toggled) {
+    rows.hidden = !view.storyOpen;
+    line.setAttribute('aria-expanded', String(view.storyOpen));
+  }
   let measured = false;
-  if (line) line.addEventListener('click', () => { toggled = true; });
+  if (line) line.addEventListener('click', () => { toggled = true; view.storyOpen = line.getAttribute('aria-expanded') === 'true'; });
+  const edits = wireStoryEdits(doc, el, story, edit);
   const apply = (width) => {
     const narrow = width <= NARROW_CARD_MAX;
     el.classList.toggle('is-narrow', narrow);
@@ -74,6 +101,10 @@ export function renderStoryFold(doc, story) {
     rows.hidden = narrow;
     line.setAttribute('aria-expanded', String(!narrow));
   };
-  const fit = (card) => watchCardWidth(doc, card, apply);
-  return { el, fit };
+  const fit = (card) => {
+    const stop = watchCardWidth(doc, card, apply);
+    edits.focusPending(card);
+    return stop;
+  };
+  return { el, fit, flushOpen: () => edits.flushOpen() };
 }

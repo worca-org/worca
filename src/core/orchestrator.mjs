@@ -43,6 +43,8 @@ import { applyAgreement, pendingAgreement, validateAgreement } from './requireme
 import { checkPlan } from './shape/check.mjs';
 import { clarifyCounts, shapeScoreOf } from './shape/stats.mjs';
 import { readStory, storyLogLine } from './shape/story-read.mjs';
+import { fillStory, storyFillLogLine } from './shape/story-fill.mjs';
+import { changeStoryPart, fillStoryParts, removeStoryPart, storyOpenIds } from '../shared/shape/story-edit.mjs';
 import { careSizeOf, storyReadOutcome, storyRevisionCurrent } from '../shared/shape/story.mjs';
 import { guideRegister } from '../shared/prompt-check/assessment.mjs';
 import { PLAN_ASK_KIND, validatePlanAnswer, validateOutlineAnswer, renderPlanFeedback, SHAPING_FEEDBACK_PREVIEW } from './shape/run.mjs';
@@ -4745,6 +4747,52 @@ export class GraphOrchestrator extends RunHarness {
     return true;
   }
 
+  /** Story edits on the open first step: true while `care-1` is the open ask, Care is unanswered and a story exists. */
+  _storyEditOpen() {
+    const rec = this._shapeRec;
+    return this.pendingQuestion?.id === 'care-1' && !!rec && !rec.care && !!rec.story && !!this._careStartAsk;
+  }
+
+  /** Change, remove or fill on the open first step's story (`base` = the revision the edit was made on). The check and
+   *  the write happen on one tick, before any await, so two edits on one base give one ok and one STORY_STALE. An
+   *  applied edit is stored, then care-1 is re-emitted with the new story, marked `storyEdit` (a repaint, not a new
+   *  ask). A refusal writes nothing and emits nothing. A failed save does not refuse the edit: like every other
+   *  write, _persist warns once in the run log and the next save carries the story. */
+  async applyStoryEdit({ base, edit } = {}) {
+    if (!this._storyEditOpen()) return { ok: false, code: 'STORY_NOT_OPEN' };
+    const rec = this._shapeRec;
+    if (base !== rec.story.revision) return { ok: false, code: 'STORY_STALE' };
+    const kind = edit?.kind;
+    const out = kind === 'change' ? changeStoryPart(rec.story, { id: edit.id, text: edit.text })
+      : kind === 'remove' ? removeStoryPart(rec.story, { id: edit.id })
+        : kind === 'fill' ? fillStoryParts(rec.story, edit.proposals)
+          : { ok: false, code: 'unknown-edit' };
+    if (!out.ok) return { ok: false, code: 'BAD_STORY_EDIT' };
+    if (kind === 'fill' && out.filled === 0) return { ok: false, code: 'STORY_NOTHING_FILLED' };
+    rec.story = out.story;
+    await this._persist();
+    this._emit('question', { id: 'care-1', kind: 'care', care: this._careOf(this._careStartAsk), version: rec.story.revision, storyEdit: true });
+    return { ok: true, story: rec.story, ...(kind === 'fill' ? { filled: out.filled } : {}) };
+  }
+
+  /** Fill in again: one Refiner call for the story's open parts, with the sent `text` and the kept parts quoted. It
+   *  never checks the Refiner switch (the person asked for it); the run's Stop and Pause end the call. The run log gets
+   *  one counts-only line. The proposals commit through applyStoryEdit on the same `base`, so an edit or a pause during
+   *  the call drops them. */
+  async fillStoryEdit({ base, text } = {}) {
+    if (!this._storyEditOpen()) return { ok: false, code: 'STORY_NOT_OPEN' };
+    const story = this._shapeRec.story;
+    if (base !== story.revision) return { ok: false, code: 'STORY_STALE' };
+    const ids = storyOpenIds(story);
+    const result = await fillStory({
+      storyKey: this.pipeline.id, text, kept: story.parts, register: story.register, viewer: this._runStarter(), ids,
+    }, { mock: !!this.claude.mock, signal: AbortSignal.any([this.abort.signal, this.pauseAbort.signal]) });
+    const filled = result.ok ? (fillStoryParts(story, result.proposals).filled || 0) : 0;
+    this._log('orchestrator', 'info', storyFillLogLine(result, { asked: ids.length, filled }));
+    if (!result.ok) return { ok: false, code: 'STORY_FILL_REFUSED', reason: result.reason };
+    return this.applyStoryEdit({ base, edit: { kind: 'fill', proposals: result.proposals } });
+  }
+
   /** The Care ask's payload: with the story, or marked storyNotReady when the read ended without one (While Refiner
    *  reads), else the start as is. */
   _careOf(start) {
@@ -4767,6 +4815,7 @@ export class GraphOrchestrator extends RunHarness {
       fillNotes, effort: shaperSmallRunsOn(), deps: { warn: (m) => this._log('orchestrator', 'warn', m) },
     });
     const validate = careAnswerValidator(start, { effort: shaperSmallRunsOn() });
+    this._careStartAsk = start;   // a story edit re-emits care-1 from this start with the new story
     const raw = await this._enqueueAsk(() => this._ask({ id: 'care-1', kind: 'care', care: this._careOf(start), validate }));
     // answer() hands back the validated record; --yes hands back the raw payload, which passes the validator here.
     const answered = raw && typeof raw === 'object' && typeof raw.position === 'string';

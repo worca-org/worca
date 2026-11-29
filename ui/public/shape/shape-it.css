@@ -729,6 +729,14 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .care-story .rd-kv-v > .btn{flex:none;}
 .care-story .care-story-text{flex:1;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;}
 .care-story .care-story-intro,.care-start > .care-story-missing{margin:0;font-size:var(--fs-meta);color:var(--ink-2);}
+/* An edit (shape/story-edit.mjs): the field takes the proposal's place in its row; "Fill in again" at the right end of
+   the head line; the polite status line is empty until an edit says something. */
+.care-story-head{display:flex;align-items:center;gap:8px;min-width:0;}
+.care-story-head > .plan-check-line{box-sizing:border-box;min-width:0;max-width:100%;padding-right:8px;text-align:left;white-space:normal;}   /* a long counted head wraps on a narrow card */
+.care-story-head > .care-story-fill{flex:none;margin-left:auto;}
+.care-story .care-story-input{flex:1;min-width:0;width:auto;}
+.care-story .care-story-status{margin:0;font-size:var(--fs-meta);color:var(--ink-2);}
+.care-story .care-story-status:empty{display:none;}
 /* The first step says why it is here (shape/proposal.mjs, flag shaperSmallRuns): one body sentence under the title, then
    the Effort row's indicator with its fixed-Effort cap beside it; under it once the card is 520px or less (.is-narrow,
    set from card-width.mjs, the Story fold's rule). */

@@ -71,7 +71,7 @@ export function normalizeStoryReply(raw, { register, text }) {
   };
 }
 
-const MOCK_PROPOSALS = Object.freeze({
+export const MOCK_PROPOSALS = Object.freeze({
   plain: Object.freeze({
     who: 'The people who asked for it', what: 'What the message asks for, working end to end',
     trigger: 'When someone opens it', limits: 'Nothing else changes', done: 'They can use it without help',
@@ -121,19 +121,18 @@ export function _setStoryReadForTest(o) {
   testTimeoutMs = Number.isInteger(o?.timeoutMs) && o.timeoutMs > 0 ? o.timeoutMs : null;
 }
 
-const reading = new Set();   // storyKey of every read in flight: one read per Story
+const reading = new Set();   // storyKey of every read or fill in flight: one Refiner call per Story
 
 /**
- * One Refiner read of `text` for the Story `storyKey`. Never throws.
- * @returns {Promise<{ok:true, story:object|null}|{ok:false, reason:string}>}
+ * The gates and the call every Refiner call on a Story goes through, in order: one call per Story (busy), the cost
+ * limit, the Guide job's model, the viewer's Guide rate, then runGuideCall (its cost recorded as a guide utility row)
+ * and the reply's first JSON object. Never throws.
+ * @returns {Promise<{ok:true, reply:object}|{ok:false, reason:string}>}
  */
-export async function readStory({ storyKey, text, register, viewer }, {
-  run, mock = false, pickModel = guideCheckModel, budget = budgetStatus, call = runGuideCall,
+export async function gatedStoryCall(storyKey, viewer, promptPair, {
+  run, mock = false, mockRun = storyMockRun, pickModel = guideCheckModel, budget = budgetStatus, call = runGuideCall,
   timeoutMs = testTimeoutMs ?? REFINER_TIMEOUT_MS, signal,
 } = {}) {
-  const t = String(text ?? '');
-  if (t.length > GUIDE_PROMPT_MAX) return { ok: false, reason: 'too long' };
-  if (signal?.aborted) return { ok: false, reason: 'aborted' };
   const key = String(storyKey);
   if (reading.has(key)) return { ok: false, reason: 'busy' };
   reading.add(key);
@@ -145,20 +144,37 @@ export async function readStory({ storyKey, text, register, viewer }, {
     try { picked = await pickModel(); } catch { picked = null; }
     if (!picked?.model) return { ok: false, reason: 'no model' };
     if (!allowGuideCall(viewer || 'local')) return { ok: false, reason: 'rate limited' };
-    const reg = regOf(register);
-    const r = await call(storyReadPrompt({ text: t, register: reg }), {
+    const r = await call(promptPair, {
       model: picked.model, effort: picked.effort, signal, timeoutMs, run,
-      mock: storyMockRun, forceMock: !!mock,
-      onCost: (c) => { try { recordUtilityCost('guide', c); } catch { /* a ledger failure never fails the read */ } },
+      mock: mockRun, forceMock: !!mock,
+      onCost: (c) => { try { recordUtilityCost('guide', c); } catch { /* a ledger failure never fails the call */ } },
     });
     if (!r?.ok) return { ok: false, reason: r?.reason || 'model call failed' };
     const parsed = parseCheckReply(r.reply);
     if (!parsed) return { ok: false, reason: 'unreadable reply' };
-    return { ok: true, story: storyFromRead(normalizeStoryReply(parsed, { register: reg, text: t })) };
+    return { ok: true, reply: parsed };
   } catch {
     return { ok: false, reason: 'model call failed' };
   } finally {
     reading.delete(key);
+  }
+}
+
+/**
+ * One Refiner read of `text` for the Story `storyKey`. Never throws.
+ * @returns {Promise<{ok:true, story:object|null}|{ok:false, reason:string}>}
+ */
+export async function readStory({ storyKey, text, register, viewer }, deps = {}) {
+  const t = String(text ?? '');
+  if (t.length > GUIDE_PROMPT_MAX) return { ok: false, reason: 'too long' };
+  if (deps.signal?.aborted) return { ok: false, reason: 'aborted' };
+  const reg = regOf(register);
+  const got = await gatedStoryCall(storyKey, viewer, storyReadPrompt({ text: t, register: reg }), { ...deps, mockRun: storyMockRun });
+  if (!got.ok) return got;
+  try {
+    return { ok: true, story: storyFromRead(normalizeStoryReply(got.reply, { register: reg, text: t })) };
+  } catch {
+    return { ok: false, reason: 'model call failed' };
   }
 }
 

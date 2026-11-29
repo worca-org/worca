@@ -648,7 +648,12 @@ a slice), nothing is read. The run log holds only a count or a reason, never the
 **Story on the card.** When Refiner kept a story, the first step shows it as a fold called the Story, under the step
 head and above the facts. Its head counts the parts, as in "Story · Refiner filled in 3 parts your message left open
 · 1 open". Each part is one row: its label, Refiner's proposal on two lines (the whole text in its tooltip), and two
-buttons, Change and Remove, that do nothing yet; a later step makes them act. The fold is open, and shut when the card
+buttons, Change and Remove. Change turns the proposal into a field in its row: Enter saves your text (counted as "changed
+by you"), Escape leaves it as it was, and clicking elsewhere keeps the field and what you typed without saving. Remove
+makes the part open, and the head counts it ("· 1 open"); a part you wrote loses its text. While a part is open, Fill in
+again asks Refiner once for the open parts only, from your message and the parts you kept, also with the Refiner switch
+off. A change or a removal calls no model. Start requirements with a changed field open saves that change first. Only
+the person who started the run can change its story. The fold is open, and shut when the card
 is 520 px wide or less, where each label sits above its proposal. With a story the step reads "Your turn: check the
 story and start", and the feature card "Check the story and start". The first story you ever get adds one sentence
 under the head, once: Refiner fills in what your message leaves open, and the Refiner switch in the chat composer

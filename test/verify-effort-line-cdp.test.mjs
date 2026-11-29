@@ -116,3 +116,15 @@ test('it holds the first step against its three stills, and no longer lists the 
   for (const still of ['D-start-first-step-story', 'D-start-no-story', 'D-start-no-estimate']) assert.ok(src.includes(still), still);
   assert.doesNotMatch(src, /The Size row keeps/);
 });
+
+// Change, remove and Fill in again on the Story: the two states of an edited Story, each beside its still.
+test('it shoots a part being changed and a removed part with Fill in again, each beside its still', () => {
+  const src = source();
+  for (const state of ['story-changing', 'story-removed-fill']) {
+    assert.match(src, new RegExp(`['"\`]${state}['"\`]`), `state ${state}`);
+  }
+  for (const still of ['E-start-story-edit', 'E-start-story-removed']) assert.ok(src.includes(still), still);
+  assert.match(src, /Fill in again/, 'the removed state names its button');
+  assert.match(src, /fillOnHead === true/, 'it checks "Fill in again" sits on the head line');
+});
+

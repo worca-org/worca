@@ -19,6 +19,7 @@ import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
 import { careStepStop, START_FIXED } from '../../../src/shared/shape/step-stops.mjs';
 import { careNotReady, careStory, STORY_NOT_READY } from '../../../src/shared/shape/story.mjs';
 import { renderStoryFold } from './story-fold.mjs';
+import { storyViewState } from './story-edit.mjs';
 import { startWhySentence } from './start-why.mjs';
 import { NARROW_CARD_MAX, watchCardWidth } from './card-width.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
@@ -292,13 +293,16 @@ export function renderCareStart(doc, pq, deps = {}) {
   const names = start.names || {};
   const positions = start.positions || {};
   const history = start.history || {};
-  let sel = pick;
   const el = doc.createElement('div');
   el.className = 'care-start';
   // Slice 9 (D7): a marked run with the flag on (`describe`) words its head and foot from the shared description.
   const desc = deps.describe === true ? describeStop(careStepStop(pq), { plain: deps.plain === true }) : null;
-  // shaperSmallRuns: the story Refiner filled in, drawn read-only under the head (story-fold.mjs).
+  // shaperSmallRuns: the story Refiner filled in, under the head (story-fold.mjs). An edit repaints the step, so the
+  // person's pick and the Estimate fold's state come from the Story's view state (story-edit.mjs).
   const story = flagOn('shaperSmallRuns', doc) ? careStory(pq) : null;
+  const pipelineId = (deps.run && deps.run.pipelineId) || null;
+  const view = story ? storyViewState(pipelineId) : null;
+  let sel = view && CARE_POSITIONS.includes(view.pick) ? view.pick : pick;
   const ownTitle = story ? 'Your turn: check the story and start' : effortOn(doc) ? 'Your turn: pick the effort' : 'Your turn: how much care?';
   el.appendChild(stepHead(doc, desc ? desc.title : deps.title || ownTitle, deps.chip || 'Start'));
   const smallRuns = flagOn('shaperSmallRuns', doc);
@@ -309,7 +313,7 @@ export function renderCareStart(doc, pq, deps = {}) {
     why.className = 'care-why';
     el.appendChild(why);
   }
-  const storyFold = story ? renderStoryFold(doc, story) : null;
+  const storyFold = story ? renderStoryFold(doc, story, { edit: { pipelineId } }) : null;
   if (storyFold) el.appendChild(storyFold.el);
   // While Refiner reads: a read that ended without a story (time limit, a failure, no model) says so where the fold sits.
   else if (flagOn('shaperSmallRuns', doc) && careNotReady(pq)) {
@@ -337,7 +341,7 @@ export function renderCareStart(doc, pq, deps = {}) {
 
   const err = errLine(doc);
   const shownReason = smallRuns ? reason.replace(/, about \d+ requirements\b|\babout \d+ requirements(?:, | )/, '') : reason;
-  const onPick = (p) => { sel = p; paint(); if (picker) picker.update(lineModel()); if (deps.onPick) deps.onPick(p); };
+  const onPick = (p) => { sel = p; if (view) view.pick = p; paint(); if (picker) picker.update(lineModel()); if (deps.onPick) deps.onPick(p); };
   // shaperSmallRuns: the Effort line's picker, Worca's reason in its tooltip. Flag off: today's three-way control and
   // its visible reason line, also for a feature started with the flag.
   let picker = null;
@@ -383,6 +387,10 @@ export function renderCareStart(doc, pq, deps = {}) {
   region.className = 'care-fold-body';
   region.hidden = true;
   fold(foldBtn, region);
+  if (view) {
+    if (view.estimateOpen === true) { region.hidden = false; foldBtn.setAttribute('aria-expanded', 'true'); }
+    foldBtn.addEventListener('click', () => { view.estimateOpen = !region.hidden; });
+  }
   const tableKv = buildFacts(doc, CARE_TABLE.map((r) => [r.key, r.label]));
   region.append(...(foldKv ? [foldKv] : []), tableKv, capOf(doc, CARE_EVERY));
 
@@ -444,14 +452,19 @@ export function renderCareStart(doc, pq, deps = {}) {
     if (picker) picker.setBusy(true);
     return new Promise((resolve) => resolve(deps.submit(payload))).finally(() => { go.disabled = false; if (picker) picker.setBusy(false); });
   } }, err);
+  // A changed field open on the Story is saved first; a refused save keeps the field and does not start.
+  const startRun = async () => {
+    if (storyFold && !(await storyFold.flushOpen())) return;
+    send({ care: { position: sel } });
+  };
   if (desc) {
-    const row = renderStopActions(doc, desc, { onMain: () => send({ care: { position: sel } }) });
+    const row = renderStopActions(doc, desc, { onMain: () => startRun() });
     row.classList.add('qpanel-foot');
     go = row.querySelector('.stopa-main');
     go.classList.add('care-go');
     el.appendChild(row);
   } else {
-    go = ownButton(doc, 'btn-sm btn-primary care-go', 'Start requirements', () => send({ care: { position: sel } }));
+    go = ownButton(doc, 'btn-sm btn-primary care-go', 'Start requirements', () => startRun());
     const foot = doc.createElement('div');
     foot.className = 'qpanel-foot plan-actions';
     foot.appendChild(go);

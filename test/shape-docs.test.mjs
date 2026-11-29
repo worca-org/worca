@@ -1183,7 +1183,7 @@ test('Refiner reads after Send: a paragraph after Refiner says one call before t
 });
 
 // The Story drawn on the first step.
-test('Story on the card: a paragraph after Refiner reads after Send says the fold, its head and rows, the buttons that do nothing yet, the 520px rule, the title and the once-only sentence', () => {
+test('Story on the card: a paragraph after Refiner reads after Send says the fold, its head and rows, Change, Remove and Fill in again, the 520px rule, the title and the once-only sentence', () => {
   const paragraphs = smallParagraphs();
   const reads = paragraphs.findIndex((p) => p.startsWith('**Refiner reads after Send.**'));
   const at = paragraphs.findIndex((p) => p.startsWith('**Story on the card.**'));
@@ -1191,7 +1191,8 @@ test('Story on the card: a paragraph after Refiner reads after Send says the fol
   assert.ok(reads >= 0 && at > reads, 'after **Refiner reads after Send.**');
   const text = flat(paragraphs[at]);
   assert.deepEqual(missing(text, [/\bfold\b/i, 'Story · ', /\brows?\b/i, /\b520\b/, /\bChange\b/, /\bRemove\b/,
-    /\b(?:nothing|not yet|later)\b/i, /check the story and start/i, /\bonce\b|\bfirst\b/i, /\bswitch\b/i]), []);
+    /Fill in again/, /\bEnter\b/, /\bEscape\b/, /check the story and start/i, /\bonce\b|\bfirst\b/i, /\bswitch\b/i]), []);
+  assert.doesNotMatch(text, /do nothing yet|a later step makes them act/i, 'the buttons act now');
   assert.doesNotMatch(text, HOME_PATH);
 });
 

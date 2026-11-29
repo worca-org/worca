@@ -810,3 +810,250 @@ test('with the flag turned off, a first step rebuilt on a resume reads the run\'
     assert.deepEqual(careSized(again), ['medium', 'medium', 8]);
   } finally { process.env.WORCA_FLAGS = 'shaperSmallRuns'; }
 });
+
+// ── Edits on the open first step: change, remove and Fill in again ──────────────────────────────────────────────────
+const MESSAGE_FILL = { proposals: { who: 'Quokkaprop reviewers', limits: '  ' } };
+/** A runner whose first call is the read (REPLY) and whose later calls are fills: `fillReply`, or held when `hold`. */
+function reader({ fillReply = MESSAGE_FILL, hold = false, extra = {} } = {}) {
+  const calls = [];
+  const gates = [];
+  const r = { calls, release: () => { for (const open of gates.splice(0)) open(); } };
+  _setGuideCheckForTest({ pickModel, ...extra, run: (o) => {
+    calls.push(o);
+    if (calls.length === 1) return Promise.resolve({ text: JSON.stringify(REPLY) });
+    if (!hold) return Promise.resolve({ text: JSON.stringify(fillReply) });
+    return new Promise((resolve, reject) => {
+      const safety = setTimeout(() => resolve({ text: JSON.stringify(fillReply) }), 15000);
+      gates.push(() => { clearTimeout(safety); resolve({ text: JSON.stringify(fillReply) }); });
+      o.signal?.addEventListener('abort', () => {
+        clearTimeout(safety);
+        reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      }, { once: true });
+    });
+  } });
+  return r;
+}
+/** A run whose first step stays open with the read story. */
+async function openStory(t, opts = {}) {
+  const h = start({ onCare: () => {}, ...opts });
+  cleanUp(t, h);
+  await waitFor(() => h.cares.length === 1, 55000);   // the edit cases have 60 s: hold under parallel load
+  assert.deepEqual(h.cares[0].care.story, STORY, 'the read story is on the open step');
+  return h;
+}
+/** The engine's edit, failing by name while it is missing. */
+async function apply(h, base, edit) {
+  assert.equal(typeof h.orch.applyStoryEdit, 'function', 'the orchestrator has applyStoryEdit');
+  return h.orch.applyStoryEdit({ base, edit });
+}
+async function fillAgain(h, base, text = MESSAGE) {
+  assert.equal(typeof h.orch.fillStoryEdit, 'function', 'the orchestrator has fillStoryEdit');
+  return h.orch.fillStoryEdit({ base, text });
+}
+/** The re-emitted frames of the open step. */
+const repaints = (h) => h.asked.filter((q) => q.storyEdit === true);
+/** Nothing was written: the stored record, the frames and the open ask are as before. */
+async function unchanged(h, act, code) {
+  const stats = statsOf(pidOf(h));
+  const frames = h.asked.length;
+  const open = h.orch.pendingQuestion;
+  const out = await act();
+  assert.deepEqual([out.ok, out.code], [false, code]);
+  assert.deepEqual(statsOf(pidOf(h)), stats, `${code}: shape_stats`);
+  assert.equal(h.asked.length, frames, `${code}: no frame`);
+  assert.equal(h.orch.pendingQuestion, open, `${code}: the open ask`);
+  return out;
+}
+const WHO_GONE = { ...STORY, revision: 2, parts: [STORY.parts[1]],
+  removed: [...STORY.removed, { id: 'who', label: plain('who'), by: 'person' }] };
+
+test('R-arch-10: a removal bumps the revision, is stored, and re-emits the open care-1 marked storyEdit with no model call', { timeout: 60000 }, async (t) => {
+  const model = reader();
+  const h = await openStory(t);
+  const first = h.cares[0].q;
+  assert.equal(Object.hasOwn(first, 'storyEdit'), false, 'the first care-1 is no repaint');
+  const careBefore = structuredClone(first.care);
+  const open = h.orch.pendingQuestion;
+  const out = await apply(h, 1, { kind: 'remove', id: 'who' });
+  assert.equal(out.ok, true);
+  assert.deepEqual(out.story, WHO_GONE);
+  assert.deepEqual(statsOf(pidOf(h)).story, WHO_GONE, 'stored: what a reload reads');
+  assert.equal(repaints(h).length, 1);
+  const frame = repaints(h)[0];
+  assert.deepEqual([frame.id, frame.kind, frame.version, frame.storyEdit], ['care-1', 'care', 2, true]);
+  assert.deepEqual(frame.care, { ...careBefore, story: WHO_GONE }, 'the same step, with the new story');
+  assert.deepEqual(h.cares.at(-1).stats.story, WHO_GONE, 'stored before the frame goes out');
+  assert.equal(h.orch.pendingQuestion, open, 'no second pending ask');
+  assert.equal(model.calls.length, 1, 'a removal calls nothing');
+  assert.deepEqual(refinerLines(h).map((e) => e.text), ['Refiner: story with 2 parts, 1 open'], 'a removal writes no log line');
+});
+
+test('R-arch-10: a change is by the person at the next revision, with no model call and no log line', { timeout: 60000 }, async (t) => {
+  const model = reader();
+  const h = await openStory(t);
+  const out = await apply(h, 1, { kind: 'change', id: 'trigger', text: 'Each Friday' });
+  assert.equal(out.ok, true);
+  assert.equal(out.story.revision, 2);
+  assert.deepEqual(out.story.parts[1], { id: 'trigger', label: plain('trigger'), text: 'Each Friday', by: 'person' });
+  assert.deepEqual(statsOf(pidOf(h)).story, out.story);
+  assert.deepEqual(repaints(h).map((q) => [q.version, q.care.story.parts[1].text]), [[2, 'Each Friday']]);
+  assert.equal(model.calls.length, 1);
+  assert.equal(refinerLines(h).length, 1, 'the read\'s line only');
+});
+
+test('R-arch-10: a stale revision, a bad edit and a fill that fills nothing write nothing and send no frame', { timeout: 60000 }, async (t) => {
+  reader();
+  const h = await openStory(t);
+  await unchanged(h, () => apply(h, 2, { kind: 'remove', id: 'who' }), 'STORY_STALE');
+  await unchanged(h, () => apply(h, 0, { kind: 'change', id: 'who', text: 'x' }), 'STORY_STALE');
+  await unchanged(h, () => apply(h, 1, { kind: 'remove', id: 'limits' }), 'BAD_STORY_EDIT');
+  await unchanged(h, () => apply(h, 1, { kind: 'change', id: 'who', text: '   ' }), 'BAD_STORY_EDIT');
+  await unchanged(h, () => apply(h, 1, { kind: 'fill', proposals: { who: 'not open' } }), 'STORY_NOTHING_FILLED');
+});
+
+test('R-arch-10: two edits fired on one revision give one ok and one STORY_STALE', { timeout: 60000 }, async (t) => {
+  reader();
+  const h = await openStory(t);
+  assert.equal(typeof h.orch.applyStoryEdit, 'function', 'the orchestrator has applyStoryEdit');
+  const both = await Promise.all([apply(h, 1, { kind: 'remove', id: 'who' }), apply(h, 1, { kind: 'remove', id: 'trigger' })]);
+  assert.deepEqual(both.map((o) => o.ok), [true, false]);
+  assert.equal(both[1].code, 'STORY_STALE');
+  assert.deepEqual(statsOf(pidOf(h)).story, WHO_GONE);
+  assert.equal(repaints(h).length, 1);
+});
+
+test('an edit before the first step, after Start and after a pause answers STORY_NOT_OPEN and writes nothing', { timeout: 90000 }, async (t) => {
+  // While Refiner still reads: no step, no story.
+  const { h: early, d } = await deafReading(t);
+  const refused = await apply(early, 1, { kind: 'remove', id: 'who' });
+  assert.deepEqual([refused.ok, refused.code], [false, 'STORY_NOT_OPEN']);
+  d.release();
+  await careOpens(early);
+  early.orch.pause();
+  assert.equal((await early.done).status, 'paused');
+  await unchanged(early, () => apply(early, 1, { kind: 'remove', id: 'who' }), 'STORY_NOT_OPEN');
+
+  reader();
+  const h = await openStory(t);
+  assert.equal(h.orch.answer('care-1', { care: { position: 'lean' } }), true);
+  const late = await apply(h, 1, { kind: 'remove', id: 'who' });   // on the same tick as the answer
+  assert.deepEqual([late.ok, late.code], [false, 'STORY_NOT_OPEN']);
+  assert.equal(repaints(h).length, 0);
+  assert.deepEqual(statsOf(pidOf(h)).story, STORY);
+});
+
+test('R-sec-2 (example): a message sent with the switch off produces no Refiner call in the run\'s log, and leaves nothing to fill', { timeout: 60000 }, async (t) => {
+  seedPerson('vic', { guideOn: false, storyIntroSeen: true });
+  const model = reader();
+  const h = start({ onCare: () => {}, shape: withMessage({ text: MESSAGE, role: 'product', reader: 'vic' }) });
+  cleanUp(t, h);
+  await careOpens(h);
+  const out = await fillAgain(h, 1);
+  assert.deepEqual([out.ok, out.code], [false, 'STORY_NOT_OPEN']);
+  assert.equal(model.calls.length, 0, 'no Refiner call');
+  assert.deepEqual(refinerLines(h).map((e) => e.text), ['Refiner: no story (switched off)'], 'the run\'s log names no call');
+});
+
+test('R-qa-5: Fill in again makes one call for the open parts, fills one of two, keeps one open and logs counts only', { timeout: 60000 }, async (t) => {
+  const model = reader();
+  const h = await openStory(t);
+  assert.equal((await apply(h, 1, { kind: 'remove', id: 'who' })).ok, true);
+  assert.equal(model.calls.length, 1);
+  const out = await fillAgain(h, 2);
+  assert.deepEqual([out.ok, out.filled], [true, 1]);
+  assert.equal(model.calls.length, 2, 'exactly one call for one Fill in again');
+  assert.ok(model.calls[1].prompt.includes(quotePromptText(MESSAGE)), 'the sent message, quoted');
+  assert.ok(model.calls[1].prompt.includes(`${plain('trigger')}: Quokkaprop every Monday`), 'with the kept part');
+  const want = { ...STORY, revision: 3, parts: [STORY.parts[1], { id: 'who', label: plain('who'), text: 'Quokkaprop reviewers', by: 'refiner' }] };
+  assert.deepEqual(out.story, want);
+  assert.deepEqual(statsOf(pidOf(h)).story, want);
+  assert.deepEqual(repaints(h).map((q) => q.version), [2, 3]);
+  assert.deepEqual(refinerLines(h).map((e) => e.text), ['Refiner: story with 2 parts, 1 open', 'Refiner: filled 1 of 2 open parts']);
+  assert.doesNotMatch(JSON.stringify(h.logs), MARKERS, 'the run log holds no message or proposal');
+  assert.doesNotMatch(auditOf(pidOf(h)).join('\n'), MARKERS, 'nor the audit trail');
+});
+
+test('R-arch-11: Fill in again works with the starter\'s switch off', { timeout: 60000 }, async (t) => {
+  const model = reader({ fillReply: { proposals: { limits: 'Quokkaprop only theirs' } } });
+  const h = await openStory(t);
+  seedPerson('ana', { guideOn: false, storyIntroSeen: true });
+  t.after(() => seedPerson('ana', { storyIntroSeen: true }));
+  const out = await fillAgain(h, 1);
+  assert.deepEqual([out.ok, out.filled], [true, 1]);
+  assert.equal(model.calls.length, 2);
+});
+
+test('a refused or empty fill leaves the story and the step as they are, and says why in one log line', { timeout: 60000 }, async (t) => {
+  const model = reader({ fillReply: { proposals: {} } });
+  const h = await openStory(t);
+  const nothing = await unchanged(h, () => fillAgain(h, 1), 'STORY_NOTHING_FILLED');
+  assert.equal(nothing.story, undefined);
+  assert.equal(model.calls.length, 2);
+  assert.match(refinerLines(h).at(-1).text, /^Refiner: filled 0 of 1 open parts?$/);
+  await unchanged(h, () => fillAgain(h, 2), 'STORY_STALE');
+  assert.equal(model.calls.length, 2, 'a stale revision calls nothing');
+  // The rate is the run starter's: with it spent the fill is refused.
+  _setGuideCheckForTest({ pickModel, ratePerMin: 1, run: async () => { throw new Error('never called'); } });
+  assert.equal(allowGuideCall('ana'), true);
+  const refused = await unchanged(h, () => fillAgain(h, 1), 'STORY_FILL_REFUSED');
+  assert.equal(refused.reason, 'rate limited');
+  assert.equal(refinerLines(h).at(-1).text, 'Refiner: no fill (rate limited)');
+});
+
+test('R-arch-10: a removal during a slow fill drops the fill\'s proposals as stale', { timeout: 60000 }, async (t) => {
+  const model = reader({ hold: true });
+  const h = await openStory(t);
+  assert.equal(typeof h.orch.fillStoryEdit, 'function', 'the orchestrator has fillStoryEdit');
+  const filling = fillAgain(h, 1);
+  filling.catch(() => {});
+  await waitFor(() => model.calls.length === 2, 5000);
+  assert.equal((await apply(h, 1, { kind: 'remove', id: 'who' })).ok, true);
+  model.release();
+  const out = await filling;
+  assert.deepEqual([out.ok, out.code], [false, 'STORY_STALE']);
+  assert.deepEqual(statsOf(pidOf(h)).story, WHO_GONE, 'nothing of the late answer is written');
+  assert.deepEqual(repaints(h).map((q) => q.version), [2]);
+});
+
+test('R-arch-11: a Pause during a fill aborts its call and writes nothing', { timeout: 60000 }, async (t) => {
+  const model = reader({ hold: true });
+  const h = await openStory(t);
+  assert.equal(typeof h.orch.fillStoryEdit, 'function', 'the orchestrator has fillStoryEdit');
+  const filling = fillAgain(h, 1);
+  filling.catch(() => {});
+  await waitFor(() => model.calls.length === 2, 5000);
+  h.orch.pause();
+  assert.equal(model.calls[1].signal?.aborted, true, 'the run\'s pause signal reaches the call');
+  const out = await filling;
+  assert.equal(out.ok, false);
+  assert.equal((await h.done).status, 'paused');
+  assert.deepEqual(statsOf(pidOf(h)).story, STORY);
+  assert.equal(repaints(h).length, 0);
+});
+
+test('Start after two edits resolves with the chosen Effort and keeps the edited story', { timeout: 90000 }, async (t) => {
+  reader();
+  const h = await openStory(t);
+  assert.equal((await apply(h, 1, { kind: 'remove', id: 'who' })).ok, true);
+  assert.equal((await apply(h, 2, { kind: 'change', id: 'trigger', text: 'Each Friday' })).ok, true);
+  assert.deepEqual(repaints(h).map((q) => q.version), [2, 3]);
+  assert.equal(h.orch.answer('care-1', { care: { position: 'lean' } }), true, 'the one pending ask still takes the answer');
+  await waitFor(() => statsOf(pidOf(h)).care?.position === 'lean');
+  assert.equal(statsOf(pidOf(h)).story.revision, 3);
+});
+
+test('R-arch-10: after a Pause and a Resume the first step asks care-1 again with the edited story and no model call', { timeout: 90000 }, async (t) => {
+  const model = reader();
+  const dir = gitDir('story-edit-resume');
+  const first = start({ onCare: () => {}, projectDir: dir });
+  cleanUp(t, first);
+  await careOpens(first);
+  assert.equal((await apply(first, 1, { kind: 'remove', id: 'who' })).ok, true);
+  first.orch.pause();
+  assert.equal((await first.done).status, 'paused');
+  const again = await resumed(first, dir);
+  assert.equal(again.cares[0].q.id, 'care-1');
+  assert.deepEqual(again.cares[0].care.story, WHO_GONE);
+  assert.equal(Object.hasOwn(again.cares[0].q, 'storyEdit'), false, 'a resumed step is a new ask');
+  assert.equal(model.calls.length, 1);
+});

@@ -1493,3 +1493,15 @@ test('flag off: an ask raised with a Refiner size differs from today\'s only in 
   }
 });
 
+test('the Story on the first step writes its edits to the run\'s own pipeline', async (t) => {
+  const posts = [];
+  const was = globalThis.fetch;
+  t.after(() => { globalThis.fetch = was; });
+  globalThis.fetch = async (url, opts) => { posts.push([String(url), JSON.parse(opts.body)]); return { ok: true, status: 200, json: async () => ({ ok: true, revision: 2 }) }; };
+  const story = { revision: 1, register: 'plain', parts: [{ id: 'who', text: 'Team leads.', by: 'refiner' }], removed: [] };
+  const { panel } = careBody(CARE_PQ({ story }), { run: { pipelineId: 'p-wired-run' } }, FLAG);
+  click(panel.querySelector('.care-story button[aria-label^="Remove: "]'));
+  await settle();
+  assert.deepEqual(posts, [['/api/shape/pipelines/p-wired-run/story', { revision: 1, action: 'remove', id: 'who' }]]);
+});
+

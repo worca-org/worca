@@ -1,5 +1,5 @@
 // test/ui-shape-story-fold.test.mjs — the Story fold on a feature's first step (ui/public/shape/story-fold.mjs, flag
-// shaperSmallRuns): the counted head, one row per kept part with its pencil and X, model text as plain text only, the
+// shaperSmallRuns): the counted head, one row per kept part with its pencil and X, "Fill in again", model text as plain text only, the
 // once-only sentence, and the 520px card rule. A pure module in its own JSDOM, no app boot.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -114,13 +114,20 @@ test('R-qa-1: each row has a pencil "Change: {label}" and an X "Remove: {label}"
   }
 });
 
-test('read-only in this step: a click on a pencil or an X changes nothing', async () => {
-  const f = await mount();
-  const buttons = f.rows().flatMap((r) => [...r.querySelectorAll('button')]);
-  assert.equal(buttons.length, 4);
-  const before = f.card.innerHTML;
-  for (const b of buttons) click(b);
-  assert.equal(f.card.innerHTML, before);
+test('a pencil opens a field in its row; an X calls send with a removal of that part', async () => {
+  const { renderStoryFold } = await foldModule();
+  const sent = [];
+  const dom = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>');
+  const doc = dom.window.document;
+  const view = renderStoryFold(doc, STORY(), { edit: { pipelineId: 'p-fold', send: async (...a) => { sent.push(a); return { ok: true }; } } });
+  doc.body.appendChild(view.el);
+  const row = (id) => view.el.querySelector(`.rd-kv-row[data-fact="${id}"]`);
+  click(row('who').querySelector(`button[aria-label="Change: ${L.who}"]`));
+  assert.equal(row('who').querySelector('input')?.value, 'Team leads.');
+  assert.equal(sent.length, 0, 'opening a field sends nothing');
+  click(row('trigger').querySelector(`button[aria-label="Remove: ${L.trigger}"]`));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(sent.map((a) => a.slice(0, 2)), [['p-fold', { revision: 1, action: 'remove', id: 'trigger' }]]);
 });
 
 test('R-sec-1 (example): a proposal "<img src=x onerror=alert(1)>" shows those characters in the row and its tooltip, and makes no img', async () => {
@@ -132,11 +139,13 @@ test('R-sec-1 (example): a proposal "<img src=x onerror=alert(1)>" shows those c
   assert.equal(f.doc.querySelector('[onerror]'), null);
 });
 
-test('R-sec-1: the fold writes no markup from strings', async () => {
+test('R-sec-1: the fold and its edits write no markup from strings', async () => {
   await foldModule();
-  const src = readFileSync(new URL('../ui/public/shape/story-fold.mjs', import.meta.url), 'utf8');
-  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
-  assert.doesNotMatch(code, /\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b/);
+  for (const file of ['story-fold.mjs', 'story-edit.mjs']) {
+    const src = readFileSync(new URL(`../ui/public/shape/${file}`, import.meta.url), 'utf8');
+    const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
+    assert.doesNotMatch(code, /\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b/, file);
+  }
 });
 
 test('R-ux-4 (example): a long proposal is whole in the row and its tooltip', async () => {
@@ -248,10 +257,11 @@ test('R-ux-5: a story without intro shows no sentence', async () => {
 });
 
 // ── every part removed ────────────────────────────────────────────────────────────────────────────────────────────
-test('with every part removed the head is a plain line: no button, chevron, expanded state or rows', async () => {
+test('with every part removed the head is a plain line with "Fill in again" alone: no chevron, expanded state or rows', async () => {
   const f = await mount(ALL_GONE());
   assert.equal(f.el.querySelector('p.plan-fold-text')?.textContent, 'Story · no parts filled in · 2 open');
-  for (const sel of ['button', '[aria-expanded]', '.plan-chev', '.plan-checks', '.rd-kv-row']) assert.equal(f.el.querySelector(sel), null, sel);
+  assert.deepEqual([...f.el.querySelectorAll('button')].map((b) => b.textContent.trim()), ['Fill in again']);
+  for (const sel of ['[aria-expanded]', '.plan-chev', '.plan-checks', '.rd-kv-row']) assert.equal(f.el.querySelector(sel), null, sel);
 });
 
 test('with every part removed the card width still marks the Story narrow, and the sentence still shows', async () => {
