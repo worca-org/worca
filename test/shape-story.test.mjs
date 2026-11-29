@@ -356,3 +356,53 @@ test('careSizeOf never throws, and makes up no size for a run that has none', as
     assert.equal(careSizeOf(input) ?? null, null, JSON.stringify(input));
   }
 });
+
+// ── The hand-over: the receipt's words and the Decisions tab's story rows ───────────────────────────────────────────
+/** Four open parts at Start: "who" changed by the person, "done" removed: 3 kept, 1 changed, 1 open. */
+const HANDED = () => kept([part('who', 'Only me.', 'person'), part('what', 'A digest.'), part('trigger', 'Mondays.')],
+  [gone('done', 'person')], { revision: 3 });
+const FOUR = () => kept([part('who', 'Team leads.'), part('what', 'A digest.'), part('trigger', 'Mondays.'), part('done', 'It arrives.')]);
+const NO_STORY = [null, undefined, 5, 'story', [], {}, { revision: 1, parts: [], removed: [] },
+  { revision: 0, register: 'technical', parts: [{ id: 'who', text: 'x', by: 'refiner' }] },
+  { revision: 1, register: 'technical', parts: [{ id: 'budget', text: 'x', by: 'refiner' }] }];
+
+test('R-po-6 storyReceiptLine: 4 parts, 1 changed, 1 removed returns "Story: 3 parts, 1 changed by you, 1 open"', async () => {
+  const line = await exported('storyReceiptLine');
+  assert.equal(line(HANDED()), 'Story: 3 parts, 1 changed by you, 1 open');
+});
+
+test('R-po-6 storyReceiptLine: a clause with count 0 is left out: "Story: 4 parts", "Story: 1 part", "Story: 2 open"', async () => {
+  const line = await exported('storyReceiptLine');
+  assert.equal(line(FOUR()), 'Story: 4 parts');
+  assert.equal(line(kept([part('who', 'Team leads.')])), 'Story: 1 part');
+  assert.equal(line(kept([], [gone('who'), gone('done', 'person')])), 'Story: 2 open', 'a removal is open only, never changed');
+  assert.equal(line(kept([part('who', 'Only me.', 'person'), part('what', 'Mine.', 'person')])), 'Story: 2 parts, 2 changed by you');
+  assert.equal(line(kept([part('who', 'Team leads.')], [gone('limits')])), 'Story: 1 part, 1 open');
+});
+
+test('storyReceiptLine is empty for a record that is no story, and counts only what a story may hold', async () => {
+  const line = await exported('storyReceiptLine');
+  for (const raw of NO_STORY) assert.equal(line(raw), '', JSON.stringify(raw));
+  assert.equal(line(kept([part('who', 'Team leads.'), { id: 'budget', text: 'x', by: 'refiner' }, { id: 'what', text: 'x', by: 'admin' }])),
+    'Story: 1 part');
+});
+
+test('R-po-6 storyRecordDetail lists each kept part with by Refiner or by you, in stored order, then each open point', async () => {
+  const detail = await exported('storyRecordDetail');
+  const story = kept([part('trigger', 'Mondays.'), part('who', 'Only me.', 'person')],
+    [gone('done', 'person'), gone('limits')], { revision: 3 });
+  const got = detail(story);
+  assert.equal(got.length, 4, JSON.stringify(got));
+  assert.deepEqual(got.slice(0, 2), [`${L.trigger}: Mondays. · by Refiner`, `${L.who}: Only me. · by you`]);
+  // The open points keep their stored order too, each named by its label with who left it open in words.
+  assert.ok(got[2].startsWith(L.done) && got[2].endsWith('open · removed by you'), got[2]);
+  assert.ok(got[3].startsWith(L.limits) && got[3].endsWith('open · Refiner left it open'), got[3]);
+});
+
+test('storyRecordDetail keeps a part\'s text as it is, reads the plain labels, and is [] for no story', async () => {
+  const detail = await exported('storyRecordDetail');
+  const markup = '<img src=x onerror=alert(1)>';
+  assert.deepEqual(detail(kept([part('who', markup, 'refiner', 'plain')], [], { register: 'plain' })),
+    [`${GUIDE_CHECK_LABELS.plain.who}: ${markup} · by Refiner`]);
+  for (const raw of NO_STORY) assert.deepEqual(detail(raw), [], JSON.stringify(raw));
+});

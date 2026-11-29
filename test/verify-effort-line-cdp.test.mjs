@@ -158,3 +158,19 @@ test('it reads the sentence\'s role and live name, Start\'s state, and finds the
   assert.match(src, /Page\.bringToFront/);
   assert.match(src, /activeElement[^\n]{0,120}care-go/, 'document.activeElement is .care-go');
 });
+
+// The story at Start: the receipt and the Decisions tab's story rows, read by a screen reader in order.
+test('the proof lists the story-receipt and story-decisions states in light and dark, at 1280px and 360px light, and reads their accessibility tree', () => {
+  const src = source();
+  for (const state of ['story-receipt', 'story-decisions']) {
+    assert.match(src, new RegExp(`['"\`]${state}['"\`]`), `state ${state}`);
+    // Each state's cells: 1280px in both themes and 360px in light.
+    for (const [width, theme] of [['(?:WIDE|1280)', 'light'], ['(?:WIDE|1280)', 'dark'], ['(?:NARROW|360)', 'light']]) {
+      assert.match(src, new RegExp(`\\[\\s*['"\`]${state}['"\`],\\s*${width},\\s*['"\`]${theme}['"\`]`), `${state} ${width} ${theme}`);
+    }
+  }
+  assert.match(src, /stepReceipt|chat-rc-receipt/, 'the real receipt');
+  assert.match(src, /paintFeatureDecisions/, 'the real Decisions tab');
+  assert.match(src, /Accessibility\.get(?:Partial|Full)AXTree/);
+  for (const words of ['Story: ', 'by Refiner', 'by you']) assert.ok(src.includes(words), words);
+});

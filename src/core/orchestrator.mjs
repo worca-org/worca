@@ -45,8 +45,8 @@ import { clarifyCounts, shapeScoreOf } from './shape/stats.mjs';
 import { readStory, storyLogLine } from './shape/story-read.mjs';
 import { fillStory, storyFillLogLine, sizeStory, storySizeLogLine } from './shape/story-fill.mjs';
 import { changeStoryPart, fillStoryParts, removeStoryPart, setStorySize, storyOpenIds } from '../shared/shape/story-edit.mjs';
-import { careSizeOf, storyReadOutcome, storyRevisionCurrent } from '../shared/shape/story.mjs';
-import { guideRegister } from '../shared/prompt-check/assessment.mjs';
+import { careSizeOf, normalizeStory, storyReadOutcome, storyRevisionCurrent } from '../shared/shape/story.mjs';
+import { GUIDE_SIZES, guideRegister } from '../shared/prompt-check/assessment.mjs';
 import { PLAN_ASK_KIND, validatePlanAnswer, validateOutlineAnswer, renderPlanFeedback, SHAPING_FEEDBACK_PREVIEW } from './shape/run.mjs';
 import { createSliceFeature, retireFeaturesOf, earlierSliceChanges, featureClarify, featureNotes, featureView, carriedRequirements } from './shape/features.mjs';
 import { changeCaseOf } from '../shared/shape/req-change.mjs';
@@ -84,7 +84,7 @@ import { criteriaCheck, criteriaList, criterionIds, coverageOf, criteriaExamples
 import { normalizeDecisions, conflictDecisions, validateDecisionPicks, decisionClarifications } from '../shared/review/decisions.mjs';
 import { createScheduler, sliceExecutionId, QUIESCENCE_WARNING } from './graph/scheduler.mjs';
 import { sigkillGraceMs } from './engines/spawn.mjs';
-import { runExecution, allocateOutputs, allocateVerdict, readDecomposition, decompositionProblems, CHECKLIST_REVIEWER_KEY, SLICE_PLANNER_KEY, SLICE_SCOPE_AGENT_KEYS, TEST_WRITER_AGENT_KEY, _testing as executorTesting } from './graph/executor.mjs';
+import { runExecution, allocateOutputs, allocateVerdict, readDecomposition, decompositionProblems, CHECKLIST_REVIEWER_KEY, SLICE_PLANNER_KEY, SLICE_SCOPE_AGENT_KEYS, STORY_HANDOVER_KEYS, TEST_WRITER_AGENT_KEY, _testing as executorTesting } from './graph/executor.mjs';
 import { serialQueue, measureCodeCursor, collectStepEvidence, withoutMembers } from './graph/human-evidence.mjs';
 import { estimateStepHours, resolveConstants, sumStepHours } from '../shared/human-estimate.mjs';
 import { diffNumstat } from './git-info.mjs';
@@ -3009,6 +3009,10 @@ export class GraphOrchestrator extends RunHarness {
       if (this.runShape && SLICE_SCOPE_AGENT_KEYS.has(nc.key)) ctx.shapeAgreedIds = await this._shapeAgreedIds(ctx);
       // C1 (D14): every agent node of a run whose slice owns a screen requirement reads the confirmed prototype.
       if (this.runShape?.slice?.outline) { const sp = await this._shapePrototypeCtx(); if (sp) ctx.shapePrototype = sp; }
+      // E6: the agents that write the requirements read the story as Start saved it.
+      if (this.runShape && STORY_HANDOVER_KEYS[shapeRequirementsEligible(this.runShape) ? 'requirements' : 'small'].includes(nc.key)) {
+        const story = this._handoverStory(); if (story) ctx.shapeStory = story;
+      }
       ctx.planConcern = this._planConcernCtx(nc, ctx);
       if (ctx.planConcern && this._planConcernOverridden(planConcernAskId(ctx))) {
         ctx.planConcernOverride = this._planConcernHeld.concern;   // paused during the override re-run (D9): resume as it
@@ -4791,6 +4795,7 @@ export class GraphOrchestrator extends RunHarness {
       else this._storySlot(null);
     }
     const version = rec.story.revision;
+    this._careStoryAt = version;   // set before the save: a Start answered during it must have seen this edit's story
     await this._persist();
     // The new size reaches the start ask and the frame in one tick, after the save: a Start answered during the save
     // is checked against the size its card showed. When a later edit's frame went out during the save, that frame
@@ -4949,7 +4954,7 @@ export class GraphOrchestrator extends RunHarness {
       prompt: this.pipeline?.promptText, size, projectDir: this.projectDir, engine: this.claude.engine || 'claude',
       fillNotes, effort: shaperSmallRunsOn(), deps: { warn: (m) => this._log('orchestrator', 'warn', m) },
     });
-    const validate = careAnswerValidator(start, { effort: shaperSmallRunsOn(), sizedAt: () => this._careSizedAt ?? null });
+    const validate = careAnswerValidator(start, { effort: shaperSmallRunsOn(), sizedAt: () => this._careSizedAt ?? null, storyAt: () => this._careStoryAt ?? null });
     this._careStartAsk = start;   // a story edit re-emits care-1 from this start with the new story
     const raw = await this._enqueueAsk(() => this._ask({ id: 'care-1', kind: 'care', care: this._careOf(start), validate }));
     this._storySlot(null);   // Start ends a re-size or a fill in flight: nothing it answers is written
@@ -4958,11 +4963,28 @@ export class GraphOrchestrator extends RunHarness {
     const out = answered ? { ok: true, payload: raw } : validate(raw);
     if (!out.ok) throw Object.assign(new Error(`invalid ${careLabel(shaperSmallRunsOn())} answer`), { code: 'INVALID_ANSWER', errors: out.errors });
     this._shapeRec.care = out.payload;
+    this._adoptCareSize(out.payload);
     if (!answered && this.pipeline) await appendAudit(this.pipeline.dir, `${careAuditLine(out.payload, { effort: shaperSmallRunsOn() })}.`).catch(() => {});
     await this._adoptCareFill(out.payload.position);
     await this._persist();
     this._checkAbort();
     this._checkPause();
+  }
+
+  /** E6 (D4): the story handed to the roles: the stored story of a marked planning run (not a slice) once Start saved
+   *  Care, with the flag on; else null. Edits are refused once Care is set, so this is the story as Start saw it. */
+  _handoverStory() {
+    const rec = this._shapeRec;
+    if (rec?.smallRuns !== true || !shaperSmallRunsOn() || !rec.care || this.runShape?.slice) return null;
+    return normalizeStory(rec.story);
+  }
+
+  /** E5 (D11): at Start the run's size becomes the size the first step showed (careSizeOf kept it inside the started
+   *  variant), so the slicing step does what the card promised. Only with a story, under _handoverStory's condition. */
+  _adoptCareSize(payload) {
+    const size = payload?.facts?.size;
+    if (!this._handoverStory() || !GUIDE_SIZES.includes(size) || size === this.runShape?.size) return;
+    this.runShape = { ...this.runShape, size };
   }
 
   /** B2 (D13): fill the planning run's Default agents for the chosen Care. Re-resolves with the run overlay and patches

@@ -11,8 +11,9 @@ import { readPrState, readPipelineExtras, readRunResultsById, readClarifyRow, li
 import { projectKey } from '../store.mjs';
 import { sliceBrief, replanBrief } from '../../shared/shape/slices.mjs';
 import { normalizeCare, normalizeRequirementKinds, careOfRow, requirementKindsOf, careRunPlan } from '../../shared/shape/feature-record.mjs';
-import { shaperSmallRunsOn, smallRunsOfFeature, smallRunsOfPipeline, careOfPipeline, careOfFeature, prototypeOfPipeline } from './small-runs.mjs';
+import { shaperSmallRunsOn, smallRunsOfFeature, smallRunsOfPipeline, careOfPipeline, careOfFeature, prototypeOfPipeline, storyOfPipeline, originPipelineOfFeature } from './small-runs.mjs';
 import { prototypeView } from '../../shared/shape/prototype.mjs';
+import { storyReceiptLine, storyRecordDetail } from '../../shared/shape/story.mjs';
 import { planVersionOf, startsFromOf, ownsOf } from '../../shared/shape/run-facts.mjs';
 import { requirementsCheck } from '../../shared/review/requirements-coverage.mjs';
 import { acceptanceGate, ledgerCheck } from '../../shared/shape/acceptance.mjs';
@@ -322,9 +323,12 @@ function smallRunsShip(f, slices, verify) {
   // Slice 17 (D2): the notes answered Later, and whether the last listed PR's forge keeps Ship from editing its body.
   const followUps = on ? followUpsOf(f.outline?.verify) : [];
   const stackedOff = followUps.length > 0 && REST_PR_FORGES.has(forgeOfPrUrl(order.at(-1)?.pr?.url));
+  // E7 (D8): the origin run's story as Start handed it over, for the Decisions tab's Story row.
+  const story = on ? storyOfPipeline(originPipelineOfFeature(f.id)) : null;
   return { ...ledger, care: careOutcome(careOfRow(f), featureFigures(f.id), ledger.met, { effort: on }), base: baseName(f.project_dir, root), order,
     ...(chain ? { along: true } : {}), ...(on ? { newPrs: newPrCount(order) } : {}), ...(carried.length ? { carried } : {}),
-    ...(followUps.length ? { followUps } : {}), ...(stackedOff ? { followUpsStackedOff: true } : {}) };
+    ...(followUps.length ? { followUps } : {}), ...(stackedOff ? { followUpsStackedOff: true } : {}),
+    ...(story ? { story: { line: storyReceiptLine(story), detail: storyRecordDetail(story) } } : {}) };
 }
 
 /** Slice 5 (D4, D5): `shipChain`'s carried runs as Ship shows them, in run order: `by` is the carrier's run index (an

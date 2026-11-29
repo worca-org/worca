@@ -3084,3 +3084,39 @@ test("s16: while the fix row shows, the chat card holds exactly one primary butt
     [['/api/shape/features/feat-1/note-fix-runs', 'POST', { checkAt, notes: ['note-1'] }]]);
   assert.equal(f.$('.chat-rc-ship .ask-shipcard-notes .ask-shipcard-by')?.textContent, 'Fix run 4 added');
 });
+
+// The story's counts on the Start step's receipt: counts only, so no part's text reaches the card.
+test('R-sec-3: a care receipt with a story whose proposal is the img markup shows the counts line, and the card holds 0 img elements', async () => {
+  const markup = '<img src=x onerror=alert(1)>';
+  const part = (id, text, by = 'refiner') => ({ id, label: id, text, by });
+  const pq = { id: 'rc-care-story', kind: 'care', care: { pick: { position: 'thorough', reason: 'r' },
+    story: { revision: 3, register: 'technical', parts: [part('who', markup, 'person'), part('what', 'A digest.'), part('trigger', 'Mondays.')],
+      removed: [{ id: 'done', label: 'done', by: 'person' }] } } };
+  // The Start card's Start posts through its own submit, which notes the receipt (app.js postAnswer).
+  const startStep = (panel, ask, deps) => {
+    const go = panel.ownerDocument.createElement('button');
+    go.type = 'button'; go.className = 'care-go'; go.textContent = 'Start requirements';
+    go.addEventListener('click', () => deps.submit({ care: { position: 'thorough' } }));
+    panel.appendChild(go);
+  };
+  const q = stepStub(pq, startStep);
+  const { card, doc, $ } = mk({ controls: { ...q, answer: () => Promise.resolve(true) } });
+  doc.documentElement.dataset.flags = 'shaperSmallRuns';
+  // stepReceipt takes no document: it reads the page's.
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  globalThis.document = doc;
+  try {
+    card.update(live({ pendingQuestion: pq }));
+    $('.chat-rc-q .care-go').click();
+    await settle();
+    card.update(live());
+    assert.equal($('.chat-rc-receipt').hidden, false, 'the receipt shows');
+    assert.equal($('.chat-rc-receipt summary').textContent, "Effort: Thorough · Worca's pick · Story: 3 parts, 1 changed by you, 1 open");
+    assert.equal(card.el.querySelectorAll('img').length, 0, 'no img element on the card');
+    assert.doesNotMatch(card.el.textContent, /onerror|<img/, 'no part text on the receipt');
+  } finally {
+    forgetAnswer('run-uuid-1', pq.id);
+    if (had) globalThis.document = prev; else delete globalThis.document;
+  }
+});

@@ -1191,3 +1191,37 @@ shipT('R-qa-13 acceptance: an accepted note of check 1 shows no row on the shipp
   assert.ok(labels.includes('Translate the emails'), 'the earlier follow-up is shown');
   assert.ok(!labels.includes(SLOW), 'the earlier accepted note is not');
 }, SMALL_ON);
+
+// ── The story the Decisions tab keeps (ship.smallRuns.story) ────────────────────────────────────────────────────────
+const START_CARE = { position: 'balanced', chosenBy: 'default', worcaPick: 'balanced', reason: 'Worca picks Balanced',
+  facts: { touches: [], requirements: 8, subsystems: [], screens: false, size: 'medium' }, at: '2026-03-01T10:00:00.000Z' };
+const SAVED_STORY = { revision: 3, size: 'medium', register: 'technical',
+  parts: [{ id: 'who', text: '<img src=x onerror=alert(1)>', by: 'person' }, { id: 'what', text: 'A weekly digest.', by: 'refiner' },
+    { id: 'trigger', text: 'Every Monday.', by: 'refiner' }],
+  removed: [{ id: 'done', by: 'person' }] };
+/** A marked feature whose planning run saved `stats`. */
+function storyWorld(stats) {
+  const w = smallWorld();
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true, ...stats }), w.pids[0]);
+  return w;
+}
+
+shipT('R-po-6: flag on: ship.smallRuns.story carries the line and the detail of the planning run\'s story', async () => {
+  const { storyReceiptLine, storyRecordDetail } = await import('../src/shared/shape/story.mjs');
+  const w = storyWorld({ care: START_CARE, story: SAVED_STORY });
+  const sr = (await getFeature(w.f.id)).ship.smallRuns;
+  assert.equal(sr.story?.line, 'Story: 3 parts, 1 changed by you, 1 open');
+  assert.equal(sr.story.detail.length, 4, 'each part and the open point');
+  assert.match(sr.story.detail[0], /: <img src=x onerror=alert\(1\)> · by you$/);
+  assert.deepEqual(sr.story, { line: storyReceiptLine(SAVED_STORY), detail: storyRecordDetail(SAVED_STORY) });
+  // No story, or Start not answered yet: no key.
+  assert.equal('story' in (await getFeature(storyWorld({ care: START_CARE }).f.id)).ship.smallRuns, false, 'no story');
+  assert.equal('story' in (await getFeature(storyWorld({ story: SAVED_STORY }).f.id)).ship.smallRuns, false, 'before Start');
+}, SMALL_ON);
+
+shipT('flag off: ship.smallRuns has no story key', async () => {
+  const w = storyWorld({ care: START_CARE, story: SAVED_STORY });
+  const sr = (await getFeature(w.f.id)).ship.smallRuns;
+  assert.ok(sr.care, 'fixture: a marked feature');
+  assert.equal('story' in sr, false);
+}, { WORCA_FLAGS: undefined });

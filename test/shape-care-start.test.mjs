@@ -7,6 +7,7 @@ import { JSDOM } from 'jsdom';
 import { renderCareStart } from '../ui/public/shape/proposal.mjs';
 import { careStartAsk, careAnswerValidator } from '../src/core/shape/care-start.mjs';
 import { GRAPH_SHAPE_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
+import { NIGHT_ACTOR } from '../src/core/night/config.mjs';
 import { careRecordLine, careFactsOf, worcaCarePick } from '../src/shared/shape/feature-record.mjs';
 // A namespace read, so a missing new export (careStartResized) fails only its own tests.
 import * as CARE_START from '../src/core/shape/care-start.mjs';
@@ -100,6 +101,18 @@ test('careAnswerValidator { sizedAt }: a Start drawn from a frame before the las
   assert.equal(v({ care: { position: 'lean' } }).ok, true, 'an answer without a version is not checked');
   assert.equal(careAnswerValidator(start)({ care: { position: 'lean', version: 1 } }).ok, true, 'no size yet: any version');
   assert.equal(careAnswerValidator(start, { sizedAt: () => 2 })({ care: { position: 'lean', version: 2 } }).ok, true, 'an edit frame\'s own size');
+});
+
+test('careAnswerValidator { storyAt }: a Start drawn from a frame before the last story edit, or with no frame version, is refused in story words; that frame or a later one is recorded', async () => {
+  const start = await ask();
+  const v = careAnswerValidator(start, { storyAt: () => 3 });
+  const refused = { ok: false, errors: [{ field: 'care', message: 'The story changed. Check it, then start.' }] };
+  for (const old of [2, '2.4', 'x']) assert.deepEqual(v({ care: { position: 'lean', version: old } }), refused, String(old));
+  for (const seen of [3, '3.1', 4]) assert.equal(v({ care: { position: 'lean', version: seen } }).ok, true, String(seen));
+  assert.deepEqual(v({ care: { position: 'lean' } }), refused, 'once an edit was sent, an answer without a version is older');
+  assert.equal(careAnswerValidator(start)({ care: { position: 'lean' } }).ok, true, 'no edit yet: an answer without a version is not checked');
+  assert.equal(v({ care: { position: 'lean' } }, { by: NIGHT_ACTOR }).ok, true, 'Away mode renders no card: its answer is not checked');
+  assert.deepEqual(v({ care: { position: 'lean' } }, { by: 'person:x' }), refused, 'any other answerer still is');
 });
 
 // ── Effort in place of Care (R-po-3): the validator's refusal and the receipt of a kept pick ──

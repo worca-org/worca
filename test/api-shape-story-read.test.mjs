@@ -483,6 +483,42 @@ for (const [name, reason, arrange] of [
   }));
 }
 
+// ── A message sent while the first step is open is ordinary: it never changes that card's story ─────────────────────
+test('R-po-6: a chat message sent while the first step is open, with a client story field, leaves the story and its revision unchanged and makes 0 more Refiner calls', on(async () => {
+  const calls = stub();
+  const card = seedCard();
+  await sending(runBody(card), async (ask, runId) => {
+    assert.equal(ask.care.story?.revision, 1, 'a story is shown');
+    const stats = statsOfRun(runId);
+    const forged = { revision: 99, register: 'technical', parts: [{ id: 'who', text: 'Forged', by: 'person' }], removed: [] };
+    const r = await send('POST', `/api/ask/threads/${card.askThreadId}/messages`,
+      { text: 'Also send it on Fridays', model: MODEL, effort: 'medium', context: {}, story: forged });
+    assert.equal(r.status, 202, await r.clone().text());
+    await sleep(500);
+    assert.deepEqual(statsOfRun(runId), stats, 'shape_stats');
+    assert.equal(statsOfRun(runId).story.revision, 1);
+    assert.deepEqual(runs.get(runId).pendingQuestion.care.story, ask.care.story, 'the open step is unchanged');
+    assert.equal((await frameRow(runId)).pendingQuestion.care.story.revision, 1, 'a reload reads the same');
+    assert.equal(calls.length, 1, 'no further Refiner call');
+  });
+}));
+
+test('R-po-6: a Shaper send while the first step is open starts a card with its own story and 1 Refiner call, and the first story\'s revision is unchanged', on(async () => {
+  const calls = stub();
+  await sending(runBody(seedCard()), async (first, firstRun) => {
+    const stats = statsOfRun(firstRun);
+    assert.equal(calls.length, 1);
+    await sending(runBody(seedCard()), async (second, secondRun) => {
+      assert.equal(calls.length, 2, 'exactly 1 more Refiner call');
+      assert.notEqual(runs.get(secondRun).pipelineId, runs.get(firstRun).pipelineId, 'its own run');
+      assert.equal(second.care.story.revision, 1);
+      assert.deepEqual(statsOfRun(secondRun).story, second.care.story, 'its own record');
+    });
+    assert.deepEqual(statsOfRun(firstRun), stats);
+    assert.equal(statsOfRun(firstRun).story.revision, first.care.story.revision);
+  });
+}));
+
 // Last: the spent cost stays in this file's ledger.
 test('with the cost limit reached a send is refused as today, with no Refiner call and no run', on(async () => {
   const calls = stub();

@@ -667,7 +667,9 @@ earlier edit is dropped. A call that fails, hits the 10 s limit or finds no mode
 as they were, with one line in the run log. The Effort you picked stays picked; when you have not picked, Worca's pick
 and its reason follow the new size. A part you changed and then removed counts only as open. A Start clicked on a card drawn before
 the new size reached it is refused with "Refiner sized the feature again. Check the new size, then start.", so the
-saved Effort record always holds the size the card showed. The sentence is a polite
+saved Effort record always holds the size the card showed. A Start clicked on a card drawn before your last change,
+removal or Fill in again reached it is refused with "The story changed. Check it, then start.", so the story handed
+on is the one the card showed. The sentence is a polite
 live region, so a screen reader hears "Sizing again…" and the new size, and also the new run count after an Effort pick.
 
 **While Refiner reads.** While the message is read, the feature's chat card says "Worca is working" with the detail
@@ -692,6 +694,16 @@ requirements.", and the one button is "Start requirements".
 **Quiet composer.** Before you press Send the composer shows nothing from Refiner: no line, no rows and no buttons
 between the field and the bar, and no call to the Refiner model while you type. The field keeps its height, and the
 message you send is your own words, exactly as typed.
+
+**The story reaches the roles.** At Start requirements the story on the first step goes to the agents that write the
+requirements: the drafter, each role reviewer and the requirements refiner in a requirements run, clarify and the
+planner in a small run. Their prompt lists each kept part with its author ("by Refiner" or "by the person") and each
+removed part as an open point, which they are told to ask you about before they write a requirement for it. Each part's
+text is quoted as data, never read as an agreed requirement or an instruction. The receipt reads the Effort line, then
+`Story: 3 parts, 1 changed by you, 1 open`; a clause whose count is zero is left out. The feature's Decisions tab keeps
+a Story row with the same words right after the Effort row; its Show lists each part and who wrote it ("by Refiner",
+"by you"). At Start the run's own size becomes the size the first step showed, so the slicing step does what the card
+said. A chat message you send while the first step is open is an ordinary turn and leaves the story as it is.
 
 ### The card's steps
 

@@ -4,6 +4,7 @@ import { flagEnabled } from '../flags.mjs';
 import { getDb } from '../db.mjs';
 import { CARE_DEFAULT, careOfRow, normalizeStartCare } from '../../shared/shape/feature-record.mjs';
 import { normalizePrototype } from '../../shared/shape/prototype.mjs';
+import { normalizeStory } from '../../shared/shape/story.mjs';
 
 /** Whether Shaper's small runs are on, read fresh on each call (env plus settings). `deps.flagEnabled` is a test seam. */
 export function shaperSmallRunsOn(deps = {}) {
@@ -60,6 +61,17 @@ export function careOfPipeline(pipelineId, deps = {}) {
     const row = (deps.getDb || getDb)().prepare('SELECT shape_stats FROM pipelines WHERE id = ?').get(String(pipelineId));
     const c = row ? normalizeStartCare(JSON.parse(row.shape_stats)?.care) : null;
     return c?.ok ? c.care : null;
+  } catch { return null; }
+}
+
+/** E7: a run's saved story (`shape_stats.story`, normalized), only once Start saved its Care; null for no id (before
+ *  any DB access), no Care, no story or an unreadable row. Never throws. */
+export function storyOfPipeline(pipelineId, deps = {}) {
+  if (!pipelineId) return null;
+  try {
+    const row = (deps.getDb || getDb)().prepare('SELECT shape_stats FROM pipelines WHERE id = ?').get(String(pipelineId));
+    const stats = row ? JSON.parse(row.shape_stats) : null;
+    return normalizeStartCare(stats?.care)?.ok ? normalizeStory(stats.story) : null;
   } catch { return null; }
 }
 

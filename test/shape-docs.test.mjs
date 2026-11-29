@@ -1222,3 +1222,18 @@ test('Sizing again: the Small runs section says each change, removal and Fill in
     /\bpolite\b/i, /screen reader/i]), []);
   assert.doesNotMatch(text, HOME_PATH);
 });
+
+// The story reaches the roles at Start requirements.
+test('The story reaches the roles: a paragraph after Quiet composer says the story reaches the roles, gives the receipt words, names the Decisions Story row and the size at Start', () => {
+  const paragraphs = smallParagraphs();
+  const quiet = paragraphs.findIndex((p) => p.startsWith('**Quiet composer.**'));
+  const at = paragraphs.findIndex((p) => p.startsWith('**The story reaches the roles.**'));
+  assert.ok(at >= 0, 'a "**The story reaches the roles.**" paragraph in the Small runs section');
+  assert.ok(quiet >= 0 && at > quiet, 'after **Quiet composer.**');
+  const text = flat(paragraphs[at]);
+  assert.deepEqual(missing(text, ['Start requirements', /\bRefiner\b/, /\bauthor|\bby (?:Refiner|you|the person)\b/i, /open points?/i,
+    /\bquoted\b/i, /\bdata\b/i, /\bask/i, /\bsmall\b/i, /\bplanner\b/i, /\bclarify\b/i,
+    'Story: ', /\bparts\b/i, /changed by you/i, /left out|leaves? out|\bzero\b|\bonly\b/i, /\bDecisions\b/, /\bStory\b[^.]*\brow\b|\brow\b[^.]*\bStory\b/i,
+    /\bsize\b/i, /\bStart\b/, /\bmessage\b/i, /ordinary/i, /\bstory\b/i]), []);
+  assert.doesNotMatch(text, HOME_PATH);
+});

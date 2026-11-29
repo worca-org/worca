@@ -659,6 +659,95 @@ if (story?.parts?.length) {
 }
 if (sizedRun) await post('/api/stop', { runId: sizedRun });
 
+// ---- the story at Start ('story-receipt', 'story-decisions'): the receipt's counts (the real stepReceipt in the chat
+// card's `details.chat-rc-receipt`) and the Decisions tab's Story row (the real paintFeatureDecisions) with its Show
+// opened, each read by the accessibility tree in order. No still is named: checked against the brief's wording.
+const { storyReceiptLine, storyRecordDetail } = await imp('../src/shared/shape/story.mjs');
+const HANDED = { revision: 3, size: 'large', register: 'technical',
+  parts: [{ id: 'who', text: STORY_TEXTS.who, by: 'refiner' }, { id: 'what', text: STORY_TEXTS.what, by: 'refiner' },
+    { id: 'trigger', text: '<img src=x onerror=alert(1)>', by: 'person' }],
+  removed: [{ id: 'done', by: 'person' }] };
+const HANDED_LINE = 'Story: 3 parts, 1 changed by you, 1 open';
+const HANDED_DETAIL = storyRecordDetail(HANDED);
+const HANDED_CELLS = [['story-receipt', WIDE, 'light'], ['story-receipt', WIDE, 'dark'], ['story-receipt', NARROW, 'light'],
+  ['story-decisions', WIDE, 'light'], ['story-decisions', WIDE, 'dark'], ['story-decisions', NARROW, 'light']];
+const HANDED_MOUNT = `(async (state, story, feature) => {
+  document.getElementById('effort-proof')?.remove();
+  const host = document.createElement('div');
+  host.id = 'effort-proof';
+  host.style.cssText = 'position:fixed;inset:0;z-index:2147483000;overflow:auto;background:var(--bg);padding:24px 12px;';
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'max-width:640px;margin:0 auto;';
+  host.appendChild(wrap); document.body.appendChild(host);
+  if (state === 'story-receipt') {
+    const { stepReceipt } = await import('/shape/step-receipt.mjs');
+    const pq = { id: 'care-1', kind: 'care', care: { pick: { position: 'thorough', reason: 'r' }, story } };
+    const sec = document.createElement('section'); sec.className = 'chat-rc-q'; sec.setAttribute('aria-label', 'Question');
+    const receipt = document.createElement('details'); receipt.className = 'chat-rc-receipt';
+    const sum = document.createElement('summary'); sum.textContent = stepReceipt(pq, { care: { position: 'thorough' } }) || '';
+    receipt.appendChild(sum); sec.appendChild(receipt); wrap.appendChild(sec);
+  } else {
+    const { paintFeatureDecisions } = await import('/shape/feature-view.mjs');
+    const tab = document.createElement('div'); wrap.appendChild(tab);
+    paintFeatureDecisions(document, tab, feature);
+    tab.querySelector('[data-fact="story"] .chat-rc-log-show')?.click();
+  }
+  document.activeElement?.blur?.();
+  return true;
+})`;
+const HANDED_MEASURE = `(() => {
+  const host = document.getElementById('effort-proof');
+  const receipt = host.querySelector('.chat-rc-receipt summary')?.textContent ?? null;
+  const row = host.querySelector('[data-fact="story"]');
+  const labels = [...host.querySelectorAll('.plan-check-label')].map((x) => x.textContent);
+  const detail = row ? [...row.querySelectorAll('.chat-rc-log-detail li')].map((li) => li.textContent) : [];
+  return { receipt, labels, detail, imgs: host.querySelectorAll('img').length, text: host.textContent,
+    hostScrollWidth: host.scrollWidth, hostClientWidth: host.clientWidth };
+})()`;
+const handedFeature = { log: [], ship: { smallRuns: { care: { line: "Effort: Thorough · Worca's pick" },
+  story: { line: storyReceiptLine(HANDED), detail: HANDED_DETAIL } } } };
+const handedShots = [];
+for (const [state, w, theme] of HANDED_CELLS) {
+  const name = `${state}-${w}-${theme}`;
+  await width(w);
+  await ev(`${HANDED_MOUNT}(${JSON.stringify(state)}, ${JSON.stringify(HANDED)}, ${JSON.stringify(handedFeature)})`);
+  await setTheme(theme);
+  await sleep(120);
+  const m = await ev(HANDED_MEASURE);
+  results.measures.push({ state, theme, width: w, ...m, text: undefined });
+  check(m.imgs === 0, `${name}: 0 img elements`);
+  check(m.hostScrollWidth === m.hostClientWidth, `${name}: no sideways scroll`);
+  if (state === 'story-receipt') {
+    check(m.receipt === `Effort: Thorough · Worca's pick · ${HANDED_LINE}`, `${name}: the receipt reads the Effort line, then "${HANDED_LINE}" (${m.receipt})`);
+    check(!/onerror|<img/.test(m.text), `${name}: counts only, no part's text`);
+    const ax = await axOf('#effort-proof .chat-rc-receipt summary');
+    results.ax[name] = ax;
+    check((ax?.name || '').endsWith(HANDED_LINE), `${name}: a screen reader reads the receipt with the story's counts (${ax?.name})`);
+  } else {
+    check(m.labels[0]?.startsWith('Effort: ') && m.labels[1] === HANDED_LINE, `${name}: the Story row follows Effort (${m.labels.slice(0, 2).join(' | ')})`);
+    check(JSON.stringify(m.detail) === JSON.stringify(HANDED_DETAIL), `${name}: Show lists each part with by Refiner or by you, then the open point`);
+    check(m.text.includes('<img src=x onerror=alert(1)>'), `${name}: the markup shows as characters`);
+    // What a screen reader reads, in tree order: the page's text nodes, from the accessibility tree.
+    const { nodes } = await cdp('Accessibility.getFullAXTree');
+    const byId = new Map(nodes.map((n) => [n.nodeId, n]));
+    const read = [];
+    const walk = (n) => {
+      if (!n) return;
+      if (n.role?.value === 'StaticText' && !n.ignored) read.push(n.name?.value || '');
+      for (const c of n.childIds || []) walk(byId.get(c));
+    };
+    walk(nodes.find((n) => !n.parentId));
+    const want = [handedFeature.ship.smallRuns.care.line, HANDED_LINE, ...HANDED_DETAIL];
+    const at = want.map((t) => read.indexOf(t));
+    results.ax[name] = { at };
+    check(at.every((i, k) => i >= 0 && (k === 0 || i > at[k - 1])) && HANDED_DETAIL.some((d) => d.endsWith('by Refiner'))
+      && HANDED_DETAIL.some((d) => d.endsWith('by you')),
+    `${name}: read in order: Effort, the Story line, then each part with its author in words`);
+  }
+  handedShots.push([name, state, w, theme]);
+  await shot(name);
+}
+
 check(errors.length === 0, `no page exceptions (${errors.slice(0, 3).join(' | ')})`);
 
 // ---- the proof: each start shot beside its still.
@@ -688,6 +777,9 @@ const md = ['# Effort line proof', '', `Verdict: ${failed ? `FAIL (${failed})` :
   '', '## Sized again', '', 'no still named: checked against the brief\'s wording.', '',
   '| Shot | State | Theme |', '|---|---|---|',
   ...sizedShots.map(([n, state, t]) => `| effort-${n}.png | ${state} | ${t} |`),
+  '', '## The story at Start', '', 'no still named: checked against the brief\'s wording.', '',
+  '| Shot | State | Width | Theme |', '|---|---|---|---|',
+  ...handedShots.map(([n, state, w, t]) => `| effort-${n}.png | ${state} | ${w} | ${t} |`),
   '', 'The sentence and the Effort line\'s upper label, side by side (both state the runs at the picked Effort):', '',
   '| Shot | Sentence | Upper label |', '|---|---|---|',
   ...firstShots.filter(([, state]) => state !== 'flag-off').map(([n, , , , m]) => `| ${n} | ${m.why} | ${m.upper} |`),

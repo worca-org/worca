@@ -8,6 +8,7 @@ import { figuresByCare, NOT_ENOUGH_HISTORY } from './measure.mjs';
 import { resolveRoleModel } from '../model-roles.mjs';
 import { utilityModelFor } from '../settings-cascade.mjs';
 import { listModels } from '../config.mjs';
+import { NIGHT_ACTOR } from '../night/config.mjs';
 
 const CARE_REFUSED = Object.freeze([{ field: 'care', message: 'Care must be Lean, Balanced or Thorough.' }]);
 const KEPT_TEXT = Object.freeze({ run: 'your picks for this run are kept for', project: "your project's picks are kept for", slot: 'your step models are kept for' });
@@ -101,6 +102,7 @@ export function careStartResized(start, { prompt, size, deps = {} } = {}) {
 }
 
 const SIZE_CHANGED = Object.freeze([{ field: 'care', message: 'Refiner sized the feature again. Check the new size, then start.' }]);
+const STORY_CHANGED = Object.freeze([{ field: 'care', message: 'The story changed. Check it, then start.' }]);
 
 /** A care-1 frame version (`3`, or `"3.2"` for a later frame on revision 3) as `[revision, n]`; null when it is neither. */
 function frameVersionOf(v) {
@@ -121,14 +123,18 @@ export function careFrameBefore(seen, sized) {
 /** The `validate` of a Care ask: only `payload.care.position` is read from the client; who chose it, Worca's pick, the
  *  reason and the facts come from the ask the server raised. `sizedAt()` is the version of the frame that last carried
  *  a new size (null before any): an answer whose `payload.care.version` (the frame its card rendered) is older is
- *  refused, so a Start never records a size its card did not show. An answer without a version is not checked.
- *  `now` is a test seam; `effort` words the refusal "Effort". */
-export function careAnswerValidator(start, { now = () => new Date(), effort = false, sizedAt = () => null } = {}) {
-  return (payload) => {
+ *  refused, so a Start never records a size its card did not show. `storyAt()` is the version of the last story edit's
+ *  frame: an older answer is refused too, so a Start never hands over a story its card did not show; once an edit was
+ *  sent, an answer without a version counts as older. Before any edit, an answer without a version is not checked.
+ *  Away mode's answer (`by` NIGHT_ACTOR) renders no card, so the story check does not apply to it: it starts from the
+ *  stored story. `now` is a test seam; `effort` words the refusal "Effort". */
+export function careAnswerValidator(start, { now = () => new Date(), effort = false, sizedAt = () => null, storyAt = () => null } = {}) {
+  return (payload, { by } = {}) => {
     const care = payload && typeof payload === 'object' && payload.care && typeof payload.care === 'object' ? payload.care : null;
     const position = care ? care.position : null;
     if (!CARE_POSITIONS.includes(position)) return { ok: false, errors: CARE_REFUSED.map((e) => ({ ...e, ...(effort ? { message: `${careLabel(true)} must be Lean, Balanced or Thorough.` } : {}) })) };
     if (care.version !== undefined && careFrameBefore(care.version, sizedAt())) return { ok: false, errors: SIZE_CHANGED.map((e) => ({ ...e })) };
+    if (by !== NIGHT_ACTOR && careFrameBefore(care.version, storyAt())) return { ok: false, errors: STORY_CHANGED.map((e) => ({ ...e })) };
     const worcaPick = start?.pick?.position ?? null;
     return { ok: true, payload: {
       position, chosenBy: position === worcaPick ? 'default' : 'person', worcaPick,

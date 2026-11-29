@@ -89,12 +89,44 @@ export function normalizeStory(raw) {
 export function storyHead(raw) {
   const story = normalizeStory(raw);
   if (!story) return '';
-  const k = story.parts.length;
-  const c = story.parts.filter((p) => p.by === STORY_BY.person).length;
-  const o = story.removed.length;
+  const { k, c, o } = storyCounts(story);
   if (k === 0) return `Story · no parts filled in · ${o} open`;
   return `Story · Refiner filled in ${k} ${k === 1 ? 'part' : 'parts'} your message left open`
     + (c > 0 ? ` · ${c} changed by you` : '') + (o > 0 ? ` · ${o} open` : '');
+}
+
+/** A normalized story's counts: k parts kept, c of them changed by the person, o open (removed). */
+function storyCounts(story) {
+  return { k: story.parts.length, c: story.parts.filter((p) => p.by === STORY_BY.person).length, o: story.removed.length };
+}
+
+/** The receipt's words for the story at Start: `Story: ` and the non-zero clauses of k parts, c changed by you and o
+ *  open. '' for a record that is no story. Never throws. */
+export function storyReceiptLine(raw) {
+  try {
+    const story = normalizeStory(raw);
+    if (!story) return '';
+    const { k, c, o } = storyCounts(story);
+    const clauses = [k > 0 ? `${k} ${k === 1 ? 'part' : 'parts'}` : '', c > 0 ? `${c} changed by you` : '', o > 0 ? `${o} open` : ''];
+    return `Story: ${clauses.filter(Boolean).join(', ')}`;
+  } catch {
+    return '';
+  }
+}
+
+/** The Decisions tab's story rows: one per kept part in stored order (`label: text · by Refiner|by you`), then one per
+ *  open point with who left it open in words. [] for a record that is no story. Never throws. */
+export function storyRecordDetail(raw) {
+  try {
+    const story = normalizeStory(raw);
+    if (!story) return [];
+    return [
+      ...story.parts.map((p) => `${p.label}: ${p.text} · ${p.by === STORY_BY.person ? 'by you' : 'by Refiner'}`),
+      ...story.removed.map((r) => `${r.label}: ${r.by === STORY_BY.person ? 'open · removed by you' : 'open · Refiner left it open'}`),
+    ];
+  } catch {
+    return [];
+  }
 }
 
 /** The story a Start (`care`) ask carries, normalized, or null. Reads no flag; each caller pairs it with its own. */
