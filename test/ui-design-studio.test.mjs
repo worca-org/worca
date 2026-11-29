@@ -35,7 +35,7 @@ const ROW = { id: BID, designId: DID, round: 1, kind: 'first', status: 'building
  *   (or with none) the post gets the 201.
  */
 function rig({ detail = DETAIL, detailStatus, createChat, promptAnswers = [], confirmAnswers = [], pictures, attach = true, designId = DID, start = false, setComposer, onCards,
-  list = [], limits, all = false, onAll, images, creates = [] } = {}) {
+  list = [], limits, all = false, onAll, images, creates = [], designs, onSwitch } = {}) {
   const clock = fakeClock();
   const dom = trackDom(new JSDOM('<!doctype html><html><body><header id="head"><span id="hs"></span></header><div id="slot"></div><div id="tab"></div></body></html>', { url: 'http://localhost/' }));
   const win = dom.window;
@@ -81,7 +81,7 @@ function rig({ detail = DETAIL, detailStatus, createChat, promptAnswers = [], co
   }
   let studio = null;
   studio = createDesignStudio({
-    ...deps, designId, headSlot: doc.getElementById('hs'), sendWs: (m) => ws.push(m),
+    ...deps, designId, headSlot: doc.getElementById('hs'), sendWs: (m) => ws.push(m), ...(designs ? { designs } : {}), ...(onSwitch ? { onSwitch } : {}),
     // The real dock puts the plan list in its column; the stand-in does the same.
     createChat: createChat || ((o) => { o.host.append(o.planList.el); return { destroy() {} }; }),
     prompt: () => Promise.resolve(promptAnswers.shift() ?? null),
@@ -402,4 +402,76 @@ test('the start\'s send meets the engine gate: Cancel is quiet, a refusal is the
   s.page.destroy();
   assert.equal(s.doc.querySelector('.viewer-modal'), null, 'no dialog left on document.body');
   assert.deepEqual(s.nav, []);
+});
+
+// Several designs per chat: the head's switch between the chat's designs.
+const OTHER = { id: 'd_00000000beef', title: 'Launch deck', kind: 'presentation' };
+const TWO = [{ id: DID, title: 'Apsida landing page', kind: 'web' }, OTHER];
+test('a one-design studio\'s head is the kind word and ⋯, with no switch', async () => {
+  const { q, qa, settle } = rig({ designs: [TWO[0]], onSwitch: () => {} });
+  await settle();
+  assert.deepEqual([...qa('#hs > :not(.menu)')].map((n) => n.className), ['chat-head-kind', 'btn btn-sm btn-quiet btn-icon chat-head-btn']);
+  assert.equal(q('#hs [data-dz-switch]'), null);
+});
+test('with two designs the head has a switch named after the active design; its menu lists both, the active one checked; picking the other switches, the active one does nothing', async () => {
+  const picked = [];
+  const { q, qa, settle } = rig({ designs: TWO, onSwitch: (id) => picked.push(id) });
+  await settle();
+  const sw = q('#hs > [data-dz-switch]');
+  assert.ok(sw, 'the switch');
+  assert.equal(q('#hs').firstElementChild, sw, 'before the kind word');
+  assert.deepEqual([sw.textContent, sw.getAttribute('aria-label'), sw.getAttribute('aria-haspopup')], ['Apsida landing page', 'Switch design: Apsida landing page', 'menu']);
+  sw.click();
+  const items = () => [...qa('.wfv-menu [role="menuitemradio"]')];
+  assert.deepEqual(items().map((b) => [b.textContent, b.getAttribute('aria-checked')]), [['Apsida landing pageWeb page', 'true'], ['Launch deckPresentation', 'false']]);
+  assert.equal(q('.wfv-menu').getAttribute('aria-label'), 'Designs in this chat');
+  items()[0].click();
+  assert.deepEqual(picked, [], 'the active one: nothing');
+  sw.click();
+  items()[1].click();
+  assert.deepEqual(picked, [OTHER.id]);
+});
+test('setDesigns repaints the switch', async () => {
+  const { studio, q, settle } = rig({ designs: [TWO[0]], onSwitch: () => {} });
+  await settle();
+  assert.equal(q('#hs [data-dz-switch]'), null);
+  studio.setDesigns(TWO);
+  assert.ok(q('#hs > [data-dz-switch]'), 'a second design: the switch shows');
+  q('#hs [data-dz-more]').click();
+  assert.ok(q('.menu.dz-more'), 'the ⋯ menu still opens from its own button');
+  studio.setDesigns([TWO[0]]);
+  assert.equal(q('#hs [data-dz-switch]'), null, 'back to one: gone');
+});
+test('a rename updates the switch label', async () => {
+  const { q, qa, settle, tick } = rig({ designs: TWO, onSwitch: () => {}, promptAnswers: [{ title: 'Ship radar' }] });
+  await settle();
+  q('#hs [data-dz-more]').click();
+  [...qa('.menu.dz-more .menu-item')][1].click();   // after All designs: Rename
+  await tick(); await tick();
+  const sw = q('#hs [data-dz-switch]');
+  assert.deepEqual([sw.textContent, sw.getAttribute('aria-label')], ['Ship radar', 'Switch design: Ship radar']);
+  sw.click();
+  assert.equal(q('.wfv-menu [role="menuitemradio"]').textContent, 'Ship radarWeb page', 'the menu too');
+});
+test('an other design\'s title is text, not markup', async () => {
+  const { q, qa, settle } = rig({ designs: [TWO[0], { ...OTHER, title: '<img src=x onerror=alert(1)>' }], onSwitch: () => {} });
+  await settle();
+  q('#hs [data-dz-switch]').click();
+  assert.equal(q('.wfv-menu img'), null);
+  assert.match([...qa('.wfv-menu [role="menuitemradio"]')][1].textContent, /^<img src=x onerror=alert\(1\)>/);
+});
+test('the active design\'s title is text in the switch label, not markup', async () => {
+  const title = '<img src=x onerror=alert(1)>';
+  const { q, settle } = rig({ detail: { ...DETAIL, design: { ...DETAIL.design, title } }, designs: [{ ...TWO[0], title }, OTHER], onSwitch: () => {} });
+  await settle();
+  const label = q('#hs [data-dz-switch] .chat-head-switch-label');
+  assert.deepEqual([label.textContent, label.childElementCount, q('#hs img')], [title, 0, null]);
+});
+test('an open switch menu closes with the studio', async () => {
+  const { studio, q, settle } = rig({ designs: TWO, onSwitch: () => {} });
+  await settle();
+  q('#hs [data-dz-switch]').click();
+  assert.ok(q('.wfv-menu'), 'precondition: the menu is open');
+  studio.destroy();
+  assert.equal(q('.wfv-menu'), null);
 });

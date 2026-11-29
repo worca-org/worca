@@ -18,6 +18,7 @@ import { DESIGN_FAST_DEFAULT, DESIGN_FAST_LABEL } from '../../../src/shared/desi
 import { createDesignExport } from './export-dialog.mjs';
 import { createPictureLog } from './pictures.mjs';
 import { iconSvg } from '../icons.mjs';
+import { closeMenus, toggleMenu } from '../workflows/menu.mjs';
 
 /** The store's OPEN_BUILD_STATUSES: a build in one is open (a paused one too), and the store refuses a delete. */
 const OPEN_BUILD = Object.freeze([...LIVE_BUILD, 'paused']);
@@ -30,7 +31,10 @@ const LIMITS_URL = '/api/design/limits';
  * @param {{doc: Document, win: Window, host: HTMLElement, designId: string, fetch: Function, sendWs?: Function,
  *   renderMarkdown?: Function, confirm?: Function, prompt?: Function, navigate?: (hash: string) => void,
  *   createChat: (o: object) => object, showStage?: () => Promise<unknown>, setTitle?: (title: string) => void,
- *   headSlot?: HTMLElement, setComposer?: (ext: object) => ({refresh: () => void, restore: (text: string) => void}|null)}} deps
+ *   headSlot?: HTMLElement, setComposer?: (ext: object) => ({refresh: () => void, restore: (text: string) => void}|null),
+ *   designs?: {id: string, title: string, kind: string}[], onSwitch?: (designId: string) => void}} deps
+ *   `designs` are the chat's designs (oldest first); with two or more and `onSwitch`, the head's title of the design is a
+ *   switch whose menu lists them, and picking another calls `onSwitch(id)`.
  *   `host` is the chat column's slot; `headSlot` sits beside the chat's title in its head and takes the design's kind and
  *   its ⋯ (All designs, Rename, Delete), so the chat keeps one head row; `showStage()` opens the tool panel's Design tab
  *   (it resolves once the stage is attached, or when it cannot be); `setTitle` repaints the Chat head after a Rename;
@@ -39,7 +43,7 @@ const LIMITS_URL = '/api/design/limits';
  */
 export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, sendWs = () => {}, renderMarkdown = null,
   confirm = null, prompt = null, navigate = () => {}, createChat, showStage = () => Promise.resolve(), setTitle = () => {}, headSlot = null,
-  setComposer = null, onCards = () => {}, onDeleted = null }) {
+  setComposer = null, onCards = () => {}, onDeleted = null, designs: designList = [], onSwitch = null }) {
   const send = (msg) => { try { sendWs(msg); } catch { /* the socket is down: a hello re-subscribes */ } };
   const make = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const btn = (cls, text, attrs) => { const b = make('button', cls, text); b.type = 'button'; for (const [k, v] of Object.entries(attrs)) b.setAttribute(k, v); return b; };
@@ -50,7 +54,8 @@ export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, s
     onDetails: (agentId) => { void withStage().then((stage) => stage?.showAgent(agentId)); },
   });
   const st = { destroyed: false, design: null, status: '', chat: null, more: null, stage: null, exp: null, stageHost: null,
-    busy: false, opening: null, composer: null };
+    busy: false, opening: null, composer: null, designs: Array.isArray(designList) ? designList.slice() : [], kindEl: null, moreBtn: null,
+    switchMenu: null };
   const root = make('div', 'dz-chat dz-chat-in-chat');
   host.replaceChildren(root);
 
@@ -98,13 +103,37 @@ export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, s
     root.replaceChildren(line);
   }
 
-  /** The head's design facts: its kind as a quiet word, then ⋯ (All designs, Rename, Delete). */
+  /** The head's design facts: with two or more designs in the chat, a switch named after this design (its menu lists
+   *  the chat's designs), then its kind as a quiet word, then ⋯ (All designs, Rename, Delete). */
   function paintHead(design) {
-    const kindEl = make('span', 'chat-head-kind', kindWord(design.kind));
-    const moreBtn = btn('btn btn-sm btn-quiet btn-icon chat-head-btn', null, { 'aria-label': 'More', title: 'More', 'data-dz-more': '' });
-    moreBtn.innerHTML = iconSvg('more', 16);
-    headSlot?.replaceChildren(kindEl, moreBtn);
-    return moreBtn;
+    st.kindEl = make('span', 'chat-head-kind', kindWord(design.kind));
+    st.moreBtn = btn('btn btn-sm btn-quiet btn-icon chat-head-btn', null, { 'aria-label': 'More', title: 'More', 'data-dz-more': '' });
+    st.moreBtn.innerHTML = iconSvg('more', 16);
+    repaintHead();
+    return st.moreBtn;
+  }
+  /** The head again: only the switch is new. The kind word and ⋯ (whose menu is bound to that button) stay in place. */
+  function repaintHead() {
+    if (!st.kindEl || st.destroyed || !headSlot) return;
+    const sw = switchButton();
+    if (st.kindEl.parentNode !== headSlot) { headSlot.replaceChildren(...(sw ? [sw] : []), st.kindEl, st.moreBtn); return; }
+    for (const old of [...headSlot.querySelectorAll(':scope > [data-dz-switch]')]) old.remove();
+    if (sw) headSlot.insertBefore(sw, st.kindEl);
+  }
+  /** The switch between the chat's designs, or null with fewer than two (a one-design chat's head is as before). */
+  function switchButton() {
+    if (st.designs.length < 2 || typeof onSwitch !== 'function' || !st.design) return null;
+    const title = st.design.title || 'Untitled design';
+    const b = btn('btn btn-sm btn-quiet chat-head-switch', null, { 'data-dz-switch': '', 'aria-haspopup': 'menu', 'aria-label': `Switch design: ${title}` });
+    const icon = make('span', 'chat-head-switch-icon');
+    icon.innerHTML = iconSvg('chevron-down', 14);
+    b.append(make('span', 'chat-head-switch-label', title), icon);
+    b.addEventListener('click', () => {
+      const items = st.designs.map((d) => ({ label: d.title || 'Untitled design', hint: kindWord(d.kind), checked: d.id === designId,
+        onSelect: () => { if (d.id !== designId) onSwitch(d.id); } }));
+      st.switchMenu = toggleMenu({ doc, anchor: b, label: 'Designs in this chat', items });
+    });
+    return b;
   }
 
   async function open() {
@@ -143,7 +172,9 @@ export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, s
       onRenamed: (row) => {
         if (typeof row.title !== 'string' || !row.title) return;
         st.design.title = row.title;
+        st.designs = st.designs.map((d) => (d.id === designId ? { ...d, title: row.title } : d));
         setTitle(row.title);
+        repaintHead();
       },
     });
     void loadPictures();
@@ -211,8 +242,14 @@ export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, s
       else if (f.type === 'design-restored') st.exp?.setReady(true);
     },
     pushAskFrame(f) { st.chat?.pushAskFrame?.(f); },
-    /** A design card of the chat's transcript: drawn by the dock once it is open, else false (the caller's fallback). */
-    paintCard(host, block) { if (!st.chat?.paintCard) return false; st.chat.paintCard(host, block); return true; },
+    /** A design card of the chat's transcript: drawn by the dock once it is open, else false (the caller's fallback), as
+     *  is a card of another design of the chat (the dock declines it). */
+    paintCard(host, block) { if (!st.chat?.paintCard) return false; return st.chat.paintCard(host, block) !== false; },
+    /** The chat's designs changed (a new one, a rename elsewhere): only the head's switch repaints. */
+    setDesigns(list) {
+      st.designs = Array.isArray(list) ? list.slice() : [];
+      repaintHead();
+    },
     dropCard(id) { st.chat?.dropCard?.(id); },
     repaintChat() { st.chat?.repaint?.(); },
     onHello(opts) {
@@ -223,6 +260,7 @@ export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, s
     },
     destroy() {
       if (st.destroyed) return;
+      if (st.switchMenu?.el?.isConnected) closeMenus();
       st.destroyed = true;
       detachStage();
       st.chat?.destroy?.();

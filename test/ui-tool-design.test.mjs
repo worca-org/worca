@@ -60,3 +60,26 @@ test('a tab mounted before its chat\'s studio waits, and ready gives it the stag
   kind.ready('ask_1');
   assert.equal(studio.attached.length, 2, 'an unmounted tab waits for nothing');
 });
+
+test('a mounted Design tab re-attaches to the new studio on ready (the chat switched designs)', async () => {
+  const doc = page();
+  const first = fakeStudio();
+  const second = fakeStudio();
+  let current = first;
+  const kind = createDesignKind({ doc, studioFor: (id) => (id === 'ask_1' ? current : null) });
+  const host = doc.getElementById('h');
+  const tab = { id: 'tab_1', kind: 'design', scope: { type: 'chat', id: 'ask_1' } };
+  await kind.mount(tab, host);
+  assert.equal(first.attached.length, 1);
+  current = second;                    // the old studio went, the chat's next design has its own
+  kind.ready('ask_2');
+  assert.equal(second.attached.length, 0, 'another chat\'s ready moves nothing');
+  kind.ready('ask_1');
+  assert.deepEqual([second.attached.length, second.attached[0] === host, host.children.length], [1, true, 1], 'the tab shows the new stage, the old one cleared');
+  kind.ready('ask_1');
+  assert.equal(second.attached.length, 1, 'once per studio');
+  kind.unmount(tab);
+  current = fakeStudio();
+  kind.ready('ask_1');
+  assert.equal(current.attached.length, 0, 'an unmounted tab takes nothing');
+});

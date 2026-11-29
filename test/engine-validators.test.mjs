@@ -74,7 +74,7 @@ test('a project node pick names its harness: set, cleared by null or \'\', kept 
   await setNodeModel(p, 'wf_x', 'n1', { model: 'gpt-5.5', engine: 'codex' });
   await setNodeModel(p, 'wf_x', 'n1', { fanOut: true });
   assert.deepEqual(await n1(), { fanOut: true }, 'no model, no engine');
-  assert.equal(SCHEMA_VERSION, 108);
+  assert.equal(SCHEMA_VERSION, 109);
   assert.ok(getDb().prepare('PRAGMA table_info(config_workflow_nodes)').all().some((c) => c.name === 'engine'));
 });
 test('a project pick\'s harness is refused when it is no harness, has no model, or does not run the model', async () => {

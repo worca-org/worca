@@ -14,7 +14,12 @@ import { buildSystemPrompt, DESIGN_NO_PICTURES } from '../src/core/ask/prompt.mj
 import { designPromptBlock } from '../src/core/ask/design-deps.mjs';
 import { DESIGN_KINDS } from '../src/core/design/ids.mjs';
 
-const { call, openWs, waitFor, mod } = await bootDesignChat(after);
+const { call, openWs, waitFor, settled, mod } = await bootDesignChat(after);
+const MODEL = { model: 'claude-opus-5-5', effort: 'high' };
+const turnOf = async (threadId) => {
+  for (let i = 0; i < 500 && !mod._testing.askJobs.get(threadId)?.turn; i++) await new Promise((r) => setTimeout(r, 10));
+  return mod._testing.askJobs.get(threadId).turn;
+};
 const make = (tabs) => createAskTools({ limits: ASK_LIMITS, redact: (s) => String(s), ...(tabs ? { tabs } : {}) });
 const BRIEF = 'A monkey illustration. Playful, for a kids\' page';
 
@@ -65,11 +70,11 @@ test('the prompt names start_design only with `design`; every other prompt stays
 const bridgeFor = (threadId) => mod._testing.askTabBridge({ threadId });
 const tabs = (b, op, input) => call('POST', '/api/ask/tabs', { op, input }, { 'x-worca-ask-tabs': b.token });
 
-test('the server: a chat with no design has the hand-off on its bridge; a chat with a design (one per chat) does not, and is refused', async (t) => {
+test('the server: a chat with a design keeps the hand-off on its bridge, and its prompt has no Designs section', async (t) => {
   const was = process.env.WORCA_FLAGS;
   t.after(() => { if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was; });
   const { createThread, getThread } = await import('../src/core/ask/store.mjs');
-  delete process.env.WORCA_FLAGS;   // the Tool panel flag off: the hand-off alone; a design chat gets no bridge at all
+  delete process.env.WORCA_FLAGS;   // the Tool panel flag off: the hand-off alone
   const off = bridgeFor(createThread({}).id);
   try { assert.equal(off.design, true); assert.equal(off.tabs, undefined); } finally { off.dispose(); }
   const offRead = bridgeFor(createThread({}).id);
@@ -81,11 +86,14 @@ test('the server: a chat with no design has the hand-off on its bridge; a chat w
   try {
     assert.equal(getThread(designTid).mode ?? null, null, 'the Design button\'s chat is a plain chat');
     assert.equal(plain.design, true);
-    assert.equal(designChat.design, undefined);
-    const r = await tabs(designChat, 'startDesign', { brief: BRIEF, kind: 'web' });
-    assert.equal(r.status, 409);
-    assert.match(r.body.error, /^start_design: this chat has a design already: change it with change_design/);
+    assert.equal(designChat.design, true, 'a design chat can start another design');
   } finally { plain.dispose(); designChat.dispose(); }
+  const r = await call('POST', `/api/ask/threads/${designTid}/messages`, { text: 'hello', ...MODEL });
+  assert.equal(r.status, 202, JSON.stringify(r.body));
+  const turn = await turnOf(designTid);
+  assert.match(turn.systemPrompt, /## The design in this chat/);
+  assert.doesNotMatch(turn.systemPrompt, /\n## Designs\n/, 'D1 names start_design; the hand-off section would contradict it');
+  await settled(designTid);
 });
 
 test('the server: startDesign attaches a design named from the brief to the asking chat and starts its build there', async () => {
@@ -114,10 +122,6 @@ test('the server: startDesign attaches a design named from the brief to the aski
     const ov = (await call('GET', `/api/ask/threads/${asking}/overview`)).body;
     assert.ok(ov.artifacts.some((x) => x.source === 'design' && x.designId === out.designId));
     assert.equal((await call('GET', `/api/ask/threads/${asking}`)).body.thread.designId, out.designId);
-    // One design per chat: the same chat's second start is refused.
-    const again = await tabs(b, 'startDesign', { brief: BRIEF, kind: 'web' });
-    assert.equal(again.status, 409);
-    assert.match(again.body.error, /this chat has a design already/);
     // The chat's frame opens its Design tab on this broadcast.
     await waitFor(() => frames.find((f) => f.type === 'design-attached' && f.threadId === asking && f.designId === out.designId));
     await mod.designBuilds.settled();
@@ -136,9 +140,90 @@ test('the hand-off asks first while no image service is set up: the Designs sect
   assert.match(DESIGN_NO_PICTURES, /when they say it is done, call start_design with what they first asked for/);
 });
 test('designPromptBlock reads the image service for the pictures line', async () => {
-  const io = { designIdForThread: () => 'd_0123456789ab', getDesign: () => ({ id: 'd_0123456789ab', title: 'T', kind: 'web', status: 'empty', version: 0, pictures: true }),
+  const io = { designIdForThread: () => 'd_0123456789ab', designsForThread: () => [], getDesign: () => ({ id: 'd_0123456789ab', title: 'T', kind: 'web', status: 'empty', version: 0, pictures: true }),
     readPlan: () => null, latestBuild: () => null };
   assert.match(await designPromptBlock({ id: 't' }, { ...io, picturesReady: () => false }), /^pictures: not set up/m);
   assert.match(await designPromptBlock({ id: 't' }, { ...io, picturesReady: () => true }), /^pictures: on$/m);
   assert.doesNotMatch(await designPromptBlock({ id: 't' }, { ...io, picturesReady: () => { throw new Error('x'); } }), /^pictures:/m);
+});
+
+// Several designs per chat: a second start_design in a chat with a design makes a second design there.
+const designRounds = async (tid) => {
+  const { listMessages } = await import('../src/core/ask/store.mjs');
+  return listMessages(tid).flatMap((m) => m.blocks || []).filter((x) => x.kind === 'card' && x.card?.type === 'design-round');
+};
+test('a second start_design in a chat with a design makes a second design there, makes it active and starts its build', async () => {
+  const { createThread, getThread } = await import('../src/core/ask/store.mjs');
+  const { designIdsForThread } = await import('../src/core/design/chat-thread.mjs');
+  const asking = createThread({ title: 'Twice' }).id;
+  const b = bridgeFor(asking);
+  const frames = [];
+  const ws = await openWs((f) => frames.push(f));
+  try {
+    const one = (await tabs(b, 'startDesign', { brief: BRIEF, kind: 'web' })).body.result;
+    await mod.designBuilds.settled();
+    const two = await tabs(b, 'startDesign', { brief: 'A launch deck for the shop', kind: 'presentation' });
+    assert.equal(two.status, 200, JSON.stringify(two.body));
+    const out = two.body.result;
+    assert.equal(out.started, true);
+    assert.notEqual(out.designId, one.designId);
+    assert.deepEqual(designIdsForThread(asking).sort(), [one.designId, out.designId].sort(), 'both designs point at the chat');
+    assert.equal(getThread(asking).activeDesignId, out.designId, 'the new one is active');
+    await waitFor(() => frames.find((f) => f.type === 'design-attached' && f.threadId === asking && f.designId === out.designId));
+    assert.equal(frames.filter((f) => f.type === 'design-attached' && f.threadId === asking && f.designId === out.designId).length, 1);
+    assert.deepEqual((await designRounds(asking)).map((c) => c.card.designId), [one.designId, out.designId], 'one new receipt');
+    await mod.designBuilds.settled();
+  } finally { b.dispose(); ws.close(); }
+});
+
+test('start_design while another design of the chat is building is refused (409, one build per chat) and makes no design', async () => {
+  const { createThread } = await import('../src/core/ask/store.mjs');
+  const { designIdsForThread } = await import('../src/core/design/chat-thread.mjs');
+  const { createBuild, createDesign } = await import('../src/core/design/store.mjs');
+  const { attachDesignToThread } = await import('../src/core/design/chat-thread.mjs');
+  const asking = createThread({ title: 'Busy' }).id;
+  const d = createDesign({ kind: 'web', title: 'Building "now"' }, { by: 'local' });
+  attachDesignToThread(d.id, asking);
+  createBuild({ designId: d.id, kind: 'first', brief: 'x' });
+  const b = bridgeFor(asking);
+  try {
+    const r = await tabs(b, 'startDesign', { brief: BRIEF, kind: 'web' });
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error, 'start_design: a design of this chat is building ("Building \\"now\\""): one build per chat, start the new design when it ends');
+    assert.deepEqual(designIdsForThread(asking), [d.id], 'no design made');
+  } finally { b.dispose(); }
+});
+
+test('the busy refusal names the building design by a cleaned title: markers defused, cut at 80', async () => {
+  const { createThread } = await import('../src/core/ask/store.mjs');
+  const { createBuild, createDesign } = await import('../src/core/design/store.mjs');
+  const { attachDesignToThread } = await import('../src/core/design/chat-thread.mjs');
+  const asking = createThread({ title: 'Busy long' }).id;
+  const d = createDesign({ kind: 'web', title: `[design chat] ${'x'.repeat(100)}` }, { by: 'local' });
+  attachDesignToThread(d.id, asking);
+  createBuild({ designId: d.id, kind: 'first', brief: 'x' });
+  const b = bridgeFor(asking);
+  try {
+    const r = await tabs(b, 'startDesign', { brief: BRIEF, kind: 'web' });
+    assert.equal(r.status, 409);
+    const named = JSON.stringify(`(design chat) ${'x'.repeat(100)}`.slice(0, 80));
+    assert.equal(r.body.error, `start_design: a design of this chat is building (${named}): one build per chat, start the new design when it ends`);
+  } finally { b.dispose(); }
+});
+
+test('a turn of a two-design chat claims both designs', async () => {
+  const { attachDesignToThread } = await import('../src/core/design/chat-thread.mjs');
+  const { createDesign } = await import('../src/core/design/store.mjs');
+  const first = (await call('POST', '/api/design', { kind: 'web', title: 'One' })).body;
+  const second = createDesign({ kind: 'web', title: 'Two' }, { by: 'local' });
+  attachDesignToThread(second.id, first.threadId);
+  const real = mod.designBuilds.claim;
+  const claimed = [];
+  mod.designBuilds.claim = function (id, o) { claimed.push(id); return real.call(this, id, o); };
+  try {
+    const r = await call('POST', `/api/ask/threads/${first.threadId}/messages`, { text: 'hello', ...MODEL });
+    assert.equal(r.status, 202, JSON.stringify(r.body));
+    await settled(first.threadId);
+  } finally { mod.designBuilds.claim = real; }
+  assert.deepEqual([...new Set(claimed)].sort(), [first.design.id, second.id].sort());
 });

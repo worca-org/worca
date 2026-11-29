@@ -11,8 +11,9 @@ import { tmpdir } from 'node:os';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { safeAttachmentName, copyThreadAttachments } from '../src/core/design/attachments.mjs';
 import { createDesignChatActions } from '../src/core/design/chat-actions.mjs';
-import { createSoundCards } from '../src/core/design/sound-cards.mjs';
-import { createThread, appendMessage, addAttachment, updateThread, attachmentPath } from '../src/core/ask/store.mjs';
+import { createSoundCards, cardStart } from '../src/core/design/sound-cards.mjs';
+import { attachDesignToThread } from '../src/core/design/chat-thread.mjs';
+import { createThread, appendMessage, addAttachment, updateThread, attachmentPath, setActiveDesign } from '../src/core/ask/store.mjs';
 import { createDesign, getDesign, updateDesign, createBuild, BRIEF_MAX } from '../src/core/design/store.mjs';
 import { DESIGN_LIMITS, ATTACH_NOTE_MAX } from '../src/core/ask/design-payload.mjs';
 import { designWorkDir } from '../src/core/design/paths.mjs';
@@ -145,7 +146,7 @@ test('A1: a video\'s first start returns the sound card with the brief; nothing 
   const { d, t } = made('video'); const s = soundRig();
   const r = await s.a.apply({ kind: 'design-start', brief: ' A film about clay ' }, { threadId: t.id, by: 'local' });
   assert.deepEqual([r.ok, r.block.state, r.block.card.type, r.block.card.step, r.block.card.keyNeeded, r.block.card.designId], [true, 'asking', 'design-sound', 'ask', true, d.id]);
-  assert.deepEqual(r.block.card.pending, { kind: 'design-start', brief: 'A film about clay' });
+  assert.deepEqual(r.block.card.pending, { kind: 'design-start', brief: 'A film about clay', designId: d.id });
   assert.deepEqual([s.staged(), s.calls.length, s.posted.length], [0, 0, 0]);
   r.posted(true);
   assert.deepEqual(s.posted, [], 'no receipt');
@@ -198,7 +199,7 @@ test('A6: a start closes an open gear card and asks with the brief; with sound c
   const { d, t } = made('video'); const s = soundRig();
   const gear = await s.soundCards.openFromGear({ design: getDesign(d.id), threadId: t.id });
   const r = await s.a.apply(ask, { threadId: t.id, by: 'local' });
-  assert.deepEqual([r.block.card.type, r.block.card.pending, s.calls.length], ['design-sound', ask, 0]);
+  assert.deepEqual([r.block.card.type, r.block.card.pending, s.calls.length], ['design-sound', { ...ask, designId: d.id }, 0]);
   assert.equal(s.cardsOf(t.id).find((b) => b.id === gear.cardId).state, 'closed');
   const { d: d2, t: t2 } = made('video'); const s2 = soundRig();
   updateDesign(d2.id, { sound: { on: false } });
@@ -695,4 +696,110 @@ test('C1 (D6): startHeldRound stages the kit, makes the folders, starts the roun
   }
   assert.equal(refusalNotice(cap, 'build'), 'Total cost limit reached: no build started.');
   assert.equal(refusalNotice(busy, 'build'), 'A build is already open: wait for it, or press Resume or Stop.');
+});
+
+// Several designs per chat: apply acts on the request's design (a design of this chat), one build per chat.
+const madeTwo = (kind = 'web') => {
+  const { d, t } = made(kind);
+  const e = createDesign({ kind, title: 'Second' }, { by: 'local' });
+  attachDesignToThread(e.id, t.id);   // the newer one is active
+  return { d, e, t };
+};
+
+test('apply acts on req.designId when it is a design of the chat, else the active one', async () => {
+  const { d, e, t } = madeTwo();
+  const one = rig();
+  assert.equal((await one.a.apply({ kind: 'design-start', brief: 'x', designId: d.id }, { threadId: t.id, by: 'local' })).ok, true);
+  assert.equal(one.calls[0].designId, d.id, 'the named design');
+  const two = rig();
+  assert.equal((await two.a.apply({ kind: 'design-start', brief: 'x' }, { threadId: t.id, by: 'local' })).ok, true);
+  assert.equal(two.calls[0].designId, e.id, 'none named: the active one');
+});
+
+test('apply refuses a designId of another chat with a notice and starts nothing', async () => {
+  const { t } = madeTwo();
+  const other = made();
+  for (const designId of [other.d.id, 'nope']) {
+    const { a, calls, rows } = rig();
+    assert.deepEqual(await a.apply({ kind: 'design-start', brief: 'x', designId }, { threadId: t.id, by: 'local' }), { ok: false, notice: 'That design is not in this chat.' });
+    assert.deepEqual([calls.length, rows.length], [0, 0]);
+  }
+});
+
+test('one build per chat: an open build on the other design is a notice, nothing staged, no card', async () => {
+  const { d, t } = madeTwo();
+  createBuild({ designId: d.id, kind: 'first', brief: 'b' });
+  let staged = 0;
+  const { a, calls, rows } = rig({ stageKit: async () => { staged += 1; } });
+  assert.deepEqual(await a.apply({ kind: 'design-start', brief: 'x' }, { threadId: t.id, by: 'local' }),
+    { ok: false, notice: 'Another design in this chat is building: wait for it, or press Resume or Stop.' });
+  assert.deepEqual([calls.length, rows.length, staged], [0, 0, 0]);
+});
+
+test('two starts for two designs of one chat in the same tick: the second is a notice', async () => {
+  const { d, e, t } = madeTwo();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const { a, calls } = rig({ brokerRefusal: () => gate.then(() => null) });
+  const first = a.apply({ kind: 'design-start', brief: 'x', designId: d.id }, { threadId: t.id, by: 'local' });
+  const second = a.apply({ kind: 'design-start', brief: 'y', designId: e.id }, { threadId: t.id, by: 'local' });
+  release();
+  const [r1, r2] = await Promise.all([first, second]);
+  assert.equal(r1.ok, true);
+  assert.deepEqual(r2, { ok: false, notice: 'Another design in this chat is starting a build: wait for it.' });
+  assert.deepEqual(calls.map((c) => c.designId), [d.id], 'exactly one start');
+});
+
+test('the hold is released after a refusal too', async () => {
+  const { d, e, t } = madeTwo();
+  let n = 0;
+  const { a, calls } = rig({ brokerRefusal: async () => ((n += 1) === 1 ? 'You haven\'t added your key yet.' : null) });
+  assert.deepEqual(await a.apply({ kind: 'design-start', brief: 'x', designId: d.id }, { threadId: t.id, by: 'local' }), { ok: false, notice: 'You haven\'t added your key yet.' });
+  assert.equal((await a.apply({ kind: 'design-start', brief: 'y', designId: e.id }, { threadId: t.id, by: 'local' })).ok, true);
+  assert.deepEqual(calls.map((c) => c.designId), [e.id], 'the other design passed the hold');
+});
+
+test('the hold is counted: two holders of one design, the first ends, and another design is still refused', async () => {
+  const { d, e, t } = madeTwo();
+  const releases = [];
+  const { a, calls } = rig({ brokerRefusal: () => new Promise((r) => { releases.push(() => r(null)); }) });
+  const first = a.apply({ kind: 'design-start', brief: 'x', designId: d.id }, { threadId: t.id, by: 'local' });
+  const second = a.apply({ kind: 'design-start', brief: 'x', designId: d.id }, { threadId: t.id, by: 'local' });
+  releases[0]();
+  assert.equal((await first).ok, true);
+  const other = a.apply({ kind: 'design-start', brief: 'y', designId: e.id }, { threadId: t.id, by: 'local' });
+  for (const r of releases.slice(1)) r();
+  assert.deepEqual(await other, { ok: false, notice: 'Another design in this chat is starting a build: wait for it.' }, 'the second holder still holds');
+  releases[1]();
+  await second;
+  assert.deepEqual(calls.map((c) => c.designId), [d.id, d.id], 'only the held design reached the registry');
+});
+
+test('a change of design A carries no pins stored for design B, and carries A\'s own pins', async () => {
+  const { d, e, t } = madeTwo();
+  withPlan(d);
+  const pin = { id: 'hero', path: 'sections/hero/index.html', tag: 'h1', text: 'Hi', html: '<h1>Hi</h1>' };
+  updateThread(t.id, { composer: { designId: e.id, pins: [pin] } });
+  const other = rig();
+  assert.equal((await other.a.apply({ kind: 'design-change', instruction: 'x', sections: [], needsLead: true, designId: d.id }, { threadId: t.id, by: 'local' })).ok, true);
+  assert.equal('pins' in other.calls[0], false, 'B\'s pins never ride into A');
+  updateThread(t.id, { composer: { designId: d.id, pins: [pin] } });
+  const own = rig();
+  assert.equal((await own.a.apply({ kind: 'design-change', instruction: 'x', sections: [], needsLead: true, designId: d.id }, { threadId: t.id, by: 'local' })).ok, true);
+  assert.deepEqual(own.calls[0].pins, [pin]);
+});
+
+test('a sound card answered after a switch starts the design it asked about', async () => {
+  const { d, t } = made('video');
+  const s = soundRig();
+  const r = await s.a.apply({ kind: 'design-start', brief: 'A film' }, { threadId: t.id, by: 'local' });
+  assert.equal(r.block.card.type, 'design-sound');
+  r.posted(true);
+  const e = createDesign({ kind: 'web', title: 'Other' }, { by: 'local' });
+  attachDesignToThread(e.id, t.id);
+  setActiveDesign(t.id, e.id);
+  const notices = [];
+  await cardStart({ getActions: () => s.a, postNotice: (tid, text) => notices.push(text), log: () => {} })(r.block.card.pending, { threadId: t.id, by: 'local' });
+  assert.deepEqual(notices, []);
+  assert.deepEqual(s.calls.map((c) => c.designId), [d.id], 'the video, not the active page');
 });

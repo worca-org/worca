@@ -126,3 +126,234 @@ test('the end slot: the gear sits after the model; lent titles become tips and c
   ctx.panel.open({ threadId: null }); await ctx.tick(); ctx.flush();
   assert.deepEqual([end.hidden, end.childElementCount, gearBtn.title, point.title, 'tip' in point.dataset], [true, 0, 'Models and Build fast', 'Point at the page', false]);
 });
+
+// Several designs per chat: the slot follows the chat's active design. `switchRig` records every mount and unmount;
+// the thread GET answers the thread set when it was asked (`setThread`), and `hold()` keeps the next GET waiting.
+const A = 'd_00000000000a';
+const B = 'd_00000000000b';
+const TWO = [{ id: A, title: 'Page', kind: 'web' }, { id: B, title: 'Deck', kind: 'presentation' }];
+function switchRig({ patch = null } = {}) {
+  const mounts = [];
+  let unmounts = 0;
+  const lists = [];
+  const designChat = {
+    enabled: () => true,
+    mountStart() {},
+    mount(slot, opts) { mounts.push(opts); },
+    unmount() { unmounts += 1; },
+    setDesigns(list) { lists.push(list); },
+  };
+  let current = { ...THREAD, designId: A, designs: TWO };
+  let holding = null;
+  const ctx = makePanel({ deps: { designChat }, fetchHandler: (url, opts) => {
+    const method = String(opts.method || 'GET').toUpperCase();
+    if (method === 'PATCH' && patch) return patch(url, JSON.parse(opts.body));
+    if (method === 'GET' && /^\/api\/ask\/threads\/ask_0000000[ab]$/.test(url)) {
+      const id = url.split('/').pop();
+      const body = { thread: id === THREAD.id ? structuredClone(current) : { id, title: 'Other', context: { pinned: false }, engine: 'claude' }, messages: [], attachments: [], runLinks: [], inFlight: null };
+      const res = { ok: true, status: 200, json: async () => body };
+      const held = holding;
+      holding = null;
+      return held ? held.then(() => res) : res;
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  } });
+  opened.push(ctx);
+  ctx.panel.open();
+  const hold = () => { let release; holding = new Promise((r) => { release = r; }); return () => release(); };
+  const settle = async () => { for (let i = 0; i < 4; i += 1) await ctx.tick(); ctx.flush(); };
+  return { ...ctx, mounts, unmounts: () => unmounts, lists, hold, settle, setThread: (t) => { current = { ...THREAD, ...t }; } };
+}
+
+test('a thread switching its active design remounts the slot with the new design', async () => {
+  const ctx = switchRig();
+  await openChat(ctx, THREAD.id);
+  assert.deepEqual(ctx.mounts.map((m) => [m.threadId, m.designId]), [[THREAD.id, A]]);
+  assert.deepEqual(ctx.mounts[0].designs, TWO, 'the mount gets the chat\'s designs');
+  ctx.setThread({ designId: B, designs: TWO });
+  ctx.panel.setDesign(THREAD.id, B);
+  await ctx.settle();
+  assert.equal(ctx.unmounts(), 1, 'the first design\'s dock goes');
+  assert.deepEqual(ctx.mounts.map((m) => m.designId), [A, B]);
+});
+
+test('the same design with a new list repaints the head without a remount', async () => {
+  const ctx = switchRig();
+  ctx.setThread({ designId: A, designs: [TWO[0]] });
+  await openChat(ctx, THREAD.id);
+  ctx.setThread({ designId: A, designs: TWO });
+  ctx.panel.setDesign(THREAD.id, A);
+  await ctx.settle();
+  assert.deepEqual([ctx.mounts.length, ctx.unmounts()], [1, 0]);
+  assert.deepEqual(ctx.lists, [TWO]);
+  ctx.panel.setDesign(THREAD.id, A);
+  await ctx.settle();
+  assert.equal(ctx.lists.length, 1, 'the same list repaints nothing');
+});
+
+test('an older refresh answer paints nothing', async () => {
+  const ctx = switchRig();
+  await openChat(ctx, THREAD.id);
+  ctx.setThread({ designId: B, designs: TWO });
+  const release = ctx.hold();
+  ctx.panel.setDesign(THREAD.id, B);       // held: answers B when released
+  ctx.setThread({ designId: A, designs: TWO });
+  ctx.panel.setDesign(THREAD.id, A);       // newer: answers A (no change)
+  await ctx.settle();
+  release();
+  await ctx.settle();
+  assert.deepEqual(ctx.mounts.map((m) => m.designId), [A], 'the older answer (B) never mounts');
+});
+
+test('a refresh for a chat that is no longer on screen paints nothing', async () => {
+  const ctx = switchRig();
+  await openChat(ctx, THREAD.id);
+  ctx.setThread({ designId: B, designs: TWO });
+  const release = ctx.hold();
+  ctx.panel.setDesign(THREAD.id, B);
+  ctx.panel.open({ threadId: 'ask_0000000b' });   // another chat loads meanwhile (its load is newer too)
+  await ctx.settle();
+  const before = ctx.mounts.length;
+  release();
+  await ctx.settle();
+  assert.equal(ctx.mounts.length, before);
+  assert.equal(ctx.mounts.some((m) => m.designId === B), false);
+});
+
+test('a refresh asked before a thread reload paints nothing over the reload', async () => {
+  const ctx = switchRig();
+  await openChat(ctx, THREAD.id);
+  ctx.setThread({ designId: B, designs: TWO });
+  const release = ctx.hold();
+  ctx.panel.setDesign(THREAD.id, B);        // held, answers B
+  ctx.setThread({ designId: A, designs: TWO });
+  ctx.panel.onHello([]);                    // the same chat reloads: its load answers A
+  await ctx.settle();
+  release();
+  await ctx.settle();
+  assert.deepEqual(ctx.mounts.map((m) => m.designId), [A]);
+});
+
+test('a late setComposer from the replaced studio is ignored', async () => {
+  const ctx = switchRig();
+  await openChat(ctx, THREAD.id);
+  const first = ctx.mounts[0];
+  for (const next of [B, A]) {
+    ctx.setThread({ designId: next, designs: TWO });
+    ctx.panel.setDesign(THREAD.id, next);
+    await ctx.settle();
+  }
+  assert.deepEqual(ctx.mounts.map((m) => m.designId), [A, B, A], 'A → B → A');
+  const lead = Object.assign(ctx.doc.createElement('div'), { className: 'late-lead' });
+  assert.equal(first.setComposer({ lead, nodes: [], payload: () => ({}), sent: () => {} }), null, 'the first studio is gone');
+  assert.equal(ctx.doc.querySelector('.late-lead'), null);
+  const live = Object.assign(ctx.doc.createElement('div'), { className: 'live-lead' });
+  ctx.mounts.at(-1).setComposer({ lead: live, nodes: [], payload: () => ({}), sent: () => {} });
+  assert.ok(ctx.doc.querySelector('.live-lead'), 'the mounted one still lends its controls');
+});
+
+test('the switch\'s onSwitch PATCHes activeDesignId and follows the answer; a 409 leaves the design and shows the server\'s error', async () => {
+  let answer = null;
+  const patches = [];
+  const ctx = switchRig({ patch: (url, body) => { patches.push([url, body]); return answer; } });
+  await openChat(ctx, THREAD.id);
+  answer = { ok: true, status: 200, json: async () => ({ thread: { ...THREAD, designId: B, designs: TWO } }) };
+  await ctx.mounts[0].onSwitch(B);
+  await ctx.settle();
+  assert.deepEqual(patches, [[`/api/ask/threads/${THREAD.id}`, { activeDesignId: B }]]);
+  assert.deepEqual(ctx.mounts.map((m) => m.designId), [A, B]);
+  ctx.doc.getElementById('toasts')?.replaceChildren();
+  answer = { ok: false, status: 409, json: async () => ({ error: 'Wait for the reply to finish, then switch designs.', code: 'TURN_IN_FLIGHT' }) };
+  await ctx.mounts[1].onSwitch(A);
+  await ctx.settle();
+  assert.deepEqual(ctx.mounts.map((m) => m.designId), [A, B], 'the design that shows stays');
+  const toasts = ctx.doc.getElementById('toasts');
+  assert.equal(toasts.children.length, 1);
+  assert.match(toasts.textContent, /Could not switch the design/);
+  assert.match(toasts.textContent, /Wait for the reply to finish, then switch designs\./);
+});
+
+// Only the newest design answer paints (I9): a switch's PATCH answer, a refresh's GET and a New chat in between.
+const C = 'd_00000000000c';
+const THREE = [...TWO, { id: C, title: 'Poster', kind: 'image' }];
+const threadOn = (designId) => ({ ok: true, status: 200, json: async () => ({ thread: { ...THREAD, designId, designs: THREE } }) });
+const heldAnswer = (designId) => { let release; const p = new Promise((r) => { release = () => r(threadOn(designId)); }); return { p, release }; };
+
+test('two quick picks: the older pick\'s late answer paints nothing over the newer one', async () => {
+  const b = heldAnswer(B);
+  const answers = [b.p, threadOn(C)];
+  const ctx = switchRig({ patch: () => answers.shift() });
+  await openChat(ctx, THREAD.id);
+  const pickB = ctx.mounts[0].onSwitch(B);
+  await ctx.mounts[0].onSwitch(C);
+  await ctx.settle();
+  b.release();
+  await pickB;
+  await ctx.settle();
+  assert.deepEqual(ctx.mounts.map((m) => m.designId), [A, C]);
+});
+
+test('a switch\'s late answer paints nothing over a refresh that answered after it was asked', async () => {
+  const b = heldAnswer(B);
+  const ctx = switchRig({ patch: () => b.p });
+  await openChat(ctx, THREAD.id);
+  const pickB = ctx.mounts[0].onSwitch(B);
+  ctx.setThread({ designId: C, designs: THREE });
+  ctx.panel.setDesign(THREAD.id, C);         // a design-attached frame: the refresh answers C
+  await ctx.settle();
+  b.release();
+  await pickB;
+  await ctx.settle();
+  assert.deepEqual(ctx.mounts.map((m) => m.designId), [A, C]);
+});
+
+test('a refresh asked before a switch paints nothing over the switch\'s answer', async () => {
+  const ctx = switchRig({ patch: () => threadOn(B) });
+  await openChat(ctx, THREAD.id);
+  const release = ctx.hold();
+  ctx.panel.setDesign(THREAD.id, A);         // held: answers A
+  await ctx.mounts[0].onSwitch(B);
+  await ctx.settle();
+  release();
+  await ctx.settle();
+  assert.deepEqual(ctx.mounts.map((m) => m.designId), [A, B]);
+});
+
+test('a New chat in between: a held refresh of the old chat mounts nothing', async () => {
+  const ctx = switchRig();
+  await openChat(ctx, THREAD.id);
+  ctx.setThread({ designId: B, designs: TWO });
+  const release = ctx.hold();
+  ctx.panel.setDesign(THREAD.id, B);         // held: answers B
+  ctx.panel.open({ threadId: null });
+  await ctx.settle();
+  release();
+  await ctx.settle();
+  assert.deepEqual(ctx.mounts.map((m) => m.designId), [A], 'the old chat\'s design never mounts on the New chat screen');
+});
+
+test('a New chat in between: a held switch of the old chat mounts nothing', async () => {
+  const b = heldAnswer(B);
+  const ctx = switchRig({ patch: () => b.p });
+  await openChat(ctx, THREAD.id);
+  const pickB = ctx.mounts[0].onSwitch(B);
+  ctx.panel.open({ threadId: null });
+  await ctx.settle();
+  b.release();
+  await pickB;
+  await ctx.settle();
+  assert.deepEqual(ctx.mounts.map((m) => m.designId), [A]);
+});
+
+test('a held refresh paints nothing after the chat\'s last design went', async () => {
+  const ctx = switchRig();
+  await openChat(ctx, THREAD.id);
+  ctx.setThread({ designId: B, designs: TWO });
+  const release = ctx.hold();
+  ctx.panel.setDesign(THREAD.id, B);         // held: answers B
+  ctx.panel.setDesign(THREAD.id, null);      // the delete's frame: the design goes at once
+  await ctx.settle();
+  release();
+  await ctx.settle();
+  assert.deepEqual([ctx.mounts.map((m) => m.designId), ctx.unmounts()], [[A], 1], 'the deleted design never comes back');
+});

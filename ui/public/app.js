@@ -36458,6 +36458,12 @@ async function openDesignChat(designId) {
       const tj = await t.json().catch(() => null);
       threadId = (tj && tj.thread && tj.thread.id) || (tj && tj.threadId) || threadId;
     }
+    // A chat can hold several designs: the one opened becomes its active design before the chat loads. A refusal (a
+    // reply running) opens the chat on the design it shows. The chat on screen loads nothing on the same hash: refresh it.
+    if (threadId && j.design.threadId === threadId) {
+      const sw = await fetch(`/api/ask/threads/${encodeURIComponent(threadId)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activeDesignId: designId }) }).catch(() => null);
+      if (sw && sw.ok) askPanel?.refreshDesign(threadId);
+    }
   } catch { threadId = null; }
   // A tile of the design start whose design cannot be read (deleted elsewhere): the start stays, its kind and list too.
   if (!threadId && /^#chat\/new\/design(\/all)?$/.test(location.hash)) return;
@@ -36492,12 +36498,13 @@ function showDesignStage(threadId) {
 }
 const designChatHost = {
   enabled: () => flagOn('design'),   // Design off: a design chat reads as a plain transcript, and Design starts nothing
-  mount(slot, { threadId, designId, setTitle, headSlot, setComposer }) {
+  mount(slot, { threadId, designId, designs = [], onSwitch = null, setTitle, headSlot, setComposer }) {
     designChatHost.unmount();
-    const studio = createDesignStudio({ doc: document, win: window, host: slot, headSlot, designId, fetch: (...a) => fetch(...a), sendWs: designSendWs,
+    // A delete reads the chat again: it shows its next design, or none (the server's design-attached frame does the same).
+    const studio = createDesignStudio({ doc: document, win: window, host: slot, headSlot, designId, designs, onSwitch, fetch: (...a) => fetch(...a), sendWs: designSendWs,
       renderMarkdown: designRenderMarkdown, confirm: (o) => confirmModal(o), prompt: (o) => promptModal(o), navigate: designNavigate,
       createChat: createDesignChat, showStage: () => showDesignStage(threadId), setTitle, setComposer,
-      onCards: () => designChatCards.repaint(), onDeleted: () => askPanel?.setDesign(threadId, null) });
+      onCards: () => designChatCards.repaint(), onDeleted: () => askPanel?.refreshDesign(threadId) });
     designStudio = { threadId, studio };
     repaintChatNav();                 // a design chat is the sidebar's Design
     designKind?.ready(threadId);      // a Design tab the panel mounted before the studio existed
@@ -36513,6 +36520,8 @@ const designChatHost = {
     designStudio = { threadId: null, studio: page };
   },
   unmount() { const d = designStudio; designStudio = null; d?.studio.destroy(); if (d) { designChatCards.repaint(); repaintChatNav(); } },
+  /** The chat's designs changed with the same one showing: the head's switch repaints. */
+  setDesigns(list) { designStudio?.studio.setDesigns?.(list); },
 };
 /** Show all designs and Show fewer on the design start: the address follows, swapped (no history entry, no route, so the
  *  start and what was typed stay), and Back from a design opened later returns to the list as it was left. Only while

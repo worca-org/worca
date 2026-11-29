@@ -150,6 +150,19 @@ test('a design chat lists its design under Artifacts; a plain chat has none', as
   assert.equal(a.body.artifacts.some((x) => x.source === 'design'), false);
 });
 
+test('a chat with two designs lists both under Artifacts', async () => {
+  const { createDesignThread } = await import('../src/core/design/chat-thread.mjs');
+  const designs = await import('../src/core/design/store.mjs');
+  const tid = createDesignThread({ design: { title: 'Two' } }).id;
+  const one = designs.createDesign({ kind: 'web', title: 'First of two', threadId: tid });
+  const two = designs.createDesign({ kind: 'pitch', title: 'Second of two', threadId: tid });
+  try {
+    const r = await get(`/api/ask/threads/${tid}/overview`);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.artifacts.filter((x) => x.source === 'design').map((x) => x.designId).sort(), [one.id, two.id].sort());
+  } finally { designs.deleteDesign(one.id); designs.deleteDesign(two.id); }
+});
+
 test('a plain chat lists the designs it asked for (designs.origin_thread_id), though no message names them; another chat does not', async () => {
   const { createDesignThread } = await import('../src/core/design/chat-thread.mjs');
   const designs = await import('../src/core/design/store.mjs');

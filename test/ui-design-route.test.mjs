@@ -338,7 +338,8 @@ test('in the real app: a design that cannot be read leaves the start as it was; 
   const chat = designChatAnswer();
   const answer = (url, init = {}) => {
     if (url === `/api/design/${TEN[1].id}`) return { ok: false, status: 404, json: async () => ({}), text: async () => '' };
-    if (url === `/api/ask/threads/${APP_TID}`) return gate.then(() => chat(url, init));   // the chat loads when the test says
+    // The chat loads when the test says (its GET); the open's switch PATCH answers at once.
+    if (url === `/api/ask/threads/${APP_TID}` && String(init.method ?? 'GET').toUpperCase() === 'GET') return gate.then(() => chat(url, init));
     return tenDesigns(url, init) ?? chat(url, init);
   };
   const { window, doc } = await boot({ design: true }, {}, { answer, raf: true });
@@ -536,4 +537,144 @@ test('in the real app: the sidebar\'s Chat after Design shows the Chat home, not
   assert.equal(doc.querySelector('[data-chat-design]').hidden, true, 'the design start is gone');
   assert.equal(doc.querySelector('.chat-convo > .chat-home .ask-composer textarea.ask-input') !== null, true, 'the composer is back in the home\'s hero');
   assert.equal(doc.querySelector('.chat-head').textContent.includes('New design'), false, 'the head no longer says New design');
+});
+
+// Several designs per chat: APP_TID holds APP_DID (a web page, building) and APP_DID2 (a deck). The thread GET answers
+// the active one; PATCH activeDesignId switches it; DELETE drops a design and the next one shows.
+const APP_DID2 = 'd_0000000000a2';
+const APP_BID2 = 'b_0000000000a2';
+function twoDesignAnswer({ active = APP_DID, build2 = 'building', messages = [] } = {}) {
+  const state = { active, ids: [APP_DID, APP_DID2], patches: [], order: [] };
+  const reply = (body, status = 200) => ({ ok: status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
+  const designs = () => [{ id: APP_DID, title: 'Apsida landing page', kind: 'web' }, { id: APP_DID2, title: 'Launch deck', kind: 'presentation' }].filter((d) => state.ids.includes(d.id));
+  const thread = () => ({ id: APP_TID, mode: 'design', title: 'Apsida', ...(state.ids.length ? { designId: state.active, designs: designs() } : {}) });
+  const base = designChatAnswer(messages);
+  const answer = (url, init = {}) => {
+    const method = String(init.method ?? 'GET').toUpperCase();
+    if (url === `/api/ask/threads/${APP_TID}`) state.order.push(method);
+    if (method === 'PATCH' && url === `/api/ask/threads/${APP_TID}`) {
+      const body = JSON.parse(init.body);
+      state.patches.push(body);
+      if (!state.ids.includes(body.activeDesignId)) return reply({ error: 'design not found in this chat', code: 'NOT_IN_CHAT' }, 404);
+      state.active = body.activeDesignId;
+      return reply({ thread: thread() });
+    }
+    if (method === 'GET' && url === `/api/ask/threads/${APP_TID}`) return reply({ thread: thread(), messages, attachments: [], runLinks: [], inFlight: null });
+    if (method === 'GET' && url === `/api/design/${APP_DID2}`) {
+      return reply({
+        design: { id: APP_DID2, kind: 'presentation', title: 'Launch deck', version: 0, threadId: APP_TID }, plan: null, sections: [], versions: [],
+        build: build2 ? { id: APP_BID2, designId: APP_DID2, round: 1, kind: 'first', status: build2, reason: null, agentsTotal: 1, layers: 0, costUsd: 0, costKnown: true, startedAt: '2026-11-05T10:00:00Z', endedAt: build2 === 'building' ? null : '2026-11-05T10:01:00Z' } : null,
+      });
+    }
+    if (method === 'POST' && url === `/api/design/${APP_DID2}/preview-token`) return reply({ base: '/design-preview/TOK2', expiresAt: Date.now() + 43200000 });
+    if (method === 'DELETE' && /^\/api\/design\/d_[0-9a-f]{12}$/.test(url)) {
+      const id = url.split('/').pop();
+      state.ids = state.ids.filter((x) => x !== id);
+      if (state.active === id) state.active = state.ids.at(-1) ?? null;
+      return reply({ ok: true });
+    }
+    return base(url, init);
+  };
+  return { answer, state };
+}
+const openTwoDesignChat = async (window) => { window.location.hash = `chat/${APP_TID}`; await settle(); await settle(); };
+const switchLabel = (doc) => doc.querySelector('.chat-head .chat-head-design [data-dz-switch]')?.textContent ?? null;
+
+test('in the real app: design-attached for the chat on screen switches its dock, head and Design tab stage to the new design', async () => {
+  const two = twoDesignAnswer();
+  const { window, doc, recv, sent } = await boot({ design: true }, {}, { answer: two.answer, raf: true });
+  const errors = [];
+  window.addEventListener('error', (e) => { errors.push(String(e.error?.stack ?? e.message)); });
+  await openTwoDesignChat(window);
+  assert.equal(switchLabel(doc), 'Apsida landing page', 'precondition: the first design shows, with the switch');
+  assert.ok(sent.some((m) => m.type === 'subscribe' && m.designBuildId === APP_BID));
+  two.state.active = APP_DID2;   // another tab switched the chat
+  recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID2 });
+  await settle(); await settle();
+  assert.equal(switchLabel(doc), 'Launch deck', 'the head names the new design');
+  assert.equal(doc.querySelector('.chat-head .chat-head-design .chat-head-kind').textContent, 'Presentation');
+  assert.ok(doc.querySelector('.tool-panel:not([hidden]) .tool-body[data-kind="design"] .dz-stage'), 'the Design tab still shows a stage');
+  assert.ok(sent.some((m) => m.type === 'subscribe' && m.designBuildId === APP_BID2), 'the stage is the new design\'s: it subscribes to its build');
+  assert.deepEqual(errors, [], 'no listener threw');
+});
+
+test('in the real app: picking a design in the head menu PATCHes and shows it', async () => {
+  const two = twoDesignAnswer();
+  const { window, doc } = await boot({ design: true }, {}, { answer: two.answer, raf: true });
+  await openTwoDesignChat(window);
+  doc.querySelector('.chat-head [data-dz-switch]').click();
+  const items = [...doc.querySelectorAll('.wfv-menu [role="menuitemradio"]')];
+  assert.deepEqual(items.map((b) => b.getAttribute('aria-checked')), ['true', 'false']);
+  items[1].click();
+  await settle(); await settle();
+  assert.deepEqual(two.state.patches, [{ activeDesignId: APP_DID2 }]);
+  assert.equal(switchLabel(doc), 'Launch deck');
+});
+
+test('in the real app: openDesignChat for a non-active design of a chat PATCHes it active before routing; on screen it refreshes', async () => {
+  const two = twoDesignAnswer();
+  const { window, doc } = await boot({ design: true }, {}, { answer: two.answer, raf: true });
+  window.location.hash = `design/${APP_DID2}`;
+  await settle(); await settle();
+  assert.equal(window.location.hash, `#chat/${APP_TID}`);
+  assert.deepEqual(two.state.patches, [{ activeDesignId: APP_DID2 }]);
+  assert.deepEqual(two.state.order.slice(0, 2), ['PATCH', 'GET'], 'the switch lands before the chat loads');
+  assert.equal(switchLabel(doc), 'Launch deck');
+  // The chat is on screen: opening its other design changes no address, so the panel reads the chat again.
+  window.location.hash = `design/${APP_DID}`;
+  await settle(); await settle();
+  assert.equal(window.location.hash, `#chat/${APP_TID}`);
+  assert.deepEqual(two.state.patches.at(-1), { activeDesignId: APP_DID });
+  assert.equal(switchLabel(doc), 'Apsida landing page');
+});
+
+test('in the real app: deleting the active design of a two-design chat shows the other', async () => {
+  const two = twoDesignAnswer({ active: APP_DID2, build2: 'done' });
+  const { window, doc } = await boot({ design: true }, {}, { answer: two.answer, raf: true });
+  await openTwoDesignChat(window);
+  assert.equal(switchLabel(doc), 'Launch deck', 'precondition');
+  doc.querySelector('.chat-head [data-dz-more]').click();
+  const del = [...doc.querySelectorAll('.menu.dz-more .menu-item')].find((b) => b.textContent === 'Delete');
+  assert.equal(del.hasAttribute('aria-disabled'), false, 'its build is done: Delete is on');
+  del.click();
+  await settle();
+  doc.getElementById('confirm-ok').click();
+  await settle(); await settle();
+  assert.deepEqual(two.state.ids, [APP_DID]);
+  assert.equal(window.location.hash, `#chat/${APP_TID}`, 'the chat stays');
+  assert.equal(doc.querySelector('.chat-head .chat-head-design .chat-head-kind').textContent, 'Web page', 'the other design shows');
+  assert.equal(switchLabel(doc), null, 'one design left: no switch');
+});
+
+test('in the real app: another tab deletes the non-active design: the same design stays and its head drops the switch', async () => {
+  const two = twoDesignAnswer();
+  const { window, doc, recv } = await boot({ design: true }, {}, { answer: two.answer, raf: true });
+  await openTwoDesignChat(window);
+  assert.equal(switchLabel(doc), 'Apsida landing page', 'precondition: two designs, the switch shows');
+  const kind = doc.querySelector('.chat-head .chat-head-design .chat-head-kind');
+  two.state.ids = [APP_DID];   // deleted elsewhere; its frame names the design still active
+  recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID });
+  await settle(); await settle();
+  assert.equal(switchLabel(doc), null, 'one design left: no switch');
+  assert.equal(doc.querySelector('.chat-head .chat-head-design .chat-head-kind'), kind, 'the same studio stays');
+});
+
+test('in the real app: a round card of the other design shows as a plain receipt line, with no Back', async () => {
+  const messages = [{ id: 'msg_00000002', seq: 2, role: 'assistant', text: '', status: 'done', blocks: [
+    { kind: 'card', id: 'card_000000b2', state: 'done', card: { type: 'design-round', designId: APP_DID2, round: 2, kind: 'change', baseVersion: 1, agents: 1, elapsedMs: 1000, costUsd: 0, costKnown: true, summary: 'Round 2 (change): bolder' } },
+    { kind: 'card', id: 'card_000000a2', state: 'done', card: { type: 'design-round', designId: APP_DID, round: 2, kind: 'change', baseVersion: 1, agents: 1, elapsedMs: 1000, costUsd: 0, costKnown: true, summary: 'Round 2 (change): warmer' } },
+  ] }];
+  const two = twoDesignAnswer({ messages });
+  const { window, doc, recv } = await boot({ design: true }, {}, { answer: two.answer, raf: true });
+  await openTwoDesignChat(window);
+  const host = (id) => doc.querySelector(`.chat-convo > .ask-transcript .dsc-card-host[data-design-card="${id}"]`);
+  assert.ok(host('card_000000b2').querySelector('.dsc-card-fallback'), 'the other design\'s card: its receipt line');
+  // A card that arrives once the design is up is offered to its studio first: the studio declines it too.
+  recv({ type: 'ask-message', threadId: APP_TID, message: { id: 'msg_00000003', seq: 3, role: 'assistant', text: '', status: 'done', blocks: [
+    { kind: 'card', id: 'card_000000b3', state: 'done', card: { type: 'design-round', designId: APP_DID2, round: 3, kind: 'change', baseVersion: 2, agents: 1, elapsedMs: 1000, costUsd: 0, costKnown: true, summary: 'Round 3 (change): calmer' } }] } });
+  await settle();
+  assert.ok(host('card_000000b3')?.querySelector('.dsc-card-fallback'), 'a later card of the other design: its receipt line too');
+  assert.equal(host('card_000000b2').querySelector('.dsc-round button'), null, 'no Back that would restore this design');
+  assert.equal(host('card_000000a2').querySelector('.dsc-card-fallback'), null, 'its own card is drawn by the dock');
+  assert.ok(host('card_000000a2').querySelector('.dsc-round'), 'with its round row');
 });

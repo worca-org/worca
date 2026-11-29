@@ -20,7 +20,8 @@ import { listProjects } from '../projects.mjs';
 import { soundState } from '../sound.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 import { DesignRefusal, projectDirFor } from './build.mjs';
-import { chatSpendUsd, createDesignThread, designBuildModels } from './chat-thread.mjs';
+import { attachDesignToThread, chatSpendUsd, createDesignThread, designBuildModels, designIdForThread } from './chat-thread.mjs';
+import { clearActiveDesign } from '../ask/store.mjs';
 import { designEngineFor, designEngineGate, resolveDesignEngine } from './engines.mjs';
 import { registerDesignExportRoutes } from './export-routes.mjs';
 import { filmExports } from './film-mp4.mjs';
@@ -318,8 +319,9 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
     );
     // The Design button's design gets an untitled chat: its first message titles it as any chat's does (the design's own
     // title is the fallback). The design keeps the name from its brief; only a person renames it.
+    // Either way the new design becomes the chat's active one (a chat can hold several).
     const thread = askingThread ? { id: askingThread } : createDesignThread({ design, by, titled: false });
-    const linked = updateDesign(design.id, { threadId: thread.id });
+    const linked = attachDesignToThread(design.id, thread.id);
     // P8 (L8.13): its maker's agent gets it once it is whole; a refused claim (500) keeps the design, and every later
     // start and Continue claims it again and refuses the same way.
     designBuilds.claim(design.id, { owner: by });
@@ -475,7 +477,12 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
       await films.forget(design.id);
       deleteDesign(design.id);
       await d.dropGrants?.(design.id);
-      // The chat stays (docs/design.md "Deleting"): it is a plain chat, and its design cards say the design is gone.
+      // The chat stays (docs/design.md "Deleting"): its design cards say the design is gone, and it shows its next design,
+      // or none (a plain chat again).
+      if (design.threadId) {
+        clearActiveDesign(design.id);
+        broadcast?.({ type: 'design-attached', threadId: design.threadId, designId: designIdForThread(design.threadId) });
+      }
       res.json({ ok: true });
     },
 

@@ -11,6 +11,7 @@ export const DESIGN_ONLY = 'Only a design chat has a design.';
 export function createDesignKind({ doc, studioFor }) {
   const studioOf = (scope) => (scope && scope.type === 'chat' ? studioFor(scope.id) : null);
   let waiting = null;   // { tab, host }: a mounted tab whose chat had no studio yet
+  let shown = null;     // { tab, host, studio }: the mounted tab whose host holds that studio's stage
   return {
     kind: 'design', label: 'Design', icon: 'design', order: 5,
     strip: true, onlyWhenAvailable: true, folderless: true,
@@ -31,18 +32,22 @@ export function createDesignKind({ doc, studioFor }) {
         host.append(line);
         return undefined;
       }
+      shown = { tab, host, studio };
       return studio.attachStage(host);
     },
     unmount(tab) {
       if (waiting && waiting.tab.id === tab.id) waiting = null;
+      if (shown && shown.tab.id === tab.id) shown = null;
       studioOf(tab.scope)?.detachStage();
     },
-    /** The design chat `threadId` has its studio now: a tab of it that is on screen takes the stage. */
+    /** The design chat `threadId` has its studio now: a tab of it that is on screen takes the stage. That is a tab that
+     *  waited for one, or a tab that showed the chat's previous studio (the chat switched designs). */
     ready(threadId) {
-      const w = waiting;
+      const w = waiting || (shown && shown.tab.scope && shown.tab.scope.id === threadId ? shown : null);
       const studio = w && w.tab.scope && w.tab.scope.id === threadId ? studioOf(w.tab.scope) : null;
-      if (!studio) return;
+      if (!studio || (w === shown && shown.studio === studio)) return;   // the studio it shows already
       waiting = null;
+      shown = { tab: w.tab, host: w.host, studio };
       w.host.replaceChildren();
       void studio.attachStage(w.host);
     },
