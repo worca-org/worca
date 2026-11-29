@@ -441,6 +441,7 @@ import { createWorcaLevelWiring } from './worca-level/app-wiring.mjs';
 import { ownFinishedRun } from './worca-level/notices.mjs';
 import { fetchWorcaLevel } from './worca-level/model.mjs';
 import { paintModeSuggestion, ackModeSuggestion } from './worca-level/mode-suggestion.mjs';
+import { installFetchDedup } from './fetch-dedup.mjs';
 
 // With site data blocked, Chrome throws SecurityError on merely reading `localStorage`. Every bare `localStorage` in
 // this module resolves here: the browser's storage, else an in-memory stand-in, so the page boots and forgets on reload.
@@ -450,6 +451,10 @@ const localStorage = (() => {
   return { getItem: (k) => (m.has(String(k)) ? m.get(String(k)) : null), setItem: (k, v) => { m.set(String(k), String(v)); },
     removeItem: (k) => { m.delete(String(k)); }, clear: () => m.clear(), key: (i) => [...m.keys()][i] ?? null, get length() { return m.size; } };
 })();
+
+// Concurrent GETs of the shared read-only lists (projects, workflows, guardrails, workspaces, run defaults) share one
+// request: every view that needs one asks on its own, and on a Windows server each answer costs git spawns.
+installFetchDedup(window);
 
 const diffHljsLoader = window.__worcaTestHooks?.hljsLoader ?? createHljsLoader();
 
