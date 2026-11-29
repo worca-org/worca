@@ -488,3 +488,28 @@ test('the confirm-reason cell reads the tab\'s waiting row without a role', () =
   assert.ok(s.includes("r.rows.includes('waiting for you to confirm')"), 'the new tab words');
   assert.equal(s.includes("r.rows.includes('waiting for you to confirm · Design')"), false, 'the old tab words are gone');
 });
+
+// R-po-4: a planning run's open step in its Runs list row, before its feature exists.
+test('the PLANNING_ROW_ONLY phase: the planning row at the four steps, light and dark at 1280px and 360px, beside the mock still, with a flag-off control', () => {
+  const s = src();
+  const gate = s.match(/process\.env\.PLANNING_ROW_ONLY === '1'\) \{ await (\w+)\(\); await finish\(\); \}/);
+  assert.ok(gate, 'the PLANNING_ROW_ONLY=1 gate');
+  const at = s.indexOf(`async function ${gate[1]}(`);
+  assert.ok(at >= 0, 'the planning row phase');
+  // The phase with the constants declared right above it (as HELD_REASON sits above heldPhase).
+  const phase = s.slice(s.lastIndexOf('\n}\n', at) + 1, s.indexOf('\n}\n', at));
+  assert.match(phase, /\b1280\b/, 'at 1280px');
+  assert.match(phase, /\b360\b/, 'at 360px');
+  assert.match(phase, /THEMES|'light'[\s\S]*'dark'/, 'both themes');
+  for (const needle of ['liveRun(', 'worca-cc.runs.last', '.runs-row-sub', 'scrollWidth', 'E-runs-list-your-turn',
+    // the four seeded steps, by the title each row is asserted to read
+    'Your turn: pick the effort', 'Your turn: agree 4 requirements', 'Your turn: prototype the screens first?', 'Your turn: approve 4 runs',
+    'smallRuns: true',
+    // the flag-off control row
+    'Needs you · approve the slices']) assert.ok(phase.includes(needle), needle);
+  const body = s.slice(at, s.indexOf('\n}\n', at));
+  assert.match(body, /check\(/, 'what it shoots is asserted');
+  assert.match(body, /capture(?:Screenshot)?\b|\bshot\(/, 'the rows are shot');
+  assert.ok(body.indexOf('check(') < body.search(/capture(?:Screenshot)?\b|\bshot\(/), 'asserted before the first screenshot');
+  assert.doesNotMatch(s, /\/api\/run'/, 'no live mock run is started');
+});

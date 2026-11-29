@@ -1770,3 +1770,74 @@ test('R-qa-3: working, paused, stopped run 3 and marks open: the row\'s only but
     if (name === 'paused') assert.ok(sub.startsWith('Paused'), sub);
   }
 });
+
+// ── A planning run's open step (R-po-4): before its feature exists, the run's own live row carries the step as `next`
+// (the shape a feature row's `next` has) and reads its title as a feature row does. Text only.
+const PLANNING_NEXT = { kind: 'stop', key: 'planning', title: 'Your turn: approve 4 runs' };
+const planningIt = (extra = {}) => liveIt('planning-run', { title: 'Plan the export', groupKey: 'worca-00000002', groupName: 'worca-cc',
+  ask: { kind: 'plan', step: '', outline: true },
+  run: { status: 'running', pendingQuestion: { id: 'q-split', kind: 'plan', plan: { port: 'outline', outline: { slices: [] }, smallRuns: true } } }, ...extra });
+const planningDraw = (it, opts = {}) => {
+  const model = buildRunsModel({ live: [it], now: NOW, ...opts });
+  const host = doc.createElement('div');
+  host.append(...renderRunsList(doc, model));
+  const item = host.querySelector('.runs-item[data-row-key="live:planning-run"]');
+  const a = item.querySelector(':scope > a.runs-row');
+  return { model, item, a, row: rowsOf(model).find((r) => r.key === 'live:planning-run'),
+    sub: a.querySelector(':scope > .runs-row-sub').textContent,
+    section: item.closest('section').dataset.section };
+};
+
+test('planning next: the live row carries it unchanged; an item without one has no key', () => {
+  assert.deepEqual(planningDraw(planningIt({ next: PLANNING_NEXT })).row.next, PLANNING_NEXT);
+  assert.equal('next' in planningDraw(planningIt()).row, false);
+});
+
+test('planning next: the row reads "Your turn: approve 4 runs · 12:34 · worca-cc" in every section', () => {
+  const { row } = planningDraw(planningIt({ next: PLANNING_NEXT }));
+  for (const section of ['', 'needs', 'running']) {
+    assert.equal(listLine(row, { section, time: '12:34' }), 'Your turn: approve 4 runs · 12:34 · worca-cc', section);
+  }
+});
+
+test('planning next: an ask with no next keeps today\'s line', () => {
+  const { row, sub } = planningDraw(planningIt());
+  assert.equal(listLine(row, { section: '', time: '12:34' }), 'Needs you · approve the slices');
+  assert.equal(listLine(row, { section: 'needs', time: '12:34' }), 'Needs you');
+  assert.equal(sub, 'Needs you');
+});
+
+test('planning next: an archived row still reads Archived', () => {
+  const { row } = planningDraw(planningIt({ next: PLANNING_NEXT }));
+  assert.equal(listLine({ ...row, archived: true }, { section: '', time: '12:34' }), 'Archived · 12:34');
+});
+
+test('planning next: the row sits in Needs you with the same state attributes, and no button', () => {
+  const plain = planningDraw(planningIt());
+  for (const opts of [{}, { show: 'needs' }, { groupBy: 'date' }]) {
+    const d = planningDraw(planningIt({ next: PLANNING_NEXT }), opts);
+    assert.equal(d.section, 'needs', JSON.stringify(opts));
+    assert.equal(d.sub, 'Your turn: approve 4 runs · 12:34 · worca-cc', JSON.stringify(opts));
+    assert.equal(d.a.dataset.line, 'Needs you · approve the slices');
+    assert.equal(d.item.dataset.stateWord, plain.item.dataset.stateWord);
+    assert.equal(d.a.querySelectorAll('button, [role="button"]').length, 0);
+    assert.equal(d.item.querySelector('.runs-row-tail').innerHTML, plain.item.querySelector('.runs-row-tail').innerHTML, 'the tail is today\'s');
+    assert.equal(d.item.querySelector('.runs-pick > :first-child').outerHTML, plain.item.querySelector('.runs-pick > :first-child').outerHTML, 'the dot');
+  }
+});
+
+test('planning next: in a list that spans projects the project is said once', () => {
+  const other = histIt('other', { projectKey: 'acme-00000003', groupName: 'acme' });
+  const d = planningDraw(planningIt({ next: PLANNING_NEXT }), { history: [other] });
+  assert.equal(d.model.spansProjects, true, 'the fixture: 2 projects');
+  assert.equal(d.sub, 'Your turn: approve 4 runs · 12:34 · worca-cc');
+  assert.equal(d.sub.split('worca-cc').length - 1, 1);
+});
+
+test('planning next: a live row folded into a feature shows only the group row, with the server\'s step', () => {
+  const g = nextGroup('marks');
+  const d = nextDraw(g, { live: [planningIt({ pipelineId: NEXT_IDS[2], next: PLANNING_NEXT })] });
+  assert.deepEqual(keysOf(d.model), ['chain:feat_next']);
+  assert.ok(d.sub.startsWith('Your turn: mark 2 requirements · '), d.sub);
+  assert.doesNotMatch(d.sub, /approve 4 runs/);
+});

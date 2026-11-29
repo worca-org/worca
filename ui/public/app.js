@@ -127,6 +127,7 @@ import { paintRunStatus, paintStateLine, stageBarOf, syncActions, pauseResumeOwn
 import { buildGroupPage, paintGroupPage, runReceipts, groupPrList, showCard } from './group-page.mjs';
 import { overviewLeadOf } from './shape/overview-card.mjs';
 import { createStopLead } from './shape/stop-lead.mjs';
+import { planningStepNext } from './shape/planning-step.mjs';
 import { paintGroupShip, resetGroupShip, shipNotice } from './ship-group-dialog.mjs';
 import { setShipDialogOpener, shipReason, firstOpenControl, addFixRunsOf } from './shape/ship-card.mjs';
 import { focusOncePainted, runNextMain } from './shape/next-step-main.mjs';
@@ -36656,6 +36657,7 @@ function runsRoundOf(r, h = null) {
 }
 function runsLiveItem(r) {
   const pq = r.pendingQuestion;
+  const next = flagOn('shaperSmallRuns') ? planningStepNext(pq, { plain: stopLead.plain() }) : null;
   const g = runsGroupFor({ pipelineId: r.pipelineId || '', projectDir: r.projectDir || '', workspaceId: r.kind === 'workspace-run' ? (r.workspaceId || '') : '', workMode: workModeOf(r) });
   const terminal = RD_TERMINAL.includes(r.status);
   const rec = terminal && r.pipelineId ? rdHistoryRecord(r) : null;
@@ -36684,6 +36686,7 @@ function runsLiveItem(r) {
     run: rdModelRun(r), memo: memoFor(r.pipelineId || r.runId),
     // D32: "Cost unknown" for an engine with none. D5: a finished run still live at 0 takes its History row's cost.
     cost: runCostKnown(r.runEngine, r.runEngines) !== 'none' ? memberCostUsd(r.totalCostUsd, rec && rec.totalCostUsd) : null,
+    ...(next ? { next } : {}),   // R-po-4: a planning run's open step, before its feature exists (runs-list.mjs listLine)
   };
 }
 /** A Run-after chain member (scheduler.mjs runChains) has `state` done|current|waiting|failed and `prUrl`, never a

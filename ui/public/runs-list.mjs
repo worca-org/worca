@@ -356,6 +356,7 @@ export function liveRow(it, now = Date.now()) {
     progress: it.progress || null,
     cost: it.cost ?? null,                           // D32: the row's hover "Cost $1.23"; null = unknown
     roundOf: roundMarkerOf(it),                      // a round of another run: buildRunsModel folds it (D2)
+    ...(it.next ? { next: it.next } : {}),           // R-po-4: a planning run's open step, before its feature exists
   }, { at: it.startedAt }, now);
 }
 
@@ -563,6 +564,8 @@ export function listLine(row, { section = '', time = '' } = {}) {
       default: return m.pr ? time : and('Merged', time);
     }
   }
+  // R-po-4: a planning run's open step, before its feature exists, is said as a feature row says it, in every section.
+  if (isYourTurn(row.next)) return and(row.next.title, time, row.groupName);
   // A finished run raised to Needs you by its PR (D31): its chip says what is wrong, so the line never repeats it.
   if (m.prNeeds) return section === 'needs' ? 'In review' : and('In review', time);
   const w = STAGED(m);

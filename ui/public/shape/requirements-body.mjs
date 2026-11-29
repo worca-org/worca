@@ -59,7 +59,7 @@ const wordsOfItem = (it) => {
 /** The criteria check as one row per id, merged before anything is counted: criteriaCheck emits a passing and a failing
  *  item for a repeated id. `{ rows: [{ id, text, pass, detail, persona }], agreed, failing }`; an id the requirements
  *  lost has no text of its own, so its id is its label; an item with no id keeps its label and belongs to no persona. */
-function agreedModel(criteria) {
+export function agreedModel(criteria) {
   const items = criteria && Array.isArray(criteria.items) ? criteria.items : [];
   const texts = new Map((criteria && Array.isArray(criteria.criteria) ? criteria.criteria : []).map((c) => [c.id, c.text]));
   const rows = [];

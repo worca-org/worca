@@ -1171,3 +1171,21 @@ test('s17: design-system.md names the dialog\'s Follow-ups zone and the shipped 
   assert.deepEqual(missing(read('design-system.md'), ['.shipit-follow-ups']), []);
   assert.deepEqual(missing(designPart('Ship card notes'), [/shipped/i, 'Accepted · Follow-up', /\bShow\b/]), []);
 });
+
+// ---- R-po-4: a planning run's open step in its Runs list row, before its feature exists -------------------------------
+/** The sentences of flattened `text`. */
+const sentences = (text) => flat(text).split(/(?<=[.!?])\s+(?=[A-Z`*(])/);
+
+test('next step guide: the Runs list bullet says the planning run\'s row reads its step before a feature exists', () => {
+  const bullet = smallPart('The four places').split(/ - \*\*/).find((b) => /Runs list group row\*\*/.test(b)) || '';
+  assert.ok(bullet, 'the Runs list bullet');
+  assert.ok(sentences(bullet).some((x) => /planning run/i.test(x) && /\b(?:before|until|while|no)\b[^.]*\bfeature\b/i.test(x) && /\bstep\b|Your turn/i.test(x)),
+    'one sentence: the planning run\'s row, no feature yet, its step');
+});
+
+test('design system: Stop anatomy says the Runs list row reads only the stop\'s title, as text', () => {
+  const part = designPart('Stop anatomy (checked)');
+  assert.ok(part, 'the "### Stop anatomy (checked)" section');
+  assert.ok(sentences(part).some((x) => /Runs list/.test(x) && /\btitle\b/i.test(x) && /\b(?:only|alone)\b/i.test(x) && /\btext\b/i.test(x)),
+    'one sentence: the Runs list row, the title only, as text');
+});

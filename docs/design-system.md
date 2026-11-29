@@ -470,7 +470,9 @@ and its existing hook class on the drawn buttons (`care-go`, `plan-approve`, `pl
 `.plan-more`) closes the row, after the main button, so the DOM reads Then, other, main, ⋯. An off other button (Agree
 while a requirement check fails) is drawn like an off main: `aria-disabled`, focusable, its reason as tooltip and
 `aria-description`; the Then line stays while only the other button is off. In a row that carries a ⋯ the Then line
-takes the line above the buttons, so the ⋯ never wraps alone.
+takes the line above the buttons, so the ⋯ never wraps alone. Before a feature exists, the Runs list row of a planning
+run waiting at one of these steps reads only the stop's title, as text (`ui/public/shape/planning-step.mjs`), with no
+button of its own.
 
 Four parts: the head's title "Your turn: …"; one main button named by its result; a "Then: …" line in the action row,
 left of the buttons; at most one other button. In the DOM the row reads Then, other, main, so Tab reaches the other

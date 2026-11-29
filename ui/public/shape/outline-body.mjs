@@ -8,7 +8,7 @@
 import { applyOutlineEdits, checkSlices, outlineFixAllFeedback, settleLeftOut, objectionFeedback } from '../../../src/shared/shape/slices.mjs';
 import { CONFIRM_ROLES, CARE_LABELS } from '../../../src/shared/shape/feature-record.mjs';
 import { swapOpen, buildCheckFold, buildCheckRows, checkMark, fold } from './check-row.mjs';
-import { stepHead, stepSender, splitRefused, SPLIT_APPROVE_TITLE, SPLIT_FIX_TITLE, markStopTitle } from './step-card.mjs';
+import { stepHead, stepSender, splitRefused, splitOpenedEdits, SPLIT_APPROVE_TITLE, SPLIT_FIX_TITLE, markStopTitle } from './step-card.mjs';
 import { findingList } from './role-rows.mjs';
 import { buildChatQuestion } from '../chat/question.mjs';
 import { toggleMenu } from '../workflows/menu.mjs';
@@ -231,8 +231,7 @@ function renderSplitBody(panel, pq, deps) {
   // Slice 9 (D7, D8): described, the head and the action row come from the shared description on every paint; the
   // open objections are rows only (the row's two buttons are their two answers) and the ⋯ closes the row.
   const described = deps.describe === true;
-  const carried = Array.isArray(plan.edits) ? plan.edits.filter((e) => e && typeof e.id === 'string' && ['merge', 'remove', 'confirm'].includes(e.op)) : [];
-  let edits = carried.length && applyOutlineEdits(asked, carried).ok ? carried : [];
+  let edits = splitOpenedEdits(plan);
   const head = stepHead(doc, deps.title, deps.chip);
   const title = head.querySelector('.ask-mcard-title');
   panel.appendChild(head);

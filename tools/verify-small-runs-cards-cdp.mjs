@@ -2261,6 +2261,98 @@ async function inReviewPhase() {
   await cdp('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 900, deviceScaleFactor: 1, mobile: false });
 }
 
+// ---- Shaper slice 18 (R-po-4): a planning run's open step in its Runs list row, before its feature exists. Four live
+// planning runs with no feature, one per step (Start, Requirements with 4 agreed, Prototype offered, a 4-run Split),
+// each row's sub line read as "Your turn: … · time · project", text only, light and dark at 1280px and 360px (no
+// sideways scroll at 360px): app-planning-row-{theme}-{width}.png in SHOTS_DIR, beside the agreed mock's still
+// E-runs-list-your-turn-{theme}.png (copied in from MOCK_SHOTS_DIR when it is set). Then a flag-off control: the Split
+// row keeps today's line: its stage word ("Plan"), and a data-line that ends "needs you · approve the slices" both ways.
+const PLANNING_TODAY = 'Needs you · approve the slices';
+const isPlanningToday = (line) => typeof line === 'string' && line.toLowerCase().endsWith(PLANNING_TODAY.toLowerCase());
+const PLANNING_REQS = ['R-po-1', 'R-arch-1', 'R-sec-1', 'R-ux-1'];
+const PLANNING_SLICE = (id, req, dependsOn = []) => ({ id, title: `Slice ${id}`, goal: `Make ${id} possible`, inScope: ['a'], outOfScope: ['b'],
+  acceptance: ['GET /api/x returns 200'], dependsOn, requirements: [req], estimate: 'medium' });
+const PLANNING_STEPS = [
+  { pid: 'pr18care0001', title: 'Plan the export · Start', want: 'Your turn: pick the effort',
+    pq: { id: 'q-p18-care', kind: 'care', care: { size: 'medium', facts: { touches: [], requirements: 4, subsystems: [], screens: false, size: 'medium' },
+      pick: { position: 'balanced', reason: 'Worca picks Balanced' }, positions: {}, estimateCap: null, history: {}, names: {}, modelsLine: null } } },
+  { pid: 'pr18reqs0001', title: 'Plan the export · Requirements', want: 'Your turn: agree 4 requirements',
+    pq: { id: 'q-p18-reqs', kind: 'plan', nodeId: 'requirements', plan: { file: 'requirements.md', round: 1, revisable: true, nodeId: 'requirements', smallRuns: true,
+      criteria: { ok: true, passed: 4, total: 4, items: PLANNING_REQS.map((id) => ({ id, label: `${id} · text of ${id}`, pass: true })),
+        criteria: PLANNING_REQS.map((id) => ({ id, text: `text of ${id}` })) }, decisions: [] } } },
+  { pid: 'pr18prot0001', title: 'Plan the export · Prototype', want: 'Your turn: prototype the screens first?',
+    pq: { id: 'q-p18-prot', kind: 'prototype', prototype: { moment: 'offered', offer: { primary: 'build', menu: 'skip', review: false },
+      requirements: [{ id: 'R-ux-1', text: 'The export button says what it downloads' }], screenIds: ['R-ux-1'] } } },
+  { pid: 'pr18splt0001', title: 'Plan the export · Split', want: 'Your turn: approve 4 runs', split: true,
+    pq: { id: 'q-p18-split', kind: 'plan', nodeId: 'plan', plan: { port: 'plan', round: 1, revisable: true, nodeId: 'plan', smallRuns: true, care: 'balanced', runSize: 3,
+      outline: { why: 'w', leftOut: [], confirmed: [], agreed: PLANNING_REQS.map((id) => ({ id, text: `text of ${id}` })),
+        slices: PLANNING_REQS.map((req, i) => PLANNING_SLICE(`s${i + 1}`, req, i ? [`s${i}`] : [])) },
+      requirements: PLANNING_REQS.map((id) => ({ id, text: `text of ${id}`, example: `example of ${id}`, role: 'Product' })),
+      challenge: { roles: [], challenger: false, rounds: 1, open: 0 } } } },
+];
+const PLANNING_ROW = (runId) => `(() => { const item = document.querySelector('.runs-item[data-row-key="live:${runId}"]');
+  const a = item && item.querySelector(':scope > a.runs-row'); const sub = a && a.querySelector(':scope > .runs-row-sub');
+  if (!sub || !a.offsetParent) return null;
+  return { sub: sub.textContent, line: a.dataset.line || '', buttons: a.querySelectorAll('button, [role="button"]').length,
+    section: (item.closest('section') || {}).dataset?.section || '',
+    overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth, scrollWidth: document.documentElement.scrollWidth }; })()`;
+async function planningRowPhase() {
+  const ids = PLANNING_STEPS.map((st) => liveRun(st.pid, st.title, { at: st.split ? 'n_plan' : 'n_clarify', pendingQuestion: st.pq }));
+  const splitId = ids[PLANNING_STEPS.findIndex((st) => st.split)];
+  const lineOn = new Set();   // the Split row's data-line with the flag on, in every cell
+  const still = (theme) => {
+    const from = process.env.MOCK_SHOTS_DIR ? path.join(process.env.MOCK_SHOTS_DIR, `E-runs-list-your-turn-${theme}.png`) : '';
+    if (!from || !existsSync(from)) { results.notes.push(`planning row: no mock still E-runs-list-your-turn-${theme}.png (set MOCK_SHOTS_DIR)`); return; }
+    const file = path.join(SHOTS, `mock-E-runs-list-your-turn-${theme}.png`);
+    writeFileSync(file, readFileSync(from));
+    results.shots.push(file);
+  };
+  for (const theme of THEMES) {
+    still(theme);
+    for (const width of [1280, 360]) {
+      await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      // #runs reopens the last run opened: forget it, so the list itself is on screen.
+      await ev("(() => { try { localStorage.removeItem('worca-cc.runs.last'); } catch {} return 0; })()");
+      await open(`${base}/?planning-row-${theme}-${width}#runs`);
+      await skipWelcome(); await setTheme(theme);
+      if (!await waitFor(`!!${PLANNING_ROW(splitId)}`, `the planning rows (${theme}, ${width}px)`)) continue;
+      await sleep(500);
+      for (const [i, st] of PLANNING_STEPS.entries()) {
+        const r = await ev(PLANNING_ROW(ids[i]));
+        results.lists.push({ list: 'planning row', step: st.title, theme, width, ...r });
+        check(r && r.sub.startsWith(`${st.want} · `) && r.buttons === 0 && r.section === 'needs',
+          `planning row, ${st.title}, ${theme}, ${width}px: "${st.want} · …", in Needs you, no button (${JSON.stringify(r)})`);
+        if (st.split) { check(r && isPlanningToday(r.line), `planning row, Split, ${theme}, ${width}px: data-line is today's (${JSON.stringify(r && r.line)})`); if (r) lineOn.add(r.line); }
+        if (width === 360) check(r && !r.overflow, `planning row, ${theme}, 360px: no sideways scroll (scrollWidth ${r && r.scrollWidth})`);
+      }
+      await reveal(`.runs-item[data-row-key="live:${splitId}"]`);
+      await sleep(300);
+      await shot(`app-planning-row-${theme}-${width}`);
+    }
+  }
+  // ---- the flag-off control: the same rows, the flag off (env cleared, PATCH /api/flags): the Split row reads today's line.
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  delete process.env.WORCA_FLAGS;
+  const offRes = await fetch(`${base}/api/flags`, { method: 'PATCH', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ shaperSmallRuns: false }) });
+  check(offRes.ok, `planning row, flag-off control: PATCH /api/flags turns shaperSmallRuns off (${offRes.status})`);
+  await ev("(() => { try { localStorage.removeItem('worca-cc.runs.last'); } catch {} return 0; })()");
+  await open(`${base}/?planning-row-off#runs`);
+  await skipWelcome(); await setTheme('light');
+  if (await waitFor(`!!${PLANNING_ROW(splitId)}`, 'the planning Split row (flag off)')) {
+    await sleep(500);
+    const r = await ev(PLANNING_ROW(splitId));
+    results.lists.push({ list: 'planning row, flag off', ...r });
+    check(r && !/Your turn/.test(r.sub) && !r.sub.includes(' · ') && isPlanningToday(r.line) && lineOn.size === 1 && lineOn.has(r.line) && r.section === 'needs',
+      `planning row, flag-off control: the Split row reads today's short line, in Needs you, with the flag-on row's data-line (${JSON.stringify({ ...r, lineOn: [...lineOn] })})`);
+    await shot('app-planning-row-flag-off-light-1280');
+  }
+  const onRes = await fetch(`${base}/api/flags`, { method: 'PATCH', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ shaperSmallRuns: true }) });
+  process.env.WORCA_FLAGS = 'shaperSmallRuns';
+  check(onRes.ok, `planning row, flag-off control: the flag is back on (${onRes.status})`);
+  await cdp('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 900, deviceScaleFactor: 1, mobile: false });
+}
+
+if (process.env.PLANNING_ROW_ONLY === '1') { await planningRowPhase(); await finish(); }
 if (process.env.IN_REVIEW_ONLY === '1') { await inReviewPhase(); await finish(); }
 if (process.env.D2_ONLY === '1') { await d2Phase(); await finish(); }
 if (process.env.GAP_AWAY_ONLY === '1') { await gapAwayPhase(); await finish(); }
