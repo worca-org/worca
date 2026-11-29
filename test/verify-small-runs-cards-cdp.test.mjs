@@ -335,8 +335,8 @@ test('the gap question: a 2-gap gate stop, shot in both themes', () => {
 });
 
 
-// Slice 9 (R-po-4, D15): the Verifier's note on the Ship card, before and after Acknowledge.
-test('the SHIP_NOTES_ONLY phase: the note row before and after Acknowledge, 1280px, light and dark, 4 screenshots', () => {
+// Slice 9 (R-po-4, D15), slice 15: the Verifier's note on the Ship card, before and after Accept.
+test('the SHIP_NOTES_ONLY phase: the note row before and after Accept, 1280px, light and dark, 4 screenshots', () => {
   const s = src();
   assert.ok(/process\.env\.SHIP_NOTES_ONLY === '1'\) \{ await shipNotesPhase\(\); await finish\(\); \}/.test(s), 'the SHIP_NOTES_ONLY=1 gate');
   const at = s.indexOf('async function shipNotesPhase(');
@@ -347,9 +347,9 @@ test('the SHIP_NOTES_ONLY phase: the note row before and after Acknowledge, 1280
   assert.match(body, /findings/, 'with one note');
   assert.match(body, /1280/, 'at 1280px');
   assert.match(body, /THEMES|'dark'/, 'both themes');
-  for (const needle of ['ship-create', 'disabled', 'btn-primary', 'acknowledged']) assert.ok(body.includes(needle), needle);
-  assert.match(body, /ship-ack-note-1|Acknowledge/, 'the note row\'s button');
-  assert.match(body, /click/i, 'Acknowledge is clicked');
+  for (const needle of ['ship-create', 'disabled', 'btn-primary', 'Accepted by you']) assert.ok(body.includes(needle), needle);
+  assert.match(body, /ship-answer-note-1-accept/, 'the note row\'s Accept');
+  assert.match(body, /click/i, 'Accept is clicked');
   assert.match(body, /check\(/, 'what it shoots is asserted');
   // Before Acknowledge the note is said once: no reason line, and Create described by the state line.
   for (const needle of ['whys', 'describedBy', '.ask-shipcard-why', 'ask-shipcard-gap', 'aria-describedby', '.ask-shipcard-stats']) {

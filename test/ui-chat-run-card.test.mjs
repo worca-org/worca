@@ -2998,7 +2998,7 @@ test('s7 T15: the run card and the group page word no state line or need count o
 });
 
 // Shaper small runs slice 9 (R-po-4, D14): the Chat card's Ship step posts a note's acknowledgement.
-test("s9: Acknowledge on the chat card's Ship step posts the note and the check to /acknowledge", async () => {
+test("s9: Accept on the chat card's Ship step posts the note, the check and the answer to /note-answer", async () => {
   const checkAt = '2026-11-27T10:00:00.000Z';
   const smallRuns = { confirmed: [], owned: [], waiting: [], blocked: true, reason: "Acknowledge the Verifier's note to ship", met: { met: 0, total: 0 }, unmet: [],
     care: { choice: "Balanced · Worca's pick", outcome: null, line: '' }, base: 'main', order: [{ index: 1, pipelineId: 'abcd1234', title: 'Part 1', pr: null, onto: null }],
@@ -3009,8 +3009,8 @@ test("s9: Acknowledge on the chat card's Ship step posts the note and the check 
   applyFlags({ shaperSmallRuns: true }, f.doc);
   f.card.update(shaped(oneCard(view), {}, ...DONE_OWN));
   assert.ok(f.$('.chat-rc-ship [data-ship-card="ready"]'), 'the ready Ship card');
-  const button = f.$('.chat-rc-ship [data-act="ship-ack-note-1"]');
-  assert.ok(button, 'the Acknowledge button on the chat card');
+  const button = f.$('.chat-rc-ship [data-act="ship-answer-note-1-accept"]');
+  assert.ok(button, 'the Accept button on the chat card');
   const sent = [];
   const real = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -3023,7 +3023,8 @@ test("s9: Acknowledge on the chat card's Ship step posts the note and the check 
     await settle(); await settle();
   } finally { globalThis.fetch = real; }
   // The Shaper's own calls only: with the flag on the page also reads the lead's wording (/api/answerer).
-  assert.deepEqual(sent.filter(([u]) => String(u).startsWith('/api/shape/')), [['/api/shape/features/feat-1/acknowledge', 'POST', { checkAt, note: 'note-1' }]]);
+  assert.deepEqual(sent.filter(([u]) => String(u).startsWith('/api/shape/')),
+    [['/api/shape/features/feat-1/note-answer', 'POST', { checkAt, note: 'note-1', answer: 'accept' }]]);
   const create = f.$('.chat-rc-ship .stopa-main[data-act="ship-create"]');
   assert.ok(create, 'Create PR in the stop anatomy');
   assert.deepEqual([create.hasAttribute('disabled'), create.getAttribute('aria-disabled')], [false, null]);

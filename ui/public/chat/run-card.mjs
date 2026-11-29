@@ -35,7 +35,7 @@ import { buildCheckRows } from '../shape/check-row.mjs';
 import { verifyGapItems, verifierRunRowOf } from '../../../src/shared/shape/verifier.mjs';
 import { verifierRunRow } from '../shape/verifier-mark.mjs';
 import { paintReqChange } from '../shape/req-change.mjs';
-import { renderShipCard, confirmRequirement, acknowledgeNote, firstOpenControl } from '../shape/ship-card.mjs';
+import { renderShipCard, confirmRequirement, acknowledgeNote, answerNote, firstOpenControl } from '../shape/ship-card.mjs';
 import { namedAnswer, forgetAnswer, REQUIREMENTS_AGREED } from '../shape/step-receipt.mjs';
 import { isRequirementsAsk, answerFieldOpen } from '../shape/step-card.mjs';
 import { renderChecklistGroups } from '../shape/checklist-view.mjs';
@@ -1170,7 +1170,8 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     // The one card's head already shows the feature title (titleShown): the Ship card names only its step.
     const card = renderShipCard(doc, { phase, featureId: feature.id, title: feature.title, runs: feature.total, result: ship.result || null,
       smallRuns: ship.smallRuns, shipMode: ship.mode || null, plain: stopPlain() }, { countShown: true, titleShown: true, onConfirm: (id, mark, reason) => confirmRequirement(feature.id, id, mark, reason),
-        onAcknowledge: (note) => acknowledgeNote(feature.id, ship.smallRuns?.findings?.checkAt, note) });
+        onAcknowledge: (note) => acknowledgeNote(feature.id, ship.smallRuns?.findings?.checkAt, note),
+        onAnswer: (note, answer) => answerNote(feature.id, ship.smallRuns?.findings?.checkAt, note, answer) });
     card.dataset.needsGit = '';   // shipping opens pull requests: hidden while git is missing (git-gate.mjs)
     shipEl.replaceChildren(card);
     const back = had ? shipEl.querySelector(had) : null;

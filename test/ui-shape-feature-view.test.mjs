@@ -619,8 +619,8 @@ test('s7 R-arch-4: the feature view\'s waiting Ship card of a feature with no ch
   assert.equal(line(undefined), 'Ship card comes when all 3 runs are done, here and in the chat.');
 });
 
-// Slice 9 (R-po-4, D14): the feature page posts a note's acknowledgement with the check the person read.
-test('s9: Acknowledge on the feature page posts the note and the check to /acknowledge and opens Create', async () => {
+// Slice 9 (R-po-4, D14), slice 15: the feature page posts a note's answer with the check the person read.
+test('s9: Accept on the feature page posts the note, the check and the answer to /note-answer and opens Create', async () => {
   const checkAt = '2026-11-27T10:00:00.000Z';
   const smallRuns = { ...SR_WAIT(), confirmed: [], waiting: [], blocked: true, reason: "Acknowledge the Verifier's note to ship",
     findings: { items: [{ id: 'note-1', text: 'the import test takes 40 s', ack: null }], checkAt, open: 1 } };
@@ -628,8 +628,8 @@ test('s9: Acknowledge on the feature page posts the note and the check to /ackno
     findings: { items: [{ ...smallRuns.findings.items[0], ack: { by: 'ann', at: '2026-11-27T14:02:00.000Z' } }], checkAt, open: 0 } };
   doc.documentElement.dataset.flags = 'shaperSmallRuns';
   const { el } = mount(feature({ status: 'done', done: 3, ship: { ready: true, mode: null, smallRuns } }));
-  const button = q(el, '[data-act="ship-ack-note-1"]');
-  assert.ok(button, 'the Acknowledge button on the feature page');
+  const button = q(el, '[data-act="ship-answer-note-1-accept"]');
+  assert.ok(button, 'the Accept button on the feature page');
   const sent = [];
   const real = globalThis.fetch;
   globalThis.fetch = async (url, init) => { sent.push([url, init.method, JSON.parse(init.body)]); return { ok: true, json: async () => ({ smallRuns: answered }) }; };
@@ -637,10 +637,30 @@ test('s9: Acknowledge on the feature page posts the note and the check to /ackno
     button.click();
     await flush(); await flush();
   } finally { globalThis.fetch = real; delete doc.documentElement.dataset.flags; }
-  assert.deepEqual(sent, [['/api/shape/features/f1/acknowledge', 'POST', { checkAt, note: 'note-1' }]]);
+  assert.deepEqual(sent, [['/api/shape/features/f1/note-answer', 'POST', { checkAt, note: 'note-1', answer: 'accept' }]]);
   const create = q(el, '.stopa-main[data-act="ship-create"]');
   assert.ok(create, 'Create PR in the stop anatomy');
   assert.deepEqual([create.hasAttribute('disabled'), create.getAttribute('aria-disabled')], [false, null]);
+});
+
+test('s15: Fix now and Later on the feature page post their own answer to /note-answer', async () => {
+  const checkAt = '2026-11-27T10:00:00.000Z';
+  for (const answer of ['fix', 'later']) {
+    const smallRuns = { ...SR_WAIT(), confirmed: [], waiting: [], blocked: true, reason: "Acknowledge the Verifier's note to ship",
+      findings: { items: [{ id: 'note-1', text: 'the import test takes 40 s', ack: null, answer: null }], checkAt, open: 1 } };
+    const sent = [];
+    const real = globalThis.fetch;
+    doc.documentElement.dataset.flags = 'shaperSmallRuns';
+    try {
+      const { el } = mount(feature({ id: `f_${answer}`, status: 'done', done: 3, ship: { ready: true, mode: null, smallRuns } }));
+      const button = q(el, `[data-act="ship-answer-note-1-${answer}"]`);
+      assert.ok(button, `the ${answer} button on the feature page`);
+      globalThis.fetch = async (url, init) => { sent.push([url, init.method, JSON.parse(init.body)]); return { ok: true, json: async () => ({ smallRuns }) }; };
+      button.click();
+      await flush(); await flush();
+    } finally { globalThis.fetch = real; delete doc.documentElement.dataset.flags; }
+    assert.deepEqual(sent, [[`/api/shape/features/f_${answer}/note-answer`, 'POST', { checkAt, note: 'note-1', answer }]]);
+  }
 });
 
 // ── Run 13 (R-ux-3, brief F5 and F6): the Requirements tab on the Ship card's grid, with the role icons. Flag on, a row

@@ -390,3 +390,27 @@ test('s9 shipLedger reason order: unowned, then waiting for you, then the missin
   assert.deepEqual(state(noted(verify, { acceptance: [{ id: 'R-comp-4', mark: 'dropped', reason: 'later' }] })), [true, ONE_NOTE_REASON, 1],
     'once the reason is given, the note is what blocks');
 });
+
+// ── Slice 15 (R-arch-4): the ledger judges a note by its answer: Accept and Later settle it ─────────────────────
+const ANSWERED = (n, answer, ack = null) => ({ ...NOTE(n, ack), answer });
+
+test('s15 shipLedger: a note on Later is settled: nothing is open, Ship is not blocked, and the item carries its answer', () => {
+  for (const state of ['clean', 'accepted']) {
+    const l = noted(NOTED(state, [ANSWERED(1, 'later')]));
+    assert.deepEqual([l.blocked, l.reason, l.findings.open], [false, null, 0], state);
+    assert.deepEqual(l.findings.items, [ANSWERED(1, 'later')], state);
+  }
+});
+
+test('s15 shipLedger (D6): a Fix now note stays open and blocks Ship with the notes reason', () => {
+  const l = noted(NOTED('clean', [ANSWERED(1, 'fix')]));
+  assert.deepEqual([l.blocked, l.reason, l.findings.open], [true, ONE_NOTE_REASON, 1]);
+  assert.deepEqual(l.findings.items, [ANSWERED(1, 'fix')]);
+});
+
+test('s15 shipLedger: only the unsettled notes count as open', () => {
+  const l = noted(NOTED('clean', [ANSWERED(1, 'later'), ANSWERED(2, null)]));
+  assert.deepEqual([l.blocked, l.reason, l.findings.open], [true, ONE_NOTE_REASON, 1]);
+  const done = noted(NOTED('clean', [ANSWERED(1, 'accept', ACK), ANSWERED(2, 'later')]));
+  assert.deepEqual([done.blocked, done.findings.open], [false, 0]);
+});

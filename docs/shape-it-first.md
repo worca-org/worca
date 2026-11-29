@@ -775,6 +775,15 @@ you acknowledge. Until then the feature reads the note's reason under Needs you 
 counts it. A new check needs its own acknowledgement, even for the same note text. A clean result with no notes adds
 nothing, and Ship opens as before.
 
+With the flag on, each note of the latest check gets one answer instead of Acknowledge: a group "Answer note 1" with
+**Accept** ("Read and accepted as it is"), **Fix now** ("A fix run before shipping") and **Later** ("A follow-up the pull
+request lists"). An answered note reads "Accepted by you", "Fix run to add" or "Follow-up", with a quiet **Change** that
+opens the choices again. A note has one answer, stored on its check (`POST /api/shape/features/:id/note-answer`): Accept
+is the acknowledgement, and an answer switched later replaces it. Accept and Later settle the note. Fix now keeps Ship
+waiting until its fix run is added. While a note waits, the one PR's hold names it by position: "The feature's pull
+request waits for your answer to the Verifier's note 1 (Accept, Fix now or Later)." A new check asks again. With the flag
+off, the card keeps Acknowledge and a stored Fix now or Later reads as unanswered.
+
 The ready Ship card (with the flag on) reads top to bottom: the title from the shared description ("Your turn: mark 2
 requirements"), a count line ("2 to mark · 1 note to answer", or "Everything is marked and answered"), then three
 sections with counts: **To mark** ("2 left", or "all 3 marked"), **Verifier notes** ("1 left", or "all 2 answered") and

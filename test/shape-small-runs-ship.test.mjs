@@ -906,7 +906,7 @@ shipT('s9 acceptance: with Away mode on, the note stays unacknowledged and Ship 
 }, SMALL_ON);
 
 // The requirement's own example (R-po-4).
-shipT("R-po-4 example: all verdicts pass with one note about a slow test; with Away mode on the Ship card lists it beside Acknowledge, Ship stays disabled, and it unlocks only after the owner clicks Acknowledge", async () => {
+shipT("R-po-4 example: all verdicts pass with one note about a slow test; with Away mode on the Ship card lists it beside Accept, Fix now and Later, Ship stays disabled, and it unlocks only after the owner clicks Accept", async () => {
   await withAway(async () => {
     const seen = []; forge(seen);
     const w = fiveRuns(notes(SLOW));
@@ -916,12 +916,13 @@ shipT("R-po-4 example: all verdicts pass with one note about a slow test; with A
     const f = await getFeature(w.f.id);
     const doc = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>').window.document;
     const card = renderShipCard(doc, { phase: 'ready', featureId: f.id, title: f.title, runs: f.total, smallRuns: f.ship.smallRuns },
-      { onAcknowledge: (note) => CARD.acknowledgeNote(f.id, f.ship.smallRuns.findings?.checkAt, note) });
+      { onAnswer: (note, answer) => CARD.answerNote(f.id, f.ship.smallRuns.findings?.checkAt, note, answer),
+        onAcknowledge: (note) => CARD.acknowledgeNote(f.id, f.ship.smallRuns.findings?.checkAt, note) });
     doc.body.appendChild(card);
     const rows = () => [...card.querySelectorAll('.ask-shipcard-notes .plan-check-row')];
     const buttonsOf = () => [...card.querySelectorAll('.ask-shipcard-notes button')];
     assert.deepEqual(rows().map((r) => r.querySelector('.plan-check-label').textContent), [SLOW], 'the note is listed');
-    assert.deepEqual(buttonsOf().map((b) => b.textContent), ['Acknowledge']);
+    assert.deepEqual(buttonsOf().map((b) => b.textContent), ['Accept', 'Fix now', 'Later']);
     assert.equal(createButton(card).getAttribute('aria-disabled'), 'true', 'Ship stays off');
     assert.equal(createButton(card).getAttribute('aria-description'), 'Blocked: 1 note to answer');
     assert.equal('acks' in checkOf(w.f.id), false);
@@ -933,8 +934,8 @@ shipT("R-po-4 example: all verdicts pass with one note about a slow test; with A
       await until(() => createButton(card).getAttribute('aria-disabled') !== 'true');
     } finally { globalThis.fetch = real; }
     assert.equal(createButton(card).getAttribute('aria-disabled'), null, "the owner's click unlocks Ship");
-    assert.deepEqual(buttonsOf(), []);
-    assert.match(rows()[0].title, / · acknowledged · \d\d:\d\d$/);
+    assert.deepEqual(buttonsOf().map((b) => b.textContent), ['Change']);
+    assert.match(rows()[0].title, / · Accepted by you · \d\d:\d\d$/);
     assert.deepEqual(Object.keys(checkOf(w.f.id).acks), ['note-1']);
     await until(() => featurePrSetting(w.f.id).outcome?.status === 'opened');
     assert.equal(ghCalls(seen, 'create').length, 1);

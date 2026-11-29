@@ -16,7 +16,10 @@
 // (`ship`), reqs-building (`roles`, runs in flight), reqs-narrow (360px, technical, its waiting rows) and reqs-plain (the
 // Product lead). Measures: each fold head's icon named by the visible role name, no letter box, an all-met fold shut and
 // reading "{n} · {n} met · 0 open", no id column in plain, the notes (the run link then its word; a waiting row's words
-// with no role) and, at 360px, nothing past the panel or the fold. Writes the PNGs, ship-card-measure.json,
+// with no role) and, at 360px, nothing past the panel or the fold. Slice 15, the Verifier notes answered Accept, Fix now or
+// Later: notes-unanswered (two notes, none answered) and notes-all-accepted (both accepted), light and dark at 1280px and
+// 360px, each beside its H-notes still; then a keyboard walk: Tab to Accept, the group's name and each button's
+// aria-description, Enter, the focus on the row's Change. Writes the PNGs, ship-card-measure.json,
 // narrow-sweep.md and ship-card-proof.md to SHOTS_DIR.
 // NOT part of `npm test`: it needs Chrome. It writes the verdict "incomplete" first and stops with "timeout" after 30
 // minutes. Run: H=$(mktemp -d "$TMPDIR/x.XXXXXX"); env -u FORCE_COLOR HOME=$H VERIFY_PORT=4963 SHOTS_DIR=… STILLS_DIR=… node --disable-warning=ExperimentalWarning tools/verify-ship-card-cdp.mjs
@@ -121,6 +124,7 @@ const SHIP_OUTLINE = outlineOf(MARKS);
 const SHIP_KINDS = Object.fromEntries(MARKS.map(([id, role]) => [id, { kind: 'confirmed', role }]));
 const READY_OUTLINE = outlineOf([]);
 const LONG_NOTE = 'CI will be red on the last PR: 2 template tests fail on this branch and pass on main, so the stack waits for a rerun before it can merge';
+const NOTE_PAIR = [LONG_NOTE, 'The export has no retry on a timeout'];
 const CARE = { position: 'balanced', chosenBy: 'person', worcaPick: 'thorough', reason: 'Worca picks Thorough: it touches payments',
   facts: { touches: ['payments'], requirements: 3, subsystems: [], screens: false, size: 'small' }, at: now };
 const REPLAY = JSON.parse(readFileSync(new URL('../test/fixtures/run-replay/wf_default.json', import.meta.url), 'utf8'));
@@ -133,7 +137,7 @@ function liveRun(pid, { pendingQuestion = null, slice = null } = {}) {
   for (const m of ['pause', 'stop', 'answer']) orch[m] = () => true;
   runs.set(`run-${pid}`, { id: `run-${pid}`, kind: 'run', pipelineId: pid, status: 'running', events: [], pendingQuestion, projectDir: proj, startedAt: now, orch });
 }
-function seed(tag, title, { all = true, outline = SHIP_OUTLINE, kinds = SHIP_KINDS, notes = [], ask = false } = {}) {
+function seed(tag, title, { all = true, outline = SHIP_OUTLINE, kinds = SHIP_KINDS, notes = [], ask = false, at = null, accepted = false } = {}) {
   const id = (n) => `${tag}00000${n}`;
   pipeline(id(1), 'done', `${title} · 1/5: ${TITLES[0]}`, { source: 'main', feature: `feat/${tag}1` });
   getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true, care: CARE }), id(1));
@@ -155,7 +159,9 @@ function seed(tag, title, { all = true, outline = SHIP_OUTLINE, kinds = SHIP_KIN
     const o = JSON.parse(getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(f.id).outline);
     o.verify = { checks: [{ round: 1, state: 'clean', head: { index: 5, pipelineId: id(5) },
       headSha: execFileSync('git', ['rev-parse', `feat/${tag}5`], { cwd: proj, encoding: 'utf8' }).trim(),
-      result: { held: [], gaps: [], ...(notes.length ? { findings: notes.map((text, i) => ({ id: `note-${i + 1}`, text })) } : {}) } }] };
+      result: { held: [], gaps: [], ...(notes.length ? { findings: notes.map((text, i) => ({ id: `note-${i + 1}`, text })) } : {}) },
+      // Slice 15: the check time a note answer names, and the notes accepted (the acknowledgement) for that cell.
+      ...(at ? { at } : {}), ...(accepted ? { acks: Object.fromEntries(notes.map((_, i) => [`note-${i + 1}`, { by: null, at }])) } : {}) }] };
     getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify(o), f.id);
   }
   return f.id;
@@ -172,7 +178,10 @@ function chatOf(tag, title) {
 }
 // Hex tags: the chat card reads its runs over /api/ask/runs/:id.
 const IDS = { ship: seed('ad', 'Email for website X', { notes: [LONG_NOTE] }), marking: seed('ae', 'Email, marking', { notes: [LONG_NOTE] }),
-  ready: seed('af', 'Email, ready', { outline: READY_OUTLINE, kinds: {} }), roles: seed('ac', 'Email, run 4 asks', { all: false, ask: true }) };
+  ready: seed('af', 'Email, ready', { outline: READY_OUTLINE, kinds: {} }), roles: seed('ac', 'Email, run 4 asks', { all: false, ask: true }),
+  notes: seed('b1', 'Email, notes', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now }),
+  accepted: seed('b2', 'Email, notes accepted', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, accepted: true }),
+  walk: seed('b3', 'Email, notes by keyboard', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now }) };
 const CHAT = { ship: chatOf('ad', 'Email for website X'), roles: chatOf('ac', 'Email, run 4 asks') };
 log(`server ${base} · features ${Object.entries(IDS).map(([s, id]) => `${s} ${id}`).join(', ')}`);
 
@@ -238,7 +247,8 @@ async function setTheme(t) {
 }
 async function key(k) {
   const code = { Tab: 9, Enter: 13 }[k] || 0;
-  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: k, windowsVirtualKeyCode: code });
+  // Enter carries its text: Chrome activates a focused button on the key's keypress only.
+  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: k, windowsVirtualKeyCode: code, ...(k === 'Enter' ? { text: '\r' } : {}) });
   await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: k, windowsVirtualKeyCode: code });
   await sleep(120);
 }
@@ -362,6 +372,69 @@ await cell('not-met-reason', IDS.marking, async () => {
   await waitFor(`!!document.querySelector('[data-act="ship-mark-${second}-text"]')`, 'the reason field open', 10000);
   await ev(`(() => { const i = document.querySelector('[data-act="ship-mark-${second}-text"]'); i.value = 'The dark mode preview is not built yet'; i.dispatchEvent(new Event('input', { bubbles: true })); return 0; })()`);
 }, WIDE, { keepFocus: true });
+
+// ---- Slice 15: the Verifier notes, unanswered and all accepted, light and dark at 1280px and 360px.
+const NOTE_CELLS = ['notes-unanswered', 'notes-all-accepted'];
+/** Each note row's control cell (the answer group, or its words and Change) inside the card and the row. */
+const NOTES_MEASURE = `(() => {
+  const c = document.querySelector(${JSON.stringify(SHIP)}); if (!c) return null;
+  const cr = c.getBoundingClientRect();
+  return [...c.querySelectorAll('.ask-shipcard-notes > .plan-check-row')].map((r) => {
+    const g = r.querySelector('[role="group"]'); const ctl = r.querySelector('.ask-shipcard-ctl').getBoundingClientRect();
+    const gr = g ? g.getBoundingClientRect() : ctl;
+    return { group: g ? g.getAttribute('aria-label') : null, by: r.querySelector('.ask-shipcard-by')?.textContent || null,
+      buttons: [...r.querySelectorAll('button')].map((b) => b.dataset.act).filter((a) => a.startsWith('ship-answer-')),   // Show aside
+      inside: gr.left >= cr.left - 1 && gr.right <= cr.right + 1 && ctl.right <= cr.right + 1 };
+  });
+})()`;
+async function noteCell(name, id, w) {
+  for (const theme of THEMES) {
+    await width(w); await setTheme(theme);
+    await goShip(id); await quiet(); await scrollTo(`${SHIP} .ask-shipcard-notes`);
+    const m = await ev(SHIP_MEASURE(SHIP));
+    const rows = await ev(NOTES_MEASURE);
+    results.measures.push({ cell: name, theme, width: w, ...m, notes: rows });
+    const at = `${name} ${theme} ${w}px`;
+    check(m && m.scrollWidth <= m.clientWidth && m.rowsInside, `${at}: no sideways scroll (scrollWidth ${m?.scrollWidth} <= ${m?.clientWidth}), every row inside the card`);
+    check(rows && rows.length === 2 && rows.every((r) => r.inside), `${at}: each note's controls stay inside the card (${JSON.stringify(rows)})`);
+    if (name === 'notes-unanswered') {
+      check(rows.every((r, i) => r.group === `Answer note ${i + 1}` && r.buttons.join() === ['accept', 'fix', 'later'].map((v) => `ship-answer-note-${i + 1}-${v}`).join()),
+        `${at}: each note has its group "Answer note {i}" with Accept, Fix now and Later`);
+    } else {
+      check(rows.every((r, i) => r.by === 'Accepted by you' && r.buttons.join() === `ship-answer-note-${i + 1}-change`) && m.create?.ariaDisabled == null,
+        `${at}: each note reads "Accepted by you" with its Change, and Create is on`);
+    }
+    await shot(`${name}-${w}-${theme}`);
+  }
+}
+for (const w of [WIDE, NARROW]) {
+  await noteCell('notes-unanswered', IDS.notes, w);
+  await noteCell('notes-all-accepted', IDS.accepted, w);
+}
+// The keyboard: Tab reaches note 1's Accept; its group is named, each button carries its aria-description; Enter
+// answers it and the focus lands on the row's Change.
+await width(WIDE); await setTheme('light');
+await goShip(IDS.walk); await quiet();
+{
+  const ACCEPT1 = 'ship-answer-note-1-accept';
+  await ev(`(() => { const all = [...document.querySelectorAll('button, input, a[href], [tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled && x.offsetParent);
+    const i = all.findIndex((x) => x.dataset?.act === ${JSON.stringify(ACCEPT1)}); all[i - 1].focus(); return 0; })()`);
+  await key('Tab');
+  const at = await ev(`(() => { const a = document.activeElement; const g = a?.closest('[role="group"]');
+    return { act: a?.dataset?.act || a?.tagName, group: g?.getAttribute('aria-label') || null,
+      descriptions: g ? [...g.querySelectorAll('button')].map((b) => b.getAttribute('aria-description')) : [] }; })()`);
+  results.measures.push({ cell: 'notes-keyboard', ...at });
+  check(at.act === ACCEPT1, `keyboard: Tab reaches note 1's Accept (${at.act})`);
+  check(at.group === 'Answer note 1', `keyboard: the group's accessible name is "Answer note 1" (${at.group})`);
+  check(at.descriptions.join(' | ') === 'Read and accepted as it is | A fix run before shipping | A follow-up the pull request lists',
+    `keyboard: each button's aria-description (${at.descriptions.join(' | ')})`);
+  await key('Enter');
+  await waitFor(`document.activeElement?.dataset?.act === 'ship-answer-note-1-change'`, 'the focus on note 1\'s Change after Enter', 10000);
+  const after = await ev(`(() => { const a = document.activeElement; const c = document.querySelector(${JSON.stringify(SHIP)});
+    return { act: a?.dataset?.act || a?.tagName, err: c?.querySelector('.ask-card-err')?.textContent || '', by: c?.querySelector('.ask-shipcard-notes .ask-shipcard-by')?.textContent || null }; })()`);
+  results.measures.push({ cell: 'notes-keyboard-after', ...after });
+  check(after.act === 'ship-answer-note-1-change', `keyboard: after Enter the focus is on the row's Change (${JSON.stringify(after)})`);
+}
 
 // ---- Run 13: the Requirements tab's folds and rows on the Ship grid (technical wording here; plain after the Product lead).
 const REQS = `${PAGE} .gpage-requirements .shape-feature-reqs`;
@@ -589,11 +662,13 @@ check(errors.length === 0, `no page exceptions (${errors.slice(0, 3).join(' | ')
 const still = (name, theme) => `${STILLS ? `${STILLS}/` : ''}F-ship-${name}-${theme}.png`;
 const shotRows = ['to-mark', 'to-mark-product', 'not-met-reason', 'checked-open', 'narrow']
   .flatMap((name) => THEMES.map((theme) => `| ${name} | ${theme} | ${name === 'narrow' ? PHONE : WIDE} | ship-card-${name}-${theme}.png | ${still(name, theme)} |`));
+const noteStill = (name, theme) => `${STILLS ? `${STILLS}/` : ''}H-notes-${name.replace(/^notes-/, '')}-${theme}.png`;
+const noteRows = NOTE_CELLS.flatMap((name) => [WIDE, NARROW].flatMap((w) => THEMES.map((theme) => `| ${name} | ${theme} | ${w} | ship-card-${name}-${w}-${theme}.png | ${noteStill(name, theme)} |`)));
 const reqStill = (name, theme) => `${STILLS ? `${STILLS}/` : ''}F-requirements-tab-${name === 'reqs-building' ? 'building' : 'ship'}-${theme}.png`;
 const reqRows = ['reqs-ship', 'reqs-building', 'reqs-plain', 'reqs-narrow']
   .flatMap((name) => THEMES.map((theme) => `| ${name} | ${theme} | ${name === 'reqs-narrow' ? NARROW : WIDE} | ship-card-${name}-${theme}.png | ${reqStill(name, theme)} |`));
 const md = ['# Ship card proof', '', `Verdict: ${failed ? `FAIL (${failed})` : 'pass'} · ${new Date().toISOString()} · Expert`, '',
-  '| Cell | Theme | Width | App shot | Still |', '|---|---|---|---|---|', ...shotRows, ...reqRows, '',
+  '| Cell | Theme | Width | App shot | Still |', '|---|---|---|---|---|', ...shotRows, ...noteRows, ...reqRows, '',
   '## Recorded differences from the F-requirements-tab stills', '',
   '- The comparison is of parts, order, words and layout, not of the mock\'s sample content (its feature, names and numbers).',
   '- Every fold summary ends with its open count, "· 0 open" included (the acceptance); the still leaves it out on an all-met role.',

@@ -1445,8 +1445,8 @@ test('R-po-5 example: with 2 marks open the Runs list row reads "Your turn: mark
 });
 
 test('R-qa-8: "Answer 1 note" opens Requirements and focuses the first unanswered note\'s control, posting nothing', async () => {
-  const findings = { items: [{ id: 'note-1', text: 'the import test takes 40 s', ack: { by: 'ann', at: '2026-11-27T14:02:00.000Z' } },
-    { id: 'note-2', text: 'the export has no retry', ack: null }], checkAt: '2026-11-27T10:00:00.000Z', open: 1 };
+  const findings = { items: [{ id: 'note-1', text: 'the import test takes 40 s', ack: { by: 'ann', at: '2026-11-27T14:02:00.000Z' }, answer: 'accept' },
+    { id: 'note-2', text: 'the export has no retry', ack: null, answer: null }], checkAt: '2026-11-27T10:00:00.000Z', open: 1 };
   const smallRuns = { ...s6Ledger(6, 'confirmed'), findings, blocked: true, reason: "Acknowledge the Verifier's note to ship" };
   const next = nx(nxShip('Your turn: answer 1 note', 'Answer 1 note', 'answer'));
   const p = await s6Open({ feature: () => json(s6Feature({ ship: { smallRuns }, over: { next } })) });
@@ -1454,7 +1454,9 @@ test('R-qa-8: "Answer 1 note" opens Requirements and focuses the first unanswere
   headMain(p).click();
   await p.ctx.settle(12);
   assert.equal(p.ctx.window.location.hash, '#feature/feat_1/requirements');
-  assert.equal(p.doc.activeElement, s6Card(p)?.querySelector('[data-act="ship-ack-note-2"]'));
+  const accept = s6Card(p)?.querySelector('[data-act="ship-answer-note-2-accept"]');
+  assert.ok(accept, 'the second note\'s Accept');
+  assert.equal(p.doc.activeElement, accept);
   assert.deepEqual(nxPosts(p.ctx), [], 'no POST');
 });
 

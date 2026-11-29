@@ -4,6 +4,7 @@
 // reads the result.
 import { CONFIRM_ROLES, careChoiceText, careLabel } from './feature-record.mjs';
 import { MARK_WORDS, requirementStatus } from './req-status.mjs';
+import { noteSettled } from './note-answers.mjs';
 
 export { MARK_WORDS };
 
@@ -101,9 +102,11 @@ export const findingsState = (n) => (n === 1 ? FINDINGS_STATE : "Your turn: ackn
  *  null when there are none. */
 function findingsGate(verify) {
   if (!verify || (verify.state !== 'clean' && verify.state !== 'accepted')) return null;
-  const items = list(verify.findings).filter((f) => f && f.id).map((f) => ({ id: f.id, text: f.text, ack: f.ack ?? null }));
+  const items = list(verify.findings).filter((f) => f && f.id)
+    .map((f) => ({ id: f.id, text: f.text, ack: f.ack ?? null, ...('answer' in f ? { answer: f.answer } : {}) }));
   if (!items.length) return null;
-  return { items, checkAt: verify.checkAt ?? null, open: items.filter((f) => !f.ack).length };
+  // Slice 15 (D6): a note on Later is settled too; a Fix now note is not (its run is s16).
+  return { items, checkAt: verify.checkAt ?? null, open: items.filter((f) => !noteSettled(f)).length };
 }
 
 /** Slice 9 (owner direction): whether a hold text needs you: the confirmation hold, or the Verifier's notes hold

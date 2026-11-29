@@ -22,7 +22,7 @@ import { resolveShapeRequest } from '../src/core/shape/run.mjs';
 import * as SHARED from '../src/shared/shape/verifier.mjs';
 import * as LEDGER from '../src/shared/shape/ship-ledger.mjs';
 import * as CORE from '../src/core/shape/verifier.mjs';
-import { setFeatureAcceptance } from '../src/core/shape/features.mjs';
+import { setFeatureAcceptance, acceptanceRefusal } from '../src/core/shape/features.mjs';
 import { featureFigures } from '../src/core/shape/measure.mjs';
 import { verifyStop } from '../src/shared/shape/verifier.mjs';
 import { renderQuestion } from '../src/core/chat/renderers.mjs';
@@ -1209,11 +1209,14 @@ test('s9: a clean settle with one note stores result.findings, and the view list
   assert.deepEqual(check.result.findings, notesOf(SLOW));
   assert.equal('acks' in check, false, 'nothing acknowledges at settle');
   const v = w.view();
-  assert.deepEqual(v.verify.findings, [{ id: 'note-1', text: SLOW, ack: null }]);
+  // With the flag on (this file), a note also reads its answer: none yet.
+  assert.deepEqual(v.verify.findings, [{ id: 'note-1', text: SLOW, ack: null, answer: null }]);
   assert.equal(v.verify.checkAt, check.at);
   assert.equal(v.ship.ready, true, 'a note does not touch ship.ready');
   assert.deepEqual([v.ship.smallRuns.blocked, v.ship.smallRuns.reason], [true, "Acknowledge the Verifier's note to ship"]);
-  assert.deepEqual(v.ship.smallRuns.findings, { items: [{ id: 'note-1', text: SLOW, ack: null }], checkAt: check.at, open: 1 });
+  const { items, ...gate } = v.ship.smallRuns.findings;
+  assert.deepEqual(gate, { checkAt: check.at, open: 1 });
+  assert.deepEqual(items.map(({ answer = null, ...i }) => ({ ...i, answer })), [{ id: 'note-1', text: SLOW, ack: null, answer: null }]);
 });
 
 test('s9 (R-arch-7): a clean settle with no note stores result as before and adds no findings key anywhere', async () => {
@@ -1311,6 +1314,172 @@ test('s9 (R-arch-8): the person-only route is the one module that imports acknow
     .filter((p) => /\.(mjs|js)$/.test(p) && !p.includes('node_modules/') && p !== 'src/core/shape/verifier.mjs');
   const uses = /(?:import|export)\s*\{[^}]*\backnowledgeFinding\b[^}]*\}\s*from|\.\s*acknowledgeFinding\b|\{[^}]*\backnowledgeFinding\b[^}]*\}\s*=\s*await\s+import\(/;
   assert.deepEqual(sources.filter((p) => uses.test(readFileSync(new URL(p, base), 'utf8'))), ['ui/routes/shape/features.mjs']);
+});
+
+// ── Slice 15 (R-arch-4, R-sec-1): one answer per note on the latest check (Accept, Fix now, Later) ─────────────
+const RETRY = 'the export has no retry';
+const NO_ANSWERABLE = 'the Verifier left no note to answer';
+const ANSWER_STALE = 'the Verifier checked again: read its notes, then answer';
+const answerNote = (w, note, answer, over = {}) => {
+  assert.equal(typeof CORE.answerFinding, 'function', 'core verifier exports answerFinding');
+  return CORE.answerFinding(w.f.id, { checkAt: w.checks().at(-1).at, note, answer, by: 'ann', now: ACK_NOW, ...over });
+};
+const stamp = (by = 'ann', now = ACK_NOW) => ({ by, at: new Date(now).toISOString() });
+/** [acks[note], noteAnswers[note]] of the latest check, each undefined when absent. */
+const storedFor = (w, note) => { const c = w.checks().at(-1); return [c.acks?.[note], c.noteAnswers?.[note]]; };
+
+test('s15 R-arch-4: Accept stores today\'s acknowledgement on the latest check, and checkFindings reads the note as acknowledged', async () => {
+  const w = await notedWorld(SLOW);
+  const before = w.outline();
+  assert.deepEqual(answerNote(w, 'note-1', 'accept'), { ok: true, fresh: true, answer: 'accept' });
+  assert.deepEqual(storedFor(w, 'note-1'), [stamp(), undefined], 'no accept value is stored beside the ack');
+  const after_ = w.outline();
+  delete after_.verify.checks.at(-1).acks;
+  delete after_.verify.checks.at(-1).noteAnswers;
+  assert.deepEqual(after_, before, 'nothing else in the outline moved');
+  const [item] = CORE.checkFindings(w.checks().at(-1)).findings;
+  assert.deepEqual([item.ack, item.answer], [stamp(), 'accept']);
+  const v = w.view();
+  assert.deepEqual([v.ship.smallRuns.blocked, v.ship.smallRuns.reason, v.ship.smallRuns.findings.open], [false, null, 0]);
+});
+
+test('s15 R-arch-7: switching Accept → Later → Fix now → Accept keeps exactly one stored answer, and only Accept and Later settle', async () => {
+  const w = await notedWorld(SLOW);
+  answerNote(w, 'note-1', 'accept');
+  const read = () => {
+    const [item] = w.view().verify.findings;
+    return [item.ack === null ? null : 'acked', item.answer, w.view().ship.smallRuns.blocked];
+  };
+  assert.deepEqual(answerNote(w, 'note-1', 'later', { by: 'bob', now: ACK_NOW + 60_000 }), { ok: true, fresh: true, answer: 'later' });
+  assert.deepEqual(storedFor(w, 'note-1'), [undefined, { answer: 'later', ...stamp('bob', ACK_NOW + 60_000) }]);
+  assert.deepEqual(read(), [null, 'later', false], 'checkFindings no longer reads it as acknowledged');
+  assert.deepEqual(answerNote(w, 'note-1', 'fix'), { ok: true, fresh: true, answer: 'fix' });
+  assert.deepEqual(storedFor(w, 'note-1'), [undefined, { answer: 'fix', ...stamp() }]);
+  assert.deepEqual(read(), [null, 'fix', true], 'a fix note waits for its run');
+  assert.equal(w.view().ship.smallRuns.reason, "Acknowledge the Verifier's note to ship");
+  assert.equal(w.view().ship.smallRuns.findings.open, 1);
+  assert.deepEqual(answerNote(w, 'note-1', 'accept'), { ok: true, fresh: true, answer: 'accept' });
+  assert.deepEqual(storedFor(w, 'note-1'), [stamp(), undefined]);
+  assert.deepEqual(read(), ['acked', 'accept', false]);
+});
+
+test('s15: each note keeps its own answer', async () => {
+  const w = await notedWorld(SLOW, RETRY);
+  answerNote(w, 'note-1', 'later');
+  answerNote(w, 'note-2', 'accept');
+  assert.deepEqual(storedFor(w, 'note-1'), [undefined, { answer: 'later', ...stamp() }]);
+  assert.deepEqual(storedFor(w, 'note-2'), [stamp(), undefined]);
+  assert.deepEqual(w.view().verify.findings.map((i) => i.answer), ['later', 'accept']);
+});
+
+test('s15: posting the answer a note already has is not fresh, writes nothing and keeps the first by and at', async () => {
+  for (const answer of ['accept', 'fix', 'later']) {
+    const w = await notedWorld(SLOW);
+    answerNote(w, 'note-1', answer);
+    const stored = JSON.stringify(w.outline());
+    assert.deepEqual(answerNote(w, 'note-1', answer, { by: 'bob', now: ACK_NOW + 60_000 }), { ok: true, fresh: false, answer }, answer);
+    assert.equal(JSON.stringify(w.outline()), stored, answer);
+  }
+});
+
+test('s15 R-arch-8: answerFinding refusals (unknown feature, stale check, unknown note, no note, a Ship in flight, a non-answer); none writes', async () => {
+  const w = await notedWorld(SLOW);
+  const refused = (world_, note, answer, over, want) => {
+    const stored = JSON.stringify(world_.outline());
+    assert.deepEqual(answerNote(world_, note, answer, over), { ok: false, ...want });
+    assert.equal(JSON.stringify(world_.outline()), stored, want.code || want.error);
+  };
+  assert.equal(typeof CORE.answerFinding, 'function', 'core verifier exports answerFinding');
+  assert.deepEqual(CORE.answerFinding('feat_nope', { checkAt: w.checks()[0].at, note: 'note-1', answer: 'later' }),
+    { ok: false, status: 404, error: 'unknown feature' });
+  refused(w, 'note-1', 'later', { checkAt: '2025-01-01T00:00:00.000Z' }, { status: 409, code: 'STALE', error: ANSWER_STALE });
+  refused(w, 'note-9', 'later', {}, { status: 400, code: 'UNKNOWN_NOTE', error: 'note-9 is not a note of this check' });
+  const stored = JSON.stringify(w.outline());
+  SHIPPING.add(w.f.id);
+  try {
+    assert.throws(() => answerNote(w, 'note-1', 'later'), (e) => e.code === 'SHIPPING' && e.status === 409);
+  } finally { SHIPPING.delete(w.f.id); }
+  assert.equal(JSON.stringify(w.outline()), stored, 'SHIPPING');
+  for (const bad of ['delete', 'ack', '__proto__', undefined]) {
+    assert.throws(() => answerNote(w, 'note-1', bad), TypeError, String(bad));
+    assert.equal(JSON.stringify(w.outline()), stored, String(bad));
+  }
+  const clean = await notedWorld();
+  refused(clean, 'note-1', 'accept', {}, { status: 409, code: 'NO_FINDINGS', error: NO_ANSWERABLE });
+  const running = world();
+  running.settle(running.pids[3]);
+  refused(running, 'note-1', 'accept', {}, { status: 409, code: 'NO_FINDINGS', error: NO_ANSWERABLE });
+});
+
+test('s15: Acknowledge is Accept: after Later or Fix now it still works and leaves one answer; an acked note stays not fresh', async () => {
+  for (const before of ['later', 'fix']) {
+    const w = await notedWorld(SLOW);
+    answerNote(w, 'note-1', before);
+    assert.deepEqual(ackNote(w, 'note-1'), { ok: true, fresh: true }, before);
+    assert.deepEqual(storedFor(w, 'note-1'), [stamp(), undefined], `${before}: noteAnswers[note-1] is gone`);
+    assert.deepEqual([w.view().verify.findings[0].answer, w.view().ship.smallRuns.blocked], ['accept', false], before);
+    assert.deepEqual(ackNote(w, 'note-1'), { ok: true, fresh: false }, before);
+  }
+  const w = await notedWorld(SLOW);
+  ackNote(w, 'note-1');
+  assert.deepEqual(answerNote(w, 'note-1', 'accept', { by: 'bob' }), { ok: true, fresh: false, answer: 'accept' }, 'an ack is the accept answer');
+  answerNote(w, 'note-1', 'later');
+  assert.deepEqual(storedFor(w, 'note-1'), [undefined, { answer: 'later', ...stamp() }], 'ack, then Later');
+});
+
+test('s15: a note repeated on a new check reads no answer, and an answer to the older check is refused as stale', async () => {
+  const w = await notedWorld(SLOW);
+  const first = w.checks()[0].at;
+  answerNote(w, 'note-1', 'later');
+  assert.equal(w.view().ship.smallRuns.blocked, false);
+  const r = w.round(4, 'running');
+  w.commit(4);
+  setStatus(r, 'done');
+  w.settle(r);
+  await w.verifierSettles(notedFile(SLOW)).out;
+  assert.equal(w.checks().length, 2);
+  assert.equal('noteAnswers' in w.checks()[1], false, 'answers live on the check');
+  const v = w.view();
+  assert.deepEqual([v.verify.findings[0].ack, v.verify.findings[0].answer], [null, null]);
+  assert.deepEqual([v.ship.smallRuns.blocked, v.ship.smallRuns.findings.open], [true, 1]);
+  const stored = JSON.stringify(w.outline());
+  assert.deepEqual(answerNote(w, 'note-1', 'accept', { checkAt: first }), { ok: false, status: 409, code: 'STALE', error: ANSWER_STALE });
+  assert.equal(JSON.stringify(w.outline()), stored);
+});
+
+test('s15: the Ship refusal names only the unsettled notes: Later and Accept are settled, Fix now and no answer are not', async () => {
+  const w = await notedWorld(SLOW, RETRY, 'the log is noisy');
+  answerNote(w, 'note-1', 'later');
+  answerNote(w, 'note-2', 'fix');
+  assert.deepEqual(acceptanceRefusal(w.view()), { error: "Acknowledge the Verifier's notes to ship", code: 'FINDINGS_UNACKNOWLEDGED',
+    missing: [], notes: ['note-2', 'note-3'] });
+  answerNote(w, 'note-2', 'accept');
+  answerNote(w, 'note-3', 'later');
+  assert.equal(acceptanceRefusal(w.view()), null, 'nothing else open: Ship is allowed');
+});
+
+test('s15 R-arch-10: with the flag off checkFindings and the gate are as before: a stored Later reads unanswered, and Acknowledge settles it', async () => {
+  const w = await notedWorld(SLOW);
+  answerNote(w, 'note-1', 'later');
+  flagOff(() => {
+    const [item] = CORE.checkFindings(w.checks().at(-1)).findings;
+    assert.deepEqual(item, { id: 'note-1', text: SLOW, ack: null }, 'exactly {id, text, ack}');
+    assert.deepEqual(Object.keys(item), ['id', 'text', 'ack']);
+    const v = w.view();
+    assert.deepEqual(v.ship.smallRuns.findings.items, [{ id: 'note-1', text: SLOW, ack: null }]);
+    assert.deepEqual([v.ship.smallRuns.blocked, v.ship.smallRuns.findings.open], [true, 1]);
+    assert.deepEqual(ackNote(w, 'note-1'), { ok: true, fresh: true });
+    assert.equal(w.view().ship.smallRuns.blocked, false);
+  });
+});
+
+test('s15 (R-arch-9): the person-only route is the one module that imports answerFinding (never Away mode, --yes, the finisher or a settle hook)', () => {
+  const base = new URL('..', import.meta.url);
+  const sources = ['src', 'ui', 'tools'].flatMap((dir) => readdirSync(new URL(`${dir}/`, base), { recursive: true })
+    .map((p) => `${dir}/${String(p).replaceAll('\\', '/')}`))
+    .filter((p) => /\.(mjs|js)$/.test(p) && !p.includes('node_modules/') && p !== 'src/core/shape/verifier.mjs');
+  const uses = /(?:import|export)\s*\{[^}]*\banswerFinding\b[^}]*\}\s*from|\.\s*answerFinding\b|\{[^}]*\banswerFinding\b[^}]*\}\s*=\s*await\s+import\(/;
+  assert.deepEqual(sources.filter((p) => uses.test(readFileSync(new URL(p, base), 'utf8'))), ['ui/routes/shape/note-answers.mjs']);
 });
 
 // ── Slice 10 (R-po-5): the record stores who answered and the gap's kind; the card log says it ────────────────

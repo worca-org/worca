@@ -588,6 +588,10 @@ after To mark; with it off, right after the shipped-gap lines. One `buildCheckRo
 Acknowledge button in the row: the open stop list's per-line button pattern. Create stays off until every note is
 acknowledged. There is no "acknowledge all". Create carries its own reason as its tooltip and `aria-description`
 ("Blocked: 1 note to answer"); no visible reason line is drawn, and the acknowledged time is in the row's tooltip only.
+With the flag on, the button is a note answer group instead: `.seg.seg-sm` "Answer note 1" with Accept, Fix now and Later
+(`data-act="ship-answer-note-1-accept"`, `-fix`, `-later`), the pattern of the Met / Not met / Dropped marks, each with its
+tooltip and `aria-description`. An answered note reads its words in `.ask-shipcard-by` ("Accepted by you", "Fix run to
+add", "Follow-up") with a quiet `btn btn-sm btn-quiet` Change, as a marked row does; a Fix now note keeps the wait mark.
 
 | Part | Class | Means |
 |---|---|---|

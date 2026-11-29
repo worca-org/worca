@@ -640,3 +640,53 @@ test('one: a 409 FINDINGS_UNACKNOWLEDGED ship answer is held with reason finding
   assert.deepEqual(w.notices.map((x) => x.text), [NOTES_HELD(2)]);
   assert.equal(w.notifs.length, 0, 'no problem notification');
 });
+
+// ── Slice 15 (R-arch-4): with the small-runs flag on, the notes hold names each waiting note by its position ──────
+const ANSWER_HELD = (which) => `The feature's pull request waits for your answer to the Verifier's ${which} (Accept, Fix now or Later). It opens once you answer, or ship it from the Ship card.`;
+const NOTE_IDS = ['note-1', 'note-2', 'note-3'];
+/** An unmarked-feature world whose view lists three notes, with the finisher's small-runs flag `on`. */
+function answerWorld({ on = true } = {}) {
+  const f = feature();
+  const view = f.view;
+  f.view = () => { const v = view(); return { ...v, ship: { ...v.ship, smallRuns: { findings: { items: NOTE_IDS.map((id) => ({ id, text: id, ack: null })) } } } }; };
+  const w = sliceWorld(f);
+  w.deps.smallRunsOn = () => on;
+  return w;
+}
+const refusalOf = (notes) => ({ ...notesRefusal(notes.length), notes });
+
+test('s15 one: flag on, the notes hold names the waiting notes by position, on the gate and on a 409 ship answer', async () => {
+  for (const [notes, which] of [[['note-2'], 'note 2'], [['note-1', 'note-3'], 'notes 1 and 3'], [NOTE_IDS, 'notes 1, 2 and 3']]) {
+    for (const path of ['gate', 'ship']) {
+      const w = answerWorld();
+      if (path === 'gate') w.deps.acceptanceRefusal = () => refusalOf(notes);
+      else w.shipResult = () => ({ status: 409, body: refusalOf(notes) });
+      w.fin = createPrAutoFinisher(w.deps);
+      await w.fin.afterSettled(slice('s2'));
+      const o = w.features.f1.setting.outcome;
+      assert.deepEqual([o.status, o.final, o.reason, o.left], ['held', false, 'findings', notes.length], `${path} ${which}`);
+      assert.deepEqual(w.notices.map((x) => x.text), [ANSWER_HELD(which)], `${path} ${which}`);
+      assert.ok(logTexts(w).includes(ANSWER_HELD(which)), logTexts(w).join('\n'));
+    }
+  }
+});
+
+test('s15 one: a note id the view does not list is dropped from the text; with none listed it reads as before', async () => {
+  const run = async (notes) => {
+    const w = answerWorld();
+    w.deps.acceptanceRefusal = () => refusalOf(notes);
+    w.fin = createPrAutoFinisher(w.deps);
+    await w.fin.afterSettled(slice('s2'));
+    return w.notices.map((x) => x.text);
+  };
+  assert.deepEqual(await run(['note-9', 'note-3']), [ANSWER_HELD('note 3')], 'no position 0 or -1 reaches the text');
+  assert.deepEqual(await run(['note-9']), [NOTES_HELD(1)]);
+});
+
+test('s15 one: flag off, the notes hold reads byte for byte as before', async () => {
+  const w = answerWorld({ on: false });
+  w.deps.acceptanceRefusal = () => refusalOf(['note-2']);
+  w.fin = createPrAutoFinisher(w.deps);
+  await w.fin.afterSettled(slice('s2'));
+  assert.deepEqual(w.notices.map((x) => x.text), [NOTES_HELD(1)]);
+});

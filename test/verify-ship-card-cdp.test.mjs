@@ -153,3 +153,21 @@ test('its Requirements cells read the tab\'s new words: a waiting row with no ro
   ]), []);
   assert.equal(/waiting for you to confirm · /.test(src), false, 'no role after the waiting words');
 });
+
+// Slice 15 (R-qa-4, R-ux-5): the Verifier notes, unanswered and all accepted, are proof cells of the same script.
+const NOTE_CELLS = ['notes-unanswered', 'notes-all-accepted'];
+
+test('it shoots the notes unanswered and all accepted (light and dark, 1280px and 360px) beside the H-notes stills and walks the answer group by keyboard', () => {
+  assert.deepEqual(missingFrom(source(), [
+    ...NOTE_CELLS.map((cell) => [`the cell ${cell}`, quoted(cell)]),
+    ['both themes', /\[\s*'light',\s*'dark'\s*\]/],
+    ['1280px', /\b1280\b/],
+    ['360px', /\b360\b/],
+    ['the H-notes stills', /H-notes-/],
+    ['the answer buttons', /ship-answer-/],
+    ['the group\'s accessible name', /Answer note/],
+    ['each button\'s description', /aria-description/],
+    ['the focus on Change after Enter', /-change/],
+    ['nothing scrolls sideways', /scrollWidth/],
+  ]), []);
+});

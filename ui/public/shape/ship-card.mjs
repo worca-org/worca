@@ -14,6 +14,7 @@ import { ROLE_ICONS, NO_ROLE_ICON } from '../chat/role-picker.mjs';
 import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
 import { shipStop, shipCounts, shipCountLine, shipSectionCount } from '../../../src/shared/shape/ship-stops.mjs';
 import { perspectiveOfRole } from '../../../src/shared/shape/feature-record.mjs';
+import { NOTE_ANSWERS, noteSettled, answerGroupName, changeLabel, CHANGE_TIP, savingTip } from '../../../src/shared/shape/note-answers.mjs';
 
 const MINUS = '\u2212';
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -42,7 +43,12 @@ let openShipDialog = null;
  *  button; the first unanswered note's control. Null when nothing of that kind is open. */
 export function firstOpenControl(card, what) {
   if (!card) return null;
-  if (what === 'answer') return card.querySelector('[data-act^="ship-ack-"]:not([disabled])');
+  if (what === 'answer') {
+    // Slice 15 (D11): flag on, the first unsettled note's Accept, or a Fix now note's Change; flag off, its Acknowledge.
+    const row = [...card.querySelectorAll('.ask-shipcard-notes > [data-note]')].find((r) => r.__noteOpen) || null;
+    if (row) return row.querySelector('[data-act$="-accept"]') || row.querySelector('[data-act$="-change"]');
+    return card.querySelector('[data-act^="ship-ack-"]:not([disabled])');
+  }
   if (what !== 'mark') return null;
   const row = [...card.querySelectorAll('.ask-shipcard-mark')].find((r) => r.__open) || null;
   if (!row) return null;
@@ -87,6 +93,19 @@ export async function acknowledgeNote(featureId, checkAt, note) {
   } catch (e) { return { ok: false, error: errorOf(e) }; }
 }
 
+/** Slice 15: a person answers one of the Verifier's notes, Accept, Fix now or Later, on the check they read
+ *  (POST …/note-answer). → { ok:true, smallRuns } | { ok:false, error } (never throws). */
+export async function answerNote(featureId, checkAt, note, answer) {
+  try {
+    const r = await fetch(`/api/shape/features/${encodeURIComponent(featureId)}/note-answer`, { method: 'POST',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ checkAt, note, answer }) });
+    const out = await r.json().catch(() => ({}));
+    return r.ok ? { ok: true, smallRuns: out.smallRuns || null } : { ok: false, error: out.error || `HTTP ${r.status}` };
+  } catch (e) { return { ok: false, error: errorOf(e) }; }
+}
+
+/** Slice 15: a listed note's answer: 'accept' once acknowledged, else its 'fix' or 'later', else null. */
+const answerOf = (n) => (n.ack ? 'accept' : n.answer === 'fix' || n.answer === 'later' ? n.answer : null);
 const MARKS = [['met', 'Met'], ['not-met', 'Not met'], ['dropped', 'Dropped']];
 const MARK_TEXT = { 'not-met': { key: 'target', hint: 'Where it moved' }, dropped: { key: 'reason', hint: 'Why it is dropped' } };
 const ledgerOf = (m) => (m.acceptance && Array.isArray(m.acceptance.agreed) && m.acceptance.agreed.length ? m.acceptance : null);
@@ -665,6 +684,8 @@ function gridShip(doc, h, m, handlers) {
   const changing = new Set();                             // marked rows whose group Change reopened
   const cut = new Set();                                  // notes whose one line is cut (measured)
   const openNotes = new Set();                            // notes Show opened
+  const reopened = new Set();                             // answered notes whose Change reopened the group
+  let savingAt = 0;                                       // the position of the note whose answer is being sent
   const nameOf = (c) => (plain ? c.text : c.id);
   /** The hollow wait mark in place of the row's ✕, keeping the mark's name. */
   const waitMark = (row) => {
@@ -723,20 +744,41 @@ function gridShip(doc, h, m, handlers) {
     if (confirming === c.id) row.setAttribute('aria-busy', 'true');
   };
 
-  const noteRow = (n, row) => {
+  /** Slice 15 (D9): a note's row. Unanswered (or reopened by Change): the Accept / Fix now / Later group on the `.seg`
+   *  pattern of the marks; answered: its words "by you" and a quiet Change. `i` is the note's 1-based position. */
+  const noteRow = (n, row, i) => {
     row.classList.add('is-note');
     if (openNotes.has(n.id)) row.classList.add('is-open');
-    if (n.ack) row.title = `${n.text} · acknowledged${clock(n.ack.at) ? ` · ${clock(n.ack.at)}` : ''}`;
-    else waitMark(row);
+    const answer = answerOf(n);
+    const done = answer ? NOTE_ANSWERS[answer].done : null;
+    if (answer) row.title = `${n.text} · ${done}${n.ack && clock(n.ack.at) ? ` · ${clock(n.ack.at)}` : ''}`;
+    if (!noteSettled(n)) { waitMark(row); row.__noteOpen = true; }
     const ctl = row.querySelector(':scope > .ask-shipcard-ctl');
     if (cut.has(n.id) || openNotes.has(n.id)) ctl.appendChild(moreButton(n, row));
-    if (!n.ack) {
-      const act = `ship-ack-${n.id}`;
-      const b = h('button', 'btn btn-sm', 'Acknowledge'); b.type = 'button'; b.dataset.act = act;
-      b.disabled = !!confirming;
-      b.addEventListener('click', () => acknowledge(n.id, act));
-      ctl.appendChild(b);
+    if (!answer || reopened.has(n.id)) {
+      const seg = h('div', 'seg seg-sm');
+      seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', answerGroupName(i));
+      for (const [value, a] of Object.entries(NOTE_ANSWERS)) {
+        const b = h('button', null, a.label); b.type = 'button'; b.dataset.act = answerAct(n.id, value);
+        b.setAttribute('aria-pressed', String(answer === value));
+        const tip = confirming ? savingTip(savingAt) : a.tip;
+        b.title = tip; b.setAttribute('aria-description', tip);
+        if (confirming) b.setAttribute('aria-disabled', 'true');
+        b.addEventListener('click', () => answerPick(n, value, i));
+        seg.appendChild(b);
+      }
+      seg.addEventListener('keydown', (e) => { if (e.key === 'Escape' && answer) { e.preventDefault(); e.stopPropagation(); closeAnswer(n.id); } });
+      ctl.appendChild(seg);
+    } else {
+      const change = h('button', 'btn btn-sm btn-quiet', 'Change'); change.type = 'button';
+      change.dataset.act = answerAct(n.id, 'change');
+      change.setAttribute('aria-label', changeLabel(i));
+      change.title = CHANGE_TIP; change.setAttribute('aria-description', CHANGE_TIP);
+      if (confirming) change.setAttribute('aria-disabled', 'true');
+      change.addEventListener('click', () => reopenAnswer(n, answer));
+      ctl.append(h('span', 'ask-shipcard-by', done), change);
     }
+    if (confirming === n.id) row.setAttribute('aria-busy', 'true');
   };
   /** Show / Hide: the note's text wraps in place (no fold(): a cut note's text stays visible); the focus stays on it. */
   function moreButton(n, row) {
@@ -769,9 +811,9 @@ function gridShip(doc, h, m, handlers) {
 
   const paintNotes = () => {
     const items = sr.findings && Array.isArray(sr.findings.items) ? sr.findings.items : [];
-    const rows = buildCheckRows(doc, { items: items.map((n) => ({ label: n.text, pass: !!n.ack, ariaLabel: n.ack ? 'acknowledged' : 'open',
-      action: h('div', 'ask-shipcard-ctl'), data: { note: n.id } })) });
-    items.forEach((n, i) => noteRow(n, rows[i]));
+    const rows = buildCheckRows(doc, { items: items.map((n) => ({ label: n.text, pass: noteSettled(n),
+      ariaLabel: answerOf(n) ? NOTE_ANSWERS[answerOf(n)].done : 'open', action: h('div', 'ask-shipcard-ctl'), data: { note: n.id } })) });
+    items.forEach((n, i) => noteRow(n, rows[i], i + 1));
     notes.l.replaceChildren(...rows);
     notes.sect.hidden = !rows.length;
     if (!rows.length) notes.sect.remove();
@@ -857,6 +899,7 @@ function gridShip(doc, h, m, handlers) {
     return false;
   };
   const changeAct = (id) => `ship-mark-${id}-change`;
+  const answerAct = (id, value) => `ship-answer-${id}-${value}`;
   const markAct = (id, mk) => `ship-mark-${id}-${mk}`;
   function reopen(c) {
     if (confirming) return;
@@ -913,25 +956,44 @@ function gridShip(doc, h, m, handlers) {
     if (ok) focusAct(changeAct(id), act);
     else focusAct(drafts.has(id) ? `ship-mark-${id}-text` : act, act, changeAct(id));
   }
-  async function acknowledge(note, act) {
+  /** Change: the group opens again with the current answer pressed and focused. */
+  function reopenAnswer(n, answer) {
     if (confirming) return;
-    err.textContent = '';
-    root.dataset.focus = act;                               // Chromium blurs a disabled button (as `send` above)
-    confirming = note;
+    reopened.add(n.id);
     paint();
+    focusAct(answerAct(n.id, answer));
+  }
+  /** Escape on a reopened group: back to the answered row, nothing sent, the focus on Change. */
+  function closeAnswer(note) {
+    reopened.delete(note);
+    paint();
+    focusAct(answerAct(note, 'change'));
+  }
+  function answerPick(n, value, i) {
+    if (confirming) return;
+    if (reopened.has(n.id) && answerOf(n) === value) { closeAnswer(n.id); return; }
+    sendAnswer(n.id, value, i);
+  }
+  /** Busy through aria-disabled (still focusable, never `disabled`), the focus kept on the pressed answer; then the
+   *  answered row's Change, or the pressed answer again with the refusal in the error line. */
+  async function sendAnswer(note, value, i) {
+    err.textContent = '';
+    const act = answerAct(note, value);
+    root.dataset.focus = act;                               // a page or chat repaint during the post gives the focus back here
+    confirming = note; savingAt = i;
+    paint();
+    focusAct(act);
     let r;
-    try { r = handlers.onAcknowledge ? await handlers.onAcknowledge(note) : { ok: false, error: 'Open the feature page to acknowledge it' }; }
+    try { r = handlers.onAnswer ? await handlers.onAnswer(note, value) : { ok: false, error: 'Open the feature page to answer it' }; }
     catch (e) { r = { ok: false, error: errorOf(e) }; }
     confirming = null;
     delete root.dataset.focus;
-    if (r && r.ok) { if (r.smallRuns) sr = r.smallRuns; }
+    const ok = !!(r && r.ok);
+    if (ok) { reopened.delete(note); if (r.smallRuns) sr = r.smallRuns; }
     else err.textContent = (r && r.error) || 'Something went wrong';
     paint();
-    if (focusAct(act, `ship-note-${note}-more`)) return;
-    // No control left in the note's row: the row itself takes the focus.
-    const scope = root.isConnected ? root : shipCardOf(doc, m.featureId) || root;
-    const row = [...scope.querySelectorAll('.ask-shipcard-notes > [data-note]')].find((x) => x.dataset.note === note);
-    if (row) { row.setAttribute('tabindex', '-1'); row.focus(); }
+    if (ok) focusAct(answerAct(note, 'change'), act, `ship-note-${note}-more`);
+    else focusAct(act, answerAct(note, 'change'));
   }
   paint();
   return { root, ledger: null };

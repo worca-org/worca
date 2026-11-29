@@ -1047,3 +1047,26 @@ test('s13: the docs state the Requirements tab\'s role icons, \'{n} Â· {k} met Â
   assert.ok(part.includes('.shape-feature-reqs.is-grid'), 'under the Ship row grid heading');
   assert.match(part, /fold head[^|]*icon|icon[^|]*fold head/i, 'the fold head\'s icon sentence');
 });
+
+// Shaper small runs slice 15 (R-po-6): a Verifier note is answered Accept, Fix now or Later.
+test('s15: the guide\'s Ship part names the three answers, their answered forms, one answer per note and the finisher\'s hold', async () => {
+  const { NOTE_ANSWERS } = await import('../src/shared/shape/note-answers.mjs');
+  const words = Object.values(NOTE_ANSWERS).flatMap((a) => [a.label, a.done]);
+  assert.deepEqual(missing(smallPart('Ship'), [...words, /one answer/i, /your answer to the Verifier's note/]), []);
+});
+
+test('s15: design-system.md says a note\'s answer group reuses the .seg mark pattern and the quiet Change', () => {
+  const design = read('design-system.md');
+  const part = (heading) => {
+    const at = design.indexOf(`\n### ${heading}\n`);
+    assert.ok(at >= 0, `the heading "### ${heading}"`);
+    const rest = design.slice(at + 1);
+    const next = rest.indexOf('\n### ', 1);
+    return flat(next < 0 ? rest : rest.slice(0, next));
+  };
+  assert.deepEqual(missing(`${part('Ship card notes')} ${part('Ship row grid (checked)')}`, [/\.seg\b/, 'Fix now', 'Change']), []);
+});
+
+test('s15: feature-files.md lists the note-answer route module', () => {
+  assert.deepEqual(missing(read('feature-files.md'), ['`ui/routes/shape/note-answers.mjs`']), []);
+});

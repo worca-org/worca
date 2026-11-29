@@ -2,8 +2,9 @@
 // ui/server.mjs, in source order. ui/routes/index.mjs registers each list at its segment's barrier.
 import * as m_shape_features from './features.mjs';
 import * as m_shape_guide from './guide.mjs';
+import * as m_shape_note_answers from './note-answers.mjs';
 export const SEGMENTS = Object.freeze([
-  Object.freeze([m_shape_features, m_shape_guide]),   // before app.use('/api/automations', requireFlag('gitAutomations'));
+  Object.freeze([m_shape_features, m_shape_note_answers, m_shape_guide]),   // before app.use('/api/automations', requireFlag('gitAutomations'));
   Object.freeze([]),   // before app.use('/api/mcp', (req, res, next) => {
   Object.freeze([]),   // before app.use((req, res, next) => {
   Object.freeze([]),   // before app.use('/api/skills', (req, res, next) => {

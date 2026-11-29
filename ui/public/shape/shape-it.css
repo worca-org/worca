@@ -639,6 +639,8 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 }
 @container ask-shipcard (max-width:300px){
   .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .ask-shipcard-ctl{grid-column:icon / end;}
+  /* A note's Show and its Accept / Fix now / Later group: the group drops to the next line rather than out of the card. */
+  .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note > .ask-shipcard-ctl{flex-wrap:wrap;}
 }
 /* Shaper small runs D2 (D4): a marked feature's expanded Runs-list members are .srows rows: one line, at least 32px on a
    fine pointer (a floor, never a cap). A staged live member keeps dev's whole in-anchor stage block, and coarse pointers

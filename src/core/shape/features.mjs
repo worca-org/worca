@@ -18,6 +18,7 @@ import { requirementsCheck } from '../../shared/review/requirements-coverage.mjs
 import { acceptanceGate, ledgerCheck } from '../../shared/shape/acceptance.mjs';
 import { shipLedger, unownedReason, confirmHold, findingsReason, careOutcome, unmetLines, newPrCount, carriedLine, needsNewPr } from '../../shared/shape/ship-ledger.mjs';
 import { rerunsOf } from '../../shared/shape/req-status.mjs';
+import { noteSettled } from '../../shared/shape/note-answers.mjs';
 import { latestChecklist, checklistMarkdown } from '../../shared/shape/review-checklist.mjs';
 import { buildDecisionLog } from '../../shared/shape/feature-log.mjs';
 import { stopOptionOf } from '../../shared/shape/run-stops.mjs';
@@ -283,7 +284,7 @@ export function acceptanceRefusal(view) {
     const unowned = sr.unowned || [];
     // Slice 9 (D9): the Verifier's notes are the only block.
     if (sr.findings?.open > 0 && sr.reason === findingsReason(sr.findings.open)) {
-      return { error: sr.reason, code: 'FINDINGS_UNACKNOWLEDGED', missing: [], notes: sr.findings.items.filter((n) => !n.ack).map((n) => n.id) };
+      return { error: sr.reason, code: 'FINDINGS_UNACKNOWLEDGED', missing: [], notes: sr.findings.items.filter((n) => !noteSettled(n)).map((n) => n.id) };
     }
     return { error: sr.reason, code: 'ACCEPTANCE_INCOMPLETE', missing: [...sr.waiting, ...unowned],
       role: unowned.length ? null : sr.confirmed.find((c) => c.state === 'waiting')?.role || null };

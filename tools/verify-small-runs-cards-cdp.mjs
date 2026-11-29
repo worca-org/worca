@@ -1886,14 +1886,19 @@ async function shipNotesPhase() {
   const NOTE = 'the import test takes 40 s';
   const seedNote = () => setVerify(x.f, vCheck(x, vpid, 'clean', { headSha, result: { held: HELD.concat(GAP.id), gaps: [], findings: [{ id: 'note-1', text: NOTE }] } }));
   const CARD = '#group-detail [data-ship-card="ready"]';
+  // Slice 15: the flag-on grid card answers a note with Accept / Fix now / Later; Create is off through aria-disabled.
+  const ACCEPT = `${CARD} [data-act="ship-answer-note-1-accept"]`;
   const state = () => ev(`(() => { const c = document.querySelector(${JSON.stringify(CARD)}); if (!c) return null;
     const row = c.querySelector('.ask-shipcard-notes .plan-check-row'); const b = c.querySelector('[data-act="ship-create"]');
-    return { row: row ? row.innerText : null, detail: row ? row.querySelector('.plan-check-detail').textContent : null,
-      ack: !!c.querySelector('[data-act="ship-ack-note-1"]'), wait: !!(row && row.querySelector('.plan-check-mark.is-wait')),
-      disabled: !!(b && b.disabled), primary: !!(b && b.classList.contains('btn-primary')),
-      stats: c.querySelector('.ask-shipcard-stats')?.textContent || '',
+    const stats = c.querySelector('.ask-shipcard-stats');
+    return { row: row ? row.innerText : null, by: row ? row.querySelector('.ask-shipcard-by')?.textContent || null : null,
+      title: row ? row.title : null,
+      accept: !!c.querySelector('[data-act="ship-answer-note-1-accept"]'), change: !!c.querySelector('[data-act="ship-answer-note-1-change"]'),
+      wait: !!(row && row.querySelector('.plan-check-mark.is-wait')),
+      disabled: !!(b && (b.disabled || b.getAttribute('aria-disabled') === 'true')), primary: !!(b && b.classList.contains('btn-primary')),
+      stats: stats?.textContent || '',
       whys: c.querySelectorAll('.ask-shipcard-why:not(.ask-shipcard-gap)').length,
-      describedBy: !!(b && c.querySelector('.ask-shipcard-stats')?.id && b.getAttribute('aria-describedby') === c.querySelector('.ask-shipcard-stats').id) }; })()`);
+      describedBy: !!(b && ((stats?.id && b.getAttribute('aria-describedby') === stats.id) || /note to answer/.test(b.getAttribute('aria-description') || ''))) }; })()`);
   const capture = async (name) => {
     await sleep(400);
     const el = await ev(`(() => { const c = document.querySelector(${JSON.stringify(CARD)}); if (c) c.scrollIntoView({ block: 'center' }); return !!c; })()`);
@@ -1908,24 +1913,24 @@ async function shipNotesPhase() {
     seedNote();
     await open(`${base}/?ship-note-${theme}#feature/${encodeURIComponent(x.f.id)}/requirements`);
     await skipWelcome(); await setTheme(theme);
-    if (!await waitFor(`!!document.querySelector(${JSON.stringify(`${CARD} [data-act="ship-ack-note-1"]`)})`, `the Ship card's note and its Acknowledge (${theme})`)) continue;
+    if (!await waitFor(`!!document.querySelector(${JSON.stringify(ACCEPT)})`, `the Ship card's note and its Accept (${theme})`)) continue;
     const before = await state();
     results.lists.push({ list: 'ship note before', theme, ...before });
-    check(before.row && before.row.includes(NOTE) && before.detail === 'from the Verifier' && before.wait && before.ack,
-      `ship note, ${theme}: the note is listed with the wait mark and its Acknowledge (${JSON.stringify(before)})`);
-    check(before.disabled && !before.primary && before.stats === "Your turn: acknowledge the Verifier's note",
-      `ship note, ${theme}: Create is disabled until the note is acknowledged (${JSON.stringify(before)})`);
+    check(before.row && before.row.includes(NOTE) && before.wait && before.accept,
+      `ship note, ${theme}: the note is listed with the wait mark and its Accept / Fix now / Later (${JSON.stringify(before)})`);
+    check(before.disabled && !before.primary && before.stats === 'Your turn: answer 1 note',
+      `ship note, ${theme}: Create is off until the note is answered (${JSON.stringify(before)})`);
     check(before.whys === 0 && before.describedBy,
-      `ship note, ${theme}: the note is said once, no reason line, and Create is described by the state line (${JSON.stringify(before)})`);
+      `ship note, ${theme}: the note is said once, no reason line, and Create says why (${JSON.stringify(before)})`);
     await capture(`app-ship-note-before-${theme}.png`);
-    await ev(`(() => { document.querySelector(${JSON.stringify(`${CARD} [data-act="ship-ack-note-1"]`)}).click(); return true; })()`);
-    if (!await waitFor(`!!document.querySelector(${JSON.stringify(CARD)}) && !document.querySelector(${JSON.stringify(`${CARD} [data-act="ship-ack-note-1"]`)})`, `the note acknowledged (${theme})`)) continue;
+    await ev(`(() => { document.querySelector(${JSON.stringify(ACCEPT)}).click(); return true; })()`);
+    if (!await waitFor(`!!document.querySelector(${JSON.stringify(CARD)}) && !document.querySelector(${JSON.stringify(ACCEPT)})`, `the note accepted (${theme})`)) continue;
     await sleep(300);
     const after = await state();
     results.lists.push({ list: 'ship note after', theme, ...after });
-    check(/^acknowledged · \d\d:\d\d$/.test(after.detail || '') && !after.wait && !after.ack,
-      `ship note, ${theme}: the row reads acknowledged with a check mark, and no button (${JSON.stringify(after)})`);
-    check(!after.disabled && after.primary && after.stats === 'Ready to ship', `ship note, ${theme}: Create is enabled and primary (${JSON.stringify(after)})`);
+    check(after.by === 'Accepted by you' && / · Accepted by you · \d\d:\d\d$/.test(after.title || '') && !after.wait && !after.accept && after.change,
+      `ship note, ${theme}: the row reads "Accepted by you" with a check mark and a quiet Change (${JSON.stringify(after)})`);
+    check(!after.disabled && after.primary && /^Your turn: create \d+ PRs?$/.test(after.stats), `ship note, ${theme}: Create is on and primary (${JSON.stringify(after)})`);
     await capture(`app-ship-note-after-${theme}.png`);
   }
   await cdp('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 900, deviceScaleFactor: 1, mobile: false });
