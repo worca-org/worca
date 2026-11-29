@@ -7,10 +7,11 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { attachmentNote, designRoundSummary, validateDesignRequest } from '../ask/design-payload.mjs';
+import { ATTACH_NOTE_MAX, attachmentNote, designRoundSummary, fromDesignNote, givenId, validateDesignRequest } from '../ask/design-payload.mjs';
 import { getThread } from '../ask/store.mjs';
 import { copyThreadAttachments } from './attachments.mjs';
 import { designBuildModels, openBuildInThread, selectThreadDesign } from './chat-thread.mjs';
+import { copyFromDesign } from './from-design.mjs';
 import { designWorkDir, ensureDesignFolders } from './paths.mjs';
 import { validatePlan } from './plan.mjs';
 import { getDesign, updateDesign } from './store.mjs';
@@ -67,8 +68,9 @@ export async function startHeldRound({ designBuilds, stageKit, design, what, opt
       ensureDesignFolders(design.id);
       before = beforeStart ? await beforeStart.run({ workDir }) : undefined;
     } catch (err) {
-      console.error(`[worca-design] ${beforeStart ? beforeStart.label : 'making the folders'} of ${design.id} failed: ${messageOf(err)}`);
-      return { refused: beforeStart ? beforeStart.refused : `Could not prepare the ${what}: try again.` };
+      // A step of `beforeStart` can name itself (err.label, err.refusal: from-design.mjs); else the step's own words.
+      console.error(`[worca-design] ${err?.label ?? (beforeStart ? beforeStart.label : 'making the folders')} of ${design.id} failed: ${messageOf(err)}`);
+      return { refused: typeof err?.refusal === 'string' ? err.refusal : beforeStart ? beforeStart.refused : `Could not prepare the ${what}: try again.` };
     }
     // Read now, not with the caller's row: a restore may have ended meanwhile, and none runs while held.
     const baseVersion = getDesign(design.id)?.version ?? design.version;
@@ -118,6 +120,14 @@ export function createDesignChatActions({ designBuilds, receipts, flagOn, broker
     if (!checked.ok) return notice(`Could not start the ${req?.kind === 'design-change' ? 'change' : 'build'}: ${checked.error}.`);
     const ask = checked.value;
     const change = ask.kind === 'design-change';
+    // A new design made from an earlier one (start only): another design of this chat, read on the raw request too.
+    let from = change ? null : givenId(req?.fromDesignId);
+    if (from && !(selectThreadDesign(threadId, from).ok && from !== target.id)) {
+      if (!soundDecided) return notice('The design it builds on is not in this chat.');
+      // The sound card's own start: the source went while the card waited. The build runs, without its files.
+      console.warn(`[worca-design] ${design.id}: the design it builds on is gone; built without its files`);
+      from = null;
+    }
     const workDir = designWorkDir(design.id);
     if (change) {
       const ids = planSectionIds(design, workDir);
@@ -130,13 +140,13 @@ export function createDesignChatActions({ designBuilds, receipts, flagOn, broker
     if (holder) holder.n += 1;
     else startingThreads.set(threadId, { designId: design.id, n: 1 });
     try {
-      return await handOff({ ask, change, design, thread, threadId, by, soundDecided });
+      return await handOff({ ask, change, design, thread, threadId, by, soundDecided, from });
     } finally {
       const h = startingThreads.get(threadId);
       if (h && (h.n -= 1) <= 0) startingThreads.delete(threadId);
     }
   }
-  async function handOff({ ask, change, design, thread, threadId, by, soundDecided }) {
+  async function handOff({ ask, change, design, thread, threadId, by, soundDecided, from }) {
     const refusal = await brokerRefusal(thread, designBuildModels(design));
     if (refusal) return notice(refusal);
     // Read after the await: another design of the chat may have started its round meanwhile.
@@ -149,7 +159,7 @@ export function createDesignChatActions({ designBuilds, receipts, flagOn, broker
       if (soundCards.available(fresh) && fresh.sound == null) {
         soundCards.closeGearCards(threadId);
         // The kept request names its design: answered after a switch, the card still starts this one.
-        const block = soundCards.askBlock({ design: fresh, pending: { ...ask, designId: design.id } });
+        const block = soundCards.askBlock({ design: fresh, pending: { ...ask, designId: design.id, ...(from ? { fromDesignId: from } : {}) } });
         updateDesign(design.id, { sound: { on: false } });
         soundCards.hold(threadId);   // last: a throw above leaves no hold
         return {
@@ -174,9 +184,15 @@ export function createDesignChatActions({ designBuilds, receipts, flagOn, broker
     const held = await startHeldRound({
       designBuilds, stageKit, design, what,
       beforeStart: { label: 'copying the uploads', refused: 'Could not copy the attachments: try again.',
-        run: ({ workDir: dir }) => copyThreadAttachments({ threadId, workDir: dir }) },
-      opts: (names) => {
-        const text = rawText + attachmentNote(names);   // within BRIEF_MAX: DESIGN_LIMITS leaves the line its room
+        run: async ({ workDir: dir }) => {
+          const att = await copyThreadAttachments({ threadId, workDir: dir });
+          // Synchronous after its own check: nothing interleaves between the source's re-check and its copy.
+          return { att, from: from ? copyFromDesign({ threadId, sourceId: from, targetId: design.id }) : null };
+        } },
+      opts: (before) => {
+        // Within BRIEF_MAX: DESIGN_LIMITS leaves the uploads line its room, and the from line takes its room from it.
+        const fromNote = change ? '' : fromDesignNote(before.from);
+        const text = change ? rawText + attachmentNote(before.att) : rawText + fromNote + attachmentNote(before.att, ATTACH_NOTE_MAX - fromNote.length);
         return change
           ? { designId: design.id, instruction: text, sections: ask.sections, needsLead: ask.needsLead, ...(pins.length ? { pins } : {}), by }
           : { designId: design.id, brief: text, by };

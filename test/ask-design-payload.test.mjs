@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {
   validateDesignPayload, validateDesignPins, renderDesignBlock, validateDesignQuestions, validateDesignAnswers,
   designAnswersEventPrompt, validateDesignRequest, designRoundSummary, DESIGN_LIMITS, ATTACH_NOTE_MAX, attachmentNote,
+  DESIGN_VERDICTS, validateDesignDecision, decideDesignTask, givenId, FROM_NOTE_MAX, fromDesignNote,
 } from '../src/core/ask/design-payload.mjs';
 
 const D = { id: 'd_0123456789ab', title: 'ShipRadar', kind: 'web', status: 'done', version: 3, fast: false, projectKey: null };
@@ -289,4 +290,53 @@ test('validateDesignPayload takes any design of this chat', () => {
   assert.equal(validateDesignPayload({ designId: 'd_ffffffffffff', pins: [] }, { designIds: ids }).error, 'design.designId does not match this chat');
   assert.equal(validateDesignPayload({ designId: D.id, pins: [] }, { designIds: [] }).error, 'design.designId does not match this chat');
   assert.equal(validateDesignPayload({ designId: 42, pins: [] }, { designIds: [42] }).error, 'design.designId does not match this chat');
+});
+
+// The "new or change" decision step: the model states a verdict and a reason, and a different kind is always new.
+test('validateDesignDecision: the four refusals in order, then the clean value', () => {
+  assert.deepEqual(DESIGN_VERDICTS, ['new', 'change']);
+  assert.ok(Object.isFrozen(DESIGN_VERDICTS));
+  for (const raw of [undefined, null, 'new', ['new'], 7]) {
+    assert.equal(validateDesignDecision(raw).error, 'decision is required: {verdict: "new" or "change", reason}');
+  }
+  assert.equal(validateDesignDecision({ verdict: 'maybe', reason: 'x' }).error, 'decision.verdict is "new" or "change"');
+  assert.equal(validateDesignDecision({ reason: 'x' }).error, 'decision.verdict is "new" or "change"');
+  for (const reason of [undefined, '', '   ', 7]) {
+    assert.equal(validateDesignDecision({ verdict: 'new', reason }).error, 'decision.reason is required: say in a few words why this is a new design or a change');
+  }
+  assert.equal(validateDesignDecision({ verdict: 'new', reason: 'x'.repeat(301) }).error, 'decision.reason is longer than 300 characters');
+  assert.deepEqual(validateDesignDecision({ verdict: 'change', reason: '  same page  ', extra: 1 }), { ok: true, value: { verdict: 'change', reason: 'same page' } });
+  assert.equal(validateDesignDecision({ verdict: 'new', reason: 'x'.repeat(300) }).ok, true);
+});
+
+test('decideDesignTask: a different kind is always new; the same kind keeps the model\'s verdict', () => {
+  const web = { id: 'd_0123456789ab', kind: 'web' };
+  assert.deepEqual(decideDesignTask({ verdict: 'change', kind: 'video', target: web }), { verdict: 'new', rule: 'kind' });
+  assert.deepEqual(decideDesignTask({ verdict: 'new', kind: 'video', target: web }), { verdict: 'new', rule: 'kind' });
+  assert.deepEqual(decideDesignTask({ verdict: 'change', kind: 'web', target: web }), { verdict: 'change', rule: 'model' });
+  assert.deepEqual(decideDesignTask({ verdict: 'new', kind: 'web', target: web }), { verdict: 'new', rule: 'model' });
+});
+
+test('givenId: only a non-empty trimmed string is given', () => {
+  for (const v of ['', '  ', null, undefined, 7, {}, ['d_x']]) assert.equal(givenId(v), null);
+  assert.equal(givenId(' d_x '), 'd_x');
+});
+
+test('fromDesignNote: one line within FROM_NOTE_MAX, names never cut, and n more, the skipped count', () => {
+  assert.equal(FROM_NOTE_MAX, 300);
+  assert.equal(fromDesignNote(null), '');
+  assert.equal(fromDesignNote({ title: 'Page', kind: 'web', entries: [], skipped: 0 }), '');
+  const one = fromDesignNote({ title: 'Page', kind: 'web', entries: ['assets/', 'index.html', 'plan.json'], skipped: 0 });
+  assert.equal(one, '\n\nBuilt on the design "Page" (web): its files are in .from/ in the source folder (read them, copy what you use into assets/): assets/, index.html, plan.json');
+  const names = Array.from({ length: 40 }, (_, i) => `section-${String(i).padStart(2, '0')}.html`);
+  const long = fromDesignNote({ title: 'T'.repeat(200), kind: 'web\nx', entries: names, skipped: 12 });
+  assert.ok(long.length <= FROM_NOTE_MAX, `${long.length} > ${FROM_NOTE_MAX}`);
+  assert.equal(long.split('\n').length, 3, 'one line after the blank line');
+  assert.match(long, /Built on the design "T{80}" \(web x\)/);
+  const m = long.match(/assets\/\): (.*) and (\d+) more \(12 files left out: too many or too large\)$/);
+  assert.ok(m, long);
+  const shown = m[1].split(', ');
+  assert.ok(shown.every((n) => names.includes(n)), 'no name is cut');
+  assert.equal(shown.length + Number(m[2]), names.length);
+  assert.match(fromDesignNote({ title: 'P', kind: 'web', entries: ['a'], skipped: 3 }), /: a \(3 files left out: too many or too large\)$/);
 });

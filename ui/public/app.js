@@ -355,6 +355,7 @@ import { createDesignChat } from './design/chat.mjs';
 import { registerDesignChatCards } from './design/chat-cards.mjs';
 import { createDesignStudio, createDesignStartPage } from './design/studio.mjs';
 import { createDesignKind } from './tool-design.mjs';
+import { createDesignTabs } from './design/design-tabs.mjs';
 import { createRunKind } from './tool-run.mjs';
 import { createDesignActivity } from './design/activity.mjs';
 import { createLevelController, levelAtLeast, currentLevel, tagLevel, keepVisible, minLevelFor, LEVEL_INFO, UI_LEVELS } from './ui-level.mjs';
@@ -36487,14 +36488,19 @@ const designView = mountDesignView({ doc: document, win: window,
     else location.hash = target;
   },
   openDesign: (id) => openDesignChat(id) });
-/** The design chat on screen: { threadId, studio } (design/studio.mjs), or null. The ask panel mounts and unmounts it. */
+/** The design chat on screen: { threadId, studio, designs } (design/studio.mjs; its active design's studio, and the
+ *  chat's designs), or null. The ask panel mounts and unmounts it. */
 let designStudio = null;
 let designKind = null;   // the tool panel's Design tab (tool-design.mjs), registered with the panel's kinds
 // The proof hook (tools/verify-design-stage-cdp.mjs): a frame as the socket would push it; the open design chat's stage.
 window.__design = { view: designView, pushFrame: (f) => { pushDesignFrame(f); designStudio?.studio.pushFrame(f); }, stage: () => designStudio?.studio.stage() || null };
-/** The tool panel's Design tab for this design chat: open, beside the chat. */
-function showDesignStage(threadId) {
-  return toolPanel ? toolPanel.openIn('design', { type: 'chat', id: threadId }, {}, { match: () => true }) : Promise.resolve(null);
+/** One Design tab per design (design/design-tabs.mjs): which tab a design shows in, and the tabs of designs that left. */
+const designTabs = createDesignTabs({ panel: () => toolPanel, model: () => toolModel });
+/** A design's title from the chat's designs on screen, else null. */
+const designTitleOf = (designId) => (designStudio?.designs || []).find((d) => d && d.id === designId)?.title || null;
+/** The tool panel's Design tab of design `designId` of this design chat: open, beside the chat. */
+function showDesignStage(threadId, designId) {
+  return designTabs.show(threadId, designId, designTitleOf(designId));
 }
 const designChatHost = {
   enabled: () => flagOn('design'),   // Design off: a design chat reads as a plain transcript, and Design starts nothing
@@ -36503,13 +36509,17 @@ const designChatHost = {
     // A delete reads the chat again: it shows its next design, or none (the server's design-attached frame does the same).
     const studio = createDesignStudio({ doc: document, win: window, host: slot, headSlot, designId, designs, onSwitch, fetch: (...a) => fetch(...a), sendWs: designSendWs,
       renderMarkdown: designRenderMarkdown, confirm: (o) => confirmModal(o), prompt: (o) => promptModal(o), navigate: designNavigate,
-      createChat: createDesignChat, showStage: () => showDesignStage(threadId), setTitle, setComposer,
+      createChat: createDesignChat, showStage: () => showDesignStage(threadId, designId), setTitle, setComposer,
       onCards: () => designChatCards.repaint(), onDeleted: () => askPanel?.refreshDesign(threadId) });
-    designStudio = { threadId, studio };
+    studio.title = (designs.find((d) => d && d.id === designId)?.title) || '';   // a Design tab with no design yet takes it
+    // In this order: the tabs of designs that left close while no studio is up (the tab shown next asks for nothing),
+    // the Design tab of this design takes its stage, and it comes forward (the chat's active design is the tab in front).
+    designTabs.sync(threadId, designs, { keep: designId });
+    designStudio = { threadId, studio, designs };
     repaintChatNav();                 // a design chat is the sidebar's Design
-    designKind?.ready(threadId);      // a Design tab the panel mounted before the studio existed
+    designKind?.ready(threadId);      // a Design tab the panel mounted before the studio existed, or this design's own
     toolPanel?.onContextChange();     // a design chat's tools open in its design's folder (toolPageContext chatDesign)
-    void showDesignStage(threadId);   // the design shows beside its chat
+    void showDesignStage(threadId, designId);   // the design shows beside its chat, in its own tab
   },
   /** A new design chat: the Chat page's start (kind, project, models, files), which creates the design and opens it,
    *  with the designs under it (`all`: every one shown, as `#design` asks). */
@@ -36520,8 +36530,18 @@ const designChatHost = {
     designStudio = { threadId: null, studio: page };
   },
   unmount() { const d = designStudio; designStudio = null; d?.studio.destroy(); if (d) { designChatCards.repaint(); repaintChatNav(); } },
-  /** The chat's designs changed with the same one showing: the head's switch repaints. */
-  setDesigns(list) { designStudio?.studio.setDesigns?.(list); },
+  /** The chat's designs changed with the same one showing: the head's switch repaints, a deleted design's tab closes and
+   *  a renamed one takes its title. */
+  setDesigns(list) {
+    if (!designStudio) return;
+    designStudio.studio.setDesigns?.(list);
+    if (!designStudio.threadId) return;
+    designStudio.designs = Array.isArray(list) ? list.slice() : [];
+    designStudio.studio.title = designTitleOf(designStudio.studio.designId) || '';
+    designTabs.sync(designStudio.threadId, list, { keep: designStudio.studio.designId });
+  },
+  /** The chat's last design went (ask-panel setDesign): its Design tabs close. */
+  syncTabs: (threadId, list, o) => designTabs.sync(threadId, list, o),
 };
 /** Show all designs and Show fewer on the design start: the address follows, swapped (no history entry, no route, so the
  *  start and what was typed stay), and Back from a design opened later returns to the list as it was left. Only while
@@ -45262,7 +45282,9 @@ terminalTool = createTerminalTool({
 });
 const toolKinds = createToolRegistry();
 toolKinds.register(terminalTool.kind);
-designKind = createDesignKind({ doc: document, studioFor: (tid) => (designStudio && designStudio.threadId && designStudio.threadId === tid ? designStudio.studio : null) });
+designKind = createDesignKind({ doc: document, studioFor: (tid) => (designStudio && designStudio.threadId && designStudio.threadId === tid ? designStudio.studio : null),
+  // A Design tab of another design brought forward makes it the chat's active design (the ask panel's focus chain).
+  onFocus: (tid, id) => (askPanel ? askPanel.focusDesign(tid, id) : Promise.resolve({ ok: false, code: 'NOT_HERE' })) });
 toolKinds.register(designKind);
 toolKinds.register(createRunKind({ frame: () => crpEls()?.aside || null, onShown: crpTabShown, onLeft: crpTabLeft }));   // a run opened in a chat
 toolKinds.register(createFilesKind({ doc: document, fetch: (...args) => fetch(...args),

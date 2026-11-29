@@ -33,10 +33,13 @@ function fakeSelect(o, threadId, designId) {
 const io = (over = {}) => {
   const o = { getThread: () => ({ id: 'ask_00000001', mode: null, composer: null }), designIdForThread: () => D.id, getDesign: () => D,
     designsForThread: () => [{ id: D.id, title: D.title, kind: D.kind }], openBuildInThread: () => null,
-    readPlan: () => null, latestBuild: () => null, listAttachments: () => [], projectPath: async () => null, workDir: () => '/h/design/x/work', ...over };
+    readPlan: () => null, latestBuild: () => null, listAttachments: () => [], listVersions: () => [], projectPath: async () => null, workDir: () => '/h/design/x/work', ...over };
   if (!over.selectThreadDesign) o.selectThreadDesign = (tid, id) => fakeSelect(o, tid, id);
   return o;
 };
+/** change_design's decision step: the kind asked for and the model's verdict (a change of the same kind passes). */
+const OK = { verdict: 'change', reason: 'same page' };
+const C = { kind: 'web', decision: OK };
 const tools = (over, more = {}) => createAskTools({ limits: ASK_LIMITS, redact: (s) => s, ...more, ...defaultDesignDeps({ threadId: 'ask_00000001', io: io(over) }) });
 
 const DESIGN_FOUR = ['change_design', 'design_questions', 'get_design', 'start_design_build'];
@@ -72,10 +75,10 @@ test('start_design_build: asks the parent to act; refused on a plan or a running
 });
 test('change_design: needs a plan, known sections, one build at a time', async () => {
   const on = { readPlan: () => PLAN };
-  await assert.rejects(() => tools().call('change_design', { instruction: 'x' }), /nothing built yet: use start_design_build/);
-  await assert.rejects(() => tools(on).call('change_design', { instruction: 'x', sections: ['faq'] }), /unknown section "faq"/);
-  assert.deepEqual((await tools(on).call('change_design', { instruction: 'x' })).requested, { kind: 'design-change', instruction: 'x', sections: [], needsLead: true, designId: D.id });
-  assert.deepEqual((await tools(on).call('change_design', { instruction: 'x', sections: ['hero'], needsLead: false })).requested, { kind: 'design-change', instruction: 'x', sections: ['hero'], needsLead: false, designId: D.id });
+  await assert.rejects(() => tools().call('change_design', { instruction: 'x', ...C }), /nothing built yet: use start_design_build/);
+  await assert.rejects(() => tools(on).call('change_design', { instruction: 'x', sections: ['faq'], ...C }), /unknown section "faq"/);
+  assert.deepEqual((await tools(on).call('change_design', { instruction: 'x', ...C })).requested, { kind: 'design-change', instruction: 'x', sections: [], needsLead: true, designId: D.id });
+  assert.deepEqual((await tools(on).call('change_design', { instruction: 'x', sections: ['hero'], needsLead: false, ...C })).requested, { kind: 'design-change', instruction: 'x', sections: ['hero'], needsLead: false, designId: D.id });
   await assert.rejects(() => tools({ ...on, latestBuild: () => ({ id: 'b_1', round: 3, status: 'paused' }) }).call('change_design', { instruction: 'x' }), /a build is running \(round 3\)/);
 });
 test('the tools refuse a brief or instruction the engine would refuse: the limit leaves the upload names their room (BRIEF_MAX)', async () => {
@@ -83,7 +86,7 @@ test('the tools refuse a brief or instruction the engine would refuse: the limit
   assert.equal((await tools().call('start_design_build', { brief: 'x'.repeat(3400) })).ok, true);
   const on = { readPlan: () => PLAN };
   await assert.rejects(() => tools(on).call('change_design', { instruction: 'x'.repeat(3401) }), /change_design: instruction is longer than 3400 characters/);
-  assert.equal((await tools(on).call('change_design', { instruction: 'x'.repeat(3400) })).ok, true);
+  assert.equal((await tools(on).call('change_design', { instruction: 'x'.repeat(3400), ...C })).ok, true);
 });
 test('get_design reads the design, its plan, the running build and the attachments', async () => {
   const r = await tools({ readPlan: () => PLAN, listAttachments: () => [{ id: 'att_1', name: 'logo.png', kind: 'image', bytes: 9, messageId: 'm' }, { id: 'att_2', name: 'x', kind: 'text', bytes: 1, messageId: null }] }).call('get_design', {});
@@ -115,7 +118,10 @@ test('rule D7 caps the reply after a build tool at two short sentences; D1 acts 
   assert.match(rule(7), /never offer a follow-up/);
   assert.match(rule(5), /`fields` for anything else/);
   assert.match(rule(1), /act on the ACTIVE design/);
-  assert.match(rule(1), /clearly ask for a separate, new design, call start_design/);
+  assert.match(rule(1), /A different kind than the active design \(a video or slides of a web page\) is always a new design: call start_design \(when this chat has it\) with that kind and `fromDesignId`/);
+  assert.match(rule(1), /Pass `decision \{verdict, reason\}` on start_design and change_design, and `kind` on change_design/);
+  assert.match(rule(1), /Never tell the user the verdict: the new tab or the change's receipt shows it\./);
+  assert.doesNotMatch(rule(1), /clearly ask for a separate, new design/);
   assert.doesNotMatch(DESIGN_CHAT_RULES, /One design per chat/);
   assert.match(rule(6), /across all its designs/);
   assert.match(rule(2), /is the active design as it is now, and the chat's other designs/);
@@ -130,7 +136,7 @@ const NOTE_ACT = 'worca starts it right after this call and puts a receipt in th
 test('rule D11: worca asks about sound itself; the start and change notes say a sound card may come first', async () => {
   assert.ok(DESIGN_CHAT_RULES.includes(`\n${RULE_D11}\n`));
   assert.equal((await tools().call('start_design_build', { brief: 'x' })).note, NOTE_ACT);
-  assert.equal((await tools({ readPlan: () => PLAN }).call('change_design', { instruction: 'x' })).note, NOTE_ACT);
+  assert.equal((await tools({ readPlan: () => PLAN }).call('change_design', { instruction: 'x', ...C })).note, NOTE_ACT);
 });
 test('labels', () => {
   assert.equal(labelForTool('mcp__worca__get_design', {}), 'Reading the design');
@@ -161,7 +167,7 @@ test('design_questions: the card comes back for the parent, checked first; every
 });
 test('a finished build holds nothing; only a readable plain chat a design points at gets the kit', async () => {
   const done = { readPlan: () => PLAN, latestBuild: () => ({ id: 'b_1', round: 2, status: 'done' }) };
-  assert.equal((await tools(done).call('change_design', { instruction: 'x' })).ok, true);
+  assert.equal((await tools(done).call('change_design', { instruction: 'x', ...C })).ok, true);
   assert.equal((await tools(done).call('get_design', {})).build, null);
   assert.equal((await tools({ latestBuild: () => ({ id: 'b_1', round: 1, status: 'error' }) }).call('start_design_build', { brief: 'x' })).ok, true);
   assert.deepEqual((await tools({ latestBuild: () => ({ id: 'b_1', round: 3, kind: 'change', status: 'paused' }) }).call('get_design', {})).build, { id: 'b_1', round: 3, kind: 'change', status: 'paused' });
@@ -222,7 +228,7 @@ test('the real io: a chat with a design reads its row, work/plan.json checked by
   await assert.rejects(() => live().call('change_design', { instruction: 'x' }), /a build is running \(round 1\)/);
   assert.match(await designPromptBlock(getThread(t.id)), new RegExp(`^build: ${b.id} planning \\(round 1\\)$`, 'm'));
   updateBuild(b.id, { status: 'done' });
-  assert.equal((await live().call('change_design', { instruction: 'x', sections: ['hero'], needsLead: false })).ok, true);
+  assert.equal((await live().call('change_design', { instruction: 'x', sections: ['hero'], needsLead: false, ...C })).ok, true);
 });
 test('get_design: what the model reads is redacted, and a design with a project names its checkout', async () => {
   const kit = defaultDesignDeps({ threadId: 'ask_00000001', io: io({ getDesign: () => ({ ...D, projectKey: 'shop-0123abcd' }), projectPath: async (k) => `/code/${k}` }) });
@@ -272,10 +278,11 @@ test('start_design_build and change_design act on the active design, or on the o
   const noPlan = { ...TWO, readPlan: () => null };
   assert.equal((await tools(noPlan).call('start_design_build', { brief: 'x' })).requested.designId, D.id, 'none named: the active one');
   assert.equal((await tools(noPlan).call('start_design_build', { brief: 'x', designId: D2.id })).requested.designId, D2.id);
-  assert.equal((await tools(TWO).call('change_design', { instruction: 'x' })).requested.designId, D.id);
-  assert.deepEqual((await tools(TWO).call('change_design', { instruction: 'x', sections: ['intro'], designId: D2.id })).requested,
+  assert.equal((await tools(TWO).call('change_design', { instruction: 'x', ...C })).requested.designId, D.id);
+  const C2 = { kind: 'presentation', decision: OK };   // D2 is a presentation: the same kind
+  assert.deepEqual((await tools(TWO).call('change_design', { instruction: 'x', sections: ['intro'], designId: D2.id, ...C2 })).requested,
     { kind: 'design-change', instruction: 'x', sections: ['intro'], needsLead: true, designId: D2.id }, 'the target\'s own plan');
-  await assert.rejects(() => tools(TWO).call('change_design', { instruction: 'x', sections: ['hero'], designId: D2.id }), /unknown section "hero"/);
+  await assert.rejects(() => tools(TWO).call('change_design', { instruction: 'x', sections: ['hero'], designId: D2.id, ...C2 }), /unknown section "hero"/);
   await assert.rejects(() => tools(TWO).call('start_design_build', { brief: 'x', designId: D2.id }), /already has a plan: use change_design/, 'the target\'s plan, not the active one\'s');
 });
 
@@ -330,7 +337,7 @@ test('design_questions names its target', async () => {
 test('the four schemas take an optional designId and still require only what they did', () => {
   const defs = Object.fromEntries(tools().list().filter((d) => DESIGN_FOUR.includes(d.name)).map((d) => [d.name, d.inputSchema]));
   assert.deepEqual(Object.fromEntries(DESIGN_FOUR.map((n) => [n, defs[n].required ?? []])),
-    { change_design: ['instruction'], design_questions: [], get_design: [], start_design_build: ['brief'] });
+    { change_design: ['instruction', 'kind', 'decision'], design_questions: [], get_design: [], start_design_build: ['brief'] });
   for (const n of DESIGN_FOUR) {
     assert.equal(defs[n].properties.designId.type, 'string', n);
     assert.match(defs[n].properties.designId.description, /omit for the active design/, n);
@@ -340,4 +347,55 @@ test('the four schemas take an optional designId and still require only what the
   assert.match(desc('get_design'), /the list of this chat's designs/);
   assert.doesNotMatch(desc('get_design'), /open on the Design page/);
   for (const n of ['start_design_build', 'change_design']) assert.match(desc(n), /a build is running on any design of this chat/, n);
+});
+
+// The "new or change" decision step (design-payload.mjs decideDesignTask): change_design states the kind asked for and
+// a verdict; a different kind is always a new design, and a verdict of "new" names start_design.
+test('change_design: a different kind is always new; a "new" verdict redirects to start_design; the decision and kind are checked', async () => {
+  const on = { readPlan: () => PLAN };
+  const err = async (input) => {
+    try { await tools(on).call('change_design', { instruction: 'x', ...input }); return null; } catch (e) { return e.message.replace('change_design: ', ''); }
+  };
+  assert.equal(await err({ kind: 'video', decision: OK }),
+    `this is a video and the design is a web: a different kind is always a new design. Call start_design (when this chat has it, else tell the user a new design is needed) with kind video, decision verdict "new", and fromDesignId ${D.id} when it builds on this design`);
+  assert.equal(await err({ kind: 'video', decision: { verdict: 'new', reason: 'a video' } }), await err({ kind: 'video', decision: OK }), 'the kind rule, whatever the verdict');
+  assert.equal(await err({ kind: 'web', decision: { verdict: 'new', reason: 'a second page' } }),
+    `decision.verdict is "new": call start_design for a new design (when this chat has it, else tell the user), with fromDesignId ${D.id} when it builds on this one`);
+  assert.equal(await err({ kind: 'web' }), 'decision is required: {verdict: "new" or "change", reason}');
+  assert.equal(await err({ kind: 'web', decision: 'change' }), 'decision is required: {verdict: "new" or "change", reason}');
+  assert.equal(await err({ kind: 'web', decision: { verdict: 'change', reason: '  ' } }), 'decision.reason is required: say in a few words why this is a new design or a change');
+  assert.equal(await err({ kind: 'poster', decision: OK }), 'kind is one of web, presentation, pitch, video, document');
+  assert.equal(await err({ decision: OK }), 'kind is one of web, presentation, pitch, video, document');
+  const r = await tools(on).call('change_design', { instruction: 'x', sections: ['hero'], ...C });
+  assert.deepEqual(r.requested, { kind: 'design-change', instruction: 'x', sections: ['hero'], needsLead: true, designId: D.id }, 'no decision or kind reaches the parent');
+  // The build and busy refusals come first: a running build says so whatever the decision.
+  await assert.rejects(() => tools({ ...on, latestBuild: () => ({ id: 'b_1', round: 3, status: 'building' }) }).call('change_design', { instruction: 'x' }), /a build is running \(round 3\)/);
+});
+
+test('start_design_build: fromDesignId names another design of this chat with something built; a blank one is none', async () => {
+  const noPlan = { ...TWO, readPlan: () => null };
+  const built = { ...noPlan, listVersions: (id) => (id === D2.id ? [{ n: 1, createdAt: 'x' }, { n: 2, createdAt: 'y' }] : []) };
+  const err = async (over, input) => {
+    try { await tools(over).call('start_design_build', { brief: 'x', ...input }); return null; } catch (e) { return e.message.replace('start_design_build: ', ''); }
+  };
+  assert.equal(await err(built, { fromDesignId: 'd_00000000ffff' }), 'fromDesignId must be another design of this chat');
+  assert.equal(await err(built, { fromDesignId: D.id }), 'fromDesignId must be another design of this chat', 'not the target itself');
+  assert.equal(await err(noPlan, { fromDesignId: D2.id }), `fromDesignId ${D2.id} has nothing built yet: start without it`);
+  for (const blank of ['', '   ', null, 7]) {
+    assert.deepEqual((await tools(built).call('start_design_build', { brief: 'x', fromDesignId: blank })).requested,
+      { kind: 'design-start', brief: 'x', designId: D.id }, `blank ${JSON.stringify(blank)}: as if absent`);
+  }
+  assert.deepEqual((await tools(built).call('start_design_build', { brief: 'x', fromDesignId: ` ${D2.id} ` })).requested,
+    { kind: 'design-start', brief: 'x', designId: D.id, fromDesignId: D2.id });
+});
+
+test('the schemas: change_design takes kind and decision, start_design_build an optional fromDesignId; the descriptions say a different kind is new', () => {
+  const def = (n) => tools().list().find((d) => d.name === n);
+  const change = def('change_design').inputSchema.properties;
+  assert.deepEqual(change.kind.enum, ['web', 'presentation', 'pitch', 'video', 'document']);
+  assert.deepEqual(change.decision.properties.verdict.enum, ['new', 'change']);
+  assert.deepEqual(change.decision.required, ['verdict', 'reason']);
+  assert.match(def('change_design').description, /A request for a different kind \(a video, slides from a page\) is a new design: call start_design instead \(when this chat has it\)\./);
+  assert.equal(def('start_design_build').inputSchema.properties.fromDesignId.type, 'string');
+  assert.match(def('start_design_build').inputSchema.properties.fromDesignId.description, /optional/);
 });

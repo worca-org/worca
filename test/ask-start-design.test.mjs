@@ -41,6 +41,21 @@ test('start_design is listed only when the bridge carries it, with the design ki
   await assert.rejects(tools.call('start_design', { kind: 'web' }), /start_design: brief is required/);
   await assert.rejects(tools.call('start_design', { brief: 'x', kind: 'poster' }), /start_design: kind is one of web/);
   assert.equal(seen.length, 1, 'a refused call never reaches the server');
+  // The decision (a plain object: its string verdict and reason) and a given fromDesignId (trimmed) are forwarded.
+  await tools.call('start_design', { brief: BRIEF, kind: 'video', decision: { verdict: 'new', reason: 'a video of the page', x: 1 }, fromDesignId: ' d_0123456789ab ' });
+  await tools.call('start_design', { brief: BRIEF, kind: 'web', decision: 'new', fromDesignId: '  ' });
+  await tools.call('start_design', { brief: BRIEF, kind: 'web', decision: { verdict: 7, reason: 'r' } });
+  assert.deepEqual(seen.slice(1), [
+    { brief: BRIEF, kind: 'video', decision: { verdict: 'new', reason: 'a video of the page' }, fromDesignId: 'd_0123456789ab' },
+    { brief: BRIEF, kind: 'web' },
+    { brief: BRIEF, kind: 'web', decision: { reason: 'r' } },
+  ]);
+  const props = def.inputSchema.properties;
+  assert.deepEqual(def.inputSchema.required, ['brief', 'kind'], 'a chat with no design needs no decision');
+  assert.deepEqual([props.decision.properties.verdict.enum, props.decision.required, props.fromDesignId.type], [['new', 'change'], ['verdict', 'reason'], 'string']);
+  assert.match(def.description, /pass decision/);
+  assert.match(def.description, /a different kind is always new/);
+  assert.match(def.description, /fromDesignId/);
 });
 
 test('the bridge config: design rides the mcp env only when set; the child gets startDesign only then', () => {
@@ -162,7 +177,7 @@ test('a second start_design in a chat with a design makes a second design there,
   try {
     const one = (await tabs(b, 'startDesign', { brief: BRIEF, kind: 'web' })).body.result;
     await mod.designBuilds.settled();
-    const two = await tabs(b, 'startDesign', { brief: 'A launch deck for the shop', kind: 'presentation' });
+    const two = await tabs(b, 'startDesign', { brief: 'A launch deck for the shop', kind: 'presentation', decision: { verdict: 'new', reason: 'a deck, not the page' } });
     assert.equal(two.status, 200, JSON.stringify(two.body));
     const out = two.body.result;
     assert.equal(out.started, true);
@@ -226,4 +241,117 @@ test('a turn of a two-design chat claims both designs', async () => {
     await settled(first.threadId);
   } finally { mod.designBuilds.claim = real; }
   assert.deepEqual([...new Set(claimed)].sort(), [first.design.id, second.id].sort());
+});
+
+// The "new or change" decision step on start_design (askStartDesign): in a chat with a design the model states its
+// verdict, a different kind is always new, and a "change" verdict of the same kind names change_design. And a new design
+// made from an earlier one (fromDesignId) gets that design's files in work/.from/, with no stored link.
+const NEW = { verdict: 'new', reason: 'a separate page' };
+const CHANGE = { verdict: 'change', reason: 'the same page' };
+/** A plain chat with one web design whose first build has run (so it keeps a version), and the chat's bridge. */
+async function chatWithPage(title) {
+  const { createThread } = await import('../src/core/ask/store.mjs');
+  const asking = createThread({ title }).id;
+  const b = bridgeFor(asking);
+  const r = await tabs(b, 'startDesign', { brief: BRIEF, kind: 'web' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  await mod.designBuilds.settled();
+  return { asking, b, page: r.body.result.designId };
+}
+/** Every file under `dir`, relative (none when it is missing). */
+const filesUnder = async (dir, pre = '') => {
+  const { existsSync, readdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  if (!existsSync(dir)) return [];
+  const out = [];
+  for (const x of readdirSync(dir, { withFileTypes: true })) {
+    if (x.isDirectory()) out.push(...await filesUnder(join(dir, x.name), `${pre}${x.name}/`)); else out.push(`${pre}${x.name}`);
+  }
+  return out.sort();
+};
+
+test('start_design in a chat with a design: no decision, a bad one, or "change" of the same kind is refused and makes nothing', async () => {
+  const { designIdsForThread } = await import('../src/core/design/chat-thread.mjs');
+  const { asking, b, page } = await chatWithPage('Decide');
+  try {
+    const refused = [
+      [{ brief: BRIEF, kind: 'web' }, 'BAD_INPUT', 'start_design: decision is required: {verdict: "new" or "change", reason}'],
+      [{ brief: BRIEF, kind: 'web', decision: { verdict: 'new' } }, 'BAD_INPUT', 'start_design: decision.reason is required: say in a few words why this is a new design or a change'],
+      [{ brief: BRIEF, kind: 'web', decision: CHANGE }, 'REFUSED', `start_design: decision.verdict is "change": call change_design to change the active design ${page}`],
+    ];
+    for (const [input, code, error] of refused) {
+      const r = await tabs(b, 'startDesign', input);
+      assert.deepEqual([r.status, r.body.code, r.body.error], [409, code, error]);
+    }
+    assert.deepEqual(designIdsForThread(asking), [page], 'nothing made');
+  } finally { b.dispose(); }
+});
+
+test('the kind rule: a video with the verdict "change" in a chat with a web page is a new design, made active', async () => {
+  const { getThread } = await import('../src/core/ask/store.mjs');
+  const { designIdsForThread } = await import('../src/core/design/chat-thread.mjs');
+  const { getDesign } = await import('../src/core/design/store.mjs');
+  const { asking, b, page } = await chatWithPage('Kind rule');
+  try {
+    const r = await tabs(b, 'startDesign', { brief: 'A short film of the page', kind: 'video', decision: CHANGE });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const film = r.body.result.designId;
+    assert.deepEqual(designIdsForThread(asking).sort(), [page, film].sort());
+    assert.equal(getThread(asking).activeDesignId, film);
+    assert.equal(getDesign(film).kind, 'video');
+    await mod.designBuilds.settled();
+  } finally { b.dispose(); }
+});
+
+test('fromDesignId: another chat\'s design or one with nothing built is refused and makes nothing; a blank one is none', async () => {
+  const { designIdsForThread, attachDesignToThread } = await import('../src/core/design/chat-thread.mjs');
+  const { createDesign } = await import('../src/core/design/store.mjs');
+  const { designWorkDir } = await import('../src/core/design/paths.mjs');
+  const { existsSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const elsewhere = await chatWithPage('Elsewhere');
+  elsewhere.b.dispose();
+  const { asking, b, page } = await chatWithPage('From');
+  try {
+    let r = await tabs(b, 'startDesign', { brief: BRIEF, kind: 'web', decision: NEW, fromDesignId: elsewhere.page });
+    assert.deepEqual([r.status, r.body.code, r.body.error], [409, 'BAD_INPUT', 'start_design: fromDesignId must be a design of this chat']);
+    const empty = createDesign({ kind: 'web', title: 'Nothing yet' }, { by: 'local' });
+    attachDesignToThread(empty.id, asking);   // the active design now: nothing built
+    r = await tabs(b, 'startDesign', { brief: BRIEF, kind: 'web', decision: NEW, fromDesignId: empty.id });
+    assert.deepEqual([r.status, r.body.code, r.body.error], [409, 'BAD_INPUT', `start_design: fromDesignId ${empty.id} has nothing built yet: start without it`]);
+    assert.deepEqual(designIdsForThread(asking).sort(), [page, empty.id].sort(), 'nothing made');
+    r = await tabs(b, 'startDesign', { brief: BRIEF, kind: 'web', decision: NEW, fromDesignId: '' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(existsSync(join(designWorkDir(r.body.result.designId), '.from')), false, 'a blank fromDesignId is none');
+    await mod.designBuilds.settled();
+  } finally { b.dispose(); }
+});
+
+test('fromDesignId: the new design\'s work/.from/ holds the source\'s kept version, its first brief names it, and no link is stored', async () => {
+  const { getDesign, latestBuild } = await import('../src/core/design/store.mjs');
+  const { listVersions } = await import('../src/core/design/versions.mjs');
+  const { designWorkDir, versionDir } = await import('../src/core/design/paths.mjs');
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { b, page } = await chatWithPage('Made from');
+  try {
+    const n = listVersions(page).at(-1)?.n;
+    assert.ok(n, 'the page keeps a version');
+    const kept = await filesUnder(versionDir(page, n));
+    assert.ok(kept.length > 0);
+    const sourceBefore = getDesign(page);
+    const plainB = (await tabs(b, 'startDesign', { brief: 'A plain second page', kind: 'web', decision: NEW })).body.result.designId;
+    await mod.designBuilds.settled();
+    const r = await tabs(b, 'startDesign', { brief: 'A second page in the same look', kind: 'web', decision: NEW, fromDesignId: page });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const made = r.body.result.designId;
+    assert.deepEqual(r.body.result, { ok: true, designId: made, title: r.body.result.title, kind: 'web', started: true });
+    const from = join(designWorkDir(made), '.from');
+    assert.deepEqual(await filesUnder(from), kept, 'the whole kept version');
+    for (const f of kept) assert.deepEqual(readFileSync(join(from, f)), readFileSync(join(versionDir(page, n), f)), f);
+    assert.match(latestBuild(made).brief, /^A second page in the same look\n\nBuilt on the design "A monkey illustration" \(web\): its files are in \.from\/ in the source folder/);
+    assert.deepEqual(Object.keys(getDesign(made)).sort(), Object.keys(getDesign(plainB)).sort(), 'no field for a link');
+    assert.deepEqual(getDesign(page), sourceBefore, 'the source row is unchanged');
+    await mod.designBuilds.settled();
+  } finally { b.dispose(); }
 });

@@ -9,7 +9,11 @@ them into the next page and empties this file.
 
 Ask the chat for a separate, new design and it starts one in the same chat. Otherwise it changes the design you see.
 
-With two or more designs, the design's title in the chat head opens a menu of them. Pick one and the Design tab shows it. The chat works on the design shown.
+Each design has its own Design tab. A new design opens a new tab, and the earlier tab keeps its design. The tab in front is the design the chat works on. Reopen the chat and its Design tabs come back.
+
+Ask for another kind of design, such as a video of your web page, and the chat starts a new design. It gets the page's files as input. The chat decides this itself and says nothing about it.
+
+With two or more designs, the design's title in the chat head opens a menu of them. Pick one and its tab comes forward.
 
 One build runs at a time in a chat. Deleting a design shows the chat's next one. Chats with one design look as before.
 

@@ -10,11 +10,13 @@ import { join } from 'node:path';
 import { getThread, listAttachments } from './store.mjs';
 import { designIdForThread, designIdsForThread, designsForThread, openBuildInThread, selectThreadDesign } from '../design/chat-thread.mjs';
 import { getDesign, latestBuild, OPEN_BUILD_STATUSES } from '../design/store.mjs';
+import { DESIGN_KINDS } from '../design/ids.mjs';
+import { listVersions } from '../design/versions.mjs';
 import { designWorkDir } from '../design/paths.mjs';
 import { validatePlan } from '../design/plan.mjs';
 import { listProjects } from '../projects.mjs';
 import { imagesReady } from '../images.mjs';
-import { clean, renderDesignBlock, validateDesignQuestions, validateDesignRequest, DESIGN_BLOCK_END } from './design-payload.mjs';
+import { clean, decideDesignTask, givenId, renderDesignBlock, validateDesignDecision, validateDesignQuestions, validateDesignRequest, DESIGN_BLOCK_END } from './design-payload.mjs';
 
 /** What the model may say after the parent acts on its call (rule D7 of DESIGN_CHAT_RULES). */
 const NOTE_ACT = 'worca starts it right after this call and puts a receipt in the chat (for a new video it may first show the user a card about sound, and starts when they answer), or a notice says why not: never say it started or finished. Your reply after this call is at most TWO short sentences, 40 words in all (rule D7).';
@@ -41,6 +43,7 @@ const DEFAULT_IO = {
   openBuildInThread,
   getDesign,
   latestBuild,
+  listVersions,
   workDir: designWorkDir,
   readPlan: readPlanFile,
   picturesReady: imagesReady,
@@ -50,6 +53,9 @@ const DEFAULT_IO = {
 const fail = (error) => ({ ok: false, error });
 /** The build that holds the design, else null. Paused counts: P2 refuses a new round while one is open. */
 const openBuild = (b) => (b && OPEN_BUILD_STATUSES.includes(b.status) ? b : null);
+/** change_design's decision refusals (the "new or change" step): the kind rule, or the model's own "new". */
+const otherKind = (kind, target) => `this is a ${kind} and the design is a ${target.kind}: a different kind is always a new design. Call start_design (when this chat has it, else tell the user a new design is needed) with kind ${kind}, decision verdict "new", and fromDesignId ${target.id} when it builds on this design`;
+const saidNew = (target) => `decision.verdict is "new": call start_design for a new design (when this chat has it, else tell the user), with fromDesignId ${target.id} when it builds on this one`;
 const running = (b) => `a build is running (round ${b.round})${b.status === 'paused'
   ? ', paused: the user can press Resume or Stop' : ': one build at a time, say what you will do when it ends'}`;
 
@@ -99,7 +105,15 @@ function designKit({ io, threadId }) {
       const busy = chatBusy(s.design);
       if (busy) return fail(busy);
       if (s.plan) return fail('this design already has a plan: use change_design');
-      return { ok: true, requested: { ...r.value, designId: s.design.id }, note: NOTE_ACT };
+      // The earlier design whose files the first build gets (chat-actions copies them): another design of this chat with
+      // a kept version. A blank one is none.
+      const from = givenId(input?.fromDesignId);
+      if (from) {
+        const pick = io.selectThreadDesign(threadId, from);
+        if (!pick.ok || pick.id === s.design.id) return fail('fromDesignId must be another design of this chat');
+        if (!io.listVersions(from).length) return fail(`fromDesignId ${from} has nothing built yet: start without it`);
+      }
+      return { ok: true, requested: { ...r.value, designId: s.design.id, ...(from ? { fromDesignId: from } : {}) }, note: NOTE_ACT };
     },
     async change(input) {
       const r = validateDesignRequest({ kind: 'design-change', instruction: input?.instruction, sections: input?.sections, needsLead: input?.needsLead });
@@ -109,6 +123,14 @@ function designKit({ io, threadId }) {
       if (s.build) return fail(running(s.build));
       const busy = chatBusy(s.design);
       if (busy) return fail(busy);
+      // The "new or change" step: the model's verdict, and a different kind is always a new design.
+      const decision = validateDesignDecision(input?.decision);
+      if (!decision.ok) return decision;
+      const kind = input?.kind;
+      if (!DESIGN_KINDS.includes(kind)) return fail(`kind is one of ${DESIGN_KINDS.join(', ')}`);
+      const verdict = decideDesignTask({ verdict: decision.value.verdict, kind, target: s.design });
+      if (verdict.rule === 'kind') return fail(otherKind(kind, s.design));
+      if (verdict.verdict === 'new') return fail(saidNew(s.design));
       if (!s.plan) return fail('nothing built yet: use start_design_build');
       const ids = new Set((Array.isArray(s.plan.sections) ? s.plan.sections : []).map((x) => x?.id));
       const unknown = r.value.sections.find((id) => !ids.has(id));

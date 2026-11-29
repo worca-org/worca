@@ -4,11 +4,13 @@ import { loadAgentRegistry } from '../../../src/core/agent-registry.mjs';
 import { applyActionsChange } from '../../../src/core/ask/actions-deps.mjs';
 import { applyAwayChange } from '../../../src/core/ask/away-deps.mjs';
 import { composerCardPatch, isComposerCard } from '../../../src/core/ask/composer-payload.mjs';
-import { clean as cleanDesignText, designAnswersEventPrompt, validateDesignAnswers, validateDesignRequest } from '../../../src/core/ask/design-payload.mjs';
+import { clean as cleanDesignText, decideDesignTask, designAnswersEventPrompt, givenId, validateDesignAnswers, validateDesignDecision, validateDesignRequest } from '../../../src/core/ask/design-payload.mjs';
 import { applyMcpChange } from '../../../src/core/ask/mcp-deps.mjs';
 import { scrub } from '../../../src/core/ask/mcp-proposal.mjs';
-import { designIdForThread, designIdsForThread, openBuildInThread } from '../../../src/core/design/chat-thread.mjs';
+import { designIdForThread, designIdsForThread, openBuildInThread, selectThreadDesign } from '../../../src/core/design/chat-thread.mjs';
 import { DESIGN_KINDS } from '../../../src/core/design/ids.mjs';
+import { getDesign } from '../../../src/core/design/store.mjs';
+import { listVersions } from '../../../src/core/design/versions.mjs';
 import { titleFromBrief } from '../../../src/shared/design-names.mjs';
 import { TabToolError } from '../../../src/core/tab-tools.mjs';
 import { applyMetricsChange } from '../../../src/core/ask/metrics-deps.mjs';
@@ -110,6 +112,23 @@ async function askStartDesign(threadId, input) {
   if (!brief.ok) throw no(brief.error, 'BAD_INPUT');
   const kind = typeof input.kind === 'string' ? input.kind : '';
   if (!DESIGN_KINDS.includes(kind)) throw no(`kind is one of ${DESIGN_KINDS.join(', ')}`, 'BAD_INPUT');
+  // The "new or change" step: a chat with a design states the verdict; a different kind is always a new design, and
+  // "change" of the same kind is change_design's. A chat with none needs no decision.
+  const activeId = designIdForThread(threadId);
+  const target = activeId ? getDesign(activeId) : null;
+  if (target) {
+    const decision = validateDesignDecision(input.decision);
+    if (!decision.ok) throw no(decision.error, 'BAD_INPUT');
+    if (decideDesignTask({ verdict: decision.value.verdict, kind, target }).verdict === 'change') {
+      throw no(`decision.verdict is "change": call change_design to change the active design ${activeId}`, 'REFUSED');
+    }
+  }
+  // The earlier design of this chat the new one is made from: its files are copied in at the first build (chat-actions).
+  const from = givenId(input.fromDesignId);
+  if (from) {
+    if (!selectThreadDesign(threadId, from).ok) throw no('fromDesignId must be a design of this chat', 'BAD_INPUT');
+    if (!listVersions(from).length) throw no(`fromDesignId ${from} has nothing built yet: start without it`, 'BAD_INPUT');
+  }
   const projectKey = typeof input.projectKey === 'string' && input.projectKey.trim() ? input.projectKey.trim() : null;
   const title = titleFromBrief(brief.value.brief) || 'Untitled design';
   let r;
@@ -119,7 +138,8 @@ async function askStartDesign(threadId, input) {
   // create() made it this chat's active design: its frame opens it in the Design tab (the panel follows `design-attached`).
   broadcastDesignAttached(threadId);
   // The receipt (or a video's sound card) is a row of its own: this reply is still streaming, the tool call inside it.
-  const a = await designChatActions.apply({ kind: 'design-start', brief: brief.value.brief, designId: r.design.id }, { threadId, by: thread.createdBy || 'local' });
+  const a = await designChatActions.apply({ kind: 'design-start', brief: brief.value.brief, designId: r.design.id, ...(from ? { fromDesignId: from } : {}) },
+    { threadId, by: thread.createdBy || 'local' });
   if (a.ok) a.posted(false);
   return { ok: true, designId: r.design.id, title: r.design.title, kind, started: a.ok, ...(a.ok ? {} : { notice: a.notice }) };
 }

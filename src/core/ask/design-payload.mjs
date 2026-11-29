@@ -438,6 +438,63 @@ export function validateDesignRequest(req) {
   return { ok: true, value: { kind, instruction: instruction.value, sections: [...sections], needsLead: req.needsLead !== false } };
 }
 
+/** The two verdicts a design request states: a new design, or a change of the one it targets. */
+export const DESIGN_VERDICTS = Object.freeze(['new', 'change']);
+
+/**
+ * The `decision` start_design and change_design carry: a verdict and, in a few words, why.
+ * @returns {{ok:true, value:{verdict:'new'|'change', reason:string}} | {ok:false, error:string}}
+ */
+export function validateDesignDecision(raw) {
+  if (!isObj(raw)) return fail('decision is required: {verdict: "new" or "change", reason}');
+  if (!DESIGN_VERDICTS.includes(raw.verdict)) return fail('decision.verdict is "new" or "change"');
+  if (typeof raw.reason !== 'string' || !raw.reason.trim()) return fail('decision.reason is required: say in a few words why this is a new design or a change');
+  const reason = requestText(raw.reason, 'decision.reason', DESIGN_LIMITS.why);
+  return reason.error ? fail(reason.error) : { ok: true, value: { verdict: raw.verdict, reason: reason.value } };
+}
+
+/**
+ * The code rule over the model's verdict: a request of another kind than the target design is always a new design;
+ * otherwise the model's verdict stands. `target` is a design row (never null: no target, no decision).
+ * @returns {{verdict:'new'|'change', rule:'kind'|'model'}}
+ */
+export function decideDesignTask({ verdict, kind, target }) {
+  if (target.kind !== kind) return { verdict: 'new', rule: 'kind' };
+  return { verdict, rule: 'model' };
+}
+
+/** A given id: a non-empty trimmed string, else null (a blank one never reads as "the active design"). */
+export function givenId(v) {
+  return typeof v === 'string' && v.trim() ? v.trim() : null;
+}
+
+/** The room the "built on an earlier design" line (fromDesignNote) takes at most. */
+export const FROM_NOTE_MAX = 300;
+
+/**
+ * The line after a new design's brief that names the earlier design it builds on and the files copied from it into
+ * `.from/` (copyFromDesign): the top-level names in order while they fit in FROM_NOTE_MAX, then ` and <n> more`, then
+ * how many files were left out. A name is never cut.
+ * @param {{title:string, kind:string, entries:string[], skipped:number}|null} from
+ * @returns {string} '' when there is nothing
+ */
+export function fromDesignNote(from) {
+  const list = isObj(from) && Array.isArray(from.entries) ? from.entries.filter((n) => typeof n === 'string') : [];
+  if (!list.length) return '';
+  const skipped = Number.isInteger(from.skipped) && from.skipped > 0 ? ` (${from.skipped} files left out: too many or too large)` : '';
+  const more = (n) => (n ? ` and ${n} more` : '');
+  let line = `\n\nBuilt on the design "${clean(from.title, 80)}" (${clean(from.kind, ID_MAX)}): its files are in .from/ in the source folder`
+    + ' (read them, copy what you use into assets/): ';
+  let shown = 0;
+  for (const name of list) {
+    const next = `${line}${shown ? ', ' : ''}${clean(name, FROM_NOTE_MAX)}`;
+    if (next.length + more(list.length - shown - 1).length + skipped.length > FROM_NOTE_MAX) break;
+    line = next;
+    shown += 1;
+  }
+  return line + more(list.length - shown) + skipped;
+}
+
 const ATTACH_HEAD = '\n\nAttached files, copied to assets/att/ in the source folder: ';
 
 /**
