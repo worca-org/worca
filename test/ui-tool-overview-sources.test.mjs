@@ -497,3 +497,24 @@ test('a refetch pending at unmount never fires: nothing is fetched afterwards', 
   await wait(500);
   assert.equal(fetches(), 1, 'the pending refetch died with the mount');
 });
+
+test('chat pull requests: a run-pr-changed event for a run of this chat refetches and repaints; another chat\'s run does not', async () => {
+  const subs = new Set();
+  const { deps, calls, state } = makeDeps({ onRunPr: (fn) => { subs.add(fn); return () => subs.delete(fn); } });
+  const o = mount(CHAT_VIEW, deps);
+  await tick();
+  const fetches = () => calls.fetch.filter((u) => u.endsWith('/overview')).length;
+  assert.equal(o.rows('prs').length, 1);
+  state.overview.prs.push({ url: 'https://github.com/o/r/pull/8', label: 'o/r#8', title: 'Second', state: 'open', runId: 'r-2', source: 'run' });
+  for (const fn of [...subs]) fn('zzzz9999');
+  await wait(450);
+  assert.equal(fetches(), 1, 'a run of another chat: no refetch');
+  for (const fn of [...subs]) fn('aaaa0002');
+  for (const fn of [...subs]) fn('aaaa0002');
+  await wait(450);
+  await tick();
+  assert.equal(fetches(), 2, 'one debounced refetch');
+  assert.equal(o.rows('prs').length, 2, 'the new PR is drawn');
+  o.ov.unmount();
+  assert.equal(subs.size, 0, 'unsubscribed on unmount');
+});

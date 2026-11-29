@@ -284,7 +284,10 @@ export function chatOverviewSections(threadId, deps) {
     },
     subscribe(redraw) {
       redrawPrs = redraw;
-      return all(data.hook(() => { resolving = null; redraw(); }), () => { redrawPrs = null; });
+      // A run's PR was recorded or changed state (the server's run-pr-changed frame): refetch when it is one of this chat's.
+      const mine = (pid) => { const v = data.value; if (!v) return true; const ids = new Set(); for (const r of [...(v.runs || []), ...(v.mentioned || [])]) { ids.add(r.pipelineId); for (const f of r.fixes || []) ids.add(f.pipelineId); } return ids.has(pid); };
+      const unPr = typeof deps.onRunPr === 'function' ? deps.onRunPr((pid) => { if (mine(pid)) data.refetchSoon(); }) : null;
+      return all(data.hook(() => { resolving = null; redraw(); }), unPr, () => { redrawPrs = null; });
     },
   };
 

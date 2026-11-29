@@ -1349,6 +1349,30 @@ test("small runs: schedulerTick starts slice 4 from slice 2's branch while slice
   assert.equal(run.branch.source, `feat/${w.pids[1]}`);
 }));
 
+// A run reads done before its teardown commits the agent's work to its branch: a slice started in between branched off
+// without that commit, and the One ship then refused HEAD_MISSING_WORK. So the next slice waits until that run settles,
+// and the settle itself starts it (no tick of the test's own after the settle).
+for (const [flag, env] of [['on', SMALL_ON], ['off', SMALL_OFF]]) {
+  test(`small runs ${flag}: a slice waits while the run before it is done but still finishing, and starts as it settles`, () => withEnvVars(env, async () => {
+    const w = shipWorld({ slices: 3, prs: false });
+    unrun(w.f.id, 3);
+    const t3 = sliceTicket(w.f.id, 3);
+    quietBut(t3);
+    const e = { id: `finishing-${w.pids[1]}`, kind: 'run', status: 'done', events: [], orch: { stop: async () => {} }, pipelineId: w.pids[1], settled: false };
+    runs.set(e.id, e);
+    try {
+      for (let i = 0; i < 3; i++) await schedulerTick();
+      assert.equal(getTicket(t3).status, 'scheduled', 'run 2 has not settled: run 3 waits');
+      e.settled = true;
+      await testing.afterRunSettled(plainSettle(w.pids[1]));
+      for (const end = Date.now() + 5000; ['scheduled', 'firing'].includes(getTicket(t3).status) && Date.now() < end;) await sleep(20);
+      assert.equal(getTicket(t3).status, 'fired', getTicket(t3).failReason || '');
+    } finally { runs.delete(e.id); }
+    const run = await firedRun(t3);
+    assert.equal(run.branch.source, `feat/${w.pids[1]}`);
+  }));
+}
+
 test('small runs: a re-plan that carries requirements fires on the slice-requirements workflow', () => withEnvVars(SMALL_ON, async () => {
   const w = shipWorld({ slices: 3, prs: false });
   const db = getDb();
