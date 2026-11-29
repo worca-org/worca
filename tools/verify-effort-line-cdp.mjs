@@ -1,0 +1,334 @@
+#!/usr/bin/env node
+// tools/verify-effort-line-cdp.mjs — headless-Chrome proof of the Effort line (R-ux-1, ui/public/shape/effort-line.mjs)
+// on the mock engine with shaperSmallRuns on. A fixture page in the real app imports the real `renderCareStart`
+// (ui/public/shape/proposal.mjs) and `renderEffortLine` by their served URLs into a `.qpanel` host and paints eight
+// states: the Start card at worca-pick, balanced, lean, no-estimate, no-pick and narrow (360px), and the read-only line
+// at 1280px (read-only) and 360px (read-only-narrow), each in light and dark (16 PNGs). It measures each arrow's centre
+// against its stretch's centre, the line's height per state, scrollWidth/clientWidth and the line's rect against its
+// card, and reads the accessibility tree (the radiogroup, each radio after Tab, Left and Right, the read-only line).
+// One live mock run (wf_shape) then waits at the Start ask (care-1), presses Left, clicks "Start requirements" and reads
+// the stored level. Writes the PNGs, effort-line-measure.json and effort-line-proof.md (each start shot paired with its
+// still B-effort-start-{state}-{theme}.png) to SHOTS_DIR.
+// NOT part of `npm test`: it needs Chrome. It writes the verdict "incomplete" first and stops with "timeout" after 30
+// minutes. Run: H=$(mktemp -d "$TMPDIR/x.XXXXXX"); env -u FORCE_COLOR HOME=$H VERIFY_PORT=4953 SHOTS_DIR=… node --disable-warning=ExperimentalWarning tools/verify-effort-line-cdp.mjs
+import { spawn, execFileSync } from 'node:child_process';
+import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const CAP_MS = 30 * 60 * 1000;
+const CHROME_PATHS = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'];
+const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p)) || CHROME_PATHS[0];
+const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0 ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
+if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
+const THEMES = ['light', 'dark'];
+const WIDE = 1280;
+const NARROW = 360;
+const STILLS = process.env.STILLS_DIR || '';
+const T0 = Date.now();
+const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
+
+let chrome = null; let srv = null; let home = null; let proj = null; let profile = null; let failed = 0;
+const results = { startedAt: new Date(T0).toISOString(), verdict: null, shots: [], measures: [], ax: {}, live: null, checks: [] };
+let logFile = null;
+const writeLog = (verdict) => { if (logFile) writeFileSync(logFile, JSON.stringify({ ...results, verdict }, null, 2) + '\n'); };
+async function shutdown(code) {
+  try { if (chrome) chrome.kill('SIGKILL'); } catch {}
+  try { if (srv) await new Promise((r) => srv.close(r)); } catch {}
+  for (const d of [home, proj, profile]) { try { if (d) await rm(d, { recursive: true, force: true }); } catch {} }
+  process.exit(code);
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection']) {
+  process.on(sig, (e) => { if (e && e.stack) console.error(e.stack); shutdown(1); });
+}
+setTimeout(() => { log('FAIL the 30-minute cap was reached'); writeLog('timeout'); shutdown(2); }, CAP_MS);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const check = (ok, what) => { results.checks.push({ ok: !!ok, what }); if (ok) log(`ok   ${what}`); else { failed += 1; log(`FAIL ${what}`); } };
+
+// ---- a sandboxed HOME and WORCA_HOME, the mock engine, the flag on, the server in process on VERIFY_PORT (else a free
+// port: never the inherited one, which is the host app's).
+home = await mkdtemp(path.join(tmpdir(), 'worca-effort-home-'));
+process.env.HOME = home; process.env.USERPROFILE = home;
+process.env.WORCA_HOME = path.join(home, '.worca-cc');
+process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+process.env.WORCA_MOCK = '1';
+process.env.WORCA_FLAGS = 'shaperSmallRuns';
+const SHOTS = process.env.SHOTS_DIR || await mkdtemp(path.join(tmpdir(), 'worca-effort-shots-'));
+await mkdir(SHOTS, { recursive: true });
+logFile = path.join(SHOTS, 'effort-line-measure.json');
+writeLog('incomplete');
+proj = await mkdtemp(path.join(tmpdir(), 'worca-effort-proj-'));
+for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: proj });
+await writeFile(path.join(proj, 'README.md'), '# effort line proof\n');
+execFileSync('git', ['add', '-A'], { cwd: proj });
+execFileSync('git', ['commit', '-qm', 'init'], { cwd: proj });
+const imp = (rel) => import(new URL(rel, import.meta.url).href);
+const { server, runs } = await imp('../ui/server.mjs');
+const { addProject } = await imp('../src/core/projects.mjs');
+const { careOfPipeline } = await imp('../src/core/shape/small-runs.mjs');
+srv = server;
+await new Promise((r, rej) => { srv.once('error', (err) => rej(new Error(`cannot listen on VERIFY_PORT ${process.env.VERIFY_PORT}: ${err.message}`))); srv.listen(Number(process.env.VERIFY_PORT || 0), '127.0.0.1', r); });
+const base = `http://127.0.0.1:${srv.address().port}`;
+const post = (url, body) => fetch(`${base}${url}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) });
+try { await addProject({ name: 'Proof', path: proj }); } catch { /* already onboarded */ }
+log(`server ${base}`);
+
+// ---- chrome + cdp
+profile = await mkdtemp(path.join(tmpdir(), 'worca-effort-profile-'));
+chrome = spawn(CHROME, ['--headless=new', ...SANDBOX, '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+  `--window-size=${WIDE},900`, '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', 'about:blank'],
+{ stdio: ['ignore', 'pipe', 'pipe'] });
+let wsUrl = null; let cdpPort = null;
+const deadline = Date.now() + 60_000;
+while (!wsUrl && Date.now() < deadline) {
+  try {
+    cdpPort ||= Number(readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]) || null;
+    if (!cdpPort) { await sleep(200); continue; }
+    const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
+    const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+    if (page) wsUrl = page.webSocketDebuggerUrl; else await sleep(200);
+  } catch { await sleep(250); }
+}
+if (!wsUrl) { console.error('no devtools target after 60s'); await shutdown(1); }
+const ws = new WebSocket(wsUrl);
+await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+let msgId = 0; const pending = new Map(); const errors = []; const loaded = [];
+ws.onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  if (m.id != null) { const p = pending.get(m.id); pending.delete(m.id); if (p) (m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result)); return; }
+  if (m.method === 'Page.loadEventFired') loaded.push(Date.now());
+  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+};
+function cdp(method, params = {}, ms = 15000) {
+  const id = ++msgId;
+  return new Promise((res, rej) => {
+    const to = setTimeout(() => { pending.delete(id); rej(new Error(`CDP TIMEOUT ${method}`)); }, ms);
+    pending.set(id, { res: (v) => { clearTimeout(to); res(v); }, rej: (er) => { clearTimeout(to); rej(er); } });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+}
+async function ev(expr) {
+  const r = await cdp('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}\n${expr.slice(0, 400)}`);
+  return r.result.value;
+}
+async function waitFor(expr, what, ms = 20000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (await ev(expr)) return true; await sleep(150); }
+  check(false, `waiting for ${what}`);
+  return false;
+}
+async function open(url) {
+  const n = loaded.length;
+  await cdp('Page.navigate', { url });
+  const end = Date.now() + 20000;
+  while (loaded.length === n && Date.now() < end) await sleep(100);
+  await sleep(600);
+}
+const width = (w) => cdp('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false });
+async function setTheme(t) {
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  await ev(`document.documentElement.dataset.theme=${JSON.stringify(t)};0`);
+  await sleep(150);
+}
+async function key(k, code) {
+  for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: k, code: code || k, windowsVirtualKeyCode: { ArrowLeft: 37, ArrowRight: 39, Tab: 9 }[k] || 0 });
+  await sleep(80);
+}
+async function shot(name) {
+  const { data } = await cdp('Page.captureScreenshot', { format: 'png' });
+  const file = path.join(SHOTS, `effort-${name}.png`);
+  await writeFile(file, Buffer.from(data, 'base64'));
+  results.shots.push(path.basename(file));
+  return file;
+}
+
+await cdp('Page.enable'); await cdp('Runtime.enable'); await cdp('DOM.enable'); await cdp('Accessibility.enable');
+await width(WIDE);
+await open(`${base}/?proof=effort#chat/new`);
+await waitFor('!!document.querySelector("main, #app, body")', 'the app shell');
+check(/\bshaperSmallRuns\b/.test(await ev('document.documentElement.dataset.flags || ""')), 'the page has shaperSmallRuns on');
+
+// ---- the fixture: a full-viewport host over the app, a `.qpanel` card holding the real painters' output.
+const est = (costUsd) => ({ costUsd, minutes: 10, perRun: costUsd });
+const POS = (priced) => ({
+  lean: { description: 'Builds the requirements with one fix cycle and the everyday model.', estimate: priced ? est(18) : null },
+  balanced: { description: 'Builds the requirements with two fix cycles; the strong model reviews.', estimate: priced ? est(26) : null },
+  thorough: { description: 'Builds with three fix cycles, a second reviewer and at most 2 requirements per run.', estimate: priced ? est(41) : null },
+});
+const care = (over = {}) => ({ size: 'large', facts: { touches: ['payments'], requirements: 8, subsystems: [], screens: false, size: 'large' },
+  pick: { position: 'thorough', reason: 'Worca picks Thorough: it touches payments' }, positions: POS(true), estimateCap: null,
+  history: {}, names: { everyday: 'Sonnet', strong: 'Opus', second: 'GPT' }, modelsLine: null, ...over });
+// state -> [the card's ask, the level the person picks, the width]
+const START_STATES = [
+  ['worca-pick', care(), null, WIDE],
+  ['balanced', care(), 'balanced', WIDE],
+  ['lean', care(), 'lean', WIDE],
+  ['no-estimate', care({ positions: POS(false) }), 'balanced', WIDE],
+  ['no-pick', care({ pick: null }), null, WIDE],
+  ['narrow', care(), 'balanced', NARROW],
+];
+const READ_ONLY = [['read-only', WIDE], ['read-only-narrow', NARROW]];
+const READ_ONLY_INPUT = { chosen: 'balanced', pick: 'thorough', reason: 'Worca picks Thorough: it touches payments', estimates: null, runs: 3 };
+
+const MOUNT = `(async (kind, input, pickLevel) => {
+  const { renderCareStart } = await import('/shape/proposal.mjs');
+  const { effortLineModel, renderEffortLine } = await import('/shape/effort-line.mjs');
+  document.getElementById('effort-proof')?.remove();
+  const host = document.createElement('div');
+  host.id = 'effort-proof';
+  host.style.cssText = 'position:fixed;inset:0;z-index:2147483000;overflow:auto;background:var(--bg);padding:24px 0;';
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'max-width:640px;margin:0 auto;padding:0 12px;';
+  const panel = document.createElement('div');
+  panel.className = 'qpanel';
+  wrap.appendChild(panel); host.appendChild(wrap); document.body.appendChild(host);
+  if (kind === 'start') {
+    const r = renderCareStart(document, { id: 'care-1', kind: 'care', care: input }, { submit: () => true });
+    r.render(panel);
+    if (pickLevel) panel.querySelector('[role="radio"][data-position="' + pickLevel + '"]').click();
+  } else panel.appendChild(renderEffortLine(document, effortLineModel(input)));
+  document.activeElement?.blur?.();
+  return true;
+})`;
+const MEASURE = `(() => {
+  const line = document.querySelector('#effort-proof .effort-line');
+  if (!line) return null;
+  const card = document.querySelector('#effort-proof .qpanel');
+  const r = (el) => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height }; };
+  const centre = (el) => { const b = el.getBoundingClientRect(); return b.left + b.width / 2; };
+  const stretches = [...line.querySelectorAll('.effort-stretch')];
+  const at = (row) => { const x = line.querySelector(row); return x ? ['lean', 'balanced', 'thorough'].indexOf(x.dataset.at) : -1; };
+  const arrows = [['.effort-upper', '.effort-upper .effort-arrow'], ['.effort-lower', '.effort-lower .effort-arrow']].flatMap(([row, sel]) => {
+    const a = line.querySelector(sel); const i = at(row);
+    return a && i >= 0 ? [{ row, at: i, dx: Math.abs(centre(a) - centre(stretches[i])) }] : [];
+  });
+  const se = document.scrollingElement;
+  return { line: r(line), card: r(card), body: r(line.querySelector('.effort-body')), arrows,
+    filled: line.querySelectorAll('.effort-stretch.is-filled').length, upper: line.querySelector('.effort-label')?.textContent ?? null,
+    lower: line.querySelector('.effort-word')?.textContent ?? null, title: line.getAttribute('title'),
+    scrollWidth: se.scrollWidth, clientWidth: se.clientWidth,
+    hostScrollWidth: document.getElementById('effort-proof').scrollWidth, hostClientWidth: document.getElementById('effort-proof').clientWidth };
+})()`;
+
+const heights = {};
+for (const theme of THEMES) {
+  for (const [state, input, pickLevel, w] of START_STATES) {
+    await width(w);
+    await ev(`${MOUNT}('start', ${JSON.stringify(input)}, ${JSON.stringify(pickLevel)})`);
+    await setTheme(theme);
+    await waitFor('!!document.querySelector("#effort-proof .effort-line")', `${state} ${theme}: the line`);
+    const m = await ev(MEASURE);
+    results.measures.push({ state, theme, width: w, ...m });
+    (heights[w] ||= []).push(m.body.height);
+    check(m.arrows.length && m.arrows.every((a) => a.dx <= 1), `${state} ${theme} ${w}px: each arrow's centre within 1px of its stretch's (${m.arrows.map((a) => a.dx.toFixed(2)).join(', ')})`);
+    check(m.line.left >= m.card.left - 0.5 && m.line.right <= m.card.right + 0.5, `${state} ${theme} ${w}px: the line sits inside the card`);
+    check(m.scrollWidth === m.clientWidth && m.hostScrollWidth === m.hostClientWidth, `${state} ${theme} ${w}px: no sideways scroll (scrollWidth ${m.scrollWidth} = clientWidth ${m.clientWidth})`);
+    if (state === 'no-pick') check(m.filled === 0 && m.lower === null, `no-pick ${theme}: no fill, no lower word`);
+    else check(m.filled === 3 && m.lower === 'Complex task', `${state} ${theme}: 3 filled stretches and "Complex task"`);
+    await shot(`start-${state}-${theme}`);
+  }
+  for (const [state, w] of READ_ONLY) {
+    await width(w);
+    await ev(`${MOUNT}('line', ${JSON.stringify(READ_ONLY_INPUT)}, null)`);
+    await setTheme(theme);
+    await waitFor('!!document.querySelector("#effort-proof .effort-line")', `${state} ${theme}: the line`);
+    const m = await ev(MEASURE);
+    results.measures.push({ state, theme, width: w, ...m });
+    check(m.arrows.length === 2 && m.arrows.every((a) => a.dx <= 1), `${state} ${theme} ${w}px: each arrow's centre within 1px of its stretch's`);
+    check(m.line.left >= m.card.left - 0.5 && m.line.right <= m.card.right + 0.5, `${state} ${theme} ${w}px: the line sits inside its host`);
+    check(m.scrollWidth === m.clientWidth && m.hostScrollWidth === m.hostClientWidth, `${state} ${theme} ${w}px: no sideways scroll`);
+    await shot(`${state}-${theme}`);
+  }
+}
+for (const [w, hs] of Object.entries(heights)) check(new Set(hs.map((h) => Math.round(h * 10))).size === 1, `${w}px: the line's height is the same in every state (${[...new Set(hs)].join(', ')})`);
+
+// ---- the accessibility tree: the radiogroup, each radio after Tab, Left and Right; the read-only line.
+async function axOf(selector) {
+  // The node by a fresh object handle: a DOM nodeId goes stale when the fixture repaints.
+  const { result } = await cdp('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})` });
+  if (!result.objectId) return null;
+  const { nodes } = await cdp('Accessibility.getPartialAXTree', { objectId: result.objectId, fetchRelatives: false });
+  const n = nodes[0];
+  const prop = (k) => n.properties?.find((p) => p.name === k)?.value?.value;
+  return { role: n.role?.value, name: n.name?.value, description: n.description?.value ?? null, checked: prop('checked') ?? null, focused: prop('focused') ?? false };
+}
+const radioAx = async () => Promise.all(['lean', 'balanced', 'thorough'].map((p) => axOf(`#effort-proof [role="radio"][data-position="${p}"]`)));
+await width(WIDE);
+await setTheme('light');
+await ev(`${MOUNT}('start', ${JSON.stringify(care())}, null)`);
+await ev(`(() => { const b = document.createElement('button'); b.id = 'ax-before'; b.className = 'btn btn-sm'; b.textContent = 'before';
+  document.querySelector('#effort-proof .qpanel').prepend(b); b.focus(); return true; })()`);
+results.ax.group = await axOf('#effort-proof [role="radiogroup"]');
+check(results.ax.group?.role === 'radiogroup' && results.ax.group.name === 'Effort', `AX: the radiogroup is named "Effort" (${JSON.stringify(results.ax.group)})`);
+check((results.ax.group?.description || '').startsWith('Complex task'), 'AX: the radiogroup is described by the tooltip');
+// Tab from the button before the card's controls until a radio holds the focus.
+let tabs = 0;
+while (tabs < 12 && !(await ev('document.activeElement?.getAttribute("role") === "radio"'))) { await key('Tab'); tabs += 1; }
+results.ax.afterTab = await radioAx();
+check(await ev('document.activeElement?.dataset.position') === 'thorough', 'Tab lands on the checked radio (Thorough), the one tab stop');
+check(results.ax.afterTab.map((r) => r?.name).join(',') === 'Lean,Balanced,Thorough', 'AX: the radios are named Lean, Balanced and Thorough');
+check(results.ax.afterTab.every((r) => r?.description), `AX: each radio describes its level (${results.ax.afterTab.map((r) => r?.description).join(' | ')})`);
+await key('ArrowLeft');
+results.ax.afterLeft = await radioAx();
+check(results.ax.afterLeft.map((r) => String(r?.checked)).join(',') === 'false,true,false' && await ev('document.activeElement?.dataset.position') === 'balanced',
+  'ArrowLeft checks and focuses Balanced');
+await key('ArrowRight');
+results.ax.afterRight = await radioAx();
+check(results.ax.afterRight.map((r) => String(r?.checked)).join(',') === 'false,false,true', 'ArrowRight checks Thorough again');
+await ev(`${MOUNT}('line', ${JSON.stringify(READ_ONLY_INPUT)}, null)`);
+results.ax.readOnly = await axOf('#effort-proof .effort-line');
+const roTitle = await ev('document.querySelector("#effort-proof .effort-line").getAttribute("title")');
+check(['img', 'image'].includes(results.ax.readOnly?.role) && results.ax.readOnly.name === roTitle, `AX: the read-only line is an img named by its tooltip (${results.ax.readOnly?.name})`);
+await ev('document.getElementById("effort-proof")?.remove(); 0');
+
+// ---- one live mock run: wf_shape waits at the Start ask (care-1); Left, then "Start requirements"; the stored level.
+const started = await (await post('/api/run', { projectDir: proj, prompt: 'Add card payments to checkout', workflowId: 'wf_shape', shape: { perspectives: ['product'] } })).json();
+const runId = started.runId;
+check(!!runId, `the live mock run started (${JSON.stringify(started).slice(0, 160)})`);
+let pq = null;
+for (let i = 0; i < 200 && runId; i += 1) {
+  pq = runs.get(runId)?.pendingQuestion || null;
+  if (pq?.id === 'care-1') break;
+  if (pq && pq.kind === 'clarify') await post('/api/answer', { runId, id: pq.id, payload: { answers: [] } });
+  await sleep(150);
+}
+check(pq?.id === 'care-1', `the run waits at the Start ask (${pq?.id || 'none'})`);
+const pid = runs.get(runId)?.pipelineId;
+if (pq?.id === 'care-1') {
+  await open(`${base}/?r=live#running/${runId}`);
+  await waitFor('!!document.querySelector(".care-start [role=radiogroup]")', 'the live Start card with the Effort line', 30000);
+  const before = await ev('document.querySelector(".care-start [role=radio][aria-checked=true]")?.dataset.position');
+  await ev('document.querySelector(".care-start [role=radio][aria-checked=true]").focus(); 0');
+  await key('ArrowLeft');
+  const after = await ev('document.querySelector(".care-start [role=radio][aria-checked=true]")?.dataset.position');
+  await ev('document.querySelector(".care-start .care-go").click(); 0');
+  let stored = null;
+  for (let i = 0; i < 100 && !stored; i += 1) { stored = careOfPipeline(pid); if (!stored) await sleep(150); }
+  results.live = { runId, pipelineId: pid, before, after, stored };
+  const want = { lean: null, balanced: 'lean', thorough: 'balanced' }[before];
+  check(after === want, `live: Left moves from ${before} to ${after}`);
+  check(stored?.position === want, `live: "Start requirements" stores ${stored?.position} (chosenBy ${stored?.chosenBy})`);
+  await post('/api/stop', { runId });
+}
+check(errors.length === 0, `no page exceptions (${errors.slice(0, 3).join(' | ')})`);
+
+// ---- the proof: each start shot beside its still.
+const KNOWN = [
+  ['The Size row keeps "· about N runs" at Worca\'s pick (plan D6, R-ux-1 "the rest of the Start card stays as it is").', 'outside A–H, today\'s app'],
+  ['The Then line under the card and the card\'s "…" menu are not drawn (item D, slice s9).', 'outside A–H, today\'s app'],
+  ['The fixture card holds the proof\'s sample facts, not the mock\'s email feature.', 'outside A–H, today\'s app'],
+  ['The Effort line itself: "Lean", the three-stretch track, "Thorough", the upper arrow and label, the lower arrow and task word, the reason in the tooltip.', 'in A–H, matches'],
+];
+const md = ['# Effort line proof', '', `Verdict: ${failed ? `FAIL (${failed})` : 'pass'} · ${new Date().toISOString()}`, '',
+  '| State | Theme | App shot | Still |', '|---|---|---|---|',
+  ...THEMES.flatMap((t) => START_STATES.map(([s]) => `| ${s} | ${t} | effort-start-${s}-${t}.png | ${STILLS ? `${STILLS}/` : ''}B-effort-start-${s}-${t}.png${s === 'narrow' ? ' (390px still; the shot is 360px)' : ''} |`)),
+  ...THEMES.flatMap((t) => READ_ONLY.map(([s]) => `| ${s} | ${t} | effort-${s}-${t}.png | (no still: the read-only line is placed in s4) |`)),
+  '', '## Differences', '', ...KNOWN.map(([d, mark]) => `- ${d} (${mark})`), '',
+  '## Checks', '', ...results.checks.map((c) => `- ${c.ok ? 'ok' : 'FAIL'} ${c.what}`), ''];
+await writeFile(path.join(SHOTS, 'effort-line-proof.md'), md.join('\n'));
+writeLog(failed ? 'fail' : 'pass');
+log(`${failed ? `FAIL ${failed}` : 'PASS'} · ${results.shots.length} shots in ${SHOTS}`);
+await shutdown(failed ? 1 : 0);

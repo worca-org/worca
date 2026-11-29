@@ -10,7 +10,7 @@ import { openBlocking } from '../../../src/shared/shape/role-review.mjs';
 import { perspectiveByKey, perspectivesFor, chipsHiddenFor } from '../../../src/shared/shape/perspectives.mjs';
 import { levelAtLeast } from '../ui-level.mjs';
 import { toggleMenu } from '../workflows/menu.mjs';
-import { icon } from '../icons.mjs';
+import { icon, RUN_ICON } from '../icons.mjs';
 import { fold, swapOpen, buildCheckFold } from './check-row.mjs';
 import { SEND_FAILED, stepHead, stepSender, isRequirementsAsk } from './step-card.mjs';
 import { buildRoleFold, buildConflictCards } from './role-rows.mjs';
@@ -237,7 +237,7 @@ export function renderPlanBody(panel, pq, deps) {
     more.addEventListener('click', (e) => { e.stopPropagation(); toggleMenu({ doc, anchor: more, align: 'end', label: 'More for this plan', items: [
       ...(plan.revisable && !failingRows && items.some((it) => !it.pass) ? [{ label: 'Fix all', onSelect: () => send(withPicks({ decision: 'revise', feedback: fixAllFeedback(items) })) }] : []),
       ...(deps.extras && !ws ? [{ label: 'Save to plans/', onSelect: () => savePlan(false) }] : []),
-      ...(deps.extras && !ws && levelAtLeast('advanced', doc) ? [{ label: 'Open in New run', onSelect: openInNewRun }] : []),
+      ...(deps.extras && !ws && levelAtLeast('advanced', doc) ? [{ label: 'Open in New run', icon: RUN_ICON, onSelect: openInNewRun }] : []),
       { label: 'Stop', onSelect: stopRun },
     ] }); });
     return more;

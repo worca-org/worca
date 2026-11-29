@@ -977,3 +977,19 @@ test('designs=1 (the list beside Design): only chats with a design, a chat that 
   assert.equal(archived.counts.archived, archived.threads.length, 'Archived counts design chats only');
   assert.ok(all.counts.all > mine.counts.all, 'every chat outnumbers the design chats');
 });
+
+test('DELETE /api/ask/threads/:id broadcasts ask-thread-deleted naming the chat; a 404 sends none', async () => {
+  const store = await import('../src/core/ask/store.mjs');
+  const msgs = [];
+  const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
+  const deleted = () => msgs.filter((x) => x.type === 'ask-thread-deleted');
+  const settle = () => new Promise((r) => setTimeout(r, 60));
+  assert.equal((await del('/api/ask/threads/ask_00000000')).status, 404);
+  const { id } = store.createThread();
+  assert.equal((await del(`/api/ask/threads/${id}`)).status, 200);
+  await settle();
+  assert.deepEqual(deleted(), [{ type: 'ask-thread-deleted', threadIds: [id] }], 'one frame, threadId-less; none for the 404');
+  ws.close();
+});

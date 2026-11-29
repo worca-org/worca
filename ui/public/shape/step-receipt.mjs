@@ -11,6 +11,7 @@ import { careRecordLine } from '../../../src/shared/shape/feature-record.mjs';
 import { remarkUpdatedText } from '../../../src/shared/shape/feature-log.mjs';
 import { skipLine } from '../../../src/shared/shape/prototype.mjs';
 import { stopDoneText } from '../../../src/shared/shape/run-stops.mjs';
+import { effortOn } from './effort-word.mjs';
 
 /** The receipt of an agreed Requirements step; the chat run card's fallback says the same. One source: feature-log (B1). */
 export { REQUIREMENTS_AGREED };
@@ -30,7 +31,7 @@ export function stepReceipt(pq, payload, opts = {}) {
     // B2 (D18): the fixed fact Care reads as after Start; who chose it is the server's rule (the pick is the default).
     const position = p.care && p.care.position;
     const pick = pq.care && pq.care.pick ? pq.care.pick.position : null;
-    return position ? careRecordLine({ position, worcaPick: pick, chosenBy: position === pick ? 'default' : 'person' }) : null;
+    return position ? careRecordLine({ position, worcaPick: pick, chosenBy: position === pick ? 'default' : 'person' }, { effort: effortOn() }) : null;
   }
   if (kind === 'prototype') return prototypeReceipt(pq.prototype || {}, p, opts);
   if (kind === 'gate') return gateText(d);

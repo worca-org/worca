@@ -14,7 +14,9 @@ import { icon } from '../ui/public/icons.mjs';
 import * as RL from '../ui/public/runs-list.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { cssRules } from './helpers/css-rules.mjs';
 import { fmtUsd } from '../ui/public/graph/run-decor.mjs';
+import { REPLAY_FRAMES } from './helpers/run-states.mjs';
 
 const NOW = new Date(2026, 8, 30, 15, 0).getTime();           // Wed Sep 30 2026, 15:00 local
 const at = (d, h, m) => new Date(2026, 8, d, h, m).toISOString();
@@ -1468,7 +1470,7 @@ const checkItem = (c) => {
   const items = checkedHost(checkedFeature([V_CHECK(c)])).querySelectorAll('.runs-item[data-row-key="chain:feat_small"] > .runs-members > .runs-item[data-level="check"]');
   assert.equal(items.length, 1, 'one check row');
   const it = items[0];
-  return { it, a: it.querySelector(':scope > a.runs-row'), dot: it.querySelector(':scope > .runs-pick > .status-dot'),
+  return { it, a: it.querySelector(':scope > a.runs-row'), mark: it.querySelector(':scope > .runs-pick > .vmark'),
     sub: () => it.querySelector(':scope > a.runs-row > .runs-row-sub').textContent };
 };
 
@@ -1480,10 +1482,15 @@ test('s11 check row: after the runs, with the shield in the pick column, no chec
   assert.equal(c.it.nextElementSibling, null);
   assert.equal(c.it.querySelector('.runs-check'), null);
   assert.equal(c.it.querySelector('.runs-more'), null);
+  // Slice 14 (G2): the pick column holds the Verifier mark alone, where the members' dot sits.
   const shield = icon(doc, 'shield').querySelector('svg').innerHTML;
-  const drawn = [...c.it.querySelectorAll(':scope > .runs-pick > .ic')].find((x) => x.querySelector('svg')?.innerHTML === shield);
-  assert.ok(drawn, 'the shield icon');
-  assert.equal(drawn.getAttribute('aria-hidden'), 'true');
+  const pick = c.it.querySelector(':scope > .runs-pick');
+  assert.equal(pick.children.length, 1, 'one mark in the pick column');
+  assert.ok(pick.firstElementChild.classList.contains('vmark'), 'the Verifier mark');
+  assert.equal(c.it.querySelector('.status-dot'), null, 'no status dot beside it');
+  assert.equal(c.mark.dataset.tone, 'done', 'a gaps round is a finished check');
+  assert.equal(c.mark.querySelector('svg')?.innerHTML, shield, 'the shield icon');
+  assert.equal(c.mark.getAttribute('aria-hidden'), 'true');
   assert.ok(c.a.classList.contains('runs-row-check'));
   assert.equal(c.a.getAttribute('href'), '#history/k/v1');
   assert.equal(c.a.dataset.line, 'Verifier · round 2 · 1 gap');
@@ -1493,33 +1500,42 @@ test('s11 check row: after the runs, with the shield in the pick column, no chec
   assert.doesNotMatch(c.it.textContent, /Ready to ship/);
 });
 
-test('s11 check row: its dot and mark per state, named once for a screen reader', () => {
-  const gaps = checkItem({});
-  assert.ok(gaps.dot.classList.contains('is-red'));
-  assert.equal(gaps.it.dataset.mark, 'failed');
-  assert.equal(gaps.dot.getAttribute('aria-label'), 'Gaps found');
-  const failed = checkItem({ state: 'failed', gaps: null });
-  assert.equal(failed.sub(), 'failed');
-  assert.equal(failed.it.dataset.mark, 'failed');
-  assert.equal(failed.dot.getAttribute('aria-hidden'), 'true', 'the word already says failed');
-  assert.equal(failed.dot.hasAttribute('aria-label'), false);
+test('s14 check row: its mark\'s tone and word per state, named once for a screen reader', () => {
+  // state, gaps → the mark's tone, the row's word, the row's data-mark (its word's ink), the mark's label (null: hidden).
+  const CASES = [
+    ['gaps', 1, 'done', '1 gap', null, null],              // answered: reads done, plain ink, the word names it
+    ['gaps', null, 'done', 'gaps found', null, null],
+    ['passed', 0, 'done', 'passed', 'done', null],
+    ['verifying', null, 'checking', 'checking', 'live', null],
+    ['asking', 1, 'waiting', '1 gap', 'ask', 'Needs you'],
+    ['asking', null, 'waiting', 'needs you', 'ask', null],
+    ['failed', 1, 'failed', '1 gap', 'failed', 'Gaps found'],
+    ['failed', null, 'failed', 'failed', 'failed', null],  // the word already says failed
+    ['paused', null, 'other', 'paused', null, null],
+    ['stopped', null, 'other', 'stopped', null, null],
+  ];
+  assert.deepEqual([...new Set(CASES.map(([state]) => state))].sort(),
+    ['asking', 'failed', 'gaps', 'passed', 'paused', 'stopped', 'verifying'], 'every check row state');
+  for (const [state, gaps, tone, word, mark, label] of CASES) {
+    const at = `${state} ${gaps}`;
+    const c = checkItem({ state, gaps });
+    const pick = c.it.querySelector(':scope > .runs-pick');
+    assert.deepEqual([pick.children.length, c.it.querySelectorAll('.vmark').length, c.it.querySelectorAll('.status-dot').length],
+      [1, 1, 0], `${at}: one mark, no dot`);
+    assert.equal(c.mark.dataset.tone, tone, at);
+    assert.equal(c.sub(), word, at);
+    assert.equal(c.it.getAttribute('data-mark'), mark, at);
+    if (label) {
+      assert.deepEqual([c.mark.getAttribute('role'), c.mark.getAttribute('aria-label'), c.mark.hasAttribute('aria-hidden')],
+        ['img', label, false], at);
+    } else {
+      assert.deepEqual([c.mark.getAttribute('aria-hidden'), c.mark.hasAttribute('aria-label'), c.mark.hasAttribute('role')],
+        ['true', false, false], at);
+    }
+  }
   const asking = checkItem({ state: 'asking', gaps: 1, runId: 'rv', href: '#running/rv' });
-  assert.equal(asking.it.dataset.mark, 'ask');
-  assert.ok(asking.dot.classList.contains('is-amber'));
-  assert.equal(asking.dot.getAttribute('aria-label'), 'Needs you');
   assert.equal(asking.a.dataset.state, 'needs-you');
   assert.equal(asking.a.dataset.runId, 'rv');
-  for (const [state, cls, word] of [['paused', 'is-grey', 'paused'], ['stopped', 'is-dark-grey', 'stopped']]) {
-    const c = checkItem({ state, gaps: null });
-    assert.equal(c.sub(), word);
-    assert.equal(c.it.hasAttribute('data-mark'), false, state);
-    assert.ok(c.dot.classList.contains(cls), state);
-    assert.equal(c.dot.getAttribute('aria-hidden'), 'true', state);
-  }
-  const live = checkItem({ state: 'verifying', gaps: null });
-  assert.deepEqual([live.sub(), live.it.dataset.mark, live.dot.classList.contains('is-peach')], ['checking', 'live', true]);
-  const passed = checkItem({ state: 'passed', gaps: 0 });
-  assert.deepEqual([passed.sub(), passed.it.dataset.mark, passed.dot.classList.contains('is-green')], ['passed', 'done', true]);
 });
 
 test('s11 group row: the round\'s rows fold into the group, and a failed or asking round sits in Needs you with its icon', () => {
@@ -1587,11 +1603,14 @@ test('s11 group row: in Needs you its line is the Verifier line, not needsWhy\'s
   assert.match(sub, /^Verifier round 2 failed · 1 gap · \d\d:\d\d$/, 'the line, then the time (listLine: and(line, time))');
 });
 
-test('s11 css: the check row\'s ground is --field, with the shield in --ink-3', () => {
-  const css = readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  const rules = css.match(/[^{}]*\.is-check[^{}]*\{[^}]*\}/g) || [];
-  assert.ok(rules.some((r) => /\.srows\.runs-members[^{]*\.runs-item\.is-check/.test(r) && r.includes('var(--field)')), rules.join('\n'));
-  assert.ok(rules.some((r) => r.includes('var(--ink-3)')), rules.join('\n'));
+test('s14 css: the check row has no background of its own, in either theme', () => {
+  const rules = cssRules(readStyleCss()).filter((r) => r.sel.includes('.is-check') || r.media.includes('.is-check'));
+  const said = (list) => list.map((r) => `${r.media} ${r.sel} {${r.body.trim()}}`);
+  assert.deepEqual(said(rules.filter((r) => /(?:^|;)\s*background(?:-color|-image)?\s*:/.test(r.body))), [], 'no ground');
+  assert.deepEqual(said(rules.filter((r) => /data-theme|prefers-color-scheme/.test(`${r.sel} ${r.media}`))), [], 'no theme rule');
+  // G1: the shield sits in the members' own pick cell: no wider pick, no ink rule for a bare icon, no ground inset.
+  assert.deepEqual(said(rules.filter((r) => /\.is-check[^,]*>\s*\.runs-pick/.test(r.sel))), [], 'the members\' pick cell');
+  assert.deepEqual(said(rules.filter((r) => /\.is-check:last-child/.test(r.sel))), [], 'no inset for a ground');
 });
 
 // ── Slice 18 (D10, D11): a failed round or an open confirmation outranks In review on the Runs row and the badge ─────
@@ -1644,4 +1663,181 @@ test('s18 control: an In review feature with only a notes hold keeps its row; th
   assert.deepEqual(d.needs, []);
   assert.ok(d.sub.startsWith('In review · 1 PR'), d.sub);
   assert.equal(d.badge, 0);
+});
+
+// ── One next step per feature (R-po-5, R-qa-3, D10): the feature row says the server's next step, as text only. Its
+// time is the row's own time through rowTime (owner direction): no new elapsed form. `next` is the reader's wording.
+const NEXT_MS = Date.parse(at(30, 12, 34));
+const NEXT_IDS = ['nx1', 'nx2', 'nx3'];
+const NEXT_STEP = {
+  working: { kind: 'working', title: null, word: null },
+  paused: { kind: 'paused', title: null, word: 'Paused' },
+  stopped: { kind: 'stop', title: 'Your turn: run 3 stopped', word: 'Needs you' },
+  marks: { kind: 'ship', title: 'Your turn: mark 2 requirements', word: 'Needs you' },
+};
+const nextRuns = {
+  working: [{ status: 'done' }, { status: 'done' }, REPLAY_FRAMES[15]],
+  paused: [{ status: 'done' }, { ...REPLAY_FRAMES[15], status: 'paused', active: [], pauseReason: 'usage_limit' }],
+  stopped: [{ status: 'done' }, { status: 'done' }, { status: 'stopped' }],
+  marks: [{ status: 'done' }, { status: 'done' }, { status: 'done' }],
+};
+const nextGroup = (name, extra = {}) => ({ id: 'feat_next', groupKind: 'feature', title: 'Run tags', smallRuns: true, groupName: 'worca-cc', groupKey: 'worca-00000002',
+  members: nextRuns[name].map((run, i) => ({ position: i + 1, title: `Slice ${i + 1}`, pipelineId: NEXT_IDS[i], kind: 'hist', run })),
+  next: NEXT_STEP[name], ...extra });
+/** The feature's History rows: the newest ran at `ms`. */
+const nextHistory = (g, ms = NEXT_MS) => g.members.map((m, i) => histIt(m.pipelineId, { run: m.run, status: m.run.status, pr: null,
+  mtime: ms - (g.members.length - 1 - i) * 60_000 }));
+const nextDraw = (g, { ms = NEXT_MS, live = [] } = {}) => {
+  const model = buildRunsModel({ history: nextHistory(g, ms), live, groups: [g], now: NOW });
+  const host = doc.createElement('div');
+  host.append(...renderRunsList(doc, model));
+  const item = host.querySelector('.runs-item[data-row-key="chain:feat_next"]');
+  return { model, item, sub: item.querySelector(':scope > a.runs-row > .runs-row-sub').textContent,
+    needs: model.sections.find((s) => s.id === 'needs')?.rows.map((r) => r.groupId) || [] };
+};
+const nextLine = (g, ms = NEXT_MS, section = '') => listLine({ ...groupRow(g, { now: NOW }), activityMs: ms }, { section, time: rowTime(ms, NOW), now: NOW });
+
+test('next: the group row carries the server\'s next step; a group without one has no key', () => {
+  assert.deepEqual(groupRow(nextGroup('marks'), { now: NOW }).next, NEXT_STEP.marks);
+  const { next, ...plain } = nextGroup('marks');
+  assert.equal('next' in groupRow(plain, { now: NOW }), false);
+});
+
+test('next: 2 marks open read "Your turn: mark 2 requirements · 12:34 · worca-cc", the row\'s own time', () => {
+  assert.equal(rowTime(NEXT_MS, NOW), '12:34', 'the fixture');
+  for (const section of ['needs', 'running', '']) {
+    assert.equal(nextLine(nextGroup('marks'), NEXT_MS, section), 'Your turn: mark 2 requirements · 12:34 · worca-cc', section);
+  }
+  assert.equal(nextDraw(nextGroup('marks')).sub, 'Your turn: mark 2 requirements · 12:34 · worca-cc');
+});
+
+test('next: an older row says its weekday, as every row does (no elapsed form)', () => {
+  const friday = Date.parse(at(25, 19, 50));
+  assert.equal(nextDraw(nextGroup('stopped'), { ms: friday }).sub, 'Your turn: run 3 stopped · Fri · worca-cc');
+});
+
+test('next: in a list that spans projects the project shows once', () => {
+  const d = nextDraw(nextGroup('marks'), { live: [liveIt('other')] });
+  assert.equal(d.model.spansProjects, true, 'the fixture: 2 projects');
+  assert.equal(d.sub, 'Your turn: mark 2 requirements · 12:34 · worca-cc');
+  assert.equal(d.sub.split('worca-cc').length - 1, 1);
+});
+
+test('next: the step wins over a Verifier round\'s own line', () => {
+  const g = nextGroup('marks', { checks: [{ kind: 'check', round: 1, state: 'asking', gaps: 1, pipelineId: 'v1', runId: '', href: '#runs', cost: null }],
+    next: { kind: 'stop', title: 'Your turn: answer 1 gap', word: 'Needs you' } });
+  assert.equal(nextLine(g), 'Your turn: answer 1 gap · 12:34 · worca-cc');
+});
+
+test('next: a "Your turn" row sits in Needs you, even when no run itself needs you', () => {
+  const g = nextGroup('marks');
+  const { next, ...plain } = g;
+  assert.equal(groupRow(plain, { now: NOW }).needs, false, 'the fixture: no member needs you');
+  assert.equal(groupRow(g, { now: NOW }).needs, true);
+  assert.deepEqual(nextDraw(g).needs, ['feat_next']);
+  for (const name of ['paused', 'working']) {
+    const without = { ...nextGroup(name), next: undefined };
+    assert.equal(groupRow(nextGroup(name), { now: NOW }).needs, groupRow(without, { now: NOW }).needs, `${name}: unchanged`);
+  }
+});
+
+test('next: a paused feature reads "Paused · Run 2 · Build", also while an earlier run\'s PR needs you', () => {
+  assert.equal(nextLine(nextGroup('paused')), 'Paused · Run 2 · Build');
+  const failing = { status: 'done', pr: { url: 'https://github.com/o/r/pull/7', number: 7, state: 'OPEN', checks: { state: 'failing', failed: 1, total: 2 } } };
+  const g = nextGroup('paused', { members: [failing, nextRuns.paused[1]].map((run, i) => ({ position: i + 1, title: `Slice ${i + 1}`,
+    pipelineId: NEXT_IDS[i], kind: 'hist', run })) });
+  const { next, ...plain } = g;
+  assert.match(listLine(groupRow(plain, { now: NOW }), {}), /^Run 1 needs you/, 'the fixture: today\'s line names run 1');
+  for (const section of ['needs', 'running', '']) assert.equal(nextLine(g, NEXT_MS, section), 'Paused · Run 2 · Build', section);
+});
+
+test('next: while Worca works the row keeps today\'s line', () => {
+  const g = nextGroup('working');
+  const { next, ...plain } = g;
+  for (const section of ['needs', 'running', '']) {
+    assert.equal(nextLine(g, NEXT_MS, section), nextLine(plain, NEXT_MS, section), section);
+  }
+  assert.equal(nextDraw(g).sub, nextDraw(plain).sub);
+});
+
+test('R-qa-3: working, paused, stopped run 3 and marks open: the row\'s only buttons are its chevron and ⋯', () => {
+  for (const name of Object.keys(NEXT_STEP)) {
+    const { item, sub } = nextDraw(nextGroup(name));
+    const own = [...item.querySelectorAll(':scope > .runs-row-tail button, :scope > a.runs-row button, :scope > a.runs-row [role="button"]')];
+    assert.deepEqual(own.map((b) => (b.classList.contains('runs-expand') ? 'runs-expand' : b.classList.contains('runs-more') ? 'runs-more' : b.textContent)),
+      ['runs-expand', 'runs-more'], name);
+    if (NEXT_STEP[name].title) assert.ok(sub.startsWith(NEXT_STEP[name].title), `${name}: ${sub}`);
+    if (name === 'paused') assert.ok(sub.startsWith('Paused'), sub);
+  }
+});
+
+// ── A planning run's open step (R-po-4): before its feature exists, the run's own live row carries the step as `next`
+// (the shape a feature row's `next` has) and reads its title as a feature row does. Text only.
+const PLANNING_NEXT = { kind: 'stop', key: 'planning', title: 'Your turn: approve 4 runs' };
+const planningIt = (extra = {}) => liveIt('planning-run', { title: 'Plan the export', groupKey: 'worca-00000002', groupName: 'worca-cc',
+  ask: { kind: 'plan', step: '', outline: true },
+  run: { status: 'running', pendingQuestion: { id: 'q-split', kind: 'plan', plan: { port: 'outline', outline: { slices: [] }, smallRuns: true } } }, ...extra });
+const planningDraw = (it, opts = {}) => {
+  const model = buildRunsModel({ live: [it], now: NOW, ...opts });
+  const host = doc.createElement('div');
+  host.append(...renderRunsList(doc, model));
+  const item = host.querySelector('.runs-item[data-row-key="live:planning-run"]');
+  const a = item.querySelector(':scope > a.runs-row');
+  return { model, item, a, row: rowsOf(model).find((r) => r.key === 'live:planning-run'),
+    sub: a.querySelector(':scope > .runs-row-sub').textContent,
+    section: item.closest('section').dataset.section };
+};
+
+test('planning next: the live row carries it unchanged; an item without one has no key', () => {
+  assert.deepEqual(planningDraw(planningIt({ next: PLANNING_NEXT })).row.next, PLANNING_NEXT);
+  assert.equal('next' in planningDraw(planningIt()).row, false);
+});
+
+test('planning next: the row reads "Your turn: approve 4 runs · 12:34 · worca-cc" in every section', () => {
+  const { row } = planningDraw(planningIt({ next: PLANNING_NEXT }));
+  for (const section of ['', 'needs', 'running']) {
+    assert.equal(listLine(row, { section, time: '12:34' }), 'Your turn: approve 4 runs · 12:34 · worca-cc', section);
+  }
+});
+
+test('planning next: an ask with no next keeps today\'s line', () => {
+  const { row, sub } = planningDraw(planningIt());
+  assert.equal(listLine(row, { section: '', time: '12:34' }), 'Needs you · approve the slices');
+  assert.equal(listLine(row, { section: 'needs', time: '12:34' }), 'Needs you');
+  assert.equal(sub, 'Needs you');
+});
+
+test('planning next: an archived row still reads Archived', () => {
+  const { row } = planningDraw(planningIt({ next: PLANNING_NEXT }));
+  assert.equal(listLine({ ...row, archived: true }, { section: '', time: '12:34' }), 'Archived · 12:34');
+});
+
+test('planning next: the row sits in Needs you with the same state attributes, and no button', () => {
+  const plain = planningDraw(planningIt());
+  for (const opts of [{}, { show: 'needs' }, { groupBy: 'date' }]) {
+    const d = planningDraw(planningIt({ next: PLANNING_NEXT }), opts);
+    assert.equal(d.section, 'needs', JSON.stringify(opts));
+    assert.equal(d.sub, 'Your turn: approve 4 runs · 12:34 · worca-cc', JSON.stringify(opts));
+    assert.equal(d.a.dataset.line, 'Needs you · approve the slices');
+    assert.equal(d.item.dataset.stateWord, plain.item.dataset.stateWord);
+    assert.equal(d.a.querySelectorAll('button, [role="button"]').length, 0);
+    assert.equal(d.item.querySelector('.runs-row-tail').innerHTML, plain.item.querySelector('.runs-row-tail').innerHTML, 'the tail is today\'s');
+    assert.equal(d.item.querySelector('.runs-pick > :first-child').outerHTML, plain.item.querySelector('.runs-pick > :first-child').outerHTML, 'the dot');
+  }
+});
+
+test('planning next: in a list that spans projects the project is said once', () => {
+  const other = histIt('other', { projectKey: 'acme-00000003', groupName: 'acme' });
+  const d = planningDraw(planningIt({ next: PLANNING_NEXT }), { history: [other] });
+  assert.equal(d.model.spansProjects, true, 'the fixture: 2 projects');
+  assert.equal(d.sub, 'Your turn: approve 4 runs · 12:34 · worca-cc');
+  assert.equal(d.sub.split('worca-cc').length - 1, 1);
+});
+
+test('planning next: a live row folded into a feature shows only the group row, with the server\'s step', () => {
+  const g = nextGroup('marks');
+  const d = nextDraw(g, { live: [planningIt({ pipelineId: NEXT_IDS[2], next: PLANNING_NEXT })] });
+  assert.deepEqual(keysOf(d.model), ['chain:feat_next']);
+  assert.ok(d.sub.startsWith('Your turn: mark 2 requirements · '), d.sub);
+  assert.doesNotMatch(d.sub, /approve 4 runs/);
 });

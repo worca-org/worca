@@ -6,6 +6,9 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { paintGroupShip, groupShipChoice, resetGroupShip, PER_RUN_NOTE, CHECKING_COMBINE, ONE_GROUP_NOTE, ONE_RUN_GROUP, ONE_LOOSE_REASON } from '../ui/public/ship-group-dialog.mjs';
 import * as DIALOG from '../ui/public/ship-group-dialog.mjs';
+// A namespace read, so a missing new export (followUpsRowText) fails only its own tests, not the whole file.
+import * as WORDS from '../ui/public/ship-words.mjs';
+import { notify } from '../ui/public/feedback.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 const trackDom = useDomRelease(afterEach);
@@ -385,4 +388,104 @@ test('s7: One\'s reason keeps the number when no carried line names that pull re
   assert.equal(parts(other).why.textContent, 'Run 1 already has pull request #43 open');
   const zone = shownZone(other);
   assert.deepEqual([named(zone, 43), named(zone, 40)], [1, 1], zone);
+});
+
+// ── Slice 17 (R-po-6, R-ux-6): the Follow-ups row, there only with a follow-up, and the ship's toast ─────────────────
+const LISTED_ONE = '1 follow-up is listed in the pull request';
+const LISTED_TWO = '2 follow-ups are listed in the pull request';
+const OFF_ONE = '1 follow-up cannot be listed in stacked pull requests here; choose One to list it';
+const OFF_TWO = '2 follow-ups cannot be listed in stacked pull requests here; choose One to list them';
+const zoneOf = (modal) => modal.querySelector('.shipit-follow-ups');
+const zoneText = (modal) => [...(zoneOf(modal)?.children || [])].map((c) => c.textContent);
+const paintWith = (over) => { const modal = modalOf(); const ctl = paintGroupShip(modal, marked({}, over), { setLabel: setLabel(modal) }); return { modal, ctl }; };
+
+test('s17 D11: the dialog\'s Follow-ups words, listed and not listable, for one and for two', () => {
+  assert.equal(WORDS.FOLLOW_UPS_LABEL, 'Follow-ups');
+  assert.equal(typeof WORDS.followUpsRowText, 'function', 'ship-words.mjs exports followUpsRowText');
+  assert.equal(typeof WORDS.followUpsOffText, 'function', 'ship-words.mjs exports followUpsOffText');
+  assert.deepEqual([WORDS.followUpsRowText(1), WORDS.followUpsRowText(2)], [LISTED_ONE, LISTED_TWO]);
+  assert.deepEqual([WORDS.followUpsOffText(1), WORDS.followUpsOffText(2)], [OFF_ONE, OFF_TWO]);
+});
+
+test('s17 R-po-6, R-qa-10: with one follow-up the dialog has the row "Follow-ups · 1 follow-up is listed in the pull request", before After it opens', () => {
+  const { modal } = paintWith({ followUps: 1 });
+  const zone = zoneOf(modal);
+  assert.ok(zone, 'a .shipit-follow-ups zone');
+  assert.equal(zone.tagName, 'SECTION');
+  assert.ok(zone.classList.contains('shipit-zone'));
+  assert.deepEqual(zoneText(modal), ['Follow-ups', LISTED_ONE]);
+  const label = zone.querySelector('.shipit-zone-label');
+  assert.deepEqual([label.id, zone.getAttribute('aria-labelledby')], ['shipit-follow-ups-label', 'shipit-follow-ups-label']);
+  assert.equal(zone.querySelector('button, input, a, select, textarea'), null, 'no control');
+  assert.deepEqual(zones(modal), ['Into', 'Pull requests', 'Follow-ups', 'After it opens']);
+  assert.equal(modal.querySelectorAll('.shipit-follow-ups').length, 1);
+});
+
+test('s17: two follow-ups read the plural, in One and in Stacked', () => {
+  const { modal } = paintWith({ followUps: 2 });
+  assert.deepEqual(zoneText(modal), ['Follow-ups', LISTED_TWO]);
+  pick(modal, 'one');
+  assert.deepEqual(zoneText(modal), ['Follow-ups', LISTED_TWO]);
+});
+
+test('s17 D10: where stacked pull requests cannot carry the list, Stacked says so and One lists it', () => {
+  for (const [followUps, off, listed] of [[1, OFF_ONE, LISTED_ONE], [2, OFF_TWO, LISTED_TWO]]) {
+    const { modal } = paintWith({ followUps, followUpsStackedOff: true });
+    assert.equal(modal.querySelector('.shipit-prs input[value="stacked"]').checked, true);
+    assert.deepEqual(zoneText(modal), ['Follow-ups', off]);
+    pick(modal, 'one');
+    assert.deepEqual(zoneText(modal), ['Follow-ups', listed]);
+    pick(modal, 'stacked');
+    assert.deepEqual(zoneText(modal), ['Follow-ups', off]);
+  }
+});
+
+test('s17: resetGroupShip removes the Follow-ups row, so a later open shows no stale one', () => {
+  const { modal } = paintWith({ followUps: 1 });
+  assert.ok(zoneOf(modal), 'painted');
+  resetGroupShip(modal);
+  assert.equal(zoneOf(modal), null);
+  assert.deepEqual(zones(modal), ['Into', 'Title and description', 'After it opens']);
+  paintGroupShip(modal, marked(), { setLabel: setLabel(modal) });
+  assert.equal(zoneOf(modal), null);
+});
+
+test('s17 R-qa-12: with no follow-up (0, absent or no number) the dialog is today\'s, byte for byte', () => {
+  const today = paintWith({}).modal.innerHTML;
+  assert.doesNotMatch(today, /follow-up/i);
+  for (const over of [{ followUps: 0 }, { followUps: undefined }, { followUps: 0, followUpsStackedOff: true }, { followUpsStackedOff: false },
+    { followUps: '1' }, { followUps: 1.5 }]) {
+    assert.equal(paintWith(over).modal.innerHTML, today, JSON.stringify(over));
+  }
+});
+
+const NOT_LISTED = 'slice 3: follow-ups not listed in its pull request: <img src=x onerror=alert(1)>';
+const notice = (out) => {
+  assert.equal(typeof DIALOG.shipNotice, 'function', 'ship-group-dialog.mjs exports shipNotice');
+  return DIALOG.shipNotice(out);
+};
+
+test('s17 R-qa-12: a ship with no follow-up warning keeps today\'s toast', () => {
+  for (const out of [{ ok: true }, { ok: true, warnings: [] }, { ok: true, warnings: ['slice 2: links not refreshed'] },
+    { ok: true, warnings: ['could not close slice 1\'s draft: boom'] }, null]) {
+    assert.deepEqual(notice(out), { tone: 'ok', title: WORDS.PR_CREATED }, JSON.stringify(out));
+  }
+});
+
+test('s17 D23: a follow-up that was not listed turns the toast into a warning that names it', () => {
+  const second = 'the one pull request: follow-ups not listed in its pull request: Translate the emails';
+  assert.deepEqual(notice({ ok: true, warnings: ['slice 2: links not refreshed', NOT_LISTED] }),
+    { tone: 'warn', title: WORDS.PR_CREATED, detail: NOT_LISTED });
+  assert.deepEqual(notice({ ok: true, warnings: [NOT_LISTED, second] }),
+    { tone: 'warn', title: WORDS.PR_CREATED, detail: `${NOT_LISTED}\n${second}` });
+});
+
+test('s17 R-sec-2: the warning toast shows a hostile follow-up as literal text', () => {
+  const modal = modalOf();
+  const doc = modal.ownerDocument;
+  notify(notice({ ok: true, warnings: [NOT_LISTED] }), { doc });
+  const toast = doc.querySelector('#toasts > .toast.warn');
+  assert.ok(toast, 'a warn toast');
+  assert.equal(toast.querySelector('.td').textContent, NOT_LISTED);
+  assert.equal(toast.querySelector('img'), null);
 });

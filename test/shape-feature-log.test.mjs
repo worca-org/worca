@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs';
 import { buildDecisionLog, parseDecisionLine, clarifyText, planApprovedText, splitText, gateText, replanText, NOT_SPLIT_TEXT,
   roundText, roundOutcomeText, REQUIREMENTS_AGREED, RUNS_APPROVED, outlineKeptNote, outlineKeptStub }
   from '../src/shared/shape/feature-log.mjs';
+// A namespace read, so a missing new export (careAuditLine) fails only its own tests.
+import * as LOG from '../src/shared/shape/feature-log.mjs';
 
 const SLICES = [1, 2, 3].map((i) => ({ index: i, title: `Part ${i}`, goal: `Goal ${i}`, acceptance: [`ok ${i}`] }));
 const CLARIFY = { questions: [{ id: 'q1', question: 'Where?' }, { id: 'q2', question: 'How?' }, { id: 'q3', question: 'Why?' }],
@@ -142,14 +144,39 @@ test('B1: with oneCard the log names "Requirements agreed" and "Runs approved" (
 
 test('B2: parseDecisionLine reads the Care line; the log leads with careRecordLine\'s words', () => {
   assert.deepEqual(parseDecisionLine("Care **lean** · Worca's pick **thorough** by ann."), { kind: 'care', decision: 'lean', pick: 'thorough' });
-  const src = readFileSync(new URL('../src/core/run-harness.mjs', import.meta.url), 'utf8');
-  assert.ok(src.includes("`Care **${care.position}** · Worca's pick **${"), 'the harness writes the words the log parses');
+  assert.equal(LOG.careAuditLine({ position: 'lean', worcaPick: 'thorough' }), "Care **lean** · Worca's pick **thorough**",
+    'the writer writes the words the log parses');
   const person = buildDecisionLog({ clarify: CLARIFY, origin: ["Care **lean** · Worca's pick **thorough**.", 'Requirements approval **approve**.'], oneCard: true });
   assert.deepEqual(person.map((l) => l.text), ['Care: Lean · your choice · Worca recommended Thorough', 'Clarify · 2 answers', 'Requirements agreed']);
   const pick = buildDecisionLog({ origin: ["Care **thorough** · Worca's pick **thorough**."], oneCard: true });
   assert.deepEqual(pick.map((l) => l.text), ["Care: Thorough · Worca's pick"]);
   const sliced = buildDecisionLog({ sliced: true, slices: SLICES, origin: ["Care **balanced** · Worca's pick **balanced**.", 'Slice outline **approve** (round 1).'], oneCard: true });
   assert.equal(sliced[0].text, "Care: Balanced · Worca's pick");
+});
+
+// ── Effort in place of Care (R-po-3, R-qa-11): the audit line and the Decisions row ──
+test('careAuditLine { effort: true } swaps only the word; with no option today\'s line; no care, no line', () => {
+  const care = { position: 'lean', worcaPick: 'thorough' };
+  assert.equal(LOG.careAuditLine(care, { effort: true }), "Effort **lean** · Worca's pick **thorough**");
+  assert.equal(LOG.careAuditLine(care), "Care **lean** · Worca's pick **thorough**");
+  assert.equal(LOG.careAuditLine({ position: 'lean', worcaPick: null }, { effort: true }), "Effort **lean** · Worca's pick **none**");
+  assert.equal(LOG.careAuditLine(null, { effort: true }), null);
+});
+
+test('parseDecisionLine reads an Effort audit line as it reads a Care one', () => {
+  for (const word of ['Effort', 'Care']) {
+    assert.deepEqual(parseDecisionLine(`${word} **lean** · Worca's pick **thorough** by ann.`), { kind: 'care', decision: 'lean', pick: 'thorough' }, word);
+  }
+});
+
+test('buildDecisionLog: an Effort or an old Care audit line gives the Decisions row, worded by the live effort option', () => {
+  for (const word of ['Effort', 'Care']) {
+    const origin = [`${word} **lean** · Worca's pick **thorough**.`];
+    assert.deepEqual(buildDecisionLog({ origin, oneCard: true, effort: true }).map((l) => [l.key, l.text]),
+      [['care', 'Effort: Lean · your choice · Worca recommended Thorough']], `${word} line, effort on`);
+    assert.deepEqual(buildDecisionLog({ origin, oneCard: true }).map((l) => [l.key, l.text]),
+      [['care', 'Care: Lean · your choice · Worca recommended Thorough']], `${word} line, effort off`);
+  }
 });
 
 test('B4 (D20): the one card reads "Runs approved · 2 objections kept" for a Split approved over 2 open objections', () => {
@@ -260,4 +287,22 @@ test('s10 (R-po-5) a record with answeredBy adds one line per gap after its rece
     { key: 'verify-0-R-po-2', run: null, text: 'Gap R-po-2 → ships with the gap · decided by you', detail: [], kind: 'verify' },
   ]);
   assert.equal(new Set(log.map((r) => r.key)).size, log.length, 'keys are unique');
+});
+
+// ── Slice 17 (R-po-6, D17): the log's lines for answered notes ────────────────────────────────────────────────────────
+const ANSWER_BY = { by: 'ann', at: '2026-11-27T14:02:00.000Z' };
+const ANSWERED_CHECK = { checks: [{ round: 1, state: 'clean', gapRuns: [],
+  result: { held: ['R-po-1'], gaps: [], findings: [{ id: 'note-1', text: 'the import test takes 40 s' }, { id: 'note-2', text: '<img src=x onerror=alert(1)>' }] },
+  acks: { 'note-1': ANSWER_BY }, noteAnswers: { 'note-2': { answer: 'later', ...ANSWER_BY } } }] };
+const noteTexts = (log) => log.filter((r) => r.key.includes('-note-')).map((r) => r.text);
+
+test('s17: buildDecisionLog logs a Later note, and an accepted one only with noteAnswers: true', () => {
+  const plain = buildDecisionLog({ verify: ANSWERED_CHECK });
+  assert.deepEqual(noteTexts(plain), ['Note 2 → Follow-up · decided by you']);
+  assert.deepEqual(buildDecisionLog({ verify: ANSWERED_CHECK, noteAnswers: false }), plain);
+  const full = buildDecisionLog({ verify: ANSWERED_CHECK, noteAnswers: true });
+  assert.deepEqual(noteTexts(full), ['Note 1 → Accepted · decided by you', 'Note 2 → Follow-up · decided by you']);
+  assert.deepEqual(full.filter((r) => r.key.includes('-note-')).map((r) => [r.run, r.detail, r.kind]),
+    [[null, [], 'verify'], [null, [], 'verify']], 'a receipt row, with no note text in a detail');
+  assert.doesNotMatch(JSON.stringify(full), /<img|40 s/);
 });

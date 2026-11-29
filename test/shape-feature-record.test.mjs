@@ -9,6 +9,8 @@ import {
   CARE_TRIGGERS, CARE_SUBSYSTEMS, CARE_TABLE, careFactsOf, worcaCarePick, careDescription, careGivesUp, careGivesUpSentence, careModelRoles,
   careRecordLine, normalizeStartCare, confirmedKindsOf,
 } from '../src/shared/shape/feature-record.mjs';
+// A namespace read, so a missing new export (careLabel) fails only its own test.
+import * as RECORD from '../src/shared/shape/feature-record.mjs';
 import { RUN_REQUIREMENTS_MAX } from '../src/shared/shape/slices.mjs';
 import { criterionPerspective } from '../src/shared/shape/requirements.mjs';
 
@@ -251,6 +253,31 @@ test('B2 careDescription, careModelRoles and careRecordLine', () => {
   assert.deepEqual(careModelRoles('thorough'), { deep: 'deep', everyday: 'everyday', quick: 'quick' });
   assert.equal(careRecordLine({ position: 'lean', chosenBy: 'person', worcaPick: 'thorough' }), 'Care: Lean · your choice · Worca recommended Thorough');
   assert.equal(careRecordLine({ position: 'thorough', chosenBy: 'default', worcaPick: 'thorough' }), "Care: Thorough · Worca's pick");
+});
+
+// ── Effort in place of Care: the word, only when the caller asks for it (R-po-3, R-qa-7) ──
+test('careLabel: Effort when asked, else Care', () => {
+  assert.equal(RECORD.careLabel(true), 'Effort');
+  assert.equal(RECORD.careLabel(false), 'Care');
+});
+
+test('careRecordLine { effort: true } reads "Effort: Thorough · Worca\'s pick"; with no option, today\'s "Care: …"', () => {
+  const kept = { position: 'thorough', chosenBy: 'default', worcaPick: 'thorough' };
+  assert.equal(careRecordLine(kept, { effort: true }), "Effort: Thorough · Worca's pick");
+  assert.equal(careRecordLine({ position: 'lean', chosenBy: 'person', worcaPick: 'thorough' }, { effort: true }),
+    'Effort: Lean · your choice · Worca recommended Thorough');
+  assert.equal(careRecordLine(kept), "Care: Thorough · Worca's pick");
+  assert.equal(careRecordLine(kept, { effort: false }), "Care: Thorough · Worca's pick");
+});
+
+test('normalizeCare { effort: true }: the two texts that name the level say Effort; the codes are unchanged', () => {
+  assert.deepEqual(normalizeCare({ position: 'x' }, { effort: true }),
+    { ok: false, code: 'CARE_POSITION_UNKNOWN', error: 'Effort must be Lean, Balanced or Thorough.' });
+  assert.deepEqual(normalizeCare({ position: 'lean', chosenBy: 'team' }, { effort: true }),
+    { ok: false, code: 'CARE_CHOSEN_BY_UNKNOWN', error: 'Effort is chosen by default or by a person.' });
+  assert.deepEqual(normalizeCare({ position: 'lean', worcaPick: 'max' }, { effort: true }),
+    { ok: false, code: 'CARE_PICK_UNKNOWN', error: "Worca's pick must be Lean, Balanced, Thorough or none." });
+  assert.deepEqual(normalizeCare({ position: 'lean' }, { effort: true }), normalizeCare({ position: 'lean' }), 'a valid care is the same');
 });
 
 test('B2 normalizeStartCare: the stored Start Care; bad position and bad facts are refused', () => {

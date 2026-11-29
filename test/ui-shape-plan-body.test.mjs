@@ -9,6 +9,7 @@ import { renderPlanBody, SEND_FAILED } from '../ui/public/shape/plan-body.mjs';
 import { buildFeedbackRow } from '../ui/public/shape/feedback-row.mjs';
 import { fixAllFeedback, perspectiveChangeFeedback } from '../ui/public/shape/plan-text.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { assertRunMenuIcon } from './helpers/run-icon.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -423,7 +424,11 @@ test('a plain markdown result shows the text in a pre; a missing text says so', 
 test('Open in New run from the ⋯ menu sends the plan text', async () => {
   const { $, calls } = setup();
   await flush();
-  menu($).pick('Open in New run');
+  const m = menu($);
+  const rows = [...doc.querySelectorAll('.wfv-menu .wfv-menu-item')];
+  assertRunMenuIcon(rows.find((b) => b.textContent === 'Open in New run'));
+  assert.deepEqual(rows.filter((b) => b.querySelector('.wfv-menu-ic')).map((b) => b.textContent), ['Open in New run']);
+  m.pick('Open in New run');
   await flush();
   assert.deepEqual(calls.openNew, [PLAN_MD]);
 });

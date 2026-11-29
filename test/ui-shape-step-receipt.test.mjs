@@ -54,6 +54,20 @@ for (const [name, pq, payload, opts, want] of ROWS) {
   });
 }
 
+test('Effort, flag on: the Start step\'s receipt reads "Effort: …"', async () => {
+  const { JSDOM } = await import('jsdom');
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  try {
+    // stepReceipt takes no document: it reads the page's.
+    globalThis.document = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>').window.document;
+    assert.equal(stepReceipt(CARE, { care: { position: 'thorough' } }), "Effort: Thorough · Worca's pick");
+    assert.equal(stepReceipt(CARE, { care: { position: 'lean' } }), 'Effort: Lean · your choice · Worca recommended Thorough');
+    globalThis.document = new JSDOM('<!doctype html><body></body>').window.document;
+    assert.equal(stepReceipt(CARE, { care: { position: 'thorough' } }), "Care: Thorough · Worca's pick");
+  } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+});
+
 test('stepReceipt: a non-shaping Clarify and a missing question have no step name (today\'s wording)', () => {
   assert.equal(stepReceipt(CLARIFY, TWO), null);
   assert.equal(stepReceipt(CLARIFY, TWO, { shaping: false }), null);

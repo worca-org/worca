@@ -39,7 +39,7 @@ import { mockSlowMs } from '../src/core/engines/mock.mjs';
 import { stopPausedRun, StopPausedError } from '../src/core/stop-paused.mjs';
 import {
   listPipelines, readPipeline, listAllPipelines, readPipelineByKey,
-  enrichPipelinesPr, reconcileStaleRunning, foreignActiveWorkspaceRuns, readPipelineForResume, persistPrState, readPrState,
+  enrichPipelinesPr, reconcileStaleRunning, foreignActiveWorkspaceRuns, readPipelineForResume, persistPrState, readPrState, onPrRecorded,
   readRunLogText, readRunArtifactText, countPipelines, isTestPipeline, runRootSweepLookups, legacySweepLookups, slugify, newPipelineId,
   listArtifacts, listRunArtifacts, lookupPipelineRow, findPipelineRowById, readPipelineStateById, resolveIndexedArtifact, resolveIndexedArtifactForRow,
   folderApplyRetainFor, bareWorkspaceKey,
@@ -426,7 +426,7 @@ import { hasGh, pushBranch, createPr, createIssue, prMergeable, listRemotes, lis
   prProviderFor, prHostsAvailable, anyPrHost, issueClosingLine, parseGithubIssueUrl,
   prWatchSnapshot, prChecks, prWatchJobLog, prWatchRerun, prWatchReply, prWatchComment, commitSubjects, checkConflictMerge,
   markPrReady, closePr, uncommittedPatch, ghItemSummaries, ghApi, branchExists, commitsAhead } from '../src/core/git-info.mjs';
-import { prNumberFromUrl, watchablePrUrl, forgeOfPrUrl, FORGE_LABEL } from '../src/core/forge.mjs';
+import { prNumberFromUrl, watchablePrUrl, forgeOfPrUrl, FORGE_LABEL, REST_PR_FORGES } from '../src/core/forge.mjs';
 import { getWatch, setWatch, createPrWatcher, watchActive, FIX_WORKFLOW_ID, stoppedWatchFact } from '../src/core/pr-watch.mjs';
 import {
   createAutomationEngine, listRules as listAutomationRules, getRule as getAutomationRule, createRule as createAutomationRule,
@@ -439,8 +439,6 @@ import { ensureAutomationTemplate, listAutomationTemplates, TEMPLATE_FOR_ACTION 
 import { createAzureAutomationHost, azureWebhookItems } from '../src/core/automation-azure.mjs';
 import { forkRefusal, workItemIdFromSourceRef, prSummary, workItemSummaries } from '../src/core/pr/azure.mjs';
 import { forkRefusal as bitbucketForkRefusal } from '../src/core/pr/bitbucket.mjs';
-// Forges whose PRs worca opens over REST (pr/azure.mjs, pr/bitbucket.mjs): gh body edits and GitHub "Closes" lines skip them.
-const REST_PR_FORGES = new Set(['azure', 'bitbucket']);
 import { checkRunPrBody, resolveRunPr } from '../src/core/pr-auto.mjs';
 import { createPrAutoFinisher, setPrAutoFinisher, prAutoFinisher } from '../src/core/pr-auto-finish.mjs';
 import { workspaceMembers as prStateMembers, memberPrTarget, relatedPrsBlock, withRelatedPrsBlock, openWorkspaceRunPrs, createPrWithDraftRetry } from '../src/core/workspace-prs.mjs';
@@ -475,7 +473,7 @@ import { shaperSmallRunsOn } from '../src/core/shape/small-runs.mjs';
 import { featureView, currentFeatureId, featureOfPipeline, featuresOfTickets, cancelRest, resumeFeature,
   rechainWaiting, replanRest, setApproveEach, recordShapePlan, listShapePlans, chainFeature,
   sliceOfPipeline, slicePrPreamble, featureShipSuggestion, recordSliceDraft, recordShip, clearShip, featureShipInput,
-  liveSliceFrom, liveSliceResuming, shaperCard, featureThread, addFeatureNote, appendFeatureRun, liveRoundOf, acceptanceRefusal, featureHoldsTicket, chatShipCardOffered, stackedPrBase, shipOrder, sliceNeedsPr, isSlicePreambleLine } from '../src/core/shape/features.mjs';
+  liveSliceFrom, liveSliceResuming, shaperCard, featureThread, addFeatureNote, appendFeatureRun, liveRoundOf, acceptanceRefusal, featureHoldsTicket, chatShipCardOffered, stackedPrBase, shipOrder, sliceNeedsPr, refreshedSliceBody } from '../src/core/shape/features.mjs';
 import { smallRunsChainGate, sliceFireStart, sliceCombineGate, oneShipCheck, shipHeadRow, shipHeadBase, recordSettledFigures, recordShipCommit, shipCover, shipStopped, SHIPPING, featureShipping, roundWhileShipping, oneShipRaced, createHeldStops, featureOfAnyPipeline, holdAfterSetupClash, resumeTakeInVerdict, whereToAnswerOf } from '../src/core/shape/chain.mjs';
 import { roundsOf, roundOrigin, nextRound, setRoundOutcome } from '../src/core/shape/rounds.mjs';
 import { changesCard, applyChanges, applyRoute, landingFacts, landingFactsOfFeature, shapeToolCheck, threadWork, shapeThreadFacts, createRequirementChanges } from '../src/core/shape/changes.mjs';
@@ -4212,10 +4210,13 @@ async function fireTicket(ticket) {
 
 /** The host's in-memory view of a run: by run id, or by the pipeline id it became. liveRunEntry is the
  *  house lookup: it skips scans / agentgens / benches and, on a resumed lineage (D23), prefers the entry
- *  still driving the pipeline over a settled same-pipeline entry that sits earlier in Map order. */
+ *  still driving the pipeline over a settled same-pipeline entry that sits earlier in Map order. A run stays live
+ *  until it settles (isFinishingRun): its done frame comes before the teardown that commits its work to its branch,
+ *  and a chained run started on that frame branched off without that commit. */
 function liveProbe({ id, pipelineId }) {
   const e = liveRunEntry(id) || (pipelineId ? liveRunEntry(pipelineId) : null);
-  return !!e && !SETTLED_RUN.has(String(e.status || ''));
+  const pid = e?.pipelineId || pipelineId;
+  return (!!e && !SETTLED_RUN.has(String(e.status || ''))) || (!!pid && isFinishingRun(pid));
 }
 
 // Run on the source branch: the merge back happens in teardown, AFTER `done` — the history row a client
@@ -4237,9 +4238,9 @@ function afterRunSettled(orch) {
     }
     // PR when the run finishes, after the Ship card exists (a ship flips it); never throws.
     card = Promise.resolve(card).then(() => prAutoFinisher()?.afterSettled(st)).catch((err) => console.error(`[worca-ui] PR when done failed: ${err?.message || err}`));
-    if (!ranMergeBack(st)) return card;
-    emitChanged('pipelines-changed', 'updated');
-    setTimeout(() => { void schedulerTick(); }, 0);
+    if (ranMergeBack(st)) emitChanged('pipelines-changed', 'updated');
+    // A run chained after this one may start only now (liveProbe: live until settled), not at the next 30 s tick.
+    if (ranMergeBack(st) || (st?.id && dependentsOfRun({ pipelineId: st.id }).length)) setTimeout(() => { void schedulerTick(); }, 0);
   } catch { /* a refresh hint only */ }
   return card;
 }
@@ -4981,10 +4982,9 @@ async function stopPausedPipelineOnce(pipelineId, by = 'local') {
           prev = { orch: entry.orch, lastAction: entry.lastAction };   // restored unless the stop lands
           entry.orch = orch;
           entry.lastAction = { kind: 'stop', by: by || 'local', at: new Date().toISOString() };
-          // The pause latched both (its done frame): re-arm them so wireRun records the stop on
-          // a scheduled run's ticket feed and opens a waiting run chain at once.
+          // The pause latched it (its done frame): re-arm it so wireRun records the stop on a scheduled run's
+          // ticket feed. A waiting run chain opens below, once the stop has committed the work.
           entry._outcomeRecorded = false;
-          entry._chainNudged = false;
           wireRun(entry);                     // tab frames + chat notifier, on the same runId
         } else if (!isTestPipeline(pipelineId)) {   // D21: no chat notifier for a test try
           try { chatNotifier.attach(orch, { runId: pipelineId }); }
@@ -5006,12 +5006,10 @@ async function stopPausedPipelineOnce(pipelineId, by = 'local') {
   }
   cancelScheduledResumes(pipelineId, { by, reason: `the run was stopped${byActor(by || 'local')}` });
   emitChanged('pipelines-changed', 'stopped');
-  // Run chains without a wired entry: a run waiting on this one decides now, not at the next
-  // 30 s tick (a wired entry's done frame nudges them through wireRun).
-  if (!entry) {
-    try { if (dependentsOfRun({ pipelineId }).length) setTimeout(() => { void schedulerTick(); }, 0); }
-    catch (err) { console.error(`[worca-ui] chain nudge failed: ${err && err.message ? err.message : err}`); }
-  }
+  // Run chains: a run waiting on this one decides now, not at the next 30 s tick. Not on the stop's done frame: the
+  // teardown commits the work after it, and liveProbe holds the chain while the stop is in flight.
+  try { if (dependentsOfRun({ pipelineId }).length) setTimeout(() => { void schedulerTick(); }, 0); }
+  catch (err) { console.error(`[worca-ui] chain nudge failed: ${err && err.message ? err.message : err}`); }
   return { ...out, runId: entry ? entry.id : null };
 }
 
@@ -5087,18 +5085,13 @@ function shipCtxOf(view, { base: forced = null, head = null } = {}) {
 }
 /** Stacked: a gh slice PR's "Part of …" preamble gets the other slices' current PR links (best effort; Azure and Bitbucket keep
  *  their body). Any other body is left alone. */
-async function refreshSliceBody(prUrl, pid, repoDir) {
+async function refreshSliceBody(prUrl, pid, repoDir, followUps) {
   if (REST_PR_FORGES.has(forgeOfPrUrl(prUrl))) return null;
   const cur = await readPrBody({ projectDir: repoDir, prUrl });
   if (!cur.ok || !cur.body.startsWith('Part of ')) return null;
-  // The preamble: the "Part of" line, a blank line, the "- Slice" list; it ends at the first blank line after the list.
-  const lines = cur.body.split('\n');
-  let end = 1; while (isSlicePreambleLine(lines[end])) end += 1;   // the agreed ids, the Care and Not met / Dropped lines (D1)
-  while (end < lines.length && lines[end] === '') end += 1;
-  while (end < lines.length && lines[end].startsWith('- Slice ')) end += 1;
-  const fresh = slicePrPreamble(pid);
-  if (!fresh) return null;
-  return editPrBody({ projectDir: repoDir, prUrl, body: [fresh, ...lines.slice(end)].join('\n') });
+  // The preamble ("Part of", its lines, the "- Slice" list) is swapped for the fresh one; the tail stays (refreshedSliceBody).
+  const body = refreshedSliceBody(cur.body, slicePrPreamble(pid), followUps);
+  return body === null ? null : editPrBody({ projectDir: repoDir, prUrl, body });
 }
 /** Ship's `finishing` probe: a run still finishing, or one with a round that started and may have no row yet. */
 const shipBusy = (pid) => isFinishingRun(pid) || [...runs.values()].some((e) => !e.settled && e.orch?.branchOpts?.roundOf?.pipelineId === pid);
@@ -5168,8 +5161,8 @@ async function shipFeatureNow(id, mode, { actor = null, release = null, watch = 
       adoptOnePr: async ({ url, body }) => {
         const r = draft ? { ok: true } : await markPrReady({ prUrl: url });   // a draft ship leaves the PR it found a draft
         if (!r.ok) return r;
-        if (!REST_PR_FORGES.has(forgeOfPrUrl(url))) await editPrBody({ projectDir: ctx.target.repoDir, prUrl: url, body }).catch(() => null);
-        return { ok: true };
+        const w = REST_PR_FORGES.has(forgeOfPrUrl(url)) ? null : await editPrBody({ projectDir: ctx.target.repoDir, prUrl: url, body }).catch(() => null);
+        return { ok: true, bodyWritten: w?.ok === true };
       },
       markReady: async (prUrl) => {
         const r = await markPrReady({ prUrl });
@@ -5182,7 +5175,7 @@ async function shipFeatureNow(id, mode, { actor = null, release = null, watch = 
         if (r.ok) { const pr = readPrState(pid); if (pr && pr.url === prUrl) persistPrState(pid, { ...pr, state: 'CLOSED' }); }
         return r;
       },
-      refreshBody: (prUrl, pid) => refreshSliceBody(prUrl, pid, ctx.target.repoDir),
+      refreshBody: (prUrl, pid, followUps) => refreshSliceBody(prUrl, pid, ctx.target.repoDir, followUps),
     });
     if (raced) return raced;
     const late = stopped(out.error); if (late || !out.ok) return late || { status: out.status, body: { error: out.error } };
@@ -6406,6 +6399,7 @@ const prWatcherDeps = {
   log: (m) => console.warn(`[worca-ui] ${m}`),
 };
 const prWatcher = createPrWatcher(prWatcherDeps);
+onPrRecorded((pipelineId, memberKey) => broadcast({ type: 'run-pr-changed', pipelineId, memberKey }));   // a chat's Overview refetches
 /** Nudge the loop after a toggle; a no-op unless it started (listen) and WORCA_PR_WATCH is on. */
 const kickPrWatch = () => { void prWatcher.runner.kick(); };
 

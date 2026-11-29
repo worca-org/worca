@@ -1080,7 +1080,9 @@ test('small runs C2: run 1 follows its Care plan under every position (Test writ
     const label = { lean: 'Lean', balanced: 'Balanced', thorough: 'Thorough' }[position];
     const tw = want.testWriter ? 'by a separate Test writer' : 'by the Implementer';
     const audit = getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(h.orch.getState().id).map((r) => r.text);
-    assert.ok(audit.some((t) => t.startsWith(`Care ${label}: tests first, ${tw}, fix cycles ${want.fixCycles}, plan reviewers `)), audit.join('\n'));
+    assert.ok(audit.some((t) => t.startsWith(`Effort ${label}: tests first, ${tw}, fix cycles ${want.fixCycles}, plan reviewers `)), audit.join('\n'));
+    // The requirements review's round budget is audited in the same word.
+    assert.ok(audit.some((t) => t.startsWith(`Effort ${label}: requirements reviewed in at most `)), audit.join('\n'));
   }
 }));
 
@@ -1094,7 +1096,7 @@ test('small runs C2: a project w9 budget wins over run 1\'s Care fix cycles', ()
   assert.equal(startsOf(h.execs).filter((id) => id === 'n_impl').length, 2);
   assert.deepEqual(h.gates(), ['gate-w9-2']);
   const audit = getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(h.orch.getState().id).map((r) => r.text);
-  assert.ok(audit.some((t) => t.startsWith('Care Lean: tests first, by the Implementer, fix cycles 2, set by the project, plan reviewers ')), audit.join('\n'));
+  assert.ok(audit.some((t) => t.startsWith('Effort Lean: tests first, by the Implementer, fix cycles 2, set by the project, plan reviewers ')), audit.join('\n'));
 }));
 
 test('small runs C2: an unmarked sliced run 1 has no Care plan, no Test writer and keeps w9 at 3', () => withSmallRuns(false, async () => {

@@ -45,8 +45,9 @@ import { clarifyCounts, shapeScoreOf } from './shape/stats.mjs';
 import { PLAN_ASK_KIND, validatePlanAnswer, validateOutlineAnswer, renderPlanFeedback, SHAPING_FEEDBACK_PREVIEW } from './shape/run.mjs';
 import { createSliceFeature, retireFeaturesOf, earlierSliceChanges, featureClarify, featureNotes, featureView, carriedRequirements } from './shape/features.mjs';
 import { changeCaseOf } from '../shared/shape/req-change.mjs';
+import { planRequirementChange } from './shape/changes.mjs';
 import { fileSha, planOutputOf } from './shape/outline-file.mjs';
-import { splitRules, smallRunsOfFeature, careOfFeature, prototypeOfFeature, originPipelineOfFeature } from './shape/small-runs.mjs';
+import { splitRules, smallRunsOfFeature, careOfFeature, prototypeOfFeature, originPipelineOfFeature, shaperSmallRunsOn } from './shape/small-runs.mjs';
 import { runPrototypeStep, validatePrototypeAnswer, PROTOTYPE_ASK_KIND } from './shape/prototype-step.mjs';
 import { createPrototypeDesign, startPrototypeBuild, awaitBuild as awaitPrototypeBuild, freezePrototype, stagePrototypeForRun,
   registryOf, prototypeBrief } from './shape/prototype-design.mjs';
@@ -56,8 +57,8 @@ import { flagEnabled } from './flags.mjs';
 import { distDir as designDistDir, designWorkDir } from './design/paths.mjs';
 import { splitChallengePlan, normalizeChallenge, challengeBlock, runSplitChallenge, skipsPlanAfterSplit, splitRevisable, splitApproveError, keptObjections, splitAskFields, planReviewNode, CHALLENGER_LABEL, CHALLENGE_FILE_MAX_BYTES } from './shape/split-step.mjs';
 import { careStartAsk, careAnswerValidator } from './shape/care-start.mjs';
-import { careAuditLine } from './run-harness.mjs';
-import { careFactsOf, careModelRoles, careRunPlan, confirmedKindsOf, CARE_LABELS } from '../shared/shape/feature-record.mjs';
+import { careAuditLine } from '../shared/shape/feature-log.mjs';
+import { careFactsOf, careModelRoles, careRunPlan, confirmedKindsOf, CARE_LABELS, careLabel } from '../shared/shape/feature-record.mjs';
 import { readRunPrAuto } from './pr-auto.mjs';
 import { checkSlices, applyOutlineEdits, normalizeOutline, keepConfirmed, settleLeftOut, sliceRequirementIds, OUTLINE_FILE, OUTLINE_CHANGE_FILE } from '../shared/shape/slices.mjs';
 import { onlyCriteria } from '../shared/review/requirements-coverage.mjs';
@@ -358,7 +359,7 @@ export class GraphOrchestrator extends RunHarness {
     const tests = plan.testWriter ? 'tests first, by a separate Test writer' : 'tests first, by the Implementer';
     const reviewers = plan.planReviewers.length === 1 ? `${roleLabelOf(plan.planReviewers[0])} only, the run owns no other role`
       : plan.planReviewers.map(roleLabelOf).join(', ');
-    return `Care ${CARE_LABELS[plan.position]}: ${tests}, ${cycles}, plan reviewers ${reviewers}`;
+    return `${careLabel(shaperSmallRunsOn())} ${CARE_LABELS[plan.position]}: ${tests}, ${cycles}, plan reviewers ${reviewers}`;
   }
 
   /** The options every resolveGraph of this run shares: its engine, run model, workspace, scripts and sign-in probe, plus
@@ -394,7 +395,7 @@ export class GraphOrchestrator extends RunHarness {
   _logCareFill(position, resolved) {
     for (const id of resolved?.fillNotes?.filled || []) {
       const nc = resolved.nodes?.[id];
-      this._log('orchestrator', 'info', `Care ${CARE_LABELS[position] || position}: ${nc?.meta?.displayName || nc?.key || id} runs on ${nc?.model || 'the default model'}`);
+      this._log('orchestrator', 'info', `${careLabel(shaperSmallRunsOn())} ${CARE_LABELS[position] || position}: ${nc?.meta?.displayName || nc?.key || id} runs on ${nc?.model || 'the default model'}`);
     }
   }
 
@@ -964,7 +965,7 @@ export class GraphOrchestrator extends RunHarness {
    *  the pick-drop warnings, so the resume point carries them and a resume never logs them again. */
   async _noteFactoryFallbacks(notes) {
     if (!notes?.length) return;
-    const lines = factoryFallbackLines(notes, await this._modelLabels());
+    const lines = factoryFallbackLines(notes, await this._modelLabels(), { effort: shaperSmallRunsOn() });
     this._pickWarnings = [...(this._pickWarnings || []), ...lines];
     this.state.warnings = [...new Set([...lines, ...(this.state.warnings || [])])];
     for (const line of lines) {
@@ -1884,8 +1885,17 @@ export class GraphOrchestrator extends RunHarness {
       const owner = slices.find((s) => (s.requirements?.ids || []).includes(id));
       return !owner ? 'none' : owner.index === sl.index ? 'waiting' : changeCaseOf(owner.state);
     };
+    // Slice 8 (D4): the run that takes it, by the change path's own pure planner (writes nothing): this run, the owner,
+    // or the run a finished owner's change appends.
+    const landsRun = (p) => {
+      try {
+        const e = planRequirementChange(slices, [{ id: p.id, from: p.from, to: p.text }], { asker: sl.index }).plan.entries[0];
+        const n = e.self ? sl.index : (e.added ?? e.run ?? sl.index);
+        return Number.isInteger(n) ? { landsRun: n } : {};
+      } catch { return {}; }
+    };
     const proposals = concern.proposals.map((p) => ({ ...p, from: agreed.find((a) => a.id === p.id)?.text, landsAs: landsAs(p.id) }))
-      .filter((p) => typeof p.from === 'string');
+      .filter((p) => typeof p.from === 'string').map((p) => ({ ...p, ...landsRun(p) }));
     const rest = { ...concern };
     delete rest.proposals;
     return proposals.length ? { ...rest, proposals } : rest;
@@ -4283,7 +4293,7 @@ export class GraphOrchestrator extends RunHarness {
       }
       if (missing.length && !this._careRolesMissingNoted && this.pipeline) {
         this._careRolesMissingNoted = true;
-        appendAudit(this.pipeline.dir, `Care ${CARE_LABELS[careRun.position] || careRun.position}: the plan review has no ${missing.map(roleLabelOf).join(', ')} role; reviewing without it.`).catch(() => {});
+        appendAudit(this.pipeline.dir, `${careLabel(shaperSmallRunsOn())} ${CARE_LABELS[careRun.position] || careRun.position}: the plan review has no ${missing.map(roleLabelOf).join(', ')} role; reviewing without it.`).catch(() => {});
       }
       return keep.length ? keep : roles;
     }
@@ -4320,7 +4330,7 @@ export class GraphOrchestrator extends RunHarness {
     if (this.resolved?.wires) this.resolved.wires[wire.id] = { maxCycles: plan.rounds };
     if (wire.maxCycles === plan.rounds) return;
     wire.maxCycles = plan.rounds;
-    if (this.pipeline) await appendAudit(this.pipeline.dir, `Care ${CARE_LABELS[this._shapeRec.care.position]}: requirements reviewed in at most ${plan.rounds} round${plan.rounds === 1 ? '' : 's'}.`).catch(() => {});
+    if (this.pipeline) await appendAudit(this.pipeline.dir, `${careLabel(shaperSmallRunsOn())} ${CARE_LABELS[this._shapeRec.care.position]}: requirements reviewed in at most ${plan.rounds} round${plan.rounds === 1 ? '' : 's'}.`).catch(() => {});
     await this._persist();
   }
 
@@ -4599,7 +4609,7 @@ export class GraphOrchestrator extends RunHarness {
       const kept = careOfFeature(this.runShape.replaces);
       if (kept) {
         rec.care = { ...kept, reason: '', facts: careFactsOf({ prompt: this.pipeline?.promptText, size: this.runShape.size }), at: new Date().toISOString() };
-        if (this.pipeline) await appendAudit(this.pipeline.dir, `${careAuditLine(rec.care)}.`).catch(() => {});
+        if (this.pipeline) await appendAudit(this.pipeline.dir, `${careAuditLine(rec.care, { effort: shaperSmallRunsOn() })}.`).catch(() => {});
       }
     }
     if (!rec.care) await this._careAsk();
@@ -4641,7 +4651,7 @@ export class GraphOrchestrator extends RunHarness {
       Object.assign(manifest, next);
       this._adoptResolvedGraph({ ...fresh, nodes });
     } catch (err) {
-      this._log('orchestrator', 'warn', `Care: cannot shape the run's graph, it keeps its start graph: ${err?.message || err}`);
+      this._log('orchestrator', 'warn', `${careLabel(shaperSmallRunsOn())}: cannot shape the run's graph, it keeps its start graph: ${err?.message || err}`);
     }
     manifest.careGraph = plan.position;
     await this._persist();
@@ -4659,7 +4669,8 @@ export class GraphOrchestrator extends RunHarness {
       });
       notes = probe.fillNotes || null;
     } catch (err) {
-      this._log('orchestrator', 'warn', `Care: cannot read the models Care may fill: ${err?.message || err}`);
+      const word = careLabel(shaperSmallRunsOn());
+      this._log('orchestrator', 'warn', `${word}: cannot read the models ${word} may fill: ${err?.message || err}`);
     }
     if (manifest) manifest.careFill = { fillable: [...(notes?.filled || [])], kept: { run: [...(notes?.kept.run || [])], project: [...(notes?.kept.project || [])], slot: [...(notes?.kept.slot || [])] } };
     return notes;
@@ -4672,16 +4683,16 @@ export class GraphOrchestrator extends RunHarness {
     const fillNotes = await this._careProbe();
     const start = await careStartAsk({
       prompt: this.pipeline?.promptText, size: this.runShape?.size, projectDir: this.projectDir, engine: this.claude.engine || 'claude',
-      fillNotes, deps: { warn: (m) => this._log('orchestrator', 'warn', m) },
+      fillNotes, effort: shaperSmallRunsOn(), deps: { warn: (m) => this._log('orchestrator', 'warn', m) },
     });
-    const validate = careAnswerValidator(start);
+    const validate = careAnswerValidator(start, { effort: shaperSmallRunsOn() });
     const raw = await this._enqueueAsk(() => this._ask({ id: 'care-1', kind: 'care', care: start, validate }));
     // answer() hands back the validated record; --yes hands back the raw payload, which passes the validator here.
     const answered = raw && typeof raw === 'object' && typeof raw.position === 'string';
     const out = answered ? { ok: true, payload: raw } : validate(raw);
-    if (!out.ok) throw Object.assign(new Error('invalid Care answer'), { code: 'INVALID_ANSWER', errors: out.errors });
+    if (!out.ok) throw Object.assign(new Error(`invalid ${careLabel(shaperSmallRunsOn())} answer`), { code: 'INVALID_ANSWER', errors: out.errors });
     this._shapeRec.care = out.payload;
-    if (!answered && this.pipeline) await appendAudit(this.pipeline.dir, `${careAuditLine(out.payload)}.`).catch(() => {});
+    if (!answered && this.pipeline) await appendAudit(this.pipeline.dir, `${careAuditLine(out.payload, { effort: shaperSmallRunsOn() })}.`).catch(() => {});
     await this._adoptCareFill(out.payload.position);
     await this._persist();
     this._checkAbort();
@@ -4713,7 +4724,7 @@ export class GraphOrchestrator extends RunHarness {
       }
       this._logCareFill(position, { ...fresh, fillNotes: { filled: careFill.fillable.filter((id) => fresh.fillNotes?.filled.includes(id)) } });
     } catch (err) {
-      this._log('orchestrator', 'warn', `Care: cannot fill the models, the run keeps its start models: ${err?.message || err}`);
+      this._log('orchestrator', 'warn', `${careLabel(shaperSmallRunsOn())}: cannot fill the models, the run keeps its start models: ${err?.message || err}`);
     }
     manifest.careFill = { ...careFill, position };
     this._emit('state', this.getState());

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
-import { SEND_FAILED, smallRunsAsk, stepChip, stepTitle, stepKind, isStepCard, isRequirementsAsk, stepSender, stepHead, renderGateCard, renderRecoveryCard, questionFocusTarget }
+import { SEND_FAILED, answerFieldOpen, smallRunsAsk, stepChip, stepTitle, stepKind, isStepCard, isRequirementsAsk, stepSender, stepHead, renderGateCard, renderRecoveryCard, questionFocusTarget }
   from '../ui/public/shape/step-card.mjs';
 import { gateStop, planStop, concernStop } from '../src/shared/shape/run-stops.mjs';
 
@@ -242,6 +242,20 @@ test('B2: the care ask is a step card: chip Start, title "Your turn: how much ca
   assert.equal(stepChip(CARE, {}), 'Start');
   assert.equal(stepTitle(CARE), 'Your turn: how much care?');
   assert.equal(stepKind(CARE), 'care');
+});
+
+test('Effort: the care ask\'s title is "Your turn: pick the effort" with the flag on, today\'s with it off', () => {
+  const CARE = { id: 'care-1', kind: 'care', care: { pick: { position: 'balanced' } } };
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  try {
+    // stepTitle takes no document: it reads the page's.
+    globalThis.document = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>').window.document;
+    assert.equal(stepTitle(CARE), 'Your turn: pick the effort');
+    assert.equal(stepChip(CARE, {}), 'Start');
+    globalThis.document = new JSDOM('<!doctype html><body></body>').window.document;
+    assert.equal(stepTitle(CARE), 'Your turn: how much care?');
+  } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
 });
 
 test('smallRunsAsk: the small-runs marker is read from the open ask alone (Care, or a plan stamped smallRuns)', () => {
@@ -616,4 +630,314 @@ test('R-ux-4: without `findings` (flag off) the answerable gate stop draws 0 iss
   const { $$ } = mountStop(G3_STOP);
   assert.equal($$('.issues, .plan-checks').length, 0);
   assert.equal($$('.btn-primary').length, 1);
+});
+
+// ── A described stop (the plan check): one anatomy from the shared description, only when the host asks (`describe`) ──
+const P_TITLE = 'Your turn: run 4\'s plan failed 2 of 5 checks';
+const P_PLAIN = { describe: true, findings: true, plain: true, runTitle: 'Run 4 · Secrets and the CI send check' };
+const payloadOf = (pq, value) => pq.stop.options.find((o) => o.value === value).payload;
+
+test('a described plan stop: the description title heads the card, then the findings list and the action row; no tiles, no question text', () => {
+  const { panel, $, $$ } = mountStop(P_STOP, { describe: true, findings: true });
+  assert.equal($$('.ask-mcard-title').length, 1);
+  assert.equal($('.ask-mcard-title').textContent, P_TITLE, 'the counts are pq.plan.check\'s: 3 of 5, however many items fail');
+  assert.equal($('.ask-mcard-kind').textContent, 'Plan');
+  assert.equal($$('.qopt').length, 0);
+  assert.equal(panel.textContent.includes(P_STOP.stop.text), false, 'the title already says it');
+  assert.deepEqual(texts($$('.plan-check-row .plan-check-label')), ['Has tests']);
+  assert.equal($$('.stopa-actions').length, 1);
+  assert.ok(precedes($('.step-head'), $('.plan-checks')) && precedes($('.plan-checks'), $('.stopa-actions')), 'head, findings, action row');
+  assert.equal($('.stopa-then').textContent, 'Then: the Planner rewrites the plan, then the run builds.');
+  assert.deepEqual(texts($$('button')), ['Build run 4\'s plan as it is', 'Re-plan run 4 for the 2 failed checks']);
+  assert.deepEqual(texts($$('.btn-primary')), ['Re-plan run 4 for the 2 failed checks']);
+  assert.equal(questionFocusTarget(panel), $('.stopa-main'));
+});
+
+test('a described plan stop reads plain for a plain lead, with the run\'s own title and no run number or requirement id', () => {
+  const { panel, $, $$ } = mountStop(P_STOP, P_PLAIN);
+  assert.equal($('.ask-mcard-title').textContent, 'Your turn: the plan of Secrets and the CI send check failed 2 of 5 checks');
+  assert.deepEqual(texts($$('button')), ['Build the plan as it is', 'Re-plan it for the 2 failed checks']);
+  for (const el of [$('.ask-mcard-title'), $('.stopa-actions')]) {
+    assert.doesNotMatch(el.textContent, /\brun \d/i);
+    assert.doesNotMatch(el.textContent, /R-[a-z]+-\d/);
+  }
+  assert.equal(panel.querySelectorAll('.qopt').length, 0);
+});
+
+test('a described plan stop on the run page keeps the head\'s one-column marker', () => {
+  const { panel } = mountStop(P_STOP, { describe: true, findings: true, runPage: true });
+  assert.ok(panel.firstElementChild.matches('.ask-mcard-head[data-stop]'));
+  assert.equal(panel.querySelector('.ask-mcard-title').textContent, P_TITLE);
+});
+
+test('a described plan stop whose check could not run says so, from pq.plan.check', () => {
+  const pq = { id: 'plan-nocheck', kind: 'plan', plan: { round: 1, check: null }, stop: planStop({ run: 4, check: null }) };
+  const { $, $$ } = mountStop(pq, { describe: true, findings: true });
+  assert.equal($('.ask-mcard-title').textContent, 'Your turn: run 4\'s plan check could not run');
+  assert.deepEqual(texts($$('button')), ['Build run 4\'s plan as it is', 'Re-plan run 4']);
+});
+
+test('R-arch-8: main posts the revise option\'s payload and other the approve option\'s, as today', async () => {
+  for (const deps of [{ describe: true, findings: true }, P_PLAIN, { describe: true, findings: true, runPage: true }]) {
+    const main = mountStop(P_STOP, deps);
+    main.$('.stopa-main').click();
+    await flush();
+    assert.deepEqual(main.posts, [payloadOf(P_STOP, 'revise')]);
+    assert.deepEqual(main.posts[0], planStop({ run: 4, check: { ok: false, passed: 3, total: 5, items: [] } }).options[0].payload);
+    const other = mountStop(P_STOP, deps);
+    other.$('.stopa-other').click();
+    await flush();
+    assert.deepEqual(other.posts, [{ decision: 'approve' }]);
+  }
+});
+
+test('a described stop ignores a tile pick: there are no tiles, and main still answers with its own option', async () => {
+  const { $, posts } = mountStop(P_STOP, { describe: true, findings: true, pick: 'approve' });
+  assert.equal($('.stopa-main').textContent, 'Re-plan run 4 for the 2 failed checks');
+  $('.stopa-main').click();
+  await flush();
+  assert.deepEqual(posts, [payloadOf(P_STOP, 'revise')]);
+});
+
+test('a described stop sends one answer at a time and never sets its buttons disabled meanwhile', async () => {
+  let release;
+  const { panel, $, posts } = mountStop(P_STOP, { describe: true, findings: true }, () => new Promise((r) => { release = r; }));
+  $('.stopa-main').click();
+  await flush();
+  assert.deepEqual([$('.stopa-main').disabled, $('.stopa-other').disabled], [false, false]);
+  $('.stopa-main').click();
+  $('.stopa-other').click();
+  await flush();
+  assert.deepEqual(posts, [payloadOf(P_STOP, 'revise')]);
+  assert.equal(panel.__stopBusy, true, 'a refused second press leaves the first post marked in flight');
+  let repaints = 0;
+  panel.__stopRepaint = () => { repaints += 1; };
+  panel.__stopStale = true;                     // app.js repaintOpenStops skipped this panel while busy
+  release(true);
+  await flush();
+  assert.equal(panel.__stopBusy, false);
+  assert.equal(repaints, 1, 'the skipped repaint is replayed once the post settles');
+  assert.equal(panel.__stopStale, false);
+});
+
+test('a described stop\'s failed send reads "Not sent: …" and keeps the focus on the pressed button', async () => {
+  const proto = doc.defaultView.HTMLButtonElement.prototype;
+  const desc = Object.getOwnPropertyDescriptor(proto, 'disabled');
+  // Chromium blurs a focused button when it is disabled; jsdom's blur() skips a disabled one, so blur first.
+  Object.defineProperty(proto, 'disabled', { configurable: true, get() { return desc.get.call(this); },
+    set(v) { if (v) this.blur(); desc.set.call(this, v); } });
+  try {
+    for (const sel of ['.stopa-main', '.stopa-other']) {
+      let panel = null;
+      const card = mountStop(P_STOP, { describe: true, findings: true }, async () => {
+        for (const b of panel.querySelectorAll('button')) b.disabled = true;     // setPanelBusy(r, true)
+        await flush();
+        for (const b of panel.querySelectorAll('button')) b.disabled = false;    // the failure re-enables
+        return 'the server answered 500';
+      });
+      panel = card.panel;
+      const pressed = card.$(sel);
+      assert.ok(pressed, sel);
+      pressed.focus();
+      pressed.click();
+      await flush(); await flush();
+      assert.equal(card.$('.plan-err').textContent, 'Not sent: the server answered 500', sel);
+      assert.equal(card.$('.plan-err').hidden, false);
+      assert.equal(doc.activeElement, pressed, sel);
+      assert.equal(card.$(sel), pressed, 'the same button, not a rebuilt one');
+    }
+  } finally { Object.defineProperty(proto, 'disabled', desc); }
+});
+
+test('a described stop a held answer was refused for says why, once, above its action row', () => {
+  const reason = 'runs 2 and 3 clash in src/a.mjs';
+  const { $, $$ } = mountStop(P_STOP, { describe: true, findings: true, refused: reason });
+  const alerts = $$('.plan-err:not([hidden])');
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].getAttribute('role'), 'alert');
+  assert.equal(alerts[0].textContent, `Not sent: ${reason}`);
+  assert.ok(precedes(alerts[0], $('.stopa-actions')));
+});
+
+test('R-arch-9: without `describe` the same plan stop draws today\'s two tiles and the "Re-plan" go label', () => {
+  for (const deps of [{}, { findings: true }, { findings: true, runPage: true }]) {
+    const { panel, $, $$ } = mountStop(P_STOP, deps);
+    assert.equal($$('.qopt').length, 2, JSON.stringify(deps));
+    assert.deepEqual(texts($$('.btn-primary')), ['Re-plan']);
+    assert.equal($('.ask-mcard-title').textContent, P_STOP.stop.head);
+    assert.equal($$('.stopa-actions').length, 0);
+    assert.equal(panel.textContent.includes(P_STOP.stop.text), true);
+  }
+});
+
+test('slice 8: with `describe`, gate, concern and outline stops draw the anatomy: a "Your turn" title, two buttons, no tiles', () => {
+  for (const pq of [G_STOP, C_STOP, outlineStop('plan-outline-described')]) {
+    const { $, $$ } = mountStop(pq, { describe: true, findings: true });
+    assert.equal($$('.qopt').length, 0, pq.id);
+    assert.match($('.ask-mcard-title').textContent, /^Your turn: /, pq.id);
+    assert.equal($$('.stopa-actions').length, 1, pq.id);
+    assert.deepEqual([$$('.stopa-main').length, $$('.stopa-other').length, $$('.btn-primary').length], [1, 1, 1], pq.id);
+  }
+});
+
+test('with `describe`, a held answer and the read-only panel keep their own drawing; the Verifier\'s gaps draw their anatomy', async () => {
+  const held = mountStop(P_STOP, { describe: true, findings: true, held: { value: 'revise' } });
+  assert.equal(held.$$('button, .ask-mcard-title, .stopa-actions').length, 0);
+  assert.equal(held.$('.chat-rc-log-text').textContent, 're-plan · decided by you');
+  const readOnly = mountStop(P_STOP, { describe: true, readOnly: true });
+  assert.equal(readOnly.$$('button, .ask-mcard-title, .stopa-actions').length, 0);
+  assert.equal(readOnly.$$('.plan-checks').length, 1);
+  const { verifyStop } = await import('../src/shared/shape/verifier.mjs');
+  const pq = { id: 'verify-described', kind: 'gate', nodeId: 'n_verify', issues: [],
+    stop: verifyStop({ gaps: [{ id: 'R-po-2', why: 'no email' }], round: 1, fixCycles: 2 }) };
+  const gaps = mountStop(pq, { describe: true, findings: true });
+  assert.equal(gaps.$$('.qpanel[data-kind="gaps"]').length, 1);
+  // Run 10 (D5): one question per gap still, answered through the one anatomy.
+  assert.equal(gaps.$$('.stopa-actions').length, 1);
+  assert.equal(gaps.$('.ask-mcard-title').textContent, 'Your turn: answer 1 gap');
+  assert.deepEqual(gaps.$$('.btn-primary').map((b) => b.textContent), ['Add 1 fix run, then check again']);
+  assert.equal(gaps.$$('.stopa-other').length, 0);
+  assert.equal(gaps.$$('.verify-gaps').length, 0);
+});
+
+test('run 10 (D5): a described Verifier gaps stop on the step card names the picks in the lead\'s wording and posts today\'s answer', async () => {
+  const { verifyStop } = await import('../src/shared/shape/verifier.mjs');
+  const stop = verifyStop({ gaps: [{ id: 'R-po-2', why: 'no email' }], round: 1, texts: { 'R-po-2': 'Sign-up sends mail' } });
+  for (const [plain, changed] of [[false, 'Change R-po-2, then check again'], [true, 'Change it, then check again']]) {
+    const pq = { id: `verify-words-${plain}`, kind: 'gate', nodeId: 'n_verify', issues: [], stop };
+    const { $, $$, posts } = mountStop(pq, { describe: true, plain, findings: true });
+    const pick = (value) => $(`.qopt[data-value="${value}"]`).click();
+    pick('change');
+    assert.equal($('.stopa-main')?.textContent, changed, `plain ${plain}`);
+    pick('ship');
+    assert.equal($('.stopa-main').textContent, 'Ship with 1 gap');
+    assert.equal($('.stopa-main').getAttribute('aria-description'), 'Why it can ship as is first');
+    $('.stopa-main').click();
+    await flush();
+    assert.deepEqual(posts, [], 'off: nothing posted');
+    const reason = $$('input.input').find((el) => !el.closest('[hidden], .hidden'));
+    reason.value = 'covered by a later feature';
+    reason.dispatchEvent(new reason.ownerDocument.defaultView.Event('input', { bubbles: true }));
+    $('.stopa-main').click();
+    await flush();
+    assert.deepEqual(posts, [{ decision: 'answer', answers: [{ id: 'R-po-2', answer: 'ship', reason: 'covered by a later feature' }] }]);
+  }
+});
+
+// ── slice 9 (R-po-4, D8): the Split and the failing Requirements step on the one anatomy, in each of the four hosts ──
+const SPLIT_AGREED = ['R-po-1', 'R-po-2', 'R-qa-1', 'R-sec-1'].map((id) => ({ id, text: `text of ${id}` }));
+const splitRun = (n, id, dependsOn) => ({ id: `s${n}`, title: `Slice ${n}`, goal: `Make part ${n} possible for people`, inScope: ['a'], outOfScope: ['b'],
+  acceptance: ['GET /api/x returns 200'], dependsOn, requirements: [id], estimate: 'medium' });
+const FOUR_RUNS = { why: 'w', agreed: SPLIT_AGREED, leftOut: [], confirmed: [],
+  slices: SPLIT_AGREED.map((a, i) => splitRun(i + 1, a.id, i ? [`s${i}`] : [])) };
+const markedSplit = (outline) => ({ id: 'q-split-4', kind: 'plan', nodeId: 'plan', plan: { port: 'plan', round: 1, revisable: true, nodeId: 'plan', outline,
+  smallRuns: true, care: 'balanced', requirements: SPLIT_AGREED, challenge: { roles: [], challenger: true, rounds: 1, open: 0 } } });
+// How each surface wraps its question panel: the Chat card, the feature page, the run page and the run side panel.
+const FOUR_HOSTS = {
+  'the Chat card': (el) => { el.className = 'chat-rc-q'; },
+  'the feature page': (el) => { el.className = 'shape-feature-ask'; },
+  'the run page': (el) => { el.id = 'run-detail'; },
+  'the run side panel': (el) => { el.dataset.presentation = 'panel'; },
+};
+/** `pq` drawn by its own body, described, inside a host in a fresh document with small runs on. */
+async function mountDescribed(pq, wrap = () => {}) {
+  const d = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns design"><body></body></html>', { pretendToBeVisual: true }).window.document;
+  const parent = d.body.appendChild(d.createElement('div'));
+  wrap(parent);
+  const panel = parent.appendChild(d.createElement('div'));
+  panel.className = 'qpanel';
+  const posts = [];
+  const deps = { doc: d, run: {}, extras: true, describe: true, plain: false, title: stepTitle(pq), chip: stepChip(pq), confirm: async () => true,
+    submit: async (p) => { posts.push(p); return true; } };
+  if (pq.plan.outline) (await import('../ui/public/shape/outline-body.mjs')).renderOutlineBody(panel, pq, deps);
+  else (await import('../ui/public/shape/plan-body.mjs')).renderPlanBody(panel, pq, deps);
+  return { d, parent, panel, posts, $: (s) => panel.querySelector(s), $$: (s) => [...panel.querySelectorAll(s)] };
+}
+
+for (const [where, wrap] of Object.entries(FOUR_HOSTS)) {
+  test(`R-qa-9: at the Split, ${where} reads "Your turn: approve 4 runs", "Start 4 runs, one after another" and the Then line, with "Stop" in the card's menu`, async () => {
+    const m = await mountDescribed(markedSplit(FOUR_RUNS), wrap);
+    assert.equal(m.$('.ask-mcard-title').textContent, 'Your turn: approve 4 runs');
+    assert.deepEqual(m.$$('.stopa-main').map((b) => b.textContent), ['Start 4 runs, one after another']);
+    assert.equal(m.$('.stopa-then')?.textContent, 'Then: run 1 starts now, the rest follow. Pause and Stop stay.');
+    assert.deepEqual(m.$$('.stopa-other').map((b) => b.textContent), ['Ask for changes']);
+    assert.equal(m.$$('.stopa-actions button').some((b) => b.textContent === 'Stop'), false, 'Stop is not a button of the row');
+    m.$('.plan-more').click();
+    const items = [...m.d.querySelectorAll('.wfv-menu .wfv-menu-item')].map((b) => b.textContent);
+    (await import('../ui/public/workflows/menu.mjs')).closeMenus();
+    assert.deepEqual(items, ['Don\'t split (plan it as one)', 'Stop']);
+    assert.equal(answerFieldOpen(m.parent), false);
+    m.$('.stopa-main').click();
+    await flush();
+    assert.deepEqual(m.posts, [{ decision: 'approve' }]);
+  });
+}
+
+test('R-qa-10: the Split whose rule nobody can waive draws no main button, only "Ask for changes", and the host\'s bar no primary', async () => {
+  const broken = { ...FOUR_RUNS, confirmed: [{ id: 'R-sec-1', role: 'Legal' }] };
+  for (const [where, wrap] of Object.entries(FOUR_HOSTS)) {
+    const m = await mountDescribed(markedSplit(broken), wrap);
+    assert.equal(m.$$('.stopa-main').length, 0, where);
+    assert.deepEqual(m.$$('.stopa-other').map((b) => b.textContent), ['Ask for changes'], where);
+    assert.equal(m.$$('.stopa-then').length, 0, where);
+    assert.equal(m.$$('.btn-primary').filter((b) => !b.closest('[hidden]')).length, 0, where);
+    assert.equal(answerFieldOpen(m.parent), true, where);
+  }
+});
+
+test('R-qa-11: while a check fails, "Agree 16 requirements" is aria-disabled with the app\'s reason as tooltip and aria-description', async () => {
+  const list = Array.from({ length: 17 }, (_, i) => ({ id: `R-po-${i + 1}`, text: `The export keeps rule ${i + 1}` }));
+  const items = list.map((c) => ({ id: c.id, label: `${c.id} · ${c.text}`, pass: true, example: 'case' }));
+  items.push({ id: 'R-po-1', label: 'R-po-1 · no example', pass: false, code: 'no-example', detail: 'no example yet' });
+  const pq = { id: 'q-req-16', kind: 'plan', nodeId: 'requirements', plan: { round: 1, revisable: true, nodeId: 'requirements', smallRuns: true, lead: 'architect', decisions: [],
+    criteria: { ok: false, passed: 17, total: 18, items, criteria: list } } };
+  const reason = '1 requirement has no example yet: ask for changes';
+  for (const [where, wrap] of Object.entries(FOUR_HOSTS)) {
+    const m = await mountDescribed(pq, wrap);
+    const agree = m.$$('button').find((b) => b.textContent === 'Agree 16 requirements');
+    assert.ok(agree, `${where}: "Agree 16 requirements" is drawn`);
+    assert.equal(agree.getAttribute('aria-disabled'), 'true', where);
+    assert.equal(agree.getAttribute('title'), reason, where);
+    assert.equal(agree.getAttribute('aria-description'), reason, where);
+    // The main button (Ask for changes) is on, so the Then line stays (brief D7).
+    assert.equal(m.$('.stopa-main')?.textContent, 'Ask for changes to 1 requirement', where);
+    assert.equal(m.$('.stopa-then')?.textContent, 'Then: the roles write another round.', where);
+    agree.click();
+    await flush();
+    assert.deepEqual(m.posts, [], where);
+  }
+});
+
+// ── One next step per feature (D7): a described stop tells its host the title it paints, for the head above it ───────
+test('next step: a described Split sets data-stop-title on its question host to the title it paints', async () => {
+  const m = await mountDescribed(markedSplit(FOUR_RUNS));
+  assert.equal(m.$('.ask-mcard-title').textContent, 'Your turn: approve 4 runs', 'the fixture');
+  assert.equal(m.parent.dataset.stopTitle, 'Your turn: approve 4 runs');
+  // The attribute follows the painted title, not the asked run count alone: with an objection open the title differs.
+  const objected = markedSplit(FOUR_RUNS);
+  objected.plan.challenge = { ...objected.plan.challenge, open: 1,
+    findings: [{ id: 'f1', role: 'qa', severity: 'major', title: 'Two runs overlap', detail: 'd', status: 'open' }] };
+  const o = await mountDescribed(objected);
+  assert.equal(o.$('.ask-mcard-title').textContent, 'Your turn: 1 objection is open', 'the fixture');
+  assert.equal(o.parent.dataset.stopTitle, 'Your turn: 1 objection is open');
+});
+
+test('next step: a described run stop sets data-stop-title, in the wording it paints', () => {
+  for (const [deps, title] of [[{ describe: true, findings: true }, P_TITLE],
+    [P_PLAIN, 'Your turn: the plan of Secrets and the CI send check failed 2 of 5 checks']]) {
+    const { panel } = mountStop(P_STOP, deps);
+    assert.equal(panel.parentElement.dataset.stopTitle, title);
+  }
+});
+
+test('next step: a flag-off card sets no data-stop-title, and takes away one an earlier paint left on the host', async () => {
+  const gate = mountStop(P_STOP, { findings: true });
+  assert.equal('stopTitle' in gate.panel.parentElement.dataset, false);
+  // The same host and a card that paints no described stop.
+  const parent = doc.body.appendChild(doc.createElement('div'));
+  parent.dataset.stopTitle = P_TITLE;
+  const panel = parent.appendChild(doc.createElement('div'));
+  panel.className = 'qpanel';
+  renderGateCard(panel, P_STOP, { doc, title: stepTitle(P_STOP), chip: stepChip(P_STOP), tagLevel: () => {}, submit: async () => true });
+  assert.equal('stopTitle' in parent.dataset, false);
 });

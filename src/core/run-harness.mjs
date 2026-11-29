@@ -186,7 +186,7 @@ import { nightState, decideDelayMs, nightAnchorMs, runAllowed } from './night/ac
 import { decideAsk } from './night/decider.mjs';
 import { planRule } from './night/strategies.mjs';
 import { PLAN_ASK_KIND, initialShaping } from './shape/run.mjs';
-import { outlineKeptNote, outlineKeptStub } from '../shared/shape/feature-log.mjs';
+import { outlineKeptNote, outlineKeptStub, careAuditLine } from '../shared/shape/feature-log.mjs';
 import { runNightAnalysis, readMemoryText } from './night/analysis.mjs';
 import { resolveDeciderPair } from './night/decider-model.mjs';
 import { writeNightDecision, countNightDecisions, nightCounts, nightGateCycles, nightSpendSinceUsd } from './night/store.mjs';
@@ -840,12 +840,6 @@ export function autoChoice(q) {
   const opts = (q && Array.isArray(q.options) ? q.options : []).filter((o) => typeof o === 'string' && o.trim());
   if (typeof q?.recommended === 'string' && opts.includes(q.recommended)) return q.recommended;
   return opts[0] || 'auto';
-}
-
-/** Shaper small runs B2 (D18): the audit line of a Care answer (the stored record); null for anything else. */
-export function careAuditLine(care) {
-  if (!care || typeof care !== 'object' || typeof care.position !== 'string') return null;
-  return `Care **${care.position}** · Worca's pick **${care.worcaPick || 'none'}**`;
 }
 
 /**
@@ -1510,7 +1504,7 @@ export class RunHarness extends EventEmitter {
     // B1 (D6): a marked run's requirements approval names its own step ("Requirements agreed" on the one card).
     else if (pq.kind === PLAN_ASK_KIND && pq.plan?.requirements && this._shapeRec?.smallRuns) line = `Requirements approval **${d || 'answered'}**`;
     else if (pq.kind === PLAN_ASK_KIND) line = `Plan approval **${d || 'answered'}**`;
-    else if (pq.kind === 'care') line = careAuditLine(value);
+    else if (pq.kind === 'care') line = careAuditLine(value, { effort: shaperSmallRunsOn() });
     else if (pq.kind === 'prototype') line = `Prototype **${d || 'answered'}** (${pq.prototype?.moment || 'step'})`;   // C1
     if (!line) return;
     appendAudit(this.pipeline.dir, `${line}${byActor(by)}.`, { actor: by }).catch(() => {});

@@ -2,7 +2,7 @@
 // ui/public/shape/step-receipt.mjs (D8). Pure and browser-safe (B2: the Care words come from feature-record.mjs): the server builds the log from durable rows (the run
 // harness's audit lines, the clarify row, the feature row); the browser names a receipt with the same words.
 import { verifyLogEntries } from './verifier.mjs';
-import { careRecordLine } from './feature-record.mjs';
+import { careRecordLine, careLabel } from './feature-record.mjs';
 import { SKIP_LINES } from './prototype.mjs';
 import { STOP_DONE_RE } from './run-stops.mjs';
 import { reqChangeLogText } from './req-change.mjs';
@@ -75,7 +75,14 @@ export function parseBaseLine(text) {
 /** run-harness.mjs _auditDecision's lines: "Plan approval **approve** by ann." (the actor part is optional). */
 const LINES = [['plan', /^Plan approval \*\*(\w+)\*\*/], ['requirements', /^Requirements approval \*\*(\w+)\*\*/], ['outline', /^Slice outline \*\*(\w+)\*\*/], ['gate', /^Gate \*\*(\w+)\*\*/],
   ['concern', /^Plan concern \*\*(\w+)\*\*/]];
-const CARE_RE = /^Care \*\*(\w+)\*\* · Worca's pick \*\*(\w+)\*\*/;
+const CARE_RE = /^(?:Care|Effort) \*\*(\w+)\*\* · Worca's pick \*\*(\w+)\*\*/;
+
+/** Shaper small runs B2 (D18): the audit line of a Care answer (the stored record); null for anything else. The word is
+ *  "Effort" when the writer passes `{ effort: true }`; CARE_RE reads either. */
+export function careAuditLine(care, { effort = false } = {}) {
+  if (!care || typeof care !== 'object' || typeof care.position !== 'string') return null;
+  return `${careLabel(effort)} **${care.position}** · Worca's pick **${care.worcaPick || 'none'}**`;
+}
 export function parseDecisionLine(text) {
   const t = String(text || '');
   const c = CARE_RE.exec(t);
@@ -100,7 +107,7 @@ const byAway = (text, d) => (d.away ? `${text} · by Away mode` : text);
  *   `oneCard` (Shaper small runs B1, D7): the one card's words, "Requirements agreed" and "Runs approved"; without it a
  *   requirements line reads as the plan approval it was before B1, and the split keeps splitText.
  */
-export function buildDecisionLog({ clarify = null, origin = [], sliced = false, runs = [], slices = [], replan = null, rounds = [], oneCard = false, changes = [], verify = null } = {}) {
+export function buildDecisionLog({ clarify = null, origin = [], sliced = false, runs = [], slices = [], replan = null, rounds = [], oneCard = false, changes = [], verify = null, effort = false, noteAnswers = false } = {}) {
   const out = [];
   const front = [];
   const qs = clarify && Array.isArray(clarify.questions) ? clarify.questions : [];
@@ -130,7 +137,7 @@ export function buildDecisionLog({ clarify = null, origin = [], sliced = false, 
       if (d.kind === 'care') {
         // The Care is the feature's first fact (d-2: fixed after Start), so it leads the log.
         const care = { position: d.decision, worcaPick: d.pick === 'none' ? null : d.pick, chosenBy: d.decision === d.pick ? 'default' : 'person' };
-        front.push({ key: 'care', run: null, text: byAway(careRecordLine(care), d), detail: [] });
+        front.push({ key: 'care', run: null, text: byAway(careRecordLine(care, { effort }), d), detail: [] });
       } else if (d.kind === 'outline') {
         if (d.decision === 'approve' && sliced) out.push({ key, run: null, text: byAway(oneCard ? runsApprovedText(d.kept) : splitText(slices.length), d), detail: slices.map((s) => `${s.index} · ${s.title}`) });
         else if (d.decision === 'flat') out.push({ key, run: null, text: NOT_SPLIT_TEXT, detail: [] });
@@ -159,7 +166,7 @@ export function buildDecisionLog({ clarify = null, origin = [], sliced = false, 
   // Small runs C5 (D13): one receipt per Verifier check with a result (`verify` = the feature's outline.verify). `kind`
   // draws it as a .srows row, in the gap list's mark and text columns (owner direction d86d13181).
   // Slice 10 (D8): a check with `answeredBy` adds one line per answered gap after its receipt.
-  for (const { key, text } of verifyLogEntries(verify)) out.push({ key, run: null, text, detail: [], kind: 'verify' });
+  for (const { key, text } of verifyLogEntries(verify, { noteAnswers })) out.push({ key, run: null, text, detail: [], kind: 'verify' });
   out.unshift(...front.slice(0, 1));
   if (replan && replan.length) {
     out.push({ key: 'replan', run: null, text: replanText(replan), detail: [...replan].sort((a, b) => a - b).map((i) => { const s = sliceOf(i); return s ? `${i} · ${s.title}` : String(i); }) });

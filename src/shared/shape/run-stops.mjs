@@ -12,6 +12,8 @@ import { noteTitle, noteClause } from './outline-note.mjs';
 import { verifyGateAnswer } from './verifier.mjs';
 
 export const STOP_REASONS = Object.freeze(['check', 'objection', 'requirement']);
+/** The outline stop's findings line: the shared description tells the outline stop by it (slice 8, Decision 2). */
+export const OUTLINE_FINDINGS_LINE = 'The outline no longer fits';
 // Small runs C5: the Verifier's gate stop is a `check` stop of the same shape (slice 8: `form: 'gaps'`).
 export { verifyStop } from './verifier.mjs';
 
@@ -58,7 +60,7 @@ export function gateStop({ run, issues = [], roleReviews = null, fixCycles = 0, 
   const n = open.length;
   const first = firstObjection(roleReviews, nodeId, open, roles[0]);
   return {
-    reason: 'objection', run, node: nodeId || null, pick: 'another',
+    reason: 'objection', run, node: nodeId || null, pick: 'another', who, open: n,
     head: `Run ${run} · ${who} ${one ? 'objects' : 'object'}`,
     text: `${first.role}: ${first.title}${n > 1 ? ` and ${n - 1} more` : ''}. Still open after ${plural(Number(fixCycles) || 0, 'fix cycle')}.`,
     findingsLine: `${plural(n, 'finding')} open`,
@@ -96,8 +98,11 @@ function requirementStop({ run, concern = null, outlineChange = null, node = nul
     ? `A reviewer wants ${ids.length ? ids.join(', ') : 'an agreed requirement'} changed: ${concern.title}.`
     : `The Planner says this run cannot be built as outlined${title ? `: ${noteClause(title)}` : '.'}`;
   const change = changeOf(concern);
-  return { reason: 'requirement', run, node, pick: 'keep', head, text, findingsLine: concern ? concern.title : 'The outline no longer fits',
-    ...(change ? { change, landsAs: concern.proposals.find((p) => p.landsAs)?.landsAs || 'none' } : {}), options: keepChange(change) };
+  // Slice 8 (Decision 4): the run that takes the change (`landsRun`, from the engine's planner) rides beside `landsAs`.
+  const lands = change ? concern.proposals.find((p) => p.landsAs) : null;
+  return { reason: 'requirement', run, node, pick: 'keep', head, text, findingsLine: concern ? concern.title : OUTLINE_FINDINGS_LINE,
+    ...(change ? { change, landsAs: lands?.landsAs || 'none', ...(Number.isInteger(lands?.landsRun) ? { landsRun: lands.landsRun } : {}) } : {}),
+    options: keepChange(change) };
 }
 
 /** What the Planner is asked to fix after a failing (or missing) shape check. */

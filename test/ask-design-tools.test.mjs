@@ -144,7 +144,7 @@ test('a finished build holds nothing; only a readable plain chat a design points
   assert.equal((await tools(done).call('change_design', { instruction: 'x' })).ok, true);
   assert.equal((await tools(done).call('get_design', {})).build, null);
   assert.equal((await tools({ latestBuild: () => ({ id: 'b_1', round: 1, status: 'error' }) }).call('start_design_build', { brief: 'x' })).ok, true);
-  assert.deepEqual((await tools({ latestBuild: () => ({ id: 'b_1', round: 3, kind: 'change', status: 'paused' }) }).call('get_design', {})).build, { id: 'b_1', round: 3, kind: 'change', status: 'paused' });
+  assert.deepEqual((await tools({ latestBuild: () => ({ id: 'b_1', round: 3, kind: 'change', status: 'paused' }) }).call('get_design', {})).build, { id: 'b_1', round: 3, kind: 'change', status: 'paused', reason: null });
   assert.ok(defaultDesignDeps({ threadId: 'x', io: io({ getThread: () => ({ id: 'x' }) }) }).design, 'a plain chat with a design gets the kit');
   for (const getThread of [() => ({ id: 'x', mode: 'composer' }), () => null, () => { throw new Error('db'); }]) {
     assert.deepEqual(defaultDesignDeps({ threadId: 'x', io: io({ getThread }) }), {});
@@ -226,4 +226,18 @@ test('rule D12 (last): a request that needs a made picture while pictures are no
   assert.match(d12, /\(#providers\/images\)/, 'the same Set up link as the gear');
   assert.match(d12, /with `pictures: on`, build what they first asked for/);
   assert.match(d12, /never for a request that needs no picture/);
+});
+
+test('get_design names why a build paused, and a round that stopped unfinished, which Resume picks up', async () => {
+  const paused = await tools({ latestBuild: () => ({ id: 'b_1', round: 3, kind: 'change', status: 'paused', reason: 'usage_limit' }) }).call('get_design', {});
+  assert.deepEqual(paused.build, { id: 'b_1', round: 3, kind: 'change', status: 'paused', reason: 'usage_limit' });
+  assert.equal(paused.unfinishedBuild, null, 'a paused build is the running one');
+  const stalled = await tools({ readPlan: () => PLAN, latestBuild: () => ({ id: 'b_2', round: 2, kind: 'change', status: 'error', reason: 'turn-limit' }) }).call('get_design', {});
+  assert.equal(stalled.build, null, 'nothing runs: a change can start');
+  assert.deepEqual(stalled.unfinishedBuild, { id: 'b_2', round: 2, kind: 'change', status: 'error', reason: 'turn-limit' });
+  for (const status of ['stopped', 'interrupted']) {
+    assert.equal((await tools({ latestBuild: () => ({ id: 'b_3', round: 1, status }) }).call('get_design', {})).unfinishedBuild?.status, status, status);
+  }
+  assert.equal((await tools({ latestBuild: () => ({ id: 'b_4', round: 2, status: 'done' }) }).call('get_design', {})).unfinishedBuild, null, 'a finished round');
+  assert.equal((await tools().call('get_design', {})).unfinishedBuild, null, 'no build yet');
 });

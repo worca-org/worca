@@ -6,6 +6,8 @@ import {
   FACTORY_MODELS, WORKSPACE_SCAN_DEFAULT_MODELS, factoryNodePick, factoryRolePick, needsClaudeSignIn, variedEffort,
   factoryFallbackLines, signInRefusalText, factoryModelsPayload,
 } from '../src/core/factory-models.mjs';
+// A namespace read, so a missing new export (factorySettingLabel) fails only its own test.
+import * as FACTORY from '../src/core/factory-models.mjs';
 
 const RR = { roles: [{ key: 'product', label: 'Product' }, { key: 'ux', label: 'UX' }], secondOpinion: 'product' };
 
@@ -70,6 +72,24 @@ test('factoryFallbackLines: one line per setting, labelled', () => {
   assert.deepEqual(factoryFallbackLines([{ setting: 'memoryDefrag', wanted: { model: 'claude-sonnet-5' }, used: {} }], {}),
     ["Memory defragment: claude-sonnet-5 needs Claude Code sign-in; using Claude's default model"], 'an unknown label reads as the id');
   assert.deepEqual(factoryFallbackLines(undefined, labels), []);
+});
+
+// ── Effort in place of Care (R-po-3, R-qa-9): the setting label in the fallback warnings ──
+const CARE_NOTE = [{ setting: 'care', wanted: { model: 'claude-opus-5-5' }, used: {} }];
+const CARE_NOTE_TEXT = "Opus 5.5 needs Claude Code sign-in; using Claude's default model";
+
+test('factoryFallbackLines: the care setting reads Effort when asked, Care with no option', () => {
+  const labels = { 'claude-opus-5-5': 'Opus 5.5' };
+  assert.deepEqual(factoryFallbackLines(CARE_NOTE, labels, { effort: true }), [`Effort: ${CARE_NOTE_TEXT}`]);
+  assert.deepEqual(factoryFallbackLines(CARE_NOTE, labels), [`Care: ${CARE_NOTE_TEXT}`]);
+});
+
+test('factorySettingLabel: only care changes with effort; the frozen constant keeps Care', () => {
+  assert.equal(FACTORY.factorySettingLabel('care', { effort: true }), 'Effort');
+  assert.equal(FACTORY.factorySettingLabel('care'), 'Care');
+  assert.equal(FACTORY.factorySettingLabel('workspaceScan', { effort: true }), 'Workspace scan');
+  assert.equal(FACTORY.FACTORY_SETTING_LABELS.care, 'Care');
+  assert.ok(Object.isFrozen(FACTORY.FACTORY_SETTING_LABELS));
 });
 
 test('signInRefusalText: one item per source', () => {

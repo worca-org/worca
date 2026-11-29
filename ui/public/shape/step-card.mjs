@@ -14,6 +14,9 @@ import { buildNoteBody } from './note-body.mjs';
 import { noteTitle } from '../../../src/shared/shape/outline-note.mjs';
 import { paintFeatureLog } from './feature-card.mjs';
 import { renderChangeRule } from './req-change.mjs';
+import { effortOn } from './effort-word.mjs';
+import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
+import { renderStopActions } from './stop-anatomy.mjs';
 
 export const SEND_FAILED = 'Could not send your answer. Try again.';
 const CHIP = { care: 'Start', prototype: 'Prototype', clarify: 'Clarify', plan: 'Plan', outline: 'Runs', gate: 'Gate', recovery: 'Recovery' };
@@ -63,12 +66,14 @@ export function splitRefused(outline, care, edits = []) {
   return !splitBlockers(outline, edits, { smallRuns: true, care }).ok;
 }
 
+export { splitOpenedEdits } from '../../../src/shared/shape/step-stops.mjs';
+
 /** The visible title; `who` is the step label (nodeLabel), '' when unknown. */
 export function stepTitle(pq, who = '') {
   if (pq && pq.stop) return pq.stop.head;   // Small runs C3 (D11)
   if (isRequirementsAsk(pq)) return 'Your turn: agree the requirements';
   switch (stepKind(pq)) {
-    case 'care': return 'Your turn: how much care?';
+    case 'care': return effortOn() ? 'Your turn: pick the effort' : 'Your turn: how much care?';
     case 'prototype': return prototypeTitle(pq.prototype);
     case 'clarify': return 'A few questions before the plan';
     case 'plan': return 'Your turn: approve the plan';
@@ -289,9 +294,13 @@ function renderStopCard(panel, pq, deps) {
     if (list) panel.appendChild(list);
     return;
   }
+  // Run 7 (brief D1 to D4): with small runs on (`describe`), a stop the shared description knows draws its anatomy.
+  const desc = deps.describe
+    ? describeStop(stop, { plain: !!deps.plain, runTitle: deps.runTitle || '', check: pq.plan?.check ?? null }) : null;
   // A held answer is one finished-step row (the feature card's step log row), with no head, chip or box: the row's
   // own text is the only "Run 8" in the stop's area (owner review d0ab08b1b).
   const held = deps.held && stop.options.find((o) => o.value === deps.held.value);
+  markStopTitle(panel, desc && !held ? desc.title : null);
   if (held) {
     const log = doc.createElement('ol');
     log.className = 'chat-rc-log';
@@ -299,7 +308,7 @@ function renderStopCard(panel, pq, deps) {
     paintFeatureLog(doc, log, [{ key: `stop-${pq.id}`, run: stop.run, text: stopDoneText(stop, held.payload).replace(/^Run \d+: /, '') }]);
     panel.appendChild(log);
   } else {
-    const head = panel.appendChild(stepHead(doc, deps.title, deps.chip));
+    const head = panel.appendChild(stepHead(doc, desc ? desc.title : deps.title, deps.chip));
     if (deps.runPage) head.dataset.stop = '';                // shape-it.css: one column from the first paint
   }
   if (held) return;
@@ -311,11 +320,14 @@ function renderStopCard(panel, pq, deps) {
       err.hidden = false;
       panel.appendChild(err);
     }
-    const q = buildGapQuestion(doc, stop, { submit: deps.submit });
+    // Run 10 (D5): described, the main button follows the picks (src/shared/shape/verifier.mjs).
+    const describe = desc ? (picks) => describeStop(stop, { plain: !!deps.plain, picks }) : null;
+    const q = buildGapQuestion(doc, stop, { submit: deps.submit, describe });
     panel.__gaps = q;                                       // app.js: a 422's marks land under their gaps
     panel.appendChild(q);
     return;
   }
+  if (desc) { renderDescribedStop(panel, pq, deps, desc); return; }
   const optionOf = (v) => stop.options.find((o) => o.value === v) || stop.options.find((o) => o.value === stop.pick);
   const q = buildChatQuestion(doc, {
     id: `stop-${pq.id}`, heading: stop.head, head: false, numbers: false,
@@ -365,10 +377,69 @@ function renderStopCard(panel, pq, deps) {
   panel.appendChild(q.el);
 }
 
+/** A described stop's body under its head: its question line (`desc.body`, the plan-check stop has none), the outline
+ *  note fold or the findings list, a proposed change's new texts and how it lands, a refused held answer's reason,
+ *  then the action row (Then, other, main). Each button posts its option's own payload through the one sender; the
+ *  tiles are not drawn. */
+function renderDescribedStop(panel, pq, deps, desc) {
+  const { doc } = deps;
+  const stop = pq.stop;
+  if (desc.body) {
+    const line = doc.createElement('div');
+    line.className = 'qtext';
+    const t = doc.createElement('span');
+    t.className = 'qtext-t';
+    t.textContent = desc.body;
+    line.appendChild(t);
+    panel.appendChild(line);
+  }
+  // An outline change's note is its finding: the rest of the Planner's note folds under the question line.
+  const note = stop.reason === 'requirement' && !pq.concern && pq.plan?.outlineChange
+    ? buildNoteBody(doc, pq.plan.outlineChange, { key: `stop:${pq.id}`, dropTitle: true }) : null;
+  const list = note ? note.el : stopFindings(doc, pq, { answerable: true });
+  if (list) panel.appendChild(list);
+  if (stop.reason === 'requirement' && Array.isArray(stop.change)) {
+    const texts = doc.createElement('div');
+    texts.className = 'plan-checks srows req-change-texts';
+    texts.append(...buildCheckRows(doc, { items: stop.change.map((c) => ({ id: c.id, idCol: true, label: `“${c.to}”`, pass: true, mark: 'none', ariaLabel: 'new text' })) }));
+    panel.append(texts, renderChangeRule(doc, stop.landsAs || 'none'));
+  }
+  if (deps.refused) {
+    const refused = errLine(doc);
+    refused.textContent = `Not sent: ${deps.refused}`;
+    refused.hidden = false;
+    panel.appendChild(refused);
+  }
+  const err = errLine(doc);
+  const send = stepSender(deps, err);
+  const answer = (part) => () => {
+    const o = part && stop.options.find((x) => x.value === part.value);
+    if (!o) return;
+    // The lead's repaint (app.js repaintOpenStops) skips a panel while its post is in flight and marks it stale; the
+    // first press owns the flag, and a skipped repaint is replayed once that post settles.
+    if (panel.__stopBusy) return;
+    panel.__stopBusy = true;
+    send(o.payload).finally(() => {
+      panel.__stopBusy = false;
+      if (panel.__stopStale) { panel.__stopStale = false; if (typeof panel.__stopRepaint === 'function') panel.__stopRepaint(); }
+    });
+  };
+  panel.append(err, renderStopActions(doc, desc, { onMain: answer(desc.main), onOther: answer(desc.other) }));
+}
+
+/** Slice 11 (D7): the question host carries the described title it paints (`data-stop-title`), so the status head above
+ *  it says the same; null takes it away. */
+export function markStopTitle(panel, title) {
+  const host = panel && panel.parentElement;
+  if (!host) return;
+  if (title) host.dataset.stopTitle = title; else delete host.dataset.stopTitle;
+}
+
 /** Gate (cycle limit). deps: { doc, title, chip, wireCopy, tagLevel(el, level), submit, readOnly?, runPage?, findings?, held?, pick?, refused? }. A small runs
  *  stop (`pq.stop`, a gate or a plan ask) draws as renderStopCard. */
 export function renderGateCard(panel, pq, deps) {
   if (pq && pq.stop) return renderStopCard(panel, pq, deps);
+  markStopTitle(panel, null);
   const { doc } = deps;
   const issues = Array.isArray(pq.issues) ? pq.issues : [];
   panel.appendChild(stepHead(doc, deps.title, deps.chip));

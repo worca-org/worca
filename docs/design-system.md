@@ -150,7 +150,10 @@ Every pull request button and link looks the same everywhere (`test/ui-pr-contro
    the Ship card lists the same lines in `.ask-shipcard-carried` under its state line, and its "Create N PRs" counts
    only the PRs Ship will create; after a feature ships as one PR, its
    Shipped Ship card counts that PR once: "1 PR open", one row),
-   Title and description (with Draft), After it opens (Watch PR, Release). Its footer: a divider,
+   Title and description (with Draft), Follow-ups (`section.shipit-zone.shipit-follow-ups`, only when the feature has a
+   follow-up: its `.shipit-zone-label` "Follow-ups" names the zone, then one sentence, "1 follow-up is listed in the pull
+   request", or, while Stacked is picked on a forge whose bodies Ship cannot edit, "… cannot be listed in stacked pull
+   requests here; choose One to list it"; no control), After it opens (Watch PR, Release). Its footer: a divider,
    then Cancel and the primary on the right; "Try it first" is a secondary `.btn` on the left; one primary. Field
    labels in it are nouns ("Into", "Push remote", "Draft").
 5. Links. A PR text link (`.rd-prs-link`, the route's PR link `.rd-fact-link`, `.chat-rc-watch-pr`, `.ask-prcard-link`, `.ask-shipcard-pr`,
@@ -216,11 +219,11 @@ shared menu (`toggleMenu`): one row per folded tab with its icon, its name
 and its count as the hint. Overview, the open tab and "More" are never folded: an open tab past the fold point is the
 last one on the line, just before "More". The label is "More", never "…", which is the run's ⋯ menu.
 The group page's tabs (Runs, Overview, Decisions, Logs; Logs at Expert) do not fold. A marked Shaper feature's page
-(flag `shaperSmallRuns`) reads Runs, Requirements, Decisions, Cost, Log instead: Log is offered at every UI level there,
+(flag `shaperSmallRuns`) reads Overview, Requirements, Decisions, Cost, Log instead, with the tabs directly under the
+title and the status card inside Overview as its first thing: Log is offered at every UI level there,
 because it holds the step log, while its "Open logs" rows stay Expert-only. Its Cost table (`.gpage-cost`) is the
-Table below with two columns, Run and Cost (`.num`), one row per run and the Total in `tfoot`. While a mark is open,
-**Mark and ship** (`.gpage-markship`, `.btn-primary`) is the page bar's primary, just before the bar's actions; it
-opens Requirements at the Ship card.
+Table below with two columns, Run and Cost (`.num`), one row per run and the Total in `tfoot`. Its page bar draws no
+primary: the feature's next step is the status head's one main (Card head).
 ### Filter chip
 `.filter-chip` (`aria-pressed`): 28px, 12px / 500, 1px `--line-2` border, 6px corner. Selected: `--field` fill, ink
 border, ink text. Never a solid ink fill. A count sits in `.n`. It is the only filter chip: `mv-filter`, `wfl-chip`,
@@ -257,6 +260,9 @@ dot through `markDot` (`ui/public/status-dot.mjs`). This table lists every `.sta
 | grey ring | `.status-dot.is-grey-ring` | waiting; a Shaper run that waits for runs, cannot start, or is free without the turn, or is held on a clash, also one found as it sets up |
 | ink ring | `.status-dot.is-ink-ring` | the Shaper run with the next turn (`next`) |
 | dashed ring | `.status-dot.is-dashed-ring` | a Shaper stop answer held for its turn (`after run 3`), 12px, `--ink-3`, no glyph |
+
+Exception: the feature page's role row ("Role row" below) draws a static peach dot, with no pulse, for a role with an
+open mark or a building run: it marks a role's state, not a live run.
 ### Run row link marks (checked)
 A Shaper small-runs run row on the Chat card and the feature page's Runs tab shows its links when you point at it
 (hover or keyboard focus): a 3px ink bar left of each row it builds on, and a dashed one left of each row that builds on
@@ -341,6 +347,227 @@ without a row here, or when the CSS has a `.chat-rc-stop*` class without one.
 | Resume | `.chat-rc-stop-resume` | a failed run's Resume, the shared `.btn.btn-sm`, no rule of its own |
 | error | `.chat-rc-stop-err` | Resume's error, `role="status"`, `--red-ink`, `--fs-meta` |
 
+### Effort line (checked)
+A feature's effort level as one line: "Lean", a 4px track in three stretches, "Thorough". The module is
+`ui/public/shape/effort-line.mjs` (`effortLineModel` is the pure model, `renderEffortLine` the read-only painter,
+`renderEffortPicker` the picker, all through one DOM builder), tested by `test/ui-shape-effort-line.test.mjs`. Its one
+host today is the Start card, `ui/public/shape/proposal.mjs` `renderCareStart`, while `shaperSmallRuns` is on; with the
+flag off the Start card keeps its three-way control (`segmented`) and the visible reason line. Each mark means one
+thing: the fill is Worca's pick (no pick, no fill), the upper arrow is the person's choice with its label (the level,
+then `≈ $` when that level has an estimate, then its runs), the lower arrow is the plain task word of Worca's pick
+(Simple, Medium or Complex task; none without a pick). The fill never moves when the person picks. Worca's reasoning is
+in the tooltip only, never a visible line.
+
+Tokens: the fill, the upper arrow and label, a checked or hovered dot's ring and the focus ring are `--ink`; the lower
+arrow, the task word, the end words and an unchecked dot's ring are `--ink-2`; the track is `--line-2`; the dot's centre
+is `--panel`. Type is `--fs-meta`. Bars are 4px with 2px gaps; no motion, no shadow, no state colour, no theme rule (the
+tokens carry light and dark). The arrows are CSS borders, never a glyph.
+
+Read-only, the line is `role="img"` and its `aria-label` is the tooltip, character for character; its parts are
+`aria-hidden`. As a picker, the track is a `role="radiogroup"` named by the row label (`aria-labelledby`) and described
+by the tooltip (`aria-description`); the stretches are `span[role=radio]`, each with its level's tail as
+`aria-description`. One tab stop roves with `aria-checked`: Left and Up pick the level before, Right and Down the one
+after, with no wrap; a click picks and focuses. While the answer posts the picker is busy: the group and every radio are
+`aria-disabled="true"`, keys and clicks are ignored, the cursor is default and no colour changes. At 360px the line fits
+the card: the ends never shrink, the labels sit in three `minmax(0,1fr)` columns and may wrap inside the body's fixed
+height, so a pick never shifts the card.
+
+| Part | Class | Means |
+|---|---|---|
+| line | `.effort-line` | the root: a flex row; `role="img"` read-only, `.is-picker` as the picker; its `title` is the tooltip |
+| end | `.effort-end` | "Lean" and "Thorough" in `--ink-2`, never shrinking |
+| body | `.effort-body` | the fixed-height middle: the upper row, the track, the lower row |
+| upper row | `.effort-upper` | the person's choice: `data-at` places the arrow and aligns the label |
+| arrow | `.effort-arrow` | an empty span drawn with CSS borders at its stretch's middle: `.is-down` in `--ink` above, `.is-up` in `--ink-2` below |
+| label | `.effort-label` | "Balanced · 3 runs" in `--ink`, weight 600 |
+| track | `.effort-track` | three stretches 2px apart; the picker's `role="radiogroup"` |
+| stretch | `.effort-stretch` | a 28px hit box a third wide; its `::before` is the 4px bar, `--line-2`, `--ink` when `.is-filled`; the picker's `role="radio"` |
+| stop dot | `.effort-stop-dot` | the 8px dot in a stretch: `--panel` centre, 1.5px ring `--ink-2`, `--ink` when checked or hovered |
+| lower row | `.effort-lower` | Worca's pick as a task word; absent without a pick, its height kept |
+| word | `.effort-word` | "Complex task" in `--ink-2` |
+
+### Stat tiles (checked)
+A row of number tiles, each the value above its label. The module is `ui/public/stat-tiles.mjs`: `statTiles(doc, tiles)`
+builds the row from `{ value, label, cls?, title?, href? }` specs, and `glanceTiles(doc, opts, fmt)` maps the run page's
+facts onto it with the formatters its host passes. Its hosts are the live and saved run pages (`ui/public/app.js`, which
+passes its own `fmtDuration`, `fmtUsd` and line counts) and the feature page's Overview card in the feature layout
+(`ui/public/shape/overview-card.mjs`: runs done, requirements built, cost, time, spelled with `run-decor.mjs`'s `fmtUsd`
+and `fmtDur`, so the cost reads as the Cost tab's Total). Tested by `test/ui-stat-tiles.test.mjs`,
+`test/stat-tiles-run-page-snapshot.test.mjs` (the run page's tiles, frozen byte for byte) and
+`test/ui-shape-overview-card.test.mjs`.
+
+Rules: tiles hold numbers only, never an id or a sentence; the label sits under the value. Tiles stand in one row while
+they fit, and 2 × 2 when the run page's facts are 420px or narrower, or the feature card is 520px or narrower; a lone third
+tile spans the row. There is no cost tile before there is a cost. A tile is read, never pressed: only the run page's files
+tile is a link (to the diff). Tokens: the tile is `--field` with `--r-ctrl`, the value `--fs-stat` bold in tabular
+figures, the label `--fs-meta` in `--ink-2`; no motion, no shadow, no theme rule.
+
+| Part | Class | Means |
+|---|---|---|
+| row | `.rd-stats` | the grid of tiles; `data-n` holds the tile count |
+| link | `.rd-stat-link` | the run page's files tile wrapped as a link to the diff, the text colour kept |
+| time | `.run-time` | the run page's ticking time value, rewritten in place each second; no rule of its own |
+| agent time | `.run-agent-time` | the run page's ticking agent time value; no rule of its own |
+| files | `.fc-tile` | a folder run's changed files counts, in the stat face |
+| feature host | `.gpage-tiles` | the Overview card's tile row host after the Project row, in the feature layout only; never `.rd-facts`, so it never ticks |
+
+### Role row (checked)
+The Overview card's Requirements row on the feature page, in the feature layout only. The module is
+`ui/public/shape/overview-roles.mjs` (`overviewRolesOf`, `narrowedRunsOf`, `narrowLine`, `renderOverviewRoles`,
+`paintRolePressed`); `ui/public/shape/overview-card.mjs` paints it and `ui/public/group-page.mjs` narrows the runs. Tested by
+`test/ui-shape-overview-roles.test.mjs`. Every badge, dot, count and word comes from the module.
+
+Each role that holds a requirement, plus the asking role (the profile's lead) first, is one button: the status dot, the
+role's icon (`ROLE_ICONS` of the role picker, `person` for Release), its name, exactly one badge and "{b} of {m}" built.
+The badge is the first match of: your mark, asks, building, done, shaping (only before any run of the feature started),
+supports. The dot follows the role's state, not its badge: peach with an open mark or a building run (static, no pulse),
+else green when every requirement is built, else grey.
+
+Pressing a role narrows the runs table to the runs that build its requirements: the narrowed line ("Design · 2 runs")
+with Show all takes Show order's place, each row reads the role's ids and one word, the Ship line is hidden and the open
+stops stay. Pressing it again or Show all restores the table; another role switches in one step. A role with 0 runs shows
+the line alone ("Compliance · 0 runs") and no table. The filter is page state, never in the address. The Verifier row stays out of a narrowed table, and Show all brings it back.
+
+Rules: a row-first grid of 2 columns, 1 when the card is 520px or narrower; rows divided by one `--line` (none above the
+first row of a column, none on the pressed row); each role is the shared Row button (`.row-btn`: transparent, `--hover`
+on hover, its corner and focus ring), `--field` when pressed, where its badge takes `--panel`; the name is cut with "…",
+the badge and the count never wrap. No new colour,
+no motion, no theme rule. Keyboard: each role is a button (Tab, Enter or Space); Show all moves the focus to the role it
+cleared. Screen readers: each button reads "Design, building, 1 of 3 requirements built" with `aria-pressed`; the narrowed
+line is a polite live region that announces each narrowing, the 0 runs line too; clearing announces nothing, and the
+pressed state and the focus carry it.
+
+| Part | Class | Means |
+|---|---|---|
+| grid | `.ov-roles` | the roles, 2 columns, 1 on a card 520px or narrower |
+| role | `.ov-role` | one role button (with `.row-btn`), `aria-pressed`, named in full |
+| name | `.ov-role-name` | the role's name, cut with "…" |
+| badge | `.badge` | the one neutral chip; no badge rule of its own |
+| count | `.ov-role-count` | "{b} of {m}" at the right |
+| narrowed host | `.gpage-narrow` | right before the runs table; no box until `.is-on` (a `--field` band) |
+| narrowed line | `.gpage-narrow-line` | the polite live region: "Design · 2 runs", empty when nothing is narrowed |
+| show all | `.gpage-narrow-all` | the quiet `btn btn-sm btn-quiet` that clears the filter, only while narrowed |
+
+### Stop anatomy (checked)
+One anatomy for every open stop of a marked run, on every surface that draws it (the feature's chat card, the feature
+page's open stop, the run page and its side panel). The words come from one shared description,
+`src/shared/shape/stop-description.mjs` (`describeStop`, `STOP_DESCRIBERS`); the action row is painted by
+`ui/public/shape/stop-anatomy.mjs` (`renderStopActions`), hosted by `ui/public/shape/step-card.mjs`, and tested by
+`test/ui-shape-stop-anatomy.test.mjs`. A stop the description does not know yet draws its question as before.
+
+Two more hosts draw it for the runs that are not questions (`test/ui-shape-run-stops-anatomy.test.mjs`): the feature
+controls, `ui/public/shape/feature-actions.mjs`, for a held run (in `.shape-feature-held`) and a stopped run's footer;
+and the stop list, `ui/public/shape/stop-list.mjs`, on a failed run's line. Each block is `.stopa-block`: the step
+head's title (`.ask-mcard-title`), the body line when there is one, then the action row. A held stop has no other
+button. With no stop list (an unmarked feature, or the flag off) both hosts draw their row as before.
+
+The four feature steps of a marked run draw it too, from `src/shared/shape/step-stops.mjs` (registered in
+`STOP_DESCRIBERS`), tested by `test/ui-shape-step-stops-anatomy.test.mjs`: the Start card
+(`ui/public/shape/proposal.mjs`), the Requirements card (`ui/public/shape/requirements-body.mjs`), the Prototype card
+(`ui/public/shape/prototype-body.mjs`) and the Split card (`ui/public/shape/outline-body.mjs`). Each keeps its own body
+and its existing hook class on the drawn buttons (`care-go`, `plan-approve`, `plan-ask-changes`, `proto-go`,
+`proto-confirm`, `proto-change`, `outline-approve`), and the row carries `.qpanel-foot`. A card's ⋯ (the shared
+`.plan-more`) closes the row, after the main button, so the DOM reads Then, other, main, ⋯. An off other button (Agree
+while a requirement check fails) is drawn like an off main: `aria-disabled`, focusable, its reason as tooltip and
+`aria-description`; the Then line stays while only the other button is off. In a row that carries a ⋯ the Then line
+takes the line above the buttons, so the ⋯ never wraps alone. Before a feature exists, the Runs list row of a planning
+run waiting at one of these steps reads only the stop's title, as text (`ui/public/shape/planning-step.mjs`), with no
+button of its own.
+
+Four parts: the head's title "Your turn: …"; one main button named by its result; a "Then: …" line in the action row,
+left of the buttons; at most one other button. In the DOM the row reads Then, other, main, so Tab reaches the other
+button first and the focus rule lands on the main one. "Then:" is a class-less `<strong>`, the sentence follows in
+`--ink-2`. The row wraps: at 360px the Then line goes above the buttons, with no horizontal scroll.
+
+Off: a main button that cannot answer yet carries `aria-disabled="true"` (never the `disabled` attribute), stays in the
+tab order, posts nothing, and gives its reason as its tooltip (`title`) and its `aria-description`, never as a visible
+line; no Then line is drawn while it is off. Each button posts the stop option its description names, so the answers are
+the stop's own. No new colour, no motion, no theme rule; the buttons are the shared `.btn`, `.btn-primary` and
+`.btn-quiet`, in the shared `.plan-actions` foot.
+
+| Part | Class | Means |
+|---|---|---|
+| action row | `.stopa-actions` | the row (with `.plan-actions`): wraps, aligned to the end, 8px gap |
+| then | `.stopa-then` | "Then: …", the room left of the buttons, in `--ink-2`; above the buttons when narrow |
+| main | `.stopa-main` | the one primary, named by its result; a hook on the shared `.btn-primary` |
+| other | `.stopa-other` | at most one quiet button; a hook on the shared `.btn-quiet` |
+| block | `.stopa-block` | a held or stopped stop in the feature controls or a failed line: title, body, row, stacked |
+
+The Verifier's gap question (below) draws the anatomy too: its main follows the picks and is rebuilt on every pick or
+keystroke, with the focus kept where it was; while it sends, the main carries `aria-busy` and `aria-disabled` with no
+reason. The halted Verifier's stop is a `.stopa-block` in the feature controls. A described failed line in the stop list
+is a Row button, closed when painted, that opens to its `.stopa-block`.
+
+A stopped or failed run's page and side panel (`ui/public/shape/run-stop-home.mjs`, tested by
+`test/ui-shape-run-stop-home.test.mjs`) name the stop in one `.stop-home` line, first in the Overview's facts: the
+title, then one `a.rd-fact-link` to where it is answered. It has no buttons, and the line exists only while the run is
+stopped, so a run that asks has no `.stop-home`.
+
+### Ship row grid (checked)
+The ready Ship card of a marked feature with the flag on (`ui/public/shape/ship-card.mjs`, tested by
+`test/ui-ship-card.test.mjs`). The title and Create PR come from the shared description (`describeShip` via
+`describeStop`); the counts, the count line and the section counts from `src/shared/shape/ship-stops.mjs`
+(`shipCounts`, `shipCountLine`, `shipSectionCount`), which the status head reads too. The rows are `buildCheckRows`
+rows (`ui/public/shape/check-row.mjs`), with the optional role icon. One grid per list, placed by named lines
+(`[mark] [icon] [id] [text] [ctl] [end]`), so the plain list, which has no id track, places the same. Create PR is the
+stop anatomy's `.stopa-main`: off with `aria-disabled` (never `disabled`), its reason as tooltip and
+`aria-description`, no Then line and no `.btn-primary` while off. While a fix run is to add, the main reads the fix label
+instead ("Add 1 fix run, then check again", `data-act="ship-fix-runs"`, with no PR icon: it opens no PR), busy and then
+off while the runs are added and built, with the same off rules. The card is a size container: on a card 520px wide or
+less the control cell takes its own line under the text, left-aligned with it (a note's controls under the note); on a card
+under 300px (the chat card at 360px) it starts under the role icon, so the Met / Not met / Dropped group never leaves the
+card; at 360px nothing scrolls sideways.
+Tokens only, no colour of its own, no motion; rows are divided by `--line`.
+
+| Part | Class | Means |
+|---|---|---|
+| grid card | `.ask-shipcard-gridcard` | the root of the ready card with the row grid: the `ask-shipcard` container, its title line 600 and its count line; the other small-runs Ship cards keep their earlier look |
+| count line | `.ask-shipcard-count` | under the title, `--ink-2`, a polite live region; its text changes only when the counts do |
+| section | `.ask-shipcard-sect` | a named group (`aria-labelledby` its head), divided from the one above |
+| section head | `.ask-shipcard-sect-head` | the section's name, 600, with its count at the far right |
+| section count | `.ask-shipcard-sect-count` | "2 left", "all 3 marked", "all 2 answered", or the checked fold's total, `--ink-2` |
+| grid list | `.ask-shipcard-grid` | a list whose rows are the grid: mark · icon · id · text · control |
+| plain list | `.is-plain` | the plain wording's list: no id track, the same named lines |
+| role icon | `.plan-check-icon` | the role's 14px icon after the mark, `role=img`, named and titled by the role |
+| note row | `.is-note` | a Verifier note: no icon, no id, one line with an ellipsis; wraps when `.is-open` (Show) |
+| control | `.ask-shipcard-ctl` | the row's control cell: the Met / Not met / Dropped group, "Met by you" with Change, Acknowledge, Show / Hide, or "Your answer" |
+| marked by | `.ask-shipcard-by` | "Met by you", "Not met by you" or "Dropped by you", `--ink-2` |
+| Requirements tab | `.shape-feature-reqs.is-grid` | the feature page's Requirements tab on the same grid (`ui/public/shape/feature-view.mjs`): mark · empty icon column · id · text · the note at the right end, which goes under the text on a tab of 420px or less; `.is-plain` drops the id track |
+
+The fold head icon: on the Requirements tab and the Requirements step, each role fold head draws the role's icon
+(`iconCell`, `.plan-check-icon`) after the mark, in the icon column, so the name starts on the rows' id line. It is
+named and titled by the role on purpose, as on the Ship rows, so its tooltip repeats the visible name; the visible name
+is `aria-hidden`, so a screen reader reads the role once.
+
+### Verifier mark (checked)
+The Verifier's mark in the mark column of every feature run list, with the flag on (`shaperSmallRuns`) and a feature
+started with it (`ui/public/shape/verifier-mark.mjs`, tested by `test/ui-shape-verifier-mark.test.mjs`). `verifierMark`
+paints a 12px shield in a 16px box, coloured by its tone from `verifierMarkTone` in `src/shared/shape/verifier.mjs`;
+`verifierRunRow` builds the run-list Verifier row from the run rows' own `renderMemberRows` cells, the mark in the dot's
+place, from `verifierRunRowOf(featureView.verify)`. Its hosts: the Runs list check row (`ui/public/runs-list.mjs`), the
+feature page's runs table (`ui/public/group-page.mjs`, the last row, after the runs and before the Ship line) and the
+chat card's run list (`ui/public/chat/run-card.mjs`). The row is drawn while the Verifier checks, waits for you, is
+paused or is stopped (or failed), never for gaps, clean or accepted, never in a table narrowed to a role, and never
+counted in the runs done.
+The state is never told by colour alone: the row's word always names it (`checking`, `waiting for you`, `paused`,
+`failed`, `stopped`; on the Runs list `1 gap`, `passed`). The mark is `aria-hidden` unless the word lacks the state (a
+Runs list round that says only `1 gap` while it waits is `role=img`, named "Needs you"); a gaps round, a finished check
+whose gaps were answered, reads done, so its mark is hidden and its word keeps plain ink. In the Runs list's select mode
+the mark stays visible, and the check row itself is not selectable. At 360px the mark keeps the dot's grid cell and
+nothing scrolls sideways.
+Tokens: the status dot's own `--green`, `--peach`, `--amber`, `--red` (the failed dot) and grey `--ink-3`, which are
+`light-dark()` already, so there is no theme rule. No new colour, no motion (a checking shield does not pulse), no
+ground: the check row has no background of its own.
+
+| Part | Class | Means |
+|---|---|---|
+| mark | `.vmark` | the shield in the mark column, a 16px box on the dot's cell and centre |
+| done | `.vmark[data-tone="done"]` | `--green`: the Verifier run finished, passed or gaps (a gaps round's word still says `1 gap`) |
+| checking | `.vmark[data-tone="checking"]` | `--peach`: the Verifier checks, static |
+| waiting | `.vmark[data-tone="waiting"]` | `--amber`: the round whose gaps wait for an answer |
+| failed | `.vmark[data-tone="failed"]` | `--red`: the Verifier run itself failed |
+| other | `.vmark[data-tone="other"]` | `--ink-3`: paused or stopped; a paused Verifier is stopped until resumed |
+
 ### Gap question
 The Verifier's question when a round finds gaps: one question per gap, before any run is added. The module is
 `ui/public/shape/gap-question.mjs` (`buildGapQuestion`), tested by `test/ui-shape-gap-question.test.mjs`; the step card
@@ -359,21 +586,32 @@ Verifier calls this a judgement call".
 | decided | `.qwhy.meta` | a gap Away mode answered, above the first `.qblock`, `--ink-2` at 13px as the why; no answers |
 | held | `.qtext .qwhy` | after the why: "Held for you: " and the kind's reason, only on a gap that is not plain |
 | error | `.plan-err` (the step card's `errLine`) | a refusal, said once, under the gap it names (else above the button) |
-| send | `.qpanel-foot` `button.btn.btn-primary` | the one primary, "Send answers"; off until every gap has its answer and the text it needs |
+| send | `.qpanel-foot` `button.btn.btn-primary` | the one primary, "Send answers"; off until every gap has its answer and the text it needs. With the flag on (a marked feature) the stop anatomy's `.stopa-main` takes its place, named by the picks |
 
 ### Ship card notes
 The Verifier's notes outside the verdicts, on a marked feature's Ship card (`ui/public/shape/ship-card.mjs`, tested by
-`test/ui-ship-card.test.mjs`), right after the shipped-gap lines. One `buildCheckRows` row per note, with its own
-Acknowledge button at the end of the row: the open stop list's per-line button pattern. Create stays disabled until every
-note is acknowledged. There is no heading and no "acknowledge all". It adds no class rule of its own: the list carries
-the marker class `ask-shipcard-notes` only. When the notes are all that blocks, the state line (`.ask-shipcard-stats`)
-says it and describes Create; no reason line repeats it.
+`test/ui-ship-card.test.mjs`). With the flag on they are the **Verifier notes** section of the Ship row grid (below),
+after To mark; with it off, right after the shipped-gap lines. One `buildCheckRows` row per note, with its own
+Acknowledge button in the row: the open stop list's per-line button pattern. Create stays off until every note is
+acknowledged. There is no "acknowledge all". Create carries its own reason as its tooltip and `aria-description`
+("Blocked: 1 note to answer"); no visible reason line is drawn, and the acknowledged time is in the row's tooltip only.
+With the flag on, the button is a note answer group instead: `.seg.seg-sm` "Answer note 1" with Accept, Fix now and Later
+(`data-act="ship-answer-note-1-accept"`, `-fix`, `-later`), the pattern of the Met / Not met / Dropped marks, each with its
+tooltip and `aria-description`. An answered note reads its words in `.ask-shipcard-by` ("Accepted by you", "Fix run to
+add", "Follow-up") with a quiet `btn btn-sm btn-quiet` Change, as a marked row does; a Fix now note keeps the wait mark.
+Once its fix run is added, a Fix now note reads "Fix run {n} added" with the check mark and no Change: the answer stays.
+The shipped card (`[data-ship-card="applied"]`, flag on) keeps a **Verifier notes** section after the Effort row and
+before the PR rows, with the same section head and row grid: one read-only row per note of the latest check, its outcome
+as the row's detail ("Accepted", "Fix run 13 added", "Follow-up"; an open note has none and is named "open"), then one
+row per earlier follow-up ("Follow-up"). A listed text the latest check answered otherwise reads both, as in "Accepted ·
+Follow-up". The only control is **Show** (then **Hide**) on a cut note, as on the ready card. The ready card's count line
+counts follow-ups ("2 follow-ups").
 
 | Part | Class | Means |
 |---|---|---|
 | list | `.plan-checks.srows.ask-shipcard-notes` | one row per note of the check that rules Ship, as text |
-| mark | `wait` → `check` (`checkMark`) | open, then acknowledged |
-| note | `.plan-check-detail` | "from the Verifier", then `acknowledged · 14:02` |
+| mark | `wait` → `check` (`checkMark`) | open, then acknowledged (named "open" / "acknowledged") |
+| row | `.plan-check-row.is-note` | the note on one line; tooltip "… · acknowledged · 14:02" once acknowledged |
 | button | `button.btn.btn-sm` "Acknowledge" | one per open note (`data-act="ship-ack-note-1"`); gone once acknowledged |
 | error | `.ask-card-err` | a refusal, such as a newer check; the button stays |
 
@@ -406,6 +644,14 @@ chip, as the run page title (a PR fix run's fix line leads with "PR fix run"); a
 (`Feature · 3 runs`, `Shaping`), as the group page title. Titles are static or short ("Change Away mode?"); dynamic
 names go in the target or meta line (`.ask-mcard-target`); a title that can still grow (a run or feature name) gets
 an ellipsis and its text as a tooltip. Chips say the kind or state once; the line after a chip never repeats its word.
+
+In the feature layout (`shaperSmallRuns`, a feature started with it) the feature page's status head holds one main:
+the feature's next step (`ui/public/shape/next-step-main.mjs`, `button.btn.btn-primary[data-act="next-main"]`), the
+same node across repaints. It is hidden while a stop is open below it (an opened stop line, a mounted step question),
+where that stop's own main is the one primary, and absent while Worca works or the feature is paused. When off it
+carries `aria-disabled` and its reason as `title` and `aria-description`; a refusal shows in a
+`p.run-status-err[role="alert"]` beside it. The chat card's state line holds the same main at its right. There is no
+Create PR and no View PR ▾ in the head: Create N PRs is on the Ship card, and the PR actions are in the page bar's ⋯ menu.
 ### Route
 The run page card's read-only "Where the work is" route (`.rd-route`, `ui/public/run-head.mjs` `routeModel` /
 `renderRoute`), under the status line after a `--line` divider, at every level from the start of the run. The label
@@ -432,6 +678,11 @@ list keeps the `prChip` with its state word, since a list row has no circle. At 
 pushed, applied or discarded, every changed workspace member merged) the route folds to one line (`.rd-route-fold`,
 for example "Merged into dev · worca/worka-cc#905") with a `Show route` / `Hide route` toggle (`.rd-route-toggle`,
 `aria-expanded`); the choice is remembered once for every run page (`worca-cc.run.showRoute`).
+
+The feature page (feature layout) draws the same Route in its Overview card (`.gpage-route`), never folded, with three
+rows: the feature's branch, the Pull request and the base branch. Their status lines read how many runs are in the
+branch ("3 of 5 runs are in it", "Nothing is in it yet"), when the PR opens or which PRs are open ("Opens at Ship",
+"#12 is open"), and "When the feature ships".
 ### Workflow canvas: session tray
 One session (2–4 consecutive agent steps run together) is drawn as a tray behind its member cards, in the
 `.gv-sessions` layer (z 0, before the wire SVG, so wires and the glass cards stay on top). Anatomy: the tray
@@ -565,8 +816,12 @@ Empty: one `.empty-line` (13px `--ink-2`) plus one quiet action. Loading: `aria-
 The line's first words are its `.el-t` span; an error line is `.empty-line.is-err` with `role="alert"`, its `.el-t` in
 `--red-ink-strong` and the reason in a plain span under it (the Design library, the Shaper's Requirements card).
 ### Toasts
-`notify({ tone, title, detail, action, key })` (`ui/public/feedback.mjs`): ok and info close after 5s, warn and err
-stay, never move focus.
+`notify({ tone, title, detail, action, key, timeout, subject })` (`ui/public/feedback.mjs`): ok and info close after
+5s; warn and err after 10s, 20s with an action; hover or focus pauses. An explicit `timeout` wins (0 stays). A toast
+never moves focus. A toast about one thing names it in `subject` (`projectSubject`, `chatSubject`):
+`dismissSubject` removes it when that project is removed or that chat is deleted.
+The stack rests at the bottom and lifts clear of any row that holds a `.btn-primary` (set `.btn-primary` on a row's
+primary action and no page needs a toast rule of its own).
 The title is at most 6 static words ("Could not open the workflow"). Names, ids and paths go in `detail`; a raw error
 goes in `detail` too, never in the title, and behind a Details action when it is long. The one named exception is Add
 to group's "Added to Auth rework": the group's name is the title, the item (or "3 runs") the detail (Group picker).
@@ -763,9 +1018,10 @@ a coloured word for a state.
   its title; a live member with stages draws the four-section block instead (a 2px bar, one step below the group
   row's 3px line, then the 11px Plan / Build / Review / Ready with its stage bold); its status names no step, only a
   state its dot does not say (needs you, paused). A member dispatched but not started yet (Starting) draws no progress. Its ⋯ stays 28px, centred.
-  A feature's Verifier round is a check row at the member level, after the runs (`.runs-item.is-check`): on the
-  `--field` ground, the shield icon and its dot in the pick column (no checkbox, no ⋯), `Verifier · round 2` and its
-  last word (`1 gap`, `checking`, `passed`). Its dot takes its mark from `RUN_MARK_DOTS` only. It is never selected
+  A feature's Verifier round is a check row at the member level, after the runs (`.runs-item.is-check`): no ground of
+  its own, the Verifier mark in the mark column in place of the dot, where the members' dot sits (no checkbox, no ⋯),
+  then `Verifier · round 2` and its last word (`1 gap`, `checking`, `passed`). The mark's shield takes its colour from
+  the tone map (`verifierMarkTone`): a finished round, gaps or passed, is done; see "Verifier mark". It is never selected
   (Space does nothing on it) and it never says `Ready to ship`: the group row says it. A failed Verifier round or an
   open confirmation outranks In review, also when every run has an open pull request.
 - Search is the top bar's "Search or ask" only. A list filter is chosen there ("Runs labelled hotfix", `label:hotfix`),

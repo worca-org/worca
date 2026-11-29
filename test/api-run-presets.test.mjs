@@ -236,12 +236,16 @@ test('a preset saved from a run equals one saved in New run from the same picks;
   for (const k of ['prompt', 'title', 'featureBranch', 'allowUnguardedEngine']) assert.equal(k in setup, false, k);
   assert.ok(Object.keys(setup.overlay.nodes).length >= 4, 'full picks at start');
 
+  // Each body is read once, with no clone: on Node 22.19.0 (undici 6.21.2) a drained clone() that is garbage-collected
+  // cancels the original's body, so reading fromRun after the next request failed with "Body is unusable" on CI.
   const fromRun = await post(`/api/pipelines/${pid}/preset`, { name: 'From run', scope: { kind: 'project' } });
-  assert.equal(fromRun.status, 201, await fromRun.clone().text());
+  const fromRunText = await fromRun.text();
+  assert.equal(fromRun.status, 201, fromRunText);
   const byHand = await post('/api/presets', { name: 'From form', scope: { kind: 'project', projectDir: project.path }, setup: picks, basis: { projectDir: project.path } });
-  assert.equal(byHand.status, 201, await byHand.clone().text());
-  const a = (await fromRun.json()).preset;
-  const b = (await byHand.json()).preset;
+  const byHandText = await byHand.text();
+  assert.equal(byHand.status, 201, byHandText);
+  const a = JSON.parse(fromRunText).preset;
+  const b = JSON.parse(byHandText).preset;
   assert.equal(a.setup.overlay.nodes.n_plan.effort, b.setup.overlay.nodes.n_plan.effort, 'no effort "" from the checked overlay');
   assert.deepEqual(a.setup, b.setup);
   assert.deepEqual(a.scope, { kind: 'project', ref: project.key });

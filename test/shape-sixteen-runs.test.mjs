@@ -1143,7 +1143,7 @@ test('C1 (R-arch-4a): runs 8 and 9 clash in src/a.mjs: run 10 stays held with th
   assert.equal(view.approveEach, false);
   assert.equal(ticketHeld(getTicket(ticketId)), true);
   assert.equal(featureHoldsTicket(getTicket(ticketId)), true);
-  assert.deepEqual(view.held, { index: 4, ticketId, reason: CLASH });
+  assert.deepEqual(view.held, { index: 4, ticketId, reason: CLASH, runs: [2, 3] });
   assert.equal(view.slices[3].state, 'held');
   assert.equal(view.slices.some((s) => s.nextTurn), false, 'next never names a run the scheduler will not start');
   assert.equal(getTicket(ticketId).status, 'scheduled');

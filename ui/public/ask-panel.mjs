@@ -35,7 +35,7 @@ import { mcpSkipView, mcpCopyNote, skillSkipView } from './mcp-run-picker.mjs';
 import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotReady, SET_UP_HARNESS, needsHarness, moreHarnesses, notInstalledHarnesses, ASK_CHAT_ENGINES, isEngineSetupNotice, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel } from './ask-engine.mjs';
 import { formatQuotedMessage, parseQuotedMessage } from './pinpoint-model.mjs';
 import { ATTACH_MAX_MESSAGE_BYTES, bytesToBase64 as attachBase64, carriesFiles, checkAttachment, createPasteNamer, pastedFiles } from './attach-files.mjs';
-import { notify } from './feedback.mjs';
+import { notify, dismissSubject, chatSubject } from './feedback.mjs';
 import { currentLevel, levelShows, keepVisible } from './ui-level.mjs';
 import { chatCardBuilder, composerAddons } from './chat/extensions.mjs';
 import { keepFocus } from './chat/keep-focus.mjs';
@@ -60,7 +60,7 @@ import { createTagInput, fetchTagVocabulary, createTagRulesLine } from './tag-in
 import { INTENTS, splitIntentLead } from './chat/intent.mjs';
 import { homeIcon } from './chat/home-icons.mjs';
 import { NO_PROJECT_LABEL, scopeFromContext, scopeKind, scopeIcon, kindChip, projectKind } from './chat/scope-ui.mjs';
-import { icon, ICONS as ICON_NAMES } from './icons.mjs';
+import { icon, ICONS as ICON_NAMES, runIcon, setRunButton } from './icons.mjs';
 import { withoutChips } from './ask-page-chips.mjs';
 import { sideSuggestions } from './ask-side-suggest.mjs';
 import { makeSwitch } from './switch.mjs';
@@ -2922,14 +2922,23 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // The page's How it works button (app.js: chatDeps.howtoButton, one per call) ends the list's head. The chat's own
     // head carries a second one while the list is folded (a phone, a folded column), as it does New chat: paintHistory.
     el.listHowto = chatDep('howtoButton', doc) || null;
+    const currentId = () => (typeof st.wantThread === 'string' ? st.wantThread : st.threadId);
+    const openChat = (id) => {
+      const overlay = historyOverlayOpen();
+      if (overlay) setHistoryOpen(false, { persist: false });   // the overlay gives the chat its room
+      showThread(id);
+      route(id);
+      if (overlay) focusComposer();                // the picked row is hidden now: focus goes to the chat
+    };
     chatsCol = mountChatsColumn({ host: el.history, newButton: el.listNew, howtoButton: el.listHowto, fetch, storage, win, now, level: () => currentLevel(doc),
-      scopeName: (sc) => chatDep('scopeName', sc) || '', currentId: () => (typeof st.wantThread === 'string' ? st.wantThread : st.threadId),
-      onOpen: (id) => {
-        const overlay = historyOverlayOpen();
-        if (overlay) setHistoryOpen(false, { persist: false });   // the overlay gives the chat its room
-        showThread(id);
-        route(id);
-        if (overlay) focusComposer();                // the picked row is hidden now: focus goes to the chat
+      scopeName: (sc) => chatDep('scopeName', sc) || '', currentId,
+      onOpen: openChat,
+      // A run under its chat (View › Runs › Under chats): its Runs list row, and a click opens the chat, then the run beside it.
+      runRows: (refs) => chatDep('chatRunRows', refs) || [],
+      onOpenRun: (ref, chatId) => {
+        if (chatId && chatId !== currentId()) openChat(chatId);
+        else if (historyOverlayOpen()) setHistoryOpen(false, { persist: false });
+        chatDep('openRunPanel', ref);
       },
       onRename: (r) => { void renameThread(r); }, onDelete: (r) => { void deleteThread({ id: r.id, title: r.title }); },
       onHelp: (opener) => openChatKeys(opener),
@@ -2997,7 +3006,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!title || title === r.title) return;
     const res = await fetch(`/api/ask/threads/${encodeURIComponent(r.id)}`, { method: 'PATCH',
       headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }) }).catch(() => null);
-    if (!res || !res.ok) { notify({ tone: 'err', title: 'Could not rename the chat', detail: res ? (await res.json().catch(() => ({}))).error || '' : '' }, { doc }); return; }
+    if (!res || !res.ok) { notify({ tone: 'err', title: 'Could not rename the chat', detail: res ? (await res.json().catch(() => ({}))).error || '' : '', subject: chatSubject(r.id) }, { doc }); return; }
     if (r.id === st.threadId) paintTitle(title);
     loadHistory();
   }
@@ -3384,7 +3393,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!id || st.switching) return;
     // Never mid-reply: the server refuses it too (TURN_IN_FLIGHT). A row can be enabled still when the menu opened
     // before the reply began, so say why nothing happens.
-    const busyNote = () => notify({ tone: 'err', title: `Could not switch this chat to ${engineLabel(engine)}`, detail: 'A reply is running. Switch engines when it finishes.', key: `ask-engine-${id}` }, { doc });
+    const busyNote = () => notify({ tone: 'err', title: `Could not switch this chat to ${engineLabel(engine)}`, detail: 'A reply is running. Switch engines when it finishes.', key: `ask-engine-${id}`, subject: chatSubject(id) }, { doc });
     if (turnBusy()) { busyNote(); return; }
     st.switching = true;
     try {
@@ -3406,7 +3415,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const action = again ? { label: 'Review again', run: () => { void switchEngine(m, engine); } }
         : e && e.docsUrl ? { label: e.setupLabel || 'Set up', run: () => { try { win.open(e.docsUrl, '_blank', 'noopener'); } catch { /* blocked */ } } }
           : null;
-      notify({ tone: 'err', title: `Could not switch this chat to ${engineLabel(engine)}`, detail: (e && e.message) || 'network error', action, key: `ask-engine-${id}` }, { doc });
+      notify({ tone: 'err', title: `Could not switch this chat to ${engineLabel(engine)}`, detail: (e && e.message) || 'network error', action, key: `ask-engine-${id}`, subject: chatSubject(id) }, { doc });
       focusComposer();
     } finally {
       st.switching = false;
@@ -4176,7 +4185,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
   /** DELETE `url`; a refusal or a network failure raises an error toast in this panel's own
    *  document (#555). Returns true only when the server accepted it. */
-  async function deleteOrReport(url, title, key) {
+  async function deleteOrReport(url, title, key, subject = null) {
     let detail = '';
     try {
       const res = await fetch(url, { method: 'DELETE' });
@@ -4186,7 +4195,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     } catch (e) {
       detail = (e && e.message) || 'network error';
     }
-    notify({ tone: 'err', title, detail, key }, { doc });
+    notify({ tone: 'err', title, detail, key, subject }, { doc });
     return false;
   }
 
@@ -4198,7 +4207,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       danger: true,
     });
     if (!ok) return;
-    await deleteOrReport(`/api/ask/threads/${st.threadId}/worktrees/${w.worktreeId}`, 'Could not remove the worktree', `ask-wt-del-${w.worktreeId}`);
+    await deleteOrReport(`/api/ask/threads/${st.threadId}/worktrees/${w.worktreeId}`, 'Could not remove the worktree', `ask-wt-del-${w.worktreeId}`, chatSubject(st.threadId));
     await refreshWorktrees();   // the refetch shows the truth either way
   }
 
@@ -4319,7 +4328,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       danger: true,
     });
     if (!ok) { back(); return; }
-    if (!(await deleteOrReport(`/api/ask/threads/${t.id}`, 'Could not delete the chat', `ask-thread-del-${t.id}`))) { back(); return; }
+    if (!(await deleteOrReport(`/api/ask/threads/${t.id}`, 'Could not delete the chat', `ask-thread-del-${t.id}`, chatSubject(t.id)))) { back(); return; }
     if (readStoredThread() === t.id) storeThread(null);
     st.askedIn.delete(t.id);                         // a stopped turn's late reply never lights the Chat row for it
     if (st.unread && st.unreadThread === t.id) setUnread(false);   // the dot never points at a chat that is gone (as ask-history-cleared)
@@ -5149,7 +5158,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       btn.disabled = false;   // the flip frame re-renders the card on success
     };
     const target = series ? block.scheduleId : block.runId;
-    const runNow = make('button', 'btn btn-sm btn-quiet ask-card-not-now', 'Run now');
+    const runNow = make('button', 'btn btn-sm btn-quiet ask-card-not-now');
+    setRunButton(runNow, 'Run now');
     runNow.type = 'button';
     runNow.addEventListener('click', () => call('POST', `/api/schedules/${target}/run-now`, runNow));
     const cancel = make('button', 'btn btn-sm btn-quiet ask-card-not-now', series ? 'Delete schedule' : 'Cancel schedule');
@@ -5586,6 +5596,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const destructive = card.action === 'cancel' || card.action === 'delete';
       const apply = btn(destructive ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary', SC_APPLY_LABEL[card.action] || 'Apply', 'data-ask-sc-apply',
         card.action === 'run_now' ? null : WF_ICO.save);
+      if (card.action === 'run_now') setRunButton(apply, 'Run now');
       apply.addEventListener('click', () => postCard(block, rootEl, { state: 'applied' }, apply));
       actions.append(make('span', 'ask-card-actions-spacer'), decline, apply);
       rootEl.appendChild(actions);
@@ -6450,7 +6461,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
     // footer
     const foot = make('footer', 'ask-rp-foot');
-    const openNp = make('button', 'link-btn ask-card-open-np', '↗ Open in New run');
+    const openNp = make('button', 'link-btn ask-card-open-np');
+    setRunButton(openNp, 'Open in New run');
     openNp.type = 'button';
     openNp.setAttribute('data-ask-card-open-np', '');
     openNp.dataset.minLevel = 'advanced';
@@ -6464,10 +6476,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const startBtn = make('button', 'btn btn-sm btn-primary');
     startBtn.type = 'button';
     startBtn.setAttribute('data-ask-card-start', '');
-    const play = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');   // filled, unlike svgIcon's stroked glyphs
-    play.setAttribute('viewBox', '0 0 24 24'); play.setAttribute('fill', 'currentColor'); play.setAttribute('aria-hidden', 'true');
-    const playPath = doc.createElementNS('http://www.w3.org/2000/svg', 'path'); playPath.setAttribute('d', 'M6 4l14 8-14 8V4Z');
-    play.appendChild(playPath); startBtn.appendChild(play);
+    const play = runIcon(doc);   // not setRunButton: the label stays a text node, which the relabels below rewrite
+    startBtn.appendChild(play);
     startBtn.appendChild(doc.createTextNode('Start run'));
     // A proposal Ask Worca scheduled starts at its (possibly changed) time; any other starts now.
     startBtn.addEventListener('click', () => startCard(block, rootEl, local, local.schedulePick || null));
@@ -6508,7 +6518,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       play.replaceWith(svgIcon(CLOCK_ICO, 13, 2.2));
       startBtn.lastChild.textContent = 'Schedule';
       startBtn.setAttribute('data-ask-card-schedule-go', '');
-      laterBtn.textContent = 'Start now';
+      setRunButton(laterBtn, 'Start now');
       laterBtn.title = 'Start this run now instead';
       laterBtn.setAttribute('data-ask-card-start-now', '');
       laterBtn.addEventListener('click', () => startCard(block, rootEl, local));
@@ -8654,6 +8664,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
   function pushServerFrame(frame) {
     if (st.destroyed || !frame) return;
+    // A deleted chat takes its toasts with it, in every tab; a clear that names none removed every chat's.
+    if (frame.type === 'ask-thread-deleted' || frame.type === 'ask-history-cleared') {
+      const ids = Array.isArray(frame.threadIds) ? frame.threadIds.map(chatSubject) : null;
+      if (ids) dismissSubject(ids, { doc });
+      else if (frame.type === 'ask-history-cleared') dismissSubject((s) => s.startsWith(chatSubject('')), { doc });
+      if (frame.type === 'ask-thread-deleted') return;
+    }
     if (chatsCol) chatsCol.onFrame(frame);   // #948 s2: before the ask-command branch below returns
     if (frame.type === 'ask-history-cleared') {
       // The chats it removed (every one when it names none) leave the "asked in" set, and a Chat row dot lit for one
@@ -9166,6 +9183,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     },
     setHost,                                        // Ask worca beside the page: 'page' (the Chat section) or 'dock' (the side column)
     host: () => st.host,
+    runsChanged: () => { if (chatsCol) chatsCol.runsChanged(); },   // a run moved: the runs under the chats repaint
     appendToComposer,
     addFiles: (files) => addFiles(files),           // Pick element (issue 1064 slice 3): files the "+" checks take, as chips
     setQuote,

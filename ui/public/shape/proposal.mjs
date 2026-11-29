@@ -15,7 +15,12 @@ import { buildFacts, factRow, setFactText, syncFacts } from '../run-page-head.mj
 import { fold, buildCheckFold } from './check-row.mjs';
 import { splitIntentLead } from '../chat/intent.mjs';
 import { stepHead, stepSender, errLine, ownButton } from './step-card.mjs';
+import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
+import { careStepStop } from '../../../src/shared/shape/step-stops.mjs';
+import { renderStopActions } from './stop-anatomy.mjs';
 import { careRunCount } from '../../../src/shared/shape/slices.mjs';
+import { careWord, effortOn } from './effort-word.mjs';
+import { effortLineModel, renderEffortPicker, usd } from './effort-line.mjs';
 import { CARE_LABELS, CARE_POSITIONS, CARE_TABLE, careCell, careGivesUp, careGivesUpSentence } from '../../../src/shared/shape/feature-record.mjs';
 
 /** The facts line: `Large task · ≈ $31 · ~84 min` (the shaped choice's estimate), or `no estimate yet`. */
@@ -260,28 +265,31 @@ const capOf = (doc, text) => { const c = doc.createElement('div'); c.className =
 const lineOf = (doc, text) => { const d = doc.createElement('div'); d.textContent = text; return d; };
 /** `.rd-kv-v` is one flex line: a value of several lines goes in one block child, so its lines stack. */
 const stackOf = (doc, nodes) => { const d = doc.createElement('div'); d.append(...nodes); return d; };
-const usd = (n) => (n < 10 ? n.toFixed(2) : String(Math.round(n)));
 let careSeq = 0;
 
 /**
  * The Start step (B2): the size, the Care dial preselected on Worca's pick with its reason, what the selected position
  * does, the estimates, what it gives up below the pick (one sentence, the full list in a fold), the History per
  * position, the models a person set, the "What … does" fold and one "Start requirements". With shaperSmallRuns the Size
- * row adds the runs at Worca's pick (`careRunCount`) and the reason drops its "about N requirements" clause.
+ * row adds the runs at Worca's pick (`careRunCount`) and the reason drops its "about N requirements" clause; the care
+ * row is then the Effort line's picker (`effort-line.mjs`), with Worca's reason in its tooltip and no visible reason line.
  * `deps` = the step card's (`title`, `chip`, `submit`) plus `onPick`.
  * @returns {{el: HTMLElement, render: (panel: HTMLElement) => void, collect: () => object, setErrors: (errors: object[]) => void}}
  */
 export function renderCareStart(doc, pq, deps = {}) {
   const start = (pq && pq.care) || {};
-  const pick = start.pick && CARE_POSITIONS.includes(start.pick.position) ? start.pick.position : 'balanced';
+  const worcaPick = start.pick && CARE_POSITIONS.includes(start.pick.position) ? start.pick.position : null;
+  const pick = worcaPick ?? 'balanced';
   const names = start.names || {};
   const positions = start.positions || {};
   const history = start.history || {};
   let sel = pick;
   const el = doc.createElement('div');
   el.className = 'care-start';
-  el.appendChild(stepHead(doc, deps.title || 'Your turn: how much care?', deps.chip || 'Start'));
-  const kv = buildFacts(doc, CARE_ROWS);
+  // Slice 9 (D7): a marked run with the flag on (`describe`) words its head and foot from the shared description.
+  const desc = deps.describe === true ? describeStop(careStepStop(pq), { plain: deps.plain === true }) : null;
+  el.appendChild(stepHead(doc, desc ? desc.title : deps.title || (effortOn(doc) ? 'Your turn: pick the effort' : 'Your turn: how much care?'), deps.chip || 'Start'));
+  const kv = buildFacts(doc, CARE_ROWS.map(([k, l]) => [k, k === 'care' ? careWord(doc) : l]));
   const value = (key) => factRow(kv, key).querySelector('.rd-kv-v');
   const careKey = factRow(kv, 'care').querySelector('.rd-kv-k');
   careKey.id = `care-k-${++careSeq}`;
@@ -297,10 +305,25 @@ export function renderCareStart(doc, pq, deps = {}) {
   const reason = start.pick && start.pick.reason ? start.pick.reason : '';
 
   const err = errLine(doc);
-  const seg = segmented({ doc, readonly: false }, CARE_POSITIONS.map((p) => ({ value: p, label: CARE_LABELS[p] })), pick,
-    (p) => { sel = p; paint(); if (deps.onPick) deps.onPick(p); }, { idBase: `${careKey.id}-seg`, labelledBy: careKey.id });
-  const pickBtn = seg.children[CARE_POSITIONS.indexOf(pick)];
-  value('care').append(stackOf(doc, [seg, capOf(doc, smallRuns ? reason.replace(/, about \d+ requirements\b|\babout \d+ requirements(?:, | )/, '') : reason), err]));
+  const shownReason = smallRuns ? reason.replace(/, about \d+ requirements\b|\babout \d+ requirements(?:, | )/, '') : reason;
+  const onPick = (p) => { sel = p; paint(); if (picker) picker.update(lineModel()); if (deps.onPick) deps.onPick(p); };
+  // shaperSmallRuns: the Effort line's picker, Worca's reason in its tooltip. Flag off: today's three-way control and
+  // its visible reason line, also for a feature started with the flag.
+  let picker = null;
+  let pickBtn = null;
+  const lineModel = () => effortLineModel({ chosen: sel, pick: worcaPick, reason: shownReason,
+    estimates: Object.fromEntries(CARE_POSITIONS.map((p) => [p, (positions[p] && positions[p].estimate) || null])),
+    runs: smallRuns ? Object.fromEntries(CARE_POSITIONS.map((p) => [p, careRunCount(facts.requirements, p)])) : null });
+  if (effortOn(doc)) {
+    picker = renderEffortPicker(doc, lineModel(), { labelledBy: careKey.id, onPick });
+    if (worcaPick) pickBtn = picker.el.querySelector(`[role="radio"][data-position="${worcaPick}"]`);
+    value('care').append(stackOf(doc, [picker.el, err]));
+  } else {
+    const seg = segmented({ doc, readonly: false }, CARE_POSITIONS.map((p) => ({ value: p, label: CARE_LABELS[p] })), pick,
+      onPick, { idBase: `${careKey.id}-seg`, labelledBy: careKey.id });
+    pickBtn = seg.children[CARE_POSITIONS.indexOf(pick)];
+    value('care').append(stackOf(doc, [seg, capOf(doc, shownReason), err]));
+  }
 
   const foldBtn = doc.createElement('button');
   foldBtn.type = 'button';
@@ -346,10 +369,12 @@ export function renderCareStart(doc, pq, deps = {}) {
       cap.textContent = ` ${start.size ? 'the whole build, from recorded step costs' : 'one run, from recorded step costs'}`;
       est.replaceChildren(stackOf(doc, [stackOf(doc, [...parts, cap]), ...(start.estimateCap ? [capOf(doc, start.estimateCap)] : [])]));
     }
-    const gives = careGivesUp(sel, pick, names);
-    if (gives.length) { givesText.textContent = careGivesUpSentence(sel, pick) || gives[0]; givesFold.update(gives); }
+    // The Effort line with no pick (D10): nothing to give up against, so no Gives up row.
+    const against = picker ? worcaPick : pick;
+    const gives = careGivesUp(sel, against, names);
+    if (gives.length) { givesText.textContent = careGivesUpSentence(sel, against) || gives[0]; givesFold.update(gives); }
     value('gives').replaceChildren(...(gives.length ? [givesBlock] : []));
-    if (gives.length) delete pickBtn.dataset.preset; else if (sel === pick) pickBtn.dataset.preset = '1';
+    if (pickBtn) { if (gives.length) delete pickBtn.dataset.preset; else if (sel === pick) pickBtn.dataset.preset = '1'; }
     const hist = CARE_POSITIONS.map((p) => history[p] || { enough: false, line: `${CARE_LABELS[p]}: ${NOT_ENOUGH}` });
     value('history').replaceChildren(hist.every((x) => !x.enough)
       ? lineOf(doc, `Quality figures per position: ${NOT_ENOUGH}`) : stackOf(doc, hist.map((x) => lineOf(doc, x.line))));
@@ -367,13 +392,22 @@ export function renderCareStart(doc, pq, deps = {}) {
   let go = null;
   const send = stepSender({ ...deps, doc, submit: (payload) => {
     go.disabled = true;
-    return Promise.resolve().then(() => deps.submit(payload)).finally(() => { go.disabled = false; });
+    if (picker) picker.setBusy(true);
+    return new Promise((resolve) => resolve(deps.submit(payload))).finally(() => { go.disabled = false; if (picker) picker.setBusy(false); });
   } }, err);
-  go = ownButton(doc, 'btn-sm btn-primary care-go', 'Start requirements', () => send({ care: { position: sel } }));
-  const foot = doc.createElement('div');
-  foot.className = 'qpanel-foot plan-actions';
-  foot.appendChild(go);
-  el.appendChild(foot);
+  if (desc) {
+    const row = renderStopActions(doc, desc, { onMain: () => send({ care: { position: sel } }) });
+    row.classList.add('qpanel-foot');
+    go = row.querySelector('.stopa-main');
+    go.classList.add('care-go');
+    el.appendChild(row);
+  } else {
+    go = ownButton(doc, 'btn-sm btn-primary care-go', 'Start requirements', () => send({ care: { position: sel } }));
+    const foot = doc.createElement('div');
+    foot.className = 'qpanel-foot plan-actions';
+    foot.appendChild(go);
+    el.appendChild(foot);
+  }
   return {
     el,
     render: (panel) => panel.appendChild(el),

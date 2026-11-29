@@ -2,6 +2,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
 import { readFileSync } from 'node:fs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
@@ -809,6 +810,7 @@ test('Ready panel: the six checks, n of 6, Start disabled until Ready, start-any
   assert.match(panel().textContent, /Nothing is built until you start it\./);
   const start = () => panel().querySelector('[data-ui="start"]');
   assert.equal(start().textContent, 'Start in Worca');
+  assertRunIcon(start(), 'Start in Worca');
   assert.equal(start().disabled, true);
   assert.equal(panel().querySelector('[data-ui="start-anyway"]'), null);
   fakeApi({ ...BASE, 'GET /api/requirements/4': { feature: feature({ readiness: readiness({ overridable: true }) }), turns: [] } });
@@ -998,6 +1000,8 @@ test('Ready to build: the sentence, the chips, Change reveals the workflow and b
   assert.equal(card().querySelector('p').textContent, 'All 6 checks pass. Starting saves this spec as version 1 and starts a run on shop with it as the task. The run plans, builds and reviews; its cost counts toward your limit like any run.');
   assert.equal(card().querySelector('p b').textContent, 'shop');
   assert.deepEqual(chipsOf(card()), ['Workflow · Auto', 'Branch from · default']);
+  assertRunIcon(card().querySelector('[data-ui="start-go"]'), 'Start in Worca');
+  assertNoRunIcon(card().querySelector('[data-ui="build-change"]'));
   const go = card().querySelector('[data-ui="start-go"]');
   assert.ok(go.classList.contains('btn-primary'));
   assert.equal(go.textContent, 'Start in Worca');
@@ -1598,6 +1602,7 @@ test('Started: the runs card (newest first), the total, Start again with the nex
   const rows = [...card().querySelectorAll('.req-run-row')];
   assert.equal(rows.length, 2);
   assert.equal(rows[0].tagName, 'A');
+  assertRunIcon(card().querySelector('[data-ui="start-again"]'), 'Start again with v3');
   assert.equal(rows[0].getAttribute('href'), '#running/r2');
   assert.equal(rows[0].querySelector('.pill-run').textContent, 'Implement');
   const label = rows[0].querySelector('.req-run-label');
