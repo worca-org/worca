@@ -2059,11 +2059,13 @@ function splitRoute(target) {
 // broadcasts every run to every socket). Each event carries its own runId; we
 // fan it out to the matching per-run model.
 // ---------------------------------------------------------------------------
+// Frames after which the app re-reads lists without a `*-changed` name: a (re)connect, a flag change, git found or lost.
+const DEDUP_RESET_FRAMES = new Set(['hello', 'flags', 'git']);
 function handleServerMessage(msg) {
   if (!msg || !msg.type) return;
   // Something changed on the server (projects, workspaces, settings, …): a list re-read now must not join a request
   // asked before the change (fetch-dedup.mjs).
-  if (/-changed$/.test(msg.type)) { try { window.fetch?.dedupInvalidate?.(); } catch { /* not wrapped */ } }
+  if (/-changed$/.test(msg.type) || DEDUP_RESET_FRAMES.has(msg.type)) { try { window.fetch?.dedupInvalidate?.(); } catch { /* not wrapped */ } }
 
   if (msg.type === 'hello') {
     worca.onServerMessage('hello');   // a reconnect refetches the level (also after a failed load)

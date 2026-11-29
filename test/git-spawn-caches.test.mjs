@@ -280,3 +280,43 @@ test('refSnapshot: a bare repository nested in a work tree watches its own refs'
     assert.equal(await withRefSnapshot(() => branchExists(bare, 'feat')), true, 'the bare repo\'s own refs changed');
   } finally { gitInfoTesting.setRefRacyMs(prev); gitInfoTesting.reset(); }
 });
+
+test('a folder reached through a symlink into a repository subfolder is in that repository (git walks the real path)', { skip: process.platform === 'win32' ? 'POSIX symlinks' : false }, async () => {
+  const { symlinkSync } = await import('node:fs');
+  const repo = tmp(); git(repo, 'init', '-q', '-b', 'main'); commit(repo);
+  const app = join(repo, 'packages', 'app'); mkdirSync(app, { recursive: true });
+  const links = tmp(); const link = join(links, 'app');
+  symlinkSync(app, link);
+  assert.notEqual(gitMarker(link), '');
+  assert.equal(noRepoFrom(link), false);
+  assert.equal(isGitRepo(link), true);
+  // The root itself is what dev answers too (git's relative --git-common-dir read against the spelled path); this
+  // test pins only that the primed answer is the sync one and needs no git call.
+  const root = canonicalProjectRoot(link);
+  _isGitRepoTesting.reset(); _resetCanonicalRootCache();
+  await primeGitRepoFacts([link]);
+  const calls = await gitCalls(() => { assert.equal(isGitRepo(link), true); assert.equal(canonicalProjectRoot(link), root); });
+  assert.deepEqual(calls, []);
+  gitInfoTesting.reset();
+  const prev = gitInfoTesting.setRefRacyMs(0);
+  try {
+    assert.equal(await withRefSnapshot(() => branchExists(link, 'feat')), false);
+    git(repo, 'branch', 'feat');
+    assert.equal(await withRefSnapshot(() => branchExists(link, 'feat')), true, 'the real repository\'s refs are the ones watched');
+  } finally { gitInfoTesting.setRefRacyMs(prev); gitInfoTesting.reset(); }
+});
+
+test('primeGitRepoFacts: concurrent cold calls for one folder share one git call', async () => {
+  const repo = tmp(); git(repo, 'init', '-q');
+  const calls = await gitCalls(() => Promise.all([primeGitRepoFacts([repo]), primeGitRepoFacts([repo]), primeGitRepoFacts([repo])]));
+  assert.equal(calls.length, 1);
+});
+
+test('isGitRepo: git that could not start is not remembered as "no"', async () => {
+  const repo = tmp(); git(repo, 'init', '-q');
+  const orig = cp.execFileSync;
+  cp.execFileSync = () => { throw Object.assign(new Error('spawnSync git EAGAIN'), { code: 'EAGAIN', status: null }); };
+  syncBuiltinESMExports();
+  try { assert.equal(isGitRepo(repo), false); } finally { cp.execFileSync = orig; syncBuiltinESMExports(); }
+  assert.equal(isGitRepo(repo), true, 'asked again');
+});

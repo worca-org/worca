@@ -119,12 +119,17 @@ export function isGitRepo(p) {
   const hit = _isGitRepoCache.get(dir);
   if (hit && hit.marker === marker && (hit.ok ? gitMarkerTargetOk(marker) : Date.now() - hit.at < IS_GIT_NO_MS)) return hit.ok;
   let ok;
+  let answered = true;
   _isGitRepoSpawns += 1;
   try {
     execFileSync('git', ['rev-parse', '--is-inside-work-tree'],
       { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     ok = true;
-  } catch { ok = false; }
+  } catch (err) {
+    ok = false;
+    answered = typeof err?.status === 'number';   // git exited saying no; a spawn failure (EAGAIN) is remembered not at all
+  }
+  if (!answered) { _isGitRepoCache.delete(dir); return false; }
   if (_isGitRepoCache.size >= IS_GIT_REPO_MAX && !_isGitRepoCache.has(dir)) _isGitRepoCache.delete(_isGitRepoCache.keys().next().value);
   _isGitRepoCache.set(dir, { marker, ok, at: Date.now() });
   return ok;

@@ -28,6 +28,15 @@ export function _resetCanonicalRootCache() { _rootCache.clear(); }
 // too: git discovers it there. '' = git would find no repository from dir (no process needed to
 // tell), unless the env names one (GIT_DIR / GIT_WORK_TREE: see noRepoFrom).
 export function gitMarker(dir) {
+  const lexical = markerWalk(dir);
+  if (lexical) return lexical;
+  // git walks up from the PHYSICAL cwd: a folder reached through a symlink (links/app -> repo/packages/app) is in the
+  // repository above the link's target, which the walk over the spelled path never meets.
+  let real;
+  try { real = realpathSync.native(dir); } catch { return ''; }
+  return real === dir ? '' : markerWalk(real);
+}
+function markerWalk(dir) {
   for (let p = dir; ;) {
     try {
       const st = statSync(join(p, '.git'));
@@ -72,6 +81,14 @@ export function noRepoFrom(dir, marker = gitMarker(resolve(dir)), env = process.
   return marker === '' && !env.GIT_DIR && !env.GIT_WORK_TREE;
 }
 
+// The common dir the memo re-checks on each hit. git prints a relative --git-common-dir against the PHYSICAL cwd, so
+// for a folder reached through a symlink `commonAbs` (resolved against the spelled path, which the root answer keeps
+// as before) can name nothing; the check then uses the real folder, or the memo would miss on every call.
+function commonOnDisk(dir, common, commonAbs) {
+  if (isAbsolute(common) || existsSync(commonAbs)) return commonAbs;
+  try { return resolve(realpathSync.native(dir), common); } catch { return commonAbs; }
+}
+
 /** Absolute path to the canonical main-repo root for `projectDir`. Memoized while the nearest
  *  .git marker is unchanged (workspaces.mjs assertUniqueSet resolves every member of every
  *  workspace on each write); the non-git fallback is never cached — a dir can become a repo —
@@ -94,7 +111,7 @@ export function canonicalProjectRoot(projectDir) {
       const root = dirname(commonAbs); // parent of the .git dir
       let out;
       try { out = realpathSync(root); } catch { out = resolve(root); }
-      if (marker) _rootCache.set(dir, { root: out, marker, common: commonAbs });
+      if (marker) _rootCache.set(dir, { root: out, marker, common: commonOnDisk(dir, common, commonAbs) });
       else _rootCache.delete(dir);
       return out;
     }
@@ -113,8 +130,18 @@ export function canonicalProjectRoot(projectDir) {
  * null when git gave no answer (not asked: no repository above, git missing; or it timed out or could not start).
  * Never rejects.
  */
-export async function primeGitFacts(projectDir) {
+export function primeGitFacts(projectDir) {
+  // One git call per folder at a time: requests that arrive together cold (two tabs, onboarding with run defaults)
+  // share it.
   const dir = resolve(projectDir);
+  const running = _primeInflight.get(dir);
+  if (running) return running;
+  const p = primeGitFactsNow(dir).finally(() => { if (_primeInflight.get(dir) === p) _primeInflight.delete(dir); });
+  _primeInflight.set(dir, p);
+  return p;
+}
+const _primeInflight = new Map();   // resolve(dir) -> the primeGitFactsNow promise running for it
+async function primeGitFactsNow(dir) {
   const marker = gitMarker(dir);
   if (noRepoFrom(dir, marker) || !gitAvailable()) return null;
   const out = await new Promise((done) => {
@@ -132,7 +159,7 @@ export async function primeGitFacts(projectDir) {
     const commonAbs = isAbsolute(common) ? common : resolve(dir, common);
     let root;
     try { root = realpathSync(dirname(commonAbs)); } catch { root = resolve(dirname(commonAbs)); }
-    _rootCache.set(dir, { root, marker, common: commonAbs });
+    _rootCache.set(dir, { root, marker, common: commonOnDisk(dir, common, commonAbs) });
   }
   return { marker, ok: true };
 }

@@ -347,7 +347,7 @@ export async function guardedGitEnv(cwd, { env = process.env, hooks = false, tim
   // before. Only a call without a smaller budget joins (the running listing is bounded by the first caller's).
   const shared = key && inflight.get(key);
   if (shared && !(timeout > 0 && timeout < shared.timeout)) {
-    await shared.promise;
+    await shared.promise.catch(() => {});   // its failure is its caller's: this call lists on its own below
     const now = memoGet(key);
     if (now) { joined += 1; return finish(cwd, env, { hooks }, { list: now }); }
   }

@@ -9,7 +9,7 @@
 import { spawn } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdtemp, mkdir, writeFile, rm, readFile, copyFile, rename, stat } from 'node:fs/promises';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, isAbsolute, dirname, resolve, resolve as resolvePath } from 'node:path';
 import { githubEnv, credentialEnv } from './github-credentials.mjs';
@@ -438,7 +438,9 @@ let refReads = 0;                 // for-each-ref listings actually run (tests)
 /** The common git dir of the repository holding `dir` (spawn-free: the .git walk, gitdir pointer, commondir), or null. */
 function commonGitDir(dir) {
   try {
-    for (let top = resolvePath(dir); ;) {
+    // From the physical folder, as git discovers (a project reached through a symlink belongs to the repository above
+    // the link's target).
+    for (let top = realpathSync.native(resolvePath(dir)); ;) {
       const dotGit = join(top, '.git');
       if (existsSync(dotGit)) {
         let gitDir = dotGit;
