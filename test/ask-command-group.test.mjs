@@ -1,7 +1,7 @@
 // test/ask-command-group.test.mjs — command summaries (#911): which chat command cards join one card, and the head.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { commandRuns, fmtCmdDur, groupHead, groupHeadParts, groupOpen, isFailed } from '../ui/public/ask-command-group.mjs';
+import { commandRuns, commandStacks, fmtCmdDur, groupHead, groupHeadParts, groupOpen, isFailed } from '../ui/public/ask-command-group.mjs';
 
 test('commandRuns: consecutive commands with a blank piece between them join; text or a non-command breaks a run', () => {
   // pieces[i] is the text BEFORE card i (pieces[0] before the first card)
@@ -9,6 +9,16 @@ test('commandRuns: consecutive commands with a blank piece between them join; te
   assert.deepEqual(commandRuns([true, true, true], ['', '', 'Both rendered.', '']), [[0, 1]]);
   assert.deepEqual(commandRuns([true, false, true], ['', '', '', '']), []);
   assert.deepEqual(commandRuns([true], ['', '']), []);
+});
+
+test('commandStacks: singles and joined stacks; text or a non-command breaks a stack; commandRuns is unchanged', () => {
+  assert.deepEqual(commandStacks([true], ['', '']), [[0, 0]]);
+  assert.deepEqual(commandStacks([true, true, true], ['Sync first.', '', '\n\n', '']), [[0, 2]]);
+  assert.deepEqual(commandStacks([true, true, true], ['', '', 'Both rendered.', '']), [[0, 1], [2, 2]]);
+  assert.deepEqual(commandStacks([true, false, true], ['', '', '', '']), [[0, 0], [2, 2]]);
+  assert.deepEqual(commandStacks([false, false], ['', '', '']), []);
+  assert.deepEqual(commandStacks([], ['']), []);
+  assert.deepEqual(commandRuns([true, true, true], ['', '', 'Both rendered.', '']), [[0, 1]]);
 });
 
 test('fmtCmdDur: one decimal under 10 s, run-card durations from 10 s', () => {

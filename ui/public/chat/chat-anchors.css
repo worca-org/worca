@@ -1,0 +1,36 @@
+/* ---------- Chat: anchor track ---------- */
+/* A slim strip beside the conversation's text column (chat/anchors.mjs sets its left, top and height): a hairline, a
+   band for the part on screen, and one tick per anchor, placed by where it sits in the transcript. The ticks show
+   only while the track is in use. */
+.chat-anchors{position:absolute;width:20px;}
+.chat-anchors[hidden]{display:none;}
+.chat-anchors-line{position:absolute;top:0;bottom:0;left:0;right:0;width:1px;margin:0 auto;background:var(--line-2);}
+.chat-anchors-band{position:absolute;left:0;right:0;width:3px;margin:0 auto;border-radius:var(--r-xs);background:var(--ink-3);opacity:.5;}
+.chat-anchors-ticks{position:absolute;inset:0;}
+.chat-anchor{position:absolute;left:0;width:20px;height:10px;margin:-4px 0 0;padding:0;border:0;border-radius:var(--r-xs);background:transparent;cursor:pointer;opacity:0;transition:opacity .12s;}
+.chat-anchors:hover .chat-anchor,.chat-anchors:focus-within .chat-anchor{opacity:1;}
+.chat-anchor::before{content:"";position:absolute;top:4px;left:0;right:0;width:14px;height:2px;margin:0 auto;}
+.chat-anchor[data-tone="you"]::before{width:7px;background:var(--ink-3);}
+.chat-anchor[data-tone="wait"]::before{background:var(--amber);}
+.chat-anchor[data-tone="fail"]::before{background:var(--red);}
+.chat-anchor[data-tone="ok"]::before{background:var(--ink);}
+.chat-anchor[data-tone="other"]::before{background:var(--ink-2);}
+.chat-anchor:hover::before,.chat-anchor:focus-visible::before{width:20px;}
+/* The hover and focus card: the .pp-pop popover, narrowed. Not laid out at rest (the tooltip rule). */
+.chat-anchor-card{display:none;gap:2px;width:auto;max-width:260px;padding:8px 12px;pointer-events:none;}
+.chat-anchor-card.is-open{display:flex;}
+.chat-anchor-head{display:flex;align-items:center;gap:8px;min-width:0;}
+.chat-anchor-head > .status-dot{flex:none;}
+.chat-anchor-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 13px var(--sans);}
+.chat-anchor-line{font:400 12px var(--sans);color:var(--ink-2);}
+/* A jump rings its target and fades. The selectors outrank the chat's no-animation rule for cards. */
+.chat-convo .ask-msg .chat-anchor-hit,.chat-convo .ask-msg.chat-anchor-hit{box-shadow:0 0 0 2px var(--line-2);animation:chat-anchor-hit 1.2s ease-in forwards;}
+.chat-convo .ask-msg.chat-anchor-hit{border-radius:var(--r-card);}
+@keyframes chat-anchor-hit{from{box-shadow:0 0 0 2px var(--line-2);}to{box-shadow:0 0 0 2px transparent;}}
+@media (max-width:760px){
+  .chat-anchors{display:none;}
+}
+@media (prefers-reduced-motion:reduce){
+  .chat-anchor{transition:none;}
+  .chat-anchor-card,.chat-convo .ask-msg .chat-anchor-hit,.chat-convo .ask-msg.chat-anchor-hit{animation:none;}
+}

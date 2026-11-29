@@ -3,19 +3,22 @@
 import { fmtDur } from './graph/run-decor.mjs';
 
 /** `isCommand[i]`: card i is a command card. `pieces`: the answer cut at each card (pieces[i] is the text before card i,
- *  as answerPieces returns it). Returns [start, end] index ranges of 2+ consecutive command cards with only blank
- *  text between them. */
-export function commandRuns(isCommand, pieces) {
-  const runs = [];
-  let start = -1;
+ *  as answerPieces returns it). Returns [start, end] index ranges of consecutive command cards with only blank text
+ *  between them, single commands included. */
+export function commandStacks(isCommand, pieces) {
+  const stacks = [];
   for (let i = 0; i < isCommand.length; i += 1) {
-    const joins = start >= 0 && isCommand[i] && !String(pieces[i] || '').trim();
-    if (joins) continue;
-    if (start >= 0 && i - 1 > start) runs.push([start, i - 1]);
-    start = isCommand[i] ? i : -1;
+    if (!isCommand[i]) continue;
+    const last = stacks[stacks.length - 1];
+    if (last && last[1] === i - 1 && !String(pieces[i] || '').trim()) last[1] = i;
+    else stacks.push([i, i]);
   }
-  if (start >= 0 && isCommand.length - 1 > start) runs.push([start, isCommand.length - 1]);
-  return runs;
+  return stacks;
+}
+
+/** The stacks of 2+ commands: the ones that share one card. */
+export function commandRuns(isCommand, pieces) {
+  return commandStacks(isCommand, pieces).filter(([start, end]) => end > start);
 }
 
 /** `1.4s` under 10 s, else the run cards' `38s` / `2m 10s`. */
