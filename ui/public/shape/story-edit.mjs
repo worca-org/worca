@@ -35,16 +35,51 @@ export async function postStoryEdit(pipelineId, body, { fetchImpl = fetch } = {}
 
 const views = new Map();   // pipeline id → its view state, for this page's life
 
-const fresh = () => ({ pending: null, field: null, busy: null, wired: [] });
+const fresh = () => ({ pending: null, field: null, busy: null, focus: null, wired: [] });
 
 /** The view state of a pipeline's Story (a throwaway one with no pipeline): `pending` `{ revision, target, status,
- *  card }`, `pick`, `storyOpen`, `estimateOpen`, `field` `{ id, draft, focused }`, `busy`, and `wired` (the wirings on
- *  the page: the same run can be drawn on more than one surface). */
+ *  card }`, `pick`, `storyOpen`, `estimateOpen`, `field` `{ id, draft, focused }`, `busy`, `focus` (the storyFocusKey
+ *  of the focused control, which a repaint focuses again), and `wired` (the wirings on the page: the same run can be
+ *  drawn on more than one surface). */
 export function storyViewState(pipelineId) {
   if (!pipelineId) return fresh();
   let vs = views.get(pipelineId);
   if (!vs) { vs = fresh(); views.set(pipelineId, vs); }
   return vs;
+}
+
+const PART_ROW = '.care-story .rd-kv-row[data-fact]';
+
+/** The key of a first step control `target` inside the card `root` (`.care-start`), which a repaint can find again:
+ *  'go', 'radio:{position}', 'estimate-fold', 'story-head', 'fill', 'pencil:{id}' or 'x:{id}'; null for anything else. */
+export function storyFocusKey(root, target) {
+  if (!root || !target || target === root || typeof target.matches !== 'function' || !root.contains(target)) return null;
+  if (target.matches('.care-go')) return 'go';
+  if (target.matches('[role="radio"][data-position]')) return `radio:${target.dataset.position}`;
+  if (target.matches('button.care-fold')) return 'estimate-fold';
+  if (target.matches('.care-story button.plan-check-line')) return 'story-head';
+  if (target.matches('button.care-story-fill')) return 'fill';
+  const row = target.matches('button') ? target.closest(PART_ROW) : null;
+  if (row && root.contains(row)) {
+    const at = [...row.querySelectorAll('button')].indexOf(target);
+    if (at === 0) return `pencil:${row.dataset.fact}`;
+    if (at === 1) return `x:${row.dataset.fact}`;
+  }
+  return null;
+}
+
+/** The control of `key` (storyFocusKey) inside the card `root`, or null when that card has none. */
+export function storyFocusTarget(root, key) {
+  if (!root || typeof key !== 'string') return null;
+  if (key === 'go') return root.querySelector('.care-go');
+  if (key === 'estimate-fold') return root.querySelector('button.care-fold');
+  if (key === 'story-head') return root.querySelector('.care-story button.plan-check-line');
+  if (key === 'fill') return root.querySelector('button.care-story-fill');
+  const m = /^(radio|pencil|x):(\w+)$/.exec(key);
+  if (!m) return null;
+  if (m[1] === 'radio') return root.querySelector(`[role="radio"][data-position="${m[2]}"]`);
+  const row = [...root.querySelectorAll(PART_ROW)].find((r) => r.dataset.fact === m[2]);
+  return row?.querySelectorAll('button')[m[1] === 'pencil' ? 0 : 1] || null;
 }
 
 /**
@@ -191,7 +226,8 @@ export function wireStoryEdits(doc, el, story, { pipelineId = null, send = postS
   if (kept && partOf(kept.id)) openField(kept.id, { draft: kept.draft, focus: false });
   else vs.field = null;
   if (kept && vs.field) vs.field.focused = kept.focused;
-  if (vs.busy === 'fill') setBusy(true);
+  // A fill in flight survives the repaint its sizing frame causes: the rebuilt fold says it fills again.
+  if (vs.busy === 'fill') { setBusy(true); say(FILLING); }
 
   const controlOf = (acted) => {
     if (!acted) return null;

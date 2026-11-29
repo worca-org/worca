@@ -8,6 +8,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { JSDOM } from 'jsdom';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -21,6 +22,9 @@ import * as STORY_READ from '../src/core/shape/story-read.mjs';
 import { recordCostDelta } from '../src/core/cost-budget.mjs';
 import { _setGuideCheckForTest, allowGuideCall, quotePromptText } from '../src/core/prompt-check/grade.mjs';
 import { GUIDE_CHECK_IDS, GUIDE_CHECK_LABELS } from '../src/shared/prompt-check/assessment.mjs';
+import { careFactsOf, worcaCarePick } from '../src/shared/shape/feature-record.mjs';
+import { storyFillPrompt } from '../src/core/shape/story-fill.mjs';
+import { renderCareStart } from '../ui/public/shape/proposal.mjs';
 
 useTempHome(after);
 
@@ -813,18 +817,29 @@ test('with the flag turned off, a first step rebuilt on a resume reads the run\'
 
 // ── Edits on the open first step: change, remove and Fill in again ──────────────────────────────────────────────────
 const MESSAGE_FILL = { proposals: { who: 'Quokkaprop reviewers', limits: '  ' } };
-/** A runner whose first call is the read (REPLY) and whose later calls are fills: `fillReply`, or held when `hold`. */
-function reader({ fillReply = MESSAGE_FILL, hold = false, extra = {} } = {}) {
+/** A runner whose first call is the read (REPLY) and whose later calls are fills: `fillReply`, or held when `hold`.
+ *  `replies` answers the calls after the read in order (past its end the defaults apply): `{ reply }` or `{ fail: true }`,
+ *  held until `release(i)` (i counts from 0 after the read; no i releases all) when `hold`, ignoring the call's signal
+ *  when `deaf`. */
+function reader({ fillReply = MESSAGE_FILL, hold = false, extra = {}, replies = [] } = {}) {
   const calls = [];
-  const gates = [];
-  const r = { calls, release: () => { for (const open of gates.splice(0)) open(); } };
+  const gates = new Map();
+  const r = {
+    calls,
+    release: (i) => { for (const [at, open] of [...gates]) if (i === undefined || i === at) { gates.delete(at); open(); } },
+  };
   _setGuideCheckForTest({ pickModel, ...extra, run: (o) => {
     calls.push(o);
     if (calls.length === 1) return Promise.resolve({ text: JSON.stringify(REPLY) });
-    if (!hold) return Promise.resolve({ text: JSON.stringify(fillReply) });
+    const at = calls.length - 2;
+    const next = replies[at] || { reply: fillReply, hold };
+    const settle = (resolve, reject) => (next.fail ? reject(new Error(`Vexilloerr: ${MESSAGE}`))
+      : resolve({ text: JSON.stringify(next.reply) }));
+    if (!next.hold) return new Promise(settle);
     return new Promise((resolve, reject) => {
-      const safety = setTimeout(() => resolve({ text: JSON.stringify(fillReply) }), 15000);
-      gates.push(() => { clearTimeout(safety); resolve({ text: JSON.stringify(fillReply) }); });
+      const safety = setTimeout(() => settle(resolve, reject), 15000);
+      gates.set(at, () => { clearTimeout(safety); settle(resolve, reject); });
+      if (next.deaf) return;
       o.signal?.addEventListener('abort', () => {
         clearTimeout(safety);
         reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
@@ -841,10 +856,10 @@ async function openStory(t, opts = {}) {
   assert.deepEqual(h.cares[0].care.story, STORY, 'the read story is on the open step');
   return h;
 }
-/** The engine's edit, failing by name while it is missing. */
-async function apply(h, base, edit) {
+/** The engine's edit, failing by name while it is missing. With the sent `text` a change or removal sizes again. */
+async function apply(h, base, edit, text) {
   assert.equal(typeof h.orch.applyStoryEdit, 'function', 'the orchestrator has applyStoryEdit');
-  return h.orch.applyStoryEdit({ base, edit });
+  return h.orch.applyStoryEdit({ base, edit, text });
 }
 async function fillAgain(h, base, text = MESSAGE) {
   assert.equal(typeof h.orch.fillStoryEdit, 'function', 'the orchestrator has fillStoryEdit');
@@ -967,7 +982,7 @@ test('R-qa-5: Fill in again makes one call for the open parts, fills one of two,
   const want = { ...STORY, revision: 3, parts: [STORY.parts[1], { id: 'who', label: plain('who'), text: 'Quokkaprop reviewers', by: 'refiner' }] };
   assert.deepEqual(out.story, want);
   assert.deepEqual(statsOf(pidOf(h)).story, want);
-  assert.deepEqual(repaints(h).map((q) => q.version), [2, 3]);
+  assert.deepEqual(repaints(h).map((q) => q.version), [2, '2.1', 3], 'the removal, the fill\'s sizing frame, the fill');
   assert.deepEqual(refinerLines(h).map((e) => e.text), ['Refiner: story with 2 parts, 1 open', 'Refiner: filled 1 of 2 open parts']);
   assert.doesNotMatch(JSON.stringify(h.logs), MARKERS, 'the run log holds no message or proposal');
   assert.doesNotMatch(auditOf(pidOf(h)).join('\n'), MARKERS, 'nor the audit trail');
@@ -983,10 +998,27 @@ test('R-arch-11: Fill in again works with the starter\'s switch off', { timeout:
   assert.equal(model.calls.length, 2);
 });
 
+/** A fill that took the call slot and wrote nothing: the stored record and the open ask are as before, and exactly two
+ *  frames were sent, the sizing one and one without \`sizing\`, with the two \`versions\`. */
+async function sizingOnly(h, act, code, versions) {
+  const stats = statsOf(pidOf(h));
+  const sent = h.asked.length;
+  const open = h.orch.pendingQuestion;
+  const out = await act();
+  assert.deepEqual([out.ok, out.code], [false, code]);
+  assert.deepEqual(statsOf(pidOf(h)), stats, `${code}: shape_stats`);
+  const frames = h.asked.slice(sent);
+  assert.deepEqual(frames.map((q) => [q.version, q.care.sizing === true]), [[versions[0], true], [versions[1], false]], `${code}: the frames`);
+  assert.equal(Object.hasOwn(frames[1].care, 'sizing'), false, `${code}: no sizing key`);
+  assert.deepEqual(frames[1].care.story, stats.story, `${code}: the story as it is`);
+  assert.equal(h.orch.pendingQuestion, open, `${code}: the open ask`);
+  return out;
+}
+
 test('a refused or empty fill leaves the story and the step as they are, and says why in one log line', { timeout: 60000 }, async (t) => {
   const model = reader({ fillReply: { proposals: {} } });
   const h = await openStory(t);
-  const nothing = await unchanged(h, () => fillAgain(h, 1), 'STORY_NOTHING_FILLED');
+  const nothing = await sizingOnly(h, () => fillAgain(h, 1), 'STORY_NOTHING_FILLED', ['1.1', '1.2']);
   assert.equal(nothing.story, undefined);
   assert.equal(model.calls.length, 2);
   assert.match(refinerLines(h).at(-1).text, /^Refiner: filled 0 of 1 open parts?$/);
@@ -995,24 +1027,30 @@ test('a refused or empty fill leaves the story and the step as they are, and say
   // The rate is the run starter's: with it spent the fill is refused.
   _setGuideCheckForTest({ pickModel, ratePerMin: 1, run: async () => { throw new Error('never called'); } });
   assert.equal(allowGuideCall('ana'), true);
-  const refused = await unchanged(h, () => fillAgain(h, 1), 'STORY_FILL_REFUSED');
+  const refused = await sizingOnly(h, () => fillAgain(h, 1), 'STORY_FILL_REFUSED', ['1.3', '1.4']);
   assert.equal(refused.reason, 'rate limited');
   assert.equal(refinerLines(h).at(-1).text, 'Refiner: no fill (rate limited)');
 });
 
 test('R-arch-10: a removal during a slow fill drops the fill\'s proposals as stale', { timeout: 60000 }, async (t) => {
-  const model = reader({ hold: true });
+  const model = reader({ replies: [{ reply: MESSAGE_FILL, hold: true, deaf: true }, { reply: { proposals: {}, size: 'medium' } }] });
+  t.after(() => model.release());
   const h = await openStory(t);
   assert.equal(typeof h.orch.fillStoryEdit, 'function', 'the orchestrator has fillStoryEdit');
   const filling = fillAgain(h, 1);
   filling.catch(() => {});
   await waitFor(() => model.calls.length === 2, 5000);
-  assert.equal((await apply(h, 1, { kind: 'remove', id: 'who' })).ok, true);
-  model.release();
+  assert.equal((await apply(h, 1, { kind: 'remove', id: 'who' }, MESSAGE)).ok, true);
   const out = await filling;
   assert.deepEqual([out.ok, out.code], [false, 'STORY_STALE']);
-  assert.deepEqual(statsOf(pidOf(h)).story, WHO_GONE, 'nothing of the late answer is written');
-  assert.deepEqual(repaints(h).map((q) => q.version), [2]);
+  await sizedFrame(h, '2.1');
+  model.release();
+  await sleep(150);
+  assert.equal(model.calls.length, 3, 'the read, the fill and the removal\'s own call');
+  assert.deepEqual(statsOf(pidOf(h)).story, { ...WHO_GONE, size: 'medium' }, 'nothing of the late answer is written');
+  assert.deepEqual(repaints(h).map((q) => q.version), ['1.1', 2, '2.1']);
+  assert.deepEqual(refinerLines(h).map((e) => e.text),
+    ['Refiner: story with 2 parts, 1 open', 'Refiner: sized again (medium)'], 'the superseded fill logs nothing');
 });
 
 test('R-arch-11: a Pause during a fill aborts its call and writes nothing', { timeout: 60000 }, async (t) => {
@@ -1027,8 +1065,10 @@ test('R-arch-11: a Pause during a fill aborts its call and writes nothing', { ti
   const out = await filling;
   assert.equal(out.ok, false);
   assert.equal((await h.done).status, 'paused');
+  await sleep(100);
   assert.deepEqual(statsOf(pidOf(h)).story, STORY);
-  assert.equal(repaints(h).length, 0);
+  assert.deepEqual(repaints(h).map((q) => [q.version, q.care.sizing]), [['1.1', true]], 'the sizing frame and none after');
+  assert.deepEqual(refinerLines(h).map((e) => e.text), ['Refiner: story with 2 parts, 1 open'], 'nothing logged after the Pause');
 });
 
 test('Start after two edits resolves with the chosen Effort and keeps the edited story', { timeout: 90000 }, async (t) => {
@@ -1056,4 +1096,398 @@ test('R-arch-10: after a Pause and a Resume the first step asks care-1 again wit
   assert.deepEqual(again.cares[0].care.story, WHO_GONE);
   assert.equal(Object.hasOwn(again.cares[0].q, 'storyEdit'), false, 'a resumed step is a new ask');
   assert.equal(model.calls.length, 1);
+});
+
+// ── Sized again after each edit: one call, the latest edit wins, a failure keeps the last size ──────────────────────
+/** The re-emitted frame of \`version\`, waited for. */
+async function sizedFrame(h, version) {
+  const found = () => repaints(h).find((q) => q.version === version);
+  await waitFor(() => !!found(), 10000).catch(() => {});
+  assert.ok(found(), `a frame of version ${version}; got ${JSON.stringify(repaints(h).map((q) => q.version))}`);
+  return found();
+}
+/** A reply that only sizes; \`over\` holds it back (\`hold\`, \`deaf\`). */
+const sizeReply = (size, over = {}) => ({ reply: { proposals: {}, size }, ...over });
+const frameList = (h) => repaints(h).map((q) => [q.version, q.care.sizing === true]);
+const sizeLines = (h) => refinerLines(h).map((e) => e.text).filter((l) => /sized again|no new size/.test(l));
+const REMOVE_WHO = { kind: 'remove', id: 'who' };
+const CHANGE_TRIGGER = { kind: 'change', id: 'trigger', text: 'Each Friday' };
+const READ_LINE = 'Refiner: story with 2 parts, 1 open';
+/** A run whose reader is held, ready for edits; the reader is released when the test ends. */
+async function sizingRun(t, replies, opts = {}) {
+  const model = reader({ replies });
+  const h = await openStory(t, opts);
+  t.after(() => model.release());
+  return { h, model };
+}
+const callsReach = async (model, n) => {
+  await waitFor(() => model.calls.length >= n, 10000).catch(() => {});
+  assert.equal(model.calls.length, n, 'model-runner calls, the read included');
+};
+
+test('R-po-5 / R-qa-7: a remove and then a change before the first answer store and show only the second size', { timeout: 60000 }, async (t) => {
+  const { h, model } = await sizingRun(t, [sizeReply('small', { hold: true, deaf: true }), sizeReply('medium')], { shape: sizedRun('medium') });
+  assert.equal((await apply(h, 1, REMOVE_WHO, MESSAGE)).ok, true);
+  await callsReach(model, 2);
+  const second = await apply(h, 2, CHANGE_TRIGGER, MESSAGE);
+  assert.equal(second.ok, true, 'an edit typed while sizing is accepted');
+  assert.equal(model.calls[1].signal?.aborted, true, 'the first call is superseded');
+  const done = await sizedFrame(h, '3.1');
+  assert.equal(model.calls.length, 3);
+  model.release(0);   // the first answer, last
+  await sleep(150);
+  assert.deepEqual(statsOf(pidOf(h)).story, { ...second.story, size: 'medium' });
+  assert.deepEqual(frameList(h), [[2, true], [3, true], ['3.1', false]], 'the superseded call sends no frame');
+  assert.equal(done.care.story.size, 'medium');
+  assert.deepEqual([done.care.size, done.care.facts.size, done.care.facts.requirements], ['medium', 'medium', 8]);
+  assert.equal(repaints(h).some((q) => q.care.story.size === 'small'), false, 'no frame carries the first size');
+  assert.deepEqual(sizeLines(h), ['Refiner: sized again (medium)'], 'one line: the superseded call logs nothing');
+  assert.doesNotMatch(JSON.stringify(h.logs), MARKERS);
+});
+
+test('a second edit on the same tick supersedes the first before its call starts: at most one call at a time', { timeout: 60000 }, async (t) => {
+  const { h, model } = await sizingRun(t, [sizeReply('medium')]);
+  const first = apply(h, 1, REMOVE_WHO, MESSAGE);
+  const second = apply(h, 2, CHANGE_TRIGGER, MESSAGE);
+  assert.deepEqual([(await first).ok, (await second).ok], [true, true]);
+  await waitFor(() => statsOf(pidOf(h)).story.size === 'medium', 10000).catch(() => {});
+  await sleep(100);
+  assert.equal(statsOf(pidOf(h)).story.size, 'medium');
+  assert.equal(model.calls.length, 2, 'only the latest edit calls');
+  assert.ok(model.calls[1].prompt.includes('Each Friday'), 'on the latest story');
+  assert.equal(Object.hasOwn(repaints(h).at(-1).care, 'sizing'), false, 'no frame is left sizing');
+  const versions = repaints(h).map((q) => q.version);
+  assert.equal(new Set(versions).size, versions.length, `R-arch-10: each frame has its own version: ${JSON.stringify(versions)}`);
+  assert.deepEqual(sizeLines(h), ['Refiner: sized again (medium)']);
+});
+
+test('R-po-5: the edit frame reads sizing at version 2, the size frame at "2.1" follows the new size, and runShape keeps its own', { timeout: 60000 }, async (t) => {
+  const prompt = 'add a weekly digest';
+  const { h, model } = await sizingRun(t, [sizeReply('medium', { hold: true })], { prompt, shape: sizedRun('large') });
+  const first = structuredClone(h.cares[0].q.care);
+  assert.equal(first.facts.requirements, 16, 'fixture: the read\'s size');
+  const open = h.orch.pendingQuestion;
+  assert.equal((await apply(h, 1, REMOVE_WHO, MESSAGE)).ok, true);
+  const [edit] = repaints(h);
+  assert.deepEqual([edit.id, edit.kind, edit.version, edit.storyEdit, edit.care.sizing], ['care-1', 'care', 2, true, true]);
+  assert.deepEqual(edit.care, { ...first, story: WHO_GONE, sizing: true }, 'the previous size, facts, pick and estimates meanwhile');
+  await callsReach(model, 2);
+  assert.doesNotMatch(JSON.stringify(statsOf(pidOf(h))), /"sizing"/, 'R-arch-9: never stored');
+  model.release();
+  const done = await sizedFrame(h, '2.1');
+  assert.deepEqual([done.id, done.kind, done.storyEdit], ['care-1', 'care', true]);
+  assert.equal(Object.hasOwn(done.care, 'sizing'), false);
+  assert.deepEqual(done.care.story, { ...WHO_GONE, size: 'medium' }, 'the revision is kept');
+  assert.deepEqual(done.care.facts, careFactsOf({ prompt, size: 'medium' }));
+  assert.deepEqual([done.care.size, done.care.facts.requirements], ['medium', 8]);
+  assert.deepEqual(done.care.pick, worcaCarePick(done.care.facts), 'Worca\'s pick and reason follow the size');
+  assert.notEqual(done.care.pick.reason, first.pick.reason);
+  for (const k of ['names', 'history', 'modelsLine']) assert.deepEqual(done.care[k], first[k], k);
+  for (const p of ['lean', 'balanced', 'thorough']) assert.equal(done.care.positions[p].description, first.positions[p].description, p);
+  assert.deepEqual(statsOf(pidOf(h)).story, { ...WHO_GONE, size: 'medium' });
+  assert.doesNotMatch(JSON.stringify(statsOf(pidOf(h))), /"sizing"/);
+  assert.equal(h.orch.runShape.size, 'large', 'the run\'s own size is not moved');
+  assert.equal(h.orch.pendingQuestion, open, 'no second pending ask');
+  assert.deepEqual(sizeLines(h), ['Refiner: sized again (medium)']);
+});
+
+test('R-qa-5 / R-qa-9: a change, a removal and a Fill in again make exactly 1 call each, and each ends in a frame without sizing', { timeout: 60000 }, async (t) => {
+  const fillReply = { reply: { proposals: { who: 'Quokkaprop reviewers' }, size: 'medium' } };
+  const { h, model } = await sizingRun(t, [sizeReply('medium'), sizeReply('large'), fillReply], { shape: sizedRun('medium') });
+  const changed = await apply(h, 1, CHANGE_TRIGGER, MESSAGE);
+  assert.equal(changed.ok, true);
+  await sizedFrame(h, '2.1');
+  assert.equal(model.calls.length, 2, '1 call for a change');
+  assert.equal(model.calls[1].model, MODEL);
+  assert.equal(model.calls[1].prompt,
+    storyFillPrompt({ text: MESSAGE, kept: changed.story.parts, register: 'plain', ids: [], open: ['limits'] }).prompt,
+    'the same combined prompt, with nothing to fill');
+  const removed = await apply(h, 2, REMOVE_WHO, MESSAGE);
+  assert.equal(removed.ok, true);
+  await sizedFrame(h, '3.1');
+  assert.equal(model.calls.length, 3, '1 call for a removal');
+  assert.equal(model.calls[2].prompt,
+    storyFillPrompt({ text: MESSAGE, kept: removed.story.parts, register: 'plain', ids: [], open: ['limits', 'who'] }).prompt);
+  const filled = await fillAgain(h, 3);
+  assert.deepEqual([filled.ok, filled.filled, filled.story.size], [true, 1, 'medium']);
+  await sleep(100);
+  assert.equal(model.calls.length, 4, '1 call for a Fill in again');
+  assert.deepEqual(frameList(h), [[2, true], ['2.1', false], [3, true], ['3.1', false], ['3.2', true], [4, false]]);
+  assert.deepEqual(repaints(h).filter((q) => q.care.sizing !== true).map((q) => q.care.facts.requirements), [8, 16, 8], 'each its new size');
+  assert.deepEqual(refinerLines(h).map((e) => e.text),
+    [READ_LINE, 'Refiner: sized again (medium)', 'Refiner: sized again (large)', 'Refiner: filled 1 of 2 open parts']);
+  assert.doesNotMatch(JSON.stringify(h.logs), MARKERS, 'the run log holds no message or proposal');
+  assert.doesNotMatch(auditOf(pidOf(h)).join('\n'), MARKERS, 'nor the audit trail');
+});
+
+test('a size outside the run\'s variant is stored as Refiner said it, and the first step keeps the run\'s own size', { timeout: 60000 }, async (t) => {
+  const { h } = await sizingRun(t, [sizeReply('small')], { shape: sizedRun('medium') });
+  assert.equal((await apply(h, 1, REMOVE_WHO, MESSAGE)).ok, true);
+  const done = await sizedFrame(h, '2.1');
+  assert.equal(done.care.story.size, 'small');
+  assert.equal(statsOf(pidOf(h)).story.size, 'small');
+  assert.deepEqual([done.care.size, done.care.facts.size, done.care.facts.requirements], ['medium', 'medium', 8]);
+});
+
+for (const [name, reason, replies, arrange] of [
+  ['a failing runner', 'model call failed', [{ fail: true }], null],
+  ['a reply with no size', 'unreadable reply', [{ reply: { proposals: {} } }], null],
+  ['no answer within the limit', 'timeout', [sizeReply('medium', { hold: true, deaf: true })], (t) => shortLimit(t)],
+  ['no model', 'no model', [], () => _setGuideCheckForTest({ pickModel: () => ({ model: null }), run: async () => ({ text: '{}' }) })],
+  ['the starter\'s rate spent', 'rate limited', [], () => {
+    _setGuideCheckForTest({ pickModel, ratePerMin: 1, run: async () => ({ text: '{"size":"medium"}' }) });
+    assert.equal(allowGuideCall('ana'), true);
+  }],
+]) {
+  test(`R-qa-4 / R-qa-8: a re-size with ${name} keeps the previous size, facts and pick and sends one frame without sizing`, { timeout: 60000 }, async (t) => {
+    const { h } = await sizingRun(t, replies, { shape: sizedRun('medium') });
+    if (arrange) arrange(t);
+    assert.equal((await apply(h, 1, REMOVE_WHO, MESSAGE)).ok, true);
+    const done = await sizedFrame(h, '2.1');
+    const [edit] = repaints(h);
+    const { sizing, ...before } = edit.care;
+    assert.equal(sizing, true);
+    assert.deepEqual(done.care, before, 'the same step: size, facts, pick and estimates');
+    assert.deepEqual([done.care.size, done.care.facts.requirements], ['large', 16]);
+    assert.deepEqual(frameList(h), [[2, true], ['2.1', false]]);
+    assert.deepEqual(statsOf(pidOf(h)).story, WHO_GONE, 'the last size stays');
+    assert.equal(Object.hasOwn(statsOf(pidOf(h)), 'storyRead'), false, 'not a read outcome');
+    assert.deepEqual(refinerLines(h).map((e) => [e.level, e.text]), [['info', READ_LINE], ['info', `Refiner: no new size (${reason})`]]);
+    assert.doesNotMatch(JSON.stringify(h.logs), MARKERS);
+  });
+}
+
+test('R-qa-4: with the cost limit reached a re-size makes no model call and keeps the previous size', { timeout: 60000 }, async (t) => {
+  const { h, model } = await sizingRun(t, [sizeReply('medium')], { shape: sizedRun('medium') });
+  await setTotalCostLimitUsd(1);
+  recordCostDelta({ pipelineId: 'cost-seed-resize', amountUsd: 2, tsMs: Date.now() });
+  t.after(async () => {
+    await setTotalCostLimitUsd('');
+    getDb().prepare("DELETE FROM cost_ledger WHERE pipeline_id = 'cost-seed-resize'").run();
+  });
+  assert.equal((await apply(h, 1, REMOVE_WHO, MESSAGE)).ok, true);
+  await sizedFrame(h, '2.1');
+  assert.equal(model.calls.length, 1, 'no call');
+  assert.deepEqual(statsOf(pidOf(h)).story, WHO_GONE);
+  assert.deepEqual(sizeLines(h), ['Refiner: no new size (cost limit)']);
+});
+
+test('a re-size ignores the starter\'s Refiner switch', { timeout: 60000 }, async (t) => {
+  const { h, model } = await sizingRun(t, [sizeReply('medium')]);
+  seedPerson('ana', { guideOn: false, storyIntroSeen: true });
+  t.after(() => seedPerson('ana', { storyIntroSeen: true }));
+  assert.equal((await apply(h, 1, REMOVE_WHO, MESSAGE)).ok, true);
+  await sizedFrame(h, '2.1');
+  assert.equal(model.calls.length, 2);
+  assert.equal(statsOf(pidOf(h)).story.size, 'medium');
+});
+
+test('an edit with no sent text (a deleted chat) applies, makes no call and sends no sizing', { timeout: 60000 }, async (t) => {
+  const { h, model } = await sizingRun(t, [sizeReply('medium')]);
+  assert.equal((await apply(h, 1, REMOVE_WHO, null)).ok, true);
+  await sleep(100);
+  assert.equal(model.calls.length, 1);
+  assert.deepEqual(frameList(h), [[2, false]]);
+  assert.equal(Object.hasOwn(repaints(h)[0].care, 'sizing'), false);
+});
+
+test('R-qa-13: an edit typed after a size landed is on the same revision, not STORY_STALE', { timeout: 60000 }, async (t) => {
+  const { h } = await sizingRun(t, [sizeReply('medium'), sizeReply('large')]);
+  assert.equal((await apply(h, 1, REMOVE_WHO, MESSAGE)).ok, true);
+  await sizedFrame(h, '2.1');
+  assert.equal(statsOf(pidOf(h)).story.revision, 2, 'a size never bumps the revision');
+  const out = await apply(h, 2, CHANGE_TRIGGER, MESSAGE);
+  assert.deepEqual([out.ok, out.story?.revision], [true, 3]);
+  await sizedFrame(h, '3.1');
+});
+
+test('a refused edit neither ends the call in flight nor sends a frame', { timeout: 60000 }, async (t) => {
+  const { h, model } = await sizingRun(t, [sizeReply('medium', { hold: true })]);
+  assert.equal((await apply(h, 1, REMOVE_WHO, MESSAGE)).ok, true);
+  await callsReach(model, 2);
+  await unchanged(h, () => apply(h, 1, CHANGE_TRIGGER, MESSAGE), 'STORY_STALE');
+  await unchanged(h, () => apply(h, 2, { kind: 'change', id: 'trigger', text: '  ' }, MESSAGE), 'BAD_STORY_EDIT');
+  assert.equal(model.calls[1].signal?.aborted, false, 'the call goes on');
+  assert.equal(model.calls.length, 2);
+  model.release();
+  await sizedFrame(h, '2.1');
+  assert.equal(statsOf(pidOf(h)).story.size, 'medium');
+});
+
+test('a Fill in again sends a sizing frame before its call, and its own frame carries the fill\'s size', { timeout: 60000 }, async (t) => {
+  const reply = { proposals: { limits: 'Quokkaprop only theirs' }, size: 'medium' };
+  const { h, model } = await sizingRun(t, [{ reply, hold: true }], { shape: sizedRun('medium') });
+  const filling = fillAgain(h, 1);
+  filling.catch(() => {});
+  await callsReach(model, 2);
+  assert.deepEqual(frameList(h), [['1.1', true]], 'every surface reads "Sizing again…" during a fill');
+  assert.deepEqual(repaints(h)[0].care.story, STORY);
+  model.release();
+  const out = await filling;
+  assert.deepEqual([out.ok, out.filled], [true, 1]);
+  assert.deepEqual(frameList(h), [['1.1', true], [2, false]]);
+  const done = repaints(h)[1];
+  assert.equal(Object.hasOwn(done.care, 'sizing'), false);
+  assert.equal(done.care.story.size, 'medium');
+  assert.deepEqual([done.care.size, done.care.facts.requirements], ['medium', 8]);
+  assert.equal(statsOf(pidOf(h)).story.size, 'medium');
+  assert.deepEqual(refinerLines(h).map((e) => e.text), [READ_LINE, 'Refiner: filled 1 of 1 open part']);
+});
+
+test('a fill that fills nothing but brings a size stores it at the same revision, sends one frame and answers STORY_NOTHING_FILLED', { timeout: 60000 }, async (t) => {
+  const { h } = await sizingRun(t, [sizeReply('medium')], { shape: sizedRun('medium') });
+  const out = await fillAgain(h, 1);
+  assert.deepEqual([out.ok, out.code], [false, 'STORY_NOTHING_FILLED']);
+  assert.deepEqual(frameList(h), [['1.1', true], ['1.2', false]]);
+  assert.deepEqual(statsOf(pidOf(h)).story, { ...STORY, size: 'medium' }, 'the same revision and parts');
+  assert.deepEqual([repaints(h)[1].care.size, repaints(h)[1].care.facts.requirements], ['medium', 8]);
+  assert.equal((await apply(h, 1, REMOVE_WHO)).ok, true, 'the base is still valid');
+});
+
+test('a fill while a re-size runs supersedes it: no busy refusal, only the fill\'s size applies', { timeout: 60000 }, async (t) => {
+  const fillReply = { reply: { proposals: { who: 'Quokkaprop reviewers' }, size: 'medium' } };
+  const { h, model } = await sizingRun(t, [sizeReply('small', { hold: true, deaf: true }), fillReply]);
+  assert.equal((await apply(h, 1, REMOVE_WHO, MESSAGE)).ok, true);
+  await callsReach(model, 2);
+  const out = await fillAgain(h, 2);
+  assert.deepEqual([out.ok, out.filled], [true, 1], JSON.stringify(out));
+  assert.equal(model.calls.length, 3, '2 calls after the read');
+  assert.equal(model.calls[1].signal?.aborted, true);
+  model.release(0);
+  await sleep(150);
+  assert.equal(statsOf(pidOf(h)).story.size, 'medium');
+  assert.deepEqual(frameList(h), [[2, true], ['2.1', true], [3, false]]);
+  assert.equal(repaints(h).some((q) => q.care.story.size === 'small'), false);
+  assert.deepEqual(refinerLines(h).map((e) => e.text), [READ_LINE, 'Refiner: filled 1 of 2 open parts']);
+});
+
+test('R-qa-13: Start answered while sizing records the facts and Worca\'s pick of the size shown, and the late size writes nothing', { timeout: 90000 }, async (t) => {
+  const { h, model } = await sizingRun(t, [sizeReply('medium'), sizeReply('small', { hold: true, deaf: true })],
+    { prompt: 'add a weekly digest', shape: sizedRun('large') });
+  const raised = structuredClone(h.cares[0].q.care);
+  assert.equal((await apply(h, 1, REMOVE_WHO, MESSAGE)).ok, true);
+  await sizedFrame(h, '2.1');
+  assert.equal((await apply(h, 2, CHANGE_TRIGGER, MESSAGE)).ok, true);
+  await callsReach(model, 3);
+  const shown = structuredClone(repaints(h).at(-1).care);
+  assert.deepEqual([shown.sizing, shown.facts.requirements], [true, 8], 'the last applied size is shown');
+  assert.notEqual(shown.pick.reason, raised.pick.reason, 'fixture: the reason moved with the size');
+  assert.equal(h.orch.answer('care-1', { care: { position: shown.pick.position } }), true);
+  await waitFor(() => !!statsOf(pidOf(h)).care, 10000);
+  assert.equal(model.calls[2].signal?.aborted, true, 'answering Start ends the call in flight');
+  const frames = repaints(h).length;
+  model.release();
+  await sleep(150);
+  const { care, story } = statsOf(pidOf(h));
+  assert.deepEqual(care.facts, shown.facts);
+  assert.deepEqual([care.worcaPick, care.chosenBy, care.reason], [shown.pick.position, 'default', shown.pick.reason]);
+  assert.equal(story.size, 'medium', 'the late size is not written');
+  assert.equal(repaints(h).length, frames, 'no frame after Start');
+  assert.deepEqual(sizeLines(h), ['Refiner: sized again (medium)']);
+});
+
+/** Holds the orchestrator's next saves once `arm()` ran: `held()` is true while one waits, `release()` lets it go. */
+function holdSaves(orch) {
+  const real = orch._persist.bind(orch);
+  let armed = false;
+  let waiting = null;
+  orch._persist = async (...args) => {
+    if (armed) { armed = false; await new Promise((resolve) => { waiting = resolve; }); waiting = null; }
+    return real(...args);
+  };
+  return { arm: () => { armed = true; }, held: () => waiting !== null, release: () => waiting?.() };
+}
+
+test('a Start answered while a new size is being saved records the size its card showed, and no frame follows', { timeout: 90000 }, async (t) => {
+  const { h, model } = await sizingRun(t, [sizeReply('medium', { hold: true })], { prompt: 'add a weekly digest', shape: sizedRun('large') });
+  assert.equal((await apply(h, 1, REMOVE_WHO, MESSAGE)).ok, true);
+  await callsReach(model, 2);
+  const shown = structuredClone(repaints(h).at(-1).care);
+  assert.deepEqual([shown.sizing, shown.facts.requirements], [true, 16], 'the card shows the large size while sizing');
+  const saves = holdSaves(h.orch);
+  t.after(() => saves.release());
+  saves.arm();
+  model.release();
+  await waitFor(() => saves.held(), 10000);
+  assert.equal(h.orch.answer('care-1', { care: { position: shown.pick.position, version: 2 } }), true);
+  saves.release();
+  await waitFor(() => !!statsOf(pidOf(h)).care, 10000);
+  await sleep(150);
+  const { care } = statsOf(pidOf(h));
+  assert.deepEqual(care.facts, shown.facts, 'the facts the card showed');
+  assert.deepEqual([care.worcaPick, care.chosenBy, care.reason], [shown.pick.position, 'default', shown.pick.reason]);
+  assert.deepEqual(repaints(h).map((q) => q.version), [2], 'no size frame after Start');
+});
+
+test('a Start drawn before a size frame landed is refused, and the same Start from the new frame records its size', { timeout: 90000 }, async (t) => {
+  const { h } = await sizingRun(t, [sizeReply('medium')], { prompt: 'add a weekly digest', shape: sizedRun('large') });
+  assert.equal((await apply(h, 1, REMOVE_WHO, MESSAGE)).ok, true);
+  const old = structuredClone(repaints(h)[0].care);
+  const sized = await sizedFrame(h, '2.1');
+  assert.notDeepEqual(sized.care.facts, old.facts, 'fixture: the size frame moved the facts');
+  assert.throws(() => h.orch.answer('care-1', { care: { position: old.pick.position, version: 2 } }),
+    (err) => err.code === 'INVALID_ANSWER' && /sized the feature again/.test(err.errors[0]?.message));
+  assert.equal(h.orch.pendingQuestion?.id, 'care-1', 'the step stays open');
+  assert.equal(h.orch.answer('care-1', { care: { position: sized.care.pick.position, version: '2.1' } }), true);
+  await waitFor(() => !!statsOf(pidOf(h)).care, 10000);
+  const { care } = statsOf(pidOf(h));
+  assert.deepEqual(care.facts, sized.care.facts);
+  assert.deepEqual([care.worcaPick, care.chosenBy], [sized.care.pick.position, 'default']);
+});
+
+test('Start answered during a Fill in again ends it: nothing more is written, logged or sent', { timeout: 90000 }, async (t) => {
+  const { h, model } = await sizingRun(t, [{ reply: { ...MESSAGE_FILL, size: 'medium' }, hold: true, deaf: true }]);
+  const filling = fillAgain(h, 1);
+  filling.catch(() => {});
+  await callsReach(model, 2);
+  assert.equal(h.orch.answer('care-1', { care: { position: 'lean' } }), true);
+  await waitFor(() => !!statsOf(pidOf(h)).care, 10000);
+  model.release();
+  assert.equal((await filling).ok, false);
+  await sleep(150);
+  assert.deepEqual(statsOf(pidOf(h)).story, STORY);
+  assert.deepEqual(frameList(h), [['1.1', true]]);
+  assert.deepEqual(refinerLines(h).map((e) => e.text), [READ_LINE]);
+});
+
+for (const [verb, status, deafRunner] of [['pause', 'paused', false], ['stop', 'stopped', false], ['pause', 'paused', true], ['stop', 'stopped', true]]) {
+  test(`R-qa-13: a ${verb} while sizing writes no size and sends nothing${deafRunner ? ', also from a runner that ignores the signal' : ''}`, { timeout: 60000 }, async (t) => {
+    const { h, model } = await sizingRun(t, [sizeReply('medium', { hold: true, deaf: deafRunner })]);
+    assert.equal((await apply(h, 1, REMOVE_WHO, MESSAGE)).ok, true);
+    await callsReach(model, 2);
+    h.orch[verb]();
+    assert.equal(model.calls[1].signal?.aborted, true, 'the run\'s signal reaches the call');
+    assert.equal((await h.done).status, status);
+    model.release();
+    await sleep(150);
+    assert.deepEqual(statsOf(pidOf(h)).story, WHO_GONE, 'no size written');
+    assert.deepEqual(frameList(h), [[2, true]], 'no frame after');
+    assert.deepEqual(refinerLines(h).map((e) => e.text), [READ_LINE], 'no line after');
+  });
+}
+
+test('after a Pause while sizing, a resume shows the last size with no sizing and makes no call', { timeout: 90000 }, async (t) => {
+  const dir = gitDir('story-sizing-resume');
+  const { h, model } = await sizingRun(t, [sizeReply('medium', { hold: true })], { projectDir: dir, shape: sizedRun('medium') });
+  assert.equal((await apply(h, 1, REMOVE_WHO, MESSAGE)).ok, true);
+  await callsReach(model, 2);
+  h.orch.pause();
+  assert.equal((await h.done).status, 'paused');
+  const again = await resumed(h, dir);
+  assert.equal(Object.hasOwn(again.cares[0].care, 'sizing'), false);
+  assert.deepEqual(again.cares[0].care.story, WHO_GONE);
+  assert.deepEqual(careSized(again), ['large', 'large', 16]);
+  assert.equal(model.calls.length, 2, 'a resume never sizes');
+});
+
+// ── The requirement\'s own case: no model set ────────────────────────────────────────────────────────────────────────
+test('R-qa-4 (example): with no model set the first step opens with "Story not ready · continue from your message."', { timeout: 60000 }, async (t) => {
+  stub(REPLY, { pickModel: () => ({ model: null }) });
+  const h = await paused();
+  const dom = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>');
+  t.after(() => dom.window.close());
+  const panel = dom.window.document.body.appendChild(dom.window.document.createElement('div'));
+  renderCareStart(dom.window.document, h.cares[0].q, { chip: 'Start', submit: () => true }).render(panel);
+  assert.equal(panel.querySelector('.care-story-missing')?.textContent, 'Story not ready · continue from your message.');
+  assert.equal(panel.querySelector('.care-story'), null);
 });

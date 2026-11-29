@@ -2,7 +2,7 @@
 // change a part, remove it, have Refiner fill the open ones, and which ids are open. Pure rules over a normalized story
 // (normalizeStory): each applied edit returns `{ ok: true, story }` with the revision bumped by 1, each refusal
 // `{ ok: false, code }` and no story. The input is never changed. Pure, browser-safe, never throws.
-import { GUIDE_CHECK_IDS, GUIDE_CHECK_LABELS } from '../prompt-check/assessment.mjs';
+import { GUIDE_CHECK_IDS, GUIDE_CHECK_LABELS, GUIDE_SIZES } from '../prompt-check/assessment.mjs';
 import { cleanFill } from '../prompt-check/write-out.mjs';
 import { normalizeStory, STORY_BY } from './story.mjs';
 
@@ -58,4 +58,13 @@ export function fillStoryParts(raw, proposals) {
     ok: true, filled: filled.length,
     story: bumped(story, [...story.parts, ...filled], story.removed.filter((p) => !done.has(p.id))),
   };
+}
+
+/** Refiner's size for the story, read again after an edit: the same story at the same revision with `size` set. A size
+ *  never bumps the revision, so an edit typed while sizing stays on a valid base. */
+export function setStorySize(raw, size) {
+  const story = normalizeStory(raw);
+  if (!story) return refuse('not-a-story');
+  if (!GUIDE_SIZES.includes(size)) return refuse('bad-size');
+  return { ok: true, story: { ...story, size } };
 }

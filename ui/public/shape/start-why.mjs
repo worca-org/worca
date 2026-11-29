@@ -6,6 +6,9 @@ import { careRunCount } from '../../../src/shared/shape/slices.mjs';
 /** The sentence with no size or count: it states no number. */
 export const START_WHY_UNKNOWN = 'Worca writes the requirements down first, then builds.';
 
+/** The sentence while Refiner sizes the feature again after a Story edit. */
+export const SIZING_AGAIN = 'Sizing again\u2026';
+
 const SIZES = ['small', 'medium', 'large'];
 
 /** `{ size, requirements, position }` → the sentence; START_WHY_UNKNOWN without a known size and a positive whole

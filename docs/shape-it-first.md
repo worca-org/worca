@@ -652,12 +652,23 @@ buttons, Change and Remove. Change turns the proposal into a field in its row: E
 by you"), Escape leaves it as it was, and clicking elsewhere keeps the field and what you typed without saving. Remove
 makes the part open, and the head counts it ("· 1 open"); a part you wrote loses its text. While a part is open, Fill in
 again asks Refiner once for the open parts only, from your message and the parts you kept, also with the Refiner switch
-off. A change or a removal calls no model. Start requirements with a changed field open saves that change first. Only
+off. Start requirements with a changed field open saves that change first. Only
 the person who started the run can change its story. The fold is open, and shut when the card
 is 520 px wide or less, where each label sits above its proposal. With a story the step reads "Your turn: check the
 story and start", and the feature card "Check the story and start". The first story you ever get adds one sentence
 under the head, once: Refiner fills in what your message leaves open, and the Refiner switch in the chat composer
 turns it off.
+
+**Sized again after each edit.** Each change, each removal and each Fill in again has Refiner size the feature again,
+in the same one call (a Fill in again still makes only its own call), also with the Refiner switch off. While it runs,
+the sentence under the step's title reads "Sizing again…", in every tab, and Start requirements stays usable. When the
+answer lands, the sentence shows the new size, requirements and runs. Only the latest edit counts: an answer for an
+earlier edit is dropped. A call that fails, hits the 10 s limit or finds no model keeps the last size and the sentence
+as they were, with one line in the run log. The Effort you picked stays picked; when you have not picked, Worca's pick
+and its reason follow the new size. A part you changed and then removed counts only as open. A Start clicked on a card drawn before
+the new size reached it is refused with "Refiner sized the feature again. Check the new size, then start.", so the
+saved Effort record always holds the size the card showed. The sentence is a polite
+live region, so a screen reader hears "Sizing again…" and the new size, and also the new run count after an Effort pick.
 
 **While Refiner reads.** While the message is read, the feature's chat card says "Worca is working" with the detail
 "Refiner reads your message · Worca sizes the feature", and one quiet Skip button ("Continue from your message alone,

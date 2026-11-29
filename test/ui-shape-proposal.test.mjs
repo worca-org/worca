@@ -1273,10 +1273,22 @@ test('R-ux-2: a small task reads the same sentence', () => {
   assert.equal(whyOf(panel), whySentence('small', 3, 'about 1 run'));
 });
 
-test('R-ux-2: the sentence reads the ask\'s size and requirement count, also beside a story that names another size', () => {
+test('R-ux-2: the sentence reads the ask\'s size and requirement count, also beside a story that names another size', async () => {
   const pq = pickPQ('thorough', 8, { size: 'medium' });
   pq.care.story = STORY({ size: 'large' });
-  assert.equal(whyOf(careBody(pq, {}, FLAG).panel), whySentence('medium', 8, 'about 4 runs'));
+  const { panel } = careBody(pq, {}, FLAG);
+  await settle();   // on a card with a story the text lands a task after the card is on the page
+  assert.equal(whyOf(panel), whySentence('medium', 8, 'about 4 runs'));
+});
+
+test('a card with no story keeps its sentence as today: no role, and its text right after render', () => {
+  for (const over of [{}, { storyNotReady: true }, { sizing: true }]) {
+    const { panel } = careBody(CARE_PQ(over), {}, FLAG);
+    const why = panel.querySelector('.care-why');
+    assert.equal(why.textContent, whySentence('large', 16, 'about 8 runs'), JSON.stringify(over));
+    assert.equal(why.hasAttribute('role'), false);
+    assert.equal(why.hasAttribute('aria-live'), false);
+  }
 });
 
 test('R-ux-2: at every pick the sentence and the Effort line state the same runs', () => {
@@ -1454,6 +1466,8 @@ test('R-rel-1: the first step never says "small runs", and Start still posts exa
     const sent = structuredClone(pq);
     const { panel, posted } = careBody(pq, deps, FLAG);
     assert.ok(panel.querySelector('.care-why'), 'the first step with its sentence');
+    await settle();
+    assert.ok(panel.querySelector('.care-why').textContent, 'the sentence is written');
     for (const i of [0, 1, 2]) {
       click(radios(panel)[i]);
       assert.doesNotMatch(saidBy(panel), /small runs/i);

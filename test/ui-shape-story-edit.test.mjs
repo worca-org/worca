@@ -32,12 +32,13 @@ const filledIn = (s, texts) => ({ ...s, revision: s.revision + 1,
   removed: s.removed.filter((p) => !texts[p.id]) });
 
 const careEst = (costUsd) => ({ costUsd, minutes: 10, perRun: costUsd });
-const ASK = (story) => ({ id: 'care-1', kind: 'care', care: {
+/** The first step's ask for `story`; `over` replaces care keys, as a later frame of the step does. */
+const ASK = (story, over = {}) => ({ id: 'care-1', kind: 'care', care: {
   size: 'large', facts: { touches: ['payments'], requirements: 16, subsystems: [], screens: false, size: 'large' },
   pick: { position: 'thorough', reason: 'Worca picks Thorough: it touches payments' },
   positions: { lean: { description: 'Lean does', estimate: careEst(18) }, balanced: { description: 'Balanced does', estimate: careEst(18) },
     thorough: { description: 'Thorough does', estimate: careEst(24) } },
-  estimateCap: null, history: {}, names: { everyday: 'Sonnet', strong: 'Opus', second: 'GPT' }, modelsLine: null, story } });
+  estimateCap: null, history: {}, names: { everyday: 'Sonnet', strong: 'Opus', second: 'GPT' }, modelsLine: null, story, ...over } });
 
 const NOT_WORKED = 'That did not work. Try again.';
 const BUSY = 'Refiner is filling in the open parts';
@@ -69,9 +70,9 @@ function mount(story = STORY(), { width = 800, pid = `p-story-${++pipelines}`, s
   Object.defineProperty(panel, 'clientWidth', { configurable: true, get: () => width });
   const submitted = [];
   const card = { doc, panel, pid, submitted };
-  card.paint = (next = story) => {
+  card.paint = (next = story, over = {}) => {
     panel.replaceChildren();
-    renderCareStart(doc, ASK(next), { chip: 'Start', run: { pipelineId: pid },
+    renderCareStart(doc, ASK(next, over), { chip: 'Start', run: { pipelineId: pid },
       submit: submit || ((p) => { submitted.push(p); return true; }) }).render(panel);
     return card;
   };
@@ -92,6 +93,8 @@ function mount(story = STORY(), { width = 800, pid = `p-story-${++pipelines}`, s
     radio: (p) => q(`[role="radio"][data-position="${p}"]`),
     estimate: () => q('button.care-fold'),
     start: () => q('.care-go'),
+    why: () => q('.care-why'),
+    whyText: () => q('.care-why')?.textContent ?? null,
   });
   return card.paint();
 }
@@ -333,7 +336,7 @@ test('a second press while a send is pending is ignored: one send in flight per 
   assert.equal(s.posts.length, 1);
 });
 
-test('a repaint at the old revision keeps the pending result and moves no focus; the new revision then applies it once', async () => {
+test('a repaint at the old revision keeps the pending result and moves no focus there; the new revision then applies it once', async () => {
   const s = server();
   s.hold();
   const card = mount();
@@ -346,6 +349,9 @@ test('a repaint at the old revision keeps the pending result and moves no focus;
   card.paint(next);
   focused(card, card.pencil('trigger'), 'row 2\'s pencil');
   assert.equal(card.said(), storyHead(next));
+  // D13 puts the focus back on a repaint unless the person left the control, so the case leaves it first.
+  card.doc.activeElement.blur();   // the person leaves the control, so there is no focus to keep
+  await tick();
   card.paint(next);
   assert.ok(card.doc.activeElement !== card.pencil('trigger'), 'applied once: a later repaint takes no focus');
   assert.equal(card.said(), '');
@@ -500,6 +506,19 @@ test('R-qa-11: Lean stays checked after a change and after a fill, and another p
   assert.equal(mount().radio('thorough').getAttribute('aria-checked'), 'true', 'the state is per pipeline');
 });
 
+test('Start names the frame version the card was drawn from; a card with no version sends none', async () => {
+  server();
+  const card = mount(STORY());
+  const submit = (p) => { card.submitted.push(p); return true; };
+  for (const frame of [{ ...ASK(STORY()), version: '2.1' }, ASK(STORY())]) {
+    card.panel.replaceChildren();
+    renderCareStart(card.doc, frame, { chip: 'Start', run: { pipelineId: card.pid }, submit }).render(card.panel);
+    click(card.start());
+    await tick();
+  }
+  assert.deepEqual(card.submitted, [{ care: { position: 'thorough', version: '2.1' } }, { care: { position: 'thorough' } }]);
+});
+
 // ── Start with a field open ───────────────────────────────────────────────────────────────────────────────────────
 test('Start with a changed field open saves the change first, then starts', async () => {
   const s = server();
@@ -611,4 +630,270 @@ test('postStoryEdit posts the edit as JSON and answers ok, the filled count, or 
     { ok: false, error: 'It changed.' });
   assert.deepEqual(await postStoryEdit('p', {}, reply(500, {})), { ok: false, error: NOT_WORKED });
   assert.deepEqual(await postStoryEdit('p', {}, { fetchImpl: async () => { throw new Error('offline'); } }), { ok: false, error: NOT_WORKED });
+});
+
+// ── sized again after each edit: "Sizing again…", the new sentence, and the focus kept across the repaint ──────────
+const SIZING = 'Sizing again…';
+const sentence = (size, requirements, runs) =>
+  `This is a ${size} task, about ${requirements} requirements. Worca writes them down first, then builds in about ${runs} runs.`;
+const BEFORE = sentence('large', 16, 8);   // Thorough on the first size
+/** The care keys of a frame sized `size` with `requirements`. */
+const sized = (size = 'medium', requirements = 9, over = {}) => ({
+  size, facts: { touches: ['payments'], requirements, subsystems: [], screens: false, size }, ...over });
+const resizedStory = (story, size = 'medium') => ({ ...story, size });
+
+test('R-qa-1 / R-qa-10: a sizing frame\'s polite live region is connected empty, reads "Sizing again…" a task later, and the next frame the new sentence', async () => {
+  server();
+  const card = mount();
+  await tick();
+  assert.equal(card.whyText(), BEFORE);
+  const next = removedFrom(STORY(), 'who');
+  card.paint(next, { sizing: true });
+  const why = card.why();
+  assert.equal(why.tagName, 'P');
+  assert.equal(why.getAttribute('role'), 'status');
+  assert.equal(why.getAttribute('aria-live'), 'polite');
+  assert.equal(why.textContent, '', 'connected empty, so the text that follows is announced');
+  await tick();
+  assert.equal(card.why(), why);
+  assert.equal(why.textContent, SIZING);
+  assert.equal(card.panel.querySelectorAll('.care-why').length, 1);
+  assert.ok(why.nextElementSibling.matches('.care-story'), 'above the Story, the Effort line below');
+  assert.equal(card.panel.querySelectorAll('.effort-line').length, 1);
+  card.paint(resizedStory(next), sized());
+  assert.deepEqual([card.why().getAttribute('role'), card.why().getAttribute('aria-live')], ['status', 'polite']);
+  assert.equal(card.whyText(), '', 'the new sentence is announced too');
+  await tick();
+  assert.equal(card.whyText(), sentence('medium', 9, 5));
+});
+
+test('R-po-5 (example): removing "Who receives it" raises the open count to 1, shows "Fill in again", and the sentence reads "Sizing again…" until the new size arrives', async () => {
+  // "Who receives it" is the requirement's name for the `who` part, whose plain label today is L.who.
+  const s = server();
+  const card = mount();
+  await tick();
+  assert.doesNotMatch(card.head(), /open ·|· \d+ open/, 'nothing open yet');
+  assert.equal(card.fillButton(), null);
+  click(card.x('who'));
+  await tick();
+  assert.deepEqual(s.bodies(), [{ revision: 1, action: 'remove', id: 'who' }]);
+  const next = removedFrom(STORY(), 'who');
+  card.paint(next, { sizing: true });
+  await tick();
+  assert.ok(card.head().endsWith('· 1 open'), card.head());
+  assert.ok(card.fillButton(), '"Fill in again"');
+  assert.equal(card.whyText(), SIZING);
+  await tick();
+  assert.equal(card.whyText(), SIZING, 'until the new size arrives');
+  card.paint(resizedStory(next), sized('medium', 9));
+  await tick();
+  assert.equal(card.whyText(), 'This is a medium task, about 9 requirements. Worca writes them down first, then builds in about 5 runs.');
+});
+
+test('R-qa-1 / R-qa-10: while sizing Start requirements is enabled, has no aria-disabled, takes the focus and starts', async () => {
+  server();
+  const card = mount();
+  card.paint(removedFrom(STORY(), 'who'), { sizing: true });
+  await tick();
+  assert.equal(card.whyText(), SIZING);
+  const go = card.start();
+  assert.equal(go.textContent, 'Start requirements');
+  assert.equal(go.disabled, false);
+  assert.equal(go.hasAttribute('aria-disabled'), false);
+  go.focus();
+  focused(card, go, 'Start requirements');
+  click(go);
+  await tick();
+  assert.deepEqual(card.submitted, [{ care: { position: 'thorough' } }]);
+});
+
+test('an Effort pick on a connected card writes its text at once, and while sizing it keeps "Sizing again…"', async () => {
+  server();
+  const card = mount();
+  card.paint(removedFrom(STORY(), 'who'), { sizing: true });
+  await tick();
+  click(card.radio('lean'));
+  assert.equal(card.whyText(), SIZING);
+  card.paint(resizedStory(removedFrom(STORY(), 'who')), sized());
+  await tick();
+  assert.equal(card.whyText(), sentence('medium', 9, 3), 'at the pick');
+  click(card.radio('thorough'));
+  assert.equal(card.whyText(), sentence('medium', 9, 5), 'at once, with no wait');
+});
+
+test('a card replaced before the task runs writes nothing into the one that left the page', async () => {
+  server();
+  const card = mount();
+  const first = card.why();
+  card.paint(removedFrom(STORY(), 'who'), { sizing: true });
+  await tick();
+  assert.equal(first.textContent, '');
+  assert.equal(card.whyText(), SIZING);
+});
+
+test('R-po-5: a picked Lean stays checked through a sizing frame and a size frame, and the sentence follows it', async () => {
+  server();
+  const card = mount();
+  await tick();
+  click(card.radio('lean'));
+  const next = removedFrom(STORY(), 'who');
+  card.paint(next, { sizing: true });
+  await tick();
+  assert.equal(card.radio('lean').getAttribute('aria-checked'), 'true', 'while sizing');
+  card.paint(resizedStory(next), sized('medium', 9, { pick: { position: 'balanced', reason: 'Worca picks Balanced' } }));
+  await tick();
+  assert.equal(card.radio('lean').getAttribute('aria-checked'), 'true', 'after the size');
+  assert.equal(card.whyText(), sentence('medium', 9, 3));
+});
+
+test('with no pick of the person\'s, Worca\'s pick and the sentence follow the new size', async () => {
+  server();
+  const balanced = { pick: { position: 'balanced', reason: 'Worca picks Balanced' } };
+  const card = mount();
+  card.paint(STORY(), balanced);
+  assert.equal(card.radio('balanced').getAttribute('aria-checked'), 'true');
+  const next = removedFrom(STORY(), 'who');
+  card.paint(next, { sizing: true, ...balanced });
+  await tick();
+  card.paint(resizedStory(next), sized('medium', 9, { pick: { position: 'thorough', reason: 'Worca picks Thorough' } }));
+  await tick();
+  assert.equal(card.radio('thorough').getAttribute('aria-checked'), 'true');
+  assert.equal(card.whyText(), sentence('medium', 9, 5));
+});
+
+test('R-qa-8: a failed re-size keeps the sentence as it was and the picked Effort', async () => {
+  server();
+  const card = mount();
+  click(card.radio('lean'));
+  await tick();
+  const was = card.whyText();
+  assert.equal(was, sentence('large', 16, 6));
+  const next = removedFrom(STORY(), 'who');
+  card.paint(next, { sizing: true });
+  await tick();
+  assert.equal(card.whyText(), SIZING);
+  card.paint(next);   // the failed re-size's frame: the old size, no sizing
+  await tick();
+  assert.equal(card.whyText(), was);
+  assert.equal(card.radio('lean').getAttribute('aria-checked'), 'true');
+});
+
+test('R-qa-12: a part changed and then removed is counted in the card\'s head only as open', async () => {
+  server();
+  const changed = changedIn(STORY(), 'who', 'Only finance');
+  const card = mount(changed);
+  assert.match(card.head(), /1 changed by you/);
+  card.paint(removedFrom(changed, 'who'));
+  assert.ok(card.head().endsWith('· 1 open'), card.head());
+  assert.doesNotMatch(card.head(), /changed by you/);
+});
+
+// The controls a size repaint must keep the focus on, each by its key.
+const CONTROLS = [
+  ['go', 'Start requirements', (c) => c.start()],
+  ['radio:lean', 'the Lean radio', (c) => c.radio('lean')],
+  ['radio:thorough', 'the Thorough radio', (c) => c.radio('thorough')],
+  ['estimate-fold', 'the Estimate fold', (c) => c.estimate()],
+  ['story-head', 'the Story head', (c) => c.toggle()],
+  ['fill', '"Fill in again"', (c) => c.fillButton()],
+  ['pencil:trigger', 'a pencil', (c) => c.pencil('trigger')],
+  ['x:trigger', 'an X', (c) => c.x('trigger')],
+];
+
+test('storyFocusKey names each control of the first step, and storyFocusTarget finds it again', async () => {
+  const { storyFocusKey, storyFocusTarget } = await editModule();
+  assert.equal(typeof storyFocusKey, 'function', 'story-edit.mjs exports storyFocusKey');
+  assert.equal(typeof storyFocusTarget, 'function', 'story-edit.mjs exports storyFocusTarget');
+  server();
+  const card = mount(TWO_OPEN());
+  const root = card.panel.querySelector('.care-start');
+  for (const [name, what, get] of CONTROLS) {
+    assert.equal(storyFocusKey(root, get(card)), name, what);
+    assert.ok(storyFocusTarget(root, name) === get(card), `${name}: ${what}`);
+  }
+  const outside = card.doc.body.appendChild(card.doc.createElement('button'));
+  for (const el of [root, outside, card.why(), null]) assert.equal(storyFocusKey(root, el), null);
+  for (const bad of [null, 'pencil:who', 'x:done', 'radio:max', 'nope']) assert.equal(storyFocusTarget(root, bad), null, String(bad));
+});
+
+for (const [name, what, get] of CONTROLS) {
+  test(`R-qa-11: a size repaint with the focus on ${what} puts it on the new card's own (${name})`, async () => {
+    server();
+    const card = mount(TWO_OPEN());
+    await tick();
+    const before = get(card);
+    before.focus();
+    focused(card, before, what);
+    card.paint(resizedStory(TWO_OPEN()), sized());
+    assert.ok(get(card) !== before, 'a new card');
+    focused(card, get(card), what);
+    await tick();
+    card.paint(resizedStory(TWO_OPEN(), 'large'));
+    focused(card, get(card), `${what}, after a second repaint`);
+  });
+}
+
+/** Chrome's focusout from a control a repaint removes: no relatedTarget. */
+const focusoutNowhere = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+
+test('R-qa-11: a focusout with no relatedTarget from a control the repaint removes keeps the focus to restore', async () => {
+  server();
+  for (const order of ['fired while still connected', 'fired once removed']) {
+    const card = mount();
+    await tick();
+    const go = card.start();
+    go.focus();
+    if (order === 'fired while still connected') { focusoutNowhere(go); card.panel.replaceChildren(); }
+    else { card.panel.replaceChildren(); focusoutNowhere(go); }
+    await tick();
+    card.paint(resizedStory(STORY()), sized());
+    focused(card, card.start(), `Start requirements (${order})`);
+  }
+});
+
+test('a person who blurs the page or moves outside the card gets no focus back at the next repaint', async () => {
+  server();
+  const kept = mount();
+  await tick();
+  kept.start().focus();
+  kept.paint(resizedStory(STORY()), sized());
+  focused(kept, kept.start(), 'Start requirements: a repaint keeps it');
+  // A blur with the control still on the page.
+  kept.start().blur();
+  await tick();
+  kept.paint(STORY());
+  assert.ok(kept.doc.activeElement === kept.doc.body, `no focus after a blur, not ${named(kept.doc.activeElement)}`);
+  // A move to a control outside the card.
+  const away = mount();
+  await tick();
+  const outside = away.doc.body.appendChild(away.doc.createElement('button'));
+  away.start().focus();
+  outside.focus();
+  away.paint(resizedStory(STORY()), sized());
+  focused(away, outside, 'the control outside the card');
+  outside.blur();
+  await tick();
+  away.paint(STORY());
+  assert.ok(away.doc.activeElement === away.doc.body, `no focus back from outside, not ${named(away.doc.activeElement)}`);
+});
+
+test('a fill\'s sizing frame says it is filling again and keeps the button; the filled frame then focuses the filled pencil', async () => {
+  const s = server();
+  s.hold();
+  const card = mount(TWO_OPEN());
+  await tick();
+  click(card.fillButton());
+  await tick();
+  card.paint(TWO_OPEN(), { sizing: true });
+  await tick();
+  assert.equal(card.whyText(), SIZING);
+  assert.equal(card.said(), 'Refiner fills in the open parts…', 'the rebuilt fold says it again');
+  assert.equal(card.fillButton().getAttribute('aria-disabled'), 'true');
+  focused(card, card.fillButton(), '"Fill in again"');
+  const next = resizedStory(filledIn(TWO_OPEN(), { who: 'Team leads.' }));
+  card.paint(next, sized());
+  await tick();
+  assert.equal(card.whyText(), sentence('medium', 9, 5));
+  assert.equal(card.said(), storyHead(next));
+  focused(card, card.pencil('who'), 'the filled part\'s pencil: a pending result wins');
 });

@@ -2,7 +2,8 @@
 // changes a part, removes it, or has Refiner fill the open parts again, while that pipeline's live run has its first
 // step (care-1) open with a story. Body `{ revision, action: 'change'|'remove'|'fill', id?, text? }`. Only the run's
 // starter may edit (any viewer on a local deployment). The engine applies the edit (applyStoryEdit, fillStoryEdit);
-// this route finds the run, authorizes, reads the sent message again for a fill and maps codes. Off, the route is 404.
+// this route finds the run, authorizes, reads the sent message again (a fill needs it; a change or removal passes it,
+// null when it is gone, so the feature is sized again) and maps codes. Off, the route is 404.
 import { requireFlag } from '../../../src/core/flags.mjs';
 import { pinsPersonKey } from '../../../src/core/settings.mjs';
 import { findRunLinksByPipeline, listMessages } from '../../../src/core/ask/store.mjs';
@@ -70,7 +71,10 @@ export function register(app) {
         if (text == null) return refuse(res, 'STORY_SOURCE_GONE');
         out = await orch.fillStoryEdit({ base: edit.revision, text });
       } else {
-        out = await orch.applyStoryEdit({ base: edit.revision, edit: { kind: edit.action, id: edit.id, text: edit.text } });
+        // A chat that cannot be read gives no text: the edit applies and the feature is not sized again.
+        let text = null;
+        try { text = sourceTextOf(entry); } catch { text = null; }
+        out = await orch.applyStoryEdit({ base: edit.revision, edit: { kind: edit.action, id: edit.id, text: edit.text }, text });
       }
       if (out?.ok) return res.json({ ok: true, revision: out.story.revision, ...(edit.action === 'fill' ? { filled: out.filled } : {}) });
       if (out?.code === 'STORY_NOTHING_FILLED') return res.json({ ok: true, filled: 0 });

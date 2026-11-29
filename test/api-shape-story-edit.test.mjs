@@ -1,6 +1,7 @@
 // test/api-shape-story-edit.test.mjs — the Story's one write route over HTTP: POST /api/shape/pipelines/:pid/story
-// (change, remove, Fill in again) while the first step is open. Only Fill in again calls Refiner's model, from the sent
-// message and the kept parts; every refusal changes nothing. Mock engine; the model runner is the Guide's test seam.
+// (change, remove, Fill in again) while the first step is open. Each applied edit makes one Refiner call from the sent
+// message and the kept parts, which sizes the feature again; a refused edit changes nothing. Mock engine; the model
+// runner is the Guide's test seam.
 // SANDBOX: HOME/USERPROFILE point at a temp dir, so the switch is a real setting. One app boot.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -63,11 +64,13 @@ const REPLY = {
   size: 'medium',
 };
 const FILL_ONE = { proposals: { who: 'Reviewers who have an open review' } };
-/** A runner whose first call is the read and whose later calls answer `state.fill`. */
+/** A runner whose first call is the read and whose later calls answer `state.fill`, once `state.hold` (when set)
+ *  resolves. */
 function stub(fill = FILL_ONE, extra = {}) {
-  const state = { calls: [], fill };
+  const state = { calls: [], fill, hold: null };
   _setGuideCheckForTest({ pickModel, ...extra, run: async (o) => {
     state.calls.push(o);
+    if (state.calls.length > 1 && state.hold) await state.hold;
     return { text: JSON.stringify(state.calls.length === 1 ? REPLY : state.fill) };
   } });
   return state;
@@ -201,23 +204,75 @@ test('R-qa-13: with the flag off the route answers 404 and changes nothing', on(
   });
 }));
 
-test('R-qa-5 / R-qa-12: a change and a removal make 0 model calls, each Fill in again exactly 1', on(async () => {
-  const model = stub();
+/** The open step once it is the re-emitted frame `version`. */
+async function untilVersion(runId, version, ms = 10000) {
+  const t0 = Date.now();
+  while (runs.get(runId).pendingQuestion.version !== version && Date.now() - t0 < ms) await sleep(25);
+  assert.equal(runs.get(runId).pendingQuestion.version, version, 'the open step\'s frame');
+  return runs.get(runId).pendingQuestion;
+}
+
+test('R-qa-5 / R-qa-4: a change, a removal and a Fill in again each make exactly 1 model call, and the stored story carries the runner\'s size', on(async () => {
+  const model = stub({ proposals: {}, size: 'large' });
   await atFirstStep(async ({ runId, pid, story }) => {
     assert.equal(model.calls.length, 1, 'the read');
+    assert.equal(story().size, 'medium');
     await answers(await editStory(pid, { revision: 1, action: 'change', id: 'who', text: 'Only team leads' }), 200, { ok: true, revision: 2 });
-    assert.equal(model.calls.length, 1, '0 calls for a change');
+    await untilVersion(runId, '2.1');
+    assert.equal(model.calls.length, 2, '1 call for a change');
+    assert.ok(model.calls[1].prompt.includes(quotePromptText(BODY_LINES)), 'the route passes the sent message');
+    assert.ok(model.calls[1].prompt.includes('Only team leads'), 'with the changed part');
+    assert.equal(statsOfRun(runId).story.size, 'large');
     assert.deepEqual(story().parts.map((p) => [p.id, p.text, p.by]), [['who', 'Only team leads', 'person']]);
-    assert.equal(runs.get(runId).pendingQuestion.version, 2);
+    model.fill = { proposals: {}, size: 'small' };
     await answers(await editStory(pid, { revision: 2, action: 'remove', id: 'who' }), 200, { ok: true, revision: 3 });
-    assert.equal(model.calls.length, 1, '0 calls for a removal');
+    await untilVersion(runId, '3.1');
+    assert.equal(model.calls.length, 3, '1 call for a removal');
+    assert.ok(model.calls[2].prompt.includes(quotePromptText(BODY_LINES)), 'the route passes the sent message');
+    assert.equal(statsOfRun(runId).story.size, 'small');
     assert.deepEqual(story().parts, []);
+    model.fill = { ...FILL_ONE, size: 'medium' };
     await answers(await editStory(pid, { revision: 3, action: 'fill' }), 200, { ok: true, revision: 4, filled: 1 });
-    assert.equal(model.calls.length, 2, '1 call for one Fill in again');
-    model.fill = { proposals: { limits: 'Open reviews only' } };
-    await answers(await editStory(pid, { revision: 4, action: 'fill' }), 200, { ok: true, revision: 5, filled: 1 });
-    assert.equal(model.calls.length, 3);
+    await sleep(50);
+    assert.equal(model.calls.length, 4, '1 call for one Fill in again');
+    assert.equal(statsOfRun(runId).story.size, 'medium');
+    assert.equal(Object.hasOwn(runs.get(runId).pendingQuestion.care, 'sizing'), false);
     assert.deepEqual(statsOfRun(runId).story, story(), 'stored with the planning run');
+    assert.doesNotMatch(JSON.stringify(await hello()), /zephyrquill/i, 'the message is not kept on the run');
+  });
+}));
+
+test('an edit answers while Refiner still sizes; a reload reads "sizing" from the open step until the size lands', on(async () => {
+  const model = stub({ proposals: {}, size: 'large' });
+  let release;
+  model.hold = new Promise((r) => { release = r; });
+  await atFirstStep(async ({ runId, pid }) => {
+    const row = async () => (await hello()).runs.find((x) => x.runId === runId);
+    try {
+      await answers(await editStory(pid, { revision: 1, action: 'remove', id: 'who' }), 200, { ok: true, revision: 2 });
+      const during = await row();
+      assert.equal(during.pendingQuestion.care.sizing, true, 'a reload and a second tab read sizing');
+      assert.equal(during.pendingQuestion.care.story.size, 'medium', 'with the last size');
+      assert.equal(Object.hasOwn(statsOfRun(runId).story, 'sizing'), false);
+    } finally { release(); }
+    await untilVersion(runId, '2.1');
+    const after = await row();
+    assert.equal(Object.hasOwn(after.pendingQuestion.care, 'sizing'), false);
+    assert.equal(after.pendingQuestion.care.story.size, 'large');
+    assert.equal(model.calls.length, 2);
+  });
+}));
+
+test('a change and a removal on a run whose chat is deleted answer ok and make 0 model calls', on(async () => {
+  const model = stub({ proposals: {}, size: 'large' });
+  await atFirstStep(async ({ runId, pid, card }) => {
+    assert.equal(deleteThread(card.askThreadId), true);
+    await answers(await editStory(pid, { revision: 1, action: 'change', id: 'who', text: 'Only team leads' }), 200, { ok: true, revision: 2 });
+    await answers(await editStory(pid, { revision: 2, action: 'remove', id: 'who' }), 200, { ok: true, revision: 3 });
+    await sleep(100);
+    assert.equal(model.calls.length, 1, 'the read only: nothing is quoted');
+    assert.equal(Object.hasOwn(runs.get(runId).pendingQuestion.care, 'sizing'), false);
+    assert.equal(statsOfRun(runId).story.size, 'medium');
   });
 }));
 
@@ -243,10 +298,22 @@ test('R-qa-4: a removal reads "· 1 open" after a reload; a Fill in again that f
   });
 }));
 
+/** A fill that called and wrote nothing: shape_stats and the open step's body are what they were, on the frame that
+ *  ends "sizing" (the second of the revision, after the sizing frame). */
+async function keepsStory(runId, act) {
+  const stats = statsOfRun(runId);
+  const care = structuredClone(runs.get(runId).pendingQuestion.care);
+  const out = await act();
+  assert.deepEqual(statsOfRun(runId), stats, 'shape_stats');
+  assert.deepEqual(runs.get(runId).pendingQuestion.care, care, 'the open step, no longer sizing');
+  assert.equal(runs.get(runId).pendingQuestion.version, '1.2');
+  return out;
+}
+
 test('a Fill in again that fills nothing answers filled 0 and keeps the revision', on(async () => {
   const model = stub({ proposals: {} });
   await atFirstStep(async ({ runId, pid }) => {
-    await changesNothing(runId, async () => answers(await editStory(pid, { revision: 1, action: 'fill' }), 200, { ok: true, filled: 0 }));
+    await keepsStory(runId, async () => answers(await editStory(pid, { revision: 1, action: 'fill' }), 200, { ok: true, filled: 0 }));
     assert.equal(model.calls.length, 2);
   });
 }));
@@ -267,7 +334,9 @@ test('R-sec-2 (example) / R-qa-5: a message sent with the switch off makes no Re
   assert.equal((await send('PUT', '/api/shape/guide/prefs', { on: false })).status, 200);
   try {
     await atFirstStep(async ({ runId, pid }) => {
-      await changesNothing(runId, async () => refusal(await editStory(pid, { revision: 1, action: 'fill' }), ...NOT_OPEN));
+      for (const body of [{ action: 'fill' }, { action: 'remove', id: 'who' }, { action: 'change', id: 'who', text: 'x' }]) {
+        await changesNothing(runId, async () => refusal(await editStory(pid, { revision: 1, ...body }), ...NOT_OPEN));
+      }
       assert.equal(model.calls.length, 0, '0 calls for a message sent with the switch off');
       assert.equal(Object.hasOwn(statsOfRun(runId), 'story'), false);
     });
@@ -314,7 +383,7 @@ test('a refused Refiner call answers 409 STORY_FILL_REFUSED with its reason and 
   stub();
   await atFirstStep(async ({ runId, pid }) => {
     const none = stub(FILL_ONE, { pickModel: () => ({ model: null }) });
-    const out = await changesNothing(runId, async () => refusal(await editStory(pid, { revision: 1, action: 'fill' }),
+    const out = await keepsStory(runId, async () => refusal(await editStory(pid, { revision: 1, action: 'fill' }),
       409, 'STORY_FILL_REFUSED', 'Refiner could not fill it in · try again.'));
     assert.equal(out.reason ?? out.error.reason, 'no model');
     assert.equal(none.calls.length, 0);

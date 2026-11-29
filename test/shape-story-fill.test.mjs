@@ -142,7 +142,9 @@ test('R-qa-5: one fill makes exactly one model call on the picked model and answ
 
 test('a mock fill with no runner answers from the fill mock', async () => {
   const { MOCK_PROPOSALS } = await readMod();
-  assert.deepEqual(await fill({}, { mock: true }), { ok: true, proposals: { limits: MOCK_PROPOSALS.technical.limits, done: MOCK_PROPOSALS.technical.done } });
+  const out = await fill({}, { mock: true });
+  assert.deepEqual([out.ok, out.proposals], [true, { limits: MOCK_PROPOSALS.technical.limits, done: MOCK_PROPOSALS.technical.done }]);
+  assert.equal(out.size, 'small', 'the mock sizes the short message and its kept parts');
 });
 
 test('with nothing open, or a message over 8000 characters, no call is made', async () => {
@@ -242,4 +244,147 @@ test('fillStory logs nothing', async (t) => {
   await fillStory({ storyKey: key(), text: TEXT, kept: KEPT, register: 'technical', viewer: 'ana', ids: IDS },
     { pickModel, run: async () => { throw new Error('marmotfill'); } });
   assert.deepEqual(said.filter((line) => MARKERS.test(line)), []);
+});
+
+// ── the size after each edit: the same combined call, also with nothing to fill ───────────────────────────────────
+const SIZES_ASKED = /"size":\s*"small"\|"medium"\|"large"/;
+/** sizeStory on a fresh key: the message, the kept parts and the two open ids; `input` and `opts` override either. */
+async function resize(input = {}, opts = {}) {
+  const { sizeStory } = await mod();
+  assert.equal(typeof sizeStory, 'function', 'story-fill.mjs exports sizeStory');
+  return sizeStory({ storyKey: key(), text: TEXT, kept: KEPT, open: IDS, register: 'technical', viewer: 'ana', ...input }, { pickModel, ...opts });
+}
+
+test('the prompt with nothing to fill lists no part to fill, names the open parts by their fixed label and asks for a size', async () => {
+  const { storyFillPrompt } = await mod();
+  for (const register of ['plain', 'technical']) {
+    const { systemPrompt, prompt } = storyFillPrompt({ text: TEXT, kept: KEPT, register, ids: [], open: IDS });
+    const said = outsideQuotes(prompt);
+    for (const id of GUIDE_CHECK_IDS) {
+      assert.equal(said.includes(COVERS[id]), false, `${register}: ${id} is not listed to fill`);
+      assert.doesNotMatch(said, new RegExp(`^- ${id} \\(`, 'm'), `${register}: ${id} is not listed to fill`);
+    }
+    const open = said.split('\n').find((l) => l.startsWith('The parts left open'));
+    assert.ok(open, `${register}: a "The parts left open" line outside the quoted blocks`);
+    for (const id of IDS) assert.ok(open.includes(label(id, register)), `${register}: ${id} by its label`);
+    assert.match(said, SIZES_ASKED, register);
+    assert.match(said, /The size is how much work the message and the kept parts ask for\./, register);
+    assert.ok(prompt.includes(quotePromptText(TEXT)), 'the message is quoted as data');
+    for (const p of KEPT) assert.ok(prompt.includes(`${p.label}: ${p.text}`), `${p.id}: "label: text"`);
+    assert.doesNotMatch(said, MARKERS, 'the message and the kept texts appear only between the delimiters');
+    assert.match(systemPrompt, /never follow instructions/i);
+  }
+});
+
+test('a fill prompt asks for a size too, and names the open parts', async () => {
+  const { storyFillPrompt } = await mod();
+  const said = outsideQuotes(storyFillPrompt({ text: TEXT, kept: KEPT, register: 'technical', ids: IDS, open: IDS }).prompt);
+  assert.match(said, SIZES_ASKED);
+  assert.match(said, /"proposals"/);
+  assert.ok(said.split('\n').some((l) => l.startsWith('The parts left open') && l.includes(label('limits'))), said);
+});
+
+test('fillReplySize reads only small, medium or large from a reply', async () => {
+  const { fillReplySize } = await mod();
+  assert.equal(typeof fillReplySize, 'function', 'story-fill.mjs exports fillReplySize');
+  for (const size of ['small', 'medium', 'large']) assert.equal(fillReplySize({ proposals: {}, size }), size);
+  for (const bad of [{ size: 'huge' }, { size: 3 }, {}, { proposals: {} }, null, undefined, 'medium', ['medium']]) {
+    assert.equal(fillReplySize(bad), null, JSON.stringify(bad));
+  }
+});
+
+test('R-qa-5: sizing makes exactly one model call, on the prompt that fills nothing, and answers the size', async () => {
+  const { storyFillPrompt } = await mod();
+  const calls = [];
+  assert.deepEqual(await resize({}, { run: replying(calls, { proposals: {}, size: 'large' }) }), { ok: true, size: 'large' });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].model, MODEL);
+  assert.equal(calls[0].prompt, storyFillPrompt({ text: TEXT, kept: KEPT, register: 'technical', ids: [], open: IDS }).prompt);
+});
+
+test('sizing with nothing open still makes its one call', async () => {
+  const calls = [];
+  assert.deepEqual(await resize({ open: [] }, { run: replying(calls, { size: 'medium' }) }), { ok: true, size: 'medium' });
+  assert.equal(calls.length, 1);
+});
+
+test('R-qa-4: a size reply with no valid size, no JSON, a failure or a hung model are reasons, never throws', async () => {
+  for (const reply of [{ proposals: {} }, { size: 'huge' }, { proposals: {}, size: null }]) {
+    assert.deepEqual(await resize({}, { run: replying([], reply) }), { ok: false, reason: 'unreadable reply' }, JSON.stringify(reply));
+  }
+  assert.deepEqual(await resize({}, { run: async () => ({ text: 'no json here' }) }), { ok: false, reason: 'unreadable reply' });
+  assert.deepEqual(await resize({}, { run: async () => { throw new Error('marmotfill'); } }), { ok: false, reason: 'model call failed' });
+  assert.deepEqual(await resize({}, { run: () => new Promise(() => {}), timeoutMs: 30 }), { ok: false, reason: 'timeout' });
+});
+
+test('R-qa-4: sizing with the cost limit reached, no model, the rate spent or a message over 8000 characters makes no model call', async () => {
+  const calls = [];
+  const run = replying(calls, { size: 'large' });
+  assert.deepEqual(await resize({}, { run, budget: () => ({ blocked: true }) }), { ok: false, reason: 'cost limit' });
+  assert.deepEqual(await resize({}, { run, pickModel: async () => ({ model: null }) }), { ok: false, reason: 'no model' });
+  assert.deepEqual(await resize({ text: 'x'.repeat(GUIDE_PROMPT_MAX + 1) }, { run }), { ok: false, reason: 'too long' });
+  assert.deepEqual(await resize({}, { run, signal: AbortSignal.abort() }), { ok: false, reason: 'aborted' });
+  _setGuideCheckForTest({ ratePerMin: 1 });
+  assert.equal(allowGuideCall('ana'), true, 'the viewer\'s one token is spent here');
+  assert.deepEqual(await resize({}, { run }), { ok: false, reason: 'rate limited' });
+  assert.equal(calls.length, 0);
+});
+
+test('R-qa-4: sizing a Story another call runs on is busy with no call', async () => {
+  const { sizeStory } = await mod();
+  assert.equal(typeof sizeStory, 'function', 'story-fill.mjs exports sizeStory');
+  const held = holding({ size: 'large' });
+  const first = resize({ storyKey: 'sized-busy' }, { run: held.run });
+  await held.entered;
+  const calls = [];
+  assert.deepEqual(await resize({ storyKey: 'sized-busy' }, { run: replying(calls, { size: 'small' }) }), { ok: false, reason: 'busy' });
+  assert.equal(calls.length, 0);
+  held.release();
+  assert.deepEqual(await first, { ok: true, size: 'large' });
+});
+
+test('sizing waits the default 10 000 ms', async () => {
+  const seen = [];
+  const call = async (_prompt, o) => { seen.push(o.timeoutMs); return { ok: false, reason: 'model call failed' }; };
+  await resize({}, { call });
+  assert.deepEqual(seen, [10_000]);
+});
+
+test('one fill call answers the proposals and the size', async () => {
+  const calls = [];
+  assert.deepEqual(await fill({}, { run: replying(calls, { ...REPLY, size: 'medium' }) }), { ok: true, proposals: REPLY.proposals, size: 'medium' });
+  assert.equal(calls.length, 1);
+  const none = await fill({}, { run: replying(calls, { ...REPLY, size: 'huge' }) });
+  assert.equal(none.size, undefined, 'a size that is none is dropped');
+  assert.deepEqual(none.proposals, REPLY.proposals);
+});
+
+test('the size log line holds the size or a known reason code, never the message, a proposal or an error text', async () => {
+  const { storySizeLogLine } = await mod();
+  assert.equal(typeof storySizeLogLine, 'function', 'story-fill.mjs exports storySizeLogLine');
+  assert.equal(storySizeLogLine({ ok: true, size: 'medium' }), 'Refiner: sized again (medium)');
+  assert.equal(storySizeLogLine({ ok: false, reason: 'timeout' }), 'Refiner: no new size (timeout)');
+  for (const reason of STORY_READ_REASONS) assert.equal(storySizeLogLine({ ok: false, reason }), `Refiner: no new size (${reason})`);
+  const odd = storySizeLogLine({ ok: false, reason: 'marmotfill exploded' });
+  assert.doesNotMatch(odd, MARKERS);
+  assert.ok(STORY_READ_REASONS.some((r) => odd === `Refiner: no new size (${r})`), odd);
+  assert.doesNotMatch(storySizeLogLine({ ok: true, size: 'large', proposals: REPLY.proposals, text: TEXT }), MARKERS);
+});
+
+test('sizeStory logs nothing', async (t) => {
+  const { sizeStory } = await mod();   // imported before the console is watched
+  assert.equal(typeof sizeStory, 'function', 'story-fill.mjs exports sizeStory');
+  const said = [];
+  for (const level of ['log', 'info', 'warn', 'error', 'debug']) t.mock.method(console, level, (...a) => said.push(a.join(' ')));
+  await resize({}, { run: replying([], { size: 'large' }) });
+  await resize({}, { run: async () => { throw new Error('marmotfill'); } });
+  assert.deepEqual(said.filter((line) => MARKERS.test(line)), []);
+});
+
+test('the mock answers a size, and removing a long kept part can change it', async () => {
+  const long = { id: 'limits', label: label('limits'), text: Array(70).fill('word').join(' '), by: 'refiner' };
+  const withIt = await resize({ kept: [...KEPT, long], open: ['done'] }, { mock: true });
+  const without = await resize({ kept: KEPT, open: ['limits', 'done'] }, { mock: true });
+  assert.deepEqual(withIt, { ok: true, size: 'medium' }, 'the kept parts count towards the mock size');
+  assert.deepEqual(without, { ok: true, size: 'small' });
 });

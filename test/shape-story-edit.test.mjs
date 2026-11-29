@@ -62,6 +62,36 @@ test('a part changed and then removed counts only as open', async () => {
   assert.equal(out.story.revision, 3);
   assert.equal(storyHead(out.story), `${HEAD}2 parts your message left open · 1 open`);
   assert.doesNotMatch(JSON.stringify(out.story), /finance/, 'the text the person wrote is dropped');
+  assert.ok(storyHead(out.story).endsWith('· 1 open'), storyHead(out.story));
+  assert.doesNotMatch(storyHead(out.story), /changed by you/, 'R-po-5: it counts only as open');
+  assert.deepEqual(out.story.removed, [gone('who', 'person')]);
+});
+
+// ── a size for the story: Refiner sizes the feature again after an edit ───────────────────────────────────────────
+test('setStorySize sets the size at the same revision and leaves its input as it was', async () => {
+  const { setStorySize } = await mod();
+  assert.equal(typeof setStorySize, 'function', 'story-edit.mjs exports setStorySize');
+  const input = OPEN({ intro: true });
+  const was = frozen(input);
+  const out = setStorySize(input, 'medium');
+  assert.equal(out.ok, true);
+  assert.deepEqual(out.story, { ...was, size: 'medium' }, 'only the size differs');
+  assert.equal(out.story.revision, 1, 'a size never bumps the revision');
+  assert.deepEqual(input, was, 'the input story is not changed');
+  for (const size of ['small', 'large']) assert.equal(setStorySize(input, size).story.size, size);
+  const { size: _none, ...unsized } = OPEN();
+  assert.equal(setStorySize(unsized, 'small').story.size, 'small', 'a story read with no size takes one');
+});
+
+test('setStorySize refuses a size that is none, or a record that is no story, with a code and no story', async () => {
+  const { setStorySize } = await mod();
+  assert.equal(typeof setStorySize, 'function', 'story-edit.mjs exports setStorySize');
+  for (const size of ['huge', null, 3, undefined]) {
+    assert.deepEqual(setStorySize(STORY(), size), { ok: false, code: 'bad-size' }, String(size));
+  }
+  for (const bad of [{}, null, undefined, 7]) {
+    assert.deepEqual(setStorySize(bad, 'medium'), { ok: false, code: 'not-a-story' }, String(bad));
+  }
 });
 
 test('storyOpenIds lists the open ids in stored order, none for a full story or a record that is no story', async () => {

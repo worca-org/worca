@@ -17,6 +17,11 @@ test('START_WHY_UNKNOWN is the sentence that states no number', async () => {
   assert.equal(START_WHY_UNKNOWN, UNKNOWN);
 });
 
+test('SIZING_AGAIN reads "Sizing again…", with one ellipsis character', async () => {
+  const { SIZING_AGAIN } = await why();
+  assert.equal(SIZING_AGAIN, 'Sizing again\u2026');
+});
+
 test('R-ux-2: a large task of 16 requirements reads about 8 runs at Thorough and about 6 at Lean and Balanced', async () => {
   const { startWhySentence } = await why();
   for (const [position, runs] of [['thorough', 8], ['lean', 6], ['balanced', 6]]) {

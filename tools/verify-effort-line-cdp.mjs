@@ -16,6 +16,9 @@
 // stills D-start-first-step-story, D-start-no-story and D-start-no-estimate.
 // An edited Story: 'story-changing' (a pencil clicked, its field focused) and 'story-removed-fill' (a removed part and
 // "Fill in again"), light and dark at 521, plus each in light at 360, beside E-start-story-edit and E-start-story-removed.
+// Sized again: 'story-sizing' ("Sizing again…" on an injected card, light and dark at 521) and 'story-sized' (the new
+// sentence after a removal posted on a live mock run started from a chat card, light and dark), each reading the
+// sentence's role and live value and Start's state; Tab reaches Start and the focus stays on it across the repaint.
 // One live mock run (wf_shape) then waits at the Start ask (care-1), presses Left, clicks "Start requirements" and reads
 // the stored level. Writes the PNGs, effort-line-measure.json and effort-line-proof.md (each start shot paired with its
 // still B-effort-start-{state}-{theme}.png) to SHOTS_DIR.
@@ -78,6 +81,11 @@ const imp = (rel) => import(new URL(rel, import.meta.url).href);
 const { server, runs } = await imp('../ui/server.mjs');
 const { addProject } = await imp('../src/core/projects.mjs');
 const { careOfPipeline } = await imp('../src/core/shape/small-runs.mjs');
+const { createThread, appendMessage } = await imp('../src/core/ask/store.mjs');
+const { INTENT_LEADS, shapeRoleLine } = await imp('../src/shared/intent-leads.mjs');
+const { _setGuideCheckForTest } = await imp('../src/core/prompt-check/grade.mjs');
+const { SIZING_AGAIN } = await imp('../ui/public/shape/start-why.mjs');
+const { writeProjectSettings } = await imp('../src/core/settings-cascade.mjs');
 srv = server;
 await new Promise((r, rej) => { srv.once('error', (err) => rej(new Error(`cannot listen on VERIFY_PORT ${process.env.VERIFY_PORT}: ${err.message}`))); srv.listen(Number(process.env.VERIFY_PORT || 0), '127.0.0.1', r); });
 const base = `http://127.0.0.1:${srv.address().port}`;
@@ -498,7 +506,8 @@ async function axOf(selector) {
   const { nodes } = await cdp('Accessibility.getPartialAXTree', { objectId: result.objectId, fetchRelatives: false });
   const n = nodes[0];
   const prop = (k) => n.properties?.find((p) => p.name === k)?.value?.value;
-  return { role: n.role?.value, name: n.name?.value, description: n.description?.value ?? null, checked: prop('checked') ?? null, focused: prop('focused') ?? false };
+  return { role: n.role?.value, name: n.name?.value, description: n.description?.value ?? null, checked: prop('checked') ?? null, focused: prop('focused') ?? false,
+    live: prop('live') ?? null };
 }
 const radioAx = async () => Promise.all(['lean', 'balanced', 'thorough'].map((p) => axOf(`#effort-proof [role="radio"][data-position="${p}"]`)));
 await width(WIDE);
@@ -558,6 +567,98 @@ if (pq?.id === 'care-1') {
   check(stored?.position === want, `live: "Start requirements" stores ${stored?.position} (chosenBy ${stored?.chosenBy})`);
   await post('/api/stop', { runId });
 }
+// ---- sized again after an edit: 'story-sizing' (an injected care-1 with a call in flight, `sizing: true`) at a 521px
+// card, light and dark; then 'story-sized' from a live mock run started as a Shaper send is (a thread holding the
+// shape-lead message and its proposed card, POST /api/run with askThreadId and askCardId), so Refiner reads the message
+// into a story and the route finds the message again. A removal of one kept part is posted; the size frame
+// "{rev}.1" follows; no still named: checked against the brief's wording.
+const SIZED_MEASURE = `(() => {
+  const why = document.querySelector('.care-start .care-why');
+  const go = document.querySelector('.care-start .care-go');
+  return { why: why?.textContent ?? null, role: why?.getAttribute('role') ?? null, live: why?.getAttribute('aria-live') ?? null,
+    goDisabled: go ? go.disabled : null, goAriaDisabled: go ? go.getAttribute('aria-disabled') : null,
+    head: document.querySelector('.care-start .care-story .plan-fold-text')?.textContent ?? null };
+})()`;
+const sizedShots = [];
+await width(WIDE);
+for (const theme of THEMES) {
+  const name = `story-sizing-521-${theme}`;
+  await ev(`${STORY_MOUNT}(${JSON.stringify(care({ facts: FIRST_FACTS, story: EDIT_STORY['story-removed-fill'], sizing: true }))}, 521)`);
+  await setTheme(theme);
+  await waitFor(`document.querySelector('#effort-proof .care-why')?.textContent === ${JSON.stringify(SIZING_AGAIN)}`, `${name}: "Sizing again…"`);
+  const m = await ev(SIZED_MEASURE);
+  const ax = await axOf('#effort-proof .care-why');
+  results.measures.push({ state: 'story-sizing', theme, cardWidth: 521, ...m, ax });
+  check(m.why === SIZING_AGAIN, `${name}: the sentence reads "${m.why}"`);
+  check(m.role === 'status' && m.live === 'polite', `${name}: a polite live region (role ${m.role}, aria-live ${m.live})`);
+  check(ax?.role === 'status' && ax.live === 'polite', `${name}: AX status, live ${ax?.live}, name "${ax?.name ?? ''}"`);
+  check(m.goDisabled === false && m.goAriaDisabled === null, `${name}: Start requirements is enabled, no aria-disabled`);
+  sizedShots.push([name, 'story-sizing', theme]);
+  await shot(name);
+}
+await ev('document.getElementById("effort-proof")?.remove(); 0');
+
+_setGuideCheckForTest({ pickModel: () => ({ model: 'claude-sonnet-5-5' }) });   // the mock answers each Refiner call
+writeProjectSettings({ projectDir: proj }, { 'chat.sourceBranch': 'current' });   // a card that names no branch can start
+const thread = createThread({ title: 'Weekly digest', createdBy: null });
+appendMessage(thread.id, { role: 'user', text: `${INTENT_LEADS.shape}\n\n${shapeRoleLine('product')}\n\nSend each reviewer a digest of their open reviews` });
+const askCardId = 'card_5c000001';
+appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: askCardId, state: 'proposed',
+  card: { projectDir: proj, brief: 'Send each reviewer a digest.', workflowId: 'wf_shape', guardrailsId: 'normal',
+    shape: { perspectives: ['product'], lead: 'product' } } }] });
+const sent = await (await post('/api/run', { prompt: 'Send each reviewer a digest.', projectDir: proj, workflowId: 'wf_shape',
+  shape: { perspectives: ['product'], size: 'medium' }, askThreadId: thread.id, askCardId })).json();
+const sizedRun = sent.runId;
+check(!!sizedRun, `the sized run started from a chat card (${JSON.stringify(sent).slice(0, 160)})`);
+let spq = null;
+for (let i = 0; i < 200 && sizedRun; i += 1) {
+  spq = runs.get(sizedRun)?.pendingQuestion || null;
+  if (spq?.id === 'care-1') break;
+  if (spq && spq.kind === 'clarify') await post('/api/answer', { runId: sizedRun, id: spq.id, payload: { answers: [] } });
+  await sleep(150);
+}
+const story = spq?.care?.story || null;
+check(!!story?.parts?.length, `the sized run's care-1 carries care.story with a kept part (${story ? story.parts.length : 'none'})`);
+if (story?.parts?.length) {
+  const spid = runs.get(sizedRun).pipelineId;
+  await open(`${base}/?r=sized#running/${sizedRun}`);
+  await waitFor('!!document.querySelector(".care-start .care-go") && !!document.querySelector(".care-start .care-why")?.textContent', 'the live first step with its sentence', 30000);
+  await cdp('Page.bringToFront');
+  await ev('document.querySelector(".care-start [role=radio][aria-checked=true]")?.focus(); 0');
+  let tabs = 0;
+  while (tabs < 30 && !(await ev('document.activeElement?.classList.contains("care-go") || false'))) { await key('Tab'); tabs += 1; }
+  check(await ev('document.activeElement?.classList.contains("care-go") || false'), `Tab reaches Start requirements (${tabs} presses)`);
+  const rev = story.revision;
+  const gone = story.parts[0];
+  const res = await post(`/api/shape/pipelines/${encodeURIComponent(spid)}/story`, { revision: rev, action: 'remove', id: gone.id });
+  check(res.ok, `the removal of "${gone.label}" is applied (${res.status})`);
+  const want = `${rev + 1}.1`;
+  let frame = null;
+  for (let i = 0; i < 100 && !frame; i += 1) {
+    const q = runs.get(sizedRun)?.pendingQuestion;
+    if (q?.version === want && q.care?.sizing !== true) frame = q; else await sleep(100);
+  }
+  check(!!frame, `the size frame ${want} with no sizing follows the removal within 10 s`);
+  await waitFor(`(() => { const t = document.querySelector('.care-start .care-why')?.textContent || ''; return t && t !== ${JSON.stringify(SIZING_AGAIN)}
+    && /· \\d+ open$/.test(document.querySelector('.care-start .care-story .plan-fold-text')?.textContent || ''); })()`, 'the new sentence on the repainted card', 15000);
+  await sleep(300);
+  check(await ev('document.activeElement?.classList.contains("care-go") || false'), 'after the repaints document.activeElement is .care-go');
+  for (const theme of THEMES) {
+    const name = `story-sized-${theme}`;
+    await setTheme(theme);
+    const m = await ev(SIZED_MEASURE);
+    const ax = await axOf('.care-start .care-why');
+    results.measures.push({ state: 'story-sized', theme, ...m, ax, frame: frame ? { version: frame.version, size: frame.care?.size } : null });
+    check(/^This is a \w+ task, about \d+ requirements\. Worca writes them down first, then builds in about \d+ runs?\.$/.test(m.why || ''),
+      `${name}: the new sentence (${m.why})`);
+    check(m.role === 'status' && ax?.live === 'polite', `${name}: a polite live region (AX live ${ax?.live})`);
+    check(m.goDisabled === false && m.goAriaDisabled === null, `${name}: Start requirements is enabled, no aria-disabled`);
+    sizedShots.push([name, 'story-sized', theme]);
+    await shot(name);
+  }
+}
+if (sizedRun) await post('/api/stop', { runId: sizedRun });
+
 check(errors.length === 0, `no page exceptions (${errors.slice(0, 3).join(' | ')})`);
 
 // ---- the proof: each start shot beside its still.
@@ -584,6 +685,9 @@ const md = ['# Effort line proof', '', `Verdict: ${failed ? `FAIL (${failed})` :
   '', '## An edited Story', '',
   '| Shot | Card clientWidth | Theme | Still |', '|---|---|---|---|',
   ...editShots.map(([n, state, w, t]) => `| effort-${n}.png | ${w} | ${t} | ${STILLS ? `${STILLS}/` : ''}${EDIT_STILL[state]}-${w <= 520 ? '420-light' : t}.png |`),
+  '', '## Sized again', '', 'no still named: checked against the brief\'s wording.', '',
+  '| Shot | State | Theme |', '|---|---|---|',
+  ...sizedShots.map(([n, state, t]) => `| effort-${n}.png | ${state} | ${t} |`),
   '', 'The sentence and the Effort line\'s upper label, side by side (both state the runs at the picked Effort):', '',
   '| Shot | Sentence | Upper label |', '|---|---|---|',
   ...firstShots.filter(([, state]) => state !== 'flag-off').map(([n, , , , m]) => `| ${n} | ${m.why} | ${m.upper} |`),

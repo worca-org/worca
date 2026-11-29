@@ -128,3 +128,33 @@ test('it shoots a part being changed and a removed part with Fill in again, each
   assert.match(src, /fillOnHead === true/, 'it checks "Fill in again" sits on the head line');
 });
 
+
+// The feature is sized again in place: "Sizing again…" on an injected card, and the new sentence from a real removal.
+test('it shoots "Sizing again…" from an injected sizing card and the new sentence, as story-sizing and story-sized, light and dark', () => {
+  const src = source();
+  for (const state of ['story-sizing', 'story-sized']) {
+    assert.match(src, new RegExp(`['"\`]${state}\\b`), `state ${state}`);
+  }
+  assert.match(src, /sizing:\s*true/, 'the injected care of a call in flight');
+  assert.match(src, /Sizing again/);
+  assert.match(src, /no still named: checked against the brief's wording/);
+});
+
+test('the sized sentence comes from a removal on a live mock run with a story and a chat source, and the proof fails when no size frame follows', () => {
+  const src = source();
+  for (const needle of ['createThread', 'appendMessage', 'askThreadId', 'askCardId']) assert.ok(src.includes(needle), needle);
+  assert.match(src, /care\??\.story\b/, 'it checks care-1 carries a story before the removal');
+  assert.match(src, /\/api\/shape\/pipelines\/[^\n]*\/story/, 'the removal is posted to the story route');
+  assert.match(src, /action:\s*['"`]remove['"`]/);
+  assert.match(src, /\}\.1`|['"]\.1['"]/, 'it waits for the "{rev}.1" frame');
+  assert.match(src, /check\([^\n]*(?:\.1\b|sizing|size frame)/i, 'a missing size frame fails the proof');
+});
+
+test('it reads the sentence\'s role and live name, Start\'s state, and finds the focus back on Start after Tab presses and a repaint', () => {
+  const src = source();
+  assert.match(src, /care-why/);
+  assert.match(src, /\(\s*['"`]live['"`]\s*\)|===\s*['"`]live['"`]/, 'the accessibility node\'s live value');
+  assert.match(src, /aria-disabled/);
+  assert.match(src, /Page\.bringToFront/);
+  assert.match(src, /activeElement[^\n]{0,120}care-go/, 'document.activeElement is .care-go');
+});

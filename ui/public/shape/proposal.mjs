@@ -19,8 +19,8 @@ import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
 import { careStepStop, START_FIXED } from '../../../src/shared/shape/step-stops.mjs';
 import { careNotReady, careStory, STORY_NOT_READY } from '../../../src/shared/shape/story.mjs';
 import { renderStoryFold } from './story-fold.mjs';
-import { storyViewState } from './story-edit.mjs';
-import { startWhySentence } from './start-why.mjs';
+import { storyFocusKey, storyFocusTarget, storyViewState } from './story-edit.mjs';
+import { SIZING_AGAIN, startWhySentence } from './start-why.mjs';
 import { NARROW_CARD_MAX, watchCardWidth } from './card-width.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
 import { careRunCount } from '../../../src/shared/shape/slices.mjs';
@@ -308,11 +308,18 @@ export function renderCareStart(doc, pq, deps = {}) {
   const smallRuns = flagOn('shaperSmallRuns', doc);
   const facts = start.facts || {};
   let why = null;
+  // With a story the sentence is a polite live region, written only once the card is on the page (the first write a
+  // task after render), so a rebuilt card's sentence is announced: "Sizing again…" while Refiner sizes the feature
+  // again, then the new size. Cards with no story write it at once, as before.
+  let whyLive = !story;
   if (smallRuns) {
     why = doc.createElement('p');
     why.className = 'care-why';
+    if (story) { why.setAttribute('role', 'status'); why.setAttribute('aria-live', 'polite'); }
     el.appendChild(why);
   }
+  const whyText = () => (story && start.sizing === true ? SIZING_AGAIN
+    : startWhySentence({ size: start.size, requirements: facts.requirements, position: sel }));
   const storyFold = story ? renderStoryFold(doc, story, { edit: { pipelineId } }) : null;
   if (storyFold) el.appendChild(storyFold.el);
   // While Refiner reads: a read that ended without a story (time limit, a failure, no model) says so where the fold sits.
@@ -388,6 +395,16 @@ export function renderCareStart(doc, pq, deps = {}) {
   region.hidden = true;
   fold(foldBtn, region);
   if (view) {
+    // A size repaint rebuilds the card: the focused control's key is kept in the view state (story-edit.mjs, D13).
+    el.addEventListener('focusin', (e) => { view.focus = storyFocusKey(el, e.target); });
+    el.addEventListener('focusout', (e) => {
+      const was = view.focus;
+      const to = e.relatedTarget;
+      if (to) { if (to.isConnected && !el.contains(to)) view.focus = null; return; }
+      // No relatedTarget: a blur of the page, or the control a repaint removes (Chrome). Only a blur clears it.
+      const from = e.target;
+      setTimeout(() => { if (from.isConnected && view.focus === was) view.focus = null; }, 0);
+    });
     if (view.estimateOpen === true) { region.hidden = false; foldBtn.setAttribute('aria-expanded', 'true'); }
     foldBtn.addEventListener('click', () => { view.estimateOpen = !region.hidden; });
   }
@@ -435,7 +452,8 @@ export function renderCareStart(doc, pq, deps = {}) {
     value('models').textContent = start.modelsLine ? start.modelsLine.replace(/^Models: /, '') : '';
     syncFacts(kv);
     if (foldKv) syncFacts(foldKv);
-    if (why) why.textContent = startWhySentence({ size: start.size, requirements: facts.requirements, position: sel });
+    if (why && !whyLive && el.isConnected) whyLive = true;   // a repaint after the card is on the page writes it
+    if (why && whyLive) why.textContent = whyText();
     if (tip) tip.textContent = lineModel().tooltip;
     foldText.textContent = smallRuns ? `Estimate and what ${CARE_LABELS[sel]} does` : `What ${CARE_LABELS[sel]} does`;
     for (const r of CARE_TABLE) setFactText(tableKv, r.key, careCell(r.key, sel, names));
@@ -452,10 +470,13 @@ export function renderCareStart(doc, pq, deps = {}) {
     if (picker) picker.setBusy(true);
     return new Promise((resolve) => resolve(deps.submit(payload))).finally(() => { go.disabled = false; if (picker) picker.setBusy(false); });
   } }, err);
+  // With a story the answer names the frame the card was drawn from, so the server refuses a Start on a size this card
+  // did not show (careAnswerValidator).
+  const answerOf = () => ({ care: { position: sel, ...(story && pq.version != null ? { version: pq.version } : {}) } });
   // A changed field open on the Story is saved first; a refused save keeps the field and does not start.
   const startRun = async () => {
     if (storyFold && !(await storyFold.flushOpen())) return;
-    send({ care: { position: sel } });
+    send(answerOf());
   };
   if (desc) {
     const row = renderStopActions(doc, desc, { onMain: () => startRun() });
@@ -475,9 +496,17 @@ export function renderCareStart(doc, pq, deps = {}) {
     render: (panel) => {
       panel.appendChild(el);
       if (storyFold) storyFold.fit(panel);
+      if (view && view.focus && (!doc.activeElement || doc.activeElement === doc.body)) storyFocusTarget(el, view.focus)?.focus();
+      if (why && !whyLive) {
+        setTimeout(() => {
+          if (!el.isConnected) return;
+          whyLive = true;
+          why.textContent = whyText();
+        }, 0);
+      }
       if (smallRuns) watchCardWidth(doc, panel, (width) => el.classList.toggle('is-narrow', width <= NARROW_CARD_MAX));
     },
-    collect: () => ({ care: { position: sel } }),
+    collect: () => answerOf(),
     setErrors: (errors) => {
       const first = Array.isArray(errors) && errors.find((e) => e && e.message);
       if (!first) return;

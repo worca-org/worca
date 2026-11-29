@@ -1209,3 +1209,16 @@ test('While Refiner reads: a paragraph after Story on the card says the working 
     /\blate\b/i, /reload/i, /(?:another|second) tab/i, /\bopen\b/i, /changes nothing|nothing changes/i]), []);
   assert.doesNotMatch(text, HOME_PATH);
 });
+
+// The feature is sized again in place after each edit.
+test('Sizing again: the Small runs section says each change, removal and Fill in again sizes again, a failure keeps the last size, and the sentence is a polite live region', () => {
+  const paragraphs = smallParagraphs();
+  const onCard = paragraphs.findIndex((p) => p.startsWith('**Story on the card.**'));
+  const at = paragraphs.findIndex((p) => p.includes('Sizing again…'));
+  assert.ok(at >= 0, 'a paragraph naming "Sizing again…" in the Small runs section');
+  assert.ok(onCard >= 0 && at > onCard, 'after **Story on the card.**');
+  const text = flat(paragraphs[at]);
+  assert.deepEqual(missing(text, [/\bchange\b/i, /\bremov/i, /Fill in again/, /\bfail/i, /\blast size\b|\bkeeps?\b/i, /\bEffort\b/,
+    /\bpolite\b/i, /screen reader/i]), []);
+  assert.doesNotMatch(text, HOME_PATH);
+});
