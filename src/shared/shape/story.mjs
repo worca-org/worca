@@ -151,3 +151,19 @@ export function storyRevisionCurrent(base, story) {
     return false;
   }
 }
+
+/** The size the first step (the Start ask) reads: the stored story's size when it stays inside the variant that
+ *  started (a requirements run: medium or large; any other run: small), else the run's own size. A run with no size
+ *  gets none. Never throws. */
+export function careSizeOf(input) {
+  const runSize = input?.runSize;
+  try {
+    const { requirementsRun, story } = input;
+    if (!GUIDE_SIZES.includes(runSize)) return runSize ?? null;
+    const size = normalizeStory(story)?.size;
+    const allowed = requirementsRun === true ? ['medium', 'large'] : ['small'];
+    return allowed.includes(size) ? size : runSize;
+  } catch {
+    return runSize ?? null;
+  }
+}

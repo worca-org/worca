@@ -729,3 +729,12 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .care-story .rd-kv-v > .btn{flex:none;}
 .care-story .care-story-text{flex:1;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;}
 .care-story .care-story-intro,.care-start > .care-story-missing{margin:0;font-size:var(--fs-meta);color:var(--ink-2);}
+/* The first step says why it is here (shape/proposal.mjs, flag shaperSmallRuns): one body sentence under the title, then
+   the Effort row's indicator with its fixed-Effort cap beside it; under it once the card is 520px or less (.is-narrow,
+   set from card-width.mjs, the Story fold's rule). */
+.care-start > .care-why{margin:0 0 8px;font-size:var(--fs-body);line-height:var(--lh-body);color:var(--ink);}
+.care-effort{display:flex;align-items:center;gap:8px;min-width:0;}
+.rd-kv-v > div:has(> .care-effort){flex:1 1 auto;min-width:0;}
+.care-effort > .effort-line{flex:1 1 auto;}
+.care-effort > .care-fixed{flex-shrink:0;white-space:nowrap;font-size:var(--fs-meta);color:var(--ink-2);}
+.care-start.is-narrow .care-effort{flex-direction:column;align-items:flex-start;gap:2px;}

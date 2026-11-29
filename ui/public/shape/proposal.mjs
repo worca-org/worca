@@ -16,9 +16,11 @@ import { fold, buildCheckFold } from './check-row.mjs';
 import { splitIntentLead } from '../chat/intent.mjs';
 import { stepHead, stepSender, errLine, ownButton } from './step-card.mjs';
 import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
-import { careStepStop } from '../../../src/shared/shape/step-stops.mjs';
+import { careStepStop, START_FIXED } from '../../../src/shared/shape/step-stops.mjs';
 import { careNotReady, careStory, STORY_NOT_READY } from '../../../src/shared/shape/story.mjs';
 import { renderStoryFold } from './story-fold.mjs';
+import { startWhySentence } from './start-why.mjs';
+import { NARROW_CARD_MAX, watchCardWidth } from './card-width.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
 import { careRunCount } from '../../../src/shared/shape/slices.mjs';
 import { careWord, effortOn } from './effort-word.mjs';
@@ -261,6 +263,9 @@ export function shapeAdvancedSummary({ engine = '', guardrails = '', agents = 0,
 
 // ---- Shaper small runs B2: the Start step's body (the one card's `.chat-rc-q`, ask kind `care`) ----
 const CARE_ROWS = [['size', 'Size'], ['care', 'Care'], ['does', 'Does'], ['estimate', 'Estimate'], ['gives', 'Gives up'], ['history', 'History'], ['models', 'Models']];
+/** shaperSmallRuns: the first step's main rows, and the rows on top of its one fold. */
+const EFFORT_ROWS = [['care', 'Care'], ['gives', 'Gives up'], ['models', 'Models']];
+const EFFORT_FOLD_ROWS = [['does', 'Does'], ['estimate', 'Estimate'], ['history', 'History']];
 const CARE_EVERY = 'In every position: every requirement is owned by one run or confirmed by a person; no agent approves its own work.';
 const NOT_ENOUGH = 'not enough history yet';
 const capOf = (doc, text) => { const c = doc.createElement('div'); c.className = 'cap'; c.textContent = text; return c; };
@@ -272,9 +277,11 @@ let careSeq = 0;
 /**
  * The Start step (B2): the size, the Care dial preselected on Worca's pick with its reason, what the selected position
  * does, the estimates, what it gives up below the pick (one sentence, the full list in a fold), the History per
- * position, the models a person set, the "What … does" fold and one "Start requirements". With shaperSmallRuns the Size
- * row adds the runs at Worca's pick (`careRunCount`) and the reason drops its "about N requirements" clause; the care
- * row is then the Effort line's picker (`effort-line.mjs`), with Worca's reason in its tooltip and no visible reason line.
+ * position, the models a person set, the "What … does" fold and one "Start requirements". With shaperSmallRuns the
+ * first step says why it is here: one sentence under the title (`start-why.mjs`, the runs at the picked Effort), no Size
+ * row, and the reason drops its "about N requirements" clause. The care row is then the Effort line's picker
+ * (`effort-line.mjs`) with the START_FIXED cap beside it (under it on a card of 520px or less), Worca's reason in its
+ * tooltip and no visible reason line; Does, Estimate and History sit on top of the "Estimate and what … does" fold.
  * `deps` = the step card's (`title`, `chip`, `submit`) plus `onPick`.
  * @returns {{el: HTMLElement, render: (panel: HTMLElement) => void, collect: () => object, setErrors: (errors: object[]) => void}}
  */
@@ -294,6 +301,14 @@ export function renderCareStart(doc, pq, deps = {}) {
   const story = flagOn('shaperSmallRuns', doc) ? careStory(pq) : null;
   const ownTitle = story ? 'Your turn: check the story and start' : effortOn(doc) ? 'Your turn: pick the effort' : 'Your turn: how much care?';
   el.appendChild(stepHead(doc, desc ? desc.title : deps.title || ownTitle, deps.chip || 'Start'));
+  const smallRuns = flagOn('shaperSmallRuns', doc);
+  const facts = start.facts || {};
+  let why = null;
+  if (smallRuns) {
+    why = doc.createElement('p');
+    why.className = 'care-why';
+    el.appendChild(why);
+  }
   const storyFold = story ? renderStoryFold(doc, story) : null;
   if (storyFold) el.appendChild(storyFold.el);
   // While Refiner reads: a read that ended without a story (time limit, a failure, no model) says so where the fold sits.
@@ -305,19 +320,19 @@ export function renderCareStart(doc, pq, deps = {}) {
     missing.textContent = STORY_NOT_READY;
     el.appendChild(missing);
   }
-  const kv = buildFacts(doc, CARE_ROWS.map(([k, l]) => [k, k === 'care' ? careWord(doc) : l]));
-  const value = (key) => factRow(kv, key).querySelector('.rd-kv-v');
+  const kv = buildFacts(doc, (smallRuns ? EFFORT_ROWS : CARE_ROWS).map(([k, l]) => [k, k === 'care' ? careWord(doc) : l]));
+  // shaperSmallRuns: Does, Estimate and History open from the fold, above its table.
+  const foldKv = smallRuns ? buildFacts(doc, EFFORT_FOLD_ROWS) : null;
+  const value = (key) => (factRow(kv, key) || factRow(foldKv, key)).querySelector('.rd-kv-v');
   const careKey = factRow(kv, 'care').querySelector('.rd-kv-k');
   careKey.id = `care-k-${++careSeq}`;
 
-  const facts = start.facts || {};
-  // shaperSmallRuns (ask screens slice 9): the Size row is the one place with a number of runs, at Worca's pick, so the
-  // reason leaves the requirement count to it. Set once: the count does not follow the selection.
-  const smallRuns = flagOn('shaperSmallRuns', doc);
-  const runs = smallRuns ? careRunCount(facts.requirements, pick) : null;
-  const runsPart = runs === null ? '' : runs === 1 ? ' · one run' : ` · about ${runs} runs`;
-  value('size').textContent = start.size
-    ? `${start.size[0].toUpperCase()}${start.size.slice(1)} · about ${facts.requirements} requirements${runsPart}` : 'Size not known yet';
+  // Flag off: the Size row. shaperSmallRuns: the sentence says the size, the requirements and the runs instead, so the
+  // reason leaves the requirement count to it.
+  if (!smallRuns) {
+    value('size').textContent = start.size
+      ? `${start.size[0].toUpperCase()}${start.size.slice(1)} · about ${facts.requirements} requirements` : 'Size not known yet';
+  }
   const reason = start.pick && start.pick.reason ? start.pick.reason : '';
 
   const err = errLine(doc);
@@ -327,13 +342,28 @@ export function renderCareStart(doc, pq, deps = {}) {
   // its visible reason line, also for a feature started with the flag.
   let picker = null;
   let pickBtn = null;
+  let tip = null;
   const lineModel = () => effortLineModel({ chosen: sel, pick: worcaPick, reason: shownReason,
     estimates: Object.fromEntries(CARE_POSITIONS.map((p) => [p, (positions[p] && positions[p].estimate) || null])),
     runs: smallRuns ? Object.fromEntries(CARE_POSITIONS.map((p) => [p, careRunCount(facts.requirements, p)])) : null });
   if (effortOn(doc)) {
     picker = renderEffortPicker(doc, lineModel(), { labelledBy: careKey.id, onPick });
     if (worcaPick) pickBtn = picker.el.querySelector(`[role="radio"][data-position="${worcaPick}"]`);
-    value('care').append(stackOf(doc, [picker.el, err]));
+    // The START_FIXED cap beside the indicator (under it on a narrow card). The radiogroup is described by Worca's reason
+    // (a screen-reader-only copy of the tooltip, repainted on each pick) and the cap: aria-describedby wins over the
+    // picker's own aria-description, so both are named.
+    const fixed = doc.createElement('span');
+    fixed.className = 'cap care-fixed';
+    fixed.id = `${careKey.id}-fixed`;
+    fixed.textContent = START_FIXED;
+    tip = doc.createElement('span');
+    tip.className = 'sr-only care-tip';
+    tip.id = `${careKey.id}-tip`;
+    picker.el.querySelector('[role="radiogroup"]').setAttribute('aria-describedby', `${tip.id} ${fixed.id}`);
+    const line = doc.createElement('div');
+    line.className = 'care-effort';
+    line.append(picker.el, fixed);
+    value('care').append(stackOf(doc, [line, tip, err]));
   } else {
     const seg = segmented({ doc, readonly: false }, CARE_POSITIONS.map((p) => ({ value: p, label: CARE_LABELS[p] })), pick,
       onPick, { idBase: `${careKey.id}-seg`, labelledBy: careKey.id });
@@ -354,7 +384,7 @@ export function renderCareStart(doc, pq, deps = {}) {
   region.hidden = true;
   fold(foldBtn, region);
   const tableKv = buildFacts(doc, CARE_TABLE.map((r) => [r.key, r.label]));
-  region.append(tableKv, capOf(doc, CARE_EVERY));
+  region.append(...(foldKv ? [foldKv] : []), tableKv, capOf(doc, CARE_EVERY));
 
   // Gives up: one sentence with "Recorded as your choice" on the same line, then every differing row in a fold,
   // closed by default (owner direction d9a830854). Built once, so the fold stays as the person left it.
@@ -396,7 +426,10 @@ export function renderCareStart(doc, pq, deps = {}) {
       ? lineOf(doc, `Quality figures per position: ${NOT_ENOUGH}`) : stackOf(doc, hist.map((x) => lineOf(doc, x.line))));
     value('models').textContent = start.modelsLine ? start.modelsLine.replace(/^Models: /, '') : '';
     syncFacts(kv);
-    foldText.textContent = `What ${CARE_LABELS[sel]} does`;
+    if (foldKv) syncFacts(foldKv);
+    if (why) why.textContent = startWhySentence({ size: start.size, requirements: facts.requirements, position: sel });
+    if (tip) tip.textContent = lineModel().tooltip;
+    foldText.textContent = smallRuns ? `Estimate and what ${CARE_LABELS[sel]} does` : `What ${CARE_LABELS[sel]} does`;
     for (const r of CARE_TABLE) setFactText(tableKv, r.key, careCell(r.key, sel, names));
     syncFacts(tableKv);
   }
@@ -426,7 +459,11 @@ export function renderCareStart(doc, pq, deps = {}) {
   }
   return {
     el,
-    render: (panel) => { panel.appendChild(el); if (storyFold) storyFold.fit(panel); },
+    render: (panel) => {
+      panel.appendChild(el);
+      if (storyFold) storyFold.fit(panel);
+      if (smallRuns) watchCardWidth(doc, panel, (width) => el.classList.toggle('is-narrow', width <= NARROW_CARD_MAX));
+    },
     collect: () => ({ care: { position: sel } }),
     setErrors: (errors) => {
       const first = Array.isArray(errors) && errors.find((e) => e && e.message);

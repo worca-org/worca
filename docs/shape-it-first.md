@@ -664,6 +664,15 @@ works as usual. A message that leaves nothing open opens the step with neither. 
 Skip, the limit or the switch-off, changes nothing, also after a reload and in another tab, and turning the switch off
 while the first step is already open changes nothing on that card.
 
+**The first step.** The feature card's detail reads "Pick the effort", or "Check the story and start" with a story. The
+step's title reads "Your turn: pick the effort" or "Your turn: check the story and start". Directly under the title one
+sentence says the size, about how many requirements and the runs at the picked Effort; it changes as you pick. Then
+come the Story fold or the "Story not ready" line, and the Effort row: the Effort line as the picker, with "fixed after
+Start" beside it, or under it on a card 520 px wide or less. "Gives up" is a row while you pick below Worca's pick, and
+"Models" when you set models. One fold, "Estimate and what Thorough does" (it names the level you pick), shut at
+first, holds Does, Estimate and History above the table of what each level does. Then reads "the roles write the
+requirements.", and the one button is "Start requirements".
+
 **Quiet composer.** Before you press Send the composer shows nothing from Refiner: no line, no rows and no buttons
 between the field and the bar, and no call to the Refiner model while you type. The field keeps its height, and the
 message you send is your own words, exactly as typed.
@@ -713,10 +722,13 @@ your choice ("Worca recommended …"). Effort is fixed after Start: pausing and 
 feature is finished, the line adds the outcome (requirements met, gaps found at the end, changes after ship). Without a
 finished outcome, no figures are shown. With the flag off, a feature started with it on still reads "Care" in each of these places.
 
-Start's Size row reads, for example, `Large · about 16 requirements · about 8 runs`: the run count at Worca's pick
-(`· one run` for one), which stays put while you try another position. The Size row is the one place the run count at
-Worca's pick is shown; the Effort line's upper label shows the runs at the level you choose. So the pick's reason leaves
-the requirement count to it.
+While the flag is on, Start has no Size row. One sentence under the first step's title says why the step is here, for
+example "This is a large task, about 16 requirements. Worca writes them down first, then builds in about 8 runs." The
+runs follow the level you pick (about 6 at Lean for the same task, "about 1 run" for one), counted as the Effort line's
+upper label counts them. The size is the one Refiner gave with the story when it stays inside the run's kind (medium or
+large for a requirements run, small otherwise), else Worca's own. With no size estimate the sentence reads "Worca writes
+the requirements down first, then builds.", with no number and no cost. So the pick's reason leaves the requirement
+count to the sentence.
 
 While the flag is on, Start's Effort row is the Effort line: "Lean", a track in three stretches, "Thorough". The fill is
 Worca's pick, the upper arrow your choice with its label (for example `Balanced · 3 runs`, with `≈ $` first when there is
@@ -1175,7 +1187,7 @@ have no menu.
 
 | Step | Wording | Title | Main | Other | Then |
 |---|---|---|---|---|---|
-| Start | both | Your turn: pick the effort | Start requirements | (none) | the roles write about 16 requirements. Effort is fixed after Start. |
+| Start | both | Your turn: pick the effort | Start requirements | (none) | the roles write the requirements. |
 | Requirements | both | Your turn: agree 16 requirements | Agree 16 requirements | Ask for changes | the prototype is offered. A requirement can still change later. (with no screen requirement, or Design off: the runs are proposed. A requirement can still change later.) |
 | Requirements, a check fails | both | Your turn: fix 1 requirement | Ask for changes to 1 requirement | Agree 16 requirements, off, with the app's reason | the roles write another round. |
 | Prototype offered | both | Your turn: prototype the screens first? | Build the prototype | Skip the prototype | Design's agents build the screens; you confirm before the split. |

@@ -240,7 +240,7 @@ test('R-arch-1: the stop words are written once, in the shared module, and in no
   const RUN_STOP_WORDS = [/Your turn: settle/, /settle the clash/, /Keep [^\n'"`]{0,40} as agreed/, /objects in run/, /objects on /,
     /Build [^\n'"`]{0,40}as outlined/, /and re-plan run/, /for this concern/, /goes on and takes in finished work/];
   // Slice 9: the step stops' own phrases, written once, in src/shared/shape/step-stops.mjs.
-  const STEP_WORDS = ['Effort is fixed after Start', 'A requirement can still change later', 'you confirm before the split',
+  const STEP_WORDS = ['fixed after Start', 'A requirement can still change later', 'you confirm before the split',
     'the split follows now. Cannot be undone', 'Design starts a fresh build', 'this version becomes the reference', 'and rebuild its screens',
     'Pause and Stop stay', 'and keep the split', 'the whole task is planned as one run', 'Your turn: plan it as one?'];
   const hits = [];

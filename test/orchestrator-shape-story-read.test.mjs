@@ -724,3 +724,89 @@ test('R-qa-11: skipStoryRead with no read in flight returns false and changes no
     if (shape === SHAPE) assert.equal(states.includes(true), false, 'a run with nothing to read is never marked');
   }
 });
+
+// ── The size the first step reads: Refiner's, kept inside the variant that started, else the run's own ──────────────
+const sizedRun = (size, over) => withMessage(over, { size });
+/** The size and the requirement count the open first step carries. */
+const careSized = (h) => [h.cares[0].care.size, h.cares[0].care.facts.size, h.cares[0].care.facts.requirements];
+
+test('R-ux-2: a requirements run started medium whose read returns large opens the first step as large, about 16 requirements', { timeout: 60000 }, async () => {
+  stub();
+  const h = await paused({ shape: sizedRun('medium') });
+  assert.equal(h.cares[0].care.story.size, 'large', 'the fixture\'s read');
+  assert.deepEqual(careSized(h), ['large', 'large', 16]);
+  assert.equal(h.orch.runShape.size, 'medium', 'the run\'s own size is not moved');
+});
+
+test('R-ux-2: a requirements run started large whose read returns medium opens the first step as medium, about 8 requirements', { timeout: 60000 }, async () => {
+  stub({ ...REPLY, size: 'medium' });
+  const h = await paused({ shape: sizedRun('large') });
+  assert.deepEqual(careSized(h), ['medium', 'medium', 8]);
+  assert.equal(h.orch.runShape.size, 'large');
+});
+
+test('R-ux-2: the saved Effort record keeps the size the first step showed', { timeout: 60000 }, async () => {
+  stub();
+  const h = await paused({ shape: sizedRun('medium'), onCare: (q, orch) => { pickCare(q, orch); orch.pause(); } });
+  const { care } = statsOf(pidOf(h));
+  assert.deepEqual([care.facts.size, care.facts.requirements], ['large', 16]);
+});
+
+test('R-ux-2: a first step rebuilt on a resume reads the stored story\'s size again, with no second call', { timeout: 90000 }, async () => {
+  const calls = stub();
+  const dir = gitDir('story-size-resume');
+  const h = await paused({ projectDir: dir, shape: sizedRun('medium') });
+  const again = await resumed(h, dir);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(careSized(again), ['large', 'large', 16]);
+});
+
+test('Refiner\'s size never leaves the run\'s variant: small on a medium run, large on a small run', { timeout: 90000 }, async () => {
+  for (const [run, read, requirements] of [['medium', 'small', 8], ['small', 'large', 3]]) {
+    stub({ ...REPLY, size: read });
+    const h = await paused({ shape: sizedRun(run) });
+    assert.equal(h.cares[0].care.story.size, read, 'the story keeps what Refiner said');
+    assert.deepEqual(careSized(h), [run, run, requirements], `a ${run} run, read ${read}`);
+  }
+});
+
+for (const [name, arrange] of [
+  ['a failing runner', () => _setGuideCheckForTest({ pickModel, run: async () => { throw new Error('Vexilloerr'); } })],
+  ['a read past the limit', (t) => { shortLimit(t); _setGuideCheckForTest({ pickModel, run: () => new Promise(() => {}) }); }],
+  ['no model', () => stub(REPLY, { pickModel: () => ({ model: null }) })],
+]) {
+  test(`R-ux-2: ${name} opens the first step with the run's own size`, { timeout: 60000 }, async (t) => {
+    arrange(t);
+    const h = await paused({ shape: sizedRun('medium') });
+    noStory(h);
+    assert.deepEqual(careSized(h), ['medium', 'medium', 8]);
+  });
+}
+
+test('R-ux-2: a skipped read opens the first step with the run\'s own size', { timeout: 60000 }, async (t) => {
+  const { h } = await deafReading(t, { shape: sizedRun('medium') });
+  assert.equal(skip(h), true);
+  await careOpens(h);
+  noStory(h);
+  assert.deepEqual(careSized(h), ['medium', 'medium', 8]);
+});
+
+test('R-ux-2: with the Refiner switch off the first step reads the run\'s own size', { timeout: 60000 }, async () => {
+  seedPerson('uma', { guideOn: false, storyIntroSeen: true });
+  const calls = stub();
+  const h = await paused({ shape: sizedRun('medium', { text: MESSAGE, role: 'product', reader: 'uma' }) });
+  assert.equal(calls.length, 0);
+  assert.deepEqual(careSized(h), ['medium', 'medium', 8]);
+});
+
+test('with the flag turned off, a first step rebuilt on a resume reads the run\'s own size, whatever the stored story says', { timeout: 90000 }, async () => {
+  stub();
+  const dir = gitDir('story-size-flag-off');
+  const h = await paused({ projectDir: dir, shape: sizedRun('medium') });
+  assert.equal(statsOf(pidOf(h)).story.size, 'large', 'a large story is stored');
+  process.env.WORCA_FLAGS = '';
+  try {
+    const again = await resumed(h, dir);
+    assert.deepEqual(careSized(again), ['medium', 'medium', 8]);
+  } finally { process.env.WORCA_FLAGS = 'shaperSmallRuns'; }
+});

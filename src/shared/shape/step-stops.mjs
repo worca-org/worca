@@ -66,12 +66,14 @@ export function splitAskStop(plan) {
     objections: (plan.challenge && plan.challenge.open) || 0, revisable: plan.revisable === true });
 }
 
+/** The words beside the first step's Effort indicator (the Effort cannot change once Start is pressed). */
+export const START_FIXED = 'fixed after Start';
+
 function describeStart(stop) {
-  const n = stop.requirements;
   return row('start', {
     title: stop.story ? 'Your turn: check the story and start' : 'Your turn: pick the effort',
     main: { label: 'Start requirements', value: 'start' },
-    then: `the roles write ${n ? `about ${plural(n, 'requirement')}` : 'the requirements'}. Effort is fixed after Start.`,
+    then: 'the roles write the requirements.',
   });
 }
 

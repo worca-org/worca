@@ -43,7 +43,7 @@ import { applyAgreement, pendingAgreement, validateAgreement } from './requireme
 import { checkPlan } from './shape/check.mjs';
 import { clarifyCounts, shapeScoreOf } from './shape/stats.mjs';
 import { readStory, storyLogLine } from './shape/story-read.mjs';
-import { storyReadOutcome, storyRevisionCurrent } from '../shared/shape/story.mjs';
+import { careSizeOf, storyReadOutcome, storyRevisionCurrent } from '../shared/shape/story.mjs';
 import { guideRegister } from '../shared/prompt-check/assessment.mjs';
 import { PLAN_ASK_KIND, validatePlanAnswer, validateOutlineAnswer, renderPlanFeedback, SHAPING_FEEDBACK_PREVIEW } from './shape/run.mjs';
 import { createSliceFeature, retireFeaturesOf, earlierSliceChanges, featureClarify, featureNotes, featureView, carriedRequirements } from './shape/features.mjs';
@@ -66,7 +66,7 @@ import { readRunPrAuto } from './pr-auto.mjs';
 import { checkSlices, applyOutlineEdits, normalizeOutline, keepConfirmed, settleLeftOut, sliceRequirementIds, OUTLINE_FILE, OUTLINE_CHANGE_FILE } from '../shared/shape/slices.mjs';
 import { onlyCriteria } from '../shared/review/requirements-coverage.mjs';
 import { DEFAULT_PERSPECTIVES, perspectiveByKey, roleLabelOf } from '../shared/shape/perspectives.mjs';
-import { criterionPerspective, runRolesOf } from '../shared/shape/requirements.mjs';
+import { criterionPerspective, runRolesOf, shapeRequirementsEligible } from '../shared/shape/requirements.mjs';
 import { normalizePlanConcern, planConcernFileName, concernFeedbackSection, requirementConcernOf, requirementConcernFeedbackSection } from '../shared/review/plan-concern.mjs';
 import { ensureHouseBrief } from './house-brief.mjs';
 import { extractChecklist } from '../shared/shape/checklist.mjs';
@@ -4759,8 +4759,11 @@ export class GraphOrchestrator extends RunHarness {
    *  the answer persists it. */
   async _careAsk() {
     const fillNotes = await this._careProbe();
+    const size = shaperSmallRunsOn() && this._shapeRec.story
+      ? careSizeOf({ runSize: this.runShape?.size, requirementsRun: shapeRequirementsEligible(this.runShape), story: this._shapeRec.story })
+      : this.runShape?.size;
     const start = await careStartAsk({
-      prompt: this.pipeline?.promptText, size: this.runShape?.size, projectDir: this.projectDir, engine: this.claude.engine || 'claude',
+      prompt: this.pipeline?.promptText, size, projectDir: this.projectDir, engine: this.claude.engine || 'claude',
       fillNotes, effort: shaperSmallRunsOn(), deps: { warn: (m) => this._log('orchestrator', 'warn', m) },
     });
     const validate = careAnswerValidator(start, { effort: shaperSmallRunsOn() });

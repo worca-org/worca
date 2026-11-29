@@ -6,12 +6,10 @@ import { buildCheckFold } from './check-row.mjs';
 import { buildFacts, syncFacts } from '../run-page-head.mjs';
 import { icon } from '../icons.mjs';
 import { storyHead } from '../../../src/shared/shape/story.mjs';
+import { NARROW_CARD_MAX, watchCardWidth } from './card-width.mjs';
 
 /** The sentence a person's first story shows, once (`story.intro`). The same in plain and technical wording. */
 export const STORY_INTRO = 'Refiner fills in what your message leaves open; the Refiner switch in the chat composer turns it off.';
-
-/** A card of this width or less shuts the Story at first and puts each label above its proposal. */
-const NARROW_MAX = 520;
 
 function iconButton(doc, name, label, title) {
   const b = doc.createElement('button');
@@ -68,8 +66,7 @@ export function renderStoryFold(doc, story) {
   let measured = false;
   if (line) line.addEventListener('click', () => { toggled = true; });
   const apply = (width) => {
-    if (!(width > 0)) return;
-    const narrow = width <= NARROW_MAX;
+    const narrow = width <= NARROW_CARD_MAX;
     el.classList.toggle('is-narrow', narrow);
     if (measured) return;
     measured = true;
@@ -77,12 +74,6 @@ export function renderStoryFold(doc, story) {
     rows.hidden = narrow;
     line.setAttribute('aria-expanded', String(!narrow));
   };
-  const fit = (card) => {
-    if (!card) return;
-    apply(card.clientWidth);
-    const Observer = doc.defaultView?.ResizeObserver || globalThis.ResizeObserver;
-    if (typeof Observer !== 'function') return;
-    new Observer(() => apply(card.clientWidth)).observe(card);
-  };
+  const fit = (card) => watchCardWidth(doc, card, apply);
   return { el, fit };
 }

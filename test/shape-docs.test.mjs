@@ -766,11 +766,31 @@ test('the guides call the level Effort, and shape-it-first says a marked feature
   }, { record: [], flagRow: [], levels: [], oldHeading: false });
 });
 
-test('slice 9: Effort and its record says the Size row is the one place with a number of runs, at Worca\'s pick; the flag row names the Size row', () => {
+test('the first step\'s sentence: Effort and its record quotes it with its runs and the one without an estimate; the flag row names it', () => {
   assert.deepEqual({
-    care: missing(smallPart('Effort and its record'), [/about \d+ runs/, 'one place', 'at Worca\'s pick']),
-    flagRow: missing(slices['feature-flags.md'], ['Size row']),
+    care: missing(smallPart('Effort and its record'), [/about \d+ requirements\. Worca writes them down first, then builds in about \d+ runs/,
+      'Worca writes the requirements down first, then builds.']),
+    flagRow: missing(slices['feature-flags.md'], [/the first step['’]s sentence/]),
   }, { care: [], flagRow: [] });
+});
+
+test('The first step: a paragraph after While Refiner reads says the head detail, the title, the sentence, the Effort row, the fold, Then and the one button', () => {
+  const paragraphs = smallParagraphs();
+  const reads = paragraphs.findIndex((p) => p.startsWith('**While Refiner reads.**'));
+  const at = paragraphs.findIndex((p) => p.startsWith('**The first step.**'));
+  assert.ok(at >= 0, 'a "**The first step.**" paragraph in the Small runs section');
+  assert.ok(reads >= 0 && at > reads, 'after **While Refiner reads.**');
+  const text = flat(paragraphs[at]);
+  assert.deepEqual(missing(text, [/pick the effort/i, /check the story and start/i, /\btitle\b/i, /\bsentence\b/i, /\bStory\b/,
+    'Story not ready', 'fixed after Start', /\b520\b/, 'Gives up', /\bModels\b/, 'Estimate and what', /\bThen\b/, 'Start requirements']), []);
+  assert.doesNotMatch(text, HOME_PATH);
+});
+
+test('The first step: the flag row\'s Off part says a Start step already asked keeps the size it was asked with', () => {
+  const row = slices['feature-flags.md'];
+  const at = row.indexOf(' Off, ');
+  assert.ok(at >= 0, 'the row\'s Off part');
+  assert.deepEqual(missing(row.slice(at), [/keeps the size it was asked with/]), []);
 });
 
 // ---- Overview status card (slice 4, R-po-2): the card's parts, its readings and the PR actions in ⋯ ----------------
@@ -888,7 +908,7 @@ test('stop anatomy guide: every other run stop of D7 is listed in both wordings,
 
 // ---- slice 9 (R-po-4): the Start, Requirements, Prototype and Split rows of D7, in the same guide --------------------
 const STEP_STOP_ROWS = {
-  start: ['Your turn: pick the effort', 'Start requirements', /the roles write about [^|]{1,20}? requirements?\. Effort is fixed after Start/],
+  start: ['Your turn: pick the effort', 'Start requirements', /the roles write the requirements\./],
   requirements: [/Your turn: agree [^|]{1,20}? requirements?/, /\bAgree [^|]{1,20}? requirements?\b/,
     'the prototype is offered. A requirement can still change later', 'the runs are proposed. A requirement can still change later', 'Ask for changes'],
   'requirements, a check fails': [/Your turn: fix [^|]{1,20}? requirement/, /Ask for changes to [^|]{1,20}? requirement/, 'the roles write another round'],

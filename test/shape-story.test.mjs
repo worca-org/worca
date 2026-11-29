@@ -312,3 +312,47 @@ test('R-arch-5: storyRevisionCurrent holds only while the stored story is at the
   assert.equal(current(1, { revision: 2 }), false);
   assert.equal(current(2, undefined), false);
 });
+
+// ── The size the first step reads: Refiner's, kept inside the variant that started, else the run's own ──────────────
+test('careSizeOf: a requirements run reads the stored story\'s medium or large', async () => {
+  const careSizeOf = await exported('careSizeOf');
+  const sized = (size) => kept([part('who', 'Team leads.')], [], { size });
+  assert.equal(careSizeOf({ runSize: 'medium', requirementsRun: true, story: sized('large') }), 'large');
+  assert.equal(careSizeOf({ runSize: 'large', requirementsRun: true, story: sized('medium') }), 'medium');
+  assert.equal(careSizeOf({ runSize: 'medium', requirementsRun: true, story: sized('medium') }), 'medium');
+});
+
+test('careSizeOf: a requirements run keeps its own size when the story says small', async () => {
+  const careSizeOf = await exported('careSizeOf');
+  for (const runSize of ['medium', 'large']) {
+    assert.equal(careSizeOf({ runSize, requirementsRun: true, story: kept([part('who', 'x')], [], { size: 'small' }) }), runSize, runSize);
+  }
+});
+
+test('careSizeOf: a small run reads small for a small story, and stays small for a medium or large one', async () => {
+  const careSizeOf = await exported('careSizeOf');
+  for (const size of ['small', 'medium', 'large']) {
+    assert.equal(careSizeOf({ runSize: 'small', requirementsRun: false, story: kept([part('who', 'x')], [], { size }) }), 'small', size);
+  }
+});
+
+test('careSizeOf: a story with every part removed still carries its size', async () => {
+  const careSizeOf = await exported('careSizeOf');
+  assert.equal(careSizeOf({ runSize: 'medium', requirementsRun: true, story: kept([], [gone('who')], { size: 'large' }) }), 'large');
+});
+
+test('careSizeOf: no story, no size, an invalid size or an invalid record reads the run\'s size', async () => {
+  const careSizeOf = await exported('careSizeOf');
+  const parts = [part('who', 'x')];
+  for (const story of [undefined, null, 'large', 7, {}, kept(parts), kept(parts, [], { size: 'huge' }),
+    kept(parts, [], { size: 'large', revision: 0 }), kept([], [], { size: 'large' })]) {
+    assert.equal(careSizeOf({ runSize: 'medium', requirementsRun: true, story }), 'medium', JSON.stringify(story));
+  }
+});
+
+test('careSizeOf never throws, and makes up no size for a run that has none', async () => {
+  const careSizeOf = await exported('careSizeOf');
+  for (const input of [undefined, null, {}, { story: READ_STORY() }, { runSize: null, requirementsRun: false, story: null }]) {
+    assert.equal(careSizeOf(input) ?? null, null, JSON.stringify(input));
+  }
+});

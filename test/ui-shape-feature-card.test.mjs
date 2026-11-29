@@ -346,7 +346,7 @@ test('B2 oneCardModel: S0 needs-you for an open care ask, S0 working for a marke
   assert.equal(s2.state, 'S2', 'after Start, the roles write the requirements');
 });
 
-test('Effort, flag on: the S0 detail reads "Pick the effort, …" and the first receipt, from the server\'s log, starts "Effort: "', async () => {
+test('Effort, flag on: the S0 detail reads "Pick the effort" and the first receipt, from the server\'s log, starts "Effort: "', async () => {
   const had = Object.hasOwn(globalThis, 'document');
   const prev = globalThis.document;
   const pid = 'p-effort-card';
@@ -357,7 +357,7 @@ test('Effort, flag on: the S0 detail reads "Pick the effort, …" and the first 
     await withEnvVars({ WORCA_FLAGS: 'shaperSmallRuns' }, () => {
       globalThis.document = trackDom(new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>')).window.document;
       const ask = oneCardModel({ own: shapingOwn(PQ_CARE), card: marked(null, []) });
-      assert.equal(ask.detail, 'Pick the effort, then the roles write the requirements');
+      assert.equal(ask.detail, 'Pick the effort');
       const built = shaperCard(pid, { shaped: () => true });
       const after = oneCardModel({ own: shapingOwn(PQ_CL), card: { ...built, care: { position: 'lean' } } });
       assert.equal(after.receipts[0].text, 'Effort: Lean · your choice · Worca recommended Thorough');
@@ -365,7 +365,7 @@ test('Effort, flag on: the S0 detail reads "Pick the effort, …" and the first 
   } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
 });
 
-test('Story: the S0 detail reads "Check the story and start" with the flag and a story; without one, or with the flag off, as before', () => {
+test('R-ux-2: the S0 detail reads "Check the story and start" with the flag and a story, else "Pick the effort"; with the flag off as before', () => {
   const story = { revision: 1, register: 'technical', parts: [{ id: 'who', text: 'Team leads.', by: 'refiner' }], removed: [] };
   const withStory = (s) => ({ ...PQ_CARE, care: { ...PQ_CARE.care, story: s } });
   const detailOf = (pq) => oneCardModel({ own: shapingOwn(pq), card: marked(null, []) }).detail;
@@ -376,8 +376,8 @@ test('Story: the S0 detail reads "Check the story and start" with the flag and a
     assert.equal(detailOf(withStory(story)), 'Check the story and start');
     assert.equal(detailOf(withStory({ revision: 2, parts: [], removed: [{ id: 'who', by: 'person' }] })), 'Check the story and start',
       'every part removed is still a story');
-    assert.equal(detailOf(PQ_CARE), 'Pick the effort, then the roles write the requirements');
-    assert.equal(detailOf(withStory({ ...story, revision: 0 })), 'Pick the effort, then the roles write the requirements');
+    assert.equal(detailOf(PQ_CARE), 'Pick the effort');
+    assert.equal(detailOf(withStory({ ...story, revision: 0 })), 'Pick the effort');
     assert.equal(oneCardModel({ own: shapingOwn(), card: marked(null, []) }).detail, 'Worca sizes the feature', 'no ask yet: as before');
     globalThis.document = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
     assert.equal(detailOf(withStory(story)), 'Pick the Care, then the roles write the requirements');

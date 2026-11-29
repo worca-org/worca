@@ -133,7 +133,7 @@ const ONE_DETAIL = Object.freeze({
   // While Refiner reads (shaperSmallRuns): no ask yet and the run reads the sent message.
   S0: ({ start, story, reading }) => (start && story && effortOn() ? 'Check the story and start'
     : !start && reading ? READING_DETAIL
-    : start ? `Pick the ${effortOn() ? 'effort' : 'Care'}, then the roles write the requirements` : 'Worca sizes the feature'),
+    : start ? (effortOn() ? 'Pick the effort' : 'Pick the Care, then the roles write the requirements') : 'Worca sizes the feature'),
   S1: ({ q }) => `${plural(q, 'decision')}, then you agree the requirements`,
   S2: () => 'The roles write the requirements',
   S3: () => 'Agree the requirements, then the Split',

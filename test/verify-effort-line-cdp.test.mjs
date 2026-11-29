@@ -94,3 +94,25 @@ test('it checks no label overlaps its proposal, holds the Story against its stil
   assert.match(src, /narrow-folded-dark/);
   assert.match(src, /Check the story and start/);
 });
+
+// The first step says why it is here: the sentence, the Effort row's "fixed after Start" and the one fold.
+test('it proves the first step at a card of 521px and 520px, light and dark: the cap against the track, the sentence, and the fold by Enter and Space', () => {
+  const src = source();
+  assert.match(src, /['"`]first-step['"`]/, 'a first-step state');
+  for (const state of [/\bno-story\b/, /\bnot-ready\b/, /\bflag-off\b/, /\bno-estimate\b/]) assert.match(src, state);
+  assert.match(src, /first-step-/, 'its shots');
+  assert.match(src, /care-why/);
+  assert.match(src, /care-fixed/);
+  assert.match(src, /Estimate and what/);
+  // Real key presses on the fold: Enter and Space, with their key codes.
+  assert.match(src, /key\(\s*['"`]Enter['"`]/);
+  assert.match(src, /key\(\s*['"`] ['"`]/);
+  assert.match(src, /\bEnter['"`]?\s*:\s*13\b/);
+  assert.match(src, /(?:['"`] ['"`]|\bSpace['"`]?)\s*:\s*32\b/);
+});
+
+test('it holds the first step against its three stills, and no longer lists the Size row as today\'s', () => {
+  const src = source();
+  for (const still of ['D-start-first-step-story', 'D-start-no-story', 'D-start-no-estimate']) assert.ok(src.includes(still), still);
+  assert.doesNotMatch(src, /The Size row keeps/);
+});

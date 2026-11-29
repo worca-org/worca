@@ -9,6 +9,11 @@
 // The Story on the Start card ('story', flag shaperSmallRuns): the .qpanel at a clientWidth of 521 and 520, with and
 // without the once-only sentence, plain and technical, light and dark, checking each label against its proposal; plus one
 // shot of the card detail with the step title.
+// The first step ('first-step', flag shaperSmallRuns): the .qpanel at a clientWidth of 521 and 520, with a story, with
+// none and with no estimate, light and dark: the sentence (.care-why), "fixed after Start" (.care-fixed) beside the
+// track at 521 and under it at 520, the fold "Estimate and what … does" opened by Enter and shut by Space, no sideways
+// scroll; plus not-ready (521, light), a 360px card (light) and the flag off (521, light). Each shot is paired with the
+// stills D-start-first-step-story, D-start-no-story and D-start-no-estimate.
 // One live mock run (wf_shape) then waits at the Start ask (care-1), presses Left, clicks "Start requirements" and reads
 // the stored level. Writes the PNGs, effort-line-measure.json and effort-line-proof.md (each start shot paired with its
 // still B-effort-start-{state}-{theme}.png) to SHOTS_DIR.
@@ -137,7 +142,8 @@ async function setTheme(t) {
   await sleep(150);
 }
 async function key(k, code) {
-  for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: k, code: code || k, windowsVirtualKeyCode: { ArrowLeft: 37, ArrowRight: 39, Tab: 9 }[k] || 0 });
+  for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: k, code: code || k, windowsVirtualKeyCode: { ArrowLeft: 37, ArrowRight: 39, Tab: 9, Enter: 13, ' ': 32 }[k] || 0,
+    ...(type === 'keyDown' && { Enter: '\r', ' ': ' ' }[k] ? { text: { Enter: '\r', ' ': ' ' }[k] } : {}) });
   await sleep(80);
 }
 async function shot(name) {
@@ -355,6 +361,77 @@ for (const theme of THEMES) {
 results.storyCardHead = cardHead;
 const sameScreen = THEMES.some((t) => cardHead[t].detail === 'Check the story and start' && cardHead[t].title === 'Your turn: check the story and start');
 
+// ---- the first step says why it is here ('first-step'): the sentence, the Effort row's cap and the one fold.
+const FIRST_FACTS = { touches: ['payments'], requirements: 16, subsystems: [], screens: false, size: 'large' };
+const FIRST_STEP = {
+  story: care({ facts: FIRST_FACTS, story: storyOf('technical', false) }),
+  'no-story': care({ facts: FIRST_FACTS }),
+  'no-estimate': care({ size: null, facts: { ...FIRST_FACTS, requirements: null, size: null }, positions: POS(false) }),
+  'not-ready': care({ facts: FIRST_FACTS, storyNotReady: true }),
+  'flag-off': care({ facts: FIRST_FACTS }),
+};
+const FIRST_STILL = { story: 'D-start-first-step-story', 'no-story': 'D-start-no-story', 'no-estimate': 'D-start-no-estimate' };
+const FIRST_CELLS = [
+  ...THEMES.flatMap((theme) => ['story', 'no-story', 'no-estimate'].flatMap((state) => [521, 520].map((w) => [state, w, theme]))),
+  ['not-ready', 521, 'light'], ['story', 360, 'light'], ['flag-off', 521, 'light'],
+];
+const FIRST_MEASURE = `(() => {
+  const panel = document.querySelector('#effort-proof .qpanel');
+  const r = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, cy: b.top + b.height / 2 }; };
+  const step = panel.querySelector('.care-start');
+  const fold = panel.querySelector('.care-fold');
+  return { cardClientWidth: panel.clientWidth, narrow: step.classList.contains('is-narrow'),
+    why: panel.querySelector('.care-why')?.textContent ?? null, upper: panel.querySelector('.effort-label')?.textContent ?? null,
+    cap: r(panel.querySelector('.care-fixed')), capText: panel.querySelector('.care-fixed')?.textContent ?? null,
+    track: r(panel.querySelector('.effort-track')), fold: fold?.querySelector('.plan-fold-text')?.textContent ?? null,
+    sizeRows: panel.querySelectorAll('.rd-kv-row[data-fact="size"]').length, dollar: /\\$/.test(step.textContent),
+    hostScrollWidth: document.getElementById('effort-proof').scrollWidth, hostClientWidth: document.getElementById('effort-proof').clientWidth };
+})()`;
+const FOLD_OPEN = 'document.querySelector("#effort-proof .care-fold")?.getAttribute("aria-expanded")';
+const { START_WHY_UNKNOWN } = await imp('../ui/public/shape/start-why.mjs');
+const firstShots = [];
+const flagsOn = await ev('document.documentElement.dataset.flags || ""');
+await width(WIDE);
+for (const [state, cardWidth, theme] of FIRST_CELLS) {
+  const name = `first-step-${state}-${cardWidth}-${theme}`;
+  if (state === 'flag-off') await ev(`document.documentElement.dataset.flags = ${JSON.stringify(flagsOn.replace(/\bshaperSmallRuns\b/g, ''))}; 0`);
+  try {
+    await ev(`${STORY_MOUNT}(${JSON.stringify(FIRST_STEP[state])}, ${cardWidth})`);
+    await setTheme(theme);
+    await waitFor('!!document.querySelector("#effort-proof .care-start")', `${name}: the step`);
+    await sleep(120);   // the ResizeObserver's first tick
+    const m = await ev(FIRST_MEASURE);
+    results.measures.push({ state: 'first-step', cell: state, theme, cardWidth, ...m });
+    check(m.cardClientWidth === cardWidth, `${name}: the .qpanel's clientWidth is ${m.cardClientWidth} (want ${cardWidth})`);
+    check(m.hostScrollWidth === m.hostClientWidth, `${name}: no sideways scroll`);
+    if (state === 'flag-off') {
+      check(m.why === null && m.cap === null && m.sizeRows === 1 && /^What /.test(m.fold || ''), `${name}: today's card (no sentence, no cap, the Size row, "${m.fold}")`);
+    } else {
+      check(m.sizeRows === 0, `${name}: no Size row`);
+      check(m.capText === 'fixed after Start', `${name}: the cap reads "${m.capText}"`);
+      check(m.narrow === (cardWidth <= 520), `${name}: ${cardWidth <= 520 ? 'narrow' : 'wide'}`);
+      if (cardWidth > 520) check(m.cap.left >= m.track.right && Math.abs(m.cap.cy - m.track.cy) <= 4,
+        `${name}: the cap beside the track (cap.left ${m.cap.left.toFixed(1)} >= track.right ${m.track.right.toFixed(1)}, centres ${Math.abs(m.cap.cy - m.track.cy).toFixed(1)}px apart)`);
+      else check(m.cap.top >= m.track.bottom, `${name}: the cap under the track (cap.top ${m.cap.top.toFixed(1)} >= track.bottom ${m.track.bottom.toFixed(1)})`);
+      if (state === 'no-estimate') check(m.why === START_WHY_UNKNOWN && !m.dollar, `${name}: the sentence with no number and no "$" (${m.why})`);
+      else check(/^This is a large task, about 16 requirements\. Worca writes them down first, then builds in about 8 runs\.$/.test(m.why || ''), `${name}: the sentence (${m.why})`);
+      check(m.fold === 'Estimate and what Thorough does', `${name}: the fold reads "${m.fold}"`);
+      // The fold by real key presses on its native button: Enter opens it, Space shuts it.
+      await ev('document.querySelector("#effort-proof .care-fold").focus(); 0');
+      await key('Enter');
+      const opened = await ev(FOLD_OPEN);
+      await key(' ');
+      const shut = await ev(FOLD_OPEN);
+      check(opened === 'true' && shut === 'false', `${name}: Enter opens the fold (${opened}) and Space shuts it (${shut})`);
+      await ev('document.activeElement?.blur?.(); 0');
+    }
+    firstShots.push([name, state, cardWidth, theme, m]);
+    await shot(name);
+  } finally {
+    if (state === 'flag-off') await ev(`document.documentElement.dataset.flags = ${JSON.stringify(flagsOn)}; 0`);
+  }
+}
+
 // ---- the accessibility tree: the radiogroup, each radio after Tab, Left and Right; the read-only line.
 async function axOf(selector) {
   // The node by a fresh object handle: a DOM nodeId goes stale when the fixture repaints.
@@ -427,7 +504,6 @@ check(errors.length === 0, `no page exceptions (${errors.slice(0, 3).join(' | ')
 
 // ---- the proof: each start shot beside its still.
 const KNOWN = [
-  ['The Size row keeps "· about N runs" at Worca\'s pick (plan D6, R-ux-1 "the rest of the Start card stays as it is").', 'outside A–H, today\'s app'],
   ['The Then line under the card and the card\'s "…" menu are not drawn (item D, slice s9).', 'outside A–H, today\'s app'],
   ['The fixture card holds the proof\'s sample facts, not the mock\'s email feature.', 'outside A–H, today\'s app'],
   ['The Effort line itself: "Lean", the three-stretch track, "Thorough", the upper arrow and label, the lower arrow and task word, the reason in the tooltip.', 'in A–H, matches'],
@@ -444,6 +520,12 @@ const md = ['# Effort line proof', '', `Verdict: ${failed ? `FAIL (${failed})` :
   '', `Card head: effort-story-card-head-{light,dark}.png. ${sameScreen
     ? 'Open point for the owner: the card detail "Check the story and start" and the step title "Your turn: check the story and start" show on one screen (one fact twice).'
     : 'The card detail and the step title do not both show on one screen.'}`,
+  '', '## The first step', '',
+  '| Shot | Card clientWidth | Theme | Still |', '|---|---|---|---|',
+  ...firstShots.map(([n, state, w, t]) => `| effort-${n}.png | ${w} | ${t} | ${FIRST_STILL[state] ? `${STILLS ? `${STILLS}/` : ''}${FIRST_STILL[state]}` : '(no still)'} |`),
+  '', 'The sentence and the Effort line\'s upper label, side by side (both state the runs at the picked Effort):', '',
+  '| Shot | Sentence | Upper label |', '|---|---|---|',
+  ...firstShots.filter(([, state]) => state !== 'flag-off').map(([n, , , , m]) => `| ${n} | ${m.why} | ${m.upper} |`),
   '', '## Differences', '', ...KNOWN.map(([d, mark]) => `- ${d} (${mark})`), '',
   '## Checks', '', ...results.checks.map((c) => `- ${c.ok ? 'ok' : 'FAIL'} ${c.what}`), ''];
 await writeFile(path.join(SHOTS, 'effort-line-proof.md'), md.join('\n'));
