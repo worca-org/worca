@@ -186,7 +186,7 @@ test('the lead\'s last pass is told to look first, with the kit\'s path, and has
   assert.ok(p.indexOf('First look at what was built') < p.indexOf('Then check the sections against the Craft rules'), 'looking comes before judging');
   const bare = integratePrompt({ findings: [], integrationFile: '/w/integration.json' });
   assert.doesNotMatch(bare, /Look kit|First look at what was built/, 'no kit, no line');
-  assert.equal(DESIGN_MAX_TURNS['lead:integrate'], 40);
+  assert.equal(DESIGN_MAX_TURNS['lead:integrate'], 120);
 });
 
 test('lookDoc: a document is shot as a page at its printed width, with no board', () => {
