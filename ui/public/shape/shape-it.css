@@ -728,4 +728,4 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .care-story .rd-kv-v{flex-wrap:nowrap;align-items:flex-start;}
 .care-story .rd-kv-v > .btn{flex:none;}
 .care-story .care-story-text{flex:1;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;}
-.care-story .care-story-intro{margin:0;font-size:var(--fs-meta);color:var(--ink-2);}
+.care-story .care-story-intro,.care-start > .care-story-missing{margin:0;font-size:var(--fs-meta);color:var(--ink-2);}

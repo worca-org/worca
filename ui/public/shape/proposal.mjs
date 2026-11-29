@@ -17,7 +17,7 @@ import { splitIntentLead } from '../chat/intent.mjs';
 import { stepHead, stepSender, errLine, ownButton } from './step-card.mjs';
 import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
 import { careStepStop } from '../../../src/shared/shape/step-stops.mjs';
-import { careStory } from '../../../src/shared/shape/story.mjs';
+import { careNotReady, careStory, STORY_NOT_READY } from '../../../src/shared/shape/story.mjs';
 import { renderStoryFold } from './story-fold.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
 import { careRunCount } from '../../../src/shared/shape/slices.mjs';
@@ -296,6 +296,15 @@ export function renderCareStart(doc, pq, deps = {}) {
   el.appendChild(stepHead(doc, desc ? desc.title : deps.title || ownTitle, deps.chip || 'Start'));
   const storyFold = story ? renderStoryFold(doc, story) : null;
   if (storyFold) el.appendChild(storyFold.el);
+  // While Refiner reads: a read that ended without a story (time limit, a failure, no model) says so where the fold sits.
+  else if (flagOn('shaperSmallRuns', doc) && careNotReady(pq)) {
+    const missing = doc.createElement('p');
+    missing.className = 'cap care-story-missing';
+    missing.setAttribute('role', 'status');
+    missing.setAttribute('aria-live', 'polite');
+    missing.textContent = STORY_NOT_READY;
+    el.appendChild(missing);
+  }
   const kv = buildFacts(doc, CARE_ROWS.map(([k, l]) => [k, k === 'care' ? careWord(doc) : l]));
   const value = (key) => factRow(kv, key).querySelector('.rd-kv-v');
   const careKey = factRow(kv, 'care').querySelector('.rd-kv-k');

@@ -124,12 +124,15 @@ export const ONE_CARD_STEPS = Object.freeze(['start', 'requirements', 'prototype
 const ENDED = new Set(['done', 'complete', 'completed', 'failed', 'stopped', 'error', 'aborted']);
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 const SPLIT_WORKING = 'The Planner proposes the runs';
+const READING_DETAIL = 'Refiner reads your message · Worca sizes the feature';
 const SPLIT_PROPOSED = 'Runs proposed, one after another · check, then approve';
 /** The state line's detail per state (Screens and states). k and n: runs done and runs; q: the open ask's questions. */
 const ONE_DETAIL = Object.freeze({
   // B2 (D18): the Start step, asking (the Care ask is open) or working (Worca sizes it before the ask opens).
   // Story on the card (shaperSmallRuns): with a story, the person checks it and starts.
-  S0: ({ start, story }) => (start && story && effortOn() ? 'Check the story and start'
+  // While Refiner reads (shaperSmallRuns): no ask yet and the run reads the sent message.
+  S0: ({ start, story, reading }) => (start && story && effortOn() ? 'Check the story and start'
+    : !start && reading ? READING_DETAIL
     : start ? `Pick the ${effortOn() ? 'effort' : 'Care'}, then the roles write the requirements` : 'Worca sizes the feature'),
   S1: ({ q }) => `${plural(q, 'decision')}, then you agree the requirements`,
   S2: () => 'The roles write the requirements',
@@ -284,7 +287,10 @@ export function oneCardModel({ own = null, card = null, snapOf = () => null } = 
   const question = base.step || null;
   const [state, step] = oneState(view, question, base.log || [], card, !!own && ENDED.has(String(own.status || '')));
   const pq = pqOf(question);
+  // While Refiner reads: the live mark of the planning run (state.shaping.storyReading), only at the Start step with no ask.
+  const reading = state === 'S0' && !pq && !!own && !!own.shaping && own.shaping.storyReading === true;
   const detail = ONE_DETAIL[state]({
+    reading,
     start: !!pq && pq.kind === 'care',
     story: !!pq && !!careStory(pq),
     proto: pq && pq.kind === 'prototype' ? pq.prototype : card.prototype || null,
@@ -309,7 +315,8 @@ export function oneCardModel({ own = null, card = null, snapOf = () => null } = 
   const line = verify && verify.state === 'halted' && state === 'S8' ? (stopDraws ? VERIFY_STOPPED : VERIFY_HALTED) : stateLine ? `${stateLine} · ${detail}` : detail;
   const need = Array.isArray(view && view.asks) ? { need: stopLinesOf(view, { snapOf }).length } : {};
   // Small runs C4 (D17): the requirement change the Build step's notice shows, while its landing run is not done.
-  return { state, step, detail: line, question, receipts: base.log, runs: !!view, kindWord: FEATURE_KIND, base, change: (view && view.change) || null, ...vx, ...need };
+  return { state, step, detail: line, question, receipts: base.log, runs: !!view, kindWord: FEATURE_KIND, base, change: (view && view.change) || null, ...vx, ...need,
+    ...(reading ? { reading: true, word: 'Worca is working' } : {}) };
 }
 
 const sigOf = (host, list) => { const sig = JSON.stringify(list); if (host.dataset.sig === sig) return false; host.dataset.sig = sig; return true; };

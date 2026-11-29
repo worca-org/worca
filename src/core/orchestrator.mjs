@@ -43,6 +43,7 @@ import { applyAgreement, pendingAgreement, validateAgreement } from './requireme
 import { checkPlan } from './shape/check.mjs';
 import { clarifyCounts, shapeScoreOf } from './shape/stats.mjs';
 import { readStory, storyLogLine } from './shape/story-read.mjs';
+import { storyReadOutcome, storyRevisionCurrent } from '../shared/shape/story.mjs';
 import { guideRegister } from '../shared/prompt-check/assessment.mjs';
 import { PLAN_ASK_KIND, validatePlanAnswer, validateOutlineAnswer, renderPlanFeedback, SHAPING_FEEDBACK_PREVIEW } from './shape/run.mjs';
 import { createSliceFeature, retireFeaturesOf, earlierSliceChanges, featureClarify, featureNotes, featureView, carriedRequirements } from './shape/features.mjs';
@@ -85,7 +86,7 @@ import { runExecution, allocateOutputs, allocateVerdict, readDecomposition, deco
 import { serialQueue, measureCodeCursor, collectStepEvidence, withoutMembers } from './graph/human-evidence.mjs';
 import { estimateStepHours, resolveConstants, sumStepHours } from '../shared/human-estimate.mjs';
 import { diffNumstat } from './git-info.mjs';
-import { claimStoryIntro, humanEstimateOverrides } from './settings.mjs';
+import { claimStoryIntro, humanEstimateOverrides, guidePrefsFor, pinsPersonKey } from './settings.mjs';
 import { renderPromptArtifact, mockMarkers } from './phases.mjs';
 import { listModels, modelHasBaseUrlRouting, resolveRunConfig, stepSlotDefaults, slotSourceLines, modelCostConfig, bridgedModelInfo } from './config.mjs';
 import { isPremiumModel } from './model-tiers.mjs';
@@ -4682,24 +4683,75 @@ export class GraphOrchestrator extends RunHarness {
 
   /** Refiner reads after Send (C1): the one read of the sent message (`runShape.refine`) on a fresh planning run, before
    *  the Care ask. A story is kept in the shape record; the log line holds counts and a reason code only. Stop and Pause
-   *  end the read. */
+   *  end the read. While Refiner reads: the reader's switch is checked first (off: no call); the read is marked live on
+   *  `state.shaping.storyReading` and races a Skip (skipStoryRead), and once the race settles nothing the read returns is
+   *  written. A skip or a read that ended without a story is stored as `storyRead`. */
   async _storyRead() {
     const refine = this.runShape.refine;
-    const result = await readStory({
-      storyKey: this.pipeline.id, text: refine.text, register: guideRegister(refine.role || this.runShape.lead),
-      viewer: this._runStarter(),
-    }, { mock: !!this.claude.mock, signal: AbortSignal.any([this.abort.signal, this.pauseAbort.signal]) });
-    this._log('orchestrator', 'info', storyLogLine(result));
+    const rec = this._shapeRec;
+    let result = null;
+    let skipped = null;
+    let interrupted = false;
+    let base = 0;
+    if (!guidePrefsFor(refine.reader).on) skipped = 'switch';
+    else {
+      const read = { reader: pinsPersonKey(refine.reader), skip: new AbortController(), skipped: null };
+      base = rec.story?.revision ?? 0;
+      this._storyReading = read;
+      if (this.state.shaping) this.state.shaping.storyReading = true;
+      this._emit('state', this.getState());
+      try {
+        result = await Promise.race([
+          readStory({
+            storyKey: this.pipeline.id, text: refine.text, register: guideRegister(refine.role || this.runShape.lead),
+            viewer: this._runStarter(),
+          }, { mock: !!this.claude.mock, signal: AbortSignal.any([this.abort.signal, this.pauseAbort.signal, read.skip.signal]) }),
+          new Promise((resolve) => read.skip.signal.addEventListener('abort', () => resolve(null), { once: true })),
+        ]);
+      } finally {
+        // Synchronously, before any await: from here a Skip is a no-op and a late result has no writer.
+        skipped = read.skipped;
+        interrupted = this.abort.signal.aborted || this.pauseAbort.signal.aborted;
+        this._storyReading = null;
+        if (this.state.shaping) delete this.state.shaping.storyReading;
+      }
+    }
     const { refine: _read, ...kept } = this.runShape;   // the message is read once: never persisted, never read on a resume
     this.runShape = kept;
-    if (result.ok && result.story) {
+    const outcome = storyReadOutcome(result, { skipped, interrupted });
+    if (outcome.state === 'skipped') this._log('orchestrator', 'info', `Refiner: no story (${skipped === 'switch' ? 'switched off' : 'skipped'})`);
+    else if (outcome.state !== 'interrupted') this._log('orchestrator', 'info', storyLogLine(result));
+    if (outcome.state === 'story' && storyRevisionCurrent(base, rec.story)) {
       // A person's first story carries the once-only sentence, decided here and stored with the run.
       const intro = await claimStoryIntro(this._runStarter());
-      this._shapeRec.story = intro ? { ...result.story, intro: true } : result.story;
-      await this._persist();
+      rec.story = intro ? { ...result.story, intro: true } : result.story;
+    } else if (outcome.state === 'skipped' || outcome.state === 'not-ready') {
+      rec.storyRead = { state: outcome.state, reason: outcome.reason };
     }
+    await this._persist();
+    this._emit('state', this.getState());
     this._checkAbort();
     this._checkPause();
+  }
+
+  /** While Refiner reads: end the read in flight now (Skip, or the reader's switch turned off). `reader` given: only that
+   *  person's read is ended. Returns false when no read is in flight or it is another reader's. Changes no pref. */
+  skipStoryRead({ reader, by = 'skip' } = {}) {
+    const read = this._storyReading;
+    if (!read || read.skip.signal.aborted) return false;
+    if (reader !== undefined && pinsPersonKey(reader) !== read.reader) return false;
+    read.skipped = by === 'switch' ? 'switch' : 'skip';
+    read.skip.abort();
+    return true;
+  }
+
+  /** The Care ask's payload: with the story, or marked storyNotReady when the read ended without one (While Refiner
+   *  reads), else the start as is. */
+  _careOf(start) {
+    const rec = this._shapeRec;
+    if (rec.story) return { ...start, story: rec.story };
+    if (rec.storyRead?.state === 'not-ready') return { ...start, storyNotReady: true };
+    return start;
   }
 
   /** B2 (D5, D7, D9, D19): raise the Care ask and save the answer. Only `position` is read from any answer; the rest of
@@ -4712,7 +4764,7 @@ export class GraphOrchestrator extends RunHarness {
       fillNotes, effort: shaperSmallRunsOn(), deps: { warn: (m) => this._log('orchestrator', 'warn', m) },
     });
     const validate = careAnswerValidator(start, { effort: shaperSmallRunsOn() });
-    const raw = await this._enqueueAsk(() => this._ask({ id: 'care-1', kind: 'care', care: this._shapeRec.story ? { ...start, story: this._shapeRec.story } : start, validate }));
+    const raw = await this._enqueueAsk(() => this._ask({ id: 'care-1', kind: 'care', care: this._careOf(start), validate }));
     // answer() hands back the validated record; --yes hands back the raw payload, which passes the validator here.
     const answered = raw && typeof raw === 'object' && typeof raw.position === 'string';
     const out = answered ? { ok: true, payload: raw } : validate(raw);

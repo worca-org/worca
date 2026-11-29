@@ -16,6 +16,8 @@ import { getDb } from '../src/core/db.mjs';
 import { setTotalCostLimitUsd } from '../src/core/settings.mjs';
 // A namespace read, so a missing new export (claimStoryIntro) fails only its own tests.
 import * as SETTINGS from '../src/core/settings.mjs';
+// A namespace read too: a missing _setStoryReadForTest fails only its own tests.
+import * as STORY_READ from '../src/core/shape/story-read.mjs';
 import { recordCostDelta } from '../src/core/cost-budget.mjs';
 import { _setGuideCheckForTest, allowGuideCall, quotePromptText } from '../src/core/prompt-check/grade.mjs';
 import { GUIDE_CHECK_IDS, GUIDE_CHECK_LABELS } from '../src/shared/prompt-check/assessment.mjs';
@@ -37,7 +39,7 @@ before(async () => {
   // The default starter has had their once-only sentence, so the stories below carry no `intro`, whatever the order.
   seedPerson('ana', { storyIntroSeen: true });
 });
-afterEach(() => _setGuideCheckForTest(null));
+afterEach(() => { _setGuideCheckForTest(null); STORY_READ._setStoryReadForTest?.(null); });
 after(async () => {
   for (const k of ENV) { if (prevEnv[k] === undefined) delete process.env[k]; else process.env[k] = prevEnv[k]; }
   await rm(sandboxHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
@@ -301,27 +303,38 @@ async function reading(opts) {
 
 test('R-qa-11: a Stop during the read ends the run without waiting for the limit and stores nothing', { timeout: 60000 }, async () => {
   const { h } = await reading();
+  const states = readingStates(h);
+  assert.equal(h.orch.state.shaping?.storyReading, true, 'marked as reading while the call is in flight');
   const t0 = Date.now();
   h.orch.stop();
   assert.equal((await h.done).status, 'stopped');
   assert.ok(Date.now() - t0 < 5000, `stopped after ${Date.now() - t0} ms`);
   assert.equal(h.cares.length, 0);
   assert.equal(Object.hasOwn(statsOf(pidOf(h)) || {}, 'story'), false);
+  assert.equal(Object.hasOwn(statsOf(pidOf(h)) || {}, 'storyRead'), false, 'R-qa-12: a Stop stores no outcome');
+  assert.ok(states.length > 0, 'a state frame after the Stop');
+  assert.equal(states.at(-1), 'absent', 'the last state frame is not reading');
+  assert.equal(Object.hasOwn(h.orch.state.shaping, 'storyReading'), false);
 });
 
 test('R-qa-11: a Pause during the read pauses before the first step with no story; its resume reads nothing', { timeout: 90000 }, async () => {
   const dir = gitDir('story-pause');
   const { h } = await reading({ projectDir: dir });
+  assert.equal(h.orch.state.shaping?.storyReading, true, 'marked as reading while the call is in flight');
   const t0 = Date.now();
   h.orch.pause();
   assert.equal((await h.done).status, 'paused');
   assert.ok(Date.now() - t0 < 5000, `paused after ${Date.now() - t0} ms`);
   assert.equal(h.cares.length, 0, 'paused before the first step');
   assert.equal(Object.hasOwn(statsOf(pidOf(h)) || {}, 'story'), false);
+  assert.equal(Object.hasOwn(statsOf(pidOf(h)) || {}, 'storyRead'), false, 'R-qa-12: a Pause stores no outcome');
+  assert.equal(Object.hasOwn(h.orch.state.shaping, 'storyReading'), false);
+  assert.doesNotMatch(JSON.stringify(readPipelineForResume(pidOf(h))), /storyReading/, 'R-arch-7: never in the resume point');
   const calls = stub();
   const again = await resumed(h, dir);
   assert.equal(calls.length, 0);
   noStory(again);
+  noLine(again);
 });
 
 /** The run's log and audit hold no marker word, and its one Refiner line is `line`. */
@@ -461,4 +474,253 @@ test('R-ux-5: a read that stores no story leaves the once-only sentence for the 
   const h = await paused({ startedBy: 'cleo' });
   assert.equal(h.cares[0].care.story.intro, true);
   assert.deepEqual(personRecord('cleo'), { storyIntroSeen: true });
+});
+
+// ── While Refiner reads: the reading mark, Skip, the switch-off, "not ready" and the late result ────────────────────
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** The reading mark of every state frame from here on: true, or 'absent' when the frame has no such key. */
+function readingStates(h) {
+  const seen = [];
+  h.orch.on('state', (st) => seen.push(st.shaping && Object.hasOwn(st.shaping, 'storyReading') ? st.shaping.storyReading : 'absent'));
+  return seen;
+}
+const noLine = (h) => {
+  assert.equal(Object.hasOwn(h.cares[0].care, 'storyNotReady'), false, 'no "Story not ready" on the first step');
+};
+/** The engine's Skip, failing by name while it is missing. */
+function skip(h, opts) {
+  assert.equal(typeof h.orch.skipStoryRead, 'function', 'the orchestrator has skipStoryRead');
+  return h.orch.skipStoryRead(opts);
+}
+/** The default read limit, shortened through the module's seam. */
+function shortLimit(t, ms = 40) {
+  assert.equal(typeof STORY_READ._setStoryReadForTest, 'function', 'story-read.mjs exports _setStoryReadForTest');
+  STORY_READ._setStoryReadForTest({ timeoutMs: ms });
+  const hold = setTimeout(() => {}, 15000);
+  t.after(() => clearTimeout(hold));
+}
+/** A runner that ignores its signal and answers only when released: the result that arrives late. */
+function deaf() {
+  const gates = [];
+  const d = {
+    calls: [], released: false,
+    release: () => { d.released = true; for (const open of gates.splice(0)) open(); },
+  };
+  _setGuideCheckForTest({ pickModel, run: (o) => new Promise((resolve) => {
+    d.calls.push(o);
+    gates.push(() => resolve({ text: JSON.stringify(REPLY) }));
+  }) });
+  return d;
+}
+/** Ends a run a test left open (its first step stays open until the test says otherwise). */
+function cleanUp(t, h, release = () => {}) {
+  t.after(async () => {
+    release();
+    h.orch.stop();
+    await h.done.catch(() => {});
+  });
+}
+/** A run whose read is held by `deaf()`; its first step, once open, stays open. */
+async function deafReading(t, opts = {}) {
+  const d = deaf();
+  const h = start({ onCare: () => {}, ...opts });
+  cleanUp(t, h, d.release);
+  const states = readingStates(h);
+  await waitFor(() => d.calls.length === 1 || h.asked.length > 0);
+  assert.equal(d.calls.length, 1, 'the Refiner call is made');
+  assert.equal(h.asked.length, 0, 'before the first step opens');
+  return { h, d, states };
+}
+const careOpens = (h) => waitFor(() => h.cares.length === 1, 5000);
+
+for (const [name, reason, arrange] of [
+  ['no result within the limit', 'timeout', (t) => { shortLimit(t); _setGuideCheckForTest({ pickModel, run: () => new Promise(() => {}) }); }],
+  ['a failing runner', 'model call failed', () => _setGuideCheckForTest({ pickModel, run: async () => { throw new Error(`Vexilloerr: ${MESSAGE}`); } })],
+  ['no model', 'no model', () => stub(REPLY, { pickModel: () => ({ model: null }) })],
+]) {
+  test(`R-po-4 / R-qa-7: ${name} opens the first step marked storyNotReady with no story, and a resume shows the same`, { timeout: 90000 }, async (t) => {
+    arrange(t);
+    const dir = gitDir('story-not-ready');
+    const h = await paused({ projectDir: dir });
+    noStory(h);
+    assert.equal(h.cares[0].care.storyNotReady, true);
+    assert.deepEqual(statsOf(pidOf(h)).storyRead, { state: 'not-ready', reason });
+    assert.deepEqual(h.cares[0].stats.storyRead, { state: 'not-ready', reason }, 'stored while the step is open');
+    const calls = stub();
+    const again = await resumed(h, dir);
+    assert.equal(calls.length, 0, 'a resume never reads again');
+    noStory(again);
+    assert.equal(again.cares[0].care.storyNotReady, true, 'the same line after a reload');
+    assert.deepEqual(statsOf(pidOf(again)).storyRead, { state: 'not-ready', reason });
+  });
+}
+
+test('R-po-4: a message that leaves nothing open, and a story, open the first step with no "Story not ready" and no outcome', { timeout: 90000 }, async () => {
+  for (const reply of [COVERED, REPLY]) {
+    stub(reply);
+    const h = await paused();
+    noLine(h);
+    assert.equal(Object.hasOwn(statsOf(pidOf(h)), 'storyRead'), false);
+  }
+});
+
+test('R-arch-7: the run is marked storyReading while the read is in flight; never in shape_stats or a resume point, and gone once it settles', { timeout: 90000 }, async (t) => {
+  const { h, d, states } = await deafReading(t);
+  assert.equal(h.orch.state.shaping?.storyReading, true);
+  assert.equal(h.orch.getState().shaping?.storyReading, true, 'what a hello frame copies');
+  assert.doesNotMatch(JSON.stringify(readPipelineForResume(pidOf(h))), /storyReading/, 'nothing of it is stored during the read');
+  d.release();
+  await careOpens(h);
+  assert.ok(states.includes(true), 'a state frame carried the mark');
+  assert.equal(states.at(-1), 'absent', 'the frame after the read drops it');
+  assert.equal(Object.hasOwn(h.orch.state.shaping, 'storyReading'), false);
+  assert.deepEqual(h.cares[0].care.story, STORY, 'an answer in time is the story, as before');
+  h.orch.pause();
+  assert.equal((await h.done).status, 'paused');
+  assert.doesNotMatch(JSON.stringify(readPipelineForResume(pidOf(h))), /storyReading/);
+});
+
+test('R-po-3 / R-qa-8: Skip during the read opens the first step at once, with no story and no line, and stores the skip', { timeout: 60000 }, async (t) => {
+  const { h, d } = await deafReading(t);
+  assert.equal(skip(h), true);
+  await careOpens(h);
+  assert.equal(d.released, false, 'before the runner answers');
+  noStory(h);
+  noLine(h);
+  assert.deepEqual(statsOf(pidOf(h)).storyRead, { state: 'skipped', reason: 'skip' });
+  assert.equal(Object.hasOwn(h.orch.state.shaping, 'storyReading'), false);
+  assert.equal(d.calls[0].signal?.aborted, true, 'the call is told to stop');
+  assert.equal(skip(h), false, 'a second press finds no read');
+  assertQuiet(h, 'Refiner: no story (skipped)');
+});
+
+test('R-po-3: Skip ends the wait while the model pick is still running, which no signal can cut short', { timeout: 60000 }, async (t) => {
+  let open;
+  const picking = new Promise((resolve) => { open = resolve; });
+  let picks = 0;
+  _setGuideCheckForTest({ pickModel: () => { picks += 1; return picking; }, run: async () => ({ text: JSON.stringify(REPLY) }) });
+  const h = start({ onCare: () => {} });
+  cleanUp(t, h, () => open({ model: MODEL }));
+  await waitFor(() => picks === 1);
+  assert.equal(skip(h), true);
+  await careOpens(h);
+  noStory(h);
+  noLine(h);
+  const care = structuredClone(h.cares[0].q.care);
+  const stats = statsOf(pidOf(h));
+  open({ model: MODEL });
+  await sleep(150);
+  assert.deepEqual(h.cares[0].q.care, care);
+  assert.deepEqual(statsOf(pidOf(h)), stats);
+});
+
+/** R-arch-8: releases the late result onto the open step; the step, the row, the intro mark and a resume are unmoved. */
+async function lateChangesNothing(h, d, dir, person) {
+  const care = structuredClone(h.cares[0].q.care);
+  const stats = statsOf(pidOf(h));
+  d.release();
+  await sleep(150);
+  assert.deepEqual(h.cares[0].q.care, care, 'the first step');
+  assert.deepEqual(statsOf(pidOf(h)), stats, 'shape_stats');
+  assert.equal(h.cares.length, 1, 'no second ask');
+  assert.equal(Object.hasOwn(h.orch.state.shaping, 'storyReading'), false);
+  assert.equal(personRecord(person), undefined, 'the once-only sentence is not claimed');
+  h.orch.pause();
+  assert.equal((await h.done).status, 'paused');
+  const again = await resumed(h, dir);
+  assert.deepEqual(again.cares[0].care, care, 'the same payload after a reload');
+  assert.deepEqual(statsOf(pidOf(again)).storyRead, stats.storyRead);
+  assert.equal(Object.hasOwn(statsOf(pidOf(again)), 'story'), false);
+  assert.equal(d.calls.length, 1);
+}
+
+test('R-arch-5 / R-qa-9: a result that arrives after Skip changes nothing, also after a resume', { timeout: 90000 }, async (t) => {
+  const dir = gitDir('story-late-skip');
+  const { h, d } = await deafReading(t, { projectDir: dir, startedBy: 'vic' });
+  assert.equal(skip(h), true);
+  await careOpens(h);
+  await lateChangesNothing(h, d, dir, 'vic');
+});
+
+test('R-arch-5 / R-qa-9: a result that arrives after the limit changes nothing, and the step keeps "Story not ready"', { timeout: 90000 }, async (t) => {
+  const dir = gitDir('story-late-timeout');
+  shortLimit(t);
+  const d = deaf();
+  const h = start({ onCare: () => {}, projectDir: dir, startedBy: 'wes' });
+  cleanUp(t, h, d.release);
+  await careOpens(h);
+  assert.equal(d.calls.length, 1, 'the Refiner call is made');
+  assert.equal(d.released, false, 'the step opens on the limit, before any answer');
+  assert.equal(h.cares[0].care.storyNotReady, true);
+  assert.deepEqual(statsOf(pidOf(h)).storyRead, { state: 'not-ready', reason: 'timeout' });
+  assert.equal(skip(h), false, 'a Skip after the limit finds no read');
+  await lateChangesNothing(h, d, dir, 'wes');
+});
+
+test('R-arch-13: another reader\'s switch-off changes nothing; the reader\'s own ends the read, and a late result is dropped', { timeout: 90000 }, async (t) => {
+  const dir = gitDir('story-switch');
+  const { h, d } = await deafReading(t, {
+    projectDir: dir, startedBy: 'xena', shape: withMessage({ text: MESSAGE, role: 'product', reader: 'xena' }),
+  });
+  assert.equal(skip(h, { reader: 'bob', by: 'switch' }), false);
+  assert.equal(skip(h, { reader: null }), false, 'the local person is not this reader');
+  await sleep(100);
+  assert.equal(h.cares.length, 0, 'still reading');
+  assert.equal(h.orch.state.shaping.storyReading, true);
+  assert.equal(skip(h, { reader: '  XENA ', by: 'switch' }), true, 'one person, however the name is written');
+  await careOpens(h);
+  assert.equal(d.released, false);
+  noStory(h);
+  noLine(h);
+  assert.deepEqual(statsOf(pidOf(h)).storyRead, { state: 'skipped', reason: 'switch' });
+  assertQuiet(h, 'Refiner: no story (switched off)');
+  await lateChangesNothing(h, d, dir, 'xena');
+});
+
+test('R-arch-13: the reader is the person who was checked, not the starter: a local reader is null while the run is started by "local"', { timeout: 60000 }, async (t) => {
+  const { h } = await deafReading(t, { startedBy: 'local', shape: withMessage({ text: MESSAGE, role: 'product', reader: null }) });
+  assert.equal(skip(h, { reader: 'local' }), false, 'the starter\'s name is not the reader');
+  assert.equal(skip(h, { reader: null, by: 'switch' }), true);
+  await careOpens(h);
+  noStory(h);
+  assert.deepEqual(statsOf(pidOf(h)).storyRead, { state: 'skipped', reason: 'switch' });
+});
+
+test('R-po-3: a switch turned off between Send and the read is honoured: no call, no mark, no story and no line', { timeout: 90000 }, async () => {
+  seedPerson('sol', { guideOn: false, storyIntroSeen: true });
+  const calls = stub();
+  const h = start({ shape: withMessage({ text: MESSAGE, role: 'product', reader: 'sol' }) });
+  const states = readingStates(h);
+  assert.equal((await h.done).status, 'paused');
+  assert.equal(calls.length, 0, 'no call for a reader whose switch is off');
+  assert.equal(states.includes(true), false, 'never marked as reading');
+  noStory(h);
+  noLine(h);
+  assert.deepEqual(statsOf(pidOf(h)).storyRead, { state: 'skipped', reason: 'switch' });
+  assert.ok(refinerLines(h).every((e) => e.text === 'Refiner: no story (switched off)'), JSON.stringify(refinerLines(h)));
+  assert.doesNotMatch(JSON.stringify(h.logs), MARKERS);
+  assert.doesNotMatch(JSON.stringify(readPipelineForResume(pidOf(h))), /zephyrquill/i, 'the sent message is not kept for a resume');
+  // The pref read is the reader's: the starter's own switch does not decide.
+  seedPerson('tia', { guideOn: false, storyIntroSeen: true });
+  await paused({ startedBy: 'tia', shape: withMessage({ text: MESSAGE, role: 'product', reader: 'ana' }) });
+  assert.equal(calls.length, 1);
+});
+
+test('R-qa-11: skipStoryRead with no read in flight returns false and changes nothing on the open first step', { timeout: 90000 }, async (t) => {
+  for (const [name, shape] of [['a story shown', withMessage()], ['no sent message', SHAPE]]) {
+    stub();
+    const h = start({ onCare: () => {}, shape });
+    cleanUp(t, h);
+    const states = readingStates(h);
+    await careOpens(h);
+    const care = structuredClone(h.cares[0].q.care);
+    const stats = statsOf(pidOf(h));
+    assert.equal(skip(h), false, name);
+    assert.equal(skip(h, { reader: null, by: 'switch' }), false, name);
+    await sleep(50);
+    assert.deepEqual(h.cares[0].q.care, care, name);
+    assert.deepEqual(statsOf(pidOf(h)), stats, name);
+    assert.equal(Object.hasOwn(stats, 'storyRead'), false, name);
+    if (shape === SHAPE) assert.equal(states.includes(true), false, 'a run with nothing to read is never marked');
+  }
 });

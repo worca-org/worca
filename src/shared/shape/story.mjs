@@ -105,3 +105,49 @@ export function careStory(pq) {
     return null;
   }
 }
+
+// ── While Refiner reads: how one read ends, the outcome stored with the run and the first step's line ───────────────
+/** The first step's line when a read ended without a story (time limit, a failure, no model). */
+export const STORY_NOT_READY = 'Story not ready · continue from your message.';
+
+/** The reason codes a not-ready read may store (readStory's `reason` values), nothing else. */
+export const STORY_READ_REASONS = Object.freeze(['timeout', 'model call failed', 'no model', 'cost limit', 'rate limited',
+  'too long', 'busy', 'unreadable reply', 'aborted']);
+
+const SKIP_REASONS = Object.freeze(['skip', 'switch']);
+const clampReason = (r) => (STORY_READ_REASONS.includes(r) ? r : 'model call failed');
+
+/** How a read ended: `interrupted` (a Pause or Stop) wins over everything, then a Skip or switch-off (`skipped`), then
+ *  `story` or `none` for a read that answered, else `not-ready` with a known reason. Never throws. */
+export function storyReadOutcome(result, { skipped = null, interrupted = false } = {}) {
+  if (interrupted) return { state: 'interrupted' };
+  if (SKIP_REASONS.includes(skipped)) return { state: 'skipped', reason: skipped };
+  if (isObject(result) && result.ok === true) return result.story ? { state: 'story' } : { state: 'none' };
+  return { state: 'not-ready', reason: clampReason(isObject(result) ? result.reason : undefined) };
+}
+
+/** A stored outcome → `{ state, reason }` for `skipped` (skip, switch) or `not-ready` (a known reason), else null. */
+export function normalizeStoryRead(raw) {
+  if (!isObject(raw)) return null;
+  if (raw.state === 'skipped' && SKIP_REASONS.includes(raw.reason)) return { state: 'skipped', reason: raw.reason };
+  if (raw.state === 'not-ready' && STORY_READ_REASONS.includes(raw.reason)) return { state: 'not-ready', reason: raw.reason };
+  return null;
+}
+
+/** True only for a Start (`care`) ask marked `storyNotReady` that carries no story. Never throws. */
+export function careNotReady(pq) {
+  try {
+    return pq?.kind === 'care' && pq.care?.storyNotReady === true && !careStory(pq);
+  } catch {
+    return false;
+  }
+}
+
+/** The late-result guard: a read may apply its story only while the stored revision is still the one it started from. */
+export function storyRevisionCurrent(base, story) {
+  try {
+    return (story?.revision ?? 0) === base;
+  } catch {
+    return false;
+  }
+}

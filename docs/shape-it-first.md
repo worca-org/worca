@@ -654,6 +654,16 @@ story and start", and the feature card "Check the story and start". The first st
 under the head, once: Refiner fills in what your message leaves open, and the Refiner switch in the chat composer
 turns it off.
 
+**While Refiner reads.** While the message is read, the feature's chat card says "Worca is working" with the detail
+"Refiner reads your message · Worca sizes the feature", and one quiet Skip button ("Continue from your message alone,
+this once"). Skip, or turning the Refiner switch off while it reads, opens the first step at once with no Story. Skip
+counts for this once only: the next message is read again. The switch stays off until you turn it back on, and turning
+it on does not restart a read that was ended. When the read hits the 10 s limit, fails, or there is no model for it, the
+first step opens with no Story and the one line "Story not ready · continue from your message.", and Start requirements
+works as usual. A message that leaves nothing open opens the step with neither. A late result, one that arrives after
+Skip, the limit or the switch-off, changes nothing, also after a reload and in another tab, and turning the switch off
+while the first step is already open changes nothing on that card.
+
 **Quiet composer.** Before you press Send the composer shows nothing from Refiner: no line, no rows and no buttons
 between the field and the bar, and no call to the Refiner model while you type. The field keeps its height, and the
 message you send is your own words, exactly as typed.

@@ -113,6 +113,14 @@ export const storyMockRun = async (o) => {
   return { text: JSON.stringify(mockStoryReply(text, register)) };
 };
 
+let testTimeoutMs = null;   // _setStoryReadForTest: the limit a read uses when its caller passes none
+
+/** Test seam: `{ timeoutMs }` (a positive integer) sets the default limit of readStory; null resets it to
+ *  REFINER_TIMEOUT_MS. */
+export function _setStoryReadForTest(o) {
+  testTimeoutMs = Number.isInteger(o?.timeoutMs) && o.timeoutMs > 0 ? o.timeoutMs : null;
+}
+
 const reading = new Set();   // storyKey of every read in flight: one read per Story
 
 /**
@@ -121,7 +129,7 @@ const reading = new Set();   // storyKey of every read in flight: one read per S
  */
 export async function readStory({ storyKey, text, register, viewer }, {
   run, mock = false, pickModel = guideCheckModel, budget = budgetStatus, call = runGuideCall,
-  timeoutMs = REFINER_TIMEOUT_MS, signal,
+  timeoutMs = testTimeoutMs ?? REFINER_TIMEOUT_MS, signal,
 } = {}) {
   const t = String(text ?? '');
   if (t.length > GUIDE_PROMPT_MAX) return { ok: false, reason: 'too long' };

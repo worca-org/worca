@@ -340,6 +340,43 @@ test('a mock run, or WORCA_MOCK, answers from the story mock with no CLI', async
   }
 });
 
+// ── the default limit's test seam ──────────────────────────────────────────────────────────────────────────────────
+
+/** `fn` with the module's default-limit seam, reset after it. */
+async function withDefaultLimit(fn) {
+  const m = await mod();
+  assert.equal(typeof m._setStoryReadForTest, 'function', 'story-read.mjs exports _setStoryReadForTest');
+  try { await fn(m._setStoryReadForTest); } finally { m._setStoryReadForTest(null); }
+}
+/** The timeoutMs a read hands to the Guide's call. */
+async function limitOf(opts = {}) {
+  const seen = [];
+  await read({}, { call: async (_prompt, o) => { seen.push(o.timeoutMs); return { ok: false, reason: 'model call failed' }; }, ...opts });
+  return seen;
+}
+
+test('R-qa-4: _setStoryReadForTest sets the limit used when the caller passes none; a hung read then ends as timeout', async () => {
+  await withDefaultLimit(async (set) => {
+    set({ timeoutMs: 30 });
+    assert.deepEqual(await limitOf(), [30]);
+    assert.deepEqual(await limitOf({ timeoutMs: 77 }), [77], 'a passed limit still wins');
+    const t0 = Date.now();
+    const hold = setTimeout(() => {}, 3000);
+    try {
+      assert.deepEqual(await read({}, { run: () => new Promise(() => {}) }), { ok: false, reason: 'timeout' });
+    } finally { clearTimeout(hold); }
+    assert.ok(Date.now() - t0 < 1000, `ended after ${Date.now() - t0} ms`);
+  });
+});
+
+test('R-qa-4: after a reset of the seam the limit is 10 000 ms again', async () => {
+  await withDefaultLimit(async (set) => {
+    set({ timeoutMs: 30 });
+    set(null);
+    assert.deepEqual(await limitOf(), [10_000]);
+  });
+});
+
 // ── cost and the log line ──────────────────────────────────────────────────────────────────────────────────────────
 
 test('R-arch-8: a priced read writes one utility cost row of kind guide', async () => {
@@ -391,7 +428,7 @@ test('R-arch-7: a chat-card start with the switch on carries the sent message an
     guideOn: (p) => { asked.push(p); return true; }, messagesOf: (t) => { read.push(t); return rowsOf(SENT); },
   } });
   assert.equal(got.ok, true, got.error);
-  assert.deepEqual(got.shape.refine, { text: 'Send each reviewer a digest', role: 'qa' });
+  assert.deepEqual(got.shape.refine, { text: 'Send each reviewer a digest', role: 'qa', reader: 'ana' });
   assert.deepEqual(asked, ['ana'], 'the starter\'s switch');
   assert.deepEqual(read, [LINK.threadId], 'the card\'s thread');
   const without = resolveShapeStart(BODY, { deps: deps() });
@@ -408,7 +445,7 @@ test('R-arch-7: the field is set on a medium task that gets its lead filled, and
   const bare = startShape({ workflowId: 'wf_shape' });
   assert.equal(bare.shape.refine?.text, 'Send each reviewer a digest');
   const unled = startShape(BODY, { deps: { messagesOf: () => rowsOf('Add a digest page.') } });
-  assert.deepEqual(unled.shape.refine, { text: 'Add a digest page.', role: null });
+  assert.deepEqual(unled.shape.refine, { text: 'Add a digest page.', role: null, reader: null });
 });
 
 test('R-arch-7: the default message reader is the Ask thread itself', () => {
@@ -420,7 +457,18 @@ test('R-arch-7: the default message reader is the Ask thread itself', () => {
     askLink: { threadId: thread.id, cardId: 'card_5a000002' },
     deps: { smallRunsOn: () => true, profileFor: () => ({ lead: 'product' }) },
   });
-  assert.deepEqual(got.shape.refine, { text: 'Send each reviewer a digest', role: 'qa' });
+  assert.deepEqual(got.shape.refine, { text: 'Send each reviewer a digest', role: 'qa', reader: null });
+});
+
+test('R-arch-13: the refine source carries as reader the person whose switch and thread were checked, null included', () => {
+  for (const person of ['ana', 'Bob@Example.com', null]) {
+    const asked = [];
+    const got = startShape(BODY, { person, deps: { guideOn: (p) => { asked.push(p); return true; } } });
+    assert.equal(got.ok, true, got.error);
+    assert.equal(Object.hasOwn(got.shape.refine, 'reader'), true, `${person}: a reader key`);
+    assert.equal(got.shape.refine.reader, person);
+    assert.deepEqual(asked, [person]);
+  }
 });
 
 test('R-arch-7: no field without the switch, the flag, a card, a message or a planning shape, or on an internal start', () => {

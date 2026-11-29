@@ -1203,3 +1203,59 @@ test('Story: the pencil and X answer nothing; Start still posts the picked Effor
   await settle();
   assert.deepEqual(posted, [{ care: { position: 'thorough' } }]);
 });
+
+// ── While Refiner reads: a first step whose story is not ready says so, in a polite live region ──────────────────────
+const NOT_READY = 'Story not ready · continue from your message.';
+/** The Start body of a care ask whose `care` holds `over`. */
+function startBody(over, { flags = 'shaperSmallRuns' } = {}) {
+  const body = careBody(CARE_PQ(over), { title: undefined }, { flags });
+  return { ...body, line: body.panel.querySelector('.care-story-missing') };
+}
+
+test('R-po-4 / R-qa-7: a story that is not ready shows exactly the one line, under the step head where the Story would sit', () => {
+  const { panel, line } = startBody({ storyNotReady: true });
+  assert.ok(line, 'the line is drawn');
+  assert.equal(panel.querySelectorAll('.care-story-missing').length, 1);
+  assert.equal(line.textContent, NOT_READY);
+  assert.equal(line.tagName, 'P');
+  assert.ok(line.classList.contains('cap'));
+  assert.equal(line.parentElement, panel.querySelector('.care-start'));
+  assert.ok(line.previousElementSibling.classList.contains('step-head'), 'under the head');
+  assert.ok(line.nextElementSibling.matches('.rd-kv'), 'above the facts');
+  assert.equal(panel.querySelector('.care-story'), null, 'no Story fold');
+  assert.equal(panel.querySelector('.ask-mcard-title').textContent, 'Your turn: pick the effort');
+});
+
+test('R-qa-1 / R-qa-10: the line is in a polite live region', () => {
+  const { line } = startBody({ storyNotReady: true });
+  assert.ok(line, 'the line is drawn');
+  assert.equal(line.getAttribute('role'), 'status');
+  assert.equal(line.getAttribute('aria-live'), 'polite');
+});
+
+test('R-po-4: no line without storyNotReady, with the flag off, or beside a story (the fold only)', () => {
+  assert.ok(startBody({ storyNotReady: true }).line, 'the fixture draws the line');
+  for (const over of [{}, { storyNotReady: false }, { storyNotReady: 'true' }]) {
+    assert.equal(startBody(over).line, null, JSON.stringify(over));
+  }
+  const off = startBody({ storyNotReady: true }, { flags: '' });
+  assert.equal(off.line, null, 'flag off');
+  assert.equal(markup(off), markup(startBody({}, { flags: '' })), 'flag off: the same markup as a run without the key');
+  const d = flagDoc('shaperSmallRuns');
+  d.defaultView.ResizeObserver = globalThis.ResizeObserver = QuietObserver;
+  const panel = d.body.appendChild(d.createElement('div'));
+  renderCareStart(d, CARE_PQ({ story: STORY(), storyNotReady: true }), { chip: 'Start', submit: () => true }).render(panel);
+  assert.ok(panel.querySelector('.care-story'), 'the fold');
+  assert.equal(panel.querySelector('.care-story-missing'), null);
+});
+
+test('R-po-4 (example): with the story not ready Start requirements still posts the picked Effort', async () => {
+  const { panel, posted, line } = startBody({ storyNotReady: true });
+  assert.ok(line, 'the line is drawn');
+  const go = panel.querySelector('.care-go');
+  assert.equal(go.textContent, 'Start requirements');
+  assert.equal(go.disabled, false);
+  click(go);
+  await settle();
+  assert.deepEqual(posted, [{ care: { position: 'thorough' } }]);
+});

@@ -1174,3 +1174,17 @@ test('Story on the card: a paragraph after Refiner reads after Send says the fol
     /\b(?:nothing|not yet|later)\b/i, /check the story and start/i, /\bonce\b|\bfirst\b/i, /\bswitch\b/i]), []);
   assert.doesNotMatch(text, HOME_PATH);
 });
+
+// While Refiner reads: Worca is working, Skip, and nothing ever blocks.
+test('While Refiner reads: a paragraph after Story on the card says the working state, Skip and the switch, the line and the late result', () => {
+  const paragraphs = smallParagraphs();
+  const onCard = paragraphs.findIndex((p) => p.startsWith('**Story on the card.**'));
+  const at = paragraphs.findIndex((p) => p.startsWith('**While Refiner reads.**'));
+  assert.ok(at >= 0, 'a "**While Refiner reads.**" paragraph in the Small runs section');
+  assert.ok(onCard >= 0 && at > onCard, 'after **Story on the card.**');
+  const text = flat(paragraphs[at]);
+  assert.deepEqual(missing(text, ['Worca is working', 'Refiner reads your message · Worca sizes the feature', /\bSkip\b/, /\bswitch\b/i,
+    /this once/i, /next (?:message|send)/i, /\b10\b/, /fail/i, /no model/i, 'Story not ready · continue from your message.',
+    /\blate\b/i, /reload/i, /(?:another|second) tab/i, /\bopen\b/i, /changes nothing|nothing changes/i]), []);
+  assert.doesNotMatch(text, HOME_PATH);
+});

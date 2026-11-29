@@ -223,3 +223,92 @@ test('R-ux-5 normalizeStory keeps intro: true through a JSON round trip, and dro
     assert.equal(Object.hasOwn(got, 'intro'), false, `intro ${JSON.stringify(intro)} is dropped`);
   }
 });
+
+// ── While Refiner reads: how a read ends, the stored outcome, the first step's line and the late-result guard ────────
+const REASONS = ['timeout', 'model call failed', 'no model', 'cost limit', 'rate limited', 'too long', 'busy', 'unreadable reply', 'aborted'];
+/** One export of the module, so a missing one fails with its name. */
+async function exported(name, type = 'function') {
+  const got = (await story())[name];
+  assert.equal(typeof got, type, `story.mjs exports ${name}`);
+  return got;
+}
+const READ_STORY = () => kept([part('who', 'Team leads.')]);
+
+test('R-po-4: STORY_NOT_READY is the first step\'s exact line', async () => {
+  assert.equal(await exported('STORY_NOT_READY', 'string'), 'Story not ready · continue from your message.');
+});
+
+test('R-po-4: STORY_READ_REASONS is the frozen list of the codes a failed read may store', async () => {
+  const reasons = await exported('STORY_READ_REASONS', 'object');
+  assert.deepEqual([...reasons], REASONS);
+  assert.ok(Object.isFrozen(reasons));
+});
+
+test('R-po-4: storyReadOutcome: every failed read is not-ready with its reason; a read that answered is story, or none', async () => {
+  const outcome = await exported('storyReadOutcome');
+  for (const reason of REASONS) {
+    assert.deepEqual(outcome({ ok: false, reason }), { state: 'not-ready', reason }, reason);
+    assert.deepEqual(outcome({ ok: false, reason }, { skipped: null, interrupted: false }), { state: 'not-ready', reason }, reason);
+  }
+  assert.equal(outcome({ ok: true, story: READ_STORY() }).state, 'story');
+  assert.equal(outcome({ ok: true, story: null }).state, 'none', 'nothing left open is not a failure');
+});
+
+test('R-po-4: storyReadOutcome clamps an unknown reason to "model call failed" and never throws', async () => {
+  const outcome = await exported('storyReadOutcome');
+  for (const result of [{ ok: false, reason: 'Vexilloerr: the whole error text' }, { ok: false }, { ok: false, reason: 5 }, {}, null, undefined]) {
+    assert.deepEqual(outcome(result), { state: 'not-ready', reason: 'model call failed' }, JSON.stringify(result));
+  }
+});
+
+test('R-po-3 / R-arch-5: storyReadOutcome: a Skip or a switch-off beats every result, a story too', async () => {
+  const outcome = await exported('storyReadOutcome');
+  for (const skipped of ['skip', 'switch']) {
+    for (const result of [{ ok: true, story: READ_STORY() }, { ok: true, story: null }, { ok: false, reason: 'timeout' }, undefined]) {
+      assert.deepEqual(outcome(result, { skipped }), { state: 'skipped', reason: skipped }, `${skipped} ${JSON.stringify(result)}`);
+    }
+  }
+});
+
+test('R-arch-5: storyReadOutcome: a Pause or Stop (interrupted) wins over a skip and over every result', async () => {
+  const outcome = await exported('storyReadOutcome');
+  for (const skipped of [null, 'skip', 'switch']) {
+    for (const result of [{ ok: true, story: READ_STORY() }, { ok: false, reason: 'aborted' }, undefined]) {
+      assert.deepEqual(outcome(result, { skipped, interrupted: true }), { state: 'interrupted' }, `${skipped} ${JSON.stringify(result)}`);
+    }
+  }
+});
+
+test('normalizeStoryRead keeps only a skipped or not-ready record with a reason of its state', async () => {
+  const normalize = await exported('normalizeStoryRead');
+  for (const reason of ['skip', 'switch']) assert.deepEqual(normalize({ state: 'skipped', reason }), { state: 'skipped', reason });
+  for (const reason of REASONS) assert.deepEqual(normalize({ state: 'not-ready', reason }), { state: 'not-ready', reason });
+  assert.deepEqual(normalize({ state: 'not-ready', reason: 'timeout', text: 'Vexilloerr' }), { state: 'not-ready', reason: 'timeout' },
+    'no other key is kept');
+  for (const raw of [null, undefined, 'skipped', 5, [], {}, { state: 'skipped' }, { state: 'not-ready' },
+    { state: 'story', reason: 'timeout' }, { state: 'none', reason: 'skip' }, { state: 'interrupted', reason: 'aborted' },
+    { state: 'skipped', reason: 'timeout' }, { state: 'not-ready', reason: 'skip' }, { state: 'not-ready', reason: 'Vexilloerr' }]) {
+    assert.equal(normalize(raw), null, JSON.stringify(raw));
+  }
+});
+
+test('R-po-4: careNotReady is true only for a care ask marked storyNotReady that carries no story; it never throws', async () => {
+  const notReady = await exported('careNotReady');
+  assert.equal(notReady({ kind: 'care', care: { storyNotReady: true } }), true);
+  assert.equal(notReady({ kind: 'care', care: { storyNotReady: true, story: READ_STORY() } }), false, 'a story wins');
+  for (const pq of [null, undefined, 5, 'care', {}, { kind: 'care' }, { kind: 'care', care: null }, { kind: 'care', care: {} },
+    { kind: 'care', care: { storyNotReady: 'true' } }, { kind: 'care', care: { storyNotReady: 1 } },
+    { kind: 'plan', care: { storyNotReady: true } }, { care: { storyNotReady: true } }]) {
+    assert.equal(notReady(pq), false, JSON.stringify(pq));
+  }
+});
+
+test('R-arch-5: storyRevisionCurrent holds only while the stored story is at the revision the read started from', async () => {
+  const current = await exported('storyRevisionCurrent');
+  assert.equal(current(0, undefined), true, 'no story then, none now');
+  assert.equal(current(0, null), true);
+  assert.equal(current(0, { revision: 1 }), false, 'a story landed meanwhile');
+  assert.equal(current(1, { revision: 1 }), true);
+  assert.equal(current(1, { revision: 2 }), false);
+  assert.equal(current(2, undefined), false);
+});

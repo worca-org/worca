@@ -1653,3 +1653,195 @@ test('s8: controls carry resumeAfter 4 from halted run 6, and none when the slic
     c.done();
   });
 }
+
+// ── While Refiner reads: "Worca is working", the detail and a quiet Skip on the feature's chat card ──────────────────
+const READING_DETAIL = 'Refiner reads your message · Worca sizes the feature';
+const SKIP_TITLE = 'Continue from your message alone, this once';
+const SKIP_REFUSED = 'Only the person who sent the message can skip its read.';
+const readingOwn = (pq = null) => snap('p1', { shaping: { rounds: [], storyReading: true }, pendingQuestion: pq });
+
+test('R-po-3 oneCardModel: S0 while Refiner reads says "Worca is working" and its detail, marked reading', () => {
+  const m = oneCardModel({ own: readingOwn(), card: marked(null, []) });
+  assert.deepEqual([m.state, m.step, m.reading, m.word, m.detail, m.question],
+    ['S0', 'start', true, 'Worca is working', READING_DETAIL, null]);
+});
+
+test('R-arch-10 oneCardModel: without storyReading the model is as before; an open ask or an unmarked card never reads', () => {
+  const plain = oneCardModel({ own: shapingOwn(), card: marked(null, []) });
+  assert.equal(Object.hasOwn(plain, 'reading'), false);
+  assert.equal(plain.detail, 'Worca sizes the feature');
+  for (const storyReading of [false, undefined, 'true', 1]) {
+    const own = snap('p1', { shaping: { rounds: [], storyReading }, pendingQuestion: null });
+    assert.deepEqual(oneCardModel({ own, card: marked(null, []) }), plain, `storyReading ${storyReading}`);
+  }
+  const asking = oneCardModel({ own: readingOwn(PQ_CARE), card: marked(null, []) });
+  assert.equal(Object.hasOwn(asking, 'reading'), false, 'the open ask wins');
+  assert.notEqual(asking.detail, READING_DETAIL);
+  assert.notEqual(asking.word, 'Worca is working');
+  assert.equal(oneCardModel({ own: readingOwn(), card: card(null, []) }), null, 'an unmarked card is not the one card');
+});
+
+/** The feature's chat card while its planning run reads. `push` delivers the run's next snapshot as a live frame. */
+async function readingCard({ controls: over = {} } = {}) {
+  const dom = trackDom(new JSDOM('<!doctype html><body></body>'));
+  const doc = dom.window.document;
+  applyFlags({ shaperSmallRuns: true }, doc);
+  let own = readingOwn();
+  let listener = null;
+  const runStore = { subscribe: (fn) => { listener = fn; return () => {}; }, byPipeline: (pid) => (pid === 'p1' ? own : null), get: () => null };
+  const skips = [];
+  const announced = [];
+  const controls = { paintQuestion: () => null, releaseQuestion() {}, groupOf: () => null, memoFor: () => ({}),
+    skipStoryRead: (ref, btn) => { skips.push({ ref, btn }); return Promise.resolve({ ok: true }); }, ...over };
+  const ctl = createRunCardController({ controls, runStore, tickMs: 0 });
+  const cardJson = { pipelineId: 'p1', feature: null, log: [], smallRuns: true };
+  const built = ctl.build({ id: 'card_read', card: { type: PROGRESS_CARD_TYPE, pipelineId: 'p1', runId: 'run-p1', title: 'Charts' } },
+    { doc, win: dom.window, shaperCard: () => cardJson, announce: (text) => announced.push(text) });
+  doc.body.appendChild(built.el);
+  const wait = async () => { for (let i = 0; i < 5; i += 1) await new Promise((r) => setTimeout(r, 0)); };
+  const push = async (next = own) => { own = next; listener('run-p1', 'state'); await wait(); };
+  await push();
+  const find = () => [...built.el.querySelectorAll('button.chat-rc-skip-read')].filter((b) => !b.closest('[hidden], .hidden'));
+  const word = () => built.el.querySelector('.chat-rc-status .run-status-word').textContent;
+  const detail = () => built.el.querySelector('.chat-rc-status .run-status-detail').textContent;
+  return { built, doc, win: dom.window, push, wait, find, word, detail, skips, announced, done: () => { built.dispose(); ctl.destroy(); } };
+}
+/** The one Skip button, failing by name while there is none. */
+function theSkip(c) {
+  const all = c.find();
+  assert.equal(all.length, 1, 'one Skip on the card');
+  return all[0];
+}
+const press = (b) => b.dispatchEvent(new b.ownerDocument.defaultView.MouseEvent('click', { bubbles: true, detail: 1 }));
+
+test('R-po-3 card: while Refiner reads the card says "Worca is working" with its detail and one quiet Skip', async () => {
+  const c = await readingCard();
+  assert.deepEqual([c.word(), c.detail()], ['Worca is working', READING_DETAIL]);
+  const b = theSkip(c);
+  assert.equal(b.textContent, 'Skip');
+  assert.equal(b.title, SKIP_TITLE);
+  for (const cls of ['btn', 'btn-sm', 'btn-quiet', 'chat-rc-skip-read']) assert.ok(b.classList.contains(cls), cls);
+  assert.equal(b.classList.contains('btn-primary'), false);
+  assert.equal([...c.built.el.querySelectorAll('button.btn-quiet')].filter((x) => x.textContent.trim() === 'Skip').length, 1);
+  c.done();
+});
+
+test('R-qa-1 / R-qa-10 card: Skip is a button reached by Tab after the state line, and its accessible name is Skip', async () => {
+  const c = await readingCard();
+  const b = theSkip(c);
+  assert.equal(b.tagName, 'BUTTON');
+  assert.equal(b.type, 'button');
+  assert.equal(b.disabled, false);
+  assert.ok(b.tabIndex >= 0, 'in the Tab order');
+  assert.equal(b.getAttribute('aria-label') ?? b.textContent.trim(), 'Skip');
+  assert.equal(b.hasAttribute('aria-labelledby'), false);
+  assert.equal(b.closest('[aria-hidden="true"], [inert]'), null);
+  const status = c.built.el.querySelector('.chat-rc-status');
+  assert.ok(status.contains(b), 'in the state line');
+  const line = status.querySelector('.run-status-detail');
+  assert.ok(line.compareDocumentPosition(b) & c.win.Node.DOCUMENT_POSITION_FOLLOWING, 'after the detail in DOM order');
+  b.focus();
+  assert.equal(c.doc.activeElement, b);
+  c.done();
+});
+
+test('R-po-3 card: a press calls skipStoryRead once with the feature\'s pipeline, and repaints keep the one pressed button', async () => {
+  const c = await readingCard();
+  const b = theSkip(c);
+  b.focus();
+  await c.push();
+  assert.equal(theSkip(c), b, 'the same node across a repaint');
+  assert.equal(c.doc.activeElement, b, 'a repaint keeps the focus');
+  press(b);
+  press(b);
+  await c.wait();
+  assert.equal(c.skips.length, 1);
+  assert.equal(c.skips[0].ref.pipelineId, 'p1');
+  assert.equal(c.skips[0].btn, b);
+  assert.equal(b.getAttribute('aria-disabled'), 'true');
+  await c.push();
+  assert.equal(theSkip(c).getAttribute('aria-disabled'), 'true', 'still pressed while the run reads');
+  c.done();
+});
+
+test('R-po-3 card: a refused Skip is enabled again and the refusal announced once', async () => {
+  const asked = [];
+  const c = await readingCard({ controls: { skipStoryRead: (ref) => { asked.push(ref.pipelineId); return Promise.resolve({ ok: false, error: SKIP_REFUSED }); } } });
+  const b = theSkip(c);
+  press(b);
+  await c.wait();
+  assert.deepEqual(asked, ['p1']);
+  assert.notEqual(b.getAttribute('aria-disabled'), 'true');
+  await c.push();
+  await c.push();
+  assert.equal(c.announced.length, 1, JSON.stringify(c.announced));
+  assert.ok(c.announced[0].includes(SKIP_REFUSED.replace(/\.$/, '')), c.announced[0]);
+  press(theSkip(c));
+  await c.wait();
+  assert.equal(asked.length, 2, 'it can be pressed again');
+  c.done();
+});
+
+test('R-po-3 card: once the read ends the Skip is gone and the card reads as before', async () => {
+  const c = await readingCard();
+  theSkip(c);
+  await c.push(shapingOwn());
+  assert.equal(c.built.el.querySelector('.chat-rc-skip-read'), null);
+  assert.notEqual(c.word(), 'Worca is working');
+  assert.equal(c.detail(), 'Worca sizes the feature');
+  c.done();
+});
+
+/** The card's question host painted with the real Start step once the run asks it. */
+async function paintStart() {
+  const { renderCareStart } = await import('../ui/public/shape/proposal.mjs');
+  const paintQuestion = (_ref, host) => {
+    const panel = host.querySelector('.qpanel');
+    if (!panel.querySelector('.care-go')) {
+      panel.replaceChildren();
+      renderCareStart(host.ownerDocument, PQ_CARE, { chip: 'Start', submit: () => true }).render(panel);
+      panel.classList.remove('hidden');
+    }
+    return { id: PQ_CARE.id, kind: 'care', heading: '', step: '', stepCard: true };
+  };
+  return { paintQuestion };
+}
+
+test('R-po-3 card: when the focused Skip goes and the first step opens, the focus moves to the step\'s main control', async () => {
+  const c = await readingCard({ controls: await paintStart() });
+  const b = theSkip(c);
+  b.focus();
+  press(b);
+  await c.push(shapingOwn(PQ_CARE));
+  assert.equal(c.built.el.querySelector('.chat-rc-skip-read'), null);
+  const main = c.built.el.querySelector('.care-go');
+  assert.ok(main, 'the first step is painted on the card');
+  assert.equal(c.doc.activeElement, main, `focus is on ${c.doc.activeElement.tagName}.${c.doc.activeElement.className}`);
+  c.done();
+});
+
+test('card: a read that ends while the focus is elsewhere leaves the focus where it is', async () => {
+  const c = await readingCard({ controls: await paintStart() });
+  theSkip(c);
+  const input = c.doc.body.appendChild(c.doc.createElement('input'));
+  input.focus();
+  await c.push(shapingOwn(PQ_CARE));
+  assert.equal(c.built.el.querySelector('.chat-rc-skip-read'), null);
+  assert.equal(c.doc.activeElement, input);
+  c.done();
+});
+
+test('R-po-3 card: the focused Skip goes on a frame with no ask yet, and the step\'s main control takes the focus once the ask lands', async () => {
+  const c = await readingCard({ controls: await paintStart() });
+  const b = theSkip(c);
+  b.focus();
+  press(b);
+  await c.push(shapingOwn());   // the read ended: its state frame comes before the question frame
+  assert.equal(c.built.el.querySelector('.chat-rc-skip-read'), null);
+  await new Promise((r) => setTimeout(r, 120));   // longer than one round of paint retries
+  await c.push(shapingOwn(PQ_CARE));
+  const main = c.built.el.querySelector('.care-go');
+  assert.ok(main, 'the first step is painted on the card');
+  assert.equal(c.doc.activeElement, main, `focus is on ${c.doc.activeElement.tagName}.${c.doc.activeElement.className}`);
+  c.done();
+});

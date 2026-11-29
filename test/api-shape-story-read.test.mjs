@@ -15,6 +15,8 @@ import { createThread, appendMessage } from '../src/core/ask/store.mjs';
 import { recordCostDelta } from '../src/core/cost-budget.mjs';
 import { _setGuideCheckForTest, quotePromptText } from '../src/core/prompt-check/grade.mjs';
 import { INTENT_LEADS, shapeRoleLine } from '../src/shared/intent-leads.mjs';
+// A namespace read, so a missing _setStoryReadForTest fails only its own tests.
+import * as STORY_READ from '../src/core/shape/story-read.mjs';
 
 useTempHome(after);
 const home = useSandboxHome(after);
@@ -40,7 +42,7 @@ before(async () => {
   await addProject({ name: 'apistory', path: dir });
   await setCurrentSourceBranch(dir);   // a card that names no branch can start
 });
-afterEach(() => _setGuideCheckForTest(null));
+afterEach(() => { _setGuideCheckForTest(null); STORY_READ._setStoryReadForTest?.(null); });
 after(async () => {
   if (srv) {
     await Promise.race([
@@ -268,6 +270,218 @@ test('R-arch-4 / R-qa-11: a reload reads the open first step with the same parts
     assert.equal(calls.length, 1, 'a reload reads nothing again');
   });
 }));
+
+// ── While Refiner reads: Skip, the switch turned off, "not ready" and the late result ──────────────────────────────
+/** A runner that ignores its signal and answers only when released: the read stays in flight, or answers late. */
+function heldStub() {
+  const gates = [];
+  const held = {
+    calls: [], released: false,
+    release: () => { held.released = true; for (const open of gates.splice(0)) open(); },
+  };
+  _setGuideCheckForTest({ pickModel, run: (o) => new Promise((resolve) => {
+    held.calls.push(o);
+    gates.push(() => resolve({ text: JSON.stringify(REPLY) }));
+  }) });
+  return held;
+}
+async function until(pred, what, ms = 30000) {
+  const t0 = Date.now();
+  while (!pred()) {
+    if (Date.now() - t0 > ms) throw new Error(`waited for ${what}`);
+    await sleep(20);
+  }
+}
+const asViewer = (who) => (who ? { 'x-forwarded-user': who } : {});
+const call = (method, path, body, who) => fetch(`${base}${path}`, { method, headers: { ...JSONH, ...asViewer(who) }, body: JSON.stringify(body) });
+const skipRead = (pid, who) => call('POST', `/api/shape/pipelines/${pid}/story/skip`, {}, who);
+const setSwitch = (value, who) => call('PUT', '/api/shape/guide/prefs', { on: value }, who);
+async function answers(res, status, body) {
+  const text = await res.text();
+  assert.equal(res.status, status, text);
+  if (body !== undefined) assert.deepEqual(JSON.parse(text), body);
+}
+/** Sends from a new chat card and hands `fn` the run while the Refiner read is in flight. */
+async function whileReading(fn, { who, held = heldStub() } = {}) {
+  const before = held.calls.length;
+  const r = await call('POST', '/api/run', runBody(seedCard(who ?? null)), who);
+  assert.equal(r.status, 200, await r.clone().text());
+  const { runId } = await r.json();
+  try {
+    await until(() => held.calls.length === before + 1 && runs.get(runId)?.pipelineId, 'the read in flight');
+    await fn({ runId, pid: runs.get(runId).pipelineId, held });
+  } finally { held.release(); await stop(runId); }
+}
+/** The first step, opened while the runner is still held: no story and no "Story not ready" line. */
+async function opensPlainly(runId, held) {
+  const ask = await untilAsk(runId, 'care', 5000);
+  assert.equal(held.released, false, 'before the runner answers');
+  noStory(ask, runId);
+  assert.equal(Object.hasOwn(ask.care, 'storyNotReady'), false, 'no "Story not ready" line');
+  return ask;
+}
+/** What a reload (or a second client) reads of the run. */
+async function frameRow(runId) {
+  const row = (await hello()).runs.find((x) => x.runId === runId);
+  assert.ok(row, `hello carries run ${runId}`);
+  return row;
+}
+
+test('R-po-3 / R-qa-8: on a local boot Skip during the read opens the step plainly, and the next send calls Refiner again (1 → 2)', on(async () => {
+  const held = heldStub();
+  await whileReading(async ({ runId, pid }) => {
+    for (const client of ['first client', 'second client']) {
+      assert.equal((await frameRow(runId)).shaping?.storyReading, true, `${client}: the run reads as reading`);
+    }
+    assert.equal(runs.get(runId).pendingQuestion || null, null, 'no step yet');
+    await answers(await skipRead(pid), 200, { ok: true, skipped: true });
+    await opensPlainly(runId, held);
+    assert.deepEqual(statsOfRun(runId).storyRead, { state: 'skipped', reason: 'skip' });
+    assert.equal(Object.hasOwn((await frameRow(runId)).shaping, 'storyReading'), false);
+    assert.equal(held.calls.length, 1);
+  }, { held });
+  await whileReading(async () => { assert.equal(held.calls.length, 2, 'Skip changed no pref: the next send reads again'); }, { held });
+}));
+
+test('R-po-3 / R-qa-8: the switch turned off during the read opens the step plainly; the next send makes no call, and one again once it is on', on(async () => {
+  const held = heldStub();
+  try {
+    await whileReading(async ({ runId }) => {
+      await answers(await setSwitch(false), 200, { on: false, offerSeen: false, rowsOpen: false });
+      await opensPlainly(runId, held);
+      assert.deepEqual(statsOfRun(runId).storyRead, { state: 'skipped', reason: 'switch' });
+      assert.equal(held.calls.length, 1);
+    }, { held });
+    await sending(runBody(seedCard()), async (ask, runId) => {
+      assert.equal(held.calls.length, 1, 'switched off: no call');
+      noStory(ask, runId);
+      assert.equal(Object.hasOwn(ask.care, 'storyNotReady'), false);
+    });
+    assert.equal((await setSwitch(true)).status, 200);
+    assert.equal(held.calls.length, 1, 'turning it on restarts nothing');
+    await whileReading(async () => { assert.equal(held.calls.length, 2, 'switched on again'); }, { held });
+  } finally { await setSwitch(true); }
+}));
+
+for (const [name, end, outcome] of [
+  ['Skip', async (pid) => { await answers(await skipRead(pid), 200, { ok: true, skipped: true }); }, { state: 'skipped', reason: 'skip' }],
+  ['the time limit', null, { state: 'not-ready', reason: 'timeout' }],
+  ['the switch-off', async () => { assert.equal((await setSwitch(false)).status, 200); }, { state: 'skipped', reason: 'switch' }],
+]) {
+  test(`R-arch-5 / R-qa-9: a result delivered after ${name} changes nothing for a reload and a second client`, on(async () => {
+    if (!end) {
+      assert.equal(typeof STORY_READ._setStoryReadForTest, 'function', 'story-read.mjs exports _setStoryReadForTest');
+      STORY_READ._setStoryReadForTest({ timeoutMs: 60 });
+    }
+    try {
+      await whileReading(async ({ runId, pid, held }) => {
+        if (end) await end(pid);
+        await untilAsk(runId, 'care', 5000);
+        assert.equal(held.released, false);
+        const before = await frameRow(runId);
+        const stats = statsOfRun(runId);
+        assert.deepEqual(stats.storyRead, outcome);
+        assert.equal(before.pendingQuestion.care.storyNotReady, outcome.state === 'not-ready' ? true : undefined);
+        held.release();
+        await sleep(150);
+        for (const client of ['after a reload', 'in a second client']) {
+          const row = await frameRow(runId);
+          assert.deepEqual(row.pendingQuestion.care, before.pendingQuestion.care, client);
+          assert.equal(Object.hasOwn(row.pendingQuestion.care, 'story'), false, client);
+          assert.equal(Object.hasOwn(row.shaping, 'storyReading'), false, client);
+        }
+        assert.deepEqual(statsOfRun(runId), stats, 'shape_stats');
+      });
+    } finally { await setSwitch(true); }
+  }));
+}
+
+test('R-arch-5 / R-qa-9: the switch turned off while the first step is open answers 200 and changes nothing on that card', on(async () => {
+  stub();
+  try {
+    await sending(runBody(seedCard()), async (ask, runId) => {
+      assert.ok(ask.care.story, 'a story is shown');
+      const before = await frameRow(runId);
+      const stats = statsOfRun(runId);
+      assert.equal((await setSwitch(false)).status, 200);
+      await sleep(100);
+      const after = await frameRow(runId);
+      assert.deepEqual(after.pendingQuestion.care, before.pendingQuestion.care);
+      assert.equal(after.pendingQuestion.id, before.pendingQuestion.id);
+      assert.deepEqual(statsOfRun(runId), stats);
+    });
+  } finally { await setSwitch(true); }
+}));
+
+test('R-qa-11: Skip with no read in flight, twice, after the run ends and for an unknown pipeline answers skipped:false; flag off 404', on(async () => {
+  stub();
+  const none = { ok: true, skipped: false };
+  let ended = null;
+  await sending(runBody(seedCard()), async (ask, runId) => {
+    ended = runs.get(runId).pipelineId;
+    const stats = statsOfRun(runId);
+    await answers(await skipRead(ended), 200, none);
+    await answers(await skipRead(ended), 200, none);
+    assert.deepEqual(runs.get(runId).pendingQuestion.care, ask.care, 'the open step is unchanged');
+    assert.deepEqual(statsOfRun(runId), stats);
+  });
+  await answers(await skipRead(ended), 200, none);
+  await answers(await skipRead('0badf00d'), 200, none);
+  await withFlags(undefined, async () => { assert.equal((await skipRead(ended)).status, 404, 'flag off'); });
+}));
+
+test('R-qa-11 / R-arch-13: another viewer\'s Skip answers 403 and their switch-off leaves the read alone; the reader\'s own end it', on(async () => {
+  process.env.WORCA_IDENTITY_HEADER = 'X-Forwarded-User';
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1';
+  const ana = 'ana@example.com';
+  const bob = 'bob@example.com';
+  try {
+    await whileReading(async ({ runId, pid, held }) => {
+      await answers(await skipRead(pid, bob), 403,
+        { error: { code: 'STORY_READ_NOT_YOURS', message: 'Only the person who sent the message can skip its read.' } });
+      assert.equal((await setSwitch(false, bob)).status, 200);
+      await sleep(100);
+      assert.equal(runs.get(runId).pendingQuestion || null, null, 'still reading');
+      assert.equal(runs.get(runId).orch.state.shaping.storyReading, true);
+      await answers(await skipRead(pid, ana), 200, { ok: true, skipped: true });
+      await opensPlainly(runId, held);
+      assert.deepEqual(statsOfRun(runId).storyRead, { state: 'skipped', reason: 'skip' });
+      await answers(await skipRead(pid, bob), 200, { ok: true, skipped: false });
+    }, { who: ana });
+    await whileReading(async ({ runId, held }) => {
+      assert.equal((await setSwitch(false, ana)).status, 200);
+      await opensPlainly(runId, held);
+      assert.deepEqual(statsOfRun(runId).storyRead, { state: 'skipped', reason: 'switch' });
+    }, { who: ana });
+  } finally {
+    await setSwitch(true, ana);
+    await setSwitch(true, bob);
+    delete process.env.WORCA_IDENTITY_HEADER;
+    delete process.env.WORCA_IDENTITY_TRUSTED_PROXIES;
+  }
+}));
+
+for (const [name, reason, arrange] of [
+  ['no result within the limit', 'timeout', () => {
+    assert.equal(typeof STORY_READ._setStoryReadForTest, 'function', 'story-read.mjs exports _setStoryReadForTest');
+    STORY_READ._setStoryReadForTest({ timeoutMs: 40 });
+    heldStub();
+  }],
+  ['a failing runner', 'model call failed', () => _setGuideCheckForTest({ pickModel, run: async () => { throw new Error('vexilloerr'); } })],
+  ['no model', 'no model', () => stub({ pickModel: () => ({ model: null }) })],
+]) {
+  test(`R-po-4 / R-qa-7: with ${name} the first step is listed storyNotReady and Start requirements is accepted`, on(async () => {
+    arrange();
+    await sending(runBody(seedCard()), async (ask, runId) => {
+      noStory(ask, runId);
+      assert.equal(ask.care.storyNotReady, true);
+      assert.equal((await frameRow(runId)).pendingQuestion.care.storyNotReady, true, 'a reload reads it too');
+      assert.deepEqual(statsOfRun(runId).storyRead, { state: 'not-ready', reason });
+      await answers(await send('POST', '/api/answer', { runId, id: ask.id, payload: { care: { position: ask.care.pick.position } } }), 200);
+      assert.equal(statsOfRun(runId).story, undefined);
+    });
+  }));
+}
 
 // Last: the spent cost stays in this file's ledger.
 test('with the cost limit reached a send is refused as today, with no Refiner call and no run', on(async () => {

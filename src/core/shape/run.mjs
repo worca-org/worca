@@ -171,7 +171,8 @@ function withRefine(req, { smallRuns, internal, person, askLink, deps }) {
   try { owner = (deps.threadOf || getThread)(askLink.threadId)?.createdBy || null; } catch { return req; }
   if (owner && owner !== 'local' && owner !== person) return req;
   const source = storySourceOf((deps.messagesOf || listMessages)(askLink.threadId), askLink.cardId);
-  return source ? { ...req, shape: { ...s, refine: source } } : req;
+  // `reader` is the person checked here, the key a Skip or a switch-off of this read is matched against.
+  return source ? { ...req, shape: { ...s, refine: { ...source, reader: person ?? null } } } : req;
 }
 
 /** The `plan` ask's validator (RunHarness.answer → 422 on {ok:false}). `conflicts` are the asked round's conflicts:
