@@ -87,7 +87,7 @@ const state = {
 // mountGroupPage on a #feature/… reload, and a `const` declared below that call would still be in its TDZ.
 const GROUP_PAGE = { host: null, route: '', id: '', tab: 'runs', featureId: '', gone: false, failed: false, resolving: false, reentered: false, paintQueued: false, unmarked: 0, stackedOnly: false, feature: null, requirements: false, featureSeq: 0, featureApplied: 0, memberKey: '', memberPending: '', memberFailed: '', at: '' };
 
-import { icon, iconSvg } from './icons.mjs';
+import { icon, runIcon, setRunButton, RUN_ICON } from './icons.mjs';
 import { subagentAliasLabel, subagentAliasTitle, roleOf, ROLE_LABELS, toolDecidesText } from '../../src/shared/model-roles.mjs';
 import { HELPER_JOBS } from '../../src/shared/model-jobs.mjs';
 import { CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_INFO, CHAT_SOURCE_BRANCH_MODES, CHAT_SOURCE_BRANCH_LABELS, DEFAULT_CHAT_SOURCE_BRANCH } from '../../src/shared/chat-source-branch.mjs';
@@ -14738,7 +14738,7 @@ function buildPdOverview(sec, key) {
     const start = document.createElement('button');
     start.type = 'button';
     start.className = 'btn btn-sm pd-ov-act pd-ov-start';
-    start.textContent = 'Start one';
+    setRunButton(start, 'Start one');
     start.disabled = !p.exists;
     start.addEventListener('click', () => { newPipelineForProject(key); });
     card.appendChild(start);
@@ -29246,7 +29246,7 @@ function runMoreItems(screen, { away = [], extra = [] } = {}) {
   const preset = offered('.hd-save-preset, .rd-save-preset');
   if (preset) items.push({ label: 'Save as preset', title: preset.title, onSelect: () => preset.click() });
   const rerun = offered('.hd-rerun, .rd-rerun');
-  if (rerun) items.push({ label: 'Rerun', disabled: rerun.disabled, title: rerun.title, ...(rerun.dataset.hint ? { hint: rerun.dataset.hint } : {}), onSelect: () => rerun.click() });
+  if (rerun) items.push({ label: 'Rerun', icon: RUN_ICON, disabled: rerun.disabled, title: rerun.title, ...(rerun.dataset.hint ? { hint: rerun.dataset.hint } : {}), onSelect: () => rerun.click() });
   items.push(...extra);
   // The Chat panel hides the terminal opener on purpose (.crp .term-opener): no Terminal item there either.
   if (screen.dataset.presentation !== 'panel') items.push({ label: 'Terminal', hint: 'Ctrl+`', onSelect: () => toolPanel?.toggleKind('terminal') });
@@ -29435,10 +29435,12 @@ function hdBaseItem(screen, record, data, m) {
   // The check runs on open, so Re-check is only offered where it does something more: after a failed
   // check, and to finish a resolution (it settles and pushes; the automatic check does not).
   const recheck = md.status === 'error' || m.resolving;
+  // An open PR's pipeline fix is Watch PR's Resolve, on the PR row in the Overview tab: it pushes to the PR.
+  const pipelineFix = btn('hd-base-pipeline', 'Resolve in a pipeline', md.canResolve && !m.prOpen, (b) => hdBaseAction(screen, record, data, m, 'resolve-pipeline', b));
+  setRunButton(pipelineFix, 'Resolve in a pipeline');   // it starts a fix run
   li.append(
     btn('hd-base-update', 'Update branch', md.canUpdate, (b) => hdBaseAction(screen, record, data, m, 'update-branch', b)),
-    // An open PR's pipeline fix is Watch PR's Resolve, on the PR row in the Overview tab: it pushes to the PR.
-    btn('hd-base-pipeline', 'Resolve in a pipeline', md.canResolve && !m.prOpen, (b) => hdBaseAction(screen, record, data, m, 'resolve-pipeline', b)),
+    pipelineFix,
     btn('hd-base-terminal', 'Resolve in a terminal', md.canResolve, (b) => hdBaseAction(screen, record, data, m, 'resolve-terminal', b)),
     btn('hd-base-recheck', 'Re-check', recheck, (b) => hdBaseAction(screen, record, data, m, 'base-check', b)),
   );
@@ -40717,7 +40719,7 @@ function renderRdPrStatus(host, scope, s) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'rd-prs-link';
-      b.textContent = 'Resolve';
+      setRunButton(b, 'Resolve');
       b.title = 'Merge the base branch into this pull request in a fix run, then push';
       b.addEventListener('click', async () => {
         b.disabled = true;
@@ -43318,8 +43320,7 @@ navLinks.forEach((b) =>
   b.className = 'btn btn-sm btn-primary runs-new';
   b.id = 'runs-new';
   b.dataset.minLevel = 'simple';
-  b.innerHTML = iconSvg('run', 14);
-  b.append('New');
+  b.replaceChildren(runIcon(document), 'New');
   b.setAttribute('aria-label', 'New run');
   b.title = 'New run';
   $('#runs-new-slot')?.replaceChildren(b);

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { GRAPH_DEFAULT_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
 import { ROW, DETAIL, openDetail, click, settle, go, ok, fail, detailOn, historyFetch } from './helpers/history-detail-boot.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { assertRunMenuIcon } from './helpers/run-icon.mjs';
 
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: historyFetch() });
 const bootDetail = detailOn(app).detail;
@@ -78,8 +79,11 @@ async function submit(ctx) {
 
 test('⋯ lists Rerun right after Save as preset on a saved run', async () => {
   const ctx = await bootRerun();
-  const labels = openMenu(ctx).map(labelOf);
+  const rows = openMenu(ctx);
+  const labels = rows.map(labelOf);
   assert.equal(labels[labels.indexOf('Save as preset') + 1], 'Rerun', labels.join(', '));
+  assertRunMenuIcon(rows[labels.indexOf('Rerun')]);
+  assert.equal(rows[labels.indexOf('Save as preset')].querySelector('.wfv-menu-ic'), null);
   assert.ok(labels.indexOf('Rerun') < labels.indexOf('Terminal'));
   assert.deepEqual(labels.slice(-2), ['Report this run', 'Archive']);
 });

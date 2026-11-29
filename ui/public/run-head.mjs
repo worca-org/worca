@@ -2,7 +2,7 @@
 // View PR ▾ items) and its read-only route of where the work is (s2), for both run pages. Pure: headModel / routeModel
 // read the facts app.js builds (headFactsOf); renderHeadButtons / renderRoute draw over the host's ownerDocument, never
 // fetch.
-import { icon } from './icons.mjs';
+import { icon, runIcon, RUN_ICON } from './icons.mjs';
 import { copyButton } from './copy-button.mjs';
 import { CREATE_PR_LABEL, createPrLabel, VIEW_PRS_LABEL, viewPrLabel } from './ship-words.mjs';
 import { isSafeHref } from './actions-view.mjs';
@@ -176,7 +176,7 @@ function withBranchActs(head, f) {
       // No pull request yet: Fix conflicts is the one way on, so Try it and Create PR step aside until it is done.
       const keep = before.filter((b) => b.group !== 'try');
       return { ...head, before: keep, cta: head.cta && head.cta.state === 'create' ? null : head.cta,
-        after: [...after, btn('base-pipeline', 'Fix conflicts', { ...adv, primary: true, title: FIX_TITLE, menu: [FIX_IN_TERMINAL] })] };
+        after: [...after, btn('base-pipeline', 'Fix conflicts', { ...adv, icon: RUN_ICON, primary: true, title: FIX_TITLE, menu: [FIX_IN_TERMINAL] })] };
     }
   }
   return { ...head, before, after };
@@ -226,7 +226,7 @@ function runHead(f) {
     }
     if (m.pr && m.pr.id === 'conflicts') {
       return { ...NONE, key: 'conflicts', status: { ...AMBER, line: `Needs you · conflicts with ${prBase}` }, cta,
-        after: showsFixConflicts(m, w) ? [btn('fix-conflicts', 'Fix conflicts', { primary: true, title: 'Merge the base branch into this pull request in a fix run, then push' })] : [] };
+        after: showsFixConflicts(m, w) ? [btn('fix-conflicts', 'Fix conflicts', { icon: RUN_ICON, primary: true, title: 'Merge the base branch into this pull request in a fix run, then push' })] : [] };
     }
     const words = verdictWords(f.prStatus && f.prStatus.status);
     return { ...NONE, key: 'in-review', status: m.state === 'in-review' ? { line: words ? `In review · ${words}` : 'In review' } : null, cta };
@@ -762,7 +762,7 @@ export function renderHeadButtons(host, head, slot, h = {}) {
     el.className = b.primary ? 'btn btn-primary rd-head-btn' : 'btn rd-head-btn';
     el.dataset.head = b.id;
     if (b.group) el.dataset.headGroup = b.group;
-    if (b.icon) el.append(icon(doc, b.icon, 16));
+    if (b.icon) el.append(b.icon === RUN_ICON ? runIcon(doc) : icon(doc, b.icon, 16));
     const tx = doc.createElement('span');
     tx.textContent = b.label;
     el.append(tx);
@@ -820,7 +820,7 @@ export function prMenuItems(prs, { level, onWatch, onCopy, onOpen, onResolve, on
     // openMenu's arrow keys (its `enabled()` filter).
     else if (adv && p.open && p.watchFailed) items.push({ label: 'Watch unavailable', icon: 'eye', disabled: true, title: "Could not read this pull request's status" });
     items.push({ label: 'Copy PR link', icon: 'link', onSelect: () => onCopy(p) });
-    if (p.conflicts) items.push({ label: 'Fix conflicts', icon: 'git', onSelect: () => onResolve(p) });
+    if (p.conflicts) items.push({ label: 'Fix conflicts', icon: RUN_ICON, onSelect: () => onResolve(p) });
   }
   // A group's several PRs (D12): Watch every open one (Advanced and up) and copy every link. The workspace menu passes
   // neither, so it is unchanged.

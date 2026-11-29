@@ -8,7 +8,8 @@ import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { headModel, groupHead, routeModel, routeGroupOf, landingOf, prRef, renderRoute, routeOpenWanted, setRouteOpen, ROUTE_OPEN_KEY,
   renderHeadButtons, prMenuItems, trackerWatchWords, canResolvePr, showsFixConflicts, hdPrWatchLabel, ASK_IN_CHAT, verdictWords,
   tryStep, tryServiceOf } from '../ui/public/run-head.mjs';
-import { icon } from '../ui/public/icons.mjs';   // the remote icon check
+import { icon, RUN_ICON } from '../ui/public/icons.mjs';   // the remote icon check, the run icon
+import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
 
 const M = (state, extra = {}) => ({ state, word: state, dot: 'green', line: '', actions: [], pr: null, prNeeds: false, ...extra });
 const F = (extra = {}) => ({ m: M('ready'), mode: 'git', gitChrome: true, level: 'expert', workspace: null, base: 'dev', source: 'main',
@@ -286,6 +287,32 @@ test('prMenuItems: Watch switch at Advanced and Expert only, Fix conflicts when 
   assert.ok(failed && failed.disabled);
   assert.equal(failed.title, "Could not read this pull request's status");
   assert.equal(one({ watch: null, watchFailed: true }, 'simple').some((i) => i.label === 'Watch unavailable'), false);
+});
+
+test('#1706: Fix conflicts starts a fix run, so the head and the ▾ menu give it the run icon; the terminal ways keep theirs', () => {
+  const stopped = { watching: false, status: 'idle' };
+  const prFix = headModel(F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: stopped } }));
+  const baseFix = headModel(F({ published: PUB, baseLine: BASE_CONFLICTS }));
+  for (const [id, head] of [['fix-conflicts', prFix], ['base-pipeline', baseFix]]) {
+    const model = head.after.find((b) => b.id === id);
+    assert.equal(model.icon, RUN_ICON, id);
+    const d = doc();
+    const host = d.querySelector('.acts');
+    renderHeadButtons(host, head, null, {});
+    assertRunIcon(host.querySelector(`[data-head="${id}"]`), 'Fix conflicts');
+  }
+  const terminal = headModel(F({ published: PUB, baseLine: { ...BASE_CONFLICTS, prOpen: true } })).after.find((b) => b.id === 'base-terminal');
+  assert.equal(terminal.icon, 'terminal');
+  assert.equal(baseFix.after.at(-1).menu[0].icon, 'terminal');
+  const d = doc();
+  const host = d.querySelector('.acts');
+  renderHeadButtons(host, headModel(F({ published: PUB, baseLine: { ...BASE_CONFLICTS, prOpen: true } })), null, {});
+  const painted = host.querySelector('[data-head="base-terminal"]');
+  assertNoRunIcon(painted);
+  assert.equal(painted.querySelector('svg').getAttribute('width'), '16', 'every other head icon keeps its 16px');
+  const items = prMenuItems([{ key: '', name: '', number: 866, url: OPEN.url, open: true, watch: stopped, conflicts: true }], { level: 'expert' });
+  assert.deepEqual(items.filter((i) => i.label === 'Fix conflicts').map((i) => i.icon), [RUN_ICON]);
+  assert.deepEqual(items.filter((i) => i.icon === RUN_ICON).length, 1, 'no other row of the menu');
 });
 
 test('renderHeadButtons: before, the slot, after; rebuilt only on change, and a rebuilt button keeps the focus', () => {
