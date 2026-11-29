@@ -2,6 +2,7 @@
 // operations; this module decides the order. Engine side, ungated: only POST /api/shape/features/:id/ship reaches it.
 import { changelogWithFeature } from '../../shared/shape/slices.mjs';
 import { parseReleaseChoice } from '../../shared/release-version.mjs';
+import { followUpsBlock, followUpsNotListed } from '../../shared/shape/follow-ups.mjs';
 
 export const SHIP_MODES = Object.freeze(['stacked', 'one']);
 
@@ -31,12 +32,14 @@ export function shipChangelogSlices(feature) {
 
 /**
  * @param {{feature:{id,title,slices:Array<{index,title,pipelineId,pr:{url}|null, summary?:string, checklistMd?:string}>, carried?:Array,
- *   preamble?:string},
+ *   preamble?:string, followUps?:string[]},
  *   mode:'stacked'|'one', maxBody?:number, headPipelineId?:string|null}} input
  * @param {{commitChangelog(pipelineId, update):Promise<{ok,error?,kind?}>, push(pipelineId):Promise<{ok,error?}>,
- *   openOnePr({pipelineId, title, body}):Promise<{ok,url?,existed?,error?}>, adoptOnePr({url, pipelineId, body}):Promise<{ok,error?}>,
+ *   openOnePr({pipelineId, title, body}):Promise<{ok,url?,existed?,error?}>, adoptOnePr({url, pipelineId, body}):Promise<{ok,error?,bodyWritten?}>,
  *   markReady(prUrl):Promise<{ok,error?}>, close(prUrl, comment, pipelineId):Promise<{ok,error?}>,
- *   refreshBody(prUrl, pipelineId):Promise<unknown>}} deps
+ *   refreshBody(prUrl, pipelineId, followUps?):Promise<unknown>}} deps
+ *   followUps (slice 17): the texts of the notes answered Later. One mode lists them after the preamble; stacked hands
+ *   them to the refresh of `last` only ({ok:true} = listed). A body that could not list them gives a warning naming them.
  * @returns {Promise<{ok:true, mode, prUrl:string|null, closed?:number, warnings:string[]}|{ok:false, status:number, error:string}>}
  *   closed (mode 'one'): how many drafts were closed. The one PR replaces the last row's PR, so the rows cannot tell.
  *   One: slices may have no PR (the one ship flow opens none per slice); stacked needs every slice's PR.
@@ -57,18 +60,29 @@ export async function shipFeature({ feature, mode, maxBody = Infinity, headPipel
   const pushed = await deps.push(last.pipelineId);
   if (!pushed.ok) return { ok: false, status: 500, error: `git push failed: ${pushed.error}` };
   const warnings = [];
+  const followUps = Array.isArray(feature.followUps) ? feature.followUps.filter((t) => typeof t === 'string' && t) : [];
   if (mode === 'stacked') {
     for (const s of slices) {                          // merge order
       const r = await deps.markReady(s.pr.url);
       if (!r.ok) return { ok: false, status: 500, error: `could not mark slice ${s.index}'s PR ready: ${r.error}` };
     }
-    for (const s of slices) await Promise.resolve(deps.refreshBody(s.pr.url, s.pipelineId)).catch(() => warnings.push(`slice ${s.index}: links not refreshed`));
+    for (const s of slices) {
+      if (s !== last || !followUps.length) {
+        await Promise.resolve(deps.refreshBody(s.pr.url, s.pipelineId)).catch(() => warnings.push(`slice ${s.index}: links not refreshed`));
+        continue;
+      }
+      const r = await Promise.resolve(deps.refreshBody(s.pr.url, s.pipelineId, followUps))
+        .catch(() => { warnings.push(`slice ${s.index}: links not refreshed`); return null; });
+      if (!(r && r.ok === true)) warnings.push(followUpsNotListed(`slice ${s.index}`, followUps));
+    }
     return { ok: true, mode, prUrl: null, warnings };
   }
   // One: a carried run's work ships in this PR too, so it keeps its section and Satisfies line, and its draft is closed.
   const carried = (feature.carried || []).map((s) => (s.pr && s.pr.state === 'CLOSED' ? { ...s, pr: null } : s));
   const all = shipChangelogSlices({ ...feature, slices, carried });
-  const preamble = typeof feature.preamble === 'string' && feature.preamble ? feature.preamble : '';
+  const effort = typeof feature.preamble === 'string' && feature.preamble ? feature.preamble : '';
+  const block = followUpsBlock(followUps);
+  const preamble = effort && block ? `${effort}\n\n${block}` : effort || block;
   const bodyOf = (keptUrl) => (preamble ? `${preamble}\n\n${onePrBody(all, keptUrl, { maxChars: Math.max(0, maxBody - preamble.length - 2) })}`
     : onePrBody(all, keptUrl, { maxChars: maxBody }));
   const one = await deps.openOnePr({ pipelineId: last.pipelineId, title: feature.title, body: bodyOf(null) });
@@ -80,6 +94,7 @@ export async function shipFeature({ feature, mode, maxBody = Infinity, headPipel
     kept = one.url;
     const a = await deps.adoptOnePr({ url: one.url, pipelineId: last.pipelineId, body: bodyOf(kept) });
     if (!a.ok) return { ok: false, status: 500, error: `could not mark the pull request ready: ${a.error}` };
+    if (followUps.length && a.bodyWritten !== true) warnings.push(followUpsNotListed('the one pull request', followUps));
   }
   let closed = 0;
   for (const s of all) {

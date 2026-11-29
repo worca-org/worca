@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { makePanel } from './helpers/ask-panel-harness.mjs';
 import { stampFrames } from './helpers/ask-frames.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
 import { _resetAnswerer } from '../ui/public/answerer.mjs';
 
 const TID = 'ask_00000001';
@@ -828,6 +829,11 @@ test('ask-panel-card: a scheduled proposal makes Schedule primary (Start now the
       assert.ok(line.querySelector('[data-ask-card-sched-change]'), 'Change… opens the sheet');
       const go = cardEl.querySelector('[data-ask-card-start]');
       assert.equal(go.textContent, 'Schedule');
+      assertNoRunIcon(go);   // schedule mode: the clock takes the run icon's place
+      assert.equal(go.querySelectorAll('svg').length, 1, 'the clock');
+      assertRunIcon(cardEl.querySelector('[data-ask-card-start-now]'), 'Start now');
+      assertRunIcon(cardEl.querySelector('[data-ask-card-open-np]'), 'Open in New run');
+      assert.equal(cardEl.querySelector('[data-ask-card-open-np] > .run-label').textContent, 'Open in New run');
       assert.equal(cardEl.querySelector('[data-ask-card-schedule]'), null, 'no second Schedule… button');
       assert.equal(cardEl.querySelector('[data-ask-card-start-now]').dataset.minLevel, undefined, 'the answer is never gated (ui-levels rule 4)');
       go.click();
@@ -848,7 +854,11 @@ test('ask-panel-card: a scheduled proposal makes Schedule primary (Start now the
       assert.deepEqual(rec.runBodies.at(-1).repeat, { rule: REPEAT.rule, overlap: 'skip', maxFailures: 3 });
       const plain = await openWithCard(PROJECT_CARD);
       assert.equal(plain.doc.querySelector('[data-ask-card-schedule]').dataset.minLevel, 'advanced');
-      assert.equal(plain.doc.querySelector('[data-ask-card-start]').textContent, 'Start run');
+      const start = plain.doc.querySelector('[data-ask-card-start]');
+      assertRunIcon(start, 'Start run');
+      assert.equal(startLabel(start), 'Start run', 'the label stays a text node of the button');
+      assertNoRunIcon(plain.doc.querySelector('[data-ask-card-schedule]'));
+      assertNoRunIcon(plain.doc.querySelector('[data-ask-card-dismiss]'));
     } },
   ]);
 });
@@ -869,6 +879,8 @@ test('ask-panel-card: a card that became a repeating schedule follows the series
   assert.match(el.querySelector('.ask-card-sched-text').textContent, /^Fix login: Every weekday at 02:00 · next /);
   const [runNow, del] = [...el.querySelectorAll('button')];
   assert.equal(del.textContent, 'Delete schedule');
+  assertRunIcon(runNow, 'Run now');
+  assertNoRunIcon(del);
   runNow.click();
   await ctx.tick();
   assert.deepEqual(calls[0], ['POST', '/api/schedules/sch_0000abcd/run-now']);
@@ -894,6 +906,7 @@ test('schedule card: before / after, Decline and the action\'s own Apply post th
   assert.equal(el.querySelector('.ask-mcard-kind').textContent, 'Change time');
   assert.deepEqual([...el.querySelectorAll('.ask-scard-k')].map((x) => x.textContent), ['From', 'To']);
   assert.equal(el.querySelector('[data-ask-sc-apply]').textContent, 'Move');
+  assertNoRunIcon(el.querySelector('[data-ask-sc-apply]'));
   el.querySelector('[data-ask-sc-apply]').click();
   await ctx.tick();
   assert.deepEqual(rec.cardPosts.at(-1), [SC_ID, { state: 'applied' }]);
@@ -908,6 +921,14 @@ test('schedule card: before / after, Decline and the action\'s own Apply post th
   const apply = ctx.doc.querySelector('[data-ask-scard="proposed"] [data-ask-sc-apply]');
   assert.equal(apply.textContent, 'Delete');
   assert.ok(apply.classList.contains('btn-danger'), 'a removal reads as one');
+  const now = { ...card, action: 'run_now', summary: 'Run "Upgrade deps" now' };
+  ctx.panel.pushServerFrame({ type: 'ask-card', block: { kind: 'card', id: 'card_0000000a', state: 'proposed', card: now }, threadId: TID, messageId: MID, seq: 6 });
+  ctx.flush();
+  const runApply = [...ctx.doc.querySelectorAll('[data-ask-scard="proposed"] [data-ask-sc-apply]')].at(-1);
+  assertRunIcon(runApply, 'Run now');
+  runApply.click();
+  await ctx.tick();
+  assert.deepEqual(rec.cardPosts.at(-1), ['card_0000000a', { state: 'applied' }]);
 });
 
 const AFTER_S = { kind: 'after', after: { kind: 'pipeline', id: 'p1', title: 'Refactor', status: 'running' }, policy: 'any', sourceFromPrevious: true, text: 'After ‘Refactor’ finishes' };
@@ -1674,7 +1695,9 @@ test('ask-panel-card: Shape it first on the run proposal card', async () => {
       }
       const foot = cardEl.querySelector('.ask-rp-foot');
       assert.deepEqual([...foot.children].map((b) => b.matches('[data-ask-card-start]') ? startLabel(b) : b.textContent),
-        ['↗ Open in New run', 'Not now', 'Start planning']);
+        ['Open in New run', 'Not now', 'Start planning']);
+      assertRunIcon(foot.querySelector('[data-ask-card-start]'), 'Start planning');
+      assertRunIcon(foot.querySelector('[data-ask-card-open-np]'), 'Open in New run');
       assert.equal(foot.querySelector('[data-ask-card-open-np]').dataset.minLevel, undefined, 'the link shows at every level');
       main.querySelector('[data-ask-card-brief-more]').click();
       assert.equal(cardEl.querySelector('.ask-rp-brief-host').hidden, false);
@@ -3093,7 +3116,7 @@ test('ask-panel-card: direct card, flag on, medium or large', async () => {
       const shapeBtn = cardEl.querySelector('[data-ask-card-shape]');
       assert.equal(shapeBtn.textContent, 'Shape requirements');
       assert.ok(shapeBtn.classList.contains('btn-primary'));
-      assert.deepEqual([...cardEl.querySelector('.ask-rp-foot').children].map((b) => b.textContent), ['↗ Open in New run', 'Not now', 'Shape requirements']);
+      assert.deepEqual([...cardEl.querySelector('.ask-rp-foot').children].map((b) => b.textContent), ['Open in New run', 'Not now', 'Shape requirements']);
       const main = cardEl.querySelector('.ask-rp-shape-main');
       assert.ok(main.querySelector('.ask-rp-brief-preview') && main.querySelector('.ask-card-project-select') && main.querySelector('.ask-card-source'));
       assert.ok(cardEl.querySelector('[data-ask-card-advanced]'));

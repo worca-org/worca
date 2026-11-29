@@ -36,6 +36,9 @@ export const FACTORY_SETTING_LABELS = Object.freeze({
   secondOpinion: 'Second-opinion reviewer', memoryDefrag: 'Memory defragment', workspaceScan: 'Workspace scan', care: 'Care',
 });
 
+/** A setting's name as the warnings print it; `care` reads "Effort" when the caller passes `{ effort: true }`. */
+export const factorySettingLabel = (setting, { effort = false } = {}) => (effort && setting === 'care' ? 'Effort' : FACTORY_SETTING_LABELS[setting] || setting);
+
 const SCAN_FANOUT_KEYS = new Set(['workspaceScanner', 'workspaceUsageMapper']);
 
 /** A node's factory pick by its authored agent key. `spec` is the node's role review (roleReviewOf), or null.
@@ -87,7 +90,7 @@ const labelOf = (labels, id) => (labels && typeof labels === 'object' && typeof 
 /** One run-log warning per setting whose factory default was dropped (resolveGraph `factoryNotes`), in note order.
  *  @param {Array<{setting:string, role?:string, wanted:{model:string}, used?:{model?:string, effort?:(string|null)}}>} notes
  *  @param {Record<string,string>} labels model id → catalog label */
-export function factoryFallbackLines(notes, labels) {
+export function factoryFallbackLines(notes, labels, { effort = false } = {}) {
   const out = [];
   const seen = new Set();
   for (const n of Array.isArray(notes) ? notes : []) {
@@ -96,7 +99,7 @@ export function factoryFallbackLines(notes, labels) {
     const used = n.used || {};
     let usedLabel = used.model ? labelOf(labels, used.model) : "Claude's default model";
     if (n.role) usedLabel += used.effort ? ` · ${used.effort}` : ' (same model and effort as the step)';
-    out.push(`${FACTORY_SETTING_LABELS[n.setting] || n.setting}: ${labelOf(labels, n.wanted?.model)} needs Claude Code sign-in; using ${usedLabel}`);
+    out.push(`${factorySettingLabel(n.setting, { effort })}: ${labelOf(labels, n.wanted?.model)} needs Claude Code sign-in; using ${usedLabel}`);
   }
   return out;
 }

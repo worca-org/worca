@@ -18,6 +18,10 @@
 .btn-split-menu .menu-item{flex-direction:column;align-items:flex-start;gap:2px;padding-block:6px;}
 .btn-split-menu b{font-weight:600;font-size:var(--fs-body);}
 .btn-split-menu small{font-size:var(--fs-meta);color:var(--ink-2);white-space:normal;line-height:1.4;}
+/* Start run now: the run icon takes a leading slot beside the label; label and note stay stacked. */
+.btn-split-menu .menu-item:has(> .run-ic){display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;}
+.btn-split-menu .menu-item > .run-ic{grid-column:1;grid-row:1;align-self:center;}
+.btn-split-menu .menu-item > .run-ic ~ *{grid-column:2;}
 .btn-split.mini .btn-split-menu{bottom:auto;top:calc(100% + 8px);}
 /* Resume split (run card, run page, History detail): ONE control like #start-split, medium secondary halves.
    Each caret is Advanced-only, so Simple closes the Resume back up. The [hidden] guards outrank the author

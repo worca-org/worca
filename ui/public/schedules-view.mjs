@@ -18,6 +18,7 @@ import { openScheduleSheet, browserTimeZone } from './schedule-sheet.mjs';
 import { splitMessage } from './feedback.mjs';
 import { actionError, httpError } from './action-errors.mjs';
 import { prRowText } from './pr-auto-view.mjs';
+import { setRunButton } from './icons.mjs';
 
 const ICON = {
   clock: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 7.5V12l3 2"></path></svg>',
@@ -237,7 +238,8 @@ export function createSchedulesView({ tabsHost = null, feedHost, onceHost, repea
       : (missed ? `was due ${when(t.runAt)}` : `${when(t.runAt)}${countdown(t.runAt) ? ` · in ${countdown(t.runAt)}` : ''}`);
     const acts = h('div', { class: 'sched-acts' });
     if (!firing) {
-      const runNow = h('button', { type: 'button', class: 'btn btn-sm', text: resumeTarget ? 'Resume now' : 'Run now' });
+      const runNow = h('button', { type: 'button', class: 'btn btn-sm', text: resumeTarget ? 'Resume now' : null });
+      if (!resumeTarget) setRunButton(runNow, 'Run now');   // resuming continues a run: no run icon
       runNow.addEventListener('click', () => act(async () => {
         const out = await api('POST', `/api/schedules/${t.id}/run-now`);
         if (out.status === 'failed') throw new Error(out.failReason || 'The run could not be started.');
@@ -313,7 +315,8 @@ export function createSchedulesView({ tabsHost = null, feedHost, onceHost, repea
     const acts = h('div', { class: 'sched-acts' });
     if (!ended) {
       const held = busy.has(s.id);
-      const runNow = h('button', { type: 'button', class: 'btn btn-sm', text: 'Run now', title: 'Start one extra run now. The schedule itself does not shift', disabled: held });
+      const runNow = h('button', { type: 'button', class: 'btn btn-sm', title: 'Start one extra run now. The schedule itself does not shift', disabled: held });
+      setRunButton(runNow, 'Run now');
       runNow.addEventListener('click', (e) => holdSeries(e, s.id, () => act(async () => {
         const out = await api('POST', `/api/schedules/${s.id}/run-now`);
         if (out.status === 'failed') throw new Error(out.failReason || 'The run could not be started.');
@@ -420,7 +423,8 @@ export function createSchedulesView({ tabsHost = null, feedHost, onceHost, repea
     const series = n.scheduleId ? model.schedules.find((s) => s.id === n.scheduleId) : null;
     const acts = [];
     if (!n.resolvedAt && n.kind === 'missed' && ticket && ticket.status === 'missed') {
-      const b = h('button', { type: 'button', class: 'btn btn-sm', text: 'Run now' });
+      const b = h('button', { type: 'button', class: 'btn btn-sm' });
+      setRunButton(b, 'Run now');
       b.addEventListener('click', () => act(() => api('POST', `/api/schedules/${ticket.id}/run-now`), 'Run started', 'start the run now'));
       acts.push(b);
     }

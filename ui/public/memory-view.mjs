@@ -10,6 +10,8 @@
 // `mem-*`: `mv-*` belongs to the Models page (models-view.mjs). Every string that came from disk
 // (names, hooks, bodies, reasons) is a textContent / value — never innerHTML.
 
+import { setRunButton } from './icons.mjs';
+
 function h(doc, tag, cls, text) {
   const n = doc.createElement(tag);
   if (cls) n.className = cls;
@@ -149,14 +151,17 @@ export function renderHealthCard(report, { doc = globalThis.document, host = nul
     (health.failedWrites ? ` · ${plural(health.failedWrites, 'failed write')}` : '') +
     (report?.defragRunId ? ' · defragmenting now' : '')));
   // The ONE control sits at the head's right edge (margin-left:auto), styled like every other
-  // secondary pill (btn) with the defragment glyph before its label.
+  // secondary pill (btn): the run icon on Defragment (it starts a run), the defragment glyph on Open run.
   const runId = report?.defragRunId ? String(report.defragRunId) : '';
   const btn = h(doc, 'button', 'btn btn-sm mem-defrag');
   btn.type = 'button';
-  btn.appendChild(defragIcon(doc));
-  btn.appendChild(doc.createTextNode(runId ? 'Open run' : 'Defragment'));
-  if (runId) btn.dataset.runId = runId;
-  else if (isGlobal && !host) { btn.disabled = true; btn.title = NO_HOST_HINT; }
+  if (runId) {
+    btn.append(defragIcon(doc), doc.createTextNode('Open run'));
+    btn.dataset.runId = runId;
+  } else {
+    setRunButton(btn, 'Defragment');
+    if (isGlobal && !host) { btn.disabled = true; btn.title = NO_HOST_HINT; }
+  }
   head.appendChild(btn);
   card.appendChild(head);
   if (Array.isArray(health.reasons) && health.reasons.length) {

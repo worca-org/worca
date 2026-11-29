@@ -12,6 +12,7 @@ import { modelTrigger, columnsValue } from './models/model-columns.mjs';
 import { effortsOn, pickEffortsOn } from '../../src/shared/connections.mjs';
 import { portsFnFor } from '../../src/shared/graph/ports.mjs';
 import { indexByKey } from '../../src/shared/graph/agent-meta.mjs';
+import { setRunButton } from './icons.mjs';
 
 export const LOAD_FAILED_TEXT = "Could not load this workflow's settings.";
 export const PRESETS_UNAVAILABLE_TEXT = 'Saved presets are unavailable.';
@@ -135,7 +136,9 @@ export function openRunSetupOverlay({ modal, workflowId, workflowName, projectDi
     h(doc, 'label', { for: 'req-runsetup-note', class: 'req-runsetup-label', text: NOTE_LABEL }), noteInput) : null;
   const msg = h(doc, 'p', { class: 'form-msg err req-runsetup-msg', role: 'alert' });
   const cancel = h(doc, 'button', { type: 'button', class: 'btn', 'data-ui': 'runsetup-cancel', text: 'Cancel' });
-  const go = h(doc, 'button', { type: 'button', class: 'btn btn-primary', 'data-ui': 'runsetup-go', text: 'Start run', disabled: true });
+  const GO_TEXT = 'Start run';
+  const go = h(doc, 'button', { type: 'button', class: 'btn btn-primary', 'data-ui': 'runsetup-go', disabled: true });
+  setRunButton(go, GO_TEXT);
   const btns = h(doc, 'div', { class: 'req-dlg-btns' }, cancel, go);
   const card = h(doc, 'section', { class: 'card req-dialog req-runsetup', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'req-runsetup-title' },
     title,
@@ -147,7 +150,6 @@ export function openRunSetupOverlay({ modal, workflowId, workflowName, projectDi
   const appliedPreset = () => (data && data.presets ? data.presets.find((p) => p.id === presetId) || null : null);
   const ready = () => (auto || !!data) && !busy && loops.every((l) => !l.editable || l.maxCycles != null);
   const sync = () => { go.disabled = !ready(); cancel.disabled = false; };
-  const GO_TEXT = 'Start run';
 
   function dispose() {
     if (closed) return false;
@@ -308,14 +310,14 @@ export function openRunSetupOverlay({ modal, workflowId, workflowName, projectDi
     if (verdict && verdict.note === note) return verdict.conflicts;
     const controller = new AbortController();
     checking = controller;
-    go.textContent = CHECKING_TEXT; go.disabled = true;
+    setRunButton(go, CHECKING_TEXT); go.disabled = true;
     let conflicts = [];
     try {
       const res = await checkNote(note, controller.signal);
       conflicts = res && !res.skipped && Array.isArray(res.conflicts) ? res.conflicts.filter((c) => c && typeof c === 'object') : [];
     } catch { conflicts = []; } finally {
       checking = null;
-      if (!closed) go.textContent = GO_TEXT;
+      if (!closed) setRunButton(go, GO_TEXT);
     }
     if (!controller.signal.aborted) verdict = { note, conflicts };
     return conflicts;

@@ -28,8 +28,9 @@ import { paintProgressBar, renderRowLine } from './run-progress-bar.mjs';
 import { renderStatusDot, markDot, staleLive } from './status-dot.mjs';
 import { fmtUsd } from './graph/run-decor.mjs';
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
-import { runModel, groupModel, finishedNeedsYou, WATCH_WHY, RUN_STATES } from '../../src/shared/run-model.mjs';
-import { checkRowWords, checkRowDot } from '../../src/shared/shape/verifier.mjs';
+import { runModel, groupModel, finishedNeedsYou, WATCH_WHY } from '../../src/shared/run-model.mjs';
+import { checkRowWords, checkRowDot, verifierMarkTone } from '../../src/shared/shape/verifier.mjs';
+import { verifierMark } from './shape/verifier-mark.mjs';
 import { kindChip } from './run-kind.mjs';
 import { memberShortWord } from '../../src/shared/shape/run-agents.mjs';
 import { memberStatusOf, HELD_TURN_WORD } from '../../src/shared/shape/run-status.mjs';
@@ -355,6 +356,7 @@ export function liveRow(it, now = Date.now()) {
     progress: it.progress || null,
     cost: it.cost ?? null,                           // D32: the row's hover "Cost $1.23"; null = unknown
     roundOf: roundMarkerOf(it),                      // a round of another run: buildRunsModel folds it (D2)
+    ...(it.next ? { next: it.next } : {}),           // R-po-4: a planning run's open step, before its feature exists
   }, { at: it.startedAt }, now);
 }
 
@@ -520,6 +522,9 @@ function needsWhy(row) {
   return m.state === 'failed' ? `${who} failed` : '';
 }
 
+/** One next step (R-po-5): the server's step (the reader's wording) waits on the person and has a title to say. */
+const isYourTurn = (next) => !!next && (next.kind === 'stop' || next.kind === 'ship') && !!next.title;
+
 /** §3.1 "say each thing once": the row's one status line. `section`: 'needs' | 'running' | '' (mixed). */
 export function listLine(row, { section = '', time = '' } = {}) {
   const m = row.model;
@@ -530,6 +535,16 @@ export function listLine(row, { section = '', time = '' } = {}) {
     // D5: a member's live fix round names itself: "Run 3 · Round 9 · merge dev in".
     const rd = m.current && m.current.state === 'working' ? m.current.round : null;
     const stage = rd ? and(`Round ${rd.n}`, rd.by === 'watch' ? rd.request : '') : m.current ? STAGED(m.current) : '';
+    // One next step (R-po-5, D10): a marked feature's step, said once as text with the row's own time and its project;
+    // a paused feature reads its pause, whatever an earlier run's reason line would say.
+    if (isYourTurn(row.next)) return and(row.next.title, time, row.groupName);
+    // Slice 22 (D5): a re-planning or closed feature says its step's own words, never "Stopped at run N".
+    if (row.next && row.next.state) return and(row.next.detail, time, row.groupName);
+    if (row.next && row.next.kind === 'paused') {
+      // The paused run, not the current one an earlier run's reason may name.
+      const pm = m.members.find((x) => x && x.state === 'paused');
+      return pm && pm !== m.current ? and('Paused', `Run ${m.members.indexOf(pm) + 1}`, STAGED(pm)) : and('Paused', p, stage);
+    }
     // Slice 11 (D7): a Verifier round that holds the group names itself, in every section.
     if (m.check) return and(m.line, time);
     if (row.needs) { const why = needsWhy(row); if (why) return why; }
@@ -551,6 +566,8 @@ export function listLine(row, { section = '', time = '' } = {}) {
       default: return m.pr ? time : and('Merged', time);
     }
   }
+  // R-po-4: a planning run's open step, before its feature exists, is said as a feature row says it, in every section.
+  if (isYourTurn(row.next)) return and(row.next.title, time, row.groupName);
   // A finished run raised to Needs you by its PR (D31): its chip says what is wrong, so the line never repeats it.
   if (m.prNeeds) return section === 'needs' ? 'In review' : and('In review', time);
   const w = STAGED(m);
@@ -632,6 +649,7 @@ export function groupRow(g, { now = Date.now() } = {}) {
   // failed puts the group in Needs you with that state's icon.
   const checks = Array.isArray(g.checks) ? g.checks.map((c) => ({ ...c, key: `check:${g.id}/${c.pipelineId}` })) : null;
   const checkNeeds = model.check && (model.state === 'needs-you' || model.state === 'failed') ? NEEDS_ICON_OF[model.state] : '';
+  const yourTurn = isYourTurn(g.next);
   return {
     kind: 'chain', groupKind: g.groupKind || 'chain', key: `chain:${g.id}`, groupId: String(g.id),
     // Run 3 (D3): every group row opens its own page in the pane; the current member's ids stay for the ⋯ and alerts.
@@ -639,7 +657,7 @@ export function groupRow(g, { now = Date.now() } = {}) {
     runId: (cur && cur.runId) || '', pipelineId: (cur && cur.pipelineId) || '', projectKey: '',
     title: String(g.title || '(untitled)'), status: '', groupKey: String(g.groupKey || ''), groupName: String(g.groupName || ''),
     // Slice 7 (D3): a feature held for your confirmation sits in Needs you too (no member asks: no icon).
-    by: '', unread: false, needs: members.some((mb) => mb.needs) || isNeedsYouHold(model.hold) || !!checkNeeds, time: '', sortMs: now, dispatchMs: firstAt, open: false,   // set by buildRunsModel (D29)
+    by: '', unread: false, needs: members.some((mb) => mb.needs) || isNeedsYouHold(model.hold) || !!checkNeeds || yourTurn, time: '', sortMs: now, dispatchMs: firstAt, open: false,   // set by buildRunsModel (D29)
     // cmpNeeds ranks by needsIcon || icon (ask, paused, fail); a group takes its most urgent member's.
     needsIcon: NEEDS_ICON.find((ic) => members.some((mb) => mb.needs && NEEDS_ICON_OF[mb.model.state] === ic)) || checkNeeds || '',
     model, count: model.count.text, members,
@@ -649,6 +667,8 @@ export function groupRow(g, { now = Date.now() } = {}) {
     planning, ...(checks ? { checks } : {}),
     // D2 (D1): a Shaper small-runs feature (the server's marker) says its cost on the row; every other group keeps dev's keys.
     ...(g.smallRuns ? { smallRuns: true } : {}),
+    // One next step (R-po-5): the feature's step in the reader's wording; a step that waits on the person needs you.
+    ...(g.next ? { next: g.next } : {}),
   };
 }
 
@@ -1094,7 +1114,8 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   const time = Number.isFinite(r.activityMs) ? rowTime(r.activityMs, now) : (r.time || '');
   // QA 3: a PR-driven member keeps the list's own line, so the model's reason line never sits next to its own chip.
   let line = level === 'member' && LIVE_MEMBER.has(r.model.state) && !r.model.prNeeds ? r.model.line : listLine(r, { section, time });
-  if (spansProjects && level === 'top' && r.groupName) line = and(line, r.groupName);
+  // A "Your turn" line already ends with the project (D10).
+  if (spansProjects && level === 'top' && r.groupName && !isYourTurn(r.next)) line = and(line, r.groupName);
   // #955: a member is one line: no state word its dot says, no project its group names, no label chips.
   if (level === 'member') line = dropLead(memberLine(r.model, line), r.kind === 'chat' ? parentWhere : '');
   // #1012: a staged member draws the four-section block, whose marks name its stage, so its line drops that word.
@@ -1170,8 +1191,8 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   return item;
 }
 
-/** Slice 11 (D9, D10, D16): one Verifier round after a group's runs, a member-level row: the shield and the dot in the
- *  pick column (no checkbox), its words, its cost on hover, no ⋯. It opens the round's run page. */
+/** Slice 11 (D9, D10, D16), slice 14 (G2): one Verifier round after a group's runs, a member-level row: the Verifier
+ *  mark in the pick column (no checkbox), its words, its cost on hover, no ⋯. It opens the round's run page. */
 function renderCheckRow(doc, c) {
   const words = checkRowWords(c);
   const dot = checkRowDot(c.state, c.gaps);
@@ -1179,14 +1200,12 @@ function renderCheckRow(doc, c) {
   item.className = 'runs-item is-check';
   item.dataset.rowKey = c.key;
   item.dataset.level = 'check';
-  if (dot.mark) item.dataset.mark = dot.mark;
+  // Slice 14 (G2): a gaps round is a finished check: done tone, plain word ink, and its word names it.
+  const gaps = c.state === 'gaps';
+  if (dot.mark && !gaps) item.dataset.mark = dot.mark;
   const pick = doc.createElement('span');
   pick.className = 'runs-pick';
-  const shield = icon(doc, 'shield', 12);
-  const base = { state: dot.runState, ...RUN_STATES[dot.runState] };
-  const d = renderStatusDot(doc, dot.mark ? markDot(base, dot.mark, dot.label) : base);
-  if (!dot.label) { d.removeAttribute('role'); d.removeAttribute('aria-label'); d.setAttribute('aria-hidden', 'true'); }
-  pick.append(shield, d);
+  pick.append(verifierMark(doc, verifierMarkTone(c.state), gaps ? null : dot.label));
   const a = doc.createElement('a');
   a.className = 'runs-row runs-row-check';
   a.setAttribute('href', c.href || '#runs');

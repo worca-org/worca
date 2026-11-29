@@ -4,6 +4,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
 import { homePresets, createHomePresets, HOME_PRESETS_MAX } from '../ui/public/chat/home-presets.mjs';
 import { createChatHome } from '../ui/public/chat/home.mjs';
 
@@ -40,6 +41,8 @@ test('the section: hidden with 0 matches; chips call onUse with the id; More cal
   assert.equal(chips.length, 6);
   assert.equal(ui.el.querySelectorAll('img').length, 0);
   assert.equal(chips[0].textContent, '<img src=x onerror=alert(1)>');
+  for (const chip of chips) assertRunIcon(chip, chip.textContent);
+  assertNoRunIcon(ui.el.querySelector('.chat-home-preset-more'));
   chips[1].click();
   assert.deepEqual(used, ['g0']);
   ui.el.querySelector('.chat-home-preset-more').click();

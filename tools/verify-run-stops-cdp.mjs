@@ -442,10 +442,11 @@ for (const [width, theme] of SECTION === 'stops' || SECTION === 'note' ? [] : PA
 
   // 2. The feature page with a stop: one visible head, one primary, no banner, no Re-plan beside it.
   await go(`#feature/${fx.id}`);
-  if (await waitFor("!!document.querySelector('#group-detail .gpage-question[data-stop] .qopt')", `the stop on the feature page (${at})`)) {
+  if (await waitFor("!!document.querySelector('#group-detail .gpage-question[data-stop] .stopa-main')", `the stop on the feature page (${at})`)) {
     const p = await ev(FEATURE_PAGE);
-    check(JSON.stringify(p.heads) === JSON.stringify([PQ2.stop.head]), `feature page stop, ${at}: one visible head, the stop's (${JSON.stringify(p.heads)})`);
-    check(JSON.stringify(p.primaries) === '["Re-plan"]', `feature page stop, ${at}: one primary (${JSON.stringify(p.primaries)})`);
+    // The failed plan check is drawn from the shared description (stop-description.mjs): its title and main button.
+    check(JSON.stringify(p.heads) === JSON.stringify(["Your turn: run 2's plan failed 5 of 8 checks"]), `feature page stop, ${at}: one visible head, the stop's (${JSON.stringify(p.heads)})`);
+    check(JSON.stringify(p.primaries) === '["Re-plan run 2 for the 5 failed checks"]', `feature page stop, ${at}: one primary (${JSON.stringify(p.primaries)})`);
     check(!p.banner, `feature page stop, ${at}: no Plan ready for your approval`);
     check(p.bar.length === 0, `feature page stop, ${at}: the bar offers no Re-plan (${JSON.stringify(p.bar)})`);
     check(await noOverflow(), `feature page stop, ${at}: no horizontal overflow`);
@@ -509,7 +510,7 @@ for (const [width, theme] of SECTION === 'stops' || SECTION === 'note' ? [] : PA
   await go(`#feature/${fa.id}/requirements`);
   if (await waitFor("!!document.querySelector('.gpage-requirements [data-role=compliance]')", `the Requirements tab (${at})`)) {
     const t = await ev("document.querySelector('.gpage-requirements .shape-role-fold-head[data-role=compliance] .plan-fold-text').textContent");
-    check(t === '2 · 1 met · 1 dropped', `Requirements, ${at}: the dropped one is decided, not open (${t})`);
+    check(t === '2 · 1 met · 1 dropped · 0 open', `Requirements, ${at}: the dropped one is decided, not open (${t})`);
     await shot(name('requirements'));
   }
   await go(`#feature/${fa.id}/decisions`);

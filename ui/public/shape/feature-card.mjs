@@ -14,6 +14,8 @@ import { VERIFY_WORDS } from '../../../src/shared/shape/verifier.mjs';
 import { confirmHold } from '../../../src/shared/shape/ship-ledger.mjs';
 import { runStatus } from '../../../src/shared/shape/run-status.mjs';
 import { stopLinesOf } from './stop-list.mjs';
+import { effortOn } from './effort-word.mjs';
+import { describesRunStops } from './feature-actions.mjs';
 
 export const SLICE_STATE_LABELS = Object.freeze({
   planned: 'Planned', starting: 'Starting', shaping: 'Planning', questions: 'Waiting for your answers', approval: 'Waiting for your plan approval',
@@ -39,12 +41,15 @@ function controlsOf(view, cur, m) {
   const resumeAfter = haltedSlice && Number.isInteger(haltedSlice.resumeAfter) ? haltedSlice.resumeAfter : null;
   // Slice 16 (D9): the halted run's Resume is held for its turn after run N.
   const resumeHeld = haltedSlice && haltedSlice.heldResume && Number.isInteger(haltedSlice.heldResume.after) ? haltedSlice.heldResume.after : null;
+  // Slice 8 (Decision 16): a marked view's held and stopped runs are described stops; an unmarked one gains no key.
+  const describe = describesRunStops(view);
   return {
     // C5: a halted Verifier is Resume too (resumeFeature starts a fresh check); Re-plan the rest stays the runs'.
     featureId: view.id, active, halted: active && (!!view.halted || (!!view.verify && view.verify.state === 'halted')),
     rest: active && !!(view.open || view.halted),
     approveEach: view.approveEach !== false, planPipelineId: view.originPipelineId || null,
-    held: view.held ? { index: view.held.index, ...(view.held.reason ? { reason: view.held.reason } : {}) } : null,
+    held: view.held ? { index: view.held.index, ...(view.held.reason ? { reason: view.held.reason } : {}),
+      ...(describe && Array.isArray(view.held.runs) ? { runs: view.held.runs } : {}) } : null,
     target: cur ? { index: cur.index, runId: (m && m.runId) || cur.runId || null, pipelineId: cur.pipelineId || null,
       status: m ? String(m.status || '') : TARGET_STATUS[cur.state] || null,
       // A run waiting at a question still reports `running`: it asks (Pause is off) while this tab sees its ask or the
@@ -52,6 +57,9 @@ function controlsOf(view, cur, m) {
       asks: (m && asks(m)) || cur.state === 'approval' || cur.state === 'questions' } : null,
     ...(resumeAfter !== null ? { resumeAfter } : {}),
     ...(resumeHeld !== null ? { resumeHeld } : {}),
+    ...(describe ? { describe: true, haltedRun: view.halted ? { index: view.halted.index, state: view.halted.state } : null,
+      // Run 10 (D7): a halted Verifier check with no halted run is the Verifier stopped stop.
+      verifyHalted: active && !view.halted && !!view.verify && view.verify.state === 'halted' } : {}),
   };
 }
 
@@ -69,6 +77,10 @@ function shapingModel(own, log) {
  *     target: {index: number, runId: string|null, pipelineId: string|null, status: string|null, asks: boolean}|null}|null,
  *   notesLine: string|null, watch: {text: string, prUrl: string|null}|null}}
  */
+/** Slice 8: the feature view's controls with no current run (the feature page's stop list reads `describe`, `rest`,
+ *  `haltedRun`, `resumeAfter` and `resumeHeld` from them). */
+export function featureControls(view) { return view ? controlsOf(view, null, null) : null; }
+
 export function featureCardModel({ own = null, card = null, snapOf = () => null } = {}) {
   const view = (card && card.feature) || null;
   if (!view) return shapingModel(own, (card && card.log) || []);
@@ -115,7 +127,7 @@ const SPLIT_PROPOSED = 'Runs proposed, one after another · check, then approve'
 /** The state line's detail per state (Screens and states). k and n: runs done and runs; q: the open ask's questions. */
 const ONE_DETAIL = Object.freeze({
   // B2 (D18): the Start step, asking (the Care ask is open) or working (Worca sizes it before the ask opens).
-  S0: ({ start }) => (start ? 'Pick the Care, then the roles write the requirements' : 'Worca sizes the feature'),
+  S0: ({ start }) => (start ? `Pick the ${effortOn() ? 'effort' : 'Care'}, then the roles write the requirements` : 'Worca sizes the feature'),
   S1: ({ q }) => `${plural(q, 'decision')}, then you agree the requirements`,
   S2: () => 'The roles write the requirements',
   S3: () => 'Agree the requirements, then the Split',
@@ -162,7 +174,8 @@ function shipDetail(view) {
   return 'Ready to ship';
 }
 /** C5: a stopped or failed Verifier run's line: the card's Resume starts a fresh check (resumeFeature). */
-const VERIFY_HALTED = 'The Verifier stopped · Resume checks again';
+const VERIFY_STOPPED = 'The Verifier stopped';
+const VERIFY_HALTED = `${VERIFY_STOPPED} · Resume checks again`;
 const VERIFY_WAIT = Object.freeze({ verifying: 'The Verifier is checking the feature', gaps: 'The Verifier found a gap', asking: 'The Verifier waits for your answer',
   paused: 'The Verifier is paused', halted: VERIFY_HALTED, clean: 'Worca is finishing a run', accepted: 'Worca is finishing a run' });
 /** Why a small-runs feature whose runs are done cannot ship yet (featureView's `ship.ready` is false), for the feature
@@ -286,7 +299,10 @@ export function oneCardModel({ own = null, card = null, snapOf = () => null } = 
   const vx = verify ? { verify, word: confirm ? ICON_WORD.ask : heldShip ? ICON_WORD.scheduled : VERIFY_WORDS[verify.state] || null } : {};
   // Slice 7 (D5): S8 leads with the feature's state line and keeps its runs-done figure after it.
   const stateLine = state === 'S8' ? featureStateLine(view, { snapOf }) : null;
-  const line = verify && verify.state === 'halted' && state === 'S8' ? VERIFY_HALTED : stateLine ? `${stateLine} · ${detail}` : detail;
+  // Run 10 (decision 11): while the Verifier stopped stop draws (a marked, active feature with no halted run), the line
+  // names no Resume button that is not there.
+  const stopDraws = describesRunStops(view) && view.status === 'active' && !view.halted;
+  const line = verify && verify.state === 'halted' && state === 'S8' ? (stopDraws ? VERIFY_STOPPED : VERIFY_HALTED) : stateLine ? `${stateLine} · ${detail}` : detail;
   const need = Array.isArray(view && view.asks) ? { need: stopLinesOf(view, { snapOf }).length } : {};
   // Small runs C4 (D17): the requirement change the Build step's notice shows, while its landing run is not done.
   return { state, step, detail: line, question, receipts: base.log, runs: !!view, kindWord: FEATURE_KIND, base, change: (view && view.change) || null, ...vx, ...need };

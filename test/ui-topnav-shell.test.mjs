@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { assertRunIcon } from './helpers/run-icon.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
@@ -250,7 +251,7 @@ test('New run (the Runs page head) opens #new, and is never marked current', asy
   assert.deepEqual([...btn.classList].sort(), ['btn', 'btn-primary', 'btn-sm', 'runs-new'], 'the library Button, primary');
   assert.equal(btn.dataset.minLevel, 'simple', 'visible at every interface mode');
   assert.equal(btn.hasAttribute('data-nav'), false, 'the router never lights it as the open page');
-  assert.equal(btn.textContent.trim(), 'New');
+  assertRunIcon(btn, 'New');
   assert.equal(btn.getAttribute('aria-label'), 'New run', 'the accessible name keeps the full words');
   assert.equal(btn.title, 'New run');
   const headParts = [...$('#runs-list-pane .runs-head').children].filter((n) => !n.hidden);

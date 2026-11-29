@@ -4,9 +4,10 @@
 import { randomUUID } from 'node:crypto';
 import { getDb, tx } from './db.mjs';
 import { getTicket } from './scheduler.mjs';
-import { featureOfPipeline, ticketHeld, shipHold, sliceWords } from './shape/features.mjs';
+import { featureOfPipeline, ticketHeld, shipHold, sliceWords, featureNextStep } from './shape/features.mjs';
 import { shaperSmallRunsOn, smallRunsOfFeature } from './shape/small-runs.mjs';
 import { checkRowsOf } from './shape/verifier.mjs';
+import { nextStepOf } from '../shared/shape/next-step.mjs';
 import { spendOfPipelines } from './stats.mjs';
 
 export class RunGroupError extends Error {
@@ -14,6 +15,8 @@ export class RunGroupError extends Error {
 }
 const iso = (ms = Date.now()) => new Date(ms).toISOString();
 const qs = (list) => list.map(() => '?').join(', ');
+/** The feature statuses whose marked row carries its next step (slice 22, D6). */
+const NEXT_STATUSES = new Set(['active', 'replanning', 'canceled', 'replanned']);
 // D3: the stored CI verdict (pr_verdict, written by artifacts.mjs persistPrState) rides on the member's PR, as
 // readPrState spreads it, so a member whose History row has no PR yet still says "Checks failing". No Watch PR read:
 // this route stays one DB pass.
@@ -47,10 +50,10 @@ function pipelineRows(ids) {
  *  (a run whose stop answer is held waiting its turn, else the scheduler's next start) carries `nextTurn`. Slice 11: a
  *  marked feature with a priced Verifier round (`cost.checks`) also carries `checks`, one row per round, oldest first
  *  (verifier.mjs checkRowsOf: {round, pipelineId, at, state, gaps}); a round is never one of `members`. */
-export function listRunGroups({ live = () => null } = {}) {
+export function listRunGroups({ live = () => null, finishing = () => false } = {}) {
   const db = getDb();
   const small = shaperSmallRunsOn();
-  const feats = db.prepare("SELECT id, title, origin_pipeline_id FROM shape_features WHERE status != 'replanned' ORDER BY created_at").all();
+  const feats = db.prepare("SELECT id, title, status, origin_pipeline_id FROM shape_features WHERE status != 'replanned' ORDER BY created_at").all();
   const users = db.prepare('SELECT id, title, project_key, name_source FROM run_groups ORDER BY created_at').all();
   const fids = feats.map((f) => f.id);
   const slices = fids.length ? db.prepare(`SELECT s.feature_id, s.idx, s.title, s.ticket_id, COALESCE(s.pipeline_id, t.pipeline_id) AS pipeline_id
@@ -82,15 +85,22 @@ export function listRunGroups({ live = () => null } = {}) {
     const p = f.origin_pipeline_id && !sliceIds.has(f.origin_pipeline_id) ? rows.get(f.origin_pipeline_id) : null;
     return p ? { pipelineId: p.id, title: 'Planning', status: p.status } : null;
   };
+  // One feature's broken view leaves out only its next step: the row keeps today's line, the list still answers.
+  const nextOrNull = (id, o) => { try { return featureNextStep(id, o); } catch { return null; } };
   const out = feats.map((f) => {
     const own = slices.filter((s) => s.feature_id === f.id);
     const marked = small && smallRunsOfFeature(f.id);
     const hold = marked ? shipHold(f.id) : null;
     const words = marked ? sliceWords(f.id, { live }) : null;
+    // Slice 11 (D2): a marked feature's one next step, as its feature page words it; slice 22 (D6): a canceled or
+    // re-planned one too, so its row says it is closed instead of its stopped run.
+    // A canceled one reads only its status (next-step.mjs pickNextStop), so it needs no view.
+    const next = !marked || !NEXT_STATUSES.has(f.status) ? null
+      : f.status === 'canceled' ? nextStepOf({ status: 'canceled' }) : nextOrNull(f.id, { live, finishing });
     return { id: f.id, kind: 'feature', title: f.title, projectKey: null, planning: planningOf(f, new Set(own.map((s) => s.pipeline_id).filter(Boolean))),
       members: withAfter(withAdhoc(f.id, own.map((s) => member(s.idx, s.title, s.pipeline_id, s.ticket_id, false))))
         .map((m) => (words && !m.adhoc && words.has(m.position) ? { ...m, slice: words.get(m.position) } : m)),
-      ...(marked ? { smallRuns: true, ...(hold ? { hold } : {}) } : {}), marked };
+      ...(marked ? { smallRuns: true, ...(hold ? { hold } : {}) } : {}), ...(next ? { next } : {}), marked };
   });
   for (const u of users) out.push({ id: u.id, kind: 'user', title: u.title, nameSource: u.name_source || 'user', projectKey: u.project_key || null, planning: null, members: withAfter(withAdhoc(u.id, [])) });
   return out.filter((g) => g.members.length).map(({ marked, ...g }) => {

@@ -4,11 +4,12 @@
 // (feature-actions.mjs). featureHeadline stays for the Plans row's summary line.
 import { featureCardModel, paintFeatureLog } from './feature-card.mjs';
 import { paintFeatureActions } from './feature-actions.mjs';
-import { renderShipCard, saveAcceptance, confirmRequirement, acknowledgeNote } from './ship-card.mjs';
+import { renderShipCard, saveAcceptance, confirmRequirement, acknowledgeNote, answerNote, addFixRunsOf } from './ship-card.mjs';
 import { buildRequirementRoleFolds } from './role-rows.mjs';
 import { reasonLine } from '../../../src/shared/shape/ship-ledger.mjs';
 import { CONFIRM_ROLES, roleOfPerspective, perspectiveOfRole } from '../../../src/shared/shape/feature-record.mjs';
 import { criterionPerspective } from '../../../src/shared/shape/requirements.mjs';
+import { flagOn } from '../flags.mjs';
 
 const range = (xs) => (xs.length === 1 ? `slice ${xs[0]}` : `slices ${xs[0]}–${xs[xs.length - 1]}`);
 
@@ -29,7 +30,7 @@ export const featureModelOf = (f, snapOf) => featureCardModel({ card: { pipeline
 
 /** s4: the Ship card (ship-card.mjs) in place of the old Ship as block: the waiting line while runs go on, the ready
  *  card without Not now, the applied card once shipped; nothing for a canceled or re-planned feature. */
-function shipBlock(doc, f) {
+function shipBlock(doc, f, deps = {}) {
   const s = f.ship || {};
   const phase = s.mode ? 'applied' : s.ready ? 'ready' : f.status === 'active' ? 'waiting' : null;
   if (!phase) return doc.createDocumentFragment();
@@ -40,9 +41,11 @@ function shipBlock(doc, f) {
   const sr = s.smallRuns && phase !== 'waiting' ? s.smallRuns : null;
   const card = renderShipCard(doc, { phase, featureId: f.id, title: f.title, runs: f.total, ...(typeof f.hasChat === 'boolean' ? { hasChat: f.hasChat } : {}), files: s.files, added: s.linesAdded,
     deleted: s.linesRemoved, suggested: s.suggested, result: s.result || null, ...(s.acceptance ? { acceptance: s.acceptance } : {}),
-    ...(sr ? { smallRuns: sr, shipMode: s.mode || null } : {}) },
+    ...(sr ? { smallRuns: sr, shipMode: s.mode || null, plain: !!deps.plain } : {}) },
   sr ? { onConfirm: (id, mark, reason) => confirmRequirement(f.id, id, mark, reason),
-    onAcknowledge: (note) => acknowledgeNote(f.id, sr.findings?.checkAt, note) } : s.acceptance ? { onMark: (entries) => saveAcceptance(f.id, entries) } : {});
+    onAcknowledge: (note) => acknowledgeNote(f.id, sr.findings?.checkAt, note),
+    onAnswer: (note, answer) => answerNote(f.id, sr.findings?.checkAt, note, answer),
+    onAddFixRuns: () => addFixRunsOf(f) } : s.acceptance ? { onMark: (entries) => saveAcceptance(f.id, entries) } : {});
   card.dataset.needsGit = '';   // shipping opens pull requests: hidden while git is missing (git-gate.mjs)
   return card;
 }
@@ -73,7 +76,7 @@ export function renderFeature(doc, f, deps) {
   if (m.step && deps.mountAsk) { const slot = h('div', 'shape-feature-ask'); el.appendChild(slot); deps.mountAsk(slot, m.step); }
   // Feature page slice 6 (D4): the Requirements tab shows the Ship card first; the step log lives on the Log tab, and
   // the Runs tab states the merge order.
-  if (deps.shipFirst) el.prepend(shipBlock(doc, f));
+  if (deps.shipFirst) el.prepend(shipBlock(doc, f, deps));
   else {
     const log = h('ol', 'chat-rc-log shape-feature-log'); log.setAttribute('aria-label', 'Steps');
     el.appendChild(log);
@@ -84,7 +87,7 @@ export function renderFeature(doc, f, deps) {
       order.dataset.needsGit = '';
       el.appendChild(order);
     }
-    el.appendChild(shipBlock(doc, f));
+    el.appendChild(shipBlock(doc, f, deps));
   }
   const foot = h('div', 'shape-feature-actions');
   el.appendChild(foot);
@@ -101,14 +104,34 @@ const clockOf = (at) => { const d = at ? new Date(at) : null; return d && !Numbe
 const MARK_NAMES = Object.freeze({ check: 'met', live: 'in progress', wait: 'waiting', '?': 'needs you', paused: 'paused', x: 'not met', none: 'dropped' });
 const RELEASE = Object.freeze({ key: 'release', label: 'Release' });
 
+/** The role key of an owned requirement id, by its id prefix (a CONFIRM_ROLES key; none is Release). */
+export function requirementRoleOf(id) {
+  return roleOfPerspective(criterionPerspective(id, { smallRuns: true })) || RELEASE.key;
+}
+
 /** The ship ledger's entries in agreed order (`f.requirementKinds`), each with its role key (a confirmed one's own role,
  *  an owned one's by its id prefix; none is Release). Only entries the server gave a status (`shown`). */
-function ledgerEntries(f) {
+export function ledgerEntries(f) {
   const sr = f.ship.smallRuns;
   const byId = new Map([...(sr.owned || []).map((e) => [e.id, { e, owned: true }]), ...(sr.confirmed || []).map((e) => [e.id, { e, owned: false }])]);
   const order = Array.isArray(f.requirementKinds) && f.requirementKinds.length ? f.requirementKinds.map((k) => k.id) : [...byId.keys()];
   return order.map((id) => byId.get(id)).filter((x) => x && x.e.shown).map(({ e, owned }) => ({ e, owned,
-    role: owned ? roleOfPerspective(criterionPerspective(e.id, { smallRuns: true })) || RELEASE.key : e.role }));
+    role: owned ? requirementRoleOf(e.id) : e.role }));
+}
+
+const ariaOf = (e) => (e.shown.word === 'gap accepted' ? 'gap accepted' : MARK_NAMES[e.shown.mark] || 'waiting');
+
+/** Run 13: a Requirements-tab row on the Ship grid (flag on). The note is its own cell at the row's end: an owned row's
+ *  run ("run 4", a link when it has a page) then its word with no dot; a waiting row's word alone (the fold names the
+ *  role); any other row the server's text. Plain: no id column, the tooltip "{text} · {state}[ · HH:MM]" only. */
+function gridRow(e, owned, label, at, href, plain) {
+  const ran = owned && Number.isInteger(e.run);
+  const note = ran ? (href ? e.shown.word : `${e.shown.owner} ${e.shown.word}`) : e.state === 'waiting' ? e.shown.word : e.shown.text;
+  const tail = `${e.shown.text}${at ? ` · ${at}` : ''}`;
+  return { label, pass: e.shown.mark === 'check', mark: e.shown.mark, ariaLabel: ariaOf(e), icon: '', noteEnd: true,
+    ...(plain ? { textWrap: true, tip: `${label} · ${tail}`, quietTip: true } : { id: e.id, idCol: true, tip: `${e.id} · ${label} · ${tail}` }),
+    data: { key: e.id, owner: e.shown.owner, role: e.shown.role || null },
+    note, ...(href ? { noteLead: { text: e.shown.owner, href }, noteSep: ' ' } : {}) };
 }
 
 /**
@@ -117,12 +140,17 @@ function ledgerEntries(f) {
  * not met, dropped or open. A role whose requirements are all met starts closed, any other open. Each row: the state mark, the id, the
  * text on one line, the server's status `shown.text` (`run N` a link to that run's page when `runHref(N)` names one).
  * Null without a small-runs ledger. No listeners on the rows: a repaint (group-page.mjs keepUnchanged) may replace them.
+ * Run 13 (flag shaperSmallRuns on, brief F5 and F6): the rows sit on the Ship card's grid (`is-grid`): mark, an empty
+ * icon column, id, the text, the note at the row's end ("run 4" then its word, no dot; a waiting row names no role, the
+ * fold's icon does). Each head shows the role's icon and always counts the open ones ("· 0 open"). `plain` (the lead's
+ * plain wording) drops the id column and the id in the tooltip. Flag off, `plain` is ignored.
  */
-export function renderFeatureRequirements(doc, f, { runHref = () => null } = {}) {
+export function renderFeatureRequirements(doc, f, { runHref = () => null, plain = false } = {}) {
   if (!f || !f.ship || !f.ship.smallRuns) return null;
   const h = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const all = ledgerEntries(f);
-  const box = h('div', 'plan-body srows shape-feature-reqs');
+  const grid = flagOn('shaperSmallRuns', doc);
+  const box = h('div', `plan-body srows shape-feature-reqs${grid ? ` is-grid${plain ? ' is-plain' : ''}` : ''}`);
   const byPerson = all.filter((x) => !x.owned).length;
   const byNone = all.filter((x) => x.owned && x.e.status === 'unowned').length;
   box.appendChild(h('p', 'cap shape-feature-reqs-cap', all.length
@@ -138,18 +166,19 @@ export function renderFeatureRequirements(doc, f, { runHref = () => null } = {})
     const open = rows.length - met - notMet - dropped;
     const part = (n, word) => (n ? ` · ${n} ${word}` : '');
     return { key: role.key, perspective: role.key === RELEASE.key ? null : perspectiveOfRole(role.key), label: role.label, lead: false,
-      summary: `${rows.length} · ${met} met${part(notMet, 'not met')}${part(dropped, 'dropped')}${part(open, 'open')}`,
+      summary: `${rows.length} · ${met} met${part(notMet, 'not met')}${part(dropped, 'dropped')}${grid ? ` · ${open} open` : part(open, 'open')}`,
       state: met === rows.length ? 'clean' : 'open', mark: 'wait', markWord: 'not all met', findings: [],
       rows: rows.map(({ e, owned }) => {
         const label = reasonLine(e.text);
         const at = clockOf(e.at);
         const href = owned && Number.isInteger(e.run) ? runHref(e.run) : null;
-        return { id: e.id, idCol: true, label, pass: e.shown.mark === 'check', mark: e.shown.mark, ariaLabel: e.shown.word === 'gap accepted' ? 'gap accepted' : MARK_NAMES[e.shown.mark] || 'waiting',
+        if (grid) return gridRow(e, owned, label, at, href, plain);
+        return { id: e.id, idCol: true, label, pass: e.shown.mark === 'check', mark: e.shown.mark, ariaLabel: ariaOf(e),
           tip: `${e.id} · ${label} · ${e.shown.text}${at ? ` · ${at}` : ''}`, data: { key: e.id, owner: e.shown.owner, role: e.shown.role || null },
           ...(href ? { note: e.shown.word, noteLead: { text: e.shown.owner, href } } : { note: e.shown.text }) };
       }) };
   });
-  const { el } = buildRequirementRoleFolds(doc, groups);
+  const { el } = buildRequirementRoleFolds(doc, groups, { roleIcons: grid });
   box.appendChild(el);
   return box;
 }

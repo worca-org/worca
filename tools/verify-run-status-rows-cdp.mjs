@@ -688,15 +688,12 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'sto
       }
       // Approve on run 4's real mounted step card: the request must name run 4 (a refusal from the mock is fine).
       await ev(TAP_ANSWERS);
-      // A check stop's "Approve as is" is an option (Worca's pick is Re-plan); the foot's submit then reads "Approve as is".
+      // A check stop is drawn from the shared description: its other button builds the plan as it is (an approve).
       const LI4 = JSON.stringify(`${STOPS_ROOT} li[data-run="4"]`);
-      await ev(`(() => { const o = [...document.querySelector(${LI4}).querySelectorAll('.qpanel .qopt')].find((x) => x.offsetParent && /^Approve/.test(x.textContent.trim()));
-        if (o) o.click(); return !!o; })()`);
-      await sleep(300);
       const clicked = await ev(`(() => { const li = document.querySelector(${LI4});
-        const b = li && [...li.querySelectorAll('.qpanel .qpanel-foot button')].find((x) => x.offsetParent && !x.disabled && /^Approve/.test(x.textContent.trim()));
+        const b = li && [...li.querySelectorAll('.qpanel .stopa-other')].find((x) => x.offsetParent && !x.disabled);
         if (!b) return null; const t = b.textContent.trim(); b.click(); return t; })()`);
-      check(!!clicked, `stops approve ${theme}: run 4's step card has an Approve button (${clicked})`);
+      check(!!clicked, `stops approve ${theme}: run 4's step card has a Build-as-is button (${clicked})`);
       const want4 = `run-${routes.pipelineOf(4)}`;
       if (clicked && await waitFor('(window.__answers || []).length > 0', `stops approve ${theme}: an /answer request`)) {
         const sent = await ev('window.__answers');

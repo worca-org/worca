@@ -515,3 +515,274 @@ test("s11 verifierRunTitle: a title that starts with 'Verifier', with the round 
   assert.equal(V.verifierRunTitle('Sign-up', 2), 'Verifier · Sign-up · round 2');
   for (const round of [undefined, null, 0, -1, 1.5, 'x']) assert.equal(V.verifierRunTitle('Sign-up', round), 'Verifier · Sign-up', String(round));
 });
+
+// ── Slice 14 (R-ux-4): the Verifier mark's tone, and the run-list Verifier row read from featureView's `verify` ──────
+test('verifierMarkTone: every CHECK_ROW_STATES value maps to its tone', () => {
+  need('verifierMarkTone');
+  assert.deepEqual(V.VERIFIER_MARK_TONES, ['done', 'checking', 'waiting', 'failed', 'other']);
+  assert.ok(Object.isFrozen(V.VERIFIER_MARK_TONES));
+  const TONES = { passed: 'done', gaps: 'done', verifying: 'checking', asking: 'waiting', failed: 'failed', paused: 'other', stopped: 'other' };
+  assert.deepEqual(Object.keys(TONES).sort(), [...V.CHECK_ROW_STATES].sort(), 'the fixture covers every row state');
+  for (const [state, tone] of Object.entries(TONES)) assert.equal(V.verifierMarkTone(state), tone, state);
+  for (const state of [null, undefined, '', 'x', 'toString']) assert.equal(V.verifierMarkTone(state), 'other', String(state));
+});
+
+test('verifierRunRowOf: four states give a row, halted splits by runStatus, the rest give null', () => {
+  need('verifierRunRowOf');
+  const of = (state, opts) => V.verifierRunRowOf({ state, round: 1, pipelineId: 'v1' }, opts);
+  assert.deepEqual(of('verifying'), { state: 'verifying', word: 'checking', tone: 'checking' });
+  assert.deepEqual(of('asking'), { state: 'asking', word: 'waiting for you', tone: 'waiting' });
+  assert.deepEqual(of('paused'), { state: 'paused', word: 'paused', tone: 'other' });
+  for (const runStatus of ['failed', 'error']) {
+    assert.deepEqual(of('halted', { runStatus }), { state: 'failed', word: 'failed', tone: 'failed' }, runStatus);
+  }
+  for (const runStatus of ['stopped', 'aborted', 'done', null, undefined]) {
+    assert.deepEqual(of('halted', { runStatus }), { state: 'stopped', word: 'stopped', tone: 'other' }, String(runStatus));
+  }
+  assert.deepEqual(of('halted'), { state: 'stopped', word: 'stopped', tone: 'other' }, 'no options: never started reads stopped');
+  // The run's status is read for `halted` only.
+  for (const [state, word] of [['verifying', 'checking'], ['asking', 'waiting for you'], ['paused', 'paused']]) {
+    assert.equal(of(state, { runStatus: 'failed' }).word, word, `${state} ignores the run status`);
+  }
+  for (const state of ['gaps', 'clean', 'accepted', 'x']) {
+    assert.equal(of(state, { runStatus: 'failed' }), null, state);
+  }
+  assert.equal(V.verifierRunRowOf(null), null);
+  assert.equal(V.verifierRunRowOf(undefined, { runStatus: 'failed' }), null);
+});
+
+// ── Run 10 (D5, D7, R-ux-6): the two Verifier rows of brief D7 on the shared stop description ─────────────────────────
+// The module is imported inside each test, so each row fails on its own until its describer exists.
+const stopWords = () => import('../src/shared/shape/stop-description.mjs');
+const WORDINGS = [['technical', false], ['plain', true]];
+const gapIds = ['R-po-2', 'R-ux-1', 'R-qa-3'];
+const rowStop = (n, over = {}) => verifyStop({ gaps: gapIds.slice(0, n).map((id) => ({ id, why: `${id} is missing` })), round: 1,
+  texts: { 'R-po-2': 'People export every run', 'R-ux-1': 'The list is dense', 'R-qa-3': 'Exports are checked' }, ...over });
+/** Picks as the gap question holds them: gap id → {answer, text}. */
+const picksOf = (...answers) => Object.fromEntries(answers.map(([answer, text = ''], i) => [gapIds[i], { answer, text }]));
+const SHIP = ['ship', 'covered by a later feature'];
+const CHANGED = ['change', 'People export open runs'];
+const FIXED = ['fix'];
+const WHY_FIRST = 'Why it can ship as is first';
+const TEXT_FIRST = 'The requirement as it should read first';
+
+/** The row `picks` reads in one wording, through the real registry. */
+async function gapRow(stop, picks, plain) {
+  const { describeStop } = await stopWords();
+  const d = describeStop(stop, { plain, ...(picks ? { picks } : {}) });
+  assert.ok(d, 'the Verifier gaps stop is described');
+  return d;
+}
+
+const GAP_ROWS = [
+  { name: 'one fix', picks: [FIXED], main: 'Add 1 fix run, then check again',
+    then: 'the fix run starts without asking; the Verifier checks again.' },
+  { name: 'two fixes', picks: [FIXED, FIXED], main: 'Add 2 fix runs, then check again',
+    then: 'the fix runs start without asking; the Verifier checks again.' },
+  { name: 'one ships', picks: [SHIP], main: 'Ship with 1 gap', then: 'the gap is listed at Ship with your reason. Nothing starts.' },
+  { name: 'one changes', picks: [CHANGED], main: 'Change R-po-2, then check again', plainMain: 'Change it, then check again',
+    then: 'a change run builds the new text; the Verifier checks again.' },
+  { name: 'one fix and one ships', picks: [FIXED, SHIP], main: 'Add 1 fix run, ship 1 gap, then check again',
+    then: 'the fix run starts without asking; the Verifier checks again. The gap is listed at Ship with your reason.' },
+  { name: 'one ships, then one fix (the parts keep the order fix, ship, change)', picks: [SHIP, FIXED],
+    main: 'Add 1 fix run, ship 1 gap, then check again',
+    then: 'the fix run starts without asking; the Verifier checks again. The gap is listed at Ship with your reason.' },
+];
+
+for (const row of GAP_ROWS) {
+  test(`D7 Verifier gaps, ${row.name}: title, main, Then and no other button, in both wordings`, async () => {
+    const stop = rowStop(row.picks.length);
+    const k = row.picks.length;
+    for (const [wording, plain] of WORDINGS) {
+      const d = await gapRow(stop, picksOf(...row.picks), plain);
+      assert.equal(d.key, 'verifier-gaps', wording);
+      assert.equal(d.title, `Your turn: answer ${k} ${k === 1 ? 'gap' : 'gaps'}`, wording);
+      assert.equal(d.body, stop.text, `${wording}: the stop's own text is the body`);
+      assert.deepEqual(d.main, { label: (plain && row.plainMain) || row.main, value: 'answer' }, wording);
+      assert.equal(d.then, row.then, wording);
+      assert.equal(d.other, null, wording);
+      assert.equal(d.offReason, null, wording);
+    }
+  });
+}
+
+test('D7 Verifier gaps: with no picks every gap reads as Worca\'s pick, a fix run', async () => {
+  const stop = rowStop(2);
+  for (const [wording, plain] of WORDINGS) {
+    const d = await gapRow(stop, null, plain);
+    assert.equal(d.main.label, 'Add 2 fix runs, then check again', wording);
+    assert.equal(d.then, 'the fix runs start without asking; the Verifier checks again.', wording);
+    assert.equal(d.offReason, null, wording);
+  }
+});
+
+test('D5: several changed requirements are counted: ids in the technical form, a count in the plain one', async () => {
+  const picks = picksOf(CHANGED, ['change', 'One line per run']);
+  const technical = await gapRow(rowStop(2), picks, false);
+  assert.match(technical.main.label, /^Change R-po-2(?:,| and) R-ux-1, then check again$/);
+  assert.equal((await gapRow(rowStop(2), picks, true)).main.label, 'Change 2 requirements, then check again');
+});
+
+test('D5: inside a mixed label the change part is lowercase, and plain wording names no id', async () => {
+  const picks = picksOf(FIXED, CHANGED);
+  assert.equal((await gapRow(rowStop(2), picks, false)).main.label, 'Add 1 fix run, change R-ux-1, then check again');
+  assert.equal((await gapRow(rowStop(2), picks, true)).main.label, 'Add 1 fix run, change the requirement, then check again');
+});
+
+test('D5 (R-ux-6): the main is off, with its reason and no Then, until every pick has its text', async () => {
+  const cases = [
+    ['a ship with no reason', [['ship', '']], WHY_FIRST],
+    ['a ship with a blank reason', [['ship', '   ']], WHY_FIRST],
+    ['a change with a blank text', [['change', '  ']], TEXT_FIRST],
+    ['the first gap lacking its text, in gap order', [['change', ''], ['ship', '']], TEXT_FIRST],
+    ['the same the other way round', [['ship', ''], ['change', '']], WHY_FIRST],
+    ['a fix beside a ship with no reason', [FIXED, ['ship', '']], WHY_FIRST],
+  ];
+  for (const [name, picks, reason] of cases) {
+    for (const [wording, plain] of WORDINGS) {
+      const d = await gapRow(rowStop(picks.length), picksOf(...picks), plain);
+      assert.equal(d.offReason, reason, `${name}, ${wording}`);
+      assert.equal(d.then, null, `${name}, ${wording}: no Then while off`);
+      assert.equal(d.main.value, 'answer', `${name}: the main stays, off`);
+    }
+  }
+  const on = await gapRow(rowStop(2), picksOf(SHIP, CHANGED), false);
+  assert.equal(on.offReason, null, 'every pick has its text');
+});
+
+test('D5: gaps Away mode already answered are not counted in the title', async () => {
+  const stop = verifyStop({ gaps: [{ id: 'R-po-2', why: 'no email', kind: 'judgement' }], round: 1,
+    decided: [{ id: 'R-po-1', answer: 'fix', by: 'away' }] });
+  for (const [wording, plain] of WORDINGS) {
+    const d = await gapRow(stop, null, plain);
+    assert.equal(d.title, 'Your turn: answer 1 gap', wording);
+    assert.equal(d.main.label, 'Add 1 fix run, then check again', wording);
+  }
+});
+
+test('D5: the gaps description posts nothing of its own: main names the stop\'s one answer option', async () => {
+  const stop = rowStop(1);
+  const d = await gapRow(stop, null, false);
+  assert.deepEqual(stop.options.find((o) => o.value === d.main.value)?.payload, { decision: 'answer' });
+});
+
+test('verifierStoppedStop: only a halted Verifier check is a stop, with the one resume option', () => {
+  assert.equal(typeof V.verifierStoppedStop, 'function', 'verifier.mjs exports verifierStoppedStop');
+  assert.deepEqual(V.verifierStoppedStop({ state: 'halted', pipelineId: 'pv' }),
+    { reason: 'verifier-stopped', run: null, node: 'n_verify', options: [{ value: 'resume' }] });
+  for (const verify of [null, undefined, {}, ...V.VERIFY_VIEW_STATES.filter((s) => s !== 'halted').map((state) => ({ state }))]) {
+    assert.equal(V.verifierStoppedStop(verify), null, JSON.stringify(verify));
+  }
+});
+
+test('D7 Verifier stopped: title, body, main, Then and no other button, the same in both wordings', async () => {
+  assert.equal(typeof V.verifierStoppedStop, 'function', 'verifier.mjs exports verifierStoppedStop');
+  const { describeStop } = await stopWords();
+  const stop = V.verifierStoppedStop({ state: 'halted', pipelineId: 'pv' });
+  for (const [wording, plain] of WORDINGS) {
+    assert.deepEqual(describeStop(stop, { plain }), {
+      key: 'verifier-stopped',
+      title: 'Your turn: the Verifier stopped',
+      body: 'The check did not finish. Nothing is added or shipped until it runs again.',
+      main: { label: 'Run the Verifier check again', value: 'resume' },
+      then: 'a fresh check starts.',
+      other: null,
+      offReason: null,
+    }, wording);
+  }
+});
+
+test('VERIFIER_DESCRIBERS: the two Verifier rows, gaps then stopped, and the registry reads them', async () => {
+  assert.ok(Array.isArray(V.VERIFIER_DESCRIBERS), 'verifier.mjs exports VERIFIER_DESCRIBERS');
+  assert.deepEqual(V.VERIFIER_DESCRIBERS.map(([key]) => key), ['verifier-gaps', 'verifier-stopped']);
+  const { STOP_DESCRIBERS } = await stopWords();
+  for (const [key, entry] of V.VERIFIER_DESCRIBERS) assert.equal(STOP_DESCRIBERS.get(key), entry, key);
+});
+
+// ── Slice 16 (D16, R-arch-5): the Decisions line of each Fix now answer ──────────────────────────────────────────
+const NOTE_BY = { by: 'ann', at: '2026-11-27T14:02:00.000Z' };
+const HOSTILE = '<img src=x onerror=alert(1)>';
+const notedCheck = (noteAnswers, over = {}) => ({ round: 1, state: 'clean', gapRuns: [],
+  result: { held: ['R-po-1'], gaps: [], findings: [{ id: 'note-1', text: HOSTILE }, { id: 'note-2', text: 'the export has no retry' }] },
+  ...(noteAnswers ? { noteAnswers } : {}), ...over });
+const noteLines = (verify) => V.verifyLogEntries(verify).filter((e) => e.key.includes('-note-'));
+
+test('s16 verifyLogEntries: a Fix now note with run 13 reads "Note 1 → Fix run 13 added · decided by you", after the check\'s receipt', () => {
+  const verify = { checks: [notedCheck({ 'note-1': { answer: 'fix', ...NOTE_BY, run: 13 } })] };
+  const [receipt] = verifyLines(verify);
+  assert.deepEqual(V.verifyLogEntries(verify), [
+    { key: 'verify-0', text: receipt },
+    { key: 'verify-0-note-1', text: 'Note 1 → Fix run 13 added · decided by you' },
+  ]);
+});
+
+test('s16 verifyLogEntries: a Fix now note with no run reads "Fix run to add", numbered by its position in the check', () => {
+  assert.deepEqual(noteLines({ checks: [notedCheck({ 'note-2': { answer: 'fix', ...NOTE_BY } })] }),
+    [{ key: 'verify-0-note-2', text: 'Note 2 → Fix run to add · decided by you' }]);
+});
+
+test('s16 verifyLogEntries: the note lines follow the check\'s gap lines, and each check keeps its own', () => {
+  const gapped = { round: 1, state: 'gaps', result: { held: [], gaps: [gapOf('R-po-1')], findings: [{ id: 'note-1', text: 'x' }] },
+    gapRuns: [6], answers: [FIX('R-po-1')], gapRunOf: { 'R-po-1': 6 }, answeredBy: { 'R-po-1': 'you' },
+    noteAnswers: { 'note-1': { answer: 'fix', ...NOTE_BY, run: 7 } } };
+  const verify = { checks: [gapped, notedCheck({ 'note-1': { answer: 'fix', ...NOTE_BY, run: 13 } }, { round: 2 })] };
+  assert.deepEqual(V.verifyLogEntries(verify).map((e) => e.key),
+    ['verify-0', 'verify-0-R-po-1', 'verify-0-note-1', 'verify-1', 'verify-1-note-1']);
+});
+
+test('s16, s17 verifyLogEntries: Later adds its line; a check without answers and an answer for a note the check lacks add none; no line holds the note text', () => {
+  // Slice 17 (D17) changed this on purpose: Later now has a Decisions line.
+  assert.deepEqual(noteLines({ checks: [notedCheck({ 'note-1': { answer: 'later', ...NOTE_BY } })] }),
+    [{ key: 'verify-0-note-1', text: 'Note 1 → Follow-up · decided by you' }]);
+  assert.deepEqual(noteLines({ checks: [notedCheck(null)] }), []);
+  assert.deepEqual(noteLines({ checks: [notedCheck({ 'note-9': { answer: 'fix', ...NOTE_BY, run: 3 } })] }), []);
+  const lines = V.verifyLogEntries({ checks: [notedCheck({ 'note-1': { answer: 'fix', ...NOTE_BY, run: 13 } })] });
+  assert.equal(lines.length, 2, 'the receipt and the note line');
+  assert.equal(lines.some((e) => e.text.includes('<img')), false);
+});
+
+test('s16 verifyLogEntries (D16): the stored answer is logged whatever the flag: a feature keeps its record when it is turned off', () => {
+  const verify = { checks: [notedCheck({ 'note-1': { answer: 'fix', ...NOTE_BY, run: 13 } })] };
+  const saved = process.env.WORCA_FLAGS;
+  try {
+    for (const flags of ['shaperSmallRuns', '']) {
+      process.env.WORCA_FLAGS = flags;
+      assert.deepEqual(noteLines(verify).map((e) => e.text), ['Note 1 → Fix run 13 added · decided by you'], `flags "${flags}"`);
+    }
+  } finally { if (saved === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = saved; }
+});
+
+// ── Slice 17 (R-po-6, D17, R-qa-14): one Decisions line per answered note: Later always, Accept behind an option ──────
+test('s17 R-qa-14: Later is logged whatever the option; Accept only with noteAnswers: true', () => {
+  const verify = { checks: [notedCheck({ 'note-2': { answer: 'later', ...NOTE_BY } }, { acks: { 'note-1': NOTE_BY } })] };
+  const later = { key: 'verify-0-note-2', text: 'Note 2 → Follow-up · decided by you' };
+  assert.deepEqual(noteLines(verify), [later]);
+  for (const noteAnswers of [false, undefined, 'true', 1]) {
+    assert.deepEqual(V.verifyLogEntries(verify, { noteAnswers }).filter((e) => e.key.includes('-note-')), [later], String(noteAnswers));
+  }
+  assert.deepEqual(V.verifyLogEntries(verify, { noteAnswers: true }).filter((e) => e.key.includes('-note-')),
+    [{ key: 'verify-0-note-1', text: 'Note 1 → Accepted · decided by you' }, later]);
+});
+
+test('s17: an acknowledged note of a check with no other answer is logged with noteAnswers: true', () => {
+  const verify = { checks: [notedCheck(null, { acks: { 'note-2': NOTE_BY } })] };
+  assert.deepEqual(noteLines(verify), [], 'without the option the log is as before');
+  assert.deepEqual(V.verifyLogEntries(verify, { noteAnswers: true }).map((e) => e.text).slice(1), ['Note 2 → Accepted · decided by you']);
+});
+
+test('s17: one line per note, in note order, holding no note text', () => {
+  const findings = [1, 2, 3, 4].map((n) => ({ id: `note-${n}`, text: n === 1 ? HOSTILE : `note text ${n}` }));
+  const verify = { checks: [{ round: 1, state: 'clean', gapRuns: [], result: { held: [], gaps: [], findings },
+    acks: { 'note-3': NOTE_BY },
+    noteAnswers: { 'note-4': { answer: 'fix', ...NOTE_BY }, 'note-1': { answer: 'later', ...NOTE_BY },
+      'note-2': { answer: 'fix', ...NOTE_BY, run: 13 } } }] };
+  const lines = V.verifyLogEntries(verify, { noteAnswers: true });
+  assert.deepEqual(lines.map((e) => e.text).slice(1), [
+    'Note 1 → Follow-up · decided by you',
+    'Note 2 → Fix run 13 added · decided by you',
+    'Note 3 → Accepted · decided by you',
+    'Note 4 → Fix run to add · decided by you',
+  ]);
+  assert.deepEqual(lines.map((e) => e.key), ['verify-0', 'verify-0-note-1', 'verify-0-note-2', 'verify-0-note-3', 'verify-0-note-4']);
+  assert.equal(lines.some((e) => e.text.includes('<img') || e.text.includes('note text')), false);
+});

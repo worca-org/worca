@@ -57,8 +57,10 @@ test('the pages: 1280 in both themes and 375 in light; the run page, the feature
   assert.match(s, /`#feature\/\$\{fx\.id\}`, '\.plan-checks', 'run-no-thread'/, 'and of one it did not');
   assert.match(s, /s\.links\.length === 1 && s\.links\[0\] === href/);
   assert.match(s, /s\.controls === 0 && s\.findings === 1/);
-  assert.match(s, /JSON\.stringify\(p\.heads\) === JSON\.stringify\(\[PQ2\.stop\.head\]\)/, 'one visible head');
-  assert.match(s, /JSON\.stringify\(p\.primaries\) === '\["Re-plan"\]'/, 'one primary');
+  // The failed plan check is drawn from the shared description: its title heads the page, its main button is the primary.
+  assert.match(s, /\.gpage-question\[data-stop\] \.stopa-main/, 'it waits for the stop\'s main button, not a tile');
+  assert.match(s, /JSON\.stringify\(p\.heads\) === JSON\.stringify\(\["Your turn: run 2's plan failed 5 of 8 checks"\]\)/, 'one visible head');
+  assert.match(s, /JSON\.stringify\(p\.primaries\) === '\["Re-plan run 2 for the 5 failed checks"\]'/, 'one primary');
   assert.match(s, /Plan ready for your approval/);
   assert.match(s, /p\.bar\.length === 0/);
   assert.match(s, /\/\^Re-plan\/\.test\(x\)/, 'no Re-plan in the ⋯');
@@ -67,7 +69,7 @@ test('the pages: 1280 in both themes and 375 in light; the run page, the feature
   assert.match(s, /c\.text === 'Create 2 PRs' && c\.disabled/);
   assert.match(s, /the reason is on the page/);
   assert.match(s, /state: 'clean', head: \{ index: 2, pipelineId: 'ad000002' \}/, 'the finished feature has passed its Verifier check');
-  assert.match(s, /t === '2 · 1 met · 1 dropped'/);
+  assert.match(s, /t === '2 · 1 met · 1 dropped · 0 open'/);
   assert.match(s, /s\.line === 'none' && s\.bg === 'rgba\(0, 0, 0, 0\)'/, 'Show is a quiet button');
 });
 

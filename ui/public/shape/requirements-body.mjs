@@ -15,6 +15,11 @@ import { criterionPerspective } from '../../../src/shared/shape/requirements.mjs
 import { CONFIRM_ROLES, roleOfPerspective, perspectiveOfRole } from '../../../src/shared/shape/feature-record.mjs';
 import { roleSummaries, countsText } from '../../../src/shared/shape/role-review.mjs';
 import { buildRequirementRoleFolds } from './role-rows.mjs';
+import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
+import { requirementsStepStop } from '../../../src/shared/shape/step-stops.mjs';
+import { screenRequirements } from '../../../src/shared/shape/prototype.mjs';
+import { renderStopActions } from './stop-anatomy.mjs';
+import { flagOn } from '../flags.mjs';
 
 const BLOCKING = new Set(['critical', 'major']);
 const RELEASE = Object.freeze({ key: 'release', label: 'Release' });
@@ -54,7 +59,7 @@ const wordsOfItem = (it) => {
 /** The criteria check as one row per id, merged before anything is counted: criteriaCheck emits a passing and a failing
  *  item for a repeated id. `{ rows: [{ id, text, pass, detail, persona }], agreed, failing }`; an id the requirements
  *  lost has no text of its own, so its id is its label; an item with no id keeps its label and belongs to no persona. */
-function agreedModel(criteria) {
+export function agreedModel(criteria) {
   const items = criteria && Array.isArray(criteria.items) ? criteria.items : [];
   const texts = new Map((criteria && Array.isArray(criteria.criteria) ? criteria.criteria : []).map((c) => [c.id, c.text]));
   const rows = [];
@@ -162,7 +167,10 @@ export function renderRequirementsBody(panel, pq, deps) {
     err.hidden = !msgs.length;
   };
 
-  panel.appendChild(stepHead(doc, deps.title, deps.chip));
+  // Slice 9 (D7): a marked run with the flag on (`describe`) draws its head and foot from the shared description; the
+  // error and "nothing written" cards keep today's.
+  const described = deps.describe === true && !error && (agreed > 0 || failing > 0);
+  const head = panel.appendChild(stepHead(doc, deps.title, deps.chip));
   const sub = h('div', 'plan-sub');
   if (!error) body.appendChild(sub);
   const count = decisions.length;
@@ -190,7 +198,7 @@ export function renderRequirementsBody(panel, pq, deps) {
     line.appendChild(h('span', 'el-t', 'No requirements were written.'));
     body.appendChild(line);
   } else if (smallRuns) {
-    roleFolds = buildRequirementRoleFolds(doc, roleFoldGroups(criteria, plan, decisions, lead));
+    roleFolds = buildRequirementRoleFolds(doc, roleFoldGroups(criteria, plan, decisions, lead), { roleIcons: flagOn('shaperSmallRuns', doc) });
     roleFolds.setPlain(plainLead(lead));
     body.appendChild(roleFolds.el);
   } else {
@@ -222,14 +230,50 @@ export function renderRequirementsBody(panel, pq, deps) {
   } }) : null;
   if (typed) { typed.row.hidden = true; body.appendChild(typed.row); }
 
+  // Slice 9: the reason Agree is off, the same words on today's note and on the described row's tooltip.
+  const hint = typed ? ': ask for changes' : '';
+  // Small runs B3 (D20): when every failing row lacks only its example, the reason says so, on one visible line.
+  const failingItems = (criteria && Array.isArray(criteria.items) ? criteria.items : []).filter((i) => !i.pass);
+  const noExample = smallRuns && failingItems.length > 0 && failingItems.every((i) => i.code === 'no-example') ? failingItems.length : 0;
+  const reason = !agreed && !failing ? `Nothing to agree yet${hint}`
+    : noExample ? `${noExample === 1 ? '1 requirement has' : `${noExample} requirements have`} no example yet${hint}`
+      : failing ? `${failing} to fix${hint}` : '';
+  const primaryChanged = () => panel.dispatchEvent(new doc.defaultView.CustomEvent('step-primary', { bubbles: true }));
+  if (described) {
+    let waiting = decisions.length > 0;            // the decisions are not on screen yet
+    const prototypeNext = screenRequirements(criteria && criteria.criteria).length > 0 && flagOn('design', doc);
+    let row = null;
+    const paintRow = () => {
+      const desc = describeStop(requirementsStepStop({ agreed, failing, revisable: !!typed, prototypeNext,
+        agreeOff: reason || (waiting ? 'Loading your role…' : ''), waiting }), { plain: deps.plain === true });
+      head.querySelector('.ask-mcard-title').textContent = desc.title;
+      const answer = (part) => () => { if (part && part.value === 'approve') send({ decision: 'approve', decisions: picks() }); };
+      const next = renderStopActions(doc, desc, { onMain: answer(desc.main), onOther: answer(desc.other) });
+      next.classList.add('qpanel-foot');
+      for (const [sel, part] of [['.stopa-main', desc.main], ['.stopa-other', desc.other]]) {
+        const b = part && next.querySelector(sel);
+        if (!b) continue;
+        b.classList.add(part.value === 'approve' ? 'plan-approve' : 'plan-ask-changes');
+        // Open, the field takes over: the row hides, so Send changes is the only primary; Cancel brings it back.
+        if (part.value === 'revise' && typed) {
+          swapOpen(b, typed.row, typed.cancel, () => { row.hidden = true; typed.typed.focus(); primaryChanged(); }, () => { row.hidden = false; primaryChanged(); });
+          // A repaint while the field is open keeps it open (as the Split's paintDescribed does).
+          if (!typed.row.hidden) { next.hidden = true; b.hidden = true; b.setAttribute('aria-expanded', 'true'); }
+        }
+      }
+      if (row) row.replaceWith(next); else body.append(err, next);
+      row = next;
+    };
+    paintRow();
+    decisionsShown = () => { waiting = false; paintRow(); primaryChanged(); };
+  }
   const foot = h('div', 'qpanel-foot plan-actions');
   const note = h('span', 'qanswered');
   note.id = `shape-reqs-note-${++whySeq}`;
   // Open, the field takes over: the foot hides, so Send changes is the only primary. While a requirement fails, Ask for
   // changes is the way on, so it is the primary and Agree and plan a plain button.
   // The host's bar mirrors the foot's primary, so each change tells it (step-primary).
-  const primaryChanged = () => panel.dispatchEvent(new doc.defaultView.CustomEvent('step-primary', { bubbles: true }));
-  if (typed) {
+  if (typed && !described) {
     foot.appendChild(swapOpen(btn(`${failing ? 'btn-primary' : 'btn-quiet'} plan-ask-changes`, 'Ask for changes'), typed.row, typed.cancel,
       () => { foot.hidden = true; typed.typed.focus(); primaryChanged(); }, () => { foot.hidden = false; primaryChanged(); }));
   }
@@ -238,15 +282,8 @@ export function renderRequirementsBody(panel, pq, deps) {
     const retry = btn('btn-primary plan-retry', 'Try again');
     retry.addEventListener('click', (e) => { e.stopPropagation(); send({ decision: 'retry' }); });
     foot.appendChild(retry);
-  } else {
+  } else if (!described) {               // described: Agree is a button of the row above
     agree = btn(`${failing ? '' : 'btn-primary '}plan-approve`, smallRuns ? 'Agree requirements' : 'Agree and plan');
-    const hint = typed ? ': ask for changes' : '';
-    // Small runs B3 (D20): when every failing row lacks only its example, the reason says so, on one visible line.
-    const failingItems = (criteria && Array.isArray(criteria.items) ? criteria.items : []).filter((i) => !i.pass);
-    const noExample = smallRuns && failingItems.length > 0 && failingItems.every((i) => i.code === 'no-example') ? failingItems.length : 0;
-    const reason = !agreed && !failing ? `Nothing to agree yet${hint}`
-      : noExample ? `${noExample === 1 ? '1 requirement has' : `${noExample} requirements have`} no example yet${hint}`
-        : failing ? `${failing} to fix${hint}` : '';
     // aria-disabled, not disabled: it stays in the tab order, keeps its words, and setPanelBusy cannot re-enable it
     let waiting = decisions.length > 0;            // the decisions are not on screen yet
     const syncAgree = () => {
@@ -267,7 +304,7 @@ export function renderRequirementsBody(panel, pq, deps) {
     syncAgree();
   }
   if (note.textContent) foot.insertBefore(note, foot.firstChild);
-  body.append(err, foot);
+  if (!described) body.append(err, foot);
   panel.appendChild(body);
   primaryChanged();
   panel.__plan = { setErrors };

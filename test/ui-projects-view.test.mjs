@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { lastToast, toastTitles, cardAlertOf } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { assertRunIcon } from './helpers/run-icon.mjs';
 import { backdropClick, dragOut, pressEscape, discardPrompt, discardChanges } from './helpers/popups.mjs';
 
 // The one fake socket of the shared app (below): a frame sent through `WSStub.last._listeners.message` reaches the app.
@@ -1429,4 +1430,18 @@ test('E10: the Overview line "Your team shares memory for this repository" — a
   assert.equal(line(), null);
   await projectsChanged();
   assert.equal(line(), null, 'Not now holds');
+});
+
+test('a project with no runs: the header\'s New run and the Overview\'s "Start one" lead with the run icon', async () => {
+  // A project of its own: the shared app keeps the history rows earlier tests loaded.
+  const gamma = { name: 'gamma', path: '/Users/me/dev/gamma', exists: true, key: 'gamma-00000003' };
+  const { window } = await boot({
+    fetchHandler: (u) => (u.includes('/api/projects')
+      ? Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: [...PROJECTS, gamma] }) })
+      : null),
+  });
+  await goHash(window, 'projects/gamma-00000003');
+  const detail = window.document.querySelector('#proj-detail');
+  assertRunIcon(detail.querySelector('.pd-new'), 'New run');
+  assertRunIcon(detail.querySelector('.pd-ov-start'), 'Start one');
 });

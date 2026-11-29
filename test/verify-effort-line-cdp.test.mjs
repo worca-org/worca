@@ -1,0 +1,71 @@
+// The Effort line's real-browser proof (R-qa-4) is a CDP script that needs Chrome, so it is not part of `npm test`.
+// This needle test pins what the script proves, so a change that drops a state, a theme, a width, a measure or the cap
+// fails.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+
+const FILE = new URL('../tools/verify-effort-line-cdp.mjs', import.meta.url);
+const source = () => {
+  assert.ok(existsSync(FILE), 'tools/verify-effort-line-cdp.mjs exists');
+  return readFileSync(FILE, 'utf8');
+};
+
+test('it shoots the eight states in light and dark, at 1280px and 360px, with the real painters', () => {
+  const src = source();
+  for (const state of ['worca-pick', 'balanced', 'lean', 'no-estimate', 'no-pick', 'narrow', 'read-only', 'read-only-narrow']) {
+    assert.match(src, new RegExp(`['"\`]${state}['"\`]`), `state ${state}`);
+  }
+  assert.match(src, /\[\s*'light',\s*'dark'\s*\]/);
+  assert.match(src, /\b360\b/);
+  assert.match(src, /\b1280\b/);
+  assert.match(src, /renderCareStart/);
+  assert.match(src, /renderEffortLine/);
+});
+
+test('one live mock run waits at the Start card, presses Left, starts, and reads the stored level', () => {
+  const src = source();
+  assert.match(src, /\/api\/run\b/);
+  assert.match(src, /wf_shape/);
+  assert.match(src, /care-1|care-start|kind[^\n]{0,12}['"]care['"]/, 'it waits for the Start ask');
+  assert.match(src, /ArrowLeft/);
+  assert.match(src, /Start requirements|care-go/);
+});
+
+test('it measures the arrows, the line\'s height and the 360px fit, and reads the accessibility tree', () => {
+  const src = source();
+  assert.match(src, /effort-arrow/);
+  assert.match(src, /effort-stretch/);
+  assert.match(src, /<=\s*1\b/, 'an arrow\'s centre within 1px of its stretch\'s centre');
+  assert.match(src, /height/);
+  assert.match(src, /scrollWidth/);
+  assert.match(src, /clientWidth/);
+  assert.match(src, /Accessibility\.getPartialAXTree/);
+  assert.match(src, /ArrowRight/);
+  assert.match(src, /['"`]Tab['"`]/);
+});
+
+test('it writes the PNGs, the measures and the proof against the start stills into SHOTS_DIR', () => {
+  const src = source();
+  assert.match(src, /SHOTS_DIR/);
+  assert.match(src, /effort-line-measure\.json/);
+  assert.match(src, /effort-line-proof\.md/);
+  assert.match(src, /B-effort-start-/);
+  assert.match(src, /in A.H, matches/);
+  assert.match(src, /outside A.H, today/);
+});
+
+test('it runs sandboxed: a temp HOME and WORCA_HOME, the mock engine and the flag, its own port, the cap, "incomplete" first', () => {
+  const src = source();
+  assert.match(src, /mkdtemp/);
+  assert.match(src, /process\.env\.HOME\s*=/);
+  assert.match(src, /WORCA_HOME/);
+  assert.match(src, /WORCA_MOCK\s*=\s*'1'/);
+  assert.match(src, /WORCA_FLAGS\s*=\s*'shaperSmallRuns'/);
+  assert.match(src, /VERIFY_PORT/);
+  assert.match(src, /30 \* 60 \* 1000/);
+  assert.match(src, /incomplete/);
+  // It never binds the inherited PORT (the host app's) nor a fixed Chrome debugging port.
+  assert.doesNotMatch(src, /process\.env\.PORT\b/);
+  assert.match(src, /'--remote-debugging-port=0'/);
+});

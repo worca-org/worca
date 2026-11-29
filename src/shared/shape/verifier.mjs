@@ -5,6 +5,7 @@
 // and the card read it.
 import { oneLineText, CHANGE_TEXT_MAX, normalizeChange } from './req-change.mjs';
 import { reasonLine, CONFIRM_REASON_MAX } from './ship-ledger.mjs';
+import { noteAnswerOf, noteOutcome } from './note-answers.mjs';
 
 /** The stored states of one check (`outline.verify.checks[].state`). */
 export const VERIFY_STATES = Object.freeze(['verifying', 'gaps', 'clean', 'accepted']);
@@ -312,7 +313,8 @@ function gapAnswerLine(a, run, by) {
 
 /** Slice 10 (D8): the card log's Verifier entries. Every verifyLines receipt at key `verify-N` (N = its index), and after
  *  the receipt of a check with `answeredBy`, one line per answered gap at `verify-N-ID`. A gap whose `answeredBy` value
- *  is unknown gets no line. */
+ *  is unknown gets no line. Slice 16 (D16): then one line per Fix now note at `verify-N-ID` (the note id); slice 17 (D17):
+ *  Later notes too, and accepted ones only with `opts.noteAnswers === true`. */
 export function verifyLogEntries(verify, opts = {}) {
   const out = [];
   let n = 0;
@@ -323,13 +325,34 @@ export function verifyLogEntries(verify, opts = {}) {
     n += 1;
     out.push({ key, text });
     const by = c.answeredBy && typeof c.answeredBy === 'object' ? c.answeredBy : null;
-    if (!by) continue;
-    const runOf = c.gapRunOf && typeof c.gapRunOf === 'object' ? c.gapRunOf : {};
-    for (const a of Array.isArray(c.answers) ? c.answers : []) {
-      if (!a || typeof a.id !== 'string' || !Object.hasOwn(by, a.id) || !Object.hasOwn(ANSWERED_BY_WORDS, by[a.id])) continue;
-      out.push({ key: `${key}-${a.id}`, text: gapAnswerLine(a, runOf[a.id], by[a.id]) });
+    if (by) {
+      const runOf = c.gapRunOf && typeof c.gapRunOf === 'object' ? c.gapRunOf : {};
+      for (const a of Array.isArray(c.answers) ? c.answers : []) {
+        if (!a || typeof a.id !== 'string' || !Object.hasOwn(by, a.id) || !Object.hasOwn(ANSWERED_BY_WORDS, by[a.id])) continue;
+        out.push({ key: `${key}-${a.id}`, text: gapAnswerLine(a, runOf[a.id], by[a.id]) });
+      }
     }
+    out.push(...noteAnswerEntries(c, key, { accept: opts.noteAnswers === true }));
   }
+  return out;
+}
+
+/** Slices 16 and 17 (D16, D17): after a check's gap lines, one line per answered note of that check, by its 1-based
+ *  position, in note order, with its current answer's outcome (noteOutcome): `Note 1 → Fix run 13 added · decided by you`,
+ *  `Note 1 → Fix run to add · …`, `Note 2 → Follow-up · …`, and with `accept` `Note 3 → Accepted · …`. Only the position
+ *  and the run number enter the line, never the note's text. Fix now and Later are not gated on the flag: only the flag's
+ *  routes write `noteAnswers`. */
+function noteAnswerEntries(c, key, { accept = false } = {}) {
+  const notes = c.result && Array.isArray(c.result.findings) ? c.result.findings : [];
+  const out = [];
+  notes.forEach((n, i) => {
+    if (!n || typeof n.id !== 'string') return;
+    const answer = noteAnswerOf(c, n.id);
+    if (!answer || (answer === 'accept' && !accept)) return;
+    const run = answer === 'fix' ? c.noteAnswers[n.id].run : undefined;
+    const what = noteOutcome({ answer, ...(Number.isInteger(run) ? { run } : {}) });
+    out.push({ key: `${key}-${n.id}`, text: `Note ${i + 1} → ${what} · decided by you` });
+  });
   return out;
 }
 
@@ -385,8 +408,102 @@ export function checkRowDot(state, gaps) {
   return { ...ROW_DOT[s], label: Object.hasOwn(DOT_LABEL, s) && !named ? DOT_LABEL[s] : null };
 }
 
+/** Slice 14 (R-ux-4): the Verifier mark's tones (ui/public/shape/verifier-mark.mjs paints them). */
+export const VERIFIER_MARK_TONES = Object.freeze(['done', 'checking', 'waiting', 'failed', 'other']);
+const MARK_TONE = Object.freeze({ passed: 'done', gaps: 'done', verifying: 'checking', asking: 'waiting', failed: 'failed' });
+/** A check row state's mark tone. A finished round with gaps reads done; paused, stopped and anything unknown are other. */
+export function verifierMarkTone(state) {
+  return Object.hasOwn(MARK_TONE, state) ? MARK_TONE[state] : 'other';
+}
+
+const RUN_ROW_WORD = Object.freeze({ verifying: 'checking', asking: 'waiting for you', paused: 'paused', failed: 'failed', stopped: 'stopped' });
+/** The run-list Verifier row from featureView's `verify` (`{state, word, tone}`), or null when the Verifier is not
+ *  checking, waiting, paused or halted. A halted check splits by its run's status, as checkRowState does. */
+export function verifierRunRowOf(verify, { runStatus = null } = {}) {
+  const v = verify && verify.state;
+  let state = null;
+  if (v === 'verifying' || v === 'asking' || v === 'paused') state = v;
+  else if (v === 'halted') state = runStatus === 'failed' || runStatus === 'error' ? 'failed' : 'stopped';
+  return state ? { state, word: RUN_ROW_WORD[state], tone: verifierMarkTone(state) } : null;
+}
+
 /** A Verifier run's stored title: it starts with `Verifier`, so the run reads as one wherever it shows alone. */
 export function verifierRunTitle(featureTitle, round) {
   const base = `Verifier · ${featureTitle}`;
   return Number.isInteger(round) && round > 0 ? `${base} · round ${round}` : base;
 }
+
+// ── Run 10 (D5, D7): the Verifier's two stops on the shared description (stop-description.mjs spreads
+// VERIFIER_DESCRIBERS into STOP_DESCRIBERS). The gaps' main button follows the per-gap picks and names them; it is off,
+// with the reason, until every pick has the text it needs. A button names an option by `value`, never a payload.
+
+/** The halted Verifier check (featureView.verify) as a stop-shaped input; null for any other state. */
+export function verifierStoppedStop(verify) {
+  if (!verify || verify.state !== 'halted') return null;
+  return { reason: 'verifier-stopped', run: null, node: 'n_verify', options: [{ value: 'resume' }] };
+}
+
+const isBlank = (v) => !String(v || '').trim();
+const GAP_OFF = Object.freeze({ ship: 'Why it can ship as is first', change: 'The requirement as it should read first' });
+const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** One gap's pick: `picks[id]` ({answer, text}), else Worca's pick with no text. */
+function pickOf(stop, picks, id) {
+  const p = picks && typeof picks === 'object' ? picks[id] : null;
+  const answer = p && GAP_ANSWER_VALUES.has(p.answer) ? p.answer : stop.pick;
+  return { answer, text: p && typeof p.text === 'string' ? p.text : '' };
+}
+
+/** The change part of the main label: ids in the technical form, "it" or a count in the plain one. */
+function changePart(ids, plain, mixed) {
+  if (!plain) return `${mixed ? 'change' : 'Change'} ${joinNames(ids)}`;
+  if (ids.length === 1) return mixed ? 'change the requirement' : 'Change it';
+  return `${mixed ? 'change' : 'Change'} ${ids.length} requirements`;
+}
+
+function describeGaps(stop, { plain, picks }) {
+  const gaps = stop.gaps;
+  const chosen = gaps.map((g) => ({ id: g.id, ...pickOf(stop, picks, g.id) }));
+  const ids = (v) => chosen.filter((p) => p.answer === v).map((p) => p.id);
+  const fix = ids('fix').length; const ship = ids('ship').length; const change = ids('change');
+  const lacking = chosen.find((p) => (p.answer === 'ship' || p.answer === 'change') && isBlank(p.text));
+  const offReason = lacking ? GAP_OFF[lacking.answer] : null;
+  const runs = fix > 0 || change.length > 0;
+  let label;
+  if (!runs) label = `Ship with ${plural(ship, 'gap')}`;
+  else {
+    const parts = [
+      fix ? `add ${plural(fix, 'fix run')}` : '',
+      ship ? `ship ${plural(ship, 'gap')}` : '',
+      change.length ? changePart(change, plain, true) : '',
+    ].filter(Boolean);
+    label = parts.length === 1 && change.length ? `${changePart(change, plain, false)}, then check again`
+      : `${capital(parts.join(', '))}, then check again`;
+  }
+  const listed = ship === 1 ? 'the gap is listed at Ship with your reason' : 'the gaps are listed at Ship with your reasons';
+  let then;
+  if (!runs) then = `${listed}. Nothing starts.`;
+  else {
+    const clauses = [
+      fix ? (fix === 1 ? 'the fix run starts without asking' : 'the fix runs start without asking') : '',
+      change.length ? (change.length === 1 ? 'a change run builds the new text' : `${change.length} change runs build the new texts`) : '',
+    ].filter(Boolean);
+    then = `${clauses.join(', ')}; the Verifier checks again.${ship ? ` ${capital(listed)}.` : ''}`;
+  }
+  return {
+    key: 'verifier-gaps', title: `Your turn: answer ${plural(gaps.length, 'gap')}`, body: stop.text ?? null,
+    main: { label, value: 'answer' }, then: offReason ? null : then, other: null, offReason,
+  };
+}
+
+const describeVerifierStopped = () => ({
+  key: 'verifier-stopped', title: 'Your turn: the Verifier stopped',
+  body: 'The check did not finish. Nothing is added or shipped until it runs again.',
+  main: { label: 'Run the Verifier check again', value: 'resume' }, then: 'a fresh check starts.', other: null, offReason: null,
+});
+
+/** The registry entries stop-description.mjs spreads into STOP_DESCRIBERS, after the stopped run. */
+export const VERIFIER_DESCRIBERS = [
+  ['verifier-gaps', { match: (stop) => stop.node === 'n_verify' && stop.form === 'gaps' && Array.isArray(stop.gaps), describe: describeGaps }],
+  ['verifier-stopped', { match: (stop) => stop.reason === 'verifier-stopped', describe: describeVerifierStopped }],
+];
