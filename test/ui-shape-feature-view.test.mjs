@@ -8,6 +8,7 @@ import { JSDOM } from 'jsdom';
 import { featureHeadline, renderFeature, renderFeatureRequirements, paintFeatureDecisions } from '../ui/public/shape/feature-view.mjs';
 import * as FeatureView from '../ui/public/shape/feature-view.mjs';
 import { setShipDialogOpener, renderShipCard } from '../ui/public/shape/ship-card.mjs';
+import { checkMark } from '../ui/public/shape/check-row.mjs';
 import { shipLedger, careOutcome } from '../src/shared/shape/ship-ledger.mjs';
 import { requirementStatus } from '../src/shared/shape/req-status.mjs';
 import { featureFocusOf, focusFeatureControl } from '../ui/public/shape/feature-actions.mjs';
@@ -640,4 +641,158 @@ test('s9: Acknowledge on the feature page posts the note and the check to /ackno
   const create = q(el, '.stopa-main[data-act="ship-create"]');
   assert.ok(create, 'Create PR in the stop anatomy');
   assert.deepEqual([create.hasAttribute('disabled'), create.getAttribute('aria-disabled')], [false, null]);
+});
+
+// ── Run 13 (R-ux-3, brief F5 and F6): the Requirements tab on the Ship card's grid, with the role icons. Flag on, a row
+// ends with the run link then the state word as two parts (no dot), and a waiting row names no role: the icon does. ────
+const flagged = (fn) => {
+  doc.documentElement.dataset.flags = 'shaperSmallRuns';
+  try { return fn(); } finally { delete doc.documentElement.dataset.flags; }
+};
+const gridReqs = (f = d3Feature(), opts = {}) => flagged(() => {
+  const el = renderFeatureRequirements(doc, f, { runHref, ...opts });
+  doc.body.replaceChildren(el);
+  return el;
+});
+const headOf = (el, role) => el.querySelector(`.shape-role-fold-head[data-role="${role}"]`);
+const noteOf = (el, id) => el.querySelector(`[data-key="${id}"] .plan-check-detail`);
+const R_ID = /R-[a-z]+-\d+/;
+/** Compliance with 3 requirements run 1 met and one waiting for you; Design with 3, all met (the F-requirements-tab still). */
+const tabFeature = () => {
+  const agreed = [{ id: 'R-ux-1', text: 'The editor shows a preview' }, { id: 'R-ux-2', text: 'Emails read well on phones' }, { id: 'R-ux-3', text: 'The preview shows both themes' },
+    { id: 'R-comp-1', text: 'Consent is recorded' }, { id: 'R-comp-2', text: 'Send records are deleted' }, { id: 'R-comp-3', text: 'Every email has an unsubscribe' },
+    { id: 'R-comp-4', text: 'A signed agreement is on file' }];
+  const kinds = agreed.map((r) => (r.id === 'R-comp-4' ? { id: r.id, kind: 'confirmed', role: 'compliance' } : { id: r.id, kind: 'owned', run: 1 }));
+  const sr = shipLedger({ agreed, kinds, acceptance: [], runs: [{ index: 1, state: 'done' }] });
+  return feature({ id: 'f_tab', requirementKinds: kinds, ship: { ready: true, mode: null, smallRuns: { ...sr, care: d3Feature().ship.smallRuns.care, base: 'main', order: [] } } });
+};
+
+test('s13: an all-met Design fold starts shut and reads 3 · 3 met · 0 open with the tick', () => {
+  const el = gridReqs(tabFeature());
+  const head = headOf(el, 'design');
+  assert.equal(head.getAttribute('aria-expanded'), 'false', 'all met: shut');
+  assert.equal(head.parentElement.querySelector('.plan-checks').hidden, true);
+  assert.equal(head.querySelector('.plan-fold-text').textContent, '3 · 3 met · 0 open');
+  const mark = head.querySelector(':scope > .plan-check-mark');
+  assert.ok(mark.classList.contains('ok'), mark.className);
+  assert.equal(mark.innerHTML, checkMark(doc, 'check').innerHTML, 'the tick');
+});
+
+test('s13: a fold with one open row starts open and reads 4 · 3 met · 1 open; its rows are mark · empty icon · id · text · note at the end', () => {
+  const el = gridReqs(tabFeature());
+  assert.ok(el.classList.contains('is-grid'), el.className);
+  assert.equal(el.classList.contains('is-plain'), false, 'technical');
+  const head = headOf(el, 'compliance');
+  assert.equal(head.getAttribute('aria-expanded'), 'true');
+  assert.equal(head.querySelector('.plan-fold-text').textContent, '4 · 3 met · 1 open');
+  assert.ok(head.querySelector(':scope > .plan-check-mark').classList.contains('is-wait'), 'the grey ring');
+  const rows = [...head.parentElement.querySelectorAll('.plan-checks > .plan-check-row')];
+  assert.equal(rows.length, 4);
+  for (const row of rows) {
+    assert.deepEqual([...row.children].map((c) => c.classList[0]),
+      ['plan-check-mark', 'plan-check-icon', 'plan-check-id', 'plan-check-text', 'plan-check-detail'], row.dataset.key);
+    const ic = row.querySelector('.plan-check-icon');
+    assert.deepEqual([ic.getAttribute('aria-hidden'), ic.hasAttribute('role'), ic.childNodes.length], ['true', false, 0], 'an empty icon column');
+    assert.equal(row.querySelector('.plan-check-id').textContent, row.dataset.key);
+    assert.deepEqual([...row.querySelector('.plan-check-text').children].map((c) => c.className), ['plan-check-label']);
+  }
+});
+
+test('s13: a tab row ends with the run link then the state word, two parts with no dot', () => {
+  const el = gridReqs(d3Feature());
+  assert.deepEqual([...el.querySelectorAll('.plan-check-detail')].map((n) => n.textContent),
+    ['run 2 met', 'run 3 being built', 'run 4 to do', 'run 2 changed · run 5 builds it', 'waiting for you to confirm']);
+  const a = noteOf(el, 'R-po-1').querySelector('a.rd-fact-link');
+  assert.deepEqual([a.textContent, a.getAttribute('href')], ['run 2', '#running/r2'], 'the link is the run alone');
+  assert.equal(noteOf(el, 'R-po-1').firstElementChild, a, 'the link first');
+  assert.equal(noteOf(el, 'R-po-3').querySelector('a'), null, 'run 4 has no page yet');
+  for (const n of el.querySelectorAll('.plan-check-detail')) {
+    assert.equal(n.parentElement.className.split(' ')[0], 'plan-check-row', 'the note is the row\'s own cell');
+    assert.equal(n.parentElement.lastElementChild, n);
+  }
+});
+
+test('s13: a waiting row reads waiting for you to confirm, with no role: the fold\'s icon names it', () => {
+  const el = gridReqs(tabFeature());
+  assert.equal(noteOf(el, 'R-comp-4').textContent, 'waiting for you to confirm');
+  assert.equal(noteOf(el, 'R-comp-4').querySelector('a'), null, 'a confirmed row has no run link');
+});
+
+test('s13: every fold head\'s icon is named by its role; there is no letter box', () => {
+  const el = gridReqs(tabFeature());
+  assert.equal(el.querySelector('.shape-role-fold-ic'), null);
+  const heads = [...el.querySelectorAll('.shape-role-fold-head')];
+  assert.deepEqual(heads.map((x) => x.dataset.role), ['design', 'compliance']);
+  heads.forEach((head, i) => {
+    const name = ['Design', 'Compliance'][i];
+    const ic = head.querySelector(':scope > .plan-check-icon[role="img"]');
+    assert.ok(ic, `${name}: an icon`);
+    assert.deepEqual([ic.getAttribute('aria-label'), ic.getAttribute('title')], [name, name]);
+    assert.equal(head.querySelector('.shape-role-fold-name > :first-child').textContent, name);
+    assert.ok(ic.querySelector('svg'));
+  });
+});
+
+test('s13: a Release requirement\'s fold has an icon named Release', () => {
+  const agreed = [{ id: 'R-rel-1', text: 'It ships behind a flag' }];
+  const kinds = [{ id: 'R-rel-1', kind: 'owned', run: 1 }];
+  const sr = shipLedger({ agreed, kinds, acceptance: [], runs: [{ index: 1, state: 'done' }] });
+  const el = gridReqs(feature({ id: 'f_rel', requirementKinds: kinds, ship: { ready: true, mode: null, smallRuns: { ...sr, care: d3Feature().ship.smallRuns.care, base: 'main', order: [] } } }));
+  const ic = headOf(el, 'release').querySelector('.plan-check-icon[role="img"]');
+  assert.ok(ic);
+  assert.equal(ic.getAttribute('aria-label'), 'Release');
+});
+
+test('s13: a Not met or Dropped fold still shows 0 open and starts open', () => {
+  const agreed = [{ id: 'R-comp-1', text: 'A signed copy is kept' }, { id: 'R-comp-2', text: 'Kept in the EU' }];
+  const kinds = agreed.map((r) => ({ id: r.id, kind: 'confirmed', role: 'compliance' }));
+  const headWith = (mark) => {
+    const sr = shipLedger({ agreed, kinds, acceptance: [{ id: 'R-comp-1', mark: 'met' }, { id: 'R-comp-2', mark, reason: 'later' }], runs: [] });
+    const el = gridReqs(feature({ id: 'f_dec', requirementKinds: kinds, ship: { ready: true, mode: null, smallRuns: { ...sr, care: d3Feature().ship.smallRuns.care, base: 'main', order: [] } } }));
+    const head = headOf(el, 'compliance');
+    return [head.querySelector('.plan-fold-text').textContent, head.getAttribute('aria-expanded')];
+  };
+  assert.deepEqual(headWith('dropped'), ['2 · 1 met · 1 dropped · 0 open', 'true']);
+  assert.deepEqual(headWith('not-met'), ['2 · 1 met · 1 not met · 0 open', 'true']);
+});
+
+test('s13: plain wording drops the id column (no .plan-check-id, is-plain, no id in title); technical keeps one id per row', () => {
+  const at = '2026-11-22T16:55:00.000Z';
+  const d = new Date(at);
+  const clock = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const f = () => d3Feature({ acceptance: [{ id: 'R-comp-1', mark: 'met', at }] });
+  const plain = gridReqs(f(), { plain: true });
+  assert.ok(plain.classList.contains('is-grid') && plain.classList.contains('is-plain'), plain.className);
+  assert.equal(plain.querySelector('.plan-check-id'), null, 'no id column');
+  const rows = rowsOf(plain);
+  assert.equal(rows.length, 5);
+  for (const row of rows) {
+    assert.deepEqual([...row.children].map((c) => c.classList[0]), ['plan-check-mark', 'plan-check-icon', 'plan-check-text', 'plan-check-detail'], row.dataset.key);
+    assert.doesNotMatch(row.title, R_ID, 'no id in the tooltip');
+    assert.doesNotMatch(row.textContent, R_ID, 'nor anywhere a person or a screen reader reads');
+    assert.ok(row.title.startsWith(`${row.querySelector('.plan-check-label').textContent} · `), `the whole text in the tooltip: ${row.title}`);
+  }
+  assert.ok(plain.querySelector('[data-key="R-po-2"]').title.includes('being built'), 'and its state');
+  assert.ok(plain.querySelector('[data-key="R-comp-1"]').title.endsWith(` · ${clock}`), 'and the time of a mark');
+  assert.equal(noteOf(plain, 'R-po-1').textContent, 'run 2 met', 'the note is the same in both wordings');
+  const tech = gridReqs(f(), { plain: false });
+  assert.equal(tech.classList.contains('is-plain'), false);
+  for (const row of rowsOf(tech)) {
+    assert.equal(row.querySelectorAll('.plan-check-id').length, 1, row.dataset.key);
+    assert.equal(row.querySelector('.plan-check-id').textContent, row.dataset.key);
+  }
+  assert.equal(tech.querySelector('[data-key="R-po-2"]').title, 'R-po-2 · People export it · run 3 · being built', 'technical keeps today\'s tooltip');
+});
+
+test('s13 flag off: renderFeatureRequirements with plain true equals plain false and keeps the letter box (R-arch-7, R-qa-12)', () => {
+  const off = (plain) => renderFeatureRequirements(doc, d3Feature(), { runHref, plain });
+  const html = off(false).outerHTML;
+  assert.equal(off(true).outerHTML, html);
+  assert.equal(renderFeatureRequirements(doc, d3Feature(), { runHref }).outerHTML, html);
+  const el = off(true);
+  assert.ok(el.querySelector('.shape-role-fold-ic'), 'the letter box');
+  assert.equal(el.querySelector('.plan-check-icon'), null);
+  assert.equal(el.classList.contains('is-grid') || el.classList.contains('is-plain'), false);
+  assert.equal(el.querySelector('[data-key="R-comp-1"] .plan-check-detail').textContent, 'waiting for you to confirm · Compliance', 'today\'s words');
+  assert.equal(el.querySelector('[data-key="R-po-1"] .plan-check-detail').textContent, 'run 2 · met');
 });

@@ -526,6 +526,12 @@ Tokens only, no colour of its own, no motion; rows are divided by `--line`.
 | note row | `.is-note` | a Verifier note: no icon, no id, one line with an ellipsis; wraps when `.is-open` (Show) |
 | control | `.ask-shipcard-ctl` | the row's control cell: the Met / Not met / Dropped group, "Met by you" with Change, Acknowledge, Show / Hide, or "Your answer" |
 | marked by | `.ask-shipcard-by` | "Met by you", "Not met by you" or "Dropped by you", `--ink-2` |
+| Requirements tab | `.shape-feature-reqs.is-grid` | the feature page's Requirements tab on the same grid (`ui/public/shape/feature-view.mjs`): mark · empty icon column · id · text · the note at the right end, which goes under the text on a tab of 420px or less; `.is-plain` drops the id track |
+
+The fold head icon: on the Requirements tab and the Requirements step, each role fold head draws the role's icon
+(`iconCell`, `.plan-check-icon`) after the mark, in the icon column, so the name starts on the rows' id line. It is
+named and titled by the role on purpose, as on the Ship rows, so its tooltip repeats the visible name; the visible name
+is `aria-hidden`, so a screen reader reads the role once.
 
 ### Gap question
 The Verifier's question when a round finds gaps: one question per gap, before any run is added. The module is

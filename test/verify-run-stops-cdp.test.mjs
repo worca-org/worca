@@ -69,7 +69,7 @@ test('the pages: 1280 in both themes and 375 in light; the run page, the feature
   assert.match(s, /c\.text === 'Create 2 PRs' && c\.disabled/);
   assert.match(s, /the reason is on the page/);
   assert.match(s, /state: 'clean', head: \{ index: 2, pipelineId: 'ad000002' \}/, 'the finished feature has passed its Verifier check');
-  assert.match(s, /t === '2 · 1 met · 1 dropped'/);
+  assert.match(s, /t === '2 · 1 met · 1 dropped · 0 open'/);
   assert.match(s, /s\.line === 'none' && s\.bg === 'rgba\(0, 0, 0, 0\)'/, 'Show is a quiet button');
 });
 

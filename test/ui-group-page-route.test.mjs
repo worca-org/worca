@@ -456,7 +456,7 @@ test('D3: a marked feature with the flag on shows Overview, Requirements, Decisi
   assert.deepEqual([...gp.querySelectorAll('.gpage-tabs .rd-tab')].map((t) => t.textContent), ['Overview', 'Requirements', 'Decisions', 'Cost', 'Log']);
   assert.equal(gp.querySelector('.rd-tab[aria-selected="true"]').dataset.tab, 'requirements');
   assert.equal(ctx.window.location.hash, '#feature/feat_1/requirements');
-  assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 · being built');
+  assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 being built');
   const link = gp.querySelector('.gpage-requirements [data-key="R-po-1"] a.rd-fact-link');
   assert.equal(link.getAttribute('href'), '#history/acme/p1');
   assert.equal(link.getAttribute('href'), gp.querySelector('.run-member[data-key="p1"] .run-member-title').getAttribute('href'), 'run 1\'s own page, as its Runs row links it');
@@ -482,7 +482,7 @@ test('D3: a planned run with no page yet (a waiting ticket) reads its run N as p
   const row = pageOf(ctx).querySelector('.gpage-requirements [data-key="R-po-3"]');
   assert.ok(row, 'R-po-3 rendered');
   assert.equal(row.querySelector('a'), null, 'no link for a run with no page');
-  assert.equal(reqNote(ctx, 'R-po-3'), 'run 3 · to do');
+  assert.equal(reqNote(ctx, 'R-po-3'), 'run 3 to do');
   assert.ok(pageOf(ctx).querySelector('.gpage-requirements [data-key="R-po-1"] a.rd-fact-link'), 'a run with a page still links');
 });
 
@@ -528,13 +528,13 @@ test('D3: a member state frame refetches the feature and flips R-po-2 from being
   await ctx.settle(6);
   ctx.go('feature/feat_1/requirements');
   await ctx.settle(10);
-  assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 · being built');
+  assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 being built');
   const before = calls.feature;
   w2 = 'met';
   ctx.dispatch({ type: 'state', runId: 'r2', id: 'p2', status: 'done', steps: [], active: [] });
   await ctx.settle(10);
   assert.ok(calls.feature > before, 'the member key change refetched the feature');
-  assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 · met');
+  assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 met');
   const settled = calls.feature;
   ctx.dispatch({ type: 'state', runId: 'r2', id: 'p2', status: 'done', steps: [], active: [] });
   await ctx.settle(6);
@@ -542,7 +542,7 @@ test('D3: a member state frame refetches the feature and flips R-po-2 from being
   w2 = 'paused';
   ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
   await ctx.settle(10);
-  assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 · paused');
+  assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 paused');
 });
 
 test('D3: a failed refetch keeps the last rows and the next member key change retries', async () => {
@@ -558,7 +558,7 @@ test('D3: a failed refetch keeps the last rows and the next member key change re
   ctx.dispatch({ type: 'state', runId: 'r2', id: 'p2', status: 'paused', steps: [], active: [] });
   await ctx.settle(10);
   const failed = calls.feature;
-  assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 · being built', 'the last rows stay');
+  assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 being built', 'the last rows stay');
   ctx.dispatch({ type: 'state', runId: 'r2', id: 'p2', status: 'paused', steps: [], active: [] });
   await ctx.settle(6);
   assert.equal(calls.feature, failed, 'the same key does not retry on every frame');
@@ -566,7 +566,7 @@ test('D3: a failed refetch keeps the last rows and the next member key change re
   ctx.dispatch({ type: 'state', runId: 'r2', id: 'p2', status: 'done', steps: [], active: [] });
   await ctx.settle(10);
   assert.ok(calls.feature > failed);
-  assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 · met');
+  assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 met');
 });
 
 test('D3: an older feature fetch that answers last never overwrites a newer one (member refetch vs shape-feature frame)', async () => {
@@ -591,10 +591,10 @@ test('D3: an older feature fetch that answers last never overwrites a newer one 
   w2 = 'met';
   ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
   await ctx.settle(10);
-  assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 · met');
+  assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 met');
   slow.release();
   await ctx.settle(10);
-  assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 · met', 'the stale answer is dropped');
+  assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 met', 'the stale answer is dropped');
 });
 
 test('D3: opening Requirements fetches the feature once (the mount\'s fetch seeds the member key)', async () => {
@@ -1761,7 +1761,7 @@ test('s7 R-ux-1: a waiting confirmation reads Needs your confirmation and nowher
   assert.doesNotMatch(row.textContent, /Ready to ship/);
   await p.go('feature/feat_1/requirements');
   assert.doesNotMatch(p.gp().textContent, /Ready to ship/);
-  assert.equal(reqNote(p.ctx, 'R-ux-2'), 'waiting for you to confirm · Design');
+  assert.equal(reqNote(p.ctx, 'R-ux-2'), 'waiting for you to confirm');
 });
 
 test('s7 R-ux-1: the reason links to the Ship card on Requirements', async () => {
@@ -2381,3 +2381,42 @@ test('overview roles through the app: a fresh mount never keeps the last lead', 
   } finally { _resetAnswerer(); }
 });
 
+// ── Run 13 (R-ux-3): the Requirements tab takes the lead's wording: plain drops the id column ────────────────────────
+test('s13: a Product lead\'s Requirements tab has no id column, and an Architect lead\'s has one per row', async () => {
+  let release = null;
+  const held = () => new Promise((resolve) => {
+    release = () => resolve(new Response(JSON.stringify({ lead: 'product' }), { status: 200, headers: { 'content-type': 'application/json' } }));
+  });
+  const answer = { next: () => json({ lead: 'architect' }) };
+  try {
+    const { ctx } = await d3Boot({ groups: smallGroups(), feature: () => json(D3_FEATURE('being built')),
+      extra: (url) => (url === '/api/answerer' ? answer.next() : null) });
+    const mount = async () => {
+      ctx.go('group/g_1');                    // another page first: the feature page is a fresh mount
+      await ctx.settle(6);
+      _resetAnswerer();                       // the profile is cached per page load: this mount's own read
+      ctx.go('feature/feat_1/requirements');
+      await ctx.settle(12);
+    };
+    const reqs = () => pageOf(ctx).querySelector('.gpage-requirements .shape-feature-reqs');
+    const rows = () => [...reqs().querySelectorAll('.plan-check-row')];
+    await mount();
+    assert.equal(rows().length, 3);
+    for (const r of rows()) assert.deepEqual([...r.querySelectorAll('.plan-check-id')].map((e) => e.textContent), [r.dataset.key], 'technical: one id per row');
+    assert.equal(reqs().classList.contains('is-plain'), false);
+    // The Product lead's profile arrives after the first paint: the page repaints in plain wording.
+    answer.next = held;
+    await mount();
+    assert.equal(typeof release, 'function', 'the page asked for the answerer profile');
+    assert.equal(reqs().querySelectorAll('.plan-check-id').length, 3, 'technical until a plain lead is known');
+    release();
+    await ctx.settle(12);
+    assert.equal(rows().length, 3);
+    assert.equal(reqs().querySelector('.plan-check-id'), null, 'plain: no id column');
+    assert.ok(reqs().classList.contains('is-plain'), reqs().className);
+    for (const r of rows()) assert.doesNotMatch(r.title, /R-[a-z]+-\d+/, 'no id in the tooltip');
+    ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
+    await ctx.settle(12);
+    assert.equal(reqs().querySelector('.plan-check-id'), null, 'a repaint keeps the wording');
+  } finally { _resetAnswerer(); }
+});

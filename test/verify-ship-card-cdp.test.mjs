@@ -119,3 +119,37 @@ test('it runs sandboxed: a temp HOME and WORCA_HOME, the mock engine and the fla
   // It never binds the inherited PORT (the host app's).
   assert.equal(/process\.env\.PORT\b/.test(src), false, 'never the inherited PORT');
 });
+
+// Run 13 (R-qa-4, R-ux-3): the Requirements tab's folds and rows are proof cells of the same script.
+const REQ_CELLS = ['reqs-ship', 'reqs-building', 'reqs-plain', 'reqs-narrow'];
+
+test('it shoots the Requirements tab (ship, building, plain, 360px) in light and dark beside its F-requirements-tab stills and measures icons, the all-met fold and the plain id column', () => {
+  assert.deepEqual(missingFrom(source(), [
+    ...REQ_CELLS.map((cell) => [`the cell ${cell}`, quoted(cell)]),
+    ['both themes', /\[\s*'light',\s*'dark'\s*\]/],
+    ['360px', /\b360\b/],
+    ['the F-requirements-tab stills', /F-requirements-tab-/],
+    ['the Requirements tab', /shape-feature-reqs/],
+    ['the fold heads', /shape-role-fold-head/],
+    ['their icons', /plan-check-icon/],
+    ['each icon\'s accessible name', /aria-label/],
+    ['against the visible name', /shape-role-fold-name/],
+    ['no letter box', /shape-role-fold-ic/],
+    ['the all-met fold shut', /aria-expanded/],
+    ['its summary', /0 open/],
+    ['the plain id column', /plan-check-id/],
+    ['the notes\' right edges', /plan-check-detail/],
+    ['nothing scrolls sideways', /scrollWidth/],
+    ['the viewport width', /clientWidth/],
+    ['the measures file', /ship-card-measure\.json/],
+  ]), []);
+});
+
+test('its Requirements cells read the tab\'s new words: a waiting row with no role, the run link then the state word', () => {
+  const src = source();
+  assert.deepEqual(missingFrom(src, [
+    ['the waiting row\'s words', /waiting for you to confirm/],
+    ['the run link', /rd-fact-link/],
+  ]), []);
+  assert.equal(/waiting for you to confirm · /.test(src), false, 'no role after the waiting words');
+});

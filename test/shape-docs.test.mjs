@@ -1011,3 +1011,20 @@ test('next step guide: the Ship rows paragraph says the summarised main in the s
   assert.deepEqual(missing(para, [/Mark (?:\{n\}|\d+) requirements/, /Answer (?:\{k\}|\d+) notes?/, /status head/i,
     /first open mark/i, /first (?:open|unanswered) note/i]), []);
 });
+
+// Run 13 (R-ux-3): the Requirements tab's role icons, folds and plain wording are written down.
+test('s13: the docs state the Requirements tab\'s role icons, \'{n} · {k} met · {o} open\', all-met starts shut, and plain without the id column', () => {
+  const small = DOCS['shape-it-first.md'].text();
+  const para = small.split(/\n\s*\n/).map(flat).find((p) => /Requirements tab/.test(p) && p.includes('{n} · {k} met · {o} open')) || '';
+  assert.ok(para, 'a Requirements-tab paragraph in the Small runs section with "{n} · {k} met · {o} open"');
+  assert.deepEqual(missing(para, [/\bicons?\b/i, /named (?:by|after|with) (?:the |its )?role|the role['’]s name/i, /\b(?:shut|closed)\b/i, /plain/i,
+    /\b(?:no|without(?: the| an?)?) (?:requirement )?ids?\b/i]), []);
+  // The tab's own words: a waiting row names no role.
+  assert.deepEqual(missing(flat(small), [/waiting for you to confirm["”`'](?:[^·]|$)/]), []);
+  const part = designPart('Ship row grid (checked)');
+  const row = read('design-system.md').split('\n').find((l) => l.startsWith('| Requirements tab |')) || '';
+  assert.ok(row, 'a "Requirements tab" row in the Ship row grid\'s part table');
+  assert.ok(row.includes('`.shape-feature-reqs.is-grid`') || row.includes('.shape-feature-reqs.is-grid'), row);
+  assert.ok(part.includes('.shape-feature-reqs.is-grid'), 'under the Ship row grid heading');
+  assert.match(part, /fold head[^|]*icon|icon[^|]*fold head/i, 'the fold head\'s icon sentence');
+});

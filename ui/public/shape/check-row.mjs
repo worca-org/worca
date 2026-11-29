@@ -50,6 +50,18 @@ export function checkMark(doc, kind, cls = '') {
   return mark;
 }
 
+/** The role's icon cell of a row or a fold head (the Ship row grid): `{name, label}` draws the icon, an image named and
+ *  titled by `label`; `''` keeps the column, empty; anything else draws nothing (null). */
+export function iconCell(doc, ic) {
+  if (ic !== '' && !(ic && ic.name)) return null;
+  const e = doc.createElement('span');
+  e.className = 'plan-check-icon';
+  if (ic === '') { e.setAttribute('aria-hidden', 'true'); return e; }
+  e.setAttribute('role', 'img'); e.setAttribute('aria-label', ic.label); e.title = ic.label;
+  e.appendChild(icon(doc, ic.name, 14));
+  return e;
+}
+
 /** The rows of a check: one `.plan-check-row` per item, ✓ met / ✕ unmet with its detail. An acceptance ledger item
  *  (Shaper requirements s3) may carry `state` ('not-met' keeps the ✕, 'dropped' draws `none`) and its own `ariaLabel`.
  *  `tip` (the Requirements card's criterion id) goes in the row's tooltip and, for screen readers, before the label.
@@ -60,7 +72,9 @@ export function checkMark(doc, kind, cls = '') {
  *  id keeps the column, so a list's texts share one x). `textWrap` (small runs C2) wraps them the same way with no id
  *  column. `data` fills the row's dataset (a null value is left out); `noteLead` ({text, href}) starts the note with a
  *  link. `markRole` (Guide rows) sets the mark's `role`, so its `aria-label` is read as an image's name. `icon` ({name, label},
- *  the Ship row grid) draws the role's icon after the mark, an image named by `label`. */
+ *  the Ship row grid) draws the role's icon after the mark, an image named by `label` (iconCell). Run 13 (the Requirements
+ *  tab on the Ship grid): `noteEnd` puts the note in its own cell at the row's end, after the text; `noteSep` replaces the
+ *  ` · ` between the note's link and its word; `quietTip` puts `tip` in the row's tooltip only, with no screen-reader copy. */
 export function buildCheckRows(doc, check) {
   const h = (tag, cls, text) => { const e = doc.createElement(tag); e.className = cls; if (text != null) e.textContent = text; return e; };
   return (check && Array.isArray(check.items) ? check.items : []).map((it) => {
@@ -72,25 +86,20 @@ export function buildCheckRows(doc, check) {
     if (typeof it.markRole === 'string') mark.setAttribute('role', it.markRole);
     row.appendChild(mark);
     // `icon` (the Ship row grid): the role's icon after the mark, named by the role; '' keeps the column, empty.
-    if (it.icon === '') { const e = h('span', 'plan-check-icon'); e.setAttribute('aria-hidden', 'true'); row.appendChild(e); }
-    else if (it.icon && it.icon.name) {
-      const e = h('span', 'plan-check-icon');
-      e.setAttribute('role', 'img'); e.setAttribute('aria-label', it.icon.label); e.title = it.icon.label;
-      e.appendChild(icon(doc, it.icon.name, 14));
-      row.appendChild(e);
-    }
+    const ic = iconCell(doc, it.icon);
+    if (ic) row.appendChild(ic);
     const noted = it.note != null;
     const idCol = !!it.idCol && typeof it.id === 'string';   // '' keeps the column, empty, so the text lines up
-    if (it.tip) { row.title = it.tip; if (!idCol) row.appendChild(h('span', 'sr-only', noted && it.id ? it.id : it.tip)); }
+    if (it.tip) { row.title = it.tip; if (!idCol && !it.quietTip) row.appendChild(h('span', 'sr-only', noted && it.id ? it.id : it.tip)); }
     if (idCol) row.appendChild(h('span', 'plan-check-id', it.id));
     const text = idCol || it.textWrap ? row.appendChild(h('span', 'plan-check-text')) : row;
     text.appendChild(h('span', 'plan-check-label', it.label));
     if (noted) {
-      const note = text.appendChild(h('span', 'plan-check-detail', it.note));
+      const note = (it.noteEnd ? row : text).appendChild(h('span', 'plan-check-detail', it.note));
       if (it.noteLead) {
         const a = h('a', 'rd-fact-link', it.noteLead.text);
         a.setAttribute('href', it.noteLead.href);
-        note.replaceChildren(a, ` · ${it.note}`);
+        note.replaceChildren(a, `${typeof it.noteSep === 'string' ? it.noteSep : ' · '}${it.note}`);
       }
     }
     else if (!it.pass && it.detail) text.appendChild(h('span', 'plan-check-detail', it.detail));

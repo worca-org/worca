@@ -510,7 +510,7 @@ for (const [width, theme] of SECTION === 'stops' || SECTION === 'note' ? [] : PA
   await go(`#feature/${fa.id}/requirements`);
   if (await waitFor("!!document.querySelector('.gpage-requirements [data-role=compliance]')", `the Requirements tab (${at})`)) {
     const t = await ev("document.querySelector('.gpage-requirements .shape-role-fold-head[data-role=compliance] .plan-fold-text').textContent");
-    check(t === '2 · 1 met · 1 dropped', `Requirements, ${at}: the dropped one is decided, not open (${t})`);
+    check(t === '2 · 1 met · 1 dropped · 0 open', `Requirements, ${at}: the dropped one is decided, not open (${t})`);
     await shot(name('requirements'));
   }
   await go(`#feature/${fa.id}/decisions`);

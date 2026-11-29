@@ -744,6 +744,14 @@ With the flag on, the words say that you confirm and name the role as a detail: 
 "waiting for you to confirm · Design", a met one "confirmed by you · Design", and the Requirements caption counts
 "1 you confirm". With the flag off the rows read as before ("confirmed by a person · Design").
 
+On the feature page's Requirements tab (flag on), each role's fold head shows the role's icon, named by the role (the
+role picker's icons; Release gets the person), then the role and "{n} · {k} met · {o} open": the open count always
+shows, "0 open" included, and Not met or Dropped only when they are not zero. A role whose requirements are all met
+starts shut; any other starts open. The rows sit on the Ship card's row grid: mark, id, the text on one line, and the
+note at the row's end, the run link then its word with no dot ("run 4" then "met"). A waiting row reads
+"waiting for you to confirm", with no role after it: the fold's icon names it. In the plain wording there are no ids,
+in the rows or in their tooltips. The Requirements step's folds show the same role icons.
+
 ### Ship
 
 With the flag on, One ships the whole feature as one PR, from the latest finished run's branch. One is disabled while a

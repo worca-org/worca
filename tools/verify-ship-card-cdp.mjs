@@ -11,7 +11,12 @@
 // "Blocked: …"; after Met the focus stays in the row; the 520px and 560px cards (the host's inline width, the card's
 // clientWidth read back) put the control cell under the text, then in the row, in technical and plain wording.
 // The 360px R-ux-5 sweep, light and dark: every part built in slices 2 to 12 inside its card and the page never scrolling
-// sideways, one row per part in narrow-sweep.md, ending with the Known gap line. Writes the PNGs, ship-card-measure.json,
+// sideways, one row per part in narrow-sweep.md, ending with the Known gap line.
+// Run 13, the Requirements tab on the same grid, light and dark, each beside its F-requirements-tab still: reqs-ship
+// (`ship`), reqs-building (`roles`, runs in flight), reqs-narrow (360px, technical, its waiting rows) and reqs-plain (the
+// Product lead). Measures: each fold head's icon named by the visible role name, no letter box, an all-met fold shut and
+// reading "{n} · {n} met · 0 open", no id column in plain, the notes (the run link then its word; a waiting row's words
+// with no role) and, at 360px, nothing past the panel or the fold. Writes the PNGs, ship-card-measure.json,
 // narrow-sweep.md and ship-card-proof.md to SHOTS_DIR.
 // NOT part of `npm test`: it needs Chrome. It writes the verdict "incomplete" first and stops with "timeout" after 30
 // minutes. Run: H=$(mktemp -d "$TMPDIR/x.XXXXXX"); env -u FORCE_COLOR HOME=$H VERIFY_PORT=4963 SHOTS_DIR=… STILLS_DIR=… node --disable-warning=ExperimentalWarning tools/verify-ship-card-cdp.mjs
@@ -54,7 +59,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection
 }
 setTimeout(() => { log('FAIL the 30-minute cap was reached'); writeLog('timeout'); shutdown(2); }, CAP_MS);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const check = (ok, what) => { results.checks.push({ ok: !!ok, what }); if (ok) log(`ok   ${what}`); else { failed += 1; log(`FAIL ${what}`); } };
+const check = (ok, what) => { results.checks.push({ ok: !!ok, what }); if (ok) log(`ok   ${what}`); else { failed += 1; log(`FAIL ${what}`); } return !!ok; };
 
 // ---- a sandboxed HOME and WORCA_HOME, the mock engine, the flag on, the server in process on VERIFY_PORT (else a free
 // port: never the inherited one, which is the host app's).
@@ -358,6 +363,85 @@ await cell('not-met-reason', IDS.marking, async () => {
   await ev(`(() => { const i = document.querySelector('[data-act="ship-mark-${second}-text"]'); i.value = 'The dark mode preview is not built yet'; i.dispatchEvent(new Event('input', { bubbles: true })); return 0; })()`);
 }, WIDE, { keepFocus: true });
 
+// ---- Run 13: the Requirements tab's folds and rows on the Ship grid (technical wording here; plain after the Product lead).
+const REQS = `${PAGE} .gpage-requirements .shape-feature-reqs`;
+/** A fresh load, so each cell starts with the folds as drawn (an earlier cell opened them all). */
+async function goReqs(id, theme) {
+  await open(`#feature/${id}/requirements`); await setTheme(theme);
+  await waitFor(`!!document.querySelector(${JSON.stringify(`${REQS}.is-grid .shape-role-fold-head`)})`, `#feature/${id}/requirements: the Requirements tab on the grid`);
+  await sleep(400);
+}
+/** The tab's heads as drawn (before any fold is opened): icon name against the visible name, open state, summary. */
+const REQS_HEADS = `(() => {
+  const box = document.querySelector(${JSON.stringify(REQS)}); if (!box) return null;
+  const heads = [...box.querySelectorAll('.shape-role-fold-head')].map((h) => {
+    const ic = h.querySelector(':scope > .plan-check-icon');
+    return { role: h.dataset.role, name: h.querySelector('.shape-role-fold-name > :first-child')?.textContent || '',
+      icon: ic ? { role: ic.getAttribute('role'), label: ic.getAttribute('aria-label'), title: ic.getAttribute('title') } : null,
+      met: !!h.querySelector(':scope > .plan-check-mark.ok'), expanded: h.getAttribute('aria-expanded'),
+      summary: h.querySelector('.plan-fold-text')?.textContent || '' };
+  });
+  return { heads, letterBoxes: box.querySelectorAll('.shape-role-fold-ic').length, plain: box.classList.contains('is-plain') };
+})()`;
+/** The tab's rows, every fold opened: ids, notes, the first cell after the icon column against the head name's x, and
+ *  what passes the panel or the fold. */
+const REQS_ROWS = `(() => {
+  const box = document.querySelector(${JSON.stringify(REQS)}); if (!box) return null;
+  for (const h of box.querySelectorAll('.shape-role-fold-head[aria-expanded="false"]')) h.click();
+  const se = document.scrollingElement; const panel = box.getBoundingClientRect();
+  const folds = [...box.querySelectorAll('.shape-role-fold')].map((f) => {
+    const fr = f.getBoundingClientRect();
+    const nameX = Math.round(f.querySelector('.shape-role-fold-name').getBoundingClientRect().left);
+    const rows = [...f.querySelectorAll('.plan-checks > .plan-check-row')].filter((r) => r.offsetParent).map((r) => {
+      const first = r.querySelector(':scope > .plan-check-icon')?.nextElementSibling;
+      const note = r.querySelector(':scope > .plan-check-detail'); const nr = note ? note.getBoundingClientRect() : null;
+      const a = note ? note.querySelector('a.rd-fact-link') : null;
+      return { key: r.dataset.key, ids: r.querySelectorAll('.plan-check-id').length, firstX: first ? Math.round(first.getBoundingClientRect().left) : null,
+        note: note ? note.textContent : null, link: a ? a.textContent : null, linkFirst: !!a && note.firstElementChild === a,
+        noteInside: !nr || (nr.left >= fr.left - 1 && nr.right <= fr.right + 1), fits: r.scrollWidth <= r.clientWidth };
+    });
+    return { role: f.querySelector('.shape-role-fold-head').dataset.role, nameX, inside: fr.left >= panel.left - 1 && fr.right <= panel.right + 1, rows };
+  });
+  return { folds, scrollWidth: se.scrollWidth, clientWidth: se.clientWidth };
+})()`;
+const ALL_MET = /^(\d+) · \1 met · 0 open$/;
+async function reqsCell(name, id, w = WIDE) {
+  for (const theme of THEMES) {
+    await width(w);
+    await goReqs(id, theme); await quiet();
+    await scrollTo(REQS);
+    const h = await ev(REQS_HEADS);
+    await shot(`${name}-${theme}`);
+    const r = await ev(REQS_ROWS);
+    results.measures.push({ cell: name, theme, width: w, heads: h, rows: r });
+    const at = `${name} ${theme} ${w}px`;
+    if (!check(h && r && h.heads.length > 0, `${at}: the Requirements tab's folds`)) continue;
+    check(h.heads.every((x) => x.icon && x.icon.role === 'img' && x.icon.label === x.name && x.icon.title === x.name),
+      `${at}: every head's icon is an image whose aria-label and title equal the visible name (${h.heads.map((x) => `${x.name}=${x.icon?.label}`).join(', ')})`);
+    check(h.letterBoxes === 0, `${at}: no .shape-role-fold-ic letter box`);
+    const met = h.heads.filter((x) => x.met);
+    check(met.every((x) => x.expanded === 'false' && ALL_MET.test(x.summary)), `${at}: each all-met fold is shut and reads "{n} · {n} met · 0 open" (${met.map((x) => `${x.name} ${x.expanded} "${x.summary}"`).join(', ') || 'none'})`);
+    check(h.heads.every((x) => / · \d+ open$/.test(x.summary)), `${at}: every summary ends with its open count (${h.heads.map((x) => x.summary).join(' | ')})`);
+    const rows = r.folds.flatMap((f) => f.rows);
+    check(rows.every((x) => x.ids === (h.plain ? 0 : 1)), `${at}: ${h.plain ? 'plain: no .plan-check-id' : 'technical: one .plan-check-id per row'}`);
+    check(r.folds.every((f) => f.rows.every((x) => x.firstX != null && Math.abs(x.firstX - f.nameX) <= 1)),
+      `${at}: the first cell after the icon column starts at the head name's x (${r.folds.map((f) => `${f.role} ${f.nameX}/${f.rows.map((x) => x.firstX).join(',')}`).join('; ')})`);
+    check(rows.filter((x) => x.link).every((x) => x.linkFirst && /^run \d+$/.test(x.link) && x.note.startsWith(`${x.link} `) && !x.note.startsWith(`${x.link} ·`)),
+      `${at}: a run's note is the run link then its word, no dot (${rows.filter((x) => x.link).map((x) => x.note).join(' | ') || 'no linked note'})`);
+    const waiting = rows.filter((x) => /^waiting for you to confirm/.test(x.note || ''));
+    check(waiting.every((x) => x.note === 'waiting for you to confirm'), `${at}: a waiting row names no role (${waiting.map((x) => x.note).join(' | ') || 'none'})`);
+    if (w === NARROW) {
+      check(waiting.length > 0, `${at}: the cell has a waiting row, so the longest note is measured`);
+      check(r.scrollWidth <= r.clientWidth, `${at}: the page does not scroll sideways (scrollWidth ${r.scrollWidth} <= clientWidth ${r.clientWidth})`);
+      check(r.folds.every((f) => f.inside) && rows.every((x) => x.fits && x.noteInside),
+        `${at}: every fold inside the panel, every row's scrollWidth within its clientWidth, every plan-check-detail inside its fold`);
+    }
+  }
+}
+await reqsCell('reqs-ship', IDS.ship);
+await reqsCell('reqs-building', IDS.roles);
+await reqsCell('reqs-narrow', IDS.ship, NARROW);
+
 // ---- the 360px R-ux-5 sweep (technical wording first; the plain Ship card after the Product lead below).
 const INSIDE = `(sel, cardSel) => {
   const n = document.querySelector(sel); if (!n || !n.offsetParent) return { found: false };
@@ -498,14 +582,22 @@ for (const theme of THEMES) {
   await goShip(IDS.ship); await quiet(); await scrollTo(SHIP);
   await part('Ship card to mark (plain)', `#feature/${IDS.ship}/requirements`, theme, SHIP, null, SHIP_ROWS(SHIP));
 }
+await reqsCell('reqs-plain', IDS.ship);
 check(errors.length === 0, `no page exceptions (${errors.slice(0, 3).join(' | ')})`);
 
 // ---- the proof: each shot beside its still, and the sweep.
 const still = (name, theme) => `${STILLS ? `${STILLS}/` : ''}F-ship-${name}-${theme}.png`;
 const shotRows = ['to-mark', 'to-mark-product', 'not-met-reason', 'checked-open', 'narrow']
   .flatMap((name) => THEMES.map((theme) => `| ${name} | ${theme} | ${name === 'narrow' ? PHONE : WIDE} | ship-card-${name}-${theme}.png | ${still(name, theme)} |`));
+const reqStill = (name, theme) => `${STILLS ? `${STILLS}/` : ''}F-requirements-tab-${name === 'reqs-building' ? 'building' : 'ship'}-${theme}.png`;
+const reqRows = ['reqs-ship', 'reqs-building', 'reqs-plain', 'reqs-narrow']
+  .flatMap((name) => THEMES.map((theme) => `| ${name} | ${theme} | ${name === 'reqs-narrow' ? NARROW : WIDE} | ship-card-${name}-${theme}.png | ${reqStill(name, theme)} |`));
 const md = ['# Ship card proof', '', `Verdict: ${failed ? `FAIL (${failed})` : 'pass'} · ${new Date().toISOString()} · Expert`, '',
-  '| Cell | Theme | Width | App shot | Still |', '|---|---|---|---|---|', ...shotRows, '',
+  '| Cell | Theme | Width | App shot | Still |', '|---|---|---|---|---|', ...shotRows, ...reqRows, '',
+  '## Recorded differences from the F-requirements-tab stills', '',
+  '- The comparison is of parts, order, words and layout, not of the mock\'s sample content (its feature, names and numbers).',
+  '- Every fold summary ends with its open count, "· 0 open" included (the acceptance); the still leaves it out on an all-met role.',
+  '- The notes line up on their right edge (each row is its own grid, no subgrid); the still lines them up on the left.', '',
   '## Checks', '', ...results.checks.map((c) => `- ${c.ok ? 'ok' : 'FAIL'} ${c.what}`), ''];
 await writeFile(path.join(SHOTS, 'ship-card-proof.md'), md.join('\n'));
 const sweepMd = ['# 360px sweep (R-ux-5)', '', '| Part | Page | Theme | Measure | Pass |', '|---|---|---|---|---|',

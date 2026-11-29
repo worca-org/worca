@@ -198,7 +198,7 @@ export function renderRequirementsBody(panel, pq, deps) {
     line.appendChild(h('span', 'el-t', 'No requirements were written.'));
     body.appendChild(line);
   } else if (smallRuns) {
-    roleFolds = buildRequirementRoleFolds(doc, roleFoldGroups(criteria, plan, decisions, lead));
+    roleFolds = buildRequirementRoleFolds(doc, roleFoldGroups(criteria, plan, decisions, lead), { roleIcons: flagOn('shaperSmallRuns', doc) });
     roleFolds.setPlain(plainLead(lead));
     body.appendChild(roleFolds.el);
   } else {

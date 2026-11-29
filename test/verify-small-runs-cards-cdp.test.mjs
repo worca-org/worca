@@ -109,8 +109,8 @@ test('d3Phase seeds, measures both lists with the width, pairs with the prototyp
   for (const needle of ["seedFeature('d3'", "'R-comp-1': { kind: 'confirmed', role: 'compliance' }", "reqChanges.apply(D3.f.id",
     "post(`/api/shape/features/${D3.f.id}/confirm`", "recordShip(D3.f.id", '#feature/${D3.f.id}/requirements', '#feature/${D3.f.id}/decisions',
     "MEASURE(D3_REQS, '.plan-check-row', '.plan-check-mark', '.plan-check-text')", "'li:not([data-fact=\"care\"]) > .plan-check-row'",
-    '{ width, oneLine: true }', "'run 2 · changed · run 6 builds it'", "'run 3 · being built'", "'waiting for you to confirm · Compliance'",
-    "'run 2 · met · changed by run 6'", 'Marked Not met by you · ${D3_REASON}', 'r.idLines <= 1', '!r.noteCut', '!f.careCut', 'f.link.color !== f.link.noteColor',
+    '{ width, oneLine: true }', "'run 2 changed · run 6 builds it'", "'run 3 being built'", "'waiting for you to confirm'",
+    "'run 2 met · changed by run 6'", 'Marked Not met by you · ${D3_REASON}', 'r.idLines <= 1', '!r.noteCut', '!f.careCut', 'f.link.color !== f.link.noteColor',
     'visible label widths', 'results.d3Minutes', 'for (const width of [1280, WIDTH])', "process.env.D3_ONLY === '1'", 'await skipWelcome(); await setTheme(theme);']) {
     assert.ok(s.includes(needle), needle);
   }
@@ -480,4 +480,11 @@ test('s19: the confirm-in-place phase clicks Answer on the chat-less Verifier ti
   for (const theme of ['light', 'dark']) {
     assert.match(body, new RegExp(`[\`'/]chat-home-verifier-answer-(\\$\\{theme\\}|${theme})\\.png`), `the ${theme} screenshot`);
   }
+});
+
+// Run 13: flag on, a Requirements tab row ends with the run link then the state word (no dot), and a waiting row names no role.
+test('the confirm-reason cell reads the tab\'s waiting row without a role', () => {
+  const s = src();
+  assert.ok(s.includes("r.rows.includes('waiting for you to confirm')"), 'the new tab words');
+  assert.equal(s.includes("r.rows.includes('waiting for you to confirm · Design')"), false, 'the old tab words are gone');
 });

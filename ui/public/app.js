@@ -37078,7 +37078,7 @@ function paintGroupPageNow() {
         if (!mb) return null;
         if (mb.runId) return `#running/${mb.runId}`;
         return mb.href && mb.href.startsWith('#history/') ? mb.href : null;
-      } });
+      }, plain: GROUP_PAGE.plain });
     },
     // Slice 6 (D5): the Log tab's step log, from the stored feature view (refetchGroupFeature keeps it fresh).
     mountStepLog: (h, r) => { refetchGroupFeature(r); paintGroupStepLog(h, GROUP_PAGE.feature); },

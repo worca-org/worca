@@ -651,6 +651,18 @@ async function axOf(surface, sel) {
   const { nodes } = await cdp('Accessibility.getPartialAXTree', { objectId: result.objectId, fetchRelatives: false });
   return { role: nodes[0].role?.value, name: nodes[0].name?.value, description: nodes[0].description?.value ?? null };
 }
+/** Run 13: the Requirements step's role fold heads in the open ask: each head's icon is an image named and titled by the
+ *  visible role name, no letter box; at 360px the wrapped summary starts under the name, at its x. */
+const STEP_FOLDS = (surface) => `(() => {
+  const panel = (${stepRow(surface)})?.closest('.qpanel'); if (!panel) return null;
+  const heads = [...panel.querySelectorAll('.shape-role-fold-head')].filter((h) => h.offsetParent).map((h) => {
+    const ic = h.querySelector(':scope > .plan-check-icon'); const name = h.querySelector('.shape-role-fold-name > :first-child');
+    const nr = name.getBoundingClientRect(); const sum = h.querySelector('.plan-fold-text'); const sr = sum.getBoundingClientRect();
+    return { name: name.textContent, img: !!ic && ic.getAttribute('role') === 'img', label: ic ? ic.getAttribute('aria-label') : null, title: ic ? ic.getAttribute('title') : null,
+      nameX: Math.round(nr.left), nameBottom: Math.round(nr.bottom), summaryX: Math.round(sr.left + parseFloat(getComputedStyle(sum).paddingLeft)), summaryTop: Math.round(sr.top) };
+  });
+  return { heads, letterBoxes: panel.querySelectorAll('.shape-role-fold-ic').length };
+})()`;
 const stepShots = [];
 for (const sc of STEP_SCENARIOS) {
   runs.get(RUN_ID).pendingQuestion = sc.pq;
@@ -701,6 +713,15 @@ for (const sc of STEP_SCENARIOS) {
     check(m.outside.length === 0, `${where}: inside its card (${m.outside.join(', ')})`);
     if (w === 360) check(m.scrollWidth <= m.clientWidth, `${where}: no horizontal scroll (scrollWidth ${m.scrollWidth} <= clientWidth ${m.clientWidth})`);
     if (plain) check(!/R-[a-z]+-\d/.test([m.title, m.main, m.other].join(' ')), `${where}: no requirement id in plain`);
+    if (sc.name === 'requirements' && surface === 'feature-page') {
+      const folds = await ev(STEP_FOLDS(surface));
+      results.measures.push({ step: label, surface, theme, width: w, folds });
+      check(folds && folds.heads.length > 0 && folds.heads.every((x) => x.img && x.label === x.name && x.title === x.name),
+        `${where}: every role fold head's icon is an image named by the role (${(folds?.heads || []).map((x) => `${x.name}=${x.label}`).join(', ')})`);
+      check(folds && folds.letterBoxes === 0, `${where}: no .shape-role-fold-ic letter box`);
+      if (w === 360 && theme === 'light') check(folds && folds.heads.every((x) => x.summaryTop >= x.nameBottom - 1 && Math.abs(x.summaryX - x.nameX) <= 1),
+        `${where}: the wrapped summary sits under the name, at its x (${(folds?.heads || []).map((x) => `${x.name} ${x.nameX}/${x.summaryX}`).join(', ')})`);
+    }
     await sleep(200);
     stepShots.push({ label, surface, theme, w, still: sc.still, file: await shot(`${name}.png`) });
     if (items) await ev('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); 0');

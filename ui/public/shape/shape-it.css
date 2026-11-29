@@ -119,6 +119,12 @@
   .srows .shape-role-fold-head{flex-wrap:wrap;}
   .srows .shape-role-fold-head .plan-fold-text{order:1;flex:1 0 100%;padding-left:calc(var(--row-mark) + 18px + 2 * var(--row-gap));}
 }
+/* Run 13 (brief F5, flag shaperSmallRuns): a head's role icon takes the Ship grid's icon column, so the name starts on
+   the rows' id line; under 480px the summary starts there too. */
+.srows .shape-role-fold-head > .plan-check-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;width:var(--row-mark);height:var(--row-line);color:var(--ink-2);}
+@media (max-width:480px){
+  .srows .shape-role-fold-head:has(> .plan-check-icon) .plan-fold-text{padding-left:calc(2 * var(--row-mark) + 2 * var(--row-gap));}
+}
 /* The Split's runs (B4, prototype splitRow): a flat list of one-line rows; the fold button holds the number (id column),
    the title, the R-ids right-aligned and the chevron; the row ⋯ sits beside it. The facts start under the number. */
 .srows .split-runs{gap:0;counter-reset:none;}
@@ -505,6 +511,14 @@ a.rd-crumb:hover{color:var(--ink);text-decoration:underline;}
 .srows.shape-feature-reqs .plan-check-text > .plan-check-label,
 .srows.shape-feature-decisions .shape-feature-decision:not([data-fact="care"]) .plan-check-text > .plan-check-label{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal;}
 .srows.shape-feature-reqs .plan-check-text > .plan-check-detail{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal;color:var(--ink-2);font-size:var(--fs-meta);}
+/* Run 13 (brief F6, flag shaperSmallRuns): the tab's rows share the Ship row grid's rules (mark, icon, id, text; below,
+   as a second selector of each). The note is the row's own cell, at the right end on one line; a tab of 420px or less
+   puts it under the text, wrapped. */
+.srows.shape-feature-reqs.is-grid{container:feature-reqs / inline-size;}
+.srows.shape-feature-reqs.is-grid .shape-role-fold > .plan-checks > .plan-check-row > .plan-check-detail{grid-column:ctl;justify-self:end;min-width:0;white-space:nowrap;color:var(--ink-2);font-size:var(--fs-meta);}
+@container feature-reqs (max-width:420px){
+  .srows.shape-feature-reqs.is-grid .shape-role-fold > .plan-checks > .plan-check-row > .plan-check-detail{grid-column:text / end;justify-self:start;white-space:normal;overflow-wrap:anywhere;}
+}
 .srows.shape-feature-decisions .chat-rc-log-detail{margin:0 0 4px;padding-left:calc(var(--row-mark) + var(--row-id) + 2 * var(--row-gap));}
 /* D19: why a later slice's plan stopped. */
 .shape-plan-outline-change{padding:8px 10px;border-radius:var(--r-ctrl);background:var(--amber-wash);border:1px solid var(--amber-line);}
@@ -583,14 +597,21 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .ask-shipcard.is-small-runs .ask-shipcard-sect-count{font-weight:400;color:var(--ink-2);font-variant-numeric:tabular-nums;}
 .ask-shipcard.is-small-runs .ask-shipcard-owned > .plan-check-line{width:100%;}
 .ask-shipcard.is-small-runs .ask-shipcard-owned > .plan-check-line > .ask-shipcard-sect-count{margin-left:auto;}
-.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row{display:grid;margin:0;column-gap:var(--row-gap);row-gap:4px;align-items:start;
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row,
+.srows.shape-feature-reqs.is-grid .shape-role-fold > .plan-checks > .plan-check-row{display:grid;margin:0;column-gap:var(--row-gap);row-gap:4px;align-items:start;
   grid-template-columns:[mark] var(--row-mark) [icon] var(--row-mark) [id] var(--row-id) [text] minmax(0,1fr) [ctl] auto [end];}
-.ask-shipcard.is-small-runs .ask-shipcard-grid.is-plain > .plan-check-row{grid-template-columns:[mark] var(--row-mark) [icon] var(--row-mark) [text] minmax(0,1fr) [ctl] auto [end];}
-.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row + .plan-check-row{border-top:1px solid var(--line);}
-.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .plan-check-mark{grid-column:mark;}
-.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .plan-check-icon{grid-column:icon;display:inline-flex;align-items:center;justify-content:center;height:var(--row-line);color:var(--ink-2);}
-.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .plan-check-id{grid-column:id;width:auto;}
-.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > :is(.plan-check-text,.plan-check-label){grid-column:text;min-width:0;}
+.ask-shipcard.is-small-runs .ask-shipcard-grid.is-plain > .plan-check-row,
+.srows.shape-feature-reqs.is-grid.is-plain .shape-role-fold > .plan-checks > .plan-check-row{grid-template-columns:[mark] var(--row-mark) [icon] var(--row-mark) [text] minmax(0,1fr) [ctl] auto [end];}
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row + .plan-check-row,
+.srows.shape-feature-reqs.is-grid .shape-role-fold > .plan-checks > .plan-check-row + .plan-check-row{border-top:1px solid var(--line);}
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .plan-check-mark,
+.srows.shape-feature-reqs.is-grid .shape-role-fold > .plan-checks > .plan-check-row > .plan-check-mark{grid-column:mark;}
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .plan-check-icon,
+.srows.shape-feature-reqs.is-grid .shape-role-fold > .plan-checks > .plan-check-row > .plan-check-icon{grid-column:icon;display:inline-flex;align-items:center;justify-content:center;height:var(--row-line);color:var(--ink-2);}
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .plan-check-id,
+.srows.shape-feature-reqs.is-grid .shape-role-fold > .plan-checks > .plan-check-row > .plan-check-id{grid-column:id;width:auto;}
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > :is(.plan-check-text,.plan-check-label),
+.srows.shape-feature-reqs.is-grid .shape-role-fold > .plan-checks > .plan-check-row > :is(.plan-check-text,.plan-check-label){grid-column:text;min-width:0;}
 .ask-shipcard.is-small-runs .ask-shipcard-confirmed .plan-check-label{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
 .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .ask-shipcard-ctl{grid-column:ctl;justify-self:end;display:flex;align-items:center;gap:var(--row-gap);margin-block:-4px;white-space:nowrap;}
 .ask-shipcard.is-small-runs .ask-shipcard-ctl:empty{display:none;}

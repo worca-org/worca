@@ -139,3 +139,15 @@ test('it pairs them, and the stopped run\'s page and panel, with their stills', 
     ['the recorded differences', /recorded differences/i],
   ]), []);
 });
+
+// Run 13 (R-ux-3): the Requirements step's role folds draw the role icons, measured on its `requirements` cells.
+test('its requirements cells measure the step\'s role icons named by the role and no letter box', () => {
+  assert.deepEqual(missingFrom(source(), [
+    ['the fold heads', /shape-role-fold-head/],
+    ['their icons', /plan-check-icon/],
+    ['an image', /role="img"|role=img|getAttribute\('role'\)[^\n]*'img'/],
+    ['named by the role: the visible name', /shape-role-fold-name/],
+    ['no letter box', /shape-role-fold-ic/],
+    ['the requirements stills', /D-requirements-agree/],
+  ]), []);
+});

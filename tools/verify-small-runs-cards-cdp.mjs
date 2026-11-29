@@ -793,10 +793,10 @@ appendAuditById(D3.pid(1), 'Slice outline **approve** by proof.');
 appendAuditById(D3.pid(2), 'Plan approval **approve** by proof.');
 { const r = reqChanges.apply(D3.f.id, [{ id: 'R-po-1', from: D3_AGREED[0].text, to: 'Export members as CSV with a header row' }], { kind: 'chat', by: 'proof' });
   check(r.ok && r.result.changes[0].case === 'finished', `seed: the D3 change lands on a change run (${JSON.stringify(r)})`); }
-const D3_BEFORE = { 'R-po-1': 'run 2 · changed · run 6 builds it', 'R-po-2': 'run 3 · being built', 'R-po-3': 'run 4 · to do', 'R-po-4': 'run 5 · to do',
-  'R-comp-1': 'waiting for you to confirm · Compliance' };
+const D3_BEFORE = { 'R-po-1': 'run 2 changed · run 6 builds it', 'R-po-2': 'run 3 being built', 'R-po-3': 'run 4 to do', 'R-po-4': 'run 5 to do',
+  'R-comp-1': 'waiting for you to confirm' };
 const D3_REASON = 'unsigned';
-const D3_AFTER = { 'R-po-1': 'run 2 · met · changed by run 6', 'R-po-2': 'run 3 · met', 'R-po-3': 'run 4 · met', 'R-po-4': 'run 5 · met',
+const D3_AFTER = { 'R-po-1': 'run 2 met · changed by run 6', 'R-po-2': 'run 3 met', 'R-po-3': 'run 4 met', 'R-po-4': 'run 5 met',
   'R-comp-1': `Marked Not met by you · ${D3_REASON}` };
 const D3_REQS = '.gpage-requirements .shape-feature-reqs';
 const D3_DECS = '.gpage-decisions.shape-feature-decisions';
@@ -1768,7 +1768,7 @@ async function confirmInPlacePhase() {
       check(r.tab === 'requirements' && r.inView && (r.top <= 120 || !reachable) && r.hash === `${page}/requirements`,
         `confirm reason, ${at}: Requirements, the Ship card focused and in view, at the top where the page is long enough, the address ends /requirements (${JSON.stringify(r && [r.tab, r.top, r.room, r.hash])})`);
       if (r.top > 120) results.notes.push(`confirm reason, ${at}: the page is too short to bring the Ship card within 120px of the top (top ${r.top}px, ${r.room}px of scroll left)`);
-      check(r.rows.includes('waiting for you to confirm · Design') && r.card.includes('Waiting for you to confirm R-ux-2') && !/confirmed by a person/.test(r.card),
+      check(r.rows.includes('waiting for you to confirm') && r.card.includes('Waiting for you to confirm R-ux-2') && !/confirmed by a person/.test(r.card),
         `confirm reason, ${at}: the row and the card's reason name you (${JSON.stringify(r.rows)})`);
       await capture(width === 1280 ? `feature-confirm-reason-${theme}.png` : 'feature-confirm-reason-narrow-light.png');
     }
