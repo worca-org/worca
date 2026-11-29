@@ -371,12 +371,17 @@ export const GRAPH_SHAPE_UX_WORKFLOW = deepFreeze({
 export const SHAPE_REQ_WORKFLOW_ID = 'wf_shape_req';
 export const SHAPE_UX_REQ_WORKFLOW_ID = 'wf_shape_ux_req';
 const REQUIREMENTS_INPUT = Object.freeze({ id: 'requirements', type: 'md' });
+/** Layout. The stage reads Draft → Agree on the main row, its role reviews between them on the row below: Draft takes
+ *  Clarify's column and Agree needs one more, so everything right of the task moves one column right. In a graph with the
+ *  requirements input both role reviews sit on this lower row, because Refine's card grows with that input. */
+const REQ_STAGE_SHIFT = 280;
+const REQ_REVIEW_ROW_Y = 460;
 const SHAPE_REQ_NODES = [
   { id: 'n_req', kind: 'agent', key: 'requirementsDrafter', x: 320, y: 200, config: {} },
-  { id: 'n_reqroles', kind: 'agent', key: 'requirementsReviewer', x: 320, y: 380, config: {
+  { id: 'n_reqroles', kind: 'agent', key: 'requirementsReviewer', x: 460, y: REQ_REVIEW_ROW_Y, config: {
     roleReview: { source: 'picked', target: 'requirements', checklist: 'requirements', sink: 'refiner' },
   } },
-  { id: 'n_reqrefine', kind: 'agent', key: 'requirementsRefiner', x: 460, y: 200, config: {
+  { id: 'n_reqrefine', kind: 'agent', key: 'requirementsRefiner', x: 600, y: 200, config: {
     approve: { kind: 'plan', port: 'requirements', check: 'criteria', agreed: 'task', decisions: 'decisions' },
   } },
 ];
@@ -409,7 +414,7 @@ const withRequirementsInput = (nodes) => nodes.map((n) => {
   if (n.id === 'n_review') return { ...n, config: { roleReview: { ...SHAPE_REQ_CODE_REVIEW }, extraInputs: [{ ...REQUIREMENTS_INPUT }] } };
   const config = { ...n.config, extraInputs: [{ ...REQUIREMENTS_INPUT }] };
   if (n.id === 'n_refine') config.approve = { ...n.config.approve, coverage: 'requirements' };
-  return { ...n, config };
+  return { ...n, ...(n.id === 'n_roles' ? { y: REQ_REVIEW_ROW_Y } : {}), config };
 });
 
 /** The inverse, for one node of a running slice graph: a re-plan that ended unsliced checks no agreed list, so its node
@@ -424,12 +429,15 @@ export function withoutRequirementsInput(node) {
   return { ...node, config };
 }
 
-/** A Shaper graph with the requirements stage in place of Clarify. Pure: every other node and wire keeps its id. */
+/** A Shaper graph with the requirements stage in place of Clarify, every node but the task moved right to make room for
+ *  it. Pure: every other node and wire keeps its id. */
 export function requirementsVariant(graph, id) {
+  const kept = withRequirementsInput(graph.nodes.filter((n) => n.id !== 'n_clarify'))
+    .map((n) => (n.id === 'n_task' ? n : { ...n, x: n.x + REQ_STAGE_SHIFT }));
   return deepFreeze({
     ...graph,
     id,
-    nodes: [...withRequirementsInput(graph.nodes.filter((n) => n.id !== 'n_clarify')), ...SHAPE_REQ_NODES.map((n) => ({ ...n, config: structuredClone(n.config) }))],
+    nodes: [...kept, ...SHAPE_REQ_NODES.map((n) => ({ ...n, config: structuredClone(n.config) }))],
     wires: [...graph.wires.filter((w) => w.id !== 'w1' && w.id !== 'w3'), ...SHAPE_REQ_WIRES.map(copyWire)],
   });
 }
