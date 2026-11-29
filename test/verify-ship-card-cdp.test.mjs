@@ -217,3 +217,13 @@ test('it shoots two follow-ups on the ready card, in the dialog and on the shipp
     ['nothing scrolls sideways', /scrollWidth/],
   ]), []);
 });
+
+// Slice 22 (D11): note 1 on Fix now with no run, note 2 unanswered: "Answer 1 note" lands on note 2.
+test('it shoots a Fix now note beside an unanswered one, pressing "Answer 1 note" and checking the focus is on note 2', () => {
+  assert.deepEqual(missingFrom(source(), [
+    ['the cell notes-fix-and-open among the note cells', /NOTE_CELLS\s*=\s*\[[^\]]*'notes-fix-and-open'/],
+    ['the head\'s button', /Answer 1 note/],
+    ['note 2\'s Accept', /ship-answer-note-2-accept/],
+    ['where the focus lands', /activeElement/],
+  ]), []);
+});

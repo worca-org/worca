@@ -486,6 +486,9 @@ function paintNextHead(root, view, pm, deps) {
       lineSaysState: false }, { hold: true });
   } else if (next && next.kind === 'paused') {
     paintRunStatus(status, { ...pm, state: 'paused', word: 'Paused' }, { hold: true });
+  } else if (next && next.state && !next.main) {
+    // Slice 22 (D5): a re-planning or closed feature says its step's own words, never the group model's stopped run.
+    paintRunStatus(status, { ...pm, state: next.state, word: next.word, line: next.detail, lineSaysState: false }, { hold: true });
   }
   if (bar && bar.hidden !== barHidden) bar.hidden = barHidden;
   const stopOpen = (list && openStopKey(list) !== null) || ('stop' in question.dataset && asked) || (!!next && next.key === 'replan' && asked);

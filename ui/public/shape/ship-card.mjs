@@ -40,13 +40,18 @@ export function shipReason(suggested, added) {
 let openShipDialog = null;
 /** One next step (D9): the control the status head's "Mark N requirements" / "Answer N notes" focuses on the
  *  small-runs Ship card: the first open mark's reason field while its reason is missing, else its pressed (else first)
- *  button; the first unanswered note's control. Null when nothing of that kind is open. */
+ *  button; the first unanswered note's Accept, else the first Fix now note whose run is still to add. Null when nothing
+ *  of that kind is open. */
 export function firstOpenControl(card, what) {
   if (!card) return null;
   if (what === 'answer') {
-    // Slice 15 (D11): flag on, the first unsettled note's Accept, or a Fix now note's Change; flag off, its Acknowledge.
-    const row = [...card.querySelectorAll('.ask-shipcard-notes > [data-note]')].find((r) => r.__noteOpen) || null;
-    if (row) return row.querySelector('[data-act$="-accept"]') || row.querySelector('[data-act$="-change"]');
+    // Slice 22 (D9): flag on, the first unanswered note's Accept, else the first Fix now note's Change (its Accept once
+    // Change reopened it); flag off, its Acknowledge.
+    const rows = [...card.querySelectorAll('.ask-shipcard-notes > [data-note]')];
+    const open = rows.find((r) => r.__noteOpen === 'answer');
+    if (open) return open.querySelector('[data-act$="-accept"]');
+    const fix = rows.find((r) => r.__noteOpen === 'fix');
+    if (fix) return fix.querySelector('[data-act$="-change"]') || fix.querySelector('[data-act$="-accept"]');
     return card.querySelector('[data-act^="ship-ack-"]:not([disabled])');
   }
   if (what !== 'mark') return null;
@@ -841,7 +846,7 @@ function gridShip(doc, h, m, handlers) {
     const done = answerDone(n);
     const added = answer === 'fix' && Number.isInteger(n.run);    // slice 16: its run is added, so the answer stays
     if (answer) row.title = `${n.text} · ${done}${n.ack && clock(n.ack.at) ? ` · ${clock(n.ack.at)}` : ''}`;
-    if (!noteSettled(n)) { waitMark(row); row.__noteOpen = true; }
+    if (!noteSettled(n)) { waitMark(row); row.__noteOpen = answer === 'fix' ? 'fix' : 'answer'; }   // slice 22 (D8)
     const ctl = row.querySelector(':scope > .ask-shipcard-ctl');
     if (cut.has(n.id) || openNotes.has(n.id)) ctl.appendChild(moreButton(n, row));
     if (added) ctl.appendChild(h('span', 'ask-shipcard-by', done));

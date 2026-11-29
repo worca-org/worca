@@ -172,7 +172,8 @@ function seed(tag, title, { all = true, outline = SHIP_OUTLINE, kinds = SHIP_KIN
       ...(at ? { at } : {}), ...(accepted ? { acks: Object.fromEntries(notes.map((_, i) => [`note-${i + 1}`, { by: null, at }])) } : {}),
       // Slice 16: note 1 on Fix now (its fix run added as run `fixNow.run` when given) and note 2 accepted.
       ...(fixNow ? { noteAnswers: { 'note-1': { answer: 'fix', by: null, at, ...(Number.isInteger(fixNow.run) ? { run: fixNow.run } : {}) } },
-        acks: { 'note-2': { by: null, at } } } : {}) }] };
+        // Slice 22: `fixNow.open` leaves note 2 unanswered.
+        ...(fixNow.open ? {} : { acks: { 'note-2': { by: null, at } } }) } : {}) }] };
     // Slice 17: every note on Later (the ready card's count line, the dialog's Follow-ups row).
     if (later) o.verify.checks[0].noteAnswers = Object.fromEntries(notes.map((_, i) => [`note-${i + 1}`, { answer: 'later', by: null, at }]));
     // Slice 17, shipped: an earlier check with one accepted note and one Later note, then the latest check (note 1
@@ -206,6 +207,7 @@ const IDS = { ship: seed('ad', 'Email for website X', { notes: [LONG_NOTE] }), m
   walk: seed('b3', 'Email, notes by keyboard', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now }),
   fixNow: seed('b4', 'Email, one Fix now', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, fixNow: {} }),
   fixAdded: seed('b5', 'Email, fix run added', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, fixNow: { run: FIX_RUN } }),
+  fixOpen: seed('b9', 'Email, Fix now and one open', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, fixNow: { open: true } }),
   fixWalk: seed('b6', 'Email, Fix now by keyboard', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, fixNow: {} }),
   twoLater: seed('b7', 'Email, two follow-ups', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, later: true }),
   shipped: seed('b8', 'Email, shipped', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, shipped: true }) };
@@ -406,7 +408,7 @@ await cell('not-met-reason', IDS.marking, async () => {
 
 // ---- Slice 15: the Verifier notes, unanswered and all accepted, light and dark at 1280px and 360px.
 const NOTE_CELLS = ['notes-unanswered', 'notes-all-accepted', 'notes-one-fix-now', 'notes-fix-run-added', 'notes-two-later-ready', 'notes-dialog-follow-ups',
-  'notes-shipped'];
+  'notes-shipped', 'notes-fix-and-open'];
 /** Each note row's control cell (the answer group, or its words and Change) inside the card and the row. */
 const NOTES_MEASURE = `(() => {
   const c = document.querySelector(${JSON.stringify(SHIP)}); if (!c) return null;
@@ -446,6 +448,20 @@ async function noteCell(name, id, w) {
     } else if (name === 'notes-fix-run-added') {
       check(rows[0].by === `Fix run ${FIX_RUN} added` && rows[0].buttons.length === 0, `${at}: note 1 reads "Fix run ${FIX_RUN} added" with no Change (${JSON.stringify(rows[0])})`);
       check(m.count === '1 fix run added' && m.create?.ariaDisabled == null, `${at}: the count line "1 fix run added" and Create on (${m.count})`);
+    } else if (name === 'notes-fix-and-open') {
+      // Slice 22: the status head's "Answer 1 note" lands on note 2's Accept, not on Fix now note 1's Change.
+      check(rows[0].by === 'Fix run to add' && rows[1].group === 'Answer note 2', `${at}: note 1 reads "Fix run to add", note 2 has its answer group (${JSON.stringify(rows)})`);
+      await ev(`location.hash=${JSON.stringify(`#feature/${id}`)};0`);
+      const main = `[...document.querySelectorAll('${PAGE} .gpage-card .rd-head-acts [data-act="next-main"]')].find((b) => b.textContent === 'Answer 1 note')`;
+      const pressable = await waitFor(`!!(${main})`, `${at}: the head's "Answer 1 note"`, 10000);
+      check(pressable, `${at}: the status head offers "Answer 1 note"`);
+      if (pressable) {
+        await ev(`(${main}).click();0`);
+        const landed = await waitFor(`document.activeElement?.dataset?.act === 'ship-answer-note-2-accept'`, `${at}: the focus on note 2's Accept`, 10000);
+        const act = await ev('document.activeElement?.dataset?.act || document.activeElement?.tagName || null');
+        check(landed, `${at}: "Answer 1 note" focuses ship-answer-note-2-accept (activeElement ${act})`);
+      }
+      await scrollTo(`${SHIP} .ask-shipcard-notes`);
     } else if (name === 'notes-unanswered') {
       check(rows.every((r, i) => r.group === `Answer note ${i + 1}` && r.buttons.join() === ['accept', 'fix', 'later'].map((v) => `ship-answer-note-${i + 1}-${v}`).join()),
         `${at}: each note has its group "Answer note {i}" with Accept, Fix now and Later`);
@@ -461,6 +477,7 @@ for (const w of [WIDE, NARROW]) {
   await noteCell('notes-all-accepted', IDS.accepted, w);
   await noteCell('notes-one-fix-now', IDS.fixNow, w);
   await noteCell('notes-fix-run-added', IDS.fixAdded, w);
+  await noteCell('notes-fix-and-open', IDS.fixOpen, w);
 }
 
 // Slice 17: two notes on Later on the ready card ("2 follow-ups"), the Create PR dialog's Follow-ups row, and the shipped
@@ -792,7 +809,9 @@ check(errors.length === 0, `no page exceptions (${errors.slice(0, 3).join(' | ')
 const still = (name, theme) => `${STILLS ? `${STILLS}/` : ''}F-ship-${name}-${theme}.png`;
 const shotRows = ['to-mark', 'to-mark-product', 'not-met-reason', 'checked-open', 'narrow']
   .flatMap((name) => THEMES.map((theme) => `| ${name} | ${theme} | ${name === 'narrow' ? PHONE : WIDE} | ship-card-${name}-${theme}.png | ${still(name, theme)} |`));
-const noteStill = (name, theme) => `${STILLS ? `${STILLS}/` : ''}H-notes-${name.replace(/^notes-/, '')}-${theme}.png`;
+// Slice 22: the mock draws Fix now beside an open note only in its one-fix-now still.
+const STILL_OF = { 'notes-fix-and-open': 'notes-one-fix-now' };
+const noteStill = (cell, theme, name = STILL_OF[cell] || cell) => `${STILLS ? `${STILLS}/` : ''}H-notes-${name.replace(/^notes-/, '')}-${theme}.png`;
 const noteRows = NOTE_CELLS.flatMap((name) => [WIDE, NARROW].flatMap((w) => THEMES.map((theme) => `| ${name} | ${theme} | ${w} | ship-card-${name}-${w}-${theme}.png | ${noteStill(name, theme)} |`)));
 const reqStill = (name, theme) => `${STILLS ? `${STILLS}/` : ''}F-requirements-tab-${name === 'reqs-building' ? 'building' : 'ship'}-${theme}.png`;
 const reqRows = ['reqs-ship', 'reqs-building', 'reqs-plain', 'reqs-narrow']

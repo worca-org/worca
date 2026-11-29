@@ -538,6 +538,8 @@ export function listLine(row, { section = '', time = '' } = {}) {
     // One next step (R-po-5, D10): a marked feature's step, said once as text with the row's own time and its project;
     // a paused feature reads its pause, whatever an earlier run's reason line would say.
     if (isYourTurn(row.next)) return and(row.next.title, time, row.groupName);
+    // Slice 22 (D5): a re-planning or closed feature says its step's own words, never "Stopped at run N".
+    if (row.next && row.next.state) return and(row.next.detail, time, row.groupName);
     if (row.next && row.next.kind === 'paused') {
       // The paused run, not the current one an earlier run's reason may name.
       const pm = m.members.find((x) => x && x.state === 'paused');

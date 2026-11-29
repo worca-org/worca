@@ -2364,6 +2364,39 @@ test('next: a marked feature with stopped run 3 reads "Your turn: run 3 stopped"
   assert.equal(FEATURES.featureNextStep('feat_missing'), null);
 }));
 
+test('next: after Re-plan the rest from stopped run 3 the view\'s next is replanning; after Cancel the rest it is closed', () => withSmallRuns(true, () => {
+  const closedAs = (id, kind, detail) => {
+    const v = featureView(id);
+    assert.deepEqual([v.next?.kind, v.next?.key], [kind, null], detail);
+    for (const wording of ['technical', 'plain']) {
+      const s = v.next[wording];
+      assert.deepEqual([s.detail, s.title, s.main], [detail, null, null], wording);
+    }
+    assert.deepEqual(FEATURES.featureNextStep(id), v.next);
+  };
+  const replanned = stoppedAtThree();
+  const rp = pipe('running');
+  const t = createTicket({ title: 'Re-plan the rest', projectDir: root, request: {}, runAtMs: Date.now() });
+  getDb().prepare("UPDATE scheduled_runs SET status = 'fired', pipeline_id = ? WHERE id = ?").run(rp, t.id);
+  getDb().prepare("UPDATE shape_features SET status = 'replanning', replan_ticket_id = ? WHERE id = ?").run(t.id, replanned.id);
+  closedAs(replanned.id, 'replanning', 'Re-planning the rest');
+  // fit-1-1: a re-plan run that ended without its Split (error, stopped, or its ticket canceled) is no longer working.
+  for (const status of ['error', 'stopped']) {
+    setPipe(rp, status);
+    closedAs(replanned.id, 'closed', 'The re-plan stopped');
+  }
+  setPipe(rp, 'done');
+  closedAs(replanned.id, 'replanning', 'Re-planning the rest');
+  const unfired = stoppedAtThree();
+  const t2 = createTicket({ title: 'Re-plan the rest', projectDir: root, request: {}, runAtMs: Date.now() });
+  getDb().prepare("UPDATE scheduled_runs SET status = 'canceled' WHERE id = ?").run(t2.id);
+  getDb().prepare("UPDATE shape_features SET status = 'replanning', replan_ticket_id = ? WHERE id = ?").run(t2.id, unfired.id);
+  closedAs(unfired.id, 'closed', 'The re-plan stopped');
+  const canceled = stoppedAtThree();
+  assert.equal(cancelRest(canceled.id).error, undefined, 'the fixture: the rest is canceled');
+  closedAs(canceled.id, 'closed', 'The rest was canceled');
+}));
+
 test('next: no key with the flag off or for an unmarked feature, and featureNextStep answers null', () => {
   const marked = stoppedAtThree();
   const plain = stoppedAtThree({ marked: false });

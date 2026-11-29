@@ -152,3 +152,18 @@ test('it runs sandboxed: a temp HOME and WORCA_HOME, the mock engine and the fla
   assert.doesNotMatch(src, /process\.env\.PORT\b/);
   assert.match(src, /'--remote-debugging-port=0'/);
 });
+
+// Slice 22 (D11): a stopped run 2 after Re-plan the rest and after Cancel the rest, beside the feature still.
+test('it shoots the replan-after-stop and cancel-after-stop cells, checking the status head\'s words, no head main and the Runs row', () => {
+  const src = source();
+  // assert.ok / deepEqual on names: a miss names what is missing instead of printing the whole script.
+  const needles = [
+    ...['replan-after-stop', 'cancel-after-stop'].map((cell) => [`the cell ${cell}`, new RegExp(`['"\`]${cell}['"\`]`)]),
+    ['the re-planning words', /Re-planning the rest/],
+    ['the canceled words', /The rest was canceled/],
+    ['the Canceled word', /['"`]Canceled['"`]/],
+    ['the rest canceled as the app cancels it', /cancelRest|\/cancel\b/],
+    ['the Runs row line', /runs-row-sub/],
+  ];
+  assert.deepEqual(needles.filter(([, re]) => !re.test(src)).map(([what]) => what), []);
+});

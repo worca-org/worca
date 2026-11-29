@@ -290,3 +290,98 @@ test('nextStepOf returns both wordings of one pick, and neither carries an optio
   assert.deepEqual(next.plain, describeNextStep(pick, { plain: true }));
   assert.doesNotMatch(JSON.stringify(next), /"payload"|"options"|"question"|decision/);
 });
+
+// ── The step follows the feature's status (slice 22, D1 to D4): a feature that is not active offers no stopped run ───
+/** A feature whose run 2 stopped, as the view lists it once Re-plan the rest or Cancel the rest changed `status`. */
+const stoppedAtTwo = (status, over = {}) => parts({ status, slices: [slice(1, 'done'), slice(2, 'stopped')],
+  halted: { index: 2, state: 'stopped', waiting: [] }, ...over });
+const REPLAN = { ticketId: 't9', pipelineId: 'rp1', runId: null };
+/** The whole step of a feature that waits for nothing but is not simply working: words and a run state, no action. */
+const wordsOnly = (kind, word, detail, state) => ({ kind, key: null, word, title: null, detail, main: null, offReason: null, state });
+const REPLANNING = wordsOnly('replanning', 'Working', 'Re-planning the rest', 'working');
+const CANCELED = wordsOnly('closed', 'Canceled', 'The rest was canceled', 'stopped');
+const REPLANNED = wordsOnly('closed', 'Re-planned', 'The rest was re-planned', 'stopped');
+/** `next` is `want` in the pick and, word for word, in both wordings. */
+const reads = (next, want, why = '') => {
+  assert.deepEqual([next.kind, next.key], [want.kind, null], why);
+  for (const wording of ['technical', 'plain']) assert.deepEqual(next[wording], want, `${why} ${wording}`.trim());
+};
+
+test('replanning after a stopped run 2, before its Split: kind replanning, Working · Re-planning the rest, no title or main, in either wording', async () => {
+  const { nextStepOf, pickNextStop } = await load();
+  const p = stoppedAtTwo('replanning', { replan: REPLAN });
+  assert.deepEqual(pickNextStop(p), { kind: 'replanning', key: null });
+  reads(nextStepOf(p), REPLANNING);
+});
+
+test('replanning, once its Split asks: key replan', async () => {
+  const { nextStepOf } = await load();
+  const next = nextStepOf(stoppedAtTwo('replanning', { replan: REPLAN }), { questionOf: questions({ rp1: SPLIT_Q(4) }) });
+  assert.deepEqual([next.kind, next.key], ['stop', 'replan']);
+  assert.equal(next.technical.title, 'Your turn: approve 4 runs');
+});
+
+test('replanning with a held run, a failed ask or a halted Verifier: kind replanning', async () => {
+  const { nextStepOf } = await load();
+  const calm = (over) => parts({ status: 'replanning', replan: REPLAN, slices: [slice(1, 'done')], ...over });
+  const cases = {
+    'a held run': calm({ held: { index: 2, ticketId: 't2' } }),
+    'a failed ask': calm({ asks: [failedAsk(2)], slices: [slice(1, 'done'), slice(2, 'error')] }),
+    'a run that asks': calm({ asks: [ask(3)], slices: [slice(1, 'done'), slice(3, 'approval')] }),
+    'a halted Verifier': calm({ verify: { state: 'halted', pipelineId: 'pv' } }),
+    'a ready Ship step': calm({ ship: shipReady({ marks: 2 }) }),
+    'no re-plan ticket yet': calm({ replan: null, halted: { index: 2, state: 'stopped', waiting: [] } }),
+  };
+  // Neither a run's live question nor the Verifier's is a stop of a re-planning feature: only the re-plan run's is.
+  const questionOf = questions({ p3: PLAN_Q(3), pv: { stop: verifyStop({ gaps: [{ id: 'R-po-1', why: 'not built' }] }), check: null } });
+  for (const [why, p] of Object.entries(cases)) reads(nextStepOf(p, { questionOf }), REPLANNING, why);
+});
+
+test('replanning whose re-plan run ended without a Split: kind closed, Stopped · The re-plan stopped, state stopped', async () => {
+  const { nextStepOf, pickNextStop } = await load();
+  const p = stoppedAtTwo('replanning', { replan: { ...REPLAN, ended: true } });
+  assert.deepEqual(pickNextStop(p), { kind: 'closed', key: null, status: 'replan-stopped' });
+  reads(nextStepOf(p), wordsOnly('closed', 'Stopped', 'The re-plan stopped', 'stopped'));
+  // A live Split question still wins: the run asks, so it has not ended.
+  assert.deepEqual(nextStepOf(p, { questionOf: questions({ rp1: SPLIT_Q(4) }) }).key, 'replan');
+});
+
+test('a closed status the step does not know reads a neutral Closed, never Canceled', async () => {
+  const { nextStepOf } = await load();
+  reads(nextStepOf(stoppedAtTwo('archived')), wordsOnly('closed', 'Closed', 'The rest is closed', 'stopped'));
+});
+
+test('canceled after a stopped run 2: kind closed, Canceled · The rest was canceled, state stopped, no title or main', async () => {
+  const { nextStepOf, pickNextStop } = await load();
+  const p = stoppedAtTwo('canceled');
+  assert.deepEqual(pickNextStop(p), { kind: 'closed', key: null, status: 'canceled' });
+  reads(nextStepOf(p), CANCELED);
+});
+
+test('replanned: kind closed, Re-planned · The rest was re-planned', async () => {
+  const { nextStepOf, pickNextStop } = await load();
+  const p = stoppedAtTwo('replanned', { replan: REPLAN });
+  assert.deepEqual(pickNextStop(p, { questionOf: questions({ rp1: SPLIT_Q(4) }) }), { kind: 'closed', key: null, status: 'replanned' });
+  reads(nextStepOf(p, { questionOf: questions({ rp1: SPLIT_Q(4) }) }), REPLANNED);
+});
+
+test('canceled with a ready Ship step or a halted Verifier: closed', async () => {
+  const { nextStepOf } = await load();
+  const calm = (over) => parts({ status: 'canceled', slices: [slice(1, 'done')], ...over });
+  const cases = {
+    'a ready Ship step': calm({ ship: shipReady({ marks: 2 }) }),
+    'a halted Verifier': calm({ verify: { state: 'halted', pipelineId: 'pv' } }),
+    'a held run': calm({ held: { index: 2, ticketId: 't2' } }),
+    'a paused run': calm({ slices: [slice(2, 'paused')], halted: { index: 2, state: 'paused', waiting: [] } }),
+  };
+  for (const [why, p] of Object.entries(cases)) reads(nextStepOf(p), CANCELED, why);
+});
+
+test('a done feature, and parts with no status, keep today\'s order: the stopped run, then the Verifier', async () => {
+  const { pickNextStop } = await load();
+  for (const status of ['done', undefined]) {
+    assert.deepEqual([pickNextStop(stoppedAtTwo(status)).kind, pickNextStop(stoppedAtTwo(status)).key], ['stop', 'run-2'], `status ${status}`);
+    const verifier = parts({ status, slices: [slice(1, 'done')], verify: { state: 'halted', pipelineId: 'pv' }, ship: shipReady() });
+    assert.equal(pickNextStop(verifier).key, 'verifier', `status ${status}`);
+  }
+});

@@ -792,7 +792,7 @@ test('next: an active marked feature\'s group carries both wordings of its next 
   assert.doesNotMatch(json, /"payload"|"question"|secret words/);
 });
 
-test('next: only an active or re-planning marked feature with the flag on; every other group keeps today\'s keys', () => {
+test('next: only an active, re-planning, canceled or re-planned marked feature with the flag on; every other group keeps today\'s keys', () => {
   const active = confirmFeature();
   const replanning = confirmFeature();
   featStatus(replanning.id, 'replanning');
@@ -806,7 +806,7 @@ test('next: only an active or re-planning marked feature with the flag on; every
   const of = (id) => on.find((x) => x.id === id);
   assert.ok(of(active.id).next, 'active');
   assert.ok(of(replanning.id).next, 're-planning');
-  assert.equal('next' in of(canceled.id), false, 'canceled');
+  assert.equal(of(canceled.id).next?.kind, 'closed', 'canceled');
   assert.equal('next' in of(plain.id), false, 'unmarked');
   assert.equal('next' in of(user.id), false, 'a user group');
   for (const g of withSmallRuns(false, () => listRunGroups())) assert.equal('next' in g, false, `flag off: ${g.id}`);
@@ -825,6 +825,45 @@ test('next: a re-planning feature\'s group reads its Re-plan run\'s Split ask', 
     pendingQuestion: { id: 'out-1', kind: 'plan', plan: { outline: { why: 'w', slices: slicesFour } } } })) : null);
   const g = withSmallRuns(true, () => listRunGroups({ live })).find((x) => x.id === f.id);
   assert.deepEqual([g.next?.kind, g.next?.key, g.next?.technical.title], ['stop', 'replan', 'Your turn: approve 4 runs']);
+});
+
+/** confirmFeature() whose run 2 stopped, then left `status` (Re-plan the rest or Cancel the rest). */
+function stoppedThen(status, over) {
+  const f = confirmFeature(over);
+  getDb().prepare('UPDATE pipelines SET status = ? WHERE id = ?').run('stopped', f.ids[1]);
+  featStatus(f.id, status);
+  return f;
+}
+
+test('next: a re-planning feature whose run 2 stopped lists next kind replanning with detail Re-planning the rest and no title', () => {
+  const f = stoppedThen('replanning');
+  const g = withSmallRuns(true, () => listRunGroups()).find((x) => x.id === f.id);
+  assert.deepEqual([g.next?.kind, g.next?.key], ['replanning', null]);
+  for (const wording of ['technical', 'plain']) {
+    const s = g.next[wording];
+    assert.deepEqual([s.word, s.detail, s.title, s.main], ['Working', 'Re-planning the rest', null, null], wording);
+  }
+});
+
+test('next: a canceled marked feature lists next kind closed; a re-planned one stays unlisted; unmarked and flag off list none', () => {
+  const canceled = stoppedThen('canceled');
+  const replanned = stoppedThen('replanned');
+  const plain = stoppedThen('canceled', { marked: false });
+  const on = withSmallRuns(true, () => listRunGroups());
+  const of = (id) => on.find((x) => x.id === id);
+  // A re-planned feature is replaced by its re-plan, so the list leaves it out as it always has (its own page reads closed).
+  assert.equal(of(replanned.id), undefined, 're-planned is not listed');
+  for (const [f, word, detail] of [[canceled, 'Canceled', 'The rest was canceled']]) {
+    const next = of(f.id).next;
+    assert.deepEqual([next?.kind, next?.key], ['closed', null], word);
+    for (const wording of ['technical', 'plain']) {
+      const s = next[wording];
+      assert.deepEqual([s.word, s.detail, s.title, s.main], [word, detail, null, null], wording);
+    }
+  }
+  assert.equal('next' in of(plain.id), false, 'unmarked');
+  const off = withSmallRuns(false, () => listRunGroups()).find((x) => x.id === canceled.id);
+  assert.equal('next' in off, false, 'flag off');
 });
 
 /** A marked 2-run feature in a real repository whose clean Verifier check covers the head: ready to ship, 1 mark open. */

@@ -88,7 +88,8 @@ const { server, runs } = await imp('../ui/server.mjs');
 const { getDb } = await imp('../src/core/db.mjs');
 const { projectKey } = await imp('../src/core/store.mjs');
 const { writeStoreMeta } = await imp('../src/core/artifacts.mjs');
-const { createSliceFeature, recordShapePlan } = await imp('../src/core/shape/features.mjs');
+const { createSliceFeature, recordShapePlan, cancelRest } = await imp('../src/core/shape/features.mjs');
+const { createTicket } = await imp('../src/core/scheduler.mjs');
 const askStore = await imp('../src/core/ask/store.mjs');
 const { normalizeOutline } = await imp('../src/shared/shape/slices.mjs');
 const { planStop } = await imp('../src/shared/shape/run-stops.mjs');
@@ -180,7 +181,17 @@ const IDS = { working: seed('ow', 'Run tags', 'running'), paused: seed('op', 'Ru
   ship: seed('os', 'Run tags, at Ship', 'done', { all: true, outline: ROLE_OUTLINE, kinds: ROLE_KINDS }),
   // Slice 11: the Mark cell, and the chat card's feature (hex ids: the card reads its run over /api/ask/runs/:id).
   mark: seed('om', 'Run tags, two marks', 'done', { all: true, outline: MARK_OUTLINE, kinds: MARK_KINDS }),
-  chat: seed('ac', 'Run tags, in chat', 'running', { outline: ROLE_OUTLINE, kinds: ROLE_KINDS, ask: true }) };
+  chat: seed('ac', 'Run tags, in chat', 'running', { outline: ROLE_OUTLINE, kinds: ROLE_KINDS, ask: true }),
+  // Slice 22: run 4 stopped, then Re-plan the rest (a fired re-plan ticket whose run asks nothing yet) or Cancel the rest.
+  'replan-after-stop': seed('ox', 'Run tags, re-planning', 'stopped'), 'cancel-after-stop': seed('oy', 'Run tags, canceled', 'stopped') };
+{
+  const t = createTicket({ title: 'Re-plan the rest', projectDir: proj, request: {}, runAtMs: Date.now() });
+  pipeline('ox000009', 'running', 'Run tags, re-planning · re-plan', { source: 'feat/ox3', feature: 'feat/ox9' });
+  getDb().prepare("UPDATE scheduled_runs SET status = 'fired', pipeline_id = ? WHERE id = ?").run('ox000009', t.id);
+  getDb().prepare("UPDATE shape_features SET status = 'replanning', replan_ticket_id = ? WHERE id = ?").run(t.id, IDS['replan-after-stop']);
+  const r = cancelRest(IDS['cancel-after-stop']);
+  if (!r || r.error) throw new Error(`cancel-after-stop: cancelRest refused (${JSON.stringify(r)})`);
+}
 const CHAT = (() => {
   const thread = askStore.createThread({ title: 'Run tags, in chat' });
   const cardId = askStore.newAskId('card');
@@ -483,6 +494,43 @@ for (const theme of THEMES) {
     await shot(`chat-your-turn-${WIDE}-${theme}`);
   }
 }
+// ---- slice 22: after Re-plan the rest or Cancel the rest from a stopped run, the head, its main and the Runs row say the
+// step's own words: no stopped run, no Resume, no button.
+const CLOSED_WANT = { 'replan-after-stop': { word: 'Working', detail: 'Re-planning the rest', title: 'Run tags, re-planning' },
+  'cancel-after-stop': { word: 'Canceled', detail: 'The rest was canceled', title: 'Run tags, canceled' } };
+const STALE = /stopped|Stopped at|Resume/;
+async function proveClosed(state, id) {
+  const want = CLOSED_WANT[state];
+  for (const theme of THEMES) {
+    for (const w of [WIDE, NARROW]) {
+      if (w === NARROW && theme === 'dark') continue;
+      await width(w); await setTheme(theme);
+      await go(id);
+      await ev('document.querySelectorAll(".toast-x").forEach((x) => x.click()); window.scrollTo(0, 0); document.activeElement?.blur?.(); 0');
+      await sleep(300);
+      const m = await ev(MEASURE);
+      const acts = await ev(`(() => { const a = document.querySelector(${JSON.stringify(`${CARD} .rd-head-acts`)});
+        return { mains: a ? a.querySelectorAll('[data-act="next-main"]').length : 0,
+          head: document.querySelector(${JSON.stringify(`${CARD} .run-status`)})?.textContent ?? '' }; })()`);
+      results.measures.push({ state, theme, width: w, ...m });
+      const where = `${state} ${theme} ${w}px`;
+      check(m.word === want.word && m.detail === want.detail, `${where}: the status head reads ${want.word} · ${want.detail} (${m.word} · ${m.detail})`);
+      check(acts.mains === 0 && m.nextMain.length === 0, `${where}: no [data-act="next-main"] in .rd-head-acts (${acts.mains})`);
+      check(!STALE.test(acts.head), `${where}: the head names no stopped run and no Resume ("${acts.head}")`);
+      if (w === NARROW) check(m.scrollWidth <= m.clientWidth, `${where}: no sideways scroll (scrollWidth ${m.scrollWidth} <= clientWidth ${m.clientWidth})`);
+      await shot(`${state}-${w}-${theme}`);
+    }
+  }
+  // The Runs row: its runs-row-sub line starts with the step's words, and the row holds no button.
+  await width(WIDE); await setTheme('light');
+  await ev('location.hash="#runs";0');
+  const rowSel = `[...document.querySelectorAll('.runs-row')].find((a) => a.querySelector('.runs-row-title')?.textContent.endsWith(${JSON.stringify(want.title)}))`;
+  await waitFor(`!!(${rowSel})`, `${state}: the Runs row`, 15000);
+  const row = await ev(`(() => { const a = ${rowSel}; return { sub: a.querySelector('.runs-row-sub')?.textContent ?? '', buttons: a.querySelectorAll('button').length }; })()`);
+  check(row.sub.startsWith(want.detail) && !STALE.test(row.sub) && row.buttons === 0, `${state} Runs row: runs-row-sub starts with ${want.detail}, no stopped run, no button (${JSON.stringify(row)})`);
+}
+await proveClosed('replan-after-stop', IDS['replan-after-stop']);
+await proveClosed('cancel-after-stop', IDS['cancel-after-stop']);
 // The Product lead last, then a reload: the page reads the lead once per load.
 await post('PUT', '/api/answerer', { lead: 'product' });
 await open(`${base}/?proof=overview-product#feature/${IDS.working}`);
@@ -581,7 +629,9 @@ check(errors.length === 0, `no page exceptions (${errors.slice(0, 3).join(' | ')
 
 // ---- the proof: each shot beside its still.
 const STILL = { working: 'A-overview-working-', paused: 'A-overview-paused-', 'open-pr': 'A-overview-shipped-', 'working-product': 'A-overview-working-product-',
-  'your-turn': 'A-overview-your-turn-', mark: 'A-overview-mark-', 'chat-your-turn': 'E-chat-card-your-turn-' };
+  'your-turn': 'A-overview-your-turn-', mark: 'A-overview-mark-', 'chat-your-turn': 'E-chat-card-your-turn-',
+  // Slice 22: the mock has no re-planning or canceled head; the feature still is the layout they are compared with.
+  'replan-after-stop': 'A-overview-working-', 'cancel-after-stop': 'A-overview-working-' };
 const ROLE_STILL = { 'roles-your-mark': 'C-roles-your-mark-', 'roles-long-name': 'C-roles-your-mark-', 'roles-zero-runs': 'C-roles-filter-design-', 'roles-filter-design': 'C-roles-filter-design-', 'roles-filter-asking-stop': 'C-roles-filter-asking-stop-' };
 // The your-turn and Mark cells have their own stills at every width (the mock draws them once).
 const OWN_STILL = new Set(['your-turn', 'mark', 'chat-your-turn']);
@@ -597,6 +647,7 @@ const REGIONS = [
   ['The four tiles: runs done, requirements built, cost, time; 2 × 2 at a 520px card', 'slice 5, built here; the time reads "58m 0s" where the mock prints "58m", the run page\'s shape'],
   ['The head\'s one main: "Re-plan run 4" on a closed stop, "Mark 2 requirements" at Ship, none while paused; none in the page bar', 'slice 11, built here'],
   ['The chat card\'s state line: the same word and detail, and the main at its right', 'slice 11, built here'],
+  ['After Re-plan the rest or Cancel the rest from a stopped run: "Working · Re-planning the rest" or "Canceled · The rest was canceled", no button, the Runs row the same', 'slice 22, built here'],
   ['The sample content: the proof\'s seeded runs, not the mock\'s email feature', 'not built (the brief)'],
 ];
 const rows = [];

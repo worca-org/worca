@@ -430,6 +430,19 @@ function sliceState(row, live, { held = true } = {}) {
   return (p && PIPELINE_STATE[p.status]) || 'starting';
 }
 
+// Slice 22 (fit-1-1): a Re-plan the rest run that will never ask its Split: its ticket canceled, skipped or failed, or
+// its pipeline, no longer live, stored as error or stopped. Only the next step reads it; the view's `replan` keeps its keys.
+const REPLAN_ENDED_TICKET = new Set(['canceled', 'skipped', 'failed']);
+const REPLAN_ENDED_PIPELINE = new Set(['error', 'stopped']);
+function replanEnded(ticket, live) {
+  if (!ticket) return false;
+  if (!ticket.pipelineId) return REPLAN_ENDED_TICKET.has(ticket.status);
+  const l = live(ticket.pipelineId);
+  if (l && !(l.resuming && l.runId === null)) return false;
+  const p = getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(ticket.pipelineId);
+  return !!p && REPLAN_ENDED_PIPELINE.has(p.status);
+}
+
 /** L8: the runs-map entry as featureView's `live` reads it (ui/server.mjs liveSliceOf). `waiting` is a pending plan
  *  ask, `asking` any other pending ask; `ask` names it for the feature card's open step (s2, D9). */
 export function liveSliceFrom({ runId, status, pendingQuestion = null, approved = false, heldStop = null, refused = null, going = false }) {
@@ -605,7 +618,8 @@ export function featureView(id, { live = () => null, finishing = () => false, on
     // Slice 4 (D17): what the Overview card reads (Goal, branch, start branch, Worca's reason), under the same gate.
     ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { overview: overviewOf(f, slices) } : {}),
     // Slice 11 (D2): the feature's one next step in both wordings, under the same gate; only words leave.
-    ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { next: nextStepOf({ status, asks: asks || [], slices, halted, held: heldView, replan, verify, ship, open },
+    ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { next: nextStepOf({ status, asks: asks || [], slices, halted, held: heldView,
+      replan: replan && f.status === 'replanning' && replanEnded(rt, live) ? { ...replan, ended: true } : replan, verify, ship, open },
       { questionOf: (pid) => live(pid)?.question || null }) } : {}),
   };
 }

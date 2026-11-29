@@ -1052,7 +1052,8 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       // Small runs C3 (R-ux-4): a stop answers only through its own question (open or held), never the foot's Answer.
       skip: [...baseSkip, ...moved],
       // Slice 11 (D7): while the feature has a step, its one primary is the state line's main or the open stop's own.
-      plain: nextShown && (nextShown.step.kind === 'stop' || nextShown.step.kind === 'ship') ? [...((m && m.actions) || [])]
+      // Slice 22: a re-planning or closed feature offers no primary either (its routes would refuse the run's own).
+      plain: nextShown && (nextShown.step.kind === 'stop' || nextShown.step.kind === 'ship' || (nextShown.step.state && !nextShown.step.main)) ? [...((m && m.actions) || [])]
         : answerFieldOpen(qBody) || (oneNow && painted) ? ['answer'] : [],
       disable,
       labels: resumeText ? { resume: resumeText } : {},
@@ -1120,6 +1121,9 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       paintRunStatus(statusEl, { ...base, state: step.word === 'Ready to ship' ? 'ready' : 'needs-you', word: step.word, line, barLine: line, lineSaysState: false });
     } else if (step.kind === 'paused') {
       paintRunStatus(statusEl, { ...base, state: 'paused', word: 'Paused' });
+    } else if (step.state && !step.main) {
+      // Slice 22 (D5): a re-planning or closed feature says its step's own words, never the group model's stopped run.
+      paintRunStatus(statusEl, { ...base, state: step.state, word: step.word, line: step.detail, barLine: step.detail, lineSaysState: false });
     }
     const open = (stopsEl.parentNode && openStopKey(stopsEl) !== null) || !!(painted && painted.stop) || asked
       || !!fActions.querySelector('.stopa-main')

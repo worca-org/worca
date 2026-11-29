@@ -1027,12 +1027,45 @@ test('s15 R-qa-10: with one note on Later and nothing else open Create PR is on;
   assert.equal(countLine(fix).textContent, '1 fix run to add');
 });
 
-test('s15: firstOpenControl(answer) gives the first unsettled note\'s Accept, or a Fix now note\'s Change, and null once all are settled', () => {
+test('s15: firstOpenControl(answer) gives the first unanswered note\'s Accept, else a Fix now note\'s Change, and null once all are settled', () => {
   const first = (items) => firstOpen(srCard(NOTED(items)).el, 'answer')?.dataset.act ?? null;
   assert.equal(first([ANSWERED(1, 'later'), NOTE(2)]), 'ship-answer-note-2-accept');
   assert.equal(first([ANSWERED(1, 'accept'), ANSWERED(2, 'fix')]), 'ship-answer-note-2-change', 'a fix-only card');
-  assert.equal(first([ANSWERED(1, 'fix'), NOTE(2)]), 'ship-answer-note-1-change', 'the first unsettled one, in card order');
+  assert.equal(first([ANSWERED(1, 'fix'), NOTE(2)]), 'ship-answer-note-2-accept', 'an unanswered note before a Fix now one');
   assert.equal(first([ANSWERED(1, 'later'), ANSWERED(2, 'accept')]), null);
+});
+
+// Slice 22 (D8, D9): "Answer N notes" goes to a note that still waits for its answer, not to one already on Fix now.
+test('Answer 1 note with note 1 on Fix now and note 2 open: shipCounts gives notes 1, fixToAdd 1, and firstOpenControl gives note 2\'s Accept', async () => {
+  const { shipCounts } = await import('../src/shared/shape/ship-stops.mjs');
+  for (const plain of [false, true]) {
+    const why = `plain ${plain}`;
+    const sr = NOTED([ANSWERED(1, 'fix'), NOTE(2)]);
+    const counts = shipCounts(sr);
+    assert.deepEqual([counts.notes, counts.fixToAdd], [1, 1], why);
+    const { el } = srCard(sr, { plain, featureId: `feat_answer_${plain}` });
+    assert.ok(noteChange(el, 1), `${why}: note 1 offers Change`);
+    const got = firstOpen(el, 'answer');
+    assert.equal(got?.dataset.act, 'ship-answer-note-2-accept', why);
+    assert.ok(got === answerBtn(el, 2, 'accept'), `${why}: that button of this card`);
+  }
+});
+
+test('each open note row says which kind it is: "fix" while its fix run is to add, "answer" while unanswered, nothing once settled', () => {
+  const items = [ANSWERED(1, 'fix'), NOTE(2), { id: 'note-3', text: 'the flaky test', ack: null, answer: 'later' },
+    { id: 'note-4', text: 'the slow build', ack: null, answer: 'fix', run: 13 }];
+  const { el } = srCard(NOTED(items));
+  assert.deepEqual(noteRows(el).map((r) => r.__noteOpen || null), ['fix', 'answer', null, null]);
+  // A Fix now note reopened by Change keeps its stored answer, so it stays a "fix" row until the answer changes.
+  noteChange(el, 1).click();
+  assert.ok(answerBtn(el, 1), 'the group is back');
+  assert.equal(noteRows(el)[0].__noteOpen, 'fix');
+});
+
+test('firstOpenControl(answer) with only Fix now notes unsettled: the first one\'s Change', () => {
+  const first = (items) => firstOpen(srCard(NOTED(items)).el, 'answer')?.dataset.act ?? null;
+  assert.equal(first([ANSWERED(1, 'fix'), ANSWERED(2, 'fix')]), 'ship-answer-note-1-change');
+  assert.equal(first([FIXED(1, 3), ANSWERED(2, 'fix')]), 'ship-answer-note-2-change', 'a note whose run is added is settled');
 });
 
 test('s15: flag off, an open note keeps its one Acknowledge button and posts through Acknowledge', async () => {

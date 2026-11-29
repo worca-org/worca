@@ -5,7 +5,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
-import { rowOf, featureOf, RUN } from './helpers/shape-overview-card.mjs';
+import { rowOf, featureOf, RUN, visiblePrimaries } from './helpers/shape-overview-card.mjs';
 import { groupModel } from '../src/shared/run-model.mjs';
 import { buildGroupPage, paintGroupPage } from '../ui/public/group-page.mjs';
 import { groupRow, listLine } from '../ui/public/runs-list.mjs';
@@ -41,7 +41,23 @@ const SCENES = {
     const runs = ['done', 'paused'];
     return { runs, view: { ...featureOf({ runs }), asks: [], held: null, replan: null, halted: { index: 2, state: 'paused', waiting: [] }, open: false } };
   },
+  // After Re-plan the rest, before the re-plan run asks: the stopped run keeps its state, the feature's status changed.
+  replanning: (third) => closedScene('replanning', { replan: { ticketId: 't9', pipelineId: null, runId: null } }, third),
+  // After Cancel the rest.
+  canceled: (third) => closedScene('canceled', {}, third),
+  // The re-plan is done: another feature replaced the rest.
+  replanned: (third) => closedScene('replanned', { replan: { ticketId: 't9', pipelineId: 'rp1', runId: null } }, third),
 };
+
+/** The `stopped` scene under another feature status. `third`: `failed` is that scene's own runs; `stopped` is a run a
+ *  person stopped with no run left after it, where the group model alone reads "Stopped at run 3 of 3". */
+function closedScene(status, over, third = 'failed') {
+  const { asks, ...view } = SCENES.stopped().view;   // featureView lists open stops only for an active feature
+  if (third === 'failed') return { runs: ['done', 'done', 'failed', 'scheduled'], view: { ...view, status, ...over } };
+  const runs = ['done', 'done', 'stopped'];
+  return { runs, view: { ...view, ...featureOf({ runs }), status, held: null, replan: null,
+    halted: { index: 3, state: 'stopped', waiting: [] }, open: false, ...over } };
+}
 
 /** The status head of the feature page, painted with the reader's step. */
 function headOf({ runs, view }, next, plain) {
@@ -52,17 +68,20 @@ function headOf({ runs, view }, next, plain) {
     next: next[plain ? 'plain' : 'technical'] }, NOOP);
   const status = root.querySelector('.gpage-card .run-status');
   return { word: status.querySelector('.run-status-word').textContent, detail: status.querySelector('.run-status-detail').textContent,
+    state: status.dataset.state,
     buttons: [...root.querySelectorAll('.gpage-card .rd-sheet-head button')].filter((b) => !b.closest('[hidden]')).map((b) => b.textContent) };
 }
 
-/** The Runs list row's sub line, over the group as app.js hands it to the list. */
-function rowLineOf({ runs, view }, next, plain) {
-  const { kind, title, word } = next[plain ? 'plain' : 'technical'];
-  const row = groupRow({ id: 'feat_1', groupKind: 'feature', title: 'Run tags', smallRuns: true, groupName: 'worca-cc', next: { kind, title, word },
+/** The Runs list row, over the group as app.js hands it to the list. */
+function rowOfScene({ runs, view }, next, plain) {
+  const { kind, title, word, detail, state } = next[plain ? 'plain' : 'technical'];
+  return groupRow({ id: 'feat_1', groupKind: 'feature', title: 'Run tags', smallRuns: true, groupName: 'worca-cc', next: { kind, title, word, detail, state },
     members: runs.map((n, i) => ({ position: i + 1, title: view.slices[i].title, pipelineId: `p${i + 1}`, kind: 'hist', run: RUN[n] })) },
   { now: Date.parse('2026-11-29T12:00:00Z') });
-  return listLine(row, { time: '12:34' });
 }
+
+/** The Runs list row's sub line. */
+const rowLineOf = (scene, next, plain) => listLine(rowOfScene(scene, next, plain), { time: '12:34' });
 
 /** The chat card's state line, the card as the app builds the one card of a marked feature. */
 function chatOf({ runs, view }, next, plain) {
@@ -85,7 +104,9 @@ function chatOf({ runs, view }, next, plain) {
   doc.body.appendChild(built.el);
   const out = { word: built.el.querySelector('.chat-rc-status .run-status-word').textContent,
     detail: built.el.querySelector('.chat-rc-status .run-status-detail').textContent,
-    mains: [...built.el.querySelectorAll('[data-act="next-main"]')].filter((b) => !b.closest('[hidden]')).map((b) => b.textContent) };
+    state: built.el.querySelector('.chat-rc-status').dataset.state,
+    mains: [...built.el.querySelectorAll('[data-act="next-main"]')].filter((b) => !b.closest('[hidden]')).map((b) => b.textContent),
+    primaries: visiblePrimaries(built.el).map((b) => b.textContent) };
   built.dispose();
   ctl.destroy();
   return out;
@@ -130,4 +151,52 @@ test('a paused feature reads "Paused" in all 3 places, with no main anywhere', a
   assert.equal(p.row.split(' · ')[0], 'Paused');
   assert.equal(p.card.word, 'Paused');
   assert.deepEqual([p.head.buttons, p.card.mains], [[], []]);
+});
+
+// ── A feature that is no longer active (slice 22, D4, D5): no stale stopped run, and no action, in any place ─────────
+for (const [name, after, word, detail, state] of [
+  ['replanning', 'Re-plan the rest', 'Working', 'Re-planning the rest', 'working'],
+  ['canceled', 'Cancel the rest', 'Canceled', 'The rest was canceled', 'stopped'],
+  ['replanned', 'a finished re-plan', 'Re-planned', 'The rest was re-planned', 'stopped'],
+]) {
+  test(`after ${after}: head and card read ${word} · ${detail}, and the row starts with ${detail}`, async () => {
+    const { nextStepOf } = await load();
+    for (const third of ['failed', 'stopped']) {
+      for (const plain of [false, true]) {
+        const why = `run 3 ${third}, ${plain ? 'plain' : 'technical'}`;
+        const scene = SCENES[name](third);
+        const next = nextStepOf(scene.view);
+        const head = headOf(scene, next, plain);
+        const row = rowLineOf(scene, next, plain);
+        const card = chatOf(scene, next, plain);
+        assert.deepEqual([head.word, head.detail], [word, detail], `head: ${why}`);
+        assert.deepEqual([card.word, card.detail], [word, detail], `card: ${why}`);
+        assert.equal(row, `${detail} · 12:34 · worca-cc`, `row: ${why}`);
+        assert.deepEqual([head.state, card.state], [state, state], `the dot's state: ${why}`);
+        for (const [where, text] of [['head word', head.word], ['head', head.detail], ['row', row], ['card word', card.word], ['card', card.detail]]) {
+          assert.doesNotMatch(text, /stopped|Stopped at|Resume|run 3/i, `${where}: ${why}`);
+        }
+        assert.deepEqual([head.buttons, card.mains], [[], []], `no button: ${why}`);
+        assert.deepEqual(card.primaries, [], `no main button anywhere on the card, its footer included: ${why}`);
+      }
+    }
+  });
+}
+
+test('after Re-plan the rest or Cancel the rest the Runs row says its step without asking for you: it does not need you', async () => {
+  const { nextStepOf } = await load();
+  for (const name of ['replanning', 'canceled', 'replanned']) {
+    const scene = SCENES[name]('stopped');
+    assert.equal(rowOfScene(scene, nextStepOf(scene.view), false).needs, false, name);
+  }
+});
+
+test('the head, the card and the Runs row say the step\'s own words, none of their own', async () => {
+  const { nextStepOf } = await load();
+  const scene = SCENES.replanning('stopped');
+  const own = { kind: 'replanning', key: null, word: 'Working', title: null, detail: 'Words only the step holds', main: null, offReason: null, state: 'working' };
+  const next = { ...nextStepOf(scene.view), kind: 'replanning', key: null, technical: own, plain: own };
+  assert.equal(headOf(scene, next, false).detail, own.detail, 'head');
+  assert.equal(chatOf(scene, next, false).detail, own.detail, 'card');
+  assert.equal(rowLineOf(scene, next, false), `${own.detail} · 12:34 · worca-cc`, 'row');
 });

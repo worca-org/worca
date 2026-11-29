@@ -994,7 +994,12 @@ A feature started without a chat has no feature card, so both texts say to answe
   first open mark. A question stop's main opens its line and focuses that stop's own main, so nothing is answered from
   the head; a stopped or held run's main posts its Resume or Start. While any stop is open below the head, the head
   shows no button and that stop's main is the page's one primary; while Worca works or the feature is paused it shows
-  none either. The page bar draws no primary and no Answer. Log holds the per-run "Open logs" rows (Expert only) and then the step log, the lines the card's log
+  none either. The step follows the feature's status: after Re-plan the rest, the head, the chat card and the
+  Runs row read "Working · Re-planning the rest" with no button until the re-plan run asks its Split, and
+  "Stopped · The re-plan stopped" when that run ends without asking it (it failed or stopped, or its start was
+  canceled); after Cancel the
+  rest they read "Canceled · The rest was canceled"; a re-planned feature reads "Re-planned · The rest was re-planned".
+  None of them names the stopped run or offers its Resume. The page bar draws no primary and no Answer. Log holds the per-run "Open logs" rows (Expert only) and then the step log, the lines the card's log
   shows ("No steps yet." before the first). The Cost tab lists each run with its cost: Planning, each numbered run,
   each Verifier round, and one "Earlier tries and fix runs" row when those cost anything, then the Total, the same
   number as the group row. Verifier rounds count once each in the feature's cost, re-planned rounds included. A round
@@ -1146,8 +1151,8 @@ again."
 Ship rows: the Ship step has its words in the shared description too (the Ship rows of the table above, the same in
 both wordings), and the Ship card draws them (title, Create PR and its Then line). The status head and the chat card's
 state line name the summarised main: **Mark {n} requirements** opens Requirements and focuses the first open mark,
-**Answer {k} notes** focuses the first unanswered note, and with nothing left Create N PRs opens the Create PR dialog
-under the word "Ready to ship".
+**Answer {k} notes** focuses the first unanswered note (a Fix now note waiting for its run is not one), and with
+nothing left Create N PRs opens the Create PR dialog under the word "Ready to ship".
 
 Ship: a fix run chosen, with several: "Your turn: add {a} fix runs", the main "Add {a} fix runs, then check again" and
 "the fix runs start; the Verifier checks again.". While a requirement or a note is still open, the main keeps that label,

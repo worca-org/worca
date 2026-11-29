@@ -1,7 +1,10 @@
 // src/shared/shape/next-step.mjs — the one next step of a marked feature (brief E1 to E6, R-po-5). It picks the first
 // open stop in run order from the parts featureView builds and words it through the shared stop description
 // (stop-description.mjs describeStop), in both wordings. The status head, the Runs list row and the chat card read this
-// one result; none of them writes its own "Your turn" sentence. It never carries an option payload. Pure and
+// one result; none of them writes its own "Your turn" sentence. It never carries an option payload. The step follows
+// the feature's status (slice 22): run stops, the Verifier and the Ship step count only while it is active or done; a
+// re-planning feature waits only for its re-plan run's question (closed once that run ended without it), and a canceled
+// or re-planned one is closed. Pure and
 // browser-safe.
 import { describeStop, stoppedRunStop, heldRunStop } from './stop-description.mjs';
 import { shipStop, shipCounts } from './ship-stops.mjs';
@@ -55,12 +58,15 @@ function shipOf(ship) {
 export function pickNextStop(parts, { questionOf = () => null } = {}) {
   const p = parts || {};
   const ask = typeof questionOf === 'function' ? questionOf : () => null;
+  if (p.status === 'replanning') {
+    const q = p.replan?.pipelineId ? ask(p.replan.pipelineId) : null;
+    if (q && q.stop) return { kind: 'stop', key: 'replan', stop: q.stop, runTitle: '', check: q.check ?? null };
+    // A re-plan run that ended without its Split (error, stopped, its ticket canceled) is no longer re-planning.
+    return p.replan?.ended === true ? { kind: 'closed', key: null, status: 'replan-stopped' } : { kind: 'replanning', key: null };
+  }
+  if (p.status != null && p.status !== 'active' && p.status !== 'done') return { kind: 'closed', key: null, status: p.status };
   const [first] = runCandidates(p, ask);
   if (first) return { kind: 'stop', key: `run-${first.index}`, stop: first.stop, runTitle: first.title || '', check: first.check };
-  if (p.status === 'replanning' && p.replan?.pipelineId) {
-    const q = ask(p.replan.pipelineId);
-    if (q && q.stop) return { kind: 'stop', key: 'replan', stop: q.stop, runTitle: '', check: q.check ?? null };
-  }
   if (p.verify) {
     const q = p.verify.pipelineId ? ask(p.verify.pipelineId) : null;
     const stop = q && q.stop ? q.stop : verifierStoppedStop(p.verify);
@@ -73,12 +79,22 @@ export function pickNextStop(parts, { questionOf = () => null } = {}) {
 }
 
 const EMPTY = { word: null, title: null, detail: null, main: null, offReason: null };
+/** The words of a feature that waits for nothing of yours but is not simply working; `state` is a RUN_STATES key. */
+const REPLANNING = { word: 'Working', detail: 'Re-planning the rest', state: 'working' };
+const CLOSED = {
+  canceled: { word: 'Canceled', detail: 'The rest was canceled', state: 'stopped' },
+  replanned: { word: 'Re-planned', detail: 'The rest was re-planned', state: 'stopped' },
+  'replan-stopped': { word: 'Stopped', detail: 'The re-plan stopped', state: 'stopped' },
+};
+const CLOSED_OTHER = { word: 'Closed', detail: 'The rest is closed', state: 'stopped' };
 
 /** The reader's words of one pick: the state word, the "Your turn" title, the head's detail and its one main. */
 export function describeNextStep(pick, { plain = false } = {}) {
   const kind = pick?.kind || 'working';
   const key = pick?.key ?? null;
   if (kind === 'paused') return { kind, key, ...EMPTY, word: 'Paused' };
+  if (kind === 'replanning') return { kind, key, ...EMPTY, ...REPLANNING };
+  if (kind === 'closed') return { kind, key, ...EMPTY, ...(Object.hasOwn(CLOSED, pick.status) ? CLOSED[pick.status] : CLOSED_OTHER) };
   if (kind !== 'stop' && kind !== 'ship') return { kind, key, ...EMPTY };
   const runMatch = /^run-(\d+)$/.exec(String(key));
   const run = runMatch ? Number(runMatch[1]) : null;
