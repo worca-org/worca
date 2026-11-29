@@ -1183,6 +1183,13 @@ test('next step guide: the Runs list bullet says the planning run\'s row reads i
     'one sentence: the planning run\'s row, no feature yet, its step');
 });
 
+test('next step guide: the Runs list bullet says a re-planning feature at its re-plan\'s Split reads the Split card\'s own title', () => {
+  const bullet = smallPart('The four places').split(/ - \*\*/).find((b) => /Runs list group row\*\*/.test(b)) || '';
+  assert.ok(bullet, 'the Runs list bullet');
+  assert.ok(sentences(bullet).some((x) => /re-plan['’]s Split/.test(x) && /\btitle\b/i.test(x)),
+    'one sentence: the re-plan\'s Split, the card\'s own title');
+});
+
 test('design system: Stop anatomy says the Runs list row reads only the stop\'s title, as text', () => {
   const part = designPart('Stop anatomy (checked)');
   assert.ok(part, 'the "### Stop anatomy (checked)" section');

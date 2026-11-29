@@ -2352,7 +2352,76 @@ async function planningRowPhase() {
   await cdp('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 900, deviceScaleFactor: 1, mobile: false });
 }
 
+// ---- Slice 21 (R-po-4; REPLAN_SPLIT_ROW_ONLY=1 runs it alone): two marked features re-planning, each waiting at its
+// re-plan run's Split (a live runs-map entry): one with 2 objections open, one whose confirm names a role that cannot
+// confirm (a rule nobody can waive). Each feature's group row says the Split card's own title as text, with its time and
+// project, in Needs you, with no button; light and dark at 1280px and 360px (no sideways scroll at 360px):
+// app-replan-split-row-{theme}-{width}.png beside the mock still E-runs-list-your-turn-{theme}.png.
+const REPLAN_SPLIT_ASK = (id, outlineOver, challenge) => ({ id, kind: 'plan', nodeId: 'plan', plan: { port: 'plan', round: 1, revisable: true, nodeId: 'plan',
+  smallRuns: true, care: 'balanced', runSize: 3,
+  outline: { why: 'w', leftOut: [], confirmed: [], agreed: PLANNING_REQS.map((r) => ({ id: r, text: `text of ${r}` })),
+    slices: PLANNING_REQS.map((req, i) => PLANNING_SLICE(`s${i + 1}`, req, i ? [`s${i}`] : [])), ...outlineOver },
+  requirements: PLANNING_REQS.map((r) => ({ id: r, text: `text of ${r}`, example: `example of ${r}`, role: 'Product' })),
+  challenge: { roles: [], challenger: false, rounds: 1, ...challenge } } });
+const REPLAN_SPLITS = [
+  { tag: 'ro', title: 'Re-plan with objections', want: 'Your turn: 2 objections are open',
+    pq: REPLAN_SPLIT_ASK('q-r21-open', {}, { open: 2 }) },
+  // R-sec-1 confirmed by "Legal", which cannot confirm: splitBlockers' confirmRole fails, and nobody can waive it.
+  { tag: 'rf', title: 'Re-plan to fix', want: 'Your turn: fix the split',
+    pq: REPLAN_SPLIT_ASK('q-r21-fix', { confirmed: [{ id: 'R-sec-1', role: 'Legal' }],
+      slices: PLANNING_REQS.filter((r) => r !== 'R-sec-1').map((req, i) => PLANNING_SLICE(`s${i + 1}`, req, i ? [`s${i}`] : [])) }, { open: 0 }) },
+];
+const REPLAN_GROUP_ROW = (fid) => `(() => { const g = document.querySelector('.runs-item[data-row-key="chain:${fid}"]');
+  const a = g && g.querySelector(':scope > a.runs-row'); const sub = a && a.querySelector(':scope > .runs-row-sub');
+  if (!sub || !a.offsetParent) return null;
+  return { sub: sub.textContent, buttons: a.querySelectorAll('button, [role="button"]').length,
+    needs: !!g.closest('.runs-sec[data-section="needs"]'),
+    overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth, scrollWidth: document.documentElement.scrollWidth }; })()`;
+async function replanSplitRowPhase() {
+  try { await addProject({ name: 'Proof', path: proj }); } catch { /* already onboarded */ }
+  const seeded = REPLAN_SPLITS.map((x) => {
+    const { f } = seedFeature(x.tag, x.title, ['done', 'planned', 'planned', 'planned'], { chat: false });
+    const rpid = `c5${x.tag}rp0001`;
+    getDb().prepare(`INSERT INTO scheduled_runs (id, status, pipeline_id, request, run_at, created_at, updated_at, title)
+      VALUES (?, 'fired', ?, ?, ?, ?, ?, ?)`).run(`t-${rpid}`, rpid,
+      JSON.stringify({ workflowId: 'wf_shape', shape: { slices: 'auto', replaces: f.id } }), now, now, now, `${x.title} · re-plan`);
+    getDb().prepare("UPDATE shape_features SET status = 'replanning', replan_ticket_id = ? WHERE id = ?").run(`t-${rpid}`, f.id);
+    liveRun(rpid, `${x.title} · re-plan`, { at: 'n_plan', pendingQuestion: x.pq });
+    return { ...x, f };
+  });
+  const still = (theme) => {
+    const from = process.env.MOCK_SHOTS_DIR ? path.join(process.env.MOCK_SHOTS_DIR, `E-runs-list-your-turn-${theme}.png`) : '';
+    if (!from || !existsSync(from)) { results.notes.push(`re-plan Split row: no mock still E-runs-list-your-turn-${theme}.png (set MOCK_SHOTS_DIR)`); return; }
+    const file = path.join(SHOTS, `mock-E-runs-list-your-turn-${theme}.png`);
+    writeFileSync(file, readFileSync(from));
+    results.shots.push(file);
+  };
+  for (const theme of THEMES) {
+    still(theme);
+    for (const width of [1280, 360]) {
+      await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      await ev("(() => { try { localStorage.removeItem('worca-cc.runs.last'); } catch {} return 0; })()");
+      await open(`${base}/?replan-split-row-${theme}-${width}#runs`);
+      await skipWelcome(); await setTheme(theme);
+      if (!await waitFor(`!!${REPLAN_GROUP_ROW(seeded[0].f.id)} && !!${REPLAN_GROUP_ROW(seeded[1].f.id)}`, `the re-planning rows (${theme}, ${width}px)`)) continue;
+      await sleep(500);
+      for (const x of seeded) {
+        const r = await ev(REPLAN_GROUP_ROW(x.f.id));
+        results.lists.push({ list: 're-plan Split row', feature: x.title, theme, width, ...r });
+        check(r && r.sub.startsWith(`${x.want} · `) && r.buttons === 0 && r.needs,
+          `re-plan Split row, ${x.title}, ${theme}, ${width}px: "${x.want} · …", in Needs you, no button (${JSON.stringify(r)})`);
+        if (width === 360) check(r && !r.overflow, `re-plan Split row, ${theme}, 360px: no sideways scroll (scrollWidth ${r && r.scrollWidth})`);
+      }
+      await reveal(`.runs-item[data-row-key="chain:${seeded[0].f.id}"]`);
+      await sleep(300);
+      await shot(`app-replan-split-row-${theme}-${width}`);
+    }
+  }
+  await cdp('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 900, deviceScaleFactor: 1, mobile: false });
+}
+
 if (process.env.PLANNING_ROW_ONLY === '1') { await planningRowPhase(); await finish(); }
+if (process.env.REPLAN_SPLIT_ROW_ONLY === '1') { await replanSplitRowPhase(); await finish(); }
 if (process.env.IN_REVIEW_ONLY === '1') { await inReviewPhase(); await finish(); }
 if (process.env.D2_ONLY === '1') { await d2Phase(); await finish(); }
 if (process.env.GAP_AWAY_ONLY === '1') { await gapAwayPhase(); await finish(); }

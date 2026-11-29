@@ -189,6 +189,102 @@ test('a step with nothing to answer is not described: the working Prototype mome
   assert.equal(await stopOf('requirementsStepStop', reqs({ agreed: 0, failing: 0 })), null);
 });
 
+// ── A marked Split ask as its card opens it (splitAskStop, splitOpenedEdits) ─────────────────────────────────────────
+const slice = (id, requirements, dependsOn = []) => ({ id, title: `Slice ${id}`, goal: `Make ${id} possible for people`, inScope: ['a'], outOfScope: ['b'],
+  acceptance: ['GET /api/x returns 200'], dependsOn, requirements, estimate: 'medium' });
+const AGREED = ['R-po-1', 'R-po-2', 'R-qa-1', 'R-sec-1'].map((id) => ({ id, text: `text of ${id}` }));
+const outline = (slices, confirmed = []) => ({ why: 'w', slices, agreed: AGREED, leftOut: [], confirmed });
+const FOUR = outline([slice('s1', ['R-po-1']), slice('s2', ['R-po-2'], ['s1']), slice('s3', ['R-qa-1'], ['s2']), slice('s4', ['R-sec-1'], ['s3'])]);
+/** A confirm by a role that cannot confirm: a rule nobody can waive. */
+const ROLE_BROKEN = outline([slice('s1', ['R-po-1', 'R-po-2']), slice('s2', ['R-qa-1'], ['s1'])], [{ id: 'R-sec-1', role: 'Legal' }]);
+const askPlan = (o, over = {}) => ({ smallRuns: true, care: 'balanced', revisable: true, outline: o, challenge: { open: 0 }, ...over });
+
+/** splitAskStop(plan) is the Split stop over exactly these facts. */
+async function opensAs(plan, facts) {
+  assert.deepEqual(await stopOf('splitAskStop', plan), await stopOf('splitStepStop', split(facts)));
+}
+
+test('splitAskStop: 4 runs with nothing open reads "approve 4 runs", with its main, Then and Ask for changes', async () => {
+  await opensAs(askPlan(FOUR), {});
+  assert.deepEqual(await parts('splitAskStop', askPlan(FOUR), false), { key: 'split', title: 'Your turn: approve 4 runs',
+    main: act('Start 4 runs, one after another', 'approve'), then: 'run 1 starts now, the rest follow. Pause and Stop stay.', other: ASK, offReason: null });
+});
+
+test('splitAskStop: 2 open objections read "2 objections are open" in both wordings', async () => {
+  const plan = askPlan(FOUR, { challenge: { open: 2 } });
+  await opensAs(plan, { objections: 2 });
+  for (const plain of [false, true]) {
+    const d = await parts('splitAskStop', plan, plain);
+    assert.equal(d.title, 'Your turn: 2 objections are open', String(plain));
+    assert.equal(d.main.label, 'Start 4 runs and keep the split', String(plain));
+  }
+});
+
+test('splitAskStop: a confirm by a role that cannot confirm reads "fix the split", with no main button', async () => {
+  const plan = askPlan(ROLE_BROKEN);
+  await opensAs(plan, { n: 2, refused: true });
+  for (const plain of [false, true]) {
+    const d = await parts('splitAskStop', plan, plain);
+    assert.equal(d.title, 'Your turn: fix the split', String(plain));
+    assert.equal(d.main, null, String(plain));
+  }
+});
+
+test('splitAskStop: a carried merge of s1 counts the runs the card opens with: "approve 3 runs"', async () => {
+  const plan = askPlan(FOUR, { edits: [{ op: 'merge', id: 's1' }] });
+  await opensAs(plan, { n: 3 });
+  assert.equal((await parts('splitAskStop', plan, false)).title, 'Your turn: approve 3 runs');
+  assert.equal(plan.outline.slices.length, 4, 'the ask is left as it was');
+});
+
+test('splitAskStop: refused is read from the opened outline: a carried confirm that repairs the role is not refused', async () => {
+  await opensAs(askPlan(ROLE_BROKEN, { edits: [{ op: 'confirm', id: 'R-sec-1', role: 'Security' }] }), { n: 2 });
+});
+
+test('splitAskStop: an edit with an unknown id is dropped: "approve 4 runs"', async () => {
+  const plan = askPlan(FOUR, { edits: [{ op: 'merge', id: 's9' }] });
+  await opensAs(plan, {});
+  assert.equal((await parts('splitAskStop', plan, false)).title, 'Your turn: approve 4 runs');
+});
+
+test('splitAskStop: no challenge record counts no objections', async () => {
+  const plan = askPlan(FOUR);
+  delete plan.challenge;
+  assert.equal((await stopOf('splitAskStop', plan))?.objections, 0);
+});
+
+test('splitAskStop: a Split that cannot be revised has no other button', async () => {
+  const plan = askPlan(FOUR, { revisable: false });
+  await opensAs(plan, { revisable: false });
+  assert.equal((await parts('splitAskStop', plan, false)).other, null);
+});
+
+test('splitAskStop: null for no plan and for an outline whose slices are not an array', async () => {
+  for (const [name, plan] of [['null', null], ['undefined', undefined], ['a string', 'plan'], ['no outline', { smallRuns: true }],
+    ['slices null', askPlan({ ...FOUR, slices: null })]]) {
+    assert.equal(await stopOf('splitAskStop', plan), null, name);
+  }
+});
+
+test('splitAskStop: reads no smallRuns marker (its callers gate), and does not catch a malformed outline\'s error', async () => {
+  const { smallRuns, ...unmarked } = askPlan(FOUR, { challenge: { open: 2 } });
+  await opensAs(unmarked, { objections: 2 });
+  const { splitAskStop } = await steps();
+  assert.throws(() => splitAskStop(askPlan({ why: 'w', slices: [{ id: 's1' }, { id: 's2' }] })), TypeError);
+});
+
+test('splitOpenedEdits: exported here, the carried edits that apply, else none; step-card.mjs re-exports the same function', async () => {
+  const { splitOpenedEdits } = await steps();
+  assert.equal(typeof splitOpenedEdits, 'function', 'splitOpenedEdits is exported');
+  const merge = { op: 'merge', id: 's1' };
+  assert.deepEqual(splitOpenedEdits(askPlan(FOUR, { edits: [merge, { op: 'rename', id: 's2' }] })), [merge]);
+  assert.deepEqual(splitOpenedEdits(askPlan(FOUR, { edits: [{ op: 'merge', id: 's9' }] })), []);
+  assert.deepEqual(splitOpenedEdits(askPlan(FOUR)), []);
+  assert.deepEqual(splitOpenedEdits(null), []);
+  const card = await import('../ui/public/shape/step-card.mjs');
+  assert.equal(card.splitOpenedEdits, splitOpenedEdits, 'one function, not a copy');
+});
+
 test('STEP_DESCRIBERS holds the four steps, each matching its own step stop only, and is registered in STOP_DESCRIBERS', async () => {
   const { STEP_DESCRIBERS } = await steps();
   const { STOP_DESCRIBERS } = await shared();

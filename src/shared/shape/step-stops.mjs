@@ -3,6 +3,7 @@
 // at most one other button and the reason a button is off (brief D7). Each card builds its stop-shaped input with one
 // builder here; a button names an option of that stop by `value`, and the card posts that option's own answer, so this
 // module never builds a payload. Pure and browser-safe.
+import { applyOutlineEdits, splitBlockers } from './slices.mjs';
 
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 const whole = (v) => (Number.isInteger(v) && v > 0 ? v : null);
@@ -43,6 +44,25 @@ export function prototypeStepStop(p) {
 export function splitStepStop({ n = 0, refused = false, objections = 0, revisable = false } = {}) {
   return step('split', { n: Number.isInteger(n) && n >= 0 ? n : 0, refused: refused === true, objections: count(objections) },
     ['approve', ...(revisable === true ? ['revise'] : [])]);
+}
+
+/** The edits a small-runs Split re-ask opens with: the carried merge, remove and confirm edits (plan.edits, L5) when
+ *  they apply to the asked outline, else none. The Split card, the planning row and the server all read it. */
+export function splitOpenedEdits(plan) {
+  const asked = plan && plan.outline;
+  const carried = plan && Array.isArray(plan.edits) ? plan.edits.filter((e) => e && typeof e.id === 'string' && ['merge', 'remove', 'confirm'].includes(e.op)) : [];
+  return carried.length && asked && applyOutlineEdits(asked, carried).ok ? carried : [];
+}
+
+/** A marked Split ask's stop as the card opens it (slice 21, D1): the asked outline plus the carried edits, refused when
+ *  a rule nobody can waive fails, the open objections, Ask for changes when revisable. Null without an outline. The
+ *  caller gates on the marker and catches a malformed outline. */
+export function splitAskStop(plan) {
+  if (!plan || typeof plan !== 'object' || !plan.outline || !Array.isArray(plan.outline.slices)) return null;
+  const edits = splitOpenedEdits(plan);
+  const opened = edits.length ? applyOutlineEdits(plan.outline, edits).outline : plan.outline;
+  return splitStepStop({ n: opened.slices.length, refused: !splitBlockers(opened, [], { smallRuns: true, care: plan.care }).ok,
+    objections: (plan.challenge && plan.challenge.open) || 0, revisable: plan.revisable === true });
 }
 
 function describeStart(stop) {

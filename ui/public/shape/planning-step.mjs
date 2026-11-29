@@ -2,17 +2,10 @@
 // Requirements, Prototype or Split ask as the Runs list row's `next` ({ kind: 'stop', key: 'planning', title }), the
 // shape a feature row's `next` has. The title is the shared description's (describeStop), built from the same counts
 // the step card paints, so the row and the card say one thing. Pure: no DOM, no fetch, no flag (the caller gates it).
-import { careStepStop, requirementsStepStop, prototypeStepStop, splitStepStop } from '../../../src/shared/shape/step-stops.mjs';
+import { careStepStop, requirementsStepStop, prototypeStepStop, splitAskStop } from '../../../src/shared/shape/step-stops.mjs';
 import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
-import { applyOutlineEdits } from '../../../src/shared/shape/slices.mjs';
-import { isRequirementsAsk, splitRefused, splitOpenedEdits } from './step-card.mjs';
+import { isRequirementsAsk } from './step-card.mjs';
 import { agreedModel } from './requirements-body.mjs';
-
-/** The Split as the card opens it: the asked outline plus the edits a re-ask carries (splitOpenedEdits). */
-function openedOutline(plan) {
-  const edits = splitOpenedEdits(plan);
-  return edits.length ? applyOutlineEdits(plan.outline, edits).outline : plan.outline;
-}
 
 /** The step's stop for a marked ask, else null (an unmarked, Clarify, gate or recovery ask; a run stop belongs to a
  *  feature member, which its group row speaks for). */
@@ -27,12 +20,7 @@ function stepStop(pq) {
     const { agreed, failing } = agreedModel(plan.criteria);
     return requirementsStepStop({ agreed, failing, revisable: plan.revisable === true });
   }
-  if (plan.outline && Array.isArray(plan.outline.slices)) {
-    const outline = openedOutline(plan);
-    return splitStepStop({ n: outline.slices.length, refused: splitRefused(outline, plan.care),
-      objections: (plan.challenge && plan.challenge.open) || 0, revisable: plan.revisable === true });
-  }
-  return null;
+  return splitAskStop(plan);
 }
 
 /** `{ kind: 'stop', key: 'planning', title }` for a marked planning ask, in the reader's wording; null otherwise. */

@@ -2410,6 +2410,79 @@ test('next: a re-planning feature whose Re-plan run asks its Split reads "Your t
   assert.doesNotMatch(JSON.stringify(v), /"question"|"payload"/);
 }));
 
+// A re-plan's Split on the feature's one next step: the same facts the Split card words it from (R-po-4).
+const REPLAN_IDS = ['R-po-1', 'R-arch-1', 'R-qa-1', 'R-sec-1'];
+const replanOutline = (slices, confirmed = []) => ({ why: 'w', slices, agreed: REPLAN_IDS.map((id) => ({ id, text: `text of ${id}` })), leftOut: [], confirmed });
+const REPLAN_FOUR = replanOutline(REPLAN_IDS.map((id, i) => slice(i + 1, { requirements: [id] })));
+const REPLAN_ONE = replanOutline([slice(1, { requirements: REPLAN_IDS })]);
+/** R-sec-1 confirmed by a role that cannot confirm: a rule nobody can waive. */
+const REPLAN_BROKEN = replanOutline([slice(1, { requirements: ['R-po-1', 'R-arch-1'] }), slice(2, { requirements: ['R-qa-1'], dependsOn: ['s1'] })],
+  [{ id: 'R-sec-1', role: 'Legal' }]);
+const markedSplitPq = (outline, over = {}) => ({ id: 'out-1', kind: 'plan',
+  plan: { smallRuns: true, care: 'balanced', revisable: true, outline, challenge: { open: 0 }, ...over } });
+const OBJECTIONS_PQ = () => markedSplitPq(REPLAN_FOUR, { challenge: { open: 2 } });
+const REFUSED_PQ = () => markedSplitPq(REPLAN_BROKEN);
+const MERGED_PQ = () => markedSplitPq(REPLAN_FOUR, { edits: [{ op: 'merge', id: 's1' }] });
+
+/** The view of a marked, re-planning feature whose Re-plan run waits at `pq`. Call it with the flag on. */
+function replanningViewAt(pq) {
+  const origin = pipe('done');
+  const f = mk(2, { pipelineId: origin });
+  mark(origin);
+  const rp = pipe('running');
+  const t = createTicket({ title: 'Re-plan the rest', projectDir: root, request: {}, runAtMs: Date.now() });
+  getDb().prepare("UPDATE scheduled_runs SET status = 'fired', pipeline_id = ? WHERE id = ?").run(rp, t.id);
+  getDb().prepare("UPDATE shape_features SET status = 'replanning', replan_ticket_id = ? WHERE id = ?").run(t.id, f.id);
+  return featureView(f.id, { live: (pid) => (pid === rp ? liveSliceFrom({ runId: 'r-rp', status: 'running', pendingQuestion: pq }) : null) });
+}
+
+for (const [name, pq, title, label] of [
+  // The requirement's example: "Your turn: approve 4 runs", "Start 4 runs, one after another".
+  ['4 runs, nothing open', () => markedSplitPq(REPLAN_FOUR), 'Your turn: approve 4 runs', 'Start 4 runs, one after another'],
+  ['4 runs, 2 objections open', OBJECTIONS_PQ, 'Your turn: 2 objections are open', 'Start 4 runs and keep the split'],
+  ['a rule nobody can waive fails', REFUSED_PQ, 'Your turn: fix the split', null],
+  ['a re-ask carrying a merge of 4 runs', MERGED_PQ, 'Your turn: approve 3 runs', 'Start 3 runs, one after another'],
+  ['1 run left', () => markedSplitPq(REPLAN_ONE), 'Your turn: plan it as one?', 'Plan it as one'],
+]) {
+  test(`R-po-4: a re-planning feature's next step at its re-plan's Split, ${name}: "${title}"`, () => withSmallRuns(true, () => {
+    const v = replanningViewAt(pq());
+    assert.deepEqual([v.next?.kind, v.next?.key], ['stop', 'replan']);
+    for (const wording of ['technical', 'plain']) {
+      const s = v.next[wording];
+      assert.deepEqual([s.word, s.title], ['Needs you', title], wording);
+      assert.deepEqual(s.main, label === null ? null : { label, value: 'approve', go: 'stop', run: null }, wording);
+    }
+    assert.doesNotMatch(JSON.stringify(v), /"question"|"payload"|"options"/);
+  }));
+}
+
+test('next: a re-plan\'s Split ask carries the card\'s facts; flag off there is no question', async () => {
+  const { splitAskStop } = await import('../src/shared/shape/step-stops.mjs');
+  assert.equal(typeof splitAskStop, 'function', 'step-stops.mjs exports splitAskStop');
+  for (const [name, pq, facts] of [
+    ['2 objections open', OBJECTIONS_PQ(), { n: 4, refused: false, objections: 2 }],
+    ['a refused confirm', REFUSED_PQ(), { n: 2, refused: true, objections: 0 }],
+    ['a carried merge', MERGED_PQ(), { n: 3, refused: false, objections: 0 }],
+  ]) {
+    const input = { runId: 'r', status: 'running', pendingQuestion: pq };
+    const on = withSmallRuns(true, () => liveSliceFrom(input));
+    assert.deepEqual(on.question, { stop: splitAskStop(pq.plan), check: null }, name);
+    const { n, refused, objections } = on.question.stop;
+    assert.deepEqual({ n, refused, objections }, facts, name);
+    assert.equal('question' in withSmallRuns(false, () => liveSliceFrom(input)), false, `${name}: flag off`);
+  }
+});
+
+test('next: a Split ask whose slices have no dependsOn falls back to the run count, and nothing throws', async () => {
+  const { splitAskStop, splitStepStop } = await import('../src/shared/shape/step-stops.mjs');
+  assert.equal(typeof splitAskStop, 'function', 'step-stops.mjs exports splitAskStop');
+  const slices = [1, 2, 3].map((n) => ({ id: `s${n}`, title: `Slice ${n}` }));
+  const pq = markedSplitPq({ why: 'w', slices }, { challenge: { open: 2 } });
+  assert.throws(() => splitAskStop(pq.plan), TypeError, 'the fixture: the shared builder cannot open this outline');
+  const on = withSmallRuns(true, () => liveSliceFrom({ runId: 'r', status: 'running', pendingQuestion: pq }));
+  assert.deepEqual(on.question, { stop: splitStepStop({ n: slices.length }), check: null });
+});
+
 /** A marked 2-run feature in a real repository whose clean Verifier check covers the head, with 2 marks open. */
 function readyWithTwoMarks() {
   const dir = mkdtempSync(join(tmpdir(), 'worca-shape-features-next-'));

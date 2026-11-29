@@ -513,3 +513,26 @@ test('the PLANNING_ROW_ONLY phase: the planning row at the four steps, light and
   assert.ok(body.indexOf('check(') < body.search(/capture(?:Screenshot)?\b|\bshot\(/), 'asserted before the first screenshot');
   assert.doesNotMatch(s, /\/api\/run'/, 'no live mock run is started');
 });
+
+// R-po-4: a re-planning feature's Runs row at its re-plan's Split says the Split card's own title.
+test('the REPLAN_SPLIT_ROW_ONLY phase: 2 re-planning features\' Runs rows, light and dark at 1280px and 360px, beside the mock still', () => {
+  const s = src();
+  const gate = s.match(/process\.env\.REPLAN_SPLIT_ROW_ONLY === '1'\) \{ await (\w+)\(\); await finish\(\); \}/);
+  assert.ok(gate, 'the REPLAN_SPLIT_ROW_ONLY=1 gate');
+  const at = s.indexOf(`async function ${gate[1]}(`);
+  assert.ok(at >= 0, 'the re-plan Split row phase');
+  const before = s.indexOf('async function planningRowPhase(');
+  assert.ok(before >= 0 && at > before, 'a new phase after planningRowPhase');
+  // The phase with what is declared for it: everything after planningRowPhase's closing brace up to its own.
+  const phase = s.slice(s.indexOf('\n}\n', before) + 3, s.indexOf('\n}\n', at));
+  assert.match(phase, /\b1280\b/, 'at 1280px');
+  assert.match(phase, /\b360\b/, 'at 360px');
+  assert.match(phase, /THEMES|'light'[\s\S]*'dark'/, 'both themes');
+  for (const needle of ['replanning', 'replan_ticket_id', 'liveRun(', 'open: 2', 'scrollWidth', 'button', 'E-runs-list-your-turn',
+    'Your turn: 2 objections are open', 'Your turn: fix the split']) assert.ok(phase.includes(needle), needle);
+  assert.match(phase, /app-replan-split-row-(\$\{theme\}|light|dark)-/, 'the screenshots');
+  const body = s.slice(at, s.indexOf('\n}\n', at));
+  assert.match(body, /check\(/, 'what it shoots is asserted');
+  assert.match(body, /capture(?:Screenshot)?\b|\bshot\(/, 'the rows are shot');
+  assert.ok(body.indexOf('check(') < body.search(/capture(?:Screenshot)?\b|\bshot\(/), 'asserted before the first screenshot');
+});

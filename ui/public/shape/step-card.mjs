@@ -5,7 +5,7 @@ import { verifyGapItems } from '../../../src/shared/shape/verifier.mjs';
 import { askKindOf } from '../ask/registry.mjs';
 import { isShapingRun } from './plan-text.mjs';
 import { buildRoleFold } from './role-rows.mjs';
-import { splitBlockers, applyOutlineEdits } from '../../../src/shared/shape/slices.mjs';
+import { splitBlockers } from '../../../src/shared/shape/slices.mjs';
 import { stopDoneText } from '../../../src/shared/shape/run-stops.mjs';
 import { buildChatQuestion } from '../chat/question.mjs';
 import { buildGapQuestion } from './gap-question.mjs';
@@ -66,13 +66,7 @@ export function splitRefused(outline, care, edits = []) {
   return !splitBlockers(outline, edits, { smallRuns: true, care }).ok;
 }
 
-/** The edits a small-runs Split re-ask opens with: the carried merge, remove and confirm edits (plan.edits, L5) when
- *  they apply to the asked outline, else none. The Split card and the planning row (planning-step.mjs) both read it. */
-export function splitOpenedEdits(plan) {
-  const asked = plan && plan.outline;
-  const carried = plan && Array.isArray(plan.edits) ? plan.edits.filter((e) => e && typeof e.id === 'string' && ['merge', 'remove', 'confirm'].includes(e.op)) : [];
-  return carried.length && asked && applyOutlineEdits(asked, carried).ok ? carried : [];
-}
+export { splitOpenedEdits } from '../../../src/shared/shape/step-stops.mjs';
 
 /** The visible title; `who` is the step label (nodeLabel), '' when unknown. */
 export function stepTitle(pq, who = '') {

@@ -129,6 +129,47 @@ test('R-po-4: at the Split the next step reads "Your turn: approve 4 runs", in t
   assert.equal(planningStepNext(PROTO(REMARK))?.title, 'Your turn: change R-ux-2?');
 });
 
+// ---- the one Split builder: what the card paints is what the server words a re-plan's Split from ----------------------
+
+/** The shared builder's stop for a marked Split ask, described. Loaded per test, so only these fail while it is missing. */
+async function builtSplit(pq, plain) {
+  const { splitAskStop } = await import('../src/shared/shape/step-stops.mjs');
+  assert.equal(typeof splitAskStop, 'function', 'step-stops.mjs exports splitAskStop');
+  const { describeStop } = await import('../src/shared/shape/stop-description.mjs');
+  return describeStop(splitAskStop(pq.plan), { plain });
+}
+
+for (const step of STEPS.filter((s) => s.card === splitCard)) {
+  for (const wording of ['technical', 'plain']) {
+    const plain = wording === 'plain';
+    test(`R-po-4 (${wording}): ${step.name}: the Split card's painted title equals the shared builder's`, async () => {
+      const painted = cardTitle((doc, panel, deps) => splitCard(doc, panel, deps, step.pq), { plain });
+      assert.equal((await builtSplit(step.pq, plain))?.title, painted);
+    });
+  }
+}
+
+test('R-po-4 example: at the Split, the card and the shared builder read "approve 4 runs", its main and Then; "Stop" is in the card\'s menu', async () => {
+  const pq = SPLIT(FOUR);
+  let card = null;
+  cardTitle((doc, panel, deps) => { splitCard(doc, panel, deps, pq); card = { doc, panel }; });
+  const read = (s) => card.panel.querySelector(s)?.textContent ?? null;
+  assert.deepEqual([read('.ask-mcard-title'), read('.stopa-main'), read('.stopa-then')],
+    ['Your turn: approve 4 runs', 'Start 4 runs, one after another', 'Then: run 1 starts now, the rest follow. Pause and Stop stay.']);
+  card.panel.querySelector('.plan-more').click();
+  assert.ok([...card.doc.querySelectorAll('.wfv-menu .wfv-menu-item')].some((b) => b.textContent === 'Stop'), 'Stop is in the card\'s menu');
+  const built = await builtSplit(pq, false);
+  assert.deepEqual([built.title, built.main.label, `Then: ${built.then}`],
+    [read('.ask-mcard-title'), read('.stopa-main'), read('.stopa-then')]);
+});
+
+test('R-arch-7: the planning row builds its Split stop with splitAskStop alone', () => {
+  const src = readFileSync(new URL('../ui/public/shape/planning-step.mjs', import.meta.url), 'utf8');
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
+  assert.match(code, /\bsplitAskStop\(/);
+  assert.doesNotMatch(code, /\bsplitStepStop\b|\bsplitRefused\b|\bapplyOutlineEdits\b/);
+});
+
 test('a Split with no challenge record counts no objections', () => {
   const pq = SPLIT(FOUR);
   delete pq.plan.challenge;

@@ -77,6 +77,21 @@ test('order: the re-plan\'s Split ask is the next step of a re-planning feature'
   assert.deepEqual([next.technical.main.go, next.technical.main.run], ['stop', null]);
 });
 
+test('order: a re-plan\'s Split with open objections reads its own title; a refused one has no main button', async () => {
+  const { nextStepOf } = await load();
+  const of = (facts) => nextStepOf(parts({ status: 'replanning', asks: undefined, slices: [slice(1, 'done')],
+    replan: { ticketId: 't9', pipelineId: 'rp1', runId: 'r-rp' } }),
+  { questionOf: questions({ rp1: { stop: splitStepStop({ n: 4, revisable: true, ...facts }), check: null } }) });
+  const open = of({ objections: 2 });
+  const refused = of({ refused: true });
+  for (const wording of ['technical', 'plain']) {
+    assert.equal(open[wording].title, 'Your turn: 2 objections are open', wording);
+    assert.deepEqual(open[wording].main, { label: 'Start 4 runs and keep the split', value: 'approve', go: 'stop', run: null }, wording);
+    assert.equal(refused[wording].title, 'Your turn: fix the split', wording);
+    assert.equal(refused[wording].main, null, wording);
+  }
+});
+
 test('order: with no run stop, a halted Verifier is the next step, and its main posts the Verifier\'s Resume', async () => {
   const { nextStepOf } = await load();
   const p = parts({ slices: [slice(1, 'done')], verify: { state: 'halted', pipelineId: 'pv' }, ship: shipReady() });

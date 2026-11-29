@@ -28,7 +28,7 @@ import { stopOptionOf } from '../../shared/shape/run-stops.mjs';
 import { holdsUpOf, namedWaits, neededByOf } from '../../shared/shape/run-status.mjs';
 import { CHANGES_MAX } from '../../shared/shape/req-change.mjs';
 import { PLAN_ASK_KIND } from './run.mjs';
-import { splitStepStop } from '../../shared/shape/step-stops.mjs';
+import { splitAskStop, splitStepStop } from '../../shared/shape/step-stops.mjs';
 import { nextStepOf } from '../../shared/shape/next-step.mjs';
 import { SHAPE_SLICE_REQ_WORKFLOW_ID, SHAPE_UX_SLICE_REQ_WORKFLOW_ID } from '../graph/builtin-workflows.mjs';
 import { roundsOf } from './rounds.mjs';
@@ -454,7 +454,10 @@ function questionOf(pq) {
   if (!pq) return null;
   if (pq.stop && typeof pq.stop === 'object') return { stop: pq.stop, check: pq.plan?.check ?? null };
   const slices = pq.plan?.outline?.slices;
-  return Array.isArray(slices) ? { stop: splitStepStop({ n: slices.length }), check: null } : null;
+  if (!Array.isArray(slices)) return null;
+  let stop;   // slice 21 (D3): the card's facts; a malformed outline keeps the run count
+  try { stop = splitAskStop(pq.plan); } catch { stop = splitStepStop({ n: slices.length }); }
+  return { stop, check: null };
 }
 
 /** Slice 5 (D1): the overlay of a run being resumed at server start that has no usable runs-map entry yet. */

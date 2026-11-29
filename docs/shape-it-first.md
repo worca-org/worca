@@ -937,6 +937,9 @@ A feature started without a chat has no feature card, so both texts say to answe
   today's line. The row has no button: only its ⌄ and ⋯, and the ⋯ lists no Answer. A planning run started with the
   flag that waits at its Start, Requirements, Prototype or Split step before its feature exists says that step on its
   own row the same way ("Your turn: approve 4 runs · 19:50 · worka-cc"), from the step card's title, as text only.
+  A re-planning feature waiting at its re-plan's Split says that Split card's own title on its row, its status head and
+  its chat card ("Your turn: 2 objections are open", "Your turn: fix the split"), and a refused Split has no button in
+  the head.
 - **The Verifier row**: with the flag on, a feature started with it shows the Verifier as the last row of the feature
   page's runs table and of the chat card's run list while it checks, waits for you, is paused or is stopped (or failed),
   read from the feature's own Verifier state: "Verifier" and its word, with the Verifier mark (a shield in the state's
