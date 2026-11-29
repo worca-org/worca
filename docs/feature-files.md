@@ -376,6 +376,7 @@ and pinned routes). See [split-by-feature.md](split-by-feature.md).
 | `ui/public/shape/shape-it.css` | 441 |
 | `ui/routes/shape/features.mjs` | 143 |
 | `ui/routes/shape/note-answers.mjs` | 41 |
+| `ui/routes/shape/note-fix-runs.mjs` | 50 |
 
 ## mcp-servers ([mcp-servers.md](mcp-servers.md))
 

@@ -414,3 +414,20 @@ test('s15 shipLedger: only the unsettled notes count as open', () => {
   const done = noted(NOTED('clean', [ANSWERED(1, 'accept', ACK), ANSWERED(2, 'later')]));
   assert.deepEqual([done.blocked, done.findings.open], [false, 0]);
 });
+
+// ── Slice 16 (R-arch-5): a Fix now note is open until its run is added ───────────────────────────────────────────
+test('s16 shipLedger: a Fix now note with run 3 is settled: nothing is open, Ship is not blocked, and the item carries its run', () => {
+  for (const state of ['clean', 'accepted']) {
+    const added = { ...ANSWERED(1, 'fix'), run: 3 };
+    const l = noted(NOTED(state, [added]));
+    assert.deepEqual([l.blocked, l.reason, l.findings.open], [false, null, 0], state);
+    assert.deepEqual(l.findings.items, [added], state);
+  }
+});
+
+test('s16 shipLedger: of two Fix now notes only the one without a run stays open; an item without a run gets no run key', () => {
+  const l = noted(NOTED('clean', [{ ...ANSWERED(1, 'fix'), run: 3 }, ANSWERED(2, 'fix')]));
+  assert.deepEqual([l.blocked, l.reason, l.findings.open], [true, ONE_NOTE_REASON, 1]);
+  assert.equal(l.findings.items[0].run, 3);
+  assert.equal('run' in l.findings.items[1], false);
+});

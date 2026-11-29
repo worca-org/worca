@@ -3050,3 +3050,37 @@ test("the chat card's Ship step takes the lead's wording: plain drops the id col
   assert.equal(list().classList.contains('is-plain'), true);
   assert.equal(list().querySelector('.plan-check-id'), null);
 });
+
+// Slice 16 (D11, D12): the fix stage on the chat card.
+test("s16: while the fix row shows, the chat card holds exactly one primary button, the Ship card's, and it posts the add", async () => {
+  const checkAt = '2026-11-27T10:00:00.000Z';
+  const smallRuns = { confirmed: [], owned: [], waiting: [], blocked: true, reason: "Acknowledge the Verifier's note to ship", met: { met: 0, total: 0 }, unmet: [],
+    care: { choice: "Balanced · Worca's pick", outcome: null, line: '' }, base: 'main', order: [{ index: 1, pipelineId: 'abcd1234', title: 'Part 1', pr: null, onto: null }],
+    findings: { items: [{ id: 'note-1', text: 'the import test takes 40 s', ack: null, answer: 'fix' }], checkAt, open: 1 } };
+  const label = 'Add 1 fix run, then check again';
+  const stepOf = { kind: 'ship', key: 'ship', word: 'Needs you', title: 'Your turn: add 1 fix run', detail: 'Add 1 fix run',
+    main: { label, value: 'fix-runs', go: 'fix-runs', run: null }, offReason: null };
+  const next = { kind: 'ship', key: 'ship', technical: stepOf, plain: stepOf };
+  const view = oneView(['done', 'done', 'done'], { status: 'done', ship: { ready: true, mode: null, smallRuns }, next, log: [ONE_CL, ONE_L('Runs approved')] });
+  const row = featureRow([DONE_RUN, DONE_RUN, DONE_RUN]);
+  const f = mk({ controls: { paintQuestion: () => null, releaseQuestion() {}, memoFor: () => ({}), groupOf: () => row } });
+  applyFlags({ shaperSmallRuns: true }, f.doc);
+  f.card.update(shaped(oneCard(view), {}, ...DONE_OWN));
+  const shown = f.$$('.btn-primary').filter(shownIn);
+  assert.deepEqual(shown.map((b) => [b.textContent, b.dataset.act]), [[label, 'ship-fix-runs']]);
+  assert.ok(shown[0].closest('.chat-rc-ship'), 'on the Ship step');
+  const sent = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    sent.push([url, init?.method, init?.body ? JSON.parse(init.body) : null]);
+    return { ok: true, json: async () => ({ smallRuns: { ...smallRuns, blocked: false, reason: null,
+      findings: { items: [{ ...smallRuns.findings.items[0], run: 4 }], checkAt, open: 0 } }, added: [{ note: 'note-1', index: 4 }] }) };
+  };
+  try {
+    shown[0].click();
+    await settle(); await settle(); await settle();
+  } finally { globalThis.fetch = real; }
+  assert.deepEqual(sent.filter(([u]) => String(u).startsWith('/api/shape/')),
+    [['/api/shape/features/feat-1/note-fix-runs', 'POST', { checkAt, notes: ['note-1'] }]]);
+  assert.equal(f.$('.chat-rc-ship .ask-shipcard-notes .ask-shipcard-by')?.textContent, 'Fix run 4 added');
+});

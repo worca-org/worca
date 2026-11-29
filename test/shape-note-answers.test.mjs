@@ -47,7 +47,7 @@ test('noteAnswerOf: only an own entry counts: an inherited one, or an object key
   assert.equal(noteAnswerOf({ noteAnswers: {} }, '__proto__'), null);
 });
 
-test('R-arch-10: noteSettled is true for an ack and for Later, false for Fix now and for no answer', async () => {
+test('R-arch-10: noteSettled is true for an ack and for Later, false for a Fix now note with no run and for no answer', async () => {
   const { noteSettled } = await load();
   assert.equal(noteSettled({ ack: ACK }), true, 'acknowledged');
   assert.equal(noteSettled({ ack: ACK, answer: 'accept' }), true);
@@ -90,4 +90,71 @@ test('noteHoldText keeps positive integers only, and is null when none is left (
   assert.equal(noteHoldText([0]), null);
   assert.equal(noteHoldText([-1, 1.5]), null);
   assert.equal(noteHoldText([0, 2]), held('note 2'));
+});
+
+// ── Slice 16 (R-arch-5): a Fix now note is settled once its run is added ─────────────────────────────────────────
+const need = async (name) => {
+  const mod = await load();
+  assert.ok(name in mod, `note-answers.mjs exports ${name}`);
+  return mod[name];
+};
+const fixItem = (n, over = {}) => ({ id: `note-${n}`, ack: null, answer: 'fix', ...over });
+
+test('R-arch-5: noteSettled is true for a Fix now note with an integer run, false without one', async () => {
+  const { noteSettled } = await load();
+  assert.equal(noteSettled(fixItem(1, { run: 13 })), true, 'its run is added');
+  for (const run of [undefined, null, '13', 1.5]) assert.equal(noteSettled(fixItem(1, { run })), false, String(run));
+  assert.equal(noteSettled({ ack: null, answer: null, run: 13 }), false, 'a run alone is no answer');
+});
+
+test('R-arch-5: fixRunPending is true only for a Fix now note with no ack and no run', async () => {
+  const fixRunPending = await need('fixRunPending');
+  assert.equal(fixRunPending(fixItem(1)), true);
+  assert.equal(fixRunPending(fixItem(1, { run: null })), true);
+  assert.equal(fixRunPending(fixItem(1, { run: 3 })), false, 'already added');
+  assert.equal(fixRunPending(fixItem(1, { ack: ACK })), false, 'acknowledged');
+  for (const other of [{ ack: null, answer: 'later' }, { ack: ACK, answer: 'accept' }, { ack: null, answer: null }, { ack: null }]) {
+    assert.equal(fixRunPending(other), false, JSON.stringify(other));
+  }
+});
+
+test('R-arch-5: pendingFixNotes returns the ids of the notes still to add, in list order', async () => {
+  const pendingFixNotes = await need('pendingFixNotes');
+  const items = [fixItem(3), { id: 'note-1', ack: null, answer: 'later' }, fixItem(2, { run: 5 }), fixItem(4), { id: 'note-5', ack: ACK, answer: 'accept' }];
+  assert.deepEqual(pendingFixNotes(items), ['note-3', 'note-4']);
+  assert.deepEqual(pendingFixNotes([]), []);
+});
+
+test('fixRunAdded(13) reads "Fix run 13 added"', async () => {
+  const fixRunAdded = await need('fixRunAdded');
+  assert.equal(fixRunAdded(13), 'Fix run 13 added');
+});
+
+test('FIX_TEXT: the fix-run action\'s refusals and button tips, frozen', async () => {
+  const T = await need('FIX_TEXT');
+  assert.ok(Object.isFrozen(T));
+  assert.deepEqual({ invalid: T.invalid, notFix: T.notFix(2), runAdded: T.runAdded, adding: T.adding, working: T.working }, {
+    invalid: 'name the notes and the check you read',
+    notFix: 'note 2 is not set to Fix now',
+    runAdded: 'the fix run of this note is already added',
+    adding: 'Adding the fix runs',
+    working: 'The fix runs are being built',
+  });
+});
+
+const fixHeld = (what) => `The feature's pull request waits for you to add ${what}. Add it from the Ship card; the Verifier checks again once it is built.`;
+
+test('R-arch-5: fixRunHoldText names the fix run still to add by its note\'s position', async () => {
+  const fixRunHoldText = await need('fixRunHoldText');
+  assert.equal(fixRunHoldText([1]), fixHeld("the fix run of the Verifier's note 1"));
+  // The plural's tail ("Add it" / "Add them") is not fixed by the plan: the naming part is.
+  assert.ok(fixRunHoldText([1, 2]).startsWith("The feature's pull request waits for you to add the fix runs of the Verifier's notes 1 and 2. "), fixRunHoldText([1, 2]));
+  assert.match(fixRunHoldText([1, 2]), /from the Ship card; the Verifier checks again once /);
+});
+
+test('fixRunHoldText keeps positive integers only, and is null when none is left', async () => {
+  const fixRunHoldText = await need('fixRunHoldText');
+  assert.equal(fixRunHoldText([]), null);
+  assert.equal(fixRunHoldText([0, -1, 1.5]), null);
+  assert.equal(fixRunHoldText([0, 2]), fixHeld("the fix run of the Verifier's note 2"));
 });

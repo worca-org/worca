@@ -267,13 +267,13 @@ const DONE_SR = SR({ ...READY_SR, order: [
   { index: 3, pipelineId: 'p3', title: 'Share', pr: { number: 12, url: 'https://x/pull/12' }, onto: 11 },
   { index: 2, pipelineId: 'p2', title: 'Search', pr: { number: 13, url: 'https://x/pull/13' }, onto: null }] });
 let srFeature = 0;
-const srCard = (sr, { phase = 'ready', onConfirm = async () => ({ ok: true }), onAcknowledge = async () => ({ ok: true }), onAnswer = async () => ({ ok: true }), countShown = false, titleShown = false, featureId = `feat_sr${++srFeature}`, plain, flags = 'shaperSmallRuns', prepare } = {}) => {
+const srCard = (sr, { phase = 'ready', onConfirm = async () => ({ ok: true }), onAcknowledge = async () => ({ ok: true }), onAnswer = async () => ({ ok: true }), onAddFixRuns = async () => ({ ok: true }), countShown = false, titleShown = false, featureId = `feat_sr${++srFeature}`, plain, flags = 'shaperSmallRuns', prepare } = {}) => {
   const doc = docOf();
   doc.documentElement.dataset.flags = flags;
   if (prepare) prepare(doc);
   const el = renderShipCard(doc, { phase, featureId, title: 'Charts', runs: 3, smallRuns: sr, result: phase === 'applied' ? { mode: 'stacked' } : null,
     ...(plain === undefined ? {} : { plain }) },
-    { onConfirm, onAcknowledge, onAnswer, countShown, titleShown });
+    { onConfirm, onAcknowledge, onAnswer, onAddFixRuns, countShown, titleShown });
   doc.body.appendChild(el);
   return { el, doc };
 };
@@ -716,7 +716,7 @@ const ACKED = { by: 'ann', at: '2026-11-27T14:02:00.000Z' };
 const notesReason = (open) => `Acknowledge the Verifier's note${open === 1 ? '' : 's'} to ship`;
 /** READY_SR with `items` as the check's notes, blocked while one is open, as the server's ledger builds it. */
 const NOTED = (items, over = {}) => {
-  const open = items.filter((i) => !i.ack && i.answer !== 'later').length;
+  const open = items.filter((i) => !i.ack && i.answer !== 'later' && !(i.answer === 'fix' && Number.isInteger(i.run))).length;
   return { ...READY_SR, findings: { items, checkAt: '2026-11-27T10:00:00.000Z', open }, blocked: open > 0, reason: open ? notesReason(open) : null, ...over };
 };
 const noteRows = (el) => [...el.querySelectorAll('.ask-shipcard-notes .plan-check-row')];
@@ -1011,17 +1011,20 @@ test('s15: Change reopens the group with the current answer pressed and focused;
   assert.equal(doc.activeElement, noteChange(el));
 });
 
-test('s15 R-qa-10: with one note on Later and nothing else open Create PR is on; an unanswered or a Fix now note keeps it off', () => {
+test('s15 R-qa-10: with one note on Later and nothing else open Create PR is on; an unanswered note keeps it off, a Fix now note offers the add instead', () => {
   const later = srCard(NOTED([ANSWERED(1, 'later')])).el;
   assert.equal(noteRows(later)[0].querySelector('.ask-shipcard-by')?.textContent, 'Follow-up');
   assert.deepEqual([createBtn(later).getAttribute('aria-disabled'), createBtn(later).classList.contains('btn-primary')], [null, true]);
   assert.equal(countLine(later).textContent, 'Everything is marked and answered');
-  for (const item of [NOTE(1), ANSWERED(1, 'fix')]) {
-    const { el } = srCard(NOTED([item, ANSWERED(2, 'later')]));
-    assert.ok(answerBtn(el) || noteChange(el), 'the note offers its answer');
-    assert.equal(createBtn(el).getAttribute('aria-disabled'), 'true', String(item.answer));
-    assert.match(createBtn(el).getAttribute('aria-description'), /1 note to answer/, String(item.answer));
-  }
+  const open = srCard(NOTED([NOTE(1), ANSWERED(2, 'later')])).el;
+  assert.ok(answerBtn(open), 'the note offers its answer');
+  assert.equal(createBtn(open).getAttribute('aria-disabled'), 'true');
+  assert.match(createBtn(open).getAttribute('aria-description'), /1 note to answer/);
+  // Slice 16 (D9, D11): a Fix now note with no run is no longer a note to answer; Create PR is not offered at all.
+  const fix = srCard(NOTED([ANSWERED(1, 'fix'), ANSWERED(2, 'later')])).el;
+  assert.ok(noteChange(fix), 'the note offers Change');
+  assert.equal(createBtn(fix), null, 'no Create PR while a fix run is to add');
+  assert.equal(countLine(fix).textContent, '1 fix run to add');
 });
 
 test('s15: firstOpenControl(answer) gives the first unsettled note\'s Accept, or a Fix now note\'s Change, and null once all are settled', () => {
@@ -1619,4 +1622,191 @@ test('Ship row grid CSS: the classic card\'s .ask-shipcard-mark rules in chat-ac
     '.ask-shipcard-mark .seg button{white-space:nowrap;}',
     '.ask-shipcard-mark .input-sm{flex:1 1 100%;max-width:320px;min-width:0;}',
   ]);
+});
+
+// ── Slice 16 (R-arch-5, R-ux-5, R-ux-6): Fix now adds runs, from the Ship card ───────────────────────────────────
+const FIX_WORKING = 'The fix runs are being built';
+/** Note `n` on Fix now: with no run, or with its run added as run `run`. */
+const FIXED = (n, run) => ({ ...ANSWERED(n, 'fix'), ...(run === undefined ? {} : { run }) });
+const fixBtn = (el) => el.querySelector('[data-act="ship-fix-runs"]');
+const mainBtn = (el) => el.querySelector('.stopa-actions .stopa-main');
+const primaries = (el) => [...el.querySelectorAll('.btn-primary')];
+const reasonAttrs = (b) => [b.getAttribute('aria-disabled'), b.hasAttribute('disabled'), b.getAttribute('title'), b.getAttribute('aria-description')];
+
+test('R-qa-10: one Fix now note with no run: one primary "Add 1 fix run, then check again" with its Then line, in both wordings, and no Create PR', () => {
+  for (const plain of [false, true]) {
+    const { el, doc } = srCard(NOTED([FIXED(1)]), { plain, featureId: `feat_fix_${plain}` });
+    const why = `plain ${plain}`;
+    assert.equal(stateLine(el), 'Your turn: add 1 fix run', why);
+    assert.equal(countLine(el).textContent, '1 fix run to add', why);
+    const b = fixBtn(el);
+    assert.ok(b, `${why}: the ship-fix-runs button`);
+    assert.equal(b.textContent, 'Add 1 fix run, then check again', why);
+    assert.deepEqual(primaries(el), [b], why);
+    assert.ok(b.matches('button.btn.stopa-main'), 'drawn by renderStopActions');
+    assert.deepEqual(reasonAttrs(b), [null, false, null, null], why);
+    assert.equal(b.querySelector('svg'), null, 'no pr-create icon: it creates no PR');
+    assert.equal(el.querySelector('.stopa-then')?.textContent, 'Then: the fix run starts; the Verifier checks again.', why);
+    assert.equal(createBtn(el), null, why);
+    assert.equal(el.querySelectorAll('.stopa-actions button').length, 1, 'no other button');
+    b.focus();
+    assert.equal(doc.activeElement, b);
+  }
+});
+
+test('D7: two Fix now notes read "Add 2 fix runs, then check again" with the plural title, count and Then', () => {
+  const { el } = srCard(NOTED([FIXED(1), FIXED(2)]));
+  assert.deepEqual([stateLine(el), countLine(el).textContent, fixBtn(el)?.textContent, el.querySelector('.stopa-then')?.textContent],
+    ['Your turn: add 2 fix runs', '2 fix runs to add', 'Add 2 fix runs, then check again', 'Then: the fix runs start; the Verifier checks again.']);
+});
+
+test('s16: a click calls onAddFixRuns once and opens no dialog; in flight it is aria-disabled "Adding the fix runs", focusable and never disabled', async () => {
+  const opened = []; setShipDialogOpener((id) => { opened.push(id); });
+  const d = deferred(); const calls = [];
+  const { el, doc } = srCard(NOTED([FIXED(1)]), { onAddFixRuns: (...a) => { calls.push(a); return d.p; } });
+  blurOnDisable(doc);
+  assert.ok(fixBtn(el), 'the ship-fix-runs button');
+  fixBtn(el).focus(); fixBtn(el).click(); fixBtn(el)?.click(); await tick(); mainBtn(el).click(); await tick();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(reasonAttrs(mainBtn(el)), ['true', false, 'Adding the fix runs', 'Adding the fix runs']);
+  assert.equal(doc.activeElement, mainBtn(el), 'the focus stays on the main button');
+  d.resolve({ ok: true, smallRuns: NOTED([FIXED(1, 3)]), added: [{ note: 'note-1', index: 3 }] });
+  await tick(); await tick();
+  assert.deepEqual(opened, []);
+  setShipDialogOpener(null);
+});
+
+test('R-qa-11: the reply repaints the row to "Fix run 3 added" with a tick and no Change, counts "1 fix run added" and keeps the focus on the main button', async () => {
+  const { el, doc } = srCard(NOTED([FIXED(1)]), { onAddFixRuns: async () => ({ ok: true, smallRuns: NOTED([FIXED(1, 3)]), added: [{ note: 'note-1', index: 3 }] }) });
+  blurOnDisable(doc);
+  assert.ok(fixBtn(el), 'the ship-fix-runs button');
+  fixBtn(el).focus(); fixBtn(el).click(); await tick(); await tick();
+  const row = noteRows(el)[0];
+  assert.equal(row.querySelector('.ask-shipcard-ctl .ask-shipcard-by')?.textContent, 'Fix run 3 added');
+  assert.equal(noteChange(el), null, 'Change is gone once the run is added');
+  assert.deepEqual(ackButtons(el).map((b) => b.dataset.act).filter((a) => a.startsWith('ship-answer-')), []);
+  assert.equal(row.querySelector('[role="group"]'), null);
+  assert.equal(row.querySelector('.plan-check-mark.is-wait'), null, 'settled');
+  assert.equal(row.querySelector('.plan-check-mark').firstElementChild.outerHTML, icon(doc, 'check', 12).outerHTML);
+  assert.equal(row.outerHTML.includes('Fix run to add'), false, 'neither the tooltip nor the mark\'s name still says it is to add');
+  assert.equal(countLine(el).textContent, '1 fix run added');
+  assert.equal(doc.activeElement, mainBtn(el), `focus is on ${doc.activeElement.outerHTML.slice(0, 120)}`);
+});
+
+test('D15: after a fresh add the repainted main button is off with "The fix runs are being built"; a click posts nothing and opens no Create PR dialog', async () => {
+  const opened = []; setShipDialogOpener((id) => { opened.push(id); });
+  const calls = [];
+  const { el } = srCard(NOTED([FIXED(1)]), { onAddFixRuns: async () => { calls.push(1); return { ok: true, smallRuns: NOTED([FIXED(1, 3)]), added: [{ note: 'note-1', index: 3 }] }; } });
+  assert.ok(fixBtn(el), 'the ship-fix-runs button');
+  fixBtn(el).click(); await tick(); await tick();
+  assert.deepEqual(reasonAttrs(mainBtn(el)), ['true', false, FIX_WORKING, FIX_WORKING]);
+  mainBtn(el).click(); await tick(); await tick();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(opened, []);
+  setShipDialogOpener(null);
+});
+
+test('s16: a reply that added nothing (a repeat) leaves Create PR on', async () => {
+  const { el } = srCard(NOTED([FIXED(1)]), { onAddFixRuns: async () => ({ ok: true, smallRuns: NOTED([FIXED(1, 3)]), added: [] }) });
+  assert.ok(fixBtn(el), 'the ship-fix-runs button');
+  fixBtn(el).click(); await tick(); await tick();
+  assert.equal(fixBtn(el), null);
+  assert.deepEqual([createBtn(el)?.getAttribute('aria-disabled'), createBtn(el)?.classList.contains('btn-primary')], [null, true]);
+});
+
+test('s16: a ready card whose latest check holds an added note reads "Fix run 3 added", counts it, and Create PR is on', () => {
+  const { el } = srCard(NOTED([FIXED(1, 3), ANSWERED(2, 'later')]));
+  assert.equal(noteRows(el)[0].querySelector('.ask-shipcard-by')?.textContent, 'Fix run 3 added');
+  assert.equal(noteChange(el, 1), null);
+  assert.ok(noteChange(el, 2), 'another note keeps its Change');
+  assert.equal(countLine(el).textContent, '1 fix run added');
+  assert.deepEqual([stateLine(el), createBtn(el).getAttribute('aria-disabled'), fixBtn(el)], ['Your turn: create 3 PRs', null, null]);
+  assert.equal(firstOpen(el, 'answer'), null, 'an added note is not open');
+});
+
+test('s16: one note added and one to add: both counted, and only the pending one is added', () => {
+  const { el } = srCard(NOTED([FIXED(1, 3), FIXED(2)]));
+  assert.equal(countLine(el).textContent, '1 fix run to add · 1 fix run added');
+  assert.equal(fixBtn(el)?.textContent, 'Add 1 fix run, then check again');
+});
+
+test('R-ux-6: with a mark open the fix label is off, Tab-reachable, says "Blocked: 1 to mark", has no Then and calls nothing', async () => {
+  const calls = [];
+  const { el, doc } = srCard(NOTED([FIXED(1)], { confirmed: [SR_ROW('waiting')], waiting: ['R-comp-4'], blocked: true, reason: 'Waiting for Compliance to confirm R-comp-4' }),
+    { onAddFixRuns: async () => { calls.push(1); return { ok: true }; } });
+  assert.equal(countLine(el).textContent, '1 to mark · 1 fix run to add');
+  const b = fixBtn(el);
+  assert.ok(b, 'the ship-fix-runs button');
+  assert.equal(b.textContent, 'Add 1 fix run, then check again');
+  assert.deepEqual(reasonAttrs(b), ['true', false, 'Blocked: 1 to mark', 'Blocked: 1 to mark']);
+  assert.equal(b.tabIndex, 0);
+  assert.equal(b.classList.contains('btn-primary'), false);
+  assert.equal(el.querySelector('.stopa-then'), null);
+  b.focus();
+  assert.equal(doc.activeElement, b);
+  b.click(); await tick(); await tick();
+  assert.deepEqual(calls, []);
+});
+
+test('s16: an unanswered note beside a Fix now note keeps the fix label off with the note as its reason', () => {
+  const { el } = srCard(NOTED([FIXED(1), NOTE(2)]));
+  assert.equal(countLine(el).textContent, '1 note to answer · 1 fix run to add');
+  assert.deepEqual(reasonAttrs(fixBtn(el)), ['true', false, 'Blocked: 1 note to answer', 'Blocked: 1 note to answer']);
+});
+
+test('s16: a refused add shows in the error line, keeps the row and the button, and the focus stays on it', async () => {
+  const error = 'the Verifier checked again: read its notes, then answer';
+  const { el, doc } = srCard(NOTED([FIXED(1)]), { onAddFixRuns: async () => ({ ok: false, error }) });
+  blurOnDisable(doc);
+  assert.ok(fixBtn(el), 'the ship-fix-runs button');
+  fixBtn(el).focus(); fixBtn(el).click(); await tick(); await tick();
+  assert.equal(el.querySelector('.ask-card-err').textContent, error);
+  assert.deepEqual(reasonAttrs(fixBtn(el)), [null, false, null, null]);
+  assert.equal(doc.activeElement, fixBtn(el));
+  assert.equal(noteRows(el)[0].querySelector('.ask-shipcard-by').textContent, 'Fix run to add');
+});
+
+/** Replaces fetch with `replies` in turn while `fn` runs; → the requests sent. */
+async function withFetch(replies, fn) {
+  const sent = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (url, init) => { sent.push([url, init.method, init.headers['content-type'], JSON.parse(init.body)]); return replies.shift()(); };
+  try { await fn(); } finally { globalThis.fetch = real; }
+  return sent;
+}
+const AT = '2026-11-27T10:00:00.000Z';
+
+test('D12: postNoteFixRuns posts the check and the notes to /note-fix-runs, returns the reply, and throws the refusal\'s text', async () => {
+  assert.equal(typeof ShipCard.postNoteFixRuns, 'function', 'ship-card.mjs exports postNoteFixRuns');
+  const reply = { smallRuns: { blocked: false }, added: [{ note: 'note-1', index: 3 }] };
+  const sent = await withFetch([
+    async () => ({ ok: true, status: 200, json: async () => reply }),
+    async () => ({ ok: false, status: 409, json: async () => ({ code: 'NOT_FIX', error: 'note 1 is not set to Fix now' }) }),
+  ], async () => {
+    assert.deepEqual(await ShipCard.postNoteFixRuns('feat 1', AT, ['note-1', 'note-2']), reply);
+    await assert.rejects(async () => ShipCard.postNoteFixRuns('feat 1', AT, ['note-1']), /note 1 is not set to Fix now/);
+  });
+  assert.deepEqual(sent[0], ['/api/shape/features/feat%201/note-fix-runs', 'POST', 'application/json', { checkAt: AT, notes: ['note-1', 'note-2'] }]);
+});
+
+test('D12: addFixRunsOf posts the pending Fix now notes of the check on the feature, and never throws', async () => {
+  assert.equal(typeof ShipCard.addFixRunsOf, 'function', 'ship-card.mjs exports addFixRunsOf');
+  const feature = { id: 'f9', ship: { smallRuns: NOTED([FIXED(1, 3), FIXED(2), ANSWERED(3, 'later'), FIXED(4)]) } };
+  const after_ = NOTED([FIXED(1, 3), FIXED(2, 4)]);
+  const sent = await withFetch([
+    async () => ({ ok: true, status: 200, json: async () => ({ smallRuns: after_, added: [] }) }),
+    async () => ({ ok: false, status: 409, json: async () => ({ code: 'STALE', error: 'the Verifier checked again: read its notes, then answer' }) }),
+    async () => ({ ok: false, status: 500, json: async () => { throw new Error('not json'); } }),
+    async () => { throw new Error('offline'); },
+  ], async () => {
+    const good = await ShipCard.addFixRunsOf(feature);
+    assert.equal(good.ok, true);
+    assert.deepEqual(good.smallRuns, after_);
+    assert.deepEqual(await ShipCard.addFixRunsOf(feature), { ok: false, error: 'the Verifier checked again: read its notes, then answer' });
+    assert.deepEqual(await ShipCard.addFixRunsOf(feature), { ok: false, error: 'HTTP 500' });
+    const offline = await ShipCard.addFixRunsOf(feature);
+    assert.equal(offline.ok, false);
+    assert.match(offline.error, /offline/);
+  });
+  assert.deepEqual(sent[0], ['/api/shape/features/f9/note-fix-runs', 'POST', 'application/json', { checkAt: AT, notes: ['note-2', 'note-4'] }]);
 });

@@ -588,6 +588,7 @@
   "POST /api/shape/features/:id/cancel": {"class": "probe", "reason": "cancelRest refuses an unknown feature; shapeRouteError catches"},
   "POST /api/shape/features/:id/confirm": {"class": "probe", "reason": "featureView misses an unknown feature, 404 before any write; try/catch"},
   "POST /api/shape/features/:id/note-answer": {"class": "probe", "reason": "featureView misses an unknown feature, 404 before any write; try/catch"},
+  "POST /api/shape/features/:id/note-fix-runs": {"class": "probe", "reason": "featureView misses an unknown feature, 404 before any write; try/catch"},
   "POST /api/shape/features/:id/replan": {"class": "probe", "reason": "replanRest refuses an unknown feature before any ticket; try/catch"},
   "POST /api/shape/features/:id/resume": {"class": "probe", "reason": "resumeFeature refuses an unknown feature before resumeRun; try/catch"},
   "POST /api/shape/features/:id/ship": {"class": "probe", "reason": "shipFeatureNow refuses missing mode / unknown feature; try/catch"},

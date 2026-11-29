@@ -663,6 +663,32 @@ test('s15: Fix now and Later on the feature page post their own answer to /note-
   }
 });
 
+// Slice 16 (D12, D15): the feature page's Ship card adds the fix runs, and Create PR stays off while they are built.
+test('s16: "Add 1 fix run, then check again" on the feature page posts the pending note to /note-fix-runs and repaints from the reply', async () => {
+  const checkAt = '2026-11-27T10:00:00.000Z';
+  const items = [{ id: 'note-1', text: 'the import test takes 40 s', ack: null, answer: 'fix' }, { id: 'note-2', text: 'the export has no retry', ack: null, answer: 'later' }];
+  const smallRuns = { ...SR_WAIT(), confirmed: [], waiting: [], blocked: true, reason: "Acknowledge the Verifier's note to ship", findings: { items, checkAt, open: 1 } };
+  const added = { ...smallRuns, blocked: false, reason: null, findings: { items: [{ ...items[0], run: 4 }, items[1]], checkAt, open: 0 } };
+  const sent = [];
+  const real = globalThis.fetch;
+  doc.documentElement.dataset.flags = 'shaperSmallRuns';
+  try {
+    const { el } = mount(feature({ id: 'f_add', status: 'done', done: 3, ship: { ready: true, mode: null, smallRuns } }));
+    const button = q(el, '.stopa-main[data-act="ship-fix-runs"]');
+    assert.ok(button, 'the fix-run main on the feature page');
+    assert.equal(button.textContent, 'Add 1 fix run, then check again');
+    globalThis.fetch = async (url, init) => { sent.push([url, init.method, JSON.parse(init.body)]);
+      return { ok: true, status: 200, json: async () => ({ smallRuns: added, added: [{ note: 'note-1', index: 4 }] }) }; };
+    button.click();
+    await flush(); await flush(); await flush();
+    assert.deepEqual(sent, [['/api/shape/features/f_add/note-fix-runs', 'POST', { checkAt, notes: ['note-1'] }]]);
+    assert.equal(q(el, '.ask-shipcard-notes .ask-shipcard-by').textContent, 'Fix run 4 added');
+    const main = q(el, '.stopa-actions .stopa-main');
+    assert.deepEqual([main.getAttribute('aria-disabled'), main.getAttribute('title'), main.getAttribute('aria-description')],
+      ['true', 'The fix runs are being built', 'The fix runs are being built']);
+  } finally { globalThis.fetch = real; delete doc.documentElement.dataset.flags; }
+});
+
 // ── Run 13 (R-ux-3, brief F5 and F6): the Requirements tab on the Ship card's grid, with the role icons. Flag on, a row
 // ends with the run link then the state word as two parts (no dot), and a waiting row names no role: the icon does. ────
 const flagged = (fn) => {

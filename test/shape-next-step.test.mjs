@@ -166,6 +166,25 @@ test('the Ship step counts newPrs, else the listed order', async () => {
   assert.equal(nextStepOf(parts({ status: 'done', ship: fewer })).technical.main.label, 'Create 2 PRs');
 });
 
+// Slice 16 (D10): with only fix runs to add, the next step adds them.
+test('s16: Fix now notes with no run: "Needs you", "Add {a} fix run(s), then check again", main go fix-runs, in both wordings', async () => {
+  const { nextStepOf } = await load();
+  for (const a of [1, 2]) {
+    const ship = shipReady({ confirmed: 2 });
+    ship.smallRuns.findings = { items: Array.from({ length: a }, (_, i) => ({ id: `note-${i + 1}`, text: 'x', ack: null, answer: 'fix' })), open: a };
+    const next = nextStepOf(parts({ status: 'done', slices: [slice(1, 'done')], ship }));
+    const runs = a === 1 ? '1 fix run' : '2 fix runs';
+    const label = `Add ${runs}, then check again`;
+    assert.deepEqual([next.kind, next.key], ['ship', 'ship']);
+    for (const wording of ['technical', 'plain']) {
+      const s = next[wording];
+      assert.deepEqual([s.word, s.title], ['Needs you', `Your turn: add ${runs}`], wording);
+      assert.deepEqual(s.main, { label, value: 'fix-runs', go: 'fix-runs', run: null }, wording);
+      assert.equal(s.offReason, null, wording);
+    }
+  }
+});
+
 // ── Run stops (D1, D6) ───────────────────────────────────────────────────────────────────────────────────────────────
 test('stopped run 3: "Your turn: run 3 stopped", detail "Run 3 stopped", main Resume run 3 (go act); plain names the run\'s title', async () => {
   const { nextStepOf } = await load();

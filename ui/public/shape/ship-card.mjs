@@ -14,7 +14,7 @@ import { ROLE_ICONS, NO_ROLE_ICON } from '../chat/role-picker.mjs';
 import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
 import { shipStop, shipCounts, shipCountLine, shipSectionCount } from '../../../src/shared/shape/ship-stops.mjs';
 import { perspectiveOfRole } from '../../../src/shared/shape/feature-record.mjs';
-import { NOTE_ANSWERS, noteSettled, answerGroupName, changeLabel, CHANGE_TIP, savingTip } from '../../../src/shared/shape/note-answers.mjs';
+import { NOTE_ANSWERS, noteSettled, answerGroupName, changeLabel, CHANGE_TIP, savingTip, fixRunAdded, pendingFixNotes, FIX_TEXT } from '../../../src/shared/shape/note-answers.mjs';
 
 const MINUS = '\u2212';
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -104,8 +104,34 @@ export async function answerNote(featureId, checkAt, note, answer) {
   } catch (e) { return { ok: false, error: errorOf(e) }; }
 }
 
+/** Slice 16 (D12): a person adds the fix runs of the named Fix now notes of the check they read (POST …/note-fix-runs).
+ *  → the reply `{smallRuns, added}`; throws the refusal's text. */
+export async function postNoteFixRuns(featureId, checkAt, notes) {
+  const r = await fetch(`/api/shape/features/${encodeURIComponent(featureId)}/note-fix-runs`, { method: 'POST',
+    headers: { 'content-type': 'application/json' }, body: JSON.stringify({ checkAt, notes }) });
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
+  return out;
+}
+
+/** Slice 16 (D12): the one action behind every "Add N fix runs" button: the pending Fix now notes of feature `f`'s
+ *  ledger, on the check it read. → { ok:true, smallRuns, added } | { ok:false, error } (never throws). */
+export async function addFixRunsOf(f) {
+  try {
+    const findings = f && f.ship && f.ship.smallRuns && f.ship.smallRuns.findings ? f.ship.smallRuns.findings : {};
+    const out = await postNoteFixRuns(f.id, findings.checkAt, pendingFixNotes(findings.items));
+    return { ok: true, smallRuns: out.smallRuns || null, added: Array.isArray(out.added) ? out.added : [] };
+  } catch (e) { return { ok: false, error: errorOf(e) }; }
+}
+
 /** Slice 15: a listed note's answer: 'accept' once acknowledged, else its 'fix' or 'later', else null. */
 const answerOf = (n) => (n.ack ? 'accept' : n.answer === 'fix' || n.answer === 'later' ? n.answer : null);
+/** Slice 16: an answered note's words: "Fix run 3 added" once a Fix now note's run is added, else the answer's own. */
+const answerDone = (n) => {
+  const answer = answerOf(n);
+  if (!answer) return null;
+  return answer === 'fix' && Number.isInteger(n.run) ? fixRunAdded(n.run) : NOTE_ANSWERS[answer].done;
+};
 const MARKS = [['met', 'Met'], ['not-met', 'Not met'], ['dropped', 'Dropped']];
 const MARK_TEXT = { 'not-met': { key: 'target', hint: 'Where it moved' }, dropped: { key: 'reason', hint: 'Why it is dropped' } };
 const ledgerOf = (m) => (m.acceptance && Array.isArray(m.acceptance.agreed) && m.acceptance.agreed.length ? m.acceptance : null);
@@ -686,6 +712,8 @@ function gridShip(doc, h, m, handlers) {
   const openNotes = new Set();                            // notes Show opened
   const reopened = new Set();                             // answered notes whose Change reopened the group
   let savingAt = 0;                                       // the position of the note whose answer is being sent
+  let adding = false;                                     // slice 16: the fix runs are being added
+  let working = false;                                    // slice 16 (D15): fix runs were added; off until the next repaint
   const nameOf = (c) => (plain ? c.text : c.id);
   /** The hollow wait mark in place of the row's ✕, keeping the mark's name. */
   const waitMark = (row) => {
@@ -750,12 +778,14 @@ function gridShip(doc, h, m, handlers) {
     row.classList.add('is-note');
     if (openNotes.has(n.id)) row.classList.add('is-open');
     const answer = answerOf(n);
-    const done = answer ? NOTE_ANSWERS[answer].done : null;
+    const done = answerDone(n);
+    const added = answer === 'fix' && Number.isInteger(n.run);    // slice 16: its run is added, so the answer stays
     if (answer) row.title = `${n.text} · ${done}${n.ack && clock(n.ack.at) ? ` · ${clock(n.ack.at)}` : ''}`;
     if (!noteSettled(n)) { waitMark(row); row.__noteOpen = true; }
     const ctl = row.querySelector(':scope > .ask-shipcard-ctl');
     if (cut.has(n.id) || openNotes.has(n.id)) ctl.appendChild(moreButton(n, row));
-    if (!answer || reopened.has(n.id)) {
+    if (added) ctl.appendChild(h('span', 'ask-shipcard-by', done));
+    else if (!answer || reopened.has(n.id)) {
       const seg = h('div', 'seg seg-sm');
       seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', answerGroupName(i));
       for (const [value, a] of Object.entries(NOTE_ANSWERS)) {
@@ -812,7 +842,7 @@ function gridShip(doc, h, m, handlers) {
   const paintNotes = () => {
     const items = sr.findings && Array.isArray(sr.findings.items) ? sr.findings.items : [];
     const rows = buildCheckRows(doc, { items: items.map((n) => ({ label: n.text, pass: noteSettled(n),
-      ariaLabel: answerOf(n) ? NOTE_ANSWERS[answerOf(n)].done : 'open', action: h('div', 'ask-shipcard-ctl'), data: { note: n.id } })) });
+      ariaLabel: answerDone(n) || 'open', action: h('div', 'ask-shipcard-ctl'), data: { note: n.id } })) });
     items.forEach((n, i) => noteRow(n, rows[i], i + 1));
     notes.l.replaceChildren(...rows);
     notes.sect.hidden = !rows.length;
@@ -826,14 +856,17 @@ function gridShip(doc, h, m, handlers) {
     const d = describeStop(shipStop(counts), { plain });
     // Decision 4: Create is never on while the server says blocked; the case the description does not know (an
     // unowned requirement) keeps "Waiting" with the server's reason.
-    const off = d.offReason || (sr.blocked ? sr.reason || 'Waiting' : null);
-    return { counts, d: { ...d, title: d.offReason || !sr.blocked ? d.title : 'Waiting', offReason: off } };
+    // Slice 16 (D9): the notes reason of a ledger whose only open notes are fix runs to add does not turn the add off.
+    const fixOnly = counts.fixToAdd > 0 && sr.reason === findingsReason(sr.findings?.open);
+    const held = sr.blocked && !fixOnly;
+    const off = d.offReason || (held ? sr.reason || 'Waiting' : null);
+    return { counts, d: { ...d, title: d.offReason || !held ? d.title : 'Waiting', offReason: off } };
   };
 
   const paint = () => {
     const { counts, d } = describe();
     stats.textContent = d.title;
-    const line = shipCountLine({ marks: counts.marks, notes: counts.notes });
+    const line = shipCountLine({ marks: counts.marks, notes: counts.notes, fixToAdd: counts.fixToAdd, fixAdded: counts.fixAdded });
     if (countEl.textContent !== line) countEl.textContent = line;   // set only when it changes: a repaint announces nothing
     const confirmed = Array.isArray(sr.confirmed) ? sr.confirmed : [];
     const rows = buildCheckRows(doc, { items: confirmed.map((c) => ({
@@ -865,19 +898,40 @@ function gridShip(doc, h, m, handlers) {
     paintActions(d);
   };
   /** The actions row, rebuilt only when its words change; a focused Create keeps the focus on the new one. */
-  function paintActions(d) {
+  function paintActions(d0) {
+    // Slice 16 (D11, D15): busy while the fix runs are added, then off while they are built.
+    const busy = adding ? FIX_TEXT.adding : working ? FIX_TEXT.working : null;
+    const d = busy ? { ...d0, offReason: busy } : d0;
+    const fix = !!d.main && d.main.value === 'fix-runs';
     const sig = JSON.stringify([d.title, d.main && d.main.label, d.then, d.offReason]);
     if (sig === actSig) return;
     actSig = sig;
     const had = !!create && doc.activeElement === create;
-    const row = renderStopActions(doc, d, { onMain: () => openCreate() });
+    const row = renderStopActions(doc, d, { onMain: () => (fix ? addFixRuns() : openCreate()) });
     create = row.querySelector('.stopa-main');
-    create.dataset.act = 'ship-create';
-    create.prepend(icon(doc, 'pr-create', 14));
+    create.dataset.act = fix ? 'ship-fix-runs' : 'ship-create';
+    if (!fix) create.prepend(icon(doc, 'pr-create', 14));
     // One primary per page: an off Create is not it (the state line's button is).
     if (d.offReason) create.classList.remove('btn-primary');
     actionsEl.replaceChildren(row);
     if (had) create.focus();
+  }
+  /** Slice 16 (D11): the add of the fix runs, busy through aria-disabled with the focus kept on the main button; then the
+   *  card repaints from the reply (off while a fresh add's runs are built), or shows the refusal in the error line. */
+  async function addFixRuns() {
+    if (!create || create.getAttribute('aria-disabled') === 'true' || confirming || opening || adding) return;
+    err.textContent = '';
+    adding = true;
+    paint();
+    let r;
+    try { r = handlers.onAddFixRuns ? await handlers.onAddFixRuns() : { ok: false, error: 'Open the feature page to add the fix runs' }; }
+    catch (e) { r = { ok: false, error: errorOf(e) }; }
+    adding = false;
+    if (r && r.ok) {
+      if (r.smallRuns) sr = r.smallRuns;
+      if (Array.isArray(r.added) && r.added.length) working = true;
+    } else err.textContent = (r && r.error) || 'Something went wrong';
+    paint();
   }
   function openCreate() {
     if (!create || create.getAttribute('aria-disabled') === 'true' || confirming || opening) return;

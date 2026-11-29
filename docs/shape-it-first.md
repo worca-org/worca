@@ -784,6 +784,16 @@ waiting until its fix run is added. While a note waits, the one PR's hold names 
 request waits for your answer to the Verifier's note 1 (Accept, Fix now or Later)." A new check asks again. With the flag
 off, the card keeps Acknowledge and a stored Fix now or Later reads as unanswered.
 
+A Fix now note counts as "1 fix run to add", not as a note to answer. The Ship card's main button then reads "Add 1 fix
+run, then check again" (`POST /api/shape/features/:id/note-fix-runs`): it adds one run per Fix now note that has none yet,
+after the last run, titled "Fix the Verifier's note {n}" (the note's line stays in its goal, fenced as data) and owning
+no requirement, and records the run on the note. Pressing it
+twice adds nothing more. The note's row then reads "Fix run {n} added", and Change is gone once the run is added: a
+changed answer for that note is refused (`FIX_RUN_ADDED`). The run starts at once; when it is built, the Verifier checks
+again, and a note it repeats asks for a new answer. Until the run is added, Create PR is refused with the notes refusal,
+and the one PR's hold names the run to add: "The feature's pull request waits for you to add the fix run of the
+Verifier's note 1." Away mode, `--yes` and the finisher never answer a note or add its fix run.
+
 The ready Ship card (with the flag on) reads top to bottom: the title from the shared description ("Your turn: mark 2
 requirements"), a count line ("2 to mark · 1 note to answer", or "Everything is marked and answered"), then three
 sections with counts: **To mark** ("2 left", or "all 3 marked"), **Verifier notes** ("1 left", or "all 2 answered") and
@@ -881,7 +891,9 @@ Verifier calls this a judgement call", "Held for you: the fix adds a screen or s
 requirement". The gaps Away answered are listed above the questions, for example "R-po-1 → fix · decided by Away mode".
 Once every gap is answered, the feature's log adds one line per gap after the Verifier's line, saying who answered it:
 "Gap R-po-1 → fix, run 6 added · decided by Away mode", "Gap R-po-2 → ships with the gap · decided by you". A check
-recorded before this shows its Verifier line only.
+recorded before this shows its Verifier line only. After the gap lines, each note answered Fix now adds one line by its
+position: "Note 1 → Fix run to add · decided by you", then "Note {i} → Fix run {n} added · decided by you" once its run is
+added. The line never quotes the note's text.
 
 From Telegram or Discord, the gate message lists each gap. `/retry` answers every gap it lists with a fix run. `/approve`
 is refused: shipping with a gap needs a reason, so that and changing a requirement are answered on the feature card.
@@ -1103,6 +1115,12 @@ and its Then line). With requirements left to mark it reads "Your turn: mark 2 r
 agents run." The status head and the chat card's state line name the summarised main: **Mark {n} requirements** opens
 Requirements and focuses the first open mark, **Answer {k} notes** focuses the first unanswered note, and with nothing
 left Create N PRs opens the Create PR dialog under the word "Ready to ship".
+
+Ship: a fix run chosen. With a Fix now note whose run is not added yet, both wordings read the same: "Your turn: add 1
+fix run" (or "add {a} fix runs"), the main **Add 1 fix run, then check again** (or "Add {a} fix runs, then check again")
+and "Then: the fix run starts; the Verifier checks again." (or "the fix runs start; the Verifier checks again."), with no
+other button. While a requirement or a note is still open, the main keeps that label, off with the open reason, and has
+no Then line. The status head and the chat card's state line name it under "Needs you" and post the same add.
 
 The four feature steps of a run started with the flag (Start, Requirements, Prototype and Split) have the same anatomy.
 Each card keeps its own content (the Effort line and its Estimate row, the role folds, the prototype and its remark

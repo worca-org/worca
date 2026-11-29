@@ -25,10 +25,23 @@ export function noteAnswerOf(c, id) {
   return answer === 'fix' || answer === 'later' ? answer : null;
 }
 
-/** A note is settled once it is acknowledged (Accept) or put on Later; a Fix now note waits for its run. */
+/** A note is settled once it is acknowledged (Accept) or put on Later; a Fix now note once its run is added. */
 export function noteSettled(item) {
-  return !!(item && (item.ack || item.answer === 'later'));
+  return !!(item && (item.ack || item.answer === 'later' || (item.answer === 'fix' && Number.isInteger(item.run))));
 }
+
+/** Slice 16: a Fix now note whose fix run is still to add. */
+export function fixRunPending(item) {
+  return !!(item && !item.ack && item.answer === 'fix' && !Number.isInteger(item.run));
+}
+
+/** Slice 16: the ids of the notes whose fix run is still to add, in list order. */
+export function pendingFixNotes(items) {
+  return (Array.isArray(items) ? items : []).filter(fixRunPending).map((f) => f.id);
+}
+
+/** Slice 16: the row of a Fix now note once its run is added. */
+export const fixRunAdded = (n) => `Fix run ${n} added`;
 
 export const answerGroupName = (i) => `Answer note ${i}`;
 export const changeLabel = (i) => `Change the answer to note ${i}`;
@@ -47,10 +60,31 @@ export const ANSWER_TEXT = Object.freeze({
   stale: 'the Verifier checked again: read its notes, then answer',
 });
 
+/** Slice 16: the fix-run action's refusals and the main button's tips. */
+export const FIX_TEXT = Object.freeze({
+  invalid: 'name the notes and the check you read',
+  notFix: (i) => `note ${i} is not set to Fix now`,
+  runAdded: 'the fix run of this note is already added',
+  adding: 'Adding the fix runs',
+  working: 'The fix runs are being built',
+});
+
+const positives = (numbers) => (Array.isArray(numbers) ? numbers : []).filter((n) => Number.isInteger(n) && n > 0);
+
 /** The finisher's hold text naming the waiting notes by their 1-based positions; null when no positive integer is left. */
 export function noteHoldText(numbers) {
-  const ns = (Array.isArray(numbers) ? numbers : []).filter((n) => Number.isInteger(n) && n > 0);
+  const ns = positives(numbers);
   if (!ns.length) return null;
   const which = `${ns.length === 1 ? 'note' : 'notes'} ${andList(ns.map(String))}`;
   return `The feature's pull request waits for your answer to the Verifier's ${which} (${orList(LABELS)}). It opens once you answer, or ship it from the Ship card.`;
+}
+
+/** Slice 16: the finisher's hold text naming the fix runs still to add by their notes' positions; null when no positive
+ *  integer is left. */
+export function fixRunHoldText(numbers) {
+  const ns = positives(numbers);
+  if (!ns.length) return null;
+  const one = ns.length === 1;
+  const which = `${one ? 'the fix run' : 'the fix runs'} of the Verifier's ${one ? 'note' : 'notes'} ${andList(ns.map(String))}`;
+  return `The feature's pull request waits for you to add ${which}. Add ${one ? 'it' : 'them'} from the Ship card; the Verifier checks again once ${one ? 'it is' : 'they are'} built.`;
 }

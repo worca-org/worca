@@ -1070,3 +1070,28 @@ test('s15: design-system.md says a note\'s answer group reuses the .seg mark pat
 test('s15: feature-files.md lists the note-answer route module', () => {
   assert.deepEqual(missing(read('feature-files.md'), ['`ui/routes/shape/note-answers.mjs`']), []);
 });
+
+// Shaper small runs slice 16 (R-po-6): Fix now adds runs, and Ship waits for them.
+test('s16: the guide\'s Ship part names the add, "Fix run {n} added" with Change gone, and that Away mode, --yes and the finisher never answer', () => {
+  assert.deepEqual(missing(smallPart('Ship'), [
+    /Fix run (?:\{n\}|\d+) added/,
+    /Change is gone once the run is added/i,
+    /Away mode, `--yes` and the finisher never answer a note or add its fix run/,
+  ]), []);
+});
+
+test('s16: the guide writes the D7 row "Ship: a fix run chosen" and the Decisions line of a Fix now answer', () => {
+  const small = flat(DOCS['shape-it-first.md'].text());
+  assert.deepEqual(missing(small, [
+    /a fix run chosen/i,
+    /Your turn: add (?:1|\{a\}) fix run/,
+    /Add (?:1|\{a\}) fix run(?:\(s\))?, then check again/,
+    /the fix runs? starts?; the Verifier checks again/i,
+    /Note (?:\{i\}|\d+) → Fix run (?:\{n\}|\d+) added · decided by you/,
+  ]), []);
+});
+
+test('s16: design-system.md says an added note has no Change, and the Ship main reads the fix label with no PR icon', () => {
+  assert.deepEqual(missing(designPart('Ship card notes'), [/Fix run (?:\{n\}|\d+) added/, /\bno\b[^.]{0,30}Change|Change is gone|without (?:a |the )?Change/i]), []);
+  assert.deepEqual(missing(designPart('Ship row grid (checked)'), ['ship-fix-runs', /\bno\b[^.]{0,30}icon|without (?:a |the )?[^.]{0,20}icon/i]), []);
+});

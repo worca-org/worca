@@ -698,3 +698,54 @@ test('VERIFIER_DESCRIBERS: the two Verifier rows, gaps then stopped, and the reg
   const { STOP_DESCRIBERS } = await stopWords();
   for (const [key, entry] of V.VERIFIER_DESCRIBERS) assert.equal(STOP_DESCRIBERS.get(key), entry, key);
 });
+
+// ── Slice 16 (D16, R-arch-5): the Decisions line of each Fix now answer ──────────────────────────────────────────
+const NOTE_BY = { by: 'ann', at: '2026-11-27T14:02:00.000Z' };
+const HOSTILE = '<img src=x onerror=alert(1)>';
+const notedCheck = (noteAnswers, over = {}) => ({ round: 1, state: 'clean', gapRuns: [],
+  result: { held: ['R-po-1'], gaps: [], findings: [{ id: 'note-1', text: HOSTILE }, { id: 'note-2', text: 'the export has no retry' }] },
+  ...(noteAnswers ? { noteAnswers } : {}), ...over });
+const noteLines = (verify) => V.verifyLogEntries(verify).filter((e) => e.key.includes('-note-'));
+
+test('s16 verifyLogEntries: a Fix now note with run 13 reads "Note 1 → Fix run 13 added · decided by you", after the check\'s receipt', () => {
+  const verify = { checks: [notedCheck({ 'note-1': { answer: 'fix', ...NOTE_BY, run: 13 } })] };
+  const [receipt] = verifyLines(verify);
+  assert.deepEqual(V.verifyLogEntries(verify), [
+    { key: 'verify-0', text: receipt },
+    { key: 'verify-0-note-1', text: 'Note 1 → Fix run 13 added · decided by you' },
+  ]);
+});
+
+test('s16 verifyLogEntries: a Fix now note with no run reads "Fix run to add", numbered by its position in the check', () => {
+  assert.deepEqual(noteLines({ checks: [notedCheck({ 'note-2': { answer: 'fix', ...NOTE_BY } })] }),
+    [{ key: 'verify-0-note-2', text: 'Note 2 → Fix run to add · decided by you' }]);
+});
+
+test('s16 verifyLogEntries: the note lines follow the check\'s gap lines, and each check keeps its own', () => {
+  const gapped = { round: 1, state: 'gaps', result: { held: [], gaps: [gapOf('R-po-1')], findings: [{ id: 'note-1', text: 'x' }] },
+    gapRuns: [6], answers: [FIX('R-po-1')], gapRunOf: { 'R-po-1': 6 }, answeredBy: { 'R-po-1': 'you' },
+    noteAnswers: { 'note-1': { answer: 'fix', ...NOTE_BY, run: 7 } } };
+  const verify = { checks: [gapped, notedCheck({ 'note-1': { answer: 'fix', ...NOTE_BY, run: 13 } }, { round: 2 })] };
+  assert.deepEqual(V.verifyLogEntries(verify).map((e) => e.key),
+    ['verify-0', 'verify-0-R-po-1', 'verify-0-note-1', 'verify-1', 'verify-1-note-1']);
+});
+
+test('s16 verifyLogEntries: Later, a check without answers and an answer for a note the check lacks add no line; no line holds the note text', () => {
+  assert.deepEqual(noteLines({ checks: [notedCheck({ 'note-1': { answer: 'later', ...NOTE_BY } })] }), []);
+  assert.deepEqual(noteLines({ checks: [notedCheck(null)] }), []);
+  assert.deepEqual(noteLines({ checks: [notedCheck({ 'note-9': { answer: 'fix', ...NOTE_BY, run: 3 } })] }), []);
+  const lines = V.verifyLogEntries({ checks: [notedCheck({ 'note-1': { answer: 'fix', ...NOTE_BY, run: 13 } })] });
+  assert.equal(lines.length, 2, 'the receipt and the note line');
+  assert.equal(lines.some((e) => e.text.includes('<img')), false);
+});
+
+test('s16 verifyLogEntries (D16): the stored answer is logged whatever the flag: a feature keeps its record when it is turned off', () => {
+  const verify = { checks: [notedCheck({ 'note-1': { answer: 'fix', ...NOTE_BY, run: 13 } })] };
+  const saved = process.env.WORCA_FLAGS;
+  try {
+    for (const flags of ['shaperSmallRuns', '']) {
+      process.env.WORCA_FLAGS = flags;
+      assert.deepEqual(noteLines(verify).map((e) => e.text), ['Note 1 → Fix run 13 added · decided by you'], `flags "${flags}"`);
+    }
+  } finally { if (saved === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = saved; }
+});

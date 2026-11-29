@@ -506,7 +506,9 @@ The ready Ship card of a marked feature with the flag on (`ui/public/shape/ship-
 rows (`ui/public/shape/check-row.mjs`), with the optional role icon. One grid per list, placed by named lines
 (`[mark] [icon] [id] [text] [ctl] [end]`), so the plain list, which has no id track, places the same. Create PR is the
 stop anatomy's `.stopa-main`: off with `aria-disabled` (never `disabled`), its reason as tooltip and
-`aria-description`, no Then line and no `.btn-primary` while off. The card is a size container: on a card 520px wide or
+`aria-description`, no Then line and no `.btn-primary` while off. While a fix run is to add, the main reads the fix label
+instead ("Add 1 fix run, then check again", `data-act="ship-fix-runs"`, with no PR icon: it opens no PR), busy and then
+off while the runs are added and built, with the same off rules. The card is a size container: on a card 520px wide or
 less the control cell takes its own line under the text, left-aligned with it (a note's controls under the note); on a card
 under 300px (the chat card at 360px) it starts under the role icon, so the Met / Not met / Dropped group never leaves the
 card; at 360px nothing scrolls sideways.
@@ -592,6 +594,7 @@ With the flag on, the button is a note answer group instead: `.seg.seg-sm` "Answ
 (`data-act="ship-answer-note-1-accept"`, `-fix`, `-later`), the pattern of the Met / Not met / Dropped marks, each with its
 tooltip and `aria-description`. An answered note reads its words in `.ask-shipcard-by` ("Accepted by you", "Fix run to
 add", "Follow-up") with a quiet `btn btn-sm btn-quiet` Change, as a marked row does; a Fix now note keeps the wait mark.
+Once its fix run is added, a Fix now note reads "Fix run {n} added" with the check mark and no Change: the answer stays.
 
 | Part | Class | Means |
 |---|---|---|

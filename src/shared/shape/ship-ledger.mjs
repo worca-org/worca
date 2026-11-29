@@ -103,9 +103,10 @@ export const findingsState = (n) => (n === 1 ? FINDINGS_STATE : "Your turn: ackn
 function findingsGate(verify) {
   if (!verify || (verify.state !== 'clean' && verify.state !== 'accepted')) return null;
   const items = list(verify.findings).filter((f) => f && f.id)
-    .map((f) => ({ id: f.id, text: f.text, ack: f.ack ?? null, ...('answer' in f ? { answer: f.answer } : {}) }));
+    .map((f) => ({ id: f.id, text: f.text, ack: f.ack ?? null, ...('answer' in f ? { answer: f.answer } : {}),
+      ...('run' in f ? { run: f.run } : {}) }));
   if (!items.length) return null;
-  // Slice 15 (D6): a note on Later is settled too; a Fix now note is not (its run is s16).
+  // Slice 15 (D6): a note on Later is settled too; slice 16: a Fix now note once its run is added.
   return { items, checkAt: verify.checkAt ?? null, open: items.filter((f) => !noteSettled(f)).length };
 }
 

@@ -16,9 +16,13 @@ async function row(counts) {
   return technical;
 }
 
+/** A Ship stop without `fixAdded`: slice 16 pins `fixToAdd` on the stop; the added count is read from shipCounts. */
+const stopped = ({ fixAdded, ...s }) => s;
+
 test('shipStop: the Ship step as a stop-shaped input, with the one create option', async () => {
   const { shipStop } = await load();
-  assert.deepEqual(shipStop({ marks: 2, notes: 1, prs: 3 }), { reason: 'ship', marks: 2, notes: 1, prs: 3, options: [{ value: 'create' }] });
+  assert.deepEqual(stopped(shipStop({ marks: 2, notes: 1, prs: 3 })), { reason: 'ship', marks: 2, notes: 1, fixToAdd: 0, prs: 3, options: [{ value: 'create' }] });
+  assert.equal(shipStop({ fixToAdd: 2, prs: 3 }).fixToAdd, 2);
 });
 
 test('shipStop: a bad count is 0 and fewer than one PR is one', async () => {
@@ -28,7 +32,8 @@ test('shipStop: a bad count is 0 and fewer than one PR is one', async () => {
     assert.deepEqual([s.marks, s.notes], [0, 0], String(bad));
   }
   for (const prs of [0, -2, undefined]) assert.equal(shipStop({ prs }).prs, 1, String(prs));
-  assert.deepEqual(shipStop(), { reason: 'ship', marks: 0, notes: 0, prs: 1, options: [{ value: 'create' }] });
+  assert.deepEqual(stopped(shipStop()), { reason: 'ship', marks: 0, notes: 0, fixToAdd: 0, prs: 1, options: [{ value: 'create' }] });
+  for (const bad of [-1, 1.5, '2', null, Number.NaN]) assert.equal(shipStop({ fixToAdd: bad }).fixToAdd, 0, `fixToAdd ${bad}`);
 });
 
 test('R-ux-6, D7 Ship with 2 marks and 1 note open: the title, the off Create PRs and its reason, no Then', async () => {
@@ -111,7 +116,7 @@ test('shipCounts: marks count the waiting and needs-reason rows and skip the con
   const shipCounts = await need('shipCounts');
   const sr = { confirmed: [mark('waiting'), mark('needs-reason'), mark('confirmed'), mark('waiting')],
     findings: { items: [], checkAt: '2026-11-27T10:00:00.000Z', open: 2 }, newPrs: 3, order: [{}, {}] };
-  assert.deepEqual(shipCounts(sr), { marks: 3, notes: 2, prs: 3 });
+  assert.deepEqual(shipCounts(sr), { marks: 3, notes: 2, fixToAdd: 0, fixAdded: 0, prs: 3 });
 });
 
 test('shipCounts: newPrs is read before the order; without it the order\'s length counts; nothing to count is 0', async () => {
@@ -119,8 +124,9 @@ test('shipCounts: newPrs is read before the order; without it the order\'s lengt
   assert.equal(shipCounts({ confirmed: [], newPrs: 4, order: [{}, {}] }).prs, 4);
   assert.equal(shipCounts({ confirmed: [], newPrs: 0, order: [{}, {}] }).prs, 0, 'an integer newPrs wins, 0 included');
   assert.equal(shipCounts({ confirmed: [], order: [{}, {}] }).prs, 2);
-  assert.deepEqual(shipCounts({}), { marks: 0, notes: 0, prs: 0 });
-  for (const none of [null, undefined]) assert.deepEqual(shipCounts(none), { marks: 0, notes: 0, prs: 0 }, String(none));
+  const zero = { marks: 0, notes: 0, fixToAdd: 0, fixAdded: 0, prs: 0 };
+  assert.deepEqual(shipCounts({}), zero);
+  for (const none of [null, undefined]) assert.deepEqual(shipCounts(none), zero, String(none));
 });
 
 test('shipCounts equals the counts next-step\'s Ship stop is made of: the status head and the card never disagree', async () => {
@@ -179,4 +185,49 @@ test('shipSectionCount: "{left} left" while open, "all {total} marked" or "answe
   assert.deepEqual([shipSectionCount('mark', 3, 4), shipSectionCount('mark', 0, 4)], ['3 left', 'all 4 marked']);
   assert.deepEqual([shipSectionCount('note', 1, 2), shipSectionCount('note', 0, 2)], ['1 left', 'all 2 answered']);
   assert.equal(shipSectionCount('checked', 0, 14), '14');
+});
+
+// ---- Slice 16 (R-qa-2, R-arch-5): the D7 row "Ship: a fix run chosen" ----
+const fixRow = (a, over = {}) => ({
+  key: 'ship',
+  title: `Your turn: add ${a === 1 ? '1 fix run' : `${a} fix runs`}`,
+  body: null,
+  main: { label: `Add ${a === 1 ? '1 fix run' : `${a} fix runs`}, then check again`, value: 'fix-runs' },
+  then: a === 1 ? 'the fix run starts; the Verifier checks again.' : 'the fix runs start; the Verifier checks again.',
+  other: null,
+  offReason: null,
+  summary: { label: `Add ${a === 1 ? '1 fix run' : `${a} fix runs`}, then check again`, value: 'fix-runs' },
+  ...over,
+});
+
+test('D7 "Ship: a fix run chosen", 1 run: the title, the main that adds it, its Then, no other, the same in both wordings', async () => {
+  assert.deepEqual(await row({ marks: 0, notes: 0, fixToAdd: 1, prs: 3 }), fixRow(1));
+});
+
+test('D7 "Ship: a fix run chosen", 2 runs: the plural title, main and Then, the same in both wordings', async () => {
+  assert.deepEqual(await row({ marks: 0, notes: 0, fixToAdd: 2, prs: 1 }), fixRow(2));
+});
+
+test('D7 Ship with a mark open and a fix run to add: the main reads the fix label, off with "Blocked: 1 to mark", no Then', async () => {
+  assert.deepEqual(await row({ marks: 1, notes: 0, fixToAdd: 1, prs: 3 }), fixRow(1, {
+    title: 'Your turn: mark 1 requirement', then: null, offReason: 'Blocked: 1 to mark',
+    summary: { label: 'Mark 1 requirement', value: 'mark' },
+  }));
+});
+
+test('D7 Ship with a note open and fix runs to add: the main reads the fix label, off with the note as its reason', async () => {
+  assert.deepEqual(await row({ marks: 0, notes: 1, fixToAdd: 2, prs: 3 }), fixRow(2, {
+    title: 'Your turn: answer 1 note', then: null, offReason: 'Blocked: 1 note to answer',
+    summary: { label: 'Answer 1 note', value: 'answer' },
+  }));
+});
+
+test('shipCounts: a Fix now note with no run counts as a fix run to add, not as a note to answer; one with a run as added', async () => {
+  const shipCounts = await need('shipCounts');
+  const item = (n, answer, over = {}) => ({ id: `note-${n}`, ack: null, answer, ...over });
+  const items = [item(1, null), item(2, 'fix'), item(3, 'fix', { run: 7 }), item(4, 'later')];
+  // open = 2: the unanswered note and the Fix now note without a run, as the ledger counts them.
+  assert.deepEqual(shipCounts({ confirmed: [], findings: { items, open: 2 }, newPrs: 3 }), { marks: 0, notes: 1, fixToAdd: 1, fixAdded: 1, prs: 3 });
+  assert.deepEqual(shipCounts({ confirmed: [], findings: { items: [item(1, 'fix', { run: 7 })], open: 0 }, newPrs: 1 }),
+    { marks: 0, notes: 0, fixToAdd: 0, fixAdded: 1, prs: 1 });
 });

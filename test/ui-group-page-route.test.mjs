@@ -1460,6 +1460,30 @@ test('R-qa-8: "Answer 1 note" opens Requirements and focuses the first unanswere
   assert.deepEqual(nxPosts(p.ctx), [], 'no POST');
 });
 
+test('s16: the head\'s "Add 1 fix run, then check again" posts the pending note to the feature\'s fix-run action', async () => {
+  const checkAt = '2026-11-27T10:00:00.000Z';
+  const findings = { items: [{ id: 'note-1', text: 'the import test takes 40 s', ack: null, answer: 'fix' },
+    { id: 'note-2', text: 'the export has no retry', ack: null, answer: 'later' }], checkAt, open: 1 };
+  const smallRuns = { ...s6Ledger(6, 'confirmed'), findings, blocked: true, reason: "Acknowledge the Verifier's note to ship" };
+  const next = nx(nxShip('Your turn: add 1 fix run', 'Add 1 fix run, then check again', 'fix-runs'));
+  const posts = [];
+  const { ctx } = await d3Boot({ feature: () => json(s6Feature({ ship: { smallRuns }, over: { next } })), groups: s6Groups(6),
+    extra: (url, o) => {
+      if (url.startsWith('/api/history')) return json({ pipelines: s6History(6) });
+      if (!o || o.method !== 'POST' || !url.startsWith('/api/shape/features/')) return null;
+      posts.push({ url, body: JSON.parse(o.body) });
+      return json({ error: 'note 1 is not set to Fix now' }, 409);
+    } });
+  ctx.go('feature/feat_1');
+  await ctx.settle(12);
+  const p = { q: (sel) => pageOf(ctx).querySelector(sel) };
+  assert.equal(headMain(p)?.textContent, 'Add 1 fix run, then check again');
+  headMain(p).click();
+  await ctx.settle(12);
+  assert.deepEqual(posts, [{ url: '/api/shape/features/feat_1/note-fix-runs', body: { checkAt, notes: ['note-1'] } }]);
+  assert.match(p.q('.gpage-card .rd-sheet-head [role="alert"]')?.textContent || '', /note 1 is not set to Fix now/);
+});
+
 test('ship ready: the head reads "Ready to ship · Create 6 PRs" and opens the Create PR dialog, posting nothing', async () => {
   const next = nx(nxShip('Your turn: create 6 PRs', 'Create 6 PRs', 'create', 'Ready to ship'));
   const p = await s6Open({ feature: () => json(s6Feature({ state: 'confirmed', over: { next } })) });

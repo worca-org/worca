@@ -128,7 +128,7 @@ import { buildGroupPage, paintGroupPage, runReceipts, groupPrList, showCard } fr
 import { overviewLeadOf } from './shape/overview-card.mjs';
 import { createStopLead } from './shape/stop-lead.mjs';
 import { paintGroupShip, resetGroupShip } from './ship-group-dialog.mjs';
-import { setShipDialogOpener, shipReason, firstOpenControl } from './shape/ship-card.mjs';
+import { setShipDialogOpener, shipReason, firstOpenControl, addFixRunsOf } from './shape/ship-card.mjs';
 import { focusOncePainted, runNextMain } from './shape/next-step-main.mjs';
 import { pageModel, runCrumbs, paintCrumbs, syncFacts, groupHrefOf } from './run-page-head.mjs';
 import { rerunGate, rerunPrefill, rerunNotes, rerunLinkModel } from './run-rerun.mjs';
@@ -37134,6 +37134,7 @@ function groupNextCtx(gp, base) {
       showCard(gp);
       focusOncePainted(() => mainOf(gp.querySelector('.gpage-card .gpage-question:not([hidden])')));
     },
+    addFixRuns: () => addFixRunsOf(GROUP_PAGE.feature),
   };
 }
 /** Slice 6 (D14): open the feature's Requirements, then bring its Ship card into view and focus it once it is painted

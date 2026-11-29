@@ -55,8 +55,8 @@ export function focusOncePainted(find, tries = 10) {
   if (tries > 0) setTimeout(() => focusOncePainted(find, tries - 1), 0);
 }
 
-/** The press per go; ctx = { openShip(go), openCreate(btn), act(value, body), openStop(key) } → Promise<{ok, error?}>|void.
- *  Only `act` posts: a question stop opens so its body and Then line are read before an answer. */
+/** The press per go; ctx = { openShip(go), openCreate(btn), act(value, body), openStop(key), addFixRuns() }
+ *  → Promise<{ok, error?}>|void. Only `act` and (slice 16) `fix-runs` post: a question stop opens so its body and Then line are read before an answer. */
 export function runNextMain(step, btn, ctx) {
   const m = step && step.main;
   if (!m) return undefined;
@@ -65,6 +65,7 @@ export function runNextMain(step, btn, ctx) {
     case 'create': return ctx.openCreate(btn);
     case 'act': return ctx.act(m.value, m.value === 'resume' && Number.isInteger(m.run) ? { index: m.run } : null);
     case 'stop': return ctx.openStop(step.key);
+    case 'fix-runs': return ctx.addFixRuns();
     default: return undefined;
   }
 }

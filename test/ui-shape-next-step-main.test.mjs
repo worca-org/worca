@@ -28,7 +28,7 @@ function host() {
 /** A ctx that records every call, in order. */
 function recorder(answer = { ok: true }) {
   const calls = [];
-  const ctx = Object.fromEntries(['openShip', 'openCreate', 'act', 'openStop'].map((k) => [k, (...a) => { calls.push([k, ...a]); return Promise.resolve(answer); }]));
+  const ctx = Object.fromEntries(['openShip', 'openCreate', 'act', 'openStop', 'addFixRuns'].map((k) => [k, (...a) => { calls.push([k, ...a]); return Promise.resolve(answer); }]));
   return { ctx, calls };
 }
 
@@ -146,4 +146,26 @@ test('a press on the painted head: a refused feature action shows its text, and 
   await settle(); await settle();
   assert.deepEqual(calls, [['act', 'resume', { index: 3 }]]);
   assert.deepEqual(h.error(), ['the run is not stopped']);
+});
+
+// Slice 16 (D10): the fix stage's main adds the runs.
+const FIX_RUNS = step({ label: 'Add 1 fix run, then check again', value: 'fix-runs', go: 'fix-runs', run: null }, { kind: 'ship', key: 'ship' });
+
+test('s16 runNextMain: go fix-runs calls ctx.addFixRuns once and nothing else', async () => {
+  const { runNextMain } = await load();
+  const { ctx, calls } = recorder();
+  assert.deepEqual(await runNextMain(FIX_RUNS, {}, ctx), { ok: true });
+  assert.deepEqual(calls, [['addFixRuns']]);
+});
+
+test('s16: a refused add on the painted head shows its text', async () => {
+  const { paintNextMain, runNextMain } = await load();
+  const h = host();
+  const { ctx, calls } = recorder({ ok: false, error: 'note 1 is not set to Fix now' });
+  const b = paintNextMain(h.el, FIX_RUNS, { onPress: (s, btn) => runNextMain(s, btn, ctx) });
+  assert.equal(b.textContent, 'Add 1 fix run, then check again');
+  b.click();
+  await settle(); await settle();
+  assert.deepEqual(calls, [['addFixRuns']]);
+  assert.deepEqual(h.error(), ['note 1 is not set to Fix now']);
 });

@@ -16,7 +16,8 @@ import { getDb } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { featureView, featureShipInput, recordShip, sliceNeedsPr } from '../src/core/shape/features.mjs';
 import { prAutoView, readRunPrAuto, featurePrSetting } from '../src/core/pr-auto.mjs';
-import { prAutoFinisher } from '../src/core/pr-auto-finish.mjs';
+import { createPrAutoFinisher, prAutoFinisher } from '../src/core/pr-auto-finish.mjs';
+import { verifyAfterSettled } from '../src/core/shape/verifier.mjs';
 import { groupShipChoice, paintGroupShip } from '../ui/public/ship-group-dialog.mjs';
 import { renderShipCard } from '../ui/public/shape/ship-card.mjs';
 // A namespace read, so a missing new export (acknowledgeNote) fails only its own test.
@@ -939,6 +940,31 @@ shipT("R-po-4 example: all verdicts pass with one note about a slow test; with A
     assert.deepEqual(Object.keys(checkOf(w.f.id).acks), ['note-1']);
     await until(() => featurePrSetting(w.f.id).outcome?.status === 'opened');
     assert.equal(ghCalls(seen, 'create').length, 1);
+  });
+}, SMALL_ON);
+
+shipT('R-qa-12: an Away-mode run (and --yes, which has no path to the writer) leaves a Fix now note with no run unanswered and adds no run', async () => {
+  await withAway(async () => {
+    const seen = []; forge(seen);
+    const w = fiveRuns(notes(SLOW));
+    await comp(w);
+    onePrSetting(w);
+    // The person's part: Fix now. The add is theirs too.
+    assert.equal((await post(`/api/shape/features/${w.f.id}/note-answer`, { checkAt: CHECK_AT, note: 'note-1', answer: 'fix' })).status, 200);
+    const stored = JSON.stringify(checkOf(w.f.id).noteAnswers);
+    const count = () => getDb().prepare('SELECT COUNT(*) AS n FROM shape_feature_slices WHERE feature_id = ?').get(w.f.id).n;
+    await verifyAfterSettled({ id: w.pids[4], status: 'done' }, {});
+    await prAutoFinisher().afterSettled({ id: w.pids[4], status: 'done' });
+    const logs = [];
+    getDb().prepare('UPDATE shape_features SET pr_outcome = NULL WHERE id = ?').run(w.f.id);
+    const held = await createPrAutoFinisher({ logToRun: (id, level, text) => { logs.push(text); } }).maybeShipOne(w.f.id);
+    assert.deepEqual([held?.status, held?.reason, held?.left], ['held', 'findings', 1]);
+    assert.deepEqual(logs, ["The feature's pull request waits for you to add the fix run of the Verifier's note 1. Add it from the Ship card; the Verifier checks again once it is built."]);
+    assert.equal(JSON.stringify(checkOf(w.f.id).noteAnswers), stored, 'no run is recorded on the note');
+    assert.equal('acks' in checkOf(w.f.id), false);
+    assert.equal(count(), 5, 'no run added');
+    assert.equal((await ship(w.f.id, 'one')).status, 409);
+    assert.equal(ghCalls(seen, 'create').length, 0);
   });
 }, SMALL_ON);
 

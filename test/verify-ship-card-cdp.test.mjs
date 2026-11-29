@@ -171,3 +171,20 @@ test('it shoots the notes unanswered and all accepted (light and dark, 1280px an
     ['nothing scrolls sideways', /scrollWidth/],
   ]), []);
 });
+
+// Slice 16 (R-qa-14, R-qa-4): a fix run chosen, and added, are proof cells of the same script.
+const FIX_CELLS = ['notes-one-fix-now', 'notes-fix-run-added'];
+
+test('it shoots a note on Fix now and one with its fix run added, checking the add button, the added row and its count', () => {
+  const src = source();
+  assert.deepEqual(missingFrom(src, [
+    ...FIX_CELLS.map((cell) => [`the cell ${cell}`, quoted(cell)]),
+    ['both cells among the note cells', /NOTE_CELLS\s*=\s*\[[^\]]*'notes-one-fix-now'[^\]]*'notes-fix-run-added'/],
+    ['the add button', /ship-fix-runs/],
+    ['its label', /Add 1 fix run, then check again/],
+    ['its Then line', /the fix run starts; the Verifier checks again/],
+    ['the added row', /Fix run [^\n]{0,40}added/],
+    ['the count line', /fix run added/],
+    ['the H-notes stills', /H-notes-/],
+  ]), []);
+});

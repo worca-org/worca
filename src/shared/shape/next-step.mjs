@@ -89,7 +89,7 @@ export function describeNextStep(pick, { plain = false } = {}) {
     title = `Your turn: ${who} asks`;
   } else if (kind === 'ship') {
     title = d.title;
-    const open = pick.stop.marks > 0 || pick.stop.notes > 0;
+    const open = pick.stop.marks > 0 || pick.stop.notes > 0 || pick.stop.fixToAdd > 0;
     const m = open ? d.summary : d.main;
     main = { label: m.label, value: m.value, go: m.value, run: null };
     if (!open) word = 'Ready to ship';

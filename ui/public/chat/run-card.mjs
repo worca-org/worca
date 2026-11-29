@@ -35,7 +35,7 @@ import { buildCheckRows } from '../shape/check-row.mjs';
 import { verifyGapItems, verifierRunRowOf } from '../../../src/shared/shape/verifier.mjs';
 import { verifierRunRow } from '../shape/verifier-mark.mjs';
 import { paintReqChange } from '../shape/req-change.mjs';
-import { renderShipCard, confirmRequirement, acknowledgeNote, answerNote, firstOpenControl } from '../shape/ship-card.mjs';
+import { renderShipCard, confirmRequirement, acknowledgeNote, answerNote, addFixRunsOf, firstOpenControl } from '../shape/ship-card.mjs';
 import { namedAnswer, forgetAnswer, REQUIREMENTS_AGREED } from '../shape/step-receipt.mjs';
 import { isRequirementsAsk, answerFieldOpen } from '../shape/step-card.mjs';
 import { renderChecklistGroups } from '../shape/checklist-view.mjs';
@@ -1086,7 +1086,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     return next ? next[stopPlain() ? 'plain' : 'technical'] || null : null;
   }
 
-  /** Slice 11 (D6): what the state line's main calls per `go`. Only `act` posts. */
+  /** Slice 11 (D6): what the state line's main calls per `go`. Only `act` and (slice 16) `addFixRuns` post. */
   const nextCtx = {
     openShip: (go) => {
       const own = shipEl.parentNode ? firstOpenControl(shipEl, go) : null;
@@ -1104,6 +1104,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       }
       focusOncePainted(() => (qSec.hidden ? null : qSec.querySelector('.stopa-main') || qSec.querySelector('.plan-actions .btn-primary')));
     },
+    addFixRuns: () => addFixRunsOf(fview),
   };
 
   /** Slice 11 (D6, D7): the state line says the feature's next step and holds its one main, hidden while a stop is open
@@ -1122,7 +1123,9 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     }
     const open = (stopsEl.parentNode && openStopKey(stopsEl) !== null) || !!(painted && painted.stop) || asked
       || !!fActions.querySelector('.stopa-main')
-      || !!(shipEl.parentNode && shipEl.querySelector('[data-act="ship-create"].btn-primary:not([disabled]):not([aria-disabled="true"])'));
+      || !!(shipEl.parentNode && shipEl.querySelector('[data-act="ship-create"].btn-primary:not([disabled]):not([aria-disabled="true"])'))
+      // The Ship card's fix main owns the fix even while it is busy, so the state line never offers a second one.
+      || !!(shipEl.parentNode && shipEl.querySelector('[data-act="ship-fix-runs"].btn-primary'));
     if (!nextHost.parentNode) statusEl.append(nextHost);
     const btn = paintNextMain(nextHost, step, { hidden: open, onPress: (st, b) => runNextMain(st, b, nextCtx) });
     nextHost.hidden = !btn;
@@ -1171,7 +1174,8 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     const card = renderShipCard(doc, { phase, featureId: feature.id, title: feature.title, runs: feature.total, result: ship.result || null,
       smallRuns: ship.smallRuns, shipMode: ship.mode || null, plain: stopPlain() }, { countShown: true, titleShown: true, onConfirm: (id, mark, reason) => confirmRequirement(feature.id, id, mark, reason),
         onAcknowledge: (note) => acknowledgeNote(feature.id, ship.smallRuns?.findings?.checkAt, note),
-        onAnswer: (note, answer) => answerNote(feature.id, ship.smallRuns?.findings?.checkAt, note, answer) });
+        onAnswer: (note, answer) => answerNote(feature.id, ship.smallRuns?.findings?.checkAt, note, answer),
+        onAddFixRuns: () => addFixRunsOf(feature) });
     card.dataset.needsGit = '';   // shipping opens pull requests: hidden while git is missing (git-gate.mjs)
     shipEl.replaceChildren(card);
     const back = had ? shipEl.querySelector(had) : null;

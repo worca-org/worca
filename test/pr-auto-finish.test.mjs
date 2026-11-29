@@ -690,3 +690,55 @@ test('s15 one: flag off, the notes hold reads byte for byte as before', async ()
   await w.fin.afterSettled(slice('s2'));
   assert.deepEqual(w.notices.map((x) => x.text), [NOTES_HELD(1)]);
 });
+
+// ── Slice 16 (R-arch-5): a Fix now note with no run holds the one PR; the text names the run still to add ───────
+const FIX_HELD = (what) => `The feature's pull request waits for you to add ${what}. Add it from the Ship card; the Verifier checks again once it is built.`;
+/** As answerWorld, with the view's items carrying their answers: note-1 and note-3 on `answers`. */
+function fixWorld(answers, { on = true } = {}) {
+  const f = feature();
+  const view = f.view;
+  const items = NOTE_IDS.map((id) => ({ id, text: id, ack: null, answer: null, ...(answers[id] || {}) }));
+  f.view = () => { const v = view(); return { ...v, ship: { ...v.ship, smallRuns: { findings: { items } } } }; };
+  const w = sliceWorld(f);
+  w.deps.smallRunsOn = () => on;
+  return w;
+}
+const holdOf = async (w, notes, path) => {
+  if (path === 'gate') w.deps.acceptanceRefusal = () => refusalOf(notes);
+  else w.shipResult = () => ({ status: 409, body: refusalOf(notes) });
+  w.fin = createPrAutoFinisher(w.deps);
+  await w.fin.afterSettled(slice('s2'));
+  return { outcome: w.features.f1.setting.outcome, texts: w.notices.map((x) => x.text) };
+};
+
+test('R-qa-9: one Fix now note with no run: the hold names "the fix run of the Verifier\'s note 1", on the gate and on a 409', async () => {
+  for (const path of ['gate', 'ship']) {
+    const w = fixWorld({ 'note-1': { answer: 'fix' } });
+    const { outcome, texts } = await holdOf(w, ['note-1'], path);
+    assert.deepEqual([outcome.status, outcome.final, outcome.reason, outcome.left], ['held', false, 'findings', 1], path);
+    assert.deepEqual(texts, [FIX_HELD("the fix run of the Verifier's note 1")], path);
+    assert.ok(logTexts(w).includes(texts[0]), logTexts(w).join('\n'));
+    assert.equal(w.ships.length, path === 'gate' ? 0 : 1, path);
+  }
+});
+
+test('s16: two Fix now notes with no run are named together', async () => {
+  const w = fixWorld({ 'note-1': { answer: 'fix' }, 'note-3': { answer: 'fix' } });
+  const { texts } = await holdOf(w, ['note-1', 'note-3'], 'gate');
+  assert.equal(texts.length, 1);
+  assert.match(texts[0], /^The feature's pull request waits for you to add the fix runs of the Verifier's notes 1 and 3\. /);
+  assert.doesNotMatch(texts[0], /your answer/, 'the person already answered them');
+});
+
+test('s16: an unanswered note and a Fix now note: both sentences, the answer first, joined by one space', async () => {
+  const w = fixWorld({ 'note-1': { answer: 'fix' } });
+  const { outcome, texts } = await holdOf(w, ['note-1', 'note-2'], 'gate');
+  assert.equal(outcome.left, 2);
+  assert.deepEqual(texts, [`${ANSWER_HELD('note 2')} ${FIX_HELD("the fix run of the Verifier's note 1")}`]);
+});
+
+test('s16: flag off, a stored Fix now note reads byte for byte as before', async () => {
+  const w = fixWorld({ 'note-1': { answer: 'fix' } }, { on: false });
+  const { texts } = await holdOf(w, ['note-1'], 'gate');
+  assert.deepEqual(texts, [NOTES_HELD(1)]);
+});

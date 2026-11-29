@@ -7,7 +7,7 @@
 
 import { PR_OPEN_LABELS, prExemptText } from '../shared/pr-auto.mjs';
 import { LEGACY_PER_RUN_REASON } from '../shared/shape/ship-ledger.mjs';
-import { noteHoldText } from '../shared/shape/note-answers.mjs';
+import { noteHoldText, fixRunHoldText, fixRunPending } from '../shared/shape/note-answers.mjs';
 import { readRunPrAuto, setRunPrOutcome, featurePrSetting, setFeaturePrOutcome, logToRun } from './pr-auto.mjs';
 import { featureOfPipeline, featureView, featureThread, featureRootSource, featureBase, acceptanceRefusal } from './shape/features.mjs';
 import { roundOrigin } from './shape/rounds.mjs';
@@ -261,7 +261,12 @@ export function createPrAutoFinisher(deps = {}) {
     const heldFindings = (notes) => {
       const left = notes.length;
       const items = view.ship.smallRuns?.findings?.items || [];
-      const named = d.smallRunsOn() ? noteHoldText(notes.map((id) => items.findIndex((n) => n.id === id) + 1)) : null;
+      // Slice 16 (D7): a Fix now note whose run is still to add is named apart: the person already answered it.
+      const at = (id) => items.findIndex((n) => n.id === id) + 1;
+      const toAdd = (id) => fixRunPending(items.find((n) => n.id === id));
+      const named = d.smallRunsOn()
+        ? [noteHoldText(notes.filter((id) => !toAdd(id)).map(at)), fixRunHoldText(notes.filter(toAdd).map(at))].filter(Boolean).join(' ') || null
+        : null;
       const text = named ?? `The feature's pull request waits for you to acknowledge the Verifier's ${left === 1 ? 'note' : 'notes'}. It opens once you do, or ship it from the Ship card.`;
       const o = outcome('held', false, { reason: 'findings', left });
       d.setFeaturePrOutcome(featureId, o);
