@@ -242,3 +242,41 @@ test('cliReady memo: off by default with injected seams and off Windows (as befo
   cliReady('claude', undefined, { platform: 'win32', pathEnv: 'C:\\a', exists });
   assert.equal(stats, 2 * n, 'injected seams are never memoized unless the test asks');
 });
+
+// ── Review follow-ups ────────────────────────────────────────────────────────────────────────────────────────────
+
+test('isGitRepo: a linked worktree whose main repository is gone stops saying yes (the .git file did not change)', async () => {
+  const main = tmp(); git(main, 'init', '-q', '-b', 'main'); commit(main);
+  const wt = join(tmp(), 'wt');
+  git(main, 'worktree', 'add', '-q', '--detach', wt);
+  assert.equal(isGitRepo(wt), true);
+  const moved = main + '-moved';
+  const { renameSync } = await import('node:fs');
+  renameSync(main, moved); made.push(moved);
+  assert.equal(isGitRepo(wt), false, 'the gitdir it points to is gone: git is asked again');
+});
+
+test('primeGitRepoFacts: a git that cannot answer (timed out, could not start) leaves nothing cached', async () => {
+  const repo = tmp(); git(repo, 'init', '-q');
+  const orig = cp.execFile;
+  cp.execFile = (cmd, args, opts, cb) => { const e = Object.assign(new Error('spawn EAGAIN'), { code: 'EAGAIN' }); setImmediate(() => cb(e, '', '')); return {}; };
+  syncBuiltinESMExports();
+  try { await primeGitRepoFacts([repo]); } finally { cp.execFile = orig; syncBuiltinESMExports(); }
+  const n = _isGitRepoTesting.spawns();
+  assert.equal(isGitRepo(repo), true, 'not a cached "no": the sync check asks git');
+  assert.equal(_isGitRepoTesting.spawns(), n + 1);
+});
+
+test('refSnapshot: a bare repository nested in a work tree watches its own refs', async () => {
+  gitInfoTesting.reset();
+  const prev = gitInfoTesting.setRefRacyMs(0);
+  try {
+    const outer = tmp(); git(outer, 'init', '-q', '-b', 'main'); commit(outer);
+    const src = tmp(); git(src, 'init', '-q', '-b', 'main'); commit(src);
+    const bare = join(outer, 'mirror.git');
+    git(outer, 'clone', '-q', '--bare', src, bare);
+    assert.equal(await withRefSnapshot(() => branchExists(bare, 'feat')), false);
+    git(bare, 'branch', 'feat', 'main');
+    assert.equal(await withRefSnapshot(() => branchExists(bare, 'feat')), true, 'the bare repo\'s own refs changed');
+  } finally { gitInfoTesting.setRefRacyMs(prev); gitInfoTesting.reset(); }
+});

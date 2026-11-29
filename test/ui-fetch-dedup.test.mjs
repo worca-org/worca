@@ -92,3 +92,30 @@ test('dedupKey and installFetchDedup', () => {
   installFetchDedup(win);
   assert.equal(win.fetch, once, 'idempotent');
 });
+
+test('a GET asked while a write runs is not joined by a GET asked after the write settled', async () => {
+  const g = gatedFetch();
+  const f = dedupeFetch(g.fn, { origin: ORIGIN });
+  const write = f('/api/projects', { method: 'POST', body: '{}' });
+  await Promise.resolve(); await Promise.resolve();
+  const during = f('/api/projects');
+  await Promise.resolve(); await Promise.resolve();
+  g.release(); await write;                      // the write settles; `during` is answered too
+  await new Promise((r) => setTimeout(r, 0));
+  const later = f('/api/projects');
+  await Promise.resolve(); await Promise.resolve(); g.release();
+  await Promise.all([during, later]);
+  assert.deepEqual(g.calls.map((c) => `${c.method} ${c.url}`), ['POST /api/projects', 'GET /api/projects', 'GET /api/projects']);
+});
+
+test('dedupInvalidate (a server push that a list changed): the next GET asks afresh instead of joining', async () => {
+  const g = gatedFetch();
+  const f = dedupeFetch(g.fn, { origin: ORIGIN });
+  const before = f('/api/workspaces');
+  await Promise.resolve();
+  f.dedupInvalidate();
+  const after = f('/api/workspaces');
+  await Promise.resolve(); g.release();
+  await Promise.all([before, after]);
+  assert.equal(g.calls.length, 2);
+});

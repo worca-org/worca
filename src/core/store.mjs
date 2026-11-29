@@ -6,7 +6,7 @@
 // a non-repo / missing git degrades to the realpath of the dir, never throwing.
 
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve, dirname, basename, isAbsolute } from 'node:path';
 import { worcaHome } from './projects.mjs';
@@ -41,6 +41,24 @@ export function gitMarker(dir) {
     if (up === p) return '';
     p = up;
   }
+}
+
+/** For a marker that names a `.git` FILE (a linked worktree, a submodule): the git directory it points to, and that
+ *  one's common dir, still exist. A marker that names a .git dir or a git directory: true. Spawns nothing. A cached
+ *  yes is checked with this on each hit: the .git file does not change when the repository it points to goes. */
+export function gitMarkerTargetOk(marker) {
+  let m;
+  try { m = JSON.parse(marker); } catch { return false; }
+  if (!Array.isArray(m) || typeof m[2] !== 'number') return true;
+  try {
+    const dotGit = join(m[0], '.git');
+    const ptr = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, 'utf8'));
+    if (!ptr) return false;
+    const gitDir = resolve(m[0], ptr[1]);
+    if (!existsSync(join(gitDir, 'HEAD'))) return false;
+    const cd = join(gitDir, 'commondir');
+    return !existsSync(cd) || existsSync(resolve(gitDir, readFileSync(cd, 'utf8').trim()));
+  } catch { return false; }
 }
 
 // git's own test for a git directory: HEAD, objects/ and refs/ (bare repositories, and the inside of a .git).
@@ -92,7 +110,8 @@ export function canonicalProjectRoot(projectDir) {
  * `git rev-parse --is-inside-work-tree --git-common-dir` in `projectDir`, started without blocking the event loop,
  * that leaves the root memoized as canonicalProjectRoot would. Read-only GET routes call it before the sync code
  * that asks, so that code answers from the memo. Resolves { marker, ok } (ok: git found a repository there), or
- * null when git is not asked (no repository above, git missing, not a folder). Never rejects.
+ * null when git gave no answer (not asked: no repository above, git missing; or it timed out or could not start).
+ * Never rejects.
  */
 export async function primeGitFacts(projectDir) {
   const dir = resolve(projectDir);
@@ -101,10 +120,13 @@ export async function primeGitFacts(projectDir) {
   const out = await new Promise((done) => {
     try {
       execFile('git', ['rev-parse', '--is-inside-work-tree', '--git-common-dir'], { cwd: dir, windowsHide: true, timeout: 10_000 },
-        (err, stdout) => done(err ? null : String(stdout)));
-    } catch { done(null); }
+        (err, stdout) => done(!err ? String(stdout) : typeof err.code === 'number' && !err.killed && !err.signal ? false : undefined));
+    } catch { done(undefined); }
   });
-  if (out == null) return { marker, ok: false };
+  // Git ran and said no: that is the answer. A timeout or a spawn failure (EAGAIN, EMFILE) is no answer at all:
+  // nothing is remembered, and the sync check asks git itself.
+  if (out === undefined) return null;
+  if (out === false) return { marker, ok: false };
   const common = out.split(/\r?\n/)[1]?.trim();
   if (common && marker && marker === gitMarker(dir)) {   // unchanged while git ran: what canonicalProjectRoot would cache
     const commonAbs = isAbsolute(common) ? common : resolve(dir, common);

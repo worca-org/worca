@@ -2061,6 +2061,9 @@ function splitRoute(target) {
 // ---------------------------------------------------------------------------
 function handleServerMessage(msg) {
   if (!msg || !msg.type) return;
+  // Something changed on the server (projects, workspaces, settings, …): a list re-read now must not join a request
+  // asked before the change (fetch-dedup.mjs).
+  if (/-changed$/.test(msg.type)) { try { window.fetch?.dedupInvalidate?.(); } catch { /* not wrapped */ } }
 
   if (msg.type === 'hello') {
     worca.onServerMessage('hello');   // a reconnect refetches the level (also after a failed load)

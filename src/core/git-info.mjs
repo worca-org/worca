@@ -428,7 +428,7 @@ const refKey = (dir) => { const r = resolvePath(String(dir)); return process.pla
 // directory's mtime). Stamps are taken BEFORE the read, so a change during it shows as a mismatch next time; a stamp
 // within REF_RACY_MS of the read is never trusted (a write in the same timestamp tick would look unchanged). A
 // reftable repository, an unresolvable .git, too many ref directories or a test runner: no reuse, read every time.
-const REF_TTL_MS = 60_000;
+const REF_TTL_MS = 15_000;   // also bounds a ref file rewritten in place by a non-git tool (no lock-file rename)
 const refRacy = { ms: 2_000 };   // REF_RACY_MS (a test seam lowers it)
 const REF_MAX_DIRS = 4_000;
 const REF_CACHE_MAX = 256;
@@ -449,6 +449,11 @@ function commonGitDir(dir) {
         }
         const cd = join(gitDir, 'commondir');
         return existsSync(cd) ? resolvePath(gitDir, readFileSync(cd, 'utf8').trim()) : gitDir;
+      }
+      // As git discovers: after `.git`, the folder itself as a git directory (a bare repository, the inside of a .git).
+      if (existsSync(join(top, 'HEAD')) && existsSync(join(top, 'objects')) && existsSync(join(top, 'refs'))) {
+        const cd = join(top, 'commondir');
+        return existsSync(cd) ? resolvePath(top, readFileSync(cd, 'utf8').trim()) : top;
       }
       const up = dirname(top);
       if (up === top) return null;

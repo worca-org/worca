@@ -26,7 +26,7 @@ import { createHash } from 'node:crypto';
 
 import { worcaHome, normalizeProjectPath, getProjectByPath, enclosingRepoOf, nestedInRepoMessage } from './projects.mjs';
 import { workModeForStart, normalizeVcs, effectiveWorkMode } from './project-kind.mjs';
-import { canonicalProjectRoot, projectKey, workspaceStorePath, isNoProjectWorkDir, gitMarker, noRepoFrom, primeGitFacts, canonicalRootKnown } from './store.mjs';
+import { canonicalProjectRoot, projectKey, workspaceStorePath, isNoProjectWorkDir, gitMarker, noRepoFrom, primeGitFacts, canonicalRootKnown, gitMarkerTargetOk } from './store.mjs';
 import { NO_PROJECT_ERRORS } from '../shared/no-project.mjs';
 import { gitAvailable } from './git-available.mjs';
 import { teamOverHttps, teamRepoState } from './git-free/team-repo.mjs';
@@ -94,7 +94,8 @@ function isDir(p) {
 }
 
 // isGitRepo's answers: resolve(p) -> { marker, ok, at }. A yes holds while the nearest .git marker is unchanged
-// (store.mjs gitMarker: created, removed or replaced re-asks git); a no that git gave with a marker present
+// (store.mjs gitMarker: created, removed or replaced re-asks git) and, for a .git file, the repository it points to is
+// still there (gitMarkerTargetOk); a no that git gave with a marker present
 // (an unusable .git file, a dubious-ownership refusal that safe.directory may lift) holds only IS_GIT_NO_MS.
 const _isGitRepoCache = new Map();
 const IS_GIT_REPO_MAX = 512;
@@ -116,7 +117,7 @@ export function isGitRepo(p) {
   const marker = gitMarker(dir);
   if (noRepoFrom(dir, marker)) { _isGitRepoCache.delete(dir); return false; }
   const hit = _isGitRepoCache.get(dir);
-  if (hit && hit.marker === marker && (hit.ok || Date.now() - hit.at < IS_GIT_NO_MS)) return hit.ok;
+  if (hit && hit.marker === marker && (hit.ok ? gitMarkerTargetOk(marker) : Date.now() - hit.at < IS_GIT_NO_MS)) return hit.ok;
   let ok;
   _isGitRepoSpawns += 1;
   try {
@@ -142,7 +143,7 @@ export async function primeGitRepoFacts(paths, { concurrency = 4 } = {}) {
       const marker = gitMarker(dir);
       if (noRepoFrom(dir, marker)) return false;
       const hit = _isGitRepoCache.get(dir);
-      const known = hit && hit.marker === marker && (hit.ok || Date.now() - hit.at < IS_GIT_NO_MS);
+      const known = hit && hit.marker === marker && (hit.ok ? gitMarkerTargetOk(marker) : Date.now() - hit.at < IS_GIT_NO_MS);
       return !known || !canonicalRootKnown(dir);
     });
   let next = 0;
