@@ -2,9 +2,12 @@
 // chat's events are (the cards that stand for work or ask for something, and failed replies) and jumps to them. Pure classifiers and geometry, plus mountMomentTrack. The panel (ask-panel.mjs) hands the items over and does
 // every scroll: nothing here writes the transcript's scrollTop.
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
+import { stripIntentLead } from '../../../src/shared/intent-leads.mjs';
+import { plainText } from '../../../src/shared/workflow-tests/plain-text.mjs';
 import { PROGRESS_CARD_TYPE } from '../ask-run-card.mjs';
 import { ASK_COMPOSER_CARD_TYPES } from '../ask-composer-cards.mjs';
 import { isEngineSetupNotice } from '../ask-engine.mjs';
+import { parseQuotedMessage } from '../pinpoint-model.mjs';
 import { renderStatusDot } from '../status-dot.mjs';
 import { QUESTION_TYPE } from './question-card.mjs';
 import { SCOPE_SWITCH_TYPE } from './scope-switch-card.mjs';
@@ -89,13 +92,143 @@ export function trackGeometry({ offsets, scrollTop, scrollHeight, clientHeight, 
 
 /** The track's box beside the text column (relative to the conversation): just right of the column, moved inward to
  *  stay left of the scrollbar; `show: false` on a narrow window, or where it would cover the column or has no height. */
-export function trackRoom({ winWidth, convoRect, scrollerRect, colRect, scrollbarW, dockTop, width = 20, gap = 12 }) {
+function legacyTrackRoom({ winWidth, convoRect, scrollerRect, colRect, scrollbarW, dockTop, width = 20, gap = 12 }) {
   if (winWidth <= 760) return { show: false };
   const left = Math.min(colRect.right + gap, scrollerRect.right - scrollbarW - width - 4);
   const top = scrollerRect.top + 16;
   const height = dockTop - 8 - top;
   if (left < colRect.right + 4 || height < 48) return { show: false };
   return { show: true, left: left - convoRect.left, top: top - convoRect.top, height };
+}
+
+// ---- moments: the rules --------------------------------------------------------------------------------------------
+
+/** A row a person sent: a user row that is not an event turn's (a card button's row nobody typed). */
+const isSent = (row) => !!row && row.role === 'user' && !(Array.isArray(row.blocks) && row.blocks.some((b) => b && b.synthetic));
+
+/** The chat's rows → one turn per message a person sent, in chat order: `{ key, user, rows }`. `rows` is what follows
+ *  the message up to the next sent one: the reply, the cards, an event turn and its reply, a card Worca posted out of
+ *  turn. Rows before the first sent message are in no turn. */
+export function turnsOf(rows) {
+  const turns = [];
+  for (const row of rows || []) {
+    if (!row) continue;
+    if (isSent(row)) turns.push({ key: `m:${row.id}`, user: row, rows: [] });
+    else if (turns.length) turns[turns.length - 1].rows.push(row);
+  }
+  return turns;
+}
+
+/** A moment's heading: the person's own words on one line (no intent lead, no leading quote); with no words the first
+ *  file's name, then the quote's first line, then "Message". */
+export function momentTitle(userRow) {
+  const { quote, rest } = parseQuotedMessage(stripIntentLead(userRow && userRow.text));
+  const file = ((userRow && userRow.blocks) || []).find((b) => b && b.kind === 'attachment');
+  return firstLine(rest) || firstLine(file && file.name) || firstLine(quote && quote.text) || 'Message';
+}
+
+const DESCRIPTION_MAX = 320;
+const READ_MAX = 4000;         // of a reply's text: far more than the marks around 320 plain characters can take
+/** What a failed reply says: its classified notice's first line, else its error line's, else the stock words. */
+function errorWords(row) {
+  const notice = (row.blocks || []).find((b) => b && b.kind === 'notice' && (b.errorClass || isEngineSetupNotice(b)));
+  return firstLine(notice && notice.text) || firstLine(row.errorMessage) || 'This turn ended with an error.';
+}
+
+/** A moment's description: the first reply of the turn that has text (the live text for the row being streamed), as
+ *  plain text on one line, cut at 320 characters. With no reply text: "Working…" while the turn runs, a failed reply's
+ *  error words, "Stopped.", or ''. `live`: the model's live row ({ messageId, text }) or null; `busy`: a turn is in
+ *  flight; `last`: this is the chat's last turn. Never the thinking, a tool call or a card: a row's text holds none. */
+export function momentDescription(turn, { live = null, busy = false, last = false } = {}) {
+  const replies = turn.rows.filter((r) => r && r.role === 'assistant');
+  for (const row of replies) {
+    const raw = (live && live.messageId === row.id && live.text) || row.text;
+    const text = typeof raw === 'string' ? plainText(raw.slice(0, READ_MAX)).replace(/\s+/g, ' ').trim() : '';
+    if (text) return text.slice(0, DESCRIPTION_MAX);
+  }
+  if ((live && turn.rows.some((r) => r && r.id === live.messageId)) || (last && busy)) return 'Working…';
+  const failed = replies.find((r) => r.status === 'error');
+  if (failed) return errorWords(failed);
+  return replies.some((r) => r.status === 'stopped') ? 'Stopped.' : '';
+}
+
+/** One card → its status `{ tone, name, line, mark }`, or null for a card that is no moment card, declined or
+ *  dismissed. `tone`: 'wait' | 'fail' | 'ok' | 'other'; `line`: the state words; `mark`: the status dot's model or null.
+ *  A waiting card always reads "Waiting for you"; a run card keeps its live status text. */
+export function cardStatus({ block, el }) {
+  const card = block.card || {};
+  const { state } = block;
+  if (GONE_STATES.has(state) || (card.type && !MOMENT_CARD_TYPES.has(card.type))) return null;
+  // A run proposal that started (or failed with a run) draws as the live run card.
+  if (card.type === PROGRESS_CARD_TYPE || (!card.type && (state === 'started' || (state === 'failed' && !!block.runId)))) {
+    const feature = card.feature && typeof card.feature === 'object' ? card.feature : null;
+    const status = el && typeof el.querySelector === 'function' ? el.querySelector('.run-status') : null;
+    const run = (status && status.dataset.state) || '';
+    const tone = run === 'needs-you' ? 'wait' : run === 'failed' ? 'fail' : RUN_DONE.has(run) ? 'ok' : 'other';
+    return { tone, name: firstLine((feature && feature.title) || card.title || card.brief) || 'Run',
+      line: (status && status.dataset.text) || (feature ? 'Feature' : 'Run'), mark: markOf(run) };
+  }
+  const made = (tone, name, line, mark = null) => (tone === 'wait' ? { tone, name, line: 'Waiting for you', mark: toneMark('wait') } : { tone, name, line, mark });
+  if (card.type === QUESTION_TYPE) {
+    const tone = toneOf(state);
+    return made(tone, firstLine(card.question || card.title || card.text) || 'Question', state === 'answered' ? 'Answered' : 'Not answered', toneMark(tone));
+  }
+  if (state === 'failed') return made('fail', cardTitle(card, 'Proposal'), 'Failed', markOf('failed'));
+  if (card.type === 'workflow-build') return made(toneOf(state), cardTitle(card, 'Plan'), 'Plan');
+  if (card.type === 'ship') {
+    const tone = toneOf(state);
+    return made(tone, firstLine(card.title || (card.feature && card.feature.title)) || 'Ship', 'Ship', toneMark(tone));
+  }
+  return made(toneOf(state), cardTitle(card, 'Proposal'), 'Proposal');
+}
+
+/** The one status a turn shows `{ tone, text, line, mark }`, or null: of its cards (in the order each row draws them:
+ *  inside the answer first, then the rest) and its failed replies (a status with no name), the first that waits, else
+ *  the first that failed, else the last card's. `text`: "<name> · <state words>", or the state words alone.
+ *  `cardEl(blockId)`: the element that shows a card, or null for a card that is not on the page (it counts as absent). */
+export function momentStatus(turn, { cardEl = () => null } = {}) {
+  const all = [];
+  for (const row of turn.rows) {
+    if (!row) continue;
+    const cards = (row.blocks || []).filter((b) => b && b.kind === 'card');
+    for (const block of [...cards.filter((b) => Number.isFinite(b.textAt)), ...cards.filter((b) => !Number.isFinite(b.textAt))]) {
+      const el = cardEl(block.id);
+      const status = el ? cardStatus({ block, el }) : null;
+      if (status) all.push(status);
+    }
+    if (row.role === 'assistant' && row.status === 'error') all.push({ tone: 'fail', name: '', line: 'Failed', mark: markOf('failed') });
+  }
+  const shown = all.find((s) => s.tone === 'wait') || all.find((s) => s.tone === 'fail') || all[all.length - 1];
+  return shown ? { tone: shown.tone, text: shown.name ? `${shown.name} · ${shown.line}` : shown.line, line: shown.line, mark: shown.mark } : null;
+}
+
+/** The index of the moment being read, -1 with none: the last whose message top (`offsets`, content px) is at or
+ *  above `lead` px under the top of the view; the last moment when the view is at the end of the chat; else the first. */
+export function currentMoment(offsets, { scrollTop, clientHeight, scrollHeight, lead = 80 }) {
+  if (!offsets.length) return -1;
+  if (scrollTop + clientHeight >= scrollHeight - 1) return offsets.length - 1;
+  let at = 0;
+  offsets.forEach((o, i) => { if (o <= scrollTop + lead) at = i; });
+  return at;
+}
+
+/** Where the stack of `count` ticks (`pitch` px each) sits in a track `height` tall: `y` px down from its top, and
+ *  whether ticks lie beyond the top (`above`) or the bottom (`below`). A stack that fits is centred; a taller one puts
+ *  tick `at` in the middle, never pulling an end away from its edge. */
+export function stackShift({ count, at, height, pitch = 12 }) {
+  const stack = count * pitch;
+  if (stack <= height) return { y: Math.round((height - stack) / 2), above: false, below: false };
+  const y = Math.max(height - stack, Math.min(0, Math.round(height / 2 - (Math.max(0, at) * pitch + pitch / 2))));
+  return { y, above: y < 0, below: y > height - stack };
+}
+
+/** The track's box at the conversation's left edge (relative to the conversation): `inset` px in, from the
+ *  transcript's top to the dock's top. `show: false` on a narrow window, where the text column leaves no room on its
+ *  left for the inset, the longest tick (`reach`) and a gap, or with no height to speak of. */
+export function trackRoom({ winWidth, convoRect, scrollerRect, colRect, dockTop, inset = 10, reach = 30, gap = 12 }) {
+  const height = dockTop - scrollerRect.top;
+  if (winWidth <= 760 || colRect.left - convoRect.left < inset + reach + gap || height < 48) return { show: false };
+  return { show: true, left: inset, top: scrollerRect.top - convoRect.top, height };
 }
 
 /** `[` the previous anchor, `]` the next one; null in a text field or with ⌘, Ctrl or Alt (Shift is fine: some
@@ -229,7 +362,7 @@ export function mountMomentTrack({ doc, win, host, scroller, column, dock, items
     if (records.length < 2) { hide(); return; }
     // Every read first, then the writes.
     const colRect = column.getBoundingClientRect();
-    const room = trackRoom({ winWidth: win.innerWidth, convoRect: host.getBoundingClientRect(), scrollerRect: scroller.getBoundingClientRect(),
+    const room = legacyTrackRoom({ winWidth: win.innerWidth, convoRect: host.getBoundingClientRect(), scrollerRect: scroller.getBoundingClientRect(),
       colRect, scrollbarW: (scroller.offsetWidth - scroller.clientWidth) / 2 || 14, dockTop: dock.getBoundingClientRect().top });
     if (!room.show) { hide(); return; }
     offsets = measure();
