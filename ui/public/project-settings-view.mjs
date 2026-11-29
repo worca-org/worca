@@ -25,7 +25,7 @@ const PR_FIELDS = [
   { id: 'watch.trustedReviewers', label: 'Reviewers that may trigger a fix', kind: 'text', mono: true,
     toValue: (text) => String(text).split(/[\s,]+/).map((s) => s.trim()).filter(Boolean),
     format: (v) => Array.isArray(v) ? v.join(', ') : v == null ? null : String(v),
-    hint: 'Watch PR also starts a fix run on review feedback from these reviewers, usually review bots. On GitHub their PR-level comments count too, once a quick model check finds they ask for code changes. GitHub: login names. Bitbucket: account UUIDs. Azure DevOps already counts every reviewer. Comma or space separated.' },
+    hint: 'Watch PR also starts a fix run on review feedback from these reviewers, usually review bots. On GitHub their PR-level comments count too, once a quick model check finds they ask for code changes. GitHub, Gitea, Forgejo and Codeberg: login names. Bitbucket: account UUIDs. Azure DevOps already counts every reviewer. Comma or space separated.' },
 ];
 // `minLevel` on a card or a field: the lowest interface mode that shows it. The page's Settings tab is Simple, where
 // only Chat runs: source branch shows, so every other card and field says 'advanced'.
