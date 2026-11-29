@@ -44,7 +44,7 @@ test('agentVocabulary: placeable project agents in registry order; sidecar + fro
   assert.match(web.purpose, /^Runs the manual checklist in the live web UI/);
   assert.match(web.role, /Drives the RUNNING web UI/, 'the .md frontmatter description is the labelled role');
   assert.match(web.hints, /^Execute the manual test checklist against the running web UI/);
-  assert.equal(web.tools, 'Read, Bash, Grep, Glob, Skill; plugin_playwright_playwright MCP (14 tools: browser_navigate, browser_snapshot, browser_click, …)');
+  assert.equal(web.tools, 'Read, Write, Bash, Grep, Glob, Skill; plugin_playwright_playwright MCP (14 tools: browser_navigate, browser_snapshot, browser_click, …)');
   assert.equal(web.model, '', 'model: inherit is not repeated');
   assert.equal(web.origin, 'builtin');
   assert.equal(web.domain, 'coding');
