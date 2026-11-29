@@ -592,14 +592,17 @@ function fanOutDirectiveText(strategy, ws, { relative = false, endpointRouted = 
   }
   if (strategy === 'review') {
     return (
-      '## Workspace fan-out — one reviewer per touched project\n\n' +
-      'Dispatch ONE reviewer sub-agent per TOUCHED member project (cap 8) — skip a ' +
-      'project whose diff against its checkpoint is empty. Each sub-agent reviews its ' +
+      '## Workspace fan-out — one reviewer per member the goal reaches\n\n' +
+      'Dispatch ONE reviewer sub-agent per member the goal reaches (cap 8, touched members first): every ' +
+      'TOUCHED member project, plus every member that consumes what a changed member provides. Each touched ' +
+      'member\'s sub-agent reviews its ' +
       (relative
         ? 'project\'s diff with `git -C repos/<projectKey> diff <checkpointRef>` (the ' +
-          'refs are listed in `## Workspace projects` above) against the plan and ' +
-          'reports issues. '
-        : 'project\'s `checkpointRef...feature` diff against the plan and reports issues. ') +
+          'refs are listed in `## Workspace projects` above) against the request\'s goal and ' +
+          'the plan, with the Reach check, and reports issues. '
+        : 'project\'s `checkpointRef...feature` diff against the request\'s goal and the plan, ' +
+          'with the Reach check, and reports issues. ') +
+      'A consuming member whose diff is empty gets only the Reach question. ' +
       'Then YOU synthesize ONE review markdown + ONE verdict JSON: the UNION of every ' +
       'critical/major issue (never collapse or drop one), sorted by `projectKey` then ' +
       'severity, each issue location prefixed with `"<projectKey>: "`. ' + ANTI_RECURSION
@@ -644,14 +647,16 @@ function workspaceSerialDirective(strategy, relative) {
   }
   if (strategy === 'review') {
     return (
-      '## Workspace review — one touched project at a time\n\n' +
-      'Review each TOUCHED member project yourself in sorted `projectKey` order — skip a ' +
-      'project whose diff against its checkpoint is empty — reading ' +
+      '## Workspace review — one reached project at a time\n\n' +
+      'Review each member the goal reaches yourself in sorted `projectKey` order. For each TOUCHED ' +
+      'member project, read ' +
       (relative
         ? 'its diff with `git -C repos/<projectKey> diff <checkpointRef>` (the refs are ' +
           'listed in `## Workspace projects` above) '
         : 'its `checkpointRef...feature` diff ') +
-      'against the plan. Then write ONE review markdown + ONE verdict JSON: every ' +
+      'against the request\'s goal and the plan, with the Reach check. A member that consumes what a ' +
+      'changed member provides and has an empty diff gets only the Reach question. ' +
+      'Then write ONE review markdown + ONE verdict JSON: every ' +
       'critical/major issue (never collapse or drop one), sorted by `projectKey` then ' +
       'severity, each issue location prefixed with `"<projectKey>: "`.\n\n'
     );
@@ -1323,15 +1328,17 @@ export function implementerBody({ mode = 'implement', planPath, reviewPath, task
       `Implement the task below using TDD (red-green-refactor). The TASK file is a ` +
       `self-contained vertical slice and is AUTHORITATIVE — do exactly what it says and ` +
       `nothing outside its scope. The plan is reference/context only; you do NOT need to ` +
-      `read the whole plan. When the task's goal reaches a file outside its list, do not edit ` +
-      `that file: name it, with the reason, in your final note, and finish the rest of the step ` +
-      `(the integration task covers it).\n\n` +
+      `read the whole plan. When parallel siblings are listed and the task's goal reaches a file ` +
+      `outside its list, do not edit that file: name it, with the reason, in your final note and in a ` +
+      `file beside the TASK file named like it with \`.reach.md\` in place of \`.md\`, then finish the rest ` +
+      `of the step (the integration task covers it). With no siblings listed, cover what the goal reaches ` +
+      `yourself.\n\n` +
       `TASK (authoritative, self-contained): ${taskPath}\n` +
       `Plan (reference only): ${planPath}\n` +
       siblingsBlock(siblings)
     );
   }
-  // VERBATIM from the original phases.mjs implement-mode body.
+  // The implement-mode body (the graph executor renders the same text from the meta directive).
   return (
     `Implement the plan using TDD (red-green-refactor). Follow its contracts; deviate only if a contract ` +
     `does not work at all. The plan's goal sets the reach: cover every place the goal governs that the plan ` +
@@ -1472,8 +1479,8 @@ export function renderPromptArtifact(promptText, extras = []) {
     `It is a request, not a reviewed plan. Its lists of files, functions and routes are leads from whoever wrote it, ` +
     `not the edge of the work, and its root causes may be unchecked: confirm each against the code before you build on it. ` +
     `Where it states a goal wider than its lists ("every surface", "anywhere X is shown"), the goal wins: find every ` +
-    `place it reaches and cover each, or say why one is left out. Covering such a place is not a deviation; list it in DEVIATIONS.md under Reach; ` +
-    `dropping or changing what the request asks is.\n\n` +
+    `place it reaches and cover each, or say why one is left out. Covering such a place is not a deviation from the ` +
+    `request (an implementer records it as a Reach entry); dropping or changing what the request asks is.\n\n` +
     `## Original request\n\n${body}\n` +
     renderAttachmentsBlock(extras)
   );

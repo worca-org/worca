@@ -120,7 +120,7 @@ The edge is needed, because parallel implementers share one tree. Without a way 
 Edits:
 
 - Each task file carries the plan's goal in one or two sentences. The implementer names a file the goal reaches outside its set in its final note instead of editing it.
-- The final integration-verify task, which runs alone, gets a reach check: "from the plan's goal, search for every reader of the state or value the change governs … and cover each one the goal clearly covers that no slice touched, recorded as a deviation. Covering such a reader is not a new feature."
+- The final integration-verify task, which runs alone, gets a reach check: "from the plan's goal, search for every reader of the state or value the change governs … and cover each one the goal clearly covers that no slice touched, recorded as a deviation. Covering such a reader is not a new feature." (Superseded by the follow-up F3 and F4: a reach cover is a Reach entry, not a deviation, and slices hand their reach files to this task in `.reach.md` files.)
 - Added to the task directive in both the meta file and `implementerBody()`: "When the task's goal reaches a file outside its list, do not edit that file: name it in your final note with the reason, so the integration step covers it."
 
 ### F5. Fix-mode directive: only the flagged sites, and review claims taken as true (major, Q2 + Q6)
@@ -157,7 +157,7 @@ This wording landed in #1562, which owns the implementer prompt.
 
 `agents/worca-cc-implementer.md:74`: "Fix ONLY the flagged issues … do NOT touch code unrelated to the flagged issues … Stay strictly within the boundaries of the review." The description on line 3 says the same.
 
-The implementer was out of scope for this audit, because #1562 owns it, so this text was left alone. It now sits next to the F5 directive. The F5 wording treats same-shape sites as part of the flagged issue, so the two do not contradict each other, but the system prompt still pulls toward the narrow reading. Proposed wording for #1562 or a follow-up:
+The implementer was out of scope for this audit, because #1562 owns it, so this text was left alone here. (The follow-up below changes it: same-shape sites are part of the fix, in both copies.) It now sits next to the F5 directive. The F5 wording treats same-shape sites as part of the flagged issue, so the two do not contradict each other, but the system prompt still pulls toward the narrow reading. Proposed wording for #1562 or a follow-up:
 
 > Fix the flagged issues — prioritize `critical` and `major` … An issue found at one site covers every site with the same shape; fix those too and name them. Do NOT re-architect, do NOT touch code unrelated to the flagged issues or their same-shape sites, and do NOT introduce new scope.
 
@@ -199,6 +199,8 @@ What this means for the findings:
 
 ## Proof
 
+This section describes the first audit's change. The follow-up below changed more, see its own Proof.
+
 - The resolved-graph fixtures for `wf_default`, `wf_lean_build` and `wf_pr_fix` were regenerated with `UPDATE_RESOLVED_GRAPHS=1`. Only the two implementer directives changed.
 - `UPDATE_PROMPT_SNAPSHOTS=1 … test/graph-prompt-parity.test.mjs` produced no snapshot change. The task prompts carry neither the agent bodies nor the fix and task directives.
 - The related test files were run with a scratch `HOME` and `WORCA_HOME`. The commit message lists them.
@@ -219,6 +221,23 @@ The first audit skipped three agents: the test writer, the feature verifier and 
 - **Cost of the search (F-m3, F-m5, F-m8).** Every reach check starts with one line saying so when the goal sets no rule over a state. The code reviewer checks Reach in full on cycle 1, then only the implementer's same-shape sites and what the fix diff adds. The Grounded-claims bullets (code reviewer, plan reviewer, refiner) put the evidence in a "Claims checked" list with file:line.
 - **F-m1, F-m2, F-m4, F-m6.** The `.claude/agents/` planner and refiner carry no fan-out sentence, so F-m1 changed nothing there (the `agents/` copies already have it). Stale descriptions fixed (implementer meta and frontmatter, promo scenes). Reviewer `promptHints` name the request's goal and a reach check. Chat rule 4 adds "even when the brief looks specific". The fix-mode "findings, not instructions" sentence is now in the implementer body (both copies).
 - **Lane findings.** Fixed: the manual web UI tester now has Write; the memory defragmenter removes a rule only when another file or a newer `updated` stamp supersedes or contradicts it; the scanner and usage-mapper claim that worca redacts secrets now says what the code does (it redacts the file's lines and the `match` before comparing). Not changed, because not true as quoted: deck-system "used at least twice" (the distribution example carries Cover 2), deck-export "verify exactly what was requested" (no such text), promo-writer "No numbers" (the 214 line is an example for an invented product), synthesizer "at most 10 notes" (it already says the checker accepts 20 and to stay within 10).
+
+### Review fixes (PR #1693)
+
+A review of the follow-up found rules that pointed at inputs the agents never get. Fixed:
+
+- **Workspace review directive.** `workspaceFanOutDirective('review')` (fan-out and serial) in `src/core/phases.mjs` still said to skip every member with an empty diff, and the task prompt beat the agent body. Both now dispatch consumers of a changed member with the Reach question only, and judge against the request's goal.
+- **Workspace reviewer request.** `workspaceReviewer.meta.json` had no `wantsRequest`, so its prompt had no `## Original request`. It now has one.
+- **Slices to the integration task.** A slice's final note never reaches the integration task (the scheduler hands a slice only its task file and its siblings). A slice now writes a `<task>.reach.md` file beside its task file, and the integration task reads every one.
+- **Integration task edits.** The no-edit rule now binds only a slice with a `## Parallel siblings` block; a task with no siblings covers what its goal reaches. Rule 1 keeps "a file the step needs: record a deviation and stop that step".
+- **Later review cycles.** The reviewer never gets the implementer's note. From cycle 2 it searches for the same-shape sites of each earlier blocking issue itself.
+- **Clean workspace verdict.** With no changed project, the reviewer still asks consumers of what the plan names, and may then emit a clean verdict.
+- **Feature verifier.** A reader the verifier could not walk is named in `why` and no longer makes `holds` false on its own, since every gap starts a change run.
+- **DEVIATIONS.md.** The seeded task note and the reach paragraph no longer name a bare `DEVIATIONS.md`; they point at the implementer's Recording section.
+- **Orchestrate skill.** The reviewer's prompt carries the user's task, and the fix step names same-shape sites.
+- **Chat rule 4.** A complete plan from the user that already lists every reader may skip the planning step.
+
+Proof: the prompt snapshots (`UPDATE_PROMPT_SNAPSHOTS=1`) and resolved-graph fixtures (`UPDATE_RESOLVED_GRAPHS=1`) were regenerated, and the related suites were run.
 
 ### Follow-ups, not done here
 

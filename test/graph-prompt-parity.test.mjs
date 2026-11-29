@@ -73,8 +73,10 @@ const V1_SLICE_DIRECTIVE =
   'Implement the task below using TDD (red-green-refactor). The TASK file is a ' +
   'self-contained vertical slice and is AUTHORITATIVE — do exactly what it says and ' +
   'nothing outside its scope. The plan is reference/context only; you do NOT need to ' +
-  'read the whole plan. When the task\'s goal reaches a file outside its list, do not edit that file: ' +
-  'name it, with the reason, in your final note, and finish the rest of the step (the integration task covers it).';
+  'read the whole plan. When parallel siblings are listed and the task\'s goal reaches a file outside its list, ' +
+  'do not edit that file: name it, with the reason, in your final note and in a file beside the TASK file named ' +
+  'like it with `.reach.md` in place of `.md`, then finish the rest of the step (the integration task covers it). ' +
+  'With no siblings listed, cover what the goal reaches yourself.';
 const V1_IMPLEMENT_DIRECTIVE =
   'Implement the plan using TDD (red-green-refactor). Follow its contracts; deviate only if a contract ' +
   'does not work at all. The plan\'s goal sets the reach: cover every place the goal governs that the plan missed, ' +
@@ -128,8 +130,8 @@ const promptFor = (key, opts) => buildAgentPrompt(ctxFor(key, opts));
 // ── request policy (v1 phases.mjs:449-496 semantics, restated without the key list) ──
 
 const TASK_WIRED = ['clarify', 'planner'];
-const WANTS_REQUEST = ['refiner', 'reviewer', 'planReviewer'];
-const UPSTREAM_ONLY = ['decomposer', 'implementer', 'manualTestsChecklist', 'manualWebUiTesting', 'workspaceReviewer',
+const WANTS_REQUEST = ['refiner', 'reviewer', 'planReviewer', 'workspaceReviewer'];
+const UPSTREAM_ONLY = ['decomposer', 'implementer', 'manualTestsChecklist', 'manualWebUiTesting',
   'workspaceScanner', 'workspaceUsageMapper', 'workspaceSynthesizer'];
 
 test('request policy per builtin class: task-wired (request + attachments), wantsRequest (request, no attachments), upstream-only (header, no request)', async () => {
@@ -263,7 +265,7 @@ test('refiner, reviewer, planReviewer and workspaceReviewer keep their v1 instru
   assert.ok(promptFor('workspaceReviewer').includes(V1_WS_REVIEW_INSTRUCTION));
   assert.ok(promptFor('workspaceReviewer', {
     workspace: { projects: [{ projectKey: 'api', projectName: 'API', worktreeDir: '/abs/api', checkpointRef: 'aaa1' }] },
-  }).includes('## Workspace fan-out — one reviewer per touched project'));
+  }).includes('## Workspace fan-out — one reviewer per member the goal reaches'));
 });
 
 test('implementer renders exactly ONE arm per execution, plus the cwd sentence', () => {

@@ -5,9 +5,9 @@ Pipeline directory (shared artifacts): <PIPELINE_DIR>
 
 Project and personal skills (.claude/skills in this project and ~/.claude/skills) are available via the Skill tool — invoke any that fit (e.g. design, framework-pattern, or knowledge-graph skills) rather than guessing conventions.
 
-## Upstream input
+## Original request
 
-Your input is the output of the preceding step(s); the file paths to read are named below.
+BUILD THE THING
 
 ## What to do
 
