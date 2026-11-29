@@ -786,7 +786,7 @@ function gridShip(doc, h, m, handlers) {
   const markRow = (c, row) => {
     row.classList.add('ask-shipcard-mark');
     // firstOpenControl (slice 11): the open state as a property of the row.
-    if (c.state === 'waiting' || c.state === 'needs-reason') row.__open = c.state;
+    if (c.state === 'waiting' || c.state === 'needs-reason') { row.__open = c.state; row.title = c.text || ''; }
     if (c.state === 'confirmed' && c.mark) row.title = `${c.text} · ${MARK_WORDS[c.mark]} by you${clock(c.at) ? ` · ${clock(c.at)}` : ''}`;
     const ctl = row.querySelector(':scope > .ask-shipcard-ctl');
     const d = drafts.get(c.id);

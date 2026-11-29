@@ -310,6 +310,9 @@ const SHIP_MEASURE = (sel) => `(() => {
     create: b ? { label: b.textContent, ariaDisabled: b.getAttribute('aria-disabled'), disabled: b.hasAttribute('disabled'), tabIndex: b.tabIndex,
       description: b.getAttribute('aria-description'), title: b.getAttribute('title') } : null,
     rows: c.querySelectorAll('.plan-check-row').length, rowsInside: [...c.querySelectorAll('.plan-check-row, .ask-shipcard-ctl')].filter((r) => r.offsetParent).every(inside),
+    // Slice 19: each open To mark row (it holds the Met / Not met / Dropped group) has its full text as tooltip.
+    openTips: [...c.querySelectorAll('.ask-shipcard-mark')].filter((r) => r.querySelector('.seg'))
+      .map((r) => { const label = r.querySelector('.plan-check-label')?.textContent ?? ''; return { label, ok: r.title === label }; }),
     plain: !!c.querySelector('.ask-shipcard-confirmed.is-plain'), cardWidth: c.clientWidth,
     scrollWidth: se.scrollWidth, clientWidth: se.clientWidth };
 })()`;
@@ -329,6 +332,7 @@ await goShip(IDS.ship);
     `off Create: aria-disabled, never disabled, tabIndex ${m?.create?.tabIndex} (${JSON.stringify(m?.create)})`);
   check(/^Blocked: /.test(m?.create?.description || '') && m.create.title === m.create.description, `off Create: aria-description "${m?.create?.description}" equals its tooltip`);
   check(m.title === 'Your turn: mark 2 requirements' && m.count === '2 to mark · 1 note to answer', `the title and count line (${m.title} / ${m.count})`);
+  check(m.openTips.length === 2 && m.openTips.every((t) => t.ok), `each open To mark row's tooltip is its full text (${JSON.stringify(m.openTips)})`);
   // From the card's last control before the actions row, Tab reaches Create.
   await ev(`(() => { const c = document.querySelector(${JSON.stringify(SHIP)}); const all = [...c.querySelectorAll('button, input')].filter((x) => !x.disabled && x.offsetParent && !x.matches('[data-act="ship-create"]')); all.at(-1).focus(); return 0; })()`);
   let presses = 0;

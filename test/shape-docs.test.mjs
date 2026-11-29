@@ -1189,3 +1189,11 @@ test('design system: Stop anatomy says the Runs list row reads only the stop\'s 
   assert.ok(sentences(part).some((x) => /Runs list/.test(x) && /\btitle\b/i.test(x) && /\b(?:only|alone)\b/i.test(x) && /\btext\b/i.test(x)),
     'one sentence: the Runs list row, the title only, as text');
 });
+
+// ---- Slice 19 (R-po-2): where the Overview's Goal comes from, and the open To mark row's tooltip ---------------------
+test('s19: the Goal is the request\'s first sentence, never the split reason', () => {
+  const small = slices['shape-it-first.md'];
+  assert.deepEqual(missing(small, [/first sentence of the request that started the feature/, /never the Planner's reason for the split/,
+    /open requirement's full text is in its tooltip/]), []);
+  assert.doesNotMatch(small, /Goal is the feature's stored goal/);
+});

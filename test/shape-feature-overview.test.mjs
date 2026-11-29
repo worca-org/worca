@@ -1,6 +1,6 @@
 // test/shape-feature-overview.test.mjs — what the feature page's Overview card reads from the server
-// (src/core/shape/feature-overview.mjs and featureView's `overview` key): the Goal (the stored goal, else the request's
-// first sentence), the latest finished run's work branch, the branch the feature started from, Worca's stored reason for
+// (src/core/shape/feature-overview.mjs and featureView's `overview` key): the Goal (the request's first sentence, never
+// the Planner's split reason), the latest finished run's work branch, the branch the feature started from, Worca's stored reason for
 // its Effort pick, and the span of the time tile (the feature's start, and its ship time once shipped). The key exists
 // only with the flag on for a feature started with it.
 import { test, before, after } from 'node:test';
@@ -54,19 +54,24 @@ test('firstSentence: a non-string or an empty input is \'\'', async () => {
 });
 
 // ── featureOverviewOf ────────────────────────────────────────────────────────────────────────────────────────────────
-test('featureOverviewOf: the stored goal wins, else the request\'s first sentence, else nothing', async () => {
+test('featureOverviewOf: the Goal is the request\'s first sentence; `why` never decides it', async () => {
   const { featureOverviewOf } = await load();
-  assert.equal(featureOverviewOf({ why: '  People tag runs.  And more.  ', prompt: 'Another. Text.' }).goal, 'People tag runs.  And more.');
-  assert.equal(featureOverviewOf({ why: '   ', prompt: 'Add run tags. Then export them.' }).goal, 'Add run tags.');
-  assert.equal(featureOverviewOf({ why: undefined, prompt: 'Add run tags.' }).goal, 'Add run tags.');
-  assert.equal(featureOverviewOf({ why: '', prompt: null }).goal, '');
+  assert.equal(featureOverviewOf({ why: '  People tag runs.  And more.  ', prompt: 'Another. Text.' }).goal, 'Another.');
+  assert.equal(featureOverviewOf({ why: 'Five small runs: s1, s2.', prompt: null }).goal, '');
+  assert.equal(featureOverviewOf({ prompt: 'Add run tags. Then export them.' }).goal, 'Add run tags.');
+  for (const why of ['Five small runs: s1, s2.', '', undefined, 7]) {
+    assert.equal(featureOverviewOf({ why, prompt: 'Add run tags. Then export them.' }).goal, 'Add run tags.', `why ${JSON.stringify(why)}`);
+    for (const prompt of ['', '```\ncode\n```', null]) {
+      assert.equal(featureOverviewOf({ why, prompt }).goal, '', `why ${JSON.stringify(why)}, no sentence in ${JSON.stringify(prompt)}`);
+    }
+  }
 });
 
 test('featureOverviewOf: the last finished branch, the start branch and the reason, or their empty forms', async () => {
   const { featureOverviewOf } = await load();
-  const full = featureOverviewOf({ why: 'W', finished: [{ index: 1, branch: 'feat/a' }, { index: 2, branch: 'feat/b' }, { index: 3, branch: null }],
+  const full = featureOverviewOf({ prompt: 'W.', finished: [{ index: 1, branch: 'feat/a' }, { index: 2, branch: 'feat/b' }, { index: 3, branch: null }],
     started: '  dev ', reason: 'it touches payments' });
-  assert.deepEqual({ ...full }, { goal: 'W', branch: 'feat/b', started: 'dev', reason: 'it touches payments', since: null, until: null });
+  assert.deepEqual({ ...full }, { goal: 'W.', branch: 'feat/b', started: 'dev', reason: 'it touches payments', since: null, until: null });
   assert.ok(Object.isFrozen(full), 'frozen');
   const empty = { goal: '', branch: null, started: null, reason: '', since: null, until: null };
   assert.deepEqual({ ...featureOverviewOf({}) }, empty);
@@ -130,8 +135,31 @@ test('featureView: a marked feature with the flag on carries overview: goal, lat
   const f = seeded();
   const view = withSmallRuns(true, () => featureView(f.id));
   assert.deepEqual(view.slices.map((s) => s.state), ['done', 'done', 'starting', 'planned'], 'the fixture: runs 1 and 2 done');
-  assert.deepEqual({ ...view.overview }, { goal: 'People tag runs and filter by tag.', branch: `feat/${f.runs[1]}`, started: 'dev', reason: REASON,
+  assert.deepEqual({ ...view.overview }, { goal: 'Add run tags.', branch: `feat/${f.runs[1]}`, started: 'dev', reason: REASON,
     since: featureRow(f.id).created_at, until: null });
+});
+
+/** The Goal featureView sends for a marked feature seeded with this split reason and this request. */
+const goalOf = (seed) => {
+  const f = seeded(seed);
+  return withSmallRuns(true, () => featureView(f.id)).overview.goal;
+};
+
+test('featureView: a split reason that names small runs and slice ids never reaches the Goal', () => {
+  const goal = goalOf({ why: 'Five small runs: s1 stores tags, s2 shows them.', prompt: 'Add run tags. Then export them.' });
+  assert.equal(goal, 'Add run tags.');
+  assert.doesNotMatch(goal, /small runs|\bs\d\b/);
+});
+
+test('featureView: a request of the real dispatch shape shows its own first sentence', () => {
+  const goal = goalOf({ why: 'Seventeen small runs: s1 renames Care, s2 adds the Effort line.',
+    prompt: 'Build "Overview and stops" as a Shaper feature, planned in small runs.\n\nEverything is behind the flag.' });
+  assert.equal(goal, 'Build "Overview and stops" as a Shaper feature, planned in small runs.');
+  assert.doesNotMatch(goal, /\bs1\b/);
+});
+
+test('featureView: no sentence in the request gives no Goal', () => {
+  assert.equal(goalOf({ prompt: '```\ncode\n```' }), '');
 });
 
 test('featureView: with no stored goal the origin run\'s request gives the Goal; with no finished run no branch; with no stored care no reason', () => {

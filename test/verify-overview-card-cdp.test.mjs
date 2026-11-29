@@ -90,6 +90,18 @@ test('it measures the pressed role, the narrowed line, what gives way, the stops
   assert.deepEqual(needles.filter(([, re]) => !re.test(src)).map(([what]) => what), []);
 });
 
+// R-po-2: the Goal row reads the seeded request's first sentence, never the seeded split reason.
+test('it reads the Goal row and checks it is the seeded request\'s first sentence', () => {
+  const src = source();
+  // assert.ok, not assert.match: a miss names what is missing instead of printing the whole script.
+  const needles = [
+    ['the Goal row check', /m\.goal === 'Let people tag runs\.'/],
+    ['the seeded request', /Let people tag runs\. Then filter by tag\./],
+  ];
+  assert.deepEqual(needles.filter(([, re]) => !re.test(src)).map(([what]) => what), []);
+  assert.equal(/a stored goal/.test(src), false, 'the app stores no goal: the header says so no more');
+});
+
 // One next step per feature (R-qa-4): the head's one main in the your-turn and Mark cells, none while paused.
 test('it shoots the your-turn, Mark and paused cells and the chat card\'s your-turn cell, beside their stills', () => {
   const src = source();

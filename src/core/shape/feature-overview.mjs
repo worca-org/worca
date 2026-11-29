@@ -1,5 +1,5 @@
 // src/core/shape/feature-overview.mjs — what the feature page's Overview card reads from the server (slice 4, D10, D14,
-// D17): the Goal (the stored goal, else the request's first sentence), the latest finished run's work branch, the branch
+// D17): the Goal (the first sentence of the request that started the feature), the latest finished run's work branch, the branch
 // the feature started from and Worca's stored reason for its Effort pick. Pure; never throws.
 
 const GOAL_MAX = 240;
@@ -40,8 +40,8 @@ const str = (v) => (typeof v === 'string' ? v.trim() : '');
 
 /** featureView's `overview` key (D17). `finished`: [{index, branch}] of the done runs in run order. `createdAt` and
  *  `shippedAt` give the time tile's span (`since`, `until`), each an ISO string or null. Frozen. */
-export function featureOverviewOf({ why, prompt, finished, started, reason, createdAt, shippedAt } = {}) {
-  const goal = str(why) || firstSentence(prompt);
+export function featureOverviewOf({ prompt, finished, started, reason, createdAt, shippedAt } = {}) {
+  const goal = firstSentence(prompt);
   const names = Array.isArray(finished) ? finished.map((x) => str(x && x.branch)).filter(Boolean) : [];
   return Object.freeze({
     goal,

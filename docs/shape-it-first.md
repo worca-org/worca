@@ -803,7 +803,7 @@ Each list is one row grid: the mark, the role's icon (named by the role), the re
 wording), the text (two lines at most), and the control in the row. An open requirement has Met / Not met / Dropped;
 Not met and Dropped open the reason field under the text. A marked one reads "Met by you" (or "Not met by you",
 "Dropped by you") with a quiet **Change** that reopens it; Escape, or the mark already pressed, closes it again with
-nothing saved. Who marked it and when is in the row's tooltip. A note whose one line is cut gets **Show**, which wraps
+nothing saved. Who marked it and when is in the row's tooltip. An open requirement's full text is in its tooltip. A note whose one line is cut gets **Show**, which wraps
 it in place and turns to **Hide**. On a card 520px wide or less the control goes under the text. Create PR is drawn by
 the stop anatomy: while anything is open it is off (`aria-disabled`, still reachable by Tab), and its reason, "Blocked: 2
 to mark, 1 note to answer", is its tooltip and its `aria-description`; no visible reason line is drawn. With the flag
@@ -957,8 +957,8 @@ A feature started without a chat has no feature card, so both texts say to answe
   and detail, and the one main button of the feature's next step), the runs-done bar ("3 done"), and the current run's Plan / Build / Review /
   Ready bar, shown only while a run goes or waits for your answer and named "Run 4: Build" (or "The run going now: Build"
   for a Product, UX or Compliance lead); then the label rows Goal, Effort and Requirements, with no line between Goal and
-  Effort; then "Where the work is"; then the Project row (and Labels when there are any), then the tiles: runs done ("3 of 5"), requirements built ("4 of 9"), cost (only once there is one) and time from the feature's start (to its ship time once shipped). Goal is the feature's stored goal, else the
-  first sentence of its request; with neither the row is left out. The Effort row is the read-only Effort line with the
+  Effort; then "Where the work is"; then the Project row (and Labels when there are any), then the tiles: runs done ("3 of 5"), requirements built ("4 of 9"), cost (only once there is one) and time from the feature's start (to its ship time once shipped). Goal is the first sentence of the request that started the
+  feature, never the Planner's reason for the split; with no sentence the row is left out. The Effort row is the read-only Effort line with the
   feature's number of runs ("Balanced · 5 runs") and Worca's stored reason in its tooltip, and no cost, since the feature
   holds no estimate. Requirements lists the roles that hold a requirement, plus the asking role (your profile's lead)
   first, then the Requirements tab's order, two columns (one on a narrow card). Each role is one button: a dot, the role's

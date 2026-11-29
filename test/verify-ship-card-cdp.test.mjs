@@ -86,6 +86,14 @@ test('it sweeps every R-ux-5 part at 360px in both themes: inside its card, noth
   ]), []);
 });
 
+// Slice 19: each open To mark row (the one holding the Met / Not met / Dropped group) has its full text as tooltip.
+test('it checks every open To mark row\'s tooltip equals its label text', () => {
+  assert.deepEqual(missingFrom(source(), [
+    ['the open rows, by their mark group', /querySelector\(['"`](?::scope )?[^'"`\n]*\.seg['"`]\)/],
+    ['the title compared with the label text', /\.title\s*===?\s*[^\n]*(?:textContent|label)/],
+  ]), []);
+});
+
 // The requirement's own example. Layout needs a real browser, so this pins that the proof measures exactly this case;
 // `npm run verify:ship-card` is what runs it.
 test('R-ux-5 example: at 360px in dark theme the Overview card, the Effort line labels and the Ship rows stay inside the card, and the status head\'s button sits under its detail line', () => {

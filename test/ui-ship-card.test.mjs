@@ -1270,6 +1270,30 @@ test('the To mark rows are one grid: each row holds its mark, role icon, id, tex
   assert.equal(first, rows[0].querySelector('.ask-shipcard-ctl [data-act="ship-mark-R-comp-4-met"]'));
 });
 
+test('open To mark rows carry the full requirement text as their tooltip, in both wordings', async () => {
+  const at = '2026-11-22T16:55:00.000Z';
+  const long = 'Every export of the report keeps the data inside the EU, whoever asks for it and however long the file is kept afterwards';
+  const confirmed = [openRow('R-comp-4', 'waiting'), DESIGN_ROW(),
+    { ...openRow('R-ux-3', 'needs-reason', 'not-met'), text: long },
+    { ...openRow('R-sec-2', 'confirmed'), text: 'Owners only', at }];
+  for (const plain of [false, true]) {
+    const { el } = srCard(SR({ confirmed, waiting: ['R-comp-4', 'R-ux-2', 'R-ux-3'] }), { plain });
+    assert.equal(el.querySelector('.ask-shipcard-confirmed').classList.contains('is-plain'), plain, 'the fixture: the wording');
+    const titles = () => confirmedRows(el).map((r) => r.getAttribute('title'));
+    const marked = `Owners only · Met by you · ${localTime(at)}`;
+    const want = [...confirmed.slice(0, 3).map((c) => c.text), marked];
+    assert.deepEqual(titles(), want, `plain ${plain}: waiting, waiting, needs-reason, marked`);
+    // Not met pressed on a waiting row: the reason field opens, nothing is saved, the tooltip stays the text.
+    markBtn(el, 'not-met').click(); await tick();
+    assert.ok(confirmedRows(el)[0].querySelector('input'), 'the fixture: the reason field is open');
+    assert.deepEqual(titles(), want, `plain ${plain}: the reason field open`);
+    // A marked row reopened with Change keeps its marked tooltip: it is not open by state.
+    changeBtn(el, 'R-sec-2').click(); await tick();
+    assert.ok(confirmedRows(el)[3].querySelector('.seg'), 'the fixture: the marked row is reopened');
+    assert.equal(confirmedRows(el)[3].getAttribute('title'), marked, `plain ${plain}: reopened`);
+  }
+});
+
 test('R-qa-11: each To mark row\'s role icon is the role\'s ROLE_ICONS icon, named by its role', () => {
   const rowOf = (id, role, roleLabel) => ({ ...openRow(id, 'waiting'), role, roleLabel });
   const confirmed = [rowOf('R-comp-4', 'compliance', 'Compliance'), rowOf('R-ux-2', 'design', 'Design'), rowOf('R-x-1', 'nobody', 'Nobody')];

@@ -2,7 +2,7 @@
 // tools/verify-overview-card-cdp.mjs — headless-Chrome proof of the feature page's Overview status card (Shaper slice 4,
 // R-po-2, R-qa-4) on the mock engine with shaperSmallRuns on, at Expert. Three marked features (createSliceFeature,
 // smallRuns true; the seed block of tools/verify-feature-tabs-cdp.mjs) of 5 runs: `working` (3 done, run 4 going in
-// Build, a stored goal and Worca's reason on the origin run's care), `paused` (run 4 paused) and `open-pr` (shipped as a
+// Build, a request whose first sentence is the Goal and Worca's reason on the origin run's care), `paused` (run 4 paused) and `open-pr` (shipped as a
 // stack, PRs #12 to #14 open), then `working-product`: the `working` feature after PUT /api/answerer {"lead":"product"}
 // and a reload (set last, so the other states stay technical). Each state is shot in light and dark at 1280px, and
 // `working` and `paused` at 360px too. It measures the 360px fit (scrollWidth <= clientWidth), no button in
@@ -309,6 +309,8 @@ const MEASURE = `(() => {
     under: [...c.parentElement.children].slice([...c.parentElement.children].indexOf(c) + 1).map((x) => x.classList[0]),
     labels: [...c.querySelectorAll(':scope > .gpage-labels > .rd-kv-row:not([hidden]) .rd-kv-k')].map((x) => x.textContent),
     effort: c.querySelector('.gpage-labels .effort-label')?.textContent ?? null,
+    goal: [...c.querySelectorAll(':scope > .gpage-labels > .rd-kv-row')].find((r) => r.querySelector('.rd-kv-k')?.textContent === 'Goal')
+      ?.querySelector('.rd-kv-v')?.textContent ?? null,
     route: [...c.querySelectorAll('.gpage-route .rd-route-row')].map((r) => [r.querySelector('.rd-route-place').textContent, r.querySelector('.rd-route-second').textContent]),
     chain: c.querySelector('.run-status-group:not([hidden]) .run-chain-label')?.textContent ?? null,
     bar: bar ? { hidden: bar.hidden || !bar.offsetParent, name: bar.getAttribute('aria-label') } : null,
@@ -371,6 +373,7 @@ async function proveState(state, id, widths) {
       check(JSON.stringify(m.route) === JSON.stringify(ROUTE[state]), `${where}: the route reads ${JSON.stringify(m.route)}`);
       check(m.labels.join(',') === 'Goal,Effort,Requirements', `${where}: the label rows ${m.labels.join(', ')}`);
       check(m.effort === 'Balanced · 5 runs', `${where}: the Effort row reads ${m.effort}`);
+      check(m.goal === 'Let people tag runs.', `${where}: the Goal row reads the request's first sentence, not the split reason (${m.goal})`);
       if (state !== 'open-pr') check(m.chain === '3 done', `${where}: the runs-done bar reads ${m.chain}`);
       if (state === 'paused') check(m.bar && m.bar.hidden, `${where}: the run bar is hidden while paused`);
       if (state === 'working') check(m.bar && !m.bar.hidden, `${where}: the run bar shows while run 4 goes`);
