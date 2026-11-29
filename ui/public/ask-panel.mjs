@@ -2676,7 +2676,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   function onDocKeydown(e) {
     if (!ownsKey(e)) return;
     e.preventDefault();
-    if (st.moments?.dismiss()) return;               // the anchor card sits on top: it goes first
+    if (st.moments?.dismiss()) return;               // the moment card sits on top: it goes first
     if (st.popover) { closePopover({ focusTrigger: true }); return; }
     setHistoryOpen(false, { persist: false });       // the overlay (below 1100px) closes; focus back on its toggle
     try { historyToggle().focus(); } catch { /* detached */ }
@@ -8759,7 +8759,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
 
   function updatePinFromScroll() {
-    st.moments?.paintBand();
+    st.moments?.paintCurrent();
     const t = el.transcript;
     // The scroll event of our OWN pin write (applyPin, jumpToLatest) can arrive after the column grew again (a card's
     // graph laying out): that is not the user leaving the bottom — stay pinned and follow. A user scroll up from
@@ -8836,48 +8836,37 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
 
   // ---- the moment track (chat/moments.mjs) ----------------------------------
-  /** The transcript's cards and failed replies in order, each with the element that shows it (moments.mjs says which
-   *  are events). The Chat page's own thread only: none in the side column, on the home or in a design's chat. */
-  function anchorItems() {
+  /** The chat's rows, for moments.mjs to read its moments from (one per message you sent). The Chat page's own thread
+   *  only: none in the side column, on the home or in a design's chat. */
+  function momentRows() {
     if (st.host !== 'page' || el.page.dataset.view !== 'thread' || st.designThread || !st.model || !st.rowEls) return [];
-    const items = [];
-    const add = (item) => { if (item.el && item.el.isConnected) items.push(item); };
-    for (const row of st.model.messages()) {
-      const entry = st.rowEls.get(row.id);
-      if (!entry || row.role === 'user') continue;                   // a user row holds no cards
-      // The cards in the order the row draws them (buildMessage): inside the answer first, then the rest.
-      const blocks = (row.blocks || []).filter(Boolean);
-      const cards = [...inlineCards(row), ...blocks.filter((b) => b.kind === 'card' && !Number.isFinite(b.textAt))];
-      for (const block of cards) add({ kind: 'card', row, block, el: st.cardEls?.get(block.id)?.el });
-      if (row.status === 'error') {
-        // The raw error line, else the classified notice that stands in for it (renderTail).
-        const at = blocks.filter((b) => b.kind === 'notice').findIndex((b) => b.errorClass || isEngineSetupNotice(b));
-        add({ kind: 'reply-error', row, el: entry.el.querySelector(':scope > .ask-error-line') || entry.el.querySelectorAll(':scope > .ask-notice')[at] });
-      }
-    }
-    return items;
+    return st.model.messages();
   }
+  /** A row's or a card's element while it is on the page; else null, and the track counts it absent. */
+  const onPage = (n) => (n && n.isConnected ? n : null);
 
-  const MOMENT_HIT_MS = 1200;
+  const MOMENT_HIT_MS = 1400;
   function clearMomentHit() {
     if (!st.momentHit) return;
     clearTimeout(st.momentHit.timer);
     st.momentHit.el.classList.remove('chat-moment-hit');
     st.momentHit = null;
   }
-  /** A jump to `target`: the reader leaves the bottom (so a stream cannot pull them back), the target takes the focus,
-   *  the middle of the view and a ring. */
-  function revealAnchor(target) {
+  /** A jump to the message in `row`: the reader leaves the bottom (so a stream cannot pull them back) and the row lands
+   *  24px under the top of the view (its scroll-margin-top). Its bubble takes the focus and a ring; a message with no
+   *  bubble (only a quote) takes them on the row. */
+  function revealMoment(row) {
     st.pinned = false;
     st.pinWrite = null;
     st.restoreTop = null;
     noteScrollIntent();                              // the scroll is the reader's own
     if (el.jump) el.jump.hidden = false;
+    const target = row.querySelector(':scope > .ask-user-bubble') || row;
     if (!target.hasAttribute('tabindex') && target.tabIndex < 0) target.setAttribute('tabindex', '-1');
     target.focus({ preventScroll: true });
-    target.scrollIntoView({ block: 'center', behavior: motionOk() ? 'smooth' : 'auto' });
+    row.scrollIntoView({ block: 'start', behavior: motionOk() ? 'smooth' : 'auto' });
     clearMomentHit();
-    void target.offsetWidth;                         // the same target again: restart the fade
+    void target.offsetWidth;                         // the same message again: restart the fade
     target.classList.add('chat-moment-hit');
     st.momentHit = { el: target, timer: setTimeout(clearMomentHit, MOMENT_HIT_MS) };
   }
@@ -9005,7 +8994,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   // The moment track sits beside the scroller, never in it: it stays put, and renderTranscript's cleanup of the column
   // cannot take it. Mounted after the panel's own observers: it watches the conversation too, with its own.
   st.moments = mountMomentTrack({ doc, win, host: el.convo, scroller: el.transcript, column: el.transcriptCol, dock: el.chatDock,
-    items: anchorItems, reveal: revealAnchor, when: (iso) => fmtStarted(iso, now()) || '', now, raf });
+    rows: momentRows, rowEl: (id) => onPage(st.rowEls?.get(id)?.el), cardEl: (id) => onPage(st.cardEls?.get(id)?.el),
+    live: () => st.model?.live() || null, busy: () => !!st.model?.inFlight(), reveal: revealMoment, now, raf });
   // The track lies over the transcript's gutter but outside the scroller: a wheel there scrolls the transcript too.
   st.moments.el.addEventListener('wheel', (e) => {
     if (e.ctrlKey) return;                           // a pinch zoom

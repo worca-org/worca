@@ -5,117 +5,17 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
-import { MOMENT_CARD_TYPES, NOT_MOMENT_CARD_TYPES, anchorOf, collectAnchors, trackGeometry, turnsOf, momentTitle, momentDescription, cardStatus, momentStatus,
-  currentMoment, stackShift, trackRoom, momentKeyAction, stepTarget, mountMomentTrack } from '../ui/public/chat/moments.mjs';
+import { MOMENT_CARD_TYPES, NOT_MOMENT_CARD_TYPES, turnsOf, momentTitle, momentDescription, cardStatus, momentStatus, currentMoment, stackShift, trackRoom,
+  momentKeyAction, stepTarget, mountMomentTrack } from '../ui/public/chat/moments.mjs';
 import { cardTypeNames } from '../src/core/house-brief.mjs';
 import { RUN_STATES } from '../src/shared/run-model.mjs';
 import { INTENT_LEADS } from '../src/shared/intent-leads.mjs';
 
 const page = new JSDOM('<!doctype html><html><body></body></html>').window.document;
 const node = (html = '<div></div>') => { const t = page.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
-const when = (iso) => (iso ? `at ${iso}` : '');
-const of = (item) => anchorOf(item, { when });
-const row = (over = {}) => ({ id: 'm1', role: 'assistant', text: '', blocks: [], status: 'done', createdAt: 't', ...over });
-const card = (type, state, over = {}) => ({ kind: 'card', id: 'c1', state, card: { ...(type ? { type } : {}), ...over } });
-const cardItem = (block, el = node()) => ({ kind: 'card', row: row(), block, el });
 const runEl = (state, text) => node(`<div class="ask-card ask-rc"><div class="run-status" data-state="${state}" data-text="${text}"></div></div>`);
 
-// ---- anchorOf ---------------------------------------------------------------------------------------------------
-
-test('anchorOf: only events: your messages and commands are no anchors', () => {
-  assert.equal(of({ kind: 'user', row: row({ role: 'user', text: 'Fix the login' }), el: node() }), null);
-  assert.equal(of(cardItem(card('command', 'command', { command: 'npm test' }))), null);
-});
-
-test('anchorOf: run: tone follows .run-status data-state, line is its data-text', () => {
-  const tones = { 'needs-you': 'wait', failed: 'fail', ready: 'ok', 'in-review': 'ok', merged: 'ok', working: 'other', paused: 'other', stopped: 'other' };
-  for (const [state, tone] of Object.entries(tones)) {
-    const a = of(cardItem(card('progress', 'tracked', { title: 'Add search' }), runEl(state, `${state} line`)));
-    assert.deepEqual([a.key, a.kind, a.tone, a.name, a.line], ['c:c1', 'run', tone, 'Add search', `${state} line`], state);
-    assert.deepEqual(a.mark, { state, ...RUN_STATES[state] }, state);
-  }
-});
-
-test('anchorOf: run: before the first paint the line is the kind word, tone other, no mark', () => {
-  const a = of(cardItem(card('progress', 'tracked', {})));
-  assert.deepEqual([a.name, a.line, a.tone, a.mark], ['Run', 'Run', 'other', null]);
-});
-
-test('anchorOf: feature: named by the feature, "Feature" before the first paint', () => {
-  const a = of(cardItem(card('progress', 'tracked', { title: 'Run 1', feature: { title: 'Billing' } })));
-  assert.deepEqual([a.kind, a.name, a.line], ['feature', 'Billing', 'Feature']);
-});
-
-test('anchorOf: run: a started or failed-with-runId run proposal (no card type) is the run card', () => {
-  for (const block of [card(null, 'started', { title: 'Add search' }), { ...card(null, 'failed', { title: 'Add search' }), runId: 'r1' }]) {
-    const a = of(cardItem(block, runEl('working', 'Working · Plan')));
-    assert.deepEqual([a.kind, a.name, a.line], ['run', 'Add search', 'Working · Plan'], block.state);
-  }
-});
-
-test('anchorOf: proposal kinds: a run proposal (no card type)', () => {
-  const p = of(cardItem(card(null, 'proposed', { brief: 'Add search' })));
-  assert.deepEqual([p.kind, p.tone, p.name, p.line, p.mark], ['proposed', 'wait', 'Add search', 'Proposed', null]);
-  const s = of(cardItem(card(null, 'scheduled', { title: 'Nightly' })));
-  assert.deepEqual([s.tone, s.line], ['ok', 'Proposal']);
-  const f = of(cardItem(card(null, 'failed', { title: 'Nightly' })));
-  assert.deepEqual([f.kind, f.tone], ['failed', 'fail']);
-});
-
-test('anchorOf: proposal kinds: every proposing card type', () => {
-  const types = ['pull-request', 'run-stop', 'changes', 'route', 'req-change', 'metrics', 'policy', 'proxy', 'away', 'schedule', 'model',
-    'web', 'clone', 'project', 'workspace', 'actions', 'mcp', 'workflow', 'agent-draft', 'script-draft', 'script-approval', 'scope-switch', 'environment'];
-  for (const type of types) {
-    const a = of(cardItem(card(type, 'proposed', { summary: `About ${type}` })));
-    assert.deepEqual([a && a.kind, a && a.tone, a && a.name, a && a.line, a && a.mark], ['proposed', 'wait', `About ${type}`, 'Proposed', null], type);
-  }
-  for (const state of ['applied', 'saved', 'started', 'scheduled', 'answered']) {
-    const a = of(cardItem(card('model', state, {})));
-    assert.deepEqual([a.tone, a.name, a.line], ['ok', 'Proposal', 'Proposal'], state);
-  }
-  assert.equal(of(cardItem(card('clone', 'cloning', {}))).tone, 'other');
-});
-
-test('anchorOf: workflow-build is a Plan, ship is a Ship with its state', () => {
-  const plan = of(cardItem(card('workflow-build', 'proposed', { name: 'Review loop' })));
-  assert.deepEqual([plan.kind, plan.tone, plan.name, plan.line, plan.mark], ['plan', 'wait', 'Review loop', 'Plan', null]);
-  assert.equal(of(cardItem(card('workflow-build', 'saved', {}))).tone, 'ok');
-  const ship = of(cardItem(card('ship', 'proposed', { title: 'Billing' })));
-  assert.deepEqual([ship.kind, ship.tone, ship.name, ship.line], ['ship', 'wait', 'Billing', 'Ship']);
-  assert.equal(ship.mark.state, 'needs-you');
-  const done = of(cardItem(card('ship', 'applied', { feature: { title: 'Billing' } })));
-  assert.deepEqual([done.tone, done.name, done.mark.state], ['ok', 'Billing', 'ready']);
-});
-
-test('anchorOf: question line Waiting for you · time, answered after', () => {
-  const a = of(cardItem(card('question', 'proposed', { question: 'Which database?' })));
-  assert.deepEqual([a.kind, a.tone, a.name, a.line, a.mark.state], ['question', 'wait', 'Which database?', 'Waiting for you · at t', 'needs-you']);
-  const b = of(cardItem(card('question', 'answered', {})));
-  assert.deepEqual([b.tone, b.name, b.line, b.mark.state], ['ok', 'Question', 'Answered · at t', 'ready']);
-  const c = of(cardItem(card('question', 'closed', {})));
-  assert.deepEqual([c.tone, c.line, c.mark], ['other', 'Not answered · at t', null]);
-});
-
-test('anchorOf: failure: a card in a failed state', () => {
-  const a = of(cardItem(card('clone', 'failed', { summary: 'Clone repo' })));
-  assert.deepEqual([a.kind, a.tone, a.name, a.line, a.mark.state], ['failed', 'fail', 'Clone repo', 'Failed · at t', 'failed']);
-});
-
-test('anchorOf: failure: a failed reply is a Failed anchor named by the notice, else the error line, else the stock words', () => {
-  const item = (over) => ({ kind: 'reply-error', row: row({ id: 'a1', status: 'error', ...over }), el: node() });
-  const n = of(item({ blocks: [{ kind: 'notice', text: 'The endpoint was unreachable.', errorClass: 'network' }], errorMessage: 'ECONNREFUSED' }));
-  assert.deepEqual([n.key, n.kind, n.tone, n.name, n.line, n.mark.state],
-    ['e:a1', 'failed', 'fail', 'The endpoint was unreachable.', 'Failed · at t', 'failed']);
-  assert.equal(of(item({ errorMessage: '\nboom  happened\nstack' })).name, 'boom happened');
-  assert.equal(of(item({})).name, 'This turn ended with an error.');
-});
-
-test('anchorOf: receipts, files, design cards, notices are not anchors', () => {
-  for (const type of [...NOT_MOMENT_CARD_TYPES, 'something-new']) {
-    for (const state of ['proposed', 'failed']) assert.equal(of(cardItem(card(type, state, { title: 'x' }))), null, `${type} ${state}`);
-  }
-  assert.equal(of({ kind: 'notice', row: row(), el: node() }), null);
-});
+// ---- the card types ---------------------------------------------------------------------------------------------
 
 /** Every card type the app declares: what the repo's own scanner finds, plus the type constants of a file that
  *  registers a chat card. The track's own file is left out: it must not vouch for itself. */
@@ -139,22 +39,6 @@ test('every card type the app declares is marked a moment card or not, once', ()
   assert.deepEqual([...MOMENT_CARD_TYPES].filter((type) => NOT_MOMENT_CARD_TYPES.has(type)), [], 'in both lists');
   assert.deepEqual([...MOMENT_CARD_TYPES, ...NOT_MOMENT_CARD_TYPES].sort(), declaredCardTypes(),
     'add a new card type to MOMENT_CARD_TYPES or NOT_MOMENT_CARD_TYPES in ui/public/chat/moments.mjs, and drop a removed one');
-});
-
-test('anchorOf: declined cards drop off, and so does a "Not now" run proposal', () => {
-  for (const type of [null, 'progress', 'question', 'model', 'ship', 'workflow-build']) {
-    assert.equal(of(cardItem(card(type, 'declined', { title: 'x' }))), null, String(type));
-    assert.equal(of(cardItem(card(type, 'dismissed', { title: 'x' }))), null, String(type));
-  }
-});
-
-test('collectAnchors keeps document order and drops the nulls', () => {
-  const items = [
-    cardItem(card('question', 'proposed', { question: 'one' })),
-    cardItem(card('receipt', 'applied')),
-    { kind: 'reply-error', row: row({ status: 'error', errorMessage: 'two' }), el: node() },
-  ];
-  assert.deepEqual(collectAnchors(items, { when }).map((a) => a.name), ['one', 'two']);
 });
 
 // ---- moments: the rules ------------------------------------------------------------------------------------------
@@ -395,19 +279,6 @@ test('stackShift: a short stack is centred; a long one keeps the current tick in
 });
 
 
-test('trackGeometry places ticks by offset, never evenly, clamped to the track', () => {
-  const g = trackGeometry({ offsets: [0, 100, 150, 990, 2000, -50], scrollTop: 0, scrollHeight: 1000, clientHeight: 200, trackHeight: 400 });
-  assert.deepEqual(g.ticks, [0, 40, 60, 396, 398, 0]);
-});
-
-test('trackGeometry: band follows scrollTop and clientHeight, with a minimum height', () => {
-  const at = (scrollTop, clientHeight, scrollHeight = 1000) => trackGeometry({ offsets: [], scrollTop, scrollHeight, clientHeight, trackHeight: 400 }).band;
-  assert.deepEqual(at(0, 200), { top: 0, height: 80 });
-  assert.deepEqual(at(500, 200), { top: 200, height: 80 });
-  assert.deepEqual(at(0, 10, 100000), { top: 0, height: 8 });
-  assert.deepEqual(at(0, 200, 0), { top: 0, height: 0 });
-});
-
 const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
 const room = (over = {}) => trackRoom({ winWidth: 1200, convoRect: rect(100, 50, 1000, 700), scrollerRect: rect(100, 102, 1000, 560),
   colRect: rect(220, 102, 760, 2000), dockTop: 662, ...over });
@@ -433,7 +304,7 @@ test('momentKeyAction: [ and ] only, never in a field or with a modifier', () =>
   assert.equal(momentKeyAction({ key: 'a' }), null);
 });
 
-test('stepTarget: from the middle of the view, -1 past either end', () => {
+test('stepTarget: from the line it is given (mid), -1 past either end', () => {
   const offsets = [0, 300, 600, 900];
   const view = { mid: 400, top: 300, bottom: 500 };
   assert.equal(stepTarget(offsets, { ...view, dir: 1, last: null }), 2);
@@ -442,7 +313,7 @@ test('stepTarget: from the middle of the view, -1 past either end', () => {
   assert.equal(stepTarget(offsets, { mid: 0, top: 0, bottom: 100, dir: -1, last: null }), -1);
 });
 
-test('stepTarget: the last jump leads while it is on screen, and the middle rules once it is not', () => {
+test('stepTarget: the last jump leads while it is on screen, and the line rules once it is not', () => {
   const offsets = [0, 40, 600, 900];
   assert.equal(stepTarget(offsets, { mid: 100, top: 0, bottom: 200, dir: 1, last: 0 }), 1);
   assert.equal(stepTarget(offsets, { mid: 100, top: 0, bottom: 200, dir: -1, last: 1 }), 0);
@@ -455,11 +326,13 @@ test('stepTarget: the last jump leads while it is on screen, and the middle rule
 const opened = [];
 afterEach(() => { for (const t of opened.splice(0)) { t.track.destroy(); t.window.close(); } });
 
-/** A 1000px chat in a 200px scrollport, `offsets.length` proposals at `offsets` (content px). */
-function rig(offsets = [0, 300, 900], { winWidth = 1200, items = null } = {}) {
+/** A chat in a 200px scrollport: one sent message at each of `offsets` (content px), each with a reply. The track is
+ *  560px tall (the transcript's top at 102 to the dock's top at 662), 110px from the window's left edge. */
+function rig(offsets = [0, 300, 900], { winWidth = 1200, scrollHeight = 1000 } = {}) {
   const { window } = new JSDOM('<!doctype html><html><body></body></html>');
   const doc = window.document;
   Object.defineProperty(window, 'innerWidth', { value: winWidth, writable: true, configurable: true });
+  Object.defineProperty(window, 'innerHeight', { value: 800, writable: true, configurable: true });
   const observers = [];
   window.ResizeObserver = class { constructor(cb) { this.cb = cb; this.targets = []; this.disconnected = false; observers.push(this); }
     observe(t) { this.targets.push(t); } disconnect() { this.disconnected = true; this.targets = []; } };
@@ -467,67 +340,117 @@ function rig(offsets = [0, 300, 900], { winWidth = 1200, items = null } = {}) {
   const scroller = host.appendChild(doc.createElement('div'));
   const column = scroller.appendChild(doc.createElement('div'));
   const dock = host.appendChild(doc.createElement('div'));
-  const layout = { dockTop: 662, scrollHeight: 1000 };
+  const layout = { dockTop: 662, scrollHeight, colLeft: 220, measured: 0 };
   host.getBoundingClientRect = () => rect(100, 50, 1000, 700);
   scroller.getBoundingClientRect = () => rect(100, 102, 1000, 560);
-  column.getBoundingClientRect = () => rect(220, 102, 760, 1000);
+  column.getBoundingClientRect = () => rect(layout.colLeft, 102, 760, 1000);
   dock.getBoundingClientRect = () => rect(100, layout.dockTop, 1000, 88);
   Object.defineProperty(scroller, 'scrollHeight', { get: () => layout.scrollHeight, configurable: true });
   Object.defineProperty(scroller, 'clientHeight', { value: 200, configurable: true });
   const writes = [];
   let top = 0;
   Object.defineProperty(scroller, 'scrollTop', { get: () => top, set: (v) => { writes.push(v); top = v; }, configurable: true });
-  const msg = (offset, i) => {
+  const rows = [];
+  const rowEls = new Map();
+  const cardEls = new Map();
+  const chat = { live: null, busy: false, clock: 0 };
+  /** One more sent message at `offset`, with its reply (`reply: null` for none; `over` goes on the reply row). */
+  const say = (offset, { text = null, reply = undefined, over = {} } = {}) => {
+    const n = rows.filter((r) => r.role === 'user').length;
+    const user = { id: `u${n}`, role: 'user', text: text === null ? `message ${n}` : text, blocks: [], status: null, createdAt: 't' };
     const el = column.appendChild(doc.createElement('div'));
-    const it = { kind: 'card', row: row(), block: { kind: 'card', id: `c${i}`, state: 'proposed', card: { type: 'model', summary: `change ${i}` } }, el, offset };
-    el.getBoundingClientRect = () => rect(220, 102 + it.offset - top, 760, 20);
-    return it;
+    const at = { offset };
+    el.getBoundingClientRect = () => { layout.measured += 1; return rect(220, 102 + at.offset - top, 760, 20); };
+    rowEls.set(user.id, el);
+    rows.push(user);
+    const answer = reply === null ? null : { id: `a${n}`, role: 'assistant', text: reply === undefined ? `reply ${n}` : reply, blocks: [], status: 'done', createdAt: 't', ...over };
+    if (answer) rows.push(answer);
+    return { user, answer, el, at };
   };
-  const list = items ? items({ doc, column, rect, top: () => top }) : offsets.map(msg);
+  /** A card block on `row`, with an element the panel would show it in. */
+  const addCard = (row, b, el = doc.createElement('div')) => { row.blocks.push(b); cardEls.set(b.id, column.appendChild(el)); return el; };
+  const said = offsets.map((o) => say(o));
   const rafQueue = [];
   const revealed = [];
-  const track = mountMomentTrack({ doc, win: window, host, scroller, column, dock, items: () => list,
-    reveal: (el) => revealed.push(el), when, now: () => 0, raf: (fn) => rafQueue.push(fn) });
+  const track = mountMomentTrack({ doc, win: window, host, scroller, column, dock, rows: () => rows, rowEl: (id) => rowEls.get(id) || null,
+    cardEl: (id) => cardEls.get(id) || null, live: () => chat.live, busy: () => chat.busy, reveal: (el) => revealed.push(el),
+    now: () => chat.clock, raf: (fn) => rafQueue.push(fn) });
+  track.el.getBoundingClientRect = () => rect(110, 102, 40, 560);
   const flush = () => { while (rafQueue.length) rafQueue.shift()(); };
-  const t = { window, doc, host, scroller, column, track, list, layout, observers, rafQueue, revealed, writes, flush,
-    scrollTo: (v) => { top = v; }, add: (offset) => { list.push(msg(offset, list.length)); },
+  const t = { window, doc, host, scroller, column, track, rows, rowEls, cardEls, chat, said, layout, observers, rafQueue, revealed, writes, flush, say, addCard,
+    repaint: () => { track.refresh(); flush(); },
+    scrollTo: (v) => { top = v; track.paintCurrent(); },
     ticks: () => [...track.el.querySelectorAll('button.chat-moment')],
+    names: () => [...track.el.querySelectorAll('button.chat-moment')].map((b) => b.getAttribute('aria-label')),
+    current: () => [...track.el.querySelectorAll('button.chat-moment')].findIndex((b) => b.getAttribute('aria-current') === 'true'),
+    stops: () => [...track.el.querySelectorAll('button.chat-moment')].map((b) => b.tabIndex),
+    near: () => [...track.el.querySelectorAll('button.chat-moment')].map((b) => b.dataset.near ?? null),
+    view: () => track.el.querySelector('.chat-moments-view'),
+    stack: () => track.el.querySelector('.chat-moments-stack'),
     card: () => track.el.querySelector('.chat-moment-card'),
-    over: (n) => n.dispatchEvent(new window.Event('pointerover', { bubbles: true })) };
+    part: (name) => track.el.querySelector(`.chat-moment-${name}`),
+    over: (n) => n.dispatchEvent(new window.Event('pointerover', { bubbles: true })),
+    leave: () => track.el.dispatchEvent(new window.Event('pointerleave')),
+    arrow: (k) => { const e = new window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }); doc.activeElement.dispatchEvent(e); return e; } };
   opened.push(t);
-  track.refresh();
-  flush();
+  t.repaint();
   return t;
 }
+const steps = (n, by = 100) => Array.from({ length: n }, (_, i) => i * by);
+const QUESTION_CARD = { kind: 'card', id: 'c1', state: 'proposed', card: { type: 'question', question: 'Which database?' } };
 
-test('the track: a labelled group in the host with a hairline, a hidden band, named ticks placed by offset, one card', () => {
+test('the track: a group named "Chat moments" at the left edge, one named tick per sent message, one card', () => {
   const t = rig();
-  assert.equal(t.track.el.parentNode, t.host);
-  assert.deepEqual([t.track.el.className, t.track.el.getAttribute('role'), t.track.el.getAttribute('aria-label'), t.track.el.hidden],
-    ['chat-moments', 'group', 'Chat moments', false]);
-  assert.ok(t.track.el.querySelector('.chat-moments-line'));
-  assert.equal(t.track.el.querySelector('.chat-moments-band').getAttribute('aria-hidden'), 'true');
-  assert.deepEqual([t.track.el.style.left, t.track.el.style.top, t.track.el.style.height], ['892px', '68px', '536px']);
+  const el = t.track.el;
+  assert.equal(el.parentNode, t.host);
+  assert.deepEqual([el.className, el.getAttribute('role'), el.getAttribute('aria-label'), el.hidden], ['chat-moments', 'group', 'Chat moments', false]);
+  assert.deepEqual([el.style.left, el.style.top, el.style.height], ['10px', '52px', '560px']);
+  assert.equal(t.view().parentNode, el);
+  assert.equal(t.stack().parentNode, t.view());
   const ticks = t.ticks();
-  assert.deepEqual(ticks.map((b) => b.getAttribute('aria-label')), ['change 0, Proposed', 'change 1, Proposed', 'change 2, Proposed']);
-  assert.deepEqual(ticks.map((b) => [b.type, b.dataset.tone, b.dataset.key]), [['button', 'wait', 'c:c0'], ['button', 'wait', 'c:c1'], ['button', 'wait', 'c:c2']]);
-  assert.deepEqual(ticks.map((b) => b.style.top), ['0px', `${Math.round(0.3 * 536)}px`, `${Math.round(0.9 * 536)}px`]);
-  const cards = t.track.el.querySelectorAll('.pp-pop.chat-moment-card');
+  assert.ok(ticks.every((b) => b.parentNode === t.stack()));
+  assert.deepEqual(t.names(), ['message 0', 'message 1', 'message 2'], 'a tick is named by its heading');
+  assert.deepEqual(ticks.map((b) => [b.type, b.dataset.key, b.dataset.tone ?? null]), [['button', 'm:u0', null], ['button', 'm:u1', null], ['button', 'm:u2', null]]);
+  assert.equal(t.stack().style.transform, 'translateY(262px)', 'three ticks, 12px apart, centred in 560px');
+  assert.ok(ticks.every((b) => !b.style.top), 'the stack is even: no tick is placed by its offset');
+  assert.equal(el.querySelector('.chat-moments-line, .chat-moments-band'), null, 'no hairline and no band');
+  const cards = el.querySelectorAll('.pp-pop.chat-moment-card');
   assert.equal(cards.length, 1);
+  assert.equal(cards[0].parentNode, el, 'a fixed box: never inside the clipped view or the shifted stack');
   assert.equal(cards[0].getAttribute('role'), 'tooltip');
   assert.equal(t.track.cardOpen(), false);
 });
 
-test('fewer than 2 anchors hides the track, and so does a narrow window', () => {
+test('fewer than 2 moments hides the track, and so does a narrow window or a column with no room on its left', () => {
   assert.equal(rig([0]).track.el.hidden, true);
   assert.equal(rig([]).track.el.hidden, true);
-  const t = rig([0, 300], { winWidth: 700 });
+  const t = rig([0, 300], { winWidth: 760 });
   assert.equal(t.track.el.hidden, true);
   assert.equal(t.track.step(1), false, 'a hidden track does not step');
   t.window.innerWidth = 1200;
-  t.track.refresh();
-  t.flush();
+  t.repaint();
   assert.equal(t.track.el.hidden, false);
+  t.layout.colLeft = 151;
+  t.repaint();
+  assert.equal(t.track.el.hidden, true, '51px left of the column');
+  t.layout.colLeft = 152;
+  t.repaint();
+  assert.equal(t.track.el.hidden, false);
+});
+
+test('a message whose row is not on the page has no tick', () => {
+  const t = rig([0, 300, 900]);
+  t.rowEls.delete('u1');
+  t.repaint();
+  assert.deepEqual(t.names(), ['message 0', 'message 2']);
+});
+
+test('a row nobody typed and a card posted out of turn add no tick', () => {
+  const t = rig([0, 300]);
+  t.rows.push({ id: 'e1', role: 'user', text: '[worca event] applied', blocks: [{ kind: 'notice', text: 'Applied', synthetic: true }], status: null },
+    { id: 'a9', role: 'assistant', text: 'Applied it.', blocks: [], status: 'done' }, { id: 's1', role: 'system', text: '', blocks: [], status: null });
+  t.repaint();
+  assert.deepEqual(t.names(), ['message 0', 'message 1']);
 });
 
 test('refresh coalesces to one frame', () => {
@@ -536,30 +459,95 @@ test('refresh coalesces to one frame', () => {
   assert.equal(t.rafQueue.length, 1);
 });
 
-test('hover keeps tick nodes, shows one card level with the tick and to its left; leaving hides it', () => {
+test('the current tick follows the scroll and is the tab stop', () => {
+  const t = rig([0, 300, 600, 900], { scrollHeight: 1100 });
+  assert.deepEqual([t.current(), t.stops()], [0, [0, -1, -1, -1]]);
+  t.scrollTo(230);
+  assert.deepEqual([t.current(), t.stops()], [1, [-1, 0, -1, -1]], 'the second message is 70px under the top of the view');
+  assert.equal(t.track.el.querySelectorAll('[aria-current]').length, 1);
+  t.scrollTo(219);
+  assert.equal(t.current(), 0);
+  t.scrollTo(900);
+  assert.deepEqual([t.current(), t.stops()], [3, [-1, -1, -1, 0]], 'the end of the chat: the last moment');
+  assert.deepEqual(t.writes, [], 'the track never writes scrollTop');
+});
+
+test('a scroll measures nothing: it uses the offsets the last repaint kept', () => {
+  const t = rig([0, 300, 600, 900], { scrollHeight: 1100 });
+  const before = t.layout.measured;
+  t.scrollTo(230); t.scrollTo(600); t.scrollTo(0);
+  assert.equal(t.layout.measured, before);
+  t.said[1].at.offset = 200;                                       // the transcript changed above it
+  t.scrollTo(130);
+  assert.equal(t.current(), 0, 'not seen until a repaint');
+  t.repaint();
+  assert.equal(t.current(), 1);
+});
+
+test('a tick click reveals its message row', () => {
   const t = rig();
-  const before = t.ticks();
-  before[1].getBoundingClientRect = () => rect(992, 300, 20, 10);
-  t.over(before[1]);
-  const card = t.card();
+  t.ticks()[2].click();
+  assert.deepEqual(t.revealed, [t.said[2].el]);
+  assert.deepEqual(t.writes, [], 'the panel does the scroll');
+});
+
+test('a jump holds its moment current for 900ms', () => {
+  const t = rig([0, 300, 600, 900], { scrollHeight: 1100 });
+  t.scrollTo(900);
+  assert.equal(t.current(), 3);
+  t.ticks()[1].click();
+  assert.equal(t.current(), 1, 'at once');
+  t.chat.clock = 100;
+  t.scrollTo(850);                                                  // the smooth scroll, on its way up
+  assert.equal(t.current(), 1);
+  t.chat.clock = 899;
+  t.scrollTo(900);
+  assert.equal(t.current(), 1);
+  t.chat.clock = 900;
+  t.scrollTo(900);
+  assert.equal(t.current(), 3, 'the scroll rules again');
+});
+
+test('pointing at a tick grows its neighbours and opens the card', () => {
+  const t = rig(steps(7), { scrollHeight: 1100 });
+  const ticks = t.ticks();
+  ticks[2].getBoundingClientRect = () => rect(110, 300, 40, 12);
+  t.over(ticks[2]);
+  assert.deepEqual(t.near(), ['2', '1', '0', '1', '2', null, null]);
   assert.equal(t.track.cardOpen(), true);
-  assert.ok(card.classList.contains('is-open'));
-  assert.equal(card.querySelector('.chat-moment-name').textContent, 'change 1');
-  assert.equal(card.querySelector('.chat-moment-line').textContent, 'Proposed');
-  assert.equal(card.querySelector('.status-dot'), null, 'a proposal has no state mark');
-  assert.deepEqual([card.style.left, card.style.top], ['984px', '305px'], 'jsdom gives the card no box of its own');
-  t.over(before[2]);
-  assert.equal(card.querySelector('.chat-moment-name').textContent, 'change 2');
-  assert.deepEqual(t.ticks(), before, 'the same nodes');
-  assert.ok(t.ticks().every((n, i) => n === before[i]));
-  t.track.el.dispatchEvent(new t.window.Event('pointerleave'));
+  assert.ok(t.card().classList.contains('is-open'));
+  assert.equal(t.part('title').textContent, 'message 2');
+  assert.equal(t.part('desc').textContent, 'reply 2');
+  assert.deepEqual([t.part('desc').hidden, t.part('status').hidden], [false, true], 'no card in the turn: no status line');
+  assert.deepEqual([t.card().style.left, t.card().style.top], ['156px', '306px'], '46px right of the track\'s left edge, centred on the tick (jsdom gives the card no height)');
+  t.over(ticks[5]);
+  assert.deepEqual(t.near(), [null, null, null, '2', '1', '0', '1']);
+  assert.equal(t.part('title').textContent, 'message 5');
+  assert.ok(t.ticks().every((n, i) => n === ticks[i]), 'the same buttons');
+  t.leave();
   assert.equal(t.track.cardOpen(), false);
+  assert.equal(t.card().classList.contains('is-open'), false);
+  assert.deepEqual(t.near(), [null, null, null, null, null, null, null]);
+});
+
+test('the card stays 8px inside the window', () => {
+  const t = rig();
+  const tick = t.ticks()[0];
+  Object.defineProperty(t.card(), 'offsetHeight', { value: 100, configurable: true });
+  tick.getBoundingClientRect = () => rect(110, 20, 40, 12);
+  t.over(tick);
+  assert.equal(t.card().style.top, '8px');
+  t.leave();
+  tick.getBoundingClientRect = () => rect(110, 780, 40, 12);
+  t.over(tick);
+  assert.equal(t.card().style.top, '692px', '800 - 100 - 8');
 });
 
 test('focus shows the card, focusout hides it; Esc dismisses the card once', () => {
   const t = rig();
   t.ticks()[0].focus();
   assert.equal(t.track.cardOpen(), true);
+  assert.deepEqual(t.near(), ['0', '1', '2']);
   t.ticks()[0].blur();
   assert.equal(t.track.cardOpen(), false);
   t.over(t.ticks()[0]);
@@ -568,113 +556,208 @@ test('focus shows the card, focusout hides it; Esc dismisses the card once', () 
   assert.equal(t.track.dismiss(), false);
 });
 
-test('the card shows the state mark and reads the line again when it opens', () => {
-  const t = rig([], { items: ({ doc, column, rect: r }) => [0, 500].map((offset, i) => {
-    const el = column.appendChild(doc.createElement('div'));
-    el.innerHTML = '<div class="run-status" data-state="working" data-text="Working · Plan"></div>';
-    el.getBoundingClientRect = () => r(220, 102 + offset, 760, 20);
-    return { kind: 'card', row: row(), block: { kind: 'card', id: `c${i}`, state: 'tracked', card: { type: 'progress', title: `run ${i}` } }, el };
-  }) });
-  t.list[0].el.firstChild.dataset.text = 'Working · Review';
+test('the card\'s status line names the waiting card and the tick is amber', () => {
+  const t = rig();
+  t.addCard(t.said[1].answer, QUESTION_CARD);
+  t.repaint();
+  assert.deepEqual(t.ticks().map((b) => b.dataset.tone ?? null), [null, 'wait', null]);
+  assert.deepEqual(t.names(), ['message 0', 'message 1, Waiting for you', 'message 2'], 'colour is never the only signal');
+  t.over(t.ticks()[1]);
+  assert.equal(t.part('status').hidden, false);
+  assert.equal(t.part('status').textContent, 'Which database? · Waiting for you');
+  assert.equal(t.part('status').querySelector('.status-dot').dataset.state, 'needs-you');
   t.over(t.ticks()[0]);
-  assert.equal(t.card().querySelector('.chat-moment-line').textContent, 'Working · Review');
-  assert.equal(t.card().querySelector('.status-dot').dataset.state, 'working');
-  assert.equal(t.ticks()[0].getAttribute('aria-label'), 'run 0, Working · Review');
+  assert.equal(t.part('status').hidden, true);
+  assert.equal(t.part('status').textContent, '');
 });
 
-test('a tick click reveals its element', () => {
+test('a card that is done adds its line and leaves the tick its colour; a run card reads its live state', () => {
   const t = rig();
-  t.ticks()[2].click();
-  assert.deepEqual(t.revealed, [t.list[2].el]);
-  assert.deepEqual(t.writes, [], 'the track never writes scrollTop');
+  const el = t.addCard(t.said[0].answer, { kind: 'card', id: 'r1', state: 'tracked', card: { type: 'progress', title: 'Paginate the search endpoint' } });
+  el.innerHTML = '<div class="run-status" data-state="working" data-text="Working · Plan"></div>';
+  t.repaint();
+  assert.deepEqual([t.ticks()[0].dataset.tone ?? null, t.names()[0]], [null, 'message 0']);
+  el.firstChild.dataset.state = 'ready';
+  el.firstChild.dataset.text = 'Ready';
+  t.over(t.ticks()[0]);
+  assert.equal(t.part('status').textContent, 'Paginate the search endpoint · Ready');
+  assert.equal(t.part('status').querySelector('.status-dot').dataset.state, 'ready');
 });
 
-test('roving tabindex: one tab stop, nearest the middle of the view; the arrows move between ticks', () => {
-  const t = rig([0, 300, 900]);
-  const stops = () => t.ticks().map((b) => b.tabIndex);
-  assert.deepEqual(stops(), [0, -1, -1]);
-  t.scrollTo(250);
-  t.track.paintBand();
-  assert.deepEqual(stops(), [-1, 0, -1]);
-  t.ticks()[1].focus();
-  const arrow = (k) => { const e = new t.window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }); t.doc.activeElement.dispatchEvent(e); return e; };
-  assert.equal(arrow('ArrowDown').defaultPrevented, true);
-  assert.equal(t.doc.activeElement, t.ticks()[2]);
-  assert.deepEqual(stops(), [-1, -1, 0]);
-  arrow('ArrowDown');
-  assert.equal(t.doc.activeElement, t.ticks()[2], 'stops at the end');
-  arrow('ArrowUp'); arrow('ArrowUp');
-  assert.equal(t.doc.activeElement, t.ticks()[0]);
-  t.scrollTo(800);
-  t.track.paintBand();
-  assert.deepEqual(stops(), [0, -1, -1], 'the focused tick keeps the tab stop');
+test('a failed reply: a red tick named Failed, the error words as the description', () => {
+  const t = rig([0, 300]);
+  Object.assign(t.said[1].answer, { text: '', status: 'error', blocks: [{ kind: 'notice', text: 'The endpoint was unreachable.', errorClass: 'network' }] });
+  t.repaint();
+  assert.equal(t.ticks()[1].dataset.tone, 'fail');
+  assert.equal(t.names()[1], 'message 1, Failed');
+  t.over(t.ticks()[1]);
+  assert.equal(t.part('desc').textContent, 'The endpoint was unreachable.');
+  assert.equal(t.part('status').textContent, 'Failed');
+  assert.equal(t.part('status').querySelector('.status-dot').dataset.state, 'failed');
 });
 
-test('scroll moves only the band', () => {
+test('a turn with no reply text shows no description line', () => {
+  const t = rig([0, 300]);
+  t.said[0].answer.text = '';
+  t.repaint();
+  t.over(t.ticks()[0]);
+  assert.deepEqual([t.part('desc').hidden, t.part('desc').textContent], [true, '']);
+});
+
+/** The reply of message `i` counts every read of its text. */
+function countReads(t, i) {
+  const count = { n: 0 };
+  const row = { ...t.said[i].answer };
+  Object.defineProperty(row, 'text', { get() { count.n += 1; return 'counted reply'; }, enumerable: true, configurable: true });
+  t.rows[t.rows.indexOf(t.said[i].answer)] = row;
+  t.said[i].answer = row;
+  return count;
+}
+
+test('a repaint reads no reply text', () => {
   const t = rig();
-  const band = () => t.track.el.querySelector('.chat-moments-band').style;
-  const before = t.ticks();
-  const html = before.map((b) => `${b.style.top}|${b.getAttribute('aria-label')}`);
-  assert.equal(band().top, '0px');
-  t.scrollTo(500);
-  t.track.paintBand();
-  assert.equal(band().top, '268px');
-  assert.equal(band().height, '107.2px');
-  assert.ok(t.ticks().every((n, i) => n === before[i]));
-  assert.deepEqual(t.ticks().map((b) => `${b.style.top}|${b.getAttribute('aria-label')}`), html);
+  const reads = countReads(t, 1);
+  for (let i = 0; i < 10; i += 1) t.repaint();
+  t.scrollTo(100);
+  assert.equal(reads.n, 0);
+  t.over(t.ticks()[1]);
+  assert.ok(reads.n >= 1, 'the card reads it when it opens');
+  assert.equal(t.part('desc').textContent, 'counted reply');
+});
+
+test('an open card reads its reply again only when its turn changed', () => {
+  const t = rig();
+  const reads = countReads(t, 1);
+  t.repaint();
+  t.over(t.ticks()[1]);
+  const opened1 = reads.n;
+  assert.ok(opened1 >= 1);
+  for (let i = 0; i < 5; i += 1) t.repaint();
+  assert.equal(reads.n, opened1, 'nothing changed: nothing read');
+  const at = t.rows.indexOf(t.said[1].answer);
+  t.rows[at] = { ...t.said[1].answer, text: 'a new reply' };          // the model replaces a row it updates
+  t.repaint();
+  assert.equal(t.part('desc').textContent, 'a new reply');
+});
+
+test('a streamed reply fills the open card', () => {
+  const t = rig([0, 300]);
+  const last = t.say(600, { reply: '', over: { status: 'streaming' } });
+  t.chat.live = { messageId: last.answer.id, text: '' };
+  t.chat.busy = true;
+  t.repaint();
+  assert.equal(t.ticks().length, 3, 'the tick is there when the message is');
+  t.over(t.ticks()[2]);
+  assert.equal(t.part('desc').textContent, 'Working…');
+  t.chat.live.text = 'Here it **comes**';
+  t.repaint();
+  assert.equal(t.part('desc').textContent, 'Here it comes');
+  t.chat.live.text += ', more of it';
+  t.repaint();
+  assert.equal(t.part('desc').textContent, 'Here it comes, more of it');
+});
+
+test('a long chat shifts the stack around the current tick and fades the far ends', () => {
+  const t = rig(steps(100), { scrollHeight: 10100 });
+  const y = () => t.stack().style.transform;
+  assert.deepEqual([t.current(), y(), t.view().dataset.more], [0, 'translateY(0px)', 'below']);
+  t.scrollTo(5000);
+  assert.deepEqual([t.current(), y(), t.view().dataset.more], [50, 'translateY(-326px)', 'above below'], '280 - (50 × 12 + 6)');
+  t.scrollTo(9900);
+  assert.deepEqual([t.current(), y(), t.view().dataset.more], [99, 'translateY(-640px)', 'above'], 'the last tick at the bottom edge');
+  const short = rig();
+  assert.equal(short.view().hasAttribute('data-more'), false, 'a stack that fits fades nowhere');
+});
+
+test('the shift holds still under the pointer', () => {
+  const t = rig(steps(100), { scrollHeight: 10100 });
+  t.scrollTo(5000);
+  t.over(t.ticks()[48]);
+  t.scrollTo(8000);
+  assert.equal(t.current(), 80, 'the dark tick still follows the scroll');
+  assert.equal(t.stack().style.transform, 'translateY(-326px)', 'the ticks stay under the pointer');
+  t.repaint();
+  assert.equal(t.stack().style.transform, 'translateY(-326px)');
+  t.leave();
+  assert.equal(t.stack().style.transform, 'translateY(-640px)', '280 - (80 × 12 + 6) is past the end: the last tick at the bottom edge');
+});
+
+test('an arrow key moves focus, the card and the shift', () => {
+  const t = rig(steps(100), { scrollHeight: 10100 });
+  t.ticks()[0].focus();
+  assert.equal(t.part('title').textContent, 'message 0');
+  assert.equal(t.arrow('ArrowDown').defaultPrevented, true);
+  assert.equal(t.doc.activeElement, t.ticks()[1]);
+  assert.equal(t.part('title').textContent, 'message 1');
+  assert.deepEqual(t.stops().slice(0, 3), [-1, 0, -1], 'the focused tick is the tab stop');
+  for (let i = 0; i < 39; i += 1) t.arrow('ArrowDown');
+  assert.equal(t.doc.activeElement, t.ticks()[40]);
+  assert.equal(t.stack().style.transform, 'translateY(-206px)', '280 - (40 × 12 + 6): the focused tick in the middle');
+  assert.equal(t.current(), 0, 'the view did not move');
+  t.arrow('ArrowUp');
+  assert.equal(t.doc.activeElement, t.ticks()[39]);
+  t.ticks()[0].focus();
+  t.arrow('ArrowUp');
+  assert.equal(t.doc.activeElement, t.ticks()[0], 'stops at the first');
+  t.ticks()[99].focus();
+  t.arrow('ArrowDown');
+  assert.equal(t.doc.activeElement, t.ticks()[99], 'stops at the last');
   assert.deepEqual(t.writes, []);
 });
 
-test('ticks change only when the signature does, keyed: a kept anchor keeps its node, its focus and its card', () => {
+test('ticks are keyed: a kept moment keeps its button, its focus and its card', () => {
   const t = rig();
   const before = t.ticks();
-  t.track.refresh(); t.flush();
-  assert.ok(t.ticks().every((n, i) => n === before[i]), 'same signature, same nodes');
+  t.repaint();
+  assert.ok(t.ticks().every((n, i) => n === before[i]), 'nothing changed: the same buttons');
   before[1].focus();
-  t.add(950);
+  t.say(950);
   t.layout.scrollHeight = 2000;
-  t.track.refresh(); t.flush();
+  t.repaint();
   const after = t.ticks();
   assert.equal(after.length, 4);
   assert.ok(before.every((n, i) => after[i] === n));
-  assert.equal(after[1].style.top, `${Math.round(0.15 * 536)}px`);
   assert.equal(t.doc.activeElement, after[1]);
   assert.equal(t.track.cardOpen(), true);
-  t.list.splice(1, 1);
-  t.track.refresh(); t.flush();
+  assert.equal(t.part('title').textContent, 'message 1');
+  t.rows.splice(t.rows.indexOf(t.said[1].user), 2);                 // the message and its reply are gone
+  t.repaint();
   assert.deepEqual(t.ticks(), [after[0], after[2], after[3]]);
-  assert.equal(t.track.cardOpen(), false, 'the card goes with its anchor');
+  assert.equal(t.track.cardOpen(), false, 'the card goes with its moment');
 });
 
-test('step jumps to the next and previous anchor from the view, and from the last jump', () => {
+test('step goes to the next and previous moment from the 80px line, and from the last jump', () => {
   const t = rig([0, 40, 600, 900]);
-  assert.equal(t.track.step(-1), true);
-  assert.equal(t.revealed.at(-1), t.list[1].el, 'the last one above the middle (100)');
-  assert.equal(t.track.step(-1), true);
-  assert.equal(t.revealed.at(-1), t.list[0].el, 'from the last jump, still on screen');
-  assert.equal(t.track.step(-1), false);
   assert.equal(t.track.step(1), true);
-  assert.equal(t.revealed.at(-1), t.list[1].el);
+  assert.equal(t.revealed.at(-1), t.said[2].el, 'the first message under the line (80)');
+  assert.equal(t.track.step(-1), true);
+  assert.equal(t.revealed.at(-1), t.said[1].el, 'the view did not move: the last one above the line');
+  assert.equal(t.track.step(-1), true);
+  assert.equal(t.revealed.at(-1), t.said[0].el, 'from the last jump, still on screen');
+  assert.equal(t.track.step(-1), false, 'nothing before the first');
+  assert.equal(t.track.step(1), true);
+  assert.equal(t.revealed.at(-1), t.said[1].el);
   assert.deepEqual(t.writes, []);
 });
 
-test('a data-state change or a host resize refreshes the ticks', async () => {
+test('a data-state change or a host resize refreshes', async () => {
   const t = rig();
   const ro = t.observers[0];
   assert.deepEqual(ro.targets, [t.host, t.scroller, t.column]);
-  const dot = t.list[0].el.appendChild(t.doc.createElement('span'));
+  const el = t.addCard(t.said[0].answer, QUESTION_CARD);
   await new Promise((r) => setTimeout(r, 0));
   t.flush();
-  dot.setAttribute('data-state', 'failed');
+  assert.equal(t.ticks()[0].dataset.tone, 'wait', 'a new card: the MutationObserver asked for a refresh');
+  t.said[0].answer.blocks[0] = { ...QUESTION_CARD, state: 'answered' };
+  el.setAttribute('data-state', 'answered');
   await new Promise((r) => setTimeout(r, 0));
-  assert.equal(t.rafQueue.length, 1, 'the MutationObserver asked for a refresh');
-  t.list[0].offset = 100;
+  assert.equal(t.rafQueue.length, 1, 'a data-state change asks for one too');
   t.flush();
-  assert.equal(t.ticks()[0].style.top, '54px');
-  t.list[0].offset = 200;
+  assert.equal(t.ticks()[0].dataset.tone ?? null, null);
+  t.layout.dockTop = 462;
   ro.cb([]);
   t.flush();
-  assert.equal(t.ticks()[0].style.top, '107px', 'the ResizeObserver asked for a refresh');
+  assert.equal(t.track.el.style.height, '360px', 'the ResizeObserver asked for a refresh');
 });
 
 test('destroy removes the track and disconnects both observers', async () => {
@@ -693,9 +776,24 @@ test('mounts without ResizeObserver or MutationObserver', () => {
   const doc = window.document;
   const div = () => doc.body.appendChild(doc.createElement('div'));
   const track = mountMomentTrack({ doc, win: { innerWidth: 1200 }, host: div(), scroller: div(), column: div(), dock: div(),
-    items: () => [], reveal() {}, when, now: () => 0, raf: (fn) => fn() });
+    rows: () => [], rowEl: () => null, cardEl: () => null, live: () => null, busy: () => false, reveal() {}, now: () => 0, raf: (fn) => fn() });
   track.refresh();
   assert.equal(track.el.hidden, true);
   track.destroy();
   window.close();
+});
+
+test('message text is never markup', () => {
+  const t = rig([0, 300]);
+  t.said[0].user.text = '<img src=x onerror=alert(1)>';
+  t.said[0].answer.text = '<b>bold</b> <script>alert(2)</script>';
+  t.addCard(t.said[0].answer, { kind: 'card', id: 'c9', state: 'proposed', card: { type: 'model', summary: '<i>sneaky</i>' } });
+  t.rows[0] = { ...t.said[0].user };                                 // a new row object, as the model makes one
+  t.repaint();
+  t.over(t.ticks()[0]);
+  assert.equal(t.card().querySelector('img, b, i, script'), null);
+  assert.equal(t.part('title').textContent, '<img src=x onerror=alert(1)>');
+  assert.equal(t.part('desc').textContent, '<b>bold</b> <script>alert(2)</script>');
+  assert.equal(t.part('status').textContent, '<i>sneaky</i> · Waiting for you');
+  assert.equal(t.names()[0], '<img src=x onerror=alert(1)>, Waiting for you');
 });

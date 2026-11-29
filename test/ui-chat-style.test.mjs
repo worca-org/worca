@@ -224,53 +224,85 @@ test('the transcript\'s scrollport ends at the dock\'s top edge: its track never
 });
 
 // ---- the moment track (chat/chat-moments.css) -----------------------------------------------------------------------
-const anchors = readFileSync(new URL('../ui/public/chat/chat-moments.css', import.meta.url), 'utf8');
+const moments = readFileSync(new URL('../ui/public/chat/chat-moments.css', import.meta.url), 'utf8');
 const has = (selector, ...declarations) => {
   const body = ruleBody(selector);
   assert.ok(body !== null, `${selector} has a rule`);
   for (const d of declarations) assert.ok(`;${body.trim()}`.includes(`;${d};`), `${selector} { ${d} } in ${body}`);
 };
+const after = (...needles) => needles.map((n) => { const at = moments.indexOf(n); assert.ok(at >= 0, n); return at; })
+  .every((at, i, all) => i === 0 || at > all[i - 1]);
 
-test('chat anchors use the agreed tokens and no blue, violet, peach or green', () => {
-  has('.chat-moments', 'position:absolute', 'width:20px');
+test('chat moments: an even stack of ticks that show at rest; the bar is 12, 16, 22 or 30px wide', () => {
+  has('.chat-moments', 'position:absolute', 'width:40px', 'pointer-events:none');
   has('.chat-moments[hidden]', 'display:none');
-  has('.chat-moments-line', 'width:1px', 'background:var(--line-2)');
-  has('.chat-moments-band', 'width:3px', 'background:var(--ink-3)', 'opacity:.5');
-  has('.chat-moment', 'height:10px', 'opacity:0', 'transition:opacity .12s', 'background:transparent');
-  assert.match(anchors, /\.chat-moments:hover \.chat-moment,\s*\.chat-moments:focus-within \.chat-moment\{opacity:1;\}/);
-  has('.chat-moment::before', 'width:14px', 'height:2px');
-  for (const [tone, token] of [['wait', '--amber'], ['fail', '--red'], ['ok', '--ink'], ['other', '--ink-2']]) {
-    has(`.chat-moment[data-tone="${tone}"]::before`, `background:var(${token})`);
-  }
-  assert.match(anchors, /\.chat-moment:hover::before,\s*\.chat-moment:focus-visible::before\{width:20px;\}/);
-  assert.doesNotMatch(anchors, /data-tone="you"/, 'your messages have no tick');
-  assert.doesNotMatch(anchors, /--(?:blue|violet|peach|green)/);
+  has('.chat-moments-view', 'position:absolute', 'inset:0', 'overflow:hidden');
+  has('.chat-moments-stack', 'display:flex', 'flex-direction:column', 'pointer-events:auto');
+  has('.chat-moment', 'flex:none', 'width:40px', 'height:12px', 'padding:0', 'border:0', 'background:transparent');
+  has('.chat-moment::before', 'width:12px', 'height:2px', 'border-radius:var(--r-xs)', 'background:var(--ink-3)', 'transition:width .12s ease-out');
+  has('.chat-moment[data-near="2"]::before', 'width:16px');
+  assert.match(moments, /\n\.chat-moment\[aria-current="true"\]::before,\.chat-moment\[data-near="1"\]::before\{width:22px;\}/);
+  assert.match(moments, /\n\.chat-moment\[data-near="0"\]::before,\.chat-moment:focus-visible::before\{width:30px;\}/);
+  assert.ok(after('[data-near="2"]::before{width:16px;}', '::before{width:22px;}', '::before{width:30px;}'),
+    'later rules win: the current tick is never under 22px, the pointed one is the longest');
+  assert.doesNotMatch(moments, /chat-moments-(?:line|band|ticks)/, 'no hairline, no band, no ticks placed by offset');
+  assert.doesNotMatch(moments, /opacity:0/, 'nothing is hidden at rest');
+  assert.doesNotMatch(moments, /\.chat-moment\{[^}]*\btop:/, 'no tick is placed by an offset');
 });
 
-test('chat anchors: the card is the .pp-pop chrome, capped at 260px and display:none at rest; the jump ring fades', () => {
-  has('.chat-moment-card', 'display:none', 'width:auto', 'max-width:260px');
+test('chat moments: colours are tokens: --ink-3 at rest, --ink current or pointed, --amber waiting, --red failed', () => {
+  assert.match(moments, /\n\.chat-moment\[aria-current="true"\]::before,\.chat-moment\[data-near="0"\]::before,\.chat-moment:focus-visible::before\{background:var\(--ink\);\}/);
+  has('.chat-moment[data-tone="wait"]::before', 'background:var(--amber)');
+  has('.chat-moment[data-tone="fail"]::before', 'background:var(--red)');
+  assert.ok(after('::before{background:var(--ink);}', '[data-tone="wait"]::before{', '[data-tone="fail"]::before{'), 'amber and red win over current and pointed');
+  assert.doesNotMatch(moments, /data-tone="(?:ok|other|you)"/, 'a tick has a tone only when its turn waits or failed');
+  assert.doesNotMatch(moments, /#[0-9a-fA-F]{3,8}\b/, 'no hex colour');
+  assert.doesNotMatch(moments, /\brgba?\(|\bhsla?\(/, 'no colour function');
+  assert.doesNotMatch(moments, /--(?:blue|violet|peach|green)/);
+});
+
+test('chat moments: where more ticks lie beyond, the stack fades over 52px at that end', () => {
+  const fade = (sel) => { const body = ruleBody(sel); assert.ok(body !== null, sel); return body; };
+  assert.match(fade('.chat-moments-view[data-more="above"]'), /(?:^|;)\s*mask-image:linear-gradient\(to bottom,transparent,var\(--ink\) 52px\);/);
+  assert.match(fade('.chat-moments-view[data-more="below"]'), /(?:^|;)\s*mask-image:linear-gradient\(to top,transparent,var\(--ink\) 52px\);/);
+  assert.match(fade('.chat-moments-view[data-more="above below"]'), /(?:^|;)\s*mask-image:linear-gradient\(to bottom,transparent,var\(--ink\) 52px,var\(--ink\) calc\(100% - 52px\),transparent\);/);
+  for (const sel of ['above', 'below', 'above below']) assert.match(fade(`.chat-moments-view[data-more="${sel}"]`), /-webkit-mask-image:/, sel);
+});
+
+test('chat moments: the card is the .pp-pop chrome, 320px wide and display:none at rest; three lines of the reply', () => {
+  has('.chat-moment-card', 'display:none', 'gap:4px', 'width:320px', 'padding:10px 14px 12px', 'pointer-events:none');
   has('.chat-moment-card.is-open', 'display:flex');
-  has('.chat-moment-name', 'font:600 13px var(--sans)', 'text-overflow:ellipsis', 'overflow:hidden', 'white-space:nowrap');
-  has('.chat-moment-line', 'font:400 12px var(--sans)', 'color:var(--ink-2)');
+  has('.chat-moment-title', 'font:600 13px/1.5 var(--sans)', 'text-overflow:ellipsis', 'overflow:hidden', 'white-space:nowrap');
+  has('.chat-moment-desc', 'display:-webkit-box', '-webkit-box-orient:vertical', '-webkit-line-clamp:3', 'overflow:hidden', 'font:400 12px/1.55 var(--sans)', 'color:var(--ink-2)');
+  has('.chat-moment-status', 'display:flex', 'align-items:center', 'gap:8px', 'font:400 12px/1.5 var(--sans)', 'color:var(--ink-2)');
+  has('.chat-moment-status-text', 'text-overflow:ellipsis', 'overflow:hidden', 'white-space:nowrap');
+  assert.match(moments, /\n\.chat-moment-desc\[hidden\],\.chat-moment-status\[hidden\]\{display:none;\}/, 'a line with nothing to say is not laid out');
+  assert.ok(after('.chat-moment-desc{', '.chat-moment-desc[hidden],'), 'the hidden rule outranks the clamp\'s display');
   const at = css.indexOf('.chat-moment-card{');
   assert.ok(at > css.indexOf('.pp-pop{'), 'the card rules come after the chrome they narrow');
-  has('.chat-convo .ask-msg .chat-moment-hit', 'box-shadow:0 0 0 2px var(--line-2)', 'animation:chat-moment-hit 1.2s ease-in forwards');
-  assert.match(anchors, /@keyframes chat-moment-hit\{from\{box-shadow:0 0 0 2px var\(--line-2\);\}to\{box-shadow:0 0 0 2px transparent;\}\}/);
-  assert.ok(css.indexOf('.chat-convo .ask-msg .chat-moment-hit') > css.indexOf('.chat-convo .ask-msg .ask-card{animation:none;}'), 'the ring plays on a card too');
 });
 
-test('chat anchors: gone at 760px and below, still under reduced motion, and kept out of the extension\'s slices', () => {
-  assert.match(anchors, /@media \(max-width:760px\)\{\s*\.chat-moments\{display:none;\}\s*\}/);
-  const still = anchors.slice(anchors.indexOf('@media (prefers-reduced-motion:reduce)'));
-  assert.match(still, /\.chat-moment\{transition:none;\}/);
-  assert.match(still, /\.chat-moment-card,\s*\.chat-convo \.ask-msg \.chat-moment-hit\{animation:none;\}/);
+test('chat moments: a jump lands the message 24px under the top and rings it for 1.4s', () => {
+  assert.equal(ruleBody('.chat-convo .ask-msg-user'), 'scroll-margin-top:24px;');
+  assert.match(moments, /\n\.chat-convo \.ask-msg \.chat-moment-hit,\.chat-convo \.ask-msg\.chat-moment-hit\{box-shadow:0 0 0 2px var\(--ink-3\);animation:chat-moment-hit 1\.4s ease-in forwards;\}/);
+  assert.match(moments, /@keyframes chat-moment-hit\{from\{box-shadow:0 0 0 2px var\(--ink-3\);\}to\{box-shadow:0 0 0 2px transparent;\}\}/);
+  assert.ok(css.indexOf('.chat-convo .ask-msg .chat-moment-hit') > css.indexOf('.chat-convo .ask-msg .ask-card{animation:none;}'), 'the ring outranks the chat\'s no-animation rule');
+});
+
+test('chat moments: gone at 760px and below, still under reduced motion, and kept out of the extension\'s slices', () => {
+  assert.match(moments, /@media \(max-width:760px\)\{\s*\.chat-moments\{display:none;\}\s*\}/);
+  const still = moments.slice(moments.indexOf('@media (prefers-reduced-motion:reduce)'));
+  assert.match(still, /\.chat-moment::before\{transition:none;\}/);
+  assert.match(still, /\.chat-moment-card,\.chat-convo \.ask-msg \.chat-moment-hit,\.chat-convo \.ask-msg\.chat-moment-hit\{animation:none;\}/);
+  const moving = moments.slice(0, moments.indexOf('@media (prefers-reduced-motion:reduce)')).match(/(?:transition|animation):[^;]+;/g);
+  assert.deepEqual(moving, ['transition:width .12s ease-out;', 'animation:chat-moment-hit 1.4s ease-in forwards;'], 'every motion the part adds has its still rule');
   const list = JSON.parse(readFileSync(new URL('../ui/public/parts.json', import.meta.url), 'utf8')).css;
   assert.ok(list.indexOf('chat/chat-moments.css') > list.indexOf('chat/chat-home.css'), 'after pinpoint, outside the extension\'s marker slice');
   assert.equal(list.indexOf('design/design.css'), list.indexOf('chat/chat-moments.css') + 1, 'at the end of the block before Design: its header splits no other block');
 });
 
-test('chat anchors: the part opens with a section header, so the block before it ends there', () => {
-  assert.match(anchors, /^\/\* -{3,} [^\n]*? -{3,} \*\/\n/);
+test('chat moments: the part opens with a section header, so the block before it ends there', () => {
+  assert.match(moments, /^\/\* -{3,} [^\n]*? -{3,} \*\/\n/);
 });
 
 test('design-system.md has a Chat moments entry', () => {
