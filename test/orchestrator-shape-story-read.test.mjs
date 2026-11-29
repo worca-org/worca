@@ -5,6 +5,7 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -13,6 +14,8 @@ import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { setTotalCostLimitUsd } from '../src/core/settings.mjs';
+// A namespace read, so a missing new export (claimStoryIntro) fails only its own tests.
+import * as SETTINGS from '../src/core/settings.mjs';
 import { recordCostDelta } from '../src/core/cost-budget.mjs';
 import { _setGuideCheckForTest, allowGuideCall, quotePromptText } from '../src/core/prompt-check/grade.mjs';
 import { GUIDE_CHECK_IDS, GUIDE_CHECK_LABELS } from '../src/shared/prompt-check/assessment.mjs';
@@ -31,12 +34,26 @@ before(async () => {
   process.env.WORCA_FLAGS = 'shaperSmallRuns';
   delete process.env.WORCA_MOCK;
   delete process.env.ORCH_MOCK;
+  // The default starter has had their once-only sentence, so the stories below carry no `intro`, whatever the order.
+  seedPerson('ana', { storyIntroSeen: true });
 });
 afterEach(() => _setGuideCheckForTest(null));
 after(async () => {
   for (const k of ENV) { if (prevEnv[k] === undefined) delete process.env[k]; else process.env[k] = prevEnv[k]; }
   await rm(sandboxHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
+
+/** The sandbox settings.json: a person's answerer record, read and seeded (merged over what the file holds). */
+function settingsPath() { return join(sandboxHome, '.worca-cc', 'settings.json'); }
+function storedSettings() {
+  try { return JSON.parse(readFileSync(settingsPath(), 'utf8')); } catch { return {}; }
+}
+function personRecord(key) { return storedSettings().answererProfiles?.[key]; }
+function seedPerson(key, record) {
+  const now = storedSettings();
+  mkdirSync(join(sandboxHome, '.worca-cc'), { recursive: true });
+  writeFileSync(settingsPath(), JSON.stringify({ ...now, answererProfiles: { ...now.answererProfiles, [key]: record } }));
+}
 
 const MODEL = 'claude-sonnet-5-5';
 const pickModel = () => ({ model: MODEL });
@@ -348,4 +365,100 @@ test('R-arch-9 / R-qa-12: the engine reads with the 10 s limit; a read that time
   assert.deepEqual(limits, [10_000]);
   noStory(h);
   assertQuiet(h, 'Refiner: no story (timeout)');
+});
+
+// ── The once-only sentence: claimed for a person when their first story is stored (`intro: true` on that story) ──────
+// The claim is kept per process, so each test below uses its own person.
+const claim = (person) => {
+  assert.equal(typeof SETTINGS.claimStoryIntro, 'function', 'settings.mjs exports claimStoryIntro');
+  return SETTINGS.claimStoryIntro(person);
+};
+
+test('R-ux-5: claimStoryIntro is true once per person, and writes storyIntroSeen beside the record\'s other keys', async () => {
+  seedPerson('dana', { lead: 'qa', guideOn: false });
+  assert.equal(await claim('Dana'), true);
+  assert.equal(await claim('dana'), false);
+  assert.equal(await claim('  DANA '), false, 'one person, however the name is written');
+  assert.equal(await claim('eli'), true, 'another person has their own');
+  assert.deepEqual(personRecord('dana'), { lead: 'qa', guideOn: false, storyIntroSeen: true });
+  assert.deepEqual(personRecord('eli'), { storyIntroSeen: true });
+  assert.deepEqual(SETTINGS.guidePrefsFor('dana'), { on: false, offerSeen: false, rowsOpen: false }, 'the Refiner prefs are as before');
+});
+
+test('R-ux-5: a person whose record already holds the mark gets false, and the record is left as it was', async () => {
+  seedPerson('finn', { storyIntroSeen: true, lead: 'ux' });
+  assert.equal(await claim('finn'), false);
+  assert.deepEqual(personRecord('finn'), { storyIntroSeen: true, lead: 'ux' });
+});
+
+test('R-ux-5: two claims at once for one person give exactly one true; two people at once each keep their mark', async () => {
+  const same = await Promise.all([claim('gail'), claim('Gail')]);
+  assert.deepEqual([...same].sort(), [false, true]);
+  assert.deepEqual(await Promise.all([claim('hugo'), claim('iris')]), [true, true]);
+  assert.deepEqual([personRecord('hugo'), personRecord('iris')], [{ storyIntroSeen: true }, { storyIntroSeen: true }]);
+});
+
+test('R-ux-5: a run with no starter (null) is the local person, claimed once', async () => {
+  assert.equal(await claim(null), true);
+  assert.equal(await claim(''), false);
+  assert.equal(await claim(undefined), false);
+  assert.deepEqual(personRecord(''), { storyIntroSeen: true });
+});
+
+test('claimStoryIntro under the test home guard answers false and writes nothing', async () => {
+  const before = readFileSync(settingsPath(), 'utf8');
+  const prevCtx = process.env.NODE_TEST_CONTEXT;
+  process.env.NODE_TEST_CONTEXT = prevCtx || 'child-v8';
+  delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
+  try {
+    assert.equal(await claim('jules'), false);
+  } finally {
+    process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+    if (prevCtx === undefined) delete process.env.NODE_TEST_CONTEXT; else process.env.NODE_TEST_CONTEXT = prevCtx;
+  }
+  assert.equal(readFileSync(settingsPath(), 'utf8'), before);
+});
+
+test('claimStoryIntro never throws: a failed write answers false, and that person is not claimed again in this process', async () => {
+  const notAFolder = join(sandboxHome, 'a-file-not-a-folder');
+  writeFileSync(notAFolder, 'x');
+  process.env.HOME = notAFolder;
+  process.env.USERPROFILE = notAFolder;
+  try {
+    assert.equal(await claim('kim'), false);
+  } finally {
+    process.env.HOME = sandboxHome;
+    process.env.USERPROFILE = sandboxHome;
+  }
+  assert.equal(await claim('kim'), false, 'at worst one sentence missed, never two');
+});
+
+test('R-ux-5 (example): the first feature\'s story carries intro, keeps it after a reload, and the second feature\'s story has none', { timeout: 120000 }, async () => {
+  const calls = stub();
+  const dir = gitDir('story-intro');
+  const FIRST = { ...STORY, intro: true };
+  const first = await paused({ projectDir: dir, startedBy: 'bea' });
+  assert.deepEqual(first.cares[0].care.story, FIRST, 'on the first step');
+  assert.deepEqual(first.cares[0].stats.story, FIRST, 'kept with the planning run');
+  assert.deepEqual(refinerLines(first).map((e) => e.text), ['Refiner: story with 2 parts, 1 open'], 'the log line is unchanged');
+  const again = await resumed(first, dir);
+  assert.deepEqual(again.cares[0].care.story, FIRST, 'the same card after a reload');
+  assert.deepEqual(statsOf(pidOf(again)).story, FIRST);
+  assert.equal(calls.length, 1, 'a resume never reads again');
+  const second = await paused({ startedBy: 'bea' });
+  assert.deepEqual(second.cares[0].care.story, STORY, 'the second feature: no intro');
+  assert.deepEqual(statsOf(pidOf(second)).story, STORY);
+  assert.equal(calls.length, 2);
+});
+
+test('R-ux-5: a read that stores no story leaves the once-only sentence for the first story that is stored', { timeout: 120000 }, async () => {
+  stub(REPLY, { pickModel: () => ({ model: null }) });
+  noStory(await paused({ startedBy: 'cleo' }));
+  stub(COVERED);
+  noStory(await paused({ startedBy: 'cleo' }));
+  assert.equal(personRecord('cleo'), undefined, 'nothing claimed yet');
+  stub();
+  const h = await paused({ startedBy: 'cleo' });
+  assert.equal(h.cares[0].care.story.intro, true);
+  assert.deepEqual(personRecord('cleo'), { storyIntroSeen: true });
 });

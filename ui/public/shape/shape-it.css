@@ -715,3 +715,17 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .effort-line.is-picker .effort-stretch:hover .effort-stop-dot,.effort-stretch[aria-checked="true"] .effort-stop-dot{border-color:var(--ink);}
 .effort-stretch:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;}
 .effort-line.is-picker .effort-stretch[aria-disabled="true"]{cursor:default;}
+/* The Story on the first step (shape/story-fold.mjs, flag shaperSmallRuns): label beside the proposal in a column as
+   wide as the longest label; above it once the card is 520px or less (.is-narrow, set by the fold, not the rd-kv query). */
+.care-story .rd-kv{container-type:normal;}
+.care-story .rd-kv-row{grid-template-columns:max-content minmax(0,1fr);}
+/* One label column for every row: the rows share the list's two tracks, so each proposal starts at the same edge. */
+@supports (grid-template-columns:subgrid){
+  .care-story .rd-kv{display:grid;grid-template-columns:max-content minmax(0,1fr);}
+  .care-story .rd-kv-row{grid-column:1 / -1;grid-template-columns:subgrid;}
+}
+.care-story.is-narrow .rd-kv-row{grid-template-columns:minmax(0,1fr);gap:2px;}
+.care-story .rd-kv-v{flex-wrap:nowrap;align-items:flex-start;}
+.care-story .rd-kv-v > .btn{flex:none;}
+.care-story .care-story-text{flex:1;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;}
+.care-story .care-story-intro{margin:0;font-size:var(--fs-meta);color:var(--ink-2);}

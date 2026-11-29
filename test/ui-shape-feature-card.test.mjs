@@ -365,6 +365,25 @@ test('Effort, flag on: the S0 detail reads "Pick the effort, …" and the first 
   } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
 });
 
+test('Story: the S0 detail reads "Check the story and start" with the flag and a story; without one, or with the flag off, as before', () => {
+  const story = { revision: 1, register: 'technical', parts: [{ id: 'who', text: 'Team leads.', by: 'refiner' }], removed: [] };
+  const withStory = (s) => ({ ...PQ_CARE, care: { ...PQ_CARE.care, story: s } });
+  const detailOf = (pq) => oneCardModel({ own: shapingOwn(pq), card: marked(null, []) }).detail;
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  try {
+    globalThis.document = trackDom(new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>')).window.document;
+    assert.equal(detailOf(withStory(story)), 'Check the story and start');
+    assert.equal(detailOf(withStory({ revision: 2, parts: [], removed: [{ id: 'who', by: 'person' }] })), 'Check the story and start',
+      'every part removed is still a story');
+    assert.equal(detailOf(PQ_CARE), 'Pick the effort, then the roles write the requirements');
+    assert.equal(detailOf(withStory({ ...story, revision: 0 })), 'Pick the effort, then the roles write the requirements');
+    assert.equal(oneCardModel({ own: shapingOwn(), card: marked(null, []) }).detail, 'Worca sizes the feature', 'no ask yet: as before');
+    globalThis.document = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
+    assert.equal(detailOf(withStory(story)), 'Pick the Care, then the roles write the requirements');
+  } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+});
+
 // Small runs B4 (D12): the host's bar reads the card's foot; a refused Split gives it no primary to mirror.
 test('B4: the bar draws no primary while the Split is refused, and Approve again once it passes', async () => {
   const { renderOutlineBody } = await import('../ui/public/shape/outline-body.mjs');

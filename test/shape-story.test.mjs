@@ -158,3 +158,68 @@ test('storySourceOf is null without the card, without a user message before it, 
   assert.equal(storySourceOf([user(shaperText('qa', '')), cardRow()], CARD), null, 'a lead and a role alone');
   assert.equal(storySourceOf([], CARD), null);
 });
+
+// ── The story on the card: the head's text, whether a care ask carries a story, and the once-only mark ──────────────
+const OPEN_HEAD = 'your message left open';
+const kept = (parts, removed = [], over = {}) => ({ revision: 1, register: 'technical', parts, removed, ...over });
+
+test('R-ux-4 storyHead: "Story · Refiner filled in 1 part your message left open", and the plural for 3', async () => {
+  const { storyHead } = await story();
+  assert.equal(storyHead(kept([part('who', 'Team leads.')])), `Story · Refiner filled in 1 part ${OPEN_HEAD}`);
+  assert.equal(storyHead(kept([part('who', 'Team leads.'), part('what', 'A digest.'), part('done', 'It arrives.')])),
+    `Story · Refiner filled in 3 parts ${OPEN_HEAD}`);
+});
+
+test('R-ux-4 storyHead: with no part left it reads "Story · no parts filled in · 2 open"', async () => {
+  const { storyHead } = await story();
+  assert.equal(storyHead(kept([], [gone('who'), gone('done')])), 'Story · no parts filled in · 2 open');
+  assert.equal(storyHead(kept([], [gone('who', 'person'), gone('done', 'person')])), 'Story · no parts filled in · 2 open',
+    'a removal is counted as open only, never as changed');
+});
+
+test('R-ux-4 storyHead: "changed by you" and "open" only when they apply; the count of parts includes the changed ones', async () => {
+  const { storyHead } = await story();
+  const three = [part('who', 'Only me.', 'person'), part('what', 'A digest.'), part('trigger', 'Mondays.')];
+  assert.equal(storyHead(kept(three, [gone('limits')])), `Story · Refiner filled in 3 parts ${OPEN_HEAD} · 1 changed by you · 1 open`);
+  assert.equal(storyHead(kept([part('who', 'Only me.', 'person'), part('what', 'Mine.', 'person')])),
+    `Story · Refiner filled in 2 parts ${OPEN_HEAD} · 2 changed by you`);
+  assert.equal(storyHead(kept([part('who', 'Team leads.')], [gone('limits', 'person'), gone('done')])),
+    `Story · Refiner filled in 1 part ${OPEN_HEAD} · 2 open`);
+});
+
+test('storyHead counts only what a stored story may hold, and is empty for a record that is no story', async () => {
+  const { storyHead } = await story();
+  assert.equal(storyHead(kept([part('who', 'Team leads.'), { id: 'budget', text: 'x', by: 'refiner' }, { id: 'what', text: 'x', by: 'admin' }])),
+    `Story · Refiner filled in 1 part ${OPEN_HEAD}`);
+  for (const raw of [null, undefined, 'story', {}, kept([], []), kept([part('who', 'x')], [], { revision: 0 })]) {
+    assert.equal(storyHead(raw), '', JSON.stringify(raw));
+  }
+});
+
+test('careStory: a care ask\'s story, normalized; a story with every part removed is still a story', async () => {
+  const { careStory } = await story();
+  const stored = kept([{ id: 'who', label: 'FORGED', text: 'Team leads.', by: 'refiner' }]);
+  assert.deepEqual(careStory({ kind: 'care', care: { story: stored } }), kept([part('who', 'Team leads.')]));
+  const allGone = kept([], [gone('who', 'person')]);
+  assert.deepEqual(careStory({ kind: 'care', care: { story: allGone } }), allGone);
+});
+
+test('careStory: null for another ask, no story or an invalid one, and it never throws', async () => {
+  const { careStory } = await story();
+  const ok = kept([part('who', 'Team leads.')]);
+  for (const pq of [null, undefined, 5, 'care', {}, { kind: 'plan', care: { story: ok } }, { care: { story: ok } }, { kind: 'care' },
+    { kind: 'care', care: null }, { kind: 'care', care: 7 }, { kind: 'care', care: {} }, { kind: 'care', care: { story: 'x' } },
+    { kind: 'care', care: { story: kept([], []) } }, { kind: 'care', care: { story: { ...ok, revision: 0 } } }]) {
+    assert.equal(careStory(pq), null, JSON.stringify(pq));
+  }
+});
+
+test('R-ux-5 normalizeStory keeps intro: true through a JSON round trip, and drops any other value of it', async () => {
+  const { normalizeStory } = await story();
+  const first = kept([part('who', 'Team leads.')], [gone('done')], { intro: true });
+  assert.deepEqual(normalizeStory(JSON.parse(JSON.stringify(first))), first);
+  for (const intro of ['yes', 'true', 1, false, null, {}]) {
+    const got = normalizeStory(kept([part('who', 'Team leads.')], [], { intro }));
+    assert.equal(Object.hasOwn(got, 'intro'), false, `intro ${JSON.stringify(intro)} is dropped`);
+  }
+});

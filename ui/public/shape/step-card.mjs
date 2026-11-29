@@ -15,6 +15,7 @@ import { noteTitle } from '../../../src/shared/shape/outline-note.mjs';
 import { paintFeatureLog } from './feature-card.mjs';
 import { renderChangeRule } from './req-change.mjs';
 import { effortOn } from './effort-word.mjs';
+import { careStory } from '../../../src/shared/shape/story.mjs';
 import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
 
@@ -73,7 +74,7 @@ export function stepTitle(pq, who = '') {
   if (pq && pq.stop) return pq.stop.head;   // Small runs C3 (D11)
   if (isRequirementsAsk(pq)) return 'Your turn: agree the requirements';
   switch (stepKind(pq)) {
-    case 'care': return effortOn() ? 'Your turn: pick the effort' : 'Your turn: how much care?';
+    case 'care': return effortOn() ? (careStory(pq) ? 'Your turn: check the story and start' : 'Your turn: pick the effort') : 'Your turn: how much care?';
     case 'prototype': return prototypeTitle(pq.prototype);
     case 'clarify': return 'A few questions before the plan';
     case 'plan': return 'Your turn: approve the plan';

@@ -3973,6 +3973,33 @@ export async function setGuidePrefsFor(person, patch) {
   return guidePrefsFor(person);
 }
 
+// The Story's once-only sentence (flag shaperSmallRuns): `storyIntroSeen` in the person's answerer record, outside the
+// Guide prefs. Person keys claimed in this process, set before any write so two stories stored at once get one sentence.
+const storyIntroClaimed = new Set();
+
+/** True exactly once per person: when their first story is stored. Marks the record (keeping every other key). False
+ *  when already marked or claimed, under the test home guard, or when the write fails (the claim is kept: at worst one
+ *  sentence missed, never two). Never throws. */
+export async function claimStoryIntro(person) {
+  try {
+    if (homeGuarded()) return false;
+    const key = pinsPersonKey(person);
+    if (storyIntroClaimed.has(key)) return false;
+    storyIntroClaimed.add(key);
+    const settings = readSettings();
+    const map = answererMap(settings);
+    const record = map[key] && typeof map[key] === 'object' && !Array.isArray(map[key]) ? { ...map[key] } : {};
+    if (record.storyIntroSeen === true) return false;
+    record.storyIntroSeen = true;
+    map[key] = record;
+    settings.answererProfiles = map;
+    await persistSettings(settings);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Local tag dimensions (Settings › Tags): used when the run target's team policy sets none. Never throws. */
 export function userTagDimensions() {
   if (homeGuarded()) return [];

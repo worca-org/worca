@@ -85,7 +85,7 @@ import { runExecution, allocateOutputs, allocateVerdict, readDecomposition, deco
 import { serialQueue, measureCodeCursor, collectStepEvidence, withoutMembers } from './graph/human-evidence.mjs';
 import { estimateStepHours, resolveConstants, sumStepHours } from '../shared/human-estimate.mjs';
 import { diffNumstat } from './git-info.mjs';
-import { humanEstimateOverrides } from './settings.mjs';
+import { claimStoryIntro, humanEstimateOverrides } from './settings.mjs';
 import { renderPromptArtifact, mockMarkers } from './phases.mjs';
 import { listModels, modelHasBaseUrlRouting, resolveRunConfig, stepSlotDefaults, slotSourceLines, modelCostConfig, bridgedModelInfo } from './config.mjs';
 import { isPremiumModel } from './model-tiers.mjs';
@@ -4693,7 +4693,9 @@ export class GraphOrchestrator extends RunHarness {
     const { refine: _read, ...kept } = this.runShape;   // the message is read once: never persisted, never read on a resume
     this.runShape = kept;
     if (result.ok && result.story) {
-      this._shapeRec.story = result.story;
+      // A person's first story carries the once-only sentence, decided here and stored with the run.
+      const intro = await claimStoryIntro(this._runStarter());
+      this._shapeRec.story = intro ? { ...result.story, intro: true } : result.story;
       await this._persist();
     }
     this._checkAbort();

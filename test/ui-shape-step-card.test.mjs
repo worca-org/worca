@@ -941,3 +941,19 @@ test('next step: a flag-off card sets no data-stop-title, and takes away one an 
   renderGateCard(panel, P_STOP, { doc, title: stepTitle(P_STOP), chip: stepChip(P_STOP), tagLevel: () => {}, submit: async () => true });
   assert.equal('stopTitle' in parent.dataset, false);
 });
+
+test('Story: the care ask\'s title is "Your turn: check the story and start" with the flag and a story, and today\'s with the flag off', () => {
+  const story = { revision: 1, register: 'technical', parts: [{ id: 'who', text: 'Team leads.', by: 'refiner' }], removed: [] };
+  const CARE = (s) => ({ id: 'care-1', kind: 'care', care: { pick: { position: 'balanced' }, story: s } });
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  try {
+    globalThis.document = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>').window.document;
+    assert.equal(stepTitle(CARE(story)), 'Your turn: check the story and start');
+    assert.equal(stepTitle(CARE({ ...story, revision: 0 })), 'Your turn: pick the effort', 'a record that is no story');
+    globalThis.document = new JSDOM('<!doctype html><body></body>').window.document;
+    assert.equal(stepTitle(CARE(story)), 'Your turn: how much care?');
+    delete globalThis.document;
+    assert.equal(stepTitle(CARE(story)), 'Your turn: how much care?', 'no page: the flag reads off');
+  } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+});

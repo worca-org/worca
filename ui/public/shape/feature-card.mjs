@@ -15,6 +15,7 @@ import { confirmHold } from '../../../src/shared/shape/ship-ledger.mjs';
 import { runStatus } from '../../../src/shared/shape/run-status.mjs';
 import { stopLinesOf } from './stop-list.mjs';
 import { effortOn } from './effort-word.mjs';
+import { careStory } from '../../../src/shared/shape/story.mjs';
 import { describesRunStops } from './feature-actions.mjs';
 
 export const SLICE_STATE_LABELS = Object.freeze({
@@ -127,7 +128,9 @@ const SPLIT_PROPOSED = 'Runs proposed, one after another · check, then approve'
 /** The state line's detail per state (Screens and states). k and n: runs done and runs; q: the open ask's questions. */
 const ONE_DETAIL = Object.freeze({
   // B2 (D18): the Start step, asking (the Care ask is open) or working (Worca sizes it before the ask opens).
-  S0: ({ start }) => (start ? `Pick the ${effortOn() ? 'effort' : 'Care'}, then the roles write the requirements` : 'Worca sizes the feature'),
+  // Story on the card (shaperSmallRuns): with a story, the person checks it and starts.
+  S0: ({ start, story }) => (start && story && effortOn() ? 'Check the story and start'
+    : start ? `Pick the ${effortOn() ? 'effort' : 'Care'}, then the roles write the requirements` : 'Worca sizes the feature'),
   S1: ({ q }) => `${plural(q, 'decision')}, then you agree the requirements`,
   S2: () => 'The roles write the requirements',
   S3: () => 'Agree the requirements, then the Split',
@@ -283,6 +286,7 @@ export function oneCardModel({ own = null, card = null, snapOf = () => null } = 
   const pq = pqOf(question);
   const detail = ONE_DETAIL[state]({
     start: !!pq && pq.kind === 'care',
+    story: !!pq && !!careStory(pq),
     proto: pq && pq.kind === 'prototype' ? pq.prototype : card.prototype || null,
     k: view ? view.done || 0 : 0, n: view ? view.total || 0 : 0, view,
     q: pq && Array.isArray(pq.questions) ? pq.questions.length : 0,

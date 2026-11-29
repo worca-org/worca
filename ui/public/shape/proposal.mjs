@@ -17,6 +17,8 @@ import { splitIntentLead } from '../chat/intent.mjs';
 import { stepHead, stepSender, errLine, ownButton } from './step-card.mjs';
 import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
 import { careStepStop } from '../../../src/shared/shape/step-stops.mjs';
+import { careStory } from '../../../src/shared/shape/story.mjs';
+import { renderStoryFold } from './story-fold.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
 import { careRunCount } from '../../../src/shared/shape/slices.mjs';
 import { careWord, effortOn } from './effort-word.mjs';
@@ -288,7 +290,12 @@ export function renderCareStart(doc, pq, deps = {}) {
   el.className = 'care-start';
   // Slice 9 (D7): a marked run with the flag on (`describe`) words its head and foot from the shared description.
   const desc = deps.describe === true ? describeStop(careStepStop(pq), { plain: deps.plain === true }) : null;
-  el.appendChild(stepHead(doc, desc ? desc.title : deps.title || (effortOn(doc) ? 'Your turn: pick the effort' : 'Your turn: how much care?'), deps.chip || 'Start'));
+  // shaperSmallRuns: the story Refiner filled in, drawn read-only under the head (story-fold.mjs).
+  const story = flagOn('shaperSmallRuns', doc) ? careStory(pq) : null;
+  const ownTitle = story ? 'Your turn: check the story and start' : effortOn(doc) ? 'Your turn: pick the effort' : 'Your turn: how much care?';
+  el.appendChild(stepHead(doc, desc ? desc.title : deps.title || ownTitle, deps.chip || 'Start'));
+  const storyFold = story ? renderStoryFold(doc, story) : null;
+  if (storyFold) el.appendChild(storyFold.el);
   const kv = buildFacts(doc, CARE_ROWS.map(([k, l]) => [k, k === 'care' ? careWord(doc) : l]));
   const value = (key) => factRow(kv, key).querySelector('.rd-kv-v');
   const careKey = factRow(kv, 'care').querySelector('.rd-kv-k');
@@ -410,7 +417,7 @@ export function renderCareStart(doc, pq, deps = {}) {
   }
   return {
     el,
-    render: (panel) => panel.appendChild(el),
+    render: (panel) => { panel.appendChild(el); if (storyFold) storyFold.fit(panel); },
     collect: () => ({ care: { position: sel } }),
     setErrors: (errors) => {
       const first = Array.isArray(errors) && errors.find((e) => e && e.message);

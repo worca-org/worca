@@ -4,6 +4,7 @@
 // builder here; a button names an option of that stop by `value`, and the card posts that option's own answer, so this
 // module never builds a payload. Pure and browser-safe.
 import { applyOutlineEdits, splitBlockers } from './slices.mjs';
+import { careStory } from './story.mjs';
 
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 const whole = (v) => (Number.isInteger(v) && v > 0 ? v : null);
@@ -13,10 +14,10 @@ const ASK_FOR_CHANGES = 'Ask for changes';
 const askFor = (stop) => (stop.options.some((o) => o.value === 'revise') ? { label: ASK_FOR_CHANGES, value: 'revise' } : null);
 const row = (key, { title, main = null, then = null, other = null, offReason = null }) => ({ key, title, body: null, main, then, other, offReason });
 
-/** The Start step (the Care ask): the requirement count the roles are about to write. */
+/** The Start step (the Care ask): the requirement count the roles are about to write, and whether it shows a story. */
 export function careStepStop(pq) {
   const facts = (pq && pq.care && pq.care.facts) || {};
-  return step('start', { requirements: whole(facts.requirements) }, ['start']);
+  return step('start', { requirements: whole(facts.requirements), story: !!careStory(pq) }, ['start']);
 }
 
 /** The Requirements step. `agreed` / `failing` are the card's row counts, `agreeOff` the app's own reason Agree is off
@@ -68,7 +69,7 @@ export function splitAskStop(plan) {
 function describeStart(stop) {
   const n = stop.requirements;
   return row('start', {
-    title: 'Your turn: pick the effort',
+    title: stop.story ? 'Your turn: check the story and start' : 'Your turn: pick the effort',
     main: { label: 'Start requirements', value: 'start' },
     then: `the roles write ${n ? `about ${plural(n, 'requirement')}` : 'the requirements'}. Effort is fixed after Start.`,
   });

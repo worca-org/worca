@@ -645,6 +645,15 @@ parts it filled in, and the ones it left open, are kept with the planning run, s
 switch off, or for a run not started from a chat card (New run, the CLI, the API, a scheduled or chained run, a re-plan,
 a slice), nothing is read. The run log holds only a count or a reason, never the message or what was filled in.
 
+**Story on the card.** When Refiner kept a story, the first step shows it as a fold called the Story, under the step
+head and above the facts. Its head counts the parts, as in "Story · Refiner filled in 3 parts your message left open
+· 1 open". Each part is one row: its label, Refiner's proposal on two lines (the whole text in its tooltip), and two
+buttons, Change and Remove, that do nothing yet; a later step makes them act. The fold is open, and shut when the card
+is 520 px wide or less, where each label sits above its proposal. With a story the step reads "Your turn: check the
+story and start", and the feature card "Check the story and start". The first story you ever get adds one sentence
+under the head, once: Refiner fills in what your message leaves open, and the Refiner switch in the chat composer
+turns it off.
+
 **Quiet composer.** Before you press Send the composer shows nothing from Refiner: no line, no rows and no buttons
 between the field and the bar, and no call to the Refiner model while you type. The field keeps its height, and the
 message you send is your own words, exactly as typed.

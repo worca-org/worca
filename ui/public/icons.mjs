@@ -22,6 +22,8 @@ export const ICONS = Object.freeze({
   remember: '<path d="M7 4.5h10v15l-5-3.5-5 3.5z"></path>',
   tasks: '<path d="M10 7h10M10 12h10M10 17h10M4 7l1.2 1.2L7.5 6M4 12l1.2 1.2 2.3-2.2M4 17l1.2 1.2 2.3-2.2"></path>',
   x: '<path d="M7 7l10 10M17 7 7 17"></path>',
+  // A Story part's Change button (shape/story-fold.mjs).
+  pencil: '<path d="M4 20h4L19 9a2.83 2.83 0 0 0-4-4L4 16z"></path><path d="M13.5 6.5l4 4"></path>',
   expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"></path>',
   chevron: '<path d="M9.5 6l6 6-6 6"></path>',
   'chevron-left': '<path d="M14.5 6l-6 6 6 6"></path>',

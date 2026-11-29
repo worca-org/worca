@@ -53,7 +53,7 @@ export function storyFromRead({ register, size, checks, proposals } = {}) {
   return { revision: 1, ...(GUIDE_SIZES.includes(size) ? { size } : {}), register: reg, parts, removed };
 }
 
-/** A stored record → the same record with only what it may hold, or null (no part and no removed, or no positive
+/** A stored record → the same record with only what it may hold (`intro: true` marks a person's first story), or null (no part and no removed, or no positive
  *  whole revision). Each id appears at most once across `parts` and `removed`. Never throws. */
 export function normalizeStory(raw) {
   if (!isObject(raw)) return null;
@@ -80,5 +80,28 @@ export function normalizeStory(raw) {
     removed.push(base);
   }
   if (parts.length === 0 && removed.length === 0) return null;
-  return { revision: raw.revision, ...(GUIDE_SIZES.includes(raw.size) ? { size: raw.size } : {}), register: reg, parts, removed };
+  return { revision: raw.revision, ...(GUIDE_SIZES.includes(raw.size) ? { size: raw.size } : {}), register: reg, parts, removed,
+    ...(raw.intro === true ? { intro: true } : {}) };
+}
+
+/** The Story fold's head on the first step: how many parts Refiner filled in, how many the person changed, how many
+ *  are open. '' for a record that is no story. */
+export function storyHead(raw) {
+  const story = normalizeStory(raw);
+  if (!story) return '';
+  const k = story.parts.length;
+  const c = story.parts.filter((p) => p.by === STORY_BY.person).length;
+  const o = story.removed.length;
+  if (k === 0) return `Story · no parts filled in · ${o} open`;
+  return `Story · Refiner filled in ${k} ${k === 1 ? 'part' : 'parts'} your message left open`
+    + (c > 0 ? ` · ${c} changed by you` : '') + (o > 0 ? ` · ${o} open` : '');
+}
+
+/** The story a Start (`care`) ask carries, normalized, or null. Reads no flag; each caller pairs it with its own. */
+export function careStory(pq) {
+  try {
+    return pq?.kind === 'care' ? normalizeStory(pq.care?.story) : null;
+  } catch {
+    return null;
+  }
 }

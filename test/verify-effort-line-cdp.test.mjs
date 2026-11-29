@@ -69,3 +69,28 @@ test('it runs sandboxed: a temp HOME and WORCA_HOME, the mock engine and the fla
   assert.doesNotMatch(src, /process\.env\.PORT\b/);
   assert.match(src, /'--remote-debugging-port=0'/);
 });
+
+// The Story on the first step (the Start card's fold).
+test('it shoots the Story on the Start card at a card of exactly 521px and 520px, with and without the sentence, in both wordings', () => {
+  const src = source();
+  assert.match(src, /['"`]story['"`]/, 'a story state');
+  assert.match(src, /care-story/);
+  assert.match(src, /\b521\b/);
+  assert.match(src, /\b520\b/);
+  assert.match(src, /\bintro\b/);
+  assert.match(src, /['"`]plain['"`]/);
+  assert.match(src, /['"`]technical['"`]/);
+  // The card's own width is what the rule reads, so the proof records it.
+  assert.match(src, /(?:panel|qpanel)['"`)\]]*[^;\n]{0,60}\.clientWidth/i, 'the .qpanel\'s clientWidth');
+});
+
+test('it checks no label overlaps its proposal, holds the Story against its stills, and shoots the card detail with the step title', () => {
+  const src = source();
+  assert.match(src, /\bdt\b/);
+  assert.match(src, /\bdd\b/);
+  assert.match(src, /\.right\s*<=[^;\n]*\.left\b/, 'dt right edge <= dd left edge');
+  assert.match(src, /D-start-first-step-story/);
+  assert.match(src, /wave6-start-card-light-touch/);
+  assert.match(src, /narrow-folded-dark/);
+  assert.match(src, /Check the story and start/);
+});

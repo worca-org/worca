@@ -6,6 +6,9 @@
 // at 1280px (read-only) and 360px (read-only-narrow), each in light and dark (16 PNGs). It measures each arrow's centre
 // against its stretch's centre, the line's height per state, scrollWidth/clientWidth and the line's rect against its
 // card, and reads the accessibility tree (the radiogroup, each radio after Tab, Left and Right, the read-only line).
+// The Story on the Start card ('story', flag shaperSmallRuns): the .qpanel at a clientWidth of 521 and 520, with and
+// without the once-only sentence, plain and technical, light and dark, checking each label against its proposal; plus one
+// shot of the card detail with the step title.
 // One live mock run (wf_shape) then waits at the Start ask (care-1), presses Left, clicks "Start requirements" and reads
 // the stored level. Writes the PNGs, effort-line-measure.json and effort-line-proof.md (each start shot paired with its
 // still B-effort-start-{state}-{theme}.png) to SHOTS_DIR.
@@ -245,6 +248,113 @@ for (const theme of THEMES) {
 }
 for (const [w, hs] of Object.entries(heights)) check(new Set(hs.map((h) => Math.round(h * 10))).size === 1, `${w}px: the line's height is the same in every state (${[...new Set(hs)].join(', ')})`);
 
+// ---- the Story on the Start card ('story' state, ui/public/shape/story-fold.mjs): the `.qpanel` itself sized to a
+// clientWidth of exactly 521 (open, label beside) and 520 (shut, label above), with and without the once-only sentence
+// (intro), in the 'plain' and 'technical' wordings, each in light and dark. Every part is kept, so the longest labels of
+// both registers ("How you know it worked", "Acceptance checks") are measured: at 521 each row's dt ends before its dd.
+const STORY_TEXTS = { who: 'Team leads who review the week.', what: 'A digest of the week\'s runs, grouped by project.',
+  trigger: 'Every Monday morning, or when a lead asks for it.', limits: 'Only runs the lead can see.',
+  done: 'Each lead gets one digest on Monday that lists every run of the past week, with its cost and its outcome, '
+    + 'and nothing from projects they cannot open.' };
+const storyOf = (register, intro) => ({ revision: 1, size: 'large', register,
+  parts: ['who', 'what', 'trigger', 'done'].map((id) => ({ id, text: STORY_TEXTS[id], by: id === 'trigger' ? 'person' : 'refiner' })),
+  removed: [{ id: 'limits', by: 'refiner' }], ...(intro ? { intro: true } : {}) });
+const STORY_WIDTHS = [521, 520];
+const STORY_MOUNT = `(async (input, cardWidth) => {
+  const { renderCareStart } = await import('/shape/proposal.mjs');
+  document.getElementById('effort-proof')?.remove();
+  const host = document.createElement('div');
+  host.id = 'effort-proof';
+  host.style.cssText = 'position:fixed;inset:0;z-index:2147483000;overflow:auto;background:var(--bg);padding:24px 12px;';
+  const panel = document.createElement('div');
+  panel.className = 'qpanel';
+  panel.style.margin = '0 auto';
+  host.appendChild(panel); document.body.appendChild(host);
+  panel.style.width = cardWidth + 'px';
+  panel.style.width = (2 * cardWidth - panel.clientWidth) + 'px';   // padding and border aside: clientWidth is exactly cardWidth
+  const r = renderCareStart(document, { id: 'care-1', kind: 'care', care: input }, { submit: () => true });
+  r.render(panel);
+  document.activeElement?.blur?.();
+  return panel.clientWidth;
+})`;
+const STORY_MEASURE = `(() => {
+  const panel = document.querySelector('#effort-proof .qpanel');
+  const story = panel.querySelector('.care-story');
+  if (!story) return null;
+  const head = story.querySelector('button.plan-check-line');
+  const rows = [...story.querySelectorAll('.rd-kv-row')].map((row) => {
+    const dt = row.querySelector('dt').getBoundingClientRect();
+    const dd = row.querySelector('dd').getBoundingClientRect();
+    const text = row.querySelector('.care-story-text');
+    return { id: row.dataset.fact, label: row.querySelector('dt').textContent, beside: dt.right <= dd.left, above: dt.bottom <= dd.top,
+      lines: Math.round(text.getBoundingClientRect().height / parseFloat(getComputedStyle(text).lineHeight)) };
+  });
+  return { cardClientWidth: panel.clientWidth, narrow: story.classList.contains('is-narrow'), expanded: head?.getAttribute('aria-expanded') ?? null,
+    intro: !!story.querySelector('.care-story-intro'), head: story.querySelector('.plan-fold-text')?.textContent ?? null, rows,
+    title: panel.querySelector('.ask-mcard-title')?.textContent ?? null,
+    hostScrollWidth: document.getElementById('effort-proof').scrollWidth, hostClientWidth: document.getElementById('effort-proof').clientWidth };
+})()`;
+const storyShots = [];
+await width(WIDE);
+for (const theme of THEMES) {
+  for (const register of ['plain', 'technical']) {
+    for (const intro of [false, true]) {
+      for (const cardWidth of STORY_WIDTHS) {
+        const measured = await ev(`${STORY_MOUNT}(${JSON.stringify(care({ story: storyOf(register, intro) }))}, ${cardWidth})`);
+        await setTheme(theme);
+        await waitFor('!!document.querySelector("#effort-proof .care-story")', `story ${register} ${theme} ${cardWidth}: the fold`);
+        if (cardWidth <= 520) {   // the shut fold, then opened, so the label above its proposal is measured too
+          await ev('document.querySelector("#effort-proof .care-story button.plan-check-line").click(); 0');
+          await sleep(80);
+        }
+        const m = await ev(STORY_MEASURE);
+        const name = `story-${register}${intro ? '-intro' : ''}-${cardWidth}-${theme}`;
+        results.measures.push({ state: 'story', register, intro, theme, cardWidth, measured, ...m });
+        check(m.cardClientWidth === cardWidth, `${name}: the .qpanel's clientWidth is ${m.cardClientWidth} (want ${cardWidth})`);
+        check(m.narrow === (cardWidth <= 520), `${name}: ${cardWidth <= 520 ? 'narrow, label above' : 'wide, label beside'}`);
+        check(m.intro === intro, `${name}: the once-only sentence ${intro ? 'shows' : 'is absent'}`);
+        check(m.title === 'Your turn: check the story and start', `${name}: the step title (${m.title})`);
+        check(m.rows.length === 4 && m.rows.every((r) => r.lines <= 2), `${name}: 4 rows, each proposal on at most two lines (${m.rows.map((r) => r.lines).join(',')})`);
+        if (cardWidth > 520) check(m.rows.every((r) => r.beside), `${name}: every dt.right <= dd.left (${m.rows.filter((r) => !r.beside).map((r) => r.label).join(', ') || 'no overlap'})`);
+        else check(m.rows.every((r) => r.above), `${name}: every label above its proposal`);
+        check(m.hostScrollWidth === m.hostClientWidth, `${name}: no sideways scroll`);
+        storyShots.push([name, theme, cardWidth]);
+        await shot(name);
+        if (cardWidth <= 520) {   // and as it first shows: shut
+          await ev('document.querySelector("#effort-proof .care-story button.plan-check-line").click(); 0');
+          await sleep(80);
+          storyShots.push([`${name}-folded`, theme, cardWidth]);
+          await shot(`${name}-folded`);
+        }
+      }
+    }
+  }
+}
+// One screen with the feature card's detail (the real oneCardModel for the same ask) above the step: does the detail
+// "Check the story and start" sit with the title "Your turn: check the story and start"? Recorded for the owner.
+const cardHead = {};
+for (const theme of THEMES) {
+  await ev(`${STORY_MOUNT}(${JSON.stringify(care({ story: storyOf('plain', false) }))}, 640)`);
+  cardHead[theme] = await ev(`(async () => {
+    const { oneCardModel } = await import('/shape/feature-card.mjs');
+    const pq = { id: 'care-1', kind: 'care', care: { story: ${JSON.stringify(storyOf('plain', false))} } };
+    const own = { source: 'live', terminal: false, runId: 'run-p1', pipelineId: 'p1', status: 'running', shaping: { rounds: [] }, pendingQuestion: pq };
+    const m = oneCardModel({ own, card: { pipelineId: 'p1', feature: null, log: [], smallRuns: true } });
+    const line = document.createElement('p');
+    line.className = 'cap';
+    line.textContent = m ? m.detail : '';
+    const panel = document.querySelector('#effort-proof .qpanel');
+    panel.parentElement.insertBefore(line, panel);
+    line.style.cssText = 'width:640px;margin:0 auto 8px;';
+    return { detail: m ? m.detail : null, title: panel.querySelector('.ask-mcard-title')?.textContent ?? null };
+  })()`);
+  await setTheme(theme);
+  check(cardHead[theme].detail === 'Check the story and start', `card head ${theme}: the S0 detail reads "Check the story and start" (${cardHead[theme].detail})`);
+  await shot(`story-card-head-${theme}`);
+}
+results.storyCardHead = cardHead;
+const sameScreen = THEMES.some((t) => cardHead[t].detail === 'Check the story and start' && cardHead[t].title === 'Your turn: check the story and start');
+
 // ---- the accessibility tree: the radiogroup, each radio after Tab, Left and Right; the read-only line.
 async function axOf(selector) {
   // The node by a fresh object handle: a DOM nodeId goes stale when the fixture repaints.
@@ -326,6 +436,14 @@ const md = ['# Effort line proof', '', `Verdict: ${failed ? `FAIL (${failed})` :
   '| State | Theme | App shot | Still |', '|---|---|---|---|',
   ...THEMES.flatMap((t) => START_STATES.map(([s]) => `| ${s} | ${t} | effort-start-${s}-${t}.png | ${STILLS ? `${STILLS}/` : ''}B-effort-start-${s}-${t}.png${s === 'narrow' ? ' (390px still; the shot is 360px)' : ''} |`)),
   ...THEMES.flatMap((t) => READ_ONLY.map(([s]) => `| ${s} | ${t} | effort-${s}-${t}.png | (no still: the read-only line is placed in s4) |`)),
+  '', '## Story on the card', '', 'Only the Story section is compared: the rest of the step\'s order is a later step\'s.', '',
+  '| Shot | Theme | Card clientWidth | Still |', '|---|---|---|---|',
+  ...storyShots.map(([n, t, w]) => `| effort-${n}.png | ${t} | ${w} | ${STILLS ? `${STILLS}/` : ''}${n.endsWith('-folded')
+    ? `wave6-start-card-light-touch-narrow-folded-dark.png` : w <= 520 ? `D-start-first-step-story-420-${t}.png, wave6-start-card-light-touch-narrow-dark.png`
+      : `D-start-first-step-story-${t}.png, wave6-start-card-light-touch-${t}.png`} |`),
+  '', `Card head: effort-story-card-head-{light,dark}.png. ${sameScreen
+    ? 'Open point for the owner: the card detail "Check the story and start" and the step title "Your turn: check the story and start" show on one screen (one fact twice).'
+    : 'The card detail and the step title do not both show on one screen.'}`,
   '', '## Differences', '', ...KNOWN.map(([d, mark]) => `- ${d} (${mark})`), '',
   '## Checks', '', ...results.checks.map((c) => `- ${c.ok ? 'ok' : 'FAIL'} ${c.what}`), ''];
 await writeFile(path.join(SHOTS, 'effort-line-proof.md'), md.join('\n'));

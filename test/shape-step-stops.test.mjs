@@ -296,3 +296,25 @@ test('STEP_DESCRIBERS holds the four steps, each matching its own step stop only
     for (const [name] of STEP_DESCRIBERS) if (name !== key) assert.equal(entry.match({ reason: 'step', step: name, options: [] }), false, `${key} vs ${name}`);
   }
 });
+
+// ── The Story on the first step: with one, the Start stop's title names it ─────────────────────────────────────────
+const STORY = { revision: 1, register: 'technical', parts: [{ id: 'who', text: 'Team leads.', by: 'refiner' }], removed: [] };
+const storied = (pq, story) => ({ ...pq, care: { ...pq.care, story } });
+
+test('Story: with a story the Start stop reads "Your turn: check the story and start", its button and Then line unchanged', async () => {
+  for (const plain of [false, true]) {
+    const without = await parts('careStepStop', care(16), plain);
+    for (const story of [STORY, { revision: 2, parts: [], removed: [{ id: 'who', by: 'person' }] }]) {
+      const d = await parts('careStepStop', storied(care(16), story), plain);
+      assert.deepEqual(d, { ...without, title: 'Your turn: check the story and start' });
+    }
+    assert.equal(without.title, 'Your turn: pick the effort', 'without one: as before');
+  }
+});
+
+test('Story: a record that is no story leaves the Start stop\'s title as it is without one', async () => {
+  for (const story of [null, 'story', {}, { ...STORY, revision: 0 }, { revision: 1, parts: [], removed: [] }]) {
+    const d = await parts('careStepStop', storied(care(16), story), false);
+    assert.equal(d.title, 'Your turn: pick the effort', JSON.stringify(story));
+  }
+});

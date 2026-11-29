@@ -1081,3 +1081,125 @@ test('flag off: the Start card stays today\'s, also for a feature started with t
   assert.equal(on.panel.querySelectorAll('.effort-line').length, 1);
   assert.equal(on.panel.querySelector('.seg'), null);
 });
+
+// ── The Story on the first step (R-ux-4, R-sec-1, R-ux-5): the fold sits under the head, above the facts table ──────
+const STORY = (over = {}) => ({ revision: 1, size: 'large', register: 'plain',
+  parts: [{ id: 'who', label: 'Who is it for', text: 'Team leads.', by: 'refiner' },
+    { id: 'trigger', label: 'What starts it', text: 'Every Monday', by: 'refiner' }],
+  removed: [{ id: 'limits', label: 'Limits', by: 'refiner' }], ...over });
+const STORY_HEAD = 'Story · Refiner filled in 2 parts your message left open · 1 open';
+const hadObserver = Object.hasOwn(globalThis, 'ResizeObserver');
+const realObserver = globalThis.ResizeObserver;
+afterEach(() => { if (hadObserver) globalThis.ResizeObserver = realObserver; else delete globalThis.ResizeObserver; });
+class QuietObserver { observe() {} unobserve() {} disconnect() {} }
+/** The Start body in a `.qpanel` of `width` px (when given), with a ResizeObserver as every browser has. */
+function storyBody(story, { width, flags = 'shaperSmallRuns', deps = {} } = {}) {
+  const d = flagDoc(flags);
+  d.defaultView.ResizeObserver = globalThis.ResizeObserver = QuietObserver;
+  const panel = d.createElement('div'); panel.className = 'qpanel';
+  if (width !== undefined) Object.defineProperty(panel, 'clientWidth', { configurable: true, get: () => width });
+  d.body.appendChild(panel);
+  const posted = [];
+  const pq = CARE_PQ(story === undefined ? {} : { story });
+  const r = renderCareStart(d, pq, { chip: 'Start', submit: (p) => { posted.push(p); return true; }, ...deps });
+  r.render(panel);
+  return { d, panel, r, posted, fold: panel.querySelector('.care-story'),
+    head: panel.querySelector('.care-story button.plan-check-line') };
+}
+/** The panel's markup, with the per-render id counter taken out. */
+const markup = (body) => body.panel.innerHTML.replace(/care-k-\d+/g, 'care-k-N');
+
+test('Story: with the flag and a story the fold sits right under the step head and above the facts table', () => {
+  const { panel, fold: story, head } = storyBody(STORY());
+  assert.ok(story, 'the fold is drawn');
+  assert.equal(panel.querySelectorAll('.care-story').length, 1);
+  assert.equal(story.parentElement, panel.querySelector('.care-start'));
+  assert.ok(story.previousElementSibling.classList.contains('step-head'), 'under the head');
+  assert.ok(story.nextElementSibling.matches('.rd-kv'), 'above the facts');
+  assert.ok(story.nextElementSibling.querySelector(':scope > .rd-kv-row[data-fact="size"]'), 'the Start facts table');
+  assert.equal(head.querySelector('.plan-fold-text').textContent, STORY_HEAD);
+  assert.deepEqual([...story.querySelectorAll('.care-story-text')].map((e) => e.textContent), ['Team leads.', 'Every Monday']);
+});
+
+test('Story, R-qa-6: the step measures its own panel: shut and narrow at 520px, open and not narrow at 521px', () => {
+  for (const [width, expanded, narrow] of [[520, 'false', true], [521, 'true', false]]) {
+    const { fold: story, head } = storyBody(STORY(), { width });
+    assert.ok(head, `${width}px: the fold is drawn`);
+    assert.equal(head.getAttribute('aria-expanded'), expanded, `${width}px`);
+    assert.equal(story.querySelector('.plan-checks').hidden, expanded === 'false', `${width}px: the rows`);
+    assert.equal(story.classList.contains('is-narrow'), narrow, `${width}px: narrow`);
+  }
+});
+
+test('Story: with the flag off a stored story changes nothing on the Start card, also after a flag-on render', () => {
+  storyBody(STORY({ intro: true }));
+  const off = storyBody(STORY({ intro: true }), { flags: '' });
+  assert.equal(off.panel.querySelector('.care-story'), null);
+  assert.equal(off.panel.querySelector('.ask-mcard-title').textContent, 'Your turn: how much care?');
+  assert.equal(markup(off), markup(storyBody(undefined, { flags: '' })), 'the same markup as a run with no story');
+});
+
+test('Story: with the flag on and no story, or a record that is none, the Start card is the one without a story', () => {
+  const without = markup(storyBody(undefined));
+  for (const story of [null, 'text', STORY({ revision: 0 }), STORY({ parts: [], removed: [] })]) {
+    const body = storyBody(story);
+    assert.equal(body.panel.querySelector('.care-story'), null, JSON.stringify(story));
+    assert.equal(markup(body), without, JSON.stringify(story));
+  }
+});
+
+test('Story: with the flag and a story the step is titled "Your turn: check the story and start", also from the shared description', () => {
+  for (const deps of [{}, { describe: true }, { describe: true, plain: true }]) {
+    const { panel } = storyBody(STORY(), { deps });
+    assert.equal(panel.querySelector('.ask-mcard-title').textContent, 'Your turn: check the story and start', JSON.stringify(deps));
+  }
+  const allGone = storyBody(STORY({ parts: [] }), { deps: { describe: true } });
+  assert.equal(allGone.panel.querySelector('.ask-mcard-title').textContent, 'Your turn: check the story and start', 'every part removed');
+  assert.equal(allGone.panel.querySelector('.care-story p.plan-fold-text')?.textContent, 'Story · no parts filled in · 1 open');
+});
+
+test('Story, R-sec-1: a stored label that is markup draws the part\'s own label, and no img', () => {
+  const xss = '<img src=x onerror=alert(1)>';
+  const { d, panel } = storyBody(STORY({ parts: [{ id: 'who', label: xss, text: xss, by: 'refiner' }], removed: [] }));
+  const row = panel.querySelector('.care-story .rd-kv-row[data-fact="who"]');
+  assert.ok(row, 'the row is drawn');
+  assert.equal(row.querySelector('.rd-kv-k').textContent, 'Who is it for');
+  assert.deepEqual([...row.querySelectorAll('button')].map((b) => b.getAttribute('aria-label')),
+    ['Change: Who is it for', 'Remove: Who is it for']);
+  assert.equal(row.querySelector('.care-story-text').textContent, xss);
+  assert.equal(row.querySelector('.care-story-text').title, xss);
+  assert.equal(d.querySelectorAll('img').length, 0);
+});
+
+test('Story, R-ux-5: the ask\'s intro shows the once-only sentence on the step; without it there is none', () => {
+  const first = storyBody(STORY({ intro: true }));
+  assert.equal(first.panel.querySelector('.care-story .care-story-intro')?.textContent,
+    'Refiner fills in what your message leaves open; the Refiner switch in the chat composer turns it off.');
+  const later = storyBody(STORY());
+  assert.ok(later.fold, 'the fold is drawn');
+  assert.equal(later.panel.querySelector('.care-story-intro'), null);
+});
+
+test('Story: picking an Effort repaints the step and leaves the fold as the person set it', () => {
+  const { panel, fold: story, head } = storyBody(STORY(), { width: 800 });
+  assert.ok(head, 'the fold is drawn');
+  click(head);
+  assert.equal(head.getAttribute('aria-expanded'), 'false');
+  click(radios(panel)[0]);
+  assert.deepEqual(checkedOf(panel), ['true', 'false', 'false']);
+  assert.equal(panel.querySelector('.care-story'), story, 'the same fold');
+  assert.equal(head.getAttribute('aria-expanded'), 'false');
+  assert.equal(story.querySelector('.plan-checks').hidden, true);
+});
+
+test('Story: the pencil and X answer nothing; Start still posts the picked Effort', async () => {
+  const { panel, posted } = storyBody(STORY(), { width: 800 });
+  const buttons = [...panel.querySelectorAll('.care-story .rd-kv button')];
+  assert.equal(buttons.length, 4);
+  for (const b of buttons) click(b);
+  await settle();
+  assert.deepEqual(posted, []);
+  click(panel.querySelector('.care-go'));
+  await settle();
+  assert.deepEqual(posted, [{ care: { position: 'thorough' } }]);
+});
