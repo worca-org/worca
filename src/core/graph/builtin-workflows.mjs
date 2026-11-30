@@ -302,7 +302,13 @@ const SHAPE_HEAD_WIRES = [
   { id: 'w5', from: { node: 'n_refine', port: 'revise' }, to: { node: 'n_roles', port: 'revise' },
     config: { maxCycles: ROLE_REVIEW_MAX_ROUNDS, onExhausted: 'clean' } },
 ];
-const SHAPE_ROLES_NODE = { id: 'n_roles', kind: 'agent', key: 'planReviewer', x: 740, y: 380, config: { ...SHAPE_ROLES_CONFIG } };
+/** Shaper's layout: the pipeline runs along y 200, one card per column; its side cards (role reviews, the OR, the Test
+ *  writer) sit on a lower row. The drop clears the tallest card above, billed with its description and a two-line run
+ *  footer, plus the lower card's label row (builtin-workflows-layout.test.mjs). */
+const SHAPE_COLUMN_W = 280;
+const SHAPE_ROW_DROP = 306;
+const SHAPE_LOWER_Y = 200 + SHAPE_ROW_DROP;
+const SHAPE_ROLES_NODE = { id: 'n_roles', kind: 'agent', key: 'planReviewer', x: 740, y: SHAPE_LOWER_Y, config: { ...SHAPE_ROLES_CONFIG } };
 const copyWire = (w) => ({ ...w, from: { ...w.from }, to: { ...w.to }, ...(w.config ? { config: { ...w.config } } : {}) });
 
 export const GRAPH_SHAPE_WORKFLOW = deepFreeze({
@@ -347,7 +353,7 @@ export const GRAPH_SHAPE_UX_WORKFLOW = deepFreeze({
     { id: 'n_check', kind: 'agent', key: 'manualTestsChecklist', x: 1720, y: 200, config: {} },
     { id: 'n_webui', kind: 'agent', key: 'manualWebUiTesting', x: 2000, y: 200, config: {} },
     { id: 'n_end', kind: 'end', x: 2280, y: 200, config: {} },
-    { id: 'n_or', kind: 'or', x: 1580, y: 430, config: { arity: 2 } },
+    { id: 'n_or', kind: 'or', x: 1580, y: SHAPE_LOWER_Y, config: { arity: 2 } },
     { ...SHAPE_ROLES_NODE, config: { ...SHAPE_ROLES_CONFIG } },
   ],
   wires: [
@@ -373,10 +379,10 @@ export const SHAPE_UX_REQ_WORKFLOW_ID = 'wf_shape_ux_req';
 const REQUIREMENTS_INPUT = Object.freeze({ id: 'requirements', type: 'md' });
 const SHAPE_REQ_NODES = [
   { id: 'n_req', kind: 'agent', key: 'requirementsDrafter', x: 320, y: 200, config: {} },
-  { id: 'n_reqroles', kind: 'agent', key: 'requirementsReviewer', x: 320, y: 380, config: {
+  { id: 'n_reqroles', kind: 'agent', key: 'requirementsReviewer', x: 460, y: SHAPE_LOWER_Y, config: {
     roleReview: { source: 'picked', target: 'requirements', checklist: 'requirements', sink: 'refiner' },
   } },
-  { id: 'n_reqrefine', kind: 'agent', key: 'requirementsRefiner', x: 460, y: 200, config: {
+  { id: 'n_reqrefine', kind: 'agent', key: 'requirementsRefiner', x: 600, y: 200, config: {
     approve: { kind: 'plan', port: 'requirements', check: 'criteria', agreed: 'task', decisions: 'decisions' },
   } },
 ];
@@ -424,12 +430,15 @@ export function withoutRequirementsInput(node) {
   return { ...node, config };
 }
 
-/** A Shaper graph with the requirements stage in place of Clarify. Pure: every other node and wire keeps its id. */
+/** A Shaper graph with the requirements stage in place of Clarify. The stage is one column wider than Clarify, so every
+ *  card after the task moves one column right. Pure: every other node and wire keeps its id. */
 export function requirementsVariant(graph, id) {
+  const kept = withRequirementsInput(graph.nodes.filter((n) => n.id !== 'n_clarify'))
+    .map((n) => (n.kind === 'task' ? n : { ...n, x: n.x + SHAPE_COLUMN_W }));
   return deepFreeze({
     ...graph,
     id,
-    nodes: [...withRequirementsInput(graph.nodes.filter((n) => n.id !== 'n_clarify')), ...SHAPE_REQ_NODES.map((n) => ({ ...n, config: structuredClone(n.config) }))],
+    nodes: [...kept, ...SHAPE_REQ_NODES.map((n) => ({ ...n, config: structuredClone(n.config) }))],
     wires: [...graph.wires.filter((w) => w.id !== 'w1' && w.id !== 'w3'), ...SHAPE_REQ_WIRES.map(copyWire)],
   });
 }
@@ -454,7 +463,7 @@ export function sliceRequirementsVariant(graph, id) {
  *  frozen slice templates are never changed: this runs at resolve time on a private copy. Pure. */
 export function withTestWriter(graph) {
   const impl = graph.nodes.find((n) => n.id === 'n_impl');
-  const tests = { id: 'n_tests', kind: 'agent', key: 'testWriter', x: impl.x, y: impl.y + 180, config: {} };
+  const tests = { id: 'n_tests', kind: 'agent', key: 'testWriter', x: impl.x, y: impl.y + SHAPE_ROW_DROP, config: {} };
   // A planning run with the requirements stage (run 1 of a feature) hands over the agreed requirements, not the prompt.
   const reqFrom = graph.nodes.some((n) => n.id === 'n_reqrefine') ? { node: 'n_reqrefine', port: 'requirements' } : { node: 'n_task', port: 'task' };
   const nodes = graph.nodes.map((n) => (n.id === 'n_impl'

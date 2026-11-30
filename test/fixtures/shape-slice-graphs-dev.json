@@ -102,7 +102,7 @@
         "kind": "agent",
         "key": "planReviewer",
         "x": 740,
-        "y": 380,
+        "y": 506,
         "config": {
           "roleReview": {
             "roles": [
@@ -462,7 +462,7 @@
         "id": "n_or",
         "kind": "or",
         "x": 1580,
-        "y": 430,
+        "y": 506,
         "config": {
           "arity": 2
         }
@@ -472,7 +472,7 @@
         "kind": "agent",
         "key": "planReviewer",
         "x": 740,
-        "y": 380,
+        "y": 506,
         "config": {
           "roleReview": {
             "roles": [

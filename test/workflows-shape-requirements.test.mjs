@@ -75,7 +75,7 @@ test('wf_shape_req and wf_shape_ux_req: Clarify replaced by the stage, every oth
   }
 });
 
-test('the base graphs are unchanged: wf_shape and wf_shape_ux deepEqual their capture from 9a388885b', () => {
+test('the base graphs are unchanged: wf_shape and wf_shape_ux deepEqual their capture from 9a388885b (lower-row y moved since)', () => {
   const fixture = JSON.parse(readFileSync(new URL('./fixtures/shaper/shape-graphs-before-requirements.json', import.meta.url), 'utf8'));
   assert.deepEqual(JSON.parse(JSON.stringify(GRAPH_SHAPE_WORKFLOW)), fixture.wf_shape);
   assert.deepEqual(JSON.parse(JSON.stringify(GRAPH_SHAPE_UX_WORKFLOW)), fixture.wf_shape_ux);
