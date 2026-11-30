@@ -1437,3 +1437,14 @@ test('slice 10: ui-levels.md says the Agents tab is Simple for a run started wit
   assert.match(row, /a run started with the Shaper['’]s small runs flag: S\b/);
   assert.match(row, /\|\s*E\b/, 'every other run stays Expert');
 });
+
+// Shaper slice 11 (H7): the readers accept both words; a saved Verifier line in the old words shows in the new words.
+test('H7: the guide says readers accept both words, and that a saved Verifier line in the old words shows in the new words', () => {
+  const small = slices['shape-it-first.md'];
+  assert.deepEqual(missing(small, [/\bread\w*\b[^.]{0,120}\b(?:both words|old and (?:the )?new words)\b/i]), []);
+  const sentences = small.split(/(?<=\.)\s+/);
+  const says = (...res) => sentences.some((s) => res.every((re) => re.test(s)));
+  assert.ok(says(/Verifier/, /\bsaved\b|\bstored\b/i, /\bold words\b/i, /\bnew words\b/i, /Decisions tab/, /flag/i),
+    'a saved Verifier line in the old words shows in the new words on the Decisions tab of a flag-started feature');
+  assert.match(small, /nothing (?:that is )?(?:saved|stored) changes/i);
+});

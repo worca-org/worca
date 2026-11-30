@@ -7,6 +7,7 @@ import { SKIP_LINES } from './prototype.mjs';
 import { STOP_DONE_RE, settledLine } from './run-stops.mjs';
 import { reqChangeLogText } from './req-change.mjs';
 import { storyReceiptLine } from './story.mjs';
+import { NEW_WORDS } from './stored-words.mjs';
 
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 
@@ -73,8 +74,9 @@ export function parseBaseLine(text) {
   return m ? { base: m[1], files: m[2] ? Number(m[2]) : 0 } : null;
 }
 
-/** run-harness.mjs _auditDecision's lines: "Plan approval **approve** by ann." (the actor part is optional). */
-const LINES = [['plan', /^Plan approval \*\*(\w+)\*\*/], ['requirements', /^Requirements approval \*\*(\w+)\*\*/], ['outline', /^Slice outline \*\*(\w+)\*\*/], ['gate', /^Gate \*\*(\w+)\*\*/],
+/** run-harness.mjs _auditDecision's lines: "Plan approval **approve** by ann." (the actor part is optional). Slice 11 (H7):
+ *  the requirements line reads in the old or the new words ("Requirements approval" or "Story criteria approval"). */
+const LINES = [['plan', /^Plan approval \*\*(\w+)\*\*/], ['requirements', new RegExp(`^(?:Requirements approval|${NEW_WORDS.approval}) \\*\\*(\\w+)\\*\\*`)], ['outline', /^Slice outline \*\*(\w+)\*\*/], ['gate', /^Gate \*\*(\w+)\*\*/],
   ['concern', /^Plan concern \*\*(\w+)\*\*/]];
 const CARE_RE = /^(?:Care|Effort) \*\*(\w+)\*\* · Worca's pick \*\*(\w+)\*\*/;
 

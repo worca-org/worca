@@ -20,6 +20,11 @@ import { flagRowsHtml } from '../ui/public/flags-view.mjs';
 // Namespace reads: slice 16's held and refusal words are new exports.
 import * as RUN_STATUS from '../src/shared/shape/run-status.mjs';
 import { groupRow, listLine } from '../ui/public/runs-list.mjs';
+// Slice 11 (H7): the parse-back readers.
+import { parseDecisionLine } from '../src/shared/shape/feature-log.mjs';
+import { decisionTabModel } from '../src/shared/shape/decision-rows.mjs';
+import { requirementIds, describeStop } from '../src/shared/shape/stop-description.mjs';
+import { STOP_DONE_RE } from '../src/shared/shape/run-stops.mjs';
 
 const EXCEPTION = 'Shaper small runs';   // the Labs entry's title
 const OLD_REASON = 'small runs ship a PR per run';
@@ -218,3 +223,122 @@ test('s16: the held and refusal texts say no small runs', () => {
   assert.deepEqual(words.flatMap((w) => hits(JSON.stringify(w))), []);
 });
 
+
+// ── Slice 11 (H7, R-arch-4): readers accept both words; stored old sentences show in the new words ─────────────
+// The words module is imported inside each test, so only these tests fail while it is missing.
+const storedWords = () => import('../src/shared/shape/stored-words.mjs');
+/** A marked feature as the page holds it, with the record the server sends while the flag is on. */
+const markedFeature = (history, over = {}) => ({ id: 'f1', title: 'Billing', status: 'active', total: 1, done: 0,
+  slices: [{ index: 1, title: 'Store tags', goal: 'Tags are stored', pipelineId: 'p1' }],
+  care: { position: 'balanced', chosenBy: 'default', worcaPick: 'balanced' }, log: [], history,
+  ship: { ready: false, mode: null, smallRuns: { owned: [], confirmed: [], care: { line: "Effort: Balanced · Worca's pick" } } },
+  ...over });
+const recorded = (key, source, text, over = {}) => ({ key, run: 1, at: '2026-11-28T10:00:00.000Z', kind: 'decision', by: 'you', source, text, ...over });
+const GAP = (what) => recorded('v', 'verifier', `Verifier: ${what} · decided by you`, { run: null, facts: { round: 1 } });
+/** Every row of the Decisions tab of a marked feature holding `history`, the fold's included. */
+const tabRows = (history, over) => {
+  const m = decisionTabModel(markedFeature(history, over));
+  return [...m.groups.flatMap((g) => g.lines), ...(m.fold ? m.fold.lines : [])];
+};
+const tabRow = (history, key, over) => tabRows(history, over).find((l) => l.key === key);
+const requirementStopFixture = (text, head) => ({ reason: 'requirement', run: 3, node: null, pick: 'keep', head, text,
+  findingsLine: 'Retries', options: [{ value: 'keep', short: 'keep', payload: { decision: 'approve' } },
+    { value: 'change', short: 'change', payload: { decision: 'stop' } }] });
+
+test('s11: a stored stop sentence reads in the new words, and the saved line is byte-unchanged', async () => {
+  const { rewordStored } = await storedWords();
+  const stop = requirementStopFixture('a requirement would have to change', 'Run 3 · R-ux-4 would have to change');
+  const saved = JSON.stringify(stop);
+  assert.equal(rewordStored(stop.text), 'a criterion would have to change');
+  assert.equal(JSON.stringify(stop), saved, 'the stored stop is not changed');
+  assert.deepEqual(requirementIds(stop), ['R-ux-4']);
+  const [old, now] = ['requirement', 'criterion'].map((word) => requirementStopFixture(`a ${word} would have to change`,
+    `Run 3 · ${word} R-ux-4 would have to change`));
+  assert.deepEqual(requirementIds(old), requirementIds(now));
+  assert.deepEqual(requirementIds(now), ['R-ux-4']);
+});
+
+test('s11: drawing a saved Verifier line shows the new words, and the saved line byte-unchanged', async () => {
+  await storedWords();
+  for (const [stored, drawn] of [['1 fix run · 1 changed requirement', '1 fix run, 1 changed criterion'],
+    ['2 changed requirements · 1 ships with a gap', '2 changed criteria, 1 ships with a gap']]) {
+    const f = markedFeature([GAP(stored)]);
+    const saved = JSON.stringify(f);
+    const row = decisionTabModel(f).groups.flatMap((g) => g.lines).find((l) => l.key === 'v');
+    assert.equal(row.text, `The Verifier's gaps were answered in round 1: ${drawn}`);
+    assert.ok(row.tip.startsWith(row.text), row.tip);
+    assert.equal(JSON.stringify(f), saved, 'drawing changes no saved line');
+  }
+});
+
+test('s11: every parse-back reader returns the same result for old and new words', async () => {
+  const { rewordStored, stripPickCount, isRequirementsAgreed, NEW_WORDS, STORED_PATTERNS } = await storedWords();
+  const stopHead = (head) => requirementIds({ head });
+  const stopRow = (short) => tabRows([{ key: 's', run: 1, text: `Run 1: ${short} · decided by you` }]);
+  /** [reader, old input, new input, the closed-list pattern the row covers (or null)] */
+  const table = [
+    ['parseDecisionLine, the approval line', parseDecisionLine, 'Requirements approval **approve** by ann.', `${NEW_WORDS.approval} **approve** by ann.`],
+    ['parseDecisionLine, the Away line', parseDecisionLine, 'Requirements approval **approve** by night-mode.', `${NEW_WORDS.approval} **approve** by night-mode.`],
+    ['the Decisions row of an older approval line', (text) => tabRows([{ key: 'a', run: 1, text }]),
+      'Requirements approval **approve** by ann.', `${NEW_WORDS.approval} **approve** by ann.`],
+    ['stripPickCount, the Lean reason', stripPickCount, 'Worca picks Lean: about 4 requirements in one part (the server), no screen',
+      `Worca picks Lean: about 4 ${NEW_WORDS.many} in one part (the server), no screen`],
+    ['stripPickCount, the Lean reason for one', stripPickCount, 'Worca picks Lean: about 1 requirements, nothing sensitive, no screen',
+      `Worca picks Lean: about 1 ${NEW_WORDS.one}, nothing sensitive, no screen`],
+    ['stripPickCount, the Balanced reason', stripPickCount, 'Worca picks Balanced: it touches nothing sensitive, about 16 requirements',
+      `Worca picks Balanced: it touches nothing sensitive, about 16 ${NEW_WORDS.many}`],
+    ['isRequirementsAgreed', isRequirementsAgreed, 'Requirements agreed', NEW_WORDS.agreed],
+    ['the Decisions Verifier row, one', (what) => tabRows([GAP(what)]), '1 fix run · 1 changed requirement',
+      `1 fix run · 1 changed ${NEW_WORDS.one}`, 'gap-changed'],
+    ['the Decisions Verifier row, two', (what) => tabRows([GAP(what)]), '2 changed requirements', `2 changed ${NEW_WORDS.many}`, 'gap-changed'],
+    ['rewordStored, a changed count', rewordStored, '2 changed requirements', `2 changed ${NEW_WORDS.many}`, 'gap-changed'],
+    ['rewordStored, the stop sentence', rewordStored, 'a requirement would have to change', `a ${NEW_WORDS.one} would have to change`,
+      'stop-would-change'],
+    ['requirementIds, the stop head', stopHead, 'Run 3 · requirement R-ux-4 would have to change', `Run 3 · ${NEW_WORDS.one} R-ux-4 would have to change`],
+    ['STOP_DONE_RE', (line) => STOP_DONE_RE.test(line), 'Run 3: keep the requirement · decided by you', `Run 3: keep the ${NEW_WORDS.one} · decided by you`],
+    ['the Decisions row of an older stop line', stopRow, 'keep the requirement', `keep the ${NEW_WORDS.one}`],
+  ];
+  for (const [name, read, old, now] of table) {
+    assert.notEqual(old, now, `${name}: the two inputs differ`);
+    const was = read(old);
+    // A reader that reads neither wording would pass the comparison below, so the old one must read something.
+    assert.ok(was !== null && was !== undefined && was !== false && was.length !== 0, `${name}: reads the old words`);
+    assert.deepEqual(read(now), was, name);
+  }
+  assert.deepEqual(STORED_PATTERNS.map((p) => p.id).sort(), [...new Set(table.map((r) => r[4]).filter(Boolean))].sort(),
+    'every pattern of the closed list has a row here');
+});
+
+test('s11: person and model text drawn unchanged, a criterion, a finding and a note that say requirement', async () => {
+  const { rewordStored } = await storedWords();
+  const keep = (key, text) => recorded(key, 'stop', 'Run 1: keep · decided by you', { facts: { option: 'keep', short: 'keep',
+    ask: 'concern', plan: 'approve', reason: 'requirement', ids: ['R-ux-4'], text } });
+  const history = [
+    keep('criterion', 'Keep the requirement on retries'),
+    // A person's words that equal a closed-list sentence: only the app's own Verifier line is re-worded.
+    keep('same-as-gap', '1 changed requirement'),
+    keep('same-as-stop', 'a requirement would have to change'),
+    recorded('note', 'note', 'Note: the requirement wording is unclear · decided by you', { run: null }),
+    recorded('plan', 'plan', 'Plan approval **approve** by ann.', { rounds: 1, facts: { decision: 'approve' } }),
+  ];
+  const slices = [{ index: 1, title: 'Store the requirement', goal: 'Meet 1 changed requirement', pipelineId: 'p1' }];
+  const f = markedFeature(history, { slices });
+  const saved = JSON.stringify(f);
+  const model = decisionTabModel(f, { runTitleOf: () => slices[0].title });
+  const row = (key) => model.groups.flatMap((g) => g.lines).find((l) => l.key === key);
+  assert.equal(row('criterion').text, 'Kept keep the requirement on retries · R-ux-4');
+  assert.equal(row('same-as-gap').text, 'Kept 1 changed requirement · R-ux-4');
+  assert.equal(row('same-as-stop').text, 'Kept a requirement would have to change · R-ux-4');
+  assert.equal(row('note').text, 'Note: the requirement wording is unclear');
+  assert.deepEqual(row('plan').detail, ['Goal: Meet 1 changed requirement']);
+  assert.equal(row('plan').runLabel, 'Run 1 · Store the requirement');
+  assert.equal(JSON.stringify(f), saved, 'no saved record is changed');
+
+  const stop = { ...requirementStopFixture('A reviewer wants an agreed requirement changed: Retries.', 'Run 3 · R-ux-4 would have to change'),
+    findingsLine: '1 requirement is unclear' };
+  const stored = JSON.stringify(stop);
+  assert.equal(describeStop(stop).body, 'A reviewer wants an agreed requirement changed: Retries.');
+  assert.equal(rewordStored(stop.text), stop.text, 'live stop text is not on the closed list');
+  assert.equal(rewordStored(stop.findingsLine), '1 requirement is unclear');
+  assert.equal(JSON.stringify(stop), stored);
+});

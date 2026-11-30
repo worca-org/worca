@@ -279,6 +279,13 @@ const ONE_CASES = {
     'Ready to ship', null],
 };
 
+test('H7 oneCardModel: a log saying "Story criteria agreed" reads S4, like "Requirements agreed"', () => {
+  for (const line of ['Requirements agreed', 'Story criteria agreed']) {
+    const m = oneCardModel({ own: shapingOwn(), card: marked(null, [CL, L(line)]) });
+    assert.deepEqual([m.state, m.step, m.detail], ['S4', 'split', 'The Planner proposes the runs'], line);
+  }
+});
+
 test('B1 oneCardModel: null without smallRuns: true, so every flag-off path stays on featureCardModel', () => {
   for (const c of [null, card(null, []), card(v3(['done', 'running', 'planned'])), { ...card(null, []), smallRuns: 'true' }]) {
     assert.equal(oneCardModel({ own: shapingOwn(PQ_CL), card: c }), null);

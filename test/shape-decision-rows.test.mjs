@@ -488,3 +488,39 @@ test('slice 5: waitingOf returns the Decisions tab\'s waiting object for stops, 
     assert.deepEqual(D.waitingOf(w), (await model(view(), ctx({ waiting: w }))).waiting, 'the tab uses it');
   }
 });
+
+// ── Shaper slice 11 (H7): the saved Verifier line in the old words shows in the new words; nothing else is re-worded ───
+const GAP_LINE = (what, key = 'v') => rec(key, 'verifier', `Verifier: ${what} · decided by you`, { run: null, facts: { round: 1 } });
+
+test('H7: a Verifier row shows an old changed-requirement count as criterion or criteria', async () => {
+  const cases = [
+    ['1 fix run · 1 changed requirement', '1 fix run, 1 changed criterion'],
+    ['2 changed requirements', '2 changed criteria'],
+    ['1 fix run · 3 changed requirements · 1 ships with a gap', '1 fix run, 3 changed criteria, 1 ships with a gap'],
+  ];
+  for (const [stored, drawn] of cases) {
+    for (const plain of [false, true]) {
+      const m = await model(view({ history: [GAP_LINE(stored)] }), ctx({ plain }));
+      assert.equal(lineOf(m, 'v').text, `The Verifier's gaps were answered in round 1: ${drawn}`, `${stored}, plain ${plain}`);
+    }
+  }
+});
+
+test('H7: a requirement\'s own text and a note that say requirement are drawn unchanged', async () => {
+  const history = [
+    KEEP('k', {}, { text: 'The requirement on retries' }),
+    rec('n', 'note', 'Note: the requirement wording is unclear · decided by you', { run: null }),
+  ];
+  const m = await model(view({ history }));
+  assert.equal(lineOf(m, 'k').text, 'Kept the requirement on retries · R-ux-4');
+  assert.equal(lineOf(m, 'n').text, 'Note: the requirement wording is unclear');
+});
+
+test('H7: a marked feature view without history, as the server sends it with the flag off, draws no Verifier row', async () => {
+  const f = view();
+  delete f.history;
+  f.log = [{ key: '1-verify-1', run: null, text: 'Verifier: 1 fix run · 1 changed requirement · decided by you', detail: [] }];
+  const m = await model(f);
+  assert.deepEqual(allOf(m).map((l) => l.key), ['care']);
+  assert.doesNotMatch(JSON.stringify(m), /Verifier|criteri/);
+});

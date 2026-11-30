@@ -55,3 +55,25 @@ test('slice 4: it reads the tab in plain wording, as the stills do, and fails on
   assert.match(s, /R-\[a-z\]\+-\\d\+/, 'no requirement id on screen');
   assert.match(s, /scrollWidth > l\.clientWidth/, 'each sentence is measured for a cut');
 });
+
+// ── Shaper slice 11 (H7): a feature saved before the rename ──────────────────────────────────────────────────────────
+/** The decisions surface alone: up to the next surface or the tool's ending, whichever comes first. */
+function ownSection() {
+  const s = section();
+  const next = s.indexOf("process.env.SURFACE === '", 1);
+  return next < 0 ? s : s.slice(0, next);
+}
+
+test('slice 11: the decisions surface has the case "saved before the rename", seeded with the two saved old-word lines', () => {
+  assert.ok(ownSection().includes('saved before the rename'), 'the case, named, on the decisions surface');
+  const s = src();
+  assert.ok(s.includes('Requirements approval **approve** by ann.'), 'the old approval line');
+  assert.ok(s.includes('Verifier: 1 fix run · 1 changed requirement · decided by you'), 'the old Verifier line');
+});
+
+test('slice 11: it reads the new words on screen, then reads the saved lines back from the database', () => {
+  const s = ownSection();
+  assert.ok(s.includes('The requirements were agreed'), 'the older approval line still draws its row');
+  assert.ok(s.includes('1 changed criterion'), 'the Verifier row reads the new words');
+  assert.match(s, /SELECT text FROM pipeline_events/, 'the DB read-back, to compare with the seed');
+});

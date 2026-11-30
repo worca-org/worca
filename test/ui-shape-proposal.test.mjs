@@ -827,6 +827,22 @@ test('slice 9 renderCareStart: the reason drops the requirement count, so it sho
   }
 });
 
+test('H7 renderCareStart: a pick reason counting criteria shows the same Effort reason as one counting requirements', () => {
+  for (const [position, requirements, oldReason, newReason, size] of [
+    ['lean', 4, 'Worca picks Lean: about 4 requirements in one part (the server), no screen',
+      'Worca picks Lean: about 4 criteria in one part (the server), no screen', 'small'],
+    ['lean', 1, 'Worca picks Lean: about 1 requirements, nothing sensitive, no screen',
+      'Worca picks Lean: about 1 criterion, nothing sensitive, no screen', 'small'],
+    ['balanced', 16, 'Worca picks Balanced: it touches nothing sensitive, about 16 requirements',
+      'Worca picks Balanced: it touches nothing sensitive, about 16 criteria', 'large'],
+  ]) {
+    const tipOf = (reason) => tipText(careBody(pickPQ(position, requirements, { size, reason }), {}, FLAG));
+    const was = tipOf(oldReason);
+    assert.ok(was && !was.includes(`about ${requirements} `), `fixture: the old count is cut (${was})`);
+    assert.equal(tipOf(newReason), was, newReason);
+  }
+});
+
 test('slice 9 renderCareStart: flag off, the Size row is today\'s and names no run', () => {
   for (const [position, requirements, size, want] of [
     ['thorough', 16, 'large', 'Large · about 16 requirements'],

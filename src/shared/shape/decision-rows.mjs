@@ -9,6 +9,7 @@ import { stopAnswerSentence, stripRequirementIds, plainRunTitle, GENERIC_STOP_WO
 import { STOP_DONE_RE } from './run-stops.mjs';
 import { CARE_LABELS } from './feature-record.mjs';
 import { noteDecisionSentence } from './note-answers.mjs';
+import { rewordStored } from './stored-words.mjs';
 
 export const WAITING_LEAD = 'Every choice made while this feature was built. Nothing here needs you.';
 export const GROUP_HEADS = Object.freeze({ worca: 'Decided for you by Worca', you: 'Decided by you' });
@@ -35,8 +36,9 @@ const NOT_NOW_RE = /^Chat: (.+) · not now$/;
 const notNowCard = (card) => { const m = NOT_NOW_RE.exec(notNowText(card)); return m ? `the ${m[1]}` : 'a card'; };
 /** The stored text minus a trailing " · decided by …" / " · settled by …" and its full stop. */
 const withoutWho = (text) => String(text || '').replace(/ · (?:decided|settled) by [^·]*$/, '').replace(/\.$/, '');
-/** The Verifier person's answer: the words between "Verifier: " and " · decided by", " · " read as ", ". */
-const gapSummary = (text) => withoutWho(String(text || '').replace(/^Verifier: /, '')).split(' · ').join(', ');
+/** The Verifier person's answer: the words between "Verifier: " and " · decided by", " · " read as ", ". Slice 11 (H7): a
+ *  segment the app saved in the old words ("1 changed requirement") reads in the new words; the saved line is unchanged. */
+const gapSummary = (text) => withoutWho(String(text || '').replace(/^Verifier: /, '')).split(' · ').map(rewordStored).join(', ');
 
 /** The closed sentence table, by source. `e` is the entry with its parsed `decision`, `kept` and `rounds`. */
 export const DECISION_WORDS = Object.freeze({

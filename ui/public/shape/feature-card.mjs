@@ -9,7 +9,7 @@ import { icon } from '../icons.mjs';
 import { buildCheckRows } from './check-row.mjs';
 import { FEATURE_KIND } from '../run-status-card.mjs';
 import { prototypeDetail } from './prototype-body.mjs';
-import { REQUIREMENTS_AGREED } from '../../../src/shared/shape/feature-log.mjs';
+import { isRequirementsAgreed } from '../../../src/shared/shape/stored-words.mjs';
 import { VERIFY_WORDS } from '../../../src/shared/shape/verifier.mjs';
 import { describeWorkingRun, VERIFIER_CHECKING } from '../../../src/shared/shape/working-run.mjs';
 import { confirmHold } from '../../../src/shared/shape/ship-ledger.mjs';
@@ -281,7 +281,7 @@ function oneState(view, step, log, card, ended = false) {
   const plan = pq && pq.kind === 'plan' ? pq.plan : null;
   if (plan && plan.outline) return ['S6', 'split'];
   if (plan && !isRequirementsAsk(pq)) return ['S5', 'split'];
-  if (log.some((l) => l && (l.text === REQUIREMENTS_AGREED || String(l.text || '').startsWith('Plan approved')))) return ['S4', 'split'];
+  if (log.some((l) => l && (isRequirementsAgreed(l.text) || String(l.text || '').startsWith('Plan approved')))) return ['S4', 'split'];
   if (step) return [isRequirementsAsk(pq) ? 'S3' : 'S1', 'requirements'];
   return ['S2', 'requirements'];
 }

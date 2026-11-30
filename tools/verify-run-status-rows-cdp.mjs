@@ -85,6 +85,8 @@
 // (`decisions-{theme}-{width}.png`), and once with a stop open (`decisions-waiting-light-1280.png`). Checks: the lead, the
 // group heads in order, no sideways scroll, the run under the sentence at 360px, the fold shut. With STILLS_DIR set, each
 // shot is put beside its `wave6-decisions-tab-plain-*` still (`decisions-vs-still-{theme}-{width}.png`).
+// Shaper slice 11 adds its case "saved before the rename": two lines saved in the old words, the tab shot light and dark
+// at 1280px and 360px (`decisions-old-{theme}-{width}.png`), the Verifier row read in the new words, the lines read back.
 // Shaper slice 5 adds the `log` surface (SURFACE=log): the decisions world's record plus 24 base merges, a later round
 // of changes and a finished Verifier check. Its Log tab is shot in plain wording, light and dark at 1280px and 360px
 // (`log-{theme}-{width}.png`), and in technical wording at Expert with the Run logs fold opened (`log-folds-{theme}-1280.png`).
@@ -292,6 +294,8 @@ const SPECS = {
   // Shaper slice 4: runs 1 to 3 done, nothing waits; and the same with run 4 stopped on a requirement.
   decisions: { spec: { done: [1, 2, 3], states: {} } },
   'decisions-waiting': { spec: { done: [1, 2, 3], states: { 4: { stop: 'requirement' } } } },
+  // Shaper slice 11 (H7): a feature saved before the rename, its two old-word lines seeded by the decisions surface.
+  'decisions-old': { spec: { done: [1, 2, 3], states: {} } },
   still: { spec: { done: SIXTEEN_RUN_STATES.base.done, states: { ...SIXTEEN_RUN_STATES.base.states, 3: { pipe: 'paused' }, 5: { pipe: 'error' }, 6: { pipe: 'stopped' } } } },
 };
 /** Seeds one world (cancelling the previous world's tickets and live runs) and its Chat thread; returns the routes. */
@@ -1648,6 +1652,53 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'dec
       const text = await ev(`document.querySelector('.gpage-decisions p.shape-decisions-lead a').textContent`);
       check(text === '1 decision is waiting for you', `${where}: the link reads "1 decision is waiting for you" (${text})`);
       await shotOf('.gpage-decisions', 'decisions-waiting-light-1280.png');
+    } }
+  // Shaper slice 11 (H7): saved before the rename. A marked feature holds the two lines the app saved in the old words:
+  // an approval line with no record and the Verifier's answer line with its record. The tab reads the approval as today
+  // and the Verifier row in the new words; the saved lines read back byte-equal. With DEV_SHOTS_DIR set (the same case
+  // run on a checkout of the checkpoint), each shot is put beside dev's (`decisions-old-vs-dev-…`).
+  { const OLD_LINES = ['Requirements approval **approve** by ann.', 'Verifier: 1 fix run · 1 changed requirement · decided by you'];
+    const old = seed('decisions-old');
+    const [onePid, threePid] = [old.pipelineOf(1), old.pipelineOf(3)];
+    const ins = getDb().prepare('INSERT INTO pipeline_events (pipeline_id, ts, text, actor, meta) VALUES (?, ?, ?, ?, ?)');
+    const ids = [ins.run(onePid, new Date(Date.UTC(2026, 10, 28, 9, 0)).toISOString(), OLD_LINES[0], 'ann', null).lastInsertRowid,
+      ins.run(threePid, new Date(Date.UTC(2026, 10, 28, 9, 1)).toISOString(), OLD_LINES[1], 'proof',
+      JSON.stringify(logMeta({ kind: 'decision', by: 'you', source: 'verifier', facts: { round: 1 } }))).lastInsertRowid];
+    const DEV_SHOTS_DIR = process.env.DEV_SHOTS_DIR || '';
+    const shots = [];
+    for (const theme of THEMES) {
+      for (const width of [WIDE, DECISIONS_NARROW]) {
+        await metrics(width);
+        const where = `decisions saved before the rename, ${theme}, ${width}px`;
+        await go(`${old.page}/decisions`, theme);
+        if (!await waitFor(`(() => { const t = [...document.querySelectorAll('.gpage-decisions')].find((x) => x.offsetParent); return !!t && !!t.querySelector('h3.shape-decisions-head'); })()`, `${where}: the Decisions tab`)) continue;
+        const m = await ev(DECISIONS_MEASURE);
+        check(!!m && m.text.includes('The requirements were agreed'), `${where}: the older approval line draws "The requirements were agreed" (${m && m.text.slice(0, 400)})`);
+        check(!!m && m.text.includes('1 changed criterion') && !m.text.includes('1 changed requirement'), `${where}: the Verifier row reads "1 changed criterion"`);
+        check(!!m && m.tab.sw <= m.tab.cw && m.page.sw <= m.page.cw, `${where}: no sideways scroll`);
+        check(!!m && m.cut.length === 0, `${where}: no sentence is cut (${m && JSON.stringify(m.cut)})`);
+        const file = `decisions-old-${theme}-${width}.png`;
+        await shotOf('.gpage-decisions', file);
+        shots.push([file, theme]);
+      }
+    }
+    const saved = getDb().prepare('SELECT text FROM pipeline_events WHERE id IN (?, ?) ORDER BY id').all(...ids).map((r) => r.text);
+    check(JSON.stringify(saved) === JSON.stringify(OLD_LINES), `decisions saved before the rename: the saved lines read back byte-equal (${JSON.stringify(saved)})`);
+    for (const [file, theme] of shots) {
+      const dev = path.join(DEV_SHOTS_DIR, file);
+      if (!DEV_SHOTS_DIR || !existsSync(dev)) { log(`skip decisions-old-vs-dev-${file}: no dev shot`); continue; }
+      const src = (f) => `data:image/png;base64,${readFileSync(f).toString('base64')}`;
+      await metrics(WIDE);
+      await cdp('Page.navigate', { url: 'about:blank' });
+      await sleep(300);
+      await ev(`(() => { document.body.style.cssText = 'margin:0;padding:16px;background:${theme === 'dark' ? '#1b1b1a' : '#fff'};font:13px system-ui;color:${theme === 'dark' ? '#eee' : '#222'}';
+        document.body.innerHTML = '<div id="pair" style="display:flex;gap:24px;align-items:flex-start">'
+          + '<figure style="margin:0"><figcaption>App</figcaption><img style="max-width:640px"></figure>'
+          + '<figure style="margin:0"><figcaption>Dev</figcaption><img style="max-width:640px"></figure></div>';
+        const [a, d] = document.querySelectorAll('#pair img'); a.src = ${JSON.stringify(src(path.join(SHOTS, file)))}; d.src = ${JSON.stringify(src(dev))};
+        return 0; })()`);
+      await waitFor(`[...document.querySelectorAll('#pair img')].every((i) => i.complete && i.naturalWidth > 0)`, `decisions-old-vs-dev-${file}: both images loaded`);
+      await shotOf('#pair', `decisions-old-vs-dev-${file}`);
     } }
 }
 

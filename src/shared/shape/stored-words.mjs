@@ -1,0 +1,40 @@
+// src/shared/shape/stored-words.mjs — Shaper slice 11 (H7): the Shaper's new words for "requirement" ("Story criteria",
+// "criterion", "criteria"), the reader fragments that accept both the old and the new words, and the closed list of
+// sentences the app saved in the old words that a flag-started feature draws in the new words. Pure and browser-safe,
+// with no import line: feature-log.mjs imports it, so an import here could make a cycle. Nothing here writes or changes
+// a saved line; the callers gate the re-word on the live flag and a marked feature.
+
+/** The new words. Slice 12's writers take theirs from here, so a reader and a writer cannot drift apart. */
+export const NEW_WORDS = Object.freeze({ agreed: 'Story criteria agreed', approval: 'Story criteria approval', one: 'criterion', many: 'criteria' });
+
+/** A regex fragment for a counted plural, in either word. */
+export const REQ_MANY_SRC = '(?:requirements|criteria)';
+
+/** The closed list of the app's own stored sentences, each anchored to the whole sentence or ` · ` segment. */
+export const STORED_PATTERNS = Object.freeze([
+  Object.freeze({ id: 'stop-would-change', re: /^(Run \d+ · )?([Aa]|[Aa]n agreed) requirement( would have to change\.?)$/,
+    to: (m) => `${m[1] || ''}${m[2]} ${NEW_WORDS.one}${m[3]}` }),
+  Object.freeze({ id: 'gap-changed', re: /^(\d+) changed requirements?$/,
+    to: (m) => `${m[1]} changed ${Number(m[1]) === 1 ? NEW_WORDS.one : NEW_WORDS.many}` }),
+]);
+
+/** A stored sentence in the new words when it is on the closed list; any other text comes back as it is. */
+export function rewordStored(text) {
+  if (typeof text !== 'string') return '';
+  for (const p of STORED_PATTERNS) {
+    const m = p.re.exec(text);
+    if (m) return p.to(m);
+  }
+  return text;
+}
+
+const PICK_COUNT_RE = /, about \d+ (?:requirements|criteria|criterion)\b|\babout \d+ (?:requirements|criteria|criterion)(?:, | )/;
+/** The Effort pick reason without its count ("about 4 requirements", "about 4 criteria" or "about 1 criterion"). */
+export function stripPickCount(reason) {
+  return typeof reason === 'string' ? reason.replace(PICK_COUNT_RE, '') : '';
+}
+
+/** True only for the exact "agreed" log line, in the old or the new words. */
+export function isRequirementsAgreed(text) {
+  return text === 'Requirements agreed' || text === NEW_WORDS.agreed;
+}

@@ -503,6 +503,34 @@ test('D7: f.log is byte-identical to today for the same events, with meta and th
   assert.equal(JSON.stringify(buildDecisionLog({ sliced: true, slices: SLICES, runs: [{ index: 2, events }] })), TODAY);
 });
 
+// ── Slice 11 (H7): the requirements approval line reads in the old and the new words ──────────────────────────────────
+const APPROVALS = ['Requirements approval', 'Story criteria approval'];
+
+test('H7: parseDecisionLine reads the approval line the same in the old and the new words, Away mode included', () => {
+  for (const [tail, want] of [
+    [' **approve** by ann.', { kind: 'requirements', decision: 'approve' }],
+    [' **approve** by night-mode.', { kind: 'requirements', decision: 'approve', away: true }],
+    [' **revise** by ann.', { kind: 'requirements', decision: 'revise' }],
+  ]) {
+    for (const lead of APPROVALS) assert.deepEqual(parseDecisionLine(`${lead}${tail}`), want, `${lead}${tail}`);
+  }
+});
+
+test('H7: buildDecisionLog reads either approval line: the one card\'s "Requirements agreed", else the plan approval', () => {
+  for (const lead of APPROVALS) {
+    const origin = [`${lead} **approve** by ann.`];
+    assert.deepEqual(buildDecisionLog({ origin, oneCard: true }).map((l) => l.text), [REQUIREMENTS_AGREED], lead);
+    assert.deepEqual(buildDecisionLog({ origin }).map((l) => l.text), ['Plan approved'], lead);
+  }
+});
+
+test('H7: an older approval row without a record enters the history in either wording, its line as stored', () => {
+  for (const lead of APPROVALS) {
+    const text = `${lead} **approve** by ann.`;
+    assert.deepEqual(historyOf({ runs: [{ index: 1, rows: [row(1, text)] }] }), [{ key: 'e-1', run: 1, text, rounds: 0 }], lead);
+  }
+});
+
 test('D7: a second "stopped to ask" for the same question id writes no second line', async () => {
   const { auditStoppedToAsk } = await import('../src/core/shape/feature-history.mjs');
   seedPipelineRow({ id: 'asked001', title: 'Run 8' });

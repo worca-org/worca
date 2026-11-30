@@ -1125,6 +1125,10 @@ restarted run keeps the decisions of its earlier tries. A Verifier note's answer
 (or "fix run to add", "fix run added", "follow-up"), the Ship card's own word, from its stored line, old lines included.
 Lines written before the record go to "Decided by you" with no who or time, except an old Away mode line, which goes to
 Worca's group.
+Readers of the Shaper's own saved lines accept both words, the old "requirement" and the new "criterion" or "criteria", so
+a line saved before the rename is read as before. A saved Verifier line in the old words ("1 changed requirement") shows
+in the new words ("1 changed criterion") on the Decisions tab of a feature started with the flag, while the flag is on;
+nothing saved changes.
 
 The Log tab draws the events of that record, never a decision. It opens with "What happened while this feature was
 built, the newest first. Nothing here needs you.", then the same waiting link as the Decisions tab. One list follows,
