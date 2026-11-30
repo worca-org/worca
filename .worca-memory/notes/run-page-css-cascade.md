@@ -2,7 +2,7 @@
 name: run-page-css-cascade
 description: Cascade traps for any stylesheet that restyles the run page's kept hooks (.rd-sheet, .rd-kv, the strip cells, .link-btn) — rules that silently lose to later par
 paths: ui/public/runs/run-overview.css, ui/public/runs/run-card.css, ui/public/shape/shape-it.css, ui/public/runs/tags-and-labels.css, ui/public/parts.json
-updated: 2026-11-30T17:41:35.490Z
+updated: 2026-11-30T18:07:07.030Z
 author: Denislav Prinov
 ---
 
@@ -32,6 +32,10 @@ in the tests and breaks only in a browser.
 - **Bordered boxes inside a card shell.** With a new class in `SURFACE_SPEC.cards`, the audit's nested-border rule
   (`tools/button-audit.mjs:139-144`, over `div, section, article, li, fieldset`) flags these four-side boxes of the
   Overview's undrawn blocks: `.issue`, `.hd-ov-verdict`, `.hd-ov-wt`, `.hd-ov-card`, `.hd-cl-card`, `.hd-cl-form`,
-  `.rd-ov-state`, `.shape-cl-cycle`.
+  `.rd-ov-state`, `.shape-cl-cycle`. The audit's `bordered()` (`:113`) counts a `border-color:transparent` side, so
+  a switch-off must be `border:0`. The base boxes of `.rd-ov-state` (`running-detail-tab.css:65`) and
+  `.shape-cl-cycle` (`shape-it.css:426`) load AFTER the run-page parts: a switch-off needs (0,2,0), never `:where()`.
+  Today the findings, checklists and skills sit in `.hd-ov-below` (`buildHdOverview`), not the nav's `.hd-ov`: key
+  switch-offs on the block's own class, never on a container.
 - The group page shares `.rd-sheet`, `.rd-sheet-head`, `.rd-head-acts`, `.rd-route` and a `dl.rd-kv`
   (`run-page-head.mjs:65`, `group-page.mjs:457`, `:586`): every new rule on those hooks needs a run-page-only class.
