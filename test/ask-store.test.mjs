@@ -920,6 +920,19 @@ test('supersedeRefusal / appendSupersedingMessage refuse and write nothing (S1, 
       setMessageBlocks(frag.id, [{ kind: 'where', label: 'Projects', icon: 'project' }]);
       assert.equal(supersedeRefusal(t.id, frag.id), null);
     } },
+    { name: 'a fragment with its where block and the Refiner switch stamp may be replaced; the merged row keeps its own blocks', run: () => {
+      const { t, frag } = fragmentThread();
+      setMessageBlocks(frag.id, [{ kind: 'where', label: 'Projects', icon: 'project' }, { kind: 'story-switch', on: true }]);
+      assert.equal(supersedeRefusal(t.id, frag.id), null);
+      const r = appendSupersedingMessage(t.id, { ...merged, blocks: [{ kind: 'where', label: 'Projects', icon: 'project' }] }, frag.id);
+      assert.equal(getMessage(frag.id).supersededBy, r.message.id);
+      assert.deepEqual(r.message.blocks, [{ kind: 'where', label: 'Projects', icon: 'project' }], 'the stamp comes from the merged draft, not the fragment');
+    } },
+    { name: 'a stamped fragment that carried a file is still refused', run: () => {
+      const { t, frag } = fragmentThread();
+      setMessageBlocks(frag.id, [{ kind: 'story-switch', on: true }, { kind: 'attachment', id: 'askatt_1', name: 'a.md', bytes: 2, attKind: 'text', mime: 'text/markdown' }]);
+      refused(t, frag.id, undefined, /carried a file or a quote/);
+    } },
     { name: 'already superseded', run: () => {
       const { t, frag } = fragmentThread();
       const r = appendSupersedingMessage(t.id, merged, frag.id);

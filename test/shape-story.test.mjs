@@ -159,6 +159,51 @@ test('storySourceOf is null without the card, without a user message before it, 
   assert.equal(storySourceOf([], CARD), null);
 });
 
+// ── The Refiner switch as it was at Send: the stamp on the user row, and reading only a message sent on ─────────────
+/** A user row sent with the switch on: it carries the module's own stamp. */
+const sentOn = async (text) => {
+  const { STORY_SWITCH_BLOCK } = await story();
+  return user(text, [STORY_SWITCH_BLOCK]);
+};
+
+test('R-sec-2: STORY_SWITCH_BLOCK is the frozen story-switch stamp, and sentWithStorySwitch finds it among a row\'s blocks', async () => {
+  const { STORY_SWITCH_BLOCK, sentWithStorySwitch } = await story();
+  assert.deepEqual(STORY_SWITCH_BLOCK, { kind: 'story-switch', on: true });
+  assert.ok(Object.isFrozen(STORY_SWITCH_BLOCK));
+  assert.equal(sentWithStorySwitch(user('x', [{ kind: 'where', label: 'Projects', icon: 'project' }, STORY_SWITCH_BLOCK])), true);
+});
+
+test('R-sec-2: sentWithStorySwitch returns false for {kind:\'story-switch\', on:false}, for no blocks and for null', async () => {
+  const { sentWithStorySwitch } = await story();
+  for (const row of [
+    user('x', [{ kind: 'story-switch', on: false }]), user('x', [{ kind: 'story-switch' }]),
+    user('x', [{ kind: 'story-switch', on: 'true' }]), user('x', [{ kind: 'where', on: true }]),
+    user('x', [null]), user('x', []), user('x'), { role: 'user', text: 'x' }, null, undefined,
+  ]) {
+    assert.equal(sentWithStorySwitch(row), false, JSON.stringify(row));
+  }
+});
+
+test('R-sec-2: storySourceOf with sentOn returns { text, role } for a stamped row and null for an unstamped one', async () => {
+  const { storySourceOf } = await story();
+  const text = shaperText('qa', 'Add a digest page.');
+  const stamped = [await sentOn(text), synthetic(), cardRow()];
+  assert.deepEqual(storySourceOf(stamped, CARD, { sentOn: true }), { text: 'Add a digest page.', role: 'qa' });
+  assert.deepEqual(storySourceOf(stamped, CARD), { text: 'Add a digest page.', role: 'qa' }, 'the default call reads it too');
+  for (const blocks of [null, [], [{ kind: 'story-switch', on: false }], [{ kind: 'where', label: 'Projects', icon: 'project' }]]) {
+    const rows = [user(text, blocks), cardRow()];
+    assert.equal(storySourceOf(rows, CARD, { sentOn: true }), null, JSON.stringify(blocks));
+    assert.deepEqual(storySourceOf(rows, CARD), { text: 'Add a digest page.', role: 'qa' }, 'the default call is unchanged');
+  }
+});
+
+test('R-sec-2: storySourceOf with sentOn never falls back to an older stamped row', async () => {
+  const { storySourceOf } = await story();
+  const rows = [await sentOn('an older message, sent on'), user('the message the card answers, sent off'), cardRow()];
+  assert.equal(storySourceOf(rows, CARD, { sentOn: true }), null);
+  assert.deepEqual(storySourceOf(rows, CARD), { text: 'the message the card answers, sent off', role: null });
+});
+
 // ── The story on the card: the head's text, whether a care ask carries a story, and the once-only mark ──────────────
 const OPEN_HEAD = 'your message left open';
 const kept = (parts, removed = [], over = {}) => ({ revision: 1, register: 'technical', parts, removed, ...over });

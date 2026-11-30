@@ -13,7 +13,7 @@ import { validateDecisionPicks } from '../../shared/review/decisions.mjs';
 import { splitRulesOptions, shaperSmallRunsOn } from './small-runs.mjs';
 import { answererProfileFor, guidePrefsFor } from '../settings.mjs';
 import { listMessages, getThread } from '../ask/store.mjs';
-import { storySourceOf } from '../../shared/shape/story.mjs';
+import { storySourceOf, STORY_SWITCH_BLOCK } from '../../shared/shape/story.mjs';
 import { splitApprovable, splitRefusedMessage } from './split-step.mjs';
 
 export const PLAN_ASK_KIND = 'plan';
@@ -170,9 +170,23 @@ function withRefine(req, { smallRuns, internal, person, askLink, deps }) {
   let owner;
   try { owner = (deps.threadOf || getThread)(askLink.threadId)?.createdBy || null; } catch { return req; }
   if (owner && owner !== 'local' && owner !== person) return req;
-  const source = storySourceOf((deps.messagesOf || listMessages)(askLink.threadId), askLink.cardId);
+  const source = storySourceOf((deps.messagesOf || listMessages)(askLink.threadId), askLink.cardId, { sentOn: true });
   // `reader` is the person checked here, the key a Skip or a switch-off of this read is matched against.
   return source ? { ...req, shape: { ...s, refine: { ...source, reader: person ?? null } } } : req;
+}
+
+/** The Refiner switch as the server holds it when a chat message is sent: true only with `shaperSmallRuns` on and
+ *  `person`'s saved switch on. Never throws (an error counts as off). `deps` are test seams. */
+export function refineSwitchAtSend(person, deps = {}) {
+  try {
+    return (deps.smallRunsOn || shaperSmallRunsOn)() === true
+      && (deps.guideOn || ((p) => guidePrefsFor(p).on))(person) === true;
+  } catch { return false; }
+}
+
+/** The blocks a sent user row carries for the switch: the stamp when it was on at Send, none for off or an event turn. */
+export function storySwitchBlocks(on, synthetic) {
+  return on === true && !synthetic ? [STORY_SWITCH_BLOCK] : [];
 }
 
 /** The `plan` ask's validator (RunHarness.answer → 422 on {ok:false}). `conflicts` are the asked round's conflicts:

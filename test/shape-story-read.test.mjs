@@ -11,7 +11,10 @@ const { getDb } = await import('../src/core/db.mjs');
 const { _setGuideCheckForTest, allowGuideCall, quotePromptText, PROMPT_DELIMITERS } = await import('../src/core/prompt-check/grade.mjs');
 const { GUIDE_CHECK_IDS, GUIDE_CHECK_LABELS } = await import('../src/shared/prompt-check/assessment.mjs');
 const { INTENT_LEADS, shapeRoleLine } = await import('../src/shared/intent-leads.mjs');
-const { resolveShapeStart } = await import('../src/core/shape/run.mjs');
+// Namespace reads, so a missing new export fails only the tests that need it.
+const RUN = await import('../src/core/shape/run.mjs');
+const { resolveShapeStart } = RUN;
+const STORY_MOD = await import('../src/shared/shape/story.mjs');
 const { createThread, appendMessage } = await import('../src/core/ask/store.mjs');
 
 // Loaded per test, so each test of the new module reports it missing itself and the start-field tests still run.
@@ -410,8 +413,10 @@ test('R-qa-12: the log line holds counts and a reason code, never the text or a 
 // ── the start field ────────────────────────────────────────────────────────────────────────────────────────────────
 
 const LINK = { threadId: 'ask_00000001', cardId: 'card_5a000001' };
-const rowsOf = (text) => [
-  { role: 'user', text, blocks: null },
+/** The blocks of a user row sent with the Refiner switch on: the shared module's stamp. */
+const sentOnBlocks = () => (STORY_MOD.STORY_SWITCH_BLOCK ? [STORY_MOD.STORY_SWITCH_BLOCK] : []);
+const rowsOf = (text, blocks = sentOnBlocks()) => [
+  { role: 'user', text, blocks },
   { role: 'assistant', text: '', blocks: [{ kind: 'card', id: LINK.cardId, state: 'proposed' }] },
 ];
 const SENT = `${INTENT_LEADS.shape}\n\n${shapeRoleLine('qa')}\n\nSend each reviewer a digest`;
@@ -450,7 +455,7 @@ test('R-arch-7: the field is set on a medium task that gets its lead filled, and
 
 test('R-arch-7: the default message reader is the Ask thread itself', () => {
   const thread = createThread({ title: 'story' });
-  appendMessage(thread.id, { role: 'user', text: SENT });
+  appendMessage(thread.id, { role: 'user', text: SENT, blocks: sentOnBlocks() });
   appendMessage(thread.id, { role: 'assistant', text: '', status: 'done',
     blocks: [{ kind: 'card', id: 'card_5a000002', state: 'proposed', card: {} }] });
   const got = resolveShapeStart(BODY, {
@@ -509,4 +514,41 @@ test('R-arch-7: a body carrying shape.refine is refused, from a client and from 
     const got = startShape({ ...BODY, shape: { ...BODY.shape, refine: { text: 'x', role: null } } }, { internal });
     assert.deepEqual(got, { ok: false, error: 'shape has unknown field(s): refine' });
   }
+});
+
+// ── the switch as it was at Send ───────────────────────────────────────────────────────────────────────────────────
+
+test('R-sec-2: a message sent off is not read at Start though the switch is on now', () => {
+  const got = startShape(BODY, { deps: { guideOn: () => true, messagesOf: () => rowsOf(SENT, null) } });
+  assert.equal(got.ok, true, got.error);
+  assert.equal(Object.hasOwn(got.shape, 'refine'), false, 'no refine field for an unstamped message');
+});
+
+test('R-sec-2: sent on, switched off before Start, gives no refine field', () => {
+  const on = startShape(BODY, { deps: { guideOn: () => true } });
+  assert.equal(on.shape.refine?.role, 'qa', 'sent on and still on: read');
+  const off = startShape(BODY, { deps: { guideOn: () => false } });
+  assert.equal(off.ok, true, off.error);
+  assert.equal(Object.hasOwn(off.shape, 'refine'), false);
+});
+
+test('R-sec-2: refineSwitchAtSend returns true only with the flag and the switch on, and false when guideOn throws', () => {
+  const { refineSwitchAtSend } = RUN;
+  assert.equal(typeof refineSwitchAtSend, 'function', 'run.mjs exports refineSwitchAtSend');
+  const asked = [];
+  const guideOn = (p) => { asked.push(p); return true; };
+  assert.equal(refineSwitchAtSend('ana', { smallRunsOn: () => true, guideOn }), true);
+  assert.deepEqual(asked, ['ana'], 'the sender\'s switch');
+  assert.equal(refineSwitchAtSend(null, { smallRunsOn: () => true, guideOn: () => false }), false, 'switch off');
+  assert.equal(refineSwitchAtSend(null, { smallRunsOn: () => false, guideOn: () => true }), false, 'flag off');
+  assert.equal(refineSwitchAtSend(null, { smallRunsOn: () => true, guideOn: () => { throw new Error('no settings'); } }), false,
+    'an error counts as off');
+});
+
+test('R-sec-2: storySwitchBlocks returns one block for on and [] for off, for a non-boolean and for a synthetic turn', () => {
+  const { storySwitchBlocks } = RUN;
+  assert.equal(typeof storySwitchBlocks, 'function', 'run.mjs exports storySwitchBlocks');
+  assert.deepEqual(storySwitchBlocks(true, null), [{ kind: 'story-switch', on: true }]);
+  for (const on of [false, undefined, null, 'true', 1, {}]) assert.deepEqual(storySwitchBlocks(on, null), [], String(on));
+  assert.deepEqual(storySwitchBlocks(true, { notice: 'Run finished' }), [], 'an event turn is never stamped');
 });

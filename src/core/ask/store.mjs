@@ -691,8 +691,9 @@ function supersedeCheck(threadId, userMessageId, nowMs) {
   if (Array.isArray(m.blocks) && m.blocks.some((b) => b && b.kind === 'notice' && b.synthetic === true)) return refuse('it is an event, not a message');
   if (m.supersededBy) return refuse('it was already replaced');
   // Hiding the fragment must not hide what it carried: the merged message holds the words only. A voice fragment has at
-  // most its page's where block; an attachment, a chat-context block or a leading quote (Pinpoint) keeps the row.
-  if ((Array.isArray(m.blocks) && m.blocks.some((b) => !b || b.kind !== 'where')) || /^>( |$)/.test(m.text || '')) return refuse('it carried a file or a quote');
+  // most its page's where block and the Refiner switch's story-switch stamp (the merged row gets its own from its draft);
+  // an attachment, a chat-context block or a leading quote (Pinpoint) keeps the row.
+  if ((Array.isArray(m.blocks) && m.blocks.some((b) => !b || (b.kind !== 'where' && b.kind !== 'story-switch'))) || /^>( |$)/.test(m.text || '')) return refuse('it carried a file or a quote');
   const at = Date.parse(m.createdAt);
   if (!Number.isFinite(at) || nowMs - at > SUPERSEDE_MAX_AGE_MS) return refuse('it is too old');
   const later = prepare('SELECT * FROM ask_messages WHERE thread_id = ? AND seq > ? AND superseded_by IS NULL ORDER BY seq')
