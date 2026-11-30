@@ -2,7 +2,7 @@
 name: run-page-css-cascade
 description: Cascade traps for any stylesheet that restyles the run page's kept hooks (.rd-sheet, .rd-kv, the strip cells, .link-btn) — rules that silently lose to later par
 paths: ui/public/runs/run-overview.css, ui/public/runs/run-card.css, ui/public/shape/shape-it.css, ui/public/runs/tags-and-labels.css, ui/public/parts.json
-updated: 2026-11-30T20:07:42.275Z
+updated: 2026-11-30T20:14:49.178Z
 author: Denislav Prinov
 ---
 
@@ -61,8 +61,9 @@ in the tests and breaks only in a browser.
     05, cycle 2, Chrome): with flex-shrink:1 it shares the squeeze with the value by width, so "Open" beside a 200px
     value broke as "Ope / n", the canvas's nowrap "Choose a setup" wrapped at 965px, and an icon copy button fell to 2px.
     Give such controls `flex-shrink:0; white-space:nowrap`, as the canvas does; only a control that ellipsises its own
-    label may shrink. `overflow-wrap:break-word` does not lower min-content: a bare unbreakable path then overflows
-    across cells. An absolute note cannot grow its cell.
+    label may shrink. Then pick the `dd`'s wrap per control: beside a held one, `anywhere` (`break-word` keeps the
+    min-content, so a bare unbreakable path runs across cells); beside one that narrows, `break-word` (under `anywhere`
+    a short value loses a share of the squeeze by width: "ke / pt", fix cycle 2). An absolute note cannot grow its cell.
   - Hairlines: a `--panel` ground, and per cell `outline:1px solid var(--line)` over the 1px gap. The audit's
     `bordered()` ignores outlines.
 - **`:first-child` ignores text nodes.** A quiet button right after a bare-text value IS the dd's first child, so
