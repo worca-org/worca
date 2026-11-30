@@ -2219,11 +2219,11 @@ export function guideModel() {
   };
   const m = isObj(v) ? v.model : undefined;
   if (typeof m !== 'string' || !m.trim() || m.length > DEFRAG_MODEL_MAX_LEN) {
-    warnOnce(v, 'Guide uses the cheapest ready Claude model');
+    warnOnce(v, 'Refiner uses the cheapest ready Claude model');
     return { model: null, effort: null };
   }
   const effort = typeof v.effort === 'string' && EFFORTS.includes(v.effort) ? v.effort : null;
-  if (v.effort !== undefined && v.effort !== null && effort === null) warnOnce(v, 'Guide uses the model\'s default effort');
+  if (v.effort !== undefined && v.effort !== null && effort === null) warnOnce(v, 'Refiner uses the model\'s default effort');
   return { model: m.trim(), effort };
 }
 
@@ -3876,7 +3876,7 @@ export async function setScheduleDefaults(patch = {}) {
 }
 
 /** The person a Chat home pin list belongs to: the signed-in name lowercased, '' for a local or operator install. */
-const pinsPersonKey = (person) => String(person ?? '').trim().toLowerCase();
+export const pinsPersonKey = (person) => String(person ?? '').trim().toLowerCase();
 function pinsMap(settings) {
   const m = settings.chatHomePins;
   // A null-prototype copy: a person named "__proto__" stays an ordinary key.
@@ -3947,7 +3947,7 @@ export function guidePrefsFor(person) {
 
 /** A prefs patch: an object of one or more of on, offerSeen, rowsOpen, each a boolean. Throws { code: 'BAD_GUIDE_PREFS' }. */
 export function assertGuidePrefsInput(patch) {
-  const bad = () => Object.assign(new Error('Guide preferences take on, offerSeen and rowsOpen, each true or false'), { code: 'BAD_GUIDE_PREFS' });
+  const bad = () => Object.assign(new Error('Refiner preferences take on, offerSeen and rowsOpen, each true or false'), { code: 'BAD_GUIDE_PREFS' });
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw bad();
   const keys = Object.keys(patch);
   if (!keys.length) throw bad();
@@ -3971,6 +3971,33 @@ export async function setGuidePrefsFor(person, patch) {
   settings.answererProfiles = map;
   await persistSettings(settings);
   return guidePrefsFor(person);
+}
+
+// The Story's once-only sentence (flag shaperSmallRuns): `storyIntroSeen` in the person's answerer record, outside the
+// Guide prefs. Person keys claimed in this process, set before any write so two stories stored at once get one sentence.
+const storyIntroClaimed = new Set();
+
+/** True exactly once per person: when their first story is stored. Marks the record (keeping every other key). False
+ *  when already marked or claimed, under the test home guard, or when the write fails (the claim is kept: at worst one
+ *  sentence missed, never two). Never throws. */
+export async function claimStoryIntro(person) {
+  try {
+    if (homeGuarded()) return false;
+    const key = pinsPersonKey(person);
+    if (storyIntroClaimed.has(key)) return false;
+    storyIntroClaimed.add(key);
+    const settings = readSettings();
+    const map = answererMap(settings);
+    const record = map[key] && typeof map[key] === 'object' && !Array.isArray(map[key]) ? { ...map[key] } : {};
+    if (record.storyIntroSeen === true) return false;
+    record.storyIntroSeen = true;
+    map[key] = record;
+    settings.answererProfiles = map;
+    await persistSettings(settings);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Local tag dimensions (Settings › Tags): used when the run target's team policy sets none. Never throws. */

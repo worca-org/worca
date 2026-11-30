@@ -20,8 +20,8 @@ const SLICE_STATE = { done: 'done', working: 'running', asking: 'questions', sta
 export const prOf = (number, over = {}) => ({ url: `https://github.com/me/repo/pull/${number}`, number, state: 'OPEN', draft: false, ...over });
 
 /** The feature's group row (runs-list.mjs groupRow's shape) over the runs named in `names`. `prs`: {run number → PR}. */
-export function rowOf(names, { prs = {}, hold = null } = {}) {
-  const model = groupModel({ kind: 'feature', title: 'Run tags', planning: RUN.done, ...(hold ? { hold } : {}),
+export function rowOf(names, { prs = {}, hold = null, checks = null } = {}) {
+  const model = groupModel({ kind: 'feature', title: 'Run tags', planning: RUN.done, ...(hold ? { hold } : {}), ...(checks ? { checks } : {}),
     members: names.map((n, i) => ({ ...RUN[n], ...(prs[i + 1] ? { pr: prs[i + 1] } : {}) })) }, { now: NOW });
   return { kind: 'chain', groupKind: 'feature', groupId: 'feat_1', title: 'Run tags', model, costUsd: 4.2,
     planning: { title: 'Planning', href: '#running/r0', model: model.planning, cost: 0.4 },

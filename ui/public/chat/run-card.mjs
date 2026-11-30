@@ -32,8 +32,8 @@ import { heldAfterOf, heldResumeTitle, resumeAfterOf, resumeLabel, runStatus } f
 import { levelAtLeast } from '../ui-level.mjs';
 import { featureCardModel, oneCardModel, paintFeatureLog, needYouText } from '../shape/feature-card.mjs';
 import { buildCheckRows } from '../shape/check-row.mjs';
-import { verifyGapItems, verifierRunRowOf } from '../../../src/shared/shape/verifier.mjs';
-import { verifierRunRow } from '../shape/verifier-mark.mjs';
+import { verifyGapItems, verifierRunRowOf, fixCauseText } from '../../../src/shared/shape/verifier.mjs';
+import { verifierRunRow, fixCause } from '../shape/verifier-mark.mjs';
 import { paintReqChange } from '../shape/req-change.mjs';
 import { renderShipCard, confirmRequirement, acknowledgeNote, answerNote, addFixRunsOf, firstOpenControl } from '../shape/ship-card.mjs';
 import { namedAnswer, forgetAnswer, REQUIREMENTS_AGREED } from '../shape/step-receipt.mjs';
@@ -259,6 +259,10 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
   const statusEl = h('div', 'chat-rc-status');
   // Slice 11 (D7): the state line's one main (next-step-main.mjs), appended only once a marked feature has a step.
   const nextHost = h('div', 'chat-rc-next');
+  // While Refiner reads: the state line's quiet Skip, in the line only while the planning run reads the sent message.
+  let skipBtn = null;
+  let skipHost = null;
+  let skipFocus = false;   // the Skip had the focus when the read ended: the opened step's main control takes it
   // Run labels (slice 1): read-only chips under the status line.
   const labelsEl = h('div', 'chat-rc-labels');
   labelsEl.setAttribute('aria-label', 'Labels');
@@ -1090,6 +1094,49 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     return o;
   }
 
+  /** While Refiner reads: one quiet Skip in the state line while the planning run reads (one.reading); a press ends the
+   *  read this once. Gone once the read ends; if it had the focus, the opened step's main control takes it. */
+  function paintSkipRead(one) {
+    const pid = ref().pipelineId;
+    if (one && one.reading && pid) {
+      if (!skipBtn) {
+        // In the state line's action slot (.chat-rc-next), so it sits beside the word and detail as the line's main does.
+        skipHost = h('div', 'chat-rc-next');
+        skipBtn = button('btn btn-sm btn-quiet chat-rc-skip-read', 'Skip');
+        skipHost.append(skipBtn);
+        skipBtn.title = 'Continue from your message alone, this once';
+        skipBtn.addEventListener('click', () => {
+          const b = skipBtn;
+          if (!b || b.getAttribute('aria-disabled') === 'true') return;
+          b.setAttribute('aria-disabled', 'true');
+          Promise.resolve(call(controls.skipStoryRead, ref(), b)).then((r) => {
+            if (dead || !r || r.ok !== false) return;
+            b.removeAttribute('aria-disabled');
+            call(ctx.announce, `Could not skip: ${String(r.error || 'try again').replace(/\.+$/, '')}.`);
+          }).catch(() => { b.removeAttribute('aria-disabled'); });
+        });
+      }
+      if (skipHost.parentNode !== statusEl) statusEl.append(skipHost);   // never moved once in: a move drops the focus
+      return;
+    }
+    if (skipBtn) {
+      skipFocus = doc.activeElement === skipBtn;
+      skipHost.remove();
+      skipBtn = null;
+      skipHost = null;
+    }
+    // The step's ask lands a frame or more after the read ends: the focus waits for it on the next paints, unless the
+    // person has moved it meanwhile.
+    if (!skipFocus) return;
+    const a = doc.activeElement;
+    if (a && a !== doc.body) { skipFocus = false; return; }
+    focusOncePainted(() => {
+      const main = skipFocus && !qSec.hidden ? qSec.querySelector('.care-go, .stopa-main, .plan-actions .btn-primary') : null;
+      if (main) skipFocus = false;
+      return main;
+    });
+  }
+
   /** Slice 11 (D2): the feature's next step in the reader's wording; null with the flag off or no step. */
   function readerNext(one) {
     const next = one && smallOn && fview && fview.next ? fview.next : null;
@@ -1240,6 +1287,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     paintStatusDot(headDot, m);
     const base = one ? oneStatus(m, one) : m;
     paintRunStatus(statusEl, base);
+    paintSkipRead(one);
     { const step = readerNext(one); nextShown = step && step.kind !== 'working' ? { step, base } : null; }
     const labels = flagOn('runLabels', doc) && s && Array.isArray(s.labels) ? s.labels : [];   // the card's own document (jsdom tests)
     const sig = labels.join('\n');
@@ -1263,7 +1311,13 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       const sliceMap = one && flagOn('shaperSmallRuns', doc) ? new Map(((shaperIn.card.feature && shaperIn.card.feature.slices) || []).map((x) => [x.index, x])) : null;
       const status = sliceMap ? (mb) => runStatus({ slice: sliceOfMember(shaperIn.card, mb), slices: sliceMap, snap: shaperIn.snapOf(mb.pipelineId) }) : null;
       const buildsOn = (mb) => sliceOfMember(shaperIn.card, mb)?.buildsOn ?? null;
-      membersEl.replaceChildren(renderMemberRows(doc, curRow, { checks: fm && fm.requirementChecks, oneLine: !!one, ...(shortState ? { shortState } : {}), ...(status ? { status, buildsOn } : {}) }));
+      // Slice 11 of the small runs (D7, D8): a fix run's cause after its title, in the reader's wording.
+      const suffix = sliceMap ? (mb) => {
+        const t = fixCauseText(sliceOfMember(shaperIn.card, mb)?.cause, { plain: stopPlain() });
+        return t ? fixCause(doc, t) : null;
+      } : null;
+      membersEl.replaceChildren(renderMemberRows(doc, curRow, { checks: fm && fm.requirementChecks, oneLine: !!one, ...(shortState ? { shortState } : {}), ...(status ? { status, buildsOn } : {}),
+        ...(suffix ? { suffix } : {}) }));
       for (const li of membersEl.querySelectorAll('.run-member')) if (opened.includes(li.dataset.key)) li.querySelector('.plan-check-line')?.click();
       membersEl.hidden = false;
     } else { membersEl.replaceChildren(); membersEl.hidden = true; } });
@@ -1273,7 +1327,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     // while it checks, waits for you, is paused or is stopped, with its mark in the dot's place.
     const fv = smallOn && fview ? fview.verify || null : null;
     const fvSnap = fv ? shaperIn.snapOf(fv.pipelineId) : null;
-    const vr = fv ? verifierRunRowOf(fv, { runStatus: fvSnap ? fvSnap.status : null }) : null;
+    const vr = fv ? verifierRunRowOf(fv, { runStatus: fvSnap ? fvSnap.status : null, smallRuns: true }) : null;
     if (vr) {
       const runRef = { ...ref(), pipelineId: fv.pipelineId, runId: (fvSnap && fvSnap.runId) || null, title: 'Verifier' };
       const vrow = verifierRunRow(doc, vr, { href: progressRoute(runRef, fvSnap) });

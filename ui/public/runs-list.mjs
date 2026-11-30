@@ -29,7 +29,7 @@ import { renderStatusDot, markDot, staleLive } from './status-dot.mjs';
 import { fmtUsd } from './graph/run-decor.mjs';
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
 import { runModel, groupModel, finishedNeedsYou, WATCH_WHY } from '../../src/shared/run-model.mjs';
-import { checkRowWords, checkRowDot, verifierMarkTone } from '../../src/shared/shape/verifier.mjs';
+import { checkRowWords, checkRowDot, checkRowTone } from '../../src/shared/shape/verifier.mjs';
 import { verifierMark } from './shape/verifier-mark.mjs';
 import { kindChip } from './run-kind.mjs';
 import { memberShortWord } from '../../src/shared/shape/run-agents.mjs';
@@ -1157,6 +1157,11 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   const title = textEl(doc, 'span', 'runs-row-title', position ? `${position} · ${r.title}` : r.title);
   const mark = r.kind === 'chat' ? chatMark(doc, r) : null;   // a chat a chat integration opened: its platform's logo; a design chat: Design's
   if (mark) title.prepend(mark);
+  // Slice 11 of the small runs (D9): a fix run's cause, on hover and to a screen reader; never a visible suffix here.
+  if (level === 'member' && typeof r.cause === 'string' && r.cause) {
+    title.setAttribute('title', `${title.textContent} · ${r.cause}`);
+    title.append(textEl(doc, 'span', 'sr-only', ` · ${r.cause}`));
+  }
   const lab = level === 'top' ? rowLabels(doc, r.labels) : null;
   const subClass = r.model.prUnknown ? 'runs-row-sub tone-muted' : 'runs-row-sub';   // the muted unknown look
   a.append(...[title, lab, right, bare || (stack && !r.roundsOwnLine) ? null : textEl(doc, 'span', subClass, line)].filter(Boolean));
@@ -1201,7 +1206,7 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
         { level: 'member', checked, selecting, lineFrom, now, roundsOpen, roundsAll, smallRuns: !!r.smallRuns, status, parentWhere: r.kind === 'chat-group' ? r.groupName || '' : '',
           position: r.kind !== 'chain' || r.groupKind === 'user' || mb.adhoc ? '' : String(mb.position) }));
     }
-    for (const c of r.checks || []) list.append(renderCheckRow(doc, c));
+    for (const c of r.checks || []) list.append(renderCheckRow(doc, c, { smallRuns: !!r.smallRuns }));
     item.append(list);
   }
   return item;
@@ -1209,19 +1214,21 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
 
 /** Slice 11 (D9, D10, D16), slice 14 (G2): one Verifier round after a group's runs, a member-level row: the Verifier
  *  mark in the pick column (no checkbox), its words, its cost on hover, no ⋯. It opens the round's run page. */
-function renderCheckRow(doc, c) {
-  const words = checkRowWords(c);
+function renderCheckRow(doc, c, { smallRuns = false } = {}) {
+  const words = checkRowWords(c, { smallRuns });
   const dot = checkRowDot(c.state, c.gaps);
   const item = doc.createElement('div');
   item.className = 'runs-item is-check';
   item.dataset.rowKey = c.key;
   item.dataset.level = 'check';
-  // Slice 14 (G2): a gaps round is a finished check: done tone, plain word ink, and its word names it.
-  const gaps = c.state === 'gaps';
+  // Slice 14 (G2): a gaps round is a finished check: plain word ink, and its word names it. Slice 11 of the small runs
+  // (D3): with smallRuns, so is a shipped round with gaps and a round with no record (both grey, as checkRowTone reads).
+  const tone = checkRowTone(c, { smallRuns });
+  const gaps = c.state === 'gaps' || (smallRuns && c.state === 'passed' && tone !== 'done');
   if (dot.mark && !gaps) item.dataset.mark = dot.mark;
   const pick = doc.createElement('span');
   pick.className = 'runs-pick';
-  pick.append(verifierMark(doc, verifierMarkTone(c.state), gaps ? null : dot.label));
+  pick.append(verifierMark(doc, tone, gaps ? null : dot.label));
   const a = doc.createElement('a');
   a.className = 'runs-row runs-row-check';
   a.setAttribute('href', c.href || '#runs');
@@ -1229,7 +1236,8 @@ function renderCheckRow(doc, c) {
   a.dataset.state = dot.runState;
   if (c.runId) a.dataset.runId = c.runId;
   if (c.pipelineId) a.dataset.pipelineId = c.pipelineId;
-  a.title = costTitle({ kind: 'check', cost: typeof c.cost === 'number' ? c.cost : null });
+  const cost = costTitle({ kind: 'check', cost: typeof c.cost === 'number' ? c.cost : null });
+  a.title = smallRuns && c.outcome ? `${words.text} · ${cost}` : cost;
   a.append(textEl(doc, 'span', 'runs-row-title', words.title), textEl(doc, 'span', 'runs-row-sub', words.word));
   item.append(pick, a);
   return item;

@@ -598,3 +598,25 @@ test('S11: chatRunControls.openShip opens the feature\'s Ship card for mark / an
   assert.deepEqual(res, { ok: false, error: 'Could not create PR: feature not found' });
   assert.deepEqual(await c.openShip('', 'mark'), { ok: false });
 });
+
+// While Refiner reads: the chat card's quiet Skip posts to the pipeline's route.
+test('chat run controls: skipStoryRead posts to the pipeline\'s story/skip route; {ok: true}, or the server\'s message', async () => {
+  const url = `/api/shape/pipelines/${PID}/story/skip`;
+  const message = 'Only the person who sent the message can skip its read.';
+  const answering = (status, body) => (u) => (u === url ? Promise.resolve({ ok: status === 200, status, json: async () => body }) : null);
+  const skipOn = async (fetchHandler) => {
+    const ctx = await bootApp({ fetchHandler });
+    await ctx.settle();
+    assert.equal(typeof ctx.window.__np.chatRunControls.skipStoryRead, 'function', 'chatRunControls has skipStoryRead');
+    const got = await ctx.window.__np.chatRunControls.skipStoryRead({ runId: RUN_ID, pipelineId: PID }, button(ctx));
+    const posts = ctx.calls.filter((c) => c.url === url);
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].opts.method, 'POST');
+    return got;
+  };
+  assert.equal((await skipOn(answering(200, { ok: true, skipped: true }))).ok, true);
+  const refused = await skipOn(answering(403, { error: { code: 'STORY_READ_NOT_YOURS', message } }));
+  assert.equal(refused.ok, false);
+  assert.equal(typeof refused.error, 'string');
+  assert.ok(refused.error.includes(message), refused.error);
+});

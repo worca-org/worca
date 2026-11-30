@@ -1521,7 +1521,7 @@ test('s11 check row: after the runs, with the shield in the pick column, no chec
   assert.equal(pick.children.length, 1, 'one mark in the pick column');
   assert.ok(pick.firstElementChild.classList.contains('vmark'), 'the Verifier mark');
   assert.equal(c.it.querySelector('.status-dot'), null, 'no status dot beside it');
-  assert.equal(c.mark.dataset.tone, 'done', 'a gaps round is a finished check');
+  assert.equal(c.mark.dataset.tone, 'other', 'a finished round with gaps on a marked feature: the grey shield');
   assert.equal(c.mark.querySelector('svg')?.innerHTML, shield, 'the shield icon');
   assert.equal(c.mark.getAttribute('aria-hidden'), 'true');
   assert.ok(c.a.classList.contains('runs-row-check'));
@@ -1534,11 +1534,14 @@ test('s11 check row: after the runs, with the shield in the pick column, no chec
 });
 
 test('s14 check row: its mark\'s tone and word per state, named once for a screen reader', () => {
-  // state, gaps → the mark's tone, the row's word, the row's data-mark (its word's ink), the mark's label (null: hidden).
+  // state, gaps → the mark's tone, the row's word, the row's data-mark (its word's ink), the mark's label (null: hidden),
+  // and what else the check item carries.
   const CASES = [
-    ['gaps', 1, 'done', '1 gap', null, null],              // answered: reads done, plain ink, the word names it
-    ['gaps', null, 'done', 'gaps found', null, null],
+    ['gaps', 1, 'other', '1 gap', null, null],              // answered: grey, plain ink, the word names it
+    ['gaps', null, 'other', 'gaps found', null, null],
     ['passed', 0, 'done', 'passed', 'done', null],
+    ['passed', 2, 'other', '2 gaps', null, null],           // every gap shipped: grey, and never "passed"
+    ['passed', null, 'other', 'finished', null, null, { record: false }],   // an older round with no record kept
     ['verifying', null, 'checking', 'checking', 'live', null],
     ['asking', 1, 'waiting', '1 gap', 'ask', 'Needs you'],
     ['asking', null, 'waiting', 'needs you', 'ask', null],
@@ -1549,9 +1552,9 @@ test('s14 check row: its mark\'s tone and word per state, named once for a scree
   ];
   assert.deepEqual([...new Set(CASES.map(([state]) => state))].sort(),
     ['asking', 'failed', 'gaps', 'passed', 'paused', 'stopped', 'verifying'], 'every check row state');
-  for (const [state, gaps, tone, word, mark, label] of CASES) {
+  for (const [state, gaps, tone, word, mark, label, more = {}] of CASES) {
     const at = `${state} ${gaps}`;
-    const c = checkItem({ state, gaps });
+    const c = checkItem({ state, gaps, ...more });
     const pick = c.it.querySelector(':scope > .runs-pick');
     assert.deepEqual([pick.children.length, c.it.querySelectorAll('.vmark').length, c.it.querySelectorAll('.status-dot').length],
       [1, 1, 0], `${at}: one mark, no dot`);
@@ -1873,4 +1876,73 @@ test('planning next: a live row folded into a feature shows only the group row, 
   assert.deepEqual(keysOf(d.model), ['chain:feat_next']);
   assert.ok(d.sub.startsWith('Your turn: mark 2 requirements · '), d.sub);
   assert.doesNotMatch(d.sub, /approve 4 runs/);
+});
+
+// ── Slice 11 of the small-runs story (D3, D9, D11): the outcome word and tooltip, and a fix run's cause on its row ──
+const OUTCOME = { fixed: [{ run: 22, done: true }], changed: [], shipped: 1, reason: true };
+const OUTCOME_WORD = '2 gaps · 1 fixed by run 22, 1 shipped with a reason';
+
+test('D11: a finished round with an outcome says it in the sub line and in the tooltip, before the cost', () => {
+  const c = checkItem({ state: 'gaps', gaps: 2, outcome: OUTCOME });
+  assert.equal(c.sub(), OUTCOME_WORD);
+  assert.equal(c.a.dataset.line, `Verifier · round 2 · ${OUTCOME_WORD}`);
+  assert.equal(c.a.title, `Verifier · round 2 · ${OUTCOME_WORD} · Cost $1.00`);
+  assert.equal(c.mark.dataset.tone, 'other');
+  assert.equal(c.mark.getAttribute('aria-hidden'), 'true');
+  assert.equal(c.it.getAttribute('data-mark'), null);
+  assert.equal(checkItem({ state: 'gaps', gaps: 2 }).a.title, 'Cost $1.00', 'no outcome: today\'s tooltip');
+});
+
+test('D3: renderCheckRow reads the group\'s smallRuns: a group without it keeps today\'s tone and word', () => {
+  const of = (smallRuns, c) => {
+    const { smallRuns: _s, ...g } = checkedFeature([V_CHECK(c)]);
+    const it = checkedHost(smallRuns ? { ...g, smallRuns: true } : g).querySelector('.runs-item[data-level="check"]');
+    return [it.querySelector('.vmark').dataset.tone, it.querySelector('.runs-row-sub').textContent];
+  };
+  const shipped = { state: 'passed', gaps: 2 };
+  assert.deepEqual(of(false, shipped), ['done', 'passed']);
+  assert.deepEqual(of(false, { state: 'gaps', gaps: 1 }), ['done', '1 gap']);
+  assert.deepEqual(of(true, shipped), ['other', '2 gaps']);
+});
+
+test('D12: an SV group\'s line still reads "Verifier round 1 checking", with a peach shield on its check row', () => {
+  // Round numbers restart per series: an older series's shipped round 1, then the round that checks now.
+  const g = checkedFeature([V_CHECK({ round: 1, state: 'passed', gaps: 2, pipelineId: 'v0' }), V_CHECK({ round: 1, state: 'verifying', gaps: null })]);
+  const host = checkedHost(g);
+  assert.equal(host.querySelector('.runs-item[data-row-key="chain:feat_small"] > a.runs-row').dataset.line, 'Verifier round 1 checking');
+  assert.deepEqual([...host.querySelectorAll('.runs-item[data-level="check"] .vmark')].map((m) => m.dataset.tone), ['other', 'checking']);
+});
+
+const CAUSE = "fix from the Verifier's round 3 · R-po-5";
+/** The member rows of a marked feature whose run 2 carries `cause`, as app.js maps it next to the member's slice. */
+const causeMembers = (cause) => {
+  const g = checkedFeature([]);
+  g.members[1] = { ...g.members[1], title: 'Close R-po-5', ...(cause ? { cause } : {}) };
+  const items = checkedHost(g).querySelectorAll('.runs-item[data-row-key="chain:feat_small"] > .runs-members > .runs-item[data-level="member"]');
+  assert.equal(items.length, 2);
+  return [...items].map((it) => it.querySelector(':scope > a.runs-row'));
+};
+
+test('D9: a fix run\'s member row says its cause in the title\'s tooltip and to a screen reader, never as a visible suffix', () => {
+  const [plain, fix] = causeMembers(CAUSE);
+  const title = fix.querySelector('.runs-row-title');
+  assert.equal(title.getAttribute('title'), `2 · Close R-po-5 · ${CAUSE}`);
+  const spoken = [...fix.querySelectorAll('.sr-only')].filter((e) => e.textContent.includes(CAUSE));
+  assert.equal(spoken.length, 1, 'one .sr-only span');
+  assert.equal(spoken[0].textContent, ` · ${CAUSE}`);
+  assert.ok(title === spoken[0].parentElement || title.compareDocumentPosition(spoken[0]) & 4, 'after the title');
+  const seen = fix.cloneNode(true);
+  for (const e of seen.querySelectorAll('.sr-only')) e.remove();
+  assert.equal(seen.textContent.includes('fix from the Verifier'), false, 'nothing visible says it');
+  assert.equal(seen.querySelector('.runs-row-title').textContent, '2 · Close R-po-5');
+  // A member with no cause is today's row.
+  assert.equal(plain.querySelector('.runs-row-title').getAttribute('title'), null);
+  assert.equal(plain.textContent.includes('fix from the Verifier'), false);
+});
+
+test('D9: a note\'s fix run names the round and the note', () => {
+  const note = "fix from the Verifier's round 3 · note 1";
+  const [, fix] = causeMembers(note);
+  assert.equal(fix.querySelector('.runs-row-title').getAttribute('title'), `2 · Close R-po-5 · ${note}`);
+  assert.ok([...fix.querySelectorAll('.sr-only')].some((e) => e.textContent === ` · ${note}`));
 });

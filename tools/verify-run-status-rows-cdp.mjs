@@ -722,11 +722,11 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'sto
 
 // ---- s7 line: the feature's state line and need count, on the Chat card head and status, and on the feature page head.
 const LINE_WORLDS = {
-  busy: { line: 'Run 6 reviewing · next: run 9', done: '2 of 16 runs done', chip: '4 need you' },
+  busy: { line: 'Run 6 of 16 · Review', done: '2 of 16 runs done', chip: '4 need you' },
   next: { line: 'next: run 9', done: '2 of 16 runs done', chip: '4 need you' },
-  two: { line: 'Run 8 building, run 10 building · next: run 13', done: '6 of 16 runs done', chip: '' },
+  two: { line: 'Run 8 of 16 · Build, run 10 · Build', done: '6 of 16 runs done', chip: '' },
   acts: { line: 'Nothing can go on until you act', done: '1 of 16 runs done', chip: '1 needs you' },
-  first: { line: 'Run 1 reviewing · next: run 9', done: '0 of 16 runs done', chip: '' },
+  first: { line: 'Run 1 of 16 · Review', done: '0 of 16 runs done', chip: '' },
 };
 const CHIP_PX = 18;   // the design system's one chip
 /** Each surface's head and status: the state line, the [data-need] chips, the count of "need you" in head and status,

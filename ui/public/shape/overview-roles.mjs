@@ -100,6 +100,7 @@ export function renderOverviewRoles(doc, roles) {
     paintStatusDot(dot, { dot: r.dot, state: r.badge });
     b.append(dot, icon(doc, ROLE_ICONS[r.perspective] || NO_ROLE_ICON, 14), span('ov-role-name', r.label), span('badge', r.badge),
       span('ov-role-count', `${r.built} of ${r.total}`));
+    b.lastChild.title = `${r.built} of ${r.total} requirements built`;   // slice 10 (D14): a cut count keeps its tooltip
     host.append(b);
   }
   return host;

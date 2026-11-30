@@ -1359,7 +1359,7 @@ export class RunHarness extends EventEmitter {
       return false;
     }
     if (pq.validate) {
-      const out = pq.validate(payload);
+      const out = pq.validate(payload, { by });
       // Two validator flavours, deliberately: the Auto proposal's returns the
       // CLEAN value or null (§5.4 — the question stays open, silently), while a
       // form's gate 3 returns a RESULT OBJECT carrying the field errors that

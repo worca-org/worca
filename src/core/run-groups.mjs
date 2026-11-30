@@ -100,13 +100,15 @@ export function listRunGroups({ live = () => null, finishing = () => false } = {
     return { id: f.id, kind: 'feature', title: f.title, projectKey: null, planning: planningOf(f, new Set(own.map((s) => s.pipeline_id).filter(Boolean))),
       members: withAfter(withAdhoc(f.id, own.map((s) => member(s.idx, s.title, s.pipeline_id, s.ticket_id, false))))
         .map((m) => (words && !m.adhoc && words.has(m.position) ? { ...m, slice: words.get(m.position) } : m)),
-      ...(marked ? { smallRuns: true, ...(hold ? { hold } : {}) } : {}), ...(next ? { next } : {}), marked };
+      ...(marked ? { smallRuns: true, ...(hold ? { hold } : {}) } : {}), ...(next ? { next } : {}), marked, words };
   });
   for (const u of users) out.push({ id: u.id, kind: 'user', title: u.title, nameSource: u.name_source || 'user', projectKey: u.project_key || null, planning: null, members: withAfter(withAdhoc(u.id, [])) });
-  return out.filter((g) => g.members.length).map(({ marked, ...g }) => {
+  return out.filter((g) => g.members.length).map(({ marked, words, ...g }) => {
     const cost = groupCost(g, small);
-    // Slice 11 (D1–D3): a marked feature's priced Verifier rounds, as check rows after its members (never members).
-    return marked && cost.checks ? { ...g, cost, checks: checkRowsOf(g.id, cost.checks, { live }) } : { ...g, cost };
+    // Slice 11 (D1–D3): a marked feature's priced Verifier rounds, as check rows after its members (never members). Slice
+    // 11 of the small runs (D10): a run is done when its slice reads done, as allRunsDone reads it.
+    const doneRun = (index) => words?.get(index)?.state === 'done';
+    return marked && cost.checks ? { ...g, cost, checks: checkRowsOf(g.id, cost.checks, { live, doneRun }) } : { ...g, cost };
   });
 }
 

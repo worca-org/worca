@@ -196,7 +196,11 @@ export function paintFeatureDecisions(doc, host, f) {
   if (!list) { list = doc.createElement('ul'); list.className = 'plan-checks'; host.replaceChildren(list); }
   const lines = [{ key: 'care', run: null, text: sr.care.line, detail: [] },
     ...(Array.isArray(f.log) ? f.log : []).filter((l) => l && l.key !== 'care')].map((l) => ({ ...l, text: reasonLine(l.text) }));
+  // E7 (D9): the story as Start handed it over, right after Care; Show lists each part with its author in words.
+  if (sr.story) lines.splice(1, 0, { key: 'story', run: null, text: sr.story.line, detail: sr.story.detail });
   paintFeatureLog(doc, list, lines, { srows: true });
   const care = list.querySelector(':scope > li[data-key="care"]');
   if (care) care.dataset.fact = 'care';
+  const story = list.querySelector(':scope > li[data-key="story"]');
+  if (story) story.dataset.fact = 'story';
 }
