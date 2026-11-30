@@ -511,6 +511,8 @@ function featureLog(f, slices, oneCard = false, changes = [], verify = null) {
     replan,
     rounds: slices.flatMap((s) => (s.rounds || []).map((r) => ({ run: s.index, ...r }))),
     oneCard, changes, effort: shaperSmallRunsOn(), noteAnswers: !!(smallRunsOfFeature(f.id) && shaperSmallRunsOn()),
+    // Slice 13 (R-po-6): the story Start handed over; its counts join the care row (null before Start saved the Care).
+    story: shaperSmallRunsOn() ? storyOfPipeline(f.origin_pipeline_id) : null,
     // Small runs C5 (D13): the Verifier's receipts, after the changes.
     ...(verify ? { verify } : {}),
   });
@@ -1026,7 +1028,8 @@ export function shaperCard(pipelineId, { live = () => null, finishing = () => fa
   // B2 (D18): the Care saved at the Start step, for a marked run; absent until Start is answered.
   const care = marked ? careOfPipeline(feature ? feature.originPipelineId : pid) : null;
   return { pipelineId: pid, feature,
-    log: feature ? feature.log : buildDecisionLog({ clarify: clarifyOf(pid), origin: auditTexts(pid), oneCard: marked, effort: shaperSmallRunsOn() }),
+    log: feature ? feature.log : buildDecisionLog({ clarify: clarifyOf(pid), origin: auditTexts(pid), oneCard: marked, effort: shaperSmallRunsOn(),
+      story: marked && shaperSmallRunsOn() ? storyOfPipeline(pid) : null }),
     ...(marked ? { smallRuns: true } : {}), ...(care ? { care } : {}),
     // C1 (D12): the Prototype step's state, for a marked card with a record.
     ...protoKey(marked ? prototypeOfPipeline(feature ? feature.originPipelineId : pid) : null) };

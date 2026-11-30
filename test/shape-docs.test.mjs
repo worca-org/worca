@@ -1249,6 +1249,14 @@ test('The story reaches the roles: a paragraph after Quiet composer says the sto
   assert.doesNotMatch(text, HOME_PATH);
 });
 
+// The story's counts on the feature's card: its Effort row is where a person reads them after Start.
+test('R-po-6: the Small runs section says that once Start hands the story over, the feature card\'s Effort row reads the Effort line and the counts', () => {
+  assert.deepEqual(missing(slices['shape-it-first.md'], [
+    /feature(?:'s)? card[^.]{0,80}Effort row|Effort row[^.]{0,80}feature(?:'s)? card/i,
+    'Effort: … · Story: 3 parts, 1 changed by you, 1 open',
+  ]), []);
+});
+
 // ── Slice 11 of the small-runs story (R-rel-3, D15, D16): the docs say the Verifier lines, and name Refiner ─────────
 const WHY_RUNS = 'All runs are done, so the result is checked against the requirements.';
 

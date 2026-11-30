@@ -24,6 +24,7 @@ import { _setGuideCheckForTest, allowGuideCall, quotePromptText } from '../src/c
 import { GUIDE_CHECK_IDS, GUIDE_CHECK_LABELS } from '../src/shared/prompt-check/assessment.mjs';
 import { careFactsOf, worcaCarePick } from '../src/shared/shape/feature-record.mjs';
 import { storyFillPrompt } from '../src/core/shape/story-fill.mjs';
+import { storyOfPipeline } from '../src/core/shape/small-runs.mjs';
 import { renderCareStart } from '../ui/public/shape/proposal.mjs';
 import { _testing } from '../src/core/graph/executor.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
@@ -2014,5 +2015,36 @@ test('E5: no story, Refiner off, Skip, flag off: runShape.size is unchanged; a s
     await h.done;
     assert.equal(h.cares.length, 0);
     assert.equal(h.orch.runShape.size, 'medium', 'flag off');
+  } finally { process.env.WORCA_FLAGS = 'shaperSmallRuns'; }
+});
+
+// ── Start's Care saved: the frame the open tab re-reads its card on (R-po-6) ─────────────────────────────────────────
+/** Every shape-care-saved frame of `h`, each with what the store held as it left. */
+function careSavedFrames(h) {
+  const frames = [];
+  h.orch.on('shape-care-saved', (e) => frames.push({ pipelineId: e.pipelineId, story: storyOfPipeline(e.pipelineId) }));
+  return frames;
+}
+
+test('R-po-6: Start\'s Care saved: one shape-care-saved frame, after the Care and its story are on disk', { timeout: 120000 }, async () => {
+  stub();
+  const h = start({ onCare: pickCare });
+  const frames = careSavedFrames(h);
+  assert.equal((await h.done).status, 'done');
+  assert.equal(h.cares.length, 1, 'fixture: the first step opened once');
+  assert.deepEqual(frames, [{ pipelineId: pidOf(h), story: STORY }]);
+});
+
+test('R-po-6: with the flag off a Start answered on a marked run sends no shape-care-saved frame', { timeout: 120000 }, async () => {
+  stub();
+  const dir = gitDir('story-care-saved-flag-off');
+  const h = await paused({ projectDir: dir });
+  process.env.WORCA_FLAGS = '';
+  try {
+    const again = start({ projectDir: dir, resume: readPipelineForResume(pidOf(h)), shape: undefined, onCare: pickCare });
+    const frames = careSavedFrames(again);
+    assert.equal((await again.done).status, 'done');
+    assert.equal(typeof statsOf(pidOf(h)).care?.position, 'string', 'fixture: Start was answered and saved');
+    assert.deepEqual(frames, []);
   } finally { process.env.WORCA_FLAGS = 'shaperSmallRuns'; }
 });

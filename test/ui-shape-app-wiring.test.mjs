@@ -962,6 +962,23 @@ test('C1: a shape-prototype frame re-reads its planning run\'s card', async () =
   assert.equal(gets.length, 2);
 });
 
+test('R-po-6: a shape-care-saved frame re-reads its planning run\'s card', async () => {
+  // a planning run of its own: app.js keeps each run's Shaper card, and earlier tests read other ids
+  const url = '/api/shape/pipelines/p-care-saved/card';
+  const gets = [];
+  const ctx = await bootApp({ fetchHandler: (u) => (u === url ? (gets.push(u), res(200, { pipelineId: 'p-care-saved', log: [] })) : null) });
+  ctx.wsBox.ws.dispatch('open', {});
+  ctx.window.__shapeFeature.shaperCard('p-care-saved');
+  await ctx.settle(5);
+  assert.equal(gets.length, 1, 'fixture: the card was read once');
+  ctx.dispatch({ type: 'shape-care-saved', pipelineId: 'p-care-saved' });
+  await ctx.settle(5);
+  assert.equal(gets.length, 2, 'the frame re-reads the card');
+  ctx.dispatch({ type: 'shape-care-saved', pipelineId: 'other' });
+  await ctx.settle(5);
+  assert.equal(gets.length, 2, 'another pipeline\'s frame reads nothing more');
+});
+
 test('C1: the run page draws the building moment in its step area from the planning run\'s saved card, and drops it once an ask opens', async () => {
   // a planning run of its own: app.js keeps each run's Shaper card, and earlier tests read p-pb's
   const card = { pipelineId: 'p-pb-page', smallRuns: true, care: { position: 'balanced' }, log: [],

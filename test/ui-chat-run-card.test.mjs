@@ -8,6 +8,7 @@ import { JSDOM } from 'jsdom';
 import { checkRows } from './helpers/rows.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { snapshotFromState, PROGRESS_CARD_TYPE } from '../ui/public/ask-run-card.mjs';
+import { buildDecisionLog } from '../src/shared/shape/feature-log.mjs';
 import { createChatRunCard, createRunCardController, resultWord, resultLines, answerReceipt, autoChip, midTrunc, progressIdent, runRefOf } from '../ui/public/chat/run-card.mjs';
 import { registerAskRenderer, askRendererFor, askKindOf } from '../ui/public/ask/registry.mjs';
 import { RUN_STATE_ROWS, REPLAY_FRAMES, NOW } from './helpers/run-states.mjs';
@@ -3137,6 +3138,53 @@ test('R-sec-3: a care receipt with a story whose proposal is the img markup show
     forgetAnswer('run-uuid-1', pq.id);
     if (had) globalThis.document = prev; else delete globalThis.document;
   }
+});
+
+// On the one card the step receipt stays hidden: the log's care row, built by the server's buildDecisionLog, is the
+// receipt a person sees, so the story's counts must be on it.
+test('R-po-6: the feature card shows the story\'s counts in its care log row and hides the step receipt', async () => {
+  const markup = '<img src=x onerror=alert(1)>';
+  const part = (id, text = 'A weekly digest.', by = 'refiner') => ({ id, label: id, text, by });
+  const story = (parts, removed = []) => ({ revision: 3, register: 'technical', parts, removed });
+  const cases = [
+    // 4 parts, 1 changed, 1 removed.
+    { name: 'edited', counts: 'Story: 3 parts, 1 changed by you, 1 open',
+      story: story([part('who', markup, 'person'), part('what'), part('trigger')], [{ id: 'done', label: 'done', by: 'person' }]) },
+    // Nothing changed or removed.
+    { name: 'kept', counts: 'Story: 4 parts', story: story([part('who', markup), part('what'), part('trigger'), part('done')]) },
+  ];
+  const startStep = (panel, ask, deps) => {
+    const go = panel.ownerDocument.createElement('button');
+    go.type = 'button'; go.className = 'care-go'; go.textContent = 'Start requirements';
+    go.addEventListener('click', () => deps.submit({ care: { position: 'thorough' } }));
+    panel.appendChild(go);
+  };
+  // stepReceipt takes no document: it reads the page's.
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  try {
+    for (const c of cases) {
+      const pq = { id: `rc-care-log-${c.name}`, kind: 'care', care: { pick: { position: 'thorough', reason: 'r' }, story: c.story } };
+      const q = stepStub(pq, startStep);
+      const { card, doc, $, $$ } = mk({ controls: { ...q, answer: () => Promise.resolve(true), memoFor: () => ({}), groupOf: () => null, modelOpts: () => ({ now: NOW }) } });
+      doc.documentElement.dataset.flags = 'shaperSmallRuns';
+      globalThis.document = doc;
+      try {
+        card.update(shaped(oneCard(null, []), {}, { pendingQuestion: pq }));
+        $('.chat-rc-q .care-go').click();
+        await settle();
+        const log = buildDecisionLog({ origin: ["Effort **thorough** · Worca's pick **thorough**."], oneCard: true, effort: true, story: c.story });
+        card.update(shaped(oneCard(null, log)));
+        assert.equal($('.chat-rc-receipt').hidden, true, `${c.name}: the one card hides the step receipt`);
+        assert.deepEqual($$('li[data-key="care"] .chat-rc-log-text').map((n) => n.textContent),
+          [`Effort: Thorough · Worca's pick · ${c.counts}`], `${c.name}: the care log row`);
+        // Visible text only: the hidden receipt keeps its words in the DOM.
+        assert.equal(visibleTexts(card.el).filter((t) => t.includes(c.counts)).length, 1, `${c.name}: the counts show once`);
+        assert.equal(card.el.querySelectorAll('img').length, 0, `${c.name}: no img element on the card`);
+        assert.doesNotMatch(card.el.textContent, /onerror|<img/, `${c.name}: no part text on the card`);
+      } finally { forgetAnswer('run-uuid-1', pq.id); }
+    }
+  } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
 });
 
 // ── Slice 11 of the small-runs story (H1, H2): why the Verifier runs, once per card, and a fix run's cause ───────────

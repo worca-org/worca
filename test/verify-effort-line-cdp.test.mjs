@@ -187,3 +187,24 @@ test('it presses Start requirements once with a changed field open on a live run
   assert.match(code, /\bby\b[^\n]{0,20}===\s*['"`]person['"`]/, 'the stored changed part is by the person');
   assert.match(code, /mockCheck/, 'the story\'s size before the edit is the mock read\'s size');
 });
+
+// The same live run, after the one press: the real feature card's care log row carries the story's counts.
+test('the open-field cell reads the real feature card\'s care log row with the story\'s counts, same tab and after a load, light and dark', () => {
+  // Whole-line comments are left out: the header's prose alone pins nothing.
+  const code = source().split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  assert.match(code, /story-card-log-\$\{theme\}/, 'one shot per theme: story-card-log-{light,dark}');
+  assert.match(code, /li\[data-key=\\*["']care\\*["']\]/, 'the care log row of the real card');
+  assert.match(code, /\.chat-rc-log-text/, 'its text');
+  // The open-field cell: from its first line to the next cell's story record.
+  const cell = code.slice(code.indexOf('const openFieldShots'), code.indexOf('const HANDED'));
+  assert.ok(cell.includes('story-start-open-field'), 'fixture: the cell was found');
+  assert.match(cell, /storyReceiptLine\(stored\)/, 'the expected counts come from the run\'s saved story');
+  const sameTab = cell.search(/\b10_?000\b/);
+  const load = cell.search(/\?r=log-\$\{theme\}#chat\/\$\{t\.id\}/);
+  assert.ok(load >= 0, 'then a fresh load of the thread, at a distinct URL');
+  assert.ok(sameTab >= 0 && sameTab < load, 'first a wait of up to 10 s in the same tab, before any navigation');
+  assert.match(cell, /\b30_?000\b/, 'up to 30 s for the row after the load');
+  assert.match(cell, /chat-rc-receipt/, 'the step receipt stays hidden');
+  assert.match(cell, /axOf\(|Accessibility\./, 'the row\'s text read by the accessibility tree');
+  assert.match(cell, /\bimg\b/, 'no img element on the card');
+});

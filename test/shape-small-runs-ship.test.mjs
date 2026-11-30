@@ -14,6 +14,7 @@ import { JSDOM } from 'jsdom';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { appendAuditById } from '../src/core/artifacts.mjs';
 import { featureView, featureShipInput, recordShip, sliceNeedsPr } from '../src/core/shape/features.mjs';
 import { prAutoView, readRunPrAuto, featurePrSetting } from '../src/core/pr-auto.mjs';
 import { createPrAutoFinisher, prAutoFinisher } from '../src/core/pr-auto-finish.mjs';
@@ -1218,6 +1219,27 @@ shipT('R-po-6: flag on: ship.smallRuns.story carries the line and the detail of 
   assert.equal('story' in (await getFeature(storyWorld({ care: START_CARE }).f.id)).ship.smallRuns, false, 'no story');
   assert.equal('story' in (await getFeature(storyWorld({ story: SAVED_STORY }).f.id)).ship.smallRuns, false, 'before Start');
 }, SMALL_ON);
+
+/** A story world whose planning run also logged the Start step's Effort line: the feature view's care log row. */
+function careLogWorld(stats) {
+  const w = storyWorld(stats);
+  appendAuditById(w.pids[0], "Effort **balanced** · Worca's pick **balanced**.");
+  return w;
+}
+/** The care rows of the feature view's log: the entry the Overview and Log tabs draw. */
+const careTexts = async (w) => (await getFeature(w.f.id)).log.filter((r) => r.key === 'care').map((r) => r.text);
+
+shipT('R-po-6: flag on: the feature view\'s care log row carries the story\'s counts', async () => {
+  assert.deepEqual(await careTexts(careLogWorld({ care: START_CARE, story: SAVED_STORY })),
+    ["Effort: Balanced · Worca's pick · Story: 3 parts, 1 changed by you, 1 open"]);
+  // A story saved before Start was answered was not handed over: no counts.
+  assert.deepEqual(await careTexts(careLogWorld({ story: SAVED_STORY })), ["Effort: Balanced · Worca's pick"], 'before Start');
+  assert.deepEqual(await careTexts(careLogWorld({ care: START_CARE })), ["Effort: Balanced · Worca's pick"], 'no story');
+}, SMALL_ON);
+
+shipT('R-po-6: flag off: the feature view\'s care log row has no story counts', async () => {
+  assert.deepEqual(await careTexts(careLogWorld({ care: START_CARE, story: SAVED_STORY })), ["Care: Balanced · Worca's pick"]);
+}, { WORCA_FLAGS: undefined });
 
 shipT('flag off: ship.smallRuns has no story key', async () => {
   const w = storyWorld({ care: START_CARE, story: SAVED_STORY });

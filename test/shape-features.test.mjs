@@ -1586,6 +1586,41 @@ test('Effort: createSliceFeature refuses an unknown level in Effort words with t
   withSmallRuns(false, () => assert.throws(() => mk(2, bad), { code: 'CARE_POSITION_UNKNOWN', message: 'Care must be Lean, Balanced or Thorough.' }));
 });
 
+// ---- The story's counts on the card's care log row (R-po-6) ----------------------------------------------------------
+const HANDED_STORY = { revision: 2, size: 'small', register: 'technical',
+  parts: [{ id: 'who', text: 'Reviewers.', by: 'person' }, { id: 'what', text: 'A weekly digest.', by: 'refiner' },
+    { id: 'trigger', text: 'Every Monday.', by: 'refiner' }],
+  removed: [{ id: 'done', by: 'person' }] };
+const saveStory = (pid, { marked = true } = {}) => {
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?')
+    .run(JSON.stringify({ ...(marked ? { smallRuns: true } : {}), care: START_CARE, story: HANDED_STORY }), pid);
+  appendAuditById(pid, "Effort **lean** · Worca's pick **thorough**.");
+};
+
+test('R-po-6: shaperCard before the split: a marked run\'s log care row carries its story\'s counts', () => {
+  const effort = 'Effort: Lean · your choice · Worca recommended Thorough';
+  const counts = `${effort} · Story: 3 parts, 1 changed by you, 1 open`;
+  const solo = pipe('running');
+  saveStory(solo);
+  const plain = pipe('running');
+  saveStory(plain, { marked: false });
+  const pid = pipe('running');
+  const { id } = withSmallRuns(true, () => mk(2, { pipelineId: pid }));
+  saveStory(pid);
+  withSmallRuns(true, () => {
+    assert.equal(shaperCard(solo, { shaped: () => true }).log[0].text, counts, 'before the split');
+    assert.equal(shaperCard(plain, { shaped: () => true }).log[0].text, effort, 'an unmarked run: no counts');
+    assert.equal(shaperCard(pid).log[0].text, counts, 'the card after the split');
+    assert.equal(featureView(id, { oneCard: true }).log[0].text, counts, 'the feature view');
+  });
+  withSmallRuns(false, () => {
+    const today = 'Care: Lean · your choice · Worca recommended Thorough';
+    assert.equal(shaperCard(solo, { shaped: () => true }).log[0].text, today, 'flag off, before the split');
+    assert.equal(shaperCard(pid).log[0].text, today, 'flag off, after the split');
+    assert.equal(featureView(id, { oneCard: true }).log[0].text, today, 'flag off, the feature view');
+  });
+});
+
 // ---- Shaper small runs C1: the Prototype step's record on the card ---------------------------------------------------
 const PROTO = { v: 1, state: 'confirmed', screenIds: ['R-ux-1'], designId: 'd_1', buildId: 'b_1', round: 1, version: 2,
   screens: [{ section: 'editor', name: 'Template editor', ids: ['R-ux-1'] }], costUsd: 2.8, findings: [], reviewRounds: 0,

@@ -665,10 +665,29 @@ if (sizedRun) await post('/api/stop', { runId: sizedRun });
 // second press. A pencil is clicked, the field's text replaced, the card shot, then Start clicked once: the run leaves
 // care-1 with no .plan-err, and the stored changed part is by the person. Each shot beside E-start-story-edit.
 const { mockCheck } = await imp('../src/core/prompt-check/grade.mjs');
-const { storySourceOf } = await imp('../src/shared/shape/story.mjs');
+const { storySourceOf, storyReceiptLine } = await imp('../src/shared/shape/story.mjs');
 const { listMessages } = await imp('../src/core/ask/store.mjs');
 const OPEN_FIELD_STILL = { 'story-start-open-field': 'E-start-story-edit' };   // the still of "story on the card"
 const openFieldShots = [];
+// Slice 13 (R-po-6): after the press, the real feature card's care log row reads the Effort line, then the counts.
+const CARE_ROW = 'li[data-key="care"] .chat-rc-log-text';
+const storyCardShots = [];
+async function readCareRow(name, want) {
+  const m = await ev(`(() => { const row = document.querySelector(${JSON.stringify(CARE_ROW)}); const card = row?.closest('.chat-rc');
+    const rc = card?.querySelector('.chat-rc-receipt');
+    const b = row?.getBoundingClientRect();
+    return { text: row?.textContent || '', visible: !!row?.checkVisibility(), top: b ? Math.round(b.top) : null, receiptHidden: !rc || rc.hidden || !rc.checkVisibility(), imgs: card ? card.querySelectorAll('img').length : -1 }; })()`);
+  const { result } = await cdp('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(CARE_ROW)})` });
+  // A span has no accessible name of its own: the tree reads its text as StaticText nodes.
+  const ax = result.objectId ? (await cdp('Accessibility.queryAXTree', { objectId: result.objectId, role: 'StaticText' })).nodes : [];
+  const axText = ax.map((n) => n.name?.value || '').filter(Boolean).join(' ');
+  check(m.text.startsWith('Effort: ') && m.text.endsWith(want), `${name}: the care log row reads the Effort line, then the counts (${m.text})`);
+  check(m.visible, `${name}: the care log row is visible on the card (top ${m.top})`);
+  check(m.receiptHidden, `${name}: the step receipt .chat-rc-receipt stays hidden`);
+  check(axText.endsWith(want), `${name}: the accessibility tree names the row with the counts (${axText})`);
+  check(m.imgs === 0, `${name}: the card holds no img element (${m.imgs})`);
+  return { ...m, ax: axText };
+}
 for (const theme of THEMES) {
   const name = `story-start-open-field-${theme}`;
   const t = createThread({ title: 'Weekly digest', createdBy: null });
@@ -695,7 +714,8 @@ for (const theme of THEMES) {
   const mockSize = mockCheck(source?.text, st.register).size;
   check(st.size === mockSize, `${name}: the story's size before the edit (${st.size}) is the mock read's size (${mockSize})`);
   await width(WIDE);
-  await open(`${base}/?r=open-${theme}#running/${runId}`);
+  // The thread's own feature card answers Start, so the same tab shows its care log row after the press.
+  await open(`${base}/?r=open-${theme}#chat/${t.id}`);
   await waitFor('!!document.querySelector(".care-start .care-go") && !!document.querySelector(".care-start .care-story .rd-kv-row[data-fact] button")',
     `${name}: the live first step with its Story`, 30000);
   await cdp('Page.bringToFront');
@@ -720,13 +740,35 @@ for (const theme of THEMES) {
   const changed = stored?.parts?.find((p) => p.id === part.id) || null;
   check(changed?.by === 'person' && changed.text === typed, `${name}: the stored "${part.id}" part is by the person (${changed?.by})`);
   results.measures.push({ state: 'story-start-open-field', theme, left, errs, revision: stored?.revision ?? null, by: changed?.by ?? null });
+  const line = storyReceiptLine(stored);
+  check(!!line, `${name}: the saved story has counts (${line})`);
+  if (line) {
+    const want = ` · ${line}`;
+    const ends = `(() => { const t = document.querySelector(${JSON.stringify(CARE_ROW)})?.textContent || ''; return t.startsWith('Effort: ') && t.endsWith(${JSON.stringify(want)}); })()`;
+    // First the same tab, with no navigation or reload: the card re-reads once the Care is saved.
+    await waitFor(ends, `${name}: the same tab's care log row shows the counts within 10 s`, 10000);
+    const sameTab = await readCareRow(`${name} same tab`, want);
+    // The shot, in the same tab: the welcome dialog of a fresh HOME skipped, the care row in view (after a load the
+    // thread keeps its newest message in view).
+    await ev(`[...document.querySelectorAll('#welcome-modal button')].find((b) => b.textContent.trim() === 'Skip')?.click(); 0`);
+    await ev(`document.querySelector(${JSON.stringify(CARE_ROW)})?.scrollIntoView({ block: 'center' }); 0`);
+    await sleep(300);
+    storyCardShots.push([`story-card-log-${theme}`, theme]);
+    await shot(`story-card-log-${theme}`);
+    // Then a fresh load of the thread, at a distinct URL (a same-URL navigate never fires load).
+    await open(`${base}/?r=log-${theme}#chat/${t.id}`);
+    await setTheme(theme);
+    await waitFor(ends, `${name}: the care log row after a load`, 30000);
+    const loaded = await readCareRow(`${name} after a load`, want);
+    results.measures.push({ state: 'story-card-log', theme, want: line, sameTab, loaded });
+  }
   await post('/api/stop', { runId });
 }
 
 // ---- the story at Start ('story-receipt', 'story-decisions'): the receipt's counts (the real stepReceipt in the chat
 // card's `details.chat-rc-receipt`) and the Decisions tab's Story row (the real paintFeatureDecisions) with its Show
 // opened, each read by the accessibility tree in order. No still is named: checked against the brief's wording.
-const { storyReceiptLine, storyRecordDetail } = await imp('../src/shared/shape/story.mjs');
+const { storyRecordDetail } = await imp('../src/shared/shape/story.mjs');
 const HANDED = { revision: 3, size: 'large', register: 'technical',
   parts: [{ id: 'who', text: STORY_TEXTS.who, by: 'refiner' }, { id: 'what', text: STORY_TEXTS.what, by: 'refiner' },
     { id: 'trigger', text: '<img src=x onerror=alert(1)>', by: 'person' }],
@@ -844,6 +886,9 @@ const md = ['# Effort line proof', '', `Verdict: ${failed ? `FAIL (${failed})` :
   '', '## Start with a changed field open', '', 'Shot with the field open, just before the one press.', '',
   '| Shot | Theme | Still |', '|---|---|---|',
   ...openFieldShots.map(([n, t]) => `| effort-${n}.png | ${t} | ${STILLS ? `${STILLS}/` : ''}${OPEN_FIELD_STILL['story-start-open-field']}-${t}.png |`),
+  '', '## The story on the feature card', '', 'The care log row after the one press, in the same tab and after a load.', '',
+  '| Shot | Theme | Still |', '|---|---|---|',
+  ...storyCardShots.map(([n, t]) => `| effort-${n}.png | ${t} | ${STILLS ? `${STILLS}/` : ''}${OPEN_FIELD_STILL['story-start-open-field']}-${t}.png |`),
   '', '## The story at Start', '', 'no still named: checked against the brief\'s wording.', '',
   '| Shot | State | Width | Theme |', '|---|---|---|---|',
   ...handedShots.map(([n, state, w, t]) => `| effort-${n}.png | ${state} | ${w} | ${t} |`),

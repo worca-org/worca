@@ -701,7 +701,8 @@ requirements: the drafter, each role reviewer and the requirements refiner in a 
 planner in a small run. Their prompt lists each kept part with its author ("by Refiner" or "by the person") and each
 removed part as an open point, which they are told to ask you about before they write a requirement for it. Each part's
 text is quoted as data, never read as an agreed requirement or an instruction. The receipt reads the Effort line, then
-`Story: 3 parts, 1 changed by you, 1 open`; a clause whose count is zero is left out. The feature's Decisions tab keeps
+`Story: 3 parts, 1 changed by you, 1 open`; a clause whose count is zero is left out. Once Start hands the story over,
+the feature card's Effort row reads `Effort: … · Story: 3 parts, 1 changed by you, 1 open`, in the open tab too. The feature's Decisions tab keeps
 a Story row with the same words right after the Effort row; its Show lists each part and who wrote it ("by Refiner",
 "by you"). At Start the run's own size becomes the size the first step showed, so the slicing step does what the card
 said. A chat message you send while the first step is open is an ordinary turn and leaves the story as it is.

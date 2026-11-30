@@ -4972,6 +4972,8 @@ export class GraphOrchestrator extends RunHarness {
     if (!answered && this.pipeline) await appendAudit(this.pipeline.dir, `${careAuditLine(out.payload, { effort: shaperSmallRunsOn() })}.`).catch(() => {});
     await this._adoptCareFill(out.payload.position);
     await this._persist();
+    // Slice 13 (R-po-6): the Care is on disk, so an open tab's feature card re-reads it (and the story's counts).
+    if (this._shapeRec?.smallRuns === true && shaperSmallRunsOn()) this._emit('shape-care-saved', { pipelineId: this.state.id });
     this._checkAbort();
     this._checkPause();
   }
