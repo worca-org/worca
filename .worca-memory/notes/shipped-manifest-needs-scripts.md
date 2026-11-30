@@ -2,7 +2,7 @@
 name: shipped-manifest-needs-scripts
 description: Building a shipped workflow's v2 manifest in a test, or calling rankNodes — the script registry and a Set are required or orders and loop wires silently change
 paths: test/**, src/shared/graph/**
-updated: 2026-11-30T09:08:14.079Z
+updated: 2026-11-30T09:22:29.103Z
 author: Denislav Prinov
 ---
 
@@ -37,3 +37,9 @@ Facts that hold in every shipped graph and help when reasoning about loops:
 - every loop wire's `from` is an agent or script, because only keyed `blocking` outputs can be loops;
 - no agent or script is fed only by loop wires; only OR cards are, in 8 graphs;
 - `rankNodes` gives a node reached only by loop wires rank 0.
+- a walk from a loop wire through helper cards never reaches a node twice, never walks the sender side, and never
+  goes two helper levels deep. So mutants of a walk's seen set or de-dup, or of its sender side, stay green on every
+  shipped-graph test: pin them with a hand fixture (a diamond such as `OR2 → AND → Impl` plus `OR2 → Impl`).
+  This was probed 2026-11-30 and cost a refine finding.
+- a wire whose end names no node: `rankNodes` drops it (`layout.mjs:150`), so `rank[id]` is `undefined`. A key built
+  from it is `NaN`, and the sort order then depends on the input order.
