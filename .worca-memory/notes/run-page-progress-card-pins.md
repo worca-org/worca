@@ -2,7 +2,7 @@
 name: run-page-progress-card-pins
 description: Which run-page Progress card guards (run page restyle 06) are equivalent mutants, and the only inputs that kill the others; read before writing or reviewing tes
 paths: ui/public/app.js, ui/public/run-overview.mjs, test/ui-run-overview-page.test.mjs, test/ui-running-detail.test.mjs
-updated: 2026-11-30T21:41:51.996Z
+updated: 2026-11-30T22:22:55.550Z
 author: Denislav Prinov
 ---
 Found by a 28-mutant sweep while implementing run page restyle 06 (2026-11-30). Three mutants survived the plan's own
@@ -32,3 +32,19 @@ stepless line itself changes nothing. The plan's review focus lists it anyway.
   pin the legacy headline against that.
 - Counting jumps to the question: patch `ctx.window.Element.prototype.scrollIntoView` and restore its descriptor in a
   `finally` (one shared app per file). Click with a bubbling plain `Event`.
+
+**Review of run 06, cycle 1 (50-mutant sweep, 2026-12-01):**
+- **Removing a child of `.rd-sheet-nav` makes another clause load-bearing.** The nav's hide rule
+  (`running-detail-bar.css`, `.rd-sheet-nav:not(:has(> .rd-live…, > .rd-nowlist…, > .rd-result…, > .hd-ov…))`) used
+  to list `.rd-facts:not(:empty)`, which is never empty on a page. So the other clauses were dead and unpinned. Once
+  `.rd-facts` went, `> .hd-ov:not(:empty)` alone keeps the saved Overview's verdict visible: `.rd-nowlist` is filled
+  live only, with parallel steps, and `.hd-result` has rows only with a local copy. Dropping that clause stayed green on
+  every test, and it was the blocking finding.
+  - Whenever a change moves a nav child out (runs 7 and 8 move `.rd-nowlist` and `.rd-result`), mutate each remaining
+    clause of that rule.
+  - Pin the survivors with a CSS-text row.
+- **Already pinned, do not re-flag:** a $0.00 Cost numeral (`progressNums`' `cost != null`), through `ui-duration`'s
+  "History shows agent time…" row.
+- **Not pinned, and not this run's loss:** the unknown-cost gate (`runCostKnown(...) !== 'none'`) in `paintRdCards` and
+  `paintHdCards`, and the live `|| 0`. Both are green at the checkpoint too. The row that kills them: the Cursor rows of
+  `test/ui-cost-breakdown.test.mjs` (~:280) assert `glanceCost(card) === null`.
