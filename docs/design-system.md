@@ -1060,7 +1060,8 @@ a coloured word for a state.
   row's 3px line, then the 11px Plan / Build / Review / Ready with its stage bold); its status names no step, only a
   state its dot does not say (needs you, paused). A member dispatched but not started yet (Starting) draws no progress. Its ⋯ stays 28px, centred.
   Short of room, the status gives way first, then the PR word, then the title; the 14px PR icon never shrinks. A member
-  with no ⌄ has one 28px action column for its ⋯ (not the 56px tail), and its PR chip ends 8px before it.
+  list where no row has a ⌄ has one action column for the ⋯, 28px (40px on touch), not the 56px tail, and its PR chips
+  and live lines end 8px before it; a list where any row folds keeps 56px for all, so its rows end on one line.
   A feature's Verifier round is a check row at the member level, after the runs (`.runs-item.is-check`): no ground of
   its own, the Verifier mark in the mark column in place of the dot, where the members' dot sits (no checkbox, no ⋯),
   then `Verifier · round 2` and its last word (`1 gap`, `checking`, `passed`). The mark's shield takes its colour from

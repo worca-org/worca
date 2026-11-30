@@ -768,23 +768,34 @@ test('Runs list: a member\'s PR icon never shrinks and its right column gives wa
   assert.match(bodyOf('.runs-members .runs-row-sub'), /flex:0 1000 auto/, 'the status still goes first');
 });
 
-test('Runs list: a member with a ⋯ but no ⌄ keeps one 28px action column, its row ends 8px before it', () => {
-  const one = ':has(> .runs-row-tail):not(:has(> .runs-row-tail > .runs-expand))';
-  const group = `.runs-members > .runs-item${one}`;
-  const chat = `.runs-members-chat > .runs-item${one}`;
-  const bodyOf = (sel) => ALL.filter((r) => splitTop(r.sel).includes(sel)).map((r) => r.body).join(';');
-  assert.match(bodyOf(group), /grid-template-columns:28px minmax\(0,1fr\) 28px/);
-  assert.match(bodyOf(chat), /grid-template-columns:44px minmax\(0,1fr\) 28px/);
+test('Runs list: a member list with no ⌄ keeps one action column (40px on touch), its rows end 8px before it', () => {
+  const nf = ':not(:has(> .runs-item > .runs-row-tail > .runs-expand))';
+  const group = `.runs-members${nf} > .runs-item`;
+  const chat = `.runs-members-chat${nf} > .runs-item`;
+  const rules = (sel) => ALL.filter((r) => splitTop(r.sel).includes(sel));
+  const bodyOf = (sel) => rules(sel).map((r) => r.body).join(';');
+  for (const [sel, mark] of [[group, 28], [chat, 44]]) {
+    const widths = rules(sel).map((r) => r.body.match(/grid-template-columns:(\d+)px minmax\(0,1fr\) (\d+)px/).slice(1).join('/'));
+    assert.deepEqual(widths, [`${mark}/28`, `${mark}/40`], `${sel}: fine pointer, then touch`);
+  }
+  // 40px is the ⋯'s own width on a coarse pointer (buttons-component.css), so it never covers the PR icon.
+  const buttons = readFileSync(join(ROOT, 'ui/public/design-system/buttons-component.css'), 'utf8');
+  assert.match(buttons, /@media \(pointer:coarse\)\{[^@]*\.btn-icon\{min-width:40px;\}/);
+  const css = readFileSync(join(ROOT, 'ui/public/runs/running-redesign.css'), 'utf8');
+  assert.match(css, /@media \(pointer: coarse\)\{\s*\.runs-members:not[^{]+\{grid-template-columns:28px minmax\(0,1fr\) 40px;\}/);
   assert.match(bodyOf(`${group} > a.runs-row`), /padding-right:8px/);
+  assert.match(bodyOf(`${group} > a.runs-row > .runs-row-prog`), /right:8px/, 'the live line ends where the row does');
   // The chat twin has the same specificity as the group rule, so it must come after it.
   const at = (sel) => ALL.findIndex((r) => splitTop(r.sel).includes(sel));
   assert.ok(at(chat) > at(group), 'the chat column wins over the group one');
-  // Scope: only a ⋯-only member.
+  // Scope: every row of a list where nothing folds (a check row too); no row of a list where one does.
   const more = '<span class="runs-row-tail"><button class="runs-more"></button></span>';
-  const { document } = new JSDOM(`<div class="runs-item" id="top">${more}</div><div class="runs-members">
-    <div class="runs-item" id="more">${more}</div><div class="runs-item is-check" id="check"></div>
-    <div class="runs-item" id="fold"><span class="runs-row-tail"><button class="runs-expand"></button><button class="runs-more"></button></span></div></div>`).window;
-  assert.deepEqual([...document.querySelectorAll(group)].map((n) => n.id), ['more']);
+  const fold = '<span class="runs-row-tail"><button class="runs-expand"></button><button class="runs-more"></button></span>';
+  const { document } = new JSDOM(`<div class="runs-item" id="top">${more}</div>
+    <div class="runs-members"><div class="runs-item" id="a">${more}</div><div class="runs-item is-check" id="check"></div></div>
+    <div class="runs-members"><div class="runs-item" id="plain">${more}</div><div class="runs-item" id="folds">${fold}
+      <div class="runs-members runs-members-chat"><div class="runs-item" id="nested">${more}</div></div></div></div>`).window;
+  assert.deepEqual([...document.querySelectorAll(group)].map((n) => n.id), ['a', 'check', 'nested']);
 });
 
 test('a script-focused control shows no ring for a pointer user; fields keep their focus border', () => {

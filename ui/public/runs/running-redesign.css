@@ -65,12 +65,18 @@ body.view-runs .main{display:flex;flex-direction:column;overflow:hidden;padding:
 .runs-members{grid-column:1 / -1;list-style:none;margin:0;padding:0;}
 /* Rows inside a group draw no dividers; the group item's own bottom border separates it from the next top-level row. */
 .runs-members > .runs-item{border-bottom:0;}
-/* A member with a ⋯ and no ⌄ keeps one 28px action column, not the 56px tail with an empty slot; the row's 8px right
-   padding (its own column gap) then ends its PR icon 8px before the ⋯, and the ⋯ keeps its x. The chat rule comes
-   second: same specificity, wider status column. */
-.runs-members > .runs-item:has(> .runs-row-tail):not(:has(> .runs-row-tail > .runs-expand)){grid-template-columns:28px minmax(0,1fr) 28px;}
-.runs-members-chat > .runs-item:has(> .runs-row-tail):not(:has(> .runs-row-tail > .runs-expand)){grid-template-columns:44px minmax(0,1fr) 28px;}
-.runs-members > .runs-item:has(> .runs-row-tail):not(:has(> .runs-row-tail > .runs-expand)) > a.runs-row{padding-right:8px;}
+/* A member list where no row has a ⌄ keeps one action column, 28px (40px on touch, the ⋯'s width there), not the 56px
+   tail with an empty slot; the rows' 8px right padding (their own column gap) then ends a PR icon and the live line 8px
+   before the ⋯, and the ⋯ keeps its x. A list where any row folds keeps 56px for all, so its rows end on one line. The
+   chat rules come second: same specificity, wider status column. */
+.runs-members:not(:has(> .runs-item > .runs-row-tail > .runs-expand)) > .runs-item{grid-template-columns:28px minmax(0,1fr) 28px;}
+.runs-members-chat:not(:has(> .runs-item > .runs-row-tail > .runs-expand)) > .runs-item{grid-template-columns:44px minmax(0,1fr) 28px;}
+@media (pointer: coarse){
+  .runs-members:not(:has(> .runs-item > .runs-row-tail > .runs-expand)) > .runs-item{grid-template-columns:28px minmax(0,1fr) 40px;}
+  .runs-members-chat:not(:has(> .runs-item > .runs-row-tail > .runs-expand)) > .runs-item{grid-template-columns:44px minmax(0,1fr) 40px;}
+}
+.runs-members:not(:has(> .runs-item > .runs-row-tail > .runs-expand)) > .runs-item > a.runs-row{padding-right:8px;}
+.runs-members:not(:has(> .runs-item > .runs-row-tail > .runs-expand)) > .runs-item > a.runs-row > .runs-row-prog{right:8px;}
 .runs-members .runs-pick,.runs-members .runs-row-title{padding-left:16px;}
 /* The runs a chat started, under it (Chats column, View › Runs › Under chats): a wider status column and a tree line
    from the chat's dot down to each run's. */

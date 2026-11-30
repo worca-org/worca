@@ -6,11 +6,12 @@ export function auditRunsLayout(root, env, doc = root.ownerDocument) {
   const rect = env && env.rect ? env.rect : (n) => n.getBoundingClientRect();
   const vp = env && env.viewport ? env.viewport : { width: win.innerWidth, height: win.innerHeight };
   const out = [];
-  // Right ends per tail shape: a ⋯-only member keeps one 28px action column, so its row ends further right.
-  const buckets = { tail: [], moreOnly: [] };
+  // Right ends per tail shape: a member list with no ⌄ keeps one narrow action column, so its rows end further right.
+  const buckets = { tail: [], narrow: [] };
+  const folds = (list) => !!list.querySelector(':scope > .runs-item > .runs-row-tail > .runs-expand');
   for (const item of root.querySelectorAll('.runs-item')) {
-    const tail = item.querySelector(':scope > .runs-row-tail');
-    const ends = item.dataset.level === 'member' && tail && !tail.querySelector('.runs-expand') ? buckets.moreOnly : buckets.tail;
+    const list = item.parentElement;
+    const ends = list && list.classList.contains('runs-members') && !folds(list) ? buckets.narrow : buckets.tail;
     for (const n of item.querySelectorAll(':scope > a.runs-row > .runs-row-right, :scope > a.runs-row > .runs-stage .run-prog-track, :scope > a.runs-row > .runs-row-prog')) {
       const r = rect(n);
       if (r.width > 0) ends.push({ n, x: r.right });
