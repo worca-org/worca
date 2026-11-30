@@ -11,6 +11,7 @@ import { applyFlags } from '../ui/public/flags.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { _resetAnswerer } from '../ui/public/answerer.mjs';
 import { featureOf, routeRows, labelValue, visiblePrimaries } from './helpers/shape-overview-card.mjs';
+import { whenLabel } from '../ui/public/runs-list.mjs';
 
 const member = (i) => ({ position: i, title: `Slice ${i}`, pipelineId: `p${i}`, ticketId: null, status: 'done', pr: null, ticket: null, adhoc: false, after: null });
 const GROUPS = { groups: [
@@ -1350,10 +1351,18 @@ const nxMarksFeature = () => {
     waiting, { ...waiting, id: 'R-ux-2' }] };
   return s6Feature({ ship: { smallRuns }, over: { next: nx(nxShip('Your turn: mark 2 requirements', 'Mark 2 requirements', 'mark')) } });
 };
-const s6Lines = (p) => [...p.gp().querySelectorAll('.gpage-panel[data-tab="logs"] ol.shape-feature-log .chat-rc-log-text')].map((x) => x.textContent);
+const s6Lines = (p) => [...p.gp().querySelectorAll('.gpage-panel[data-tab="logs"] ol.shape-log-list .plan-check-label')].map((x) => x.textContent);
+// Shaper slice 5 (E1-E5): the record the layout's Log is drawn from: base merges, one per run, run 1 the oldest.
+const s5Merge = (run, at = `2026-01-15T10:${String(run).padStart(2, '0')}:00.000Z`) => ({ key: `e-${run}`, run, at, kind: 'event', by: 'worca', source: 'base',
+  text: 'Base `dev` moved: merged into `worca/c` (3 commits).' });
+const s5Record = (n = 2) => ({ history: Array.from({ length: n }, (_, i) => s5Merge(i + 1)), logFacts: { runs: [], rounds: [], checks: [] } });
+const s5Sentence = (run) => `The project changed meanwhile; run ${run} starts from the newest version`;
+const S5_LEAD = 'What happened while this feature was built, the newest first. Nothing here needs you.';
+const s5Panel = (p) => p.q('.gpage-panel[data-tab="logs"]');
+const s5Fold = (p) => s5Panel(p).querySelector('button.plan-check-line');
 
-test('R-ux-3 example: a feature with an open mark shows the five tabs and "Mark 1 requirement" in the status head; the button opens Requirements at the first open mark; Cost lists 6 runs plus 2 Verifier rounds and a total equal to their sum; Log holds today\'s log lines and the step log', async () => {
-  const p = await s6Open({ feature: () => json(s6Feature({ over: { next: NX_ONE_MARK } })) });
+test('R-ux-3 example: a feature with an open mark shows the five tabs and "Mark 1 requirement" in the status head; the button opens Requirements at the first open mark; Cost lists 6 runs plus 2 Verifier rounds and a total equal to their sum; Log holds the one list and the shut Run logs fold', async () => {
+  const p = await s6Open({ feature: () => json(s6Feature({ over: { next: NX_ONE_MARK, ...s5Record() } })) });
   assert.deepEqual(s6Shown(p.gp()), S6_TABS);
   assert.equal(headMain(p)?.textContent, 'Mark 1 requirement');
   assert.equal(p.q('.gpage-markship'), null);
@@ -1369,13 +1378,21 @@ test('R-ux-3 example: a feature with an open mark shows the five tabs and "Mark 
   await p.go('feature/feat_1/logs');
   assert.equal(s6Selected(p.gp()), 'logs');
   const logs = p.q('.gpage-panel[data-tab="logs"]');
-  assert.equal(logs.querySelector('ul.gpage-logs').hidden, false);
-  assert.deepEqual([...logs.querySelectorAll('ul.gpage-logs a')].map((a) => a.textContent), Array(6).fill('Open logs'));
-  assert.equal(logs.querySelector('h2.section-title')?.textContent, 'Step log');
-  const list = logs.querySelector('ol.chat-rc-log.shape-feature-log');
-  assert.equal(list.getAttribute('aria-label'), 'Steps');
-  assert.deepEqual(s6Lines(p), ['Split into 6 runs', 'Plan approved']);
-  assert.ok(logs.querySelector('ul.gpage-logs').compareDocumentPosition(list) & p.ctx.window.Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.ok(logs.querySelector('p.shape-log-lead')?.textContent.startsWith(S5_LEAD));
+  assert.equal(logs.querySelector('ul.gpage-logs').hidden, true, 'no separate runs list');
+  assert.doesNotMatch(logs.textContent, /Step log|Split into 6 runs|Plan approved/);
+  assert.equal(logs.querySelector('ol.shape-feature-log'), null);
+  assert.equal(logs.querySelector('ol.shape-log-list')?.getAttribute('aria-label'), 'Log');
+  assert.deepEqual(s6Lines(p), [s5Sentence(2), s5Sentence(1)], 'newest first');
+  const fold = s5Fold(p);
+  assert.equal(fold?.querySelector('.plan-fold-text').textContent, 'Run logs · 6 runs', 'Expert, technical wording');
+  assert.notEqual(fold.getAttribute('aria-expanded'), 'true');
+  const linksOf = (sel) => [...logs.querySelectorAll(sel)].map((a) => [a.textContent, a.getAttribute('href')]);
+  const inFold = linksOf('.shape-feature-logtab div.plan-checks a');
+  assert.equal(inFold.length, 6);
+  for (const [text, href] of inFold) assert.deepEqual([text, /\/details\/logs$/.test(href)], ['Open logs', true], href);
+  assert.deepEqual(inFold, linksOf('ul.gpage-logs a'), 'one builder: the same run pages as the hidden list');
+  assert.ok(logs.querySelector('ol.shape-log-list').compareDocumentPosition(fold) & p.ctx.window.Node.DOCUMENT_POSITION_FOLLOWING);
   await p.go('feature/feat_1');
   headMain(p).click();
   await p.ctx.settle(12);
@@ -1617,35 +1634,95 @@ test('the head\'s main follows the step: the last mark made turns it into Create
   assert.equal(p.q('.gpage-markship'), null);
 });
 
-test('R-ux-3: Simple and Advanced show the same five tabs; Log holds the step log and no Open logs row', async () => {
+test('R-ux-3: Simple and Advanced show the same five tabs; Log holds the one list, no Open logs row and no Run logs fold', async () => {
   for (const level of ['simple', 'advanced']) {
-    const p = await s6Open({ level, hash: 'feature/feat_1/logs' });
+    const p = await s6Open({ level, hash: 'feature/feat_1/logs', feature: () => json(s6Feature({ over: s5Record() })) });
     assert.deepEqual(s6Shown(p.gp()), S6_TABS, level);
     assert.equal(s6Selected(p.gp()), 'logs', level);
     assert.equal(headMain(p)?.textContent ?? null, null, `${level}: no step, no main`);
     assert.equal(p.q('.gpage-markship'), null, level);
     assert.equal(p.q('.gpage-panel[data-tab="logs"] ul.gpage-logs').hidden, true, level);
-    assert.deepEqual(s6Lines(p), ['Split into 6 runs', 'Plan approved'], level);
+    assert.deepEqual(s6Lines(p), [s5Sentence(2), s5Sentence(1)], level);
+    assert.equal(s5Fold(p), null, level);
+    assert.doesNotMatch(s5Panel(p).querySelector('.shape-feature-logtab').textContent, /Run logs|Open logs/, level);
   }
 });
 
-test('R-ux-3: with no step lines Log says "No steps yet."; a feature frame brings the list and later lines', async () => {
-  let log = [];
-  const p = await s6Open({ feature: () => json(s6Feature({ log })), hash: 'feature/feat_1/logs' });
-  const logs = () => p.q('.gpage-panel[data-tab="logs"]');
-  const empty = () => [...logs().querySelectorAll('p.muted')].map((x) => x.textContent);
-  assert.deepEqual(empty(), ['No steps yet.']);
-  assert.equal(logs().querySelector('ol.shape-feature-log'), null);
-  assert.doesNotMatch(logs().textContent, /Step log/);
-  for (const next of [s6Log().slice(0, 1), s6Log()]) {
-    log = next;
+test('R-ux-3: with no events Log says "Nothing yet."; a feature frame brings the list and later lines', async () => {
+  let n = 0;
+  const p = await s6Open({ feature: () => json(s6Feature({ over: s5Record(n) })), hash: 'feature/feat_1/logs' });
+  const empty = () => [...s5Panel(p).querySelectorAll('p.muted.empty-line')].map((x) => x.textContent);
+  assert.deepEqual(empty(), ['Nothing yet.']);
+  assert.equal(s5Panel(p).querySelector('ol.shape-log-list'), null);
+  assert.doesNotMatch(s5Panel(p).textContent, /Step log|No steps yet/);
+  for (const next of [1, 2]) {
+    n = next;
     p.ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
     await p.ctx.settle(12);
-    assert.deepEqual(s6Lines(p), next.map((l) => l.text));
+    assert.deepEqual(s6Lines(p), [s5Sentence(2), s5Sentence(1)].slice(2 - next));
     assert.deepEqual(empty(), []);
-    assert.equal(logs().querySelector('h2.section-title').textContent, 'Step log');
-    assert.equal(logs().querySelectorAll('ol.shape-feature-log').length, 1);
+    assert.equal(s5Panel(p).querySelectorAll('ol.shape-log-list').length, 1);
+    assert.equal(s5Panel(p).querySelector('h2.section-title'), null);
   }
+});
+
+// ── Shaper slice 5 (E1, E2, E3, E5): the app wires the Log tab: the page's clock, the lead, the stop link and the cap ──
+test('slice 5: the page shows a stored time as the Runs list words it, today and on an earlier day', async () => {
+  const today = new Date();
+  today.setHours(0, 5, 0, 0);                         // today, so the time is the clock: 00:05
+  const earlier = new Date(2026, 0, 15, 14, 5).toISOString();
+  const history = [s5Merge(1, earlier), s5Merge(2, today.toISOString())];
+  const p = await s6Open({ feature: () => json(s6Feature({ over: { ...s5Record(0), history } })), hash: 'feature/feat_1/logs' });
+  const times = [...s5Panel(p).querySelectorAll('ol.shape-log-list .plan-check-id')].map((x) => x.textContent);
+  assert.deepEqual(times, ['00:05', whenLabel(earlier)]);
+  assert.match(times[1], /14:05/);
+  assert.notEqual(times[1], '14:05', 'another day shows its day');
+});
+
+test('slice 5: an open Verifier question gives the second sentence; its link opens the Overview', async () => {
+  // Every mark is made (`confirmed`), so the Verifier's question is the one decision waiting (an open mark counts 1 too).
+  const p = await s6Open({ feature: () => json(s6Feature({ state: 'confirmed', over: { ...s5Record(), next: nx(nxReader('stop', 'verifier', 'Needs you', 'Your turn: the Verifier asks')) } })),
+    hash: 'feature/feat_1/logs' });
+  const a = s5Panel(p).querySelector('p.shape-log-lead a.rd-fact-link');
+  assert.equal(a?.textContent, '1 decision is waiting for you');
+  assert.equal(a.getAttribute('href'), '#feature/feat_1');
+  a.dispatchEvent(new p.ctx.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await p.ctx.settle(12);
+  assert.equal(p.ctx.window.location.hash, '#feature/feat_1');
+  assert.equal(s6Selected(p.gp()), 'runs');
+});
+
+test('slice 5: 25 events show 20 rows and "Show all 25"; the press sends nothing and the full list survives a feature frame', async () => {
+  const p = await s6Open({ feature: () => json(s6Feature({ over: s5Record(25) })), hash: 'feature/feat_1/logs' });
+  assert.equal(s6Lines(p).length, 20);
+  const b = s5Panel(p).querySelector('button.shape-log-all');
+  assert.equal(b?.textContent, 'Show all 25');
+  const before = p.ctx.calls.length;
+  b.click();
+  assert.equal(p.ctx.calls.length, before, 'no request');
+  await p.ctx.settle(5);
+  assert.equal(s6Lines(p).length, 25);
+  p.ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
+  await p.ctx.settle(12);
+  assert.equal(s6Lines(p).length, 25);
+  assert.equal(s5Panel(p).querySelector('button.shape-log-all'), null);
+});
+
+test('slice 5: in plain wording at Expert the Log names runs by title and has no Run logs fold', async () => {
+  _resetAnswerer();
+  try {
+    const slices = [1, 2].map((i) => ({ index: i, title: `Store tags ${i}`, state: 'done', pipelineId: `p${i}`, pr: null }));
+    const feature = s6Feature({ n: 2, over: { ...s5Record(), slices } });
+    const { ctx } = await d3Boot({ groups: s6Groups(2), feature: () => json(feature),
+      extra: (url) => (url.startsWith('/api/answerer') ? json({ lead: 'product' }) : null) });
+    ctx.go('feature/feat_1/logs');
+    await ctx.settle(16);
+    const panel = pageOf(ctx).querySelector('.gpage-panel[data-tab="logs"]');
+    assert.deepEqual([...panel.querySelectorAll('ol.shape-log-list .plan-check-label')].map((x) => x.textContent),
+      [2, 1].map((i) => `The project changed meanwhile; Store tags ${i} starts from the newest version`));
+    assert.equal(panel.querySelector('button.plan-check-line'), null);
+    assert.equal(panel.querySelector('ul.gpage-logs').hidden, true);
+  } finally { _resetAnswerer(); }
 });
 
 test('R-po-1: the old #feature/ID/overview address opens the Overview tab', async () => {
@@ -1698,13 +1775,13 @@ test('R-po-1: with the flag on, a feature started without it is held too, then s
 
 test('R-ux-3: Runs, then Requirements, then Log fetch the feature once; Requirements paints from the page\'s view with no loading line; another host still fetches', async () => {
   // Every fetch after the first never answers: what Requirements and Log show can only come from the stored view.
-  const p = await s6Open({ feature: (n) => (n === 1 ? json(s6Feature()) : new Promise(() => {})) });
+  const p = await s6Open({ feature: (n) => (n === 1 ? json(s6Feature({ over: s5Record() })) : new Promise(() => {})) });
   await p.go('feature/feat_1/requirements');
   assert.ok(s6Card(p), 'painted with no second fetch');
   assert.equal(p.gp().querySelector('.feature-page-loading'), null);
   assert.equal(p.calls.feature, 1);
   await p.go('feature/feat_1/logs');
-  assert.deepEqual(s6Lines(p), ['Split into 6 runs', 'Plan approved']);
+  assert.deepEqual(s6Lines(p), [s5Sentence(2), s5Sentence(1)]);
   assert.equal(p.calls.feature, 1);
   const plans = p.doc.createElement('div');
   p.doc.body.appendChild(plans);

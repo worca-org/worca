@@ -25,7 +25,7 @@ import { scanSecrets } from '../secret-scan.mjs';
 import { forgeOfPrUrl, REST_PR_FORGES } from '../forge.mjs';
 import { latestChecklist, checklistMarkdown } from '../../shared/shape/review-checklist.mjs';
 import { buildDecisionLog, logOnlyRow } from '../../shared/shape/feature-log.mjs';
-import { featureHistory } from './feature-history.mjs';
+import { featureHistory, featureLogFacts } from './feature-history.mjs';
 import { stopOptionOf } from '../../shared/shape/run-stops.mjs';
 import { holdsUpOf, namedWaits, neededByOf } from '../../shared/shape/run-status.mjs';
 import { CHANGES_MAX } from '../../shared/shape/req-change.mjs';
@@ -632,6 +632,8 @@ export function featureView(id, { live = () => null, finishing = () => false, on
       { questionOf: (pid) => live(pid)?.question || null }) } : {}),
     // D7: the log's record (who, when, decision or event), under the same gate; s4 and s5 draw it.
     ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { history: featureHistory(f, slices) } : {}),
+    // Slice 5 (E2): the Log tab's stored times (runs, rounds, Verifier checks), under the same gate.
+    ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { logFacts: featureLogFacts(f, slices) } : {}),
   };
 }
 

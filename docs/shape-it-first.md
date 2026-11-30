@@ -1067,8 +1067,8 @@ A feature started without a chat has no feature card, so both texts say to answe
   "Stopped · The re-plan stopped" when that run ends without asking it (it failed or stopped, or its start was
   canceled); after Cancel the
   rest they read "Canceled · The rest was canceled"; a re-planned feature reads "Re-planned · The rest was re-planned".
-  None of them names the stopped run or offers its Resume. The page bar draws no primary and no Answer. Log holds the per-run "Open logs" rows (Expert only) and then the step log, the lines the card's log
-  shows ("No steps yet." before the first). The Cost tab lists each run with its cost: Planning, each numbered run,
+  None of them names the stopped run or offers its Resume. The page bar draws no primary and no Answer. Log holds what happened while the feature was built (see
+  "The Log tab" below). The Cost tab lists each run with its cost: Planning, each numbered run,
   each Verifier round, and one "Earlier tries and fix runs" row when those cost anything, then the Total, the same
   number as the group row. Verifier rounds count once each in the feature's cost, re-planned rounds included. A round
   that reads "· failed" or "· stopped" is one whose Verifier run failed or was stopped and was run again under the
@@ -1094,7 +1094,20 @@ without changes draw no rows: one closed fold ("2 plans approved without changes
 Events stay off the tab: dev moved, stopped to ask, the Prototype step's own lines and the copied Effort. A Prototype
 answer, a Not now, a workflow proposal answer and a recovery answer are rows. Every try of a run counts, so a
 restarted run keeps the decisions of its earlier tries. Lines written before the record go to "Decided by you" with no
-who or time, except an old Away mode line, which goes to Worca's group. The Log tab does not draw the record yet.
+who or time, except an old Away mode line, which goes to Worca's group.
+
+The Log tab draws the events of that record, never a decision. It opens with "What happened while this feature was
+built, the newest first. Nothing here needs you.", then the same waiting link as the Decisions tab. One list follows,
+newest first: each row is a time, then one plain sentence. Its rows are the base merges ("The project changed
+meanwhile; run 3 starts from the newest version", or "… has conflicts with it in 2 files"), each "Run 8 stopped to ask
+you", the Prototype builds ("Design built the prototype · 3 screens · $0.42", the cost the app recorded) and Worca's
+skips, one "Run N started" and one "Run N finished" per run ("· 4 requirements built" only when that run's code review
+recorded a check), each later round of changes, one receipt per Verifier check, and, while the rest is planned again,
+"The rest is being planned again (runs 4–6)" first. A row shows a time only when one is stored; rows without one follow
+the timed rows. The list shows the newest 20 rows, then a "Show all 25" button that shows the rest and moves the focus
+to the 21st row. "Nothing yet." stands in for an empty list. In plain wording runs are named by their title and no
+requirement id is shown. For technical wording at Expert, a closed "Run logs · 3 runs" fold follows the list, with an
+"Open logs" link for each run that has one; the page has no separate list of runs.
 
 ### The run words
 

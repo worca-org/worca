@@ -13,6 +13,7 @@ import { flagOn } from '../flags.mjs';
 import { buildCheckFold, buildCheckRows } from './check-row.mjs';
 import { featureShipHref } from '../run-page-head.mjs';
 import { decisionTabModel } from '../../../src/shared/shape/decision-rows.mjs';
+import { logTabModel, LOG_CAP } from '../../../src/shared/shape/log-rows.mjs';
 
 const range = (xs) => (xs.length === 1 ? `slice ${xs[0]}` : `slices ${xs[0]}–${xs[xs.length - 1]}`);
 
@@ -193,6 +194,32 @@ const foldItem = (l) => ({ label: l.text, pass: true, noMark: true, textWrap: tr
   note: l.href ? '' : l.runLabel, ...(l.href ? { noteLead: { text: l.runLabel, href: l.href }, noteSep: '' } : {}),
   tip: l.tip, quietTip: true, ...(l.srText ? { srText: l.srText } : {}) });
 
+/** The tab's top sentence in `lead`, then, while decisions wait, the waiting link (both tabs: Decisions and Log). The
+ *  link is kept while its words and target hold, so a repaint never takes the focus from it. `optsOf()` gives the host's
+ *  latest opts, read on a click. */
+function paintWaitingLead(doc, lead, model, f, optsOf) {
+  const old = lead.querySelector(':scope > a.rd-fact-link');
+  if (!model.waiting) { lead.replaceChildren(model.lead); return; }
+  const { target } = model.waiting;
+  const href = target.kind === 'ship' ? featureShipHref(f.id) : `#feature/${f.id}`;
+  let a = old;
+  if (!a) {
+    a = doc.createElement('a');
+    a.className = 'rd-fact-link';
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      const o = optsOf() || {};
+      const t = a.__target || {};
+      if (t.kind === 'ship') o.openShip?.();
+      else o.openStop?.(t.key);
+    });
+  }
+  a.__target = target;
+  if (a.textContent !== model.waiting.text) a.textContent = model.waiting.text;
+  if (a.getAttribute('href') !== href) a.setAttribute('href', href);
+  if (lead.firstChild?.nodeValue !== model.lead || lead.childNodes.length !== 3 || lead.childNodes[2] !== a) lead.replaceChildren(model.lead, ' ', a);
+}
+
 /** Put `nodes` as `host`'s children in this order, moving only what is out of place (a moved node loses the focus). */
 function placeChildren(host, nodes) {
   nodes.forEach((n, i) => { if (host.childNodes[i] !== n) host.insertBefore(n, host.childNodes[i] || null); });
@@ -223,27 +250,7 @@ export function paintFeatureDecisions(doc, host, f, opts = {}) {
   host.classList.add('plan-body', 'srows', 'shape-feature-decisions');
 
   const lead = host.querySelector(':scope > p.shape-decisions-lead') || h('p', 'shape-decisions-lead');
-  // The waiting link is kept while its words and target hold, so a repaint never takes the focus from it.
-  const old = lead.querySelector(':scope > a.rd-fact-link');
-  if (model.waiting) {
-    const { target } = model.waiting;
-    const href = target.kind === 'ship' ? featureShipHref(f.id) : `#feature/${f.id}`;
-    let a = old;
-    if (!a) {
-      a = h('a', 'rd-fact-link');
-      a.addEventListener('click', (e) => {
-        e.preventDefault();
-        const o = host.__decisionOpts || {};
-        const t = a.__target || {};
-        if (t.kind === 'ship') o.openShip?.();
-        else o.openStop?.(t.key);
-      });
-    }
-    a.__target = target;
-    if (a.textContent !== model.waiting.text) a.textContent = model.waiting.text;
-    if (a.getAttribute('href') !== href) a.setAttribute('href', href);
-    if (lead.firstChild?.nodeValue !== model.lead || lead.childNodes.length !== 3 || lead.childNodes[2] !== a) lead.replaceChildren(model.lead, ' ', a);
-  } else lead.replaceChildren(model.lead);
+  paintWaitingLead(doc, lead, model, f, () => host.__decisionOpts);
 
   const sections = model.groups.map((g) => {
     let section = host.querySelector(`:scope > section.shape-decisions-group[data-by="${g.by}"]`);
@@ -278,4 +285,92 @@ export function paintFeatureDecisions(doc, host, f, opts = {}) {
       if (li) li.dataset.fact = l.fact;
     }
   }
+}
+
+/** A Log row's time cell title: the full local date and time of a stored time. */
+const fullTimeOf = (at) => { const d = new Date(at); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(); };
+/** A Log row as a buildCheckRows item: the time in the id column (empty when none is stored), then the sentence. */
+const logItem = (r) => ({ label: r.text, pass: true, noMark: true, textWrap: true, id: r.time, idCol: true, data: { key: r.key } });
+/** A Run logs fold row: the member's title, then its "Open logs" link. */
+const runLogItem = (i) => ({ label: i.title, pass: true, noMark: true, textWrap: true, noteEnd: true, data: { key: i.key },
+  note: '', noteLead: { text: 'Open logs', href: String(i.href || '').startsWith('#') ? i.href : '#runs' }, noteSep: '' });
+
+/**
+ * Slice 5 (E1-E5): the Log tab of a small-runs feature, drawn from logTabModel (log-rows.mjs): the top sentence and,
+ * while decisions wait, the waiting link (paintWaitingLead, as the Decisions tab); one newest-first `.srows` row per event,
+ * run, round and Verifier check (the stored time, then the sentence), the newest LOG_CAP until "Show all {n}" is pressed;
+ * at Expert with technical wording, the closed "Run logs" fold of the members that have a run. A repaint of the same
+ * model changes no node; a changed one keeps each row whose words hold, the lead link and the fold with its open state.
+ * opts: { plain, expert, runTitleOf(n), timeOf(at), stops, openStop(key), openShip(), runLogs: runLogItems(...) }
+ */
+export function paintFeatureLogTab(doc, host, f, opts = {}) {
+  if (!f || typeof f !== 'object') return;
+  const h = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const titleOf = (n) => (Array.isArray(f.slices) ? f.slices.find((x) => x.index === n)?.title : '') || '';
+  const next = f.next && f.next.kind === 'stop' && (f.next.key === 'verifier' || f.next.key === 'replan') ? f.next.key : null;
+  const model = logTabModel(f, { plain: !!opts.plain, runTitleOf: opts.runTitleOf || titleOf, timeOf: opts.timeOf || clockOf,
+    waiting: { stops: Array.isArray(opts.stops) ? opts.stops : [], question: next, ship: markOpen(f) } });
+  if (!model) return;
+  host.__logOpts = opts;
+  host.__logFeature = f;
+  if (host.__logAll !== f.id) host.__logAll = null;
+  const expanded = host.__logAll === f.id;
+  const withRun = opts.expert && !opts.plain ? (Array.isArray(opts.runLogs) ? opts.runLogs : []).filter((i) => i && i.hasRun) : [];
+  const sig = JSON.stringify([f.id, model, expanded, withRun]);
+  if (host.dataset.sig === sig) return;
+  host.dataset.sig = sig;
+  host.classList.add('plan-body', 'srows', 'shape-feature-logtab');
+
+  const lead = host.querySelector(':scope > p.shape-log-lead') || h('p', 'shape-log-lead');
+  paintWaitingLead(doc, lead, model, f, () => host.__logOpts);
+
+  const nodes = [lead];
+  if (model.total) {
+    const list = host.querySelector(':scope > ol.shape-log-list') || h('ol', 'plan-checks shape-log-list');
+    list.setAttribute('aria-label', 'Log');
+    const kept = new Map([...list.children].map((li) => [li.dataset.key, li]));
+    const shown = expanded ? model.rows : model.rows.slice(0, model.cap);
+    placeChildren(list, shown.map((r) => {
+      const rowSig = JSON.stringify([r.text, r.time, r.at]);
+      let li = kept.get(r.key);
+      if (li && li.__sig === rowSig) return li;
+      if (!li) { li = h('li'); li.dataset.key = r.key; }
+      li.__sig = rowSig;
+      const [row] = buildCheckRows(doc, { items: [logItem(r)] });
+      const time = row.querySelector('.plan-check-id');
+      if (r.time && time) time.title = fullTimeOf(r.at);
+      li.replaceChildren(row);
+      return li;
+    }));
+    nodes.push(list);
+    if (model.total > model.cap && !expanded) {
+      const all = host.querySelector(':scope > button.shape-log-all') || h('button', 'btn btn-sm btn-quiet shape-log-all');
+      if (!all.__wired) {
+        all.__wired = true;
+        all.type = 'button';
+        all.addEventListener('click', () => {
+          const shownF = host.__logFeature;
+          host.__logAll = shownF.id;
+          paintFeatureLogTab(doc, host, shownF, host.__logOpts);
+          const li = host.querySelectorAll(':scope > ol.shape-log-list > li')[LOG_CAP];
+          if (li) { li.setAttribute('tabindex', '-1'); li.focus(); }
+        });
+      }
+      all.textContent = `Show all ${model.total}`;
+      nodes.push(all);
+    }
+  } else nodes.push(host.querySelector(':scope > p.empty-line') || h('p', 'empty-line muted', 'Nothing yet.'));
+
+  let fold = host.__logFold || null;
+  if (withRun.length) {
+    const c = { items: withRun };
+    if (!fold) {
+      fold = buildCheckFold(doc, c, 'Run logs', { text: (x) => `Run logs · ${plural(x.items.length, 'run')}`,
+        rows: (d, x) => buildCheckRows(d, { items: x.items.map(runLogItem) }) });
+      host.__logFold = fold;
+    } else fold.update(c);
+    nodes.push(fold.line, fold.rows);
+  } else host.__logFold = null;
+
+  placeChildren(host, nodes);
 }

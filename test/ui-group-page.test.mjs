@@ -987,25 +987,43 @@ test('the Cost tab paints the cost table in its panel', () => {
   assert.equal(root.querySelectorAll('.gpage-cost').length, 1, 'a repaint replaces the table');
 });
 
-test('Log: the Open logs rows then the step log; below Expert the tab stays and only the Open logs rows hide', () => {
-  const { doc, root } = s6Root();
-  for (const expert of [false, true]) {
+// Shaper slice 5 (E2, E3): the layout's Log is drawn into the step log part; the run-log links move into its fold.
+test('Log: in the layout the step log part draws the tab and the separate Open logs list stays hidden at every level', () => {
+  const { root } = s6Root();
+  for (const expert of [false, true, false]) {
     const calls = {};
     const r = row();
     paintGroupPage(root, s6View({ row: r, tab: 'logs', expert }), s6Deps(calls));
     assert.equal(s6Selected(root), 'logs', `expert ${expert}`);
     assert.equal(root.querySelector('.rd-tab[data-tab="logs"]').textContent, 'Log');
     assert.equal(root.querySelector('.rd-tab[data-tab="logs"]').hidden, false);
-    const list = root.querySelector('ul.gpage-logs');
-    assert.equal(list.hidden, !expert, `expert ${expert}`);
-    assert.equal(list.querySelectorAll('li.gpage-log').length, 4);
+    assert.equal(root.querySelector('ul.gpage-logs').hidden, true, `no separate runs list, expert ${expert}`);
     assert.equal(calls.steps.length, 1);
     const [host, passed] = calls.steps[0];
     assert.equal(passed, r);
     assert.ok(host.closest('.gpage-steplog'), 'the step log part');
     assert.equal(host.closest('.gpage-panel'), s6Panel(root, 'logs'));
-    assert.ok(list.compareDocumentPosition(host) & doc.defaultView.Node.DOCUMENT_POSITION_FOLLOWING, 'the step log follows the rows');
   }
+});
+
+test('R-arch-9: runLogItems lists Planning, then the members, with today\'s titles; hasRun only for a member with a run', () => {
+  assert.equal(typeof GroupPage.runLogItems, 'function', 'group-page.mjs exports runLogItems');
+  const r = { groupKind: 'feature', planning: { title: 'Plan', href: '#running/r0', pipelineId: 'p0' }, members: [
+    { position: 1, title: 'Store tags', href: '#running/r1', pipelineId: 'p1' },
+    { position: 2, title: 'Run tags', href: '#feature/f1', pipelineId: null, ticketId: 't2' },
+    { position: 3, title: '', href: '#running/r3', pipelineId: 'p3' },
+    { position: 4, title: 'Hand fix', href: '#running/r4', pipelineId: 'p4', adhoc: true },
+  ] };
+  const logsHref = (mb) => `${mb.href}/details/logs`;
+  const items = GroupPage.runLogItems(r, logsHref);
+  assert.deepEqual(items.map((i) => [i.title, i.href, i.hasRun]), [
+    ['Planning', '#running/r0/details/logs', true], ['1 · Store tags', '#running/r1/details/logs', true],
+    ['2 · Run tags', '#feature/f1/details/logs', false], ['3 · (untitled)', '#running/r3/details/logs', true],
+    ['Hand fix', '#running/r4/details/logs', true],
+  ]);
+  assert.equal(new Set(items.map((i) => i.key)).size, items.length, 'each item has its own key');
+  assert.deepEqual(GroupPage.runLogItems({ ...r, planning: null, groupKind: 'user' }, logsHref).map((i) => i.title),
+    ['Store tags', 'Run tags', '(untitled)', 'Hand fix'], 'no Planning row of its own, and a user group is not numbered');
 });
 
 test('the status line does not repeat the ship reason on the tab that shows the Ship card (Requirements in the layout)', () => {

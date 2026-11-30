@@ -90,3 +90,34 @@ export function featureHistory(f, slices) {
       notes: noteAnswerHistory(outline.verify || null, { accept: true }) });
   } catch { return []; }
 }
+
+/** Slice 5 (E2): featureView's `logFacts`, the stored times behind the Log tab's run, round and check lines. `runs`: the
+ *  origin as run 1 and each later slice's current pipeline whose row exists; `rounds`: each later round with its start;
+ *  `checks`: each Verifier check with a result, timed by its run's finish. Times are the raw `started_at` / `finished_at`,
+ *  null when not stored. One pipelines read; a DB error gives three empty lists. */
+export function featureLogFacts(f, slices) {
+  try {
+    const list = Array.isArray(slices) ? slices : [];
+    const current = [{ id: f.origin_pipeline_id, run: 1 },
+      ...list.filter((s) => s.index > 1 && s.pipelineId).map((s) => ({ id: s.pipelineId, run: s.index }))].filter((g) => g.id);
+    const rounds = list.flatMap((s) => (Array.isArray(s.rounds) ? s.rounds : []).map((r) => ({ ...r, run: s.index })));
+    const verify = f.outline && f.outline.verify;
+    const checks = (verify && Array.isArray(verify.checks) ? verify.checks : [])
+      .filter((c) => c && c.result && ['clean', 'gaps', 'accepted'].includes(c.state));
+    const ids = [...new Set([...current.map((g) => g.id), ...rounds.map((r) => r.pipelineId), ...checks.map((c) => c.pipelineId)]
+      .filter(Boolean).map(String))];
+    const rows = new Map(ids.length ? getDb().prepare(`SELECT id, started_at, finished_at FROM pipelines WHERE id IN (${ids.map(() => '?').join(', ')})`)
+      .all(...ids).map((r) => [String(r.id), r]) : []);
+    const row = (id) => (id ? rows.get(String(id)) || null : null);
+    return {
+      runs: current.filter((g) => row(g.id)).map((g) => ({ run: g.run, startedAt: row(g.id).started_at ?? null, finishedAt: row(g.id).finished_at ?? null })),
+      rounds: rounds.map((r) => ({ run: r.run, round: r.round, request: String(r.request ?? ''), startedAt: row(r.pipelineId)?.started_at ?? null })),
+      checks: checks.map((c) => {
+        const held = Array.isArray(c.result.held) ? c.result.held.length : 0;
+        const gaps = Array.isArray(c.result.gaps) ? c.result.gaps.length : 0;
+        return { round: c.round, state: c.state, held, total: held + gaps, gaps, added: Array.isArray(c.gapRuns) ? c.gapRuns : [],
+          at: row(c.pipelineId)?.finished_at ?? null };
+      }),
+    };
+  } catch { return { runs: [], rounds: [], checks: [] }; }
+}

@@ -1202,3 +1202,299 @@ test('slice 4 (D3): the 520px container rule of the tab wraps the run under the 
     && /overflow\s*:\s*visible/.test(r.body)), 'a narrow rule lets the sentence wrap');
   assert.ok(narrow.some((r) => matches(text, r.sel) && /flex-wrap\s*:\s*wrap/.test(r.body)), 'its text cell wraps');
 });
+
+// ── Shaper slice 5 (E1-E5, R-po-4): the Log tab is one newest-first list of time plus plain sentence ──────────────────
+const LOG_TAB_LEAD = 'What happened while this feature was built, the newest first. Nothing here needs you.';
+const DEV_MOVED = 'Base `dev` moved: merged into `worca/c-3` (3 commits).';
+const MEANWHILE = 'The project changed meanwhile; run 3 starts from the newest version';
+/** A recorded event entry of featureView's `history`. */
+const logEvent = (key, source, text, o = {}) => rec(key, source, text, { kind: 'event', by: 'worca', run: 3, ...o });
+/** `n` base merges, one minute apart: e-1 the oldest, e-n the newest. */
+const manyEvents = (n) => Array.from({ length: n }, (_, i) => logEvent(`e-${i + 1}`, 'base', DEV_MOVED, { at: at(`10:${String(i).padStart(2, '0')}`) }));
+const logFeature = ({ logFacts = { runs: [], rounds: [], checks: [] }, id = null, ...o } = {}) => {
+  const f = { ...s4Feature(o), status: o.status || 'active', logFacts };
+  return id ? { ...f, id } : f;
+};
+/** 10 members of the run-log links builder (group-page.mjs runLogItems): the first `withRun` have a run. */
+const runLogs = (withRun = 3, n = 10) => Array.from({ length: n }, (_, i) => ({ key: `m${i}`, title: i === 0 ? 'Planning' : `${i} · Slice ${i} title`,
+  href: `#running/r${i}/details/logs`, hasRun: i < withRun }));
+const logOpts = (o = {}) => s4Opts({ expert: true, runLogs: [], ...o });
+const paintLog = (f, opts = logOpts(), host = null) => {
+  const el = host || doc.createElement('div');
+  if (!host) doc.body.replaceChildren(el);
+  assert.equal(typeof FeatureView.paintFeatureLogTab, 'function', 'feature-view.mjs exports paintFeatureLogTab');
+  flagged(() => FeatureView.paintFeatureLogTab(doc, el, f, opts));
+  return el;
+};
+const logLead = (host) => host.querySelector(':scope > p.shape-log-lead');
+const logList = (host) => host.querySelector(':scope > ol.shape-log-list');
+const logRows = (host) => [...host.querySelectorAll(':scope > ol.shape-log-list > li')];
+const logKeyOf = (li) => li.dataset.key || li.querySelector('[data-key]')?.dataset.key;
+const logTextOf = (li) => li.querySelector('.plan-check-label').textContent;
+const logTimeOf = (li) => li.querySelector('.plan-check-id');
+const logRowOf = (host, key) => logRows(host).find((li) => logKeyOf(li) === key);
+const showAll = (host) => host.querySelector('button.shape-log-all');
+const logFold = (host) => host.querySelector('button.plan-check-line');
+const logFoldBody = (host) => logFold(host).parentElement.querySelector(':scope > div.plan-checks');
+
+test('slice 5 (E1): the top sentence reads "What happened while this feature was built, the newest first. Nothing here needs you."', () => {
+  const host = paintLog(logFeature({ history: [logEvent('e-1', 'base', DEV_MOVED)] }));
+  assert.ok(['plan-body', 'srows', 'shape-feature-logtab'].every((c) => host.classList.contains(c)));
+  assert.equal(host.firstElementChild, logLead(host), 'the sentence is on top');
+  assert.equal(logLead(host).textContent.trim(), LOG_TAB_LEAD);
+  assert.equal(logLead(host).querySelector('a'), null, 'nothing open: no second sentence');
+  assert.equal(logList(host).getAttribute('aria-label'), 'Log');
+  assert.ok(logList(host).classList.contains('plan-checks'));
+  assert.doesNotMatch(host.textContent, /Step log/);
+});
+
+test('slice 5 (E1): with a stop open, "1 decision is waiting for you" links to that stop; two open stops count 2 and link the first', () => {
+  const f = logFeature({ history: [logEvent('e-1', 'base', DEV_MOVED)] });
+  const opts = logOpts({ stops: [stopLine('run-2')] });
+  const host = paintLog(f, opts);
+  const a = logLead(host).querySelector('a.rd-fact-link');
+  assert.ok(logLead(host).textContent.startsWith(LOG_TAB_LEAD));
+  assert.equal(a.textContent, '1 decision is waiting for you');
+  assert.equal(a.getAttribute('href'), '#feature/f_d3');
+  assert.equal(press(a), true);
+  assert.deepEqual([opts.opened, opts.shipped], [['run-2'], []]);
+  const two = logOpts({ stops: [stopLine('run-2'), stopLine('run-3')] });
+  paintLog(f, two, host);
+  assert.equal(logLead(host).querySelector('a').textContent, '2 decisions are waiting for you');
+  press(logLead(host).querySelector('a'));
+  assert.deepEqual(two.opened, ['run-2']);
+  paintLog(f, logOpts(), host);
+  assert.equal(logLead(host).textContent.trim(), LOG_TAB_LEAD, 'answered: the second sentence goes');
+  assert.equal(logLead(host).querySelector('a'), null);
+});
+
+test('slice 5 (E1): an open Ship mark links to the Ship card, and a Verifier question to its stop', () => {
+  const ship = logOpts();
+  const marked = paintLog(logFeature({ ship: { ready: true, mode: null }, sr: OPEN_MARK_SR }), ship);
+  const a = logLead(marked).querySelector('a');
+  assert.deepEqual([a?.textContent, a?.getAttribute('href')], ['1 decision is waiting for you', '#feature/f_d3/requirements/ship']);
+  press(a);
+  assert.deepEqual([ship.opened, ship.shipped], [[], [true]]);
+  const asked = logOpts();
+  const verifier = paintLog(logFeature({ next: { kind: 'stop', key: 'verifier' } }), asked);
+  press(logLead(verifier).querySelector('a'));
+  assert.deepEqual(asked.opened, ['verifier']);
+});
+
+test('slice 5 (E2, R-po-4): "dev moved · run 3 starts from it" is on the Log as "The project changed meanwhile; run 3 starts from the newest version", and not on Decisions', () => {
+  const f = logFeature({ history: [logEvent('base', 'base', DEV_MOVED, { at: at('10:15') })],
+    log: [{ key: '3-0', run: null, text: 'dev moved · run 3 starts from it', detail: [] }] });
+  const host = paintLog(f);
+  assert.deepEqual(logRows(host).map(logTextOf), [MEANWHILE]);
+  assert.doesNotMatch(host.textContent, /dev moved|starts from it/);
+  assert.equal(logTimeOf(logRows(host)[0]).textContent, '10:15', 'the time, through the page\'s timeOf');
+  assert.ok(logTimeOf(logRows(host)[0]).title, 'the full date and time on the time cell');
+  assert.ok(logTimeOf(logRows(host)[0]).compareDocumentPosition(logRows(host)[0].querySelector('.plan-check-label')) & 4, 'time, then sentence');
+  assert.equal(logRows(host)[0].querySelector('.plan-check-mark'), null, 'no mark');
+  assert.doesNotMatch(paintTab(f).textContent, /project changed|moved/, 'not on Decisions');
+});
+
+test('slice 5 (E2): an entry without a stored time shows an empty time cell and no title', () => {
+  const history = [logEvent('timed', 'base', DEV_MOVED), old('untimed', DEV_MOVED, { run: 3 })];
+  const host = paintLog(logFeature({ history }));
+  const row = logRowOf(host, 'untimed');
+  assert.equal(logTextOf(row), MEANWHILE);
+  assert.ok(logTimeOf(row), 'the cell stays, so the sentences line up');
+  assert.equal(logTimeOf(row).textContent, '');
+  for (const n of [row, ...row.querySelectorAll('[title]')]) assert.equal(n.title, '');
+  assert.deepEqual(logRows(host).map(logKeyOf), ['timed', 'untimed'], 'timed first');
+});
+
+test('slice 5 (E2): no entries show "Nothing yet." in place of the list', () => {
+  const host = paintLog(logFeature());
+  const empty = host.querySelector(':scope > p.empty-line.muted');
+  assert.equal(empty?.textContent, 'Nothing yet.');
+  assert.equal(logList(host), null);
+  assert.equal(showAll(host), null);
+  assert.equal(logLead(host).textContent.trim(), LOG_TAB_LEAD);
+  paintLog(logFeature({ history: [logEvent('e-1', 'base', DEV_MOVED)] }), logOpts(), host);
+  assert.equal(host.querySelector('p.empty-line'), null, 'a first entry takes the line\'s place');
+  assert.equal(logRows(host).length, 1);
+});
+
+test('slice 5 (E5): 25 entries render 20 rows, newest first, and "Show all 25" shows all 25, removes itself and focuses the 21st row', () => {
+  const host = paintLog(logFeature({ history: manyEvents(25) }));
+  assert.equal(logRows(host).length, 20);
+  assert.deepEqual(logRows(host).map(logKeyOf), Array.from({ length: 20 }, (_, i) => `e-${25 - i}`));
+  const b = showAll(host);
+  assert.equal(b?.textContent, 'Show all 25');
+  assert.ok(['btn', 'btn-sm', 'btn-quiet'].every((c) => b.classList.contains(c)));
+  assert.equal(b.type, 'button');
+  assert.ok(logList(host).compareDocumentPosition(b) & 4, 'under the list');
+  b.focus();
+  b.click();
+  assert.equal(logRows(host).length, 25);
+  assert.deepEqual(logRows(host).map(logKeyOf), Array.from({ length: 25 }, (_, i) => `e-${25 - i}`));
+  assert.equal(showAll(host), null);
+  const next = logRows(host)[20];
+  const focused = doc.activeElement;
+  assert.ok(next === focused || next.contains(focused), `focus is on the 21st row, not ${focused.outerHTML.slice(0, 120)}`);
+  assert.equal(focused.getAttribute('tabindex'), '-1');
+});
+
+test('slice 5 (E5): 19 and 20 entries have no button; 21 have "Show all 21"', () => {
+  for (const n of [19, 20]) {
+    const host = paintLog(logFeature({ history: manyEvents(n) }));
+    assert.equal(logRows(host).length, n);
+    assert.equal(showAll(host), null, String(n));
+  }
+  const host = paintLog(logFeature({ history: manyEvents(21) }));
+  assert.equal(logRows(host).length, 20);
+  assert.equal(showAll(host)?.textContent, 'Show all 21');
+});
+
+test('slice 5 (E5): a repaint keeps the full list for the same feature, a new event joins it and the focus stays; another feature starts capped', () => {
+  const f = logFeature({ history: manyEvents(25) });
+  const host = paintLog(f);
+  showAll(host).click();
+  const rows = logRows(host);
+  paintLog(f, logOpts(), host);
+  assert.equal(logRows(host).length, 25);
+  logRows(host).forEach((li, i) => assert.equal(li, rows[i], 'the same model changes no node'));
+  paintLog(logFeature({ history: manyEvents(26) }), logOpts(), host);
+  assert.equal(logRows(host).length, 26);
+  assert.equal(showAll(host), null);
+  assert.equal(doc.activeElement.closest('li') && logKeyOf(doc.activeElement.closest('li')), 'e-5', 'the focus stays on its row');
+  paintLog(logFeature({ id: 'f_other', history: manyEvents(25) }), logOpts(), host);
+  assert.equal(logRows(host).length, 20);
+  assert.equal(showAll(host)?.textContent, 'Show all 25');
+});
+
+test('slice 5: run started and finished lines appear for each run from stored data; a requirement count appears only on the line whose review recorded one', () => {
+  const slices = [
+    slice(1, 'done', { title: S4_TITLES[1], pipelineId: 'p1', requirements: { ids: [], check: { passed: 4, total: 4, items: [] } } }),
+    slice(2, 'done', { title: S4_TITLES[2], pipelineId: 'p2', requirements: { ids: [], check: null } }),
+    slice(3, 'running', { title: S4_TITLES[3], pipelineId: 'p3' }),
+  ];
+  const logFacts = { rounds: [], checks: [], runs: [
+    { run: 1, startedAt: at('08:00'), finishedAt: at('09:00') },
+    { run: 2, startedAt: at('09:10'), finishedAt: at('09:50') },
+    { run: 3, startedAt: at('10:00'), finishedAt: null },
+  ] };
+  const host = paintLog(logFeature({ slices, logFacts }));
+  assert.deepEqual(logRows(host).map((li) => [logTimeOf(li).textContent, logTextOf(li)]), [
+    ['10:00', 'Run 3 started'], ['09:50', 'Run 2 finished'], ['09:10', 'Run 2 started'],
+    ['09:00', 'Run 1 finished · 4 requirements built'], ['08:00', 'Run 1 started'],
+  ]);
+});
+
+test('slice 5 (E4): no decision entry appears on the Log, and there is no separate runs list', () => {
+  const history = [rec('care-1', 'care', "Effort **balanced** · Worca's pick **balanced** by ann."), SPLIT, KEPT_STOP(),
+    APPROVED('r2', 1, { run: 2 }), APPROVED('r3', 0, { run: 3 }), logEvent('base', 'base', DEV_MOVED),
+    rec('nn', 'not-now', 'Chat: Ship card · not now', { run: null, facts: { card: 'ship' } }), old('older', 'Gate **another** by ann.')];
+  const host = paintLog(logFeature({ history, log: [{ key: 'outline', run: null, text: 'Split into 3 runs', detail: [] }] }),
+    logOpts({ runLogs: runLogs(3) }));
+  assert.deepEqual(logRows(host).map(logKeyOf), ['base']);
+  assert.doesNotMatch(host.textContent, /split|approved|Kept|Not now|another review|Effort/i);
+  assert.equal(host.querySelector('ul.gpage-logs, .gpage-log'), null);
+  for (const list of host.querySelectorAll('ul, ol')) {
+    assert.ok(list === logList(host) || list.closest('div.plan-checks[hidden]'), `no list but the Log and the shut fold: ${list.className}`);
+  }
+});
+
+test('slice 5 (E3): the Run logs fold is present and closed for technical wording at Expert, and lists only members with a run', () => {
+  const f = logFeature({ history: [logEvent('e-1', 'base', DEV_MOVED)] });
+  const host = paintLog(f, logOpts({ runLogs: runLogs(3) }));
+  assert.equal(host.querySelectorAll('button.plan-check-line').length, 1);
+  const fold = logFold(host);
+  assert.equal(fold.querySelector('.plan-fold-text').textContent, 'Run logs · 3 runs', '10 members, 3 with a run');
+  assert.notEqual(fold.getAttribute('aria-expanded'), 'true');
+  assert.equal(logFoldBody(host).hidden, true);
+  assert.ok(logList(host).compareDocumentPosition(fold) & 4, 'below the list');
+  const links = [...logFoldBody(host).querySelectorAll('a')];
+  assert.deepEqual(links.map((a) => [a.textContent, a.getAttribute('href')]),
+    [0, 1, 2].map((i) => ['Open logs', `#running/r${i}/details/logs`]));
+  for (const title of ['Planning', '1 · Slice 1 title', '2 · Slice 2 title']) assert.ok(logFoldBody(host).textContent.includes(title), title);
+  assert.doesNotMatch(logFoldBody(host).textContent, /Slice 3 title/);
+  const one = paintLog(f, logOpts({ runLogs: runLogs(1) }));
+  assert.equal(logFold(one).querySelector('.plan-fold-text').textContent, 'Run logs · 1 run');
+});
+
+test('slice 5 (E3): no fold below Expert, in plain wording at any level, or when no member has a run', () => {
+  const f = logFeature({ history: [logEvent('e-1', 'base', DEV_MOVED)] });
+  for (const [name, o] of [['technical below Expert', { expert: false, runLogs: runLogs(3) }],
+    ['plain at Expert', { plain: true, expert: true, runLogs: runLogs(3) }],
+    ['plain below Expert', { plain: true, expert: false, runLogs: runLogs(3) }],
+    ['no member with a run', { runLogs: runLogs(0) }], ['no members', { runLogs: [] }]]) {
+    const host = paintLog(f, logOpts(o));
+    assert.equal(logFold(host), null, name);
+    assert.doesNotMatch(host.textContent, /Run logs|Open logs/, name);
+    assert.equal(logRows(host).length, 1, name);
+  }
+});
+
+test('slice 5 (E3): an open fold stays open across repaints, and goes when the wording turns plain', () => {
+  const opts = logOpts({ runLogs: runLogs(3) });
+  const host = paintLog(logFeature({ history: manyEvents(2) }), opts);
+  const fold = logFold(host);
+  fold.click();
+  assert.equal(logFoldBody(host).hidden, false);
+  paintLog(logFeature({ history: manyEvents(2) }), opts, host);
+  paintLog(logFeature({ history: manyEvents(3) }), logOpts({ runLogs: runLogs(4) }), host);
+  assert.equal(logFold(host), fold, 'the same fold');
+  assert.equal(fold.getAttribute('aria-expanded'), 'true');
+  assert.equal(logFoldBody(host).hidden, false);
+  assert.equal(fold.querySelector('.plan-fold-text').textContent, 'Run logs · 4 runs');
+  assert.equal(logRows(host).length, 3);
+  paintLog(logFeature({ history: manyEvents(3) }), logOpts({ plain: true, runLogs: runLogs(4) }), host);
+  assert.equal(logFold(host), null, 'the reader\'s lead arrived: plain has no fold');
+});
+
+test('slice 5: a changed log keeps the waiting link and its focus', () => {
+  const opts = logOpts({ stops: [stopLine('run-2')] });
+  const host = paintLog(logFeature({ history: manyEvents(2) }), opts);
+  const a = logLead(host).querySelector('a');
+  a.focus();
+  paintLog(logFeature({ history: manyEvents(3) }), opts, host);
+  assert.equal(logLead(host).querySelector('a'), a);
+  assert.equal(doc.activeElement, a);
+});
+
+test('slice 5: plain wording shows no requirement id and names runs by title', async () => {
+  const { isPlainLead } = await import('../src/shared/answerer.mjs');
+  const titles = { 1: 'R-po-1 · Store tags', 2: 'Email service and queue · R-po-2', 3: 'R-ux-4, Retry logic' };
+  const logFacts = { runs: [{ run: 1, startedAt: at('08:00'), finishedAt: null }], checks: [],
+    rounds: [{ run: 2, round: 2, request: 'Meet R-po-2 first', startedAt: at('09:00') }] };
+  const f = logFeature({ history: [logEvent('base', 'base', DEV_MOVED)], logFacts });
+  const paint = (lead) => paintLog(f, logOpts({ plain: isPlainLead(lead), runTitleOf: (n) => titles[n] || '', runLogs: runLogs(3) }));
+  const plain = paint('product');
+  assert.doesNotMatch(plain.textContent, R_ID);
+  for (const n of plain.querySelectorAll('[title]')) assert.doesNotMatch(n.title, R_ID);
+  assert.equal(logTextOf(logRowOf(plain, 'base')), 'The project changed meanwhile; Retry logic starts from the newest version');
+  assert.equal(logTextOf(logRowOf(plain, 'run-1-started')), 'Store tags started');
+  assert.match(logTextOf(logRowOf(plain, 'round-2-2')), /^Email service and queue: round 2 of changes/);
+  const technical = paint('architect');
+  assert.equal(logTextOf(logRowOf(technical, 'base')), MEANWHILE);
+  assert.equal(logTextOf(logRowOf(technical, 'round-2-2')), 'Run 2: round 2 of changes · Meet R-po-2 first');
+});
+
+test('slice 5: a line made of a person\'s text is drawn as text, never as markup', () => {
+  const logFacts = { runs: [], checks: [], rounds: [{ run: 2, round: 2, request: MARKUP, startedAt: at('09:00') }] };
+  const host = paintLog(logFeature({ logFacts }));
+  assert.ok(logTextOf(logRows(host)[0]).includes(MARKUP));
+  assert.equal(host.querySelectorAll('img').length, 0);
+});
+
+test('slice 5: the Log\'s Show all button and Run logs fold head start at the left of the tab', async () => {
+  const { cssRules } = await import('./helpers/css-rules.mjs');
+  const rules = cssRules(readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8'));
+  const host = paintLog(logFeature({ history: manyEvents(25) }), logOpts({ runLogs: runLogs(3) }));
+  const matches = (el, sel) => { try { return el.matches(sel); } catch { return false; } };
+  for (const el of [showAll(host), logFold(host)]) {
+    assert.ok(el, 'the fixture paints the control');
+    assert.ok(rules.some((r) => !r.media && matches(el, r.sel) && /justify-self\s*:\s*start/.test(r.body)), el.className);
+  }
+});
+
+test('slice 5: the Log\'s top sentence takes the Decisions sentence\'s style', async () => {
+  const { cssRules } = await import('./helpers/css-rules.mjs');
+  const rules = cssRules(readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8'));
+  const of = (cls) => rules.filter((r) => r.sel.split(',').some((s) => new RegExp(`\\.${cls}(?![\\w-])`).test(s)));
+  assert.ok(of('shape-decisions-lead').length > 0, 'the fixture: the Decisions sentence has its rules');
+  for (const r of of('shape-decisions-lead')) assert.match(r.sel, /\.shape-log-lead(?![\w-])/, r.sel);
+});

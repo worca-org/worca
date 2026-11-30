@@ -433,3 +433,20 @@ test('no history: only the Start and Story rows', async () => {
   assert.deepEqual(allOf(m).map((l) => l.key), ['care', 'story']);
   assert.equal(m.fold, null);
 });
+
+// ── Shaper slice 5 (E1, R-arch-9): one waiting computation, shared with the Log tab ───────────────────────────────────
+test('slice 5: waitingOf returns the Decisions tab\'s waiting object for stops, a question, the Ship mark and failed stops', async () => {
+  const D = await load();
+  assert.equal(typeof D.waitingOf, 'function', 'an export the Log tab\'s model calls too');
+  const one = { n: 1, text: '1 decision is waiting for you' };
+  assert.deepEqual(D.waitingOf({ stops: [{ key: 'run-1' }] }), { ...one, target: { kind: 'stop', key: 'run-1' } });
+  assert.deepEqual(D.waitingOf({ stops: [{ key: 'run-1' }, { key: 'run-2' }] }),
+    { n: 2, text: '2 decisions are waiting for you', target: { kind: 'stop', key: 'run-1' } });
+  assert.deepEqual(D.waitingOf({ question: 'verifier' }), { ...one, target: { kind: 'stop', key: 'verifier' } });
+  assert.deepEqual(D.waitingOf({ ship: true }), { ...one, target: { kind: 'ship' } });
+  assert.deepEqual(D.waitingOf({ stops: [{ key: 'run-1', failed: true }, { key: 'run-2' }] }), { ...one, target: { kind: 'stop', key: 'run-2' } });
+  for (const w of [{}, { stops: [{ key: 'run-1', failed: true }] }, undefined, null]) assert.equal(D.waitingOf(w), null, JSON.stringify(w));
+  for (const w of [{ stops: [{ key: 'run-1' }], question: 'replan', ship: true }, {}]) {
+    assert.deepEqual(D.waitingOf(w), (await model(view(), ctx({ waiting: w }))).waiting, 'the tab uses it');
+  }
+});

@@ -124,7 +124,7 @@ import { worktreeNoticeModel, worktreeRowState, retainedCommands, recoveryPatchK
 import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
 import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintStageBlocks, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
 import { paintRunStatus, paintStateLine, stageBarOf, syncActions, pauseResumeOwn, sliceHeadModel } from './run-status-card.mjs';
-import { buildGroupPage, paintGroupPage, runReceipts, groupPrList, showCard } from './group-page.mjs';
+import { buildGroupPage, paintGroupPage, runReceipts, groupPrList, showCard, runLogItems } from './group-page.mjs';
 import { overviewLeadOf } from './shape/overview-card.mjs';
 import { createStopLead } from './shape/stop-lead.mjs';
 import { planningStepNext } from './shape/planning-step.mjs';
@@ -414,8 +414,8 @@ import { attachHashSearch } from './requirements-attach/hash-search.mjs';
 import { revalidate as revalidateAttached } from './requirements-attach/revalidate.mjs';
 import { renderPlanBody } from './shape/plan-body.mjs';
 import { renderOutlineBody } from './shape/outline-body.mjs';
-import { renderFeature, featureModelOf, renderFeatureRequirements, paintFeatureDecisions } from './shape/feature-view.mjs';
-import { shipWaitText, featureStateLine, paintFeatureLog, featureControls } from './shape/feature-card.mjs';
+import { renderFeature, featureModelOf, renderFeatureRequirements, paintFeatureDecisions, paintFeatureLogTab } from './shape/feature-view.mjs';
+import { shipWaitText, featureStateLine, featureControls } from './shape/feature-card.mjs';
 import { featureCostModel } from './shape/feature-cost.mjs';
 import { stopLinesOf, openStopLine } from './shape/stop-list.mjs';
 import { renderReleaseRow } from './shape/release-row.mjs';
@@ -37095,6 +37095,11 @@ function paintGroupPageNow() {
     if (mb.runId) return `#running/${mb.runId}`;
     return mb.href && mb.href.startsWith('#history/') ? mb.href : null;
   };
+  // A member with no run page yet (a waiting ticket) links its row's own href.
+  const logsHref = (mb) => {
+    const page = mb.runId ? `#running/${mb.runId}` : mb.href || '#runs';
+    return mb.runId || page.startsWith('#history/') ? `${page}/details/logs` : page;
+  };
   paintGroupPage(host.__gp, { row, project: row.groupName || '', tab, overview: row.groupKind === 'feature', logs: layout || levelAtLeast('expert'), labels,
     unmarked: route === 'feature' ? GROUP_PAGE.unmarked : 0, stackedOnly: route === 'feature' && GROUP_PAGE.stackedOnly,
     requirements: layout, ...(layout ? { shortState: memberShortWord, status: featureRowStatus(row), ship: groupShipOf(GROUP_PAGE.feature), ...featureLineOf(row), stops, order: (GROUP_PAGE.feature && GROUP_PAGE.feature.slices) || null,
@@ -37163,40 +37168,30 @@ function paintGroupPageNow() {
       refetchGroupFeature(r);
       return renderFeatureRequirements(document, GROUP_PAGE.feature, { runHref: memberRunHref(r), plain: GROUP_PAGE.plain });
     },
-    // Slice 6 (D5): the Log tab's step log, from the stored feature view (refetchGroupFeature keeps it fresh).
-    mountStepLog: (h, r) => { refetchGroupFeature(r); paintGroupStepLog(h, GROUP_PAGE.feature); },
+    // Slice 5 (E1-E5): the Log tab, from the stored feature view (refetchGroupFeature keeps it fresh): its events, runs,
+    // rounds and checks newest first, the waiting link the Decisions tab has, and at Expert the Run logs fold.
+    mountStepLog: (h, r) => {
+      refetchGroupFeature(r);
+      if (!GROUP_PAGE.feature) return;
+      paintFeatureLogTab(document, h, GROUP_PAGE.feature, { plain: GROUP_PAGE.plain, expert: levelAtLeast('expert'),
+        timeOf: (at) => whenLabel(at, Date.now(), browserTimeZone()), runTitleOf: (n) => (GROUP_PAGE.feature.slices || []).find((s) => s.index === n)?.title || '',
+        stops: stopLinesOf(GROUP_PAGE.feature, { snapOf: memberSnapOf(row) }),
+        openStop: (key) => {
+          if (location.hash !== base) location.hash = base;
+          groupNextCtx(host.__gp, base).openStop(key);
+        },
+        openShip: () => groupNextCtx(host.__gp, base).openShip('mark'),
+        runLogs: runLogItems(r, logsHref) });
+    },
     // Slice 11 (D6): the status head's one main acts by its step's `go` (next-step-main.mjs).
     onNextMain: (step, btn) => runNextMain(step, btn, groupNextCtx(host.__gp, base)),
-    // A member with no run page yet (a waiting ticket) links its row's own href.
-    logsHref: (mb) => {
-      const page = mb.runId ? `#running/${mb.runId}` : mb.href || '#runs';
-      return mb.runId || page.startsWith('#history/') ? `${page}/details/logs` : page;
-    },
+    logsHref,
   });
   if (stopDeps && stopDeps.focusPending) {
     stopDeps.focusPending = false;
     host.__gp.querySelector('.gpage-runs button, .gpage-runs a[href], .gpage-runs [tabindex]')?.focus();
   }
   revealShipCard();
-}
-/** Slice 6 (D5): the Log tab's step log, the lines the Overview showed: a "Step log" heading and the list, or one muted
- *  line while there are none. Painted again only when the lines change. */
-function paintGroupStepLog(h, f) {
-  const lines = f ? featureModelOf(f, (pid) => askRunStore.byPipeline(pid)).log : [];
-  const sig = JSON.stringify(lines);
-  if (h.__stepSig === sig) return;
-  h.__stepSig = sig;
-  if (!lines.length) {
-    h.replaceChildren(Object.assign(document.createElement('p'), { className: 'empty-line muted', textContent: 'No steps yet.' }));   // the design system's empty line
-    return;
-  }
-  let list = h.querySelector(':scope > ol.shape-feature-log');
-  if (!list) {
-    list = Object.assign(document.createElement('ol'), { className: 'chat-rc-log shape-feature-log' });
-    list.setAttribute('aria-label', 'Steps');
-    h.replaceChildren(Object.assign(document.createElement('h2'), { className: 'section-title', textContent: 'Step log' }), list);
-  }
-  paintFeatureLog(document, list, lines);
 }
 /** Slice 11 (D2): the reader's wording of a feature's next step (both wordings sent); null with none or the flag off. */
 function readerStep(next) {
@@ -37292,7 +37287,9 @@ function groupFeatureSig(f) {
     Array.isArray(f && f.asks) ? [f.status, f.asks, (f.slices || []).map((x) => [x.index, x.state, x.nextTurn === true, x.stop || null, !!x.cannotStart,
       // Slice 8 (d8-10): a resume held or released, or the Resume's preview, keeps the state `paused`.
       x.heldResume ? x.heldResume.after : null, Number.isInteger(x.resumeAfter) ? x.resumeAfter : null]), f.held ? [f.held.index, f.held.reason || ''] : null] : null,
-    (f && f.next) || null]);   // slice 11: the status head's next step
+    (f && f.next) || null,   // slice 11: the status head's next step
+    // Slice 5 (E2): what the Log tab reads (gated keys: absent with the flag off or for an unmarked feature).
+    (f && f.history) || null, (f && f.logFacts) || null]);
 }
 /** Every feature fetch that may reach GROUP_PAGE takes a rising ticket before it is sent; noteGroupFeatureLock drops an
  *  answer older than the last one applied, so a slow fetch never paints a stale feature over a newer one. */

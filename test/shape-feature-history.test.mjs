@@ -242,3 +242,91 @@ test('every try: the current try is read once, also when its ticket names its pi
   const view = withSmallRuns(true, () => featureView(f.id));
   assert.deepEqual(view.history.map((e) => e.key), [`e-${a}`, `e-${b}`]);
 });
+
+// ── Shaper slice 5 (E2, R-arch-8): featureView's `logFacts`, the stored times the Log tab's run, round and check lines read ─
+const EMPTY_FACTS = { runs: [], rounds: [], checks: [] };
+const stamp = (id, startedAt, finishedAt = null) => getDb().prepare('UPDATE pipelines SET started_at = ?, finished_at = ?, updated_at = ? WHERE id = ?')
+  .run(startedAt, finishedAt, '2026-11-29T23:59:00.000Z', id);
+/** The slices as featureView hands them to the history reads: the index, the current pipeline and its rounds. */
+const viewSlices = (f, rounds = []) => [{ index: 1, pipelineId: f[1], rounds: [] }, { index: 2, pipelineId: f[2], rounds }];
+const facts = async (f, { slices = viewSlices(f), checks = [] } = {}) => {
+  const M = await load();
+  assert.equal(typeof M.featureLogFacts, 'function', 'featureLogFacts is exported');
+  const row = getDb().prepare('SELECT * FROM shape_features WHERE id = ?').get(f.id);
+  return M.featureLogFacts({ ...row, outline: { ...JSON.parse(row.outline), verify: { checks } } }, slices);
+};
+
+test('slice 5: featureLogFacts gives the origin as run 1 and each later slice\'s current pipeline, with the raw stored times', async () => {
+  const f = seeded();
+  stamp(f[1], '2026-11-28T08:00:00.000Z', '2026-11-28T09:00:00.000Z');
+  stamp(f[2], '2026-11-29T08:00:00.000Z');
+  const got = await facts(f);
+  assert.deepEqual(got.runs, [
+    { run: 1, startedAt: '2026-11-28T08:00:00.000Z', finishedAt: '2026-11-28T09:00:00.000Z' },
+    { run: 2, startedAt: '2026-11-29T08:00:00.000Z', finishedAt: null },
+  ]);
+  assert.deepEqual([got.rounds, got.checks], [[], []]);
+});
+
+test('slice 5: a time that is not stored stays null, never updated_at; a slice without a stored pipeline row gives no run', async () => {
+  const f = seeded();
+  stamp(f[1], null, null);
+  const slices = [{ index: 1, pipelineId: f[1], rounds: [] }, { index: 2, pipelineId: 'gone00000001', rounds: [] },
+    { index: 3, pipelineId: null, rounds: [] }];
+  assert.deepEqual((await facts(f, { slices })).runs, [{ run: 1, startedAt: null, finishedAt: null }]);
+});
+
+test('slice 5: rounds carry their run, round number, request and the round pipeline\'s started_at', async () => {
+  const f = seeded();
+  const first = pipe();
+  const second = pipe();
+  stamp(first, '2026-11-29T12:00:00.000Z');
+  stamp(second, null);
+  const rounds = [{ round: 2, pipelineId: first, status: 'done', request: 'tighten the copy' }, { round: 3, pipelineId: second, status: 'running', request: '' }];
+  assert.deepEqual((await facts(f, { slices: viewSlices(f, rounds) })).rounds, [
+    { run: 2, round: 2, request: 'tighten the copy', startedAt: '2026-11-29T12:00:00.000Z' },
+    { run: 2, round: 3, request: '', startedAt: null },
+  ]);
+});
+
+test('slice 5: checks with a result carry their counts, added runs and their Verifier run\'s finished_at; others give no check', async () => {
+  const f = seeded();
+  const done = pipe();
+  stamp(done, '2026-11-29T13:00:00.000Z', '2026-11-29T13:30:00.000Z');
+  const result = (held, gaps) => ({ held: Array.from({ length: held }, (_, i) => `R-po-${i}`), gaps: Array.from({ length: gaps }, (_, i) => ({ id: `R-ux-${i}`, why: 'x' })) });
+  const got = await facts(f, { checks: [
+    { round: 1, state: 'gaps', pipelineId: done, result: result(3, 1), gapRuns: [6] },
+    { round: 2, state: 'accepted', pipelineId: null, result: result(3, 2), gapRuns: [] },
+    { round: 3, state: 'clean', pipelineId: 'gone00000002', result: result(5, 0), gapRuns: [] },
+    { round: 4, state: 'verifying', pipelineId: done, result: null, gapRuns: [] },
+  ] });
+  assert.deepEqual(got.checks, [
+    { round: 1, state: 'gaps', held: 3, total: 4, gaps: 1, added: [6], at: '2026-11-29T13:30:00.000Z' },
+    { round: 2, state: 'accepted', held: 3, total: 5, gaps: 2, added: [], at: null },
+    { round: 3, state: 'clean', held: 5, total: 5, gaps: 0, added: [], at: null },
+  ]);
+});
+
+test('R-arch-8: featureView carries logFacts only under the history gate, with the origin\'s raw times', () => {
+  const f = seeded();
+  stamp(f[1], '2026-11-28T08:00:00.000Z', '2026-11-28T09:00:00.000Z');
+  assert.equal('logFacts' in withSmallRuns(false, () => featureView(f.id)), false, 'flag off');
+  const unmarked = seeded({ marked: false });
+  assert.equal('logFacts' in withSmallRuns(true, () => featureView(unmarked.id)), false, 'unmarked, flag on');
+  const view = withSmallRuns(true, () => featureView(f.id));
+  assert.ok(view.logFacts, 'a marked feature with the flag on');
+  assert.deepEqual(view.logFacts.runs.find((r) => r.run === 1),
+    { run: 1, startedAt: '2026-11-28T08:00:00.000Z', finishedAt: '2026-11-28T09:00:00.000Z' });
+  assert.ok(view.logFacts.runs.some((r) => r.run === 2));
+});
+
+test('slice 5: a DB error gives three empty lists and never throws', async () => {
+  const M = await load();
+  assert.equal(typeof M.featureLogFacts, 'function', 'featureLogFacts is exported');
+  const db = getDb();
+  db.prepare = () => { throw new Error('database is broken'); };
+  try {
+    assert.deepEqual(M.featureLogFacts({ id: 'f', origin_pipeline_id: 'p1', outline: { verify: { checks: [] } } },
+      [{ index: 1, pipelineId: 'p1', rounds: [] }]), EMPTY_FACTS);
+  } finally { delete db.prepare; }
+});

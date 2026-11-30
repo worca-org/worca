@@ -507,7 +507,7 @@ a.rd-crumb:hover{color:var(--ink);text-decoration:underline;}
    shrinks first (ellipsis), the status note keeps its natural width, the id never wraps; the full words are in the
    row's tooltip. Only the Care row ([data-fact="care"]) wraps, so its outcome is never cut. */
 .shape-feature-reqs-cap{margin:0 0 4px;font-size:var(--fs-meta);color:var(--ink-2);}
-.srows.shape-feature-decisions > .plan-checks,.srows.shape-feature-decisions > .shape-decisions-group > .plan-checks{margin:0;list-style:none;}
+.srows.shape-feature-decisions > .plan-checks,.srows.shape-feature-decisions > .shape-decisions-group > .plan-checks,.srows.shape-feature-logtab > .plan-checks{margin:0;list-style:none;}
 /* The rows share the fold heads' mark column (the prototype's one column), so a 375px row keeps its whole status note.
    The head keeps the turned chevron's room, as .shape-reqs does. */
 .srows.shape-feature-reqs .shape-role-fold > .plan-checks{padding-left:0;}
@@ -530,10 +530,13 @@ a.rd-crumb:hover{color:var(--ink);text-decoration:underline;}
    list section head's 12px / 600 / --ink-2), then rows of sentence, run and Show. A tab of 520px or less puts the run
    under the sentence. */
 .srows.shape-feature-decisions{container:shape-decisions / inline-size;}
-.shape-decisions-lead{margin:0 0 8px;font-size:var(--fs-body);color:var(--ink);}
+.shape-decisions-lead,.shape-log-lead{margin:0 0 8px;font-size:var(--fs-body);color:var(--ink);}
 .shape-decisions-head{margin:12px 0 4px;font-size:var(--fs-meta);font-weight:600;color:var(--ink-2);}
 .srows.shape-feature-decisions :is(.shape-feature-decision,div.plan-checks) > .plan-check-row > .plan-check-detail{flex:0 1 auto;min-width:0;max-width:45%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink-2);font-size:var(--fs-meta);}
-.srows.shape-feature-decisions > .plan-check-line{margin-top:12px;}
+.srows.shape-feature-decisions > .plan-check-line,.srows.shape-feature-logtab > .plan-check-line{margin-top:12px;}
+/* The Log tab paints onto the group page's grid (.gpage-steplog): its Show all button and Run logs fold head start at
+   the left, as on the Decisions tab. */
+.srows.shape-feature-logtab > :is(.shape-log-all,.plan-check-line){justify-self:start;}
 @container shape-decisions (max-width:520px){
   .srows.shape-feature-decisions :is(.shape-feature-decision,div.plan-checks) > .plan-check-row{flex-wrap:wrap;row-gap:0;}
   .srows.shape-feature-decisions :is(.shape-feature-decision,div.plan-checks) > .plan-check-row > .plan-check-detail{order:1;flex-basis:100%;max-width:100%;}

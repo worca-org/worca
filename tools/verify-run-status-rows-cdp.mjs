@@ -85,6 +85,11 @@
 // (`decisions-{theme}-{width}.png`), and once with a stop open (`decisions-waiting-light-1280.png`). Checks: the lead, the
 // group heads in order, no sideways scroll, the run under the sentence at 360px, the fold shut. With STILLS_DIR set, each
 // shot is put beside its `wave6-decisions-tab-plain-*` still (`decisions-vs-still-{theme}-{width}.png`).
+// Shaper slice 5 adds the `log` surface (SURFACE=log): the decisions world's record plus 24 base merges, a later round
+// of changes and a finished Verifier check. Its Log tab is shot in plain wording, light and dark at 1280px and 360px
+// (`log-{theme}-{width}.png`), and in technical wording at Expert with the Run logs fold opened (`log-folds-{theme}-1280.png`).
+// Checks: the lead, the 20 rows, "Show all" shows the rest, no decision and no requirement id in plain wording, no sideways
+// scroll, the fold shut then opened. With STILLS_DIR set, each shot is put beside its still (mocks/README.md).
 // NOT part of `npm test`: it needs Chrome. A hard 20-minute cap inside.
 // Run: H=$(mktemp -d); env -u FORCE_COLOR HOME=$H VERIFY_PORT=4943 SHOTS_DIR=… node --disable-warning=ExperimentalWarning tools/verify-run-status-rows-cdp.mjs
 import { spawn, execFileSync } from 'node:child_process';
@@ -100,7 +105,7 @@ const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p))
 const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0 ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
 if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
 const THEMES = ['light', 'dark'];
-const WORLDS = ['base', 'busy', 'held', 'change', 'failed'].filter((w) => (!process.env.WORLD || w === process.env.WORLD) && process.env.SURFACE !== 'stops' && process.env.SURFACE !== 'line' && process.env.SURFACE !== 'links' && process.env.SURFACE !== 'map' && process.env.SURFACE !== 'order' && process.env.SURFACE !== 'waiting' && process.env.SURFACE !== 'decisions');   // WORLD=held runs one world
+const WORLDS = ['base', 'busy', 'held', 'change', 'failed'].filter((w) => (!process.env.WORLD || w === process.env.WORLD) && process.env.SURFACE !== 'stops' && process.env.SURFACE !== 'line' && process.env.SURFACE !== 'links' && process.env.SURFACE !== 'map' && process.env.SURFACE !== 'order' && process.env.SURFACE !== 'waiting' && process.env.SURFACE !== 'decisions' && process.env.SURFACE !== 'log');   // WORLD=held runs one world
 const WIDE = 1280;
 const NARROW = 375;
 const SIDE_NARROW = 360;   // s5: the Runs list's narrow shot
@@ -1585,6 +1590,101 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'dec
       check(text === '1 decision is waiting for you', `${where}: the link reads "1 decision is waiting for you" (${text})`);
       await shotOf('.gpage-decisions', 'decisions-waiting-light-1280.png');
     } }
+}
+
+if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'log') {
+  const LOG_LEAD = 'What happened while this feature was built, the newest first. Nothing here needs you.';
+  const LOG_NARROW = 360;
+  const routes = seed('decisions');
+  seedDecisions(routes);
+  // The events the Log draws: 24 base merges (so the list is capped at 20), a later round of changes on run 2 and a
+  // finished Verifier check, each with its stored time.
+  for (let i = 0; i < 24; i += 1) {
+    getDb().prepare('INSERT INTO pipeline_events (pipeline_id, ts, text, actor, meta) VALUES (?, ?, ?, ?, ?)').run(routes.pipelineOf(2),
+      new Date(Date.UTC(2026, 10, 28, 10, i)).toISOString(), 'Base `main` moved: merged into `feat/run-2` (2 commits).', null,
+      JSON.stringify(logMeta({ kind: 'event', by: 'worca', source: 'base', run: 2 })));
+  }
+  const two = getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(routes.pipelineOf(2));
+  const round = { ...two, id: `${two.id}r2`, branch: JSON.stringify({ roundOf: { pipelineId: two.id, round: 2, request: 'Keep the cache between runs' } }),
+    status: 'done', started_at: new Date(Date.UTC(2026, 10, 28, 11, 0)).toISOString() };
+  getDb().prepare(`INSERT INTO pipelines (${Object.keys(round).join(', ')}) VALUES (${Object.keys(round).map(() => '?').join(', ')})`).run(...Object.values(round));
+  getDb().prepare('UPDATE pipelines SET finished_at = ? WHERE id = ?').run(new Date(Date.UTC(2026, 10, 28, 12, 0)).toISOString(), routes.pipelineOf(3));
+  const outline = JSON.parse(getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(routes.featureId).outline);
+  outline.verify = { checks: [{ round: 1, state: 'clean', pipelineId: routes.pipelineOf(3), result: { held: ['R-po-1', 'R-po-2'], gaps: [] }, gapRuns: [] }] };
+  getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify(outline), routes.featureId);
+  /** The tab's measure: the lead, the rows, the Show all button, the fold, sideways scroll and the text. */
+  const LOG_MEASURE = `(() => {
+    const tab = [...document.querySelectorAll('.shape-feature-logtab')].find((x) => x.offsetParent);
+    if (!tab) return null;
+    const fold = tab.querySelector(':scope > button.plan-check-line');
+    const all = tab.querySelector(':scope > button.shape-log-all');
+    return { lead: tab.querySelector('p.shape-log-lead')?.textContent || '', rows: tab.querySelectorAll('ol.shape-log-list > li').length,
+      all: all ? all.textContent : null, tab: { sw: tab.scrollWidth, cw: tab.clientWidth },
+      page: { sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth },
+      gpageLogs: !!document.querySelector('#group-detail ul.gpage-logs:not([hidden])'),
+      fold: fold ? { expanded: fold.getAttribute('aria-expanded'), text: fold.querySelector('.plan-fold-text')?.textContent || '' } : null,
+      text: tab.textContent };
+  })()`;
+  const READY = `(() => { const t = [...document.querySelectorAll('.shape-feature-logtab')].find((x) => x.offsetParent); return !!t && t.querySelectorAll('ol.shape-log-list > li').length > 0; })()`;
+  const setLead = async (lead) => {
+    const r = await fetch(`${base}/api/answerer`, { method: 'PUT', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ lead }) });
+    check(r.ok, `log: the answerer lead is set to ${lead} (${r.status})`);
+  };
+  const common = (where, m) => {
+    check(!!m && m.lead.trim() === LOG_LEAD, `${where}: the lead reads "${LOG_LEAD}" (${m && m.lead})`);
+    check(!!m && m.tab.sw <= m.tab.cw && m.page.sw <= m.page.cw, `${where}: no sideways scroll, scrollWidth (tab ${m && m.tab.sw}/${m && m.tab.cw}, page ${m && m.page.sw}/${m && m.page.cw})`);
+    check(!!m && !m.gpageLogs, `${where}: no separate runs list`);
+    check(!!m && !/approved|Decided|Kept the|Effort is/.test(m.text), `${where}: no decision on the Log (${m && m.text.slice(0, 300)})`);
+  };
+  // The stills are in plain wording: the tab is read as a plain-wording lead (no requirement id on screen).
+  await setLead('product');
+  const STILL = { light: { [WIDE]: 'wave6-log-tab-plain-light.png', [LOG_NARROW]: 'D-E-log-quiet-plain-420-light.png' },
+    dark: { [WIDE]: 'wave6-log-tab-plain-dark.png', [LOG_NARROW]: 'wave6-log-tab-plain-narrow-dark.png' } };
+  for (const theme of THEMES) {
+    for (const width of [WIDE, LOG_NARROW]) {
+      await metrics(width);
+      const where = `log plain, ${theme}, ${width}px`;
+      await go(`${routes.page}/logs`, theme);
+      if (!await waitFor(READY, `${where}: the Log tab`)) continue;
+      await sleep(800);   // the reader's lead arrives after the first paint
+      let m = await ev(LOG_MEASURE);
+      common(where, m);
+      check(!!m && m.rows === 20 && /^Show all \d+$/.test(m.all || '') && Number(m.all.replace(/\D/g, '')) > 20, `${where}: 20 rows (LOG_CAP) and "Show all" (${m && m.rows}, ${m && m.all})`);
+      check(!!m && !/\bR-[a-z]+-\d+\b/.test(m.text), `${where}: plain wording, no requirement id on screen`);
+      check(!!m && m.text.includes('The project changed meanwhile;'), `${where}: the base merge reads plainly`);
+      check(!!m && !m.fold && !/Run logs/.test(m.text), `${where}: no Run logs fold in plain wording`);
+      await shotOf('.shape-feature-logtab', `log-${theme}-${width}.png`);
+      await besideStill(`log-${theme}-${width}.png`, STILL[theme][width], `log-vs-still-${theme}-${width}.png`, theme);
+      if (theme === 'light' && width === WIDE) {
+        const total = Number((m.all || '').replace(/\D/g, ''));
+        await go(`${routes.page}/logs`, theme);   // besideStill left the page
+        if (!await waitFor(READY, `${where}: the Log tab again`)) continue;
+        await ev(`[...document.querySelectorAll('.shape-feature-logtab')].find((x) => x.offsetParent).querySelector('button.shape-log-all').click()`);
+        await sleep(300);
+        m = await ev(LOG_MEASURE);
+        const focus = await ev(`(() => { const li = document.activeElement && document.activeElement.closest('ol.shape-log-list > li'); return li ? [...li.parentElement.children].indexOf(li) : -1; })()`);
+        check(!!m && m.rows === total && m.all === null && focus === 20, `${where}: Show all shows all ${total} rows, goes, and focuses the 21st (${m && m.rows}, ${m && m.all}, focus ${focus})`);
+      }
+    }
+  }
+  // Technical wording at Expert: the closed Run logs fold, then opened.
+  await setLead('architect');
+  for (const theme of THEMES) {
+    await metrics(WIDE);
+    const where = `log technical, ${theme}, ${WIDE}px`;
+    await go(`${routes.page}/logs`, theme);
+    if (!await waitFor(READY, `${where}: the Log tab`)) continue;
+    await sleep(800);
+    let m = await ev(LOG_MEASURE);
+    common(where, m);
+    check(!!m && !!m.fold && m.fold.expanded === 'false' && /^Run logs · \d+ runs?$/.test(m.fold.text), `${where}: the Run logs fold is shut, aria-expanded 'false' (${m && JSON.stringify(m.fold)})`);
+    await ev(`[...document.querySelectorAll('.shape-feature-logtab')].find((x) => x.offsetParent).querySelector(':scope > button.plan-check-line').click()`);
+    await sleep(300);
+    m = await ev(LOG_MEASURE);
+    check(!!m && !!m.fold && m.fold.expanded === 'true', `${where}: the fold opens, aria-expanded 'true'`);
+    await shotOf('.shape-feature-logtab', `log-folds-${theme}-1280.png`);
+    await besideStill(`log-folds-${theme}-1280.png`, `E-log-folds-open-${theme}.png`, `log-folds-vs-still-${theme}-1280.png`, theme);
+  }
 }
 
 // Slice 16 (R-qa-5): each ask and failed row word's colour, the computed --bg and their ratio.

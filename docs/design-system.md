@@ -220,8 +220,9 @@ and its count as the hint. Overview, the open tab and "More" are never folded: a
 last one on the line, just before "More". The label is "More", never "…", which is the run's ⋯ menu.
 The group page's tabs (Runs, Overview, Decisions, Logs; Logs at Expert) do not fold. A marked Shaper feature's page
 (flag `shaperSmallRuns`) reads Overview, Requirements, Decisions, Cost, Log instead, with the tabs directly under the
-title and the status card inside Overview as its first thing: Log is offered at every UI level there,
-because it holds the step log, while its "Open logs" rows stay Expert-only. Its Cost table (`.gpage-cost`) is the
+title and the status card inside Overview as its first thing: Log is offered at every UI level there. Its
+"Open logs" links sit in the Log's closed "Run logs · {n} runs" fold (the Check fold), drawn only for technical
+wording at Expert. Its Cost table (`.gpage-cost`) is the
 Table below with two columns, Run and Cost (`.num`), one row per run and the Total in `tfoot`. Its page bar draws no
 primary: the feature's next step is the status head's one main (Card head).
 ### Filter chip

@@ -691,16 +691,26 @@ export function paintGroupPage(root, view, deps) {
   if (tab === 'decisions') deps.mountDecisions(root.querySelector('.gpage-decisions'), row);
   if (layout && view.cost) keepUnchanged(root.querySelector('.gpage-panel[data-tab="cost"]'), [renderFeatureCost(doc, view.cost)]);
   if (layout && tab === 'logs' && deps.mountStepLog) deps.mountStepLog(root.querySelector('.gpage-steplog'), row);
-  // Slice 6 (D7): the Open logs rows stay Expert-only in the layout, where Log itself is offered at every level.
-  if (layout) root.querySelector('ul.gpage-logs').hidden = !view.expert;
-  const numbered = (mb) => !mb.isPlanning && !mb.adhoc && row.groupKind !== 'user';
-  keepUnchanged(root.querySelector('.gpage-logs'), all.map((mb) => {
+  // Slice 5 (E3): in the layout the Log tab's Run logs fold holds these links, so the separate list stays hidden.
+  if (layout) root.querySelector('ul.gpage-logs').hidden = true;
+  keepUnchanged(root.querySelector('.gpage-logs'), runLogItems(row, deps.logsHref).map((it) => {
     const li = el(doc, 'li', 'gpage-log');
     const a = el(doc, 'a', 'btn btn-sm btn-quiet', 'Open logs');
-    a.setAttribute('href', deps.logsHref(mb));
-    li.append(el(doc, 'span', 'gpage-log-title', mb.isPlanning ? 'Planning' : `${numbered(mb) ? `${mb.position} · ` : ''}${mb.title || '(untitled)'}`), a);
+    a.setAttribute('href', it.href);
+    li.append(el(doc, 'span', 'gpage-log-title', it.title), a);
     return li;
   }));
+}
+
+/** Slice 5 (E3): the group's run-log links, one per member (Planning first, as its own member): its title (`Planning`,
+ *  `{position} · {title}` for a numbered member, `(untitled)` without one), its logs page and whether it has a run.
+ *  The page's Open logs list draws every item; the feature Log's Run logs fold only those with a run. */
+export function runLogItems(row, logsHref) {
+  const all = [...(row.planning ? [{ ...row.planning, isPlanning: true }] : []), ...(row.members || [])];
+  const numbered = (mb) => !mb.isPlanning && !mb.adhoc && row.groupKind !== 'user';
+  return all.map((mb, i) => ({ key: mb.isPlanning ? 'planning' : `member-${i}`,
+    title: mb.isPlanning ? 'Planning' : `${numbered(mb) ? `${mb.position} · ` : ''}${mb.title || '(untitled)'}`,
+    href: logsHref(mb), hasRun: !!mb.pipelineId }));
 }
 
 /** D15: the plan / gate receipts a run already carries client-side (its ledger rows, progressFacts.reviews and its

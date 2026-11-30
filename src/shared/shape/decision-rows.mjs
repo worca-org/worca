@@ -108,6 +108,17 @@ function readEntry(e) {
   return { ...e, source: p.kind, facts: {}, by, at: null, decision: p.decision, kept: p.kept || 0, away: !!p.away, old: true };
 }
 
+/** What waits, as both tabs say it: { n, text, target } or null. Failed stops do not count; a Verifier or re-plan
+ *  question counts 1, an open Ship mark 1. The target is the first stop, else the question, else Ship. */
+export function waitingOf(waiting) {
+  const w = waiting && typeof waiting === 'object' ? waiting : {};
+  const stops = (Array.isArray(w.stops) ? w.stops : []).filter((s) => s && !s.failed && s.key);
+  const question = w.question === 'verifier' || w.question === 'replan' ? w.question : null;
+  const n = stops.length + (question ? 1 : 0) + (w.ship ? 1 : 0);
+  const target = stops.length ? { kind: 'stop', key: stops[0].key } : question ? { kind: 'stop', key: question } : { kind: 'ship' };
+  return n > 0 ? { n, text: waitingText(n), target } : null;
+}
+
 const stableByTime = (lines) => {
   const untimed = lines.filter((l) => !l.at);
   const timed = lines.filter((l) => l.at).map((l, i) => [Date.parse(l.at), i, l]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
@@ -177,15 +188,9 @@ export function decisionTabModel(f, { plain = false, runTitleOf = () => '', runH
   }).filter((g) => g.lines.length);
   const foldLines = stableByTime(fold).map(strip);
 
-  const w = waiting && typeof waiting === 'object' ? waiting : {};
-  const stops = (Array.isArray(w.stops) ? w.stops : []).filter((s) => s && !s.failed && s.key);
-  const question = w.question === 'verifier' || w.question === 'replan' ? w.question : null;
-  const n = stops.length + (question ? 1 : 0) + (w.ship ? 1 : 0);
-  const target = stops.length ? { kind: 'stop', key: stops[0].key } : question ? { kind: 'stop', key: question } : { kind: 'ship' };
-
   return {
     lead: WAITING_LEAD,
-    waiting: n > 0 ? { n, text: waitingText(n), target } : null,
+    waiting: waitingOf(waiting),
     groups,
     fold: foldLines.length ? { count: foldLines.length,
       text: `${plural(foldLines.length, 'plan')} approved without changes`, lines: foldLines } : null,

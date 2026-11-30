@@ -1343,3 +1343,18 @@ test('slice 4: the guide says what the Decisions tab shows, and no longer that i
   assert.deepEqual(missing(doc, ['Every choice made while this feature was built', 'Decided for you by Worca', 'plans approved without changes']), []);
   assert.equal(doc.includes('The Decisions and Log tabs do not draw the record yet'), false);
 });
+
+// ── Shaper slice 5 (E1-E5): the Log lines ────────────────────────────────────────────────────────────────────────────
+test('slice 5: the guide says what the Log tab shows, the cap, the Run logs fold, and no longer the old Log', () => {
+  const doc = flat(read('shape-it-first.md'));
+  assert.deepEqual(missing(doc, ['What happened while this feature was built', /newest first/i, /\b20\b[^.]{0,120}Show all|Show all[^.]{0,120}\b20\b/,
+    'Run logs', /Run logs[^.]{0,200}\bExpert\b|\bExpert\b[^.]{0,200}Run logs/]), []);
+  assert.equal(doc.includes('The Log tab does not draw the record yet'), false);
+  assert.doesNotMatch(doc, /Log holds the per-run "Open logs" rows \(Expert only\) and then the step log/);
+});
+
+test('slice 5: design-system.md names the Log\'s Run logs fold for technical wording at Expert, not the old step log and rows', () => {
+  const design = flat(read('design-system.md'));
+  assert.deepEqual(missing(design, [/Run logs[^.]{0,200}\bExpert\b|\bExpert\b[^.]{0,200}Run logs/, /Run logs[^.]{0,200}technical|technical[^.]{0,200}Run logs/i]), []);
+  assert.doesNotMatch(design, /because it holds the step log, while its "Open logs" rows stay Expert-only/);
+});
