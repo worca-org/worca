@@ -1160,6 +1160,17 @@ test('F-11: a finished run with no PR reads Ready to ship; an open PR reads In r
   assert.equal(word(), 'In review');
 });
 
+test('F-11: a finished run whose PR status was never read says Finished, not Ready to ship, until a PR answers', async () => {
+  const unknown = { ...ROW, pr: null, prUnknown: true };
+  const ctx = await bootDetail({ rows: [unknown], detail: { ...DETAIL, results: RESULTS } });
+  await openDetail(ctx);
+  const word = () => ctx.window.document.querySelector('#hist-detail .hd-status-word').textContent;
+  assert.equal(word(), 'Finished');
+  await deliverRows(ctx, [{ ...ROW, pr: { url: 'https://github.com/acme/web/pull/7', number: 7, state: 'OPEN' } }]);
+  await settle(ctx.window, 4);
+  assert.equal(word(), 'In review');
+});
+
 test('F-1 / F-10 style rules: the header row wraps, the meta line is sans', async () => {
   const { readFileSync } = await import('node:fs');
   const css = readStyleCss();

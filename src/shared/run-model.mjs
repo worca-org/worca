@@ -13,6 +13,9 @@
 // Projects, any way: `workMode` ('folder' | 'none', else read off `branch.workMode`; anything else is a git run),
 // `changes` ({state, counts}, a Folder run's; else `branch.changes`) and `gitChrome` (false: a git run while git is
 // missing). A finished run of these ships nothing, so its `word` and line differ from RUN_STATES[state].word (finishedWords).
+// `prUnknown` (true, with no `pr`): a pull request could exist and its status was never read. The internal state and the
+// actions (Create PR) are a ready run's, but nothing a person reads or filters by calls it ready: the model carries
+// `prUnknown`, PR_UNKNOWN_LOOK's word and muted icon, and the line "PR status unknown".
 import { runProgress, groupProgress, askWhat } from './run-progress.mjs';
 import { liveRoleRows } from './shape/role-review.mjs';
 import { parseAzurePrUrl } from './azure-remote.mjs';
@@ -33,6 +36,9 @@ export const RUN_STATES = Object.freeze({
   'in-review': Object.freeze({ word: 'In review', dot: 'green', pulse: false, symbol: null }),
   merged: Object.freeze({ word: 'Merged', dot: 'violet', pulse: false, symbol: null }),
 });
+
+/** How a finished run (or group) whose PR status is unknown looks: Finished, with Branches' muted unknown icon. */
+export const PR_UNKNOWN_LOOK = Object.freeze({ word: 'Finished', dot: 'grey', icon: 'none' });
 
 export const ACTION_LABEL = Object.freeze({
   stop: 'Stop', pause: 'Pause', answer: 'Answer', resume: 'Resume', 'start-now': 'Start now', cancel: 'Cancel',
@@ -315,6 +321,7 @@ export function runModel(run, opts = {}) {
   const state = watchNeeds ? 'needs-you' : stateOf(r, quiet && pr && pr.needsYou ? { ...pr, needsYou: false } : pr);
   const mode = workModeOf(r);
   const fin = state === 'ready' ? finishedWords(r, mode) : null;
+  const prUnknown = state === 'ready' && !fin && !pr && r.prUnknown === true;
   const prog = r.status ? runProgress(r, opts.memo || null) : null;
   const meta = RUN_STATES[state];
   // A PR-driven Needs you has no question to answer; its line is the chip's reason (QA 3) and its action View PR (D31).
@@ -324,7 +331,7 @@ export function runModel(run, opts = {}) {
     : r.status === 'interrupted' ? (r.resumable === false ? ['archive'] : ['resume', 'archive'])
     // D18: a held run's start is the feature's one Start now, so its member row offers none of its own.
     : r.ticket && r.ticket.held ? ACTIONS[state].filter((a) => a !== 'start-now') : ACTIONS[state];
-  const base = fin ? fin.line : state === 'starting' && mode === 'folder' ? 'Copying the folder'
+  const base = fin ? fin.line : prUnknown ? 'PR status unknown' : state === 'starting' && mode === 'folder' ? 'Copying the folder'
     : watchNeeds ? watch.line : prNeeds ? prReasonLine(pr) : singleLine(state, r, prog, pr, opts);
   const { line, lineSaysState } = roundLine(state, round, base, prog, prNeeds);
   // Beside a bar that names the stages (paintRunStatus), the line names only the step: "Working · Refine Plan".
@@ -333,7 +340,8 @@ export function runModel(run, opts = {}) {
   // Review A12: the live role-review rows (or the Refine line) under the status line; null when there are none.
   // QA 6: "?" means Worca is asking. A run in Needs you through its PR (or a stopped Watch PR) is a plain amber dot.
   return { state, ...meta, ...(fin ? { word: fin.word } : {}), symbol: prNeeds ? null : meta.symbol, line, lineSaysState, barLine, actions: [...actions], pr, prNeeds,
-    round, progress: prog, roles: liveRoleRows(r, { stage: prog ? prog.stage : null }), ...(r.ticket && r.ticket.held ? { held: true } : {}) };
+    round, progress: prog, roles: liveRoleRows(r, { stage: prog ? prog.stage : null }), ...(r.ticket && r.ticket.held ? { held: true } : {}),
+    ...(prUnknown ? { prUnknown: true, ...PR_UNKNOWN_LOOK } : {}) };
 }
 
 // The PR states that are still open (a group is In review while each of its runs has one).
@@ -410,6 +418,10 @@ export function groupModel(group, opts = {}) {
   const hold = g.hold && (state === 'ready' || (reviewing && state === 'in-review' && isConfirmHold(g.hold))) ? String(g.hold) : null;
   // Slice 7 (D3): a confirmation that is still open needs you (slice 9: so do the Verifier's notes) (amber, no "?": no run asks); any other hold waits.
   const meta = isNeedsYouHold(hold) ? { ...RUN_STATES['needs-you'], symbol: null } : RUN_STATES[hold ? 'waiting' : state];
+  // A finished group with a run whose PR was never read is not Ready to ship, a passed Verifier check or not (a hold
+  // says its own words).
+  const prUnknown = state === 'ready' && !hold && members.some((m) => m.prUnknown);
+  const line = prUnknown ? `PR status unknown · ${done} of ${total} done` : verifier ? verifier.line : tail();
   const progress = groupProgress(members.map(asPart), { planning: planning ? asPart(planning) : null, memo: g.memo || null });
   // A group whose current member needs you only through its PR has no question to answer and nothing running there,
   // so it offers that PR, not Answer / Stop; `prNeeds` marks a group whose every member is finished. A PR- or
@@ -429,11 +441,12 @@ export function groupModel(group, opts = {}) {
     if (!seen.has(k)) { seen.add(k); prCount += 1; }
   }
   const prUrl = prCount === 1 ? prList[0].url || null : null;
-  return { kind: g.kind || 'chain', title: g.title || '', state, ...meta, symbol, line: verifier ? verifier.line : tail(), actions: verifier ? []
+  return { kind: g.kind || 'chain', title: g.title || '', state, ...meta, symbol, line, actions: verifier ? []
       : prNeedsCurrent ? [...current.actions]
       // D18: a held current run's start is the feature's one Start now: the group row offers none either.
       : current && current.held ? ACTIONS[state].filter((a) => a !== 'start-now') : hold && state !== 'in-review' ? [] : [...ACTIONS[state]],
     prNeeds: prNeedsCurrent && all.every(doneLike), pr, prCount, prUrl, count: { done, total, text: `${done}/${total}` }, progress, current, members, planning,
     ...(hold ? { hold } : {}),
+    ...(prUnknown ? { prUnknown: true, ...PR_UNKNOWN_LOOK } : {}),
     ...(verifier ? { check: (({ round, state: st, gaps }) => ({ round, state: st, gaps }))(g.checks.at(-1)) } : {}) };
 }

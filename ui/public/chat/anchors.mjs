@@ -1,7 +1,7 @@
 // ui/public/chat/anchors.mjs — the chat's anchor track: a slim strip beside the conversation that shows where the
 // chat's events are (the cards that stand for work or ask for something, and failed replies) and jumps to them. Pure classifiers and geometry, plus mountAnchorTrack. The panel (ask-panel.mjs) hands the items over and does
 // every scroll: nothing here writes the transcript's scrollTop.
-import { RUN_STATES } from '../../../src/shared/run-model.mjs';
+import { RUN_STATES, PR_UNKNOWN_LOOK } from '../../../src/shared/run-model.mjs';
 import { PROGRESS_CARD_TYPE } from '../ask-run-card.mjs';
 import { ASK_COMPOSER_CARD_TYPES } from '../ask-composer-cards.mjs';
 import { isEngineSetupNotice } from '../ask-engine.mjs';
@@ -39,9 +39,10 @@ function cardAnchor({ block, el }, timed) {
     const feature = card.feature && typeof card.feature === 'object' ? card.feature : null;
     const status = el.querySelector('.run-status');
     const run = (status && status.dataset.state) || '';
-    const tone = run === 'needs-you' ? 'wait' : run === 'failed' ? 'fail' : RUN_DONE.has(run) ? 'ok' : 'other';
+    const unknown = !!status && status.dataset.prUnknown === 'true';   // never read as ready: neither the tone nor the mark
+    const tone = run === 'needs-you' ? 'wait' : run === 'failed' ? 'fail' : RUN_DONE.has(run) && !unknown ? 'ok' : 'other';
     return make(feature ? 'feature' : 'run', tone, firstLine((feature && feature.title) || card.title || card.brief) || 'Run',
-      (status && status.dataset.text) || (feature ? 'Feature' : 'Run'), markOf(run));
+      (status && status.dataset.text) || (feature ? 'Feature' : 'Run'), unknown ? { ...markOf(run), ...PR_UNKNOWN_LOOK } : markOf(run));
   }
   if (card.type === QUESTION_TYPE) {
     const tone = toneOf(state);

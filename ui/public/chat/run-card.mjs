@@ -14,7 +14,7 @@ import { openRunGraphOverlay } from './run-graph-overlay.mjs';
 import { fmtDur, fmtUsd, isGraphManifest, manifestNodes } from '../graph/run-decor.mjs';
 import { askKindOf } from '../ask/registry.mjs';
 import { CREATE_PR_LABEL, VIEW_PR_LABEL } from '../ship-words.mjs';
-import { icon as uiIcon } from '../icons.mjs';
+import { icon as uiIcon, ICONS as SHARED_ICONS } from '../icons.mjs';
 import { pushLabel, pushTip } from '../run-head.mjs';
 import { checklistScore } from '../../../src/shared/shape/review-checklist.mjs';
 import { NO_PROJECT_KEY, NO_PROJECT_NAME } from '../../../src/shared/no-project.mjs';
@@ -87,7 +87,7 @@ function icon(doc, name) {
   const svg = doc.createElementNS(SVG_NS, 'svg');
   for (const [k, v] of [['viewBox', '0 0 24 24'], ['width', '16'], ['height', '16'], ['fill', 'none'], ['stroke', 'currentColor'],
     ['stroke-width', '1.8'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round'], ['aria-hidden', 'true']]) svg.setAttribute(k, v);
-  svg.innerHTML = ICONS[name] || '';
+  svg.innerHTML = ICONS[name] || SHARED_ICONS[name] || '';
   return svg;
 }
 
@@ -156,6 +156,12 @@ export function resultWord(snap) {
   if (pr === 'OPEN') return { key: 'review', tone: 'blue', glyph: 'review', title: 'In review', sub: '' };
   if (pr === 'CLOSED') return { key: 'closed', tone: 'red', glyph: 'stop', title: 'PR closed', sub: 'Closed without merging' };
   const r = snap.results;
+  // A pull request could exist and its status was never read (the glance's UNKNOWN): muted, Create PR kept.
+  if (snap.prUnknown && !pr) {
+    const n = r ? Number(r.filesChanged) || 0 : null;
+    return { key: 'ship', tone: 'slate', glyph: 'none', title: 'PR status unknown',
+      sub: n === null ? '' : n ? `${n} file${n === 1 ? '' : 's'} changed` : 'No files changed' };
+  }
   if (r && !r.filesChanged) return { key: 'done', tone: 'green', glyph: 'check', title: 'Done', sub: 'No files changed' };
   // The run page's glance titles (run-glance.mjs `done`): "Ready to ship" only when the review flagged nothing,
   // "Ready to review" when it flagged something, "Finished" when the facts are not readable (no results.json, an
@@ -172,7 +178,8 @@ export function resultWord(snap) {
 export function resultLines(word, st) {
   const head = String((st && st.head) || '').toLowerCase();
   const said = String((st && st.text) || '').toLowerCase();
-  const title = word.title && !(head && word.title.toLowerCase().startsWith(head)) ? word.title : '';
+  // …or one the status line says in full ("PR status unknown" under "Finished · PR status unknown").
+  const title = word.title && !(head && word.title.toLowerCase().startsWith(head)) && !said.includes(word.title.toLowerCase()) ? word.title : '';
   const sub = word.sub && !said.includes(word.sub.toLowerCase()) ? word.sub : '';
   return { title, sub };
 }
@@ -450,8 +457,8 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
   function modelInput(s, status, lr) {
     const base = s.run
       ? { ...s.run, status: s.status ? status : (s.run.status || ''), pendingQuestion: s.pendingQuestion ?? s.run.pendingQuestion ?? null,
-        pr: s.pr || s.run.pr || null, watch: s.watch || s.run.watch || null }      // D24: round / branch ride on s.run
-      : { status, pendingQuestion: s.pendingQuestion || null, pr: s.pr || null, watch: s.watch || null };
+        pr: s.pr || s.run.pr || null, watch: s.watch || s.run.watch || null, prUnknown: !!(s.prUnknown || s.run.prUnknown) }      // D24: round / branch ride on s.run
+      : { status, pendingQuestion: s.pendingQuestion || null, pr: s.pr || null, watch: s.watch || null, prUnknown: !!s.prUnknown };
     // Projects, any way: a Folder run's changes and a run without a project word the finished line; with git missing on
     // this machine a git run shows no git chrome (never Ready to ship).
     const mode = isNoProjectRun(s) ? 'none' : workModeOf(s);
@@ -461,7 +468,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     const rs = lr.m;
     const run = rs ? { ...(rs.run || {}), status: String(rs.status || ''), pendingQuestion: rs.pendingQuestion ?? null }
       : { status: lr.r.status === 'starting' ? 'starting' : 'running' };
-    return { ...run, pr: base.pr, watch: base.watch, round: { n: lr.r.round, request: lr.r.request || '', by: lr.r.by || null } };
+    return { ...run, pr: base.pr, prUnknown: base.prUnknown, watch: base.watch, round: { n: lr.r.round, request: lr.r.request || '', by: lr.r.by || null } };
   }
 
   // A group card's Open follows its #feature/… or #group/… href; a single run's card keeps opening the run panel.
@@ -1070,6 +1077,8 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
   /** B1 (D10): the one card's state line — the model's word, dot and current run's bar, with the one card's detail and no
    *  group bar (its "k done" would say the count again). Before groupOf knows the feature's row, a Build card reads Working. */
   function oneStatus(m, one) {
+    // A run's PR status is unknown: the feature's ship words would call it ready, so the model's own words stand.
+    if (m.prUnknown && (one.word === 'Ready to ship' || one.detail === 'Ready to ship')) return m;
     // No bar at all (owner review): the detail already says "k of n runs done", and an empty bar read as 0%.
     const o = { ...m, line: one.detail, barLine: one.detail, lineSaysState: false, progress: null };
     if (m.current) o.current = { ...m.current, progress: null };
@@ -1115,7 +1124,9 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     if (!nextShown) { if (nextHost.parentNode) { paintNextMain(nextHost, null); nextHost.remove(); } return; }
     const { step, base } = nextShown;
     const asked = !!painted && !qSec.hidden;
-    if (step.kind === 'stop' || step.kind === 'ship') {
+    if (base.prUnknown && step.word === 'Ready to ship') {
+      paintRunStatus(statusEl, base);
+    } else if (step.kind === 'stop' || step.kind === 'ship') {
       const split = step.key === 'replan' && asked && qBody.dataset.stopTitle ? detailOf(qBody.dataset.stopTitle) : null;
       const line = split || step.detail || '';
       paintRunStatus(statusEl, { ...base, state: step.word === 'Ready to ship' ? 'ready' : 'needs-you', word: step.word, line, barLine: line, lineSaysState: false });
@@ -1165,7 +1176,8 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     if (!phase) { if (shipEl.parentNode) { shipEl.remove(); delete shipEl.dataset.sig; delete shipEl.dataset.phase; } return; }
     shipEl.dataset.phase = phase;
     if (!shipEl.parentNode) logEl.after(shipEl);   // parentNode: a card being built is not in the document yet
-    const sig = JSON.stringify([phase, feature.title, ship.smallRuns, ship.mode || null, stopPlain()]);
+    const prUnknown = !!(lastM && lastM.prUnknown);
+    const sig = JSON.stringify([phase, feature.title, ship.smallRuns, ship.mode || null, stopPlain(), prUnknown]);
     if (shipEl.dataset.sig === sig) return;
     shipEl.dataset.sig = sig;
     // The focused control, else the one a mark in flight noted (Chromium blurs its disabled button to <body>).
@@ -1176,7 +1188,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     // R-ux-2: the card's state line already says "N PRs open" (countShown), and the foot draws no View PR (paintFoot).
     // The one card's head already shows the feature title (titleShown): the Ship card names only its step.
     const card = renderShipCard(doc, { phase, featureId: feature.id, title: feature.title, runs: feature.total, result: ship.result || null,
-      smallRuns: ship.smallRuns, shipMode: ship.mode || null, plain: stopPlain() }, { countShown: true, titleShown: true, onConfirm: (id, mark, reason) => confirmRequirement(feature.id, id, mark, reason),
+      smallRuns: ship.smallRuns, shipMode: ship.mode || null, plain: stopPlain(), prUnknown }, { countShown: true, titleShown: true, onConfirm: (id, mark, reason) => confirmRequirement(feature.id, id, mark, reason),
         onAcknowledge: (note) => acknowledgeNote(feature.id, ship.smallRuns?.findings?.checkAt, note),
         onAnswer: (note, answer) => answerNote(feature.id, ship.smallRuns?.findings?.checkAt, note, answer),
         onAddFixRuns: () => addFixRunsOf(feature) });
@@ -1431,7 +1443,7 @@ export function createRunCardController({ controls = {}, runStore = null, now = 
         // it read THIS ending. A read taken before a resume (`interrupted` is terminal too) must never paint over the
         // new lineage's end: it would show Interrupted + Resume until the `done` re-read, and for good after a socket gap.
         if (snap.terminal && rest.terminal && rest.status === snap.status) return { ...rest, runId: snap.runId, branch: snap.branch || rest.branch };
-        return { ...snap, results: rest.results, artifacts: rest.artifacts, moreArtifacts: rest.moreArtifacts, artifactsTotal: rest.artifactsTotal, pr: rest.pr, branch: snap.branch || rest.branch,
+        return { ...snap, results: rest.results, artifacts: rest.artifacts, moreArtifacts: rest.moreArtifacts, artifactsTotal: rest.artifactsTotal, pr: rest.pr, prUnknown: rest.prUnknown, branch: snap.branch || rest.branch,
           rounds: rest.rounds, watch: rest.watch, labels: rest.labels ?? snap.labels,   // Shaper s5: the run's rounds and a stopped watch are REST facts
           ...(rest.workMode ? { workMode: rest.workMode, changes: rest.changes } : {}) };
       }

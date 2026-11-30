@@ -8,6 +8,8 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { writeStoreMeta } from '../src/core/artifacts.mjs';
+import { markUnread, prStatusKey } from '../src/core/pr-status-cache.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkRows } from './helpers/rows.mjs';
@@ -267,6 +269,17 @@ test('the detail prints the run model status line as `state`, and --json carries
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /^\s+state\s+Build · paused$/m);
   assert.equal(JSON.parse((await run(['runs', 'ggg60001', '--json'])).stdout).statusLine, 'Build · paused');
+});
+
+test('statusLine PR status unknown from an unread mark', async () => {
+  writeStoreMeta('app-0000c11a', 'project', { key: 'app-0000c11a', name: 'app', path: join(home, 'app') });
+  insertPipeline({ id: 'hhh70001', projectKey: 'app-0000c11a', title: 'Unread PR', status: 'done', minutesAgo: 4,
+    branch: JSON.stringify({ source: 'main', feature: 'worca-cc/unread' }) });
+  const line = async () => JSON.parse((await run(['runs', 'hhh70001', '--json'])).stdout).statusLine;
+  assert.equal(await line(), 'Ready to ship');
+  await markUnread(prStatusKey({ projectDir: join(home, 'app'), head: 'worca-cc/unread' }));
+  assert.equal(await line(), 'PR status unknown');
+  assert.match((await run(['runs', 'hhh70001'])).stdout, /^\s+state\s+PR status unknown$/m);
 });
 
 test('--json carries shapeStats for a shaped run (Shaper D28) and no shapeStats key otherwise', async () => {

@@ -14,6 +14,7 @@ import { actorOf, byActor } from '../../../src/core/identity.mjs';
 import { helperEngineFor } from '../../../src/core/model-env.mjs';
 import { PR_BODY_MAX, generatePrDescription } from '../../../src/core/pr-description.mjs';
 import { getWatch, setWatch } from '../../../src/core/pr-watch.mjs';
+import { limitBlocked, readLimitKeyOfPrUrl } from '../../../src/core/host-rate-limit.mjs';
 import { CLAUDE_SIGNED_OUT_CODE, CLAUDE_SIGNED_OUT_MESSAGE } from '../../../src/core/preflight.mjs';
 import { chainBaseBranchesOf } from '../../../src/core/scheduler.mjs';
 import { prCreateStarted, roundWhileShipping } from '../../../src/core/shape/chain.mjs';
@@ -263,12 +264,15 @@ app.get('/api/pr/watch', async (req, res) => {
 });
 // GET /api/pr/checks -> { checks: { state: passing|pending|failing|none, total, failed, pending, skipped, inherited }, mergeable,
 // base, status, watch } for a run's open GitHub, Azure DevOps or Bitbucket PR: the run page's PR card in one request (checks null when gh cannot
-// answer). `inherited` counts failures that also fail on the base branch head; they are not in `failed`.
+// answer; with `rateLimitedUntil` (ISO) when the host's limit holds the read). `inherited` counts failures that also fail on the base branch head;
+// they are not in `failed`.
 app.get('/api/pr/checks', async (req, res) => {
   try {
     const t = await prWatchTarget(req.query, res); if (!t) return;
-    const read = (await prChecks({ projectDir: t.target.repoDir, prUrl: t.pr.url })) || { checks: null, mergeable: 'UNKNOWN' };
-    res.json({ ...read, watch: watchView(getWatch(t.pr.url)) });
+    const read = await prChecks({ projectDir: t.target.repoDir, prUrl: t.pr.url });
+    const held = read ? null : limitBlocked(readLimitKeyOfPrUrl(t.pr.url) || {});
+    res.json({ ...(read || { checks: null, mergeable: 'UNKNOWN' }), ...(held ? { rateLimitedUntil: new Date(held.until).toISOString() } : {}),
+      watch: watchView(getWatch(t.pr.url)) });
   } catch (err) { res.status(500).json({ error: err?.message || String(err) }); }
 });
 app.post('/api/pr/watch', async (req, res) => {

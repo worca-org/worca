@@ -148,6 +148,19 @@ project's working tree, so nothing is ever committed to your repo.
     ledger/<runId>.json                  per-run team-metrics status for the History header (swept after 180 d)
     pr-cache.json                        Timeline: pull requests per repo#branch asked from gh (merged = final)
     tmp/enable-*                         transient staging for the orphan root commit
+  pr/                                    caches, safe to delete: the next refresh asks the host again
+    status.json  .lock                   PR status per project dir, branch and recorded PR URL, shared by every Worca
+                                         process. Written by the server's list and run reads (and at run end, and
+                                         after Worca's own push, create, ready or close); the CLI and Chat's run tools
+                                         only read it. An answer holds: merged for good; open 10 min; closed 1 day; no
+                                         PR 10 min if the run ended under a day ago, 1 h at 1 to 7 days, 1 day if
+                                         older; a never-pushed branch 1 day. An `unreadSince` mark means a PR could
+                                         exist and none was read ("PR status unknown"). Entries are pruned after
+                                         35 days, at most 5000
+    host-limits.json                     when each host's API limit resets, per host and resource (GitHub and GHE
+                                         `graphql` / `core`; Bitbucket and Azure DevOps `api`): from Retry-After,
+                                         x-ratelimit-reset or `gh api rate_limit`, else 15 min (5 s to 60 min). Written
+                                         by whichever process hits the limit; reads wait for it, writes never do
   policy/
     repos/<owner~repo>/                  git worktree of the project repo, detached at origin/worca-policy
     locks/<owner~repo>.lock              cross-process lock for enable / follow / publish

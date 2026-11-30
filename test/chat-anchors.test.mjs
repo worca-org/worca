@@ -34,6 +34,12 @@ test('anchorOf: run: tone follows .run-status data-state, line is its data-text'
   }
 });
 
+test('anchorOf: run: a finished run whose PR status is unknown is not marked as ready', () => {
+  const el = node('<div class="ask-card ask-rc"><div class="run-status" data-state="ready" data-pr-unknown="true" data-text="Finished · PR status unknown"></div></div>');
+  const a = of(cardItem(card('progress', 'tracked', { title: 'Add search' }), el));
+  assert.deepEqual([a.tone, a.line, a.mark.word, a.mark.dot, a.mark.icon], ['other', 'Finished · PR status unknown', 'Finished', 'grey', 'none']);
+});
+
 test('anchorOf: run: before the first paint the line is the kind word, tone other, no mark', () => {
   const a = of(cardItem(card('progress', 'tracked', {})));
   assert.deepEqual([a.name, a.line, a.tone, a.mark], ['Run', 'Run', 'other', null]);

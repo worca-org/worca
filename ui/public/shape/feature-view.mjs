@@ -41,7 +41,7 @@ function shipBlock(doc, f, deps = {}) {
   const sr = s.smallRuns && phase !== 'waiting' ? s.smallRuns : null;
   const card = renderShipCard(doc, { phase, featureId: f.id, title: f.title, runs: f.total, ...(typeof f.hasChat === 'boolean' ? { hasChat: f.hasChat } : {}), files: s.files, added: s.linesAdded,
     deleted: s.linesRemoved, suggested: s.suggested, result: s.result || null, ...(s.acceptance ? { acceptance: s.acceptance } : {}),
-    ...(sr ? { smallRuns: sr, shipMode: s.mode || null, plain: !!deps.plain } : {}) },
+    ...(sr ? { smallRuns: sr, shipMode: s.mode || null, plain: !!deps.plain, prUnknown: !!deps.prUnknown } : {}) },
   sr ? { onConfirm: (id, mark, reason) => confirmRequirement(f.id, id, mark, reason),
     onAcknowledge: (note) => acknowledgeNote(f.id, sr.findings?.checkAt, note),
     onAnswer: (note, answer) => answerNote(f.id, sr.findings?.checkAt, note, answer),

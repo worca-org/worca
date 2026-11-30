@@ -158,6 +158,8 @@ export function paintRunStatus(host, m, { hold = false, lead = true, rest = true
   host.dataset.state = m.state;
   host.dataset.word = m.word;
   host.dataset.line = m.line;
+  // A run whose PR status is unknown keeps the internal ready state: readers of the card (the chat's anchors) ask this.
+  if (m.prUnknown) host.dataset.prUnknown = 'true'; else delete host.dataset.prUnknown;
   const g = isGroup(m);
   const cur = g ? m.current : m;
   const show = barShows(cur);
