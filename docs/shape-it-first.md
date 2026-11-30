@@ -1304,7 +1304,11 @@ dot, not the hollow ring of a run not started. A run the Verifier adds (a fix ru
 before it and stands right of it; a change run or an extra run added from the chat card or a run's stop builds on
 nothing yet, has no link drawn into it, and still stands right of the last run before it, never in the first column. A
 follow-up starts from the feature base and keeps its place. Nothing moves
-but the existing pulse of a working run. The drawing is hidden from screen readers: the rows say the same in words.
+but the existing pulse of a working run. The drawing fits its card's width at any size, so every run is visible at
+once with no sideways scroll: the columns move closer together on a narrow card (never further apart than on a wide
+one), and the rule above about links holds while columns stand 28px apart or more. When numbers would touch, only every
+2nd, 5th or 10th (and so on) is drawn; the first, last and current run always keep their number. Each point names its run
+and state, the word its row shows, in its tooltip and for a screen reader, which reads the drawing as the group "Run order".
 The drawing is never on the Chat card or the Runs sidebar.
 
 ### Off

@@ -45,17 +45,17 @@
 // the served page from the card payload's `slices`, in worlds base, busy, held, change and after2 (base with run 2 done),
 // `map-{world}-{theme}.png` per theme at 1280px and 2x. From real DOM rects: no link segment meets a dot or a number of a
 // run it does not join; each map dot's class equals the Chat card row's (rows with a data-mark and no violet dot); base
-// draws exactly its 15 links; the root is aria-hidden; narrowed to 240px it overflows and three Tabs never focus inside
-// it; only live dots pulse; after2 draws nothing from run 2. R-ux-6: each rendered path is sampled with getPointAtLength,
+// draws exactly its 15 links; the root is a group named "Run order", not aria-hidden; narrowed to 240px and drawn at its
+// box's width (item B) it has no sideways scroll, and three Tabs never focus inside it; only live dots pulse; after2 draws nothing from run 2. R-ux-6: each rendered path is sampled with getPointAtLength,
 // and a link that comes within 7px of the centre of a dot it does not join fails (`mapTooClose`). Slice 9's "links that
 // share no run never run together" is retired (D5): the agreed mock's lane puts every skip link under one row on one line.
 // SURFACE=map runs only this surface.
 // Slice 10 adds the `order` surface: Show order on the feature page's Runs tab, in worlds base and busy, per theme at
 // 1280px and 2x. Each pass reloads #feature/ID and waits for the rows' words. Closed first (`order-closed-{world}-{theme}.png`);
-// a real click opens it (`order-open-{world}-{theme}.png`): Hide order, focus kept on the toggle, one aria-hidden map of 16
+// a real click opens it (`order-open-{world}-{theme}.png`): Hide order, focus kept on the toggle, one map named "Run order" of 16
 // runs, the toggle right-aligned, the state line unmoved, the rows below the body. Then #chat/new and back: closed on return.
 // The Chat card and the Runs list carry no drawing. One 360px light shot, `order-open-busy-360-light.png`, with no page
-// scroll sideways and the map scrolling in its own box, then closed again after #runs and back (the slide layout keeps the
+// scroll sideways and no sideways scroll in the map's own box either (item B), then closed again after #runs and back (the slide layout keeps the
 // page root). SURFACE=order runs only this surface.
 // Slice 13 adds the order worlds `later` (every run done, run 17 builds on run 16 and run 18 on nothing, both change runs;
 // s17: run 19 an extra run on nothing (dependsOn [])) and `still` (base with run 3 paused, run 5 failed, run 6 stopped). later: runs 17, 18 and 19 stand right of the run before
@@ -886,7 +886,7 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'lin
 
 // ---- s9 map: the run order map mounted on the served page from each world's real card payload.
 const MAP_WORLDS = ['base', 'busy', 'held', 'change', 'after2'];
-const MAP_NARROW = 240;   // the host width at which the map must scroll sideways
+const MAP_NARROW = 240;   // item B: the host width at which the map, drawn at its measured width, still fits
 const MAP_BASE_PAIRS = [[2, 7], [2, 8], [3, 4], [3, 10], [4, 5], [5, 6], [6, 7], [7, 12], [8, 15], [9, 16], [10, 12], [12, 16], [13, 14], [14, 15], [15, 16]];
 /** Mounts the map in a fixed host (a button before it, for the Tab check) over the page; resolves to the run count. */
 const MAP_MOUNT = (slices) => `(async () => {
@@ -900,6 +900,14 @@ const MAP_MOUNT = (slices) => `(async () => {
   host.append(before, renderRunOrderMap(document, ${JSON.stringify(slices)}));
   document.body.append(host);
   return host.querySelectorAll('.rom-run').length;
+})()`;
+/** Item B: draws the mounted map again at the width its box measures now, as the feature page does on a resize. */
+const MAP_REFIT = (slices) => `(async () => {
+  const { renderRunOrderMap } = await import('/shape/run-order-map.mjs');
+  const old = document.querySelector('#rom-host .rom');
+  const width = old.clientWidth;
+  old.replaceWith(renderRunOrderMap(document, ${JSON.stringify(slices)}, { width }));
+  return width;
 })()`;
 /** R-ux-6: a rendered path's points in client px, sampled along it with getPointAtLength (curves included). */
 const SAMPLE_PATH = 'const len = p.getTotalLength(); const points = []; for (let k = 0; k <= 160; k += 1) { const q = p.getPointAtLength(len * k / 160); points.push([q.x + sb.left, q.y + sb.top]); }';
@@ -916,9 +924,10 @@ const MAP_READ = `(() => {
   });
   const runs = [...root.querySelectorAll('.rom-run')].map((r) => {
     const dot = r.querySelector('.rom-run .status-dot'); const n = r.querySelector('.rom-n');
-    return { run: Number(r.dataset.run), mark: r.dataset.mark || null, dot: dot.className, dotBox: rect(dot), nBox: rect(n) };
+    return { run: Number(r.dataset.run), mark: r.dataset.mark || null, dot: dot.className, dotBox: rect(dot), nBox: n ? rect(n) : null };
   });
-  return { ariaHidden: root.getAttribute('aria-hidden'), tabindex: root.getAttribute('tabindex'), links, runs };
+  return { ariaHidden: root.getAttribute('aria-hidden'), role: root.getAttribute('role'), label: root.getAttribute('aria-label'),
+    tabindex: root.getAttribute('tabindex'), links, runs };
 })()`;
 /** R-ux-6: every (link, run) pair where the sampled link comes within 7px of the centre of a dot it does not join, and
  *  (slice 16, direction d8776dd9f) every sampled link point inside any run's number box (`.nBox`, its own ends' included),
@@ -940,7 +949,7 @@ function mapTooClose(m) {
     }
     for (const r of m.runs) {
       const b = r.nBox;
-      if (l.points.some(([x, y]) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1)) out.push(`${l.from}→${l.to} meets run ${r.run}'s number`);
+      if (b && l.points.some(([x, y]) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1)) out.push(`${l.from}→${l.to} meets run ${r.run}'s number`);
     }
   }
   return out;
@@ -969,7 +978,8 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'map
       if (!m) { check(false, `${where}: the map is on the page`); continue; }
       const pairs = m.links.map((l) => [l.from, l.to]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
       results.rows.push({ where, map: { pairs, runs: m.runs.map((x) => [x.run, x.mark, x.dot]) } });
-      check(m.ariaHidden === 'true' && m.tabindex === '-1', `${where}: the root is aria-hidden with tabindex -1 (${m.ariaHidden}, ${m.tabindex})`);
+      check(m.ariaHidden === null && m.role === 'group' && m.label === 'Run order' && m.tabindex === '-1',
+        `${where}: the root is a group named "Run order", not aria-hidden, with tabindex -1 (${m.ariaHidden}, ${m.role}, ${m.label}, ${m.tabindex})`);
       const unparsed = m.links.filter((l) => l.points.length < 2);
       check(unparsed.length === 0, `${where}: every path.rom-link d parses into at least 2 points (${JSON.stringify(unparsed.map((l) => l.d))})`);
       const cross = mapTooClose(m);
@@ -983,11 +993,14 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'map
       if (name === 'base') check(JSON.stringify(pairs) === JSON.stringify(MAP_BASE_PAIRS), `${where}: the links are exactly the 15 base pairs (${JSON.stringify(pairs)})`);
       if (name === 'after2') check(await ev(`document.querySelectorAll('#rom-host path.rom-link[data-from="2"]').length`) === 0 && !m.links.some((l) => l.from === 2), `${where}: run 2 is done, so no data-from="2" link`);
       await shotOf('#rom-host', `map-${name}-${theme}.png`);
-      // Narrowed to MAP_NARROW the map scrolls sideways, and Tab from the button before it never lands inside it.
+      // Narrowed to MAP_NARROW and drawn at its box's width, the map has no sideways scroll, and Tab from the button
+      // before it never lands inside it.
       await ev(`(() => { const h = document.getElementById('rom-host'); h.style.width = '${MAP_NARROW}px'; h.style.boxSizing = 'border-box'; return 0; })()`);
       await sleep(200);
+      await ev(MAP_REFIT(slices));
+      await sleep(200);
       const scroll = await ev(`(() => { const r = document.querySelector('#rom-host .rom'); return { sw: r.scrollWidth, cw: r.clientWidth }; })()`);
-      check(scroll.sw > scroll.cw, `${where}: narrowed to ${MAP_NARROW}px the map overflows (scrollWidth ${scroll.sw} > clientWidth ${scroll.cw})`);
+      check(scroll.sw <= scroll.cw, `${where}: narrowed to ${MAP_NARROW}px the map fits with no sideways scroll (scrollWidth ${scroll.sw} <= clientWidth ${scroll.cw})`);
       await ev(`document.getElementById('rom-before').focus();0`);
       const inside = [];
       for (let i = 0; i < 3; i += 1) {
@@ -1059,7 +1072,8 @@ async function sideBySide(name, theme, pair = name) {
   await shotOf('#pair', `order-vs-mock-${pair}-${theme}.png`);
 }
 const ORDER_NARROW = 360;
-/** s17: scroll the open map's own box to its right end, so the shot shows the last runs (19 in later). */
+/** s17: scroll the open map's own box to its right end, so the shot shows the last runs (19 in later). Since item B the
+ *  map fits its box, so this moves nothing; it stays a harmless safety net. */
 const ROM_TO_END = `(() => { const r = document.querySelector('#group-detail .rom'); if (r) r.scrollLeft = r.scrollWidth; return r ? r.scrollLeft : null; })()`;
 /** The feature page's Show order block: the toggle, the body, the map, and the rects the checks compare. */
 const ORDER_READ = `(() => {
@@ -1072,7 +1086,8 @@ const ORDER_READ = `(() => {
   const first = [...gp.querySelectorAll('.gpage-runs .run-member')].find((li) => li.offsetParent);
   const pr = panel ? panel.getBoundingClientRect().right - parseFloat(getComputedStyle(panel).paddingRight || '0') : null;
   return { text: t ? t.textContent : null, expanded: t ? t.getAttribute('aria-expanded') : null, bodyHidden: body ? body.hidden : null,
-    roms: roms.length, romHidden: roms[0] ? roms[0].getAttribute('aria-hidden') : null, runs: roms[0] ? roms[0].querySelectorAll('.rom-run').length : 0,
+    roms: roms.length, romHidden: roms[0] ? roms[0].getAttribute('aria-hidden') : null,
+    romRole: roms[0] ? roms[0].getAttribute('role') : null, romName: roms[0] ? roms[0].getAttribute('aria-label') : null, runs: roms[0] ? roms[0].querySelectorAll('.rom-run').length : 0,
     focused: !!t && document.activeElement === t, toggle: rect(t), panelRight: pr, state: rect(gp.querySelector('.gpage-card .run-status')),
     body: rect(body), first: rect(first),
     romScroll: roms[0] ? { sw: roms[0].scrollWidth, cw: roms[0].clientWidth } : null,
@@ -1234,7 +1249,8 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'ord
       if (!open) { check(false, `${where}: the feature page is on screen after the click`); continue; }
       check(open.text === 'Hide order' && open.expanded === 'true' && open.bodyHidden === false, `${where}: the click reads Hide order with aria-expanded="true" and the body shown (${JSON.stringify([open.text, open.expanded, open.bodyHidden])})`);
       const want = ORDER_RUNS[name] || 16;
-      check(open.roms === 1 && open.romHidden === 'true' && open.runs === want, `${where}: one .rom[aria-hidden="true"] with ${want} .rom-run, 16 outside later (${open.roms}, ${open.romHidden}, ${open.runs})`);
+      check(open.roms === 1 && open.romHidden === null && open.romRole === 'group' && open.romName === 'Run order' && open.runs === want,
+        `${where}: one .rom, a group named "Run order" and not aria-hidden, with ${want} .rom-run, 16 outside later (${open.roms}, ${open.romHidden}, ${open.romRole}, ${open.romName}, ${open.runs})`);
       check(open.focused, `${where}: activeElement is still the .gpage-order-toggle after the click`);
       check(!!open.toggle && open.panelRight != null && Math.abs(open.toggle.r - open.panelRight) <= 1, `${where}: the toggle's right edge sits within 1px of the Runs panel's (${open.toggle && open.toggle.r} vs ${open.panelRight})`);
       check(!!before && !!before.state && !!open.state && Math.abs(before.state.y - open.state.y) < 0.5 && Math.abs(before.state.b - open.state.b) < 0.5, `${where}: the state line keeps its rect (${JSON.stringify([before && before.state, open.state])})`);
@@ -1289,7 +1305,7 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'ord
       }
     }
   }
-  // 5. one 360px light shot of busy, open: the page has no sideways scroll; the map scrolls in its own box
+  // 5. one 360px light shot of busy, open: neither the page nor the map's own box scrolls sideways (item B)
   {
     const routes = seed('busy');
     const where = `order busy, light, ${ORDER_NARROW}px`;
@@ -1301,7 +1317,7 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'ord
       results.order.push({ where, open: m });
       check(!!m && m.expanded === 'true' && m.roms === 1 && m.runs === 16, `${where}: open with the 16-run map (${JSON.stringify(m && [m.expanded, m.roms, m.runs])})`);
       check(!!m && m.docScroll.sw <= m.docScroll.cw, `${where}: the document has no horizontal scroll (scrollWidth ${m && m.docScroll.sw} <= ${m && m.docScroll.cw})`);
-      check(!!m && !!m.romScroll && m.romScroll.sw > m.romScroll.cw, `${where}: the map scrolls sideways inside its own box (scrollWidth ${m && m.romScroll && m.romScroll.sw} > clientWidth ${m && m.romScroll && m.romScroll.cw})`);
+      check(!!m && !!m.romScroll && m.romScroll.sw <= m.romScroll.cw, `${where}: the map fits its own box with no sideways scroll (item B; scrollWidth ${m && m.romScroll && m.romScroll.sw} <= clientWidth ${m && m.romScroll && m.romScroll.cw})`);
       await shotOf('#group-detail .gpage-panel[data-tab="runs"]', 'order-open-busy-360-light.png');
       // The slide layout: #runs is the list itself, the page root is kept for the way back, and the toggle is closed again.
       check(await returnClosed(routes, '#runs'), `${where}: closed again after #runs and back (slide layout)`);
@@ -1309,7 +1325,7 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'ord
     await metrics(WIDE);
   }
   // 5b. s17: one 360px light shot of later, open: the map is one column wider (run 19 after run 18); the page still has no
-  // sideways scroll and the map scrolls in its own box.
+  // sideways scroll and neither does the map's own box (item B).
   {
     const routes = seed('later');
     const where = `order later, light, ${ORDER_NARROW}px`;
@@ -1321,7 +1337,7 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'ord
       results.order.push({ where, open: m });
       check(!!m && m.expanded === 'true' && m.roms === 1 && m.runs === ORDER_RUNS.later, `${where}: open with the ${ORDER_RUNS.later}-run map (${JSON.stringify(m && [m.expanded, m.roms, m.runs])})`);
       check(!!m && m.docScroll.sw <= m.docScroll.cw, `${where}: the document has no horizontal scroll (scrollWidth ${m && m.docScroll.sw} <= ${m && m.docScroll.cw})`);
-      check(!!m && !!m.romScroll && m.romScroll.sw > m.romScroll.cw, `${where}: the map scrolls sideways inside its own box (scrollWidth ${m && m.romScroll && m.romScroll.sw} > clientWidth ${m && m.romScroll && m.romScroll.cw})`);
+      check(!!m && !!m.romScroll && m.romScroll.sw <= m.romScroll.cw, `${where}: the map fits its own box with no sideways scroll (item B; scrollWidth ${m && m.romScroll && m.romScroll.sw} <= clientWidth ${m && m.romScroll && m.romScroll.cw})`);
       await ev(ROM_TO_END);
       await shotOf('#group-detail .gpage-panel[data-tab="runs"]', 'order-open-later-360-light.png');
     }

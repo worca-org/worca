@@ -282,9 +282,13 @@ builds on (rows in run-number order), and only the links that still hold a run b
 (`plans/shaper-refresh/run-order-mock.html`): a link to the next column is one curve, and a link that skips columns curves
 into the lane in the gap under its upper row (below its dots, above the next row's numbers), runs along it and curves out, crossing a row only between columns: no link passes through a number, nor within 7px of a dot it does not join. The module is `ui/public/shape/run-order-map.mjs`
 (`runOrderLayout` is the pure layout, `renderRunOrderMap` the painter, `markRunOrderMap` the marks), tested by `test/ui-shape-run-order-map.test.mjs`.
-Geometry is fixed px (§Charts, no `viewBox` scaling). A dot is the shared status dot through `markDot`, never a class of
-its own, and the only motion is the live dot's pulse. The map is `aria-hidden` and never a tab stop: the run rows beside
-it are its legend and its accessible source, so it has no caption or legend of its own. Skip links under one row share
+Geometry is px (§Charts, no `viewBox` scaling), but the column spacing follows the card's measured width: a share of it,
+never past 64px and with no floor, so every run is visible at once with no sideways scroll; rows keep their height. The
+7px link rule holds from 28px spacing. Numbers that would touch thin out to the multiples of the smallest step (1, 2, 5,
+10 …) that leaves 4px; the first, last and current runs keep theirs. A dot is the shared status dot through `markDot`, never a class of
+its own, and the only motion is the live dot's pulse. The map is a group named "Run order" and never a tab stop: each point
+is an image whose name and tooltip say its run, title and its row's word; the links are hidden from screen readers, and
+the run rows beside it stay its legend and keyboard, so it has no caption or legend of its own. Skip links under one row share
 its lane; pointing tells them apart. Pointing at a run row or keeping it (`bindRunLinks`' `onShow` in
 `ui/public/run-links.mjs`) lights that run and its drawn links, draws them last and dims every other link; the map has
 no listener of its own. The map shows pointing and keeping alike; the rows show which run is kept.
@@ -295,7 +299,7 @@ or an extra run that builds on nothing (no link is drawn into it) stands in the 
 
 | Part | Class | Means |
 |---|---|---|
-| root | `.rom` | the map and its sideways scroll box (`aria-hidden`, `tabindex="-1"`) |
+| root | `.rom` | the map (`role="group"`, named "Run order", `tabindex="-1"`); `overflow-x` is only a safety net |
 | plot | `.rom-plot` | the drawing, sized in px by the layout |
 | links | `.rom-links` | the SVG behind the dots that holds the links |
 | link | `.rom-link` | one link that still holds a run back, 1.5px `--ink-3`, a curve (and a lane run when it skips columns) |

@@ -168,7 +168,7 @@ test('s8: the pointing log has before, pointed, kept and released row positions,
 });
 
 // ── Slice 9 (R-ux-4, R-qa-4): the same proof mounts the run order map on the served page and checks its real rects ─────
-test('s9: it adds the map surface (SURFACE=map), the worlds base, busy, held, change and after2, shoots map-{world}-{theme}.png and checks segments against the dot and label rects, the base world\'s 15 pairs, aria-hidden, the Tab check on an overflowing map, the card\'s dot classes, the pulse, and fails on overlaps', () => {
+test('s9: it adds the map surface (SURFACE=map), the worlds base, busy, held, change and after2, shoots map-{world}-{theme}.png and checks segments against the dot and label rects, the base world\'s 15 pairs, the root named "Run order" and not hidden, no sideways scroll and the Tab check at 240px, the card\'s dot classes, the pulse, and fails on overlaps', () => {
   const s = src();
   assert.match(s, /!process\.env\.SURFACE[^\n]*SURFACE === 'map'/, 'SURFACE=map runs it, and so does a run with no SURFACE');
   assert.match(s, /WORLDS = [^\n]*SURFACE !== 'map'/, 'SURFACE=map skips the rows worlds');
@@ -183,7 +183,13 @@ test('s9: it adds the map surface (SURFACE=map), the worlds base, busy, held, ch
     assert.match(s, new RegExp(`\\b${a}\\s*(?:,|→|->|>|-)\\s*${b}\\b`), `base pair ${a}→${b}`);
   }
   assert.match(s, /aria-hidden|ariaHidden/);
+  // The map fits its width (item B): a named group, never hidden, with no sideways scroll when its host is narrow.
+  assert.match(s, /['"]group['"]/, 'the root is checked to have role="group"');
+  assert.match(s, /['"]Run order['"]/, 'the root is checked to be named "Run order"');
+  assert.doesNotMatch(s, /ariaHidden === 'true'/, 'the root is no longer expected to be aria-hidden');
   assert.match(s, /\b240\b/, 'the host is narrowed to 240px');
+  assert.match(s, /check\([\w.]*\.sw <= [\w.]*\.cw\b[^\n]*MAP_NARROW/, 'narrowed to 240px: scrollWidth <= clientWidth');
+  assert.doesNotMatch(s, /scroll\.sw > scroll\.cw/, 'the narrowed map is no longer expected to overflow');
   assert.match(s, /Input\.dispatchKeyEvent/);
   assert.match(s, /['"]Tab['"]/);
   assert.match(s, /is-violet/, 'merged rows keep a model-only dot');

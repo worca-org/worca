@@ -631,6 +631,31 @@ test('s16: Show order and the guide\'s Run order map say the lane runs in the ga
   }
 });
 
+// The run order map fits its card's width: the guide says so, with the limits and the names of its points.
+test('Show order says the drawing fits its card\'s width, holds the 7px rule from 28px, keeps the first, last and current numbers and names each point', () => {
+  const part = smallPart('Show order');
+  assert.ok(part, 'the "### Show order" part');
+  const sentences = sentencesOf(part);
+  const says = (...res) => sentences.some((s) => res.every((re) => re.test(s)));
+  assert.ok(says(/\bfits?\b/i, /\bwidth\b/i), 'the drawing fits its card\'s width');
+  assert.ok(says(/\b28\s?px\b/i), 'the link rule holds from 28px spacing');
+  assert.ok(says(/\bfirst\b/i, /\blast\b/i, /\bcurrent\b/i), 'the first, last and current runs keep their numbers');
+  assert.ok(says(/\bpoint\b|\bdot\b/i, /\bnames?\b/i, /\bstate\b/i), 'each point names its run and state');
+  assert.match(part, /screen reader/i);
+  assert.doesNotMatch(part, /drawing is hidden from screen readers/i, 'the map is no longer hidden');
+});
+
+test('design-system.md\'s Run order map no longer says fixed px, a hidden map or a sideways scroll box', () => {
+  const part = designPart('Run order map (checked)');
+  assert.ok(part, 'the "### Run order map (checked)" section');
+  assert.doesNotMatch(part, /Geometry is fixed px/i);
+  assert.doesNotMatch(part, /The map is `aria-hidden`/i);
+  assert.doesNotMatch(part, /sideways scroll box/i);
+  const root = read('design-system.md').split('\n').find((l) => /^\|[^|\n]*\|\s*`\.rom`\s*\|/.test(l)) || '';
+  assert.ok(root, 'a table row for `.rom`');
+  assert.doesNotMatch(root, /\(`aria-hidden`/, 'the root row');
+});
+
 // Slice 18 (D12): where a chat-less feature's gaps are answered, and what outranks In review.
 test('s18 (R-arch-4): the guide says a feature with no chat is answered on its feature page in the Worca UI', () => {
   assert.deepEqual(missing(smallPart('Runs stop, change and the Verifier'), [

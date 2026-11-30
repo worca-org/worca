@@ -669,7 +669,8 @@ test('s10 click opens and closes the drawing', () => {
   assert.equal(t.getAttribute('aria-controls'), p.body().id);
   const map = p.body().querySelector('.rom');
   assert.ok(map, 'the drawing is in the body the button controls');
-  assert.equal(map.getAttribute('aria-hidden'), 'true');
+  assert.equal(map.getAttribute('aria-hidden'), null, 'the points name themselves: the map is not hidden');
+  assert.deepEqual([map.getAttribute('role'), map.getAttribute('aria-label')], ['group', 'Run order']);
   assert.equal(map.querySelectorAll('.rom-run').length, 16);
   t.click();
   assertClosed(p, 'after a second click');

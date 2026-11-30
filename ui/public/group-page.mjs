@@ -3,7 +3,7 @@
 // primary action, Stop, ⋯) · title + kind · the card (status block, facts block, inline question) · tabs Runs ·
 // Overview · Decisions · Logs. Pure DOM; app.js owns the data (runs-list.mjs groupRow) and binds every dep. Classes
 // use `gpage-`: group-picker.mjs owns `gp-`.
-import { paintRunStatus, syncActions, renderMemberRows, groupShipLine, groupBarShows } from './run-status-card.mjs';
+import { paintRunStatus, syncActions, renderMemberRows, groupShipLine, groupBarShows, memberStatusText } from './run-status-card.mjs';
 import { fmtUsd } from './graph/run-decor.mjs';
 import { groupKindWord, pageModel, paintCrumbs, buildFacts, setFactText, factRow, syncFacts, GROUP_FACTS, featureShipHref } from './run-page-head.mjs';
 import { isNeedsYouHold } from '../../src/shared/shape/ship-ledger.mjs';
@@ -14,6 +14,7 @@ import { answerFieldOpen } from './shape/step-card.mjs';
 import { needYouText } from './shape/feature-card.mjs';
 import { bindRunLinks } from './run-links.mjs';
 import { showOrderOffered, renderRunOrderMap, markRunOrderMap } from './shape/run-order-map.mjs';
+import { watchCardWidth } from './shape/card-width.mjs';
 import { renderFeatureCost } from './shape/feature-cost.mjs';
 import { paintStopList, openStopKey } from './shape/stop-list.mjs';
 import { paintNextMain } from './shape/next-step-main.mjs';
@@ -240,9 +241,11 @@ function syncStopList(root, lines, stopDeps) {
 
 /** Slice 10 (D4, D6, D7): "Show order" on the Runs tab, the run order drawing behind a toggle. Idempotent: the node
  *  exists only while showOrderOffered(slices) (created and removed, never only hidden, so other pages keep dev's DOM).
- *  The open state lives on the root (`root.__order = { gid, open, slices }`); a missing state or another `gid` reads as
- *  closed. The button is built once and never replaced, so focus survives every repaint. */
-export function syncShowOrder(root, slices, gid) {
+ *  The open state lives on the root (`root.__order = { gid, open, slices, width, plain, words }`); a missing state or
+ *  another `gid` reads as closed. The button is built once and never replaced, so focus survives every repaint.
+ *  Item B: `opts.plain` and `opts.words` (run number → its row's word) name the points; the block's measured width
+ *  (kept on the node, so another feature on the same page fits too) sets the drawing's spacing. */
+export function syncShowOrder(root, slices, gid, opts = {}) {
   const panel = root.querySelector('.gpage-panel[data-tab="runs"]');
   const node = panel.querySelector(':scope > .gpage-order');
   if (!slices || !showOrderOffered(slices)) {
@@ -255,7 +258,7 @@ export function syncShowOrder(root, slices, gid) {
     return;
   }
   if (!root.__order || root.__order.gid !== gid) root.__order = { gid, open: false, slices };
-  root.__order.slices = slices;
+  Object.assign(root.__order, { slices, plain: opts.plain === true, words: opts.words instanceof Map ? opts.words : null });
   paintShowOrder(root, node || buildShowOrder(root, panel));
 }
 
@@ -278,12 +281,18 @@ function buildShowOrder(root, panel) {
   bar.append(t);
   node.append(bar, body);
   placeTop(panel, node);
+  // Item B: the drawing fits the block's width; an unchanged width repaints nothing.
+  watchCardWidth(doc, node, (w) => {
+    if (w === node.__width) return;
+    node.__width = w;
+    if (root.__order) paintShowOrder(root, node);
+  });
   return node;
 }
 
 function paintShowOrder(root, node) {
   const doc = root.ownerDocument;
-  const { open, slices } = root.__order;
+  const { open, slices, plain, words } = root.__order;
   const t = node.querySelector('.gpage-order-toggle');
   t.setAttribute('aria-expanded', String(open));
   t.firstElementChild.textContent = open ? 'Hide order' : 'Show order';
@@ -291,7 +300,7 @@ function paintShowOrder(root, node) {
   if (t.lastElementChild.outerHTML !== chevron.outerHTML) t.lastElementChild.replaceWith(chevron);
   const body = node.querySelector('.gpage-order-body');
   body.hidden = !open;
-  keepUnchanged(body, [el(doc, 'p', 'gpage-order-hint', ORDER_HINT), ...(open ? [renderRunOrderMap(doc, slices)] : [])]);
+  keepUnchanged(body, [el(doc, 'p', 'gpage-order-hint', ORDER_HINT), ...(open ? [renderRunOrderMap(doc, slices, { width: node.__width, plain, words })] : [])]);
   // R-ux-6 (D10): a rebuilt or newly opened map shows the rows' pointed or kept run. The marks live only in the DOM,
   // never in body.__sig, so they force no rebuild.
   if (open) markRunOrderMap(body.querySelector('.rom'), root.querySelector('.gpage-runs')?.__links?.shown() ?? null);
@@ -341,6 +350,18 @@ function setRoleFilter(root, role) {
   paintRolePressed(root.querySelector('.gpage-card > .gpage-labels'), role);
 }
 
+/** Item B: run number → the word its unnarrowed row shows: `status(mb).word` when a string, else `shortState(mb)`,
+ *  else dev's status text, the order renderMemberRows reads. */
+function rowWords(row, view) {
+  const words = new Map();
+  for (const mb of row.members || []) {
+    const st = typeof view.status === 'function' ? view.status(mb) : null;
+    const said = st && typeof st.word === 'string' ? st.word : typeof view.shortState === 'function' ? view.shortState(mb) : null;
+    words.set(mb.position, typeof said === 'string' ? said : memberStatusText(mb.model));
+  }
+  return words;
+}
+
 /** Slice 6 (D8, D10): Show order, the runs table and the Ship line, from the last paint's view. With a role filter in
  *  the feature layout, the line names the role and its runs, Show order gives way, the table lists only the role's runs
  *  (each with its ids and one word; none with 0 runs) and the Ship line is hidden. */
@@ -348,7 +369,8 @@ function paintRunsPart(root) {
   const doc = root.ownerDocument;
   const { view, row } = root.__runsPart;
   const layout = !!view.requirements;
-  syncShowOrder(root, view.order || null, row.groupId);   // slice 10 (D4): Show order, above the rows
+  // Slice 10 (D4): Show order, above the rows. Item B: each point says the word its row shows (as renderMemberRows reads it).
+  syncShowOrder(root, view.order || null, row.groupId, { plain: view.plain === true, words: view.order ? rowWords(row, view) : null });
   const wrap = syncNarrow(root, layout);
   const f = layout ? root.__roleFilter : null;
   const narrowed = f ? narrowedRunsOf(view.feature, f.role, { plain: view.plain === true }) : null;

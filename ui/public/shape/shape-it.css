@@ -198,7 +198,8 @@ button.chat-rc-stop-line{grid-template-columns:16px minmax(0,1fr) 16px;width:cal
 .chat-rc-stop-line[aria-expanded="true"] .chat-rc-stop-chev{transform:rotate(90deg);}
 /* The feature page's step card hides the renderer's banner, as the Chat card's question does. */
 .chat-rc-stop-q .qpanel-head{display:none;}
-/* Run order map (run-order-map.mjs): the still map. Fixed px geometry (no viewBox scaling); each run is the shared
+/* Run order map (run-order-map.mjs): the still map. Px geometry (no viewBox scaling) whose column
+   spacing follows the card's measured width, never past 64px; overflow-x stays a safety net only; each run is the shared
    status dot centred on its inline left/top, its number above it, centred, on --bg (a lane running under a lower row
    passes behind it); links in --ink-3. R-ux-6: a pointed or kept run (markRunOrderMap) lights its links in --ink and
    dims the rest, and rings its dot. No motion but the dot's pulse. */
