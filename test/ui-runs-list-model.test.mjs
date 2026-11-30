@@ -393,6 +393,39 @@ test('dateBucket: an ended group files under its latest member\'s time, a workin
   assert.equal(host.querySelector('.runs-item[data-row-key="chain:grp_r"] > a.runs-row > .runs-row-sub').textContent, `Ready to ship · ${rowTime(NOW - 60000, NOW)}`);
 });
 
+test('an unknown run lists with the finished runs, not under Ready to ship, with the muted line', () => {
+  const mtime = NOW - 60000;
+  const unknown = histIt('u1', { mtime, pr: 'UNKNOWN', files: 2, checks: 0, run: { status: 'done', prUnknown: true } });
+  const ready = histIt('r1', { mtime: mtime - 1000, pr: 'NONE', files: 2, checks: 0, run: { status: 'done' } });
+  const model = (show, over = {}) => buildRunsModel({ history: [unknown, ready], show, now: NOW, ...over });
+  assert.deepEqual(rowsOf(model('ready')).map((r) => r.pipelineId), ['r1'], 'the Show filter');
+  assert.deepEqual([model('all').counts.ready, model('all').counts.finished], [1, 2], 'the counts');
+  assert.deepEqual(rowsOf(model('finished')).map((r) => r.pipelineId).sort(), ['r1', 'u1']);
+  assert.deepEqual(model('all').sections.map((s) => [s.id, s.rows.length]), [['recent', 2]], 'listed with the finished runs');
+  const host = doc.createElement('div');
+  host.append(...renderRunsList(doc, model('all')));
+  const lines = [...host.querySelectorAll('.runs-row-sub')].map((n) => [n.textContent.split(' · ')[0], n.classList.contains('tone-muted')]);
+  assert.deepEqual(lines, [['PR status unknown', true], ['Ready to ship', false]]);
+  const dot = host.querySelector('.runs-item .status-dot');
+  assert.deepEqual([dot.classList.contains('is-grey'), dot.classList.contains('has-ic'), dot.innerHTML.includes('stroke-dasharray')], [true, true, true],
+    'the muted unknown icon');
+  assert.doesNotMatch(host.querySelector('.runs-item').textContent, /Ready/);
+  assert.equal(histRowState({ status: 'done', pr: 'UNKNOWN', files: 2, checks: 0 }).word, 'PR status unknown');
+
+  // A finished group with one unread run is neither shown nor counted as Ready to ship.
+  const group = { id: 'grp_u', groupKind: 'user', title: 'Shipped', members: [
+    { position: 1, title: 'A', pipelineId: 'r1', kind: 'hist', run: { status: 'done' } },
+    { position: 2, title: 'B', pipelineId: 'u1', kind: 'hist', run: { status: 'done', prUnknown: true } }] };
+  assert.deepEqual([model('ready', { groups: [group] }).counts.ready, rowsOf(model('ready', { groups: [group] })).length], [0, 0]);
+  const g = model('finished', { groups: [group] });
+  const el = doc.createElement('div');
+  el.append(...renderRunsList(doc, g));
+  const sub = el.querySelector('.runs-item[data-row-key="chain:grp_u"] > a.runs-row > .runs-row-sub');
+  assert.equal(sub.textContent, `PR status unknown · ${rowTime(mtime, NOW)}`);
+  assert.equal(sub.classList.contains('tone-muted'), true);
+  assert.equal(rowsOf(g)[0].model.word, 'Finished');
+});
+
 test('D29: an all-waiting chain in Waiting is open; the person\'s toggle wins; an all-merged chain starts closed', () => {
   const waiting = { id: 'p:x', groupKind: 'chain', title: 'Later', members: [1, 2, 3].map((i) => (
     { position: i, ticketId: `tx${i}`, kind: 'sched', run: { ticket: { status: 'scheduled', runAt: null } } })) };

@@ -532,6 +532,7 @@ const pinpointDraft = (quote, text) => openChat({ text, quote });
 let chatPanelRouter = null;    // (segments: ['<runId>', '<tab>'?]) => void — [] closes the panel
 let chatPanelContext = null;   // () => ({ runId?, pipelineId?, projectDir?, projectKey?, workspaceId?, runPage?, diffPath? })
 let chatEntryPending = false;  // openChat() is routing to a bare #chat: enterChatView reopens the LAST chat, not an unread one
+let chatComposerAdd = null;    // openChat()'s {quote, text} while it routes: enterChatView adds it to the chat that opens
 let pendingShapeEntry = null;   // the New run link (§3.6): {text}, armed once Chat home is open
 const chatDeps = {
   openRunPanel: (ref, opts) => chatOpenRunPage(ref, opts),
@@ -669,6 +670,7 @@ async function paintShapeFeature(host) {
     confirm: confirmModal,
     error: host.__shapeErr || null,
     snapOf: (pid) => askRunStore.byPipeline(pid),
+    prUnknown: (f.slices || []).some((s) => !!histOf(s.pipelineId)?.prUnknown),   // the Ship card never says Ready to ship then
     openRun: (ref) => openShapeRun(ref, f.projectKey),
     openPlan: (c) => openRunPlan({ pipelineId: c.planPipelineId }, f.projectKey),
     // The group page's model footer owns Pause and Stop, and Resume whenever its model offers it (D10).
@@ -25114,8 +25116,8 @@ function readHistoryCache() {
 function writeHistoryCache(pipelines, ghAvailable, adoAvailable) {
   try {
     const slim = pipelines.slice(0, HISTORY_CACHE_MAX)
-      .map(({ pr, retainedWork, ...rest }) => (Array.isArray(rest.members)
-        ? { ...rest, members: rest.members.map(({ pr: _memberPr, ...m }) => m) }   // live per-member PRs too
+      .map(({ pr, prUnknown, retainedWork, ...rest }) => (Array.isArray(rest.members)
+        ? { ...rest, members: rest.members.map(({ pr: _memberPr, prUnknown: _memberUnknown, ...m }) => m) }   // live per-member PRs too
         : rest)); // never persist live PR or retention facts
     localStorage.setItem(HISTORY_CACHE_KEY, JSON.stringify(
       { v: HISTORY_CACHE_VER, ts: Date.now(), ghAvailable: !!ghAvailable, adoAvailable: !!adoAvailable, pipelines: slim }));
@@ -25127,12 +25129,13 @@ function writeHistoryCache(pipelines, ghAvailable, adoAvailable) {
 // "Ready to ship" words do not drop to "Finished" and back on every reload. Returns `next`.
 function carryHistoryPr(next) {
   const prev = new Map();
-  for (const r of state.historyAll || []) if (r && r.pr !== undefined) prev.set(`${r.projectKey}/${r.id}`, r.pr);
+  for (const r of state.historyAll || []) if (r && r.pr !== undefined) prev.set(`${r.projectKey}/${r.id}`, r);
   if (!prev.size) return next;
   for (const r of next) {
     if (!r || r.pr !== undefined) continue;
     const key = `${r.projectKey}/${r.id}`;
-    if (prev.has(key)) r.pr = prev.get(key);
+    const was = prev.get(key);
+    if (was) { r.pr = was.pr; setPrUnknown(r, was.prUnknown); }
   }
   return next;
 }
@@ -25252,15 +25255,23 @@ function cssEscape(s) {
 // Apply a batch item's per-member PRs onto a workspace row (by memberKey).
 function applyWsMemberPrs(row, members) {
   if (!row || !Array.isArray(row.members) || !Array.isArray(members)) return;
-  const byKey = new Map(members.filter((m) => m && m.memberKey).map((m) => [m.memberKey, m.pr || null]));
-  for (const m of row.members) if (byKey.has(m.memberKey)) m.pr = byKey.get(m.memberKey);
+  const byKey = new Map(members.filter((m) => m && m.memberKey).map((m) => [m.memberKey, m]));
+  for (const m of row.members) {
+    const got = byKey.get(m.memberKey);
+    if (got) { m.pr = got.pr || null; setPrUnknown(m, got.prUnknown); }
+  }
 }
 
-function patchHistoryPr({ projectKey, id, pr, members }) {
+// "PR status unknown" travels beside `pr: null` and is present only as true: any later answer clears it.
+function setPrUnknown(x, unknown) {
+  if (unknown === true) x.prUnknown = true; else delete x.prUnknown;
+}
+
+function patchHistoryPr({ projectKey, id, pr, members, prUnknown }) {
   // 1) Update the in-memory model (by id AND projectKey): the Runs row's word and a
   //    later repaint read it from here. A workspace item also carries its per-member PRs.
   const row = state.historyAll.find((r) => r && r.id === id && r.projectKey === projectKey);
-  if (row) { row.pr = pr || null; applyWsMemberPrs(row, members); }
+  if (row) { row.pr = pr || null; setPrUnknown(row, prUnknown); applyWsMemberPrs(row, members); }
 
   // 2) Keep an OPEN detail screen for this run in step.
   hdSyncPr(projectKey, id, row);
@@ -28154,10 +28165,12 @@ function hdRunEngine(record, data) {
 /** The pipeline's run in this tab that stands for the record (hdPipelineRun: its live run, else the newest one that
  *  ended, which a History row still reading `running` or `paused` has not caught up with), else the saved row. */
 const hdModelRun = (record, data) => { const r = hdPipelineRun(record); return r ? rdModelRun(r) : histRun(record, data && data.state); };
-/** The run-model state of a saved run, the one the Runs list and hdChip read (ready, in-review, merged, needs-you ...). */
-function hdDoneState(record, data) {
+/** A finished saved run's header word, from the run model the Runs list and hdChip read (Ready to ship, In review,
+ *  Merged, Needs you). A PR status never read is the model's own word, never "Ready to ship". */
+function hdDoneWord(record, data) {
   const rec = (state.historyAll || []).find((x) => x.id === record.id) || record;
-  return runModel(hdModelRun(rec, data), { memo: memoFor(record.id) }).state;
+  const m = runModel(hdModelRun(rec, data), { memo: memoFor(record.id) });
+  return m.prUnknown ? m.word : doneStatusWord(m.state);
 }
 /** Runs redesign slice 4 (D4): the finished page's bar buttons, decided by the run model. */
 function paintHdActions(screen, record, data) {
@@ -28716,7 +28729,7 @@ function paintHdHeaderMeta(screen, record, data) {
   const costFocus = costTriggerFocused(meta);
   meta.innerHTML = '';
   const { family, word } = histStatusMeta({ status: st.status });
-  const doneWord = st.status !== 'done' ? '' : record.mock ? 'Mock run' : doneStatusWord(hdDoneState(record, data));
+  const doneWord = st.status !== 'done' ? '' : record.mock ? 'Mock run' : hdDoneWord(record, data);
   const w = document.createElement('span');
   w.className = `hd-status-word st-${family}`;
   w.textContent = doneWord || word;
@@ -36772,7 +36785,7 @@ function memberRun(m) {
   // Runs redesign slice 4 (D24): a member's round / Watch PR facts pass through untouched; the run model words them.
   const facts = { round: m.round || (h && h.round) || null, watch: m.watch || (h && h.watch) || null };
   // A chain member carries its PR as `prUrl` (a shared One PR before History has it), a run-groups member as `pr`.
-  if (h) return { status: h.status, pauseReason: h.pauseReason, pr: runPrFor(h, m.pr || (m.prUrl ? { url: m.prUrl } : null)), ...(h.inBase ? { inBase: h.inBase } : {}), ...(memberPrsOf(h).length ? { memberPrs: memberPrsOf(h) } : {}), ...facts };
+  if (h) return { status: h.status, pauseReason: h.pauseReason, pr: runPrFor(h, m.pr || (m.prUrl ? { url: m.prUrl } : null)), ...(h.inBase ? { inBase: h.inBase } : {}), ...(h.prUnknown ? { prUnknown: true } : {}), ...(memberPrsOf(h).length ? { memberPrs: memberPrsOf(h) } : {}), ...facts };
   if (m.status) return { status: m.status, pr: runPrFor(null, m.pr), ...facts };
   return { status: CHAIN_MEMBER_STATUS[m.state] || 'stopped', pr: runPrFor(null, m.prUrl ? { url: m.prUrl } : null), ...facts };
 }
@@ -37431,6 +37444,7 @@ async function paintGroupDecisions(host, row) {
 const modelWorkMode = (...xs) => (xs.some((x) => x && isNoProjectRun(x)) ? 'none' : xs.map(workModeOf).find((m) => m !== 'git') || 'git');
 const histRun = (p, st = null) => ({ status: String((p && p.status) || (st && st.status) || '').toLowerCase(),
   pauseReason: (p && p.pauseReason) || '', pr: runPrFor(p, storedPrOf(p && p.id)), ...(p && p.inBase ? { inBase: p.inBase } : {}),
+  ...(p && p.prUnknown ? { prUnknown: true } : {}),
   ...(memberPrsOf(p).length ? { memberPrs: memberPrsOf(p) } : {}),
   // D24: passed through for the model; the saved state's branch carries a round marker on a frozen row.
   // A round's History row carries its marker as `roundOf` (run-model roundOf reads `.round`).
@@ -39696,8 +39710,10 @@ function rdModelRun(r) {
   const watch = (h && h.watch) || r.watch || null;       // D24: the Watch PR fact, when the History row carries it
   const memberPrs = memberPrsOf(h);                      // #784: a workspace run's member PRs roll into the chip
   const inBase = (h && h.inBase) || null;                // D8: the work is already in its base (History, local refs)
-  return pr || watch || memberPrs.length || inBase
-    ? { ...base, ...(pr ? { pr } : {}), ...(watch ? { watch } : {}), ...(memberPrs.length ? { memberPrs } : {}), ...(inBase ? { inBase } : {}) } : base;
+  const prUnknown = !!(h && h.prUnknown);
+  return pr || watch || memberPrs.length || inBase || prUnknown
+    ? { ...base, ...(pr ? { pr } : {}), ...(watch ? { watch } : {}), ...(memberPrs.length ? { memberPrs } : {}), ...(inBase ? { inBase } : {}),
+      ...(prUnknown ? { prUnknown } : {}) } : base;
 }
 const rdModel = (r) => runModel(rdModelRun(r), { memo: memoFor(r.pipelineId || r.runId) });
 /** `r` is the live run from `runs` (never paintRdGlance's rdGlanceRun display copy), so the memo and the PR lookup
@@ -40104,6 +40120,7 @@ function glancePrInput(record) {
   if (record.inBase) return 'IN_BASE';                    // D8: no PR of its own, its work already in its base
   if (record.sameAsSource && record.mergeBack?.merged !== false) return 'UNAVAILABLE';   // on the source (head == base): no PR, no "checking" placeholder
   if (!prHostAvailable()) return 'UNAVAILABLE';
+  if (record.prUnknown) return 'UNKNOWN';                 // a PR could exist and was never read
   if (pr === undefined) return 'PENDING';
   return histPrEligible(record) ? 'NONE' : 'UNAVAILABLE';
 }
@@ -43651,6 +43668,11 @@ function enterChatView(param = '', prevView = null) {
   }
   askPanel?.open({ threadId });
   if (designStart) askPanel?.startDesign({ all: designAll });
+  if (chatComposerAdd) {
+    const add = chatComposerAdd;
+    chatComposerAdd = null;
+    chatAddToComposer(add);
+  }
   // The New run link's entry: consumed on ANY Chat entry, so a stale one (home never reached) can't arm a later visit.
   if (pendingShapeEntry) {
     const { text } = pendingShapeEntry;
@@ -43724,6 +43746,14 @@ function paintChatUnread(on) {
 for (const a of document.querySelectorAll('.brand a.logo, .brand a.logo-mark')) {
   a.addEventListener('click', (e) => { if (currentShownView === 'chat' && location.hash === '#chat') e.preventDefault(); });
 }
+/** openChat's quote and text, added to the composer of the chat on screen. */
+function chatAddToComposer({ quote, text }) {
+  // Pinpoint (#669): a quoted span rides above the composer as a chip and goes with the next message.
+  if (quote) askPanel?.setQuote(quote);
+  const add = String(text ?? '').trim();
+  if (add) askPanel?.appendToComposer(add);
+  else if (currentShownView === 'chat' || quote) document.querySelector('[data-chat-page] textarea.ask-input')?.focus();
+}
 /** Every Ask entry point outside the chat (R3): go to Chat — home, or that chat — then add `text` to the composer
  *  WITHOUT sending, so several can stack and the user presses send once. */
 function openChat({ text = '', threadId = null, quote = null } = {}) {
@@ -43745,14 +43775,12 @@ function openChat({ text = '', threadId = null, quote = null } = {}) {
   if (!(currentShownView === 'chat' && !id)) {
     const target = id ? `chat/${id}` : 'chat';
     chatEntryPending = !id;                    // a bare #chat from an entry point reopens the LAST chat (enterChatView)
+    chatComposerAdd = { quote, text };         // the composer is still the chat being left until the route lands
     if (location.hash.slice(1) === target) showView('chat', id);   // no hashchange fires for the same address
     else location.hash = target;
+    return;
   }
-  // Pinpoint (#669): a quoted span rides above the composer as a chip and goes with the next message.
-  if (quote) askPanel?.setQuote(quote);
-  const add = String(text ?? '').trim();
-  if (add) askPanel?.appendToComposer(add);
-  else if (currentShownView === 'chat' || quote) document.querySelector('[data-chat-page] textarea.ask-input')?.focus();
+  chatAddToComposer({ quote, text });
 }
 /** chatDeps.openRunPanel's P1 default (P4 swaps in the panel): the run's own page — Running while this tab has the
  *  run, else its History page. `opts.tab` opens that Details tab (Running calls Q&A `qa`, History `clarify`). */

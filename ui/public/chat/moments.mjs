@@ -2,7 +2,7 @@
 // loads (nothing is stored). The pure rules (which rows make a moment; its heading, description and status; the track's
 // geometry and keys), and mountMomentTrack: the stack of ticks at the conversation's left edge and its card. The panel
 // (ask-panel.mjs) hands the rows over and does every scroll: nothing here writes the transcript's scrollTop.
-import { RUN_STATES } from '../../../src/shared/run-model.mjs';
+import { RUN_STATES, PR_UNKNOWN_LOOK } from '../../../src/shared/run-model.mjs';
 import { stripIntentLead } from '../../../src/shared/intent-leads.mjs';
 import { plainText } from '../../../src/shared/workflow-tests/plain-text.mjs';
 import { PROGRESS_CARD_TYPE } from '../ask-run-card.mjs';
@@ -113,9 +113,11 @@ export function cardStatus({ block, el }) {
     const feature = card.feature && typeof card.feature === 'object' ? card.feature : null;
     const status = el && typeof el.querySelector === 'function' ? el.querySelector('.run-status') : null;
     const run = (status && status.dataset.state) || '';
-    const tone = run === 'needs-you' ? 'wait' : run === 'failed' ? 'fail' : RUN_DONE.has(run) ? 'ok' : 'other';
+    const unknown = !!status && status.dataset.prUnknown === 'true';   // never read as ready: neither the tone nor the mark
+    const tone = run === 'needs-you' ? 'wait' : run === 'failed' ? 'fail' : RUN_DONE.has(run) && !unknown ? 'ok' : 'other';
     return { tone, name: firstLine((feature && feature.title) || card.title || card.brief) || 'Run',
-      line: (status && status.dataset.text) || (feature ? 'Feature' : 'Run'), mark: markOf(run) };
+      line: (status && status.dataset.text) || (feature ? 'Feature' : 'Run'),
+      mark: unknown ? { ...markOf(run), ...PR_UNKNOWN_LOOK } : markOf(run) };
   }
   const made = (tone, name, line, mark = null) => (tone === 'wait' ? { tone, name, line: 'Waiting for you', mark: toneMark('wait') } : { tone, name, line, mark });
   if (card.type === QUESTION_TYPE) {

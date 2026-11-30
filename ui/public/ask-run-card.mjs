@@ -51,6 +51,7 @@ export function snapshotFromState(state, { now = Date.now(), extras = null } = {
   const ws = state.target === 'workspace';
   const x = extras && typeof extras === 'object' ? extras : null;
   const pr = x && x.pr && typeof x.pr.url === 'string' && x.pr.url ? x.pr : null;
+  const prUnknown = !pr && !!x && x.prUnknown === true;   // never read: the card says so instead of "Ready to ship"
   return {
     source: 'rest',
     runId: null,
@@ -82,6 +83,7 @@ export function snapshotFromState(state, { now = Date.now(), extras = null } = {
     moreArtifacts: !!(x && x.moreArtifacts),
     artifactsTotal: x && Number.isInteger(x.artifactsTotal) ? x.artifactsTotal : null,   // P3: the run card's Artifacts · <n>
     pr,
+    ...(prUnknown ? { prUnknown } : {}),
     // A run on its source branch (extras.source, sourceShipFacts): the run page's Push rule reads these.
     ...(x && x.source && x.source.sameAsSource === true ? { sameAsSource: true, sourceBranch: x.source.sourceBranch || null, mergeBack: x.source.mergeBack || null, push: x.source.push || null } : {}),
     rounds: x && Array.isArray(x.rounds) ? x.rounds : [],          // Shaper s5: the run's rounds (askRunCardExtras)
@@ -92,7 +94,7 @@ export function snapshotFromState(state, { now = Date.now(), extras = null } = {
     // Runs redesign slice 4 (D9): the raw state runModel reads, so the card draws the same model as the list and the page.
     run: { stepper: state.stepper || null, status, steps: state.steps || [], active: state.active || [],
       endReached: !!state.endReached, tokens: state.tokens || {}, progressFacts: state.progressFacts || null,
-      pendingQuestion: null, pauseReason: state.pauseReason || '', pr,
+      pendingQuestion: null, pauseReason: state.pauseReason || '', pr, ...(prUnknown ? { prUnknown } : {}),
       // Tri-state: a live state carries no flag (it stays resumable); only the saved detail's `false` means never.
       ...(typeof state.resumable === 'boolean' ? { resumable: state.resumable } : {}),
       // D24: the round marker (branch.roundOf) and the Watch PR fact (extras.watch) pass through; the model words them.

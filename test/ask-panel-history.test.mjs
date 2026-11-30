@@ -562,6 +562,103 @@ test('below 1100px the head\'s New chat + closes the overlay, as a pick does (ne
   assert.equal(ctx.doc.activeElement, ctx.doc.querySelector('textarea.ask-input'), 'focus goes to the composer');
 });
 
+// ---- a chat's composer draft goes with the chat -----------------------------------------------------------------
+const DRAFTS_KEY = 'worca-cc.ask.drafts';
+const GONE = LIST.threads.map((t) => t.id);
+const savedKeys = (ctx) => Object.keys(JSON.parse(ctx.storage.getItem(DRAFTS_KEY) || '{}')).sort();
+const box = (ctx) => ctx.doc.querySelector('textarea.ask-input');
+function typeIn(ctx, text) {
+  box(ctx).value = text;
+  box(ctx).dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
+}
+/** Every chat of LIST and New chat hold a draft "draft <key>"; the panel ends on `open`. */
+async function withDrafts({ open = GONE[0], fetchHandler = api({}), ...overrides } = {}) {
+  const ctx = makePanel({ fetchHandler, innerWidth: 1700, ...overrides });
+  ctx.panel.open({ threadId: null });
+  await ticks(ctx);
+  typeIn(ctx, 'draft new');
+  for (const id of GONE) {
+    ctx.panel.open({ threadId: id });
+    await ticks(ctx);
+    typeIn(ctx, `draft ${id}`);
+  }
+  ctx.panel.open({ threadId: open });
+  await ticks(ctx);
+  ctx.flush();
+  assert.equal(savedKeys(ctx).length, 4, 'precondition');
+  return ctx;
+}
+
+test('deleting a chat removes its draft: the open chat and a chat not open', async () => {
+  const ctx = await withDrafts();
+  await deleteFromList(ctx, GONE[1]);
+  await ticks(ctx, 5);
+  assert.deepEqual(savedKeys(ctx), [GONE[0], GONE[2], 'new']);
+  assert.equal(box(ctx).value, `draft ${GONE[0]}`, 'the open chat keeps its draft');
+  await deleteFromList(ctx, GONE[0]);
+  await ticks(ctx, 5);
+  assert.deepEqual(savedKeys(ctx), [GONE[2], 'new'], 'going home never writes the deleted chat\'s draft back');
+  assert.equal(box(ctx).value, 'draft new');
+});
+
+test('a refused delete keeps the draft', async () => {
+  const live = api({});
+  const ctx = await withDrafts({ fetchHandler: (url, opts) => (opts.method === 'DELETE' ? { ok: false, status: 500, json: async () => ({}) } : live(url, opts)) });
+  await deleteFromList(ctx, GONE[0]);
+  await ticks(ctx, 5);
+  assert.deepEqual(savedKeys(ctx), [...GONE, 'new']);
+  assert.equal(box(ctx).value, `draft ${GONE[0]}`);
+});
+
+test('Delete group removes the drafts of its chats', async () => {
+  const GID = 'askg_00000001';
+  const grouped = { threads: LIST.threads.map((t, i) => (i < 2 ? { ...t, groupId: GID } : t)), total: 3 };
+  const live = api({}, grouped);
+  const ctx = await withDrafts({ fetchHandler: (url, opts) => {
+    if (url === '/api/ask/groups') return { ok: true, status: 200, json: async () => ({ groups: [{ id: GID, name: 'Release prep', count: 2, total: 2 }] }) };
+    if (url === `/api/ask/groups/${GID}?deleteChats=true` && opts.method === 'DELETE') return { ok: true, status: 200, json: async () => ({ threadIds: GONE.slice(0, 2) }) };
+    return live(url, opts);
+  } });
+  await ticks(ctx, 4);
+  ctx.doc.querySelector(`[data-chat-history] .runs-item[data-row-key="cgroup:${GID}"] .runs-more`).click();
+  [...ctx.doc.querySelectorAll('.wfv-menu [role="menuitem"]')].find((b) => b.querySelector('.wfv-menu-l').textContent === 'Delete group…').click();
+  await ticks(ctx, 10);
+  assert.deepEqual(savedKeys(ctx), [GONE[2], 'new']);
+  assert.equal(box(ctx).value, 'draft new', 'the open chat was in the group');
+});
+
+test('clearing all chats removes every chat draft and keeps New chat\'s', async () => {
+  const ctx = await withDrafts();
+  ctx.panel.pushServerFrame({ type: 'ask-history-cleared' });
+  await ticks(ctx);
+  assert.deepEqual(savedKeys(ctx), ['new']);
+  assert.equal(box(ctx).value, 'draft new');
+});
+
+test('clearing all chats from New chat keeps its draft on screen', async () => {
+  const ctx = await withDrafts({ open: null });
+  ctx.panel.pushServerFrame({ type: 'ask-history-cleared' });
+  assert.deepEqual([savedKeys(ctx), box(ctx).value], [['new'], 'draft new']);
+});
+
+test('a clear that names only chats not open removes their drafts and leaves the open chat alone', async () => {
+  const ctx = await withDrafts();
+  ctx.panel.pushServerFrame({ type: 'ask-history-cleared', threadIds: [GONE[1], GONE[2]] });
+  assert.deepEqual(savedKeys(ctx), [GONE[0], 'new']);
+  assert.equal(box(ctx).value, `draft ${GONE[0]}`);
+});
+
+test('a chat gone elsewhere (404 on open) loses its draft', async () => {
+  const live = api({});
+  let gone = false;
+  const ctx = await withDrafts({ fetchHandler: (url, opts) => (gone && url === `/api/ask/threads/${GONE[1]}` ? { ok: false, status: 404, json: async () => ({}) } : live(url, opts)) });
+  gone = true;
+  ctx.panel.open({ threadId: GONE[1] });
+  await ticks(ctx, 5);
+  assert.deepEqual(savedKeys(ctx), [GONE[0], GONE[2], 'new']);
+  assert.equal(box(ctx).value, 'draft new');
+});
+
 // ---- toasts about a chat leave with it ------------------------------------------------------------------------------
 const toastNames = (doc) => [...doc.querySelectorAll('#toasts > .toast .tt')].map((n) => n.textContent);
 const raiseChatToasts = (doc) => {

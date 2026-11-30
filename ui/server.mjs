@@ -39,7 +39,7 @@ import { mockSlowMs } from '../src/core/engines/mock.mjs';
 import { stopPausedRun, StopPausedError } from '../src/core/stop-paused.mjs';
 import {
   listPipelines, readPipeline, listAllPipelines, readPipelineByKey,
-  enrichPipelinesPr, reconcileStaleRunning, foreignActiveWorkspaceRuns, readPipelineForResume, persistPrState, readPrState, onPrRecorded,
+  enrichPipelinesPr, reconcileStaleRunning, foreignActiveWorkspaceRuns, readPipelineForResume, persistPrState, readPrState, onPrRecorded, prTargetsOfRun,
   readRunLogText, readRunArtifactText, countPipelines, isTestPipeline, runRootSweepLookups, legacySweepLookups, slugify, newPipelineId,
   listArtifacts, listRunArtifacts, lookupPipelineRow, findPipelineRowById, readPipelineStateById, resolveIndexedArtifact, resolveIndexedArtifactForRow,
   folderApplyRetainFor, bareWorkspaceKey,
@@ -428,6 +428,7 @@ import { hasGh, pushBranch, createPr, createIssue, prMergeable, listRemotes, lis
   markPrReady, closePr, uncommittedPatch, ghItemSummaries, ghApi, branchExists, commitsAhead } from '../src/core/git-info.mjs';
 import { prNumberFromUrl, watchablePrUrl, forgeOfPrUrl, FORGE_LABEL, REST_PR_FORGES } from '../src/core/forge.mjs';
 import { getWatch, setWatch, createPrWatcher, watchActive, FIX_WORKFLOW_ID, stoppedWatchFact } from '../src/core/pr-watch.mjs';
+import { onRunEnded } from '../src/core/pr-status-read.mjs';
 import {
   createAutomationEngine, listRules as listAutomationRules, getRule as getAutomationRule, createRule as createAutomationRule,
   updateRule as updateAutomationRule, deleteRule as deleteAutomationRule, validateRule as validateAutomationRule, listEvents as listAutomationEvents,
@@ -1690,6 +1691,8 @@ function wireRun(entry) {
         } catch (err) { console.error(`[worca-ui] chain nudge failed: ${err && err.message ? err.message : err}`); }
       }
       if (name === 'done' && entry.pipelineId && entry.status !== 'paused') {
+        // The stored PR answers predate this end: the next read asks (pr-status-read.mjs).
+        try { for (const t of prTargetsOfRun(entry.pipelineId)) void onRunEnded(t); } catch (err) { console.error(`[worca-ui] PR status after run end: ${err?.message || err}`); }
         // Terminal (done/stopped/error) — a pending scheduled resume no longer applies.
         // (A 'paused' done is exactly the state a resume ticket targets; never sweep then.)
         cancelScheduledResumes(entry.pipelineId, {

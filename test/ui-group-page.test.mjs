@@ -1544,6 +1544,16 @@ test('overview head: the state word and detail are the next step\'s ("Needs you 
   }
 });
 
+test('overview head: with a run whose PR status is unknown the head never says Ready to ship, and keeps its main', () => {
+  const p = nsPage();
+  const view = nsView(OV_ALL, NS.ready);
+  view.row.model = { ...view.row.model, word: 'Finished', dot: 'grey', icon: 'none', line: 'PR status unknown · 3 of 3 done', prUnknown: true };
+  p.paint(view);
+  assert.deepEqual([p.word(), p.detail()], ['Finished', 'PR status unknown · 3 of 3 done']);
+  assert.doesNotMatch(p.head().textContent, /Ready to ship/);
+  assert.deepEqual(p.headButtons().map((b) => b.textContent), ['Create 3 PRs']);
+});
+
 test('overview head: the main button survives a repaint with its focus, and a press hands the step to the host', () => {
   const p = nsPage();
   p.paint(NS_TABLE[2].view());

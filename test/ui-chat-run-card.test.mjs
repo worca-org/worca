@@ -1744,6 +1744,25 @@ test('chat run card: Create pull request asks isGitRun (CONTRACT §2) — a run 
   assert.equal($('.chat-rc-create-pr'), null);
 });
 
+test('the card mirrors PR status unknown', async () => {
+  const EX = { results: { filesChanged: 2, additions: 4, deletions: 1, checks: 0, topFiles: [] }, artifacts: [], moreArtifacts: false, pr: null, prUnknown: true };
+  assert.deepEqual(resultWord(done(EX)), { key: 'ship', tone: 'slate', glyph: 'none', title: 'PR status unknown', sub: '2 files changed' });
+  assert.equal(resultWord(done({ ...EX, results: null })).title, 'PR status unknown');
+  assert.equal(resultWord(done({ ...EX, pr: { state: 'OPEN', url: 'https://gh/x/pull/8', number: 8 } })).title, 'In review', 'a known PR wins');
+  assert.equal(resultWord(done({ ...EX, prUnknown: false })).title, 'Ready to ship');
+  const { card, $ } = mk({ controls: { prHost: () => true, openShipIt: async () => null } });
+  card.update(done(EX));
+  assert.equal($('.chat-rc-status').dataset.text, 'Finished · PR status unknown');
+  assert.doesNotMatch(card.el.textContent, /Ready/, 'nothing on the card calls it ready');
+  assert.equal($('.chat-rc-status').dataset.prUnknown, 'true');
+  assert.ok($('.chat-rc-res-glyph.tone-slate'), 'the muted tone');
+  assert.equal(glyphOf({ firstElementChild: { matches: () => true, querySelector: () => $('.chat-rc-res-glyph svg') } }), 'none', 'the muted unknown glyph');
+  assert.equal($('.chat-rc-res-title').textContent, '2 files changed', 'said once: the status line says unknown');
+  assert.ok($('.chat-rc-create-pr'), 'Create PR stays');
+  const snap = done(EX);
+  assert.deepEqual([snap.prUnknown, snap.run.prUnknown], [true, true], 'the REST read carries the flag into the snapshot and the model input');
+});
+
 test('chat run card: a Folder run, a run without a project and a git run while git is missing read Finished words and offer no Ship it', async () => {
   const EX = { results: null, artifacts: [], moreArtifacts: false, pr: null };
   const status = ($) => $('.chat-rc-status').dataset.text;

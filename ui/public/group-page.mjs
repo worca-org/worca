@@ -521,7 +521,9 @@ function paintNextHead(root, view, pm, deps) {
   const bar = status.querySelector('.run-status-bar');
   const barHidden = bar ? bar.hidden : null;
   const stopOpen = (list && openStopKey(list) !== null) || ('stop' in question.dataset && asked) || (!!next && next.key === 'replan' && asked);
-  if (next && (next.kind === 'stop' || next.kind === 'ship')) {
+  if (pm.prUnknown && next && next.word === 'Ready to ship') {
+    paintRunStatus(status, pm, { hold: true });   // a run's PR status is unknown: the group model's words, never the step's
+  } else if (next && (next.kind === 'stop' || next.kind === 'ship')) {
     const split = next.key === 'replan' && asked && question.dataset.stopTitle ? detailOf(question.dataset.stopTitle) : null;
     paintRunStatus(status, { ...pm, state: next.word === 'Ready to ship' ? 'ready' : 'needs-you', word: next.word, line: split || next.detail || '',
       lineSaysState: false }, { hold: true });

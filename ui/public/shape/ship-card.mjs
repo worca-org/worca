@@ -625,7 +625,7 @@ function smallRunsShip(doc, h, m, handlers, grid = false) {
     // The notes are all that blocks: the state line says so once and describes Create; no reason line repeats it.
     const notesOnly = !(sr.unowned && sr.unowned.length) && !!(sr.blocked && open && sr.reason === findingsReason(open));
     stats.textContent = sr.unowned && sr.unowned.length ? 'Waiting' : sr.blocked
-      ? notesOnly ? findingsState(open) : 'Your turn: mark what only a person can' : 'Ready to ship';
+      ? notesOnly ? findingsState(open) : 'Your turn: mark what only a person can' : m.prUnknown ? 'PR status unknown' : 'Ready to ship';
     // The id is set only while the state line describes Create, so every other card's markup stays as it was.
     if (notesOnly) stats.id = stateId; else stats.removeAttribute('id');
     if (notesOnly) {
