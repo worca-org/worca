@@ -4472,6 +4472,7 @@ function defaultEffortFor(modelId) {
 // reuse) without leaking them into the app's runtime contract.
 if (typeof window !== 'undefined') {
   window.__np = Object.assign(window.__np || {}, {
+    projectRunsLine,
     buildNodeConfigRows,
     resolveNodeTunables,
     buildFeedbackRows,
@@ -14793,8 +14794,6 @@ function buildPdOverview(sec, key) {
   if (projectKind(p) !== 'folder') grid.appendChild(pdBranchCard('branch', 'Branch'));
 
   const rows = projectHistoryRows(key);
-  const fam = { done: 0, paused: 0, stopped: 0, error: 0 };
-  for (const r of rows) { const f = histStatusMeta(r).family; if (f in fam) fam[f] += 1; }
   const live = [...runs.values()].filter((r) => r && r.projectDir === p.path && (r.status === 'running' || r.status === 'starting')).length;
   if (!rows.length && !live) {
     // Nothing to count yet: one wide card that says so and starts the first run, not "0" beside "—".
@@ -14809,10 +14808,7 @@ function buildPdOverview(sec, key) {
     card.appendChild(start);
     grid.appendChild(card);
   } else {
-    // Only the counts that are not zero: "10 done · 2 error", never five zeros.
-    const parts = Object.entries(fam).filter(([, n]) => n).map(([f, n]) => `${n} ${f}`);
-    if (live) parts.push(`${live} running now`);
-    grid.appendChild(pdStatCard('runs', 'Runs', String(rows.length), parts.join(' · ')));
+    grid.appendChild(pdStatCard('runs', 'Runs', String(rows.length), projectRunsLine(rows, live)));
     let last = null;
     for (const r of rows) { const t = histTs(r.startedAt || r.mtime); if (!last || t > last.t) last = { t, r }; }
     if (last) {
@@ -26533,6 +26529,21 @@ const HIST_STATUS_FAMILY = {
   error: 'error', failed: 'error',
   paused: 'paused', pausing: 'paused', interrupted: 'paused',
 };
+/** The project page Runs card's line: "10 done · 2 error · 1 running now", only the counts that are not zero. A run
+ *  going now is counted once, by `live` ("running now"): its history row is left out of the status counts, where
+ *  histStatusMeta would file it under the amber paused family it shares for its colour. */
+function projectRunsLine(rows, live) {
+  const fam = { done: 0, paused: 0, stopped: 0, error: 0 };
+  for (const r of rows) {
+    const s = String((r && r.status) || '').toLowerCase();
+    if (!HIST_STATUS_FAMILY[s] && ((r && r.live) || s === 'running' || s === 'starting')) continue;
+    const f = histStatusMeta(r).family;
+    if (f in fam) fam[f] += 1;
+  }
+  const parts = Object.entries(fam).filter(([, n]) => n).map(([f, n]) => `${n} ${f}`);
+  if (live) parts.push(`${live} running now`);
+  return parts.join(' · ');
+}
 function histStatusMeta(p) {
   const s = String((p && p.status) || '').toLowerCase();
   const family = HIST_STATUS_FAMILY[s]
