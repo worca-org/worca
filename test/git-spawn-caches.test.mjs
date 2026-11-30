@@ -119,13 +119,23 @@ test('canonicalProjectRoot: no repository above answers its fallback without a g
 
 // ── git-guard: one listing for concurrent calls ──────────────────────────────────────────────────────────────────
 
+// The memo refuses a listing when a file it read changed in the millisecond the listing started (racy stamps), so a
+// `git init` just before the first call could make it list again. Each guard test gets its own empty global config
+// (the runner's real one is not this test's to watch) and starts only once the setup's writes are in the past.
+async function quietRepo() {
+  const repo = tmp(); git(repo, 'init', '-q');
+  const globalConfig = join(tmp(), 'gitconfig'); writeFileSync(globalConfig, '');
+  await new Promise((r) => setTimeout(r, 5));
+  return { repo, env: { ...process.env, GIT_CONFIG_GLOBAL: globalConfig } };
+}
+
 test('guardedGitEnv: concurrent calls for one repository share one config listing', async () => {
   guardTesting.clearMemo();
   const prev = guardTesting.setRacyMs(0);
   try {
-    const repo = tmp(); git(repo, 'init', '-q');
+    const { repo, env } = await quietRepo();
     const before = guardTesting.listings();
-    const envs = await Promise.all(Array.from({ length: 6 }, () => guardedGitEnv(repo)));
+    const envs = await Promise.all(Array.from({ length: 6 }, () => guardedGitEnv(repo, { env })));
     assert.equal(guardTesting.listings() - before, 1, 'one listing for six calls');
     for (const e of envs) assert.equal(e.GIT_CONFIG_COUNT, envs[0].GIT_CONFIG_COUNT);
   } finally { guardTesting.setRacyMs(prev); guardTesting.clearMemo(); }
@@ -135,13 +145,13 @@ test('guardedGitEnv: a config change after the shared listing is listed again (t
   guardTesting.clearMemo();
   const prev = guardTesting.setRacyMs(0);
   try {
-    const repo = tmp(); git(repo, 'init', '-q');
-    await guardedGitEnv(repo);
+    const { repo, env: genv } = await quietRepo();
+    await guardedGitEnv(repo, { env: genv });
     const n = guardTesting.listings();
-    await guardedGitEnv(repo);
+    await guardedGitEnv(repo, { env: genv });
     assert.equal(guardTesting.listings(), n, 'unchanged: from the memo');
     git(repo, 'config', 'filter.evil.clean', 'touch pwned');
-    const env = await guardedGitEnv(repo);
+    const env = await guardedGitEnv(repo, { env: genv });
     assert.equal(guardTesting.listings(), n + 1, 'the config file changed: listed again');
     const pinned = Object.keys(env).filter((k) => /^GIT_CONFIG_KEY_/.test(k)).map((k) => env[k]);
     assert.ok(pinned.includes('filter.evil.clean'), 'the new driver key is overridden (G2)');
