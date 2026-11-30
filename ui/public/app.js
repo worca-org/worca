@@ -441,6 +441,7 @@ import { createWorcaLevelWiring } from './worca-level/app-wiring.mjs';
 import { ownFinishedRun } from './worca-level/notices.mjs';
 import { fetchWorcaLevel } from './worca-level/model.mjs';
 import { paintModeSuggestion, ackModeSuggestion } from './worca-level/mode-suggestion.mjs';
+import { installFetchDedup } from './fetch-dedup.mjs';
 
 // With site data blocked, Chrome throws SecurityError on merely reading `localStorage`. Every bare `localStorage` in
 // this module resolves here: the browser's storage, else an in-memory stand-in, so the page boots and forgets on reload.
@@ -450,6 +451,10 @@ const localStorage = (() => {
   return { getItem: (k) => (m.has(String(k)) ? m.get(String(k)) : null), setItem: (k, v) => { m.set(String(k), String(v)); },
     removeItem: (k) => { m.delete(String(k)); }, clear: () => m.clear(), key: (i) => [...m.keys()][i] ?? null, get length() { return m.size; } };
 })();
+
+// Concurrent GETs of the shared read-only lists (projects, workflows, guardrails, workspaces, run defaults) share one
+// request: every view that needs one asks on its own, and on a Windows server each answer costs git spawns.
+installFetchDedup(window);
 
 const diffHljsLoader = window.__worcaTestHooks?.hljsLoader ?? createHljsLoader();
 
@@ -2054,8 +2059,13 @@ function splitRoute(target) {
 // broadcasts every run to every socket). Each event carries its own runId; we
 // fan it out to the matching per-run model.
 // ---------------------------------------------------------------------------
+// Frames after which the app re-reads lists without a `*-changed` name: a (re)connect, a flag change, git found or lost.
+const DEDUP_RESET_FRAMES = new Set(['hello', 'flags', 'git']);
 function handleServerMessage(msg) {
   if (!msg || !msg.type) return;
+  // Something changed on the server (projects, workspaces, settings, …): a list re-read now must not join a request
+  // asked before the change (fetch-dedup.mjs).
+  if (/-changed$/.test(msg.type) || DEDUP_RESET_FRAMES.has(msg.type)) { try { window.fetch?.dedupInvalidate?.(); } catch { /* not wrapped */ } }
 
   if (msg.type === 'hello') {
     worca.onServerMessage('hello');   // a reconnect refetches the level (also after a failed load)

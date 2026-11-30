@@ -10,6 +10,7 @@ import { runClaude, mockEnabled } from '../claude-runner.mjs';
 import { worcaHome } from '../projects.mjs';
 import { listModels, modelCostConfig } from '../config.mjs';
 import { resolveGuideModel } from '../guide-model.mjs';
+import { modelForJob } from '../model-roles.mjs';
 import {
   GUIDE_CHECK_IDS, GUIDE_CHECK_LABELS, GUIDE_DEFAULT_QUESTIONS, normalizeGuideCheck, sizeByWords,
 } from '../../shared/prompt-check/assessment.mjs';
@@ -142,7 +143,7 @@ export function guideRunner(mock = mockRun, { forceMock = false } = {}) {
 /** The Guide job's model pick, exactly as GET /api/shape/guide names it. */
 export async function guideCheckModel() {
   if (testPickModel) return testPickModel();
-  return resolveGuideModel(await listModels(''), modelCostConfig);
+  return resolveGuideModel(await listModels(''), modelCostConfig, await modelForJob('guide', { engine: 'claude' }));
 }
 
 /** Counts one check or write call of the person; false once they have started GUIDE_RATE_PER_MIN within a minute. */

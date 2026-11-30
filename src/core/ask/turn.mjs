@@ -69,8 +69,7 @@ import { askLimits, ASK_LIMITS } from './limits.mjs';
 import { chatDescriptor, chatEngineGate } from '../engines/chat.mjs';
 import { chatModelRates } from './chat-price.mjs';
 import { codexMemoryLine } from './prompt.mjs';
-import { resolveSetting } from '../settings-cascade.mjs';
-import { withRole } from '../model-roles.mjs';
+import { resolveJobModel } from '../model-roles.mjs';
 import { mentionedRefs } from './contexts.mjs';
 import {
   newAskId, finishMessage, setMessageBlocks, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment, listMessages, ASK_ID_RE, claimThreadDir,
@@ -109,8 +108,8 @@ export const COPILOT_SHELL_TRIPPED_MESSAGE = chatDescriptor('copilot').shellTrip
  *  own function of that name. */
 const ENGINE_DEP_RE = /^[a-z]+(?:Preflight|AskSupport|Lockdown|ModelPriced|SelfTest)$/;
 const engineDeps = (deps) => Object.fromEntries(Object.entries(deps).filter(([k, v]) => ENGINE_DEP_RE.test(k) && typeof v === 'function'));
-// Model roles (D3): an unset Chat slot takes the everyday role.
-const askSlotOf = (engine) => { try { return withRole(resolveSetting(`models.${engine}.ask`).value, engine, 'askModels'); } catch { return undefined; } };
+// The Chat job's pick on `engine` (model-jobs.mjs `chat`): the Ask slot, else the Everyday role, else Worca's default.
+const askSlotOf = (engine) => resolveJobModel('chat', { engine });
 
 // MCP registry §10 (Ask column): what a registry copy's `system/init` status reads as (connected/pending: nothing).
 const MCP_UNAVAILABLE = Object.freeze({

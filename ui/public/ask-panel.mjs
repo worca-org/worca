@@ -32,7 +32,7 @@ import { classifyLoops } from '../../src/shared/graph/loops.mjs';
 import { portsFnFor } from '../../src/shared/graph/ports.mjs';
 import { parseMcpToolName } from '../../src/shared/mcp-tool-name.mjs';
 import { mcpSkipView, mcpCopyNote, skillSkipView } from './mcp-run-picker.mjs';
-import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotReady, SET_UP_HARNESS, needsHarness, moreHarnesses, notInstalledHarnesses, ASK_CHAT_ENGINES, isEngineSetupNotice, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel } from './ask-engine.mjs';
+import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotReady, SET_UP_HARNESS, needsHarness, moreHarnesses, notInstalledHarnesses, ASK_CHAT_ENGINES, isEngineSetupNotice, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel, engineRefusalText } from './ask-engine.mjs';
 import { formatQuotedMessage, parseQuotedMessage } from './pinpoint-model.mjs';
 import { ATTACH_MAX_MESSAGE_BYTES, bytesToBase64 as attachBase64, carriesFiles, checkAttachment, createPasteNamer, pastedFiles } from './attach-files.mjs';
 import { notify, dismissSubject, chatSubject } from './feedback.mjs';
@@ -3640,6 +3640,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         const shown = shownEngine();
         const g = sections.find((x) => x.engine === shown);
         let hasMore = false;
+        // A new chat whose engine has no model (catalog.default null: Claude Code signed out, the Everyday role empty):
+        // the line naming the role to set leads the menu. A chat with a reply keeps its own model.
+        const refused = activeEngine() ? null : engineRefusalText(st.catalog, shown || pickerEngine());
+        if (refused) {
+          const line = make('div', 'ask-pop-empty', refused);
+          line.setAttribute('data-ask-refusal', '');
+          panel.appendChild(line);
+        }
         if (g) {
           if (sections.length > 1) panel.appendChild(withMark(make('div', 'ask-pop-group', g.label), g.engine));
           leadWithSetup(g);

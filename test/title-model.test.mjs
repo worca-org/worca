@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, chmod, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { resolveTitleModel, describeTitleModel, generateTitle, auxTextCall, DEFAULT_TITLE_MODEL } from '../src/core/title.mjs';
+import { resolveTitleModel, describeTitleModel, generateTitle, auxTextCall } from '../src/core/title.mjs';
 import { AUX_EFFORT } from '../src/core/model-env.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -17,49 +17,43 @@ import { checkRows } from './helpers/rows.mjs';
 useTempHome(after);
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'fake claude shim is a POSIX shell script (no .exe stand-in on Windows)' : false };
 
-const deps = (over = {}) => ({ env: {}, stored: () => null, inCatalog: () => true, ready: () => true, ...over });
+const deps = (over = {}) => ({ env: {}, stored: () => null, inCatalog: () => true, roles: {}, claudeAuth: 'signed-in', ...over });
+const pickOf = (r) => ({ model: r.model, source: r.source, stale: r.stale });
+const QUICK_DEFAULT = 'claude-haiku-5-5';
 
-test('resolveTitleModel: precedence explicit > env > stored > run > built-in; empty env ignored; off-catalog stored id reported stale', async () => {
+test('resolveTitleModel: precedence explicit > env > stored > role > run > Worca\'s Quick default; empty env ignored; an off-catalog stored id reported stale', async () => {
   await checkRows([
-    { name: 'resolveTitleModel: precedence explicit > env > stored > run > built-in', run: () => {
-      assert.deepEqual(resolveTitleModel({ model: ' x ', runModel: 'r' }, deps({ env: { WORCA_TITLE_MODEL: 'e' }, stored: () => 's' })),
+    { name: 'resolveTitleModel: precedence explicit > env > stored > run > Worca default', run: () => {
+      assert.deepEqual(pickOf(resolveTitleModel({ model: ' x ', runModel: 'r' }, deps({ env: { WORCA_TITLE_MODEL: 'e' }, stored: () => 's' }))),
         { model: 'x', source: 'explicit', stale: null });
-      assert.deepEqual(resolveTitleModel({ runModel: 'r' }, deps({ env: { WORCA_TITLE_MODEL: 'e' }, stored: () => 's' })),
+      assert.deepEqual(pickOf(resolveTitleModel({ runModel: 'r' }, deps({ env: { WORCA_TITLE_MODEL: 'e' }, stored: () => 's' }))),
         { model: 'e', source: 'env', stale: null });
-      assert.deepEqual(resolveTitleModel({ runModel: 'r' }, deps({ stored: () => 's' })),
+      assert.deepEqual(pickOf(resolveTitleModel({ runModel: 'r' }, deps({ stored: () => 's' }))),
         { model: 's', source: 'settings', stale: null });
-      assert.deepEqual(resolveTitleModel({ runModel: 'r' }, deps()),
+      assert.deepEqual(pickOf(resolveTitleModel({ runModel: 'r' }, deps())),
         { model: 'r', source: 'run', stale: null });
-      assert.deepEqual(resolveTitleModel({}, deps()),
-        { model: DEFAULT_TITLE_MODEL, source: 'builtin', stale: null });
+      assert.deepEqual(pickOf(resolveTitleModel({}, deps())),
+        { model: QUICK_DEFAULT, source: 'worca-default', stale: null });
     } },
     { name: 'resolveTitleModel: an EMPTY env override is not an override; the env id is not catalog-checked', run: () => {
       assert.equal(resolveTitleModel({ runModel: 'r' }, deps({ env: { WORCA_TITLE_MODEL: '   ' } })).source, 'run');
-      assert.deepEqual(resolveTitleModel({}, deps({ env: { WORCA_TITLE_MODEL: 'off-catalog' }, inCatalog: () => false })),
+      assert.deepEqual(pickOf(resolveTitleModel({}, deps({ env: { WORCA_TITLE_MODEL: 'off-catalog' }, inCatalog: () => false }))),
         { model: 'off-catalog', source: 'env', stale: null });
     } },
     { name: 'resolveTitleModel: a stored id that left the catalog is reported as stale and skipped', run: () => {
-      assert.deepEqual(resolveTitleModel({ runModel: 'r' }, deps({ stored: () => 'gone', inCatalog: (id) => id !== 'gone' })),
+      assert.deepEqual(pickOf(resolveTitleModel({ runModel: 'r' }, deps({ stored: () => 'gone', inCatalog: (id) => id !== 'gone' }))),
         { model: 'r', source: 'run', stale: 'gone' });
-      assert.deepEqual(resolveTitleModel({}, deps({ stored: () => 'gone', inCatalog: (id) => id !== 'gone' })),
-        { model: DEFAULT_TITLE_MODEL, source: 'builtin', stale: 'gone' });
+      assert.deepEqual(pickOf(resolveTitleModel({}, deps({ stored: () => 'gone', inCatalog: (id) => id !== 'gone' }))),
+        { model: QUICK_DEFAULT, source: 'worca-default', stale: 'gone' });
     } },
-    { name: 'resolveTitleModel: the built-in Haiku is the last resort only while it is in the catalog AND ready; else no model (the CLI default)', run: () => {
-      assert.deepEqual(resolveTitleModel({}, deps({ ready: (id) => id !== DEFAULT_TITLE_MODEL })),
-        { model: null, source: 'builtin', stale: null });
-      assert.deepEqual(resolveTitleModel({}, deps({ inCatalog: (id) => id !== DEFAULT_TITLE_MODEL })),
-        { model: null, source: 'builtin', stale: null });
-      assert.deepEqual(resolveTitleModel({}, deps({ stored: () => 'gone', inCatalog: () => false })),
-        { model: null, source: 'builtin', stale: 'gone' });
-      // A user-chosen model is never readiness-checked: the choice stands.
-      assert.deepEqual(resolveTitleModel({ runModel: 'r' }, deps({ ready: () => false })),
-        { model: 'r', source: 'run', stale: null });
-      assert.deepEqual(resolveTitleModel({}, deps({ stored: () => 's', ready: () => false })),
-        { model: 's', source: 'settings', stale: null });
+    { name: 'resolveTitleModel: the Quick role beats the run\'s model; "Let Claude Code decide" names none', run: () => {
+      assert.deepEqual(pickOf(resolveTitleModel({ runModel: 'r' }, deps({ roles: { claude: { quick: { model: 'claude-haiku-4-5' } } } }))),
+        { model: 'claude-haiku-4-5', source: 'role', stale: null });
+      assert.deepEqual(pickOf(resolveTitleModel({ runModel: 'r' }, deps({ roles: { claude: { quick: { cliDecides: true } } } }))),
+        { model: null, source: 'cli-decides', stale: null });
     } },
-    { name: 'describeTitleModel: the built-in fallback (Haiku or the CLI default) still reads as "the run model"', run: () => {
+    { name: 'describeTitleModel: the role, the run model or Worca\'s default all read as "the run model"', run: () => {
       assert.deepEqual(describeTitleModel(deps()), { model: null, source: 'run', stale: null });
-      assert.deepEqual(describeTitleModel(deps({ ready: () => false })), { model: null, source: 'run', stale: null });
       assert.deepEqual(describeTitleModel(deps({ stored: () => 'gone', inCatalog: () => false })), { model: null, source: 'run', stale: 'gone' });
       assert.deepEqual(describeTitleModel(deps({ stored: () => 's' })), { model: 's', source: 'settings', stale: null });
       assert.deepEqual(describeTitleModel(deps({ env: { WORCA_TITLE_MODEL: 'e' } })), { model: 'e', source: 'env', stale: null });
@@ -161,41 +155,49 @@ const seam = ({ fails = () => false, cost = null } = {}) => {
 };
 const offline = { bin: '/nonexistent/claude-must-not-spawn', mock: false };
 
-test('generateTitle: no model anywhere and Haiku not ready → ONE call with no --model (the CLI default) titles the run', async () => {
+test('generateTitle: unset everything titles on Worca\'s Quick default claude-haiku-5-5, at effort low', async () => {
+  const seen = [];
+  const run = async (o) => { seen.push(o); return { text: 'A Title' }; };
+  const t = await generateTitle('some task', { ...offline, run }, deps());
+  assert.equal(t, 'A Title');
+  assert.deepEqual([seen.length, seen[0].model, seen[0].effort], [1, QUICK_DEFAULT, 'low']);
+});
+
+test('generateTitle: the run\'s model sits below the stored role and above Worca\'s default', async () => {
+  const { run, models } = seam();
+  await generateTitle('some task', { ...offline, run, runModel: 'run-x' }, deps({ roles: { claude: { quick: { model: 'claude-haiku-4-5' } } } }));
+  await generateTitle('some task', { ...offline, run, runModel: 'run-x' }, deps());
+  await generateTitle('some task', { ...offline, run }, deps());
+  assert.deepEqual(models, ['claude-haiku-4-5', 'run-x', QUICK_DEFAULT]);
+});
+
+test('generateTitle: signed out + empty role returns "", calls onError once with the refusal, spawns nothing', async () => {
   const { run, models } = seam();
   const errors = [];
-  const t = await generateTitle('some task', { ...offline, run, onError: (i) => errors.push(i) }, deps({ ready: () => false }));
-  assert.equal(t, 'Fallback Title');
-  assert.deepEqual(models, [undefined], 'no model flag at all');
-  assert.equal(errors.length, 0);
-});
-
-test('generateTitle: the built-in Haiku fails → retried ONCE on Worca\'s Quick jobs default (Haiku 5.5), never an empty model (#1450)', async () => {
-  const { run, models } = seam({ fails: (m) => m === DEFAULT_TITLE_MODEL });
-  const errors = [];
-  const t = await generateTitle('some task', { ...offline, run, onError: (i) => errors.push(i) }, deps());
-  assert.equal(t, 'Fallback Title');
-  assert.deepEqual(models, [DEFAULT_TITLE_MODEL, 'claude-haiku-5-5']);
-  assert.equal(errors.length, 0, 'a fallback that titled reports nothing');
-});
-
-test('generateTitle: the built-in Haiku AND the Haiku 5.5 retry fail → onError ONCE, "" (never throws)', async () => {
-  const { run, models } = seam({ fails: () => true });
-  const errors = [];
-  const t = await generateTitle('some task', { ...offline, run, onError: (i) => errors.push(i) }, deps());
+  const t = await generateTitle('some task', { ...offline, run, onError: (i) => errors.push(i) }, deps({ claudeAuth: 'signed-out' }));
   assert.equal(t, '');
-  assert.deepEqual(models, [DEFAULT_TITLE_MODEL, 'claude-haiku-5-5'], 'one retry, not more');
+  assert.equal(models.length, 0, 'no spawn');
   assert.equal(errors.length, 1);
-  assert.equal(errors[0].model, 'claude-haiku-5-5', 'the last attempt ran on the Worca default');
-  assert.ok(errors[0].error instanceof Error);
+  assert.equal(errors[0].error.code, 'model-role-unset');
+  assert.match(errors[0].error.message, /Set the Quick jobs role/);
 });
 
-test('generateTitle: a user-chosen model (explicit, env, settings, run) is NOT retried — the error surfaces through onError', async () => {
+test('generateTitle: a role effort reaches the spawn as effortOverride; none set → low', async () => {
+  const seen = [];
+  const run = async (o) => { seen.push(o); return { text: 'A Title' }; };
+  await generateTitle('some task', { ...offline, run }, deps({ roles: { claude: { quick: { model: 'claude-haiku-4-5', effort: 'high' } } } }));
+  await generateTitle('some task', { ...offline, run, pick: { model: 'claude-haiku-4-5', effort: 'max', source: 'role', stale: null, refusal: null } });
+  await generateTitle('some task', { ...offline, run }, deps({ roles: { claude: { quick: { model: 'claude-haiku-4-5' } } } }));
+  assert.deepEqual(seen.map((o) => o.effort), ['high', 'max', 'low']);
+});
+
+test('generateTitle: a failed call is never retried — the error surfaces through onError once', async () => {
   const cases = [
     ['explicit', { model: 'pick-x' }, deps(), 'pick-x'],
     ['env', {}, deps({ env: { WORCA_TITLE_MODEL: 'env-x' } }), 'env-x'],
     ['settings', {}, deps({ stored: () => 'set-x' }), 'set-x'],
     ['run', { runModel: 'run-x' }, deps(), 'run-x'],
+    ['default', {}, deps(), QUICK_DEFAULT],
   ];
   for (const [source, opts, d, id] of cases) {
     const { run, models } = seam({ fails: () => true });
@@ -208,16 +210,16 @@ test('generateTitle: a user-chosen model (explicit, env, settings, run) is NOT r
   }
 });
 
-test('generateTitle: onCost fires once per PRICED attempt, each booked as the model it ran on', async () => {
-  const { run } = seam({ fails: (m) => m === DEFAULT_TITLE_MODEL, cost: 0.0021 });
+test('generateTitle: onCost fires for the priced attempt, booked as the model it ran on', async () => {
+  const { run } = seam({ cost: 0.0021 });
   const seen = [];
   const t = await generateTitle('some task', { ...offline, run, onCost: (c) => seen.push(c) }, deps());
   assert.equal(t, 'Fallback Title');
-  assert.deepEqual(seen.map((c) => [c.costUsd, c.model]), [[0.0021, DEFAULT_TITLE_MODEL], [0.0021, 'claude-haiku-5-5']]);
-  assert.equal(seen[1].usage.input_tokens, 90);
+  assert.deepEqual(seen.map((c) => [c.costUsd, c.model]), [[0.0021, QUICK_DEFAULT]]);
+  assert.equal(seen[0].usage.input_tokens, 90);
 });
 
-test('generateTitle: an abort returns "" with no retry and no report', async () => {
+test('generateTitle: an abort returns "" with no report', async () => {
   const ctrl = new AbortController();
   const models = [];
   const errors = [];
@@ -228,23 +230,16 @@ test('generateTitle: an abort returns "" with no retry and no report', async () 
   };
   const t = await generateTitle('some task', { ...offline, run, signal: ctrl.signal, onError: (i) => errors.push(i) }, deps());
   assert.equal(t, '');
-  assert.deepEqual(models, [DEFAULT_TITLE_MODEL]);
+  assert.deepEqual(models, [QUICK_DEFAULT]);
   assert.equal(errors.length, 0);
-  // A plain failure that lands after the run was stopped: still no retry.
-  const ctrl2 = new AbortController();
-  const models2 = [];
-  const run2 = async (o) => { models2.push(o.model); ctrl2.abort(); throw new Error('boom'); };
-  const t2 = await generateTitle('some task', { ...offline, run: run2, signal: ctrl2.signal }, deps());
-  assert.equal(t2, '');
-  assert.deepEqual(models2, [DEFAULT_TITLE_MODEL], 'a stopped run never spawns the retry');
 });
 
 test('run-harness passes the run model + an onError sink to generateTitle', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'worca-cc-title-harness-'));
   try {
     const orch = createOrchestrator({ projectDir: dir, prompt: 'p', auto: true, claude: { mock: true, model: 'run-model-z' } });
-    const o = orch._titleGenOpts();
-    assert.equal(o.runModel, 'run-model-z');
+    const o = await orch._titleGenOpts();
+    assert.deepEqual([o.pick.model, o.pick.source], ['run-model-z', 'run-model'], 'the run\'s model below an empty role');
     assert.equal(o.mock, true);
     assert.equal(typeof o.onError, 'function');
     // The sink writes a warn line into the run log rather than throwing.

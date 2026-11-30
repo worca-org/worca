@@ -114,7 +114,7 @@ test('POST /api/settings requirementsInterview: stored per user, echoed with its
   reqFlagOn(t);
   const g = await get('/api/settings');
   assert.equal(g.body.requirementsInterview, null);
-  assert.match(g.body.requirementsInterviewDefault.model, /^claude-opus-/);
+  assert.equal(g.body.requirementsInterviewDefault.model, 'claude-sonnet-5-5', 'the Everyday tasks role\'s Worca default, no Opus built-in');
   assert.equal(g.body.requirementsInterviewDefault.effort, 'medium');
   const r = await post('/api/settings', { requirementsInterview: { model: g.body.requirementsInterviewDefault.model, effort: 'high' } });
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -171,7 +171,7 @@ test('secondOpinionModel: GET carries it and the factory defaults; POST saves, c
   const g = await get('/api/settings');
   assert.equal(g.body.secondOpinionModel, null);
   assert.deepEqual(g.body.factoryModels.claude.helpers.secondOpinion, { model: 'claude-opus-5-5', effort: 'medium' });
-  assert.deepEqual(g.body.factoryModels.claude.helpers.memoryDefrag, { model: 'claude-sonnet-5' });
+  assert.equal(g.body.factoryModels.claude.helpers.memoryDefrag, undefined, 'no defragment factory model: the Quick jobs role');
   assert.deepEqual(g.body.factoryModels.claude.steps.planReviewer, { model: 'claude-sonnet-5-5', effort: 'medium' });
   const r = await post('/api/settings', { secondOpinionModel: { model: 'claude-sonnet-5', effort: 'high' } });
   assert.equal(r.status, 200, JSON.stringify(r.body));

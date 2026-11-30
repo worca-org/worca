@@ -12,7 +12,7 @@ import * as FACTORY from '../src/core/factory-models.mjs';
 const RR = { roles: [{ key: 'product', label: 'Product' }, { key: 'ux', label: 'UX' }], secondOpinion: 'product' };
 
 test('factoryNodePick: one pick per helper and role-review step, null elsewhere', () => {
-  assert.deepEqual(factoryNodePick('memoryDefragmenter', null), { setting: 'memoryDefrag', pick: { model: 'claude-sonnet-5' } });
+  assert.equal(factoryNodePick('memoryDefragmenter', null), null, 'the defragmenter follows the Quick jobs role');
   const scan = { model: 'claude-sonnet-5', effort: 'medium', subagentModel: 'sonnet', subagentEffort: 'medium' };
   assert.deepEqual(factoryNodePick('workspaceScanner', null), { setting: 'workspaceScan', pick: scan });
   assert.deepEqual(factoryNodePick('workspaceUsageMapper', null), { setting: 'workspaceScan', pick: scan });
@@ -116,6 +116,6 @@ test('signInRefusalText: one item per source', () => {
 test('factoryModelsPayload: the Claude steps and the two Models-page helpers', () => {
   assert.deepEqual(factoryModelsPayload(), { claude: {
     steps: { planReviewer: { model: 'claude-sonnet-5-5', effort: 'medium' }, requirementsReviewer: { model: 'claude-sonnet-5-5', effort: 'medium' } },
-    helpers: { secondOpinion: { model: 'claude-opus-5-5', effort: 'medium' }, memoryDefrag: { model: 'claude-sonnet-5' } },
+    helpers: { secondOpinion: { model: 'claude-opus-5-5', effort: 'medium' } },
   } });
 });

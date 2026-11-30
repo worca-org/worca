@@ -36,12 +36,12 @@ const ENGINES = [
 ];
 
 for (const { engine, fake, hint, signedOut } of ENGINES) {
-  test(`${engine}: the title runs on Claude with no ${engine} bin and no run model`, () => {
+  test(`${engine}: the title runs on Claude with no ${engine} bin and no run model`, async () => {
     const o = createOrchestrator({ projectDir: `/tmp/${engine}-helpers`, claude: { mock: true, engine, bin: `/nonexistent/${engine}`, model: `my-${engine}-m` } });
-    const t = o._titleGenOpts();
+    const t = await o._titleGenOpts();
     assert.equal(t.engine, 'claude');
     assert.equal(t.bin, undefined);
-    assert.equal(t.runModel, null);
+    assert.notEqual(t.pick.source, 'run-model');
   });
 
   test(`${engine}: a mock run puts agent nodes on ${engine} and the title spawn on Claude`, { timeout: 120000 }, async () => {

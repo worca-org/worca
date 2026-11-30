@@ -22,7 +22,7 @@ after(() => {
 });
 
 const { MODEL_ROLES, roleOf, roleOfJob, jobSlot, roleOfSettingId } = await import('../src/shared/model-roles.mjs');
-const { resolveRoleModel, roleModelFor, withRole, withScanRole } = await import('../src/core/model-roles.mjs');
+const { resolveRoleModel, resolveJobModel, jobScanModels } = await import('../src/core/model-roles.mjs');
 const { assertModelRolesInput, setModelRoles } = await import('../src/core/settings.mjs');
 const { listModels, resolveStepModels } = await import('../src/core/config.mjs');
 const { resolveGraph, writeGraphWorkflow } = await import('../src/core/workflows.mjs');
@@ -31,7 +31,7 @@ const { resolveTitleModel } = await import('../src/core/title.mjs');
 const { resolvePrDescriptionModel } = await import('../src/core/pr-description.mjs');
 const { resolveAutoModel } = await import('../src/core/auto/model.mjs');
 const { defaultAskPrefs } = await import('../src/core/ask/models.mjs');
-const { defragSlotPair } = await import('../src/core/settings-cascade.mjs');
+const { jobSlotPair } = await import('../src/core/settings-cascade.mjs');
 const { WORKSPACE_SCAN_DEFAULT_MODELS } = await import('../src/core/graph/builtin-workflows.mjs');
 const { createOrchestrator } = await import('../src/core/orchestrator.mjs');
 const { getDb, prepare } = await import('../src/core/db.mjs');
@@ -108,35 +108,33 @@ test('resolveRoleModel maps the effort to the harness (A7) and type-checks every
   }
 });
 
-test('withRole: an own pair wins; else the slot role on that engine; else the pair', () => {
+test('resolveJobModel: an own pair wins; else the job role on that engine; else the tool decides', () => {
   const roles = { claude: { quick: QUICK } };
-  const own = { model: 'claude-sonnet-5-5' };
-  assert.equal(withRole(own, 'claude', 'titleModel', { roles }), own);
-  assert.equal(withRole(null, 'claude', 'titleModel', { roles }).model, 'claude-haiku-5-5');
-  assert.equal(withRole(null, 'copilot', 'titleModel', { roles }), null);
-  assert.equal(withRole(null, 'claude', 'unknownKey', { roles }), null);
+  assert.equal(resolveJobModel('title', { roles, own: { model: 'claude-sonnet-5-5' } }).model, 'claude-sonnet-5-5');
+  assert.equal(resolveJobModel('title', { roles, own: null }).model, 'claude-haiku-5-5');
+  assert.equal(resolveJobModel('title', { roles, own: null, engine: 'copilot' }).model, null);
+  assert.throws(() => resolveJobModel('unknownKey', { roles }), TypeError);
 });
 
-test('withRole: the Design slots fall back to their roles; an unset role takes Worca\'s default (#1450)', () => {
+test('resolveJobModel: the Design jobs fall back to their roles; an unset role takes Worca\'s default (#1450)', () => {
   const roles = { claude: { deep: DEEP, everyday: EVERYDAY } };
-  assert.equal(withRole(null, 'claude', 'designLead', { roles }).model, 'claude-opus-5-5');
-  assert.equal(withRole(null, 'claude', 'designBuilder', { roles }).model, 'claude-sonnet-5-5');
-  assert.equal(withRole(null, 'claude', 'designLead', { roles: {} }).model, 'claude-opus-5-5');
-  assert.equal(withRole(null, 'copilot', 'designLead', { roles: {} }), null);
-  const own = { model: 'claude-haiku-5-5' };
-  assert.equal(withRole(own, 'claude', 'designLead', { roles }), own);
+  assert.equal(resolveJobModel('designLead', { roles, own: null }).model, 'claude-opus-5-5');
+  assert.equal(resolveJobModel('designBuilder', { roles, own: null }).model, 'claude-sonnet-5-5');
+  assert.equal(resolveJobModel('designLead', { roles: {}, own: null }).model, 'claude-opus-5-5');
+  assert.equal(resolveJobModel('designLead', { roles: {}, own: null, engine: 'copilot' }).model, null);
+  assert.equal(resolveJobModel('designLead', { roles, own: { model: 'claude-haiku-5-5' } }).model, 'claude-haiku-5-5');
 });
 
-test('withScanRole: the everyday role is the scan model; the sub-agent alias keeps its default', () => {
+test('jobScanModels: the everyday role is the scan model; the sub-agent alias keeps its default', () => {
   const roles = { claude: { quick: QUICK, everyday: { model: 'claude-sonnet-5-5', effort: 'high' } } };
-  const got = withScanRole(null, WORKSPACE_SCAN_DEFAULT_MODELS, { roles });
+  const pick = (r) => resolveJobModel('workspaceScan', { roles: r, own: null });
+  const got = jobScanModels(null, WORKSPACE_SCAN_DEFAULT_MODELS, pick(roles));
   assert.equal(got.scanModel, 'claude-sonnet-5-5');
   assert.equal(got.scanEffort, 'high');
-  assert.equal(withScanRole(null, WORKSPACE_SCAN_DEFAULT_MODELS, { roles: { claude: { quick: QUICK } } }), null, 'the quick role is not the scan model');
+  assert.equal(jobScanModels(null, WORKSPACE_SCAN_DEFAULT_MODELS, pick({ claude: { quick: QUICK } })).scanModel, 'claude-sonnet-5-5', 'the quick role is not the scan model: Worca\'s Everyday default');
   assert.equal(got.agentModel, WORKSPACE_SCAN_DEFAULT_MODELS.agentModel);
   const stored = { scanModel: 'claude-sonnet-5-5', scanEffort: 'high', agentModel: 'sonnet', agentEffort: 'medium' };
-  assert.equal(withScanRole(stored, WORKSPACE_SCAN_DEFAULT_MODELS, { roles }), stored);
-  assert.equal(withScanRole(null, WORKSPACE_SCAN_DEFAULT_MODELS, { roles: {} }), null);
+  assert.equal(jobScanModels(stored, WORKSPACE_SCAN_DEFAULT_MODELS, pick(roles)), stored);
 });
 
 test('a role naming a model missing from the catalog falls back like an empty role (D3)', async () => {
@@ -157,7 +155,7 @@ test('a role naming a model missing from the catalog falls back like an empty ro
 // --- titles (AC-1.1, AC-1.2) ------------------------------------------------
 
 test('titles: the quick role beats the run model; a stored titleModel beats the role', () => {
-  const deps = { env: {}, stored: () => '', role: () => 'claude-haiku-5-5', inCatalog: () => true, ready: () => true };
+  const deps = { env: {}, stored: () => '', roles: { claude: { quick: { model: 'claude-haiku-5-5' } } }, inCatalog: () => true };
   const r = resolveTitleModel({ runModel: 'claude-opus-5-5' }, deps);
   assert.equal(r.model, 'claude-haiku-5-5'); assert.equal(r.source, 'role');
   const s = resolveTitleModel({ runModel: 'claude-opus-5-5' }, { ...deps, stored: () => 'claude-sonnet-5-5' });
@@ -221,15 +219,16 @@ test('helper resolvers take their D4 role when their own slot is unset', async (
   writeUser({ modelRoles: roles });
   const models = await listModels('');
   assert.equal(resolvePrDescriptionModel(models).model, 'claude-haiku-5-5');
-  assert.equal(resolveAutoModel(models, { env: {} }), 'claude-sonnet-5-5');
+  assert.equal(resolveAutoModel(models, { env: {}, pick: resolveJobModel('classifier') }), 'claude-sonnet-5-5');
   assert.deepEqual({ model: defaultAskPrefs().slots.claude.model, effort: defaultAskPrefs().slots.claude.effort }, EVERYDAY);
-  assert.equal(withRole(defragSlotPair('claude'), 'claude', 'memoryDefrag').model, 'claude-haiku-5-5');
-  assert.equal(roleModelFor('claude', 'nightMode.deciderModel').model, 'claude-opus-5-5');
+  assert.equal(resolveJobModel('memoryDefrag').model, 'claude-haiku-5-5');
+  assert.deepEqual(jobSlotPair('claude', 'memoryDefrag'), { model: null, effort: null, source: 'default' });
+  assert.equal(resolveJobModel('awayDecider', { own: null }).model, 'claude-opus-5-5');
   writeUser({ modelRoles: roles, prDescriptionModel: 'claude-sonnet-5-5', askModels: { claude: { model: 'claude-opus-5-5', effort: 'max' } } });
   assert.equal(resolvePrDescriptionModel(models).model, 'claude-sonnet-5-5');
   assert.deepEqual({ model: defaultAskPrefs().slots.claude.model, effort: defaultAskPrefs().slots.claude.effort }, { model: 'claude-opus-5-5', effort: 'max' });
   writeUser({ modelRoles: { codex: { quick: { model: 'gpt-5.5' } } } });
-  assert.equal(resolveAutoModel(models, { env: {}, engine: 'codex' }), 'gpt-5.5');
+  assert.equal(resolveAutoModel(models, { env: {}, engine: 'codex', pick: resolveJobModel('classifier', { engine: 'codex' }) }), 'gpt-5.5');
 });
 
 test('the Away decider takes the deep role; a stored decider wins', async () => {
@@ -240,6 +239,12 @@ test('the Away decider takes the deep role; a stored decider wins', async () => 
   const own = await orch._nightDeciderPair({ deciderModel: 'claude-sonnet-5-5', deciderEffort: 'low' });
   assert.equal(own.model, 'claude-sonnet-5-5');
   assert.notEqual(own.effort, 'high');
+  // A decider set to another harness's model is skipped for the role, and the run log says so once.
+  const lines = [];
+  orch._log = (_src, level, text) => lines.push([level, text]);
+  const foreign = await orch._nightDeciderPair({ deciderModel: 'gpt-5.5' });
+  assert.equal(foreign.model, 'claude-opus-5-5');
+  assert.equal(lines.filter(([lv, t]) => lv === 'warn' && /"gpt-5\.5", does not run on claude/.test(t)).length, 1);
 });
 
 // --- no modelRoles (AC-1.4) -------------------------------------------------
@@ -255,8 +260,8 @@ test('with no modelRoles an empty role on claude/codex takes Worca\'s default; c
   assert.equal(nodeOf(g, 'planner').model, 'claude-opus-5-5');
   assert.equal(nodeOf(g, 'reviewer').model, 'claude-sonnet-5-5');
   for (const r of MODEL_ROLES) assert.equal(resolveRoleModel('claude', r), null, 'stored roles only');
-  assert.equal(withRole(null, 'claude', 'titleModel').model, 'claude-haiku-5-5');
-  assert.equal(withRole(null, 'copilot', 'titleModel'), null);
+  assert.equal(resolveJobModel('prDescription').model, 'claude-haiku-5-5');
+  assert.equal(resolveJobModel('prDescription', { engine: 'copilot' }).model, null);
   assert.equal((await resolveStepModels(projectDir, undefined, 'copilot')).planner.model, undefined);
   assert.deepEqual(JSON.parse(readFileSync(settingsPath, 'utf8')), stored, 'no migration: settings are never rewritten');
 });
@@ -269,7 +274,7 @@ test('modelRoles.codex applies only to Codex', async () => {
   // Claude's empty roles take Claude's Worca defaults, never the Codex role.
   assert.equal((await resolveStepModels(projectDir, undefined, 'claude')).implementer.model, 'claude-sonnet-5-5');
   assert.equal(nodeOf(await resolveGraph(projectDir, 'wf_default', REG()), 'implementer').model, 'claude-sonnet-5-5');
-  assert.equal(withRole(null, 'claude', 'askModels').model, 'claude-sonnet-5-5');
+  assert.equal(resolveJobModel('chat').model, 'claude-sonnet-5-5');
   assert.equal((await resolveStepModels(projectDir, undefined, 'codex')).implementer.model, 'gpt-5.5');
   writeUser({ modelRoles: { codex: { everyday: { model: 'claude-opus-5-5' } } } });
   // A Codex role on a model Codex cannot run falls to Codex's Worca default.
@@ -452,13 +457,13 @@ test('resolveRolePick: role, cli-decides, worca-default and null (tool decides)'
   assert.equal(resolveRoleModel('claude', 'deep', { roles: { claude: { deep: { cliDecides: true } } }, owners: null }), null);
 });
 
-test('withRole / roleModelFor: an empty role gives the Worca default; cliDecides keeps the pair', () => {
-  assert.equal(withRole(null, 'claude', 'designLead', { roles: {}, owners: null }).model, 'claude-opus-5-5');
-  assert.equal(roleModelFor('claude', 'titleModel', { roles: {}, owners: null }).model, 'claude-haiku-5-5');
-  const pair = { effort: 'high' };
-  assert.equal(withRole(pair, 'claude', 'designLead', { roles: { claude: { deep: CLI_DECIDES } }, owners: null }), pair);
-  assert.equal(roleModelFor('claude', 'titleModel', { roles: { claude: { quick: CLI_DECIDES } }, owners: null }), null);
-  assert.equal(withRole(null, 'copilot', 'titleModel', { roles: {}, owners: null }), null);
+test('resolveJobModel: an empty role gives the Worca default; cliDecides keeps the slot\'s effort and names no model', () => {
+  assert.equal(resolveJobModel('designLead', { roles: {}, owners: null, own: null }).model, 'claude-opus-5-5');
+  assert.equal(resolveJobModel('title', { roles: {}, owners: null, own: null }).model, 'claude-haiku-5-5');
+  const cli = resolveJobModel('designLead', { roles: { claude: { deep: CLI_DECIDES } }, owners: null, own: { effort: 'high' } });
+  assert.deepEqual([cli.model, cli.effort, cli.source], [null, 'high', 'cli-decides']);
+  assert.equal(resolveJobModel('title', { roles: { claude: { quick: CLI_DECIDES } }, owners: null, own: null }).model, null);
+  assert.equal(resolveJobModel('title', { roles: {}, owners: null, own: null, engine: 'copilot' }).model, null);
 });
 
 test('projectRoles: a personal cliDecides beats a team default, loses to a team soft role', () => {

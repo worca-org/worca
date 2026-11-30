@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createAskModels, askCatalog, validateModelEffort } from '../src/core/ask/models.mjs';
-import { PREDEFINED_MODELS, EFFORTS } from '../src/core/config.mjs';
+import { PREDEFINED_MODELS, EFFORTS, _setRoleAuthForTests, _resetRoleAuthForTests } from '../src/core/config.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 
 // The real catalog reads settings.json under HOME (global models) and the
@@ -70,22 +70,74 @@ test('askCatalog: plugin entries survive with plugin/hasEnv/costUnreliable; proj
   assert.ok(!('secretsMissing' in cat.models[1]), 'a plugin model whose secret IS set carries no warning');
 });
 
-test('askCatalog: default comes from ASK_LIMITS, validated against the catalog', async () => {
-  const cat = await models.askCatalog();
-  assert.deepEqual(cat.default, { model: 'claude-opus-5-5', effort: 'high' });
+const SONNET55 = { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', efforts: ['medium', 'high', 'xhigh', 'max'], custom: false, hasEnv: false };
+const withHome = async (settings, fn) => {
+  const prev = process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
+  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+  await mkdir(join(sandboxHome, '.worca-cc'), { recursive: true });
+  await writeFile(join(sandboxHome, '.worca-cc', 'settings.json'), JSON.stringify(settings));
+  try { return await fn(); } finally {
+    await writeFile(join(sandboxHome, '.worca-cc', 'settings.json'), '{}');
+    if (prev === undefined) delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; else process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = prev;
+    _resetRoleAuthForTests();
+  }
+};
+const catalogOf = (rows, extra = {}) => createAskModels({ listModels: async () => rows, pluginModels: () => [], secretStatus: () => [], ...extra });
 
-  // Default id gone -> first entry wins, effort clamped to what that entry offers.
-  const gone = createAskModels({
-    listModels: async () => [{ id: 'only-one', label: 'One', efforts: ['medium'], custom: 'global', hasEnv: false }],
-    pluginModels: () => [], secretStatus: () => [],
-  });
+test('askCatalog: the Claude default is the Chat job pick (Worca\'s Everyday default Sonnet 5.5), validated against the catalog', async () => {
+  const cat = await catalogOf([...FAKE, SONNET55]).askCatalog();
+  assert.deepEqual(cat.default, { model: 'claude-sonnet-5-5', effort: 'high' });
+
+  // Worca's default not in the catalog: the first entry stands in, effort clamped to what that entry offers.
+  const gone = catalogOf([{ id: 'only-one', label: 'One', efforts: ['medium'], custom: 'global', hasEnv: false }]);
   assert.deepEqual((await gone.askCatalog()).default, { model: 'only-one', effort: 'medium' });
+  // A stored Everyday role the catalog lacks: no default, never another model.
+  await withHome({ modelRoles: { claude: { everyday: { model: 'claude-opus-5-5' } } } }, async () => {
+    assert.equal((await catalogOf([{ id: 'only-one', label: 'One', efforts: ['medium'], custom: 'global', hasEnv: false }]).askCatalog()).defaults.claude, null);
+  });
 
   // Empty catalog -> no default at all (the client keeps its own cold-start pick).
   const empty = createAskModels({ listModels: async () => [], pluginModels: () => [], secretStatus: () => [] });
   const cat3 = await empty.askCatalog();
   assert.deepEqual(cat3.models, []);
   assert.equal(cat3.default, null);
+});
+
+test('the Claude default is the Everyday role, else Worca\'s default Sonnet 5.5', async () => {
+  await withHome({ modelRoles: { claude: { everyday: { model: 'claude-opus-5-5', effort: 'max' } } } }, async () => {
+    assert.deepEqual((await catalogOf([...FAKE, SONNET55]).askCatalog()).default, { model: 'claude-opus-5-5', effort: 'max' });
+  });
+  await withHome({}, async () => {
+    assert.deepEqual((await catalogOf([...FAKE, SONNET55]).askCatalog()).default, { model: 'claude-sonnet-5-5', effort: 'high' });
+  });
+});
+
+test('signed out + empty role: defaults.claude null, refusals.claude names the Everyday role, askEngine stays claude', async () => {
+  await withHome({}, async () => {
+    let warmed = 0;
+    // A ready Codex row: an engine flip would have somewhere to go.
+    const CODEX = { id: 'gpt-5.5', label: 'GPT-5.5', efforts: ['low', 'medium', 'high'], custom: false, hasEnv: false, engine: 'codex', harnesses: ['codex'] };
+    const cat = await catalogOf([...FAKE, SONNET55, CODEX], { codexAvailable: () => true, notInstalled: () => null,
+      warmAuth: async () => { warmed += 1; _setRoleAuthForTests('signed-out'); return 'signed-out'; } }).askCatalog();
+    assert.ok(cat.defaults.codex, 'Codex has a default');
+    assert.equal(warmed, 1, 'the sign-in is read before the pick');
+    assert.equal(cat.defaults.claude, null);
+    assert.equal(cat.default, null);
+    assert.equal(cat.askEngine, 'claude');
+    assert.equal(cat.refusals.claude.code, 'model-role-unset');
+    assert.equal(cat.refusals.claude.role, 'everyday');
+    assert.match(cat.refusals.claude.message, /Set the Everyday tasks role in Models › Jobs/);
+  });
+});
+
+test('a gemini chat with no role keeps the first gemini model', async () => {
+  const rows = [...FAKE, SONNET55, { id: 'gemini-x', label: 'Gemini X', efforts: ['low', 'medium'], custom: false, hasEnv: false, engine: 'gemini', harnesses: ['gemini'] },
+    { id: 'gemini-y', label: 'Gemini Y', efforts: ['low', 'medium'], custom: false, hasEnv: false, engine: 'gemini', harnesses: ['gemini'] }];
+  await withHome({}, async () => {
+    const cat = await catalogOf(rows, { geminiAvailable: () => true, notInstalled: () => null }).askCatalog();
+    assert.equal(cat.defaults.gemini.model, 'gemini-x');
+    assert.equal(cat.refusals, undefined);
+  });
 });
 
 test('validateModelEffort: widens to plugin models; effort must belong to the entry', async () => {
@@ -133,7 +185,7 @@ test('bound defaults use the real catalog: every predefined id is present, no pr
     assert.equal(typeof e.hasEnv, 'boolean');
   }
   assert.ok(!cat.models.some((m) => m.custom === 'project'), 'project entries never reach the project-less chat');
-  assert.deepEqual(cat.default, { model: ASK_LIMITS.defaultModel, effort: ASK_LIMITS.defaultEffort });
+  assert.deepEqual(cat.default, { model: 'claude-sonnet-5-5', effort: ASK_LIMITS.defaultEffort }, 'Worca\'s Everyday default');
   assert.equal((await validateModelEffort('claude-opus-5-5', 'high')).ok, true, 'the D8 initial choice validates');
 });
 
