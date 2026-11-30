@@ -473,8 +473,8 @@ test('press again restores the full table, Show order and the Ship line, and kee
   const p = page();
   const before = p.runsPart();
   const design = p.button('design');
-  design.focus();
   design.click();
+  design.focus();   // after the press: a press takes the focus to the narrowed line (R-po-2)
   assert.deepEqual(p.root.__roleFilter, { gid: 'feat_1', role: 'design' });
   assert.notDeepEqual(p.runsPart(), before);
   design.click();
@@ -546,8 +546,8 @@ test('page: a role with 0 runs shows the line alone, announced, with the table h
 test('narrowed survives a repaint: the filter, the button node and its focus', () => {
   const p = page();
   const design = p.button('design');
-  design.focus();
   design.click();
+  design.focus();   // after the press: a press takes the focus to the narrowed line (R-po-2)
   p.paint();
   p.paint({ plain: false });
   assert.equal(p.button('design'), design);
@@ -606,8 +606,8 @@ test('page: a role that is no longer listed clears the filter', () => {
 test('page: a lead answering after the first paint lists the asking role first, keeping the focus and the filter', () => {
   const p = page();
   const early = p.button('design');
-  early.focus();
   early.click();
+  early.focus();   // after the press: a press takes the focus to the narrowed line (R-po-2)
   p.paint({ lead: 'architect' });
   assert.deepEqual(p.buttons().map((b) => b.dataset.role), ['engineering', 'product', 'design', 'compliance']);
   assert.equal(p.button('engineering').getAttribute('aria-label'), 'Engineering, asks, 1 of 1 requirements built');
@@ -631,6 +631,381 @@ test('page: the layout switched off and on again binds the press once', () => {
   p.button('design').click();
   assert.deepEqual(p.pressed(), ['design'], 'one press, one toggle');
   assert.equal(p.root.querySelectorAll('.gpage-narrow').length, 1);
+});
+
+// ── a press brings the narrowed line into view (R-po-2) ──────────────────────────────────────────────────────────────
+// jsdom lays nothing out, so the geometry is stubbed: a window 768px high, the sticky bar over its top 57px and the chat
+// dock's clearance (96px unless the style says otherwise) under its bottom, so a line is in view between 57 and 672.
+const BAR = { top: 0, bottom: 57 };
+const OFF = { top: 2000, bottom: 2024 };
+const IN = { top: 300, bottom: 324 };
+const SMOOTH = { block: 'start', inline: 'nearest', behavior: 'smooth' };
+const JUMP = { ...SMOOTH, behavior: 'auto' };
+const NO_SCROLL_FOCUS = { preventScroll: true };
+const boxAt = (el, at) => {
+  el.getBoundingClientRect = () => { const { top, bottom } = at(); return { top, bottom, left: 0, right: 400, x: 0, y: top, width: 400, height: bottom - top }; };
+};
+
+/** Stubs the geometry and records every scrollIntoView call (on any element) and every focus() call on the line. */
+function geometry(root, { line = OFF } = {}) {
+  const win = root.ownerDocument.defaultView;
+  const wrap = root.querySelector('.gpage-narrow');
+  const node = root.querySelector('.gpage-narrow-line');
+  const bar = root.querySelector('.gpage-bar');
+  const g = { win, wrap, node, at: line, scrolls: [], focuses: [], log: [] };
+  Object.defineProperty(win, 'innerHeight', { configurable: true, writable: true, value: 768 });
+  boxAt(node, () => g.at);
+  if (bar) boxAt(bar, () => BAR);
+  win.Element.prototype.scrollIntoView = function (opts) { g.scrolls.push({ el: this, opts }); g.log.push('scroll'); };
+  node.focus = function (opts) { g.focuses.push(opts); g.log.push('focus'); win.HTMLElement.prototype.focus.call(this, opts); };
+  return g;
+}
+const reduceMotion = (win) => {
+  win.matchMedia = (query) => ({ matches: /\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/.test(query), media: query,
+    addEventListener() {}, removeEventListener() {} });
+};
+/** Records the options of every focus() call on `el`, and still focuses it. */
+function focusSpy(el) {
+  const calls = [];
+  const win = el.ownerDocument.defaultView;
+  el.focus = function (opts) { calls.push(opts); win.HTMLElement.prototype.focus.call(this, opts); };
+  return calls;
+}
+/** The narrowed line as the feature page holds it, without the page: `scroller` is the rect of a .group-screen-detail. */
+function narrowFixture({ line = OFF, bar = true, scroller = null } = {}) {
+  const doc = newDoc();
+  doc.body.innerHTML = '<button type="button" class="elsewhere">x</button><div class="gpage">'
+    + (bar ? '<div class="gpage-bar rd-bar"></div>' : '')
+    + '<div class="gpage-panel" data-tab="runs"><div class="gpage-narrow is-on">'
+    + '<span class="gpage-narrow-line" tabindex="-1" aria-live="polite">Design · 2 runs</span></div></div></div>';
+  const root = doc.querySelector('.gpage');
+  if (scroller) {
+    const pane = doc.createElement('div');
+    pane.className = 'group-screen-detail';
+    root.before(pane);
+    pane.append(root);
+    boxAt(pane, () => scroller);
+  }
+  const elsewhere = doc.querySelector('.elsewhere');
+  elsewhere.focus();
+  return { doc, root, elsewhere, ...geometry(root, { line }) };
+}
+async function reveal() {
+  const { revealNarrowLine } = await load();
+  assert.equal(typeof revealNarrowLine, 'function', 'overview-roles.mjs exports revealNarrowLine');
+  return revealNarrowLine;
+}
+/** Reveals a fresh fixture: what it returned, and how often it scrolled. */
+async function revealed(opts, before = () => {}) {
+  const run = await reveal();
+  const f = narrowFixture(opts);
+  before(f);
+  const got = run(f.root, f.win);
+  assert.equal(f.doc.activeElement, f.node, 'the focus is on the line');
+  return [got, f.scrolls.length];
+}
+
+test('revealNarrowLine: an off-screen line scrolls .gpage-narrow once with block start and smooth, then focuses the line', async () => {
+  const run = await reveal();
+  const f = narrowFixture();
+  assert.equal(run(f.root, f.win), 'scrolled');
+  assert.equal(f.scrolls.length, 1);
+  assert.equal(f.scrolls[0].el, f.wrap, 'the host is scrolled, so the list follows the line');
+  assert.deepEqual(f.scrolls[0].opts, SMOOTH);
+  assert.deepEqual(f.focuses, [NO_SCROLL_FOCUS]);
+  assert.deepEqual(f.log, ['scroll', 'focus'], 'the focus comes after the scroll');
+  assert.equal(f.doc.activeElement, f.node);
+});
+
+test('revealNarrowLine: a line above the bar (top < 57) is scrolled', async () => {
+  assert.deepEqual(await revealed({ line: { top: -400, bottom: -376 } }), ['scrolled', 1]);
+});
+
+test('revealNarrowLine: a line in view returns \'focused\', with no scroll and the focus on the line', async () => {
+  const run = await reveal();
+  const f = narrowFixture({ line: IN });
+  assert.equal(run(f.root, f.win), 'focused');
+  assert.equal(f.scrolls.length, 0);
+  assert.deepEqual(f.focuses, [NO_SCROLL_FOCUS]);
+  assert.equal(f.doc.activeElement, f.node);
+});
+
+test('revealNarrowLine: a line under the sticky bar counts as out', async () => {
+  assert.deepEqual(await revealed({ line: { top: 20, bottom: 44 } }), ['scrolled', 1]);
+});
+
+test('revealNarrowLine: a line under the dock counts as out', async () => {
+  assert.deepEqual(await revealed({ line: { top: 676, bottom: 700 } }), ['scrolled', 1]);
+  assert.deepEqual(await revealed({ line: { top: 636, bottom: 660 } }), ['focused', 0]);
+});
+
+test('revealNarrowLine: a line touching the bar or the dock\'s edge is in view; one pixel past is out', async () => {
+  assert.deepEqual(await revealed({ line: { top: 57, bottom: 81 } }), ['focused', 0]);
+  assert.deepEqual(await revealed({ line: { top: 648, bottom: 672 } }), ['focused', 0]);
+  assert.deepEqual(await revealed({ line: { top: 56, bottom: 80 } }), ['scrolled', 1]);
+  assert.deepEqual(await revealed({ line: { top: 649, bottom: 673 } }), ['scrolled', 1]);
+});
+
+test('revealNarrowLine: without a bar the visible area\'s top is the bound', async () => {
+  assert.deepEqual(await revealed({ bar: false, line: { top: 0, bottom: 24 } }), ['focused', 0]);
+  assert.deepEqual(await revealed({ bar: false, line: { top: -1, bottom: 23 } }), ['scrolled', 1]);
+});
+
+test('revealNarrowLine: the visible area is the .group-screen-detail scroller, clipped to the window', async () => {
+  const short = { top: 0, bottom: 500 };   // in view down to 500 - 96 = 404
+  assert.deepEqual(await revealed({ scroller: short, line: { top: 426, bottom: 450 } }), ['scrolled', 1], 'under the scroller\'s dock');
+  assert.deepEqual(await revealed({ scroller: short, line: IN }), ['focused', 0]);
+  assert.deepEqual(await revealed({ scroller: { top: 200, bottom: 768 }, bar: false, line: { top: 150, bottom: 174 } }), ['scrolled', 1],
+    'above the scroller');
+  assert.deepEqual(await revealed({ scroller: { top: -500, bottom: 2000 }, line: { top: 700, bottom: 724 } }), ['scrolled', 1],
+    'inside the scroller but under the window\'s dock');
+});
+
+test('revealNarrowLine: the dock clearance is --ask-dock-clearance when it parses as px, else 96', async () => {
+  const clearance = (value) => ({ root, win }) => {
+    const real = win.getComputedStyle.bind(win);
+    win.getComputedStyle = (el, ...rest) => (el === root
+      ? { getPropertyValue: (name) => (name === '--ask-dock-clearance' ? value : '') } : real(el, ...rest));
+  };
+  const line = { top: 576, bottom: 600 };   // in view with 96px, out with 200px (bound 568)
+  assert.deepEqual(await revealed({ line }, clearance('200px')), ['scrolled', 1]);
+  assert.deepEqual(await revealed({ line: { top: 700, bottom: 724 } }, clearance('0px')), ['focused', 0]);
+  for (const value of ['', 'calc(var(--x) + 4px)']) {
+    assert.deepEqual(await revealed({ line }, clearance(value)), ['focused', 0], `"${value}": 96, in`);
+    assert.deepEqual(await revealed({ line: { top: 676, bottom: 700 } }, clearance(value)), ['scrolled', 1], `"${value}": 96, out`);
+  }
+});
+
+test('revealNarrowLine: reduced motion scrolls with behavior \'auto\', not \'smooth\'', async () => {
+  const run = await reveal();
+  const f = narrowFixture();
+  reduceMotion(f.win);
+  assert.equal(run(f.root, f.win), 'scrolled');
+  assert.deepEqual(f.scrolls.map((s) => s.opts), [JUMP]);
+});
+
+test('revealNarrowLine: without matchMedia it is smooth; a throwing matchMedia is smooth', async () => {
+  const run = await reveal();
+  const none = narrowFixture();
+  none.win.matchMedia = undefined;
+  run(none.root, none.win);
+  assert.deepEqual(none.scrolls.map((s) => s.opts), [SMOOTH]);
+  const broken = narrowFixture();
+  broken.win.matchMedia = () => { throw new Error('no media queries'); };
+  assert.equal(run(broken.root, broken.win), 'scrolled');
+  assert.deepEqual(broken.scrolls.map((s) => s.opts), [SMOOTH]);
+});
+
+test('revealNarrowLine: geometry that throws counts as in view', async () => {
+  assert.deepEqual(await revealed({}, ({ node }) => { node.getBoundingClientRect = () => { throw new Error('no layout'); }; }),
+    ['focused', 0]);
+  assert.deepEqual(await revealed({}, ({ win }) => { win.getComputedStyle = () => { throw new Error('no styles'); }; }),
+    ['focused', 0]);
+});
+
+test('revealNarrowLine: a throwing scrollIntoView still focuses the line', async () => {
+  const run = await reveal();
+  const f = narrowFixture();
+  let tried = 0;
+  f.win.Element.prototype.scrollIntoView = () => { tried += 1; throw new Error('cannot scroll'); };
+  run(f.root, f.win);
+  assert.equal(tried, 1);
+  assert.deepEqual(f.focuses, [NO_SCROLL_FOCUS]);
+  assert.equal(f.doc.activeElement, f.node);
+});
+
+test('revealNarrowLine: no root, no window, or no line returns null and does nothing', async () => {
+  const run = await reveal();
+  const cases = {
+    'no root': (f) => run(null, f.win),
+    'no window': (f) => run(f.root, null),
+    'no line': (f) => { f.node.remove(); return run(f.root, f.win); },
+    'no host': (f) => { f.wrap.className = ''; return run(f.root, f.win); },
+    'not connected': (f) => { f.root.remove(); return run(f.root, f.win); },
+  };
+  for (const [name, call] of Object.entries(cases)) {
+    const f = narrowFixture();
+    assert.equal(call(f), null, name);
+    assert.deepEqual([f.scrolls.length, f.focuses.length], [0, 0], name);
+    assert.equal(f.doc.activeElement, f.elsewhere, `${name}: the focus is unchanged`);
+  }
+});
+
+// ── the page: where a press takes the person (R-po-2) ────────────────────────────────────────────────────────────────
+// Security's requirements sit in runs 1, 3 and 5.
+const SECURITY = { ledger: [{ id: 'R-sec-1', run: 1, built: true }, { id: 'R-po-1', run: 2, built: true },
+  { id: 'R-sec-2', run: 3, built: true }, { id: 'R-sec-3', run: 5, mark: 'wait' }],
+  owns: [['R-sec-1'], ['R-po-1'], ['R-sec-2'], [], ['R-sec-3']] };
+
+test('R-po-2 example: "Security" clicked with its line off-screen scrolls to "Security · 3 runs" and focuses it; with reduced motion it jumps', () => {
+  for (const [reduced, opts] of [[false, SMOOTH], [true, JUMP]]) {
+    const p = page(SECURITY);
+    const g = geometry(p.root);
+    if (reduced) reduceMotion(g.win);
+    p.button('security').click();
+    assert.equal(p.live().textContent, 'Security · 3 runs');
+    assert.equal(g.scrolls.length, 1, `reduced ${reduced}: one scroll`);
+    assert.equal(g.scrolls[0].el, g.wrap);
+    assert.deepEqual(g.scrolls[0].opts, opts, `reduced ${reduced}`);
+    assert.equal(p.doc.activeElement, p.live(), `reduced ${reduced}: the focus lands on the line`);
+    assert.equal(p.doc.activeElement.textContent, 'Security · 3 runs');
+  }
+});
+
+test('R-po-2: pressing a role whose line is off-screen calls scrollIntoView once and focuses "Design · 2 runs"', () => {
+  const p = page();
+  const g = geometry(p.root);
+  p.button('design').click();
+  assert.equal(g.scrolls.length, 1);
+  assert.equal(g.scrolls[0].el, p.q('.gpage-narrow'));
+  assert.deepEqual(g.scrolls[0].opts, SMOOTH);
+  assert.deepEqual(g.focuses, [NO_SCROLL_FOCUS]);
+  assert.equal(p.doc.activeElement, p.live());
+  assert.ok(p.doc.activeElement.classList.contains('gpage-narrow-line'));
+  assert.equal(p.doc.activeElement.textContent, DESIGN_LINE);
+  assert.equal(p.doc.activeElement.getAttribute('tabindex'), '-1');
+  assert.equal(p.doc.activeElement.getAttribute('aria-live'), 'polite');
+  assert.equal(p.live().nextElementSibling, p.showAll(), 'Tab from the line reaches Show all');
+});
+
+test('page: the line already in view: no scroll, the focus moves to the line', () => {
+  const p = page();
+  const g = geometry(p.root, { line: IN });
+  const design = p.button('design');
+  design.focus();
+  design.click();
+  assert.equal(g.scrolls.length, 0);
+  assert.deepEqual(g.focuses, [NO_SCROLL_FOCUS]);
+  assert.equal(p.doc.activeElement, p.live());
+  assert.equal(p.doc.activeElement.textContent, DESIGN_LINE);
+});
+
+test('page: a line under the sticky bar counts as out', () => {
+  const p = page();
+  const g = geometry(p.root, { line: { top: 20, bottom: 44 } });
+  p.button('design').click();
+  assert.equal(g.scrolls.length, 1);
+  assert.equal(p.doc.activeElement, p.live());
+});
+
+test('page: a line under the dock counts as out', () => {
+  const p = page();
+  const g = geometry(p.root, { line: { top: 676, bottom: 700 } });
+  p.button('design').click();
+  assert.equal(g.scrolls.length, 1);
+  assert.equal(p.doc.activeElement, p.live());
+});
+
+test('page: clearing by a second press or by Show all calls scrollIntoView 0 times and focuses with preventScroll', () => {
+  const p = page();
+  const g = geometry(p.root);
+  const design = p.button('design');
+  const onButton = focusSpy(design);
+  const pressRevealing = () => {
+    const b = p.button('design');
+    b.focus();   // as a real click does
+    b.click();
+    assert.equal(g.scrolls.length, 1, 'the fixture: the press scrolls to the line');
+    assert.equal(p.doc.activeElement, p.live());
+    g.scrolls.length = 0;
+    g.focuses.length = 0;
+    onButton.length = 0;
+  };
+  // A second press on the pressed role: the focus stays on the button.
+  pressRevealing();
+  design.focus();
+  design.click();
+  assert.deepEqual(p.pressed(), []);
+  assert.equal(g.scrolls.length, 0, 'second press');
+  assert.equal(g.focuses.length, 0, 'second press: nothing moves the focus to the emptied line');
+  assert.equal(p.doc.activeElement, design);
+  // Show all gives the focus back to the role button, without scrolling to it.
+  pressRevealing();
+  p.showAll().focus();
+  p.showAll().click();
+  assert.deepEqual(p.pressed(), []);
+  assert.equal(g.scrolls.length, 0, 'Show all');
+  assert.deepEqual(onButton, [NO_SCROLL_FOCUS]);
+  assert.equal(p.doc.activeElement, design);
+  // Another feature.
+  pressRevealing();
+  p.paint({ gid: 'feat_2' });
+  assert.deepEqual(p.pressed(), []);
+  assert.equal(g.scrolls.length, 0, 'another feature');
+  // A role that is gone.
+  p.paint({ gid: 'feat_1' });
+  pressRevealing();
+  p.paint({ ledger: LEDGER.filter((e) => !e.id.startsWith('R-ux-')) });
+  assert.deepEqual(p.pressed(), []);
+  assert.equal(g.scrolls.length, 0, 'a role that is gone');
+});
+
+test('page: reduced motion: the press scrolls with behavior \'auto\'', () => {
+  const p = page();
+  const g = geometry(p.root);
+  reduceMotion(g.win);
+  p.button('design').click();
+  assert.deepEqual(g.scrolls.map((s) => s.opts), [JUMP]);
+  assert.notEqual(g.scrolls[0].opts.behavior, 'smooth');
+});
+
+test('page: a repaint while the line has the focus does not scroll and keeps the focus on the line', () => {
+  const p = page();
+  const g = geometry(p.root);
+  p.button('design').click();
+  const line = p.live();
+  assert.equal(g.scrolls.length, 1, 'the fixture: the press scrolls to the line');
+  assert.equal(p.doc.activeElement, line);
+  for (const next of [{}, { plain: false }, { runs: ALL_DONE }]) {
+    p.paint(next);
+    assert.equal(g.scrolls.length, 1, `${JSON.stringify(next)}: no further scroll`);
+    assert.equal(p.live(), line, 'the same node');
+    assert.equal(p.doc.activeElement, line, `${JSON.stringify(next)}: still focused`);
+  }
+  p.paint({ tab: 'requirements' });
+  p.paint({ tab: 'runs' });
+  assert.equal(g.scrolls.length, 1, 'a tab switch does not scroll');
+});
+
+test('page: a card rebuild refocuses the role button with preventScroll', () => {
+  const p = page();
+  const old = p.button('design');
+  old.focus();
+  const win = p.doc.defaultView;
+  const calls = [];
+  win.HTMLButtonElement.prototype.focus = function (opts) { calls.push([this, opts]); win.HTMLElement.prototype.focus.call(this, opts); };
+  p.paint({ runs: ALL_DONE });   // a run finishes: the roles are rebuilt
+  const next = p.button('design');
+  assert.notEqual(next, old, 'the fixture: the button was rebuilt');
+  assert.equal(p.doc.activeElement, next);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], next);
+  assert.deepEqual(calls[0][1], NO_SCROLL_FOCUS);
+});
+
+test('page: switching roles while the line is in view does not scroll', () => {
+  const p = page();
+  const g = geometry(p.root);
+  p.button('design').click();
+  assert.equal(g.scrolls.length, 1, 'the fixture: the first press scrolls to the line');
+  g.at = IN;
+  const product = p.button('product');
+  product.focus();
+  product.click();
+  assert.equal(g.scrolls.length, 1, 'no further scroll');
+  assert.equal(p.live().textContent, 'Product · 2 runs');
+  assert.equal(p.doc.activeElement, p.live());
+  assert.deepEqual(g.focuses.at(-1), NO_SCROLL_FOCUS);
+});
+
+test('page: a role with 0 runs off-screen is revealed too', () => {
+  const p = page();
+  const g = geometry(p.root);
+  p.button('compliance').click();
+  assert.equal(g.scrolls.length, 1);
+  assert.equal(g.scrolls[0].el, p.q('.gpage-narrow'));
+  assert.equal(p.doc.activeElement, p.live());
+  assert.equal(p.doc.activeElement.textContent, 'Compliance · 0 runs');
 });
 
 // ── the styles ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -782,6 +1157,13 @@ test('css: the narrowed line takes no space unless it is on, and is never hidden
   const on = declsFor('.gpage-narrow.is-on');
   assert.equal(valueOf(on, 'background') || valueOf(on, 'background-color'), 'var(--field)');
   assert.equal(valueOf(on, 'border-radius'), 'var(--r-ctrl)');
+});
+
+test('css: the narrowed list keeps clear of the sticky bar and the line shows the row ring', () => {
+  assert.equal(valueOf(declsFor('.gpage-narrow'), 'scroll-margin-top'), '69px', 'the Ship card\'s value');
+  const ring = declsFor('.gpage-narrow-line:focus-visible');
+  assert.equal(valueOf(ring, 'outline'), '2px solid var(--ink)');
+  assert.equal(valueOf(ring, 'outline-offset'), '-2px');
 });
 
 test('css: the new rules use tokens only: no raw colour, no animation, the control radius, no pill', () => {

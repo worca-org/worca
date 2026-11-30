@@ -19,7 +19,7 @@ import { renderFeatureCost } from './shape/feature-cost.mjs';
 import { paintStopList, openStopKey } from './shape/stop-list.mjs';
 import { paintNextMain } from './shape/next-step-main.mjs';
 import { OVERVIEW_LABELS, overviewCardModel, paintOverviewCard } from './shape/overview-card.mjs';
-import { narrowedRunsOf, narrowLine, paintRolePressed } from './shape/overview-roles.mjs';
+import { narrowedRunsOf, narrowLine, paintRolePressed, revealNarrowLine } from './shape/overview-roles.mjs';
 import { verifierRunRow, fixCause } from './shape/verifier-mark.mjs';
 import { verifierRunRowOf, fixCauseText, VERIFIER_WHY } from '../../src/shared/shape/verifier.mjs';
 
@@ -318,12 +318,13 @@ function syncNarrow(root, on) {
     wrap = el(doc, 'div', 'gpage-narrow');
     const line = el(doc, 'span', 'gpage-narrow-line');
     line.setAttribute('aria-live', 'polite');
+    line.setAttribute('tabindex', '-1');   // R-po-2: a press moves the focus here (revealNarrowLine)
     wrap.append(line);
     wrap.addEventListener('click', (e) => {
       if (!e.target.closest('.gpage-narrow-all') || !root.__roleFilter) return;
       const { role } = root.__roleFilter;
       setRoleFilter(root, null);
-      [...root.querySelectorAll('.gpage-card > .gpage-labels button.ov-role')].find((b) => b.dataset.role === role)?.focus();
+      [...root.querySelectorAll('.gpage-card > .gpage-labels button.ov-role')].find((b) => b.dataset.role === role)?.focus({ preventScroll: true });
     });
   }
   if (runsHost.previousElementSibling !== wrap) runsHost.before(wrap);
@@ -339,7 +340,9 @@ function bindRolePress(root, card) {
     const b = e.target.closest('button.ov-role');
     if (!b || !card.contains(b) || !root.__runsPart) return;
     const f = root.__roleFilter;
-    setRoleFilter(root, f && f.role === b.dataset.role ? null : b.dataset.role);
+    const next = f && f.role === b.dataset.role ? null : b.dataset.role;
+    setRoleFilter(root, next);
+    if (next) revealNarrowLine(root, root.ownerDocument.defaultView);   // R-po-2: only a press that narrows moves the page
   });
 }
 

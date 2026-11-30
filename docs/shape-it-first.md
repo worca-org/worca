@@ -1039,7 +1039,9 @@ A feature started without a chat has no feature card, so both texts say to answe
   Ship line is hidden, the open stops stay, and each run row reads that role's ids and one word ("R-ux-1, R-ux-2 · built",
   "R-ux-3 · building"; plain wording "2 requirements · built"). A role with no run reads "Compliance · 0 runs" and no
   table. Pressing it again, or Show all, brings the whole table back; the filter is not in the address and a return to
-  the page starts with none. "Where the work is" has three rows: the
+  the page starts with none. A press that narrows moves the focus to that line and scrolls the narrowed runs into view
+  when the line is out of view; nothing scrolls when it is already in view or when the filter clears, and with reduced
+  motion the page jumps instead of gliding. "Where the work is" has three rows: the
   feature's branch ("3 of 5 runs are in it", "All 5 runs are in it", or, before any run finished, the branch the feature
   started from with "Nothing is in it yet"), the Pull request ("Opens at Ship", "Opens after your 2 marks", "#12 is open"
   or "#12 to #14 are open", each number a link to its PR; after Ship with no open PR the row stays with no state words),

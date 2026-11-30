@@ -1,7 +1,7 @@
 // ui/public/shape/overview-roles.mjs — the Overview card's Requirements row (Shaper slice 6, R-ux-2): one button per
 // role that holds a requirement, plus the asking role, each with a status dot, the role's icon, its name, exactly one
 // badge and "{b} of {m}". Pressing a role narrows the runs table to the runs that build its requirements
-// (group-page.mjs). Every badge, dot, count and run word comes from here; the card and the page only paint them.
+// (group-page.mjs) and brings its narrowed line into view (revealNarrowLine). Every badge, dot, count and run word comes from here; the card and the page only paint them.
 // The roles and their names are the Requirements tab's (feature-view.mjs ledgerEntries), so `ux` reads "Design".
 import { ledgerEntries, markOpen } from './feature-view.mjs';
 import { runStatus } from '../../../src/shared/shape/run-status.mjs';
@@ -83,6 +83,44 @@ export function narrowedRunsOf(feature, roleKey, { plain = false } = {}) {
 
 /** The narrowed line: "Design · 2 runs", "Design · 1 run". */
 export const narrowLine = (label, n) => `${label} · ${plural(n, 'run')}`;
+
+const DOCK_CLEARANCE = 96;   // --ask-dock-clearance (shell/self-hosted.css) when the style holds no px value
+
+function reducedMotion(win) {
+  try { return typeof win.matchMedia === 'function' && !!win.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
+}
+
+/** R-po-2: whether the line shows between the sticky bar and the chat dock, inside the page's scroller and the window.
+ *  Geometry that cannot be read counts as in view. */
+function lineInView(root, line, win) {
+  try {
+    const r = line.getBoundingClientRect();
+    const pane = root.closest('.group-screen-detail')?.getBoundingClientRect();
+    const top = Math.max(pane ? pane.top : 0, 0);
+    const bottom = Math.min(pane ? pane.bottom : win.innerHeight, win.innerHeight);
+    const bar = root.querySelector('.gpage-bar')?.getBoundingClientRect();
+    const raw = String(win.getComputedStyle(root).getPropertyValue('--ask-dock-clearance') || '').trim();
+    const clearance = /^-?\d+(?:\.\d+)?px$/.test(raw) ? parseFloat(raw) : DOCK_CLEARANCE;
+    return r.top >= (bar ? bar.bottom : top) && r.bottom <= bottom - clearance;
+  } catch { return true; }
+}
+
+/** R-po-2: after a press that narrows, bring the narrowed line into view (scrolling its host, so the list follows) only
+ *  when it is out of view, then move the focus to it without scrolling. Returns 'scrolled', 'focused' or null when
+ *  there is no line. Never throws. */
+export function revealNarrowLine(root, win) {
+  if (!root || !win) return null;
+  const wrap = root.querySelector('.gpage-narrow');
+  const line = wrap?.querySelector('.gpage-narrow-line');
+  if (!line || !line.isConnected) return null;
+  let got = 'focused';
+  if (!lineInView(root, line, win)) {
+    got = 'scrolled';
+    try { wrap.scrollIntoView({ block: 'start', inline: 'nearest', behavior: reducedMotion(win) ? 'auto' : 'smooth' }); } catch { /* the focus still moves */ }
+  }
+  try { line.focus({ preventScroll: true }); } catch { /* nothing to focus */ }
+  return got;
+}
 
 /** The Requirements row's buttons (D13, D14): dot, icon, name, the one badge chip and "{b} of {m}". */
 export function renderOverviewRoles(doc, roles) {

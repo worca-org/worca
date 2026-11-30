@@ -111,7 +111,7 @@ function paintRoles(host, roles) {
   const a = host.ownerDocument.activeElement;
   const had = a && host.contains(a) && a.matches('button.ov-role') ? a.dataset.role : null;
   host.replaceChildren(...(roles.length ? [renderOverviewRoles(host.ownerDocument, roles)] : []));
-  if (had) [...host.querySelectorAll('button.ov-role')].find((b) => b.dataset.role === had)?.focus();
+  if (had) [...host.querySelectorAll('button.ov-role')].find((b) => b.dataset.role === had)?.focus({ preventScroll: true });
 }
 
 const setAttr = (node, name, value) => { if (node.getAttribute(name) !== value) node.setAttribute(name, value); };
