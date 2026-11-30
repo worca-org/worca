@@ -205,16 +205,18 @@ File paths and web links in answers, and the assistant's own tab tools, open in 
 ## Memory
 
 Say "remember …" or state a lasting preference, and Ask saves it to Worca's memory. Global memory is for how you
-work. Project memory is for facts about one repository. Pipeline agents load the same memory. You can view, edit,
-delete or restore it on Settings › **Memory** and on a project's **Memory** tab. More in [Memory](memory.md).
+work. Project memory is for facts about one repository. Pipeline agents load the same memory. You can view, edit or
+delete a note, and restore an earlier snapshot of the notes, on Settings › **Memory** and on a project's **Memory**
+tab. More in [Memory](memory.md).
 
 - A run loads memory as it was when the run started, and a resume loads that same set. Each step records which set
   it loaded (a sha256 in the step record; the files are in the run's `memory.json`).
-- Pipeline agents never change memory themselves. A note they write waits under **Proposed by runs** on the Memory
-  page (or `worca memory proposals`) until you approve or reject it.
+- A pipeline agent writes its notes into memory itself, after each step of the run. A run in a sandbox (Docker or
+  E2B) proposes them instead: they wait under **Waiting for approval** on the Memory page (or
+  `worca memory proposals`) until you approve or reject them.
 - A note with `roles: reviewer` (agent keys, comma-separated; `ask` is the chat) loads only into those agents.
 - **Run without memory** on the New run page (`--no-memory`, or `noMemory: true` in `POST /api/run`) starts a run
-  that loads none, to compare runs with and without it.
+  that loads none and writes none, to compare runs with and without it.
 - Pipeline agents on Claude load only the project's own Claude Code settings, not your `~/.claude` hooks, plugins or
   skills. The project setting **Runs load my Claude Code setup** brings them back.
 

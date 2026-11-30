@@ -155,7 +155,12 @@ test('a folder-manifest.json the agent forges mid-run never puts a file from out
 test('POSIX: an agent that swaps its copy folder (or repos/) for a link never gets the link target\'s files into changes.patch, changes.json or a later node; the target is never written or emptied', { skip: process.platform === 'win32' }, async () => {
   const snap = (d) => readdirSync(d, { recursive: true }).map(String).sort()
     .map((r) => [r, lstatSync(join(d, r)).isFile() ? readFileSync(join(d, r), 'utf8') : null]);
-  const plant = (d) => { mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'secret.txt'), 'CANARY-SECRET\n'); writeFileSync(join(d, 'notes.txt'), 'CANARY-SECRET\n'); };
+  // The target holds a rules copy too: C9's put-back must neither unlink its note nor write the frozen set through the link.
+  const plant = (d) => {
+    mkdirSync(join(d, '.claude', 'rules', 'worca'), { recursive: true });
+    writeFileSync(join(d, 'secret.txt'), 'CANARY-SECRET\n'); writeFileSync(join(d, 'notes.txt'), 'CANARY-SECRET\n');
+    writeFileSync(join(d, '.claude', 'rules', 'worca', 'mine.md'), 'keep\n');
+  };
   for (const when of ['producer', 'verifier']) for (const shape of ['cwd', 'repos']) {
     const label = `${when}/${shape}`;
     const canary = mkdtempSync(join(tmpdir(), 'worca-folder-canary-')); dirs.push(canary);
@@ -167,7 +172,7 @@ test('POSIX: an agent that swaps its copy folder (or repos/) for a link never ge
       plant(shape === 'cwd' ? canary : join(canary, basename(orch.runCwd)));
       before = snap(canary);
       renameSync(at, `${at}-moved`); symlinkSync(canary, at);
-      // a memory write in the same execution: its sync refreshes the rules copy, which lives in the cwd
+      // a memory write in the same execution: its sync puts the rules copy back (C9), which lives in the cwd
       mkdirSync(join(ctx.memoryMount, 'project'), { recursive: true });
       writeFileSync(join(ctx.memoryMount, 'project', `lesson-${when}-${shape}.md`), 'Run the suite first.\n');
     };

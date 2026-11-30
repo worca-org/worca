@@ -58,3 +58,38 @@ test('one recorded run, three surfaces, one status line', { timeout: 300000 }, a
     assert.equal((await tools.call('get_run', { id })).statusLine, ui, "Ask Worca's get_run");
   }
 });
+
+test('an unread store mark reads PR status unknown; no mark reads Ready to ship', async (t) => {
+  const { listAllPipelines, persistPrState } = await import('../src/core/artifacts.mjs');
+  const { runStatusLine } = await import('../src/core/run-status.mjs');
+  const { markUnread, prStatusKey, writePrStatus } = await import('../src/core/pr-status-cache.mjs');
+  const { createAskTools } = await import('../src/core/ask/tools.mjs');
+  const { defaultToolDeps } = await import('../src/core/ask/tool-deps.mjs');
+  const { seedPipeline, seedWorkspacePipeline } = await import('./helpers/db-seed.mjs');
+  const tools = createAskTools(defaultToolDeps({ threadId: null }));
+  const projectDir = gitDir('runstatus-unread');
+  dirs.push(projectDir);
+  t.after(() => rm(projectDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  const feature = 'worca-cc/unread';
+  const { id } = await seedPipeline(projectDir, { title: 'Unread', status: 'done', endReached: true, branch: { source: 'main', feature, branchKept: true } });
+  // The path the server's list reads the branch under: the marks are keyed by it.
+  const listed = (await listAllPipelines()).find((r) => r.id === id);
+  const key = prStatusKey({ projectDir: listed.projectDir, head: feature });
+  assert.equal(runStatusLine(id), 'Ready to ship');
+  await markUnread(key);
+  assert.equal(runStatusLine(id), 'PR status unknown');
+  assert.equal(cliStateLine(id), 'PR status unknown', 'worca runs ID');
+  assert.equal((await tools.call('get_run', { id })).statusLine, 'PR status unknown', "Ask Worca's get_run");
+  persistPrState(id, { url: 'https://github.com/acme/app/pull/13', number: 13, state: 'OPEN' });
+  assert.equal(runStatusLine(id), 'In review · PR #13', 'a recorded PR wins');
+  await writePrStatus(key, { checkedAt: Date.now(), live: null, closed: null });
+
+  // A workspace run: each member's mark counts.
+  const members = ['api', 'web'].map((n, i) => ({ projectKey: `${n}-0000000${i + 1}`, projectDir: join(projectDir, n), projectName: n }));
+  const branches = Object.fromEntries(members.map((m) => [m.projectKey, { source: 'main', feature: `worca-cc/ws-${m.projectName}`, branchKept: true }]));
+  const ws = await seedWorkspacePipeline(projectDir, 'wks-unread-00000001', { title: 'WS', status: 'done', endReached: true, projects: members,
+    projectKeys: members.map((m) => m.projectKey), branches, branch: { ...branches['api-00000001'] } }, members);
+  assert.equal(runStatusLine(ws.id), 'Ready to ship');
+  await markUnread(prStatusKey({ projectDir: members[1].projectDir, head: 'worca-cc/ws-web' }));
+  assert.equal(runStatusLine(ws.id), 'PR status unknown');
+});

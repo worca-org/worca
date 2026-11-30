@@ -16,7 +16,9 @@ const helper = (engine, key, label, role, extra) => Object.freeze({
 
 /** Helper jobs with a model of their own, per harness. settingId is today's row id (`utilityId`,
  *  engine-settings-view.mjs:24, e.g. 'models.claude.utility.agentGen', 'models.claude.memoryDefrag').
- *  { key, label, settingId, role: 'deep'|'everyday'|'quick'|null, modelOnly?: true, flag?: string } */
+ *  { key, label, settingId, role: 'deep'|'everyday'|'quick'|null, modelOnly?: true, flag?: string, offLabel?: string }
+ *  offLabel: the name read where the job is listed while its `flag` is off (a saved pick's use); only
+ *  src/core/model-uses.mjs helperLabel reads it. */
 export const HELPER_JOBS = Object.freeze({
   claude: Object.freeze([
     helper('claude', 'title', 'Titles', 'quick', { modelOnly: true }),
@@ -26,7 +28,7 @@ export const HELPER_JOBS = Object.freeze({
     helper('claude', 'agentGen', 'Agent generation', 'everyday'),
     helper('claude', 'naming', 'Run naming', 'quick', { flag: 'smartRunNaming' }),
     helper('claude', 'commandSummary', 'Command summaries', 'quick', { flag: 'commandSummaries' }),
-    helper('claude', 'guide', 'Guide', 'quick', { flag: 'shaperSmallRuns' }),
+    helper('claude', 'guide', 'Refiner', 'quick', { flag: 'shaperSmallRuns', offLabel: 'Guide' }),
     helper('claude', 'secondOpinion', 'Second-opinion reviewer', null),
     helper('claude', 'requirementsInterview', 'Requirements interview', 'everyday', { flag: 'requirements' }),
   ]),

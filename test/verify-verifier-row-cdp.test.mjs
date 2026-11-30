@@ -70,3 +70,16 @@ test('it runs sandboxed: a temp HOME and WORCA_HOME, the mock engine and the fla
     ['the Verifier\'s gaps stop', /n_verify|asking/],
   ]), []);
 });
+
+test('it proves the grey shield of a finished round with gaps by its colour, the outcome word and the fix run row\'s cause', () => {
+  assert.deepEqual(missingFrom(source(), [
+    ['the grey tone in TONE_PROBE', /TONE_PROBE\s*=\s*\{[^}]*\bother\b/],
+    ['the grey probe\'s token', /var\(--ink-3\)/],
+    ['the outcome word', /fixed by run|shipped with a reason/],
+    ['the fix run row\'s cause', /run-member-cause/],
+    ['a stored cause in the seed', /\bcause\s*:/],
+    ['the cause\'s words', /fix from the Verifier\\?'s round/],
+    ['a plain-wording lead', /\/api\/answerer/],
+    ['the screen w6-progress stills', /F-progress-/],
+  ]), []);
+});

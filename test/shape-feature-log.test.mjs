@@ -306,3 +306,40 @@ test('s17: buildDecisionLog logs a Later note, and an accepted one only with not
     [[null, [], 'verify'], [null, [], 'verify']], 'a receipt row, with no note text in a detail');
   assert.doesNotMatch(JSON.stringify(full), /<img|40 s/);
 });
+
+// ── The story's counts on the care row (R-po-6): after Start, the Effort row is the receipt the feature card shows ──
+const STORY_ORIGIN = ["Effort **lean** · Worca's pick **thorough**."];
+const EFFORT_TEXT = 'Effort: Lean · your choice · Worca recommended Thorough';
+const storyPart = (id, by = 'refiner', text = 'A weekly digest.') => ({ id, text, by });
+const record = (parts, removed = []) => ({ revision: 1, size: 'medium', register: 'technical', parts, removed });
+/** 4 parts, 1 changed by the person, 1 removed. */
+const EDITED_STORY = record([storyPart('who', 'person'), storyPart('what'), storyPart('trigger')], [{ id: 'done', by: 'person' }]);
+const KEPT_STORY = record([storyPart('who'), storyPart('what'), storyPart('trigger'), storyPart('done')]);
+const careRow = (input) => buildDecisionLog({ origin: STORY_ORIGIN, oneCard: true, effort: true, ...input }).find((r) => r.key === 'care');
+
+test('R-po-6: buildDecisionLog with effort and a story: the care row reads the Effort line, then the counts', () => {
+  assert.equal(careRow({ story: EDITED_STORY }).text, `${EFFORT_TEXT} · Story: 3 parts, 1 changed by you, 1 open`);
+  assert.equal(careRow({ story: KEPT_STORY }).text, `${EFFORT_TEXT} · Story: 4 parts`);
+});
+
+test('R-po-6: the care row with no story, an unreadable story, or effort off returns today\'s text', () => {
+  const today = buildDecisionLog({ origin: STORY_ORIGIN, oneCard: true, effort: true });
+  assert.deepEqual(today.map((r) => r.text), [EFFORT_TEXT], 'fixture');
+  for (const story of [null, {}]) {
+    assert.deepEqual(buildDecisionLog({ origin: STORY_ORIGIN, oneCard: true, effort: true, story }), today, JSON.stringify(story));
+  }
+  assert.deepEqual(buildDecisionLog({ origin: STORY_ORIGIN, oneCard: true, story: EDITED_STORY }),
+    buildDecisionLog({ origin: STORY_ORIGIN, oneCard: true }), 'effort off');
+});
+
+test('R-po-6: an Away-mode Start keeps "by Away mode" last, after the story\'s counts', () => {
+  const origin = ["Effort **lean** · Worca's pick **thorough** by night-mode."];
+  assert.equal(careRow({ origin, story: KEPT_STORY }).text, `${EFFORT_TEXT} · Story: 4 parts · by Away mode`);
+});
+
+test('R-po-6: the care row holds counts only: a part whose text is the img markup never reaches the row', () => {
+  const row = careRow({ story: record([storyPart('who', 'person', '<img src=x onerror=alert(1)>')]) });
+  assert.equal(row.text, `${EFFORT_TEXT} · Story: 1 part, 1 changed by you`);
+  assert.doesNotMatch(row.text, /onerror|<img/);
+  assert.deepEqual(row.detail, []);
+});

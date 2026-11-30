@@ -428,10 +428,11 @@ with Show all takes Show order's place, each row reads the role's ids and one wo
 stops stay. Pressing it again or Show all restores the table; another role switches in one step. A role with 0 runs shows
 the line alone ("Compliance · 0 runs") and no table. The filter is page state, never in the address. The Verifier row stays out of a narrowed table, and Show all brings it back.
 
-Rules: a row-first grid of 2 columns, 1 when the card is 520px or narrower; rows divided by one `--line` (none above the
+Rules: a row-first grid of 2 columns, 1 when the card is 648px or narrower; rows divided by one `--line` (none above the
 first row of a column, none on the pressed row); each role is the shared Row button (`.row-btn`: transparent, `--hover`
-on hover, its corner and focus ring), `--field` when pressed, where its badge takes `--panel`; the name is cut with "…",
-the badge and the count never wrap. No new colour,
+on hover, its corner and focus ring), `--field` when pressed, where its badge takes `--panel`; the name is a fixed
+`--ov-role-name` column, so the badges of a column share one left edge, and is cut with "…"; the badge never shrinks or
+wraps; in two columns only the count may be cut with "…", its title keeping it in full. No new colour,
 no motion, no theme rule. Keyboard: each role is a button (Tab, Enter or Space); Show all moves the focus to the role it
 cleared. Screen readers: each button reads "Design, building, 1 of 3 requirements built" with `aria-pressed`; the narrowed
 line is a polite live region that announces each narrowing, the 0 runs line too; clearing announces nothing, and the
@@ -439,11 +440,11 @@ pressed state and the focus carry it.
 
 | Part | Class | Means |
 |---|---|---|
-| grid | `.ov-roles` | the roles, 2 columns, 1 on a card 520px or narrower |
+| grid | `.ov-roles` | the roles, 2 columns, 1 on a card 648px or narrower (a 598px content width) |
 | role | `.ov-role` | one role button (with `.row-btn`), `aria-pressed`, named in full |
-| name | `.ov-role-name` | the role's name, cut with "…" |
+| name | `.ov-role-name` | the role's name, a fixed `--ov-role-name` column (6.4em) that never shrinks, cut with "…" |
 | badge | `.badge` | the one neutral chip; no badge rule of its own |
-| count | `.ov-role-count` | "{b} of {m}" at the right |
+| count | `.ov-role-count` | "{b} of {m}" at the right, the only part that shrinks (cut with "…", full text in its title) |
 | narrowed host | `.gpage-narrow` | right before the runs table; no box until `.is-on` (a `--field` band) |
 | narrowed line | `.gpage-narrow-line` | the polite live region: "Design · 2 runs", empty when nothing is narrowed |
 | show all | `.gpage-narrow-all` | the quiet `btn btn-sm btn-quiet` that clears the filter, only while narrowed |
@@ -551,8 +552,10 @@ paused or is stopped (or failed), never for gaps, clean or accepted, never in a 
 counted in the runs done.
 The state is never told by colour alone: the row's word always names it (`checking`, `waiting for you`, `paused`,
 `failed`, `stopped`; on the Runs list `1 gap`, `passed`). The mark is `aria-hidden` unless the word lacks the state (a
-Runs list round that says only `1 gap` while it waits is `role=img`, named "Needs you"); a gaps round, a finished check
-whose gaps were answered, reads done, so its mark is hidden and its word keeps plain ink. In the Runs list's select mode
+Runs list round that says only `1 gap` while it waits is `role=img`, named "Needs you"); a finished round with gaps
+reads grey on a feature started with the flag (`checkRowTone`, also once its gaps were shipped), and its word says what
+happened to them (`2 gaps · 1 fixed by run 22, 1 shipped with a reason`), so its mark is hidden and its word keeps plain
+ink. A green shield sits only beside `passed`. In the Runs list's select mode
 the mark stays visible, and the check row itself is not selectable. At 360px the mark keeps the dot's grid cell and
 nothing scrolls sideways.
 Tokens: the status dot's own `--green`, `--peach`, `--amber`, `--red` (the failed dot) and grey `--ink-3`, which are
@@ -562,11 +565,12 @@ ground: the check row has no background of its own.
 | Part | Class | Means |
 |---|---|---|
 | mark | `.vmark` | the shield in the mark column, a 16px box on the dot's cell and centre |
-| done | `.vmark[data-tone="done"]` | `--green`: the Verifier run finished, passed or gaps (a gaps round's word still says `1 gap`) |
+| done | `.vmark[data-tone="done"]` | `--green`: passed with no gaps, or a finished round with gaps on a feature started without the flag (its word still says `1 gap`) |
 | checking | `.vmark[data-tone="checking"]` | `--peach`: the Verifier checks, static |
 | waiting | `.vmark[data-tone="waiting"]` | `--amber`: the round whose gaps wait for an answer |
 | failed | `.vmark[data-tone="failed"]` | `--red`: the Verifier run itself failed |
-| other | `.vmark[data-tone="other"]` | `--ink-3`: paused or stopped; a paused Verifier is stopped until resumed |
+| other | `.vmark[data-tone="other"]` | `--ink-3`: paused or stopped (a paused Verifier is stopped until resumed); a finished round with gaps, or with no record kept (`finished`), on a feature started with the flag |
+| cause | `.run-member-cause` | a fix run's cause after its title (`fixCause`), `--ink-2` at `--fs-meta`, one line cut with an ellipsis, its full text as its tooltip |
 
 ### Gap question
 The Verifier's question when a round finds gaps: one question per gap, before any run is added. The module is
@@ -751,6 +755,61 @@ native. The transcript never scrolls sideways: long words wrap, and a wide table
 Jump to latest sits in that band, right above the dock, and the transcript's bottom clearance includes it, so nothing reads under
 the composer. A row rises in (`data-ask-enter`) only the first time the page shows it, in any chat; the card inside it
 never rises on its own. No part of a chat card is a pill; inner corners stay at or under the card's 8px.
+### Chat moments
+The Chat page's conversation has a moment track (`ui/public/chat/moments.mjs`, `ui/public/chat/chat-moments.css`): a
+stack of ticks at the left edge of the conversation, one tick per message the person sent, that shows where each
+message is and jumps to it. A moment is one turn: a sent message and everything up to the next one (the reply, the
+cards, the event turn a card button starts and its reply). Moments are read from the chat's saved rows and nothing new
+is stored, so an old chat has them and a reload shows the same ones.
+The track is `.chat-moments`, a `role="group"` named "Chat moments" and a child of `.chat-convo`: 10px from its left
+edge, from the transcript's top to the dock's top. It stays put while the transcript scrolls, and a wheel over it
+scrolls the transcript. `.chat-moments-view` clips `.chat-moments-stack`, which holds one `button.chat-moment` per
+moment. Ticks are 12px apart whatever the distance between the messages, never placed by offset, and shown at rest;
+the stack is centred in the track's height. A stack taller than the track shifts (a transform) so the current tick
+sits in the middle, never pulling an end away from its edge, and the view fades 52px at each end that has more ticks
+beyond it (`data-more`: `above`, `below` or both). The shift follows the scroll, and the focus when an arrow key moves
+it; it holds still while the pointer is over the track.
+A tick is a 40×12px hit box holding a 2px bar. The bar is 12px wide at rest, 22px for the current moment, 30px under
+the pointer or with focus, 22px one tick away from that and 16px two away (`data-near`: `0`, `1`, `2`); the current one
+is never under 22px. The width changes over .12s, with no transition under reduced motion. Its colour:
+
+| Tick | Token |
+|---|---|
+| Waiting for you (`data-tone="wait"`) | `--amber` |
+| Failed (`data-tone="fail"`) | `--red` |
+| Current, or pointed at | `--ink` |
+| At rest | `--ink-3` |
+
+Amber and red win over the other two. Colour is never the only signal: a tick's name is the message on one line, then
+", Waiting for you" or ", Failed" when it is amber or red. The current moment (`aria-current="true"`) is the last one
+whose message top is at or above a line 80px under the top of the view, and the last moment at the end of the chat.
+After a jump the jumped moment stays current for 900ms, and past that while the view still closes in on it (3s at
+most), so a smooth scroll does not walk the dark tick through every moment on the way. A focused tick wears the
+app's focus ring, inset (`outline-offset:-2px`): the view clips at the tick's own edges.
+Hover or focus shows one card beside the tick: the `.pp-pop` chrome (`.chat-moment-card`, `role="tooltip"`, no pointer
+events), 320px wide, 46px right of the track's left edge, centred on its tick and kept 8px inside the window,
+`display:none` at rest. It is a child of `.chat-moments`, not of the view or the stack: `.pp-pop` is `position:fixed`,
+and a clipped or transformed parent would place and cut it. It holds the heading (`.chat-moment-title`: the message on
+one line, 13px / 600), the description (`.chat-moment-desc`: 12px `--ink-2`, clamped to three lines) and one status
+line (`.chat-moment-status`: the shared status dot and 12px `--ink-2` text). A message with no words of its own is
+headed by its first file's name, else by the first line of its quote, else by "Message". The description is the
+first reply's text as plain text; "Working…" while the turn runs, the error line when the reply failed and "Stopped."
+when it was stopped. The status line is drawn only for a turn with a card that asks for something or stands for work:
+the first waiting card ("Waiting for you"), else the first failure ("Failed"), else the last card. Message and reply
+text reach the card as text, never as markup, and the card's text is built when it opens, not on every repaint. The
+card closes when the pointer leaves the track or focus leaves it, and Escape closes it before anything else.
+A jump (a click, Enter, `[` or `]`) lands the message 24px under the top of the view (smooth; at once under reduced
+motion), moves focus to its bubble and rings it (`.chat-moment-hit`, a 2px `--ink-3` ring that fades and is gone after
+1.4s, one at a time; under reduced motion it does not fade). A message with no bubble takes the focus and the ring on
+its row. It also unpins the reader from the bottom, so a stream does not pull them back, and Jump to latest shows;
+a message that can only land at the bottom (the last screenful, a chat that fits the view) leaves the reader pinned. `[`
+and `]` jump to the previous and next moment outside text fields; the track is one tab stop (the current tick, or the
+focused one), and the up and down arrows move between its ticks.
+The track is hidden with fewer than 2 moments, in a window 760px wide or less, when the text column starts less than
+52px from the conversation's left edge (the track's 10px inset, the 30px tick and a 12px gap), and when it would be
+under 48px tall. A hidden track does not answer `[` and `]`. The side column, a design's chat and the Workflows chat
+have none.
+A new card type goes into `MOMENT_CARD_TYPES` or `NOT_MOMENT_CARD_TYPES` (`moments.mjs`); a test fails until it does.
 ### Composer bar
 The chat composer's row is compact (`.ask-composer-row[data-bar="compact"]`): project, Requirements and Sets are
 icon buttons, and each icon button names itself in a styled tooltip. The words sit in the button's `data-tip` (the
@@ -761,36 +820,14 @@ opacity 0.
 The lead row above the field holds the intent pin; with the Shaper pinned (and the `shaperSmallRuns` flag on) the role picker sits
 right after it: a `btn btn-sm btn-quiet` with the role's 14px icon, its name and a 12px `chevron-down`, opening the
 app menu. When the lead row would wrap, it folds to its icon and arrow (`.is-folded`); its name stays in `aria-label` and `title`.
-After the role picker sits the Guide switch (the app's switch, `.ask-guide-sw`, labelled "Guide"; its tooltip names the
-Guide model). The picker folds whenever the switch would sit on a second line, so pin, picker and switch share one line.
-Between the field and the bar sits one Guide line (`.ask-guide`, its words in `.ask-guide-t`): 32px plus its 1px
-`--line` divider (40px plus the divider on a coarse pointer), `--fs-meta` in `--ink-2`. It never wraps; its words end
-in an ellipsis. Its title reads "Sending works as it is." The first time, while the prompt is empty, it reads "New: Guide
-checks your idea for gaps before you send. Switch it off any time."; otherwise it is empty and keeps its height. With
-Guide switched off there is no line at all.
-While the first check runs the line reads "Checking your prompt…". A result is the app's fold
-(`button.btn.plan-fold.ask-guide-fold`, built with `fold()`, shut by default): a bold `--ink` head (`.ask-guide-head`,
-"Prompt 2/5"), the rest (`.ask-guide-rest`, " · 3 gaps" or the size words "Large: several runs" or "Medium: a few runs") and a 12px `chevron-down` that turns on
-`aria-expanded="true"` with no transition. Small with no gap is plain words (`.ask-guide-sum`, "Clear enough · Small:
-one run"). A re-check adds a quiet `.ask-guide-q` "checking…" after it. On a narrow line the size words give way first:
-only `.ask-guide-rest` ends in an ellipsis; the head, the chevron and "checking…" never shrink.
-A failed check is the words and one action, a `.btn.btn-sm.btn-quiet` (`.ask-guide-act`), with no icon and no red or
-amber: "Guide is not answering right now." with "Try again", or "Guide has no model to run on." with "Open Models". The
-sentence shrinks first and carries its own title, so a cut one can still be read.
-The Guide rows pattern: the fold opens `.ask-guide-rows.srows`, a sibling right under the line (never inside it, so the
-line keeps its height), holding one `.plan-checks` of rows built by `buildCheckRows`. A gap has `checkMark('wait')`
-(the grey ring) with `role="img"` named `open`, never a cross; a covered check has the tick in `--ink-2` with
-`role="img"` named `covered`, and its label only. The model's question is the row's detail, as text. A gap ends in a
-`btn btn-sm btn-quiet` "Add" named from its label (`Add: who is it for`). Add puts `.ask-guide-ans` in its place: an
-`.input.input-sm` ("Your answer", named by the question) and a `btn btn-sm` "Add". The row then wraps, so the field sits
-under its label; on a narrow line the question also wraps under its label.
-Write it out, Stop and Undo are the line's three `.ask-guide-do` buttons, each a `btn btn-sm btn-quiet` with no icon,
-at the line's right end after the flexible `.ask-guide-sp` spacer; they never shrink. "Write it out" follows a result
-with a gap open (and "checking…"); "Writing it out…" in `.ask-guide-t` takes "Stop"; the written words take "Undo":
-`.ask-guide-sum` holding the bold `.ask-guide-head` "Guide filled 4 gaps", a `.ask-guide-mid` " · check them" that never
-shrinks, and `.ask-guide-rest` with the size words, which give way first: the written run (`.ask-guide-filled`) wraps
-inside one line's height, so words that do not fit leave whole and are never cut. A failed write takes the failure
-pattern above, in the same line. The rows leave while writing and written out, and the line keeps its height. "(suggested)" is plain text in the field, never a chip.
+The Refiner switch (the app's switch, `.ask-guide-sw`, labelled "Refiner") sits in the compact bar right before the
+model picker (`[data-ask-model-btn]`), at every level. It is `flex:none`, so it never folds out of the bar; the fit
+tiers make room around it. Its label is `--fs-meta`, its height the small button's 28px (40px on a coarse pointer). Its
+tip uses the bar's `data-tip` rule on an `aria-hidden` `.ask-guide-sw-tip` span inside the switch, never on the label
+(generated content there would join the switch's name). The span is static, so the tip is placed against the bar from
+its left edge, wraps (`white-space:normal`, at most `min(320px, 100%)`) and shows on hover or keyboard focus within the
+switch. The switch's input carries the same sentence as `aria-description`. Between the field and the bar there is
+nothing: the composer says nothing from Refiner before Send.
 #### Lock tip
 A locked small-runs **Create N PRs** says why in `.rd-tip` (`role="tooltip"`, named by the button's
 `aria-describedby`), never a native `title`, which opens over the status line. It has the Composer bar tip's look

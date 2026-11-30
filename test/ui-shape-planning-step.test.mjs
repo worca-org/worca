@@ -30,6 +30,13 @@ const CARE = () => ({ id: 'care-1', kind: 'care', care: {
     thorough: { enough: false, features: 0, line: 'Thorough: not enough history yet' } },
   names: { everyday: 'Sonnet', strong: 'Opus', second: 'GPT' }, modelsLine: null } });
 
+/** The Start ask of a run that holds a story; `over` changes the stored record. */
+const STORIED = (over = {}) => {
+  const pq = CARE();
+  pq.care.story = { revision: 1, register: 'technical', parts: [{ id: 'who', text: 'Team leads.', by: 'refiner' }], removed: [], ...over };
+  return pq;
+};
+
 const FOUR_REQS = [['R-po-1', 'A person can export their own runs as CSV'], ['R-arch-1', 'The export reads the stored runs only'],
   ['R-sec-1', 'The export never includes secrets'], ['R-ux-1', 'The export button says what it downloads']];
 /** The criteria check: every id passes, and each id in `failing` also has a failing item (one failing row). */
@@ -85,6 +92,9 @@ const splitCard = (doc, panel, deps, pq) => renderOutlineBody(panel, pq, { ...de
 // Every answerable step of a marked planning run: its ask, its card and its title (`plain` only where it differs).
 const STEPS = [
   { name: 'Start', pq: CARE(), card: careCard, title: 'Your turn: pick the effort' },
+  { name: 'Start with a story', pq: STORIED(), card: careCard, title: 'Your turn: check the story and start' },
+  { name: 'Start with a story, every part removed', pq: STORIED({ parts: [], removed: [{ id: 'who', by: 'person' }] }), card: careCard,
+    title: 'Your turn: check the story and start' },
   { name: 'Requirements, 4 agreed', pq: REQUIREMENTS(), card: planCard, title: 'Your turn: agree 4 requirements' },
   { name: 'Requirements, 2 failing', pq: REQUIREMENTS({ criteria: criteria({ failing: ['R-po-1', 'R-sec-1'] }) }), card: planCard,
     title: 'Your turn: fix 2 requirements' },

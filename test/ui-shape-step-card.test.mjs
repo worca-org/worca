@@ -415,6 +415,23 @@ test('the run page (runPage, not readOnly): the stop\'s head with data-stop, the
   assert.equal(held.$('.chat-rc-log-text').textContent, 'another cycle · decided by you');
 });
 
+// Slice 11 of the small-runs story (H1, D12, D13): the open gaps stop says why the Verifier runs, off the run page.
+test('H1: the described Verifier gaps stop says why once, before its body; the run page and an undescribed card do not', async () => {
+  const { verifyStop } = await import('../src/shared/shape/verifier.mjs');
+  const WHY = 'All runs are done, so the result is checked against the requirements.';
+  const pq = { id: 'verify-why-1', kind: 'gate', nodeId: 'n_verify', issues: [],
+    stop: verifyStop({ gaps: [{ id: 'R-po-2', why: 'no email' }], round: 1, fixCycles: 2, texts: { 'R-po-2': 'Sign-up sends mail' } }) };
+  const times = (panel, text) => panel.textContent.split(text).length - 1;
+  for (const plain of [false, true]) {
+    const { panel, $$ } = mountStop(pq, { describe: true, plain });
+    assert.equal(times(panel, WHY), 1, `plain ${plain}`);
+    assert.equal($$('.qpanel[data-kind="gaps"] .qwhy')[0].textContent, WHY, `plain ${plain}: before the body line`);
+    assert.equal(times(panel, pq.stop.text), 1, `plain ${plain}: the body once`);
+  }
+  assert.equal(times(mountStop(pq, { describe: true, runPage: true }).panel, WHY), 0, 'the run page');
+  assert.equal(times(mountStop(pq, {}).panel, WHY), 0, 'the flag off');
+});
+
 test('the run page: the primary posts the pick; a stop already answered elsewhere shows "Not sent" and keeps the options', async () => {
   const ok = mountStop(G_STOP, { runPage: true });
   ok.$('.btn-primary').click();
@@ -940,4 +957,20 @@ test('next step: a flag-off card sets no data-stop-title, and takes away one an 
   panel.className = 'qpanel';
   renderGateCard(panel, P_STOP, { doc, title: stepTitle(P_STOP), chip: stepChip(P_STOP), tagLevel: () => {}, submit: async () => true });
   assert.equal('stopTitle' in parent.dataset, false);
+});
+
+test('Story: the care ask\'s title is "Your turn: check the story and start" with the flag and a story, and today\'s with the flag off', () => {
+  const story = { revision: 1, register: 'technical', parts: [{ id: 'who', text: 'Team leads.', by: 'refiner' }], removed: [] };
+  const CARE = (s) => ({ id: 'care-1', kind: 'care', care: { pick: { position: 'balanced' }, story: s } });
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  try {
+    globalThis.document = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>').window.document;
+    assert.equal(stepTitle(CARE(story)), 'Your turn: check the story and start');
+    assert.equal(stepTitle(CARE({ ...story, revision: 0 })), 'Your turn: pick the effort', 'a record that is no story');
+    globalThis.document = new JSDOM('<!doctype html><body></body>').window.document;
+    assert.equal(stepTitle(CARE(story)), 'Your turn: how much care?');
+    delete globalThis.document;
+    assert.equal(stepTitle(CARE(story)), 'Your turn: how much care?', 'no page: the flag reads off');
+  } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
 });

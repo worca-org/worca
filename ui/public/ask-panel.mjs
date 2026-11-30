@@ -59,6 +59,7 @@ import { NO_PROJECT_KEY, NO_PROJECT_NAME, NEEDS_REPO_NOTE } from '../../src/shar
 import { createTagInput, fetchTagVocabulary, createTagRulesLine } from './tag-input.mjs';
 import { INTENTS, splitIntentLead } from './chat/intent.mjs';
 import { homeIcon } from './chat/home-icons.mjs';
+import { mountMomentTrack, momentKeyAction } from './chat/moments.mjs';
 import { NO_PROJECT_LABEL, scopeFromContext, scopeKind, scopeIcon, kindChip, projectKind } from './chat/scope-ui.mjs';
 import { icon, ICONS as ICON_NAMES, runIcon, setRunButton } from './icons.mjs';
 import { withoutChips } from './ask-page-chips.mjs';
@@ -257,6 +258,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     commandsRowOpen: new Map(),  // blockId → the person's open choice on a summary row (#911); absent = none
     commandsGroupOpen: new Map(),  // a group's first blockId → the person's recorded fold (#911)
     commandGroupOf: new Map(),   // blockId → its group { ids, box, live } (#911), for the head's live total
+    moments: null,         // the moment track beside the conversation (chat/moments.mjs)
+    momentHit: null,       // { el, timer } while a jump's target wears its ring
     pinned: true,
     leftAt: null,          // #958: { threadId, top, pinned } recorded when the page hides; read on the next show
     restoreTop: null,      // #958: a scrollTop the next applyPin() writes back (a same-chat return, unpinned)
@@ -536,6 +539,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     page.appendChild(el.scrim);
 
     const convo = make('div', 'chat-convo');
+    el.convo = convo;
     const head = make('header', 'chat-head');
     el.head = head;                                   // mountChats adds the head's New chat + and meter
     const threadsBtn = iconButton('btn btn-quiet btn-icon chat-head-btn chat-history-toggle', 'History', historyIcon(), () => toggleHistory());
@@ -1071,7 +1075,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     Promise.resolve()
       // Another send is out (the queue draining at the turn's end that a merge stopped): the words wait behind it.
       .then(() => (st.sending && el.input.value.trim()
-        ? enqueueDraft({ text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, ...takeVoiceFields() })
+        ? enqueueDraft({ text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, ...takeVoiceFields(), ...addonsSendFields() })
         : sendMessage()))
       .catch(() => false)                          // sendMessage can throw on a malformed response body
       .then((ok) => {
@@ -1098,7 +1102,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    */
   async function sendMessage(queued = null) {
     if (st.sending || st.destroyed) return false;
-    const draft = queued || { text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, requirements: [], ...takeVoiceFields() };
+    const draft = queued || { text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, requirements: [], ...takeVoiceFields(), ...addonsSendFields() };
     let text = draft.text;
     if (!text) return false;
     // Pinpoint (#669): the quote chip rides as a blockquote above the text — for an add-on's direction too.
@@ -1209,6 +1213,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         ...(extNow && typeof extNow.payload === 'function' ? (extNow.payload() || {}) : {}),
         // Flag off: no field at all (a queued item that waited past a flag flip drops it too).
         ...(requirementsOn() && draft.requirements && draft.requirements.length ? { requirements: draft.requirements } : {}),
+        // The Refiner switch as it was at Send (a queued item keeps it): only ever true, never false.
+        ...(draft.storySwitch === true ? { storySwitch: true } : {}),
       };
       const model = st.model;
       if (sendId) st.echo = { sendId, quoted, requirements: payload.requirements, cleared: false, owner: id, text: draft.text };
@@ -1510,7 +1516,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // Ask worca beside the page: the page it was typed on rides with it — the person may be elsewhere when it sends.
     const item = { key: `q${++queueSeq}`, text: draft.text, quote: draft.quote || null, files: draft.files.slice(), requirements: (draft.requirements || []).slice(), features: (draft.features || []).map((f) => ({ ...f })), page: draft.page || pageContext(),
       ...(draft.voice ? { voice: true } : {}), ...(draft.supersedes ? { supersedes: draft.supersedes } : {}),
-      ...(draft.voiceSendId ? { voiceSendId: draft.voiceSendId } : {}) };
+      ...(draft.voiceSendId ? { voiceSendId: draft.voiceSendId } : {}), ...(draft.storySwitch === true ? { storySwitch: true } : {}) };
     q.items.push(item);
     if (st.draftFor === id) {
       el.input.value = '';
@@ -2514,6 +2520,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (hadFocus) focusComposer();
     }
     paintHistoryCurrent();
+    st.moments?.refresh();                           // a view, host or thread switch: the track follows it
   }
 
   /** A chat with a design (thread.designId) mounts its design (designChat, app.js) in the slot above the composer: the
@@ -2761,6 +2768,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     paintHistory();                                  // crossing 1100px turns the column into an overlay, or back
     relayoutCards();
     applyPin();
+    st.moments?.refresh();
     if (st.popover && st.popover.trigger === el.ctxBtn) anchorCtxPopover(st.popover.panel, el.ctxBtn);
   }
 
@@ -2781,12 +2789,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (e.target && typeof e.target.closest === 'function' && e.target.closest('.term-pane, [data-chat-panel]')) return false;
     // A menu or group picker the Chats column opened closes itself first: one Escape closes one thing.
     if (doc.querySelector('.wfv-menu, .group-picker')) return false;
-    return !!st.popover || historyOverlayOpen();
+    return !!st.popover || historyOverlayOpen() || !!st.moments?.cardOpen();
   }
 
   function onDocKeydown(e) {
     if (!ownsKey(e)) return;
     e.preventDefault();
+    if (st.moments?.dismiss()) return;               // the moment card sits on top: it goes first
     if (st.popover) { closePopover({ focusTrigger: true }); return; }
     setHistoryOpen(false, { persist: false });       // the overlay (below 1100px) closes; focus back on its toggle
     try { historyToggle().focus(); } catch { /* detached */ }
@@ -3031,6 +3040,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       }
       return;
     }
+    // [ and ]: the previous or next moment of the Chat page's conversation. In a text field the key types.
+    const jump = momentKeyAction({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, inField });
+    if (jump && st.host === 'page' && st.moments?.step(jump === 'next' ? 1 : -1)) { e.preventDefault(); return; }
     if (e.key === '?' && !inField && !e.metaKey && !e.ctrlKey && !e.altKey && !st.popover && !doc.querySelector('.wfv-menu, .keys-modal')) {
       e.preventDefault();
       openChatKeys(t);
@@ -8845,6 +8857,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (st.open) void composerCards().sweep();   // a draft saved through its wizard is recorded saved
     if (st.open && describedGraphShowing()) void composerCards().describeGraphs();   // the graph wells' description footers
     applyPin();
+    st.moments?.refresh();
     updateAddons();                                  // CONTRACT §2: every render hands the add-ons the open chat
     // A row counts as SHOWN once a flush ends with it in the column. Marking it
     // inside renderTranscript() would be too early: loadThread paints once and the
@@ -8872,6 +8885,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
 
   function updatePinFromScroll() {
+    st.moments?.paintCurrent();
     const t = el.transcript;
     // The scroll event of our OWN pin write (applyPin, jumpToLatest) can arrive after the column grew again (a card's
     // graph laying out): that is not the user leaving the bottom — stay pinned and follow. A user scroll up from
@@ -8947,6 +8961,48 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (el.jump) el.jump.hidden = true;
   }
 
+  // ---- the moment track (chat/moments.mjs) ----------------------------------
+  /** The chat's rows, for moments.mjs to read its moments from (one per message you sent). The Chat page's own thread
+   *  only: none in the side column, on the home or in a design's chat. */
+  function momentRows() {
+    if (st.host !== 'page' || el.page.dataset.view !== 'thread' || st.designThread || !st.model || !st.rowEls) return [];
+    return st.model.messages();
+  }
+  /** A row's or a card's element while it is on the page; else null, and the track counts it absent. */
+  const onPage = (n) => (n && n.isConnected ? n : null);
+
+  const MOMENT_HIT_MS = 1400;
+  function clearMomentHit() {
+    if (!st.momentHit) return;
+    clearTimeout(st.momentHit.timer);
+    st.momentHit.el.classList.remove('chat-moment-hit');
+    st.momentHit = null;
+  }
+  /** A jump to the message in `row`: it lands 24px under the top of the view (its scroll-margin-top), and the reader
+   *  leaves the bottom, so a stream cannot pull them back. Where it lands decides that: a message of the last screenful,
+   *  or a chat that fits the view, can only land at the bottom, so the reader stays at the latest (no scroll would come
+   *  to pin them again). Its bubble takes the focus and a ring; a message with no bubble (only a quote) takes them on
+   *  the row. */
+  function revealMoment(row) {
+    const t = el.transcript;
+    const max = Math.max(0, t.scrollHeight - t.clientHeight);
+    const margin = parseFloat(win.getComputedStyle(row).scrollMarginTop) || 0;
+    const to = Math.min(max, Math.max(0, row.getBoundingClientRect().top - t.getBoundingClientRect().top + t.scrollTop - margin));
+    st.pinned = max - to < 24;                       // updatePinFromScroll's "at the bottom"
+    st.pinWrite = null;
+    st.restoreTop = null;
+    noteScrollIntent();                              // the scroll is the reader's own
+    if (el.jump) el.jump.hidden = st.pinned;
+    const target = row.querySelector(':scope > .ask-user-bubble') || row;
+    if (!target.hasAttribute('tabindex') && target.tabIndex < 0) target.setAttribute('tabindex', '-1');
+    target.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'start', behavior: motionOk() ? 'smooth' : 'auto' });
+    clearMomentHit();
+    void target.offsetWidth;                         // the same message again: restart the fade
+    target.classList.add('chat-moment-hit');
+    st.momentHit = { el: target, timer: setTimeout(clearMomentHit, MOMENT_HIT_MS) };
+  }
+
   // ---- composer add-ons (worca Chat CONTRACT §2) ----------------------------
   /** Addon ctx.thread(): the open chat as plain data, or null before the chat has a row. */
   function threadSnapshot() {
@@ -8970,6 +9026,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     setPlaceholder: (text) => { st.basePlaceholder = typeof text === 'string' && text ? text : INPUT_PLACEHOLDER; updateSuggestion(); },
     focus: () => focusComposer(),
     announce: (text) => announce(text),
+    refit: () => { if (el.fitBar) el.fitBar(); },   // an add-on put a control in the bar or took one out
   };
   function mountAddons() {
     for (const addon of composerAddons()) {
@@ -9011,6 +9068,16 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       } catch (err) { console.warn(`[worca] composer add-on "${a.id}" transformSend failed`, err); }
     }
     return out;
+  }
+  /** CONTRACT §2 (sendFields): the fields an add-on adds to the draft as it is built at Send. Only the Refiner add-on
+   *  (id 'guide', GUIDE_ADDON_ID) is asked, and only `storySwitch: true` is kept; a missing or throwing hook is `{}`. */
+  function addonsSendFields() {
+    const a = st.addons.find((x) => x.id === 'guide');
+    if (!a || typeof a.handle.sendFields !== 'function') return {};
+    try {
+      const f = a.handle.sendFields();
+      return f && f.storySwitch === true ? { storySwitch: true } : {};
+    } catch (err) { console.warn(`[worca] composer add-on "${a.id}" sendFields failed`, err); return {}; }
   }
   function destroyAddons() {
     for (const a of st.addons.splice(0)) {
@@ -9068,6 +9135,18 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     }
   }
 
+  // The moment track sits beside the scroller, never in it: it stays put, and renderTranscript's cleanup of the column
+  // cannot take it. Mounted after the panel's own observers: it watches the conversation too, with its own.
+  st.moments = mountMomentTrack({ doc, win, host: el.convo, scroller: el.transcript, column: el.transcriptCol, dock: el.chatDock,
+    rows: momentRows, rowEl: (id) => onPage(st.rowEls?.get(id)?.el), cardEl: (id) => onPage(st.cardEls?.get(id)?.el),
+    live: () => st.model?.live() || null, busy: () => !!st.model?.inFlight(), reveal: revealMoment, now, raf });
+  // The track lies over the transcript's gutter but outside the scroller: a wheel there scrolls the transcript too.
+  st.moments.el.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) return;                           // a pinch zoom
+    noteScrollIntent();
+    el.transcript.scrollTop += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.transcript.clientHeight : 1);
+  }, { passive: true });
+
   function destroy() {
     if (st.destroyed) return;
     st.destroyed = true;
@@ -9091,6 +9170,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     win.removeEventListener('resize', onWinResize);
     win.removeEventListener('hashchange', onHashChange);
     win.removeEventListener('pagehide', saveDraft);
+    if (st.moments) st.moments.destroy();
+    clearMomentHit();
     if (dockRo) { dockRo.disconnect(); dockRo = null; }
     if (clearRo) { clearRo.disconnect(); clearRo = null; }
     if (el.scopeRo) { el.scopeRo.disconnect(); el.scopeRo = null; }

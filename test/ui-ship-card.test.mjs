@@ -405,6 +405,17 @@ test('D1 marking Not met: the reason field opens in the row; Enter sends the mar
   assert.equal(doc.activeElement, changeBtn(el));
 });
 
+test('a feature with a run whose PR status is unknown never reads Ready to ship on the Ship card', () => {
+  const line = (extra) => {
+    const doc = docOf();
+    doc.documentElement.dataset.flags = '';
+    return renderShipCard(doc, { phase: 'ready', featureId: `feat_unknown${++srFeature}`, title: 'Charts', runs: 3, smallRuns: READY_SR, ...extra })
+      .querySelector('.ask-shipcard-stats').textContent;
+  };
+  assert.equal(line({}), 'Ready to ship');
+  assert.equal(line({ prUnknown: true }), 'PR status unknown');
+});
+
 test('D1 a half-typed reason survives a rebuild of the card (a page repaint)', () => {
   const first = srCard(SR(), { featureId: 'feat_keep' });
   markBtn(first.el, 'dropped').click();

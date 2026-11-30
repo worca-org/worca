@@ -10,11 +10,12 @@ import { buildCheckRows } from './check-row.mjs';
 import { FEATURE_KIND } from '../run-status-card.mjs';
 import { prototypeDetail } from './prototype-body.mjs';
 import { REQUIREMENTS_AGREED } from '../../../src/shared/shape/feature-log.mjs';
-import { VERIFY_WORDS } from '../../../src/shared/shape/verifier.mjs';
+import { VERIFY_WORDS, VERIFIER_WHY } from '../../../src/shared/shape/verifier.mjs';
 import { confirmHold } from '../../../src/shared/shape/ship-ledger.mjs';
 import { runStatus } from '../../../src/shared/shape/run-status.mjs';
 import { stopLinesOf } from './stop-list.mjs';
 import { effortOn } from './effort-word.mjs';
+import { careStory } from '../../../src/shared/shape/story.mjs';
 import { describesRunStops } from './feature-actions.mjs';
 
 export const SLICE_STATE_LABELS = Object.freeze({
@@ -123,11 +124,16 @@ export const ONE_CARD_STEPS = Object.freeze(['start', 'requirements', 'prototype
 const ENDED = new Set(['done', 'complete', 'completed', 'failed', 'stopped', 'error', 'aborted']);
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 const SPLIT_WORKING = 'The Planner proposes the runs';
+const READING_DETAIL = 'Refiner reads your message · Worca sizes the feature';
 const SPLIT_PROPOSED = 'Runs proposed, one after another · check, then approve';
 /** The state line's detail per state (Screens and states). k and n: runs done and runs; q: the open ask's questions. */
 const ONE_DETAIL = Object.freeze({
   // B2 (D18): the Start step, asking (the Care ask is open) or working (Worca sizes it before the ask opens).
-  S0: ({ start }) => (start ? `Pick the ${effortOn() ? 'effort' : 'Care'}, then the roles write the requirements` : 'Worca sizes the feature'),
+  // Story on the card (shaperSmallRuns): with a story, the person checks it and starts.
+  // While Refiner reads (shaperSmallRuns): no ask yet and the run reads the sent message.
+  S0: ({ start, story, reading }) => (start && story && effortOn() ? 'Check the story and start'
+    : !start && reading ? READING_DETAIL
+    : start ? (effortOn() ? 'Pick the effort' : 'Pick the Care, then the roles write the requirements') : 'Worca sizes the feature'),
   S1: ({ q }) => `${plural(q, 'decision')}, then you agree the requirements`,
   S2: () => 'The roles write the requirements',
   S3: () => 'Agree the requirements, then the Split',
@@ -141,7 +147,9 @@ const ONE_DETAIL = Object.freeze({
   // Feature D1 (D16): S9 (no Verifier check) and SR ship from the one card: the prototype's words.
   S9: ({ view }) => shipDetail(view),
   // Small runs C5 (D12): the Verifier checks the whole feature (SV); once it is through, Ready to ship is the word (SR).
-  SV: ({ k, n }) => `the Verifier walks the main flow · ${k} of ${plural(n, 'run')} done`,
+  // Slice 11 of the small runs (D12): described and with no question mounted, it says why the Verifier runs.
+  SV: ({ k, n, view, stopOpen }) => (describesRunStops(view) && !stopOpen ? VERIFIER_WHY
+    : `the Verifier walks the main flow · ${k} of ${plural(n, 'run')} done`),
   SR: ({ view }) => shipDetail(view),
 });
 /** Fail closed: the ship ledger holds an agreed requirement with no run and no person (ship-ledger.mjs). */
@@ -195,8 +203,8 @@ const PERSON_ACTS = new Set(['paused', 'stopped']);
 
 /**
  * Slice 7 (D1 to D5): the feature's state line, the one producer for the Chat card and the feature page. The working
- * runs (shared runStatus mark `live`) in run order, then the run with the server's `nextTurn`; with neither, who must
- * act. null unless the view carries `asks` (flag on, marked) and is active, and null once every run is done, so each surface
+ * runs (shared runStatus mark `live`) in run order, each with its stage (slice 10); with none, the run with the server's
+ * `nextTurn`; with neither, who must act. null unless the view carries `asks` (flag on, marked) and is active, and null once every run is done, so each surface
  * keeps today's line.
  * @param {object|null} view featureView's payload
  * @param {{snapOf?: (pipelineId: string) => object|null}} [opts]
@@ -208,15 +216,22 @@ export function featureStateLine(view, { snapOf = () => null } = {}) {
   // Every run done: the Verifier and ship words own the line (shipWaitText on the page, the runs-done figure on the card).
   if (all.length && all.every((s) => s.state === 'done')) return null;
   const slices = new Map(all.map((s) => [s.index, s]));
+  // Slice 10 (D1, D2): "Run 6 of 9 · Build". The stage word is the snapshot's own stageProgress label (the Runs list
+  // row's word); without one, the run's own word in lower case. "of {n}" is said once, on the first segment.
+  const total = Number.isInteger(view.total) && view.total > 0 ? view.total : all.length;
   const working = [...all].sort((a, b) => a.index - b.index).flatMap((s) => {
-    const st = runStatus({ slice: s, slices, snap: s.pipelineId ? snapOf(s.pipelineId) : null });
+    const snap = s.pipelineId ? snapOf(s.pipelineId) : null;
+    const st = runStatus({ slice: s, slices, snap });
     if (st.mark !== 'live') return [];
-    return [`${s.index} ${st.word || (Object.hasOwn(SLICE_STATE_LABELS, s.state) ? SLICE_STATE_LABELS[s.state] : '').toLowerCase()}`];
+    const stage = (snap && snap.stageProgress && snap.stageProgress.label) || '';
+    const word = stage || (st.word || (Object.hasOwn(SLICE_STATE_LABELS, s.state) ? SLICE_STATE_LABELS[s.state] : '')).toLowerCase();
+    return [{ index: s.index, word }];
   });
-  const work = working.map((w, i) => `${i ? 'run' : 'Run'} ${w}`).join(', ');
+  const work = working.map((w, i) => `${i ? 'run' : 'Run'} ${w.index}${i ? '' : ` of ${total}`}${w.word ? ` · ${w.word}` : ''}`).join(', ');
+  if (work) return work;
+  // D3: "next: run N" only when no run works.
   const nx = all.find((s) => s.nextTurn === true);
-  const next = nx ? `next: run ${nx.index}` : '';
-  if (work || next) return [work, next].filter(Boolean).join(' · ');
+  if (nx) return `next: run ${nx.index}`;
   if (view.asks.length || all.some((s) => PERSON_ACTS.has(s.state) || s.cannotStart)) return MUST_ACT;
   // A clash hold names its reason once, on the held row; here it only reads held.
   if (view.held && Number.isInteger(view.held.index)) return `Run ${view.held.index} ${view.held.reason ? 'is held' : 'waiting for you to start'}`;
@@ -281,12 +296,17 @@ export function oneCardModel({ own = null, card = null, snapOf = () => null } = 
   const question = base.step || null;
   const [state, step] = oneState(view, question, base.log || [], card, !!own && ENDED.has(String(own.status || '')));
   const pq = pqOf(question);
+  // While Refiner reads: the live mark of the planning run (state.shaping.storyReading), only at the Start step with no ask.
+  const reading = state === 'S0' && !pq && !!own && !!own.shaping && own.shaping.storyReading === true;
   const detail = ONE_DETAIL[state]({
+    reading,
     start: !!pq && pq.kind === 'care',
+    story: !!pq && !!careStory(pq),
     proto: pq && pq.kind === 'prototype' ? pq.prototype : card.prototype || null,
     k: view ? view.done || 0 : 0, n: view ? view.total || 0 : 0, view,
     q: pq && Array.isArray(pq.questions) ? pq.questions.length : 0,
     asking: !!question && (asks(rp) || (!!view && !!view.ask && view.ask.index == null)),
+    stopOpen: !!question,
   });
   // C5 (D12): the Verifier's word, and the halted line in place of S8's; only with a check (no key otherwise).
   const vs = view && view.verify ? view.verify.state : null;
@@ -305,7 +325,8 @@ export function oneCardModel({ own = null, card = null, snapOf = () => null } = 
   const line = verify && verify.state === 'halted' && state === 'S8' ? (stopDraws ? VERIFY_STOPPED : VERIFY_HALTED) : stateLine ? `${stateLine} · ${detail}` : detail;
   const need = Array.isArray(view && view.asks) ? { need: stopLinesOf(view, { snapOf }).length } : {};
   // Small runs C4 (D17): the requirement change the Build step's notice shows, while its landing run is not done.
-  return { state, step, detail: line, question, receipts: base.log, runs: !!view, kindWord: FEATURE_KIND, base, change: (view && view.change) || null, ...vx, ...need };
+  return { state, step, detail: line, question, receipts: base.log, runs: !!view, kindWord: FEATURE_KIND, base, change: (view && view.change) || null, ...vx, ...need,
+    ...(reading ? { reading: true, word: 'Worca is working' } : {}) };
 }
 
 const sigOf = (host, list) => { const sig = JSON.stringify(list); if (host.dataset.sig === sig) return false; host.dataset.sig = sig; return true; };

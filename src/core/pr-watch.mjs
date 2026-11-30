@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { getDb, tx } from './db.mjs';
 import { tailBytes } from './git-info.mjs';
 import { PR_FIX_WORKFLOW_ID } from './graph/builtin-workflows.mjs';
+import { limitBlocked, noteLimited, readLimitKeyOfPrUrl, _testing as hostLimitsTesting } from './host-rate-limit.mjs';
 
 export const MAX_FIX_RUNS = 3;
 /** Every fix run is an unattended Implement ⇄ Review: the origin's own workflow may start with
@@ -505,8 +506,14 @@ export function createPrWatcher(deps = {}) {
     const at = w.retryState?.[phase]?.retryAt;
     return !at || Date.parse(at) <= now();
   };
+  /** The shared window of the PR's host: a read there makes no request, so the watch waits for it. */
+  const held = (w) => !!limitBlocked(readLimitKeyOfPrUrl(w.prUrl) || {}, { now: now() });
   const retry = (w, phase, failure = {}) => {
-    if (failure.class === 'rate-limit') hostPauseUntil = Math.max(hostPauseUntil, now() + 60_000);
+    if (failure.class === 'rate-limit') {
+      hostPauseUntil = Math.max(hostPauseUntil, now() + 60_000);
+      const key = readLimitKeyOfPrUrl(w.prUrl);   // every process waits, not only this watcher
+      if (key) noteLimited(key, { fallbackMs: 60_000, now: now() });
+    }
     const state = { ...(w.retryState || {}) };
     const count = (state[phase]?.count || 0) + 1;
     state[phase] = { count, class: failure.class || 'failed', retryAt: new Date(now() + Math.min(15 * 60_000, 1000 * 2 ** count)).toISOString() };
@@ -713,6 +720,7 @@ export function createPrWatcher(deps = {}) {
       p = { ...p, prAttached: true }; w = transition(w, { pending: p });
     }
     if (!p.pushedSha) {
+      if (held(w)) return w;
       // A PR merged or closed while the fix ran gets no push and no replies.
       const snap = await deps.host.snapshot({ projectDir: origin.projectDir, prUrl: w.prUrl });
       if (!snap?.ok) return retry(w, 'publish', snap || {});
@@ -786,7 +794,7 @@ export function createPrWatcher(deps = {}) {
     if (w.status === 'starting') return recoverStarting(w);
     if (w.status === 'fixing') return observeFix(w);
     if (w.status === 'publishing') return publishFix(w, origin);
-    if (!w.enabled || w.status !== 'watching' || paused()) return w;
+    if (!w.enabled || w.status !== 'watching' || paused() || held(w)) return w;
     if (!due(w, 'read') || !due(w, 'preflight') || !due(w, 'rerun')) return w;
     const snap = await deps.host.snapshot({ projectDir: origin.projectDir, prUrl: w.prUrl });
     if (!snap?.ok) return retry(w, 'read', snap || {});
@@ -811,7 +819,7 @@ export function createPrWatcher(deps = {}) {
    *  pushes like any fix; a watch that was off ends again afterwards. → { ok, code?, watch } */
   async function resolveOnce(w) {
     if (!w || ACTIVE.has(w.status)) return { ok: false, code: 'BUSY', watch: w };
-    if (paused()) return { ok: false, code: 'RATE_LIMITED', watch: w };
+    if (paused() || held(w)) return { ok: false, code: 'RATE_LIMITED', watch: w };
     const origin = await deps.originOf?.(w);
     if (!origin) return { ok: false, code: 'ORIGIN_GONE', watch: w };
     const snap = await deps.host.snapshot({ projectDir: origin.projectDir, prUrl: w.prUrl });
@@ -835,4 +843,4 @@ export function createPrWatcher(deps = {}) {
   return { tick, tickOne, resolveOnce, runner: createPrWatchRunner({ tick, intervalMs: deps.intervalMs, env: deps.env }) };
 }
 
-export const _testing = { resetRateLimitPause() { hostPauseUntil = 0; }, rateLimitPause() { return hostPauseUntil; } };
+export const _testing = { resetRateLimitPause() { hostPauseUntil = 0; hostLimitsTesting.clear(); }, rateLimitPause() { return hostPauseUntil; } };

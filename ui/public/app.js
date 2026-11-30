@@ -401,6 +401,7 @@ import { mountRunFacts } from './shape/run-facts.mjs';
 import { mountRunStopHome, runStopHomeModel } from './shape/run-stop-home.mjs';
 import { runAgentRows, memberShortWord } from '../../src/shared/shape/run-agents.mjs';
 import { memberStatusOf, resumeAfterOf, resumeLabel, resumeNote } from '../../src/shared/shape/run-status.mjs';
+import { fixCauseText } from '../../src/shared/shape/verifier.mjs';
 import { registerChatRunCard } from './chat/run-card.mjs';
 import { registerDirectionAddon } from './chat/direction.mjs';
 import { mountNewRunAttach, newRunScope, jsonFetcher as attachFetcher } from './requirements-attach/entries.mjs';
@@ -669,6 +670,7 @@ async function paintShapeFeature(host) {
     confirm: confirmModal,
     error: host.__shapeErr || null,
     snapOf: (pid) => askRunStore.byPipeline(pid),
+    prUnknown: (f.slices || []).some((s) => !!histOf(s.pipelineId)?.prUnknown),   // the Ship card never says Ready to ship then
     openRun: (ref) => openShapeRun(ref, f.projectKey),
     openPlan: (c) => openRunPlan({ pipelineId: c.planPipelineId }, f.projectKey),
     // The group page's model footer owns Pause and Stop, and Resume whenever its model offers it (D10).
@@ -2231,6 +2233,7 @@ function handleServerMessage(msg) {
   // Shape it first: a feature's slices changed (an action, a slice's run, the scheduler tick). L11.
   // Shaper small runs C1: the Prototype step moved; its planning run's card re-reads its saved state.
   if (msg.type === 'shape-prototype') { refreshShaperCardsOf(msg.pipelineId); return; }
+  if (msg.type === 'shape-care-saved') { refreshShaperCardsOf(msg.pipelineId); return; }
   if (msg.type === 'shape-feature') {
     // Small runs C3 (D13): an open stop of this feature re-reads its slice, so an answer held in any tab draws its
     // answered line. Read the held state before the cache clears: only a stop whose held state changed repaints.
@@ -19396,7 +19399,7 @@ function createMemoryController({ host, msgEl, scopeKey, hostProject = null, nav
     if (!name) return;
     const ok = await confirmModal({
       title: 'Delete memory file',
-      message: `Delete “${name}.md”? A snapshot stays in this scope's History, so it can be restored.`,
+      message: `Delete “${name}.md”? A snapshot stays in this scope's History. Restoring it puts the whole scope back as it is now, not only this file.`,
       confirmLabel: 'Delete', danger: true,
     });
     if (!ok) return;
@@ -21187,7 +21190,7 @@ async function saveJobs(btn) {
   syncRunEngine(j.settings);
   reportStatus(el.modelsJobsMsg, 'form-msg', 'Saved.', 'ok');
   renderJobsTab();
-  refreshGuideLine();   // the composer's Guide tooltip names the model just picked
+  refreshGuideLine();   // the composer's Refiner tip names the model just picked
 }
 
 /** The tab's clicks (one delegate on #jobs-root): the harness tiles, Default for new runs, the role tiles and row
@@ -25113,8 +25116,8 @@ function readHistoryCache() {
 function writeHistoryCache(pipelines, ghAvailable, adoAvailable) {
   try {
     const slim = pipelines.slice(0, HISTORY_CACHE_MAX)
-      .map(({ pr, retainedWork, ...rest }) => (Array.isArray(rest.members)
-        ? { ...rest, members: rest.members.map(({ pr: _memberPr, ...m }) => m) }   // live per-member PRs too
+      .map(({ pr, prUnknown, retainedWork, ...rest }) => (Array.isArray(rest.members)
+        ? { ...rest, members: rest.members.map(({ pr: _memberPr, prUnknown: _memberUnknown, ...m }) => m) }   // live per-member PRs too
         : rest)); // never persist live PR or retention facts
     localStorage.setItem(HISTORY_CACHE_KEY, JSON.stringify(
       { v: HISTORY_CACHE_VER, ts: Date.now(), ghAvailable: !!ghAvailable, adoAvailable: !!adoAvailable, pipelines: slim }));
@@ -25126,12 +25129,13 @@ function writeHistoryCache(pipelines, ghAvailable, adoAvailable) {
 // "Ready to ship" words do not drop to "Finished" and back on every reload. Returns `next`.
 function carryHistoryPr(next) {
   const prev = new Map();
-  for (const r of state.historyAll || []) if (r && r.pr !== undefined) prev.set(`${r.projectKey}/${r.id}`, r.pr);
+  for (const r of state.historyAll || []) if (r && r.pr !== undefined) prev.set(`${r.projectKey}/${r.id}`, r);
   if (!prev.size) return next;
   for (const r of next) {
     if (!r || r.pr !== undefined) continue;
     const key = `${r.projectKey}/${r.id}`;
-    if (prev.has(key)) r.pr = prev.get(key);
+    const was = prev.get(key);
+    if (was) { r.pr = was.pr; setPrUnknown(r, was.prUnknown); }
   }
   return next;
 }
@@ -25251,15 +25255,23 @@ function cssEscape(s) {
 // Apply a batch item's per-member PRs onto a workspace row (by memberKey).
 function applyWsMemberPrs(row, members) {
   if (!row || !Array.isArray(row.members) || !Array.isArray(members)) return;
-  const byKey = new Map(members.filter((m) => m && m.memberKey).map((m) => [m.memberKey, m.pr || null]));
-  for (const m of row.members) if (byKey.has(m.memberKey)) m.pr = byKey.get(m.memberKey);
+  const byKey = new Map(members.filter((m) => m && m.memberKey).map((m) => [m.memberKey, m]));
+  for (const m of row.members) {
+    const got = byKey.get(m.memberKey);
+    if (got) { m.pr = got.pr || null; setPrUnknown(m, got.prUnknown); }
+  }
 }
 
-function patchHistoryPr({ projectKey, id, pr, members }) {
+// "PR status unknown" travels beside `pr: null` and is present only as true: any later answer clears it.
+function setPrUnknown(x, unknown) {
+  if (unknown === true) x.prUnknown = true; else delete x.prUnknown;
+}
+
+function patchHistoryPr({ projectKey, id, pr, members, prUnknown }) {
   // 1) Update the in-memory model (by id AND projectKey): the Runs row's word and a
   //    later repaint read it from here. A workspace item also carries its per-member PRs.
   const row = state.historyAll.find((r) => r && r.id === id && r.projectKey === projectKey);
-  if (row) { row.pr = pr || null; applyWsMemberPrs(row, members); }
+  if (row) { row.pr = pr || null; setPrUnknown(row, prUnknown); applyWsMemberPrs(row, members); }
 
   // 2) Keep an OPEN detail screen for this run in step.
   hdSyncPr(projectKey, id, row);
@@ -28153,10 +28165,12 @@ function hdRunEngine(record, data) {
 /** The pipeline's run in this tab that stands for the record (hdPipelineRun: its live run, else the newest one that
  *  ended, which a History row still reading `running` or `paused` has not caught up with), else the saved row. */
 const hdModelRun = (record, data) => { const r = hdPipelineRun(record); return r ? rdModelRun(r) : histRun(record, data && data.state); };
-/** The run-model state of a saved run, the one the Runs list and hdChip read (ready, in-review, merged, needs-you ...). */
-function hdDoneState(record, data) {
+/** A finished saved run's header word, from the run model the Runs list and hdChip read (Ready to ship, In review,
+ *  Merged, Needs you). A PR status never read is the model's own word, never "Ready to ship". */
+function hdDoneWord(record, data) {
   const rec = (state.historyAll || []).find((x) => x.id === record.id) || record;
-  return runModel(hdModelRun(rec, data), { memo: memoFor(record.id) }).state;
+  const m = runModel(hdModelRun(rec, data), { memo: memoFor(record.id) });
+  return m.prUnknown ? m.word : doneStatusWord(m.state);
 }
 /** Runs redesign slice 4 (D4): the finished page's bar buttons, decided by the run model. */
 function paintHdActions(screen, record, data) {
@@ -28715,7 +28729,7 @@ function paintHdHeaderMeta(screen, record, data) {
   const costFocus = costTriggerFocused(meta);
   meta.innerHTML = '';
   const { family, word } = histStatusMeta({ status: st.status });
-  const doneWord = st.status !== 'done' ? '' : record.mock ? 'Mock run' : doneStatusWord(hdDoneState(record, data));
+  const doneWord = st.status !== 'done' ? '' : record.mock ? 'Mock run' : hdDoneWord(record, data);
   const w = document.createElement('span');
   w.className = `hd-status-word st-${family}`;
   w.textContent = doneWord || word;
@@ -34811,6 +34825,12 @@ const chatRunControls = {
     // Every route broadcasts shape-feature, which refreshes the cached card (refreshShaperCards): no refetch here.
     return res && res.ok ? { ok: true } : { ok: false, error: out.error || 'That did not work. Try again.' };
   },
+  /** While Refiner reads: the chat card's Skip ends the pipeline's read in flight, this once. → {ok, error?} */
+  skipStoryRead: async (ref) => {
+    const res = await fetch(`/api/shape/pipelines/${encodeURIComponent((ref && ref.pipelineId) || '')}/story/skip`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).catch(() => null);
+    const out = res ? await res.json().catch(() => ({})) : {};
+    return res && res.ok ? { ok: true } : { ok: false, error: (out.error && out.error.message) || 'That did not work. Try again.' };
+  },
   /** Slice 11 (D6): the chat card's state line when the card draws no Ship card. mark / answer open the feature's Ship
    *  card and focus that control (openShipCard); create opens the Create PR dialog (openFeatureShip). → {ok, error?} */
   openShip(featureId, go, opener = null) {
@@ -36765,7 +36785,7 @@ function memberRun(m) {
   // Runs redesign slice 4 (D24): a member's round / Watch PR facts pass through untouched; the run model words them.
   const facts = { round: m.round || (h && h.round) || null, watch: m.watch || (h && h.watch) || null };
   // A chain member carries its PR as `prUrl` (a shared One PR before History has it), a run-groups member as `pr`.
-  if (h) return { status: h.status, pauseReason: h.pauseReason, pr: runPrFor(h, m.pr || (m.prUrl ? { url: m.prUrl } : null)), ...(h.inBase ? { inBase: h.inBase } : {}), ...(memberPrsOf(h).length ? { memberPrs: memberPrsOf(h) } : {}), ...facts };
+  if (h) return { status: h.status, pauseReason: h.pauseReason, pr: runPrFor(h, m.pr || (m.prUrl ? { url: m.prUrl } : null)), ...(h.inBase ? { inBase: h.inBase } : {}), ...(h.prUnknown ? { prUnknown: true } : {}), ...(memberPrsOf(h).length ? { memberPrs: memberPrsOf(h) } : {}), ...facts };
   if (m.status) return { status: m.status, pr: runPrFor(null, m.pr), ...facts };
   return { status: CHAIN_MEMBER_STATUS[m.state] || 'stopped', pr: runPrFor(null, m.prUrl ? { url: m.prUrl } : null), ...facts };
 }
@@ -36808,6 +36828,8 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
       ...(smallRuns && r && ((r.stepper && r.stepper.careRun) || (words && stopped)) ? { snap: { ...snapshotFromState(r), pendingQuestion: r.pendingQuestion || null } } : {}),
       // The server's slice words; its stop is dropped once this tab's live run asks nothing more (a stale answer).
       ...(words && m.slice ? { slice: r && !stopped && m.slice.stop ? { ...m.slice, stop: undefined } : m.slice } : {}),
+      // Slice 11 of the small runs (D9): a fix run's cause, in the reader's wording (the list's tooltip and screen reader).
+      ...(words && m.slice && fixCauseText(m.slice.cause) ? { cause: fixCauseText(m.slice.cause, { plain: flagOn('shaperSmallRuns') && stopLead.plain() }) } : {}),
       startedAt: (r && r.startedAt) || (h && h.startedAt) || null,       // D12: the group's dispatch time
       // D32: the member's own cost (a chain's total sums these). D5: max(live, History, the group's stored byPipeline):
       // a finished run in the live map at 0 never wins.
@@ -36831,6 +36853,7 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
     const r = c.pipelineId ? latestPipelineRun(c.pipelineId) : null;
     const pk = histPk(c.pipelineId);
     return { kind: 'check', round: c.round, state: c.state, gaps: c.gaps ?? null, pipelineId: c.pipelineId, runId: r ? r.runId : '',
+      ...(c.outcome ? { outcome: c.outcome } : {}), ...(c.record === false ? { record: false } : {}),   // slice 11 of the small runs (D10)
       href: r ? `#running/${r.runId}` : pk ? `#history/${pk}/${c.pipelineId}` : `#feature/${encodeURIComponent(id)}`,
       cost: cost && cost.byPipeline && typeof cost.byPipeline[c.pipelineId] === 'number' ? cost.byPipeline[c.pipelineId] : null };
   }) : null;
@@ -37421,6 +37444,7 @@ async function paintGroupDecisions(host, row) {
 const modelWorkMode = (...xs) => (xs.some((x) => x && isNoProjectRun(x)) ? 'none' : xs.map(workModeOf).find((m) => m !== 'git') || 'git');
 const histRun = (p, st = null) => ({ status: String((p && p.status) || (st && st.status) || '').toLowerCase(),
   pauseReason: (p && p.pauseReason) || '', pr: runPrFor(p, storedPrOf(p && p.id)), ...(p && p.inBase ? { inBase: p.inBase } : {}),
+  ...(p && p.prUnknown ? { prUnknown: true } : {}),
   ...(memberPrsOf(p).length ? { memberPrs: memberPrsOf(p) } : {}),
   // D24: passed through for the model; the saved state's branch carries a round marker on a frozen row.
   // A round's History row carries its marker as `roundOf` (run-model roundOf reads `.round`).
@@ -37487,8 +37511,10 @@ const runsRowSig = (r) => {
     r.activityMs || 0, r.groupName, r.cost ?? null, r.costUsd ?? null, r.needs ? 1 : 0, r.next ? [r.next.kind, r.next.title || ''] : 0,   // slice 11: the next step line
     r.kind === 'chain' ? [r.open ? 1 : 0, r.members.map((m) => [m.key, m.model.state, m.model.line, m.title, m.href, m.cost ?? null, m.model.symbol || '', roundsSig(m),
       r.smallRuns ? memberShortWord(m) || '' : '',   // D2: the member's short word
-      st ? shared(m) : 0,
-      m.model.pr ? [m.model.pr.id, m.model.pr.word, m.model.pr.title, m.model.pr.icon, m.model.pr.pending ? 1 : 0] : 0])] : 0, (r.labels || []).join('\n')];
+      st ? shared(m) : 0, m.cause || '',   // slice 11 of the small runs (D9): the fix run's cause
+      m.model.pr ? [m.model.pr.id, m.model.pr.word, m.model.pr.title, m.model.pr.icon, m.model.pr.pending ? 1 : 0] : 0]),
+    // Slice 11 of the small runs (D10): each check row's words, so an outcome change repaints it.
+    (r.checks || []).map((c) => [c.key, c.state, c.gaps ?? '', c.outcome ? JSON.stringify(c.outcome) : '', c.record === false ? 0 : 1])] : 0, (r.labels || []).join('\n')];
 };
 // Where focus goes back to after the list is rebuilt under it. A row can change key in the
 // rebuild: opening a finished run acknowledges it, and the same paint turns live:<runId> into
@@ -39684,8 +39710,10 @@ function rdModelRun(r) {
   const watch = (h && h.watch) || r.watch || null;       // D24: the Watch PR fact, when the History row carries it
   const memberPrs = memberPrsOf(h);                      // #784: a workspace run's member PRs roll into the chip
   const inBase = (h && h.inBase) || null;                // D8: the work is already in its base (History, local refs)
-  return pr || watch || memberPrs.length || inBase
-    ? { ...base, ...(pr ? { pr } : {}), ...(watch ? { watch } : {}), ...(memberPrs.length ? { memberPrs } : {}), ...(inBase ? { inBase } : {}) } : base;
+  const prUnknown = !!(h && h.prUnknown);
+  return pr || watch || memberPrs.length || inBase || prUnknown
+    ? { ...base, ...(pr ? { pr } : {}), ...(watch ? { watch } : {}), ...(memberPrs.length ? { memberPrs } : {}), ...(inBase ? { inBase } : {}),
+      ...(prUnknown ? { prUnknown } : {}) } : base;
 }
 const rdModel = (r) => runModel(rdModelRun(r), { memo: memoFor(r.pipelineId || r.runId) });
 /** `r` is the live run from `runs` (never paintRdGlance's rdGlanceRun display copy), so the memo and the PR lookup
@@ -40092,6 +40120,7 @@ function glancePrInput(record) {
   if (record.inBase) return 'IN_BASE';                    // D8: no PR of its own, its work already in its base
   if (record.sameAsSource && record.mergeBack?.merged !== false) return 'UNAVAILABLE';   // on the source (head == base): no PR, no "checking" placeholder
   if (!prHostAvailable()) return 'UNAVAILABLE';
+  if (record.prUnknown) return 'UNKNOWN';                 // a PR could exist and was never read
   if (pr === undefined) return 'PENDING';
   return histPrEligible(record) ? 'NONE' : 'UNAVAILABLE';
 }
@@ -44962,7 +44991,7 @@ const chatHomeTimers = {
 };
 const chatIntent = installIntentAddon({ onSend: () => { chatHome?.armFlip(); } });
 const chatRole = installRolePicker({ intent: chatIntent });
-installGuideLine({ intent: chatIntent, role: () => chatRole.role(), onRoleChange: (fn) => chatRole.onChange(fn), timers: chatHomeTimers });
+installGuideLine({ intent: chatIntent });
 const chatRoleRow = mountRoleSetting(document.getElementById('chatRoleHost'), chatRole, { doc: document });
 
 // ── Chat home (worca Chat P6) ──────────────────────────────────────────────────────────────────────────────

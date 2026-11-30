@@ -47,7 +47,7 @@ import { normalizeWorkMode, workModeOfRow, folderFiles, CHANGES_FILE, CHANGES_PA
 import { folderMemberFiles } from './folder-members.mjs';
 import {
   copyFolder, writeFolderManifest, readFolderManifest, manifestHas, scanChanges, buildChangesPatch,
-  writeChangesFiles, readChangesFile, sizeLabel, folderCopyRoot,
+  writeChangesFiles, readChangesFile, sizeLabel, folderCopyRoot, readRegularText,
 } from './folder-copy.mjs';
 import {
   runRootMode, getProjectsRoot, projectsRootSource,
@@ -58,7 +58,7 @@ import { hasProjectSetting, utilityModelFor, resolveSetting } from './settings-c
 import { withRole, roleModelFor, jobSlot, roleOf, roleAuthState } from './model-roles.mjs';
 import { roleDefaultFor, ROLE_DEFAULT_HARNESSES } from './role-defaults.mjs';
 import { secretPathsFor } from './secret-paths.mjs';
-import { mountDirs, mountMemory, refreshMount, syncBack, memoryTotals, validateMemoryScope, withStoreLock, memoryRulesPath, memoryWorkPath, MEMORY_RULES_REL, MEMORY_INJECTED_ENTRY, memoryLoadedPath, readFrozenSet, frozenManifest, writeFrozenCopies, renderRoleNotes } from './memory-sync.mjs';
+import { mountDirs, mountMemory, refreshMount, syncBack, memoryTotals, validateMemoryScope, withStoreLock, memoryRulesPath, memoryWorkPath, MEMORY_RULES_REL, MEMORY_INJECTED_ENTRY, memoryLoadedPath, readFrozenSet, frozenManifest, writeFrozenCopies, renderRoleNotes, restoreRulesCopy } from './memory-sync.mjs';
 import { captureProposals } from './memory-proposals.mjs';
 import { createUsageTally, drainMemoryLoads, memoryLoadLogPath, noteOfMemoryRel, recordMemoryUsage, rulesHaveScopedNote } from './memory-usage.mjs';
 import { memoryRoot, listMemory, renderMemoryBlock, bumpScopeState, readScopeState, memoryScopeReport, renderDefragBrief, SANDBOX_SOURCE_PREFIX, isHeldSource } from './memory-store.mjs';
@@ -584,6 +584,8 @@ function describeApiRetry(e) {
 const MEMORY_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 // Memory usage (memory-usage.mjs): a Read of a note file is a `read`. Cursor and Copilot reads normalise to `Read` too.
 const MEMORY_READ_TOOLS = new Set(['Read']);
+/** C9: the failed-write reason of a note an agent changed, added or deleted in the read-only rules copy. */
+const RULES_COPY_PUT_BACK = 'changed in the read-only copy — put back; write into the memory directories instead';
 
 /** The human text of a tool result: a string, or the FIRST text block; `<tool_use_error>`
  *  tags stripped (the CLI wraps some errors in them). '' when there is none. */
@@ -1357,7 +1359,7 @@ export class RunHarness extends EventEmitter {
       return false;
     }
     if (pq.validate) {
-      const out = pq.validate(payload);
+      const out = pq.validate(payload, { by });
       // Two validator flavours, deliberately: the Auto proposal's returns the
       // CLEAN value or null (§5.4 — the question stays open, silently), while a
       // form's gate 3 returns a RESULT OBJECT carrying the field errors that
@@ -2413,8 +2415,8 @@ export class RunHarness extends EventEmitter {
         await this._resolveSkillsLegacy({ resume: true });
       }
 
-      // Agent memory on resume (§5): capture what the interrupted execution wrote,
-      // then remount fresh from the store.
+      // Agent memory on resume (§5): capture what the interrupted execution wrote, then mount
+      // again from the frozen set (an ordinary local run keeps its writable copy: I4).
       await this._mountMemory({ resume: true });
       await this._registerEngineConfig();
       await this._resumeExecEnv();   // remote only: reconnect to the parked sandbox (or create it)
@@ -2837,18 +2839,17 @@ export class RunHarness extends EventEmitter {
    *  and removes the §8.8 entry, and the server's done hook pokes the open Memory views. */
   async _reattachMemoryForStop() {
     if (!this.pipeline?.dir) return;
-    let ledger = null;
-    try { ledger = JSON.parse(await readFile(this._memoryLedgerPath(), 'utf8')); } catch { return; }   // never mounted
-    if (!ledger || !ledger.baseline || !Array.isArray(ledger.dirs)) return;
     const cwd = this.runCwd || null;
+    // C8: the checked ledger — its mount is the writable copy since the write split, or the in-checkout rules dir of a run
+    // paused before it (a pause keeps the checkout); its dirs are the run's own, recomputed.
+    const dirs = mountDirs({ members: this.members, isWorkspace: this.isWorkspace, memoryScope: this.memoryScope });
+    const ledger = await this._checkedMemoryLedger({ cwd, mount: memoryWorkPath(this.pipeline.dir), dirs });
+    if (!ledger) return;   // never mounted, or no usable ledger
     const scope = (this.runRoot && cwd === this.runRoot) ? 'runRoot'
       : ([...this.workDirs.entries()].find(([, d]) => d === cwd)?.[0] ?? null);
     if (scope) await this._registerMemoryMount(scope);
-    // The ledger's mount: the writable copy since the write split, or the in-checkout rules dir
-    // of a run paused before it (a pause keeps the checkout) — whichever still exists.
-    const mount = (typeof ledger.mount === 'string' && existsSync(ledger.mount)) ? ledger.mount : memoryWorkPath(this.pipeline.dir);
-    this.memoryChanges = Array.isArray(ledger.changes) ? ledger.changes : [];
-    this.memory = { root: memoryRoot(), mount, rules: null, dirs: ledger.dirs, baseline: ledger.baseline };
+    this.memoryChanges = ledger.changes;
+    this.memory = { root: memoryRoot(), mount: ledger.mount, rules: null, dirs: ledger.dirs, baseline: ledger.baseline };
   }
 
   /** Single-project branch resolution — VERBATIM _setupWorktree semantics.
@@ -5026,6 +5027,37 @@ export class RunHarness extends EventEmitter {
   /** Absolute `<pipeline.dir>/memory.json` — the durable memory ledger (amendment A2). */
   _memoryLedgerPath() { return join(this.pipeline.dir, 'memory.json'); }
 
+  /**
+   * The ledger a resume or a stop syncs from, checked (C8). memory.json lives in the pipeline dir, which the run's agents
+   * can write, so it never picks the folder a sync reads nor the scope it writes. `cwd` is the run cwd (null on a stop
+   * without one), `mount` the recomputed writable path, `dirs` the run's own mountDirs. Answers null when there is no
+   * usable ledger (missing, a link, a FIFO, not `{ baseline: {…}, dirs: […] }`), else
+   * `{ mount, legacyMount, dirs, dropped, baseline, changes }`:
+   *  - `mount`: the recomputed writable path, or — the one exception, a run paused before the write split — the run's own
+   *    `memoryRulesPath(cwd)` when the ledger names exactly it and it is a real folder below the cwd (`legacyMount`);
+   *  - `dirs`: the run's own dir objects (the scope is the RUN's) whose rel the ledger names, in the run's order;
+   *    `dropped`: the ledger rels this run does not mount, each warned once;
+   *  - `baseline`: the ledger's baseline without the keys outside the kept rels; `changes`: its change list.
+   */
+  async _checkedMemoryLedger({ cwd, mount, dirs }) {
+    let ledger;
+    try { ledger = JSON.parse(await readRegularText(this._memoryLedgerPath())); } catch { return null; }
+    const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+    if (!isObject(ledger) || !isObject(ledger.baseline) || !Array.isArray(ledger.dirs)) return null;
+    const named = new Set(ledger.dirs.filter((d) => typeof d?.rel === 'string').map((d) => d.rel));
+    const kept = dirs.filter((d) => named.has(d.rel));
+    const own = new Set(dirs.map((d) => d.rel));
+    const dropped = [...named].filter((rel) => !own.has(rel));
+    for (const rel of dropped) this._memoryWarn(`memory: memory.json names ${rel}, which this run does not mount — ignored`);
+    // A baseline key is `<rel>/<name>.md` (baselineKey); a name never holds a `/`.
+    const keptRels = new Set(kept.map((d) => d.rel));
+    const relOf = (key) => { const i = key.lastIndexOf('/'); return i > 0 ? key.slice(0, i) : null; };
+    const baseline = Object.fromEntries(Object.entries(ledger.baseline).filter(([key]) => keptRels.has(relOf(key))));
+    const rules = cwd ? memoryRulesPath(cwd) : null;
+    const legacyMount = !!rules && ledger.mount === rules && existsSync(rules) && await realDirsBelow(cwd, MEMORY_RULES_REL);
+    return { mount: legacyMount ? rules : mount, legacyMount, dirs: kept, dropped, baseline, changes: Array.isArray(ledger.changes) ? ledger.changes : [] };
+  }
+
   /** Mount the memory store into this run — best-effort. Memory is additive (spec §4.3):
    *  a store/mount fs failure degrades the run to "no memory" (no pointer block, no sync) and is
    *  logged + audited; it never pauses the run at 'setup', where the replay would hit the
@@ -5069,7 +5101,9 @@ export class RunHarness extends EventEmitter {
    * On resume, the previous segment's ledger is read first and its mount is synced back BEFORE
    * anything else (§5 "resume of a paused run"): the sync is pure fs and needs neither git nor
    * the tracked guard, so a guard that fails only NOW (git broken, the previous segment's agent
-   * staged the mount) can never lose the interrupted segment's writes.
+   * staged the mount) can never lose the interrupted segment's writes. An ordinary local run then
+   * keeps its writable copy and the baseline that sync returned, when the Resume rule holds
+   * (_resumeKeep, I4); only its rules copy is rebuilt from the frozen set.
    */
   async _mountMemoryUnguarded({ resume }) {
     const root = memoryRoot();
@@ -5092,17 +5126,22 @@ export class RunHarness extends EventEmitter {
     if (!scope) throw new Error(`run cwd ${cwd} is neither the run root nor a member checkout`);
     const dirs = mountDirs({ members: this.members, isWorkspace: this.isWorkspace, memoryScope: this.memoryScope });
     const onError = (p, err) => this._memoryReadWarn(p, err);
+    // I4: `{ baseline }` when this resume keeps the writable copy; null rebuilds both copies from the frozen set.
+    let keep = null;
     if (resume) {
-      let ledger = null;
-      try { ledger = JSON.parse(await readFile(this._memoryLedgerPath(), 'utf8')); } catch { ledger = null; }
-      if (ledger && ledger.baseline && Array.isArray(ledger.dirs)) {
-        this.memoryChanges = Array.isArray(ledger.changes) ? ledger.changes : [];
-        // The interrupted segment's writes live at the LEDGER's mount: this dir since the write
-        // split, the in-checkout `.claude/rules/worca` for a run paused before it (a pause keeps the
-        // checkout, so that dir is still there). Sync whichever exists; the recomputed paths are used from here on.
-        const prev = (typeof ledger.mount === 'string' && ledger.mount !== mount && existsSync(ledger.mount)) ? ledger.mount : mount;
+      // C8: the checked ledger — the run's own scopes, read from the run's own writable copy, never a path from the file.
+      const ledger = await this._checkedMemoryLedger({ cwd, mount, dirs });
+      let synced = null;
+      if (ledger) {
+        this.memoryChanges = ledger.changes;
+        // The interrupted segment's writes live in the writable copy since the write split, in the in-checkout
+        // `.claude/rules/worca` for a run paused before it (a pause keeps the checkout, so that dir is still there): the
+        // checked ledger's mount. The recomputed paths are used from here on.
+        const prev = ledger.mount;
         try {
-          await this._syncMemoryWith({ mount: prev, dirs: ledger.dirs, baseline: ledger.baseline, nodeId: 'resume', executionId: null, agentKey: null, label: 'the interrupted execution' });
+          // What it returns is kept (I4): on the resuming harness this.memory is not set yet, so the sync publishes no
+          // baseline of its own.
+          synced = await this._syncMemoryWith({ mount: prev, dirs: ledger.dirs, baseline: ledger.baseline, nodeId: 'resume', executionId: null, agentKey: null, label: 'the interrupted execution' });
         } catch (err) {
           // Defensive — syncBack does not reject today (every fs error is per-file or routed
           // through onError). If it ever does: do NOT remount over unsynced writes; keep the
@@ -5117,6 +5156,7 @@ export class RunHarness extends EventEmitter {
           return;
         }
       }
+      keep = await this._resumeKeep({ ledger, synced, mount, dirs });
     }
     // A checkout that TRACKS the mount path would have its committed files overwritten, excluded
     // from the commit and deleted at teardown — refuse, like the skill mount's trackedNames guard.
@@ -5138,7 +5178,7 @@ export class RunHarness extends EventEmitter {
     // EBUSY past the retries) leaves files under the cwd, and only the §8.8 entry keeps them out
     // of the commit and gets them removed at teardown. Idempotent, harmless on failure.
     await this._registerMemoryMount(scope);
-    if (!this.memoryScope) { await this._mountFrozenMemory({ root, mount, rules, dirs, onError }); return; }
+    if (!this.memoryScope) { await this._mountFrozenMemory({ root, mount, rules, dirs, onError, keep }); return; }
     // ── a Memory defragment run: mounted from the store, synced straight back (its writes ARE the new content) ──
     // Team memory (phase 1a): bring each opted-in project's team layer up to date FIRST — following the team rewrites
     // this machine's unedited tracked copies, and the two copies below must already carry that. Bounded; never throws.
@@ -5174,11 +5214,13 @@ export class RunHarness extends EventEmitter {
 
   /**
    * An ordinary run's memory, frozen at its start (#943): the first mount copies the store's notes and the team notes once
-   * into `<pipeline.dir>/memory-loaded`; this mount and every later one (a resume) build the writable copy, the rules
-   * copy and the role notes from that set, so every step of the run, and a resume days later, loads the same notes.
+   * into `<pipeline.dir>/memory-loaded` and builds the writable copy, the rules copy and the role notes from that set;
+   * every resume builds the rules copy and the role notes from it again, so every step of the run, and a resume days
+   * later, loads the same notes. `keep` (`{ baseline }`, _resumeKeep): the resume keeps the writable copy, which holds
+   * what the run wrote, with the baseline its resume sync returned (I4); without it the writable copy is rebuilt too.
    * The ledger records the set (`loaded`: its sha256 and every file's), each step its `memory` field.
    */
-  async _mountFrozenMemory({ root, mount, rules, dirs, onError }) {
+  async _mountFrozenMemory({ root, mount, rules, dirs, onError, keep = null }) {
     const loaded = memoryLoadedPath(this.pipeline.dir);
     const resumed = existsSync(loaded);
     if (!resumed) {
@@ -5190,7 +5232,7 @@ export class RunHarness extends EventEmitter {
       const plans = await memoryLoadPlans(dirs);
       const loadDirs = loadFilteredDirs(dirs, plans);
       await mountMemory({ root, mount: loaded, dirs: loadDirs, onError });
-      // Team notes go into the set's team folder(s) only: an agent changes one by proposing a same-named local note (D2).
+      // Team notes go into the set's team folder(s) only: an agent changes one by writing a same-named local note (D2).
       await this._mountTeamDirs(loaded, dirs, plans);
       for (const d of loadDirs) if (d.only) {
         const hidden = (await listMemory(root, d.scope).catch(() => [])).length - d.only.size;
@@ -5198,7 +5240,9 @@ export class RunHarness extends EventEmitter {
       }
     }
     const entries = await readFrozenSet(loaded, { onError });
-    const baseline = await writeFrozenCopies({ entries, mount, rules, dirs });
+    // `mount: null` writes the rules copy only and never touches the writable copy.
+    const written = await writeFrozenCopies({ entries, mount: keep ? null : mount, rules, dirs });
+    const baseline = keep ? keep.baseline : written;
     const teamCount = entries.filter((e) => /^team(\/|$)/.test(e.rel) && !e.roles.length).length;
     this.memory = { root, mount, rules, dirs, baseline, entries, manifest: frozenManifest(entries),
       team: teamCount ? [{ count: teamCount }] : [], scoped: await this._memoryScoped(rules) };
@@ -5207,7 +5251,37 @@ export class RunHarness extends EventEmitter {
     this._refreshMemoryBlock();
     await this._writeMemoryLedger();
     const always = entries.filter((e) => e.alwaysOn).reduce((n, e) => n + e.bytes, 0);
-    this._log('memory', 'info', `Memory ${resumed ? 'mounted again from the set this run started with' : 'frozen for this run'}: ${entries.length} file(s) across ${dirs.length} scope(s), ${always} bytes load into every agent — set ${this.memory.manifest.set.slice(0, 12)}`);
+    this._log('memory', 'info', `Memory ${resumed ? 'mounted again from the set this run started with' : 'frozen for this run'}${keep ? ' (the writable copy keeps what the run wrote)' : ''}: ${entries.length} file(s) across ${dirs.length} scope(s), ${always} bytes load into every agent — set ${this.memory.manifest.set.slice(0, 12)}`);
+  }
+
+  /**
+   * The Resume rule (I4): `{ baseline }` — keep the writable copy as the interrupted execution left it, with the baseline
+   * its resume sync returned (`synced`: it remembers the bytes it synced from that copy, so the two describe each other) — only when
+   * ALL hold: (1) an ordinary local run; (2) a checked ledger whose mount is the recomputed writable path, not the
+   * in-checkout one of a run paused before the write split; (3) the resume sync ran (a throw returned earlier); (4)
+   * `memory-loaded` exists; (5) the ledger named every dir of the run and dropped none, and every scope folder is a real
+   * folder under the mount. Else null: both copies are rebuilt from the frozen set. It lists what must hold, not what must
+   * not: a kept copy with a baseline that does not describe it would re-write and re-stamp every frozen note `run:<id>`
+   * at the next sync. When (1) holds and another fails, one warn line names it — except on a run that never mounted
+   * (no ledger, no frozen set), which has nothing to lose.
+   */
+  async _resumeKeep({ ledger, synced, mount, dirs }) {
+    if (!this._ordinaryLocalRun()) return null;
+    const loaded = existsSync(memoryLoadedPath(this.pipeline.dir));
+    let why = !ledger ? 'no usable memory.json'
+      : ledger.legacyMount ? 'the run was paused before the write split'
+        : !loaded ? 'memory-loaded is missing'
+          : (ledger.dropped.length || ledger.dirs.length !== dirs.length) ? 'memory.json does not name exactly the run\'s scopes'
+            : null;
+    // A folder an agent removed, or swapped for a link or a file, is no scope folder: syncBack skipped it, and the
+    // baseline still vouches for its notes (realDirsBelow lstats every folder from the pipeline dir down).
+    for (const d of why ? [] : dirs) {
+      const dir = join(mount, ...d.rel.split('/'));
+      if (!existsSync(dir) || !(await realDirsBelow(this.pipeline.dir, relative(this.pipeline.dir, dir)))) { why = `the scope folder ${d.rel} is missing from the writable copy or not a folder`; break; }
+    }
+    if (!why) return { baseline: synced.baseline };
+    if (ledger || loaded) this._log('memory', 'warn', `memory: the resume rebuilt the writable copy from the set this run started with (${why}) — it no longer holds what the run stored`);
+    return null;
   }
 
   /** The `memory` field of one execution's record (#943): what that step loaded. 'off' on a run started without
@@ -5342,10 +5416,11 @@ export class RunHarness extends EventEmitter {
     this.memoryBlock = this._renderMemoryBlock(this.claude.engine);
   }
 
-  /** The pointer block of the mounted memory, worded for `engine`. */
+  /** The pointer block of the mounted memory, worded for `engine`: text P (a run in a sandbox), F (a defragment run) or L
+   *  (an ordinary local run). */
   _renderMemoryBlock(engine) {
     const teamDir = this.memory.rules && (this.memory.team || []).some((t) => t.count > 0) ? join(this.memory.rules, 'team') : null;
-    return renderMemoryBlock(this.memory.dirs.map((d) => ({ label: d.label, dir: join(this.memory.mount, d.rel) })), { engine, teamDir, direct: !!this.memoryScope });
+    return renderMemoryBlock(this.memory.dirs.map((d) => ({ label: d.label, dir: join(this.memory.mount, d.rel) })), { engine, teamDir, direct: !!this.memoryScope, local: this._ordinaryLocalRun() });
   }
 
   /** The `onError` every memory listing gets. A junk NAME is not an I/O failure — phrasing it
@@ -5441,8 +5516,16 @@ export class RunHarness extends EventEmitter {
     return `${this.memoryScope ? 'defrag' : 'run'}:${this.pipeline.id}`;
   }
 
-  /** An ordinary run's sync (#943): what the execution wrote becomes proposals a person approves, and the writable copy
-   *  goes back to the frozen set. Nothing reaches the store, so nothing is shared with the team either. */
+  /** This run writes the store directly (D1): a defragment run, or a run on this machine. Only an ordinary run in a
+   *  sandbox proposes. `execEnvKind` is fixed for the run's life, so the prompt and the sync never disagree. */
+  _memoryDirect() { return !!this.memoryScope || this.execEnvKind === 'local'; }
+
+  /** An ordinary run on this machine: its prompt is text L (memory-store renderMemoryBlock `local`). */
+  _ordinaryLocalRun() { return !this.memoryScope && this.execEnvKind === 'local'; }
+
+  /** The sync of an ordinary run in a sandbox (until the owner decides Q2): what the execution wrote becomes proposals a
+   *  person approves, and the writable copy goes back to the frozen set. Nothing reaches the store, so nothing is shared
+   *  with the team either. */
   async _proposeMemoryWith({ mount, dirs, baseline, nodeId, executionId, agentKey, label, failed = [] }) {
     const now = new Date().toISOString();
     const entries = this.memory?.mount === mount && this.memory.entries ? this.memory.entries
@@ -5468,8 +5551,8 @@ export class RunHarness extends EventEmitter {
   }
 
   async _syncMemoryWith(o) {
-    if (!this.memoryScope) return this._proposeMemoryWith(o);
-    const { mount, dirs, baseline, nodeId, executionId, agentKey, label, failed = [] } = o;
+    if (!this._memoryDirect()) return this._proposeMemoryWith(o);
+    const { mount, dirs, baseline, nodeId, executionId, agentKey, label } = o;
     const now = new Date().toISOString();
     const source = this._memorySource();
     const res = await syncBack({
@@ -5483,6 +5566,14 @@ export class RunHarness extends EventEmitter {
     // an OLD instance can never race a resumed one because the scheduler drains in-flight
     // executions before the run reports 'paused' (scheduler.mjs, the pause drain).
     if (this.memory && this.memory.mount === mount) this.memory.baseline = res.baseline;
+    // C9: an ordinary local run's read-only copy goes back to the frozen set after every sync (I2); what an agent changed
+    // there is a failed write of this execution. The stop re-attach and the resume sync have no `rules` / `entries`.
+    const putBack = this._ordinaryLocalRun() && this.memory && this.memory.mount === mount && this.memory.rules && this.memory.entries
+      ? await this._putBackRulesCopy() : [];
+    const failed = [...(o.failed || []), ...putBack];
+    // C6a: a note the store refused (full scope, size cap, name, case twin, store error) is reported and counted against
+    // its scope, so the health card reads "Writes failing". syncBack reports a refusal once per text: counted once.
+    const refused = this._ordinaryLocalRun() ? res.rejected : [];
     if (res.total || res.rejected.length || failed.length) {
       this.memoryChanges.push({
         executionId, nodeId, agentKey, at: now,
@@ -5502,34 +5593,28 @@ export class RunHarness extends EventEmitter {
       // A failed write is the one memory outcome nobody asked for: warn, per file, so it is visible in
       // the run log without opening the 300 KB transcript.
       for (const r of failed) this._log('memory', 'warn', `memory: ${name(r)} written by ${label} never reached the store — ${r.reason}`, { nodeId, executionId });
+      for (const r of refused) this._log('memory', 'warn', `memory: ${name(r)} written by ${label} was refused by the store — ${r.reason}`, { nodeId, executionId });
       await appendAudit(this.pipeline.dir, `${head}: ${details.join('; ')}${held}`).catch(() => {});
-      await this._recordFailedWrites(failed, now);
+      // The sync's own dirs: the resume sync runs before this.memory is set.
+      await this._recordFailedWrites([...failed, ...refused], now, dirs);
     }
-    // Never a defragment run's result (D15). Queued FIRST: a note on its way to the team loads in a project whose team
-    // memory loads team notes only (memoryLoadPlan), so the refresh below must see its intent.
+    // Never a defragment run's result (D15). A project note this sync stored is queued for the team, one it emptied as a
+    // removal (D2): the push needs no person.
     if (res.total && !this.memoryScope) await this._queueTeamMemory(res, dirs);
-    // The rules copy the NEXT execution loads must carry what this sync stored (the store is the
-    // authority: it also holds Ask/UI writes made mid-run). Non-destructive and per-file atomic, so
-    // a Task sub-agent spawning right now never reads a torn file; never touches the sentinel.
-    // What each project loads is read again (a note now pending starts loading, a blocked one stops); the writable copy
-    // keeps what it was mounted with — its baseline must stay valid.
-    if (res.total && this.memory && this.memory.mount === mount && this.memory.rules) {
-      const plans = this.memoryScope ? new Map() : await memoryLoadPlans(dirs);
+    // A defragment run's rules copy carries what this sync stored, for its next execution (I6). Non-destructive and
+    // per-file atomic, so a Task sub-agent spawning right now never reads a torn file; never touches the sentinel. An
+    // ordinary run's rules copy keeps the frozen set (I2): a refresh would load the run's own notes, every role note and
+    // a mid-run Chat write into each later agent. The writable copy keeps what the run wrote — its baseline stays valid.
+    if (res.total && this.memoryScope && this.memory && this.memory.mount === mount && this.memory.rules) {
       try {
         // the rules copy lives in the cwd: a Folder copy swapped for a link is never written through
         if (this.workMode === 'folder' && !(await this._folderCopyIntact())) throw new Error(`the run's copy is not the run's own folder: ${this.runCwd}`);
-        const { failed: stale } = await withStoreLock(memoryRoot(), () => refreshMount({ root: memoryRoot(), mount: this.memory.rules, dirs: loadFilteredDirs(dirs, plans), ownSource: source, onError: (p, err) => this._memoryReadWarn(p, err) }));
+        const { failed: stale } = await withStoreLock(memoryRoot(), () => refreshMount({ root: memoryRoot(), mount: this.memory.rules, dirs, ownSource: source, onError: (p, err) => this._memoryReadWarn(p, err) }));
         if (stale.length) this._log('memory', 'warn', `memory: the rules copy could not be refreshed for ${stale.join(', ')} — the next agent loads the previous text`);
       } catch (err) {
         this._log('memory', 'warn', `memory: the rules copy could not be refreshed: ${err?.message || err}`);
       }
-      // A note stored now may shadow a team note (or a deletion un-shadow one).
-      if (!this.memoryScope && this.memory.team?.length) {
-        const team = await this._mountTeamDirs(this.memory.rules, dirs, plans);
-        if (team) { this.memory.team = team; this._refreshMemoryBlock(); }   // the team sentence follows the new counts
-      }
     }
-    if (res.total && this.memory && this.memory.mount === mount && this.memory.rules) this.memory.scoped = await this._memoryScoped(this.memory.rules);
     await this._recordMemoryUsage({ res, dirs, executionId });
     if (this.memory && this.memory.mount === mount) await this._writeMemoryLedger();
     return res;
@@ -5566,15 +5651,40 @@ export class RunHarness extends EventEmitter {
     }
   }
 
+  /** C9: put the read-only rules copy back to the frozen set (memory-sync restoreRulesCopy) and answer what was put back
+   *  as failed writes `[{ scope, name, reason }]` (`scope` = the folder's rel). The copy lives in the cwd, so it is never
+   *  written through a Folder copy swapped for a link, nor in any work mode through a `.claude` or `.claude/rules` an agent
+   *  swapped for a link or a file, before or during the put-back (restoreRulesCopy reaches every folder from the cwd down
+   *  without following a link): a refusal, like a throw, is one warn line and nothing is put back. A copy that is gone is
+   *  made again; an entry that cannot be put back is one warn line, and the rest is still put back. Never touches the
+   *  store. */
+  async _putBackRulesCopy() {
+    try {
+      if (this.workMode === 'folder' && !(await this._folderCopyIntact())) throw new Error(`the run's copy is not the run's own folder: ${this.runCwd}`);
+      if (!this.runCwd) throw new Error('no run cwd');
+      const back = await restoreRulesCopy({ entries: this.memory.entries, cwd: this.runCwd,
+        onError: (p, err) => this._log('memory', 'warn', `memory: the read-only copy could not be put back at ${p}: ${err?.code || err?.message || err}`) })
+        .catch((err) => {
+          if (err?.code !== 'ENOTDIR') throw err;
+          throw new Error(`${MEMORY_RULES_REL} in ${this.workMode === 'none' ? 'work/' : 'the run\'s folder'} is not the run's own folder`);
+        });
+      return back.map((r) => ({ scope: r.rel, name: r.name, reason: RULES_COPY_PUT_BACK }));
+    } catch (err) {
+      this._log('memory', 'warn', `memory: the read-only copy was not checked or put back: ${err?.message || err}`);
+      return [];
+    }
+  }
+
   /** Bump the `.state` counters of every scope a failed write named (memory-write-split design D9).
    *  A write beside the scope dirs (`scope: ''`, or a rel that is not mounted) is reported but counted
-   *  against no scope. Best-effort: a counter that cannot be written is a warn line, never a throw. */
-  async _recordFailedWrites(failed, now) {
-    if (!failed.length || !this.memory) return;
+   *  against no scope. `dirs`: the sync's own (the resume sync runs before this.memory is set). Best-effort: a counter
+   *  that cannot be written is a warn line, never a throw. */
+  async _recordFailedWrites(failed, now, dirs = this.memory?.dirs) {
+    if (!failed.length || !dirs) return;
     const byRel = new Map();
     for (const f of failed) if (f.scope) byRel.set(f.scope, (byRel.get(f.scope) || 0) + 1);
     for (const [rel, n] of byRel) {
-      const d = this.memory.dirs.find((x) => x.rel === rel);
+      const d = dirs.find((x) => x.rel === rel);
       if (!d) continue;
       try {
         await withStoreLock(memoryRoot(), async () => {
@@ -8090,7 +8200,7 @@ export class RunHarness extends EventEmitter {
    * Layer 1: build + persist the deterministic results view while the worktree(s)
    * and checkpoint refs are still live. Best-effort: never throws into run().
    */
-  async _buildResults({ stage = false } = {}) {
+  async _buildResults({ stage = false, syncMemory = true } = {}) {
     if (!this.pipeline) return;
     // remote: the final sync, so the diff, results.json and the memory sync see the last changes (every finished
     // spawn already synced; this catches a spawn the stop interrupted mid-sync).
@@ -8109,7 +8219,9 @@ export class RunHarness extends EventEmitter {
       // The final sync runs BEFORE the two early returns below (`!members.length`,
       // `noPatch && stage && !listed`), so results.json.memory is absent on those paths;
       // the ledger (memory.json) is the durable carrier and History reads it.
-      if (this.memory) await this._syncMemory(null, { nodeId: 'final', executionId: null, label: 'the run end' }).catch(() => {});
+      // `syncMemory: false` (an error pause): its sync ran before the row could be resumed (_completePaused); once it can,
+      // only the resume sync or the stop's re-attach syncs the copy (I3: one sync of one copy at a time).
+      if (this.memory && syncMemory) await this._syncMemory(null, { nodeId: 'final', executionId: null, label: 'the run end' }).catch(() => {});
       if (this.workMode === 'folder') return await this._buildFolderResults({ stage });
       if (this.workMode === 'none') return;   // P3: no results.json — the files are the result
       if (stage) await this._stageWorkingTree({ ignoreAbort: true });
@@ -10322,7 +10434,8 @@ export class RunHarness extends EventEmitter {
   /** Terminal bookkeeping for a pause: persist the resume point + paused status.
    *  An ERROR-pause additionally keeps what the retired error path produced — the
    *  diff artifact and the task-source write-back (eventForStatus('paused') ->
-   *  'needs-human'; retryWriteback re-reads the ROW, so this runs AFTER the persist).
+   *  'needs-human'; retryWriteback re-reads the ROW, so this runs AFTER the persist) — and syncs the failed
+   *  execution's memory BEFORE the persist (an Archive of the paused row removes the writable copy).
    *  Safe here and only here: the checkout and the checkpoint refs are live, and the
    *  finally never tears a paused run down. Both helpers are no-ops with an empty
    *  workDirs (a setup-phase pause). */
@@ -10383,6 +10496,13 @@ export class RunHarness extends EventEmitter {
     }
     this._setStatus('paused');
     await this._parkExecEnv();   // remote: sync, then the sandbox waits (held) for a resume
+    const consequences = pauseConsequences(this.pauseReason);
+    // An error pause: the failed step's notes exist only in the writable copy (it threw before its own sync), and an
+    // Archive of the paused row removes that copy. So they are synced HERE, before _persist makes the row resumable;
+    // after it a resumed harness syncs the same copy (I3), so this run syncs nothing more.
+    if (consequences.stagesResults && this.memory) {
+      await this._syncMemory(null, { nodeId: 'final', executionId: null, label: 'the run end' }).catch(() => {});
+    }
     const persisted = await this._persist();
     // From here a resume may build a new harness on this row: a late write from this one (the run
     // title outlives a pause) checks the row is still its own first (_rowHandedOff). Only once the
@@ -10399,8 +10519,8 @@ export class RunHarness extends EventEmitter {
     // user is present and resuming shortly, and the resumed run's terminal path
     // reports the real outcome. An ERROR-pause additionally keeps the diff
     // artifact the retired error path produced. Never throws (spec §7.5).
-    const consequences = pauseConsequences(this.pauseReason);
-    if (consequences.stagesResults) await this._buildResults({ stage: true });
+    // No memory sync here: it ran before the row became resumable (above).
+    if (consequences.stagesResults) await this._buildResults({ stage: true, syncMemory: false });
     if (consequences.reportsToSource) await this._reportToSource();
     const payload = {
       status: 'paused',

@@ -82,6 +82,43 @@ test('Projects, any way: Folder, no-project and git-missing runs word their fini
   } })));
 });
 
+test('prUnknown: finished and muted, line PR status unknown, never a Ready word; Create PR stays', () => {
+  const m = runModel(FIN({ prUnknown: true }), OPTS);
+  assert.deepEqual({ state: m.state, word: m.word, dot: m.dot, icon: m.icon, line: m.line, actions: m.actions, prUnknown: m.prUnknown },
+    { state: 'ready', word: 'Finished', dot: 'grey', icon: 'none', line: 'PR status unknown', actions: ['ship'], prUnknown: true });
+  assert.doesNotMatch(`${m.word} ${m.line}`, /ready/i);
+  const plain = runModel(FIN(), OPTS);
+  assert.deepEqual(['prUnknown' in plain, 'icon' in plain, plain.word], [false, false, 'Ready'], 'absent otherwise');
+  const open = runModel(FIN({ prUnknown: true, pr: PR }), OPTS);
+  assert.deepEqual([open.state, open.line, 'prUnknown' in open], ['in-review', 'In review · PR #759', false], 'a known PR wins');
+  const closed = runModel(FIN({ prUnknown: true, pr: { ...PR, state: 'CLOSED' } }), OPTS);
+  assert.deepEqual([closed.line, 'prUnknown' in closed], ['Ready to ship', false]);
+  const live = runModel(R({ status: 'running', prUnknown: true }), OPTS);
+  assert.equal('prUnknown' in live, false);
+});
+
+test('prUnknown: a finished group with such a run is never Ready to ship, a passed Verifier check included', () => {
+  const members = [FIN(), FIN({ prUnknown: true })];
+  const g = groupModel({ kind: 'chain', title: 'T', members }, OPTS);
+  assert.deepEqual({ state: g.state, word: g.word, dot: g.dot, icon: g.icon, line: g.line, actions: g.actions, prUnknown: g.prUnknown },
+    { state: 'ready', word: 'Finished', dot: 'grey', icon: 'none', line: 'PR status unknown · 2 of 2 done', actions: ['ship'], prUnknown: true });
+  const checked = groupModel({ kind: 'feature', title: 'T', members, checks: [{ round: 1, state: 'passed', gaps: [] }] }, OPTS);
+  assert.doesNotMatch(`${checked.word} ${checked.line}`, /ready/i);
+  assert.equal(checked.line, 'PR status unknown · 2 of 2 done');
+  const held = groupModel({ kind: 'feature', title: 'T', members, hold: 'Needs your confirmation: R-ux-2' }, OPTS);
+  assert.deepEqual([held.line, 'prUnknown' in held], ['Needs your confirmation: R-ux-2', false], 'a hold says its own words');
+  const known = groupModel({ kind: 'chain', title: 'T', members: [FIN(), FIN()] }, OPTS);
+  assert.deepEqual([known.word, known.line, 'prUnknown' in known], ['Ready', 'Ready to ship · 2 of 2 done', false]);
+});
+
+test('a folder or gitChrome:false run ignores prUnknown', async () => {
+  await checkRows([['Folder', { workMode: 'folder' }, 'Finished'], ['no project', { workMode: 'none' }, 'Finished'], ['git missing', { gitChrome: false }, 'Finished']]
+    .map(([name, extra, line]) => ({ name, run: () => {
+      const m = runModel(FIN({ ...extra, prUnknown: true }), OPTS);
+      assert.deepEqual([m.line, 'prUnknown' in m], [line, false]);
+    } })));
+});
+
 test('symbol: question for Needs you, alert for Failed, null for the other 8, with their aria words', () => {
   const sym = Object.entries(RUN_STATES).filter(([, s]) => s.symbol);
   assert.deepEqual(sym.map(([id, s]) => [id, s.symbol, s.word]), [['needs-you', 'question', 'Needs you'], ['failed', 'alert', 'Failed']]);

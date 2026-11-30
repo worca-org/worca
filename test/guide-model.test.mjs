@@ -93,6 +93,19 @@ test('guideModel(): both null when unset; an invalid stored value reads { model:
   assert.deepEqual(settings.guideModel(), { model: 'claude-opus-5-5', effort: null });
 });
 
+test('guideModel(): the console warnings of a bad stored value name Refiner', (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  // Values no other case stores: each value is warned about once per process.
+  writeSettings({ guideModel: 'a-bare-string-for-the-warning' });
+  settings.guideModel();
+  writeSettings({ guideModel: { model: 'claude-opus-5-5', effort: 'a-bad-effort-for-the-warning' } });
+  settings.guideModel();
+  const lines = warn.mock.calls.map((c) => String(c.arguments[0]));
+  assert.equal(lines.length, 2, lines.join('\n'));
+  assert.match(lines[0], /^\[worca\] invalid guideModel .* — Refiner uses the cheapest ready Claude model$/);
+  assert.match(lines[1], /^\[worca\] invalid guideModel .* — Refiner uses the model's default effort$/);
+});
+
 test('setGuideModel: validated against the catalog, stored under guideModel, null deletes the key; other keys stay', async () => {
   writeSettings({ commandSummaryModel: { model: 'claude-sonnet-5-5' } });
   const out = await settings.setGuideModel({ model: 'CLAUDE-OPUS-5-5', effort: 'high' }, { models: ROWS });

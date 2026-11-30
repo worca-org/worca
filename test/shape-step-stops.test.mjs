@@ -50,7 +50,7 @@ const ASK = other('Ask for changes', 'revise');
 /** Brief D7, one entry per row: how to make it, and the parts it reads. `plain` only where the wording differs. */
 const ROWS = [
   { name: 'Start', build: ['careStepStop', care(16)], want: { key: 'start', title: 'Your turn: pick the effort',
-    main: act('Start requirements', 'start'), then: 'the roles write about 16 requirements. Effort is fixed after Start.', other: null, offReason: null } },
+    main: act('Start requirements', 'start'), then: 'the roles write the requirements.', other: null, offReason: null } },
   { name: 'Requirements', build: ['requirementsStepStop', reqs()], want: { key: 'requirements', title: 'Your turn: agree 16 requirements',
     main: act('Agree 16 requirements', 'approve'), then: 'the prototype is offered. A requirement can still change later.', other: ASK, offReason: null } },
   { name: 'Requirements, no prototype next', build: ['requirementsStepStop', reqs({ prototypeNext: false })], want: { key: 'requirements',
@@ -110,8 +110,6 @@ test('R-po-4: a button only names an option of the stop: every main and other va
 });
 
 test('counts: one requirement, one screen and one objection read in the singular; two read in the plural', async () => {
-  const start = await parts('careStepStop', care(1), false);
-  assert.equal(start.then, 'the roles write about 1 requirement. Effort is fixed after Start.');
   const one = await parts('requirementsStepStop', reqs({ agreed: 1 }), false);
   assert.equal(one.title, 'Your turn: agree 1 requirement');
   assert.equal(one.main.label, 'Agree 1 requirement');
@@ -129,10 +127,17 @@ test('counts: one requirement, one screen and one objection read in the singular
   assert.equal((await parts('splitStepStop', split({ n: 2 }), false)).title, 'Your turn: approve 2 runs');
 });
 
-test('Start with no positive whole requirement count reads "the roles write the requirements"', async () => {
-  for (const n of [undefined, null, 0, -3, 2.5]) {
-    assert.equal((await parts('careStepStop', care(n), false)).then, 'the roles write the requirements. Effort is fixed after Start.', String(n));
+test('R-ux-3: Start\'s Then is "the roles write the requirements." for every count and none, in both wordings; the count stays on the stop', async () => {
+  for (const n of [16, 1, undefined, null, 0, -3, 2.5]) {
+    for (const plain of [false, true]) {
+      assert.equal((await parts('careStepStop', care(n), plain)).then, 'the roles write the requirements.', `${n}, plain ${plain}`);
+    }
   }
+  assert.equal((await stopOf('careStepStop', care(16))).requirements, 16);
+});
+
+test('START_FIXED is the words beside the Effort indicator: "fixed after Start"', async () => {
+  assert.equal((await steps()).START_FIXED, 'fixed after Start');
 });
 
 test('Prototype built with no screen listed names no count: "Confirm the prototype"', async () => {
@@ -294,5 +299,27 @@ test('STEP_DESCRIBERS holds the four steps, each matching its own step stop only
     assert.equal(entry.match({ reason: 'step', step: key, options: [] }), true, key);
     assert.equal(entry.match({ reason: 'check', step: key, options: [] }), false, `${key}: only a step stop`);
     for (const [name] of STEP_DESCRIBERS) if (name !== key) assert.equal(entry.match({ reason: 'step', step: name, options: [] }), false, `${key} vs ${name}`);
+  }
+});
+
+// ── The Story on the first step: with one, the Start stop's title names it ─────────────────────────────────────────
+const STORY = { revision: 1, register: 'technical', parts: [{ id: 'who', text: 'Team leads.', by: 'refiner' }], removed: [] };
+const storied = (pq, story) => ({ ...pq, care: { ...pq.care, story } });
+
+test('Story: with a story the Start stop reads "Your turn: check the story and start", its button and Then line unchanged', async () => {
+  for (const plain of [false, true]) {
+    const without = await parts('careStepStop', care(16), plain);
+    for (const story of [STORY, { revision: 2, parts: [], removed: [{ id: 'who', by: 'person' }] }]) {
+      const d = await parts('careStepStop', storied(care(16), story), plain);
+      assert.deepEqual(d, { ...without, title: 'Your turn: check the story and start' });
+    }
+    assert.equal(without.title, 'Your turn: pick the effort', 'without one: as before');
+  }
+});
+
+test('Story: a record that is no story leaves the Start stop\'s title as it is without one', async () => {
+  for (const story of [null, 'story', {}, { ...STORY, revision: 0 }, { revision: 1, parts: [], removed: [] }]) {
+    const d = await parts('careStepStop', storied(care(16), story), false);
+    assert.equal(d.title, 'Your turn: pick the effort', JSON.stringify(story));
   }
 });

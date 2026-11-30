@@ -1820,3 +1820,131 @@ test('R-arch-8: the person-only route is the one module that imports addNoteFixR
   const uses = /(?:import|export)\s*\{[^}]*\baddNoteFixRuns\b[^}]*\}\s*from|\.\s*addNoteFixRuns\b|\{[^}]*\baddNoteFixRuns\b[^}]*\}\s*=\s*await\s+import\(/;
   assert.deepEqual(sources.filter((p) => uses.test(readFileSync(new URL(p, base), 'utf8'))), ['ui/routes/shape/note-fix-runs.mjs']);
 });
+
+// ── H2 (D4, D5): a fix run's cause is stored on its outline slice when the Verifier adds it, and derived from the
+// stored checks for a run added before that. `fixCauseOf` is read through CORE, so each test fails on its own.
+const causeOf = (outline, index) => {
+  assert.equal(typeof CORE.fixCauseOf, 'function', 'core verifier exports fixCauseOf');
+  return CORE.fixCauseOf(outline, index);
+};
+const withoutCauses = (outline) => { const o = structuredClone(outline); for (const s of o.slices) delete s.cause; return o; };
+/** A world whose first check was answered with `answers` over `gaps`: one run per fix or change answer, from run 5. */
+function answeredWorld(gaps, decision) {
+  const w = world();
+  w.settle(w.pids[3]);
+  w.verifierSettles({ result: result(gaps), headSha: null, decision });
+  return w;
+}
+
+test('H2: a gap fix run stores its cause, the round and the requirement id, on its outline slice', () => {
+  const w = answeredWorld(['R-po-2', 'R-po-3'], answersFor(['R-po-2', 'R-po-3']));
+  assert.deepEqual(w.outline().slices.slice(4).map((s) => s.cause), [{ round: 1, id: 'R-po-2' }, { round: 1, id: 'R-po-3' }]);
+  assert.ok(w.outline().slices.slice(0, 4).every((s) => !('cause' in s)), 'the planned runs carry no cause key');
+  assert.deepEqual(causeOf(w.outline(), 5), { round: 1, id: 'R-po-2' });
+});
+
+test('H2: a later round\'s fix run stores that round', () => {
+  const w = answeredWorld(['R-po-2'], answersFor(['R-po-2']));
+  w.gapRunsSettle();
+  w.verifierSettles({ result: result(['R-po-4']), headSha: null, decision: answersFor(['R-po-4']) });
+  assert.deepEqual(w.outline().slices[5].cause, { round: 2, id: 'R-po-4' });
+});
+
+test('H2: a requirement change run stores no cause and has none, beside a fix run that has one', () => {
+  const w = answeredWorld(['R-po-2', 'R-po-3'], decide(changeOf('R-po-2', 2, 'requirement 2, new words'), { id: 'R-po-3', answer: 'fix' }));
+  const o = w.outline();
+  assert.deepEqual(o.slices.slice(4).map((s) => s.title), ['Close R-po-3', 'Change: R-po-2']);
+  assert.deepEqual(o.slices[4].cause, { round: 1, id: 'R-po-3' });
+  assert.equal('cause' in o.slices[5], false);
+  assert.equal(causeOf(o, 6), null, 'listed in outline.changes[].added');
+  assert.equal(causeOf(withoutCauses(o), 6), null);
+});
+
+test('H2: a note\'s fix run stores the round and the note\'s 1-based position', async () => {
+  const w = await fixWorld([SLOW, 'the log is noisy']);
+  addFixRuns(w, ['note-1', 'note-2']);
+  assert.deepEqual(w.outline().slices.slice(4).map((s) => s.cause), [{ round: 1, note: 1 }, { round: 1, note: 2 }]);
+});
+
+test('R-qa-10: with the stored cause removed, the same cause is derived from gapRunOf', () => {
+  const w = answeredWorld(['R-po-2', 'R-po-3'], answersFor(['R-po-2', 'R-po-3']));
+  const old = withoutCauses(w.outline());
+  assert.deepEqual([causeOf(old, 5), causeOf(old, 6)], [{ round: 1, id: 'R-po-2' }, { round: 1, id: 'R-po-3' }]);
+});
+
+test('R-qa-10: for an older check with no answers, the cause is derived from gapRuns by position', () => {
+  const w = world();
+  w.settle(w.pids[3]);
+  w.verifierSettles({ result: result(['R-po-2', 'R-po-3']), headSha: null, decision: 'another' });
+  const o = w.outline();
+  assert.equal('answers' in o.verify.checks[0], false, 'the fixture: a legacy answer keeps no answers');
+  const runs = o.verify.checks[0].gapRuns;
+  assert.ok(runs.length, 'the fixture: a run was added');
+  const old = withoutCauses(o);
+  runs.forEach((index, k) => assert.deepEqual(causeOf(old, index), { round: 1, id: o.verify.checks[0].result.gaps[k].id }, `run ${index}`));
+});
+
+test('R-qa-10: a note\'s fix run with no stored cause is derived from noteAnswers', async () => {
+  const w = await fixWorld([SLOW, 'the log is noisy'], ['note-2']);
+  addFixRuns(w, ['note-2']);
+  assert.deepEqual(causeOf(withoutCauses(w.outline()), 5), { round: 1, note: 2 });
+});
+
+test('R-qa-10: a derived note cause numbers the note among the notes that carry an id, as the stored cause does', () => {
+  const outline = { slices: [{ id: 's1' }], verify: { checks: [{ round: 2, state: 'clean',
+    result: { gaps: [], findings: [{ why: 'no id' }, { id: 'note-a', why: 'a' }, { id: 'note-b', why: 'b' }] },
+    noteAnswers: { 'note-b': { answer: 'fix', run: 1 } } }] } };
+  assert.deepEqual(causeOf(outline, 1), { round: 2, note: 2 });
+});
+
+test('R-qa-10: an index no check names has no cause; a planned run has none', () => {
+  const w = answeredWorld(['R-po-2'], answersFor(['R-po-2']));
+  const old = withoutCauses(w.outline());
+  assert.deepEqual(causeOf(old, 5), { round: 1, id: 'R-po-2' }, 'the fixture');
+  for (const index of [1, 4, 6, 99, 0, -1]) assert.equal(causeOf(old, index), null, `run ${index}`);
+});
+
+test('H2 (R-arch-8): a stored cause wins over the derived one', () => {
+  const w = answeredWorld(['R-po-2'], answersFor(['R-po-2']));
+  const o = w.outline();
+  o.slices[4].cause = { round: 7, id: 'R-po-9' };
+  assert.deepEqual(causeOf(o, 5), { round: 7, id: 'R-po-9' });
+  for (const bad of [{ round: 0, id: 'R-po-9' }, { round: 1 }, { round: 1, note: 0 }, 'x']) {
+    o.slices[4].cause = bad;
+    assert.deepEqual(causeOf(o, 5), { round: 1, id: 'R-po-2' }, `a malformed stored cause is derived instead: ${JSON.stringify(bad)}`);
+  }
+});
+
+test('H2: a change run never gets a cause, even when a fix answer in gapRunOf names its index', () => {
+  const w = answeredWorld(['R-po-2'], answersFor(['R-po-2']));
+  const o = withoutCauses(w.outline());
+  assert.deepEqual(causeOf(o, 5), { round: 1, id: 'R-po-2' }, 'the fixture');
+  o.changes = [{ id: 'R-po-3', added: 5 }];
+  assert.equal(causeOf(o, 5), null, 'a run in outline.changes[].added');
+  delete o.changes;
+  o.verify.checks[0].answers = [{ id: 'R-po-2', answer: 'change', text: 'new words', from: 'requirement 2 as agreed' }];
+  assert.equal(causeOf(o, 5), null, 'a run a "change" answer names');
+});
+
+test('H2: deriving never throws on a malformed outline or check: it reads no cause', () => {
+  causeOf({ slices: [] }, 1);
+  for (const outline of [null, undefined, {}, { slices: null }, { slices: [], verify: { checks: 'nope' } },
+    { slices: [], verify: { checks: [null, 3, {}] } },
+    { slices: [], verify: { checks: [{ round: 1, gapRuns: [5] }] } },
+    { slices: [], verify: { checks: [{ round: 1, gapRuns: [5], result: { gaps: [] } }] } },
+    { slices: [], verify: { checks: [{ round: 1, answers: 'x', gapRunOf: { 'R-po-2': 5 } }] } },
+    { slices: [], verify: { checks: [{ round: 1, noteAnswers: { 'note-1': { answer: 'fix', run: 5 } } }] } },
+    { slices: [], changes: 'x', verify: { checks: [{ noteAnswers: null }] } }]) {
+    assert.equal(causeOf(outline, 5), null, JSON.stringify(outline));
+  }
+});
+
+test('R-arch-9: a later run\'s brief is byte-equal with and without the stored cause on an earlier run', async () => {
+  const { sliceBrief } = await import('../src/shared/shape/slices.mjs');
+  const w = answeredWorld(['R-po-2'], answersFor(['R-po-2']));
+  const o = w.outline();
+  assert.deepEqual(o.slices[4].cause, { round: 1, id: 'R-po-2' }, 'the fixture: a cause is stored');
+  o.slices.push({ ...structuredClone(o.slices[3]), id: 's6', title: 'Later part', dependsOn: ['s5'] });
+  const brief = (outline, index) => sliceBrief({ featureTitle: 'Sign-up', outline, index });
+  for (const index of [5, 6]) assert.equal(brief(o, index), brief(withoutCauses(o), index), `run ${index}`);
+});

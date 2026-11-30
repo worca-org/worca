@@ -4,13 +4,14 @@ import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { getDb } from '../src/core/db.mjs';
-import { createSliceFeature, setFeatureAcceptance, shipHold, liveSliceFrom } from '../src/core/shape/features.mjs';
+import { createSliceFeature, setFeatureAcceptance, shipHold, liveSliceFrom, featureView, sliceWords } from '../src/core/shape/features.mjs';
 import { listRunGroups, createRunGroup, addToGroup, removeFromGroup, RunGroupError, addRunsToGroup, restoreRunGroups, runNameInputs } from '../src/core/run-groups.mjs';
 import { buildRunsModel, renderRunsList } from '../ui/public/runs-list.mjs';
 import { groupModel } from '../src/shared/run-model.mjs';
 import { getStats } from '../src/core/stats.mjs';
 import { setWatch } from '../src/core/pr-watch.mjs';
-import { verifyStop } from '../src/shared/shape/verifier.mjs';
+import { verifyStop, checkRowWords } from '../src/shared/shape/verifier.mjs';
+import { checkRowsOf } from '../src/core/shape/verifier.mjs';
 import { JSDOM } from 'jsdom';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -506,6 +507,7 @@ const listItem = (g) => ({ id: g.id, groupKind: 'feature', title: g.title, cost:
   members: g.members.map((m) => ({ position: m.position, title: m.title, pipelineId: m.pipelineId, kind: 'hist',
     href: `#history/k/${m.pipelineId}`, run: { status: m.status } })),
   ...(g.checks ? { checks: g.checks.map((c) => ({ kind: 'check', round: c.round, state: c.state, gaps: c.gaps, pipelineId: c.pipelineId,
+    ...(c.outcome ? { outcome: c.outcome } : {}), ...(c.record === false ? { record: false } : {}),
     runId: '', href: `#history/k/${c.pipelineId}`, cost: g.cost.byPipeline[c.pipelineId] })) } : {}) });
 /** The Runs list of one group, open, with a History row for every pipeline the group costs (its Verifier runs too). */
 function drawGroup(g) {
@@ -613,8 +615,13 @@ test('s11: each round reads its state from the live run, then the run status, th
     setChecks(f.id, [storedCheck({ ...v, state, gaps })]);
     const live = (pid) => (pid === v.pipelineId ? overlay : null);
     const g = withSmallRuns(true, () => listRunGroups({ live })).find((x) => x.id === f.id);
-    assert.deepEqual(g.checks, [{ round: 2, pipelineId: v.pipelineId, at: v.at, state: want, gaps: count }],
-      `${status} / ${state} / ${overlay ? overlay.status : 'no live run'}`);
+    const at = `${status} / ${state} / ${overlay ? overlay.status : 'no live run'}`;
+    // H3: only a finished round with gaps (gaps or passed, count above 0) also carries what happened to them.
+    const finished = (want === 'gaps' || want === 'passed') && count > 0;
+    assert.deepEqual(g.checks.map(({ outcome, ...base }) => base), [{ round: 2, pipelineId: v.pipelineId, at: v.at, state: want, gaps: count }], at);
+    if (!finished) assert.equal('outcome' in g.checks[0], false, `${at}: no outcome`);
+    // An older "continue" (accepted, no answers on record): every gap shipped, with no reason.
+    if (state === 'accepted') assert.deepEqual(g.checks[0].outcome, { fixed: [], changed: [], shipped: 1, reason: false }, at);
   }
   // A malformed outline reads as no stored check: the run status alone decides, and nothing throws.
   getDb().prepare("UPDATE pipelines SET status = 'error' WHERE id = ?").run(v.pipelineId);
@@ -901,4 +908,183 @@ test('next: the finishing probe keeps a finishing run\'s Ship row out', (t) => {
   assert.deepEqual([settled.next?.kind, settled.next?.technical.title], ['ship', 'Your turn: mark 1 requirement']);
   const finishing = of({ finishing: (pid) => pid === f.ids[1] });
   assert.equal(finishing.next?.kind, 'working', 'a run still finishing: no Ship row yet');
+});
+
+// ── H2 (D6): a fix run's cause on its slice, for a marked feature with the flag on only ──────────────────────────────
+/** Run 3 of `featureId` holds a stored cause; run 4 was added by an older round with no stored cause, only its answer. */
+function seedCauses(featureId) {
+  const db = getDb();
+  const outline = JSON.parse(db.prepare('SELECT outline FROM shape_features WHERE id = ?').get(featureId).outline);
+  outline.slices[2].cause = { round: 3, id: 'R-po-5' };
+  outline.verify = { checks: [{ ...storedCheck({ round: 1, state: 'gaps', gaps: 1 }), gapRuns: [4], answers: [{ id: 'R-po-1', answer: 'fix' }],
+    shipped: [], gapRunOf: { 'R-po-1': 4 } }] };
+  db.prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify(outline), featureId);
+}
+const causesOf = (slices) => slices.filter((s) => 'cause' in s).map((s) => [s.index, s.cause]);
+const memberCauses = (g) => g.members.filter((m) => m.slice && 'cause' in m.slice).map((m) => [m.position, m.slice.cause]);
+const CAUSES = [[3, { round: 3, id: 'R-po-5' }], [4, { round: 1, id: 'R-po-1' }]];
+
+test('H2: a marked feature\'s fix runs carry slice.cause, stored or derived, and no other run has the key', () => {
+  const f = tenSliceFeature();
+  seedCauses(f.id);
+  withSmallRuns(true, () => {
+    assert.deepEqual(memberCauses(listRunGroups().find((x) => x.id === f.id)), CAUSES, 'the group\'s members');
+    assert.deepEqual(causesOf(featureView(f.id).slices), CAUSES, 'the feature page\'s slices');
+    assert.deepEqual([...sliceWords(f.id)].filter(([, w]) => 'cause' in w).map(([i, w]) => [i, w.cause]), CAUSES, 'the slice words');
+  });
+});
+
+test('R-arch-9: an unmarked feature (flag on) and a marked one with the flag off carry no cause key, stored or not', () => {
+  const marked = tenSliceFeature();
+  const plain = tenSliceFeature({ marked: false });
+  seedCauses(marked.id);
+  seedCauses(plain.id);
+  const keys = (id) => [[...sliceWords(id).values()].filter((w) => 'cause' in w).length, featureView(id).slices.filter((s) => 'cause' in s).length,
+    memberCauses(listRunGroups().find((x) => x.id === id)).length];
+  withSmallRuns(true, () => {
+    assert.deepEqual(keys(marked.id), [2, 2, 2], 'the fixture: with the flag on the marked feature has them');
+    assert.deepEqual(keys(plain.id), [0, 0, 0], 'unmarked, flag on');
+  });
+  withSmallRuns(false, () => {
+    assert.deepEqual(keys(marked.id), [0, 0, 0], 'marked, flag off');
+    assert.deepEqual(keys(plain.id), [0, 0, 0], 'unmarked, flag off');
+  });
+});
+
+// ── H3 (D10, D2b): what happened to a finished round\'s gaps, and a round whose record was not kept ───────────────────
+const ANSWERED = (more) => ({ gapRuns: [], answers: [], shipped: [], gapRunOf: {}, ...more });
+const REASONED = (id) => ({ id, answer: 'ship', reason: 'covered later' });
+/** One finished Verifier round of a 5-run feature whose run 5 is still going, its stored check as `check` over a base. */
+function outcomeWorld() {
+  getDb().exec('DELETE FROM pipelines');
+  const f = fiveRunsAtTwo();
+  const v = verifierRound(f, { round: 1, status: 'done' });
+  getDb().prepare("UPDATE pipelines SET status = 'running' WHERE id = ?").run(f.ids[4]);
+  const rowOfCheck = ({ state = 'gaps', gaps = 2, ...more } = {}) => {
+    setChecks(f.id, [{ ...storedCheck({ ...v, state, gaps }), ...more }]);
+    return featureGroup(f.id).checks[0];
+  };
+  return { f, v, rowOfCheck };
+}
+const happened = ({ outcome }) => (outcome ? { fixed: outcome.fixed, changed: outcome.changed, shipped: outcome.shipped } : null);
+
+test('H3: a check row lists its outcome: the fix run with whether it is done, and the shipped gaps with their reason', () => {
+  const w = outcomeWorld();
+  const row = w.rowOfCheck(ANSWERED({ gapRuns: [4], answers: [{ id: 'R-po-1', answer: 'fix' }, REASONED('R-po-2')],
+    shipped: [{ id: 'R-po-2', reason: 'covered later' }], gapRunOf: { 'R-po-1': 4 } }));
+  assert.deepEqual([row.state, row.gaps], ['gaps', 2]);
+  assert.deepEqual(row.outcome, { fixed: [{ run: 4, done: true }], changed: [], shipped: 1, reason: true });
+});
+
+test('H3: a changed requirement lists its change run, not done while that run works', () => {
+  const w = outcomeWorld();
+  const row = w.rowOfCheck(ANSWERED({ gapRuns: [4, 5], answers: [{ id: 'R-po-1', answer: 'change', text: 'new', from: 'old' }, { id: 'R-po-2', answer: 'fix' }],
+    gapRunOf: { 'R-po-2': 4, 'R-po-1': 5 } }));
+  assert.deepEqual(happened(row), { fixed: [{ run: 4, done: true }], changed: [{ run: 5, done: false }], shipped: 0 });
+});
+
+test('H3: two gaps changed by one run keep one entry per gap and are said with the run once', () => {
+  const w = outcomeWorld();
+  const row = w.rowOfCheck(ANSWERED({ gapRuns: [5], answers: [{ id: 'R-po-1', answer: 'change', text: 'a', from: 'b' },
+    { id: 'R-po-2', answer: 'change', text: 'c', from: 'd' }], gapRunOf: { 'R-po-1': 5, 'R-po-2': 5 } }));
+  assert.deepEqual(happened(row), { fixed: [], changed: [{ run: 5, done: false }, { run: 5, done: false }], shipped: 0 });
+  assert.equal(checkRowWords(row, { smallRuns: true }).word, '2 gaps · run 5 changes them');
+});
+
+test('H3: a shipped gap carried from an earlier round reads as shipped', () => {
+  const w = outcomeWorld();
+  const row = w.rowOfCheck(ANSWERED({ gapRuns: [5], answers: [{ id: 'R-po-1', answer: 'fix' }],
+    shipped: [{ id: 'R-po-2', reason: 'carried' }], gapRunOf: { 'R-po-1': 5 } }));
+  assert.deepEqual(happened(row), { fixed: [{ run: 5, done: false }], changed: [], shipped: 1 });
+});
+
+test('H3: an older "another" check reads its gapRuns as fix runs; an older "continue" reads every gap shipped with no reason', () => {
+  const w = outcomeWorld();
+  assert.deepEqual(happened(w.rowOfCheck({ gapRuns: [4, 5] })), { fixed: [{ run: 4, done: true }, { run: 5, done: false }], changed: [], shipped: 0 });
+  const accepted = w.rowOfCheck({ state: 'accepted' });
+  assert.equal(accepted.state, 'passed');
+  assert.deepEqual(accepted.outcome, { fixed: [], changed: [], shipped: 2, reason: false });
+});
+
+test('H3: a round with no gaps has no outcome, and neither has a row that is not finished', () => {
+  const w = outcomeWorld();
+  const answered = ANSWERED({ gapRuns: [4], answers: [{ id: 'R-po-1', answer: 'fix' }], gapRunOf: { 'R-po-1': 4 } });
+  assert.ok('outcome' in w.rowOfCheck(answered), 'the fixture: a finished round with gaps has one');
+  assert.equal('outcome' in w.rowOfCheck({ state: 'clean', gaps: 0 }), false, '0 gaps');
+  getDb().prepare("UPDATE pipelines SET status = 'error' WHERE id = ?").run(w.v.pipelineId);
+  const failed = w.rowOfCheck(answered);
+  assert.deepEqual([failed.state, 'outcome' in failed], ['failed', false]);
+});
+
+test('H3: checkRowsOf asks doneRun whether a run is done, and reads it not done without one', () => {
+  const w = outcomeWorld();
+  setChecks(w.f.id, [{ ...storedCheck({ ...w.v, state: 'gaps', gaps: 1 }),
+    ...ANSWERED({ gapRuns: [4], answers: [{ id: 'R-po-1', answer: 'fix' }], gapRunOf: { 'R-po-1': 4 } }) }]);
+  const priced = { [w.v.pipelineId]: { round: 1, at: w.v.at, status: 'done' } };
+  const asked = [];
+  const rows = withSmallRuns(true, () => checkRowsOf(w.f.id, priced, { doneRun: (i) => { asked.push(i); return true; } }));
+  assert.deepEqual(rows[0].outcome.fixed, [{ run: 4, done: true }]);
+  assert.deepEqual(asked, [4]);
+  assert.deepEqual(withSmallRuns(true, () => checkRowsOf(w.f.id, priced))[0].outcome.fixed, [{ run: 4, done: false }]);
+});
+
+test('H3: a replaced feature\'s shipped round lists no outcome: its run numbers belong to the old feature', () => {
+  const w = outcomeWorld();
+  const answered = ANSWERED({ answers: [REASONED('R-po-1'), REASONED('R-po-2')],
+    shipped: [{ id: 'R-po-1', reason: 'r' }, { id: 'R-po-2', reason: 'r' }] });
+  assert.ok('outcome' in w.rowOfCheck({ state: 'accepted', ...answered }), 'the fixture: the old feature\'s own row has one');
+  const origin = `p-h3replan-${n}`;
+  seedPipelineRow({ id: origin, title: 'Re-plan', status: 'done', totalCostUsd: 0.5 });
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run('{"smallRuns":true}', origin);
+  const { id: next } = createSliceFeature({ pipelineId: origin, projectDir: PROJECT, title: 'Five runs', outline: OUTLINE,
+    perspectives: [], workflowId: 'wf_shape', replaces: w.f.id });
+  assert.deepEqual(featureGroup(next).checks, [{ round: 1, pipelineId: w.v.pipelineId, at: w.v.at, state: 'passed', gaps: 2 }]);
+});
+
+test('R-qa-8: an older done round whose check was trimmed reads passed with no record, and the Runs list reads "finished"', () => {
+  getDb().exec('DELETE FROM pipelines');
+  const f = fiveRunsAtTwo();
+  const v1 = verifierRound(f, { round: 1, status: 'done' });
+  const v2 = verifierRound(f, { round: 2, status: 'done' });
+  setChecks(f.id, [storedCheck({ ...v2, state: 'clean', gaps: 0 })]);
+  const g = featureGroup(f.id);
+  assert.deepEqual(g.checks, [
+    { round: 1, pipelineId: v1.pipelineId, at: v1.at, state: 'passed', gaps: null, record: false },
+    { round: 2, pipelineId: v2.pipelineId, at: v2.at, state: 'passed', gaps: 0 }]);
+  assert.deepEqual(drawGroup(g).inside().slice(5), ['Verifier · round 1 · finished', 'Verifier · round 2 · passed']);
+});
+
+test('D2b: the newest done round with no stored check stays checking, so the group keeps its Verifier line', () => {
+  getDb().exec('DELETE FROM pipelines');
+  const f = fiveRunsAtTwo();
+  const v1 = verifierRound(f, { round: 1, status: 'done' });
+  const v2 = verifierRound(f, { round: 2, status: 'done' });
+  setChecks(f.id, []);
+  const g = featureGroup(f.id);
+  assert.deepEqual(g.checks, [
+    { round: 1, pipelineId: v1.pipelineId, at: v1.at, state: 'passed', gaps: null, record: false },
+    { round: 2, pipelineId: v2.pipelineId, at: v2.at, state: 'verifying', gaps: null }]);
+  const d = drawGroup(g);
+  assert.equal(d.sub(), 'Verifier round 2 checking');
+  assert.equal(d.row.dataset.state, 'working');
+  assert.equal(d.ready(), 0);
+});
+
+test('D2b: an older round with no stored check that failed, stopped or still asks keeps that state', () => {
+  getDb().exec('DELETE FROM pipelines');
+  const f = fiveRunsAtTwo();
+  const v1 = verifierRound(f, { round: 1, status: 'done' });
+  const v2 = verifierRound(f, { round: 2, status: 'done' });
+  setChecks(f.id, [storedCheck({ ...v2, state: 'clean', gaps: 0 })]);
+  assert.equal(featureGroup(f.id).checks[0].record, false, 'the fixture: done reads no record');
+  for (const [status, state] of [['error', 'failed'], ['stopped', 'stopped'], ['paused', 'paused'], ['running', 'verifying']]) {
+    getDb().prepare('UPDATE pipelines SET status = ? WHERE id = ?').run(status, v1.pipelineId);
+    const row = featureGroup(f.id).checks[0];
+    assert.deepEqual([row.state, 'record' in row], [state, false], status);
+  }
+  getDb().prepare("UPDATE pipelines SET status = 'done' WHERE id = ?").run(v1.pipelineId);
+  const stop = verifyStop({ gaps: [{ id: 'R-po-1', why: 'missing' }], round: 1 });
+  const overlay = liveSliceFrom({ runId: 'r-v', status: 'running', pendingQuestion: { id: 'verify-1', kind: 'gate', stop } });
+  const asked = withSmallRuns(true, () => listRunGroups({ live: (pid) => (pid === v1.pipelineId ? overlay : null) })).find((x) => x.id === f.id).checks[0];
+  assert.deepEqual([asked.state, 'record' in asked], ['asking', false]);
 });

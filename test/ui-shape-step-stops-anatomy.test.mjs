@@ -153,7 +153,7 @@ function rowMenu(m, i, label) {
 
 const ROWS = [
   { name: 'Start', card: (o) => careCard(CARE_PQ(), o), title: 'Your turn: pick the effort', main: 'Start requirements',
-    then: 'the roles write about 16 requirements. Effort is fixed after Start.', other: null,
+    then: 'the roles write the requirements.', other: null,
     onMain: { post: { care: { position: 'thorough' } }, hook: 'care-go' } },
   { name: 'Requirements', card: (o) => reqCard(REQ_PQ(), o), title: 'Your turn: agree 6 requirements', main: 'Agree 6 requirements',
     then: 'the prototype is offered. A requirement can still change later.', other: 'Ask for changes',
@@ -242,6 +242,7 @@ test('Start: the main posts the picked effort, the Estimate row stays and the ca
   assert.ok(m.$('.stopa-main'), 'the described row');
   assert.ok(m.$('.rd-kv-row[data-fact="estimate"]'), 'D3: the Estimate row stays');
   assert.equal(m.$('.plan-more'), null);
+  assert.deepEqual(m.$$('.stopa-actions button').map((b) => b.textContent), ['Start requirements'], 'the step\'s one action');
   const radio = m.$$('[role="radiogroup"] [role="radio"]')[1];
   radio.click();
   await press(m, '.stopa-main');
