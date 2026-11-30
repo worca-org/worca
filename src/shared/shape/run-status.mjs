@@ -105,11 +105,12 @@ export function stopLineText(entry) {
  * D5: one run's word and mark, first match wins: done; a held stop answer (`after run N`); a held resume (`after run
  * N`, slice 8); an open stop or ask
  * (`waiting for you`); failed; not started (cannot start, `waits for run …`, `next`, or no word); live (today's phase
- * word). `word` null means "the caller keeps dev's text", '' means "deliberately no word".
- * @param {{slice?: object, slices?: Map<number, object>, snap?: object|null}} input
+ * word). `word` null means "the caller keeps dev's text", '' means "deliberately no word". Slice 7: `working` (a marked
+ * feature, the flag on) words a live run as its stage, then what it does; every other word is unchanged.
+ * @param {{slice?: object, slices?: Map<number, object>, snap?: object|null, working?: boolean}} input
  * @returns {{word: string|null, mark: string|null}}
  */
-export function runStatus({ slice, slices = new Map(), snap = null } = {}) {
+export function runStatus({ slice, slices = new Map(), snap = null, working = false } = {}) {
   if (!isObj(slice)) return { word: null, mark: null };
   const state = slice.state;
   if (state === 'done') return { word: 'done', mark: 'done' };
@@ -142,7 +143,7 @@ export function runStatus({ slice, slices = new Map(), snap = null } = {}) {
     if (slice.nextTurn === true) return { word: slice.kind === 'change' ? 'next · small change run' : 'next', mark: 'ring' };
     return { word: '', mark: 'ring' };
   }
-  if (LIVE.has(state)) return { word: runShortWord(snap) || null, mark: 'live' };
+  if (LIVE.has(state)) return { word: runShortWord(snap, null, { working }) || null, mark: 'live' };
   return { word: null, mark: null };
 }
 
@@ -244,14 +245,14 @@ export function resumeAfterOf(slices, pipelineId) {
 /**
  * Slice 5 (D1): a feature's members as runStatus input, for the sidebar, the feature page and the run page. The
  * `position → slice` Map is built once from the members that carry a `slice` (an integer `position`); a member without a
- * `slice` object gives null. Pure; never reads a flag.
+ * `slice` object gives null. Pure; never reads a flag: `working` is the caller's (slice 7).
  * @param {Array<{position?: number, slice?: object, snap?: object|null}>} members
  * @returns {(member: object) => ({word: string|null, mark: string|null} | null)}
  */
-export function memberStatusOf(members = []) {
+export function memberStatusOf(members = [], { working = false } = {}) {
   const slices = new Map();
   for (const mb of Array.isArray(members) ? members : []) {
     if (isObj(mb) && isObj(mb.slice) && Number.isInteger(mb.position)) slices.set(mb.position, mb.slice);
   }
-  return (mb) => (isObj(mb) && isObj(mb.slice) ? runStatus({ slice: mb.slice, slices, snap: mb.snap || null }) : null);
+  return (mb) => (isObj(mb) && isObj(mb.slice) ? runStatus({ slice: mb.slice, slices, snap: mb.snap || null, working }) : null);
 }

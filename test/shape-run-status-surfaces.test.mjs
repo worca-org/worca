@@ -4,7 +4,7 @@
 // (test/helpers/shape-surfaces.mjs reads each from its real builder).
 import { test, after, afterEach, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
@@ -17,7 +17,11 @@ import { listRunGroups } from '../src/core/run-groups.mjs';
 import { sliceGateState } from '../src/core/shape/features.mjs';
 import { featureStateLine } from '../ui/public/shape/feature-card.mjs';
 import { memberStatusOf } from '../src/shared/shape/run-status.mjs';
-import { buildRunsModel, groupRow, renderRunsList } from '../ui/public/runs-list.mjs';
+// Slice 7: a namespace read, so a missing new export fails only the reads that need it.
+import * as runAgents from '../src/shared/shape/run-agents.mjs';
+import { buildRunsModel, groupRow, listLine, renderRunsList } from '../ui/public/runs-list.mjs';
+import { applyFlags } from '../ui/public/flags.mjs';
+import { reviewFix, workingGroup, historyOf } from './helpers/shape-working-states.mjs';
 import { SIXTEEN_RUN_LINKS, startable } from './helpers/shape-sixteen-runs.mjs';
 import { WALKED, walked, walkWorld, groupItem, cardStatus, pageStatus, sidebarStatus, runPageStatus, headRead, cardHost, pageHost, NOW } from './helpers/shape-surfaces.mjs';
 
@@ -37,13 +41,17 @@ const sorted = (m) => [...m.keys()].sort((a, b) => a - b);
 const ROW_SURFACES = ['card', 'page', 'sidebar'];
 /** The card options of a walked world: run 1's real pipeline and the whole featureView payload. */
 const cardOf = (w) => ({ own: w.own, view: w.view });
+/** What app.js paintRunHead hands the head beside the status: the description of a live member's snapshot. */
+const workOf = (m) => (m.snap ? runAgents.runWorking?.(m.snap) ?? null : null);
+/** A live run's stage word: the run page head says it, the detail sitting beside it. */
+const stageOf = (line) => line.split(' · ')[0];
 /** The four surfaces' reads of one walked world: {card, page, sidebar, run}, each Map run → {word, dot, mark, text}. */
 function surfaces(w) {
   const card = cardStatus(doc(), w.slices, w.snaps, cardOf(w));
   const sidebar = sidebarStatus(doc(), w.group);
   const page = pageStatus(doc(), w.members);
   const d = doc();
-  const run = new Map(w.members.map((m) => [m.position, runPageStatus(d, m, w.members)]));
+  const run = new Map(w.members.map((m) => [m.position, runPageStatus(d, m, w.members, workOf(m))]));
   const out = { card, page, sidebar, run };
   for (const [name, m] of Object.entries(out)) assert.deepEqual(sorted(m), RUNS, `${w.name} ${name}: all 16 runs are read`);
   return out;
@@ -77,7 +85,7 @@ test('R-qa-6 every walked state: the four surfaces agree on word and mark, with 
         const where = `${state.name} ${name}: run ${run}`;
         assert.equal(got.dot, want.dot, `${where} dot`);
         if (name !== 'run') assert.equal(got.mark, want.mark, `${where} mark`);
-        if (shared) assert.equal(got.word, want.word, `${where} word`);
+        if (shared) assert.equal(got.word, name === 'run' && want.mark === 'live' ? stageOf(want.word) : want.word, `${where} word`);
         else assert.ok(got.word, `${where}: a non-empty dev fallback`);
         compared++;
       }
@@ -101,7 +109,7 @@ test('R-qa-6 every walked state: the four surfaces agree on word and mark, with 
 
 test('R-qa-8 busy (run 6 reviewing, run 2 waiting for you): run 9 reads next and run 7 "waits for run 2 (needs you), 6" on all four', () => withEnvVars(ON, () => {
   const s = surfaces(walkWorld(root, walked('failed')));
-  assertWordEverywhere(s, 6, 'reviewing', 'busy');
+  assertWordEverywhere(s, 6, 'Review', 'busy');
   assertWordEverywhere(s, 2, 'waiting for you', 'busy');
   assertWordEverywhere(s, 9, 'next', 'busy');
   assertWordEverywhere(s, 7, 'waits for run 2 (needs you), 6', 'busy');
@@ -227,7 +235,7 @@ test('s10: no drawing on the card or the sidebar', () => withEnvVars(ON, () => {
 test('R-arch-1 run 1 reviewing in the card\'s own pipeline: word, dot and state line match the other surfaces', () => withEnvVars(ON, () => {
   const w = walkWorld(root, walked('none-done'));
   const s = surfaces(w);
-  assertWordEverywhere(s, 1, 'reviewing', 'none-done');
+  assertWordEverywhere(s, 1, 'Review', 'none-done');
   for (const name of Object.keys(s)) assert.equal(s[name].get(1).dot, s.card.get(1).dot, `${name}: run 1's dot`);
   assert.ok(s.card.get(1).dot.includes('is-pulse'), `run 1's dot is live (${s.card.get(1).dot})`);
   const line = featureStateLine(w.view, { snapOf: (p) => w.snaps.get(p) || null });
@@ -309,3 +317,136 @@ test("R-ux-1 flag off: run 6's member row has no data-mark and dev's text", () =
     assert.equal(text, row6((pid) => (pid === six ? null : w.fx.live(pid))), 'as with no held resume at all');
   });
 }));
+
+// ---- Shaper small runs slice 7 (R-arch-1, G4, G6): the rows of a working run, run 9 on its review fix -------------
+const LINE = 'Review · fixing 1 finding';
+const WORK_CLASS = '[class*="run-work-"]';
+/** The Runs list over one marked feature group, open, left in a fresh document: {host, sub (the feature row's line),
+ *  member (run 9's member row)}. */
+function runsRows(group, { groupBy = 'none', extra = [] } = {}) {
+  const d = doc();
+  const host = d.createElement('div');
+  d.body.append(host);
+  host.append(...renderRunsList(d, buildRunsModel({ history: [...historyOf(group), ...extra], groups: [group], groupBy,
+    toggled: new Map([[`chain:${group.id}`, true]]), now: NOW })));
+  const item = host.querySelector(`.runs-item[data-row-key="chain:${group.id}"]`);
+  const member = [...item.querySelectorAll('.runs-item[data-level="member"]')]
+    .find((i) => i.querySelector(':scope > a.runs-row > .runs-row-title').textContent.startsWith('9 · '));
+  return { d, host, sub: item.querySelector(':scope > a.runs-row > .runs-row-sub'), member };
+}
+const spanText = (el, name) => el.querySelector(`.run-work-${name}`)?.textContent ?? '';
+/** `el` is (or holds) the split line of `lead`, `stage` and `detail`; returns the split element. */
+function assertSplit(el, { lead = '', stage = 'Review', detail = 'fixing 1 finding' }) {
+  const split = el.matches('.run-work-line') ? el : el.querySelector('.run-work-line');
+  assert.ok(split, `a split line: ${el.outerHTML}`);
+  if (lead) assert.ok(spanText(split, 'lead').includes(lead), `lead "${spanText(split, 'lead')}"`);
+  assert.ok(spanText(split, 'stage').includes(stage), `stage "${spanText(split, 'stage')}"`);
+  assert.ok(!spanText(split, 'stage').includes('fixing'), 'the stage span holds no detail');
+  assert.ok(spanText(split, 'detail').includes(detail), `detail "${spanText(split, 'detail')}"`);
+  assert.ok(!spanText(split, 'detail').includes(stage), 'the detail span holds no stage');
+  assert.ok(split.getAttribute('title').includes([lead, stage, detail].filter(Boolean).join(' · ')), `title "${split.getAttribute('title')}"`);
+  return split;
+}
+
+test('s7 the feature row reads "Run 9 · Review · fixing 1 finding" (technical)', () => {
+  const group = workingGroup(reviewFix());
+  const { sub } = runsRows(group);
+  assert.equal(sub.textContent, `Run 9 · ${LINE}`);
+  assertSplit(sub, { lead: 'Run 9' });
+});
+
+test('s7 plain wording: the feature row names the run by its title, with no requirement id and no run number', () => {
+  const { sub } = runsRows(workingGroup(reviewFix(), { plain: true, title: 'R-po-3 · Retry logic' }));
+  assert.equal(sub.textContent, `Retry logic · ${LINE}`);
+  assert.doesNotMatch(sub.textContent, /R-[a-z]+-\d+|Run 9/);
+  const split = assertSplit(sub, { lead: 'Retry logic' });
+  assert.doesNotMatch(split.getAttribute('title'), /R-[a-z]+-\d+|Run 9/);
+});
+
+test('s7 outside the Running section the feature row says "Working · " before the split', () => {
+  const group = workingGroup(reviewFix());
+  const row = groupRow(group, { now: NOW });
+  assert.equal(listLine(row, { section: 'running' }), `Run 9 · ${LINE}`);
+  assert.equal(listLine(row, { section: '' }), `Working · Run 9 · ${LINE}`);
+  const { sub } = runsRows(group, { groupBy: 'project' });
+  assert.equal(sub.textContent, `Working · Run 9 · ${LINE}`);
+  const split = assertSplit(sub, { lead: 'Run 9' });
+  assert.doesNotMatch(spanText(split, 'lead'), /Working/);
+});
+
+test('s7 a project after the feature line sits in .run-work-tail', () => {
+  const group = workingGroup(reviewFix(), { groupKey: 'k', groupName: 'worca-cc' });
+  const other = { id: 'zz', projectKey: 'other', title: 'Other', status: 'done', run: { status: 'done' } };
+  const { sub } = runsRows(group, { extra: [other] });
+  assert.equal(sub.textContent, `Run 9 · ${LINE} · worca-cc`);
+  const split = assertSplit(sub, { lead: 'Run 9' });
+  assert.match(spanText(split, 'tail'), /worca-cc/);
+  assert.doesNotMatch(spanText(split, 'detail'), /worca-cc/);
+});
+
+test('s7 a live fix round still names itself on the feature row', () => {
+  const { sub } = runsRows(workingGroup(reviewFix(), { round: { n: 2, request: 'merge dev in', by: 'watch' } }));
+  assert.equal(sub.textContent, 'Run 9 · Round 2 · merge dev in');
+  assert.equal(sub.querySelector(WORK_CLASS), null);
+});
+
+test('s7 beside its bar the member row says the detail alone and its title keeps the stage', () => {
+  const { member } = runsRows(workingGroup(reviewFix()));
+  assert.ok(member.querySelector(':scope > a.runs-row > .runs-stage'), 'the stage bar');
+  const sub = member.querySelector(':scope > a.runs-row > .runs-row-sub');
+  assert.equal(sub.textContent, 'fixing 1 finding');
+  const titles = [...member.querySelectorAll('[title]')].filter((e) => !e.closest('.runs-stage')).map((e) => e.getAttribute('title'));
+  assert.ok(titles.some((t) => t.includes(LINE)), JSON.stringify(titles));
+});
+
+test('s7 the bar-less Chat card row and Runs tab row read "Review · fixing 1 finding" as one split line', () => {
+  const group = workingGroup(reviewFix());
+  const card = cardHost(doc(), group.members.map((m) => m.slice), new Map([['p9', group.members[8].snap]]));
+  const page = pageHost(doc(), groupRow(group, { now: NOW }).members);
+  for (const [name, root] of [['Chat card', card.root], ['Runs tab', page.root]]) {
+    const word = root.querySelector('.run-member[data-key="p9"] .run-member-state');
+    assert.equal(word.textContent, LINE, name);
+    assertSplit(word, {});
+    assert.equal(root.querySelectorAll('.run-work-line').length, 1, `${name}: only the working row is split`);
+  }
+  card.dispose();
+  page.dispose();
+});
+
+test('s7 G6 in a narrow row the line stays one line, the detail is cut with an ellipsis and the stage word is whole', () => {
+  const { d, sub } = runsRows(workingGroup(reviewFix()));
+  const style = d.createElement('style');
+  style.textContent = readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8');
+  d.head.append(style);
+  const split = assertSplit(sub, { lead: 'Run 9' });
+  const css = (el) => d.defaultView.getComputedStyle(el);
+  assert.equal(css(split).whiteSpace, 'nowrap');
+  assert.equal(css(split.querySelector('.run-work-detail')).textOverflow, 'ellipsis');
+  assert.equal(css(split.querySelector('.run-work-detail')).overflow, 'hidden');
+  assert.notEqual(css(split.querySelector('.run-work-stage')).textOverflow, 'ellipsis', 'the stage word is never cut');
+});
+
+test('s7 flag off and unmarked: the feature row, member row and Chat card row read today\'s words, with no run-work classes', () => {
+  // As app.js hands them over: no slices, no working; an unmarked group carries no mark either.
+  for (const smallRuns of [true, false]) {
+    const g = workingGroup(reviewFix(), { smallRuns, working: false });
+    const group = { ...g, members: g.members.map(({ slice, ...m }) => m) };
+    const { host, sub, member } = runsRows(group);
+    assert.equal(sub.textContent, 'Run 9 · Review', `smallRuns ${smallRuns}`);
+    assert.equal(member.querySelector(':scope > a.runs-row > .runs-row-sub').textContent, smallRuns ? 'building' : '', `smallRuns ${smallRuns}`);
+    assert.equal(host.querySelector(WORK_CLASS), null);
+  }
+  const g = workingGroup(reviewFix());
+  const slices = g.members.map((m) => m.slice);
+  const snaps = new Map([['p9', g.members[8].snap]]);
+  for (const opts of [{ flag: false }, { marked: false }, { flag: false, marked: false }]) {
+    const d = doc();
+    const card = cardHost(d, slices, snaps, opts);
+    const text = card.root.querySelector('.run-member[data-key="p9"]').textContent;
+    assert.doesNotMatch(text, /Review|fixing/, `${JSON.stringify(opts)}: ${text}`);
+    if (opts.marked !== false) assert.match(text, /building/, JSON.stringify(opts));
+    assert.equal(card.root.querySelector(WORK_CLASS), null, JSON.stringify(opts));
+    card.dispose();
+    applyFlags({ shaperSmallRuns: false }, d);
+  }
+});

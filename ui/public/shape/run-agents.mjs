@@ -8,12 +8,13 @@ import { buildCheckRows } from './check-row.mjs';
 const el = (doc, tag, cls, text) => { const e = doc.createElement(tag); e.className = cls; if (text != null) e.textContent = text; return e; };
 
 /** Paints (or removes) the Agents section inside `host`. Idempotent: a repaint updates the same element. D2 (D13):
- *  `stored` (the `/slice` answer's stored facts) puts a done row's detail in place of the word `done` (✓ says done). */
-export function mountRunAgents(host, snap, { stored } = {}) {
+ *  `stored` (the `/slice` answer's stored facts) puts a done row's detail in place of the word `done` (✓ says done).
+ *  Slice 7 (D9): `working` (a marked run, the flag on) words a live fix outside Build as `fixing`. */
+export function mountRunAgents(host, snap, { stored, working = false } = {}) {
   if (!host) return null;
   const doc = host.ownerDocument;
   let box = host.querySelector(':scope > .run-agents');
-  const rows = runAgentRows(snap);
+  const rows = runAgentRows(snap, { working });
   if (!rows.length) { if (box) box.remove(); return null; }
   if (!box) {
     box = el(doc, 'div', 'plan-body srows run-agents');

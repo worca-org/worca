@@ -6,6 +6,8 @@ import { roleLabelOf } from './perspectives.mjs';
 import { SHAPE_CODE_ROLES, COVERAGE_ROLE } from '../review/requirements-coverage.mjs';
 import { runStopWord, reviewerStopWord, waitsForRunWord } from './run-stops.mjs';
 import { isFinishedState } from '../run-model.mjs';
+import { describeWorkingRun } from './working-run.mjs';
+import { fixingFacts } from './role-review.mjs';
 
 /** The word each agent node of a slice graph shows while it works. */
 const WORD_OF = Object.freeze({
@@ -23,25 +25,74 @@ const PLANNER_NODES = Object.freeze(['n_clarify', 'n_plan', 'n_refine']);
 const CODE_NODES = Object.freeze(['n_review', 'n_check', 'n_webui']);
 const CODE_ROLES = Object.freeze([...SHAPE_CODE_ROLES, COVERAGE_ROLE]);
 
+/** Slice 7 (D4): the stage bar's stage of each agent node of the slice graph, as its agent's `progressStage` declares it
+ *  (agents/*.meta.json; a test pins the two together). */
+export const STEP_STAGE = Object.freeze({
+  n_clarify: 'plan', n_plan: 'plan', n_roles: 'plan', n_refine: 'plan',
+  n_tests: 'build', n_impl: 'build',
+  n_review: 'review', n_check: 'review', n_webui: 'review',
+});
+const STAGE_ORDER = Object.freeze(['plan', 'build', 'review']);
+const NOT_STARTED = new Set(['pending', 'skipped']);
+
 const careRunOf = (snap) => (snap && snap.stepper && typeof snap.stepper === 'object' && snap.stepper.careRun) || null;
 const activeIds = (snap) => new Set((Array.isArray(snap?.active) ? snap.active : []).map((a) => a && a.nodeId).filter(Boolean));
 const statusOf = (snap, id) => (snap?.decor?.status && snap.decor.status[id]) || null;
 const isHeld = (snap) => HELD.has(String(snap?.status || '')) || !!snap?.pendingQuestion;
+
+/** The stage of a working run: the stage bar's when the snapshot has one, else the highest stage any started node of
+ *  the slice graph reached (run-progress.mjs's `reached` rule). Null when no known node runs or has run. */
+function stageOf(snap, active) {
+  const sp = snap.stageProgress;
+  if (sp && sp.mode === 'stages' && STAGE_ORDER.includes(sp.stage)) return sp.stage;
+  let at = -1;
+  for (const id of Object.keys(STEP_STAGE)) {
+    const st = statusOf(snap, id);
+    if (active.has(id) || (st && !NOT_STARTED.has(st))) at = Math.max(at, STAGE_ORDER.indexOf(STEP_STAGE[id]));
+  }
+  return at < 0 ? null : STAGE_ORDER[at];
+}
+
+/**
+ * Slice 7 (D8): the one adapter from a run's snapshot to its working description (working-run.mjs): the stage, the
+ * first active slice node in flow order (none between agent nodes), the fix count (role-review.mjs fixingFacts) and the
+ * plan review's round. Null when the run is held, a node outside the slice graph runs, or no stage is known: the caller
+ * keeps today's words.
+ * @returns {ReturnType<typeof describeWorkingRun>}
+ */
+export function runWorking(snap, { form = 'technical', index = null, title = '' } = {}) {
+  if (!snap || typeof snap !== 'object') return null;
+  const active = activeIds(snap);
+  const step = FLOW.find((id) => active.has(id)) || null;
+  if (active.size && !step) return null;
+  const stage = stageOf(snap, active);
+  if (!stage) return null;
+  const run = snap.run && typeof snap.run === 'object' ? snap.run : null;
+  const fix = run ? fixingFacts(run, { stage }) : null;
+  const rr = run && run.progressFacts && run.progressFacts.roleReview;
+  const roleRound = step === 'n_roles' && rr && rr.nodeId === 'n_roles' && Number.isInteger(rr.round) ? rr.round : null;
+  return describeWorkingRun({ stage, step, detail: { fixing: fix ? fix.count : null, fixingBy: fix ? fix.by : [], roleRound },
+    held: isHeld(snap), verifierRound: null, form, run: { index, title } });
+}
 
 /**
  * The run's one short word: planning, reviewing plan, writing tests, building, reviewing or done. Between agent nodes
  * (no active one) it keeps the word of the last finished agent node in flow order, planning before any. Null without a
  * Care plan, and for a held run (paused, asking, failed, stopped: dev's status text says those). Small runs C3 (D15): a
  * run on a stop question, one whose answer waits its turn, or one building on a stopped run says so first (`slice` is
- * the feature view's slice: run-stops.mjs runStopWord).
+ * the feature view's slice: run-stops.mjs runStopWord). Slice 7: `working` (default false, today's words) words a working
+ * run as runWorking's `line` ("Review · fixing 1 finding").
  * @returns {'planning'|'reviewing plan'|'writing tests'|'building'|'reviewing'|'done'|string|null}
  */
-export function runShortWord(snap, slice = null) {
+export function runShortWord(snap, slice = null, { working = false } = {}) {
   const stopWord = runStopWord({ snap, slice });
   if (stopWord) return stopWord;
   if (!careRunOf(snap)) return null;
   if (String(snap.status || '') === 'done') return 'done';
   if (isHeld(snap)) return null;
+  // Slice 7 (D3, D8): with `working` (a marked run, the flag on) the stage, then what the run does.
+  const work = working ? runWorking(snap) : null;
+  if (work) return work.line;
   const active = activeIds(snap);
   for (const a of Array.isArray(snap.active) ? snap.active : []) if (a && WORD_OF[a.nodeId]) return WORD_OF[a.nodeId];
   let word = 'planning';
@@ -63,24 +114,25 @@ const chainWaitWord = (mb) => {
  * chain wait word. Null (a run without `careRun`, held): the caller keeps dev's own words.
  * @param {{state?: string, model?: {state?: string}, run?: object}} mb
  */
-export function cardShortWord(mb, snap, slice = null) {
+export function cardShortWord(mb, snap, slice = null, { working = false } = {}) {
   return isFinishedMember(mb) && (!snap || (snap.stepper && snap.stepper.careRun)) ? 'done'
-    : runShortWord(snap, slice) || chainWaitWord(mb);
+    : runShortWord(snap, slice, { working }) || chainWaitWord(mb);
 }
 
 /** The short word of a run group's member, from the snapshot and the slice it carries (app.js runsGroupItem): the Runs
  *  list's member rows and the feature page read it, so a run says the same on every surface. */
-export const memberShortWord = (mb) => cardShortWord(mb, mb.snap || null, mb.slice || null);
+export const memberShortWord = (mb, { working = false } = {}) => cardShortWord(mb, mb.snap || null, mb.slice || null, { working });
 
 /**
  * The Agents rows of a marked run, in order: Planner; one plan reviewer per Care plan reviewer; the Test writer (or,
  * without one, "Tests · the Implementer", which follows the Implementer); the Implementer; the four code reviewers.
  * A row of an active node is `live` with the run's short word; a paused run's last active rows are `paused` (another
  * held run's, asking, failed or stopped, keep `wait` until C3 words them); a finished
- * row is `check`/`done`; a row not started is `wait`/`waits`. [] without a Care plan.
+ * row is `check`/`done`; a row not started is `wait`/`waits`. [] without a Care plan. Slice 7 (D9): with `working` (a
+ * marked run, the flag on), a live row that would read `building` outside the Build stage reads `fixing`.
  * @returns {Array<{key: string, name: string, word: string, mark: 'live'|'paused'|'check'|'wait'}>}
  */
-export function runAgentRows(snap) {
+export function runAgentRows(snap, { working = false } = {}) {
   const careRun = careRunOf(snap);
   if (!careRun) return [];
   const has = new Set((snap.stepper.graph && Array.isArray(snap.stepper.graph.nodes) ? snap.stepper.graph.nodes : []).map((n) => n && n.id));
@@ -96,7 +148,9 @@ export function runAgentRows(snap) {
   ];
   const active = activeIds(snap);
   const held = isHeld(snap) && String(snap.status || '') !== 'done';
-  const word = runShortWord(snap);
+  const today = runShortWord(snap);
+  const work = working && today === 'building' ? runWorking(snap) : null;
+  const word = work && work.stage !== 'build' ? 'fixing' : today;
   // Small runs C3 (D12): the role a stop question names reads `objects` (paused mark, no count): the panel's findings say
   // the rest. Rows of the stop's node, matched by the name the stop's head gives; none named, every row of that node.
   const stop = snap.pendingQuestion && snap.pendingQuestion.stop;

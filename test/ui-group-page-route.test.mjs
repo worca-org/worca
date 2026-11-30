@@ -11,6 +11,7 @@ import { applyFlags } from '../ui/public/flags.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { _resetAnswerer } from '../ui/public/answerer.mjs';
 import { featureOf, routeRows, labelValue, visiblePrimaries } from './helpers/shape-overview-card.mjs';
+import { reviewFix } from './helpers/shape-working-states.mjs';
 import { whenLabel } from '../ui/public/runs-list.mjs';
 
 const member = (i) => ({ position: i, title: `Slice ${i}`, pipelineId: `p${i}`, ticketId: null, status: 'done', pr: null, ticket: null, adhoc: false, after: null });
@@ -1062,7 +1063,7 @@ test('s7: the marked feature page shows "Run 6 of 7 · reviewing" and "4 need yo
   const gp = pageOf(ctx).querySelector('.gpage');
   const detail = () => gp.querySelector('.gpage-card .run-status-detail').textContent;
   const chips = () => [...gp.querySelectorAll('.rd-title-row [data-need]')].map((c) => c.textContent);
-  assert.equal(gp.querySelector('.run-member[data-key="p6"] .run-member-state').textContent, 'reviewing', 'the fixture: run 6\'s snapshot is loaded');
+  assert.equal(gp.querySelector('.run-member[data-key="p6"] .run-member-state').textContent, 'Review', 'the fixture: run 6\'s snapshot is loaded');
   assert.equal(detail(), 'Run 6 of 7 · reviewing');
   assert.deepEqual(chips(), ['4 need you']);
   assert.equal(gp.textContent.match(/\bneed you/g)?.length, 1);   // no trailing \b: the chip's text runs into the next word
@@ -2637,4 +2638,101 @@ test('slice 4: a plain-wording lead reads the app\'s Decisions tab with no requi
     assert.equal(dec.querySelector('li[data-key="e-keep"] .plan-check-label')?.textContent, 'Kept the 30-second timeout');
     assert.doesNotMatch(dec.textContent, /R-[a-z]+-\d+/);
   } finally { _resetAnswerer(); }
+});
+
+// ── Shaper small runs slice 7 (R-arch-1, R-qa-2): app.js hands every flag-on, marked surface the working words ───────
+const WF_TITLE = 'R-po-3 · Retry logic';
+const WF_LINE = 'Review · fixing 1 finding';
+/** Run 1 done and run 2 on its review fix, in the marked (or an unmarked) feature; each case takes its own ids. */
+async function workingApp(n, { marked = true, answerer = () => ({ lead: null }) } = {}) {
+  const pid = `p7${n}`;
+  const runId = `r7${n}`;
+  const slices = [s7Sl(1, 'done'), s7Sl(2, 'running', { pipelineId: pid, title: WF_TITLE })];
+  const members = slices.map((sl) => ({ ...d3Member(sl.index), title: sl.title, pipelineId: sl.pipelineId,
+    status: S7_STATUS[sl.state], ...(marked ? { slice: sl } : {}) }));
+  const groups = { groups: [{ ...GROUPS.groups[0], ...(marked ? { smallRuns: true } : {}), members }, GROUPS.groups[1]] };
+  const feature = { ...s7Feature([]), total: 2, done: 1, slices };
+  const { ctx } = await d3Boot({ groups, feature: () => json(feature), extra: (url) => (url === '/api/answerer' ? json(answerer()) : null) });
+  const state = { ...reviewFix(), id: pid };
+  ctx.dispatch({ type: 'hello', runs: [{ runId, pipelineId: pid, title: WF_TITLE, projectDir: '/tmp/p', status: 'running', kind: 'run', startedAt: state.startedAt }] });
+  ctx.dispatch({ type: 'state', runId, ...state });
+  await ctx.settle(6);
+  const doc = ctx.window.document;
+  /** A fresh feature page: the app reads the reader's wording again (it outlives a test of the shared app). */
+  const mount = async () => {
+    ctx.go('group/g_1');
+    await ctx.settle(6);
+    _resetAnswerer();                       // the profile is cached per page load: this mount's own read
+    ctx.go('feature/feat_1');
+    await ctx.settle(16);
+  };
+  await mount();
+  const item = () => doc.querySelector('#runs-list .runs-item[data-row-key="chain:feat_1"]');
+  const featureRow = () => item()?.querySelector(':scope > a.runs-row > .runs-row-sub');
+  const memberRow = () => [...(item()?.querySelectorAll('.runs-item[data-level="member"]') || [])]
+    .find((i) => i.querySelector(':scope > a.runs-row')?.getAttribute('href') === `#running/${runId}`);
+  return { ctx, doc, pid, runId, featureRow, memberRow, mount };
+}
+const agentWord = (doc, name) => [...doc.querySelectorAll('#run-detail .run-agents .plan-check-row')]
+  .find((r) => r.querySelector('.plan-check-label').textContent === name)?.querySelector('.plan-check-detail').textContent;
+
+test('s7 the Runs list: the feature row reads "Run 2 · Review · fixing 1 finding", its member row beside the bar "fixing 1 finding"', async () => {
+  const p = await workingApp(1);
+  p.ctx.showRunning();
+  await p.ctx.settle(10);
+  assert.equal(p.featureRow()?.textContent, `Run 2 · ${WF_LINE}`);
+  assert.ok(p.featureRow().querySelector('.run-work-stage'), 'painted as the split line');
+  const member = p.memberRow();
+  assert.ok(member, 'run 2\'s member row');
+  assert.ok(member.querySelector(':scope > a.runs-row > .runs-stage'), 'its stage bar');
+  assert.equal(member.querySelector(':scope > a.runs-row > .runs-row-sub').textContent, 'fixing 1 finding');
+});
+
+test('s7 the feature page\'s Runs tab reads "Review · fixing 1 finding"', async () => {
+  const p = await workingApp(2);
+  p.ctx.go('feature/feat_1');
+  await p.ctx.settle(10);
+  const word = pageOf(p.ctx).querySelector(`.run-member[data-key="${p.pid}"] .run-member-state`);
+  assert.equal(word?.textContent, WF_LINE);
+  assert.ok(word.querySelector('.run-work-detail'), 'painted as the split line');
+});
+
+test('s7 a marked run\'s page: the head reads Review and the fix, the Refine line keeps its sentence, the Agents rows read "fixing"', async () => {
+  const p = await workingApp(3);
+  p.ctx.go(`running/${p.runId}`);
+  await p.ctx.settle(10);
+  assert.equal(p.doc.querySelector('#run-detail .run-state-line')?.dataset.text, WF_LINE);
+  assert.equal(p.doc.querySelector('#run-detail .run-role-refine')?.textContent, 'Fixing 1 finding from Correctness');
+  assert.equal(agentWord(p.doc, 'Implementer'), 'fixing');
+});
+
+test('s7 flag on, an unmarked feature: the Agents rows read "building" and no surface takes the working words', async () => {
+  const p = await workingApp(4, { marked: false });
+  p.ctx.go(`running/${p.runId}`);
+  await p.ctx.settle(10);
+  assert.equal(agentWord(p.doc, 'Implementer'), 'building');
+  assert.notEqual(p.doc.querySelector('#run-detail .run-state-line')?.dataset.text, WF_LINE);
+  p.ctx.showRunning();
+  await p.ctx.settle(10);
+  assert.ok(p.featureRow(), 'the feature row is listed');
+  assert.doesNotMatch(p.featureRow().textContent, /fixing 1 finding/);
+  assert.equal(p.doc.querySelector('[class*="run-work-"]'), null);
+});
+
+// Last: it turns the app's wording plain, and puts it back.
+test('s7 a plain-wording lead repaints the Runs list feature row with the run\'s title, no id and no run number', async () => {
+  let lead = null;
+  const p = await workingApp(5, { answerer: () => ({ lead }) });
+  try {
+    assert.equal(p.featureRow()?.textContent, `Run 2 · ${WF_LINE}`, 'technical');
+    lead = 'product';
+    await p.mount();
+    p.ctx.dispatch({ type: 'run-groups-changed' });
+    await p.ctx.settle(12);
+    assert.equal(p.featureRow().textContent, `Retry logic · ${WF_LINE}`);
+  } finally {
+    lead = null;
+    await p.mount();
+    _resetAnswerer();
+  }
 });

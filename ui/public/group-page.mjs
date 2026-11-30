@@ -416,7 +416,7 @@ function paintRunsPart(root) {
   runsHost.__links.repaint(row.groupId, () => {
     const ol = view.shortState || status
       ? renderMemberRows(doc, shown, { oneLine: true, shortState: view.shortState || null,
-        ...(status ? { status, buildsOn: (mb) => mb.slice?.buildsOn ?? null } : {}), ...suffix }) : renderMemberRows(doc, shown, suffix);
+        ...(status ? { status, buildsOn: (mb) => mb.slice?.buildsOn ?? null, working: true } : {}), ...suffix }) : renderMemberRows(doc, shown, suffix);
     if (vr) ol.append(verifierRunRow(doc, vr, { href: chk && chk.href ? chk.href : `#feature/${encodeURIComponent(view.feature.id)}` }));
     return keepUnchanged(runsHost, [ol]);
   });

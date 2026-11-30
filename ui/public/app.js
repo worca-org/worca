@@ -399,7 +399,7 @@ import { activeAgents, snapshotFromState } from './ask-run-card.mjs';
 import { mountRunAgents } from './shape/run-agents.mjs';
 import { mountRunFacts } from './shape/run-facts.mjs';
 import { mountRunStopHome, runStopHomeModel } from './shape/run-stop-home.mjs';
-import { runAgentRows, memberShortWord } from '../../src/shared/shape/run-agents.mjs';
+import { runAgentRows, memberShortWord, runWorking } from '../../src/shared/shape/run-agents.mjs';
 import { memberStatusOf, resumeAfterOf, resumeLabel, resumeNote } from '../../src/shared/shape/run-status.mjs';
 import { fixCauseText } from '../../src/shared/shape/verifier.mjs';
 import { registerChatRunCard } from './chat/run-card.mjs';
@@ -32003,7 +32003,7 @@ function hdRunPlaces(wrap, record, data) {
   }
   const paintAgents = (info) => {
     if (!agents) return;
-    agents.hidden = !mountRunAgents(agents, snapshotFromState(st), { stored: info && info.stored });
+    agents.hidden = !mountRunAgents(agents, snapshotFromState(st), { stored: info && info.stored, working: hdAgentsMerged(st) && !!groupHomeOf(record && record.id)?.row?.smallRuns });
     let sub = agents.querySelector(':scope > .rd-run-subagents');
     if (!sub) {
       sub = tagLevel(document.createElement('div'), 'expert');
@@ -33554,7 +33554,7 @@ function buildRdOverview(sec, ctx) {
   const paintAgents = (run, info) => {
     const snap = run && run.stepper && run.stepper.careRun ? snapshotFromState(run) : null;
     const full = snap ? { ...snap, pendingQuestion: run.pendingQuestion || null } : null;
-    agents.hidden = !mountRunAgents(agents, full, { stored: info && info.stored });
+    agents.hidden = !mountRunAgents(agents, full, { stored: info && info.stored, working: hdAgentsMerged(run) && !!groupHomeOf(run && run.pipelineId)?.row?.smallRuns });
     // D16: a finished agent changes what the stored facts say: drop the cached answer and ask again, once per change.
     // The emptied entry is momentary, as the shape-feature frame's SLICE_INFO.clear() already makes it.
     const sig = full ? runAgentRows(full).filter((r) => r.word === 'done').map((r) => r.key).join(',') : null;
@@ -36878,6 +36878,7 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
     .map((x) => [x.pipelineId, x.run.totalCostUsd]));
   return { id, groupKind, title, members: items, planning: planningItem, groupKey: g.key, groupName: g.name, memo: memoFor(`group:${id}:${sig}`),
     cost, liveCost, costMemo: memoFor(`cost:${id}:${sig}`), ...(smallRuns ? { smallRuns: true } : {}), ...(hold ? { hold } : {}),   // D2 (D1)
+    working: words, plain: words && stopLead.plain(),   // slice 7 (D11): the working words, in the reader's wording
     ...(checkItems && checkItems.length ? { checks: checkItems } : {}),
     // One next step (R-po-5, D2): the server's step in the reader's wording; a marked feature with the flag on only.
     ...(flagOn('shaperSmallRuns') && smallRuns && next ? { next: next[stopLead.plain() ? 'plain' : 'technical'] } : {}) };
@@ -36977,7 +36978,7 @@ async function mountGroupPage(host, { route, id, tab, reentered = false, at = ''
 /** Shaper small runs s4 (D8, D10): a marked feature's Runs rows take word and mark from runStatus, over the members'
  *  own slices and snapshots (s5 D2: the shared adapter). */
 function featureRowStatus(row) {
-  return memberStatusOf(row.members);
+  return memberStatusOf(row.members, { working: true });
 }
 /** Small runs slice 7 (D9): the marked feature page's state line and need count, from the stored feature view and the
  *  members' live snapshots. */
@@ -37112,7 +37113,7 @@ function paintGroupPageNow() {
   };
   paintGroupPage(host.__gp, { row, project: row.groupName || '', tab, overview: row.groupKind === 'feature', logs: layout || levelAtLeast('expert'), labels,
     unmarked: route === 'feature' ? GROUP_PAGE.unmarked : 0, stackedOnly: route === 'feature' && GROUP_PAGE.stackedOnly,
-    requirements: layout, ...(layout ? { shortState: memberShortWord, status: featureRowStatus(row), ship: groupShipOf(GROUP_PAGE.feature), ...featureLineOf(row), stops, order: (GROUP_PAGE.feature && GROUP_PAGE.feature.slices) || null,
+    requirements: layout, ...(layout ? { shortState: (mb) => memberShortWord(mb, { working: true }), status: featureRowStatus(row), ship: groupShipOf(GROUP_PAGE.feature), ...featureLineOf(row), stops, order: (GROUP_PAGE.feature && GROUP_PAGE.feature.slices) || null,
       expert: levelAtLeast('expert'), cost: featureCostModel(it, row.costUsd), next: readerStep(GROUP_PAGE.feature && GROUP_PAGE.feature.next), feature: GROUP_PAGE.feature, plain: GROUP_PAGE.plain, lead: GROUP_PAGE.lead,
       ...(typeof GROUP_PAGE.feature?.hasChat === 'boolean' ? { hasChat: GROUP_PAGE.feature.hasChat } : {}) } : {}) }, {
     onAction: (aid, b) => groupAction(row, aid, b),
@@ -37528,13 +37529,14 @@ const roundsSig = (r) => (r.rounds && r.rounds.length ? [r.roundsLine || '', r.r
   runsUi.groupsToggled.get(`rounds:${r.roundsId}`) ? 1 : 0, runsUi.roundsAll.has(`rounds:${r.roundsId}`) ? 1 : 0,
   r.rounds.map((rd) => [rd.n, rd.status, rd.words || '', rd.time, rd.href])] : 0);
 const runsRowSig = (r) => {
-  const st = r.kind === 'chain' && r.smallRuns ? memberStatusOf(r.members) : null;   // s5 (D6): the shared word and mark
+  const st = r.kind === 'chain' && r.smallRuns ? memberStatusOf(r.members, { working: !!r.working }) : null;   // s5 (D6): the shared word and mark
   const shared = (m) => { const x = st(m); return [x ? x.word ?? '' : '', x ? x.mark ?? '' : '']; };
   return [r.key, r.pipelineId, r.href, r.title, r.model.state, roundsSig(r), r.model.symbol || '', r.model.line, r.model.pulse ? 1 : 0, r.count || '',
     r.model.pr ? [r.model.pr.id, r.model.pr.word, r.model.pr.title, r.model.pr.icon, r.model.pr.pending ? 1 : 0] : 0, r.model.progress && r.model.progress.mode === 'stages' ? [r.model.progress.stage, r.model.progress.label] : 0,
     r.activityMs || 0, r.groupName, r.cost ?? null, r.costUsd ?? null, r.needs ? 1 : 0, r.next ? [r.next.kind, r.next.title || ''] : 0,   // slice 11: the next step line
+    r.working ? 1 : 0, r.plain ? 1 : 0,   // slice 7 (D11): the working words and wording
     r.kind === 'chain' ? [r.open ? 1 : 0, r.members.map((m) => [m.key, m.model.state, m.model.line, m.title, m.href, m.cost ?? null, m.model.symbol || '', roundsSig(m),
-      r.smallRuns ? memberShortWord(m) || '' : '',   // D2: the member's short word
+      r.smallRuns ? memberShortWord(m, { working: !!r.working }) || '' : '',   // D2: the member's short word
       st ? shared(m) : 0, m.cause || '',   // slice 11 of the small runs (D9): the fix run's cause
       m.model.pr ? [m.model.pr.id, m.model.pr.word, m.model.pr.title, m.model.pr.icon, m.model.pr.pending ? 1 : 0] : 0]),
     // Slice 11 of the small runs (D10): each check row's words, so an outcome change repaints it.
@@ -39864,6 +39866,7 @@ function repaintOpenRunGroupLine() {
   if (runDetailState && runDetailState.screen) {
     const r = runs.get(runDetailState.runId);
     if (r) paintRdStatus(runDetailState.screen, r);
+    if (r && flagOn('shaperSmallRuns')) rdUpdateSections(r);   // slice 7 (D9): the Agents rows read the feature's mark, known once the groups load
   }
   const hd = histDetailState;
   if (hd && hd.screen && hd.record) {
@@ -40314,7 +40317,8 @@ function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = 
   const group = routeGroupOf(home, { sourceBranch: source, histOf });
   // Shaper small runs s5 (D10): a marked feature's member reads its head from the shared run status.
   const sliceStatus = home && home.row && home.row.smallRuns && home.member && home.member.slice
-    ? memberStatusOf(home.row.members)(home.member) : null;
+    ? memberStatusOf(home.row.members, { working: true })(home.member) : null;
+  const sliceWork = sliceStatus && home.member.snap ? runWorking(home.member.snap) : null;   // slice 7 (D12): the head's stage and step
   const prExempt = knownPrExempt((rec && rec.id) || pipelineId);
   return {
     m, mode, gitChrome, folder, canTry, tryIt, kept, level: currentLevel(),
@@ -40330,6 +40334,7 @@ function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = 
     branch: (rec && rec.branch) || liveBranch || '',
     group,
     sliceStatus,
+    sliceWork,
     groupPending: !group && routeGroupsPending(),   // D2: never guess the landing branch before the groups answer
     pr: own, prInput: glancePrInput(rec), prStatus, watch: (rec && rec.watch) || null,
     prExempt,   // C5: a Verifier's route says why it opens no PR
@@ -40358,7 +40363,7 @@ function routeGroupsPending() {
 function paintRunHead(screen, f, h) {
   const head = headModel(f);
   const block = screen.querySelector('.rd-sheet .run-status');
-  const m = sliceHeadModel(head.status ? { ...f.m, ...head.status, lineSaysState: false } : f.m, f.sliceStatus);
+  const m = sliceHeadModel(head.status ? { ...f.m, ...head.status, lineSaysState: false } : f.m, f.sliceStatus, f.sliceWork);
   // Issue 1692: a finished run whose card has a route says its reason in the state line; the card keeps no head row.
   const route = routeModel(f);
   const inLine = !!route && head.key !== 'live';

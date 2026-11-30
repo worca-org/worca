@@ -202,11 +202,11 @@ test('s9: it adds the map surface (SURFACE=map), the worlds base, busy, held, ch
 });
 
 // ── Slice 12 (R-arch-1): the line surface proves run 1, which runs in the Chat card's own pipeline ────────────────────
-test('s12: the line surface adds the first world (run 1 reviewing, nothing done) and checks the card\'s run 1 row', () => {
+test('s12: the line surface adds the first world (run 1 at the Reviewer, nothing done) and checks the card\'s run 1 row', () => {
   const s = src();
   assert.match(s, /['"]line-first['"]\s*:[^\n]*1:\s*\{\s*pipe:\s*'running'\s*\}[^\n]*1:\s*'n_review'/, 'SPECS line-first: run 1 running at the Reviewer');
   assert.match(s, /\bfirst\s*:\s*\{\s*line:\s*'Run 1 of 16 · Review',\s*done:\s*'0 of 16 runs done',\s*chip:\s*''/, 'LINE_WORLDS first');
-  assert.match(s, /===\s*'first'[\s\S]{0,600}reviewing/, 'the first world\'s extra card check: run 1\'s row reads reviewing');
+  assert.match(s, /===\s*'first'[\s\S]{0,600}['"]Review['"]/, 'the first world\'s extra card check: run 1\'s row reads Review');
 });
 
 // ── Slice 13 (R-ux-5): the stops surface proves each open line's step card draws as the card question, each fact once ──
@@ -286,4 +286,29 @@ test('s16: it shoots the held group line, Resume, menu and toasts, the refused r
   for (const w of ['runs-group-held-', 'chat-resume-held-', 'resume-menu-held-', 'resume-held-toast-', 'resume-refused-',
     'rows-refused-', 'rows-cannot-start-']) assert.ok(s.includes(w), w);
   assert.match(s, /\/api\/resume/, 'the hold and the refusal come from a real resume');
+});
+
+// ── Shaper small runs slice 7 (G3, G4, G6): the work surface proves the working-run wording and the narrow line ───────
+test('s7: it adds the work surface with a review-fix world and names its shots per theme and width', () => {
+  const s = src();
+  assert.match(s, /\bwork\b\s*:|['"]work['"]/, 'the work surface');
+  assert.match(s, /work-review-fix/, 'the review-fix world');
+  assert.match(s, /work-review-fix-\$\{[^}]*theme[^}]*\}-\$\{[^}]+\}\.png/i, 'work-review-fix-{theme}-{width}.png');
+  assert.match(s, /Review · fixing \d+ findings?/, 'the line it expects');
+});
+
+test('s7: at 360px it measures each split line: lead and stage whole, the detail cut, one line box', () => {
+  const s = src();
+  for (const part of ['run-work-line', 'run-work-lead', 'run-work-stage', 'run-work-detail']) assert.ok(s.includes(part), part);
+  assert.match(s, /scrollWidth\s*<=\s*[\w.]*clientWidth|\.sw\s*<=\s*[\w.]*\.cw/, 'whole: scrollWidth <= clientWidth');
+  assert.match(s, /scrollWidth\s*>\s*[\w.]*clientWidth|\.sw\s*>\s*[\w.]*\.cw/, 'cut: scrollWidth > clientWidth');
+  assert.match(s, /lineHeight/, 'one line box');
+});
+
+test('s7: the side list\'s barred row is judged as the card\'s word without its stage lead', () => {
+  const s = src();
+  const judge = s.match(/function judgeSide\b[\s\S]*?\n\}/)?.[0] || '';
+  assert.ok(judge, 'judgeSide');
+  assert.doesNotMatch(judge, /filter\(\(r\) => r\.word !== cat\(r\.run\)\.word \|\|/, 'a barred row no longer has to repeat the card\'s word');
+  assert.match(judge, /stage ?lead|dropLead|withoutStage/i, 'the rule names the stage lead it takes off');
 });

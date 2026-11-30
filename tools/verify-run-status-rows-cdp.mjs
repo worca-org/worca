@@ -105,7 +105,7 @@ const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p))
 const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0 ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
 if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
 const THEMES = ['light', 'dark'];
-const WORLDS = ['base', 'busy', 'held', 'change', 'failed'].filter((w) => (!process.env.WORLD || w === process.env.WORLD) && process.env.SURFACE !== 'stops' && process.env.SURFACE !== 'line' && process.env.SURFACE !== 'links' && process.env.SURFACE !== 'map' && process.env.SURFACE !== 'order' && process.env.SURFACE !== 'waiting' && process.env.SURFACE !== 'decisions' && process.env.SURFACE !== 'log');   // WORLD=held runs one world
+const WORLDS = ['base', 'busy', 'held', 'change', 'failed'].filter((w) => (!process.env.WORLD || w === process.env.WORLD) && process.env.SURFACE !== 'work' && process.env.SURFACE !== 'stops' && process.env.SURFACE !== 'line' && process.env.SURFACE !== 'links' && process.env.SURFACE !== 'map' && process.env.SURFACE !== 'order' && process.env.SURFACE !== 'waiting' && process.env.SURFACE !== 'decisions' && process.env.SURFACE !== 'log');   // WORLD=held runs one world
 const WIDE = 1280;
 const NARROW = 375;
 const SIDE_NARROW = 360;   // s5: the Runs list's narrow shot
@@ -195,19 +195,32 @@ function liveRun(featureId, run, pid, how) {
   const pq = how.stop === 'objection' ? gateOf(run) : how.ask === 'clarify' ? clarifyOf(run)
     : how.stop ? { id: `q${run}`, kind: 'plan', nodeId: 'n_refine', executionId: 'x:n_refine:1',
       plan: { nodeId: 'n_refine', port: 'plan', file: 'plan.md', round: 1, revisable: true, check: CHECK }, stop: stopOf(run, how.stop) } : null;
-  orch.state = { id: pid, status: 'running', title: `Run ${run}`, projectDir: proj, stepper,
+  orch.state = { id: pid, status: 'running', title: how.title || `Run ${run}`, projectDir: proj, stepper,
     steps: [...ORDER.slice(0, ORDER.indexOf(at)).map((id) => step(id)), step(at, pq ? 'done' : 'start')],
     active: pq ? [] : [{ nodeId: at, executionId: `x:${at}:1` }], tokens: {}, wireDeliveries: {}, warnings: [], endReached: false,
     shaping: { approved: { file: 'plan.md' } } };
+  // Slice 7 work: the review fix. Code review sent `how.fix` blocking findings back, so the Implementer runs again while
+  // the bar sits on Review.
+  if (how.fix) {
+    const f = (i) => ({ id: `correctness-1-${i}`, severity: 'major', title: `Finding ${i}`, section: 'Code', fix: 'f', status: 'open' });
+    orch.state.steps = [...ORDER.map((id) => step(id)), { ...step('n_impl', 'start'), key: 'x:n_impl:2', executionId: 'x:n_impl:2', ordinal: 2, cycle: 2 }];
+    orch.state.active = [{ nodeId: 'n_impl', executionId: 'x:n_impl:2' }];
+    orch.state.progressFacts = { roleReview: { nodeId: 'n_review', round: 1 }, reviews: { n_review: { pass: 1, blocking: how.fix } } };
+    orch.state.roleReviews = { rounds: [{ pass: 1, round: 1, node: 'n_review', target: 'diff', plan: 'p', roles: [
+      { key: 'correctness', label: 'Correctness', skipped: false, checklist: [], findings: Array.from({ length: how.fix }, (_, i) => f(i + 1)) }] }] };
+    if (how.title) getDb().prepare('UPDATE pipelines SET title = ? WHERE id = ?').run(how.title, pid);
+  }
   orch.getState = () => orch.state;
   orch.runShape = { slice: { feature: featureId, index: run } };
   for (const m of ['answer', 'pause', 'stop']) orch[m] = () => true;
   const id = `run-${pid}`;
   runs.set(id, { id, kind: 'run', pipelineId: pid, status: 'running', events: [], pendingQuestion: pq, projectDir: proj, startedAt: Date.now(), orch,
-    title: `Run ${run}`, tags: [], heldStop: how.held ? { id: `q${run}`, after: Number.isInteger(how.after) ? how.after : 2 } : null });
+    title: how.title || `Run ${run}`, tags: [], heldStop: how.held ? { id: `q${run}`, after: Number.isInteger(how.after) ? how.after : 2 } : null });
   liveIds.push(id);
 }
 
+/** Slice 7 work: run 9's title, long enough that its plain-wording feature row does not fit at 360px. */
+const WORK_TITLE = 'Retry logic for the flaky integration runner on every pull request';
 /** The four worlds: the helper's `{done, states}` plus what the world changes after (a change run, a canceled ticket). */
 const SPECS = {
   base: { spec: SIXTEEN_RUN_STATES.base },
@@ -237,6 +250,10 @@ const SPECS = {
   // s16 waiting: run 4 paused (its Resume is pressed for real) while run 9 builds, so the resume is held behind run 9 and
   // run 4 is the Chat card's current run (its footer Resume acts on run 4).
   waiting: { spec: { done: [1, 2, 3], states: { 4: { pipe: 'paused' }, 9: { pipe: 'running' } } } },
+  // Slice 7 work: runs 1 to 8 done, run 9 on its review fix with 2 open findings; a long title, so the plain-wording
+  // feature row at 360px must cut the detail.
+  'work-review-fix': { spec: { done: [1, 2, 3, 4, 5, 6, 7, 8], states: { 9: { pipe: 'running', fix: 2, title: WORK_TITLE } } },
+    then: (fx) => getDb().prepare('UPDATE shape_feature_slices SET title = ? WHERE feature_id = ? AND idx = ?').run(WORK_TITLE, fx.featureId, 9) },
   // s13 order: base with run 3 paused, run 6 stopped and run 5 failed: each map dot is its row's dot.
   // Shaper slice 4: runs 1 to 3 done, nothing waits; and the same with run 4 stopped on a requirement.
   decisions: { spec: { done: [1, 2, 3], states: {} } },
@@ -480,13 +497,19 @@ const RUN_HEAD = `(() => {
   const said = [step && !step.hidden ? step.textContent.replace(/^ · /, '') : '', detail && !detail.hidden ? detail.textContent : ''].filter(Boolean).join(' · ');
   return { hash: location.hash, word: word ? word.textContent : null, detail: said, sig: SIG(dot), dot: dot ? dot.className : '' };
 })()`;
+/** Slice 7: a working word without its stage lead ("Review · fixing 1 finding" → "fixing 1 finding", "Build" → ''). */
+const STAGE_WORDS = ['Plan', 'Build', 'Review', 'Ready'];
+const withoutStage = (word) => { const w = String(word ?? ''); const lead = STAGE_WORDS.find((x) => w === x || w.startsWith(`${x} · `));
+  return lead ? w.slice(lead.length).replace(/^ · /, '') : w; };
 /** s5: the side list must say what the card says, for the same world, theme and run. */
 function judgeSide(where, side, card) {
   if (!side) { check(false, `${where}: the feature group's member rows are on screen`); return; }
   const cat = (n) => card.rows.find((r) => r.run === n) || {};
   check(side.rows.length === 16, `${where}: 16 member rows (${side.rows.length})`);
-  const diff = side.rows.filter((r) => r.word !== cat(r.run).word || r.sig !== cat(r.run).sig || r.mark !== cat(r.run).mark);
-  check(diff.length === 0, `${where}: every member's word, dot and data-mark equal the card's (${JSON.stringify(diff.map((r) => [r.run, r.word, r.sig, r.mark, '≠', cat(r.run).word, cat(r.run).sig, cat(r.run).mark]))})`);
+  // Slice 7 (D10): beside its stage bar a working row says the card's word without its stage lead (the bar names it).
+  const said = (r) => (r.stage && r.mark === 'live' ? withoutStage(cat(r.run).word) : cat(r.run).word);
+  const diff = side.rows.filter((r) => r.word !== said(r) || r.sig !== cat(r.run).sig || r.mark !== cat(r.run).mark);
+  check(diff.length === 0, `${where}: every member's word (a barred live one without its stage lead), dot and data-mark equal the card's (${JSON.stringify(diff.map((r) => [r.run, r.word, r.sig, r.mark, '≠', cat(r.run).word, cat(r.run).sig, cat(r.run).mark]))})`);
   const live = side.rows.filter((r) => r.mark === 'live');
   check(live.every((r) => r.word && !/^working$/i.test(r.word.trim())), `${where}: a live word is never working (${JSON.stringify(live.map((r) => [r.run, r.word]))})`);
   const staged = live.filter((r) => r.stage);
@@ -822,7 +845,7 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'lin
           // s12: run 1 runs in the card's own pipeline; its row reads the same word as the other surfaces.
           if (name === 'first') {
             const r1 = ((await ev(ROWS('.chat-rc-members'))) || { rows: [] }).rows.find((r) => r.run === 1);
-            check(!!r1 && r1.word === 'reviewing', `${where}: the card's run 1 row reads "reviewing" (${r1 ? r1.word : 'no row'})`);
+            check(!!r1 && r1.word === 'Review', `${where}: the card's run 1 row reads "Review" (${r1 ? r1.word : 'no row'})`);
           }
         }
         await shotUnion(sf.root, [sf.head, sf.status], `line-${name}-${surface}-${theme}.png`);
@@ -1685,6 +1708,115 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'log
     await shotOf('.shape-feature-logtab', `log-folds-${theme}-1280.png`);
     await besideStill(`log-folds-${theme}-1280.png`, `E-log-folds-open-${theme}.png`, `log-folds-vs-still-${theme}-1280.png`, theme);
   }
+}
+
+// ---- Shaper small runs slice 7 (G3, G4, G6): the work surface. Run 9 on its review fix: the Runs list's feature row
+// reads `Run 9 · Review · fixing 2 findings` as one split line, its barred member row `fixing 2 findings` alone (the
+// bar names the stage), the Chat card row `Review · fixing 2 findings` and the run page head `Review` with the step.
+// Light and dark at 1280px and 360px, Expert: `work-review-fix-{theme}-{width}.png` (the Runs list group),
+// `work-review-fix-card-{theme}-{width}.png`, `work-review-fix-run-{theme}-{width}.png`. Then plain wording at 360px
+// (`work-review-fix-plain-{theme}-360.png`): the run's long title leads, and the detail is cut first.
+const WORK_LINE = 'Review · fixing 2 findings';
+const RUNS_LAST = 'worca-cc.runs.last';   // app.js RUNS_LAST_KEY: the Runs list's last opened item
+const ROW_GAP_PX = 12;   // a Runs list row's gap between its title and the next box, with a little slack
+/** Every visible split line under `rootSel`: its parts' scroll and client widths, its height and line height. */
+const WORK_SPLITS = (rootSel) => `(() => {
+  const root = [...document.querySelectorAll(${JSON.stringify(rootSel)})].find((x) => x.offsetParent);
+  if (!root) return null;
+  const box = (e) => (e ? { sw: e.scrollWidth, cw: e.clientWidth, text: e.textContent } : null);
+  return [...root.querySelectorAll('.run-work-line')].filter((l) => l.offsetParent).map((l) => ({
+    text: l.textContent, title: l.title, lead: box(l.querySelector('.run-work-lead')), stage: box(l.querySelector('.run-work-stage')),
+    detail: box(l.querySelector('.run-work-detail')), line: box(l),
+    height: l.getBoundingClientRect().height, lineHeight: parseFloat(getComputedStyle(l).lineHeight) || 0 }));
+})()`;
+/** The work surface's reads in the open Runs list: the feature row's line and run 9's barred member row. */
+const WORK_SIDE = (featureId) => `(() => {
+  const it = document.querySelector(${JSON.stringify(groupSel(featureId))});
+  if (!it || !it.offsetParent) return null;
+  const sub = it.querySelector(':scope > a.runs-row > .runs-row-sub');
+  const row = [...it.querySelectorAll('.runs-item[data-level="member"]')].find((x) => /^9 · /.test(x.querySelector(':scope > a.runs-row > .runs-row-title')?.textContent || ''));
+  const a = row && row.querySelector(':scope > a.runs-row'); const ms = a && a.querySelector(':scope > .runs-row-sub'); const title = a && a.querySelector(':scope > .runs-row-title');
+  // The row's free width on the title's line: the row's right edge less the right edge of its last box on that line.
+  const tb = title && title.getBoundingClientRect();
+  const onLine = a ? [...a.children].filter((c) => { const b = c.getBoundingClientRect(); return tb && b.width && Math.abs(b.top - tb.top) < tb.height; }) : [];
+  const free = a && onLine.length ? a.getBoundingClientRect().right - Math.max(...onLine.map((c) => c.getBoundingClientRect().right)) : 0;
+  return { feature: sub ? sub.textContent : null, split: !!sub && sub.classList.contains('run-work-line'),
+    member: ms ? ms.textContent : null, memberTitle: ms ? ms.title : null, bar: !!(a && a.querySelector(':scope > .runs-stage')),
+    titleCut: !!title && title.scrollWidth > title.clientWidth + 1, free: Math.round(free) };
+})()`;
+/** The checks every split line at a narrow width must pass: lead (a run number) and stage whole, one line box, and the
+ *  detail cut first when the line does not fit. */
+function judgeSplits(where, splits, { plain = false } = {}) {
+  if (!splits || !splits.length) { check(false, `${where}: a .run-work-line on screen`); return; }
+  for (const s of splits) {
+    const w = `${where}: "${s.text}"`;
+    check(!!s.stage && s.stage.sw <= s.stage.cw, `${w}: the run-work-stage is whole (scrollWidth ${s.stage && s.stage.sw} <= clientWidth ${s.stage && s.stage.cw})`);
+    if (s.lead && !plain) check(s.lead.sw <= s.lead.cw, `${w}: the run-work-lead run number is whole (${s.lead.sw} <= ${s.lead.cw})`);
+    check(s.lineHeight > 0 && s.height <= s.lineHeight + 1, `${w}: one line box (height ${s.height} vs lineHeight ${s.lineHeight})`);
+    const over = s.line.sw > s.line.cw || (s.detail && s.detail.sw > s.detail.cw);
+    if (over) check(!!s.detail && s.detail.sw > s.detail.cw, `${w}: it does not fit, so the run-work-detail is cut first (scrollWidth ${s.detail && s.detail.sw} > clientWidth ${s.detail && s.detail.cw})`);
+    check(s.title.includes(s.text.replace(/^Working · /, '')), `${w}: its title holds the whole line ("${s.title}")`);
+  }
+}
+if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'work') {
+  const routes = seed('work-review-fix');
+  const passes = [...THEMES.flatMap((theme) => [WIDE, SIDE_NARROW].map((width) => ({ theme, width, plain: false }))),
+    ...THEMES.map((theme) => ({ theme, width: SIDE_NARROW, plain: true }))];
+  for (const { theme, width, plain } of passes) {
+    if (plain) {
+      const r = await fetch(`${base}/api/answerer`, { method: 'PUT', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ lead: 'product' }) });
+      check(r.ok, `work: the answerer lead is set to product, plain wording (${r.status})`);
+    }
+    await metrics(width);
+    const tag = `${plain ? 'plain-' : ''}${theme}-${width}`;
+    const where = `work review fix${plain ? ' plain' : ''}, ${theme}, ${width}px`;
+    // The Runs list: the feature row and run 9's barred member row. A narrow #runs reopens the last opened run over the
+    // list, so the remembered item is dropped first.
+    await ev(`(() => { try { localStorage.removeItem(${JSON.stringify(RUNS_LAST)}); } catch {} return 0; })()`);   // about:blank has no storage
+    if (await openSide(routes, theme, where)) {
+      const wantFeature = plain ? `${WORK_TITLE} · ${WORK_LINE}` : `Run 9 · ${WORK_LINE}`;
+      await waitFor(`(() => { const m = (${WORK_SIDE(routes.featureId)}); return !!m && m.feature === ${JSON.stringify(wantFeature)}; })()`, `${where}: the feature row reads "${wantFeature}"`);
+      await skipWelcome(); await sleep(400);
+      const m = await ev(WORK_SIDE(routes.featureId));
+      results.rows.push({ where, work: m });
+      check(!!m && m.feature === wantFeature && m.split, `${where}: the feature row is the split line "${wantFeature}" (${m && m.feature})`);
+      check(!!m && m.bar && m.member === 'fixing 2 findings', `${where}: beside its stage bar run 9's member row reads "fixing 2 findings" alone (${m && m.member})`);
+      check(!!m && m.memberTitle === WORK_LINE, `${where}: the member row's title keeps "${WORK_LINE}" (${m && m.memberTitle})`);
+      if (width === SIDE_NARROW) {
+        const splits = await ev(WORK_SPLITS(groupSel(routes.featureId)));
+        results.rows.push({ where, splits });
+        judgeSplits(where, splits, { plain });
+        if (plain) check(!!splits && splits.some((s) => s.detail && s.detail.sw > s.detail.cw), `${where}: the long title leaves no room, so the detail is cut (${JSON.stringify(splits && splits.map((s) => s.detail))})`);
+        // Free width beyond the row's own gap (8px) would mean the title is cut early.
+        check(!!m && (!m.titleCut || m.free <= ROW_GAP_PX), `${where}: run 9's title is not cut while its row has free width (cut ${m && m.titleCut}, free ${m && m.free}px)`);
+      }
+      await shotOf(groupSel(routes.featureId), plain ? `work-review-fix-plain-${theme}-${width}.png` : `work-review-fix-${theme}-${width}.png`);
+    }
+    if (plain) continue;
+    // The Chat card's run 9 row: no bar, so the stage leads.
+    await go(routes.card, theme);
+    if (await waitFor(`(() => { const m = (${ROWS(SURFACES.card)}); return !!m && (m.rows.find((r) => r.run === 9) || {}).word === ${JSON.stringify(WORK_LINE)}; })()`, `${where} card: run 9 reads "${WORK_LINE}"`)) {
+      await skipWelcome(); await sleep(400);
+      if (width === SIDE_NARROW) judgeSplits(`${where} card`, await ev(WORK_SPLITS(SURFACES.card)));
+      await shotOf('.chat-rc', `work-review-fix-card-${tag}.png`);
+    }
+    // The run page head: Review, with the step; the Refine line keeps its sentence from the same count.
+    await go(`#running/run-${routes.pipelineOf(9)}`, theme);
+    if (await waitFor(`(() => { const l = [...document.querySelectorAll('.run-state-line')].find((x) => x.offsetParent); return !!l && l.dataset.text === ${JSON.stringify(WORK_LINE)}; })()`, `${where} run page: the head reads "${WORK_LINE}"`)) {
+      await skipWelcome(); await sleep(400);
+      const h = await ev(`(() => { const l = [...document.querySelectorAll('.run-state-line')].find((x) => x.offsetParent);
+        const r = [...document.querySelectorAll('.run-role-refine')].find((x) => x.offsetParent);
+        return { word: l.querySelector('.run-state-word').textContent, refine: r ? r.textContent : null,
+          agents: [...document.querySelectorAll('.run-agents .plan-check-row')].filter((x) => x.offsetParent).map((x) => x.querySelector('.plan-check-detail').textContent) }; })()`);
+      results.rows.push({ where: `${where} run page`, head: h });
+      check(h.word === 'Review', `${where} run page: the head's word is Review (${h.word})`);
+      check(h.refine === 'Fixing 2 findings from Correctness', `${where} run page: the Refine line reads "Fixing 2 findings from Correctness" (${h.refine})`);
+      check(!h.agents.includes('building'), `${where} run page: no Agents row reads building (${JSON.stringify(h.agents)})`);
+      await shotOf(SURFACES.run, `work-review-fix-run-${tag}.png`, 'center');
+    }
+  }
+  await fetch(`${base}/api/answerer`, { method: 'PUT', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ lead: null }) });
+  await metrics(WIDE);
 }
 
 // Slice 16 (R-qa-5): each ask and failed row word's colour, the computed --bg and their ratio.

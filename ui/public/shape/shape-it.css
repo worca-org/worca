@@ -788,3 +788,11 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .care-effort > .effort-line{flex:1 1 auto;}
 .care-effort > .care-fixed{flex-shrink:0;white-space:nowrap;font-size:var(--fs-meta);color:var(--ink-2);}
 .care-start.is-narrow .care-effort{flex-direction:column;align-items:flex-start;gap:2px;}
+/* Shaper small runs slice 7 (G6): a working run's split line (shape/work-line.mjs) stays one line. The stage and a run
+   number are never cut; the detail shrinks first, with an ellipsis, then the tail, then a plain title. */
+.run-work-line{display:flex;align-items:baseline;min-width:0;white-space:nowrap;overflow:hidden;}
+.run-work-line > span{flex:none;}
+.run-work-line .run-work-sep{white-space:pre;}
+.run-work-line > .run-work-detail{flex:0 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
+.run-work-line > .run-work-tail{flex:0 100 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
+.run-work-line > .run-work-lead.is-title{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}

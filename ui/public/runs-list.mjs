@@ -32,7 +32,10 @@ import { runModel, groupModel, finishedNeedsYou, WATCH_WHY } from '../../src/sha
 import { checkRowWords, checkRowDot, checkRowTone } from '../../src/shared/shape/verifier.mjs';
 import { verifierMark } from './shape/verifier-mark.mjs';
 import { kindChip } from './run-kind.mjs';
-import { memberShortWord } from '../../src/shared/shape/run-agents.mjs';
+import { memberShortWord, runWorking } from '../../src/shared/shape/run-agents.mjs';
+import { plainRunTitle } from '../../src/shared/shape/stop-description.mjs';
+import { STAGE_LABEL } from '../../src/shared/run-progress.mjs';
+import { paintWorkLine } from './shape/work-line.mjs';
 import { memberStatusOf, HELD_TURN_WORD } from '../../src/shared/shape/run-status.mjs';
 import { isNeedsYouHold } from '../../src/shared/shape/ship-ledger.mjs';
 
@@ -479,6 +482,21 @@ export function memberLine(m, line) {
 }
 // #955 (D8): a chat inside a topic group that names its one project does not repeat it.
 const dropLead = (line, lead) => (!lead ? line : line === lead ? '' : line.startsWith(`${lead} · `) ? line.slice(lead.length + 3) : line);
+/** Slice 7 (D10): a working line beside its stage bar keeps only the detail: any stage word leading it goes (the bar's
+ *  memo may be ahead of the snapshot's stage, and the row never says a stage in words). */
+const dropStage = (line) => Object.values(STAGE_LABEL).reduce((l, lead) => dropLead(l, lead), String(line || ''));
+
+/** Slice 7 (D11): a marked feature's current member, live and working, described for the feature row (the flag on:
+ *  `row.working`): `{ work, lead }` with runWorking's `featureLine`, in the reader's wording (`row.plain`). Null otherwise. */
+function featureWorkOf(row) {
+  if (!row || !row.working || !row.model || !row.model.current) return null;
+  const mb = (row.members || []).find((x) => x.model === row.model.current);
+  if (!mb || mb.kind !== 'live' || !mb.slice || !mb.snap || mb.model.state !== 'working') return null;
+  const title = row.plain ? plainRunTitle(mb.title) : '';
+  const work = runWorking(mb.snap, { form: row.plain ? 'plain' : 'technical', index: Number.isInteger(mb.position) ? mb.position : null, title });
+  if (!work) return null;
+  return { work, lead: row.plain ? title : Number.isInteger(mb.position) ? `Run ${mb.position}` : '' };
+}
 
 /** A row's place in a Show filter (D4). */
 export function rowShow(row, show) {
@@ -543,6 +561,9 @@ export function listLine(row, { section = '', time = '' } = {}) {
     // D5: a member's live fix round names itself: "Run 3 · Round 9 · merge dev in".
     const rd = m.current && m.current.state === 'working' ? m.current.round : null;
     const stage = rd ? and(`Round ${rd.n}`, rd.by === 'watch' ? rd.request : '') : m.current ? STAGED(m.current) : '';
+    // Slice 7 (D11): a marked working feature names its run, its stage and what the run does; a live fix round wins.
+    const fw = rd ? null : featureWorkOf(row);
+    const runStage = fw ? fw.work.featureLine : and(p, stage);
     // One next step (R-po-5, D10): a marked feature's step, said once as text with the row's own time and its project;
     // a paused feature reads its pause, whatever an earlier run's reason line would say.
     if (isYourTurn(row.next)) return and(row.next.title, time, row.groupName);
@@ -561,11 +582,11 @@ export function listLine(row, { section = '', time = '' } = {}) {
     if (m.current && m.current.heldTurn && (m.state === 'paused' || m.state === 'needs-you')) return and(capFirst(HELD_TURN_WORD), p, stage);
     // The short form only where the section already says the state; a paused or waiting group keeps its word.
     if ((section === 'needs' && (m.state === 'needs-you' || m.state === 'failed'))
-      || (section === 'running' && (m.state === 'working' || m.state === 'starting'))) return and(p, stage) || m.word;
+      || (section === 'running' && (m.state === 'working' || m.state === 'starting'))) return runStage || m.word;
     // Slice 18 (D11): an open confirmation holds an In review feature; its own PR would otherwise leave only the time.
     if (m.state === 'in-review' && m.hold) return and(m.line, time);
     switch (m.state) {
-      case 'starting': case 'working': case 'needs-you': case 'paused': return and(m.word, p, stage);
+      case 'starting': case 'working': case 'needs-you': case 'paused': return and(m.word, runStage);
       case 'waiting': return and('Waiting', p, ((m.current && m.current.line) || '').replace(/^Waiting(?: · )?/, ''));
       case 'failed': return and(p ? `Failed at ${p.toLowerCase()}` : 'Failed', time);
       case 'stopped': return and(p ? `Stopped at ${p.toLowerCase()}` : 'Stopped', time);
@@ -675,6 +696,8 @@ export function groupRow(g, { now = Date.now() } = {}) {
     planning, ...(checks ? { checks } : {}),
     // D2 (D1): a Shaper small-runs feature (the server's marker) says its cost on the row; every other group keeps dev's keys.
     ...(g.smallRuns ? { smallRuns: true } : {}),
+    // Slice 7 (D11): the flag on in a marked feature (app.js runsGroupItem): its working words, in the reader's wording.
+    ...(g.working ? { working: true, plain: !!g.plain } : {}),
     // One next step (R-po-5): the feature's step in the reader's wording; a step that waits on the person needs you.
     ...(g.next ? { next: g.next } : {}),
   };
@@ -1087,7 +1110,7 @@ function renderRounds(doc, r, { roundsOpen = new Set(), roundsAll = new Set(), n
 }
 
 function renderItem(doc, r, { section = '', level = 'top', checked, selecting, spansProjects = false, lineFrom = null, position = '', parentWhere = '', now = Date.now(),
-  roundsOpen = new Set(), roundsAll = new Set(), smallRuns = false, status = null } = {}) {
+  roundsOpen = new Set(), roundsAll = new Set(), smallRuns = false, status = null, working = false } = {}) {
   const item = doc.createElement('div');
   item.className = `runs-item${checked.has(r.key) ? ' is-checked' : ''}${r.needs && level === 'top' ? ' is-needs' : ''}`;
   item.dataset.rowKey = r.key;
@@ -1143,9 +1166,12 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   // Shaper small runs s5 (D4): a marked feature's member takes runStatus's word first (a string, '' included), then the
   // short word, then dev's line; its mark repaints the dot. data-state-word and data-line stay dev's (the layout audit).
   const st = typeof status === 'function' && level === 'member' ? status(r) : null;
-  const short = smallRuns && level === 'member' && !(st && typeof st.word === 'string') ? memberShortWord(r) : null;
+  const short = smallRuns && level === 'member' && !(st && typeof st.word === 'string') ? memberShortWord(r, { working }) : null;
   if (st && typeof st.word === 'string') line = st.word;
   else if (short) line = short;
+  // Slice 7 (D10): beside its stage bar a working row says only what it does; its title keeps the whole line.
+  const workTitle = working && staged && line && dropStage(line) !== line ? line : '';
+  if (workTitle) line = dropStage(line);
   const runMark = st && st.mark && !staleLive(st, r.model) ? st.mark : null;
   if (runMark) item.dataset.mark = runMark;
   // A run under its chat (chats-list.mjs withRuns) is never selected there: no box, its dot stays in select mode.
@@ -1164,7 +1190,19 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   }
   const lab = level === 'top' ? rowLabels(doc, r.labels) : null;
   const subClass = r.model.prUnknown ? 'runs-row-sub tone-muted' : 'runs-row-sub';   // the muted unknown look
-  a.append(...[title, lab, right, bare || (stack && !r.roundsOwnLine) ? null : textEl(doc, 'span', subClass, line)].filter(Boolean));
+  const sub = bare || (stack && !r.roundsOwnLine) ? null : textEl(doc, 'span', subClass, line);
+  if (sub && workTitle) sub.title = workTitle;
+  // Slice 7 (G6): a marked working feature's row line is the one split line; "Working · " stays plain text before it.
+  const fw = sub && level === 'top' && r.kind === 'chain' ? featureWorkOf(r) : null;
+  const at = fw ? line.indexOf(fw.work.featureLine) : -1;
+  if (at >= 0) {
+    const before = line.slice(0, at);
+    const tail = line.slice(at + fw.work.featureLine.length).replace(/^ · /, '');
+    paintWorkLine(sub, { lead: fw.lead, stage: fw.work.stageLabel, detail: fw.work.detail, tail, plain: !!r.plain });
+    if (before) sub.prepend(textEl(doc, 'span', 'run-work-sep', before));
+    sub.title = line;
+  }
+  a.append(...[title, lab, right, sub].filter(Boolean));
   if (r.kind === 'chain' && !ENDED_STATES.has(r.model.state) && r.model.progress) {
     a.append(renderRowLine(doc, { fraction: r.model.progress.fraction }, (lineFrom && lineFrom.get(r.key)) || ''));
   } else if (r.kind !== 'chain' && !unstarted && LIVE_MEMBER.has(r.model.state) && r.model.state !== 'failed' && !r.model.prNeeds && r.model.progress) {
@@ -1200,10 +1238,10 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
     list.className = parent ? 'runs-members runs-members-chat' : r.smallRuns ? 'runs-members srows' : 'runs-members';   // D2 (D4): one-line .srows members
     list.setAttribute('role', 'list');
     // s5 (D3): the shared status only for a small-runs group whose members carry slices (the flag on, a marked feature).
-    const status = r.smallRuns && r.members.some((mb) => mb.slice) ? memberStatusOf(r.members) : null;
+    const status = r.smallRuns && r.members.some((mb) => mb.slice) ? memberStatusOf(r.members, { working: !!r.working }) : null;
     for (const mb of r.members) {
       list.append(renderItem(doc, { ...mb, href: mb.href || '#runs', title: mb.title || '(untitled)' },
-        { level: 'member', checked, selecting, lineFrom, now, roundsOpen, roundsAll, smallRuns: !!r.smallRuns, status, parentWhere: r.kind === 'chat-group' ? r.groupName || '' : '',
+        { level: 'member', checked, selecting, lineFrom, now, roundsOpen, roundsAll, smallRuns: !!r.smallRuns, status, working: !!r.working, parentWhere: r.kind === 'chat-group' ? r.groupName || '' : '',
           position: r.kind !== 'chain' || r.groupKind === 'user' || mb.adhoc ? '' : String(mb.position) }));
     }
     for (const c of r.checks || []) list.append(renderCheckRow(doc, c, { smallRuns: !!r.smallRuns }));

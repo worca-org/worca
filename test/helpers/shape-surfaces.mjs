@@ -64,8 +64,9 @@ function snapshots(fx, states = {}, at = {}) {
   return out;
 }
 
-/** One listRunGroups group as app.js runsGroupItem hands it to the Runs list: `flag` is shaperSmallRuns. */
-export function groupItem(g, { flag = true, snaps = new Map() } = {}) {
+/** One listRunGroups group as app.js runsGroupItem hands it to the Runs list: `flag` is shaperSmallRuns, `plain` the
+ *  reader's wording. */
+export function groupItem(g, { flag = true, snaps = new Map(), plain = false } = {}) {
   const words = !!g.smallRuns && flag;
   const members = g.members.map((m) => {
     const snap = m.pipelineId ? snaps.get(m.pipelineId) || null : null;
@@ -79,7 +80,8 @@ export function groupItem(g, { flag = true, snaps = new Map() } = {}) {
       run, ...(snap ? { snap } : {}),
       ...(words && m.slice ? { slice: snap && !stopped && m.slice.stop ? { ...m.slice, stop: undefined } : m.slice } : {}) };
   });
-  return { id: g.id, groupKind: g.kind, title: g.title, cost: g.cost || null, members, ...(g.smallRuns ? { smallRuns: true } : {}) };
+  return { id: g.id, groupKind: g.kind, title: g.title, cost: g.cost || null, members, ...(g.smallRuns ? { smallRuns: true } : {}),
+    working: words, plain: words && plain };
 }
 
 /** Builds one walked world (call it with the flag on in the environment) and its payloads: featureView's slices for the
@@ -156,7 +158,7 @@ function rowsRead(items) {
 }
 
 /** The feature page (buildGroupPage, paintGroupPage) on its Runs tab, left live in `doc.body`. As app.js does, the
- *  status (memberStatusOf(members)) is passed only for a marked feature with the flag on. `repaint({groupId, rename})`
+ *  status (memberStatusOf(members, { working: true })) is passed only for a marked feature with the flag on. `repaint({groupId, rename})`
  *  paints it again, with another feature's id or with run titles changed (rename: {run: title}). `order` (featureView
  *  slices, s10) is the page's Show order field; absent by default. */
 export function pageHost(doc, members, { flag = true, marked = true, order = null } = {}) {
@@ -167,7 +169,7 @@ export function pageHost(doc, members, { flag = true, marked = true, order = nul
     const listRow = { kind: 'chain', groupKind: 'feature', groupId, title: 'Charts', model, costUsd: 0, planning: null,
       members: members.map((m) => ({ ...m, ...(rename[m.position] ? { title: rename[m.position] } : {}), cost: 0 })) };
     paintGroupPage(root, { row: listRow, project: 'acme', tab: 'runs', overview: true, requirements: flag && marked,
-      ...(flag && marked ? { status: runStatusModule.memberStatusOf(listRow.members) } : {}), ...(order ? { order } : {}) },
+      ...(flag && marked ? { status: runStatusModule.memberStatusOf(listRow.members, { working: true }) } : {}), ...(order ? { order } : {}) },
     { onAction: () => {}, onTab: () => {}, mountQuestion: () => {}, mountOverview: () => {}, mountDecisions: () => {}, mountRequirements: () => null,
       logsHref: (mb) => `${mb.href}/details/logs` });
   };
@@ -208,7 +210,9 @@ export function headRead(doc, m) {
   return { word, dot: dotSig(host.querySelector('.run-status-head .status-dot')), mark: null, text: detail ? `${word} · ${detail}` : word };
 }
 
-/** One member's run page head, built as app.js paintRunHead builds it: sliceHeadModel over the member's shared status. */
-export function runPageStatus(doc, member, members) {
-  return headRead(doc, runStatusCard.sliceHeadModel(member.model, runStatusModule.memberStatusOf(members)(member)));
+/** One member's run page head, built as app.js paintRunHead builds it: sliceHeadModel over the member's shared status
+ *  and, for a marked working run, `work` (runWorking of its snapshot: the stage word and the detail). */
+export function runPageStatus(doc, member, members, work = null) {
+  const status = runStatusModule.memberStatusOf(members, work ? { working: true } : {})(member);
+  return headRead(doc, runStatusCard.sliceHeadModel(member.model, status, work || undefined));
 }

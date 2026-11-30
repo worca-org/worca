@@ -1129,7 +1129,7 @@ With the flag on, each run of a marked feature reads one word and one mark, the 
 | Word | Mark | When |
 |---|---|---|
 | `done` | green dot | The run finished. |
-| `planning`, `reviewing plan`, `writing tests`, `building`, `reviewing` | peach, pulsing | The run is going: the step it is on. |
+| `Plan · writing the plan`, `Build · writing tests`, `Review · fixing 1 finding`, `Review` | peach, pulsing | The run is going: its stage, then what it does there. |
 | `waiting for you` | amber "?" | The run is at a stop or asks you something. |
 | `after run 3` | dashed ring | You answered its stop; the answer waits for its turn. |
 | `not resumed: the cost limit is reached` | dev's dot | Its resume was held for its turn and refused there; the text names why (`not resumed: ` and the cause). |
@@ -1138,6 +1138,16 @@ With the flag on, each run of a marked feature reads one word and one mark, the 
 | `next` (`next · small change run` for a change run) | ink ring | It has not started and goes on next. |
 | no word | grey ring | It has not started, builds on nothing unfinished, and it is not its turn. |
 | `cannot start · waits for run 3 (was canceled)` | grey ring | It can never start: a run it builds on can never finish; the list is the one other rows name, plus that run with its cause. |
+
+A working run reads its stage (the stage bar's word), then what it does: `Plan · reviewing the plan, round 2`,
+`Build · writing tests`, or `Review · fixing 1 finding` when code review sent work back. A step that adds nothing to its
+stage shows the stage alone (`Build`, `Review`). A row with a stage bar beside it (the Runs list's member rows) shows
+only the detail (`fixing 1 finding`), or no word, since the bar already names the stage; its title keeps the whole line.
+The Runs list's feature row names the run too: `Run 9 · Review · fixing 1 finding`, or in plain wording the run's title
+in place of its number (`Retry logic · Review · fixing 1 finding`). The run page head reads `Review` with the step
+`fixing 1 finding`, and its Refine line keeps the fuller `Fixing 1 finding from Correctness`, from the same count.
+Each of these lines stays one line: when it does not fit, the detail is cut first, with an ellipsis; the stage and the
+run number are never cut, and a plain title shrinks only after the detail.
 
 A waiting run names only the unfinished runs nothing else in its list leads to: run 7 builds on runs 2 to 6, but 6
 builds on 3, 4 and 5, so it reads `waits for run 2, 6`. A named run at a stop says so inside the word

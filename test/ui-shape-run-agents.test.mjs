@@ -70,6 +70,24 @@ test('idempotent: a second paint replaces the list in place; absent without care
   assert.equal(host.children.length, 0);
 });
 
+// Slice 7 (D9): a marked flag-on run's rows never read `building` once code review sent work back; without `working`
+// (an unmarked run, or the flag off) they read today's word.
+test('s7: mountRunAgents reads "fixing" on the review fix with working, "building" without it', () => {
+  const snap = snapshotFromState({ id: 'p2', status: 'running', stepper: manifest(CARE),
+    steps: ['n_clarify', 'n_plan', 'n_roles', 'n_refine', 'n_tests', 'n_impl', 'n_review'].map((id) => row(id))
+      .concat({ ...row('n_impl', 'start'), key: 'x:n_impl:2', executionId: 'x:n_impl:2', ordinal: 2, cycle: 2 }),
+    active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:2' }] });
+  const implementer = (opts) => {
+    const host = doc.createElement('div');
+    mountRunAgents(host, snap, opts);
+    const r = [...host.querySelectorAll('.plan-check-row')].find((x) => x.querySelector('.plan-check-label').textContent === 'Implementer');
+    return [r.querySelector('.plan-check-detail').textContent, r.querySelector('.plan-check-mark').getAttribute('aria-label')];
+  };
+  assert.deepEqual(implementer({ working: true }), ['fixing', 'fixing']);
+  assert.deepEqual(implementer({ working: false }), ['building', 'building']);
+  assert.deepEqual(implementer(), ['building', 'building']);
+});
+
 // Item 11: the Agents section is part of the run card's Overview (inside .rd-sheet-nav), not a list under the card.
 test('a live Care run\'s Agents section is inside the card\'s .rd-sheet-nav, not in .hd-ov-below; a dev run shows no Agents host', async () => {
   const ok = (b) => Promise.resolve(new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } }));

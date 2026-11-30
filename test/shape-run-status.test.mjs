@@ -193,7 +193,7 @@ test('S5 R-arch-6: the sidebar and app.js build runStatus input only through mem
     assert.doesNotMatch(src, /\[\s*\w+\.position\s*,\s*\w+\.slice\s*\]/, `${name}: no position → slice Map of its own`);
   }
   const fn = app.match(/function featureRowStatus\(row\)\s*\{[^}]*\}/)?.[0] ?? '';
-  assert.match(fn, /memberStatusOf\(row\.members\)/, 'featureRowStatus is one call');
+  assert.match(fn, /memberStatusOf\(row\.members, \{ working: true \}/, 'featureRowStatus is one call, in the working words');
   assert.doesNotMatch(fn, /new Map|runStatus\(/);
 });
 
@@ -447,4 +447,55 @@ test('s16 R-arch-7: the hosts write none of the held or refusal words', () => {
   }
   assert.match(code('app.js'), /\bresumenote\(/, 'app.js asks resumeNote for the toast');
   assert.match(code('chat/run-card.mjs'), /\bheldafterof\(/, 'the chat card reads heldAfterOf');
+});
+
+// ── Shaper small runs slice 7 (R-arch-8, G5): `working` changes only a live working word ─────────────────────────────
+test('s7 runStatus with working: a live run reads the stage and what it does, and still returns exactly { word, mark }', () => {
+  const slice = { index: 6, state: 'running' };
+  const LINE = { n_clarify: 'Plan', n_plan: 'Plan · writing the plan', n_roles: 'Plan · reviewing the plan', n_tests: 'Build · writing tests', n_impl: 'Build', n_review: 'Review' };
+  for (const [node, line] of Object.entries(LINE)) {
+    const out = runStatus({ slice, snap: snapAt(node), working: true });
+    assert.deepEqual(out, { word: line, mark: 'live' }, node);
+  }
+  assert.deepEqual(runStatus({ slice, snap: snapAt('n_impl') }), { word: 'building', mark: 'live' }, 'the default is today\'s word');
+  assert.deepEqual(runStatus({ slice, snap: snapAt('n_impl'), working: false }), { word: 'building', mark: 'live' });
+  assert.deepEqual(runStatus({ slice, snap: null, working: true }), { word: null, mark: 'live' });
+});
+
+test('s7 G5: every not-working word is today\'s string with working', () => {
+  const rows = [
+    { index: 1, state: 'done' },
+    { index: 2, state: 'approval', stop: { reason: 'check', held: false } },
+    { index: 2, state: 'approval', stop: { held: true, after: 3 } },
+    { index: 2, state: 'running', stop: { held: true, after: 3 } },
+    { index: 4, state: 'paused', heldResume: { after: 3 } },
+    { index: 4, state: 'paused', resumeRefused: { code: null, error: 'pipeline cost limit reached' } },
+    { index: 4, state: 'paused' },
+    { index: 5, state: 'error' },
+    { index: 7, state: 'planned', waitsFor: [2, 6] },
+    { index: 9, state: 'planned', nextTurn: true },
+    { index: 9, state: 'planned', nextTurn: true, kind: 'change' },
+    { index: 10, state: 'planned' },
+    { index: 15, state: 'planned', cannotStart: { run: 3, reason: 'was canceled' } },
+    { index: 16, state: 'canceled' },
+  ];
+  for (const slice of rows) {
+    const today = runStatus({ slice, snap: null });
+    assert.deepEqual(runStatus({ slice, snap: null, working: true }), today, JSON.stringify(slice));
+    assert.deepEqual(Object.keys(today).sort(), ['mark', 'word']);
+  }
+  const doneSnap = { ...snapAt('n_impl'), status: 'done' };
+  assert.deepEqual(runStatus({ slice: { index: 6, state: 'running' }, snap: doneSnap, working: true }),
+    runStatus({ slice: { index: 6, state: 'running' }, snap: doneSnap }));
+  const asking = { ...snapAt('n_impl'), pendingQuestion: { id: 'q' } };
+  assert.deepEqual(runStatus({ slice: { index: 6, state: 'running' }, snap: asking, working: true }), { word: 'waiting for you', mark: 'ask' });
+});
+
+test('s7 memberStatusOf passes working to every member', () => {
+  const members = baseMembers();
+  const at = (n) => members.find((m) => m.position === n);
+  const status = memberStatusOf(members, { working: true });
+  assert.deepEqual(status(at(3)), { word: 'Build', mark: 'live' });
+  assert.deepEqual(memberStatusOf(members)(at(3)), { word: 'building', mark: 'live' });
+  for (const n of [1, 2, 7, 9, 12]) assert.deepEqual(status(at(n)), memberStatusOf(members)(at(n)), `run ${n}`);
 });

@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { rolesForRound, roleBriefBlock, houseBriefBlock, roleItems, openBlocking,
   currentPass, roleSummaries, reviewedLine, liveRoleRows, worstText, countsText, attachRoleReviews }
   from '../src/shared/shape/role-review.mjs';
+// Slice 7: a namespace read, so a missing new export fails only its own test, not the whole file.
+import * as roleReviewModule from '../src/shared/shape/role-review.mjs';
 import { findingsMarkdown, refinerVerdict, roleRecord } from '../src/shared/graph/role-review-step.mjs';
 import { applyDispositions } from '../src/shared/review/findings.mjs';
 import { perspectiveByKey } from '../src/shared/shape/perspectives.mjs';
@@ -260,4 +262,49 @@ test('PERSPECTIVE_ROLE_CHECKLIST keeps a stored Compliance; rolesForRound review
   assert.equal(PERSPECTIVE_ROLE_CHECKLIST.roles().some((r) => r.key === 'compliance'), false);
   assert.deepEqual(PERSPECTIVE_ROLE_CHECKLIST.pickedRole('compliance'), { key: 'compliance', label: 'Compliance' });
   assert.equal(PERSPECTIVE_ROLE_CHECKLIST.pickedRole('nope'), null);
+});
+
+// Shaper small runs slice 7 (R-arch-7): the fix count has one source, read by the Refine line and the run's description.
+test('s7 fixingFacts: the open blocking findings of the last round while a fix runs, and the roles that raised them', () => {
+  const { fixingFacts } = roleReviewModule;
+  assert.equal(typeof fixingFacts, 'function', 'role-review.mjs exports fixingFacts');
+  // The Plan refine: the plan roles' round landed, n_refine is active; a skipped role is not counted.
+  const landed = { pass: 1, round: 1, roles: [
+    rec('ux', 1, { issues: [{ severity: 'major', title: 'a', fix: 'f' }, { severity: 'critical', title: 'b', fix: 'f' }] }, []),
+    rec('architect', 1, { issues: [{ severity: 'major', title: 'c', fix: 'f' }, { severity: 'minor', title: 'd', fix: 'f' }] }, []),
+    rec('product', 1, { issues: [] }, []),
+    { key: 'qa', label: 'QA', skipped: true, findings: [{ severity: 'major', status: 'open' }], checklist: [] },
+  ] };
+  const refining = liveRun({ rounds: [landed], active: [{ nodeId: 'refine', executionId: 'refine:1' }] });
+  const plan = fixingFacts(refining, { stage: 'plan' });
+  assert.equal(plan.count, 3);
+  assert.deepEqual([...new Set(plan.by)], ['UX', 'Architect']);
+  assert.equal(liveRoleRows(refining, { stage: 'plan' }).refine, 'Fixing 3 findings from UX and Architect', 'the same count');
+  // The Review fix: the code roles' round, n_impl active again.
+  const fix = { status: 'running', progressFacts: { roleReview: { nodeId: 'n_review', round: 1 } }, roleReviews: { rounds: [CODE_ROUND] },
+    active: [{ nodeId: 'n_impl', executionId: 'n_impl:2' }], steps: [] };
+  assert.deepEqual(fixingFacts(fix, { stage: 'review' }), { count: 1, by: ['Correctness'] });
+});
+
+test('s7 fixingFacts is null while a role still reviews, without a round, and for a finished run', () => {
+  const { fixingFacts } = roleReviewModule;
+  assert.equal(typeof fixingFacts, 'function', 'role-review.mjs exports fixingFacts');
+  const reviewing = liveRun({ steps: [slice(1, 'product', 'start'), slice(1, 'architect', 'done')] });
+  assert.equal(fixingFacts(reviewing, { stage: 'plan' }), null);
+  assert.equal(fixingFacts(liveRun({ active: [{ nodeId: 'refine', executionId: 'refine:1' }] }), { stage: 'plan' }), null, 'no round record');
+  const fix = { status: 'running', progressFacts: { roleReview: { nodeId: 'n_review', round: 1 } }, roleReviews: { rounds: [CODE_ROUND] },
+    active: [{ nodeId: 'n_impl', executionId: 'n_impl:2' }], steps: [] };
+  assert.equal(fixingFacts({ ...fix, status: 'done' }, { stage: 'review' }), null);
+  assert.equal(fixingFacts(fix, { stage: 'build' }), null, 'a stage without role rows');
+  assert.equal(fixingFacts({ status: 'running' }, { stage: 'plan' }), null, 'no role review fact');
+});
+
+test('s7 a run paused on the fix step keeps today\'s result: the record\'s rows and no Refine line', () => {
+  const paused = { status: 'paused', progressFacts: { roleReview: { nodeId: 'n_review', round: 1 } }, roleReviews: { rounds: [CODE_ROUND] },
+    active: [], steps: [{ executionId: 'n_impl:2', nodeId: 'n_impl', status: 'paused' }] };
+  assert.deepEqual(liveRoleRows(paused, { stage: 'review' }), { rows: [
+    { key: 'correctness', label: 'Correctness', state: '1 major', live: false },
+    { key: 'security', label: 'Security', state: 'no findings', live: false },
+    { key: 'fit', label: 'Project fit', state: '1 minor', live: false },
+  ], refine: '' });
 });

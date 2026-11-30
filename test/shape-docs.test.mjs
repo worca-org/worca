@@ -1373,3 +1373,14 @@ test('slice 5: design-system.md names the Log\'s Run logs fold for technical wor
   assert.deepEqual(missing(design, [/Run logs[^.]{0,200}\bExpert\b|\bExpert\b[^.]{0,200}Run logs/, /Run logs[^.]{0,200}technical|technical[^.]{0,200}Run logs/i]), []);
   assert.doesNotMatch(design, /because it holds the step log, while its "Open logs" rows stay Expert-only/);
 });
+
+// Shaper small runs slice 7 (G1-G6): the guide says how a working run is described, on each surface.
+test('s7: The run words say a working run reads its stage then what it does, beside a bar the detail only, and the feature row', () => {
+  const part = smallPart('The run words');
+  assert.deepEqual(missing(part, ['`Review · fixing 1 finding`', 'Run 9 · Review · fixing 1 finding', /stage bar/i, /plain/i, /\btitle\b/i]), []);
+  const sentences = sentencesOf(part);
+  const says = (...res) => sentences.some((s) => res.every((re) => re.test(s)));
+  assert.ok(says(/\bbar\b/i, /\bdetail\b/i, /\bonly\b|\balone\b/i), 'a row with a stage bar shows only the detail');
+  assert.ok(says(/\bdetail\b/i, /\bcut\b/i, /\bfirst\b/i), 'the detail is cut first');
+  assert.doesNotMatch(part, /`writing tests`, `building`, `reviewing`/, 'the old step-word row is gone');
+});

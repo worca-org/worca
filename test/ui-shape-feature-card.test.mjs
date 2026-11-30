@@ -1351,7 +1351,7 @@ const s7Card = (over = {}) => s4Card(s7Slices(), { view: asksView(), snaps: s7Sn
 test('s7 T9 (R-po-5): the busy card shows the state line, then "2 of 16 runs done", and "4 need you" once, in its head', () => {
   const c = s7Card();
   const detail = () => c.built.el.querySelector('.chat-rc-status .run-status-detail').textContent;
-  assert.equal(c.word(6), 'reviewing', 'the fixture: run 6\'s snapshot is loaded');
+  assert.equal(c.word(6), 'Review', 'the fixture: run 6\'s snapshot is loaded');
   assert.equal(detail(), `${S7_LINE} · 2 of 16 runs done`);
   assert.deepEqual(needChips(c).map((n) => n.textContent), ['4 need you']);
   const chip = needChips(c)[0];

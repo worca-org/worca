@@ -1309,17 +1309,19 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       // A Requirements fold the person opened stays open across the repaint (the rows are rebuilt each paint).
       const opened = [...membersEl.querySelectorAll('.run-member')].filter((li) => li.querySelector('.plan-check-line[aria-expanded="true"]')).map((li) => li.dataset.key);
       // Small runs C2 (D13): a marked card's run rows say one short word (cardShortWord).
-      const shortState = one ? (mb) => cardShortWord(mb, shaperIn.snapOf(mb.pipelineId), sliceOfMember(shaperIn.card, mb)) : null;
       // Shaper small runs s4 (D7, D10): with the flag on, the one card's rows take word and mark from runStatus.
       const sliceMap = one && flagOn('shaperSmallRuns', doc) ? new Map(((shaperIn.card.feature && shaperIn.card.feature.slices) || []).map((x) => [x.index, x])) : null;
-      const status = sliceMap ? (mb) => runStatus({ slice: sliceOfMember(shaperIn.card, mb), slices: sliceMap, snap: shaperIn.snapOf(mb.pipelineId) }) : null;
+      // Slice 7 (G4): with the flag on, a working run says its stage, then what it does.
+      const working = !!sliceMap;
+      const shortState = one ? (mb) => cardShortWord(mb, shaperIn.snapOf(mb.pipelineId), sliceOfMember(shaperIn.card, mb), { working }) : null;
+      const status = sliceMap ? (mb) => runStatus({ slice: sliceOfMember(shaperIn.card, mb), slices: sliceMap, snap: shaperIn.snapOf(mb.pipelineId), working }) : null;
       const buildsOn = (mb) => sliceOfMember(shaperIn.card, mb)?.buildsOn ?? null;
       // Slice 11 of the small runs (D7, D8): a fix run's cause after its title, in the reader's wording.
       const suffix = sliceMap ? (mb) => {
         const t = fixCauseText(sliceOfMember(shaperIn.card, mb)?.cause, { plain: stopPlain() });
         return t ? fixCause(doc, t) : null;
       } : null;
-      membersEl.replaceChildren(renderMemberRows(doc, curRow, { checks: fm && fm.requirementChecks, oneLine: !!one, ...(shortState ? { shortState } : {}), ...(status ? { status, buildsOn } : {}),
+      membersEl.replaceChildren(renderMemberRows(doc, curRow, { checks: fm && fm.requirementChecks, oneLine: !!one, ...(shortState ? { shortState } : {}), ...(status ? { status, buildsOn, working } : {}),
         ...(suffix ? { suffix } : {}) }));
       for (const li of membersEl.querySelectorAll('.run-member')) if (opened.includes(li.dataset.key)) li.querySelector('.plan-check-line')?.click();
       membersEl.hidden = false;

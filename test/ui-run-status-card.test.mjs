@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { runModel, groupModel } from '../src/shared/run-model.mjs';
-import { statusText, memberStatusText, kindLabel, paintRunStatus, syncActions, pauseResumeOwn, renderMemberRows, groupShipLine, FEATURE_KIND, sliceHeadModel } from '../ui/public/run-status-card.mjs';
+import { statusText, memberStatusText, kindLabel, paintRunStatus, paintStateLine, syncActions, pauseResumeOwn, renderMemberRows, groupShipLine, FEATURE_KIND, sliceHeadModel, statusSplit } from '../ui/public/run-status-card.mjs';
 import { markDot } from '../ui/public/status-dot.mjs';
 import { RUN_STATE_ROWS, NOW, REPLAY_FRAMES } from './helpers/run-states.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
@@ -684,4 +684,58 @@ test('s7 R-arch-4: the group ship line of a feature with no chat ends "on this p
   for (const opts of [{ hasChat: true }, {}]) {
     assert.equal(groupShipLine(row, opts), 'Ship card comes when all 3 runs are done, here and in the chat.', JSON.stringify(opts));
   }
+});
+
+// ── Shaper small runs slice 7 (D12): a marked working run's head reads the stage, then what the run does ─────────────
+const s7Work = (detail) => ({ stage: 'review', stageLabel: 'Review', detail, line: detail ? `Review · ${detail}` : 'Review' });
+/** The header's state line `m` paints. */
+function s7Line(m) {
+  const host = dom().createElement('div');
+  paintStateLine(host, m, { stageBar: true });
+  return host.dataset.text;
+}
+const s7Model = (over = {}) => ({ state: 'working', word: 'Working', dot: 'peach', pulse: true, symbol: null, actions: [],
+  line: 'Review · 2nd pass, fixing 1 issue', barLine: '2nd pass, fixing 1 issue', lineSaysState: false,
+  progress: { mode: 'stages', stage: 'review', label: 'Review', fraction: 0.6, tone: 'blue', stages: [], fill: [1, 1, 0.4, 0] }, ...over });
+
+test('s7 sliceHeadModel with work: a live run reads the stage as its word and the detail as its step', () => {
+  const m = s7Model();
+  const before = structuredClone(m);
+  const out = sliceHeadModel(m, { word: 'Review · fixing 1 finding', mark: 'live' }, s7Work('fixing 1 finding'));
+  assert.deepEqual(m, before, 'the input is not changed');
+  assert.equal(out.word, 'Review');
+  assert.equal(s7Line(out), 'Review · fixing 1 finding');
+  const head = s5Head(out);
+  assert.equal(head.word, 'Review');
+  assert.doesNotMatch(head.detail, /2nd pass/);
+});
+
+test('s7 sliceHeadModel with an empty detail keeps dev\'s step when it is not the stage, else says none', () => {
+  const st = { word: 'Review', mark: 'live' };
+  assert.equal(s7Line(sliceHeadModel(s7Model({ line: 'Review · 1st pass', barLine: '1st pass' }), st, s7Work(''))), 'Review · 1st pass');
+  for (const over of [{ line: 'Review', barLine: '' }, { line: 'Review', barLine: 'Review' }]) {
+    const out = sliceHeadModel(s7Model(over), st, s7Work(''));
+    assert.equal(out.word, 'Review');
+    assert.equal(s7Line(out), 'Review', JSON.stringify(over));
+  }
+});
+
+test('s7 statusSplit: a step equal to the head is dropped only on a marked head, never on dev\'s', () => {
+  const m = s7Model({ word: 'Review', line: 'Review · Review', barLine: 'Review' });
+  const head = statusSplit(m, { stageBar: true }).head;
+  assert.equal(statusSplit({ ...m, barLine: head }, { stageBar: true }).step, head, 'unmarked: dev unchanged');
+  assert.equal(statusSplit({ ...m, barLine: head, stageHead: true }, { stageBar: true }).step, '', 'marked: said once');
+});
+
+test('s7 sliceHeadModel: work applies to a live mark only; every other mark returns today\'s model', () => {
+  const work = s7Work('fixing 1 finding');
+  for (const st of [{ word: 'waiting for you', mark: 'ask' }, { word: 'failed', mark: 'failed' }, { word: 'after run 3', mark: 'after' },
+    { word: 'waits for run 3', mark: 'faint' }, { word: 'next', mark: 'ring' }]) {
+    const m = s7Model();
+    assert.deepEqual(sliceHeadModel(m, st, work), sliceHeadModel(m, st), st.mark);
+  }
+  const m = s7Model();
+  assert.equal(sliceHeadModel(m, null, work), m);
+  assert.equal(sliceHeadModel(m, { word: 'done', mark: 'done' }, work), m);
+  assert.deepEqual(sliceHeadModel(m, { word: 'building', mark: 'live' }, null), sliceHeadModel(m, { word: 'building', mark: 'live' }), 'no work: today');
 });

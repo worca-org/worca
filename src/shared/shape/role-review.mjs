@@ -5,6 +5,7 @@ import { PERSPECTIVES, DEFAULT_PERSPECTIVES, perspectiveByKey, normalizePerspect
 import { extractChecklist } from './checklist.mjs';
 import { rolesForRound as engineRolesForRound, roleTaskId } from '../graph/role-review-step.mjs';
 import { roleCounts } from '../review/findings.mjs';
+import { describeWorkingRun } from './working-run.mjs';
 
 export const ROLE_REVIEW_MAX_ROUNDS = 2;
 const BLOCKING = new Set(['critical', 'major']);
@@ -153,15 +154,8 @@ export function worstText(findings) {
   return worst ? `${list.filter((f) => f.severity === worst).length} ${worst}` : 'no findings';
 }
 
-/**
- * Spec §4a "who is challenging, live": rows while a role-review round runs, its record's rows until Plan ends, or the
- * Refine line while blocking findings are being fixed. Reads only existing state: progressFacts.roleReview
- * {nodeId, round}, the ledger (steps), active [{nodeId, executionId}], roleReviews.rounds, shaping.perspectives.
- * `stage` is runProgress's stage: rows at the stages in LIVE_ROLE_STAGES, null elsewhere. Only the fact's node's rounds
- * count (a round saved before rounds named their node is a plan round); the run's picked perspectives are the Plan's roles.
- * @returns {{rows:Array<{key:string,label:string,state:string,live:boolean}>, refine:string}|null}
- */
-export function liveRoleRows(run, { stage = null } = {}) {
+/** The live role-review facts of `run` at `stage`, or null (role rows show at LIVE_ROLE_STAGES only). */
+function roleContext(run, stage) {
   const r = run || {};
   const fact = r.progressFacts && r.progressFacts.roleReview;
   if (!fact || !fact.nodeId || !LIVE_ROLE_STAGES.includes(stage) || ['done', 'error', 'stopped'].includes(String(r.status || ''))) return null;
@@ -173,15 +167,44 @@ export function liveRoleRows(run, { stage = null } = {}) {
     .filter((x) => (x.node === undefined ? stage === 'plan' : x.node === fact.nodeId));
   const lastRec = rounds.at(-1) || null;
   const record = lastRec && lastRec.round === fact.round ? lastRec : null;
-  const label = (key) => (perspectiveByKey(key) && perspectiveByKey(key).label) || key;
+  return { r, fact, steps, active, roleExec, rounds, record };
+}
+/** The step that fixes a round's findings, per stage: the description's sentence names the fix. */
+const FIX_STEP = Object.freeze({ plan: 'n_refine', review: 'n_impl' });
+const labelOf = (key) => (perspectiveByKey(key) && perspectiveByKey(key).label) || key;
+
+/** Slice 7 (R-arch-7): the one fix count. While blocking findings of the last role-review round are being fixed (the
+ *  round landed, no role reviews now, another node is active): their count and the labels of the roles that raised them.
+ *  A skipped role carries the previous round's findings, so only the roles reviewed now count. Null otherwise. */
+function fixingOf(ctx) {
+  if (!ctx || ctx.roleExec || !ctx.record || !ctx.active.length) return null;
+  const openBy = ctx.record.roles.filter((x) => !x.skipped).flatMap((x) => (x.findings || [])
+    .filter((f) => f.status === 'open' && BLOCKING.has(f.severity)).map(() => x.label || labelOf(x.key)));
+  return openBy.length ? { count: openBy.length, by: [...new Set(openBy)] } : null;
+}
+/** @returns {{count: number, by: string[]}|null} */
+export const fixingFacts = (run, { stage = null } = {}) => fixingOf(roleContext(run, stage));
+
+/**
+ * Spec §4a "who is challenging, live": rows while a role-review round runs, its record's rows until Plan ends, or the
+ * Refine line while blocking findings are being fixed. Reads only existing state: progressFacts.roleReview
+ * {nodeId, round}, the ledger (steps), active [{nodeId, executionId}], roleReviews.rounds, shaping.perspectives.
+ * `stage` is runProgress's stage: rows at the stages in LIVE_ROLE_STAGES, null elsewhere. Only the fact's node's rounds
+ * count (a round saved before rounds named their node is a plan round); the run's picked perspectives are the Plan's roles.
+ * The Refine line is the working run's sentence (working-run.mjs), from fixingFacts' count.
+ * @returns {{rows:Array<{key:string,label:string,state:string,live:boolean}>, refine:string}|null}
+ */
+export function liveRoleRows(run, { stage = null } = {}) {
+  const ctx = roleContext(run, stage);
+  if (!ctx) return null;
+  const { r, fact, steps, roleExec, rounds, record } = ctx;
+  const label = labelOf;
   if (!roleExec) {
     if (!record) return null;
-    // A skipped role carries the previous round's findings, so the Refine count reads only the roles reviewed now.
-    const openBy = record.roles.filter((x) => !x.skipped).flatMap((x) => (x.findings || [])
-      .filter((f) => f.status === 'open' && BLOCKING.has(f.severity)).map(() => x.label || label(x.key)));
-    if (openBy.length && active.length > 0) {
-      const n = openBy.length;
-      return { rows: [], refine: `Fixing ${n} finding${n === 1 ? '' : 's'} from ${joinLabels([...new Set(openBy)])}` };
+    const fix = fixingOf(ctx);
+    if (fix) {
+      return { rows: [], refine: describeWorkingRun({ stage, step: FIX_STEP[stage], detail: { fixing: fix.count, fixingBy: fix.by },
+        held: false, verifierRound: null }).sentence };
     }
     return { rows: record.roles.map((x) => ({ key: x.key, label: x.label || label(x.key),
       state: x.skipped ? 'skipped: nothing open' : worstText(x.findings), live: false })), refine: '' };

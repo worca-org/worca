@@ -10,6 +10,7 @@ import { ACTION_LABEL } from '../../src/shared/run-model.mjs';
 import { icon } from './icons.mjs';
 import { CREATE_PR_LABEL } from './ship-words.mjs';
 import { buildCheckFold } from './shape/check-row.mjs';
+import { paintWorkLine, splitWorkLine } from './shape/work-line.mjs';
 
 const BAR_STATES = new Set(['starting', 'working', 'needs-you', 'paused']);       // D20: the states the list draws a bar for
 const GROUP_ENDED = new Set(['ready', 'in-review', 'merged']);
@@ -65,9 +66,17 @@ const dropDevState = (line) => (line == null ? line : String(line).split(SEP)
  *  Null status, a null mark and `done` return `m` itself (a done run keeps its ship line and PR dot). A null word keeps
  *  dev's word and line, only the dot changes. Otherwise the head reads the shared word and the detail keeps the step or
  *  reason, with every dev state segment and dev's "starts after run N" dropped; '' gives an empty head and no detail.
- *  Pure: a new object only when something changes. */
-export function sliceHeadModel(m, st) {
+ *  Pure: a new object only when something changes. Slice 7: `work` (optional) words a live run's head by its stage. */
+export function sliceHeadModel(m, st, work = null) {
   if (!m || !st || !st.mark || st.mark === 'done' || staleLive(st, m)) return m;
+  // Slice 7 (D12): a marked working run (`work`: run-agents.mjs runWorking) reads its stage as the word and what it does
+  // as the step; with no detail, dev's step stays unless it only repeats the stage.
+  if (work && st.mark === 'live' && work.stageLabel) {
+    const dev = dropDevState(m.barLine) || '';
+    const step = work.detail || (dev && dev !== work.stageLabel ? dev : '');
+    return { ...markDot(m, st.mark, work.stageLabel), word: work.stageLabel, lineSaysState: false, stageHead: true,
+      line: step ? `${work.stageLabel}${SEP}${step}` : work.stageLabel, barLine: step };
+  }
   if (st.word == null) return markDot(m, st.mark, m.word);
   const empty = st.word === '';
   return { ...markDot(m, st.mark, st.word), word: st.word, lineSaysState: false,
@@ -89,7 +98,9 @@ export function statusSplit(m, { stageBar = false } = {}) {
   const working = !!m && m.state === 'working';
   const step = working ? String(m.barLine || stage || segs[0] || '') : stage && segs[0] === stage ? stage : '';
   const drop = new Set(working ? [step, stage] : [step]);
-  return { head: st.head, step, rest: segs.filter((s) => s && !drop.has(s)).join(SEP) };
+  // A step that only repeats the head (a working run worded by its stage, slice 7) is said once.
+  const said = m.stageHead && step && step.toLowerCase() === String(st.head || '').toLowerCase() ? '' : step;
+  return { head: st.head, step: said, rest: segs.filter((s) => s && !drop.has(s)).join(SEP) };
 }
 
 /** Paint the run page's state line into `host` (idempotent): the dot or symbol, the state word and the step. Its nodes
@@ -308,8 +319,9 @@ export function memberStatusText(m) {
  *  over the row. `checks` (the chat card's feature) maps a member's key to its Requirements check: that row gets the
  *  check's fold under its status line. `oneLine` (Shaper's one card): the status sits right of the title on the same
  *  line, as a short state (`.run-member-state`), with no second line under the title. `suffix(mb)` → an element or
- *  null, drawn right after the title; without it nothing new is drawn. */
-export function renderMemberRows(doc, row, { checks, oneLine = false, shortState = null, status = null, buildsOn = null, suffix = null } = {}) {
+ *  null, drawn right after the title; without it nothing new is drawn. Slice 7 (G6): `working` (a marked feature, the
+ *  flag on) paints a live row's working line ("Review · fixing 1 finding") as the one split line (shape/work-line.mjs). */
+export function renderMemberRows(doc, row, { checks, oneLine = false, shortState = null, status = null, buildsOn = null, suffix = null, working = false } = {}) {
   const ol = doc.createElement('ol');
   ol.className = oneLine ? 'run-members is-table is-one-line' : 'run-members is-table';
   const items = [...(row.planning && row.planning.model ? [{ ...row.planning, isPlanning: true }] : []), ...(row.members || [])];
@@ -338,6 +350,8 @@ export function renderMemberRows(doc, row, { checks, oneLine = false, shortState
     const links = typeof status === 'function' && !unnumbered && typeof buildsOn === 'function' ? buildsOn(mb) : null;
     if (Array.isArray(links)) { li.dataset.run = String(mb.position); li.dataset.buildsOn = links.join(' '); li.tabIndex = 0; }
     const line = textEl(doc, 'span', oneLine ? 'run-member-state' : 'run-member-line', shown);
+    const work = working && mark === 'live' ? splitWorkLine(shown) : null;
+    if (work) paintWorkLine(line, work);
     const pr = textEl(doc, 'span', 'run-member-pr', '');
     if (mb.adhoc) pr.append(textEl(doc, 'span', 'runs-indep', 'Independent'));
     if (m.pr && !m.pr.pending) pr.append(prChip(doc, m.pr, { link: true }));

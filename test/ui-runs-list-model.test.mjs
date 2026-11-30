@@ -1946,3 +1946,17 @@ test('D9: a note\'s fix run names the round and the note', () => {
   assert.equal(fix.querySelector('.runs-row-title').getAttribute('title'), `2 · Close R-po-5 · ${note}`);
   assert.ok([...fix.querySelectorAll('.sr-only')].some((e) => e.textContent === ` · ${note}`));
 });
+
+test('runsRowSig: a change to cost, needs, the next step, working or plain alone repaints the row', () => {
+  // A comment once swallowed the cost, needs and next fields, so a row kept its stale words. Evaluate app.js's signature itself.
+  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
+  const start = app.indexOf('const runsRowSig = (r) => {');
+  const src = app.slice(start, app.indexOf('\n};\n', start) + 3).replace('const runsRowSig = ', 'return ');
+  const sig = new Function('memberStatusOf', 'memberShortWord', 'roundsSig', src)(() => () => null, () => '', () => 0);
+  const row = { key: 'live:r1', pipelineId: 'p1', href: '#r', title: 'T', kind: 'run', groupName: 'g', activityMs: 1, labels: [],
+    model: { state: 'running', line: 'x' }, cost: 1, costUsd: 1, needs: false, next: null, working: false, plain: false };
+  const base = JSON.stringify(sig(row));
+  for (const [k, v] of [['cost', 2], ['costUsd', 2], ['needs', true], ['next', { kind: 'pr', title: 'Open' }], ['working', true], ['plain', true]]) {
+    assert.notEqual(JSON.stringify(sig({ ...row, [k]: v })), base, k);
+  }
+});
