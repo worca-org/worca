@@ -272,6 +272,7 @@ test('R-qa-8: removing row 1 of 3 sends one removal, then the focus is on row 2\
   card.paint(next);
   focused(card, card.pencil('trigger'), 'row 2\'s pencil');
   assert.equal(card.said(), storyHead(next), 'R-qa-9: the new head text is announced');
+  assert.ok(card.status().classList.contains('sr-only'), 'the head is not printed a second time');
 });
 
 test('R-qa-4 / R-qa-10: after one removal the head ends "· 1 open" and exactly one "Fill in again" shows; with none open, none', async () => {
@@ -374,6 +375,7 @@ test('while a fill runs only "Fill in again" is busy, the line says so, and a se
   assert.deepEqual([b.getAttribute('aria-disabled'), b.title, b.getAttribute('aria-description')], ['true', BUSY, BUSY]);
   assert.equal(b.disabled, false, 'it stays focusable');
   assert.equal(card.said(), 'Refiner fills in the open parts…');
+  assert.ok(!card.status().classList.contains('sr-only'), 'any other status stays visible');
   for (const el of [card.pencil('trigger'), card.x('trigger'), card.start()]) {
     assert.equal(el.disabled, false);
     assert.equal(el.hasAttribute('aria-disabled'), false);

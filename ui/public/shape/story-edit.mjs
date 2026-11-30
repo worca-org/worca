@@ -94,7 +94,12 @@ export function storyFocusTarget(root, key) {
 export function wireStoryEdits(doc, el, story, { pipelineId = null, send = postStoryEdit, seen = null } = {}) {
   const vs = storyViewState(pipelineId);
   const status = el.querySelector('.care-story-status');
-  const say = (text) => { if (status) status.textContent = text; };
+  // The new head, announced after a removal or a fill, is already on screen as the head: it is only read out.
+  const say = (text) => {
+    if (!status) return;
+    status.classList.toggle('sr-only', text === storyHead(story));
+    status.textContent = text;
+  };
   const rowOf = (id) => el.querySelector(`.rd-kv-row[data-fact="${id}"]`);
   const pencilOf = (id) => rowOf(id)?.querySelectorAll('button')[0] || null;
   const xOf = (id) => rowOf(id)?.querySelectorAll('button')[1] || null;
