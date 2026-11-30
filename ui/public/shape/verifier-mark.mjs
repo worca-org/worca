@@ -18,6 +18,16 @@ export function verifierMark(doc, tone, label = null) {
   return mark;
 }
 
+/** Slice 11 of the small runs (D8): a fix run's cause after its title (`span.run-member-cause`), one line, its full text
+ *  as its tooltip. */
+export function fixCause(doc, text) {
+  const el = doc.createElement('span');
+  el.className = 'run-member-cause';
+  el.textContent = text;
+  el.title = text;
+  return el;
+}
+
 const WORD_INK = Object.freeze({ asking: 'ask', failed: 'failed' });
 
 /** The run-list Verifier row from verifierRunRowOf's `{state, word, tone}`: "Verifier" and the word, unnumbered, the

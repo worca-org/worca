@@ -958,6 +958,26 @@ recorded before this shows its Verifier line only. After the gap lines, each not
 position: "Note 1 → Fix run to add · decided by you", then "Note {i} → Fix run {n} added · decided by you" once its run is
 added. The line never quotes the note's text.
 
+With the flag on, a feature started with it says why the Verifier runs, once per card, in the same words in both
+wordings: "All runs are done, so the result is checked against the requirements." While the Verifier checks, it is the
+detail of the chat card's status and of the feature page's status head. At an open gaps stop or a stopped Verifier stop
+it is the stop's first line instead, before its body, and the detail keeps the stop's own words. The run page, the
+messenger texts and the Runs list's group line (`Verifier round 1 checking`) do not repeat it.
+
+Each fix run says why it is there, after its title on the feature page's runs table and the chat card's run list:
+"fix from the Verifier's round 3 · R-po-5" for a gap, "fix from the Verifier's round 3" in plain wording (the
+requirement id is left out) and "fix from the Verifier's round 3 · note 1" for a note's fix run, in both wordings. A
+change run and a planned run have none. A table narrowed to a role uses the plain form, because its row word already
+lists the ids. In the Runs list the words are in the run row title's tooltip and read to a screen reader, not drawn. The
+cause is stored on the run when the Verifier adds it; a run added before that reads it from the stored checks.
+
+A finished round with gaps says what happened to them on its Runs list check row: "2 gaps · 1 fixed by run 22, 1 shipped
+with a reason", "1 gap · fixed by run 22" once run 22 is done and "1 gap · run 22 fixes it" before, "1 gap · changed by
+run 23", "3 gaps · shipped with a reason". The row's tooltip carries the same words before the cost. Its shield is grey,
+also once every gap was shipped; the green shield is only for a round with no gaps, beside "passed". An older round whose
+record was not kept reads "finished" with the grey shield. A feature started without the flag keeps "1 gap" and the
+green shield.
+
 From Telegram or Discord, the gate message lists each gap. `/retry` answers every gap it lists with a fix run. `/approve`
 is refused: shipping with a gap needs a reason, so that and changing a requirement are answered on the feature card.
 A feature started without a chat has no feature card, so both texts say to answer on its feature page in the Worca UI.

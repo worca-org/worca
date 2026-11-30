@@ -323,7 +323,8 @@ function renderStopCard(panel, pq, deps) {
     }
     // Run 10 (D5): described, the main button follows the picks (src/shared/shape/verifier.mjs).
     const describe = desc ? (picks) => describeStop(stop, { plain: !!deps.plain, picks }) : null;
-    const q = buildGapQuestion(doc, stop, { submit: deps.submit, describe });
+    // Slice 11 of the small runs (D12, D13): off the run page, a described stop first says why the Verifier runs.
+    const q = buildGapQuestion(doc, stop, { submit: deps.submit, describe, why: !!deps.describe && !deps.runPage });
     panel.__gaps = q;                                       // app.js: a 422's marks land under their gaps
     panel.appendChild(q);
     return;

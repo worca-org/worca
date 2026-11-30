@@ -32,8 +32,8 @@ import { heldAfterOf, heldResumeTitle, resumeAfterOf, resumeLabel, runStatus } f
 import { levelAtLeast } from '../ui-level.mjs';
 import { featureCardModel, oneCardModel, paintFeatureLog, needYouText } from '../shape/feature-card.mjs';
 import { buildCheckRows } from '../shape/check-row.mjs';
-import { verifyGapItems, verifierRunRowOf } from '../../../src/shared/shape/verifier.mjs';
-import { verifierRunRow } from '../shape/verifier-mark.mjs';
+import { verifyGapItems, verifierRunRowOf, fixCauseText } from '../../../src/shared/shape/verifier.mjs';
+import { verifierRunRow, fixCause } from '../shape/verifier-mark.mjs';
 import { paintReqChange } from '../shape/req-change.mjs';
 import { renderShipCard, confirmRequirement, acknowledgeNote, answerNote, addFixRunsOf, firstOpenControl } from '../shape/ship-card.mjs';
 import { namedAnswer, forgetAnswer, REQUIREMENTS_AGREED } from '../shape/step-receipt.mjs';
@@ -1299,7 +1299,13 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       const sliceMap = one && flagOn('shaperSmallRuns', doc) ? new Map(((shaperIn.card.feature && shaperIn.card.feature.slices) || []).map((x) => [x.index, x])) : null;
       const status = sliceMap ? (mb) => runStatus({ slice: sliceOfMember(shaperIn.card, mb), slices: sliceMap, snap: shaperIn.snapOf(mb.pipelineId) }) : null;
       const buildsOn = (mb) => sliceOfMember(shaperIn.card, mb)?.buildsOn ?? null;
-      membersEl.replaceChildren(renderMemberRows(doc, curRow, { checks: fm && fm.requirementChecks, oneLine: !!one, ...(shortState ? { shortState } : {}), ...(status ? { status, buildsOn } : {}) }));
+      // Slice 11 of the small runs (D7, D8): a fix run's cause after its title, in the reader's wording.
+      const suffix = sliceMap ? (mb) => {
+        const t = fixCauseText(sliceOfMember(shaperIn.card, mb)?.cause, { plain: stopPlain() });
+        return t ? fixCause(doc, t) : null;
+      } : null;
+      membersEl.replaceChildren(renderMemberRows(doc, curRow, { checks: fm && fm.requirementChecks, oneLine: !!one, ...(shortState ? { shortState } : {}), ...(status ? { status, buildsOn } : {}),
+        ...(suffix ? { suffix } : {}) }));
       for (const li of membersEl.querySelectorAll('.run-member')) if (opened.includes(li.dataset.key)) li.querySelector('.plan-check-line')?.click();
       membersEl.hidden = false;
     } else { membersEl.replaceChildren(); membersEl.hidden = true; } });
@@ -1309,7 +1315,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     // while it checks, waits for you, is paused or is stopped, with its mark in the dot's place.
     const fv = smallOn && fview ? fview.verify || null : null;
     const fvSnap = fv ? shaperIn.snapOf(fv.pipelineId) : null;
-    const vr = fv ? verifierRunRowOf(fv, { runStatus: fvSnap ? fvSnap.status : null }) : null;
+    const vr = fv ? verifierRunRowOf(fv, { runStatus: fvSnap ? fvSnap.status : null, smallRuns: true }) : null;
     if (vr) {
       const runRef = { ...ref(), pipelineId: fv.pipelineId, runId: (fvSnap && fvSnap.runId) || null, title: 'Verifier' };
       const vrow = verifierRunRow(doc, vr, { href: progressRoute(runRef, fvSnap) });

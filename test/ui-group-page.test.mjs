@@ -1900,3 +1900,137 @@ test('s14 runs table: no Verifier row outside the feature layout', () => {
     assert.equal(s14Rows(root).length, 0, `${groupKind}: the layout turned off again`);
   }
 });
+
+// ── Slice 11 of the small-runs story (H1, H2): why the Verifier runs, once on the page, and a fix run's cause ────────
+const WHY_RUNS = 'All runs are done, so the result is checked against the requirements.';
+const whyCount = (root) => root.textContent.split(WHY_RUNS).length - 1;
+const headDetail = (root) => root.querySelector('.gpage-card .run-status-detail').textContent;
+const CHECKING_HOLD = 'The Verifier is checking the feature';
+/** The Overview of a feature whose 5 runs are done and whose Verifier reads `state`, as app.js paints it. */
+const whyView = (state, more = {}, verifyOver = {}) => {
+  const row = rowOf(OV_ALL, { hold: CHECKING_HOLD });
+  return s6View({ row, cost: S6_COST, shortState: () => 'done', next: NS.working,
+    feature: featureOf({ runs: OV_ALL, ready: false, verify: s14Verify(state, verifyOver) }), ...more });
+};
+/** The Verifier's open gaps question in the page's question slot, as app.js mounts it with the flag on. */
+const gapsSlot = async () => {
+  const { renderGateCard } = await import('../ui/public/shape/step-card.mjs');
+  const { verifyStop } = await import('../src/shared/shape/verifier.mjs');
+  const pq = { id: 'verify-gpage-why', kind: 'gate', nodeId: 'n_verify', issues: [],
+    stop: verifyStop({ gaps: [{ id: 'R-po-2', why: 'no email' }], round: 1, fixCycles: 2, texts: { 'R-po-2': 'Sign-up sends mail' } }) };
+  return (slot) => {
+    slot.replaceChildren();
+    slot.dataset.stop = '';
+    const panel = slot.ownerDocument.createElement('div');
+    panel.className = 'qpanel';
+    slot.append(panel);
+    renderGateCard(panel, pq, { doc: slot.ownerDocument, title: pq.stop.head, chip: '', tagLevel() {}, submit: async () => true, describe: true });
+  };
+};
+
+test('H1: while the Verifier checks, the whole feature page says why once, in the status head\'s detail', () => {
+  const p = nsPage();
+  p.paint(whyView('verifying'));
+  assert.equal(p.detail(), WHY_RUNS);
+  assert.equal(whyCount(p.root), 1);
+  p.paint(whyView('verifying'));
+  assert.equal(whyCount(p.root), 1, 'a repaint keeps one');
+});
+
+test('H1: at the open gaps stop the page says why once, in the stop; the head keeps the stop\'s own detail', async () => {
+  const p = nsPage();
+  p.paint(whyView('asking', { next: NS.verifier, slot: await gapsSlot() }));
+  assert.equal(whyCount(p.root), 1);
+  assert.equal(p.root.querySelector('.gpage-question .qwhy').textContent, WHY_RUNS);
+  assert.equal(p.detail(), NS.verifier.detail);
+});
+
+test('H1: at the stopped Verifier the page says why once, in the stop; the head keeps the stop\'s own detail', async () => {
+  const { paintFeatureActions } = await import('../ui/public/shape/feature-actions.mjs');
+  const { featureCardModel } = await import('../ui/public/shape/feature-card.mjs');
+  const { root } = s6Root();
+  const feature = { ...featureOf({ runs: OV_ALL, ready: false, verify: s14Verify('halted') }), asks: [], halted: null, open: false, log: [] };
+  const stopped = nsStep('stop', 'verifier', 'Needs you', 'Your turn: the Verifier stopped', { label: 'Run the Verifier check again', value: 'resume', go: 'act', run: null });
+  const view = whyView('halted', { next: stopped, feature, tab: 'requirements' });
+  const mountOverview = (host) => {
+    host.replaceChildren();
+    const foot = host.appendChild(host.ownerDocument.createElement('div'));
+    paintFeatureActions(host.ownerDocument, foot, featureCardModel({ own: null, card: { pipelineId: 'p1', feature, log: [] } }).controls,
+      { act: async () => ({ ok: true }), confirm: async () => true, openPlan() {} });
+  };
+  paintGroupPage(root, view, { ...s6Deps(), mountOverview });
+  assert.equal(root.querySelector('.stopa-block .ask-mcard-title').textContent, 'Your turn: the Verifier stopped', 'the fixture: the stop is drawn');
+  assert.equal(whyCount(root), 1);
+  assert.equal(root.querySelector('.stopa-block .shape-feature-held-why').textContent, WHY_RUNS);
+  assert.equal(headDetail(root), stopped.detail);
+});
+
+test('H1: a stale "verifying" view beside a mounted gaps question says why in the question only', async () => {
+  const p = nsPage();
+  p.paint(whyView('verifying', { slot: await gapsSlot() }));
+  assert.equal(whyCount(p.root), 1);
+  assert.equal(p.root.querySelector('.gpage-question .qwhy').textContent, WHY_RUNS);
+  assert.equal(p.detail().includes(WHY_RUNS), false);
+});
+
+test('H1: a page outside the feature layout (flag off, an unmarked feature) never says it', () => {
+  const on = s6Root().root;
+  paintGroupPage(on, whyView('verifying'), s6Deps());
+  assert.equal(whyCount(on), 1, 'the fixture: the layout says it');
+  const off = s6Root().root;
+  paintGroupPage(off, whyView('verifying', { requirements: false }), s6Deps());
+  assert.equal(whyCount(off), 0);
+});
+
+const FIX = "fix from the Verifier's round 3 · R-po-5";
+const FIX_PLAIN = "fix from the Verifier's round 3";
+const NOTE_FIX = "fix from the Verifier's round 3 · note 1";
+/** Five done runs: run 3 a gap fix, run 4 a note's fix, run 5 a requirement change run (no cause). Run 3 builds the one
+ *  Design requirement, so the Design role narrows to it. The cause rides on the view's slice and the row's member. */
+function causeView(more = {}, causes = { 3: { round: 3, id: 'R-ux-1' }, 4: { round: 3, note: 1 } }) {
+  const over = [1, 2, 3, 4, 5].map((n) => ({ requirements: { ids: n === 1 ? ['R-po-1'] : n === 3 ? ['R-ux-1'] : [] },
+    ...(n >= 3 ? { kind: 'change' } : {}), ...(causes[n] ? { cause: causes[n] } : {}) }));
+  const feature = featureOf({ runs: OV_ALL, ledger: [{ id: 'R-po-1', run: 1, built: true }, { id: 'R-ux-1', run: 3, built: true }], slices: over });
+  const row = rowOf(OV_ALL);
+  row.members = row.members.map((mb, i) => ({ ...mb, slice: feature.slices[i] }));
+  return s6View({ row, cost: S6_COST, feature, shortState: () => 'done', ...more });
+}
+/** Each run row's cause text by run number. */
+const causesOn = (root) => Object.fromEntries([...root.querySelectorAll('.gpage-runs .run-member')].flatMap((li) => {
+  const c = li.querySelector('.run-member-main > .run-member-cause');
+  return c ? [[li.querySelector('.run-member-num').textContent, c.textContent]] : [];
+}));
+
+test('R-qa-9: the feature page\'s fix run rows name their cause after the title; a change run and a planned run have none', () => {
+  const { root } = s6Root();
+  const technical = causeView({}, { 3: { round: 3, id: 'R-po-5' }, 4: { round: 3, note: 1 } });
+  paintGroupPage(root, technical, s6Deps());
+  assert.deepEqual(causesOn(root), { 3: FIX, 4: NOTE_FIX });
+  const el = root.querySelector('.gpage-runs .run-member[data-key="p3"] .run-member-cause');
+  assert.equal(el.previousElementSibling, el.parentElement.querySelector('.run-member-title'), 'right after the title');
+  assert.equal(el.title, FIX);
+});
+
+test('R-rel-2: in plain wording the page leaves the requirement id out, and a note keeps its number', () => {
+  const { root } = s6Root();
+  paintGroupPage(root, causeView({ plain: true }, { 3: { round: 3, id: 'R-po-5' }, 4: { round: 3, note: 1 } }), s6Deps());
+  assert.deepEqual(causesOn(root), { 3: FIX_PLAIN, 4: NOTE_FIX });
+});
+
+test('R-rel-2 (D7): a table narrowed to a role uses the plain form, its row word already lists the ids', () => {
+  const { root } = s6Root();
+  paintGroupPage(root, causeView(), s6Deps());
+  assert.equal(causesOn(root)[3], "fix from the Verifier's round 3 · R-ux-1", 'the fixture, technical');
+  root.querySelector('.gpage-card > .gpage-labels button.ov-role[data-role="design"]').click();
+  assert.deepEqual([...root.querySelectorAll('.gpage-runs .run-member')].map((li) => li.dataset.key), ['p3'], 'narrowed to run 3');
+  assert.deepEqual(causesOn(root), { 3: FIX_PLAIN });
+});
+
+test('R-arch-9: outside the feature layout the page draws no cause', () => {
+  const on = s6Root().root;
+  paintGroupPage(on, causeView(), s6Deps());
+  assert.equal(on.querySelectorAll('.run-member-cause').length, 2, 'the fixture: the layout draws them');
+  const off = s6Root().root;
+  paintGroupPage(off, causeView({ requirements: false }), s6Deps());
+  assert.equal(off.querySelectorAll('.run-member-cause').length, 0);
+});

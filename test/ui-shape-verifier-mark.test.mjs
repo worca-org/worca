@@ -126,3 +126,101 @@ test('vmark css: the card and the feature page give the 16px mark its own top ma
     assert.ok(own.length >= 1, `${host}: a margin-top for .vmark alone`);
   }
 });
+
+// ── Slice 11 of the small-runs story (R-rel-2): what happened to a round's gaps, and why a fix run is there ──────────
+// A namespace read, so a missing new export (fixCauseText) fails only its own test.
+import * as VERIFIER from '../src/shared/shape/verifier.mjs';
+import { buildRunsModel, renderRunsList } from '../ui/public/runs-list.mjs';
+
+const NOW = Date.parse('2026-10-18T12:00:00Z');
+const histOf = (id) => ({ id, projectKey: 'k', title: id, status: 'done', run: { status: 'done' }, pr: null });
+/** The Runs list of one marked feature, open: 2 done runs and the Verifier round `check`. Its check row. */
+function checkRowOf(check) {
+  const doc = newDoc();
+  const group = { id: 'feat_v', groupKind: 'feature', title: 'Sign-up', smallRuns: true, cost: { usd: 3, byPipeline: { r1: 1, r2: 1, v1: 1 } },
+    members: ['r1', 'r2'].map((id, i) => ({ position: i + 1, title: `Slice ${i + 1}`, pipelineId: id, kind: 'hist', href: `#history/k/${id}`, run: { status: 'done' } })),
+    checks: [{ kind: 'check', round: 2, pipelineId: 'v1', runId: '', href: '#history/k/v1', cost: 1, ...check }] };
+  const model = buildRunsModel({ history: ['r1', 'r2', 'v1'].map(histOf), groups: [group], toggled: new Map([[`chain:${group.id}`, true]]), now: NOW });
+  const host = doc.createElement('div');
+  host.append(...renderRunsList(doc, model));
+  const rows = host.querySelectorAll('.runs-item[data-level="check"]');
+  assert.equal(rows.length, 1, 'one check row');
+  return rows[0];
+}
+
+test('R-rel-2 example: a round that found 2 gaps reads "2 gaps · 1 fixed by run 22, 1 shipped with a reason" with a grey shield', () => {
+  const outcome = { fixed: [{ run: 22, done: true }], changed: [], shipped: 1, reason: true };
+  for (const state of ['gaps', 'passed']) {   // answered with a fix run, and (all else shipped) accepted
+    const item = checkRowOf({ state, gaps: 2, outcome });
+    assert.equal(item.querySelector('.runs-row-sub').textContent, '2 gaps · 1 fixed by run 22, 1 shipped with a reason', state);
+    const a = item.querySelector(':scope > a.runs-row');
+    assert.equal(a.dataset.line, 'Verifier · round 2 · 2 gaps · 1 fixed by run 22, 1 shipped with a reason', state);
+    const mark = item.querySelector(':scope > .runs-pick > .vmark');
+    assert.equal(mark.dataset.tone, 'other', `${state}: grey, never the green of a clean round`);
+    assert.equal(mark.getAttribute('aria-hidden'), 'true', `${state}: the row's words name the state`);
+    assert.equal(item.getAttribute('data-mark'), null, `${state}: plain word ink`);
+  }
+  const clean = checkRowOf({ state: 'passed', gaps: 0 });
+  assert.equal(clean.querySelector('.vmark').dataset.tone, 'done', 'green only for a round with no gaps');
+  assert.equal(clean.querySelector('.runs-row-sub').textContent, 'passed');
+});
+
+const FIX = "fix from the Verifier's round 3 · R-po-5";
+const FIX_PLAIN = "fix from the Verifier's round 3";
+const FIX_ROW = { groupKind: 'feature', members: [
+  { position: 1, title: 'Slice 1', pipelineId: 'p1', href: '#running/r1', model: { state: 'working', ...RUN_STATES.working } },
+  { position: 2, title: 'Close R-po-5', pipelineId: 'p2', href: '#running/r2', model: { state: 'working', ...RUN_STATES.working } },
+] };
+const fixRows = (opts = {}) => renderMemberRows(newDoc(), FIX_ROW, { oneLine: true, shortState: () => 'working', ...opts });
+
+test('D8 fixCause: one span.run-member-cause with the text, and the full text as its tooltip', async () => {
+  const mod = await load();
+  assert.equal(typeof mod.fixCause, 'function', 'verifier-mark.mjs exports fixCause');
+  const el = mod.fixCause(newDoc(), FIX);
+  assert.equal(el.tagName, 'SPAN');
+  assert.equal(el.className, 'run-member-cause');
+  assert.equal(el.textContent, FIX);
+  assert.equal(el.title, FIX);
+  assert.equal(el.children.length, 0);
+});
+
+test('R-rel-2 example: a fix run row reads "fix from the Verifier\'s round 3 · R-po-5" after its title, plain without the id', async () => {
+  const mod = await load();
+  assert.equal(typeof mod.fixCause, 'function', 'verifier-mark.mjs exports fixCause');
+  assert.equal(typeof VERIFIER.fixCauseText, 'function', 'verifier.mjs exports fixCauseText');
+  for (const [plain, said] of [[false, FIX], [true, FIX_PLAIN]]) {
+    const doc = newDoc();
+    const ol = renderMemberRows(doc, FIX_ROW, { oneLine: true, shortState: () => 'working', suffix: (mb) => (mb.position === 2
+      ? mod.fixCause(doc, VERIFIER.fixCauseText({ round: 3, id: 'R-po-5' }, { plain })) : null) });
+    const [first, second] = ol.querySelectorAll('li');
+    const cause = second.querySelector('.run-member-main > .run-member-cause');
+    assert.ok(cause, `plain ${plain}: the suffix is in the row's main`);
+    assert.equal(cause.textContent, said);
+    assert.equal(cause.previousElementSibling, second.querySelector('.run-member-title'), 'right after the title');
+    assert.equal(first.querySelector('.run-member-cause'), null, 'a row the suffix answers null for has none');
+  }
+});
+
+test('R-arch-10: without a suffix, and for a row the suffix answers null for, the rows are today\'s node for node', () => {
+  const today = fixRows().outerHTML;
+  assert.equal(fixRows({ suffix: null }).outerHTML, today);
+  assert.equal(fixRows({ suffix: () => null }).outerHTML, today);
+  let asked = 0;
+  fixRows({ suffix: () => { asked += 1; return null; } });
+  assert.equal(asked, 2, 'the suffix is asked once per member');
+});
+
+test('D14 css: the cause is one quiet line cut with an ellipsis, in tokens only, and stays on the title\'s line on the chat card', () => {
+  const rules = ALL.filter((r) => /\.run-member-cause(?![-\w])/.test(r.sel) && !r.sel.includes(':not('));
+  assert.ok(rules.length, 'a .run-member-cause rule');
+  const body = rules.map((r) => r.body).join(';').replace(/\s+/g, '');
+  for (const decl of ['color:var(--ink-2)', 'font-size:var(--fs-meta)', 'min-width:0', 'overflow:hidden', 'text-overflow:ellipsis', 'white-space:nowrap']) {
+    assert.ok(body.includes(decl), decl);
+  }
+  assert.deepEqual(said(rules.filter((r) => /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|light-dark)\(/i.test(r.body))), [], 'no raw colour');
+  assert.deepEqual(said(rules.filter((r) => /(?:^|;)\s*(?:animation|transition|background|border-radius)[-\w]*\s*:/.test(r.body))), [], 'no motion, ground or radius');
+  const ownLine = ALL.filter((r) => r.sel.includes('.chat-rc-members') && r.sel.includes('.is-one-line') && /\.run-member-main\s*>\s*:not\(/.test(r.sel)
+    && /flex-basis\s*:\s*100%/.test(r.body));
+  assert.ok(ownLine.length, 'the chat card\'s own-line rule');
+  for (const r of ownLine) assert.match(r.sel, /:not\([^)]*\.run-member-cause[^)]*\)/, `${r.sel}: the cause is excluded`);
+});

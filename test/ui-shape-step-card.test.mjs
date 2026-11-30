@@ -415,6 +415,23 @@ test('the run page (runPage, not readOnly): the stop\'s head with data-stop, the
   assert.equal(held.$('.chat-rc-log-text').textContent, 'another cycle · decided by you');
 });
 
+// Slice 11 of the small-runs story (H1, D12, D13): the open gaps stop says why the Verifier runs, off the run page.
+test('H1: the described Verifier gaps stop says why once, before its body; the run page and an undescribed card do not', async () => {
+  const { verifyStop } = await import('../src/shared/shape/verifier.mjs');
+  const WHY = 'All runs are done, so the result is checked against the requirements.';
+  const pq = { id: 'verify-why-1', kind: 'gate', nodeId: 'n_verify', issues: [],
+    stop: verifyStop({ gaps: [{ id: 'R-po-2', why: 'no email' }], round: 1, fixCycles: 2, texts: { 'R-po-2': 'Sign-up sends mail' } }) };
+  const times = (panel, text) => panel.textContent.split(text).length - 1;
+  for (const plain of [false, true]) {
+    const { panel, $$ } = mountStop(pq, { describe: true, plain });
+    assert.equal(times(panel, WHY), 1, `plain ${plain}`);
+    assert.equal($$('.qpanel[data-kind="gaps"] .qwhy')[0].textContent, WHY, `plain ${plain}: before the body line`);
+    assert.equal(times(panel, pq.stop.text), 1, `plain ${plain}: the body once`);
+  }
+  assert.equal(times(mountStop(pq, { describe: true, runPage: true }).panel, WHY), 0, 'the run page');
+  assert.equal(times(mountStop(pq, {}).panel, WHY), 0, 'the flag off');
+});
+
 test('the run page: the primary posts the pick; a stop already answered elsewhere shows "Not sent" and keeps the options', async () => {
   const ok = mountStop(G_STOP, { runPage: true });
   ok.$('.btn-primary').click();

@@ -19,8 +19,8 @@ import { paintStopList, openStopKey } from './shape/stop-list.mjs';
 import { paintNextMain } from './shape/next-step-main.mjs';
 import { OVERVIEW_LABELS, overviewCardModel, paintOverviewCard } from './shape/overview-card.mjs';
 import { narrowedRunsOf, narrowLine, paintRolePressed } from './shape/overview-roles.mjs';
-import { verifierRunRow } from './shape/verifier-mark.mjs';
-import { verifierRunRowOf } from '../../src/shared/shape/verifier.mjs';
+import { verifierRunRow, fixCause } from './shape/verifier-mark.mjs';
+import { verifierRunRowOf, fixCauseText, VERIFIER_WHY } from '../../src/shared/shape/verifier.mjs';
 
 export const GROUP_TABS = Object.freeze([['runs', 'Runs'], ['overview', 'Overview'], ['decisions', 'Decisions'], ['logs', 'Logs']]);
 const el = (doc, tag, cls, text = '') => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
@@ -382,11 +382,16 @@ function paintRunsPart(root) {
   // Slice 14 (G3): the Verifier row after the runs (never a member, so never counted), not while a role narrows.
   const verify = layout && !f && view.feature ? view.feature.verify : null;
   const chk = verify && verify.pipelineId ? (row.checks || []).find((c) => c.pipelineId === verify.pipelineId) : null;
-  const vr = verify ? verifierRunRowOf(verify, { runStatus: chk ? chk.state : null }) : null;
+  const vr = verify ? verifierRunRowOf(verify, { runStatus: chk ? chk.state : null, smallRuns: true }) : null;
+  // Slice 11 of the small runs (D7, D8): a fix run's cause after its title; a table narrowed to a role says it plainly
+  // (its row word already lists the ids).
+  const plain = !!f || view.plain === true;
+  const causeOf = (mb) => { const t = fixCauseText(mb.slice?.cause, { plain }); return t ? fixCause(doc, t) : null; };
+  const suffix = layout ? { suffix: causeOf } : {};
   runsHost.__links.repaint(row.groupId, () => {
     const ol = view.shortState || status
       ? renderMemberRows(doc, shown, { oneLine: true, shortState: view.shortState || null,
-        ...(status ? { status, buildsOn: (mb) => mb.slice?.buildsOn ?? null } : {}) }) : renderMemberRows(doc, shown);
+        ...(status ? { status, buildsOn: (mb) => mb.slice?.buildsOn ?? null } : {}), ...suffix }) : renderMemberRows(doc, shown, suffix);
     if (vr) ol.append(verifierRunRow(doc, vr, { href: chk && chk.href ? chk.href : `#feature/${encodeURIComponent(view.feature.id)}` }));
     return keepUnchanged(runsHost, [ol]);
   });
@@ -490,6 +495,7 @@ function paintNextHead(root, view, pm, deps) {
   // The Overview card decides whether the current run's bar shows (paintOverviewCard); a repaint here keeps that.
   const bar = status.querySelector('.run-status-bar');
   const barHidden = bar ? bar.hidden : null;
+  const stopOpen = (list && openStopKey(list) !== null) || ('stop' in question.dataset && asked) || (!!next && next.key === 'replan' && asked);
   if (next && (next.kind === 'stop' || next.kind === 'ship')) {
     const split = next.key === 'replan' && asked && question.dataset.stopTitle ? detailOf(question.dataset.stopTitle) : null;
     paintRunStatus(status, { ...pm, state: next.word === 'Ready to ship' ? 'ready' : 'needs-you', word: next.word, line: split || next.detail || '',
@@ -499,9 +505,11 @@ function paintNextHead(root, view, pm, deps) {
   } else if (next && next.state && !next.main) {
     // Slice 22 (D5): a re-planning or closed feature says its step's own words, never the group model's stopped run.
     paintRunStatus(status, { ...pm, state: next.state, word: next.word, line: next.detail, lineSaysState: false }, { hold: true });
+  } else if (view.feature?.verify?.state === 'verifying' && !stopOpen) {
+    // Slice 11 of the small runs (D12): while the Verifier checks, the head says why it runs (a stop open below says it).
+    paintRunStatus(status, { ...pm, line: VERIFIER_WHY, lineSaysState: false }, { hold: true });
   }
   if (bar && bar.hidden !== barHidden) bar.hidden = barHidden;
-  const stopOpen = (list && openStopKey(list) !== null) || ('stop' in question.dataset && asked) || (!!next && next.key === 'replan' && asked);
   const btn = paintNextMain(acts, next, { hidden: stopOpen, onPress: deps.onNextMain });
   acts.hidden = !btn;
 }

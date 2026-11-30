@@ -35,7 +35,7 @@ import { SHAPE_SLICE_REQ_WORKFLOW_ID, SHAPE_UX_SLICE_REQ_WORKFLOW_ID } from '../
 import { roundsOf } from './rounds.mjs';
 import { featureOverviewOf } from './feature-overview.mjs';
 import { refuseWhileShipping } from './ship-lock.mjs';
-import { verifyView, startVerifyCheck, stillFinishing, roundOpen, shipRuleOn, checkFindings } from './verifier.mjs';
+import { verifyView, startVerifyCheck, stillFinishing, roundOpen, shipRuleOn, checkFindings, fixCauseOf } from './verifier.mjs';
 import { getWatch, stoppedWatchFact } from '../pr-watch.mjs';
 import { clipTitle } from '../title.mjs';
 import { readRunTags } from '../run-tags-store.mjs';
@@ -711,6 +711,11 @@ function stopWords(f, rows, slices, live) {
         const t = heldStopTurn(f.id, s.index, { live });
         if (t.due === false) s.resumeAfter = t.after;
       }
+      // Slice 11 (D6): a fix run says which Verifier round and gap or note it fixes; the key is absent otherwise.
+      for (const s of slices) {
+        const cause = fixCauseOf(f.outline, s.index);
+        if (cause) s.cause = cause;
+      }
     }
     return;
   }
@@ -799,12 +804,13 @@ export function appendFeatureRun(featureId, { title, goal, kind, by = null, requ
 /** The tx-free body of appendFeatureRun (D6): the slice, its ticket, the grown outline and the held notes. `f` must be
  *  the fresh row: the outline written is `f.outline` plus the new slice. Slice 8 (D8): `dependsOn` (slice ids) is what
  *  the run builds on; the Verifier gate's runs name the last run before them, every other append none. */
-function appendRunRows(f, rows, { title, goal, kind, by = null, requirementsFirst = false, requirements = null, dependsOn = [], now = Date.now() }) {
+function appendRunRows(f, rows, { title, goal, kind, by = null, requirementsFirst = false, requirements = null, dependsOn = [], cause = null, now = Date.now() }) {
   const db = getDb();
   const index = rows.length + 1;
   const last = rows[rows.length - 1];
   const s = { id: `s${index}`, title: String(title).slice(0, 120), goal: String(goal || ''), inScope: [], outOfScope: [],
-    acceptance: [], dependsOn: Array.isArray(dependsOn) ? [...dependsOn] : [], estimate: null, ...(kind === 'change' && Array.isArray(requirements) ? { requirements: [...requirements] } : {}) };
+    acceptance: [], dependsOn: Array.isArray(dependsOn) ? [...dependsOn] : [], estimate: null, ...(kind === 'change' && Array.isArray(requirements) ? { requirements: [...requirements] } : {}),
+    ...(cause ? { cause: { ...cause } } : {}) };
   const outline = { ...f.outline, slices: [...f.outline.slices, s] };
   const feature = { id: f.id, title: f.title };
   const chained = kind !== 'follow-up';
@@ -889,7 +895,7 @@ export function changeAgreedRequirementsIn(featureId, { changes, entries = [], r
   const added = [];
   for (const a of appendFor) {
     const r = appendRunRows(f, sliceRows(featureId), { title: a.title, goal: a.goal, kind: 'change', requirements: a.ids,
-      dependsOn: a.dependsOn, by, now });
+      dependsOn: a.dependsOn, cause: a.cause || null, by, now });
     added.push({ ownerIndex: a.ownerIndex, index: r.index, ticketId: r.ticketId });
     f = featureRow(featureId);
   }

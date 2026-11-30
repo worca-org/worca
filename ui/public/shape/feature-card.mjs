@@ -10,7 +10,7 @@ import { buildCheckRows } from './check-row.mjs';
 import { FEATURE_KIND } from '../run-status-card.mjs';
 import { prototypeDetail } from './prototype-body.mjs';
 import { REQUIREMENTS_AGREED } from '../../../src/shared/shape/feature-log.mjs';
-import { VERIFY_WORDS } from '../../../src/shared/shape/verifier.mjs';
+import { VERIFY_WORDS, VERIFIER_WHY } from '../../../src/shared/shape/verifier.mjs';
 import { confirmHold } from '../../../src/shared/shape/ship-ledger.mjs';
 import { runStatus } from '../../../src/shared/shape/run-status.mjs';
 import { stopLinesOf } from './stop-list.mjs';
@@ -147,7 +147,9 @@ const ONE_DETAIL = Object.freeze({
   // Feature D1 (D16): S9 (no Verifier check) and SR ship from the one card: the prototype's words.
   S9: ({ view }) => shipDetail(view),
   // Small runs C5 (D12): the Verifier checks the whole feature (SV); once it is through, Ready to ship is the word (SR).
-  SV: ({ k, n }) => `the Verifier walks the main flow · ${k} of ${plural(n, 'run')} done`,
+  // Slice 11 of the small runs (D12): described and with no question mounted, it says why the Verifier runs.
+  SV: ({ k, n, view, stopOpen }) => (describesRunStops(view) && !stopOpen ? VERIFIER_WHY
+    : `the Verifier walks the main flow · ${k} of ${plural(n, 'run')} done`),
   SR: ({ view }) => shipDetail(view),
 });
 /** Fail closed: the ship ledger holds an agreed requirement with no run and no person (ship-ledger.mjs). */
@@ -304,6 +306,7 @@ export function oneCardModel({ own = null, card = null, snapOf = () => null } = 
     k: view ? view.done || 0 : 0, n: view ? view.total || 0 : 0, view,
     q: pq && Array.isArray(pq.questions) ? pq.questions.length : 0,
     asking: !!question && (asks(rp) || (!!view && !!view.ask && view.ask.index == null)),
+    stopOpen: !!question,
   });
   // C5 (D12): the Verifier's word, and the halted line in place of S8's; only with a check (no key otherwise).
   const vs = view && view.verify ? view.verify.state : null;

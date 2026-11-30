@@ -305,8 +305,9 @@ export function memberStatusText(m) {
  *  (A13, spec §3.4): each row is title over status, then PR, cost and a quiet chevron, with the title link stretched
  *  over the row. `checks` (the chat card's feature) maps a member's key to its Requirements check: that row gets the
  *  check's fold under its status line. `oneLine` (Shaper's one card): the status sits right of the title on the same
- *  line, as a short state (`.run-member-state`), with no second line under the title. */
-export function renderMemberRows(doc, row, { checks, oneLine = false, shortState = null, status = null, buildsOn = null } = {}) {
+ *  line, as a short state (`.run-member-state`), with no second line under the title. `suffix(mb)` → an element or
+ *  null, drawn right after the title; without it nothing new is drawn. */
+export function renderMemberRows(doc, row, { checks, oneLine = false, shortState = null, status = null, buildsOn = null, suffix = null } = {}) {
   const ol = doc.createElement('ol');
   ol.className = oneLine ? 'run-members is-table is-one-line' : 'run-members is-table';
   const items = [...(row.planning && row.planning.model ? [{ ...row.planning, isPlanning: true }] : []), ...(row.members || [])];
@@ -340,7 +341,11 @@ export function renderMemberRows(doc, row, { checks, oneLine = false, shortState
     if (m.pr && !m.pr.pending) pr.append(prChip(doc, m.pr, { link: true }));
     const num = textEl(doc, 'span', 'run-member-num', unnumbered ? '' : String(mb.position));
     const main = textEl(doc, 'span', 'run-member-main', '');
-    main.append(title, line);
+    main.append(title);
+    // Slice 11 of the small runs (D8): `suffix(mb)` may add one element right after the title (a fix run's cause).
+    const extra = typeof suffix === 'function' ? suffix(mb) : null;
+    if (extra) main.append(extra);
+    main.append(line);
     const check = checks && !mb.isPlanning ? checks[mb.pipelineId || mb.ticketId] : null;
     if (check) { const f = buildCheckFold(doc, check, 'Requirements'); main.append(f.line, f.rows); }
     const go = doc.createElement('span');

@@ -904,7 +904,8 @@ test('a feature that is not ready to ship: one primary, no Create PR to press, n
   ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
   await ctx.settle(10);
   assert.deepEqual([pressable(), primaries(), headControls(ctx)], [null, [], []]);
-  assert.match(status(), /The Verifier is checking the feature/);
+  // Slice 11 of the small runs (D12): while it checks, the head says why the Verifier runs.
+  assert.match(status(), /All runs are done, so the result is checked against the requirements\./);
   // `ready` alone moved: the head repaints, and the Ship card offers Create 2 PRs.
   body = { ...notReady('clean'), ship: { ...FEATURE.ship, ready: true, smallRuns: READY_SR() } };
   ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });

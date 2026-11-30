@@ -552,8 +552,10 @@ paused or is stopped (or failed), never for gaps, clean or accepted, never in a 
 counted in the runs done.
 The state is never told by colour alone: the row's word always names it (`checking`, `waiting for you`, `paused`,
 `failed`, `stopped`; on the Runs list `1 gap`, `passed`). The mark is `aria-hidden` unless the word lacks the state (a
-Runs list round that says only `1 gap` while it waits is `role=img`, named "Needs you"); a gaps round, a finished check
-whose gaps were answered, reads done, so its mark is hidden and its word keeps plain ink. In the Runs list's select mode
+Runs list round that says only `1 gap` while it waits is `role=img`, named "Needs you"); a finished round with gaps
+reads grey on a feature started with the flag (`checkRowTone`, also once its gaps were shipped), and its word says what
+happened to them (`2 gaps · 1 fixed by run 22, 1 shipped with a reason`), so its mark is hidden and its word keeps plain
+ink. A green shield sits only beside `passed`. In the Runs list's select mode
 the mark stays visible, and the check row itself is not selectable. At 360px the mark keeps the dot's grid cell and
 nothing scrolls sideways.
 Tokens: the status dot's own `--green`, `--peach`, `--amber`, `--red` (the failed dot) and grey `--ink-3`, which are
@@ -563,11 +565,12 @@ ground: the check row has no background of its own.
 | Part | Class | Means |
 |---|---|---|
 | mark | `.vmark` | the shield in the mark column, a 16px box on the dot's cell and centre |
-| done | `.vmark[data-tone="done"]` | `--green`: the Verifier run finished, passed or gaps (a gaps round's word still says `1 gap`) |
+| done | `.vmark[data-tone="done"]` | `--green`: passed with no gaps, or a finished round with gaps on a feature started without the flag (its word still says `1 gap`) |
 | checking | `.vmark[data-tone="checking"]` | `--peach`: the Verifier checks, static |
 | waiting | `.vmark[data-tone="waiting"]` | `--amber`: the round whose gaps wait for an answer |
 | failed | `.vmark[data-tone="failed"]` | `--red`: the Verifier run itself failed |
-| other | `.vmark[data-tone="other"]` | `--ink-3`: paused or stopped; a paused Verifier is stopped until resumed |
+| other | `.vmark[data-tone="other"]` | `--ink-3`: paused or stopped (a paused Verifier is stopped until resumed); a finished round with gaps, or with no record kept (`finished`), on a feature started with the flag |
+| cause | `.run-member-cause` | a fix run's cause after its title (`fixCause`), `--ink-2` at `--fs-meta`, one line cut with an ellipsis, its full text as its tooltip |
 
 ### Gap question
 The Verifier's question when a round finds gaps: one question per gap, before any run is added. The module is

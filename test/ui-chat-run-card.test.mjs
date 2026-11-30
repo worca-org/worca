@@ -3138,3 +3138,113 @@ test('R-sec-3: a care receipt with a story whose proposal is the img markup show
     if (had) globalThis.document = prev; else delete globalThis.document;
   }
 });
+
+// ── Slice 11 of the small-runs story (H1, H2): why the Verifier runs, once per card, and a fix run's cause ───────────
+const WHY_RUNS = 'All runs are done, so the result is checked against the requirements.';
+const WALK = 'the Verifier walks the main flow · 3 of 3 runs done';
+const whyCount = (el) => el.textContent.split(WHY_RUNS).length - 1;
+/** The one card of a Verifier `state` of round `round`. `flag` true: as the server and app.js give it with the flag on
+ *  (the view carries `asks`, the step card describes its stop). `ask`: the Verifier's open gaps question is mounted. */
+function whyCard(state, { flag = true, round = 3, ask = false } = {}) {
+  const pq = { ...VF_PQ, id: `verify-${round}-why-${state}-${flag}`, stop: vfStop({ gaps: VF_GAPS, round, fixCycles: 2,
+    texts: { 'R-po-2': 'Sign-up sends mail', 'R-po-3': 'Charts export' } }) };
+  const snap = vfCard(state, { ask: ask ? { index: null, runId: 'run-v', pipelineId: VF_PID, id: pq.id, kind: 'gate' } : null });
+  const view = snap.shaper.card.feature;
+  view.verify.round = round;
+  if (flag) view.asks = [];
+  if (ask && state === 'asking') snap.shaper.snaps[VF_PID].pendingQuestion = pq;
+  const stub = ask ? stepStub(pq, renderGateCard, flag ? { describe: true } : {}) : { paintQuestion: () => null, releaseQuestion() {} };
+  const row = featureRow([DONE_RUN, DONE_RUN, DONE_RUN]);
+  const f = mk({ controls: { ...stub, memoFor: () => ({}), groupOf: () => row, modelOpts: () => ({ now: NOW }) } });
+  if (flag) applyFlags({ shaperSmallRuns: true }, f.doc);
+  f.card.update(snap);
+  return { ...f, pq, done: () => forgetAnswer('run-uuid-1', pq.id) };
+}
+const detailOfCard = (f) => f.$('.chat-rc-status .run-status-detail').textContent;
+
+test('H1: while the Verifier checks, the card says why once, as the status detail', () => {
+  const f = whyCard('verifying');
+  assert.equal(detailOfCard(f), WHY_RUNS);
+  assert.equal(whyCount(f.card.el), 1);
+});
+
+test('H1: at an open gaps stop, round 1 or a later round, the card says why once, as the stop\'s first line', () => {
+  for (const round of [1, 2]) {
+    const f = whyCard('asking', { round, ask: true });
+    try {
+      assert.equal(whyCount(f.card.el), 1, `round ${round}`);
+      assert.equal(f.$('.chat-rc-q .qpanel[data-kind="gaps"] .qwhy')?.textContent, WHY_RUNS, `round ${round}`);
+      assert.equal(detailOfCard(f).includes(WHY_RUNS), false, `round ${round}`);
+    } finally { f.done(); }
+  }
+});
+
+test('H1: at a stopped Verifier the card says why once, as the stop\'s first line', () => {
+  const f = whyCard('halted');
+  assert.equal(whyCount(f.card.el), 1);
+  assert.equal(f.$('.stopa-block .shape-feature-held-why')?.textContent, WHY_RUNS);
+  assert.equal(detailOfCard(f), 'The Verifier stopped');
+});
+
+test('H1: a stale "verifying" view beside a mounted gaps question says why in the question only', () => {
+  const f = whyCard('verifying', { ask: true });
+  try {
+    assert.equal(whyCount(f.card.el), 1);
+    assert.equal(f.$('.chat-rc-q .qwhy')?.textContent, WHY_RUNS);
+    assert.equal(detailOfCard(f), WALK);
+  } finally { f.done(); }
+});
+
+test('H1: with the flag off the card never says it: checking, at the gaps stop or stopped', () => {
+  assert.equal(whyCount(whyCard('verifying').card.el), 1, 'the fixture: with the flag it does');
+  assert.equal(detailOfCard(whyCard('verifying', { flag: false })), WALK);
+  for (const [state, ask] of [['verifying', false], ['asking', true], ['halted', false]]) {
+    const f = whyCard(state, { flag: false, ask });
+    try { assert.equal(whyCount(f.card.el), 0, state); } finally { f.done(); }
+  }
+});
+
+const FIX = "fix from the Verifier's round 3 · R-po-5";
+const FIX_PLAIN = "fix from the Verifier's round 3";
+const NOTE_FIX = "fix from the Verifier's round 3 · note 1";
+/** Four done runs: run 2 a gap fix, run 3 a note's fix, run 4 a requirement change run (no cause). */
+function causeCard({ flag = true } = {}) {
+  const view = oneView(['done', 'done', 'done', 'done'], { status: 'done', total: 4, asks: [], log: [ONE_CL, ONE_L('Runs approved')],
+    ship: { ready: true, mode: null }, verify: { state: 'clean', round: 4, fixCycles: 2, held: 3, owned: 3, gaps: [], gapsFound: 0, pipelineId: VF_PID, ticketId: 'tv' } });
+  Object.assign(view.slices[1], { kind: 'change', cause: { round: 3, id: 'R-po-5' } });
+  Object.assign(view.slices[2], { kind: 'change', cause: { round: 3, note: 1 } });
+  Object.assign(view.slices[3], { kind: 'change' });
+  const row = featureRow([DONE_RUN, DONE_RUN, DONE_RUN, DONE_RUN]);
+  row.members.forEach((mb, i) => { mb.pipelineId = view.slices[i].pipelineId; mb.slice = view.slices[i]; });
+  const lead = { plain: false };
+  const f = mk({ controls: { paintQuestion: () => null, releaseQuestion() {}, memoFor: () => ({}), groupOf: () => row, modelOpts: () => ({ now: NOW }),
+    stopPlain: () => lead.plain } });
+  if (flag) applyFlags({ shaperSmallRuns: true }, f.doc);
+  const paint = () => f.card.update(shaped(oneCard(view), {}, ...DONE_OWN));
+  paint();
+  /** Each run row's cause text, in run order (null: none). */
+  const causes = () => view.slices.map((s) => f.$(`.chat-rc-members .run-member[data-key="${s.pipelineId}"] .run-member-main > .run-member-cause`)?.textContent ?? null);
+  return { ...f, lead, paint, causes };
+}
+
+test('R-qa-9: the chat card\'s fix run rows name their cause after the title; a change run and a plain run have none', () => {
+  const f = causeCard();
+  assert.deepEqual(f.causes(), [null, FIX, NOTE_FIX, null]);
+  const el = f.$('.chat-rc-members .run-member[data-key="beef0002"] .run-member-cause');
+  assert.equal(el.previousElementSibling, el.parentElement.querySelector('.run-member-title'), 'right after the title');
+  assert.equal(el.title, FIX);
+  assert.equal(f.$$('.run-member-cause').length, 2);
+});
+
+test('R-rel-2: for a plain-wording lead the chat card leaves the id out, a note keeps its number, and a wording that arrives later repaints', () => {
+  const f = causeCard();
+  assert.deepEqual(f.causes(), [null, FIX, NOTE_FIX, null], 'technical first');
+  f.lead.plain = true;
+  f.paint();
+  assert.deepEqual(f.causes(), [null, FIX_PLAIN, NOTE_FIX, null]);
+});
+
+test('R-arch-9: with the flag off the chat card draws no cause', () => {
+  assert.equal(causeCard().$$('.run-member-cause').length, 2, 'the fixture: with the flag it does');
+  assert.equal(causeCard({ flag: false }).$$('.run-member-cause').length, 0);
+});

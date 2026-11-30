@@ -1260,10 +1260,31 @@ test('s7 T8 (R-qa-7): oneCardModel busy: the state line, then the runs-done figu
   const gaps = model(VIEW([...allDone, S(5, 'running')], asksView([], { halted: null, verify: verifier('halted') })), {});
   assert.deepEqual([gaps.state, gaps.detail], ['S8', 'The Verifier stopped'], 'halted while gap runs build');
   const sv = model(VIEW(allDone, asksView([], { halted: null, verify: verifier('verifying') })), {});
-  assert.deepEqual([sv.state, sv.detail], ['SV', 'the Verifier walks the main flow · 4 of 4 runs done']);
+  assert.deepEqual([sv.state, sv.detail], ['SV', 'All runs are done, so the result is checked against the requirements.']);
   const asking = model(VIEW(allDone, asksView([], { halted: null, verify: verifier('asking') })), {});
   assert.deepEqual([asking.state, asking.detail, asking.verify.state], ['S8', '4 of 4 runs done', 'asking'],
     'every run done: no state line, the runs-done figure and the Verifier\'s word');
+});
+
+// ---- Slice 11 (H1, D12): the checking detail says why the Verifier runs ----------------------------------------------
+const WHY = 'All runs are done, so the result is checked against the requirements.';
+const WALK = 'the Verifier walks the main flow · 4 of 4 runs done';
+
+test('H1 oneCardModel: a described SV card with no question reads why the Verifier runs; with a mounted question, or undescribed, today\'s detail', () => {
+  const own = snap('p1', { status: 'done', terminal: true });
+  const model = (view, snaps = s7Snaps()) => oneCardModel({ own, card: marked(view), snapOf: s7SnapOf(snaps) });
+  const allDone = [1, 2, 3, 4].map((i) => S(i, 'done'));
+  const verify = { state: 'verifying', round: 1, fixCycles: 2, held: 3, owned: 4, gaps: [], gapsFound: 0, pipelineId: 'pv', ticketId: 'tv' };
+  const described = model(VIEW(allDone, asksView([], { halted: null, verify })), {});
+  assert.deepEqual([described.state, described.detail], ['SV', WHY]);
+  // A stale verifying view beside a mounted gaps ask: the question says why, so the detail must not.
+  const asking = model(VIEW(allDone, asksView([], { halted: null, verify,
+    ask: { index: null, runId: 'rv', pipelineId: 'pv', id: 'vq', kind: 'gate' } })), {});
+  assert.ok(asking.question, 'the fixture: a question is mounted');
+  assert.deepEqual([asking.state, asking.detail], ['SV', WALK]);
+  // No `asks`: an unmarked feature, or the flag off.
+  const plain = model(VIEW(allDone, { verify }), {});
+  assert.deepEqual([plain.state, plain.detail], ['SV', WALK]);
 });
 
 // ---- Slice 10 (R-ux-6): the stage said in words, "Run 6 of 9 · Build" ------------------------------------------------

@@ -166,7 +166,9 @@
 .chat-rc-members .run-members.is-one-line .run-member-main{flex-direction:row;flex-wrap:wrap;align-items:center;column-gap:8px;}
 /* C3 (D15): a long title stays one line (the full title is in its tooltip), so a row with a stop word stays 32px. */
 .chat-rc-members .run-members.is-one-line .run-member-title{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;}
-.chat-rc-members .run-members.is-one-line .run-member-main > :not(.run-member-title, .run-member-state){flex-basis:100%;}
+.chat-rc-members .run-members.is-one-line .run-member-main > :not(.run-member-title, .run-member-state, .run-member-cause){flex-basis:100%;}
+/* Slice 11 of the small runs (D14): a fix run's cause never wraps the row: no width of its own to wrap on, at most its text. */
+.chat-rc-members .run-members.is-one-line .run-member-cause{flex:1 1 0;max-width:max-content;}
 .chat-rc-members .run-member-state{color:var(--ink-2);font-size:var(--fs-meta);white-space:nowrap;}
 /* s4 (owner direction): an open stop's word reads amber ink, a failed run's red ink; every other word stays --ink-2.
    Slice 16 (H4): the -strong shades, so both reach 4.5:1 on the light --bg (dark is the same value). */
@@ -680,6 +682,8 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .vmark[data-tone="waiting"]{color:var(--amber);}
 .vmark[data-tone="failed"]{color:var(--red);}
 .vmark[data-tone="other"]{color:var(--ink-3);}
+/* Slice 11 of the small runs (D14): a fix run's cause after its title, one quiet line cut with an ellipsis. */
+.run-member-cause{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2);font-size:var(--fs-meta);}
 /* The Runs list pick column is 12px inside its 16px indent: the 16px mark keeps the dot's centre (2px either side). */
 .runs-pick > .vmark{margin-inline:-2px;}
 /* The Effort line (R-ux-1, effort-line.mjs): "Lean", a 4px track in three stretches, "Thorough". The fill is Worca's

@@ -1242,3 +1242,42 @@ test('The story reaches the roles: a paragraph after Quiet composer says the sto
     /\bsize\b/i, /\bStart\b/, /\bmessage\b/i, /ordinary/i, /\bstory\b/i]), []);
   assert.doesNotMatch(text, HOME_PATH);
 });
+
+// ── Slice 11 of the small-runs story (R-rel-3, D15, D16): the docs say the Verifier lines, and name Refiner ─────────
+const WHY_RUNS = 'All runs are done, so the result is checked against the requirements.';
+
+test('R-rel-3: shape-it-first says why the Verifier runs and where: the checking detail, or the first line of an open stop', () => {
+  assert.equal(VERIFIER.VERIFIER_WHY, WHY_RUNS);
+  const parts = smallParagraphs().flatMap((p) => p.split(/\n(?=- )/)).map(flat);
+  const part = parts.find((p) => p.includes(WHY_RUNS)) || '';
+  assert.ok(part, 'a paragraph quoting the sentence');
+  assert.deepEqual(missing(part, [/\bdetail\b/i, /first line/i, /\bstop(?:ped|s)?\b/i, /\bonce\b/i]), []);
+});
+
+test('R-rel-3: shape-it-first describes a fix run\'s cause: technical, plain, a note, none for a change run, the tooltip in the Runs list', () => {
+  const small = slices['shape-it-first.md'];
+  assert.deepEqual(missing(small, ["fix from the Verifier's round", /fix from the Verifier's round \d+ · R-[a-z]+-\d+/, /\bplain\b/i,
+    /round \d+ · note \d+/, /change runs?[^.]*\bno(?:ne)?\b|\bno(?:ne)?\b[^.]*change runs?/i, /tooltip/i]), []);
+});
+
+test('R-rel-3: shape-it-first says what happened to a finished round\'s gaps, and that its shield is grey while green is for no gaps', () => {
+  const small = slices['shape-it-first.md'];
+  assert.deepEqual(missing(small, ['fixed by run', 'shipped with a reason', '2 gaps · 1 fixed by run 22, 1 shipped with a reason',
+    /gr[ae]y shield|shield[^.]*\bgr[ae]y\b/i, /green[^.]*\bno gaps\b|\bno gaps\b[^.]*green/i, /\bfinished\b/]), []);
+});
+
+test('R-rel-3 example: the shape doc names Refiner, not Guide, and keeps the quiet composer, the story, the first step\'s order and the one bar', () => {
+  const small = slices['shape-it-first.md'];
+  assert.deepEqual(missing(small, [WHY_RUNS, '**Refiner.**', '**Quiet composer.**', 'Story · ', /Then[^.]*Start requirements|Start requirements/,
+    /runs done" bar|\bone bar\b/i, "fix from the Verifier's round"]), []);
+  // "guide" stays only as a code name (`guide`, GUIDE_*); a person reads Refiner.
+  assert.doesNotMatch(read('shape-it-first.md'), /\bGuide\b/);
+});
+
+test('R-rel-2 (D15): design-system.md reads a finished round with gaps grey on a feature started with the flag, and names the cause\'s class', () => {
+  const mark = designPart('Verifier mark (checked)');
+  assert.deepEqual(missing(mark, [/done"\]`[^|]*\|[^|]*no gaps/i, /done"\]`[^|]*\|[^|]*without the flag/i,
+    /other"\]`[^|]*\|[^|]*with gaps[^|]*with the flag/i, /other"\]`[^|]*\|[^|]*no record/i]), []);
+  assert.match(mark, /\| [^|]+ \| `\.run-member-cause` \| [^|]+ \|/, 'a table row for .run-member-cause');
+  assert.doesNotMatch(mark, /a gaps round, a finished check whose gaps were answered, reads done,/, 'the old line is gone');
+});
