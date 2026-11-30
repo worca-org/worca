@@ -2,7 +2,7 @@
 name: run-page-line-wiring-traps
 description: Facts about wiring the one-line status bar (run-line.mjs) into the run pages that contradicted a twice-reviewed plan; read before hiding the old stage bar or ca
 paths: ui/public/app.js, ui/public/run-line.mjs, ui/public/run-status-card.mjs, ui/public/runs/running-detail-bar.css
-updated: 2026-11-30T16:51:25.485Z
+updated: 2026-11-30T17:00:25.212Z
 author: Denislav Prinov
 ---
 
@@ -24,7 +24,9 @@ and an id taken from `headFactsOf`'s `pipelineId`.
 **Legacy runs keep the old bar's focus stop.** At the checkpoint `paintRdStatus` gave the live page's
 `.run-status-bar` `tabindex=0` and `aria-label="Run progress"`; `.run-prog:focus-within > .run-prog-detail` opens
 its hover breakdown from the keyboard. A line with no steps keeps that bar shown (R1), so dropping those lines for
-every run leaves a legacy page with no "Run progress" element and a mouse-only breakdown.
+every run leaves a legacy page with no "Run progress" element and a mouse-only breakdown. Run 04's fix cycle put it
+back in `paintRdStatus` after `paintRdHead` (live page only, as before): the stop while the bar shows, removed once the
+line hides it. The saved page never had it.
 
 **Exec line.** `paintRunExecLine` puts `.rd-exec-line` right after `.run-status`, as a direct child of
 `.rd-sheet-head` (`run-sandbox-note.mjs:46-48`). It never creates the line when the first segment is null. While a
@@ -71,6 +73,12 @@ It never compares the live page with the saved page.
     `steps: []`. After the release the slot must show 4 dots.
   - paintHdHead's tab-run branch: a hello'd run with a `state` frame carrying `progressFacts`, and an older saved state
     without them. Expect 8 cells.
+- **A later frame's stepper replaces the run's only when its `steps` CELLS differ** (`manifestSig`, app.js ~:2758,
+  over `stepper.steps` node ids; no `steps` array reads as the empty manifest). The run-line fixture's stepper
+  (`pipeline().stepper`) is `{ version, graph }` only, and so is a hand-made Auto-deciding stepper: a frame sending one
+  after the other leaves the FIRST stepper on the run, the line stays hidden, and nothing errors. Real manifests carry
+  bookend cells. Give the earlier hand-made stepper `steps: [{ kind: 'preflight', nodes: [{ id: 'preflight' }] },
+  { kind: 'done', nodes: [{ id: 'done' }] }]` (as `DECIDING` in `test/ui-running-auto.test.mjs:37`).
 - **Equivalent mutants, so do not chase them:** `f.m.state`, `prNeeds`, `f.m.line`, `end`, `rows.length` and
   `last.executionId`, each alone. Anything that differs only in `headline`, or in `say` under the same `sayKey`, never
   reaches the DOM: the painter does not read `headline`, and it writes `.rl-say` only when `sayKey` changes, and never
