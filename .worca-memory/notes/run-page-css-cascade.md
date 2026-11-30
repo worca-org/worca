@@ -2,7 +2,7 @@
 name: run-page-css-cascade
 description: Cascade traps for any stylesheet that restyles the run page's kept hooks (.rd-sheet, .rd-kv, the strip cells, .link-btn) — rules that silently lose to later par
 paths: ui/public/runs/run-overview.css, ui/public/runs/run-card.css, ui/public/shape/shape-it.css, ui/public/runs/tags-and-labels.css, ui/public/parts.json
-updated: 2026-11-30T18:49:19.505Z
+updated: 2026-11-30T19:10:59.829Z
 author: Denislav Prinov
 ---
 
@@ -15,7 +15,10 @@ in the tests and breaks only in a browser.
   (specificity 0,7,0). A saved run's nav almost always holds a non-empty `.hd-ov`, so any new single-column layout of
   `.rd-sheet`'s children is gridded on a wide page. Override it in the same container query with at least that
   specificity, keeping `:not([data-shaper-wait])` so Shaper's wait hide (`shape-it.css:386`) still wins. Do not edit
-  run-card.css: `test/ui-plan-panel.test.mjs:142-158` pins that block.
+  run-card.css: `test/ui-plan-panel.test.mjs:142-158` pins that block. The split also sets `align-items:center`
+  (`:15`): an override that only resets `display:flex` leaves every card shrunk to its content and centred, and the
+  strip (`.rd-kv` is an inline-size container) collapses to 2px (review of run 05, 2026-11-30, Chrome at 1100px).
+  Reset `align-items:stretch` in the same rule.
 - **Part order.** In `parts.json`, `runs/*` (≈index 88) loads BEFORE `scheduled-runs.css` (`.btn-split`),
   `ui-levels/interface-mode.css` (`.link-btn{padding:0;font:inherit;font-weight:600}`), `runs/tags-and-labels.css`
   and `shape/shape-it.css` (`.rd-kv*`, `:371-382`). An equal-specificity override in a run-page part LOSES:
@@ -39,10 +42,20 @@ in the tests and breaks only in a browser.
   switch-offs on the block's own class, never on a container.
 - **A fact value can be a bare text node.** Project's `dd.rd-page-meta` starts with one (`paintPageHead`, app.js
   ~:40013), and a text node takes no margin. So the plan's "every value part takes an 18px top margin" put the project
-  name ON its label in Chrome (implementing run 05, 2026-11-30). What works: `padding-top:18px` on the strip's `dd`,
-  and each control `margin-top:-18px; margin-left:auto`, which centres it on the whole cell.
-  Verify in ~5 s with `--dump-dom`: write `readStyleCss()` to a scratch `style.css`, rewriting font urls to `file://`.
-  Build a page with `.rd > .rd-sheet.rov > dl.rd-kv.rov-strip` and one cell each: Project as a text node, Labels, Group.
-  Read the rects in a `setTimeout`; the value's top must be ≥ the `dt` bottom, and the control middle = the row middle.
+  name ON its label in Chrome (implementing run 05, 2026-11-30). The implementer's replacement, `padding-top:18px` on
+  the strip's `dd` plus `margin-top:-18px; margin-left:auto` on each control, holds ONLY for one-line values (review
+  of run 05 rejected it):
+  - Wrapped chips (6 labels in a 274px cell) push the control onto its own flex line, and the -18px lays it over the
+    last chip line, covering a chip's × button.
+  - Grid rows stretch to the tallest cell, and the `dd`'s one flex line stretches with `align-items:center`, so a short
+    value floats to mid-cell, ~40px under its label. It needs `align-content:flex-start`.
+  - The 1px-gap hairlines on a `--line` ground show a solid grey block under a part-filled last row: `auto-fit` keeps a
+    track that row 1 fills.
+  Probe each cell shape, never only one-line values: write `readStyleCss()` to a scratch `style.css`, rewriting font
+  urls to `file://`, and build `.rd > .rd-glance > .rd-sheet.rov` with a non-empty nav at 1100 and 600px. The cells:
+  Project as a bare text node, Labels with 6 chips, saved Tags, Group with `.rd-group-add.btn-sm.btn-quiet` as the
+  `dd`'s FIRST child (the run 05 probe put a span before it, so `shape-it.css:380` never applied), and 5 cells in total.
+  Read the rects in a `setTimeout` and screenshot. The value's top must be ≥ the `dt` bottom, no control rect may
+  overlap a chip, and the control's middle must equal the row's middle.
 - The group page shares `.rd-sheet`, `.rd-sheet-head`, `.rd-head-acts`, `.rd-route` and a `dl.rd-kv`
   (`run-page-head.mjs:65`, `group-page.mjs:457`, `:586`): every new rule on those hooks needs a run-page-only class.
