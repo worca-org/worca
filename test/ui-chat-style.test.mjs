@@ -240,6 +240,7 @@ test('chat moments: an even stack of ticks that show at rest; the bar is 12, 16,
   has('.chat-moments-stack', 'display:flex', 'flex-direction:column', 'pointer-events:auto');
   has('.chat-moment', 'flex:none', 'width:40px', 'height:12px', 'padding:0', 'border:0', 'background:transparent');
   has('.chat-moment::before', 'width:12px', 'height:2px', 'border-radius:var(--r-xs)', 'background:var(--ink-3)', 'transition:width .12s ease-out');
+  has('.chat-moment:focus-visible', 'outline:2px solid var(--ink)', 'outline-offset:-2px', 'border-radius:var(--r-xs)');   // inset: the view clips at the tick's own edges
   has('.chat-moment[data-near="2"]::before', 'width:16px');
   assert.match(moments, /\n\.chat-moment\[aria-current="true"\]::before,\.chat-moment\[data-near="1"\]::before\{width:22px;\}/);
   assert.match(moments, /\n\.chat-moment\[data-near="0"\]::before,\.chat-moment:focus-visible::before\{width:30px;\}/);

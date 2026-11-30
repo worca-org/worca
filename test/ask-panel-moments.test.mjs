@@ -31,7 +31,7 @@ afterEach(() => { for (const c of opened.splice(0)) { try { c.panel.destroy(); }
 
 const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
 
-async function openMoments({ messages = CHAT(), threadOver = {}, deps = {}, flags = null } = {}) {
+async function openMoments({ messages = CHAT(), threadOver = {}, deps = {}, flags = null, scrollHeight = 1000 } = {}) {
   const thread = { id: TID, title: 'T', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {}, ...threadOver };
   const snap = { thread, messages, attachments: [], runLinks: [], worktrees: [], inFlight: null };
   const ctx = makePanel({ resizeObserver: true, deps, fetchHandler: (url, opts) => {
@@ -41,7 +41,7 @@ async function openMoments({ messages = CHAT(), threadOver = {}, deps = {}, flag
   } });
   opened.push(ctx);
   if (flags) applyFlags(flags, ctx.doc);
-  const geo = { scrollHeight: 1000, top: 0, writes: [], jumps: [] };
+  const geo = { scrollHeight, top: 0, writes: [], jumps: [] };
   const win = ctx.window;
   win.Element.prototype.getBoundingClientRect = function box() {
     if (this.classList.contains('chat-convo')) return rect(100, 50, 1000, 700);
@@ -158,7 +158,7 @@ test('a wheel over the track scrolls the transcript as the reader\'s own scroll'
   const c = await openMoments();
   c.start();
   assert.equal(c.geo.top, 800, 'pinned at the end');
-  c.track().dispatchEvent(new c.window.WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+  c.ticks()[0].dispatchEvent(new c.window.WheelEvent('wheel', { deltaY: -120, bubbles: true }));   // the group lets the pointer through: a wheel lands on a tick
   assert.equal(c.geo.top, 680);
   c.t.dispatchEvent(new c.window.Event('scroll'));
   assert.equal(c.$('.ask-jump').hidden, false, 'unpinned');
@@ -166,6 +166,31 @@ test('a wheel over the track scrolls the transcript as the reader\'s own scroll'
   assert.equal(c.geo.top, 728, 'a line-mode wheel counts 16px a line');
   c.track().dispatchEvent(new c.window.WheelEvent('wheel', { deltaY: -120, ctrlKey: true, bubbles: true }));
   assert.equal(c.geo.top, 728, 'a pinch zoom is not a scroll');
+});
+
+test('a jump that cannot move the view keeps the reader at the latest: no Jump to latest, the chat still follows', async () => {
+  const c = await openMoments({ scrollHeight: 200 });               // the whole chat fits the view
+  assert.equal(c.$('.ask-jump').hidden, true);
+  c.ticks()[0].click();
+  assert.equal(c.geo.jumps.length, 1);
+  assert.equal(c.$('.ask-jump').hidden, true, 'already at the latest: nothing to jump to');
+  c.start();
+  c.geo.scrollHeight = 600;                                         // the reply grows the chat
+  c.geo.writes.length = 0;
+  c.push({ type: 'ask-delta', text: 'more words' });
+  assert.equal(c.geo.top, 400, 'still pinned: the view follows the reply');
+});
+
+test('a jump to a message of the last screenful keeps the pin; one further up leaves the bottom', async () => {
+  const c = await openMoments();
+  const last = c.sent()[1].getBoundingClientRect().top - 102 + c.geo.top;   // the second message's place in the content
+  c.geo.scrollHeight = last + 200;                                  // so it can only land at the very end
+  c.t.scrollTop = c.geo.scrollHeight;
+  c.t.dispatchEvent(new c.window.Event('scroll'));
+  c.ticks()[1].click();
+  assert.equal(c.$('.ask-jump').hidden, true, 'its landing place is the bottom');
+  c.ticks()[0].click();
+  assert.equal(c.$('.ask-jump').hidden, false, 'the first message is a screen away');
 });
 
 test('the dark tick follows the reader\'s scroll', async () => {

@@ -90,6 +90,17 @@ test('momentDescription: the reply\'s first words, as plain text on one line', (
   assert.equal(momentDescription(turn([arow('a1', '```js\nconst a = 1;\n```\n\n- one\n- two')])), 'const a = 1; one two', 'a reply that is only code and a list');
 });
 
+test('momentDescription: a table, a task list and struck text read as plain words', () => {
+  assert.equal(momentDescription(turn([arow('a1', '| Name | Status |\n|---|---|\n| api | ok |\n| web | down |')])), 'Name Status api ok web down');
+  assert.equal(momentDescription(turn([arow('a1', 'Here is the comparison:\n\n| Option | Pros |\n|:---|---:|\n| A | fast |\n\nPick one.')])),
+    'Here is the comparison: Option Pros A fast Pick one.');
+  assert.equal(momentDescription(turn([arow('a1', 'Option | Pros\n--- | ---\nA | fast')])), 'Option Pros A fast', 'a table with no outer pipes');
+  assert.equal(momentDescription(turn([arow('a1', 'Run `ls | wc -l` or a | b.\n\n```sh\ncat x | sort\n```')])), 'Run ls | wc -l or a | b. cat x | sort',
+    'a pipe outside a table is what the line says');
+  assert.equal(momentDescription(turn([arow('a1', '- [ ] one\n- [x] two\n* [X] three')])), 'one two three');
+  assert.equal(momentDescription(turn([arow('a1', 'Use ~~the old~~ the new one.')])), 'Use the old the new one.');
+});
+
 test('momentDescription: cut at 320 characters', () => {
   assert.equal(momentDescription(turn([arow('a1', 'x'.repeat(400))])), 'x'.repeat(320));
 });
@@ -506,6 +517,64 @@ test('a jump holds its moment current for 900ms', () => {
   t.chat.clock = 900;
   t.scrollTo(900);
   assert.equal(t.current(), 3, 'the scroll rules again');
+});
+
+test('a long jump holds its moment past 900ms while the view still closes in on it', () => {
+  const t = rig(steps(40), { scrollHeight: 4200 });
+  t.scrollTo(4000);
+  assert.equal(t.current(), 39);
+  t.ticks()[2].click();                                             // the message at 200: 3800px up
+  for (const [clock, top] of [[400, 3200], [899, 2400], [900, 2300], [1200, 900], [1450, 260]]) {
+    t.chat.clock = clock;
+    t.scrollTo(top);
+    assert.equal(t.current(), 2, `at ${clock}ms the smooth scroll is still on its way`);
+  }
+  t.chat.clock = 1500;
+  t.scrollTo(176);                                                  // arrived: 24px under the top
+  assert.equal(t.current(), 2);
+  t.chat.clock = 1600;
+  t.scrollTo(1000);                                                 // the reader scrolls on
+  assert.equal(t.current(), 10, 'the scroll rules again');
+});
+
+test('a hold past 900ms ends when the reader turns away, and never lasts past 3s', () => {
+  const t = rig(steps(40), { scrollHeight: 4200 });
+  t.scrollTo(4000);
+  t.ticks()[2].click();
+  t.chat.clock = 950;
+  t.scrollTo(2000);
+  assert.equal(t.current(), 2);
+  t.chat.clock = 1000;
+  t.scrollTo(2600);                                                 // away from the message
+  assert.equal(t.current(), 26, 'released at once');
+  t.ticks()[2].click();
+  t.chat.clock = 1000 + 2999;
+  t.scrollTo(2000);
+  assert.equal(t.current(), 2);
+  t.chat.clock = 1000 + 3000;
+  t.scrollTo(1900);                                                 // still closing in, but the cap is the cap
+  assert.equal(t.current(), 19);
+});
+
+test('a focused tick removed mid-repaint throws nothing (Chrome fires focusout as it removes it)', () => {
+  const t = rig();
+  const errors = [];
+  t.window.addEventListener('error', (e) => { errors.push(String(e.error || e.message)); e.preventDefault(); });
+  const tick = t.ticks()[1];
+  tick.focus();
+  const remove = tick.remove.bind(tick);
+  tick.remove = () => { tick.dispatchEvent(new t.window.FocusEvent('focusout', { bubbles: true })); remove(); };
+  const other = (i) => {                                            // another chat: every row is new
+    const el = t.column.appendChild(t.doc.createElement('div'));
+    el.getBoundingClientRect = () => rect(220, 102 + i * 300, 760, 20);
+    t.rowEls.set(`n${i}`, el);
+    return { id: `n${i}`, role: 'user', text: `other ${i}`, blocks: [], status: null };
+  };
+  t.rows.splice(0, t.rows.length, other(0), other(1), other(2));
+  t.repaint();
+  assert.deepEqual(errors, []);
+  assert.deepEqual(t.names(), ['other 0', 'other 1', 'other 2']);
+  assert.equal(t.track.cardOpen(), false);
 });
 
 test('pointing at a tick grows its neighbours and opens the card', () => {

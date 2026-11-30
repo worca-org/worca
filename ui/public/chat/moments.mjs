@@ -64,6 +64,26 @@ function errorWords(row) {
   return firstLine(notice && notice.text) || firstLine(row.errorMessage) || 'This turn ended with an error.';
 }
 
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+/** `text` with its tables as words: the rule row under a table's head goes, and the cells of the head and of the rows
+ *  under it lose their pipes. A pipe anywhere else is what the line says. (plainText knows no table.) */
+function withoutTableMarks(text) {
+  const lines = text.split('\n');
+  const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim()).filter(Boolean).join(' ');
+  const out = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const rule = i > 0 && lines[i].includes('|') && lines[i - 1].includes('|') && TABLE_RULE.test(lines[i]);
+    if (!rule) { out.push(lines[i]); continue; }
+    out[out.length - 1] = cells(lines[i - 1]);
+    while (i + 1 < lines.length && lines[i + 1].trim() && lines[i + 1].includes('|')) { i += 1; out.push(cells(lines[i])); }
+  }
+  return out.join('\n');
+}
+/** A reply's start as plain words on one line: plainText's marks, and the three it leaves (a table, a task box,
+ *  struck text). */
+const plainWords = (raw) => plainText(withoutTableMarks(raw)).replace(/^\s*\[[ xX]\]\s+/gm, '').replace(/~~(?=\S)(.+?)(?<=\S)~~/g, '$1')
+  .replace(/\s+/g, ' ').trim();
+
 /** A moment's description: the first reply of the turn that has text (the live text for the row being streamed), as
  *  plain text on one line, cut at 320 characters. With no reply text: "Working…" while the turn runs, a failed reply's
  *  error words, "Stopped.", or ''. `live`: the model's live row ({ messageId, text }) or null; `busy`: a turn is in
@@ -72,7 +92,7 @@ export function momentDescription(turn, { live = null, busy = false, last = fals
   const replies = turn.rows.filter((r) => r && r.role === 'assistant');
   for (const row of replies) {
     const raw = (live && live.messageId === row.id && live.text) || row.text;
-    const text = typeof raw === 'string' ? plainText(raw.slice(0, READ_MAX)).replace(/\s+/g, ' ').trim() : '';
+    const text = typeof raw === 'string' ? plainWords(raw.slice(0, READ_MAX)) : '';
     if (text) return text.slice(0, DESCRIPTION_MAX);
   }
   if ((live && turn.rows.some((r) => r && r.id === live.messageId)) || (last && busy)) return 'Working…';
@@ -180,7 +200,8 @@ export function stepTarget(offsets, { mid, top, bottom, dir, last }) {
 }
 
 const LEAD = 80;               // px under the top of the view: the line that says which moment is being read
-const HOLD_MS = 900;           // a jumped moment stays current this long, so a smooth scroll walks no tick
+const HOLD_MS = 900;           // a jumped moment stays current this long, so a smooth scroll walks no tick on its way
+const HOLD_MAX_MS = 3000;      // and past it only while the view still closes in on the message (a long jump), never past this
 const PITCH = 12;              // px from one tick to the next (the stylesheet's tick height)
 const CARD_LEFT = 46;          // px from the track's left edge to the card
 const same = (a, b) => !!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]);
@@ -223,7 +244,7 @@ export function mountMomentTrack({ doc, win, host, scroller, column, dock, rows,
   let openKey = null;          // the moment the card shows
   let openSeen = null;         // what that card was built from (seenOf)
   let lastKey = null;          // the moment of the previous jump
-  let held = null;             // { key, until }: the jumped moment, current until then
+  let held = null;             // { key, until, far, gap }: the jumped moment, current while the jump's scroll runs
   let hovering = false;        // the pointer is over the stack: the shift holds still
   let armed = false;
   let dead = false;
@@ -327,7 +348,13 @@ export function mountMomentTrack({ doc, win, host, scroller, column, dock, rows,
     if (dead || el.hidden) return;
     let at = -1;
     if (held) {
-      at = now() < held.until ? indexOf(held.key) : -1;
+      at = indexOf(held.key);
+      if (at >= 0) {
+        const t = now();
+        const gap = Math.abs(offsets[at] - scroller.scrollTop);
+        if (t >= held.until && !(t < held.far && gap < held.gap)) at = -1;   // its time is up and the view no longer closes in
+        held.gap = gap;
+      }
       if (at < 0) held = null;
     }
     if (at < 0) at = currentMoment(offsets, { scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight, scrollHeight: scroller.scrollHeight, lead: LEAD });
@@ -335,6 +362,7 @@ export function mountMomentTrack({ doc, win, host, scroller, column, dock, rows,
     const stop = focused >= 0 ? focused : at;
     turns.forEach((t, i) => {
       const n = nodes.get(t.key);
+      if (!n) return;                                  // mid-repaint: a focused tick's removal fires focusout before the new ticks exist
       flag(n, 'aria-current', i === at ? 'true' : null);
       if (n.tabIndex !== (i === stop ? 0 : -1)) n.tabIndex = i === stop ? 0 : -1;
     });
@@ -408,7 +436,7 @@ export function mountMomentTrack({ doc, win, host, scroller, column, dock, rows,
 
   function jump(i) {
     lastKey = turns[i].key;
-    held = { key: lastKey, until: now() + HOLD_MS };
+    held = { key: lastKey, until: now() + HOLD_MS, far: now() + HOLD_MAX_MS, gap: Infinity };
     reveal(els[i]);
     paintCurrent();
   }

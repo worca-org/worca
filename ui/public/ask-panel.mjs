@@ -8852,15 +8852,21 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     st.momentHit.el.classList.remove('chat-moment-hit');
     st.momentHit = null;
   }
-  /** A jump to the message in `row`: the reader leaves the bottom (so a stream cannot pull them back) and the row lands
-   *  24px under the top of the view (its scroll-margin-top). Its bubble takes the focus and a ring; a message with no
-   *  bubble (only a quote) takes them on the row. */
+  /** A jump to the message in `row`: it lands 24px under the top of the view (its scroll-margin-top), and the reader
+   *  leaves the bottom, so a stream cannot pull them back. Where it lands decides that: a message of the last screenful,
+   *  or a chat that fits the view, can only land at the bottom, so the reader stays at the latest (no scroll would come
+   *  to pin them again). Its bubble takes the focus and a ring; a message with no bubble (only a quote) takes them on
+   *  the row. */
   function revealMoment(row) {
-    st.pinned = false;
+    const t = el.transcript;
+    const max = Math.max(0, t.scrollHeight - t.clientHeight);
+    const margin = parseFloat(win.getComputedStyle(row).scrollMarginTop) || 0;
+    const to = Math.min(max, Math.max(0, row.getBoundingClientRect().top - t.getBoundingClientRect().top + t.scrollTop - margin));
+    st.pinned = max - to < 24;                       // updatePinFromScroll's "at the bottom"
     st.pinWrite = null;
     st.restoreTop = null;
     noteScrollIntent();                              // the scroll is the reader's own
-    if (el.jump) el.jump.hidden = false;
+    if (el.jump) el.jump.hidden = st.pinned;
     const target = row.querySelector(':scope > .ask-user-bubble') || row;
     if (!target.hasAttribute('tabindex') && target.tabIndex < 0) target.setAttribute('tabindex', '-1');
     target.focus({ preventScroll: true });

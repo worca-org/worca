@@ -779,8 +779,9 @@ is never under 22px. The width changes over .12s, with no transition under reduc
 Amber and red win over the other two. Colour is never the only signal: a tick's name is the message on one line, then
 ", Waiting for you" or ", Failed" when it is amber or red. The current moment (`aria-current="true"`) is the last one
 whose message top is at or above a line 80px under the top of the view, and the last moment at the end of the chat.
-After a jump the jumped moment stays current for 900ms, so a smooth scroll does not walk the dark tick through every
-moment on the way.
+After a jump the jumped moment stays current for 900ms, and past that while the view still closes in on it (3s at
+most), so a smooth scroll does not walk the dark tick through every moment on the way. A focused tick wears the
+app's focus ring, inset (`outline-offset:-2px`): the view clips at the tick's own edges.
 Hover or focus shows one card beside the tick: the `.pp-pop` chrome (`.chat-moment-card`, `role="tooltip"`, no pointer
 events), 320px wide, 46px right of the track's left edge, centred on its tick and kept 8px inside the window,
 `display:none` at rest. It is a child of `.chat-moments`, not of the view or the stack: `.pp-pop` is `position:fixed`,
@@ -796,7 +797,8 @@ card closes when the pointer leaves the track or focus leaves it, and Escape clo
 A jump (a click, Enter, `[` or `]`) lands the message 24px under the top of the view (smooth; at once under reduced
 motion), moves focus to its bubble and rings it (`.chat-moment-hit`, a 2px `--ink-3` ring that fades and is gone after
 1.4s, one at a time; under reduced motion it does not fade). A message with no bubble takes the focus and the ring on
-its row. It also unpins the reader from the bottom, so a stream does not pull them back, and Jump to latest shows. `[`
+its row. It also unpins the reader from the bottom, so a stream does not pull them back, and Jump to latest shows;
+a message that can only land at the bottom (the last screenful, a chat that fits the view) leaves the reader pinned. `[`
 and `]` jump to the previous and next moment outside text fields; the track is one tab stop (the current tick, or the
 focused one), and the up and down arrows move between its ticks.
 The track is hidden with fewer than 2 moments, in a window 760px wide or less, when the text column starts less than

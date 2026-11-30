@@ -14,6 +14,8 @@
 /* A tick: a 40x12px button holding a 2px bar. Later rules win: the current tick is never under 22px, and amber and
    red outrank the dark of the current or pointed tick. */
 .chat-moment{flex:none;display:flex;align-items:center;width:40px;height:12px;padding:0;border:0;background:transparent;cursor:pointer;}
+/* The app's focus ring, inset: the view clips at the tick's own edges. */
+.chat-moment:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;border-radius:var(--r-xs);}
 .chat-moment::before{content:"";display:block;width:12px;height:2px;border-radius:var(--r-xs);background:var(--ink-3);transition:width .12s ease-out;}
 .chat-moment[data-near="2"]::before{width:16px;}
 .chat-moment[aria-current="true"]::before,.chat-moment[data-near="1"]::before{width:22px;}
