@@ -1,0 +1,435 @@
+// test/shape-decision-rows.test.mjs — Shaper slice 4 (D1-D6, D8): the pure model of a marked feature's Decisions tab
+// (src/shared/shape/decision-rows.mjs): its lead and waiting sentence, the two groups, one plain sentence per decision,
+// the fold of plans approved without changes, what stays off the tab, the row order and the older entries.
+// The module is imported inside each test, so each behaviour fails on its own until it exists.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { reqChangeLogText } from '../src/shared/shape/req-change.mjs';
+
+const load = () => import('../src/shared/shape/decision-rows.mjs');
+
+const LEAD = 'Every choice made while this feature was built. Nothing here needs you.';
+const R_ID = /R-[a-z]+-\d+/;
+const SLICES = [
+  { index: 1, title: 'Store tags', goal: 'Tags are stored', pipelineId: 'p1' },
+  { index: 2, title: 'Email service and queue', goal: 'Emails are queued', pipelineId: 'p2' },
+  { index: 3, title: 'Retry logic', goal: 'Retry failed sends', pipelineId: 'p3' },
+];
+const BALANCED = { position: 'balanced', chosenBy: 'default', worcaPick: 'balanced' };
+const STORY = { line: 'Story: 3 parts, 1 changed by you, 1 open', detail: ['What it does: A weekly digest. · by Refiner'] };
+/** The feature view as the page holds it: history is the record, care and story come with the small-runs ledger. */
+const view = ({ history = [], story = null, careLine = "Effort: Balanced · Worca's pick", care = BALANCED, owned = [], ...over } = {}) => ({
+  id: 'f1', title: 'Billing', status: 'active', total: 3, done: 0, slices: SLICES, care, log: [], history,
+  ship: { ready: false, mode: null, smallRuns: { owned, confirmed: [], care: { line: careLine }, ...(story ? { story } : {}) } },
+  ...over,
+});
+const NO_WAIT = Object.freeze({ stops: [], question: null, ship: false });
+const ctx = ({ titles = null, waiting = {}, ...over } = {}) => ({
+  plain: false,
+  runTitleOf: (n) => (titles || Object.fromEntries(SLICES.map((s) => [s.index, s.title])))[n] || '',
+  runHref: (n) => `#history/acme/p${n}`,
+  // The page's clock: an unreadable time would show as 99:99.
+  timeOf: (at) => (Number.isNaN(Date.parse(at)) ? '99:99' : String(at).slice(11, 16)),
+  waiting: { ...NO_WAIT, ...waiting },
+  ...over,
+});
+const model = async (f, c = ctx()) => (await load()).decisionTabModel(f, c);
+
+const T = (hm) => `2026-11-28T${hm}:00.000Z`;
+/** A recorded entry of featureView's `history` (kind, by, at, source). */
+const rec = (key, source, text, over = {}) => ({ key, run: 1, at: T('10:00'), kind: 'decision', by: 'you', source, text, ...over });
+/** An older entry: no readable record, so no kind, who or time. */
+const old = (key, text, over = {}) => ({ key, run: 1, text, ...over });
+const PLAN = (key, rounds, over = {}) => rec(key, 'plan', 'Plan approval **approve** by ann.', { rounds, facts: { decision: 'approve' }, ...over });
+/** A requirement stop answered "keep", with the facts the engine writes: the keep answer is an approval of the plan. */
+const KEEP = (key, over = {}, facts = {}) => rec(key, 'stop', 'Run 3: keep · decided by you', { run: 3, facts: { option: 'keep', short: 'keep',
+  ask: 'concern', plan: 'approve', reason: 'requirement', ids: ['R-ux-4'], text: 'The 30-second timeout', ...facts }, ...over });
+
+const linesOf = (m) => m.groups.flatMap((g) => g.lines);
+const allOf = (m) => [...linesOf(m), ...(m.fold ? m.fold.lines : [])];
+const lineOf = (m, key) => allOf(m).find((l) => l.key === key);
+const groupOf = (m, by) => m.groups.find((g) => g.by === by);
+const keysOf = (m, by) => (groupOf(m, by)?.lines || []).map((l) => l.key);
+/** The keys of the rows drawn from history (the Start and Story rows aside). */
+const historyKeys = (m) => linesOf(m).map((l) => l.key).filter((k) => k !== 'care' && k !== 'story');
+
+test('words: the lead, the two group heads, the Away tip and the closed list of decision sources', async () => {
+  const D = await load();
+  assert.equal(D.WAITING_LEAD, LEAD);
+  assert.deepEqual({ ...D.GROUP_HEADS }, { worca: 'Decided for you by Worca', you: 'Decided by you' });
+  assert.equal(D.AWAY_HEAD_TIP, 'Includes the answers Away mode gave');
+  assert.deepEqual([...D.DECISION_SOURCES].sort(), ['attached', 'care', 'change', 'clarify', 'concern', 'gate', 'not-now', 'note', 'outline',
+    'plan', 'prototype', 'recovery', 'requirement-picks', 'requirements', 'settled', 'stop', 'verifier', 'workflow']);
+  const m = await model(view());
+  assert.equal(m.lead, LEAD);
+  assert.equal(m.waiting, null, 'nothing waits: no second sentence');
+});
+
+test('no model without the small-runs ledger', async () => {
+  const D = await load();
+  assert.equal(D.decisionTabModel({ id: 'f1', ship: { ready: false, mode: null } }, ctx()), null);
+  assert.equal(D.decisionTabModel({ id: 'f1' }, ctx()), null);
+});
+
+test('R-arch-6: the model is pure: a frozen view reads the same twice', async () => {
+  const D = await load();
+  const freeze = (x) => { if (x && typeof x === 'object') { Object.values(x).forEach(freeze); Object.freeze(x); } return x; };
+  const f = freeze(view({ story: STORY, history: [PLAN('b', 1, { at: T('11:00') }), KEEP('a', { at: T('09:00') }), PLAN('c', 0)] }));
+  const c = ctx();
+  assert.deepEqual(D.decisionTabModel(f, c), D.decisionTabModel(f, c));
+});
+
+test('R-arch-11: the module imports only shared modules', async () => {
+  await load();
+  const src = readFileSync(new URL('../src/shared/shape/decision-rows.mjs', import.meta.url), 'utf8');
+  const from = [...src.matchAll(/\bfrom\s+['"]([^'"]+)['"]|\bimport\s*\(?\s*['"]([^'"]+)['"]/g)].map((x) => x[1] || x[2]);
+  assert.ok(from.length > 0);
+  for (const spec of from) assert.match(spec, /^(\.\/|\.\.\/(?!\.\.\/))(?!.*\b(ui|core)\/)/, spec);
+});
+
+test('partition: 12 mixed entries give rows plus fold lines, each decision exactly once, and each head counts its rows', async () => {
+  const history = [
+    rec('care-1', 'care', "Effort **balanced** · Worca's pick **balanced** by ann."),
+    rec('e-2', 'clarify', 'Clarify: questions answered.', { facts: { answers: 3 } }),
+    rec('e-3', 'outline', 'Slice outline **approve** (round 1) by ann.', { facts: { decision: 'approve' } }),
+    PLAN('e-4', 0, { by: 'worca', run: 2 }),
+    PLAN('e-5', 2, { run: 3 }),
+    KEEP('e-6'),
+    rec('e-7', 'settled', 'Review loop ran out with 2 minor issue(s): accepted · settled by the agents.', { by: 'worca', facts: { settled: 'gate' } }),
+    rec('e-8', 'not-now', 'Chat: Ship card · not now', { run: null, facts: { card: 'ship' } }),
+    rec('e-9', 'base', 'Base `dev` moved: merged into `worca/c-2` (3 commits).', { by: 'worca', kind: 'event' }),
+    rec('e-10', 'asked', 'Run 2: stopped to ask', { by: 'worca', kind: 'event' }),
+    { key: 'change-1', run: 2, at: T('10:30'), kind: 'decision', by: 'you', source: 'change', text: 'R-po-3 changed · run 2 plans from the new text' },
+    old('e-12', 'Gate **another** by ann.'),
+  ];
+  const m = await model(view({ history }));
+  const keys = allOf(m).map((l) => l.key);
+  assert.deepEqual([...keys].sort(), ['care', 'change-1', 'e-12', 'e-2', 'e-3', 'e-4', 'e-5', 'e-6', 'e-7', 'e-8'], 'the care entry is the Start row');
+  assert.equal(new Set(keys).size, keys.length, 'no key twice');
+  assert.deepEqual(m.fold.lines.map((l) => l.key), ['e-4']);
+  for (const g of m.groups) assert.equal(g.count, g.lines.length, g.by);
+});
+
+test('groups: Away mode and Worca land in Worca\'s group, first; the person in "Decided by you"; an empty group is absent', async () => {
+  const history = [
+    PLAN('mine', 1, { by: 'you' }),
+    rec('away', 'gate', 'Gate **another** by night-mode.', { by: 'away', facts: { decision: 'another' } }),
+    rec('auto', 'settled', 'Chat notes went to the Planner with the plan: approved · settled by the agents.', { by: 'worca', facts: { settled: 'notes' } }),
+  ];
+  const m = await model(view({ history }));
+  assert.deepEqual(m.groups.map((g) => [g.by, g.head, g.count, g.tip]), [
+    ['worca', 'Decided for you by Worca', 2, 'Includes the answers Away mode gave'],
+    ['you', 'Decided by you', 2, null],
+  ]);
+  assert.deepEqual(keysOf(m, 'worca'), ['away', 'auto']);
+  assert.deepEqual(keysOf(m, 'you'), ['care', 'mine']);
+  assert.equal(lineOf(m, 'away').srText, ' · by Away mode');
+  assert.equal(lineOf(m, 'auto').srText, null);
+  assert.equal(lineOf(m, 'mine').srText, null);
+  const onlyYou = await model(view({ history: [PLAN('mine', 1)] }));
+  assert.deepEqual(onlyYou.groups.map((g) => g.by), ['you'], 'no empty Worca group');
+  const onlyWorca = await model(view({ history: [rec('c', 'care', "Effort **balanced** · Worca's pick **balanced**.", { by: 'worca' })] }));
+  assert.deepEqual(onlyWorca.groups.map((g) => g.by), ['worca'], 'no empty "Decided by you" group');
+});
+
+test('tip: the sentence, who decided, and the time of the answer', async () => {
+  const history = [PLAN('y', 1, { at: T('10:20') }), PLAN('w', 1, { by: 'worca', at: T('10:21') }), PLAN('a', 1, { by: 'away', at: T('10:22') })];
+  const m = await model(view({ history }));
+  const s = 'The plan was approved after 1 round of changes';
+  assert.deepEqual(['y', 'w', 'a'].map((k) => lineOf(m, k).tip), [`${s} · by you · 10:20`, `${s} · by Worca · 10:21`, `${s} · by Away mode · 10:22`]);
+  for (const k of ['y', 'w', 'a']) assert.equal(lineOf(m, k).text, s, 'who decided never appears in a sentence');
+});
+
+test('rows: each names its run with the run\'s page, or "the whole feature"', async () => {
+  const history = [PLAN('r2', 1, { run: 2 }), rec('n', 'not-now', 'Chat: Ship card · not now', { run: null, facts: { card: 'ship' } })];
+  const m = await model(view({ history }));
+  assert.deepEqual([lineOf(m, 'r2').run, lineOf(m, 'r2').runLabel, lineOf(m, 'r2').href], [2, 'Run 2 · Email service and queue', '#history/acme/p2']);
+  assert.deepEqual([lineOf(m, 'n').runLabel, lineOf(m, 'n').href], ['the whole feature', null]);
+  const noPage = await model(view({ history }), ctx({ runHref: () => null }));
+  assert.deepEqual([lineOf(noPage, 'r2').runLabel, lineOf(noPage, 'r2').href], ['Run 2 · Email service and queue', null]);
+});
+
+test('events stay off: no event, no older Prototype or base line, no unreadable line and no plan re-plan draws a row', async () => {
+  const ev = (key, source, text, over = {}) => rec(key, source, text, { kind: 'event', by: 'worca', ...over });
+  const history = [
+    ev('built', 'prototype', "Prototype built by Design's agents · 2 screens · $2.80."),
+    ev('asked', 'asked', 'Run 2: stopped to ask'),
+    ev('copy', 'care-copy', "Effort **balanced** · Worca's pick **balanced**."),
+    ev('base', 'base', 'Base `dev` moved: merged into `worca/c-2` (3 commits).'),
+    old('old-proto', 'Prototype confirmed by you'),
+    old('old-base', 'Base `dev` moved: merged into `worca/c-2` (3 commits).'),
+    old('old-text', 'Paused.'),
+    rec('revise', 'plan', 'Plan approval **revise** by ann.', { facts: { decision: 'revise' } }),
+    rec('stop-revise', 'stop', 'Run 2: re-plan · decided by you', { run: 2, facts: { option: 'revise', short: 're-plan', ask: 'plan', plan: 'revise', reason: 'check', ids: [] } }),
+    old('old-revise', 'Run 2: re-plan · decided by you', { run: 2 }),
+    old('old-plan-revise', 'Plan approval **revise** by ann.'),
+  ];
+  const m = await model(view({ history }));
+  assert.deepEqual(allOf(m).map((l) => l.key), ['care'], 'only the Start row');
+});
+
+test('every choice: a Prototype answer, a Not now, a workflow proposal answer and a recovery answer are one row each', async () => {
+  const history = [
+    rec('p', 'prototype', 'Prototype **confirm** (built) by ann.', { facts: { decision: 'confirm', moment: 'built' } }),
+    rec('n', 'not-now', 'Chat: Ship card · not now', { run: null, facts: { card: 'ship' } }),
+    rec('w', 'workflow', 'Workflow proposal **declined** by ann.', { facts: { decision: 'decline' } }),
+    rec('r', 'recovery', 'Recovery decision **retry** by ann.', { facts: { decision: 'retry' } }),
+  ];
+  const m = await model(view({ history }));
+  assert.deepEqual(historyKeys(m), ['p', 'n', 'w', 'r']);
+  assert.deepEqual(['p', 'n', 'w', 'r'].map((k) => lineOf(m, k).text), ['The prototype was confirmed', 'Not now was chosen on the Ship card',
+    'The proposed workflow was declined', 'The failed step was tried again']);
+  assert.equal(lineOf(m, 'p').runLabel, 'the whole feature', 'the prototype is the feature\'s, whatever run asked');
+});
+
+test('the closed sentence table: one plain sentence for every other decision', async () => {
+  const d = (decision) => ({ facts: { decision } });
+  const cases = [
+    [rec('requirements', 'requirements', 'Requirements approval **approve** by ann.', d('approve')), 'The requirements were agreed'],
+    [rec('attached', 'attached', 'Attached requirements **agreed** by ann.', d('approve')), 'The attached requirements were agreed'],
+    [rec('split', 'outline', 'Slice outline **approve** (round 1) by ann.', d('approve')), 'The work is split into 3 runs'],
+    [rec('kept2', 'outline', 'Slice outline **approve** (round 1 · 2 objections kept) by ann.', d('approve')), 'The work is split into 3 runs; 2 objections kept'],
+    [rec('kept1', 'outline', 'Slice outline **approve** (round 1 · 1 objection kept) by ann.', d('approve')), 'The work is split into 3 runs; 1 objection kept'],
+    [rec('flat', 'outline', 'Slice outline **flat** (round 1) by ann.', d('flat')), 'The work is planned as one run'],
+    [PLAN('rounds1', 1), 'The plan was approved after 1 round of changes'],
+    [PLAN('rounds2', 2), 'The plan was approved after 2 rounds of changes'],
+    [rec('concern', 'concern', 'Plan concern **overridden** by night-mode.', { by: 'away', ...d('approve') }), 'The plan was kept as written; please check it'],
+    [rec('another', 'gate', 'Gate **another** by ann.', d('another')), 'Another review cycle was started'],
+    [rec('accept', 'gate', 'Gate **continue** by ann.', d('continue')), 'The review was accepted as it is'],
+    [rec('s-gate', 'settled', 'Review loop ran out with 2 minor issue(s): accepted · settled by the agents.', { by: 'worca', facts: { settled: 'gate' } }),
+      'The review\'s last minor issues were accepted'],
+    [rec('s-notes', 'settled', 'Chat notes went to the Planner with the plan: approved · settled by the agents.', { by: 'worca', facts: { settled: 'notes' } }),
+      'Your chat notes went to the Planner with the plan'],
+    [rec('s-concern', 'settled', "The Implementer's plan concern went back to the Planner: re-planned · settled by the agents.", { by: 'worca', facts: { settled: 'concern' } }),
+      'The Implementer\'s concern went back to the Planner'],
+    [rec('v-person', 'verifier', 'Verifier: 1 fix run · 1 ships with a gap · decided by you', { run: null, facts: { round: 1 } }),
+      'The Verifier\'s gaps were answered in round 1: 1 fix run, 1 ships with a gap'],
+    [rec('note', 'note', 'Note 1 → Follow-up · decided by you', { run: null }), 'Note 1 → Follow-up'],
+    [rec('change', 'change', 'R-po-3 changed · run 9 added: a small change run', { run: 2 }), 'R-po-3 changed · run 9 added: a small change run'],
+    [rec('picks', 'requirement-picks', 'Requirement picks **D-1** a, **D-2** b by ann.', { facts: { count: 2 } }), 'Requirement picks D-1 a, D-2 b'],
+    [rec('proto-skip', 'prototype', 'Prototype **skip** (step) by ann.', d('skip')), 'The prototype was skipped'],
+    [rec('proto-keep', 'prototype', 'Prototype **keep** (remark) by ann.', d('keep')), 'The prototype question was answered'],
+    ...[['ship', 'Ship card'], ['changes', 'Changes card'], ['route', 'Route card'], ['req-change', 'Requirement change card']]
+      .map(([card, words]) => [rec(`nn-${card}`, 'not-now', `Chat: ${words} · not now`, { facts: { card } }), `Not now was chosen on the ${words}`]),
+    [rec('nn-unknown', 'not-now', 'Chat: something · not now', { facts: { card: 'other' } }), 'Not now was chosen on a card'],
+    [rec('wf-yes', 'workflow', 'Workflow proposal **accept** by ann.', d('accept')), 'The proposed workflow was accepted'],
+    [rec('wf-else', 'workflow', 'Workflow proposal **answered** by ann.', d('answered')), 'The workflow proposal was answered'],
+    [rec('rc-giveup', 'recovery', 'Recovery decision **giveup** by ann.', d('giveup')), 'The run was given up after a failed step'],
+    [rec('rc-abort', 'recovery', 'Recovery decision **abort** by ann.', d('abort')), 'The run was given up after a failed step'],
+    [rec('rc-pause', 'recovery', 'Recovery decision **pause** by ann.', d('pause')), 'The run was paused after a failed step'],
+    [rec('rc-else', 'recovery', 'Recovery decision **answered** by ann.', d('answered')), 'The run\'s recovery question was answered'],
+  ];
+  const m = await model(view({ history: cases.map(([e]) => e) }));
+  assert.deepEqual(cases.map(([e]) => [e.key, lineOf(m, e.key)?.text]), cases.map(([e, text]) => [e.key, text]));
+});
+
+test('a Verifier answer without a stored round names no round', async () => {
+  const m = await model(view({ history: [rec('v', 'verifier', 'Verifier: 1 ships with a gap · decided by you', { run: null })] }));
+  assert.match(lineOf(m, 'v').text, /^The Verifier's gaps were answered.*: 1 ships with a gap$/);
+  assert.doesNotMatch(lineOf(m, 'v').text, /round/);
+});
+
+test('Show: the clarify row borrows the log\'s answers, a split lists its runs, an approved plan shows the run\'s goal', async () => {
+  const detail = ['Which database? → Postgres', 'Where? → —'];
+  const history = [
+    rec('c', 'clarify', 'Clarify: questions answered.', { facts: { answers: 1 } }),
+    rec('o', 'outline', 'Slice outline **approve** (round 1) by ann.', { facts: { decision: 'approve' } }),
+    PLAN('p', 1, { run: 3 }),
+    KEEP('k'),
+  ];
+  const m = await model(view({ history, log: [{ key: 'clarify', run: null, text: 'Clarify · 1 answer', detail }] }));
+  assert.deepEqual(lineOf(m, 'c').detail, detail);
+  assert.deepEqual(lineOf(m, 'o').detail, ['Run 1 · Store tags', 'Run 2 · Email service and queue', 'Run 3 · Retry logic']);
+  assert.ok(lineOf(m, 'p').detail.includes('Goal: Retry failed sends'), JSON.stringify(lineOf(m, 'p').detail));
+  assert.deepEqual(lineOf(m, 'k').detail, [], 'a stop row has nothing to unfold');
+});
+
+test('fold: plans approved without changes draw no row; one closed list holds them, whoever approved', async () => {
+  const two = await model(view({ history: [PLAN('a', 0, { by: 'worca' }), PLAN('b', 0, { by: 'away', run: 2, at: T('10:30') })] }));
+  assert.deepEqual(historyKeys(two), []);
+  assert.deepEqual([two.fold.count, two.fold.text], [2, '2 plans approved without changes']);
+  assert.deepEqual(two.fold.lines.map((l) => [l.key, l.text]), [['a', 'The plan was approved without changes'], ['b', 'The plan was approved without changes']]);
+  assert.match(two.fold.lines[1].tip, /by Away mode · 10:30$/);
+  assert.match(two.fold.lines[0].tip, /by Worca · 10:00$/);
+  const one = await model(view({ history: [PLAN('a', 0)] }));
+  assert.deepEqual([one.fold.count, one.fold.text], [1, '1 plan approved without changes']);
+  const older = await model(view({ history: [old('o', 'Plan approval **approve** by ann.', { rounds: 0 })] }));
+  assert.deepEqual([historyKeys(older), older.fold.lines.map((l) => l.key)], [[], ['o']], 'an older approval line too');
+  assert.equal((await model(view({ history: [PLAN('c', 1)] }))).fold, null, 'no fold without one');
+});
+
+test('fold: an Away concern override and a stop\'s "approved as is" stay rows', async () => {
+  const history = [
+    rec('override', 'concern', 'Plan concern **overridden** by night-mode.', { by: 'away', facts: { decision: 'approve' } }),
+    rec('as-is', 'stop', 'Run 2: approved as is · decided by you', { run: 2, rounds: 0,
+      facts: { option: 'approve', short: 'approved as is', ask: 'plan', plan: 'approve', reason: 'check', ids: [] } }),
+  ];
+  const m = await model(view({ history }));
+  assert.equal(m.fold, null);
+  assert.equal(lineOf(m, 'override').text, 'The plan was kept as written; please check it');
+  assert.equal(lineOf(m, 'as-is').text, 'The plan was approved as written');
+});
+
+test('clarify: the number of questions answered, in the person\'s group or Worca\'s', async () => {
+  for (const [by, group] of [['you', 'you'], ['away', 'worca']]) {
+    for (const [answers, text] of [[3, '3 questions were answered'], [1, '1 question was answered'], [0, 'No question was answered']]) {
+      const m = await model(view({ history: [rec('c', 'clarify', 'Clarify: questions answered.', { by, facts: { answers } })] }));
+      assert.equal(lineOf(m, 'c')?.text, text, `${by} ${answers}`);
+      assert.ok(keysOf(m, group).includes('c'), `${by} ${answers}`);
+    }
+  }
+});
+
+test('the Start row: the Effort sentence, the whole feature, no Show, in the group of whoever chose', async () => {
+  const D = await load();
+  const thorough = { position: 'thorough', chosenBy: 'person', worcaPick: 'balanced' };
+  assert.equal(D.careSentence(BALANCED, 'Effort'), 'Effort is Balanced, as Worca suggested');
+  assert.equal(D.careSentence(thorough, 'Effort'), 'Effort is Thorough; Worca suggested Balanced');
+  assert.equal(D.careSentence(BALANCED, 'Care'), 'Care is Balanced, as Worca suggested');
+  const you = await model(view());
+  const row = lineOf(you, 'care');
+  assert.deepEqual([row.fact, row.text, row.runLabel, row.href, row.detail], ['care', 'Effort is Balanced, as Worca suggested', 'the whole feature', null, []]);
+  assert.deepEqual(keysOf(you, 'you'), ['care'], 'with no care entry in history, the person\'s group');
+  const care = await model(view({ care: thorough, careLine: 'Care: Thorough · your choice · Worca recommended Balanced' }));
+  assert.equal(lineOf(care, 'care').text, 'Care is Thorough; Worca suggested Balanced');
+  const away = await model(view({ history: [rec('c', 'care', "Effort **balanced** · Worca's pick **balanced** by night-mode.", { by: 'away' })] }));
+  assert.deepEqual(keysOf(away, 'worca'), ['care']);
+  assert.equal(linesOf(away).length, 1, 'once');
+});
+
+test('start and story: the Story row follows the Start row in the same group', async () => {
+  for (const by of ['you', 'worca']) {
+    const history = [rec('c', 'care', "Effort **balanced** · Worca's pick **balanced**.", { by }), PLAN('p', 1, { by, at: T('08:00') })];
+    const m = await model(view({ story: STORY, history }));
+    assert.deepEqual(keysOf(m, by), ['care', 'story', 'p'], by);
+    const story = lineOf(m, 'story');
+    assert.deepEqual([story.fact, story.text, story.runLabel, story.detail], ['story', STORY.line, 'the whole feature', STORY.detail]);
+  }
+});
+
+test('time order: Start, Story, the untimed rows in source order, then the timed rows oldest first, ties in source order', async () => {
+  const history = [
+    KEEP('a', { run: 3, at: T('10:05') }),
+    old('d', 'Gate **another** by ann.'),
+    PLAN('b', 1, { run: 1, at: T('10:20') }),
+    PLAN('x', 1, { at: 'garbage' }),
+    { key: 'c', run: 2, at: T('09:50'), kind: 'decision', by: 'you', source: 'change', text: 'R-po-3 changed · run 2 plans from the new text' },
+    old('e', 'Gate **continue** by ann.'),
+    PLAN('f', 1, { run: 2, at: T('10:05') }),
+  ];
+  const m = await model(view({ story: STORY, history }));
+  assert.deepEqual(keysOf(m, 'you'), ['care', 'story', 'd', 'x', 'e', 'c', 'a', 'f', 'b']);
+  assert.doesNotMatch(lineOf(m, 'x').tip, /99:99/, 'an unreadable time shows no time');
+});
+
+test('time order: Worca\'s group and the fold follow the same order', async () => {
+  const history = [
+    PLAN('w-late', 1, { by: 'worca', run: 1, at: T('12:00') }),
+    PLAN('w-early', 1, { by: 'away', run: 3, at: T('08:00') }),
+    PLAN('f-late', 0, { by: 'worca', run: 1, at: T('11:00') }),
+    PLAN('f-early', 0, { by: 'you', run: 2, at: T('09:00') }),
+    old('f-old', 'Plan approval **approve** by ann.', { run: 3, rounds: 0 }),
+  ];
+  const m = await model(view({ history }));
+  assert.deepEqual(keysOf(m, 'worca'), ['w-early', 'w-late']);
+  assert.deepEqual(m.fold.lines.map((l) => l.key), ['f-old', 'f-early', 'f-late']);
+});
+
+test('older entries: "by night-mode." lands in Worca\'s group; any other in "Decided by you" with no who and no time', async () => {
+  const history = [
+    old('away', 'Plan approval **approve** by night-mode.', { rounds: 1 }),
+    old('away-gate', 'Gate **continue** by night-mode.'),
+    old('plain', 'Plan approval **approve** by ann.', { rounds: 1, run: 2 }),
+    old('stop', 'Run 3: keep · decided by you', { run: 3 }),
+    old('cycle', 'Run 2: another cycle · decided by you', { run: 2 }),
+    // A record written before the stop kept its ids: it reads like an older line.
+    rec('no-ids', 'stop', 'Run 3: keep · decided by you', { run: 3, facts: { option: 'keep', short: 'keep', ask: 'concern', plan: 'approve', reason: 'requirement' } }),
+  ];
+  const owned = [{ id: 'R-ux-4', text: 'Today\'s timeout text' }];
+  const m = await model(view({ history, owned }));
+  assert.deepEqual(keysOf(m, 'worca'), ['away', 'away-gate']);
+  assert.deepEqual(keysOf(m, 'you'), ['care', 'plain', 'stop', 'cycle', 'no-ids']);
+  assert.match(lineOf(m, 'away').tip, /by Away mode/);
+  assert.equal(lineOf(m, 'away').srText, ' · by Away mode');
+  for (const key of ['plain', 'stop', 'cycle', 'no-ids']) {
+    const l = lineOf(m, key);
+    assert.equal(l.tip, l.text, `${key}: the title is the sentence alone`);
+    assert.doesNotMatch(l.tip, / · by |\d\d:\d\d/, key);
+  }
+  assert.deepEqual([lineOf(m, 'stop').text, lineOf(m, 'stop').runLabel], ['Kept a requirement as agreed', 'Run 3 · Retry logic']);
+  assert.equal(lineOf(m, 'cycle').text, 'Started another review cycle');
+  assert.equal(lineOf(m, 'no-ids').text, 'Kept a requirement as agreed', 'never today\'s requirement text');
+});
+
+test('answer-time text: a stop row reads its own record, not the requirement as it reads today', async () => {
+  const owned = [{ id: 'R-ux-4', text: 'A 90-second timeout' }];
+  const f = view({ history: [KEEP('k')], owned });
+  const technical = await model(f);
+  assert.deepEqual([lineOf(technical, 'k').text, lineOf(technical, 'k').runLabel], ['Kept the 30-second timeout · R-ux-4', 'Run 3 · Retry logic']);
+  assert.equal(lineOf(await model(f, ctx({ plain: true })), 'k').text, 'Kept the 30-second timeout');
+});
+
+test('waiting sentence: one or several open decisions, linked to the first stop, else the question, else the Ship card', async () => {
+  const D = await load();
+  assert.equal(D.waitingText(0), '');
+  assert.equal(D.waitingText(1), '1 decision is waiting for you');
+  assert.equal(D.waitingText(2), '2 decisions are waiting for you');
+  const waiting = async (w) => (await model(view(), ctx({ waiting: w }))).waiting;
+  const stops = [{ key: 'run-1', failed: false }, { key: 'run-2', failed: false }];
+  assert.deepEqual(await waiting({ stops }), { n: 2, text: '2 decisions are waiting for you', target: { kind: 'stop', key: 'run-1' } });
+  assert.deepEqual(await waiting({ stops: [{ key: 'run-1', failed: true }, { key: 'run-2', failed: false }] }),
+    { n: 1, text: '1 decision is waiting for you', target: { kind: 'stop', key: 'run-2' } }, 'a failed run is a Resume, not a decision');
+  for (const question of ['verifier', 'replan']) {
+    assert.deepEqual(await waiting({ question }), { n: 1, text: '1 decision is waiting for you', target: { kind: 'stop', key: question } }, question);
+  }
+  assert.deepEqual(await waiting({ ship: true }), { n: 1, text: '1 decision is waiting for you', target: { kind: 'ship' } });
+  assert.deepEqual(await waiting({ stops: [stops[0]], ship: true }), { n: 2, text: '2 decisions are waiting for you', target: { kind: 'stop', key: 'run-1' } });
+  assert.deepEqual(await waiting({ question: 'verifier', ship: true }), { n: 2, text: '2 decisions are waiting for you', target: { kind: 'stop', key: 'verifier' } });
+  assert.equal(await waiting({ stops: [{ key: 'run-1', failed: true }] }), null);
+  assert.equal(await waiting({}), null);
+});
+
+test('plain has no id in any sentence, title or run label; technical ends a stop sentence with the id', async () => {
+  const history = [
+    KEEP('k'),
+    rec('gap', 'verifier', 'Verifier: Gap R-po-1 → fix · decided by Away mode', { by: 'away', run: null, facts: { gap: 'R-po-1', round: 1 } }),
+    rec('person', 'verifier', 'Verifier: 1 fix run · 1 ships with a gap · decided by you', { run: null, facts: { round: 1 } }),
+    rec('change', 'change', reqChangeLogText({ id: 'R-po-3', run: 2, case: 'finished', added: 9 }), { run: 2 }),
+    PLAN('fold', 0, { run: 3 }),
+  ];
+  const titles = { 1: 'R-po-1 · Store tags', 2: 'Email service and queue · R-po-2', 3: 'R-ux-4, Retry logic' };
+  const f = view({ history });
+  const plain = await model(f, ctx({ plain: true, titles }));
+  for (const l of allOf(plain)) {
+    for (const s of [l.text, l.tip, l.runLabel]) assert.doesNotMatch(s, R_ID, `${l.key}: ${s}`);
+  }
+  for (const g of plain.groups) assert.doesNotMatch(`${g.head} ${g.tip || ''}`, R_ID);
+  assert.equal(lineOf(plain, 'k').text, 'Kept the 30-second timeout');
+  assert.match(lineOf(plain, 'k').runLabel, /Retry logic$/);
+  assert.equal(lineOf(plain, 'gap').text, 'A gap the Verifier found in round 1 gets a fix run');
+  assert.equal(lineOf(plain, 'person').text, 'The Verifier\'s gaps were answered in round 1: 1 fix run, 1 ships with a gap');
+  const technical = await model(f, ctx({ plain: false, titles }));
+  assert.equal(lineOf(technical, 'k').text, 'Kept the 30-second timeout · R-ux-4');
+  assert.equal(lineOf(technical, 'k').runLabel, 'Run 3 · R-ux-4, Retry logic', 'the raw title');
+  assert.equal(lineOf(technical, 'gap').text, 'A gap the Verifier found in round 1 gets a fix run · R-po-1');
+});
+
+test('plain has no id in the Story and Clarify Show lines; technical keeps them', async () => {
+  const story = { line: 'Story: 2 parts', detail: ['What it does: R-po-1 A weekly digest. · by Refiner'] };
+  const log = [{ key: 'clarify', run: null, text: 'Clarify · 1 answer', detail: ['R-ux-2: Which list? · All of them'] }];
+  const f = view({ story, log, history: [rec('c', 'clarify', 'Clarify: questions answered.', { facts: { answers: 1 } })] });
+  const plain = await model(f, ctx({ plain: true }));
+  for (const key of ['story', 'c']) for (const d of lineOf(plain, key).detail) assert.doesNotMatch(d, R_ID, `${key}: ${d}`);
+  const technical = await model(f, ctx({ plain: false }));
+  assert.deepEqual(lineOf(technical, 'story').detail, story.detail);
+  assert.deepEqual(lineOf(technical, 'c').detail, log[0].detail);
+});
+
+test('no history: only the Start and Story rows', async () => {
+  const f = view({ story: STORY });
+  delete f.history;
+  const m = await model(f);
+  assert.deepEqual(allOf(m).map((l) => l.key), ['care', 'story']);
+  assert.equal(m.fold, null);
+});

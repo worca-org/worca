@@ -204,3 +204,41 @@ test('auditStoppedToAsk: once per question id on a run, and the same id on anoth
   assert.equal(auditStoppedToAsk(f[2], { qid: 'gate-9', stop: { run: 2 } }), true);
   assert.deepEqual([eventsOf(f[1]).map((r) => r.text), eventsOf(f[2]).map((r) => r.text)], [['Run 1: stopped to ask'], ['Run 2: stopped to ask']]);
 });
+
+// ── Shaper slice 4: every try of a run counts: a restarted slice keeps the decisions of its earlier tries ─────────────
+/** An earlier try of slice `index`: a fired ticket of `feature` with its own pipeline, made at `at`. */
+function earlierTry(feature, index, at) {
+  const id = pipe();
+  getDb().prepare(`INSERT INTO scheduled_runs (id, status, pipeline_id, request, run_at, created_at, updated_at, title)
+    VALUES (?, 'fired', ?, ?, ?, ?, ?, 'Earlier try')`).run(`ticket-${id}`, id,
+    JSON.stringify({ workflowId: 'wf_shape_slice_req', shape: { slice: { feature, index, total: 2 } } }), at, at, at);
+  return id;
+}
+
+test('every try: a restarted slice\'s earlier tries are in history under its run, oldest try first, before the current one', () => {
+  const f = seeded();
+  const other = seeded();
+  const second = earlierTry(f.id, 2, '2026-11-28T11:00:00.000Z');
+  const first = earlierTry(f.id, 2, '2026-11-28T09:00:00.000Z');
+  const foreign = earlierTry(other.id, 2, '2026-11-28T10:00:00.000Z');
+  // Written in the opposite order of the tries, so only the tries' order can put them right.
+  const now = event(f[2], 4, 'Run 2: another cycle · decided by you', metaOf({ kind: 'decision', by: 'you', source: 'stop', run: 2 }), 'local');
+  const later = event(second, 3, 'Run 2: accepted as is · decided by you', null, 'local');
+  const kept = event(first, 1, 'Run 2: keep · decided by you', metaOf({ kind: 'decision', by: 'you', source: 'stop', run: 2, qid: 'plan-1',
+    facts: { option: 'keep', short: 'keep', ask: 'concern', plan: 'approve', reason: 'requirement', ids: ['R-ux-4'] } }), 'local');
+  event(foreign, 2, 'Run 2: keep · decided by you', null, 'local');
+  const view = withSmallRuns(true, () => featureView(f.id));
+  assert.deepEqual(view.history.map((e) => [e.key, e.run]), [[`e-${kept}`, 2], [`e-${later}`, 2], [`e-${now}`, 2]]);
+});
+
+test('every try: the current try is read once, also when its ticket names its pipeline', () => {
+  const f = seeded();
+  const ticket = getDb().prepare('SELECT ticket_id AS id FROM shape_feature_slices WHERE feature_id = ? AND idx = 2').get(f.id).id;
+  assert.ok(ticket, 'the fixture: slice 2 has a ticket');
+  getDb().prepare("UPDATE scheduled_runs SET status = 'fired', pipeline_id = ? WHERE id = ?").run(f[2], ticket);
+  const old = earlierTry(f.id, 2, '2026-11-28T09:00:00.000Z');
+  const a = event(old, 1, 'Gate **another**.', metaOf({ kind: 'decision', by: 'you', source: 'gate', run: 2 }), 'local');
+  const b = event(f[2], 2, 'Gate **continue**.', metaOf({ kind: 'decision', by: 'you', source: 'gate', run: 2 }), 'local');
+  const view = withSmallRuns(true, () => featureView(f.id));
+  assert.deepEqual(view.history.map((e) => e.key), [`e-${a}`, `e-${b}`]);
+});

@@ -448,8 +448,12 @@ const liveP2 = (ctx, status) => {
   ctx.dispatch({ type: 'state', runId: 'r2', id: 'p2', status, steps: [], active: [] });
 };
 
-test('D3: a marked feature with the flag on shows Overview, Requirements, Decisions, Cost, Log; #feature/ID/requirements selects Requirements (aria-selected=true); Decisions paints the feature log; Overview lists the planning run as run 1', async () => {
-  const { ctx } = await d3Boot({ feature: () => json(D3_FEATURE('being built')) });
+test('D3: a marked feature with the flag on shows Overview, Requirements, Decisions, Cost, Log; #feature/ID/requirements selects Requirements (aria-selected=true); Decisions paints the recorded decisions; Overview lists the planning run as run 1', async () => {
+  const recorded = { ...D3_FEATURE('being built'), care: { position: 'balanced', chosenBy: 'default', worcaPick: 'balanced' }, history: [
+    { key: 'e-1', run: 1, at: '2026-11-28T10:00:00.000Z', kind: 'decision', by: 'you', source: 'outline', text: 'Slice outline **approve** (round 1) by ann.', facts: { decision: 'approve' } },
+    { key: 'e-2', run: 2, at: '2026-11-28T11:00:00.000Z', kind: 'decision', by: 'you', source: 'plan', text: 'Plan approval **approve** by ann.', facts: { decision: 'approve' }, rounds: 1 },
+  ] };
+  const { ctx } = await d3Boot({ feature: () => json(recorded) });
   ctx.go('feature/feat_1/requirements');
   await ctx.settle(10);
   const gp = pageOf(ctx).querySelector('.gpage');
@@ -464,7 +468,8 @@ test('D3: a marked feature with the flag on shows Overview, Requirements, Decisi
   await ctx.settle(10);
   const dec = gp.querySelector('.gpage-decisions');
   assert.ok(dec.classList.contains('shape-feature-decisions'));
-  assert.deepEqual([...dec.querySelectorAll(':scope > ul > li .plan-check-label')].map((x) => x.textContent), ["Effort: Balanced · Worca's pick", 'Split into 2 runs', 'Plan approved']);
+  assert.deepEqual([...dec.querySelectorAll('ul.plan-checks > li .plan-check-label')].map((x) => x.textContent),
+    ['Effort is Balanced, as Worca suggested', 'The work is split into 2 runs', 'The plan was approved after 1 round of changes']);
   assert.equal(dec.querySelector('.gpage-decision'), null, 'not the per-run receipts');
   ctx.go('feature/feat_1');
   await ctx.settle(6);
@@ -2468,5 +2473,75 @@ test('s13: a Product lead\'s Requirements tab has no id column, and an Architect
     ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
     await ctx.settle(12);
     assert.equal(reqs().querySelector('.plan-check-id'), null, 'a repaint keeps the wording');
+  } finally { _resetAnswerer(); }
+});
+
+// ── Shaper slice 4 (D1, D3, D4): the Decisions tab on the real page: the waiting link, the run links and the wording ─
+const S4_HISTORY = [{ key: 'e-keep', run: 1, at: '2026-11-28T10:05:00.000Z', kind: 'decision', by: 'you', source: 'stop', text: 'Run 1: keep · decided by you',
+  facts: { option: 'keep', short: 'keep', ask: 'concern', plan: 'approve', reason: 'requirement', ids: ['R-ux-4'], text: 'The 30-second timeout' } }];
+const S4_RECORD = { history: S4_HISTORY, care: { position: 'balanced', chosenBy: 'default', worcaPick: 'balanced' } };
+const S4_SHIP = { owned: [], confirmed: [], waiting: [], blocked: false, reason: null, order: [], met: { met: 0, total: 0 }, unmet: [], base: 'main',
+  care: { choice: "Balanced · Worca's pick", outcome: null, line: "Effort: Balanced · Worca's pick" } };
+const s4LocalClock = (at) => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const s4Decisions = (gp) => gp.querySelector('.gpage-decisions');
+
+test('slice 4: the app\'s Decisions tab names the run by its page, shows the local time, and its waiting link opens the open stop', async () => {
+  const p = await s12Open({ states: { 1: 'done', 2: 'questions' }, over: { ...S4_RECORD, ship: { ready: false, mode: null, smallRuns: S4_SHIP } } });
+  p.ctx.go('feature/feat_1/decisions');
+  await p.ctx.settle(12);
+  const dec = s4Decisions(p.gp());
+  const row = dec.querySelector('li[data-key="e-keep"]');
+  assert.ok(row, 'the recorded stop is a row');
+  assert.equal(row.querySelector('.plan-check-label').textContent, 'Kept the 30-second timeout · R-ux-4');
+  assert.equal(row.querySelector('.plan-check-detail').textContent, 'Run 1 · Slice 1');
+  assert.equal(row.querySelector('.plan-check-detail a').getAttribute('href'), '#history/acme/p1');
+  assert.equal(row.querySelector('.plan-check-row').title, `Kept the 30-second timeout · R-ux-4 · by you · ${s4LocalClock(S4_HISTORY[0].at)}`);
+  const a = dec.querySelector('p.shape-decisions-lead a');
+  assert.equal(a?.textContent, '1 decision is waiting for you');
+  a.click();
+  await p.ctx.settle(12);
+  assert.equal(p.gp().querySelector('.gpage-panel[data-tab="runs"]').hidden, false, 'the stop is on screen');
+  assert.equal(p.line(2).querySelector('button.chat-rc-stop-line').getAttribute('aria-expanded'), 'true', 'and open');
+});
+
+test('slice 4: a repaint of the group page keeps the keyboard focus on the waiting link', async () => {
+  const p = await s12Open({ states: { 1: 'done', 2: 'questions' }, over: { ...S4_RECORD, ship: { ready: false, mode: null, smallRuns: S4_SHIP } } });
+  p.ctx.go('feature/feat_1/decisions');
+  await p.ctx.settle(12);
+  const a = s4Decisions(p.gp()).querySelector('p.shape-decisions-lead a');
+  a.focus();
+  assert.equal(p.ctx.window.document.activeElement, a);
+  p.ctx.dispatch({ type: 'state', runId: 'r2', id: 'p2', status: S12_RUN_STATUS.questions, steps: [], active: [],
+    stepper: { version: 2, template: { id: 'wf_shape_slice_req' }, careRun: { position: 'balanced' }, graph: { nodes: [], wires: [] } } });
+  await p.ctx.settle(12);
+  assert.equal(s4Decisions(p.gp()).querySelector('p.shape-decisions-lead a'), a, 'the same link');
+  assert.equal(p.ctx.window.document.activeElement, a, 'still focused');
+});
+
+test('slice 4: the app\'s waiting link for an open Ship mark goes to the Ship card', async () => {
+  const ship = { ready: true, mode: null, smallRuns: { ...S4_SHIP, waiting: ['R-comp-1'], blocked: true, reason: 'Waiting for Compliance to confirm R-comp-1',
+    confirmed: [{ id: 'R-comp-1', text: 'A signed copy is kept', role: 'compliance', roleLabel: 'Compliance', state: 'waiting', mark: null, reason: null, at: null }] } };
+  const p = await s12Open({ states: { 1: 'done', 2: 'done' }, over: { ...S4_RECORD, status: 'done', ship } });
+  p.ctx.go('feature/feat_1/decisions');
+  await p.ctx.settle(12);
+  const a = s4Decisions(p.gp()).querySelector('p.shape-decisions-lead a');
+  assert.equal(a?.textContent, '1 decision is waiting for you');
+  a.click();
+  await p.ctx.settle(12);
+  assert.equal(p.ctx.window.location.hash.startsWith('#feature/feat_1/requirements'), true, p.ctx.window.location.hash);
+  assert.ok(p.gp().querySelector('.gpage-panel[data-tab="requirements"]:not([hidden]) [data-ship-card]'), 'the Ship card is on screen');
+});
+
+test('slice 4: a plain-wording lead reads the app\'s Decisions tab with no requirement id', async () => {
+  try {
+    _resetAnswerer();
+    const feature = { ...D3_FEATURE('being built'), ...S4_RECORD };
+    const { ctx } = await d3Boot({ feature: () => json(feature), extra: (url) => (url === '/api/answerer' ? json({ lead: 'product' }) : null) });
+    _resetAnswerer();                       // the profile is cached per page load: this test's own read
+    ctx.go('feature/feat_1/decisions');
+    await ctx.settle(16);
+    const dec = s4Decisions(pageOf(ctx).querySelector('.gpage'));
+    assert.equal(dec.querySelector('li[data-key="e-keep"] .plan-check-label')?.textContent, 'Kept the 30-second timeout');
+    assert.doesNotMatch(dec.textContent, /R-[a-z]+-\d+/);
   } finally { _resetAnswerer(); }
 });

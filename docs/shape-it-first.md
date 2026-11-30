@@ -1019,7 +1019,7 @@ A feature started without a chat has no feature card, so both texts say to answe
   comes when all 5 runs are done, on this page.", Chat home's Answer on one of its runs, or on its Verifier's question,
   opens its feature page, and the run panel's Prototype stop links "Answer it on the feature page".
 - **The feature page**: Overview (the status card, then the runs), Requirements (each with its owner run or confirming
-  role, and its status) and Decisions with the Effort line, and Show order on its Overview tab. Its run rows are one line with the same short words as the card and the Runs list ("waiting for
+  role, and its status) and Decisions, where the Effort row leads its group and the Story row follows it, and Show order on its Overview tab. Its run rows are one line with the same short words as the card and the Runs list ("waiting for
   you", "waits for run 8", "done"). The Overview's status card reads, top to bottom: the status head (dot, state word
   and detail, and the one main button of the feature's next step), then one bar, the "runs done" bar ("5 of 9 runs done",
   a progressbar named "Runs"; hidden with fewer than 2 runs and once the feature is ready, in review or merged). The
@@ -1079,7 +1079,22 @@ decision or an event, who answered (you, Worca or Away mode) and when. Lines wri
 started without the flag, keep only their words. The record adds two lines to a run's audit timeline on its History page:
 "Run 8: stopped to ask" when a run stops on a question (once per question), and "Chat: Ship card · not now" (or the
 Route, Changes or Requirement change card) when you answer Not now on a feature's card in the chat. The step log does
-not show either line. The Decisions and Log tabs do not draw the record yet.
+not show either line.
+
+The feature page's Decisions tab draws that record. It opens with "Every choice made while this feature was built.
+Nothing here needs you." While decisions wait, a link follows ("1 decision is waiting for you", "2 decisions are waiting
+for you"): it counts the feature's open run stops (a failed run is a Resume, not a decision), plus one for an open
+Verifier or re-plan question and one for an open Ship mark, and it opens the first of them. Two groups follow, each
+with its count: "Decided for you by Worca" (the answers Away mode gave included, its title says so), then "Decided by
+you"; a group with no rows is not drawn. Each row is one plain sentence ("Kept the 30-second timeout", "The plan was
+approved after 2 rounds of changes"), then its run ("Run 2 · Email service and queue", or "the whole feature"), then
+Show when it has detail; its title says who decided and when. A stop's sentence keeps the requirement's words as they
+were when you answered. Rows sit in time order, oldest first, after the Effort row and the Story row. Plans approved
+without changes draw no rows: one closed fold ("2 plans approved without changes") holds them, after both groups.
+Events stay off the tab: dev moved, stopped to ask, the Prototype step's own lines and the copied Effort. A Prototype
+answer, a Not now, a workflow proposal answer and a recovery answer are rows. Every try of a run counts, so a
+restarted run keeps the decisions of its earlier tries. Lines written before the record go to "Decided by you" with no
+who or time, except an old Away mode line, which goes to Worca's group. The Log tab does not draw the record yet.
 
 ### The run words
 

@@ -37088,6 +37088,13 @@ function paintGroupPageNow() {
   const stopDeps = layout ? groupStopDeps(host.__gp) : null;
   if (stopDeps) { stopDeps.lines.clear(); for (const l of stops) stopDeps.lines.set(l.key, l); }
   const listed = !!stops && stops.some((l) => !l.failed);
+  // Link only a run with its own page: a waiting ticket's href is the feature page (or Schedules), so it stays text.
+  const memberRunHref = (r) => (n) => {
+    const mb = r.members.find((x) => x.position === n);
+    if (!mb) return null;
+    if (mb.runId) return `#running/${mb.runId}`;
+    return mb.href && mb.href.startsWith('#history/') ? mb.href : null;
+  };
   paintGroupPage(host.__gp, { row, project: row.groupName || '', tab, overview: row.groupKind === 'feature', logs: layout || levelAtLeast('expert'), labels,
     unmarked: route === 'feature' ? GROUP_PAGE.unmarked : 0, stackedOnly: route === 'feature' && GROUP_PAGE.stackedOnly,
     requirements: layout, ...(layout ? { shortState: memberShortWord, status: featureRowStatus(row), ship: groupShipOf(GROUP_PAGE.feature), ...featureLineOf(row), stops, order: (GROUP_PAGE.feature && GROUP_PAGE.feature.slices) || null,
@@ -37132,20 +37139,29 @@ function paintGroupPageNow() {
     },
     // Small runs D3 (D8): a marked feature's Decisions is its decision log; the per-run receipts stay on each run's page.
     // Deleting the receipts' signature makes an in-flight paintGroupDecisions bail at its own check.
+    // Slice 4 (D1-D6, D8): the tab draws the recorded decisions; its waiting link opens the first open stop on the Runs
+    // tab, else the Verifier's or re-plan's question, else the Ship card.
     mountDecisions: (h, r) => {
-      if (route === 'feature' && GROUP_PAGE.requirements) { delete h.dataset.sig; paintFeatureDecisions(document, h, GROUP_PAGE.feature); refetchGroupFeature(r); return; }
+      if (route === 'feature' && GROUP_PAGE.requirements) {
+        // Only the receipts' signature is dropped; the tab's own keeps a repaint from rebuilding the focused link.
+        if (!h.classList.contains('shape-feature-decisions')) delete h.dataset.sig;
+        paintFeatureDecisions(document, h, GROUP_PAGE.feature, { plain: GROUP_PAGE.plain, runHref: memberRunHref(r),
+          stops: stopLinesOf(GROUP_PAGE.feature, { snapOf: memberSnapOf(row) }),
+          openStop: (key) => {
+            if (location.hash !== base) location.hash = base;
+            groupNextCtx(host.__gp, base).openStop(key);
+          },
+          openShip: () => groupNextCtx(host.__gp, base).openShip('mark') });
+        refetchGroupFeature(r);
+        return;
+      }
       h.classList.remove('plan-body', 'srows', 'shape-feature-decisions');
+      h.__decisionFold = null;
       void paintGroupDecisions(h, r);
     },
     mountRequirements: (h, r) => {
       refetchGroupFeature(r);
-      // Link only a run with its own page: a waiting ticket's href is the feature page (or Schedules), so it stays text.
-      return renderFeatureRequirements(document, GROUP_PAGE.feature, { runHref: (n) => {
-        const mb = r.members.find((x) => x.position === n);
-        if (!mb) return null;
-        if (mb.runId) return `#running/${mb.runId}`;
-        return mb.href && mb.href.startsWith('#history/') ? mb.href : null;
-      }, plain: GROUP_PAGE.plain });
+      return renderFeatureRequirements(document, GROUP_PAGE.feature, { runHref: memberRunHref(r), plain: GROUP_PAGE.plain });
     },
     // Slice 6 (D5): the Log tab's step log, from the stored feature view (refetchGroupFeature keeps it fresh).
     mountStepLog: (h, r) => { refetchGroupFeature(r); paintGroupStepLog(h, GROUP_PAGE.feature); },

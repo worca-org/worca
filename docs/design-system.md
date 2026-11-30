@@ -538,6 +538,7 @@ Tokens only, no colour of its own, no motion; rows are divided by `--line`.
 | control | `.ask-shipcard-ctl` | the row's control cell: the Met / Not met / Dropped group, "Met by you" with Change, Acknowledge, Show / Hide, or "Your answer" |
 | marked by | `.ask-shipcard-by` | "Met by you", "Not met by you" or "Dropped by you", `--ink-2` |
 | Requirements tab | `.shape-feature-reqs.is-grid` | the feature page's Requirements tab on the same grid (`ui/public/shape/feature-view.mjs`): mark · empty icon column · id · text · the note at the right end, which goes under the text on a tab of 420px or less; `.is-plain` drops the id track |
+| Decisions tab | `.shape-feature-decisions` | the feature page's Decisions tab (`ui/public/shape/feature-view.mjs`): `p.shape-decisions-lead` in body text, its waiting sentence a link; one `section.shape-decisions-group` per group, its `h3.shape-decisions-head` a meta label (12px / 600 / `--ink-2`, the list section head's); rows with no mark and no id column: the sentence, the run at the right end, then Show; the tab is the size container `shape-decisions`, and at 520px or less the run goes under the sentence; the fold of plans approved without changes is `buildCheckFold`, closed |
 
 The fold head icon: on the Requirements tab and the Requirements step, each role fold head draws the role's icon
 (`iconCell`, `.plan-check-icon`) after the mark, in the icon column, so the name starts on the rows' id line. It is

@@ -1336,3 +1336,10 @@ test('feature log guide: the record of who, when and decision or event, only for
   assert.deepEqual(missing(doc, [/stopped to ask/, /Chat: [^.]{0,40}· not now/, /\bdecision\b[^.]{0,80}\bevent\b|\bevent\b[^.]{0,80}\bdecision\b/i]), []);
 });
 
+
+// ── Shaper slice 4 (D1-D6, D8): the Decisions lines ─────────────────────────────────────────────────────────────────
+test('slice 4: the guide says what the Decisions tab shows, and no longer that it does not draw the record', () => {
+  const doc = flat(read('shape-it-first.md'));
+  assert.deepEqual(missing(doc, ['Every choice made while this feature was built', 'Decided for you by Worca', 'plans approved without changes']), []);
+  assert.equal(doc.includes('The Decisions and Log tabs do not draw the record yet'), false);
+});

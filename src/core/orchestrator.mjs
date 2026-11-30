@@ -77,6 +77,7 @@ import { REFINER_SINK, roleReviewOf, roleChecklistOf, runningRoles, rolesForRoun
 import { DISPOSITIONS_MAX_BYTES, applyDispositions, withCounts, normalizeConflicts, dispositionsPathFor, conflictClarifications, withClarifications } from '../shared/review/findings.mjs';
 import { currentPass } from '../shared/shape/role-review.mjs';
 import { gateStop, planStop, concernStop, stopDoneText, stopOptionOf, settledLine, SETTLED_CONCERN_FEEDBACK } from '../shared/shape/run-stops.mjs';
+import { requirementIds } from '../shared/shape/stop-description.mjs';
 import { verifyResult, verifyRoundPlan, verifyStop, verifyGateAnswer, gapAnswerSummary, awayGapSplit, mergeGapDecision,
   answeredByOf, ANSWERED_BY_WORDS } from '../shared/shape/verifier.mjs';
 import { VERIFY_RESULT_FILE } from './shape/verifier.mjs';
@@ -1658,12 +1659,22 @@ export class GraphOrchestrator extends RunHarness {
       const d = payload && typeof payload === 'object' ? payload.decision : null;
       const facts = { option: o ? o.value : null, short: o ? o.short : 'answered', ask,
         plan: (ask === 'plan' || ask === 'concern') && (d === 'revise' || d === 'approve') ? d : null,
-        reason: typeof stop?.reason === 'string' ? stop.reason : null };
+        reason: typeof stop?.reason === 'string' ? stop.reason : null, ...this._stopRequirementFacts(stop) };
       const meta = this._logMeta({ kind: 'decision', source: 'stop', actor: this.answeredBy(id), run: stop?.run, qid: id, facts });
       await appendAudit(this.pipeline.dir, stopDoneText(stop, payload), { actor: this.answeredBy(id), meta }).catch(() => {});
     }
     if (stopOptionOf(stop, payload)?.value === 'change' || this._takesInBeforeAnswerNow()) return;
     await this._takeInLatestFinished({ smallRuns: this._smallRunsMarked, onAnswer: true });
+  }
+
+  /** Slice 4 (D4): the stop's requirement ids and, for exactly one id the run agreed, its text as it reads at the answer
+   *  (cut to 160 characters), so the Decisions row never reads a later edit. Synchronous: read before any await. */
+  _stopRequirementFacts(stop) {
+    const ids = stop && typeof stop === 'object' ? requirementIds(stop) : [];
+    const agreed = this.runShape?.slice?.outline?.agreed;
+    const hit = ids.length === 1 && Array.isArray(agreed) ? agreed.find((a) => a && a.id === ids[0]) : null;
+    const text = hit && typeof hit.text === 'string' ? hit.text.trim() : '';
+    return { ids, ...(text ? { text: text.length > 160 ? `${text.slice(0, 159).trimEnd()}…` : text } : {}) };
   }
 
   /**

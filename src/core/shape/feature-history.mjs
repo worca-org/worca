@@ -56,8 +56,22 @@ export function auditNotNow(featureId, cardType, actor) {
 export function featureHistory(f, slices) {
   try {
     const db = getDb();
-    const groups = [{ id: f.origin_pipeline_id, index: 1 },
-      ...slices.filter((s) => s.index > 1 && s.pipelineId).map((s) => ({ id: s.pipelineId, index: s.index })),
+    // Slice 4: every try of a run counts. A slice's earlier tries (an old ticket whose request names the feature, the
+    // query of run-groups.mjs featurePipelineIds) are read just before its current pipeline, oldest first.
+    const current = [{ id: f.origin_pipeline_id, index: 1 },
+      ...slices.filter((s) => s.index > 1 && s.pipelineId).map((s) => ({ id: s.pipelineId, index: s.index }))];
+    const currentIds = new Set(current.map((g) => String(g.id)));
+    const tries = new Map();
+    for (const r of db.prepare(`SELECT pipeline_id AS id, json_extract(request, '$.shape.slice.index') AS idx FROM scheduled_runs
+      WHERE pipeline_id IS NOT NULL AND json_valid(request) AND json_extract(request, '$.shape.slice.feature') = ?
+      ORDER BY created_at, id`).all(String(f.id))) {
+      const index = Number(r.idx);
+      if (!Number.isInteger(index) || currentIds.has(String(r.id))) continue;
+      tries.set(index, [...(tries.get(index) || []), { id: r.id, index }]);
+    }
+    const indexes = [...new Set([...current.map((g) => g.index), ...tries.keys()])].sort((a, b) => a - b);
+    const groups = [
+      ...indexes.flatMap((i) => [...(tries.get(i) || []), ...current.filter((g) => g.index === i)]),
       ...db.prepare(`SELECT pipeline_id AS id FROM scheduled_runs WHERE pipeline_id IS NOT NULL AND json_valid(request)
         AND json_extract(request, '$.shape.verify.featureId') = ? ORDER BY created_at, id`).all(String(f.id)).map((r) => ({ id: r.id, index: null }))]
       .filter((g) => g.id);

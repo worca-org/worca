@@ -79,6 +79,12 @@
 // (`rows-refused-{theme}.png`, the row word "not resumed: the cost limit is reached"). `rows-cannot-start-{theme}.png`
 // shoots the failed world's row "cannot start · waits for run …". Every ask and failed row word's contrast against the
 // computed --bg is written to run-status-rows-contrast.json; on the light page each must reach 4.5:1.
+// Shaper slice 4 adds the `decisions` surface (SURFACE=decisions): one marked feature whose record holds the Effort and
+// Story, an outline approval, a plan approved after 3 rounds, a requirement kept with its words, an Away approval, 2 plans
+// approved without changes and a dev-moved event. Its Decisions tab is shot light and dark at 1280px and 360px
+// (`decisions-{theme}-{width}.png`), and once with a stop open (`decisions-waiting-light-1280.png`). Checks: the lead, the
+// group heads in order, no sideways scroll, the run under the sentence at 360px, the fold shut. With STILLS_DIR set, each
+// shot is put beside its `wave6-decisions-tab-plain-*` still (`decisions-vs-still-{theme}-{width}.png`).
 // NOT part of `npm test`: it needs Chrome. A hard 20-minute cap inside.
 // Run: H=$(mktemp -d); env -u FORCE_COLOR HOME=$H VERIFY_PORT=4943 SHOTS_DIR=… node --disable-warning=ExperimentalWarning tools/verify-run-status-rows-cdp.mjs
 import { spawn, execFileSync } from 'node:child_process';
@@ -94,7 +100,7 @@ const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p))
 const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0 ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
 if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
 const THEMES = ['light', 'dark'];
-const WORLDS = ['base', 'busy', 'held', 'change', 'failed'].filter((w) => (!process.env.WORLD || w === process.env.WORLD) && process.env.SURFACE !== 'stops' && process.env.SURFACE !== 'line' && process.env.SURFACE !== 'links' && process.env.SURFACE !== 'map' && process.env.SURFACE !== 'order' && process.env.SURFACE !== 'waiting');   // WORLD=held runs one world
+const WORLDS = ['base', 'busy', 'held', 'change', 'failed'].filter((w) => (!process.env.WORLD || w === process.env.WORLD) && process.env.SURFACE !== 'stops' && process.env.SURFACE !== 'line' && process.env.SURFACE !== 'links' && process.env.SURFACE !== 'map' && process.env.SURFACE !== 'order' && process.env.SURFACE !== 'waiting' && process.env.SURFACE !== 'decisions');   // WORLD=held runs one world
 const WIDE = 1280;
 const NARROW = 375;
 const SIDE_NARROW = 360;   // s5: the Runs list's narrow shot
@@ -147,6 +153,7 @@ const { world, SIXTEEN_RUN_STATES, SIXTEEN_RUN_LINKS } = await imp('../test/help
 const { planStop, gateStop } = await imp('../src/shared/shape/run-stops.mjs');
 const { getDb } = await imp('../src/core/db.mjs');
 const { recordCostDelta } = await imp('../src/core/cost-budget.mjs');
+const { logMeta } = await imp('../src/shared/shape/feature-log.mjs');
 srv = server;
 await new Promise((r, rej) => { srv.once('error', (err) => rej(new Error(`cannot listen on VERIFY_PORT ${process.env.VERIFY_PORT}: ${err.message}`))); srv.listen(Number(process.env.VERIFY_PORT || 0), '127.0.0.1', r); });
 const base = `http://127.0.0.1:${srv.address().port}`;
@@ -226,6 +233,9 @@ const SPECS = {
   // run 4 is the Chat card's current run (its footer Resume acts on run 4).
   waiting: { spec: { done: [1, 2, 3], states: { 4: { pipe: 'paused' }, 9: { pipe: 'running' } } } },
   // s13 order: base with run 3 paused, run 6 stopped and run 5 failed: each map dot is its row's dot.
+  // Shaper slice 4: runs 1 to 3 done, nothing waits; and the same with run 4 stopped on a requirement.
+  decisions: { spec: { done: [1, 2, 3], states: {} } },
+  'decisions-waiting': { spec: { done: [1, 2, 3], states: { 4: { stop: 'requirement' } } } },
   still: { spec: { done: SIXTEEN_RUN_STATES.base.done, states: { ...SIXTEEN_RUN_STATES.base.states, 3: { pipe: 'paused' }, 5: { pipe: 'error' }, 6: { pipe: 'stopped' } } } },
 };
 /** Seeds one world (cancelling the previous world's tickets and live runs) and its Chat thread; returns the routes. */
@@ -1059,6 +1069,7 @@ async function sideBySide(name, theme, pair = name) {
   const mock = path.join(SHOTS, `mock-order-${theme}.png`);
   if (!existsSync(app) || !existsSync(mock)) { check(false, `order-vs-mock-${pair}-${theme}.png: both halves were shot`); return; }
   const src = (f) => `data:image/png;base64,${readFileSync(f).toString('base64')}`;
+  await metrics(WIDE);   // the pair page is wide, whatever width the app's shot was taken at
   await cdp('Page.navigate', { url: 'about:blank' });
   await sleep(300);
   await ev(`(() => { document.documentElement.dataset.theme = ${JSON.stringify(theme)};
@@ -1457,6 +1468,123 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'wai
     await skipWelcome();
     await shotOf('.chat-rc-members', `rows-cannot-start-${theme}.png`);
   }
+}
+
+// ---- Shaper slice 4 (D1-D6, D8): the Decisions tab, drawn from the feature's record.
+const DECISIONS_NARROW = 360;
+const STILLS_DIR = process.env.STILLS_DIR || '';
+/** The record of a decisions world: the audit rows each run writes, with their D7 meta, a minute apart. */
+function seedDecisions(routes) {
+  let minute = 0;
+  const row = (pid, text, meta, actor = 'proof') => getDb().prepare('INSERT INTO pipeline_events (pipeline_id, ts, text, actor, meta) VALUES (?, ?, ?, ?, ?)')
+    .run(pid, new Date(Date.UTC(2026, 10, 28, 9, minute++)).toISOString(), text, actor, JSON.stringify(logMeta(meta)));
+  const you = (source, run, facts = null) => ({ kind: 'decision', by: 'you', source, run, ...(facts ? { facts } : {}) });
+  const away = (source, run, facts = null) => ({ kind: 'decision', by: 'away', source, run, ...(facts ? { facts } : {}) });
+  const [one, two, three] = [1, 2, 3].map((n) => routes.pipelineOf(n));
+  // Real run titles, so a row's run reads "Run 2 · Merge gate on main" (the fixture's own titles are "Run N").
+  const TITLES = ['Merge gate on main', 'Cache the test runner', 'Red build blocks the merge'];
+  const outline = JSON.parse(getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(routes.featureId).outline);
+  outline.slices = outline.slices.map((x, i) => (i < 3 ? { ...x, title: TITLES[i] } : x));
+  getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify(outline), routes.featureId);
+  TITLES.forEach((t, i) => getDb().prepare('UPDATE shape_feature_slices SET title = ? WHERE feature_id = ? AND idx = ?').run(t, routes.featureId, i + 1));
+  // The Start step's Effort and its story, as Start saves them on the planning run (shape_stats.care, .story).
+  const stats = JSON.parse(getDb().prepare('SELECT shape_stats FROM pipelines WHERE id = ?').get(one).shape_stats || '{}');
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ ...stats,
+    care: { position: 'balanced', chosenBy: 'default', worcaPick: 'balanced', reason: 'A gate on one branch.',
+      facts: { touches: [], requirements: 2, subsystems: [], screens: false, size: null }, at: new Date().toISOString() },
+    story: { revision: 1, size: 'large', register: 'plain', parts: [
+      { id: 'who', text: 'Everyone who merges to main.', by: 'refiner' }, { id: 'what', text: 'A red build blocks the merge.', by: 'person' }],
+    removed: [] } }), one);
+  row(one, "Effort **balanced** · Worca's pick **balanced** by proof.", you('care', 1));
+  row(one, 'Slice outline **approve** (round 1) by proof.', you('outline', 1, { decision: 'approve' }));
+  row(one, 'Plan approval **approve** by proof.', you('plan', 1, { decision: 'approve' }));
+  for (let i = 0; i < 3; i += 1) row(two, 'Plan approval **revise** by proof.', you('plan', 2, { decision: 'revise' }));
+  row(two, 'Plan approval **approve** by proof.', you('plan', 2, { decision: 'approve' }));
+  row(two, 'Base `main` moved: merged into `feat/run-2` (3 commits).', { kind: 'event', by: 'worca', source: 'base', run: 2 }, null);
+  row(three, 'Plan approval **approve** by proof.', you('plan', 3, { decision: 'approve' }));
+  row(three, 'Run 3: keep · decided by you', you('stop', 3, { option: 'keep', short: 'keep', ask: 'concern', plan: 'approve',
+    reason: 'requirement', ids: ['R-po-1'], text: 'The red-build merge gate' }));
+  row(three, 'Plan approval **revise** by night-mode.', away('plan', 3, { decision: 'revise' }), 'night-mode');
+  row(three, 'Plan approval **approve** by night-mode.', away('plan', 3, { decision: 'approve' }), 'night-mode');
+}
+/** One page with the app's shot (left) and the still (right), shot as `out`; skipped without STILLS_DIR. */
+async function besideStill(appFile, still, out, theme) {
+  if (!STILLS_DIR) { log(`skip ${out}: no STILLS_DIR for the wave6-decisions-tab-plain stills`); return; }
+  const app = path.join(SHOTS, appFile);
+  const mock = path.join(STILLS_DIR, still);
+  if (!existsSync(mock)) { log(`skip ${out}: no still ${still} in STILLS_DIR`); return; }
+  if (!existsSync(app)) { check(false, `${out}: ${appFile} exists`); return; }
+  const src = (f) => `data:image/png;base64,${readFileSync(f).toString('base64')}`;
+  await metrics(WIDE);   // the pair page is wide, whatever width the app's shot was taken at
+  await cdp('Page.navigate', { url: 'about:blank' });
+  await sleep(300);
+  await ev(`(() => { document.body.style.cssText = 'margin:0;padding:16px;background:${theme === 'dark' ? '#1b1b1a' : '#fff'};font:13px system-ui;color:${theme === 'dark' ? '#eee' : '#222'}';
+    document.body.innerHTML = '<div id="pair" style="display:flex;gap:24px;align-items:flex-start">'
+      + '<figure style="margin:0"><figcaption>App</figcaption><img style="max-width:640px"></figure>'
+      + '<figure style="margin:0"><figcaption>Still · ${still}</figcaption><img style="max-width:640px"></figure></div>';
+    const [a, m] = document.querySelectorAll('#pair img'); a.src = ${JSON.stringify(src(app))}; m.src = ${JSON.stringify(src(mock))};
+    return 0; })()`);
+  await waitFor(`[...document.querySelectorAll('#pair img')].every((i) => i.complete && i.naturalWidth > 0)`, `${out}: both images loaded`);
+  await shotOf('#pair', out);
+}
+
+if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'decisions') {
+  const LEAD = 'Every choice made while this feature was built. Nothing here needs you.';
+  const HEADS = ['Decided for you by Worca', 'Decided by you'];
+  /** The tab's measure: the lead, the heads in order, sideways scroll, the kept row's sentence and run boxes, any cut
+   *  sentence, the fold. */
+  const DECISIONS_MEASURE = `(() => {
+    const tab = [...document.querySelectorAll('.gpage-decisions')].find((x) => x.offsetParent);
+    if (!tab) return null;
+    const box = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom }; };
+    const kept = [...tab.querySelectorAll('ul.plan-checks > li')].find((li) => /^Kept /.test(li.querySelector('.plan-check-label')?.textContent || ''));
+    const fold = tab.querySelector(':scope > .plan-check-line');
+    const cut = [...tab.querySelectorAll('ul.plan-checks > li .plan-check-label')].filter((l) => l.scrollWidth > l.clientWidth).map((l) => l.textContent);
+    return { lead: tab.querySelector('p.shape-decisions-lead')?.textContent || '',
+      heads: [...tab.querySelectorAll('h3.shape-decisions-head')].map((h) => h.firstChild?.textContent || ''),
+      tab: { sw: tab.scrollWidth, cw: tab.clientWidth }, page: { sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth },
+      label: box(kept?.querySelector('.plan-check-label')), note: box(kept?.querySelector('.plan-check-detail')), cut,
+      text: tab.textContent, fold: fold ? { expanded: fold.getAttribute('aria-expanded'), text: fold.querySelector('.plan-fold-text')?.textContent || '' } : null };
+  })()`;
+  // The stills are in plain wording: the proof reads the tab as a plain-wording lead (no requirement id on screen).
+  const lead = await fetch(`${base}/api/answerer`, { method: 'PUT', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ lead: 'product' }) });
+  check(lead.ok, `decisions: the answerer lead is set to product, plain wording (${lead.status})`);
+  const routes = seed('decisions');
+  seedDecisions(routes);
+  for (const theme of THEMES) {
+    for (const width of [WIDE, DECISIONS_NARROW]) {
+      await metrics(width);
+      const where = `decisions, ${theme}, ${width}px`;
+      await go(`${routes.page}/decisions`, theme);
+      if (!await waitFor(`(() => { const t = [...document.querySelectorAll('.gpage-decisions')].find((x) => x.offsetParent); return !!t && !!t.querySelector('h3.shape-decisions-head'); })()`, `${where}: the Decisions tab`)) continue;
+      const m = await ev(DECISIONS_MEASURE);
+      check(!!m && m.lead.trim() === LEAD, `${where}: the lead reads "${LEAD}" (${m && m.lead})`);
+      check(!!m && JSON.stringify(m.heads.map((h) => h.replace(/ · \d+$/, ''))) === JSON.stringify(HEADS), `${where}: Decided for you by Worca, then Decided by you (${m && JSON.stringify(m.heads)})`);
+      check(!!m && m.tab.sw <= m.tab.cw && m.page.sw <= m.page.cw, `${where}: no sideways scroll (tab ${m && m.tab.sw}/${m && m.tab.cw}, page ${m && m.page.sw}/${m && m.page.cw})`);
+      check(!!m && !/moved|decided by you/.test(m.text) && m.text.includes('Kept the red-build merge gate'), `${where}: no event and no audit shorthand; the kept requirement reads in its words (${m && m.text.slice(0, 400)})`);
+      check(!!m && !/\bR-[a-z]+-\d+\b/.test(m.text), `${where}: plain wording, no requirement id on screen`);
+      check(!!m && m.cut.length === 0, `${where}: no sentence is cut (${m && JSON.stringify(m.cut)})`);
+      check(!!m && !!m.fold && m.fold.expanded === 'false' && m.fold.text === '2 plans approved without changes', `${where}: the fold "2 plans approved without changes" is shut, aria-expanded false (${m && JSON.stringify(m.fold)})`);
+      if (width === DECISIONS_NARROW) {
+        check(!!m && !!m.label && !!m.note && m.note.top >= m.label.bottom - 0.5, `${where}: the run sits under the sentence (.plan-check-label bottom ${m && m.label && m.label.bottom}, run top ${m && m.note && m.note.top})`);
+      } else {
+        check(!!m && !!m.label && !!m.note && m.note.top < m.label.bottom, `${where}: the run sits beside the sentence`);
+      }
+      await shotOf('.gpage-decisions', `decisions-${theme}-${width}.png`);
+      await besideStill(`decisions-${theme}-${width}.png`, `wave6-decisions-tab-plain-${width === DECISIONS_NARROW ? `narrow-${theme}` : theme}.png`, `decisions-vs-still-${theme}-${width}.png`, theme);
+    }
+  }
+  // One stop open: the second sentence links to it.
+  const waiting = seed('decisions-waiting');
+  seedDecisions(waiting);
+  await metrics(WIDE);
+  { const where = `decisions waiting, light, ${WIDE}px`;
+    await go(`${waiting.page}/decisions`, 'light');
+    if (await waitFor(`(() => { const a = document.querySelector('.gpage-decisions p.shape-decisions-lead a'); return !!a && a.offsetParent !== null; })()`, `${where}: the waiting link`)) {
+      const text = await ev(`document.querySelector('.gpage-decisions p.shape-decisions-lead a').textContent`);
+      check(text === '1 decision is waiting for you', `${where}: the link reads "1 decision is waiting for you" (${text})`);
+      await shotOf('.gpage-decisions', 'decisions-waiting-light-1280.png');
+    } }
 }
 
 // Slice 16 (R-qa-5): each ask and failed row word's colour, the computed --bg and their ratio.

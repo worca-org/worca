@@ -470,63 +470,116 @@ test('Requirements and Decisions paint nothing without ship.smallRuns', () => {
   assert.equal(host.childNodes.length, 0);
 });
 
-test('Effort, flag on: the Decisions care row reads "Effort: …" and the Ship card\'s row beside it reads "Effort"', () => {
-  const base = d3Feature();
-  const care = careOutcome({ position: 'balanced', chosenBy: 'worca', worcaPick: 'balanced' }, null, base.ship.smallRuns.met, { effort: true });
+// ── Shaper slice 4 (D1-D6, D8): the Decisions tab is drawn from the record (`f.history`), the Start row and the Story ─
+const BALANCED = { position: 'balanced', chosenBy: 'default', worcaPick: 'balanced' };
+const S4_TITLES = { 1: 'Store tags', 2: 'Email service and queue', 3: 'Retry logic' };
+const at = (hm) => `2026-11-28T${hm}:00.000Z`;
+/** A recorded entry of featureView's `history`. */
+const rec = (key, source, text, o = {}) => ({ key, run: 1, at: at('10:00'), kind: 'decision', by: 'you', source, text, ...o });
+/** An older entry: no record, so no kind, who or time. */
+const old = (key, text, o = {}) => ({ key, run: 1, text, ...o });
+const SPLIT = rec('split', 'outline', 'Slice outline **approve** (round 1) by ann.', { facts: { decision: 'approve' } });
+const APPROVED = (key, rounds, o = {}) => rec(key, 'plan', 'Plan approval **approve** by ann.', { rounds, facts: { decision: 'approve' }, ...o });
+/** A requirement stop answered "keep", as the engine records it: the keep answer is also an approval of the plan. */
+const KEPT_STOP = (o = {}) => rec('keep', 'stop', 'Run 3: keep · decided by you', { run: 3, at: at('10:05'), facts: { option: 'keep', short: 'keep',
+  ask: 'concern', plan: 'approve', reason: 'requirement', ids: ['R-ux-4'], text: 'The 30-second timeout' }, ...o });
+/** The d3 feature with the record: nothing waits unless `ship`, `sr` or `next` says so. */
+const s4Feature = ({ history = [], log = [], story = null, next = null, ship = {}, sr = {}, figures = null, slices = null } = {}) => {
+  const base = d3Feature({ log, figures });
+  return { ...base, care: BALANCED, history, ...(next ? { next } : {}),
+    slices: slices || [1, 2, 3].map((i) => slice(i, 'done', { title: S4_TITLES[i], goal: `Goal of run ${i}`, pipelineId: `p${i}` })),
+    ship: { ...base.ship, ...ship, smallRuns: { ...base.ship.smallRuns, confirmed: [], waiting: [], ...(story ? { story } : {}), ...sr } } };
+};
+const s4Opts = (o = {}) => {
+  const opened = [];
+  const shipped = [];
+  return { plain: false, runTitleOf: (n) => S4_TITLES[n] || '', runHref: (n) => `#history/acme/p${n}`, timeOf: (t) => String(t).slice(11, 16),
+    stops: [], openStop: (key) => { opened.push(key); }, openShip: () => { shipped.push(true); }, opened, shipped, ...o };
+};
+const paintTab = (f, opts = s4Opts(), host = null) => {
+  const el = host || doc.createElement('div');
+  if (!host) doc.body.replaceChildren(el);
+  flagged(() => paintFeatureDecisions(doc, el, f, opts));
+  return el;
+};
+const sectionsOf = (host) => [...host.querySelectorAll('section.shape-decisions-group')];
+const sectionOf = (host, by) => host.querySelector(`section.shape-decisions-group[data-by="${by}"]`);
+const itemsOf = (el) => (el ? [...el.querySelectorAll('ul.plan-checks > li')] : []);
+const itemOf = (host, key) => host.querySelector(`ul.plan-checks > li[data-key="${key}"]`);
+const sentenceOf = (li) => li.querySelector('.plan-check-label').textContent;
+const runOf = (li) => li.querySelector('.plan-check-detail').textContent;
+const rowTitle = (li) => li.querySelector('.plan-check-row').title;
+/** A group head's visible words: without the screen-reader copy of its tooltip. */
+const visibleHead = (section) => {
+  const head = section.querySelector('h3.shape-decisions-head').cloneNode(true);
+  for (const n of head.querySelectorAll('.sr-only')) n.remove();
+  return head.textContent.trim();
+};
+
+test('Effort, flag on: the Decisions Start row reads "Effort is …" and the Ship card\'s row beside it reads "Effort"', () => {
+  const base = s4Feature();
+  const care = careOutcome(BALANCED, null, base.ship.smallRuns.met, { effort: true });
   const f = { ...base, ship: { ...base.ship, smallRuns: { ...base.ship.smallRuns, care } } };
   try {
     doc.documentElement.dataset.flags = 'shaperSmallRuns';
     const host = doc.createElement('div');
     doc.body.replaceChildren(host);
-    paintFeatureDecisions(doc, host, f);
-    const label = host.querySelector('[data-fact="care"] .plan-check-label').textContent;
-    assert.match(label, /^Effort: Balanced/);
+    paintFeatureDecisions(doc, host, f, s4Opts());
+    assert.equal(sentenceOf(host.querySelector('[data-fact="care"]')), 'Effort is Balanced, as Worca suggested');
     const ship = renderShipCard(doc, { phase: 'ready', featureId: 'f_d3', title: 'x', runs: 4, smallRuns: f.ship.smallRuns }, {});
     assert.equal(ship.querySelector('[data-fact="care"] dt').textContent, 'Effort');
-    assert.equal(label, `Effort: ${ship.querySelector('[data-fact="care"] dd').textContent}`);
   } finally { delete doc.documentElement.dataset.flags; }
 });
 
-test('Decisions, with and without a key care log line: one [data-fact=care] row first, text === care.line === \'Care: \' + Ship card care dd, with and without figures; every other f.log line follows in order, each named decided', () => {
-  const logs = [null, [{ key: 'care', run: null, text: 'Care: Lean · your pick', detail: [] }, { key: 'outline', run: null, text: 'Split into 4 runs', detail: ['Run 2 · Export'] },
+test('Decisions, with and without a care log line: one [data-fact=care] row first, with and without figures; the other rows come from history, never from f.log', () => {
+  const logs = [[], [{ key: 'care', run: null, text: 'Care: Lean · your pick', detail: [] }, { key: 'outline', run: null, text: 'Split into 4 runs', detail: ['Run 2 · Export'] },
     { key: 'r2-plan', run: 2, text: 'Plan approved', detail: [] }]];
+  const history = [rec('care-1', 'care', "Care **balanced** · Worca's pick **balanced** by ann.", { at: at('09:00') }), SPLIT,
+    APPROVED('r2', 1, { run: 2, at: at('11:00') })];
   for (const log of logs) {
     for (const figures of [null, { gapsAtEnd: 0, changesAfterShip: 0 }]) {
-      const f = d3Feature({ log, figures });
-      const host = doc.createElement('div');
-      doc.body.replaceChildren(host);
-      paintFeatureDecisions(doc, host, f);
+      const host = paintTab(s4Feature({ history, log, figures }));
       assert.ok(host.classList.contains('plan-body') && host.classList.contains('srows') && host.classList.contains('shape-feature-decisions'));
       const care = host.querySelectorAll('[data-fact="care"]');
       assert.equal(care.length, 1);
-      const items = [...host.querySelectorAll(':scope > ul.plan-checks > li')];
+      const items = itemsOf(host);
       assert.equal(items[0], care[0], 'first');
-      const line = f.ship.smallRuns.care.line;
-      assert.equal(care[0].querySelector('.plan-check-label').textContent, line);
-      const ship = renderShipCard(doc, { phase: 'ready', featureId: 'f_d3', title: 'x', runs: 4, smallRuns: f.ship.smallRuns }, {});
-      assert.equal(line, `Care: ${ship.querySelector('[data-fact="care"] dd').textContent}`);
-      if (figures) assert.match(line, /built requirements met/);
-      assert.deepEqual(items.slice(1).map((li) => li.querySelector('.plan-check-label').textContent), ['Split into 4 runs', 'Plan approved']);
-      assert.deepEqual(items.slice(1).map((li) => li.querySelector('.plan-check-id').textContent), ['', 'Run 2']);
-      assert.ok(items.every((li) => li.querySelector('.plan-check-mark').getAttribute('aria-label') === 'decided'));
+      assert.deepEqual(items.map(sentenceOf), ['Care is Balanced, as Worca suggested', 'The work is split into 3 runs',
+        'The plan was approved after 1 round of changes']);
+      assert.doesNotMatch(host.textContent, /Split into 4 runs|Plan approved|your pick/, 'no log line');
+      assert.equal(host.querySelector('ul.plan-checks .plan-check-mark'), null, 'no state mark');
+      assert.equal(host.querySelector('ul.plan-checks .plan-check-id'), null, 'no id column');
       const show = items[1].querySelector('.chat-rc-log-show');
       assert.equal(show.textContent, 'Show');
       assert.equal(show.className, 'btn btn-sm btn-quiet chat-rc-log-show', 'a quiet button; the last class is the focus hook');
       assert.equal(items[1].querySelector('.chat-rc-log-detail').hidden, true);
+      assert.equal(care[0].querySelector('.chat-rc-log-show'), null, 'the Start row has no Show');
     }
   }
 });
 
-test('Decisions: a repaint keeps the focus on the line\'s Show', () => {
-  const log = (text) => [{ key: 'outline', run: null, text, detail: ['Run 2 · Export'] }];
-  const host = doc.createElement('div');
-  doc.body.replaceChildren(host);
-  paintFeatureDecisions(doc, host, d3Feature({ log: log('Split into 4 runs') }));
-  const was = host.querySelector('.chat-rc-log-show');
-  was.focus();
-  paintFeatureDecisions(doc, host, d3Feature({ log: log('Split into 5 runs') }));
-  const now = host.querySelector('.chat-rc-log-show');
-  assert.notEqual(now, was);
+test('Decisions: a repaint of the same view changes no node; a changed one keeps the groups, the open Show and the focus on it', () => {
+  const f = (history) => s4Feature({ history });
+  const opts = s4Opts();
+  const host = paintTab(f([SPLIT]), opts);
+  const show = itemOf(host, 'split').querySelector('.chat-rc-log-show');
+  show.click();
+  show.focus();
+  const nodes = [...host.querySelectorAll('*')];
+  paintTab(f([SPLIT]), opts, host);
+  const same = [...host.querySelectorAll('*')];
+  assert.equal(same.length, nodes.length);
+  assert.ok(same.every((n, i) => n === nodes[i]), 'the same view: every node kept');
+  const section = sectionOf(host, 'you');
+  const list = section.querySelector('ul.plan-checks');
+  paintTab(f([SPLIT, APPROVED('r2', 1, { run: 2, at: at('11:00') })]), opts, host);
+  assert.equal(sectionOf(host, 'you'), section, 'the group is kept');
+  assert.equal(section.querySelector('ul.plan-checks'), list, 'and its list');
+  assert.equal(itemsOf(section).length, 3);
+  assert.equal(visibleHead(section), 'Decided by you · 3', 'the count follows');
+  const now = itemOf(host, 'split').querySelector('.chat-rc-log-show');
+  assert.equal(now.getAttribute('aria-expanded'), 'true', 'still open');
+  assert.equal(itemOf(host, 'split').querySelector('.chat-rc-log-detail').hidden, false);
   assert.equal(doc.activeElement, now);
 });
 
@@ -844,23 +897,19 @@ test('s13 flag off: renderFeatureRequirements with plain true equals plain false
 });
 
 // ── Slice 17 (R-po-6): the Decisions tab keeps one line per answered note ─────────────────────────────────────────────
-test('s17: the Decisions tab lists one line per answered note; without the option (flag off) the rows are today\'s', async () => {
-  const { buildDecisionLog } = await import('../src/shared/shape/feature-log.mjs');
+test('s17: the Decisions tab lists one row per answered note, read from history, in "Decided by you"', async () => {
+  const { buildDecisionLog, buildFeatureHistory } = await import('../src/shared/shape/feature-log.mjs');
+  const { noteAnswerHistory } = await import('../src/shared/shape/verifier.mjs');
   const BY = { by: 'ann', at: '2026-11-27T14:02:00.000Z' };
-  const verify = (noteAnswers) => ({ checks: [{ round: 1, state: 'clean', gapRuns: [],
+  const verify = { checks: [{ round: 1, state: 'clean', gapRuns: [],
     result: { held: ['R-po-1'], gaps: [], findings: [{ id: 'note-1', text: 'slow' }, { id: 'note-2', text: 'no retry' }] },
-    acks: { 'note-1': BY }, ...(noteAnswers ? { noteAnswers } : {}) }] });
-  const rowsOf = (log) => {
-    const host = doc.createElement('div');
-    doc.body.replaceChildren(host);
-    paintFeatureDecisions(doc, host, d3Feature({ log }));
-    return [...host.querySelectorAll(':scope > ul.plan-checks > li')].slice(1).map((li) => li.querySelector('.plan-check-label').textContent);
-  };
-  const receipt = 'Verified: the 1 requirements owned by runs hold in the main flow';
-  assert.deepEqual(rowsOf(buildDecisionLog({ verify: verify({ 'note-2': { answer: 'later', ...BY } }), noteAnswers: true })),
-    [receipt, 'Note 1 → Accepted · decided by you', 'Note 2 → Follow-up · decided by you']);
-  // A flag-off feature holds acknowledgements only: its Decisions tab lists the receipt and nothing more.
-  assert.deepEqual(rowsOf(buildDecisionLog({ verify: verify(null), noteAnswers: false })), [receipt]);
+    acks: { 'note-1': BY }, noteAnswers: { 'note-2': { answer: 'later', ...BY } } }] };
+  const host = paintTab(s4Feature({ history: buildFeatureHistory({ notes: noteAnswerHistory(verify, { accept: true }) }),
+    log: buildDecisionLog({ verify, noteAnswers: true }) }));
+  const rows = itemsOf(sectionOf(host, 'you')).slice(1);
+  assert.deepEqual(rows.map(sentenceOf), ['Note 1 → Accepted', 'Note 2 → Follow-up']);
+  assert.deepEqual(rows.map(runOf), ['the whole feature', 'the whole feature']);
+  assert.doesNotMatch(host.textContent, /Verified:|decided by you/, 'the check\'s receipt is a log line');
 });
 
 // ── The Decisions tab keeps the story: the Story row after Care, each part with its author in words ──────────────────
@@ -868,28 +917,24 @@ const MARKUP = '<img src=x onerror=alert(1)>';
 const STORY_LINE = 'Story: 3 parts, 1 changed by you, 1 open';
 const STORY_DETAIL = [`Who it is for: ${MARKUP} · by you`, 'What it does: A weekly digest. · by Refiner',
   'When it happens: Every Monday. · by Refiner', 'How you know it is done: open · removed by you'];
-/** The d3 feature with the ship ledger's `story` (smallRunsShip's, flag on). */
-const storyFeature = (story = { line: STORY_LINE, detail: STORY_DETAIL }) => {
-  const f = d3Feature();
-  return { ...f, ship: { ...f.ship, smallRuns: { ...f.ship.smallRuns, ...(story ? { story } : {}) } } };
-};
+/** The recorded feature with the ship ledger's `story` (smallRunsShip's, flag on). */
+const STORY_HISTORY = [SPLIT, APPROVED('r2', 1, { run: 2, at: at('11:00') })];
+const storyFeature = (story = { line: STORY_LINE, detail: STORY_DETAIL }) => s4Feature({ history: STORY_HISTORY, story });
 const decisions = (f) => {
-  const host = doc.createElement('div');
-  doc.body.replaceChildren(host);
-  flagged(() => paintFeatureDecisions(doc, host, f));
-  return { host, items: [...host.querySelectorAll(':scope > ul.plan-checks > li')] };
+  const host = paintTab(f);
+  return { host, items: itemsOf(host) };
 };
-const labelOfRow = (li) => li.querySelector('.plan-check-label').textContent;
+const START_LINE = 'Care is Balanced, as Worca suggested';
 
-test('R-po-6 / R-qa-1: Decisions: the Story row follows Care; Show lists each part with by Refiner or by you', () => {
+test('R-po-6 / R-qa-1: Decisions: the Story row follows the Start row in "Decided by you"; Show lists each part with by Refiner or by you', () => {
   const f = storyFeature();
   const { host, items } = decisions(f);
-  assert.deepEqual(items.map(labelOfRow), [f.ship.smallRuns.care.line, STORY_LINE, 'Split into 4 runs', 'Plan approved']);
+  assert.deepEqual(items.map(sentenceOf), [START_LINE, STORY_LINE, 'The work is split into 3 runs', 'The plan was approved after 1 round of changes']);
   const rows = host.querySelectorAll('[data-fact="story"]');
   assert.equal(rows.length, 1);
-  assert.equal(rows[0], items[1], 'second, right after Care');
-  assert.equal(items[1].querySelector('.plan-check-id').textContent, '', 'a feature line: no run tag');
-  assert.equal(items[1].querySelector('.plan-check-mark').getAttribute('aria-label'), 'decided');
+  assert.equal(rows[0], items[1], 'second, right after the Start row');
+  assert.equal(rows[0].closest('section.shape-decisions-group').dataset.by, 'you');
+  assert.equal(runOf(items[1]), 'the whole feature');
   const show = items[1].querySelector('.chat-rc-log-show');
   assert.equal(show.textContent, 'Show');
   assert.equal(show.getAttribute('aria-expanded'), 'false');
@@ -899,11 +944,11 @@ test('R-po-6 / R-qa-1: Decisions: the Story row follows Care; Show lists each pa
   assert.equal(body.hidden, false);
   assert.equal(show.getAttribute('aria-expanded'), 'true');
   assert.deepEqual([...body.querySelectorAll('li')].map((li) => li.textContent), STORY_DETAIL, 'the author in words');
-  // Read in order: Care, the Story line, then one detail row per part.
+  // Read in order: the Start sentence, the Story line, then one detail row per part.
   const text = host.textContent;
-  const at = [f.ship.smallRuns.care.line, STORY_LINE, ...STORY_DETAIL].map((s) => text.indexOf(s));
-  assert.ok(at.every((i) => i >= 0), JSON.stringify(at));
-  assert.deepEqual(at, [...at].sort((a, b) => a - b));
+  const order = [START_LINE, STORY_LINE, ...STORY_DETAIL].map((s) => text.indexOf(s));
+  assert.ok(order.every((i) => i >= 0), JSON.stringify(order));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });
 
 test('R-sec-3: Decisions: a proposal with img markup shows as text, and the tab holds 0 img elements', () => {
@@ -913,8 +958,247 @@ test('R-sec-3: Decisions: a proposal with img markup shows as text, and the tab 
   assert.equal(host.querySelectorAll('img').length, 0);
 });
 
-test('Decisions: no story: the tab is as today', () => {
+test('Decisions: no story: the Start row, then the recorded rows', () => {
   const { host, items } = decisions(storyFeature(null));
   assert.equal(host.querySelectorAll('[data-fact="story"]').length, 0);
-  assert.deepEqual(items.map(labelOfRow), [d3Feature().ship.smallRuns.care.line, 'Split into 4 runs', 'Plan approved']);
+  assert.deepEqual(items.map(sentenceOf), [START_LINE, 'The work is split into 3 runs', 'The plan was approved after 1 round of changes']);
+});
+
+// ── Slice 4 acceptance (R-po-3): the tab on the page ──────────────────────────────────────────────────────────────────
+const LEAD = 'Every choice made while this feature was built. Nothing here needs you.';
+const leadOf = (host) => host.querySelector('p.shape-decisions-lead');
+const waitingLink = (host) => leadOf(host).querySelector('a');
+/** A click a browser would follow: true when the page took it over (preventDefault). */
+const press = (a) => {
+  const ev = new doc.defaultView.MouseEvent('click', { bubbles: true, cancelable: true });
+  a.dispatchEvent(ev);
+  return ev.defaultPrevented;
+};
+const stopLine = (key, failed = false) => ({ key, failed });
+const OPEN_MARK_SR = { confirmed: [{ id: 'R-comp-1', text: 'A signed copy is kept', role: 'compliance', state: 'waiting', mark: null }], waiting: ['R-comp-1'] };
+
+test('slice 4: a stop answered keep renders "Kept …" with its run, never "keep · decided by you"', () => {
+  const f = s4Feature({ history: [KEPT_STOP()], log: [{ key: 'p-0', run: 3, text: 'keep · decided by you', detail: [] }] });
+  for (const [plain, sentence] of [[true, 'Kept the 30-second timeout'], [false, 'Kept the 30-second timeout · R-ux-4']]) {
+    const host = paintTab(f, s4Opts({ plain }));
+    const row = itemOf(host, 'keep');
+    assert.equal(sentenceOf(row), sentence);
+    assert.equal(runOf(row), 'Run 3 · Retry logic');
+    assert.equal(row.querySelector('.plan-check-detail a.rd-fact-link').getAttribute('href'), '#history/acme/p3');
+    assert.doesNotMatch(host.textContent, /decided by you|keep ·/);
+  }
+});
+
+test('slice 4 (D3): a row is its sentence, then its run, then Show when it has detail; no mark, no id column', () => {
+  const host = paintTab(s4Feature({ history: [SPLIT, rec('nn', 'not-now', 'Chat: Ship card · not now', { run: null, at: at('10:30'), facts: { card: 'ship' } })] }));
+  const split = itemOf(host, 'split');
+  const parts = ['.plan-check-label', '.plan-check-detail', '.chat-rc-log-show'].map((sel) => split.querySelector(sel));
+  assert.ok(parts.every(Boolean));
+  assert.ok(parts[0].compareDocumentPosition(parts[1]) & 4, 'the run after the sentence');
+  assert.ok(parts[1].compareDocumentPosition(parts[2]) & 4, 'Show after the run');
+  assert.equal(split.querySelector('.plan-check-mark, .plan-check-id'), null);
+  assert.deepEqual([...split.querySelectorAll('.chat-rc-log-detail li')].map((li) => li.textContent),
+    ['Run 1 · Store tags', 'Run 2 · Email service and queue', 'Run 3 · Retry logic']);
+  const notNow = itemOf(host, 'nn');
+  assert.equal(runOf(notNow), 'the whole feature');
+  assert.equal(notNow.querySelector('a'), null);
+  assert.equal(notNow.querySelector('.chat-rc-log-show'), null, 'no detail, no Show');
+  const noPage = paintTab(s4Feature({ history: [APPROVED('r2', 1, { run: 2 })] }), s4Opts({ runHref: () => null }));
+  assert.equal(runOf(itemOf(noPage, 'r2')), 'Run 2 · Email service and queue');
+  assert.equal(itemOf(noPage, 'r2').querySelector('a'), null, 'a run with no page is plain text');
+});
+
+test('slice 4: Worca\'s group precedes the person\'s; an empty group is absent; an Away mode row has "by Away mode" in its title and in its text', () => {
+  const history = [APPROVED('mine', 1, { at: at('10:20') }),
+    rec('away', 'gate', 'Gate **another** by night-mode.', { by: 'away', at: at('10:10'), facts: { decision: 'another' } })];
+  const host = paintTab(s4Feature({ history }));
+  assert.deepEqual(sectionsOf(host).map((x) => x.dataset.by), ['worca', 'you']);
+  assert.deepEqual(sectionsOf(host).map(visibleHead), ['Decided for you by Worca · 1', 'Decided by you · 2']);
+  const [worca, you] = sectionsOf(host).map((x) => x.querySelector('h3.shape-decisions-head'));
+  assert.equal(worca.title, 'Includes the answers Away mode gave');
+  assert.match(worca.querySelector('.sr-only').textContent, /Includes the answers Away mode gave/);
+  assert.deepEqual([you.title, you.querySelector('.sr-only')], ['', null]);
+  const away = itemOf(host, 'away');
+  assert.equal(rowTitle(away), 'Another review cycle was started · by Away mode · 10:10');
+  assert.ok([...away.querySelectorAll('span.sr-only')].some((x) => x.textContent === ' · by Away mode'), 'read without hovering');
+  assert.match(away.textContent, /by Away mode/);
+  const mine = itemOf(host, 'mine');
+  assert.equal(rowTitle(mine), 'The plan was approved after 1 round of changes · by you · 10:20');
+  assert.doesNotMatch(mine.textContent, /by Away mode/);
+  const onlyYou = paintTab(s4Feature({ history: [APPROVED('mine', 1)] }));
+  assert.deepEqual(sectionsOf(onlyYou).map((x) => x.dataset.by), ['you'], 'no empty Worca group');
+});
+
+test('slice 4: an old line ending " by night-mode." lands in Worca\'s group; an old plain answer lands in "Decided by you" with no time shown', () => {
+  const history = [old('away', 'Plan approval **approve** by night-mode.', { rounds: 1 }), old('plain', 'Gate **continue** by ann.', { run: 2 })];
+  const host = paintTab(s4Feature({ history }));
+  assert.equal(itemOf(host, 'away').closest('section').dataset.by, 'worca');
+  assert.match(rowTitle(itemOf(host, 'away')), /by Away mode/);
+  const plain = itemOf(host, 'plain');
+  assert.equal(plain.closest('section').dataset.by, 'you');
+  assert.equal(rowTitle(plain), 'The review was accepted as it is');
+  assert.doesNotMatch(plain.textContent, /\d\d:\d\d| by /);
+});
+
+test('slice 4: an old stop row without the record shows the generic sentence, its run number, and no who or time', () => {
+  const host = paintTab(s4Feature({ history: [old('stop', 'Run 3: keep · decided by you', { run: 3 })],
+    sr: { owned: [{ id: 'R-ux-4', text: 'Today\'s timeout text', shown: null }] } }));
+  const row = itemOf(host, 'stop');
+  assert.equal(row.closest('section').dataset.by, 'you');
+  assert.equal(sentenceOf(row), 'Kept a requirement as agreed');
+  assert.equal(runOf(row), 'Run 3 · Retry logic');
+  assert.equal(rowTitle(row), 'Kept a requirement as agreed');
+  assert.doesNotMatch(host.textContent, /Today's timeout text|decided by you/);
+});
+
+test('slice 4 (D1): the top sentence shows on every paint; nothing open, no second sentence; it comes and goes', () => {
+  const f = s4Feature({ history: [SPLIT] });
+  const host = paintTab(f);
+  assert.equal(leadOf(host).textContent.trim(), LEAD);
+  assert.equal(waitingLink(host), null);
+  paintTab(f, s4Opts({ stops: [stopLine('run-2')] }), host);
+  assert.equal(host.querySelectorAll('p.shape-decisions-lead').length, 1);
+  assert.ok(leadOf(host).textContent.startsWith(LEAD));
+  assert.equal(waitingLink(host).textContent, '1 decision is waiting for you');
+  paintTab(f, s4Opts(), host);
+  assert.equal(leadOf(host).textContent.trim(), LEAD);
+  assert.equal(waitingLink(host), null);
+});
+
+test('slice 4: with one stop open the second sentence "1 decision is waiting for you" links to that stop', () => {
+  const opts = s4Opts({ stops: [stopLine('run-2')] });
+  const host = paintTab(s4Feature({ next: { kind: 'stop', key: 'run-2' } }), opts);
+  const a = waitingLink(host);
+  assert.equal(a.textContent, '1 decision is waiting for you', 'the next step naming the same stop counts it once');
+  assert.equal(a.getAttribute('href'), '#feature/f_d3');
+  assert.equal(press(a), true);
+  assert.deepEqual([opts.opened, opts.shipped], [['run-2'], []]);
+});
+
+test('slice 4: with two open stops it reads "2 decisions are waiting for you" and links to the first; a failed run is not counted', () => {
+  const opts = s4Opts({ stops: [stopLine('run-1', true), stopLine('run-2'), stopLine('run-3')] });
+  const host = paintTab(s4Feature(), opts);
+  assert.equal(waitingLink(host).textContent, '2 decisions are waiting for you');
+  press(waitingLink(host));
+  assert.deepEqual(opts.opened, ['run-2']);
+  const failed = paintTab(s4Feature(), s4Opts({ stops: [stopLine('run-1', true)] }));
+  assert.equal(waitingLink(failed), null);
+});
+
+test('slice 4: an open Ship mark adds 1; unanswered Verifier notes without an open mark add 0', () => {
+  const marked = s4Feature({ ship: { ready: true, mode: null }, sr: OPEN_MARK_SR });
+  const both = s4Opts({ stops: [stopLine('run-2')] });
+  const two = paintTab(marked, both);
+  assert.equal(waitingLink(two).textContent, '2 decisions are waiting for you');
+  press(waitingLink(two));
+  assert.deepEqual([both.opened, both.shipped], [['run-2'], []], 'the stop comes first');
+  const only = s4Opts();
+  const one = paintTab(marked, only);
+  assert.equal(waitingLink(one).textContent, '1 decision is waiting for you');
+  assert.equal(waitingLink(one).getAttribute('href'), '#feature/f_d3/requirements/ship');
+  assert.equal(press(waitingLink(one)), true);
+  assert.deepEqual([only.opened, only.shipped], [[], [true]]);
+  const notes = paintTab(s4Feature({ ship: { ready: true, mode: null },
+    sr: { findings: { items: [{ id: 'note-1', text: 'slow', ack: null }], open: 1 } } }));
+  assert.equal(waitingLink(notes), null);
+});
+
+test('slice 4: an open Verifier or re-plan question counts 1 and the link opens it', () => {
+  for (const key of ['verifier', 'replan']) {
+    const opts = s4Opts();
+    const host = paintTab(s4Feature({ next: { kind: 'stop', key } }), opts);
+    assert.equal(waitingLink(host)?.textContent, '1 decision is waiting for you', key);
+    press(waitingLink(host));
+    assert.deepEqual(opts.opened, [key]);
+  }
+});
+
+test('slice 4 (D5): two approved-unchanged plans give no rows and one closed fold "2 plans approved without changes"', () => {
+  const history = [APPROVED('a', 0, { by: 'worca' }), APPROVED('b', 0, { by: 'away', run: 2, at: at('10:30') })];
+  const host = paintTab(s4Feature({ history }));
+  assert.deepEqual(itemsOf(sectionOf(host, 'you')).map((li) => li.dataset.key), ['care']);
+  assert.equal(sectionOf(host, 'worca'), null, 'no row for either approval');
+  const folds = host.querySelectorAll('.plan-check-line');
+  assert.equal(folds.length, 1);
+  const [fold] = folds;
+  assert.equal(fold.querySelector('.plan-fold-text').textContent, '2 plans approved without changes');
+  assert.equal(fold.getAttribute('aria-expanded'), 'false', 'shut');
+  const body = host.querySelector('div.plan-checks');
+  assert.equal(body.hidden, true);
+  assert.ok(sectionOf(host, 'you').compareDocumentPosition(fold) & 4, 'after the groups');
+  fold.click();
+  assert.equal(body.hidden, false);
+  const titles = [...body.querySelectorAll('[title]')].map((n) => n.title).filter((t) => t.includes('approved without changes'));
+  assert.deepEqual(titles, ['The plan was approved without changes · by Worca · 10:00', 'The plan was approved without changes · by Away mode · 10:30']);
+});
+
+test('slice 4 (D6): a dev-moved event, a "stopped to ask" and a Prototype build are not on the tab; Not now and a Prototype confirm are rows', () => {
+  const ev = (key, source, text) => rec(key, source, text, { by: 'worca', kind: 'event', run: 3 });
+  const history = [ev('base', 'base', 'Base `dev` moved: merged into `worca/c-3` (3 commits).'), ev('asked', 'asked', 'Run 3: stopped to ask'),
+    ev('built', 'prototype', "Prototype built by Design's agents · 2 screens · $2.80."),
+    rec('nn', 'not-now', 'Chat: Ship card · not now', { run: null, facts: { card: 'ship' } }),
+    rec('proto', 'prototype', 'Prototype **confirm** (built) by ann.', { facts: { decision: 'confirm', moment: 'built' } })];
+  const host = paintTab(s4Feature({ history, log: [{ key: '3-0', run: null, text: 'dev moved · run 3 starts from it', detail: [] }] }));
+  assert.doesNotMatch(host.textContent, /moved|stopped to ask|Prototype built|2 screens/);
+  assert.deepEqual(itemsOf(host).map((li) => li.dataset.key), ['care', 'nn', 'proto']);
+  assert.deepEqual([sentenceOf(itemOf(host, 'nn')), sentenceOf(itemOf(host, 'proto'))],
+    ['Not now was chosen on the Ship card', 'The prototype was confirmed']);
+});
+
+test('slice 4 (D8): the Story row follows the Start row, also when Worca chose the Effort', () => {
+  const history = [rec('care-1', 'care', "Effort **balanced** · Worca's pick **balanced**.", { by: 'worca' }), APPROVED('w', 1, { by: 'worca', at: at('08:00') })];
+  const host = paintTab(s4Feature({ history, story: { line: STORY_LINE, detail: STORY_DETAIL } }));
+  const items = itemsOf(sectionOf(host, 'worca'));
+  assert.deepEqual(items.map((li) => li.dataset.fact || li.dataset.key), ['care', 'story', 'w']);
+  assert.equal(sectionOf(host, 'you'), null);
+});
+
+test('slice 4: rows in each group are in time order, oldest first, whatever their run', () => {
+  const history = [KEPT_STOP({ at: at('10:05') }), APPROVED('r1', 1, { run: 1, at: at('09:00') }), old('older', 'Gate **another** by ann.')];
+  const host = paintTab(s4Feature({ history }));
+  assert.deepEqual(itemsOf(sectionOf(host, 'you')).map((li) => li.dataset.key), ['care', 'older', 'r1', 'keep']);
+});
+
+test('slice 4: plain wording (isPlainLead) shows no requirement id and names runs by title; technical may end with the id', async () => {
+  const { isPlainLead } = await import('../src/shared/answerer.mjs');
+  const titles = { 1: 'R-po-1 · Store tags', 2: 'Email service and queue · R-po-2', 3: 'R-ux-4, Retry logic' };
+  const history = [SPLIT, KEPT_STOP(), APPROVED('r2', 1, { run: 2, at: at('11:00') }), APPROVED('f', 0, { run: 3 }),
+    rec('gap', 'verifier', 'Verifier: Gap R-po-1 → fix · decided by Away mode', { by: 'away', run: null, facts: { gap: 'R-po-1', round: 1 } }),
+    rec('change', 'change', 'R-po-3 changed · run 2 plans from the new text', { run: 2, at: at('11:30') })];
+  const slices = [1, 2, 3].map((i) => slice(i, 'done', { title: titles[i], goal: 'Meets R-po-1', pipelineId: `p${i}` }));
+  const paint = (lead) => paintTab(s4Feature({ history, slices }), s4Opts({ plain: isPlainLead(lead), runTitleOf: (n) => titles[n] || '' }));
+  const plain = paint('product');
+  assert.doesNotMatch(plain.textContent, R_ID);
+  for (const n of plain.querySelectorAll('[title]')) assert.doesNotMatch(n.title, R_ID);
+  assert.match(runOf(itemOf(plain, 'keep')), /Retry logic$/);
+  assert.match(runOf(itemOf(plain, 'r2')), /Email service and queue$/);
+  assert.equal(sentenceOf(itemOf(plain, 'keep')), 'Kept the 30-second timeout');
+  const technical = paint('architect');
+  assert.equal(sentenceOf(itemOf(technical, 'keep')), 'Kept the 30-second timeout · R-ux-4');
+  assert.equal(runOf(itemOf(technical, 'keep')), 'Run 3 · R-ux-4, Retry logic');
+});
+
+test('slice 4: a sentence made of a person\'s text is drawn as text, never as markup', () => {
+  const host = paintTab(s4Feature({ history: [KEPT_STOP({ facts: { short: 'keep', reason: 'requirement', ids: ['R-ux-4'], text: MARKUP } })] }));
+  assert.ok(host.textContent.includes(MARKUP));
+  assert.equal(host.querySelectorAll('img').length, 0);
+});
+
+test('slice 4 (D3): the 520px container rule of the tab wraps the run under the sentence', async () => {
+  const { cssRules } = await import('./helpers/css-rules.mjs');
+  const rules = cssRules(readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8'));
+  const host = paintTab(s4Feature({ history: [KEPT_STOP()] }));
+  const matches = (el, sel) => { try { return el.matches(sel); } catch { return false; } };
+  assert.ok(rules.some((r) => matches(host, r.sel) && /container(?:-name)?\s*:\s*shape-decisions\b/.test(r.body)), 'the tab is the container shape-decisions');
+  const narrow = rules.filter((r) => /@container\s+shape-decisions\s*\(\s*(?:max-width\s*:\s*520px|width\s*<=\s*520px)\s*\)/.test(r.media));
+  assert.ok(narrow.length > 0, 'a rule at 520px or less');
+  const note = itemOf(host, 'keep').querySelector('.plan-check-detail');
+  assert.ok(narrow.some((r) => matches(note, r.sel) && /grid-column|grid-row|grid-area|flex-basis|flex\s*:|width\s*:|order\s*:/.test(r.body)),
+    `a narrow rule places the run: ${narrow.map((r) => r.sel).join(' | ')}`);
+  // The sentence wraps there, never cut with an ellipsis (the plain still wraps it).
+  const label = itemOf(host, 'keep').querySelector('.plan-check-label');
+  const text = itemOf(host, 'keep').querySelector('.plan-check-text');
+  assert.ok(narrow.some((r) => matches(label, r.sel) && /white-space\s*:\s*normal/.test(r.body) && /text-overflow\s*:\s*clip/.test(r.body)
+    && /overflow\s*:\s*visible/.test(r.body)), 'a narrow rule lets the sentence wrap');
+  assert.ok(narrow.some((r) => matches(text, r.sel) && /flex-wrap\s*:\s*wrap/.test(r.body)), 'its text cell wraps');
 });

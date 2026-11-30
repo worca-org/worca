@@ -10,6 +10,9 @@ import { reasonLine } from '../../../src/shared/shape/ship-ledger.mjs';
 import { CONFIRM_ROLES, roleOfPerspective, perspectiveOfRole } from '../../../src/shared/shape/feature-record.mjs';
 import { criterionPerspective } from '../../../src/shared/shape/requirements.mjs';
 import { flagOn } from '../flags.mjs';
+import { buildCheckFold, buildCheckRows } from './check-row.mjs';
+import { featureShipHref } from '../run-page-head.mjs';
+import { decisionTabModel } from '../../../src/shared/shape/decision-rows.mjs';
 
 const range = (xs) => (xs.length === 1 ? `slice ${xs[0]}` : `slices ${xs[0]}–${xs[xs.length - 1]}`);
 
@@ -183,24 +186,96 @@ export function renderFeatureRequirements(doc, f, { runHref = () => null, plain 
   return box;
 }
 
+/** Slice 4: the Decisions row as paintFeatureLog's `runNote` line. */
+const logLine = (l) => ({ key: l.key, run: l.run, text: l.text, detail: l.detail, runLabel: l.runLabel, href: l.href, tip: l.tip, srText: l.srText });
+/** A fold line as a buildCheckRows item: the same sentence, run and title as a row. */
+const foldItem = (l) => ({ label: l.text, pass: true, noMark: true, textWrap: true, noteEnd: true, data: { key: l.key },
+  note: l.href ? '' : l.runLabel, ...(l.href ? { noteLead: { text: l.runLabel, href: l.href }, noteSep: '' } : {}),
+  tip: l.tip, quietTip: true, ...(l.srText ? { srText: l.srText } : {}) });
+
+/** Put `nodes` as `host`'s children in this order, moving only what is out of place (a moved node loses the focus). */
+function placeChildren(host, nodes) {
+  nodes.forEach((n, i) => { if (host.childNodes[i] !== n) host.insertBefore(n, host.childNodes[i] || null); });
+  while (host.childNodes.length > nodes.length) host.lastChild.remove();
+}
+
 /**
- * The Decisions tab of a small-runs feature: the Care row first, exactly once (`ship.smallRuns.care.line`, in place of
- * the log's own Care line), then every decision log line (`f.log`), each a .srows row (paintFeatureLog `srows`).
- * Paints nothing without a small-runs ledger.
+ * Slice 4 (D1-D6, D8): the Decisions tab of a small-runs feature, drawn from decisionTabModel (decision-rows.mjs): the
+ * lead sentence and, while decisions wait, the waiting link; "Decided for you by Worca", then "Decided by you", each a
+ * meta-label head over a .srows list of sentence, run and Show (paintFeatureLog `runNote`); then the closed fold of
+ * plans approved without changes. Paints nothing without a small-runs ledger. A repaint of the same model changes no
+ * node; a changed one keeps each group's section and list, so open Shows and the focus survive.
+ * opts: { plain, runTitleOf(n), runHref(n), timeOf(at), stops: stopLinesOf lines, openStop(key), openShip() }
  */
-export function paintFeatureDecisions(doc, host, f) {
+export function paintFeatureDecisions(doc, host, f, opts = {}) {
   const sr = f && f.ship && f.ship.smallRuns;
   if (!sr) return;
+  const h = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const titleOf = (n) => (Array.isArray(f.slices) ? f.slices.find((x) => x.index === n)?.title : '') || '';
+  const next = f.next && f.next.kind === 'stop' && (f.next.key === 'verifier' || f.next.key === 'replan') ? f.next.key : null;
+  const model = decisionTabModel(f, { plain: !!opts.plain, runTitleOf: opts.runTitleOf || titleOf, runHref: opts.runHref || (() => null),
+    timeOf: opts.timeOf || clockOf, waiting: { stops: Array.isArray(opts.stops) ? opts.stops : [], question: next, ship: markOpen(f) } });
+  if (!model) return;
+  host.__decisionOpts = opts;
+  const sig = JSON.stringify([f.id, model]);
+  if (host.dataset.sig === sig) return;
+  host.dataset.sig = sig;
   host.classList.add('plan-body', 'srows', 'shape-feature-decisions');
-  let list = host.querySelector(':scope > ul.plan-checks');
-  if (!list) { list = doc.createElement('ul'); list.className = 'plan-checks'; host.replaceChildren(list); }
-  const lines = [{ key: 'care', run: null, text: sr.care.line, detail: [] },
-    ...(Array.isArray(f.log) ? f.log : []).filter((l) => l && l.key !== 'care')].map((l) => ({ ...l, text: reasonLine(l.text) }));
-  // E7 (D9): the story as Start handed it over, right after Care; Show lists each part with its author in words.
-  if (sr.story) lines.splice(1, 0, { key: 'story', run: null, text: sr.story.line, detail: sr.story.detail });
-  paintFeatureLog(doc, list, lines, { srows: true });
-  const care = list.querySelector(':scope > li[data-key="care"]');
-  if (care) care.dataset.fact = 'care';
-  const story = list.querySelector(':scope > li[data-key="story"]');
-  if (story) story.dataset.fact = 'story';
+
+  const lead = host.querySelector(':scope > p.shape-decisions-lead') || h('p', 'shape-decisions-lead');
+  // The waiting link is kept while its words and target hold, so a repaint never takes the focus from it.
+  const old = lead.querySelector(':scope > a.rd-fact-link');
+  if (model.waiting) {
+    const { target } = model.waiting;
+    const href = target.kind === 'ship' ? featureShipHref(f.id) : `#feature/${f.id}`;
+    let a = old;
+    if (!a) {
+      a = h('a', 'rd-fact-link');
+      a.addEventListener('click', (e) => {
+        e.preventDefault();
+        const o = host.__decisionOpts || {};
+        const t = a.__target || {};
+        if (t.kind === 'ship') o.openShip?.();
+        else o.openStop?.(t.key);
+      });
+    }
+    a.__target = target;
+    if (a.textContent !== model.waiting.text) a.textContent = model.waiting.text;
+    if (a.getAttribute('href') !== href) a.setAttribute('href', href);
+    if (lead.firstChild?.nodeValue !== model.lead || lead.childNodes.length !== 3 || lead.childNodes[2] !== a) lead.replaceChildren(model.lead, ' ', a);
+  } else lead.replaceChildren(model.lead);
+
+  const sections = model.groups.map((g) => {
+    let section = host.querySelector(`:scope > section.shape-decisions-group[data-by="${g.by}"]`);
+    if (!section) {
+      section = h('section', 'shape-decisions-group');
+      section.dataset.by = g.by;
+      const list = h('ul', 'plan-checks');
+      list.setAttribute('aria-label', g.head);
+      section.append(h('h3', 'shape-decisions-head'), list);
+    }
+    const head = section.querySelector(':scope > h3.shape-decisions-head');
+    head.replaceChildren(`${g.head} · ${g.count}`);
+    if (g.tip) { head.title = g.tip; head.append(h('span', 'sr-only', ` · ${g.tip}`)); } else head.removeAttribute('title');
+    return { g, section };
+  });
+
+  let fold = host.__decisionFold || null;
+  if (model.fold) {
+    if (!fold) {
+      fold = buildCheckFold(doc, model.fold, 'Plans', { text: (c) => c.text, rows: (d, c) => buildCheckRows(d, { items: c.lines.map(foldItem) }) });
+      host.__decisionFold = fold;
+    } else fold.update(model.fold);
+  } else { fold = null; host.__decisionFold = null; }
+
+  placeChildren(host, [lead, ...sections.map((x) => x.section), ...(fold ? [fold.line, fold.rows] : [])]);
+  for (const { g, section } of sections) {
+    const list = section.querySelector(':scope > ul.plan-checks');
+    paintFeatureLog(doc, list, g.lines.map(logLine), { srows: true, runNote: true });
+    for (const l of g.lines) {
+      if (!l.fact) continue;
+      const li = list.querySelector(`:scope > li[data-key="${l.key}"]`);
+      if (li) li.dataset.fact = l.fact;
+    }
+  }
 }

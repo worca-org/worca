@@ -479,3 +479,86 @@ test('D7: an unmarked run writes no record and no new line, even with the flag o
   for (const r of rows) assert.equal(r.meta, null, r.text);
   assert.deepEqual(askedOf(h.pid()), []);
 });
+
+// ── Shaper slice 4 (D4): the stop record keeps the requirement ids and, for one agreed id, its text at answer time ────
+/** A slice run of `fx` that stops on a requirement concern over `ids`, answered Keep (the plan answer {decision:
+ *  'approve'}). `agreed` replaces the run's agreed list; `answer` runs instead of the default answer. */
+async function keptRequirement(fx, ids, { agreed = null, answer = null } = {}) {
+  process.env.WORCA_MOCK_PLAN_CONCERN = JSON.stringify({ ...CONCERN, kind: 'requirement', requirements: ids });
+  const shape = { ...SHAPE, slices: 'off', slice: { feature: fx.f.id, index: 2, total: 2, outline: { ...OUTLINE, agreed: agreed || AGREED } } };
+  const h = sliceRun(fx, { shape, setup: passing, ...(answer ? { on: { plan: answer } } : {}),
+    afterSpawn: (o, orch, when) => { if (when === 'after' && IMPL.test(o.prompt)) delete process.env.WORCA_MOCK_PLAN_CONCERN; } });
+  assert.equal((await h.done).status, 'done');
+  assert.equal(h.asked.filter((q) => q.stop?.reason === 'requirement').length, 1, 'the fixture: one requirement stop');
+  return rowOf(h.pid(), /^Run 2: keep · decided by you$/);
+}
+
+test('D4: a requirement stop answered keep records its id and the agreed text as it was at the answer; its line is unchanged', async () => {
+  const fx = await feature({ tag: 'rec-ids' });
+  const row = await keptRequirement(fx, ['R-arch-1'], {
+    // The text changes after the run started and before the answer: the record keeps what the person answered about.
+    answer: (q, orch) => {
+      const slice = orch.runShape.slice;
+      orch.runShape = { ...orch.runShape, slice: { ...slice, outline: { ...slice.outline,
+        agreed: [AGREED[0], { id: 'R-arch-1', text: 'Charts live in one table' }] } } };
+      orch.answer(q.id, { decision: 'approve' });
+    },
+  });
+  assert.equal(row.text, 'Run 2: keep · decided by you');
+  assert.deepEqual(row.meta.facts.ids, ['R-arch-1']);
+  assert.equal(row.meta.facts.text, 'Charts live in one table');
+  assert.deepEqual([row.meta.facts.short, row.meta.facts.reason, row.meta.facts.plan], ['keep', 'requirement', 'approve']);
+});
+
+test('D4: a long agreed text is stored cut to 160 characters, ending "…"', async () => {
+  const fx = await feature({ tag: 'rec-long' });
+  const text = 'Charts live in the store '.repeat(16).trim();   // 399 characters
+  const row = await keptRequirement(fx, ['R-arch-1'], { agreed: [AGREED[0], { id: 'R-arch-1', text }] });
+  assert.equal(row.text, 'Run 2: keep · decided by you');
+  const kept = row.meta.facts.text;
+  assert.equal(typeof kept, 'string');
+  assert.ok(kept.length <= 160 && kept.length >= 150, String(kept.length));
+  assert.ok(kept.endsWith('…'), kept);
+  assert.ok(text.startsWith(kept.slice(0, -1).trimEnd()), kept);
+});
+
+test('D4: two ids, an id the run did not agree, or a stop that names none store the ids and no text', async () => {
+  const fx = await feature({ tag: 'rec-none' });
+  const two = await keptRequirement(fx, ['R-po-1', 'R-arch-1']);
+  assert.deepEqual(two.meta.facts.ids, ['R-po-1', 'R-arch-1']);
+  assert.equal('text' in two.meta.facts, false);
+  const unknown = await keptRequirement(fx, ['R-ux-4']);
+  assert.deepEqual(unknown.meta.facts.ids, ['R-ux-4']);
+  assert.equal('text' in unknown.meta.facts, false);
+  const gate = sliceRun(fx, { setup: passing });
+  assert.equal((await gate.done).status, 'done');
+  const row = rowOf(gate.pid(), /^Run 2: accepted as is · decided by you$/);
+  assert.deepEqual(row.meta.facts.ids, []);
+  assert.equal('text' in row.meta.facts, false);
+});
+
+test('D4: a Change answer records the requirement as it read before the change was taken', async () => {
+  const fx = await feature({ tag: 'rec-change' });
+  const proposalReviews = { rounds: [{ round: 1, pass: 1, target: 'plan', roles: [{ key: 'qa', label: 'QA', findings: [{ id: 'qa-1-1', severity: 'major',
+    title: 'the store is too slow', fix: 'use the DB', status: 'open', requirement: 'R-arch-1', proposed: 'Charts live in the DB' }] }] }] };
+  let injected = false;
+  let asked = 0;
+  const h = sliceRun(fx, {
+    shape: { ...SHAPE, slices: 'off', slice: { feature: fx.f.id, index: 2, total: 2, outline: structuredClone(OUTLINE) } },
+    setup: (o) => {
+      passing(o);
+      const real = o._planAsk.bind(o);
+      o._planAsk = (q) => { if (!injected) { injected = true; o.state.roleReviews = proposalReviews; } return real(q); };
+    },
+    on: { plan: (q, orch) => {
+      asked += 1;
+      const pick = q.stop?.options.find((o) => o.value === (asked === 1 ? 'change' : 'keep'));
+      orch.answer(q.id, pick ? pick.payload : { decision: 'approve' });
+    } },
+  });
+  await h.done;
+  assert.equal(h.orch.runShape.slice.outline.agreed.find((a) => a.id === 'R-arch-1').text, 'Charts live in the DB', 'the fixture: the change was taken');
+  const row = rowOf(h.pid(), /^Run 2: change · decided by you$/);
+  assert.deepEqual(row.meta.facts.ids, ['R-arch-1']);
+  assert.equal(row.meta.facts.text, 'Charts live in the store');
+});

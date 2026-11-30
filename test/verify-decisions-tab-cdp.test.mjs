@@ -1,0 +1,57 @@
+// test/verify-decisions-tab-cdp.test.mjs — Shaper slice 4 (D1-D6, D8): the light and dark proof of the Decisions tab is
+// the `decisions` surface of tools/verify-run-status-rows-cdp.mjs, which needs Chrome, so it is not part of `npm test`.
+// This needle test pins what the surface proves, so a change that drops a world, a shot or a check fails.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const src = () => readFileSync(new URL('../tools/verify-run-status-rows-cdp.mjs', import.meta.url), 'utf8');
+/** The surface's own section, up to the tool's ending, so a pin cannot pass on another surface's code. */
+function section() {
+  const s = src();
+  const from = s.indexOf("process.env.SURFACE === 'decisions'");
+  assert.ok(from >= 0, 'a section guarded by SURFACE=decisions');
+  const end = s.indexOf('rows-measure.json', from);
+  return s.slice(from, end < 0 ? undefined : end);
+}
+
+test('slice 4: it adds the decisions surface (SURFACE=decisions) and the WORLDS filter skips the row worlds for it', () => {
+  const worlds = src().split('\n').find((l) => l.startsWith('const WORLDS =')) || '';
+  assert.ok(worlds.includes("SURFACE !== 'decisions'"), 'WORLDS skips SURFACE=decisions');
+  assert.ok(section().length > 0);
+});
+
+test('slice 4: it shoots light and dark at 1280px and 360px, and one shot with a stop open', () => {
+  const s = section();
+  assert.match(s, /decisions-\$\{[\w.]+\}-(?:1280|\$\{[\w.]+\})\.png/, 'decisions-{theme}-1280.png');
+  assert.match(s, /decisions-\$\{[\w.]+\}-(?:360|\$\{[\w.]+\})\.png/, 'decisions-{theme}-360.png');
+  assert.ok(s.includes('decisions-waiting-light-1280.png'), 'the shot with the stop open');
+  assert.match(s, /THEMES/, 'both themes');
+  assert.match(s, /\bWIDE\b|\b1280\b/);
+  assert.match(s, /\b360\b|SIDE_NARROW|ORDER_NARROW|DECISIONS_NARROW/);
+});
+
+test('slice 4: it checks the lead, the group order, no sideways scroll, the run under the sentence at 360px and the shut fold', () => {
+  const s = section();
+  assert.match(s, /Every choice made while this feature was built|WAITING_LEAD/, 'the lead text');
+  assert.match(s, /Decided for you by Worca|GROUP_HEADS/, 'the group heads, in order');
+  assert.match(s, /scrollWidth/, 'no sideways scroll');
+  assert.match(s, /plan-check-label/, 'the sentence is measured');
+  assert.match(s, /\btop\b/);
+  assert.match(s, /\bbottom\b/, 'the run sits below the sentence');
+  assert.match(s, /aria-expanded/, 'the fold is closed');
+  assert.match(s, /plan-fold|plan-check-line/);
+});
+
+test('slice 4: the shots are compared with the wave6-decisions-tab-plain stills, read from STILLS_DIR', () => {
+  const s = src();
+  assert.match(s, /STILLS_DIR/);
+  assert.match(s, /wave6-decisions-tab-plain/);
+});
+
+test('slice 4: it reads the tab in plain wording, as the stills do, and fails on a cut sentence', () => {
+  const s = section();
+  assert.match(s, /\/api\/answerer[\s\S]{0,200}lead: 'product'/, 'a plain-wording lead');
+  assert.match(s, /R-\[a-z\]\+-\\d\+/, 'no requirement id on screen');
+  assert.match(s, /scrollWidth > l\.clientWidth/, 'each sentence is measured for a cut');
+});

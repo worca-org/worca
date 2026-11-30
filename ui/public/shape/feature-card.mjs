@@ -348,6 +348,16 @@ function verifyRow(doc, li, text) {
   return li;
 }
 
+/** Slice 4 (D3): a Decisions row: no mark and no id column; the sentence, then its run at the row's end (a link when
+ *  the run has a page), the title saying who and when, and an Away row's hidden " · by Away mode". */
+function runNoteLine(doc, li, line) {
+  const [row] = buildCheckRows(doc, { items: [{ label: line.text, pass: true, noMark: true, textWrap: true, noteEnd: true,
+    note: line.href ? '' : line.runLabel, ...(line.href ? { noteLead: { text: line.runLabel, href: line.href }, noteSep: '' } : {}),
+    ...(line.tip ? { tip: line.tip, quietTip: true } : {}), ...(line.srText ? { srText: line.srText } : {}) }] });
+  li.appendChild(row);
+  return row;
+}
+
 /** Small runs D3 (D10): a log line as the shared .srows row (buildCheckRows, as verifyRow): the `Run N` tag in the id
  *  column (empty, the column kept, for a feature line), ✓ named `decided`, the text. */
 function srowsLine(doc, li, line) {
@@ -358,7 +368,8 @@ function srowsLine(doc, li, line) {
 
 /** The step log (D17): a check, the run tag, the named decision; Show unfolds what was answered, in place.
  *  `opts.srows` (small runs D3, the feature page's Decisions): each line is a .srows row (srowsLine) with Show at its
- *  end; without it the log is the chat card's and Overview's, unchanged. */
+ *  end; without it the log is the chat card's and Overview's, unchanged. `opts.runNote` (slice 4, with `srows`): each row
+ *  is a Decisions row (runNoteLine): its `runLabel`, `href`, `tip` and `srText` in place of the mark and the id column. */
 export function paintFeatureLog(doc, host, lines, opts = {}) {
   const list = Array.isArray(lines) ? lines : [];
   if (!sigOf(host, list)) return;
@@ -381,7 +392,7 @@ export function paintFeatureLog(doc, host, lines, opts = {}) {
       const li = doc.createElement('li'); li.className = 'chat-rc-log-row'; li.dataset.key = line.key;
       if (opts.srows) {
         li.className = 'shape-feature-decision';
-        const row = srowsLine(doc, li, line);
+        const row = opts.runNote ? runNoteLine(doc, li, line) : srowsLine(doc, li, line);
         const d = detailFold(line, 'btn btn-sm btn-quiet chat-rc-log-show');
         if (d) { row.appendChild(d.show); li.appendChild(d.body); }
         host.appendChild(li);

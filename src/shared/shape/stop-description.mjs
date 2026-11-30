@@ -31,12 +31,17 @@ const ID_THEN_SEP = new RegExp(`${ID}\\s*[,·:]\\s*`, 'g');
 const SEP_THEN_ID = new RegExp(`\\s*[,·:]\\s*${ID}`, 'g');
 const BARE_ID = new RegExp(ID, 'g');
 
+/** A text without its requirement ids and their separators (a `Run N ·` prefix stays); '' when nothing is left. */
+export function stripRequirementIds(text) {
+  return String(text ?? '').replace(ID_THEN_SEP, '').replace(SEP_THEN_ID, '').replace(BARE_ID, ' ')
+    .replace(/\s+/g, ' ').replace(/^[\s,·:]+|[\s,·:]+$/g, '');
+}
+
 /** A run title in the plain register: no `Run N ·` prefix and no requirement id; '' when nothing is left. */
-function plainRunTitle(title) {
+export function plainRunTitle(title) {
   const t = String(title ?? '').slice(0, 300).trim();
   if (!t || t === '(untitled)') return '';
-  return t.replace(RUN_PREFIX, '').replace(ID_THEN_SEP, '').replace(SEP_THEN_ID, '').replace(BARE_ID, ' ')
-    .replace(/\s+/g, ' ').replace(/^[\s,·:]+|[\s,·:]+$/g, '');
+  return stripRequirementIds(t.replace(RUN_PREFIX, ''));
 }
 
 const THEN_REPLAN = 'the Planner rewrites the plan, then the run builds.';
@@ -71,7 +76,7 @@ const described = (key, stop, { title, main, then, other = null, offReason = nul
 });
 
 /** A requirement stop's ids: its proposed changes' ids, else the ids its head names; [] when it names none. */
-const requirementIds = (stop) => (Array.isArray(stop.change) && stop.change.length
+export const requirementIds = (stop) => (Array.isArray(stop.change) && stop.change.length
   ? stop.change.map((c) => c.id) : String(stop.head || '').match(BARE_ID) || []);
 
 /** Decision 5: where a proposed change lands, after the fold's own marked row (req-change.mjs MARKED_ROW). */
@@ -266,4 +271,44 @@ export function describeStop(stop, { plain = false, runTitle = '', check = null,
     if (d.match(stop)) return d.describe(stop, { plain: plain === true, runTitle, check, picks });
   }
   return null;
+}
+
+// ── Shaper slice 4 (D4): the sentence of an answered stop, for the feature page's Decisions tab ───────────────────────
+/** The words of an answered stop with no stored requirement text, by the answer's short word (one family with the
+ *  stop card's own "Keep it as agreed"). Closed: an unknown short reads `answered`. */
+export const GENERIC_STOP_WORDS = Object.freeze({
+  keep: 'Kept a requirement as agreed',
+  change: 'Changed a requirement',
+  'another cycle': 'Started another review cycle',
+  'accepted as is': 'Accepted the review as it is',
+  're-plan': 'Sent the plan back to be re-planned',
+  'approved as is': 'The plan was approved as written',
+  'build the plan': 'The plan was built as it is',
+  answered: 'Answered the run\'s question',
+});
+
+/** A requirement's text inside a sentence: no trailing full stop; its first letter lowered only before a lowercase one. */
+const quoted = (text) => {
+  const t = text.trim().replace(/\.$/, '');
+  return /^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t;
+};
+
+/**
+ * The sentence of an answered stop, read only from its record's facts ({short, reason, plan, ids, text}), so a later
+ * edit of the requirement never rewrites it. A requirement stop names its one requirement's answer-time text
+ * (technical: " · R-ux-4") or counts several; any other answer reads the generic words. Never throws.
+ */
+export function stopAnswerSentence(facts, { plain = false } = {}) {
+  const f = facts && typeof facts === 'object' ? facts : {};
+  const ids = Array.isArray(f.ids) ? f.ids.filter((x) => typeof x === 'string') : [];
+  const short = typeof f.short === 'string' ? f.short : '';
+  if (f.reason === 'requirement' && (short === 'keep' || short === 'change')) {
+    const verb = short === 'keep' ? 'Kept' : 'Changed';
+    if (ids.length === 1 && typeof f.text === 'string' && f.text.trim()) {
+      return `${verb} ${quoted(f.text)}${plain === true ? '' : ` · ${ids[0]}`}`;
+    }
+    if (ids.length > 1) return short === 'keep' ? `Kept ${ids.length} requirements as agreed` : `Changed ${ids.length} requirements`;
+  }
+  if (f.plan === 'approve' && !(f.reason === 'requirement' && (short === 'keep' || short === 'change'))) return 'The plan was approved as written';
+  return Object.hasOwn(GENERIC_STOP_WORDS, short) ? GENERIC_STOP_WORDS[short] : GENERIC_STOP_WORDS.answered;
 }
