@@ -2,7 +2,7 @@
 name: run-ledger-derivation-traps
 description: Engine facts that break a model deriving a run's bar from the ledger (run line, send-backs, rounds, asks). Read before writing or reviewing src/shared/run-line.
 paths: src/shared/run-line.mjs, test/helpers/run-line-fixtures.mjs, test/run-line.test.mjs, ui/public/run-line.mjs
-updated: 2026-11-30T11:17:24.136Z
+updated: 2026-11-30T11:40:57.316Z
 author: Denislav Prinov
 ---
 
@@ -71,6 +71,23 @@ The facts below were checked at checkpoint `79e85981d` (2026-11-30, refining run
 - A finished headline with no `end` reads "Finished", whatever `model.line` says.
 - The runner's warning "held the process open: PipeWrap" comes from merely importing `src/core/script-registry.mjs`,
   which the fixtures helper has done since run 01. It is not your change.
+
+**Found in review (run 02, cycle 1): each one cost a fix cycle**
+- **The gap frame** ("listed in active, no row yet") breaks every field derived from the step's latest run, not only
+  `cur`, waits and the arrow. In that frame `latestRun()` is still the PREVIOUS execution, so a fix into a step that
+  fanned out showed round 1's 8/8 task cells and "task 8 of 8, round 2", and the next frame dropped them. Check
+  `tasks`, `text` and `say` in that frame too.
+- **A latched token is not a delivery.** Scheduler `publish` writes every fired token into `outputs` (`state.tokens`)
+  before `route()`, even when a spent `onExhausted:'clean'` wire exhausts it. `wf_shape` `w5` after "Ask for changes"
+  is such a case: a `firedAt` check alone draws a send-back that never happened.
+- **Fixtures where two rules coincide** pin neither rule:
+  - "failed → the last error row": with the error row also the newest row, the rule can be deleted. Add a sibling
+    `done` row after it.
+  - "`· last` from the arrow's own wire": with the arrow's wire the only spent one, "any spent span into the target"
+    passes. Spend `w19` FIRST, then send back on `w14`.
+- **"Never throws":** a fractional count (`8.5`, `'8.5'`, `taskTotal: 2.5`) reaches `Array(n)` and throws a
+  RangeError, just as `Infinity` does. Floor every count before sizing an array.
+- **Resume window:** `resume()` emits `running` while the row is still `paused`, with `active: []`.
 
 **Card head words (`ui/public/run-head.mjs`)**
 - `prRef` gives `owner/repo#5` on GitHub and `#5` elsewhere, never "PR #5".
