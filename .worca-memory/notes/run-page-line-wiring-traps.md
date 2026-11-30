@@ -2,7 +2,7 @@
 name: run-page-line-wiring-traps
 description: Facts about wiring the one-line status bar (run-line.mjs) into the run pages that contradicted a twice-reviewed plan; read before hiding the old stage bar or ca
 paths: ui/public/app.js, ui/public/run-line.mjs, ui/public/run-status-card.mjs, ui/public/runs/running-detail-bar.css
-updated: 2026-11-30T20:43:46.847Z
+updated: 2026-11-30T21:07:10.180Z
 author: Denislav Prinov
 ---
 
@@ -88,5 +88,6 @@ It never compares the live page with the saved page.
 - **A stepless line's headline is "Starting" for the whole run** (`run-line.mjs:356`, `!S` while running; checked at
   `e7cafe732`). Anything that shows `line.headline` must fall back to `f.m.word` under paintRunHead's `legacy`.
 - **Progress numerals in tests** (`run-overview.mjs`): `numeralParts` drops spaces, so a `.rov-num-v` `textContent` reads
-  "58m13s"; read `dd.dataset.text`. The `duration` canon rule of `test/run-page-flag-off-golden.test.mjs` cannot see
+  "58m13s"; read `dataset.text`: on the `dd` for Time and Cost, but on its `a.rov-num-link` for an item with an href
+  (Changes; `paintRovNums` :134), where the `dd`'s is undefined. The `duration` canon rule of `test/run-page-flag-off-golden.test.mjs` cannot see
   digits split into `span.rov-num-n`, so a live twin's Time flakes when a minute turns between the two boots.
