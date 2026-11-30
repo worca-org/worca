@@ -1,7 +1,8 @@
 # Chat basics
 
 The small things in the composer and the chats list that save you a step: sending while a reply runs, reusing a
-message, the context ring, the icon on each chat, the copy buttons, and finding the run behind a pull request.
+message, the context ring, the icon on each chat, the copy buttons, finding the run behind a pull request, and moving
+through a long chat.
 
 **Where to find it:** the **Chat** page (first sidebar row), and the Ask worca dock beside any page.
 
@@ -71,6 +72,17 @@ number. Chat looks in the recorded runs and answers with the run.
 A fix run that Watch PR started on that pull request is marked as a fix run. It never stands in for the run that
 opened the pull request. If you ask from a chat in **No project**, a link to one of your projects also switches the
 chat to it ([Scope from a pasted link](chat-home.md#scope-from-a-pasted-link)).
+
+## Move through a long chat
+
+On the Chat page, a stack of short ticks sits at the left edge of the conversation, one for each message you sent.
+Each tick is a moment, and the longer, darker one is the message you are reading. Point at a tick, or reach it with
+the keyboard, and a card shows your message, the first three lines of the reply and, when that turn has a card that
+asks for something or stands for work, one line with its state. An amber tick has something waiting for you; a red
+tick has a failure. Click a tick to bring its message to the top of the view, or press **[** and **]** outside a text
+field to step to the previous or the next moment. The ticks do not show in a chat with fewer than two messages from
+you, in a window 760px wide or less, or where there is no room left of the text; the Ask worca dock, a design's chat
+and the Workflows chat never have them.
 
 ## Related
 

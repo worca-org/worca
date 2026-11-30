@@ -3,6 +3,22 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Chat moments
+
+**A long chat now has a tick for each message you sent, at the left edge of the conversation.**
+
+Point at a tick and a card shows your message, the first three lines of the reply and, when that turn has a card that asks for something or stands for work, its state. An amber tick has something waiting for you; a red tick has a failure. Click a tick to bring its message to the top of the view, or press **[** and **]** to step to the previous or the next one.
+
+Moments are read from the chat as it is saved, so the chats you already have get them, and they are the same after a reload. The ticks show on the Chat page only: not in the Ask worca dock, a design's chat or the Workflows chat, and not in a window 760px wide or less.
+
+Chips: Chat
+
+Read it: [Chat basics](../chat-basics.md#move-through-a-long-chat)
+
+Pull requests (add each number when it opens):
+
+- Chat moments (#1736)
+
 ## A run's agents write memory themselves
 
 **A run's agents now write memory themselves: no approval.**
