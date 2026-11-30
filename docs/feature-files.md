@@ -48,7 +48,7 @@ and pinned routes). See [split-by-feature.md](split-by-feature.md).
 | `ui/public/chat/auto-proposal.css` | 52 |
 | `ui/public/chat/card-nesting.css` | 5 |
 | `ui/public/chat/chat-action.css` | 109 |
-| `ui/public/chat/chat-moments.css` | 36 |
+| `ui/public/chat/chat-moments.css` | 44 |
 | `ui/public/chat/chat-artifacts.css` | 135 |
 | `ui/public/chat/chat-connectivity.css` | 9 |
 | `ui/public/chat/chat-home.css` | 126 |
