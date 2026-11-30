@@ -2,7 +2,7 @@
 name: browser-only-painter-traps
 description: Traps in a ui/public DOM painter and its CDP proof that jsdom tests cannot see (text measuring, icon() sizes, animation rank, computed colour forms, mutation-fr
 paths: ui/public/**/*.mjs, ui/public/**/*.css, tools/verify-*-cdp.mjs, test/verify-*-cdp.test.mjs
-updated: 2026-11-30T14:23:03.657Z
+updated: 2026-11-30T14:38:21.218Z
 author: Denislav Prinov
 ---
 
@@ -47,18 +47,18 @@ two plan reviews on reading. jsdom has no layout, so every jsdom test stays gree
   a.finish())` breaks on a page with a pulse. Filter by `animationName`, then `pause()` and set `currentTime`.
 - CDP `Emulation.setEmulatedMedia` replaces the WHOLE feature list: a theme call with only `prefers-color-scheme`
   clears `prefers-reduced-motion`. Send both in one call.
-- A CSS animation class left on an element REPLAYS every time an ancestor goes `display: none` and back (a tab
-  switch), however long ago it ran; one added while hidden plays on show. Transitions do not replay. Drop a motion
-  class once it has run (`animationend` or a timer), or make the show a still paint. Probe: `el.getAnimations()`
-  30 ms after the show lists `rl-in-l`/`rl-out-r` again (adversarial lane, run 03, 2026-11-30).
-  You need BOTH (proved in Chrome in run 03's fix cycle, where each one alone left one proof row red):
-  - `animationend` never fires for a glide painted while the host is `display: none`, so its class survives to the show.
-  - The ResizeObserver's 0-width answer, then a still paint at the next width, covers that case. It does not drop
-    classes that are long finished.
-  jsdom has no `AnimationEvent`. Dispatch `new win.Event('animationend', { bubbles: true })` with
-  `Object.defineProperty(e, 'animationName', { value })`.
-- Removing an animation class mid-run (a class recompute ~300 ms into a glide) jumps the box to its end state at
-  once: Chrome starts no transition from the animated value.
+- A CSS animation class left on an element REPLAYS whenever an ancestor goes `display: none` and back, or the
+  element is moved, however long ago it ran; one added while hidden plays on show. Transitions do not. Run 03 needed
+  BOTH guards (each alone left a proof row red): drop the class at `animationend` (never earlier: a removal mid-run
+  jumps the box to its end, no transition), AND make the first width after a 0-width observer answer a still paint
+  (a hide cancels the animation, so no `animationend` ever comes). Every OTHER hide path needs the still show too:
+  the painter's own `hidden` on a null line (observer released, no 0 answer), and reduced motion (no animation runs,
+  so the class stays and PLAYS when reduce is turned off). jsdom has no `AnimationEvent`: dispatch
+  `new win.Event('animationend', { bubbles: true })` with `Object.defineProperty(e, 'animationName', { value })`.
+- Dropping one class re-matches the remaining animations by NAME and keeps their start time: a halo whose delay
+  differs between the two rules (`.65s` in the glide's list, 0 in the plain one) jumps phase (3.00px/24% to
+  5.30px/13% in one frame; cycle-2 major). Use one delay. Probe it with an in-page rAF sampler logging
+  `getAnimations()` name, `currentTime`, `getTiming().delay`, plus animationstart/end/cancel events.
 - Chrome's ResizeObserver answers `observe()` once even for a 0-wide (hidden) target, so a cached width resyncs to 0.
 - A layout flag that changes the host's height (names on: 84 px; off: 52 + footer 26) plus classic scrollbars
   oscillates: at a width within 15 px above the flag's threshold and a scroller height within that difference, the
