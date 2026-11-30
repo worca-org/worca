@@ -66,7 +66,7 @@ const OPEN_BACKOFF_MS = 15;
 /** Latest schema version. Bump + append a new migration step when the DDL grows.
  *  Exported so migration tests assert "reached the module's current version"
  *  instead of hardcoding the number — a schema bump then touches no test file. */
-export const SCHEMA_VERSION = 108;
+export const SCHEMA_VERSION = 109;
 
 /** store_meta row holding the install's default guardrail set id (JSON string). */
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
@@ -943,7 +943,8 @@ const INCREMENTAL_COLUMNS = {
                             requirement_kinds: 'TEXT' },   // v106 (Shaper small runs A2): JSON { 'R-po-1': {kind:'owned'} | {kind:'confirmed', role} }; NULL = every requirement owned by its run
   shape_feature_slices:   { draft_pr_url: 'TEXT',      // v58 (D24): the PR openSliceDraft opened as a draft
                             kind: 'TEXT' },            // v67 (Shaper s5): 'extra' | 'follow-up' (appendFeatureRun); NULL = from the outline
-  pipeline_events:        { actor: 'TEXT' },         // v38: who did it (identity.mjs actor); NULL = the run itself / before attribution
+  pipeline_events:        { actor: 'TEXT',              // v38: who did it (identity.mjs actor); NULL = the run itself / before attribution
+                            meta: 'TEXT' },             // v109 (Shaper D7): the log record {v, kind, by, source, run, qid?, facts?}; NULL = before the record / an unmarked run
   workspaces:             { metrics_project: 'TEXT',    // v30: team-metrics home (member absolute path); NULL = no home
                             policy_project: 'TEXT',     // v32: team-policy home (member absolute path); NULL = no home
                             map_json: 'TEXT',           // v40: the last scan's { map, synthesis } (workspace map); NULL = none yet
@@ -3018,6 +3019,7 @@ export function migrate(db) {
     // v107 (Shaper small runs A4): shape_feature_figures, one row per finished feature
     if (current < 107) db.exec(SHAPE_FIGURES_DDL);
     // v108 (per-step harness): config_workflow_nodes.engine — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps
+    // v109 (Shaper D7): pipeline_events.meta — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

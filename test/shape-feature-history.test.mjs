@@ -1,0 +1,206 @@
+// test/shape-feature-history.test.mjs — the server side of the feature log's record (src/core/shape/feature-history.mjs):
+// who answered, the chat's "Not now", and featureView's `history` key read from the database: which runs' audit rows it
+// reads, its gate (flag on, a feature started with it), and that today's `log` stays byte-identical.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { useTempHome } from './helpers/temp-home.mjs';
+import { seedPipelineRow } from './helpers/db-seed.mjs';
+import { getDb } from '../src/core/db.mjs';
+import { projectKey } from '../src/core/store.mjs';
+import { createSliceFeature, featureView } from '../src/core/shape/features.mjs';
+import * as LOG from '../src/shared/shape/feature-log.mjs';
+import { settledLine } from '../src/shared/shape/run-stops.mjs';
+import { reqChangeLogText } from '../src/shared/shape/req-change.mjs';
+import { LOG_ROWS, CHANGE_RECORD, NOTE_VERIFY, metaTextOf } from './helpers/feature-log-rows.mjs';
+
+// Loaded per test, so a missing module fails each test that needs it by name instead of the whole file at once.
+const load = () => import('../src/core/shape/feature-history.mjs');
+
+useTempHome(after, 'worca-shape-feature-history-');
+const root = mkdtempSync(join(tmpdir(), 'worca-shape-feature-history-proj-'));
+after(() => rmSync(root, { recursive: true, force: true }));
+before(() => { getDb(); });
+
+const slice = (n) => ({ id: `s${n}`, title: `Slice ${n}`, goal: `Goal ${n}`, inScope: [`do ${n}`], outOfScope: [], acceptance: [`ok ${n}`],
+  dependsOn: [], estimate: 'M' });
+let seq = 0;
+const pipe = () => {
+  const id = `hist${String(++seq).padStart(6, '0')}`;
+  seedPipelineRow({ id, projectKey: projectKey(root), status: 'done', title: id });
+  return id;
+};
+function withSmallRuns(on, fn) {
+  const prev = process.env.WORCA_FLAGS;
+  try {
+    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+    return fn();
+  } finally {
+    if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev;
+  }
+}
+/** A 2-run feature plus one Verifier round: its pipelines are the origin (run 1), run 2 and the round's own. */
+function seeded({ marked = true } = {}) {
+  const origin = pipe();
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify(marked ? { smallRuns: true } : {}), origin);
+  const f = createSliceFeature({ pipelineId: origin, projectDir: root, title: 'Run tags', outline: { why: 'w', slices: [1, 2].map(slice) },
+    perspectives: ['product'], workflowId: 'wf_shape', startedBy: 'ann', smallRuns: marked });
+  const run2 = pipe();
+  getDb().prepare('UPDATE shape_feature_slices SET pipeline_id = ? WHERE feature_id = ? AND idx = 2').run(run2, f.id);
+  const verifier = pipe();
+  const at = '2026-11-29T09:00:00.000Z';
+  getDb().prepare(`INSERT INTO scheduled_runs (id, status, pipeline_id, request, run_at, created_at, updated_at, title)
+    VALUES (?, 'fired', ?, ?, ?, ?, ?, 'Verifier')`).run(`ticket-${verifier}`, verifier,
+    JSON.stringify({ workflowId: 'wf_shape_verify', shape: { verify: { featureId: f.id, round: 1 } } }), at, at, at);
+  return { id: f.id, 1: origin, 2: run2, null: verifier };
+}
+const TS = (n) => `2026-11-29T10:${String(n).padStart(2, '0')}:00.000Z`;
+/** One audit row; returns its id. */
+const event = (pid, n, text, meta = null, actor = null) => Number(getDb()
+  .prepare('INSERT INTO pipeline_events (pipeline_id, ts, text, actor, meta) VALUES (?, ?, ?, ?, ?)')
+  .run(pid, TS(n), text, actor, meta).lastInsertRowid);
+const metaOf = (fields) => JSON.stringify(LOG.logMeta(fields));
+const eventsOf = (pid) => getDb().prepare('SELECT text, actor, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(pid).map((r) => ({ ...r }));
+const addOutline = (id, patch) => {
+  const outline = JSON.parse(getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(id).outline);
+  getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify({ ...outline, ...patch }), id);
+};
+
+// ── logBy ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+test('logBy: Away mode, the person, or Worca', async () => {
+  const { logBy } = await load();
+  assert.equal(logBy('night-mode'), 'away');
+  assert.equal(logBy('night-mode', { auto: true }), 'away');
+  assert.equal(logBy('worca (network watch)'), 'worca');
+  assert.equal(logBy('local'), 'you');
+  assert.equal(logBy('ada@example.com', { auto: true }), 'you');
+  assert.equal(logBy(null, { auto: true }), 'worca', '--yes');
+  assert.equal(logBy(null), 'you', 'a CLI answer has no name');
+});
+
+// ── featureView history ──────────────────────────────────────────────────────────────────────────────────────────────
+test('D7: featureView history holds each source kind\'s kind, by and at, from the origin, run 2 and a Verifier round', () => {
+  const f = seeded();
+  const ids = LOG_ROWS.map((r, i) => event(f[r.run], i + 1, r.text, metaTextOf(LOG.logMeta, r), r.actor));
+  addOutline(f.id, { changes: [CHANGE_RECORD], verify: NOTE_VERIFY });
+  const { history } = withSmallRuns(true, () => featureView(f.id));
+  assert.ok(Array.isArray(history), 'the view carries history');
+  LOG_ROWS.forEach((r, i) => {
+    const e = history.find((x) => x.key === `e-${ids[i]}`);
+    assert.ok(e, `${r.name}: an entry`);
+    assert.deepEqual({ kind: e.kind, by: e.by, at: e.at, source: e.source, run: e.run, text: e.text },
+      { kind: r.kind, by: r.by, at: TS(i + 1), source: r.source, run: r.run, text: r.text }, r.name);
+  });
+  const change = history.find((e) => e.source === 'change');
+  assert.deepEqual([change.kind, change.by, change.at, change.text], ['decision', 'you', CHANGE_RECORD.at, reqChangeLogText(CHANGE_RECORD)]);
+  const note = history.find((e) => e.source === 'note');
+  assert.deepEqual([note.kind, note.by, note.at, note.text], ['decision', 'you', '2026-11-27T14:02:00.000Z', 'Note 1 → Follow-up · decided by you']);
+  assert.equal(history.length, LOG_ROWS.length + 2);
+});
+
+test('D7: an accepted note joins history', () => {
+  const f = seeded();
+  const check = NOTE_VERIFY.checks[0];
+  const acks = { 'note-1': { by: 'ann', at: '2026-11-27T15:00:00.000Z' } };
+  addOutline(f.id, { verify: { checks: [{ ...check, noteAnswers: undefined, acks }] } });
+  const { history } = withSmallRuns(true, () => featureView(f.id));
+  assert.deepEqual(history.map((e) => [e.source, e.at, e.text]), [['note', '2026-11-27T15:00:00.000Z', 'Note 1 → Accepted · decided by you']]);
+});
+
+test('D7: history reads older rows without kind, by or at, and skips the lines today\'s log does not read', () => {
+  const f = seeded();
+  const a = event(f[1], 1, 'Plan approval **approve** by night-mode.', null, 'night-mode');
+  event(f[1], 2, 'Paused.');
+  const b = event(f[2], 3, 'Run 2: another cycle · decided by you', null, 'local');
+  const { history } = withSmallRuns(true, () => featureView(f.id));
+  assert.deepEqual(history.map((e) => ({ ...e })), [
+    { key: `e-${a}`, run: 1, text: 'Plan approval **approve** by night-mode.', rounds: 0 },
+    { key: `e-${b}`, run: 2, text: 'Run 2: another cycle · decided by you' },
+  ]);
+});
+
+test('D7: a plan approved after a re-plan answered at a stop, or a settled one, reads rounds >= 1 on the view; a plain one 0', () => {
+  const passed = (pid, n) => event(pid, n, 'Plan approval **approve** (the plan passed its checks).',
+    metaOf({ kind: 'decision', by: 'worca', source: 'plan', facts: { decision: 'approve' } }));
+  const f = seeded();
+  event(f[1], 1, 'Run 1: re-plan · decided by you', metaOf({ kind: 'decision', by: 'you', source: 'stop', run: 1,
+    facts: { option: 'revise', short: 're-plan', ask: 'plan', plan: 'revise' } }), 'local');
+  const atStop = passed(f[1], 2);
+  event(f[2], 3, settledLine('concern'), metaOf({ kind: 'decision', by: 'worca', source: 'settled', facts: { settled: 'concern' } }));
+  const settled = passed(f[2], 4);
+  const g = seeded();
+  const plain = passed(g[2], 5);
+  const roundsOf = (id, n) => withSmallRuns(true, () => featureView(id)).history.find((e) => e.key === `e-${n}`).rounds;
+  assert.deepEqual([roundsOf(f.id, atStop), roundsOf(f.id, settled), roundsOf(g.id, plain)], [1, 1, 0]);
+});
+
+test('D7: history is only for a feature started with the flag, with the flag on', () => {
+  const f = seeded();
+  event(f[1], 1, 'Gate **another**.', metaOf({ kind: 'decision', by: 'you', source: 'gate', run: 1 }), 'local');
+  assert.equal('history' in withSmallRuns(false, () => featureView(f.id)), false, 'flag off');
+  const unmarked = seeded({ marked: false });
+  event(unmarked[1], 2, 'Gate **another**.', null, 'local');
+  assert.equal('history' in withSmallRuns(true, () => featureView(unmarked.id)), false, 'unmarked, flag on');
+  assert.equal(withSmallRuns(true, () => featureView(f.id)).history.length, 1);
+});
+
+test('D7: featureView log is equal with meta on its rows, and byte-identical with the new lines before them', () => {
+  const f = seeded();
+  const log = () => withSmallRuns(true, () => featureView(f.id)).log;
+  const plain = seeded();
+  const rows = [[1, 'Run 1: another cycle · decided by you'], [2, 'Plan approval **approve**.']];
+  for (const [n, text] of rows) event(plain[1], n, text);
+  const today = JSON.stringify(withSmallRuns(true, () => featureView(plain.id)).log);
+  assert.match(today, /another cycle · decided by you.*Plan approved/, 'the fixture: both rows are in today\'s log');
+  event(f[1], 1, 'Run 1: stopped to ask', metaOf({ kind: 'event', by: 'worca', source: 'asked', run: 1, qid: 'gate-1' }));
+  event(f[1], 2, 'Chat: Ship card · not now', metaOf({ kind: 'decision', by: 'you', source: 'not-now' }), 'local');
+  const stop = event(f[1], 3, rows[0][1], metaOf({ kind: 'decision', by: 'you', source: 'stop', run: 1 }), 'local');
+  event(f[1], 4, rows[1][1], metaOf({ kind: 'decision', by: 'you', source: 'plan', run: 1 }), 'local');
+  assert.equal(JSON.stringify(log()), today, 'keys included');
+  getDb().prepare('UPDATE pipeline_events SET meta = NULL WHERE id = ?').run(stop);
+  assert.equal(JSON.stringify(log()), today, 'an older row reads the same');
+  // The new lines are still entries of history.
+  const { history } = withSmallRuns(true, () => featureView(f.id));
+  assert.deepEqual(history.filter((e) => e.source === 'asked' || e.source === 'not-now').map((e) => e.text),
+    ['Run 1: stopped to ask', 'Chat: Ship card · not now']);
+});
+
+test('D7: a row with unreadable meta never breaks the view', () => {
+  const f = seeded();
+  event(f[1], 1, 'Gate **another**.', '{');
+  const view = withSmallRuns(true, () => featureView(f.id));
+  assert.equal(view.log.length, 1);
+  assert.deepEqual(view.history.map((e) => Object.keys(e).sort()), [['key', 'run', 'text']]);
+});
+
+// ── auditNotNow, auditStoppedToAsk ───────────────────────────────────────────────────────────────────────────────────
+test('auditNotNow: one line on the origin run of a marked feature, recorded as the person\'s decision', async () => {
+  const { auditNotNow } = await load();
+  const f = seeded();
+  assert.equal(auditNotNow(f.id, 'req-change', 'ada@example.com'), true);
+  const rows = eventsOf(f[1]);
+  assert.deepEqual(rows.map((r) => [r.text, r.actor]), [['Chat: Requirement change card · not now', 'ada@example.com']]);
+  assert.deepEqual(JSON.parse(rows[0].meta), { v: 1, kind: 'decision', by: 'you', source: 'not-now', run: null, facts: { card: 'req-change' } });
+  assert.deepEqual(eventsOf(f[2]), []);
+});
+
+test('auditNotNow: an unmarked feature, an unknown one or an unknown card writes nothing', async () => {
+  const { auditNotNow } = await load();
+  const unmarked = seeded({ marked: false });
+  assert.equal(auditNotNow(unmarked.id, 'ship', 'local'), false);
+  const f = seeded();
+  assert.equal(auditNotNow('feat_000000000000', 'ship', 'local'), false);
+  assert.equal(auditNotNow(f.id, 'other', 'local'), false);
+  assert.deepEqual([...eventsOf(unmarked[1]), ...eventsOf(f[1])], []);
+});
+
+test('auditStoppedToAsk: once per question id on a run, and the same id on another run writes its own line', async () => {
+  const { auditStoppedToAsk } = await load();
+  const f = seeded();
+  assert.equal(auditStoppedToAsk(f[1], { qid: 'gate-9', stop: { run: 1 } }), true);
+  assert.equal(auditStoppedToAsk(f[1], { qid: 'gate-9', stop: { run: 1 } }), false);
+  assert.equal(auditStoppedToAsk(f[2], { qid: 'gate-9', stop: { run: 2 } }), true);
+  assert.deepEqual([eventsOf(f[1]).map((r) => r.text), eventsOf(f[2]).map((r) => r.text)], [['Run 1: stopped to ask'], ['Run 2: stopped to ask']]);
+});

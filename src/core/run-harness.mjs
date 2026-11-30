@@ -186,7 +186,8 @@ import { nightState, decideDelayMs, nightAnchorMs, runAllowed } from './night/ac
 import { decideAsk } from './night/decider.mjs';
 import { planRule } from './night/strategies.mjs';
 import { PLAN_ASK_KIND, initialShaping } from './shape/run.mjs';
-import { outlineKeptNote, outlineKeptStub, careAuditLine } from '../shared/shape/feature-log.mjs';
+import { outlineKeptNote, outlineKeptStub, careAuditLine, logMeta } from '../shared/shape/feature-log.mjs';
+import { logBy, auditStoppedToAsk } from './shape/feature-history.mjs';
 import { runNightAnalysis, readMemoryText } from './night/analysis.mjs';
 import { resolveDeciderPair } from './night/decider-model.mjs';
 import { writeNightDecision, countNightDecisions, nightCounts, nightGateCycles, nightSpendSinceUsd } from './night/store.mjs';
@@ -1497,19 +1498,43 @@ export class RunHarness extends EventEmitter {
     if (pq.stop) return;                 // Small runs C3 (D14): the orchestrator writes the stop's one answered line
     const d = value && typeof value === 'object' && typeof value.decision === 'string' ? value.decision : null;
     let line = null;
+    let source = pq.kind;                // D7: the record's source, by ask
     if (pq.kind === 'workflow') line = `Workflow proposal **${d === 'decline' ? 'declined' : d || 'answered'}**`;
     else if (pq.kind === 'gate') line = `Gate **${d || 'answered'}**`;
     else if (pq.kind === 'recovery') line = `Recovery decision **${d || 'answered'}**`;
-    else if (pq.kind === PLAN_ASK_KIND && pq.plan?.attached) line = `Attached requirements **${d === 'approve' ? 'agreed' : d || 'answered'}**`;
-    else if (pq.kind === PLAN_ASK_KIND && pq.plan?.outline) line = `Slice outline **${d || 'answered'}** (round ${pq.plan.round || 1}${outlineKeptNote(pq.plan, d, value)})`;
-    else if (pq.kind === PLAN_ASK_KIND && pq.concern) line = `Plan concern **${d === 'revise' ? 'accepted' : d === 'approve' ? 'overridden' : d || 'answered'}**`;
+    else if (pq.kind === PLAN_ASK_KIND && pq.plan?.attached) { line = `Attached requirements **${d === 'approve' ? 'agreed' : d || 'answered'}**`; source = 'attached'; }
+    else if (pq.kind === PLAN_ASK_KIND && pq.plan?.outline) { line = `Slice outline **${d || 'answered'}** (round ${pq.plan.round || 1}${outlineKeptNote(pq.plan, d, value)})`; source = 'outline'; }
+    else if (pq.kind === PLAN_ASK_KIND && pq.concern) { line = `Plan concern **${d === 'revise' ? 'accepted' : d === 'approve' ? 'overridden' : d || 'answered'}**`; source = 'concern'; }
     // B1 (D6): a marked run's requirements approval names its own step ("Requirements agreed" on the one card).
-    else if (pq.kind === PLAN_ASK_KIND && pq.plan?.requirements && this._shapeRec?.smallRuns) line = `Requirements approval **${d || 'answered'}**`;
-    else if (pq.kind === PLAN_ASK_KIND) line = `Plan approval **${d || 'answered'}**`;
+    else if (pq.kind === PLAN_ASK_KIND && pq.plan?.requirements && this._shapeRec?.smallRuns) { line = `Requirements approval **${d || 'answered'}**`; source = 'requirements'; }
+    else if (pq.kind === PLAN_ASK_KIND) { line = `Plan approval **${d || 'answered'}**`; source = 'plan'; }
     else if (pq.kind === 'care') line = careAuditLine(value, { effort: shaperSmallRunsOn() });
     else if (pq.kind === 'prototype') line = `Prototype **${d || 'answered'}** (${pq.prototype?.moment || 'step'})`;   // C1
     if (!line) return;
-    appendAudit(this.pipeline.dir, `${line}${byActor(by)}.`, { actor: by }).catch(() => {});
+    const facts = { decision: d || 'answered', ...(pq.kind === 'prototype' ? { moment: pq.prototype?.moment || 'step' } : {}) };
+    appendAudit(this.pipeline.dir, `${line}${byActor(by)}.`, { actor: by, meta: this._logMeta({ kind: 'decision', source, actor: by, facts }) }).catch(() => {});
+  }
+
+  /** Shaper D7: whether this run's audit rows carry the feature log's record. The run's own marker (set before the
+   *  scheduler starts), its Start record, or, for a slice run before the marker is set and a Verifier run (never
+   *  stamped), its feature's. Never the live flag: a marked feature stays marked. */
+  _recordMarked() {
+    if (this._smallRunsMarked === true || this._shapeRec?.smallRuns === true) return true;
+    const fid = this.runShape?.slice?.feature || this.runShape?.verify?.featureId || null;
+    if (!fid) return false;
+    if (this._recordMarkedOf?.fid !== fid) {
+      let marked = false;
+      try { marked = !!smallRunsOfFeature(fid); } catch { marked = false; }
+      this._recordMarkedOf = { fid, marked };
+    }
+    return this._recordMarkedOf.marked;
+  }
+
+  /** Shaper D7: an audit row's record (src/shared/shape/feature-log.mjs logMeta), or null on a run that is not marked.
+   *  `by` names who answered outright; otherwise it is read from the answer's `actor`. */
+  _logMeta({ kind, source, actor = null, by = null, run = null, qid = null, facts = null }) {
+    if (!this._recordMarked()) return null;
+    return logMeta({ kind, by: by ?? logBy(actor, { auto: this.auto === true }), source, run, qid, facts });
   }
 
   _checkPause() {
@@ -7440,6 +7465,8 @@ export class RunHarness extends EventEmitter {
         this._log('orchestrator', 'info', `auto-answering gate ${id} -> continue`);
         return { decision: 'continue' };
       }
+      // Shaper D7: a marked run that stops to ask says so once per question id (a resume re-raising it writes nothing).
+      if (stop && !this.auto && this.pipeline?.id && this._recordMarked()) auditStoppedToAsk(this.pipeline.id, { qid: id, stop });
       return await new Promise((resolveP, rejectP) => {
         // An outline ask keeps its marker and round, so _auditDecision can word its answer (F38); a requirements ask its
         // marker (B1, D6: isRequirementsAsk's predicate).
@@ -11049,7 +11076,7 @@ export class RunHarness extends EventEmitter {
     const r = await mergeBaseBeforeRun(resolve(m.projectDir), { base, feature: info.branch })
       .catch((err) => ({ merged: false, status: 'error', behind: 0, files: [], error: err?.message }));
     const line = baseMovedAudit(base, info.branch, r);
-    if (line) await appendAudit(this.pipeline.dir, line).catch(() => {});
+    if (line) await appendAudit(this.pipeline.dir, line, { meta: this._logMeta({ kind: 'event', source: 'base', by: 'worca' }) }).catch(() => {});
     if (r.merged && r.to) {
       const rec = this.state.branches[m.projectKey];
       this.state.branches[m.projectKey] = { ...rec, baseSha: r.to, diffBase: r.to, startHead: r.to, baseMerged: { base, behind: r.behind } };
@@ -11224,7 +11251,8 @@ export class RunHarness extends EventEmitter {
     await this._refreshMergeBases();
     await this._persist();
     for (const [i, d] of missing.entries()) {
-      await appendAudit(this.pipeline.dir, baseMovedAudit(d.branch, info.branch, { merged: true, behind: behind[i] })).catch(() => {});
+      await appendAudit(this.pipeline.dir, baseMovedAudit(d.branch, info.branch, { merged: true, behind: behind[i] }),
+        { meta: this._logMeta({ kind: 'event', source: 'base', by: 'worca' }) }).catch(() => {});
     }
     this._log('worktree', 'info', `took in the work of ${missing.map((d) => d.branch).join(', ')} before going on`);
     return { ok: true, merged: missing.map((d) => ({ index: d.index, branch: d.branch })) };
@@ -11243,8 +11271,9 @@ export class RunHarness extends EventEmitter {
     if (NOTHING.has(r.status)) return;
     const status = r.error === 'dirty' ? 'dirty' : r.status;   // mergeBaseInto refused a checkout with uncommitted work
     const lead = onAnswer ? 'After your answer' : 'Resumed';
-    const line = baseMovedAudit(base, info.branch, r) || (r.merged ? null : `${lead} · could not take in the latest finished work (${status}).`);
-    if (line) await appendAudit(this.pipeline.dir, line).catch(() => {});
+    const moved = baseMovedAudit(base, info.branch, r);
+    const line = moved || (r.merged ? null : `${lead} · could not take in the latest finished work (${status}).`);
+    if (line) await appendAudit(this.pipeline.dir, line, moved ? { meta: this._logMeta({ kind: 'event', source: 'base', by: 'worca' }) } : {}).catch(() => {});
     const tip = r.merged && r.to ? await commitOf(info.worktreeDir, `${r.to}^2`) : null;
     const baseMerged = { base, behind: r.behind || 0, merged: !!tip, onResume: true, ...(tip ? {} : { status }) };
     const patch = (rec) => (rec ? { ...rec, ...(tip ? { baseRefs: { ...(rec.baseRefs || {}), [base]: tip } } : {}), baseMerged } : rec);

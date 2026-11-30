@@ -1,5 +1,6 @@
-// test/shape-feature-log.test.mjs — Shaper s2: the feature card's step log from durable rows (D7, D8).
-import { test } from 'node:test';
+// test/shape-feature-log.test.mjs — Shaper s2: the feature card's step log from durable rows (D7, D8), and the log's
+// record of who, when and what kind (`pipeline_events.meta`, assembled by buildFeatureHistory).
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildDecisionLog, parseDecisionLine, clarifyText, planApprovedText, splitText, gateText, replanText, NOT_SPLIT_TEXT,
@@ -7,6 +8,15 @@ import { buildDecisionLog, parseDecisionLine, clarifyText, planApprovedText, spl
   from '../src/shared/shape/feature-log.mjs';
 // A namespace read, so a missing new export (careAuditLine) fails only its own tests.
 import * as LOG from '../src/shared/shape/feature-log.mjs';
+import * as VERIFIER from '../src/shared/shape/verifier.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
+import { seedPipelineRow } from './helpers/db-seed.mjs';
+import { getDb } from '../src/core/db.mjs';
+import { settledLine, STOP_DONE_RE } from '../src/shared/shape/run-stops.mjs';
+import { reqChangeLogText } from '../src/shared/shape/req-change.mjs';
+import { LOG_ROWS, CHANGE_RECORD, NOTE_VERIFY, metaTextOf } from './helpers/feature-log-rows.mjs';
+
+useTempHome(after);
 
 const SLICES = [1, 2, 3].map((i) => ({ index: i, title: `Part ${i}`, goal: `Goal ${i}`, acceptance: [`ok ${i}`] }));
 const CLARIFY = { questions: [{ id: 'q1', question: 'Where?' }, { id: 'q2', question: 'How?' }, { id: 'q3', question: 'Why?' }],
@@ -342,4 +352,169 @@ test('R-po-6: the care row holds counts only: a part whose text is the img marku
   assert.equal(row.text, `${EFFORT_TEXT} · Story: 1 part, 1 changed by you`);
   assert.doesNotMatch(row.text, /onerror|<img/);
   assert.deepEqual(row.detail, []);
+});
+
+// ── The record of who, when and what kind (D7): buildFeatureHistory, the entries featureView's `history` key carries ──
+const TS = (id) => `2026-11-29T10:${String(id).padStart(2, '0')}:00.000Z`;
+/** An audit row as the database gives it: `meta` is the stored text, or null for an entry from before the record. */
+const row = (id, text, meta = null, actor = null) => ({ id, ts: TS(id), text, actor, meta });
+const metaOf = (fields) => JSON.stringify(LOG.logMeta(fields));
+const recorded = (id, text, fields) => row(id, text, metaOf({ kind: 'decision', by: 'you', ...fields }));
+const historyOf = (input) => LOG.buildFeatureHistory(input);
+const roundsOfRows = (...rows) => historyOf({ runs: [{ index: 2, rows }] }).filter((e) => e.rounds !== undefined).map((e) => e.rounds);
+
+const PASSED = 'Plan approval **approve** (the plan passed its checks).';
+const checksPassed = (id) => row(id, PASSED, metaOf({ kind: 'decision', by: 'worca', source: 'plan', run: 2, facts: { decision: 'approve' } }));
+const stopAnswer = (id, short, plan) => recorded(id, `Run 2: ${short} · decided by you`,
+  { source: 'stop', run: 2, qid: `plan-${id}`, facts: { option: plan, short, ask: 'plan', plan } });
+
+test('D7: one entry per source kind, each with kind, by and at', () => {
+  const rows = LOG_ROWS.map((r, i) => ({ id: i + 1, ts: TS(i + 1), text: r.text, actor: r.actor, meta: metaTextOf(LOG.logMeta, r) }));
+  const runs = [1, 2, null].map((index) => ({ index, rows: rows.filter((_, i) => LOG_ROWS[i].run === index) }));
+  const entries = historyOf({ runs, changes: [CHANGE_RECORD], notes: VERIFIER.noteAnswerHistory(NOTE_VERIFY, { accept: true }) });
+  assert.equal(entries.length, LOG_ROWS.length + 2, 'one entry per row, plus the change and the note');
+  LOG_ROWS.forEach((r, i) => {
+    const e = entries.find((x) => x.key === `e-${i + 1}`);
+    assert.ok(e, `${r.name}: an entry`);
+    assert.deepEqual({ kind: e.kind, by: e.by, at: e.at, source: e.source, run: e.run, text: e.text },
+      { kind: r.kind, by: r.by, at: TS(i + 1), source: r.source, run: r.run, text: r.text }, r.name);
+    assert.equal(e.qid, r.qid, `${r.name}: qid`);
+    assert.deepEqual(e.facts, r.facts, `${r.name}: facts`);
+  });
+  const change = entries.find((x) => x.source === 'change');
+  assert.deepEqual({ key: change.key, run: change.run, at: change.at, kind: change.kind, by: change.by, text: change.text },
+    { key: `change-${CHANGE_RECORD.at}-R-po-3`, run: 2, at: CHANGE_RECORD.at, kind: 'decision', by: 'you', text: reqChangeLogText(CHANGE_RECORD) },
+    'requirement change: its stored at');
+  const note = entries.find((x) => x.source === 'note');
+  assert.deepEqual({ run: note.run, at: note.at, kind: note.kind, by: note.by, text: note.text },
+    { run: null, at: '2026-11-27T14:02:00.000Z', kind: 'decision', by: 'you', text: 'Note 1 → Follow-up · decided by you' }, 'note answer: its stored at');
+});
+
+test('D7: entries come in source order: the runs, then the changes, then the notes', () => {
+  const entries = historyOf({ runs: [{ index: 1, rows: [row(5, 'Gate **another**.')] }, { index: 2, rows: [checksPassed(2)] }],
+    changes: [CHANGE_RECORD], notes: VERIFIER.noteAnswerHistory(NOTE_VERIFY, { accept: true }) });
+  assert.deepEqual(entries.map((e) => e.source || e.text), ['Gate **another**.', 'plan', 'change', 'note']);
+  assert.deepEqual(historyOf({}), []);
+});
+
+test('D7: logMeta holds a closed list of kinds, answerers and sources; parseLogMeta reads only that', () => {
+  assert.deepEqual([...LOG.LOG_SOURCES].sort(), ['asked', 'attached', 'base', 'care', 'care-copy', 'change', 'clarify', 'concern', 'gate', 'note',
+    'not-now', 'outline', 'plan', 'prototype', 'recovery', 'requirement-picks', 'requirements', 'settled', 'stop', 'verifier', 'workflow'].sort());
+  const m = LOG.logMeta({ kind: 'decision', by: 'you', source: 'stop', run: 8, qid: 'gate-1', facts: { option: 'another' } });
+  assert.deepEqual({ ...m }, { v: 1, kind: 'decision', by: 'you', source: 'stop', run: 8, qid: 'gate-1', facts: { option: 'another' } });
+  assert.ok(Object.isFrozen(m));
+  assert.deepEqual({ ...LOG.logMeta({ kind: 'event', by: 'worca', source: 'base' }) }, { v: 1, kind: 'event', by: 'worca', source: 'base', run: null },
+    'no qid and no facts keys when there are none');
+  assert.equal(LOG.logMeta({ kind: 'x', by: 'you', source: 'stop' }), null);
+  assert.equal(LOG.logMeta({ kind: 'event', by: 'ann', source: 'stop' }), null);
+  assert.equal(LOG.logMeta({ kind: 'event', by: 'you', source: 'elsewhere' }), null);
+  assert.deepEqual({ ...LOG.parseLogMeta(JSON.stringify(m)) }, { ...m });
+  for (const bad of [null, undefined, '', '{', 'null', '[]', '{"v":2,"kind":"event","by":"you","source":"stop"}',
+    '{"v":1,"kind":"event","by":"ann","source":"stop"}', '{"v":1,"kind":"x","by":"you","source":"stop"}',
+    '{"v":1,"kind":"event","by":"you","source":"elsewhere"}']) {
+    assert.equal(LOG.parseLogMeta(bad), null, String(bad));
+  }
+});
+
+test('D7: a row whose meta does not parse is read as an older entry, never thrown on', () => {
+  for (const meta of ['{', '{"v":2}', '{"v":1,"kind":"decision","by":"ann","source":"plan"}']) {
+    const [e, ...rest] = historyOf({ runs: [{ index: 2, rows: [row(1, 'Gate **another**.', meta)] }] });
+    assert.equal(rest.length, 0, meta);
+    assert.deepEqual({ ...e }, { key: 'e-1', run: 2, text: 'Gate **another**.' }, meta);
+  }
+});
+
+test('D7 rounds: a plan re-planned at a stop, then passing its checks, counts one round of changes', () => {
+  assert.deepEqual(roundsOfRows(stopAnswer(1, 're-plan', 'revise'), checksPassed(2)), [1]);
+});
+
+test('D7 rounds: a settled re-plan, then the plan passing its checks, counts one round of changes', () => {
+  const settled = row(1, settledLine('concern'), metaOf({ kind: 'decision', by: 'worca', source: 'settled', run: 2, facts: { settled: 'concern' } }));
+  assert.deepEqual(roundsOfRows(settled, checksPassed(2)), [1]);
+  assert.deepEqual(roundsOfRows(row(1, settledLine('concern')), row(2, 'Plan approval **approve**.')), [1], 'older rows, by their text');
+});
+
+test('D7 rounds: an approval with no re-plan counts 0; the other settled lines and stop answers are no rounds', () => {
+  assert.deepEqual(roundsOfRows(checksPassed(1)), [0]);
+  const notes = row(1, settledLine('notes'), metaOf({ kind: 'decision', by: 'worca', source: 'settled', run: 2, facts: { settled: 'notes' } }));
+  assert.deepEqual(roundsOfRows(stopAnswer(2, 'another cycle', null), notes, checksPassed(3)), [0]);
+});
+
+test('D7 rounds: a stop answered "approve" is a plan approval with its rounds, and the counter starts again', () => {
+  const entries = historyOf({ runs: [{ index: 2, rows: [stopAnswer(1, 're-plan', 'revise'), stopAnswer(2, 'approved as is', 'approve'), checksPassed(3)] }] });
+  assert.deepEqual(entries.map((e) => e.rounds), [undefined, 1, 0]);
+});
+
+test('D7 rounds: an older "re-plan" stop line counts, and the Requirements approval ends a round', () => {
+  assert.deepEqual(roundsOfRows(row(1, 'Run 2: re-plan · decided by you'), row(2, 'Plan approval **approve**.')), [1]);
+  assert.deepEqual(roundsOfRows(row(1, 'Plan approval **revise**.'), row(2, 'Requirements approval **approve**.'), row(3, 'Plan approval **approve**.')), [1, 0]);
+  assert.deepEqual(roundsOfRows(row(1, 'Plan approval **revise**.'), row(2, 'Plan approval **revise** by ann.'), row(3, 'Plan approval **approve**.')), [2]);
+});
+
+test('D7 rounds: counted within one run only', () => {
+  const entries = historyOf({ runs: [{ index: 1, rows: [row(1, 'Plan approval **revise**.')] }, { index: 2, rows: [checksPassed(2)] }] });
+  assert.equal(entries.find((e) => e.key === 'e-2').rounds, 0);
+});
+
+test('D7: an older entry without meta reads as today: no kind, by or at; a line no parser reads gives no entry', () => {
+  const entries = historyOf({ runs: [{ index: 2, rows: [row(1, 'Plan approval **approve** by ann.', null, 'ann'), row(2, 'Paused.'),
+    row(3, 'Run 2: another cycle · decided by you'), row(4, "Prototype built by Design's agents · 2 screens · $2.80."),
+    row(5, 'Base `dev` moved: merged into `worca/c-2` (3 commits).'), row(6, 'Verifier: 1 ships with a gap · decided by you')] }] });
+  assert.deepEqual(entries.map((e) => e.key), ['e-1', 'e-3', 'e-4', 'e-5']);
+  assert.deepEqual({ ...entries[0] }, { key: 'e-1', run: 2, text: 'Plan approval **approve** by ann.', rounds: 0 });
+  for (const e of entries) for (const k of ['kind', 'by', 'at']) assert.equal(k in e, false, `${e.key}: no ${k}`);
+});
+
+// The example of R-arch-3: the two groups are drawn from the entries, so the old Away mode line keeps the words that say
+// so, and no old answer carries a time or an answerer.
+test('R-arch-3 example: a feature from last week: its Away mode line still says so; its other old answers carry no time', () => {
+  const entries = historyOf({ runs: [{ index: 1, rows: [row(1, 'Plan approval **approve** by night-mode.', null, 'night-mode'),
+    row(2, 'Gate **another** by ann.', null, 'ann')] }, { index: 2, rows: [row(3, 'Run 2: another cycle · decided by you', null, 'local')] }] });
+  assert.deepEqual(entries.map((e) => e.text),
+    ['Plan approval **approve** by night-mode.', 'Gate **another** by ann.', 'Run 2: another cycle · decided by you']);
+  for (const e of entries) for (const k of ['kind', 'by', 'at']) assert.equal(k in e, false, `${e.key}: no ${k}`);
+});
+
+test('D7: the new lines are read by no parser of today\'s log, and logOnlyRow names them', () => {
+  assert.equal(LOG.stoppedToAskText({ run: 8 }), 'Run 8: stopped to ask');
+  for (const run of [null, undefined]) assert.equal(LOG.stoppedToAskText({ run, reason: 'check' }), 'Verifier: stopped to ask');
+  assert.deepEqual(['ship', 'changes', 'route', 'req-change'].map((t) => LOG.notNowText(t)),
+    ['Chat: Ship card · not now', 'Chat: Changes card · not now', 'Chat: Route card · not now', 'Chat: Requirement change card · not now']);
+  assert.equal(LOG.notNowText('other'), '');
+  for (const text of ['Run 8: stopped to ask', 'Verifier: stopped to ask', 'Chat: Ship card · not now', 'Chat: Requirement change card · not now']) {
+    assert.equal(parseDecisionLine(text), null, text);
+    assert.equal(STOP_DONE_RE.test(text), false, text);
+    assert.equal(LOG.parsePrototypeLine(text), null, text);
+    assert.equal(LOG.parseBaseLine(text), null, text);
+  }
+  for (const source of ['asked', 'not-now']) assert.equal(LOG.logOnlyRow(metaOf({ kind: 'event', by: 'worca', source })), true, source);
+  for (const meta of [metaOf({ kind: 'decision', by: 'you', source: 'stop' }), null, '{']) assert.equal(LOG.logOnlyRow(meta), false, String(meta));
+});
+
+test('D7: f.log is byte-identical to today for the same events, with meta and the new lines (keys included)', () => {
+  const texts = ['Run 2: another cycle · decided by you', 'Plan approval **approve**.'];
+  // What buildDecisionLog returns at 9d1044c83 for those two lines of run 2.
+  const TODAY = '[{"key":"2-0","run":2,"text":"another cycle · decided by you","detail":[]},'
+    + '{"key":"2-1","run":2,"text":"Plan approved","detail":["Goal: Goal 2","✓ ok 2"]}]';
+  const rows = [row(1, 'Run 2: stopped to ask', metaOf({ kind: 'event', by: 'worca', source: 'asked', run: 2, qid: 'gate-1' })),
+    recorded(2, texts[0], { source: 'stop', run: 2 }),
+    row(3, 'Chat: Ship card · not now', metaOf({ kind: 'decision', by: 'you', source: 'not-now' })), row(4, texts[1])];
+  const events = rows.filter((r) => !LOG.logOnlyRow(r.meta)).map((r) => r.text);
+  assert.equal(JSON.stringify(buildDecisionLog({ sliced: true, slices: SLICES, runs: [{ index: 2, events }] })), TODAY);
+});
+
+test('D7: a second "stopped to ask" for the same question id writes no second line', async () => {
+  const { auditStoppedToAsk } = await import('../src/core/shape/feature-history.mjs');
+  seedPipelineRow({ id: 'asked001', title: 'Run 8' });
+  const rows = () => getDb().prepare('SELECT text, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all('asked001');
+  const count = (qid) => rows().filter((r) => JSON.parse(r.meta).qid === qid).length;
+  assert.equal(auditStoppedToAsk('asked001', { qid: 'gate-1', stop: { run: 8 } }), true);
+  assert.equal(auditStoppedToAsk('asked001', { qid: 'gate-1', stop: { run: 8 } }), false);
+  assert.equal(count('gate-1'), 1);
+  assert.equal(auditStoppedToAsk('asked001', { qid: 'plan-2', stop: { run: 8 } }), true, 'another question is asked');
+  assert.deepEqual(rows().map((r) => r.text), ['Run 8: stopped to ask', 'Run 8: stopped to ask']);
+  assert.deepEqual(JSON.parse(rows()[0].meta), { v: 1, kind: 'event', by: 'worca', source: 'asked', run: 8, qid: 'gate-1' });
+  assert.equal(auditStoppedToAsk(null, { qid: 'gate-1', stop: { run: 8 } }), false);
+  assert.equal(auditStoppedToAsk('asked001', { qid: null, stop: { run: 8 } }), false);
+  assert.equal(rows().length, 2);
 });

@@ -342,3 +342,140 @@ test('C4: a Change answer with a proposal re-plans with "R-x now reads:", the sl
   assert.ok(fb.some((t) => t.includes('R-arch-1 now reads: Charts live in the DB')), fb.join('\n---\n'));
   assert.ok(auditOf(s.pid()).includes('Run 2: change · decided by you'));
 });
+
+// ── The feature log's record (D7): who answered, and decision or event, on the audit rows of a marked run ─────────
+const recordsOf = (pid) => getDb().prepare('SELECT text, actor, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(pid)
+  .map((r) => ({ text: r.text, actor: r.actor, meta: r.meta ? JSON.parse(r.meta) : null }));
+const askedOf = (pid) => recordsOf(pid).filter((r) => / stopped to ask$/.test(r.text));
+const rowOf = (pid, re) => {
+  const row = recordsOf(pid).find((r) => re.test(r.text));
+  assert.ok(row, `${re}: ${auditOf(pid).join('\n')}`);
+  assert.ok(row.meta, `no record on: ${row.text}`);
+  return row;
+};
+const whoAndKind = (row) => [row.meta.kind, row.meta.by, row.meta.source];
+
+test('D7: a marked gate stop answered by a person: its line is their decision; one "stopped to ask" line with the same question id', async () => {
+  const fx = await feature({ tag: 'rec-gate' });
+  const h = sliceRun(fx, { setup: passing, on: { gate: (q, orch) => orch.answer(q.id, { decision: 'continue' }, 'ann') } });
+  assert.equal((await h.done).status, 'done');
+  const [q] = h.asked.filter((x) => x.kind === 'gate');
+  const row = rowOf(h.pid(), /^Run 2: accepted as is · decided by you$/);
+  assert.equal(row.actor, 'ann');
+  assert.deepEqual(whoAndKind(row), ['decision', 'you', 'stop']);
+  assert.deepEqual([row.meta.v, row.meta.run, row.meta.qid], [1, 2, q.id]);
+  assert.deepEqual([row.meta.facts.ask, row.meta.facts.plan, row.meta.facts.short, row.meta.facts.reason], ['gate', null, 'accepted as is', 'objection']);
+  assert.equal(typeof row.meta.facts.option, 'string');
+  const asked = askedOf(h.pid());
+  assert.deepEqual(asked.map((r) => [r.text, r.actor]), [['Run 2: stopped to ask', null]]);
+  assert.deepEqual([...whoAndKind(asked[0]), asked[0].meta.qid, asked[0].meta.run], ['event', 'worca', 'asked', q.id, 2]);
+  const texts = auditOf(h.pid());
+  assert.ok(texts.indexOf('Run 2: stopped to ask') < texts.indexOf(row.text), 'asked before answered');
+  // The base-moved line of the take-in after the answer is an event of Worca's.
+  assert.deepEqual(whoAndKind(rowOf(h.pid(), /^Base `[^`]+` moved: /)), ['event', 'worca', 'base']);
+});
+
+test('D7: a plan re-planned at a stop, then passing its checks: the record counts one round of changes', async () => {
+  const { buildFeatureHistory } = await import('../src/shared/shape/feature-log.mjs');
+  let checks = 0;
+  const h = sliceRun(marked, {
+    setup: (o) => { o._planCheck = async () => (++checks === 1 ? FAIL : PASS); },
+    on: { plan: (q, orch) => orch.answer(q.id, q.stop.options.find((o) => o.value === 'revise').payload, 'ann') },
+  });
+  assert.equal((await h.done).status, 'done');
+  const [q] = h.asked.filter((x) => x.kind === 'plan');
+  const stop = rowOf(h.pid(), /^Run 2: .+ · decided by you$/);
+  assert.deepEqual([...whoAndKind(stop), stop.meta.qid, stop.meta.facts.ask, stop.meta.facts.plan], ['decision', 'you', 'stop', q.id, 'plan', 'revise']);
+  const passed = rowOf(h.pid(), /^Plan approval \*\*approve\*\* \(the plan passed its checks\)\.$/);
+  assert.deepEqual(whoAndKind(passed), ['decision', 'worca', 'plan']);
+  assert.equal(passed.meta.facts.decision, 'approve');
+  assert.deepEqual(askedOf(h.pid()).map((r) => r.meta.qid), h.asked.filter((x) => x.stop).map((x) => x.id), 'one line per stop asked');
+  const rows = getDb().prepare('SELECT id, ts, text, actor, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(h.pid());
+  const entry = buildFeatureHistory({ runs: [{ index: 2, rows }] }).find((e) => e.text === passed.text);
+  assert.equal(entry.rounds, 1);
+});
+
+test('D7: a settled concern is Worca\'s decision, asks nothing, writes no "stopped to ask" and counts a round of changes', async () => {
+  const { buildFeatureHistory } = await import('../src/shared/shape/feature-log.mjs');
+  process.env.WORCA_MOCK_PLAN_CONCERN = JSON.stringify(CONCERN);
+  const h = sliceRun(marked, { setup: passing,
+    afterSpawn: (o, orch, when) => { if (when === 'after' && IMPL.test(o.prompt)) delete process.env.WORCA_MOCK_PLAN_CONCERN; },
+    on: { gate: (q, orch) => orch.answer(q.id, { decision: 'continue' }) } });
+  assert.equal((await h.done).status, 'done');
+  const row = rowOf(h.pid(), /plan concern went back to the Planner/);
+  assert.deepEqual([...whoAndKind(row), row.meta.facts.settled], ['decision', 'worca', 'settled', 'concern']);
+  assert.equal(h.asked.filter((q) => q.concern).length, 0);
+  assert.deepEqual(askedOf(h.pid()).map((r) => r.meta.qid), h.asked.filter((q) => q.stop).map((q) => q.id), 'only the stops that were asked');
+  const rows = getDb().prepare('SELECT id, ts, text, actor, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(h.pid());
+  assert.deepEqual(buildFeatureHistory({ runs: [{ index: 2, rows }] }).filter((e) => e.rounds !== undefined).map((e) => e.rounds), [0, 1],
+    'the plan before the settled re-plan, then the plan after it');
+});
+
+test('D7: run 1 of a marked feature: the Effort, Clarify and plan answers are the person\'s decisions', async () => {
+  const x = await withFlag(true, async () => {
+    const by = (payload) => (q, orch) => orch.answer(q.id, typeof payload === 'function' ? payload(q) : payload, 'ann');
+    const h = start({ projectDir: gitDir('run-stops-rec-first'), on: {
+      care: by((q) => ({ care: { position: q.care.pick.position } })), clarify: by({ answers: [] }), plan: by({ decision: 'approve' }) } });
+    await h.done;
+    return h;
+  });
+  assert.deepEqual(whoAndKind(rowOf(x.pid(), /^Effort \*\*/)), ['decision', 'you', 'care']);
+  assert.deepEqual(whoAndKind(rowOf(x.pid(), /: questions answered by ann\.$/)), ['decision', 'you', 'clarify']);
+  const approval = rowOf(x.pid(), /^(Plan|Requirements) approval \*\*approve\*\* by ann\.$/);
+  assert.deepEqual(whoAndKind(approval).slice(0, 2), ['decision', 'you']);
+});
+
+test('D7: under --yes the Effort line and a stop\'s answered line are Worca\'s decisions, and nothing "stopped to ask"', async () => {
+  const first = await withFlag(true, async () => { const h = start({ projectDir: gitDir('run-stops-rec-yes'), auto: true }); await h.done; return h; });
+  assert.deepEqual(whoAndKind(rowOf(first.pid(), /^Effort \*\*/)), ['decision', 'worca', 'care']);
+  const fx = await feature({ tag: 'rec-yes' });
+  const h = sliceRun(fx, { setup: (o) => { o._planCheck = async () => FAIL; }, auto: true });
+  assert.equal((await h.done).status, 'done');
+  // --yes answers the check stop with no name: the line still says "you", the record says Worca.
+  const stop = rowOf(h.pid(), /^Run 2: approved as is · decided by you$/);
+  assert.deepEqual(whoAndKind(stop), ['decision', 'worca', 'stop']);
+  assert.equal(stop.meta.facts.plan, 'approve');
+  assert.deepEqual([...askedOf(first.pid()), ...askedOf(h.pid())], []);
+});
+
+test('D7: a stop left open at a pause is asked again on resume with the same id: still one "stopped to ask" line', async () => {
+  const h = sliceRun(marked, { setup: passing, on: { gate: (q, orch) => orch.pause() } });
+  const res = await h.done;
+  assert.equal(res.status, 'paused', res.error);
+  assert.equal(askedOf(h.pid()).length, 1);
+  const r = start({ projectDir: marked.dir, workflowId: 'wf_shape_slice_req', resume: readPipelineForResume(h.pid()), shape: h.orch.runShape, setup: passing });
+  assert.equal((await r.done).status, 'done');
+  assert.equal(r.asked.filter((q) => q.kind === 'gate').length, 1, 'asked again');
+  assert.equal(r.asked.find((q) => q.kind === 'gate').id, h.asked.find((q) => q.kind === 'gate').id);
+  assert.equal(askedOf(h.pid()).length, 1);
+});
+
+test('D7: a slice\'s fresh start from a moved base records its base line as Worca\'s event', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { writeFileSync } = await import('node:fs');
+  const fx = await feature({ tag: 'rec-base' });
+  const git = (...args) => {
+    const r = spawnSync('git', args, { cwd: fx.dir, encoding: 'utf8' });
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const base = git('rev-parse', '--abbrev-ref', 'HEAD');
+  git('branch', 'run-one-work', base);
+  writeFileSync(join(fx.dir, 'hotfix.txt'), 'hotfix\n');
+  git('add', 'hotfix.txt');
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'hotfix');
+  const h = sliceRun(fx, { setup: passing, branch: { source: 'run-one-work' } });
+  assert.equal((await h.done).status, 'done');
+  const row = rowOf(h.pid(), new RegExp('^Base `' + base + '` moved: merged into '));
+  assert.deepEqual(whoAndKind(row), ['event', 'worca', 'base']);
+});
+
+test('D7: an unmarked run writes no record and no new line, even with the flag on', async () => {
+  const h = await withFlag(true, async () => { const x = sliceRun(unmarked, { setup: (o) => { o._planCheck = async () => FAIL; } }); await x.done; return x; });
+  assert.equal(h.orch._smallRunsMarked, false);
+  assert.ok(h.asked.some((q) => q.kind === 'plan'));
+  const rows = getDb().prepare('SELECT text, meta FROM pipeline_events WHERE pipeline_id = ?').all(h.pid());
+  assert.ok(rows.length > 0);
+  for (const r of rows) assert.equal(r.meta, null, r.text);
+  assert.deepEqual(askedOf(h.pid()), []);
+});

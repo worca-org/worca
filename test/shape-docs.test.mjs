@@ -1329,3 +1329,10 @@ test('R-rel-2 (D15): design-system.md reads a finished round with gaps grey on a
   assert.match(mark, /\| [^|]+ \| `\.run-member-cause` \| [^|]+ \|/, 'a table row for .run-member-cause');
   assert.doesNotMatch(mark, /a gaps round, a finished check whose gaps were answered, reads done,/, 'the old line is gone');
 });
+
+// The feature log's record (D7): what it holds, for whom, and the two timeline lines it adds.
+test('feature log guide: the record of who, when and decision or event, only for a feature started with the flag, and its two new lines', () => {
+  const doc = flat(read('shape-it-first.md'));
+  assert.deepEqual(missing(doc, [/stopped to ask/, /Chat: [^.]{0,40}· not now/, /\bdecision\b[^.]{0,80}\bevent\b|\bevent\b[^.]{0,80}\bdecision\b/i]), []);
+});
+

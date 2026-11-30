@@ -1630,11 +1630,12 @@ export class GraphOrchestrator extends RunHarness {
       this._stopSettled.add(q.id);
       const line = settledLine('gate', (q.issues || []).length);
       this._log('orchestrator', 'info', `gate ${q.id}: ${line}`);
-      return (this.pipeline ? appendAudit(this.pipeline.dir, line).catch(() => {}) : Promise.resolve()).then(() => 'continue');
+      const meta = this._logMeta({ kind: 'decision', source: 'settled', by: 'worca', facts: { settled: 'gate' } });
+      return (this.pipeline ? appendAudit(this.pipeline.dir, line, { meta }).catch(() => {}) : Promise.resolve()).then(() => 'continue');
     }
     return this._enqueueAsk(() => this._ask({ ...q, stop, validate: gateAnswer })).then(
       async (payload) => {
-        await this._afterStopAnswer(q.id, stop, payload);
+        await this._afterStopAnswer(q.id, stop, payload, { ask: 'gate' });
         return gateAnswer(payload)?.decision ?? null;
       },
       (err) => {
@@ -1648,10 +1649,19 @@ export class GraphOrchestrator extends RunHarness {
   /** C3 (D10, D14): a person answered a stop. Stash it before any await (the pause window), write the one answered
    *  line, then, unless the run stops (Change) or the answer already took in the finished work (slice 3), take
    *  in the feature's latest finished work before it goes on. */
-  async _afterStopAnswer(id, stop, payload) {
+  async _afterStopAnswer(id, stop, payload, { ask = null } = {}) {
     if (this.answeredBy(id) === NIGHT_ACTOR) return;
     this._stopAnswer = { id, payload };
-    if (this.pipeline) await appendAudit(this.pipeline.dir, stopDoneText(stop, payload), { actor: this.answeredBy(id) }).catch(() => {});
+    if (this.pipeline) {
+      // D7: the record's small facts (the option, its words, which ask, what it did to the plan, why it stopped).
+      const o = stopOptionOf(stop, payload);
+      const d = payload && typeof payload === 'object' ? payload.decision : null;
+      const facts = { option: o ? o.value : null, short: o ? o.short : 'answered', ask,
+        plan: (ask === 'plan' || ask === 'concern') && (d === 'revise' || d === 'approve') ? d : null,
+        reason: typeof stop?.reason === 'string' ? stop.reason : null };
+      const meta = this._logMeta({ kind: 'decision', source: 'stop', actor: this.answeredBy(id), run: stop?.run, qid: id, facts });
+      await appendAudit(this.pipeline.dir, stopDoneText(stop, payload), { actor: this.answeredBy(id), meta }).catch(() => {});
+    }
     if (stopOptionOf(stop, payload)?.value === 'change' || this._takesInBeforeAnswerNow()) return;
     await this._takeInLatestFinished({ smallRuns: this._smallRunsMarked, onAnswer: true });
   }
@@ -1706,7 +1716,8 @@ export class GraphOrchestrator extends RunHarness {
               flagged: false, rationale: 'plain gaps: one more run closes each', reversible: false });
             if (this.pipeline) {
               for (const a of away) {
-                await appendAudit(this.pipeline.dir, `Verifier: Gap ${a.id} → fix · ${ANSWERED_BY_WORDS.away}`, { actor: NIGHT_ACTOR }).catch(() => {});
+                await appendAudit(this.pipeline.dir, `Verifier: Gap ${a.id} → fix · ${ANSWERED_BY_WORDS.away}`, { actor: NIGHT_ACTOR,
+                  meta: this._logMeta({ kind: 'decision', source: 'verifier', by: 'away', qid: id, facts: { gap: a.id, round: v.round } }) }).catch(() => {});
               }
             }
           }
@@ -1724,7 +1735,8 @@ export class GraphOrchestrator extends RunHarness {
           if (mine) {
             decision = mergeGapDecision(open, away, mine.answers);
             this._stopAnswer = { id, payload: decision };
-            if (this.pipeline) await appendAudit(this.pipeline.dir, `Verifier: ${gapAnswerSummary(mine.answers)} · decided by you`, { actor: this.answeredBy(id) }).catch(() => {});
+            if (this.pipeline) await appendAudit(this.pipeline.dir, `Verifier: ${gapAnswerSummary(mine.answers)} · decided by you`, { actor: this.answeredBy(id),
+              meta: this._logMeta({ kind: 'decision', source: 'verifier', actor: this.answeredBy(id), qid: id, facts: { round: v.round } }) }).catch(() => {});
           }
         }
       }
@@ -1783,8 +1795,10 @@ export class GraphOrchestrator extends RunHarness {
         // Small runs C3 (D5): a marked run stops only for a requirement or a failing check; chat notes alone are settled.
         stop = this._smallRunsMarked ? planStop({ run: this._stopRun(), check, concern, outlineChange, node: q.nodeId }) : null;
         if (this._smallRunsMarked && !stop) {
-          await appendAudit(this.pipeline.dir, 'Plan approval **approve** (the plan passed its checks).').catch(() => {});
-          if (notes.length) await appendAudit(this.pipeline.dir, settledLine('notes')).catch(() => {});
+          await appendAudit(this.pipeline.dir, 'Plan approval **approve** (the plan passed its checks).',
+            { meta: this._logMeta({ kind: 'decision', source: 'plan', by: 'worca', facts: { decision: 'approve' } }) }).catch(() => {});
+          if (notes.length) await appendAudit(this.pipeline.dir, settledLine('notes'),
+            { meta: this._logMeta({ kind: 'decision', source: 'settled', by: 'worca', facts: { settled: 'notes' } }) }).catch(() => {});
           return { decision: 'approve' };
         }
         if (replay) return replay;
@@ -1812,7 +1826,7 @@ export class GraphOrchestrator extends RunHarness {
     return asked.then(
       async (payload) => {
         if (payload?.decision === 'approve' && this.answeredBy(q.id) === NIGHT_ACTOR) this._planAwayApproved = { id: q.id };   // before any await: the pause window
-        if (stop && !replay) await this._afterStopAnswer(q.id, stop, payload);
+        if (stop && !replay) await this._afterStopAnswer(q.id, stop, payload, { ask: 'plan' });
         this._shapingDecision(q, payload);
         if (payload?.decision === 'stop') {
           this._log('orchestrator', 'info', `plan approval ${q.id}: stop`);
@@ -2013,7 +2027,14 @@ export class GraphOrchestrator extends RunHarness {
           await appendAudit(this.pipeline.dir, `Approval ${id}: the requirements changed during the hold and their check fails; asking again.`).catch(() => {});
           return ask(attempt + 1);
         }
-        if (decisions.length) await appendAudit(this.pipeline.dir, `Approval ${id}: ${decisions.length} decision(s) recorded.`).catch(() => {});
+        if (decisions.length) {
+          const facts = { count: decisions.length, picks: decisions.map((x) => {
+            const c = picks?.[x.id];
+            return { id: x.id, choice: typeof c === 'string' ? c.slice(0, 200) : (x.recommended ?? null) };
+          }) };
+          await appendAudit(this.pipeline.dir, `Approval ${id}: ${decisions.length} decision(s) recorded.`,
+            { actor: this.answeredBy(id), meta: this._logMeta({ kind: 'decision', source: 'requirement-picks', actor: this.answeredBy(id), facts }) }).catch(() => {});
+        }
       }
       return { payload, decisions, picks, id };
     };
@@ -2125,7 +2146,9 @@ export class GraphOrchestrator extends RunHarness {
         if (key !== this._protoShown) { this._protoShown = key; this._emit('shape-prototype', { pipelineId: this.state.id, state: p.state }); }
         return out;
       },
-      audit: (text) => appendAudit(this.pipeline.dir, text).catch(() => {}),
+      // D7: a line that follows an answer is recorded as the answerer's (Away mode too); the step's own lines as Worca's.
+      audit: (text, { kind = 'event', answered = false } = {}) => appendAudit(this.pipeline.dir, text, { meta: this._logMeta({ kind, source: 'prototype',
+        ...(answered ? { actor: this.answeredBy(this._protoAskId) } : { by: 'worca' }) }) }).catch(() => {}),
     });
   }
 
@@ -2649,7 +2672,8 @@ export class GraphOrchestrator extends RunHarness {
     } else if (marked && !stop) {
       payload = { decision: 'revise', feedback: SETTLED_CONCERN_FEEDBACK };
       this._planConcernAnswer = { id, payload };     // before any await: a resume replays it without a second line
-      await appendAudit(this.pipeline.dir, settledLine('concern')).catch(() => {});
+      await appendAudit(this.pipeline.dir, settledLine('concern'),
+        { meta: this._logMeta({ kind: 'decision', source: 'settled', by: 'worca', facts: { settled: 'concern' } }) }).catch(() => {});
     } else {
       this._planConcernAnswer = null;               // a different id: the stash is stale
       const perspectives = this._shapePerspectives();
@@ -2659,7 +2683,7 @@ export class GraphOrchestrator extends RunHarness {
         validate: (raw) => validatePlanAnswer(raw, { revisable: true, perspectives, smallRuns: this._shapeRec?.smallRuns === true }),
       }));
       this._planConcernAnswer = { id, payload };     // before any await: the pause window (graph-ask-kind-traps)
-      if (stop) await this._afterStopAnswer(id, stop, payload);
+      if (stop) await this._afterStopAnswer(id, stop, payload, { ask: 'concern' });
     }
     this._checkAbort();
     const d = payload?.decision;
@@ -3302,6 +3326,7 @@ export class GraphOrchestrator extends RunHarness {
       // Who answered question `id` (identity.mjs actor; answer() records it) — the clarifier
       // stores it with the answer and audits it.
       answeredBy: (id) => this.answeredBy(id),
+      logMeta: (fields) => this._logMeta(fields),   // Shaper D7: the record of an audit row, null on a run that is not marked
       // The night mode decision behind question `id`, or null — stored beside the answer.
       nightDecision: (id) => this.nightDecision(id),
       onEvent: (e) => this._onAgentEvent(nc.key || node.kind, e, attr),
@@ -4134,7 +4159,8 @@ export class GraphOrchestrator extends RunHarness {
           agentKey: nc.key, nodeId: ctx.nodeId,
           answers: { kind: 'form', form: formAsk.form, version: formAsk.version, values, ...(formBy ? { answeredBy: formBy } : {}), ...(formNight ? { night: formNight } : {}) },
         });
-        await appendAudit(this.pipeline.dir, `${agentLabel}: form "${formAsk.form}" answered${byActor(formBy)} (round ${round}).`, { actor: formBy }).catch(() => {});
+        await appendAudit(this.pipeline.dir, `${agentLabel}: form "${formAsk.form}" answered${byActor(formBy)} (round ${round}).`, { actor: formBy,
+          meta: this._logMeta({ kind: 'decision', source: 'clarify', actor: formBy, facts: { answers: Object.keys(values).length } }) }).catch(() => {});
         await rm(qPath, { force: true }).catch(() => {});
         const step = this.state.steps.find((s) => s.key === stepKey);
         if (step?.sessionId) ctx.resumeSessionId = step.sessionId;
@@ -4168,7 +4194,8 @@ export class GraphOrchestrator extends RunHarness {
       await writeStepQuestions(this.pipeline.id, stepKey, round, {
         agentKey: nc.key, nodeId: ctx.nodeId, answers: { answers: enriched, ...(answerBy ? { answeredBy: answerBy } : {}), ...(answerNight ? { night: answerNight } : {}) },
       });
-      await appendAudit(this.pipeline.dir, `${agentLabel}: ${enriched.length} answer(s) received${byActor(answerBy)} (round ${round}).`, { actor: answerBy }).catch(() => {});
+      await appendAudit(this.pipeline.dir, `${agentLabel}: ${enriched.length} answer(s) received${byActor(answerBy)} (round ${round}).`, { actor: answerBy,
+        meta: this._logMeta({ kind: 'decision', source: 'clarify', actor: answerBy, facts: { answers: enriched.length } }) }).catch(() => {});
       // Consume the processed round file: the DB row is authoritative, and a
       // surviving file would re-gate the user on a crash/pause-resumed re-run.
       await rm(qPath, { force: true }).catch(() => {});
@@ -4620,7 +4647,8 @@ export class GraphOrchestrator extends RunHarness {
       const kept = careOfFeature(this.runShape.replaces);
       if (kept) {
         rec.care = { ...kept, reason: '', facts: careFactsOf({ prompt: this.pipeline?.promptText, size: this.runShape.size }), at: new Date().toISOString() };
-        if (this.pipeline) await appendAudit(this.pipeline.dir, `${careAuditLine(rec.care, { effort: shaperSmallRunsOn() })}.`).catch(() => {});
+        if (this.pipeline) await appendAudit(this.pipeline.dir, `${careAuditLine(rec.care, { effort: shaperSmallRunsOn() })}.`,
+          { meta: this._logMeta({ kind: 'event', source: 'care-copy', by: 'worca' }) }).catch(() => {});
       }
     }
     if (!rec.care) await this._careAsk();
@@ -4969,7 +4997,8 @@ export class GraphOrchestrator extends RunHarness {
     if (!out.ok) throw Object.assign(new Error(`invalid ${careLabel(shaperSmallRunsOn())} answer`), { code: 'INVALID_ANSWER', errors: out.errors });
     this._shapeRec.care = out.payload;
     this._adoptCareSize(out.payload);
-    if (!answered && this.pipeline) await appendAudit(this.pipeline.dir, `${careAuditLine(out.payload, { effort: shaperSmallRunsOn() })}.`).catch(() => {});
+    if (!answered && this.pipeline) await appendAudit(this.pipeline.dir, `${careAuditLine(out.payload, { effort: shaperSmallRunsOn() })}.`,
+      { meta: this._logMeta({ kind: 'decision', source: 'care', by: 'worca' }) }).catch(() => {});
     await this._adoptCareFill(out.payload.position);
     await this._persist();
     // Slice 13 (R-po-6): the Care is on disk, so an open tab's feature card re-reads it (and the story's counts).

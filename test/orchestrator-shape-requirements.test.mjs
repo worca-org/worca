@@ -757,6 +757,48 @@ function startSplit({ position = 'balanced', outline = 'pass', challenge = null,
   return h;
 }
 
+// The feature log's record (D7) on a marked run's attached agreement and requirement picks, as their writers store it.
+const recordOf = (orch, re) => {
+  const row = getDb().prepare('SELECT text, actor, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(orch.getState().id)
+    .find((r) => re.test(r.text));
+  assert.ok(row?.meta, `${re}: ${auditOf(orch).join('\n')}`);
+  return { text: row.text, actor: row.actor, meta: JSON.parse(row.meta) };
+};
+
+test('D7: a marked run\'s requirement picks are the person\'s decision, with each pick in its facts', () => withSmallRuns(true, async () => {
+  const h = startSR({}, (q, orch) => (isReqAsk(q) ? orch.answer(q.id, { decision: 'approve', decisions: { 'd-1': 'include' } }, 'ann') : approve(q, orch)));
+  const res = await h.done;
+  assert.equal(res.status, 'done', `${res.error} | ${h.orch.pauseDetail}`);
+  const row = recordOf(h.orch, /^Approval .+: \d+ decision\(s\) recorded\.$/);
+  assert.equal(row.actor, 'ann');
+  assert.deepEqual([row.meta.kind, row.meta.by, row.meta.source], ['decision', 'you', 'requirement-picks']);
+  const decisions = reqAskOf(h).plan.decisions;
+  assert.equal(row.meta.facts.count, decisions.length);
+  assert.deepEqual(row.meta.facts.picks.map((p) => p.id), decisions.map((d) => d.id));
+  assert.equal(row.meta.facts.picks.find((p) => p.id === 'd-1').choice, 'include');
+  for (const p of row.meta.facts.picks) assert.equal(typeof p.choice, 'string', `${p.id}: a missing pick records the recommended one`);
+}));
+
+test('D7: a marked run\'s attached agreement is the person\'s decision, sourced attached', () => withSmallRuns(true, async () => {
+  const req = resolveShapeRequest({ shape: { size: 'large', lead: 'security' } }, { smallRuns: true });
+  const orch = createOrchestrator({ projectDir: gitDir('shapereq-attached'), workflowId: req.workflowId, prompt: 'demo', claude: { mock: true },
+    shape: req.shape, attachedRequirements: [{ seq: 2, id: 'FEAT-2', title: 'Draft two', version: 1, ready: false, criteriaCount: 0, agreed: false }] });
+  let attachedAsks = 0;
+  orch.on('question', (q) => {
+    if (q.kind === 'plan' && q.plan?.attached) { attachedAsks += 1; return setImmediate(() => orch.answer(q.id, { decision: 'approve', agreedSeqs: [2] }, 'ann')); }
+    if (q.kind === 'care') setImmediate(() => orch.answer(q.id, { care: { position: q.care.pick.position } }));
+    else if (q.kind === 'plan') setImmediate(() => approve(q, orch));
+    else if (q.kind === 'clarify' || q.kind === 'questions') setImmediate(() => orch.answer(q.id, { answers: [] }));
+    else if (q.kind === 'gate') setImmediate(() => orch.answer(q.id, { decision: 'continue' }));
+  });
+  const res = await orch.run();
+  assert.equal(res.status, 'done', `${res.error} | ${orch.pauseDetail}`);
+  assert.equal(attachedAsks, 1);
+  const row = recordOf(orch, /^Attached requirements \*\*agreed\*\* by ann\.$/);
+  assert.equal(row.actor, 'ann');
+  assert.deepEqual([row.meta.kind, row.meta.by, row.meta.source, row.meta.facts.decision], ['decision', 'you', 'attached', 'approve']);
+}));
+
 test('B4: a marked run asks Start, Requirements and Split only; the approved split starts run 1 with the Start Care', async () => {
   let lastId = null;
   const h = startSplit({}, (q, orch) => {

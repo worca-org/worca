@@ -18,6 +18,9 @@ import { getDb } from '../src/core/db.mjs';
 import { setNightMode, setNightModeToggle } from '../src/core/settings.mjs';
 import { readNightDecisions, writeNightDecision } from '../src/core/night/store.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
+import { createSliceFeature } from '../src/core/shape/features.mjs';
+import { projectKey } from '../src/core/store.mjs';
+import { seedPipelineRow } from './helpers/db-seed.mjs';
 
 useTempHome(after);
 
@@ -358,4 +361,50 @@ test("the person's answer, then a pause, is replayed on resume with who answered
     { decision: 'answer', answers: [FIX('R-po-1'), SHIP('R-po-2')], answeredBy: { 'R-po-1': 'away', 'R-po-2': 'you' } });
   assert.deepEqual(verifierAudit(r.orch).map((l) => l.text), [awayLine('R-po-1').text, 'Verifier: 1 ships with a gap · decided by you']);
   assert.equal(nightRows(r.orch).length, 1);
+});
+
+// ── The feature log's record (D7): a Verifier run of a feature started with the flag. The run itself carries no marker:
+// its feature does ────────────────────────────────────────────────────────────────────────────────────────────────
+let featureSeq = 0;
+/** A 3-run feature whose origin run is marked (or not) as started with the flag; returns its id. */
+function verifiedFeature({ marked = true } = {}) {
+  const dir = gitDir('verifier-record');
+  const pipelineId = `verrec${String(++featureSeq).padStart(2, '0')}`;
+  seedPipelineRow({ id: pipelineId, projectKey: projectKey(dir), status: 'done', title: pipelineId });
+  if (marked) getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true }), pipelineId);
+  const slices = [1, 2, 3].map((i) => ({ id: `s${i}`, title: `Part ${i}`, goal: 'g', inScope: [], outOfScope: [], acceptance: [], dependsOn: [], estimate: 'M' }));
+  return createSliceFeature({ pipelineId, projectDir: dir, title: 'Charts', outline: { why: 'w', slices }, perspectives: ['product'],
+    workflowId: 'wf_shape', smallRuns: marked }).id;
+}
+const verifierRecords = (orch) => getDb().prepare('SELECT text, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(orch.getState().id)
+  .filter((r) => r.text.startsWith('Verifier:') || / stopped to ask$/.test(r.text)).map((r) => ({ text: r.text, meta: r.meta ? JSON.parse(r.meta) : null }));
+
+test('D7: the Away gap line is recorded as Away mode\'s decision, the person\'s answer as theirs, and the gate once as asked', { timeout: 60_000 }, async () => {
+  await away();
+  process.env.WORCA_MOCK_VERIFY = JSON.stringify([['R-po-1', JUDGEMENT('R-po-2')]]);
+  const h = start({ ref: { texts: TEXTS, featureId: verifiedFeature() }, tag: 'record', on: { gate: (q, orch) => orch.answer(q.id, decide(SHIP('R-po-2')), 'ann') } });
+  assert.equal((await ended(h.done)).status, 'done');
+  const rows = verifierRecords(h.orch);
+  const of = (text) => { const r = rows.find((x) => x.text === text); assert.ok(r?.meta, `${text}: ${JSON.stringify(rows)}`); return r.meta; };
+  const gap = of(awayLine('R-po-1').text);
+  assert.deepEqual([gap.kind, gap.by, gap.source, gap.qid], ['decision', 'away', 'verifier', h.asked[0].id]);
+  assert.deepEqual([gap.facts.gap, Number.isInteger(gap.facts.round)], ['R-po-1', true]);
+  const mine = of('Verifier: 1 ships with a gap · decided by you');
+  assert.deepEqual([mine.kind, mine.by, mine.source, mine.qid], ['decision', 'you', 'verifier', h.asked[0].id]);
+  assert.equal(mine.facts.round, gap.facts.round);
+  const asked = rows.filter((r) => / stopped to ask$/.test(r.text));
+  assert.deepEqual(asked.map((r) => r.text), ['Verifier: stopped to ask']);
+  assert.deepEqual([asked[0].meta.kind, asked[0].meta.by, asked[0].meta.source, asked[0].meta.qid], ['event', 'worca', 'asked', h.asked[0].id]);
+});
+
+test('D7: a Verifier run of a feature started without the flag writes no record and no "stopped to ask"', { timeout: 60_000 }, async () => {
+  await away();
+  process.env.WORCA_MOCK_VERIFY = JSON.stringify([['R-po-1', JUDGEMENT('R-po-2')]]);
+  const h = start({ ref: { texts: TEXTS, featureId: verifiedFeature({ marked: false }) }, tag: 'record-unmarked',
+    on: { gate: reply(decide(SHIP('R-po-2'))) } });
+  assert.equal((await ended(h.done)).status, 'done');
+  assert.ok(getDb().prepare('PRAGMA table_info(pipeline_events)').all().some((c) => c.name === 'meta'), 'the record column exists');
+  const rows = verifierRecords(h.orch);
+  assert.deepEqual(rows.map((r) => r.meta), [null, null]);
+  assert.deepEqual(rows.map((r) => r.text), [awayLine('R-po-1').text, 'Verifier: 1 ships with a gap · decided by you']);
 });

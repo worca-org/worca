@@ -1074,6 +1074,13 @@ A feature started without a chat has no feature card, so both texts say to answe
   that reads "· failed" or "· stopped" is one whose Verifier run failed or was stopped and was run again under the
   same round number.
 
+For a feature started with the `shaperSmallRuns` flag, every new line of that log also keeps a record: whether the entry is a
+decision or an event, who answered (you, Worca or Away mode) and when. Lines written before the record, and features
+started without the flag, keep only their words. The record adds two lines to a run's audit timeline on its History page:
+"Run 8: stopped to ask" when a run stops on a question (once per question), and "Chat: Ship card · not now" (or the
+Route, Changes or Requirement change card) when you answer Not now on a feature's card in the chat. The step log does
+not show either line. The Decisions and Log tabs do not draw the record yet.
+
 ### The run words
 
 With the flag on, each run of a marked feature reads one word and one mark, the same on every surface:

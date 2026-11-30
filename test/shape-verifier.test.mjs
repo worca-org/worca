@@ -946,3 +946,29 @@ test('R-arch-9 checkRowWords without smallRuns keeps today\'s word, with or with
   }
   assert.equal(said({ state: 'passed', gaps: 2, outcome }).word, '2 gaps · 1 fixed by run 22, 1 shipped with a reason', 'the option is what changes it');
 });
+
+// ── The feature log's record (D7): a note answer carries its own who and when ─────────────────────────────────────
+test('noteAnswerHistory: one record per answered note in check order, the log\'s words and the stored time; verifyLogEntries unchanged', () => {
+  const later = '2026-11-28T09:15:00.000Z';
+  const verify = { checks: [notedCheck({ 'note-2': { answer: 'later', by: 'ann', at: later } }, { acks: { 'note-1': NOTE_BY } })] };
+  const [receipt] = verifyLines(verify);
+  const lines = V.verifyLogEntries(verify, { noteAnswers: true });
+  const history = V.noteAnswerHistory(verify, { accept: true });
+  assert.deepEqual(history.map((e) => ({ ...e })), [
+    { key: 'verify-0-note-1', text: 'Note 1 → Accepted · decided by you', at: NOTE_BY.at, by: 'you' },
+    { key: 'verify-0-note-2', text: 'Note 2 → Follow-up · decided by you', at: later, by: 'you' },
+  ]);
+  assert.deepEqual(history.map((e) => e.text), lines.filter((e) => e.key.includes('-note-')).map((e) => e.text));
+  // An accepted note only with `accept`, as the log's lines.
+  assert.deepEqual(V.noteAnswerHistory(verify).map((e) => e.key), ['verify-0-note-2']);
+  assert.deepEqual(lines, [{ key: 'verify-0', text: receipt }, { key: 'verify-0-note-1', text: 'Note 1 → Accepted · decided by you' },
+    { key: 'verify-0-note-2', text: 'Note 2 → Follow-up · decided by you' }], 'verifyLogEntries keeps {key, text}');
+});
+
+test('noteAnswerHistory: a missing or non-string time reads null; no check, no record', () => {
+  for (const at of [undefined, 7, null]) {
+    const verify = { checks: [notedCheck({ 'note-1': { answer: 'fix', by: 'ann', ...(at === undefined ? {} : { at }), run: 7 } })] };
+    assert.deepEqual(V.noteAnswerHistory(verify).map((e) => [e.text, e.at]), [['Note 1 → Fix run 7 added · decided by you', null]], String(at));
+  }
+  for (const none of [null, undefined, {}, { checks: [] }]) assert.deepEqual(V.noteAnswerHistory(none), []);
+});

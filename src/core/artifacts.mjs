@@ -1408,10 +1408,11 @@ function firstMeaningfulLine(text) {
  * ~20 orchestrator call sites need no edit (A4).
  * @param {string} pipelineDir
  * @param {string} markdownLine
+ * @param {{actor?: string|null, meta?: object|null}} [opts] who acted, and the feature log's record (Shaper D7)
  * @returns {Promise<void>}
  */
-export async function appendAudit(pipelineDir, markdownLine, { actor = null } = {}) {
-  appendAuditById(resolvePipelineId(pipelineDir), markdownLine, { actor });
+export async function appendAudit(pipelineDir, markdownLine, { actor = null, meta = null } = {}) {
+  appendAuditById(resolvePipelineId(pipelineDir), markdownLine, { actor, meta });
 }
 
 /**
@@ -1419,15 +1420,21 @@ export async function appendAudit(pipelineDir, markdownLine, { actor = null } = 
  * `actor` = who did it (identity.mjs; 'local' allowed), stored in its own column always;
  * the line's text names the person only when they are not 'local' (byActor), so the
  * History view and the markdown export read "Paused by ada@example.com." Best-effort.
+ * `meta` (Shaper D7): a plain object stored as JSON in its own column (the feature log's record); over
+ * META_MAX characters it is stored without its `facts`. Anything else stores NULL, the INSERT as before.
  */
-export function appendAuditById(id, markdownLine, { actor = null } = {}) {
+export function appendAuditById(id, markdownLine, { actor = null, meta = null } = {}) {
   if (!id) return;
   const ts = new Date().toISOString();
   const text = String(markdownLine ?? '').trim();
   const who = typeof actor === 'string' && actor ? actor.slice(0, 200) : null;
   try {
+    const record = metaJson(meta);
     tx(() => {
-      if (who) {
+      if (record) {
+        getDb().prepare('INSERT INTO pipeline_events (pipeline_id, ts, text, actor, meta) VALUES (?, ?, ?, ?, ?)')
+          .run(id, ts, text, who, record);
+      } else if (who) {
         getDb().prepare('INSERT INTO pipeline_events (pipeline_id, ts, text, actor) VALUES (?, ?, ?, ?)')
           .run(id, ts, text, who);
       } else {
@@ -1436,6 +1443,17 @@ export function appendAuditById(id, markdownLine, { actor = null } = {}) {
       }
     });
   } catch { /* audit is best-effort; never break a run on a logging failure */ }
+}
+
+const META_MAX = 4096;
+/** The stored text of an audit row's `meta`: JSON of a plain object (without `facts` when over META_MAX), else null. */
+function metaJson(meta) {
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
+  const json = JSON.stringify(meta);
+  if (json.length <= META_MAX) return json;
+  const rest = { ...meta };
+  delete rest.facts;
+  return JSON.stringify(rest);
 }
 
 /** Resolve the 8-hex pipeline id for a run dir: cache hit, else parse the basename. */

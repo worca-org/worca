@@ -24,7 +24,8 @@ import { followUpsOf, followUpsBlock, WITHHELD_FOLLOW_UP, FOLLOW_UPS_HEAD } from
 import { scanSecrets } from '../secret-scan.mjs';
 import { forgeOfPrUrl, REST_PR_FORGES } from '../forge.mjs';
 import { latestChecklist, checklistMarkdown } from '../../shared/shape/review-checklist.mjs';
-import { buildDecisionLog } from '../../shared/shape/feature-log.mjs';
+import { buildDecisionLog, logOnlyRow } from '../../shared/shape/feature-log.mjs';
+import { featureHistory } from './feature-history.mjs';
 import { stopOptionOf } from '../../shared/shape/run-stops.mjs';
 import { holdsUpOf, namedWaits, neededByOf } from '../../shared/shape/run-status.mjs';
 import { CHANGES_MAX } from '../../shared/shape/req-change.mjs';
@@ -489,7 +490,9 @@ export function liveSliceHeldResume(slice, after) {
   return { ...slice, heldResume: { after } };
 }
 
-const auditTexts = (pid) => (pid ? getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(String(pid)).map((r) => r.text) : []);
+// D7: the rows only the record reads ("stopped to ask", the chat's "Not now") are dropped, so the log's keys stay put.
+const auditTexts = (pid) => (pid ? getDb().prepare('SELECT text, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(String(pid))
+  .filter((r) => !logOnlyRow(r.meta)).map((r) => r.text) : []);
 function clarifyOf(pid) {
   const r = readClarifyRow(pid);
   return { questions: Array.isArray(r.questions?.questions) ? r.questions.questions : [], answers: Array.isArray(r.answers?.answers) ? r.answers.answers : [] };
@@ -627,6 +630,8 @@ export function featureView(id, { live = () => null, finishing = () => false, on
     ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { next: nextStepOf({ status, asks: asks || [], slices, halted, held: heldView,
       replan: replan && f.status === 'replanning' && replanEnded(rt, live) ? { ...replan, ended: true } : replan, verify, ship, open },
       { questionOf: (pid) => live(pid)?.question || null }) } : {}),
+    // D7: the log's record (who, when, decision or event), under the same gate; s4 and s5 draw it.
+    ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { history: featureHistory(f, slices) } : {}),
   };
 }
 

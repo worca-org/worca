@@ -4,7 +4,7 @@
 import { verifyLogEntries } from './verifier.mjs';
 import { careRecordLine, careLabel } from './feature-record.mjs';
 import { SKIP_LINES } from './prototype.mjs';
-import { STOP_DONE_RE } from './run-stops.mjs';
+import { STOP_DONE_RE, settledLine } from './run-stops.mjs';
 import { reqChangeLogText } from './req-change.mjs';
 import { storyReceiptLine } from './story.mjs';
 
@@ -174,6 +174,89 @@ export function buildDecisionLog({ clarify = null, origin = [], sliced = false, 
   out.unshift(...front.slice(0, 1));
   if (replan && replan.length) {
     out.push({ key: 'replan', run: null, text: replanText(replan), detail: [...replan].sort((a, b) => a - b).map((i) => { const s = sliceOf(i); return s ? `${i} · ${s.title}` : String(i); }) });
+  }
+  return out;
+}
+
+// ── Shaper D7: the record of who, when and what kind (pipeline_events.meta), and the `history` it assembles ──────────
+/** Every writer of a record names one of these. */
+export const LOG_SOURCES = Object.freeze(['clarify', 'care', 'care-copy', 'requirements', 'attached', 'requirement-picks', 'outline',
+  'plan', 'gate', 'concern', 'workflow', 'recovery', 'stop', 'settled', 'verifier', 'note', 'change', 'prototype', 'base', 'asked',
+  'not-now']);
+const LOG_KINDS = Object.freeze(['decision', 'event']);
+const LOG_BY = Object.freeze(['you', 'worca', 'away']);
+
+/** The record an audit row stores beside its line; null when the kind, who or source is not one of the closed lists.
+ *  `at` is not in it: it is the row's own `ts`. */
+export function logMeta({ kind, by, source, run = null, qid = null, facts = null } = {}) {
+  if (!LOG_KINDS.includes(kind) || !LOG_BY.includes(by) || !LOG_SOURCES.includes(source)) return null;
+  return Object.freeze({ v: 1, kind, by, source, run: Number.isInteger(run) ? run : null,
+    ...(typeof qid === 'string' && qid ? { qid } : {}), ...(facts && typeof facts === 'object' ? { facts } : {}) });
+}
+
+/** A stored record read back: the logMeta object, or null for no record, bad JSON, another version or an unknown value. */
+export function parseLogMeta(json) {
+  if (typeof json !== 'string' || !json) return null;
+  let m;
+  try { m = JSON.parse(json); } catch { return null; }
+  if (!m || typeof m !== 'object' || Array.isArray(m) || m.v !== 1) return null;
+  return logMeta(m);
+}
+
+/** The run's "stopped to ask" line: written once per question a marked run stops on. A stop without a run number
+ *  (the Verifier's gate) names the Verifier. */
+export const stoppedToAskText = (stop) => (Number.isInteger(stop?.run) ? `Run ${stop.run}: stopped to ask` : 'Verifier: stopped to ask');
+const NOT_NOW_CARDS = Object.freeze({ ship: 'Ship card', changes: 'Changes card', route: 'Route card', 'req-change': 'Requirement change card' });
+/** The chat's "Not now" line on a feature's card; '' for a card type that has none. */
+export const notNowText = (cardType) => (Object.hasOwn(NOT_NOW_CARDS, cardType) ? `Chat: ${NOT_NOW_CARDS[cardType]} · not now` : '');
+/** A row only the record and the run's timeline read: today's feature log drops it, so its entries keep their keys. */
+export const logOnlyRow = (meta) => ['asked', 'not-now'].includes(parseLogMeta(meta)?.source);
+
+const OLD_REPLAN_RE = /^Run \d+: re-plan · decided by you$/;
+const SETTLED_CONCERN = settledLine('concern');
+/** An older row (no record) enters history only when today's log reads its line. */
+const readToday = (text) => !!(parseDecisionLine(text) || STOP_DONE_RE.test(String(text || '')) || parsePrototypeLine(text) || parseBaseLine(text));
+
+/**
+ * The feature's history: one entry per recorded row, change and note answer, in source order (the runs, then the
+ * changes, then the notes); readers sort by `at`. Pure.
+ *   new entry: { key: 'e-ID', run, at, kind, by, source, text, qid?, facts?, rounds? }
+ *   older entry (no readable record): { key: 'e-ID', run, text, rounds? }, only for a line today's log reads.
+ * `rounds` (on a plan approval only): the rounds of changes since the last plan approval of the same run.
+ * @param {{runs?: Array<{index: number|null, rows: Array<{id: number, ts: string, text: string, actor: string|null, meta: string|null}>}>,
+ *   changes?: object[], notes?: Array<{key: string, text: string, at: string|null}>}} input
+ */
+export function buildFeatureHistory({ runs = [], changes = [], notes = [] } = {}) {
+  const out = [];
+  for (const { index = null, rows = [] } of Array.isArray(runs) ? runs : []) {
+    let revises = 0;
+    for (const r of Array.isArray(rows) ? rows : []) {
+      const text = String(r.text ?? '');
+      const meta = parseLogMeta(r.meta);
+      const p = parseDecisionLine(text);
+      const facts = meta?.facts || {};
+      const stopPlan = meta?.source === 'stop' ? facts.plan : null;
+      const approval = (p && (p.kind === 'plan' || p.kind === 'requirements') && p.decision === 'approve') || stopPlan === 'approve';
+      if ((p?.kind === 'plan' && p.decision === 'revise') || stopPlan === 'revise'
+        || (meta ? facts.settled === 'concern' : text === SETTLED_CONCERN) || (!meta && OLD_REPLAN_RE.test(text))) revises += 1;
+      let entry = null;
+      if (meta) {
+        entry = { key: `e-${r.id}`, run: meta.run ?? index, at: r.ts, kind: meta.kind, by: meta.by, source: meta.source, text,
+          ...(meta.qid ? { qid: meta.qid } : {}), ...(meta.facts ? { facts: meta.facts } : {}) };
+      } else if (readToday(text)) entry = { key: `e-${r.id}`, run: index, text };
+      if (approval) {
+        if (entry) entry.rounds = revises;
+        revises = 0;
+      }
+      if (entry) out.push(entry);
+    }
+  }
+  for (const e of Array.isArray(changes) ? changes : []) {
+    if (!e || typeof e !== 'object') continue;
+    out.push({ key: `change-${e.at}-${e.id}`, run: e.run ?? null, at: e.at ?? null, kind: 'decision', by: 'you', source: 'change', text: reqChangeLogText(e) });
+  }
+  for (const n of Array.isArray(notes) ? notes : []) {
+    out.push({ key: n.key, run: null, at: n.at ?? null, kind: 'decision', by: 'you', source: 'note', text: n.text });
   }
   return out;
 }

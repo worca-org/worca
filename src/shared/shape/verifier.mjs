@@ -342,7 +342,7 @@ export function verifyLogEntries(verify, opts = {}) {
  *  `Note 1 → Fix run to add · …`, `Note 2 → Follow-up · …`, and with `accept` `Note 3 → Accepted · …`. Only the position
  *  and the run number enter the line, never the note's text. Fix now and Later are not gated on the flag: only the flag's
  *  routes write `noteAnswers`. */
-function noteAnswerEntries(c, key, { accept = false } = {}) {
+function noteAnswerEntries(c, key, { accept = false, withAt = false } = {}) {
   const notes = c.result && Array.isArray(c.result.findings) ? c.result.findings : [];
   const out = [];
   notes.forEach((n, i) => {
@@ -351,8 +351,29 @@ function noteAnswerEntries(c, key, { accept = false } = {}) {
     if (!answer || (answer === 'accept' && !accept)) return;
     const run = answer === 'fix' ? c.noteAnswers[n.id].run : undefined;
     const what = noteOutcome({ answer, ...(Number.isInteger(run) ? { run } : {}) });
-    out.push({ key: `${key}-${n.id}`, text: `Note ${i + 1} → ${what} · decided by you` });
+    const entry = { key: `${key}-${n.id}`, text: `Note ${i + 1} → ${what} · decided by you` };
+    if (withAt) {
+      const at = (answer === 'accept' ? c.acks : c.noteAnswers)[n.id].at;
+      entry.at = typeof at === 'string' ? at : null;
+    }
+    out.push(entry);
   });
+  return out;
+}
+
+/** Shaper D7: the feature log's record of the note answers, one per answered note in check order: the log's words and
+ *  keys (verifyLogEntries), the stored time (null when missing) and who (`you`: only a person answers a note). An
+ *  accepted note only with `accept`. */
+export function noteAnswerHistory(verify, { accept = false } = {}) {
+  const out = [];
+  let n = 0;
+  for (const c of checksOf(verify)) {
+    // The keys follow verifyLogEntries' skip rule: a check without a line is skipped and takes no key.
+    if (verifyLines({ checks: [c] })[0] === undefined) continue;
+    const key = `verify-${n}`;
+    n += 1;
+    for (const e of noteAnswerEntries(c, key, { accept, withAt: true })) out.push({ ...e, by: 'you' });
+  }
   return out;
 }
 
