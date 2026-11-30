@@ -1,0 +1,37 @@
+---
+name: run-page-css-cascade
+description: Cascade traps for any stylesheet that restyles the run page's kept hooks (.rd-sheet, .rd-kv, the strip cells, .link-btn) — rules that silently lose to later par
+paths: ui/public/runs/run-overview.css, ui/public/runs/run-card.css, ui/public/shape/shape-it.css, ui/public/runs/tags-and-labels.css, ui/public/parts.json
+updated: 2026-11-30T17:41:35.490Z
+author: Denislav Prinov
+---
+
+Checked at `960769979` (run page restyle 05, refine, 2026-11-30). A plan that had passed reading assumed a
+`.rov`-scoped override of the run page's hooks "just works". jsdom has no layout, so every one of these stays green
+in the tests and breaks only in a browser.
+
+- **The 960px split.** `run-card.css:13-18`, inside `@container rd (min-width: 960px)`, turns
+  `.rd-glance:not([data-shaper-wait]) > .rd-sheet:has(> .rd-sheet-nav > :is(…, .hd-ov:not(:empty)))` into a 7:3 grid
+  (specificity 0,7,0). A saved run's nav almost always holds a non-empty `.hd-ov`, so any new single-column layout of
+  `.rd-sheet`'s children is gridded on a wide page. Override it in the same container query with at least that
+  specificity, keeping `:not([data-shaper-wait])` so Shaper's wait hide (`shape-it.css:386`) still wins. Do not edit
+  run-card.css: `test/ui-plan-panel.test.mjs:142-158` pins that block.
+- **Part order.** In `parts.json`, `runs/*` (≈index 88) loads BEFORE `scheduled-runs.css` (`.btn-split`),
+  `ui-levels/interface-mode.css` (`.link-btn{padding:0;font:inherit;font-weight:600}`), `runs/tags-and-labels.css`
+  and `shape/shape-it.css` (`.rd-kv*`, `:371-382`). An equal-specificity override in a run-page part LOSES:
+  - `.rd-kv{display:flex}` (0,1,0) vs the empty hide `.rd-kv:not(:has(> .rd-kv-row:not([hidden]))){display:none}`
+    (0,3,0): a `display:grid` must be (0,2,0)-(0,3,0), or it also beats the hide and an empty strip shows.
+  - `.rd-kv-row:not([hidden]) ~ .rd-kv-row{border-top}` is (0,3,0); `.rd-kv-v > .btn-sm.btn-quiet:first-child
+    {margin-inline-start:-11px}` (shape-it.css:380, 0,4,0) hits the Group cell's only button, `.rd-group-add`.
+- **Shaper's facts are a `dl.rd-kv` too** (`shape/run-facts.mjs:51`, `[data-fact]` rows), rendered in `.hd-ov` inside
+  `.rd-sheet-nav`. A `.rov .rd-kv-row` selector restyles them; anchor on the strip itself (`.rov-strip > .rd-kv-row`).
+- **The facts' controls are nested.** Labels: `dd > div.rd-labels (flex) > chips, span.rd-labels-none (--ink-3),
+  button.rd-labels-edit`; saved Tags: `dd > div.rd-cost-row (flex) > … span.hd-tags > (span.rd-kv-none,
+  button.hd-tags-edit)`; Group: `dd.rd-group-line > button.rd-group-add`. A "control at the right of the dd's row"
+  layout needs `display:contents` on `.rd-labels`, `.rd-cost-row` and `.hd-tags`, not only on `.hd-tags`.
+- **Bordered boxes inside a card shell.** With a new class in `SURFACE_SPEC.cards`, the audit's nested-border rule
+  (`tools/button-audit.mjs:139-144`, over `div, section, article, li, fieldset`) flags these four-side boxes of the
+  Overview's undrawn blocks: `.issue`, `.hd-ov-verdict`, `.hd-ov-wt`, `.hd-ov-card`, `.hd-cl-card`, `.hd-cl-form`,
+  `.rd-ov-state`, `.shape-cl-cycle`.
+- The group page shares `.rd-sheet`, `.rd-sheet-head`, `.rd-head-acts`, `.rd-route` and a `dl.rd-kv`
+  (`run-page-head.mjs:65`, `group-page.mjs:457`, `:586`): every new rule on those hooks needs a run-page-only class.

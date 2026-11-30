@@ -2,7 +2,7 @@
 name: new-stylesheet-hidden-pins
 description: Tests outside a feature's own list that a new ui/public stylesheet, icon or design-system doc edit trips; read before planning or reviewing CSS, an icon or a gu
 paths: ui/public/**/*.css, ui/public/parts.json, ui/public/icons.mjs, ui/public/shell/self-hosted.css, docs/design-system.md
-updated: 2026-11-30T13:39:18.670Z
+updated: 2026-11-30T17:41:35.490Z
 author: Denislav Prinov
 ---
 
@@ -32,3 +32,17 @@ the whole suite), name these files in the run list by hand.
     `[hidden]:not([hidden="until-found"])` (0,2,0, also `!important`), so it stays green. The run 03 plan's red step
     assumed otherwise (2026-11-30).
 - `test/extension-css.test.mjs`: every `:root` token reaches the sidebar. This is automatic; run it anyway.
+
+More pins, checked at `960769979` (run page restyle 05, refine, 2026-11-30):
+- `--related` is useless for such a change: `icons.mjs` alone selects 678 test files. Name these by hand too:
+  `extension-css-coverage`, `ui-run-line` (`:424`: run-line right after run-card in parts.json), `ui-plan-panel`
+  (`:142-158` pins `run-card.css`'s 960px grid block), `ui-sidebar-compact` (bans `\b298\b|\b76px\b` anywhere in the
+  stylesheet), `ui-chat-style`, `ui-pr-controls` and `ui-chat-run-card` (their `glyphOf` returns the FIRST icon key
+  with a given glyph, so a new icon's glyph must be unique).
+- `ui-design-language`'s `--r-lg` check is end-anchored per top-level comma part (`/\.ask-composer-box$/`) and reads
+  only the `border-radius` shorthand: widened to a new class, `.x .rov-card` passes, while `.rov-card.rov-extra`,
+  `.rov-card:hover` and `:is(.a,.b)` fail (commas inside parentheses are not split).
+- `ui-shared-controls` reads `bodyOf('.rd-sheet')` (exact selector parts only) and expects `padding:var(--pad-card)`.
+- `ui-functional-css:154-162` takes the FIRST rule whose selector is exactly `.rd-kv-row` and expects `display:grid`:
+  a bare `.rd-kv-row` in a part that loads earlier (even inside `@container`) hijacks it.
+- Parts are concatenated with nothing between them: a new part must end with a newline.
