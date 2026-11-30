@@ -2052,6 +2052,56 @@ test('slice 4: a group card acts on its current member, and its Open follows the
   assert.equal(ev.defaultPrevented, false, 'Open follows #group/g_1');
 });
 
+// #1747: a plain run's drawn question form is the card's one primary.
+const shownOn = (el) => { for (let n = el; n; n = n.parentElement) if (n.hidden || n.classList.contains('hidden')) return false; return true; };
+const shownWithin = (root, sel) => [...root.querySelectorAll(sel)].filter(shownOn);
+const shownActions = (root) => shownWithin(root, '[data-model-action]').map((b) => b.dataset.modelAction);
+const plainClarify = () => questionStub({ id: 'q-1', kind: 'clarify', heading: 'A question from Planner', step: 'Planner' },
+  '<button class="qopt">Postgres</button><div class="qpanel-foot"><button class="btn btn-primary" data-qpanel-submit>Submit</button></div>');
+const PLAIN_PQ = { id: 'q-1', kind: 'questions', nodeId: 'n_plan', questions: [{ id: 'q1', question: 'Which database?' }] };
+
+/** The card's one shown primary is the form's own button, its footer has no Answer, and Stop stays. */
+function assertFormIsPrimary(card, form) {
+  assert.ok(!shownActions(card).includes('answer'), shownActions(card).join());
+  const primaries = shownWithin(card, '.btn-primary');
+  assert.equal(primaries.length, 1);
+  assert.ok(form.contains(primaries[0]), 'the form\'s own button');
+  assert.equal(shownOn(card.querySelector('.chat-rc-stop')), true);
+}
+
+test('#1747: a plain run\'s open question is the card\'s one primary: no footer Answer, Stop stays', () => {
+  const { card, $ } = mk({ controls: plainClarify() });
+  card.update(live({ pendingQuestion: PLAIN_PQ }));
+  assertFormIsPrimary(card.el, $('.chat-rc-q'));
+});
+
+test('#1747: every plain ask kind drops the footer Answer', async () => {
+  await checkRows(ASK_KINDS.map((kind) => ({ name: kind, run: () => {
+    const { chat } = askMounts(kind);
+    assertFormIsPrimary(chat.ownerDocument.body.firstElementChild, chat);
+  } })));
+});
+
+test('#1747: a group card drawing its own member\'s form drops Answer; once another member is current it is back', () => {
+  const asking = RUN_STATE_ROWS.find((r) => r.state === 'needs-you').run;
+  const rowFor = (current) => {
+    const model = groupModel({ kind: 'chain', members: [{ status: 'done' }, asking] }, { now: NOW });
+    return { kind: 'chain', groupKind: 'chain', groupId: 'g_1', title: 'Two runs', model, runId: current.runId, pipelineId: current.pipelineId,
+      planning: null, members: model.members.map((m, i) => ({ position: i + 1, title: `Run ${i + 1}`, href: '#runs', model: m,
+        ...(i === 1 ? { ...current, run: asking } : { runId: '', pipelineId: 'p-0', run: { status: 'done' } }) })) };
+  };
+  let row = rowFor({ runId: IDENT.runId, pipelineId: IDENT.pipelineId });
+  const { card, $ } = mk({ controls: { ...plainClarify(), memoFor: () => ({}), groupOf: () => row } });
+  const frame = () => card.update(live({ pendingQuestion: PLAIN_PQ }));
+  frame();
+  assert.equal(shownOn($('.chat-rc-q .qpanel')), true, 'the card draws its own member\'s form');
+  assert.deepEqual(shownActions(card.el), ['stop']);
+  assert.equal(shownWithin(card.el, '.btn-primary').length, 1);
+  row = rowFor({ runId: 'run-other', pipelineId: 'p-other' });
+  frame();
+  assert.deepEqual(shownActions(card.el), ['answer', 'stop']);
+});
+
 test('slice 4: a card painted before its group was known: its own Stop stops the group, never only its run', () => {
   const asking = RUN_STATE_ROWS.find((r) => r.state === 'needs-you').run;
   const model = groupModel({ kind: 'chain', members: [{ status: 'running' }, asking] }, { now: NOW });

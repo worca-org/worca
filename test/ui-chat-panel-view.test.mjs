@@ -45,6 +45,24 @@ test('a waiting question shows in the panel head and is answered from there', as
   assert.deepEqual(ctx.box.answers[0].payload, { decision: 'continue' });
 });
 
+test('#1747: a plain run\'s question in the panel head leaves the bar without Answer; Stop stays', async () => {
+  const ctx = await bootChat();
+  hello(ctx, [liveRun()]);
+  await ctx.settle();
+  const screen = await openPanel(ctx, 'r1');
+  ctx.dispatch({ type: 'question', runId: 'r1', id: 'gate-1', kind: 'gate',
+    issues: [{ severity: 'minor', title: 'Naming', detail: 'foo -> bar' }] });
+  await ctx.settle();
+  const shown = (el) => !el.closest('[hidden], .hidden');
+  const ask = screen.querySelector('.crp-head > .rd-questions');
+  assert.ok(shown(ask.querySelector('.qpanel')), 'the form is drawn');
+  assert.deepEqual([...screen.querySelectorAll('.rd-actions [data-model-action="answer"]')].filter(shown), []);
+  assert.equal(shown(screen.querySelector('.rd-stop')), true);
+  const primaries = [...screen.querySelectorAll('.btn-primary')].filter(shown);
+  assert.equal(primaries.length, 1, primaries.map((b) => b.textContent).join(' | '));
+  assert.ok(ask.contains(primaries[0]), 'the form\'s own button');
+});
+
 test('the saved screen gets the facts row in its head too', async () => {
   const ctx = await bootChat({ rows: [ROW] });
   hello(ctx, []);

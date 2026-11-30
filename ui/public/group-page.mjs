@@ -542,7 +542,8 @@ function paintNeed(kindEl, text) {
  * tab's table and whether the Log tab's Open logs rows show), next?: the reader's wording of featureView's `next` (slice
  * 11, in the feature layout only: the status head's word, detail and one main), stops?: stopLinesOf output
  * (slice 12, in the feature layout only: the Runs tab's stop list) }.
- * `deps`: { onAction(id, btn), onTab(tab), onMore(anchor), mountQuestion(slot, member|null), answerLabel?(), resumeLabel?() (slice 11: the footer
+ * `deps`: { onAction(id, btn), onTab(tab), onMore(anchor), mountQuestion(slot, member|null), plainQuestion?(slot) (outside the
+ * feature layout: true while the just-mounted slot draws a plain run's form, so the bar draws no Answer), answerLabel?(), resumeLabel?() (slice 11: the footer
  * Resume's text, '' for the plain word), mountOverview(host),
  * mountDecisions(host, row), mountRequirements?(host, row) → Node|null (D3, while `view.requirements`), logsHref(member),
  * labelChip(doc, label), paintHead?(acts, slot, head), mountStepLog?(host, row) (slice 6: the Log tab's step log),
@@ -610,6 +611,8 @@ export function paintGroupPage(root, view, deps) {
   const stops = layout && Array.isArray(view.stops) ? view.stops : null;
   const listed = !!stops && stops.some((l) => !l.failed);
   deps.mountQuestion(question, listed ? null : current);
+  // #1747: a plain run's form drawn in the slot is the page's one primary (the feature layout keeps its own rule).
+  const plainForm = !layout && typeof deps.plainQuestion === 'function' && deps.plainQuestion(question) === true;
   // Small runs: an open stop's own primary is the page's one primary, as on the run page and the Chat card.
   const stopOpen = listed || ('stop' in question.dataset && !question.hidden);
   // One next step (D8): in the feature layout the bar draws no primary and no Answer, nor what the head's main does.
@@ -620,7 +623,7 @@ export function paintGroupPage(root, view, deps) {
   syncActions(root.querySelector('.gpage-actions'), hm, { own: { stop }, pool: [stop], onAction: deps.onAction,
     disable: { 'ask-changes': "Ask for changes from the run's chat" }, labels: { answer: deps.answerLabel ? deps.answerLabel() : '', resume: deps.resumeLabel ? deps.resumeLabel() : '' },
     plain: layout ? [...((hm && hm.actions) || [])] : answerFieldOpen(question) ? ['answer'] : [],
-    ...(layout ? { skip: layoutSkip } : stopOpen ? { skip: ['answer'] } : {}) });
+    ...(layout ? { skip: layoutSkip } : stopOpen || plainForm ? { skip: ['answer'] } : {}) });
   // Shaper slice 4 (D1, D4, D20): the feature layout's card — no head button, the label rows, "Where the work is" and
   // (slice 10) the one runs bar. Outside the layout the head is painted as before.
   const card = root.querySelector('.gpage-card');
