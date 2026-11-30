@@ -2,7 +2,7 @@
 name: run-page-css-cascade
 description: Cascade traps for any stylesheet that restyles the run page's kept hooks (.rd-sheet, .rd-kv, the strip cells, .link-btn) — rules that silently lose to later par
 paths: ui/public/runs/run-overview.css, ui/public/runs/run-card.css, ui/public/shape/shape-it.css, ui/public/runs/tags-and-labels.css, ui/public/parts.json
-updated: 2026-11-30T20:14:49.178Z
+updated: 2026-11-30T20:21:24.004Z
 author: Denislav Prinov
 ---
 
@@ -66,6 +66,8 @@ in the tests and breaks only in a browser.
     a short value loses a share of the squeeze by width: "ke / pt", fix cycle 2). An absolute note cannot grow its cell.
   - Hairlines: a `--panel` ground, and per cell `outline:1px solid var(--line)` over the 1px gap. The audit's
     `bordered()` ignores outlines.
+  - The -18px pull centres the control on the whole cell, label row too: beside a value narrower than its label, a
+    multi-line note covers the label (run 05 cycle 3, "kept" under "Worktree"). Probe a value shorter than its label.
 - **`:first-child` ignores text nodes.** A quiet button right after a bare-text value IS the dd's first child, so
   shape-it.css:380's -11px pull (0,4,0, later part) beats a (0,4,0) `margin-left:auto`. The button then sits 1px from
   the value, not at the right.
