@@ -1128,14 +1128,52 @@ test('an add-on that takes the send, a voice transcript and sendQuoted update th
   ]);
 });
 
-test('a first open keeps text written to the hidden composer before it', async () => {
+test('a first open adds what was written to the hidden composer to the stored draft of the chat that opens', async () => {
+  await checkRows([
+    { name: 'New chat', open: undefined, key: 'new' },
+    { name: 'a stored chat', open: { threadId: CHAT_A }, key: CHAT_A },
+  ].map(({ name, open, key: owner }) => ({ name, run: async () => {
+    const before = await draftRig({ open: { threadId: owner === 'new' ? null : owner } });
+    typeIn(before, 'typed before the reload');
+    const ctx = makePanel({ storage: before.storage, fetchHandler: (url) => (url === `/api/ask/threads/${CHAT_A}`
+      ? reply(200, { thread: chatRow(CHAT_A), messages: [], attachments: [], runLinks: [], inFlight: null }) : reply(200)) });
+    ctx.panel.appendToComposer('from a page');
+    ctx.panel.open(open);
+    await idle(ctx);
+    const both = 'typed before the reload\nfrom a page';
+    assert.equal(shown(ctx), both);
+    assert.deepEqual(savedTexts(ctx), { [owner]: both });
+  } })));
+});
+
+test('a first open with only a file added before it keeps the stored text', async () => {
   const before = await draftRig({ open: { threadId: null } });
-  typeIn(before, 'an older New chat draft');
+  typeIn(before, 'typed before the reload');
   const ctx = makePanel({ storage: before.storage, fetchHandler: () => reply(200) });
-  ctx.panel.appendToComposer('from a page');
+  await attachFile(ctx, 'early.md');
   ctx.panel.open();
-  assert.equal(shown(ctx), 'from a page');
-  assert.deepEqual(savedTexts(ctx), { new: 'from a page' });
+  await idle(ctx);
+  assert.deepEqual([shown(ctx), fileNames(ctx)], ['typed before the reload', ['early.md']]);
+  assert.deepEqual(savedTexts(ctx), { new: 'typed before the reload' });
+});
+
+test('text typed while the next chat loads stays that chat\'s draft when its load fails', async () => {
+  let fails = true;
+  const loadB = holding('GET', `/api/ask/threads/${CHAT_B}`);
+  const ctx = await draftRig({ hold: loadB.hold, load: (id) => {
+    if (id !== CHAT_B || !fails) return null;
+    fails = false;
+    return reply(500);
+  } });
+  typeIn(ctx, 'for A');
+  await goTo(ctx, CHAT_B);
+  typeIn(ctx, 'written under B');
+  loadB.open();
+  await idle(ctx);
+  assert.equal(shown(ctx), 'for A', 'A never shows what was typed for B');
+  assert.deepEqual(savedTexts(ctx), { [CHAT_A]: 'for A', [CHAT_B]: 'written under B' });
+  await goTo(ctx, CHAT_B);
+  assert.equal(shown(ctx), 'written under B');
 });
 
 test('a failed switch gives the draft back', async () => {
@@ -1244,6 +1282,39 @@ test('a file still being read when the chat changes lands in the draft it was ad
   assert.deepEqual(fileNames(ctx), ['b.md']);
   await goTo(ctx, CHAT_A);
   assert.deepEqual(fileNames(ctx), ['first.md', 'slow.md', 'after.md']);
+});
+
+test('a file still being read when its chat is deleted leaves no draft behind', async () => {
+  await checkRows([
+    { name: 'the chat on screen is deleted', frame: { type: 'ask-history-cleared', threadIds: [CHAT_A] }, then: null, left: {} },
+    { name: 'a chat that is not on screen is deleted', frame: { type: 'ask-history-cleared', threadIds: [CHAT_A] }, then: CHAT_B, left: {} },
+    { name: 'every chat is cleared', frame: { type: 'ask-history-cleared' }, then: CHAT_B, left: {} },
+  ].map(({ name, frame, then, left }) => ({ name, run: async () => {
+    const read = gate();
+    const ctx = await draftRig();
+    const slow = mkFile(ctx, 'slow.md', 'x');
+    Object.defineProperty(slow, 'arrayBuffer', { value: () => read.wait.then(() => new Uint8Array([1]).buffer) });
+    injectFiles(ctx, [slow]);
+    if (then) await goTo(ctx, then);
+    ctx.panel.pushServerFrame(frame);
+    await idle(ctx);
+    read.open();
+    await idle(ctx);
+    assert.deepEqual([fileNames(ctx), savedTexts(ctx)], [[], left]);
+  } })));
+});
+
+test('clearing every chat keeps a file New chat is still reading', async () => {
+  const read = gate();
+  const ctx = await draftRig({ open: { threadId: null } });
+  const slow = mkFile(ctx, 'slow.md', 'x');
+  Object.defineProperty(slow, 'arrayBuffer', { value: () => read.wait.then(() => new Uint8Array([1]).buffer) });
+  injectFiles(ctx, [slow]);
+  ctx.panel.pushServerFrame({ type: 'ask-history-cleared' });
+  await idle(ctx);
+  read.open();
+  await idle(ctx);
+  assert.deepEqual(fileNames(ctx), ['slow.md']);
 });
 
 test('sendQuoted waiting on a loading chat sends nothing once the person has moved on', async () => {

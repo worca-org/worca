@@ -335,6 +335,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   const attachFetch = jsonFetcher((...a) => fetch(...a));
   // One composer, one draft per chat and one for New chat: swapDraft() moves it, saveDraft() keeps it (storage).
   const drafts = createComposerDrafts({ storage, now });
+  const goneChats = new Set();   // chats whose drafts were forgotten (an id is never used again)
+  let allGone = 0;               // …and how often every chat's were
   /** revalidate() and the sent card hand their body over as a JSON string; the fetcher takes the object. */
   const resolveFetch = (url, opts = {}) => attachFetch(url, { method: opts.method, body: typeof opts.body === 'string' ? JSON.parse(opts.body) : opts.body });
   // Answer chips (ask-ref-chips.mjs): the PRs, issues, work items, runs and chats an answer names. The run chips follow
@@ -431,6 +433,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   /** Chats that are gone (`ids`; null = every chat, New chat is none) lose their drafts. The composer of one of them
    *  belongs to nobody from here, so the switch away never writes it back. */
   function forgetDrafts(ids) {
+    if (ids) for (const id of ids) goneChats.add(id); else allGone += 1;
     if (ids ? ids.includes(st.draftFor) : st.draftFor !== NEW_CHAT && !!st.draftFor) st.draftFor = null;
     drafts.dropMany(ids);
   }
@@ -438,18 +441,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    *  one shown. Called where the chat changes, never by a resync of the chat on screen. It fires no input event. */
   function swapDraft(nextKey) {
     if (nextKey === st.draftFor) return;
-    // The first chat shown takes what was written to the composer before it (an append to the hidden page).
-    if (st.draftFor === undefined && (el.input.value || st.pendingFiles.length || st.quote)) {
-      st.draftFor = nextKey;
-      saveDraft();
-      return;
-    }
+    // The first chat shown adds what was written to the composer before it (an append to the hidden page) to its draft.
+    const early = st.draftFor === undefined ? { text: el.input.value, files: st.pendingFiles, quote: st.quote } : null;
     saveDraft();
     st.draftSwapping = true;
     const next = drafts.get(nextKey);
-    el.input.value = next.text;
-    st.pendingFiles = next.files;
-    st.quote = next.quote;
+    el.input.value = early?.text ? [next.text.replace(/\s*$/, ''), early.text].filter(Boolean).join('\n') : next.text;
+    st.pendingFiles = early?.files.length ? early.files : next.files;
+    st.quote = early?.quote || next.quote;
     attachStore.replace(next.features);
     st.hist = { idx: -1, draft: '' };
     st.draftFor = nextKey;
@@ -736,6 +735,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const owner = st.draftFor;
     const here = () => !owner || st.draftFor === owner;
     const held = () => (here() ? st.pendingFiles : drafts.get(owner).files);
+    const wipes = allGone;
+    const gone = () => goneChats.has(owner) || (wipes !== allGone && !!owner && owner !== NEW_CHAT);
     for (const f of [...(fileList || [])]) {
       // Type, D16 (a Codex chat refuses PDFs), size, count, message total — in that order, with those messages.
       const v = checkAttachment(f, { pending: held(), engine: pickerEngine() });
@@ -744,6 +745,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       try {
         dataBase64 = bytesToBase64(new Uint8Array(await f.arrayBuffer()));
       } catch { setComposerMsg(`could not read ${v.name}`); continue; }
+      if (gone()) return;                        // its chat was deleted during the read: no draft takes the file
       const files = [...held().filter((p) => p.name !== v.name), { name: v.name, bytes: f.size, dataBase64, attKind: v.attKind, mime: v.mime }];
       if (here()) st.pendingFiles = files;
       else drafts.put(owner, { ...drafts.get(owner), files });
