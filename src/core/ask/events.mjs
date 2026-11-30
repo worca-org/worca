@@ -116,16 +116,24 @@ export function matchModelKey(model, modelUsage, { single = true } = {}) {
 /** What a result's cost adds to the turn (#1479), the rule of run-harness `_sessionCostDelta`. A `cumulativeCost` figure
  *  (Claude Code) is the session's running total: `--resume` restores the earlier turns' cost into the first result and a
  *  re-woken process repeats it. So `seen` (session id → the last total booked) gets the new total and the difference is
- *  booked; a total below the kept one (a killed process that saved less) books nothing and becomes the baseline. Any
- *  other cost is the result's own, as is a cumulative one with no session id. NaN when the result carries no cost.
- *  Only a difference is rounded (to the micro-dollar, so 0.08 − 0.05 books 0.03): a session's first total is exact. */
+ *  booked; a total below the kept one books nothing, and becomes the baseline only on a result that is not an error (a
+ *  killed process that saved less). An error result below it (a resume that failed before the CLI restored the cost
+ *  reports 0) leaves the baseline, or the next turn would book the whole session again. Any other cost is the result's
+ *  own, as is a cumulative one with no session id. NaN when the result carries no cost. Only a difference is rounded (to
+ *  the micro-dollar, so 0.08 − 0.05 books 0.03): a session's first total is exact. */
 export function sessionCostDelta(seen, e) {
   const cost = e?.costUsd != null ? Number(e.costUsd) : NaN;
   if (!isSessionTotal(e)) return cost;
   const prior = seen.get(e.sessionId);
+  if (prior != null && cost < prior && e.isError) return 0;
   seen.set(e.sessionId, cost);
-  return prior == null ? cost : Math.round(Math.max(0, cost - prior) * 1e6) / 1e6;
+  return prior == null ? cost : usdDiff(cost, prior);
 }
+
+/** `total − base` to the micro-dollar (never below 0); the whole total when there is no base. */
+const usdDiff = (total, base) => (base == null ? total : Math.round(Math.max(0, total - base) * 1e6) / 1e6);
+/** `a + b`, rounded only when both carry something: a lone figure stays exact. */
+const usdAdd = (a, b) => (!a ? b : !b ? a : Math.round((a + b) * 1e6) / 1e6);
 
 /** Is this result's cost a session's running total that sessionCostDelta books the difference of? */
 function isSessionTotal(e) {
@@ -411,7 +419,9 @@ export function createTurnReducer({
   let sessionId = null;
   let lastResult = null;
   const sessionTotals = sessionCostSeen(costBaseline);   // session id → the last running total booked (#1479)
-  let sessionShare = null;        // what this turn's cumulative results added: the turn's cost when the last result is one
+  // session id → { base: the total before this turn's results (null: none), closed: what the turn added before a drop }.
+  // The turn's share is closed + (latest total − base): one subtraction, never a sum of rounded steps (#1479).
+  const turnSpans = new Map();
   let sessionCost = null;         // { sessionId, usd }: the last cumulative total seen — the next turn's baseline
   let mainModel = null;           // the init frame's model — picks this turn's entry out of result.modelUsage
   let reducerErrors = 0;
@@ -470,7 +480,11 @@ export function createTurnReducer({
    *  counts only what this turn's results added to it (#1479). */
   const cliCost = () => {
     if (!lastResult) return null;
-    if (isSessionTotal(lastResult)) return sessionShare;
+    if (isSessionTotal(lastResult)) {
+      let share = 0;
+      for (const [sid, span] of turnSpans) share = usdAdd(share, usdAdd(span.closed, usdDiff(sessionTotals.get(sid), span.base)));
+      return share;
+    }
     return typeof lastResult.costUsd === 'number' && Number.isFinite(lastResult.costUsd) ? lastResult.costUsd : null;
   };
   // The AUTHORITATIVE turn cost: cliCost() re-priced by the injected override, if
@@ -1009,9 +1023,20 @@ export function createTurnReducer({
     if (typeof evt.sessionId === 'string') sessionId = evt.sessionId;
     if (isSessionTotal(evt)) {
       // A running total: each result adds only its share, so a re-woken process never books the earlier turns again.
-      const share = sessionCostDelta(sessionTotals, evt);
-      sessionShare = sessionShare == null ? share : Math.round((sessionShare + share) * 1e6) / 1e6;
-      sessionCost = { sessionId: evt.sessionId, usd: Number(evt.costUsd) };
+      const sid = evt.sessionId;
+      const cost = Number(evt.costUsd);
+      const top = sessionTotals.get(sid);
+      if (!turnSpans.has(sid)) turnSpans.set(sid, { base: top ?? null, closed: 0 });
+      const span = turnSpans.get(sid);
+      if (top == null || cost >= top) sessionTotals.set(sid, cost);
+      else if (!evt.isError) {
+        // Below the kept total (a killed process that saved less): books nothing and starts a new span from it. An error
+        // result below it (a failed resume reports 0) changes nothing (sessionCostDelta).
+        span.closed = usdAdd(span.closed, usdDiff(top, span.base));
+        span.base = cost;
+        sessionTotals.set(sid, cost);
+      }
+      sessionCost = { sessionId: sid, usd: sessionTotals.get(sid) };
     }
     emitUsage();
   }

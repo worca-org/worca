@@ -3,7 +3,7 @@
 // (Task 17) only asserts structure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createTurnReducer, normalizeUsage, estimateAgentCosts, matchModelKey, labelForTool, scriptResultNote, scriptToolKey } from '../src/core/ask/events.mjs';
+import { createTurnReducer, normalizeUsage, estimateAgentCosts, matchModelKey, labelForTool, scriptResultNote, scriptToolKey, sessionCostDelta, sessionCostSeen } from '../src/core/ask/events.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 // ── frame builders (the runner envelope: {type, raw}) ───────────────────────
@@ -975,6 +975,24 @@ test('cumulative session cost: a resumed turn books the difference against the t
       const s = h.r.finish();
       assert.equal(s.costUsd, 0.05);
       assert.deepEqual(s.sessionCost, { sessionId: SID, usd: 0.25 });
+    } },
+    { name: 'an error result below the baseline (a resume that failed before the CLI restored the cost) leaves it', run: () => {
+      const h = harness({ costBaseline: { sessionId: SID, usd: 0.5 } });
+      h.push(init(), result({ subtype: 'error_during_execution', is_error: true, total_cost_usd: 0 }));
+      const s = h.r.finish();
+      assert.equal(s.costUsd, 0);
+      assert.deepEqual(s.sessionCost, { sessionId: SID, usd: 0.5 }, 'the next turn still subtracts 0.5, never books the session again');
+      const later = harness({ costBaseline: s.sessionCost });
+      later.push(init(), result({ total_cost_usd: 0.55 }));
+      assert.equal(later.r.finish().costUsd, 0.05);
+      const watch = sessionCostSeen({ sessionId: SID, usd: 0.5 });
+      assert.equal(sessionCostDelta(watch, { cumulativeCost: true, sessionId: SID, costUsd: 0, isError: true }), 0);
+      assert.equal(watch.get(SID), 0.5, 'the watchdog keeps it too');
+    } },
+    { name: 'several results add up to one subtraction: a fresh session\'s last total is booked exactly, never rounded', run: () => {
+      const h = harness();
+      h.push(init(), result({ total_cost_usd: 0.0123456789 }), result({ total_cost_usd: 0.08018644999999999 }));
+      assert.equal(h.r.finish().costUsd, 0.08018644999999999);
     } },
     { name: 'resolveCost re-prices the turn\'s share, not the session total', run: () => {
       const seen = [];
