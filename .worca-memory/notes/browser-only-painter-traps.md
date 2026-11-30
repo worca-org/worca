@@ -2,7 +2,7 @@
 name: browser-only-painter-traps
 description: Traps in a ui/public DOM painter and its CDP proof that jsdom tests cannot see (text measuring, icon() sizes, animation rank, computed colour forms, mutation-fr
 paths: ui/public/**/*.mjs, ui/public/**/*.css, tools/verify-*-cdp.mjs, test/verify-*-cdp.test.mjs
-updated: 2026-11-30T14:06:56.711Z
+updated: 2026-11-30T14:23:03.657Z
 author: Denislav Prinov
 ---
 
@@ -51,6 +51,12 @@ two plan reviews on reading. jsdom has no layout, so every jsdom test stays gree
   switch), however long ago it ran; one added while hidden plays on show. Transitions do not replay. Drop a motion
   class once it has run (`animationend` or a timer), or make the show a still paint. Probe: `el.getAnimations()`
   30 ms after the show lists `rl-in-l`/`rl-out-r` again (adversarial lane, run 03, 2026-11-30).
+  You need BOTH (proved in Chrome in run 03's fix cycle, where each one alone left one proof row red):
+  - `animationend` never fires for a glide painted while the host is `display: none`, so its class survives to the show.
+  - The ResizeObserver's 0-width answer, then a still paint at the next width, covers that case. It does not drop
+    classes that are long finished.
+  jsdom has no `AnimationEvent`. Dispatch `new win.Event('animationend', { bubbles: true })` with
+  `Object.defineProperty(e, 'animationName', { value })`.
 - Removing an animation class mid-run (a class recompute ~300 ms into a glide) jumps the box to its end state at
   once: Chrome starts no transition from the animated value.
 - Chrome's ResizeObserver answers `observe()` once even for a 0-wide (hidden) target, so a cached width resyncs to 0.
