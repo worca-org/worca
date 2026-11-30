@@ -1,8 +1,8 @@
 ---
 name: server-mjs-line-cap
-description: ui/server.mjs has a hard line cap; any plan that adds lines to it turns two unrelated tests red only in the full suite
+description: Read before adding lines to ui/server.mjs (a hard line cap reds two unrelated tests only in the full suite) or a probe orchestrator to its start handler
 paths: ui/server.mjs
-updated: 2026-11-27T06:59:15.157Z
+updated: 2026-11-30T21:40:23.136Z
 author: Denislav Prinov
 ---
 
@@ -12,6 +12,14 @@ then fail two tests only in the full suite:
 - `test/shape-server-slices.test.mjs` "C3: ui/server.mjs stays within its size cap" (`10936 > 10922`)
 - `test/split-by-feature-plan.test.mjs` "the real tree is fully covered…" ("over its ceiling")
 
+At `b7b5be31d` (2026-11-30) the cap is 10936 and the file is exactly 10936 lines: zero headroom.
+
+Only the `ui/server.mjs` entry is enforced. Every other `size-caps.json` entry is stale, and no test reads it.
+`nextCaps` only lowers caps, and `--write-caps` never runs in tests. At `b7b5be31d`, many files sat over their entries,
+for example `ui/public/ask-panel.mjs` 9299 against 7622 and `src/core/engines/mock.mjs` 1851 against 1468. A plan need
+not budget lines for those files. A raise of the server cap must be the last `ui/server.mjs` entry in
+`size-caps-raises.json`, with `why` and `commit`.
+
 How to apply: before adding server code, compare `wc -l ui/server.mjs` with the cap. Write new logic in a module
 under `ui/routes/` or `src/core/`, or keep the server diff line-neutral (shorter comments, no new braces). Never raise
 the cap to fit a feature.
@@ -20,7 +28,4 @@ A related trap: a probe orchestrator built "on every start" (`createOrchestrator
 branch) must pass every option the constructor validates. A scheduled Memory defragment without `memoryScope` throws
 inside the handler and answers 500 (`test/api-run-tags`, `test/api-memory-defrag-model`).
 
-On this Mac, these 7 tests also fail on a clean `git archive` copy of 8263a56f9 (the `/private/tmp` vs `/tmp` realpath
-mismatch plus the Shaper golden keys). They are not regressions: `api-workflow-test-round2` (×2),
-`api-workflow-test-project-try`, `workflow-test-project-copy`, `workflow-test-project-key` and
-`shape-classic-walk-golden` (×2).
+The 7 other full-suite reds a run on this Mac shows at 8263a56f9 are not regressions: [[worca-run-suite-known-reds]].
