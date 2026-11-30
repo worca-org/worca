@@ -2,7 +2,7 @@
 name: run-page-needs-row-wiring
 description: Traps wiring the run page's "row that needs you" (run-needs.mjs / paintRovNeed) into app.js, and facts about the old banners it replaces; read before planning,
 paths: ui/public/app.js, ui/public/run-overview.mjs, ui/public/run-needs.mjs, ui/public/run-head.mjs, test/ui-run-overview-page.test.mjs
-updated: 2026-11-30T23:02:05.766Z
+updated: 2026-11-30T23:25:14.033Z
 author: Denislav Prinov
 ---
 
@@ -38,6 +38,21 @@ plan, which had already passed planning.
 - The 20 s PR status poll runs only while checks are `pending`, and never in jsdom (it needs `offsetParent`). Force a
   head repaint with a `pipelines-changed` or `pr-watch-changed` frame instead.
 - On the saved page, frames reach `paintHdLive` only, not `paintHdHead`.
+
+**Found in refine cycle 2 (same checkpoint), each missed by the cycle-1 plan**
+- The head paints 2-3 times per non-`log` frame of ANY run, and the saved `paintHdLive` runs on every such frame.
+  Anything in the facts that fetches (`featureHomeFor`) needs an in-flight mark. A full `paintHdHead` per frame grows
+  `syncChipsWaiters` (`headFactsOf`), so repaint only the row there.
+- `paintLimitNotice` rebuilds `.limit-resume` / `.limit-cancel` on every call. A `custom` need that calls it on every
+  paint breaks "never replace a mid-request button" unless it skips on an unchanged signature.
+- `refreshRdPrStatus` DELETES the cache entry before it re-reads. Head paints meanwhile see no watch, so PR cases drop
+  and the row rebuilds, wiping an open field.
+- `runStepLabel(r).name` is `Running` on a paused run; `rdStateCopy`'s step is meaningful only for `model_confirm`
+  (`modelConfirm.nodeId`).
+- `paintRunHead`'s `screen` is the GLANCE; `.hd-resume`, the pause stamps and `_headKept` are on the `.hd` / `.rd`.
+- `resumeRunFromCard` ignores a run that is not `paused`, while run-needs' "parked" also covers `pausing` and
+  `interrupted`.
+- `BAR_STATES` has no `failed`: `is-bare`'s `has-exec` clause is pinnable on a `not-merged-back` head, not a failed one.
 
 **Other traps**
 - `openChat({threadId})` drops any id that fails `CHAT_THREAD_RE` (`/^ask_[0-9a-f]{8}$/`), so a fixture id `t1`
