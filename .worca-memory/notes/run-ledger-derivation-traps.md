@@ -2,7 +2,7 @@
 name: run-ledger-derivation-traps
 description: Engine facts that break a model deriving a run's bar from the ledger (run line, send-backs, rounds, asks). Read before writing or reviewing src/shared/run-line.
 paths: src/shared/run-line.mjs, test/helpers/run-line-fixtures.mjs, test/run-line.test.mjs, ui/public/run-line.mjs
-updated: 2026-11-30T11:40:57.316Z
+updated: 2026-11-30T11:48:56.664Z
 author: Denislav Prinov
 ---
 
@@ -94,3 +94,14 @@ The facts below were checked at checkpoint `79e85981d` (2026-11-30, refining run
 - A finished PR whose checks fail has key `in-review` with a null status, and the model is needs-you with `prNeeds`.
 - `conflicts` falls back to "the base branch" when there is no base.
 - "mock" is not a key. Mock is a `ready` (or `no-remote`) line.
+- **`Array(n)` throws on any fraction.** A count from a saved row or a fact (`progressFacts.tasks`, `taskTotal`) is
+  junk-able: `8.5` gave `RangeError: Invalid array length` past a `Number(x) || 0` and a cap. Read counts through
+  `countOf` (the whole part of a finite number above 0, else 0) before sizing anything.
+- **Fixture ORDER hides a rule.** Each of these passed because the fixture had only one order: `· last` read "any
+  spent span into the target" until Deck Export's send-back came FIRST (w19 spent, then w14 1 of 3: last must be false);
+  the failed bubble read "newest row" until a sibling's `done` row landed AFTER the error row (Promo); the phase-offset
+  sort was droppable until a phase-2 slice came before phase 1's. For every "newest/own/by ordinal" rule, add the
+  input where the other order gives a different answer.
+- **A CPU linearity row must be calibrated against the slow version.** 20 000 one-task phases took ~760 ms of CPU with
+  the quadratic placement and passed a 1000 ms bound; 40 000 with `< 700` separates them (linear ~70 ms, quadratic
+  ~2.8 s). Measure both with `process.cpuUsage()` before picking the bound.
