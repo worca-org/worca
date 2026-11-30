@@ -1290,12 +1290,22 @@ export async function createDraftRelease({ projectDir = null, prUrl, tag, target
   return { ok: true, url };
 }
 
-/** The remote whose tracking ref holds `branch` ({ remote }), preferring origin; null = not pushed. No network. */
+/** The remote whose tracking ref holds `branch` ({ remote }), preferring origin; null = not pushed. No network.
+ *  Inside a withRefSnapshot scope it answers from the scope's one read of every ref, not a git process per branch. */
 export async function branchPushedTo(projectDir, branch) {
-  const r = await _run('git', ['for-each-ref', '--format=%(refname)', `refs/remotes/*/${branch}`], { cwd: projectDir });
-  if (!r.ok) return null;
-  const remotes = (r.stdout || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-    .map((ref) => ref.slice('refs/remotes/'.length, ref.length - branch.length - 1));
+  const snap = await scopedRefTips(projectDir);   // null outside a scope, or when that read failed
+  let refs;
+  if (snap) {
+    const tail = `/${branch}`;
+    // As the pattern below: exactly one path segment (the remote) between refs/remotes/ and the branch.
+    refs = [...snap.keys()].filter((ref) => ref.startsWith('refs/remotes/') && ref.endsWith(tail)
+      && /^[^/]+$/.test(ref.slice('refs/remotes/'.length, -tail.length)));
+  } else {
+    const r = await _run('git', ['for-each-ref', '--format=%(refname)', `refs/remotes/*/${branch}`], { cwd: projectDir });
+    if (!r.ok) return null;
+    refs = (r.stdout || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  }
+  const remotes = refs.map((ref) => ref.slice('refs/remotes/'.length, ref.length - branch.length - 1));
   if (!remotes.length) return null;
   return { remote: remotes.includes('origin') ? 'origin' : remotes[0] };
 }

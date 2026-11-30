@@ -285,16 +285,24 @@ test('withPr: a failed lookup keeps the stored PR, stale', async () => {
 /**
  * A scripted gh/git for runs on `repo`, with both stores in a temp dir. `gh.calls` records every `gh pr|api` argv;
  * `gh.fail` makes every one fail ('limit' or 'down'); branches in `gh.unpushed` have no remote-tracking ref.
+ * `gh.refReads` records every `git for-each-ref` argv: one branch's remote refs, or a listing's read of every ref.
  */
 async function stored() {
-  const gh = { calls: [], fail: null, unpushed: new Set(), list: [] };
+  const gh = { calls: [], fail: null, unpushed: new Set(), list: [], refReads: [] };
   const ok = (v) => ({ ok: true, stdout: typeof v === 'string' ? v : JSON.stringify(v), stderr: '', code: 0 });
   gitInfo.reset();
   gitInfo.setRunner(async (cmd, args) => {
     if (cmd === 'git' && args[0] === 'remote') return ok('origin\tgit@github.com:o/r.git (fetch)\norigin\tgit@github.com:o/r.git (push)\n');
-    if (cmd === 'git' && args[0] === 'for-each-ref' && args[2]?.startsWith('refs/remotes/*/')) {
-      const branch = args[2].slice('refs/remotes/*/'.length);
-      return ok(gh.unpushed.has(branch) ? '' : `refs/remotes/origin/${branch}\n`);
+    if (cmd === 'git' && args[0] === 'for-each-ref') {
+      gh.refReads.push(args.slice(2));
+      if (args[2]?.startsWith('refs/remotes/*/')) {
+        const branch = args[2].slice('refs/remotes/*/'.length);
+        return ok(gh.unpushed.has(branch) ? '' : `refs/remotes/origin/${branch}\n`);
+      }
+      // Every ref: each seeded run's branch, a workspace run's members included.
+      const rows = getDb().prepare('SELECT branch, workspace_meta FROM pipelines').all();
+      const features = new Set(rows.flatMap((r) => [...`${r.branch} ${r.workspace_meta}`.matchAll(/"feature":"([^"]+)"/g)].map((m) => m[1])));
+      return ok([...features].filter((f) => !gh.unpushed.has(f)).map((f) => `refs/heads/${f} a1\nrefs/remotes/origin/${f} a1\n`).join(''));
     }
     if (cmd === 'git') return ok('ref\n');
     if (cmd !== 'gh' || args[0] === '--version') return ok('gh 2.x');
@@ -337,6 +345,22 @@ async function refresh() {
   await enrichPipelinesPr((batch) => { items.push(...batch); });
   return (id) => items.find((x) => x.id === id);
 }
+
+test('a History refresh reads remote branches once per batch of runs, not once per run (#1728)', async () => {
+  const gh = await stored();
+  try {
+    const runs = [];
+    for (let i = 0; i < 40; i++) runs.push(await seedOn());
+    for (const r of runs.slice(0, 3)) gh.unpushed.add(r.feature);
+    gh.fail = 'down';
+    const sent = await refresh();
+    const perBranch = gh.refReads.filter((a) => a[0].startsWith('refs/remotes/*/'));
+    assert.deepEqual(perBranch, [], 'no process per run');
+    assert.ok(gh.refReads.length <= 1 + Math.ceil(runs.length / 16), `the list read plus one per batch, got ${gh.refReads.length}`);
+    assert.equal(runs.slice(0, 3).some((r) => sent(r.id)?.prUnknown), false, 'a never-pushed branch is not unknown');
+    assert.equal(runs.slice(3).every((r) => sent(r.id)?.prUnknown === true), true, 'a pushed branch with a failed read is unknown');
+  } finally { await gh.done(); }
+});
 
 test('the stored PR read under enrich and GET /api/runs rows', async () => {
   const { listPipelines, listAllPipelines, persistPrState, persistMemberPrState, readPrState } = await import('../src/core/artifacts.mjs');

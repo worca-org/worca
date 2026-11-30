@@ -2963,7 +2963,8 @@ export async function enrichPipelinesPr(onBatch, { batchSize = 16 } = {}) {
   if (targets.length === 0) { await onBatch([], true); return; }
   for (let i = 0; i < targets.length; i += batchSize) {
     const slice = targets.slice(i, i + batchSize);
-    const items = await Promise.all(slice.map(async (r) => {
+    // One ref read per repository for the batch (branchPushedTo), not one per run; each batch reads afresh.
+    const items = await withRefSnapshot(() => Promise.all(slice.map(async (r) => {
       if (isWs(r)) {
         // Per member: pr_url-first lookup, positive observations persisted (+ rollup).
         const known = readMemberPrStates(r.id);
@@ -3012,7 +3013,7 @@ export async function enrichPipelinesPr(onBatch, { batchSize = 16 } = {}) {
       const pr = { ...(stored && stored.url === fresh.url ? stored : {}), ...fresh, ...(verdict || {}),
         ...(watchActive(getWatch(fresh.url)) ? { fixing: true } : {}) };
       return { projectKey: r.projectKey, id: r.id, pr };
-    }));
+    })));
     await onBatch(items.filter((it) => it !== OMIT), i + batchSize >= targets.length); // (items, isFinal)
   }
 }

@@ -6,8 +6,7 @@ import assert from 'node:assert/strict';
 import {
   parseRemoteUrl, remoteRepoSlug, sameRepo, listRemotes, listRemoteBranches, prBaseBranch, prHeadRef,
   pushBranch, createPr, ghRepoAccess, ghForkRepo, prMergeable, findPrForBranch, prLifecycleState, prProviderFor, prHostsAvailable, anyPrHost,
-  markPrReady, closePr, lookupPrForBranch, _testing as gitInfo,
-} from '../src/core/git-info.mjs';
+  markPrReady, closePr, lookupPrForBranch, _testing as gitInfo, branchPushedTo, withRefSnapshot } from '../src/core/git-info.mjs';
 import { _testing as hostLimits } from '../src/core/host-rate-limit.mjs';
 import { forgeOf, forgeOfPrUrl, prNumberFromUrl, prIdentity, parsePrRef, prRefMatches, sshUrlHost } from '../src/core/forge.mjs';
 import * as azurePr from '../src/core/pr/azure.mjs';
@@ -868,3 +867,30 @@ test('network error and 401 are failures; a 404 is no PR', () => withEnv({ ...NO
     } },
   ]);
 })));
+
+test('branchPushedTo: inside a listing scope it answers from the one ref read, the same as git (real git, #1728)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'worca-pushed-'));
+  try {
+    gitInfo.reset();
+    const git = (...a) => execFileSync('git', a, { cwd: dir, stdio: 'pipe' });
+    git('init', '-q', '-b', 'main');
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
+    for (const ref of ['origin/feat', 'upstream/feat', 'fork/worca-cc/x', 'upstream/only', 'origin/worca-cc/deep']) git('update-ref', `refs/remotes/${ref}`, 'HEAD');
+    git('branch', 'local');
+    const names = ['feat', 'worca-cc/x', 'only', 'worca-cc/deep', 'x', 'deep', 'local', 'main', 'missing'];
+    const plain = [];
+    for (const n of names) plain.push([n, await branchPushedTo(dir, n)]);
+    const scoped = await withRefSnapshot(async () => {
+      await branchPushedTo(dir, 'feat');
+      git('update-ref', 'refs/remotes/origin/later', 'HEAD');   // after the scope's one read
+      assert.equal(await branchPushedTo(dir, 'later'), null, 'the scope answers from its one read');
+      const rows = [];
+      for (const n of names) rows.push([n, await branchPushedTo(dir, n)]);
+      return rows;
+    });
+    assert.deepEqual(scoped, plain);
+    assert.deepEqual(Object.fromEntries(plain), { feat: { remote: 'origin' }, 'worca-cc/x': { remote: 'fork' }, only: { remote: 'upstream' },
+      'worca-cc/deep': { remote: 'origin' }, x: null, deep: null, local: null, main: null, missing: null });
+    assert.deepEqual(await branchPushedTo(dir, 'later'), { remote: 'origin' }, 'outside a scope git is asked again');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

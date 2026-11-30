@@ -59,9 +59,14 @@ async function measure(repo, { prs, unpushed }, now) {
   gitInfo.reset();
   gitInfo.setRunner(async (cmd, args) => {
     if (cmd === 'git' && args[0] === 'remote') return ok('origin\tgit@github.com:o/r.git (fetch)\norigin\tgit@github.com:o/r.git (push)\n');
-    if (cmd === 'git' && args[0] === 'for-each-ref' && args[2]?.startsWith('refs/remotes/*/')) {
-      const branch = args[2].slice('refs/remotes/*/'.length);
-      return ok(unpushed.has(branch) ? '' : `refs/remotes/origin/${branch}\n`);
+    if (cmd === 'git' && args[0] === 'for-each-ref') {
+      if (args[2]?.startsWith('refs/remotes/*/')) {
+        const branch = args[2].slice('refs/remotes/*/'.length);
+        return ok(unpushed.has(branch) ? '' : `refs/remotes/origin/${branch}\n`);
+      }
+      // A listing's one read of every ref: the pushed branches of the fixture.
+      return ok(getDb().prepare("SELECT json_extract(branch, '$.feature') AS f FROM pipelines").all()
+        .filter(({ f }) => f && !unpushed.has(f)).map(({ f }) => `refs/heads/${f} a1\nrefs/remotes/origin/${f} a1\n`).join(''));
     }
     if (cmd !== 'gh' || args[0] === '--version') return ok('');
     calls.push(args);
