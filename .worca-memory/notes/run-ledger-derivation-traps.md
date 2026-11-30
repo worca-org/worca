@@ -2,7 +2,7 @@
 name: run-ledger-derivation-traps
 description: Engine facts that break a model deriving a run's bar from the ledger (run line, send-backs, rounds, asks). Read before writing or reviewing src/shared/run-line.
 paths: src/shared/run-line.mjs, test/helpers/run-line-fixtures.mjs, test/run-line.test.mjs, ui/public/run-line.mjs
-updated: 2026-11-30T10:51:13.011Z
+updated: 2026-11-30T11:17:24.136Z
 author: Denislav Prinov
 ---
 
@@ -51,6 +51,26 @@ The facts below were checked at checkpoint `79e85981d` (2026-11-30, refining run
 - `wf_presentation`: six loop wires reach Deck Builder through ONE OR. Deck Export's `w19` allows 2 (Audit and Review
   allow 3), so its first send-back is already spent. A `· last` rule that reads the wrong span passes every fixture
   with a single span. This graph catches it.
+
+**Testing the model (implementer, run 02)**
+- `at(fixture, id, over)` cuts the ledger at a row, sets that row to `start`, and lists it (a slice's parent) in `active`.
+  A row that is `paused` is terminal, so it is NOT in flight. A test of "in flight while paused" built on a paused row
+  passed with the `LIVE_STATUS` check deleted. Cut at a slice instead (the parent stays listed), or list an entry
+  before its row.
+- Happy-path tests left 18 of 80 mutants green. Each needs its own frame (`guards no happy path pins` in
+  test/run-line.test.mjs):
+  - "cur never waits": a question that names a sender which is not in flight.
+  - "in flight never waits": both reviews listed in `active` before their rows, after one OR pass.
+  - "arrow only into cur": a step left of the fix target is running.
+  - "target finished since": the fix row is done and the review has not started (the sender waits, no arrow).
+  - "issues only at the tied row": a stale fact of the other sender.
+  - "· last on cur only": a step running beside the bubble.
+  - The gap rule is for steps only: an OR card listed before its row.
+- Equivalent mutants (do not chase them): dropping `!lastAt.has(j)`, because `d > undefined` is false; and `d > last`
+  versus `>=`, because a delivery row is never the sender's own row.
+- A finished headline with no `end` reads "Finished", whatever `model.line` says.
+- The runner's warning "held the process open: PipeWrap" comes from merely importing `src/core/script-registry.mjs`,
+  which the fixtures helper has done since run 01. It is not your change.
 
 **Card head words (`ui/public/run-head.mjs`)**
 - `prRef` gives `owner/repo#5` on GitHub and `#5` elsewhere, never "PR #5".
