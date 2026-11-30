@@ -913,7 +913,7 @@ shipT('s9 acceptance: with Away mode on, the note stays unacknowledged and Ship 
 }, SMALL_ON);
 
 // The requirement's own example (R-po-4).
-shipT("R-po-4 example: all verdicts pass with one note about a slow test; with Away mode on the Ship card lists it beside Accept, Fix now and Later, Ship stays disabled, and it unlocks only after the owner clicks Accept", async () => {
+shipT("R-po-4 example: all verdicts pass with one note about a slow test; with Away mode on the Ship card lists it beside Accept as it is, Fix before shipping and Follow up later, Ship stays disabled, and it unlocks only after the owner clicks Accept", async () => {
   await withAway(async () => {
     const seen = []; forge(seen);
     const w = fiveRuns(notes(SLOW));
@@ -929,7 +929,7 @@ shipT("R-po-4 example: all verdicts pass with one note about a slow test; with A
     const rows = () => [...card.querySelectorAll('.ask-shipcard-notes .plan-check-row')];
     const buttonsOf = () => [...card.querySelectorAll('.ask-shipcard-notes button')];
     assert.deepEqual(rows().map((r) => r.querySelector('.plan-check-label').textContent), [SLOW], 'the note is listed');
-    assert.deepEqual(buttonsOf().map((b) => b.textContent), ['Accept', 'Fix now', 'Later']);
+    assert.deepEqual(buttonsOf().map((b) => b.textContent), ['Accept as it is', 'Fix before shipping', 'Follow up later']);
     assert.equal(createButton(card).getAttribute('aria-disabled'), 'true', 'Ship stays off');
     assert.equal(createButton(card).getAttribute('aria-description'), 'Blocked: 1 note to answer');
     assert.equal('acks' in checkOf(w.f.id), false);
@@ -941,8 +941,10 @@ shipT("R-po-4 example: all verdicts pass with one note about a slow test; with A
       await until(() => createButton(card).getAttribute('aria-disabled') !== 'true');
     } finally { globalThis.fetch = real; }
     assert.equal(createButton(card).getAttribute('aria-disabled'), null, "the owner's click unlocks Ship");
-    assert.deepEqual(buttonsOf().map((b) => b.textContent), ['Change']);
-    assert.match(rows()[0].title, / · Accepted by you · \d\d:\d\d$/);
+    // J4: no fix run is added yet, so the group stays, with the pick pressed (D7).
+    assert.deepEqual(buttonsOf().map((b) => [b.textContent, b.getAttribute('aria-pressed')]),
+      [['Accept as it is', 'true'], ['Fix before shipping', 'false'], ['Follow up later', 'false']]);
+    assert.match(rows()[0].title, / · accepted · \d\d:\d\d$/);
     assert.deepEqual(Object.keys(checkOf(w.f.id).acks), ['note-1']);
     await until(() => featurePrSetting(w.f.id).outcome?.status === 'opened');
     assert.equal(ghCalls(seen, 'create').length, 1);

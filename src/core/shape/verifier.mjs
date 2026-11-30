@@ -400,9 +400,10 @@ function withoutAck(c, note) {
  * Fix now or Later (`noteAnswers[note] = {answer, by, at}`). Each write drops the other entry, so a note has one answer.
  * One tx, a Ship in flight refused first (throws SHIPPING), then the acknowledge refusals in answer words. The answer a
  * note already has is not fresh and keeps its first `{by, at}`. The person-only HTTP route is its one caller; a non-answer
- * throws TypeError (the route refuses it first). → {ok:true, fresh, answer} | {ok:false, status, code?, error}
+ * throws TypeError (the route refuses it first). `onlyIfUnanswered` (Accept all) refuses a note that already has an answer
+ * (409 ANSWERED). → {ok:true, fresh, answer} | {ok:false, status, code?, error}
  */
-export function answerFinding(featureId, { checkAt, note, answer, by = null, now = Date.now() } = {}) {
+export function answerFinding(featureId, { checkAt, note, answer, onlyIfUnanswered = false, by = null, now = Date.now() } = {}) {
   if (!isNoteAnswer(answer)) throw new TypeError('answerFinding: answer must be accept, fix or later');
   let out = null;
   tx(() => {
@@ -418,6 +419,8 @@ export function answerFinding(featureId, { checkAt, note, answer, by = null, now
       out = ackRefusal(400, 'UNKNOWN_NOTE', `${oneLineText(note).slice(0, 40)} is not a note of this check`);
       return;
     }
+    // J6 (D7): Accept all's accept is refused, inside the tx, once the note holds any answer (another tab's included).
+    if (onlyIfUnanswered && noteAnswerOf(c, note) !== null) { out = ackRefusal(409, 'ANSWERED', ANSWER_TEXT.answered); return; }
     if (noteAnswerOf(c, note) === answer) { out = { ok: true, fresh: false, answer }; return; }
     // Slice 16 (D8): once a note's fix run is added, its answer stays, so the run never loses its note.
     if (fixRunOf(c, note) !== null) { out = ackRefusal(409, 'FIX_RUN_ADDED', FIX_TEXT.runAdded); return; }

@@ -520,7 +520,9 @@ stop anatomy's `.stopa-main`: off with `aria-disabled` (never `disabled`), its r
 `aria-description`, no Then line and no `.btn-primary` while off. While a fix run is to add, the main reads the fix label
 instead ("Add 1 fix run, then check again", `data-act="ship-fix-runs"`, with no PR icon: it opens no PR), busy and then
 off while the runs are added and built, with the same off rules. The card is a size container: on a card 520px wide or
-less the control cell takes its own line under the text, left-aligned with it (a note's controls under the note); on a card
+less the control cell takes its own line under the text, left-aligned with it; a note's Show and result word stay at the
+end of its text line, and its pick cell `.ask-shipcard-pick` (the line under the text at every width, side by side when wide) takes the
+line under it, the three answers stacked in one full-width column of 28px `.seg` buttons, each label on one line; on a card
 under 300px (the chat card at 360px) it starts under the role icon, so the Met / Not met / Dropped group never leaves the
 card; at 360px nothing scrolls sideways.
 Tokens only, no colour of its own, no motion; rows are divided by `--line`.
@@ -535,7 +537,9 @@ Tokens only, no colour of its own, no motion; rows are divided by `--line`.
 | grid list | `.ask-shipcard-grid` | a list whose rows are the grid: mark · icon · id · text · control |
 | plain list | `.is-plain` | the plain wording's list: no id track, the same named lines |
 | role icon | `.plan-check-icon` | the role's 14px icon after the mark, `role=img`, named and titled by the role |
-| note row | `.is-note` | a Verifier note: no icon, no id, one line with an ellipsis; wraps when `.is-open` (Show) |
+| note row | `.is-note` | a Verifier note: no icon, no id (its row has no id track), at most two lines, its whole text in the label's tooltip; wraps whole when `.is-open` (Show) |
+| notes sentence | `p.ask-shipcard-sect-lead` | under the notes' head, 13px `--ink-2`: "The Verifier left {n} notes. Say what happens to each before you ship." |
+| pick | `.ask-shipcard-pick` | a note's answer group on its own line under the text, the three 28px answers side by side; at 520px or less stacked full width |
 | control | `.ask-shipcard-ctl` | the row's control cell: the Met / Not met / Dropped group, "Met by you" with Change, Acknowledge, Show / Hide, or "Your answer" |
 | marked by | `.ask-shipcard-by` | "Met by you", "Not met by you" or "Dropped by you", `--ink-2` |
 | Requirements tab | `.shape-feature-reqs.is-grid` | the feature page's Requirements tab on the same grid (`ui/public/shape/feature-view.mjs`): mark · empty icon column · id · text · the note at the right end, which goes under the text on a tab of 420px or less; `.is-plain` drops the id track |
@@ -605,17 +609,26 @@ after To mark; with it off, right after the shipped-gap lines. One `buildCheckRo
 Acknowledge button in the row: the open stop list's per-line button pattern. Create stays off until every note is
 acknowledged. There is no "acknowledge all". Create carries its own reason as its tooltip and `aria-description`
 ("Blocked: 1 note to answer"); no visible reason line is drawn, and the acknowledged time is in the row's tooltip only.
-With the flag on, the button is a note answer group instead: `.seg.seg-sm` "Answer note 1" with Accept, Fix now and Later
+With the flag on, the button is a note answer group instead, in the row's own pick cell `.ask-shipcard-pick`:
+`.seg.seg-sm` "Note 1, what happens to it" with Accept as it is, Fix before shipping and Follow up later
 (`data-act="ship-answer-note-1-accept"`, `-fix`, `-later`), the pattern of the Met / Not met / Dropped marks, each with its
-tooltip and `aria-description`. An answered note reads its words in `.ask-shipcard-by` ("Accepted by you", "Fix run to
-add", "Follow-up") with a quiet `btn btn-sm btn-quiet` Change, as a marked row does; a Fix now note keeps the wait mark.
-Once its fix run is added, a Fix now note reads "Fix run {n} added" with the check mark and no Change: the answer stays.
+tooltip and `aria-description`, one Tab stop per group (the arrow keys, Home and End move inside it). The pick stays
+pressed (`aria-pressed`), with a scoped 1px inset `--ink-3` ring so it reads on the card's ground, and a hovered answer
+takes `--hover-on-field`. Under the section head a `p.ask-shipcard-sect-lead` (13px, `--ink-2`) says "The Verifier left
+{n} notes. Say what happens to each before you ship."; while more than one note has no answer, a quiet
+`btn btn-sm btn-quiet` "Accept all {k}" sits in the head before the count (the head wraps). A note's text clamps to two
+lines, Show only while it is cut. An answered note reads one result word in `.ask-shipcard-by` ("accepted", "fix run to
+add", "follow-up"); once a fix run of the check is added, answered notes go back to that word with a quiet
+`btn btn-sm btn-quiet` Change, as a marked row does; a Fix before shipping note keeps the wait mark. Once its fix run is
+added, it reads "fix run added" (the tooltip names "Fix run {n}") with the check mark and no Change: the answer stays. The
+mark is named by state ("answered", "not answered yet", "waiting for its fix run"). On a card 520px wide or less the three
+answers stack in one full-width column, each button 28px.
 The shipped card (`[data-ship-card="applied"]`, flag on) keeps a **Verifier notes** section after the Effort row and
-before the PR rows, with the same section head and row grid: one read-only row per note of the latest check, its outcome
-as the row's detail ("Accepted", "Fix run 13 added", "Follow-up"; an open note has none and is named "open"), then one
-row per earlier follow-up ("Follow-up"). A listed text the latest check answered otherwise reads both, as in "Accepted ·
-Follow-up". The only control is **Show** (then **Hide**) on a cut note, as on the ready card. The ready card's count line
-counts follow-ups ("2 follow-ups").
+before the PR rows, with the same section head and row grid: one read-only row per note of the latest check, its result
+word as the row's detail ("accepted", "fix run added" with "Fix run 13" in its tooltip, "follow-up"; an open note has
+none and is named "not answered yet"), then one row per earlier follow-up ("follow-up"). A listed text the latest check
+answered otherwise reads both, as in "accepted · follow-up". The only control is **Show** (then **Hide**) on a cut note,
+as on the ready card. The ready card's count line counts follow-ups ("2 follow-ups").
 
 | Part | Class | Means |
 |---|---|---|

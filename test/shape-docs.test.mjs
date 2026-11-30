@@ -1058,7 +1058,21 @@ test('s15: design-system.md says a note\'s answer group reuses the .seg mark pat
     const next = rest.indexOf('\n### ', 1);
     return flat(next < 0 ? rest : rest.slice(0, next));
   };
-  assert.deepEqual(missing(`${part('Ship card notes')} ${part('Ship row grid (checked)')}`, [/\.seg\b/, 'Fix now', 'Change']), []);
+  assert.deepEqual(missing(`${part('Ship card notes')} ${part('Ship row grid (checked)')}`, [/\.seg\b/, 'Fix before shipping', 'Change']), []);
+});
+
+test('J1–J7: the docs name the notes sentence, the consequence tips, Accept all, the arrow keys with Home and End, and the 520px column', async () => {
+  const { NOTE_ANSWERS } = await import('../src/shared/shape/note-answers.mjs');
+  assert.deepEqual(missing(smallPart('Ship'), [/Say what happens to each before you ship/, ...Object.values(NOTE_ANSWERS).map((a) => a.tip),
+    'Accept all', /arrow keys?/i, /\bHome\b/, /\bEnd\b/, /\b520\s?px\b/]), []);
+  assert.deepEqual(missing(`${designPart('Ship card notes')} ${designPart('Ship row grid (checked)')}`,
+    ['.ask-shipcard-sect-lead', '.ask-shipcard-pick', 'Accept all', '--hover-on-field', /\b520\s?px\b/]), []);
+});
+
+test('J8: the guide\'s Decisions tab part says a note row reads "Verifier note {i}: accepted"', () => {
+  const para = DOCS['shape-it-first.md'].text().split(/\n\s*\n/).map(flat).find((p) => p.startsWith("The feature page's Decisions tab draws")) || '';
+  assert.ok(para, 'the Decisions tab paragraph');
+  assert.deepEqual(missing(para, [/Verifier note (?:\{i\}|\d+): accepted/]), []);
 });
 
 test('s15: feature-files.md lists the note-answer route module', () => {
@@ -1066,9 +1080,10 @@ test('s15: feature-files.md lists the note-answer route module', () => {
 });
 
 // Shaper small runs slice 16 (R-po-6): Fix now adds runs, and Ship waits for them.
-test('s16: the guide\'s Ship part names the add, "Fix run {n} added" with Change gone, and that Away mode, --yes and the finisher never answer', () => {
+test('s16: the guide\'s Ship part names the add, "fix run added" with "Fix run {n}" and Change gone, and that Away mode, --yes and the finisher never answer', () => {
   assert.deepEqual(missing(smallPart('Ship'), [
-    /Fix run (?:\{n\}|\d+) added/,
+    /fix run added/,
+    /Fix run (?:\{n\}|\d+(?!\d))(?! added)/,
     /Change is gone once the run is added/i,
     /Away mode, `--yes` and the finisher never answer a note or add its fix run/,
   ]), []);
@@ -1080,13 +1095,13 @@ test('s16: the guide writes the D7 row "Ship: a fix run chosen" and the Decision
     /a fix run chosen/i,
     /Your turn: add (?:1|\{a\}) fix run/,
     /Add (?:1|\{a\}) fix run(?:\(s\))?, then check again/,
-    /the fix runs? starts?; the Verifier checks again/i,
+    /fix runs?(?:\(s\))? starts?(?:\(s\))? and the Verifier checks again/i,
     /Note (?:\{i\}|\d+) → Fix run (?:\{n\}|\d+) added · decided by you/,
   ]), []);
 });
 
 test('s16: design-system.md says an added note has no Change, and the Ship main reads the fix label with no PR icon', () => {
-  assert.deepEqual(missing(designPart('Ship card notes'), [/Fix run (?:\{n\}|\d+) added/, /\bno\b[^.]{0,30}Change|Change is gone|without (?:a |the )?Change/i]), []);
+  assert.deepEqual(missing(designPart('Ship card notes'), [/fix run added/, /Fix run (?:\{n\}|\d+(?!\d))(?! added)/, /\bno\b[^.]{0,30}Change|Change is gone|without (?:a |the )?Change/i]), []);
   assert.deepEqual(missing(designPart('Ship row grid (checked)'), ['ship-fix-runs', /\bno\b[^.]{0,30}icon|without (?:a |the )?[^.]{0,20}icon/i]), []);
 });
 
@@ -1106,7 +1121,7 @@ const SHIP_ROWS = {
   'marks open': { title: /^Your turn: mark (?:\d+|\{n\}) requirements?$/ },
   'notes open': { title: /^Your turn: answer (?:\d+|\{n\}|\{k\}) notes?$/ },
   'a fix run chosen': { title: /^Your turn: add (?:\d+|\{a\}) fix runs?(?:\(s\))?$/, main: /Add (?:\d+|\{a\}) fix runs?(?:\(s\))?, then check again/,
-    then: /the fix runs?(?:\(s\))? starts?(?:\(s\))?; the Verifier checks again\./ },
+    then: /fix runs?(?:\(s\))? starts?(?:\(s\))? and the Verifier checks again/ },
   'ready, one PR': { title: /^Your turn: create the PR$/, main: /Create PR/, then: /the branch is pushed and one PR opens\. No agents run\./ },
   'ready, N PRs': { title: /^Your turn: create (?:\d+|\{[a-zA-Z]\}) PRs$/, main: /Create (?:\d+|\{[a-zA-Z]\}) PRs/,
     then: /the branches are pushed and (?:\d+|\{[a-zA-Z]\}) stacked PRs open\. No agents run\./ },
@@ -1145,7 +1160,7 @@ test('s17: a Follow-ups paragraph names the last PR of a stack, both dialog sent
     /(?:1 follow-up is|\{n\} follow-ups are) listed in the pull request/,
     /cannot be listed in stacked pull requests here; choose One to list (?:it|them)/,
     /count line/i, /follow-ups not listed in its pull request/, /toast/i, /withheld/i, /escape/i,
-    'Accepted · Follow-up', /shipped card/i, /Decisions/, /Azure/, /Bitbucket/]), []);
+    'accepted · follow-up', /shipped card/i, /Decisions/, /Azure/, /Bitbucket/]), []);
 });
 
 test('s17: the guide\'s Ship part says where a Later note goes', () => {
@@ -1163,7 +1178,7 @@ test('s17 R-po-3: every "Care" left in docs/shape-it-first.md is in a flag-off s
 
 test('s17: design-system.md names the dialog\'s Follow-ups zone and the shipped card\'s note rows', () => {
   assert.deepEqual(missing(read('design-system.md'), ['.shipit-follow-ups']), []);
-  assert.deepEqual(missing(designPart('Ship card notes'), [/shipped/i, 'Accepted · Follow-up', /\bShow\b/]), []);
+  assert.deepEqual(missing(designPart('Ship card notes'), [/shipped/i, 'accepted · follow-up', /\bShow\b/]), []);
 });
 
 // ---- R-po-4: a planning run's open step in its Runs list row, before its feature exists -------------------------------

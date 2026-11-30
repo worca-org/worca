@@ -205,7 +205,7 @@ test('the closed sentence table: one plain sentence for every other decision', a
       'The Implementer\'s concern went back to the Planner'],
     [rec('v-person', 'verifier', 'Verifier: 1 fix run · 1 ships with a gap · decided by you', { run: null, facts: { round: 1 } }),
       'The Verifier\'s gaps were answered in round 1: 1 fix run, 1 ships with a gap'],
-    [rec('note', 'note', 'Note 1 → Follow-up · decided by you', { run: null }), 'Note 1 → Follow-up'],
+    [rec('note', 'note', 'Note 1 → Follow-up · decided by you', { run: null }), 'Verifier note 1: follow-up'],
     [rec('change', 'change', 'R-po-3 changed · run 9 added: a small change run', { run: 2 }), 'R-po-3 changed · run 9 added: a small change run'],
     [rec('picks', 'requirement-picks', 'Requirement picks **D-1** a, **D-2** b by ann.', { facts: { count: 2 } }), 'Requirement picks D-1 a, D-2 b'],
     [rec('proto-skip', 'prototype', 'Prototype **skip** (step) by ann.', d('skip')), 'The prototype was skipped'],
@@ -222,6 +222,44 @@ test('the closed sentence table: one plain sentence for every other decision', a
   ];
   const m = await model(view({ history: cases.map(([e]) => e) }));
   assert.deepEqual(cases.map(([e]) => [e.key, lineOf(m, e.key)?.text]), cases.map(([e, text]) => [e.key, text]));
+});
+
+// J8 (D3, D4): a note row reads the card's own result word. The stored log line keeps its form, old or new words.
+const NOTE_ROWS = [
+  ['Note 1 → Accepted · decided by you', 'Verifier note 1: accepted'],
+  ['Note 2 → Fix run 13 added · decided by you', 'Verifier note 2: fix run added'],
+  ['Note 3 → Fix run to add · decided by you', 'Verifier note 3: fix run to add'],
+  ['Note 4 → Follow-up · decided by you', 'Verifier note 4: follow-up'],
+  ['Note 5 → Accepted by you · decided by you', 'Verifier note 5: accepted'],
+];
+const noteEntries = (texts) => texts.map((text, i) => rec(`n${i}`, 'note', text, { run: null }));
+
+test('J8: a note row reads "Verifier note {i}: {result word}" from an old stored line, in both wordings, in "Decided by you"', async () => {
+  for (const plain of [false, true]) {
+    const m = await model(view({ history: noteEntries(NOTE_ROWS.map(([text]) => text)) }), ctx({ plain }));
+    NOTE_ROWS.forEach(([, want], i) => {
+      const row = lineOf(m, `n${i}`);
+      assert.deepEqual([row.text, row.runLabel, row.href], [want, 'the whole feature', null], `plain ${plain}: ${want}`);
+      assert.ok(row.tip.startsWith(`${want} · by you`), row.tip);
+      assert.ok(keysOf(m, 'you').includes(`n${i}`), want);
+    });
+  }
+});
+
+test('J8: a line already in the new words reads the same sentence', async () => {
+  const lines = [['Note 1 → accepted · decided by you', 'Verifier note 1: accepted'],
+    ['Note 2 → fix run added · decided by you', 'Verifier note 2: fix run added'],
+    ['Note 3 → fix run to add · decided by you', 'Verifier note 3: fix run to add'],
+    ['Note 4 → follow-up · decided by you', 'Verifier note 4: follow-up']];
+  const m = await model(view({ history: noteEntries(lines.map(([text]) => text)) }));
+  assert.deepEqual(lines.map((_, i) => lineOf(m, `n${i}`).text), lines.map(([, want]) => want));
+});
+
+test('J8: a note line with a word the closed table does not know keeps today\'s text, in both wordings', async () => {
+  for (const plain of [false, true]) {
+    const m = await model(view({ history: noteEntries(['Note 4 → something · decided by you', 'Note 1 → Follow-up · decided by you']) }), ctx({ plain }));
+    assert.deepEqual([lineOf(m, 'n0').text, lineOf(m, 'n1').text], ['Note 4 → something', 'Verifier note 1: follow-up'], `plain ${plain}`);
+  }
 });
 
 test('a Verifier answer without a stored round names no round', async () => {

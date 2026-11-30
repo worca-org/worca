@@ -617,7 +617,11 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .ask-shipcard.is-small-runs .stopa-main[aria-disabled="true"]{opacity:.45;cursor:not-allowed;}
 .ask-shipcard.is-small-runs .stopa-main[aria-disabled="true"]:hover{background-color:var(--panel);}
 .ask-shipcard.is-small-runs .ask-shipcard-sect{display:flex;flex-direction:column;min-width:0;padding-top:8px;border-top:1px solid var(--line);}
-.ask-shipcard.is-small-runs .ask-shipcard-sect-head{display:flex;align-items:baseline;justify-content:space-between;gap:var(--row-gap);font-weight:600;color:var(--ink);}
+.ask-shipcard.is-small-runs .ask-shipcard-sect-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:var(--row-gap);font-weight:600;color:var(--ink);}
+/* J6: "Accept all {k}" sits beside the count, at the right of the notes' head. */
+.ask-shipcard.is-small-runs .ask-shipcard-sect-head > .btn{margin-left:auto;font-weight:400;}
+/* J1: the sentence under the notes' label. */
+.ask-shipcard.is-small-runs .ask-shipcard-sect-lead{margin:2px 0 4px;color:var(--ink-2);font-size:13px;}
 .ask-shipcard.is-small-runs .ask-shipcard-sect-count{font-weight:400;color:var(--ink-2);font-variant-numeric:tabular-nums;}
 .ask-shipcard.is-small-runs .ask-shipcard-owned > .plan-check-line{width:100%;}
 .ask-shipcard.is-small-runs .ask-shipcard-owned > .plan-check-line > .ask-shipcard-sect-count{margin-left:auto;}
@@ -646,14 +650,24 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .ask-shipcard.is-small-runs.is-applied .ask-shipcard-grid > .plan-check-row > .ask-shipcard-ctl:not(:has(button)){margin-block:0;}
 .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .ask-shipcard-reason{grid-column:text / end;flex:none;}
 .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .input{grid-column:text / end;flex:none;max-width:none;width:100%;min-width:0;box-sizing:border-box;}
-/* A Verifier note: no icon, no id; one line with an ellipsis, the whole text once Show opens it. */
-.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note > .plan-check-label{grid-column:icon / ctl;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note.is-open > .plan-check-label{white-space:normal;overflow-wrap:anywhere;}
+/* A Verifier note: no icon, no id; two lines, the whole text once Show opens it (J2). */
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note > .plan-check-label{grid-column:icon / ctl;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;}
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note.is-open > .plan-check-label{display:block;-webkit-line-clamp:unset;overflow:visible;}
+/* A note has no id: its row drops the id track, so Show and the result word fit beside the text on a 360px card. */
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note{grid-template-columns:[mark] var(--row-mark) [icon] var(--row-mark) [text] minmax(0,1fr) [ctl] auto [end];}
+/* J7: a note's three answers take their own line under its text, side by side, so the text keeps the row's width. */
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .ask-shipcard-pick{grid-column:icon / end;justify-self:start;margin-block:0;}
+/* J4: the pick reads on the card's ground in both themes: a 1px inset ring on the pressed answer, the field hover on the others. */
+.ask-shipcard.is-small-runs .ask-shipcard-pick .seg button:hover:not([aria-pressed="true"]){background:var(--hover-on-field);}
+.ask-shipcard.is-small-runs .ask-shipcard-pick .seg button[aria-pressed="true"]{box-shadow:inset 0 0 0 1px var(--ink-3);}
 .ask-shipcard.is-small-runs .ask-shipcard-ctl .plan-chev{width:16px;margin-block:0;}
 .ask-shipcard.is-small-runs .ask-shipcard-ctl [aria-expanded="true"] .plan-chev{transform:rotate(90deg);}
 @container ask-shipcard (max-width:520px){
-  /* A note's text starts on the icon line: its controls start there too (the more specific rule). */
-  .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note > .ask-shipcard-ctl{grid-column:icon / end;}
+  /* A note's Show and result word end its text line; its three answers stack under it, full width, each 28px (J7). */
+  .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note > .ask-shipcard-ctl{grid-column:ctl;justify-self:end;}
+  .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .ask-shipcard-pick{grid-column:icon / end;justify-self:stretch;margin-block:0;}
+  .ask-shipcard.is-small-runs .ask-shipcard-pick .seg{display:flex;flex-direction:column;width:100%;}
+  .ask-shipcard.is-small-runs .ask-shipcard-pick .seg button{width:100%;white-space:nowrap;justify-content:flex-start;text-align:left;padding:0 8px;}
   .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .ask-shipcard-ctl{grid-column:text / end;justify-self:start;margin-block:0;}
   .ask-shipcard.is-small-runs .ask-shipcard-ctl .seg button{padding:0 8px;}
 }
@@ -663,7 +677,7 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 }
 @container ask-shipcard (max-width:300px){
   .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .ask-shipcard-ctl{grid-column:icon / end;}
-  /* A note's Show and its Accept / Fix now / Later group: the group drops to the next line rather than out of the card. */
+  /* A note's Show and its result word: the word drops to the next line rather than out of the card. */
   .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note > .ask-shipcard-ctl{flex-wrap:wrap;}
 }
 /* Shaper small runs D2 (D4): a marked feature's expanded Runs-list members are .srows rows: one line, at least 32px on a

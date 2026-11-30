@@ -8,6 +8,7 @@ import { parseDecisionLine, parsePrototypeLine, parseBaseLine, notNowText } from
 import { stopAnswerSentence, stripRequirementIds, plainRunTitle, GENERIC_STOP_WORDS } from './stop-description.mjs';
 import { STOP_DONE_RE } from './run-stops.mjs';
 import { CARE_LABELS } from './feature-record.mjs';
+import { noteDecisionSentence } from './note-answers.mjs';
 
 export const WAITING_LEAD = 'Every choice made while this feature was built. Nothing here needs you.';
 export const GROUP_HEADS = Object.freeze({ worca: 'Decided for you by Worca', you: 'Decided by you' });
@@ -60,7 +61,7 @@ export const DECISION_WORDS = Object.freeze({
     }
     return `The Verifier's gaps were answered${round ? ` in round ${round}` : ''}: ${gapSummary(e.text)}`;
   },
-  note: (e) => withoutWho(e.text),
+  note: (e) => noteDecisionSentence(e.text) ?? withoutWho(e.text),
   change: (e) => withoutWho(e.text),
   'requirement-picks': (e) => String(e.text || '').replace(/\*\*/g, '').replace(/ by [^ ][^.]*\.$/, '').replace(/\.$/, ''),
   prototype: (e) => (e.decision === 'confirm' ? 'The prototype was confirmed' : e.decision === 'skip' ? 'The prototype was skipped'

@@ -350,7 +350,10 @@ test('the SHIP_NOTES_ONLY phase: the note row before and after Accept, 1280px, l
   assert.match(body, /findings/, 'with one note');
   assert.match(body, /1280/, 'at 1280px');
   assert.match(body, /THEMES|'dark'/, 'both themes');
-  for (const needle of ['ship-create', 'disabled', 'btn-primary', 'Accepted by you']) assert.ok(body.includes(needle), needle);
+  for (const needle of ['ship-create', 'disabled', 'btn-primary', 'aria-pressed']) assert.ok(body.includes(needle), needle);
+  assert.match(body, /after\.by === 'accepted'/, 'the new result word');
+  assert.match(body, / · accepted · /, 'and the row\'s tooltip');
+  assert.equal(body.includes('Accepted by you'), false, 'no old word');
   assert.match(body, /ship-answer-note-1-accept/, 'the note row\'s Accept');
   assert.match(body, /click/i, 'Accept is clicked');
   assert.match(body, /check\(/, 'what it shoots is asserted');

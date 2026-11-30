@@ -16,14 +16,18 @@
 // (`ship`), reqs-building (`roles`, runs in flight), reqs-narrow (360px, technical, its waiting rows) and reqs-plain (the
 // Product lead). Measures: each fold head's icon named by the visible role name, no letter box, an all-met fold shut and
 // reading "{n} · {n} met · 0 open", no id column in plain, the notes (the run link then its word; a waiting row's words
-// with no role) and, at 360px, nothing past the panel or the fold. Slice 15, the Verifier notes answered Accept, Fix now or
-// Later: notes-unanswered (two notes, none answered) and notes-all-accepted (both accepted), light and dark at 1280px and
+// with no role) and, at 360px, nothing past the panel or the fold. Slice 15, the Verifier notes answered Accept as it is,
+// Fix before shipping or Follow up later: notes-unanswered (two notes, none answered) and notes-all-accepted (both accepted), light and dark at 1280px and
 // 360px, each beside its H-notes still; slice 16 adds notes-one-fix-now (the main "Add 1 fix run, then check again", its
-// Then line "the fix run starts; the Verifier checks again.") and notes-fix-run-added ("Fix run N added", no Change, the
+// Then line "1 fix run starts and the Verifier checks again.") and notes-fix-run-added ("fix run added", no Change, the
 // count line "1 fix run added"), with a keyboard walk that posts the add once. Slice 17 adds notes-two-later-ready (the count line
 // "2 follow-ups"), notes-dialog-follow-ups (the Create PR dialog's Follow-ups row) and notes-shipped (the shipped card's
-// Verifier notes with their outcome words). Then a keyboard walk: Tab to Accept, the group's name and each button's
-// aria-description, Enter, the focus on the row's Change. Writes the PNGs, ship-card-measure.json,
+// Verifier notes with their result words). Then a keyboard walk: Tab to Accept as it is, the group's name and each button's
+// aria-description, ArrowRight, Enter, the pick pressed with the focus kept on it. The J cells, each beside the
+// wave6-verifier-notes still: notes-accept-all (the sentence, "Accept all 3", every note accepted), notes-narrow-keyboard
+// (360px: every option 28px with nothing cut, stacked under the text, ArrowDown and a focused option's shot),
+// notes-pressed-hover (the pressed ring and a real hover's --hover-on-field) and notes-long-short (a long note clamped to
+// two lines with Show, then Hide; a short one with no Show). Writes the PNGs, ship-card-measure.json,
 // narrow-sweep.md and ship-card-proof.md to SHOTS_DIR.
 // NOT part of `npm test`: it needs Chrome. It writes the verdict "incomplete" first and stops with "timeout" after 30
 // minutes. Run: H=$(mktemp -d "$TMPDIR/x.XXXXXX"); env -u FORCE_COLOR HOME=$H VERIFY_PORT=4963 SHOTS_DIR=… STILLS_DIR=… node --disable-warning=ExperimentalWarning tools/verify-ship-card-cdp.mjs
@@ -132,6 +136,9 @@ const NOTE_PAIR = [LONG_NOTE, 'The export has no retry on a timeout'];
 // Slice 17: the earlier check of the shipped cell: its accepted note has no row after the latest check, its Later note does.
 const EARLY_NOTES = ['The import test takes 40 s', 'Translate the emails'];
 const FIX_RUN = 6;   // slice 16: the run a Fix now note's fix run was added as (the "run added, check not yet restarted" state)
+// J: three open notes for Accept all (one feature per theme: the click answers them), and a note too long for two lines.
+const NOTE_THREE = [...NOTE_PAIR, 'The retry log line has no run id'];
+const VERY_LONG_NOTE = `${LONG_NOTE}; the same template tests also time out on a cold cache, so the rerun may need a warm runner first`;
 const CARE = { position: 'balanced', chosenBy: 'person', worcaPick: 'thorough', reason: 'Worca picks Thorough: it touches payments',
   facts: { touches: ['payments'], requirements: 3, subsystems: [], screens: false, size: 'small' }, at: now };
 const REPLAY = JSON.parse(readFileSync(new URL('../test/fixtures/run-replay/wf_default.json', import.meta.url), 'utf8'));
@@ -210,7 +217,10 @@ const IDS = { ship: seed('ad', 'Email for website X', { notes: [LONG_NOTE] }), m
   fixOpen: seed('b9', 'Email, Fix now and one open', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, fixNow: { open: true } }),
   fixWalk: seed('b6', 'Email, Fix now by keyboard', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, fixNow: {} }),
   twoLater: seed('b7', 'Email, two follow-ups', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, later: true }),
-  shipped: seed('b8', 'Email, shipped', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, shipped: true }) };
+  shipped: seed('b8', 'Email, shipped', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_PAIR, at: now, shipped: true }),
+  allLight: seed('c1', 'Email, accept all (light)', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_THREE, at: now }),
+  allDark: seed('c2', 'Email, accept all (dark)', { outline: READY_OUTLINE, kinds: {}, notes: NOTE_THREE, at: now }),
+  longShort: seed('c3', 'Email, a long and a short note', { outline: READY_OUTLINE, kinds: {}, notes: [VERY_LONG_NOTE, NOTE_PAIR[1]], at: now }) };
 const CHAT = { ship: chatOf('ad', 'Email for website X'), roles: chatOf('ac', 'Email, run 4 asks') };
 log(`server ${base} · features ${Object.entries(IDS).map(([s, id]) => `${s} ${id}`).join(', ')}`);
 
@@ -275,7 +285,7 @@ async function setTheme(t) {
   await sleep(200);
 }
 async function key(k) {
-  const code = { Tab: 9, Enter: 13 }[k] || 0;
+  const code = { Tab: 9, Enter: 13, Escape: 27, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[k] || 0;
   // Enter carries its text: Chrome activates a focused button on the key's keypress only.
   await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: k, windowsVirtualKeyCode: code, ...(k === 'Enter' ? { text: '\r' } : {}) });
   await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: k, windowsVirtualKeyCode: code });
@@ -416,7 +426,10 @@ const NOTES_MEASURE = `(() => {
   return [...c.querySelectorAll('.ask-shipcard-notes > .plan-check-row')].map((r) => {
     const g = r.querySelector('[role="group"]'); const ctl = r.querySelector('.ask-shipcard-ctl').getBoundingClientRect();
     const gr = g ? g.getBoundingClientRect() : ctl;
+    const answers = g ? [...g.querySelectorAll('button')] : [];
     return { group: g ? g.getAttribute('aria-label') : null, by: r.querySelector('.ask-shipcard-by')?.textContent || null,
+      byTitle: r.querySelector('.ask-shipcard-by')?.getAttribute('title') || null,
+      labels: answers.map((b) => b.textContent), pressed: answers.map((b) => b.getAttribute('aria-pressed')),
       buttons: [...r.querySelectorAll('button')].map((b) => b.dataset.act).filter((a) => a.startsWith('ship-answer-')),   // Show aside
       inside: gr.left >= cr.left - 1 && gr.right <= cr.right + 1 && ctl.right <= cr.right + 1 };
   });
@@ -441,16 +454,18 @@ async function noteCell(name, id, w) {
     if (name === 'notes-one-fix-now') {
       const main = await ev(FIX_MEASURE);
       results.measures.push({ cell: `${name}-main`, theme, width: w, ...main });
-      check(rows[0].by === 'Fix run to add' && m.count === '1 fix run to add', `${at}: note 1 reads "Fix run to add" and the count line "1 fix run to add" (${rows[0].by} · ${m.count})`);
+      check(rows[0].by === 'fix run to add' && rows[0].pressed.join() === 'false,true,false' && m.count === '1 fix run to add',
+        `${at}: note 1 reads "fix run to add" with Fix before shipping pressed, and the count line "1 fix run to add" (${JSON.stringify(rows[0])} · ${m.count})`);
       check(main && main.label === 'Add 1 fix run, then check again' && main.primary && main.ariaDisabled == null && !main.icon,
         `${at}: the main is the primary "Add 1 fix run, then check again" (ship-fix-runs), on, with no PR icon (${JSON.stringify(main)})`);
-      check(main && main.then === 'Then: the fix run starts; the Verifier checks again.', `${at}: its Then line (${main?.then})`);
+      check(main && main.then === 'Then: 1 fix run starts and the Verifier checks again.', `${at}: its Then line (${main?.then})`);
     } else if (name === 'notes-fix-run-added') {
-      check(rows[0].by === `Fix run ${FIX_RUN} added` && rows[0].buttons.length === 0, `${at}: note 1 reads "Fix run ${FIX_RUN} added" with no Change (${JSON.stringify(rows[0])})`);
+      check(rows[0].by === 'fix run added' && rows[0].byTitle === `Fix run ${FIX_RUN}` && rows[0].buttons.length === 0,
+        `${at}: note 1 reads "fix run added", "Fix run ${FIX_RUN}" in its tooltip, with no Change (${JSON.stringify(rows[0])})`);
       check(m.count === '1 fix run added' && m.create?.ariaDisabled == null, `${at}: the count line "1 fix run added" and Create on (${m.count})`);
     } else if (name === 'notes-fix-and-open') {
       // Slice 22: the status head's "Answer 1 note" lands on note 2's Accept, not on Fix now note 1's Change.
-      check(rows[0].by === 'Fix run to add' && rows[1].group === 'Answer note 2', `${at}: note 1 reads "Fix run to add", note 2 has its answer group (${JSON.stringify(rows)})`);
+      check(rows[0].by === 'fix run to add' && rows[1].group === 'Note 2, what happens to it', `${at}: note 1 reads "fix run to add", note 2 has its answer group (${JSON.stringify(rows)})`);
       await ev(`location.hash=${JSON.stringify(`#feature/${id}`)};0`);
       const main = `[...document.querySelectorAll('${PAGE} .gpage-card .rd-head-acts [data-act="next-main"]')].find((b) => b.textContent === 'Answer 1 note')`;
       const pressable = await waitFor(`!!(${main})`, `${at}: the head's "Answer 1 note"`, 10000);
@@ -463,11 +478,16 @@ async function noteCell(name, id, w) {
       }
       await scrollTo(`${SHIP} .ask-shipcard-notes`);
     } else if (name === 'notes-unanswered') {
-      check(rows.every((r, i) => r.group === `Answer note ${i + 1}` && r.buttons.join() === ['accept', 'fix', 'later'].map((v) => `ship-answer-note-${i + 1}-${v}`).join()),
-        `${at}: each note has its group "Answer note {i}" with Accept, Fix now and Later`);
+      check(rows.every((r, i) => r.group === `Note ${i + 1}, what happens to it` && r.buttons.join() === ['accept', 'fix', 'later'].map((v) => `ship-answer-note-${i + 1}-${v}`).join()
+        && r.labels.join() === 'Accept as it is,Fix before shipping,Follow up later' && r.pressed.join() === 'false,false,false'),
+        `${at}: each note has its group "Note {i}, what happens to it" with its three answers, none pressed`);
+      const lead = await ev(`document.querySelector(${JSON.stringify(`${SHIP} .ask-shipcard-sect-lead`)})?.textContent ?? null`);
+      check(lead === 'The Verifier left 2 notes. Say what happens to each before you ship.', `${at}: the sentence under the label (${lead})`);
     } else {
-      check(rows.every((r, i) => r.by === 'Accepted by you' && r.buttons.join() === `ship-answer-note-${i + 1}-change`) && m.create?.ariaDisabled == null,
-        `${at}: each note reads "Accepted by you" with its Change, and Create is on`);
+      // No fix run is added: each note keeps its group with Accept as it is pressed, and reads one quiet word.
+      check(rows.every((r, i) => r.by === 'accepted' && r.buttons.join() === ['accept', 'fix', 'later'].map((v) => `ship-answer-note-${i + 1}-${v}`).join()
+        && r.pressed.join() === 'true,false,false') && m.create?.ariaDisabled == null,
+        `${at}: each note reads "accepted" with Accept as it is pressed, and Create is on (${JSON.stringify(rows)})`);
     }
     await shot(`${name}-${w}-${theme}`);
   }
@@ -530,8 +550,8 @@ for (const w of [WIDE, NARROW]) {
     await sleep(400); await quiet(); await scrollTo(`${SHIPPED} .ask-shipcard-notes`);
     const sh = await ev(SHIPPED_NOTES);
     results.measures.push({ cell: 'notes-shipped', theme, width: w, ...sh });
-    check(sh && JSON.stringify(sh.rows.map((r) => [r.text, r.outcome])) === JSON.stringify([[LONG_NOTE, 'Accepted'], [NOTE_PAIR[1], 'Follow-up'], [EARLY_NOTES[1], 'Follow-up']]),
-      `${at('notes-shipped')}: the rows read Accepted, Follow-up, then the earlier Follow-up (${JSON.stringify(sh?.rows)})`);
+    check(sh && JSON.stringify(sh.rows.map((r) => [r.text, r.outcome])) === JSON.stringify([[LONG_NOTE, 'accepted'], [NOTE_PAIR[1], 'follow-up'], [EARLY_NOTES[1], 'follow-up']]),
+      `${at('notes-shipped')}: the rows read accepted, follow-up, then the earlier follow-up (${JSON.stringify(sh?.rows)})`);
     check(sh && !sh.rows.some((r) => r.text === EARLY_NOTES[0]), `${at('notes-shipped')}: the earlier check's accepted note has no row`);
     check(sh && /^Verifier notes 3$/.test(sh.head || ''), `${at('notes-shipped')}: the section head counts its rows (${sh?.head})`);
     check(sh && sh.focusable.every((a) => a === 'ship-view-prs' || /^ship-note-.*-more$/.test(a)),
@@ -540,8 +560,9 @@ for (const w of [WIDE, NARROW]) {
     await shot(`notes-shipped-${w}-${theme}`);
   }
 }
-// The keyboard: Tab reaches note 1's Accept; its group is named, each button carries its aria-description; Enter
-// answers it and the focus lands on the row's Change.
+// The keyboard: Tab reaches note 1's Accept as it is; its group is named, each button carries its aria-description;
+// ArrowRight moves the focus to Fix before shipping, Enter answers it, the pick reads pressed and the focus stays on it
+// (no Change while no fix run of the check is added).
 await width(WIDE); await setTheme('light');
 await goShip(IDS.walk); await quiet();
 {
@@ -554,16 +575,116 @@ await goShip(IDS.walk); await quiet();
       descriptions: g ? [...g.querySelectorAll('button')].map((b) => b.getAttribute('aria-description')) : [] }; })()`);
   results.measures.push({ cell: 'notes-keyboard', ...at });
   check(at.act === ACCEPT1, `keyboard: Tab reaches note 1's Accept (${at.act})`);
-  check(at.group === 'Answer note 1', `keyboard: the group's accessible name is "Answer note 1" (${at.group})`);
-  check(at.descriptions.join(' | ') === 'Read and accepted as it is | A fix run before shipping | A follow-up the pull request lists',
+  check(at.group === 'Note 1, what happens to it', `keyboard: the group's accessible name is "Note 1, what happens to it" (${at.group})`);
+  check(at.descriptions.join(' | ') === 'Nothing is built. The note stays on record. | One fix run is added before shipping; the Verifier checks again. | Listed as a follow-up in the pull request.',
     `keyboard: each button's aria-description (${at.descriptions.join(' | ')})`);
+  await key('ArrowRight');
+  const moved = await ev('document.activeElement?.dataset?.act || document.activeElement?.tagName');
+  check(moved === 'ship-answer-note-1-fix', `keyboard: ArrowRight moves the focus to Fix before shipping (${moved})`);
   await key('Enter');
-  await waitFor(`document.activeElement?.dataset?.act === 'ship-answer-note-1-change'`, 'the focus on note 1\'s Change after Enter', 10000);
+  await waitFor(`document.querySelector('[data-act="ship-answer-note-1-fix"]')?.getAttribute('aria-pressed') === 'true'`, 'Fix before shipping pressed after Enter', 10000);
   const after = await ev(`(() => { const a = document.activeElement; const c = document.querySelector(${JSON.stringify(SHIP)});
-    return { act: a?.dataset?.act || a?.tagName, err: c?.querySelector('.ask-card-err')?.textContent || '', by: c?.querySelector('.ask-shipcard-notes .ask-shipcard-by')?.textContent || null }; })()`);
+    return { act: a?.dataset?.act || a?.tagName, pressed: a?.getAttribute?.('aria-pressed') ?? null, err: c?.querySelector('.ask-card-err')?.textContent || '',
+      by: c?.querySelector('.ask-shipcard-notes .ask-shipcard-by')?.textContent || null, change: !!c?.querySelector('[data-act="ship-answer-note-1-change"]') }; })()`);
   results.measures.push({ cell: 'notes-keyboard-after', ...after });
-  check(after.act === 'ship-answer-note-1-change', `keyboard: after Enter the focus is on the row's Change (${JSON.stringify(after)})`);
+  check(after.act === 'ship-answer-note-1-fix' && after.pressed === 'true' && after.by === 'fix run to add' && !after.change,
+    `keyboard: after Enter the pick is pressed, the focus stays on it, the row reads "fix run to add" and no -change button is drawn (${JSON.stringify(after)})`);
 }
+
+// ---- J1–J7: the notes say what you decide, each cell beside the wave6-verifier-notes still.
+const J_CELLS = ['notes-accept-all', 'notes-narrow-keyboard', 'notes-pressed-hover', 'notes-long-short'];
+const ACCEPT_ALL = `${SHIP} [data-act="ship-notes-accept-all"]`;
+const NOTE_WORDS = `[...document.querySelectorAll(${JSON.stringify(`${SHIP} .ask-shipcard-notes > .plan-check-row`)})].map((r) => r.querySelector('.ask-shipcard-by')?.textContent ?? null)`;
+for (const theme of THEMES) {
+  // notes-accept-all: the sentence, "Accept all 3" beside the count, then every note accepted and the focus in note 1's group.
+  const id = theme === 'light' ? IDS.allLight : IDS.allDark;
+  const at = `notes-accept-all ${theme} ${WIDE}px`;
+  await width(WIDE); await setTheme(theme);
+  await goShip(id); await quiet(); await scrollTo(`${SHIP} .ask-shipcard-notes`);
+  const before = await ev(`(() => { const b = document.querySelector(${JSON.stringify(ACCEPT_ALL)});
+    return { lead: document.querySelector(${JSON.stringify(`${SHIP} .ask-shipcard-sect-lead`)})?.textContent ?? null, label: b?.textContent ?? null, title: b?.title ?? null,
+      count: b?.parentElement?.querySelector('.ask-shipcard-sect-count')?.textContent ?? null }; })()`);
+  results.measures.push({ cell: 'notes-accept-all-before', theme, ...before });
+  check(before.lead === 'The Verifier left 3 notes. Say what happens to each before you ship.' && before.label === 'Accept all 3' && before.count === '3 left',
+    `${at}: the sentence, "Accept all 3" and "3 left" (${JSON.stringify(before)})`);
+  await shot(`notes-accept-all-before-${theme}`);
+  await ev(`(() => { const b = document.querySelector(${JSON.stringify(ACCEPT_ALL)}); b?.focus(); b?.click(); return 0; })()`);
+  await waitFor(`!document.querySelector(${JSON.stringify(ACCEPT_ALL)}) && ${NOTE_WORDS}.every((w) => w === 'accepted')`, `${at}: every note accepted`, 15000);
+  const after = await ev(`(() => { const a = document.activeElement; const first = document.querySelector(${JSON.stringify(`${SHIP} .ask-shipcard-notes > .plan-check-row`)});
+    return { words: ${NOTE_WORDS}, focusInFirst: !!first?.querySelector('[role="group"]')?.contains(a), act: a?.dataset?.act || a?.tagName,
+      err: document.querySelector(${JSON.stringify(`${SHIP} .ask-card-err`)})?.textContent || '' }; })()`);
+  results.measures.push({ cell: 'notes-accept-all-after', theme, ...after });
+  check(after.words.join() === 'accepted,accepted,accepted' && after.focusInFirst && !after.err,
+    `${at}: each note reads "accepted", Accept all is gone and the focus is in note 1's group (${JSON.stringify(after)})`);
+  await shot(`notes-accept-all-${theme}`);
+
+  // notes-pressed-hover: the pressed ring and a real hover, read as computed styles against a probe of the same tokens.
+  await goShip(IDS.accepted); await quiet(); await scrollTo(`${SHIP} .ask-shipcard-notes`);
+  const PRESSED = `${SHIP} [data-act="ship-answer-note-1-accept"]`;
+  const HOVERED = `${SHIP} [data-act="ship-answer-note-1-fix"]`;
+  const { root } = await cdp('DOM.getDocument', { depth: 0 });
+  const { nodeId } = await cdp('DOM.querySelector', { nodeId: root.nodeId, selector: HOVERED });
+  if (nodeId) { await cdp('CSS.enable'); await cdp('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['hover'] }); }
+  await sleep(250);
+  const looks = await ev(`(() => { const p = document.querySelector(${JSON.stringify(PRESSED)}); const h = document.querySelector(${JSON.stringify(HOVERED)});
+    const probe = document.createElement('div'); probe.style.cssText = 'background:var(--hover-on-field);box-shadow:inset 0 0 0 1px var(--ink-3)';
+    p.closest('.ask-shipcard').appendChild(probe); const want = getComputedStyle(probe); const out = { ring: want.boxShadow, hover: want.backgroundColor,
+      pressedShadow: p ? getComputedStyle(p).boxShadow : null, pressedAria: p?.getAttribute('aria-pressed'), hoveredBg: h ? getComputedStyle(h).backgroundColor : null };
+    probe.remove(); return out; })()`);
+  results.measures.push({ cell: 'notes-pressed-hover', theme, ...looks });
+  check(looks.pressedAria === 'true' && looks.pressedShadow === looks.ring, `notes-pressed-hover ${theme}: the pressed answer has the inset --ink-3 ring (${looks.pressedShadow} = ${looks.ring})`);
+  check(!!nodeId && looks.hoveredBg === looks.hover, `notes-pressed-hover ${theme}: the hovered answer takes --hover-on-field (${looks.hoveredBg} = ${looks.hover})`);
+  await shot(`notes-pressed-hover-${theme}`);
+  if (nodeId) await cdp('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
+
+  // notes-long-short, at 1280px and 360px: the long note draws 2 lines with Show, Show opens it whole and reads Hide; the
+  // short note draws no Show.
+  for (const w of [WIDE, NARROW]) {
+    const where = `notes-long-short ${theme} ${w}px`;
+    await width(w); await goShip(IDS.longShort); await quiet(); await scrollTo(`${SHIP} .ask-shipcard-notes`);
+    await sleep(300);
+    const LONG_SHORT = `(() => [...document.querySelectorAll(${JSON.stringify(`${SHIP} .ask-shipcard-notes > .plan-check-row`)})].map((r) => {
+      const l = r.querySelector('.plan-check-label'); const cs = getComputedStyle(l); const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4;
+      const more = r.querySelector('[data-act$="-more"]');
+      return { clientHeight: l.clientHeight, scrollHeight: l.scrollHeight, lineHeight: line, lines: Math.round(l.clientHeight / line), title: l.title, more: more ? more.textContent.trim() : null,
+        labelWidth: l.clientWidth, rowWidth: r.clientWidth };
+    }))()`;
+    const rows = await ev(LONG_SHORT);
+    results.measures.push({ cell: 'notes-long-short', theme, width: w, rows });
+    check(rows.length === 2 && rows[0].lines === 2 && rows[0].scrollHeight > rows[0].clientHeight && /^Show/.test(rows[0].more || '') && rows[0].title === VERY_LONG_NOTE,
+      `${where}: the long note draws 2 lines (clientHeight ≈ 2 × lineHeight) with Show and its whole text as tooltip (${JSON.stringify(rows[0])})`);
+    check(rows[1] && rows[1].more === null, `${where}: the short note draws no Show (${JSON.stringify(rows[1])})`);
+    if (w === WIDE) check(rows.every((r) => r.labelWidth >= r.rowWidth * 0.5), `${where}: each note's text takes at least half its row's width (${JSON.stringify(rows.map((r) => [r.labelWidth, r.rowWidth]))})`);
+    await shot(`notes-long-short-${w}-${theme}`);
+    await ev(`document.querySelector(${JSON.stringify(`${SHIP} .ask-shipcard-notes > .plan-check-row [data-act$="-more"]`)})?.click();0`);
+    await sleep(250);
+    const open = (await ev(LONG_SHORT))[0];
+    check(/^Hide/.test(open?.more || '') && open.scrollHeight <= open.clientHeight + 1 && open.lines > 2, `${where}: Show opens the note whole and reads Hide (${JSON.stringify(open)})`);
+    // Hide closes it again, so the next width starts clamped (the page keeps a note's Show open across a same-page visit).
+    await ev(`document.querySelector(${JSON.stringify(`${SHIP} .ask-shipcard-notes > .plan-check-row [data-act$="-more"]`)})?.click();0`);
+    await sleep(250);
+  }
+
+  // notes-narrow-keyboard: at 360px every option is 28px with its label whole, the options stack under the note's text,
+  // nothing scrolls sideways, and ArrowDown moves the focus; one shot of the focused option.
+  await width(NARROW); await goShip(IDS.notes); await quiet(); await scrollTo(`${SHIP} .ask-shipcard-notes`);
+  const narrow = await ev(`(() => { const sect = document.querySelector(${JSON.stringify(`${SHIP} .ask-shipcard-notes`)}).closest('.ask-shipcard-sect');
+    const rows = [...sect.querySelectorAll('.ask-shipcard-notes > .plan-check-row')];
+    const buttons = [...sect.querySelectorAll('.ask-shipcard-pick button')].map((b) => { const r = b.getBoundingClientRect(); return { height: r.height, whole: b.scrollWidth <= b.clientWidth }; });
+    const stacked = rows.every((r) => { const t = r.querySelector('.plan-check-label').getBoundingClientRect(); const bs = [...r.querySelectorAll('.ask-shipcard-pick button')].map((b) => b.getBoundingClientRect());
+      return bs.length === 3 && bs[0].top >= t.bottom - 1 && bs[1].top >= bs[0].bottom - 1 && bs[2].top >= bs[1].bottom - 1; });
+    return { buttons, stacked, sectFits: sect.scrollWidth <= sect.clientWidth, pageFits: document.scrollingElement.scrollWidth <= document.scrollingElement.clientWidth }; })()`);
+  results.measures.push({ cell: 'notes-narrow-keyboard', theme, width: NARROW, ...narrow });
+  check(narrow.buttons.length === 6 && narrow.buttons.every((b) => b.height === 28 && b.whole), `notes-narrow-keyboard ${theme}: each option's height is 28 with its label whole (${JSON.stringify(narrow.buttons)})`);
+  check(narrow.stacked, `notes-narrow-keyboard ${theme}: the three options stack under the note's text`);
+  check(narrow.sectFits && narrow.pageFits, `notes-narrow-keyboard ${theme}: the notes section and the page do not scroll sideways (${JSON.stringify(narrow)})`);
+  await ev(`document.querySelector(${JSON.stringify(`${SHIP} [data-act="ship-answer-note-1-accept"]`)}).focus();0`);
+  await key('ArrowDown');
+  const down = await ev('document.activeElement?.dataset?.act || document.activeElement?.tagName');
+  check(down === 'ship-answer-note-1-fix', `notes-narrow-keyboard ${theme}: ArrowDown moves the focus to Fix before shipping (${down})`);
+  await shot(`notes-narrow-keyboard-${theme}`);
+}
+await width(WIDE);
 
 // Slice 16: Tab reaches the "Add 1 fix run" main; Enter posts the add once (one run more on the feature).
 await width(WIDE); await setTheme('light');
@@ -813,11 +934,12 @@ const shotRows = ['to-mark', 'to-mark-product', 'not-met-reason', 'checked-open'
 const STILL_OF = { 'notes-fix-and-open': 'notes-one-fix-now' };
 const noteStill = (cell, theme, name = STILL_OF[cell] || cell) => `${STILLS ? `${STILLS}/` : ''}H-notes-${name.replace(/^notes-/, '')}-${theme}.png`;
 const noteRows = NOTE_CELLS.flatMap((name) => [WIDE, NARROW].flatMap((w) => THEMES.map((theme) => `| ${name} | ${theme} | ${w} | ship-card-${name}-${w}-${theme}.png | ${noteStill(name, theme)} |`)));
+const jRows = J_CELLS.flatMap((name) => THEMES.map((theme) => `| ${name} | ${theme} | ${name === 'notes-narrow-keyboard' ? NARROW : name === 'notes-long-short' ? `${WIDE}, ${NARROW}` : WIDE} | ship-card-${name}${name === 'notes-long-short' ? `-${WIDE}` : ''}-${theme}.png | ${STILLS ? `${STILLS}/` : ''}wave6-verifier-notes-${theme}.png |`));
 const reqStill = (name, theme) => `${STILLS ? `${STILLS}/` : ''}F-requirements-tab-${name === 'reqs-building' ? 'building' : 'ship'}-${theme}.png`;
 const reqRows = ['reqs-ship', 'reqs-building', 'reqs-plain', 'reqs-narrow']
   .flatMap((name) => THEMES.map((theme) => `| ${name} | ${theme} | ${name === 'reqs-narrow' ? NARROW : WIDE} | ship-card-${name}-${theme}.png | ${reqStill(name, theme)} |`));
 const md = ['# Ship card proof', '', `Verdict: ${failed ? `FAIL (${failed})` : 'pass'} · ${new Date().toISOString()} · Expert`, '',
-  '| Cell | Theme | Width | App shot | Still |', '|---|---|---|---|---|', ...shotRows, ...noteRows, ...reqRows, '',
+  '| Cell | Theme | Width | App shot | Still |', '|---|---|---|---|---|', ...shotRows, ...noteRows, ...jRows, ...reqRows, '',
   '## Recorded differences from the F-requirements-tab stills', '',
   '- The comparison is of parts, order, words and layout, not of the mock\'s sample content (its feature, names and numbers).',
   '- Every fold summary ends with its open count, "· 0 open" included (the acceptance); the still leaves it out on an all-met role.',

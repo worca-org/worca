@@ -173,9 +173,12 @@ test('it shoots the notes unanswered and all accepted (light and dark, 1280px an
     ['360px', /\b360\b/],
     ['the H-notes stills', /H-notes-/],
     ['the answer buttons', /ship-answer-/],
-    ['the group\'s accessible name', /Answer note/],
+    ['the group\'s accessible name', /what happens to it/],
     ['each button\'s description', /aria-description/],
-    ['the focus on Change after Enter', /-change/],
+    ['the ArrowRight press', /ArrowRight/],
+    ['the focus on the next answer', /ship-answer-note-1-fix/],
+    ['the pressed state read back', /aria-pressed/],
+    ['the new check of Change', /-change/],
     ['nothing scrolls sideways', /scrollWidth/],
   ]), []);
 });
@@ -190,9 +193,10 @@ test('it shoots a note on Fix now and one with its fix run added, checking the a
     ['both cells among the note cells', /NOTE_CELLS\s*=\s*\[[^\]]*'notes-one-fix-now'[^\]]*'notes-fix-run-added'/],
     ['the add button', /ship-fix-runs/],
     ['its label', /Add 1 fix run, then check again/],
-    ['its Then line', /the fix run starts; the Verifier checks again/],
-    ['the added row', /Fix run [^\n]{0,40}added/],
-    ['the count line', /fix run added/],
+    ['its Then line', /1 fix run starts and the Verifier checks again/],
+    ['the added row', /fix run added/],
+    ['the added run\'s number in its tooltip', /Fix run (?:\$\{FIX_RUN\}|\d+)/],
+    ['the count line', /1 fix run added/],
     ['the H-notes stills', /H-notes-/],
   ]), []);
 });
@@ -213,7 +217,7 @@ test('it shoots two follow-ups on the ready card, in the dialog and on the shipp
     ['the dialog sentence', /2 follow-ups are listed in the pull request/],
     ['two notes seeded on Later', /answer:\s*'later'/],
     ['a shipped seed', /ship_mode/],
-    ['the shipped outcome words', /'Follow-up'|"Follow-up"|`Follow-up`/],
+    ['the shipped outcome words', /'follow-up'|"follow-up"|`follow-up`/],
     ['nothing scrolls sideways', /scrollWidth/],
   ]), []);
 });
@@ -225,5 +229,38 @@ test('it shoots a Fix now note beside an unanswered one, pressing "Answer 1 note
     ['the head\'s button', /Answer 1 note/],
     ['note 2\'s Accept', /ship-answer-note-2-accept/],
     ['where the focus lands', /activeElement/],
+  ]), []);
+});
+
+// J1–J8: the notes say what you decide. Accept all, the keyboard at 360px, the pressed and hovered looks, and a long
+// note beside a short one are proof cells of the same script, beside the wave6-verifier-notes stills.
+const J_CELLS = ['notes-accept-all', 'notes-narrow-keyboard', 'notes-pressed-hover', 'notes-long-short'];
+
+test('J: it shoots Accept all, the narrow keyboard walk, the pressed and hovered answers and the long and short notes beside the wave6-verifier-notes stills', () => {
+  const src = source();
+  assert.deepEqual(missingFrom(src, [
+    ...J_CELLS.map((cell) => [`the cell ${cell}`, quoted(cell)]),
+    ['the stills', /wave6-verifier-notes-/],
+    ['the sentence', /Say what happens to each before you ship/],
+    ['the Accept all button', /ship-notes-accept-all/],
+    ['the computed style', /getComputedStyle/],
+    ['the pressed ring', /boxShadow|box-shadow/],
+    ['the hover token', /--hover-on-field/],
+    ['a real hover', /mouseMoved|forcePseudoState/],
+    ['the new result word', /fix run to add/],
+  ]), []);
+  assert.equal(/Accepted by you|Answer note (?:\d|\$\{)/.test(src), false, 'no old answer word or group name is left');
+});
+
+test('J, R-qa-13: at 360px it measures every option at 28px with nothing cut, focuses one for a shot, and reads the two-line clamp', () => {
+  assert.deepEqual(missingFrom(source(), [
+    ['each button\'s box', /getBoundingClientRect/],
+    ['the 28px height', /height[^\n]{0,60}\b28\b|\b28\b[^\n]{0,60}height/],
+    ['no cut label', /scrollWidth\s*<=\s*[\w.?]*clientWidth/],
+    ['the focus', /\.focus\(/],
+    ['the cut note\'s height', /clientHeight/],
+    ['two lines of it', /lineHeight/],
+    ['Show opened to Hide', /\bHide\b/],
+    ['the ArrowDown press', /ArrowDown/],
   ]), []);
 });

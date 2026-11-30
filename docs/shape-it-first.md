@@ -819,21 +819,31 @@ you acknowledge. Until then the feature reads the note's reason under Needs you 
 counts it. A new check needs its own acknowledgement, even for the same note text. A clean result with no notes adds
 nothing, and Ship opens as before.
 
-With the flag on, each note of the latest check gets one answer instead of Acknowledge: a group "Answer note 1" with
-**Accept** ("Read and accepted as it is"), **Fix now** ("A fix run before shipping") and **Later** ("A follow-up the pull
-request lists"). An answered note reads "Accepted by you", "Fix run to add" or "Follow-up", with a quiet **Change** that
-opens the choices again. A note has one answer, stored on its check (`POST /api/shape/features/:id/note-answer`): Accept
-is the acknowledgement, and an answer switched later replaces it. Accept and Later settle the note; a Later note's text
-goes into the pull request's Follow-ups list (below). Fix now keeps Ship
-waiting until its fix run is added. While a note waits, the one PR's hold names it by position: "The feature's pull
-request waits for your answer to the Verifier's note 1 (Accept, Fix now or Later)." A new check asks again. With the flag
-off, the card keeps Acknowledge and a stored Fix now or Later reads as unanswered.
+With the flag on, each note of the latest check gets one answer instead of Acknowledge. Under the section's label the card
+says "The Verifier left 2 notes. Say what happens to each before you ship." ("1 note" for one). Each note's text shows on
+at most two lines, the whole text in its tooltip, with Show (then Hide) only while it is cut. Its answers form a group
+"Note 1, what happens to it": **Accept as it is** ("Nothing is built. The note stays on record."), **Fix before
+shipping** ("One fix run is added before shipping; the Verifier checks again.") and **Follow up later** ("Listed as a
+follow-up in the pull request."). The pick is shown pressed, and one quiet result word ends the note's line: "accepted",
+"fix run to add", "fix run added" or "follow-up". A pick saves at once; picking another answer saves once more, and
+picking the pressed one saves nothing. Only one answer of a group is in the Tab order (the pressed one, else the first):
+the arrow keys move between the answers (Right and Down to the next, Left and Up to the previous, wrapping), and Home and
+End jump to the first and the last. The answers sit on their own line under the note's text, so the text keeps the
+card's width; on a card 520px wide or less they stack in one full-width column. While more than one note has no answer, **Accept all {k}** beside the count sets each of them to
+Accept as it is, one at a time; the first refusal stops the rest and shows in the card's error line. Once a fix run of
+the check is added, an answered note reads its word with a quiet **Change** that opens the choices again. A note has one
+answer, stored on its check (`POST /api/shape/features/:id/note-answer`): Accept as it is is the acknowledgement, and an
+answer switched later replaces it. Accept as it is and Follow up later settle the note; a Follow up later note's text
+goes into the pull request's Follow-ups list (below). Fix before shipping keeps Ship waiting until its fix run is added.
+While a note waits, the one PR's hold names it by position: "The feature's pull request waits for your answer to the
+Verifier's note 1 (Accept as it is, Fix before shipping or Follow up later)." A new check asks again, with nothing
+pressed. With the flag off, the card keeps Acknowledge and a stored answer reads as unanswered.
 
-A Fix now note counts as "1 fix run to add", not as a note to answer. The Ship card's main button then reads "Add 1 fix
+A Fix before shipping note counts as "1 fix run to add", not as a note to answer. The Ship card's main button then reads "Add 1 fix
 run, then check again" (`POST /api/shape/features/:id/note-fix-runs`): it adds one run per Fix now note that has none yet,
 after the last run, titled "Fix the Verifier's note {n}" (the note's line stays in its goal, fenced as data) and owning
 no requirement, and records the run on the note. Pressing it
-twice adds nothing more. The note's row then reads "Fix run {n} added", and Change is gone once the run is added: a
+twice adds nothing more. The note's row then reads "fix run added" (its tooltip names the run, "Fix run {n}"), and Change is gone once the run is added: a
 changed answer for that note is refused (`FIX_RUN_ADDED`). The run starts at once; when it is built, the Verifier checks
 again, and a note it repeats asks for a new answer. Until the run is added, Create PR is refused with the notes refusal,
 and the one PR's hold names the run to add: "The feature's pull request waits for you to add the fix run of the
@@ -927,9 +937,10 @@ them was not written (that refresh failed, or One adopted an open pull request w
 warns "slice 3: follow-ups not listed in its pull request: …" (or "the one pull request: …"), naming each follow-up, and
 the "PR created" toast turns into a warning that shows it until dismissed. The ready card's count line counts them
 ("2 follow-ups"). The shipped card keeps a **Verifier notes** section after the Effort row: each note of the latest check
-with its outcome ("Accepted", "Fix run 13 added", "Follow-up"), then the earlier checks' follow-ups; an earlier accepted
-note has no row, and a listed text the latest check answered otherwise reads both, as in "Accepted · Follow-up". The
-Decisions log keeps one line per answered note, with no note text: `Note 2 → Follow-up · decided by you` always, and
+with its result word ("accepted", "fix run added", "follow-up"), then the earlier checks' follow-ups; an earlier accepted
+note has no row, and a listed text the latest check answered otherwise reads both, as in "accepted · follow-up". The
+words are the card's own, and "follow-up" is the singular of the `Follow-ups:` heading. The Decisions log keeps one line
+per answered note, with no note text, in its stored form: `Note 2 → Follow-up · decided by you` always, and
 `Note 1 → Accepted · decided by you` for a feature started with the flag while the flag is on. With the flag off, and
 for a feature started without it, the bodies, the dialog and the log stay as before.
 
@@ -1093,8 +1104,10 @@ were when you answered. Rows sit in time order, oldest first, after the Effort r
 without changes draw no rows: one closed fold ("2 plans approved without changes") holds them, after both groups.
 Events stay off the tab: dev moved, stopped to ask, the Prototype step's own lines and the copied Effort. A Prototype
 answer, a Not now, a workflow proposal answer and a recovery answer are rows. Every try of a run counts, so a
-restarted run keeps the decisions of its earlier tries. Lines written before the record go to "Decided by you" with no
-who or time, except an old Away mode line, which goes to Worca's group.
+restarted run keeps the decisions of its earlier tries. A Verifier note's answer reads "Verifier note {i}: accepted"
+(or "fix run to add", "fix run added", "follow-up"), the Ship card's own word, from its stored line, old lines included.
+Lines written before the record go to "Decided by you" with no who or time, except an old Away mode line, which goes to
+Worca's group.
 
 The Log tab draws the events of that record, never a decision. It opens with "What happened while this feature was
 built, the newest first. Nothing here needs you.", then the same waiting link as the Decisions tab. One list follows,
@@ -1245,7 +1258,7 @@ and the card's line reads "The Verifier stopped". The answers sent are the same 
 | The Verifier stopped | both | Your turn: the Verifier stopped | Run the Verifier check again | (none) | a fresh check starts. |
 | Ship: marks open | both | Your turn: mark {n} requirements | off: Create PR, Blocked: {n} to mark, {k} notes to answer | (none) | (none while off) |
 | Ship: notes open | both | Your turn: answer {k} notes | off: Create PR, Blocked: {k} notes to answer | (none) | (none while off) |
-| Ship: a fix run chosen | both | Your turn: add 1 fix run | Add 1 fix run, then check again | (none) | the fix run starts; the Verifier checks again. |
+| Ship: a fix run chosen | both | Your turn: add 1 fix run | Add 1 fix run, then check again | (none) | 1 fix run starts and the Verifier checks again. |
 | Ship: ready, one PR | both | Your turn: create the PR | Create PR | (none) | the branch is pushed and one PR opens. No agents run. |
 | Ship: ready, N PRs | both | Your turn: create {N} PRs | Create {N} PRs | (none) | the branches are pushed and {N} stacked PRs open. No agents run. |
 
@@ -1259,7 +1272,9 @@ state line name the summarised main: **Mark {n} requirements** opens Requirement
 nothing left Create N PRs opens the Create PR dialog under the word "Ready to ship".
 
 Ship: a fix run chosen, with several: "Your turn: add {a} fix runs", the main "Add {a} fix runs, then check again" and
-"the fix runs start; the Verifier checks again.". While a requirement or a note is still open, the main keeps that label,
+"{a} fix runs start and the Verifier checks again.". The Then line names the notes on Follow up later too: "1 fix run
+starts and the Verifier checks again; 2 notes go into the pull request.", and on Create, "… No agents run. 2 follow-ups
+are listed in it." (only when there is one). While a requirement or a note is still open, the main keeps that label,
 off with the open reason, and has no Then line. The status head and the chat card's state line name it under "Needs
 you" and post the same add.
 

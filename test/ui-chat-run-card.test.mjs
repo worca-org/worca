@@ -3120,7 +3120,8 @@ test("s16: while the fix row shows, the chat card holds exactly one primary butt
   } finally { globalThis.fetch = real; }
   assert.deepEqual(sent.filter(([u]) => String(u).startsWith('/api/shape/')),
     [['/api/shape/features/feat-1/note-fix-runs', 'POST', { checkAt, notes: ['note-1'] }]]);
-  assert.equal(f.$('.chat-rc-ship .ask-shipcard-notes .ask-shipcard-by')?.textContent, 'Fix run 4 added');
+  assert.equal(f.$('.chat-rc-ship .ask-shipcard-notes .ask-shipcard-by')?.textContent, 'fix run added');
+  assert.equal(f.$('.chat-rc-ship .ask-shipcard-notes .ask-shipcard-by')?.getAttribute('title'), 'Fix run 4');
 });
 
 // The story's counts on the Start step's receipt: counts only, so no part's text reaches the card.

@@ -48,7 +48,7 @@ function shipBlock(doc, f, deps = {}) {
     ...(sr ? { smallRuns: sr, shipMode: s.mode || null, plain: !!deps.plain, prUnknown: !!deps.prUnknown } : {}) },
   sr ? { onConfirm: (id, mark, reason) => confirmRequirement(f.id, id, mark, reason),
     onAcknowledge: (note) => acknowledgeNote(f.id, sr.findings?.checkAt, note),
-    onAnswer: (note, answer) => answerNote(f.id, sr.findings?.checkAt, note, answer),
+    onAnswer: (note, answer, opts) => answerNote(f.id, sr.findings?.checkAt, note, answer, opts),
     onAddFixRuns: () => addFixRunsOf(f) } : s.acceptance ? { onMark: (entries) => saveAcceptance(f.id, entries) } : {});
   card.dataset.needsGit = '';   // shipping opens pull requests: hidden while git is missing (git-gate.mjs)
   return card;

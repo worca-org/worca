@@ -1886,7 +1886,7 @@ async function shipNotesPhase() {
   const NOTE = 'the import test takes 40 s';
   const seedNote = () => setVerify(x.f, vCheck(x, vpid, 'clean', { headSha, result: { held: HELD.concat(GAP.id), gaps: [], findings: [{ id: 'note-1', text: NOTE }] } }));
   const CARD = '#group-detail [data-ship-card="ready"]';
-  // Slice 15: the flag-on grid card answers a note with Accept / Fix now / Later; Create is off through aria-disabled.
+  // Slice 15: the flag-on grid card answers a note with its three answers (J3); Create is off through aria-disabled.
   const ACCEPT = `${CARD} [data-act="ship-answer-note-1-accept"]`;
   const state = () => ev(`(() => { const c = document.querySelector(${JSON.stringify(CARD)}); if (!c) return null;
     const row = c.querySelector('.ask-shipcard-notes .plan-check-row'); const b = c.querySelector('[data-act="ship-create"]');
@@ -1894,6 +1894,7 @@ async function shipNotesPhase() {
     return { row: row ? row.innerText : null, by: row ? row.querySelector('.ask-shipcard-by')?.textContent || null : null,
       title: row ? row.title : null,
       accept: !!c.querySelector('[data-act="ship-answer-note-1-accept"]'), change: !!c.querySelector('[data-act="ship-answer-note-1-change"]'),
+      pressed: c.querySelector('[data-act="ship-answer-note-1-accept"]')?.getAttribute('aria-pressed') ?? null,
       wait: !!(row && row.querySelector('.plan-check-mark.is-wait')),
       disabled: !!(b && (b.disabled || b.getAttribute('aria-disabled') === 'true')), primary: !!(b && b.classList.contains('btn-primary')),
       stats: stats?.textContent || '',
@@ -1916,20 +1917,21 @@ async function shipNotesPhase() {
     if (!await waitFor(`!!document.querySelector(${JSON.stringify(ACCEPT)})`, `the Ship card's note and its Accept (${theme})`)) continue;
     const before = await state();
     results.lists.push({ list: 'ship note before', theme, ...before });
-    check(before.row && before.row.includes(NOTE) && before.wait && before.accept,
-      `ship note, ${theme}: the note is listed with the wait mark and its Accept / Fix now / Later (${JSON.stringify(before)})`);
+    check(before.row && before.row.includes(NOTE) && before.wait && before.accept && before.pressed === 'false',
+      `ship note, ${theme}: the note is listed with the wait mark and its three answers, none pressed (${JSON.stringify(before)})`);
     check(before.disabled && !before.primary && before.stats === 'Your turn: answer 1 note',
       `ship note, ${theme}: Create is off until the note is answered (${JSON.stringify(before)})`);
     check(before.whys === 0 && before.describedBy,
       `ship note, ${theme}: the note is said once, no reason line, and Create says why (${JSON.stringify(before)})`);
     await capture(`app-ship-note-before-${theme}.png`);
     await ev(`(() => { document.querySelector(${JSON.stringify(ACCEPT)}).click(); return true; })()`);
-    if (!await waitFor(`!!document.querySelector(${JSON.stringify(CARD)}) && !document.querySelector(${JSON.stringify(ACCEPT)})`, `the note accepted (${theme})`)) continue;
+    if (!await waitFor(`document.querySelector(${JSON.stringify(ACCEPT)})?.getAttribute('aria-pressed') === 'true'`, `the note accepted (${theme})`)) continue;
     await sleep(300);
     const after = await state();
     results.lists.push({ list: 'ship note after', theme, ...after });
-    check(after.by === 'Accepted by you' && / · Accepted by you · \d\d:\d\d$/.test(after.title || '') && !after.wait && !after.accept && after.change,
-      `ship note, ${theme}: the row reads "Accepted by you" with a check mark and a quiet Change (${JSON.stringify(after)})`);
+    // J4: no fix run is added, so the group stays with Accept as it is pressed, and the row reads one quiet word.
+    check(after.by === 'accepted' && / · accepted · \d\d:\d\d$/.test(after.title || '') && !after.wait && after.accept && after.pressed === 'true' && !after.change,
+      `ship note, ${theme}: the row reads "accepted" with a check mark and its pick pressed (${JSON.stringify(after)})`);
     check(!after.disabled && after.primary && /^Your turn: create \d+ PRs?$/.test(after.stats), `ship note, ${theme}: Create is on and primary (${JSON.stringify(after)})`);
     await capture(`app-ship-note-after-${theme}.png`);
   }

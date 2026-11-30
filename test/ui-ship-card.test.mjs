@@ -746,7 +746,7 @@ const whyLines = (el) => [...el.querySelectorAll('.ask-shipcard-why:not(.ask-shi
 const saidNote = (el) => (el.textContent.match(/acknowledge the Verifier's notes?/gi) || []).length;
 const describedBy = (el) => createBtn(el).getAttribute('aria-describedby');
 
-test('s9: an open note is listed with the wait mark and its Accept / Fix now / Later group; Create is off with the note as its reason', () => {
+test('s9: an open note is listed with the wait mark and its three answers; Create is off with the note as its reason', () => {
   const { el } = srCard(NOTED([NOTE(1)], { shippedGaps: [{ id: 'R-po-2', reason: 'covered by a later feature' }] }));
   const list = el.querySelector('.ask-shipcard-notes');
   assert.ok(list, 'the notes list');
@@ -758,13 +758,15 @@ test('s9: an open note is listed with the wait mark and its Accept / Fix now / L
   assert.equal(rows[0].querySelector('.plan-check-detail'), null, 'no grey helper line');
   assert.equal(rows[0].querySelector('.plan-check-id, .plan-check-icon'), null, 'a note has no id and no role icon');
   assert.ok(rows[0].querySelector('.plan-check-mark.is-wait'), 'the wait mark');
-  assert.equal(rows[0].querySelector('.plan-check-mark').getAttribute('aria-label'), 'open');
-  assert.deepEqual(ackButtons(el).map((b) => [b.textContent, b.type, b.dataset.act]),
-    [['Accept', 'button', 'ship-answer-note-1-accept'], ['Fix now', 'button', 'ship-answer-note-1-fix'], ['Later', 'button', 'ship-answer-note-1-later']]);
+  assert.equal(rows[0].querySelector('.plan-check-mark').getAttribute('aria-label'), 'not answered yet');
+  assert.deepEqual(ackButtons(el).map((b) => [b.textContent, b.type, b.dataset.act]), [['Accept as it is', 'button', 'ship-answer-note-1-accept'],
+    ['Fix before shipping', 'button', 'ship-answer-note-1-fix'], ['Follow up later', 'button', 'ship-answer-note-1-later']]);
   assert.doesNotMatch(el.textContent, /Acknowledge/);
   const group = answerGroup(el);
   assert.ok(group.matches('.seg.seg-sm'), 'the pattern of the Met / Not met / Dropped marks');
-  assert.ok(group.closest('.ask-shipcard-ctl') && rows[0].contains(group), 'in the row\'s control cell');
+  assert.ok(group.parentElement.matches('div.ask-shipcard-pick') && rows[0].contains(group), 'in the row\'s own pick cell');
+  assert.equal(group.closest('.ask-shipcard-ctl'), null, 'the pick cell is not the control cell (D16)');
+  assert.equal(rows[0].querySelector('.ask-shipcard-by'), null, 'no result word on an unanswered note');
   assert.equal(el.querySelector('.ask-shipcard-notes .btn-primary'), null);
   assert.deepEqual(whyLines(el), [], 'no reason line');
   assert.equal(stateLine(el), 'Your turn: answer 1 note');
@@ -780,27 +782,27 @@ test('s9: an open note is listed with the wait mark and its Accept / Fix now / L
   assert.ok(after(list, el.querySelector('.rd-kv-row[data-fact="care"]')), 'before Effort');
 });
 
-test('s9: two notes get a group each and the plural words; an accepted one shows a tick, Change only, and its time only in its tooltip', () => {
+test('s9: two notes get a group each and the plural words; an accepted one shows a tick, its pick pressed, and its time only in its tooltip', () => {
   const two = srCard(NOTED([NOTE(1), NOTE(2)])).el;
   assert.deepEqual(actsOf(two), [...threeActs(1), ...threeActs(2)]);
-  assert.deepEqual([1, 2].map((n) => answerGroup(two, n).getAttribute('aria-label')), ['Answer note 1', 'Answer note 2']);
+  assert.deepEqual([1, 2].map((n) => answerGroup(two, n)?.getAttribute('aria-label')), ['Note 1, what happens to it', 'Note 2, what happens to it']);
   assert.equal(stateLine(two), 'Your turn: answer 2 notes');
   assert.equal(countLine(two).textContent, '2 notes to answer');
   const { el, doc } = srCard(NOTED([NOTE(1, ACKED), NOTE(2)]));
   const rows = noteRows(el);
   assert.equal(rows.length, 2);
-  assert.equal(rows[0].title, `${NOTE_TEXTS[0]} · Accepted by you · ${localTime(ACKED.at)}`);
+  assert.equal(rows[0].title, `${NOTE_TEXTS[0]} · accepted · ${localTime(ACKED.at)}`);
   assert.equal(rows[0].textContent.includes(localTime(ACKED.at)), false, 'the time is in the tooltip only');
   assert.equal(rows[0].querySelector('.plan-check-mark').firstElementChild.outerHTML, icon(doc, 'check', 12).outerHTML);
   assert.equal(rows[0].querySelector('.plan-check-mark.is-wait'), null);
-  assert.equal(rows[0].querySelector('.plan-check-mark').getAttribute('aria-label'), 'Accepted by you');
-  assert.deepEqual([...rows[0].querySelectorAll('button')].map((b) => b.dataset.act), ['ship-answer-note-1-change'], 'Change only on an answered note');
-  assert.deepEqual(actsOf(el), ['ship-answer-note-1-change', ...threeActs(2)]);
-  assert.equal(answerGroup(el, 2).getAttribute('aria-label'), 'Answer note 2', 'the group is named by the note\'s position');
+  assert.equal(rows[0].querySelector('.plan-check-mark').getAttribute('aria-label'), 'answered');
+  assert.deepEqual(actsOf(el), [...threeActs(1), ...threeActs(2)], 'the answered note keeps its group, with no Change');
+  assert.deepEqual(pressedOf(el, 1), ['true', 'false', 'false']);
+  assert.equal(answerGroup(el, 2).getAttribute('aria-label'), 'Note 2, what happens to it', 'the group is named by the note\'s position');
   assert.equal(createBtn(el).getAttribute('aria-disabled'), 'true', 'one is still open');
 });
 
-test('s9: an answer posts once, Create ignores a click while it is pending, the answer opens Create and focus lands on the row\'s Change', async () => {
+test('s9: an answer posts once, Create ignores a click while it is pending, the answer opens Create and the focus stays on the pressed answer', async () => {
   const calls = []; let release; const opened = [];
   setShipDialogOpener((id) => { opened.push(id); });
   const { el, doc } = srCard(NOTED([NOTE(1)]), { onAnswer: (...a) => { calls.push(a); return new Promise((r) => { release = r; }); } });
@@ -824,13 +826,14 @@ test('s9: an answer posts once, Create ignores a click while it is pending, the 
   release({ ok: true, smallRuns: NOTED([NOTE(1, ACKED)]) });
   await tick(); await tick();
   const row = noteRows(el)[0];
-  assert.match(row.title, / · Accepted by you · \d\d:\d\d$/);
-  assert.deepEqual(actsOf(el), ['ship-answer-note-1-change']);
+  assert.match(row.title, / · accepted · \d\d:\d\d$/);
+  assert.deepEqual(actsOf(el), threeActs(1));
+  assert.deepEqual(pressedOf(el, 1), ['true', 'false', 'false']);
   assert.deepEqual([createBtn(el).hasAttribute('aria-disabled'), createBtn(el).classList.contains('btn-primary'), createBtn(el).hasAttribute('aria-description')], [false, true, false]);
   assert.equal(stateLine(el), 'Your turn: create 3 PRs');
   assert.equal(countLine(el).textContent, 'Everything is marked and answered');
-  assert.ok(row.contains(noteChange(el)));
-  assert.equal(doc.activeElement, noteChange(el), `focus is on ${doc.activeElement.outerHTML.slice(0, 120)}`);
+  assert.ok(row.contains(answerBtn(el)));
+  assert.equal(doc.activeElement, answerBtn(el), `focus is on ${doc.activeElement.outerHTML.slice(0, 120)}`);
   setShipDialogOpener(null);
 });
 
@@ -844,7 +847,8 @@ test('s9: a refused answer shows in the error line, keeps the group and gives th
   await tick(); await tick();
   assert.equal(el.querySelector('.ask-card-err').textContent, error);
   const later = answerBtn(el, 1, 'later');
-  assert.deepEqual([later.disabled, later.getAttribute('aria-disabled'), later.title], [false, null, 'A follow-up the pull request lists']);
+  assert.deepEqual([later.disabled, later.getAttribute('aria-disabled'), later.title], [false, null, TIPS.later]);
+  assert.deepEqual(pressedOf(el, 1), ['false', 'false', 'false'], 'a refusal changes no pick');
   assert.equal(doc.activeElement, later);
   assert.ok(noteRows(el)[0].contains(doc.activeElement));
   assert.equal(createBtn(el).getAttribute('aria-disabled'), 'true');
@@ -937,44 +941,48 @@ test('firstOpenControl: null when nothing of that kind is open', () => {
 });
 
 
-// ── Slice 15 (R-po-6, R-ux-6): Accept / Fix now / Later on a note's row, and the answered row ────────────────────
-const TIPS = { accept: 'Read and accepted as it is', fix: 'A fix run before shipping', later: 'A follow-up the pull request lists' };
-const DONE_WORDS = { accept: 'Accepted by you', fix: 'Fix run to add', later: 'Follow-up' };
+// ── Slice 15 (R-po-6, R-ux-6) and J3, J4, J7: the three answers on a note's row, and the answered row ────────────
+const LABELS = { accept: 'Accept as it is', fix: 'Fix before shipping', later: 'Follow up later' };
+const TIPS = { accept: 'Nothing is built. The note stays on record.', fix: 'One fix run is added before shipping; the Verifier checks again.',
+  later: 'Listed as a follow-up in the pull request.' };
+const DONE_WORDS = { accept: 'accepted', fix: 'fix run to add', later: 'follow-up' };
+const VALUES = ['accept', 'fix', 'later'];
+/** aria-pressed of note `n`'s three answers, in order (null: the group is not drawn). */
+const pressedOf = (el, n = 1) => VALUES.map((v) => answerBtn(el, n, v)?.getAttribute('aria-pressed') ?? null);
 /** Note `n` as the server lists it once answered `value`: Accept is the acknowledgement, the other two are not. */
 const ANSWERED = (n, value) => NOTE(n, value === 'accept' ? ACKED : null, value);
 
-test('s15 R-qa-11: each unanswered note has a group "Answer note {i}" with its three tooltips and descriptions, in both wordings', () => {
+test('J3, J7: each note\'s answers read Accept as it is / Fix before shipping / Follow up later with their consequence tips, grouped "Note {i}, what happens to it", in both wordings', () => {
   for (const plain of [false, true]) {
     const { el } = srCard(NOTED([NOTE(1), NOTE(2)]), { plain, featureId: `feat_groups_${plain}` });
     for (const n of [1, 2]) {
       const group = answerGroup(el, n);
       assert.ok(group, `note ${n}, plain ${plain}`);
-      assert.equal(group.getAttribute('aria-label'), `Answer note ${n}`);
+      assert.equal(group.getAttribute('aria-label'), `Note ${n}, what happens to it`);
       assert.deepEqual([...group.querySelectorAll('button')].map((b) => [b.textContent, b.dataset.act, b.title, b.getAttribute('aria-description'),
         b.getAttribute('aria-pressed'), b.hasAttribute('aria-disabled')]),
-      [['Accept', 'accept'], ['Fix now', 'fix'], ['Later', 'later']].map(([label, v]) => [label, `ship-answer-note-${n}-${v}`, TIPS[v], TIPS[v], 'false', false]));
+      VALUES.map((v) => [LABELS[v], `ship-answer-note-${n}-${v}`, TIPS[v], TIPS[v], 'false', false]));
       assert.ok(noteRows(el)[n - 1].contains(group), 'in its own row');
     }
   }
 });
 
-test('s15 R-qa-11: an answered row reads "Accepted by you", "Fix run to add" or "Follow-up" with a quiet Change, in both wordings', () => {
+test('J4, R-qa-8: an answered row keeps its group with the pick pressed, and one quiet result word at the right, in both wordings', () => {
   for (const plain of [false, true]) {
-    for (const value of ['accept', 'fix', 'later']) {
+    for (const value of VALUES) {
       const { el, doc } = srCard(NOTED([ANSWERED(1, value)]), { plain, featureId: `feat_done_${value}_${plain}` });
       const why = `${value}, plain ${plain}`;
       const row = noteRows(el)[0];
-      assert.equal(row.querySelector('.ask-shipcard-ctl .ask-shipcard-by')?.textContent, DONE_WORDS[value], why);
-      assert.equal(row.querySelector('[role="group"]'), null, why);
-      const change = noteChange(el);
-      assert.ok(change, why);
-      assert.deepEqual([change.textContent, change.className, change.type], ['Change', 'btn btn-sm btn-quiet', 'button'], why);
-      assert.deepEqual([change.getAttribute('aria-label'), change.title, change.getAttribute('aria-description')],
-        ['Change the answer to note 1', 'Opens the choices of this note again', 'Opens the choices of this note again'], why);
-      assert.deepEqual(actsOf(el), ['ship-answer-note-1-change'], why);
-      assert.equal(row.querySelector('.plan-check-mark').getAttribute('aria-label'), DONE_WORDS[value], why);
+      const words = [...row.querySelectorAll('.ask-shipcard-by')];
+      assert.deepEqual(words.map((w) => w.textContent), [DONE_WORDS[value]], why);
+      assert.ok(words[0].matches('span') && words[0].parentElement.matches('.ask-shipcard-ctl'), `${why}: the word is in the control cell`);
+      assert.ok(answerGroup(el)?.parentElement.matches('.ask-shipcard-pick'), `${why}: the group stays, in the pick cell`);
+      assert.deepEqual(pressedOf(el), VALUES.map((v) => String(v === value)), why);
+      assert.equal(noteChange(el), null, `${why}: no Change while no fix run is added`);
+      assert.deepEqual(actsOf(el), threeActs(1), why);
       assert.match(row.title, new RegExp(`^${NOTE_TEXTS[0]} · ${DONE_WORDS[value]}( · \\d\\d:\\d\\d)?$`), why);
-      // Accept and Later settle the note: the tick. A fix note still waits for its run.
+      // Accept and Follow up later settle the note: the tick. A fix note still waits for its run.
+      assert.equal(row.querySelector('.plan-check-mark').getAttribute('aria-label'), value === 'fix' ? 'waiting for its fix run' : 'answered', why);
       if (value === 'fix') assert.ok(row.querySelector('.plan-check-mark.is-wait'), why);
       else {
         assert.equal(row.querySelector('.plan-check-mark.is-wait'), null, why);
@@ -984,8 +992,8 @@ test('s15 R-qa-11: an answered row reads "Accepted by you", "Fix run to add" or 
   }
 });
 
-test('s15: each answer is sent with its note once; the row then reads its answered form and the focus is on its Change', async () => {
-  for (const value of ['accept', 'fix', 'later']) {
+test('J4: each answer is sent with its note once; the row then reads its result word and the focus stays on the pressed answer', async () => {
+  for (const value of VALUES) {
     const calls = [];
     const { el, doc } = srCard(NOTED([NOTE(1)]), { onAnswer: async (...a) => { calls.push(a); return { ok: true, smallRuns: NOTED([ANSWERED(1, value)]) }; } });
     blurOnDisable(doc);
@@ -995,19 +1003,21 @@ test('s15: each answer is sent with its note once; the row then reads its answer
     await tick(); await tick();
     assert.deepEqual(calls, [['note-1', value]]);
     assert.equal(noteRows(el)[0].querySelector('.ask-shipcard-by')?.textContent, DONE_WORDS[value], value);
-    assert.equal(doc.activeElement, noteChange(el), value);
+    assert.equal(answerBtn(el, 1, value)?.getAttribute('aria-pressed'), 'true', value);
+    assert.equal(doc.activeElement, answerBtn(el, 1, value), value);
   }
 });
 
-test('s15: Change reopens the group with the current answer pressed and focused; Escape closes it back to Change, posting nothing', async () => {
+test('s15, D7: after a fix run, Change reopens the group with the current answer pressed and focused; Escape closes it back to Change, posting nothing', async () => {
   const calls = [];
-  const { el, doc } = srCard(NOTED([ANSWERED(1, 'later')]), { onAnswer: async (...a) => { calls.push(a); return { ok: true, smallRuns: NOTED([ANSWERED(1, 'accept')]) }; } });
+  const { el, doc } = srCard(NOTED([ANSWERED(1, 'later'), FIXED(2, 3)]),
+    { onAnswer: async (...a) => { calls.push(a); return { ok: true, smallRuns: NOTED([ANSWERED(1, 'accept'), FIXED(2, 3)]) }; } });
   blurOnDisable(doc);
   assert.ok(noteChange(el), 'the Change button');
   noteChange(el).focus(); noteChange(el).click();
   const group = answerGroup(el);
   assert.ok(group, 'the group is back');
-  assert.deepEqual([...group.querySelectorAll('button')].map((b) => b.getAttribute('aria-pressed')), ['false', 'false', 'true']);
+  assert.deepEqual(pressedOf(el), ['false', 'false', 'true']);
   assert.equal(doc.activeElement, answerBtn(el, 1, 'later'));
   key(doc.activeElement, 'Escape'); await tick();
   assert.equal(answerBtn(el), null, 'closed');
@@ -1018,13 +1028,13 @@ test('s15: Change reopens the group with the current answer pressed and focused;
   answerBtn(el, 1, 'accept').focus(); answerBtn(el, 1, 'accept').click();
   await tick(); await tick();
   assert.deepEqual(calls, [['note-1', 'accept']]);
-  assert.equal(noteRows(el)[0].querySelector('.ask-shipcard-by').textContent, 'Accepted by you');
+  assert.equal(noteRows(el)[0].querySelector('.ask-shipcard-by').textContent, 'accepted');
   assert.equal(doc.activeElement, noteChange(el));
 });
 
 test('s15 R-qa-10: with one note on Later and nothing else open Create PR is on; an unanswered note keeps it off, a Fix now note offers the add instead', () => {
   const later = srCard(NOTED([ANSWERED(1, 'later')])).el;
-  assert.equal(noteRows(later)[0].querySelector('.ask-shipcard-by')?.textContent, 'Follow-up');
+  assert.equal(noteRows(later)[0].querySelector('.ask-shipcard-by')?.textContent, 'follow-up');
   assert.deepEqual([createBtn(later).getAttribute('aria-disabled'), createBtn(later).classList.contains('btn-primary')], [null, true]);
   assert.equal(countLine(later).textContent, 'Everything is marked and answered');
   const open = srCard(NOTED([NOTE(1), ANSWERED(2, 'later')])).el;
@@ -1033,15 +1043,15 @@ test('s15 R-qa-10: with one note on Later and nothing else open Create PR is on;
   assert.match(createBtn(open).getAttribute('aria-description'), /1 note to answer/);
   // Slice 16 (D9, D11): a Fix now note with no run is no longer a note to answer; Create PR is not offered at all.
   const fix = srCard(NOTED([ANSWERED(1, 'fix'), ANSWERED(2, 'later')])).el;
-  assert.ok(noteChange(fix), 'the note offers Change');
+  assert.equal(answerBtn(fix, 1, 'fix')?.getAttribute('aria-pressed'), 'true', 'the note keeps its pick');
   assert.equal(createBtn(fix), null, 'no Create PR while a fix run is to add');
   assert.equal(countLine(fix).textContent, '1 fix run to add');
 });
 
-test('s15: firstOpenControl(answer) gives the first unanswered note\'s Accept, else a Fix now note\'s Change, and null once all are settled', () => {
+test('s15: firstOpenControl(answer) gives the first unanswered note\'s Accept, else an answer of a Fix now note, and null once all are settled', () => {
   const first = (items) => firstOpen(srCard(NOTED(items)).el, 'answer')?.dataset.act ?? null;
   assert.equal(first([ANSWERED(1, 'later'), NOTE(2)]), 'ship-answer-note-2-accept');
-  assert.equal(first([ANSWERED(1, 'accept'), ANSWERED(2, 'fix')]), 'ship-answer-note-2-change', 'a fix-only card');
+  assert.match(String(first([ANSWERED(1, 'accept'), ANSWERED(2, 'fix')])), /^ship-answer-note-2-(accept|fix|later)$/, 'a fix-only card: its group is drawn');
   assert.equal(first([ANSWERED(1, 'fix'), NOTE(2)]), 'ship-answer-note-2-accept', 'an unanswered note before a Fix now one');
   assert.equal(first([ANSWERED(1, 'later'), ANSWERED(2, 'accept')]), null);
 });
@@ -1055,7 +1065,7 @@ test('Answer 1 note with note 1 on Fix now and note 2 open: shipCounts gives not
     const counts = shipCounts(sr);
     assert.deepEqual([counts.notes, counts.fixToAdd], [1, 1], why);
     const { el } = srCard(sr, { plain, featureId: `feat_answer_${plain}` });
-    assert.ok(noteChange(el, 1), `${why}: note 1 offers Change`);
+    assert.equal(answerBtn(el, 1, 'fix')?.getAttribute('aria-pressed'), 'true', `${why}: note 1 shows its pick`);
     const got = firstOpen(el, 'answer');
     assert.equal(got?.dataset.act, 'ship-answer-note-2-accept', why);
     assert.ok(got === answerBtn(el, 2, 'accept'), `${why}: that button of this card`);
@@ -1073,9 +1083,9 @@ test('each open note row says which kind it is: "fix" while its fix run is to ad
   assert.equal(noteRows(el)[0].__noteOpen, 'fix');
 });
 
-test('firstOpenControl(answer) with only Fix now notes unsettled: the first one\'s Change', () => {
+test('firstOpenControl(answer) with only Fix now notes unsettled: the first one\'s group, or its Change once a run was added', () => {
   const first = (items) => firstOpen(srCard(NOTED(items)).el, 'answer')?.dataset.act ?? null;
-  assert.equal(first([ANSWERED(1, 'fix'), ANSWERED(2, 'fix')]), 'ship-answer-note-1-change');
+  assert.match(String(first([ANSWERED(1, 'fix'), ANSWERED(2, 'fix')])), /^ship-answer-note-1-(accept|fix|later)$/);
   assert.equal(first([FIXED(1, 3), ANSWERED(2, 'fix')]), 'ship-answer-note-2-change', 'a note whose run is added is settled');
 });
 
@@ -1103,7 +1113,7 @@ test('s15: answerNote posts the check, the note and the answer to /note-answer, 
   try {
     const call = () => ShipCard.answerNote('feat 1', '2026-11-27T10:00:00.000Z', 'note-1', 'later');
     assert.deepEqual(await call(), { ok: true, smallRuns: { blocked: false } });
-    assert.deepEqual(await call(), { ok: false, error: 'the Verifier checked again: read its notes, then answer' });
+    assert.deepEqual(await call(), { ok: false, code: 'STALE', error: 'the Verifier checked again: read its notes, then answer' });
     assert.deepEqual(await call(), { ok: false, error: 'HTTP 500' });
     const offline = await call();
     assert.equal(offline.ok, false);
@@ -1111,6 +1121,11 @@ test('s15: answerNote posts the check, the note and the answer to /note-answer, 
   } finally { globalThis.fetch = real; }
   assert.deepEqual(sent[0], ['/api/shape/features/feat%201/note-answer', 'POST', 'application/json',
     { checkAt: '2026-11-27T10:00:00.000Z', note: 'note-1', answer: 'later' }]);
+  // J6 (D7): Accept all's accept asks the server to refuse a note that already has an answer.
+  globalThis.fetch = (url, init) => { sent.push(JSON.parse(init.body)); return Promise.resolve({ ok: true, status: 200, json: async () => ({ smallRuns: null }) }); };
+  try { await ShipCard.answerNote('feat 1', '2026-11-27T10:00:00.000Z', 'note-1', 'accept', { onlyIfUnanswered: true }); }
+  finally { globalThis.fetch = real; }
+  assert.deepEqual(sent.at(-1), { checkAt: '2026-11-27T10:00:00.000Z', note: 'note-1', answer: 'accept', onlyIfUnanswered: true });
 });
 
 // ---- Run 12: the Ship card on one row grid, with an off Create PR that says why ───────────────────────────────────
@@ -1361,7 +1376,7 @@ test('R-qa-11: the card says none of the grey helper lines', () => {
   assert.ok(el.querySelector('.ask-shipcard-count'), 'the new card');
   assert.doesNotMatch(el.textContent, /from the Verifier|waiting for you to confirm|acknowledged ·|confirmed by|Marked[^·]*by you/);
   assert.equal(el.querySelector('.ask-shipcard-why'), null);
-  assert.match(noteRows(el)[0].title, /Accepted by you · \d\d:\d\d$/);
+  assert.match(noteRows(el)[0].title, / · accepted · \d\d:\d\d$/);
 });
 
 test('R-qa-11: each row text is read once: no sr-only copy, who marked and when only in the tooltip, each mark named by its state', () => {
@@ -1380,9 +1395,9 @@ test('R-qa-11: each row text is read once: no sr-only copy, who marked and when 
   once(acked, NOTE_TEXTS[0]);
   once(open, NOTE_TEXTS[1]);
   assert.deepEqual([waiting, met, acked, open].map((r) => r.querySelector('.plan-check-mark').getAttribute('aria-label')),
-    ['waiting', 'confirmed', 'Accepted by you', 'open']);
+    ['waiting', 'confirmed', 'answered', 'not answered yet']);
   assert.equal(met.title, `Owners only · Met by you · ${localTime(at)}`);
-  assert.equal(acked.title, `${NOTE_TEXTS[0]} · Accepted by you · ${localTime(ACKED.at)}`);
+  assert.equal(acked.title, `${NOTE_TEXTS[0]} · accepted · ${localTime(ACKED.at)}`);
 });
 
 test('plain wording drops the id column and names the controls by the requirement text', async () => {
@@ -1495,14 +1510,15 @@ test('a refused mark keeps the row\'s mark, shows the error, and focus stays in 
 });
 
 // ---- Show / Hide on a cut note ----
-/** jsdom has no layout: every `.plan-check-label` reads `width` px of text in a 200px box; ResizeObserver and
- *  requestAnimationFrame are stand-ins, so the card can measure after it is in the document. */
-function noteLayout(width) {
+/** jsdom has no layout: every `.plan-check-label` reads `height` px of text in a 40px (two-line) box, and `width` px in a
+ *  200px one (not cut sideways unless asked); ResizeObserver and requestAnimationFrame are stand-ins, so the card can
+ *  measure after it is in the document. */
+function noteLayout(height, { width = 150 } = {}) {
   const observers = [];
   const had = { ro: globalThis.ResizeObserver, raf: globalThis.requestAnimationFrame };
   const prepare = (doc) => {
     const win = doc.defaultView;
-    for (const [name, value] of [['scrollWidth', width], ['clientWidth', 200]]) {
+    for (const [name, value] of [['scrollWidth', width], ['clientWidth', 200], ['scrollHeight', height], ['clientHeight', 40]]) {
       Object.defineProperty(win.Element.prototype, name, { configurable: true, get() { return this.classList.contains('plan-check-label') ? value : 0; } });
     }
     class RO {
@@ -1550,18 +1566,18 @@ test('a cut note has Show, which opens to Hide with focus kept on it; the text i
   } finally { layout.restore(); }
 });
 
-test('a note that fits has no Show button', async () => {
-  const layout = noteLayout(150);
+test('J2: a note whose text fits its two lines (scrollHeight == clientHeight) has no Show, however wide its text reads', async () => {
+  const layout = noteLayout(40, { width: 500 });
   try {
     const { el } = srCard(NOTED([NOTE(1)]), { prepare: layout.prepare });
     await layout.settle();
     assert.ok(noteRows(el)[0].classList.contains('is-note'), 'the new note row');
     assert.equal(moreBtn(el), null);
-    assert.deepEqual(ackButtons(el).map((b) => b.textContent), ['Accept', 'Fix now', 'Later']);
+    assert.deepEqual(ackButtons(el).map((b) => b.textContent), ['Accept as it is', 'Fix before shipping', 'Follow up later']);
   } finally { layout.restore(); }
 });
 
-test('after an answer on a cut note the focus stays in its row, on Change, and Show stays', async () => {
+test('after an answer on a cut note the focus stays in its row, on the pressed answer, and Show stays', async () => {
   const layout = noteLayout(500);
   try {
     const { el, doc } = srCard(NOTED([NOTE(1)]), { prepare: layout.prepare, onAnswer: async () => ({ ok: true, smallRuns: NOTED([NOTE(1, ACKED)]) }) });
@@ -1571,7 +1587,10 @@ test('after an answer on a cut note the focus stays in its row, on Change, and S
     answerBtn(el).focus(); answerBtn(el).click();
     await layout.settle();
     assert.ok(moreBtn(el), 'the answered note keeps its Show');
-    assert.equal(doc.activeElement, noteChange(el));
+    assert.ok(moreBtn(el).closest('.ask-shipcard-ctl'), 'in the control cell');
+    const word = noteRows(el)[0].querySelector('.ask-shipcard-ctl .ask-shipcard-by');
+    assert.ok(word && moreBtn(el).compareDocumentPosition(word) & 4, 'the result word follows Show');
+    assert.equal(doc.activeElement, answerBtn(el));
     assert.ok(noteRows(el)[0].contains(doc.activeElement));
   } finally { layout.restore(); }
 });
@@ -1657,8 +1676,15 @@ test('Ship row grid CSS: both templates are named lines, the plain one without t
 test('Ship row grid CSS: the label clamps to two lines, the reason field takes the text column at full width, tokens only and still', () => {
   const rules = shipRules();
   assert.ok(rules.some((r) => /\.plan-check-label/.test(r.sel) && /-webkit-line-clamp\s*:\s*2(?!\d)/.test(r.body)), 'two-line clamp');
-  assert.ok(rules.some((r) => /\.is-note/.test(r.sel) && /text-overflow\s*:\s*ellipsis/.test(r.body)), 'a note is one line with an ellipsis');
-  assert.ok(rules.some((r) => /\.is-open/.test(r.sel) && /white-space\s*:\s*(?:normal|pre-wrap)/.test(r.body)), 'and wraps when open');
+  // J2 (D13): the clamp replaces the one-line rule, on the ready and the shipped card alike.
+  const noteLabel = rules.filter((r) => /\.is-note[^,]*\.plan-check-label/.test(r.sel));
+  const base = noteLabel.filter((r) => !r.media && !/\.is-open/.test(r.sel)).map((r) => r.body).join(';');
+  assert.deepEqual(['grid-column', 'white-space', 'overflow-wrap', 'display', '-webkit-box-orient', '-webkit-line-clamp', 'overflow'].map((p) => decl(base, p)),
+    ['icon / ctl', 'normal', 'anywhere', '-webkit-box', 'vertical', '2', 'hidden'], 'a note clamps to two lines');
+  assert.deepEqual(noteLabel.filter((r) => decl(r.body, 'white-space') === 'nowrap' || decl(r.body, 'text-overflow')).map((r) => r.sel), [],
+    'no one-line rule is left');
+  const opened = noteLabel.filter((r) => !r.media && /\.is-open/.test(r.sel)).map((r) => r.body).join(';');
+  assert.deepEqual(['display', '-webkit-line-clamp', 'overflow'].map((p) => decl(opened, p)), ['block', 'unset', 'visible'], 'an open note is unclamped');
   const bodyOf = (re) => rules.filter((r) => !r.media && re.test(r.sel)).map((r) => r.body).join(';');
   const field = bodyOf(/\.ask-shipcard\.is-small-runs[^,]*\.input/);
   assert.equal(decl(field, 'max-width'), 'none');
@@ -1714,7 +1740,7 @@ test('R-qa-10: one Fix now note with no run: one primary "Add 1 fix run, then ch
     assert.ok(b.matches('button.btn.stopa-main'), 'drawn by renderStopActions');
     assert.deepEqual(reasonAttrs(b), [null, false, null, null], why);
     assert.equal(b.querySelector('svg'), null, 'no pr-create icon: it creates no PR');
-    assert.equal(el.querySelector('.stopa-then')?.textContent, 'Then: the fix run starts; the Verifier checks again.', why);
+    assert.equal(el.querySelector('.stopa-then')?.textContent, 'Then: 1 fix run starts and the Verifier checks again.', why);
     assert.equal(createBtn(el), null, why);
     assert.equal(el.querySelectorAll('.stopa-actions button').length, 1, 'no other button');
     b.focus();
@@ -1725,7 +1751,7 @@ test('R-qa-10: one Fix now note with no run: one primary "Add 1 fix run, then ch
 test('D7: two Fix now notes read "Add 2 fix runs, then check again" with the plural title, count and Then', () => {
   const { el } = srCard(NOTED([FIXED(1), FIXED(2)]));
   assert.deepEqual([stateLine(el), countLine(el).textContent, fixBtn(el)?.textContent, el.querySelector('.stopa-then')?.textContent],
-    ['Your turn: add 2 fix runs', '2 fix runs to add', 'Add 2 fix runs, then check again', 'Then: the fix runs start; the Verifier checks again.']);
+    ['Your turn: add 2 fix runs', '2 fix runs to add', 'Add 2 fix runs, then check again', 'Then: 2 fix runs start and the Verifier checks again.']);
 });
 
 test('s16: a click calls onAddFixRuns once and opens no dialog; in flight it is aria-disabled "Adding the fix runs", focusable and never disabled', async () => {
@@ -1744,19 +1770,20 @@ test('s16: a click calls onAddFixRuns once and opens no dialog; in flight it is 
   setShipDialogOpener(null);
 });
 
-test('R-qa-11: the reply repaints the row to "Fix run 3 added" with a tick and no Change, counts "1 fix run added" and keeps the focus on the main button', async () => {
+test('R-qa-11: the reply repaints the row to "fix run added" with a tick and no Change, counts "1 fix run added" and keeps the focus on the main button', async () => {
   const { el, doc } = srCard(NOTED([FIXED(1)]), { onAddFixRuns: async () => ({ ok: true, smallRuns: NOTED([FIXED(1, 3)]), added: [{ note: 'note-1', index: 3 }] }) });
   blurOnDisable(doc);
   assert.ok(fixBtn(el), 'the ship-fix-runs button');
   fixBtn(el).focus(); fixBtn(el).click(); await tick(); await tick();
   const row = noteRows(el)[0];
-  assert.equal(row.querySelector('.ask-shipcard-ctl .ask-shipcard-by')?.textContent, 'Fix run 3 added');
+  assert.equal(row.querySelector('.ask-shipcard-ctl .ask-shipcard-by')?.textContent, 'fix run added');
+  assert.equal(row.querySelector('.ask-shipcard-ctl .ask-shipcard-by').getAttribute('title'), 'Fix run 3');
   assert.equal(noteChange(el), null, 'Change is gone once the run is added');
   assert.deepEqual(ackButtons(el).map((b) => b.dataset.act).filter((a) => a.startsWith('ship-answer-')), []);
   assert.equal(row.querySelector('[role="group"]'), null);
   assert.equal(row.querySelector('.plan-check-mark.is-wait'), null, 'settled');
   assert.equal(row.querySelector('.plan-check-mark').firstElementChild.outerHTML, icon(doc, 'check', 12).outerHTML);
-  assert.equal(row.outerHTML.includes('Fix run to add'), false, 'neither the tooltip nor the mark\'s name still says it is to add');
+  assert.doesNotMatch(row.outerHTML, /fix run to add|waiting for its fix run/i, 'neither the tooltip nor the mark\'s name still says it is to add');
   assert.equal(countLine(el).textContent, '1 fix run added');
   assert.equal(doc.activeElement, mainBtn(el), `focus is on ${doc.activeElement.outerHTML.slice(0, 120)}`);
 });
@@ -1782,9 +1809,9 @@ test('s16: a reply that added nothing (a repeat) leaves Create PR on', async () 
   assert.deepEqual([createBtn(el)?.getAttribute('aria-disabled'), createBtn(el)?.classList.contains('btn-primary')], [null, true]);
 });
 
-test('s16: a ready card whose latest check holds an added note reads "Fix run 3 added", counts it, and Create PR is on', () => {
+test('s16: a ready card whose latest check holds an added note reads "fix run added", counts it, and Create PR is on', () => {
   const { el } = srCard(NOTED([FIXED(1, 3), ANSWERED(2, 'later')]));
-  assert.equal(noteRows(el)[0].querySelector('.ask-shipcard-by')?.textContent, 'Fix run 3 added');
+  assert.equal(noteRows(el)[0].querySelector('.ask-shipcard-by')?.textContent, 'fix run added');
   assert.equal(noteChange(el, 1), null);
   assert.ok(noteChange(el, 2), 'another note keeps its Change');
   assert.equal(countLine(el).textContent, '1 fix run added');
@@ -1831,7 +1858,7 @@ test('s16: a refused add shows in the error line, keeps the row and the button, 
   assert.equal(el.querySelector('.ask-card-err').textContent, error);
   assert.deepEqual(reasonAttrs(fixBtn(el)), [null, false, null, null]);
   assert.equal(doc.activeElement, fixBtn(el));
-  assert.equal(noteRows(el)[0].querySelector('.ask-shipcard-by').textContent, 'Fix run to add');
+  assert.equal(noteRows(el)[0].querySelector('.ask-shipcard-by').textContent, 'fix run to add');
 });
 
 /** Replaces fetch with `replies` in turn while `fn` runs; → the requests sent. */
@@ -1885,9 +1912,9 @@ const EARLIER = 'Translate the emails';
 const notesHead = (el) => [...el.querySelectorAll('.ask-shipcard-sect-head')].find((n) => n.textContent.trim().startsWith('Verifier notes'));
 /** The shipped card's note rows: every check row that is no PR row and no Not met / Dropped row. */
 const shippedRows = (el) => [...el.querySelectorAll('.plan-check-row')].filter((r) => !r.closest('.ask-shipcard-prs, .ask-shipcard-unmet'));
-/** [text, outcome, the mark's name] of each. */
+/** [text, outcome] of each. */
 const shippedNotes = (el) => shippedRows(el).map((r) => [r.querySelector('.plan-check-label').textContent,
-  r.querySelector('.plan-check-detail')?.textContent ?? null, r.querySelector('.plan-check-mark').getAttribute('aria-label')]);
+  r.querySelector('.plan-check-detail')?.textContent ?? null]);
 const comesBefore = (a, b) => !!(a.compareDocumentPosition(b) & a.ownerDocument.defaultView.Node.DOCUMENT_POSITION_FOLLOWING);
 /** A shipped marked feature: `items` = the latest check's notes, `followUps` = the feature's follow-ups. */
 const SHIPPED = (items, followUps, over = {}) => ({ ...DONE_SR, ...(items ? { findings: { items, checkAt: '2026-11-27T10:00:00.000Z', open: 0 } } : {}),
@@ -1908,11 +1935,13 @@ test('s17 R-qa-13: the shipped card lists the latest notes with their outcomes, 
   const { el } = srCard(SHIPPED(LATEST(), [NOTE_TEXTS[1], EARLIER]), { phase: 'applied' });
   assert.ok(notesHead(el), 'a "Verifier notes" section');
   assert.deepEqual(shippedNotes(el), [
-    [NOTE_TEXTS[0], 'Accepted', 'accepted'],
-    [NOTE_TEXTS[1], 'Follow-up', 'follow-up'],
-    ['the flaky test', 'Fix run 13 added', 'fix run 13 added'],
-    [EARLIER, 'Follow-up', 'follow-up'],
+    [NOTE_TEXTS[0], 'accepted'],
+    [NOTE_TEXTS[1], 'follow-up'],
+    ['the flaky test', 'fix run added'],
+    [EARLIER, 'follow-up'],
   ]);
+  const added = shippedRows(el)[2].querySelector('.plan-check-detail');
+  assert.deepEqual([added.getAttribute('title'), added.getAttribute('aria-description')], ['Fix run 13', 'Fix run 13'], 'D14: the number is in the tooltip');
   assert.equal(notesHead(el).querySelector('.ask-shipcard-sect-count')?.textContent, '4', 'the head counts the rows');
   for (const row of shippedRows(el)) {
     assert.ok(row.closest('.plan-checks.srows.ask-shipcard-grid'), 'on the row grid');
@@ -1933,18 +1962,20 @@ test('s17 D15: the notes section sits after the Effort row and before the PR row
 
 test('s17: the latest check\'s open note reads no outcome and is named "open"', () => {
   const { el } = srCard(SHIPPED([NOTE(1)], null), { phase: 'applied' });
-  assert.deepEqual(shippedNotes(el), [[NOTE_TEXTS[0], null, 'open']]);
+  assert.deepEqual(shippedNotes(el), [[NOTE_TEXTS[0], null]]);
+  assert.match(shippedRows(el)[0].querySelector('.plan-check-mark').getAttribute('aria-label'), /^(?:open|not answered yet)$/);
 });
 
 test('s17 D15: with only earlier follow-ups the section lists them', () => {
   const { el } = srCard(SHIPPED(null, [EARLIER]), { phase: 'applied' });
-  assert.deepEqual(shippedNotes(el), [[EARLIER, 'Follow-up', 'follow-up']]);
+  assert.deepEqual(shippedNotes(el), [[EARLIER, 'follow-up']]);
 });
 
-test('s17 D16: a note listed in the pull request reads its latest outcome and "Follow-up", once', () => {
+test('s17 D16, J8: a note listed in the pull request reads its latest result word and "follow-up", once', () => {
   const { el } = srCard(SHIPPED([NOTE(1, ACKED), FIXED(2, 5)], [...NOTE_TEXTS]), { phase: 'applied' });
-  assert.deepEqual(shippedNotes(el).map(([text, outcome]) => [text, outcome]),
-    [[NOTE_TEXTS[0], 'Accepted · Follow-up'], [NOTE_TEXTS[1], 'Fix run 5 added · Follow-up']]);
+  assert.deepEqual(shippedNotes(el), [[NOTE_TEXTS[0], 'accepted · follow-up'], [NOTE_TEXTS[1], 'fix run added · follow-up']]);
+  const added = shippedRows(el)[1].querySelector('.plan-check-detail');
+  assert.deepEqual([added.getAttribute('title'), added.getAttribute('aria-description')], ['Fix run 5', 'Fix run 5']);
 });
 
 test('s17 D15: no notes and no follow-ups: no section; and none with the flag off', () => {
@@ -1966,12 +1997,12 @@ test('s17 R-sec-2: a note containing <img onerror=…> shows as literal text on 
   assert.equal(countLine(ready.el).textContent, '1 follow-up');
   assert.equal(ready.el.querySelector('img'), null);
   const { el } = srCard(SHIPPED(items, [text, earlier]), { phase: 'applied' });
-  assert.deepEqual(shippedNotes(el).map(([t, outcome]) => [t, outcome]), [[text, 'Follow-up'], [earlier, 'Follow-up']]);
+  assert.deepEqual(shippedNotes(el), [[text, 'follow-up'], [earlier, 'follow-up']]);
   assert.equal(el.querySelector('img'), null);
 });
 
 test('s17 D15: a cut note on the shipped card has Show, which opens to Hide with focus kept on it', async () => {
-  const layout = noteLayout(500);
+  const layout = noteLayout(500, { width: 500 });
   try {
     const { el, doc } = srCard(SHIPPED([NOTE(1, ACKED)], [EARLIER]), { phase: 'applied', prepare: layout.prepare });
     await layout.settle();
@@ -1986,4 +2017,449 @@ test('s17 D15: a cut note on the shipped card has Show, which opens to Hide with
     assert.equal(doc.activeElement, showOf(0));
     assert.equal(moreWord(showOf(1)), 'Show', 'each note on its own');
   } finally { layout.restore(); }
+});
+
+test('J2: the shipped card too draws Show by height: a note cut at its two lines has it, however narrow its text reads', async () => {
+  const layout = noteLayout(60);
+  try {
+    const { el } = srCard(SHIPPED([NOTE(1, ACKED)], []), { phase: 'applied', prepare: layout.prepare });
+    await layout.settle();
+    const show = shippedRows(el)[0].querySelector('.ask-shipcard-ctl button');
+    assert.ok(show, 'cut by height: Show');
+    assert.equal(moreWord(show), 'Show');
+    assert.equal(shippedRows(el)[0].querySelector('.plan-check-label').getAttribute('title'), NOTE_TEXTS[0]);
+  } finally { layout.restore(); }
+});
+
+// ── J1–J7: the Verifier notes say what you decide ────────────────────────────────────────────────────────────────
+/** `n` notes as the server lists them, all unanswered, `answers[i]` answering note i + 1. */
+const MANY = (n, answers = []) => Array.from({ length: n }, (_, i) => {
+  const value = answers[i] || null;
+  return { id: `note-${i + 1}`, text: `note number ${i + 1}`, ack: value === 'accept' ? ACKED : null, answer: value };
+});
+/** A card whose onAnswer is a small server: it stores each answer and replies the new ledger. `refuse(call)` → an error
+ *  text refuses that call and stores nothing. */
+const served = (items, { refuse = () => null, ...options } = {}) => {
+  let now = items;
+  const calls = [];
+  const card = srCard(NOTED(items), { ...options, onAnswer: async (note, value) => {
+    calls.push([note, value]);
+    const error = refuse([note, value]);
+    if (error) return { ok: false, error };
+    now = now.map((i) => (i.id === note ? { ...i, answer: value, ack: value === 'accept' ? ACKED : null } : i));
+    return { ok: true, smallRuns: NOTED(now) };
+  } });
+  return { ...card, calls };
+};
+const settle = async (n = 20) => { for (let i = 0; i < n; i++) await tick(); };
+const notesSect = (el) => el.querySelector('.ask-shipcard-notes')?.closest('.ask-shipcard-sect') ?? null;
+const leadOf = (el) => el.querySelector('.ask-shipcard-sect-lead');
+const acceptAll = (el) => el.querySelector('[data-act="ship-notes-accept-all"]');
+const wordsOf = (el) => noteRows(el).map((r) => r.querySelector('.ask-shipcard-by')?.textContent ?? null);
+const tabStops = (el, n) => VALUES.map((v) => answerBtn(el, n, v)?.getAttribute('tabindex') ?? null);
+const SENTENCE = (what) => `The Verifier left ${what}. Say what happens to each before you ship.`;
+
+test('J1: the notes section starts with "The Verifier left 2 notes. Say what happens to each before you ship." and the count reads "2 left", in both wordings', () => {
+  for (const plain of [false, true]) {
+    const { el } = srCard(NOTED([NOTE(1), NOTE(2)]), { plain, featureId: `feat_lead_${plain}` });
+    const lead = leadOf(el);
+    assert.ok(lead, `plain ${plain}: the sentence`);
+    assert.ok(lead.matches('p'), 'a paragraph');
+    assert.equal(lead.textContent, SENTENCE('2 notes'));
+    assert.equal(el.querySelectorAll('.ask-shipcard-sect-lead').length, 1, 'said once');
+    const sect = notesSect(el);
+    const head = sect.querySelector('.ask-shipcard-sect-head');
+    assert.ok(sect.contains(lead) && !head.contains(lead), 'under the label, in the notes section');
+    assert.ok(head.compareDocumentPosition(lead) & 4, 'after the label');
+    assert.ok(lead.compareDocumentPosition(sect.querySelector('.ask-shipcard-notes')) & 4, 'before the notes');
+    assert.equal(head.querySelector('.ask-shipcard-sect-count').textContent, '2 left');
+  }
+});
+
+test('J1: the sentence counts every note, answered or not, while the count says what is left', () => {
+  const { el } = srCard(NOTED(MANY(3, ['accept'])));
+  assert.equal(leadOf(el)?.textContent, SENTENCE('3 notes'));
+  assert.equal(notesSect(el).querySelector('.ask-shipcard-sect-count').textContent, '2 left');
+  const done = srCard(NOTED(MANY(2, ['accept', 'later']))).el;
+  assert.equal(leadOf(done)?.textContent, SENTENCE('2 notes'));
+  assert.equal(notesSect(done).querySelector('.ask-shipcard-sect-count').textContent, 'all 2 answered');
+});
+
+test('states: 0 notes draws no notes section, sentence or Accept all; 1 note reads "1 note" and has no Accept all', () => {
+  for (const sr of [READY_SR, NOTED([])]) {
+    const none = srCard(sr).el;
+    assert.equal(none.querySelector('.ask-shipcard-notes'), null);
+    assert.equal(leadOf(none), null);
+    assert.equal(acceptAll(none), null);
+    assert.doesNotMatch(none.textContent, /The Verifier left|Accept all/);
+  }
+  const one = srCard(NOTED(MANY(1))).el;
+  assert.equal(leadOf(one)?.textContent, SENTENCE('1 note'));
+  assert.equal(acceptAll(one), null, 'its own "Accept as it is" does the same');
+});
+
+test('J2: a note\'s label carries its whole text as tooltip; Show is there only while the text is cut by height', async () => {
+  const long = 'a note long enough to need more than the two lines the card gives it, '.repeat(4).trim();
+  const layout = noteLayout(60);
+  try {
+    const { el } = srCard(NOTED([{ id: 'note-1', text: long, ack: null, answer: null }]), { prepare: layout.prepare });
+    await layout.settle();
+    const label = noteRows(el)[0].querySelector('.plan-check-label');
+    assert.equal(label.getAttribute('title'), long);
+    assert.equal(label.textContent, long, 'the text is never shortened');
+    assert.ok(moreBtn(el), 'cut: Show');
+    assert.equal(moreWord(moreBtn(el)), 'Show');
+  } finally { layout.restore(); }
+  const fits = noteLayout(40, { width: 900 });
+  try {
+    const { el } = srCard(NOTED([NOTE(1, ACKED)]), { prepare: fits.prepare });
+    await fits.settle();
+    assert.equal(noteRows(el)[0].querySelector('.plan-check-label').getAttribute('title'), NOTE_TEXTS[0]);
+    assert.equal(moreBtn(el), null, 'not cut: no Show');
+  } finally { fits.restore(); }
+});
+
+test('J4, J5, R-ux-3: picking "Fix before shipping" on 2 notes reads "Add 2 fix runs, then check again", both rows "fix run to add", the pick pressed, in both wordings', async () => {
+  for (const plain of [false, true]) {
+    const { el, calls } = served(MANY(2), { plain, featureId: `feat_two_fix_${plain}` });
+    for (const n of [1, 2]) {
+      assert.ok(answerBtn(el, n, 'fix'), `note ${n}: its Fix before shipping`);
+      answerBtn(el, n, 'fix').click();
+      await settle();
+    }
+    const why = `plain ${plain}`;
+    assert.deepEqual(calls, [['note-1', 'fix'], ['note-2', 'fix']], `${why}: a pick saves at once; no run is added by it`);
+    assert.equal(fixBtn(el)?.textContent, 'Add 2 fix runs, then check again', why);
+    assert.deepEqual(wordsOf(el), ['fix run to add', 'fix run to add'], why);
+    for (const n of [1, 2]) assert.deepEqual(pressedOf(el, n), ['false', 'true', 'false'], `${why}: note ${n}`);
+    assert.equal(el.querySelector('.stopa-then')?.textContent, 'Then: 2 fix runs start and the Verifier checks again.', why);
+    assert.equal(createBtn(el), null, why);
+  }
+});
+
+test('J5: the Then line names what the picks will do: the fix runs, and the notes that go into the pull request', () => {
+  const then = (items) => srCard(NOTED(items)).el.querySelector('.stopa-then')?.textContent ?? null;
+  assert.equal(then(MANY(2, ['fix', 'later'])), 'Then: 1 fix run starts and the Verifier checks again; 1 note goes into the pull request.');
+  assert.equal(then(MANY(4, ['fix', 'later', 'fix', 'later'])), 'Then: 2 fix runs start and the Verifier checks again; 2 notes go into the pull request.');
+  assert.equal(then(MANY(2, ['later', 'accept'])), 'Then: the branches are pushed and 3 stacked PRs open. No agents run. 1 follow-up is listed in it.');
+  assert.equal(then(MANY(2, ['later', 'later'])), 'Then: the branches are pushed and 3 stacked PRs open. No agents run. 2 follow-ups are listed in it.');
+  assert.equal(then(MANY(2, ['accept', 'accept'])), 'Then: the branches are pushed and 3 stacked PRs open. No agents run.');
+  assert.equal(then(MANY(2, ['later'])), null, 'no Then while the main is off');
+});
+
+test('J5: changing an answered note\'s pick posts once with the new value; pressing the pressed answer posts nothing', async () => {
+  const { el, calls } = served(MANY(2, ['accept', 'fix']));
+  assert.ok(answerBtn(el, 1, 'accept'), 'an answered note keeps its group');
+  answerBtn(el, 1, 'accept').click(); await settle();
+  answerBtn(el, 2, 'fix').click(); await settle();
+  assert.deepEqual(calls, []);
+  assert.equal(el.querySelector('.ask-card-err').textContent, '');
+  answerBtn(el, 1, 'later').click(); await settle();
+  assert.deepEqual(calls, [['note-1', 'later']]);
+  assert.deepEqual(pressedOf(el, 1), ['false', 'false', 'true']);
+  assert.deepEqual(wordsOf(el), ['follow-up', 'fix run to add']);
+});
+
+test('J5, D7: once a fix run of the check is added, answered rows show their word and a quiet Change; the added one has no Change', () => {
+  const items = [FIXED(1, 3), { id: 'note-2', text: 'second', ack: null, answer: 'later' }, { id: 'note-3', text: 'third', ack: ACKED, answer: 'accept' },
+    { id: 'note-4', text: 'fourth', ack: null, answer: 'fix' }, { id: 'note-5', text: 'fifth', ack: null, answer: null }];
+  for (const plain of [false, true]) {
+    const { el } = srCard(NOTED(items), { plain, featureId: `feat_after_add_${plain}` });
+    const why = `plain ${plain}`;
+    assert.deepEqual(wordsOf(el), ['fix run added', 'follow-up', 'accepted', 'fix run to add', null], why);
+    assert.deepEqual(noteRows(el).map((r) => !!r.querySelector('[role="group"]')), [false, false, false, false, true], why);
+    assert.equal(noteChange(el, 1), null, why);
+    for (const n of [2, 3, 4]) {
+      const change = noteChange(el, n);
+      assert.ok(change, `${why}: note ${n}`);
+      assert.deepEqual([change.textContent, change.className, change.type], ['Change', 'btn btn-sm btn-quiet', 'button'], why);
+      assert.deepEqual([change.getAttribute('aria-label'), change.title, change.getAttribute('aria-description')],
+        [`Change the answer to note ${n}`, 'Opens the choices of this note again', 'Opens the choices of this note again'], why);
+    }
+  }
+});
+
+test('J4, D14, D15: an added fix run reads "fix run added", its number in the tooltips only; each row says its answer once, the mark names the state', () => {
+  for (const plain of [false, true]) {
+    const { el } = srCard(NOTED([FIXED(1, 5), { id: 'note-2', text: 'second', ack: null, answer: 'later' }, { id: 'note-3', text: 'third', ack: ACKED, answer: 'accept' },
+      { id: 'note-4', text: 'fourth', ack: null, answer: 'fix' }, { id: 'note-5', text: 'fifth', ack: null, answer: null }]), { plain, featureId: `feat_added_${plain}` });
+    const why = `plain ${plain}`;
+    const added = noteRows(el)[0].querySelector('.ask-shipcard-by');
+    assert.deepEqual([added?.textContent, added?.getAttribute('title'), added?.getAttribute('aria-description')], ['fix run added', 'Fix run 5', 'Fix run 5'], why);
+    assert.equal(noteRows(el)[0].title, `${NOTE_TEXTS[0]} · fix run added · Fix run 5`, `${why}: the row's tooltip`);
+    assert.doesNotMatch(noteRows(el)[0].textContent, /Fix run 5/, `${why}: the number is never visible text`);
+    assert.deepEqual(noteRows(el).map((r) => r.querySelector('.plan-check-mark').getAttribute('aria-label')),
+      ['answered', 'answered', 'answered', 'waiting for its fix run', 'not answered yet'], why);
+    ['fix run added', 'follow-up', 'accepted', 'fix run to add'].forEach((word, i) => {
+      const row = noteRows(el)[i];
+      assert.equal(row.textContent.toLowerCase().split(word).length - 1, 1, `${why}, ${word}: once as text`);
+      const named = [row, ...row.querySelectorAll('[aria-label]')].map((n) => n.getAttribute('aria-label') || '');
+      assert.deepEqual(named.filter((n) => n.toLowerCase().includes(word)), [], `${why}, ${word}: in no accessible name`);
+    });
+  }
+});
+
+test('J6, R-qa-10: "Accept all {k}" sits quietly beside the count while more than one note is unanswered', () => {
+  const { el } = srCard(NOTED(MANY(3)));
+  const b = acceptAll(el);
+  assert.ok(b, 'the Accept all button');
+  assert.deepEqual([b.textContent, b.className, b.type, b.title], ['Accept all 3', 'btn btn-sm btn-quiet', 'button', 'Sets every note without an answer to Accept as it is']);
+  const head = notesSect(el).querySelector('.ask-shipcard-sect-head');
+  assert.ok(head.contains(b), 'in the section head');
+  assert.ok(b.compareDocumentPosition(head.querySelector('.ask-shipcard-sect-count')) & 4, 'before the count');
+  assert.equal(acceptAll(srCard(NOTED(MANY(5, ['fix', 'later']))).el)?.textContent, 'Accept all 3', 'only the unanswered ones are counted');
+  for (const items of [MANY(1), MANY(3, ['fix', 'later']), MANY(2, ['accept', 'accept']), MANY(3, ['fix', 'fix', 'fix'])]) {
+    assert.equal(acceptAll(srCard(NOTED(items)).el), null, JSON.stringify(items.map((i) => i.answer)));
+  }
+});
+
+test('J6: Accept all posts accept for exactly the unanswered notes, one at a time, never for an answered or fix-pending one', async () => {
+  const items = MANY(5, ['fix', null, 'later']);
+  const waiting = []; const calls = [];
+  let now = items;
+  const { el, doc } = srCard(NOTED(items), { onAnswer: (note, value) => { calls.push([note, value]); return new Promise((r) => waiting.push(() => {
+    now = now.map((i) => (i.id === note ? { ...i, answer: value, ack: ACKED } : i));
+    r({ ok: true, smallRuns: NOTED(now) });
+  })); } });
+  blurOnDisable(doc);
+  assert.equal(acceptAll(el)?.textContent, 'Accept all 3');
+  acceptAll(el).focus(); acceptAll(el).click(); await tick();
+  assert.deepEqual(calls, [['note-2', 'accept']], 'one request at a time');
+  assert.equal(acceptAll(el)?.getAttribute('aria-disabled'), 'true', 'busy while it runs');
+  assert.equal(acceptAll(el).hasAttribute('disabled'), false);
+  acceptAll(el).click(); await tick();
+  assert.equal(calls.length, 1, 'a second click sends nothing');
+  for (let i = 0; i < 3; i++) { assert.equal(waiting.length, 1, `request ${i + 1} waits alone`); waiting.shift()(); await settle(); }
+  assert.deepEqual(calls, [['note-2', 'accept'], ['note-4', 'accept'], ['note-5', 'accept']]);
+  assert.deepEqual(wordsOf(el), ['fix run to add', 'accepted', 'follow-up', 'accepted', 'accepted']);
+  assert.equal(acceptAll(el), null);
+  assert.equal(el.querySelector('.ask-card-err').textContent, '');
+  const first = noteRows(el)[0];
+  assert.ok(first.querySelector('[role="group"]')?.contains(doc.activeElement), `the focus goes to the first row's group, not ${doc.activeElement.outerHTML.slice(0, 100)}`);
+});
+
+test('J6: with 7 notes "Accept all 7" sends 7 accepts', async () => {
+  const { el, calls } = served(MANY(7));
+  assert.equal(acceptAll(el)?.textContent, 'Accept all 7');
+  acceptAll(el).click(); await settle(60);
+  assert.deepEqual(calls, MANY(7).map((i) => [i.id, 'accept']));
+  assert.deepEqual(wordsOf(el), Array(7).fill('accepted'));
+  assert.equal(createBtn(el).hasAttribute('aria-disabled'), false);
+});
+
+test('J6: the first refusal stops the rest, shows in the error line, and the focus stays on Accept all', async () => {
+  const error = 'the Verifier checked again: read its notes, then answer';
+  const { el, doc, calls } = served(MANY(4), { refuse: ([note]) => (note === 'note-2' ? error : null) });
+  blurOnDisable(doc);
+  assert.ok(acceptAll(el), 'the Accept all button');
+  acceptAll(el).focus(); acceptAll(el).click(); await settle();
+  assert.deepEqual(calls, [['note-1', 'accept'], ['note-2', 'accept']]);
+  assert.equal(el.querySelector('.ask-card-err').textContent, error);
+  assert.deepEqual(wordsOf(el), ['accepted', null, null, null], 'the refused one is unchanged');
+  assert.equal(acceptAll(el)?.textContent, 'Accept all 3');
+  assert.equal(acceptAll(el).hasAttribute('aria-disabled'), false);
+  assert.equal(doc.activeElement, acceptAll(el));
+});
+
+test('J6: a refusal that leaves one note unanswered hides Accept all and focuses that note\'s group', async () => {
+  const { el, doc, calls } = served(MANY(2), { refuse: ([note]) => (note === 'note-2' ? 'no' : null) });
+  blurOnDisable(doc);
+  assert.ok(acceptAll(el), 'the Accept all button');
+  acceptAll(el).focus(); acceptAll(el).click(); await settle();
+  assert.equal(calls.length, 2);
+  assert.equal(el.querySelector('.ask-card-err').textContent, 'no');
+  assert.equal(acceptAll(el), null);
+  assert.ok(answerGroup(el, 2).contains(doc.activeElement), `focus on ${doc.activeElement.outerHTML.slice(0, 100)}`);
+});
+
+test('J6: a note answered elsewhere while Accept all runs is skipped', async () => {
+  const calls = [];
+  const { el } = srCard(NOTED(MANY(3)), { onAnswer: async (note, value) => {
+    calls.push([note, value]);
+    // The first reply already holds note 2 on Later, answered from another screen.
+    return { ok: true, smallRuns: NOTED(MANY(3, ['accept', 'later', note === 'note-3' ? 'accept' : null])) };
+  } });
+  assert.ok(acceptAll(el), 'the Accept all button');
+  acceptAll(el).click(); await settle();
+  assert.deepEqual(calls, [['note-1', 'accept'], ['note-3', 'accept']]);
+});
+
+test('J6, D7: Accept all posts each accept only-if-unanswered, skips a note the server says is answered, and keeps its click-time count', async () => {
+  const calls = []; const labels = [];
+  let el = null;
+  const card = srCard(NOTED(MANY(3)), { onAnswer: async (note, value, opts) => {
+    calls.push([note, value, opts]);
+    labels.push(acceptAll(el)?.textContent);
+    // Note 2 was put on Later in another tab after this card last heard: the server refuses the accept.
+    if (note === 'note-2') return { ok: false, code: 'ANSWERED', error: 'this note already has an answer' };
+    // This card has not heard of note 2's Later: the reply to note 1 still shows it unanswered.
+    return { ok: true, smallRuns: NOTED(MANY(3, note === 'note-1' ? ['accept'] : ['accept', 'later', 'accept'])) };
+  } });
+  el = card.el;
+  acceptAll(el).click(); await settle();
+  assert.deepEqual(calls.map(([n, v, o]) => [n, v, o?.onlyIfUnanswered]), [['note-1', 'accept', true], ['note-2', 'accept', true], ['note-3', 'accept', true]]);
+  assert.deepEqual(labels, ['Accept all 3', 'Accept all 3', 'Accept all 3'], 'the label keeps the count of the click');
+  assert.equal(el.querySelector('.ask-card-err').textContent, '', 'a skipped note is not an error');
+});
+
+test('J6, D7: Accept all sends the notes that were unanswered at the click, not one that arrives while it runs', async () => {
+  const calls = [];
+  const { el } = srCard(NOTED(MANY(2)), { onAnswer: async (note, value) => {
+    calls.push([note, value]);
+    return { ok: true, smallRuns: NOTED(MANY(3, ['accept', calls.length > 1 ? 'accept' : null])) };
+  } });
+  assert.ok(acceptAll(el), 'the Accept all button');
+  acceptAll(el).click(); await settle();
+  assert.deepEqual(calls, [['note-1', 'accept'], ['note-2', 'accept']]);
+  assert.deepEqual(wordsOf(el), ['accepted', 'accepted', null]);
+});
+
+test('J7, R-qa-8, R-qa-9: only one button per group is in the Tab order: the pressed one, else the first', () => {
+  const { el } = srCard(NOTED(MANY(4, [null, 'fix', 'later', 'accept'])));
+  assert.deepEqual([1, 2, 3, 4].map((n) => tabStops(el, n)),
+    [['0', '-1', '-1'], ['-1', '0', '-1'], ['-1', '-1', '0'], ['0', '-1', '-1']]);
+});
+
+test('J7, R-qa-9: the four arrow keys, Home and End move the focus inside the row\'s group, wrap, and post nothing', async () => {
+  const { el, doc, calls } = served(MANY(2));
+  assert.ok(answerBtn(el, 1), 'the group');
+  answerBtn(el, 1).focus();
+  for (const [name, value] of [['ArrowRight', 'fix'], ['ArrowRight', 'later'], ['ArrowRight', 'accept'], ['ArrowLeft', 'later'], ['Home', 'accept'], ['End', 'later'],
+    ['ArrowLeft', 'fix'], ['ArrowDown', 'later'], ['ArrowDown', 'accept'], ['ArrowUp', 'later'], ['ArrowUp', 'fix']]) {
+    key(doc.activeElement, name);
+    assert.equal(doc.activeElement, answerBtn(el, 1, value), `${name} → ${value} (on ${doc.activeElement.dataset?.act || doc.activeElement.tagName})`);
+    assert.equal(tabStops(el, 1).filter((t) => t === '0').length, 1, `${name}: one Tab stop in the group`);
+    assert.deepEqual(tabStops(el, 2), ['0', '-1', '-1'], `${name}: the other group is untouched`);
+  }
+  // From the other row's group, the arrows stay in it.
+  answerBtn(el, 2, 'later').focus();
+  key(doc.activeElement, 'ArrowRight');
+  assert.equal(doc.activeElement, answerBtn(el, 2, 'accept'));
+  await settle();
+  assert.deepEqual(calls, []);
+});
+
+test('J7: Escape on a group that is always drawn changes nothing', async () => {
+  const { el, doc, calls } = served(MANY(2, ['later']));
+  assert.ok(answerBtn(el, 1, 'later'), 'an answered note keeps its group');
+  answerBtn(el, 1, 'later').focus();
+  key(doc.activeElement, 'Escape'); await settle();
+  assert.equal(doc.activeElement, answerBtn(el, 1, 'later'));
+  assert.deepEqual(pressedOf(el, 1), ['false', 'false', 'true']);
+  assert.equal(noteChange(el, 1), null);
+  answerBtn(el, 2).focus();
+  key(doc.activeElement, 'Escape'); await settle();
+  assert.equal(doc.activeElement, answerBtn(el, 2));
+  assert.deepEqual(calls, []);
+});
+
+test('states: while a pick saves, its row is busy and its buttons are aria-disabled, never disabled', async () => {
+  const d = deferred();
+  const { el } = srCard(NOTED(MANY(2, ['accept'])), { onAnswer: () => d.p });
+  assert.ok(answerBtn(el, 1, 'later'), 'an answered note keeps its group');
+  answerBtn(el, 1, 'later').click(); await tick();
+  assert.equal(noteRows(el)[0].getAttribute('aria-busy'), 'true');
+  for (const v of VALUES) assert.deepEqual([answerBtn(el, 1, v).getAttribute('aria-disabled'), answerBtn(el, 1, v).hasAttribute('disabled')], ['true', false], v);
+  d.resolve({ ok: false, error: 'no' }); await settle();
+  assert.deepEqual(pressedOf(el, 1), ['true', 'false', 'false'], 'a refusal leaves the pick as the server sent it');
+});
+
+test('states: a new check of the Verifier draws every group with nothing pressed', async () => {
+  const fresh = NOTED(MANY(2), {});
+  fresh.findings = { ...fresh.findings, checkAt: '2026-11-28T10:00:00.000Z' };
+  const { el } = srCard(NOTED(MANY(2, ['accept'])), { onAnswer: async () => ({ ok: true, smallRuns: fresh }) });
+  assert.deepEqual(pressedOf(el, 1), ['true', 'false', 'false'], 'before: the pick of the old check');
+  answerBtn(el, 2).click(); await settle();
+  for (const n of [1, 2]) assert.deepEqual(pressedOf(el, n), ['false', 'false', 'false'], `note ${n}`);
+  assert.deepEqual(wordsOf(el), [null, null]);
+  assert.equal(acceptAll(el)?.textContent, 'Accept all 2');
+});
+
+test('R-arch-6, D1: the Ship card takes every answer word from note-answers.mjs and writes none itself', () => {
+  const src = readFileSync(new URL('../ui/public/shape/ship-card.mjs', import.meta.url), 'utf8');
+  assert.ok(src.includes('noteResultWord('), 'ship-card.mjs calls noteResultWord');
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/ .*$/gm, '');
+  for (const word of ['Accept as it is', 'Fix before shipping', 'Follow up later']) assert.equal(code.includes(word), false, word);
+  for (const word of ['accepted', 'fix run to add', 'fix run added', 'follow-up']) {
+    assert.doesNotMatch(code, new RegExp(`(['"\`])${word}\\1`), word);
+  }
+});
+
+// ── J2, J4, J7: the notes' CSS ───────────────────────────────────────────────────────────────────────────────────
+const at520 = (r) => /@container ask-shipcard \(max-width:\s*520px\)/.test(r.media);
+const bodiesOf = (rules) => rules.map((r) => r.body).join(';');
+test('J7: wide, a note\'s pick takes its own line under the text, side by side, and the text keeps every track up to the control cell', () => {
+  const rows = shipRules().filter((r) => !r.media && /\.plan-check-row\.is-note/.test(r.sel) && decl(r.body, 'grid-template-columns'));
+  assert.ok(rows.length > 0, 'the note row\'s template');
+  for (const r of rows) assert.doesNotMatch(decl(r.body, 'grid-template-columns'), /\[pick\]/, `no pick track beside the text: ${r.sel}`);
+  const pick = shipRules().filter((r) => !r.media && selectors(r).some((x) => /\.ask-shipcard-pick$/.test(x)));
+  assert.deepEqual([decl(bodiesOf(pick), 'grid-column'), decl(bodiesOf(pick), 'justify-self')], ['icon / end', 'start']);
+});
+
+test('J7, R-qa-13: at 520px or less the pick spans its own line, and Show and the word end the text line', () => {
+  const rules = shipRules();
+  const pick = rules.filter((r) => at520(r) && selectors(r).some((x) => /\.ask-shipcard-pick$/.test(x)));
+  assert.match(decl(bodiesOf(pick), 'grid-column'), /^icon\s*\/\s*end$/);
+  const ctl = rules.filter((r) => at520(r) && selectors(r).some((x) => /\.is-note[^,]*>\s*\.ask-shipcard-ctl$/.test(x)) && decl(r.body, 'grid-column'));
+  assert.ok(ctl.length > 0, 'the narrow note control cell');
+  assert.deepEqual([decl(bodiesOf(ctl), 'grid-column'), decl(bodiesOf(ctl), 'justify-self')], ['ctl', 'end']);
+});
+
+test('J7, D9, R-qa-13: at 520px or less the three options stack in one full-width column, each label on one line', () => {
+  const rules = shipRules().filter(at520);
+  const of = (re) => bodiesOf(rules.filter((r) => selectors(r).some((x) => re.test(x))));
+  const seg = of(/\.ask-shipcard-pick(?![-\w])[^,]*\.seg$/);
+  assert.deepEqual(['display', 'flex-direction', 'width'].map((p) => decl(seg, p)), ['flex', 'column', '100%']);
+  const button = of(/\.ask-shipcard-pick(?![-\w])[^,]*\.seg button$/);
+  assert.deepEqual(['width', 'white-space', 'justify-content', 'padding'].map((p) => decl(button, p)), ['100%', 'nowrap', 'flex-start', '0 8px']);
+});
+
+test('J7, R-arch-9: no .seg button rule of the card declares a height, so every option stays at the shared 28px', () => {
+  const rules = shipCss();
+  assert.ok(rules.some((r) => selectors(r).some((x) => /\.ask-shipcard-pick(?![-\w])[^,]*\.seg\b[^,]*\bbutton\b/.test(x))), 'the pick\'s button rules');
+  const sized = rules.filter((r) => selectors(r).some((x) => /\.seg\b[^,]*\bbutton\b/.test(x)) && (decl(r.body, 'height') || decl(r.body, 'min-height')));
+  assert.deepEqual(sized.map((r) => r.sel), []);
+});
+
+test('J7, D9: the mark and gap pickers\' narrow padding and the 300px note wrap are byte-unchanged', () => {
+  const lines = readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8').split('\n');
+  for (const line of [
+    '  .ask-shipcard.is-small-runs .ask-shipcard-ctl .seg button{padding:0 8px;}',
+    '  .ask-shipcard.is-small-runs .ask-shipcard-ctl .seg button{padding:0 5px;}',
+    '  .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note > .ask-shipcard-ctl{flex-wrap:wrap;}',
+  ]) assert.ok(lines.includes(line), line);
+});
+
+test('J6, D13: the section head wraps, so Accept all never pushes the count out of a narrow card', () => {
+  const head = shipRules().filter((r) => selectors(r).some((x) => /\.ask-shipcard-sect-head$/.test(x)));
+  assert.equal(decl(bodiesOf(head), 'flex-wrap'), 'wrap');
+});
+
+test('J4, R-qa-14, D15: a pressed answer gets the 1px inset --ink-3 ring and a hovered one --hover-on-field, scoped to the notes\' pick cell', () => {
+  const rules = shipRules().filter((r) => selectors(r).some((x) => /\.ask-shipcard-pick(?![-\w])/.test(x)));
+  const pressed = rules.filter((r) => selectors(r).some((x) => /button\[aria-pressed="true"\]$/.test(x)));
+  assert.equal(decl(bodiesOf(pressed), 'box-shadow'), 'inset 0 0 0 1px var(--ink-3)');
+  const hover = rules.filter((r) => selectors(r).some((x) => /button:hover:not\(\[aria-pressed="true"\]\)$/.test(x)));
+  assert.equal(decl(bodiesOf(hover), 'background') || decl(bodiesOf(hover), 'background-color'), 'var(--hover-on-field)');
+  const scope = '.ask-shipcard.is-small-runs .ask-shipcard-pick .seg button';
+  assert.deepEqual([...pressed, ...hover].flatMap(selectors).filter((x) => !x.startsWith(scope)), [], 'both scoped to the flag\'s pick cell');
+  // No ring or hover reaches a .seg outside the pick cell.
+  const stray = shipRules().filter((r) => /\.seg\b/.test(r.sel) && (decl(r.body, 'box-shadow') || /:hover/.test(r.sel)) && !/\.ask-shipcard-pick/.test(r.sel));
+  assert.deepEqual(stray.map((r) => r.sel), []);
+});
+
+test('J1, D11: the sentence under the label is styled with the app\'s tokens', () => {
+  const lead = shipRules().filter((r) => !r.media && /\.ask-shipcard-sect-lead(?![-\w])/.test(r.sel));
+  assert.ok(lead.length > 0, 'a rule for .ask-shipcard-sect-lead');
+  assert.match(decl(bodiesOf(lead), 'color'), /^var\(--ink-2\)$/);
+  assert.equal(decl(bodiesOf(lead), 'font-size'), '13px');
+});
+
+test('R-arch-9: the shared .seg rules are unchanged', () => {
+  const lines = readFileSync(new URL('../ui/public/settings/info-tooltips.css', import.meta.url), 'utf8').split('\n');
+  for (const line of [
+    '.seg{display:inline-flex;background:var(--field);border-radius:var(--r-sm);padding:2px;gap:2px;}',
+    '.seg button.on,.seg button[aria-pressed="true"],.seg button[aria-checked="true"]{background:var(--surface);color:var(--ink);}',
+    '.seg button:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}',
+  ]) assert.ok(lines.includes(line), line);
 });

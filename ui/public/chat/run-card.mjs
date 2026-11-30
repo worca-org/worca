@@ -1237,7 +1237,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     const card = renderShipCard(doc, { phase, featureId: feature.id, title: feature.title, runs: feature.total, result: ship.result || null,
       smallRuns: ship.smallRuns, shipMode: ship.mode || null, plain: stopPlain(), prUnknown }, { countShown: true, titleShown: true, onConfirm: (id, mark, reason) => confirmRequirement(feature.id, id, mark, reason),
         onAcknowledge: (note) => acknowledgeNote(feature.id, ship.smallRuns?.findings?.checkAt, note),
-        onAnswer: (note, answer) => answerNote(feature.id, ship.smallRuns?.findings?.checkAt, note, answer),
+        onAnswer: (note, answer, opts) => answerNote(feature.id, ship.smallRuns?.findings?.checkAt, note, answer, opts),
         onAddFixRuns: () => addFixRunsOf(feature) });
     card.dataset.needsGit = '';   // shipping opens pull requests: hidden while git is missing (git-gate.mjs)
     shipEl.replaceChildren(card);

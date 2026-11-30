@@ -1707,11 +1707,11 @@ test('R-sec-1: addNoteFixRuns refuses an unknown feature, a stale check, an unkn
   assert.deepEqual(CORE.addNoteFixRuns('feat_nope', { checkAt: w.checks()[0].at, notes: ['note-1'] }), { ok: false, status: 404, error: 'unknown feature' });
   refused(w, ['note-1'], { checkAt: '2025-01-01T00:00:00.000Z' }, { status: 409, code: 'STALE', error: ANSWER_STALE });
   refused(w, ['note-1', 'note-9'], {}, { status: 400, code: 'UNKNOWN_NOTE', error: 'note-9 is not a note of this check' });
-  refused(w, ['note-1', 'note-2'], {}, { status: 409, code: 'NOT_FIX', error: 'note 2 is not set to Fix now' });
+  refused(w, ['note-1', 'note-2'], {}, { status: 409, code: 'NOT_FIX', error: 'note 2 is not set to Fix before shipping' });
   answerNote(w, 'note-2', 'later');
-  refused(w, ['note-2'], {}, { status: 409, code: 'NOT_FIX', error: 'note 2 is not set to Fix now' });
+  refused(w, ['note-2'], {}, { status: 409, code: 'NOT_FIX', error: 'note 2 is not set to Fix before shipping' });
   answerNote(w, 'note-2', 'accept');
-  refused(w, ['note-2'], {}, { status: 409, code: 'NOT_FIX', error: 'note 2 is not set to Fix now' });
+  refused(w, ['note-2'], {}, { status: 409, code: 'NOT_FIX', error: 'note 2 is not set to Fix before shipping' });
   const clean = await notedWorld();
   refused(clean, ['note-1'], {}, { status: 409, code: 'NO_FINDINGS', error: NO_ANSWERABLE });
   const running = world();

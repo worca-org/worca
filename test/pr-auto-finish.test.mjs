@@ -642,7 +642,7 @@ test('one: a 409 FINDINGS_UNACKNOWLEDGED ship answer is held with reason finding
 });
 
 // ── Slice 15 (R-arch-4): with the small-runs flag on, the notes hold names each waiting note by its position ──────
-const ANSWER_HELD = (which) => `The feature's pull request waits for your answer to the Verifier's ${which} (Accept, Fix now or Later). It opens once you answer, or ship it from the Ship card.`;
+const ANSWER_HELD = (which) => `The feature's pull request waits for your answer to the Verifier's ${which} (Accept as it is, Fix before shipping or Follow up later). It opens once you answer, or ship it from the Ship card.`;
 const NOTE_IDS = ['note-1', 'note-2', 'note-3'];
 /** An unmarked-feature world whose view lists three notes, with the finisher's small-runs flag `on`. */
 function answerWorld({ on = true } = {}) {

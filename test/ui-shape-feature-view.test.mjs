@@ -735,7 +735,8 @@ test('s16: "Add 1 fix run, then check again" on the feature page posts the pendi
     button.click();
     await flush(); await flush(); await flush();
     assert.deepEqual(sent, [['/api/shape/features/f_add/note-fix-runs', 'POST', { checkAt, notes: ['note-1'] }]]);
-    assert.equal(q(el, '.ask-shipcard-notes .ask-shipcard-by').textContent, 'Fix run 4 added');
+    assert.equal(q(el, '.ask-shipcard-notes .ask-shipcard-by').textContent, 'fix run added');
+    assert.equal(q(el, '.ask-shipcard-notes .ask-shipcard-by').getAttribute('title'), 'Fix run 4');
     const main = q(el, '.stopa-actions .stopa-main');
     assert.deepEqual([main.getAttribute('aria-disabled'), main.getAttribute('title'), main.getAttribute('aria-description')],
       ['true', 'The fix runs are being built', 'The fix runs are being built']);
@@ -907,7 +908,7 @@ test('s17: the Decisions tab lists one row per answered note, read from history,
   const host = paintTab(s4Feature({ history: buildFeatureHistory({ notes: noteAnswerHistory(verify, { accept: true }) }),
     log: buildDecisionLog({ verify, noteAnswers: true }) }));
   const rows = itemsOf(sectionOf(host, 'you')).slice(1);
-  assert.deepEqual(rows.map(sentenceOf), ['Note 1 → Accepted', 'Note 2 → Follow-up']);
+  assert.deepEqual(rows.map(sentenceOf), ['Verifier note 1: accepted', 'Verifier note 2: follow-up']);
   assert.deepEqual(rows.map(runOf), ['the whole feature', 'the whole feature']);
   assert.doesNotMatch(host.textContent, /Verified:|decided by you/, 'the check\'s receipt is a log line');
 });

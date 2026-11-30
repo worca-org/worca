@@ -16,8 +16,9 @@ async function row(counts) {
   return technical;
 }
 
-/** A Ship stop without `fixAdded`: slice 16 pins `fixToAdd` on the stop; the added count is read from shipCounts. */
-const stopped = ({ fixAdded, ...s }) => s;
+/** A Ship stop without `fixAdded` and `followUps`: slice 16 pins `fixToAdd` on the stop; the added count is read from
+ *  shipCounts, and the J5 tests below pin `followUps`. */
+const stopped = ({ fixAdded, followUps, ...s }) => s;
 
 test('shipStop: the Ship step as a stop-shaped input, with the one create option', async () => {
   const { shipStop } = await load();
@@ -193,7 +194,7 @@ const fixRow = (a, over = {}) => ({
   title: `Your turn: add ${a === 1 ? '1 fix run' : `${a} fix runs`}`,
   body: null,
   main: { label: `Add ${a === 1 ? '1 fix run' : `${a} fix runs`}, then check again`, value: 'fix-runs' },
-  then: a === 1 ? 'the fix run starts; the Verifier checks again.' : 'the fix runs start; the Verifier checks again.',
+  then: a === 1 ? '1 fix run starts and the Verifier checks again.' : `${a} fix runs start and the Verifier checks again.`,
   other: null,
   offReason: null,
   summary: { label: `Add ${a === 1 ? '1 fix run' : `${a} fix runs`}, then check again`, value: 'fix-runs' },
@@ -230,4 +231,40 @@ test('shipCounts: a Fix now note with no run counts as a fix run to add, not as 
   assert.deepEqual(shipCounts({ confirmed: [], findings: { items, open: 2 }, newPrs: 3 }), { marks: 0, notes: 1, fixToAdd: 1, fixAdded: 1, prs: 3 });
   assert.deepEqual(shipCounts({ confirmed: [], findings: { items: [item(1, 'fix', { run: 7 })], open: 0 }, newPrs: 1 }),
     { marks: 0, notes: 0, fixToAdd: 0, fixAdded: 1, prs: 1 });
+});
+
+// ── J5 (D10): the Then line names what the current picks will do ─────────────────────────────────────────────────
+test('J5, D10: shipStop carries the follow-ups; a bad count is 0', async () => {
+  const { shipStop } = await load();
+  assert.equal(shipStop({ followUps: 2, prs: 3 }).followUps, 2);
+  for (const bad of [-1, 1.5, '2', null, undefined, Number.NaN]) assert.equal(shipStop({ followUps: bad }).followUps, 0, String(bad));
+});
+
+test('J5, D10: Then names 2 fix runs and 1 follow-up, in both wordings; the title and main are unchanged', async () => {
+  assert.deepEqual(await row({ marks: 0, notes: 0, fixToAdd: 2, followUps: 1, prs: 3 }),
+    fixRow(2, { then: '2 fix runs start and the Verifier checks again; 1 note goes into the pull request.' }));
+});
+
+test('J5, D10: 1 fix run and 2 follow-ups read the singular and the plural', async () => {
+  assert.deepEqual(await row({ marks: 0, notes: 0, fixToAdd: 1, followUps: 2, prs: 1 }),
+    fixRow(1, { then: '1 fix run starts and the Verifier checks again; 2 notes go into the pull request.' }));
+});
+
+test('J5, D10: Create Then adds the follow-up count only when it is more than 0, for one PR and for several', async () => {
+  const one = 'the branch is pushed and one PR opens. No agents run.';
+  const three = 'the branches are pushed and 3 stacked PRs open. No agents run.';
+  for (const [counts, then] of [
+    [{ prs: 1, followUps: 0 }, one], [{ prs: 3 }, three],
+    [{ prs: 1, followUps: 1 }, `${one} 1 follow-up is listed in it.`],
+    [{ prs: 1, followUps: 2 }, `${one} 2 follow-ups are listed in it.`],
+    [{ prs: 3, followUps: 2 }, `${three} 2 follow-ups are listed in it.`],
+  ]) assert.equal((await row(counts)).then, then, JSON.stringify(counts));
+});
+
+test('J5, D10: no Then while the main is off, whatever the picks', async () => {
+  for (const counts of [{ marks: 1, fixToAdd: 2, followUps: 1 }, { notes: 1, fixToAdd: 1, followUps: 2 }, { notes: 2, followUps: 1 }, { marks: 1, followUps: 1 }]) {
+    const r = await row(counts);
+    assert.equal(r.then, null, JSON.stringify(counts));
+    assert.ok(r.offReason, JSON.stringify(counts));
+  }
 });

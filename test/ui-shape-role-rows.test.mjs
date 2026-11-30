@@ -307,13 +307,25 @@ test('s13 CSS: the Requirements tab rows share the Ship grid\'s rules, as a seco
   assert.deepEqual(shapeRules().filter((r) => /:is\([^)]*\.ask-shipcard[^)]*\.shape-feature-reqs|:is\([^)]*\.shape-feature-reqs[^)]*\.ask-shipcard/.test(r.sel)).map((r) => r.sel), []);
 });
 
-test('s13 CSS (R-qa-13): the Ship card\'s note rules, the .is-note label and the 520px note controls, are byte-unchanged', () => {
+// The .is-note label (two lines, J2) and the narrow note control cell and pick (J7) changed on purpose: their new rules
+// are pinned here, declaration for declaration. The control cell rule every other row shares stays byte for byte.
+test('s13 CSS (R-qa-13): the Ship card\'s note rules, the .is-note label and the 520px note cells, are pinned; the shared control cell rule is byte-unchanged', () => {
   const raw = readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8').split('\n');
   for (const line of [
-    '.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note > .plan-check-label{grid-column:icon / ctl;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
-    '  .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note > .ask-shipcard-ctl{grid-column:icon / end;}',
     '  .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .ask-shipcard-ctl{grid-column:text / end;justify-self:start;margin-block:0;}',
   ]) assert.ok(raw.includes(line), line);
+  const declsOf = (sel, narrow) => shapeRules()
+    .filter((r) => (narrow ? /@container ask-shipcard \(max-width:\s*520px\)/.test(r.media || '') : !r.media) && selectorsOf(r).includes(sel))
+    .flatMap((r) => r.body.split(';').map((d) => d.trim().replace(/\s*:\s*/, ':')).filter(Boolean)).sort();
+  const NOTE = `${SHIP_ROW}.is-note`;
+  for (const [sel, narrow, want] of [
+    [`${NOTE} > .plan-check-label`, false, ['grid-column:icon / ctl', 'white-space:normal', 'overflow-wrap:anywhere', 'display:-webkit-box',
+      '-webkit-box-orient:vertical', '-webkit-line-clamp:2', 'overflow:hidden']],
+    [`${NOTE}.is-open > .plan-check-label`, false, ['display:block', '-webkit-line-clamp:unset', 'overflow:visible']],
+    [`${NOTE} > .ask-shipcard-ctl`, true, ['grid-column:ctl', 'justify-self:end']],
+  ]) assert.deepEqual(declsOf(sel, narrow), [...want].sort(), `${narrow ? '520px ' : ''}${sel}`);
+  const pick = shapeRules().filter((r) => /@container ask-shipcard \(max-width:\s*520px\)/.test(r.media || '') && selectorsOf(r).some((x) => /\.ask-shipcard-pick$/.test(x)));
+  assert.equal(declOf(pick.map((r) => r.body).join(';'), 'grid-column'), 'icon / end', 'the 520px pick line');
 });
 
 test('s13 CSS: the tab\'s note sits in the control column on one line, and drops under the text at 420px', () => {
