@@ -2,7 +2,7 @@
 name: ask-panel-popover-under-modal
 description: Before re-hosting an Ask panel form (run proposal card, any card with @ or chip popovers) inside a body-level modal, or before writing an Escape exemption for o
 paths: ui/public/ask-panel.mjs, ui/public/feature-pull/modal.mjs
-updated: 2026-11-30T21:56:09.907Z
+updated: 2026-11-30T23:10:12.831Z
 author: Denislav Prinov
 ---
 
@@ -28,3 +28,14 @@ the chats overlay (below 1100 px) or the moments card is open. The team note lin
   2. Press Escape inside the modal.
   3. Assert the modal closed and the overlay is still open.
 - `onDocKeydown` never touches `location.hash`, and `makePanel` has no router, so a "hash unchanged" assertion there pins nothing.
+
+**Trap: a popover re-hosted INSIDE the modal has no Escape at all** (plan v2 assumed "it closes on its own Escape";
+round-2 QA blocked on it, 2026-12-01).
+- `onPopKeydown` (~:2834) handles only arrows, Home/End, Enter/Space; the `@` picker relies on `onDocKeydown` for
+  Escape (comment ~:6208). Under the modal `ownsKey` returns false (`modalUp()`), so Escape reaches `guardModal`'s
+  bubble listener: "Discard changes?" (typing `@` already touched the form) or a closed sheet.
+- Fix: one `ownsKey` arm before the `!st.open` / `modalUp()` / `[inert]` checks for an open `st.popover` whose trigger
+  is inside the modal; `onDocKeydown`'s `preventDefault` then makes the guard stand down (`modal-guard.mjs:87-93`
+  returns on `defaultPrevented`). Mutant: drop the arm; kill row: Escape in the `@` picker closes only it.
+- `onDocPointerdown` (~:2809) exempts `.viewer-modal`, so a press elsewhere inside the modal does not close such a
+  popover either: drop that exemption for it.
