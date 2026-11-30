@@ -321,14 +321,27 @@ export function renderCareStart(doc, pq, deps = {}) {
   const whyText = () => (story && start.sizing === true ? SIZING_AGAIN
     : startWhySentence({ size: start.size, requirements: facts.requirements, position: sel }));
   const storyFold = story ? renderStoryFold(doc, story, { edit: { pipelineId, seen: pq.version } }) : null;
+  // The Story not ready line is a polite live region too: it is connected empty and written only once the card is on
+  // the page (a task after render, a later check while the host has not connected it yet, or a repaint), so it is
+  // announced. The text is written once.
+  let missing = null;
+  let missingLive = false;
+  const writeMissing = (tries) => {
+    if (!missing || missingLive) return;
+    if (!el.isConnected) {
+      if (tries < 20) setTimeout(() => writeMissing(tries + 1), 50);
+      return;
+    }
+    missingLive = true;
+    missing.textContent = STORY_NOT_READY;
+  };
   if (storyFold) el.appendChild(storyFold.el);
   // While Refiner reads: a read that ended without a story (time limit, a failure, no model) says so where the fold sits.
   else if (flagOn('shaperSmallRuns', doc) && careNotReady(pq)) {
-    const missing = doc.createElement('p');
+    missing = doc.createElement('p');
     missing.className = 'cap care-story-missing';
     missing.setAttribute('role', 'status');
     missing.setAttribute('aria-live', 'polite');
-    missing.textContent = STORY_NOT_READY;
     el.appendChild(missing);
   }
   const kv = buildFacts(doc, (smallRuns ? EFFORT_ROWS : CARE_ROWS).map(([k, l]) => [k, k === 'care' ? careWord(doc) : l]));
@@ -454,6 +467,7 @@ export function renderCareStart(doc, pq, deps = {}) {
     if (foldKv) syncFacts(foldKv);
     if (why && !whyLive && el.isConnected) whyLive = true;   // a repaint after the card is on the page writes it
     if (why && whyLive) why.textContent = whyText();
+    if (missing && !missingLive && el.isConnected) { missingLive = true; missing.textContent = STORY_NOT_READY; }
     if (tip) tip.textContent = lineModel().tooltip;
     foldText.textContent = smallRuns ? `Estimate and what ${CARE_LABELS[sel]} does` : `What ${CARE_LABELS[sel]} does`;
     for (const r of CARE_TABLE) setFactText(tableKv, r.key, careCell(r.key, sel, names));
@@ -507,6 +521,7 @@ export function renderCareStart(doc, pq, deps = {}) {
           why.textContent = whyText();
         }, 0);
       }
+      if (missing && !missingLive) setTimeout(() => writeMissing(0), 0);
       if (smallRuns) watchCardWidth(doc, panel, (width) => el.classList.toggle('is-narrow', width <= NARROW_CARD_MAX));
     },
     collect: () => answerOf(),

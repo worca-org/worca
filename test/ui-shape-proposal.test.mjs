@@ -1153,10 +1153,11 @@ function startBody(over, { flags = 'shaperSmallRuns' } = {}) {
   return { ...body, line: body.panel.querySelector('.care-story-missing') };
 }
 
-test('R-po-4 / R-qa-7: a story that is not ready shows exactly the one line, under the sentence where the Story would sit', () => {
+test('R-po-4 / R-qa-7: a story that is not ready shows exactly the one line, under the sentence where the Story would sit', async () => {
   const { panel, line } = startBody({ storyNotReady: true });
   assert.ok(line, 'the line is drawn');
   assert.equal(panel.querySelectorAll('.care-story-missing').length, 1);
+  await settle();   // the text lands a task after the card is on the page
   assert.equal(line.textContent, NOT_READY);
   assert.equal(line.tagName, 'P');
   assert.ok(line.classList.contains('cap'));
@@ -1173,6 +1174,87 @@ test('R-qa-1 / R-qa-10: the line is in a polite live region', () => {
   assert.ok(line, 'the line is drawn');
   assert.equal(line.getAttribute('role'), 'status');
   assert.equal(line.getAttribute('aria-live'), 'polite');
+});
+
+// A screen reader announces a live region's changes, not the text it was inserted with: the line is connected empty.
+test('R-qa-1: the Story not ready line is connected empty and written a task later, so it is announced', async () => {
+  const { panel, line } = startBody({ storyNotReady: true });
+  assert.ok(line, 'the line is drawn');
+  assert.equal(line.isConnected, true);
+  assert.deepEqual([line.getAttribute('role'), line.getAttribute('aria-live')], ['status', 'polite']);
+  assert.equal(line.textContent, '', 'connected empty, so the text that follows is announced');
+  await settle();
+  assert.equal(panel.querySelector('.care-story-missing'), line, 'the same element');
+  assert.equal(line.textContent, NOT_READY);
+});
+
+/** The Start body of a not-ready story, rendered into a panel that is not on the page yet (the chat card's order). */
+function detachedNotReady() {
+  const d = flagDoc('shaperSmallRuns');
+  const panel = d.createElement('div'); panel.className = 'qpanel';
+  renderCareStart(d, CARE_PQ({ storyNotReady: true }), { chip: 'Start', submit: () => true }).render(panel);
+  return { d, panel, line: panel.querySelector('.care-story-missing') };
+}
+
+test('R-qa-1: a card connected late writes the Story not ready line after it is on the page', async () => {
+  const { d, panel, line } = detachedNotReady();
+  assert.ok(line, 'the line is drawn');
+  for (let i = 0; i < 3; i += 1) await settle();
+  assert.equal(line.textContent, '', 'nothing is written off the page');
+  d.body.appendChild(panel);
+  assert.equal(line.textContent, '', 'connected empty');
+  const end = Date.now() + 200;
+  while (!line.textContent && Date.now() < end) await settle();
+  assert.equal(line.textContent, NOT_READY, 'within 200 ms of connecting');
+});
+
+test('R-qa-1: a card never put on the page keeps the Story not ready line empty, and nothing throws', async () => {
+  const { panel, line } = detachedNotReady();
+  assert.ok(line, 'the line is drawn');
+  // An error thrown by one of the card's later checks fails this test as an uncaught exception.
+  await new Promise((r) => setTimeout(r, 1200));
+  assert.equal(panel.isConnected, false);
+  assert.equal(line.textContent, '');
+});
+
+/** `ms` of mocked time in 50 ms steps, so a check scheduled by an earlier check runs too. */
+const passMocked = (t, ms) => { for (let at = 0; at < ms; at += 50) t.mock.timers.tick(50); };
+
+test('R-qa-1: a card connected 900 ms after render still writes the Story not ready line, within 50 ms', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { d, panel, line } = detachedNotReady();
+  passMocked(t, 900);
+  assert.equal(line.textContent, '', 'nothing is written off the page');
+  d.body.appendChild(panel);
+  passMocked(t, 50);
+  assert.equal(line.textContent, NOT_READY);
+});
+
+test('R-qa-1: the checks stop after about a second: a card connected later writes the line on its next Effort pick', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { d, panel, line } = detachedNotReady();
+  passMocked(t, 1300);
+  d.body.appendChild(panel);
+  passMocked(t, 500);
+  assert.equal(line.textContent, '', 'no check is left running');
+  click(radios(panel)[0]);
+  assert.equal(line.textContent, NOT_READY);
+});
+
+test('R-qa-1: an Effort pick before the timer writes the Story not ready line at once', async () => {
+  const { d, panel, line } = startBody({ storyNotReady: true });
+  assert.ok(line, 'the line is drawn');
+  const records = [];
+  const observer = new d.defaultView.MutationObserver((list) => records.push(...list));
+  observer.observe(line, { childList: true, characterData: true, subtree: true });
+  click(radios(panel)[0]);
+  assert.equal(line.textContent, NOT_READY, 'written by the pick, before any task runs');
+  await settle();
+  assert.equal(panel.querySelector('.care-story-missing'), line, 'the same element');
+  assert.equal(line.textContent, NOT_READY);
+  records.push(...observer.takeRecords());
+  observer.disconnect();
+  assert.deepEqual(records.map((r) => r.type), ['childList'], 'the text is written once');
 });
 
 test('R-po-4: no line without storyNotReady, with the flag off, or beside a story (the fold only)', () => {

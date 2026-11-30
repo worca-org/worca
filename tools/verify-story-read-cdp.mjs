@@ -293,10 +293,38 @@ await post('/api/stop', { runId: first.runId });
 setMode('throw');
 const second = await startRun();
 await until(() => runs.get(second.runId)?.pendingQuestion?.kind === 'care', 'the first step after the failed read', 30000);
+// A screen reader announces a live region's changes, not the text it was inserted with. Observe from document start
+// (open() waits for load, after the card is drawn): each "Story not ready" line keeps its own text sequence.
+const OBSERVE = `(() => {
+  window.__notReady = [];
+  const seen = new WeakMap();
+  const track = (n) => {
+    if (seen.has(n)) return;
+    const seq = [n.textContent];
+    seen.set(n, seq);
+    window.__notReady.push({ el: n, seq });
+  };
+  new MutationObserver((list) => {
+    for (const m of list) for (const n of m.addedNodes) {
+      if (n.nodeType !== 1) continue;
+      if (n.matches('.care-story-missing')) track(n);
+      n.querySelectorAll('.care-story-missing').forEach(track);
+    }
+    for (const { el, seq } of window.__notReady) if (el.textContent !== seq.at(-1)) seq.push(el.textContent);
+  }).observe(document, { childList: true, subtree: true, characterData: true });
+})()`;
+const { identifier: observeId } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: OBSERVE });
 await open(`${base}/?proof=story-read-2#chat/${second.askThreadId}`);
 await skipWelcome();
-await waitFor(`!!document.querySelector('${CARD} .care-story-missing')`, 'the "Story not ready" line', 30000);
+await waitFor(`document.querySelector('${CARD} .care-story-missing')?.textContent === ${JSON.stringify(STORY_NOT_READY)}`,
+  'the "Story not ready" line, written', 30000);
 const notReady = await ev(READ);
+const notReadySeq = await ev(`(() => { const el = document.querySelector('${CARD} .care-story-missing');
+  return (window.__notReady || []).find((x) => x.el === el)?.seq || null; })()`);
+results.states['not-ready-seq'] = notReadySeq;
+await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: observeId });
+check(notReadySeq?.[0] === '' && notReadySeq.at(-1) === STORY_NOT_READY,
+  `not-ready: the live region is connected empty, then written, so it is announced (${JSON.stringify(notReadySeq)})`);
 results.states['not-ready'] = notReady;
 check(notReady?.line?.text === STORY_NOT_READY, `not-ready: the line reads "${STORY_NOT_READY}" (${notReady?.line?.text})`);
 check(notReady?.line?.role === 'status' && notReady.line.live === 'polite', 'not-ready: the line is a polite live region (role status, aria-live polite)');

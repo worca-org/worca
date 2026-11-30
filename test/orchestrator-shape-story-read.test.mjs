@@ -1699,6 +1699,7 @@ test('R-qa-4 (example): with no model set the first step opens with "Story not r
   t.after(() => dom.window.close());
   const panel = dom.window.document.body.appendChild(dom.window.document.createElement('div'));
   renderCareStart(dom.window.document, h.cares[0].q, { chip: 'Start', submit: () => true }).render(panel);
+  await new Promise((r) => setTimeout(r, 0));   // the text lands a task after the card is on the page
   assert.equal(panel.querySelector('.care-story-missing')?.textContent, 'Story not ready · continue from your message.');
   assert.equal(panel.querySelector('.care-story'), null);
 });

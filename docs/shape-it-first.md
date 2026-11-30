@@ -678,10 +678,11 @@ live region, so a screen reader hears "Sizing again…" and the new size, and al
 this once"). Skip, or turning the Refiner switch off while it reads, opens the first step at once with no Story. Skip
 counts for this once only: the next message is read again. The switch stays off until you turn it back on, and turning
 it on does not restart a read that was ended. When the read hits the 10 s limit, fails, or there is no model for it, the
-first step opens with no Story and the one line "Story not ready · continue from your message.", and Start requirements
-works as usual. A message that leaves nothing open opens the step with neither. A late result, one that arrives after
-Skip, the limit or the switch-off, changes nothing, also after a reload and in another tab, and turning the switch off
-while the first step is already open changes nothing on that card.
+first step opens with no Story and the one line "Story not ready · continue from your message.", written once the card
+is on the page so screen readers announce it, and Start requirements works as usual. A message that leaves nothing open
+opens the step with neither. A late result, one that arrives after Skip, the limit or the switch-off, changes nothing,
+also after a reload and in another tab, and turning the switch off while the first step is already open changes nothing
+on that card.
 
 **The first step.** The feature card's detail reads "Pick the effort", or "Check the story and start" with a story. The
 step's title reads "Your turn: pick the effort" or "Your turn: check the story and start". Directly under the title one

@@ -33,6 +33,13 @@ test('it reaches Skip by Tab, reads its accessible name, presses it (story/skip)
   assert.match(src, /Story not ready · continue from your message\.|STORY_NOT_READY/);
 });
 
+test('R-qa-1: it observes the "Story not ready" line from document start, so the empty-then-written order is checked', () => {
+  const src = source();
+  assert.match(src, /addScriptToEvaluateOnNewDocument/);
+  assert.match(src, /MutationObserver/);
+  assert.match(src, /__notReady/);
+});
+
 test('it shoots light and dark at 1280px and light at 420px, each beside its still from STILLS_DIR', () => {
   const src = source();
   assert.match(src, /\blight\b/);

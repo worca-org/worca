@@ -1211,7 +1211,7 @@ test('While Refiner reads: a paragraph after Story on the card says the working 
   const text = flat(paragraphs[at]);
   assert.deepEqual(missing(text, ['Worca is working', 'Refiner reads your message · Worca sizes the feature', /\bSkip\b/, /\bswitch\b/i,
     /this once/i, /next (?:message|send)/i, /\b10\b/, /fail/i, /no model/i, 'Story not ready · continue from your message.',
-    /\blate\b/i, /reload/i, /(?:another|second) tab/i, /\bopen\b/i, /changes nothing|nothing changes/i]), []);
+    /\blate\b/i, /reload/i, /(?:another|second) tab/i, /\bopen\b/i, /changes nothing|nothing changes/i, /announc/i]), []);
   assert.doesNotMatch(text, HOME_PATH);
 });
 
