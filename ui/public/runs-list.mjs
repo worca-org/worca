@@ -569,7 +569,7 @@ export function listLine(row, { section = '', time = '' } = {}) {
       case 'waiting': return and('Waiting', p, ((m.current && m.current.line) || '').replace(/^Waiting(?: · )?/, ''));
       case 'failed': return and(p ? `Failed at ${p.toLowerCase()}` : 'Failed', time);
       case 'stopped': return and(p ? `Stopped at ${p.toLowerCase()}` : 'Stopped', time);
-      case 'ready': return and(m.hold || 'Ready to ship', time);
+      case 'ready': return and(m.prUnknown ? 'PR status unknown' : (m.hold || 'Ready to ship'), time);
       case 'in-review': return m.pr ? time : and(m.line, time);
       default: return m.pr ? time : and('Merged', time);
     }
@@ -1163,7 +1163,8 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
     title.append(textEl(doc, 'span', 'sr-only', ` · ${r.cause}`));
   }
   const lab = level === 'top' ? rowLabels(doc, r.labels) : null;
-  a.append(...[title, lab, right, bare || (stack && !r.roundsOwnLine) ? null : textEl(doc, 'span', 'runs-row-sub', line)].filter(Boolean));
+  const subClass = r.model.prUnknown ? 'runs-row-sub tone-muted' : 'runs-row-sub';   // the muted unknown look
+  a.append(...[title, lab, right, bare || (stack && !r.roundsOwnLine) ? null : textEl(doc, 'span', subClass, line)].filter(Boolean));
   if (r.kind === 'chain' && !ENDED_STATES.has(r.model.state) && r.model.progress) {
     a.append(renderRowLine(doc, { fraction: r.model.progress.fraction }, (lineFrom && lineFrom.get(r.key)) || ''));
   } else if (r.kind !== 'chain' && !unstarted && LIVE_MEMBER.has(r.model.state) && r.model.state !== 'failed' && !r.model.prNeeds && r.model.progress) {

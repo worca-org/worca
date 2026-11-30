@@ -63,7 +63,7 @@ export function makePanel(overrides = {}) {
   const fetchCalls = [];
   const wsSends = [];
   const rafQueue = [];
-  const lastRafs = new Map();   // a call site's source → its latest callback: the panel's flush, the anchor track's frame
+  const lastRafs = new Map();   // a call site's source → its latest callback: the panel's flush, the moment track's frame
   const storage = overrides.storage || makeStorage();
   const deps = {
     doc: window.document,
