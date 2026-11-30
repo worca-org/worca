@@ -88,6 +88,7 @@
     "runs/running-detail-bar.css",
     "runs/running-detail-question.css",
     "runs/run-card.css",
+    "runs/run-line.css",
     "runs/running-detail-tab.css",
     "shell/collapsible-sidebar.css",
     "shell/responsive-nav.css",

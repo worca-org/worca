@@ -44,9 +44,17 @@ test('radius tokens (decided 2026-10-19): xs 4, sm 6, md 8, lg 12, pill; card = 
     /--r-card:var\(--r-md\);/, /--r-ctrl:var\(--r-sm\);/]) assert.match(root, re);
 });
 
-test('--r-pill only on the switch track, --r-lg only on the chat composer shell', () => {
+// The run page's status line (`.rl-`, docs/design-system.md › Corners) draws its track, fills, bubble, task cells and
+// round chip as pills too (Q4): a part passes when its last compound carries an `.rl-` class of its own (not one named
+// inside `:not/:has/:is/:where(…)` or an attribute value).
+const rlPart = (s) => /\.rl-[\w-]/.test(s.replace(/:(?:not|has|is|where)\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\]/g, '')
+  .split(/\s*[>+~]\s*|\s+/).at(-1));
+test('--r-pill only on the switch track and the run status line (.rl-), --r-lg only on the chat composer shell', () => {
   const uses = (tok) => ALL.filter((r) => decls(r.body, 'border-radius').some(([, v]) => v.includes(`var(--r-${tok})`)));
-  assert.deepEqual(uses('pill').filter((r) => !splitTop(r.sel).every((s) => /^\.switch$/.test(s))).map((r) => where(r, 'pill')), []);
+  assert.deepEqual(uses('pill').filter((r) => !splitTop(r.sel).every((s) => /^\.switch$/.test(s) || rlPart(s))).map((r) => where(r, 'pill')), []);
+  assert.deepEqual(['.rl-track', '.rl[data-tone="x"] .rl-ink', '.rl-cell.is-now', '.rl .bar', '.rl-x .bar', '.btn:not(.rl-x)',
+    '.card:has(.rl-pill)', '.chip:is(.rl-a, .x)', '.mk-tile[data-x=".rl-a"]'].map(rlPart), [true, true, true, false, false, false, false,
+    false, false]);
   assert.deepEqual(uses('lg').filter((r) => !splitTop(r.sel).every((s) => /\.ask-composer-box$/.test(s))).map((r) => where(r, 'lg')), []);
 });
 
@@ -908,7 +916,8 @@ test('no glyph at the edge of a visible string; use icon(doc, …) (F-12)', () =
 // Marketplace kind colours give the chat kind its violet tile and facet dot (docs/design-system.md › Marketplace exceptions). Exact selectors, no substring match.
 const VIOLET_OK = new Set(['.badge.flag-stage-experimental', '.status-dot.is-violet', '.rg-orb-merged .rg-orb-bg', '.rg-orb-merged .rg-orb-line',
   '.sn-chip', '.sn-adorn.sn-loading .input', '.mk-t-chat', '.mk-dot-chat', '.rd-route-dot.is-merged',
-  '.rd-fact-tx.is-merged', '.wft-crit-meta.is-exact', '.wft-sugg', '.wft-sugg-tag', '.wft-exact']);   // workflow tests Part 4 (board 2): violet = an exact check, without AI
+  '.rd-fact-tx.is-merged', '.wft-crit-meta.is-exact', '.wft-sugg', '.wft-sugg-tag', '.wft-exact',   // workflow tests Part 4 (board 2): violet = an exact check, without AI
+  '.rl[data-tone="merged"] .rl-ink']);   // the run status line's merged fill (its only violet)
 test('violet only inside Labs selectors and the merged dot and orb (F-13)', () => {
   const bad = ALL.filter((r) => r.sel !== ':root' && /var\(--violet/.test(r.body) && !splitTop(r.sel).every((s) => VIOLET_OK.has(s.trim())))
     .map((r) => where(r, 'violet'));
