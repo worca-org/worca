@@ -249,6 +249,22 @@ test('R-qa-2 the review fix never reads "building" while the bar is on Review', 
   for (const text of [barred.sub, cardWord(group), runPage(group).line]) assert.doesNotMatch(text, /building/);
 });
 
+// The requirement's own example, in one place. Beside its stage bar a row says the detail alone (the owner's rule: a
+// row never says in words what its bar says); a row with no bar says stage and detail.
+test('R-po-5 example: run 9 fixing a review finding reads "Review · fixing 1 finding" on its row and "Run 9 · Review · fixing 1 finding" on the feature row; its run page says "Fixing 1 finding from Correctness"; nothing says "building"', () => {
+  const fix = WALK.find((w) => w.name === 'review fix');
+  const group = workingGroup(fix.state);
+  const barred = barredRow(group);
+  assert.equal(barred.sub, 'fixing 1 finding', 'beside its bar');
+  assert.ok(barred.titles.some((t) => t.includes('Review · fixing 1 finding')), 'the row\'s title keeps the stage');
+  assert.equal(cardWord(group), 'Review · fixing 1 finding', 'the row with no bar');
+  assert.equal(pageStatus(doc(), groupRow(group, { now: NOW }).members).get(9).word, 'Review · fixing 1 finding');
+  const featureRow = runsList(doc(), group).querySelector('.runs-item[data-row-key="chain:feat_1"] > a.runs-row > .runs-row-sub');
+  assert.equal(featureRow.textContent, 'Run 9 · Review · fixing 1 finding', 'the feature row');
+  assert.equal(liveRoleRows(fix.state, { stage: 'review' })?.refine, 'Fixing 1 finding from Correctness', 'the run page\'s line');
+  for (const text of [barred.sub, ...barred.titles, cardWord(group), featureRow.textContent, runPage(group).line]) assert.doesNotMatch(text, /building/i);
+});
+
 test('a bar ahead of the snapshot (the list\'s memo on Review, the snapshot in Build): the barred row shows the detail alone', () => {
   for (const [state, detail] of [[runState({ done: ['n_clarify', 'n_plan', 'n_roles', 'n_refine'], active: ['n_tests'] }), 'writing tests'],
     [runState({ done: ['n_clarify', 'n_plan', 'n_roles', 'n_refine', row('n_tests')], active: ['n_impl'] }), '']]) {

@@ -334,3 +334,58 @@ test('D4: the id helpers are exported: a stop\'s requirement ids, ids stripped f
   assert.equal(plainRunTitle('Run 3 · Export, R-po-1'), 'Export');
   assert.equal(plainRunTitle('(untitled)'), '');
 });
+
+// ── Shaper small runs slice 8 (R-po-5, D3, D4): plain run names, and the receipt of a held answer ──────────────────
+test('s8 D3: plainRunNames maps each run (position, else index) to its plain title, skipping empty and untitled ones', async () => {
+  const { plainRunNames } = await load();
+  assert.equal(typeof plainRunNames, 'function', 'stop-description.mjs exports plainRunNames');
+  const names = plainRunNames([{ position: 3, title: 'R-po-3 · Retry logic' }, { index: 4, title: 'Run 4 · Auth setup' },
+    { position: 5, index: 9, title: 'Export' }, { position: 6, title: '(untitled)' }, { position: 7, title: '' }, { position: 8, title: 'R-ux-1' }, { position: 10 }]);
+  assert.ok(names instanceof Map);
+  assert.deepEqual([...names], [[3, 'Retry logic'], [4, 'Auth setup'], [5, 'Export']]);
+  for (const none of [undefined, null, 'x', {}]) assert.deepEqual([...plainRunNames(none)], [], String(none));
+});
+
+/** A requirement stop of run 9 with one proposed text, so the stop holds the requirement's agreed text. */
+const HELD_CHANGE = () => concernStop({ run: 9, nodeId: 'n_impl', concern: { kind: 'requirement', title: 'Too short', requirements: ['R-ux-4'],
+  proposals: [{ id: 'R-ux-4', from: 'The 30-second timeout.', text: 'A 60-second timeout', landsAs: 'running', landsRun: 9 }] } });
+async function receipt(stop, value, opts) {
+  const { heldReceiptSentence } = await load();
+  assert.equal(typeof heldReceiptSentence, 'function', 'stop-description.mjs exports heldReceiptSentence');
+  return heldReceiptSentence(stop, value, opts);
+}
+
+test('s8 D4: a held keep reads "Kept …" with the requirement\'s agreed text; plain wording drops the id', async () => {
+  assert.equal(await receipt(HELD_CHANGE(), 'keep', { kind: 'plan' }), 'Kept the 30-second timeout · R-ux-4', 'technical by default');
+  assert.equal(await receipt(HELD_CHANGE(), 'keep', { plain: true, kind: 'plan' }), 'Kept the 30-second timeout');
+  assert.equal(await receipt(HELD_CHANGE(), 'change', { plain: false, kind: 'concern' }), 'Changed the 30-second timeout · R-ux-4');
+});
+
+test('s8 D4: a held keep with no stored text reads the generic "Kept a requirement as agreed", never the bare "keep"', async () => {
+  const stop = planStop({ run: 5, concern: { kind: 'requirement', title: 'Too strict', requirements: ['R-arch-2'] } });
+  assert.equal(await receipt(stop, 'keep', { kind: 'plan' }), 'Kept a requirement as agreed');
+});
+
+test('s8 D4: every other held answer reads its full sentence, and none ends in "decided by you"', async () => {
+  const gate = gateStop({ run: 8, issues: [{ severity: 'major', title: 'x' }], fixCycles: 3 });
+  const check = stopFor(FAIL);
+  const objection = concernStop({ run: 3, concern: { title: 'Use the DB' }, decidedBefore: true });
+  const rows = [
+    [gate, 'another', 'gate', 'Started another review cycle'],
+    [gate, 'continue', 'gate', 'Accepted the review as it is'],
+    [check, 'revise', 'plan', 'Sent the plan back to be re-planned'],
+    [check, 'approve', 'plan', 'The plan was approved as written'],
+    [objection, 'revise', 'concern', 'Sent the plan back to be re-planned'],
+    [objection, 'approve', 'concern', 'The plan was approved as written'],
+  ];
+  for (const [stop, value, kind, want] of rows) {
+    const got = await receipt(stop, value, { kind });
+    assert.equal(got, want, `${stop.reason} ${value}`);
+    assert.doesNotMatch(got, /decided by you/);
+  }
+});
+
+test('s8 D4: a value that is not one of the stop\'s options gives no sentence', async () => {
+  const gate = gateStop({ run: 8, issues: [{ severity: 'major', title: 'x' }], fixCycles: 3 });
+  for (const value of ['keep', '', null, undefined]) assert.equal(await receipt(gate, value, { kind: 'gate' }), '', String(value));
+});

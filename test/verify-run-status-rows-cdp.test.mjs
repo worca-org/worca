@@ -31,7 +31,7 @@ test('it seeds the four worlds (base, held, change, failed) and shoots the Chat 
 
 test('it checks the four required words and marks', () => {
   const s = src();
-  for (const w of ['waits for run 2 (needs you), 6', 'after run 3', 'next · small change run', 'waits for run 7, 10']) assert.ok(s.includes(w), w);
+  for (const w of ['waits for run 2 (needs you), 6', 'Answered · continues after run 3', 'next · small change run', 'waits for run 7, 10']) assert.ok(s.includes(w), w);
   assert.match(s, /data-symbol|dataset\.symbol/);
   assert.match(s, /alert/);
   assert.match(s, /is-dashed-ring/);
@@ -311,4 +311,27 @@ test('s7: the side list\'s barred row is judged as the card\'s word without its 
   assert.ok(judge, 'judgeSide');
   assert.doesNotMatch(judge, /filter\(\(r\) => r\.word !== cat\(r\.run\)\.word \|\|/, 'a barred row no longer has to repeat the card\'s word');
   assert.match(judge, /stage ?lead|dropLead|withoutStage/i, 'the rule names the stage lead it takes off');
+});
+
+// ── Slice 8 (R-po-5: G11, G12): the held answer's proof ─────────────────────────────────────────────────────────────
+test('s8: it adds the held-answer surface, shot light and dark at 1280px and 360px, with the done rows', () => {
+  const s = src();
+  assert.match(s, /['"]held-answer['"]|\bheld-answer\b\s*:/, 'the held-answer surface');
+  assert.match(s, /held-answer-\$\{[A-Za-z.]+\}-\$\{[A-Za-z.]+\}\.png/, 'shots named held-answer-{theme}-{width}.png');
+  assert.match(s, /THEMES = \['light', 'dark'\]/);
+  assert.match(s, /\b1280\b/);
+  assert.match(s, /\b360\b/);
+  assert.match(s, /some-done/, 'the done rows come from the some-done world');
+  // The review's fit-1-1 and requirements-1-1: the bar is on screen, the done rows are shot at 360px too.
+  assert.ok(s.includes('!bar.hidden && !!bar.offsetParent'), 'the held bar is checked visible, not only marked still');
+  assert.ok(s.includes('check(h.barShown,'), 'a hidden bar fails the walk');
+  assert.ok(s.includes('for (const width of [WIDE, SIDE_NARROW]) for (const surface of [\'card\', \'page\'])'), 'done rows at 1280px and 360px');
+});
+
+test('s8: it reads the held bar\'s fill transition and the receipt panel\'s wash in the browser', () => {
+  const s = src();
+  assert.match(s, /transitionDuration|transition-duration/);
+  assert.match(s, /backgroundColor|background-color/);
+  assert.match(s, /data-held|dataset\.held/);
+  assert.match(s, /data-still|dataset\.still/);
 });

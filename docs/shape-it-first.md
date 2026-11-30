@@ -741,7 +741,7 @@ same way, with Start now. That attempt is not kept as a failed run: it is archiv
 **Work taken in after a wait.** When a run that waited at a stop goes on, or a paused run is resumed, it first takes in
 the work of every run of its feature that finished meanwhile, from any base, whatever base that run started from, in finish order, and
 the log shows `feat/run-9 moved · run 2 starts from it`; its pull request is based on that branch. An answer waits
-(`after run 3`) while such a run is still saving its work. On a clash the answer is not sent: the stop stays open and
+(`Answered · continues after run 3`) while such a run is still saving its work. On a clash the answer is not sent: the stop stays open and
 says why, and nothing moves. Settle it on the waiting run's branch (merge the other run's branch into it in its checkout
 and commit), then answer again. A resume whose take-in clashes does not start: the run stays paused, Resume is refused
 with the clash reason, and the audit names the clash. An automatic resume (scheduled or network) is refused the same way
@@ -1128,10 +1128,10 @@ With the flag on, each run of a marked feature reads one word and one mark, the 
 
 | Word | Mark | When |
 |---|---|---|
-| `done` | green dot | The run finished. |
+| `done` | green dot | The run finished. In a run list (the Runs list, the feature page's Runs tab and the Chat card) a done row shows only its mark and its title, with no word; its name and tooltip read `Retry logic, done`. |
 | `Plan · writing the plan`, `Build · writing tests`, `Review · fixing 1 finding`, `Review` | peach, pulsing | The run is going: its stage, then what it does there. |
 | `waiting for you` | amber "?" | The run is at a stop or asks you something. |
-| `after run 3` | dashed ring | You answered its stop; the answer waits for its turn. |
+| `Answered · continues after run 3` | dashed ring | You answered its stop; the answer waits for its turn. Plain wording names the run by its title (`Answered · continues after Retry logic`); with no run to wait for it reads `Answered · next` or `Answered`. |
 | `not resumed: the cost limit is reached` | dev's dot | Its resume was held for its turn and refused there; the text names why (`not resumed: ` and the cause). |
 | `failed` | red "!" | The run failed. |
 | `waits for run 2, 6` | grey ring | It has not started; it builds on runs that are not done. |
@@ -1155,6 +1155,13 @@ builds on 3, 4 and 5, so it reads `waits for run 2, 6`. A named run at a stop sa
 `next` comes only from the server's turn: an answer or a resume held for its turn first, lowest run number first (the order held answers are delivered in),
 then a change run, then the lowest free run.
 A free run without the turn shows no word.
+
+A held answer reads `Answered · continues after run 3` on every surface, and the Runs list's feature row names both
+runs: `Run 9 · Answered · continues after run 8`, or in plain wording `Retry logic · Answered · continues after Auth setup`.
+Its run page and the run side panel show one receipt line in place of the question, a full sentence such as
+`Kept the 30-second timeout · R-ux-4` or `Started another review cycle`, with no frame around it and no buttons.
+The held run's stage bar stands still on the stage it stopped in, where it continues, with no pulse.
+A refused answer reopens the stop as before.
 
 The Chat card's run rows, the feature page's Runs tab, the Runs list's member rows and the run page head draw these
 marks (`markDot` in `ui/public/status-dot.mjs`).
@@ -1182,7 +1189,7 @@ Every stop line is closed when it first shows, so the list shows no step card. Y
 that mounts one step card, the same one the run page shows, for that run only. Opening another line closes the first,
 and closing the open line removes its card. A paused run is not a stop, so it gets no line. A failed line has its own
 Resume, which restarts that run only; the card's footer and ⋯ then show no second Resume. An answer held for its turn
-(`after run 3`) is not a line. Pause on that run drops the held answer, as before, and after Resume you answer the stop
+(`Answered · continues after run 3`) is not a line. Pause on that run drops the held answer, as before, and after Resume you answer the stop
 again. The bar's Answer is not shown while lines are listed: you open a line to answer it. With the flag off the card
 shows one open step, as before.
 

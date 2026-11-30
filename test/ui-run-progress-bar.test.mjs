@@ -244,3 +244,27 @@ test('stage labels line up with their segments: the marks row shares the track\'
   assert.match(mark, /text-overflow:ellipsis/);
   assert.match(rule('.run-prog.is-compact .run-prog-marks'), /display:none/);
 });
+
+// Shaper small runs slice 8 (R-po-5, G11): a held run's bar is marked still. Only a still bar carries the mark: a bar
+// that never was still keeps dev's attributes (test/shape-card-flag-off-golden.test.mjs).
+test('paintProgressBar: `still` sets data-still="on", a later paint clears it, and the pulse and tone are left as they are', () => {
+  const host = doc.createElement('div');
+  paintProgressBar(host, staged(), { still: true });
+  assert.equal(host.dataset.still, 'on');
+  assert.equal(host.dataset.pulse, 'off');
+  const tone = host.dataset.tone;
+  paintProgressBar(host, staged(), { pulse: true });
+  assert.notEqual(host.dataset.still, 'on', 'a later paint without it');
+  assert.equal(host.dataset.pulse, 'on');
+  assert.equal(host.dataset.tone, tone);
+  paintProgressBar(host, { mode: 'nodes', fraction: 0.2, tone: 'blue', stages: [], passes: 0 }, { still: true });
+  assert.equal(host.dataset.still, 'on', 'the nodes bar too');
+});
+
+test('paintProgressBar: a bar that is not still gets no data-still attribute (dev\'s markup)', () => {
+  for (const opts of [undefined, {}, { pulse: true }, { still: false }]) {
+    const host = doc.createElement('div');
+    paintProgressBar(host, staged(), opts);
+    assert.equal(host.getAttribute('data-still'), null, JSON.stringify(opts));
+  }
+});

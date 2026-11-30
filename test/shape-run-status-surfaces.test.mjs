@@ -39,6 +39,9 @@ const sorted = (m) => [...m.keys()].sort((a, b) => a - b);
 
 /** The three row surfaces carry data-mark; the run page head does not. */
 const ROW_SURFACES = ['card', 'page', 'sidebar'];
+const HELD_WORD = 'Answered · continues after run 3';
+/** The old bare words: "after run 3" that does not follow "continues ". */
+const BARE_AFTER = /(?<!continues )after run 3/;
 /** The card options of a walked world: run 1's real pipeline and the whole featureView payload. */
 const cardOf = (w) => ({ own: w.own, view: w.view });
 /** What app.js paintRunHead hands the head beside the status: the description of a live member's snapshot. */
@@ -87,6 +90,11 @@ test('R-qa-6 every walked state: the four surfaces agree on word and mark, with 
         if (name !== 'run') assert.equal(got.mark, want.mark, `${where} mark`);
         if (shared) assert.equal(got.word, name === 'run' && want.mark === 'live' ? stageOf(want.word) : want.word, `${where} word`);
         else assert.ok(got.word, `${where}: a non-empty dev fallback`);
+        // Slice 8 (R-po-5): a done row is mark and title; its name says done.
+        if (isDone(w, run)) {
+          assert.equal(got.bare, true, `${where}: no state element`);
+          assert.match(String(got.name), /, done$/, `${where}: the accessible name`);
+        }
         compared++;
       }
     }
@@ -156,26 +164,56 @@ test('R-qa-6 every not-started run\'s word matches the gate (R-arch-2)', () => w
   assert.ok(checked > 40, `walked ${checked} runs`);
 }));
 
-test('R-qa-9 held (owner direction): run 2 carries nextTurn in both payloads, no surface shows next, run 2 reads "after run 3" on the dashed ring', () => withEnvVars(ON, () => {
+test('R-qa-9 held (owner direction): run 2 carries nextTurn in both payloads, no surface shows next, run 2 reads "Answered · continues after run 3" on the dashed ring', () => withEnvVars(ON, () => {
   const w = walkWorld(root, walked('held'));
   const turns = (list) => list.filter(([, sl]) => sl && sl.nextTurn).map(([run]) => run);
   assert.deepEqual(turns(w.slices.map((sl) => [sl.index, sl])), [2], 'featureView');
   assert.deepEqual(turns(w.raw.members.map((m) => [m.position, m.slice])), [2], 'listRunGroups');
   const s = surfaces(w);
-  assertWordEverywhere(s, 2, 'after run 3', 'held');
+  assertWordEverywhere(s, 2, HELD_WORD, 'held');
   for (const [name, m] of Object.entries(s)) {
     assert.ok(m.get(2).dot.includes('is-dashed-ring'), `${name}: run 2 dashed ring (${m.get(2).dot})`);
+    assert.ok(!m.get(2).dot.includes('is-pulse'), `${name}: no pulse`);
+    assert.equal(m.get(2).dotName, HELD_WORD, `${name}: the dot says the held words`);
+    for (const label of m.get(2).labels) assert.doesNotMatch(label, BARE_AFTER, `${name}: "${label}"`);
     assert.deepEqual([...m].filter(([, r]) => /^next/.test(r.word)).map(([run]) => run), [], `${name}: no run reads next`);
   }
   for (const name of ROW_SURFACES) assert.equal(s[name].get(2).mark, 'after', name);
+  // The run page head's bar stands still.
+  assert.equal(s.run.get(2).still, 'on', 'the head\'s bar is still');
+  assert.equal(s.run.get(2).text, HELD_WORD, 'the head says it once');
 }));
 
-test('D9 done runs: card, page and sidebar read done; the run page keeps dev\'s head and dot', () => withEnvVars(ON, () => {
+test('s8 R-po-5 held, plain wording: all four surfaces name run 3 by its title, with no requirement id, in the word, names and titles', () => withEnvVars(ON, () => {
+  const base = walkWorld(root, walked('held'));
+  const TITLE = 'R-po-3 · Retry logic';
+  const retitle = (list, key) => list.map((x) => (x[key] === 3 ? { ...x, title: TITLE } : x));
+  const slices = retitle(base.slices, 'index');
+  const members = retitle(base.members, 'position');
+  const group = { ...base.group, plain: true, members: retitle(base.group.members, 'position') };
+  const titles = new Map(members.map((m) => [m.position, m.title]));
+  const m = members.find((x) => x.position === 2);
+  const reads = {
+    card: cardStatus(doc(), slices, base.snaps, { own: base.own, view: { ...base.view, slices }, plain: true, titles }).get(2),
+    page: pageStatus(doc(), members, { plain: true }).get(2),
+    sidebar: sidebarStatus(doc(), group).get(2),
+    run: runPageStatus(doc(), m, members, workOf(m), { plain: true }),
+  };
+  for (const [name, got] of Object.entries(reads)) {
+    assert.equal(got.word, 'Answered · continues after Retry logic', name);
+    assert.equal(got.dotName, 'Answered · continues after Retry logic', `${name}: the dot`);
+    for (const label of got.labels) assert.doesNotMatch(label, /after run 3|continues after R-/, `${name}: "${label}"`);
+  }
+}));
+
+test('D9 done runs (slice 8): card, page and sidebar show mark and title, named "…, done"; the run page keeps dev\'s head and dot', () => withEnvVars(ON, () => {
   const w = walkWorld(root, walked('some-done'));
   const s = surfaces(w);
   for (const run of [1, 3, 11]) {
     for (const name of ROW_SURFACES) {
-      assert.equal(s[name].get(run).word, 'done', `${name}: run ${run}`);
+      assert.equal(s[name].get(run).bare, true, `${name}: run ${run} has no state element`);
+      assert.match(String(s[name].get(run).name), /, done$/, `${name}: run ${run}'s accessible name`);
+      assert.ok(s[name].get(run).labels.some((l) => /, done$/.test(l)), `${name}: run ${run}'s tooltip`);
       assert.equal(s[name].get(run).mark, 'done', `${name}: run ${run}`);
       assert.equal(s[name].get(run).dot, s.card.get(run).dot, `${name}: run ${run} dot`);
     }

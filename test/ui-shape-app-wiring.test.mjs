@@ -1159,7 +1159,9 @@ test('flag on: a held answer repaints the run page live to the one answered row'
   await ctx.settle(6);
   const panel = ctx.window.document.querySelector('#run-detail .qpanel');
   assert.equal(panel.querySelectorAll('.chat-rc-log-row').length, 1);
-  assert.equal(panel.querySelector('.chat-rc-log-text').textContent, 'another cycle · decided by you');
+  assert.equal(panel.querySelector('.chat-rc-log-text').textContent, 'Started another review cycle');
+  assert.equal(panel.dataset.held, '', 's8: the run page draws the receipt alone');
+  assert.equal(panel.querySelectorAll('.qpanel-head').length, 0);
   assert.equal(panel.querySelectorAll('button, .qopt').length, 0);
   off();
 });
@@ -1174,6 +1176,7 @@ test('slice 3, flag on: a held answer refused at delivery reopens the stop on th
   await frame({ held: true, value: 'another', after: 7 });
   assert.equal(q().querySelectorAll('.stopa-main, .stopa-other, .qopt').length, 0, 'held');
   await frame({ held: false, refused: 'runs 2 and 3 clash in src/a.mjs' });
+  assert.equal(q().dataset.held, undefined, 's8: a reopened stop is framed again');
   assert.equal(q().querySelectorAll('.stopa-main').length, 1, 'the stop is open again');
   assert.equal(stopButtons(q()).length, C3_GATE_STOP.stop.options.length, 'the stop is open again: every option');
   assert.deepEqual([...q().querySelectorAll('.plan-err:not([hidden])')].map((e) => e.textContent), ['Not sent: runs 2 and 3 clash in src/a.mjs']);
@@ -1354,7 +1357,8 @@ test('C3: a shape-feature frame keeps an open stop\'s pick and focus; only a hel
   await ctx.settle(6);
   assert.equal(q().querySelectorAll('.qopt').length, 0, 'the held answer draws its answered line');
   assert.equal(q().querySelector('.chat-rc-log-run').textContent, 'Run 8');
-  assert.equal(q().querySelector('.chat-rc-log-text').textContent, 'accepted as is · decided by you');
+  assert.equal(q().querySelector('.chat-rc-log-text').textContent, 'Accepted the review as it is');
+  assert.equal(q().dataset.held, undefined, 's8: the Chat card keeps its card');
   assert.equal(q().querySelectorAll('.step-head, .chat-rc-receipt').length, 0, 'one answered row: no head, no box');
   assert.equal(barAnswer(built.el), null, 'held stop: no Answer in the card foot');
 });

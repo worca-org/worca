@@ -506,7 +506,7 @@ test('C2 marked card, run without careRun: the row text equals memberStatusText;
   plain.built.dispose(); plain.ctl.destroy();
 });
 
-// Small runs C3 (D15): the stopped run reads `waiting for you`, its held answer `after run 3`, a run building on it
+// Small runs C3 (D15): the stopped run reads `waiting for you`, its held answer `Answered · continues after run 3`, a run building on it
 // `waits for run 2`; an independent running run keeps its C2 word. The marked card's rows are one line.
 test('C3 one card: open stop and held rows, a dependent waits for its builds-on run, and the run list is one line', () => {
   const members = [{ status: 'done', endReached: true }, { status: 'running' }, { status: 'running' }, { status: 'scheduled' }];
@@ -518,7 +518,7 @@ test('C3 one card: open stop and held rows, a dependent waits for its builds-on 
   assert.ok(open.built.el.querySelector('.run-members.is-one-line'));
   open.built.dispose(); open.ctl.destroy();
   const held = c2Card({ members, pids, snaps, slices: { 2: { stop: { reason: 'objection', held: true, after: 3 } }, 4: { waitsFor: 2 } } });
-  assert.deepEqual(held.states().slice(1, 2), ['after run 3']);
+  assert.deepEqual(held.states().slice(1, 2), ['Answered · continues after run 3']);
   held.built.dispose(); held.ctl.destroy();
   const css = readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8');
   assert.match(css, /\.chat-rc-members \.run-members\.is-one-line \.run-member-title\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;\}/);
@@ -701,14 +701,15 @@ function s4Card(slices, { flag = true, marked = true, snaps = {}, view = {}, con
   const update = (next) => { cardJson.feature = { ...cardJson.feature, ...next }; changed(); };
   const rowOf = (run) => built.el.querySelector(`.run-member:not([data-key="planning"]):nth-of-type(${slices.findIndex((x) => x.index === run) + 2})`);
   const li = (run) => [...built.el.querySelectorAll('.run-member:not([data-key="planning"])')][slices.findIndex((x) => x.index === run)];
-  const word = (run) => li(run).querySelector('.run-member-state').textContent;
+  const word = (run) => li(run).querySelector('.run-member-state')?.textContent ?? null;   // null: a done row (slice 8)
+  const name = (run) => li(run).querySelector('a.run-member-title').getAttribute('aria-label');
   const dot = (run) => li(run).querySelector('.status-dot');
-  return { built, ctl, row, li, word, dot, rowOf, update, doc, win: dom.window, done: () => { built.dispose(); ctl.destroy(); } };
+  return { built, ctl, row, li, word, name, dot, rowOf, update, doc, win: dom.window, done: () => { built.dispose(); ctl.destroy(); } };
 }
 const S = (i, state, over = {}) => ({ index: i, title: `Part ${i}`, state, runId: null, pipelineId: ['planned', 'held', 'canceled'].includes(state) ? null : `p${i}`,
   ticketId: `t${i}`, pr: null, kind: 'build', waitsFor: [], buildsOn: [], nextTurn: false, cannotStart: false, stop: null, ...over });
 
-test('s4 R-ux-1 card: run 2 open stop shows "?", run 4 (held, after run 3) the dashed ring with no "?", run 5 failed the "!"', () => {
+test('s4 R-ux-1 card: run 2 open stop shows "?", run 4 (held behind run 3) the dashed ring with no "?", run 5 failed the "!"', () => {
   const slices = [S(1, 'done'), S(2, 'approval', { stop: { reason: 'requirement', held: false }, buildsOn: [1] }), S(3, 'running', { buildsOn: [1] }),
     S(4, 'held', { stop: { reason: 'check', held: true, after: 3 }, buildsOn: [1, 3] }), S(5, 'error', { buildsOn: [3, 4] })];
   const c = s4Card(slices, { snaps: { p3: c2Snap('p3') } });
@@ -716,7 +717,8 @@ test('s4 R-ux-1 card: run 2 open stop shows "?", run 4 (held, after run 3) the d
   assert.equal(c.dot(2).dataset.symbol, 'question');
   assert.ok(c.dot(2).classList.contains('is-amber') && c.dot(2).classList.contains('has-sym'));
   assert.equal(c.dot(2).getAttribute('aria-label'), 'waiting for you');
-  assert.equal(c.word(4), 'after run 3');
+  assert.equal(c.word(4), 'Answered · continues after run 3');
+  assert.equal(c.dot(4).getAttribute('aria-label'), 'Answered · continues after run 3');
   assert.ok(c.dot(4).classList.contains('is-dashed-ring'));
   assert.ok(!c.dot(4).classList.contains('has-sym'));
   assert.equal(c.dot(4).dataset.symbol, undefined);
@@ -726,7 +728,8 @@ test('s4 R-ux-1 card: run 2 open stop shows "?", run 4 (held, after run 3) the d
   assert.equal(c.dot(5).dataset.symbol, 'alert');
   assert.ok(c.dot(5).classList.contains('is-red'));
   assert.equal(c.dot(5).getAttribute('aria-label'), 'failed');
-  assert.equal(c.word(1), 'done');
+  assert.equal(c.word(1), null, 'a done row says no word');
+  assert.equal(c.name(1), 'Part 1, done');
   assert.ok(c.dot(1).classList.contains('is-green'));
   // Only the open stop shows "?", only the failed run "!".
   assert.deepEqual([...c.built.el.querySelectorAll('.run-members .status-dot[data-symbol]')].map((d) => d.dataset.symbol).sort(), ['alert', 'question']);
@@ -740,14 +743,14 @@ test('s4 R-ux-1 card: run 2 open stop shows "?", run 4 (held, after run 3) the d
   c.done();
 });
 
-test('s4 card: a held slice with no `after` reads next with the turn, else no word; the dashed ring either way', () => {
+test('s4 card: a held slice with no `after` reads "Answered · next" with the turn, else "Answered"; the dashed ring either way', () => {
   const held = (turn) => [S(1, 'done'), S(2, 'held', { stop: { reason: 'check', held: true }, nextTurn: turn, buildsOn: [1] })];
   const a = s4Card(held(true));
-  assert.equal(a.word(2), 'next');
+  assert.equal(a.word(2), 'Answered · next');
   assert.ok(a.dot(2).classList.contains('is-dashed-ring'));
   a.done();
   const b = s4Card(held(false));
-  assert.equal(b.word(2), '');
+  assert.equal(b.word(2), 'Answered');
   assert.ok(b.dot(2).classList.contains('is-dashed-ring'));
   b.done();
 });
@@ -780,10 +783,11 @@ test('s4 base state (R-qa-9): run 12 reads "waits for run 7, 10" and run 7 "wait
       assert.equal(c.word(9), 'next');
       assert.ok(c.dot(9).classList.contains('is-ink-ring'));
       assert.equal(c.word(13), '', 'a free run without the turn has no word');
-      assert.equal(c.word(1), 'done');
+      assert.equal(c.word(1), null, 'a done row says no word');
+      assert.match(c.name(1), /, done$/);
       assert.ok(c.built.el.querySelector('.run-members.is-one-line'));
       assert.equal(c.built.el.querySelector('.run-member-line'), null, 'no second line');
-      assert.equal(c.built.el.querySelectorAll('.run-member-state').length, 17, 'one state per row, planning included');
+      assert.equal(c.built.el.querySelectorAll('.run-member-state').length, 15, 'one state per row that is not done (runs 1 and 11 are), planning included');
       assert.equal([...c.built.el.querySelectorAll('.run-member-state')].filter((n) => n.textContent === 'next').length, 1);
       for (const r of [7, 12]) assert.ok(c.dot(r).classList.contains('is-grey-ring'), `run ${r}: waiting is a grey ring`);
       const css = readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8');

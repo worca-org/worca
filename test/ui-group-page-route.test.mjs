@@ -813,18 +813,19 @@ test('item 7: the feature page and the Runs list say the card\'s word for a stop
   ctx.dispatch({ type: 'hello', runs: [stopRun()] });
   ctx.go('feature/feat_1');
   await ctx.settle(12);
-  const words = () => [...pageOf(ctx).querySelectorAll('.gpage-runs .run-member-state')].map((x) => x.textContent);
-  assert.deepEqual(words(), ['done', 'waiting for you']);
+  // One entry per row; '' for a done row, which says no word (slice 8).
+  const words = () => [...pageOf(ctx).querySelectorAll('.gpage-runs .run-member')].map((li) => li.querySelector('.run-member-state')?.textContent ?? '');
+  assert.deepEqual(words(), ['', 'waiting for you']);
   slice = { kind: null, state: 'approval', stop: { reason: 'check', held: true, after: 1 } };
   const before = gets;
   ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
   await ctx.settle(8);
   assert.ok(gets > before, 'the groups were read again');
-  assert.deepEqual(words(), ['done', 'after run 1']);
+  assert.deepEqual(words(), ['', 'Answered · continues after run 1']);
   // The answer reached the run: this tab's live run asks nothing more, so the server's older word is dropped.
   ctx.dispatch({ type: 'question-resolved', runId: 'r2', id: P_STOP.id });
   await ctx.settle(6);
-  assert.notEqual(words()[1], 'after run 1');
+  assert.notEqual(words()[1], 'Answered · continues after run 1');
   const n = gets;
   ctx.dispatch({ type: 'shape-feature', id: 'feat_other' });
   await ctx.settle(6);
@@ -1010,7 +1011,7 @@ test('s4: a marked feature with the flag on draws the held ring, "?" and "!" in 
       assert.ok(runs.querySelector('.status-dot[data-symbol="question"]'));
       assert.ok(runs.querySelector('.status-dot[data-symbol="alert"]'));
       assert.equal(runs.querySelectorAll('.status-dot[data-symbol="question"]').length, 1, 'the held answer shows no "?"');
-      assert.equal(runs.querySelector('.run-member[data-key="p3"] .run-member-state').textContent, 'after run 2');
+      assert.equal(runs.querySelector('.run-member[data-key="p3"] .run-member-state').textContent, 'Answered · continues after run 2');
     } else {
       assert.equal(runs.querySelector('[data-mark]'), null);
       assert.equal(runs.querySelector('.is-dashed-ring, .is-ink-ring'), null);
@@ -1598,6 +1599,39 @@ test('a plain-wording lead: the head reads the plain step and main', async () =>
     assert.deepEqual([nxDetail(p), headMain(p)?.textContent], ['Slice 3 stopped', 'Resume the run']);
   } finally { _resetAnswerer(); }
 });
+
+// Shaper small runs slice 8 (R-po-5, D8): app.js hands the feature page and the Runs list the lead's wording and the
+// runs' plain titles, so a held answer names the run it continues after.
+for (const [name, lead, word, line] of [
+  ['a plain-register lead', 'product', 'Answered · continues after Auth setup', 'Retry logic · Answered · continues after Auth setup'],
+  ['a technical lead', 'architect', 'Answered · continues after run 1', 'Run 2 · Answered · continues after run 1']]) {
+  test(`s8: ${name}: a held answer on the feature page's Runs tab and on the Runs list rows`, async () => {
+    try {
+      _resetAnswerer();
+      const held = { kind: null, state: 'approval', stop: { reason: 'check', held: true, after: 1, value: 'revise' } };
+      const groups = { groups: [{ ...GROUPS.groups[0], smallRuns: true, members: [
+        { ...d3Member(1), title: 'R-po-1 · Auth setup', status: 'running', slice: { kind: null, state: 'running' } },
+        { ...d3Member(2), title: 'R-po-3 · Retry logic', status: 'running', slice: held }] }, GROUPS.groups[1]] };
+      const { ctx } = await d3Boot({ feature: () => json(D3_FEATURE('being built')), groups,
+        extra: (url) => (url.startsWith('/api/answerer') ? json({ lead }) : null) });
+      ctx.dispatch({ type: 'hello', runs: [stopRun()] });
+      ctx.go('feature/feat_1');
+      await ctx.settle(16);
+      const row = pageOf(ctx).querySelector('.gpage-runs .run-member[data-key="p2"]');
+      assert.equal(row.querySelector('.run-member-state').textContent, word, 'the Runs tab row');
+      assert.equal(row.querySelector('.status-dot').getAttribute('aria-label'), word, 'its dot');
+      const first = pageOf(ctx).querySelector('.gpage-runs .run-member[data-key="p1"] .run-member-state');
+      assert.ok(first, 'the run it waits for keeps its own word');
+      const list = () => ctx.window.document.querySelector('.runs-item[data-row-key="chain:feat_1"]');
+      assert.ok(list(), 'the Runs list lists the feature');
+      assert.equal(list().querySelector(':scope > a.runs-row > .runs-row-sub').textContent, line, 'the feature row');
+      const expand = list().querySelector('.runs-expand');
+      if (expand.getAttribute('aria-expanded') !== 'true') { expand.dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true })); await ctx.settle(4); }
+      const subs = [...list().querySelectorAll('.runs-members > .runs-item[data-level="member"] > a.runs-row > .runs-row-sub')].map((x) => x.textContent);
+      assert.ok(subs.includes(word), `the member row: ${JSON.stringify(subs)}`);
+    } finally { _resetAnswerer(); }
+  });
+}
 
 test('flag off: a feature that carries a next step still has no button in the status head', async () => {
   const p = await s6Open({ flag: false, feature: () => json(nxMarksFeature()) });

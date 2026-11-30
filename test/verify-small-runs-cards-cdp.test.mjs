@@ -103,7 +103,8 @@ test('D2: runs-list, run-facts, agents-place and card-members at Expert, the 10 
   assert.match(s, /m\.spreadX <= 1/);
   // The truncation proof (fit-1-1, requirements-1-2): a long-title member; the line's natural width; the title ellipsizes.
   for (const needle of ['const D2_LONG = 4;', 'Math.abs(r.subW - r.subScroll) > 1 || r.subScroll > r.subClient', 'long.titleEllipsis && long.titleCut',
-    "words.length === 8 && words.every((w) => w === 'done')"]) assert.ok(s.includes(needle), needle);
+    'words.length === 8 && m.rows.slice(0, 9).filter((r) => !r.rounds).every(doneSaid)',
+    "r.sub === 'done' || (r.sub == null && /, done( · |$)/.test(String(r.tip)) && /, done$/.test(r.text))"]) assert.ok(s.includes(needle), needle);
   assert.match(s, /await d2Phase\(\);\nawait d3Phase\(\);\nawait heldPhase\(\);\nawait takeIn\w*\(\);\nawait finish\(\);\n$/, 'D2 before D3, the held row, then the take-in, before the verdict');
 });
 

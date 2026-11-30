@@ -141,7 +141,7 @@ test('memberShortWord is cardShortWord of a member with the snapshot and slice i
   }
   assert.deepEqual([memberShortWord({ model: { state: 'needs-you' }, run: {}, snap: stop }), memberShortWord({ model: { state: 'working' }, run: {}, slice: { stop: { held: true, after: 9 } } }),
     memberShortWord({ model: { state: 'waiting' }, run: {}, slice: { waitsFor: 8 } }), memberShortWord({ model: { state: 'ready' }, run: {} })],
-  ['waiting for you', 'after run 9', 'waits for run 8', 'done']);
+  ['waiting for you', 'Answered · continues after run 9', 'waits for run 8', 'done']);
 });
 
 // ── Shaper small runs slice 7 (G1-G4): `{ working: true }` says the stage, then what the run does; the default stays ──
@@ -199,7 +199,7 @@ test('s7 with working, done, every null path and a stop word are today\'s (G5); 
   for (const status of ['paused', 'error', 'stopped']) assert.equal(runShortWord(reviewFix(undefined, { status }), null, WORKING), null, status);
   const asking = { ...reviewFix(), pendingQuestion: { id: 'q', kind: 'plan' } };
   assert.equal(runShortWord(asking, null, WORKING), runShortWord(asking));
-  assert.equal(runShortWord(reviewFix(), { stop: { held: true, after: 9 } }, WORKING), 'after run 9');
+  assert.equal(runShortWord(reviewFix(), { stop: { held: true, after: 9 } }, WORKING), 'Answered · continues after run 9');
   const paused = reviewFix(undefined, { status: 'paused' });
   assert.deepEqual(runAgentRows(paused, WORKING), runAgentRows(paused), 'a held run\'s rows are unchanged');
 });

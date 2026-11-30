@@ -4,9 +4,12 @@
 // members of listRunGroups, mapped as app.js runsGroupItem maps them. Each live run has ONE snapshot, fed to all four.
 // A reader answers Map run → {word, dot, mark, text}: `dot` is the painted dot's signature and `mark` the row's
 // data-mark (the run page head carries none). Nothing here calls runStatus or derives a mark from a dot class.
+// Slice 8: a row read also carries `bare` (the row has no state element: its word reads ''), `name` (the row link's
+// accessible name), `dotName` (the dot's) and `labels` (every title and aria-label in the row).
 import { groupModel } from '../../src/shared/run-model.mjs';
 import { careRunPlan } from '../../src/shared/shape/feature-record.mjs';
 import * as runStatusModule from '../../src/shared/shape/run-status.mjs';
+import * as stopDescription from '../../src/shared/shape/stop-description.mjs';
 import { featureView, liveSliceFrom } from '../../src/core/shape/features.mjs';
 import { listRunGroups } from '../../src/core/run-groups.mjs';
 import { snapshotFromState, PROGRESS_CARD_TYPE } from '../../ui/public/ask-run-card.mjs';
@@ -111,12 +114,19 @@ const CARD_MEMBER = (sl) => (sl.state === 'done' ? { status: 'done', endReached:
   : ['planned', 'held', 'canceled'].includes(sl.state) ? { ticket: { status: 'scheduled' } }
     : sl.state === 'error' ? { status: 'error' } : { status: 'running' });
 
+/** What app.js adds to a marked feature's status read: the reader's wording and the runs' plain names. */
+const wordingOf = (members, plain) => ({ form: plain ? 'plain' : 'technical', names: stopDescription.plainRunNames?.(members) ?? new Map() });
+
+/** Every `title` and `aria-label` of `el` and what it holds. */
+export const labelsOf = (el) => [el, ...el.querySelectorAll('[title], [aria-label]')]
+  .flatMap((x) => [x.getAttribute('title'), x.getAttribute('aria-label')]).filter(Boolean);
+
 /** The Chat card (createRunCardController) over featureView's slices, left live in `doc.body`: `flag` is the browser's
- *  shaperSmallRuns, `marked` the card's smallRuns marker. `own` is the card's pipeline (the planning run's, which is
+ *  shaperSmallRuns, `plain` the reader's wording, `titles` (Map run → title) the card members' titles, `marked` the card's smallRuns marker. `own` is the card's pipeline (the planning run's, which is
  *  run 1's) and `view` the featureView payload the card reads as its feature (else a bare feature over `slices`). The
  *  run store answers a live snapshot first, then a finished REST stub for `own`. `update()` repaints it from the same
  *  snapshot, `destroy()` is the card's own teardown, `dispose()` also removes it. */
-export function cardHost(doc, slices, snaps, { flag = true, marked = true, own = 'p0', view = null } = {}) {
+export function cardHost(doc, slices, snaps, { flag = true, marked = true, own = 'p0', view = null, plain = false, titles = null } = {}) {
   applyFlags({ shaperSmallRuns: flag }, doc);
   const members = slices.map(CARD_MEMBER);
   const feature = view || { id: 'feat-1', title: 'Charts', status: 'active', total: slices.length, done: slices.filter((s) => s.state === 'done').length,
@@ -127,9 +137,9 @@ export function cardHost(doc, slices, snaps, { flag = true, marked = true, own =
   const gm = groupModel({ kind: 'feature', title: 'Charts', planning: { status: 'done', endReached: true }, members }, { now: NOW });
   const listRow = { kind: 'chain', groupKind: 'feature', groupId: 'feat-1', title: 'Charts', model: gm, count: gm.count.text,
     planning: { title: 'Planning', href: '#running/r0', model: gm.planning },
-    members: gm.members.map((m, i) => ({ position: slices[i].index, title: `Run ${slices[i].index}`, href: '#runs', model: m,
+    members: gm.members.map((m, i) => ({ position: slices[i].index, title: titles?.get(slices[i].index) ?? `Run ${slices[i].index}`, href: '#runs', model: m,
       pipelineId: slices[i].pipelineId, ticketId: slices[i].ticketId, run: members[i] })) };
-  const controls = { paintQuestion: () => null, releaseQuestion() {}, groupOf: () => listRow, memoFor: () => ({}) };
+  const controls = { paintQuestion: () => null, releaseQuestion() {}, groupOf: () => listRow, memoFor: () => ({}), stopPlain: () => plain };
   const ctl = createRunCardController({ controls, runStore, tickMs: 0 });
   const block = { id: 'card_s5', card: { type: PROGRESS_CARD_TYPE, pipelineId: own, runId: `run-${own}`, title: 'Charts' } };
   const built = ctl.build(block, { doc, win: doc.defaultView, shaperCard: () => cardJson });
@@ -148,20 +158,22 @@ export function cardStatus(doc, slices, snaps, opts = {}) {
   return out;
 }
 
-/** Map run → {word, dot, mark, text} of `.run-member` rows (the card and the feature page). */
+/** Map run → {word, dot, mark, text, …} of `.run-member` rows (the card and the feature page). */
 function rowsRead(items) {
   return new Map(items.map((li) => {
     const state = li.querySelector('.run-member-state');
-    const word = state ? state.textContent : null;
-    return [Number(li.querySelector('.run-member-num').textContent), { word, dot: dotSig(li.querySelector('.status-dot')), mark: li.dataset.mark || null, text: word }];
+    const word = state ? state.textContent : '';
+    const dot = li.querySelector('.status-dot');
+    return [Number(li.querySelector('.run-member-num').textContent), { word, dot: dotSig(dot), mark: li.dataset.mark || null, text: word,
+      bare: !state, name: li.querySelector('a.run-member-title').getAttribute('aria-label'), dotName: dot.getAttribute('aria-label'), labels: labelsOf(li) }];
   }));
 }
 
 /** The feature page (buildGroupPage, paintGroupPage) on its Runs tab, left live in `doc.body`. As app.js does, the
- *  status (memberStatusOf(members, { working: true })) is passed only for a marked feature with the flag on. `repaint({groupId, rename})`
+ *  status (memberStatusOf(members, { working: true, form, names }), `plain` the wording) is passed only for a marked feature with the flag on. `repaint({groupId, rename})`
  *  paints it again, with another feature's id or with run titles changed (rename: {run: title}). `order` (featureView
  *  slices, s10) is the page's Show order field; absent by default. */
-export function pageHost(doc, members, { flag = true, marked = true, order = null } = {}) {
+export function pageHost(doc, members, { flag = true, marked = true, order = null, plain = false } = {}) {
   applyFlags({ shaperSmallRuns: flag }, doc);
   const model = groupModel({ kind: 'feature', title: 'Charts', members: members.map((m) => m.run) }, { now: NOW });
   const root = buildGroupPage(doc);
@@ -169,7 +181,7 @@ export function pageHost(doc, members, { flag = true, marked = true, order = nul
     const listRow = { kind: 'chain', groupKind: 'feature', groupId, title: 'Charts', model, costUsd: 0, planning: null,
       members: members.map((m) => ({ ...m, ...(rename[m.position] ? { title: rename[m.position] } : {}), cost: 0 })) };
     paintGroupPage(root, { row: listRow, project: 'acme', tab: 'runs', overview: true, requirements: flag && marked,
-      ...(flag && marked ? { status: runStatusModule.memberStatusOf(listRow.members, { working: true }) } : {}), ...(order ? { order } : {}) },
+      ...(flag && marked ? { status: runStatusModule.memberStatusOf(listRow.members, { working: true, ...wordingOf(listRow.members, plain) }) } : {}), ...(order ? { order } : {}) },
     { onAction: () => {}, onTab: () => {}, mountQuestion: () => {}, mountOverview: () => {}, mountDecisions: () => {}, mountRequirements: () => null,
       logsHref: (mb) => `${mb.href}/details/logs` });
   };
@@ -179,8 +191,8 @@ export function pageHost(doc, members, { flag = true, marked = true, order = nul
 }
 
 /** The feature page's Runs tab rows. */
-export function pageStatus(doc, members) {
-  const host = pageHost(doc, members);
+export function pageStatus(doc, members, { plain = false } = {}) {
+  const host = pageHost(doc, members, { plain });
   const out = rowsRead([...host.root.querySelectorAll('.gpage-runs .run-member:not([data-key="planning"])')]);
   host.dispose();
   return out;
@@ -196,8 +208,10 @@ export function sidebarStatus(doc, group) {
   return new Map(items.map((item) => {
     const run = Number.parseInt(item.querySelector(':scope > a.runs-row > .runs-row-title').textContent, 10);
     const sub = item.querySelector(':scope > a.runs-row > .runs-row-sub');
-    const word = sub ? sub.textContent : null;
-    return [run, { word, dot: dotSig(item.querySelector(':scope > .runs-pick > .status-dot')), mark: item.dataset.mark || null, text: word }];
+    const word = sub ? sub.textContent : '';
+    const dot = item.querySelector(':scope > .runs-pick > .status-dot');
+    return [run, { word, dot: dotSig(dot), mark: item.dataset.mark || null, text: word, bare: !sub,
+      name: item.querySelector(':scope > a.runs-row').getAttribute('aria-label') || item.querySelector(':scope > a.runs-row > .runs-row-title').textContent.trim(), dotName: dot.getAttribute('aria-label'), labels: labelsOf(item) }];
   }));
 }
 
@@ -207,12 +221,14 @@ export function headRead(doc, m) {
   runStatusCard.paintRunStatus(host, m);
   const word = host.querySelector('.run-status-word').textContent;
   const detail = host.querySelector('.run-status-detail').textContent;
-  return { word, dot: dotSig(host.querySelector('.run-status-head .status-dot')), mark: null, text: detail ? `${word} · ${detail}` : word };
+  const dot = host.querySelector('.run-status-head .status-dot');
+  return { word, dot: dotSig(dot), mark: null, text: detail ? `${word} · ${detail}` : word, dotName: dot.getAttribute('aria-label'),
+    labels: labelsOf(host), still: host.querySelector('.run-status-bar')?.dataset.still ?? null };
 }
 
 /** One member's run page head, built as app.js paintRunHead builds it: sliceHeadModel over the member's shared status
  *  and, for a marked working run, `work` (runWorking of its snapshot: the stage word and the detail). */
-export function runPageStatus(doc, member, members, work = null) {
-  const status = runStatusModule.memberStatusOf(members, work ? { working: true } : {})(member);
+export function runPageStatus(doc, member, members, work = null, { plain = false } = {}) {
+  const status = runStatusModule.memberStatusOf(members, { ...(work ? { working: true } : {}), ...wordingOf(members, plain) })(member);
   return headRead(doc, runStatusCard.sliceHeadModel(member.model, status, work || undefined));
 }

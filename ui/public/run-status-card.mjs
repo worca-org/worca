@@ -48,7 +48,8 @@ export function statusText(m, { stageBar = false } = {}) {
   const segs = line ? line.split(SEP) : [];
   const lw = word.toLowerCase();
   let head; let rest;
-  if (segs.length && (!word || (m && m.lineSaysState) || segs[0].toLowerCase().startsWith(lw))) {
+  // A line that is the word itself (a held answer's head, slice 8) adds no detail.
+  if (m && m.still === true && line && line.toLowerCase() === lw) { head = word; rest = []; } else if (segs.length && (!word || (m && m.lineSaysState) || segs[0].toLowerCase().startsWith(lw))) {
     [head, ...rest] = segs;
   } else {
     head = word;
@@ -78,6 +79,11 @@ export function sliceHeadModel(m, st, work = null) {
       line: step ? `${work.stageLabel}${SEP}${step}` : work.stageLabel, barLine: step };
   }
   if (st.word == null) return markDot(m, st.mark, m.word);
+  // Slice 8 (R-po-5, D6): a held answer says its words once, on the dashed ring (named by them), over a still bar.
+  if (st.heldAnswer === true) {
+    return { ...markDot(m, 'after', st.word), dotLabel: st.word, word: st.word, line: st.word, barLine: '', lineSaysState: false,
+      pulse: false, still: true };
+  }
   const empty = st.word === '';
   return { ...markDot(m, st.mark, st.word), word: st.word, lineSaysState: false,
     line: empty ? '' : dropDevState(m.line), barLine: empty ? null : dropDevState(m.barLine) };
@@ -226,7 +232,7 @@ export function paintRunStatus(host, m, { hold = false, lead = true, rest = true
     return;
   }
   bar.hidden = !show;
-  if (show) paintProgressBar(bar, cur.progress, { pulse: !!cur.pulse });
+  if (show) paintProgressBar(bar, cur.progress, { pulse: !!cur.pulse, still: !!cur.still });
 }
 
 /**
@@ -344,11 +350,15 @@ export function renderMemberRows(doc, row, { checks, oneLine = false, shortState
     const said = st && typeof st.word === 'string' ? st.word
       : typeof shortState === 'function' && !mb.isPlanning ? shortState(mb) : null;
     const shown = typeof said === 'string' ? said : memberStatusText(m);
-    paintStatusDot(dot, mark ? markDot(m, mark, shown) : m);
+    // Slice 8 (R-po-5): a held answer's dot is named by its words.
+    paintStatusDot(dot, mark ? { ...markDot(m, mark, shown), ...(st.heldAnswer === true ? { dotLabel: shown } : {}) } : m);
     if (mark) li.dataset.mark = mark;
     // Shaper small runs s8 (D3): with `status`, a numbered row whose `buildsOn(mb)` is a list is a link row (run-links.mjs).
     const links = typeof status === 'function' && !unnumbered && typeof buildsOn === 'function' ? buildsOn(mb) : null;
     if (Array.isArray(links)) { li.dataset.run = String(mb.position); li.dataset.buildsOn = links.join(' '); li.tabIndex = 0; }
+    // Slice 8 (R-po-5, D13): a done row whose word is just `done` is its mark and title; name and tooltip say it.
+    const doneRow = mark === 'done' && shown === 'done';
+    if (doneRow) { title.title = `${name}, done`; title.setAttribute('aria-label', `${name}, done`); }
     const line = textEl(doc, 'span', oneLine ? 'run-member-state' : 'run-member-line', shown);
     const work = working && mark === 'live' ? splitWorkLine(shown) : null;
     if (work) paintWorkLine(line, work);
@@ -361,7 +371,7 @@ export function renderMemberRows(doc, row, { checks, oneLine = false, shortState
     // Slice 11 of the small runs (D8): `suffix(mb)` may add one element right after the title (a fix run's cause).
     const extra = typeof suffix === 'function' ? suffix(mb) : null;
     if (extra) main.append(extra);
-    main.append(line);
+    if (!doneRow) main.append(line);
     const check = checks && !mb.isPlanning ? checks[mb.pipelineId || mb.ticketId] : null;
     if (check) { const f = buildCheckFold(doc, check, 'Requirements'); main.append(f.line, f.rows); }
     const go = doc.createElement('span');

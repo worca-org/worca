@@ -221,7 +221,7 @@ test('slice 3: "Work taken in after a wait" follows the clash part and "The flag
   assert.ok(at > small.indexOf('When the runs it builds on clash'), 'after "When the runs it builds on clash"');
   const para = flat(small.slice(at).split(/\n\s*\n/).slice(0, 2).join('\n'));   // a heading and its paragraph, or one paragraph
   assert.deepEqual(missing(para, [/waited at a stop/i, /paused run is resumed/i, /whatever base that run started from/i, /meanwhile|while it waited/i, '`feat/run-9 moved · run 2 starts from it`',
-    /pull request/i, '`after run 3`', /clash/i, /not sent/i, /stays open/i, /nothing moves/i, /settle/i, /answer again/i]), []);
+    /pull request/i, '`Answered · continues after run 3`', /clash/i, /not sent/i, /stays open/i, /nothing moves/i, /settle/i, /answer again/i]), []);
   const live = flat(small).split('**The flag, read live.**')[1]?.split('**A feature with the marker')[0] || '';
   assert.match(live, /waited at a stop takes in every finished run it lacks, whatever its base, before its answer goes on/);
 });
@@ -1383,4 +1383,17 @@ test('s7: The run words say a working run reads its stage then what it does, bes
   assert.ok(says(/\bbar\b/i, /\bdetail\b/i, /\bonly\b|\balone\b/i), 'a row with a stage bar shows only the detail');
   assert.ok(says(/\bdetail\b/i, /\bcut\b/i, /\bfirst\b/i), 'the detail is cut first');
   assert.doesNotMatch(part, /`writing tests`, `building`, `reviewing`/, 'the old step-word row is gone');
+});
+
+// Shaper small runs slice 8 (R-po-5: G11, G12): a held answer says so, and a done row in a run list is mark and title.
+test('slice 8: a held answer says so: the new words, one receipt line, a still bar, and a done row\'s mark and title', () => {
+  const small = slices['shape-it-first.md'];
+  assert.deepEqual(missing(smallPart('The run words'), ['`Answered · continues after run 3`']), []);
+  assert.deepEqual(missing(smallPart('Open stops on the card'), ['`Answered · continues after run 3`']), []);
+  assert.equal(small.includes('`after run 3`'), false, 'a held answer no longer reads the bare words');
+  const sentences = sentencesOf(small);
+  const says = (...res) => sentences.some((s) => res.every((re) => re.test(s)));
+  assert.ok(says(/run page/i, /receipt line/i), 'the run page shows one receipt line');
+  assert.ok(says(/\bbar\b/i, /\bstill\b/i, /held|answer/i), 'a held run\'s bar stands still');
+  assert.ok(says(/\bdone\b/i, /\blists?\b/i, /\bmark\b/i, /\btitle\b/i), 'a done row in a run list shows its mark and title');
 });

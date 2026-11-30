@@ -14,8 +14,9 @@ function el(doc, tag, cls, text) {
   return n;
 }
 
-/** The bar for one run. `prog` is runProgress's result, or null to hide it. `pulse`: the working fill's edge pulses. */
-export function paintProgressBar(host, prog, { pulse = false } = {}) {
+/** The bar for one run. `prog` is runProgress's result, or null to hide it. `pulse`: the working fill's edge pulses.
+ *  `still` (slice 8): a held run's bar, whose fill does not move. */
+export function paintProgressBar(host, prog, { pulse = false, still = false } = {}) {
   if (!host) return;
   host.hidden = !prog;
   if (!prog) return;
@@ -55,6 +56,8 @@ export function paintProgressBar(host, prog, { pulse = false } = {}) {
   }
   host.dataset.tone = prog.tone;
   host.dataset.pulse = pulse ? 'on' : 'off';
+  // Shaper small runs slice 8 (D6): a held run's bar stands still (no fill transition); only a still bar carries the mark.
+  if (still) host.dataset.still = 'on'; else delete host.dataset.still;
   if (!staged) {
     host.querySelector('.run-prog-fill').style.width = progressWidth(prog.fraction);
     return;

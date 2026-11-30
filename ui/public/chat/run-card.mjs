@@ -28,6 +28,7 @@ import { paintRunStatus, statusText, kindLabel, syncActions, pauseResumeOwn, ren
 import { delegateQuestion } from '../question-delegate.mjs';
 import { paintStatusDot } from '../status-dot.mjs';
 import { cardShortWord } from '../../../src/shared/shape/run-agents.mjs';
+import { plainRunNames } from '../../../src/shared/shape/stop-description.mjs';
 import { heldAfterOf, heldResumeTitle, resumeAfterOf, resumeLabel, runStatus } from '../../../src/shared/shape/run-status.mjs';
 import { levelAtLeast } from '../ui-level.mjs';
 import { featureCardModel, oneCardModel, paintFeatureLog, needYouText } from '../shape/feature-card.mjs';
@@ -1314,7 +1315,10 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       // Slice 7 (G4): with the flag on, a working run says its stage, then what it does.
       const working = !!sliceMap;
       const shortState = one ? (mb) => cardShortWord(mb, shaperIn.snapOf(mb.pipelineId), sliceOfMember(shaperIn.card, mb), { working }) : null;
-      const status = sliceMap ? (mb) => runStatus({ slice: sliceOfMember(shaperIn.card, mb), slices: sliceMap, snap: shaperIn.snapOf(mb.pipelineId), working }) : null;
+      // Slice 8 (D8): a held answer (heldAnswerWord) in the reader's wording, naming the earlier run by the card members' titles.
+      const form = stopPlain() ? 'plain' : 'technical';
+      const names = sliceMap ? plainRunNames(curRow.members) : null;
+      const status = sliceMap ? (mb) => runStatus({ slice: sliceOfMember(shaperIn.card, mb), slices: sliceMap, snap: shaperIn.snapOf(mb.pipelineId), working, form, names }) : null;
       const buildsOn = (mb) => sliceOfMember(shaperIn.card, mb)?.buildsOn ?? null;
       // Slice 11 of the small runs (D7, D8): a fix run's cause after its title, in the reader's wording.
       const suffix = sliceMap ? (mb) => {

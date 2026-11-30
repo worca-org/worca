@@ -9,6 +9,7 @@ import { concernFeedbackSection } from '../src/shared/review/plan-concern.mjs';
 import { planRequirementChange } from '../src/core/shape/changes.mjs';
 import { changeRuleRows } from '../src/shared/shape/req-change.mjs';
 import { isPlainLead } from '../src/shared/answerer.mjs';
+import { runStatus } from '../src/shared/shape/run-status.mjs';
 
 const MAJOR = { severity: 'major', title: 'Token leaks' };
 const MINOR = { severity: 'minor', title: 'Naming' };
@@ -126,11 +127,11 @@ test('done text, settled lines, refusal and row words read exactly', () => {
   assert.equal(settledLine('gate', 2), 'Review loop ran out with 2 minor issue(s): accepted · settled by the agents.');
   assert.match(settledLine('notes'), /settled by the agents\.$/);
   assert.match(settledLine('concern'), /settled by the agents\.$/);
-  assert.equal(heldRefusal(9), 'this stop is already answered: it goes on after run 9');
+  assert.equal(heldRefusal(9), 'this stop is already answered: it continues after run 9');
   assert.equal(reviewerStopWord(gate), 'objects');
   assert.equal(reviewerStopWord(planStop({ run: 4, check: FAIL })), null);
   assert.equal(runStopWord({ slice: { stop: { reason: 'objection', held: false } } }), 'waiting for you');
-  assert.equal(runStopWord({ slice: { stop: { reason: 'objection', held: true, after: 9 } } }), 'after run 9');
+  assert.equal(runStopWord({ slice: { stop: { reason: 'objection', held: true, after: 9 } } }), 'Answered · continues after run 9');
   assert.equal(runStopWord({ slice: { waitsFor: 8 } }), 'waits for run 8');
   assert.equal(runStopWord({ slice: { waitsFor: [], kind: 'change', state: 'planned', cannotStart: { run: 3, reason: 'was canceled' } } }), null);
   assert.equal(waitsForRunWord(2), 'waits for run 2');
@@ -546,4 +547,47 @@ test('missing who and open: an older gate stop reads them from its head and find
   assert.equal(d.main.label, 'Run one more fix cycle for Security and QA');
   assert.equal(d.other.label, 'Accept run 8 with 2 findings open');
   assert.equal(describeStop({ ...old, findingsLine: '' }).other.label, 'Accept run 8 as is');
+});
+
+// ── Shaper small runs slice 8 (R-po-5, G11, D1, D10): the words of a held answer ───────────────────────────────────
+// A namespace read, so a missing new export fails only its own test, not the whole file.
+const heldModule = () => import('../src/shared/shape/run-stops.mjs');
+
+test('s8 D1: heldAnswerWord words a held answer: technical, plain with a name, plain without one, next and bare', async () => {
+  const { heldAnswerWord } = await heldModule();
+  assert.equal(typeof heldAnswerWord, 'function', 'run-stops.mjs exports heldAnswerWord');
+  assert.equal(heldAnswerWord({ after: 17 }), 'Answered · continues after run 17', 'technical by default');
+  assert.equal(heldAnswerWord({ after: 17, name: 'Retry logic', form: 'technical' }), 'Answered · continues after run 17');
+  assert.equal(heldAnswerWord({ after: 17, name: 'Retry logic', form: 'plain' }), 'Answered · continues after Retry logic');
+  for (const name of ['', '   ', undefined]) {
+    assert.equal(heldAnswerWord({ after: 17, name, form: 'plain' }), 'Answered · continues after run 17', `plain with no name: ${JSON.stringify(name)}`);
+  }
+  for (const after of [undefined, null, '17', 1.5]) {
+    assert.equal(heldAnswerWord({ after, next: true }), 'Answered · next', String(after));
+    assert.equal(heldAnswerWord({ after, next: false }), 'Answered', String(after));
+    assert.equal(heldAnswerWord({ after, name: 'Retry logic', form: 'plain' }), 'Answered', `no run, no name: ${after}`);
+  }
+  assert.equal(heldAnswerWord(), 'Answered');
+});
+
+test('s8 D2: runStopWord words a held answer in the reader\'s wording, naming the run from `names`', () => {
+  const slice = { stop: { reason: 'objection', held: true, after: 9 } };
+  const names = new Map([[9, 'Retry logic']]);
+  assert.equal(runStopWord({ slice, names }), 'Answered · continues after run 9', 'technical by default');
+  assert.equal(runStopWord({ slice, form: 'plain', names }), 'Answered · continues after Retry logic');
+  assert.equal(runStopWord({ slice, form: 'plain' }), 'Answered · continues after run 9', 'no name known');
+});
+
+test('a never-started run keeps "after run {n}": a planned wait, a held resume and a run with no slice never read "Answered"', () => {
+  const planned = { index: 3, state: 'planned', waitsFor: [2], buildsOn: [2] };
+  const resume = { index: 4, state: 'paused', heldResume: { after: 3 } };
+  const words = [
+    runStatus({ slice: planned, form: 'plain', names: new Map([[2, 'Auth setup']]) }).word,
+    runStatus({ slice: resume, form: 'plain', names: new Map([[3, 'Retry logic']]) }).word,
+    runStatus({ slice: null }).word,
+    runStopWord({ slice: { waitsFor: 2 }, form: 'plain', names: new Map([[2, 'Auth setup']]) }),
+  ];
+  assert.deepEqual(words, ['waits for run 2', 'after run 3', null, 'waits for run 2']);
+  for (const w of words) assert.doesNotMatch(String(w), /answered/i);
+  assert.deepEqual(runStatus({ slice: { index: 9, state: 'planned', nextTurn: true } }), { word: 'next', mark: 'ring' });
 });

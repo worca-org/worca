@@ -6,7 +6,7 @@
 // tools/verify-run-stops-cdp.mjs does.
 //   base    run 2 at a stop, run 3 building: run 7 `waits for run 2 (needs you), 6`, run 12 `waits for run 7, 10`, run 9 `next`.
 //   busy    runs 2, 4 and 11 at stops, run 5 failed, run 6 building: run 9 `next`, run 7 `waits for run 2 (needs you), 6`.
-//   held    run 4's stop answer held behind run 3: `after run 3` on the dashed ring, and no row reads `next`.
+//   held    run 4's stop answer held behind run 3: `Answered · continues after run 3` on the dashed ring, and no row reads `next`.
 //   change  base with run 13 a change run: `next · small change run` on the ink ring.
 //   failed  run 5 failed: the red "!", run 6 `waits for run 5 (failed)`, runs 15 and 16 `cannot start · waits for run …`.
 // For each world and theme, at 1280px and deviceScaleFactor 2, it shoots the Chat card and the feature page Runs tab:
@@ -91,6 +91,16 @@
 // Checks: the lead, the 20 rows, "Show all" shows the rest, no decision and no requirement id in plain wording, no sideways
 // scroll, the fold shut then opened. With STILLS_DIR set, each shot is put beside its still (mocks/README.md).
 // NOT part of `npm test`: it needs Chrome. A hard 20-minute cap inside.
+// Shaper small runs slice 8 adds the `held-answer` surface (SURFACE=held-answer, R-po-5: G11, G12) on the held-answer world
+// (runs 1 and 2 done, run 3 building, run 4's answer held behind it; nothing else needs you):
+// run 4's run page (`held-answer-{theme}-{width}.png`, 1280px and 360px), its run side panel
+// (`held-answer-panel-{theme}.png`) and the Runs list's feature and member rows (`held-answer-side-{theme}.png`). Checks: the
+// head and every row read `Answered · continues after run 3`, the bar is still (data-still="on", data-pulse="off", the fill's
+// computed transition-duration 0s, its current section Plan) with no pulsing dot, and the panel holds one receipt line in
+// the `Steps` list, data-held, no buttons, and no wash or border (computed background-color and border width). From the
+// some-done world, the done rows on the card, the feature page and the Runs list show their mark and title only, named
+// `{title}, done` (`done-rows-{card|page|side}-{theme}.png`; card and page at 360px too, `…-{theme}-360.png`). The held
+// run page's status card, with its still bar on screen (no Shaper wait fold over a held answer): `held-answer-bar-{theme}-{width}.png`.
 // Run: H=$(mktemp -d); env -u FORCE_COLOR HOME=$H VERIFY_PORT=4943 SHOTS_DIR=… node --disable-warning=ExperimentalWarning tools/verify-run-status-rows-cdp.mjs
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
@@ -105,7 +115,7 @@ const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p))
 const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0 ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
 if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
 const THEMES = ['light', 'dark'];
-const WORLDS = ['base', 'busy', 'held', 'change', 'failed'].filter((w) => (!process.env.WORLD || w === process.env.WORLD) && process.env.SURFACE !== 'work' && process.env.SURFACE !== 'stops' && process.env.SURFACE !== 'line' && process.env.SURFACE !== 'links' && process.env.SURFACE !== 'map' && process.env.SURFACE !== 'order' && process.env.SURFACE !== 'waiting' && process.env.SURFACE !== 'decisions' && process.env.SURFACE !== 'log');   // WORLD=held runs one world
+const WORLDS = ['base', 'busy', 'held', 'change', 'failed'].filter((w) => (!process.env.WORLD || w === process.env.WORLD) && process.env.SURFACE !== 'work' && process.env.SURFACE !== 'stops' && process.env.SURFACE !== 'line' && process.env.SURFACE !== 'links' && process.env.SURFACE !== 'map' && process.env.SURFACE !== 'order' && process.env.SURFACE !== 'waiting' && process.env.SURFACE !== 'decisions' && process.env.SURFACE !== 'log' && process.env.SURFACE !== 'held-answer');   // WORLD=held runs one world
 const WIDE = 1280;
 const NARROW = 375;
 const SIDE_NARROW = 360;   // s5: the Runs list's narrow shot
@@ -215,7 +225,9 @@ function liveRun(featureId, run, pid, how) {
   for (const m of ['answer', 'pause', 'stop']) orch[m] = () => true;
   const id = `run-${pid}`;
   runs.set(id, { id, kind: 'run', pipelineId: pid, status: 'running', events: [], pendingQuestion: pq, projectDir: proj, startedAt: Date.now(), orch,
-    title: how.title || `Run ${run}`, tags: [], heldStop: how.held ? { id: `q${run}`, after: Number.isInteger(how.after) ? how.after : 2 } : null });
+    title: how.title || `Run ${run}`, tags: [], heldStop: how.held ? { id: `q${run}`, after: Number.isInteger(how.after) ? how.after : 2,
+      // Slice 8: the held answer is the stop's pick, so the run page draws its receipt line.
+      payload: pq && pq.stop ? (pq.stop.options.find((o) => o.value === pq.stop.pick) || pq.stop.options[0]).payload : null } : null });
   liveIds.push(id);
 }
 
@@ -227,6 +239,10 @@ const SPECS = {
   busy: { spec: SIXTEEN_RUN_STATES.busy },
   held: { spec: { done: [1], states: { 2: { stop: 'requirement' }, 3: { pipe: 'running' }, 4: { stop: 'check', held: true, after: 3 } } } },
   change: { spec: SIXTEEN_RUN_STATES.base, then: (fx) => fx.setKind(13, 'change') },
+  // Slice 8: runs 1, 3 and 11 done, nothing else going: the done rows are mark and title.
+  'some-done': { spec: { done: [1, 3, 11], states: {} } },
+  // Slice 8: run 4's answer held behind building run 3 and nothing else open, so the feature row names the held run.
+  'held-answer': { spec: { done: [1, 2], states: { 3: { pipe: 'running' }, 4: { stop: 'check', held: true, after: 3 } } } },
   failed: { spec: { done: [1, 3, 4], states: { 2: { stop: 'requirement' }, 11: { stop: 'check' }, 5: { pipe: 'error' } } }, then: (fx) => fx.cancelTicket(14) },
   // s6 stops: busy with run 4 answered and building, so its stop line is gone.
   'stops-after': { spec: { done: SIXTEEN_RUN_STATES.busy.done, states: { ...SIXTEEN_RUN_STATES.busy.states, 4: { pipe: 'running' } } } },
@@ -381,7 +397,8 @@ const ROWS = (rootSel) => `(() => {
     return { run: Number(li.querySelector('.run-member-num')?.textContent || 0), word: st ? st.textContent : null, mark: li.dataset.mark || null,
       dot: dot ? dot.className : '', symbol: dot ? dot.dataset.symbol || null : null, height: Math.round(li.getBoundingClientRect().height * 10) / 10,
       wrap: !!st && (st.getBoundingClientRect().height > lh + 1 || st.scrollWidth > st.clientWidth + 1),
-      color: st ? getComputedStyle(st).color : null, second: !!li.querySelector('.run-member-line'), sig: SIG(dot) };
+      color: st ? getComputedStyle(st).color : null, second: !!li.querySelector('.run-member-line'), sig: SIG(dot),
+      name: li.querySelector('a.run-member-title')?.getAttribute('aria-label') || null };
   });
   return { rows, ink, bg, theme: document.documentElement.dataset.theme || '' };
 })()`;
@@ -415,7 +432,8 @@ function judgeRows(where, m, width) {
     results.contrast.push({ where, run: r.run, word: r.word, mark: r.mark, color: r.color, bg: m.bg, theme: m.theme, ratio: Math.round(ratio * 100) / 100 });
     if (m.theme === 'light') check(ratio >= 4.5, `${where}: run ${r.run}'s "${r.word}" reads ${ratio.toFixed(2)}:1 on --bg ${m.bg} (at least 4.5)`);
   }
-  const plain = m.rows.filter((r) => r.mark && r.mark !== 'ask' && r.mark !== 'failed' && r.color !== m.ink['ink-2']);
+  // Slice 8: a done row has no word, so no colour to read.
+  const plain = m.rows.filter((r) => r.mark && r.word != null && r.mark !== 'ask' && r.mark !== 'failed' && r.color !== m.ink['ink-2']);
   check(plain.length === 0, `${where}: every other word keeps --ink-2 (${JSON.stringify(plain.map((r) => r.run))})`);
   results.rows.push({ where, width, ink: m.ink, rows: m.rows });
   return at;
@@ -434,7 +452,7 @@ const WANT = {
     check(at(2).word === 'waiting for you' && at(2).symbol === 'question', `${where}: run 2 waiting for you with the "?"`);
   },
   held: (at, where, rows) => {
-    check(at(4).word === 'after run 3' && /is-dashed-ring/.test(at(4).dot) && !at(4).symbol, `${where}: run 4 after run 3 on the dashed ring, no glyph (${at(4).word}, ${at(4).dot})`);
+    check(at(4).word === 'Answered · continues after run 3' && /is-dashed-ring/.test(at(4).dot) && !at(4).symbol, `${where}: run 4 Answered · continues after run 3 on the dashed ring, no glyph (${at(4).word}, ${at(4).dot})`);
     check(!rows.some((r) => /^next/.test(r.word || '')), `${where}: no row reads next or next · small change run while run 4's answer is held`);
   },
   change: (at, where) => {
@@ -476,7 +494,7 @@ const SIDE_ROWS = (featureId) => `(() => {
     const sb = sub ? sub.getBoundingClientRect() : null;
     const db = dot ? dot.getBoundingClientRect() : null; const ib = it.getBoundingClientRect();
     const stage = a.querySelector(':scope > .runs-stage');
-    return { run, word: sub ? sub.textContent : null, mark: it.dataset.mark || null, dot: dot ? dot.className : '', symbol: dot ? dot.dataset.symbol || null : null, sig: SIG(dot),
+    return { run, word: sub ? sub.textContent : null, name: a.getAttribute('aria-label') || a.querySelector('.runs-row-title').textContent, mark: it.dataset.mark || null, dot: dot ? dot.className : '', symbol: dot ? dot.dataset.symbol || null : null, sig: SIG(dot),
       color: sub ? getComputedStyle(sub).color : null,
       centre: db ? { x: db.left + db.width / 2 - ib.left, y: db.top + db.height / 2 - (title ? tb.top + tb.height / 2 : ib.top) } : null,
       stage: stage ? [...stage.querySelectorAll('.run-prog-mark')].map((x) => x.textContent.trim()) : null,
@@ -1817,6 +1835,129 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'wor
   }
   await fetch(`${base}/api/answerer`, { method: 'PUT', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ lead: null }) });
   await metrics(WIDE);
+}
+
+// ---- Slice 8 (R-po-5: G11, G12): a held answer says so. Run 4's run page, side panel and rows in the held world; the
+// done rows of the some-done world.
+const HELD_WORD = 'Answered · continues after run 3';
+/** The held run page (or side panel) under `rootSel`: the head, the bar, the fill's computed transition and the panel. */
+const HELD_PAGE = (rootSel) => `(() => {
+  const root = [...document.querySelectorAll(${JSON.stringify(rootSel)})].find((x) => x.offsetParent);
+  if (!root) return null;
+  const line = root.querySelector('.run-state-line'); const bar = root.querySelector('.rd-sheet .run-status .run-prog');
+  const cur = bar ? bar.querySelector('.run-prog-sec.is-current') : null;
+  const fill = cur ? cur.querySelector('.run-prog-fill') : bar ? bar.querySelector('.run-prog-fill') : null;
+  const q = root.querySelector('.rd-questions .qpanel');
+  const cs = q ? getComputedStyle(q) : null;
+  const probe = document.createElement('div'); probe.style.cssText = 'background: var(--amber-wash)'; document.body.append(probe);
+  const wash = getComputedStyle(probe).backgroundColor; probe.remove();
+  return { word: line ? line.querySelector('.run-state-word')?.textContent : null, text: line ? line.dataset.text : null,
+    pulseDots: root.querySelectorAll('.rd-sheet .status-dot.is-pulse, .run-state-line .status-dot.is-pulse').length,
+    pulse: bar ? bar.dataset.pulse : null, still: bar ? bar.dataset.still ?? null : null, stage: cur ? cur.dataset.stage : null,
+    barShown: !!bar && !bar.hidden && !!bar.offsetParent && bar.getBoundingClientRect().height > 0,
+    fold: root.querySelector('.rd-glance')?.dataset.shaperWait ?? null,
+    barWhy: bar ? { hidden: bar.hidden, parentHidden: !!bar.closest('[hidden]'), h: bar.getBoundingClientRect().height, display: getComputedStyle(bar).display } : 'no .run-prog in .rd-sheet .run-status',
+    transitionDuration: fill ? getComputedStyle(fill).transitionDuration : null,
+    held: q ? q.dataset.held ?? null : null, backgroundColor: cs ? cs.backgroundColor : null, wash,
+    borderWidth: cs ? cs.borderTopWidth : null, padding: cs ? cs.paddingTop : null,
+    rows: q ? [...q.querySelectorAll('li.chat-rc-log-row')].map((li) => li.textContent.trim()) : [],
+    list: q && q.querySelector('ol.chat-rc-log') ? q.querySelector('ol.chat-rc-log').getAttribute('aria-label') : null,
+    frame: q ? q.querySelectorAll('.qpanel-head, .step-head, .qopt, button').length : -1, children: q ? q.children.length : -1,
+    ovState: [...root.querySelectorAll('.rd-ov-state')].map((x) => x.textContent.trim()).join(' | '),
+    questionsAbove: /questions above/i.test(root.innerText || '') };
+})()`;
+function judgeHeldPage(where, h) {
+  if (!h) { check(false, `${where}: the held run page is on screen`); return; }
+  results.rows.push({ where, held: h });
+  check(h.word === HELD_WORD && h.text === HELD_WORD, `${where}: the head reads "${HELD_WORD}" once (${h.word} | ${h.text})`);
+  check(h.barShown, `${where}: the still bar is on screen, no Shaper wait fold over it (${JSON.stringify(h.barWhy)}, fold ${h.fold})`);
+  check(h.pulseDots === 0 && h.pulse === 'off' && h.still === 'on', `${where}: no pulse, the bar data-still="on" (dots ${h.pulseDots}, pulse ${h.pulse}, still ${h.still})`);
+  check(h.stage === 'plan', `${where}: the bar's current section is Plan, where run 4 stopped (${h.stage})`);
+  check(/^0s(, 0s)*$/.test(String(h.transitionDuration)), `${where}: the fill's computed transition-duration is 0s (${h.transitionDuration})`);
+  check(h.held === '' && h.children === 1 && h.frame === 0 && h.rows.length === 1 && h.list === 'Steps',
+    `${where}: the panel is one receipt line in the Steps list, data-held, no frame (${JSON.stringify([h.held, h.children, h.frame, h.rows, h.list])})`);
+  check(h.rows.length === 1 && !/\bkeep\b|decided by you/.test(h.rows[0]), `${where}: the receipt is a full sentence (${h.rows[0]})`);
+  check(h.backgroundColor !== h.wash && /^rgba\(0, 0, 0, 0\)$|transparent/.test(String(h.backgroundColor)) && h.borderWidth === '0px' && h.padding === '0px',
+    `${where}: the panel has no wash, border or padding (background-color ${h.backgroundColor}, border ${h.borderWidth}, padding ${h.padding})`);
+  check(!/questions above/i.test(h.ovState) && !h.questionsAbove,
+    `${where}: no "Parked … questions above" line on the page (.rd-ov-state "${h.ovState}")`);
+}
+if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'held-answer') {
+  const routes = seed('held-answer');
+  const runId = `run-${routes.pipelineOf(4)}`;
+  for (const theme of THEMES) {
+    for (const width of [WIDE, SIDE_NARROW]) {
+      await metrics(width);
+      const where = `held-answer run 4 page, ${theme}, ${width}px`;
+      await go(routes.run(4), theme);
+      await waitFor(`(() => { const h = (${HELD_PAGE('#run-detail')}); return !!h && h.word === ${JSON.stringify(HELD_WORD)} && h.held === ''; })()`, `${where}: the held head and receipt`);
+      await skipWelcome(); await sleep(500);
+      judgeHeldPage(where, await ev(HELD_PAGE('#run-detail')));
+      await shotOf('#run-detail', `held-answer-${theme}-${width}.png`);
+      await shotOf('#run-detail .rd-sheet', `held-answer-bar-${theme}-${width}.png`);
+    }
+    await metrics(WIDE);
+    // The run side panel (Chat › the run): the same receipt and still bar.
+    { const where = `held-answer side panel, ${theme}, ${WIDE}px`;
+      const root = '[data-chat-panel] .crp-host > .rd';
+      await go(`#chat/new/run/${runId}`, theme);
+      await waitFor(`(() => { const h = (${HELD_PAGE(root)}); return !!h && h.held === ''; })()`, `${where}: the held receipt`);
+      await skipWelcome(); await sleep(500);
+      judgeHeldPage(where, await ev(HELD_PAGE(root)));
+      await shotOf(root, `held-answer-panel-${theme}.png`); }
+    // Slice 8 (requirements-1-1): the panel at 360px too.
+    { await metrics(SIDE_NARROW);
+      const where = `held-answer side panel, ${theme}, ${SIDE_NARROW}px`;
+      const root = '[data-chat-panel] .crp-host > .rd';
+      await go(`#chat/new/run/${runId}`, theme);
+      await waitFor(`(() => { const h = (${HELD_PAGE(root)}); return !!h && h.held === ''; })()`, `${where}: the held receipt`);
+      await skipWelcome(); await sleep(500);
+      judgeHeldPage(where, await ev(HELD_PAGE(root)));
+      await shotOf(root, `held-answer-panel-${theme}-${SIDE_NARROW}.png`);
+      await metrics(WIDE); }
+    // The Runs list: the feature row names run 4 and its held words; run 4's member row says them on the dashed ring.
+    { const where = `held-answer side, ${theme}, ${WIDE}px`;
+      if (await openSide(routes, theme, where)) {
+        await skipWelcome(); await sleep(500);
+        const side = await ev(SIDE_ROWS(routes.featureId));
+        const line = await ev(`(() => document.querySelector(${JSON.stringify(`${groupSel(routes.featureId)} > a.runs-row > .runs-row-sub`)})?.textContent ?? null)()`);
+        const four = side ? side.rows.find((r) => r.run === 4) : null;
+        results.rows.push({ where, line, four });
+        check(line === `Run 4 · ${HELD_WORD}`, `${where}: the feature row reads "Run 4 · ${HELD_WORD}" (${line})`);
+        check(!!four && four.word === HELD_WORD && /is-dashed-ring/.test(four.dot) && !/is-pulse/.test(four.dot), `${where}: run 4's member row (${four && four.word}, ${four && four.dot})`);
+        await shotOf(groupSel(routes.featureId), `held-answer-side-${theme}.png`);
+      }
+    }
+  }
+  // Done rows: mark and title only, named "{title}, done", on the card, the feature page and the Runs list.
+  const done = seed('some-done');
+  for (const theme of THEMES) {
+    for (const width of [WIDE, SIDE_NARROW]) for (const surface of ['card', 'page']) {
+      await metrics(width);
+      const where = `done rows ${surface}, ${theme}, ${width}px`;
+      await go(done[surface], theme);
+      if (!await waitFor(ready(SURFACES[surface]), `${where}: 16 marked run rows`)) continue;
+      await skipWelcome(); await sleep(500);
+      const m = await ev(ROWS(SURFACES[surface]));
+      const rows = m ? m.rows.filter((r) => r.mark === 'done') : [];
+      results.rows.push({ where, rows });
+      check(rows.length === 3 && rows.every((r) => r.word == null && /, done$/.test(String(r.name)) && /is-green/.test(r.dot)),
+        `${where}: runs 1, 3 and 11 show their green mark and title, no word, named "…, done" (${JSON.stringify(rows.map((r) => [r.run, r.word, r.name]))})`);
+      await shotOf(surface === 'card' ? '.chat-rc' : SURFACES.page, width === WIDE ? `done-rows-${surface}-${theme}.png` : `done-rows-${surface}-${theme}-${width}.png`);
+    }
+    await metrics(WIDE);
+    { const where = `done rows side, ${theme}, ${WIDE}px`;
+      if (await openSide(done, theme, where)) {
+        await skipWelcome(); await sleep(500);
+        const side = await ev(SIDE_ROWS(done.featureId));
+        const rows = side ? side.rows.filter((r) => r.mark === 'done') : [];
+        results.rows.push({ where, rows });
+        check(rows.length === 3 && rows.every((r) => r.word == null && /, done$/.test(String(r.name))),
+          `${where}: runs 1, 3 and 11 show their mark and title, no word, named "…, done" (${JSON.stringify(rows.map((r) => [r.run, r.word, r.name]))})`);
+        await shotOf(groupSel(done.featureId), `done-rows-side-${theme}.png`);
+      }
+    }
+  }
 }
 
 // Slice 16 (R-qa-5): each ask and failed row word's colour, the computed --bg and their ratio.

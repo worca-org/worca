@@ -33,7 +33,7 @@ import { checkRowWords, checkRowDot, checkRowTone } from '../../src/shared/shape
 import { verifierMark } from './shape/verifier-mark.mjs';
 import { kindChip } from './run-kind.mjs';
 import { memberShortWord, runWorking } from '../../src/shared/shape/run-agents.mjs';
-import { plainRunTitle } from '../../src/shared/shape/stop-description.mjs';
+import { plainRunTitle, plainRunNames } from '../../src/shared/shape/stop-description.mjs';
 import { STAGE_LABEL } from '../../src/shared/run-progress.mjs';
 import { paintWorkLine } from './shape/work-line.mjs';
 import { memberStatusOf, HELD_TURN_WORD } from '../../src/shared/shape/run-status.mjs';
@@ -524,10 +524,25 @@ export function heldForTurn(mb) {
 }
 const capFirst = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** Slice 16 (D7): a held member that is not the current one, said once on the group line: "Run 4 waiting for its turn". */
+/** Slice 8 (D7): a member whose stop answer is held (not a held resume). */
+const heldAnswerOf = (mb) => !!(mb && mb.slice && typeof mb.slice === 'object' && mb.slice.stop && typeof mb.slice.stop === 'object' && mb.slice.stop.held);
+
+/** Slice 8 (R-po-5, D7): a held answer on the feature row: the run, then its held words (heldAnswerWord), in the reader's
+ *  wording (`row.plain`: both runs by title). */
+function heldAnswerLine(row, mb) {
+  const members = row.members || [];
+  const form = row.plain ? 'plain' : 'technical';
+  const word = (memberStatusOf(members, { form, names: plainRunNames(members) })(mb) || {}).word || '';
+  const runLead = `Run ${mb.position || members.indexOf(mb) + 1}`;
+  return and((row.plain && plainRunTitle(mb.title)) || runLead, word);
+}
+
+/** Slice 16 (D7): a held member that is not the current one, said once on the group line: "Run 4 waiting for its turn".
+ *  Slice 8: a held answer says so instead (heldAnswerLine). */
 function heldWhy(row) {
   const members = row.members || [];
   const mb = members.find((x) => x.model && x.model.heldTurn && x.model !== row.model.current);
+  if (mb && heldAnswerOf(mb)) return heldAnswerLine(row, mb);
   return mb ? `Run ${mb.position || members.indexOf(mb) + 1} ${HELD_TURN_WORD}` : '';
 }
 
@@ -579,7 +594,10 @@ export function listLine(row, { section = '', time = '' } = {}) {
     if (row.needs) { const why = needsWhy(row); if (why) return why; }
     { const held = heldWhy(row); if (held) return held; }
     // Slice 16 (D7): the current member is held for its turn: "Waiting for its turn · Run 4", in every section.
-    if (m.current && m.current.heldTurn && (m.state === 'paused' || m.state === 'needs-you')) return and(capFirst(HELD_TURN_WORD), p, stage);
+    if (m.current && m.current.heldTurn && (m.state === 'paused' || m.state === 'needs-you')) {
+      const cm = (row.members || []).find((x) => x.model === m.current);
+      return cm && heldAnswerOf(cm) ? heldAnswerLine(row, cm) : and(capFirst(HELD_TURN_WORD), p, stage);
+    }
     // The short form only where the section already says the state; a paused or waiting group keeps its word.
     if ((section === 'needs' && (m.state === 'needs-you' || m.state === 'failed'))
       || (section === 'running' && (m.state === 'working' || m.state === 'starting'))) return runStage || m.word;
@@ -1175,7 +1193,8 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   const runMark = st && st.mark && !staleLive(st, r.model) ? st.mark : null;
   if (runMark) item.dataset.mark = runMark;
   // A run under its chat (chats-list.mjs withRuns) is never selected there: no box, its dot stays in select mode.
-  const dot = renderStatusDot(doc, runMark ? markDot(r.model, runMark, line) : r.model);
+  // Slice 8 (R-po-5): a held answer's dot is named by its words.
+  const dot = renderStatusDot(doc, runMark ? { ...markDot(r.model, runMark, line), ...(st.heldAnswer === true ? { dotLabel: line } : {}) } : r.model);
   pick.append(...(r.chatId ? [dot] : [dot, box]));
   // D6: a stack's sub-line is its newest round's (the stack line below the row); the row keeps its own line only while
   // it needs a person for its own reason, and the round line comes second.
@@ -1183,14 +1202,23 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   const title = textEl(doc, 'span', 'runs-row-title', position ? `${position} · ${r.title}` : r.title);
   const mark = r.kind === 'chat' ? chatMark(doc, r) : null;   // a chat a chat integration opened: its platform's logo; a design chat: Design's
   if (mark) title.prepend(mark);
+  // Slice 8 (R-po-5, D13): a marked done member whose word is just `done` is its mark and title. Its tooltip and, after
+  // the title, a screen-reader-only word say it; the link keeps its whole name (position, cause, PR chip).
+  const doneRow = level === 'member' && runMark === 'done' && line === 'done';
+  const cause = level === 'member' && typeof r.cause === 'string' && r.cause ? r.cause : '';
+  const shown = title.textContent;
+  if (doneRow) {
+    a.title = cause ? `${r.title}, done · ${cause}` : `${r.title}, done`;
+    title.append(textEl(doc, 'span', 'sr-only', ', done'));
+  }
   // Slice 11 of the small runs (D9): a fix run's cause, on hover and to a screen reader; never a visible suffix here.
-  if (level === 'member' && typeof r.cause === 'string' && r.cause) {
-    title.setAttribute('title', `${title.textContent} · ${r.cause}`);
+  if (cause) {
+    title.setAttribute('title', doneRow ? `${shown}, done · ${r.cause}` : `${shown} · ${r.cause}`);
     title.append(textEl(doc, 'span', 'sr-only', ` · ${r.cause}`));
   }
   const lab = level === 'top' ? rowLabels(doc, r.labels) : null;
   const subClass = r.model.prUnknown ? 'runs-row-sub tone-muted' : 'runs-row-sub';   // the muted unknown look
-  const sub = bare || (stack && !r.roundsOwnLine) ? null : textEl(doc, 'span', subClass, line);
+  const sub = bare || doneRow || (stack && !r.roundsOwnLine) ? null : textEl(doc, 'span', subClass, line);
   if (sub && workTitle) sub.title = workTitle;
   // Slice 7 (G6): a marked working feature's row line is the one split line; "Working · " stays plain text before it.
   const fw = sub && level === 'top' && r.kind === 'chain' ? featureWorkOf(r) : null;
@@ -1238,7 +1266,8 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
     list.className = parent ? 'runs-members runs-members-chat' : r.smallRuns ? 'runs-members srows' : 'runs-members';   // D2 (D4): one-line .srows members
     list.setAttribute('role', 'list');
     // s5 (D3): the shared status only for a small-runs group whose members carry slices (the flag on, a marked feature).
-    const status = r.smallRuns && r.members.some((mb) => mb.slice) ? memberStatusOf(r.members, { working: !!r.working }) : null;
+    const status = r.smallRuns && r.members.some((mb) => mb.slice)
+      ? memberStatusOf(r.members, { working: !!r.working, form: r.plain ? 'plain' : 'technical', names: plainRunNames(r.members) }) : null;
     for (const mb of r.members) {
       list.append(renderItem(doc, { ...mb, href: mb.href || '#runs', title: mb.title || '(untitled)' },
         { level: 'member', checked, selecting, lineFrom, now, roundsOpen, roundsAll, smallRuns: !!r.smallRuns, status, working: !!r.working, parentWhere: r.kind === 'chat-group' ? r.groupName || '' : '',

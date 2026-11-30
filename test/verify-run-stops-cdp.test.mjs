@@ -32,8 +32,8 @@ test('it checks one primary, zero panel buttons and one findings list, the row w
   assert.match(s, /p\.qButtons === 0 && p\.options === 0 && p\.findings === 1 && !p\.barAnswer/);
   assert.match(s, /'waiting for you'/);
   assert.match(s, /'waits for run 8'/);
-  assert.match(s, /'after run 9'/);
-  assert.match(s, /'Run 8 \| another cycle · decided by you'/, 'the run once, in its span; the text without it');
+  assert.match(s, /'Answered · continues after run 9'/);
+  assert.match(s, /'Run 8 \| Started another review cycle'/, 'the run once, in its span; the text without it');
   assert.match(s, /Math\.abs\(r\.height - 32\) > 0\.5/);
   assert.match(s, /r\.textLines > 1/, 'a long title stays one line');
   assert.match(s, /m\.maxDy <= 1/);

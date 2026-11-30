@@ -194,7 +194,7 @@ const SETTLED = Object.freeze({
 export const settledLine = (kind, n = 0) => (SETTLED[kind] ? SETTLED[kind](n) : '');
 
 /** A second answer while one is held. */
-export const heldRefusal = (after) => `this stop is already answered: it goes on after run ${after}`;
+export const heldRefusal = (after) => `this stop is already answered: it continues after run ${after}`;
 /** Slice 3 (D11): a second answer while the first is being taken in. */
 export const sendingRefusal = () => 'this stop is already answered: its answer is being sent';
 /** An answer to a stop this run has already taken. */
@@ -203,16 +203,28 @@ export const answeredRefusal = () => 'this stop is already answered';
 /** The stopped reviewer's word in the Agents rows. */
 export const reviewerStopWord = (stop) => (stop && stop.reason === 'objection' ? 'objects' : null);
 
+/**
+ * Shaper small runs slice 8 (R-po-5, D1): the one wording of a held stop answer. `after` is the run it continues
+ * after; plain wording names that run by its title (`name`) when one is known. With no run number: `Answered · next`
+ * when the run has the next turn, else `Answered`. Pure; never throws.
+ */
+export function heldAnswerWord({ after, next = false, name = '', form = 'technical' } = {}) {
+  if (!Number.isInteger(after)) return next === true ? 'Answered · next' : 'Answered';
+  const n = typeof name === 'string' ? name.trim() : '';
+  return `Answered · continues after ${form === 'plain' && n ? n : `run ${after}`}`;
+}
+
 /** A run that builds on (or starts after) run `n`: its short row word. */
 export const waitsForRunWord = (n) => `waits for run ${n}`;
 
 /**
- * A marked run's row word: its answer is held (`after run 9`), it waits for the person (`waiting for you`), or it builds
- * on a stopped run (`waits for run 8`). Null otherwise. `slice` is featureView's slice; `snap` the run's snapshot.
+ * A marked run's row word: its answer is held (`Answered · continues after run 9`), it waits for the person (`waiting
+ * for you`), or it builds on a stopped run (`waits for run 8`). Null otherwise. `slice` is featureView's slice; `snap`
+ * the run's snapshot; `form` and `names` (run → plain title) word the held answer (slice 8, D2).
  */
-export function runStopWord({ snap = null, slice = null } = {}) {
+export function runStopWord({ snap = null, slice = null, form = 'technical', names = null } = {}) {
   const st = slice && slice.stop;
-  if (st && st.held && Number.isInteger(st.after)) return `after run ${st.after}`;
+  if (st && st.held && Number.isInteger(st.after)) return heldAnswerWord({ after: st.after, name: names?.get?.(st.after), form });
   if ((st && !st.held) || (snap && snap.pendingQuestion && snap.pendingQuestion.stop && !st)) return 'waiting for you';
   if (slice && Number.isInteger(slice.waitsFor)) return waitsForRunWord(slice.waitsFor);
   // Slice 2 (D10): with the flag on, the runs the gate holds it on, unreduced (slice 3 phrases them).

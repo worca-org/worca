@@ -42,6 +42,9 @@ test('statusText: head and detail split the line; text stays the one-line form',
     assert.deepEqual([t.head, t.detail], [head, detail], m.line);
   }
   assert.equal(statusText({ word: 'Ready', line: 'Ready to ship · not in dev yet' }).text, 'Ready to ship · not in dev yet');
+  // Slice 8 (correctness-1-3): only a held head (`still`) takes the word as head when the line is the word itself.
+  assert.equal(statusText({ word: 'Paused', line: 'paused' }).head, 'paused', 'any other head keeps its line\'s own first segment');
+  assert.equal(statusText({ word: 'Paused', line: 'paused', still: true }).head, 'Paused');
 });
 
 test('paintRunStatus: the state word over a detail line; no detail, no line; data-text keeps the one line', () => {
@@ -433,11 +436,13 @@ test('s4 renderMemberRows: with no `status` the output is byte-identical and no 
 });
 
 test('s4 renderMemberRows: status gives the word, the markDot dot and data-mark', () => {
-  const marks = [{ word: 'done', mark: 'done' }, { word: 'after run 3', mark: 'after' }, { word: 'waiting for you', mark: 'ask' }];
+  const marks = [{ word: 'done', mark: 'done' }, { word: 'Answered · continues after run 3', mark: 'after', heldAnswer: true }, { word: 'waiting for you', mark: 'ask' }];
   const ol = rowsOf(MEMBERS, { oneLine: true, status: (mb) => marks[mb.position - 1] });
   const rows = [0, 1, 2].map((i) => member(ol, i));
   assert.deepEqual(rows.map((li) => li.dataset.mark), ['done', 'after', 'ask']);
-  assert.deepEqual(rows.map((li) => li.querySelector('.run-member-state').textContent), ['done', 'after run 3', 'waiting for you']);
+  // Slice 8 (R-po-5): a done row says no word (its own test below); the held words stay.
+  assert.deepEqual(rows.map((li) => li.querySelector('.run-member-state')?.textContent ?? null), [null, 'Answered · continues after run 3', 'waiting for you']);
+  assert.equal(rows[1].querySelector('.status-dot').getAttribute('aria-label'), 'Answered · continues after run 3');
   assert.ok(rows[1].querySelector('.status-dot').classList.contains('is-dashed-ring'));
   assert.equal(rows[1].querySelector('.status-dot').dataset.symbol, undefined);
   assert.equal(rows[2].querySelector('.status-dot').dataset.symbol, 'question');
@@ -738,4 +743,86 @@ test('s7 sliceHeadModel: work applies to a live mark only; every other mark retu
   assert.equal(sliceHeadModel(m, null, work), m);
   assert.equal(sliceHeadModel(m, { word: 'done', mark: 'done' }, work), m);
   assert.deepEqual(sliceHeadModel(m, { word: 'building', mark: 'live' }, null), sliceHeadModel(m, { word: 'building', mark: 'live' }), 'no work: today');
+});
+
+// ── Shaper small runs slice 8 (R-po-5): a done row is mark and title ────────────────────────────────────────────────
+test('s8 renderMemberRows: a done row draws no state word; its link is named and titled "{title}, done"', () => {
+  for (const oneLine of [true, false]) {
+    const ol = rowsOf(MEMBERS, { oneLine, shortState: () => 'short', status: (mb) => (mb.position === 1 ? { word: 'done', mark: 'done' } : null) });
+    const done = member(ol, 0);
+    assert.equal(done.dataset.mark, 'done', `oneLine ${oneLine}`);
+    assert.equal(done.querySelectorAll('.run-member-state, .run-member-line').length, 0, `oneLine ${oneLine}: no state word`);
+    assert.doesNotMatch(done.querySelector('.run-member-main').textContent, /done|short/i, `oneLine ${oneLine}`);
+    const title = done.querySelector('a.run-member-title');
+    assert.equal(title.textContent, 'Run 1', 'the visible title is the title alone');
+    assert.equal(title.getAttribute('title'), 'Run 1, done');
+    assert.equal(title.getAttribute('aria-label'), 'Run 1, done');
+    assert.ok(done.querySelector('.status-dot').classList.contains('is-green'), 'the mark stays');
+    // A row that is not done keeps its word and its link as today.
+    const other = member(ol, 1);
+    assert.equal(other.querySelector(oneLine ? '.run-member-state' : '.run-member-line').textContent, 'short');
+    assert.equal(other.querySelector('a.run-member-title').getAttribute('title'), 'Run 2');
+    assert.equal(other.querySelector('a.run-member-title').getAttribute('aria-label'), null);
+  }
+});
+
+test('s8 renderMemberRows: a live row and a row without `status` keep their state element', () => {
+  const live = rowsOf(MEMBERS, { oneLine: true, status: () => ({ word: 'Build', mark: 'live' }) });
+  for (let i = 0; i < 3; i++) assert.equal(member(live, i).querySelector('.run-member-state').textContent, 'Build', `row ${i + 1}`);
+  const dev = rowsOf(MEMBERS, { oneLine: true });
+  assert.equal(dev.querySelectorAll('.run-member-state').length, 4, 'every row, planning included, even a done one');
+  assert.equal(member(dev, 0).querySelector('a.run-member-title').getAttribute('aria-label'), null);
+  assert.equal(member(dev, 0).querySelector('a.run-member-title').getAttribute('title'), 'Run 1');
+});
+
+test('s8 renderMemberRows: a done row whose word says more than its mark (the role-narrowed ids) keeps that word', () => {
+  for (const word of ['R-ux-1, R-ux-2 · built', '2 requirements · built']) {
+    for (const oneLine of [true, false]) {
+      const ol = rowsOf(MEMBERS, { oneLine, status: (mb) => (mb.position === 1 ? { word, mark: 'done' } : null) });
+      const done = member(ol, 0);
+      assert.equal(done.dataset.mark, 'done', `${word}, oneLine ${oneLine}`);
+      assert.equal(done.querySelector(oneLine ? '.run-member-state' : '.run-member-line')?.textContent, word, `${word}, oneLine ${oneLine}`);
+      const title = done.querySelector('a.run-member-title');
+      assert.equal(title.getAttribute('title'), 'Run 1', 'dev\'s tooltip');
+      assert.equal(title.getAttribute('aria-label'), null);
+    }
+  }
+});
+
+// ── Shaper small runs slice 8 (R-po-5, G11): the run page head of a held answer ─────────────────────────────────────
+const S8_WORD = 'Answered · continues after run 7';
+const S8_HELD = { word: S8_WORD, mark: 'after', heldAnswer: true };
+/** A run that asks its stop question, so its model needs you: a bar, and dev's words for it. */
+const s8Asking = () => s5Model(s5Run('needs-you'));
+
+test('s8 sliceHeadModel: a held answer reads its words as head and line, with no bar detail, no pulse, and still', () => {
+  const m = { ...s8Asking(), pulse: true };
+  const before = structuredClone(m);
+  const out = sliceHeadModel(m, S8_HELD);
+  assert.deepEqual(m, before, 'the input is not changed');
+  assert.deepEqual([out.word, out.line, out.barLine, out.lineSaysState, out.pulse, out.still], [S8_WORD, S8_WORD, '', false, false, true]);
+  const dot = markDot(m, 'after', S8_WORD);
+  assert.deepEqual([out.dot, out.symbol], [dot.dot, dot.symbol], 'the dashed ring');
+});
+
+test('s8 paintRunStatus: the held head says its words once, and its bar is drawn still', () => {
+  const host = dom().createElement('div');
+  paintRunStatus(host, sliceHeadModel(s8Asking(), S8_HELD));
+  const bar = host.querySelector('.run-status-bar');
+  assert.equal(bar.hidden, false, 'the bar is drawn');
+  assert.deepEqual([bar.dataset.pulse, bar.dataset.still], ['off', 'on']);
+  assert.equal(host.querySelector('.run-status-word').textContent, S8_WORD);
+  const detail = host.querySelector('.run-status-detail');
+  assert.ok(detail.hidden || detail.textContent === '', `no repeat beside the word: "${detail.textContent}"`);
+  assert.equal(host.querySelector('.status-dot.is-pulse'), null);
+  // The next paint of a run that is not held clears the mark.
+  paintRunStatus(host, sliceHeadModel(s5Model(s5Run('working')), { word: 'building', mark: 'live' }));
+  assert.notEqual(host.querySelector('.run-status-bar').dataset.still, 'on');
+});
+
+test('s8 sliceHeadModel: a held resume and a never-started wait are not marked still', () => {
+  for (const [run, st] of [[s5Run('paused'), { word: 'after run 3', mark: 'after' }], [S5_AFTER(), { word: 'waits for run 3', mark: 'faint' }]]) {
+    const out = sliceHeadModel(s5Model(run), st);
+    assert.ok(!out.still, st.word);
+  }
 });

@@ -358,8 +358,62 @@ test('C3: a held answer draws the one answered line as a finished-step row: no h
   const rows = $$('ol.chat-rc-log > li.chat-rc-log-row');
   assert.equal(rows.length, 1);
   assert.equal(rows[0].querySelector('.chat-rc-log-run').textContent, 'Run 8');
-  assert.equal(rows[0].querySelector('.chat-rc-log-text').textContent, 'another cycle · decided by you', 'drawn like the delivered row');
+  assert.equal(rows[0].querySelector('.chat-rc-log-text').textContent, 'Started another review cycle', 'the answer as a full sentence');
+  assert.doesNotMatch(panel.textContent, /decided by you/);
   assert.equal(runCount(panel), 1, 'the row is the only "Run 8" in the stop area');
+});
+
+// ── Shaper small runs slice 8 (R-po-5, G12, D4, D5): a held answer is one receipt line, in a full sentence ─────────
+/** A stop of run 8 whose requirement has an agreed text. */
+const K_STOP = { id: 'plan-concern-n_impl-k1', kind: 'plan', concern: { title: 'Too short' }, plan: { round: 2 },
+  stop: concernStop({ run: 8, nodeId: 'n_impl', concern: { kind: 'requirement', title: 'Too short', requirements: ['R-ux-4'],
+    proposals: [{ id: 'R-ux-4', from: 'The 30-second timeout.', text: 'A 60-second timeout', landsAs: 'running', landsRun: 8 }] } }) };
+/** The panel as app.js renderQpanel hands it over: its head already built. */
+function mountHeld(pq, extra) {
+  const panel = doc.createElement('div');
+  panel.className = 'qpanel';
+  const head = panel.appendChild(doc.createElement('div'));
+  head.className = 'qpanel-head';
+  doc.body.appendChild(panel);
+  renderGateCard(panel, pq, { doc, title: stepTitle(pq), chip: stepChip(pq), tagLevel: () => {}, submit: async () => true, ...extra });
+  return panel;
+}
+
+test('s8 G12: a held keep reads "Kept …", never the bare "keep"; plain wording drops the id', () => {
+  for (const [plain, want] of [[false, 'Kept the 30-second timeout · R-ux-4'], [true, 'Kept the 30-second timeout']]) {
+    const { $$, panel } = mountStop(K_STOP, { held: { value: 'keep' }, plain });
+    assert.deepEqual($$('ol.chat-rc-log > li.chat-rc-log-row .chat-rc-log-text').map((e) => e.textContent), [want], `plain ${plain}`);
+    assert.doesNotMatch(panel.textContent, /\bkeep\b|decided by you/, `plain ${plain}`);
+  }
+});
+
+test('s8 G12: on the run page and side panel a held answer leaves the panel with the step list alone, marked data-held', () => {
+  for (const extra of [{ runPage: true }, { runPage: true, describe: true, findings: true }]) {
+    const panel = mountHeld(K_STOP, { ...extra, held: { value: 'keep' } });
+    assert.equal(panel.children.length, 1, 'the head renderQpanel built is gone');
+    assert.ok(panel.firstElementChild.matches('ol.chat-rc-log'));
+    assert.equal(panel.firstElementChild.getAttribute('aria-label'), 'Steps');
+    assert.equal(panel.dataset.held, '');
+    assert.equal(panel.querySelectorAll('li.chat-rc-log-row').length, 1);
+    assert.equal(panel.querySelector('.chat-rc-log-text').textContent, 'Kept the 30-second timeout · R-ux-4');
+    assert.equal(panel.querySelectorAll('.qpanel-head, .step-head, .qopt, button').length, 0);
+  }
+});
+
+test('s8 G12: the Chat card (no runPage) keeps its card: the row, and no data-held', () => {
+  const panel = mountHeld(K_STOP, { held: { value: 'keep' } });
+  assert.equal(panel.querySelector('.chat-rc-log-text').textContent, 'Kept the 30-second timeout · R-ux-4');
+  assert.equal(panel.dataset.held, undefined);
+  assert.ok(panel.querySelector(':scope > .qpanel-head'), 'its own frame is left alone');
+});
+
+test('s8: an open stop and a held value that is no option of the stop carry no data-held', () => {
+  for (const extra of [{ runPage: true }, { runPage: true, held: { value: 'nope' } }]) {
+    const panel = mountHeld(K_STOP, extra);
+    assert.equal(panel.dataset.held, undefined, JSON.stringify(extra));
+    assert.equal(panel.querySelectorAll('li.chat-rc-log-row').length, 0, 'no empty row');
+    assert.equal(panel.querySelectorAll('.qopt').length, K_STOP.stop.options.length, 'the stop as open');
+  }
 });
 
 test('C3: readOnly (the side panel) draws 0 buttons, no question and exactly one findings list', () => {
@@ -412,7 +466,7 @@ test('the run page (runPage, not readOnly): the stop\'s head with data-stop, the
   const held = mountStop(G_STOP, { runPage: true, held: { value: 'another' } });
   assert.equal(held.$$('.ask-mcard-title, .stop-home, button, .qopt').length, 0, 'held: no head and no control');
   assert.equal(held.$$('.chat-rc-log-row').length, 1);
-  assert.equal(held.$('.chat-rc-log-text').textContent, 'another cycle · decided by you');
+  assert.equal(held.$('.chat-rc-log-text').textContent, 'Started another review cycle');
 });
 
 // Slice 11 of the small-runs story (H1, D12, D13): the open gaps stop says why the Verifier runs, off the run page.
@@ -800,7 +854,7 @@ test('slice 8: with `describe`, gate, concern and outline stops draw the anatomy
 test('with `describe`, a held answer and the read-only panel keep their own drawing; the Verifier\'s gaps draw their anatomy', async () => {
   const held = mountStop(P_STOP, { describe: true, findings: true, held: { value: 'revise' } });
   assert.equal(held.$$('button, .ask-mcard-title, .stopa-actions').length, 0);
-  assert.equal(held.$('.chat-rc-log-text').textContent, 're-plan · decided by you');
+  assert.equal(held.$('.chat-rc-log-text').textContent, 'Sent the plan back to be re-planned');
   const readOnly = mountStop(P_STOP, { describe: true, readOnly: true });
   assert.equal(readOnly.$$('button, .ask-mcard-title, .stopa-actions').length, 0);
   assert.equal(readOnly.$$('.plan-checks').length, 1);

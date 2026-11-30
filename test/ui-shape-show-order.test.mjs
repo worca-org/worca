@@ -211,7 +211,12 @@ async function fitPage({ width = 312, slices = pageSlices(), snaps = { 3: snapAt
     plotWidth: () => Number.parseFloat(q('.rom-plot').style.width),
     lefts: () => [...root.querySelectorAll('.rom-run')].map((r) => [Number(r.dataset.run), Number.parseFloat(r.style.left)]).sort((a, b) => a[0] - b[0]),
     point: (n) => q(`.rom-run[data-run="${n}"]`),
-    rowWord: (n) => q(`.gpage-runs .run-member[data-key="p${n}"] .run-member-state`).textContent,
+    // Slice 8 (R-po-5): a done row draws no word; its link is named "…, done", and its point still says done.
+    rowWord: (n) => {
+      const li = q(`.gpage-runs .run-member[data-key="p${n}"]`);
+      return li.querySelector('.run-member-state')?.textContent
+        ?? (/, done$/.test(li.querySelector('a.run-member-title').getAttribute('aria-label') || '') ? 'done' : '');
+    },
   };
 }
 /** Today's column spacing: run lefts of the 16 runs at 64px. */

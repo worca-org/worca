@@ -372,7 +372,7 @@ for (const theme of SECTION === 'pages' || SECTION === 'note' ? [] : THEMES) {
   }
   await shot(`app-run-page-open-${theme}`);
 
-  // 3. A held answer (run 9 is going): the card draws the answered line, run 8's row reads `after run 9`, the panel no control.
+  // 3. A held answer (run 9 is going): the card draws the answered line, run 8's row reads `Answered · continues after run 9`, the panel no control.
   const res = await post('/api/answer', { runId: RUN_ID, id: PQ.id, payload: { decision: 'another' } });
   const body = await res.json();
   check(res.ok && body.held === true, `answer, ${theme}: held while run 9 builds (${JSON.stringify(body)})`);
@@ -382,10 +382,10 @@ for (const theme of SECTION === 'pages' || SECTION === 'note' ? [] : THEMES) {
   if (await waitFor("!!document.querySelector('.chat-rc .qpanel .chat-rc-log-row')", `the answered fold (${theme})`)) {
     await skipWelcome(); await reveal('.chat-rc .qpanel .chat-rc-log-row');
     const c = await ev(COUNTS('.chat-rc'));
-    check(c && c.receipt === 'Run 8 | another cycle · decided by you' && c.options === 0, `card, ${theme}: the one answered line (${JSON.stringify(c && c.receipt)})`);
+    check(c && c.receipt === 'Run 8 | Started another review cycle' && c.options === 0, `card, ${theme}: the one answered line (${JSON.stringify(c && c.receipt)})`);
     check(c && c.stopHead === 0 && !c.barAnswer, `card, ${theme}: the held stop has no head, no box and no Answer in the foot (${JSON.stringify(c)})`);
     const words = await ev("[...document.querySelectorAll('.chat-rc-members .run-member .run-member-state')].map((n) => n.textContent)");
-    check(words.includes('after run 9'), `card rows, ${theme}: after run 9 (${JSON.stringify(words)})`);
+    check(words.includes('Answered · continues after run 9'), `card rows, ${theme}: Answered · continues after run 9 (${JSON.stringify(words)})`);
     judge('card run rows (held)', theme, await ev(MEASURE(...CARD_ROWS)));
   }
   await shot(`app-card-answered-${theme}`);
@@ -395,6 +395,8 @@ for (const theme of SECTION === 'pages' || SECTION === 'note' ? [] : THEMES) {
     await sleep(800);
     const p = await ev(COUNTS(PANEL));
     check(p && p.qButtons === 0 && p.options === 0 && !p.barAnswer, `side panel held, ${theme}: no control (${JSON.stringify(p)})`);
+    const parked = await ev("/questions above are answered/.test(document.querySelector('[data-chat-panel] .crp-host')?.textContent || '')");
+    check(parked === false, `side panel held, ${theme}: no "Parked … until the questions above are answered" line`);
   }
   await shot(`app-side-panel-held-${theme}`);
   await open(`${PROTO}#run-stops`); await setTheme(theme); await sleep(300);

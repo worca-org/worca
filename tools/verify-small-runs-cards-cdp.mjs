@@ -612,7 +612,7 @@ const D2_MEMBERS = `(() => {
     const stage = a.querySelector(':scope > .runs-stage');
     // The D4 truncation proof: the line keeps its natural width (never clipped), the title is what ellipsizes.
     const sub = a.querySelector(':scope > .runs-row-sub'); const sb = sub ? sub.getBoundingClientRect() : null;
-    return { text: t.textContent, pid: a.dataset.pipelineId || '', height: Math.round(ab.height * 10) / 10, staged: !!stage,
+    return { text: t.textContent, tip: a.getAttribute('title'), pid: a.dataset.pipelineId || '', height: Math.round(ab.height * 10) / 10, staged: !!stage,
       sub: sub ? sub.textContent : null, subW: sb ? Math.round(sb.width * 10) / 10 : null, subScroll: sub ? sub.scrollWidth : null, subClient: sub ? sub.clientWidth : null,
       titleCut: t.scrollWidth > t.clientWidth, titleEllipsis: getComputedStyle(t).textOverflow === 'ellipsis', anchorFits: a.scrollWidth <= a.clientWidth + 1,
       stageInside: stage ? stage.getBoundingClientRect().bottom <= ab.bottom + 0.5 : null, rounds: !!it.querySelector(':scope > .runs-rounds-line'),
@@ -716,9 +716,11 @@ async function d2Phase() {
         check(m.rows.some((r) => r.staged) && m.rows.filter((r) => r.staged).every((r) => r.stageInside), `runs-list, ${theme}, ${width}px: the staged live member's .runs-stage bottom is inside its anchor`);
         check(m.rows.some((r) => r.rounds), `runs-list, ${theme}, ${width}px: the member with a fix round keeps its rounds line`);
         // Owner direction db0a5c6c7: a member says the card's short word; runs 1–9 finished, so each reads 'done' (run 3's
-        // line is its fix round's, the rounds line below it: D6).
-        const words = m.rows.slice(0, 9).filter((r) => !r.rounds).map((r) => r.sub);
-        check(words.length === 8 && words.every((w) => w === 'done'), `runs-list, ${theme}, ${width}px: the finished members read the card's short word 'done' (${JSON.stringify(words)})`);
+        // line is its fix round's, the rounds line below it: D6). Slice 8 (R-po-5): a marked done row shows no word; its
+        // tooltip and accessible text say "{title}, done".
+        const doneSaid = (r) => r.sub === 'done' || (r.sub == null && /, done( · |$)/.test(String(r.tip)) && /, done$/.test(r.text));
+        const words = m.rows.slice(0, 9).filter((r) => !r.rounds).map((r) => [r.sub, r.tip, r.text]);
+        check(words.length === 8 && m.rows.slice(0, 9).filter((r) => !r.rounds).every(doneSaid), `runs-list, ${theme}, ${width}px: the finished members say 'done', as the short word or as a marked row's name (${JSON.stringify(words)})`);
         // D4 truncation, measured: every member's line at its natural width (rect width = scrollWidth ±1px, never clipped).
         const clipped = m.rows.filter((r) => r.sub && (Math.abs(r.subW - r.subScroll) > 1 || r.subScroll > r.subClient));
         check(!clipped.length, `runs-list, ${theme}, ${width}px: every member's .runs-row-sub keeps its natural width (${JSON.stringify(m.rows.map((r) => [r.sub, r.subW, r.subScroll, r.subClient]))})`);
@@ -2467,7 +2469,8 @@ for (const theme of THEMES) {
     check(logs.includes('Verifier: 3 of 4 hold · 1 gap · run 5 added for it'), `gap found, ${theme}: the gap receipt (${JSON.stringify(logs)})`);
     const c = await ev(COUNTS('.chat-rc'));
     check(c && c.gapLists === 1, `gap found, ${theme}: one gap list (${JSON.stringify(c)})`);
-    const words = await ev("[...document.querySelectorAll('.chat-rc-members .run-member .run-member-state')].map((n) => n.textContent)");
+    // Slice 8 (R-po-5): a marked done row shows no word, so count the rows themselves.
+    const words = await ev("[...document.querySelectorAll('.chat-rc-members .run-member')].map((li) => li.querySelector('.run-member-state')?.textContent ?? li.querySelector('.run-member-title')?.getAttribute('aria-label') ?? '')");
     check(words.length === 5, `gap found, ${theme}: the gap run is a run row (${JSON.stringify(words)})`);
     await reveal('.chat-rc .verify-gaps'); judge('verifier gap list', theme, await ev(MEASURE(...GAP_ROWS('.chat-rc'))), { oneLine: false });
     await judgeVerifyLine('gap found', theme);

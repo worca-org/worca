@@ -312,3 +312,33 @@ export function stopAnswerSentence(facts, { plain = false } = {}) {
   if (f.plan === 'approve' && !(f.reason === 'requirement' && (short === 'keep' || short === 'change'))) return 'The plan was approved as written';
   return Object.hasOwn(GENERIC_STOP_WORDS, short) ? GENERIC_STOP_WORDS[short] : GENERIC_STOP_WORDS.answered;
 }
+
+// ── Shaper small runs slice 8 (R-po-5, D3, D4): plain run names, and the receipt of a held answer ─────────────────────
+/** Each run's plain title by its position (else its index); empty and `(untitled)` titles are skipped. */
+export function plainRunNames(items) {
+  const names = new Map();
+  for (const it of Array.isArray(items) ? items : []) {
+    if (!it || typeof it !== 'object') continue;
+    const run = Number.isInteger(it.position) ? it.position : it.index;
+    const name = Number.isInteger(run) ? plainRunTitle(it.title) : '';
+    if (name) names.set(run, name);
+  }
+  return names;
+}
+
+/**
+ * The receipt of a held answer: the Decisions row's sentence (stopAnswerSentence), built from the open stop and the
+ * held option `value` as the orchestrator records them once the answer is delivered. '' when `value` is not one of
+ * the stop's options. `kind` is the ask's kind ('plan', 'concern', 'gate', …).
+ */
+export function heldReceiptSentence(stop, value, { plain = false, kind = null } = {}) {
+  const o = stop && Array.isArray(stop.options) ? stop.options.find((x) => x && x.value === value) : null;
+  if (!o || value == null || value === '') return '';
+  const d = o.payload && typeof o.payload === 'object' ? o.payload['decision'] : null;
+  const ids = requirementIds(stop);
+  const one = ids.length === 1 && Array.isArray(stop.change) && stop.change.length === 1 ? stop.change[0].from : null;
+  const facts = { short: o.short || 'answered', reason: typeof stop.reason === 'string' ? stop.reason : null,
+    plan: (kind === 'plan' || kind === 'concern') && (d === 'revise' || d === 'approve') ? d : null,
+    ids, ...(typeof one === 'string' && one.trim() ? { text: one } : {}) };
+  return stopAnswerSentence(facts, { plain: plain === true });
+}

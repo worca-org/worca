@@ -16,7 +16,7 @@ import { paintFeatureLog } from './feature-card.mjs';
 import { renderChangeRule } from './req-change.mjs';
 import { effortOn } from './effort-word.mjs';
 import { careStory } from '../../../src/shared/shape/story.mjs';
-import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
+import { describeStop, heldReceiptSentence } from '../../../src/shared/shape/stop-description.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
 
 export const SEND_FAILED = 'Could not send your answer. Try again.';
@@ -308,12 +308,18 @@ function renderStopCard(panel, pq, deps) {
   // own text is the only "Run 8" in the stop's area (owner review d0ab08b1b).
   const held = deps.held && stop.options.find((o) => o.value === deps.held.value);
   markStopTitle(panel, desc && !held ? desc.title : null);
+  if (!held) delete panel.dataset.held;
   if (held) {
     const log = doc.createElement('ol');
     log.className = 'chat-rc-log';
     log.setAttribute('aria-label', 'Steps');
-    paintFeatureLog(doc, log, [{ key: `stop-${pq.id}`, run: stop.run, text: stopDoneText(stop, held.payload).replace(/^Run \d+: /, '') }]);
-    panel.appendChild(log);
+    // Slice 8 (R-po-5, G12, D4): the receipt is the answer's full sentence (the Decisions row's), never the bare option word.
+    const text = heldReceiptSentence(stop, held.value, { plain: !!deps.plain, kind: pq.kind || null })
+      || stopDoneText(stop, held.payload).replace(/^Run \d+: /, '');
+    paintFeatureLog(doc, log, [{ key: `stop-${pq.id}`, run: stop.run, text }]);
+    // D5: on the run page and its side panel the receipt is all the panel holds: no question frame (the `.qpanel-head`
+    // renderQpanel built), and `data-held` takes off its wash, border and padding (questions-panel.css).
+    if (deps.runPage) { panel.replaceChildren(log); panel.dataset.held = ''; } else panel.appendChild(log);
   } else {
     const head = panel.appendChild(stepHead(doc, desc ? desc.title : deps.title, deps.chip));
     if (deps.runPage) head.dataset.stop = '';                // shape-it.css: one column from the first paint
