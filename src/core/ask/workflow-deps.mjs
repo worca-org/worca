@@ -22,7 +22,7 @@ import { openRepoLook, openWorkspaceRepoLook } from '../auto/repo-look.mjs';
 import { buildProposal, remapTunables } from '../auto/proposal.mjs';
 import { resolveAutoModel } from '../auto/model.mjs';
 import { ASK_LIMITS } from './limits.mjs';
-import { utilityModelFor } from '../settings-cascade.mjs';
+import { modelForJob } from '../model-roles.mjs';
 import { runsOn } from '../../shared/connections.mjs';
 import { lockedChatEngine } from '../model-env.mjs';
 import { chatDescriptor } from '../engines/chat.mjs';
@@ -225,10 +225,15 @@ export function defaultWorkflowDeps({ threadId = null, signal = null, classify =
           const look = mockEnabled({}) || chatEngine ? null : ws
             ? await openWorkspaceRepoLook(ws.members, cwd, { signal: signal || bundleSignal })
             : await openRepoLook(project.path, cwd, { signal: signal || bundleSignal });
+          // The classifier job (model-jobs.mjs `classifier`) on the chat's engine: its slot, its role (the project's team
+          // roles too), the chat's model, Worca's default.
+          const pick = await modelForJob('classifier', { engine: chatEngine || 'claude',
+            scope: ws ? { workspace: true } : project?.path ? { projectDir: project.path } : null, runModel: chatModel || null });
           const input = {
             taskText: String(task).slice(0, ASK_LIMITS.workflowTaskMaxChars), extras: [], fingerprint, models, registry, domain: 'coding',
-            humanInLoop: true, feedback: [], priorShape: null, model: chatEngine ? (utilityModelFor(chatEngine, 'classifier').model || chatModel) : resolveAutoModel(models),
-            ...(chatEngine ? { engine: chatEngine, askLockdown: true, rates: chatModelRates(chatDescriptor(chatEngine), utilityModelFor(chatEngine, 'classifier').model || chatModel) } : {}),
+            humanInLoop: true, feedback: [], priorShape: null, model: chatEngine ? (pick.model || undefined) : resolveAutoModel(models, { pick }),
+            ...(pick.effort ? { effort: pick.effort } : {}),
+            ...(chatEngine ? { engine: chatEngine, askLockdown: true, rates: chatModelRates(chatDescriptor(chatEngine), pick.model) } : {}),
             cwd: look ? look.cwd : cwd, repoLook: !!look,
             mock: mockEnabled({}), signal: signal || bundleSignal,
             ...(ws ? { workspace: {

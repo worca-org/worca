@@ -51,7 +51,8 @@ export function register(app) {
       const viewer = askViewer(req);
       if (guidePrefsFor(viewer).on === false) return refuse(res, 409, 'GUIDE_OFF', 'Guide is off.');
       if (budgetStatus().blocked) return refuse(res, 429, 'GUIDE_COST_LIMIT', 'The cost limit is reached; Guide waits until it resets.');
-      const { model, effort } = await guideCheckModel();
+      const { model, effort, refusal } = await guideCheckModel();
+      if (refusal) return res.status(409).json({ code: refusal.code, error: refusal.message, role: refusal.role });
       if (!model) return refuse(res, 503, 'GUIDE_NO_MODEL', 'Guide has no model to run on.');
       const key = viewer ?? 'local';
       if (!allowGuideCall(key)) return refuse(res, 429, 'GUIDE_RATE_LIMITED', 'Guide has had many prompts in a short time; try again in a moment.');
@@ -90,7 +91,8 @@ export function register(app) {
       const viewer = askViewer(req);
       if (guidePrefsFor(viewer).on === false) return refuse(res, 409, 'GUIDE_OFF', 'Guide is off.');
       if (budgetStatus().blocked) return refuse(res, 429, 'GUIDE_COST_LIMIT', 'The cost limit is reached; Guide waits until it resets.');
-      const { model, effort } = await guideCheckModel();
+      const { model, effort, refusal } = await guideCheckModel();
+      if (refusal) return res.status(409).json({ code: refusal.code, error: refusal.message, role: refusal.role });
       if (!model) return refuse(res, 503, 'GUIDE_NO_MODEL', 'Guide has no model to run on.');
       const key = viewer ?? 'local';
       if (!allowGuideCall(key)) return refuse(res, 429, 'GUIDE_RATE_LIMITED', 'Guide has had many prompts in a short time; try again in a moment.');

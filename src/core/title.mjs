@@ -1,21 +1,14 @@
 // src/core/title.mjs
 import { runClaude } from './claude-runner.mjs';
 import { normalizingOnEvent } from './engines/claude-events.mjs';
-import { resolveModelEnv, resolveModelCost, catalogHasModel, estimateCost, isPriceableUsage } from './config.mjs';
+import { resolveModelEnv, resolveModelCost, estimateCost, isPriceableUsage, catalogHasModel } from './config.mjs';
 import { titleModel as storedTitleModel } from './settings.mjs';
 import { AUX_EFFORT } from './model-env.mjs';
-import { roleModelFor, roleAuthState } from './model-roles.mjs';
-import { roleDefaultFor } from './role-defaults.mjs';
+import { resolveJobModel, modelForJob, JobModelRefusal } from './model-roles.mjs';
 import { withRecoveryRetry } from './recovery-backoff.mjs';
 import { bridgeCostFor, forgetBridgeTag } from './bridge/telemetry.mjs';
 import { findBridgedEntry, providerReadiness } from './bridge/registry.mjs';
 
-// The last-resort title model: the BUILT-IN Haiku id (config.mjs PREDEFINED_MODELS),
-// not the dated API id it used to be — a global entry that shadows the built-in
-// (to route it) must match, or its routing env would never reach a title call.
-// Used only while it is a catalog member and ready; otherwise a title passes NO
-// model and the claude CLI picks its own default.
-export const DEFAULT_TITLE_MODEL = 'claude-haiku-4-5';
 const CLI_DEFAULT_LABEL = 'the CLI default model';
 
 // Whether a catalog id can be spawned right now — the Models list's ready/needs-sign-in
@@ -39,54 +32,50 @@ export function clipTitle(text, max) {
   return (sp >= Math.floor(max / 2) ? cut.slice(0, sp) : t.slice(0, max)).replace(/[\s,;:–—-]+$/, '').trim();
 }
 
-// The STORED quick role only: Worca's role default (#1450) sits below the run model, as the retry model (generateTitle).
-const roleTitleModel = () => roleModelFor('claude', 'titleModel', { floor: false })?.model || '';
-
+const SOURCE_WORDS = Object.freeze({ slot: 'settings', role: 'role', 'cli-decides': 'cli-decides', 'worca-default': 'worca-default', 'run-model': 'run' });
 /**
- * Which model writes a title, decided PER CALL (#422) — nothing is captured at
- * import, so a Settings save or an env change reaches the very next title:
- *   1. `opts.model`            — an explicit caller choice
- *   2. WORCA_TITLE_MODEL       — a non-empty env override (tests, cost tuning);
- *                                verbatim, no catalog check: an operator escape hatch
- *   3. the stored `titleModel` — only while it is still a catalog member; a stale
- *                                id (plugin removed, entry deleted) is reported and skipped
- *   4. the quick model role    — modelRoles.claude.quick (D3), only while it is a catalog member
- *   5. `opts.runModel`         — the model of the run / chat that asked for the title,
- *                                which is what makes an install with NO first-party
- *                                model produce titles with zero configuration
- *   6. DEFAULT_TITLE_MODEL     — the built-in Haiku, only while it is a catalog member
- *                                and ready; otherwise model null: NO --model flag, the
- *                                claude CLI's own default (a title never hinges on Haiku)
- * Pure apart from the injectable readers. Exported for tests and for the
- * settings API (describeTitleModel below).
+ * Which model writes a title, decided PER CALL (#422) through the one job resolver (model-roles.mjs, job `title`):
+ *   1. `opts.model`, else WORCA_TITLE_MODEL — explicit (an operator escape hatch, no catalog check)
+ *   2. the stored `titleModel` (a project override on a run) — the job's own slot
+ *   3. the Quick jobs role ("Let Claude Code decide": no model flag)
+ *   4. `opts.runModel` — the model of the run / chat that asked for the title
+ *   5. Worca's Quick jobs default; nothing (Claude Code signed out): `refusal`
+ * Sync. `deps`: `env`; `stored` (a caller's stored id, owner-checked: a stale id is reported and skipped);
+ * `inCatalog` (the owner check, tests); `roles`, `claudeAuth` (tests).
  * @param {{model?:string, runModel?:string}} [opts]
- * @param {{env?:NodeJS.ProcessEnv, stored?:()=>string|null, role?:()=>string, inCatalog?:(id:string)=>boolean, ready?:(id:string)=>boolean}} [deps]
- * @returns {{model:string|null, source:'explicit'|'env'|'settings'|'role'|'run'|'builtin', stale:string|null}}
+ * @returns {{model:string|null, effort:(string|undefined), source:'explicit'|'env'|'settings'|'role'|'cli-decides'|'run'|'worca-default'|'none',
+ *   stale:string|null, refusal:object|null}}
  */
-export function resolveTitleModel(opts = {}, { env = process.env, stored = storedTitleModel, role = roleTitleModel, inCatalog = (id) => catalogHasModel(id, { engine: 'claude' }), ready = modelReady } = {}) {
+const claudeCatalogHas = (id) => { try { return catalogHasModel(id, { engine: 'claude' }); } catch { return false; } };
+/** The stored `titleModel` as the title job's own slot: only while the catalog still carries it (#422); a stored id
+ *  the catalog lost is `stale` and skipped. */
+function storedTitleOwn(stored = storedTitleModel, has = claudeCatalogHas) {
+  let id = '';
+  try { id = typeof stored() === 'string' ? stored().trim() : ''; } catch { id = ''; }
+  if (!id) return { own: null, stale: null };
+  return has(id) ? { own: { model: id }, stale: null } : { own: null, stale: id };
+}
+
+export function resolveTitleModel(opts = {}, { env = process.env, stored = storedTitleModel, inCatalog, roles, claudeAuth } = {}) {
   const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : '');
-  const explicit = str(opts.model);
-  if (explicit) return { model: explicit, source: 'explicit', stale: null };
-  const fromEnv = str(env.WORCA_TITLE_MODEL);
-  if (fromEnv) return { model: fromEnv, source: 'env', stale: null };
-  let stale = null;
-  const configured = str(stored());
-  if (configured) {
-    if (inCatalog(configured)) return { model: configured, source: 'settings', stale: null };
-    stale = configured;
-  }
-  const fromRole = str(role());
-  if (fromRole && inCatalog(fromRole)) return { model: fromRole, source: 'role', stale };
-  const runModel = str(opts.runModel);
-  if (runModel) return { model: runModel, source: 'run', stale };
-  const builtin = inCatalog(DEFAULT_TITLE_MODEL) && ready(DEFAULT_TITLE_MODEL) ? DEFAULT_TITLE_MODEL : null;
-  return { model: builtin, source: 'builtin', stale };
+  const fromOpts = str(opts.model);
+  const explicit = fromOpts || str(env?.WORCA_TITLE_MODEL);
+  const ctx = { engine: 'claude', runModel: str(opts.runModel) || null };
+  if (explicit) ctx.explicit = { model: explicit };
+  const slot = storedTitleOwn(stored, typeof inCatalog === 'function' ? inCatalog : claudeCatalogHas);
+  ctx.own = slot.own;
+  if (typeof inCatalog === 'function') ctx.owners = (id) => (inCatalog(id) ? ['claude'] : []);
+  if (roles !== undefined) ctx.roles = roles;
+  if (claudeAuth !== undefined) ctx.claudeAuth = claudeAuth;
+  const p = resolveJobModel('title', ctx);
+  const source = p.source === 'explicit' ? (fromOpts ? 'explicit' : 'env') : SOURCE_WORDS[p.source] || 'none';
+  return { model: p.model, effort: p.effort, source, stale: slot.stale ?? p.stale, refusal: p.refusal };
 }
 
 /**
  * What the Settings card shows: the stored id, whether the environment
  * overrides it, and a stale stored id that no longer resolves. `model` is
- * null when titles follow the run's model (the default).
+ * null when titles follow their role or the run's model (the default).
  * @returns {{model:string|null, source:'env'|'settings'|'run', stale:string|null}}
  */
 export function describeTitleModel(deps) {
@@ -142,18 +131,17 @@ export function isRefusalTitle(t) {
  * failure/abort/empty input so the caller keeps the provisional title.
  * `permissionMode` (default 'acceptEdits') exists for Ask Worca: its title call
  * passes 'dontAsk' so the mock dispatcher can never reach a file-writing role.
- * `runModel` is the model of the run/chat asking (resolveTitleModel step 4).
- * When the call fails on the BUILT-IN Haiku fallback (an account or provider that
- * does not serve it), it is retried ONCE on Worca's Quick jobs default (Haiku 5.5,
- * role-defaults.mjs), or with no model when Claude Code is signed out.
- * A model someone chose (explicit, env, settings, run) is never second-guessed.
+ * The model: `opts.pick` (the caller's resolved job pick, model-roles.mjs), else the title job resolved here
+ * (modelForJob 'title': explicit `opts.model` / WORCA_TITLE_MODEL, the stored titleModel, the Quick role,
+ * `opts.runModel`, Worca's Quick default). A refused pick (Claude Code signed out, nothing set) spawns nothing:
+ * `onError` gets a JobModelRefusal and the result is ''.
+ * The effort reaches the Claude spawn as `effortOverride`: the pick's effort, else AUX_EFFORT.
  * `onError` fires ONCE when the call yields no usable title for any reason but
  * an abort (a spawn failure, a refusal, an empty reply) — the caller logs it on
- * its own channel; `model` is the last attempt's id, null for the CLI default.
- * The return value stays '' so every existing caller is unchanged.
+ * its own channel; `model` is the attempt's id, null for the CLI default.
  * `deps` reaches resolveTitleModel (tests).
  * @param {string} prompt
- * @param {{cwd:string, signal?:AbortSignal, model?:string, runModel?:string, storedTitle?:string, effort?:string, onError?:(info:{model:string|null, error:Error})=>void, bin?:string, mock?:boolean, envScrub?:boolean, envAllowlist?:string[], tools?:string[], strictMcpConfig?:boolean, settingSources?:string[], disableSlashCommands?:boolean, mcpConfigPath?:string, permissionMode?:string, onCost?:(c:{costUsd:number, usage:object|null, model:string|null})=>void, run?:Function, bridgeTag?:string}} opts
+ * @param {{cwd:string, signal?:AbortSignal, model?:string, runModel?:string, pick?:object, effort?:string, onError?:(info:{model:string|null, error:Error})=>void, bin?:string, mock?:boolean, envScrub?:boolean, envAllowlist?:string[], tools?:string[], strictMcpConfig?:boolean, settingSources?:string[], disableSlashCommands?:boolean, mcpConfigPath?:string, permissionMode?:string, onCost?:(c:{costUsd:number, usage:object|null, model:string|null})=>void, run?:Function, bridgeTag?:string}} opts
  * @param {Parameters<typeof resolveTitleModel>[1]} [deps]
  * @returns {Promise<string>}
  */
@@ -161,27 +149,35 @@ export async function generateTitle(prompt, opts = {}, deps) {
   const text = String(prompt || '').trim();
   if (!text) return '';
   const engine = typeof opts.engine === 'string' && opts.engine && opts.engine !== 'claude' ? opts.engine : null;
-  const storedTitle = typeof opts.storedTitle === 'string' && opts.storedTitle.trim() ? opts.storedTitle.trim() : null;
-  // Another engine titles on the model it was handed, or its own default — never the Claude catalog, never retried.
-  const { model, source, stale } = engine
-    ? { model: (typeof opts.model === 'string' && opts.model.trim()) || null, source: 'explicit', stale: null }
-    : resolveTitleModel(opts, storedTitle ? { ...deps, stored: () => storedTitle } : deps);
-  if (stale) console.warn(`[worca] titleModel ${JSON.stringify(stale)} is no longer in the catalog — titles use ${model || CLI_DEFAULT_LABEL}`);
   const report = (m, error) => {
     if (typeof opts.onError !== 'function') return;
     try { opts.onError({ model: m || (engine ? `${engine}'s default model` : null), error }); } catch { /* a logging sink must never fail the caller */ }
   };
-  let tried = model;
-  let r = await titleAttempt(text, model || undefined, opts, engine);
-  if (r.thrown && source === 'builtin' && model && !opts.signal?.aborted) {
-    // #1450: the retry runs on Worca's Quick jobs default, not silently on the CLI's own default (which may be a
-    // premium model); signed out (no default) it keeps the CLI default.
-    const quick = roleDefaultFor('claude', 'quick', { claudeAuth: roleAuthState() })?.model;
-    tried = quick && quick !== model ? quick : null;
-    r = await titleAttempt(text, tried || undefined, opts, engine);
+  let pick;
+  if (opts.pick && typeof opts.pick === 'object') pick = opts.pick;
+  // Another engine titles on the model it was handed, or its own default — never the Claude catalog.
+  else if (engine) pick = { model: (typeof opts.model === 'string' && opts.model.trim()) || null, source: 'explicit', stale: null, refusal: null };
+  else if (deps) pick = resolveTitleModel(opts, deps);
+  else {
+    const fromOpts = typeof opts.model === 'string' ? opts.model.trim() : '';
+    const fromEnv = typeof process.env.WORCA_TITLE_MODEL === 'string' ? process.env.WORCA_TITLE_MODEL.trim() : '';
+    const slot = storedTitleOwn();
+    try {
+      pick = await modelForJob('title', { engine: 'claude', own: slot.own, ...(fromOpts || fromEnv ? { explicit: { model: fromOpts || fromEnv } } : {}),
+        runModel: typeof opts.runModel === 'string' && opts.runModel.trim() ? opts.runModel.trim() : null });
+      if (slot.stale) pick = { ...pick, stale: slot.stale };
+    } catch (err) { report(null, err); return ''; }
   }
+  if (pick.stale) console.warn(`[worca] titleModel ${JSON.stringify(pick.stale)} is no longer in the catalog — titles use ${pick.model || CLI_DEFAULT_LABEL}`);
+  if (pick.refusal) {
+    report(null, new JobModelRefusal(pick.refusal));
+    return '';
+  }
+  const model = pick.model || null;
+  const attemptOpts = engine ? opts : { ...opts, effortOverride: opts.effortOverride || pick.effort || AUX_EFFORT };
+  const r = await titleAttempt(text, model || undefined, attemptOpts, engine);
   if (r.aborted) return '';
-  if (r.error) report(tried, r.error);
+  if (r.error) report(model, r.error);
   return r.title || '';
 }
 

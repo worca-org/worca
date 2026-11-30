@@ -12,7 +12,7 @@ import {
 } from '../src/core/requirements/store.mjs';
 import { REPO_LOOK_TOOLS, REPO_LOOK_MAX_TURNS, REPO_LOOK_TIMEOUT_MS } from '../src/core/auto/classify.mjs';
 import {
-  startOrientation, submitAnswers, finishInterview, followUp, maybeFollowUpFiles, retry, settled, isBusy, recoverInterrupted, requirementsModel, MAX_JOBS, interviewCallOptions, callModel,
+  startOrientation, submitAnswers, finishInterview, followUp, maybeFollowUpFiles, retry, settled, isBusy, recoverInterrupted, MAX_JOBS, interviewCallOptions, callModel,
   userClaudeSignIn, interviewModel, DEFAULT_INTERVIEW_EFFORT, assertCapacity, holdSlot,
 } from '../src/core/requirements/interview.mjs';
 import { addAttachments, removeAttachment, readsSettled } from '../src/core/requirements/attachment-job.mjs';
@@ -68,12 +68,6 @@ function deps(runner, extra = {}) {
 }
 const newFeature = () => createFeature({ scopeType: 'project', scopeKey: 'shop-1234abcd', title: 'Cancel order', description: 'Before it ships' });
 
-test('model: the first plain Opus in the catalog; undefined when none or on error', async () => {
-  assert.equal(await requirementsModel(async () => [{ id: 'claude-opus-5-5[1m]' }, { id: 'claude-opus-5-5' }]), 'claude-opus-5-5');
-  assert.equal(await requirementsModel(async () => [{ id: 'claude-sonnet-5' }]), undefined);
-  assert.equal(await requirementsModel(async () => { throw new Error('x'); }), undefined);
-});
-
 test('orientation reads code with the repo-look tools only, closes the look, then round 1 asks', async () => {
   const f = newFeature();
   const r = fakeRunner([{ summary: 'Orders have a status.', files: ['src/orders.js'] }, ROUND1]);
@@ -84,7 +78,7 @@ test('orientation reads code with the repo-look tools only, closes the look, the
   assert.equal(r.calls[0].strictMcpConfig, true);
   assert.ok(r.calls[0].maxTurns > 0, 'orientation is turn-capped');
   assert.equal(r.calls[1].strictMcpConfig, true);
-  assert.equal(r.calls[0].model, 'claude-opus-5-5');
+  assert.equal(r.calls[0].model, 'claude-sonnet-5-5');
   assert.deepEqual(d.closed, ['look']);
   assert.deepEqual(r.calls[1].tools, [], 'a round has no tools');
   assert.deepEqual(r.calls[1].allowedTools, []);
@@ -380,7 +374,9 @@ test('a job that finds the feature archived before its model call makes no call'
   const r = fakeRunner([ROUND1]);
   let entered;
   const inModels = new Promise((res) => { entered = res; });
-  const d = deps(r, { listModels: async () => { entered(); await gate; return [{ id: 'claude-opus-5-5' }]; } });
+  const { modelForJob } = await import('../src/core/model-roles.mjs');
+  // The interview's model pick is the await before the call (interview-model.mjs): hold it there.
+  const d = deps(r, { pickModel: async (...a) => { entered(); await gate; return modelForJob(...a); } });
   const p = startOrientation(f.seq, {}, d);
   await inModels;
   updateFeature(f.seq, { status: 'archived' });
@@ -1150,52 +1146,52 @@ async function runBoth(slot, extra = {}) {
   return { r, f };
 }
 
-test('interview model: nothing stored -> the default Opus and medium effort on the look and the round', async () => {
+test('interview model: nothing stored -> the Everyday default and medium effort on the look and the round', async () => {
   const { r } = await runBoth(() => ({}));
   assert.equal(r.calls.length, 2);
-  for (const c of r.calls) { assert.equal(c.model, 'claude-opus-5-5'); assert.equal(c.effort, 'medium'); }
+  for (const c of r.calls) { assert.equal(c.model, 'claude-sonnet-5-5'); assert.equal(c.effort, 'medium'); }
   // The unset production call is A2's options byte for byte (plus Task 3's replace mode and hermetic flags).
   const strip = ({ onEvent, signal, cwd, prompt, ...rest }) => rest;
-  const a2 = (kind) => { const { cwd, prompt, ...rest } = interviewCallOptions(kind, { cwd: '/c', prompt: 'P', model: 'claude-opus-5-5', effort: 'medium' }); return rest; };
+  const a2 = (kind) => { const { cwd, prompt, ...rest } = interviewCallOptions(kind, { cwd: '/c', prompt: 'P', model: 'claude-sonnet-5-5', effort: 'medium' }); return rest; };
   assert.deepEqual(strip(r.calls[0]), a2('look'));
   assert.deepEqual(strip(r.calls[1]), a2('round'));
 });
 
-test('interview model: a stored model alone is used and no effort is sent', async () => {
+test('interview model: a stored model alone is used at the job\'s medium effort', async () => {
   const { r, f } = await runBoth(() => ({ model: 'claude-sonnet-5' }));
-  for (const c of r.calls) { assert.equal(c.model, 'claude-sonnet-5'); assert.equal('effort' in c, false); }
+  for (const c of r.calls) { assert.equal(c.model, 'claude-sonnet-5'); assert.equal(c.effort, 'medium'); }
   assert.equal(listTurns(f.seq).find((t) => t.kind === 'orientation').model, 'claude-sonnet-5');
 });
 
-test('interview model: a stored effort alone -> the default Opus with that effort', async () => {
+test('interview model: a stored effort alone -> the Everyday default with that effort', async () => {
   const { r } = await runBoth(() => ({ effort: 'high' }));
-  for (const c of r.calls) { assert.equal(c.model, 'claude-opus-5-5'); assert.equal(c.effort, 'high'); }
+  for (const c of r.calls) { assert.equal(c.model, 'claude-sonnet-5-5'); assert.equal(c.effort, 'high'); }
 });
 
 test('interview model: both stored -> both', async () => {
   const { r } = await runBoth(() => ({ model: 'claude-sonnet-5', effort: 'low' }));
-  for (const c of r.calls) { assert.equal(c.model, 'claude-sonnet-5'); assert.equal(c.effort, 'low'); }
+  for (const c of r.calls) { assert.equal(c.model, 'claude-sonnet-5'); assert.equal(c.effort, 'medium', 'a stored effort maps to the nearest Claude one'); }
 });
 
 test('interview model: a stored model that left the catalog -> the default pair', async () => {
   const { r } = await runBoth(() => ({ model: 'gone-model' }));
-  for (const c of r.calls) { assert.equal(c.model, 'claude-opus-5-5'); assert.equal(c.effort, 'medium'); }
+  for (const c of r.calls) { assert.equal(c.model, 'claude-sonnet-5-5'); assert.equal(c.effort, 'medium'); }
 });
 
 test('interview model: a throwing slot reader -> the default pair', async () => {
   const { r } = await runBoth(() => { throw new Error('unreadable'); });
-  for (const c of r.calls) { assert.equal(c.model, 'claude-opus-5-5'); assert.equal(c.effort, 'medium'); }
+  for (const c of r.calls) { assert.equal(c.model, 'claude-sonnet-5-5'); assert.equal(c.effort, 'medium'); }
 });
 
 test('interviewModel: the resolved pair and its source', async () => {
   const list = async () => [{ id: 'claude-sonnet-5' }, { id: 'claude-opus-5-5' }];
   const at = (slot, listModels = list) => interviewModel({ interviewSlot: () => slot, listModels });
-  assert.deepEqual(await at({}), { model: 'claude-opus-5-5', effort: DEFAULT_INTERVIEW_EFFORT, source: 'default' });
-  assert.deepEqual(await at({ model: 'CLAUDE-SONNET-5' }), { model: 'claude-sonnet-5', effort: null, source: 'settings' });
-  assert.deepEqual(await at({ effort: 'max' }), { model: 'claude-opus-5-5', effort: 'max', source: 'settings' });
-  assert.deepEqual(await at({ model: 'gone' }), { model: 'claude-opus-5-5', effort: 'medium', source: 'default' });
+  assert.deepEqual(await at({}), { model: 'claude-sonnet-5-5', effort: DEFAULT_INTERVIEW_EFFORT, source: 'default', refusal: null });
+  assert.deepEqual(await at({ model: 'CLAUDE-SONNET-5' }), { model: 'claude-sonnet-5', effort: 'medium', source: 'settings', refusal: null });
+  assert.deepEqual(await at({ effort: 'max' }), { model: 'claude-sonnet-5-5', effort: 'max', source: 'settings', refusal: null });
+  assert.deepEqual(await at({ model: 'gone' }), { model: 'claude-sonnet-5-5', effort: 'medium', source: 'default', refusal: null });
   // a failing catalog read: the stored model counts
-  assert.deepEqual(await at({ model: 'x-model' }, async () => { throw new Error('no catalog'); }), { model: 'x-model', effort: null, source: 'settings' });
+  assert.deepEqual(await at({ model: 'x-model' }, async () => { throw new Error('no catalog'); }), { model: 'x-model', effort: 'medium', source: 'settings', refusal: null });
 });
 
 test('interviewModel: a stored id matching case-insensitively comes back as the canonical id', async () => {

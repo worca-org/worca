@@ -378,9 +378,14 @@ them: you only set a model elsewhere to override a role.
 
 | Role | Setting key | What it covers |
 |---|---|---|
-| Deep thinking | `deep` | Plans and reviews: the Plan, Plan review, Refine plan, Review implementation, Deck review and Bug Root Cause steps, Away mode's decider (`nightMode.deciderModel`) and the Design page's lead (`designLead`) |
-| Everyday tasks | `everyday` | Every other step, Chat (`askModels`), Agent generation (`agentGenModel`), the Requirements interview (`requirementsInterview`), Claude's Auto classifier (`autoWorkflowModel`), the Workspace scan (`workspaceScan`, the scan agent; it surveys every member and writes the cross-project synthesis) and Design builders (`designBuilder`) |
-| Quick jobs | `quick` | Titles (`titleModel`), Run naming (`namingModel`), Command summaries (`commandSummaryModel`), PR description (`prDescriptionModel`), Memory defragment (`memoryDefrag`, including its step) and every other `utilityModels.<engine>.*` job, Codex's Auto classifier included (not `secondOpinion`, which has no role) |
+| Deep thinking | `deep` | Plans and reviews: the Plan, Plan review, Refine plan, Review implementation, Deck review and Bug Root Cause steps, Away mode's decider (`nightMode.deciderModel`), the Design page's lead (`designLead`) and the Workflow-test judge (an example with no checking model of its own) |
+| Everyday tasks | `everyday` | Every other step, Chat (`askModels`; an empty one starts on Everyday's Worca default), Pinpoint (Chat's model, at its own effort), Agent generation (`agentGenModel`), the Requirements interview (`requirementsInterview`), Claude's Auto classifier (`autoWorkflowModel`), the Workspace scan (`workspaceScan`, the scan agent; it surveys every member and writes the cross-project synthesis) and Design builders (`designBuilder`) |
+| Quick jobs | `quick` | Chat's next-message suggestions, Titles (`titleModel`), PR comment triage, PR description (`prDescriptionModel`), Run overview, Memory defragment (`memoryDefrag`, including its step), Run naming (`namingModel`), Automation triage, Command summaries (`commandSummaryModel`), Guide (`guideModel`) and every other `utilityModels.<engine>.*` job, Codex's Auto classifier included (not `secondOpinion`, which has no role) |
+
+Each role tile on Models › Jobs lists these jobs as its **Covers:** line, from the same table the jobs resolve with
+(`src/shared/model-jobs.mjs`). An empty role runs Worca's default for it on Claude Code and Codex; when that cannot run
+(Claude Code signed out), the job is refused with "Set the <role> role in Models › Jobs …", unless the role is "Let
+<tool> decide". Cursor, Gemini, Goose, OpenCode and Qwen runs' helper jobs run on Claude Code and follow Claude's roles.
 
 Where a slot looks, in order:
 

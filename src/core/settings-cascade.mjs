@@ -4,6 +4,7 @@ import {
   readSettings, setProjectLayerReader, nightModeSettings, memoryDefragModel,
   runEngineSetting, execEnvSetting, stepModelsSetting, utilityModelsSetting, normalizeModelPair, SETTING_CHECKS,
   askEngineSetting, askModelsSetting, requirementsInterviewSetting, secondOpinionModelSetting,
+  namingModel, agentGenModel, commandSummaryModel, guideModel,
   assertAskWebInput, askWebStoreShape, assertSmartNamingInput, SMART_NAMING_DEFAULTS, UTILITY_JOBS,
   DEFAULT_CONTEXT_MAX_BYTES_PER_FILE, DEFAULT_CONTEXT_MAX_BYTES_TOTAL, DEFAULT_SKILL_MOUNT,
   DEFAULT_MEMORY_SOFT_BYTES_PER_FILE, DEFAULT_MEMORY_HARD_BYTES_PER_FILE, DEFAULT_MEMORY_MAX_FILES_PER_SCOPE,
@@ -341,9 +342,6 @@ export function runExecEnvOpts(body, scope = {}, engine = 'claude') {
   if (execEnv !== 'local') return { opts: { execEnv, ...(source !== 'run' ? { execEnvDefault: true } : {}) } };
   return { opts: fallback ? { execEnvFallback: fallback } : {} };
 }
-export function resolvedModelPair(engine, family, name, scope = null) {
-  return resolveSetting(`models.${engine}.${family}.${name}`, scope).value;
-}
 export function scopeForRunKey(key) {
   if (typeof key !== 'string' || !key) return null;
   return key.startsWith('workspaces/') ? { workspace: true } : { projectKey: key };
@@ -357,9 +355,32 @@ export function utilityModelFor(engine, job, scope = null) {
   const result = resolveWith(entry, makeCtx(scope)); const value = result.value || {};
   return { model: value.model || null, effort: value.effort || null, source: result.source };
 }
-export function defragSlotPair(engine, projectDir = null) {
-  const slot = utilityModelFor(engine, 'memoryDefrag', projectDir ? { projectDir } : null);
-  return { model: slot.model, effort: slot.effort };
+// The Claude-only, user-only helper slots kept by their own settings.mjs getters (each `{ model, effort }`).
+const GETTER_SLOTS = Object.freeze({ naming: namingModel, agentGen: agentGenModel, commandSummary: commandSummaryModel, guide: guideModel });
+const EMPTY_SLOT = () => ({ model: null, effort: null, source: 'default' });
+/** The own slot a job reads (model-jobs.mjs MODEL_JOBS `slot`) on `engine`: `'ask'` (Chat's slot, Ask engines only),
+ *  `'naming'|'agentGen'|'commandSummary'|'guide'` (Claude only), else the helper slot (utilityModelFor). The ONE place
+ *  a job's `models.*` setting is read. Never throws: an engine without the slot gets an empty pair.
+ *  @returns {{model:(string|null), effort:(string|null), source:string}} */
+export function jobSlotPair(engine, slotJob, scope = null) {
+  const e = engine || 'claude';
+  if (slotJob === 'ask') {
+    try {
+      const result = resolveSetting(`models.${e}.ask`, scope); const value = result.value || {};
+      return { model: value.model || null, effort: value.effort || null, source: result.source };
+    } catch { return EMPTY_SLOT(); }
+  }
+  if (Object.hasOwn(GETTER_SLOTS, slotJob)) {
+    if (e !== 'claude') return EMPTY_SLOT();
+    let pair = null;
+    try { pair = GETTER_SLOTS[slotJob](); } catch { pair = null; }
+    return pair && pair.model ? { model: pair.model, effort: pair.effort || null, source: 'user' } : EMPTY_SLOT();
+  }
+  try { return utilityModelFor(e, slotJob, scope); } catch { return EMPTY_SLOT(); }
+}
+/** The cascade layers of `engine`'s step slot `key` (config.mjs stepSlotDefaults), or null for an unknown slot. */
+export function stepSlotLayers(engine, key, scope = null) {
+  try { return resolveSetting(`models.${engine}.steps.${key}`, scope).layers; } catch { return null; }
 }
 export function nightRawLayers(projectDir) {
   const ctx = makeCtx(projectDir ? { projectDir } : null);

@@ -44,7 +44,7 @@ const UNSET = { model: null, effort: null };
 
 test('R-arch-3: a stored catalog model is the Guide model, source "settings"', async () => {
   writeSettings({ guideModel: { model: 'CLAUDE-OPUS-5-5', effort: 'high' } });
-  assert.deepEqual(await resolve(), { model: 'claude-opus-5-5', effort: 'high', source: 'settings', stale: null });
+  assert.deepEqual(await resolve(), { model: 'claude-opus-5-5', effort: 'high', source: 'settings', stale: null, refusal: null });
 });
 
 test('R-arch-3 example: changing the stored model changes the model the next call runs on', async () => {
@@ -54,13 +54,10 @@ test('R-arch-3 example: changing the stored model changes the model the next cal
   assert.equal((await resolve()).model, 'claude-sonnet-5-5');
 });
 
-test('unset: the cheapest ready Claude model at its lowest effort, source "auto", never another helper\'s pick', async () => {
+test('follows the Quick role: unset, Worca\'s Quick default (source "default"), never another helper\'s pick or the cheapest ready model', async () => {
   writeSettings({ commandSummaryModel: { model: 'claude-opus-5-5' }, namingModel: { model: 'claude-opus-5-5' } });
-  const { resolveNamingModel } = await import('../src/core/naming.mjs');
   const got = await resolve();
-  assert.deepEqual(got, resolveNamingModel(UNSET, ROWS, noCost));
-  assert.equal(got.source, 'auto');
-  assert.ok(got.model);
+  assert.deepEqual([got.model, got.source], ['claude-haiku-5-5', 'default']);
 });
 
 test('unset with a Quick jobs role: Guide runs on the role\'s model; its own pick wins over the role', async () => {
@@ -71,13 +68,11 @@ test('unset with a Quick jobs role: Guide runs on the role\'s model; its own pic
   assert.equal((await resolve()).model, 'claude-opus-5-5');
 });
 
-test('no ready model: model null; a stored id the catalog no longer carries is named stale', async () => {
-  const none = [row('claude-haiku-5-5', { needsSignIn: true })];
-  assert.equal((await resolve(none)).model, null);
-  assert.equal((await resolve([])).model, null);
+test('no model in the catalog: model null; a stored id the catalog no longer carries is named stale', async () => {
+  assert.equal((await resolve([])).model, null, 'a catalog without the pick: no model');
   writeSettings({ guideModel: { model: 'gone-model' } });
   const got = await resolve();
-  assert.equal(got.source, 'auto');
+  assert.equal(got.model, null);
   assert.equal(got.stale, 'gone-model');
 });
 
@@ -87,7 +82,7 @@ test('guideModel(): both null when unset; an invalid stored value reads { model:
   for (const bad of ['claude-opus-5-5', { effort: 'high' }, { model: '  ' }, 42]) {
     writeSettings({ guideModel: bad });
     assert.deepEqual(settings.guideModel(), UNSET, JSON.stringify(bad));
-    assert.equal((await resolve()).source, 'auto', JSON.stringify(bad));
+    assert.equal((await resolve()).source, 'default', JSON.stringify(bad));
   }
   writeSettings({ guideModel: { model: ' claude-opus-5-5 ', effort: 'nonsense' } });
   assert.deepEqual(settings.guideModel(), { model: 'claude-opus-5-5', effort: null });

@@ -3,7 +3,7 @@
 // catalog from config.mjs — built-ins ⊕ plugin models ⊕ the user's GLOBAL models,
 // with composeCatalog's precedence (global > plugin > built-in) already applied and
 // one entry per id. The only thing dropped here is `custom:'project'`.
-import { listModels as realListModels, EFFORTS, engineOfModel as realEngineOf } from '../config.mjs';
+import { listModels as realListModels, EFFORTS, engineOfModel as realEngineOf, claudeAuthForRoles } from '../config.mjs';
 import { listPluginModels as realPluginModels, pluginModelSecretStatus as realSecretStatus } from '../plugin-models.mjs';
 import { ASK_LIMITS } from './limits.mjs';
 import { brokerEnabled, brokerEngineRefusal } from '../broker-client.mjs';
@@ -12,11 +12,12 @@ import { findBridgedEntry, isOpenRouterEntry } from '../bridge/registry.mjs';
 import { providerConfig } from '../settings.mjs';
 import { effortsForEngine, ASK_ENGINES } from '../model-env.mjs';
 import { resolveSetting } from '../settings-cascade.mjs';
-import { withRole } from '../model-roles.mjs';
+import { resolveJobModel } from '../model-roles.mjs';
 import { chatDescriptor, chatEngineNotInstalled as realNotInstalled } from '../engines/chat.mjs';
 import { engineSetupDocs } from '../../shared/engine-setup.mjs';
 import { harnessesOf, runsOn, effortsOn } from '../../shared/connections.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
+import { ROLE_DEFAULT_HARNESSES } from '../role-defaults.mjs';
 
 export const ENGINE_LABEL = Object.freeze(Object.fromEntries(ASK_ENGINES.map((e) => [e, engineLabel(e)])));
 /** The effort a chat on an engine with no effort vocabulary carries (none today: Gemini CLI and Qwen Code took one with
@@ -29,14 +30,21 @@ export function chatEngine(thread, { engineOf = realEngineOf } = {}) {
   const own = thread && typeof thread.model === 'string' ? engineOf(thread.model) : null;
   return ASK_ENGINES.includes(own) ? own : 'claude';
 }
-/** The user's Ask engine and per-engine slots (D17), an unset slot taking the STORED everyday model role (D3) — never
- *  a Worca default (#1450): Chat's own D8 default (ASK_LIMITS) already names a model. A settings failure reads as
- *  today's defaults. */
-export function defaultAskPrefs() {
+/** The user's Ask engine and each engine's Chat job pick (D17; model-jobs.mjs `chat`): the Ask slot, else the Everyday
+ *  role, else Worca's default; an engine with no Worca default takes `floor`, its first catalog model of `models`.
+ *  An engine whose pick is refused (Claude Code signed out, nothing set) has no slot and its refusal in `refusals`.
+ *  A settings failure reads as today's defaults. */
+export function defaultAskPrefs(models = []) {
   try {
-    return { engine: resolveSetting('askEngine').value,
-      slots: Object.fromEntries(ASK_ENGINES.map((e) => [e, withRole(resolveSetting(`models.${e}.ask`).value, e, 'askModels', { floor: false })])) };
-  } catch { return { engine: 'claude', slots: {} }; }
+    const slots = {}; const refusals = {};
+    for (const e of ASK_ENGINES) {
+      const first = (Array.isArray(models) ? models : []).find((m) => m && !m.hidden && runsOn(m, e))?.id || null;
+      const pick = resolveJobModel('chat', { engine: e, floor: first });
+      if (pick.refusal) refusals[e] = { code: pick.refusal.code, message: pick.refusal.message, role: pick.refusal.role };
+      else slots[e] = { model: pick.model, effort: pick.effort ?? null, source: pick.source };
+    }
+    return { engine: resolveSetting('askEngine').value, slots, refusals };
+  } catch { return { engine: 'claude', slots: {}, refusals: {} }; }
 }
 
 /** Whether a catalog id reaches OpenRouter: its entry is an OpenAI-compatible one whose effective base URL is on
@@ -57,7 +65,8 @@ const PROVIDER_ROW = Object.freeze({ copilot: 'GitHub Copilot', openai: 'OpenAI-
  *   secretStatus?: (plugin:string)=>Array<{key:string,set:boolean}>,
  *   defaults?: {defaultModel:string, defaultEffort:string},
  *   effortless?: ()=>Set<string>,
- *   askPrefs?: ()=>{engine?:string, slots?:{claude?:object, codex?:object}},
+ *   askPrefs?: (models:Array<object>)=>{engine?:string, slots?:{claude?:object, codex?:object}, refusals?:object},
+ *   warmAuth?: ()=>Promise<string>,
  *   codexAvailable?: ()=>boolean,
  *   copilotAvailable?: ()=>boolean,
  *   geminiAvailable?: ()=>boolean,
@@ -76,6 +85,7 @@ export function createAskModels({
   defaults = ASK_LIMITS,
   effortless = realEffortless,
   askPrefs = defaultAskPrefs,
+  warmAuth = claudeAuthForRoles,
   isOpenRouterModel = realIsOpenRouterModel,
   notInstalled = realNotInstalled,
   ...engineAvailable
@@ -104,14 +114,19 @@ export function createAskModels({
     return out;
   }
 
-  /** The initial pick for a new chat on `engine` (D8, D17): the Ask slot when the catalog has it; Claude falls back to
-   *  ASK_LIMITS.defaultModel, Codex to its first visible model. Hidden built-ins are never the initial pick (#422). */
+  /** The initial pick for a new chat on `engine` (D8, D17): the Chat job's pick (defaultAskPrefs) when the catalog has
+   *  it. A person's own pick (the Ask slot, a role) the catalog lacks gives none on Claude Code and Codex (never another
+   *  model). Worca's default is a suggestion: hidden or absent, the first visible model stands in, as it does on an
+   *  engine with no Worca default (the tool decides) and with no pick at all (a settings failure, an injected empty
+   *  slot). Hidden built-ins are never the fallback pick (#422). */
   function pickDefault(models, engine = 'claude', slot = null) {
     const own = models.filter((m) => runsOn(m, engine));
     const visible = own.filter((m) => !m.hidden);
     const pool = visible.length ? visible : own;
-    const byId = (id) => (id ? pool.find((m) => m.id.toLowerCase() === String(id).toLowerCase()) : null);
-    const hit = byId(slot && slot.model) || (engine === 'claude' ? byId(defaults.defaultModel) : null) || pool[0] || null;
+    const named = slot && typeof slot.model === 'string' && slot.model ? slot.model : null;
+    const suggested = !slot?.source || slot.source === 'worca-default' || slot.source === 'engine-floor';
+    const byId = (id) => (id ? (suggested ? pool : own).find((m) => m.id.toLowerCase() === String(id).toLowerCase()) : null);
+    const hit = byId(named) || (named && !suggested && ROLE_DEFAULT_HARNESSES.includes(engine) ? null : pool[0]) || null;
     if (!hit) return null;
     const efforts = hit.efforts.length ? hit.efforts : [...effortsForEngine(engine)];
     const want = (slot && slot.effort) || (engine === 'claude' ? defaults.defaultEffort : 'medium');
@@ -210,10 +225,13 @@ export function createAskModels({
       if (JSON.stringify(harnessesOf(entry)) !== JSON.stringify(harnesses)) entry.harnesses = harnesses;
       models.push(entry);
     }
-    let prefs = { engine: 'claude', slots: {} };
-    try { prefs = askPrefs() || prefs; } catch { /* today's defaults */ }
+    // A definite Claude Code sign-in before the sync pick: a signed-out person is refused, not given a default that fails.
+    try { await warmAuth(); } catch { /* 'unknown': Worca's default applies */ }
+    let prefs = { engine: 'claude', slots: {}, refusals: {} };
+    try { prefs = askPrefs(models) || prefs; } catch { /* today's defaults */ }
     const slots = prefs.slots || {};
-    const byEngine = Object.fromEntries(ASK_ENGINES.map((e) => [e, pickDefault(models, e, slots[e] || null)]));
+    const refusals = prefs.refusals && typeof prefs.refusals === 'object' ? prefs.refusals : {};
+    const byEngine = Object.fromEntries(ASK_ENGINES.map((e) => [e, refusals[e] ? null : pickDefault(models, e, slots[e] || null)]));
     // Every chat engine is checked, rows or not (a few stat calls each, never a spawn); Claude's sign-in is the turn's
     // check. `setupDocs` names each missing engine's setup section: the extension's More harnesses links to it.
     const notReady = {};
@@ -225,9 +243,11 @@ export function createAskModels({
       setupDocs[e] = engineSetupDocs(e);
     }
     const want = ASK_ENGINES.includes(prefs.engine) ? prefs.engine : 'claude';
-    const usable = (e) => !!byEngine[e] && !notReady[e];
+    // A refused engine stays usable: the chat keeps it and the picker says what to set, never a silent engine flip.
+    const usable = (e) => (!!byEngine[e] || !!refusals[e]) && !notReady[e];
     const askEngine = usable(want) ? want : ASK_ENGINES.find(usable) || (byEngine[want] ? want : 'claude');
     return { models, efforts: [...EFFORTS], default: byEngine[askEngine], defaults: byEngine, askEngine,
+      ...(Object.keys(refusals).length ? { refusals } : {}),
       ...(Object.keys(notReady).length ? { notReady, setupDocs } : {}) };
   }
 

@@ -96,7 +96,7 @@ test('a bridged review that ends without a result still books what the upstream 
 
 test('the run title on a bridged model reports the upstream cost', async () => {
   const orch = createOrchestrator({ projectDir: join(tmpdir(), 'aux-bridged-3'), claude: { model: 'or-qwen' } });
-  const opts = orch._titleGenOpts();
+  const opts = await orch._titleGenOpts();
   assert.ok(opts.bridgeTag, 'the run passes a bridge tag');
   const seen = [];
   await generateTitle('add rate limiting', { ...opts, run: bridged('Add rate limiting'), onCost: (c) => seen.push(c.costUsd) });

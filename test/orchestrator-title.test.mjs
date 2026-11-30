@@ -174,7 +174,7 @@ test('_titleGenOpts mirrors the run\'s claude policy: bin + mock travel with the
     projectDir, prompt: 'Add a settings page', auto: true,
     claude: { mock: true, bin: '/nonexistent/claude-must-not-spawn' },
   });
-  const o = orch._titleGenOpts();
+  const o = await orch._titleGenOpts();
   assert.equal(o.bin, '/nonexistent/claude-must-not-spawn');
   assert.equal(o.mock, true);
   assert.equal(o.signal, orch.abort.signal);

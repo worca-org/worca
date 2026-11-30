@@ -63,7 +63,7 @@ export function scanRunPrompt({ name, projectNames = [], rescan = false, partial
 
 /** `scan agent claude-sonnet-5 · medium, project agents Sonnet (everyday tasks) · medium` */
 export function describeScanModels(m) {
-  return `scan agent ${m.scanModel}${m.scanEffort ? ` · ${m.scanEffort}` : ''}, project agents ${subagentAliasLabel(m.agentModel)} · ${m.agentEffort}`;
+  return `scan agent ${m.scanModel || 'the CLI default'}${m.scanEffort ? ` · ${m.scanEffort}` : ''}, project agents ${subagentAliasLabel(m.agentModel)} · ${m.agentEffort}`;
 }
 
 /** The signed-out refusal of a scan whose scan model needs the Claude Code sign-in, naming where the model came from.
@@ -120,7 +120,7 @@ export function resolveScanModels({ explicit, stored = null, storedSource = 'set
   ]) {
     if (!pick) continue;
     try {
-      return { ...assertWorkspaceScanInput(pick, models), source, warning: null };
+      return { ...assertWorkspaceScanInput(pick, models, { allowNullScan: source === 'role' }), source, warning: null };
     } catch (err) {
       // A stored pick that no longer fits this catalog degrades (never refuses)…
       degraded = `${source === 'workspace' ? 'The workspace\'s scan pick' : 'Workspace scan models'} (${label}) no longer fit: ${err.message} — this scan uses ${describeScanModels(WORKSPACE_SCAN_DEFAULT_MODELS)}`;

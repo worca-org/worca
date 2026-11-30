@@ -88,9 +88,9 @@ import { renderPromptArtifact, mockMarkers } from './phases.mjs';
 import { listModels, modelHasBaseUrlRouting, resolveRunConfig, stepSlotDefaults, slotSourceLines, modelCostConfig, bridgedModelInfo } from './config.mjs';
 import { isPremiumModel } from './model-tiers.mjs';
 import { noModelLines } from './role-defaults.mjs';
-import { defragSlotPair, utilityModelFor } from './settings-cascade.mjs';
+import { jobSlotPair } from './settings-cascade.mjs';
 import { resolveDefragModel, agentPairText } from './memory-defrag-model.mjs';
-import { withRole, roleOf } from './model-roles.mjs';
+import { roleOf, resolveJobModel } from './model-roles.mjs';
 import { describeScanModels } from './workspace-scan-run.mjs';
 import { assembleShape, normalizeShape, ShapeError } from '../shared/graph/assemble.mjs';
 import { blockingIssues } from '../shared/graph/verdict.mjs';
@@ -265,6 +265,8 @@ export class GraphOrchestrator extends RunHarness {
     this._signInBlocked = resolved.signInBlocked
       ? resolved.signInBlocked.map((b) => (b.source === 'pair' ? { ...b, pair: this.memoryScope ? 'defrag' : 'scan' } : b)) : null;
     this._signInLabels = this._signInBlocked ? await this._modelLabels() : null;
+    // Steps no layer gave a model while Claude Code is signed out (resolveGraph roleUnset): the engine gate refuses.
+    this._roleUnset = resolved.roleUnset?.length ? resolved.roleUnset : null;
     // Cascading settings §7: name each node model that came from a step slot, and where it was set
     // (run log + audit), so a model the engine rejects is traceable to its setting.
     const engineNow = this.claude.engine || 'claude';
@@ -275,7 +277,8 @@ export class GraphOrchestrator extends RunHarness {
     // #1450: say which steps run on a Worca default, which ones the tool picks for ("Let Claude Code decide"), and warn
     // where Worca cannot know the model at all (another harness, or Claude Code signed out: no default was given).
     const agentNodes = Object.values(this.resolved.nodeCtx || {}).filter((nc) => nc.kind === 'agent');
-    const signedOut = engineNow === 'claude' && resolved.claudeAuth === 'signed-out' && agentNodes.some((nc) => !nc.model && nc.modelSource === null);
+    // The step refusal (roleUnset) replaces the signed-out warning: the gate refuses the run instead.
+    const signedOut = !this._roleUnset && engineNow === 'claude' && resolved.claudeAuth === 'signed-out' && agentNodes.some((nc) => !nc.model && nc.modelSource === null);
     const noModel = noModelLines(engineNow, this.resolved.nodeCtx, {
       claudeAuth: signedOut ? 'signed-out' : 'unknown', labelOf: ((labels) => (id) => labels?.[id] || id)(await this._modelLabels()),
       roleOf: (nc) => roleOf(`steps.${nc.authoredKey || nc.key}`, { name: nc.meta?.displayName || '' }),
@@ -411,9 +414,12 @@ export class GraphOrchestrator extends RunHarness {
   async _defragAgentPair() {
     const engine = this.claude.engine || 'claude';
     const explicit = { model: this.claude.model, effort: this.claude.effort };
-    // Model roles (D3): an unset defragment slot takes the quick role. Not Worca's role default (#1450): the factory
-    // default (resolveGraph) fills the node instead, and its sign-in drop rule applies.
-    const stored = withRole(defragSlotPair(engine, this._settingsScope()), engine, 'memoryDefrag', { floor: false });
+    // A start pair or the stored Memory defragment slot only. Neither: no pair, so resolveGraph's step cascade resolves
+    // the memoryDefragmenter node (a Quick jobs step) at the template's position — project and team node picks keep
+    // beating it, then the role, Worca's Quick default and the run's role refusal apply.
+    const dir = this._settingsScope();
+    const slot = jobSlotPair(engine, 'memoryDefrag', dir ? { projectDir: dir } : null);
+    const stored = { model: slot.model, effort: slot.effort };
     // The catalog read only when the setting is the one that decides.
     const models = !(typeof explicit.model === 'string' && explicit.model.trim()) && stored.model
       ? (await listModels(this.projectDir)).filter((m) => runsOn(m, engine)) : [];
@@ -434,19 +440,20 @@ export class GraphOrchestrator extends RunHarness {
   _scanModelPins() {
     if (!this._isWorkspaceScan()) return null;
     if ((this.claude.engine || 'claude') !== 'claude') {
-      const slot = utilityModelFor(this.claude.engine, 'workspaceScan', { workspace: true });
-      if (!slot.model) return null;
-      return { agentPair: { model: slot.model, effort: slot.effort }, subagentPin: null };
+      const pick = resolveJobModel('workspaceScan', { engine: this.claude.engine, scope: { workspace: true } });
+      if (!pick.model) return null;
+      return { agentPair: { model: pick.model, effort: pick.effort || null }, subagentPin: null };
     }
     const m = this.opts.scanModels;
-    if (!m || typeof m !== 'object' || !m.scanModel) return null;
+    if (!m || typeof m !== 'object' || (!m.scanModel && m.source !== 'role')) return null;
     this._log('orchestrator', 'info', `Workspace scan models: ${describeScanModels(m)} (${m.source || 'explicit'})`);
     if (m.warning) {
       this._log('orchestrator', 'warn', m.warning);
       this._pendingAudits.push(`${m.warning}.`);
     }
     return {
-      agentPair: { model: m.scanModel, effort: m.scanEffort || null },
+      // No scan model ("Let Claude Code decide" as the Everyday tasks role): no pair, the nodes name no model.
+      agentPair: m.scanModel ? { model: m.scanModel, effort: m.scanEffort || null } : null,
       subagentPin: { model: m.agentModel, effort: m.agentEffort },
     };
   }
@@ -519,7 +526,7 @@ export class GraphOrchestrator extends RunHarness {
     const models = runnable.models;
     const requireModel = runnable.requireModel;
     if (runnable.note) this._log('orchestrator', requireModel ? 'info' : 'warn', `auto: ${runnable.note}`);
-    const slot = this._utilitySlot('classifier');
+    const pick = await this._jobModel('classifier', { withRunModel: true, claudeAuth: helperAuth });
     // The classifier's own call runs on the helper engine: on a Cursor run that is Claude, picking from Claude's catalog.
     let callPool = models;
     if (helper !== engine) {
@@ -527,7 +534,11 @@ export class GraphOrchestrator extends RunHarness {
       if (pool.note) this._log('orchestrator', 'warn', `auto: ${pool.note}`);   // e.g. Claude signed out on a Cursor run
       callPool = pool.models;
     }
-    const model = resolveAutoModel(callPool, { engine: helper, ...(helper !== 'claude' || slot.source === 'project' ? { setting: slot.model || '' } : {}) });
+    let model = resolveAutoModel(callPool, { engine: helper, pick });
+    // Signed out with routed models only: the classifier needs a concrete id the CLI can run, and the job's pick (a
+    // first-party default, or a refusal) cannot — it runs on the first routed model, as its stages do (requireModel).
+    if (!model && requireModel && callPool.length) model = callPool[0].id;
+    const effort = pick.effort;
     const fingerprint = this.isWorkspace
       ? await fingerprintWorkspace(this.members, {
         name: this.workspace.name,
@@ -562,7 +573,7 @@ export class GraphOrchestrator extends RunHarness {
       }
       let outcome;
       try {
-        outcome = await this._autoRound({ registry, models, requireModel, model, fingerprint, extras, taskText, classify: classifyFor, round });
+        outcome = await this._autoRound({ registry, models, requireModel, model, effort, fingerprint, extras, taskText, classify: classifyFor, round });
       } catch (err) {
         if (isAbort(err) || isPause(err)) throw err;
         if (pending && err instanceof ShapeError) {
@@ -625,7 +636,7 @@ export class GraphOrchestrator extends RunHarness {
   }
 
   /** One round: classifier call (one assembler-driven retry), match, proposal. */
-  async _autoRound({ registry, models, requireModel = false, model, fingerprint, extras, taskText, classify, round }) {
+  async _autoRound({ registry, models, requireModel = false, model, effort, fingerprint, extras, taskText, classify, round }) {
     const runEngine = this.claude.engine || 'claude';
     const helper = helperEngineFor(runEngine);
     const input = {
@@ -640,7 +651,7 @@ export class GraphOrchestrator extends RunHarness {
       // falls back to the scratch dir, text-only, exactly as before. (A workspace run adds
       // `workspace` (members + each checkout, ./repos/<key> under a detached run root) and,
       // under legacy mode, the non-primary worktrees as `addDirs`.)
-      model, cwd: this.runCwd || this.pipeline.dir, repoLook: !!this.runCwd, mock: this.claude.mock,
+      model, ...(effort ? { effort } : {}), cwd: this.runCwd || this.pipeline.dir, repoLook: !!this.runCwd, mock: this.claude.mock,
       ...(helper === runEngine && this.claude.bin ? { bin: this.claude.bin } : {}),   // the run's bin is the run engine's
       ...this._autoWorkspaceInput(),
       // Stop OR pause ends the call (the same composition every node spawn uses).
