@@ -693,12 +693,17 @@ test('Runs list: selected and Needs-you rows take the sidebar nav item\'s corner
   }
 });
 
-test('Runs list: the selected row takes --row-selected, a translucent ink step that shows on the panel and on the Needs-you tint', () => {
+test('Runs list: the selected row takes --row-list-selected, a translucent ink step that shows on the panel and on the Needs-you tint', () => {
   const root = ALL.find((r) => r.sel === ':root').body;
+  // The theme contract (ui-theme-tokens) wants literal arms in light-dark(), so --ink's own two colours at an alpha.
+  const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(',');
+  const [, light, dark] = root.match(/--ink:light-dark\((#[0-9A-F]{6}),(#[0-9A-F]{6})\)/i);
+  assert.ok(root.includes(`--row-list-selected:light-dark(rgba(${rgb(light)},.08),rgba(${rgb(dark)},.14));`), 'no new hue: translucent --ink, 8% light, 14% dark');
+  assert.match(root, /--row-group:color-mix\(in srgb,var\(--ink\) 8%,transparent\);/, 'the selected block: ink 8% in both modes');
   assert.match(root, /--row-selected:color-mix\(in srgb,var\(--ink\) \d+%,transparent\);/, 'no new hue: a translucent --ink mix');
   assert.match(root, /--row-open:color-mix\(in srgb,var\(--row-selected\) 50%,transparent\);/, 'the open-group fill stays a step lighter');
   const selected = ALL.filter((r) => splitTop(r.sel).includes('.runs-item:has(> a.runs-row.selected)')).map((r) => r.body).join(';');
-  assert.match(selected, /background:var\(--row-selected\)/);
+  assert.match(selected, /background:var\(--row-list-selected\)/);
   assert.doesNotMatch(selected, /var\(--field\)/);
 });
 
@@ -748,6 +753,49 @@ test('#955 Runs list: rows inside a group are one 26px line (40px on touch); a g
   // Top-level rows unchanged.
   assert.match(bodyOf('.runs-row-title'), /font-weight:500/);
   assert.match(bodyOf('.runs-pick'), /height:36px/);
+});
+
+test('Runs list: a member\'s PR icon never shrinks and its right column gives way before the title', () => {
+  const bodyOf = (sel) => ALL.filter((r) => splitTop(r.sel).includes(sel)).map((r) => r.body).join(';');
+  assert.match(bodyOf('.runs-pr > .ic'), /flex:none/);
+  const right = bodyOf('.runs-members .runs-row-right');
+  assert.match(right, /flex:0 100 auto/, 'after the status (1000), before the title (1)');
+  assert.match(right, /overflow:hidden/);
+  // The floor is the icon's box: the size prChip draws it at.
+  const size = readFileSync(join(ROOT, 'ui/public/runs-list.mjs'), 'utf8').match(/icon\(doc, pr\.icon, (\d+)\)/)[1];
+  assert.match(right, new RegExp(`min-width:${size}px`));
+  assert.match(bodyOf('.runs-members .runs-row-right:empty'), /min-width:0/, 'a member with no chip reserves no room');
+  assert.match(bodyOf('.runs-members .runs-row-sub'), /flex:0 1000 auto/, 'the status still goes first');
+});
+
+test('Runs list: a member list with no ⌄ keeps one action column (40px on touch), its rows end 8px before it', () => {
+  const nf = ':not(:has(> .runs-item > .runs-row-tail > .runs-expand))';
+  const group = `.runs-members${nf} > .runs-item`;
+  const chat = `.runs-members-chat${nf} > .runs-item`;
+  const rules = (sel) => ALL.filter((r) => splitTop(r.sel).includes(sel));
+  const bodyOf = (sel) => rules(sel).map((r) => r.body).join(';');
+  for (const [sel, mark] of [[group, 28], [chat, 44]]) {
+    const widths = rules(sel).map((r) => r.body.match(/grid-template-columns:(\d+)px minmax\(0,1fr\) (\d+)px/).slice(1).join('/'));
+    assert.deepEqual(widths, [`${mark}/28`, `${mark}/40`], `${sel}: fine pointer, then touch`);
+  }
+  // 40px is the ⋯'s own width on a coarse pointer (buttons-component.css), so it never covers the PR icon.
+  const buttons = readFileSync(join(ROOT, 'ui/public/design-system/buttons-component.css'), 'utf8');
+  assert.match(buttons, /@media \(pointer:coarse\)\{[^@]*\.btn-icon\{min-width:40px;\}/);
+  const css = readFileSync(join(ROOT, 'ui/public/runs/running-redesign.css'), 'utf8');
+  assert.match(css, /@media \(pointer: coarse\)\{\s*\.runs-members:not[^{]+\{grid-template-columns:28px minmax\(0,1fr\) 40px;\}/);
+  assert.match(bodyOf(`${group} > a.runs-row`), /padding-right:8px/);
+  assert.match(bodyOf(`${group} > a.runs-row > .runs-row-prog`), /right:8px/, 'the live line ends where the row does');
+  // The chat twin has the same specificity as the group rule, so it must come after it.
+  const at = (sel) => ALL.findIndex((r) => splitTop(r.sel).includes(sel));
+  assert.ok(at(chat) > at(group), 'the chat column wins over the group one');
+  // Scope: every row of a list where nothing folds (a check row too); no row of a list where one does.
+  const more = '<span class="runs-row-tail"><button class="runs-more"></button></span>';
+  const fold = '<span class="runs-row-tail"><button class="runs-expand"></button><button class="runs-more"></button></span>';
+  const { document } = new JSDOM(`<div class="runs-item" id="top">${more}</div>
+    <div class="runs-members"><div class="runs-item" id="a">${more}</div><div class="runs-item is-check" id="check"></div></div>
+    <div class="runs-members"><div class="runs-item" id="plain">${more}</div><div class="runs-item" id="folds">${fold}
+      <div class="runs-members runs-members-chat"><div class="runs-item" id="nested">${more}</div></div></div></div>`).window;
+  assert.deepEqual([...document.querySelectorAll(group)].map((n) => n.id), ['a', 'check', 'nested']);
 });
 
 test('a script-focused control shows no ring for a pointer user; fields keep their focus border', () => {

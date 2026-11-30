@@ -2951,6 +2951,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         else if (historyOverlayOpen()) setHistoryOpen(false, { persist: false });
         chatDep('openRunPanel', ref);
       },
+      openRun: () => chatDep('openRunRef') || null,   // its row is selected while the panel shows it
       onRename: (r) => { void renameThread(r); }, onDelete: (r) => { void deleteThread({ id: r.id, title: r.title }); },
       onHelp: (opener) => openChatKeys(opener),
       flagOn: (k) => flagOn(k, doc), confirm: (o) => confirm(o), requestRefresh: () => scheduleThreadsRefresh(),
@@ -9275,6 +9276,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     setHost,                                        // Ask worca beside the page: 'page' (the Chat section) or 'dock' (the side column)
     host: () => st.host,
     runsChanged: () => { if (chatsCol) chatsCol.runsChanged(); },   // a run moved: the runs under the chats repaint
+    runPanelChanged: () => { if (chatsCol) chatsCol.paintCurrent(); },   // the run panel showed a run or closed
     appendToComposer,
     addFiles: (files) => addFiles(files),           // Pick element (issue 1064 slice 3): files the "+" checks take, as chips
     setQuote,

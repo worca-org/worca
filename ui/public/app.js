@@ -422,7 +422,7 @@ import { renderReleaseRow } from './shape/release-row.mjs';
 import { featureFocusOf, focusFeatureControl, featureMenuItems, paintResumeMenuTurn, repaintStopHosts, REPLAN_CONFIRM, haltedResumeOf, drawsStoppedStop } from './shape/feature-actions.mjs';
 import { decorateShapingQuestions } from './shape/questions.mjs';
 import { isShapingRun, shaperWait } from './shape/plan-text.mjs';
-import { stepChip, stepTitle, isStepCard, renderGateCard, renderRecoveryCard, questionFocusTarget, answerFieldOpen, smallRunsAsk } from './shape/step-card.mjs';
+import { stepChip, stepTitle, isStepCard, renderGateCard, renderRecoveryCard, questionFocusTarget, answerFieldOpen, smallRunsAsk, plainFormDrawn } from './shape/step-card.mjs';
 import { renderCareStart } from './shape/proposal.mjs';
 import { renderPrototypeBody } from './shape/prototype-body.mjs';
 import { pushPrototypeFrame, onPrototypeFrame } from './shape/prototype-build.mjs';
@@ -37130,6 +37130,7 @@ function paintGroupPageNow() {
     labelChip: (d, l) => labelChip(d, l, {}),
     onTab: (t) => { location.hash = t === 'runs' ? base : `${base}/${t}`; },
     mountQuestion: (slot, mb) => paintGroupQuestion(slot, listed ? null : groupAsker(slot, row, mb)),
+    plainQuestion: (slot) => plainFormDrawn(slot, slot && slot.__runId ? runs.get(slot.__runId) : null),
     ...(stopDeps ? { stopDeps } : {}),
     answerLabel: () => answerLabelOf(host.__gp.querySelector('.gpage-question')),
     // Slice 11 (d11-2): the footer Resume acts on the group's current member, so it reads that member's slice preview.
@@ -39100,6 +39101,8 @@ function crpThreadParam() {
 // The Chat view with its run panel open: live frames, History reloads and a waiting route reach the
 // panel the way they reach the Runs page.
 function crpShowsRun() { return currentShownView === 'chat' && crp.open; }
+// The run the panel shows, for its row in the Chats column (a pure read; null while the panel waits on a route).
+chatDeps.openRunRef = () => (crpShowsRun() && !crp.waiting && crp.id ? { kind: crp.kind, id: crp.id } : null);
 
 /** The panel's elements, its shell built on first use (null before the Chat page exists). */
 function crpEls() {
@@ -39337,6 +39340,7 @@ function crpShow(target, tab = '', { replace = false } = {}) {
   // P1: the page context moved — a boot deep link resolving, a hand-off or a resume follow write no hash, so the
   // composer's own hashchange refresh (its MCP preview) never runs for them.
   if (askPanel && typeof askPanel.contextChanged === 'function') askPanel.contextChanged();
+  askPanel?.runPanelChanged?.();   // the Chats column lights the run's row
 }
 
 // A route the panel cannot show yet ('pending': before hello / History) or at all ('missing'): the frame
@@ -39348,6 +39352,7 @@ function crpWait(kind) {
   crpOpenFrame(els);
   crp.waiting = kind;
   runPanel.setPanelNotice(els.root, kind === 'pending' ? runPanel.PANEL_STRINGS.loading : runPanel.PANEL_STRINGS.missing);
+  askPanel?.runPanelChanged?.();
 }
 
 // What a panel id names (routeRunDetail's rules, plus pipeline ids): a run this tab knows — its saved
@@ -39407,6 +39412,7 @@ function closeChatRunPanel({ restoreFocus = false } = {}) {
   const els = crpEls();
   crpUnmount(els);
   crp.open = false;
+  askPanel?.runPanelChanged?.();
   // Shown in the tool panel's Run tab: a close from the address (Back, Escape, leaving Chat) closes that tab too; a tab
   // that left the screen itself (crpTabLeft) stays in the strip.
   if (crp.inTab) {
@@ -39815,10 +39821,11 @@ function paintRdActions(screen, r, m = rdModel(r)) {
     pool: [pause, stop],                                  // a "Pause" left from a run that has ended is hidden
     // Slice 2: Archive and Report live in the ⋯ (runMoreItems); slice 3: the head actions in the card head (run-head.mjs).
     // The full page draws the waiting question right under its header, on every tab: an Answer that only scrolls to it
-    // is noise there. The Chat panel keeps it.
+    // is noise there. The Chat panel keeps it unless it draws a plain run's form, whose own button is the one primary.
     // The Prototype ask is answered on the feature card only: the panel has no Answer for it either.
     // Small runs C3 (D12): a stop's card draws its own primary on the page and in the panel: no bar Answer beside it.
-    skip: [...MENU_ACTIONS, ...HEAD_ACTIONS, ...(screen.dataset.presentation === 'panel' && !(r.pendingQuestion && (r.pendingQuestion.kind === 'prototype' || r.pendingQuestion.stop)) ? [] : ['answer'])],
+    skip: [...MENU_ACTIONS, ...HEAD_ACTIONS, ...(screen.dataset.presentation === 'panel' && !(r.pendingQuestion && (r.pendingQuestion.kind === 'prototype' || r.pendingQuestion.stop))
+      && !plainFormDrawn(screen.querySelector('.rd-questions'), r) ? [] : ['answer'])],
     // The model reads pausing as paused, but chatRunControls.resume does nothing while the run is still live.
     disable: { 'ask-changes': "Ask for changes from the run's chat", ...(st === 'pausing' ? { resume: 'Pausing…' } : {}) },
     labels: { answer: answerLabelOf(screen.querySelector('.rd-questions')) },

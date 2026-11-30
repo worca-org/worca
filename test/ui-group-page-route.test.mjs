@@ -243,6 +243,22 @@ test('#feature/:id for an unknown id says so; #group/:id renders a user group wi
   assert.equal(pageOf(ctx).querySelector('.feature-page-gone').textContent.trim(), 'This chain has finished. Its runs are in the Runs list. Open the Runs list');
 });
 
+test('#1747: a plain group\'s asking member — the page bar draws no Answer', async () => {
+  const ctx = await boot();
+  const pendingQuestion = { id: 'clarify-p4', kind: 'questions', questions: [{ id: 'q1', question: 'Which database?', options: ['Postgres', 'SQLite'] }] };
+  ctx.dispatch({ type: 'hello', runs: [{ runId: 'r4', pipelineId: 'p4', title: 'Slice 4', projectDir: '/tmp/p', status: 'running', kind: 'run', startedAt: '2026-01-01T00:00:00Z', pendingQuestion }] });
+  ctx.dispatch({ type: 'state', runId: 'r4', id: 'p4', status: 'running', steps: [], active: [] });
+  ctx.go('group/g_1');
+  await ctx.settle(12);
+  const gp = pageOf(ctx).querySelector('.gpage');
+  assert.equal(gp.querySelector('.kind-chip').textContent, 'Group');
+  const slot = gp.querySelector('.gpage-question');
+  assert.equal(slot.hidden, false);
+  assert.ok(slot.querySelector('.qpanel:not(.hidden) [data-qpanel-submit]'), 'the member\'s form is drawn');
+  assert.deepEqual(shownButtons(gp.querySelector('.gpage-bar')).map((b) => b.dataset.modelAction).filter(Boolean), ['stop']);
+  assert.deepEqual(shownButtons(gp).filter((b) => b.classList.contains('btn-primary')).map((b) => b.closest('.gpage-question') === slot), [true]);
+});
+
 test('offline: a failed /api/run-groups shows the error with Try again, not "no longer exists" (§5a.2)', async () => {
   for (const [name, fail] of [['rejected', () => Promise.reject(new TypeError('Failed to fetch'))], ['503', () => json({ error: 'busy' }, 503)]]) {
     for (const route of ['group/g_1', 'feature/feat_1']) {

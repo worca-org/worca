@@ -95,6 +95,12 @@ export const answerFieldOpen = (root) => !!root && !!root.querySelector('.qpanel
  *  the step draws its own primary, so a host's bar draws its step button plain (as the chat card's `oneNow`). */
 export const smallRunsAsk = (pq) => !!pq && (pq.kind === 'care' || pq.kind === 'prototype' || !!pq.stop || (!!pq.plan && pq.plan.smallRuns === true));
 
+/** A plain run's open ask (neither Shaper nor small runs): its drawn form's own button is the one primary (#1747). */
+export const plainAsk = (r) => !!r && !!r.pendingQuestion && !isShapingRun(r) && !smallRunsAsk(r.pendingQuestion);
+
+/** `root` shows a plain run's question form, so the host's action row draws no Answer beside it (#1747). */
+export const plainFormDrawn = (root, r) => plainAsk(r) && !!root && !root.hidden && !!root.querySelector('.qpanel:not(.hidden)');
+
 /** Run 4 (D4): the control a waiting question takes the focus on — the card's own primary (Approve 2 runs, Approve and
  *  build) when it has an enabled one in a foot that shows, else its open Ask for changes field, else its first control
  *  that is not a menu trigger (a run row's ⋯). */

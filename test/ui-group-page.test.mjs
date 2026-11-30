@@ -417,6 +417,27 @@ test('item 6: a stop in the question slot leaves the bar without an answer, so o
   assert.deepEqual(visibleBar(root).map((b) => b.textContent), ['Agree and plan']);
 });
 
+test('#1747: a plain run\'s drawn form drops the bar Answer; plainQuestion false or no form keeps it', () => {
+  const doc = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
+  const root = buildGroupPage(doc);
+  const draw = (slot) => {
+    slot.hidden = false;
+    slot.innerHTML = '<div class="qpanel"><button class="btn btn-primary" data-qpanel-submit>Submit</button></div>';
+  };
+  const paint = (deps) => paintGroupPage(root, { row: row(), project: 'p', tab: 'runs' }, { ...NOOP, ...deps });
+  const bar = () => [...root.querySelectorAll('.gpage-bar [data-model-action]')].filter((b) => !b.hidden).map((b) => b.dataset.modelAction);
+  const asked = [];
+  paint({ mountQuestion: draw, plainQuestion: (slot) => { asked.push(slot); return true; } });
+  assert.deepEqual(bar(), ['stop']);
+  assert.deepEqual(visiblePrimaries(root).map((b) => b.textContent), ['Submit']);
+  assert.equal(asked.at(-1), root.querySelector('.gpage-question'), 'asked about the slot it just mounted');
+  paint({ mountQuestion: draw, plainQuestion: () => false });
+  assert.deepEqual(bar(), ['answer', 'stop']);
+  paint({ mountQuestion: (slot) => { slot.hidden = true; slot.innerHTML = ''; },
+    plainQuestion: (slot) => !slot.hidden && !!slot.querySelector('.qpanel') });
+  assert.deepEqual(bar(), ['answer', 'stop']);
+});
+
 test('item 7: shortState draws one-line rows with its words; without it the rows are dev\'s', () => {
   const doc = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
   const root = buildGroupPage(doc);

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
-import { SEND_FAILED, answerFieldOpen, smallRunsAsk, stepChip, stepTitle, stepKind, isStepCard, isRequirementsAsk, stepSender, stepHead, renderGateCard, renderRecoveryCard, questionFocusTarget }
+import { SEND_FAILED, answerFieldOpen, smallRunsAsk, stepChip, stepTitle, stepKind, isStepCard, isRequirementsAsk, stepSender, stepHead, renderGateCard, renderRecoveryCard, questionFocusTarget, plainAsk, plainFormDrawn }
   from '../ui/public/shape/step-card.mjs';
 import { gateStop, planStop, concernStop } from '../src/shared/shape/run-stops.mjs';
 
@@ -973,4 +973,37 @@ test('Story: the care ask\'s title is "Your turn: check the story and start" wit
     delete globalThis.document;
     assert.equal(stepTitle(CARE(story)), 'Your turn: how much care?', 'no page: the flag reads off');
   } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+});
+
+test('plainAsk: a live ask of a run with no shaping and no small-runs marker', () => {
+  const run = (pendingQuestion, over = {}) => ({ pendingQuestion, ...over });
+  for (const pq of [CLARIFY, GATE, recovery([]), { id: 'f', kind: 'form' }, { id: 'w', kind: 'workflow' }]) {
+    assert.equal(plainAsk(run(pq)), true, pq.kind);
+  }
+  assert.equal(plainAsk(null), false);
+  assert.equal(plainAsk(undefined), false);
+  assert.equal(plainAsk({}), false, 'no pendingQuestion');
+  assert.equal(plainAsk(run(null)), false);
+  assert.equal(plainAsk(run(GATE, { shaping: {} })), false, 'a Shaper run');
+  for (const pq of [{ id: 'k', kind: 'care' }, { id: 't', kind: 'prototype' }, { ...GATE, stop: {} }, { ...PLAN, plan: { smallRuns: true } }]) {
+    assert.equal(plainAsk(run(pq)), false, JSON.stringify(pq));
+  }
+});
+
+test('plainFormDrawn: needs a plain ask, a shown root and a shown .qpanel', () => {
+  const root = (cls = 'qpanel', hidden = false) => {
+    const el = doc.createElement('div');
+    el.hidden = hidden;
+    el.innerHTML = `<div class="${cls}"></div>`;
+    return el;
+  };
+  const r = { pendingQuestion: GATE };
+  assert.equal(plainFormDrawn(root(), r), true);
+  assert.equal(plainFormDrawn(root('qpanel', true), r), false, 'hidden root');
+  assert.equal(plainFormDrawn(root('qpanel hidden'), r), false, 'hidden panel');
+  assert.equal(plainFormDrawn(doc.createElement('div'), r), false, 'no panel');
+  assert.equal(plainFormDrawn(null, r), false);
+  assert.equal(plainFormDrawn(undefined, r), false);
+  assert.equal(plainFormDrawn(root(), null), false);
+  assert.equal(plainFormDrawn(root(), { ...r, ...SHAPING }), false, 'a Shaper run');
 });

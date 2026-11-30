@@ -37,7 +37,7 @@ import { verifierRunRow, fixCause } from '../shape/verifier-mark.mjs';
 import { paintReqChange } from '../shape/req-change.mjs';
 import { renderShipCard, confirmRequirement, acknowledgeNote, answerNote, addFixRunsOf, firstOpenControl } from '../shape/ship-card.mjs';
 import { namedAnswer, forgetAnswer, REQUIREMENTS_AGREED } from '../shape/step-receipt.mjs';
-import { isRequirementsAsk, answerFieldOpen } from '../shape/step-card.mjs';
+import { isRequirementsAsk, answerFieldOpen, plainAsk } from '../shape/step-card.mjs';
 import { renderChecklistGroups } from '../shape/checklist-view.mjs';
 import { checkLine, roundCheck } from '../shape/plan-text.mjs';
 import { paintFeatureActions, REPLAN_CONFIRM, haltedResumeOf, noteStopHost } from '../shape/feature-actions.mjs';
@@ -1049,7 +1049,10 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     const disable = { ...(st === 'pausing' ? { resume: 'Pausing…' } : {}), ...(changesWhy ? { 'ask-changes': changesWhy } : {}) };
     // Feature D1 (R-ux-2): a shipped marked feature's Ship step holds the one view action (View PRs): no View PR here.
     const shipDone = !!oneNow && !!shipEl.parentNode && shipEl.dataset.phase === 'applied';
-    const baseSkip = [...(oneNow || (s && s.sameAsSource && !own.ship) ? ['ship'] : []), ...(stopOpen ? ['answer'] : []), ...(shipDone ? ['open-pr'] : [])];
+    // #1747: a plain run's form drawn here is the card's one primary. Not with `fm` (the form may be a member's) or a live
+    // round (`roundRef`: Answer acts on that run). `painted` is null while a visible panel has nothing to answer.
+    const plainForm = !!painted && !qBody.hidden && !fm && !roundRef && plainAsk(s);
+    const baseSkip = [...(oneNow || (s && s.sameAsSource && !own.ship) ? ['ship'] : []), ...(stopOpen || plainForm ? ['answer'] : []), ...(shipDone ? ['open-pr'] : [])];
     // Item 10: while a stop is open its question's primary is the card's one primary. The foot keeps only Stop; every
     // other action it would draw moves into the feature ⋯ (only where there is one: a feature's controls).
     const moved = stopOpen && fc ? ((m && m.actions) || []).filter((id) => id !== 'stop' && !baseSkip.includes(id)) : [];
