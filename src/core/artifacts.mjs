@@ -2129,6 +2129,9 @@ function toPipelineRow(o) {
           ...(validEngines(o.runEngines) ? { runEngines: validEngines(o.runEngines) } : {}),
           // Session groups (C6): each session's summary — only on a run that has one, so other rows are unchanged.
           ...(o.sessionHosts && typeof o.sessionHosts === 'object' && Object.keys(o.sessionHosts).length ? { sessionHosts: o.sessionHosts } : {}),
+          // Run progress (D7): the decompositions' sizes, the review passes and the role review, so a saved run still
+          // reads "task 2 of 8". Only once there is a fact: the engine's initial empty facts leave the row as it was.
+          ...(hasProgressFacts(o.progressFacts) ? { progressFacts: o.progressFacts } : {}),
           // Where it executed (plans/e2b-execution-design.md): written for a remote run only.
           ...(typeof o.execEnv === 'string' && o.execEnv !== 'local' ? { execEnv: o.execEnv } : {}),
         })
@@ -3176,6 +3179,7 @@ function rowToState(row) {
     state.wireDeliveries = outcome.wireDeliveries ?? {};
     state.tokens = outcome.tokens ?? {};
     if (outcome.sessionHosts && typeof outcome.sessionHosts === 'object') state.sessionHosts = outcome.sessionHosts;
+    if (outcome.progressFacts && typeof outcome.progressFacts === 'object' && !Array.isArray(outcome.progressFacts)) state.progressFacts = outcome.progressFacts;
     state.active = [];        // nothing is in flight in a rehydrated snapshot
     state.gate = null;
   }
@@ -3250,6 +3254,10 @@ export function runEngineOfRow(row) {
 const RUN_ENGINES_SQL = `json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.runEngines')`;
 /** A list of harness names (two or more strings), or null. */
 const validEngines = (v) => (Array.isArray(v) && v.length > 1 && v.every((e) => typeof e === 'string' && e) ? [...v] : null);
+/** A run's progress facts hold something worth saving: a task count, a review pass or a role review. */
+const hasProgressFacts = (pf) => !!pf && typeof pf === 'object'
+  && (Object.keys(pf.tasks || {}).length > 0 || Object.keys(pf.reviews || {}).length > 0
+    || (pf.roleReview !== null && typeof pf.roleReview === 'object'));
 /** The `run_engines` column of a list row (JSON text), or null. */
 function runEnginesOfJson(text) {
   if (typeof text !== 'string' || !text) return null;

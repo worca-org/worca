@@ -2244,6 +2244,13 @@ export class RunHarness extends EventEmitter {
       // Session groups (Task 47): the session summaries the row holds (outcome.sessionHosts) stay the run's; a resumed
       // SessionHost then folds its trace on top, and a kill-switch resume keeps the history it does not extend.
       if (saved.state?.sessionHosts && typeof saved.state.sessionHosts === 'object') this.state.sessionHosts = saved.state.sessionHosts;
+      // Run progress (D7): the facts the row holds (outcome.progressFacts) stay the run's: the fan-outs and review passes
+      // done before the pause. Restored before the first persist below, which replaces the outcome whole. A copy, with
+      // the objects the writers index into, so the run never writes into saved.state.
+      const savedFacts = saved.state?.progressFacts;
+      if (savedFacts && typeof savedFacts === 'object') {
+        this.state.progressFacts = { ...savedFacts, tasks: { ...(savedFacts.tasks || {}) }, reviews: { ...(savedFacts.reviews || {}) } };
+      }
       // Rerun: the link run() mirrors at start, so a resumed rerun's live page still links back.
       if (row.rerun_of) this.state.rerunOf = resolveRerunOf(row.rerun_of);
       this.baseName = row.base_name;
