@@ -17,7 +17,7 @@ Read it: [Chat basics](../chat-basics.md#move-through-a-long-chat)
 
 Pull requests (add each number when it opens):
 
-- Chat moments
+- Chat moments (#1736)
 
 ## A run's agents write memory themselves
 
