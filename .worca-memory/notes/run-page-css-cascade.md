@@ -2,7 +2,7 @@
 name: run-page-css-cascade
 description: Cascade traps for any stylesheet that restyles the run page's kept hooks (.rd-sheet, .rd-kv, the strip cells, .link-btn) — rules that silently lose to later par
 paths: ui/public/runs/run-overview.css, ui/public/runs/run-card.css, ui/public/shape/shape-it.css, ui/public/runs/tags-and-labels.css, ui/public/parts.json
-updated: 2026-11-30T18:07:07.030Z
+updated: 2026-11-30T18:49:19.505Z
 author: Denislav Prinov
 ---
 
@@ -37,5 +37,12 @@ in the tests and breaks only in a browser.
   `.shape-cl-cycle` (`shape-it.css:426`) load AFTER the run-page parts: a switch-off needs (0,2,0), never `:where()`.
   Today the findings, checklists and skills sit in `.hd-ov-below` (`buildHdOverview`), not the nav's `.hd-ov`: key
   switch-offs on the block's own class, never on a container.
+- **A fact value can be a bare text node.** Project's `dd.rd-page-meta` starts with one (`paintPageHead`, app.js
+  ~:40013), and a text node takes no margin. So the plan's "every value part takes an 18px top margin" put the project
+  name ON its label in Chrome (implementing run 05, 2026-11-30). What works: `padding-top:18px` on the strip's `dd`,
+  and each control `margin-top:-18px; margin-left:auto`, which centres it on the whole cell.
+  Verify in ~5 s with `--dump-dom`: write `readStyleCss()` to a scratch `style.css`, rewriting font urls to `file://`.
+  Build a page with `.rd > .rd-sheet.rov > dl.rd-kv.rov-strip` and one cell each: Project as a text node, Labels, Group.
+  Read the rects in a `setTimeout`; the value's top must be ≥ the `dt` bottom, and the control middle = the row middle.
 - The group page shares `.rd-sheet`, `.rd-sheet-head`, `.rd-head-acts`, `.rd-route` and a `dl.rd-kv`
   (`run-page-head.mjs:65`, `group-page.mjs:457`, `:586`): every new rule on those hooks needs a run-page-only class.
