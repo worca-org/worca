@@ -239,6 +239,12 @@ test('the Away decider takes the deep role; a stored decider wins', async () => 
   const own = await orch._nightDeciderPair({ deciderModel: 'claude-sonnet-5-5', deciderEffort: 'low' });
   assert.equal(own.model, 'claude-sonnet-5-5');
   assert.notEqual(own.effort, 'high');
+  // A decider set to another harness's model is skipped for the role, and the run log says so once.
+  const lines = [];
+  orch._log = (_src, level, text) => lines.push([level, text]);
+  const foreign = await orch._nightDeciderPair({ deciderModel: 'gpt-5.5' });
+  assert.equal(foreign.model, 'claude-opus-5-5');
+  assert.equal(lines.filter(([lv, t]) => lv === 'warn' && /"gpt-5\.5", does not run on claude/.test(t)).length, 1);
 });
 
 // --- no modelRoles (AC-1.4) -------------------------------------------------

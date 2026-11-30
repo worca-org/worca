@@ -17,6 +17,7 @@ import { defaultGuardrailSetId, readGuardrailSet } from '../guardrail-store.mjs'
 import { designModelsSetting } from '../settings.mjs';
 import { guardrailsToPermissionRules } from '../guardrails.mjs';
 import { resolveJobModel } from '../model-roles.mjs';
+import { jobRow } from '../../shared/model-jobs.mjs';
 import { designEngineRow } from './engines.mjs';
 import { builderWriteDirs, designRoot, designWorkDir, leadWriteDirs, sectionDir } from './paths.mjs';
 import { builderSystemPrompt, leadSystemPrompt } from './prompts.mjs';
@@ -132,8 +133,10 @@ export function designModelPick(role, { engine = 'claude', design = null, settin
   const key = lead ? 'lead' : 'builder';
   let stored = null;
   try { stored = pickOf(settings()?.[engine]?.[key]); } catch { stored = null; }
-  const p = resolveJobModel(lead ? 'designLead' : 'designBuilder', { engine, explicit: pickOf(design?.models?.[key]), own: stored ?? null });
-  return { model: p.model ?? null, effort: p.effort, source: DESIGN_SOURCE[p.source] || 'default', ...(p.refusal ? { refusal: p.refusal } : {}) };
+  const job = lead ? 'designLead' : 'designBuilder';
+  const p = resolveJobModel(job, { engine, explicit: pickOf(design?.models?.[key]), own: stored ?? null });
+  // "Let <tool> decide" names no model, but the lead and builders keep their own effort (the job table's).
+  return { model: p.model ?? null, effort: p.effort ?? jobRow(job).effort, source: DESIGN_SOURCE[p.source] || 'default', ...(p.refusal ? { refusal: p.refusal } : {}) };
 }
 
 /** Reads Claude Code's sign-in into the role memo, so a sync pick after it sees a definite state. */

@@ -95,7 +95,7 @@ import { isPremiumModel } from './model-tiers.mjs';
 import { noModelLines } from './role-defaults.mjs';
 import { jobSlotPair } from './settings-cascade.mjs';
 import { resolveDefragModel, agentPairText } from './memory-defrag-model.mjs';
-import { roleOf, resolveJobModel } from './model-roles.mjs';
+import { roleOf, resolveJobModel, JobModelRefusal } from './model-roles.mjs';
 import { describeScanModels } from './workspace-scan-run.mjs';
 import { assembleShape, normalizeShape, ShapeError } from '../shared/graph/assemble.mjs';
 import { blockingIssues } from '../shared/graph/verdict.mjs';
@@ -543,7 +543,10 @@ export class GraphOrchestrator extends RunHarness {
     // Signed out with routed models only: the classifier needs a concrete id the CLI can run, and the job's pick (a
     // first-party default, or a refusal) cannot — it runs on the first routed model, as its stages do (requireModel).
     if (!model && requireModel && callPool.length) model = callPool[0].id;
-    const effort = pick.effort;
+    // No model at all (the role empty, Claude Code signed out): refused like every job, never Claude Code's own default.
+    if (!model && pick.refusal && !this.claude.mock) throw new JobModelRefusal(pick.refusal);
+    // The pick's effort travels with its model only: not with WORCA_AUTO_MODEL or the first routed model above.
+    const effort = (model ? String(model).toLowerCase() === String(pick.model || '').toLowerCase() : pick.source === 'cli-decides') ? pick.effort : undefined;
     const fingerprint = this.isWorkspace
       ? await fingerprintWorkspace(this.members, {
         name: this.workspace.name,

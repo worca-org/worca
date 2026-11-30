@@ -13,6 +13,7 @@ import { manifestModels } from '../broker-routing.mjs';
 import { findPipelineRowById } from '../artifacts.mjs';
 import { getDb, prepare } from '../db.mjs';
 import { testError } from './store.mjs';
+import { lastJudgeModel } from './criteria-store.mjs';
 
 const FAMILY = ['opus', 'fable', 'sonnet', 'haiku'];
 const familyOf = (id) => { const i = FAMILY.findIndex((f) => String(id).toLowerCase().includes(`-${f}-`)); return i < 0 ? FAMILY.length : i; };
@@ -140,19 +141,27 @@ export function followedJudge(workflowId, { catalog, writers, fresh = false } = 
     const reason = pick.refusal ? (roleAuthState() === 'signed-out' ? 'signed-out' : 'no-default-here') : deep ? 'not-ready' : 'no-default-here';
     refusal = { code: 'model-role-unset', role: 'deep', message: roleUnsetMessage({ job: 'workflowTestJudge', role: 'deep', engine: 'claude', reason, model: deep }) };
   }
-  const value = { model: suggested ? suggested.id : null, suggested, refusal };
+  // The ids a kept judge may still use (judgeModelOfExample): listed (a hidden Deep model too) and ready.
+  const readyIds = new Set([...hidden, ...models].filter((m) => m.ready !== false).map((m) => plainId(m.id)));
+  const value = { model: suggested ? suggested.id : null, suggested, refusal, readyIds };
   followedMemo.set(key, { at: Date.now(), value });
   return value;
 }
 
-/** The judge an example is checked with: its own stored `judge.model`, else (criteria and no judge) the followed
- *  one, else null. Sync. */
-export function judgeModelOfExample(ex) {
+/** The judge an example is checked with: its own stored `judge.model`; else (criteria and no judge) the model of its
+ *  last answered check while that model is still listed and ready, so a new writer or a role change never moves an
+ *  example whose checks are on record (its answers and trust are kept per model); else the followed one; else null.
+ *  Sync. `deps.last` (workflowId, exampleId) => model|null is the test seam. */
+export function judgeModelOfExample(ex, { last = lastJudgeModel } = {}) {
   if (!ex) return null;
   if (ex.judge && typeof ex.judge.model === 'string' && ex.judge.model) return ex.judge.model;
   const criteria = Array.isArray(ex.criteria) ? ex.criteria : [];
   if (!criteria.some((c) => String(c && typeof c === 'object' ? c.text : c || '').trim())) return null;
-  return followedJudge(ex.workflowId).model;
+  const followed = followedJudge(ex.workflowId);
+  let kept = null;
+  if (ex.id != null) { try { kept = last(ex.workflowId, ex.id); } catch { kept = null; } }
+  if (kept && followed.readyIds && followed.readyIds.has(plainId(kept))) return kept;
+  return followed.model;
 }
 
 export async function judgeModelsView(workflowId, { catalog = () => listModels() } = {}) {

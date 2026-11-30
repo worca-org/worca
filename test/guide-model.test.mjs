@@ -68,11 +68,11 @@ test('unset with a Quick jobs role: Guide runs on the role\'s model; its own pic
   assert.equal((await resolve()).model, 'claude-opus-5-5');
 });
 
-test('no model in the catalog: model null; a stored id the catalog no longer carries is named stale', async () => {
+test('no model in the catalog: model null; a stored id the catalog no longer carries follows the role, named stale', async () => {
   assert.equal((await resolve([])).model, null, 'a catalog without the pick: no model');
   writeSettings({ guideModel: { model: 'gone-model' } });
   const got = await resolve();
-  assert.equal(got.model, null);
+  assert.equal(got.model, 'claude-haiku-5-5', 'the Quick jobs role (Worca\'s default), never nothing');
   assert.equal(got.stale, 'gone-model');
 });
 

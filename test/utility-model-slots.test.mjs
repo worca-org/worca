@@ -14,7 +14,7 @@ import { generatePrDescription } from '../src/core/pr-description.mjs';
 import { resolveAutoModel } from '../src/core/auto/model.mjs';
 import { generateTitle } from '../src/core/title.mjs';
 import { mockSpawnLog } from '../src/core/claude-runner.mjs';
-import { listModels } from '../src/core/config.mjs';
+import { listModels, _setRoleAuthForTests, _resetRoleAuthForTests } from '../src/core/config.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 
 const whome = useTempHome(after);
@@ -30,7 +30,10 @@ after(() => {
 });
 const writeUser = (obj) => { mkdirSync(join(home, '.worca-cc'), { recursive: true }); writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify(obj)); };
 const spy = (seen, text = '{"narrative":"x","diffFindings":[],"diffCheckTruncated":false}') => async (o) => { seen.push(o); return { text }; };
-beforeEach(() => writeUser({}));
+// A definite sign-in: a real probe under the temp HOME reads 'signed-out' wherever a claude binary is installed, which
+// turns every empty-role pick into a refusal (Worca's default needs the sign-in).
+beforeEach(() => { writeUser({}); _setRoleAuthForTests('signed-in', Date.now() + 3_600_000); });
+after(() => _resetRoleAuthForTests());
 const pickOf = (p) => ({ model: p.model, effort: p.effort });
 
 test('overview: a Codex run uses Codex\'s overview slot, read-only; a later default change does not reach it', async () => {
@@ -117,6 +120,12 @@ test('title: Codex takes its slot; a Claude project override replaces the Settin
   assert.equal((await claudeRun._titleGenOpts()).pick.source, 'worca-default', 'no override: Worca\'s Quick default');
   writeProjectSettings({ projectDir }, { 'models.claude.utility.title': { model: 'claude-haiku-4-5' } });
   assert.deepEqual([(await claudeRun._titleGenOpts()).pick.model, (await claudeRun._titleGenOpts()).pick.source], ['claude-haiku-4-5', 'slot']);
+  // WORCA_TITLE_MODEL beats every setting on a Claude run's title (the operator escape hatch), never on Codex.
+  process.env.WORCA_TITLE_MODEL = 'env-title-model';
+  try {
+    assert.deepEqual([(await claudeRun._titleGenOpts()).pick.model, (await claudeRun._titleGenOpts()).pick.source], ['env-title-model', 'explicit']);
+    assert.equal((await codexRun._titleGenOpts()).model, 'gpt-5.5');
+  } finally { delete process.env.WORCA_TITLE_MODEL; }
   rmSync(projectDir, { recursive: true, force: true });
 });
 

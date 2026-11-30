@@ -178,8 +178,10 @@ example, 3 to 300 characters each. On every try, Worca answers yes or no for eac
 
 - **Checked with**: the AI model that checks them (Claude models; the call has no tools). The first option, **Follows
   Deep thinking**, checks with your Deep thinking role's model (or Worca's default for it), skipping a model the
-  workflow uses to write, so it does not mark its own work, and models that are not ready (a sign-in you lack). That
-  model can change by itself: a role change, a new writer, a sign-in change. Or pick a model for the example. After
+  workflow uses to write, so it does not mark its own work, and models that are not ready (a sign-in you lack). Once
+  it has checked the example, the example keeps that model while it stays listed and ready, so a role change or a new
+  writer never re-checks what is already answered; until then the model follows the role. Or pick a model for the
+  example. After
   each model, the list says who pays for its checks, as far as Worca can tell ([Costs](costs.md#hard-limits)).
   Changing the model starts the trust tests for these criteria again.
 - What Worca reads is the result: what the workflow's last step hands to its end, and for an example with a project

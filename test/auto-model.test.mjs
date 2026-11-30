@@ -48,6 +48,36 @@ test('the classifier\'s role effort reaches the round', async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+test('the classifier refuses with no model at all, and its effort never rides on another model', async () => {
+  const { createOrchestrator } = await import('../src/core/orchestrator.mjs');
+  const { JobModelRefusal } = await import('../src/core/model-roles.mjs');
+  const { execFileSync } = await import('node:child_process');
+  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-automodel-ref-'));
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  const make = (pick, claude = {}) => {
+    const orch = createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true, ...claude } });
+    orch._jobModel = async () => pick;
+    orch._claudeAuth = async () => ({ state: 'signed-in' });
+    orch.pipeline = { promptText: 'x' };
+    const seen = [];
+    orch._autoRound = async (args) => { seen.push(args); throw Object.assign(new Error('stop here'), { stopHere: true }); };
+    return { orch, seen };
+  };
+  const refusal = { code: 'model-role-unset', job: 'classifier', role: 'everyday', engine: 'claude', message: 'Set the Everyday tasks role' };
+  const refused = make({ model: null, effort: 'medium', source: 'none', refusal });
+  refused.orch.claude.mock = false;   // mock runs never refuse (no model is spawned)
+  await assert.rejects(refused.orch._decideTopologyInner(), (e) => e instanceof JobModelRefusal && /Everyday tasks/.test(e.message));
+  assert.equal(refused.seen.length, 0, 'no classifier round');
+  const prevEnv = process.env[AUTO_MODEL_ENV];
+  process.env[AUTO_MODEL_ENV] = 'operator-model';
+  try {
+    const env = make({ model: 'claude-opus-5-5', effort: 'max', source: 'role', refusal: null });
+    await assert.rejects(env.orch._decideTopologyInner(), /stop here/);
+    assert.deepEqual([env.seen[0].model, env.seen[0].effort], ['operator-model', undefined], 'the role effort stays with the role model');
+  } finally { if (prevEnv === undefined) delete process.env[AUTO_MODEL_ENV]; else process.env[AUTO_MODEL_ENV] = prevEnv; }
+  await rm(dir, { recursive: true, force: true });
+});
+
 // The settings tier: sandbox HOME (settings.json lives under HOME, not WORCA_HOME).
 let home, srv, base, prev;
 before(async () => {

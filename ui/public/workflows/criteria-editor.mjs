@@ -7,7 +7,7 @@ import { TRUST_BADGE, NOT_CHECKED, trustLine, exactLine } from '../../../src/sha
 
 const HINT = 'Write each one as a short sentence that is true of a good result. Worca reads the result, answers yes or no for each sentence, and says why.';
 const HINT_PROJECT = 'Write each one as a short sentence that is true of a good result. Worca reads what changed, answers yes or no for each sentence, and says why.';
-const JUDGE_HINT = 'Unless you pick a model, this example follows your Deep thinking role, avoiding a model this workflow uses to write, so it does not mark its own work. It can change by itself (a role change, a new writer, a sign-in change), and changing it starts the trust tests for these criteria again. After each model: who pays for its checks, as far as Worca can tell.';
+const JUDGE_HINT = 'Unless you pick a model, this example follows your Deep thinking role, avoiding a model this workflow uses to write, so it does not mark its own work. Once it has checked this example, it keeps that model while the model stays ready. Changing the model starts the trust tests for these criteria again. After each model: who pays for its checks, as far as Worca can tell.';
 // P4-M2: the undrawn states' words.
 const PLACEHOLDER = 'A sentence that is true of a good result';
 const SAVE_FIRST = 'Save the example first. Then Worca can check this criterion.';

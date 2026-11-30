@@ -64,7 +64,7 @@ test('a project example: board 32\'s hint; no suggestion keeps the plain label; 
   assert.deepEqual([...sel.options].map((o) => o.textContent), ['Follows Deep thinking · Opus 5.5', 'Opus 5.5', 'Haiku 4.5']);
   assert.equal(sel.value, 'claude-haiku-4-5', 'the saved model is picked');
   assert.match(doc.querySelector('.field .hint').textContent,
-    /^Unless you pick a model, this example follows your Deep thinking role, avoiding a model this workflow uses to write, so it does not mark its own work\. It can change by itself \(a role change, a new writer, a sign-in change\)/);
+    /^Unless you pick a model, this example follows your Deep thinking role, avoiding a model this workflow uses to write, so it does not mark its own work\. Once it has checked this example, it keeps that model while the model stays ready\./);
   assert.deepEqual(s.read(), { criteria: [], judge: { model: 'claude-haiku-4-5' } });
 });
 
@@ -97,7 +97,7 @@ const PAYING = { models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5', pays: 'Cla
   { id: 'claude-opus-5-5-vx', label: 'Opus 5.5', pays: 'Google Vertex AI, set where Worca runs' },
   { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', pays: 'Claude sign-in' }, { id: 'claude-haiku-4-5', label: 'Haiku 4.5', pays: 'Claude sign-in' }],
 suggested: { id: 'claude-opus-5-5', label: 'Opus 5.5', pays: 'Claude sign-in', suggested: true } };
-const JUDGE_HINT_M2 = 'Unless you pick a model, this example follows your Deep thinking role, avoiding a model this workflow uses to write, so it does not mark its own work. It can change by itself (a role change, a new writer, a sign-in change), and changing it starts the trust tests for these criteria again. After each model: who pays for its checks, as far as Worca can tell.';
+const JUDGE_HINT_M2 = 'Unless you pick a model, this example follows your Deep thinking role, avoiding a model this workflow uses to write, so it does not mark its own work. Once it has checked this example, it keeps that model while the model stays ready. Changing the model starts the trust tests for these criteria again. After each model: who pays for its checks, as far as Worca can tell.';
 
 test('P4-M2: every state of a criterion row on a saved example, its Remove button and the empty row', () => {
   const { document: doc } = new JSDOM('<!doctype html><body></body>').window;

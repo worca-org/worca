@@ -148,12 +148,13 @@ test('assertNamingModelInput / setNamingModel / namingModel: the pair rule, the 
   ]);
 });
 
-test('GET /api/settings: a stored id the catalog no longer carries reports no effective model, with stale', async () => {
+test('GET /api/settings: a stored id the catalog no longer carries follows the Quick jobs role, named stale', async () => {
   await writeStored({ model: 'gone-model', effort: 'high' });
   try {
     const j = await get();
     assert.deepEqual(j.namingModel, { model: 'gone-model', effort: 'high' }, 'the stored pair, as stored');
-    assert.deepEqual(j.namingModelEffective, { model: null, effort: null, source: 'default', stale: 'gone-model', refusal: null }, 'a stale stored id: no model, named stale');
+    assert.deepEqual(j.namingModelEffective, { model: 'claude-haiku-5-5', effort: null, source: 'default', stale: 'gone-model', refusal: null },
+      'a stale stored id: Worca\'s Quick default, never the stale pair\'s effort, named stale');
     await writeStored({ model: 'claude-haiku-4-5', effort: 'max' });
     assert.deepEqual((await get()).namingModelEffective, { model: 'claude-haiku-4-5', effort: null, source: 'settings', stale: null, refusal: null },
       'an effort the model does not offer is dropped');

@@ -3,6 +3,7 @@
 // without an import cycle; interview.mjs re-exports both.
 import { listModels } from '../config.mjs';
 import { modelForJob } from '../model-roles.mjs';
+import { jobSlotPair } from '../settings-cascade.mjs';
 
 const DEFAULTS = Object.freeze({ listModels, pickModel: modelForJob });
 
@@ -23,15 +24,20 @@ export async function interviewModel(deps = {}) {
   let pick;
   try { pick = await d.pickModel('requirementsInterview', { ...ctx, ...(own !== undefined ? { own } : {}) }); } catch { pick = null; }
   if (!pick) return { model: null, effort: DEFAULT_INTERVIEW_EFFORT, source: 'default', refusal: null };
+  // The stored effort (its pair, else the slot the resolver read): it stays when the stored model is lost, and an
+  // effort-only pair still counts as a setting.
+  let storedEffort = null;
+  if (own !== undefined) storedEffort = own?.effort || null;
+  else { try { storedEffort = jobSlotPair('claude', 'requirementsInterview', d.scope ?? null).effort || null; } catch { storedEffort = null; } }
   if (pick.source === 'slot' && pick.model) {
     try {
       const want = pick.model.toLowerCase();
       const hit = (await d.listModels(null)).find((m) => m && typeof m.id === 'string' && m.id.toLowerCase() === want);
       // The catalog's spelling, so label and cost lookups agree; a stored id the catalog lost falls back to the role.
       if (hit) pick = { ...pick, model: hit.id };
-      else pick = await d.pickModel('requirementsInterview', { ...ctx, own: own?.effort ? { effort: own.effort } : null });
+      else pick = await d.pickModel('requirementsInterview', { ...ctx, own: storedEffort ? { effort: storedEffort } : null });
     } catch { /* keep it */ }
   }
-  const stored = pick.source === 'slot' || !!(own && own.effort);
+  const stored = pick.source === 'slot' || !!storedEffort;
   return { model: pick.model ?? null, effort: pick.effort || null, source: stored ? 'settings' : 'default', refusal: pick.refusal ?? null };
 }

@@ -192,3 +192,16 @@ test('19. a refusal on codex says the default is not in your model list, never t
   assert.match(hit.refusal.message, /Let OpenAI Codex decide|Let Codex decide/);
   assert.match(roleUnsetMessage({ job: 'workflowTestJudge', role: 'deep', engine: 'claude', reason: 'not-ready', model: 'claude-opus-5-5' }), /needs a sign-in, and no other ready model can do this/);
 });
+
+test('20. a stored getter-slot id the catalog lost is stale and the role applies (naming, command summaries, Refiner)', () => {
+  writeUser({ namingModel: { model: 'plugin-gone', effort: 'high' }, commandSummaryModel: { model: 'claude-sonnet-5' } });
+  const inCatalog = (id) => id !== 'plugin-gone';
+  const roles = { claude: { quick: { model: 'claude-haiku-5-5', effort: 'low' } } };
+  const naming = R('naming', { inCatalog, roles });
+  assert.deepEqual([naming.model, naming.source, naming.stale, naming.effort], ['claude-haiku-5-5', 'role', 'plugin-gone', 'medium'], 'the role\'s effort; the stale pair\'s (high) stays with it');
+  const summary = R('commandSummary', { inCatalog, roles });
+  assert.deepEqual([summary.model, summary.source, summary.stale], ['claude-sonnet-5', 'slot', null], 'a carried id still wins');
+  // A helper slot read by the cascade (utilityModelFor) is not checked again here.
+  writeUser({ titleModel: 'claude-haiku-4-5' });
+  assert.equal(R('title', { inCatalog: () => false, roles }).source, 'slot');
+});

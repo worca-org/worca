@@ -163,6 +163,12 @@ test('a Deep role on a hidden built-in is followed; judgeModelOfExample: stored 
     assert.equal(judgeModelOfExample({ workflowId: 'wf_j', judge: { model: 'claude-opus-5-5' }, criteria: [] }), 'claude-opus-5-5');
     assert.equal(judgeModelOfExample({ workflowId: 'wf_j', judge: null, criteria: [{ text: 'Names a metric' }] }), 'claude-haiku-4-5');
     assert.equal(judgeModelOfExample({ workflowId: 'wf_j', judge: null, criteria: [] }), null);
+    // An example whose checks are on record keeps their model while it is listed and ready (no drift on a new writer
+    // or a role change); a kept model that left the list falls back to the followed one.
+    const ex = { id: 7, workflowId: 'wf_j', judge: null, criteria: [{ text: 'Names a metric' }] };
+    assert.equal(judgeModelOfExample(ex, { last: () => 'claude-opus-5-5' }), 'claude-opus-5-5');
+    assert.equal(judgeModelOfExample(ex, { last: () => 'claude-gone-1' }), 'claude-haiku-4-5');
+    assert.equal(judgeModelOfExample(ex, { last: () => null }), 'claude-haiku-4-5');
   } finally {
     _resetRoleAuthForTests(); _resetFollowedJudgeForTests();
     for (const [k, v] of [['HOME', prev.HOME], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prev.ALLOW]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
@@ -211,4 +217,19 @@ test('followedJudge: memoised 10 s per workflow and sign-in state, `fresh` reads
     _resetRoleAuthForTests(); _resetFollowedJudgeForTests();
     for (const [k, v] of [['HOME', prev.HOME], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prev.ALLOW]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
+});
+
+test('lastJudgeModel: the latest answered check of the example, failed calls skipped', async () => {
+  const cs = await import('../src/core/workflow-tests/criteria-store.mjs');
+  const { getDb } = await import('../src/core/db.mjs');
+  getDb();
+  const put = (model, error = null) => cs.insertJudgement({ workflowId: 'wf_l', exampleId: 3, fp: 'fp1', model, purpose: 'try', tryId: 1,
+    j: { met: true, reason: 'ok', error } });
+  assert.equal(cs.lastJudgeModel('wf_l', 3), null);
+  put('claude-opus-5-5');
+  put('claude-sonnet-5-5', 'limit');
+  assert.equal(cs.lastJudgeModel('wf_l', 3), 'claude-opus-5-5', 'a failed call never moves the kept judge');
+  put('claude-haiku-4-5');
+  assert.equal(cs.lastJudgeModel('wf_l', 3), 'claude-haiku-4-5');
+  assert.equal(cs.lastJudgeModel('wf_l', 4), null, 'another example has none');
 });

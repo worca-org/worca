@@ -37,7 +37,7 @@ import { PREDEFINED_LIST_PRICES, CODEX_PRICES, codexCachedRate } from './list-pr
 import { validateNightPatch } from './night/config.mjs';
 import { normalizeProjectActions, EMPTY_PROJECT_ACTIONS } from './actions/model.mjs';
 import { setCascadeModelOwnerReader, stepSlotLayers } from './settings-cascade.mjs';
-import { projectRoles, setRoleModelOwnerReader, setRoleAuthReader, setRoleModelLabelReader, stepRolePick } from './model-roles.mjs';
+import { projectRoles, setRoleModelOwnerReader, setRoleAuthReader, setRoleModelLabelReader, setRoleCatalogReader, stepRolePick } from './model-roles.mjs';
 
 /**
  * Recompute the agent step list FRESH from the layered registry (repo agents/ +
@@ -858,6 +858,8 @@ export function engineOfModel(modelId, { projectDir = null } = {}) {
 setCascadeModelOwnerReader((id, { projectDir = null } = {}) => enginesOfModel(id, { projectDir }));
 // Roles check their model with the same reader (a role on a model a failed import never created falls back, D3).
 setRoleModelOwnerReader((id) => enginesOfModel(id));
+// A stored getter-slot id (Run naming, Command summaries…) is checked for catalog membership with this reader.
+setRoleCatalogReader((id, engine) => catalogHasModel(id, { engine }));
 // #1450 D-n: helpers read Claude's sign-in synchronously from the role probe's memo; cold or expired → 'unknown', so
 // the next async job probes again (a stale 'signed-out' would keep refusing after the person signs in).
 setRoleAuthReader(() => (roleAuthMemo && Date.now() - roleAuthMemo.at < ROLE_AUTH_TTL_MS ? roleAuthMemo.state : 'unknown'));

@@ -4449,11 +4449,11 @@ export class RunHarness extends EventEmitter {
   /** A helper job's model on this run (model-roles.mjs modelForJob, the job table's row `job`) on the helper engine:
    *  the job's slot (project > user), else its role (the project's team roles too), else, with `withRunModel`, the
    *  run's model when the helper runs on the run's engine, else Worca's role default, else a refusal. */
-  async _jobModel(job, { withRunModel = false, own, claudeAuth } = {}) {
+  async _jobModel(job, { withRunModel = false, own, claudeAuth, explicit = null } = {}) {
     const dir = this._settingsScope();
     const scope = dir ? { projectDir: dir, ...(this.pipeline?.projectKey ? { projectKey: this.pipeline.projectKey } : {}) } : { workspace: true };
     return modelForJob(job, {
-      engine: this._helperEngine(), scope, ...(own !== undefined ? { own } : {}),
+      engine: this._helperEngine(), scope, ...(own !== undefined ? { own } : {}), ...(explicit ? { explicit } : {}),
       // A sign-in the caller already read (Auto's probe): no second probe.
       ...(claudeAuth ? { claudeAuth, probeAuth: async () => claudeAuth } : {}),
       runModel: withRunModel ? this._helperRunModel() : null,
@@ -8012,6 +8012,8 @@ export class RunHarness extends EventEmitter {
       this._log('night', 'warn', text);
     };
     const used = pair.model ? JSON.stringify(pair.model) : 'the default model';
+    // A set decider model this engine cannot run (another harness's): the resolver skipped it (pick.stale).
+    if (pick.stale && !pair.stale) warn(`Away mode: the model set to weigh the options, ${JSON.stringify(pick.stale)}, does not run on ${engine} — the review uses ${used} instead`);
     if (pair.stale) warn(`Away mode: the model set to weigh the options, ${JSON.stringify(pair.stale)}, ${pair.staleWhy === 'sign-in' ? 'needs its provider set up' : 'is not in the model catalog'} — the review uses ${used} instead`);
     if (pair.effortDropped) warn(`Away mode: ${used} does not offer effort "${pair.effortDropped}" — the review runs at ${pair.effort} effort`);
     return pair;
@@ -9956,8 +9958,10 @@ export class RunHarness extends EventEmitter {
   async _titleGenOpts() {
     // The title job (model-jobs.mjs `title`) resolved for this run on the helper engine: its slot, the Quick role (team
     // roles too), the run's model when the helper runs on the run's engine, Worca's Quick default; a refusal spawns
-    // nothing (generateTitle reports it through onError: one warn line).
-    const pick = await this._jobModel('title', { withRunModel: true });
+    // nothing (generateTitle reports it through onError: one warn line). On Claude a non-empty WORCA_TITLE_MODEL is the
+    // explicit pick (title.mjs resolveTitleModel: the operator escape hatch, verbatim, no catalog check).
+    const fromEnv = this._helperEngine() === 'claude' && typeof process.env.WORCA_TITLE_MODEL === 'string' ? process.env.WORCA_TITLE_MODEL.trim() : '';
+    const pick = await this._jobModel('title', { withRunModel: true, ...(fromEnv ? { explicit: { model: fromEnv } } : {}) });
     return {
       // §2.1 row 3: fire-and-forget title generation was the one remaining worca-cc
       // process started inside the user's LIVE checkout. Once a run root exists

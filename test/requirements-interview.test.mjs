@@ -22,12 +22,17 @@ import { ROUND_SYSTEM_PROMPT, ORIENTATION_SYSTEM_PROMPT } from '../src/core/requ
 import { unaskedFiles, readiness } from '../src/core/requirements/ready.mjs';
 import { startFeature, isStarting } from '../src/core/requirements/start.mjs';
 import { removeCriterion, setAssumption } from '../src/core/requirements/edits.mjs';
+import { _setRoleAuthForTests, _resetRoleAuthForTests } from '../src/core/config.mjs';
 
 useTempHome(after);
 beforeEach(() => {
   delete process.env.WORCA_MOCK; delete process.env.ORCH_MOCK;
   setContext('project', 'shop-1234abcd', { lookAtCode: true });   // tests that turn the look off never leak it
+  // A definite sign-in: a real probe under the temp HOME reads 'signed-out' wherever a claude binary is installed, which
+  // turns the Everyday default into a refusal.
+  _setRoleAuthForTests('signed-in', Date.now() + 3_600_000);
 });
+after(() => _resetRoleAuthForTests());
 
 const ROUND1 = { spec: { goal: { text: 'Cancel before shipping', measure: 'fewer calls' } },
   criteria: [{ id: null, text: 'A customer can cancel an unpaid order' }],
@@ -1190,6 +1195,8 @@ test('interviewModel: the resolved pair and its source', async () => {
   assert.deepEqual(await at({ model: 'CLAUDE-SONNET-5' }), { model: 'claude-sonnet-5', effort: 'medium', source: 'settings', refusal: null });
   assert.deepEqual(await at({ effort: 'max' }), { model: 'claude-sonnet-5-5', effort: 'max', source: 'settings', refusal: null });
   assert.deepEqual(await at({ model: 'gone' }), { model: 'claude-sonnet-5-5', effort: 'medium', source: 'default', refusal: null });
+  // a lost stored model keeps its stored effort on the role's model (still a setting)
+  assert.deepEqual(await at({ model: 'gone', effort: 'high' }), { model: 'claude-sonnet-5-5', effort: 'high', source: 'settings', refusal: null });
   // a failing catalog read: the stored model counts
   assert.deepEqual(await at({ model: 'x-model' }, async () => { throw new Error('no catalog'); }), { model: 'x-model', effort: 'medium', source: 'settings', refusal: null });
 });

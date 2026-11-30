@@ -358,6 +358,9 @@ export function utilityModelFor(engine, job, scope = null) {
 // The Claude-only, user-only helper slots kept by their own settings.mjs getters (each `{ model, effort }`).
 const GETTER_SLOTS = Object.freeze({ naming: namingModel, agentGen: agentGenModel, commandSummary: commandSummaryModel, guide: guideModel });
 const EMPTY_SLOT = () => ({ model: null, effort: null, source: 'default' });
+/** Whether jobSlotPair's own read of `slotJob` is checked against the catalog (the helper slots, utilityModelFor) or
+ *  left to its reader (the Ask slot; the getter slots, which keep any stored id). */
+export const slotCatalogChecked = (slotJob) => slotJob !== 'ask' && !Object.hasOwn(GETTER_SLOTS, slotJob);
 /** The own slot a job reads (model-jobs.mjs MODEL_JOBS `slot`) on `engine`: `'ask'` (Chat's slot, Ask engines only),
  *  `'naming'|'agentGen'|'commandSummary'|'guide'` (Claude only), else the helper slot (utilityModelFor). The ONE place
  *  a job's `models.*` setting is read. Never throws: an engine without the slot gets an empty pair.

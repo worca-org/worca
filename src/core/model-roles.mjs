@@ -9,7 +9,7 @@ import { MODEL_ROLES, ROLE_LABELS, SLOT_ROLES, roleOf, roleOfJob, jobSlot, isCli
 import { jobRow, jobRole } from '../shared/model-jobs.mjs';
 import { engineLabel } from '../shared/engine-switch.mjs';
 import { roleDefaultFor, ROLE_DEFAULT_HARNESSES } from './role-defaults.mjs';
-import { jobSlotPair } from './settings-cascade.mjs';
+import { jobSlotPair, slotCatalogChecked } from './settings-cascade.mjs';
 
 export { MODEL_ROLES, ROLE_LABELS, SLOT_ROLES, roleOf, roleOfJob, jobSlot };
 
@@ -20,6 +20,11 @@ const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 // async), so a role costs what a slot pick already costs. Not imported here: config.mjs imports this module.
 let roleOwnerReader = null;
 export function setRoleModelOwnerReader(fn) { roleOwnerReader = typeof fn === 'function' ? fn : null; }
+// Whether the effective catalog carries an id on an engine (config.mjs catalogHasModel), registered like the owner
+// reader; unregistered, every id counts as carried. The owner reader cannot say "left the catalog": an unknown id
+// reads as null (accepted) and any claude-* id as Claude's.
+let roleCatalogReader = null;
+export function setRoleCatalogReader(fn) { roleCatalogReader = typeof fn === 'function' ? fn : null; }
 // Claude Code's sign-in state, read synchronously (config.mjs registers its memo: usually cold, so 'unknown', which
 // keeps the Worca default — a signed-out user then gets the existing sign-in message, #1450 D-n).
 let authReader = null;
@@ -127,7 +132,7 @@ const trimmed = (v) => (typeof v === 'string' ? v.trim() : '');
  */
 export function resolveJobModel(jobId, {
   engine = 'claude', scope = null, explicit = null, own, runModel = null, floor = null,
-  roles = modelRolesSetting(), claudeAuth = readAuth(), owners = roleOwnerReader,
+  roles = modelRolesSetting(), claudeAuth = readAuth(), owners = roleOwnerReader, inCatalog = roleCatalogReader,
 } = {}) {
   const row = jobRow(jobId);
   if (!row) throw new TypeError(`unknown model job "${jobId}"`);
@@ -145,13 +150,21 @@ export function resolveJobModel(jobId, {
   if (pick) return out(pick, eff(explicit.effort) ?? dflt, 'explicit');
   const slotRead = own === undefined;
   const slot = slotRead ? (row.slot ? jobSlotPair(engine, row.slot, scope) : null) : own;
-  const ownEff = row.borrowed ? undefined : eff(slot?.effort);
+  let ownEff = row.borrowed ? undefined : eff(slot?.effort);
   const slotModel = trimmed(slot?.model);
   if (slotModel) {
-    // A read slot is the cascade's (utilityModelFor checks its catalog; the naming-class getter slots check none and
-    // their callers check the catalog themselves, naming.mjs resolveNamingModel); a passed one is checked here.
-    if (slotRead || runs(slotModel)) return out(slotModel, ownEff ?? dflt, 'slot');
-    stale = slotModel;
+    // A helper slot read here is the cascade's (utilityModelFor checks its catalog). The getter slots (Run naming, Agent
+    // generation, Command summaries, Refiner: Claude-only, user-only) keep any stored id, so they are checked against
+    // the catalog here: a stored model the catalog lost is `stale` and the role applies. The Ask slot is left to its
+    // reader (ask/models.mjs pickDefault: a Chat pick the catalog lacks gives no default model, never another one).
+    // A passed slot is checked against the engine's owners.
+    const carried = (id) => { try { return !inCatalog || !!inCatalog(id, engine); } catch { return true; } };
+    const ok = slotRead
+      ? (row.slot === 'ask' || slotCatalogChecked(row.slot) || carried(slotModel))
+      : runs(slotModel);
+    if (ok) return out(slotModel, ownEff ?? dflt, 'slot');
+    // The pair rule: an effort travels with its model, so a stale model's effort never rides on the fallback.
+    stale = slotModel; ownEff = undefined;
   }
   if (role === null) return out(null, ownEff ?? dflt, 'none');
   const hit = resolveRolePick(engine, role, { roles, owners, claudeAuth, floor: false });
