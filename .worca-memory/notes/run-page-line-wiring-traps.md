@@ -2,7 +2,7 @@
 name: run-page-line-wiring-traps
 description: Facts about wiring the one-line status bar (run-line.mjs) into the run pages that contradicted a twice-reviewed plan; read before hiding the old stage bar or ca
 paths: ui/public/app.js, ui/public/run-line.mjs, ui/public/run-status-card.mjs, ui/public/runs/running-detail-bar.css
-updated: 2026-11-30T16:12:41.269Z
+updated: 2026-11-30T16:51:25.485Z
 author: Denislav Prinov
 ---
 
@@ -20,6 +20,11 @@ Auto run with no progress until it adopts a workflow. Key any "old bar or new li
 bumped when `rdLoadData` lands, when History rows load, or when a PR status lands. `histRun` objects have no
 `_decorSeq` and no id. So `lineCache().get(id, seq, sig)` needs the ledger length, the graph key and `end` in `sig`,
 and an id taken from `headFactsOf`'s `pipelineId`.
+
+**Legacy runs keep the old bar's focus stop.** At the checkpoint `paintRdStatus` gave the live page's
+`.run-status-bar` `tabindex=0` and `aria-label="Run progress"`; `.run-prog:focus-within > .run-prog-detail` opens
+its hover breakdown from the keyboard. A line with no steps keeps that bar shown (R1), so dropping those lines for
+every run leaves a legacy page with no "Run progress" element and a mouse-only breakdown.
 
 **Exec line.** `paintRunExecLine` puts `.rd-exec-line` right after `.run-status`, as a direct child of
 `.rd-sheet-head` (`run-sandbox-note.mjs:46-48`). It never creates the line when the first segment is null. While a
@@ -47,9 +52,28 @@ It never compares the live page with the saved page.
 - **`_decorSeq` needs a frame that changes nothing else.** The model line carries the task count ("task 3 of 8"), so
   a `progressFacts` change already misses on `f.m.line`. Use a resumed run whose `wireDeliveries` come alone: at
   `x:n_implementer:3` of the run-line fixture, the round chip goes from "3" to "3 · last".
-- **Equivalent mutants, so do not chase them:**
-  - `is-bare`'s `has-exec` clause. Whenever the old bar shows, the head key is `live`: no buttons, so the button group
-    stays in the head and `is-bare` is already false. It turns live only if a later plan gives a live head buttons.
-  - One sig part alone (`end`, `f.m.state`, `run.status`). Each always changes together with another, and `end` feeds
-    only the headline, which nothing paints until plan 2. Dropping all of `f.m` and `end` is red: a PR that lands after
-    the saved page opens (done → review → merged, through a `pipelines-changed` row).
+- **`is-bare`'s `has-exec` clause is NOT an equivalent mutant** (review lane, 2026-11-30; the implementer called it
+  one). `paintRunStatus` gets the head-MERGED model: a `kept` head (work retained after a failed commit, on a done or
+  stopped run) and `not-merged-back` put AMBER `state: 'needs-you'` into it, and `BAR_STATES` holds `needs-you`, so
+  the old bar shows on a FINISHED run whose head has buttons (Discard / Apply to branch) that move into the route.
+  Without the clause `is-bare` hides the head and its exec line. Repro: live screen, `{ ...moment(7), status: 'done',
+  branch: { feature, worktreeDir, commitFailed: { code } } }`; the mutant stayed green on all 7 changed test files.
+- **`runLineFor`'s sig parts (review mutation lane, 2026-11-30).** The 7 changed test files left all 9 parts green one
+  at a time. Each part is redundant on the usual paths, but these inputs kill it alone (all were red on the mutant and
+  green unmutated):
+  - `run.status` (this note used to call it equivalent): the saved page, a hello'd `paused` run with no rows (the model
+    reads it), the saved state cut at `x:n_implementer:1:p1t3` paused, then a `pipelines-changed` row with
+    `status: 'done'`. The unreached step must read `· not run`; the mutant keeps `· not started`.
+  - `last.status`: open saved page P, hop to ANOTHER pid's saved page (a hop to `#runs` and back does not refetch the
+    detail), then reopen P with the same rows and the last slice `done`. The `histRun` seq is 0, so the module cache
+    returns the first load's line.
+  - `graph.key`: a live ended run hello'd with `stepper: null`, whose held `/api/runs/:pid` state has the stepper and
+    `steps: []`. After the release the slot must show 4 dots.
+  - paintHdHead's tab-run branch: a hello'd run with a `state` frame carrying `progressFacts`, and an older saved state
+    without them. Expect 8 cells.
+- **Equivalent mutants, so do not chase them:** `f.m.state`, `prNeeds`, `f.m.line`, `end`, `rows.length` and
+  `last.executionId`, each alone. Anything that differs only in `headline`, or in `say` under the same `sayKey`, never
+  reaches the DOM: the painter does not read `headline`, and it writes `.rl-say` only when `sayKey` changes, and never
+  on a skeleton's first paint. Content mutants in `lineEndOf` do show up in `.rl-say` after a tone change. Example:
+  `line: ''` gives "Finished. All 4 steps passed" in place of "Ready to ship. ..." when a live `moment(3)` run gets
+  `moment(7)`.
