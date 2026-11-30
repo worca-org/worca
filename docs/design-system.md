@@ -635,11 +635,12 @@ on it and the head buttons and the Live switch centred on its line (`.rd-sheet-h
 your confirmation reads "Needs your confirmation: R-ux-2", linked to its Ship card on Requirements.
 
 On the run page the state is not the card's: the header's state line under the title says it on every tab
-(`.run-state-line`: the dot or symbol, the state word at 13px / 600, then "· step or stage" in `--ink-2`, one line, the
-step cut with "…"). The card's head shows only what that line does not say, a reason, a timing or a verdict ("cost
+(`.run-state-line`: the dot or symbol, the state word at 13px / 600, then "· step" in `--ink-2`, one line, the
+step cut with "…"). The step is the one the run status line's bubble is on, and none while it has no bubble; a run
+whose line has no steps keeps the state line it had (see Run status line). The card's head shows only what that line does not say, a reason, a timing or a verdict ("cost
 limit") on the head buttons' line, and nothing otherwise. A finished run whose card has a route says that reason in
 the state line too ("Needs you · conflicts with dev", "Ready to ship · not in dev yet"), its buttons end the route's
-current row, and the card has no head row: it starts at "Where the work is". While a question waits, the state line and the card's status block both
+current row, and the card has no head row: it starts at the run status line, then "Where the work is". While a question waits, the state line and the card's status block both
 lead to it. Both are painted from one model (`statusSplit`), so their words and colour cannot differ.
 
 A card with its own title
@@ -688,6 +689,32 @@ The feature page (feature layout) draws the same Route in its Overview card (`.g
 rows: the feature's branch, the Pull request and the base branch. Their status lines read how many runs are in the
 branch ("3 of 5 runs are in it", "Nothing is in it yet"), when the PR opens or which PRs are open ("Opens at Ship",
 "#12 is open"), and "When the feature ships".
+### Run status line
+The run page's one-line status bar: `src/shared/run-line.mjs` is its model, `ui/public/run-line.mjs` paints it, on every
+frame and writing nothing when nothing changed. One stop per workflow step, a bubble on the step the run is on, the
+steps that sent work back waiting under the line, the way back, and the task cells of a step that fans out. It leads
+the run card, above the card's head row (`.rl-slot`, the first child of `.rd-sheet-main`), on four hosts with one
+painter: the live and the saved run page, each on the full page and in the chat's run panel. It shows at every level.
+While it has steps, the card's status block keeps its stage bar hidden; a run whose line has no steps (a v1 manifest,
+an Auto run still choosing its workflow) keeps that bar, with its focus stop on the live page, and the header's
+state line keeps the text it had. The Runs list,
+the chat run card, the home tile and the group page keep the four-stage bar.
+The line is not a control: nothing in it takes focus, and a step's name and state show on hover (`title`). A screen
+reader reads the steps as an ordered list, each with its state, and one sentence spoken when the step, the state, the
+round or the send-back changes (a finished task is not).
+
+| Part | Class | Means |
+|---|---|---|
+| Slot | `.rl-slot` | The host at the top of the run card; the painter owns its `hidden` and its children |
+| Line | `.rl` | The bar, a `role="group"` named "Run progress"; `data-tone` is running, asking, paused, failed, stopped, done, review or merged |
+| Steps | `.rl-steps` | The steps as a list for screen readers only, each "Name · state"; the bubble's step has `aria-current="step"` |
+| Bubble | `.rl-pill` | A step's name pill: `.is-cur` the step the run is on, `.is-park` a step that sent work back and waits under the line |
+| Dot | `.rl-dot` | One stop per step on the track: `.is-run` another running step, `.is-held` on the stretch that runs again |
+| Task cells | `.rl-cells` | The bubble's tasks, one `.rl-cell` each, merged into one part per state when they do not fit |
+| Round | `.rl-rc` | The bubble's round from round 2, "· last" on the last round its loop allows |
+| Send-back | `.rl-arrow` | The way back from the step that sent the work to the bubble's step, `.is-on` while it shows |
+| Sentence | `.rl-say` | The one sentence for screen readers (`role="status"`) |
+| Footer | `.rl-foot` | Under a bar too tight for names: the step before the bubble and the next one, or the others running |
 ### Workflow canvas: session tray
 One session (2–4 consecutive agent steps run together) is drawn as a tray behind its member cards, in the
 `.gv-sessions` layer (z 0, before the wire SVG, so wires and the glass cards stay on top). Anatomy: the tray
@@ -1026,8 +1053,9 @@ a coloured word for a state.
   and the content's, and under the title row it holds the state line (see Card head); `.pd-header` (project and
   workspace pages) keeps its box. Then the card: the status block (on the group page the state word as the card's
   headline with its detail under it; on the run page only the reason the state line leaves out), the head buttons at its
-  right, centred on that line, with the PR control among them; see Card head and PR controls. Beside the stage bar the
-  run page's state line names only the step (`Working · Refine Plan`); the stage is on the bar. Then the route ("Where the work is") under a `--line` divider, the facts block (`.rd-kv`: Project, Labels, Cost tags and Group, in that order; 12px
+  right, centred on that line, with the PR control among them; see Card head and PR controls. On the run page the card
+  leads with the run status line (see Run status line), above that head row, and the state line names the step the
+  line is on where it named the stage (`Paused · Implementation`). Then the route ("Where the work is") under a `--line` divider, the facts block (`.rd-kv`: Project, Labels, Cost tags and Group, in that order; 12px
   `--ink-2` labels, 13px values, one row per fact and one place to edit it; a quiet button that leads a value pulls back
   by its padding so its text sits on the value column), then the tiles (`--fs-stat` sans values with tabular figures,
   `--pad-tile` padding). No PR bar, no kept-work, merge-back or Apply box: their actions are head buttons.
@@ -1037,7 +1065,7 @@ a coloured word for a state.
   On the group page a live update never moves the card. Once a stage bar has painted, between two runs or before a
   run's stages are known, it keeps its last paint (its edge still) until the next run has a bar. It hides only when a
   run needs you through its PR, or the group fails, stops or ends. This is the group page's one exception to "waiting
-  runs have no bar"; list rows and the run page keep that rule.
+  runs have no bar"; list rows keep that rule, and the run page's status line shows in every state.
 - The run page's ⋯ holds run-scope actions, the same on the live and saved pages at every level: Away mode (while
   live), Save as preset, Terminal (Ctrl+`), then Report this run and Archive (Restore once archived). Archive asks
   "Archive this run?" and is disabled, with the reason as its tooltip, while a local copy is open or kept work waits.

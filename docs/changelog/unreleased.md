@@ -3,6 +3,22 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## A run page's progress, one stop per step
+
+**A run's page now shows its progress as one line with a stop for each step of its workflow.**
+
+The line leads the run card on the Overview, on a live run and a finished one, and in the Chat run panel too. A bubble sits on the step the run is on. A step that fans out shows its tasks as cells in the bubble, a step that runs again shows its round, and when a review sends work back an arrow draws the way back while the review waits under the line. A finished run fills the line, green once its pull request is open and violet once it is merged. Point at a step to read its name and state; a screen reader reads the steps as a list.
+
+The state line under the run's title now names the step where it named the stage: "Paused · Implementation", not "Paused · Build". The Runs list, the chat run card and the group page keep the four-stage bar. A run saved before workflows had steps, and an Auto run while it chooses its workflow, keep the old progress bar on their page too.
+
+Chips: Runs
+
+Read it: [Runs › Following runs live](../runs.md#following-runs-live)
+
+Pull requests (add each number when it opens):
+
+- Run page restyle 04 of 13: the line on the run pages
+
 ## Chat moments
 
 **A long chat now has a tick for each message you sent, at the left edge of the conversation.**

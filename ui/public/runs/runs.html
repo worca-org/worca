@@ -144,6 +144,9 @@
                   <!-- The run card is the Overview tab's body (buildRdOverview / buildHdOverview move this glance into it).
                        Wide panes (run-card.css): the run's details left, the Overview's checks, files and task right. -->
                   <div class="rd-sheet-main">
+                  <!-- Run page restyle (plan 1): the one-line status bar (run-line.mjs paintRunLine, from paintRunHead), the
+                       first child of the card's left column, outside the head. The painter owns its hidden and children. -->
+                  <div class="rl-slot" hidden></div>
                   <div class="rd-sheet-head">
                     <!-- The shared status block (run-status-card.mjs, slice 4 D19): dot or symbol, status line, the run's
                          bar. It keeps the rd-now-top class: the click-to-question handler and the guide tour find it. -->
@@ -299,6 +302,7 @@
                 </div>
                 <div class="rd-sheet">
                   <div class="rd-sheet-main">
+                  <div class="rl-slot" hidden></div>
                   <div class="rd-sheet-head">
                     <div class="rd-now-top run-status"></div>
                     <!-- Slice 3: the head buttons (run-head.mjs renderHeadButtons) around the PR control (paintPrCta keeps its one

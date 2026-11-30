@@ -270,6 +270,16 @@ test('blocking prompts are never under a gated ancestor in the shell', () => {
   }
 });
 
+test('the run status line shows at every level on both run screens (its slot is ungated)', () => {
+  const doc = shell();
+  for (const sel of ['#run-detail-tpl', '#hist-detail-tpl']) {
+    const slot = doc.querySelector(sel).content.querySelector('.rd-sheet-main > .rl-slot');
+    assert.ok(slot, `${sel}: the card's line slot`);
+    assert.equal(slot.hasAttribute('data-min-level'), false, `${sel}: the slot carries no data-min-level`);
+    assert.equal(minLevelFor(slot), 'simple', `${sel}: no gated ancestor`);
+  }
+});
+
 test('a detail screen never opens on a tab the mode hides', () => {
   const init = app.slice(app.indexOf('function initDetailTabs'), app.indexOf('function reselectHiddenDetailTabs'));
   assert.match(init, /tagLevel\(btn, t\.level\)/);

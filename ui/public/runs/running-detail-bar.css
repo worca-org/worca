@@ -118,8 +118,9 @@
 .rd-sheet-head:has(> .run-status > .run-status-head[hidden]):has(> :is(.rd-head-acts,.hd-publish):not([hidden])) > .run-status:has(> :not([hidden])){margin-top:12px;}
 @container rd-head (max-width:420px){.rd-sheet-head:has(> .run-status > .run-status-head[hidden]) > .rd-head-acts:not([hidden]){justify-self:start;}
   .rd-sheet-head:has(> .run-status > .run-status-head[hidden]) > .hd-publish:not([hidden]){margin:8px 0 0;}}
-/* Nothing at all for the head (no line, no bar, no button): no empty row at the card's top. */
-.rd-sheet-head:has(> .run-status > .run-status-head[hidden]):not(:has(> .run-status > :not([hidden]),> :is(.rd-head-acts,.hd-publish):not([hidden]))){display:none;}
+/* Nothing at all for the head (no line, no bar, no button): no empty row at the card's top. `has-exec` (app.js paintRunHead):
+   the run status line hid the old bar, and the exec line under the status block keeps the row it had beside it. */
+.rd-sheet-head:not(.has-exec):has(> .run-status > .run-status-head[hidden]):not(:has(> .run-status > :not([hidden]),> :is(.rd-head-acts,.hd-publish):not([hidden]))){display:none;}
 /* Slice 3: centred on the state word's line (the detail may add lines under it): the buttons (32px, 40px on touch screens) overhang
    that line each way, so the head is the status block's height with or without them, and the PR control's fade-out moves
    nothing. A narrow card wraps them under the status. */

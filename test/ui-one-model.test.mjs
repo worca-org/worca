@@ -494,6 +494,53 @@ test('paintRunStatus lead default unchanged: dot, word and the whole detail show
   assert.equal(host.querySelector('.run-status-detail').textContent, 'Build · cost limit');
 });
 
+test('paintStateLine: with `where`, the step stands where the stage stood', () => {
+  const doc = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
+  const host = doc.createElement('div');
+  const paint = (m, opts) => {
+    paintStateLine(host, { dot: 'blue', ...m }, { stageBar: stageBarOf(m), ...opts });
+    assert.equal(host.dataset.text, host.title, 'the title is the whole text');
+    assert.equal(host.textContent, host.dataset.text, 'the word and the step say data-text');
+    return host.dataset.text;
+  };
+  paint({ state: 'paused', word: 'Paused', line: 'Build · paused · cost limit', progress: stages('Build') });
+  const nodes = [...host.children];
+  assert.equal(nodes.length, 3);
+  const paused = { state: 'paused', word: 'Paused', line: 'Build · paused · cost limit', progress: stages('Build') };
+  assert.equal(paint(paused), 'Paused · Build', 'today, without where');
+  assert.equal(paint(paused, { where: 'Implementation' }), 'Paused · Implementation');
+  assert.equal(paint(paused, { where: '' }), 'Paused', 'no bubble: the stage goes, nothing stands in for it');
+  assert.equal(host.children[2].hidden, true, 'an empty step hides');
+  const failed = { state: 'failed', word: 'Failed', line: 'Build · failed · Implementation', progress: stages('Build') };
+  assert.equal(paint(failed, { rest: true }), 'Failed · Build · Implementation', 'today, without where');
+  assert.equal(paint(failed, { rest: true, where: 'Implementation' }), 'Failed · Implementation', 'the step is said once');
+  assert.equal(paint(failed, { rest: true, where: '' }), 'Failed · Implementation');
+  const working = { state: 'working', word: 'Working', line: 'Build', barLine: '', progress: stages('Build') };
+  assert.equal(paint(working), 'Working · Build');
+  assert.equal(paint(working, { where: 'Implementation' }), 'Working · Implementation');
+  assert.equal(paint(working, { where: '' }), 'Working');
+  const stopped = { state: 'stopped', word: 'Stopped', line: 'Stopped at Build', progress: stages('Build') };
+  assert.equal(paint(stopped), 'Stopped at Build');
+  assert.equal(paint(stopped, { where: 'Implementation' }), 'Stopped at Implementation');
+  assert.equal(paint(stopped, { where: '' }), 'Stopped');
+  const asking = { state: 'needs-you', word: 'Needs you', line: 'Build · needs you · 2 questions', progress: stages('Build') };
+  assert.equal(paint(asking, { where: 'Implementation' }), 'Needs you · Implementation');
+  // Left as today: nodes mode, a working run's own barLine, a part that only contains the stage, a round line.
+  const nodesMode = { state: 'working', word: 'Working', line: 'Build', barLine: null, progress: { mode: 'nodes', step: 'x', label: 'Build' } };
+  assert.equal(paint(nodesMode, { where: 'Implementation' }), paint(nodesMode));
+  const barLine = { state: 'working', word: 'Working', line: 'Build · Implementation', barLine: 'Implementation', progress: stages('Build') };
+  assert.equal(paint(barLine, { where: 'Review Implementation' }), 'Working · Implementation');
+  const tools = { state: 'paused', word: 'Paused', line: 'Build tools · paused', progress: stages('Build') };
+  assert.equal(paint(tools, { where: 'Implementation', rest: true }), paint(tools, { rest: true }));
+  const round = { state: 'paused', word: 'Paused', line: 'Round 2 · paused', progress: stages('Build') };
+  assert.equal(paint(round, { where: 'Implementation' }), 'Paused');
+  assert.equal(paint(round, { where: 'Implementation', rest: true }), 'Paused · Round 2');
+  // where is not a string, or the progress has no stage label: today's output.
+  assert.equal(paint(paused, { where: null }), 'Paused · Build');
+  assert.equal(paint({ ...paused, progress: { ...stages('Build'), label: '' } }, { where: 'Implementation' }), paint({ ...paused, progress: { ...stages('Build'), label: '' } }));
+  assert.deepEqual([...host.children], nodes, 'the nodes built once');
+});
+
 test('paintStateLine is idempotent: the same nodes after two paints, the text and dot following the model', () => {
   const doc = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
   const host = doc.createElement('div');

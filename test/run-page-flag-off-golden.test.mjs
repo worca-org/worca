@@ -47,6 +47,9 @@ const CANON_RULES = {
   clock: [/\d{1,2}:\d{2}(:\d{2})?/g, 'T'],
   // `gv-moving` is a transient animation class the graph drops on a timer.
   moving: [/ gv-moving(?=[" ])/g, ''],
+  // `is-still` is the run status line's first-paint class (ui/public/run-line.mjs), dropped two 16 ms timers later,
+  // while settle() waits zero-delay ticks: whether it is still there depends on load.
+  still: [/ is-still(?=[" ])/g, ''],
   // The route label counter is module-level in ui/public/run-head.mjs and shared across app.js boots.
   routeLabel: [/rd-route-label-\d+/g, 'rd-route-label-N'],
   // Each live page gets its own pipeline id (app.js caches a pipeline's /slice answer for the life of the shared app).

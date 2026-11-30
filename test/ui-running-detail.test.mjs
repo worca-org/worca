@@ -1800,19 +1800,25 @@ test('Agents (live): a sub-agent type named like an Object member keeps its own 
 // --- run progress (P5) and the one status block (runs redesign slice 4, D19, D20) ----------------
 const statusOf = (screen) => screen.querySelector('.rd-glance .rd-sheet .run-status');
 const runBarOf = (screen) => screen.querySelector('.rd-glance .rd-sheet .run-status-bar');
+// Run page restyle run 04: the card's one-line status bar (ui/public/run-line.mjs), in the slot that leads its left column.
+const lineOf = (screen) => screen.querySelector('.rd-glance .rd-sheet-main > .rl-slot > .rl');
 
-test('the run page carries the progress bar in its status block, and no chain bar or slice line', async () => {
+test('the run page carries the status line in its card, the old bar hidden in the status block, and no chain bar or slice line', async () => {
   const ctx = await bootRunning();
   frame(ctx, { type: 'run-created', runId: R1, title: 'Add dark mode', projectDir: PROJECT, status: 'running', startedAt: '2026-08-19T10:00:00Z', kind: 'run' });
   frame(ctx, { type: 'state', runId: R1, id: P1, status: 'running', stepper: V2_MANIFEST, steps: V2_STEPS(), active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:2' }], subAgents: [], totalCostUsd: 1 });
   go(ctx.window, `running/${R1}`);
   await settle(ctx.window, 6);
   const screen = ctx.window.document.querySelector('#run-detail');
+  const line = lineOf(screen);
+  assert.ok(line, 'the status line is painted into the card\'s slot');
+  assert.equal(line.parentElement.hidden, false);
   const bar = runBarOf(screen);
-  assert.ok(bar, 'the bar lives in the glance\'s status block');
-  assert.equal(bar.hidden, false, 'a live graph run shows it');
-  assert.ok(bar.querySelector('.run-prog-fill'), 'painted by paintProgressBar');
-  assert.equal(bar.getAttribute('aria-label'), 'Run progress', 'the removed .rd-prog\'s focus stop moves to it');
+  assert.ok(bar, 'the old bar\'s node stays in the glance\'s status block');
+  assert.equal(bar.hidden, true, 'hidden while the line has steps');
+  assert.equal(bar.hasAttribute('tabindex'), false, 'nothing in the bar takes focus');
+  assert.equal(line.getAttribute('aria-label'), 'Run progress', 'the line is the run\'s progress');
+  assert.equal(screen.querySelectorAll('[aria-label="Run progress"]').length, 1);
   assert.equal(screen.querySelector('.rd-prog-chain'), null, 'a run page draws only its own bar (D19)');
   assert.equal(screen.querySelector('.rd-slice-line'), null);
   assert.equal(statusOf(screen).dataset.state, 'working');
@@ -1823,7 +1829,7 @@ test('the run page carries the progress bar in its status block, and no chain ba
   assert.equal(screen.querySelector('.rd-meta .rd-step').textContent, 'Implementer', 'the header step segment keeps the P5 text');
 });
 
-test('a failed run has no bar and draws the "!" symbol (D20)', async () => {
+test('a failed run hides the old bar, its line reads failed, and the status draws the "!" symbol (D20)', async () => {
   const ctx = await bootRunning();
   frame(ctx, { type: 'run-created', runId: R1, title: 'Add dark mode', projectDir: PROJECT, status: 'running', startedAt: '2026-08-19T10:00:00Z', kind: 'run' });
   frame(ctx, { type: 'state', runId: R1, id: P1, status: 'error', stepper: V2_MANIFEST, steps: V2_STEPS(), subAgents: [], totalCostUsd: 1 });
@@ -1831,6 +1837,7 @@ test('a failed run has no bar and draws the "!" symbol (D20)', async () => {
   await settle(ctx.window, 6);
   const screen = ctx.window.document.querySelector('#run-detail');
   assert.equal(runBarOf(screen).hidden, true);
+  assert.equal(lineOf(screen).dataset.tone, 'failed');
   assert.equal(statusOf(screen).dataset.state, 'failed');
   assert.equal(statusOf(screen).querySelector('.status-dot').dataset.symbol, 'alert');
 });
@@ -1844,25 +1851,26 @@ async function openProgressRun(over = {}) {
   return { ctx, screen: ctx.window.document.querySelector('#run-detail') };
 }
 
-test('a question turns the run page bar amber and the status line says what needs you (P4/P5)', async () => {
+test('a question turns the run page line to asking and the status line says what needs you (P4/P5)', async () => {
   const { ctx, screen } = await openProgressRun();
-  assert.equal(runBarOf(screen).dataset.tone, 'blue');
-  assert.ok(runBarOf(screen).querySelector('.run-prog-fill'));
+  assert.equal(lineOf(screen).dataset.tone, 'running');
   frame(ctx, { type: 'question', runId: R1, ...clarify() });
   await settle(ctx.window, 6);
-  assert.equal(runBarOf(screen).dataset.tone, 'amber');
+  assert.equal(lineOf(screen).dataset.tone, 'asking');
   assert.equal(statusOf(screen).dataset.state, 'needs-you');
   assert.match(statusOf(screen).dataset.text, /needs you/i);
   assert.equal(statusOf(screen).querySelector('.status-dot').getAttribute('aria-label'), 'Needs you');
 });
 
-test('a finished run that reached the end reads Ready and hides its bar (D20)', async () => {
+test('a finished run that reached the end reads Ready, hides the old bar and fills its line (D20)', async () => {
   const { ctx, screen } = await openProgressRun();
   const steps = V2_STEPS().map((s) => ({ ...s, status: 'done' }));
   frame(ctx, { type: 'state', runId: R1, id: P1, status: 'done', endReached: true, stepper: V2_MANIFEST, steps, active: [], subAgents: [], totalCostUsd: 1 });
   await settle(ctx.window, 6);
   assert.equal(statusOf(screen).dataset.state, 'ready');
   assert.equal(runBarOf(screen).hidden, true, 'a finished run states its end once, in the status line');
+  assert.equal(lineOf(screen).dataset.tone, 'done');
+  assert.equal(screen.querySelector('.rl-slot .rl-pill.is-cur'), null, 'a finished line has no bubble');
 });
 
 test('the progress tone equals the status family for every status, with and without a question', async () => {
@@ -1927,7 +1935,10 @@ test('a run in a chain of three: its breadcrumb links the chain\'s group page; n
   assert.equal(groupCrumbHref(screen), '#group/p%3Ap0');
   assert.equal(crumbs(screen).at(-1)[0], 'Run 2');
   assert.equal(screen.querySelector('.rd-prog-chain'), null);
-  assert.equal(runBarOf(screen).querySelectorAll('.run-prog-sec').length, 4, 'only the run\'s own four sections');
+  assert.equal(runBarOf(screen).hidden, true, 'the old bar is hidden (it keeps its sections while hidden)');
+  assert.equal(screen.querySelectorAll('.rl-slot .rl-dot').length, lineOf(screen).style.getPropertyValue('--rl-n') * 1,
+    'the line draws one stop per step of its own run');
+  assert.equal(screen.querySelectorAll('.rl-slot .rl-dot').length, 1);
 });
 
 test('a live slice\'s breadcrumb links the feature page; no chip; a repaint keeps one breadcrumb', async () => {

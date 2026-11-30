@@ -113,6 +113,7 @@ import { workModeOf, isGitRun, isFolderRun, isNoProjectRun, NO_PROJECT_KEY, proj
 import { changesCounts, filesWord, renderCountsNode, applyBarModel, paintApplyBar, runChangesUrl, openApplyDialog, discardChanges, CHANGE_SIGN, CHANGE_WORD } from './folder-changes.mjs';
 import { runProgress, progressWidth } from '../../src/shared/run-progress.mjs';
 import { runElapsedMs, runHeadlineMs } from '../../src/shared/run-elapsed.mjs';
+import { runLine, lineSteps } from '../../src/shared/run-line.mjs';
 import { glanceTiles as glanceTilesOf } from './stat-tiles.mjs';
 import { claudeCheckedWhere } from '../../src/shared/claude-sign-in.mjs';
 import { renderEngineSetup, paintSetupDocsLink, setupTitle, setupStatusLine, setupCheckedLine } from './engine-setup.mjs';
@@ -124,6 +125,7 @@ import { worktreeNoticeModel, worktreeRowState, retainedCommands, recoveryPatchK
 import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
 import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintStageBlocks, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
 import { paintRunStatus, paintStateLine, stageBarOf, syncActions, pauseResumeOwn, sliceHeadModel } from './run-status-card.mjs';
+import { paintRunLine, lineCache } from './run-line.mjs';
 import { buildGroupPage, paintGroupPage, runReceipts, groupPrList, showCard } from './group-page.mjs';
 import { overviewLeadOf } from './shape/overview-card.mjs';
 import { createStopLead } from './shape/stop-lead.mjs';
@@ -134,7 +136,7 @@ import { focusOncePainted, runNextMain } from './shape/next-step-main.mjs';
 import { pageModel, runCrumbs, paintCrumbs, syncFacts, groupHrefOf } from './run-page-head.mjs';
 import { rerunGate, rerunPrefill, rerunNotes, rerunLinkModel } from './run-rerun.mjs';
 import { headModel, routeModel, routeGroupOf, renderHeadButtons, renderRoute, prMenuItems, canResolvePr, showsFixConflicts, HD_PR_WATCH_ACTIVE,
-  hdPrWatchLabel, WATCH_HELP, pushLabel, pushTip, tryServiceOf, withTip } from './run-head.mjs';
+  hdPrWatchLabel, WATCH_HELP, pushLabel, pushTip, tryServiceOf, withTip, landingOf, prRef } from './run-head.mjs';
 import { delegateQuestion } from './question-delegate.mjs';
 import { loadRunsView, saveRunsView, viewChip, viewMenuItems } from './runs-view-menu.mjs';
 import { createRunsSelection, rowTarget, barModel, bulkBody, rangeKeys, labelTargets, pipelineTargets } from './runs-selection.mjs';
@@ -4521,6 +4523,7 @@ if (typeof window !== 'undefined') {
     activeNodes,
     activeCopy,
     runDecorFor,
+    rdGlanceRun,
     finishRun,
     paintGraphFor,
     paintLegacyStrip,
@@ -37457,7 +37460,7 @@ const histRun = (p, st = null) => ({ status: String((p && p.status) || (st && st
   // The loaded saved state's ledger, as the chat card's REST snapshot carries it: the line names the stage there too
   // ("Plan · failed"). A bare History row has none.
   ...(st && st.stepper ? { stepper: st.stepper, steps: st.steps || [], active: [], endReached: !!st.endReached,
-    tokens: st.tokens || {}, progressFacts: st.progressFacts || null } : {}) });
+    tokens: st.tokens || {}, progressFacts: st.progressFacts || null, wireDeliveries: st.wireDeliveries || {} } : {}) });
 function runsHistItem(p) {
   const folder = isFolderRun(p); const fc = folder ? changesCounts(p.changes) : null;
   return {
@@ -39666,17 +39669,28 @@ function rdChecksCount(r) {
 // A finished run seen only through `hello` (a reload after it ended) carries no ledger:
 // the server never re-subscribes it. Its saved state has the same fields, so the glance
 // reads through to it once rdLoadData lands.
+// Run page restyle S15: the copy also takes the facts the status line reads (task counts, loop sends, tokens, the
+// notices), keeps the run's `_decorSeq` (the line's cache generation) and no decor cache: a spread would share the
+// live run's `_decorCache` and `_progressMemo`, which describe the run before its saved ledger.
 function rdGlanceRun(r) {
   const st = r._rdData && r._rdData.data && r._rdData.data.state;
   if (!st || (Array.isArray(r.steps) && r.steps.length)) return r;
-  return {
+  const copy = {
     ...r,
     steps: Array.isArray(st.steps) ? st.steps : [],
     stepper: r.stepper && r.stepper.graph ? r.stepper : (st.stepper || r.stepper),
     totalCostUsd: r.totalCostUsd || st.totalCostUsd || 0,
     _savedActiveMs: typeof st.totalActiveMs === 'number' ? st.totalActiveMs : null,
     ...(runElapsedMs(r) == null ? { elapsedMs: st.elapsedMs ?? null, elapsedSince: null } : {}),
+    progressFacts: st.progressFacts ?? null,
+    wireDeliveries: st.wireDeliveries || {},
+    tokens: st.tokens || {},
+    warnings: Array.isArray(st.warnings) ? st.warnings : [],
+    scopeNotices: Array.isArray(st.scopeNotices) ? st.scopeNotices : [],
   };
+  delete copy._decorCache;
+  delete copy._progressMemo;
+  return copy;
 }
 
 // Agent time: the summed step time, from the live ledger, or the saved total when the ledger is gone.
@@ -39720,12 +39734,14 @@ const rdModel = (r) => runModel(rdModelRun(r), { memo: memoFor(r.pipelineId || r
 function paintRdStatus(screen, r) {
   const m = rdModel(r);
   const block = screen.querySelector('.rd-sheet .run-status');
+  // Where its agents run, painted first: the card head (paintRunHead) reads whether this frame's exec line shows (R2).
+  paintRunExecLine(block, runExecEnvSeg(r, { box: worcaBox(), label: execEnvLabel, titleWithArticle: execEnvTitleWithArticle }));
   paintRdHead(screen, r, m);                                 // slice 3: the card head (status line, head buttons, route)
-  paintRunExecLine(block, runExecEnvSeg(r, { box: worcaBox(), label: execEnvLabel, titleWithArticle: execEnvTitleWithArticle }));   // where its agents run
-  // The run page's bar takes over the removed .rd-prog's focus stop ("Run progress"): the D30 one-line wait state
-  // shows only its stage words and gives it the focus ring.
-  const bar = block && block.querySelector('.run-status-bar');
-  if (bar && !bar.hasAttribute('tabindex')) { bar.tabIndex = 0; bar.setAttribute('aria-label', 'Run progress'); }
+  // R1: while the run status line has no steps the old bar shows, and it keeps the focus stop it had ("Run progress",
+  // which opens its Advanced breakdown from the keyboard); once the line hides it, nothing in the bar takes focus (C16).
+  const bar = block && block.querySelector(':scope > .run-status-bar');
+  if (bar && !bar.hidden && !bar.hasAttribute('tabindex')) { bar.tabIndex = 0; bar.setAttribute('aria-label', 'Run progress'); }
+  else if (bar && bar.hidden && bar.hasAttribute('tabindex')) { bar.removeAttribute('tabindex'); bar.removeAttribute('aria-label'); }
   const home = groupHomeOf(r.pipelineId || '');
   paintGroupLine(screen.querySelector('.rd-kv .rd-group-line'), r.pipelineId || '', r.title || '', home);
   paintRunPlace(screen, home);
@@ -40260,7 +40276,7 @@ function paintPrCta(slot, { state = 'none', href = '', onClick = null, cls = '',
  *  a live run has none), `m` the page model, `kept` screen._headKept, `repaint` the page's head painter.
  *  Side effect: it starts the PR status reads it needs (the feed's, and each open workspace member's through
  *  ensurePrStatus); a landed member read calls `repaint`, which then finds it cached, so it cannot loop. */
-function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = null, kept, repaint, liveSource = '', liveBranch = '', pipelineId = '', published = null, baseLine = null }) {
+function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = null, kept, repaint, liveSource = '', liveBranch = '', pipelineId = '', published = null, baseLine = null, run = null }) {
   // recHasNoRemote reads the status the Projects page loads: a run opened first asks for it, once, and repaints when it lands.
   if (!syncChipsLoaded && rec && rec.target !== 'workspace' && typeof repaint === 'function') { syncChipsWaiters.add(repaint); refreshSyncChips(); }
   const ws = !!rec && rec.target === 'workspace' && hasWsMembers(rec);
@@ -40310,6 +40326,8 @@ function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = 
     pushState: (rec && rec.push) || null,
     // Issue 1692: the saved page's branch facts (paintHdPublish's answer, the stored base check); null elsewhere.
     published: ws ? null : published, baseLine: ws ? null : baseLine,
+    // Run page restyle (C17): the raw run the status line reads, and its pipeline id (a History run object has none).
+    run, pipelineId,
   };
 }
 
@@ -40322,19 +40340,73 @@ function routeGroupsPending() {
   return !state.runGroupsLoaded || !(schedulesView.isLoaded() || routeChainsSettled);
 }
 
+/** Run page restyle (C17): the lines of the runs painted last, by pipeline id. Nothing paints a run head while app.js
+ *  evaluates (the first showView comes after), so a const here is set before any caller. */
+const runLines = lineCache();
+/** The graph part of a line, per stepper object: a stepper is replaced, never changed in place. */
+const lineGraphs = new WeakMap();
+/** The graph part of the status line for `stepper`; a non-object is computed, never memoised (a WeakMap key must be one). */
+function lineGraphOf(stepper) {
+  if (!stepper || typeof stepper !== 'object') return lineSteps(stepper);
+  let g = lineGraphs.get(stepper);
+  if (!g) lineGraphs.set(stepper, (g = lineSteps(stepper)));
+  return g;
+}
+/** C10: the card head's finished words for the line, null while the head is live (paused, pausing and interrupted
+ *  runs are live too). `base` stays raw: runLine words its own fallback. The PR is the head's own (f.pr), never m.pr. */
+function lineEndOf(f, head) {
+  if (head.key === 'live') return null;
+  const pushed = f.pushState && f.pushState.state === 'pushed' ? pushLabel(f.pushState) : '';
+  return { key: head.key, line: (head.status && head.status.line) || f.m.line || '', base: landingOf(f),
+    prBase: f.base || landingOf(f), pr: f.pr && f.pr.url ? { ref: prRef(f.pr), href: f.pr.url } : null, pushed };
+}
+/** S3: the run screen's status line, from headFactsOf's `f` and its `head`; null without a run. A hit in the cache
+ *  needs the run's pipeline id, its frame generation (`_decorSeq`) and the signature of what the line reads besides the
+ *  frames: a saved screen's fresh run object and an ended run's glance copy (rdGlanceRun) hit, a copy whose saved
+ *  ledger has just landed does not (its rows), and neither does a stepper that came late, a PR state or a model change.
+ *  `model` is the page model before paintRunHead merges the head's status into it. */
+function runLineFor(f, head) {
+  const run = f && f.run;
+  if (!run) return null;
+  const graph = lineGraphOf(run.stepper);
+  const end = lineEndOf(f, head);
+  const rows = Array.isArray(run.steps) ? run.steps : [];
+  const last = rows.length ? rows[rows.length - 1] : null;
+  const sig = JSON.stringify([graph.key, rows.length, last ? last.executionId : null, last ? last.status : null,
+    run.status, f.m.state, !!f.m.prNeeds, f.m.line, end]);
+  const id = f.pipelineId || run.pipelineId || run.runId || '';
+  return runLines.get(id, run._decorSeq || 0, sig, () => runLine({ run, model: f.m, end, graph }));
+}
+
 /** Slice 3: the card's status line, head buttons and route. `h`: the page's calls (headHandlers). The header's state
- *  line and the card's status block are painted from one model: the line says the state and step, the card the rest. */
+ *  line and the card's status block are painted from one model: the line says the state and step, the card the rest.
+ *  Run page restyle (C17): the one-line status bar leads the card from its slot, in place of the status block's stage
+ *  bar, which stays there hidden. A line with no steps (a v1 manifest, no stepper yet, an Auto run choosing its
+ *  workflow) keeps the old bar and the state line as they were (R1). */
 function paintRunHead(screen, f, h) {
   const head = headModel(f);
+  const runLineNow = runLineFor(f, head);
+  const legacy = !runLineNow || !runLineNow.steps.length;
   const block = screen.querySelector('.rd-sheet .run-status');
   const m = sliceHeadModel(head.status ? { ...f.m, ...head.status, lineSaysState: false } : f.m, f.sliceStatus);
   // Issue 1692: a finished run whose card has a route says its reason in the state line; the card keeps no head row.
   const route = routeModel(f);
   const inLine = !!route && head.key !== 'live';
   paintRunStatus(block, m, { lead: false, rest: !inLine });
+  // paintRunStatus writes the old bar's hidden on every call: the line hides it again where it shows.
+  const oldBar = legacy ? null : block?.querySelector(':scope > .run-status-bar');
+  const hid = !!oldBar && !oldBar.hidden;
+  if (hid) oldBar.hidden = true;
+  // R2: the exec line under the status block keeps the row the old bar held for it.
+  const home = screen.querySelector('.rd-sheet-head');
+  const exec = home && home.querySelector(':scope > .rd-exec-line');
+  if (home) home.classList.toggle('has-exec', hid && !!exec && !exec.hidden);
   // `screen` is the saved page's glance: the header is the run screen's.
   const line = screen.closest('.rd, .hd')?.querySelector('.run-state-line');
-  paintStateLine(line, m, { stageBar: stageBarOf(m), rest: inLine });
+  // C18: beside the line the state line names the step where it named the stage (the bubble's, '' with none).
+  paintStateLine(line, m, { stageBar: stageBarOf(m), rest: inLine,
+    ...(legacy ? {} : { where: runLineNow.at ? runLineNow.at.label : '' }) });
+  paintRunLine(screen.querySelector('.rd-sheet-main > .rl-slot'), legacy ? null : runLineNow);
   const slot = screen.querySelector('.rd-head-acts .rd-pr-slot');
   const c = head.cta;
   if (!c) paintPrCta(slot, { state: 'none' });
@@ -40347,10 +40419,11 @@ function paintRunHead(screen, f, h) {
   // storage: app.js's guarded localStorage (reading window.localStorage throws with site data blocked).
   // Issue 1692: the head's buttons end the route's current row; with no route they stay in the card's head.
   const acts = slot ? slot.parentNode : screen.querySelector('.rd-head-acts');
-  const home = screen.querySelector('.rd-sheet-head');
   renderRoute(screen.querySelector('.rd-route'), route, { ...h, storage: localStorage, onCopy: (btn, name) => copyFromButton(btn, name), acts, actsHome: home });
   // With its buttons on the route and nothing left to say, the card's head row is gone (a workspace's may get a Publish).
-  if (home) home.classList.toggle('is-bare', !f.workspace && !!acts && acts.parentNode !== home && !block?.querySelector(':scope > :not([hidden])'));
+  // An exec line that kept its row (R2) still has something to say.
+  if (home) home.classList.toggle('is-bare', !f.workspace && !!acts && acts.parentNode !== home && !block?.querySelector(':scope > :not([hidden])')
+    && !home.classList.contains('has-exec'));
   return head;
 }
 
@@ -40369,8 +40442,12 @@ function paintHdHead(screen, record, data) {
   const rec = (state.historyAll || []).find((x) => x && x.id === record.id) || record;
   const m = pageModel(runModel(hdModelRun(rec, data), { memo: memoFor(record.id) }));
   const repaint = () => { if (glance.isConnected && histDetailState && histDetailState.screen === screen) paintHdHead(screen, hdCurrentRecord(record), histDetailState.data || data); };
+  // C17: the line reads the tab's run while it has ledger rows, else the saved state: after a reload a run that ended
+  // or paused is known from `hello` only, with no rows (hdModelRun stays the model's input).
+  const tabRun = hdPipelineRun(rec);
+  const run = tabRun && Array.isArray(tabRun.steps) && tabRun.steps.length ? rdModelRun(tabRun) : histRun(rec, st);
   const f = headFactsOf(glance, record, {
-    m, mode, gitChrome: gitOn() && isGitRun(hdRunOf(record, data)), kept, repaint, pipelineId: record.id,
+    m, mode, gitChrome: gitOn() && isGitRun(hdRunOf(record, data)), kept, repaint, pipelineId: record.id, run,
     folder: bar ? { state: bar.state, total: changesCounts(changes).total, dir: record.projectDir || '' } : null,
     canTry: hdCanTry(record, st, held.retained, held.provisional),
     tryIt: tryFactsOf(rec),                             // past Check out: its setup, then the first service
@@ -40988,6 +41065,7 @@ function paintRdHead(screen, r, m = rdModel(r)) {
     liveSource: r.branchSource || (r.branch && typeof r.branch === 'object' && r.branch.source) || '',
     liveBranch: (r.branch && typeof r.branch === 'object' && r.branch.feature) || r.branchFeature || '',
     pipelineId: r.pipelineId || '',
+    run: terminal ? rdGlanceRun(r) : r,                 // S15: an ended run seen only through hello reads its saved ledger
     folder: bar ? { state: bar.state, total: changesCounts(changes).total, dir: r.projectDir || '' } : null,
     canTry: !!(rec && rec.branch) && terminal && !kept && !!r.pipelineId,
     tryIt: terminal && r.pipelineId ? tryFactsOf(rec) : null,

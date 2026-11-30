@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootChat, liveRun, hello, openPanel, panelOf, screenOf, click, ROW } from './helpers/chat-panel-boot.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { moment } from './helpers/run-line-fixtures.mjs';
 
 
 test('the facts row sits under the Details header; the rest of the run card is the Overview tab', async () => {
@@ -23,6 +24,19 @@ test('the facts row sits under the Details header; the rest of the run card is t
   assert.equal(screen.querySelector('.rd-glance .rd-facts'), null, 'its facts row is the head\'s');
   assert.equal(screen.querySelectorAll('.rd-facts').length, 1);
   assert.equal(screen.querySelector('.rd-bar .rd-stop').title, 'Stop', 'the icon-only Stop keeps its word as a tooltip');
+});
+
+test("the panel's Overview holds the run status line, with its bubble", async () => {
+  const ctx = await bootChat();
+  hello(ctx, [liveRun()]);
+  await ctx.settle();
+  ctx.dispatch({ type: 'state', runId: 'r1', id: 'p1', ...moment(3) });
+  await ctx.settle();
+  const screen = await openPanel(ctx, 'r1');
+  const line = screen.querySelector('.rd-sec[data-sec="overview"] > .rd-glance .rd-sheet-main > .rl-slot > .rl');
+  assert.ok(line, 'the line moved with the run card into the panel\'s Overview');
+  assert.equal(line.parentElement.hidden, false);
+  assert.equal(line.querySelector('.rl-pill.is-cur .rl-nm').textContent, 'Implementation');
 });
 
 test('a waiting question shows in the panel head and is answered from there', async () => {

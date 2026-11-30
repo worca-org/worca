@@ -92,10 +92,23 @@ export function statusSplit(m, { stageBar = false } = {}) {
   return { head: st.head, step, rest: segs.filter((s) => s && !drop.has(s)).join(SEP) };
 }
 
+/** Run page restyle (C18): the state line's parts with the step `where` standing where the stage `S` stood, by whole-part
+ *  equality ("Build tools" keeps its words): a part equal to S becomes `where`, a head "Stopped at S" becomes "Stopped
+ *  at <where>" ("Stopped" with no step), empty parts drop, and a rest part equal to the step part goes (said once). */
+function namedStep(sp, rests, S, where) {
+  const swap = (p) => (p === S ? where : p);
+  const stoppedAt = `Stopped at ${S}`;
+  const head = sp.head === stoppedAt ? (where ? `Stopped at ${where}` : 'Stopped') : swap(sp.head);
+  const step = swap(sp.step);
+  return { head, step, rests: rests.map(swap).filter((p) => p && p !== step) };
+}
+
 /** Paint the run page's state line into `host` (idempotent): the dot or symbol, the state word and the step. Its nodes
  *  are built once, so a live repaint never takes the focus off a line that links to the questions.
- *  `rest` (issue 1692, a finished run whose card has a route): the line also says the reason the card would. */
-export function paintStateLine(host, m, { stageBar = false, rest = false } = {}) {
+ *  `rest` (issue 1692, a finished run whose card has a route): the line also says the reason the card would.
+ *  `where` (run page restyle, C18): the step the run page's status line is on ('' with no bubble), said where a stages
+ *  progress's stage was; without it (not a string) or without a stage label, the line is as it was. */
+export function paintStateLine(host, m, { stageBar = false, rest = false, where } = {}) {
   if (!host || !m) return;
   const doc = host.ownerDocument;
   if (!host.__sl) {
@@ -108,14 +121,17 @@ export function paintStateLine(host, m, { stageBar = false, rest = false } = {})
   const { dot, word, step } = host.__sl;
   const sp = statusSplit(m, { stageBar });
   paintStatusDot(dot, m);
-  const after = [sp.step, rest ? sp.rest : ''].filter(Boolean).join(SEP);
+  const S = m.progress && m.progress.mode === 'stages' ? String(m.progress.label || '') : '';
+  const rests = rest && sp.rest ? sp.rest.split(SEP) : [];
+  const parts = typeof where === 'string' && S ? namedStep(sp, rests, S, where) : { head: sp.head, step: sp.step, rests };
+  const after = [parts.step, ...parts.rests].filter(Boolean).join(SEP);
   const said = after ? `${SEP}${after}` : '';
-  if (word.textContent !== sp.head) word.textContent = sp.head;
+  if (word.textContent !== parts.head) word.textContent = parts.head;
   if (step.textContent !== said) step.textContent = said;
   step.hidden = !said;
   host.dataset.state = m.state;
-  host.dataset.text = sp.head + said;
-  host.title = sp.head + said;                        // the line ellipsizes: the whole text on hover
+  host.dataset.text = parts.head + said;
+  host.title = parts.head + said;                     // the line ellipsizes: the whole text on hover
 }
 
 /** The kind word of a feature (Shaper): kindLabel's `Feature · N runs` and, B1, the one card's chip. */
