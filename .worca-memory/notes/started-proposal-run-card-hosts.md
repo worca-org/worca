@@ -2,7 +2,7 @@
 name: started-proposal-run-card-hosts
 description: Read before changing how a started Chat run proposal renders (run card head, state word) or before writing a test that asserts it.
 paths: ui/public/chat/run-card.mjs, ui/public/ask-panel.mjs, ui/public/run-status-card.mjs, ui/public/ask-run-card.mjs
-updated: 2026-11-30T22:37:58.662Z
+updated: 2026-11-30T23:39:59.324Z
 author: Denislav Prinov
 ---
 
@@ -42,3 +42,11 @@ step is lost. To show the word once and keep the step, hide only the dot and the
 - `curRow` (a group) appears only after the lazy group load.
 - A head rule keyed on `kindWord`/`curRow` therefore misclassifies shaped and feature cards. Key it on the block
   (`card.shape`).
+- `card.shape` misses a NUDGE card started with Shape first. The server flips only `{ state: 'started', runId }`
+  (`ui/server.mjs:3616`) and writes the shape to `shape_plans`, which the browser never reads, so no block field says
+  the run was shaped. Client signals for such a run: `s.shaper` (from `withShaper`, once `ctx.shaperCard`'s GET lands,
+  `chat/run-card.mjs:1514-1536`) and `fm` (the feature-card model, `:1268`). Exclude `fm || s.shaping || s.shaper` too.
+  Plan review cycle 3, 2026-12-01.
+- Do not add a `word` option to `paintRunStatus` by plain destructuring. It already declares
+  `const { head, dot, word, … } = host.__rs` (`run-status-card.mjs:157`), so `{ word }` in its parameter list is a
+  redeclaration SyntaxError. Write it as `{ word: showWord = true }`.
