@@ -759,29 +759,61 @@ native. The transcript never scrolls sideways: long words wrap, and a wide table
 Jump to latest sits in that band, right above the dock, and the transcript's bottom clearance includes it, so nothing reads under
 the composer. A row rises in (`data-ask-enter`) only the first time the page shows it, in any chat; the card inside it
 never rises on its own. No part of a chat card is a pill; inner corners stay at or under the card's 8px.
-### Chat anchors
-The Chat page's conversation has an anchor track (`ui/public/chat/anchors.mjs`, `ui/public/chat/chat-anchors.css`): a
-20px strip (`.chat-anchors`) just right of the text column that shows the chat's events (the cards that stand for work
-or ask for something, and failed replies) and jumps to them. Your messages and commands are not events: they crowded the
-track. It stays put while the transcript scrolls, and a wheel over it scrolls the transcript. It is hidden at
-760px and below, where it would cover the column, and with fewer than 2 anchors; the side column and a design's chat
-have none. A 1px `--line-2` hairline carries a 3px band (`--ink-3`, half strength) for the part on screen. Ticks are
-placed by each anchor's offset in the transcript, never spread evenly; they show while the track is hovered or holds
-focus. A tick is a button named "name, line": 14×2px, 20px on hover or focus. Its colour:
+### Chat moments
+The Chat page's conversation has a moment track (`ui/public/chat/moments.mjs`, `ui/public/chat/chat-moments.css`): a
+stack of ticks at the left edge of the conversation, one tick per message the person sent, that shows where each
+message is and jumps to it. A moment is one turn: a sent message and everything up to the next one (the reply, the
+cards, the event turn a card button starts and its reply). Moments are read from the chat's saved rows and nothing new
+is stored, so an old chat has them and a reload shows the same ones.
+The track is `.chat-moments`, a `role="group"` named "Chat moments" and a child of `.chat-convo`: 10px from its left
+edge, from the transcript's top to the dock's top. It stays put while the transcript scrolls, and a wheel over it
+scrolls the transcript. `.chat-moments-view` clips `.chat-moments-stack`, which holds one `button.chat-moment` per
+moment. Ticks are 12px apart whatever the distance between the messages, never placed by offset, and shown at rest;
+the stack is centred in the track's height. A stack taller than the track shifts (a transform) so the current tick
+sits in the middle, never pulling an end away from its edge, and the view fades 52px at each end that has more ticks
+beyond it (`data-more`: `above`, `below` or both). The shift follows the scroll, and the focus when an arrow key moves
+it; it holds still while the pointer is over the track.
+A tick is a 40×12px hit box holding a 2px bar. The bar is 12px wide at rest, 22px for the current moment, 30px under
+the pointer or with focus, 22px one tick away from that and 16px two away (`data-near`: `0`, `1`, `2`); the current one
+is never under 22px. The width changes over .12s, with no transition under reduced motion. Its colour:
 
-| Anchor | Token |
+| Tick | Token |
 |---|---|
-| Waiting for you | `--amber` |
-| Failed | `--red` |
-| Done | `--ink` |
-| Anything else | `--ink-2` |
+| Waiting for you (`data-tone="wait"`) | `--amber` |
+| Failed (`data-tone="fail"`) | `--red` |
+| Current, or pointed at | `--ink` |
+| At rest | `--ink-3` |
 
-Hover or focus shows one card to the tick's left: the `.pp-pop` chrome, at most 260px, `display:none` at rest, with the
-name, one line and the status dot where the moment has a state. Colour is never the only signal: the card names the
-state. A jump centres the target, moves focus to it and rings it (`.chat-anchor-hit`, a 2px `--line-2` ring that fades
-over 1.2s; no motion under reduced motion). `[` and `]` jump to the previous and next anchor outside text fields; the
-track is one tab stop, and the up and down arrows move between its ticks.
-A new card type goes into `ANCHOR_TYPES` or `NOT_ANCHOR_TYPES` (`anchors.mjs`); a test fails until it does.
+Amber and red win over the other two. Colour is never the only signal: a tick's name is the message on one line, then
+", Waiting for you" or ", Failed" when it is amber or red. The current moment (`aria-current="true"`) is the last one
+whose message top is at or above a line 80px under the top of the view, and the last moment at the end of the chat.
+After a jump the jumped moment stays current for 900ms, and past that while the view still closes in on it (3s at
+most), so a smooth scroll does not walk the dark tick through every moment on the way. A focused tick wears the
+app's focus ring, inset (`outline-offset:-2px`): the view clips at the tick's own edges.
+Hover or focus shows one card beside the tick: the `.pp-pop` chrome (`.chat-moment-card`, `role="tooltip"`, no pointer
+events), 320px wide, 46px right of the track's left edge, centred on its tick and kept 8px inside the window,
+`display:none` at rest. It is a child of `.chat-moments`, not of the view or the stack: `.pp-pop` is `position:fixed`,
+and a clipped or transformed parent would place and cut it. It holds the heading (`.chat-moment-title`: the message on
+one line, 13px / 600), the description (`.chat-moment-desc`: 12px `--ink-2`, clamped to three lines) and one status
+line (`.chat-moment-status`: the shared status dot and 12px `--ink-2` text). A message with no words of its own is
+headed by its first file's name, else by the first line of its quote, else by "Message". The description is the
+first reply's text as plain text; "Working…" while the turn runs, the error line when the reply failed and "Stopped."
+when it was stopped. The status line is drawn only for a turn with a card that asks for something or stands for work:
+the first waiting card ("Waiting for you"), else the first failure ("Failed"), else the last card. Message and reply
+text reach the card as text, never as markup, and the card's text is built when it opens, not on every repaint. The
+card closes when the pointer leaves the track or focus leaves it, and Escape closes it before anything else.
+A jump (a click, Enter, `[` or `]`) lands the message 24px under the top of the view (smooth; at once under reduced
+motion), moves focus to its bubble and rings it (`.chat-moment-hit`, a 2px `--ink-3` ring that fades and is gone after
+1.4s, one at a time; under reduced motion it does not fade). A message with no bubble takes the focus and the ring on
+its row. It also unpins the reader from the bottom, so a stream does not pull them back, and Jump to latest shows;
+a message that can only land at the bottom (the last screenful, a chat that fits the view) leaves the reader pinned. `[`
+and `]` jump to the previous and next moment outside text fields; the track is one tab stop (the current tick, or the
+focused one), and the up and down arrows move between its ticks.
+The track is hidden with fewer than 2 moments, in a window 760px wide or less, when the text column starts less than
+52px from the conversation's left edge (the track's 10px inset, the 30px tick and a 12px gap), and when it would be
+under 48px tall. A hidden track does not answer `[` and `]`. The side column, a design's chat and the Workflows chat
+have none.
+A new card type goes into `MOMENT_CARD_TYPES` or `NOT_MOMENT_CARD_TYPES` (`moments.mjs`); a test fails until it does.
 ### Composer bar
 The chat composer's row is compact (`.ask-composer-row[data-bar="compact"]`): project, Requirements and Sets are
 icon buttons, and each icon button names itself in a styled tooltip. The words sit in the button's `data-tip` (the
