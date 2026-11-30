@@ -101,6 +101,19 @@
 // some-done world, the done rows on the card, the feature page and the Runs list show their mark and title only, named
 // `{title}, done` (`done-rows-{card|page|side}-{theme}.png`; card and page at 360px too, `…-{theme}-360.png`). The held
 // run page's status card, with its still bar on screen (no Shaper wait fold over a held answer): `held-answer-bar-{theme}-{width}.png`.
+// Shaper small runs slice 10 adds the `agents-tab` surface (SURFACE=agents-tab, R-ux-2: I1-I6) on the agents-tab world (runs 1
+// to 8 done, run 9 on its review fix with one finding and two sub-agents). Expert first, per theme at 1280px and 360px: the
+// run page's Overview line (`agents-line-{theme}-{width}.png`) reads "Review · fixing 1 finding · Correctness reviewer" in
+// one line, links to the Agents tab and its tooltip names the run; a hover and a focus-visible shot of a.run-agents-now
+// (`agents-line-hover-{theme}.png`, `agents-line-focus-{theme}.png`) with its underline drawn; the Agents tab
+// (`agents-tab-{theme}-{width}.png`) holds the role rows, "Sub-agents", the sessions and the count; the run side panel at
+// #chat/new/run/ID/overview (`agents-tab-panel-{theme}-{width}.png`) shows the same line, linking to the run page's tab.
+// Then Simple: the tab is reachable from the bar or its More menu, with the role rows and no "Sub-agents", sessions or
+// count (`agents-tab-simple-{theme}-{width}.png`). At 360px the tab bar and the line never scroll sideways. The
+// agents-four world (run 9 at code review, four reviewers at once) reads "Review · Correctness reviewer and 3 more" at
+// 360px: the first role name whole (.run-work-tail not cut), the whole name in the title and accessible name
+// (`agents-four-{theme}-360.png`). With DEV_SHOTS_DIR set (the same surface run from a checkout of the checkpoint, whose
+// shots carry the same names), each shot is put beside dev's (`agents-vs-dev-…`).
 // Run: H=$(mktemp -d); env -u FORCE_COLOR HOME=$H VERIFY_PORT=4943 SHOTS_DIR=… node --disable-warning=ExperimentalWarning tools/verify-run-status-rows-cdp.mjs
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
@@ -115,7 +128,7 @@ const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p))
 const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0 ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
 if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
 const THEMES = ['light', 'dark'];
-const WORLDS = ['base', 'busy', 'held', 'change', 'failed'].filter((w) => (!process.env.WORLD || w === process.env.WORLD) && process.env.SURFACE !== 'work' && process.env.SURFACE !== 'stops' && process.env.SURFACE !== 'line' && process.env.SURFACE !== 'links' && process.env.SURFACE !== 'map' && process.env.SURFACE !== 'order' && process.env.SURFACE !== 'waiting' && process.env.SURFACE !== 'decisions' && process.env.SURFACE !== 'log' && process.env.SURFACE !== 'held-answer');   // WORLD=held runs one world
+const WORLDS = ['base', 'busy', 'held', 'change', 'failed'].filter((w) => (!process.env.WORLD || w === process.env.WORLD) && process.env.SURFACE !== 'work' && process.env.SURFACE !== 'stops' && process.env.SURFACE !== 'line' && process.env.SURFACE !== 'links' && process.env.SURFACE !== 'map' && process.env.SURFACE !== 'order' && process.env.SURFACE !== 'waiting' && process.env.SURFACE !== 'decisions' && process.env.SURFACE !== 'log' && process.env.SURFACE !== 'held-answer' && process.env.SURFACE !== 'agents-tab');   // WORLD=held runs one world
 const WIDE = 1280;
 const NARROW = 375;
 const SIDE_NARROW = 360;   // s5: the Runs list's narrow shot
@@ -270,6 +283,11 @@ const SPECS = {
   // feature row at 360px must cut the detail.
   'work-review-fix': { spec: { done: [1, 2, 3, 4, 5, 6, 7, 8], states: { 9: { pipe: 'running', fix: 2, title: WORK_TITLE } } },
     then: (fx) => getDb().prepare('UPDATE shape_feature_slices SET title = ? WHERE feature_id = ? AND idx = ?').run(WORK_TITLE, fx.featureId, 9) },
+  // Slice 10 (small runs) agents-tab: runs 1 to 8 done, run 9 on its review fix with one finding; and run 9 at code
+  // review, its four code reviewers at once.
+  'agents-tab': { spec: { done: [1, 2, 3, 4, 5, 6, 7, 8], states: { 9: { pipe: 'running', fix: 1, title: WORK_TITLE } } },
+    then: (fx) => getDb().prepare('UPDATE shape_feature_slices SET title = ? WHERE feature_id = ? AND idx = ?').run(WORK_TITLE, fx.featureId, 9) },
+  'agents-four': { spec: { done: [1, 2, 3, 4, 5, 6, 7, 8], states: { 9: { pipe: 'running' } } }, at: { 9: 'n_review' } },
   // s13 order: base with run 3 paused, run 6 stopped and run 5 failed: each map dot is its row's dot.
   // Shaper slice 4: runs 1 to 3 done, nothing waits; and the same with run 4 stopped on a requirement.
   decisions: { spec: { done: [1, 2, 3], states: {} } },
@@ -1958,6 +1976,177 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'hel
       }
     }
   }
+}
+
+// Shaper small runs slice 10 (R-ux-2, I1-I6): a flag-started run's Agents tab and the one linking line.
+if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'agents-tab') {
+  const LINE = 'Review · fixing 1 finding · Correctness reviewer';
+  const FOUR = 'Review · Correctness reviewer and 3 more';
+  const DEV_SHOTS_DIR = process.env.DEV_SHOTS_DIR || '';
+  const setLevel = async (uiLevel) => { const r = await post('/api/settings', { uiLevel }); check(r.ok, `the interface mode is ${uiLevel} (HTTP ${r.status})`); };
+  /** Queues the app's shot beside dev's shot of the same name; the pairs are drawn after the checks (a pair page
+   *  replaces the app's page). */
+  const devPairs = [];
+  const besideDev = async (file, theme) => { devPairs.push([file, theme]); };
+  /** The app's shot beside dev's shot of the same name; skipped without DEV_SHOTS_DIR. */
+  const drawDevPair = async (file, theme) => {
+    if (!DEV_SHOTS_DIR) { log(`skip agents-vs-dev-${file}: no DEV_SHOTS_DIR`); return; }
+    const dev = path.join(DEV_SHOTS_DIR, file);
+    const app = path.join(SHOTS, file);
+    if (!existsSync(dev) || !existsSync(app)) { log(`skip agents-vs-dev-${file}: no pair`); return; }
+    const src = (f) => `data:image/png;base64,${readFileSync(f).toString('base64')}`;
+    await metrics(WIDE);
+    await cdp('Page.navigate', { url: 'about:blank' });
+    await sleep(300);
+    await ev(`(() => { document.body.style.cssText = 'margin:0;padding:16px;background:${theme === 'dark' ? '#1b1b1a' : '#fff'};font:13px system-ui;color:${theme === 'dark' ? '#eee' : '#222'}';
+      document.body.innerHTML = '<div id="pair" style="display:flex;gap:24px;align-items:flex-start">'
+        + '<figure style="margin:0"><figcaption>App</figcaption><img style="max-width:640px"></figure>'
+        + '<figure style="margin:0"><figcaption>Dev</figcaption><img style="max-width:640px"></figure></div>';
+      const [a, d] = document.querySelectorAll('#pair img'); a.src = ${JSON.stringify(src(app))}; d.src = ${JSON.stringify(src(dev))};
+      return 0; })()`);
+    await waitFor(`[...document.querySelectorAll('#pair img')].every((i) => i.complete && i.naturalWidth > 0)`, `agents-vs-dev-${file}: both images loaded`);
+    await shotOf('#pair', `agents-vs-dev-${file}`);
+  };
+  /** The screen's line, its Agents tab and the tab bar, as drawn. */
+  const AGENTS_READ = (root) => `(() => {
+    const screen = document.querySelector(${JSON.stringify(root)});
+    if (!screen) return null;
+    const shown = (el) => !!el && !!el.offsetParent && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden';
+    const a = [...screen.querySelectorAll('a.run-agents-now')].find(shown) || null;
+    const tail = a && a.querySelector('.run-work-tail');
+    const tab = screen.querySelector('.rd-tab[data-sec="agents"]');
+    const bar = screen.querySelector('.rd-tabs');
+    const sec = screen.querySelector('.rd-sec[data-sec="agents"]');
+    const badge = tab && tab.querySelector('.rd-tab-badge');
+    return {
+      lines: [...screen.querySelectorAll('a.run-agents-now')].filter(shown).length,
+      line: a && { text: a.textContent, href: a.getAttribute('href'), title: a.getAttribute('title'), aria: a.getAttribute('aria-label'),
+        sw: a.scrollWidth, cw: a.clientWidth, tailText: tail ? tail.textContent : '', tailSw: tail ? tail.scrollWidth : 0, tailCw: tail ? tail.clientWidth : 0 },
+      tab: tab && { level: tab.dataset.minLevel || '', hidden: tab.hidden, onBar: shown(tab), folded: tab.hasAttribute('data-overflow'),
+        active: tab.classList.contains('active'), badge: shown(badge) ? badge.textContent : null },
+      bar: bar && { sw: bar.scrollWidth, cw: bar.clientWidth },
+      rows: sec ? [...sec.querySelectorAll('.run-agents .plan-check-row')].filter(shown).length : 0,
+      title: sec ? shown(sec.querySelector('.run-agents-sessions-title')) : false,
+      sessions: sec ? shown(sec.querySelector('.rd-run-subagents')) : false,
+    };
+  })()`;
+  const OPEN_TAB = (root) => `(() => { const t = document.querySelector(${JSON.stringify(`${root} .rd-tab[data-sec="agents"]`)}); if (!t) return false; t.click(); return true; })()`;
+  const judgeLine = (where, m, want, runId) => {
+    results.rows.push({ where, m });
+    check(!!m && m.lines === 1 && m.line && m.line.text === want, `${where}: one line reads "${want}" (${m && m.line && m.line.text})`);
+    check(!!m && !!m.line && String(m.line.href).endsWith(`#running/${runId}/details/agents`), `${where}: the line links to the run page's Agents tab (${m && m.line && m.line.href})`);
+    check(!!m && !!m.line && m.line.sw <= m.line.cw, `${where}: the line is one line, no sideways scroll (${m && m.line && `${m.line.sw} > ${m.line.cw}`})`);
+    check(!!m && !!m.line && m.line.aria === `Agents: ${m.line.title}` && String(m.line.title).endsWith(want), `${where}: its tooltip and accessible name name the run (${m && m.line && m.line.title})`);
+  };
+  const routes = seed('agents-tab');
+  const runId = `run-${routes.pipelineOf(9)}`;
+  const live = runs.get(runId);
+  live.orch.state.subAgents = [
+    { id: 'a1', label: 'Explore repo', nodeId: 'n_impl', cycle: 2, status: 'running', startedAt: now },
+    { id: 'a2', label: 'Read the tests', nodeId: 'n_tests', cycle: 1, status: 'finished', durationMs: 1000 }];
+  // 1. Expert: the line, its hover and focus, the tab with "Sub-agents", the sessions and the count, and the side panel.
+  await setLevel('expert');
+  for (const theme of THEMES) {
+    for (const width of [WIDE, SIDE_NARROW]) {
+      await metrics(width);
+      const where = `agents-tab Expert run page, ${theme}, ${width}px`;
+      await go(`#running/${runId}`, theme);
+      await waitFor(`!!document.querySelector('#run-detail a.run-agents-now')`, `${where}: the line`);
+      await skipWelcome(); await sleep(500);
+      const m = await ev(AGENTS_READ('#run-detail'));
+      judgeLine(where, m, LINE, runId);
+      check(!!m && !!m.bar && m.bar.sw <= m.bar.cw, `${where}: the tab bar has no sideways scroll (${m && m.bar && `${m.bar.sw} > ${m.bar.cw}`})`);
+      await shotOf('#run-detail .rd-run-agents', `agents-line-${theme}-${width}.png`);
+      await besideDev(`agents-line-${theme}-${width}.png`, theme);
+      if (width === WIDE && m && m.line) {   // the checkpoint (DEV_SHOTS_DIR's source) draws no line to point at
+        // Hover: real pointer input over the link; then focus-visible from the keyboard's way in.
+        await go(`#running/${runId}`, theme);
+        await waitFor(`!!document.querySelector('#run-detail a.run-agents-now')`, `${where}: the line again`);
+        await skipWelcome(); await sleep(400);
+        const at = await ev(`(() => { const a = document.querySelector('#run-detail a.run-agents-now'); a.scrollIntoView({ block: 'center' }); const b = a.getBoundingClientRect(); return { x: b.left + 20, y: b.top + b.height / 2 }; })()`);
+        await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
+        await sleep(250);
+        const hover = await ev(`(() => { const a = document.querySelector('#run-detail a.run-agents-now'); const cs = getComputedStyle(a); return { hover: a.matches(':hover'), deco: cs.textDecorationLine, color: cs.textDecorationColor || cs.color }; })()`);
+        check(hover.hover && /underline/.test(hover.deco), `${where}: hover underlines the line (${JSON.stringify(hover)})`);
+        await shotOf('#run-detail .rd-run-agents', `agents-line-hover-${theme}.png`);
+        await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+        // The keyboard's way in (a script focus keeps the pointer mode, which hides rings by design): Shift+Tab off the
+        // link, then Tab back onto it.
+        await ev(`document.querySelector('#run-detail a.run-agents-now').focus();0`);
+        await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 });
+        await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 });
+        await pressKey('Tab', 'Tab', 9);
+        await sleep(250);
+        check(await ev(`document.activeElement === document.querySelector('#run-detail a.run-agents-now')`), `${where}: Tab reaches the line`);
+        const focus = await ev(`(() => { const a = document.querySelector('#run-detail a.run-agents-now'); const cs = getComputedStyle(a); return { fv: a.matches(':focus-visible'), deco: cs.textDecorationLine, outline: cs.outlineStyle }; })()`);
+        check(focus.fv && /underline/.test(focus.deco) && focus.outline !== 'none', `${where}: focus-visible underlines the line and draws the ring (${JSON.stringify(focus)})`);
+        await shotOf('#run-detail .rd-run-agents', `agents-line-focus-${theme}.png`);
+      }
+      await ev(OPEN_TAB('#run-detail'));
+      await waitFor(`(() => { const s = document.querySelector('#run-detail .rd-sec[data-sec="agents"]'); return !!s && !s.hidden && !!s.querySelector('.run-agents-sessions-title'); })()`, `${where}: the Agents tab`);
+      await sleep(400);
+      const t = await ev(AGENTS_READ('#run-detail'));
+      results.rows.push({ where: `${where}, Agents tab`, t });
+      check(!!t && t.tab && t.tab.active && t.rows >= 4, `${where}: the Agents tab is open with the role rows (${t && t.rows})`);
+      check(!!t && t.title && t.sessions, `${where}: "Sub-agents" and the sessions show at Expert`);
+      check(!!t && t.tab && t.tab.badge === '2', `${where}: the tab's count shows at Expert (${t && t.tab && t.tab.badge})`);
+      await shotOf('#run-detail .rd-sec[data-sec="agents"]', `agents-tab-${theme}-${width}.png`);
+      await besideDev(`agents-tab-${theme}-${width}.png`, theme);
+      // The run side panel: the same line, linking to the run page's Agents tab.
+      await metrics(width);
+      const pwhere = `agents-tab side panel, ${theme}, ${width}px`;
+      const root = '[data-chat-panel] .crp-host > .rd';
+      await go(`#chat/new/run/${runId}/overview`, theme);
+      await waitFor(`!!document.querySelector(${JSON.stringify(`${root} a.run-agents-now`)})`, `${pwhere}: the line`);
+      await skipWelcome(); await sleep(500);
+      judgeLine(pwhere, await ev(AGENTS_READ(root)), LINE, runId);
+      await shotOf(root, `agents-tab-panel-${theme}-${width}.png`);
+      await besideDev(`agents-tab-panel-${theme}-${width}.png`, theme);
+    }
+  }
+  // 2. Simple, after Expert: the tab is reachable, with the role rows; no "Sub-agents", sessions or count.
+  await setLevel('simple');
+  for (const theme of THEMES) {
+    for (const width of [WIDE, SIDE_NARROW]) {
+      await metrics(width);
+      const where = `agents-tab Simple run page, ${theme}, ${width}px`;
+      await go(`#running/${runId}`, theme);
+      await waitFor(`!!document.querySelector('#run-detail a.run-agents-now')`, `${where}: the line`);
+      await skipWelcome(); await sleep(500);
+      const m = await ev(AGENTS_READ('#run-detail'));
+      judgeLine(where, m, LINE, runId);
+      check(!!m && m.tab && !m.tab.hidden && m.tab.level === 'simple' && (m.tab.onBar || m.tab.folded), `${where}: the Agents tab is on the bar or in its More menu (${JSON.stringify(m && m.tab)})`);
+      check(!!m && !!m.bar && m.bar.sw <= m.bar.cw, `${where}: the tab bar has no sideways scroll`);
+      await ev(OPEN_TAB('#run-detail'));
+      await waitFor(`(() => { const s = document.querySelector('#run-detail .rd-sec[data-sec="agents"]'); return !!s && !s.hidden && !!s.querySelector('.run-agents'); })()`, `${where}: the Agents tab`);
+      await sleep(400);
+      const t = await ev(AGENTS_READ('#run-detail'));
+      results.rows.push({ where: `${where}, Agents tab`, t });
+      check(!!t && t.rows >= 4, `${where}: the role rows show at Simple (${t && t.rows})`);
+      check(!!t && !t.title && !t.sessions, `${where}: no "Sub-agents" and no sessions at Simple`);
+      check(!!t && t.tab && t.tab.badge == null, `${where}: no count on the tab at Simple (${t && t.tab && t.tab.badge})`);
+      await shotOf('#run-detail .rd-sec[data-sec="agents"]', `agents-tab-simple-${theme}-${width}.png`);
+    }
+  }
+  await setLevel('expert');
+  // 3. Four code reviewers at once, at 360px: the first role name whole, the detail cut first, the whole name in the title.
+  const four = seed('agents-four');
+  const fourId = `run-${four.pipelineOf(9)}`;
+  for (const theme of THEMES) {
+    await metrics(SIDE_NARROW);
+    const where = `agents-four run page, ${theme}, ${SIDE_NARROW}px`;
+    await go(`#running/${fourId}`, theme);
+    await waitFor(`!!document.querySelector('#run-detail a.run-agents-now')`, `${where}: the line`);
+    await skipWelcome(); await sleep(500);
+    const m = await ev(AGENTS_READ('#run-detail'));
+    judgeLine(where, m, FOUR, fourId);
+    check(!!m && !!m.line && m.line.tailSw <= m.line.tailCw, `${where}: the .run-work-tail is not cut (${m && m.line && `${m.line.tailSw} > ${m.line.tailCw}`})`);
+    check(!!m && !!m.line && m.line.title.includes('Correctness reviewer and 3 more') && m.line.aria.includes('Correctness reviewer and 3 more'),
+      `${where}: the title and accessible name carry "Correctness reviewer and 3 more"`);
+    await shotOf('#run-detail .rd-run-agents', `agents-four-${theme}-360.png`);
+  }
+  for (const [file, theme] of devPairs) await drawDevPair(file, theme);
+  await metrics(WIDE);
 }
 
 // Slice 16 (R-qa-5): each ask and failed row word's colour, the computed --bg and their ratio.

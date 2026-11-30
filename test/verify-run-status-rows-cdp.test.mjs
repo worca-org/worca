@@ -335,3 +335,25 @@ test('s8: it reads the held bar\'s fill transition and the receipt panel\'s wash
   assert.match(s, /data-held|dataset\.held/);
   assert.match(s, /data-still|dataset\.still/);
 });
+
+// ── Slice 10 (R-ux-2, I1-I6): a flag-started run's Agents tab and the one linking line ──────────────────────────────
+test('s10: it adds the agents-tab surface, skips the world loop for it, and shoots light and dark at 1280px and 360px', () => {
+  const s = src();
+  assert.match(s, /SURFACE === ['"]agents-tab['"]/, 'the agents-tab surface');
+  assert.match(s, /WORLDS = [^\n]*SURFACE !== 'agents-tab'/, 'excluded from the default world loop');
+  assert.match(s, /agents-tab-\$\{[A-Za-z.]+\}-\$\{[A-Za-z.]+\}\.png/, 'shots named agents-tab-{theme}-{width}.png');
+  assert.match(s, /THEMES = \['light', 'dark'\]/);
+  assert.match(s, /\b1280\b/);
+  assert.match(s, /\b360\b/);
+  assert.match(s.slice(0, s.indexOf('\nimport ')), /agents-tab/, 'the header comment names the surface');
+});
+
+test('s10: it judges the line, the tab at Simple and Expert, the side panel, the underline and the four-reviewer line', () => {
+  // Each needle is new with this surface: none is satisfied by an earlier surface's code.
+  const s = src();
+  for (const part of ['Review · fixing 1 finding · Correctness reviewer', 'run-agents-now', 'Sub-agents', 'and 3 more', 'run-work-tail', '/overview']) {
+    assert.ok(s.includes(part), part);
+  }
+  assert.match(s, /uiLevel[^\n]*simple|setLevel\([^)]*simple|['"]simple['"]/, 'a Simple walk of the tab');
+  assert.match(s, /textDecoration|text-decoration/, 'the underline is read on hover and focus');
+});

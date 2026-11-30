@@ -801,3 +801,8 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .run-work-line > .run-work-detail{flex:0 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
 .run-work-line > .run-work-tail{flex:0 100 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
 .run-work-line > .run-work-lead.is-title{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
+/* Shaper small runs slice 10 (D15): the Overview's one "who is working now" line, a link to the run's Agents tab. One
+   line (the split work line above cuts the detail first), in the design system's link colour. */
+a.run-agents-now{display:flex;max-width:100%;color:var(--blue-ink-strong);text-decoration:none;font-size:var(--fs-body);line-height:var(--lh-body);}
+a.run-agents-now:hover{text-decoration:underline;}
+a.run-agents-now:focus-visible{text-decoration:underline;outline:2px solid var(--ink);outline-offset:2px;border-radius:var(--r-xs);}

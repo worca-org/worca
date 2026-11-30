@@ -396,10 +396,10 @@ import { createActivityMenu } from './activity-menu.mjs';
 import { createAwayScreensaver } from './away-screensaver.mjs';
 import { registerAskRenderer, askRendererFor, askKindOf } from './ask/registry.mjs';
 import { activeAgents, snapshotFromState } from './ask-run-card.mjs';
-import { mountRunAgents } from './shape/run-agents.mjs';
+import { mountRunAgents, mountAgentsNow, mountAgentsTab, markAgentsTab, subAgentsSig } from './shape/run-agents.mjs';
 import { mountRunFacts } from './shape/run-facts.mjs';
 import { mountRunStopHome, runStopHomeModel } from './shape/run-stop-home.mjs';
-import { runAgentRows, memberShortWord, runWorking } from '../../src/shared/shape/run-agents.mjs';
+import { runAgentRows, memberShortWord, runWorking, runAgentsNow } from '../../src/shared/shape/run-agents.mjs';
 import { memberStatusOf, resumeAfterOf, resumeLabel, resumeNote } from '../../src/shared/shape/run-status.mjs';
 import { plainRunNames } from '../../src/shared/shape/stop-description.mjs';
 import { fixCauseText } from '../../src/shared/shape/verifier.mjs';
@@ -30063,6 +30063,10 @@ function detailTabsOf(screen) {
 //               The screen's state `relayout()` recomputes this after a level, git,
 //               visibility or size change (a ResizeObserver on the bar and its buttons,
 //               released by `dispose()`); without `overflow` it does nothing.
+/** A tab's count as its More row's hint: none when the count is tagged above the interface level (slice 10, I6). */
+function menuHintOf(badge) {
+  return badge && levelAtLeast(badge.dataset.minLevel || 'simple') ? badge.textContent : undefined;
+}
 function initDetailTabs(screen, tabs, ctx, opts) {
   const {
     tabsSel, secsSel, tabClass, secClass, badgeClass, idPrefix,
@@ -30158,7 +30162,7 @@ function initDetailTabs(screen, tabs, ctx, opts) {
       // Read at open time: the shown candidates, their live badge counts and the open one.
       state.menu = toggleMenu({ doc: document, anchor: more, align: 'end', label: 'More tabs',
         items: [...cells].filter(([k, c]) => inBar(k) && c.btn.hasAttribute('data-overflow')).map(([, { tab, btn }]) => ({
-          label: tab.label, icon: tab.menuIcon, hint: btn.querySelector(`.${badgeClass}`)?.textContent,
+          label: tab.label, icon: tab.menuIcon, hint: menuHintOf(btn.querySelector(`.${badgeClass}`)),
           checked: btn.classList.contains('active'),
           onSelect: () => { btn.click(); btn.focus({ preventScroll: true }); },
         })) });
@@ -30168,7 +30172,7 @@ function initDetailTabs(screen, tabs, ctx, opts) {
   detailTabState.set(screen, state);
   let observer = null;
   let cancelFrame = null;
-  // A tab the interface mode and git show; `inBar` also drops one its page hid while open (the merged Agents place).
+  // A tab the interface mode and git show; `inBar` also drops one its page hid while open.
   function showsTab(k) { return cells.has(k) && levelAtLeast(cells.get(k).tab.level || 'simple') && (gitOn() || !cells.get(k).tab.needsGit); }
   function inBar(k) { return showsTab(k) && !cells.get(k).btn.hidden; }
   // Which tabs go under More at the bar's width now. A folded tab is display:none and has no width, so a measured bar
@@ -30338,9 +30342,22 @@ const HD_TABS = [
   { key: 'sessions', label: 'Sessions', menuIcon: 'terminal', level: 'advanced', badge: (d) => sessionsBadge(d.state), visible: (d) => sessionsTabVisible(d.state), build: (...a) => buildHdSessions(...a) },
   { key: 'agents', label: 'Agents', menuIcon: 'agent', level: 'expert',
     badge: (d) => ((Array.isArray(d.state.subAgents) && d.state.subAgents.length) ? String(d.state.subAgents.length) : null),
-    // Shaper small runs D2 (D11): with the flag on, a Care run's Agents live in the Overview's one Agents place.
-    visible: (d) => !hdAgentsMerged(d.state), build: (...a) => buildHdAgents(...a) },
+    visible: () => true, build: (...a) => buildHdAgentsTab(...a) },
 ];
+
+/** Slice 10 (D5): a flag-started saved run's Agents tab holds its role rows, then dev's sub-agent body at Expert; the
+ *  rows' stored detail paints once the run's /slice answer is in. Every other run: dev's body. */
+function buildHdAgentsTab(sec, record, data) {
+  if (!hdAgentsMerged(data.state)) { buildHdAgents(sec, record, data); return; }
+  const st = data.state;
+  const paint = (info) => {
+    if (!sec.isConnected) return;
+    mountAgentsTab(sec, snapshotFromState(st), { stored: info && info.stored, working: !!groupHomeOf(record && record.id)?.row?.smallRuns,
+      sessions: (el) => buildHdAgents(el, record, data), sessionsSig: 'saved' });
+  };
+  const pid = (record && record.id) || st.id || '';
+  paint(pid ? sliceInfoFor(pid, paint) : null);
+}
 
 function initHdTabs(screen, record, data) {
   // HD_TABS carries no `icon` key (the old initHdTabs injected HD_TAB_ICONS[key]
@@ -30349,7 +30366,8 @@ function initHdTabs(screen, record, data) {
   const ch = hdChangesOf(record, data); const fm = hdFolderMembers(record, data);
   const ctx = (ch && data && data.changes !== ch) || fm.length ? { ...data, ...(ch ? { changes: ch } : {}), folderMembers: fm } : data;
   const noProject = isNoProjectRun({ ...hdCurrentRecord(record), state: data && data.state });
-  initDetailTabs(screen, HD_TABS.map((t) => ({ ...t, icon: t.key === 'workflow' ? RD_WORKFLOW_ICON : HD_TAB_ICONS[t.key], ...(t.key === 'artifacts' && noProject ? { level: 'simple' } : {}) })), ctx, {
+  const merged = hdAgentsMerged(data && data.state);   // slice 10 (D2): a flag-started run's Agents tab shows at every level
+  initDetailTabs(screen, HD_TABS.map((t) => ({ ...t, icon: t.key === 'workflow' ? RD_WORKFLOW_ICON : HD_TAB_ICONS[t.key], ...((t.key === 'artifacts' && noProject) || (t.key === 'agents' && merged) ? { level: 'simple' } : {}) })), ctx, {
     initial: () => (noProject ? 'artifacts' : null),
     tabsSel: '.hd-tabs', secsSel: '.hd-sections',
     tabClass: 'hd-tab', secClass: 'hd-sec', badgeClass: 'hd-tab-badge',
@@ -30365,6 +30383,7 @@ function initHdTabs(screen, record, data) {
     // the Running page.
     buildArgs: () => [hdCurrentRecord(record), data],
   });
+  markAgentsTab(screen, { merged, tabSel: '.hd-tab[data-sec="agents"]', badgeSel: '.hd-tab-badge' });   // slice 10 (I6)
 }
 
 // Legacy (v1) manifests name their nodes by uiPhase, but the lines those runs
@@ -31994,9 +32013,10 @@ function buildHdOverview(sec, record, data) {
   }
 }
 
-/** Shaper small runs D2 (D12, D16): the saved Overview's run facts and its one Agents place. With the flag on, a Care run
- *  gets C2's `.rd-run-agents` box (dev's saved page has none) holding dev's sub-agent body at Expert, in place of the
- *  Agents tab (HD_TABS); the facts host is made only once a /slice answer carries `owns`. Flag off: nothing. */
+/** Shaper small runs D2 (D12, D16): the saved Overview's run facts and its Agents place. With the flag on, a Care run
+ *  gets C2's `.rd-run-agents` box (dev's saved page has none), empty and hidden (slice 10, D14): its agents are on the
+ *  Agents tab and a saved run has no working agent. The facts host is made only once a /slice answer carries `owns`.
+ *  Flag off: nothing. */
 function hdRunPlaces(wrap, record, data) {
   if (!flagOn('shaperSmallRuns')) return;
   const st = data.state || {};
@@ -32004,19 +32024,9 @@ function hdRunPlaces(wrap, record, data) {
   if (hdAgentsMerged(st)) {
     agents = document.createElement('div');
     agents.className = 'rd-run-agents';
+    agents.hidden = true;
     wrap.appendChild(agents);
   }
-  const paintAgents = (info) => {
-    if (!agents) return;
-    agents.hidden = !mountRunAgents(agents, snapshotFromState(st), { stored: info && info.stored, working: hdAgentsMerged(st) && !!groupHomeOf(record && record.id)?.row?.smallRuns });
-    let sub = agents.querySelector(':scope > .rd-run-subagents');
-    if (!sub) {
-      sub = tagLevel(document.createElement('div'), 'expert');
-      sub.className = 'rd-run-subagents';
-      buildHdAgents(sub, record, data);
-    }
-    agents.append(sub);   // under the rows
-  };
   let facts = null;
   const stopHome = document.createElement('div');
   const paintFacts = (info) => {
@@ -32030,13 +32040,12 @@ function hdRunPlaces(wrap, record, data) {
       mountRunStopHome(stopHome, runStopHomeModel(info, { plain: stopLead.plain() }));   // run 10 (D6)
       mountRunFacts(facts, info);
     }
-    paintAgents(info);
   };
   const pid = (record && record.id) || st.id || '';
   paintFacts(pid ? sliceInfoFor(pid, paintFacts) : null);
 }
 
-/** D11: with the flag on, a saved Care run's one Agents place is the Overview's `.rd-run-agents`. */
+/** Slice 10 (D1): a flag-started saved run (the flag on, a Care plan): its Agents tab shows at every level. */
 function hdAgentsMerged(st) {
   return flagOn('shaperSmallRuns') && !!(st && st.stepper && typeof st.stepper === 'object' && st.stepper.careRun);
 }
@@ -32479,7 +32488,10 @@ const RD_TABS = [
 // No `initial`: the engine opens the first tab the interface level shows (Overview).
 function initRdTabs(screen, r) {
   const noProject = isNoProjectRun(r);
-  initDetailTabs(screen, noProject ? RD_TABS.map((t) => (t.key === 'artifacts' ? { ...t, level: 'simple' } : t)) : RD_TABS, rdCtx(r), {
+  const merged = rdAgentsMerged(r);   // slice 10 (D2): a flag-started run's Agents tab shows at every level
+  const tabs = noProject || merged
+    ? RD_TABS.map((t) => ((t.key === 'artifacts' && noProject) || (t.key === 'agents' && merged) ? { ...t, level: 'simple' } : t)) : RD_TABS;
+  initDetailTabs(screen, tabs, rdCtx(r), {
     initial: () => (noProject ? 'artifacts' : null),
     tabsSel: '.rd-tabs',
     secsSel: '.rd-sections',
@@ -32975,9 +32987,11 @@ function buildRdQa(sec, ctx) {
 function ensureRdTabs(screen, r) {
   if (!screen || !r) return;
   const mode = workModeOf(r);
-  const sig = `${mode}|${rdFolderMembers(r).map((m) => m.memberKey).join(',')}${sessionsTabVisible(r) ? '|sessions' : ''}`;   // P5: Folder members learned later rebuild the tabs; so does a session (its manifest can come after the first paint)
+  const merged = rdAgentsMerged(r);
+  const sig = `${mode}|${rdFolderMembers(r).map((m) => m.memberKey).join(',')}${sessionsTabVisible(r) ? '|sessions' : ''}${merged ? '|agents-every-level' : ''}`;   // P5: Folder members learned later rebuild the tabs; so does a session (its manifest can come after the first paint); slice 10 (D3): so does a late careRun
   const built = !!screen.querySelector('.rd-tab');
   if (built && screen.dataset.tabsMode === sig) return;
+  const focusedTab = merged && built ? document.activeElement?.closest?.('.rd-tab')?.dataset.sec || '' : '';
   if (built) {
     const open = screen.querySelector('.rd-tab.active');
     if (open && !screen.dataset.wantTab && mode !== 'none') screen.dataset.wantTab = open.dataset.sec;   // P3: a run found to have no project opens on its Artifacts   // the existing hand-off below reopens it when the new set has it
@@ -32991,7 +33005,10 @@ function ensureRdTabs(screen, r) {
     const tabs = detailTabsOf(screen);
     if (tabs && tabs.cells.has(want) && levelAtLeast(tabs.cells.get(want).tab.level || 'simple') && (gitOn() || !tabs.cells.get(want).tab.needsGit)) tabs.activate(want);
   }
-  rdSyncAgentsPlace(screen, rdCtx(r));   // D2 (D11): a rebuilt bar keeps the one Agents place
+  // Slice 10 (D3): the rebuilt bar keeps the focus on the tab that had it.
+  const refocus = focusedTab && screen.querySelector(`.rd-tab[data-sec="${focusedTab}"]`);
+  if (refocus && levelAtLeast(refocus.dataset.minLevel || 'simple')) refocus.focus({ preventScroll: true });
+  markAgentsTab(screen, { merged, tabSel: '.rd-tab[data-sec="agents"]', badgeSel: '.rd-tab-badge' });   // slice 10 (I6)
 }
 
 // ── Live log tab ────────────────────────────────────────────────────────────
@@ -33558,12 +33575,21 @@ function buildRdOverview(sec, ctx) {
   };
   let last = ctx;
   let doneSig = null;
-  let subSig = null;
   const repaint = () => { if (sec.isConnected) paint(last); };
   const paintAgents = (run, info) => {
     const snap = run && run.stepper && run.stepper.careRun ? snapshotFromState(run) : null;
     const full = snap ? { ...snap, pendingQuestion: run.pendingQuestion || null } : null;
-    agents.hidden = !mountRunAgents(agents, full, { stored: info && info.stored, working: hdAgentsMerged(run) && !!groupHomeOf(run && run.pipelineId)?.row?.smallRuns });
+    if (rdAgentsMerged(run)) {
+      // Slice 10 (D11): a flag-started run's agents are on its Agents tab; the Overview names who works now and links there.
+      agents.querySelector(':scope > .run-agents')?.remove();
+      agents.querySelector(':scope > .rd-run-subagents')?.remove();
+      const inPanel = runDetailState.host === 'panel';
+      mountAgentsNow(agents, rdWorkingWords(run) && runAgentsNow(full, { form: stopLead.plain() ? 'plain' : 'technical', index: info?.index ?? null, title: info?.sliceTitle || '' }), {
+        href: '#' + rdHash(run.runId, 'details', 'agents'), onOpen: inPanel ? null : () => openDetailsTab(rdCtx(run), 'agents') });
+    } else {
+      agents.querySelector(':scope > .run-agents-now')?.remove();
+      agents.hidden = !mountRunAgents(agents, full, { stored: info && info.stored, working: hdAgentsMerged(run) && !!groupHomeOf(run && run.pipelineId)?.row?.smallRuns });
+    }
     // D16: a finished agent changes what the stored facts say: drop the cached answer and ask again, once per change.
     // The emptied entry is momentary, as the shape-feature frame's SLICE_INFO.clear() already makes it.
     const sig = full ? runAgentRows(full).filter((r) => r.word === 'done').map((r) => r.key).join(',') : null;
@@ -33572,13 +33598,6 @@ function buildRdOverview(sec, ctx) {
       sliceInfoFor(run.pipelineId, repaint);
     }
     doneSig = sig;
-    // D11: the one Agents place holds dev's sub-agent groups at Expert, repainted only when they change.
-    let sub = agents.querySelector(':scope > .rd-run-subagents');
-    if (!rdAgentsMerged(run) || agents.hidden) { if (sub) sub.remove(); subSig = null; return; }
-    if (!sub) { sub = tagLevel(document.createElement('div'), 'expert'); sub.className = 'rd-run-subagents'; subSig = null; }
-    agents.append(sub);   // after the rows
-    const sig2 = (Array.isArray(run.subAgents) ? run.subAgents : []).map((a) => `${a && a.id}:${a && a.status}`).join(',');
-    if (sig2 !== subSig) { subSig = sig2; rdAgentsBody(sub, run); }
   };
   const paint = (c) => {
     last = c;
@@ -33594,25 +33613,16 @@ function buildRdOverview(sec, ctx) {
   sec.__update = paint;
 }
 
-/** Shaper small runs D2 (D11): with the flag on, a Care run's one Agents place is the Overview's `.rd-run-agents`. */
+/** Shaper small runs D2 (D11), slice 10 (D1): a flag-started run (the flag on, a Care plan): its Agents tab shows at
+ *  every level and its Overview has the one "who is working now" line. */
 function rdAgentsMerged(run) {
   return flagOn('shaperSmallRuns') && !!(run && run.stepper && typeof run.stepper === 'object' && run.stepper.careRun);
 }
-
-/** D11: initDetailTabs filters `visible` once, at build, and `careRun` can arrive later: each frame hides the Agents tab
- *  and its section once the condition holds. An open Agents tab gives way to Overview, and its focus with it. */
-function rdSyncAgentsPlace(screen, ctx) {
-  if (!screen || !rdAgentsMerged(ctx && ctx.run)) return;
-  const btn = screen.querySelector('.rd-tab[data-sec="agents"]');
-  if (!btn) return;
-  const ov = screen.querySelector('.rd-tab[data-sec="overview"]');
-  const hadFocus = document.activeElement === btn;
-  if (btn.classList.contains('active') && ov) ov.click();
-  btn.hidden = true;
-  detailTabsOf(screen)?.relayout();                    // one candidate fewer for More
-  const sec = screen.querySelector('.rd-sec[data-sec="agents"]');
-  if (sec) sec.hidden = true;
-  if (hadFocus && ov) ov.focus();
+/** Slice 10 (D7): a flag-started run's working words ("fixing"), the words of its line; a run the Runs list knows in a
+ *  feature without small runs keeps today's (slice 7, G5). */
+function rdWorkingWords(run) {
+  const home = groupHomeOf(run && run.pipelineId);
+  return !home || !!(home.row && home.row.smallRuns);
 }
 
 // ── Agents tab ──────────────────────────────────────────────────────────────
@@ -33786,7 +33796,20 @@ function buildRdAgents(sec, ctx) {
   // A handful of cards with a handful of rows — a full rebuild is cheaper than
   // reconciling, and the section itself does not scroll (the screen does), so
   // nothing is lost by replacing it wholesale on every live frame.
-  const paint = (c) => rdAgentsBody(sec, c.run);
+  // Slice 10 (D5): a flag-started run's tab holds its role rows first, then its sub-agents at Expert.
+  let last = ctx;
+  let merged = null;
+  const paint = (c) => {
+    last = c;
+    const run = c.run;
+    const on = rdAgentsMerged(run);
+    if (on !== merged) { merged = on; sec.replaceChildren(); }
+    if (!on) { rdAgentsBody(sec, run); return; }
+    const info = run.pipelineId ? sliceInfoFor(run.pipelineId, () => { if (sec.isConnected && !sec.hidden) paint(last); }) : null;
+    mountAgentsTab(sec, { ...snapshotFromState(run), pendingQuestion: run.pendingQuestion || null }, {
+      stored: info && info.stored, working: rdWorkingWords(run),
+      sessions: (el) => rdAgentsBody(el, run), sessionsSig: subAgentsSig(run) });
+  };
   paint(ctx);
   sec.__update = paint;
 }
@@ -33847,7 +33870,7 @@ function rdUpdateSections(r) {
     if (typeof sec.__update === 'function') sec.__update(ctx);
   }
   rdPaintTabBadges(screen, ctx);
-  rdSyncAgentsPlace(screen, ctx);
+  markAgentsTab(screen, { merged: rdAgentsMerged(r), tabSel: '.rd-tab[data-sec="agents"]', badgeSel: '.rd-tab-badge' });   // slice 10 (I6): a fresh badge too
   paintActionsHeaders();   // the pill needs the run's pipeline id, which arrives with state frames
 }
 
@@ -38633,7 +38656,6 @@ function setRdMode(screen, mode, tab = '', { focus = true } = {}) {
     // The graph laid out while its section sat in a hidden subtree measured 0px wide;
     // repaint it now that it is visible.
     const r = rdOpenRun();
-    if (r) rdSyncAgentsPlace(screen, rdCtx(r));   // D2 (D11): a deep link to the merged Agents tab lands on Overview
     if (r && changed) paintRdGraph(screen, r);
   }
   if (changed && el.runDetail) el.runDetail.scrollTop = 0;

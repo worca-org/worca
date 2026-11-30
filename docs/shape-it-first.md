@@ -1034,8 +1034,11 @@ A feature started without a chat has no feature card, so both texts say to answe
   read from the feature's own Verifier state: "Verifier" and its word, with the Verifier mark (a shield in the state's
   colour) where the run rows have their dot. It is never counted in the runs done, it is not drawn while the table is
   narrowed to a role, and the Runs list's check rows carry the same mark on no ground of their own.
-- **The run panel and the Expert run page**: what the run owns, what it starts from, and one Agents place. With the flag
-  off, the Agents tab and Overview stay as today. The facts add **Waits for** (left out when the run waits for nothing)
+- **The run panel and the Expert run page**: what the run owns and what it starts from. A run started with the flag has
+  its agents on the run page's Agents tab at every level: the Effort's roles first, then its sessions under "Sub-agents"
+  (Expert only); the tab's count shows at Expert only. Its Overview and the run panel show one line naming who works now
+  ("Review · fixing 1 finding · Correctness reviewer"), which links to the Agents tab, and nothing while no agent works
+  (a saved run never shows it). With the flag off, the Agents tab and Overview stay as today. The facts add **Waits for** (left out when the run waits for nothing)
   and **Needed by** (`nothing` when no run builds on it). These facts show on a started run's page only: a run that has
   not started has no run page, and its row opens the feature page, where the row's word names the runs it still waits
   for and pointing at the row puts a dashed bar on the runs that build on it. A stopped run's page names the stop and

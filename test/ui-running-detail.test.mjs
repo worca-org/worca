@@ -2503,40 +2503,89 @@ async function openCareRun({ flag = true, slice = D2_SLICE, careRun = D2_CARE, r
   return ctx;
 }
 
-test('D2 (D11): flag on, a Care run at Expert: the Agents tab is hidden, one visible .rd-run-agents with an expert .rd-run-subagents of dev\'s groups', async () => {
+const D2_FRAME = () => ({ type: 'state', runId: R1, id: P1, status: 'running', stepper: d2Manifest(D2_CARE), steps: d2Steps(),
+  active: [{ nodeId: 'n_tests', executionId: 'x:n_tests:1' }], subAgents: SUBS() });
+const d2OpenTab = async (window, key) => {
+  click(window, tabOf(window, key));
+  await settle(window, 4);
+};
+
+// Slice 10 (R-ux-2, I7): a flag-started run's agents are on the Agents tab, at every level; the Overview keeps one line.
+test('slice 10 (I2): flag on, a Care run at Expert: the Agents tab shows (level simple) with the role rows, an expert "Sub-agents" title and dev\'s groups; the Overview holds the line, no rows', async () => {
   const ctx = await openCareRun();
   const { window } = ctx;
-  assert.equal(tabOf(window, 'agents').hidden, true);
-  assert.equal(visibleAgentsPlaces(window), 1);
-  const sub = window.document.querySelector('#run-detail .rd-run-agents > .rd-run-subagents');
-  assert.ok(sub, 'dev\'s sub-agent detail is reachable');
+  const d = window.document;
+  const tab = tabOf(window, 'agents');
+  assert.equal(tab.hidden, false);
+  assert.equal(tab.dataset.minLevel, 'simple');
+  assert.equal(d.querySelector('#run-detail .rd-run-agents .run-agents'), null, 'no role rows on the Overview');
+  assert.equal(d.querySelector('#run-detail .rd-run-agents .rd-run-subagents'), null, 'no sessions on the Overview');
+  assert.deepEqual([...d.querySelectorAll('#run-detail .rd-run-agents:not([hidden]) a.run-agents-now')].map((a) => a.textContent),
+    ['Build · writing tests · Test writer']);
+  await d2OpenTab(window, 'agents');
+  assert.ok(tabOf(window, 'agents').classList.contains('active'));
+  const sec = secOf(window, 'agents');
+  const rows = sec.querySelector('.run-agents');
+  assert.ok(rows, 'the role rows');
+  const title = rows.nextElementSibling;
+  assert.ok(title?.matches('h3.shape-cl-title.run-agents-sessions-title'), 'then the short label');
+  assert.equal(title.textContent, 'Sub-agents');
+  assert.equal(title.dataset.minLevel, 'expert');
+  const sub = title.nextElementSibling;
+  assert.ok(sub?.classList.contains('rd-run-subagents'), 'then dev\'s sub-agent detail');
   assert.equal(sub.dataset.minLevel, 'expert');
   assert.ok(sub.querySelector('.rd-ag-group'), 'dev\'s own groups');
-  assert.equal(sub.previousElementSibling.classList.contains('run-agents'), true, 'under the rows');
+  for (const sel of ['.run-agents', '.rd-run-subagents']) assert.equal(d.querySelectorAll(`#run-detail ${sel}`).length, 1, sel);
 });
 
-test('D2 (D11): a frame without careRun (no manifest yet), then one with it: 1 Agents place; an active, focused Agents tab hands over to Overview', async () => {
-  const ctx = await openCareRun({ careRun: null, route: `running/${R1}/details/agents` });
-  const { window } = ctx;
-  assert.equal(visibleAgentsPlaces(window), 1, 'no careRun: dev\'s tab, no box');
-  assert.ok(tabOf(window, 'agents').classList.contains('active'));
-  tabOf(window, 'agents').focus();
-  frame(ctx, { type: 'state', runId: R1, id: P1, status: 'running', stepper: d2Manifest(D2_CARE), steps: d2Steps(),
-    active: [{ nodeId: 'n_tests', executionId: 'x:n_tests:1' }], subAgents: SUBS() });
-  await settle(window, 8);
-  assert.equal(tabOf(window, 'agents').hidden, true);
-  assert.ok(tabOf(window, 'overview').classList.contains('active'));
-  assert.equal(window.document.activeElement, tabOf(window, 'overview'));
-  assert.equal(visibleAgentsPlaces(window), 1);
-});
-
-test('D2 (D11): #running/ID/details/agents with the flag on lands on a visible Overview (active tab overview)', async () => {
+test('slice 10 (D5): a frame that only finishes or adds an agent step (same sub-agents) repaints the tab\'s sub-agent groups', async () => {
   const ctx = await openCareRun({ route: `running/${R1}/details/agents` });
   const { window } = ctx;
+  const head = (node) => [...secOf(window, 'agents').querySelectorAll('.rd-run-subagents .rd-ag-head')]
+    .find((h) => h.querySelector('b').textContent.startsWith(node))?.querySelector('.subs-stat')?.textContent;
+  assert.equal(head('testWriter'), 'running');
+  frame(ctx, { ...D2_FRAME(), steps: d2Steps(['n_clarify', 'n_plan', 'n_roles', 'n_refine', 'n_tests'], 'n_impl'),
+    active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }] });
+  await settle(window, 4);
+  assert.equal(head('testWriter'), 'done', 'the finished step\'s group');
+  assert.equal(head('implementer'), 'running', 'the new step\'s group');
+});
+
+test('slice 10 (D3): a frame without careRun (no manifest yet), then one with it: the bar is rebuilt once at the new level and the open, focused Agents tab is kept', async () => {
+  const ctx = await openCareRun({ careRun: null, route: `running/${R1}/details/agents` });
+  const { window } = ctx;
+  const dev = tabOf(window, 'agents');
+  assert.ok(dev.classList.contains('active'), 'no careRun: dev\'s tab');
+  assert.equal(dev.dataset.minLevel, 'expert');
+  assert.equal(window.document.querySelector('#run-detail .run-agents-now'), null, 'and no line');
+  dev.focus();
+  frame(ctx, D2_FRAME());
+  await settle(window, 8);
+  const tab = tabOf(window, 'agents');
+  assert.equal(tab.hidden, false);
+  assert.equal(tab.dataset.minLevel, 'simple', 'rebuilt with the run\'s level');
+  assert.ok(tab.classList.contains('active'), 'the open tab is kept');
+  assert.equal(secOf(window, 'agents').hidden, false);
+  assert.ok(secOf(window, 'agents').querySelector('.run-agents'), 'the role rows are in it');
+  assert.equal(window.document.activeElement, tab, 'focus stays on the Agents tab, never <body>');
+  assert.equal(window.document.querySelectorAll('#run-detail .rd-tab[data-sec="agents"]').length, 1);
+  frame(ctx, D2_FRAME());
+  await settle(window, 8);
+  assert.equal(tabOf(window, 'agents'), tab, 'rebuilt once: the same tab button');
+  assert.ok(tab.classList.contains('active'));
+});
+
+test('slice 10 (D4): #running/ID/details/agents with the flag on opens the Agents tab, at Simple too', async () => {
+  const ctx = await openCareRun({ route: 'new' });
+  const { window } = ctx;
+  window.document.documentElement.dataset.level = 'simple';
+  go(window, `running/${R1}/details/agents`);
+  await settle(window, 8);
   const active = window.document.querySelector('#run-detail .rd-tab.active');
-  assert.equal(active.dataset.sec, 'overview');
-  assert.equal(secOf(window, 'overview').hidden, false);
-  assert.equal(secOf(window, 'agents').hidden, true);
+  assert.equal(active.dataset.sec, 'agents');
+  assert.equal(secOf(window, 'agents').hidden, false);
+  assert.equal(secOf(window, 'overview').hidden, true);
+  assert.ok(secOf(window, 'agents').querySelector('.run-agents .plan-check-row'), 'with the role rows');
 });
 
 test('D2 (D10, D16): the facts paint from /slice once each; a done-key change asks again exactly once, an identical frame never', async () => {
@@ -2549,8 +2598,10 @@ test('D2 (D10, D16): the facts paint from /slice once each; a done-key change as
   const ov = secOf(window, 'overview').closest('.rd') || d.querySelector('#run-detail');
   assert.equal((ov.textContent.match(/Starts from/g) || []).length, 1);
   for (const id of ['R-po-1', 'R-arch-10']) assert.equal([...ov.querySelectorAll('.plan-check-id')].filter((x) => x.textContent === id).length, 1, id);
-  const planner = [...d.querySelectorAll('#run-detail .run-agents .plan-check-row')].find((r) => r.querySelector('.plan-check-label').textContent === 'Planner');
-  assert.equal(planner.querySelector('.plan-check-detail').textContent, 'plan v2 · after the plan review');
+  await d2OpenTab(window, 'agents');   // slice 10: the rows, and their stored detail, are on the Agents tab
+  const planner = [...secOf(window, 'agents').querySelectorAll('.run-agents .plan-check-row')].find((r) => r.querySelector('.plan-check-label').textContent === 'Planner');
+  assert.equal(planner?.querySelector('.plan-check-detail').textContent, 'plan v2 · after the plan review');
+  await d2OpenTab(window, 'overview');   // the done-key refetch is the Overview's
   const before = sliceGets(ctx);
   frame(ctx, { type: 'state', runId: R1, id: P1, status: 'running', stepper: d2Manifest(D2_CARE), steps: d2Steps(),
     active: [{ nodeId: 'n_tests', executionId: 'x:n_tests:1' }], subAgents: SUBS() });

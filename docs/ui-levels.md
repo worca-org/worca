@@ -234,7 +234,7 @@ The **Auto** workflow option is available for both targets — a project and a w
 | Running-action pill in the header, sidebar Running actions rows (one tile on the rail) | all — shown only while a service runs |
 | Log filters (source, level, node, cycle) | E |
 | Graph node totals, fan and execution strips, Away mode chips and bands, loop badges | E |
-| Agents tab, worktree row, Auto proposal tunables table | E |
+| Agents tab (a run started with the Shaper's small runs flag: S), worktree row, Auto proposal tunables table | E |
 
 ### History
 

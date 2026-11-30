@@ -222,7 +222,9 @@ test('sensitivity: flag on for a marked run differs from the unmarked twin, live
   const careOn = await livePage(RUNS.care, true);
   differs(careOn, twin, 'live · care on vs twin on');
   const agentsTab = new JSDOM(careOn.tabs).window.document.querySelector('.rd-tab[data-sec="agents"]');
-  assert.ok(agentsTab && agentsTab.hidden, 'sensitivity · live · care on: the Agents tab is hidden (merged into the Overview\'s Care rows)');
+  assert.ok(agentsTab && !agentsTab.hidden && agentsTab.dataset.minLevel === 'simple'
+    && new JSDOM(careOn.agents).window.document.querySelector('.run-agents .plan-check-row'),
+  'sensitivity · live · care on: the Agents tab is shown at simple with the role rows');
   const ownsOn = await livePage(RUNS.owns, true);
   assert.notEqual(ownsOn.facts, null, 'sensitivity · live · owns on: the .rd-run-facts box is painted');
   differs(ownsOn.facts, twin.facts, 'live · owns on vs twin on (.rd-run-facts)');

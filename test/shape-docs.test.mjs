@@ -1419,3 +1419,21 @@ test('slice 8: a held answer says so: the new words, one receipt line, a still b
   assert.ok(says(/\bbar\b/i, /\bstill\b/i, /held|answer/i), 'a held run\'s bar stands still');
   assert.ok(says(/\bdone\b/i, /\blists?\b/i, /\bmark\b/i, /\btitle\b/i), 'a done row in a run list shows its mark and title');
 });
+
+// Shaper small runs slice 10 (R-ux-2, I1-I7): a flag-started run's agents sit on the Agents tab.
+test('slice 10: the run page bullet puts a flag-started run\'s agents on the Agents tab at every level, with one linking line elsewhere', () => {
+  const doc = flat(read('shape-it-first.md'));
+  assert.doesNotMatch(doc, /one Agents place/);
+  assert.doesNotMatch(doc, /Agents tab is hidden/i);
+  const bullet = smallPart('The four places').split(/ - \*\*/).find((b) => b.startsWith('The run panel and the Expert run page**')) || '';
+  assert.ok(bullet, 'the run panel and run page bullet');
+  assert.deepEqual(missing(bullet, ['Agents tab at every level', 'Sub-agents', 'Review · fixing 1 finding · Correctness reviewer',
+    /\bExpert\b[^.]*\bonly\b/, /\blinks?\b/i, /no agent[^.]*works?\b/i, 'the Agents tab and Overview stay as today']), []);
+});
+
+test('slice 10: ui-levels.md says the Agents tab is Simple for a run started with the Shaper\'s small runs flag', () => {
+  const row = read('ui-levels.md').split('\n').find((l) => l.startsWith('| Agents tab') && l.includes('worktree row')) || '';
+  assert.ok(row, 'the Running-page row of the Agents tab');
+  assert.match(row, /a run started with the Shaper['’]s small runs flag: S\b/);
+  assert.match(row, /\|\s*E\b/, 'every other run stays Expert');
+});

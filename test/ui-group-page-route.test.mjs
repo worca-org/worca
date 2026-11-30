@@ -2707,8 +2707,13 @@ async function workingApp(n, { marked = true, answerer = () => ({ lead: null }) 
     .find((i) => i.querySelector(':scope > a.runs-row')?.getAttribute('href') === `#running/${runId}`);
   return { ctx, doc, pid, runId, featureRow, memberRow, mount };
 }
-const agentWord = (doc, name) => [...doc.querySelectorAll('#run-detail .run-agents .plan-check-row')]
+/** A flag-started run's role rows are on its Agents tab (slice 10 of the small runs). */
+const agentWord = (doc, name) => [...doc.querySelectorAll('#run-detail .rd-sec[data-sec="agents"] .run-agents .plan-check-row')]
   .find((r) => r.querySelector('.plan-check-label').textContent === name)?.querySelector('.plan-check-detail').textContent;
+const openAgents = async (ctx) => {
+  ctx.window.document.querySelector('#run-detail .rd-tab[data-sec="agents"]').click();
+  await ctx.settle(4);
+};
 
 test('s7 the Runs list: the feature row reads "Run 2 · Review · fixing 1 finding", its member row beside the bar "fixing 1 finding"', async () => {
   const p = await workingApp(1);
@@ -2737,6 +2742,7 @@ test('s7 a marked run\'s page: the head reads Review and the fix, the Refine lin
   await p.ctx.settle(10);
   assert.equal(p.doc.querySelector('#run-detail .run-state-line')?.dataset.text, WF_LINE);
   assert.equal(p.doc.querySelector('#run-detail .run-role-refine')?.textContent, 'Fixing 1 finding from Correctness');
+  await openAgents(p.ctx);
   assert.equal(agentWord(p.doc, 'Implementer'), 'fixing');
 });
 
@@ -2744,6 +2750,7 @@ test('s7 flag on, an unmarked feature: the Agents rows read "building" and no su
   const p = await workingApp(4, { marked: false });
   p.ctx.go(`running/${p.runId}`);
   await p.ctx.settle(10);
+  await openAgents(p.ctx);   // the run has a Care plan and the flag is on: its rows are on the Agents tab
   assert.equal(agentWord(p.doc, 'Implementer'), 'building');
   assert.notEqual(p.doc.querySelector('#run-detail .run-state-line')?.dataset.text, WF_LINE);
   p.ctx.showRunning();

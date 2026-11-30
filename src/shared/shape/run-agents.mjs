@@ -172,6 +172,37 @@ export function runAgentRows(snap, { working = false } = {}) {
   });
 }
 
+/** Slice 10 (D9): the name a role row gives the person in the "who is working now" line. */
+function whoOf(name) {
+  if (name === 'Tests · the Implementer') return 'Implementer';
+  if (name.startsWith('Plan review · ')) return `${name.slice('Plan review · '.length)} plan reviewer`;
+  if (name.startsWith('Code review · ')) return `${name.slice('Code review · '.length)} reviewer`;
+  return name;
+}
+
+/**
+ * Shaper small runs slice 10 (D7-D10): who works now on a flag-started run, as one line: the working line (runWorking),
+ * then who. On a fix step it names the reviewers whose findings are fixed, in the words of their stage; otherwise the
+ * live rows. Several: the first, then " and {n} more". `tip` names the run (by number, or by title in plain wording).
+ * Null when no line shows (D8): no working description, a question waits, or no row is live. Never throws.
+ * @returns {{line: string, who: string, stageLabel: string, detail: string, tip: string}|null}
+ */
+export function runAgentsNow(snap, { form = 'technical', index = null, title = '' } = {}) {
+  if (!snap || typeof snap !== 'object' || snap.pendingQuestion) return null;
+  const work = runWorking(snap, { form, index, title });
+  if (!work) return null;
+  const live = runAgentRows(snap, { working: true }).filter((r) => r.mark === 'live');
+  if (!live.length) return null;
+  const run = snap.run && typeof snap.run === 'object' ? snap.run : null;
+  const fix = run ? fixingFacts(run, { stage: work.stage }) : null;
+  const names = work.detail.startsWith('fixing') && fix && fix.by.length
+    ? fix.by.map((label) => (work.stage === 'plan' ? `${label} plan reviewer` : `${label} reviewer`))
+    : live.map((r) => whoOf(r.name));
+  const unique = [...new Set(names)];
+  const who = unique.length > 1 ? `${unique[0]} and ${unique.length - 1} more` : unique[0];
+  return { line: `${work.line} · ${who}`, who, stageLabel: work.stageLabel, detail: work.detail, tip: `${work.featureLine} · ${who}` };
+}
+
 /**
  * Shaper small runs D2 (D13): a done Agents row's detail, from stored records only (`stored` is the `/slice` answer's
  * `{ planVersion, planReviewed, tests }`, core/shape/features.mjs storedAgentFacts). The Planner: `plan vN`, plus
