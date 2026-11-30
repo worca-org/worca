@@ -2,7 +2,7 @@
 name: new-stylesheet-hidden-pins
 description: Tests outside a feature's own list that a new ui/public stylesheet, icon or design-system doc edit trips; read before planning or reviewing CSS, an icon or a gu
 paths: ui/public/**/*.css, ui/public/parts.json, ui/public/icons.mjs, ui/public/shell/self-hosted.css, docs/design-system.md
-updated: 2026-11-30T12:21:16.874Z
+updated: 2026-11-30T13:39:18.670Z
 author: Denislav Prinov
 ---
 
@@ -27,4 +27,8 @@ the whole suite), name these files in the run list by hand.
   `transparent` and `color-mix()` are not literals.
 - `test/ui-functional-css.test.mjs` replays the `display` cascade so that the global `[hidden]` rule wins: no
   `display:…!important`, and no CSS nesting, which jsdom may not parse.
+  - To watch a new `ROWS` entry go red, the temporary rule needs two classes, e.g.
+    `.rl .rl-cells{display:flex !important}`. A one-class `!important` (0,1,0) never outranks the global
+    `[hidden]:not([hidden="until-found"])` (0,2,0, also `!important`), so it stays green. The run 03 plan's red step
+    assumed otherwise (2026-11-30).
 - `test/extension-css.test.mjs`: every `:root` token reaches the sidebar. This is automatic; run it anyway.
