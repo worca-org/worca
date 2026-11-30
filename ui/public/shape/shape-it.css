@@ -682,8 +682,9 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .vmark[data-tone="waiting"]{color:var(--amber);}
 .vmark[data-tone="failed"]{color:var(--red);}
 .vmark[data-tone="other"]{color:var(--ink-3);}
-/* Slice 11 of the small runs (D14): a fix run's cause after its title, one quiet line cut with an ellipsis. */
-.run-member-cause{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2);font-size:var(--fs-meta);}
+/* Slice 11 of the small runs (D14): a fix run's cause after its title, one quiet line cut with an ellipsis.
+   Scoped to its two hosts so the rule stays out of runs/group-page.css. */
+:is(.chat-rc-members, .gpage-runs) .run-member-cause{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2);font-size:var(--fs-meta);}
 /* The Runs list pick column is 12px inside its 16px indent: the 16px mark keeps the dot's centre (2px either side). */
 .runs-pick > .vmark{margin-inline:-2px;}
 /* The Effort line (R-ux-1, effort-line.mjs): "Lean", a 4px track in three stretches, "Thorough". The fill is Worca's

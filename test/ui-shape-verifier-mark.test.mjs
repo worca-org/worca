@@ -219,6 +219,13 @@ test('D14 css: the cause is one quiet line cut with an ellipsis, in tokens only,
   }
   assert.deepEqual(said(rules.filter((r) => /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|light-dark)\(/i.test(r.body))), [], 'no raw colour');
   assert.deepEqual(said(rules.filter((r) => /(?:^|;)\s*(?:animation|transition|background|border-radius)[-\w]*\s*:/.test(r.body))), [], 'no motion, ground or radius');
+  // Scoped to its two hosts: a line starting with .run-member falls to runs/group-page in the CSS split.
+  const scoped = rules.filter((r) => /text-overflow\s*:\s*ellipsis/.test(r.body));
+  assert.ok(scoped.length, 'the six-declaration cause rule');
+  for (const r of scoped) {
+    for (const host of ['.chat-rc-members', '.gpage-runs']) assert.ok(r.sel.includes(host), `${r.sel}: names ${host}`);
+  }
+  assert.deepEqual(said(rules.filter((r) => r.sel.trim() === '.run-member-cause')), [], 'no bare cause rule');
   const ownLine = ALL.filter((r) => r.sel.includes('.chat-rc-members') && r.sel.includes('.is-one-line') && /\.run-member-main\s*>\s*:not\(/.test(r.sel)
     && /flex-basis\s*:\s*100%/.test(r.body));
   assert.ok(ownLine.length, 'the chat card\'s own-line rule');
