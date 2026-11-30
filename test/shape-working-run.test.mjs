@@ -77,17 +77,58 @@ test('the detail table: what each step does, under its stage; no word the stage 
   }
 });
 
-test('a held run, a Verifier round and a stage that is not working return null: the caller keeps today\'s words (s8, s9)', async () => {
+test('a held run, a Verifier round below 1 and a stage that is not working return null: the caller keeps today\'s words (s8)', async () => {
   const { describeWorkingRun } = await load();
   const ok = input('review', 'n_impl', { fixing: 1 });
   assert.ok(describeWorkingRun(ok), 'the positive control');
   assert.equal(describeWorkingRun({ ...ok, held: true }), null, 'held');
-  assert.equal(describeWorkingRun({ ...ok, verifierRound: 1 }), null, 'a Verifier round');
-  assert.equal(describeWorkingRun({ ...ok, verifierRound: 0 }), null, 'any integer round');
+  for (const verifierRound of [0, -1]) assert.equal(describeWorkingRun({ ...ok, verifierRound }), null, `round ${verifierRound}`);
   assert.ok(describeWorkingRun({ ...ok, held: 'yes' }), 'only held === true holds');
   assert.ok(describeWorkingRun({ ...ok, verifierRound: '1' }), 'only an integer round');
   for (const stage of ['ready', 'done', null, undefined, '']) assert.equal(describeWorkingRun({ ...ok, stage }), null, String(stage));
   for (const bad of [null, undefined, 'review', 7]) assert.equal(describeWorkingRun(bad), null, String(bad));
+});
+
+// ── slice 9 (G7): the Verifier branch, one checking sentence with its round ────────────────────────────────────────
+const CHECKING = 'The Verifier is checking the result against the story criteria';
+
+test('s9 VERIFIER_CHECKING is the one checking sentence', async () => {
+  const { VERIFIER_CHECKING } = await load();
+  assert.equal(VERIFIER_CHECKING, CHECKING);
+});
+
+test('s9 verifierRoundText: the round, from round 2 the fix runs of the round before; unknown or 0: the round alone', async () => {
+  const { verifierRoundText } = await load();
+  assert.equal(typeof verifierRoundText, 'function', 'working-run.mjs exports verifierRoundText');
+  for (const [round, fixRuns, text] of [
+    [1, 0, 'round 1'], [1, null, 'round 1'], [1, 4, 'round 1'], [2, 4, 'round 2 · after 4 fix runs'], [2, 1, 'round 2 · after 1 fix run'],
+    [3, 2, 'round 3 · after 2 fix runs'], [2, 0, 'round 2'], [2, null, 'round 2'], [2, undefined, 'round 2'], [2, -1, 'round 2'],
+    [2, 1.5, 'round 2'], [2, '4', 'round 2']]) {
+    assert.equal(verifierRoundText(round, fixRuns), text, `${round} ${fixRuns}`);
+  }
+  for (const round of [0, -1, 1.5, '1', null, undefined]) assert.equal(verifierRoundText(round, 4), null, `round ${round}`);
+});
+
+test('s9 R-po-6: a Verifier round reads the checking sentence and its round, the same in plain and technical wording', async () => {
+  const { describeWorkingRun } = await load();
+  const one = describeWorkingRun({ verifierRound: 1 });
+  assert.deepEqual(one, { stage: 'verify', stageLabel: 'Verifier', detail: 'round 1', line: `${CHECKING} · round 1`,
+    featureLine: `${CHECKING} · round 1`, sentence: CHECKING });
+  const two = describeWorkingRun({ verifierRound: 2, fixRuns: 4, form: 'technical', run: { index: 9, title: 'Retry logic' } });
+  assert.deepEqual([two.detail, two.line, two.featureLine, two.sentence],
+    ['round 2 · after 4 fix runs', `${CHECKING} · round 2 · after 4 fix runs`, `${CHECKING} · round 2 · after 4 fix runs`, CHECKING]);
+  assert.deepEqual(describeWorkingRun({ verifierRound: 2, fixRuns: 4, form: 'plain', run: { index: 9, title: 'Retry logic' } }), two,
+    'no run number, no title, no id: both wordings alike');
+  assert.equal(describeWorkingRun({ verifierRound: 2, fixRuns: 0 }).line, `${CHECKING} · round 2`);
+  assert.equal(describeWorkingRun({ verifierRound: 2, fixRuns: 1 }).line, `${CHECKING} · round 2 · after 1 fix run`);
+  assert.equal(describeWorkingRun({ verifierRound: 3, fixRuns: 2 }).line, `${CHECKING} · round 3 · after 2 fix runs`);
+});
+
+test('s9 the Verifier branch needs no stage, wins over one, and a held run still returns null', async () => {
+  const { describeWorkingRun } = await load();
+  const ok = input('review', 'n_impl', { fixing: 1, verifierRound: 2 });
+  assert.equal(describeWorkingRun(ok)?.line, `${CHECKING} · round 2`);
+  assert.equal(describeWorkingRun({ ...ok, held: true }), null, 'held wins');
 });
 
 test('describeWorkingRun never throws on a partial input', async () => {

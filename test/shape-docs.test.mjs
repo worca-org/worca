@@ -1309,12 +1309,34 @@ test('R-po-6: the Small runs section says that once Start hands the story over, 
 // ── Slice 11 of the small-runs story (R-rel-3, D15, D16): the docs say the Verifier lines, and name Refiner ─────────
 const WHY_RUNS = 'All runs are done, so the result is checked against the requirements.';
 
-test('R-rel-3: shape-it-first says why the Verifier runs and where: the checking detail, or the first line of an open stop', () => {
+test('R-rel-3: shape-it-first says why the Verifier runs and where: the first line of an open stop', () => {
   assert.equal(VERIFIER.VERIFIER_WHY, WHY_RUNS);
   const parts = smallParagraphs().flatMap((p) => p.split(/\n(?=- )/)).map(flat);
   const part = parts.find((p) => p.includes(WHY_RUNS)) || '';
   assert.ok(part, 'a paragraph quoting the sentence');
-  assert.deepEqual(missing(part, [/\bdetail\b/i, /first line/i, /\bstop(?:ped|s)?\b/i, /\bonce\b/i]), []);
+  assert.deepEqual(missing(part, [/first line/i, /\bstop(?:ped|s)?\b/i, /\bonce\b/i]), []);
+});
+
+// Shaper small runs slice 9 (G7-G9, D13): while the Verifier checks, one sentence, one bar, the stage block and the pulse.
+test('s9: the guide says the one checking sentence with its round, and no longer quotes the old group line', () => {
+  const small = slices['shape-it-first.md'];
+  const text = flat(small);
+  assert.deepEqual(missing(text, ['The Verifier is checking the result against the story criteria', /after (?:\d+|\{k\}) fix runs?/i, /\bround\b/i]), []);
+  assert.equal(flat(read('shape-it-first.md')).includes('Verifier round 1 checking'), false, 'the old group line is gone');
+});
+
+test('s9: the guide says the round follows the stored check: round 1 again after a passed round', () => {
+  const sentences = sentencesOf(slices['shape-it-first.md']);
+  assert.ok(sentences.some((s) => [/\bround 1 again\b|\bagain\b[^.]*\bround 1\b/i, /pass/i].every((re) => re.test(s))), 'round 1 again after a pass');
+});
+
+test('s9: the guide says the bar stays one stretch short until the check passes, the check row\'s stage bar and the pulsing shield', () => {
+  const sentences = sentencesOf(slices['shape-it-first.md']);
+  const says = (...res) => sentences.some((s) => res.every((re) => re.test(s)));
+  assert.ok(says(/\bbar\b/i, /\bshort\b/i, /pass/i), 'the bar is one stretch short until the check passes');
+  assert.ok(says(/\bVerifier\b|\bcheck(?:ing)? row\b|\bround\b/i, /stage (?:bar|block)/i, /check/i), 'the checking round\'s row draws its stage block');
+  assert.ok(says(/shield/i, /puls/i), 'the shield pulses while it checks');
+  assert.ok(says(/puls/i, /reduced motion/i), 'none under reduced motion');
 });
 
 test('R-rel-3: shape-it-first describes a fix run\'s cause: technical, plain, a note, none for a change run, the tooltip in the Runs list', () => {

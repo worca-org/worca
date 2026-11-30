@@ -6,6 +6,7 @@
 import { oneLineText, CHANGE_TEXT_MAX, normalizeChange } from './req-change.mjs';
 import { reasonLine, CONFIRM_REASON_MAX } from './ship-ledger.mjs';
 import { noteAnswerOf, noteOutcome } from './note-answers.mjs';
+import { describeWorkingRun } from './working-run.mjs';
 
 /** The stored states of one check (`outline.verify.checks[].state`). */
 export const VERIFY_STATES = Object.freeze(['verifying', 'gaps', 'clean', 'accepted']);
@@ -423,16 +424,18 @@ function outcomeParts(outcome) {
 
 /** A check row's words: `{title: 'Verifier · round 2', word: '1 gap', text: 'Verifier · round 2 · 1 gap'}`. Slice 11
  *  (D11), with `smallRuns`: a round with no record reads `finished`, and a finished round with gaps (gaps, or passed once
- *  shipped) reads its count and its outcome, `2 gaps · 1 fixed by run 22, 1 shipped with a reason`, never `passed`. */
+ *  shipped) reads its count and its outcome, `2 gaps · 1 fixed by run 22, 1 shipped with a reason`, never `passed`.
+ *  Small runs slice 9 (D9), with `smallRuns`: a checking round says its title alone; its pulsing shield says it checks. */
 export function checkRowWords({ round, state, gaps, outcome, record } = {}, { smallRuns = false } = {}) {
   const title = `Verifier · round ${roundText(round)}`;
   let word = checkRowWord(state, gaps);
-  if (smallRuns && record === false) word = 'finished';
+  if (smallRuns && state === 'verifying') word = '';
+  else if (smallRuns && record === false) word = 'finished';
   else if (smallRuns && (state === 'passed' || state === 'gaps') && gapCountOf(gaps) !== null) {
     const parts = outcome ? outcomeParts(outcome) : '';
     word = `${plural(gaps, 'gap')}${parts ? ` · ${parts}` : ''}`;
   }
-  return { title, word, text: `${title} · ${word}` };
+  return { title, word, text: word ? `${title} · ${word}` : title };
 }
 
 const GROUP_LINE = Object.freeze({
@@ -441,10 +444,14 @@ const GROUP_LINE = Object.freeze({
   stopped: { state: 'stopped', word: 'stopped', count: false },
 });
 /** The group row's state and line from the newest round (`{state, line}`), or null for a passed or answered round: the
- *  members (and the group's hold) decide then. */
+ *  members (and the group's hold) decide then. Small runs slice 9 (D6): a checking round reads the one checking line
+ *  (working-run.mjs), with its round and, from round 2, the fix runs it follows. */
 export function checkGroupLine(check) {
   const g = check && Object.hasOwn(GROUP_LINE, check.state) ? GROUP_LINE[check.state] : null;
   if (!g) return null;
+  if (check.state === 'verifying') {
+    return { state: g.state, line: describeWorkingRun({ verifierRound: Number(roundText(check.round)), fixRuns: check.fixRuns }).line };
+  }
   const n = g.count ? gapCountOf(check.gaps) : null;
   return { state: g.state, line: `Verifier round ${roundText(check.round)} ${g.word}${n !== null ? ` · ${plural(n, 'gap')}` : ''}` };
 }
@@ -495,13 +502,16 @@ export function fixCauseText(cause, { plain = false } = {}) {
 
 const RUN_ROW_WORD = Object.freeze({ verifying: 'checking', asking: 'waiting for you', paused: 'paused', failed: 'failed', stopped: 'stopped' });
 /** The run-list Verifier row from featureView's `verify` (`{state, word, tone}`), or null when the Verifier is not
- *  checking, waiting, paused or halted. A halted check splits by its run's status, as checkRowState does. */
+ *  checking, waiting, paused or halted. A halted check splits by its run's status, as checkRowState does. Small runs
+ *  slice 9 (D9), with `smallRuns`: a checking round's word is its round alone (`round 2`); the head says the fix runs. */
 export function verifierRunRowOf(verify, { runStatus = null, smallRuns = false } = {}) {
   const v = verify && verify.state;
   let state = null;
   if (v === 'verifying' || v === 'asking' || v === 'paused') state = v;
   else if (v === 'halted') state = runStatus === 'failed' || runStatus === 'error' ? 'failed' : 'stopped';
-  return state ? { state, word: RUN_ROW_WORD[state], tone: verifierMarkTone(state, { smallRuns }) } : null;
+  if (!state) return null;
+  const word = smallRuns && state === 'verifying' ? `round ${roundText(verify.round)}` : RUN_ROW_WORD[state];
+  return { state, word, tone: verifierMarkTone(state, { smallRuns }) };
 }
 
 /** A Verifier run's stored title: it starts with `Verifier`, so the run reads as one wherever it shows alone. */

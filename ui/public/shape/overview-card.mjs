@@ -13,7 +13,8 @@ import { overviewRolesOf, renderOverviewRoles } from './overview-roles.mjs';
 import { statTiles } from '../stat-tiles.mjs';
 import { fmtUsd, fmtDur } from '../graph/run-decor.mjs';
 import { groupBarShows } from '../run-status-card.mjs';
-import { paintChainBar } from '../run-progress-bar.mjs';
+import { paintChainBar, paintBarAria } from '../run-progress-bar.mjs';
+import { featureBarOf } from '../../../src/shared/shape/feature-bar.mjs';
 
 /** The card's label rows, a second fact block (D8). */
 export const OVERVIEW_LABELS = Object.freeze([['goal', 'Goal'], ['effort', 'Effort'], ['requirements', 'Requirements']]);
@@ -89,6 +90,8 @@ export function overviewCardModel(feature, row, { plain = false, costUsd, now = 
   const care = feature.care || {};
   const total = (m.count && m.count.total) || 0;
   const done = (m.count && m.count.done) || 0;
+  // Small runs slice 9 (D7): the one fill of the feature's bars; a flag-started row counts the Verifier's check too.
+  const bar = featureBarOf(row);
   const marks = markOpen(feature) ? (feature.ship.smallRuns.confirmed || []).filter((e) => e && (e.state === 'waiting' || e.state === 'needs-reason')).length : 0;
   return {
     goal: typeof ov.goal === 'string' ? ov.goal : '',
@@ -96,8 +99,9 @@ export function overviewCardModel(feature, row, { plain = false, costUsd, now = 
       runs: Array.isArray(feature.slices) && feature.slices.length ? feature.slices.length : null },
     roles: overviewRolesOf(feature, { asking: roleOfPerspective(lead) }),   // slice 6 (R-ux-2): the lead's role asks
     route: routeRowsOf(feature, done, total, { plain, markCount: marks }),
-    // Slice 10 (D8): the one bar, dev's chain-bar rule and fill, labelled with the runs done of the runs.
-    runsBar: { show: groupBarShows(m), done, total, fraction: m.progress ? m.progress.fraction : 0, text: `${done} of ${plural(total, 'run')} done` },
+    // Slice 10 (D8): the one bar, dev's chain-bar rule, labelled with the runs done of the runs. Slice 9 of the small runs
+    // (D7, D11): its fill, values and words are featureBar's; `done` and `total` are the progressbar's value and max.
+    runsBar: { show: groupBarShows(m), done: bar.valueNow, total: bar.valueMax, fraction: bar.fill, text: bar.label },
     tiles: tilesOf(feature, done, total, costUsd, now),
   };
 }
@@ -160,12 +164,7 @@ function paintRunsBar(host, b) {
     host.dataset.sig = sig;
     paintChainBar(host, { total: b.total, fraction: b.fraction, text: b.text });
   }
-  setAttr(host, 'role', 'progressbar');
-  setAttr(host, 'aria-label', 'Runs');
-  setAttr(host, 'aria-valuemin', '0');
-  setAttr(host, 'aria-valuemax', String(b.total));
-  setAttr(host, 'aria-valuenow', String(b.done));
-  setAttr(host, 'aria-valuetext', b.text);
+  paintBarAria(host, { valueNow: b.done, valueMax: b.total, valueText: b.text });
 }
 
 /** D18, slice 6 (D3): the person's lead and whether the card reads plain (only for a plain lead). A failed read is

@@ -20,6 +20,20 @@ const joinLabels = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).joi
 const countOf = (d) => (Number.isInteger(d.fixing) && d.fixing > 0 ? d.fixing : null);
 const fixing = (n) => (n == null ? 'fixing' : `fixing ${plural(n, 'finding')}`);
 
+/** Slice 9 (G7): the one sentence every surface says while the Verifier checks a feature. */
+export const VERIFIER_CHECKING = 'The Verifier is checking the result against the story criteria';
+
+/**
+ * A Verifier round's fact: `round 1`, from round 2 with the fix runs of the round before (`round 2 · after 4 fix runs`).
+ * An unknown or 0 count reads the round alone; a round that is not an integer >= 1 gives null.
+ * @param {number} round @param {number|null} [fixRuns] @returns {string|null}
+ */
+export function verifierRoundText(round, fixRuns) {
+  if (!Number.isInteger(round) || round < 1) return null;
+  const k = round >= 2 && Number.isInteger(fixRuns) && fixRuns >= 1 ? fixRuns : 0;
+  return k ? `round ${round} · after ${plural(k, 'fix run')}` : `round ${round}`;
+}
+
 /** What the step does, under its stage: '' when the stage bar already says all there is. */
 function detailOf(stage, step, d) {
   const n = countOf(d);
@@ -35,14 +49,22 @@ function detailOf(stage, step, d) {
 
 /**
  * The description of a working run. Null when `input` is not an object, the run is held (`held === true`: slice 8
- * words it), a Verifier round runs (an integer `verifierRound`: slice 9), or `stage` is not a working stage: the
- * caller then keeps today's words. Never throws.
+ * words it), `verifierRound` is an integer below 1, or `stage` is not a working stage: the caller then keeps today's
+ * words. An integer `verifierRound >= 1` is a Verifier round (slice 9): the one checking sentence and its round, the
+ * same in both wordings. Never throws.
  * @param {{stage: string, step?: string|null, detail?: {fixing?: number|null, fixingBy?: string[], roleRound?: number|null},
- *   held?: boolean, verifierRound?: number|null, form?: 'technical'|'plain', run?: {index?: number|null, title?: string}}} input
+ *   held?: boolean, verifierRound?: number|null, fixRuns?: number|null, form?: 'technical'|'plain',
+ *   run?: {index?: number|null, title?: string}}} input
  * @returns {{stage: string, stageLabel: string, detail: string, line: string, featureLine: string, sentence: string}|null}
  */
 export function describeWorkingRun(input) {
-  if (!isObj(input) || input.held === true || Number.isInteger(input.verifierRound)) return null;
+  if (!isObj(input) || input.held === true) return null;
+  if (Number.isInteger(input.verifierRound)) {
+    const detail = verifierRoundText(input.verifierRound, input.fixRuns);
+    if (!detail) return null;
+    const line = `${VERIFIER_CHECKING} · ${detail}`;
+    return { stage: 'verify', stageLabel: 'Verifier', detail, line, featureLine: line, sentence: VERIFIER_CHECKING };
+  }
   const { stage } = input;
   if (!WORKING_STAGES.includes(stage)) return null;
   const d = isObj(input.detail) ? input.detail : {};

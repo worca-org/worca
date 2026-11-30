@@ -46,6 +46,8 @@ function page({ runs = THREE_OF_FIVE, plain, prs, costUsd, ...over } = {}) {
     const o = { runs, plain, prs, costUsd, ...over, ...next };
     const row = rowOf(o.runs, { prs: o.prs || {}, checks: o.checks });
     if (o.costUsd !== undefined) row.costUsd = o.costUsd;
+    // Slice 9: a flag-started feature's row, as groupRow gives it, carries `smallRuns` and its Verifier rounds.
+    if (o.smallRuns) Object.assign(row, { smallRuns: true, checks: o.checks || null });
     paintGroupPage(root, { row, project: 'acme', tab: 'runs', overview: true, logs: true, requirements: o.layout !== false,
       feature: featureOf({ ...o, prs: o.prs || {} }), ...(o.plain === undefined ? {} : { plain: o.plain }),
       ...(o.view || {}) }, deps);
@@ -183,6 +185,9 @@ const saidBy = (p) => {
   return [bar.querySelector('.run-chain-label')?.textContent, ...['aria-valuenow', 'aria-valuemax', 'aria-valuetext'].map((a) => bar.getAttribute(a))];
 };
 const SAID = (d, n) => [`${d} of ${n} runs done`, String(d), String(n), `${d} of ${n} runs done`];
+/** A Verifier round's check item as app.js builds it. */
+const CHECK = (round, state, over = {}) => ({ kind: 'check', key: `check:feat_1/v${round}`, round, state, gaps: null, pipelineId: `v${round}`, runId: '',
+  href: '#history/k/v1', cost: 1, ...over });
 
 test('one bar: the model\'s runsBar holds the runs done of the runs, the group\'s fill and the words, in both wordings; runBar is gone', async () => {
   const fraction = rowOf(SIX).model.progress.fraction;
@@ -253,11 +258,55 @@ test('one bar: a page root reused from outside the layout keeps no old stage bar
   assert.deepEqual(saidBy(p), SAID(2, 5));
 });
 
-test('one bar: "0 of 9 runs done" before a run is done, and "9 of 9 runs done" while the Verifier checks', () => {
+test('one bar: "0 of 9 runs done" before a run is done, and with no flag-started row "9 of 9 runs done" while a check row holds', () => {
   assert.deepEqual(saidBy(page({ runs: OF_NINE(0) })), SAID(0, 9));
-  const checks = [{ kind: 'check', key: 'check:feat_1/v1', round: 1, state: 'verifying', gaps: null, pipelineId: 'v1', runId: '', href: '#history/k/v1', cost: 1 }];
+  const checks = [CHECK(1, 'verifying')];
   assert.notEqual(rowOf(NINE_DONE, { checks }).model.state, 'ready', 'the fixture: the Verifier holds the group');
   assert.deepEqual(saidBy(page({ runs: NINE_DONE, checks })), SAID(9, 9));
+});
+
+// ── slice 9 (R-po-6, R-arch-2): the bar of a flag-started feature counts the Verifier's check ───────────────────────
+test('s9: a flag-started feature with 9 runs done and the Verifier checking is one stretch short and says so', () => {
+  const p = page({ smallRuns: true, runs: NINE_DONE, checks: [CHECK(1, 'verifying')] });
+  const label = 'All 9 runs done · the Verifier is checking';
+  assert.deepEqual(saidBy(p), [label, '9', '10', label]);
+  assert.ok(Math.abs(widthOf(p.runsBar()) - 90) < 0.01, `${widthOf(p.runsBar())}%`);
+  assert.equal(p.runsBar().getAttribute('role'), 'progressbar');
+});
+
+test('s9 R-po-6: 15 runs done and round 1 checking, then "15 of 19 runs done" after 4 fix runs, then "checked" once passed', async () => {
+  const fifteen = Array(15).fill('done');
+  const p = page({ smallRuns: true, runs: fifteen, checks: [CHECK(1, 'verifying')] });
+  const checking = 'All 15 runs done · the Verifier is checking';
+  assert.deepEqual(saidBy(p), [checking, '15', '16', checking]);
+  assert.ok(Math.abs(widthOf(p.runsBar()) - (15 / 16) * 100) < 0.01, `${widthOf(p.runsBar())}%`);
+  const added = [...fifteen, 'scheduled', 'scheduled', 'scheduled', 'scheduled'];   // added, none started: exactly 15 of 19
+  p.paint({ runs: added, checks: [CHECK(1, 'gaps', { gaps: 4 })] });
+  assert.deepEqual(saidBy(p), ['15 of 19 runs done', '15', '20', '15 of 19 runs done']);
+  assert.ok(widthOf(p.runsBar()) < (15 / 19) * 100, `${widthOf(p.runsBar())}% is below 15 of 19`);
+  // Passed: the group is ready, so the bar is hidden; its model still says checked, full.
+  const passed = [CHECK(1, 'passed', { gaps: 0 })];
+  const row = { ...rowOf(fifteen, { checks: passed }), smallRuns: true, checks: passed };
+  assert.equal(row.model.state, 'ready', 'the fixture');
+  const { overviewCardModel } = await load();
+  const m = overviewCardModel(featureOf({ runs: fifteen }), row);
+  assert.deepEqual([m.runsBar.show, m.runsBar.label ?? m.runsBar.text], [false, 'All 15 runs done · checked']);
+  assert.equal(m.runsBar.fill ?? m.runsBar.fraction, 1, 'full');
+  assert.deepEqual([m.runsBar.valueNow ?? m.runsBar.done, m.runsBar.valueMax ?? m.runsBar.total], [16, 16], 'announced full only now');
+  p.paint({ runs: fifteen, checks: passed });
+  assert.equal(p.runsBar().hidden, true, 'no bar where none is drawn today');
+});
+
+test('s9: the bar of a checking feature repaints its values only when they change', () => {
+  const p = page({ smallRuns: true, runs: NINE_DONE, checks: [CHECK(1, 'verifying')] });
+  saidBy(p);
+  const bar = p.runsBar();
+  const observer = new p.doc.defaultView.MutationObserver(() => {});
+  observer.observe(bar, { childList: true, subtree: true, attributes: true, characterData: true });
+  p.paint();
+  assert.deepEqual(observer.takeRecords().map((r) => `${r.type} ${r.attributeName || ''}`), []);
+  observer.disconnect();
+  assert.equal(bar.getAttribute('aria-valuemax'), '10');
 });
 
 test('one bar: hidden with 1 run and when ready, in review or merged, and shown again when a run goes again', () => {

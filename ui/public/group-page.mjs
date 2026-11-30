@@ -21,7 +21,8 @@ import { paintNextMain } from './shape/next-step-main.mjs';
 import { OVERVIEW_LABELS, overviewCardModel, paintOverviewCard } from './shape/overview-card.mjs';
 import { narrowedRunsOf, narrowLine, paintRolePressed, revealNarrowLine } from './shape/overview-roles.mjs';
 import { verifierRunRow, fixCause } from './shape/verifier-mark.mjs';
-import { verifierRunRowOf, fixCauseText, VERIFIER_WHY } from '../../src/shared/shape/verifier.mjs';
+import { verifierRunRowOf, fixCauseText } from '../../src/shared/shape/verifier.mjs';
+import { describeWorkingRun } from '../../src/shared/shape/working-run.mjs';
 
 export const GROUP_TABS = Object.freeze([['runs', 'Runs'], ['overview', 'Overview'], ['decisions', 'Decisions'], ['logs', 'Logs']]);
 const el = (doc, tag, cls, text = '') => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
@@ -533,8 +534,11 @@ function paintNextHead(root, view, pm, deps) {
     // Slice 22 (D5): a re-planning or closed feature says its step's own words, never the group model's stopped run.
     paintRunStatus(status, { ...pm, state: next.state, word: next.word, line: next.detail, lineSaysState: false }, { hold: true });
   } else if (view.feature?.verify?.state === 'verifying' && !stopOpen) {
-    // Slice 11 of the small runs (D12): while the Verifier checks, the head says why it runs (a stop open below says it).
-    paintRunStatus(status, { ...pm, line: VERIFIER_WHY, lineSaysState: false }, { hold: true });
+    // Slice 11 of the small runs (D12): while the Verifier checks, the head says so (a stop open below says it). Slice 9
+    // (D2): the one checking line, with the round and the fix runs it follows (working-run.mjs).
+    const v = view.feature.verify;
+    const line = describeWorkingRun({ verifierRound: Number.isInteger(v.round) && v.round > 0 ? v.round : 1, fixRuns: v.fixRuns }).line;
+    paintRunStatus(status, { ...pm, line, lineSaysState: false }, { hold: true });
   }
   if (bar && bar.hidden !== barHidden) bar.hidden = barHidden;
   const btn = paintNextMain(acts, next, { hidden: stopOpen, onPress: deps.onNextMain });

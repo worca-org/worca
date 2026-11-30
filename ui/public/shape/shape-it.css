@@ -692,6 +692,8 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
    short word and the right column (the PR chip) keep their width, so the title's min-width:0 takes the whole overflow. */
 .srows.runs-members .runs-row-title{min-width:0;}
 .srows.runs-members .runs-row-sub{flex:none;}
+/* Small runs slice 9 (G7): a checking feature's row line stays one line, cut at its end (its title holds the whole line). */
+.runs-row-sub.is-one-line{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 /* A check row's outcome can be long ("4 gaps · fixed by runs …"): the outcome is cut, never the row's name; the row's
    tooltip holds it whole. */
 .srows.runs-members .runs-item.is-check .runs-row-title{flex:none;}
@@ -719,6 +721,9 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .vmark[data-tone="waiting"]{color:var(--amber);}
 .vmark[data-tone="failed"]{color:var(--red);}
 .vmark[data-tone="other"]{color:var(--ink-3);}
+/* Small runs slice 9 (G9): a checking shield pulses as a working status dot does; still under reduced motion. */
+.vmark.is-pulse{animation:wr-pulse 1.6s ease-in-out infinite;}
+@media (prefers-reduced-motion:reduce){.vmark.is-pulse{animation:none;}}
 /* Slice 11 of the small runs (D14): a fix run's cause after its title, one quiet line cut with an ellipsis.
    Scoped to its two hosts so the rule stays out of runs/group-page.css. */
 :is(.chat-rc-members, .gpage-runs) .run-member-cause{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2);font-size:var(--fs-meta);}

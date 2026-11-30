@@ -1679,7 +1679,10 @@ test('gallery: Verifier mark (checked): verifier-mark.mjs has its guide entry', 
   // Tokens only, no motion, no theme rule.
   for (const r of ALL.filter((x) => /\.vmark(?![-\w])/.test(x.sel))) {
     if (/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|light-dark)\(/i.test(r.body)) missing.push(`css: a raw colour in ${r.sel}`);
-    if (/(?:^|;)\s*(?:animation|transition)[-\w]*\s*:/.test(r.body)) missing.push(`css: motion in ${r.sel}`);
+    // Small runs slice 9 (G9, D10): the one motion is the checking shield's pulse, `.vmark.is-pulse` (the status dot's
+    // wr-pulse); no other .vmark rule animates, and none has a transition.
+    const motion = r.sel.trim() === '.vmark.is-pulse' ? /(?:^|;)\s*transition[-\w]*\s*:/ : /(?:^|;)\s*(?:animation|transition)[-\w]*\s*:/;
+    if (motion.test(r.body)) missing.push(`css: motion in ${r.sel}`);
     if (/data-theme|prefers-color-scheme|data-rail|stillhet/i.test(`${r.sel} ${r.media}`)) missing.push(`css: a theme rule ${r.sel}`);
   }
   assert.deepEqual(missing, []);

@@ -7,6 +7,7 @@
 // - `verifying`: its Verifier run live at n_verify;
 // - `done`: round 1 found a gap answered with a fix run (run 5, its cause stored on its slice, `gaps`), grey, and round 2
 //   passed (`clean`), green (slice 11 of the small runs, D17).
+// Slice 9 of the small runs: checking-head, checking-overview and runs-list-checking (verifying), light and dark, 1280px and 360px.
 // Cells: runs-list-gap, runs-list-done, feature-page (asking), checking-card (verifying) and waiting-card (asking), in
 // light and dark at 1280px, and runs-list-gap, feature-page and checking-card at 360px too, each beside its
 // G-verifier-row-* still from STILLS_DIR. Slice 11: the fix run row's cause on the feature page and the chat card (light
@@ -80,6 +81,7 @@ const { createSliceFeature, recordShapePlan } = await imp('../src/core/shape/fea
 const askStore = await imp('../src/core/ask/store.mjs');
 const { normalizeOutline } = await imp('../src/shared/shape/slices.mjs');
 const { verifyStop, fixCauseText } = await imp('../src/shared/shape/verifier.mjs');
+const { VERIFIER_CHECKING } = await imp('../src/shared/shape/working-run.mjs');
 const { loadAgentRegistry } = await imp('../src/core/agent-registry.mjs');
 const { resolveGraph } = await imp('../src/core/workflows.mjs');
 const { buildGraphManifest } = await imp('../src/shared/graph/manifest.mjs');
@@ -198,7 +200,13 @@ const CAUSE = { round: 1, id: GAP.id };
 }
 setChecks(DONE.f, [vCheck(DONE, 'vrdv00001', 'gaps', { result: { held: [], gaps: [GAP] }, gapRuns: [5],
   answers: [{ id: GAP.id, answer: 'fix' }], shipped: [], gapRunOf: { [GAP.id]: 5 } }),
-vCheck(DONE, 'vrdv00002', 'clean', { round: 2, head: { index: 5, pipelineId: FIX_RUN }, result: { held: AGREED.map((a) => a.id), gaps: [] } })]);
+vCheck(DONE, 'vrdv00002', 'clean', { round: 2, head: { index: 5, pipelineId: FIX_RUN }, result: { held: AGREED.map((a) => a.id), gaps: [] },
+  // Slice 9 of the small runs: the passed round covers the head it would ship (each run's branch on one real commit), so
+  // no round is awaited after it; a check for no commit reads as a moved head, whose next round the Runs list lists.
+  headSha: (() => {
+    for (const id of [...[1, 2, 3, 4].map((k) => DONE.pid(k)), FIX_RUN]) execFileSync('git', ['branch', '-f', `feat/${id}`, 'main'], { cwd: proj });
+    return execFileSync('git', ['rev-parse', 'main'], { cwd: proj, encoding: 'utf8' }).trim();
+  })() })]);
 const OUTCOME_WORD = '1 gap · fixed by run 5';
 log(`server ${base} · features asking ${ASK.f.id}, verifying ${CHK.f.id}, done ${DONE.f.id}`);
 
@@ -403,6 +411,43 @@ for (const theme of THEMES) {
       judge('checking-card', theme, w, await ev(MEASURE(row, '.chat-rc-members ol.run-members', '.run-member:not([data-key="verifier"]):not([data-key="planning"])', '.run-member-title')), 'checking', png);
       PAIRS.push(['checking-card', theme, w, png, still('G-verifier-row-checking-card-', theme),
         `the still shows waiting for you; only the shield tone and word differ; ${SAMPLE}`]);
+    }
+    // Slice 9 of the small runs (G7-G10): while the Verifier checks, the head's one line, the Overview bar one stretch short
+    // and the Runs list's row line (one line, the round cut first) with its pulsing check row.
+    if (await featurePage(CHK.f.id, theme, w, 'checking-head')) {
+      const head = await ev(`(() => { const d = document.querySelector('#group-detail .gpage-card .run-status .run-status-detail');
+        const hold = [...document.querySelectorAll('#group-detail .gpage-card *')].find((n) => n.children.length === 0 && n.textContent.trim() === ${JSON.stringify(VERIFIER_CHECKING)});
+        return { line: d ? d.textContent : null, hold: !!hold && !!hold.offsetParent }; })()`);
+      check((head.line || '').startsWith(`${VERIFIER_CHECKING} · round 1`), `checking-head ${theme} ${w}: the head reads the checking line (${head.line})`);
+      results.measures.push({ state: 'checking-head', theme, width: w, ...head });
+      const png = await shot('checking-head', w, theme, '#group-detail .gpage-card .run-status');
+      PAIRS.push(['checking-head', theme, w, png, 'brief G7, G10 beside dev', head.hold ? 'the hold text shows the sentence under the head: a follow-up' : 'none']);
+      const bar = await ev(`(() => { const b = document.querySelector('#group-detail .gpage-card .gpage-runs-bar'); if (!b || b.hidden) return null;
+        const f = b.querySelector('.run-prog-fill'); return { label: b.querySelector('.run-chain-label')?.textContent, now: b.getAttribute('aria-valuenow'),
+          max: b.getAttribute('aria-valuemax'), text: b.getAttribute('aria-valuetext'), fill: f ? f.style.width : null }; })()`);
+      results.measures.push({ state: 'checking-overview', theme, width: w, ...(bar || { missing: 'bar' }) });
+      check(!!bar && bar.label === 'All 4 runs done · the Verifier is checking' && Number(bar.now) < Number(bar.max) && parseFloat(bar.fill) < 100,
+        `checking-overview ${theme} ${w}: one stretch short, labelled with the check (${JSON.stringify(bar)})`);
+      const opng = await shot('checking-overview', w, theme, '#group-detail .gpage-card .gpage-runs-bar');
+      PAIRS.push(['checking-overview', theme, w, opng, 'brief G8 beside dev', 'none']);
+    }
+    list = await runsList(CHK.f.id, theme, w, 'runs-list-checking');
+    if (list) {
+      const m = await ev(`(() => { const a = document.querySelector(${JSON.stringify(`${GROUP(CHK.f.id)} > a.runs-row`)});
+        const sub = a && a.querySelector(':scope > .runs-row-sub'); const line = a && a.querySelector(':scope > .runs-row-prog');
+        const chk = document.querySelector(${JSON.stringify(`${GROUP(CHK.f.id)} .runs-item.is-check`)});
+        return { text: sub ? sub.textContent : null, title: sub ? sub.title : null, cut: !!sub && sub.scrollWidth > sub.clientWidth,
+          ellipsis: sub ? getComputedStyle(sub).textOverflow : null, role: line ? line.getAttribute('role') : null,
+          now: line ? line.getAttribute('aria-valuenow') : null, max: line ? line.getAttribute('aria-valuemax') : null,
+          pulse: !!(chk && chk.querySelector('.vmark.is-pulse')), word: chk ? chk.querySelector('.runs-row-sub')?.textContent : null }; })()`);
+      results.measures.push({ state: 'runs-list-checking', theme, width: w, ...m });
+      const at = `runs-list-checking ${theme} ${w}`;
+      check((m.text || '').startsWith('The Verifier') && m.title === m.text, `${at}: the row line starts "The Verifier", its tooltip whole (${m.text})`);
+      if (w === NARROW) check(m.cut && m.ellipsis === 'ellipsis', `${at}: one line, cut at its end with an ellipsis`);
+      check(m.role === 'progressbar' && Number(m.now) < Number(m.max), `${at}: the row line is a progressbar below full (${m.now} of ${m.max})`);
+      check(m.pulse && m.word === '', `${at}: the check row has no word and its shield pulses`);
+      const png = await shot('runs-list-checking', w, theme, `${list} > .runs-item.is-check`);
+      PAIRS.push(['runs-list-checking', theme, w, png, 'brief G7, G9 beside dev', 'none']);
     }
     // waiting-card: the asking Verifier on the card, amber (the still's moment).
     if (w === WIDE && await chatCard(ASK.threadId, theme, w, 'waiting-card')) {

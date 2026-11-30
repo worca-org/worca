@@ -974,11 +974,25 @@ recorded before this shows its Verifier line only. After the gap lines, each not
 position: "Note 1 → Fix run to add · decided by you", then "Note {i} → Fix run {n} added · decided by you" once its run is
 added. The line never quotes the note's text.
 
-With the flag on, a feature started with it says why the Verifier runs, once per card, in the same words in both
-wordings: "All runs are done, so the result is checked against the requirements." While the Verifier checks, it is the
-detail of the chat card's status and of the feature page's status head. At an open gaps stop or a stopped Verifier stop
-it is the stop's first line instead, before its body, and the detail keeps the stop's own words. The run page, the
-messenger texts and the Runs list's group line (`Verifier round 1 checking`) do not repeat it.
+With the flag on, a feature started with it says why the Verifier runs once, as the first line of an open gaps stop or
+a stopped Verifier stop, in the same words in both wordings: "All runs are done, so the result is checked against the
+requirements." It comes before the stop's body, and the status detail keeps the stop's own words.
+
+While the Verifier checks such a feature, the Runs list's feature row, the feature page's status head and the chat
+card's status all say one line, the same in both wordings: "The Verifier is checking the result against the story
+criteria · round 1". From round 2 it also says how many fix runs the round before added: "round 2 · after 4 fix runs"
+(only the runs that round added count; a change run does not). The round is the one the app stores for the check, so
+after a passed round a note's fix run is followed by round 1 again. In the Runs list the line stays one line, cut at
+its end, and its tooltip holds it whole. The feature page's hold text reads the sentence alone, and its Verifier row,
+like the chat card's, reads the round alone ("round 2").
+
+Both bars of such a feature, the Overview card's and the thin line under its Runs list row, count the check as one
+more stretch. Each bar stays one stretch short of full until the check passes ("All 15 runs done · the Verifier is
+checking"), and reads "All 15 runs done · checked" once it has. A waiting, paused, stopped or failed check keeps the runs count,
+still short. The Runs list line is a progressbar a screen reader hears, with the same values as the Overview bar.
+The Verifier round's check row in the Runs list draws its run's stage block while it checks, and has no word: its
+shield pulses like a working dot, on that row, on the feature page's Verifier row and on the chat card's. Under
+reduced motion it does not pulse.
 
 Each fix run says why it is there, after its title on the feature page's runs table and the chat card's run list:
 "fix from the Verifier's round 3 · R-po-5" for a gap, "fix from the Verifier's round 3" in plain wording (the

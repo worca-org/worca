@@ -1851,29 +1851,29 @@ const s14Said = (root) => {
 };
 
 // R-ux-4's example, whole. "Peach" is the `checking` tone (its colour rule: test/ui-shape-verifier-mark.test.mjs).
-test('R-ux-4 example: the runs table shows a "Verifier · checking" row with a peach shield, lined up with the run rows, and the runs-done tile is unchanged', () => {
+test('R-ux-4 example: the runs table shows a "Verifier · round 1" row with a pulsing peach shield, lined up with the run rows, and the runs-done tile is unchanged', () => {
   const { root } = s6Root();
   paintGroupPage(root, s14View(null), s6Deps());
   const tiles = tilesOf(root);
   assert.deepEqual(tiles[0], ['5 of 5', 'runs done'], 'the fixture');
   paintGroupPage(root, s14View(s14Verify('verifying'), { checks: [s14Check('verifying')] }), s6Deps());
   const rows = [...root.querySelectorAll('.gpage-runs ol.run-members > li')];
-  const verifier = rows.filter((li) => li.dataset.line === 'Verifier · checking');
-  assert.equal(verifier.length, 1, 'a "Verifier · checking" row in the runs table');
-  assert.equal(verifier[0].firstElementChild.matches('.vmark[data-tone="checking"]'), true, 'a peach shield first, in the mark column');
+  const verifier = rows.filter((li) => li.dataset.line === 'Verifier · round 1');
+  assert.equal(verifier.length, 1, 'a "Verifier · round 1" row in the runs table');
+  assert.equal(verifier[0].firstElementChild.matches('.vmark.is-pulse[data-tone="checking"]'), true, 'a pulsing peach shield first, in the mark column');
   assert.ok(rows.filter((li) => li !== verifier[0]).every((li) => li.firstElementChild.matches('.status-dot')), 'where every run row has its dot');
   assert.equal(verifier[0].parentElement, rows[0].parentElement, 'one list with the run rows');
   assert.deepEqual(tilesOf(root), tiles, 'the runs-done tile is unchanged');
 });
 
-test('s14 runs table: a checking Verifier is the last row, "Verifier" · "checking" with a peach shield in the mark column', () => {
+test('s14 runs table: a checking Verifier is the last row, "Verifier" · "round 1" with a peach shield in the mark column', () => {
   const { root } = s6Root();
   paintGroupPage(root, s14View(s14Verify('verifying'), { checks: [s14Check('verifying')] }), s6Deps());
-  assert.deepEqual(s14Said(root), ['Verifier', 'checking', 'checking', null, '#history/k/v1']);
+  assert.deepEqual(s14Said(root), ['Verifier', 'round 1', 'checking', null, '#history/k/v1']);
   const items = [...root.querySelectorAll('.gpage-runs ol.run-members > li')];
   const last = items.at(-1);
   assert.equal(last, s14Rows(root)[0], 'the last row of the runs table');
-  assert.equal(last.dataset.line, 'Verifier · checking');
+  assert.equal(last.dataset.line, 'Verifier · round 1');
   assert.equal(items.length, OV_ALL.length + 2, 'Planning, the 5 runs, then the Verifier');
   // The mark column: the shield is the first cell, where every run row has its dot; the other cells are the run rows'.
   assert.ok(last.firstElementChild.classList.contains('vmark'), 'the shield in the mark column');
@@ -1894,7 +1894,7 @@ test('s14 runs table: waiting for you amber, halted with a failed check entry "f
     ['halted', 'failed', 'failed', 'failed', 'failed'],
     ['halted', 'stopped', 'stopped', 'other', null],
     ['paused', 'paused', 'paused', 'other', null],
-    ['verifying', 'verifying', 'checking', 'checking', null],
+    ['verifying', 'verifying', 'round 1', 'checking', null],
   ]) {
     paint(state, checkState);   // one page repainted: each state replaces the row before it
     assert.deepEqual(s14Said(root), ['Verifier', word, tone, mark, '#history/k/v1'], `${state} / ${checkState}`);
@@ -1960,6 +1960,9 @@ const WHY_RUNS = 'All runs are done, so the result is checked against the requir
 const whyCount = (root) => root.textContent.split(WHY_RUNS).length - 1;
 const headDetail = (root) => root.querySelector('.gpage-card .run-status-detail').textContent;
 const CHECKING_HOLD = 'The Verifier is checking the feature';
+/** Slice 9 (G7): the head's detail while round `n` checks. */
+const CHECKING = 'The Verifier is checking the result against the story criteria';
+const checkingCount = (root) => root.textContent.split(CHECKING).length - 1;
 /** The Overview of a feature whose 5 runs are done and whose Verifier reads `state`, as app.js paints it. */
 const whyView = (state, more = {}, verifyOver = {}) => {
   const row = rowOf(OV_ALL, { hold: CHECKING_HOLD });
@@ -1982,13 +1985,31 @@ const gapsSlot = async () => {
   };
 };
 
-test('H1: while the Verifier checks, the whole feature page says why once, in the status head\'s detail', () => {
+test('s9 R-po-6: while the Verifier checks, the status head\'s detail is the one checking sentence with its round, said once', () => {
   const p = nsPage();
   p.paint(whyView('verifying'));
-  assert.equal(p.detail(), WHY_RUNS);
-  assert.equal(whyCount(p.root), 1);
+  assert.equal(p.detail(), `${CHECKING} · round 1`);
+  assert.deepEqual([checkingCount(p.root), whyCount(p.root)], [1, 0]);
   p.paint(whyView('verifying'));
-  assert.equal(whyCount(p.root), 1, 'a repaint keeps one');
+  assert.equal(checkingCount(p.root), 1, 'a repaint keeps one');
+});
+
+test('s9 R-po-6: from round 2 the head says why there is another round', () => {
+  const p = nsPage();
+  p.paint(whyView('verifying', {}, { round: 2, fixRuns: 4 }));
+  assert.equal(p.detail(), `${CHECKING} · round 2 · after 4 fix runs`);
+  p.paint(whyView('verifying', {}, { round: 2, fixRuns: 0 }));
+  assert.equal(p.detail(), `${CHECKING} · round 2`);
+});
+
+test('s9 the checking Verifier row reads its round alone, never "checking"; the head says the fix-run count, once on the page', () => {
+  const { root } = s6Root();
+  paintGroupPage(root, s14View(s14Verify('verifying', { round: 2, fixRuns: 4 }), { checks: [{ ...s14Check('verifying'), round: 2, fixRuns: 4 }] }), s6Deps());
+  assert.equal(s14Said(root)[1], 'round 2');
+  assert.equal(headDetail(root), `${CHECKING} · round 2 · after 4 fix runs`);
+  assert.equal(root.textContent.split('after 4 fix runs').length - 1, 1, 'once per screen');
+  paintGroupPage(root, s14View(s14Verify('verifying'), { checks: [s14Check('verifying')] }), s6Deps());
+  assert.equal(s14Said(root)[1], 'round 1');
 });
 
 test('H1: at the open gaps stop the page says why once, in the stop; the head keeps the stop\'s own detail', async () => {
@@ -2025,15 +2046,17 @@ test('H1: a stale "verifying" view beside a mounted gaps question says why in th
   assert.equal(whyCount(p.root), 1);
   assert.equal(p.root.querySelector('.gpage-question .qwhy').textContent, WHY_RUNS);
   assert.equal(p.detail().includes(WHY_RUNS), false);
+  assert.equal(checkingCount(p.root), 0, 's9: with a stop open the stop\'s words win');
 });
 
-test('H1: a page outside the feature layout (flag off, an unmarked feature) never says it', () => {
+test('H1: a page outside the feature layout (flag off, an unmarked feature) says neither why nor the checking line, and draws no pulsing shield', () => {
   const on = s6Root().root;
   paintGroupPage(on, whyView('verifying'), s6Deps());
-  assert.equal(whyCount(on), 1, 'the fixture: the layout says it');
+  assert.equal(checkingCount(on), 1, 'the fixture: the layout says it');
   const off = s6Root().root;
   paintGroupPage(off, whyView('verifying', { requirements: false }), s6Deps());
-  assert.equal(whyCount(off), 0);
+  assert.deepEqual([whyCount(off), checkingCount(off)], [0, 0]);
+  assert.deepEqual([s14Rows(off).length, off.querySelectorAll('.vmark.is-pulse').length], [0, 0]);
 });
 
 const FIX = "fix from the Verifier's round 3 · R-po-5";

@@ -10,7 +10,8 @@ import { buildCheckRows } from './check-row.mjs';
 import { FEATURE_KIND } from '../run-status-card.mjs';
 import { prototypeDetail } from './prototype-body.mjs';
 import { REQUIREMENTS_AGREED } from '../../../src/shared/shape/feature-log.mjs';
-import { VERIFY_WORDS, VERIFIER_WHY } from '../../../src/shared/shape/verifier.mjs';
+import { VERIFY_WORDS } from '../../../src/shared/shape/verifier.mjs';
+import { describeWorkingRun, VERIFIER_CHECKING } from '../../../src/shared/shape/working-run.mjs';
 import { confirmHold } from '../../../src/shared/shape/ship-ledger.mjs';
 import { runStatus } from '../../../src/shared/shape/run-status.mjs';
 import { stopLinesOf } from './stop-list.mjs';
@@ -147,11 +148,17 @@ const ONE_DETAIL = Object.freeze({
   // Feature D1 (D16): S9 (no Verifier check) and SR ship from the one card: the prototype's words.
   S9: ({ view }) => shipDetail(view),
   // Small runs C5 (D12): the Verifier checks the whole feature (SV); once it is through, Ready to ship is the word (SR).
-  // Slice 11 of the small runs (D12): described and with no question mounted, it says why the Verifier runs.
-  SV: ({ k, n, view, stopOpen }) => (describesRunStops(view) && !stopOpen ? VERIFIER_WHY
+  // Slice 11 of the small runs (D12): described and with no question mounted, it says the Verifier checks; slice 9 (D2):
+  // in the one checking line, with the round and the fix runs it follows (working-run.mjs).
+  SV: ({ k, n, view, stopOpen }) => (describesRunStops(view) && !stopOpen ? checkingLine(view.verify)
     : `the Verifier walks the main flow · ${k} of ${plural(n, 'run')} done`),
   SR: ({ view }) => shipDetail(view),
 });
+/** Small runs slice 9 (D1): the checking line of featureView's `verify` (a missing round reads round 1). */
+function checkingLine(verify) {
+  const v = verify || {};
+  return describeWorkingRun({ verifierRound: Number.isInteger(v.round) && v.round > 0 ? v.round : 1, fixRuns: v.fixRuns }).line;
+}
 /** Fail closed: the ship ledger holds an agreed requirement with no run and no person (ship-ledger.mjs). */
 const unownedOf = (sr) => !!(sr && Array.isArray(sr.unowned) && sr.unowned.length);
 /** Shaper slice 7 (D9): a judged ledger (the server passed the runs: the Shaper small runs flag is on) carries `shown`
@@ -194,6 +201,8 @@ export function shipWaitText(view) {
   if (unownedOf(ship.smallRuns)) return ship.smallRuns.reason;
   if (ship.mode) return 'Already shipped';
   if (view.status === 'replanning') return 'The rest is being re-planned';
+  // Small runs slice 9 (D2): flag-started, the bare checking sentence (the head above it carries the round).
+  if (view.verify && view.verify.state === 'verifying' && ship.smallRuns) return VERIFIER_CHECKING;
   return VERIFY_WAIT[view.verify && view.verify.state] || 'The Verifier has not checked the feature yet';
 }
 

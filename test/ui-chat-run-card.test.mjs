@@ -2904,7 +2904,7 @@ function paintVfOn(state, runStatus = null) {
 
 test('s14 one card: verifying, asking, halted and paused each draw one Verifier row with the shield\'s tone and word; halted with a snap status of failed reads "failed" in the failed tone, else "stopped" in grey', () => {
   for (const [state, runStatus, word, tone, mark] of [
-    ['verifying', null, 'checking', 'checking', null],
+    ['verifying', null, 'round 3', 'checking', null],   // slice 9: its round; the pulsing shield says it checks
     ['asking', null, 'waiting for you', 'waiting', 'ask'],
     ['paused', null, 'paused', 'other', null],
     ['halted', null, 'stopped', 'other', null],
@@ -3280,10 +3280,30 @@ function whyCard(state, { flag = true, round = 3, ask = false } = {}) {
 }
 const detailOfCard = (f) => f.$('.chat-rc-status .run-status-detail').textContent;
 
-test('H1: while the Verifier checks, the card says why once, as the status detail', () => {
+/** Slice 9 (G7): the status detail while the Verifier checks, one sentence and its round. */
+const CHECKING = 'The Verifier is checking the result against the story criteria';
+const checkingCount = (el) => el.textContent.split(CHECKING).length - 1;
+
+test('s9 R-po-6: while the Verifier checks, the card says the one checking sentence with its round once, as the status detail', () => {
   const f = whyCard('verifying');
-  assert.equal(detailOfCard(f), WHY_RUNS);
-  assert.equal(whyCount(f.card.el), 1);
+  assert.equal(detailOfCard(f), `${CHECKING} · round 3`);
+  assert.deepEqual([checkingCount(f.card.el), whyCount(f.card.el)], [1, 0]);
+});
+
+test('s9 R-po-6: the card\'s detail says the fix runs of the round before; its Verifier row reads the round alone, never "checking"', () => {
+  const snap = vfCard('verifying');
+  Object.assign(snap.shaper.card.feature.verify, { round: 2, fixRuns: 4 });
+  snap.shaper.card.feature.asks = [];
+  const row = featureRow([DONE_RUN, DONE_RUN, DONE_RUN]);
+  const f = mk({ controls: { paintQuestion: () => null, releaseQuestion() {}, memoFor: () => ({}), groupOf: () => row, modelOpts: () => ({ now: NOW }) } });
+  applyFlags({ shaperSmallRuns: true }, f.doc);
+  f.card.update(snap);
+  assert.equal(detailOfCard(f), `${CHECKING} · round 2 · after 4 fix runs`);
+  const verifier = f.$('.chat-rc-members .run-member[data-key="verifier"]');
+  assert.equal(verifier.querySelector('.run-member-state').textContent, 'round 2', 'the fix-run count is said once, by the status line');
+  assert.equal(f.card.el.textContent.split('after 4 fix runs').length - 1, 1, 'once per screen');
+  assert.ok(verifier.querySelector('.vmark.is-pulse[data-tone="checking"]'), 'the shield pulses');
+  assert.doesNotMatch(verifier.textContent, /checking/);
 });
 
 test('H1: at an open gaps stop, round 1 or a later round, the card says why once, as the stop\'s first line', () => {
@@ -3309,13 +3329,16 @@ test('H1: a stale "verifying" view beside a mounted gaps question says why in th
   try {
     assert.equal(whyCount(f.card.el), 1);
     assert.equal(f.$('.chat-rc-q .qwhy')?.textContent, WHY_RUNS);
+    assert.equal(checkingCount(f.card.el), 0, 's9: with a stop open the stop\'s words win');
     assert.equal(detailOfCard(f), WALK);
   } finally { f.done(); }
 });
 
 test('H1: with the flag off the card never says it: checking, at the gaps stop or stopped', () => {
-  assert.equal(whyCount(whyCard('verifying').card.el), 1, 'the fixture: with the flag it does');
-  assert.equal(detailOfCard(whyCard('verifying', { flag: false })), WALK);
+  assert.equal(checkingCount(whyCard('verifying').card.el), 1, 'the fixture: with the flag it says the checking line');
+  const off = whyCard('verifying', { flag: false });
+  assert.equal(detailOfCard(off), WALK);
+  assert.deepEqual([checkingCount(off.card.el), off.card.el.querySelectorAll('.vmark.is-pulse').length], [0, 0]);
   for (const [state, ask] of [['verifying', false], ['asking', true], ['halted', false]]) {
     const f = whyCard(state, { flag: false, ask });
     try { assert.equal(whyCount(f.card.el), 0, state); } finally { f.done(); }

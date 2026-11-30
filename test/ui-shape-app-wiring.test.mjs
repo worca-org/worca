@@ -1678,3 +1678,113 @@ test('Chat card: Fill in again, repainted before the POST answer, focuses the fi
 test('Chat card: Fill in again, repainted after the POST answer, focuses the first filled pencil and says the new head',
   () => fillsAgain('answer first'));
 
+
+// ── Slice 9 of the small runs (D5, D7, D8): app.js carries the Verifier round's facts to the Runs list ───────────────
+const S9_CHECKING = 'The Verifier is checking the result against the story criteria';
+const S9_KEY = 'chain:feat_s9';
+/** A flag-started feature, 2 runs done, round 1 found gaps and round `2` checks after 4 fix runs, as GET /api/run-groups
+ *  sends it. */
+const s9Group = (over = {}) => ({ id: 'feat_s9', kind: 'feature', title: 'Sign-up', smallRuns: true, projectKey: null, planning: null,
+  members: [groupMember(1, 'ps91'), groupMember(2, 'ps92')], cost: { usd: 3, byPipeline: { ps91: 1, ps92: 1, ps9v2: 1 } },
+  checks: [{ round: 1, pipelineId: 'ps9v1', at: '2026-01-01T00:00:00Z', state: 'gaps', gaps: 4, fixRuns: 0 },
+    { round: 2, pipelineId: 'ps9v2', at: '2026-01-01T01:00:00Z', state: 'verifying', gaps: null, fixRuns: 4 }], ...over });
+const S9_STEPPER = { version: 2, template: { id: 'wf_shape_verify', name: 'Verify' }, graph: { nodes: [
+  { id: 'n_plan', kind: 'agent', key: 'planner', label: 'Planner', progressStage: 'plan', ports: { inputs: [], outputs: [], await: true } },
+  { id: 'n_verify', kind: 'agent', key: 'featureVerifier', label: 'Verifier', progressStage: 'review', ports: { inputs: [], outputs: [], await: true } },
+], wires: [] } };
+const s9Steps = () => [
+  { key: 'x:n_plan:1', executionId: 'x:n_plan:1', nodeId: 'n_plan', ordinal: 1, kind: 'cycle', cycle: 1, status: 'done' },
+  { key: 'x:n_verify:1', executionId: 'x:n_verify:1', nodeId: 'n_verify', ordinal: 1, kind: 'cycle', cycle: 1, status: 'start' },
+];
+
+/** The Verifier run before its check began: only its Planner step runs. */
+const s9Planning = () => ({ steps: [{ ...s9Steps()[0], status: 'start' }], active: [{ nodeId: 'n_plan', executionId: 'x:n_plan:1' }] });
+const s9Checking = () => ({ steps: s9Steps(), active: [{ nodeId: 'n_verify', executionId: 'x:n_verify:1' }] });
+/** The same feature at its first round: every run done, round 1 checking. */
+const s9RoundOne = () => s9Group({ cost: { usd: 3, byPipeline: { ps91: 1, ps92: 1, ps9v2: 1 } },
+  checks: [{ round: 1, pipelineId: 'ps9v2', at: '2026-01-01T01:00:00Z', state: 'verifying', gaps: null, fixRuns: 0 }] });
+
+/** The Runs list over `group`, open, with the newest round's Verifier run live at `frame`. */
+async function openChecking(group = s9Group(), frame = s9Checking()) {
+  const server = featureServer();
+  server.groups = [group];
+  const ctx = await bootApp({ fetchHandler: server.fetchHandler });
+  const { applyFlags } = await import('../ui/public/flags.mjs');
+  ctx.wsBox.ws.dispatch('open', {});
+  ctx.dispatch({ type: 'hello', flags: { shaperSmallRuns: true }, runs: [{ runId: 'rs9', pipelineId: 'ps9v2', title: 'Verifier · Sign-up · round 2',
+    projectDir: '/tmp/p', status: 'running', kind: 'run', startedAt: '2026-01-01T01:00:00Z', pendingQuestion: null }] });
+  applyFlags({ shaperSmallRuns: true }, ctx.window.document);
+  ctx.go('runs');
+  await ctx.settle(4);
+  ctx.dispatch({ type: 'state', runId: 'rs9', id: 'ps9v2', status: 'running', stepper: S9_STEPPER, ...frame });
+  ctx.dispatch({ type: 'run-groups-changed' });
+  await ctx.settle(8);
+  const doc = ctx.window.document;
+  const item = () => doc.querySelector(`#runs-list .runs-item[data-row-key="${S9_KEY}"]`);
+  assert.ok(item(), 'the feature row');
+  const expand = item().querySelector(':scope > .runs-row-tail .runs-expand');
+  if (expand.getAttribute('aria-expanded') !== 'true') { click(ctx, expand); await ctx.settle(4); }
+  return { ctx, server, doc, item, done: () => applyFlags({ shaperSmallRuns: false }, ctx.window.document),
+    link: () => item().querySelector(':scope > a.runs-row'),
+    line: () => item().querySelector(':scope > a.runs-row > .runs-row-prog'),
+    check: () => [...item().querySelectorAll(':scope > .runs-members > .runs-item[data-level="check"]')].at(-1) };
+}
+
+test('s9 app wiring: the Verifier check items carry the round\'s fix runs and its live run: the row\'s line and the stage block', async () => {
+  const w = await openChecking();
+  try {
+    assert.ok(w.link().querySelector(':scope > .runs-row-sub').textContent.startsWith(`${S9_CHECKING} · round 2 · after 4 fix runs`),
+      w.link().querySelector(':scope > .runs-row-sub').textContent);
+    const block = w.check().querySelector(':scope > a.runs-row > .runs-stage');
+    assert.ok(block, 'the checking round\'s stage block');
+    assert.equal(block.querySelector('.run-prog-sec.is-current')?.dataset.stage, 'review', 'the stage its own run is in');
+    assert.ok(w.check().querySelector('.vmark.is-pulse'));
+  } finally { w.done(); }
+});
+
+test('s9 app wiring: a changed fix-run count alone repaints the feature row', async () => {
+  const w = await openChecking();
+  try {
+    const group = s9Group();
+    group.checks[1].fixRuns = 1;
+    w.server.groups = [group];
+    w.ctx.dispatch({ type: 'run-groups-changed' });
+    await w.ctx.settle(8);
+    const sub = w.link().querySelector(':scope > .runs-row-sub').textContent;
+    assert.ok(sub.startsWith(`${S9_CHECKING} · round 2 · after 1 fix run`) && !sub.includes('fix runs'), sub);
+  } finally { w.done(); }
+});
+
+test('s9 app wiring: a frame that moves the Verifier run on repaints the checking round\'s stage block', async () => {
+  const w = await openChecking(s9Group(), s9Planning());
+  try {
+    const current = () => w.check().querySelector(':scope > a.runs-row > .runs-stage .run-prog-sec.is-current')?.dataset.stage;
+    assert.equal(current(), 'plan', 'the checking round draws its stage block, at the stage its run is in');
+    // No row text changes with this frame: the list is not rebuilt, so the block must be repainted.
+    w.ctx.dispatch({ type: 'state', runId: 'rs9', id: 'ps9v2', status: 'running', ...s9Checking() });
+    await w.ctx.settle(6);
+    assert.equal(current(), 'review');
+  } finally { w.done(); }
+});
+
+test('s9 R-arch-2 app wiring: repainting a flag-started row with every run done and round 1 checking never fills its line', async () => {
+  const w = await openChecking(s9RoundOne());
+  try {
+    const below = (when) => {
+      const line = w.line();
+      assert.ok(line, `${when}: the row's line`);
+      const width = Number.parseFloat(line.querySelector('i').style.width);
+      assert.ok(width < 100, `${when}: ${width}%`);
+      assert.equal(line.getAttribute('role'), 'progressbar', when);
+      assert.ok(Number(line.getAttribute('aria-valuenow')) < Number(line.getAttribute('aria-valuemax')), when);
+      assert.equal(line.getAttribute('aria-valuetext'), 'All 2 runs done · the Verifier is checking', when);
+    };
+    below('first paint');
+    const line = w.line();
+    // A frame that changes no row text: the list is not rebuilt, the in-place repaint runs.
+    w.ctx.dispatch({ type: 'state', runId: 'rs9', id: 'ps9v2', status: 'running', steps: s9Steps(), active: [{ nodeId: 'n_verify', executionId: 'x:n_verify:1' }] });
+    await w.ctx.settle(6);
+    assert.equal(w.line(), line, 'the same line node');
+    below('repaint');
+  } finally { w.done(); }
+});

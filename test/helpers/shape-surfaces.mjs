@@ -152,7 +152,7 @@ export function cardHost(doc, slices, snaps, { flag = true, marked = true, own =
  *  `line`: the card status block's detail (the state line), null when absent. */
 export function cardStatus(doc, slices, snaps, opts = {}) {
   const host = cardHost(doc, slices, snaps, opts);
-  const out = rowsRead([...host.root.querySelectorAll('.run-member:not([data-key="planning"])')]);
+  const out = rowsRead([...host.root.querySelectorAll('.run-member:not([data-key="planning"]):not([data-key="verifier"])')]);
   out.line = host.root.querySelector('.chat-rc-status .run-status-detail')?.textContent ?? null;
   host.dispose();
   return out;
@@ -173,7 +173,7 @@ function rowsRead(items) {
  *  status (memberStatusOf(members, { working: true, form, names }), `plain` the wording) is passed only for a marked feature with the flag on. `repaint({groupId, rename})`
  *  paints it again, with another feature's id or with run titles changed (rename: {run: title}). `order` (featureView
  *  slices, s10) is the page's Show order field; absent by default. */
-export function pageHost(doc, members, { flag = true, marked = true, order = null, plain = false } = {}) {
+export function pageHost(doc, members, { flag = true, marked = true, order = null, plain = false, feature = null, next = null } = {}) {
   applyFlags({ shaperSmallRuns: flag }, doc);
   const model = groupModel({ kind: 'feature', title: 'Charts', members: members.map((m) => m.run) }, { now: NOW });
   const root = buildGroupPage(doc);
@@ -181,7 +181,8 @@ export function pageHost(doc, members, { flag = true, marked = true, order = nul
     const listRow = { kind: 'chain', groupKind: 'feature', groupId, title: 'Charts', model, costUsd: 0, planning: null,
       members: members.map((m) => ({ ...m, ...(rename[m.position] ? { title: rename[m.position] } : {}), cost: 0 })) };
     paintGroupPage(root, { row: listRow, project: 'acme', tab: 'runs', overview: true, requirements: flag && marked,
-      ...(flag && marked ? { status: runStatusModule.memberStatusOf(listRow.members, { working: true, ...wordingOf(listRow.members, plain) }) } : {}), ...(order ? { order } : {}) },
+      ...(flag && marked ? { status: runStatusModule.memberStatusOf(listRow.members, { working: true, ...wordingOf(listRow.members, plain) }) } : {}), ...(order ? { order } : {}),
+      ...(feature ? { feature } : {}), ...(next ? { next } : {}) },
     { onAction: () => {}, onTab: () => {}, mountQuestion: () => {}, mountOverview: () => {}, mountDecisions: () => {}, mountRequirements: () => null,
       logsHref: (mb) => `${mb.href}/details/logs` });
   };
@@ -213,6 +214,28 @@ export function sidebarStatus(doc, group) {
     return [run, { word, dot: dotSig(dot), mark: item.dataset.mark || null, text: word, bare: !sub,
       name: item.querySelector(':scope > a.runs-row').getAttribute('aria-label') || item.querySelector(':scope > a.runs-row > .runs-row-title').textContent.trim(), dotName: dot.getAttribute('aria-label'), labels: labelsOf(item) }];
   }));
+}
+
+/** Slice 9: the status head's detail of the feature page, painted in the feature layout with `view.feature.verify`
+ *  (and, when given, the reader's `next` step). */
+export function headLine(doc, members, { verify, next = null } = {}) {
+  const feature = { id: 'feat_1', title: 'Charts', status: 'active', total: members.length, verify };
+  const host = pageHost(doc, members, { feature, next });
+  const line = host.root.querySelector('.gpage-card .run-status .run-status-detail')?.textContent ?? null;
+  host.dispose();
+  return line;
+}
+
+/** Slice 9: the feature's own Runs list row of one listRunGroups-shaped item (groupItem's shape): its sub line's text
+ *  and tooltip, and the element. */
+export function rowLine(doc, item) {
+  const history = item.members.filter((m) => m.pipelineId)
+    .map((m) => ({ id: m.pipelineId, projectKey: 'k', title: m.pipelineId, status: m.run.status, run: { status: m.run.status } }));
+  const host = doc.createElement('div');
+  doc.body.append(host);
+  host.append(...renderRunsList(doc, buildRunsModel({ history, groups: [item], now: NOW })));
+  const el = host.querySelector(`.runs-item[data-row-key="chain:${item.id}"] > a.runs-row > .runs-row-sub`);
+  return { text: el?.textContent ?? null, title: el?.getAttribute('title') ?? null, el };
 }
 
 /** One run's page head: `m` painted by paintRunStatus. */

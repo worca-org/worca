@@ -802,6 +802,53 @@ test('a round that commits after a clean check: a new series verifies the new he
   assert.equal(w.view().ship.ready, true);
 });
 
+// Shaper small runs slice 9 (D4): the round an awaited check shows is the round startVerifyCheck stores for it.
+/** A feature whose round 1 found a gap and whose round 2, after its gap run, passed. */
+async function passedRoundTwo() {
+  const w = world();
+  w.settle(w.pids[3]);
+  w.verifierSettles({ result: result(['R-po-2']), decision: answersFor(['R-po-2']) });
+  w.gapRunsSettle();
+  await w.verifierSettles(CLEAN).out;
+  assert.deepEqual(states(w), [[1, 'gaps'], [2, 'clean']], 'the fixture: a passed round 2');
+  return w;
+}
+
+test('s9 D4: while the settle of a commit is still coming, the awaited check shows the round that is then stored', async () => {
+  const w = await passedRoundTwo();
+  const passed = w.view().verify;
+  assert.deepEqual([passed.state, passed.round], ['clean', 2], 'the fixture');
+  const r = w.round(4, 'running');
+  w.commit(4);
+  setStatus(r, 'done');
+  w.tearingDown.add(r);
+  const before = w.view().verify;
+  assert.equal(before.state, 'verifying', 'the fixture: the moved-head window');
+  const off = flagOff(() => w.view().verify);
+  assert.deepEqual([off.round, 'fixRuns' in off], [2, false], 'outside the rule: the stored round, no fix runs');
+  w.tearingDown.clear();
+  w.settle(r);
+  const stored = w.checks().at(-1);
+  assert.equal(stored.state, 'verifying', 'the fixture: the next check is stored');
+  assert.equal(before.round, stored.round);
+  assert.equal(before.fixRuns, CORE.fixRunsOf(w.outline(), stored.round));
+  assert.equal(w.view().verify.round, before.round, 'the number does not change when the check is queued');
+  // Every other key still reads the passed check.
+  assert.deepEqual([before.pipelineId, before.gaps, before.head], [passed.pipelineId, passed.gaps, passed.head]);
+});
+
+test('s9 D4: with the settle missed (halted), the awaited check shows the round Resume then stores', async () => {
+  const w = await passedRoundTwo();
+  w.commit(4, 'by hand');
+  const before = w.view().verify;
+  assert.equal(before.state, 'halted', 'the fixture: no settle will come');
+  assert.equal(w.resume().action, 'restart');
+  const stored = w.checks().at(-1);
+  assert.equal(stored.state, 'verifying', 'the fixture: the next check is stored');
+  assert.equal(before.round, stored.round);
+  assert.equal(before.fixRuns, CORE.fixRunsOf(w.outline(), stored.round));
+});
+
 test('a round that commits while a check verifies: that check is not for the new head, a new one starts when it settles', async () => {
   const w = world();
   w.settle(w.pids[3]);

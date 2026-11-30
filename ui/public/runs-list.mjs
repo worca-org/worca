@@ -24,7 +24,8 @@ import { chatMark } from './chat-origin.mjs';
 import { glanceCopy } from './run-glance.mjs';
 import { splitShown, matchesLabels } from '../../src/shared/run-labels.mjs';
 import { labelChip } from './label-picker.mjs';
-import { paintProgressBar, renderRowLine } from './run-progress-bar.mjs';
+import { paintProgressBar, renderRowLine, paintBarAria } from './run-progress-bar.mjs';
+import { featureBarOf } from '../../src/shared/shape/feature-bar.mjs';
 import { renderStatusDot, markDot, staleLive } from './status-dot.mjs';
 import { fmtUsd } from './graph/run-decor.mjs';
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
@@ -34,7 +35,7 @@ import { verifierMark } from './shape/verifier-mark.mjs';
 import { kindChip } from './run-kind.mjs';
 import { memberShortWord, runWorking } from '../../src/shared/shape/run-agents.mjs';
 import { plainRunTitle, plainRunNames } from '../../src/shared/shape/stop-description.mjs';
-import { STAGE_LABEL } from '../../src/shared/run-progress.mjs';
+import { STAGE_LABEL, progressWidth } from '../../src/shared/run-progress.mjs';
 import { paintWorkLine } from './shape/work-line.mjs';
 import { memberStatusOf, HELD_TURN_WORD } from '../../src/shared/shape/run-status.mjs';
 import { isNeedsYouHold } from '../../src/shared/shape/ship-ledger.mjs';
@@ -694,7 +695,10 @@ export function groupRow(g, { now = Date.now() } = {}) {
   const firstAt = [...(g.planning ? [g.planning] : []), ...(g.members || [])].map((mb) => timeMs(mb.startedAt, now)).find(Number.isFinite);
   // Slice 11 (D8, D9, D12): the feature's Verifier rounds as check rows after the runs; a round that waits for you or
   // failed puts the group in Needs you with that state's icon.
-  const checks = Array.isArray(g.checks) ? g.checks.map((c) => ({ ...c, key: `check:${g.id}/${c.pipelineId}` })) : null;
+  // Small runs slice 9 (D9): a flag-started round that checks, with its live run known, carries that run's model, so its
+  // row draws the run's stage block as a staged member does.
+  const checks = Array.isArray(g.checks) ? g.checks.map((c) => ({ ...c, key: `check:${g.id}/${c.pipelineId}`,
+    ...(g.smallRuns && c.state === 'verifying' && c.run ? { model: runModel(c.run, { now }) } : {}) })) : null;
   const checkNeeds = model.check && (model.state === 'needs-you' || model.state === 'failed') ? NEEDS_ICON_OF[model.state] : '';
   const yourTurn = isYourTurn(g.next);
   return {
@@ -1230,9 +1234,23 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
     if (before) sub.prepend(textEl(doc, 'span', 'run-work-sep', before));
     sub.title = line;
   }
+  // Small runs slice 9 (G7): while the Verifier checks, a flag-started feature's line stays one line, cut at its end
+  // (the round fact first); its tooltip holds the whole line.
+  if (sub && level === 'top' && r.kind === 'chain' && r.smallRuns && r.model.check && r.model.check.state === 'verifying') {
+    sub.classList.add('is-one-line');
+    sub.title = line;
+  }
   a.append(...[title, lab, right, sub].filter(Boolean));
   if (r.kind === 'chain' && !ENDED_STATES.has(r.model.state) && r.model.progress) {
-    a.append(renderRowLine(doc, { fraction: r.model.progress.fraction }, (lineFrom && lineFrom.get(r.key)) || ''));
+    const bar = r.smallRuns ? featureBarOf(r) : null;
+    const rowLine = renderRowLine(doc, { fraction: bar ? bar.fill : r.model.progress.fraction }, (lineFrom && lineFrom.get(r.key)) || '');
+    a.append(rowLine);
+    if (bar) {
+      // Small runs slice 9 (D8): the feature's bar (featureBar), told to a screen reader; the link is named by everything
+      // it shows but the bar (title, labels, count, cost, PR state, line), so the bar's value is not read twice.
+      paintBarAria(rowLine, bar);
+      a.setAttribute('aria-label', [title, lab, right, sub].map(spokenText).filter(Boolean).join(' · '));
+    }
   } else if (r.kind !== 'chain' && !unstarted && LIVE_MEMBER.has(r.model.state) && r.model.state !== 'failed' && !r.model.prNeeds && r.model.progress) {
     // A run in Needs you only through its PR (conflicts, failing checks) has finished: no progress bar to draw.
     if (level === 'member' && !staged) {
@@ -1279,6 +1297,31 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   return item;
 }
 
+/** Small runs slice 9 (D8): what a screen reader reads of `node` inside a link: an element's aria-label stands for its
+ *  content, aria-hidden parts are skipped, and sibling parts are joined by a space. '' for null. */
+function spokenText(node) {
+  if (!node) return '';
+  if (node.nodeType === 3) return node.textContent.trim();
+  if (node.nodeType !== 1 || node.getAttribute('aria-hidden') === 'true') return '';
+  const label = node.getAttribute('aria-label');
+  if (label) return label.trim();
+  return [...node.childNodes].map(spokenText).filter(Boolean).join(' ');
+}
+
+/** Small runs slice 9 (D8): repaint a group row's 3px line in place: a flag-started feature's from featureBarOf (fill and
+ *  progressbar values), any other group's from its group fill (groupProgress), as today, still hidden from a screen reader. */
+export function paintRowLine(line, row) {
+  if (!line || !row) return;
+  const fill = line.querySelector(':scope > i');
+  if (row.smallRuns === true) {
+    const bar = featureBarOf(row);
+    if (fill) fill.style.width = progressWidth(bar.fill);
+    paintBarAria(line, bar);
+  } else if (fill && row.model && row.model.progress) {
+    fill.style.width = progressWidth(row.model.progress.fraction);
+  }
+}
+
 /** Slice 11 (D9, D10, D16), slice 14 (G2): one Verifier round after a group's runs, a member-level row: the Verifier
  *  mark in the pick column (no checkbox), its words, its cost on hover, no ⋯. It opens the round's run page. */
 function renderCheckRow(doc, c, { smallRuns = false } = {}) {
@@ -1295,7 +1338,9 @@ function renderCheckRow(doc, c, { smallRuns = false } = {}) {
   if (dot.mark && !gaps) item.dataset.mark = dot.mark;
   const pick = doc.createElement('span');
   pick.className = 'runs-pick';
-  pick.append(verifierMark(doc, tone, gaps ? null : dot.label));
+  // Small runs slice 9 (G9): a flag-started round that checks says so by its pulsing shield (its row has no word).
+  const checking = smallRuns && c.state === 'verifying';
+  pick.append(verifierMark(doc, tone, gaps ? null : dot.label, { pulse: checking }));
   const a = doc.createElement('a');
   a.className = 'runs-row runs-row-check';
   a.setAttribute('href', c.href || '#runs');
@@ -1306,6 +1351,14 @@ function renderCheckRow(doc, c, { smallRuns = false } = {}) {
   const cost = costTitle({ kind: 'check', cost: typeof c.cost === 'number' ? c.cost : null });
   a.title = smallRuns && c.outcome ? `${words.text} · ${cost}` : cost;
   a.append(textEl(doc, 'span', 'runs-row-title', words.title), textEl(doc, 'span', 'runs-row-sub', words.word));
+  // Small runs slice 9 (D9): its run's four-section stage block, as a staged member draws it (paintStageBlocks repaints it).
+  const progress = checking && c.model ? c.model.progress : null;
+  if (progress && progress.mode === 'stages') {
+    const stage = doc.createElement('div');
+    stage.className = 'run-prog runs-stage';
+    paintProgressBar(stage, progress, { pulse: c.model.pulse });
+    a.append(stage);
+  }
   item.append(pick, a);
   return item;
 }
@@ -1326,7 +1379,7 @@ export function paintStageBlocks(host, model) {
     if (s.collapsed) continue;
     for (const r of s.rows) {
       byKey.set(r.key, r);
-      if (r.kind === 'chain') for (const m of r.members || []) byKey.set(m.key, m);
+      if (r.kind === 'chain') for (const m of [...(r.members || []), ...(r.checks || [])]) byKey.set(m.key, m);
     }
   }
   for (const block of host.querySelectorAll('.runs-item > a.runs-row > .runs-stage')) {

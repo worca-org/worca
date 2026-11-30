@@ -178,7 +178,7 @@ export function startVerifyCheck(featureId, { by = null, now = Date.now(), finis
       && (view.ship.mode || !ENDED.has(latest.state) || checkedHead(f, latest))) return;
     const owned = ownedOf(f);
     const series = latest && latest.state === 'gaps';
-    const round = retry ? retry.round : series ? latest.round + 1 : 1;
+    const round = retry ? retry.round : nextCheckRound(latest);
     const extra = retry ? retry.extra || 0 : series ? latest.extra || 0 : 0;
     const fixCycles = fixCyclesOf(f.id);
     // Slice 8 (D11): the texts the check judges (the gate offers them for a change), and the gaps shipped earlier in
@@ -201,6 +201,12 @@ export function startVerifyCheck(featureId, { by = null, now = Date.now(), finis
     out = { round, ticketId: t.id };
   });
   return out;
+}
+
+/** Small runs slice 9 (D4): the round of the check after `latest`: a `gaps` check's series goes on (round + 1), anything
+ *  else starts a new series at round 1. startVerifyCheck stores it; verifyView shows it for a check that is awaited. */
+function nextCheckRound(latest) {
+  return latest && latest.state === 'gaps' && Number.isInteger(latest.round) ? latest.round + 1 : 1;
 }
 
 /** Slice 8 (D9): the gaps shipped earlier in the series a check of `round` belongs to: the `shipped` of the check before
@@ -673,6 +679,18 @@ export function fixCauseOf(outline, index) {
   return null;
 }
 
+/** Small runs slice 9 (D3): how many runs a check of `round` follows: the runs whose cause (fixCauseOf) names the round
+ *  before it, gap fixes and note fixes alike; a change run has none. 0 for round 1, a bad round or a malformed outline. */
+export function fixRunsOf(outline, round) {
+  if (!Number.isInteger(round) || round < 2 || !isObj(outline) || !Array.isArray(outline.slices)) return 0;
+  let k = 0;
+  for (let i = 1; i <= outline.slices.length; i++) if (fixCauseOf(outline, i)?.round === round - 1) k++;
+  return k;
+}
+
+/** Small runs slice 9 (D5): a verify state in the check rows' words (a halted Verifier reads stopped). */
+const PENDING_ROW_STATE = { verifying: 'verifying', asking: 'asking', paused: 'paused', halted: 'stopped' };
+
 /** Slice 11 (D10): what happened to a finished round's gaps, from its stored check: fixed and changed runs (`done` asked
  *  of `doneRun`), shipped gaps and whether a reason is on record. An older `another` check fixed every gap (gapRuns), an
  *  older `continue` shipped them all with no reason. */
@@ -696,32 +714,57 @@ function outcomeOf(c, gaps, doneRun) {
  * Slice 11 (D10, D2b): a finished round with gaps (gaps or passed, count above 0) of the feature's own outline adds
  * `outcome` (outcomeOf; `doneRun(index)` says whether a run is done). An older done round with no stored check (trimmed
  * past VERIFY_CHECKS_MAX) and no live run reads `{state:'passed', gaps:null, record:false}`; the newest keeps verifying.
+ * Small runs slice 9 (D3, D5), only while the rule holds: each row of the feature's own outline adds `fixRuns`
+ * (fixRunsOf), and with `verify` (featureView's) a round that is awaited but not priced yet is appended once, last, as
+ * `{round, pipelineId:null, at:null, state, gaps:null, fixRuns, pending:true}`, its round and fix runs copied from `verify`:
+ * (a) the newest own check ended while the view reads verifying or halted (a moved head), or (b) the newest own check is
+ * verifying and its own pipeline is not priced (a queued ticket; matched by pipeline, since a round number repeats after a
+ * passed round, D15). Never for a shipped feature. Never throws.
  */
-export function checkRowsOf(featureId, priced, { live = () => null, doneRun = () => false } = {}) {
+export function checkRowsOf(featureId, priced, { live = () => null, doneRun = () => false, verify = null } = {}) {
   const entries = Object.entries(priced && typeof priced === 'object' ? priced : {});
-  if (!entries.length) return [];
+  if (!entries.length && !verify) return [];
   const byPipeline = new Map();
   const own = new Set();
   const seen = new Set();
+  let ownOutline = null;
+  let shipped = false;
   for (let id = featureId ? String(featureId) : null; id && !seen.has(id);) {
     seen.add(id);
-    const r = getDb().prepare('SELECT outline, replaces FROM shape_features WHERE id = ?').get(id);
+    const r = getDb().prepare('SELECT outline, replaces, ship_mode FROM shape_features WHERE id = ?').get(id);
     if (!r) break;
-    for (const c of checksOf(j(r.outline, {}))) {
+    const outline = j(r.outline, {});
+    if (seen.size === 1) { ownOutline = outline; shipped = !!r.ship_mode; }
+    for (const c of checksOf(outline)) {
       const pid = c && typeof c === 'object' ? pipelineOfCheck(c) : null;
       if (pid && !byPipeline.has(pid)) { byPipeline.set(pid, c); if (seen.size === 1) own.add(pid); }
     }
     id = r.replaces ? String(r.replaces) : null;
   }
+  const rule = !!ownOutline && shipRuleOn({ id: featureId });
   const rows = entries.map(([pipelineId, p]) => {
     const c = byPipeline.get(pipelineId) || null;
     const l = live(pipelineId);
     const { state, gaps } = checkRowState(c, p.status || null, l);
     const row = { round: p.round, pipelineId, at: p.at, state, gaps };
     if ((state === 'gaps' || state === 'passed') && gaps > 0 && own.has(pipelineId)) row.outcome = outcomeOf(c, gaps, doneRun);
+    if (rule && own.has(pipelineId)) row.fixRuns = fixRunsOf(ownOutline, p.round);
     return { row, unrecorded: !c && !l && p.status === 'done' };
   }).sort((a, b) => String(a.row.at).localeCompare(String(b.row.at)) || a.row.round - b.row.round);
-  return rows.map(({ row, unrecorded }, k) => (unrecorded && k < rows.length - 1 ? { ...row, state: 'passed', gaps: null, record: false } : row));
+  const out = rows.map(({ row, unrecorded }, k) => (unrecorded && k < rows.length - 1 ? { ...row, state: 'passed', gaps: null, record: false } : row));
+  const pending = rule && !shipped ? pendingRowOf(checksOf(ownOutline).at(-1), entries, verify) : null;
+  return pending ? [...out, pending] : out;
+}
+
+/** Small runs slice 9 (D5): the round `verify` reads as working or waiting that no priced row shows, or null. */
+function pendingRowOf(newest, entries, verify) {
+  if (!isObj(verify) || !posInt(verify.round) || !isObj(newest)) return null;
+  let state = null;
+  if (ENDED.has(newest.state)) state = verify.state === 'verifying' || verify.state === 'halted' ? PENDING_ROW_STATE[verify.state] : null;
+  else if (newest.state === 'verifying' && !entries.some(([pid]) => pid === pipelineOfCheck(newest))) state = PENDING_ROW_STATE[verify.state] || null;
+  if (!state) return null;
+  const fixRuns = Number.isInteger(verify.fixRuns) && verify.fixRuns >= 0 ? verify.fixRuns : 0;
+  return { round: verify.round, pipelineId: null, at: null, state, gaps: null, fixRuns, pending: true };
 }
 
 /** The rule holds for a marked feature while the flag is on. */
@@ -744,8 +787,12 @@ export function verifyView(f, live = () => null, slices = null, finishing = () =
   const state = none ? 'halted' : viewState(f, c, pipelineId, live, slices, finishing, shipped);
   const l = state === 'asking' && pipelineId ? live(pipelineId) : null;
   const gaps = c.result && Array.isArray(c.result.gaps) ? c.result.gaps : [];
+  // Small runs slice 9 (D3, D4): while the rule holds, the round of a check awaited after an ended one (a moved head) is the
+  // round startVerifyCheck will store, and the view says how many fix runs that round follows.
+  const rule = shipRuleOn(f);
+  const round = rule && (state === 'verifying' || state === 'halted') && ENDED.has(c.state) ? nextCheckRound(c) : c.round;
   return {
-    state, round: c.round, fixCycles: Number.isInteger(c.fixCycles) ? c.fixCycles : fixCyclesOf(f.id),
+    state, round, ...(rule ? { fixRuns: fixRunsOf(f.outline, round) } : {}), fixCycles: Number.isInteger(c.fixCycles) ? c.fixCycles : fixCyclesOf(f.id),
     held: c.result && Array.isArray(c.result.held) ? c.result.held.length : 0,
     owned: ownedOf(f).length,
     // Slice 8 (D11): the run of each gap by id; a check stored before the gate aligns them by position.

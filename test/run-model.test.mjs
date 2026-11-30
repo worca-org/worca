@@ -544,3 +544,24 @@ test('D8 (pr-fix-rounds-stacking): a round never needs you through its PR or its
   assert.equal(ow.state, 'needs-you');
   assert.match(ow.line, /Watch stopped/);
 });
+
+// ── Shaper small runs, slice 9 (D5, G7): the newest Verifier round's fix runs, and the one checking line ─────────────
+const CHECKING = 'The Verifier is checking the result against the story criteria';
+
+test('s9 groupModel: model.check carries the newest round\'s fix runs; a round without them keeps its three keys', () => {
+  const members = [DONE, DONE];
+  const of = (checks) => groupModel({ kind: 'feature', title: 'F', members, checks }, OPTS);
+  assert.deepEqual(of([{ round: 1, state: 'gaps', gaps: 2, fixRuns: 0 }, { round: 2, state: 'verifying', gaps: null, fixRuns: 4 }]).check,
+    { round: 2, state: 'verifying', gaps: null, fixRuns: 4 });
+  assert.deepEqual(of([{ round: 2, state: 'failed', gaps: 1 }]).check, { round: 2, state: 'failed', gaps: 1 }, 'no fixRuns key');
+});
+
+test('s9 R-po-6: a pending checking row turns "Ready to ship" into the checking line', () => {
+  const members = [DONE, DONE];
+  const of = (checks) => groupModel({ kind: 'feature', title: 'F', members, checks }, OPTS);
+  const passed = { round: 1, state: 'passed', gaps: 0, fixRuns: 0 };
+  assert.equal(of([passed]).line, 'Ready to ship · 2 of 2 done', 'the fixture: without the pending row the feature reads ready');
+  // After a passed round the next check is round 1 again (startVerifyCheck's numbering).
+  const queued = of([passed, { round: 1, pipelineId: null, at: null, state: 'verifying', gaps: null, fixRuns: 0, pending: true }]);
+  assert.deepEqual([queued.state, queued.line, queued.actions], ['working', `${CHECKING} · round 1`, []]);
+});

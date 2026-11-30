@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { paintProgressBar, paintChainBar, renderRowLine } from '../ui/public/run-progress-bar.mjs';
+// A namespace read, so the missing new export (paintBarAria) fails only its own tests.
+import * as BAR from '../ui/public/run-progress-bar.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
@@ -182,6 +184,34 @@ test('renderRowLine', async () => {
       assert.equal(pct(line.querySelector('i')), 0);
     } },
   ]);
+});
+
+// ── slice 9 (D7): the one painter of a feature bar's progressbar values ────────────────────────────────────────────
+const featureBarValues = (over = {}) => ({ fill: 0.9375, full: false, label: 'All 15 runs done · the Verifier is checking', valueNow: 15, valueMax: 16,
+  valueText: 'All 15 runs done · the Verifier is checking', ...over });
+const ARIA = ['role', 'aria-label', 'aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-valuetext'];
+
+test('s9 paintBarAria sets the progressbar and its values and removes aria-hidden', () => {
+  assert.equal(typeof BAR.paintBarAria, 'function', 'run-progress-bar.mjs exports paintBarAria');
+  const line = renderRowLine(doc, { fraction: 0.5 });
+  BAR.paintBarAria(line, featureBarValues());
+  assert.deepEqual(ARIA.map((a) => line.getAttribute(a)),
+    ['progressbar', 'Runs', '0', '16', '15', 'All 15 runs done · the Verifier is checking']);
+  assert.equal(line.hasAttribute('aria-hidden'), false);
+  assert.doesNotThrow(() => BAR.paintBarAria(null, featureBarValues()));
+});
+
+test('s9 paintBarAria writes an attribute only when its value changes', () => {
+  assert.equal(typeof BAR.paintBarAria, 'function', 'run-progress-bar.mjs exports paintBarAria');
+  const host = doc.createElement('div');
+  BAR.paintBarAria(host, featureBarValues());
+  const observer = new window.MutationObserver(() => {});
+  observer.observe(host, { attributes: true });
+  BAR.paintBarAria(host, featureBarValues());
+  assert.deepEqual(observer.takeRecords().map((r) => r.attributeName), [], 'the same values');
+  BAR.paintBarAria(host, featureBarValues({ valueNow: 16, valueText: 'All 15 runs done · checked' }));
+  assert.deepEqual(observer.takeRecords().map((r) => r.attributeName).sort(), ['aria-valuenow', 'aria-valuetext']);
+  observer.disconnect();
 });
 
 // Layout guards (no layout engine in jsdom): the bars must not share a flex row with the Live view switch,

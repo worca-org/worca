@@ -1467,7 +1467,7 @@ test("s11 groupModel: a failed newest round is the group row's state and line, w
 
 test('s11 groupModel: only the newest round counts; a passed or answered one leaves the members to decide', () => {
   for (const [state, gaps, want, line] of [
-    ['verifying', null, 'working', 'Verifier round 2 checking'], ['paused', null, 'paused', 'Verifier round 2 paused'],
+    ['verifying', null, 'working', 'The Verifier is checking the result against the story criteria · round 2'], ['paused', null, 'paused', 'Verifier round 2 paused'],
     ['asking', 1, 'needs-you', 'Verifier round 2 needs you · 1 gap'], ['stopped', null, 'stopped', 'Verifier round 2 stopped']]) {
     const m = verified([round('passed', 0, 1), round(state, gaps)]);
     assert.deepEqual([m.state, m.line, m.actions], [want, line, []], state);
@@ -1542,7 +1542,7 @@ test('s14 check row: its mark\'s tone and word per state, named once for a scree
     ['passed', 0, 'done', 'passed', 'done', null],
     ['passed', 2, 'other', '2 gaps', null, null],           // every gap shipped: grey, and never "passed"
     ['passed', null, 'other', 'finished', null, null, { record: false }],   // an older round with no record kept
-    ['verifying', null, 'checking', 'checking', 'live', null],
+    ['verifying', null, 'checking', '', 'live', null],                      // slice 9: no word; the pulsing shield says it checks
     ['asking', 1, 'waiting', '1 gap', 'ask', 'Needs you'],
     ['asking', null, 'waiting', 'needs you', 'ask', null],
     ['failed', 1, 'failed', '1 gap', 'failed', 'Gaps found'],
@@ -1905,11 +1905,12 @@ test('D3: renderCheckRow reads the group\'s smallRuns: a group without it keeps 
   assert.deepEqual(of(true, shipped), ['other', '2 gaps']);
 });
 
-test('D12: an SV group\'s line still reads "Verifier round 1 checking", with a peach shield on its check row', () => {
+test('D12: an SV group\'s line reads the checking sentence with round 1, with a peach shield on its check row', () => {
   // Round numbers restart per series: an older series's shipped round 1, then the round that checks now.
   const g = checkedFeature([V_CHECK({ round: 1, state: 'passed', gaps: 2, pipelineId: 'v0' }), V_CHECK({ round: 1, state: 'verifying', gaps: null })]);
   const host = checkedHost(g);
-  assert.equal(host.querySelector('.runs-item[data-row-key="chain:feat_small"] > a.runs-row').dataset.line, 'Verifier round 1 checking');
+  assert.equal(host.querySelector('.runs-item[data-row-key="chain:feat_small"] > a.runs-row').dataset.line,
+    'The Verifier is checking the result against the story criteria · round 1');
   assert.deepEqual([...host.querySelectorAll('.runs-item[data-level="check"] .vmark')].map((m) => m.dataset.tone), ['other', 'checking']);
 });
 
@@ -2092,4 +2093,118 @@ test('s8 R-qa-13: a top-level row and a member without a mark keep their sub lin
   const row = top.querySelector('.runs-item > a.runs-row');
   assert.ok(row.querySelector(':scope > .runs-row-sub'), 'a single done run keeps its line');
   assert.equal(row.getAttribute('aria-label'), null);
+});
+
+// ── Slice 9 of the small runs (D7, D8): the feature row's line is the feature's bar; a checking round draws its run's stage ──
+const CHECKING = 'The Verifier is checking the result against the story criteria';
+/** A flag-started feature, 2 runs done, round 1 checking. */
+const checkingFeature = (check = {}, extra = {}) => checkedFeature([V_CHECK({ state: 'verifying', round: 1, gaps: null, fixRuns: 0, ...check })], extra);
+const groupLink = (host, id = 'feat_small') => host.querySelector(`.runs-item[data-row-key="chain:${id}"] > a.runs-row`);
+const rowLineOf = (host, id) => groupLink(host, id).querySelector(':scope > .runs-row-prog');
+const barAttrs = (el) => ['role', 'aria-label', 'aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-valuetext', 'aria-hidden'].map((a) => el.getAttribute(a));
+const fillOf = (el) => Number.parseFloat(el.querySelector(':scope > i').style.width);
+const visibleOf = (a, cls) => a.querySelector(`:scope > .${cls}`).textContent;
+
+test('s9 R-arch-2: a flag-started feature row\'s line is a progressbar with the feature bar\'s fill and values, below full while checking', () => {
+  const line = rowLineOf(checkedHost(checkingFeature()));
+  assert.ok(line, 'the row draws its line');
+  const label = 'All 2 runs done · the Verifier is checking';
+  assert.deepEqual(barAttrs(line), ['progressbar', 'Runs', '0', '3', '2', label, null]);
+  assert.ok(Math.abs(fillOf(line) - (2 / 3) * 100) < 0.01, `${fillOf(line)}%`);
+});
+
+test('s9 D7: the row link is named by its visible title and sub line, so the bar\'s value is not read twice', () => {
+  const a = groupLink(checkedHost(checkingFeature()));
+  const name = a.getAttribute('aria-label');
+  const [title, sub] = [visibleOf(a, 'runs-row-title'), visibleOf(a, 'runs-row-sub')];
+  assert.ok(sub.startsWith(`${CHECKING} · round 1`), `the fixture: ${sub}`);
+  assert.ok(name, 'an explicit link name');
+  assert.ok(name.startsWith(title) && name.includes(sub), name);
+  assert.doesNotMatch(name, /All 2 runs done/, 'not the bar\'s value text');
+});
+
+test('s9 D7: the named row link still says its labels, run count, cost and PR state', () => {
+  const m = checkedModel(checkingFeature());
+  const row = m.sections.flatMap((s) => s.rows).find((r) => r.key === 'chain:feat_small');
+  row.labels = ['hotfix'];
+  row.model = { ...row.model, pr: { id: 'open', word: 'Open', icon: 'pr', title: 'PR open' } };
+  const host = doc.createElement('div');
+  host.append(...renderRunsList(doc, m));
+  const a = groupLink(host);
+  const name = a.getAttribute('aria-label');
+  assert.ok(name, 'the fixture: an explicit link name');
+  for (const part of ['hotfix', a.querySelector('.runs-count').textContent, a.querySelector('.runs-cost').textContent, 'Open', visibleOf(a, 'runs-row-sub')]) {
+    assert.ok(part && name.includes(part), `${JSON.stringify(part)} in ${name}`);
+  }
+  assert.doesNotMatch(name, /All 2 runs done/, 'not the bar\'s value text');
+});
+
+test('s9: a feature row without smallRuns keeps today\'s aria-hidden line and no link name', () => {
+  const { smallRuns, ...plain } = checkingFeature();
+  const host = checkedHost(plain);
+  const line = rowLineOf(host);
+  assert.deepEqual(barAttrs(line), [null, null, null, null, null, null, 'true']);
+  assert.equal(fillOf(line), 100, 'today\'s group fill');
+  assert.equal(groupLink(host).getAttribute('aria-label'), null);
+});
+
+test('s9 paintRowLine paints a flag-started row\'s width and values from the feature bar; any other row keeps the group fill, hidden', () => {
+  assert.equal(typeof RL.paintRowLine, 'function', 'runs-list.mjs exports paintRowLine');
+  const line = (() => { const el = doc.createElement('span'); el.className = 'runs-row-prog'; el.setAttribute('aria-hidden', 'true'); el.append(doc.createElement('i')); return el; });
+  const small = line();
+  RL.paintRowLine(small, groupRow(checkingFeature(), { now: NOW }));
+  assert.ok(Math.abs(fillOf(small) - (2 / 3) * 100) < 0.01, `${fillOf(small)}%`);
+  assert.deepEqual(barAttrs(small), ['progressbar', 'Runs', '0', '3', '2', 'All 2 runs done · the Verifier is checking', null]);
+  const { smallRuns, ...g } = checkingFeature();
+  const plain = line();
+  RL.paintRowLine(plain, groupRow(g, { now: NOW }));
+  assert.equal(fillOf(plain), 100);
+  assert.deepEqual(barAttrs(plain), [null, null, null, null, null, null, 'true']);
+  assert.doesNotThrow(() => RL.paintRowLine(null, groupRow(checkingFeature(), { now: NOW })));
+});
+
+const stagesOf = (block) => [...block.querySelectorAll('.run-prog-sec')].map((x) => [x.dataset.stage, x.classList.contains('is-current'), x.classList.contains('is-done')]);
+const checkRowIn = (host) => host.querySelector('.runs-item[data-level="check"]');
+const blockIn = (host) => checkRowIn(host).querySelector(':scope > a.runs-row > .runs-stage');
+/** A running run of wf_default in its Build stage, as a member's `run` carries it. */
+const BUILDING = REPLAY_FRAMES[15];
+
+test('s9 R-qa-12: a checking round\'s row draws its run\'s four-part stage block and a pulsing shield, with no word "checking"', () => {
+  const host = checkedHost(checkingFeature({ runId: 'rv', href: '#running/rv', run: BUILDING }));
+  const block = blockIn(host);
+  assert.ok(block, 'div.run-prog.runs-stage');
+  assert.ok(block.classList.contains('run-prog'));
+  assert.equal(block.querySelectorAll('.run-prog-sec').length, 4, 'four sections');
+  assert.equal(block.querySelector('.run-prog-sec.is-current')?.dataset.stage, 'build', 'at the stage its own run is in');
+  const item = checkRowIn(host);
+  const a = item.querySelector(':scope > a.runs-row');
+  assert.equal(a.querySelector('.runs-row-sub').textContent, '');
+  assert.equal(a.querySelector('.runs-row-title').textContent, 'Verifier · round 1');
+  assert.equal(a.dataset.line, 'Verifier · round 1');
+  assert.doesNotMatch(item.textContent.replace(block.textContent, ''), /checking/);
+  assert.ok(item.querySelector(':scope > .runs-pick > .vmark.is-pulse[data-tone="checking"]'), 'the pulsing shield');
+});
+
+test('s9: a checking round whose run is not known draws no stage block, only its title and the shield', () => {
+  const host = checkedHost(checkingFeature());
+  assert.equal(blockIn(host), null);
+  assert.equal(checkRowIn(host).querySelector('.runs-row-sub').textContent, '');
+  assert.ok(checkRowIn(host).querySelector('.vmark.is-pulse'));
+});
+
+test('s9: without smallRuns a checking round keeps "checking", a still shield and no stage block', () => {
+  const { smallRuns, ...g } = checkingFeature({ run: BUILDING });
+  const item = checkRowIn(checkedHost(g));
+  assert.equal(item.querySelector('.runs-row-sub').textContent, 'checking');
+  assert.equal(item.querySelector('.vmark.is-pulse'), null);
+  assert.equal(item.querySelector('.runs-stage'), null);
+});
+
+test('s9: finished rounds keep their outcome words and draw no stage block, even with a run on record', () => {
+  const outcome = { fixed: [{ run: 22, done: true }], changed: [], shipped: 0, reason: false };
+  for (const [check, word] of [[{ state: 'passed', gaps: 0 }, 'passed'], [{ state: 'gaps', gaps: 2, outcome }, '2 gaps · fixed by run 22']]) {
+    const item = checkRowIn(checkedHost(checkingFeature({ ...check, run: { status: 'done', endReached: true } })));
+    assert.equal(item.querySelector('.runs-row-sub').textContent, word);
+    assert.equal(item.querySelector('.runs-stage'), null, word);
+  }
 });

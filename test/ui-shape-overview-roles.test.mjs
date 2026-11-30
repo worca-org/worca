@@ -459,14 +459,14 @@ test('the open stops stay: the Ship line is hidden while narrowed and the stop l
 test('s14 narrowed: the Verifier row is not drawn, and Show all brings it back', () => {
   const p = page({ verify: { state: 'verifying', round: 1, pipelineId: 'v1', gaps: [], gapsFound: 0 } });
   const verifier = () => [...p.root.querySelectorAll('.gpage-runs .run-member[data-key="verifier"]')].map((li) => li.dataset.line);
-  assert.deepEqual(verifier(), ['Verifier · checking'], 'the full table ends with the Verifier row');
+  assert.deepEqual(verifier(), ['Verifier · round 1'], 'the full table ends with the Verifier row');
   p.button('design').click();
   assert.deepEqual(verifier(), [], 'narrowed to a role');
   assert.deepEqual(p.rows().map(([key]) => key), ['p2', 'p4'], 'the role\'s runs only');
   p.paint();
   assert.deepEqual(verifier(), [], 'a repaint keeps it away');
   p.showAll().click();
-  assert.deepEqual(verifier(), ['Verifier · checking']);
+  assert.deepEqual(verifier(), ['Verifier · round 1']);
 });
 
 test('press again restores the full table, Show order and the Ship line, and keeps the focus on the button', () => {

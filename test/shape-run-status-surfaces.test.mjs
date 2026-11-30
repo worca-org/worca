@@ -14,7 +14,9 @@ import { withEnv as withEnvVars } from './helpers/with-env.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { getTicket, predecessorState } from '../src/core/scheduler.mjs';
 import { listRunGroups } from '../src/core/run-groups.mjs';
-import { sliceGateState } from '../src/core/shape/features.mjs';
+import { sliceGateState, createSliceFeature, featureView } from '../src/core/shape/features.mjs';
+import { seedPipelineRow } from './helpers/db-seed.mjs';
+import { execFileSync } from 'node:child_process';
 import { featureStateLine } from '../ui/public/shape/feature-card.mjs';
 import { memberStatusOf } from '../src/shared/shape/run-status.mjs';
 // Slice 7: a namespace read, so a missing new export fails only the reads that need it.
@@ -23,7 +25,8 @@ import { buildRunsModel, groupRow, listLine, renderRunsList } from '../ui/public
 import { applyFlags } from '../ui/public/flags.mjs';
 import { reviewFix, workingGroup, historyOf } from './helpers/shape-working-states.mjs';
 import { SIXTEEN_RUN_LINKS, startable } from './helpers/shape-sixteen-runs.mjs';
-import { WALKED, walked, walkWorld, groupItem, cardStatus, pageStatus, sidebarStatus, runPageStatus, headRead, cardHost, pageHost, NOW } from './helpers/shape-surfaces.mjs';
+import { WALKED, walked, walkWorld, groupItem, cardStatus, pageStatus, sidebarStatus, runPageStatus, headRead, cardHost, pageHost, headLine, rowLine, NOW } from './helpers/shape-surfaces.mjs';
+import { readStyleCss } from '../src/core/read-style-css.mjs';
 
 useTempHome(after, 'worca-shape-surfaces-');
 const trackDom = useDomRelease(afterEach);
@@ -488,3 +491,134 @@ test('s7 flag off and unmarked: the feature row, member row and Chat card row re
     applyFlags({ shaperSmallRuns: false }, d);
   }
 });
+
+// ── Slice 9 (R-po-6): one checking sentence on the feature row, the Overview head and the chat card; the shield pulses ──
+const CHECKING = 'The Verifier is checking the result against the story criteria';
+const DONE_RUNS = [1, 2, 3, 4, 5];
+/** A flag-started feature whose 5 runs are done and whose Verifier checks: the three surfaces' inputs, as the server
+ *  and app.js give them. `checks`: the group's Verifier rounds; `verify`: featureView's key. */
+function checkingWorld(checks, verify) {
+  const slices = DONE_RUNS.map((i) => ({ index: i, title: `Slice ${i}`, state: 'done', runId: null, pipelineId: `p${i}`, ticketId: `t${i}`, pr: null, rounds: [] }));
+  const members = slices.map((s) => ({ position: s.index, title: s.title, pipelineId: s.pipelineId, ticketId: s.ticketId, kind: 'hist',
+    href: `#history/k/${s.pipelineId}`, run: { status: 'done', endReached: true }, slice: s }));
+  const group = { id: 'feat_1', groupKind: 'feature', title: 'Charts', members, smallRuns: true, working: true,
+    checks: checks.map((c) => ({ kind: 'check', gaps: null, runId: '', href: c.pipelineId ? `#history/k/${c.pipelineId}` : '#runs', ...c })) };
+  const view = { id: 'feat_1', title: 'Charts', status: 'active', total: 5, done: 5, halted: null, slices, ask: null, asks: [], log: [],
+    originPipelineId: 'p1', ship: { ready: false, mode: null }, verify: { fixCycles: 0, held: 0, owned: 1, gaps: [], gapsFound: 0, ticketId: 'tv', ...verify } };
+  return { slices, group, view, members: groupRow(group, { now: NOW }).members };
+}
+const ROUND_ONE = () => checkingWorld([{ round: 1, state: 'verifying', pipelineId: 'v1', fixRuns: 0 }],
+  { state: 'verifying', round: 1, fixRuns: 0, pipelineId: 'v1' });
+const ROUND_TWO = () => checkingWorld([{ round: 1, state: 'gaps', gaps: 4, pipelineId: 'v1', fixRuns: 0 }, { round: 2, state: 'verifying', pipelineId: 'v2', fixRuns: 4 }],
+  { state: 'verifying', round: 2, fixRuns: 4, pipelineId: 'v2' });
+const threeLines = (w) => ({ row: rowLine(doc(), w.group).text, head: headLine(doc(), w.members, { verify: w.view.verify }),
+  card: cardStatus(doc(), w.slices, new Map(), { own: 'p1', view: w.view }).line });
+const all = (line) => ({ row: line, head: line, card: line });
+
+test('s9 R-qa-10: the feature row, the Overview head and the chat card read the same checking sentence, round 2 after 4 fix runs', () => {
+  assert.deepEqual(threeLines(ROUND_TWO()), all(`${CHECKING} · round 2 · after 4 fix runs`));
+});
+
+test('s9 R-po-6: round 1 reads the sentence and its round alone on all three', () => {
+  assert.deepEqual(threeLines(ROUND_ONE()), all(`${CHECKING} · round 1`));
+});
+
+test('s9: with a stop open, the head says the stop\'s words', () => {
+  const w = ROUND_TWO();
+  const stop = { kind: 'stop', key: 'verifier', word: 'Needs you', detail: 'Answer 1 gap', title: 'Your turn: answer 1 gap', main: null };
+  assert.equal(headLine(doc(), w.members, { verify: { ...w.view.verify, state: 'asking' }, next: stop }), 'Answer 1 gap');
+  assert.equal(headLine(doc(), w.members, { verify: w.view.verify }), `${CHECKING} · round 2 · after 4 fix runs`, 'the positive control');
+});
+
+test('s9 G7 narrow: the feature row\'s line stays one line, cut at its end, and its tooltip holds the full line', () => {
+  const d = doc();
+  const style = d.createElement('style');
+  style.textContent = readStyleCss();
+  d.head.append(style);
+  const line = rowLine(d, ROUND_TWO().group);
+  const full = `${CHECKING} · round 2 · after 4 fix runs`;
+  assert.deepEqual([line.text, line.title], [full, full]);
+  assert.ok(line.text.startsWith('The Verifier'), 'the round fact is at the end, where the cut falls');
+  const css = d.defaultView.getComputedStyle(line.el);
+  assert.deepEqual([css.whiteSpace, css.overflow, css.textOverflow], ['nowrap', 'hidden', 'ellipsis']);
+});
+
+/** A marked 2-run feature in a real repository whose round 1 passed and whose note's fix then moved the head: the settle
+ *  that stores the next check has not come. Read as the server gives it: featureView and the listRunGroups group. */
+function passedThenNoteFix() {
+  const dir = mkdtempSync(join(root, 'note-fix-'));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const commit = (m) => git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', m);
+  git('init', '-q', '-b', 'main');
+  commit('base');
+  const ids = ['s9fix-run-1', 's9fix-run-2'];
+  for (const id of ids) git('branch', `feat/${id}`);
+  const seed = (id, title) => seedPipelineRow({ id, title, status: 'done', branch: { source: 'main', feature: `feat/${id}` } });
+  seed(ids[0], 'Shape it');
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run('{"smallRuns":true}', ids[0]);
+  const outline = { why: 'w', slices: [1, 2].map((i) => ({ id: `s${i}`, title: `Slice ${i}`, goal: 'g', inScope: [], outOfScope: [],
+    acceptance: [], dependsOn: [], estimate: 'small' })), agreed: [{ id: 'R-po-1', text: 'People see it' }], leftOut: [] };
+  const { id } = createSliceFeature({ pipelineId: ids[0], projectDir: dir, title: 'Charts', outline, perspectives: [], workflowId: 'wf_shape' });
+  const t = getDb().prepare('SELECT ticket_id FROM shape_feature_slices WHERE feature_id = ? AND idx = 2').get(id).ticket_id;
+  seed(ids[1], 'Slice 2');
+  getDb().prepare("UPDATE scheduled_runs SET status = 'fired', pipeline_id = ? WHERE id = ?").run(ids[1], t);
+  const check = { round: 1, ticketId: null, pipelineId: null, head: { pipelineId: ids[1] }, headSha: git('rev-parse', `feat/${ids[1]}`), state: 'clean',
+    result: { held: ['R-po-1'], gaps: [], findings: [] }, gapRuns: [], extra: 0, fixCycles: 1, at: '2026-11-27T10:00:00.000Z' };
+  const stored = JSON.parse(getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(id).outline);
+  getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify({ ...stored, verify: { checks: [check] } }), id);
+  git('checkout', '-q', `feat/${ids[1]}`);
+  commit('note fix');
+  getDb().prepare('UPDATE pipelines SET updated_at = ? WHERE id IN (?, ?)').run(new Date().toISOString(), ...ids);
+  const view = featureView(id);
+  const raw = listRunGroups().find((g) => g.id === id);
+  const group = { ...groupItem(raw), checks: (raw.checks || []).map((c) => ({ kind: 'check', round: c.round, state: c.state, gaps: c.gaps,
+    fixRuns: c.fixRuns, pipelineId: c.pipelineId, runId: '', href: c.pipelineId ? `#history/k/${c.pipelineId}` : '#runs' })) };
+  return { own: ids[0], view, group, members: groupRow(group, { now: NOW }).members };
+}
+
+test('s9 D5: after a passed round whose note fix moved the head, the row, the head and the chat card read one checking line', () => withEnvVars(ON, () => {
+  const w = passedThenNoteFix();
+  assert.equal(w.view.verify.state, 'verifying', 'the fixture: the view already reads checking');
+  const lines = {
+    row: rowLine(doc(), w.group).text,
+    head: headLine(doc(), w.members, { verify: w.view.verify, next: w.view.next?.technical ?? null }),
+    card: cardStatus(doc(), w.view.slices, new Map(), { own: w.own, view: w.view }).line,
+  };
+  assert.ok(lines.head?.startsWith(CHECKING), JSON.stringify(lines));
+  assert.deepEqual(lines, all(lines.head));
+}));
+
+/** The Verifier row's shield on the Runs list, the feature page and the chat card, in a document whose window answers
+ *  reduced motion with `reduce`. */
+function shields(w, reduce) {
+  const still = () => {
+    const d = doc();
+    d.defaultView.matchMedia = (q) => ({ matches: reduce && /prefers-reduced-motion:\s*reduce/.test(q), media: q, addEventListener() {}, removeEventListener() {} });
+    return d;
+  };
+  const list = still();
+  const host = list.createElement('div');
+  list.body.append(host);
+  host.append(...renderRunsList(list, buildRunsModel({ history: historyOf(w.group), groups: [w.group], toggled: new Map([['chain:feat_1', true]]), now: NOW })));
+  const page = pageHost(still(), w.members, { feature: w.view });
+  const card = cardHost(still(), w.slices, new Map(), { own: 'p1', view: w.view });
+  const marks = {
+    'Runs list': [...host.querySelectorAll('.runs-item[data-level="check"] > .runs-pick > .vmark[data-tone="checking"]')],
+    'feature page': [...page.root.querySelectorAll('.run-member[data-key="verifier"] > .vmark[data-tone="checking"]')],
+    'chat card': [...card.root.querySelectorAll('.run-member[data-key="verifier"] > .vmark[data-tone="checking"]')],
+  };
+  const out = Object.fromEntries(Object.entries(marks).map(([name, m]) => [name, m.map((x) => x.classList.contains('is-pulse'))]));
+  page.dispose();
+  card.dispose();
+  return out;
+}
+
+test('s9 R-qa-11: the checking shield pulses on the Runs list check row, the feature page and the chat card', () => {
+  assert.deepEqual(shields(ROUND_ONE(), false), { 'Runs list': [true], 'feature page': [true], 'chat card': [true] });
+});
+
+test('s9 R-qa-11: under reduced motion none of the three shields pulses', () => {
+  assert.deepEqual(shields(ROUND_ONE(), true), { 'Runs list': [false], 'feature page': [false], 'chat card': [false] });
+  assert.deepEqual(shields(ROUND_ONE(), false)['chat card'], [true], 'the positive control');
+});
+

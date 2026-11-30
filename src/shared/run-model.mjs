@@ -448,5 +448,6 @@ export function groupModel(group, opts = {}) {
     prNeeds: prNeedsCurrent && all.every(doneLike), pr, prCount, prUrl, count: { done, total, text: `${done}/${total}` }, progress, current, members, planning,
     ...(hold ? { hold } : {}),
     ...(prUnknown ? { prUnknown: true, ...PR_UNKNOWN_LOOK } : {}),
-    ...(verifier ? { check: (({ round, state: st, gaps }) => ({ round, state: st, gaps }))(g.checks.at(-1)) } : {}) };
+    // Small runs slice 9 (D6): the newest round's fix runs ride along when its row says them.
+    ...(verifier ? { check: (({ round, state: st, gaps, fixRuns }) => ({ round, state: st, gaps, ...(fixRuns != null ? { fixRuns } : {}) }))(g.checks.at(-1)) } : {}) };
 }

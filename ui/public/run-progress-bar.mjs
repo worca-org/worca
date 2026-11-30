@@ -113,6 +113,20 @@ export function paintChainBar(host, chain) {
   host.querySelector('.run-chain-track > .run-prog-fill').style.width = progressWidth(chain.fraction);
 }
 
+/** Small runs slice 9 (D8): a feature bar's progressbar values (feature-bar.mjs featureBar's `valueNow`, `valueMax` and
+ *  `valueText`) on `host`, which is then no longer hidden from a screen reader. Writes an attribute only when it changes. */
+export function paintBarAria(host, bar) {
+  if (!host || !bar) return;
+  const set = (name, value) => { if (host.getAttribute(name) !== value) host.setAttribute(name, value); };
+  set('role', 'progressbar');
+  set('aria-label', 'Runs');
+  set('aria-valuemin', '0');
+  set('aria-valuemax', String(bar.valueMax));
+  set('aria-valuenow', String(bar.valueNow));
+  set('aria-valuetext', String(bar.valueText));
+  if (host.hasAttribute('aria-hidden')) host.removeAttribute('aria-hidden');
+}
+
 /**
  * P7: the Runs list's 3px line (the row builder calls it; paintRunsProgress patches it in place).
  * `from` is the width the row's previous line had before a rebuild ("37.50%"). The new line starts there,
