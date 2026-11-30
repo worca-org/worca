@@ -796,12 +796,15 @@ test('The first step: the flag row\'s Off part says a Start step already asked k
 // ---- Overview status card (slice 4, R-po-2): the card's parts, its readings and the PR actions in ⋯ ----------------
 test('overview card guide: the card\'s parts in order, the branch and Pull request readings, and the Project row', () => {
   const small = slices['shape-it-first.md'];
-  assert.deepEqual(missing(small, [/Where the work is/, /\d+ done|\{d\} done|runs-done bar/i, /Goal[^.]*Effort[^.]*Requirements/,
+  assert.deepEqual(missing(small, [/Where the work is/, /\d+ of \d+ runs done|\{d\} of \{n\} runs done/i, /Goal[^.]*Effort[^.]*Requirements/,
     'Nothing is in it yet', /runs are in it/, 'Opens at Ship', /Opens after your/, /is open/, /are open/, /base branch/i,
-    /The run going now/, /Project row/i,
+    // Slice 10 (R-ux-6, R-qa-6): one bar, the stage said in words, and the role badges on one axis.
+    /runs done" bar|\bone bar\b/i, /Run 6 of 9 · Build/, /badges? (?:share|on) one (?:left edge|axis)/i, /648px/, /Project row/i,
     // Slice 5: the Project row, then the four tiles, in place of the Runs and Total cost facts.
     /Project row[^.]*tiles[^.]*runs done[^.]*requirements built[^.]*cost[^.]*time/i]), []);
   assert.doesNotMatch(small, /Project row and the other facts/, 'the Runs and Total cost rows are gone from this Overview');
+  assert.doesNotMatch(small, /The run going now/, 'the current run\'s bar is gone from this Overview');
+  assert.doesNotMatch(small, /Run \d+ reviewing · next: run/, 'the state line examples use the new wording');
 });
 
 test('overview card guide: the status head has the one main button, the Effort row says the runs and Worca\'s reason, and the PR actions sit in ⋯', () => {
@@ -839,7 +842,9 @@ test('design system: the Role row section, after Stat tiles, names the module, i
   assert.deepEqual(missing(part, ['ui/public/shape/overview-roles.mjs', 'test/ui-shape-overview-roles.test.mjs', BADGE_ORDER,
     ...['ov-roles', 'ov-role', 'ov-role-name', 'badge', 'ov-role-count', 'gpage-narrow', 'gpage-narrow-line', 'gpage-narrow-all']
       .map((c) => `\`.${c}\``),
-    /peach/, /green/, /grey/, /520/, 'aria-pressed', /polite/i, /0 runs/, /focus/i]), []);
+    /peach/, /green/, /grey/, /648px/, '--ov-role-name', 'aria-pressed', /polite/i, /0 runs/, /focus/i]), []);
+  // Slice 10 (D17): the prose and the table say the same CSS: one column up to a 648px card, not 520px.
+  assert.doesNotMatch(part, /520px/, 'no line of the section keeps the old one-column width');
 });
 
 test('design system: Status dot and symbols names the role row\'s static peach dot as an exception', () => {

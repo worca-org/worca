@@ -231,7 +231,7 @@ test('R-arch-1 run 1 reviewing in the card\'s own pipeline: word, dot and state 
   for (const name of Object.keys(s)) assert.equal(s[name].get(1).dot, s.card.get(1).dot, `${name}: run 1's dot`);
   assert.ok(s.card.get(1).dot.includes('is-pulse'), `run 1's dot is live (${s.card.get(1).dot})`);
   const line = featureStateLine(w.view, { snapOf: (p) => w.snaps.get(p) || null });
-  assert.equal(line, 'Run 1 reviewing · next: run 9');
+  assert.equal(line, 'Run 1 of 16 · reviewing');
   assert.ok(String(s.card.line).startsWith(line), `the card's state line reads "${s.card.line}"`);
 }));
 

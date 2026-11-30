@@ -996,15 +996,17 @@ A feature started without a chat has no feature card, so both texts say to answe
 - **The feature page**: Overview (the status card, then the runs), Requirements (each with its owner run or confirming
   role, and its status) and Decisions with the Effort line, and Show order on its Overview tab. Its run rows are one line with the same short words as the card and the Runs list ("waiting for
   you", "waits for run 8", "done"). The Overview's status card reads, top to bottom: the status head (dot, state word
-  and detail, and the one main button of the feature's next step), the runs-done bar ("3 done"), and the current run's Plan / Build / Review /
-  Ready bar, shown only while a run goes or waits for your answer and named "Run 4: Build" (or "The run going now: Build"
-  for a Product, UX or Compliance lead); then the label rows Goal, Effort and Requirements, with no line between Goal and
+  and detail, and the one main button of the feature's next step), then one bar, the "runs done" bar ("5 of 9 runs done",
+  a progressbar named "Runs"; hidden with fewer than 2 runs and once the feature is ready, in review or merged). The
+  detail says the stage in words, "Run 6 of 9 · Build", so the card draws no Plan / Build / Review / Ready bar; then the label rows Goal, Effort and Requirements, with no line between Goal and
   Effort; then "Where the work is"; then the Project row (and Labels when there are any), then the tiles: runs done ("3 of 5"), requirements built ("4 of 9"), cost (only once there is one) and time from the feature's start (to its ship time once shipped). Goal is the first sentence of the request that started the
   feature, never the Planner's reason for the split; with no sentence the row is left out. The Effort row is the read-only Effort line with the
   feature's number of runs ("Balanced · 5 runs") and Worca's stored reason in its tooltip, and no cost, since the feature
   holds no estimate. Requirements lists the roles that hold a requirement, plus the asking role (your profile's lead)
-  first, then the Requirements tab's order, two columns (one on a narrow card). Each role is one button: a dot, the role's
-  icon, its name, one badge and "{b} of {m}" built, as the requirements tile counts them. The badge is the first that
+  first, then the Requirements tab's order, two columns (one on a card 648px wide or narrower). Each role is one button: a dot, the role's
+  icon, its name, one badge and "{b} of {m}" built, as the requirements tile counts them. The name is a fixed column, so
+  in each column the badges share one left edge (a longer name is cut with "…" and its button keeps the full name). In
+  two columns only the count after the badge may be cut with "…"; its tooltip reads "10 of 12 requirements built". The badge is the first that
   fits: your mark (a confirmed requirement waits for your mark at Ship), asks (the asking role), building (a run that
   builds one of its requirements goes, or is waiting for you), done (all built), shaping (no run of the feature has
   started yet), supports. Its name reads "Design, building, 1 of 3 requirements built". Pressing a role narrows the
@@ -1099,9 +1101,10 @@ Resume, which restarts that run only; the card's footer and ⋯ then show no sec
 again. The bar's Answer is not shown while lines are listed: you open a line to answer it. With the flag off the card
 shows one open step, as before.
 
-The state line on the card and the feature page names the working run, or each working run once in run order, and the
-run with the next turn: `Run 6 reviewing · next: run 9`. It shows only the half that applies (`next: run 9`). When
-neither does, it says who must act: `Nothing can go on until you act` while a stop, a failed, paused or stopped run, or a
+The state line on the card and the feature page names the working run, or each working run once in run order, with
+its stage in words and the number of runs said once: `Run 6 of 9 · Build`, `Run 8 of 16 · Build, run 10 · Build`. A run
+whose stage is not known yet says its own word (`Run 10 · starting`). With no run working it names the run with the next
+turn: `next: run 9`. When neither does, it says who must act: `Nothing can go on until you act` while a stop, a failed, paused or stopped run, or a
 run that cannot start waits on you. The card keeps its `2 of 16 runs done` after the line. The head shows `4 need you`
 once (the stop lines, failed runs included), and nothing at zero. A second answer to a listed stop, from another open
 view, is refused as before.

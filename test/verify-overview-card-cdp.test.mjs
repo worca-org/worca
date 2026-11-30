@@ -26,16 +26,73 @@ test('it shoots the working, paused, open-PR and Product-lead states in light an
   assert.match(src, /\/api\/answerer/, 'the Product lead is set over the API');
 });
 
-test('it measures the 360px fit, the status head, the run bar and its name in the accessibility tree, and the keyboard', () => {
+// Slice 10 (R-qa-1, R-ux-6): the one bar, as the accessibility tree reads it, and where it sits.
+test('it measures the 360px fit, the status head, the one bar and its value in the accessibility tree, and where the bar sits', () => {
   const src = source();
-  assert.match(src, /scrollWidth/);
-  assert.match(src, /clientWidth/);
-  assert.match(src, /rd-sheet-head/);
-  assert.match(src, /run-status-bar/);
-  assert.match(src, /Accessibility\.getPartialAXTree/);
-  assert.match(src, /Run 4: Build/);
-  assert.match(src, /The run going now: Build/);
-  assert.match(src, /['"`]Tab['"`]/);
+  // assert.ok / deepEqual on names: a miss names what is missing instead of printing the whole script.
+  const needles = [
+    ['the overflow measure', /scrollWidth/],
+    ['the width it is measured against', /clientWidth/],
+    ['the sheet head', /rd-sheet-head/],
+    ['the one bar', /gpage-runs-bar/],
+    ['its role', /progressbar/],
+    ['its value text', /valuetext/i],
+    ['the accessibility tree', /Accessibility\.getPartialAXTree/],
+    ['the label', /\d+ of \d+ runs done/],
+    ['no stage names on the card', /run-prog-mark/],
+    ['the detail in words', /Run \d of \d · Build/],
+    ['the bar against the status head', /run-status-head/],
+    ['the bar above the label rows', /gpage-labels/],
+    ['the bar label uncut at 360px', /run-chain-label/],
+  ];
+  assert.deepEqual(needles.filter(([, re]) => !re.test(src)).map(([what]) => what), []);
+  assert.equal(/Run 4: Build|The run going now/.test(src), false, 'the current run\'s bar and its name are gone');
+});
+
+// Slice 10 (R-qa-6, R-qa-2): one badge left edge per column of roles (the agreed F-progress still), at every width.
+test('it measures every role badge\'s left edge per column with short and long role names, beside the F-progress stills', () => {
+  const src = source();
+  const needles = [
+    ['the badges', /\.ov-role > \.badge/],
+    ['their left edge', /getBoundingClientRect\(\)\.left/],
+    ['a spread of 0.5px or less', /0\.5\b/],
+    ['a QA requirement seeded', /R-qa-\d/],
+    ['an Engineering requirement seeded', /R-arch-\d/],
+    ['a Compliance requirement seeded', /R-comp-\d/],
+    ['the widest count', /10 of 12/],
+    ['the progress state', /['"`]progress['"`]/],
+    ['the 1280px still', /F-progress-(?!420)/],
+    ['the 420px still', /F-progress-420-/],
+    ['a 648px and a 649px card', /PROGRESS_CARDS = \[648, 649\]/],
+    ['the card\'s content width, as the container query reads it', /paddingLeft[\s\S]*borderLeftWidth|borderLeftWidth[\s\S]*paddingLeft/],
+    ['the measured bracket when no viewport hits the edge', /bracket/],
+    ['the column count', /columns/],
+    ['no badge cut', /cutBadges/],
+    ['no role row overflowing', /overflowRows/],
+    ['the bar label uncut', /cutLabel/],
+    ['the cut count, with "…" and its title', /cutCounts[\s\S]*textOverflow[\s\S]*10 of 12 requirements built/],
+    ['the bar named "Runs"', /name === 'Runs'/],
+    ['the worst case seeded as data', /WORST_OUTLINE/],
+    ['a name longer than its column', /Compliance and legal review/],
+  ];
+  assert.deepEqual(needles.filter(([, re]) => !re.test(src)).map(([what]) => what), []);
+  // A fixed name column never shrinks with its button: the old narrowing loop would push the name out of it.
+  assert.equal(/b\.style\.width = px/.test(src), false, 'no loop narrows a role button until its name shrinks');
+  assert.equal(/textContent = 'your mark'|textContent = '10 of 12'/.test(src), false, 'the worst case is seeded data, not a text swap');
+  assert.equal(/\b521\b|PROGRESS_CARDS = \[521/.test(src), false, 'the slice-6 two-column edge is gone');
+});
+
+// Slice 10 (D15): the reviewer reads each roles cell's pass from the measure JSON by these names.
+test('its measure JSON names the pass fields of a roles cell, both sides of the 598px edge, and the proof states the seed\'s counts', () => {
+  const src = source();
+  const needles = [
+    ...['spreads', 'columns', 'contentWidth', 'cutNames', 'cutBadges', 'overflowRows', 'cutLabel', 'cutCounts']
+      .map((field) => [`the ${field} field`, new RegExp(`\\b${field}\\b`)]),
+    ['the 598px side of the edge', /\b598\b/],
+    ['the 599px side of the edge', /\b599\b/],
+    ['the seed\'s counts beside the stills', /5 runs, 3 done, run 4 at build/],
+  ];
+  assert.deepEqual(needles.filter(([, re]) => !re.test(src)).map(([what]) => what), []);
 });
 
 test('it measures the four tiles: their order under the Project row, one row wide, 2 × 2 at a 520px card, labels above at 420px, no focus stop', () => {

@@ -10,7 +10,7 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { snapshotFromState, PROGRESS_CARD_TYPE } from '../ui/public/ask-run-card.mjs';
 import { createChatRunCard, createRunCardController, resultWord, resultLines, answerReceipt, autoChip, midTrunc, progressIdent, runRefOf } from '../ui/public/chat/run-card.mjs';
 import { registerAskRenderer, askRendererFor, askKindOf } from '../ui/public/ask/registry.mjs';
-import { RUN_STATE_ROWS, NOW } from './helpers/run-states.mjs';
+import { RUN_STATE_ROWS, REPLAY_FRAMES, NOW } from './helpers/run-states.mjs';
 import { runModel, groupModel } from '../src/shared/run-model.mjs';
 import { renderGateCard, renderRecoveryCard, stepChip, stepTitle } from '../ui/public/shape/step-card.mjs';
 import { renderPlanBody } from '../ui/public/shape/plan-body.mjs';
@@ -2684,6 +2684,24 @@ test('B1 one card (owner review): no progress bar above the runs in S1–S9, wit
       }
     }
   } finally { for (const pq of Object.values(ONE_PQ)) forgetAnswer('run-uuid-1', pq.id); }
+});
+
+// Slice 10 (R-ux-6): the stage is said in words in the card's detail, which keeps the runs-done count; the card gets no bar.
+test('one bar: during run 6\'s build the one card reads "Run 6 of 9 · Build · 5 of 9 runs done" and draws no bar, also with run 7 next', () => {
+  const working = REPLAY_FRAMES[15];
+  const six = { ...snapshotFromState({ id: 'beef0006', ...working }), source: 'live', runId: 'run-beef0006', pipelineId: 'beef0006' };
+  for (const seven of [{}, { nextTurn: true }]) {
+    const view = oneView([...Array(5).fill('done'), 'running', ...Array(3).fill('planned')], { total: 9, asks: [] });
+    Object.assign(view.slices[6], seven);
+    const row = featureRow([...Array(5).fill(DONE_RUN), working, ...Array(3).fill(WAITING)]);
+    const f = mk({ controls: { paintQuestion: () => null, releaseQuestion() {}, memoFor: () => ({}), groupOf: () => row, modelOpts: () => ({ now: NOW }) } });
+    f.card.update(shaped(oneCard(view), { beef0006: six }, ...DONE_OWN));
+    const name = `run 7 ${seven.nextTurn ? 'has' : 'has not'} the next turn`;
+    assert.equal(f.$('.chat-rc-status .run-status-detail').textContent, 'Run 6 of 9 · Build · 5 of 9 runs done', name);
+    assert.equal(f.$('.chat-rc-status .run-status-bar').hidden, true, `${name}: no stage bar`);
+    assert.equal(f.$('.chat-rc-status .run-status-group').hidden, true, `${name}: no chain bar`);
+    assert.equal(f.$$('[role="progressbar"]').length, 0, `${name}: no progressbar`);
+  }
 });
 
 test('B1 one card: one primary button per card in S1, S3, S5, S6 (the step card\'s), and S9 offers no Create PR in Chat (D8)', () => {

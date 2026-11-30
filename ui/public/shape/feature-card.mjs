@@ -201,8 +201,8 @@ const PERSON_ACTS = new Set(['paused', 'stopped']);
 
 /**
  * Slice 7 (D1 to D5): the feature's state line, the one producer for the Chat card and the feature page. The working
- * runs (shared runStatus mark `live`) in run order, then the run with the server's `nextTurn`; with neither, who must
- * act. null unless the view carries `asks` (flag on, marked) and is active, and null once every run is done, so each surface
+ * runs (shared runStatus mark `live`) in run order, each with its stage (slice 10); with none, the run with the server's
+ * `nextTurn`; with neither, who must act. null unless the view carries `asks` (flag on, marked) and is active, and null once every run is done, so each surface
  * keeps today's line.
  * @param {object|null} view featureView's payload
  * @param {{snapOf?: (pipelineId: string) => object|null}} [opts]
@@ -214,15 +214,22 @@ export function featureStateLine(view, { snapOf = () => null } = {}) {
   // Every run done: the Verifier and ship words own the line (shipWaitText on the page, the runs-done figure on the card).
   if (all.length && all.every((s) => s.state === 'done')) return null;
   const slices = new Map(all.map((s) => [s.index, s]));
+  // Slice 10 (D1, D2): "Run 6 of 9 · Build". The stage word is the snapshot's own stageProgress label (the Runs list
+  // row's word); without one, the run's own word in lower case. "of {n}" is said once, on the first segment.
+  const total = Number.isInteger(view.total) && view.total > 0 ? view.total : all.length;
   const working = [...all].sort((a, b) => a.index - b.index).flatMap((s) => {
-    const st = runStatus({ slice: s, slices, snap: s.pipelineId ? snapOf(s.pipelineId) : null });
+    const snap = s.pipelineId ? snapOf(s.pipelineId) : null;
+    const st = runStatus({ slice: s, slices, snap });
     if (st.mark !== 'live') return [];
-    return [`${s.index} ${st.word || (Object.hasOwn(SLICE_STATE_LABELS, s.state) ? SLICE_STATE_LABELS[s.state] : '').toLowerCase()}`];
+    const stage = (snap && snap.stageProgress && snap.stageProgress.label) || '';
+    const word = stage || (st.word || (Object.hasOwn(SLICE_STATE_LABELS, s.state) ? SLICE_STATE_LABELS[s.state] : '')).toLowerCase();
+    return [{ index: s.index, word }];
   });
-  const work = working.map((w, i) => `${i ? 'run' : 'Run'} ${w}`).join(', ');
+  const work = working.map((w, i) => `${i ? 'run' : 'Run'} ${w.index}${i ? '' : ` of ${total}`}${w.word ? ` · ${w.word}` : ''}`).join(', ');
+  if (work) return work;
+  // D3: "next: run N" only when no run works.
   const nx = all.find((s) => s.nextTurn === true);
-  const next = nx ? `next: run ${nx.index}` : '';
-  if (work || next) return [work, next].filter(Boolean).join(' · ');
+  if (nx) return `next: run ${nx.index}`;
   if (view.asks.length || all.some((s) => PERSON_ACTS.has(s.state) || s.cannotStart)) return MUST_ACT;
   // A clash hold names its reason once, on the held row; here it only reads held.
   if (view.held && Number.isInteger(view.held.index)) return `Run ${view.held.index} ${view.held.reason ? 'is held' : 'waiting for you to start'}`;

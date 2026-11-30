@@ -428,10 +428,11 @@ with Show all takes Show order's place, each row reads the role's ids and one wo
 stops stay. Pressing it again or Show all restores the table; another role switches in one step. A role with 0 runs shows
 the line alone ("Compliance · 0 runs") and no table. The filter is page state, never in the address. The Verifier row stays out of a narrowed table, and Show all brings it back.
 
-Rules: a row-first grid of 2 columns, 1 when the card is 520px or narrower; rows divided by one `--line` (none above the
+Rules: a row-first grid of 2 columns, 1 when the card is 648px or narrower; rows divided by one `--line` (none above the
 first row of a column, none on the pressed row); each role is the shared Row button (`.row-btn`: transparent, `--hover`
-on hover, its corner and focus ring), `--field` when pressed, where its badge takes `--panel`; the name is cut with "…",
-the badge and the count never wrap. No new colour,
+on hover, its corner and focus ring), `--field` when pressed, where its badge takes `--panel`; the name is a fixed
+`--ov-role-name` column, so the badges of a column share one left edge, and is cut with "…"; the badge never shrinks or
+wraps; in two columns only the count may be cut with "…", its title keeping it in full. No new colour,
 no motion, no theme rule. Keyboard: each role is a button (Tab, Enter or Space); Show all moves the focus to the role it
 cleared. Screen readers: each button reads "Design, building, 1 of 3 requirements built" with `aria-pressed`; the narrowed
 line is a polite live region that announces each narrowing, the 0 runs line too; clearing announces nothing, and the
@@ -439,11 +440,11 @@ pressed state and the focus carry it.
 
 | Part | Class | Means |
 |---|---|---|
-| grid | `.ov-roles` | the roles, 2 columns, 1 on a card 520px or narrower |
+| grid | `.ov-roles` | the roles, 2 columns, 1 on a card 648px or narrower (a 598px content width) |
 | role | `.ov-role` | one role button (with `.row-btn`), `aria-pressed`, named in full |
-| name | `.ov-role-name` | the role's name, cut with "…" |
+| name | `.ov-role-name` | the role's name, a fixed `--ov-role-name` column (6.75em) that never shrinks, cut with "…" |
 | badge | `.badge` | the one neutral chip; no badge rule of its own |
-| count | `.ov-role-count` | "{b} of {m}" at the right |
+| count | `.ov-role-count` | "{b} of {m}" at the right, the only part that shrinks (cut with "…", full text in its title) |
 | narrowed host | `.gpage-narrow` | right before the runs table; no box until `.is-on` (a `--field` band) |
 | narrowed line | `.gpage-narrow-line` | the polite live region: "Design · 2 runs", empty when nothing is narrowed |
 | show all | `.gpage-narrow-all` | the quiet `btn btn-sm btn-quiet` that clears the filter, only while narrowed |

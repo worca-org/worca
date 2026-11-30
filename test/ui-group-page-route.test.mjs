@@ -1018,7 +1018,7 @@ function s7LiveRun6(ctx) {
     active: [{ nodeId: 'n_review', executionId: 'x:n_review:1' }] });
 }
 
-test('s7: the marked feature page shows "Run 6 reviewing · next: run 9" and "4 need you" once; a shape-feature frame alone moves both, and at zero the chip goes', async () => {
+test('s7: the marked feature page shows "Run 6 of 7 · reviewing" and "4 need you" once; a shape-feature frame alone moves both, and at zero the chip goes', async () => {
   let feature = s7Feature(S7_ASKS);
   let late = null;      // while set, the feature answers only after the run groups did (and repainted the page)
   const { ctx } = await d3Boot({ feature: () => (late ? new Promise((r) => late.push(() => r(json(feature)))) : json(feature)), groups: S7_GROUPS });
@@ -1040,13 +1040,13 @@ test('s7: the marked feature page shows "Run 6 reviewing · next: run 9" and "4 
   const detail = () => gp.querySelector('.gpage-card .run-status-detail').textContent;
   const chips = () => [...gp.querySelectorAll('.rd-title-row [data-need]')].map((c) => c.textContent);
   assert.equal(gp.querySelector('.run-member[data-key="p6"] .run-member-state').textContent, 'reviewing', 'the fixture: run 6\'s snapshot is loaded');
-  assert.equal(detail(), 'Run 6 reviewing · next: run 9');
+  assert.equal(detail(), 'Run 6 of 7 · reviewing');
   assert.deepEqual(chips(), ['4 need you']);
   assert.equal(gp.textContent.match(/\bneed you/g)?.length, 1);   // no trailing \b: the chip's text runs into the next word
-  // Run 4's stop is answered in another view and the turn moves to run 10: only the feature frame says so.
-  feature = { ...s7Feature(S7_ASKS.filter((a) => a.index !== 4)), slices: [...S7_SLICES.map((x) => (x.index === 9 ? { ...x, nextTurn: false } : x)), s7Sl(10, 'planned', { nextTurn: true })] };
+  // Run 4's stop is answered in another view and the re-planned feature gains run 10: only the feature frame says so.
+  feature = { ...s7Feature(S7_ASKS.filter((a) => a.index !== 4)), total: 8, slices: [...S7_SLICES.map((x) => (x.index === 9 ? { ...x, nextTurn: false } : x)), s7Sl(10, 'planned', { nextTurn: true })] };
   await frame();
-  assert.equal(detail(), 'Run 6 reviewing · next: run 10');
+  assert.equal(detail(), 'Run 6 of 8 · reviewing');
   assert.deepEqual(chips(), ['3 need you']);
   feature = s7Feature([]);
   await frame();
@@ -2320,8 +2320,9 @@ async function overviewApp(answerer) {
   ctx.go('feature/feat_1');
   await ctx.settle(12);
   const gp = () => pageOf(ctx).querySelector('.gpage');
-  const bar = () => gp().querySelector('.gpage-card .run-status-bar');
-  return { ctx, asked, gp, bar };
+  const bar = () => gp().querySelector('.gpage-card .gpage-runs-bar');
+  const stageBar = () => gp().querySelector('.gpage-card .run-status-bar');
+  return { ctx, asked, gp, bar, stageBar };
 }
 
 test('overview card through the app: Goal and branch from the feature; a Product lead\'s plain wording arrives late and repaints the page', async () => {
@@ -2332,17 +2333,19 @@ test('overview card through the app: Goal and branch from the feature; a Product
     }));
     assert.equal(labelValue(p.gp(), 'goal'), 'People tag runs.');
     assert.deepEqual(routeRows(p.gp())[0], ['feat/p1', '1 of 2 runs are in it', 'working'], 'technical until a plain lead is known');
-    assert.equal(p.bar().hidden, false);
-    assert.match(p.bar().getAttribute('aria-label'), /^Run 2\b/);
+    assert.equal(p.bar()?.hidden, false, 'the one bar');
+    assert.equal(p.bar().getAttribute('aria-valuetext'), '1 of 2 runs done');
+    assert.equal(p.stageBar().hidden, true, 'no stage bar beside it');
     assert.equal(typeof release, 'function', 'the page asked for the answerer profile');
     release();
     await p.ctx.settle(12);
-    assert.match(p.bar().getAttribute('aria-label'), /^The run going now\b/);
     assert.equal(routeRows(p.gp())[0][0], 'The feature\'s branch');
     p.ctx.dispatch({ type: 'run-groups-changed' });
     p.ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
     await p.ctx.settle(12);
-    assert.match(p.bar().getAttribute('aria-label'), /^The run going now\b/, 'a repaint keeps the wording');
+    assert.equal(routeRows(p.gp())[0][0], 'The feature\'s branch', 'a repaint keeps the wording');
+    assert.deepEqual([p.bar().getAttribute('aria-valuetext'), p.stageBar().hidden, p.gp().querySelectorAll('.gpage-runs-bar').length],
+      ['1 of 2 runs done', true, 1], 'and the one bar');
     assert.equal(p.asked.length, 1, 'asked once');
   } finally { _resetAnswerer(); }
 });
@@ -2351,7 +2354,7 @@ test('overview card through the app: a failed answerer read keeps the technical 
   try {
     const p = await overviewApp(() => json({ error: 'the server is busy' }, 500));
     assert.ok(p.asked.length >= 1, 'the page asked for the answerer profile');
-    assert.match(p.bar().getAttribute('aria-label') || '', /^Run 2\b/);
+    assert.equal(p.bar()?.querySelector('.run-chain-label')?.textContent, '1 of 2 runs done');
     assert.equal(routeRows(p.gp())[0][0], 'feat/p1');
   } finally { _resetAnswerer(); }
 });

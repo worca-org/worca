@@ -1598,13 +1598,17 @@ test('overview head: no button in any state while Worca works or the feature is 
     [['Resume', false]]);
 });
 
-test('overview head: the step\'s word keeps the Overview card\'s run bar as it was (hidden while paused, shown while a run goes)', () => {
-  const barHidden = (view) => { const p = nsPage(); p.paint(view); return p.root.querySelector('.gpage-card .run-status-bar')?.hidden ?? null; };
-  for (const [runs, next] of [[[...OV_DONE3, 'paused', 'scheduled'], NS.paused], [[...OV_DONE3, 'working', 'scheduled'], NS.working]]) {
+test('overview head: the step\'s word keeps the Overview card\'s one bar: no stage bar and no chain bar with any next step', () => {
+  for (const [runs, next] of [[[...OV_DONE3, 'paused', 'scheduled'], NS.paused], [[...OV_DONE3, 'working', 'scheduled'], NS.working],
+    [NS_ASKING, NS.closed]]) {
     const { next: _, ...without } = nsView(runs, next);
-    assert.equal(barHidden(nsView(runs, next)), barHidden(without), next.kind);
+    for (const [name, view] of [[next.kind, nsView(runs, next)], [`without ${next.kind}`, without]]) {
+      const p = nsPage();
+      p.paint(view);
+      const hidden = (sel) => p.root.querySelector(`.gpage-card ${sel}`)?.hidden ?? null;
+      assert.deepEqual([hidden('.run-status-bar'), hidden('.run-status-group'), hidden('.gpage-runs-bar')], [true, true, false], name);
+    }
   }
-  assert.equal(barHidden(nsView([...OV_DONE3, 'paused', 'scheduled'], NS.paused)), true, 'paused: hidden');
 });
 
 test('overview head: a head that had a main loses it when Worca goes back to work', () => {
@@ -1694,18 +1698,15 @@ test('page bar: its buttons per state, and no primary in any', () => {
   }
 });
 
-test('overview card: 3 of 5 runs done reads 3 done and 3 of 5 runs are in it', () => {
+test('overview card: 3 of 5 runs done reads 3 of 5 runs done on its one bar and 3 of 5 runs are in it', () => {
   const { root } = s6Root();
   paintGroupPage(root, ovView(OV_STATES[0]), s6Deps());
-  const group = root.querySelector('.gpage-card .run-status-group');
-  assert.equal(group.hidden, false);
-  assert.equal(group.querySelector('.run-chain-label').textContent, '3 done');
+  const runsBar = root.querySelector('.gpage-card .gpage-runs-bar');
+  assert.equal(runsBar?.hidden, false);
+  assert.equal(runsBar.querySelector('.run-chain-label').textContent, '3 of 5 runs done');
   assert.deepEqual(routeRows(root)[0], ['feat/p3', '3 of 5 runs are in it', 'working']);
-  // Top to bottom: the runs-done bar, then the current run's bar under it.
-  const bar = root.querySelector('.gpage-card .run-status-bar');
-  assert.equal(bar.hidden, false);
-  assert.equal(group.nextElementSibling, bar);
-  assert.equal(bar.getAttribute('aria-label'), 'Run 4: Build');
+  // One bar: neither the status head's chain bar nor the current run's stage bar.
+  assert.deepEqual(['.run-status-group', '.run-status-bar'].map((sel) => root.querySelector(`.gpage-card ${sel}`).hidden), [true, true]);
   assert.equal(labelValue(root, 'goal'), 'People tag runs and filter by tag.');
   assert.deepEqual([...root.querySelectorAll('.gpage-card > .rd-kv:not(.gpage-labels) > .rd-kv-row:not([hidden]) .rd-kv-k')].map((x) => x.textContent),
     ['Project'], 'the tiles stand for the Runs and Total cost rows');
@@ -1714,15 +1715,13 @@ test('overview card: 3 of 5 runs done reads 3 done and 3 of 5 runs are in it', (
 test('overview card: view.plain gives the plain wording; without it the card is technical', () => {
   const { root } = s6Root();
   paintGroupPage(root, ovView(OV_STATES[0], { plain: true }), s6Deps());
-  assert.equal(root.querySelector('.gpage-card .run-status-bar').getAttribute('aria-label'), 'The run going now: Build');
   assert.equal(routeRows(root)[0][0], 'The feature\'s branch');
   paintGroupPage(root, ovView(OV_STATES[0], { plain: false }), s6Deps());
-  assert.equal(root.querySelector('.gpage-card .run-status-bar').getAttribute('aria-label'), 'Run 4: Build');
   assert.equal(routeRows(root)[0][0], 'feat/p3');
 });
 
 // R-po-2's example. The fixture's feature has no start time, so it draws no time tile.
-test('R-po-2 example: 3 of 5 runs done and 4 of 9 requirements built shows "3 done", the Pull request row "Opens at Ship" and the tile "4 of 9"', () => {
+test('R-po-2 example: 3 of 5 runs done and 4 of 9 requirements built shows the bar "3 of 5 runs done", the Pull request row "Opens at Ship" and the tile "4 of 9"', () => {
   const ledger = NINE_FOUR_BUILT;
   const st = { name: 'example', runs: [...OV_DONE3, 'working', 'scheduled'], ledger };
   const feature = featureOf({ runs: st.runs, ledger });
@@ -1730,7 +1729,7 @@ test('R-po-2 example: 3 of 5 runs done and 4 of 9 requirements built shows "3 do
   assert.deepEqual([all.filter((e) => e.shown.mark === 'check').length, all.length], [4, 9], 'the fixture: 4 of 9 built');
   const { root } = s6Root();
   paintGroupPage(root, ovView(st), s6Deps());
-  assert.equal(root.querySelector('.gpage-card .run-status-group .run-chain-label').textContent, '3 done');
+  assert.equal(root.querySelector('.gpage-card .gpage-runs-bar .run-chain-label')?.textContent, '3 of 5 runs done');
   assert.deepEqual(routeRows(root).find((r) => r[0] === 'Pull request'), ['Pull request', 'Opens at Ship', 'future']);
   assert.equal(ovHeadControls(root), 0);
   assert.deepEqual(tilesOf(root), [['3 of 5', 'runs done'], ['4 of 9', 'requirements built'], ['$11.50', 'cost']]);
@@ -1871,10 +1870,10 @@ test('s14 runs table: the runs-done tile and the bar label read the same with th
   const read = (view) => {
     const { root } = s6Root();
     paintGroupPage(root, view, s6Deps());
-    return { rows: s14Rows(root).length, tiles: tilesOf(root), bar: root.querySelector('.gpage-card .run-status-group .run-chain-label')?.textContent ?? null };
+    return { rows: s14Rows(root).length, tiles: tilesOf(root), bar: root.querySelector('.gpage-card .gpage-runs-bar:not([hidden]) .run-chain-label')?.textContent ?? null };
   };
   // All 5 done draws the tile and no bar; 3 of 5 draws both.
-  for (const [runs, tile, bar] of [[OV_ALL, '5 of 5', null], [[...OV_DONE3, 'working', 'scheduled'], '3 of 5', '3 done']]) {
+  for (const [runs, tile, bar] of [[OV_ALL, '5 of 5', null], [[...OV_DONE3, 'working', 'scheduled'], '3 of 5', '3 of 5 runs done']]) {
     const without = read(s14View(null, { runs }));
     assert.equal(without.rows, 0, 'no Verifier, no row');
     assert.deepEqual([without.tiles[0], without.bar], [[tile, 'runs done'], bar], 'the fixture');

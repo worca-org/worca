@@ -424,24 +424,30 @@ export function groupPrList(row) {
 }
 
 /** Shaper slice 4 (D8, D20): the Overview card's label rows and "Where the work is", right after the status head, only
- *  in the feature layout (created and removed, never only hidden, so other pages keep dev's DOM). Off also drops the run
- *  bar's name the layout gave it. */
+ *  in the feature layout (created and removed, never only hidden, so other pages keep dev's DOM). Slice 10 (D7): so is
+ *  the one runs bar, the last child of the status block. */
 function ensureOverviewParts(root, card, on) {
   bindRolePress(root, card);
   const labels = card.querySelector(':scope > .gpage-labels');
   const route = card.querySelector(':scope > .gpage-route');
   const tiles = card.querySelector(':scope > .gpage-tiles');
+  const status = card.querySelector('.run-status');
+  const runsBar = status.querySelector(':scope > .gpage-runs-bar');
   if (!on) {
-    if (!labels && !route && !tiles) return;
+    if (!labels && !route && !tiles && !runsBar) return;
     labels?.remove();
     route?.remove();
     tiles?.remove();
-    const bar = card.querySelector('.run-status-bar');
-    if (bar) for (const a of ['role', 'aria-label', 'tabindex']) bar.removeAttribute(a);
+    runsBar?.remove();
     return;
   }
-  if (labels && route && tiles) return;
   const doc = card.ownerDocument;
+  if (!runsBar) {
+    const bar = el(doc, 'div', 'run-prog-chain gpage-runs-bar');
+    bar.hidden = true;
+    status.append(bar);
+  }
+  if (labels && route && tiles) return;
   if (!labels || !route) {
     const kv = labels || buildFacts(doc, OVERVIEW_LABELS);
     kv.classList.add('gpage-labels');
@@ -452,6 +458,10 @@ function ensureOverviewParts(root, card, on) {
   // Slice 5 (D6): the tile row's host, right after the facts block. Never .rd-facts, which the run page's painter owns.
   if (!tiles) card.querySelector(':scope > .rd-kv:not(.gpage-labels)').after(el(doc, 'div', 'gpage-tiles'));
 }
+
+/** Slice 10 (D6): a copy of the status model with neither the chain bar nor the current run's stage bar (`pm` and its
+ *  `current` keep their identity). */
+const barless = (m) => ({ ...m, progress: null, current: m.current ? { ...m.current, progress: null } : m.current });
 
 /** Shaper slice 4 (D4): in the feature layout the status head holds no button: the PR slot and the head buttons are
  *  emptied and hidden (the Pull request row of "Where the work is" stands for the slot). */
@@ -558,7 +568,9 @@ export function paintGroupPage(root, view, deps) {
   // and so does the tab with the Ship card (Requirements in the feature layout, else Overview).
   const why = view.ship && view.ship.blocked && m.state === 'ready' && !m.hold && tab !== (layout ? 'requirements' : 'overview') ? view.ship.reason : '';
   const pm = why ? { ...shown, line: `${shown.line} · ${why}` } : shown;
-  paintRunStatus(root.querySelector('.gpage-card .run-status'), pm, { hold: true,   // run 3 (D10); slice 3: keep the last bar
+  // Slice 10 (D6): in the feature layout the status head draws no bar; the Overview card's runs bar is the one bar.
+  const head = layout ? barless(pm) : pm;
+  paintRunStatus(root.querySelector('.gpage-card .run-status'), head, { hold: true,   // run 3 (D10); slice 3: keep the last bar
     ...(confirm && layout ? { detailHref: featureShipHref(row.groupId) } : {}) });
   // Run 3 (D15): the facts block — Project, Runs, Total cost, Labels (the read-only union of the members' labels).
   const kv = root.querySelector('.gpage-card > .rd-kv:not(.gpage-labels)');
@@ -600,7 +612,7 @@ export function paintGroupPage(root, view, deps) {
     plain: layout ? [...((hm && hm.actions) || [])] : answerFieldOpen(question) ? ['answer'] : [],
     ...(layout ? { skip: layoutSkip } : stopOpen ? { skip: ['answer'] } : {}) });
   // Shaper slice 4 (D1, D4, D20): the feature layout's card — no head button, the label rows, "Where the work is" and
-  // the current run's bar shown only while that run goes or asks. Outside the layout the head is painted as before.
+  // (slice 10) the one runs bar. Outside the layout the head is painted as before.
   const card = root.querySelector('.gpage-card');
   ensureOverviewParts(root, card, layout);
   root.__runsPart = { view, row, deps };
@@ -632,7 +644,7 @@ export function paintGroupPage(root, view, deps) {
   if (!layout) delete root.__roleFilter;
   paintRunsPart(root);
   if (stops) syncStopList(root, stops, deps.stopDeps);
-  if (layout) paintNextHead(root, view, pm, deps);
+  if (layout) paintNextHead(root, view, head, deps);
   // D12: the rows carry no listeners, so keepUnchanged may keep or replace them (a focused run link moves to its successor).
   if (tab === 'requirements') {
     if (layout) deps.mountOverview(root.querySelector('.gpage-overview'), { shipFirst: true });   // slice 6 (D3): Ship card first

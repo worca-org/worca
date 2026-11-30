@@ -1148,7 +1148,7 @@ test('R-ux-5 card: the only open line leaves with the focus inside: the focus la
 });
 
 // ---- Shaper small runs slice 7 (R-po-5, R-qa-2): the feature's state line, the need-you count, two open views ---------
-const S7_LINE = 'Run 6 reviewing · next: run 9';
+const S7_LINE = 'Run 6 of 16 · reviewing';
 /** The busy slices: runs 1 and 3 done, 2, 4 and 11 at stops, 5 failed, 6 running; run 9 carries the server's nextTurn.
  *  `over`: run → slice keys laid over it. */
 const s7Slices = (over = {}) => S6_SLICES.map((x) => ({ ...x, nextTurn: x.index === 9, ...(over[x.index] || {}) }));
@@ -1157,15 +1157,15 @@ const s7Snaps = (at = { p6: 'n_review' }) => Object.fromEntries(Object.entries(a
 const s7SnapOf = (snaps) => (pid) => snaps[pid] || null;
 const s7Line = (view, snaps = s7Snaps()) => FC.featureStateLine(view, { snapOf: s7SnapOf(snaps) });
 
-test('s7 T1 featureStateLine busy (R-po-5): the line names the working run and the run with the next turn', () => {
+test('s7 T1 featureStateLine busy (R-po-5): the line names the working run of the total, and no next beside it', () => {
   assert.equal(s7Line(s7View()), S7_LINE);
 });
 
 test('s7 T2 (D2): with no snapshot word the working run reads its slice state\'s word, never "working"', () => {
-  assert.equal(s7Line(s7View(), {}), 'Run 6 building · next: run 9');
-  assert.equal(s7Line(s7View(), { p6: c2Snap('p6', { careRun: null }) }), 'Run 6 building · next: run 9', 'a run without a Care plan has no phase word');
+  assert.equal(s7Line(s7View(), {}), 'Run 6 of 16 · building');
+  assert.equal(s7Line(s7View(), { p6: c2Snap('p6', { careRun: null }) }), 'Run 6 of 16 · building', 'a run without a Care plan has no phase word');
   for (const [state, word] of [['starting', 'starting'], ['shaping', 'planning']]) {
-    assert.equal(s7Line(s7View({ over: { 6: { state } } }), {}), `Run 6 ${word} · next: run 9`, state);
+    assert.equal(s7Line(s7View({ over: { 6: { state } } }), {}), `Run 6 of 16 · ${word}`, state);
   }
   assert.doesNotMatch(s7Line(s7View(), {}), /working/i);
 });
@@ -1176,9 +1176,10 @@ test('s7 D2: a running run with an open stop is not a working run', () => {
 });
 
 test('s7 T3 (R-arch-8): the next half names the one slice with nextTurn, and nothing else changes with it', () => {
-  const moved = s7View({ over: { 9: { nextTurn: false }, 10: { nextTurn: true } } });
-  assert.equal(s7Line(moved), 'Run 6 reviewing · next: run 10');
-  assert.equal(s7Line(s7View({ over: { 9: { nextTurn: false } } })), 'Run 6 reviewing', 'no nextTurn: only the working half');
+  const turn = { 9: { nextTurn: false }, 10: { nextTurn: true } };
+  assert.equal(s7Line(s7View({ over: turn })), S7_LINE, 'a run works: no next is said');
+  assert.equal(s7Line(s7View({ over: { ...turn, 6: { state: 'planned', pipelineId: null } } })), 'next: run 10', 'no run works: the next half follows nextTurn');
+  assert.equal(s7Line(s7View({ over: { 9: { nextTurn: false } } })), S7_LINE, 'no nextTurn: the same working line');
 });
 
 test('s7 T3b: a held answer with the turn and nothing working reads next: run 2', () => {
@@ -1191,7 +1192,7 @@ test('s7 T4 (R-qa-9, R-qa-10): no working run reads only next: run 9; two workin
   assert.equal(s7Line(s7View({ over: { 6: { state: 'planned', pipelineId: null } } }), {}), 'next: run 9');
   const two = s7View({ over: { 6: { state: 'planned', pipelineId: null }, 8: { state: 'running', pipelineId: 'p8' }, 10: { state: 'running', pipelineId: 'p10' } } });
   two.slices = [...two.slices].sort((a, b) => b.index - a.index);          // listed out of order
-  assert.equal(s7Line(two, s7Snaps({ p8: 'n_impl', p10: 'n_review' })), 'Run 8 building, run 10 reviewing · next: run 9');
+  assert.equal(s7Line(two, s7Snaps({ p8: 'n_impl', p10: 'n_review' })), 'Run 8 of 16 · building, run 10 · reviewing');
 });
 
 test('s7 T5 (R-qa-9, D4): with neither half the line says who must act, by the ordered rule, naming no stop-list run', () => {
@@ -1263,6 +1264,64 @@ test('s7 T8 (R-qa-7): oneCardModel busy: the state line, then the runs-done figu
   const asking = model(VIEW(allDone, asksView([], { halted: null, verify: verifier('asking') })), {});
   assert.deepEqual([asking.state, asking.detail, asking.verify.state], ['S8', '4 of 4 runs done', 'asking'],
     'every run done: no state line, the runs-done figure and the Verifier\'s word');
+});
+
+// ---- Slice 10 (R-ux-6): the stage said in words, "Run 6 of 9 · Build" ------------------------------------------------
+/** A graph whose agents name their stage, so a run's snapshot has the stage word the Runs list row shows. */
+const stageAgent = (id, key, progressStage) => ({ ...c2Agent(id, key), progressStage });
+const STAGE_MANIFEST = { version: 2, template: { id: 'wf_shape_slice_req' }, careRun: C2_CARE,
+  graph: { nodes: [stageAgent('n_refine', 'refiner', 'plan'), stageAgent('n_impl', 'implementer', 'build'), stageAgent('n_review', 'reviewer', 'review')], wires: [] } };
+const stageRow = (nodeId, ordinal = 1, status = 'done') => ({ ...c2Row(nodeId, status), key: `x:${nodeId}:${ordinal}`, executionId: `x:${nodeId}:${ordinal}`, ordinal, cycle: ordinal });
+const stageState = (pid, steps, at) => ({ id: pid, status: 'running', stepper: STAGE_MANIFEST,
+  steps: [...steps, stageRow(at[0], at[1], 'start')], active: [{ nodeId: at[0], executionId: `x:${at[0]}:${at[1]}` }] });
+/** A live run in Build, as the run store holds it. */
+const buildSnap = (pid) => ({ ...snapshotFromState(stageState(pid, [stageRow('n_refine')], ['n_impl', 1])), source: 'live', runId: `run-${pid}` });
+const working = (pid) => ({ state: 'running', pipelineId: pid });
+/** `n` runs: 1 to `done` finished, `over` (run → slice keys) laid over the rest, which have not started. */
+const nView = (n, done, over = {}, view = {}) => VIEW(Array.from({ length: n }, (_, i) => S(i + 1, i < done ? 'done' : 'planned', over[i + 1] || {})),
+  asksView([], { halted: null, ...view }));
+const lineOf = (view, snaps = {}) => FC.featureStateLine(view, { snapOf: (pid) => snaps[pid] || null });
+
+test('state line: run 6 of 9 at build reads "Run 6 of 9 · Build"', () => {
+  assert.equal(lineOf(nView(9, 5, { 6: working('p6') }), { p6: buildSnap('p6') }), 'Run 6 of 9 · Build');
+});
+
+test('state line: run 6 of 9 at build with run 7 next still reads "Run 6 of 9 · Build"; with no live run it reads "next: run 7"', () => {
+  assert.equal(lineOf(nView(9, 5, { 6: working('p6'), 7: { nextTurn: true } }), { p6: buildSnap('p6') }), 'Run 6 of 9 · Build');
+  assert.equal(lineOf(nView(9, 6, { 7: { nextTurn: true } })), 'next: run 7');
+});
+
+test('state line: two working runs say the total once', () => {
+  const view = nView(16, 7, { 8: working('p8'), 10: working('p10'), 11: { nextTurn: true } });
+  assert.equal(lineOf(view, { p8: buildSnap('p8'), p10: buildSnap('p10') }), 'Run 8 of 16 · Build, run 10 · Build');
+});
+
+test('state line: a mixed pair reads "Run 8 of 16 · Build, run 10 · starting"', () => {
+  const view = nView(16, 7, { 8: working('p8'), 10: { state: 'starting' } });
+  assert.equal(lineOf(view, { p8: buildSnap('p8') }), 'Run 8 of 16 · Build, run 10 · starting');
+});
+
+test('state line: with no snapshot, or one with no stage, the run reads its own word in lower case', () => {
+  for (const [state, word] of [['running', 'building'], ['starting', 'starting'], ['shaping', 'planning']]) {
+    assert.equal(lineOf(nView(9, 5, { 6: { state } })), `Run 6 of 9 · ${word}`, state);
+  }
+  const unstaged = c2Snap('p6', { at: 'n_review' });
+  assert.equal(lineOf(nView(9, 5, { 6: working('p6') }), { p6: unstaged }), 'Run 6 of 9 · reviewing', 'a graph with no stages');
+});
+
+test('state line: the total is view.total, else the number of slices', () => {
+  const at = (total) => lineOf(nView(9, 5, { 6: working('p6') }, { total }), { p6: buildSnap('p6') });
+  assert.equal(at(12), 'Run 6 of 12 · Build');
+  for (const none of [undefined, null, 0, 2.5]) assert.equal(at(none), 'Run 6 of 9 · Build', `total ${none}`);
+});
+
+// The store snapshot keeps its ledger under `run`, and its own `stageProgress`: the word is the one the Runs list row says.
+test('state line: the stage word is the Runs list row\'s, so a run fixing review findings reads "Review"', () => {
+  const fixing = stageState('p6', [stageRow('n_refine'), stageRow('n_impl'), stageRow('n_review')], ['n_impl', 2]);
+  assert.match(groupModel({ kind: 'feature', title: 'T', members: [fixing] }, { now: Date.parse('2026-11-21T12:00:00Z') }).line,
+    /^Run 1 of 1 · Review$/, 'the fixture: the group row says Review');
+  const snap = { ...snapshotFromState(fixing), source: 'live', runId: 'run-p6' };
+  assert.equal(lineOf(nView(9, 5, { 6: working('p6') }), { p6: snap }), 'Run 6 of 9 · Review');
 });
 
 const needChips = (c) => [...c.built.el.querySelectorAll('.ask-rc-head [data-need]')];

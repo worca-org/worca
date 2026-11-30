@@ -567,9 +567,11 @@ test('s6: held answers on runs 5 and 3 deliver 3 then 5 and the label names run 
   markFeature(w.f.id);
   const { e3, e4, e5 } = heldFiveAndThree(w);
   assert.deepEqual(nextRuns(w), [3], 'only run 3 reads next');
-  assert.match(featureStateLine(featureView(w.f.id, { live: w.liveSliceOf })) || '', /next: run 3$/, 'the state line names run 3');
+  const line = () => featureStateLine(featureView(w.f.id, { live: w.liveSliceOf }));
+  assert.equal(line(), 'Run 4 of 5 · building', 'run 4 works: the state line says no next beside it');
   assert.deepEqual(answeredRuns(w), []);
   w.finish(e4);
+  assert.equal(line(), 'next: run 3', 'with no run working, the state line names run 3');
   await w.held.deliver();
   assert.deepEqual(answeredRuns(w), [3], 'run 3 goes on first');
   assert.equal(e5.heldStop?.after, 3, 'run 5 stays held behind run 3');

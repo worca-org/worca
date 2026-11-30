@@ -1,6 +1,6 @@
 // ui/public/shape/overview-card.mjs — the feature page's Overview status card (Shaper slice 4, R-po-2), in the feature
 // layout only: the label rows (Goal, Effort, Requirements), "Where the work is" (branch, Pull request, base) and the
-// current run's bar, named and shown only while that run goes or asks. One pure model (every text on the card comes
+// one runs-done bar (slice 10), the card's only bar. One pure model (every text on the card comes
 // from it), one idempotent painter, and the lead read that picks the plain or the technical wording (D18).
 import { renderRoute } from '../run-head.mjs';
 import { setFactText, factRow, syncFacts } from '../run-page-head.mjs';
@@ -8,27 +8,21 @@ import { effortLineModel, renderEffortLine } from './effort-line.mjs';
 import { ledgerEntries, markOpen } from './feature-view.mjs';
 import { loadAnswerer } from '../answerer.mjs';
 import { isPlainLead } from '../../../src/shared/answerer.mjs';
-import { STAGE_LABEL } from '../../../src/shared/run-progress.mjs';
 import { roleOfPerspective } from '../../../src/shared/shape/feature-record.mjs';
 import { overviewRolesOf, renderOverviewRoles } from './overview-roles.mjs';
 import { statTiles } from '../stat-tiles.mjs';
 import { fmtUsd, fmtDur } from '../graph/run-decor.mjs';
+import { groupBarShows } from '../run-status-card.mjs';
+import { paintChainBar } from '../run-progress-bar.mjs';
 
 /** The card's label rows, a second fact block (D8). */
 export const OVERVIEW_LABELS = Object.freeze([['goal', 'Goal'], ['effort', 'Effort'], ['requirements', 'Requirements']]);
 
 const FEATURE_BRANCH = "The feature's branch";
-const GOING = new Set(['starting', 'working', 'needs-you']);
 const text = (t) => ({ kind: 'text', text: t });
 const mono = (t) => ({ kind: 'mono', text: t });
 const link = (pr) => ({ kind: 'link', text: `#${pr.number}`, href: pr.url });
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-/** D7: the run bar's accessible name. */
-export function runBarName(n, stage, { plain = false } = {}) {
-  if (plain) return stage ? `The run going now: ${stage}` : 'The run going now';
-  return stage ? `Run ${n}: ${stage}` : `Run ${n}`;
-}
 
 /** D15: the feature's open, non-draft PRs, one per number, ascending. */
 function openPrs(feature) {
@@ -96,19 +90,14 @@ export function overviewCardModel(feature, row, { plain = false, costUsd, now = 
   const total = (m.count && m.count.total) || 0;
   const done = (m.count && m.count.done) || 0;
   const marks = markOpen(feature) ? (feature.ship.smallRuns.confirmed || []).filter((e) => e && (e.state === 'waiting' || e.state === 'needs-reason')).length : 0;
-  // D6, D7: the current member's bar, while it goes or asks and is not held for a clash.
-  const at = (row.members || []).findIndex((mb) => mb.model === m.current);
-  const cur = at >= 0 ? m.current : null;
-  const n = at + 1;
-  const held = !!(feature.held && feature.held.reason && feature.held.index === n);
-  const stage = cur && cur.progress ? STAGE_LABEL[cur.progress.stage] || '' : '';
   return {
     goal: typeof ov.goal === 'string' ? ov.goal : '',
     effort: { chosen: care.position || null, pick: care.worcaPick || null, reason: typeof ov.reason === 'string' ? ov.reason : '',
       runs: Array.isArray(feature.slices) && feature.slices.length ? feature.slices.length : null },
     roles: overviewRolesOf(feature, { asking: roleOfPerspective(lead) }),   // slice 6 (R-ux-2): the lead's role asks
     route: routeRowsOf(feature, done, total, { plain, markCount: marks }),
-    runBar: { show: !!cur && GOING.has(cur.state) && !held, name: cur ? runBarName(n, stage, { plain }) : '' },
+    // Slice 10 (D8): the one bar, dev's chain-bar rule and fill, labelled with the runs done of the runs.
+    runsBar: { show: groupBarShows(m), done, total, fraction: m.progress ? m.progress.fraction : 0, text: `${done} of ${plural(total, 'run')} done` },
     tiles: tilesOf(feature, done, total, costUsd, now),
   };
 }
@@ -152,12 +141,31 @@ export function paintOverviewCard(card, model) {
     tiles.dataset.sig = tileSig;
     tiles.replaceChildren(...[statTiles(doc, model.tiles.map(({ value, label }) => ({ value, label })))].filter(Boolean));
   }
-  const bar = card.querySelector('.run-status-bar');
-  if (!bar) return;
-  if (bar.hidden !== !model.runBar.show) bar.hidden = !model.runBar.show;
-  setAttr(bar, 'role', 'group');
-  setAttr(bar, 'tabindex', '0');
-  if (model.runBar.name) setAttr(bar, 'aria-label', model.runBar.name);
+  // Slice 10 (D11): no stage bar on the card, also when the status block's hold kept one from outside the layout.
+  const stageBar = card.querySelector('.run-status-bar');
+  if (stageBar && !stageBar.hidden) stageBar.hidden = true;
+  paintRunsBar(card.querySelector('.gpage-runs-bar'), model.runsBar);
+}
+
+/** Slice 10 (D7 to D9): the one bar, a progressbar over the runs done; repainted only when its numbers change, or when it
+ *  shows again after it was hidden. */
+function paintRunsBar(host, b) {
+  if (!host) return;
+  if (!b.show) {
+    if (!host.hidden) host.hidden = true;
+    return;
+  }
+  const sig = JSON.stringify([b.total, b.fraction, b.text]);
+  if (host.dataset.sig !== sig || host.hidden) {
+    host.dataset.sig = sig;
+    paintChainBar(host, { total: b.total, fraction: b.fraction, text: b.text });
+  }
+  setAttr(host, 'role', 'progressbar');
+  setAttr(host, 'aria-label', 'Runs');
+  setAttr(host, 'aria-valuemin', '0');
+  setAttr(host, 'aria-valuemax', String(b.total));
+  setAttr(host, 'aria-valuenow', String(b.done));
+  setAttr(host, 'aria-valuetext', b.text);
 }
 
 /** D18, slice 6 (D3): the person's lead and whether the card reads plain (only for a plain lead). A failed read is

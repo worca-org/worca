@@ -293,6 +293,7 @@ test('painted roles: one button per role: dot, icon, name, the one chip and the 
   assert.deepEqual([name.className, name.textContent], ['ov-role-name', 'Design']);
   assert.deepEqual([badge.className, badge.textContent], ['badge', 'building'], 'the existing neutral chip');
   assert.deepEqual([count.className, count.textContent], ['ov-role-count', '1 of 3']);
+  assert.equal(count.title, '1 of 3 requirements built', 'slice 10 (D14): a cut count keeps its tooltip');
 });
 
 test('painted roles: each role draws its own icon; Release draws "person"', async () => {
@@ -639,16 +640,16 @@ const declsOf = (body) => body.split(';').map((d) => d.trim()).filter(Boolean).m
   const at = d.indexOf(':');
   return [d.slice(0, at).trim(), d.slice(at + 1).trim()];
 });
-const NARROW_QUERY = /@container\s+gpage-card\s*\(\s*max-width\s*:\s*520px\s*\)/;
+const NARROW_QUERY = /@container\s+gpage-card\s*\(\s*max-width\s*:\s*598px\s*\)/;
 const lastCompound = (selector) => selector.split(/(?![^()]*\))[\s>+~]+/).at(-1);
-/** Every declaration of the wide (no query) or 520px rules for `sel` itself (it may be scoped under an ancestor). */
+/** Every declaration of the wide (no query) or 598px rules for `sel` itself (it may be scoped under an ancestor). */
 const declsFor = (sel, { narrow = false } = {}) => CSS()
   .filter((r) => (narrow ? NARROW_QUERY.test(r.media) : !r.media) && selectorsOf(r).some((s) => lastCompound(s) === sel))
   .flatMap((r) => declsOf(r.body));
 const valueOf = (decls, prop) => decls.filter(([p]) => p === prop).at(-1)?.[1] ?? null;
 const ownRules = () => CSS().filter((r) => /\.(?:ov-role|gpage-narrow)/.test(r.sel));
 
-test('css: the roles stand in a row-first grid of 2 columns, 1 at a card 520px wide or narrower', () => {
+test('css: the roles stand in a row-first grid of 2 columns, 1 at a card 598px wide or narrower', () => {
   const wide = declsFor('.ov-roles');
   assert.equal(valueOf(wide, 'display'), 'grid');
   assert.match(valueOf(wide, 'grid-template-columns') || '', /^repeat\(2,\s*minmax\(0,\s*1fr\)\)$/);
@@ -657,7 +658,7 @@ test('css: the roles stand in a row-first grid of 2 columns, 1 at a card 520px w
   assert.match(valueOf(declsFor('.ov-roles', { narrow: true }), 'grid-template-columns') || '', /^(?:minmax\(0,\s*1fr\)|1fr)$/);
 });
 
-/** The colour that wins an element's top border in group-page.css ('' none), with or without the 520px rules. */
+/** The colour that wins an element's top border in group-page.css ('' none), with or without the 598px rules. */
 function topLine(el, { narrow }) {
   const weight = (sel) => {
     let extra = 0;
@@ -728,6 +729,40 @@ test('css: the role row is the shared Row button, reads --field when pressed (it
   assert.equal(valueOf(name, 'overflow'), 'hidden');
   assert.equal(valueOf(name, 'white-space'), 'nowrap');
   assert.equal(valueOf(declsFor('.ov-role-count'), 'white-space'), 'nowrap');
+});
+
+// Slice 10 (R-qa-6): every badge of a column starts at one x, whatever the role's name is.
+test('css: the role name is a fixed var(--ov-role-name) column that does not shrink, set once on .ov-roles', () => {
+  assert.equal((valueOf(declsFor('.ov-role-name'), 'flex') || '').replace(/\s+/g, ' '), '0 0 var(--ov-role-name)');
+  assert.match(valueOf(declsFor('.ov-roles'), '--ov-role-name') || '', /^\d+(?:\.\d+)?(?:em|rem|px|ch)$/, 'one length for every role');
+  assert.equal(CSS().flatMap((r) => declsOf(r.body)).filter(([p]) => p === '--ov-role-name').length, 1, 'no role, state or width resets it');
+});
+
+test('css: only the count gives way: it shrinks with "…", the badge never shrinks or wraps', () => {
+  const count = declsFor('.ov-role-count');
+  assert.equal((valueOf(count, 'flex') || '').replace(/\s+/g, ' '), '0 1 auto');
+  assert.match(valueOf(count, 'min-width') || '', /^0(?:px)?$/);
+  assert.equal(valueOf(count, 'overflow'), 'hidden');
+  assert.equal(valueOf(count, 'text-overflow'), 'ellipsis');
+  assert.equal(valueOf(count, 'white-space'), 'nowrap');
+  assert.equal(valueOf(count, 'margin-left'), 'auto');
+  const gate = cssRules(readFileSync(new URL('../ui/public/runs/run-page-gate.css', import.meta.url), 'utf8'))
+    .filter((r) => !r.media && selectorsOf(r).includes('.badge')).flatMap((r) => declsOf(r.body));
+  assert.equal(valueOf(gate, 'flex'), '0 0 auto');
+  assert.equal(valueOf(gate, 'white-space'), 'nowrap');
+  const overrides = CSS().filter((r) => /\.badge(?![-\w])/.test(r.sel)).flatMap((r) => declsOf(r.body))
+    .filter(([p]) => p === 'flex' || p === 'flex-shrink' || p === 'min-width');
+  assert.deepEqual(overrides, [], 'no group-page rule makes a badge shrink');
+});
+
+test('css: the 598px rule holds only the roles\' one column and divider; the tiles and head rules keep 520px', () => {
+  const narrow = CSS().filter((r) => NARROW_QUERY.test(r.media || ''));
+  assert.ok(narrow.length, 'the fixture: the 598px rule exists');
+  assert.deepEqual(narrow.flatMap((r) => selectorsOf(r)).filter((s) => !/^\.ov-roles(?![-\w])/.test(s)), []);
+  const at520 = (name) => CSS().filter((r) => new RegExp(`@container\\s+${name}\\s*\\(\\s*max-width\\s*:\\s*520px\\s*\\)`).test(r.media || ''));
+  assert.ok(at520('gpage-card').some((r) => /\.gpage-tiles/.test(r.sel)), 'the tiles keep 520px');
+  assert.ok(at520('gpage-card').every((r) => !/\.ov-role/.test(r.sel)), 'no role rule stays at 520px');
+  assert.ok(at520('rd-head').some((r) => /\.rd-head-acts/.test(r.sel)), 'the head keeps 520px');
 });
 
 test('css: the badge is the existing chip: no badge rule of its own', () => {

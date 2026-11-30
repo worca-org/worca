@@ -129,7 +129,7 @@ test('s7: it adds the line surface (SURFACE=line), the worlds busy, next, two an
 
 test('s7: it checks the exact lines, "4 need you" once, no chip in two, the chip height and the card detail\'s line count', () => {
   const s = src();
-  for (const t of ['Run 6 reviewing · next: run 9', '2 of 16 runs done', 'next: run 9', 'Run 8 building, run 10 building · next: run 13',
+  for (const t of ['Run 6 of 16 · Review', '2 of 16 runs done', 'next: run 9', 'Run 8 of 16 · Build, run 10 · Build',
     'Nothing can go on until you act', '4 need you', '1 needs you']) assert.ok(s.includes(t), t);
   assert.match(s, /data-need|dataset\.need/);
   assert.match(s, /need you[^\n]*once|once[^\n]*need you/i, 'the count is checked to appear once');
@@ -199,7 +199,7 @@ test('s9: it adds the map surface (SURFACE=map), the worlds base, busy, held, ch
 test('s12: the line surface adds the first world (run 1 reviewing, nothing done) and checks the card\'s run 1 row', () => {
   const s = src();
   assert.match(s, /['"]line-first['"]\s*:[^\n]*1:\s*\{\s*pipe:\s*'running'\s*\}[^\n]*1:\s*'n_review'/, 'SPECS line-first: run 1 running at the Reviewer');
-  assert.match(s, /\bfirst\s*:\s*\{\s*line:\s*'Run 1 reviewing · next: run 9',\s*done:\s*'0 of 16 runs done',\s*chip:\s*''/, 'LINE_WORLDS first');
+  assert.match(s, /\bfirst\s*:\s*\{\s*line:\s*'Run 1 of 16 · Review',\s*done:\s*'0 of 16 runs done',\s*chip:\s*''/, 'LINE_WORLDS first');
   assert.match(s, /===\s*'first'[\s\S]{0,600}reviewing/, 'the first world\'s extra card check: run 1\'s row reads reviewing');
 });
 
