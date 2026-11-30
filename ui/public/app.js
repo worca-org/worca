@@ -39088,6 +39088,8 @@ function crpThreadParam() {
 // The Chat view with its run panel open: live frames, History reloads and a waiting route reach the
 // panel the way they reach the Runs page.
 function crpShowsRun() { return currentShownView === 'chat' && crp.open; }
+// The run the panel shows, for its row in the Chats column (a pure read; null while the panel waits on a route).
+chatDeps.openRunRef = () => (crpShowsRun() && !crp.waiting && crp.id ? { kind: crp.kind, id: crp.id } : null);
 
 /** The panel's elements, its shell built on first use (null before the Chat page exists). */
 function crpEls() {
@@ -39325,6 +39327,7 @@ function crpShow(target, tab = '', { replace = false } = {}) {
   // P1: the page context moved — a boot deep link resolving, a hand-off or a resume follow write no hash, so the
   // composer's own hashchange refresh (its MCP preview) never runs for them.
   if (askPanel && typeof askPanel.contextChanged === 'function') askPanel.contextChanged();
+  askPanel?.runPanelChanged?.();   // the Chats column lights the run's row
 }
 
 // A route the panel cannot show yet ('pending': before hello / History) or at all ('missing'): the frame
@@ -39336,6 +39339,7 @@ function crpWait(kind) {
   crpOpenFrame(els);
   crp.waiting = kind;
   runPanel.setPanelNotice(els.root, kind === 'pending' ? runPanel.PANEL_STRINGS.loading : runPanel.PANEL_STRINGS.missing);
+  askPanel?.runPanelChanged?.();
 }
 
 // What a panel id names (routeRunDetail's rules, plus pipeline ids): a run this tab knows — its saved
@@ -39395,6 +39399,7 @@ function closeChatRunPanel({ restoreFocus = false } = {}) {
   const els = crpEls();
   crpUnmount(els);
   crp.open = false;
+  askPanel?.runPanelChanged?.();
   // Shown in the tool panel's Run tab: a close from the address (Back, Escape, leaving Chat) closes that tab too; a tab
   // that left the screen itself (crpTabLeft) stays in the strip.
   if (crp.inTab) {

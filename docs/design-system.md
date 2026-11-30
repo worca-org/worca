@@ -22,10 +22,12 @@ Status-dot exceptions: peach = working (it pulses), violet = merged. They are th
 Shaper run row words: `waiting for you` takes `--amber-ink-strong` and `failed` `--red-ink-strong`, so both reach 4.5:1 on the page ground `--bg` (5.38:1 and 5.08:1 light; dark is the same value).
 Working and needs you must read as two states at dot size; `--peach` stays one orange.
 Surfaces: `--panel` page, `--surface` raised, `--field` field and tint fill; `--line` dividers, `--line-2` control borders.
-`--row-selected` is `--ink` at 8% over transparent (no new hue): the selected Runs row, one ink step over whatever it
-sits on, so it reads on the panel and on the Needs-you amber tint alike. Its PR chips take the `-ink-strong` shades to
-stay at 4.5:1. `--row-open` is 50% of `--row-selected`: the
-lighter row highlight of a collapsed Runs group whose run is open.
+`--row-list-selected` is `--ink` over transparent (no new hue), 8% light and 14% dark: the selected row of the Runs and
+Chats lists, one ink step over whatever it sits on, so it reads on the panel and on the Needs-you amber tint alike. Its
+PR chips take the `-ink-strong` shades to stay at 4.5:1; that is why light stops at 8% (at 9% the green one drops to
+4.43:1 on a selected Needs-you row). `--row-group` is `--ink` at 8% in both modes: the one block over a selected chat or
+group with its members open. `--row-selected` (`--ink` at 8%) is the selected, kept or marked row everywhere else.
+`--row-open` is 50% of `--row-selected`: the lighter row highlight of a collapsed Runs group whose run is open.
 
 Known drift (left for a later run): amber `badge waiting` on Guardrails' "built-in"
 label; blue engine and credential badges. The interface
@@ -1045,6 +1047,8 @@ a coloured word for a state.
 - Runs navigation: every row opens its own page in the right pane and the list stays. A group row opens the group
   page; the ⌄ only expands. One row is highlighted at a time, the one whose page is open: a collapsed group whose run
   is open shows the lighter `--row-open` fill over its whole row; expanded, only the open run's row is highlighted.
+  The one exception is the Chats column: a run open beside its chat is a selected row (`aria-current="true"`) over its
+  chat's block (`aria-current="location"`), since both are on screen. With its runs folded, the chat row alone is lit.
   Rows inside a group draw no dividers; the group keeps its own divider before the next row. After Add to group the
   moved row takes the focus and the same `--row-open` fill for 1.5 s (`.is-landed`, static, so nothing to reduce): the
   one moment two rows are lit.
@@ -1055,6 +1059,8 @@ a coloured word for a state.
   its title; a live member with stages draws the four-section block instead (a 2px bar, one step below the group
   row's 3px line, then the 11px Plan / Build / Review / Ready with its stage bold); its status names no step, only a
   state its dot does not say (needs you, paused). A member dispatched but not started yet (Starting) draws no progress. Its ⋯ stays 28px, centred.
+  Short of room, the status gives way first, then the PR word, then the title; the 14px PR icon never shrinks. A member
+  with no ⌄ has one 28px action column for its ⋯ (not the 56px tail), and its PR chip ends 8px before it.
   A feature's Verifier round is a check row at the member level, after the runs (`.runs-item.is-check`): no ground of
   its own, the Verifier mark in the mark column in place of the dot, where the members' dot sits (no checkbox, no ⋯),
   then `Verifier · round 2` and its last word (`1 gap`, `checking`, `passed`). The mark's shield takes its colour from

@@ -6,8 +6,11 @@ export function auditRunsLayout(root, env, doc = root.ownerDocument) {
   const rect = env && env.rect ? env.rect : (n) => n.getBoundingClientRect();
   const vp = env && env.viewport ? env.viewport : { width: win.innerWidth, height: win.innerHeight };
   const out = [];
-  const ends = [];
+  // Right ends per tail shape: a ⋯-only member keeps one 28px action column, so its row ends further right.
+  const buckets = { tail: [], moreOnly: [] };
   for (const item of root.querySelectorAll('.runs-item')) {
+    const tail = item.querySelector(':scope > .runs-row-tail');
+    const ends = item.dataset.level === 'member' && tail && !tail.querySelector('.runs-expand') ? buckets.moreOnly : buckets.tail;
     for (const n of item.querySelectorAll(':scope > a.runs-row > .runs-row-right, :scope > a.runs-row > .runs-stage .run-prog-track, :scope > a.runs-row > .runs-row-prog')) {
       const r = rect(n);
       if (r.width > 0) ends.push({ n, x: r.right });
@@ -43,7 +46,7 @@ export function auditRunsLayout(root, env, doc = root.ownerDocument) {
       if (h > 0 && Math.abs(h - want) > 0.5) out.push({ rule: 'member-height', got: `${h} not ${want}`, text: titleEl ? titleEl.textContent : '' });
     }
   }
-  if (ends.length) {
+  for (const ends of Object.values(buckets)) {
     const x0 = Math.max(...ends.map((e) => e.x));
     for (const e of ends) if (Math.abs(e.x - x0) > 1) out.push({ rule: 'right-edge', got: `${e.x} vs ${x0}`, text: e.n.className });
   }

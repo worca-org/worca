@@ -25,6 +25,19 @@ test('fails on a right edge 6px off (Known bug 5), a menu off-screen (Known bug 
   assert.deepEqual(auditRunsLayout(doc.getElementById('l'), bad, doc).map((p) => p.rule).sort(), ['fact-twice', 'off-screen', 'right-edge']);
 });
 
+test('right-edge compares rows per tail shape: ⋯-only members end at their own x', () => {
+  const item = (id, { member = false, expand = false } = {}) => `<div class="runs-item"${member ? ' data-level="member"' : ''}>
+    <a class="runs-row"><span class="runs-row-right" id="${id}"></span></a>
+    <span class="runs-row-tail">${expand ? '<button class="runs-expand"></button>' : ''}<button class="runs-more"></button></span></div>`;
+  const doc = new JSDOM(`<!doctype html><body><div id="l">${item('t1', { expand: true })}
+    ${item('m1', { member: true })}${item('m2', { member: true })}${item('f1', { member: true, expand: true })}</div></body>`).window.document;
+  const edges = (rects) => auditRunsLayout(doc.getElementById('l'), env(rects), doc).filter((p) => p.rule === 'right-edge').map((p) => p.got);
+  const base = { t1: R(260, 300), m1: R(300, 320), m2: R(300, 320), f1: R(260, 300) };
+  assert.deepEqual(edges(base), []);
+  assert.deepEqual(edges({ ...base, m2: R(290, 310) }), ['310 vs 320']);
+  assert.deepEqual(edges({ ...base, f1: R(280, 320) }), ['300 vs 320'], 'a member with ⌄ stays in the 56px bucket');
+});
+
 test('group page: title, card, tabs and table share edges; the row chevrons line up', () => {
   const doc = new JSDOM(`<!doctype html><body><div class="gpage"><header class="gpage-head"></header><section class="gpage-card"></section>
     <nav class="gpage-tabs"></nav><div class="gpage-panel"><ol class="run-members is-table">
