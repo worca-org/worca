@@ -409,7 +409,6 @@ figures, the label `--fs-meta` in `--ink-2`; no motion, no shadow, no theme rule
 | row | `.rd-stats` | the grid of tiles; `data-n` holds the tile count |
 | link | `.rd-stat-link` | the run page's files tile wrapped as a link to the diff, the text colour kept |
 | time | `.run-time` | the run page's ticking time value, rewritten in place each second; no rule of its own |
-| agent time | `.run-agent-time` | the run page's ticking agent time value; no rule of its own |
 | files | `.fc-tile` | a folder run's changed files counts, in the stat face |
 | feature host | `.gpage-tiles` | the Overview card's tile row host after the Project row, in the feature layout only; never `.rd-facts`, so it never ticks |
 

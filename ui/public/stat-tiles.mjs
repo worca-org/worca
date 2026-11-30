@@ -2,9 +2,6 @@
 // (ui/public/app.js, through glanceTiles) and the feature page's Overview card (ui/public/shape/overview-card.mjs).
 // Pure DOM over the given `doc`, no globals and no work at import; the run page passes its own formatters.
 import { renderCountsNode } from './folder-changes.mjs';
-import { showAgentTime } from '../../src/shared/run-elapsed.mjs';
-
-const AGENT_TIP = 'Total time of all agents, parallel work added up';
 
 /** tiles: [{ value: string | Node, label, cls?, title?, href? }] -> div.rd-stats, or null when there is none. */
 export function statTiles(doc, tiles) {
@@ -35,14 +32,10 @@ export function statTiles(doc, tiles) {
   return row;
 }
 
-/** The run page's tiles: time, agent time, cost, then the files changed. fmt = { duration, usd, fileCounts }. */
-export function glanceTiles(doc, { summary = null, liveFiles = null, activeMs = null, agentMs = null, cost = null, costNote = '', ticking = false, changes = null, diffHref = '' } = {}, fmt) {
+/** The run page's tiles: time, cost, then the files changed. fmt = { duration, usd, fileCounts }. */
+export function glanceTiles(doc, { summary = null, liveFiles = null, activeMs = null, cost = null, costNote = '', ticking = false, changes = null, diffHref = '' } = {}, fmt) {
   const specs = [];
   if (activeMs != null) specs.push({ value: fmt.duration(activeMs) || '0s', label: 'time', cls: ticking ? 'run-time' : '' });
-  // Agent time: the summed step time, only when parallel work made it larger than the run time.
-  if (activeMs != null && showAgentTime(agentMs, activeMs, fmt.duration)) {
-    specs.push({ value: fmt.duration(agentMs), label: 'agent time', cls: ticking ? 'run-agent-time' : '', title: AGENT_TIP });
-  }
   if (cost != null) specs.push({ value: fmt.usd(cost), label: costNote || 'cost' });
   if (changes) specs.push({ value: renderCountsNode(doc, changes), label: 'files changed', cls: 'fc-tile' });
   else if (summary) {
