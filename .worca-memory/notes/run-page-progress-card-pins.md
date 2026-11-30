@@ -2,7 +2,7 @@
 name: run-page-progress-card-pins
 description: Which run-page Progress card guards (run page restyle 06) are equivalent mutants, and the only inputs that kill the others; read before writing or reviewing tes
 paths: ui/public/app.js, ui/public/run-overview.mjs, test/ui-run-overview-page.test.mjs, test/ui-running-detail.test.mjs
-updated: 2026-11-30T22:22:55.550Z
+updated: 2026-11-30T22:31:55.688Z
 author: Denislav Prinov
 ---
 Found by a 28-mutant sweep while implementing run page restyle 06 (2026-11-30). Three mutants survived the plan's own
@@ -45,6 +45,8 @@ stepless line itself changes nothing. The plan's review focus lists it anyway.
   - Pin the survivors with a CSS-text row.
 - **Already pinned, do not re-flag:** a $0.00 Cost numeral (`progressNums`' `cost != null`), through `ui-duration`'s
   "History shows agent time…" row.
-- **Not pinned, and not this run's loss:** the unknown-cost gate (`runCostKnown(...) !== 'none'`) in `paintRdCards` and
-  `paintHdCards`, and the live `|| 0`. Both are green at the checkpoint too. The row that kills them: the Cursor rows of
-  `test/ui-cost-breakdown.test.mjs` (~:280) assert `glanceCost(card) === null`.
+- **Pinned since cycle 2:** the unknown-cost gate (`runCostKnown(...) !== 'none'`) in `paintRdCards` and `paintHdCards`.
+  The Cursor rows of `test/ui-cost-breakdown.test.mjs` (~:300) assert `glanceCost(...) === null`.
+- **Still not pinned, and not this run's loss:** the live `|| 0` in `paintRdCards`. It was green at the checkpoint too.
+  The cost-breakdown `runPage` rig (:289) sends `totalCostUsd: 0`, so `0 || 0` and `0` read the same. Only a live run with `totalCostUsd`
+  absent kills it, and it must read `['$0.00','Cost']`.
