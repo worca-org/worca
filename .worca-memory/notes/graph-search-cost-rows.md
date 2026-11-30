@@ -2,7 +2,7 @@
 name: graph-search-cost-rows
 description: Worth reading before writing or reviewing a longest-path / chain search over a workflow graph, or a test row that must catch a slow search.
 paths: src/shared/graph/**, test/graph-*.test.mjs
-updated: 2026-11-30T10:02:50.861Z
+updated: 2026-11-30T10:08:17.060Z
 author: Denislav Prinov
 ---
 
@@ -20,6 +20,9 @@ busy loop>)` passes. The timer cannot fire while the function runs. So a cost ro
 - bound CPU (`process.cpuUsage()`, user + system), never wall time;
 - run a size first that the slow version finishes in about 1 s (the 22-stage diamond chain: 745-890 ms against a
   200 ms bound), so a regression fails there instead of hanging on the big case.
+- set the bound from the REAL cost (about 30x it: 1.5 ms real -> ~50 ms), not just under the slow cost. Each stage
+  doubles the slow cost, so on a host 4x faster a 200 ms bound passes the regression, and the big case then runs for
+  tens of seconds and passes too (cycle-2 review, suggestion).
 
 **Tarjan's "parent low" step survives a 2-cycle row.** In a 2-cycle the DFS root is always the cycle's low point, so
 deleting the propagation `low[parent] = min(low[parent], low[v])` stays green. A 3-cycle (A ⇢ B ⇢ C ⇢ A) asserted
