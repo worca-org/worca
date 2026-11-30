@@ -2,7 +2,7 @@
 name: browser-only-painter-traps
 description: Traps in a ui/public DOM painter and its CDP proof that jsdom tests cannot see (text measuring, icon() sizes, animation rank, computed colour forms, mutation-fr
 paths: ui/public/**/*.mjs, ui/public/**/*.css, tools/verify-*-cdp.mjs, test/verify-*-cdp.test.mjs
-updated: 2026-11-30T13:39:18.670Z
+updated: 2026-11-30T14:06:56.711Z
 author: Denislav Prinov
 ---
 
@@ -26,6 +26,14 @@ two plan reviews on reading. jsdom has no layout, so every jsdom test stays gree
   - a pill's own `pointer-events: none`, because it inherits that from `.rl-box`;
   - the base glide rule's `.rl[data-tone]` prefix, because the explicit `running` variant still wins. The jsdom
     stylesheet test pins that prefix.
+  - `.rl-lb{flex:none}` (a `nowrap` label's min-content is its full width) and observing `.rl-zone` instead of the
+    track (same width; the same-width return swallows the height answers). jsdom pins the track.
+- Equivalent in `run-line.mjs` itself (review sweep 2026-11-30, 200 000-input fuzz of `layoutRunLine`): the waiting
+  bubbles' extra passes (`pass < 8` vs 1) and the three flip filters (both-compact `continue`, `!f.compact`, the
+  `changed` filter), because a compact span is always inside its full span, so pass 1 is already the fixed point;
+  `waiting.has(i)` in `gone` (a bubble's span always covers its own dot); `W > 0` in `names` and `total >= 2` in
+  `merged`. Through `runLine`: a full line always has `cur -1`, so `!now.full` / `line.full ? -1` / `now.cur >= 0` in
+  `toneStep` are dead; snap `full` follows `tone`; the bubble's step is never `todo`/`skipped` (`i === c ||`).
 
 **`icon(doc, name, size, cls)` (`ui/public/icons.mjs`)**
 - It puts an INLINE `width`/`height` of `size`px on the span. A stylesheet rule that folds it (`width: 0` with a
@@ -39,6 +47,22 @@ two plan reviews on reading. jsdom has no layout, so every jsdom test stays gree
   a.finish())` breaks on a page with a pulse. Filter by `animationName`, then `pause()` and set `currentTime`.
 - CDP `Emulation.setEmulatedMedia` replaces the WHOLE feature list: a theme call with only `prefers-color-scheme`
   clears `prefers-reduced-motion`. Send both in one call.
+- A CSS animation class left on an element REPLAYS every time an ancestor goes `display: none` and back (a tab
+  switch), however long ago it ran; one added while hidden plays on show. Transitions do not replay. Drop a motion
+  class once it has run (`animationend` or a timer), or make the show a still paint. Probe: `el.getAnimations()`
+  30 ms after the show lists `rl-in-l`/`rl-out-r` again (adversarial lane, run 03, 2026-11-30).
+- Removing an animation class mid-run (a class recompute ~300 ms into a glide) jumps the box to its end state at
+  once: Chrome starts no transition from the animated value.
+- Chrome's ResizeObserver answers `observe()` once even for a 0-wide (hidden) target, so a cached width resyncs to 0.
+- A layout flag that changes the host's height (names on: 84 px; off: 52 + footer 26) plus classic scrollbars
+  oscillates: at a width within 15 px above the flag's threshold and a scroller height within that difference, the
+  observer flips the flag every ~270 ms forever. Force classic bars with `#sc{scrollbar-color:auto!important;
+  scrollbar-width:auto!important}#sc::-webkit-scrollbar{width:15px}`.
+
+**Icons**
+- `sanitizeIcon` (`src/shared/graph/manifest.mjs`) passes `fill="url(http://…)"` / `stroke="url(…)"`; Chrome then
+  fetches that URL (cross-origin too, `sec-fetch-mode: cors`) when the icon paints. The shell CSP sets no
+  `img-src`/`default-src`. No script runs, but a sidecar icon is a beacon.
 
 **Computed colours (for "every colour is a neutral grey" checks)**
 - A `light-dark()` token or a hex reads `rgb(…)`. Any `color-mix(in srgb, …)` reads `color(srgb r g b / a)`, with
@@ -46,6 +70,13 @@ two plan reviews on reading. jsdom has no layout, so every jsdom test stays gree
   forms. A mix with `transparent` keeps the base's channels.
 - `[...getComputedStyle(el)]` lists inherited `--*` tokens: skip them. An exemption for an element (a family disc)
   must use `el.closest(…)`: its svg inherits the colour.
+
+**Review sweep (run 03 cycle 1, 2026-11-30): what the plan's guard list missed**
+- Pure-function tests (`layoutRunLine` `gone`, `compact`) do not pin the paint that uses them. Dropping `is-gone`
+  from the name classes, or the `i === cur` that keeps the chip and strip on the bubble only, kept 29/29 green. Each
+  output a pure helper feeds into a class needs a paint row of its own.
+- A `k` that is sign-blind in the plan (`Math.abs`) needs a backward row asserting `--rl-d`. Lifecycle resets
+  (`st.line = null`, `watched = null` in `release`, `still ||`) need a same-key-after-null row.
 
 **Mutation-free repaints (jsdom, same as browsers)**
 - An equal `className`, `setAttribute`, `dataset`, `title`, `textContent`, `innerHTML` or `hidden = true` write still
