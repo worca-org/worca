@@ -2,7 +2,7 @@
 name: run-page-css-cascade
 description: Cascade traps for any stylesheet that restyles the run page's kept hooks (.rd-sheet, .rd-kv, the strip cells, .link-btn) — rules that silently lose to later par
 paths: ui/public/runs/run-overview.css, ui/public/runs/run-card.css, ui/public/shape/shape-it.css, ui/public/runs/tags-and-labels.css, ui/public/parts.json
-updated: 2026-11-30T19:10:59.829Z
+updated: 2026-11-30T19:47:19.265Z
 author: Denislav Prinov
 ---
 
@@ -51,11 +51,33 @@ in the tests and breaks only in a browser.
     value floats to mid-cell, ~40px under its label. It needs `align-content:flex-start`.
   - The 1px-gap hairlines on a `--line` ground show a solid grey block under a part-filled last row: `auto-fit` keeps a
     track that row 1 fills.
-  Probe each cell shape, never only one-line values: write `readStyleCss()` to a scratch `style.css`, rewriting font
-  urls to `file://`, and build `.rd > .rd-glance > .rd-sheet.rov` with a non-empty nav at 1100 and 600px. The cells:
-  Project as a bare text node, Labels with 6 chips, saved Tags, Group with `.rd-group-add.btn-sm.btn-quiet` as the
-  `dd`'s FIRST child (the run 05 probe put a span before it, so `shape-it.css:380` never applied), and 5 cells in total.
-  Read the rects in a `setTimeout` and screenshot. The value's top must be ≥ the `dt` bottom, no control rect may
-  overlap a chip, and the control's middle must equal the row's middle.
+- **What holds** (run 05 fix cycle, probed at 1100/800/600px, light and dark, every declaration mutation-checked):
+  - The `dd` keeps `padding-top:18px` and adds `align-content:flex-start`.
+  - A control NESTED among chips (Labels, Cost tags) cannot stay in flow. It goes `position:absolute` on the `dd`
+    (`position:relative`; the dd fills the cell), with `top:50%; translate:0 -50%`. It is capped by `max-width`, and the
+    value keeps cap + 12px via `:has()`.
+  - A control that is the `dd`'s OWN child (Group, the Sandbox link, the Worktree copy button or note) stays in flow on
+    one line. It needs `flex-wrap:nowrap`, `margin:-18px 0 0 auto`, `align-self:center` and `min-width:0`, plus
+    `overflow-wrap:break-word` on the dd: the dd's `anywhere` lets flex shrink a value inside a word. An absolute note
+    cannot grow its cell.
+  - Hairlines: a `--panel` ground, and per cell `outline:1px solid var(--line)` over the 1px gap. The audit's
+    `bordered()` ignores outlines.
+- **`:first-child` ignores text nodes.** A quiet button right after a bare-text value IS the dd's first child, so
+  shape-it.css:380's -11px pull (0,4,0, later part) beats a (0,4,0) `margin-left:auto`. The button then sits 1px from
+  the value, not at the right.
+- **Fixture classes hide shrink bugs.** `.hd-ov-wt-path{max-width:60%}` and `.hd-ov-wt-state{white-space:nowrap}`
+  (history-detail-overview.css:18-20) narrowed the copy button for you. Also probe a bare `.copy-btn` and a text-node
+  value.
+- **Probe recipe.** Write `readStyleCss()` to a scratch `style.css` (font urls rewritten to `file://`). Build
+  `.rd > .rd-glance > .rd-sheet.rov` with a non-empty nav. Use every cell shape: Project as a bare text node, Labels with
+  6 chips, Group's button as the dd's FIRST child, and 5-7 cells at 1100/800/600px. Traps:
+  - Headless Chrome follows the host's dark mode. Send `Emulation.setEmulatedMedia` with
+    `prefers-color-scheme: light`.
+  - The app shell clips `html,body`, so `scrollHeight` is the viewport and a capture below it comes out black.
+    Inject `html,body{height:auto!important;overflow:visible!important}` and size the viewport to the page.
+  - Grey blocks show only in pixels: decode the PNG capture (zlib + unfilter). A strip at a fractional y blends its
+    border row, so sample from y-1.
+  - Chrome spills an over-wide centred button's text toward its end side, so `overflow:hidden` on a capped control
+    can't be shown to matter.
 - The group page shares `.rd-sheet`, `.rd-sheet-head`, `.rd-head-acts`, `.rd-route` and a `dl.rd-kv`
   (`run-page-head.mjs:65`, `group-page.mjs:457`, `:586`): every new rule on those hooks needs a run-page-only class.
