@@ -2,7 +2,7 @@
 name: started-proposal-run-card-hosts
 description: Read before changing how a started Chat run proposal renders (run card head, state word) or before writing a test that asserts it.
 paths: ui/public/chat/run-card.mjs, ui/public/ask-panel.mjs, ui/public/run-status-card.mjs, ui/public/ask-run-card.mjs
-updated: 2026-11-30T22:21:07.525Z
+updated: 2026-11-30T22:37:58.662Z
 author: Denislav Prinov
 ---
 
@@ -26,3 +26,19 @@ right on the run pages, whose header state line shows `head · step`. On a chat 
 step is lost. To show the word once and keep the step, hide only the dot and the word, and keep `statusText(m).detail`.
 `statusText(m).head` (what `.run-status-word` shows) is not `m.word`: a round line reads `Running`. `RUN_STATES` has no
 `Running` and no `Done`.
+
+**The title and a run link show twice in the real app, outside the card** (checked at b7b5be31d, 2026-12-01).
+- Every card start appends a system row, `Run started: "<title>"`, whose notice block has `href: '#running/<runId>'`
+  (`ui/server.mjs:3635-3640`). `ask-panel.mjs` `buildNotice` draws it right under the run card with an "open" link;
+  only `quiet` notices are hidden.
+- The follower (`src/core/ask/follow.mjs:87-113`) adds waiting, paused and finished rows, and the server adds a
+  resumed row (`ui/server.mjs:5638-5643`). Each carries the title and a link to the runId it was posted with.
+- A "title once / one run link" claim must fold these rows on the client, because channels and the model read them,
+  or say they stay. A real-app row whose fake server posts no system row passes either way.
+
+**`kindOf` (`chat/run-card.mjs:448-452`) says 'Shaping' only from a LIVE snapshot** (`s.shaping && !s.shaping.approved`).
+- It is empty on the first paint (`update(null)`), after approval, and after a reload (the REST snapshot has no
+  `shaping`).
+- `curRow` (a group) appears only after the lazy group load.
+- A head rule keyed on `kindWord`/`curRow` therefore misclassifies shaped and feature cards. Key it on the block
+  (`card.shape`).

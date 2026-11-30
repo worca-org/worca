@@ -1,7 +1,7 @@
 ---
 name: mock-proposal-card-variants
 description: Which Chat run proposal card variants WORCA_MOCK=1 can produce, with the exact message words; read before planning or walking a live proposal-card check
-updated: 2026-11-30T20:33:19.447Z
+updated: 2026-11-30T22:37:58.662Z
 author: Denislav Prinov
 ---
 
@@ -23,3 +23,15 @@ The mock assistant (`mockAsk`, `src/core/engines/mock.mjs`) chooses its branch f
 
   Live walks and server end-to-end tests that need these require a new mock branch, or a card built by hand.
 - **`npm run verify:chat-layout`** (CI `cdp` job) is the only real-browser check of the proposal card. It measures only at 1024 and 1440 px, in the dark theme only, and builds its proposal with `validateProposal`, not through the mock.
+
+**Adding mock markers.** In the chat arm the mock reads markers only from the SYSTEM prompt
+(`mock.mjs:567-568` `parseMarkers('', systemPrompt)`).
+- `src/core/ask/spawn.mjs` builds that prompt from the server's `mockAskCard`, so a `MOCK_X` line in a chat message
+  is never parsed there.
+- New message words must be matched in `userText` inside `mockAsk`, as `MOCK_SLOW` is, or the change spills into
+  `src/core/ask` and `ui/server.mjs`.
+- `validateProposal` accepts `nodes`, `assess` (the card shows it as `nudge`), `engine`, `pr`, `tags` (strict
+  `key:value`), `presetId` (the preset must exist for the target) and `attachmentIds`. It silently drops ids that
+  are not in the thread's attachment ledger.
+- `nodes` naming a Claude model plus `engine: 'codex'` rejects the whole proposal (`checkNodes` runs
+  `checkRunOverlay` on the proposal's engine).
