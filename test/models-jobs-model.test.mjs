@@ -340,7 +340,8 @@ test('#1450 role tiles: empty → "Worca default · <model>", cliDecides → "Le
   assert.deepEqual(copilot.roles.map((r) => r.text), Array(3).fill("GitHub Copilot decides: Worca can't know which model runs"));
   assert.deepEqual([copilot.roles[0].clearLabel, copilot.roles[0].decideLabel], ["GitHub Copilot decides: Worca can't know which model runs", '']);
   const out = build55({ ...BASE55, claudeAuth: 'signed-out' });
-  assert.equal(out.roles[0].text, "Claude Code decides: Worca can't know which model runs", 'signed out, no Claude id can run');
+  assert.equal(out.roles[0].text, 'None: its jobs stop until you sign in or pick one', 'signed out, an empty role has no model: its jobs refuse');
+  assert.equal(out.roles[0].decideLabel, 'Let Claude Code decide', 'signed out, "Let Claude Code decide" is still offered');
 });
 
 test('#1450 job rows: "From <Role> · <model> (Worca default)", "From <Role> · <tool> decides"', () => {
@@ -351,7 +352,7 @@ test('#1450 job rows: "From <Role> · <model> (Worca default)", "From <Role> · 
   assert.equal(rowOf({ rows: show(all({ ...BASE55, modelRoles: { claude: { deep: { cliDecides: true } } } })) }, 'Plan').text, 'From Deep thinking · Claude Code decides');
   assert.equal(rowOf({ rows: show(all(BASE55, 'codex')) }, 'Plan').text, 'From Deep thinking · GPT-5.6 Sol (Worca default)');
   const signedOut = rowOf({ rows: show(all({ ...BASE55, claudeAuth: 'signed-out' })) }, 'Plan').text;
-  assert.doesNotMatch(signedOut, /Worca default/);
+  assert.equal(signedOut, 'From Deep thinking · not set: this job stops');
 });
 
 test('#1450 helper rows: every helper job follows its role, so an empty role shows its Worca default', () => {

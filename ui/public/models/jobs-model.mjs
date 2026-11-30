@@ -156,6 +156,12 @@ export function buildJobs(data, draft, view) {
   const knowsDefaults = Object.keys(plain(settings.roleDefaults)).length > 0;   // an older payload: today's words
   const roleDefault = (role) => (hasDefaults && role ? str(own(plain(own(defaults, role)), 'model')) : '');
   const roleCliDecides = (role) => !!role && isCliDecides(valueOf(`models.${engine}.roles.${role}`));
+  // Claude Code and Codex with no default to run (Claude Code signed out, or the default not in the catalog): an empty
+  // role has no model and its jobs refuse (model-roles.mjs roleUnsetMessage) until a model or "Let <tool> decide".
+  const refusesHere = knowsDefaults && (engine === 'claude' || engine === 'codex');
+  const roleRefuses = (role) => refusesHere && !!role && !roleDefault(role);
+  const noneText = engine === 'claude' && settings.claudeAuth === 'signed-out' ? 'None: its jobs stop until you sign in or pick one'
+    : 'None: its jobs stop until you pick one';
   /** What a row with no model of its own shows: its role's "From …" words when that role is set (the model's name,
    *  else its id, as today's empty option), the role's Worca default or "<tool> decides", else today's default words. */
   const fallback = (id, role) => {
@@ -164,6 +170,7 @@ export function buildJobs(data, draft, view) {
     if (role && roleCliDecides(role)) return { text: `From ${ROLE_LABELS[role]} · ${toolName(engine)} decides`, effort: '' };
     const dflt = roleDefault(role);
     if (dflt) return { text: `From ${ROLE_LABELS[role]} · ${labelOf(dflt, catalog)} (Worca default)`, effort: '' };
+    if (roleRefuses(role)) return { text: `From ${ROLE_LABELS[role]} · not set: this job stops`, effort: '' };
     return jobDefaultText(id, ctx);
   };
 
@@ -176,7 +183,7 @@ export function buildJobs(data, draft, view) {
     const label = value && !decides ? pickLabel(value, catalog) : null;
     const dflt = roleDefault(role);
     const emptyText = !knowsDefaults ? "Each job's own default"
-      : dflt ? `Worca default · ${labelOf(dflt, catalog)}` : toolDecidesText(engineLabel(engine));
+      : dflt ? `Worca default · ${labelOf(dflt, catalog)}` : roleRefuses(role) ? noneText : toolDecidesText(engineLabel(engine));
     return {
       id, role, name: ROLE_LABELS[role], sub: ROLE_SUBS[role], value,
       // The jobs this role covers on this harness, from the one job table (empty: no Covers line).
@@ -184,9 +191,9 @@ export function buildJobs(data, draft, view) {
       text: decides ? decidesLabel(toolName(engine)) : value && value.model ? label.text : emptyText,
       effortText: !value || decides ? '' : value.effort ? `${value.effort} effort` : 'Model default effort',
       model: label ? label.model : null,
-      clearLabel: !knowsDefaults ? "Each job's own default" : dflt ? `Worca's default (${labelOf(dflt, catalog)})` : toolDecidesText(engineLabel(engine)),
-      // "Let Claude Code decide" / "Let Codex decide" is offered only where an empty role means a Worca default.
-      decideLabel: hasDefaults ? decidesLabel(toolName(engine)) : '',
+      clearLabel: !knowsDefaults ? "Each job's own default" : dflt ? `Worca's default (${labelOf(dflt, catalog)})` : roleRefuses(role) ? noneText : toolDecidesText(engineLabel(engine)),
+      // "Let Claude Code decide" / "Let Codex decide" is offered where an empty role means a Worca default or a refusal.
+      decideLabel: hasDefaults || roleRefuses(role) ? decidesLabel(toolName(engine)) : '',
     };
   });
 
