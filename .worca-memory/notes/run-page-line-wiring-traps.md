@@ -2,7 +2,7 @@
 name: run-page-line-wiring-traps
 description: Facts about wiring the one-line status bar (run-line.mjs) into the run pages that contradicted a twice-reviewed plan; read before hiding the old stage bar or ca
 paths: ui/public/app.js, ui/public/run-line.mjs, ui/public/run-status-card.mjs, ui/public/runs/running-detail-bar.css
-updated: 2026-11-30T15:36:03.280Z
+updated: 2026-11-30T16:12:41.269Z
 author: Denislav Prinov
 ---
 
@@ -35,3 +35,21 @@ as `native` (`worca-box.mjs:10`).
 
 **`test/run-page-flag-off-golden.test.mjs`** compares flag-off and flag-on twins: live with live, saved with saved.
 It never compares the live page with the saved page.
+
+**Found implementing run 04 (2026-11-30): pins that only one input can give**
+- **A v1 manifest has no stage either.** `runProgress` reads graph nodes of a `version: 2` manifest only, so a v1 run is
+  in nodes mode with no label: a paused v1 run's state line reads "Paused", never "Paused · <stage>". The plan said
+  otherwise. To prove a legacy line gets no `where`, use a stages-mode legacy line: an Auto run still deciding, sent
+  `status: 'paused'`, reads "Paused · Plan" (running, it reads "Starting", which no `where` can change).
+- **Paint order is visible only on the first, synchronous paint.** In the app's jsdom, `helloRun` + a `state` frame +
+  `app.go('running/<id>')` paints the page synchronously. Assert right after `go()`. After `settle()`, later paints have
+  already repaired a wrong order (`paintRunExecLine` after `paintRdHead`), and the mutant stays green.
+- **`_decorSeq` needs a frame that changes nothing else.** The model line carries the task count ("task 3 of 8"), so
+  a `progressFacts` change already misses on `f.m.line`. Use a resumed run whose `wireDeliveries` come alone: at
+  `x:n_implementer:3` of the run-line fixture, the round chip goes from "3" to "3 · last".
+- **Equivalent mutants, so do not chase them:**
+  - `is-bare`'s `has-exec` clause. Whenever the old bar shows, the head key is `live`: no buttons, so the button group
+    stays in the head and `is-bare` is already false. It turns live only if a later plan gives a live head buttons.
+  - One sig part alone (`end`, `f.m.state`, `run.status`). Each always changes together with another, and `end` feeds
+    only the headline, which nothing paints until plan 2. Dropping all of `f.m` and `end` is red: a PR that lands after
+    the saved page opens (done → review → merged, through a `pipelines-changed` row).
