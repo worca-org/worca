@@ -1228,6 +1228,12 @@ test('Sizing again: the Small runs section says each change, removal and Fill in
   assert.doesNotMatch(text, HOME_PATH);
 });
 
+// Start with a changed field open saves the change and starts in one press.
+test('R-po-5: the Story on the card paragraph says Start with a changed field open saves that change and starts in the same press', () => {
+  const part = smallParagraphs().find((p) => p.startsWith('**Story on the card.**')) || '';
+  assert.deepEqual(missing(flat(part), ['saves that change and starts in the same press']), []);
+});
+
 // The story reaches the roles at Start requirements.
 test('The story reaches the roles: a paragraph after Quiet composer says the story reaches the roles, gives the receipt words, names the Decisions Story row and the size at Start', () => {
   const paragraphs = smallParagraphs();

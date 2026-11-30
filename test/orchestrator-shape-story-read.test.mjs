@@ -864,10 +864,11 @@ async function openStory(t, opts = {}) {
   assert.deepEqual(h.cares[0].care.story, STORY, 'the read story is on the open step');
   return h;
 }
-/** The engine's edit, failing by name while it is missing. With the sent `text` a change or removal sizes again. */
-async function apply(h, base, edit, text) {
+/** The engine's edit, failing by name while it is missing. With the sent `text` a change or removal sizes again.
+ *  `seen` is the frame version the editing card was drawn from. */
+async function apply(h, base, edit, text, seen) {
   assert.equal(typeof h.orch.applyStoryEdit, 'function', 'the orchestrator has applyStoryEdit');
-  return h.orch.applyStoryEdit({ base, edit, text });
+  return h.orch.applyStoryEdit({ base, edit, text, seen });
 }
 async function fillAgain(h, base, text = MESSAGE) {
   assert.equal(typeof h.orch.fillStoryEdit, 'function', 'the orchestrator has fillStoryEdit');
@@ -1543,6 +1544,150 @@ test('after a Pause while sizing, a resume shows the last size with no sizing an
   assert.deepEqual(again.cares[0].care.story, WHO_GONE);
   assert.deepEqual(careSized(again), ['large', 'large', 16]);
   assert.equal(model.calls.length, 2, 'a resume never sizes');
+});
+
+// ── Start with a changed field open: the version an edit lets that one press answer with ─────────────────────────────
+// A change or removal returns `startVersion`, its own frame's version, when that frame went out and the editing card had
+// seen the latest size. A Start with it is accepted; every older guard still refuses.
+const SIZE_REFUSAL = /sized the feature again/;
+const STORY_REFUSAL = /The story changed/;
+const startWith = (h, version) => h.orch.answer('care-1', { care: { position: 'lean', version } });
+const refusedStart = (h, version, words) => {
+  assert.throws(() => startWith(h, version), (err) => err.code === 'INVALID_ANSWER' && words.test(err.errors[0]?.message));
+  assert.equal(h.orch.pendingQuestion?.id, 'care-1', 'the step stays open');
+};
+const noStartVersion = (out, why) => {
+  assert.equal(out.ok, true, JSON.stringify(out));
+  assert.equal(out.startVersion, undefined, why);
+};
+
+test('R-po-5: a change on a card that saw the latest frame returns startVersion 3, and a Start with it is accepted and hands over revision 3', { timeout: 90000 }, async (t) => {
+  const { h, model } = await sizingRun(t, [sizeReply('medium'), sizeReply('small', { hold: true, deaf: true })],
+    { prompt: 'add a weekly digest', shape: sizedRun('large') });
+  assert.equal((await apply(h, 1, REMOVE_WHO, MESSAGE)).ok, true);
+  await sizedFrame(h, '2.1');
+  const out = await apply(h, 2, CHANGE_TRIGGER, MESSAGE, '2.1');
+  assert.deepEqual([out.ok, out.startVersion], [true, 3]);
+  await callsReach(model, 3);
+  const frames = repaints(h).length;
+  assert.equal(startWith(h, out.startVersion), true, 'one press');
+  await waitFor(() => !!statsOf(pidOf(h)).care, 10000);
+  assert.equal(model.calls[2].signal?.aborted, true, 'the Start ends the re-size the change began');
+  model.release();
+  await sleep(150);
+  assert.equal(repaints(h).length, frames, 'no frame after the Start');
+  const { story } = statsOf(pidOf(h));
+  assert.equal(story.revision, 3, 'the revision the save returned');
+  assert.deepEqual(story.parts.find((p) => p.id === 'trigger'), { id: 'trigger', label: plain('trigger'), text: 'Each Friday', by: 'person' });
+  assert.equal(story.size, 'medium', 'the size the card showed');
+  const { storyReceiptLine } = await import('../src/shared/shape/story.mjs');
+  assert.match(storyReceiptLine(story), /1 changed by you/);
+});
+
+test('R-po-5: a change whose seen is older than the last size frame returns no startVersion, and the card\'s own version is refused in size words', { timeout: 90000 }, async (t) => {
+  const { h, model } = await sizingRun(t, [sizeReply('medium'), sizeReply('small', { hold: true, deaf: true }), sizeReply('small', { hold: true, deaf: true })],
+    { prompt: 'add a weekly digest', shape: sizedRun('large') });
+  assert.equal((await apply(h, 1, REMOVE_WHO, MESSAGE)).ok, true);
+  await sizedFrame(h, '2.1');   // a new size the card at version 2 never showed
+  noStartVersion(await apply(h, 2, CHANGE_TRIGGER, MESSAGE, 2), 'the card had not seen the size of frame "2.1"');
+  refusedStart(h, 2, SIZE_REFUSAL);
+  assert.equal(statsOf(pidOf(h)).story.parts.find((p) => p.id === 'trigger').text, 'Each Friday', 'the change stays stored');
+  // The same card drawn from that size frame is let through.
+  const seenIt = await apply(h, 3, { kind: 'change', id: 'trigger', text: 'Each Monday' }, MESSAGE, '2.1');
+  assert.deepEqual([seenIt.ok, seenIt.startVersion], [true, 4]);
+  model.release();
+});
+
+test('R-po-5: a change during whose save another edit\'s frame went out returns no startVersion', { timeout: 90000 }, async (t) => {
+  const { h } = await sizingRun(t, []);
+  const saves = holdSaves(h.orch);
+  t.after(() => saves.release());
+  saves.arm();
+  const first = apply(h, 1, CHANGE_TRIGGER, null, 1);
+  await waitFor(() => saves.held(), 10000);
+  const second = await apply(h, 2, REMOVE_WHO, null, 1);
+  assert.deepEqual([second.ok, second.startVersion], [true, 3], 'the later edit\'s own frame went out');
+  saves.release();
+  noStartVersion(await first, 'its own frame was not sent');
+  assert.deepEqual(repaints(h).map((q) => q.version), [3]);
+  refusedStart(h, 1, STORY_REFUSAL);
+});
+
+test('R-po-5: a change during whose save a new size went out returns no startVersion', { timeout: 90000 }, async (t) => {
+  // A Fill in again that fills nothing but brings a size, answered while the change is being saved: the size is read
+  // after the save, so this frame counts.
+  const { h } = await sizingRun(t, [sizeReply('medium'), sizeReply('medium')], { shape: sizedRun('large') });
+  const saves = holdSaves(h.orch);
+  t.after(() => saves.release());
+  saves.arm();
+  const changing = apply(h, 1, CHANGE_TRIGGER, null, 1);
+  await waitFor(() => saves.held(), 10000);
+  assert.equal((await fillAgain(h, 2)).code, 'STORY_NOTHING_FILLED');
+  saves.release();
+  noStartVersion(await changing, 'a size frame went out after the card was drawn');
+  const [, sizeFrame] = repaints(h);
+  assert.equal(sizeFrame.care.story.size, 'medium', 'fixture: the second frame carries the new size');
+  refusedStart(h, 1, SIZE_REFUSAL);
+  // A card drawn from that size frame is let through.
+  const next = await apply(h, 2, { kind: 'change', id: 'trigger', text: 'Each Monday' }, null, sizeFrame.version);
+  assert.deepEqual([next.ok, next.startVersion], [true, 3]);
+});
+
+test('R-po-5: a removal returns startVersion; a Fill in again never does', { timeout: 90000 }, async (t) => {
+  const { h } = await sizingRun(t, [{ reply: MESSAGE_FILL }]);
+  const removed = await apply(h, 1, REMOVE_WHO, null, 1);
+  assert.deepEqual([removed.ok, removed.startVersion], [true, 2]);
+  // The fill brings no size, so no size frame stands in its way: only its being a fill does.
+  const filled = await fillAgain(h, 2);
+  assert.deepEqual([filled.ok, filled.filled], [true, 1], JSON.stringify(filled));
+  assert.equal(Object.hasOwn(filled, 'startVersion'), false, 'a fill\'s frames carry their own versions');
+});
+
+test('R-po-5: a change with no seen and no size frame yet returns startVersion; with a size frame it returns none', { timeout: 90000 }, async (t) => {
+  const { h, model } = await sizingRun(t, [sizeReply('medium'), sizeReply('medium', { hold: true, deaf: true }), sizeReply('medium', { hold: true, deaf: true })],
+    { shape: sizedRun('large') });
+  const early = await apply(h, 1, CHANGE_TRIGGER, MESSAGE);
+  assert.deepEqual([early.ok, early.startVersion], [true, 2], 'no size frame yet: a missing seen does not block');
+  await sizedFrame(h, '2.1');
+  noStartVersion(await apply(h, 2, { kind: 'change', id: 'trigger', text: 'Each Monday' }, MESSAGE), 'a missing seen counts as before the size frame');
+  noStartVersion(await apply(h, 3, { kind: 'change', id: 'trigger', text: 'Each Sunday' }, MESSAGE, 'x'), 'an unreadable seen counts as older');
+  model.release();
+});
+
+// A re-size that returns the size the card already shows is no new size: its frame goes out, the size guard stays.
+test('R-po-5: a change re-sized to the same size: the frame "2.1" goes out without sizing, and a Start at version 2 is accepted', { timeout: 90000 }, async (t) => {
+  const { h } = await sizingRun(t, [sizeReply('large')], { shape: sizedRun('large') });
+  const out = await apply(h, 1, CHANGE_TRIGGER, MESSAGE, 1);
+  assert.deepEqual([out.ok, out.story.size], [true, 'large'], 'fixture: the card shows large');
+  const done = await sizedFrame(h, '2.1');
+  assert.equal(Object.hasOwn(done.care, 'sizing'), false);
+  assert.equal(done.care.story.size, 'large');
+  assert.deepEqual(sizeLines(h), ['Refiner: sized again (large)'], 'the call is still logged');
+  assert.equal(startWith(h, 2), true, 'one press: the card at version 2 showed this size');
+  await waitFor(() => !!statsOf(pidOf(h)).care, 10000);
+  assert.deepEqual([statsOf(pidOf(h)).story.revision, statsOf(pidOf(h)).story.size], [2, 'large']);
+});
+
+test('R-po-5: a same-size re-size after a new size leaves the size guard at that new size\'s frame', { timeout: 90000 }, async (t) => {
+  const { h } = await sizingRun(t, [sizeReply('medium'), sizeReply('medium')], { shape: sizedRun('large') });
+  assert.equal((await apply(h, 1, REMOVE_WHO, MESSAGE)).ok, true);
+  await sizedFrame(h, '2.1');   // new: medium
+  assert.equal((await apply(h, 2, CHANGE_TRIGGER, MESSAGE, '2.1')).ok, true);
+  await sizedFrame(h, '3.1');   // medium again
+  refusedStart(h, 2, SIZE_REFUSAL);   // a card from before the first size frame is still refused
+  assert.equal(startWith(h, 3), true, 'the change\'s own frame showed medium');
+  await waitFor(() => !!statsOf(pidOf(h)).care, 10000);
+});
+
+test('R-po-5: a change re-sized to a new size before the Start: a Start at its startVersion is refused in size words', { timeout: 90000 }, async (t) => {
+  const { h } = await sizingRun(t, [sizeReply('medium')], { shape: sizedRun('large') });
+  const out = await apply(h, 1, CHANGE_TRIGGER, MESSAGE, 1);
+  assert.deepEqual([out.ok, out.startVersion], [true, 2]);
+  const done = await sizedFrame(h, '2.1');
+  assert.equal(done.care.story.size, 'medium', 'fixture: a new size');
+  refusedStart(h, out.startVersion, SIZE_REFUSAL);
+  assert.equal(startWith(h, '2.1'), true, 'the card that shows the new size starts');
+  await waitFor(() => !!statsOf(pidOf(h)).care, 10000);
 });
 
 // ── The requirement\'s own case: no model set ────────────────────────────────────────────────────────────────────────

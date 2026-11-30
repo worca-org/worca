@@ -39,7 +39,8 @@ function partRows(doc, story) {
   return kv;
 }
 
-/** `{ el, fit(card), flushOpen() }` for a normalized story. `edit` = `{ pipelineId, send }` (story-edit.mjs). `fit`
+/** `{ el, fit(card), flushOpen() }` for a normalized story. `edit` = `{ pipelineId, send, seen }` (story-edit.mjs;
+ *  `seen` is the frame version the card was drawn from). `fit`
  *  measures the card once it is attached (its clientWidth): the first width above 0 sets the open default unless the
  *  person has toggled the head, and every width sets `is-narrow`; then a pending edit result takes the focus. */
 export function renderStoryFold(doc, story, { edit = {} } = {}) {

@@ -659,6 +659,70 @@ if (story?.parts?.length) {
 }
 if (sizedRun) await post('/api/stop', { runId: sizedRun });
 
+// ---- 'story-start-open-field': one press of Start requirements with a changed field open saves the change and starts.
+// One live mock run per theme, started from a chat card like 'story-sized'. Its story's size is the mock read's size
+// (mockCheck of the same message), so the re-size the change starts returns the size the card shows and cannot cost a
+// second press. A pencil is clicked, the field's text replaced, the card shot, then Start clicked once: the run leaves
+// care-1 with no .plan-err, and the stored changed part is by the person. Each shot beside E-start-story-edit.
+const { mockCheck } = await imp('../src/core/prompt-check/grade.mjs');
+const { storySourceOf } = await imp('../src/shared/shape/story.mjs');
+const { listMessages } = await imp('../src/core/ask/store.mjs');
+const OPEN_FIELD_STILL = { 'story-start-open-field': 'E-start-story-edit' };   // the still of "story on the card"
+const openFieldShots = [];
+for (const theme of THEMES) {
+  const name = `story-start-open-field-${theme}`;
+  const t = createThread({ title: 'Weekly digest', createdBy: null });
+  appendMessage(t.id, { role: 'user', text: `${INTENT_LEADS.shape}\n\n${shapeRoleLine('product')}\n\nSend each reviewer a digest of their open reviews` });
+  const cardId = `card_5c00010${theme === 'light' ? 1 : 2}`;
+  appendMessage(t.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: cardId, state: 'proposed',
+    card: { projectDir: proj, brief: 'Send each reviewer a digest.', workflowId: 'wf_shape', guardrailsId: 'normal',
+      shape: { perspectives: ['product'], lead: 'product' } } }] });
+  const started = await (await post('/api/run', { prompt: 'Send each reviewer a digest.', projectDir: proj, workflowId: 'wf_shape',
+    shape: { perspectives: ['product'], size: 'medium' }, askThreadId: t.id, askCardId: cardId })).json();
+  const runId = started.runId;
+  check(!!runId, `${name}: the run started from a chat card`);
+  let q = null;
+  for (let i = 0; i < 200 && runId; i += 1) {
+    q = runs.get(runId)?.pendingQuestion || null;
+    if (q?.id === 'care-1') break;
+    if (q && q.kind === 'clarify') await post('/api/answer', { runId, id: q.id, payload: { answers: [] } });
+    await sleep(150);
+  }
+  const st = q?.care?.story || null;
+  check(!!st?.parts?.length, `${name}: care-1 carries a story with a kept part`);
+  if (!st?.parts?.length) { if (runId) await post('/api/stop', { runId }); continue; }
+  const source = storySourceOf(listMessages(t.id), cardId);
+  const mockSize = mockCheck(source?.text, st.register).size;
+  check(st.size === mockSize, `${name}: the story's size before the edit (${st.size}) is the mock read's size (${mockSize})`);
+  await width(WIDE);
+  await open(`${base}/?r=open-${theme}#running/${runId}`);
+  await waitFor('!!document.querySelector(".care-start .care-go") && !!document.querySelector(".care-start .care-story .rd-kv-row[data-fact] button")',
+    `${name}: the live first step with its Story`, 30000);
+  await cdp('Page.bringToFront');
+  await setTheme(theme);
+  const part = st.parts[0];
+  const typed = 'Only the reviewers on the finance team';
+  await ev(`document.querySelector('.care-start .care-story .rd-kv-row[data-fact="${part.id}"] button')?.click(); 0`);
+  await waitFor('document.activeElement?.classList.contains("care-story-input") || false', `${name}: the field is open and focused`);
+  await cdp('Input.insertText', { text: typed });
+  check(await ev(`document.querySelector('.care-start .care-story-input')?.value === ${JSON.stringify(typed)}`), `${name}: the field holds the change`);
+  openFieldShots.push([name, theme]);
+  await shot(name);
+  await ev('document.querySelector(".care-start .care-go")?.click(); 0');
+  let left = false;
+  for (let i = 0; i < 100 && !left; i += 1) {
+    if (runs.get(runId)?.pendingQuestion?.id !== 'care-1') left = true; else await sleep(100);
+  }
+  check(left, `${name}: one press of Start requirements leaves care-1 within 10 s`);
+  const errs = await ev('[...document.querySelectorAll(".plan-err")].map((e) => e.textContent).filter(Boolean)');
+  check(errs.length === 0, `${name}: no .plan-err shows (${errs.join(' | ')})`);
+  const stored = runs.get(runId)?.orch?._shapeRec?.story || null;
+  const changed = stored?.parts?.find((p) => p.id === part.id) || null;
+  check(changed?.by === 'person' && changed.text === typed, `${name}: the stored "${part.id}" part is by the person (${changed?.by})`);
+  results.measures.push({ state: 'story-start-open-field', theme, left, errs, revision: stored?.revision ?? null, by: changed?.by ?? null });
+  await post('/api/stop', { runId });
+}
+
 // ---- the story at Start ('story-receipt', 'story-decisions'): the receipt's counts (the real stepReceipt in the chat
 // card's `details.chat-rc-receipt`) and the Decisions tab's Story row (the real paintFeatureDecisions) with its Show
 // opened, each read by the accessibility tree in order. No still is named: checked against the brief's wording.
@@ -777,6 +841,9 @@ const md = ['# Effort line proof', '', `Verdict: ${failed ? `FAIL (${failed})` :
   '', '## Sized again', '', 'no still named: checked against the brief\'s wording.', '',
   '| Shot | State | Theme |', '|---|---|---|',
   ...sizedShots.map(([n, state, t]) => `| effort-${n}.png | ${state} | ${t} |`),
+  '', '## Start with a changed field open', '', 'Shot with the field open, just before the one press.', '',
+  '| Shot | Theme | Still |', '|---|---|---|',
+  ...openFieldShots.map(([n, t]) => `| effort-${n}.png | ${t} | ${STILLS ? `${STILLS}/` : ''}${OPEN_FIELD_STILL['story-start-open-field']}-${t}.png |`),
   '', '## The story at Start', '', 'no still named: checked against the brief\'s wording.', '',
   '| Shot | State | Width | Theme |', '|---|---|---|---|',
   ...handedShots.map(([n, state, w, t]) => `| effort-${n}.png | ${state} | ${w} | ${t} |`),

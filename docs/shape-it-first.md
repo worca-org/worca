@@ -652,8 +652,9 @@ buttons, Change and Remove. Change turns the proposal into a field in its row: E
 by you"), Escape leaves it as it was, and clicking elsewhere keeps the field and what you typed without saving. Remove
 makes the part open, and the head counts it ("· 1 open"); a part you wrote loses its text. While a part is open, Fill in
 again asks Refiner once for the open parts only, from your message and the parts you kept, also with the Refiner switch
-off. Start requirements with a changed field open saves that change first. Only
-the person who started the run can change its story. The fold is open, and shut when the card
+off. Start requirements with a changed field open saves that change and starts in the same press, with the size the
+card showed. A new size that arrived before the Start still refuses it: "Refiner sized the feature again. Check the new
+size, then start." Only the person who started the run can change its story. The fold is open, and shut when the card
 is 520 px wide or less, where each label sits above its proposal. With a story the step reads "Your turn: check the
 story and start", and the feature card "Check the story and start". The first story you ever get adds one sentence
 under the head, once: Refiner fills in what your message leaves open, and the Refiner switch in the chat composer

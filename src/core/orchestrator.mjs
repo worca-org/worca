@@ -61,7 +61,7 @@ import { normalizePrototype, normalizeReview, prototypeRemarkBlock, prototypeRev
 import { flagEnabled } from './flags.mjs';
 import { distDir as designDistDir, designWorkDir } from './design/paths.mjs';
 import { splitChallengePlan, normalizeChallenge, challengeBlock, runSplitChallenge, skipsPlanAfterSplit, splitRevisable, splitApproveError, keptObjections, splitAskFields, planReviewNode, CHALLENGER_LABEL, CHALLENGE_FILE_MAX_BYTES } from './shape/split-step.mjs';
-import { careStartAsk, careAnswerValidator, careStartResized } from './shape/care-start.mjs';
+import { careStartAsk, careAnswerValidator, careStartResized, careFrameBefore } from './shape/care-start.mjs';
 import { careAuditLine } from '../shared/shape/feature-log.mjs';
 import { careFactsOf, careModelRoles, careRunPlan, confirmedKindsOf, CARE_LABELS, careLabel } from '../shared/shape/feature-record.mjs';
 import { readRunPrAuto } from './pr-auto.mjs';
@@ -4765,8 +4765,10 @@ export class GraphOrchestrator extends RunHarness {
    *  `text` sizes the feature again: in the write's tick it ends the call in flight and takes the call slot, its frame
    *  reads `sizing`, and the size call (_storySize) runs after it. With no `text` no call is made. A fill's edit may
    *  carry Refiner's `size`; a fill that filled nothing but brought a size stores the size at the same revision, sends
-   *  one frame and still answers STORY_NOTHING_FILLED. */
-  async applyStoryEdit({ base, edit, text } = {}) {
+   *  one frame and still answers STORY_NOTHING_FILLED. A change or removal whose own frame went out, on a card that
+   *  had `seen` the latest size frame, answers `startVersion` (that frame's version): the version a Start pressed
+   *  right after the save answers with. A fill never answers it. */
+  async applyStoryEdit({ base, edit, text, seen } = {}) {
     if (!this._storyEditOpen()) return { ok: false, code: 'STORY_NOT_OPEN' };
     const rec = this._shapeRec;
     if (base !== rec.story.revision) return { ok: false, code: 'STORY_STALE' };
@@ -4800,14 +4802,16 @@ export class GraphOrchestrator extends RunHarness {
     // The new size reaches the start ask and the frame in one tick, after the save: a Start answered during the save
     // is checked against the size its card showed. When a later edit's frame went out during the save, that frame
     // carries the story and this one is not sent; a new size then gets a frame of its own.
+    let startVersion;
     if (rec.story.revision !== version) {
       if (resized && this._storyEditOpen()) this._careResizedFrame();
     } else {
       if (resized && this._storyEditOpen()) { this._careResized(); this._careSizedAt = version; }
       this._emit('question', { id: 'care-1', kind: 'care', care: this._careOf(this._careStartAsk), version, storyEdit: true });
+      if (kind !== 'fill' && !careFrameBefore(seen, this._careSizedAt ?? null)) startVersion = version;
     }
     if (call) this._storySize(call, text);
-    return { ok: true, story: rec.story, ...(kind === 'fill' ? { filled: out.filled } : {}) };
+    return { ok: true, story: rec.story, ...(startVersion !== undefined ? { startVersion } : {}), ...(kind === 'fill' ? { filled: out.filled } : {}) };
   }
 
   /** Fill in again: one Refiner call for the story's open parts, with the sent `text` and the kept parts quoted, which
@@ -4911,7 +4915,8 @@ export class GraphOrchestrator extends RunHarness {
       if (this.abort.signal.aborted || this.pauseAbort.signal.aborted || !this._storyEditOpen()) return;
       this._log('orchestrator', 'info', storySizeLogLine(result));
       let resized = false;
-      if (result.ok && storyRevisionCurrent(call.revision, rec.story)) {
+      // A size the stored story already has is no new size: the card showed it, so the size guard does not move.
+      if (result.ok && storyRevisionCurrent(call.revision, rec.story) && result.size !== rec.story.size) {
         const sized = setStorySize(rec.story, result.size);
         if (sized.ok) {
           rec.story = sized.story;

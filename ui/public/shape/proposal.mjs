@@ -320,7 +320,7 @@ export function renderCareStart(doc, pq, deps = {}) {
   }
   const whyText = () => (story && start.sizing === true ? SIZING_AGAIN
     : startWhySentence({ size: start.size, requirements: facts.requirements, position: sel }));
-  const storyFold = story ? renderStoryFold(doc, story, { edit: { pipelineId } }) : null;
+  const storyFold = story ? renderStoryFold(doc, story, { edit: { pipelineId, seen: pq.version } }) : null;
   if (storyFold) el.appendChild(storyFold.el);
   // While Refiner reads: a read that ended without a story (time limit, a failure, no model) says so where the fold sits.
   else if (flagOn('shaperSmallRuns', doc) && careNotReady(pq)) {
@@ -472,11 +472,14 @@ export function renderCareStart(doc, pq, deps = {}) {
   } }, err);
   // With a story the answer names the frame the card was drawn from, so the server refuses a Start on a size this card
   // did not show (careAnswerValidator).
-  const answerOf = () => ({ care: { position: sel, ...(story && pq.version != null ? { version: pq.version } : {}) } });
+  // `version` overrides the card's own: the start version a saved change's reply gave (startRun only).
+  const answerOf = (version = pq.version) => ({ care: { position: sel, ...(story && version != null ? { version } : {}) } });
   // A changed field open on the Story is saved first; a refused save keeps the field and does not start.
   const startRun = async () => {
-    if (storyFold && !(await storyFold.flushOpen())) return;
-    send(answerOf());
+    // No Story: send in the press's own tick, as before.
+    const f = storyFold ? await storyFold.flushOpen() : null;
+    if (f && !f.ok) return;
+    send(answerOf(f?.version));
   };
   if (desc) {
     const row = renderStopActions(doc, desc, { onMain: () => startRun() });

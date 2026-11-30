@@ -1128,6 +1128,11 @@ test('Story: picking an Effort repaints the step and leaves the fold as the pers
   assert.equal(story.querySelector('.plan-checks').hidden, true);
 });
 
+test('B2 renderCareStart: collect() still answers the card\'s own version with a story', () => {
+  const { r } = careBody({ ...CARE_PQ({ story: STORY() }), version: '1.2' }, {}, { flags: 'shaperSmallRuns' });
+  assert.deepEqual(r.collect(), { care: { position: 'thorough', version: '1.2' } });
+});
+
 test('Story: the pencil and X answer nothing; Start still posts the picked Effort', async () => {
   const { panel, posted } = storyBody(STORY(), { width: 800 });
   const buttons = [...panel.querySelectorAll('.care-story .rd-kv button')];

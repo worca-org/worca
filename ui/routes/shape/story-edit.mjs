@@ -1,6 +1,6 @@
 // ui/routes/shape/story-edit.mjs — the Story's write route (flag shaperSmallRuns): POST /api/shape/pipelines/:pid/story
 // changes a part, removes it, or has Refiner fill the open parts again, while that pipeline's live run has its first
-// step (care-1) open with a story. Body `{ revision, action: 'change'|'remove'|'fill', id?, text? }`. Only the run's
+// step (care-1) open with a story. Body `{ revision, action: 'change'|'remove'|'fill', id?, text?, seen? }`. Only the run's
 // starter may edit (any viewer on a local deployment). The engine applies the edit (applyStoryEdit, fillStoryEdit);
 // this route finds the run, authorizes, reads the sent message again (a fill needs it; a change or removal passes it,
 // null when it is gone, so the feature is sized again) and maps codes. Off, the route is 404.
@@ -27,16 +27,26 @@ function refuse(res, code, extra = {}) {
   return res.status(status).json({ error: { code: ERRORS[code] ? code : 'STORY_EDIT_FAILED', message, ...extra } });
 }
 
+/** The frame version the client's card was drawn from: a non-negative whole number or "N.M", else undefined. It only
+ *  gates the start version of the answer, never the edit, so any other value is dropped, not refused. */
+function seenOf(v) {
+  if (Number.isInteger(v) && v >= 0) return v;
+  if (typeof v === 'string' && /^\d+\.\d+$/.test(v)) return v;
+  return undefined;
+}
+
 /** The body as an edit, or null: a positive whole revision, a known action, a story part id for change and remove,
- *  a string text for change. */
+ *  a string text for change, and the card's `seen` frame version when it is readable. */
 function editOf(body) {
   const b = body && typeof body === 'object' ? body : {};
   if (!Number.isInteger(b.revision) || b.revision < 1 || !ACTIONS.has(b.action)) return null;
   if (b.action === 'fill') return { revision: b.revision, action: 'fill' };
   if (!GUIDE_CHECK_IDS.includes(b.id)) return null;
-  if (b.action === 'remove') return { revision: b.revision, action: 'remove', id: b.id };
+  const seen = seenOf(b.seen);
+  const seenPart = seen === undefined ? {} : { seen };
+  if (b.action === 'remove') return { revision: b.revision, action: 'remove', id: b.id, ...seenPart };
   if (typeof b.text !== 'string') return null;
-  return { revision: b.revision, action: 'change', id: b.id, text: b.text };
+  return { revision: b.revision, action: 'change', id: b.id, text: b.text, ...seenPart };
 }
 
 /** The sent message the story was read from, read again from the run's own chat link (exact pipeline ids only), or
@@ -74,9 +84,15 @@ export function register(app) {
         // A chat that cannot be read gives no text: the edit applies and the feature is not sized again.
         let text = null;
         try { text = sourceTextOf(entry); } catch { text = null; }
-        out = await orch.applyStoryEdit({ base: edit.revision, edit: { kind: edit.action, id: edit.id, text: edit.text }, text });
+        out = await orch.applyStoryEdit({ base: edit.revision, edit: { kind: edit.action, id: edit.id, text: edit.text }, text, seen: edit.seen });
       }
-      if (out?.ok) return res.json({ ok: true, revision: out.story.revision, ...(edit.action === 'fill' ? { filled: out.filled } : {}) });
+      if (out?.ok) {
+        return res.json({
+          ok: true, revision: out.story.revision,
+          ...(out.startVersion !== undefined ? { version: out.startVersion } : {}),
+          ...(edit.action === 'fill' ? { filled: out.filled } : {}),
+        });
+      }
       if (out?.code === 'STORY_NOTHING_FILLED') return res.json({ ok: true, filled: 0 });
       if (out?.code === 'STORY_FILL_REFUSED') return refuse(res, 'STORY_FILL_REFUSED', { reason: out.reason });
       return refuse(res, out?.code);

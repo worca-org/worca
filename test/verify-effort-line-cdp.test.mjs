@@ -174,3 +174,16 @@ test('the proof lists the story-receipt and story-decisions states in light and 
   assert.match(src, /Accessibility\.get(?:Partial|Full)AXTree/);
   for (const words of ['Story: ', 'by Refiner', 'by you']) assert.ok(src.includes(words), words);
 });
+
+// Start with a changed field open: one press on a live mock run saves the change and starts, shot just before the press.
+test('it presses Start requirements once with a changed field open on a live run, as story-start-open-field per theme, beside its still', () => {
+  // Whole-line comments are left out: the header's prose alone pins nothing.
+  const code = source().split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  assert.match(code, /['"`]story-start-open-field\b/, 'the cell');
+  assert.match(code, /story-start-open-field-\$\{theme\}/, 'one shot per theme: story-start-open-field-{light,dark}');
+  assert.match(code, /story-start-open-field[\s\S]{0,400}?E-start-story-edit|E-start-story-edit[^\n]*story-start-open-field/,
+    'paired with the still of "story on the card"');
+  assert.match(code, /plan-err/, 'no error line shows after the press');
+  assert.match(code, /\bby\b[^\n]{0,20}===\s*['"`]person['"`]/, 'the stored changed part is by the person');
+  assert.match(code, /mockCheck/, 'the story\'s size before the edit is the mock read\'s size');
+});

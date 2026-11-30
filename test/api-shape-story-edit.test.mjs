@@ -217,7 +217,7 @@ test('R-qa-5 / R-qa-4: a change, a removal and a Fill in again each make exactly
   await atFirstStep(async ({ runId, pid, story }) => {
     assert.equal(model.calls.length, 1, 'the read');
     assert.equal(story().size, 'medium');
-    await answers(await editStory(pid, { revision: 1, action: 'change', id: 'who', text: 'Only team leads' }), 200, { ok: true, revision: 2 });
+    await answers(await editStory(pid, { revision: 1, action: 'change', id: 'who', text: 'Only team leads' }), 200, { ok: true, revision: 2, version: 2 });
     await untilVersion(runId, '2.1');
     assert.equal(model.calls.length, 2, '1 call for a change');
     assert.ok(model.calls[1].prompt.includes(quotePromptText(BODY_LINES)), 'the route passes the sent message');
@@ -249,7 +249,7 @@ test('an edit answers while Refiner still sizes; a reload reads "sizing" from th
   await atFirstStep(async ({ runId, pid }) => {
     const row = async () => (await hello()).runs.find((x) => x.runId === runId);
     try {
-      await answers(await editStory(pid, { revision: 1, action: 'remove', id: 'who' }), 200, { ok: true, revision: 2 });
+      await answers(await editStory(pid, { revision: 1, action: 'remove', id: 'who' }), 200, { ok: true, revision: 2, version: 2 });
       const during = await row();
       assert.equal(during.pendingQuestion.care.sizing, true, 'a reload and a second tab read sizing');
       assert.equal(during.pendingQuestion.care.story.size, 'medium', 'with the last size');
@@ -267,8 +267,8 @@ test('a change and a removal on a run whose chat is deleted answer ok and make 0
   const model = stub({ proposals: {}, size: 'large' });
   await atFirstStep(async ({ runId, pid, card }) => {
     assert.equal(deleteThread(card.askThreadId), true);
-    await answers(await editStory(pid, { revision: 1, action: 'change', id: 'who', text: 'Only team leads' }), 200, { ok: true, revision: 2 });
-    await answers(await editStory(pid, { revision: 2, action: 'remove', id: 'who' }), 200, { ok: true, revision: 3 });
+    await answers(await editStory(pid, { revision: 1, action: 'change', id: 'who', text: 'Only team leads' }), 200, { ok: true, revision: 2, version: 2 });
+    await answers(await editStory(pid, { revision: 2, action: 'remove', id: 'who' }), 200, { ok: true, revision: 3, version: 3 });
     await sleep(100);
     assert.equal(model.calls.length, 1, 'the read only: nothing is quoted');
     assert.equal(Object.hasOwn(runs.get(runId).pendingQuestion.care, 'sizing'), false);
@@ -282,11 +282,11 @@ test('R-qa-4: a removal reads "· 1 open" after a reload; a Fill in again that f
     // Fill the part the read left open first, so the removal below is the only open one.
     model.fill = { proposals: { limits: 'Open reviews only' } };
     await answers(await editStory(pid, { revision: 1, action: 'fill' }), 200, { ok: true, revision: 2, filled: 1 });
-    await answers(await editStory(pid, { revision: 2, action: 'remove', id: 'who' }), 200, { ok: true, revision: 3 });
+    await answers(await editStory(pid, { revision: 2, action: 'remove', id: 'who' }), 200, { ok: true, revision: 3, version: 3 });
     assert.ok(storyHead(story()).endsWith('· 1 open'), storyHead(story()));
     const row = (await hello()).runs.find((x) => x.runId === runId);
     assert.deepEqual(row.pendingQuestion.care.story, story(), 'a reload and a second tab read the new story');
-    await answers(await editStory(pid, { revision: 3, action: 'remove', id: 'limits' }), 200, { ok: true, revision: 4 });
+    await answers(await editStory(pid, { revision: 3, action: 'remove', id: 'limits' }), 200, { ok: true, revision: 4, version: 4 });
     assert.ok(storyHead(story()).endsWith('· 2 open'), storyHead(story()));
     model.fill = FILL_ONE;
     await answers(await editStory(pid, { revision: 4, action: 'fill' }), 200, { ok: true, revision: 5, filled: 1 });
@@ -400,7 +400,7 @@ test('R-qa-13: on a shared deployment only the starter may edit: another person 
     }
     assert.equal(model.calls.length, 1, 'no call for another person');
     await answers(await editStory(pid, { revision: 1, action: 'fill' }, 'Ana@Example.com'), 200, { ok: true, revision: 2, filled: 1 });
-    await answers(await editStory(pid, { revision: 2, action: 'remove', id: 'who' }, ana), 200, { ok: true, revision: 3 });
+    await answers(await editStory(pid, { revision: 2, action: 'remove', id: 'who' }, ana), 200, { ok: true, revision: 3, version: 3 });
   }, { who: ana });
 })));
 
@@ -450,6 +450,82 @@ test('a throwing edit answers 500 STORY_EDIT_FAILED and the server keeps answeri
     try {
       await refusal(await editStory(pid, { revision: 1, action: 'remove', id: 'who' }), 500, 'STORY_EDIT_FAILED', 'That did not work. Try again.');
     } finally { delete orch.applyStoryEdit; }
-    await answers(await editStory(pid, { revision: 1, action: 'remove', id: 'who' }), 200, { ok: true, revision: 2 });
+    await answers(await editStory(pid, { revision: 1, action: 'remove', id: 'who' }), 200, { ok: true, revision: 2, version: 2 });
+  });
+}));
+
+// ── Start with a changed field open: the reply names the version that one press may answer the first step with ────────
+/** Start requirements as a client posts it: the first step answered with the frame `version`. */
+const startStep = (runId, version) => send('POST', '/api/answer', { runId, id: 'care-1', payload: { care: { position: 'lean', version } } });
+async function until(pred, what, ms = 10000) {
+  const t0 = Date.now();
+  while (!pred() && Date.now() - t0 < ms) await sleep(25);
+  assert.ok(pred(), what);
+}
+/** A Fill in again that brings only a size: the open step is then the size frame "1.2". */
+async function sizedStep(model, runId, pid) {
+  model.fill = { proposals: {}, size: 'large' };
+  await answers(await editStory(pid, { revision: 1, action: 'fill' }), 200, { ok: true, filled: 0 });
+  await untilVersion(runId, '1.2');
+}
+
+test('R-po-5: a change with seen at the open frame answers version 2; POST /api/answer with that version is accepted on the first press and the stored story is revision 2', on(async () => {
+  const model = stub();
+  await atFirstStep(async ({ runId, pid }) => {
+    await sizedStep(model, runId, pid);
+    let release;
+    model.hold = new Promise((r) => { release = r; });   // the change's re-size stays in flight until Start is accepted
+    model.fill = { proposals: {}, size: 'small' };
+    try {
+      await answers(await editStory(pid, { revision: 1, action: 'change', id: 'who', text: 'Only team leads', seen: '1.2' }),
+        200, { ok: true, revision: 2, version: 2 });
+      await until(() => model.calls.length === 3, 'the change\'s re-size is in flight');
+      await answers(await startStep(runId, 2), 200, { ok: true });
+      assert.notEqual(runs.get(runId).pendingQuestion?.id, 'care-1', 'the first step is answered');
+      await until(() => !!statsOfRun(runId).care, 'the Effort is saved');
+    } finally { release(); }
+    await sleep(100);
+    const { story } = statsOfRun(runId);
+    assert.equal(story.revision, 2);
+    assert.deepEqual(story.parts.map((p) => [p.id, p.text, p.by]), [['who', 'Only team leads', 'person']]);
+    assert.equal(story.size, 'large', 'the size the card showed: the held call writes nothing');
+  });
+}));
+
+test('R-po-5: a change with seen before a size frame answers no version and still applies the change', on(async () => {
+  const model = stub();
+  await atFirstStep(async ({ runId, pid, story }) => {
+    await sizedStep(model, runId, pid);
+    let release;
+    model.hold = new Promise((r) => { release = r; });
+    try {
+      await answers(await editStory(pid, { revision: 1, action: 'change', id: 'who', text: 'Only team leads', seen: '1.1' }),
+        200, { ok: true, revision: 2 });
+      assert.deepEqual(story().parts.map((p) => [p.id, p.text, p.by]), [['who', 'Only team leads', 'person']]);
+      // Start then carries the card's own version and is refused in size words; the change stays saved.
+      const refused = await startStep(runId, '1.1');
+      assert.equal(refused.status, 422);
+      assert.equal((await refused.json()).errors[0]?.message, 'Refiner sized the feature again. Check the new size, then start.');
+      assert.equal(runs.get(runId).pendingQuestion.id, 'care-1', 'the step stays open');
+      assert.equal(statsOfRun(runId).story.revision, 2);
+      // A card that saw the size is given its start version.
+      await answers(await editStory(pid, { revision: 2, action: 'change', id: 'who', text: 'Only finance', seen: 2 }),
+        200, { ok: true, revision: 3, version: 3 });
+    } finally { release(); }
+  });
+}));
+
+test('R-po-5: a seen of \'x\' or -1 is ignored: the change applies and answers ok', on(async () => {
+  stub();
+  await atFirstStep(async ({ pid, story }) => {
+    let revision = 1;
+    // Dropped, so it counts as none sent: with no size frame yet the reply still names the start version.
+    for (const seen of ['x', -1, 1.5, '2', {}, null]) {
+      const text = `Only team leads, edit ${revision}`;
+      await answers(await editStory(pid, { revision, action: 'change', id: 'who', text, seen }),
+        200, { ok: true, revision: revision + 1, version: revision + 1 });
+      revision += 1;
+      assert.equal(story().parts.find((p) => p.id === 'who').text, text);
+    }
   });
 }));

@@ -61,8 +61,9 @@ function server() {
 }
 
 let pipelines = 0;
-/** The first step in a `.qpanel` card of `width`, on its own pipeline unless `pid` is given. */
-function mount(story = STORY(), { width = 800, pid = `p-story-${++pipelines}`, submit } = {}) {
+/** The first step in a `.qpanel` card of `width`, on its own pipeline unless `pid` is given. `version` is the frame
+ *  version the card is drawn from (`pq.version`); `card.body` is the drawn card, as app.js keeps it on `panel.__care`. */
+function mount(story = STORY(), { width = 800, pid = `p-story-${++pipelines}`, submit, version } = {}) {
   const dom = trackDom(new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>'));
   const doc = dom.window.document;
   const panel = doc.body.appendChild(doc.createElement('div'));
@@ -70,10 +71,11 @@ function mount(story = STORY(), { width = 800, pid = `p-story-${++pipelines}`, s
   Object.defineProperty(panel, 'clientWidth', { configurable: true, get: () => width });
   const submitted = [];
   const card = { doc, panel, pid, submitted };
-  card.paint = (next = story, over = {}) => {
+  card.paint = (next = story, over = {}, at = version) => {
     panel.replaceChildren();
-    renderCareStart(doc, ASK(next, over), { chip: 'Start', run: { pipelineId: pid },
-      submit: submit || ((p) => { submitted.push(p); return true; }) }).render(panel);
+    card.body = renderCareStart(doc, { ...ASK(next, over), ...(at === undefined ? {} : { version: at }) }, { chip: 'Start', run: { pipelineId: pid },
+      submit: submit || ((p) => { submitted.push(p); return true; }) });
+    card.body.render(panel);
     return card;
   };
   const q = (sel) => panel.querySelector(sel);
@@ -522,17 +524,123 @@ test('Start names the frame version the card was drawn from; a card with no vers
 // ── Start with a field open ───────────────────────────────────────────────────────────────────────────────────────
 test('Start with a changed field open saves the change first, then starts', async () => {
   const s = server();
+  s.answer({ ok: true, revision: 2, version: 2 });
   const release = s.hold();
-  const card = mount();
+  const card = mount(STORY(), { version: '1.2' });
   click(card.pencil('who'));
   type(card.field(), 'Only finance');
   click(card.start());
   await tick();
-  assert.deepEqual(s.bodies(), [{ revision: 1, action: 'change', id: 'who', text: 'Only finance' }]);
+  assert.deepEqual(s.bodies(), [{ revision: 1, action: 'change', id: 'who', text: 'Only finance', seen: '1.2' }]);
   assert.deepEqual(card.submitted, [], 'not before the change is saved');
   release();
   await tick(8);
-  assert.deepEqual(card.submitted, [{ care: { position: 'thorough' } }]);
+  assert.equal(s.posts.length, 1, 'one story write');
+  assert.deepEqual(card.submitted, [{ care: { position: 'thorough', version: 2 } }], 'one press, with the saved change\'s version');
+});
+
+test('R-po-5: Start answers with the saved change\'s version when the repaint lands before the server\'s answer', async () => {
+  const s = server();
+  s.answer({ ok: true, revision: 2, version: 2 });
+  const release = s.hold();
+  const card = mount(STORY(), { version: '1.2' });
+  click(card.pencil('who'));
+  type(card.field(), 'Only finance');
+  click(card.start());
+  await tick();
+  card.paint(changedIn(STORY(), 'who', 'Only finance'), {}, 2);
+  release();
+  await tick(8);
+  assert.equal(s.posts.length, 1);
+  assert.deepEqual(card.submitted, [{ care: { position: 'thorough', version: 2 } }]);
+});
+
+test('R-po-5: a saved change with no version in the reply starts with the card\'s own version', async () => {
+  const s = server();   // the reply names no start version
+  const card = mount(STORY(), { version: '1.2' });
+  click(card.pencil('who'));
+  type(card.field(), 'Only finance');
+  click(card.start());
+  await tick(8);
+  assert.deepEqual(s.bodies(), [{ revision: 1, action: 'change', id: 'who', text: 'Only finance', seen: '1.2' }]);
+  assert.deepEqual(card.submitted, [{ care: { position: 'thorough', version: '1.2' } }]);
+});
+
+test('R-po-5: a change and a removal body carry seen; a Fill in again and a card without a version send no seen', async () => {
+  const s = server();
+  const versioned = mount(STORY(), { version: 3 });
+  click(versioned.pencil('who'));
+  type(versioned.field(), 'Only finance');
+  key(versioned.field(), 'Enter');
+  await tick();
+  click(mount(STORY(), { version: '1.2' }).x('who'));
+  await tick();
+  click(mount(TWO_OPEN(), { version: '1.2' }).fillButton());
+  await tick();
+  const bare = mount();
+  click(bare.x('who'));
+  await tick();
+  assert.deepEqual(s.bodies(), [
+    { revision: 1, action: 'change', id: 'who', text: 'Only finance', seen: 3 },
+    { revision: 1, action: 'remove', id: 'who', seen: '1.2' },
+    { revision: 1, action: 'fill' },
+    { revision: 1, action: 'remove', id: 'who' },
+  ]);
+});
+
+test('R-po-5: flushOpen resolves { ok, version? }: nothing to save, a saved change, a refused one and a busy Story', async () => {
+  const dom = trackDom(new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>'));
+  const doc = dom.window.document;
+  let reply = { ok: true, version: 2 };
+  let n = 0;
+  /** A Story fold with the `who` field open on `value` (no field when `value` is undefined). */
+  const fold = (value, send = async () => reply) => {
+    const view = renderStoryFold(doc, STORY(), { edit: { pipelineId: `p-flush-${++n}`, seen: '1.2', send } });
+    doc.body.appendChild(view.el);
+    if (value !== undefined) {
+      click(view.el.querySelector(`button[aria-label="Change: ${L.who}"]`));
+      type(view.el.querySelector('input'), value);
+    }
+    return view;
+  };
+  assert.deepEqual(await fold().flushOpen(), { ok: true }, 'no field open');
+  assert.deepEqual(await fold('Team leads.').flushOpen(), { ok: true }, 'an unchanged field');
+  assert.deepEqual(await fold('Only finance').flushOpen(), { ok: true, version: 2 }, 'a saved change');
+  reply = { ok: true };
+  assert.deepEqual(await fold('Only finance').flushOpen(), { ok: true }, 'saved, with no start version');
+  reply = { ok: false, error: 'That change cannot be made.' };
+  assert.equal((await fold('Only finance').flushOpen()).ok, false, 'a refused change');
+  const busy = fold('Only finance', () => new Promise(() => {}));
+  click(busy.el.querySelector(`button[aria-label="Remove: ${L.trigger}"]`));
+  assert.equal((await busy.flushOpen()).ok, false, 'another edit in flight');
+});
+
+test('R-po-5: a refused Start after a saved change shows its message on the repainted card', async () => {
+  const message = 'Refiner sized the feature again. Check the new size, then start.';
+  const s = server();
+  s.answer({ ok: true, revision: 2, version: 2 });
+  const release = s.hold();
+  const answered = [];
+  // As app.js does on a 422: the error goes to the card now on the panel, and the send answers false.
+  const card = mount(STORY(), { version: '1.2', submit: (p) => {
+    answered.push(p);
+    card.body.setErrors([{ field: 'care', message }]);
+    return false;
+  } });
+  click(card.pencil('who'));
+  type(card.field(), 'Only finance');
+  const pressed = card.start();
+  click(pressed);
+  await tick();
+  card.paint(changedIn(STORY(), 'who', 'Only finance'), {}, 2);
+  assert.ok(!pressed.isConnected && card.start() !== pressed, 'fixture: the pressed card was replaced');
+  release();
+  await tick(8);
+  assert.deepEqual(answered, [{ care: { position: 'thorough', version: 2 } }]);
+  const alert = card.panel.querySelector('.plan-err[role="alert"]');
+  assert.ok(alert?.isConnected, 'the card on the page has its error line');
+  assert.equal(alert.hidden, false);
+  assert.equal(alert.textContent, message);
 });
 
 test('Start with a refused change does not start: the field stays and the line says why', async () => {
@@ -553,13 +661,13 @@ test('Start with a refused change does not start: the field stays and the line s
 
 test('Start with an unchanged field open sends no change and starts', async () => {
   const s = server();
-  const card = mount();
+  const card = mount(STORY(), { version: '1.2' });
   click(card.pencil('who'));
   assert.ok(card.field(), 'a field is open');
   click(card.start());
   await tick(8);
   assert.equal(s.posts.length, 0);
-  assert.equal(card.submitted.length, 1);
+  assert.deepEqual(card.submitted, [{ care: { position: 'thorough', version: '1.2' } }], 'the card\'s own version');
 });
 
 // ── names, order, text and the sender ─────────────────────────────────────────────────────────────────────────────
@@ -630,6 +738,13 @@ test('postStoryEdit posts the edit as JSON and answers ok, the filled count, or 
     { ok: false, error: 'It changed.' });
   assert.deepEqual(await postStoryEdit('p', {}, reply(500, {})), { ok: false, error: NOT_WORKED });
   assert.deepEqual(await postStoryEdit('p', {}, { fetchImpl: async () => { throw new Error('offline'); } }), { ok: false, error: NOT_WORKED });
+});
+
+test('R-po-5: postStoryEdit passes a start version through, a whole number or "N.M", and drops anything else', async () => {
+  const { postStoryEdit } = await editModule();
+  const post = (version) => postStoryEdit('p', {}, { fetchImpl: async () => response(200, { ok: true, revision: 2, version }) });
+  for (const version of [2, '2.1']) assert.deepEqual(await post(version), { ok: true, version });
+  for (const version of [undefined, null, 'x', '2', 1.5, {}]) assert.deepEqual(await post(version), { ok: true }, JSON.stringify(version) ?? 'none');
 });
 
 // ── sized again after each edit: "Sizing again…", the new sentence, and the focus kept across the repaint ──────────

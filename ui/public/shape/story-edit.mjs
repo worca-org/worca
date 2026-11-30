@@ -17,7 +17,8 @@ const NOTHING_ADDED = 'Refiner had nothing to add.';
 const NOT_OPEN = 'This story can no longer be changed.';
 const NOT_WORKED = 'That did not work. Try again.';
 
-/** POSTs one edit; `{ ok: true, filled? }`, or `{ ok: false, error }` with the server's message. Never throws. */
+/** POSTs one edit; `{ ok: true, filled?, version? }` (`version`: the frame version a Start may answer with after this
+ *  edit, a whole number or "N.M"), or `{ ok: false, error }` with the server's message. Never throws. */
 export async function postStoryEdit(pipelineId, body, { fetchImpl = fetch } = {}) {
   try {
     const res = await fetchImpl(`/api/shape/pipelines/${encodeURIComponent(pipelineId)}/story`, {
@@ -25,7 +26,10 @@ export async function postStoryEdit(pipelineId, body, { fetchImpl = fetch } = {}
     });
     let out = null;
     try { out = await res.json(); } catch { out = null; }
-    if (res.ok && out && out.ok === true) return { ok: true, ...(Number.isInteger(out.filled) ? { filled: out.filled } : {}) };
+    if (res.ok && out && out.ok === true) {
+      const version = Number.isInteger(out.version) || (typeof out.version === 'string' && /^\d+\.\d+$/.test(out.version)) ? out.version : undefined;
+      return { ok: true, ...(Number.isInteger(out.filled) ? { filled: out.filled } : {}), ...(version !== undefined ? { version } : {}) };
+    }
     const message = out && out.error && typeof out.error.message === 'string' && out.error.message ? out.error.message : NOT_WORKED;
     return { ok: false, error: message };
   } catch {
@@ -84,9 +88,10 @@ export function storyFocusTarget(root, key) {
 
 /**
  * Wires the pencils, the X buttons and "Fill in again" of a Story fold `el` drawn for `story`.
- * `opts.send(pipelineId, body)` defaults to postStoryEdit. Returns `{ focusPending(), flushOpen() }`.
+ * `opts.send(pipelineId, body)` defaults to postStoryEdit. `opts.seen` is the frame version the card was drawn from,
+ * sent on change and remove bodies when it is not null. Returns `{ focusPending(), flushOpen() }`.
  */
-export function wireStoryEdits(doc, el, story, { pipelineId = null, send = postStoryEdit } = {}) {
+export function wireStoryEdits(doc, el, story, { pipelineId = null, send = postStoryEdit, seen = null } = {}) {
   const vs = storyViewState(pipelineId);
   const status = el.querySelector('.care-story-status');
   const say = (text) => { if (status) status.textContent = text; };
@@ -95,6 +100,7 @@ export function wireStoryEdits(doc, el, story, { pipelineId = null, send = postS
   const xOf = (id) => rowOf(id)?.querySelectorAll('button')[1] || null;
   const fillBtn = () => el.querySelector('button.care-story-fill');
   const partOf = (id) => story.parts.find((p) => p.id === id) || null;
+  const seenPart = seen != null ? { seen } : {};
   let field = null;   // { id, input, text }
   let card = null;    // the card this fold was fitted into
 
@@ -160,7 +166,7 @@ export function wireStoryEdits(doc, el, story, { pipelineId = null, send = postS
     const clean = cleanFill(field.input.value);
     const p = partOf(field.id);
     if (!clean || !p || clean === p.text) return null;
-    return { revision: story.revision, action: 'change', id: field.id, text: field.input.value };
+    return { revision: story.revision, action: 'change', id: field.id, text: field.input.value, ...seenPart };
   };
 
   /** One send in flight per Story. `pending` is recorded before the send; an applied edit is finished by the repaint
@@ -185,17 +191,20 @@ export function wireStoryEdits(doc, el, story, { pipelineId = null, send = postS
     return out;
   }
 
+  /** `{ ok, version? }`: ok when nothing needed saving or the change was saved; `version` is the server's start
+   *  version for a saved change, when it gave one. */
   async function saveField() {
     const body = changeOf();
     if (!body) {
       const id = field?.id;
       closeField();
       if (id) pencilOf(id)?.focus();
-      return true;
+      return { ok: true };
     }
     const out = await run(body, { revision: story.revision + 1, target: { kind: 'pencil', id: body.id }, status: '', field: body.id,
       acted: { kind: 'field', id: body.id } }, () => field?.input);
-    return !!out?.ok;
+    if (!out?.ok) return { ok: false };
+    return out.version !== undefined ? { ok: true, version: out.version } : { ok: true };
   }
 
   for (const p of story.parts) {
@@ -205,7 +214,7 @@ export function wireStoryEdits(doc, el, story, { pipelineId = null, send = postS
       const at = story.parts.findIndex((x) => x.id === p.id);
       const next = story.parts[at + 1];
       const after = removeStoryPart(story, { id: p.id });
-      void run({ revision: story.revision, action: 'remove', id: p.id }, {
+      void run({ revision: story.revision, action: 'remove', id: p.id, ...seenPart }, {
         revision: story.revision + 1, target: next ? { kind: 'pencil', id: next.id } : { kind: 'fill' },
         status: after.ok ? storyHead(after.story) : '', acted: { kind: 'x', id: p.id },
       }, () => xOf(p.id));
@@ -263,9 +272,10 @@ export function wireStoryEdits(doc, el, story, { pipelineId = null, send = postS
       }
       target?.focus();
     },
-    /** Start requirements with a field open: saves a changed, non-empty draft first. True when Start may go on. */
+    /** Start requirements with a field open: saves a changed, non-empty draft first. `{ ok, version? }`: Start goes on
+     *  when ok, answering with `version` when the save gave one (else with the card's own version). */
     async flushOpen() {
-      if (!changeOf()) return true;
+      if (!changeOf()) return { ok: true };
       return saveField();
     },
   };
