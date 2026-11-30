@@ -401,6 +401,7 @@ import { mountRunFacts } from './shape/run-facts.mjs';
 import { mountRunStopHome, runStopHomeModel } from './shape/run-stop-home.mjs';
 import { runAgentRows, memberShortWord } from '../../src/shared/shape/run-agents.mjs';
 import { memberStatusOf, resumeAfterOf, resumeLabel, resumeNote } from '../../src/shared/shape/run-status.mjs';
+import { fixCauseText } from '../../src/shared/shape/verifier.mjs';
 import { registerChatRunCard } from './chat/run-card.mjs';
 import { registerDirectionAddon } from './chat/direction.mjs';
 import { mountNewRunAttach, newRunScope, jsonFetcher as attachFetcher } from './requirements-attach/entries.mjs';
@@ -2230,6 +2231,7 @@ function handleServerMessage(msg) {
   // Shape it first: a feature's slices changed (an action, a slice's run, the scheduler tick). L11.
   // Shaper small runs C1: the Prototype step moved; its planning run's card re-reads its saved state.
   if (msg.type === 'shape-prototype') { refreshShaperCardsOf(msg.pipelineId); return; }
+  if (msg.type === 'shape-care-saved') { refreshShaperCardsOf(msg.pipelineId); return; }
   if (msg.type === 'shape-feature') {
     // Small runs C3 (D13): an open stop of this feature re-reads its slice, so an answer held in any tab draws its
     // answered line. Read the held state before the cache clears: only a stop whose held state changed repaints.
@@ -19395,7 +19397,7 @@ function createMemoryController({ host, msgEl, scopeKey, hostProject = null, nav
     if (!name) return;
     const ok = await confirmModal({
       title: 'Delete memory file',
-      message: `Delete “${name}.md”? A snapshot stays in this scope's History, so it can be restored.`,
+      message: `Delete “${name}.md”? A snapshot stays in this scope's History. Restoring it puts the whole scope back as it is now, not only this file.`,
       confirmLabel: 'Delete', danger: true,
     });
     if (!ok) return;
@@ -21186,7 +21188,7 @@ async function saveJobs(btn) {
   syncRunEngine(j.settings);
   reportStatus(el.modelsJobsMsg, 'form-msg', 'Saved.', 'ok');
   renderJobsTab();
-  refreshGuideLine();   // the composer's Guide tooltip names the model just picked
+  refreshGuideLine();   // the composer's Refiner tip names the model just picked
 }
 
 /** The tab's clicks (one delegate on #jobs-root): the harness tiles, Default for new runs, the role tiles and row
@@ -34810,6 +34812,12 @@ const chatRunControls = {
     // Every route broadcasts shape-feature, which refreshes the cached card (refreshShaperCards): no refetch here.
     return res && res.ok ? { ok: true } : { ok: false, error: out.error || 'That did not work. Try again.' };
   },
+  /** While Refiner reads: the chat card's Skip ends the pipeline's read in flight, this once. → {ok, error?} */
+  skipStoryRead: async (ref) => {
+    const res = await fetch(`/api/shape/pipelines/${encodeURIComponent((ref && ref.pipelineId) || '')}/story/skip`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).catch(() => null);
+    const out = res ? await res.json().catch(() => ({})) : {};
+    return res && res.ok ? { ok: true } : { ok: false, error: (out.error && out.error.message) || 'That did not work. Try again.' };
+  },
   /** Slice 11 (D6): the chat card's state line when the card draws no Ship card. mark / answer open the feature's Ship
    *  card and focus that control (openShipCard); create opens the Create PR dialog (openFeatureShip). → {ok, error?} */
   openShip(featureId, go, opener = null) {
@@ -36807,6 +36815,8 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
       ...(smallRuns && r && ((r.stepper && r.stepper.careRun) || (words && stopped)) ? { snap: { ...snapshotFromState(r), pendingQuestion: r.pendingQuestion || null } } : {}),
       // The server's slice words; its stop is dropped once this tab's live run asks nothing more (a stale answer).
       ...(words && m.slice ? { slice: r && !stopped && m.slice.stop ? { ...m.slice, stop: undefined } : m.slice } : {}),
+      // Slice 11 of the small runs (D9): a fix run's cause, in the reader's wording (the list's tooltip and screen reader).
+      ...(words && m.slice && fixCauseText(m.slice.cause) ? { cause: fixCauseText(m.slice.cause, { plain: flagOn('shaperSmallRuns') && stopLead.plain() }) } : {}),
       startedAt: (r && r.startedAt) || (h && h.startedAt) || null,       // D12: the group's dispatch time
       // D32: the member's own cost (a chain's total sums these). D5: max(live, History, the group's stored byPipeline):
       // a finished run in the live map at 0 never wins.
@@ -36830,6 +36840,7 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
     const r = c.pipelineId ? latestPipelineRun(c.pipelineId) : null;
     const pk = histPk(c.pipelineId);
     return { kind: 'check', round: c.round, state: c.state, gaps: c.gaps ?? null, pipelineId: c.pipelineId, runId: r ? r.runId : '',
+      ...(c.outcome ? { outcome: c.outcome } : {}), ...(c.record === false ? { record: false } : {}),   // slice 11 of the small runs (D10)
       href: r ? `#running/${r.runId}` : pk ? `#history/${pk}/${c.pipelineId}` : `#feature/${encodeURIComponent(id)}`,
       cost: cost && cost.byPipeline && typeof cost.byPipeline[c.pipelineId] === 'number' ? cost.byPipeline[c.pipelineId] : null };
   }) : null;
@@ -37486,8 +37497,10 @@ const runsRowSig = (r) => {
     r.activityMs || 0, r.groupName, r.cost ?? null, r.costUsd ?? null, r.needs ? 1 : 0, r.next ? [r.next.kind, r.next.title || ''] : 0,   // slice 11: the next step line
     r.kind === 'chain' ? [r.open ? 1 : 0, r.members.map((m) => [m.key, m.model.state, m.model.line, m.title, m.href, m.cost ?? null, m.model.symbol || '', roundsSig(m),
       r.smallRuns ? memberShortWord(m) || '' : '',   // D2: the member's short word
-      st ? shared(m) : 0,
-      m.model.pr ? [m.model.pr.id, m.model.pr.word, m.model.pr.title, m.model.pr.icon, m.model.pr.pending ? 1 : 0] : 0])] : 0, (r.labels || []).join('\n')];
+      st ? shared(m) : 0, m.cause || '',   // slice 11 of the small runs (D9): the fix run's cause
+      m.model.pr ? [m.model.pr.id, m.model.pr.word, m.model.pr.title, m.model.pr.icon, m.model.pr.pending ? 1 : 0] : 0]),
+    // Slice 11 of the small runs (D10): each check row's words, so an outcome change repaints it.
+    (r.checks || []).map((c) => [c.key, c.state, c.gaps ?? '', c.outcome ? JSON.stringify(c.outcome) : '', c.record === false ? 0 : 1])] : 0, (r.labels || []).join('\n')];
 };
 // Where focus goes back to after the list is rebuilt under it. A row can change key in the
 // rebuild: opening a finished run acknowledges it, and the same paint turns live:<runId> into
@@ -44950,7 +44963,7 @@ const chatHomeTimers = {
 };
 const chatIntent = installIntentAddon({ onSend: () => { chatHome?.armFlip(); } });
 const chatRole = installRolePicker({ intent: chatIntent });
-installGuideLine({ intent: chatIntent, role: () => chatRole.role(), onRoleChange: (fn) => chatRole.onChange(fn), timers: chatHomeTimers });
+installGuideLine({ intent: chatIntent });
 const chatRoleRow = mountRoleSetting(document.getElementById('chatRoleHost'), chatRole, { doc: document });
 
 // ── Chat home (worca Chat P6) ──────────────────────────────────────────────────────────────────────────────

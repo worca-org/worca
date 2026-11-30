@@ -8,9 +8,10 @@ import { JSDOM } from 'jsdom';
 import { checkRows } from './helpers/rows.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { snapshotFromState, PROGRESS_CARD_TYPE } from '../ui/public/ask-run-card.mjs';
+import { buildDecisionLog } from '../src/shared/shape/feature-log.mjs';
 import { createChatRunCard, createRunCardController, resultWord, resultLines, answerReceipt, autoChip, midTrunc, progressIdent, runRefOf } from '../ui/public/chat/run-card.mjs';
 import { registerAskRenderer, askRendererFor, askKindOf } from '../ui/public/ask/registry.mjs';
-import { RUN_STATE_ROWS, NOW } from './helpers/run-states.mjs';
+import { RUN_STATE_ROWS, REPLAY_FRAMES, NOW } from './helpers/run-states.mjs';
 import { runModel, groupModel } from '../src/shared/run-model.mjs';
 import { renderGateCard, renderRecoveryCard, stepChip, stepTitle } from '../ui/public/shape/step-card.mjs';
 import { renderPlanBody } from '../ui/public/shape/plan-body.mjs';
@@ -2686,6 +2687,24 @@ test('B1 one card (owner review): no progress bar above the runs in S1–S9, wit
   } finally { for (const pq of Object.values(ONE_PQ)) forgetAnswer('run-uuid-1', pq.id); }
 });
 
+// Slice 10 (R-ux-6): the stage is said in words in the card's detail, which keeps the runs-done count; the card gets no bar.
+test('one bar: during run 6\'s build the one card reads "Run 6 of 9 · Build · 5 of 9 runs done" and draws no bar, also with run 7 next', () => {
+  const working = REPLAY_FRAMES[15];
+  const six = { ...snapshotFromState({ id: 'beef0006', ...working }), source: 'live', runId: 'run-beef0006', pipelineId: 'beef0006' };
+  for (const seven of [{}, { nextTurn: true }]) {
+    const view = oneView([...Array(5).fill('done'), 'running', ...Array(3).fill('planned')], { total: 9, asks: [] });
+    Object.assign(view.slices[6], seven);
+    const row = featureRow([...Array(5).fill(DONE_RUN), working, ...Array(3).fill(WAITING)]);
+    const f = mk({ controls: { paintQuestion: () => null, releaseQuestion() {}, memoFor: () => ({}), groupOf: () => row, modelOpts: () => ({ now: NOW }) } });
+    f.card.update(shaped(oneCard(view), { beef0006: six }, ...DONE_OWN));
+    const name = `run 7 ${seven.nextTurn ? 'has' : 'has not'} the next turn`;
+    assert.equal(f.$('.chat-rc-status .run-status-detail').textContent, 'Run 6 of 9 · Build · 5 of 9 runs done', name);
+    assert.equal(f.$('.chat-rc-status .run-status-bar').hidden, true, `${name}: no stage bar`);
+    assert.equal(f.$('.chat-rc-status .run-status-group').hidden, true, `${name}: no chain bar`);
+    assert.equal(f.$$('[role="progressbar"]').length, 0, `${name}: no progressbar`);
+  }
+});
+
 test('B1 one card: one primary button per card in S1, S3, S5, S6 (the step card\'s), and S9 offers no Create PR in Chat (D8)', () => {
   try {
     for (const name of ['S1', 'S3', 'S5', 'S6', 'S9']) {
@@ -3083,4 +3102,197 @@ test("s16: while the fix row shows, the chat card holds exactly one primary butt
   assert.deepEqual(sent.filter(([u]) => String(u).startsWith('/api/shape/')),
     [['/api/shape/features/feat-1/note-fix-runs', 'POST', { checkAt, notes: ['note-1'] }]]);
   assert.equal(f.$('.chat-rc-ship .ask-shipcard-notes .ask-shipcard-by')?.textContent, 'Fix run 4 added');
+});
+
+// The story's counts on the Start step's receipt: counts only, so no part's text reaches the card.
+test('R-sec-3: a care receipt with a story whose proposal is the img markup shows the counts line, and the card holds 0 img elements', async () => {
+  const markup = '<img src=x onerror=alert(1)>';
+  const part = (id, text, by = 'refiner') => ({ id, label: id, text, by });
+  const pq = { id: 'rc-care-story', kind: 'care', care: { pick: { position: 'thorough', reason: 'r' },
+    story: { revision: 3, register: 'technical', parts: [part('who', markup, 'person'), part('what', 'A digest.'), part('trigger', 'Mondays.')],
+      removed: [{ id: 'done', label: 'done', by: 'person' }] } } };
+  // The Start card's Start posts through its own submit, which notes the receipt (app.js postAnswer).
+  const startStep = (panel, ask, deps) => {
+    const go = panel.ownerDocument.createElement('button');
+    go.type = 'button'; go.className = 'care-go'; go.textContent = 'Start requirements';
+    go.addEventListener('click', () => deps.submit({ care: { position: 'thorough' } }));
+    panel.appendChild(go);
+  };
+  const q = stepStub(pq, startStep);
+  const { card, doc, $ } = mk({ controls: { ...q, answer: () => Promise.resolve(true) } });
+  doc.documentElement.dataset.flags = 'shaperSmallRuns';
+  // stepReceipt takes no document: it reads the page's.
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  globalThis.document = doc;
+  try {
+    card.update(live({ pendingQuestion: pq }));
+    $('.chat-rc-q .care-go').click();
+    await settle();
+    card.update(live());
+    assert.equal($('.chat-rc-receipt').hidden, false, 'the receipt shows');
+    assert.equal($('.chat-rc-receipt summary').textContent, "Effort: Thorough · Worca's pick · Story: 3 parts, 1 changed by you, 1 open");
+    assert.equal(card.el.querySelectorAll('img').length, 0, 'no img element on the card');
+    assert.doesNotMatch(card.el.textContent, /onerror|<img/, 'no part text on the receipt');
+  } finally {
+    forgetAnswer('run-uuid-1', pq.id);
+    if (had) globalThis.document = prev; else delete globalThis.document;
+  }
+});
+
+// On the one card the step receipt stays hidden: the log's care row, built by the server's buildDecisionLog, is the
+// receipt a person sees, so the story's counts must be on it.
+test('R-po-6: the feature card shows the story\'s counts in its care log row and hides the step receipt', async () => {
+  const markup = '<img src=x onerror=alert(1)>';
+  const part = (id, text = 'A weekly digest.', by = 'refiner') => ({ id, label: id, text, by });
+  const story = (parts, removed = []) => ({ revision: 3, register: 'technical', parts, removed });
+  const cases = [
+    // 4 parts, 1 changed, 1 removed.
+    { name: 'edited', counts: 'Story: 3 parts, 1 changed by you, 1 open',
+      story: story([part('who', markup, 'person'), part('what'), part('trigger')], [{ id: 'done', label: 'done', by: 'person' }]) },
+    // Nothing changed or removed.
+    { name: 'kept', counts: 'Story: 4 parts', story: story([part('who', markup), part('what'), part('trigger'), part('done')]) },
+  ];
+  const startStep = (panel, ask, deps) => {
+    const go = panel.ownerDocument.createElement('button');
+    go.type = 'button'; go.className = 'care-go'; go.textContent = 'Start requirements';
+    go.addEventListener('click', () => deps.submit({ care: { position: 'thorough' } }));
+    panel.appendChild(go);
+  };
+  // stepReceipt takes no document: it reads the page's.
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  try {
+    for (const c of cases) {
+      const pq = { id: `rc-care-log-${c.name}`, kind: 'care', care: { pick: { position: 'thorough', reason: 'r' }, story: c.story } };
+      const q = stepStub(pq, startStep);
+      const { card, doc, $, $$ } = mk({ controls: { ...q, answer: () => Promise.resolve(true), memoFor: () => ({}), groupOf: () => null, modelOpts: () => ({ now: NOW }) } });
+      doc.documentElement.dataset.flags = 'shaperSmallRuns';
+      globalThis.document = doc;
+      try {
+        card.update(shaped(oneCard(null, []), {}, { pendingQuestion: pq }));
+        $('.chat-rc-q .care-go').click();
+        await settle();
+        const log = buildDecisionLog({ origin: ["Effort **thorough** · Worca's pick **thorough**."], oneCard: true, effort: true, story: c.story });
+        card.update(shaped(oneCard(null, log)));
+        assert.equal($('.chat-rc-receipt').hidden, true, `${c.name}: the one card hides the step receipt`);
+        assert.deepEqual($$('li[data-key="care"] .chat-rc-log-text').map((n) => n.textContent),
+          [`Effort: Thorough · Worca's pick · ${c.counts}`], `${c.name}: the care log row`);
+        // Visible text only: the hidden receipt keeps its words in the DOM.
+        assert.equal(visibleTexts(card.el).filter((t) => t.includes(c.counts)).length, 1, `${c.name}: the counts show once`);
+        assert.equal(card.el.querySelectorAll('img').length, 0, `${c.name}: no img element on the card`);
+        assert.doesNotMatch(card.el.textContent, /onerror|<img/, `${c.name}: no part text on the card`);
+      } finally { forgetAnswer('run-uuid-1', pq.id); }
+    }
+  } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+});
+
+// ── Slice 11 of the small-runs story (H1, H2): why the Verifier runs, once per card, and a fix run's cause ───────────
+const WHY_RUNS = 'All runs are done, so the result is checked against the requirements.';
+const WALK = 'the Verifier walks the main flow · 3 of 3 runs done';
+const whyCount = (el) => el.textContent.split(WHY_RUNS).length - 1;
+/** The one card of a Verifier `state` of round `round`. `flag` true: as the server and app.js give it with the flag on
+ *  (the view carries `asks`, the step card describes its stop). `ask`: the Verifier's open gaps question is mounted. */
+function whyCard(state, { flag = true, round = 3, ask = false } = {}) {
+  const pq = { ...VF_PQ, id: `verify-${round}-why-${state}-${flag}`, stop: vfStop({ gaps: VF_GAPS, round, fixCycles: 2,
+    texts: { 'R-po-2': 'Sign-up sends mail', 'R-po-3': 'Charts export' } }) };
+  const snap = vfCard(state, { ask: ask ? { index: null, runId: 'run-v', pipelineId: VF_PID, id: pq.id, kind: 'gate' } : null });
+  const view = snap.shaper.card.feature;
+  view.verify.round = round;
+  if (flag) view.asks = [];
+  if (ask && state === 'asking') snap.shaper.snaps[VF_PID].pendingQuestion = pq;
+  const stub = ask ? stepStub(pq, renderGateCard, flag ? { describe: true } : {}) : { paintQuestion: () => null, releaseQuestion() {} };
+  const row = featureRow([DONE_RUN, DONE_RUN, DONE_RUN]);
+  const f = mk({ controls: { ...stub, memoFor: () => ({}), groupOf: () => row, modelOpts: () => ({ now: NOW }) } });
+  if (flag) applyFlags({ shaperSmallRuns: true }, f.doc);
+  f.card.update(snap);
+  return { ...f, pq, done: () => forgetAnswer('run-uuid-1', pq.id) };
+}
+const detailOfCard = (f) => f.$('.chat-rc-status .run-status-detail').textContent;
+
+test('H1: while the Verifier checks, the card says why once, as the status detail', () => {
+  const f = whyCard('verifying');
+  assert.equal(detailOfCard(f), WHY_RUNS);
+  assert.equal(whyCount(f.card.el), 1);
+});
+
+test('H1: at an open gaps stop, round 1 or a later round, the card says why once, as the stop\'s first line', () => {
+  for (const round of [1, 2]) {
+    const f = whyCard('asking', { round, ask: true });
+    try {
+      assert.equal(whyCount(f.card.el), 1, `round ${round}`);
+      assert.equal(f.$('.chat-rc-q .qpanel[data-kind="gaps"] .qwhy')?.textContent, WHY_RUNS, `round ${round}`);
+      assert.equal(detailOfCard(f).includes(WHY_RUNS), false, `round ${round}`);
+    } finally { f.done(); }
+  }
+});
+
+test('H1: at a stopped Verifier the card says why once, as the stop\'s first line', () => {
+  const f = whyCard('halted');
+  assert.equal(whyCount(f.card.el), 1);
+  assert.equal(f.$('.stopa-block .shape-feature-held-why')?.textContent, WHY_RUNS);
+  assert.equal(detailOfCard(f), 'The Verifier stopped');
+});
+
+test('H1: a stale "verifying" view beside a mounted gaps question says why in the question only', () => {
+  const f = whyCard('verifying', { ask: true });
+  try {
+    assert.equal(whyCount(f.card.el), 1);
+    assert.equal(f.$('.chat-rc-q .qwhy')?.textContent, WHY_RUNS);
+    assert.equal(detailOfCard(f), WALK);
+  } finally { f.done(); }
+});
+
+test('H1: with the flag off the card never says it: checking, at the gaps stop or stopped', () => {
+  assert.equal(whyCount(whyCard('verifying').card.el), 1, 'the fixture: with the flag it does');
+  assert.equal(detailOfCard(whyCard('verifying', { flag: false })), WALK);
+  for (const [state, ask] of [['verifying', false], ['asking', true], ['halted', false]]) {
+    const f = whyCard(state, { flag: false, ask });
+    try { assert.equal(whyCount(f.card.el), 0, state); } finally { f.done(); }
+  }
+});
+
+const FIX = "fix from the Verifier's round 3 · R-po-5";
+const FIX_PLAIN = "fix from the Verifier's round 3";
+const NOTE_FIX = "fix from the Verifier's round 3 · note 1";
+/** Four done runs: run 2 a gap fix, run 3 a note's fix, run 4 a requirement change run (no cause). */
+function causeCard({ flag = true } = {}) {
+  const view = oneView(['done', 'done', 'done', 'done'], { status: 'done', total: 4, asks: [], log: [ONE_CL, ONE_L('Runs approved')],
+    ship: { ready: true, mode: null }, verify: { state: 'clean', round: 4, fixCycles: 2, held: 3, owned: 3, gaps: [], gapsFound: 0, pipelineId: VF_PID, ticketId: 'tv' } });
+  Object.assign(view.slices[1], { kind: 'change', cause: { round: 3, id: 'R-po-5' } });
+  Object.assign(view.slices[2], { kind: 'change', cause: { round: 3, note: 1 } });
+  Object.assign(view.slices[3], { kind: 'change' });
+  const row = featureRow([DONE_RUN, DONE_RUN, DONE_RUN, DONE_RUN]);
+  row.members.forEach((mb, i) => { mb.pipelineId = view.slices[i].pipelineId; mb.slice = view.slices[i]; });
+  const lead = { plain: false };
+  const f = mk({ controls: { paintQuestion: () => null, releaseQuestion() {}, memoFor: () => ({}), groupOf: () => row, modelOpts: () => ({ now: NOW }),
+    stopPlain: () => lead.plain } });
+  if (flag) applyFlags({ shaperSmallRuns: true }, f.doc);
+  const paint = () => f.card.update(shaped(oneCard(view), {}, ...DONE_OWN));
+  paint();
+  /** Each run row's cause text, in run order (null: none). */
+  const causes = () => view.slices.map((s) => f.$(`.chat-rc-members .run-member[data-key="${s.pipelineId}"] .run-member-main > .run-member-cause`)?.textContent ?? null);
+  return { ...f, lead, paint, causes };
+}
+
+test('R-qa-9: the chat card\'s fix run rows name their cause after the title; a change run and a plain run have none', () => {
+  const f = causeCard();
+  assert.deepEqual(f.causes(), [null, FIX, NOTE_FIX, null]);
+  const el = f.$('.chat-rc-members .run-member[data-key="beef0002"] .run-member-cause');
+  assert.equal(el.previousElementSibling, el.parentElement.querySelector('.run-member-title'), 'right after the title');
+  assert.equal(el.title, FIX);
+  assert.equal(f.$$('.run-member-cause').length, 2);
+});
+
+test('R-rel-2: for a plain-wording lead the chat card leaves the id out, a note keeps its number, and a wording that arrives later repaints', () => {
+  const f = causeCard();
+  assert.deepEqual(f.causes(), [null, FIX, NOTE_FIX, null], 'technical first');
+  f.lead.plain = true;
+  f.paint();
+  assert.deepEqual(f.causes(), [null, FIX_PLAIN, NOTE_FIX, null]);
+});
+
+test('R-arch-9: with the flag off the chat card draws no cause', () => {
+  assert.equal(causeCard().$$('.run-member-cause').length, 2, 'the fixture: with the flag it does');
+  assert.equal(causeCard({ flag: false }).$$('.run-member-cause').length, 0);
 });

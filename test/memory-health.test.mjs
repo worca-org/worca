@@ -75,6 +75,44 @@ test('overdue: writes at twice the threshold, or any file over the hard cap (whi
   assert.ok(loud.reasons.some((s) => /630 bytes of memory load/.test(s)));
 });
 
+test('overdue: a scope holding maxFilesPerScope files or more is full — runs cannot add notes — until a defragment', async () => {
+  const T1 = '2026-09-17T10:00:00.000Z'; const T2 = '2026-09-17T11:00:00.000Z';
+  const many = (n) => Array.from({ length: n }, (_, i) => file(`n${i}`, 1));
+  const FULL = 'scope is full (10 of 10 files): runs cannot add notes until a defragment';
+  await checkRows([
+    { name: '10 of 10 files, no failed write: overdue, with the exact reason', run: () => {
+      const h = memoryHealth(many(10), STATE, CAPS);
+      assert.equal(h.level, 'overdue', '10 files alone are only due (due at 5): the full scope makes it overdue');
+      assert.ok(h.reasons.includes(FULL), JSON.stringify(h.reasons));
+    } },
+    { name: '9 of 10 files: no full-scope reason, the level as before', run: () => {
+      const h = memoryHealth(many(9), STATE, CAPS);
+      assert.equal(h.level, 'due');
+      assert.deepEqual(h.reasons.filter((s) => /scope is full/.test(s)), []);
+    } },
+    { name: 'more files than the cap (added by hand): still full, with the real count', run: () => {
+      const h = memoryHealth(many(11), STATE, CAPS);
+      assert.equal(h.level, 'overdue');
+      assert.ok(h.reasons.includes('scope is full (11 of 10 files): runs cannot add notes until a defragment'), JSON.stringify(h.reasons));
+    } },
+    { name: 'caps without maxFilesPerScope: full at the default 50', run: () => {
+      const caps = { softBytesPerFile: 8192, hardBytesPerFile: 32768 };
+      assert.ok(memoryHealth(many(50), STATE, caps).reasons.includes('scope is full (50 of 50 files): runs cannot add notes until a defragment'));
+      assert.deepEqual(memoryHealth(many(49), STATE, caps).reasons.filter((s) => /scope is full/.test(s)), []);
+    } },
+    { name: 'a failed write newer than the last store write: failing, the full-scope reason still listed', run: () => {
+      const h = memoryHealth(many(10), { ...STATE, failedWrites: 1, lastWriteAt: T1, lastFailedAt: T2 }, CAPS);
+      assert.equal(h.level, 'failing');
+      assert.ok(h.reasons.includes(FULL), JSON.stringify(h.reasons));
+    } },
+    { name: 'a newer store write ends `failing` but not the full-scope reason', run: () => {
+      const h = memoryHealth(many(10), { ...STATE, failedWrites: 1, lastWriteAt: T2, lastFailedAt: T1 }, CAPS);
+      assert.equal(h.level, 'overdue');
+      assert.ok(h.reasons.includes(FULL), JSON.stringify(h.reasons));
+    } },
+  ]);
+});
+
 test('failing: a failed write with no newer store write outranks every level (even fresh); a newer store write or a defragment clears it; the reason names the run', () => {
   const T1 = '2026-09-17T10:00:00.000Z'; const T2 = '2026-09-17T11:00:00.000Z';
   const failed = { ...STATE, failedWrites: 2, lastFailedAt: T2, lastFailedRunId: 'abc12345' };

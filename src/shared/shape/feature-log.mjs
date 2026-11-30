@@ -6,6 +6,7 @@ import { careRecordLine, careLabel } from './feature-record.mjs';
 import { SKIP_LINES } from './prototype.mjs';
 import { STOP_DONE_RE } from './run-stops.mjs';
 import { reqChangeLogText } from './req-change.mjs';
+import { storyReceiptLine } from './story.mjs';
 
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 
@@ -107,7 +108,7 @@ const byAway = (text, d) => (d.away ? `${text} · by Away mode` : text);
  *   `oneCard` (Shaper small runs B1, D7): the one card's words, "Requirements agreed" and "Runs approved"; without it a
  *   requirements line reads as the plan approval it was before B1, and the split keeps splitText.
  */
-export function buildDecisionLog({ clarify = null, origin = [], sliced = false, runs = [], slices = [], replan = null, rounds = [], oneCard = false, changes = [], verify = null, effort = false, noteAnswers = false } = {}) {
+export function buildDecisionLog({ clarify = null, origin = [], sliced = false, runs = [], slices = [], replan = null, rounds = [], oneCard = false, changes = [], verify = null, effort = false, noteAnswers = false, story = null } = {}) {
   const out = [];
   const front = [];
   const qs = clarify && Array.isArray(clarify.questions) ? clarify.questions : [];
@@ -137,7 +138,10 @@ export function buildDecisionLog({ clarify = null, origin = [], sliced = false, 
       if (d.kind === 'care') {
         // The Care is the feature's first fact (d-2: fixed after Start), so it leads the log.
         const care = { position: d.decision, worcaPick: d.pick === 'none' ? null : d.pick, chosenBy: d.decision === d.pick ? 'default' : 'person' };
-        front.push({ key: 'care', run: null, text: byAway(careRecordLine(care, { effort }), d), detail: [] });
+        // Slice 13 (R-po-6): with the Effort words, the handed-over story's counts follow (stepReceipt's words).
+        const line = effort ? storyReceiptLine(story) : '';
+        const text = careRecordLine(care, { effort });
+        front.push({ key: 'care', run: null, text: byAway(line ? `${text} · ${line}` : text, d), detail: [] });
       } else if (d.kind === 'outline') {
         if (d.decision === 'approve' && sliced) out.push({ key, run: null, text: byAway(oneCard ? runsApprovedText(d.kept) : splitText(slices.length), d), detail: slices.map((s) => `${s.index} · ${s.title}`) });
         else if (d.decision === 'flat') out.push({ key, run: null, text: NOT_SPLIT_TEXT, detail: [] });

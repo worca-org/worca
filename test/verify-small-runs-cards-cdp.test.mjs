@@ -44,7 +44,10 @@ test('the run page and the side panel of the Verifier run and of one gap run', (
 
 test('the Verifier strings, the gap list and the measurements', () => {
   const s = src();
-  for (const needle of ["'Verifying'", "'the Verifier walks the main flow · 4 of 4 runs done'", "'Ready to ship'",
+  // The checking card's detail says why the Verifier runs (VERIFIER_WHY), no longer the walk line.
+  assert.match(s, /detail === (?:VERIFIER_WHY\b|'All runs are done, so the result is checked against the requirements\.')/);
+  assert.doesNotMatch(s, /detail === 'the Verifier walks the main flow/);
+  for (const needle of ["'Verifying'", "'Ready to ship'",
     "'Verifier: 3 of 4 hold · 1 gap · run 5 added for it'",
     "'Verified: the 4 requirements owned by runs hold in the main flow'", "'Send answers'", "'Needs you'"]) assert.ok(s.includes(needle), needle);
   assert.match(s, /judge\('verifier gap list'/);

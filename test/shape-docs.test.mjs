@@ -664,154 +664,99 @@ test('ask screens s2 (R-po-6): Requirements first describes the flag-on card and
 // Shaper ask screens, slice 3: the Guide job on Models, and the Guide switch and line in the composer.
 test('ask screens s3 (R-arch-3): docs/models.md names the Guide job with its flag, under Helper jobs\' wording', () => {
   const blocks = read('models.md').split(/\n\n+/);
-  assert.ok(blocks.some((b) => /\bGuide\b/.test(b) && b.includes('shaperSmallRuns')), 'a paragraph names Guide and shaperSmallRuns together');
-  assert.match(read('models.md'), /^\|[^\n]*Helper jobs › Guide\b[^\n]*\|/m, 'a Guide row in the models table');
+  assert.ok(blocks.some((b) => /\bRefiner\b/.test(b) && b.includes('shaperSmallRuns')), 'a paragraph names Refiner and shaperSmallRuns together');
+  assert.match(read('models.md'), /^\|[^\n]*Helper jobs › Refiner\b[^\n]*\|/m, 'a Refiner row in the models table');
 });
 
-test('ask screens s3: the design system\'s Composer bar part describes the Guide switch and the one Guide line', () => {
-  const bar = flat((read('design-system.md').split('\n### Composer bar\n')[1] || '').split(/\n##+ /)[0]);
-  assert.deepEqual(missing(bar, ['Guide', '.ask-guide', '.ask-guide-t', 'Sending works as it is.',
-    'New: Guide checks your idea for gaps before you send. Switch it off any time.', /ellipsis/i, /never wraps/i, /32px/, /40px/, /coarse/i]), []);
+test('Refiner (R-arch-3): the Refiner paragraph of docs/models.md names the switch and the job, and says the setting, fields and codes keep guide', () => {
+  const text = guideJob();
+  assert.ok(text, 'a "*Refiner* is" paragraph, before the Requirements interview one');
+  assert.deepEqual(missing(text, ["composer's Refiner switch", 'Helper jobs › Refiner',
+    'The setting is stored as `guideModel`, and its API fields and error codes keep the `guide` name.']), []);
+  assert.doesNotMatch(text, /Guide switch|Helper jobs › Guide/);
+});
+
+test('Refiner (R-arch-3): a Refiner paragraph, right after Who is asking, names the switch, the job and its messages and says guide stays in code', () => {
+  const small = section(read('shape-it-first.md'), 'Small runs (`shaperSmallRuns`)');
+  const paragraphs = small.split(/\n\s*\n/).map((p) => p.trim());
+  const who = paragraphs.findIndex((p) => p.startsWith('**Who is asking.**'));
+  assert.ok(who >= 0, 'the "**Who is asking.**" paragraph');
+  const text = flat(paragraphs[who + 1] || '');
+  assert.ok(text.startsWith('**Refiner.**'), 'a "**Refiner.**" paragraph after **Who is asking.**');
+  assert.deepEqual(missing(text, [/\bswitch\b/i, 'Models › Jobs', /\bmessages\b/i, /\bfields\b/i, /error codes/i, /CSS classes/i, '`guide`']), []);
+  assert.doesNotMatch(text, HOME_PATH);
 });
 
 // Shaper ask screens, slice 4: what the Guide job is asked and what it returns.
 test('slice 4: the Guide paragraph of docs/models.md says what Guide is asked, what it returns and the 8000 limit', () => {
   const doc = read('models.md');
-  const at = doc.indexOf('\n*Guide* is ');
+  const at = doc.indexOf('\n*Refiner* is ');
   const end = doc.indexOf('\nThe *Requirements interview* helper', at);
-  assert.ok(at >= 0 && end > at, 'the Guide paragraph, before the Requirements interview one');
+  assert.ok(at >= 0 && end > at, 'the Refiner paragraph, before the Requirements interview one');
   assert.deepEqual(missing(flat(doc.slice(at, end)), [/\bfive\b|\b5\b/i, /\bcovered\b/i, /\bquestion\b/i, /\bplain\b/i, /\btechnical\b/i,
     /\bsmall\b/i, /\bmedium\b/i, /\blarge\b/i, /\b8,?000\b/]), []);
 });
 
-// Shaper ask screens, slice 5: the check in the composer, and its result and size in the Guide line.
-const SIZE_PHRASES = ['Prompt 5/5 · Large: several runs', 'Prompt 5/5 · Medium: a few runs', 'Clear enough · Small: one run'];
+// The quiet composer: nothing from Refiner before Send, and its switch in the composer's bar.
 /** A home-directory path (a mock or scratch folder) never belongs in a doc. */
 const HOME_PATH = /(?:^|[\s("'`])(?:~\/|\/Users\/|\/home\/)/;
+/** The Small runs section's paragraphs, trimmed. */
+const smallParagraphs = () => section(read('shape-it-first.md'), 'Small runs (`shaperSmallRuns`)').split(/\n\s*\n/).map((p) => p.trim());
+const TIP_START = "Refiner fills in what your message leaves open, on the feature's card. Applies from your next message.";
+const TIP_ENDS = ['(change it in Models › Jobs)', 'Runs on no model yet (pick one in Models › Jobs)'];
 
-test('slice 5: the guide\'s Guide checks paragraph, after Who is asking, says when the check runs, what the line reads and the size words', () => {
-  const small = section(read('shape-it-first.md'), 'Small runs (`shaperSmallRuns`)');
-  const paragraphs = small.split(/\n\s*\n/).map((p) => p.trim());
-  const at = paragraphs.findIndex((p) => p.startsWith('**Guide checks.**'));
-  assert.ok(at >= 0, 'a "**Guide checks.**" paragraph in the Small runs section');
-  assert.ok(at > paragraphs.findIndex((p) => p.startsWith('**Who is asking.**')), 'after **Who is asking.**');
+test('quiet composer: a Quiet composer paragraph after Refiner says nothing shows and no call is made before Send, the field keeps its height and the message is your own words', () => {
+  const paragraphs = smallParagraphs();
+  const refiner = paragraphs.findIndex((p) => p.startsWith('**Refiner.**'));
+  const at = paragraphs.findIndex((p) => p.startsWith('**Quiet composer.**'));
+  assert.ok(at >= 0, 'a "**Quiet composer.**" paragraph in the Small runs section');
+  assert.ok(refiner >= 0 && at > refiner, 'after **Refiner.**');
   const text = flat(paragraphs[at]);
-  assert.deepEqual(missing(text, ['2 seconds', '12 characters', 'Checking your prompt…', 'checking…', 'Prompt 2/5 · 3 gaps',
-    ...SIZE_PHRASES, /never on send/i, /dropped/i]), []);
-  assert.doesNotMatch(text, /small runs/i);
+  assert.deepEqual(missing(text, [/before (you press )?Send/i, /\bnothing\b/i, /\bno\b[^.]*\bcall/i, /\bheight\b/i, /\bown words\b/i]), []);
   assert.doesNotMatch(text, HOME_PATH);
+  const small = flat(DOCS['shape-it-first.md'].text());
+  assert.deepEqual(['Write it out', 'Checking your prompt', 'Undo', 'Guide checks.', 'Guide rows.'].filter((t) => small.includes(t)), []);
+  const whole = flat(read('shape-it-first.md'));
+  assert.deepEqual(['Write it out', 'Checking your prompt', 'the composer says the size in words'].filter((t) => whole.includes(t)), []);
 });
 
-test('slice 5: chat-home\'s Ask worca beside the page says the docked composer checks and sizes under the same pin rule', () => {
-  const beside = section(read('chat-home.md'), 'Ask worca beside the page');
-  const bullet = flat(beside.split(/\n(?=- |\n|## )/).find((b) => b.startsWith('- **Guide.**')) || '');
+test('Refiner: the paragraph names the switch in the bar before the model picker and quotes both tip sentences', () => {
+  const text = flat(smallParagraphs().find((p) => p.startsWith('**Refiner.**')) || '');
+  assert.ok(text, 'the "**Refiner.**" paragraph');
+  assert.deepEqual(missing(text, [/composer's bar/i, /before the model picker/i, TIP_START, ...TIP_ENDS]), []);
+});
+
+test('design system: Composer bar describes the switch before the model picker with its wrapping tip, and no Guide line or rows', () => {
+  const bar = designPart('Composer bar');
+  assert.deepEqual(missing(bar, ['.ask-guide-sw', '[data-ask-model-btn]', /flex:\s?none/, 'data-tip', 'aria-description']), []);
+  assert.deepEqual(['.ask-guide-rows', '.ask-guide-t', '.ask-guide-fold', '.ask-guide-do', '.ask-guide-ans', 'Sending works as it is.', 'Write it out']
+    .filter((t) => bar.includes(t)), []);
+  assert.doesNotMatch(bar, HOME_PATH);
+});
+
+test('chat-home\'s Guide bullet names the switch in the docked bar and nothing before Send', () => {
+  const bullet = flat(section(read('chat-home.md'), 'Ask worca beside the page')
+    .split(/\n(?=- |\n|## )/).find((b) => /^- \*\*(Guide|Refiner)\.\*\*/.test(b)) || '');
   assert.ok(bullet, 'a "- **Guide.**" bullet');
-  assert.deepEqual(missing(bullet, ['Guide', 'Shaper pin', '2 seconds', 'Clear enough · Small: one run']), []);
-  assert.doesNotMatch(bullet, /small runs/i);
+  assert.deepEqual(missing(bullet, [/\bswitch\b/i, /\bbar\b/i, /before (you press )?Send/i, /\bnothing\b|\bno\b[^.]*\b(call|line)/i]), []);
+  assert.deepEqual(['Write it out', 'Undo', 'Add on a gap row', 'Large: several runs', '2 seconds'].filter((t) => bullet.includes(t)), []);
   assert.doesNotMatch(bullet, HOME_PATH);
 });
 
-test('slice 5: the design system\'s Composer bar part describes the result fold, and that the size words give way first', () => {
-  const bar = designPart('Composer bar');
-  assert.deepEqual(missing(bar, ['.ask-guide-fold', /give way first/i]), []);
-  assert.doesNotMatch(bar, HOME_PATH);
+test('models.md\'s Refiner paragraph says the composer makes no Refiner call before Send', () => {
+  const text = guideJob();
+  assert.ok(text, 'the "*Refiner* is" paragraph');
+  assert.deepEqual(missing(text, [/composer makes no Refiner call before (you press )?Send/i]), []);
+  assert.deepEqual(['Write it out', 'Add on a gap row', 'composer shows the size'].filter((t) => text.includes(t)), []);
 });
 
-// Shaper ask screens, slice 6: what the Guide line says when a check fails, and the one announcement.
-test('slice 6: Guide checks names both failure lines and their actions, and the once-per-result announcement', () => {
-  const failures = ['Guide is not answering right now.', 'Try again', 'Guide has no model to run on.', 'Open Models'];
-  const small = section(read('shape-it-first.md'), 'Small runs (`shaperSmallRuns`)');
-  const checks = flat(small.split(/\n\s*\n/).map((p) => p.trim()).find((p) => p.startsWith('**Guide checks.**')) || '');
-  assert.deepEqual(missing(checks, [...failures, /announced once/i]), []);
-  assert.doesNotMatch(checks, /leaves the line empty/);
-  assert.doesNotMatch(checks, HOME_PATH);
-  const bar = designPart('Composer bar');
-  // `.btn.btn-sm.btn-quiet` is the failure action's own spelling: the part already names the role picker's button.
-  assert.deepEqual(missing(bar, ['Guide is not answering right now.', 'Guide has no model to run on.', '.btn.btn-sm.btn-quiet']), []);
-  assert.doesNotMatch(bar, HOME_PATH);
-});
-
-// Shaper ask screens, slice 7: the check rows under the fold, and Add.
-test('slice 7: a Guide rows paragraph, right after Guide checks, says the rows are shut, what Add writes, and the keys', () => {
-  const small = section(read('shape-it-first.md'), 'Small runs (`shaperSmallRuns`)');
-  const paragraphs = small.split(/\n\s*\n/).map((p) => p.trim());
-  const checks = paragraphs.findIndex((p) => p.startsWith('**Guide checks.**'));
-  const text = flat(paragraphs[checks + 1] || '');
-  assert.ok(text.startsWith('**Guide rows.**'), 'a "**Guide rows.**" paragraph after **Guide checks.**');
-  assert.deepEqual(missing(text, ['Who is it for: people on the team', /question mark/i, /shut/, /Escape/, /dropped/]), []);
-  assert.doesNotMatch(text, /small runs/i);
-  assert.doesNotMatch(text, HOME_PATH);
-});
-
-test('slice 7: the design system\'s Composer bar part describes the Guide rows pattern', () => {
-  const bar = designPart('Composer bar');
-  assert.deepEqual(missing(bar, ['.ask-guide-rows', '.ask-guide-ans', '--ink-2', 'Add: who is it for']), []);
-  assert.doesNotMatch(bar, HOME_PATH);
-});
-
-// Shaper ask screens, slice 8: Write it out, with Stop and Undo.
-test('slice 8: a Write it out paragraph, right after Guide rows, names the button, Stop, "(suggested)", the written line and Undo', () => {
-  const small = section(read('shape-it-first.md'), 'Small runs (`shaperSmallRuns`)');
-  const paragraphs = small.split(/\n\s*\n/).map((p) => p.trim());
-  const rows = paragraphs.findIndex((p) => p.startsWith('**Guide rows.**'));
-  assert.ok(rows >= 0, 'the "**Guide rows.**" paragraph');
-  const text = flat(paragraphs[rows + 1] || '');
-  assert.ok(text.startsWith('**Write it out.**'), 'a "**Write it out.**" paragraph after **Guide rows.**');
-  assert.deepEqual(missing(text, ['Write it out', 'Writing it out…', 'Stop', '(suggested)', 'Guide filled 4 gaps · check them', 'Undo']), []);
-  assert.doesNotMatch(text, /small runs/i);
-  assert.doesNotMatch(text, HOME_PATH);
-});
-
-test('slice 8: chat-home\'s Guide bullet says Write it out, Stop and Undo work in the docked chat', () => {
-  const beside = section(read('chat-home.md'), 'Ask worca beside the page');
-  const bullet = flat(beside.split(/\n(?=- |\n|## )/).find((b) => b.startsWith('- **Guide.**')) || '');
-  assert.ok(bullet, 'a "- **Guide.**" bullet');
-  assert.deepEqual(missing(bullet, ['Write it out', 'Stop', 'Undo']), []);
-  assert.doesNotMatch(bullet, /small runs/i);
-  assert.doesNotMatch(bullet, HOME_PATH);
-});
-
-test('slice 8: the design system\'s Composer bar part describes the line\'s Write it out, Stop and Undo buttons', () => {
-  const bar = designPart('Composer bar');
-  assert.deepEqual(missing(bar, ['.ask-guide-do', '.ask-guide-sp', '.ask-guide-mid', 'Write it out', 'Stop', 'Undo', '(suggested)']), []);
-  assert.doesNotMatch(bar, HOME_PATH);
-});
-
-test('slice 8: the Guide paragraph of docs/models.md says what a write asks for and returns', () => {
-  const doc = read('models.md');
-  const at = doc.indexOf('\n*Guide* is ');
-  const end = doc.indexOf('\nThe *Requirements interview* helper', at);
-  assert.ok(at >= 0 && end > at, 'the Guide paragraph, before the Requirements interview one');
-  assert.deepEqual(missing(flat(doc.slice(at, end)), [/\bwrit(e|es|ing|ten)\b/i, /\bgaps?\b/i]), []);
-});
-
-// Shaper ask screens, slice 9 (R-rel-1): the last docs pass. Each guide's own Guide text names every part.
-const SIZE_WORDS = ['Large: several runs', 'Medium: a few runs', 'Small: one run'];
-/** The `*Guide* is …` paragraph of docs/models.md, up to the Requirements interview one (flattened), or ''. */
+/** The `*Refiner* is …` paragraph of docs/models.md, up to the Requirements interview one (flattened), or ''. */
 function guideJob() {
   const doc = read('models.md');
-  const at = doc.indexOf('\n*Guide* is ');
+  const at = doc.indexOf('\n*Refiner* is ');
   const end = doc.indexOf('\nThe *Requirements interview* helper', at);
   return at >= 0 && end > at ? flat(doc.slice(at, end)) : '';
 }
-const guideBullet = () => flat(section(read('chat-home.md'), 'Ask worca beside the page')
-  .split(/\n(?=- |\n|## )/).find((b) => b.startsWith('- **Guide.**')) || '');
-
-test('slice 9 (R-rel-1): shape-it-first, chat-home and models name the role picker, Guide, the check, Add, Write it out and the three size phrases', () => {
-  const passages = {
-    'shape-it-first.md, Small runs': flat(DOCS['shape-it-first.md'].text()),
-    'chat-home.md, the Guide bullet': guideBullet(),
-    'models.md, the Guide job paragraph': guideJob(),
-  };
-  const out = {};
-  for (const [where, text] of Object.entries(passages)) {
-    assert.ok(text, `${where}: found`);
-    out[where] = missing(text, [/Your role|role picker/, 'Guide', /\bcheck/i, /\bAdd\b/, 'Write it out', ...SIZE_WORDS]);
-    assert.doesNotMatch(text, HOME_PATH, where);
-  }
-  assert.deepEqual(out, Object.fromEntries(Object.keys(passages).map((where) => [where, []])));
-});
-
 test('the guides call the level Effort, and shape-it-first says a marked feature with the flag off still reads "Care"', () => {
   assert.deepEqual({
     record: missing(smallPart('Effort and its record'), [/reads "Care"/]),
@@ -821,23 +766,45 @@ test('the guides call the level Effort, and shape-it-first says a marked feature
   }, { record: [], flagRow: [], levels: [], oldHeading: false });
 });
 
-test('slice 9: Effort and its record says the Size row is the one place with a number of runs, at Worca\'s pick; Composer bar lists the size words; the flag row names the Size row', () => {
+test('the first step\'s sentence: Effort and its record quotes it with its runs and the one without an estimate; the flag row names it', () => {
   assert.deepEqual({
-    care: missing(smallPart('Effort and its record'), [/about \d+ runs/, 'one place', 'at Worca\'s pick']),
-    composerBar: missing(designPart('Composer bar'), SIZE_WORDS),
-    flagRow: missing(slices['feature-flags.md'], ['Size row']),
-  }, { care: [], composerBar: [], flagRow: [] });
+    care: missing(smallPart('Effort and its record'), [/about \d+ requirements\. Worca writes them down first, then builds in about \d+ runs/,
+      'Worca writes the requirements down first, then builds.']),
+    flagRow: missing(slices['feature-flags.md'], [/the first step['’]s sentence/]),
+  }, { care: [], flagRow: [] });
+});
+
+test('The first step: a paragraph after While Refiner reads says the head detail, the title, the sentence, the Effort row, the fold, Then and the one button', () => {
+  const paragraphs = smallParagraphs();
+  const reads = paragraphs.findIndex((p) => p.startsWith('**While Refiner reads.**'));
+  const at = paragraphs.findIndex((p) => p.startsWith('**The first step.**'));
+  assert.ok(at >= 0, 'a "**The first step.**" paragraph in the Small runs section');
+  assert.ok(reads >= 0 && at > reads, 'after **While Refiner reads.**');
+  const text = flat(paragraphs[at]);
+  assert.deepEqual(missing(text, [/pick the effort/i, /check the story and start/i, /\btitle\b/i, /\bsentence\b/i, /\bStory\b/,
+    'Story not ready', 'fixed after Start', /\b520\b/, 'Gives up', /\bModels\b/, 'Estimate and what', /\bThen\b/, 'Start requirements']), []);
+  assert.doesNotMatch(text, HOME_PATH);
+});
+
+test('The first step: the flag row\'s Off part says a Start step already asked keeps the size it was asked with', () => {
+  const row = slices['feature-flags.md'];
+  const at = row.indexOf(' Off, ');
+  assert.ok(at >= 0, 'the row\'s Off part');
+  assert.deepEqual(missing(row.slice(at), [/keeps the size it was asked with/]), []);
 });
 
 // ---- Overview status card (slice 4, R-po-2): the card's parts, its readings and the PR actions in ⋯ ----------------
 test('overview card guide: the card\'s parts in order, the branch and Pull request readings, and the Project row', () => {
   const small = slices['shape-it-first.md'];
-  assert.deepEqual(missing(small, [/Where the work is/, /\d+ done|\{d\} done|runs-done bar/i, /Goal[^.]*Effort[^.]*Requirements/,
+  assert.deepEqual(missing(small, [/Where the work is/, /\d+ of \d+ runs done|\{d\} of \{n\} runs done/i, /Goal[^.]*Effort[^.]*Requirements/,
     'Nothing is in it yet', /runs are in it/, 'Opens at Ship', /Opens after your/, /is open/, /are open/, /base branch/i,
-    /The run going now/, /Project row/i,
+    // Slice 10 (R-ux-6, R-qa-6): one bar, the stage said in words, and the role badges on one axis.
+    /runs done" bar|\bone bar\b/i, /Run 6 of 9 · Build/, /badges? (?:share|on) one (?:left edge|axis)/i, /648px/, /Project row/i,
     // Slice 5: the Project row, then the four tiles, in place of the Runs and Total cost facts.
     /Project row[^.]*tiles[^.]*runs done[^.]*requirements built[^.]*cost[^.]*time/i]), []);
   assert.doesNotMatch(small, /Project row and the other facts/, 'the Runs and Total cost rows are gone from this Overview');
+  assert.doesNotMatch(small, /The run going now/, 'the current run\'s bar is gone from this Overview');
+  assert.doesNotMatch(small, /Run \d+ reviewing · next: run/, 'the state line examples use the new wording');
 });
 
 test('overview card guide: the status head has the one main button, the Effort row says the runs and Worca\'s reason, and the PR actions sit in ⋯', () => {
@@ -875,7 +842,9 @@ test('design system: the Role row section, after Stat tiles, names the module, i
   assert.deepEqual(missing(part, ['ui/public/shape/overview-roles.mjs', 'test/ui-shape-overview-roles.test.mjs', BADGE_ORDER,
     ...['ov-roles', 'ov-role', 'ov-role-name', 'badge', 'ov-role-count', 'gpage-narrow', 'gpage-narrow-line', 'gpage-narrow-all']
       .map((c) => `\`.${c}\``),
-    /peach/, /green/, /grey/, /520/, 'aria-pressed', /polite/i, /0 runs/, /focus/i]), []);
+    /peach/, /green/, /grey/, /648px/, '--ov-role-name', 'aria-pressed', /polite/i, /0 runs/, /focus/i]), []);
+  // Slice 10 (D17): the prose and the table say the same CSS: one column up to a 648px card, not 520px.
+  assert.doesNotMatch(part, /520px/, 'no line of the section keeps the old one-column width');
 });
 
 test('design system: Status dot and symbols names the role row\'s static peach dot as an exception', () => {
@@ -944,7 +913,7 @@ test('stop anatomy guide: every other run stop of D7 is listed in both wordings,
 
 // ---- slice 9 (R-po-4): the Start, Requirements, Prototype and Split rows of D7, in the same guide --------------------
 const STEP_STOP_ROWS = {
-  start: ['Your turn: pick the effort', 'Start requirements', /the roles write about [^|]{1,20}? requirements?\. Effort is fixed after Start/],
+  start: ['Your turn: pick the effort', 'Start requirements', /the roles write the requirements\./],
   requirements: [/Your turn: agree [^|]{1,20}? requirements?/, /\bAgree [^|]{1,20}? requirements?\b/,
     'the prototype is offered. A requirement can still change later', 'the runs are proposed. A requirement can still change later', 'Ask for changes'],
   'requirements, a check fails': [/Your turn: fix [^|]{1,20}? requirement/, /Ask for changes to [^|]{1,20}? requirement/, 'the roles write another round'],
@@ -1203,4 +1172,135 @@ test('s19: the Goal is the request\'s first sentence, never the split reason', (
   assert.deepEqual(missing(small, [/first sentence of the request that started the feature/, /never the Planner's reason for the split/,
     /open requirement's full text is in its tooltip/]), []);
   assert.doesNotMatch(small, /Goal is the feature's stored goal/);
+});
+
+// Refiner reads the message after Send.
+test('Refiner reads after Send: a paragraph after Refiner says one call before the first step, its 10 s limit and gates, and when nothing is read', () => {
+  const paragraphs = smallParagraphs();
+  const refiner = paragraphs.findIndex((p) => p.startsWith('**Refiner.**'));
+  const at = paragraphs.findIndex((p) => p.startsWith('**Refiner reads after Send.**'));
+  assert.ok(at >= 0, 'a "**Refiner reads after Send.**" paragraph in the Small runs section');
+  assert.ok(refiner >= 0 && at > refiner, 'after **Refiner.**');
+  const text = flat(paragraphs[at]);
+  assert.deepEqual(missing(text, [/\bswitch\b/i, /\bone call\b/i, /before the first step/i, /\b10\b/, /cost limit/i, /\bmodel\b/i, /\brate\b/i,
+    /chat card/i, /\bnothing is read\b/i]), []);
+  assert.doesNotMatch(text, HOME_PATH);
+});
+
+// The switch counts as it was at Send.
+test('Refiner reads after Send: the paragraph says the switch counts as it was when the message was sent', () => {
+  const paragraph = smallParagraphs().find((p) => p.startsWith('**Refiner reads after Send.**'));
+  assert.ok(paragraph, 'a "**Refiner reads after Send.**" paragraph in the Small runs section');
+  assert.deepEqual(missing(flat(paragraph), [
+    'The switch counts as it was when the message was sent: a message sent with it off is never read, even if it is turned on before Start.',
+  ]), []);
+});
+
+// The Story drawn on the first step.
+test('Story on the card: a paragraph after Refiner reads after Send says the fold, its head and rows, Change, Remove and Fill in again, the 520px rule, the title and the once-only sentence', () => {
+  const paragraphs = smallParagraphs();
+  const reads = paragraphs.findIndex((p) => p.startsWith('**Refiner reads after Send.**'));
+  const at = paragraphs.findIndex((p) => p.startsWith('**Story on the card.**'));
+  assert.ok(at >= 0, 'a "**Story on the card.**" paragraph in the Small runs section');
+  assert.ok(reads >= 0 && at > reads, 'after **Refiner reads after Send.**');
+  const text = flat(paragraphs[at]);
+  assert.deepEqual(missing(text, [/\bfold\b/i, 'Story · ', /\brows?\b/i, /\b520\b/, /\bChange\b/, /\bRemove\b/,
+    /Fill in again/, /\bEnter\b/, /\bEscape\b/, /check the story and start/i, /\bonce\b|\bfirst\b/i, /\bswitch\b/i]), []);
+  assert.doesNotMatch(text, /do nothing yet|a later step makes them act/i, 'the buttons act now');
+  assert.doesNotMatch(text, HOME_PATH);
+});
+
+// While Refiner reads: Worca is working, Skip, and nothing ever blocks.
+test('While Refiner reads: a paragraph after Story on the card says the working state, Skip and the switch, the line and the late result', () => {
+  const paragraphs = smallParagraphs();
+  const onCard = paragraphs.findIndex((p) => p.startsWith('**Story on the card.**'));
+  const at = paragraphs.findIndex((p) => p.startsWith('**While Refiner reads.**'));
+  assert.ok(at >= 0, 'a "**While Refiner reads.**" paragraph in the Small runs section');
+  assert.ok(onCard >= 0 && at > onCard, 'after **Story on the card.**');
+  const text = flat(paragraphs[at]);
+  assert.deepEqual(missing(text, ['Worca is working', 'Refiner reads your message · Worca sizes the feature', /\bSkip\b/, /\bswitch\b/i,
+    /this once/i, /next (?:message|send)/i, /\b10\b/, /fail/i, /no model/i, 'Story not ready · continue from your message.',
+    /\blate\b/i, /reload/i, /(?:another|second) tab/i, /\bopen\b/i, /changes nothing|nothing changes/i, /announc/i]), []);
+  assert.doesNotMatch(text, HOME_PATH);
+});
+
+// The feature is sized again in place after each edit.
+test('Sizing again: the Small runs section says each change, removal and Fill in again sizes again, a failure keeps the last size, and the sentence is a polite live region', () => {
+  const paragraphs = smallParagraphs();
+  const onCard = paragraphs.findIndex((p) => p.startsWith('**Story on the card.**'));
+  const at = paragraphs.findIndex((p) => p.includes('Sizing again…'));
+  assert.ok(at >= 0, 'a paragraph naming "Sizing again…" in the Small runs section');
+  assert.ok(onCard >= 0 && at > onCard, 'after **Story on the card.**');
+  const text = flat(paragraphs[at]);
+  assert.deepEqual(missing(text, [/\bchange\b/i, /\bremov/i, /Fill in again/, /\bfail/i, /\blast size\b|\bkeeps?\b/i, /\bEffort\b/,
+    /\bpolite\b/i, /screen reader/i]), []);
+  assert.doesNotMatch(text, HOME_PATH);
+});
+
+// Start with a changed field open saves the change and starts in one press.
+test('R-po-5: the Story on the card paragraph says Start with a changed field open saves that change and starts in the same press', () => {
+  const part = smallParagraphs().find((p) => p.startsWith('**Story on the card.**')) || '';
+  assert.deepEqual(missing(flat(part), ['saves that change and starts in the same press']), []);
+});
+
+// The story reaches the roles at Start requirements.
+test('The story reaches the roles: a paragraph after Quiet composer says the story reaches the roles, gives the receipt words, names the Decisions Story row and the size at Start', () => {
+  const paragraphs = smallParagraphs();
+  const quiet = paragraphs.findIndex((p) => p.startsWith('**Quiet composer.**'));
+  const at = paragraphs.findIndex((p) => p.startsWith('**The story reaches the roles.**'));
+  assert.ok(at >= 0, 'a "**The story reaches the roles.**" paragraph in the Small runs section');
+  assert.ok(quiet >= 0 && at > quiet, 'after **Quiet composer.**');
+  const text = flat(paragraphs[at]);
+  assert.deepEqual(missing(text, ['Start requirements', /\bRefiner\b/, /\bauthor|\bby (?:Refiner|you|the person)\b/i, /open points?/i,
+    /\bquoted\b/i, /\bdata\b/i, /\bask/i, /\bsmall\b/i, /\bplanner\b/i, /\bclarify\b/i,
+    'Story: ', /\bparts\b/i, /changed by you/i, /left out|leaves? out|\bzero\b|\bonly\b/i, /\bDecisions\b/, /\bStory\b[^.]*\brow\b|\brow\b[^.]*\bStory\b/i,
+    /\bsize\b/i, /\bStart\b/, /\bmessage\b/i, /ordinary/i, /\bstory\b/i]), []);
+  assert.doesNotMatch(text, HOME_PATH);
+});
+
+// The story's counts on the feature's card: its Effort row is where a person reads them after Start.
+test('R-po-6: the Small runs section says that once Start hands the story over, the feature card\'s Effort row reads the Effort line and the counts', () => {
+  assert.deepEqual(missing(slices['shape-it-first.md'], [
+    /feature(?:'s)? card[^.]{0,80}Effort row|Effort row[^.]{0,80}feature(?:'s)? card/i,
+    'Effort: … · Story: 3 parts, 1 changed by you, 1 open',
+  ]), []);
+});
+
+// ── Slice 11 of the small-runs story (R-rel-3, D15, D16): the docs say the Verifier lines, and name Refiner ─────────
+const WHY_RUNS = 'All runs are done, so the result is checked against the requirements.';
+
+test('R-rel-3: shape-it-first says why the Verifier runs and where: the checking detail, or the first line of an open stop', () => {
+  assert.equal(VERIFIER.VERIFIER_WHY, WHY_RUNS);
+  const parts = smallParagraphs().flatMap((p) => p.split(/\n(?=- )/)).map(flat);
+  const part = parts.find((p) => p.includes(WHY_RUNS)) || '';
+  assert.ok(part, 'a paragraph quoting the sentence');
+  assert.deepEqual(missing(part, [/\bdetail\b/i, /first line/i, /\bstop(?:ped|s)?\b/i, /\bonce\b/i]), []);
+});
+
+test('R-rel-3: shape-it-first describes a fix run\'s cause: technical, plain, a note, none for a change run, the tooltip in the Runs list', () => {
+  const small = slices['shape-it-first.md'];
+  assert.deepEqual(missing(small, ["fix from the Verifier's round", /fix from the Verifier's round \d+ · R-[a-z]+-\d+/, /\bplain\b/i,
+    /round \d+ · note \d+/, /change runs?[^.]*\bno(?:ne)?\b|\bno(?:ne)?\b[^.]*change runs?/i, /tooltip/i]), []);
+});
+
+test('R-rel-3: shape-it-first says what happened to a finished round\'s gaps, and that its shield is grey while green is for no gaps', () => {
+  const small = slices['shape-it-first.md'];
+  assert.deepEqual(missing(small, ['fixed by run', 'shipped with a reason', '2 gaps · 1 fixed by run 22, 1 shipped with a reason',
+    /gr[ae]y shield|shield[^.]*\bgr[ae]y\b/i, /green[^.]*\bno gaps\b|\bno gaps\b[^.]*green/i, /\bfinished\b/]), []);
+});
+
+test('R-rel-3 example: the shape doc names Refiner, not Guide, and keeps the quiet composer, the story, the first step\'s order and the one bar', () => {
+  const small = slices['shape-it-first.md'];
+  assert.deepEqual(missing(small, [WHY_RUNS, '**Refiner.**', '**Quiet composer.**', 'Story · ', /Then[^.]*Start requirements|Start requirements/,
+    /runs done" bar|\bone bar\b/i, "fix from the Verifier's round"]), []);
+  // "guide" stays only as a code name (`guide`, GUIDE_*); a person reads Refiner.
+  assert.doesNotMatch(read('shape-it-first.md'), /\bGuide\b/);
+});
+
+test('R-rel-2 (D15): design-system.md reads a finished round with gaps grey on a feature started with the flag, and names the cause\'s class', () => {
+  const mark = designPart('Verifier mark (checked)');
+  assert.deepEqual(missing(mark, [/done"\]`[^|]*\|[^|]*no gaps/i, /done"\]`[^|]*\|[^|]*without the flag/i,
+    /other"\]`[^|]*\|[^|]*with gaps[^|]*with the flag/i, /other"\]`[^|]*\|[^|]*no record/i]), []);
+  assert.match(mark, /\| [^|]+ \| `\.run-member-cause` \| [^|]+ \|/, 'a table row for .run-member-cause');
+  assert.doesNotMatch(mark, /a gaps round, a finished check whose gaps were answered, reads done,/, 'the old line is gone');
 });

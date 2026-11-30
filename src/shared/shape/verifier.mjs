@@ -373,10 +373,44 @@ function checkRowWord(state, gaps) {
 }
 const roundText = (round) => (Number.isInteger(round) && round > 0 ? String(round) : '1');
 
-/** A check row's words: `{title: 'Verifier · round 2', word: '1 gap', text: 'Verifier · round 2 · 1 gap'}`. */
-export function checkRowWords({ round, state, gaps } = {}) {
+const runList = (runs) => (runs.length === 1 ? `run ${runs[0].run}` : `runs ${joinNames(runs.map((r) => String(r.run)))}`);
+const allDone = (runs) => runs.every((r) => r && r.done === true);
+/** One kind of answer in a finished round's outcome, one entry per gap: each run is named once, the gaps are counted.
+ *  `counted` (two or more kinds): `1 fixed by run 22`, `run 23 changes 2`; alone: `fixed by run 22`, `run 22 fixes it`,
+ *  `run 23 changes them`, `runs 22 and 23 fix them`. */
+function runsPart(runs, counted, { done, one, many }) {
+  const n = runs.length;
+  const named = runs.filter((r, k) => runs.findIndex((o) => o.run === r.run) === k);
+  if (allDone(runs)) return `${counted ? `${n} ` : ''}${done} by ${runList(named)}`;
+  const verb = named.length === 1 ? one : many;
+  return `${runList(named)} ${verb} ${counted ? n : n === 1 ? 'it' : 'them'}`;
+}
+/** Slice 11 (D11): what happened to a finished round's gaps, in order fixed, changed, shipped; '' when nothing is on record. */
+function outcomeParts(outcome) {
+  const o = outcome && typeof outcome === 'object' ? outcome : {};
+  const fixed = Array.isArray(o.fixed) ? o.fixed : [];
+  const changed = Array.isArray(o.changed) ? o.changed : [];
+  const shipped = Number.isInteger(o.shipped) && o.shipped > 0 ? o.shipped : 0;
+  const counted = [fixed.length > 0, changed.length > 0, shipped > 0].filter(Boolean).length > 1;
+  const shipWord = o.reason === false ? 'shipped' : 'shipped with a reason';
+  return [
+    fixed.length ? runsPart(fixed, counted, { done: 'fixed', one: 'fixes', many: 'fix' }) : '',
+    changed.length ? runsPart(changed, counted, { done: 'changed', one: 'changes', many: 'change' }) : '',
+    shipped ? `${counted ? `${shipped} ` : ''}${shipWord}` : '',
+  ].filter(Boolean).join(', ');
+}
+
+/** A check row's words: `{title: 'Verifier · round 2', word: '1 gap', text: 'Verifier · round 2 · 1 gap'}`. Slice 11
+ *  (D11), with `smallRuns`: a round with no record reads `finished`, and a finished round with gaps (gaps, or passed once
+ *  shipped) reads its count and its outcome, `2 gaps · 1 fixed by run 22, 1 shipped with a reason`, never `passed`. */
+export function checkRowWords({ round, state, gaps, outcome, record } = {}, { smallRuns = false } = {}) {
   const title = `Verifier · round ${roundText(round)}`;
-  const word = checkRowWord(state, gaps);
+  let word = checkRowWord(state, gaps);
+  if (smallRuns && record === false) word = 'finished';
+  else if (smallRuns && (state === 'passed' || state === 'gaps') && gapCountOf(gaps) !== null) {
+    const parts = outcome ? outcomeParts(outcome) : '';
+    word = `${plural(gaps, 'gap')}${parts ? ` · ${parts}` : ''}`;
+  }
   return { title, word, text: `${title} · ${word}` };
 }
 
@@ -411,20 +445,42 @@ export function checkRowDot(state, gaps) {
 /** Slice 14 (R-ux-4): the Verifier mark's tones (ui/public/shape/verifier-mark.mjs paints them). */
 export const VERIFIER_MARK_TONES = Object.freeze(['done', 'checking', 'waiting', 'failed', 'other']);
 const MARK_TONE = Object.freeze({ passed: 'done', gaps: 'done', verifying: 'checking', asking: 'waiting', failed: 'failed' });
-/** A check row state's mark tone. A finished round with gaps reads done; paused, stopped and anything unknown are other. */
-export function verifierMarkTone(state) {
+/** A check row state's mark tone. A finished round with gaps reads done, or other (grey) with `smallRuns` (slice 11, D1);
+ *  paused, stopped and anything unknown are other. */
+export function verifierMarkTone(state, { smallRuns = false } = {}) {
+  if (smallRuns && state === 'gaps') return 'other';
   return Object.hasOwn(MARK_TONE, state) ? MARK_TONE[state] : 'other';
+}
+
+/** Slice 11 (D2): a check row's tone. With `smallRuns` a shipped round (passed with gaps) and a round with no record kept
+ *  read as a finished round with gaps; everything else is verifierMarkTone. */
+export function checkRowTone({ state, gaps, record } = {}, { smallRuns = false } = {}) {
+  const s = smallRuns && state === 'passed' && (gapCountOf(gaps) !== null || record === false) ? 'gaps' : state;
+  return verifierMarkTone(s, { smallRuns });
+}
+
+/** Slice 11 (D12): why the Verifier runs, one sentence in both wordings. */
+export const VERIFIER_WHY = 'All runs are done, so the result is checked against the requirements.';
+
+/** Slice 11 (D7): a fix run's cause (`{round, id}` or `{round, note}`) as its row's suffix; null when missing or malformed.
+ *  The plain wording leaves the requirement id out; a note is named by its number in both. */
+export function fixCauseText(cause, { plain = false } = {}) {
+  if (!cause || typeof cause !== 'object' || !Number.isInteger(cause.round) || cause.round < 1) return null;
+  const head = `fix from the Verifier's round ${cause.round}`;
+  if (typeof cause.id === 'string' && cause.id) return plain ? head : `${head} · ${cause.id}`;
+  if (Number.isInteger(cause.note) && cause.note > 0) return `${head} · note ${cause.note}`;
+  return null;
 }
 
 const RUN_ROW_WORD = Object.freeze({ verifying: 'checking', asking: 'waiting for you', paused: 'paused', failed: 'failed', stopped: 'stopped' });
 /** The run-list Verifier row from featureView's `verify` (`{state, word, tone}`), or null when the Verifier is not
  *  checking, waiting, paused or halted. A halted check splits by its run's status, as checkRowState does. */
-export function verifierRunRowOf(verify, { runStatus = null } = {}) {
+export function verifierRunRowOf(verify, { runStatus = null, smallRuns = false } = {}) {
   const v = verify && verify.state;
   let state = null;
   if (v === 'verifying' || v === 'asking' || v === 'paused') state = v;
   else if (v === 'halted') state = runStatus === 'failed' || runStatus === 'error' ? 'failed' : 'stopped';
-  return state ? { state, word: RUN_ROW_WORD[state], tone: verifierMarkTone(state) } : null;
+  return state ? { state, word: RUN_ROW_WORD[state], tone: verifierMarkTone(state, { smallRuns }) } : null;
 }
 
 /** A Verifier run's stored title: it starts with `Verifier`, so the run reads as one wherever it shows alone. */

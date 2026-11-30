@@ -403,6 +403,19 @@ test('D7 Verifier stopped: title, body, main and Then in both wordings, no other
   }
 });
 
+test('H1: the Verifier stopped stop says why the Verifier runs once, before its body, in both wordings', () => {
+  const WHY = 'All runs are done, so the result is checked against the requirements.';
+  for (const wording of ['technical', 'plain']) {
+    const t = mountActions(controlsOf(VERIFY_VIEW()), { deps: { plain: wording === 'plain' } });
+    assert.equal(times(t.host, WHY), 1, `${wording}: once`);
+    assert.deepEqual(t.$$('.stopa-block .shape-feature-held-why').map((e) => [e.tagName, e.textContent]),
+      [['SPAN', WHY], ['SPAN', VERIFY_BODY]], `${wording}: the first line, then the body`);
+    assert.ok(precedes(t.$('.stopa-block .ask-mcard-title'), t.$('.stopa-block .shape-feature-held-why')), `${wording}: under the title`);
+  }
+  // Only the Verifier's stop says it: a held run and a failed run keep their own lines.
+  for (const view of [HELD_VIEW(), FAILED_VIEW()]) assert.equal(times(mountActions(controlsOf(view)).host, WHY), 0);
+});
+
 test('D7 Verifier stopped: Re-plan the rest stays where it is, and a refused resume says why under the stop', async () => {
   const c = controlsOf(VERIFY_VIEW({ open: true }));
   const t = mountActions(c, { reply: { ok: false, error: 'the check is still locked' } });

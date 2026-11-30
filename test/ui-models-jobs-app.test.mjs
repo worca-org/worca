@@ -532,7 +532,7 @@ test('14b: Guide sits under Helper jobs only while shaperSmallRuns is on, with i
   await settle();
   try {
     assert.ok(jobRow(doc, id), 'flag on: the tab repaints with the row');
-    assert.equal(jobRow(doc, id).querySelector('.mdl-job-name').textContent, 'Guide');
+    assert.equal(jobRow(doc, id).querySelector('.mdl-job-name').textContent, 'Refiner');
     assert.equal(rowText(doc, id), 'The default model', 'it follows Quick jobs: no per-job built-in');
     assert.equal(rowEffort(doc, id), '', 'it inherits the model only');
     press(window, jobRow(doc, id).querySelector('.mdl-pick'));

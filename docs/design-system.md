@@ -428,10 +428,11 @@ with Show all takes Show order's place, each row reads the role's ids and one wo
 stops stay. Pressing it again or Show all restores the table; another role switches in one step. A role with 0 runs shows
 the line alone ("Compliance · 0 runs") and no table. The filter is page state, never in the address. The Verifier row stays out of a narrowed table, and Show all brings it back.
 
-Rules: a row-first grid of 2 columns, 1 when the card is 520px or narrower; rows divided by one `--line` (none above the
+Rules: a row-first grid of 2 columns, 1 when the card is 648px or narrower; rows divided by one `--line` (none above the
 first row of a column, none on the pressed row); each role is the shared Row button (`.row-btn`: transparent, `--hover`
-on hover, its corner and focus ring), `--field` when pressed, where its badge takes `--panel`; the name is cut with "…",
-the badge and the count never wrap. No new colour,
+on hover, its corner and focus ring), `--field` when pressed, where its badge takes `--panel`; the name is a fixed
+`--ov-role-name` column, so the badges of a column share one left edge, and is cut with "…"; the badge never shrinks or
+wraps; in two columns only the count may be cut with "…", its title keeping it in full. No new colour,
 no motion, no theme rule. Keyboard: each role is a button (Tab, Enter or Space); Show all moves the focus to the role it
 cleared. Screen readers: each button reads "Design, building, 1 of 3 requirements built" with `aria-pressed`; the narrowed
 line is a polite live region that announces each narrowing, the 0 runs line too; clearing announces nothing, and the
@@ -439,11 +440,11 @@ pressed state and the focus carry it.
 
 | Part | Class | Means |
 |---|---|---|
-| grid | `.ov-roles` | the roles, 2 columns, 1 on a card 520px or narrower |
+| grid | `.ov-roles` | the roles, 2 columns, 1 on a card 648px or narrower (a 598px content width) |
 | role | `.ov-role` | one role button (with `.row-btn`), `aria-pressed`, named in full |
-| name | `.ov-role-name` | the role's name, cut with "…" |
+| name | `.ov-role-name` | the role's name, a fixed `--ov-role-name` column (6.4em) that never shrinks, cut with "…" |
 | badge | `.badge` | the one neutral chip; no badge rule of its own |
-| count | `.ov-role-count` | "{b} of {m}" at the right |
+| count | `.ov-role-count` | "{b} of {m}" at the right, the only part that shrinks (cut with "…", full text in its title) |
 | narrowed host | `.gpage-narrow` | right before the runs table; no box until `.is-on` (a `--field` band) |
 | narrowed line | `.gpage-narrow-line` | the polite live region: "Design · 2 runs", empty when nothing is narrowed |
 | show all | `.gpage-narrow-all` | the quiet `btn btn-sm btn-quiet` that clears the filter, only while narrowed |
@@ -551,8 +552,10 @@ paused or is stopped (or failed), never for gaps, clean or accepted, never in a 
 counted in the runs done.
 The state is never told by colour alone: the row's word always names it (`checking`, `waiting for you`, `paused`,
 `failed`, `stopped`; on the Runs list `1 gap`, `passed`). The mark is `aria-hidden` unless the word lacks the state (a
-Runs list round that says only `1 gap` while it waits is `role=img`, named "Needs you"); a gaps round, a finished check
-whose gaps were answered, reads done, so its mark is hidden and its word keeps plain ink. In the Runs list's select mode
+Runs list round that says only `1 gap` while it waits is `role=img`, named "Needs you"); a finished round with gaps
+reads grey on a feature started with the flag (`checkRowTone`, also once its gaps were shipped), and its word says what
+happened to them (`2 gaps · 1 fixed by run 22, 1 shipped with a reason`), so its mark is hidden and its word keeps plain
+ink. A green shield sits only beside `passed`. In the Runs list's select mode
 the mark stays visible, and the check row itself is not selectable. At 360px the mark keeps the dot's grid cell and
 nothing scrolls sideways.
 Tokens: the status dot's own `--green`, `--peach`, `--amber`, `--red` (the failed dot) and grey `--ink-3`, which are
@@ -562,11 +565,12 @@ ground: the check row has no background of its own.
 | Part | Class | Means |
 |---|---|---|
 | mark | `.vmark` | the shield in the mark column, a 16px box on the dot's cell and centre |
-| done | `.vmark[data-tone="done"]` | `--green`: the Verifier run finished, passed or gaps (a gaps round's word still says `1 gap`) |
+| done | `.vmark[data-tone="done"]` | `--green`: passed with no gaps, or a finished round with gaps on a feature started without the flag (its word still says `1 gap`) |
 | checking | `.vmark[data-tone="checking"]` | `--peach`: the Verifier checks, static |
 | waiting | `.vmark[data-tone="waiting"]` | `--amber`: the round whose gaps wait for an answer |
 | failed | `.vmark[data-tone="failed"]` | `--red`: the Verifier run itself failed |
-| other | `.vmark[data-tone="other"]` | `--ink-3`: paused or stopped; a paused Verifier is stopped until resumed |
+| other | `.vmark[data-tone="other"]` | `--ink-3`: paused or stopped (a paused Verifier is stopped until resumed); a finished round with gaps, or with no record kept (`finished`), on a feature started with the flag |
+| cause | `.run-member-cause` | a fix run's cause after its title (`fixCause`), `--ink-2` at `--fs-meta`, one line cut with an ellipsis, its full text as its tooltip |
 
 ### Gap question
 The Verifier's question when a round finds gaps: one question per gap, before any run is added. The module is
@@ -784,36 +788,14 @@ opacity 0.
 The lead row above the field holds the intent pin; with the Shaper pinned (and the `shaperSmallRuns` flag on) the role picker sits
 right after it: a `btn btn-sm btn-quiet` with the role's 14px icon, its name and a 12px `chevron-down`, opening the
 app menu. When the lead row would wrap, it folds to its icon and arrow (`.is-folded`); its name stays in `aria-label` and `title`.
-After the role picker sits the Guide switch (the app's switch, `.ask-guide-sw`, labelled "Guide"; its tooltip names the
-Guide model). The picker folds whenever the switch would sit on a second line, so pin, picker and switch share one line.
-Between the field and the bar sits one Guide line (`.ask-guide`, its words in `.ask-guide-t`): 32px plus its 1px
-`--line` divider (40px plus the divider on a coarse pointer), `--fs-meta` in `--ink-2`. It never wraps; its words end
-in an ellipsis. Its title reads "Sending works as it is." The first time, while the prompt is empty, it reads "New: Guide
-checks your idea for gaps before you send. Switch it off any time."; otherwise it is empty and keeps its height. With
-Guide switched off there is no line at all.
-While the first check runs the line reads "Checking your prompt…". A result is the app's fold
-(`button.btn.plan-fold.ask-guide-fold`, built with `fold()`, shut by default): a bold `--ink` head (`.ask-guide-head`,
-"Prompt 2/5"), the rest (`.ask-guide-rest`, " · 3 gaps" or the size words "Large: several runs" or "Medium: a few runs") and a 12px `chevron-down` that turns on
-`aria-expanded="true"` with no transition. Small with no gap is plain words (`.ask-guide-sum`, "Clear enough · Small:
-one run"). A re-check adds a quiet `.ask-guide-q` "checking…" after it. On a narrow line the size words give way first:
-only `.ask-guide-rest` ends in an ellipsis; the head, the chevron and "checking…" never shrink.
-A failed check is the words and one action, a `.btn.btn-sm.btn-quiet` (`.ask-guide-act`), with no icon and no red or
-amber: "Guide is not answering right now." with "Try again", or "Guide has no model to run on." with "Open Models". The
-sentence shrinks first and carries its own title, so a cut one can still be read.
-The Guide rows pattern: the fold opens `.ask-guide-rows.srows`, a sibling right under the line (never inside it, so the
-line keeps its height), holding one `.plan-checks` of rows built by `buildCheckRows`. A gap has `checkMark('wait')`
-(the grey ring) with `role="img"` named `open`, never a cross; a covered check has the tick in `--ink-2` with
-`role="img"` named `covered`, and its label only. The model's question is the row's detail, as text. A gap ends in a
-`btn btn-sm btn-quiet` "Add" named from its label (`Add: who is it for`). Add puts `.ask-guide-ans` in its place: an
-`.input.input-sm` ("Your answer", named by the question) and a `btn btn-sm` "Add". The row then wraps, so the field sits
-under its label; on a narrow line the question also wraps under its label.
-Write it out, Stop and Undo are the line's three `.ask-guide-do` buttons, each a `btn btn-sm btn-quiet` with no icon,
-at the line's right end after the flexible `.ask-guide-sp` spacer; they never shrink. "Write it out" follows a result
-with a gap open (and "checking…"); "Writing it out…" in `.ask-guide-t` takes "Stop"; the written words take "Undo":
-`.ask-guide-sum` holding the bold `.ask-guide-head` "Guide filled 4 gaps", a `.ask-guide-mid` " · check them" that never
-shrinks, and `.ask-guide-rest` with the size words, which give way first: the written run (`.ask-guide-filled`) wraps
-inside one line's height, so words that do not fit leave whole and are never cut. A failed write takes the failure
-pattern above, in the same line. The rows leave while writing and written out, and the line keeps its height. "(suggested)" is plain text in the field, never a chip.
+The Refiner switch (the app's switch, `.ask-guide-sw`, labelled "Refiner") sits in the compact bar right before the
+model picker (`[data-ask-model-btn]`), at every level. It is `flex:none`, so it never folds out of the bar; the fit
+tiers make room around it. Its label is `--fs-meta`, its height the small button's 28px (40px on a coarse pointer). Its
+tip uses the bar's `data-tip` rule on an `aria-hidden` `.ask-guide-sw-tip` span inside the switch, never on the label
+(generated content there would join the switch's name). The span is static, so the tip is placed against the bar from
+its left edge, wraps (`white-space:normal`, at most `min(320px, 100%)`) and shows on hover or keyboard focus within the
+switch. The switch's input carries the same sentence as `aria-description`. Between the field and the bar there is
+nothing: the composer says nothing from Refiner before Send.
 #### Lock tip
 A locked small-runs **Create N PRs** says why in `.rd-tip` (`role="tooltip"`, named by the button's
 `aria-describedby`), never a native `title`, which opens over the status line. It has the Composer bar tip's look

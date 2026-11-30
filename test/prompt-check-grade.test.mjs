@@ -14,7 +14,7 @@ const { GUIDE_CHECK_LABELS, GUIDE_DEFAULT_QUESTIONS } = await import('../src/sha
 const {
   GUIDE_CHECK_TIMEOUT_MS, GUIDE_CHECK_MAX_INFLIGHT, GUIDE_RATE_PER_MIN, GUIDE_CALL_OPTS, PROMPT_DELIMITERS, quotePromptText,
   guideCheckPrompt, parseCheckReply, mockCheck, guideRunner, claimGuideCheck, releaseGuideCheck, _setGuideCheckForTest,
-  checkPrompt, allowGuideCall,
+  checkPrompt, allowGuideCall, runGuideCall,
 } = await import('../src/core/prompt-check/grade.mjs');
 
 const IDS = ['who', 'what', 'trigger', 'limits', 'done'];
@@ -296,4 +296,21 @@ test('the rate: 30 calls a minute per person, counted apart per person, refilled
   assert.equal(allowGuideCall('first'), false);
   _setGuideCheckForTest({ ratePerMin: 2, now: () => clock });
   assert.deepEqual([allowGuideCall('first'), allowGuideCall('first'), allowGuideCall('first')], [true, true, false], 'the seam sets the rate and starts afresh');
+});
+
+// Refiner's story read shares runGuideCall: a runner for one call, and a mock for a mock run on a server without WORCA_MOCK.
+test('R-arch-8: runGuideCall takes `run` for one call and `forceMock` for `mock` without WORCA_MOCK; a test runner still wins over the mock', async (t) => {
+  await withMockEnv(undefined, async () => {
+    const mock = async () => ({ text: 'from the mock' });
+    assert.equal(guideRunner(mock), runClaude, 'without forceMock, as before');
+    assert.equal(guideRunner(mock, { forceMock: true }), mock);
+    const asked = { systemPrompt: 's', prompt: 'p' };
+    assert.deepEqual(await runGuideCall(asked, { model: MODEL, mock, forceMock: true }), { ok: true, reply: 'from the mock' });
+    const seam = async () => ({ text: 'from the test runner' });
+    withRunner(t, seam);
+    assert.equal(guideRunner(mock, { forceMock: true }), seam);
+    const own = async () => ({ text: 'from this call' });
+    assert.deepEqual(await runGuideCall(asked, { model: MODEL, run: own, mock, forceMock: true }), { ok: true, reply: 'from this call' });
+    assert.deepEqual(await runGuideCall(asked, { model: MODEL }), { ok: true, reply: 'from the test runner' });
+  });
 });

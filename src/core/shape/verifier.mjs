@@ -301,7 +301,7 @@ export function recordVerifyResult(featureId, round, { result, headSha = null, d
         const gapOf = new Map(open.map((g) => [g.id, g]));
         const fixes = d.answers.filter((a) => a.answer === 'fix').map(({ id }) => {
           const g = gapOf.get(id);
-          return { ownerIndex: owner.get(id) ?? null, title: g.title, goal: gapGoal(g, texts.get(id)), ids: [id] };
+          return { ownerIndex: owner.get(id) ?? null, title: g.title, goal: gapGoal(g, texts.get(id)), ids: [id], cause: { round, id } };
         });
         const changes = d.answers.filter((a) => a.answer === 'change').map((a) => ({ id: a.id, from: a.from, to: a.text }));
         const slices0 = f0.outline.slices || [];
@@ -474,7 +474,8 @@ export function addNoteFixRuns(featureId, { checkAt, notes, by = null, now = Dat
     const slices0 = f0.outline.slices || [];
     const dependsOn = slices0.length ? [slices0.at(-1).id] : [];
     // The note is untrusted: it stays inside the goal's fence, and the title is a fixed sentence.
-    const appendFor = pending.map((n) => ({ ownerIndex: null, title: `Fix the Verifier's note ${position(n.id)}`, goal: noteGoal(n.text), ids: [], dependsOn }));
+    const appendFor = pending.map((n) => ({ ownerIndex: null, title: `Fix the Verifier's note ${position(n.id)}`, goal: noteGoal(n.text), ids: [], dependsOn,
+      ...(Number.isInteger(c.round) && c.round > 0 ? { cause: { round: c.round, note: position(n.id) } } : {}) }));
     const appended = changeAgreedRequirementsIn(f0.id, { changes: [], appendFor, by, now }).added;
     const added = pending.map((n, k) => ({ note: n.id, index: appended[k].index, ticketId: appended[k].ticketId }));
     if (afterAppend) afterAppend(added);
@@ -613,17 +614,91 @@ function checkRowState(c, status, l) {
   return { state, gaps };
 }
 
+const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const posInt = (n) => Number.isInteger(n) && n > 0;
+/** A stored cause as it is kept: `{round, id}` or `{round, note}`; anything else is not one. */
+function validCause(c) {
+  if (!isObj(c) || !posInt(c.round)) return null;
+  if (typeof c.id === 'string' && c.id) return { round: c.round, id: c.id };
+  return posInt(c.note) ? { round: c.round, note: c.note } : null;
+}
+
+/** One check's cause for run `index`: undefined when the check does not name the run, null when it names it as a change. */
+function causeInCheck(c, index) {
+  if (!isObj(c) || !posInt(c.round)) return undefined;
+  const runOf = isObj(c.gapRunOf) ? c.gapRunOf : {};
+  if (Array.isArray(c.answers)) {
+    for (const a of c.answers) {
+      if (!isObj(a) || typeof a.id !== 'string' || !Object.hasOwn(runOf, a.id) || runOf[a.id] !== index) continue;
+      if (a.answer === 'fix') return { round: c.round, id: a.id };
+      if (a.answer === 'change') return null;
+    }
+  } else if (Array.isArray(c.gapRuns)) {
+    const k = c.gapRuns.indexOf(index);
+    const gap = k >= 0 && isObj(c.result) && Array.isArray(c.result.gaps) ? c.result.gaps[k] : null;
+    if (isObj(gap) && typeof gap.id === 'string' && gap.id) return { round: c.round, id: gap.id };
+  }
+  if (isObj(c.noteAnswers)) {
+    // Numbered as addNoteFixRuns numbers them: among the notes that carry an id.
+    const notes = isObj(c.result) && Array.isArray(c.result.findings) ? c.result.findings.filter((n) => isObj(n) && n.id) : [];
+    for (const [note, a] of Object.entries(c.noteAnswers)) {
+      if (!isObj(a) || a.answer !== 'fix' || a.run !== index) continue;
+      const at = notes.findIndex((n) => n.id === note);
+      if (at >= 0) return { round: c.round, note: at + 1 };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Slice 11 (D5): why run `index` (1-based) of a feature was added, from its own outline: the slice's stored `cause` when
+ * valid, else derived from the stored checks, first match wins: a change run (outline.changes[].added) has none; a gap
+ * answered `fix` whose gapRunOf names the run gives `{round, id}` (`change` gives none); an older check with no answers
+ * pairs gapRuns with its gaps by position; a note's fix run gives `{round, note}` (its 1-based position). Else null.
+ * Never throws.
+ */
+export function fixCauseOf(outline, index) {
+  if (!isObj(outline) || !posInt(index)) return null;
+  const slice = Array.isArray(outline.slices) ? outline.slices[index - 1] : null;
+  const stored = isObj(slice) ? validCause(slice.cause) : null;
+  if (stored) return stored;
+  if (Array.isArray(outline.changes) && outline.changes.some((e) => isObj(e) && e.added === index)) return null;
+  for (const c of checksOf(outline)) {
+    const cause = causeInCheck(c, index);
+    if (cause !== undefined) return cause;
+  }
+  return null;
+}
+
+/** Slice 11 (D10): what happened to a finished round's gaps, from its stored check: fixed and changed runs (`done` asked
+ *  of `doneRun`), shipped gaps and whether a reason is on record. An older `another` check fixed every gap (gapRuns), an
+ *  older `continue` shipped them all with no reason. */
+function outcomeOf(c, gaps, doneRun) {
+  const runs = (ids) => ids.filter(posInt).map((run) => ({ run, done: doneRun(run) === true }));
+  if (Array.isArray(c.answers)) {
+    const runOf = isObj(c.gapRunOf) ? c.gapRunOf : {};
+    const of = (v) => runs(c.answers.filter((a) => isObj(a) && a.answer === v && typeof a.id === 'string').map((a) => runOf[a.id]));
+    return { fixed: of('fix'), changed: of('change'), shipped: Array.isArray(c.shipped) ? c.shipped.length : 0, reason: true };
+  }
+  if (c.state === 'accepted') return { fixed: [], changed: [], shipped: gaps, reason: false };
+  return { fixed: runs(Array.isArray(c.gapRuns) ? c.gapRuns : []), changed: [], shipped: 0, reason: false };
+}
+
 /**
  * Slice 11 (D3, D4): the Verifier rounds of a feature as its group's check rows. `priced` is the group's
  * `cost.checks` ({ [pipelineId]: {round, at, status} }, run-groups.mjs groupCost), so a listed round is always a priced
  * one. Each pipeline is matched to its stored check (pipelineOfCheck) in the outline of the feature or of a feature it
  * `replaces`, each parsed once; `live` is the server's runs overlay by pipeline id. DB reads only; a malformed outline
  * reads as no stored check. → [{round, pipelineId, at, state, gaps}] (state one of CHECK_ROW_STATES), oldest `at` first.
+ * Slice 11 (D10, D2b): a finished round with gaps (gaps or passed, count above 0) of the feature's own outline adds
+ * `outcome` (outcomeOf; `doneRun(index)` says whether a run is done). An older done round with no stored check (trimmed
+ * past VERIFY_CHECKS_MAX) and no live run reads `{state:'passed', gaps:null, record:false}`; the newest keeps verifying.
  */
-export function checkRowsOf(featureId, priced, { live = () => null } = {}) {
+export function checkRowsOf(featureId, priced, { live = () => null, doneRun = () => false } = {}) {
   const entries = Object.entries(priced && typeof priced === 'object' ? priced : {});
   if (!entries.length) return [];
   const byPipeline = new Map();
+  const own = new Set();
   const seen = new Set();
   for (let id = featureId ? String(featureId) : null; id && !seen.has(id);) {
     seen.add(id);
@@ -631,14 +706,19 @@ export function checkRowsOf(featureId, priced, { live = () => null } = {}) {
     if (!r) break;
     for (const c of checksOf(j(r.outline, {}))) {
       const pid = c && typeof c === 'object' ? pipelineOfCheck(c) : null;
-      if (pid && !byPipeline.has(pid)) byPipeline.set(pid, c);
+      if (pid && !byPipeline.has(pid)) { byPipeline.set(pid, c); if (seen.size === 1) own.add(pid); }
     }
     id = r.replaces ? String(r.replaces) : null;
   }
-  return entries.map(([pipelineId, p]) => {
-    const { state, gaps } = checkRowState(byPipeline.get(pipelineId) || null, p.status || null, live(pipelineId));
-    return { round: p.round, pipelineId, at: p.at, state, gaps };
-  }).sort((a, b) => String(a.at).localeCompare(String(b.at)) || a.round - b.round);
+  const rows = entries.map(([pipelineId, p]) => {
+    const c = byPipeline.get(pipelineId) || null;
+    const l = live(pipelineId);
+    const { state, gaps } = checkRowState(c, p.status || null, l);
+    const row = { round: p.round, pipelineId, at: p.at, state, gaps };
+    if ((state === 'gaps' || state === 'passed') && gaps > 0 && own.has(pipelineId)) row.outcome = outcomeOf(c, gaps, doneRun);
+    return { row, unrecorded: !c && !l && p.status === 'done' };
+  }).sort((a, b) => String(a.row.at).localeCompare(String(b.row.at)) || a.row.round - b.row.round);
+  return rows.map(({ row, unrecorded }, k) => (unrecorded && k < rows.length - 1 ? { ...row, state: 'passed', gaps: null, record: false } : row));
 }
 
 /** The rule holds for a marked feature while the flag is on. */

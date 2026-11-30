@@ -16,7 +16,7 @@ export function assertGuideWriteInput(body) {
   const gaps = body.gaps;
   const ok = Array.isArray(gaps) && gaps.length > 0 && new Set(gaps).size === gaps.length
     && gaps.every((g) => typeof g === 'string' && GUIDE_CHECK_IDS.includes(g));
-  if (!ok) throw refusal('GUIDE_BAD_GAPS', 400, 'Guide needs the gaps to fill.');
+  if (!ok) throw refusal('GUIDE_BAD_GAPS', 400, 'Refiner needs the gaps to fill.');
   return { text, role, gaps: GUIDE_CHECK_IDS.filter((id) => gaps.includes(id)) };
 }
 

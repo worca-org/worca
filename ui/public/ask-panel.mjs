@@ -1008,7 +1008,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     Promise.resolve()
       // Another send is out (the queue draining at the turn's end that a merge stopped): the words wait behind it.
       .then(() => (st.sending && el.input.value.trim()
-        ? enqueueDraft({ text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, ...takeVoiceFields() })
+        ? enqueueDraft({ text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, ...takeVoiceFields(), ...addonsSendFields() })
         : sendMessage()))
       .catch(() => false)                          // sendMessage can throw on a malformed response body
       .then((ok) => {
@@ -1035,7 +1035,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    */
   async function sendMessage(queued = null) {
     if (st.sending || st.destroyed) return false;
-    const draft = queued || { text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, requirements: [], ...takeVoiceFields() };
+    const draft = queued || { text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, requirements: [], ...takeVoiceFields(), ...addonsSendFields() };
     let text = draft.text;
     if (!text) return false;
     // Pinpoint (#669): the quote chip rides as a blockquote above the text — for an add-on's direction too.
@@ -1138,6 +1138,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         ...(extNow && typeof extNow.payload === 'function' ? (extNow.payload() || {}) : {}),
         // Flag off: no field at all (a queued item that waited past a flag flip drops it too).
         ...(requirementsOn() && draft.requirements && draft.requirements.length ? { requirements: draft.requirements } : {}),
+        // The Refiner switch as it was at Send (a queued item keeps it): only ever true, never false.
+        ...(draft.storySwitch === true ? { storySwitch: true } : {}),
       };
       const model = st.model;
       if (sendId) st.echo = { sendId, quoted, requirements: payload.requirements, cleared: false };
@@ -1409,7 +1411,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // Ask worca beside the page: the page it was typed on rides with it — the person may be elsewhere when it sends.
     const item = { key: `q${++queueSeq}`, text: draft.text, quote: draft.quote || null, files: draft.files.slice(), requirements: (draft.requirements || []).slice(), features: (draft.features || []).map((f) => ({ ...f })), page: draft.page || pageContext(),
       ...(draft.voice ? { voice: true } : {}), ...(draft.supersedes ? { supersedes: draft.supersedes } : {}),
-      ...(draft.voiceSendId ? { voiceSendId: draft.voiceSendId } : {}) };
+      ...(draft.voiceSendId ? { voiceSendId: draft.voiceSendId } : {}), ...(draft.storySwitch === true ? { storySwitch: true } : {}) };
     q.items.push(item);
     el.input.value = '';
     dropAttached(item.requirements);                 // the features travel with the queued text, like the input
@@ -8913,6 +8915,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     setPlaceholder: (text) => { st.basePlaceholder = typeof text === 'string' && text ? text : INPUT_PLACEHOLDER; updateSuggestion(); },
     focus: () => focusComposer(),
     announce: (text) => announce(text),
+    refit: () => { if (el.fitBar) el.fitBar(); },   // an add-on put a control in the bar or took one out
   };
   function mountAddons() {
     for (const addon of composerAddons()) {
@@ -8954,6 +8957,16 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       } catch (err) { console.warn(`[worca] composer add-on "${a.id}" transformSend failed`, err); }
     }
     return out;
+  }
+  /** CONTRACT §2 (sendFields): the fields an add-on adds to the draft as it is built at Send. Only the Refiner add-on
+   *  (id 'guide', GUIDE_ADDON_ID) is asked, and only `storySwitch: true` is kept; a missing or throwing hook is `{}`. */
+  function addonsSendFields() {
+    const a = st.addons.find((x) => x.id === 'guide');
+    if (!a || typeof a.handle.sendFields !== 'function') return {};
+    try {
+      const f = a.handle.sendFields();
+      return f && f.storySwitch === true ? { storySwitch: true } : {};
+    } catch (err) { console.warn(`[worca] composer add-on "${a.id}" sendFields failed`, err); return {}; }
   }
   function destroyAddons() {
     for (const a of st.addons.splice(0)) {

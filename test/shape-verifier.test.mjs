@@ -786,3 +786,163 @@ test('s17: one line per note, in note order, holding no note text', () => {
   assert.deepEqual(lines.map((e) => e.key), ['verify-0', 'verify-0-note-1', 'verify-0-note-2', 'verify-0-note-3', 'verify-0-note-4']);
   assert.equal(lines.some((e) => e.text.includes('<img') || e.text.includes('note text')), false);
 });
+
+// ── Slice 11 of the small-runs story (R-qa-3, R-rel-2): the shield tone, the fix run's cause, what happened to a
+// finished round's gaps, and why the Verifier runs. The new exports are read through `V`, so each test fails alone.
+const WHY = 'All runs are done, so the result is checked against the requirements.';
+const OPTIONS = [undefined, {}, { smallRuns: false }, { smallRuns: true }];
+
+test('R-qa-3 example: a finished round with gaps gets the grey shield tone on a feature started with the flag, and today\'s tone without it', () => {
+  assert.equal(V.verifierMarkTone('gaps'), 'done', 'today, without options');
+  assert.equal(V.verifierMarkTone('gaps', {}), 'done');
+  assert.equal(V.verifierMarkTone('gaps', { smallRuns: false }), 'done');
+  assert.equal(V.verifierMarkTone('gaps', { smallRuns: true }), 'other', 'grey with the flag');
+});
+
+test('R-qa-7: every other state, known or not, has the same tone with either option', () => {
+  const TONES = { passed: 'done', verifying: 'checking', asking: 'waiting', failed: 'failed', paused: 'other', stopped: 'other' };
+  assert.deepEqual([...Object.keys(TONES), 'gaps'].sort(), [...V.CHECK_ROW_STATES].sort(), 'the fixture covers every row state');
+  for (const [state, tone] of Object.entries(TONES)) {
+    for (const opts of OPTIONS) assert.equal(V.verifierMarkTone(state, opts), tone, `${state} ${JSON.stringify(opts)}`);
+  }
+  for (const state of [null, undefined, '', 'x', 'toString']) {
+    for (const opts of OPTIONS) assert.equal(V.verifierMarkTone(state, opts), 'other', `${String(state)} ${JSON.stringify(opts)}`);
+  }
+  assert.equal(V.verifierMarkTone('gaps', { smallRuns: true }), 'other', 'and only gaps changes');
+});
+
+test('R-arch-7 checkRowTone: a shipped round (passed with gaps) and a round with no record are grey with smallRuns; a clean round stays green', () => {
+  need('checkRowTone');
+  const both = (row) => [V.checkRowTone(row), V.checkRowTone(row, { smallRuns: false }), V.checkRowTone(row, { smallRuns: true })];
+  assert.deepEqual(both({ state: 'passed', gaps: 2 }), ['done', 'done', 'other'], 'shipped gaps');
+  assert.deepEqual(both({ state: 'passed', gaps: 1 }), ['done', 'done', 'other'], 'one shipped gap');
+  assert.deepEqual(both({ state: 'passed', gaps: 0 }), ['done', 'done', 'done'], 'no gaps');
+  assert.deepEqual(both({ state: 'passed', gaps: null }), ['done', 'done', 'done'], 'no count, record kept');
+  assert.deepEqual(both({ state: 'passed', gaps: null, record: false }), ['done', 'done', 'other'], 'no record kept');
+  assert.deepEqual(both({ state: 'gaps', gaps: 1 }), ['done', 'done', 'other']);
+  assert.deepEqual(both({ state: 'gaps', gaps: null }), ['done', 'done', 'other']);
+  for (const [state, tone] of [['verifying', 'checking'], ['asking', 'waiting'], ['failed', 'failed'], ['paused', 'other'], ['stopped', 'other']]) {
+    for (const gaps of [null, 2]) assert.deepEqual(both({ state, gaps }), [tone, tone, tone], `${state} ${gaps}`);
+  }
+});
+
+test('R-arch-7 verifierRunRowOf takes smallRuns: the run-list Verifier row\'s tones are the same as without it', () => {
+  const of = (state, opts) => V.verifierRunRowOf({ state, round: 1, pipelineId: 'v1' }, opts);
+  for (const state of ['verifying', 'asking', 'paused', 'halted', 'gaps', 'clean', 'accepted']) {
+    for (const runStatus of [null, 'failed', 'stopped']) {
+      assert.deepEqual(of(state, { runStatus, smallRuns: true }), of(state, { runStatus }), `${state} ${runStatus}`);
+    }
+  }
+  // No run-list state changes tone, so only the code can show that the feature's kind reaches verifierMarkTone.
+  assert.match(String(V.verifierRunRowOf), /verifierMarkTone\([^)]*smallRuns/, 'verifierRunRowOf passes smallRuns to verifierMarkTone');
+});
+
+test('R-rel-2 fixCauseText: the round and the requirement id, the id left out in plain wording, a note by its number in both', () => {
+  need('fixCauseText');
+  const gap = { round: 3, id: 'R-po-5' };
+  assert.equal(V.fixCauseText(gap), "fix from the Verifier's round 3 · R-po-5");
+  assert.equal(V.fixCauseText(gap, { plain: false }), "fix from the Verifier's round 3 · R-po-5");
+  assert.equal(V.fixCauseText(gap, { plain: true }), "fix from the Verifier's round 3");
+  for (const plain of [false, true]) {
+    assert.equal(V.fixCauseText({ round: 3, note: 1 }, { plain }), "fix from the Verifier's round 3 · note 1", `plain ${plain}`);
+    assert.equal(V.fixCauseText({ round: 12, note: 2 }, { plain }), "fix from the Verifier's round 12 · note 2", `plain ${plain}`);
+  }
+});
+
+test('R-rel-2 fixCauseText: a missing or malformed cause has no text', () => {
+  need('fixCauseText');
+  for (const cause of [undefined, null, {}, 'x', 3, { round: 3 }, { id: 'R-po-5' }, { note: 1 }, { round: 0, id: 'R-po-5' },
+    { round: -1, id: 'R-po-5' }, { round: '3', id: 'R-po-5' }, { round: 3, id: 7 }, { round: 3, note: 0 }, { round: 3, note: 1.5 }]) {
+    for (const plain of [false, true]) assert.equal(V.fixCauseText(cause, { plain }), null, `${JSON.stringify(cause)} plain ${plain}`);
+  }
+});
+
+test('H1 VERIFIER_WHY: the one sentence why the Verifier runs, kept out of the stop\'s text and both described bodies', async () => {
+  assert.equal(V.VERIFIER_WHY, WHY);
+  const { describeStop } = await import('../src/shared/shape/stop-description.mjs');
+  const stop = verifyStop({ gaps: [{ id: 'R-po-2', why: 'no email' }], round: 3, fixCycles: 2, texts: { 'R-po-2': 'Sign-up sends mail' } });
+  for (const plain of [false, true]) {
+    for (const d of [describeStop(stop, { plain }), describeStop(V.verifierStoppedStop({ state: 'halted' }), { plain })]) {
+      assert.ok(d.body, 'the fixture has a body');
+      assert.equal(d.body.includes(WHY), false, d.key);
+    }
+  }
+  assert.equal(stop.text.includes(WHY), false);
+});
+
+// ── H3 (D11): a finished round with gaps says what happened to them ──────────────────────────────────────────────────
+const outcomeOf = ({ fixed = [], changed = [], shipped = 0, reason = shipped > 0 } = {}) => ({ fixed, changed, shipped, reason });
+const run = (n, done = true) => ({ run: n, done });
+const said = (row) => V.checkRowWords({ round: 2, ...row }, { smallRuns: true });
+
+test('R-rel-2 checkRowWords with smallRuns: "2 gaps · 1 fixed by run 22, 1 shipped with a reason", answered or shipped', () => {
+  const outcome = outcomeOf({ fixed: [run(22)], shipped: 1 });
+  for (const state of ['gaps', 'passed']) {
+    assert.deepEqual(said({ state, gaps: 2, outcome }), { title: 'Verifier · round 2',
+      word: '2 gaps · 1 fixed by run 22, 1 shipped with a reason', text: 'Verifier · round 2 · 2 gaps · 1 fixed by run 22, 1 shipped with a reason' }, state);
+  }
+});
+
+test('R-rel-2 checkRowWords with smallRuns: one kind of answer is said without a count, done or still to come', () => {
+  for (const [gaps, outcome, word] of [
+    [1, outcomeOf({ fixed: [run(22)] }), '1 gap · fixed by run 22'],
+    [1, outcomeOf({ fixed: [run(22, false)] }), '1 gap · run 22 fixes it'],
+    [2, outcomeOf({ fixed: [run(22), run(23)] }), '2 gaps · fixed by runs 22 and 23'],
+    [2, outcomeOf({ fixed: [run(22, false), run(23, false)] }), '2 gaps · runs 22 and 23 fix them'],
+    [1, outcomeOf({ changed: [run(23)] }), '1 gap · changed by run 23'],
+    [1, outcomeOf({ changed: [run(23, false)] }), '1 gap · run 23 changes it'],
+    [3, outcomeOf({ shipped: 3 }), '3 gaps · shipped with a reason'],
+    [2, outcomeOf({ shipped: 2, reason: false }), '2 gaps · shipped'],   // a legacy "continue": no reason on record
+  ]) {
+    assert.equal(said({ state: 'passed', gaps, outcome }).word, word);
+  }
+});
+
+test('R-rel-2 checkRowWords with smallRuns: two or more kinds are each counted, fixed then changed then shipped', () => {
+  for (const [gaps, outcome, word] of [
+    [2, outcomeOf({ fixed: [run(22, false)], shipped: 1 }), '2 gaps · run 22 fixes 1, 1 shipped with a reason'],
+    [2, outcomeOf({ fixed: [run(22)], changed: [run(23)] }), '2 gaps · 1 fixed by run 22, 1 changed by run 23'],
+    [2, outcomeOf({ changed: [run(23, false)], shipped: 1 }), '2 gaps · run 23 changes 1, 1 shipped with a reason'],
+    [3, outcomeOf({ fixed: [run(22)], changed: [run(23)], shipped: 1 }),
+      '3 gaps · 1 fixed by run 22, 1 changed by run 23, 1 shipped with a reason'],
+  ]) {
+    assert.equal(said({ state: 'gaps', gaps, outcome }).word, word);
+  }
+});
+
+test('R-rel-2 checkRowWords with smallRuns: one run answering several gaps is named once, its gaps still counted', () => {
+  for (const [gaps, outcome, word] of [
+    [2, outcomeOf({ changed: [run(23), run(23)] }), '2 gaps · changed by run 23'],
+    [2, outcomeOf({ changed: [run(23, false), run(23, false)] }), '2 gaps · run 23 changes them'],
+    [3, outcomeOf({ fixed: [run(22)], changed: [run(23, false), run(23, false)] }), '3 gaps · 1 fixed by run 22, run 23 changes 2'],
+    [3, outcomeOf({ fixed: [run(22), run(22), run(23)] }), '3 gaps · fixed by runs 22 and 23'],
+  ]) {
+    assert.equal(said({ state: 'gaps', gaps, outcome }).word, word);
+  }
+});
+
+test('R-qa-8 checkRowWords with smallRuns: a finished round with gaps never reads "passed"; one with no record reads "finished"', () => {
+  for (const state of ['gaps', 'passed']) {
+    assert.equal(said({ state, gaps: 2 }).word, '2 gaps', `${state}: no outcome (a replaced feature's round)`);
+    assert.equal(said({ state, gaps: 1 }).word, '1 gap', state);
+    // An outcome with nothing on record says the count alone, with no trailing separator.
+    assert.equal(said({ state, gaps: 1, outcome: outcomeOf() }).word, '1 gap', `${state}: an empty outcome`);
+  }
+  assert.deepEqual(said({ state: 'passed', gaps: null, record: false }),
+    { title: 'Verifier · round 2', word: 'finished', text: 'Verifier · round 2 · finished' });
+  assert.equal(said({ state: 'passed', gaps: 0 }).word, 'passed', 'a clean round');
+  assert.equal(said({ state: 'verifying', gaps: null }).word, 'checking');
+  assert.equal(said({ state: 'failed', gaps: 1 }).word, '1 gap');
+});
+
+test('R-arch-9 checkRowWords without smallRuns keeps today\'s word, with or without outcome and record', () => {
+  const outcome = outcomeOf({ fixed: [run(22)], shipped: 1 });
+  for (const [state, gaps, word] of [['gaps', 2, '2 gaps'], ['passed', 2, 'passed'], ['passed', null, 'passed'], ['failed', 1, '1 gap']]) {
+    for (const extra of [{}, { outcome }, { record: false }]) {
+      for (const opts of [[], [{}], [{ smallRuns: false }]]) {
+        assert.equal(V.checkRowWords({ round: 2, state, gaps, ...extra }, ...opts).word, word, `${state} ${gaps} ${JSON.stringify(extra)}`);
+      }
+    }
+  }
+  assert.equal(said({ state: 'passed', gaps: 2, outcome }).word, '2 gaps · 1 fixed by run 22, 1 shipped with a reason', 'the option is what changes it');
+});

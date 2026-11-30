@@ -1598,13 +1598,17 @@ test('overview head: no button in any state while Worca works or the feature is 
     [['Resume', false]]);
 });
 
-test('overview head: the step\'s word keeps the Overview card\'s run bar as it was (hidden while paused, shown while a run goes)', () => {
-  const barHidden = (view) => { const p = nsPage(); p.paint(view); return p.root.querySelector('.gpage-card .run-status-bar')?.hidden ?? null; };
-  for (const [runs, next] of [[[...OV_DONE3, 'paused', 'scheduled'], NS.paused], [[...OV_DONE3, 'working', 'scheduled'], NS.working]]) {
+test('overview head: the step\'s word keeps the Overview card\'s one bar: no stage bar and no chain bar with any next step', () => {
+  for (const [runs, next] of [[[...OV_DONE3, 'paused', 'scheduled'], NS.paused], [[...OV_DONE3, 'working', 'scheduled'], NS.working],
+    [NS_ASKING, NS.closed]]) {
     const { next: _, ...without } = nsView(runs, next);
-    assert.equal(barHidden(nsView(runs, next)), barHidden(without), next.kind);
+    for (const [name, view] of [[next.kind, nsView(runs, next)], [`without ${next.kind}`, without]]) {
+      const p = nsPage();
+      p.paint(view);
+      const hidden = (sel) => p.root.querySelector(`.gpage-card ${sel}`)?.hidden ?? null;
+      assert.deepEqual([hidden('.run-status-bar'), hidden('.run-status-group'), hidden('.gpage-runs-bar')], [true, true, false], name);
+    }
   }
-  assert.equal(barHidden(nsView([...OV_DONE3, 'paused', 'scheduled'], NS.paused)), true, 'paused: hidden');
 });
 
 test('overview head: a head that had a main loses it when Worca goes back to work', () => {
@@ -1694,18 +1698,15 @@ test('page bar: its buttons per state, and no primary in any', () => {
   }
 });
 
-test('overview card: 3 of 5 runs done reads 3 done and 3 of 5 runs are in it', () => {
+test('overview card: 3 of 5 runs done reads 3 of 5 runs done on its one bar and 3 of 5 runs are in it', () => {
   const { root } = s6Root();
   paintGroupPage(root, ovView(OV_STATES[0]), s6Deps());
-  const group = root.querySelector('.gpage-card .run-status-group');
-  assert.equal(group.hidden, false);
-  assert.equal(group.querySelector('.run-chain-label').textContent, '3 done');
+  const runsBar = root.querySelector('.gpage-card .gpage-runs-bar');
+  assert.equal(runsBar?.hidden, false);
+  assert.equal(runsBar.querySelector('.run-chain-label').textContent, '3 of 5 runs done');
   assert.deepEqual(routeRows(root)[0], ['feat/p3', '3 of 5 runs are in it', 'working']);
-  // Top to bottom: the runs-done bar, then the current run's bar under it.
-  const bar = root.querySelector('.gpage-card .run-status-bar');
-  assert.equal(bar.hidden, false);
-  assert.equal(group.nextElementSibling, bar);
-  assert.equal(bar.getAttribute('aria-label'), 'Run 4: Build');
+  // One bar: neither the status head's chain bar nor the current run's stage bar.
+  assert.deepEqual(['.run-status-group', '.run-status-bar'].map((sel) => root.querySelector(`.gpage-card ${sel}`).hidden), [true, true]);
   assert.equal(labelValue(root, 'goal'), 'People tag runs and filter by tag.');
   assert.deepEqual([...root.querySelectorAll('.gpage-card > .rd-kv:not(.gpage-labels) > .rd-kv-row:not([hidden]) .rd-kv-k')].map((x) => x.textContent),
     ['Project'], 'the tiles stand for the Runs and Total cost rows');
@@ -1714,15 +1715,13 @@ test('overview card: 3 of 5 runs done reads 3 done and 3 of 5 runs are in it', (
 test('overview card: view.plain gives the plain wording; without it the card is technical', () => {
   const { root } = s6Root();
   paintGroupPage(root, ovView(OV_STATES[0], { plain: true }), s6Deps());
-  assert.equal(root.querySelector('.gpage-card .run-status-bar').getAttribute('aria-label'), 'The run going now: Build');
   assert.equal(routeRows(root)[0][0], 'The feature\'s branch');
   paintGroupPage(root, ovView(OV_STATES[0], { plain: false }), s6Deps());
-  assert.equal(root.querySelector('.gpage-card .run-status-bar').getAttribute('aria-label'), 'Run 4: Build');
   assert.equal(routeRows(root)[0][0], 'feat/p3');
 });
 
 // R-po-2's example. The fixture's feature has no start time, so it draws no time tile.
-test('R-po-2 example: 3 of 5 runs done and 4 of 9 requirements built shows "3 done", the Pull request row "Opens at Ship" and the tile "4 of 9"', () => {
+test('R-po-2 example: 3 of 5 runs done and 4 of 9 requirements built shows the bar "3 of 5 runs done", the Pull request row "Opens at Ship" and the tile "4 of 9"', () => {
   const ledger = NINE_FOUR_BUILT;
   const st = { name: 'example', runs: [...OV_DONE3, 'working', 'scheduled'], ledger };
   const feature = featureOf({ runs: st.runs, ledger });
@@ -1730,7 +1729,7 @@ test('R-po-2 example: 3 of 5 runs done and 4 of 9 requirements built shows "3 do
   assert.deepEqual([all.filter((e) => e.shown.mark === 'check').length, all.length], [4, 9], 'the fixture: 4 of 9 built');
   const { root } = s6Root();
   paintGroupPage(root, ovView(st), s6Deps());
-  assert.equal(root.querySelector('.gpage-card .run-status-group .run-chain-label').textContent, '3 done');
+  assert.equal(root.querySelector('.gpage-card .gpage-runs-bar .run-chain-label')?.textContent, '3 of 5 runs done');
   assert.deepEqual(routeRows(root).find((r) => r[0] === 'Pull request'), ['Pull request', 'Opens at Ship', 'future']);
   assert.equal(ovHeadControls(root), 0);
   assert.deepEqual(tilesOf(root), [['3 of 5', 'runs done'], ['4 of 9', 'requirements built'], ['$11.50', 'cost']]);
@@ -1871,10 +1870,10 @@ test('s14 runs table: the runs-done tile and the bar label read the same with th
   const read = (view) => {
     const { root } = s6Root();
     paintGroupPage(root, view, s6Deps());
-    return { rows: s14Rows(root).length, tiles: tilesOf(root), bar: root.querySelector('.gpage-card .run-status-group .run-chain-label')?.textContent ?? null };
+    return { rows: s14Rows(root).length, tiles: tilesOf(root), bar: root.querySelector('.gpage-card .gpage-runs-bar:not([hidden]) .run-chain-label')?.textContent ?? null };
   };
   // All 5 done draws the tile and no bar; 3 of 5 draws both.
-  for (const [runs, tile, bar] of [[OV_ALL, '5 of 5', null], [[...OV_DONE3, 'working', 'scheduled'], '3 of 5', '3 done']]) {
+  for (const [runs, tile, bar] of [[OV_ALL, '5 of 5', null], [[...OV_DONE3, 'working', 'scheduled'], '3 of 5', '3 of 5 runs done']]) {
     const without = read(s14View(null, { runs }));
     assert.equal(without.rows, 0, 'no Verifier, no row');
     assert.deepEqual([without.tiles[0], without.bar], [[tile, 'runs done'], bar], 'the fixture');
@@ -1900,4 +1899,138 @@ test('s14 runs table: no Verifier row outside the feature layout', () => {
     paintGroupPage(root, off, s6Deps());
     assert.equal(s14Rows(root).length, 0, `${groupKind}: the layout turned off again`);
   }
+});
+
+// ── Slice 11 of the small-runs story (H1, H2): why the Verifier runs, once on the page, and a fix run's cause ────────
+const WHY_RUNS = 'All runs are done, so the result is checked against the requirements.';
+const whyCount = (root) => root.textContent.split(WHY_RUNS).length - 1;
+const headDetail = (root) => root.querySelector('.gpage-card .run-status-detail').textContent;
+const CHECKING_HOLD = 'The Verifier is checking the feature';
+/** The Overview of a feature whose 5 runs are done and whose Verifier reads `state`, as app.js paints it. */
+const whyView = (state, more = {}, verifyOver = {}) => {
+  const row = rowOf(OV_ALL, { hold: CHECKING_HOLD });
+  return s6View({ row, cost: S6_COST, shortState: () => 'done', next: NS.working,
+    feature: featureOf({ runs: OV_ALL, ready: false, verify: s14Verify(state, verifyOver) }), ...more });
+};
+/** The Verifier's open gaps question in the page's question slot, as app.js mounts it with the flag on. */
+const gapsSlot = async () => {
+  const { renderGateCard } = await import('../ui/public/shape/step-card.mjs');
+  const { verifyStop } = await import('../src/shared/shape/verifier.mjs');
+  const pq = { id: 'verify-gpage-why', kind: 'gate', nodeId: 'n_verify', issues: [],
+    stop: verifyStop({ gaps: [{ id: 'R-po-2', why: 'no email' }], round: 1, fixCycles: 2, texts: { 'R-po-2': 'Sign-up sends mail' } }) };
+  return (slot) => {
+    slot.replaceChildren();
+    slot.dataset.stop = '';
+    const panel = slot.ownerDocument.createElement('div');
+    panel.className = 'qpanel';
+    slot.append(panel);
+    renderGateCard(panel, pq, { doc: slot.ownerDocument, title: pq.stop.head, chip: '', tagLevel() {}, submit: async () => true, describe: true });
+  };
+};
+
+test('H1: while the Verifier checks, the whole feature page says why once, in the status head\'s detail', () => {
+  const p = nsPage();
+  p.paint(whyView('verifying'));
+  assert.equal(p.detail(), WHY_RUNS);
+  assert.equal(whyCount(p.root), 1);
+  p.paint(whyView('verifying'));
+  assert.equal(whyCount(p.root), 1, 'a repaint keeps one');
+});
+
+test('H1: at the open gaps stop the page says why once, in the stop; the head keeps the stop\'s own detail', async () => {
+  const p = nsPage();
+  p.paint(whyView('asking', { next: NS.verifier, slot: await gapsSlot() }));
+  assert.equal(whyCount(p.root), 1);
+  assert.equal(p.root.querySelector('.gpage-question .qwhy').textContent, WHY_RUNS);
+  assert.equal(p.detail(), NS.verifier.detail);
+});
+
+test('H1: at the stopped Verifier the page says why once, in the stop; the head keeps the stop\'s own detail', async () => {
+  const { paintFeatureActions } = await import('../ui/public/shape/feature-actions.mjs');
+  const { featureCardModel } = await import('../ui/public/shape/feature-card.mjs');
+  const { root } = s6Root();
+  const feature = { ...featureOf({ runs: OV_ALL, ready: false, verify: s14Verify('halted') }), asks: [], halted: null, open: false, log: [] };
+  const stopped = nsStep('stop', 'verifier', 'Needs you', 'Your turn: the Verifier stopped', { label: 'Run the Verifier check again', value: 'resume', go: 'act', run: null });
+  const view = whyView('halted', { next: stopped, feature, tab: 'requirements' });
+  const mountOverview = (host) => {
+    host.replaceChildren();
+    const foot = host.appendChild(host.ownerDocument.createElement('div'));
+    paintFeatureActions(host.ownerDocument, foot, featureCardModel({ own: null, card: { pipelineId: 'p1', feature, log: [] } }).controls,
+      { act: async () => ({ ok: true }), confirm: async () => true, openPlan() {} });
+  };
+  paintGroupPage(root, view, { ...s6Deps(), mountOverview });
+  assert.equal(root.querySelector('.stopa-block .ask-mcard-title').textContent, 'Your turn: the Verifier stopped', 'the fixture: the stop is drawn');
+  assert.equal(whyCount(root), 1);
+  assert.equal(root.querySelector('.stopa-block .shape-feature-held-why').textContent, WHY_RUNS);
+  assert.equal(headDetail(root), stopped.detail);
+});
+
+test('H1: a stale "verifying" view beside a mounted gaps question says why in the question only', async () => {
+  const p = nsPage();
+  p.paint(whyView('verifying', { slot: await gapsSlot() }));
+  assert.equal(whyCount(p.root), 1);
+  assert.equal(p.root.querySelector('.gpage-question .qwhy').textContent, WHY_RUNS);
+  assert.equal(p.detail().includes(WHY_RUNS), false);
+});
+
+test('H1: a page outside the feature layout (flag off, an unmarked feature) never says it', () => {
+  const on = s6Root().root;
+  paintGroupPage(on, whyView('verifying'), s6Deps());
+  assert.equal(whyCount(on), 1, 'the fixture: the layout says it');
+  const off = s6Root().root;
+  paintGroupPage(off, whyView('verifying', { requirements: false }), s6Deps());
+  assert.equal(whyCount(off), 0);
+});
+
+const FIX = "fix from the Verifier's round 3 · R-po-5";
+const FIX_PLAIN = "fix from the Verifier's round 3";
+const NOTE_FIX = "fix from the Verifier's round 3 · note 1";
+/** Five done runs: run 3 a gap fix, run 4 a note's fix, run 5 a requirement change run (no cause). Run 3 builds the one
+ *  Design requirement, so the Design role narrows to it. The cause rides on the view's slice and the row's member. */
+function causeView(more = {}, causes = { 3: { round: 3, id: 'R-ux-1' }, 4: { round: 3, note: 1 } }) {
+  const over = [1, 2, 3, 4, 5].map((n) => ({ requirements: { ids: n === 1 ? ['R-po-1'] : n === 3 ? ['R-ux-1'] : [] },
+    ...(n >= 3 ? { kind: 'change' } : {}), ...(causes[n] ? { cause: causes[n] } : {}) }));
+  const feature = featureOf({ runs: OV_ALL, ledger: [{ id: 'R-po-1', run: 1, built: true }, { id: 'R-ux-1', run: 3, built: true }], slices: over });
+  const row = rowOf(OV_ALL);
+  row.members = row.members.map((mb, i) => ({ ...mb, slice: feature.slices[i] }));
+  return s6View({ row, cost: S6_COST, feature, shortState: () => 'done', ...more });
+}
+/** Each run row's cause text by run number. */
+const causesOn = (root) => Object.fromEntries([...root.querySelectorAll('.gpage-runs .run-member')].flatMap((li) => {
+  const c = li.querySelector('.run-member-main > .run-member-cause');
+  return c ? [[li.querySelector('.run-member-num').textContent, c.textContent]] : [];
+}));
+
+test('R-qa-9: the feature page\'s fix run rows name their cause after the title; a change run and a planned run have none', () => {
+  const { root } = s6Root();
+  const technical = causeView({}, { 3: { round: 3, id: 'R-po-5' }, 4: { round: 3, note: 1 } });
+  paintGroupPage(root, technical, s6Deps());
+  assert.deepEqual(causesOn(root), { 3: FIX, 4: NOTE_FIX });
+  const el = root.querySelector('.gpage-runs .run-member[data-key="p3"] .run-member-cause');
+  assert.equal(el.previousElementSibling, el.parentElement.querySelector('.run-member-title'), 'right after the title');
+  assert.equal(el.title, FIX);
+});
+
+test('R-rel-2: in plain wording the page leaves the requirement id out, and a note keeps its number', () => {
+  const { root } = s6Root();
+  paintGroupPage(root, causeView({ plain: true }, { 3: { round: 3, id: 'R-po-5' }, 4: { round: 3, note: 1 } }), s6Deps());
+  assert.deepEqual(causesOn(root), { 3: FIX_PLAIN, 4: NOTE_FIX });
+});
+
+test('R-rel-2 (D7): a table narrowed to a role uses the plain form, its row word already lists the ids', () => {
+  const { root } = s6Root();
+  paintGroupPage(root, causeView(), s6Deps());
+  assert.equal(causesOn(root)[3], "fix from the Verifier's round 3 · R-ux-1", 'the fixture, technical');
+  root.querySelector('.gpage-card > .gpage-labels button.ov-role[data-role="design"]').click();
+  assert.deepEqual([...root.querySelectorAll('.gpage-runs .run-member')].map((li) => li.dataset.key), ['p3'], 'narrowed to run 3');
+  assert.deepEqual(causesOn(root), { 3: FIX_PLAIN });
+});
+
+test('R-arch-9: outside the feature layout the page draws no cause', () => {
+  const on = s6Root().root;
+  paintGroupPage(on, causeView(), s6Deps());
+  assert.equal(on.querySelectorAll('.run-member-cause').length, 2, 'the fixture: the layout draws them');
+  const off = s6Root().root;
+  paintGroupPage(off, causeView({ requirements: false }), s6Deps());
+  assert.equal(off.querySelectorAll('.run-member-cause').length, 0);
 });

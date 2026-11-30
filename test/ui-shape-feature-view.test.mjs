@@ -862,3 +862,59 @@ test('s17: the Decisions tab lists one line per answered note; without the optio
   // A flag-off feature holds acknowledgements only: its Decisions tab lists the receipt and nothing more.
   assert.deepEqual(rowsOf(buildDecisionLog({ verify: verify(null), noteAnswers: false })), [receipt]);
 });
+
+// ── The Decisions tab keeps the story: the Story row after Care, each part with its author in words ──────────────────
+const MARKUP = '<img src=x onerror=alert(1)>';
+const STORY_LINE = 'Story: 3 parts, 1 changed by you, 1 open';
+const STORY_DETAIL = [`Who it is for: ${MARKUP} · by you`, 'What it does: A weekly digest. · by Refiner',
+  'When it happens: Every Monday. · by Refiner', 'How you know it is done: open · removed by you'];
+/** The d3 feature with the ship ledger's `story` (smallRunsShip's, flag on). */
+const storyFeature = (story = { line: STORY_LINE, detail: STORY_DETAIL }) => {
+  const f = d3Feature();
+  return { ...f, ship: { ...f.ship, smallRuns: { ...f.ship.smallRuns, ...(story ? { story } : {}) } } };
+};
+const decisions = (f) => {
+  const host = doc.createElement('div');
+  doc.body.replaceChildren(host);
+  flagged(() => paintFeatureDecisions(doc, host, f));
+  return { host, items: [...host.querySelectorAll(':scope > ul.plan-checks > li')] };
+};
+const labelOfRow = (li) => li.querySelector('.plan-check-label').textContent;
+
+test('R-po-6 / R-qa-1: Decisions: the Story row follows Care; Show lists each part with by Refiner or by you', () => {
+  const f = storyFeature();
+  const { host, items } = decisions(f);
+  assert.deepEqual(items.map(labelOfRow), [f.ship.smallRuns.care.line, STORY_LINE, 'Split into 4 runs', 'Plan approved']);
+  const rows = host.querySelectorAll('[data-fact="story"]');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0], items[1], 'second, right after Care');
+  assert.equal(items[1].querySelector('.plan-check-id').textContent, '', 'a feature line: no run tag');
+  assert.equal(items[1].querySelector('.plan-check-mark').getAttribute('aria-label'), 'decided');
+  const show = items[1].querySelector('.chat-rc-log-show');
+  assert.equal(show.textContent, 'Show');
+  assert.equal(show.getAttribute('aria-expanded'), 'false');
+  const body = items[1].querySelector('.chat-rc-log-detail');
+  assert.equal(body.hidden, true);
+  show.click();
+  assert.equal(body.hidden, false);
+  assert.equal(show.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual([...body.querySelectorAll('li')].map((li) => li.textContent), STORY_DETAIL, 'the author in words');
+  // Read in order: Care, the Story line, then one detail row per part.
+  const text = host.textContent;
+  const at = [f.ship.smallRuns.care.line, STORY_LINE, ...STORY_DETAIL].map((s) => text.indexOf(s));
+  assert.ok(at.every((i) => i >= 0), JSON.stringify(at));
+  assert.deepEqual(at, [...at].sort((a, b) => a - b));
+});
+
+test('R-sec-3: Decisions: a proposal with img markup shows as text, and the tab holds 0 img elements', () => {
+  const { host, items } = decisions(storyFeature());
+  items[1].querySelector('.chat-rc-log-show')?.click();
+  assert.ok(host.textContent.includes(MARKUP), 'the characters themselves');
+  assert.equal(host.querySelectorAll('img').length, 0);
+});
+
+test('Decisions: no story: the tab is as today', () => {
+  const { host, items } = decisions(storyFeature(null));
+  assert.equal(host.querySelectorAll('[data-fact="story"]').length, 0);
+  assert.deepEqual(items.map(labelOfRow), [d3Feature().ship.smallRuns.care.line, 'Split into 4 runs', 'Plan approved']);
+});

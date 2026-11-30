@@ -32,7 +32,7 @@ export const MODEL_JOBS = Object.freeze([
   row({ id: 'naming', label: 'Run naming', role: 'quick', slot: 'naming', settingsKey: 'namingModel', engines: 'claude', effort: 'low', kind: 'job' }),
   row({ id: 'automationTriage', label: 'Automation triage', role: 'quick', slot: 'naming', borrowed: true, engines: 'claude', effort: 'low', kind: 'job' }),
   row({ id: 'commandSummary', label: 'Command summaries', role: 'quick', slot: 'commandSummary', settingsKey: 'commandSummaryModel', engines: 'claude', effort: 'low', kind: 'job' }),
-  row({ id: 'guide', label: 'Guide', role: 'quick', slot: 'guide', settingsKey: 'guideModel', engines: 'claude', effort: 'low', kind: 'job' }),
+  row({ id: 'guide', label: 'Refiner', role: 'quick', slot: 'guide', settingsKey: 'guideModel', engines: 'claude', effort: 'low', kind: 'job' }),
   row({ id: 'requirementsInterview', label: 'Requirements interview', role: 'everyday', slot: 'requirementsInterview', settingsKey: 'requirementsInterview', engines: 'claude', effort: 'medium', kind: 'job' }),
   // The caller passes the night config's decider pick as `own`.
   row({ id: 'awayDecider', label: "Away mode's decider", role: 'deep', settingsKey: 'nightMode.deciderModel', engines: 'all', effort: 'medium', kind: 'job' }),
@@ -91,7 +91,10 @@ const helper = (engine, key, label, extra) => Object.freeze({
 
 /** Helper jobs with a model of their own, per harness. settingId is today's row id (`utilityId`,
  *  engine-settings-view.mjs:24, e.g. 'models.claude.utility.agentGen', 'models.claude.memoryDefrag').
- *  { key, label, settingId, role: 'deep'|'everyday'|'quick'|null (from MODEL_JOBS), modelOnly?: true, flag?: string } */
+ *  { key, label, settingId, role: 'deep'|'everyday'|'quick'|null (from MODEL_JOBS), modelOnly?: true, flag?: string,
+ *    offLabel?: string }
+ *  offLabel: the name read where the job is listed while its `flag` is off (a saved pick's use); only
+ *  src/core/model-uses.mjs helperLabel reads it. */
 export const HELPER_JOBS = Object.freeze({
   claude: Object.freeze([
     helper('claude', 'title', 'Titles', { modelOnly: true }),
@@ -101,7 +104,7 @@ export const HELPER_JOBS = Object.freeze({
     helper('claude', 'agentGen', 'Agent generation'),
     helper('claude', 'naming', 'Run naming', { flag: 'smartRunNaming' }),
     helper('claude', 'commandSummary', 'Command summaries', { flag: 'commandSummaries' }),
-    helper('claude', 'guide', 'Guide', { flag: 'shaperSmallRuns' }),
+    helper('claude', 'guide', 'Refiner', { flag: 'shaperSmallRuns', offLabel: 'Guide' }),
     helper('claude', 'secondOpinion', 'Second-opinion reviewer'),
     helper('claude', 'requirementsInterview', 'Requirements interview', { flag: 'requirements' }),
   ]),

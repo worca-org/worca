@@ -166,7 +166,9 @@
 .chat-rc-members .run-members.is-one-line .run-member-main{flex-direction:row;flex-wrap:wrap;align-items:center;column-gap:8px;}
 /* C3 (D15): a long title stays one line (the full title is in its tooltip), so a row with a stop word stays 32px. */
 .chat-rc-members .run-members.is-one-line .run-member-title{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;}
-.chat-rc-members .run-members.is-one-line .run-member-main > :not(.run-member-title, .run-member-state){flex-basis:100%;}
+.chat-rc-members .run-members.is-one-line .run-member-main > :not(.run-member-title, .run-member-state, .run-member-cause){flex-basis:100%;}
+/* Slice 11 of the small runs (D14): a fix run's cause never wraps the row: no width of its own to wrap on, at most its text. */
+.chat-rc-members .run-members.is-one-line .run-member-cause{flex:1 1 0;max-width:max-content;}
 .chat-rc-members .run-member-state{color:var(--ink-2);font-size:var(--fs-meta);white-space:nowrap;}
 /* s4 (owner direction): an open stop's word reads amber ink, a failed run's red ink; every other word stays --ink-2.
    Slice 16 (H4): the -strong shades, so both reach 4.5:1 on the light --bg (dark is the same value). */
@@ -657,6 +659,10 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
    short word and the right column (the PR chip) keep their width, so the title's min-width:0 takes the whole overflow. */
 .srows.runs-members .runs-row-title{min-width:0;}
 .srows.runs-members .runs-row-sub{flex:none;}
+/* A check row's outcome can be long ("4 gaps · fixed by runs …"): the outcome is cut, never the row's name; the row's
+   tooltip holds it whole. */
+.srows.runs-members .runs-item.is-check .runs-row-title{flex:none;}
+.srows.runs-members .runs-item.is-check .runs-row-sub{flex:0 1 auto;min-width:0;}
 .srows.runs-members .runs-row-right{flex:none;}
 /* s5 (D7): the sidebar's ask word in amber ink and its failed word in red ink, as on the card and the feature page. */
 .srows.runs-members .runs-item[data-mark="ask"] .runs-row-sub{color:var(--amber-ink-strong);}
@@ -680,6 +686,9 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .vmark[data-tone="waiting"]{color:var(--amber);}
 .vmark[data-tone="failed"]{color:var(--red);}
 .vmark[data-tone="other"]{color:var(--ink-3);}
+/* Slice 11 of the small runs (D14): a fix run's cause after its title, one quiet line cut with an ellipsis.
+   Scoped to its two hosts so the rule stays out of runs/group-page.css. */
+:is(.chat-rc-members, .gpage-runs) .run-member-cause{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2);font-size:var(--fs-meta);}
 /* The Runs list pick column is 12px inside its 16px indent: the 16px mark keeps the dot's centre (2px either side). */
 .runs-pick > .vmark{margin-inline:-2px;}
 /* The Effort line (R-ux-1, effort-line.mjs): "Lean", a 4px track in three stretches, "Thorough". The fill is Worca's
@@ -715,3 +724,34 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .effort-line.is-picker .effort-stretch:hover .effort-stop-dot,.effort-stretch[aria-checked="true"] .effort-stop-dot{border-color:var(--ink);}
 .effort-stretch:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;}
 .effort-line.is-picker .effort-stretch[aria-disabled="true"]{cursor:default;}
+/* The Story on the first step (shape/story-fold.mjs, flag shaperSmallRuns): label beside the proposal in a column as
+   wide as the longest label; above it once the card is 520px or less (.is-narrow, set by the fold, not the rd-kv query). */
+.care-story .rd-kv{container-type:normal;}
+.care-story .rd-kv-row{grid-template-columns:max-content minmax(0,1fr);}
+/* One label column for every row: the rows share the list's two tracks, so each proposal starts at the same edge. */
+@supports (grid-template-columns:subgrid){
+  .care-story .rd-kv{display:grid;grid-template-columns:max-content minmax(0,1fr);}
+  .care-story .rd-kv-row{grid-column:1 / -1;grid-template-columns:subgrid;}
+}
+.care-story.is-narrow .rd-kv-row{grid-template-columns:minmax(0,1fr);gap:2px;}
+.care-story .rd-kv-v{flex-wrap:nowrap;align-items:flex-start;}
+.care-story .rd-kv-v > .btn{flex:none;}
+.care-story .care-story-text{flex:1;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;}
+.care-story .care-story-intro,.care-start > .care-story-missing{margin:0;font-size:var(--fs-meta);color:var(--ink-2);}
+/* An edit (shape/story-edit.mjs): the field takes the proposal's place in its row; "Fill in again" at the right end of
+   the head line; the polite status line is empty until an edit says something. */
+.care-story-head{display:flex;align-items:center;gap:8px;min-width:0;}
+.care-story-head > .plan-check-line{box-sizing:border-box;min-width:0;max-width:100%;padding-right:8px;text-align:left;white-space:normal;}   /* a long counted head wraps on a narrow card */
+.care-story-head > .care-story-fill{flex:none;margin-left:auto;}
+.care-story .care-story-input{flex:1;min-width:0;width:auto;}
+.care-story .care-story-status{margin:0;font-size:var(--fs-meta);color:var(--ink-2);}
+.care-story .care-story-status:empty{display:none;}
+/* The first step says why it is here (shape/proposal.mjs, flag shaperSmallRuns): one body sentence under the title, then
+   the Effort row's indicator with its fixed-Effort cap beside it; under it once the card is 520px or less (.is-narrow,
+   set from card-width.mjs, the Story fold's rule). */
+.care-start > .care-why{margin:0 0 8px;font-size:var(--fs-body);line-height:var(--lh-body);color:var(--ink);}
+.care-effort{display:flex;align-items:center;gap:8px;min-width:0;}
+.rd-kv-v > div:has(> .care-effort){flex:1 1 auto;min-width:0;}
+.care-effort > .effort-line{flex:1 1 auto;}
+.care-effort > .care-fixed{flex-shrink:0;white-space:nowrap;font-size:var(--fs-meta);color:var(--ink-2);}
+.care-start.is-narrow .care-effort{flex-direction:column;align-items:flex-start;gap:2px;}

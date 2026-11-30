@@ -1234,7 +1234,11 @@ test('a look has one deadline: the call gets only the time the checkout left', a
       opts.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' })));
       entered();
     })),
-  }, { openLook: () => new Promise((res) => { release = () => res({ cwd: repoDir, close: async () => {} }); }) });
+  }, {
+    openLook: () => new Promise((res) => { release = () => res({ cwd: repoDir, close: async () => {} }); }),
+    // A known sign-in: the ticks below outlive its memo, and round 1's pick would then wait on a real auth probe.
+    pickModel: async (job, ctx) => (await import('../src/core/model-roles.mjs')).modelForJob(job, { ...ctx, claudeAuth: 'signed-in' }),
+  });
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   let done = false;
   try {

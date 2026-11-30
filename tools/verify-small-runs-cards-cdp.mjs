@@ -105,7 +105,7 @@ const askStore = await imp('../src/core/ask/store.mjs');
 const { normalizeOutline } = await imp('../src/shared/shape/slices.mjs');
 const { gateStop, planStop } = await imp('../src/shared/shape/run-stops.mjs');
 const { baseMovedAudit } = await imp('../src/core/git-sync.mjs');
-const { verifyStop } = await imp('../src/shared/shape/verifier.mjs');
+const { verifyStop, VERIFIER_WHY } = await imp('../src/shared/shape/verifier.mjs');
 const { prototypeView } = await imp('../src/shared/shape/prototype.mjs');
 const { careRunPlan } = await imp('../src/shared/shape/feature-record.mjs');
 const { runRolesOf } = await imp('../src/shared/shape/requirements.mjs');
@@ -2451,7 +2451,7 @@ for (const theme of THEMES) {
   // ---- C5: verifying, gap found, the gap question, no gap; the Verifier's and a gap run's run page and side panel.
   if (await card(VW.threadId, 'vw', 'the verifying card', theme)) {
     const s = await ev(STATUS);
-    check(s && s.word === 'Verifying' && s.detail === 'the Verifier walks the main flow · 4 of 4 runs done', `verifying, ${theme}: word and detail (${JSON.stringify(s)})`);
+    check(s && s.word === 'Verifying' && s.detail === VERIFIER_WHY, `verifying, ${theme}: word and detail (${JSON.stringify(s)})`);
     const c = await ev(COUNTS('.chat-rc'));
     check(c && c.questions === 0 && !c.primaries.includes('Pause') && !c.overflow, `verifying, ${theme}: no question, no Pause, no overflow (${JSON.stringify(c)})`);
     await reveal('.chat-rc-members'); judge('verifying run rows', theme, await ev(MEASURE(...RUN_ROWS)));

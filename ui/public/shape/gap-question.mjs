@@ -10,7 +10,7 @@
 // then check again"). It is aria-disabled with the reason, never `disabled`, until every pick has its text, and busy
 // while sending. The posted body is the same.
 import { buildChatQuestion } from '../chat/question.mjs';
-import { ANSWERED_BY_WORDS } from '../../../src/shared/shape/verifier.mjs';
+import { ANSWERED_BY_WORDS, VERIFIER_WHY } from '../../../src/shared/shape/verifier.mjs';
 import { CONFIRM_REASON_MAX } from '../../../src/shared/shape/ship-ledger.mjs';
 import { CHANGE_TEXT_MAX } from '../../../src/shared/shape/req-change.mjs';
 import { errLine } from './step-card.mjs';
@@ -25,9 +25,9 @@ const blank = (v) => !String(v || '').trim();
  * `stop` = verifyStop's (form 'gaps'); `submit(payload)` resolves true, or the refusal (a string) / false.
  * → HTMLElement (the question; its panel is `.qpanel[data-kind=gaps]`), with `setErrors(errors)` for a 422's
  * `[{path: 'answers.R-po-2', message}]`. `describe(picks)` (gap id → {answer, text}) gives the shared description, or null
- * for today's "Send answers".
+ * for today's "Send answers". `why`: the first line says why the Verifier runs (VERIFIER_WHY).
  */
-export function buildGapQuestion(doc, stop, { submit, busy = false, describe = null } = {}) {
+export function buildGapQuestion(doc, stop, { submit, busy = false, describe = null, why = false } = {}) {
   const h = (tag, cls, text) => {
     const n = doc.createElement(tag);
     if (cls) n.className = cls;
@@ -63,6 +63,8 @@ export function buildGapQuestion(doc, stop, { submit, busy = false, describe = n
   const decided = Array.isArray(stop.decided) ? stop.decided : [];
   panel.prepend(...decided.map((a) => h('div', 'qwhy meta', `${a.id} → fix · ${ANSWERED_BY_WORDS.away}`)));
   if (first && first.body) panel.prepend(h('div', 'qwhy', first.body));
+  // Slice 11 of the small runs (D12): `why`, the stop's first line says why the Verifier runs.
+  if (why) panel.prepend(h('div', 'qwhy', VERIFIER_WHY));
 
   /** A field types: a letter in it is never an answer's key (buildChatQuestion's panel keys). */
   const typing = (el) => { el.addEventListener('keydown', (e) => e.stopPropagation()); el.addEventListener('input', paint); return el; };

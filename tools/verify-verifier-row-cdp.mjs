@@ -5,10 +5,12 @@
 // - `asking`: its Verifier run held live at its n_verify gaps stop, so featureView reads `asking` (a stored check never
 //   holds `asking`);
 // - `verifying`: its Verifier run live at n_verify;
-// - `done`: round 1 found a gap (answered, `gaps`) and round 2 passed (`clean`), both green.
+// - `done`: round 1 found a gap answered with a fix run (run 5, its cause stored on its slice, `gaps`), grey, and round 2
+//   passed (`clean`), green (slice 11 of the small runs, D17).
 // Cells: runs-list-gap, runs-list-done, feature-page (asking), checking-card (verifying) and waiting-card (asking), in
 // light and dark at 1280px, and runs-list-gap, feature-page and checking-card at 360px too, each beside its
-// G-verifier-row-* still from STILLS_DIR. It measures the check row's and the Verifier row's transparent background, the
+// G-verifier-row-* still from STILLS_DIR. Slice 11: the fix run row's cause on the feature page and the chat card (light
+// and dark at 1280px, light at 360px) and once for a plain-wording lead (light, 1280px), beside the F-progress-* stills. It measures the check row's and the Verifier row's transparent background, the
 // shield's centre against the run rows' dot (1px across, 2px down from the dot-to-title offset), its colour against a
 // probe .status-dot of the same tone, the runs-done tile, and no sideways scroll at 360px.
 // Writes the PNGs, verifier-row-measure.json and verifier-row-proof.md to SHOTS_DIR.
@@ -77,7 +79,7 @@ const { writeStoreMeta } = await imp('../src/core/artifacts.mjs');
 const { createSliceFeature, recordShapePlan } = await imp('../src/core/shape/features.mjs');
 const askStore = await imp('../src/core/ask/store.mjs');
 const { normalizeOutline } = await imp('../src/shared/shape/slices.mjs');
-const { verifyStop } = await imp('../src/shared/shape/verifier.mjs');
+const { verifyStop, fixCauseText } = await imp('../src/shared/shape/verifier.mjs');
 const { loadAgentRegistry } = await imp('../src/core/agent-registry.mjs');
 const { resolveGraph } = await imp('../src/core/workflows.mjs');
 const { buildGraphManifest } = await imp('../src/shared/graph/manifest.mjs');
@@ -176,12 +178,28 @@ const CHK_RUN = 'vrcv00001';
 const chkTitle = verifierRun(CHK, CHK_RUN, 'running', 1);
 setChecks(CHK.f, [vCheck(CHK, CHK_RUN, 'verifying')]);
 liveVerifier(CHK_RUN, chkTitle, { runShape: VERIFY(CHK.f.id, 1) });
-// done: round 1 found a gap (answered), round 2 passed.
+// done: round 1 found a gap, answered with a fix run (run 5, done, its cause stored as the Verifier stores it); round 2
+// passed.
 const DONE = seedFeature('d', 'Admin list');
 verifierRun(DONE, 'vrdv00001', 'done', 1);
 verifierRun(DONE, 'vrdv00002', 'done', 2);
-setChecks(DONE.f, [vCheck(DONE, 'vrdv00001', 'gaps', { result: { held: [], gaps: [GAP] } }),
-  vCheck(DONE, 'vrdv00002', 'clean', { round: 2, result: { held: AGREED.map((a) => a.id), gaps: [] } })]);
+const FIX_RUN = 'vrdf00005';
+const CAUSE = { round: 1, id: GAP.id };
+{
+  pipeline(FIX_RUN, 'done', `Run 5 · ${GAP.title}`);
+  const o = JSON.parse(getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(DONE.f.id).outline);
+  o.slices.push({ id: 's5', title: GAP.title, goal: 'Close the gap', inScope: [], outOfScope: [], acceptance: [], dependsOn: ['s4'],
+    estimate: null, requirements: [GAP.id], cause: CAUSE });
+  getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify(o), DONE.f.id);
+  getDb().prepare(`INSERT INTO scheduled_runs (id, status, pipeline_id, request, run_at, created_at, updated_at, title)
+    VALUES (?, 'fired', ?, ?, ?, ?, ?, ?)`).run(`t-${FIX_RUN}`, FIX_RUN, JSON.stringify({ workflowId: 'wf_shape' }), now, now, now, GAP.title);
+  getDb().prepare("INSERT INTO shape_feature_slices (feature_id, idx, slice_id, title, ticket_id, pipeline_id, kind) VALUES (?, 5, 's5', ?, ?, ?, 'change')")
+    .run(DONE.f.id, GAP.title, `t-${FIX_RUN}`, FIX_RUN);
+}
+setChecks(DONE.f, [vCheck(DONE, 'vrdv00001', 'gaps', { result: { held: [], gaps: [GAP] }, gapRuns: [5],
+  answers: [{ id: GAP.id, answer: 'fix' }], shipped: [], gapRunOf: { [GAP.id]: 5 } }),
+vCheck(DONE, 'vrdv00002', 'clean', { round: 2, head: { index: 5, pipelineId: FIX_RUN }, result: { held: AGREED.map((a) => a.id), gaps: [] } })]);
+const OUTCOME_WORD = '1 gap · fixed by run 5';
 log(`server ${base} · features asking ${ASK.f.id}, verifying ${CHK.f.id}, done ${DONE.f.id}`);
 
 // ---- chrome + cdp
@@ -277,11 +295,13 @@ const MEASURE = (row, list, dotRow, title) => `(() => {
     dx: mark && dot ? Math.abs(c(mark).x - c(dot).x) : null,
     dyMark: mark && t(r) ? c(mark).y - c(t(r)).y : null, dyDot: dot && t(d) ? c(dot).y - c(t(d)).y : null,
     color: mark ? getComputedStyle(mark).color : null,
-    probe: { green: probe('green'), peach: probe('peach'), amber: probe('amber'), red: probe('red') },
+    probe: { green: probe('green'), peach: probe('peach'), amber: probe('amber'), red: probe('red'),
+      // The grey shield's token (.vmark[data-tone="other"] in shape-it.css), probed by a span in that colour.
+      ink3: (() => { const p = document.createElement('span'); p.style.color = 'var(--ink-3)'; l.append(p); const v = getComputedStyle(p).color; p.remove(); return v; })() },
     tile: document.querySelector('.gpage-tiles')?.innerText.replace(/\\s+/g, ' ').trim() ?? null,
     scrollWidth: se.scrollWidth, clientWidth: se.clientWidth };
 })()`;
-const TONE_PROBE = { done: 'green', checking: 'peach', waiting: 'amber', failed: 'red' };
+const TONE_PROBE = { done: 'green', checking: 'peach', waiting: 'amber', failed: 'red', other: 'ink3' };
 const PAIRS = [];
 const colours = {};
 function judge(state, theme, w, m, tone, png) {
@@ -333,6 +353,7 @@ async function chatCard(threadId, theme, w, name) {
 }
 const still = (prefix, theme) => `${STILLS ? `${STILLS}/` : ''}${prefix}${theme}.png`;
 const RUNS_WORDS = 'the Runs list keeps today\'s words (`Verifier · round 1` / `1 gap`), not the mock\'s split; the mock\'s sample content is not built';
+const DONE_WORDS = `a finished round's word names what happened to its gaps (\`${OUTCOME_WORD}\`), not the mock's split; the mock's sample content is not built`;
 const SAMPLE = 'the mock\'s sample content is not built';
 
 await cdp('Page.enable'); await cdp('Runtime.enable');
@@ -349,16 +370,20 @@ for (const theme of THEMES) {
       judge('runs-list-gap', theme, w, await ev(MEASURE(row, list, '.runs-item:not(.is-check)', '.runs-row-title')), 'waiting', png);
       PAIRS.push(['runs-list-gap', theme, w, png, still('G-verifier-row-runs-list-gap-', theme), RUNS_WORDS]);
     }
-    // runs-list-done: round 1 gaps and round 2 passed, both green.
+    // runs-list-done: round 1 found a gap (grey, with what happened to it) and round 2 passed (green).
     if (w === WIDE) {
       list = await runsList(DONE.f.id, theme, w, 'runs-list-done');
       if (list) {
-        const rows = await ev(`[...document.querySelectorAll(${JSON.stringify(`${list} > .runs-item.is-check`)})].map((r) => r.querySelector('.vmark')?.dataset.tone)`);
-        check(JSON.stringify(rows) === '["done","done"]', `runs-list-done ${theme}: two rounds, both done (${JSON.stringify(rows)})`);
+        const rows = await ev(`[...document.querySelectorAll(${JSON.stringify(`${list} > .runs-item.is-check`)})].map((r) => [r.querySelector('.vmark')?.dataset.tone, r.querySelector('.runs-row-sub')?.textContent])`);
+        check(JSON.stringify(rows) === JSON.stringify([['other', OUTCOME_WORD], ['done', 'passed']]),
+          `runs-list-done ${theme}: round 1 grey "${OUTCOME_WORD}", round 2 green "passed" (${JSON.stringify(rows)})`);
+        // The first check row is round 1: its shield's colour is the grey token's.
+        judge('runs-list-done-gaps', theme, w, await ev(MEASURE(`${list} > .runs-item.is-check`, list, '.runs-item:not(.is-check)', '.runs-row-title')), 'other', null);
         const row = `${list} > .runs-item.is-check:last-child`;
         const png = await shot('runs-list-done', w, theme, row);
         judge('runs-list-done', theme, w, await ev(MEASURE(row, list, '.runs-item:not(.is-check)', '.runs-row-title')), 'done', png);
-        PAIRS.push(['runs-list-done', theme, w, png, still('G-verifier-row-runs-list-done-', theme), RUNS_WORDS]);
+        PAIRS.push(['runs-list-done', theme, w, png, still('G-verifier-row-runs-list-done-', theme), DONE_WORDS]);
+        PAIRS.push(['runs-list-done', theme, w, png, still('F-progress-', theme), DONE_WORDS]);
       }
     }
     // feature-page: the asking Verifier, "waiting for you", amber; the runs-done tile counts the 4 runs only.
@@ -389,7 +414,48 @@ for (const theme of THEMES) {
   }
   const p = colours[theme];
   if (p) check(p.peach !== p.amber, `${theme}: the checking (peach) and waiting (amber) colours differ (${p.peach} vs ${p.amber})`);
+  if (p) check(p.ink3 !== p.green, `${theme}: the grey (ink-3) and the green shield differ (${p.ink3} vs ${p.green})`);
 }
+
+// ---- slice 11 of the small runs (D17): the fix run row's cause on the feature page and the chat card.
+const CAUSE_OF = (sel) => `(() => { const c = document.querySelector(${JSON.stringify(sel)}); if (!c) return null;
+  const t = c.parentElement.querySelector('.run-member-title'); const b = c.getBoundingClientRect(); const tb = t ? t.getBoundingClientRect() : null;
+  const se = document.scrollingElement;
+  return { text: c.textContent, title: c.title, afterTitle: c.previousElementSibling === t, whiteSpace: getComputedStyle(c).whiteSpace,
+    overflow: getComputedStyle(c).textOverflow, sameLine: !!tb && Math.abs(b.top - tb.top) <= 4,
+    rowHeight: Math.round(c.closest('.run-member').getBoundingClientRect().height), scrollWidth: se.scrollWidth, clientWidth: se.clientWidth }; })()`;
+async function causeCell(where, theme, w, want, name) {
+  const sel = where === 'page' ? '#group-detail div.gpage-runs .run-member-main > .run-member-cause' : '.chat-rc-members .run-member-main > .run-member-cause';
+  await width(w);
+  await open(`${base}/?${name}-${theme}-${w}#${where === 'page' ? 'runs' : `chat/${DONE.threadId}`}`);
+  await ev(SKIP_WELCOME); await setTheme(theme);
+  if (where === 'page') await ev(`location.hash=${JSON.stringify(`#feature/${encodeURIComponent(DONE.f.id)}`)};0`);
+  if (!await waitFor(`!!document.querySelector(${JSON.stringify(sel)})`, `${name}: the fix run row's cause (${theme} ${w})`)) return;
+  await ev(SKIP_WELCOME); await ev(DISMISS); await sleep(500);
+  const m = await ev(CAUSE_OF(sel));
+  const at = `${name} ${theme} ${w}`;
+  results.measures.push({ state: name, theme, width: w, ...m });
+  check(m.text === want && m.title === want, `${at}: reads "${want}" with it as its tooltip (${m.text})`);
+  check(m.afterTitle, `${at}: right after the run's title`);
+  check(m.whiteSpace === 'nowrap' && m.overflow === 'ellipsis', `${at}: one line cut with an ellipsis`);
+  if (where === 'card') check(m.sameLine && m.rowHeight <= 32, `${at}: on the title's line, the row one 32px line (${m.rowHeight}px)`);
+  if (w === NARROW) check(m.scrollWidth <= m.clientWidth, `${at}: no sideways scroll (${m.scrollWidth} <= ${m.clientWidth})`);
+  const n = await ev(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
+  check(n === 1, `${at}: only the fix run has a cause (${n})`);
+  const png = await shot(name, w, theme, sel);
+  PAIRS.push([name, theme, w, png, still('F-progress-', theme), SAMPLE]);
+}
+const TECHNICAL = fixCauseText(CAUSE);
+check(TECHNICAL === "fix from the Verifier's round 1 · R-po-2", `the cause's words (${TECHNICAL})`);
+for (const theme of THEMES) {
+  for (const w of theme === 'light' ? [WIDE, NARROW] : [WIDE]) {
+    await causeCell('page', theme, w, TECHNICAL, 'fix-row-page');
+    await causeCell('card', theme, w, TECHNICAL, 'fix-row-card');
+  }
+}
+// A plain-wording lead: the requirement id is left out.
+await post('PUT', '/api/answerer', { lead: 'product' });
+await causeCell('page', 'light', WIDE, fixCauseText(CAUSE, { plain: true }), 'fix-row-plain');
 check(errors.length === 0, `no page exceptions${errors.length ? `: ${errors.slice(0, 3).join(' | ')}` : ''}`);
 
 // ---- the proof table

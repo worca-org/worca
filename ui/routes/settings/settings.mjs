@@ -35,9 +35,10 @@ import { APP_INFO, REMOTE_MODE, actionsEnabledHere, agentMayBeCaller, applySetti
 
 export function register(app) {
 
-// #943: the notes pipeline agents proposed (memory-proposals.mjs). A run never writes the store; a person approves each
-// note here (Settings › Memory › Proposed notes) or with `worca memory proposals approve <id>`. Approving is the
-// person's consent, like a team share: same-origin pages only, never a possible agent (teamOriginOk).
+// #943: the notes runs in a sandbox propose, and the ones earlier runs left (memory-proposals.mjs). A local run writes
+// the store itself; a person approves each proposal here (Memory › Waiting for approval) or with `worca memory proposals
+// approve <id>`. Approving is the person's consent, like a team share: same-origin pages only, never a possible agent
+// (teamOriginOk).
 async function proposalProject(item) {
   if (!String(item.scope).startsWith('projects/')) return null;
   const key = item.scope.slice('projects/'.length);

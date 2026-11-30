@@ -176,7 +176,7 @@ test('6. helper jobs follow flags and today\'s default words', () => {
 test('6b. R-qa-13: Guide is a helper job only with shaperSmallRuns, names its default model and saves guideModel', () => {
   const id = 'models.claude.utility.guide';
   const guideOf = (settings, flags, { draft = {}, engine = 'claude' } = {}) =>
-    rowOf(sectionOf(build(settings, engine, { flags, draft, view: showAll(engine, 'helpers') }), 'helpers'), 'Guide');
+    rowOf(sectionOf(build(settings, engine, { flags, draft, view: showAll(engine, 'helpers') }), 'helpers'), 'Refiner');
   assert.equal(guideOf(SETTINGS, {}), undefined, 'flag off: no row');
   assert.equal(guideOf(SETTINGS, { shaperSmallRuns: false, commandSummaries: true }), undefined);
   assert.equal(guideOf(SETTINGS, { shaperSmallRuns: true }, { engine: 'codex' }), undefined, 'Claude only');
@@ -188,7 +188,7 @@ test('6b. R-qa-13: Guide is a helper job only with shaperSmallRuns, names its de
   const named = { ...SETTINGS, guideModelEffective: { model: 'claude-haiku-4-5', effort: 'medium', source: 'settings' } };
   assert.equal(guideOf(named, { shaperSmallRuns: true }).text, 'The default model');
   assert.match(rowOf(sectionOf(buildJobs({ ...DATA(BASE55), catalog: CAT55, flags: { shaperSmallRuns: true } }, {},
-    showAll('claude', 'helpers')), 'helpers'), 'Guide').text, /^From Quick jobs · .* \(Worca default\)$/, 'unset, it follows the Quick jobs role');
+    showAll('claude', 'helpers')), 'helpers'), 'Refiner').text, /^From Quick jobs · .* \(Worca default\)$/, 'unset, it follows the Quick jobs role');
   // The pick: stored under guideModel, posted under guideModel.
   const saved = { 'models.claude.utility.guide': { model: 'claude-opus-5-5' } };
   assert.deepEqual(jobsSaved({ guideModel: { model: 'claude-opus-5-5', effort: null } }), saved);

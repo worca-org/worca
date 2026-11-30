@@ -12,6 +12,7 @@ import { remarkUpdatedText } from '../../../src/shared/shape/feature-log.mjs';
 import { skipLine } from '../../../src/shared/shape/prototype.mjs';
 import { stopDoneText } from '../../../src/shared/shape/run-stops.mjs';
 import { effortOn } from './effort-word.mjs';
+import { careStory, storyReceiptLine } from '../../../src/shared/shape/story.mjs';
 
 /** The receipt of an agreed Requirements step; the chat run card's fallback says the same. One source: feature-log (B1). */
 export { REQUIREMENTS_AGREED };
@@ -31,7 +32,12 @@ export function stepReceipt(pq, payload, opts = {}) {
     // B2 (D18): the fixed fact Care reads as after Start; who chose it is the server's rule (the pick is the default).
     const position = p.care && p.care.position;
     const pick = pq.care && pq.care.pick ? pq.care.pick.position : null;
-    return position ? careRecordLine({ position, worcaPick: pick, chosenBy: position === pick ? 'default' : 'person' }, { effort: effortOn() }) : null;
+    if (!position) return null;
+    const effort = effortOn();
+    const line = careRecordLine({ position, worcaPick: pick, chosenBy: position === pick ? 'default' : 'person' }, { effort });
+    // E7: the story's counts (never a part's text) follow the Effort line once Start hands it over.
+    const story = effort ? careStory(pq) : null;
+    return story ? `${line} · ${storyReceiptLine(story)}` : line;
   }
   if (kind === 'prototype') return prototypeReceipt(pq.prototype || {}, p, opts);
   if (kind === 'gate') return gateText(d);

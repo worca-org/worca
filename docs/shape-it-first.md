@@ -630,44 +630,85 @@ line after the Shaper lead, for the model only: the bubble and the chat title ne
 role, and with no role the message is sent as before. The Shaper card reads the role sent with the message (see
 [Requirements first](#requirements-first)), and Settings › Chat › Your role sets or clears it.
 
-**Guide checks.** With Guide on and the Shaper pinned, the composer checks the prompt 2 seconds after you stop typing,
-once it has 12 characters or more (spaces around it do not count) and has changed since the last check. The check
-carries the role you picked, so its wording is plain or technical. Picking another role while a result shows checks
-the prompt again at once for that role, and so does switching Guide back on over a prompt of 12 characters or more. It
-is never on send: Enter, Send and the send itself stop a pending check, and at most one check is out at a time, 30
-checks and writes a minute per person. An answer for text you have since changed is dropped. The Guide line reads "Checking your prompt…" while the first check runs, then the result: with a gap open a
-fold such as "Prompt 2/5 · 3 gaps", with none the size in words: "Prompt 5/5 · Large: several runs",
-"Prompt 5/5 · Medium: a few runs" or "Clear enough · Small: one run". A re-check keeps the last result with a quiet
-"checking…" after it. When Guide has no model the line reads "Guide has no model to run on." with an Open Models
-button that opens Models › Jobs › Helper jobs. Any other failed check reads "Guide is not answering right now." with
-a Try again button that checks the prompt once more at once. Sending works as it is in every case. Each new result is
-announced once to a screen reader, as in "Prompt 2 of 5, 3 gaps"; the same result again is not. The check sends the
-draft text to the Guide model set in Models › Jobs before you press Send; switch Guide off to keep drafts local
-until Send.
+**Refiner.** On screen the composer's prompt helper is named Refiner: its switch, its job at Models › Jobs › Helper jobs
+and its messages when a change is refused. Stored and API fields, error codes and CSS classes keep the code name `guide`
+(`guideModel`, `GUIDE_*`, `.ask-guide-sw`). With the Shaper pinned, the switch sits in the composer's bar, right before
+the model picker, at every level. Its tip, on hover and on keyboard focus, reads "Refiner fills in what your message
+leaves open, on the feature's card. Applies from your next message. Runs on Sonnet 5.5 (change it in Models › Jobs)."
+with the model it runs on, or "Runs on no model yet (pick one in Models › Jobs)." when there is none; a screen reader
+hears the same sentence as the switch's description. A change applies from your next message and is announced once:
+"Refiner on." or "Refiner off.", or, when it cannot be saved, "Refiner stays on: the change was not saved."
 
-**Guide rows.** The fold opens onto the five checks. They are shut by default and no result opens or shuts them; once
-you open them, your next prompts show them open, and that choice is kept for you alone. An open gap has a hollow mark,
-its label, the model's question only where it adds to the label, and an Add button; a covered point has a tick and its
-label. Add opens one field under its row. Your answer joins the end of the prompt on its own line, after the question
-the row shows without its question mark ("Who receives the emails: customers who reset a password or sign up"), or
-after the label when the row shows none: "Who is it for: people on the team". Your own words stay as they are, and the
-point counts as covered at once. Enter moves on to the next open gap's field, or back to the prompt when none is left;
-Escape closes the field and returns to the prompt. A check result that lands while a field is open waits until it
-closes. A draft closed without Add (Escape, typing in the prompt, shutting the rows, Send) is dropped. Add is not
-announced: the moved focus and the fold's new words are its only confirmation. Send works as it is with a field open.
+**Refiner reads after Send.** With the switch on, starting a Shaper chat card reads the message you sent once, before
+the first step opens: one call, with a 10 s limit, under the same cost limit, model and rate as the switch's job. The
+parts it filled in, and the ones it left open, are kept with the planning run, so a reload shows the same ones. With the
+switch off, or for a run not started from a chat card (New run, the CLI, the API, a scheduled or chained run, a re-plan,
+a slice), nothing is read. The switch counts as it was when the message was sent: a message sent with it off is never
+read, even if it is turned on before Start. A card proposed before this change starts without a Story. The run log
+holds only a count or a reason, never the message or what was filled in.
 
-**Write it out.** While a result has a gap open, the line ends in one quiet "Write it out" button. It sends your draft
-to the Guide model, which fills only the open gaps; the line reads "Writing it out…" with "Stop". Stop, or typing in the
-prompt, ends it at once and keeps your words exactly as you left them, the typed letter included. When it lands, your
-text stays word for word at the start of the prompt and each filled gap follows on its own line, ending in
-"(suggested)": plain text you keep, change or delete. The caret goes right after the first "(suggested)". The line then
-reads "Guide filled 4 gaps · check them" with the size words and "Undo", which puts your text from before the write back
-exactly, line breaks and spaces included. Undo lasts until your first edit; after that the line shows the result again
-and the browser's own undo (Cmd/Ctrl+Z) undoes your edits. Send works as it is in both states: while writing it sends
-what you typed, and once written it sends the prompt as you see it. A failed write leaves the prompt untouched and
-says so on the line as a failed check does: "Guide is not answering right now." with a Try again button that writes
-once more, or the no-model line with Open Models. It stays until your next edit or the next result, which bring
-"Write it out" back. On a narrow composer the written line drops its size words whole rather than cutting them.
+**Story on the card.** When Refiner kept a story, the first step shows it as a fold called the Story, under the step
+head and above the facts. Its head counts the parts, as in "Story · Refiner filled in 3 parts your message left open
+· 1 open". Each part is one row: its label, Refiner's proposal on two lines (the whole text in its tooltip), and two
+buttons, Change and Remove. Change turns the proposal into a field in its row: Enter saves your text (counted as "changed
+by you"), Escape leaves it as it was, and clicking elsewhere keeps the field and what you typed without saving. Remove
+makes the part open, and the head counts it ("· 1 open"); a part you wrote loses its text. While a part is open, Fill in
+again asks Refiner once for the open parts only, from your message and the parts you kept, also with the Refiner switch
+off. Start requirements with a changed field open saves that change and starts in the same press, with the size the
+card showed. A new size that arrived before the Start still refuses it: "Refiner sized the feature again. Check the new
+size, then start." Only the person who started the run can change its story. The fold is open, and shut when the card
+is 520 px wide or less, where each label sits above its proposal. With a story the step reads "Your turn: check the
+story and start", and the feature card "Check the story and start". The first story you ever get adds one sentence
+under the head, once: Refiner fills in what your message leaves open, and the Refiner switch in the chat composer
+turns it off.
+
+**Sized again after each edit.** Each change, each removal and each Fill in again has Refiner size the feature again,
+in the same one call (a Fill in again still makes only its own call), also with the Refiner switch off. While it runs,
+the sentence under the step's title reads "Sizing again…", in every tab, and Start requirements stays usable. When the
+answer lands, the sentence shows the new size, requirements and runs. Only the latest edit counts: an answer for an
+earlier edit is dropped. A call that fails, hits the 10 s limit or finds no model keeps the last size and the sentence
+as they were, with one line in the run log. The Effort you picked stays picked; when you have not picked, Worca's pick
+and its reason follow the new size. A part you changed and then removed counts only as open. A Start clicked on a card drawn before
+the new size reached it is refused with "Refiner sized the feature again. Check the new size, then start.", so the
+saved Effort record always holds the size the card showed. A Start clicked on a card drawn before your last change,
+removal or Fill in again reached it is refused with "The story changed. Check it, then start.", so the story handed
+on is the one the card showed. The sentence is a polite
+live region, so a screen reader hears "Sizing again…" and the new size, and also the new run count after an Effort pick.
+
+**While Refiner reads.** While the message is read, the feature's chat card says "Worca is working" with the detail
+"Refiner reads your message · Worca sizes the feature", and one quiet Skip button ("Continue from your message alone,
+this once"). Skip, or turning the Refiner switch off while it reads, opens the first step at once with no Story. Skip
+counts for this once only: the next message is read again. The switch stays off until you turn it back on, and turning
+it on does not restart a read that was ended. When the read hits the 10 s limit, fails, or there is no model for it, the
+first step opens with no Story and the one line "Story not ready · continue from your message.", written once the card
+is on the page so screen readers announce it, and Start requirements works as usual. A message that leaves nothing open
+opens the step with neither. A late result, one that arrives after Skip, the limit or the switch-off, changes nothing,
+also after a reload and in another tab, and turning the switch off while the first step is already open changes nothing
+on that card.
+
+**The first step.** The feature card's detail reads "Pick the effort", or "Check the story and start" with a story. The
+step's title reads "Your turn: pick the effort" or "Your turn: check the story and start". Directly under the title one
+sentence says the size, about how many requirements and the runs at the picked Effort; it changes as you pick. Then
+come the Story fold or the "Story not ready" line, and the Effort row: the Effort line as the picker, with "fixed after
+Start" beside it, or under it on a card 520 px wide or less. "Gives up" is a row while you pick below Worca's pick, and
+"Models" when you set models. One fold, "Estimate and what Thorough does" (it names the level you pick), shut at
+first, holds Does, Estimate and History above the table of what each level does. Then reads "the roles write the
+requirements.", and the one button is "Start requirements".
+
+**Quiet composer.** Before you press Send the composer shows nothing from Refiner: no line, no rows and no buttons
+between the field and the bar, and no call to the Refiner model while you type. The field keeps its height, and the
+message you send is your own words, exactly as typed.
+
+**The story reaches the roles.** At Start requirements the story on the first step goes to the agents that write the
+requirements: the drafter, each role reviewer and the requirements refiner in a requirements run, clarify and the
+planner in a small run. Their prompt lists each kept part with its author ("by Refiner" or "by the person") and each
+removed part as an open point, which they are told to ask you about before they write a requirement for it. Each part's
+text is quoted as data, never read as an agreed requirement or an instruction. The receipt reads the Effort line, then
+`Story: 3 parts, 1 changed by you, 1 open`; a clause whose count is zero is left out. Once Start hands the story over,
+the feature card's Effort row reads `Effort: … · Story: 3 parts, 1 changed by you, 1 open`, in the open tab too. The feature's Decisions tab keeps
+a Story row with the same words right after the Effort row; its Show lists each part and who wrote it ("by Refiner",
+"by you"). At Start the run's own size becomes the size the first step showed, so the slicing step does what the card
+said. A chat message you send while the first step is open is an ordinary turn and leaves the story as it is.
 
 ### The card's steps
 
@@ -714,10 +755,13 @@ your choice ("Worca recommended …"). Effort is fixed after Start: pausing and 
 feature is finished, the line adds the outcome (requirements met, gaps found at the end, changes after ship). Without a
 finished outcome, no figures are shown. With the flag off, a feature started with it on still reads "Care" in each of these places.
 
-Start's Size row reads, for example, `Large · about 16 requirements · about 8 runs`: the run count at Worca's pick
-(`· one run` for one), which stays put while you try another position. The Size row is the one place the run count at
-Worca's pick is shown; the Effort line's upper label shows the runs at the level you choose. So the pick's reason leaves
-the requirement count to it, and the composer says the size in words only.
+While the flag is on, Start has no Size row. One sentence under the first step's title says why the step is here, for
+example "This is a large task, about 16 requirements. Worca writes them down first, then builds in about 8 runs." The
+runs follow the level you pick (about 6 at Lean for the same task, "about 1 run" for one), counted as the Effort line's
+upper label counts them. The size is the one Refiner gave with the story when it stays inside the run's kind (medium or
+large for a requirements run, small otherwise), else Worca's own. With no size estimate the sentence reads "Worca writes
+the requirements down first, then builds.", with no number and no cost. So the pick's reason leaves the requirement
+count to the sentence.
 
 While the flag is on, Start's Effort row is the Effort line: "Lean", a track in three stretches, "Thorough". The fill is
 Worca's pick, the upper arrow your choice with its label (for example `Balanced · 3 runs`, with `≈ $` first when there is
@@ -919,6 +963,26 @@ recorded before this shows its Verifier line only. After the gap lines, each not
 position: "Note 1 → Fix run to add · decided by you", then "Note {i} → Fix run {n} added · decided by you" once its run is
 added. The line never quotes the note's text.
 
+With the flag on, a feature started with it says why the Verifier runs, once per card, in the same words in both
+wordings: "All runs are done, so the result is checked against the requirements." While the Verifier checks, it is the
+detail of the chat card's status and of the feature page's status head. At an open gaps stop or a stopped Verifier stop
+it is the stop's first line instead, before its body, and the detail keeps the stop's own words. The run page, the
+messenger texts and the Runs list's group line (`Verifier round 1 checking`) do not repeat it.
+
+Each fix run says why it is there, after its title on the feature page's runs table and the chat card's run list:
+"fix from the Verifier's round 3 · R-po-5" for a gap, "fix from the Verifier's round 3" in plain wording (the
+requirement id is left out) and "fix from the Verifier's round 3 · note 1" for a note's fix run, in both wordings. A
+change run and a planned run have none. A table narrowed to a role uses the plain form, because its row word already
+lists the ids. In the Runs list the words are in the run row title's tooltip and read to a screen reader, not drawn. The
+cause is stored on the run when the Verifier adds it; a run added before that reads it from the stored checks.
+
+A finished round with gaps says what happened to them on its Runs list check row: "2 gaps · 1 fixed by run 22, 1 shipped
+with a reason", "1 gap · fixed by run 22" once run 22 is done and "1 gap · run 22 fixes it" before, "1 gap · changed by
+run 23", "3 gaps · shipped with a reason". The row's tooltip carries the same words before the cost. Its shield is grey,
+also once every gap was shipped; the green shield is only for a round with no gaps, beside "passed". An older round whose
+record was not kept reads "finished" with the grey shield. A feature started without the flag keeps "1 gap" and the
+green shield.
+
 From Telegram or Discord, the gate message lists each gap. `/retry` answers every gap it lists with a fix run. `/approve`
 is refused: shipping with a gap needs a reason, so that and changing a requirement are answered on the feature card.
 A feature started without a chat has no feature card, so both texts say to answer on its feature page in the Worca UI.
@@ -957,15 +1021,17 @@ A feature started without a chat has no feature card, so both texts say to answe
 - **The feature page**: Overview (the status card, then the runs), Requirements (each with its owner run or confirming
   role, and its status) and Decisions with the Effort line, and Show order on its Overview tab. Its run rows are one line with the same short words as the card and the Runs list ("waiting for
   you", "waits for run 8", "done"). The Overview's status card reads, top to bottom: the status head (dot, state word
-  and detail, and the one main button of the feature's next step), the runs-done bar ("3 done"), and the current run's Plan / Build / Review /
-  Ready bar, shown only while a run goes or waits for your answer and named "Run 4: Build" (or "The run going now: Build"
-  for a Product, UX or Compliance lead); then the label rows Goal, Effort and Requirements, with no line between Goal and
+  and detail, and the one main button of the feature's next step), then one bar, the "runs done" bar ("5 of 9 runs done",
+  a progressbar named "Runs"; hidden with fewer than 2 runs and once the feature is ready, in review or merged). The
+  detail says the stage in words, "Run 6 of 9 · Build", so the card draws no Plan / Build / Review / Ready bar; then the label rows Goal, Effort and Requirements, with no line between Goal and
   Effort; then "Where the work is"; then the Project row (and Labels when there are any), then the tiles: runs done ("3 of 5"), requirements built ("4 of 9"), cost (only once there is one) and time from the feature's start (to its ship time once shipped). Goal is the first sentence of the request that started the
   feature, never the Planner's reason for the split; with no sentence the row is left out. The Effort row is the read-only Effort line with the
   feature's number of runs ("Balanced · 5 runs") and Worca's stored reason in its tooltip, and no cost, since the feature
   holds no estimate. Requirements lists the roles that hold a requirement, plus the asking role (your profile's lead)
-  first, then the Requirements tab's order, two columns (one on a narrow card). Each role is one button: a dot, the role's
-  icon, its name, one badge and "{b} of {m}" built, as the requirements tile counts them. The badge is the first that
+  first, then the Requirements tab's order, two columns (one on a card 648px wide or narrower). Each role is one button: a dot, the role's
+  icon, its name, one badge and "{b} of {m}" built, as the requirements tile counts them. The name is a fixed column, so
+  in each column the badges share one left edge (a longer name is cut with "…" and its button keeps the full name). In
+  two columns only the count after the badge may be cut with "…"; its tooltip reads "10 of 12 requirements built". The badge is the first that
   fits: your mark (a confirmed requirement waits for your mark at Ship), asks (the asking role), building (a run that
   builds one of its requirements goes, or is waiting for you), done (all built), shaping (no run of the feature has
   started yet), supports. Its name reads "Design, building, 1 of 3 requirements built". Pressing a role narrows the
@@ -1060,9 +1126,10 @@ Resume, which restarts that run only; the card's footer and ⋯ then show no sec
 again. The bar's Answer is not shown while lines are listed: you open a line to answer it. With the flag off the card
 shows one open step, as before.
 
-The state line on the card and the feature page names the working run, or each working run once in run order, and the
-run with the next turn: `Run 6 reviewing · next: run 9`. It shows only the half that applies (`next: run 9`). When
-neither does, it says who must act: `Nothing can go on until you act` while a stop, a failed, paused or stopped run, or a
+The state line on the card and the feature page names the working run, or each working run once in run order, with
+its stage in words and the number of runs said once: `Run 6 of 9 · Build`, `Run 8 of 16 · Build, run 10 · Build`. A run
+whose stage is not known yet says its own word (`Run 10 · starting`). With no run working it names the run with the next
+turn: `next: run 9`. When neither does, it says who must act: `Nothing can go on until you act` while a stop, a failed, paused or stopped run, or a
 run that cannot start waits on you. The card keeps its `2 of 16 runs done` after the line. The head shows `4 need you`
 once (the stop lines, failed runs included), and nothing at zero. A second answer to a listed stop, from another open
 view, is refused as before.
@@ -1176,7 +1243,7 @@ have no menu.
 
 | Step | Wording | Title | Main | Other | Then |
 |---|---|---|---|---|---|
-| Start | both | Your turn: pick the effort | Start requirements | (none) | the roles write about 16 requirements. Effort is fixed after Start. |
+| Start | both | Your turn: pick the effort | Start requirements | (none) | the roles write the requirements. |
 | Requirements | both | Your turn: agree 16 requirements | Agree 16 requirements | Ask for changes | the prototype is offered. A requirement can still change later. (with no screen requirement, or Design off: the runs are proposed. A requirement can still change later.) |
 | Requirements, a check fails | both | Your turn: fix 1 requirement | Ask for changes to 1 requirement | Agree 16 requirements, off, with the app's reason | the roles write another round. |
 | Prototype offered | both | Your turn: prototype the screens first? | Build the prototype | Skip the prototype | Design's agents build the screens; you confirm before the split. |

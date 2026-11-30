@@ -15,6 +15,7 @@ import { noteTitle } from '../../../src/shared/shape/outline-note.mjs';
 import { paintFeatureLog } from './feature-card.mjs';
 import { renderChangeRule } from './req-change.mjs';
 import { effortOn } from './effort-word.mjs';
+import { careStory } from '../../../src/shared/shape/story.mjs';
 import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
 
@@ -73,7 +74,7 @@ export function stepTitle(pq, who = '') {
   if (pq && pq.stop) return pq.stop.head;   // Small runs C3 (D11)
   if (isRequirementsAsk(pq)) return 'Your turn: agree the requirements';
   switch (stepKind(pq)) {
-    case 'care': return effortOn() ? 'Your turn: pick the effort' : 'Your turn: how much care?';
+    case 'care': return effortOn() ? (careStory(pq) ? 'Your turn: check the story and start' : 'Your turn: pick the effort') : 'Your turn: how much care?';
     case 'prototype': return prototypeTitle(pq.prototype);
     case 'clarify': return 'A few questions before the plan';
     case 'plan': return 'Your turn: approve the plan';
@@ -322,7 +323,8 @@ function renderStopCard(panel, pq, deps) {
     }
     // Run 10 (D5): described, the main button follows the picks (src/shared/shape/verifier.mjs).
     const describe = desc ? (picks) => describeStop(stop, { plain: !!deps.plain, picks }) : null;
-    const q = buildGapQuestion(doc, stop, { submit: deps.submit, describe });
+    // Slice 11 of the small runs (D12, D13): off the run page, a described stop first says why the Verifier runs.
+    const q = buildGapQuestion(doc, stop, { submit: deps.submit, describe, why: !!deps.describe && !deps.runPage });
     panel.__gaps = q;                                       // app.js: a 422's marks land under their gaps
     panel.appendChild(q);
     return;

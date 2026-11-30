@@ -42,6 +42,11 @@ import { registryPortsFn } from './graph/registry-ports.mjs';
 import { applyAgreement, pendingAgreement, validateAgreement } from './requirements/attached-gate.mjs';
 import { checkPlan } from './shape/check.mjs';
 import { clarifyCounts, shapeScoreOf } from './shape/stats.mjs';
+import { readStory, storyLogLine } from './shape/story-read.mjs';
+import { fillStory, storyFillLogLine, sizeStory, storySizeLogLine } from './shape/story-fill.mjs';
+import { changeStoryPart, fillStoryParts, removeStoryPart, setStorySize, storyOpenIds } from '../shared/shape/story-edit.mjs';
+import { careSizeOf, normalizeStory, storyReadOutcome, storyRevisionCurrent } from '../shared/shape/story.mjs';
+import { GUIDE_SIZES, guideRegister } from '../shared/prompt-check/assessment.mjs';
 import { PLAN_ASK_KIND, validatePlanAnswer, validateOutlineAnswer, renderPlanFeedback, SHAPING_FEEDBACK_PREVIEW } from './shape/run.mjs';
 import { createSliceFeature, retireFeaturesOf, earlierSliceChanges, featureClarify, featureNotes, featureView, carriedRequirements } from './shape/features.mjs';
 import { changeCaseOf } from '../shared/shape/req-change.mjs';
@@ -56,14 +61,14 @@ import { normalizePrototype, normalizeReview, prototypeRemarkBlock, prototypeRev
 import { flagEnabled } from './flags.mjs';
 import { distDir as designDistDir, designWorkDir } from './design/paths.mjs';
 import { splitChallengePlan, normalizeChallenge, challengeBlock, runSplitChallenge, skipsPlanAfterSplit, splitRevisable, splitApproveError, keptObjections, splitAskFields, planReviewNode, CHALLENGER_LABEL, CHALLENGE_FILE_MAX_BYTES } from './shape/split-step.mjs';
-import { careStartAsk, careAnswerValidator } from './shape/care-start.mjs';
+import { careStartAsk, careAnswerValidator, careStartResized, careFrameBefore } from './shape/care-start.mjs';
 import { careAuditLine } from '../shared/shape/feature-log.mjs';
 import { careFactsOf, careModelRoles, careRunPlan, confirmedKindsOf, CARE_LABELS, careLabel } from '../shared/shape/feature-record.mjs';
 import { readRunPrAuto } from './pr-auto.mjs';
 import { checkSlices, applyOutlineEdits, normalizeOutline, keepConfirmed, settleLeftOut, sliceRequirementIds, OUTLINE_FILE, OUTLINE_CHANGE_FILE } from '../shared/shape/slices.mjs';
 import { onlyCriteria } from '../shared/review/requirements-coverage.mjs';
 import { DEFAULT_PERSPECTIVES, perspectiveByKey, roleLabelOf } from '../shared/shape/perspectives.mjs';
-import { criterionPerspective, runRolesOf } from '../shared/shape/requirements.mjs';
+import { criterionPerspective, runRolesOf, shapeRequirementsEligible } from '../shared/shape/requirements.mjs';
 import { normalizePlanConcern, planConcernFileName, concernFeedbackSection, requirementConcernOf, requirementConcernFeedbackSection } from '../shared/review/plan-concern.mjs';
 import { ensureHouseBrief } from './house-brief.mjs';
 import { extractChecklist } from '../shared/shape/checklist.mjs';
@@ -79,11 +84,11 @@ import { criteriaCheck, criteriaList, criterionIds, coverageOf, criteriaExamples
 import { normalizeDecisions, conflictDecisions, validateDecisionPicks, decisionClarifications } from '../shared/review/decisions.mjs';
 import { createScheduler, sliceExecutionId, QUIESCENCE_WARNING } from './graph/scheduler.mjs';
 import { sigkillGraceMs } from './engines/spawn.mjs';
-import { runExecution, allocateOutputs, allocateVerdict, readDecomposition, decompositionProblems, CHECKLIST_REVIEWER_KEY, SLICE_PLANNER_KEY, SLICE_SCOPE_AGENT_KEYS, TEST_WRITER_AGENT_KEY, _testing as executorTesting } from './graph/executor.mjs';
+import { runExecution, allocateOutputs, allocateVerdict, readDecomposition, decompositionProblems, CHECKLIST_REVIEWER_KEY, SLICE_PLANNER_KEY, SLICE_SCOPE_AGENT_KEYS, STORY_HANDOVER_KEYS, TEST_WRITER_AGENT_KEY, _testing as executorTesting } from './graph/executor.mjs';
 import { serialQueue, measureCodeCursor, collectStepEvidence, withoutMembers } from './graph/human-evidence.mjs';
 import { estimateStepHours, resolveConstants, sumStepHours } from '../shared/human-estimate.mjs';
 import { diffNumstat } from './git-info.mjs';
-import { humanEstimateOverrides } from './settings.mjs';
+import { claimStoryIntro, humanEstimateOverrides, guidePrefsFor, pinsPersonKey } from './settings.mjs';
 import { renderPromptArtifact, mockMarkers } from './phases.mjs';
 import { listModels, modelHasBaseUrlRouting, resolveRunConfig, stepSlotDefaults, slotSourceLines, modelCostConfig, bridgedModelInfo } from './config.mjs';
 import { isPremiumModel } from './model-tiers.mjs';
@@ -1137,7 +1142,7 @@ export class GraphOrchestrator extends RunHarness {
     // gate runs before the restore); a fresh run did it beside the engine gate. Either way, once.
     if (resuming) for (const line of await this._sessionGate()) await appendAudit(this.pipeline.dir, line);
     // Shaper small runs B2 (D5, D9): the Start step, before any node runs (a fresh run, or a resume at S0).
-    if (!resume || !this._resumeSnapshot) await this._careStart();
+    if (!resume || !this._resumeSnapshot) await this._careStart({ fresh: !resuming });
     const { ports, loops } = this.resolved;
     this.extrasFiles = await this._collectExtras();
     // The task document is pre-rendered ONCE: the Task card publishes it and
@@ -3015,6 +3020,10 @@ export class GraphOrchestrator extends RunHarness {
       if (this.runShape && SLICE_SCOPE_AGENT_KEYS.has(nc.key)) ctx.shapeAgreedIds = await this._shapeAgreedIds(ctx);
       // C1 (D14): every agent node of a run whose slice owns a screen requirement reads the confirmed prototype.
       if (this.runShape?.slice?.outline) { const sp = await this._shapePrototypeCtx(); if (sp) ctx.shapePrototype = sp; }
+      // E6: the agents that write the requirements read the story as Start saved it.
+      if (this.runShape && STORY_HANDOVER_KEYS[shapeRequirementsEligible(this.runShape) ? 'requirements' : 'small'].includes(nc.key)) {
+        const story = this._handoverStory(); if (story) ctx.shapeStory = story;
+      }
       ctx.planConcern = this._planConcernCtx(nc, ctx);
       if (ctx.planConcern && this._planConcernOverridden(planConcernAskId(ctx))) {
         ctx.planConcernOverride = this._planConcernHeld.concern;   // paused during the override re-run (D9): resume as it
@@ -4610,11 +4619,13 @@ export class GraphOrchestrator extends RunHarness {
   /**
    * Shaper small runs B2: the Start step of a marked planning run (not a slice, not a re-plan) — the Care ask, asked once
    * (d-2). A re-plan copies the replaced feature's Care and asks nothing. Care saved but its models not yet adopted (a
-   * stop between the answer and the manifest patch) re-adopts once. Every other run: nothing.
+   * stop between the answer and the manifest patch) re-adopts once. A fresh chat-card start first reads the story
+   * (_storyRead). Every other run: nothing.
    */
-  async _careStart() {
+  async _careStart({ fresh = false } = {}) {
     const rec = this._shapeRec;
     if (!rec?.smallRuns || this.runShape?.slice) return;
+    if (fresh && !rec.care && !rec.story && this.runShape?.refine) await this._storyRead();
     const careFill = this.state.stepper?.careFill;
     if (!rec.care && this.runShape?.replaces) {
       const kept = careOfFeature(this.runShape.replaces);
@@ -4687,27 +4698,311 @@ export class GraphOrchestrator extends RunHarness {
     return notes;
   }
 
+  /** Refiner reads after Send (C1): the one read of the sent message (`runShape.refine`) on a fresh planning run, before
+   *  the Care ask. A story is kept in the shape record; the log line holds counts and a reason code only. Stop and Pause
+   *  end the read. While Refiner reads: the reader's switch is checked first (off: no call); the read is marked live on
+   *  `state.shaping.storyReading` and races a Skip (skipStoryRead), and once the race settles nothing the read returns is
+   *  written. A skip or a read that ended without a story is stored as `storyRead`. */
+  async _storyRead() {
+    const refine = this.runShape.refine;
+    const rec = this._shapeRec;
+    let result = null;
+    let skipped = null;
+    let interrupted = false;
+    let base = 0;
+    if (!guidePrefsFor(refine.reader).on) skipped = 'switch';
+    else {
+      const read = { reader: pinsPersonKey(refine.reader), skip: new AbortController(), skipped: null };
+      base = rec.story?.revision ?? 0;
+      this._storyReading = read;
+      if (this.state.shaping) this.state.shaping.storyReading = true;
+      this._emit('state', this.getState());
+      try {
+        result = await Promise.race([
+          readStory({
+            storyKey: this.pipeline.id, text: refine.text, register: guideRegister(refine.role || this.runShape.lead),
+            viewer: this._runStarter(),
+          }, { mock: !!this.claude.mock, signal: AbortSignal.any([this.abort.signal, this.pauseAbort.signal, read.skip.signal]) }),
+          new Promise((resolve) => read.skip.signal.addEventListener('abort', () => resolve(null), { once: true })),
+        ]);
+      } finally {
+        // Synchronously, before any await: from here a Skip is a no-op and a late result has no writer.
+        skipped = read.skipped;
+        interrupted = this.abort.signal.aborted || this.pauseAbort.signal.aborted;
+        this._storyReading = null;
+        if (this.state.shaping) delete this.state.shaping.storyReading;
+      }
+    }
+    const { refine: _read, ...kept } = this.runShape;   // the message is read once: never persisted, never read on a resume
+    this.runShape = kept;
+    const outcome = storyReadOutcome(result, { skipped, interrupted });
+    if (outcome.state === 'skipped') this._log('orchestrator', 'info', `Refiner: no story (${skipped === 'switch' ? 'switched off' : 'skipped'})`);
+    else if (outcome.state !== 'interrupted') this._log('orchestrator', 'info', storyLogLine(result));
+    if (outcome.state === 'story' && storyRevisionCurrent(base, rec.story)) {
+      // A person's first story carries the once-only sentence, decided here and stored with the run.
+      const intro = await claimStoryIntro(this._runStarter());
+      rec.story = intro ? { ...result.story, intro: true } : result.story;
+    } else if (outcome.state === 'skipped' || outcome.state === 'not-ready') {
+      rec.storyRead = { state: outcome.state, reason: outcome.reason };
+    }
+    await this._persist();
+    this._emit('state', this.getState());
+    this._checkAbort();
+    this._checkPause();
+  }
+
+  /** While Refiner reads: end the read in flight now (Skip, or the reader's switch turned off). `reader` given: only that
+   *  person's read is ended. Returns false when no read is in flight or it is another reader's. Changes no pref. */
+  skipStoryRead({ reader, by = 'skip' } = {}) {
+    const read = this._storyReading;
+    if (!read || read.skip.signal.aborted) return false;
+    if (reader !== undefined && pinsPersonKey(reader) !== read.reader) return false;
+    read.skipped = by === 'switch' ? 'switch' : 'skip';
+    read.skip.abort();
+    return true;
+  }
+
+  /** Story edits on the open first step: true while `care-1` is the open ask, Care is unanswered and a story exists. */
+  _storyEditOpen() {
+    const rec = this._shapeRec;
+    return this.pendingQuestion?.id === 'care-1' && !!rec && !rec.care && !!rec.story && !!this._careStartAsk;
+  }
+
+  /** Change, remove or fill on the open first step's story (`base` = the revision the edit was made on). The check and
+   *  the write happen on one tick, before any await, so two edits on one base give one ok and one STORY_STALE. An
+   *  applied edit is stored, then care-1 is re-emitted with the new story, marked `storyEdit` (a repaint, not a new
+   *  ask). A refusal writes nothing and emits nothing. A failed save does not refuse the edit: like every other
+   *  write, _persist warns once in the run log and the next save carries the story. A change or removal with the sent
+   *  `text` sizes the feature again: in the write's tick it ends the call in flight and takes the call slot, its frame
+   *  reads `sizing`, and the size call (_storySize) runs after it. With no `text` no call is made. A fill's edit may
+   *  carry Refiner's `size`; a fill that filled nothing but brought a size stores the size at the same revision, sends
+   *  one frame and still answers STORY_NOTHING_FILLED. A change or removal whose own frame went out, on a card that
+   *  had `seen` the latest size frame, answers `startVersion` (that frame's version): the version a Start pressed
+   *  right after the save answers with. A fill never answers it. */
+  async applyStoryEdit({ base, edit, text, seen } = {}) {
+    if (!this._storyEditOpen()) return { ok: false, code: 'STORY_NOT_OPEN' };
+    const rec = this._shapeRec;
+    if (base !== rec.story.revision) return { ok: false, code: 'STORY_STALE' };
+    const kind = edit?.kind;
+    const out = kind === 'change' ? changeStoryPart(rec.story, { id: edit.id, text: edit.text })
+      : kind === 'remove' ? removeStoryPart(rec.story, { id: edit.id })
+        : kind === 'fill' ? fillStoryParts(rec.story, edit.proposals)
+          : { ok: false, code: 'unknown-edit' };
+    if (!out.ok) return { ok: false, code: 'BAD_STORY_EDIT' };
+    let call = null;
+    let resized = false;
+    if (kind === 'fill') {
+      const sized = setStorySize(out.story, edit.size);
+      if (out.filled === 0) {
+        if (!sized.ok) return { ok: false, code: 'STORY_NOTHING_FILLED' };
+        rec.story = sized.story;
+        await this._persist();
+        if (this._storyEditOpen()) this._careResizedFrame();
+        return { ok: false, code: 'STORY_NOTHING_FILLED' };
+      }
+      rec.story = sized.ok ? sized.story : out.story;
+      resized = sized.ok;
+    } else {
+      rec.story = out.story;
+      if (typeof text === 'string') call = this._storySlot('size', rec.story.revision);
+      else this._storySlot(null);
+    }
+    const version = rec.story.revision;
+    this._careStoryAt = version;   // set before the save: a Start answered during it must have seen this edit's story
+    await this._persist();
+    // The new size reaches the start ask and the frame in one tick, after the save: a Start answered during the save
+    // is checked against the size its card showed. When a later edit's frame went out during the save, that frame
+    // carries the story and this one is not sent; a new size then gets a frame of its own.
+    let startVersion;
+    if (rec.story.revision !== version) {
+      if (resized && this._storyEditOpen()) this._careResizedFrame();
+    } else {
+      if (resized && this._storyEditOpen()) { this._careResized(); this._careSizedAt = version; }
+      this._emit('question', { id: 'care-1', kind: 'care', care: this._careOf(this._careStartAsk), version, storyEdit: true });
+      if (kind !== 'fill' && !careFrameBefore(seen, this._careSizedAt ?? null)) startVersion = version;
+    }
+    if (call) this._storySize(call, text);
+    return { ok: true, story: rec.story, ...(startVersion !== undefined ? { startVersion } : {}), ...(kind === 'fill' ? { filled: out.filled } : {}) };
+  }
+
+  /** Fill in again: one Refiner call for the story's open parts, with the sent `text` and the kept parts quoted, which
+   *  also sizes the feature again. It never checks the Refiner switch (the person asked for it); the run's Stop and
+   *  Pause, Start and a later edit end the call. It takes the call slot and sends a sizing frame, then calls once the
+   *  slot's previous call settled. The run log gets one counts-only line. The proposals commit through applyStoryEdit
+   *  on the same `base`. A fill that was superseded, or ended by Start, Stop or Pause, writes, logs and sends nothing
+   *  more; a refused or empty one sends one frame without `sizing`. */
+  async fillStoryEdit({ base, text } = {}) {
+    if (!this._storyEditOpen()) return { ok: false, code: 'STORY_NOT_OPEN' };
+    if (base !== this._shapeRec.story.revision) return { ok: false, code: 'STORY_STALE' };
+    const call = this._storySlot('fill', base);
+    this._storyFrame();
+    try {
+      await call.prev?.done;
+      call.prev = null;   // a settled call is not kept alive by the next one
+      if (this._storyCall !== call) return { ok: false, code: 'STORY_STALE' };
+      const story = this._shapeRec.story;
+      const ids = storyOpenIds(story);
+      const result = await fillStory({
+        storyKey: this.pipeline.id, text, kept: story.parts, register: story.register, viewer: this._runStarter(), ids,
+      }, { mock: !!this.claude.mock, signal: AbortSignal.any([this.abort.signal, this.pauseAbort.signal, call.abort.signal]) });
+      if (this._storyCall !== call) return { ok: false, code: 'STORY_STALE' };
+      this._storyCall = null;
+      if (this.abort.signal.aborted || this.pauseAbort.signal.aborted || !this._storyEditOpen()) return { ok: false, code: 'STORY_NOT_OPEN' };
+      const filled = result.ok ? (fillStoryParts(story, result.proposals).filled || 0) : 0;
+      this._log('orchestrator', 'info', storyFillLogLine(result, { asked: ids.length, filled }));
+      if (!result.ok) {
+        this._storyFrame();
+        return { ok: false, code: 'STORY_FILL_REFUSED', reason: result.reason };
+      }
+      if (filled === 0 && !result.size) {
+        this._storyFrame();
+        return { ok: false, code: 'STORY_NOTHING_FILLED' };
+      }
+      return await this.applyStoryEdit({ base, edit: { kind: 'fill', proposals: result.proposals, size: result.size } });
+    } finally {
+      call.settle();
+    }
+  }
+
+  /** The one call slot per open Story: ends the call in flight and, with a `kind`, makes the next call the slot holds
+   *  (`{ kind, revision, abort, done }`), else leaves it empty. The next call starts only once the previous one's
+   *  `done` settled (`prev`), so the busy gate never refuses it. A call whose slot was taken is superseded. */
+  _storySlot(kind, revision) {
+    this._storyCall?.abort.abort();
+    this._storyCall = null;
+    if (!kind) return null;
+    let settle;
+    const done = new Promise((resolve) => { settle = resolve; });
+    const call = { kind, revision, abort: new AbortController(), done, settle, prev: this._storyLastCall || null };
+    this._storyCall = call;
+    this._storyLastCall = call;
+    return call;
+  }
+
+  /** A story frame after the edit's own: care-1 re-emitted with a version no earlier frame had (`"{revision}.{n}"`, n
+   *  counted per revision), so every client rebuilds the step. Returns that version. */
+  _storyFrame() {
+    const revision = this._shapeRec.story.revision;
+    if (this._storyFrames?.revision !== revision) this._storyFrames = { revision, n: 0 };
+    this._storyFrames.n += 1;
+    const version = `${revision}.${this._storyFrames.n}`;
+    this._emit('question', { id: 'care-1', kind: 'care', care: this._careOf(this._careStartAsk), version, storyEdit: true });
+    return version;
+  }
+
+  /** The stored story's new size on the start ask and in a frame, in one tick: the frame's version is the one a Start
+   *  answer must have seen (careAnswerValidator's `sizedAt`). */
+  _careResizedFrame() {
+    this._careResized();
+    this._careSizedAt = this._storyFrame();
+  }
+
+  /** The first step's size-derived fields worked out again from the stored story's size (careSizeOf), in place on the
+   *  one start object, which the Start validator closes over. The run's own size is not moved. */
+  _careResized() {
+    const size = careSizeOf({ runSize: this.runShape?.size, requirementsRun: shapeRequirementsEligible(this.runShape), story: this._shapeRec.story });
+    Object.assign(this._careStartAsk, careStartResized(this._careStartAsk, {
+      prompt: this.pipeline?.promptText, size, deps: { warn: (m) => this._log('orchestrator', 'warn', m) },
+    }));
+  }
+
+  /** The feature sized again after a change or removal: one Refiner call (sizeStory) once the previous call settled.
+   *  Only the slot's own call writes, at the revision it started on, while the first step is open; a superseded call,
+   *  or one ended by Start, Stop or Pause, writes, logs and sends nothing. A failure keeps the last size. Either way
+   *  one frame without `sizing` follows. Never throws. */
+  async _storySize(call, text) {
+    try {
+      await call.prev?.done;
+      call.prev = null;   // a settled call is not kept alive by the next one
+      if (call.abort.signal.aborted) return;
+      const rec = this._shapeRec;
+      const story = rec.story;
+      const result = await sizeStory({
+        storyKey: this.pipeline.id, text, kept: story.parts, open: storyOpenIds(story), register: story.register,
+        viewer: this._runStarter(),
+      }, { mock: !!this.claude.mock, signal: AbortSignal.any([this.abort.signal, this.pauseAbort.signal, call.abort.signal]) });
+      if (this._storyCall !== call) return;
+      this._storyCall = null;
+      if (this.abort.signal.aborted || this.pauseAbort.signal.aborted || !this._storyEditOpen()) return;
+      this._log('orchestrator', 'info', storySizeLogLine(result));
+      let resized = false;
+      // A size the stored story already has is no new size: the card showed it, so the size guard does not move.
+      if (result.ok && storyRevisionCurrent(call.revision, rec.story) && result.size !== rec.story.size) {
+        const sized = setStorySize(rec.story, result.size);
+        if (sized.ok) {
+          rec.story = sized.story;
+          await this._persist();
+          resized = true;
+        }
+      }
+      // The start ask takes the new size only after the save, in the frame's own tick (a Start answered during the
+      // save is checked against the size its card showed).
+      if (!this._storyEditOpen()) return;
+      if (resized) this._careResizedFrame();
+      else this._storyFrame();
+    } catch {
+      this._log('orchestrator', 'warn', 'Refiner: no new size (model call failed)');
+      if (this._storyCall === call) this._storyCall = null;
+      if (this._storyEditOpen()) this._storyFrame();
+    } finally {
+      call.settle();
+    }
+  }
+
+  /** The Care ask's payload: with the story (marked `sizing` while the call slot holds a call; never stored), or marked
+   *  storyNotReady when the read ended without one (While Refiner reads), else the start as is. */
+  _careOf(start) {
+    const rec = this._shapeRec;
+    if (rec.story) return { ...start, story: rec.story, ...(this._storyCall ? { sizing: true } : {}) };
+    if (rec.storyRead?.state === 'not-ready') return { ...start, storyNotReady: true };
+    return start;
+  }
+
   /** B2 (D5, D7, D9, D19): raise the Care ask and save the answer. Only `position` is read from any answer; the rest of
    *  the record is the ask's. Care is set on the line after the ask resolves, before any await, so a pause right after
    *  the answer persists it. */
   async _careAsk() {
     const fillNotes = await this._careProbe();
+    const size = shaperSmallRunsOn() && this._shapeRec.story
+      ? careSizeOf({ runSize: this.runShape?.size, requirementsRun: shapeRequirementsEligible(this.runShape), story: this._shapeRec.story })
+      : this.runShape?.size;
     const start = await careStartAsk({
-      prompt: this.pipeline?.promptText, size: this.runShape?.size, projectDir: this.projectDir, engine: this.claude.engine || 'claude',
+      prompt: this.pipeline?.promptText, size, projectDir: this.projectDir, engine: this.claude.engine || 'claude',
       fillNotes, effort: shaperSmallRunsOn(), deps: { warn: (m) => this._log('orchestrator', 'warn', m) },
     });
-    const validate = careAnswerValidator(start, { effort: shaperSmallRunsOn() });
-    const raw = await this._enqueueAsk(() => this._ask({ id: 'care-1', kind: 'care', care: start, validate }));
+    const validate = careAnswerValidator(start, { effort: shaperSmallRunsOn(), sizedAt: () => this._careSizedAt ?? null, storyAt: () => this._careStoryAt ?? null });
+    this._careStartAsk = start;   // a story edit re-emits care-1 from this start with the new story
+    const raw = await this._enqueueAsk(() => this._ask({ id: 'care-1', kind: 'care', care: this._careOf(start), validate }));
+    this._storySlot(null);   // Start ends a re-size or a fill in flight: nothing it answers is written
     // answer() hands back the validated record; --yes hands back the raw payload, which passes the validator here.
     const answered = raw && typeof raw === 'object' && typeof raw.position === 'string';
     const out = answered ? { ok: true, payload: raw } : validate(raw);
     if (!out.ok) throw Object.assign(new Error(`invalid ${careLabel(shaperSmallRunsOn())} answer`), { code: 'INVALID_ANSWER', errors: out.errors });
     this._shapeRec.care = out.payload;
+    this._adoptCareSize(out.payload);
     if (!answered && this.pipeline) await appendAudit(this.pipeline.dir, `${careAuditLine(out.payload, { effort: shaperSmallRunsOn() })}.`).catch(() => {});
     await this._adoptCareFill(out.payload.position);
     await this._persist();
+    // Slice 13 (R-po-6): the Care is on disk, so an open tab's feature card re-reads it (and the story's counts).
+    if (this._shapeRec?.smallRuns === true && shaperSmallRunsOn()) this._emit('shape-care-saved', { pipelineId: this.state.id });
     this._checkAbort();
     this._checkPause();
+  }
+
+  /** E6 (D4): the story handed to the roles: the stored story of a marked planning run (not a slice) once Start saved
+   *  Care, with the flag on; else null. Edits are refused once Care is set, so this is the story as Start saw it. */
+  _handoverStory() {
+    const rec = this._shapeRec;
+    if (rec?.smallRuns !== true || !shaperSmallRunsOn() || !rec.care || this.runShape?.slice) return null;
+    return normalizeStory(rec.story);
+  }
+
+  /** E5 (D11): at Start the run's size becomes the size the first step showed (careSizeOf kept it inside the started
+   *  variant), so the slicing step does what the card promised. Only with a story, under _handoverStory's condition. */
+  _adoptCareSize(payload) {
+    const size = payload?.facts?.size;
+    if (!this._handoverStory() || !GUIDE_SIZES.includes(size) || size === this.runShape?.size) return;
+    this.runShape = { ...this.runShape, size };
   }
 
   /** B2 (D13): fill the planning run's Default agents for the chosen Care. Re-resolves with the run overlay and patches
