@@ -2,7 +2,7 @@
 name: run-ledger-derivation-traps
 description: Engine facts that break a model deriving a run's bar from the ledger (run line, send-backs, rounds, asks). Read before writing or reviewing src/shared/run-line.
 paths: src/shared/run-line.mjs, test/helpers/run-line-fixtures.mjs, test/run-line.test.mjs, ui/public/run-line.mjs
-updated: 2026-11-30T10:31:13.085Z
+updated: 2026-11-30T10:51:13.011Z
 author: Denislav Prinov
 ---
 
@@ -12,6 +12,11 @@ The facts below were checked at checkpoint `79e85981d` (2026-11-30, refining run
 - `active` entries are `{ nodeId, executionId }`, and slices are never listed in it. A fan-out lists its composite parent `x:<node>:<n>`, which has NO row of its own. A slice row carries `parentExecutionId` set to that id, plus the parent's `ordinal` and the parent's `trigger`.
 - A node is in `active` before its row exists. The orchestrator comments "the `start` event lands BEFORE _execute creates the row".
 - A `done` frame can still list the finished node in `active`. Drop entries whose own row is terminal (run-progress `activeIds`).
+  Every execution has that frame: `_execStep(done)` emits before the scheduler settles, and `state.active` is
+  resynced only on scheduler events. A test built with `active: []` leaves the filter unpinned. Build the frame with
+  the finished row still listed.
+- The scheduler's exec-done, token, route and start events emit no `state` frame. "Listed in active, no row yet"
+  shows only when another frame lands in between, which is certain when steps start in one pass.
 - A re-entered row (retry or resume) keeps its first `startedAt`.
 
 **Triggers through an OR card**
@@ -42,3 +47,13 @@ The facts below were checked at checkpoint `79e85981d` (2026-11-30, refining run
 **Fixture realism**
 - Run `0d95162d` (in the local DB) has the user workflow `wf_refine-decompose-implement-review`, and it is not a chain: the refiner feeds the decomposer, the implementer and the reviewer.
 - In Promo, capture needs both `explore.runbook` and `write.storyboard`. It can never run while explore still runs.
+  Step 2's label is "Promo: voices" (a script). Run `0d95162d` saved no `progressFacts`.
+- `wf_presentation`: six loop wires reach Deck Builder through ONE OR. Deck Export's `w19` allows 2 (Audit and Review
+  allow 3), so its first send-back is already spent. A `· last` rule that reads the wrong span passes every fixture
+  with a single span. This graph catches it.
+
+**Card head words (`ui/public/run-head.mjs`)**
+- `prRef` gives `owner/repo#5` on GitHub and `#5` elsewhere, never "PR #5".
+- A finished PR whose checks fail has key `in-review` with a null status, and the model is needs-you with `prNeeds`.
+- `conflicts` falls back to "the base branch" when there is no base.
+- "mock" is not a key. Mock is a `ready` (or `no-remote`) line.
