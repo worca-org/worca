@@ -659,6 +659,10 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
    short word and the right column (the PR chip) keep their width, so the title's min-width:0 takes the whole overflow. */
 .srows.runs-members .runs-row-title{min-width:0;}
 .srows.runs-members .runs-row-sub{flex:none;}
+/* A check row's outcome can be long ("4 gaps · fixed by runs …"): the outcome is cut, never the row's name; the row's
+   tooltip holds it whole. */
+.srows.runs-members .runs-item.is-check .runs-row-title{flex:none;}
+.srows.runs-members .runs-item.is-check .runs-row-sub{flex:0 1 auto;min-width:0;}
 .srows.runs-members .runs-row-right{flex:none;}
 /* s5 (D7): the sidebar's ask word in amber ink and its failed word in red ink, as on the card and the feature page. */
 .srows.runs-members .runs-item[data-mark="ask"] .runs-row-sub{color:var(--amber-ink-strong);}

@@ -231,3 +231,10 @@ test('D14 css: the cause is one quiet line cut with an ellipsis, in tokens only,
   assert.ok(ownLine.length, 'the chat card\'s own-line rule');
   for (const r of ownLine) assert.match(r.sel, /:not\([^)]*\.run-member-cause[^)]*\)/, `${r.sel}: the cause is excluded`);
 });
+
+test('css: a check row keeps its name; a long outcome is what gets cut', () => {
+  const of = (part) => ALL.filter((r) => r.sel.trim() === `.srows.runs-members .runs-item.is-check ${part}`).map((r) => r.body.replace(/\s+/g, ''));
+  assert.deepEqual(of('.runs-row-title'), ['flex:none;']);
+  assert.deepEqual(of('.runs-row-sub'), ['flex:01auto;min-width:0;']);
+});
+

@@ -442,7 +442,7 @@ pressed state and the focus carry it.
 |---|---|---|
 | grid | `.ov-roles` | the roles, 2 columns, 1 on a card 648px or narrower (a 598px content width) |
 | role | `.ov-role` | one role button (with `.row-btn`), `aria-pressed`, named in full |
-| name | `.ov-role-name` | the role's name, a fixed `--ov-role-name` column (6.75em) that never shrinks, cut with "…" |
+| name | `.ov-role-name` | the role's name, a fixed `--ov-role-name` column (6.4em) that never shrinks, cut with "…" |
 | badge | `.badge` | the one neutral chip; no badge rule of its own |
 | count | `.ov-role-count` | "{b} of {m}" at the right, the only part that shrinks (cut with "…", full text in its title) |
 | narrowed host | `.gpage-narrow` | right before the runs table; no box until `.is-on` (a `--field` band) |

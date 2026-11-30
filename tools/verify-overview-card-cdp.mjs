@@ -659,7 +659,7 @@ for (const [state, id, role] of ROLE_STATES) {
         check(m.columns === 1, `${where}: one column of roles (${m.columns})`);
         check(m.names.every((n) => n.inside && n.ellipsis), `${where}: each role name ends inside its button, styled to cut with an ellipsis (${JSON.stringify(m.names.filter((n) => !n.inside || !n.ellipsis))})`);
         if (state === 'roles-your-mark') {
-          // Slice 10: the seeded names are never cut; then a name longer than the fixed name column (6.75em) is set on the
+          // Slice 10: the seeded names are never cut; then a name longer than the fixed name column (6.4em) is set on the
           // last role: it must be cut with the ellipsis, end inside its button, and the button still names the role in full.
           check(m.names.every((n) => !n.cut), `${where}: no seeded role name is cut (${JSON.stringify(m.names.filter((n) => n.cut))})`);
           const long = await ev(`(() => { const b = [...document.querySelectorAll(${JSON.stringify(`${CARD} button.ov-role`)})].at(-1);
