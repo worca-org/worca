@@ -2898,3 +2898,48 @@ test('the tour\'s card stop looks at the header state line first, then the card'
   assert.equal(card.target[1], '#run-detail .rd .rd-glance .rd-now-top');
   assert.ok(ctx.window.document.querySelector(card.target[0]), 'it resolves');
 });
+
+// Run page restyle plan 2 (T7): the "0s" fix. The harness writes a Now row's start as an epoch number (nowRows'
+// runningSince), which `new Date("1732…")` cannot read: the row kept its last painted time until the next frame.
+test('a Now row whose data-since is an epoch number ticks', async () => {
+  const ctx = await bootRunning();
+  const { window } = ctx;
+  const realNow = Date.now;
+  const t0 = realNow();
+  const steps = GLANCE_STEPS().map((s) => (s.runningSince ? { ...s, runningSince: t0 - 5000 } : s));
+  const rd = await openGlance(ctx, `running/${R1}`, { steps });
+  const vals = () => [...rd.querySelectorAll('.rd-nowlist .rd-srow-v')];
+  assert.equal(vals().length, 2, 'two steps in flight: the Now list');
+  for (const v of vals()) assert.match(v.dataset.since, /^\d+$/, 'an epoch number');
+  Date.now = () => t0 + 65000;
+  try {
+    window.__np.timerTick();
+  } finally {
+    Date.now = realNow;
+  }
+  assert.deepEqual(vals().map((v) => v.textContent), ['1m 10s', '1m 10s'], 'each row counts up from its start');
+});
+
+// The Actions tab's elapsed time (actions-view.mjs) is an epoch too, with a ticker of its own that floors: the run
+// ticker must not become its second writer.
+test('a tick leaves the Actions view\'s elapsed time alone', async () => {
+  const ctx = await bootRunning();
+  const { window } = ctx;
+  const realNow = Date.now;
+  const t0 = realNow();
+  const steps = GLANCE_STEPS().map((s) => (s.runningSince ? { ...s, runningSince: t0 - 5000 } : s));
+  const rd = await openGlance(ctx, `running/${R1}`, { steps });
+  const span = window.document.createElement('span');
+  span.className = 'act-elapsed';
+  span.dataset.since = String(t0 - 3000);
+  span.textContent = 'keep';
+  rd.append(span);
+  Date.now = () => t0 + 65000;
+  try {
+    window.__np.timerTick();
+  } finally {
+    Date.now = realNow;
+  }
+  assert.equal(span.textContent, 'keep');
+  assert.equal(rd.querySelector('.rd-nowlist .rd-srow-v').textContent, '1m 10s', 'while the run\'s own rows tick');
+});

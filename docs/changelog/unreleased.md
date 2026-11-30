@@ -11,6 +11,8 @@ The line leads the run card on the Overview, on a live run and a finished one, a
 
 The state line under the run's title now names the step where it named the stage: "Paused · Implementation", not "Paused · Build". The Runs list, the chat run card and the group page keep the four-stage bar. A run saved before workflows had steps, and an Auto run while it chooses its workflow, keep the old progress bar on their page too.
 
+On a live run, the times of the steps running side by side under the line count up again, every second, as the run's time does. A saved run's Agents tab now names the model each step ran, as the live one does.
+
 Chips: Runs
 
 Read it: [Runs › Following runs live](../runs.md#following-runs-live)
@@ -18,6 +20,7 @@ Read it: [Runs › Following runs live](../runs.md#following-runs-live)
 Pull requests (add each number when it opens):
 
 - Run page restyle 04 of 13: the line on the run pages
+- Run page restyle 05 of 13: Overview foundations
 
 ## Chat moments
 

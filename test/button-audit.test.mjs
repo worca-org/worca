@@ -201,6 +201,21 @@ test('auditType: the Chat home hero (--fs-hero, 32px) is a step of the scale (do
   assert.deepEqual(auditType(doc.body, TYPE_SPEC, env), []);
 });
 
+test('auditType: the run page\'s numerals (--fs-display, 28px) are a step of the scale (docs/design-system.md › Type)', () => {
+  assert.ok(TYPE_SPEC.sizes.includes(28));
+  const doc = new JSDOM('<body><dd class="rov-num-v"><span class="rov-num-n">58</span></dd></body>').window.document;
+  const env = { style: () => ({ fontSize: '28px' }), rect: () => ({ width: 10, height: 10 }) };
+  assert.deepEqual(auditType(doc.body, TYPE_SPEC, env), []);
+});
+
+test('auditSurface: the run page\'s card shell (.rov-card) is a card, so a box bordered inside it fails; it is no control', () => {
+  assert.ok(SURFACE_SPEC.cards.includes('.rov-card'));
+  assert.deepEqual(surface('<section class="rov-card" id="c"><div class="hd-ov-verdict" id="n">x</div></section>', { styles: { c: BORDER, n: BORDER } }),
+    ['nested-border']);
+  assert.deepEqual(surface('<section class="rov-card" id="c"><div class="hd-ov-verdict" id="n">x</div></section>', { styles: { c: BORDER } }), []);
+  assert.equal(BUTTON_SPEC.controls.some((c) => /rov/.test(c)), false, 'nothing of the run page\'s cards joins the controls');
+});
+
 test('auditStray: a button outside .btn and outside the shared controls is listed; .btn, chips, tabs and rows are not', () => {
   const { window } = new JSDOM(`<body><div id="v">
     <button class="btn btn-sm">Ok</button><button class="filter-chip" aria-pressed="true">All</button>

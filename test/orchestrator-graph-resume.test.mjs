@@ -182,6 +182,49 @@ test('3.2: the row\'s resume point advances at every completion, not one complet
   for (const s of later) assert.ok(s.done.length >= 1, `the point persisted before ${s.node} started: ${JSON.stringify(snaps)}`);
 });
 
+// Run page restyle plan 2 (C13): the sandbox's files to review survive a resume. The first save after it rewrites the
+// outcome whole, so the harness restores the list before it, a copy.
+test('a resumed run keeps its execEnvReview', { timeout: 120000 }, async () => {
+  const dir = gitDir('gresume-review');
+  const review = [{ path: 'package.json', why: 'npm scripts' }];
+  const seen = { resumed: [] };
+  let orch;
+  const pausing = pausingOnce(() => orch, seen);
+  orch = createOrchestrator({
+    projectDir: dir, workflowId: 'wf_default', prompt: 'demo', auto: true, claude: { mock: true },
+    runners: {
+      producer: (ctx) => {
+        if (!seen.paused) orch.state.execEnvReview = review.map((x) => ({ ...x }));
+        return pausing(ctx);
+      },
+      verifier: okVerifier, clarifier: okClarifier,
+    },
+  });
+  assert.equal((await orch.run()).status, 'paused');
+  const id = orch.getState().id;
+  const saved = readPipelineForResume(id);
+  assert.deepEqual(JSON.parse(saved.row.outcome).execEnvReview, review, 'the paused row holds the list');
+
+  let orch2;
+  const producer = pausingOnce(() => orch2, seen);
+  orch2 = createOrchestrator({
+    projectDir: dir, workflowId: 'wf_default', auto: true, claude: { mock: true }, resume: saved,
+    runners: { producer, verifier: okVerifier, clarifier: okClarifier },
+  });
+  let firstOutcome;
+  let persisted = false;
+  const persist = orch2._persist.bind(orch2);
+  orch2._persist = async () => {
+    const out = await persist();
+    if (!persisted) { persisted = true; firstOutcome = readPipelineForResume(id).row.outcome; }
+    return out;
+  };
+  assert.equal((await orch2.resume()).status, 'done');
+  assert.ok(persisted, 'the resumed run persisted');
+  assert.deepEqual(JSON.parse(firstOutcome || 'null')?.execEnvReview, review, 'the first persist keeps the list');
+  assert.notEqual(orch2.state.execEnvReview, saved.state.execEnvReview, 'a copy: the run never writes into saved.state');
+});
+
 test('a resumed run keeps its progress facts', { timeout: 120000 }, async () => {
   const dir = gitDir('gresume-facts');
   const seen = { resumed: [] };

@@ -13,8 +13,9 @@ function el(doc, tag, cls, text) {
   return e;
 }
 
-function fillDetails(doc, details, scope) {
-  details.replaceChildren();
+/** The scope's Details list, grouped by step, with its closing note (the row that needs you shows it too). */
+export function scopeDetails(doc, scope) {
+  const details = doc.createDocumentFragment();
   for (const g of scope.groups) {
     const step = el(doc, 'div', 'run-scope-step');
     step.appendChild(el(doc, 'div', 'run-scope-step-name', g.label));
@@ -33,6 +34,7 @@ function fillDetails(doc, details, scope) {
   }
   details.appendChild(el(doc, 'p', 'run-scope-note',
     'Each step\'s full list, with the paths it was expected to touch, is in executions.ndjson in the run\'s pipeline folder.'));
+  return details;
 }
 
 /**
@@ -64,5 +66,5 @@ export function paintRunScope(host, scope, { doc = host?.ownerDocument } = {}) {
   line.classList.toggle('run-scope-cross', scope.cross === true);
   line.querySelector('.run-scope-sum').textContent = scopeSummaryText(scope)
     + (scope.cross === true ? ', some in another run or session' : '');
-  fillDetails(doc, line.querySelector('.run-scope-details'), scope);
+  line.querySelector('.run-scope-details').replaceChildren(scopeDetails(doc, scope));
 }

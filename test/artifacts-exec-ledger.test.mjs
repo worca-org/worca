@@ -79,6 +79,45 @@ test('a v1 pipeline row is untouched: no outcome, no exec fields', async () => {
   assert.equal(state.steps[0].stepIndex, 0);
 });
 
+// Run page restyle plan 2 (C13): the model a step's session ran, on a saved run's Agents tab. A step with no other meta
+// stores it too (the hasMeta gate), and both readers read it back.
+test('a step\'s modelUsed round-trips through exec_meta, alone too', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-ledger-model-'));
+  const p = await createPipeline(dir, { promptText: 'x', sourceType: 'prompt' });
+  const base = { nodeId: 'n_impl', kind: 'cycle', ordinal: 1, cycle: 1, agentKey: 'implementer', phase: 'implementer', status: 'done',
+    activeMs: 1, runningSince: null, trigger: { wireIds: [], freshPorts: [] } };
+  await writeState(p.dir, { id: p.id, projectDir: dir, status: 'done', phase: 'implement', cycle: 1, engine: 2, subAgents: [], steps: [
+    { ...base, key: 'x:n_impl:1', executionId: 'x:n_impl:1', modelUsed: 'claude-opus-5-5' },
+    { ...base, key: 'x:n_impl:2', executionId: 'x:n_impl:2', ordinal: 2, cycle: 2 },
+    { ...base, key: 'x:n_impl:1:p1t1', executionId: 'x:n_impl:1:p1t1', kind: 'task', taskId: 't1', title: 'T', modelUsed: 'claude-sonnet-5-5' }] });
+  const { state } = await readPipeline(dir, p.id);
+  const step = (rows, key) => rows.find((r) => r.key === key);
+  assert.equal(step(state.steps, 'x:n_impl:1').modelUsed, 'claude-opus-5-5');
+  assert.equal(step(state.steps, 'x:n_impl:1:p1t1').modelUsed, 'claude-sonnet-5-5');
+  assert.equal('modelUsed' in step(state.steps, 'x:n_impl:2'), false, 'a step that ran no model reads no key');
+  const saved = readPipelineForResume(p.id);
+  assert.equal(step(saved.steps, 'x:n_impl:1').modelUsed, 'claude-opus-5-5');
+  assert.equal('modelUsed' in step(saved.steps, 'x:n_impl:2'), false);
+});
+
+// Run page restyle plan 2 (C13): the sandbox's files to review stay on a saved run, in the outcome, only when there are some.
+test('execEnvReview round-trips through the outcome; a row without it reads no key', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-ledger-review-'));
+  const p = await createPipeline(dir, { promptText: 'x', sourceType: 'prompt' });
+  const review = [{ path: 'package.json', why: 'npm scripts' }, { path: '.vscode/tasks.json', why: 'VS Code tasks' }];
+  await writeState(p.dir, { id: p.id, projectDir: dir, status: 'done', phase: 'implement', cycle: 1, engine: 2, execEnvReview: review,
+    steps: [], subAgents: [] });
+  assert.deepEqual(JSON.parse(readPipelineForResume(p.id).row.outcome).execEnvReview, review);
+  assert.deepEqual((await readPipeline(dir, p.id)).state.execEnvReview, review);
+  assert.deepEqual(readPipelineForResume(p.id).state.execEnvReview, review);
+  const dirB = mkdtempSync(join(tmpdir(), 'worca-cc-ledger-review-none-'));
+  const b = await createPipeline(dirB, { promptText: 'x', sourceType: 'prompt' });
+  await writeState(b.dir, { id: b.id, projectDir: dirB, status: 'done', phase: 'implement', cycle: 1, engine: 2, execEnvReview: [],
+    steps: [], subAgents: [] });
+  assert.equal('execEnvReview' in JSON.parse(readPipelineForResume(b.id).row.outcome), false, 'an empty list writes nothing');
+  assert.equal('execEnvReview' in (await readPipeline(dirB, b.id)).state, false);
+});
+
 test('an outcome without progressFacts gives a state without the key', async () => {
   // Row A: the engine's initial empty facts write nothing, so the row reads back as a row written before them.
   const dirA = mkdtempSync(join(tmpdir(), 'worca-cc-ledger-pf-empty-'));

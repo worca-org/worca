@@ -169,13 +169,13 @@
   --r-xs:4px;               /* chips, badges, tags, inner segments, bar ends */
   --r-sm:6px;               /* controls: buttons, inputs, selects, segment containers, menu items, tooltips */
   --r-md:8px;               /* cards, panels, dialogs, menus, popovers */
-  --r-lg:12px;              /* the chat composer shell only */
+  --r-lg:12px;              /* the chat composer shell and the run page's cards (.rov-card, .rov-strip) */
   --r-pill:999px;           /* switch tracks only, and the run status line (.rl-: track, fills, bubble, cells, round chip) */
   --r-card:var(--r-md);
   --r-ctrl:var(--r-sm);
   --scrollbar-w:10px;        /* the width in shell/scrollbars.css; the Chat transcript has its own (--chat-scrollbar-w, chat/chat-shell.css) */
   /* Type scale (docs/design-system.md › Type): one scale, no half sizes. 11 is the floor. */
-  --fs-caption:11px;--fs-meta:12px;--fs-body:13px;--fs-section:15px;--fs-subpage:18px;--fs-page:22px;--fs-stat:22px;--fs-hero:32px;
+  --fs-caption:11px;--fs-meta:12px;--fs-body:13px;--fs-section:15px;--fs-subpage:18px;--fs-page:22px;--fs-stat:22px;--fs-display:28px;--fs-hero:32px;
   --lh-body:1.5;--lh-title:1.25;
   --shadow-pop:0 6px 28px light-dark(rgba(25,25,27,.10),rgba(0,0,0,.55)),0 1px 2px light-dark(rgba(25,25,27,.06),rgba(0,0,0,.4));
   --shadow-sheet:0 18px 60px light-dark(rgba(25,25,27,.14),rgba(0,0,0,.65)),0 2px 6px light-dark(rgba(25,25,27,.06),rgba(0,0,0,.4));

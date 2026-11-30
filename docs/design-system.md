@@ -42,7 +42,8 @@ One scale, no half sizes. Use the tokens; never type a px size that is not a ste
 | `--fs-subpage` | 18px | 1.25 | sub-page titles (`.subpage-title`), 600 |
 | `--fs-page` | 22px | 1.25 | page titles (`.page-title`, the run and group page title), 700, -0.02em; the run and group page title is one line, cut with "…" |
 | `--fs-stat` | 22px | 1.25 | stat tile values |
-| `--fs-hero` | 32px | 1.25 | the Chat home hero only (22px under 760px) |
+| `--fs-display` | 28px | 1.25 | the run page's numerals; its headline in a narrow card |
+| `--fs-hero` | 32px | 1.25 | the Chat home hero (22px under 760px) and the run page's headline |
 `--lh-body` is 1.5 and `--lh-title` is 1.25. A subsection or field label is 13px / 600. Relative sizes are allowed
 only for code inside text (`.92em`) and the workflow graph's zoom (`calc(… * var(--gv-scale))`). Drift that later
 slices remove is listed in `test/fixtures/design-debt.json` under `typeScale`; that list only shrinks.
@@ -60,8 +61,9 @@ list cards. Chat message cards keep their own.
 | `--r-xs` | 4px | chips, badges, tags, inner segments |
 | `--r-sm` | 6px | buttons, fields, segmented controls, filter chips, menu items, highlighted list rows |
 | `--r-md` | 8px | cards, dialogs, menus, popovers |
-| `--r-lg` | 12px | the chat composer only |
-Dots, avatars, spinners, radios and switch knobs may be round; the switch track is the one pill. The run page's status line
+| `--r-lg` | 12px | the chat composer and the run page's cards |
+The 12px corner is on the chat composer shell and, on the run page, on `.rov-card` and `.rov-strip` by name and nowhere
+else (the Task tab's card stays 8px). Dots, avatars, spinners, radios and switch knobs may be round; the switch track is the one pill. The run page's status line
 (`.rl-`) also draws its track, fills, bubble, task cells and round chip as pills (an open question for the owner). A
 highlighted list row (selected, Needs you) takes the 6px corner and drops its own divider, like a sidebar nav item.
 
@@ -715,6 +717,20 @@ round or the send-back changes (a finished task is not).
 | Send-back | `.rl-arrow` | The way back from the step that sent the work to the bubble's step, `.is-on` while it shows |
 | Sentence | `.rl-say` | The one sentence for screen readers (`role="status"`) |
 | Footer | `.rl-foot` | Under a bar too tight for names: the step before the bubble and the next one, or the others running |
+### Run page cards
+The run page's Overview is one column of cards (`ui/public/runs/run-overview.css`, run page restyle plan 2): Progress,
+Now or Result beside Where the work is, the Details strip, then the blocks the canvas does not draw. One card shell
+dresses them all, for the run page only: `.rov-card` is `--panel` with a 1px `--line` border, the 12px corner
+(`--r-lg`) and `--pad-card`; `.rov-card-head` is a baseline row, the title left and a quiet 12px `--ink-2` note right;
+`.rov-title` is `--fs-section` / 600 / -0.01em. The headline is `--fs-hero` (`--fs-display` in a card under 760px), the
+numerals `--fs-display` (`--fs-stat` narrow), and every other canvas size snaps to the nearest step. The Details
+strip (`dl.rd-kv.rov-strip`) has the same corner; its ground is `--panel` and each cell draws its own hairlines, a
+1px `--line` outline over the 1px gaps, so a part-filled last row shows the ground, not a grey block. A block the
+canvas does not draw (`.rov-extra`) keeps its heading and content and loses its own box, so no box is bordered inside
+a card (the button audit's `nested-border` rule counts `.rov-card` as a card). The product's
+controls stay as they are: the 32px button, the split, the switch, the status dot, the Row button and the `--ink`
+focus ring. The old hooks (`.rd-sheet`, `.rd-kv`, `.rd-route`) keep their names; their run-page look is `.rov`-scoped,
+so the group and feature pages do not change.
 ### Workflow canvas: session tray
 One session (2–4 consecutive agent steps run together) is drawn as a tray behind its member cards, in the
 `.gv-sessions` layer (z 0, before the wire SVG, so wires and the glass cards stay on top). Anatomy: the tray

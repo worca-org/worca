@@ -43677,9 +43677,11 @@ function timerTick() {
       // elapsed AND the Overview ELAPSED stat card, both tagged `.run-time`.
       for (const timeEl of host.querySelectorAll('.run-time')) timeEl.textContent = elapsed;
       for (const timeEl of host.querySelectorAll('.run-agent-time')) timeEl.textContent = agent;
-      // The glance's step times (its status line and Now rows), each from when it started.
-      for (const el of host.querySelectorAll('[data-since]')) {
-        const t = new Date(el.dataset.since).getTime();
+      // The glance's step times (its status line and Now rows), each from when it started: an epoch number (the
+      // harness's runningSince) or an ISO time (startedAt). The Actions tab's elapsed time ticks on its own.
+      for (const el of host.querySelectorAll('[data-since]:not(.act-elapsed)')) {
+        const v = el.dataset.since;
+        const t = /^\d+$/.test(v) ? Number(v) : new Date(v).getTime();
         if (Number.isFinite(t)) el.textContent = fmtDuration(Math.max(0, now - t));
       }
       for (const el of host.querySelectorAll('.run-node[data-id]')) {

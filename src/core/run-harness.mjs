@@ -2251,6 +2251,9 @@ export class RunHarness extends EventEmitter {
       if (savedFacts && typeof savedFacts === 'object') {
         this.state.progressFacts = { ...savedFacts, tasks: { ...(savedFacts.tasks || {}) }, reviews: { ...(savedFacts.reviews || {}) } };
       }
+      // The sandbox's files to review (outcome.execEnvReview) stay the run's too: the first persist replaces the outcome
+      // whole. A copy, as above.
+      if (Array.isArray(saved.state?.execEnvReview)) this.state.execEnvReview = saved.state.execEnvReview.map((x) => ({ ...x }));
       // Rerun: the link run() mirrors at start, so a resumed rerun's live page still links back.
       if (row.rerun_of) this.state.rerunOf = resolveRerunOf(row.rerun_of);
       this.baseName = row.base_name;

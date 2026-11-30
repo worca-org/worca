@@ -10,7 +10,7 @@
 // DEFAULT_FMT keeps pure tests standalone.
 
 import { flagOn } from './flags.mjs';
-import { renderTeamCapPauseBanner, POLICY_PAUSE_REASONS } from './team-policy-view.mjs';
+import { renderTeamCapPauseBanner, teamCapPauseWords, POLICY_PAUSE_REASONS } from './team-policy-view.mjs';
 import { rowsToCsv } from '../../src/shared/csv.mjs';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -327,6 +327,23 @@ export function renderBudgetReadout(budget, { doc = globalThis.document, fmt = D
   return wrap;
 }
 
+/** A cost pause in words, for all four `cost_` reasons (run page restyle plan 2, the row that needs you): `title` is the
+ *  banner's bold line without "Paused: ", `text` its sentence as plain text, figures formatted as that banner formats
+ *  them. The team reasons are teamCapPauseWords'. Reads the record fields the banners read. Pure. */
+export function costPauseWords(rec, { budget = null, fmt = DEFAULT_FMT } = {}) {
+  const r = rec || {};
+  if (POLICY_PAUSE_REASONS.includes(r.pauseReason)) return teamCapPauseWords(r, { budget });
+  const b = budget || {};
+  if (r.pauseReason === 'cost_total') {
+    return { title: 'Total budget reached',
+      text: `Estimated spend is ${fmt.usd(b.windowSpendUsd || 0)} of the ${fmt.usd(b.totalLimitUsd || 0)} total limit this ${periodWord(b)}. `
+        + `Resumes are blocked until the budget resets ${fmtResetAt(b.windowEndMs)}, or until you raise the total limit in Settings.` };
+  }
+  return { title: 'Pipeline cost limit reached',
+    text: `This pipeline's estimated cost hit ${fmt.usd(r.totalCostUsd || 0)} of its ${fmt.usd(b.pipelineLimitUsd || 0)} limit. `
+      + 'Raise or clear the limit in Settings, or continue without a cap.' };
+}
+
 /** Cost-pause banner for run/history cards. rec = {pauseReason, pipelineId,
  *  totalCostUsd}; opts.budget supplies limits + window figures. */
 export function renderCostPauseBanner(rec, { doc = globalThis.document, fmt = DEFAULT_FMT, budget = null } = {}) {
@@ -340,9 +357,12 @@ export function renderCostPauseBanner(rec, { doc = globalThis.document, fmt = DE
   const actions = h(doc, 'div', 'cb-actions');
   const settingsBtn = h(doc, 'button', 'btn btn-sm cb-settings', 'Open Settings');
   settingsBtn.type = 'button';
+  // The bold line is the words' title (the row that needs you says the same), lowered after "Paused: ".
+  const { title } = costPauseWords(rec, { budget: b, fmt });
+  const bold = h(doc, 'b', null, `Paused: ${title.charAt(0).toLowerCase()}${title.slice(1)}`);
 
   if (kind === 'cb-pipeline') {
-    el.appendChild(h(doc, 'b', null, 'Paused: pipeline cost limit reached'));
+    el.appendChild(bold);
     text.appendChild(doc.createTextNode("This pipeline's estimated cost hit "));
     text.appendChild(h(doc, 'span', 'mono', fmt.usd(rec.totalCostUsd || 0)));
     text.appendChild(doc.createTextNode(' of its '));
@@ -357,7 +377,7 @@ export function renderCostPauseBanner(rec, { doc = globalThis.document, fmt = DE
     actions.appendChild(settingsBtn);
     actions.appendChild(override);
   } else {
-    el.appendChild(h(doc, 'b', null, 'Paused: total budget reached'));
+    el.appendChild(bold);
     text.appendChild(doc.createTextNode('Estimated spend is '));
     text.appendChild(h(doc, 'span', 'mono', fmt.usd(b.windowSpendUsd || 0)));
     text.appendChild(doc.createTextNode(' of the '));

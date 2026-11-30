@@ -245,7 +245,9 @@ function watchView(w) {
   return { watching: !!w?.enabled, status: w?.status || null, reason: w?.reason || null, activePipelineId: w?.activePipelineId || null,
     resolving: !!w?.pending?.conflict && w.pending.conflict.why !== 'behind',
     // A merge-first fix: the PR is behind its base and the base head passes the checks failing here.
-    mergingBase: w?.pending?.conflict?.why === 'behind' ? w.pending.conflict.base || null : null };
+    mergingBase: w?.pending?.conflict?.why === 'behind' ? w.pending.conflict.base || null : null,
+    // The fix runs the watch claimed (+1 each): the run page's "Watch stopped after N fix runs". 0 with no watch.
+    fixRuns: Number(w?.fixRuns) || 0 };
 }
 async function prWatchTarget(src, res) {
   const resolved = await resolvePrPipeline(src, res); if (!resolved) return null;

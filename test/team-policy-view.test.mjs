@@ -6,9 +6,9 @@ import { JSDOM } from 'jsdom';
 import {
   projectTpState, renderPolicyEnableDialogBody, renderPolicyEditor, docFromEditor, editorDirty,
   renderPolicyHeader, renderPolicyPluginsPanel, renderPolicyCatalogPanel,
-  renderTeamCapPauseBanner, renderRequiredStrip, renderSetupChecklist, POLICY_PAUSE_REASONS, requiredAllLabel,
+  renderTeamCapPauseBanner, teamCapPauseWords, renderRequiredStrip, renderSetupChecklist, POLICY_PAUSE_REASONS, requiredAllLabel,
 } from '../ui/public/team-policy-view.mjs';
-import { renderCostPauseBanner } from '../ui/public/stats-view.mjs';
+import { renderCostPauseBanner, costPauseWords } from '../ui/public/stats-view.mjs';
 import { FIELDS } from '../src/core/policy/registry.mjs';
 
 const dom = new JSDOM('<!doctype html><body></body>');
@@ -206,6 +206,30 @@ test('team-cap pause banner (board 9) and the stats-view delegation', () => {
   }
   const local = renderCostPauseBanner({ pauseReason: 'cost_pipeline', pipelineId: 'p1', totalCostUsd: 1 }, { doc, budget: { pipelineLimitUsd: 1 } });
   assert.ok(local.classList.contains('cb-pipeline'), 'the local variant is untouched');
+});
+
+// Run page restyle plan 2 (C4): the row that needs you says the team banner's words: its text is the banner's sentence
+// (figures raw, as the banner prints them), its title the bold line without "Paused: ".
+test('team-cap words: costPauseWords says the team banner\'s words for both team reasons', () => {
+  const lower = (t) => `Paused: ${t.charAt(0).toLowerCase()}${t.slice(1)}`;
+  const cases = [
+    [{ pauseReason: 'cost_pipeline_policy', pauseDetail: 'team cost cap reached ($10.00 >= $10.00, acme/gateway)', pipelineId: 'p1' }, { pipelineLimitUsd: 25 }],
+    [{ pauseReason: 'cost_pipeline_policy', pauseDetail: 'team cost cap reached ($10.00 >= $10.00, acme/gateway)' }, {}],
+    [{ pauseReason: 'cost_total_policy', pauseDetail: 'team total cap reached ($160.00 >= $150.00 this month, acme/gateway)' }, { totalLimitUsd: 200 }],
+    [{ pauseReason: 'cost_total_policy', pauseDetail: 'team total cap reached ($1,160.00 >= $1,150.00, acme/gateway)' }, {}],
+    [{ pauseReason: 'cost_total_policy', pauseDetail: '' }, {}],
+    [{ pauseReason: 'cost_pipeline_policy' }, null],
+  ];
+  for (const [rec, budget] of cases) {
+    const banner = renderTeamCapPauseBanner(rec, { doc, budget });
+    for (const words of [costPauseWords(rec, { budget }), teamCapPauseWords(rec, { budget })]) {
+      assert.equal(words.text, banner.querySelector('.cb-text').textContent, JSON.stringify(rec));
+      assert.equal(lower(words.title), banner.querySelector('b').textContent, JSON.stringify(rec));
+    }
+  }
+  assert.equal(costPauseWords({ pauseReason: 'cost_pipeline_policy' }).title, 'Team cost cap reached');
+  assert.equal(costPauseWords({ pauseReason: 'cost_total_policy' }).title, 'Team total cap reached');
+  assert.doesNotThrow(() => teamCapPauseWords({ pauseReason: 'cost_total_policy' }));
 });
 
 test('plugins strip + setup checklist (boards 10–11)', () => {

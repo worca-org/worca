@@ -79,7 +79,7 @@ const scope = () => ({ id: seeded.id, projectKey: seeded.key });
 test('GET answers the defined shape for an unwatched open PR', async () => {
   const r = await get(scope());
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { watching: false, status: null, reason: null, activePipelineId: null, resolving: false, mergingBase: null });
+  assert.deepEqual(await r.json(), { watching: false, status: null, reason: null, activePipelineId: null, resolving: false, mergingBase: null, fixRuns: 0 });
 });
 
 test('POST validates watch, turns it on and off, and the stored watch keeps its history', async () => {
@@ -87,21 +87,33 @@ test('POST validates watch, turns it on and off, and the stored watch keeps its 
   assert.equal(r.status, 400); await r.json();
   r = await post('/api/pr/watch', { ...scope(), watch: true });
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { watching: true, status: 'watching', reason: null, activePipelineId: null, resolving: false, mergingBase: null });
+  assert.deepEqual(await r.json(), { watching: true, status: 'watching', reason: null, activePipelineId: null, resolving: false, mergingBase: null, fixRuns: 0 });
   assert.equal(getWatch(GH).pipelineId, seeded.id);
   updateWatch(GH, { status: 'fixing', activeRunId: 'r1', activePipelineId: 'fixp' });
   r = await post('/api/pr/watch', { ...scope(), watch: false });
   // Active work drains: only `enabled` flips.
-  assert.deepEqual(await r.json(), { watching: false, status: 'fixing', reason: null, activePipelineId: 'fixp', resolving: false, mergingBase: null });
+  assert.deepEqual(await r.json(), { watching: false, status: 'fixing', reason: null, activePipelineId: 'fixp', resolving: false, mergingBase: null, fixRuns: 0 });
   r = await get(scope());
-  assert.deepEqual(await r.json(), { watching: false, status: 'fixing', reason: null, activePipelineId: 'fixp', resolving: false, mergingBase: null });
+  assert.deepEqual(await r.json(), { watching: false, status: 'fixing', reason: null, activePipelineId: 'fixp', resolving: false, mergingBase: null, fixRuns: 0 });
   // A merge-first fix (behind its base) is no conflict resolution: it names the base it merges.
   updateWatch(GH, { pending: { conflict: { base: 'main', baseSha: 'B1', why: 'behind' } } });
   assert.deepEqual(await (await get(scope())).json(),
-    { watching: false, status: 'fixing', reason: null, activePipelineId: 'fixp', resolving: false, mergingBase: 'main' });
+    { watching: false, status: 'fixing', reason: null, activePipelineId: 'fixp', resolving: false, mergingBase: 'main', fixRuns: 0 });
   updateWatch(GH, { pending: { conflict: { base: 'main', baseSha: 'B1' } } });
   assert.equal((await (await get(scope())).json()).resolving, true);
   updateWatch(GH, { pending: null });
+});
+
+// Run page restyle plan 2 (C13): the row that needs you counts the watch's fix runs ("Watch stopped after 2 fix runs").
+test('watchView carries fixRuns', async () => {
+  let r = await post('/api/pr/watch', { ...scope(), watch: true });
+  assert.equal((await r.json()).fixRuns, 0);
+  getDb().prepare("UPDATE pr_watches SET fix_runs=2 WHERE pr_url=?").run(GH);
+  assert.equal((await (await get(scope())).json()).fixRuns, 2);
+  updateWatch(GH, { status: 'needs-person', reason: 'cap' });
+  r = await post('/api/pr/watch', { ...scope(), watch: false });
+  assert.deepEqual(await r.json(), { watching: false, status: 'needs-person', reason: 'cap', activePipelineId: null, resolving: false,
+    mergingBase: null, fixRuns: 2 });
 });
 
 const AZ = 'https://dev.azure.com/a/b/_git/c/pullrequest/3';

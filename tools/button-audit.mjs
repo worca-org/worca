@@ -94,7 +94,7 @@ export const SURFACE_SPEC = Object.freeze({
   infoMin: 28,
   controls: ['.tab', '.seg', '.wfl-folder', '.chat-home-preset', '.filter-chip'],
   tiles: { sel: '.chat-home-act:not(.btn)', min: 56, max: 64 },   // a tile wearing .btn.btn-lg is a 40px control, checked with the heights
-  cards: ['.ask-card', '.chat-rc', '.shape-feature', '.rd-sheet', '.card'],
+  cards: ['.ask-card', '.chat-rc', '.shape-feature', '.rd-sheet', '.card', '.rov-card'],
   fields: '.file, .ta-hl-back',   // input-like boxes (the file drop zone, a textarea's highlight backdrop) keep their borders
   floating: '[role="menu"], [role="dialog"], [role="listbox"], [role="tooltip"], .confirm-modal, .info-bubble, .tsearch-list',
   bars: ['.runs-row-prog > i', '.run-prog-fill', '.run-prog > i'],
@@ -198,7 +198,7 @@ export function auditSizes(root, spec, env) {
 /** Type scale (docs/design-system.md › Type): every visible element with its own text renders at a step. The graph
  *  canvases, SVG and the terminal are skipped (D23). One entry per element signature. */
 export const TYPE_SPEC = Object.freeze({
-  sizes: [11, 12, 13, 15, 18, 22, 26, 32],               // 32 = --fs-hero, the Chat home hero only
+  sizes: [11, 12, 13, 15, 18, 22, 26, 28, 32],           // 28 = --fs-display, the run page's numerals; 32 = --fs-hero, the Chat home hero and the run page's headline
   skip: 'svg, .run-flow, .gv-world, .xterm',
 });
 

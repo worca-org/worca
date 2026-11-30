@@ -1452,14 +1452,41 @@ export function renderPolicyNotesLine({ policy, notes = [] }, { doc = globalThis
 }
 
 // ---- Team-cap pause banner (board 9) --------------------------------------------------------------
+// The harness detail carries the numbers and the home: "team cost cap reached ($11.40 >= $10.00, acme/gateway)"
+// or "team total cap reached ($160.00 >= $150.00 this month, acme/gateway)".
+const teamCapFigures = (rec) => /\(\$([\d.,]+) >= \$([\d.,]+)(?: this (week|month))?, ([^)]+)\)/.exec(String(rec.pauseDetail || ''));
+const TEAM_CAP_ANY = {
+  total: 'This is the total cap set by the team policy for this period; your own limits still apply. You can continue past it once for this period; the overshoot is recorded to team metrics.',
+  pipeline: "This is the per-pipeline cap set by the team policy; your own limits still apply. You can continue past it for this pipeline; the overshoot is recorded to team metrics.",
+};
+
+/** The team-cap pause in words (run page restyle plan 2, the row that needs you): `title` is the banner's bold line without
+ *  "Paused: ", `text` its sentence as plain text, figures raw as the banner prints them. Pure. */
+export function teamCapPauseWords(rec, { budget = null } = {}) {
+  const r = rec || {};
+  const total = r.pauseReason === 'cost_total_policy';
+  const title = total ? 'Team total cap reached' : 'Team cost cap reached';
+  const m = teamCapFigures(r);
+  if (!m) return { title, text: total ? TEAM_CAP_ANY.total : TEAM_CAP_ANY.pipeline };
+  const [, spent, cap, period, home] = m;
+  const b = budget || {};
+  const text = total
+    ? `Estimated spend is $${spent} this ${period || 'period'}, past the $${cap} total cap set by ${home}'s team policy.`
+      + (b.totalLimitUsd != null ? ` Your own total limit $${Number(b.totalLimitUsd).toFixed(2)} still applies.` : '')
+      + ' You can continue past the team cap once for this period; the overshoot is recorded to team metrics.'
+    : `This pipeline's estimated cost hit $${spent}, the per-pipeline cap of $${cap} set by ${home}'s team policy.`
+      + (b.pipelineLimitUsd != null ? ` Your own limit is $${Number(b.pipelineLimitUsd).toFixed(2)}.` : '')
+      + ' You can continue past the team cap for this pipeline; the overshoot is recorded to team metrics.';
+  return { title, text };
+}
+
 export function renderTeamCapPauseBanner(rec, { doc = globalThis.document, budget = null } = {}) {
   const total = rec.pauseReason === 'cost_total_policy';
   const el = h(doc, 'div', `cost-banner cb-policy ${total ? 'cb-policy-total' : 'cb-policy-pipeline'}`);
-  el.append(h(doc, 'b', null, total ? 'Paused: team total cap reached' : 'Paused: team cost cap reached'));
+  const { title } = teamCapPauseWords(rec, { budget });
+  el.append(h(doc, 'b', null, `Paused: ${title.charAt(0).toLowerCase()}${title.slice(1)}`));
   const text = h(doc, 'div', 'cb-text');
-  // The harness detail carries the numbers and the home: "team cost cap reached ($11.40 >= $10.00, acme/gateway)"
-  // or "team total cap reached ($160.00 >= $150.00 this month, acme/gateway)".
-  const m = /\(\$([\d.,]+) >= \$([\d.,]+)(?: this (week|month))?, ([^)]+)\)/.exec(String(rec.pauseDetail || ''));
+  const m = teamCapFigures(rec);
   const mono = (v) => h(doc, 'span', 'mono', `$${v}`);
   const b = budget || {};
   if (m) {
@@ -1474,9 +1501,7 @@ export function renderTeamCapPauseBanner(rec, { doc = globalThis.document, budge
       text.append(' You can continue past the team cap for this pipeline; the overshoot is recorded to team metrics.');
     }
   } else {
-    text.append(total
-      ? 'This is the total cap set by the team policy for this period; your own limits still apply. You can continue past it once for this period; the overshoot is recorded to team metrics.'
-      : "This is the per-pipeline cap set by the team policy; your own limits still apply. You can continue past it for this pipeline; the overshoot is recorded to team metrics.");
+    text.append(total ? TEAM_CAP_ANY.total : TEAM_CAP_ANY.pipeline);
   }
   el.append(text);
   const actions = h(doc, 'div', 'cb-actions');

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import {
   BUDGET_WARN_AT, renderKpiRow,
-  renderCostPauseBanner, renderStatsBody,
+  renderCostPauseBanner, costPauseWords, renderStatsBody,
   renderGroupsCard, groupsToCsv, statsQuery, renderStatsView,
   renderSpendChart, renderPeopleCard, renderShapingCard,
 } from '../ui/public/stats-view.mjs';
@@ -104,6 +104,24 @@ test('renderCostPauseBanner: cb-pipeline offers override + settings with both fi
       assert.match(el.textContent, /resets/);
     } },
   ]);
+});
+
+// Run page restyle plan 2 (C4): the row that needs you says the banner's words. Its text is the banner's sentence and its
+// title the bold line without "Paused: ", so the two cannot drift.
+test('costPauseWords: the pipeline reasons say the banner\'s words', () => {
+  const lower = (t) => `Paused: ${t.charAt(0).toLowerCase()}${t.slice(1)}`;
+  for (const [rec, budget] of [
+    [{ pauseReason: 'cost_pipeline', pipelineId: 'pl_1', totalCostUsd: 25.13 }, { ...BUDGET, pipelineLimitUsd: 25 }],
+    [{ pauseReason: 'cost_total', pipelineId: 'pl_2', totalCostUsd: 9 }, { ...BUDGET, windowSpendUsd: 52.13, totalLimitUsd: 50 }],
+  ]) {
+    const words = costPauseWords(rec, { budget });
+    const el = renderCostPauseBanner(rec, { doc, budget });
+    assert.equal(words.text, el.querySelector('.cb-text').textContent, rec.pauseReason);
+    assert.equal(lower(words.title), el.querySelector('b').textContent, rec.pauseReason);
+  }
+  assert.equal(costPauseWords({ pauseReason: 'cost_pipeline' }).title, 'Pipeline cost limit reached');
+  assert.equal(costPauseWords({ pauseReason: 'cost_total' }).title, 'Total budget reached');
+  assert.match(costPauseWords({ pauseReason: 'cost_pipeline', totalCostUsd: 3 }, { fmt: { usd: (n) => `USD${n}` } }).text, /hit USD3 of its USD0 limit/);
 });
 
 const SPEND = {
