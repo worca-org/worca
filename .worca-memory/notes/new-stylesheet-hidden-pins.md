@@ -2,7 +2,7 @@
 name: new-stylesheet-hidden-pins
 description: Tests outside a feature's own list that a new ui/public stylesheet, icon or design-system doc edit trips; read before planning or reviewing CSS, an icon or a gu
 paths: ui/public/**/*.css, ui/public/parts.json, ui/public/icons.mjs, ui/public/shell/self-hosted.css, docs/design-system.md
-updated: 2026-11-30T17:41:35.490Z
+updated: 2026-11-30T20:43:46.847Z
 author: Denislav Prinov
 ---
 
@@ -46,3 +46,10 @@ More pins, checked at `960769979` (run page restyle 05, refine, 2026-11-30):
 - `ui-functional-css:154-162` takes the FIRST rule whose selector is exactly `.rd-kv-row` and expects `display:grid`:
   a bare `.rd-kv-row` in a part that loads earlier (even inside `@container`) hijacks it.
 - Parts are concatenated with nothing between them: a new part must end with a newline.
+
+Unpinned shared rule, checked at `e7cafe732` (run page restyle 06, refine, 2026-11-30): `running-detail-bar.css:293`
+`.rd-stats{display:grid;…}` sits right above the run page's `.rd-facts` rules (`:294-298`) but is the feature page's
+ONLY tile grid (`statTiles` in `.gpage-tiles`; `group-page.css:140-141` overrides it narrow only). A plan range
+"`293-297`" for "the `.rd-facts` rules" deletes it and every jsdom test stays green; only
+`tools/verify-overview-card-cdp.mjs:343` and `verify-ship-card-cdp.mjs:720` measure it. When removing run-page tile
+CSS, keep `.rd-stats`, `.rd-stats > div`, `.rd-stats b`, `.rd-stat-link` and `.rd-stats > div > span` (`:299-310`).
