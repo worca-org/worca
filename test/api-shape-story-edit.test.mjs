@@ -14,6 +14,8 @@ import { createThread, appendMessage, deleteThread, linkRun, listRunLinks } from
 import { _setGuideCheckForTest, quotePromptText } from '../src/core/prompt-check/grade.mjs';
 import { INTENT_LEADS, shapeRoleLine } from '../src/shared/intent-leads.mjs';
 import { storyHead } from '../src/shared/shape/story.mjs';
+// A namespace read: the stamp is a new export of the same module.
+import * as STORY from '../src/shared/shape/story.mjs';
 
 useTempHome(after);
 useSandboxHome(after);
@@ -100,10 +102,12 @@ async function shared(fn) {
 
 let cards = 0;
 const sentText = (body = BODY_LINES) => `${INTENT_LEADS.shape}\n\n${shapeRoleLine('qa')}\n\n${body}`;
-/** A thread holding the sent message and the Shaper card proposed for it. */
+/** The blocks of a user row sent with the Refiner switch on: the shared module's stamp. */
+const sentOnBlocks = () => (STORY.STORY_SWITCH_BLOCK ? [STORY.STORY_SWITCH_BLOCK] : []);
+/** A thread holding a message sent with the switch on and the Shaper card proposed for it. */
 function seedCard(createdBy = null) {
   const thread = createThread({ title: 'story', createdBy });
-  appendMessage(thread.id, { role: 'user', text: sentText() });
+  appendMessage(thread.id, { role: 'user', text: sentText(), blocks: sentOnBlocks() });
   const id = `card_5e${String(++cards).padStart(6, '0')}`;
   appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id, state: 'proposed',
     card: { projectDir: dir, brief: 'Add a digest page.', workflowId: 'wf_shape', guardrailsId: 'normal',

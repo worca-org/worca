@@ -638,3 +638,144 @@ test('R-ux-6 docked: the docked composer holds no "small runs" and no number of 
   await c.settle();
   noRunNumber(c, 'switched off');
 });
+
+// ── sendFields: the Refiner switch's state travels with the message, as it was at Send ───────────────────────────────
+const DONE = { type: 'ask-done', text: 'ok', blocks: [], usage: null, costUsd: 0, durationMs: 5, model: 'm', status: 'done', threadTotals: {} };
+
+/** A stand-in add-on under `id` whose sendFields() answers `box.fields` as it is at the moment of the call. */
+function fieldsAddon(box, id = 'guide') {
+  registerComposerAddon({ id, mount: () => ({ sendFields: () => box.fields }) });
+}
+const sendTyped = async (ctx, text) => {
+  const input = ctx.doc.querySelector('.ask-input');
+  input.value = text;
+  input.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
+  ctx.doc.querySelector('.ask-send').click();
+  await ctx.tick(); await ctx.tick(); await ctx.tick();
+  ctx.flush();
+};
+/** A reply runs: a send now joins the queue. */
+const replyRuns = (ctx) => push(ctx, [START, { type: 'ask-delta', text: 'thinking' }], 1);
+/** The reply ends cleanly: the queue drains. */
+const replyEnds = async (ctx) => {
+  push(ctx, [DONE], 3);
+  for (let i = 0; i < 4; i += 1) await ctx.tick();
+  ctx.flush();
+};
+
+test('R-sec-2: an add-on\'s sendFields storySwitch rides the POST; with {} the body has no storySwitch key', async () => {
+  const box = { fields: { storySwitch: true } };
+  fieldsAddon(box);
+  const rec = {};
+  const ctx = await openThread(rec);
+  await sendTyped(ctx, 'sent with the switch on');
+  assert.equal(rec.messageBodies.at(-1).storySwitch, true);
+  box.fields = {};
+  await sendTyped(ctx, 'sent with the switch off');
+  assert.equal(rec.messageBodies.at(-1).text, 'sent with the switch off');
+  assert.equal(Object.hasOwn(rec.messageBodies.at(-1), 'storySwitch'), false, 'no key at all');
+});
+
+test('R-sec-2: only storySwitch:true is taken from the add-on: no other value and no other field reaches the POST', async () => {
+  const box = { fields: { storySwitch: 'true', blocks: [{ kind: 'story-switch', on: true }] } };
+  fieldsAddon(box);
+  const rec = {};
+  const ctx = await openThread(rec);
+  await sendTyped(ctx, 'not the boolean');
+  assert.equal(Object.hasOwn(rec.messageBodies.at(-1), 'storySwitch'), false, 'the string "true" counts as off');
+  assert.equal(Object.hasOwn(rec.messageBodies.at(-1), 'blocks'), false);
+  box.fields = { storySwitch: true, text: 'FORGED', handsFree: true };
+  await sendTyped(ctx, 'the person\'s words');
+  assert.equal(rec.messageBodies.at(-1).storySwitch, true);
+  assert.equal(rec.messageBodies.at(-1).text, 'the person\'s words');
+  assert.equal(Object.hasOwn(rec.messageBodies.at(-1), 'handsFree'), false);
+});
+
+test('R-sec-2: a draft queued with the switch off and drained after it is turned on POSTs no storySwitch key', async () => {
+  const box = { fields: {} };
+  fieldsAddon(box);
+  const rec = {};
+  const ctx = await openThread(rec);
+  replyRuns(ctx);
+  await sendTyped(ctx, 'queued while off');
+  assert.equal(rec.messageBodies, undefined, 'queued, not posted');
+  box.fields = { storySwitch: true };
+  await replyEnds(ctx);
+  assert.deepEqual(rec.messageBodies?.map((b) => b.text), ['queued while off']);
+  assert.equal(Object.hasOwn(rec.messageBodies[0], 'storySwitch'), false);
+});
+
+test('R-sec-2: a draft queued with the switch on and drained after it is turned off still POSTs storySwitch:true', async () => {
+  const box = { fields: { storySwitch: true } };
+  fieldsAddon(box);
+  const rec = {};
+  const ctx = await openThread(rec);
+  replyRuns(ctx);
+  await sendTyped(ctx, 'queued while on');
+  assert.equal(rec.messageBodies, undefined, 'queued, not posted');
+  box.fields = {};
+  await replyEnds(ctx);
+  assert.deepEqual(rec.messageBodies?.map((b) => [b.text, b.storySwitch]), [['queued while on', true]]);
+});
+
+test('R-arch-9: a send answered 409 "turn in flight" is re-queued and keeps the state it had at Send', async () => {
+  const box = { fields: { storySwitch: true } };
+  fieldsAddon(box);
+  const posted = [];
+  const base = api({});
+  const ctx = makePanel({ fetchHandler: (url, opts) => {
+    if (url === `/api/ask/threads/${TID}/messages` && (opts.method || 'GET').toUpperCase() === 'POST') {
+      posted.push(JSON.parse(opts.body));
+      return posted.length === 1
+        ? { ok: false, status: 409, json: async () => ({ error: 'turn in flight' }) }
+        : { ok: true, status: 202, json: async () => ({ userMessageId: 'askm_u0000009', attachments: [], contexts: [] }) };
+    }
+    return base(url, opts);
+  } });
+  ctx.storage.setItem('worca-cc.ask.thread', TID);
+  ctx.panel.open();
+  await ctx.tick(); await ctx.tick(); await ctx.tick();
+  ctx.flush();
+  await sendTyped(ctx, 'met a running turn');
+  assert.equal(ctx.doc.querySelectorAll('[data-ask-queue-item]').length, 1, 're-queued');
+  box.fields = {};
+  replyRuns(ctx);
+  await replyEnds(ctx);
+  assert.deepEqual(posted.map((b) => [b.text, b.storySwitch]), [['met a running turn', true], ['met a running turn', true]]);
+});
+
+test('R-sec-2: a throwing sendFields counts as off and the message is still sent', async (t) => {
+  let asked = 0;
+  t.mock.method(console, 'warn', () => {});
+  registerComposerAddon({ id: 'guide', mount: () => ({ sendFields: () => { asked += 1; throw new Error('boom'); } }) });
+  const rec = {};
+  const ctx = await openThread(rec);
+  await sendTyped(ctx, 'still goes');
+  assert.ok(asked > 0, 'the panel asked the add-on');
+  assert.deepEqual(rec.messageBodies?.map((b) => b.text), ['still goes']);
+  assert.equal(Object.hasOwn(rec.messageBodies[0], 'storySwitch'), false);
+});
+
+test('R-sec-2: only the add-on with id \'guide\' sets storySwitch: another id adds no key to the POST', async () => {
+  // The control first: the same hook under 'guide' does set it, so the second half proves the id gate.
+  fieldsAddon({ fields: { storySwitch: true } });
+  const control = {};
+  await sendTyped(await openThread(control), 'from the guide add-on');
+  assert.equal(control.messageBodies.at(-1).storySwitch, true);
+  _resetChatExtensions();
+  fieldsAddon({ fields: { storySwitch: true } }, 'probe');
+  const rec = {};
+  await sendTyped(await openThread(rec), 'from another add-on');
+  assert.equal(rec.messageBodies.at(-1).text, 'from another add-on');
+  assert.equal(Object.hasOwn(rec.messageBodies.at(-1), 'storySwitch'), false);
+});
+
+for (const [name, guideOn] of [['on', true], ['off', false]]) {
+  test(`R-sec-2: the real Refiner switch ${name}: a Shaper send ${guideOn ? 'carries storySwitch:true' : 'carries no storySwitch key'}`, async (t) => {
+    const c = await composer(t, { guideOn });
+    await c.send(SHAPER_TEXT);
+    assert.equal(c.rec.messageBodies?.length, 1);
+    if (guideOn) assert.equal(c.rec.messageBodies[0].storySwitch, true);
+    else assert.equal(Object.hasOwn(c.rec.messageBodies[0], 'storySwitch'), false);
+  });
+}

@@ -82,6 +82,7 @@ const { server, runs } = await imp('../ui/server.mjs');
 const { addProject } = await imp('../src/core/projects.mjs');
 const { careOfPipeline } = await imp('../src/core/shape/small-runs.mjs');
 const { createThread, appendMessage } = await imp('../src/core/ask/store.mjs');
+const { STORY_SWITCH_BLOCK } = await imp('../src/shared/shape/story.mjs');   // the seeds stand in for a send with the switch on
 const { INTENT_LEADS, shapeRoleLine } = await imp('../src/shared/intent-leads.mjs');
 const { _setGuideCheckForTest } = await imp('../src/core/prompt-check/grade.mjs');
 const { SIZING_AGAIN } = await imp('../ui/public/shape/start-why.mjs');
@@ -601,7 +602,7 @@ await ev('document.getElementById("effort-proof")?.remove(); 0');
 _setGuideCheckForTest({ pickModel: () => ({ model: 'claude-sonnet-5-5' }) });   // the mock answers each Refiner call
 writeProjectSettings({ projectDir: proj }, { 'chat.sourceBranch': 'current' });   // a card that names no branch can start
 const thread = createThread({ title: 'Weekly digest', createdBy: null });
-appendMessage(thread.id, { role: 'user', text: `${INTENT_LEADS.shape}\n\n${shapeRoleLine('product')}\n\nSend each reviewer a digest of their open reviews` });
+appendMessage(thread.id, { role: 'user', text: `${INTENT_LEADS.shape}\n\n${shapeRoleLine('product')}\n\nSend each reviewer a digest of their open reviews`, blocks: [STORY_SWITCH_BLOCK] });
 const askCardId = 'card_5c000001';
 appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: askCardId, state: 'proposed',
   card: { projectDir: proj, brief: 'Send each reviewer a digest.', workflowId: 'wf_shape', guardrailsId: 'normal',
@@ -691,7 +692,7 @@ async function readCareRow(name, want) {
 for (const theme of THEMES) {
   const name = `story-start-open-field-${theme}`;
   const t = createThread({ title: 'Weekly digest', createdBy: null });
-  appendMessage(t.id, { role: 'user', text: `${INTENT_LEADS.shape}\n\n${shapeRoleLine('product')}\n\nSend each reviewer a digest of their open reviews` });
+  appendMessage(t.id, { role: 'user', text: `${INTENT_LEADS.shape}\n\n${shapeRoleLine('product')}\n\nSend each reviewer a digest of their open reviews`, blocks: [STORY_SWITCH_BLOCK] });
   const cardId = `card_5c00010${theme === 'light' ? 1 : 2}`;
   appendMessage(t.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: cardId, state: 'proposed',
     card: { projectDir: proj, brief: 'Send each reviewer a digest.', workflowId: 'wf_shape', guardrailsId: 'normal',

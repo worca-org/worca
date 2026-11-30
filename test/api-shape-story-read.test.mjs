@@ -11,12 +11,13 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { setCurrentSourceBranch, useSandboxHome } from './helpers/source-branch-current.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { getDb } from '../src/core/db.mjs';
-import { createThread, appendMessage } from '../src/core/ask/store.mjs';
+import { createThread, appendMessage, listMessages } from '../src/core/ask/store.mjs';
 import { recordCostDelta } from '../src/core/cost-budget.mjs';
 import { _setGuideCheckForTest, quotePromptText } from '../src/core/prompt-check/grade.mjs';
 import { INTENT_LEADS, shapeRoleLine } from '../src/shared/intent-leads.mjs';
 // A namespace read, so a missing _setStoryReadForTest fails only its own tests.
 import * as STORY_READ from '../src/core/shape/story-read.mjs';
+import * as STORY from '../src/shared/shape/story.mjs';
 
 useTempHome(after);
 const home = useSandboxHome(after);
@@ -84,15 +85,22 @@ async function withFlags(value, fn) {
 const on = (fn) => () => withFlags('shaperSmallRuns', fn);
 
 let cards = 0;
-/** A thread holding the sent message and the Shaper card proposed for it. */
-function seedCard(createdBy = null) {
-  const thread = createThread({ title: 'story', createdBy });
-  appendMessage(thread.id, { role: 'user', text: `${INTENT_LEADS.shape}\n\n${shapeRoleLine('qa')}\n\n${BODY_LINES}` });
+const SENT_TEXT = `${INTENT_LEADS.shape}\n\n${shapeRoleLine('qa')}\n\n${BODY_LINES}`;
+/** The blocks of a user row sent with the Refiner switch on: the shared module's stamp. */
+const sentOnBlocks = () => (STORY.STORY_SWITCH_BLOCK ? [STORY.STORY_SWITCH_BLOCK] : []);
+/** The Shaper card proposed for the thread's last message. */
+function cardOn(askThreadId) {
   const id = `card_5a${String(++cards).padStart(6, '0')}`;
-  appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id, state: 'proposed',
+  appendMessage(askThreadId, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id, state: 'proposed',
     card: { projectDir: dir, brief: 'Add a digest page.', workflowId: 'wf_shape', guardrailsId: 'normal',
       shape: { perspectives: ['product', 'qa'], lead: 'qa' } } }] });
-  return { askThreadId: thread.id, askCardId: id };
+  return { askThreadId, askCardId: id };
+}
+/** A thread holding a message sent with the switch on and the Shaper card proposed for it. */
+function seedCard(createdBy = null) {
+  const thread = createThread({ title: 'story', createdBy });
+  appendMessage(thread.id, { role: 'user', text: SENT_TEXT, blocks: sentOnBlocks() });
+  return cardOn(thread.id);
 }
 const runBody = (extra = {}) => ({
   prompt: 'Add a digest page.', projectDir: dir, workflowId: 'wf_shape', shape: { perspectives: ['product', 'qa'] }, ...extra,
@@ -518,6 +526,123 @@ test('R-po-6: a Shaper send while the first step is open starts a card with its 
     assert.equal(statsOfRun(firstRun).story.revision, first.care.story.revision);
   });
 }));
+
+// ── The switch as it was at Send: a real send over HTTP, then Start from the card proposed for it ───────────────────
+const STAMP = { kind: 'story-switch', on: true };
+/** The user row of a send, as stored. */
+const sentRow = (threadId) => listMessages(threadId).filter((m) => m.role === 'user').at(-1);
+const stampsOf = (threadId) => (sentRow(threadId).blocks || []).filter((b) => b.kind === 'story-switch');
+/** POST the message to a new chat, wait for its turn to settle, and propose the Shaper card for it. */
+async function sendMessageThenCard(extra = {}) {
+  const thread = createThread({ title: 'story' });
+  const r = await send('POST', `/api/ask/threads/${thread.id}/messages`,
+    { text: SENT_TEXT, model: MODEL, effort: 'medium', context: {}, ...extra });
+  assert.equal(r.status, 202, await r.clone().text());
+  for (let i = 0; ; i += 1) {
+    const snap = await (await fetch(`${base}/api/ask/threads/${thread.id}`)).json();
+    if (!snap.inFlight) break;
+    assert.ok(i < 1000, 'the turn never settled');
+    await sleep(20);
+  }
+  return cardOn(thread.id);
+}
+const switchTo = async (value) => assert.equal((await setSwitch(value)).status, 200);
+/** Start from `card` and prove nothing was read: no call, no story, no storyRead and no Refiner line in the run's log. */
+async function startsUnread(card, calls) {
+  await sending(runBody(card), async (ask, runId) => {
+    assert.equal(calls.length, 0, '0 Refiner calls');
+    noStory(ask, runId);
+    assert.equal(Object.hasOwn(ask.care, 'storyNotReady'), false, 'no "Story not ready" line');
+    assert.equal(Object.hasOwn(statsOfRun(runId) || {}, 'storyRead'), false, 'no read outcome either');
+    const log = runs.get(runId).events.filter((ev) => ev.type === 'log').map((ev) => String(ev.text || ''));
+    assert.ok(log.length > 0, 'the run\'s log was captured');
+    assert.deepEqual(log.filter((t) => t.startsWith('Refiner:')), [], 'no Refiner read entry in the run log');
+  });
+}
+/** Start from `card` and expect the one read. */
+async function startsRead(card, calls) {
+  await sending(runBody(card), async (ask, runId) => {
+    assert.equal(calls.length, 1, 'exactly 1 Refiner call');
+    assert.ok(ask.care.story, 'a story is shown');
+    const log = runs.get(runId).events.filter((ev) => ev.type === 'log').map((ev) => String(ev.text || ''));
+    assert.ok(log.some((t) => t.startsWith('Refiner:')), 'the read is in the run log');
+  });
+}
+
+test('R-sec-2 (example) / R-qa-7: send off, turn the switch on, press Start: 0 Refiner calls, no story key, and no Refiner read entry in the run log', on(async () => {
+  const calls = stub();
+  try {
+    await switchTo(false);
+    const card = await sendMessageThenCard();   // the switch off: the composer sends no storySwitch field
+    assert.deepEqual(stampsOf(card.askThreadId), []);
+    await switchTo(true);
+    await startsUnread(card, calls);
+  } finally { await switchTo(true); }
+}));
+
+test('R-qa-9 / R-qa-10: a POST with storySwitch:true and the switch on writes exactly one story-switch block, and Start makes 1 call', on(async () => {
+  const calls = stub();
+  const card = await sendMessageThenCard({ storySwitch: true });
+  assert.deepEqual(stampsOf(card.askThreadId), [STAMP]);
+  await startsRead(card, calls);
+}));
+
+test('R-qa-9 / R-arch-8: with an attached file the rewritten user row still carries exactly one story-switch block, and Start makes 1 call', on(async () => {
+  const calls = stub();
+  const card = await sendMessageThenCard({ storySwitch: true,
+    attachments: [{ name: 'notes.md', dataBase64: Buffer.from('# notes').toString('base64') }] });
+  const kinds = (sentRow(card.askThreadId).blocks || []).map((b) => b.kind);
+  assert.ok(kinds.includes('attachment'), `the attachments rewrite ran: ${kinds}`);
+  assert.deepEqual(stampsOf(card.askThreadId), [STAMP]);
+  await startsRead(card, calls);
+}));
+
+test('R-qa-9: a POST without the field, with the saved switch on, writes no block and Start makes 0 calls', on(async () => {
+  const calls = stub();
+  await switchTo(true);
+  const card = await sendMessageThenCard();
+  assert.deepEqual(stampsOf(card.askThreadId), []);
+  await startsUnread(card, calls);
+}));
+
+test('R-arch-8: a storySwitch that is not the boolean true writes no block', on(async () => {
+  for (const storySwitch of ['true', 1, { on: true }]) {
+    const card = await sendMessageThenCard({ storySwitch });
+    assert.deepEqual(stampsOf(card.askThreadId), [], JSON.stringify(storySwitch));
+  }
+}));
+
+test('R-qa-9: a POST carrying its own story-switch blocks and storySwitch:true, with the saved switch off, writes no block and Start makes 0 calls', on(async () => {
+  const calls = stub();
+  try {
+    await switchTo(false);
+    const card = await sendMessageThenCard({ storySwitch: true, blocks: [STAMP] });
+    assert.deepEqual(stampsOf(card.askThreadId), []);
+    await switchTo(true);
+    await startsUnread(card, calls);
+  } finally { await switchTo(true); }
+}));
+
+test('R-qa-10: send on, then switch off, then Start makes 0 calls', on(async () => {
+  const calls = stub();
+  try {
+    const card = await sendMessageThenCard({ storySwitch: true });
+    assert.deepEqual(stampsOf(card.askThreadId), [STAMP], 'sent on');
+    await switchTo(false);
+    await startsUnread(card, calls);
+  } finally { await switchTo(true); }
+}));
+
+test('R-arch-10: with the flag off a sent row carries no story-switch block, though the same POST is stamped with it on', async () => {
+  await withFlags(undefined, async () => {
+    const card = await sendMessageThenCard({ storySwitch: true });
+    assert.deepEqual(sentRow(card.askThreadId).blocks || [], [], 'today\'s blocks');
+  });
+  await withFlags('shaperSmallRuns', async () => {
+    const card = await sendMessageThenCard({ storySwitch: true });
+    assert.deepEqual(stampsOf(card.askThreadId), [STAMP], 'the control: flag on');
+  });
+});
 
 // Last: the spent cost stays in this file's ledger.
 test('with the cost limit reached a send is refused as today, with no Refiner call and no run', on(async () => {

@@ -642,6 +642,37 @@ test('R-arch-10: the add-on can never take, hold or reword a send', async () => 
   assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML/, 'every text is set as text');
 });
 
+test('R-sec-2: sendFields returns { storySwitch: true } only when shown, the read has landed and the switch is on, and {} after the switch is turned off or with the flag off', async () => {
+  const d = deferred();
+  const s = setup({ load: () => d.promise });
+  assert.equal(typeof s.handle.sendFields, 'function', 'the mounted handle has sendFields');
+  assert.deepEqual(s.handle.sendFields(), {}, 'no Shaper pin');
+  await s.shaper();
+  assert.deepEqual(s.handle.sendFields(), {}, 'the read is still out, though the switch defaults to on');
+  d.resolve({ ...PREFS });
+  await settle();
+  assert.deepEqual(s.handle.sendFields(), { storySwitch: true }, 'shown, read, on');
+  s.swInput().click();
+  assert.deepEqual(s.handle.sendFields(), {}, 'turned off, at once');
+  s.swInput().click();
+  assert.deepEqual(s.handle.sendFields(), { storySwitch: true }, 'on again');
+  s.intent.clear();
+  assert.deepEqual(s.handle.sendFields(), {}, 'the pin cleared: not shown');
+  await s.shaper();
+  s.setFlag(false);
+  assert.deepEqual(s.handle.sendFields(), {}, 'the flag turned off');
+
+  for (const [why, opts] of [
+    ['the flag off from the start', { flag: false }],
+    ['a saved off switch', { prefs: { on: false } }],
+    ['a failed read', { load: () => Promise.reject(new Error('offline')) }],
+  ]) {
+    const x = setup(opts);
+    await x.shaper();
+    assert.deepEqual(x.handle.sendFields(), {}, why);
+  }
+});
+
 test('destroy() unsubscribes, removes the switch, and a later pin brings nothing back', async () => {
   const s = setup();
   await s.shaper();

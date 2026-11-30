@@ -643,7 +643,9 @@ hears the same sentence as the switch's description. A change applies from your 
 the first step opens: one call, with a 10 s limit, under the same cost limit, model and rate as the switch's job. The
 parts it filled in, and the ones it left open, are kept with the planning run, so a reload shows the same ones. With the
 switch off, or for a run not started from a chat card (New run, the CLI, the API, a scheduled or chained run, a re-plan,
-a slice), nothing is read. The run log holds only a count or a reason, never the message or what was filled in.
+a slice), nothing is read. The switch counts as it was when the message was sent: a message sent with it off is never
+read, even if it is turned on before Start. A card proposed before this change starts without a Story. The run log
+holds only a count or a reason, never the message or what was filled in.
 
 **Story on the card.** When Refiner kept a story, the first step shows it as a fold called the Story, under the step
 head and above the facts. Its head counts the parts, as in "Story · Refiner filled in 3 parts your message left open

@@ -5,7 +5,8 @@
 // prefs and the model's name are read once per mount (GET /api/shape/guide); nothing shows before that read lands. A
 // switch use saves `on` only and is announced once. Before Send the composer is quiet: no line, no request, no timer.
 // With the flag off or no Shaper pin there is no switch and no request. It never takes, holds or rewords a send: no
-// beforeSend, no transformSend.
+// beforeSend, no transformSend. Its sendFields() hook (CONTRACT §2, read by the panel from this add-on only) gives the
+// draft `{ storySwitch: true }` while the switch is shown, read and on, so a message keeps the state it had at Send.
 import { registerComposerAddon } from './extensions.mjs';
 import { makeSwitch } from '../switch.mjs';
 import { flagOn as liveFlagOn, onFlagChange as liveOnFlagChange } from '../flags.mjs';
@@ -172,6 +173,8 @@ export function createGuideLine({
       },
       /** A repaint only: puts the switch back before the model picker after a composer rebuild. */
       update() { paint(); },
+      /** The draft's fields at Send: `{ storySwitch: true }` only while shown (flag on, Shaper pin), read and on. */
+      sendFields() { return !destroyed && shown && landed && wanted() && prefs.on === true ? { storySwitch: true } : {}; },
       destroy() {
         destroyed = true;
         gens += 1;
@@ -183,7 +186,7 @@ export function createGuideLine({
     };
     mounts.add(handle);
     decide();   // a composer built while the Shaper pin is set reads at once
-    return { update: handle.update, destroy: handle.destroy };
+    return { update: handle.update, destroy: handle.destroy, sendFields: handle.sendFields };
   }
 
   return {

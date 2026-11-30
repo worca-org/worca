@@ -75,6 +75,7 @@ const { server, runs } = await imp('../ui/server.mjs');
 const { addProject } = await imp('../src/core/projects.mjs');
 const { writeProjectSettings } = await imp('../src/core/settings-cascade.mjs');
 const { createThread, appendMessage } = await imp('../src/core/ask/store.mjs');
+const { STORY_SWITCH_BLOCK } = await imp('../src/shared/shape/story.mjs');   // the seeds stand in for a send with the switch on
 const { INTENT_LEADS, shapeRoleLine } = await imp('../src/shared/intent-leads.mjs');
 const { _setGuideCheckForTest } = await imp('../src/core/prompt-check/grade.mjs');
 const { _setStoryReadForTest } = await imp('../src/core/shape/story-read.mjs');
@@ -102,7 +103,7 @@ let cards = 0;
 /** A thread holding the sent message and the Shaper card proposed for it. */
 function seedCard() {
   const thread = createThread({ title: 'Weekly digest', createdBy: null });
-  appendMessage(thread.id, { role: 'user', text: `${INTENT_LEADS.shape}\n\n${shapeRoleLine('product')}\n\nSend each reviewer a digest of their open reviews` });
+  appendMessage(thread.id, { role: 'user', text: `${INTENT_LEADS.shape}\n\n${shapeRoleLine('product')}\n\nSend each reviewer a digest of their open reviews`, blocks: [STORY_SWITCH_BLOCK] });
   const id = `card_5b${String(++cards).padStart(6, '0')}`;
   appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id, state: 'proposed',
     card: { projectDir: proj, brief: 'Send each reviewer a digest.', workflowId: 'wf_shape', guardrailsId: 'normal',

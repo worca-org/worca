@@ -13,10 +13,20 @@ const AUTHORS = new Set(Object.values(STORY_BY));
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const registerOf = (r) => (r === 'plain' ? 'plain' : 'technical');
 
+/** The block on a user row sent with the Refiner switch on (the composer's state at Send, the server's saved switch on).
+ *  Only "on" is stamped: a row without it counts as sent off. It draws nothing. */
+export const STORY_SWITCH_BLOCK = Object.freeze({ kind: 'story-switch', on: true });
+
+/** True when `row` was sent with the Refiner switch on (it carries the story-switch stamp). */
+export function sentWithStorySwitch(row) {
+  return Array.isArray(row?.blocks) && row.blocks.some((b) => b && b.kind === STORY_SWITCH_BLOCK.kind && b.on === true);
+}
+
 /** The message a Shaper card answers: the nearest earlier user row that is not a synthetic notice, before the row
  *  holding card `cardId`. `{ text, role }` with the intent lead and role line stripped; null when the card or the user
- *  row is missing or nothing is left after the lead. */
-export function storySourceOf(messages, cardId) {
+ *  row is missing or nothing is left after the lead. With `sentOn`, null too when that row was not sent with the
+ *  Refiner switch on (never an older row). */
+export function storySourceOf(messages, cardId, { sentOn = false } = {}) {
   const list = Array.isArray(messages) ? messages : [];
   const at = list.findIndex((r) => Array.isArray(r?.blocks) && r.blocks.some((b) => b && b.kind === 'card' && b.id === cardId));
   if (at < 0) return null;
@@ -24,6 +34,7 @@ export function storySourceOf(messages, cardId) {
     const r = list[i];
     if (!r || r.role !== 'user') continue;
     if (Array.isArray(r.blocks) && r.blocks.some((b) => b && b.kind === 'notice' && b.synthetic)) continue;
+    if (sentOn && !sentWithStorySwitch(r)) return null;
     const raw = String(r.text ?? '');
     const text = stripIntentLead(raw);
     if (text.trim() === '') return null;

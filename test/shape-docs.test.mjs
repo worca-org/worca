@@ -1187,6 +1187,15 @@ test('Refiner reads after Send: a paragraph after Refiner says one call before t
   assert.doesNotMatch(text, HOME_PATH);
 });
 
+// The switch counts as it was at Send.
+test('Refiner reads after Send: the paragraph says the switch counts as it was when the message was sent', () => {
+  const paragraph = smallParagraphs().find((p) => p.startsWith('**Refiner reads after Send.**'));
+  assert.ok(paragraph, 'a "**Refiner reads after Send.**" paragraph in the Small runs section');
+  assert.deepEqual(missing(flat(paragraph), [
+    'The switch counts as it was when the message was sent: a message sent with it off is never read, even if it is turned on before Start.',
+  ]), []);
+});
+
 // The Story drawn on the first step.
 test('Story on the card: a paragraph after Refiner reads after Send says the fold, its head and rows, Change, Remove and Fill in again, the 520px rule, the title and the once-only sentence', () => {
   const paragraphs = smallParagraphs();
