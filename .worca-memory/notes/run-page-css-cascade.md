@@ -2,7 +2,7 @@
 name: run-page-css-cascade
 description: Cascade traps for any stylesheet that restyles the run page's kept hooks (.rd-sheet, .rd-kv, the strip cells, .link-btn) — rules that silently lose to later par
 paths: ui/public/runs/run-overview.css, ui/public/runs/run-card.css, ui/public/shape/shape-it.css, ui/public/runs/tags-and-labels.css, ui/public/parts.json
-updated: 2026-11-30T19:47:19.265Z
+updated: 2026-11-30T20:07:42.275Z
 author: Denislav Prinov
 ---
 
@@ -57,9 +57,12 @@ in the tests and breaks only in a browser.
     (`position:relative`; the dd fills the cell), with `top:50%; translate:0 -50%`. It is capped by `max-width`, and the
     value keeps cap + 12px via `:has()`.
   - A control that is the `dd`'s OWN child (Group, the Sandbox link, the Worktree copy button or note) stays in flow on
-    one line. It needs `flex-wrap:nowrap`, `margin:-18px 0 0 auto`, `align-self:center` and `min-width:0`, plus
-    `overflow-wrap:break-word` on the dd: the dd's `anywhere` lets flex shrink a value inside a word. An absolute note
-    cannot grow its cell.
+    one line: `flex-wrap:nowrap`, `margin:-18px 0 0 auto`, `align-self:center`. NOT `min-width:0` on it (review of run
+    05, cycle 2, Chrome): with flex-shrink:1 it shares the squeeze with the value by width, so "Open" beside a 200px
+    value broke as "Ope / n", the canvas's nowrap "Choose a setup" wrapped at 965px, and an icon copy button fell to 2px.
+    Give such controls `flex-shrink:0; white-space:nowrap`, as the canvas does; only a control that ellipsises its own
+    label may shrink. `overflow-wrap:break-word` does not lower min-content: a bare unbreakable path then overflows
+    across cells. An absolute note cannot grow its cell.
   - Hairlines: a `--panel` ground, and per cell `outline:1px solid var(--line)` over the 1px gap. The audit's
     `bordered()` ignores outlines.
 - **`:first-child` ignores text nodes.** A quiet button right after a bare-text value IS the dd's first child, so
