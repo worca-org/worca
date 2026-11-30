@@ -259,10 +259,8 @@
    what runs now, and the way into Details. */
 .rd-sheet{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);box-shadow:none;
   padding:var(--pad-card);display:flex;flex-direction:column;gap:16px;}
-/* The card's two halves: the run's details (.rd-sheet-main), then the Overview's own parts (.rd-sheet-nav). One column
-   here; side by side on a wide pane (run-card.css). */
 .rd-sheet-main,.rd-sheet-nav{display:flex;flex-direction:column;gap:16px;min-width:0;}
-.rd-sheet-nav:not(:has(> .rd-facts:not(:empty), > .rd-live:not([hidden]), > .rd-nowlist:not(:empty), > .rd-result:not([hidden]):has(.rd-srow), > .hd-ov:not(:empty))){display:none;}
+.rd-sheet-nav:not(:has(> .rd-live:not([hidden]), > .rd-nowlist:not(:empty), > .rd-result:not([hidden]):has(.rd-srow), > .hd-ov:not(:empty))){display:none;}
 .rd-result:not(:has(.rd-srow)){display:none;}   /* the Local copy group, only while a checkout exists */
 .rd-sheet .rd-banners:has(> :not([hidden])){margin-top:0;}
 .rd-sheet .rd-banners:not(:has(> :not([hidden]))){display:none;}
@@ -291,11 +289,6 @@ button.rd-srow:hover{background:var(--hover-on-field);}
 .rd-result{display:flex;flex-direction:column;gap:16px;}
 .rd-result[hidden]{display:none;}
 .rd-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px;text-align:center;}
-.rd-facts:empty{display:none;}
-/* QA 8: the stat boxes follow the facts' own width (a phone, or a narrow pane beside a wide Runs list): two per row,
-   a third spanning, so "+2716 −571" stays inside its box. */
-.rd-facts{container:rd-facts / inline-size;}
-@container rd-facts (max-width:420px){.rd-stats{grid-template-columns:repeat(2,minmax(0,1fr));}.rd-stats[data-n="3"] > div:last-child{grid-column:1 / -1;}}
 .rd-stats > div{background:var(--field);border-radius:var(--r-ctrl);padding:var(--pad-tile) 8px;display:flex;flex-direction:column;gap:2px;min-width:0;}
 .rd-stats b{font:700 var(--fs-stat)/1.2 var(--sans);font-variant-numeric:tabular-nums;letter-spacing:-.01em;white-space:nowrap;overflow-wrap:normal;}
 /* D18: the counts inside a tile are the stat face too, never mono. */

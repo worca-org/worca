@@ -493,14 +493,11 @@ test('badges never truncate: no text-overflow on a badge class', () => {
   assert.deepEqual(bad, []);
 });
 
-// QA 8: narrow layouts follow their own container: the run page's stat boxes (.rd-facts), the group page's table
-// (.gpage-runs), and the facts block (.rd-kv, run 3 D8) in a narrow card.
-test('narrow layouts: stat boxes 2 per row, the facts block stacks label over value, group page rows put chip and cost under the title', () => {
-  assert.ok(ALL.some((r) => r.sel === '.rd-facts' && /container:rd-facts \/ inline-size/.test(r.body)), 'the facts are a container');
-  const facts = css.match(/@container rd-facts \(max-width:420px\)\{([^\n]*)\}/);
-  assert.ok(facts, 'the narrow stat boxes block exists');
-  assert.match(facts[1], /\.rd-stats\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\);\}/);
-  assert.match(facts[1], /\.rd-stats\[data-n="3"\] > div:last-child\{grid-column:1 \/ -1;\}/);
+// QA 8: narrow layouts follow their own container: the Progress card's numerals (the run card under 760px, run page
+// restyle run 06), the group page's table (.gpage-runs), and the facts block (.rd-kv, run 3 D8) in a narrow card.
+test('narrow layouts: the Progress numerals take the stat size, the facts block stacks label over value, group page rows put chip and cost under the title', () => {
+  assert.ok(ALL.some((r) => r.sel === '.rov-num-v' && r.media === '@container rd (max-width: 759.98px)'
+    && /(^|;)\s*font-size:var\(--fs-stat\)\s*(;|$)/.test(r.body)), 'the narrow numerals are --fs-stat');
   assert.ok(ALL.some((r) => r.sel === '.rd-kv' && /container:rd-kv \/ inline-size/.test(r.body)), 'the facts block is a container');
   const kv = css.match(/@container rd-kv \(max-width:420px\)\{([^\n]*)\}/);
   assert.ok(kv, 'the narrow facts block exists');
@@ -1412,9 +1409,7 @@ test('.effort-* rules: tokens --ink, --ink-2, --line-2, --panel only, 4px bars, 
 // ---- Stat tiles (R-arch-3): the shared builder's guide entry, and the feature card's narrow layout ------------------
 const TILES_MODULE = 'ui/public/stat-tiles.mjs';
 const TILES_HEADING = '### Stat tiles (checked)';
-const TILES_OWN = ['rd-stats', 'rd-stat-link', 'run-time', 'run-agent-time', 'fc-tile'];
-// The run page's ticking hooks: a guide row each, no tile rule of their own.
-const TILES_HOOKS = ['run-time', 'run-agent-time'];
+const TILES_OWN = ['rd-stats', 'rd-stat-link'];
 
 test('gallery: Stat tiles: stat-tiles.mjs has its guide entry', async () => {
   const missing = [];
@@ -1423,8 +1418,8 @@ test('gallery: Stat tiles: stat-tiles.mjs has its guide entry', async () => {
   const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
   if (at < 0) missing.push(`guide: the section "${TILES_HEADING}"`);
   else if (at < guide.indexOf('\n### Effort line (checked)\n')) missing.push('guide: the section comes after "Effort line (checked)"');
-  for (const file of [TILES_MODULE, 'test/ui-stat-tiles.test.mjs', 'test/stat-tiles-run-page-snapshot.test.mjs',
-    'test/ui-shape-overview-card.test.mjs', 'ui/public/app.js', 'ui/public/shape/overview-card.mjs']) {
+  for (const file of [TILES_MODULE, 'test/ui-stat-tiles.test.mjs', 'test/ui-shape-overview-card.test.mjs',
+    'ui/public/shape/overview-card.mjs']) {
     if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
   }
   if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
@@ -1432,25 +1427,21 @@ test('gallery: Stat tiles: stat-tiles.mjs has its guide entry', async () => {
     ['2 × 2', /2\s*(?:×|x|by)\s*2|two by two/i], ['the 520px card', /520/], ['no cost tile before there is a cost', /no cost tile/i]]) {
     if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
   }
-  // The classes the real builder emits: a ticking row with agent time, a folder changes tile and a linked files tile.
+  // The classes the real builder emits: a plain tile and a tile wrapped as a link (no page passes one since run 06).
   const emitted = new Set();
   try {
-    const { glanceTiles } = await import(`../${TILES_MODULE}`);
+    const { statTiles } = await import(`../${TILES_MODULE}`);
     const doc = new JSDOM('<!doctype html><body></body>').window.document;
-    const fmt = { duration: (ms) => `${ms}ms`, usd: (n) => `$${n}`, fileCounts: (d) => d.createElement('span') };
-    for (const opts of [{ activeMs: 1, agentMs: 2, ticking: true, cost: 1, changes: { added: 1 } }, { summary: { filesNew: 1 }, diffHref: '#d' }]) {
-      const row = glanceTiles(doc, opts, fmt);
-      for (const el of [row, ...row.querySelectorAll('*')]) {
-        if (el.closest('.fc-counts')) continue;   // the counts node is folder-changes.mjs's part
-        for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c && !/^is-[\w-]+$/.test(c)) emitted.add(c);
-      }
+    const row = statTiles(doc, [{ value: '3 of 5', label: 'runs done' }, { value: '2', label: 'files', href: '#d' }]);
+    for (const el of [row, ...row.querySelectorAll('*')]) {
+      for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c && !/^is-[\w-]+$/.test(c)) emitted.add(c);
     }
   } catch (e) { missing.push(`module: ${TILES_MODULE} does not paint (${e.message.split('\n')[0]})`); }
   for (const c of TILES_OWN) if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
   // .gpage-tiles is the feature card's host, drawn by group-page.mjs.
   for (const c of new Set([...TILES_OWN, ...emitted, 'gpage-tiles'])) {
     if (!new RegExp(`^\\|[^|\\n]*\\|\\s*\`\\.${c}\`\\s*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
-    if (!TILES_HOOKS.includes(c) && !ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
+    if (!ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
   }
   assert.deepEqual(missing, []);
 });

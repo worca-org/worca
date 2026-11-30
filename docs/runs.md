@@ -57,7 +57,7 @@ work is committed to its own `worca-cc/…` branch, ready for **Create PR**.
 
 Every finished run keeps its full record, with one tab for each part:
 
-- **Overview**: the review verdict and its findings, time and cost, and how many files changed.
+- **Overview**: the review verdict and its findings, time and cost, and, once the run is done, how many files changed.
 - **Task**: the task the run was started with.
 - **Diff**: every changed file with its +/− and patch. It takes line comments ([Diff comments](diff-comments.md)).
 - **Artifacts**: the plans, reviews and other files the steps wrote.
@@ -197,14 +197,14 @@ on Settings › General › **Alerts** for desktop notifications and a tab badge
 
 #### Run time and agent time
 
-A run's page shows its time in the **time** tile, ticking while the run works. This is the run clock: one second per
+A run's page shows its time as the **Time** numeral at the top of its Overview, ticking while the run works. This is the run clock: one second per
 real second, with parallel steps counted once. The clock stands still while the run waits for you (a question, an
 approval or a recovery prompt) and while it is paused, and it stops for good when the run ends. So a run that sat on
 **Waiting for you** overnight doesn't show the night.
 
-When steps ran side by side, a second tile, **agent time**, appears. It adds up every agent's own time, so it is larger
-than the run time. Hover it for "Total time of all agents, parallel work added up". A run with no parallel work shows
-only **time**. A run saved before Worca kept the clock shows its summed agent time as its time.
+When steps ran side by side, **agent time** adds up every agent's own time, so it is larger than the run time. Hover
+**Time** for it: "Agent time 3m 20s: total time of all agents, parallel work added up". A run with no parallel work
+has no such tooltip. A run saved before Worca kept the clock shows its summed agent time as its time.
 
 ### One-click pull requests
 

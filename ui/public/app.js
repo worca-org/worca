@@ -114,7 +114,6 @@ import { changesCounts, filesWord, renderCountsNode, applyBarModel, paintApplyBa
 import { runProgress, progressWidth } from '../../src/shared/run-progress.mjs';
 import { runElapsedMs, runHeadlineMs } from '../../src/shared/run-elapsed.mjs';
 import { runLine, lineSteps } from '../../src/shared/run-line.mjs';
-import { glanceTiles as glanceTilesOf } from './stat-tiles.mjs';
 import { claudeCheckedWhere } from '../../src/shared/claude-sign-in.mjs';
 import { renderEngineSetup, paintSetupDocsLink, setupTitle, setupStatusLine, setupCheckedLine } from './engine-setup.mjs';
 import { engineSetup } from '../../src/shared/engine-setup.mjs';
@@ -126,6 +125,7 @@ import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
 import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintStageBlocks, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
 import { paintRunStatus, paintStateLine, stageBarOf, syncActions, pauseResumeOwn, sliceHeadModel } from './run-status-card.mjs';
 import { paintRunLine, lineCache } from './run-line.mjs';
+import { paintRovHeadline, paintRovNums, progressNums, setNumeral } from './run-overview.mjs';
 import { buildGroupPage, paintGroupPage, runReceipts, groupPrList, showCard } from './group-page.mjs';
 import { overviewLeadOf } from './shape/overview-card.mjs';
 import { createStopLead } from './shape/stop-lead.mjs';
@@ -27951,7 +27951,7 @@ function paintHdGlance(screen, record, data) {
   paintRerunCarrier(screen.querySelector('.hd-rerun'), { id: st.id, title: record.title || st.title, status: record.status || st.status, live: runLiveHere(st.id) });
   syncFacts(glance.querySelector('.rd-kv'));
 
-  // Time · Cost · Changes, then the Cost tags row, as on the Running page in every state.
+  // The Progress numerals (Time · Cost · Changes once done), then the Cost tags cell, as on the Running page.
   paintHdFacts(screen, record, data);
 
   // The local copy's way out; the tabs are the tab bar's.
@@ -28629,29 +28629,47 @@ function hdDot() {
 }
 
 // Run tags on the finished run page (#718): chips plus "Edit tags" (or "Add tags"), or the open editor,
-// in the Cost tags row under the glance tiles and in Details › Overview. The editor stays in the head it was
+// in the facts block's Cost tags row and in Details › Overview. The editor stays in the head it was
 // opened from; the element itself survives a header repaint, so its uncommitted chips are kept.
 let hdTagEditor = null;   // { pipelineId, el, input, host }
-// The finished page's facts row (also repainted after a cost tag Save, and when the run's dimensions answer: D18).
+// The finished page's Progress numerals and Cost tags cell (also repainted after a cost tag Save, and when the run's
+// dimensions answer: D18).
 function paintHdFacts(screen, record, data) {
   const glance = screen && screen.querySelector('.hd-glance');
   if (!glance || !data || !data.state) return;
   const st = data.state;
-  const s = data.results && data.results.summary;
-  // A Folder run counts its copy's changes (P1), never a git summary.
-  const folder = hdWorkMode(record, data) === 'folder';
-  const fc = folder ? changesCounts(hdChangesOf(record, data) || { state: 'pending' }) : null;
-  // The run time is the saved elapsed clock (an old run: its summed time); the sum itself is agent time.
-  const activeMs = runHeadlineMs(st) ?? liveTotalMs(st.steps, 0);
   const tags = costTagsFact(st.tags, record && record.projectDir, () => { if (screen.isConnected) paintHdGlance(screen, record, data); }, record && record.target);
-  paintGlanceFacts(glance, { summary: folder ? null : (s || null), changes: fc, diffHref: `#${hdHash({ projectKey: record.projectKey, id: record.id }, 'details', 'diff')}`, activeMs, agentMs: st.totalActiveMs, cost: runCostKnown(st.runEngine, st.runEngines) !== 'none' ? (st.totalCostUsd || 0) : null,
-    costNote: glanceCostNote(st, costSummaryText(runCostBreakdown(st.steps, st.totalCostUsd), fmtUsd)),
-    // D16: a finished run always has the row, so "Add cost tags" stays reachable.
-    costTags: tags || { tags: [], missing: [] } });
+  paintHdCards(screen, record, data);
+  // D16: a finished run always has the row, so "Add cost tags" stays reachable.
+  paintCostTagsCell(screen, tags || { tags: [], missing: [] });
   // Only when the row was rebuilt (its control is gone): re-appending on every glance repaint would move an open
   // editor's input out of the DOM and back, dropping focus and the caret while someone types.
   const row = screen.querySelector('.rd-kv [data-fact="tags"] .rd-cost-row');
   if (row && !row.querySelector(':scope > .hd-tags')) paintHdTags(screen, record, data);
+}
+/** Run page restyle run 06 (C2): the saved page's Progress numerals, from the saved state (the page never re-reads its
+ *  detail). Time is the saved elapsed clock (an old run: its summed time), agent time its tooltip. Changes only once the
+ *  run finished its work (status done, D8): new and changed files, to the Diff tab; a Folder run counts its copy's
+ *  changes (P1, the History row's first), to the Changes tab. */
+function paintHdCards(screen, record, data) {
+  const st = data.state;
+  const rec = { projectKey: record.projectKey, id: record.id };
+  let changes = null;
+  if (st.status === 'done') {
+    if (hdWorkMode(record, data) === 'folder') {
+      const fc = changesCounts(hdChangesOf(record, data) || { state: 'pending' });
+      changes = fc ? { files: fc.total, href: `#${hdHash(rec, 'details', 'changes')}` } : null;
+    } else {
+      const s = data.results?.summary;
+      changes = s ? { files: (s.filesNew || 0) + (s.filesChanged || 0), href: `#${hdHash(rec, 'details', 'diff')}` } : null;
+    }
+  }
+  paintRovNums(screen.querySelector('.hd-glance .rov-lead'), progressNums({
+    activeMs: runHeadlineMs(st) ?? liveTotalMs(st.steps, 0), agentMs: st.totalActiveMs,
+    cost: runCostKnown(st.runEngine, st.runEngines) !== 'none' ? (st.totalCostUsd || 0) : null,
+    costNote: glanceCostNote(st, costSummaryText(runCostBreakdown(st.steps, st.totalCostUsd), fmtUsd)),
+    changes,
+  }, { duration: fmtDuration, usd: fmtUsd }));
 }
 function paintHdTags(screen, record, data) {
   // D16: the glance's control is the last item of the Cost tags row, on every screen that had the meta-line host.
@@ -31845,8 +31863,9 @@ function hdChecks(r) {
 }
 
 // One level (no separate glance): the run card is the Overview tab's body. Moves the screen's card (.rd-glance) into
-// `sec`, puts the Overview's short facts (`side`: the verdict, the run's state) in the card's right column and its long
-// lists (`below`: findings, checklists, skills, memory) under the card, full width. A screen without the card (the Chat run panel
+// `sec`, puts the Overview's short facts (`side`: the verdict, the run's state) at the end of the card's nav, above the
+// live graph (the card's last block, D21; the saved nav has none, so there they go last), and its long lists (`below`:
+// findings, checklists, skills, memory) under the card, full width. A screen without the card (the Chat run panel
 // takes it out) gets both alone. A rebuild swaps only the Overview's own parts: the card stays attached, so a field
 // being edited in it (Edit cost tags) keeps its focus.
 function adoptRunCard(sec, side, below) {
@@ -31856,7 +31875,7 @@ function adoptRunCard(sec, side, below) {
   const sheet = glance && glance.querySelector(':scope > .rd-sheet');
   if (!nav || !sheet) { sec.append(side, below); return; }
   for (const old of glance.querySelectorAll('.hd-ov')) old.remove();
-  nav.appendChild(side);
+  nav.insertBefore(side, nav.querySelector(':scope > .rd-live'));
   sheet.after(below);
   if (glance.parentNode !== sec) sec.appendChild(glance);
 }
@@ -32051,9 +32070,9 @@ function runTaskCard(prompt, chips) {
   card.appendChild(body);
   return card;
 }
-/** While a graph run goes: its workflow in the card's summary column, framed on the running step(s) (the `focus` host),
- *  the way into the Workflow tab. Gone once the run ends. In the Chat run panel it shows only while the panel is wide
- *  enough for the card's two columns (runs/run-card.css): the narrow panel has no room for it. */
+/** While a graph run goes: its workflow as the card's last block (run 06, D21), framed on the running step(s) (the
+ *  `focus` host), the way into the Workflow tab. Gone once the run ends. In the Chat run panel it shows only while the
+ *  panel is 960px wide (runs/run-card.css): the narrow panel has no room for it. */
 function paintRdLive(screen, r) {
   const panel = screen.querySelector('.rd-live');
   if (!panel) return;
@@ -33515,7 +33534,7 @@ function buildRdOverview(sec, ctx) {
   banner.className = 'rd-ov-state';
   // The Task card is built ONCE and never re-rendered: the prompt cannot change
   // mid-run, and rebuilding it would slam the "Show more" expander shut under the
-  // user on every arriving `state` frame. Time and cost are the run card's tiles; the Actions tab has the controls.
+  // user on every arriving `state` frame. Time and cost are the Progress card's numerals; the Actions tab has the controls.
   const skills = tagLevel(document.createElement('div'), 'advanced');   // the set skills it got (§6 board 9)
   skills.className = 'hd-ov-skills-host';
   const checklists = document.createElement('div');   // Perspective checklists (spec D7)
@@ -38630,9 +38649,9 @@ function openRunDetail(runId, { instant = false, host: where = 'page' } = {}) {
   screen.querySelector('.rd-back').addEventListener('click', () => backToRunsList());
   // Glance <-> Details are routes, so the browser's own back and forward walk them.
   const toDetails = (tab = '') => { rdGoDetails(tab); };
-  // While a question waits, the state line under the title and the card's status header are ways to it.
+  // While a question waits, the state line under the title is the way to it (the status block says no reason: run 06).
   const toQuestions = () => { if (screen.dataset.glance === 'ask') scrollToQuestions(screen); };
-  for (const link of screen.querySelectorAll('.rd-header > .run-state-line, .rd-now-top')) {
+  for (const link of screen.querySelectorAll('.rd-header > .run-state-line')) {
     link.addEventListener('click', toQuestions);
     link.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toQuestions(); }
@@ -39116,11 +39135,11 @@ function crpMountHost() { const els = crpEls(); return els ? els.host : null; }
 function crpBuiltHost() { return (crp.aside && crp.aside.querySelector('.crp-host')) || document.querySelector('[data-chat-panel] .crp-host'); }
 
 // The panel presentation of a run screen: Details only (no glance), with the panel's own Open full page
-// and Close at the end of its bar. The glance stays hidden, so the parts of it the panel needs move under
-// the Details header — the banners (a cost or error pause with its override, retained work, a stalled
-// graph), the facts row (Time · Cost · Changes) and, live, the waiting question, answerable from every tab.
-// Their painters find them through the screen (paintRdBanners / paintHdBanners, paintGlanceFacts,
-// paintRdQuestions). CSS dresses the rest (style.css "Chat P4: run panel").
+// and Close at the end of its bar. The parts of the card the panel needs on every tab move under the Details
+// header — the banners (a cost or error pause with its override, retained work, a stalled graph) and, live, the
+// waiting question, answerable from every tab; Time and Cost stay the Overview's Progress numerals, as on the page
+// (run 06, D7). Their painters find them through the screen (paintRdBanners / paintHdBanners, paintRdQuestions).
+// CSS dresses the rest (style.css "Chat P4: run panel").
 function presentRunScreenInPanel(screen) {
   screen.dataset.presentation = 'panel';
   const live = screen.classList.contains('rd');
@@ -39130,8 +39149,6 @@ function presentRunScreenInPanel(screen) {
     head.className = 'crp-head';
     const banners = screen.querySelector(live ? '.rd-banners' : '.hd-banners');
     if (banners) head.appendChild(banners);
-    const facts = screen.querySelector('.rd-facts');
-    if (facts) head.appendChild(facts);
     const ask = live ? screen.querySelector('.rd-questions') : null;
     if (ask) head.appendChild(ask);
     header.after(head);
@@ -39889,10 +39906,10 @@ function paintRdGlance(screen, r) {
   // Runs redesign slice 4 (D19): the one status block, the Group row and the model's actions. The run's own bar only:
   // the Group row says where the run sits, so no chain bar and no slice line (Known bug 9).
   const m = paintRdStatus(screen, live);
-  // Only while a question waits are the header's state line and the card's status header controls (see openRunDetail).
-  // A PR-driven Needs you has no question to jump to.
+  // Only while a question waits is the header's state line a control (see openRunDetail); the status block says no
+  // reason any more (run 06, D6), so it is none. A PR-driven Needs you has no question to jump to.
   const asking = m.state === 'needs-you' && !m.prNeeds;
-  for (const link of screen.querySelectorAll('.rd-header > .run-state-line, .rd-now-top')) {
+  for (const link of screen.querySelectorAll('.rd-header > .run-state-line')) {
     if (link.classList.contains('is-link') !== asking) {
       link.classList.toggle('is-link', asking);
       if (asking) {
@@ -39905,24 +39922,12 @@ function paintRdGlance(screen, r) {
       }
     }
     // A label replaces what a screen reader reads, so the header line's keeps its state; refreshed on every paint.
-    if (asking) link.setAttribute('aria-label', [link.matches('.run-state-line') && link.dataset.text, 'Go to the questions'].filter(Boolean).join('. '));
+    if (asking) link.setAttribute('aria-label', [link.dataset.text, 'Go to the questions'].filter(Boolean).join('. '));
   }
 
-  // Time · Cost · Changes. The time ticks (`run-time`, rdTickHosts) only while steps
-  // execute; a finished run's clock is final (the ticker reads the live ledger, which a
-  // reloaded finished run no longer has).
-  const summary = terminal ? (() => {
-    const d = live._rdData && live._rdData.data;
-    return (d && d.results && d.results.summary) || null;
-  })() : null;
-  const liveDiff = terminal ? null : rdDiffBadge(live);
-  paintGlanceFacts(glance, {
-    summary: folder ? null : summary, changes: terminal ? fc : null, diffHref: `#${rdHash(r.runId, 'details', 'diff')}`, liveFiles: liveDiff != null && liveDiff !== '' ? Number(liveDiff) : null,
-    activeMs: rdElapsedMs(r), agentMs: rdAgentMs(r), cost: runCostKnown(r.runEngine, r.runEngines) !== 'none' ? (r.totalCostUsd || 0) : null,
-    costNote: glanceCostNote(r, costSummaryText(runCostBreakdown(r.steps, r.totalCostUsd), fmtUsd)),
-    ticking: (r.status === 'running' || r.status === 'starting') && r.pendingQuestion == null,
-    costTags: costTagsFact(r.tags, r.projectDir, () => rdRepaintOpenGlance(r.pipelineId), r.workspaceId ? 'workspace' : 'project'),
-  });
+  // The facts block's Cost tags cell, then the Progress card's numerals (run page restyle run 06).
+  paintCostTagsCell(screen, costTagsFact(r.tags, r.projectDir, () => rdRepaintOpenGlance(r.pipelineId), r.workspaceId ? 'workspace' : 'project'));
+  paintRdCards(screen, live);
   const rdFm = rdFolderMembers(live);   // P5: a workspace run applies per member (its Changes tab)
   paintFolderBars(screen, { pipelineId: live.pipelineId, status: live.status, changes: live.kind === 'workspace-run' ? null : fchanges });
   paintMemberBars(screen, { pipelineId: live.pipelineId, status: live.status, members: rdFm });
@@ -40057,10 +40062,6 @@ function watchPageTitle(screen, kind) {
   pageTitleWatch[kind] = io;
 }
 
-// The run's facts, each once and each labelled: Time · Cost · Changes. `ticking` hands
-// the time to the 1 s ticker (`.run-time`, rdTickHosts) while the run executes; a live
-// run knows only how many files its worktree changed (`liveFiles`), a finished one the
-// line counts too (`summary`).
 // s2 (D11): the run target's dimensions, fetched once per project dir for the page session.
 const runTagDimsCache = new Map();   // projectDir → dims[] once answered, else { waiting: Set of repaint callbacks }
 function runRequiredKeys(projectDir, onLoad) {
@@ -40085,7 +40086,6 @@ const costTagsFact = (tags, projectDir, onLoad, target = 'project') => {
   return (tags || []).length || missing.length ? { tags: tags || [], missing } : null;
 };
 
-function glanceTiles(opts) { return glanceTilesOf(document, opts, { duration: fmtDuration, usd: fmtUsd, fileCounts: hdFileCountsNode }); }
 // The run's cost tags in the facts block's Cost tags row (D15, run 3 D8; its dt is the label). The chips, then a dashed
 // slot per missing required key; on a finished run paintHdTags appends its Add / Edit control last (D16).
 function costTagsRow(doc, { tags, missing }) {
@@ -40095,34 +40095,44 @@ function costTagsRow(doc, { tags, missing }) {
   return row;
 }
 
-// The facts row at the top of the sheet, in every state. Replaced only when its text
-// changes (the ticker rewrites the time in place between frames).
-function paintGlanceFacts(glance, opts) {
-  // Through the screen, not the glance: in the Chat run panel the facts row sits under the Details header.
-  const screen = glance && (glance.closest('.rd, .hd') || glance);
-  const host = screen && screen.querySelector('.rd-facts');
-  if (!host) return;
-  // Run 3 (D8): the tiles stay in .rd-facts; the Cost tags row is the facts block's last row.
-  const tagsHost = screen.querySelector('.rd-kv [data-fact="tags"] > .rd-kv-v');
-  const tiles = glanceTiles(opts);
-  const row = opts.costTags ? costTagsRow(document, opts.costTags) : null;
-  const tagSig = row ? `+${row.textContent}` : '';   // an empty row (a finished run's "Add") is still a row
-  const sig = `${opts.ticking ? 't' : ''}|${tiles ? tiles.textContent : ''}|${tagSig}`;
-  const rest = `${sigRest(tiles)}|${tagSig}`;
-  if (host.dataset.sig === sig || (opts.ticking && host.dataset.sig && host.dataset.sig.startsWith('t|') && host.dataset.rest === rest)) return;
-  host.dataset.sig = sig;
-  host.dataset.rest = rest;
-  host.replaceChildren(...[tiles].filter(Boolean));
-  if (tagsHost && tagsHost.dataset.sig !== tagSig) {
-    tagsHost.dataset.sig = tagSig;
-    tagsHost.replaceChildren(...[row].filter(Boolean));
+// The facts block's Cost tags cell (run 3 D8: the facts block's last row), on both run screens. Replaced only when its
+// text changes, so an open editor (paintHdTags) and its control survive a repaint; the rows are synced on every call
+// (I17). `screen`: the run screen (in the Chat run panel the card is the Overview section's, still inside it).
+function paintCostTagsCell(screen, costTags) {
+  if (!screen) return;
+  const cell = screen.querySelector('.rd-kv [data-fact="tags"] > .rd-kv-v');
+  const row = costTags ? costTagsRow(document, costTags) : null;
+  const sig = row ? `+${row.textContent}` : '';   // an empty row (a finished run's "Add") is still a row
+  if (cell && cell.dataset.sig !== sig) {
+    cell.dataset.sig = sig;
+    cell.replaceChildren(...[row].filter(Boolean));
   }
   syncFacts(screen.querySelector('.rd-kv'));
 }
-// Everything but the ticking texts (the time, the first tile, and agent time): a ticking row need not
-// be rebuilt for them. Agent time keeps its PRESENCE, so the tile appearing or going still rebuilds.
-function sigRest(tiles) {
-  return tiles ? [...tiles.children].slice(1).map((t) => (t.querySelector('.run-agent-time') ? 'agent time' : t.textContent)).join('|') : '';
+
+/** Run page restyle run 06 (C2): the live screen's Progress numerals. `r` is the live run; an ended one reads its saved
+ *  facts (rdGlanceRun). Time ticks (`.rov-time`, timerTick) only while steps execute; agent time is its tooltip. Changes
+ *  only once the run finished its work (status done, D8): new and changed files, to the Diff tab (a Folder run's copy, to
+ *  its Changes tab); a live run shows no file count (the Diff tab's badge has it). */
+function paintRdCards(screen, r) {
+  const g = RD_TERMINAL.includes(r.status) ? rdGlanceRun(r) : r;
+  let changes = null;
+  if (r.status === 'done') {
+    if (isFolderRun(r)) {
+      const fc = changesCounts(rdFolderChanges(r) || { state: 'pending' });
+      changes = fc ? { files: fc.total, href: `#${rdHash(r.runId, 'details', 'changes')}` } : null;
+    } else {
+      const s = r._rdData?.data?.results?.summary;
+      changes = s ? { files: (s.filesNew || 0) + (s.filesChanged || 0), href: `#${rdHash(r.runId, 'details', 'diff')}` } : null;
+    }
+  }
+  paintRovNums(screen.querySelector('.rov-lead'), progressNums({
+    activeMs: rdElapsedMs(g), agentMs: rdAgentMs(g),
+    cost: runCostKnown(g.runEngine, g.runEngines) !== 'none' ? (g.totalCostUsd || 0) : null,
+    costNote: glanceCostNote(g, costSummaryText(runCostBreakdown(g.steps, g.totalCostUsd), fmtUsd)),
+    ticking: (g.status === 'running' || g.status === 'starting') && g.pendingQuestion == null,
+    changes,
+  }, { duration: fmtDuration, usd: fmtUsd }));
 }
 
 // The finished headline's PR input (glanceCopy): the PR's own state, or what is known.
@@ -40379,20 +40389,20 @@ function runLineFor(f, head) {
 }
 
 /** Slice 3: the card's status line, head buttons and route. `h`: the page's calls (headHandlers). The header's state
- *  line and the card's status block are painted from one model: the line says the state and step, the card the rest.
- *  Run page restyle (C17): the one-line status bar leads the card from its slot, in place of the status block's stage
- *  bar, which stays there hidden. A line with no steps (a v1 manifest, no stepper yet, an Auto run choosing its
- *  workflow) keeps the old bar and the state line as they were (R1). */
+ *  line and the card's status block are painted from one model: the line says the state, the step and the reason (run
+ *  06, D6), the block its role rows. Run page restyle (C17): the one-line status bar is the Progress card's (.rov-line),
+ *  in place of the status block's stage bar, which stays there hidden. A line with no steps (a v1 manifest, no stepper
+ *  yet, an Auto run choosing its workflow) keeps the old bar and the state line's step as they were (R1). */
 function paintRunHead(screen, f, h) {
   const head = headModel(f);
   const runLineNow = runLineFor(f, head);
   const legacy = !runLineNow || !runLineNow.steps.length;
   const block = screen.querySelector('.rd-sheet .run-status');
   const m = sliceHeadModel(head.status ? { ...f.m, ...head.status, lineSaysState: false } : f.m, f.sliceStatus);
-  // Issue 1692: a finished run whose card has a route says its reason in the state line; the card keeps no head row.
   const route = routeModel(f);
-  const inLine = !!route && head.key !== 'live';
-  paintRunStatus(block, m, { lead: false, rest: !inLine });
+  // Run page restyle run 06 (D6): the Progress card says the state once, in its headline; the block keeps its role rows
+  // and the legacy bar (R1), so the header's state line says the reason (the cost limit, the questions, the failed step).
+  paintRunStatus(block, m, { lead: false, rest: false });
   // paintRunStatus writes the old bar's hidden on every call: the line hides it again where it shows.
   const oldBar = legacy ? null : block?.querySelector(':scope > .run-status-bar');
   const hid = !!oldBar && !oldBar.hidden;
@@ -40404,9 +40414,14 @@ function paintRunHead(screen, f, h) {
   // `screen` is the saved page's glance: the header is the run screen's.
   const line = screen.closest('.rd, .hd')?.querySelector('.run-state-line');
   // C18: beside the line the state line names the step where it named the stage (the bubble's, '' with none).
-  paintStateLine(line, m, { stageBar: stageBarOf(m), rest: inLine,
+  paintStateLine(line, m, { stageBar: stageBarOf(m), rest: true,
     ...(legacy ? {} : { where: runLineNow.at ? runLineNow.at.label : '' }) });
-  paintRunLine(screen.querySelector('.rd-sheet-main > .rl-slot'), legacy ? null : runLineNow);
+  // Run page restyle (plan 2, C2): the line is the Progress card's (on the saved page `screen` is the glance).
+  paintRunLine(screen.querySelector('.rov-lead > .rov-line'), legacy ? null : runLineNow);
+  // Its headline: the line's words, or the page model's word for a line with no steps (its own would read "Starting"
+  // for the whole run, while R1 keeps the progress in the old bar).
+  paintRovHeadline(screen.querySelector('.rov-lead'), { state: f.m.state, tone: legacy ? '' : runLineNow.tone,
+    headline: legacy ? { title: f.m.word, sub: '', href: '' } : runLineNow.headline });
   const slot = screen.querySelector('.rd-head-acts .rd-pr-slot');
   const c = head.cta;
   if (!c) paintPrCta(slot, { state: 'none' });
@@ -41077,8 +41092,8 @@ function paintRdHead(screen, r, m = rdModel(r)) {
   } }));
 }
 
-// Every tab (Activity) always (the card head carries the pull request, paintRdHead; the facts row above carries
-// Time · Cost · Changes in every state).
+// Every tab (Activity) always (the card head carries the pull request, paintRdHead; the Progress card carries Time and
+// Cost in every state, and Changes once the run is done).
 // Numbers come from results.json. Rebuilt only when its content changes (a replaced row
 // loses :hover).
 function paintRdResult(screen, r) {
@@ -42195,9 +42210,9 @@ const gsRunPageHops = (first) => {
   const on = (sel) => [`#run-detail .rd ${sel}`, ...card];
   const asking = !!document.querySelector('#run-detail .rd .rd-questions:not([hidden])');
   return [
-    { id: 'card', info: true, target: ['#run-detail .rd .rd-header .run-state-line', ...on('.rd-glance .rd-now-top')], text: first },
-    { id: 'facts', info: true, target: on('.rd-glance .rd-facts'),
-      text: 'Time, cost and the files it has changed so far, kept current while it works.' },
+    { id: 'card', info: true, target: ['#run-detail .rd .rd-header .run-state-line', ...on('.rd-glance .rov-lead')], text: first },
+    { id: 'facts', info: true, target: on('.rd-glance .rov-nums'),
+      text: 'Time and cost so far, kept current while it works.' },
     asking ? { id: 'ask', info: true, target: on('.rd-questions .rd-ask-head'),
       text: 'A question from the run lands here, above its tabs. Answer, then Submit, and it carries on. The status line leads here too.' } : null,
     { id: 'rows', info: true, nextLabel: 'Done', target: on('.rd-tabs'),
@@ -43670,13 +43685,12 @@ function timerTick() {
     if (!hosts.length) continue;
     const now = Date.now();
     const elapsed = fmtDuration(rdElapsedMs(r, now));
-    const agent = fmtDuration(rdAgentMs(r, now));
     const durs = durByNode(r.steps, now, true);
     for (const host of hosts) {
-      // querySelectorAll, not querySelector: the detail screen carries the header
-      // elapsed AND the Overview ELAPSED stat card, both tagged `.run-time`.
+      // The header's elapsed (`.run-time`).
       for (const timeEl of host.querySelectorAll('.run-time')) timeEl.textContent = elapsed;
-      for (const timeEl of host.querySelectorAll('.run-agent-time')) timeEl.textContent = agent;
+      // Run 06: the Progress card's Time numeral (paintRovNums tags it while it ticks), as number and unit spans.
+      for (const el of host.querySelectorAll('.rov-time')) setNumeral(el, elapsed || '0s');
       // The glance's step times (its status line and Now rows), each from when it started: an epoch number (the
       // harness's runningSince) or an ISO time (startedAt). The Actions tab's elapsed time ticks on its own.
       for (const el of host.querySelectorAll('[data-since]:not(.act-elapsed)')) {

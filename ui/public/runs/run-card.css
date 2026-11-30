@@ -8,14 +8,6 @@
 .rd-glance{display:flex;flex-direction:column;gap:22px;}
 /* The Details header names the run on every tab. */
 .rd-glance > .rd-now{display:none;}
-/* Wide: the card splits 70:30, the run's details left and its summary right (time, cost and changes, the verdict, the
-   worktree, the local copy), centred beside them. A shaped run waiting on the person keeps one column (D30: its card hides). */
-@container rd (min-width: 960px){
-  .rd-glance:not([data-shaper-wait]) > .rd-sheet:has(> .rd-sheet-nav > :is(.rd-facts:not(:empty),.rd-live:not([hidden]),.rd-nowlist:not(:empty),.rd-result:not([hidden]):has(.rd-srow),.hd-ov:not(:empty))){
-    display:grid;grid-template-columns:minmax(0,7fr) minmax(0,3fr);column-gap:28px;align-items:center;}
-  /* The divider runs the details' full height. */
-  .rd-glance:not([data-shaper-wait]) > .rd-sheet > .rd-sheet-main{align-self:stretch;border-right:1px solid var(--line);padding-right:28px;}
-}
 /* The card's head carries the status, the pull request buttons (Publish branch beside them) and where the work is, so
    the Details header keeps only what the card lacks: the title and the run's controls, base conflicts, per-repo pull
    requests, Sync. */
@@ -59,7 +51,7 @@
 .rd-live{cursor:pointer;border-radius:var(--r-card);animation:rd-live-in .36s ease both;}
 @keyframes rd-live-in{from{opacity:0;transform:translateY(6px);}}
 .rd-live[hidden]{display:none;}
-/* The Chat run panel shows it only once the panel is wide enough for the card's two columns. */
+/* The Chat run panel shows it only once the panel is 960px wide: a narrower panel has no room for the graph. */
 @container rd (max-width: 959.98px){ .rd[data-presentation="panel"] .rd-live{display:none;} }
 .rd-live:focus-visible{outline:2px solid var(--ink);outline-offset:4px;}
 .rd-live-clip{overflow:hidden;}

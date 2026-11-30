@@ -7,9 +7,11 @@ them into the next page and empties this file.
 
 **A run's page now shows its progress as one line with a stop for each step of its workflow.**
 
-The line leads the run card on the Overview, on a live run and a finished one, and in the Chat run panel too. A bubble sits on the step the run is on. A step that fans out shows its tasks as cells in the bubble, a step that runs again shows its round, and when a review sends work back an arrow draws the way back while the review waits under the line. A finished run fills the line, green once its pull request is open and violet once it is merged. Point at a step to read its name and state; a screen reader reads the steps as a list.
+The line sits in the Progress card that now leads the Overview, on a live run and a finished one, and in the Chat run panel too. A bubble sits on the step the run is on. A step that fans out shows its tasks as cells in the bubble, a step that runs again shows its round, and when a review sends work back an arrow draws the way back while the review waits under the line. A finished run fills the line, green once its pull request is open and violet once it is merged. Point at a step to read its name and state; a screen reader reads the steps as a list.
 
 The state line under the run's title now names the step where it named the stage: "Paused · Implementation", not "Paused · Build". The Runs list, the chat run card and the group page keep the four-stage bar. A run saved before workflows had steps, and an Auto run while it chooses its workflow, keep the old progress bar on their page too.
+
+The Progress card says where the run is in a large headline, with its time and cost as large numbers beside it (and, once the run is done, how many files it changed, a link to its Diff). Agent time is the time's tooltip. The time, cost and changes tiles are gone, and the rest of the card follows in one column, the live workflow last. The reason a run waits or stopped ("cost limit") is said in the state line under the title.
 
 On a live run, the times of the steps running side by side under the line count up again, every second, as the run's time does. A saved run's Agents tab now names the model each step ran, as the live one does.
 
@@ -21,6 +23,7 @@ Pull requests (add each number when it opens):
 
 - Run page restyle 04 of 13: the line on the run pages
 - Run page restyle 05 of 13: Overview foundations
+- Run page restyle 06 of 13: the Progress card
 
 ## Chat moments
 

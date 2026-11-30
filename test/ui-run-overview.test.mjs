@@ -958,7 +958,6 @@ test('paintRovResult: title Result; the verdict is a div with the product chip, 
 // ui/public/runs/run-overview.css read as rules (test/helpers/css-rules.mjs: comments blanked, an @container head is the
 // rule's `media`). jsdom lays nothing out, so each row pins, by rule body, a declaration a headless Chrome probe of the
 // assembled sheet showed the layout needs (review M1-M3, m7, m8 of run 05).
-const WIDE = '@container rd (min-width: 960px)';
 const NARROW = '@container rd (max-width: 759.98px)';
 async function overviewSheet() {
   const { readFileSync } = await import('node:fs');
@@ -974,16 +973,6 @@ async function overviewSheet() {
   };
   return { rules, props, rule };
 }
-
-test('the stylesheet: the wide one-column override stretches its cards (M1)', async () => {
-  const { rules, props } = await overviewSheet();
-  // run-card.css's 7:3 split sets align-items:center; a flex column of centred cards sizes each to its content, and the
-  // strip (an inline-size container) to nothing.
-  const col = rules.filter((r) => r.media === WIDE && r.sel.startsWith('.rd-glance:not([data-shaper-wait]) > .rd-sheet.rov:has('));
-  assert.equal(col.length, 1);
-  assert.equal(props(col[0]).display, 'flex');
-  assert.equal(props(col[0])['align-items'], 'stretch');
-});
 
 test('the stylesheet: the strip ground is --panel and each cell draws its hairlines (M3)', async () => {
   const { rule } = await overviewSheet();

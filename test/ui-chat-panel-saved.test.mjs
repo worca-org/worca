@@ -41,7 +41,7 @@ test('a saved run in the panel holds the run status line, with its bubble', asyn
   const cut = at(pipeline(), 'x:n_implementer:1:p1t3', { row: 'paused', status: 'paused', active: [] });
   const ctx = await bootSaved({ rows: [{ ...ROW, status: 'paused' }], detail: { ...DETAIL, state: { ...DETAIL.state, ...cut } } });
   const screen = await openPanel(ctx, ROW.id, 8);
-  const line = screen.querySelector('.hd-sec[data-sec="overview"] > .hd-glance .rd-sheet-main > .rl-slot > .rl');
+  const line = screen.querySelector('.hd-sec[data-sec="overview"] > .hd-glance .rov-lead > .rov-line > .rl');
   assert.ok(line, 'the saved card in the panel\'s Overview holds the line');
   assert.equal(line.parentElement.hidden, false);
   assert.equal(line.querySelector('.rl-pill.is-cur .rl-nm').textContent, 'Implementation');

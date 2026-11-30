@@ -1,5 +1,5 @@
-// worca Chat P4: how the panel dresses the run screens. The banners, the facts row (Time · Cost · Changes)
-// and the waiting question move under the Details header; the question is answerable (and focused by a Q&A
+// worca Chat P4: how the panel dresses the run screens. The banners and the waiting question move under the Details
+// header (Time and Cost are the Overview's Progress numerals, as on the page: run page restyle run 06, D7); the question is answerable (and focused by a Q&A
 // route) there; a gate pip in the Workflow tab keeps the panel; dots only in the Workflow tab's graph well
 // (U8); the style.css section sizes, sheets, pins, keeps the bar on one row and draws no edge lines.
 import { test } from 'node:test';
@@ -9,7 +9,7 @@ import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { moment } from './helpers/run-line-fixtures.mjs';
 
 
-test('the facts row sits under the Details header; the rest of the run card is the Overview tab', async () => {
+test('the Time numeral is in the Overview section, as on the page; the panel head follows the Details header', async () => {
   const ctx = await bootChat();
   hello(ctx, [liveRun()]);
   await ctx.settle();
@@ -17,12 +17,12 @@ test('the facts row sits under the Details header; the rest of the run card is t
   const head = screen.querySelector('.rd-details > .crp-head');
   assert.ok(head, 'the panel head follows the Details header');
   assert.equal(head.previousElementSibling, screen.querySelector('.rd-header'));
-  const facts = head.querySelector('.rd-facts');
-  assert.ok(facts, 'the facts row moved out of the glance');
-  assert.ok([...facts.querySelectorAll('.rd-stats > div > span')].some((s) => s.textContent === 'time'), 'Time is painted there');
   assert.ok(screen.querySelector('.rd-sec[data-sec="overview"] > .rd-glance'), 'the card is the Overview tab\'s body (one level)');
-  assert.equal(screen.querySelector('.rd-glance .rd-facts'), null, 'its facts row is the head\'s');
-  assert.equal(screen.querySelectorAll('.rd-facts').length, 1);
+  const time = screen.querySelector('.rd-sec[data-sec="overview"] > .rd-glance .rov-lead .rov-nums > .rov-num[data-num="time"]');
+  assert.ok(time, 'Time is the Progress card\'s numeral (D7)');
+  assert.equal(time.querySelector('dt').textContent, 'Time');
+  assert.ok(time.querySelector('dd.rov-num-v').dataset.text, 'painted');
+  assert.equal(screen.querySelector('.rd-facts'), null, 'no tile row (run 06)');
   assert.equal(screen.querySelector('.rd-bar .rd-stop').title, 'Stop', 'the icon-only Stop keeps its word as a tooltip');
 });
 
@@ -33,7 +33,7 @@ test("the panel's Overview holds the run status line, with its bubble", async ()
   ctx.dispatch({ type: 'state', runId: 'r1', id: 'p1', ...moment(3) });
   await ctx.settle();
   const screen = await openPanel(ctx, 'r1');
-  const line = screen.querySelector('.rd-sec[data-sec="overview"] > .rd-glance .rd-sheet-main > .rl-slot > .rl');
+  const line = screen.querySelector('.rd-sec[data-sec="overview"] > .rd-glance .rov-lead > .rov-line > .rl');
   assert.ok(line, 'the line moved with the run card into the panel\'s Overview');
   assert.equal(line.parentElement.hidden, false);
   assert.equal(line.querySelector('.rl-pill.is-cur .rl-nm').textContent, 'Implementation');
@@ -59,14 +59,17 @@ test('a waiting question shows in the panel head and is answered from there', as
   assert.deepEqual(ctx.box.answers[0].payload, { decision: 'continue' });
 });
 
-test('the saved screen gets the facts row in its head too', async () => {
+test('the saved screen\'s numerals are in its Overview section too, not the panel head', async () => {
   const ctx = await bootChat({ rows: [ROW] });
   hello(ctx, []);
   await ctx.settle(6);
   const screen = await openPanel(ctx, ROW.id, 8);
   const head = screen.querySelector('.hd-details > .crp-head');
-  assert.ok(head && head.querySelector('.rd-facts'));
+  assert.ok(head, 'the panel head follows the Details header');
   assert.equal(head.querySelector('.rd-questions'), null);
+  assert.equal(head.querySelector('.rov-nums'), null, 'no numerals in the panel head');
+  assert.equal(screen.querySelector('.rd-facts'), null, 'no tile row (run 06)');
+  assert.ok(screen.querySelector('.hd-sec[data-sec="overview"] > .hd-glance .rov-lead .rov-nums'), 'the Progress numerals (D7)');
 });
 
 test('U8: the only graph wells (dotted) are in the Workflow tab or the hidden glance', async () => {
@@ -166,14 +169,17 @@ test('a gate pip clicked in the panel Workflow tab keeps the panel on Details an
   assert.equal(ctx.window.location.hash, '#chat/new/run/r1/workflow');
 });
 
-test("the saved screen's facts row in the panel head is painted (Time · Cost · Changes), not left empty", async () => {
+test("the saved screen's numerals in the panel's Overview are painted (Time · Cost), not left empty", async () => {
   const ctx = await bootChat({ rows: [ROW] });
   hello(ctx, []);
   await ctx.settle(6);
   const screen = await openPanel(ctx, ROW.id, 8);
-  const facts = screen.querySelector('.hd-details > .crp-head .rd-facts');
-  assert.ok(facts, 'precondition: the row moved to the head');
-  assert.ok(facts.children.length > 0 && facts.textContent.trim() !== '', 'its tiles are painted');
+  const nums = screen.querySelector('.hd-sec[data-sec="overview"] > .hd-glance .rov-lead .rov-nums');
+  assert.ok(nums, 'precondition: the Progress card is in the Overview section');
+  assert.equal(nums.hidden, false, 'shown');
+  const values = [...nums.querySelectorAll(':scope > .rov-num')].map((n) => [n.dataset.num, n.querySelector('dd.rov-num-v').dataset.text]);
+  assert.deepEqual(values.map(([id]) => id).slice(0, 2), ['time', 'cost']);
+  assert.ok(values.every(([, v]) => v), 'every value is painted');
 });
 
 test('a routed tab under a waiting question scrolls the Details pane to the tab row (Expand → Workflow shows the graph, not the question)', async () => {

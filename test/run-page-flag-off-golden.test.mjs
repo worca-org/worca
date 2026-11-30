@@ -42,6 +42,9 @@ useTempHome(after, 'worca-run-page-golden-');
 const CANON_RULES = {
   // `data-sig` values are paint signatures, not DOM shape.
   sig: [/ data-sig="[^"]*"/g, ' data-sig=""'],
+  // The Progress card's numerals (run page restyle run 06) split a value into number and unit spans, which the
+  // duration rule cannot see: a live twin's Time differs when a minute turns between boots. Their data-text stays.
+  numeral: [/(<dd class="rov-num-v[^"]*"[^>]*>)[\s\S]*?<\/dd>/g, '$1</dd>'],
   // Durations and clocks are wall-clock (an elapsed live run).
   duration: [/\d+(\.\d+)?\s?(ms|s|m|h|d)\b/g, 'T'],
   clock: [/\d{1,2}:\d{2}(:\d{2})?/g, 'T'],

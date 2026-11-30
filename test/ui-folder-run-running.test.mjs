@@ -88,8 +88,10 @@ test('a finished folder run before its saved row lands: Ready · 14 files change
   assert.equal(ctx.window.document.querySelectorAll('#run-detail .rd-route .rd-route-row').length, 2);
   assert.doesNotMatch($(ctx, '.rd-sheet').textContent, /worktree/i);
   assert.equal($(ctx, '.rd-pr-slot').hidden, true);
-  const tile = [...ctx.window.document.querySelectorAll('#run-detail .rd-facts .rd-stats > div')].find((t) => t.lastElementChild.textContent === 'files changed');
-  assert.equal(tile.querySelector('b').textContent, '+9 ~4 −1');
+  // Run 06: Changes is the Progress card's numeral, to the Changes tab.
+  const changes = $(ctx, '.rov-lead .rov-num[data-num="changes"] > dd > a.rov-num-link');
+  assert.equal(changes.dataset.text, '14 files');
+  assert.equal(changes.getAttribute('href'), '#running/r1/details/changes');
   // One level: the card lists no tab-opening rows; the Changes tab's badge carries the count.
   assert.equal(ctx.window.document.querySelector('#run-detail .rd-result .rd-srow[data-rd-tab]'), null, 'no tab rows on the card');
   assert.equal($(ctx, '.rd-tab[data-sec="changes"] .rd-tab-badge').textContent, '14');

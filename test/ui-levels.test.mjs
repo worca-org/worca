@@ -270,12 +270,12 @@ test('blocking prompts are never under a gated ancestor in the shell', () => {
   }
 });
 
-test('the run status line shows at every level on both run screens (its slot is ungated)', () => {
+test('the run status line shows at every level on both run screens (its host is ungated)', () => {
   const doc = shell();
   for (const sel of ['#run-detail-tpl', '#hist-detail-tpl']) {
-    const slot = doc.querySelector(sel).content.querySelector('.rd-sheet-main > .rl-slot');
-    assert.ok(slot, `${sel}: the card's line slot`);
-    assert.equal(slot.hasAttribute('data-min-level'), false, `${sel}: the slot carries no data-min-level`);
+    const slot = doc.querySelector(sel).content.querySelector('.rov-lead > .rov-line');
+    assert.ok(slot, `${sel}: the Progress card's line host`);
+    assert.equal(slot.hasAttribute('data-min-level'), false, `${sel}: the host carries no data-min-level`);
     assert.equal(minLevelFor(slot), 'simple', `${sel}: no gated ancestor`);
   }
 });

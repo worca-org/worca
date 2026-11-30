@@ -1,6 +1,6 @@
 // test/ui-run-line-page.test.mjs — run page restyle, run 04 (plan 1 slice 5): the one-line status bar on both run
 // screens. The live screen (`#running/<id>`, `.rd`) and the saved one (`#history/<key>/<id>`, `.hd`) paint the line
-// from paintRunHead into `.rd-sheet-main > .rl-slot`; the old stage bar stays in the status block, hidden there while
+// from paintRunHead into the Progress card's `.rov-lead > .rov-line`; the old stage bar stays in the status block, hidden there while
 // the line has steps (R1), and the exec line keeps its row (R2). One app for the whole file: the line cache lives as
 // long, so every saved case has its own pipeline id and every live case `app.uid('p')`.
 // jsdom has no ResizeObserver and no layout: the bar's width is 0. Cases read classes, attributes, counts and text.
@@ -22,8 +22,8 @@ before(() => { app.window.addEventListener('error', (e) => { errors.push(e.messa
 const noErrors = () => assert.deepEqual(errors.splice(0), []);
 
 const PROJECT = '/tmp/p';
-/** The card's line host: the one slot at the top of the run card's left column. */
-const lineHost = (screen) => screen.querySelector('.rd-sheet-main > .rl-slot');
+/** The card's line host: the Progress card's `.rov-line`, under its head row. */
+const lineHost = (screen) => screen.querySelector('.rov-lead > .rov-line');
 const failedCut = (over = {}) => at(pipeline(), 'x:n_implementer:1:p1t2', { row: 'error', status: 'error', active: [], ...over });
 
 /** A live screen: no History row (a finished run would hand off to the saved screen), `runData` the saved states. */
@@ -79,11 +79,11 @@ test('rdGlanceRun: the copy takes the saved facts and no decor cache', async () 
 // ── the live screen ─────────────────────────────────────────────────────────────────────────────────────────────────
 const liveScreen = () => app.document.querySelector('#run-detail');
 const savedScreen = () => app.document.querySelector('#hist-detail');
-const bubbleName = (screen) => screen.querySelector('.rl-slot .rl-pill.is-cur .rl-nm')?.textContent ?? null;
-const bubbles = (screen) => screen.querySelectorAll('.rl-slot .rl-pill.is-cur').length;
-const toneOf = (screen) => screen.querySelector('.rl-slot .rl[data-tone]')?.dataset.tone ?? null;
-const cells = (screen) => screen.querySelectorAll('.rl-slot .rl-pill.is-cur .rl-cell').length;
-const stepTexts = (screen) => [...screen.querySelectorAll('.rl-slot .rl-steps li')].map((li) => li.textContent);
+const bubbleName = (screen) => screen.querySelector('.rov-lead > .rov-line .rl-pill.is-cur .rl-nm')?.textContent ?? null;
+const bubbles = (screen) => screen.querySelectorAll('.rov-lead > .rov-line .rl-pill.is-cur').length;
+const toneOf = (screen) => screen.querySelector('.rov-lead > .rov-line .rl[data-tone]')?.dataset.tone ?? null;
+const cells = (screen) => screen.querySelectorAll('.rov-lead > .rov-line .rl-pill.is-cur .rl-cell').length;
+const stepTexts = (screen) => [...screen.querySelectorAll('.rov-lead > .rov-line .rl-steps li')].map((li) => li.textContent);
 const oldBar = (screen) => screen.querySelector('.rd-sheet .run-status > .run-status-bar');
 const clarify = () => ({ id: 'q1', kind: 'clarify', questions: [{ id: 'q1a', question: 'Which auth flow?', options: ['OAuth', 'Magic link', ''] }] });
 
@@ -104,8 +104,8 @@ test('live: the line leads the run card, the old bar is hidden and takes no focu
   const slot = lineHost(screen);
   assert.ok(slot, 'the card has its slot');
   assert.equal(slot.hidden, false);
-  assert.equal(slot.parentElement.firstElementChild, slot, 'the first element of the card\'s left column');
-  assert.ok(slot.parentElement.matches('.rd-sheet-main'));
+  assert.ok(slot.previousElementSibling.matches('.rov-head'), 'under the Progress card\'s head row');
+  assert.ok(slot.parentElement.matches('.rov-lead'));
   assert.ok(slot.querySelector(':scope > .rl'), 'the line is painted into it');
   const head = screen.querySelector('.rd-sheet-main > .rd-sheet-head');
   assert.ok(head.nextElementSibling.matches('.rd-route'), 'the route still follows the head (I8)');
@@ -196,18 +196,18 @@ test('saved: an old saved run opens with rounds and no send-backs', async () => 
   delete old.wireDeliveries;
   const { screen } = await saved(old);
   assert.equal(bubbleName(screen), 'Implementation');
-  const rc = screen.querySelector('.rl-slot .rl-pill.is-cur .rl-rc');
+  const rc = screen.querySelector('.rov-lead > .rov-line .rl-pill.is-cur .rl-rc');
   assert.equal(rc.hidden, false, 'the round chip shows');
   assert.equal(rc.querySelector('.rl-rn').textContent, '2');
-  assert.equal(screen.querySelectorAll('.rl-slot .rl-pill.is-park').length, 0, 'nothing waits under the line');
-  assert.equal(screen.querySelectorAll('.rl-slot .rl-dot.is-held').length, 0);
-  assert.equal(screen.querySelector('.rl-slot .rl-arrow.is-on'), null, 'no send-back');
+  assert.equal(screen.querySelectorAll('.rov-lead > .rov-line .rl-pill.is-park').length, 0, 'nothing waits under the line');
+  assert.equal(screen.querySelectorAll('.rov-lead > .rov-line .rl-dot.is-held').length, 0);
+  assert.equal(screen.querySelector('.rov-lead > .rov-line .rl-arrow.is-on'), null, 'no send-back');
   // The same save with its triggers draws the send-back, so the case above is not vacuous.
   const kept = await saved(pausedCut('x:n_implementer:2'));
-  assert.ok(kept.screen.querySelector('.rl-slot .rl-arrow.is-on'), 'triggers kept: the arrow');
+  assert.ok(kept.screen.querySelector('.rov-lead > .rov-line .rl-arrow.is-on'), 'triggers kept: the arrow');
   // The loop counts saved with the run (C3) tell its last allowed round.
   const third = await saved(pausedCut('x:n_implementer:3'));
-  assert.equal(third.screen.querySelector('.rl-slot .rl-pill.is-cur .rl-rn').textContent, '3 · last');
+  assert.equal(third.screen.querySelector('.rov-lead > .rov-line .rl-pill.is-cur .rl-rn').textContent, '3 · last');
   noErrors();
 });
 
@@ -264,7 +264,7 @@ test('a failed run seen only through hello draws its saved ledger once it lands'
   ctx.go(`running/${runId}`);
   await ctx.settle(8);
   const screen = liveScreen();
-  assert.equal(screen.querySelectorAll('.rl-slot .rl-dot').length, 4, 'one dot per step');
+  assert.equal(screen.querySelectorAll('.rov-lead > .rov-line .rl-dot').length, 4, 'one dot per step');
   assert.equal(bubbles(screen), 0);
   assert.ok(stepTexts(screen).every((t) => t.endsWith(' · not reached')), stepTexts(screen).join(' | '));
   release();
@@ -334,7 +334,7 @@ test('the exec line keeps its row while the old bar is hidden (R2)', async () =>
 });
 
 // ── the line's cache (C17): a hit needs the pipeline id, the frame generation and the signature ─────────────────────
-const dots = (screen) => screen.querySelectorAll('.rl-slot .rl-dot').length;
+const dots = (screen) => screen.querySelectorAll('.rov-lead > .rov-line .rl-dot').length;
 const stepWord = (screen, name) => stepTexts(screen).find((t) => t.startsWith(`${name} · `))?.split(' · ').at(-1) ?? null;
 
 test('cache: a stepper that lands with the saved state draws the line (an ended run hello\'d without one)', async () => {
@@ -412,7 +412,7 @@ test('live: a run that finishes says the card head\'s words on the line', async 
   ctx.dispatch({ type: 'state', runId, id: pid, ...moment(7) });
   await ctx.settle(8);
   assert.equal(toneOf(screen), 'done');
-  assert.equal(screen.querySelector('.rl-slot .rl-say').textContent, 'Ready to ship. All 4 steps passed');
+  assert.equal(screen.querySelector('.rov-lead > .rov-line .rl-say').textContent, 'Ready to ship. All 4 steps passed');
   noErrors();
 });
 
@@ -420,7 +420,7 @@ test('repaint: a resumed run\'s loop counts, landing on a later frame alone, rep
   // A resumed live run has no loop counts until the scheduler's first event: only the frame's generation changes.
   const third = at(pipeline(), 'x:n_implementer:3');
   const { ctx, runId, pid, screen } = await live({ ...third, wireDeliveries: {} });
-  const rn = () => screen.querySelector('.rl-slot .rl-pill.is-cur .rl-rn').textContent;
+  const rn = () => screen.querySelector('.rov-lead > .rov-line .rl-pill.is-cur .rl-rn').textContent;
   assert.equal(rn(), '3');
   ctx.dispatch({ type: 'state', runId, id: pid, ...third });
   await ctx.settle(6);

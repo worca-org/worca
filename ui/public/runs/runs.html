@@ -140,16 +140,26 @@
                     <div class="rd-title-row"><h1 class="rd-page-title" tabindex="-1"></h1></div>
                   </header>
                 </div>
-                <div class="rd-sheet">
+                <div class="rd-sheet rov">
                   <!-- The run card is the Overview tab's body (buildRdOverview / buildHdOverview move this glance into it).
-                       Wide panes (run-card.css): the run's details left, the Overview's checks, files and task right. -->
+                       Run page restyle (plan 2, C1): one column of cards. Progress leads: the headline and its sub, the
+                       numerals (run-overview.mjs) and plan 1's one-line status bar in .rov-line (run-line.mjs paintRunLine,
+                       from paintRunHead; the painter owns its hidden and children). .rov-need is run 7's. The rest of the
+                       card follows in one column: the run's details, then the Overview's own parts, the live graph last. -->
+                  <section class="rov-card rov-lead" aria-label="Progress">
+                    <div class="rov-head">
+                      <div class="rov-words"><h2 class="rov-headline"></h2><span class="rov-sub" hidden></span></div>
+                      <dl class="rov-nums" hidden></dl>
+                    </div>
+                    <div class="rov-line" hidden></div>
+                    <div class="rov-need" hidden></div>
+                  </section>
+                  <section class="rov-card rov-rest">
                   <div class="rd-sheet-main">
-                  <!-- Run page restyle (plan 1): the one-line status bar (run-line.mjs paintRunLine, from paintRunHead), the
-                       first child of the card's left column, outside the head. The painter owns its hidden and children. -->
-                  <div class="rl-slot" hidden></div>
                   <div class="rd-sheet-head">
-                    <!-- The shared status block (run-status-card.mjs, slice 4 D19): dot or symbol, status line, the run's
-                         bar. It keeps the rd-now-top class: the click-to-question handler and the guide tour find it. -->
+                    <!-- The shared status block (run-status-card.mjs, slice 4 D19): its role rows and, for a line with no
+                         steps, the run's bar (R1). The state line under the title says the reason (run 06, D6). It keeps
+                         the rd-now-top class: lists and tests read its data-* facts. -->
                     <div class="rd-now-top run-status"></div>
                     <!-- Slice 3: the head buttons (run-head.mjs renderHeadButtons) around the PR control (paintPrCta keeps its one
                          node), at every level; the hidden feed is the PR status read (paintRdPrStatus) that repaints them. -->
@@ -173,16 +183,16 @@
                   <div class="rd-away-note" hidden><span class="rd-away-note-text"></span><button type="button" class="btn btn-sm rd-away-jump">See the answers</button></div>
                   </div>
                   <div class="rd-sheet-nav">
-                    <!-- Time · Cost · Changes, in every state (the time ticks while live): they lead the card's summary column. -->
-                    <div class="rd-facts"></div>
+                    <div class="rd-nowlist"></div>
+                    <div class="rd-result" hidden></div>
                     <!-- While the run goes: its workflow framed on the running step(s), fogged at the edges (app.js
-                         paintRdLive). One control, so the graph inside is inert; a click opens the Workflow tab. -->
+                         paintRdLive), the card's last block (adoptRunCard keeps it last). One control, so the graph inside
+                         is inert; a click opens the Workflow tab. -->
                     <div class="rd-live" role="button" tabindex="0" aria-label="Open the workflow" hidden>
                       <div class="rd-live-clip" inert><div class="run-flow-wrap"><div class="run-flow"></div></div></div>
                     </div>
-                    <div class="rd-nowlist"></div>
-                    <div class="rd-result" hidden></div>
                   </div>
+                  </section>
                 </div>
               </section>
 
@@ -300,9 +310,17 @@
                     <div class="rd-title-row"><h1 class="rd-page-title" tabindex="-1"></h1></div>
                   </header>
                 </div>
-                <div class="rd-sheet">
+                <div class="rd-sheet rov">
+                  <section class="rov-card rov-lead" aria-label="Progress">
+                    <div class="rov-head">
+                      <div class="rov-words"><h2 class="rov-headline"></h2><span class="rov-sub" hidden></span></div>
+                      <dl class="rov-nums" hidden></dl>
+                    </div>
+                    <div class="rov-line" hidden></div>
+                    <div class="rov-need" hidden></div>
+                  </section>
+                  <section class="rov-card rov-rest">
                   <div class="rd-sheet-main">
-                  <div class="rl-slot" hidden></div>
                   <div class="rd-sheet-head">
                     <div class="rd-now-top run-status"></div>
                     <!-- Slice 3: the head buttons (run-head.mjs renderHeadButtons) around the PR control (paintPrCta keeps its one
@@ -337,11 +355,10 @@
                   <div class="rd-away-note" hidden><span class="rd-away-note-text"></span><button type="button" class="btn btn-sm rd-away-jump">See the answers</button></div>
                   </div>
                   <div class="rd-sheet-nav">
-                    <!-- Time · Cost · Changes, in every state (the time ticks while live): they lead the card's summary column. -->
-                    <div class="rd-facts"></div>
                     <div class="rd-nowlist"></div>
                     <div class="rd-result hd-result"></div>
                   </div>
+                  </section>
                 </div>
               </section>
               <section class="rd-details hd-details" hidden aria-label="Run details">

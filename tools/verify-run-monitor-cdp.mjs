@@ -369,14 +369,18 @@ try {
       strayGlance:!!rd.querySelector(':scope > .rd-glance:not([hidden])')};})()`);
   check('1d', '1d one level: the run page is Details on its Overview tab, the run card inside it',
     one.mode === 'details' && one.details && /overview/i.test(one.tab || '') && !one.strayGlance, one);
-  // (1e) while the run goes, its workflow (framed on the running step) leads the card's right column on a wide pane.
+  // (1e) while the run goes, its workflow (framed on the running step) is the card's last block (run page restyle run
+  // 06, D21): the nav's last child, in the rest card under the Progress card and the run's details, one column.
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1700, height: 1000, deviceScaleFactor: 1, mobile: false });
   await until(`document.querySelector('#run-detail .rd-sheet-nav > .rd-live:not([hidden]) .gv-world .node')`, 'the live graph in the card');
   await settle('live graph');
-  const lg = await ev(`(()=>{const q=(s)=>document.querySelector('#run-detail '+s);const live=q('.rd-sheet-nav > .rd-live');const main=q('.rd-sheet-main');
-    const l=live.getBoundingClientRect(),m=main.getBoundingClientRect();return {left:l.left,mainRight:m.right,h:l.height,wrap:getComputedStyle(live.querySelector('.run-flow-wrap')).height};})()`);
-  check('1e', '1e live graph: in the card\'s right column beside the details, 320px tall',
-    lg.left >= lg.mainRight && Math.abs(parseFloat(lg.wrap) - 320) < 1, lg);
+  const lg = await ev(`(()=>{const q=(s)=>document.querySelector('#run-detail '+s);const live=q('.rd-sheet-nav > .rd-live');const nav=live.parentElement;
+    const lead=q('.rd-sheet.rov > .rov-lead'),main=q('.rov-rest > .rd-sheet-main');const l=live.getBoundingClientRect();
+    return {last:live===nav.lastElementChild,inRest:!!nav.closest('.rov-rest'),top:l.top,leadBottom:lead?lead.getBoundingClientRect().bottom:null,
+      mainBottom:main?main.getBoundingClientRect().bottom:null,wrap:getComputedStyle(live.querySelector('.run-flow-wrap')).height};})()`);
+  check('1e', '1e live graph: the card\'s last block, under the cards, 320px tall',
+    lg.last && lg.inRest && lg.leadBottom != null && lg.mainBottom != null
+      && lg.top >= lg.leadBottom - 0.5 && lg.top >= lg.mainBottom - 0.5 && Math.abs(parseFloat(lg.wrap) - 320) < 1, lg);
   if (process.env.WORCA_SHOT_DIR) {
     const shot = await cdp('Page.captureScreenshot', { format: 'png' }, 15000);
     await writeFile(path.join(process.env.WORCA_SHOT_DIR, 'run-live-graph.png'), Buffer.from(shot.data, 'base64'));

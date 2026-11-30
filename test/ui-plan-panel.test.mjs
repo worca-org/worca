@@ -4,6 +4,7 @@ import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runPageOn, runPanel } from './helpers/run-page-boot.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { cssRules } from './helpers/css-rules.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const app = useSharedApp({ before, beforeEach, after });
@@ -139,16 +140,18 @@ test('an unshaped run: today\'s top bar and layout', async () => {
   assert.equal(bar.querySelector('.rd-pause').hidden, true);
 });
 
-test('wide pane: the card splits 70:30, but a shaped run waiting on the person stays one column (D30); the live graph is a column item', () => {
+test('every width: the card is one column of stretched cards (run 06: no 70:30 split); the live graph is a column item', () => {
   const css = readStyleCss();
-  const at = css.indexOf('@container rd (min-width: 960px)');
-  assert.ok(at > -1, 'a wide pane splits the card');
-  const wide = css.slice(at, css.indexOf('\n}\n', at));
-  const rules = wide.match(/\.rd-glance[^{]*\{/g) || [];
-  assert.ok(rules.length, 'the wide rules key on the glance');
-  // Its card hides while it waits (run 4 D1), so no wide rule may place it.
-  for (const r of rules) assert.match(r, /^\.rd-glance:not\(\[data-shaper-wait\]\) > \.rd-sheet/, r);
-  assert.match(wide, /grid-template-columns:minmax\(0,7fr\) minmax\(0,3fr\)/);
+  // Run page restyle run 06: the Overview is one column at every width. A grid or a centred column would size each
+  // card to its content (the details strip, an inline-size container, to nothing).
+  const card = cssRules(css).filter((r) => /\.rd-glance\b/.test(r.sel) && /\.rd-sheet\b/.test(r.sel));
+  assert.ok(card.length, 'the glance\'s card has rules');
+  for (const r of card) {
+    assert.doesNotMatch(r.body, /(^|;)\s*display:grid\s*(;|$)/, `${r.media} ${r.sel}`);
+    assert.doesNotMatch(r.body, /(^|;)\s*align-items:center\s*(;|$)/, `${r.media} ${r.sel}`);
+  }
+  // Now or Result beside Where the work is: the pair wraps to one column when there is no room.
+  assert.ok(cssRules(css).some((r) => r.sel === '.rov-pair' && r.media === '' && /(^|;)\s*flex-wrap:wrap\s*(;|$)/.test(r.body)), '.rov-pair wraps');
   // No Live view switch or layout state: the live graph is a plain item of the card's right column (.rd-sheet-nav),
   // so it hides with the card while a shaped run waits.
   assert.doesNotMatch(css, /data-live=/);

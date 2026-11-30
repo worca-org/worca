@@ -1006,13 +1006,14 @@ test('History opens on Overview, one level: page title, status line, facts; the 
   assert.equal(hd.querySelector('.hd-bar-word'), null, 'the state lives in the status line, not the bar');
   assert.equal(hd.querySelector('.rd-to-details'), null, 'no Details button');
   assert.equal(hd.querySelector('.hd-to-run'), null, 'no ‹ Run button: there is no glance to go back to');
-  // A finished run: the state word alone (its own glyph), no trail, the facts as tiles.
+  // A finished run: the state word alone (its own glyph), no trail, the facts as the Progress card's numerals (run 06).
   const st = glance.querySelector('.rd-sheet .run-status');
   assert.ok(st.dataset.state, 'the status block names the state');
   assert.ok(st.dataset.text.toLowerCase().includes(st.dataset.word.toLowerCase()), 'the state word is in the status line');
   assert.equal(hd.querySelector('.rd-trail-btn'), null, 'no trail of dots');
-  assert.equal(hd.querySelectorAll('.rd-facts .rd-stats > div').length, 3, 'time · cost · changes');
-  assert.deepEqual([...hd.querySelectorAll('.rd-facts .rd-stats > div > span')].map((s) => s.textContent).slice(0, 2), ['time', 'cost']);
+  assert.equal(hd.querySelector('.rd-stats'), null, 'no tiles');
+  assert.deepEqual([...hd.querySelectorAll('.rov-lead .rov-nums > .rov-num > dt')].map((d) => d.textContent), ['Time', 'Cost', 'Changes'],
+    'time · cost · changes');
   assert.equal(hd.querySelector('.hd-result .issues'), null, 'the things to check live below the card, not in its result column');
   assert.equal(hd.querySelector('.rd-nowlist').textContent, '', 'no step list on a finished run');
   // The card no longer lists the tabs as rows (Results / How it ran are gone).

@@ -159,10 +159,12 @@ test('the folder run glance (board 10): Ready · 14 files changed in a copy, tim
   const rows = g.querySelectorAll('.rd-route .rd-route-row');
   assert.equal(rows.length, 2);
   assert.ok(rows[0].classList.contains('is-done'));
-  const tile = [...doc.querySelectorAll('#hist-detail .rd-facts .rd-stats > div')].at(-1);
-  assert.equal(tile.lastElementChild.textContent, 'files changed');
-  assert.equal(tile.querySelector('b').className, 'fc-tile');
-  assert.equal(tile.querySelector('b').textContent, '+9 ~4 −1');
+  // Run 06: Changes is the Progress card's numeral, to the Changes tab.
+  const changes = g.querySelector('.rov-lead .rov-nums > .rov-num:last-child');
+  assert.equal(changes.dataset.num, 'changes');
+  assert.equal(changes.querySelector('dt').textContent, 'Changes');
+  assert.equal(changes.querySelector('a.rov-num-link').dataset.text, '14 files');
+  assert.match(changes.querySelector('a.rov-num-link').getAttribute('href'), /\/details\/changes$/);
   assert.equal(g.querySelector('.rd-page-meta .kind-chip.kind-folder').textContent, 'Folder');
   await deliverRows(ctx, [FROW()]);                                     // a second paint: the old chip must go
   assert.equal(g.querySelectorAll('.rd-page-meta .kind-chip').length, 1, 'one chip after every repaint');

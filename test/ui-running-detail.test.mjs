@@ -203,7 +203,7 @@ const click = (window, node) => node.dispatchEvent(new window.Event('click', { b
 
 // ---------- banners ----------
 
-test('a cost-paused run renders the cost banner above the facts, and a plain repaint keeps the same banner node', async () => {
+test('a cost-paused run renders the cost banner above the card\'s Overview parts, and a plain repaint keeps the same banner node', async () => {
   await checkRows([
     { name: 'a cost-paused run renders the cost banner above the graph', run: async () => {
       const { window, recv } = await openDetail();
@@ -217,11 +217,13 @@ test('a cost-paused run renders the cost banner above the facts, and a plain rep
       assert.ok(banner, 'the cost-pause banner renders on the detail page too (D11)');
       assert.ok(banner.classList.contains('cb-pipeline'));
       assert.match(banner.textContent, /pipeline cost limit reached/);
-      // The graph moved into Details › Workflow; on the glance the banners lead the run's
-      // sheet, above its facts (spec §5.2's "above everything the run shows").
-      const facts = window.document.querySelector('#run-detail .rd-glance .rd-facts');
-      assert.equal(banners.compareDocumentPosition(facts) & window.Node.DOCUMENT_POSITION_FOLLOWING,
-        window.Node.DOCUMENT_POSITION_FOLLOWING, 'banners sit ABOVE the run\'s facts');
+      // The graph moved into Details › Workflow; on the glance the banners sit in the rest of the run card (run 06),
+      // above its Overview parts (spec §5.2's "above everything the run shows").
+      const rest = window.document.querySelector('#run-detail .rd-glance .rd-sheet.rov > .rov-rest');
+      assert.ok(rest.contains(banners), 'the banners are in the rest card');
+      const nav = rest.querySelector(':scope > .rd-sheet-nav');
+      assert.equal(banners.compareDocumentPosition(nav) & window.Node.DOCUMENT_POSITION_FOLLOWING,
+        window.Node.DOCUMENT_POSITION_FOLLOWING, 'banners sit ABOVE the card\'s Overview parts');
     } },
     { name: 'the cost banner is rebuilt only when the reason changes', run: async () => {
       const { window, recv } = await openDetail();
@@ -681,9 +683,8 @@ test('a state frame for the open run repaints the ACTIVE section only', async ()
   });
   await settle(window);
 
-  // Active section updated in place: the Overview is the run card, its Cost tile the second fact.
-  const tiles = [...ov.querySelectorAll('.rd-glance .rd-facts .rd-stats > div')];
-  assert.equal(tiles[1].querySelector('b').textContent, '$9.75');
+  // Active section updated in place: the Overview is the run card, its Cost numeral in the Progress card (run 06).
+  assert.equal(ov.querySelector('.rd-glance .rov-lead .rov-num[data-num="cost"] > dd.rov-num-v').dataset.text, '$9.75');
   // Hidden section: not repainted, but re-armed so activation rebuilds it.
   assert.equal(agents.dataset.loaded, undefined, 'the hidden section was re-armed');
   // The badge tracks the live count even while its tab is hidden.
@@ -764,7 +765,8 @@ test('the existing 1 s interval ticks the open detail', async () => {
 
   click(window, tabOf(window, 'overview'));
   await settle(window);
-  const value = () => secOf(window, 'overview').querySelector('.rd-glance .rd-facts .rd-stats b.run-time').textContent;
+  const time = () => secOf(window, 'overview').querySelector('.rd-glance .rov-lead dd.rov-num-v.rov-time');
+  const value = () => time().dataset.text;
   const before = value();
   const realNow = Date.now;
   const t0 = realNow();
@@ -774,7 +776,8 @@ test('the existing 1 s interval ticks the open detail', async () => {
   } finally {
     Date.now = realNow;
   }
-  assert.notEqual(value(), before, 'the card\'s time tile ticks without a full repaint');
+  assert.notEqual(value(), before, 'the card\'s Time numeral ticks without a full repaint');
+  assert.ok(time().querySelector(':scope > .rov-num-n') && time().querySelector(':scope > .rov-num-u'), 'as number and unit spans');
 });
 
 // --- T9: terminal state -----------------------------------------------------
@@ -1120,13 +1123,13 @@ test('a finished run: its headline, the facts, what to check, Create pull reques
   // Slice 3 (D5): the page's own detail; the Runs list keeps "Ready to ship".
   assert.equal(st.dataset.text, 'Ready to ship · not in main yet');
   assert.equal(rd.querySelector('.rd-orb'), null, 'no glance orb: the status dot says it');
-  // Time · Cost · Changes, each labelled once.
-  const facts = rd.querySelector('.rd-facts .rd-stats');
-  assert.equal(facts.children.length, 3);
-  assert.deepEqual([...facts.querySelectorAll('div > span')].map((s) => s.textContent), ['time', 'cost', '2 files changed']);
-  assert.match(facts.textContent, /\+12/);
-  const filesLink = facts.querySelector('a.rd-stat-link');
-  assert.match(filesLink.getAttribute('href'), /\/details\/diff$/, 'F-22: the files tile opens the diff');
+  // Time · Cost · Changes, each labelled once: the Progress card's numerals (run 06).
+  assert.equal(rd.querySelector('.rd-stats'), null, 'no tiles');
+  const nums = [...rd.querySelectorAll('.rov-lead .rov-nums > .rov-num')];
+  assert.deepEqual(nums.map((n) => n.querySelector('dt').textContent), ['Time', 'Cost', 'Changes']);
+  const filesLink = rd.querySelector('.rov-lead .rov-num[data-num="changes"] > dd > a.rov-num-link');
+  assert.equal(filesLink.dataset.text, '2 files');
+  assert.match(filesLink.getAttribute('href'), /\/details\/diff$/, 'F-22: the Changes numeral opens the diff');
   assert.match(rd.querySelector('.rd-clock') ? rd.querySelector('.rd-clock').textContent : 'started 00:00', /^started (\d{2}:\d{2}|[A-Z][a-z]{2}(, \d{2}:\d{2}| \d+, \d{2}:\d{2}))/, 'F-9: the Runs list time style');
   const result = rd.querySelector('.rd-result');
   assert.equal(result.hidden, false);
@@ -1800,8 +1803,8 @@ test('Agents (live): a sub-agent type named like an Object member keeps its own 
 // --- run progress (P5) and the one status block (runs redesign slice 4, D19, D20) ----------------
 const statusOf = (screen) => screen.querySelector('.rd-glance .rd-sheet .run-status');
 const runBarOf = (screen) => screen.querySelector('.rd-glance .rd-sheet .run-status-bar');
-// Run page restyle run 04: the card's one-line status bar (ui/public/run-line.mjs), in the slot that leads its left column.
-const lineOf = (screen) => screen.querySelector('.rd-glance .rd-sheet-main > .rl-slot > .rl');
+// Run page restyle run 04: the card's one-line status bar (ui/public/run-line.mjs), in the Progress card's .rov-line (run 06).
+const lineOf = (screen) => screen.querySelector('.rd-glance .rov-lead > .rov-line > .rl');
 
 test('the run page carries the status line in its card, the old bar hidden in the status block, and no chain bar or slice line', async () => {
   const ctx = await bootRunning();
@@ -1870,7 +1873,7 @@ test('a finished run that reached the end reads Ready, hides the old bar and fil
   assert.equal(statusOf(screen).dataset.state, 'ready');
   assert.equal(runBarOf(screen).hidden, true, 'a finished run states its end once, in the status line');
   assert.equal(lineOf(screen).dataset.tone, 'done');
-  assert.equal(screen.querySelector('.rl-slot .rl-pill.is-cur'), null, 'a finished line has no bubble');
+  assert.equal(screen.querySelector('.rov-lead > .rov-line .rl-pill.is-cur'), null, 'a finished line has no bubble');
 });
 
 test('the progress tone equals the status family for every status, with and without a question', async () => {
@@ -1936,9 +1939,9 @@ test('a run in a chain of three: its breadcrumb links the chain\'s group page; n
   assert.equal(crumbs(screen).at(-1)[0], 'Run 2');
   assert.equal(screen.querySelector('.rd-prog-chain'), null);
   assert.equal(runBarOf(screen).hidden, true, 'the old bar is hidden (it keeps its sections while hidden)');
-  assert.equal(screen.querySelectorAll('.rl-slot .rl-dot').length, lineOf(screen).style.getPropertyValue('--rl-n') * 1,
+  assert.equal(screen.querySelectorAll('.rov-lead > .rov-line .rl-dot').length, lineOf(screen).style.getPropertyValue('--rl-n') * 1,
     'the line draws one stop per step of its own run');
-  assert.equal(screen.querySelectorAll('.rl-slot .rl-dot').length, 1);
+  assert.equal(screen.querySelectorAll('.rov-lead > .rov-line .rl-dot').length, 1);
 });
 
 test('a live slice\'s breadcrumb links the feature page; no chip; a repaint keeps one breadcrumb', async () => {
@@ -2616,13 +2619,14 @@ test('D2: flag off: no .rd-run-facts, no /slice ask from the Overview, dev\'s Ag
 
 // --- The run time is the engine's elapsed clock; the summed step time is "agent time" ----------
 // A state frame carries `elapsedMs` (folded) + `elapsedSince` (the anchor). The header and the
-// Overview time tile read it and tick 1 s per second, however many steps run at once.
+// Overview's Time numeral read it and tick 1 s per second, however many steps run at once.
 
-const AGENT_TIP = 'Total time of all agents, parallel work added up';
+const agentTip = (d) => `Agent time ${d}: total time of all agents, parallel work added up`;
 const rdHeadTime = (window) => window.document.querySelector('#run-detail .rd-header .rd-dur.run-time, #run-detail .rd-header .rd-dur');
-const rdTiles = (window) => [...secOf(window, 'overview').querySelectorAll('.rd-glance .rd-facts .rd-stats > div')];
-const rdTile = (window, label) => rdTiles(window).find((t) => t.querySelector('span').textContent === label) || null;
-const tileTime = (window) => rdTile(window, 'time').querySelector('b').textContent;
+/** The Progress card's Time item (run 06): agent time is its tooltip. */
+const timeItem = (window) => secOf(window, 'overview').querySelector('.rd-glance .rov-lead .rov-nums > .rov-num[data-num="time"]');
+const tileTime = (window) => timeItem(window).querySelector(':scope > dd.rov-num-v').dataset.text;
+const numIds = (window) => [...secOf(window, 'overview').querySelectorAll('.rd-glance .rov-lead .rov-nums > .rov-num')].map((n) => n.dataset.num);
 const running = (n, t0, activeMs = 5000) => Array.from({ length: n }, (_, i) => (
   { key: `implement#${i + 1}`, nodeId: 'implement', cycle: i + 1, status: 'start', activeMs, runningSince: t0, costUsd: 0.1 }));
 
@@ -2647,7 +2651,7 @@ test('two steps in parallel: the run time advances 1 s per second', async () => 
   try {
     const { window } = c;
     assert.equal(rdHeadTime(window).textContent, '10s');
-    assert.equal(tileTime(window), '10s', 'header and time tile show the same text');
+    assert.equal(tileTime(window), '10s', 'header and Time numeral show the same text');
     c.at(1000);
     assert.equal(rdHeadTime(window).textContent, '11s', 'two running steps: 1 s, not 2 s');
     assert.equal(tileTime(window), '11s');
@@ -2686,35 +2690,29 @@ test('the run time stands still while a question waits', async () => {
   } finally { c.restore(); }
 });
 
-test('agent time tile appears when parallel work exceeds the run time and ticks; its title is the tooltip text; absent for a sequential run', async () => {
+test('agent time is the Time numeral\'s tooltip when parallel work exceeds the run time; absent for a sequential run', async () => {
   const c = await openClocked((t0) => ({ elapsedMs: 10_000, elapsedSince: t0, steps: running(2, t0, 20_000) }));
   try {
     const { window } = c;
-    const agent = rdTile(window, 'agent time');
-    assert.ok(agent, 'agent time (40s) is larger than the run time (10s)');
-    assert.equal(agent.title, AGENT_TIP);
-    assert.equal(agent.querySelector('b').textContent, '40s');
-    assert.ok(agent.querySelector('b').classList.contains('run-agent-time'), 'the tick target');
-    assert.equal(rdTiles(window)[0], rdTile(window, 'time'), 'the time tile stays first');
-    assert.equal(rdTiles(window)[1], agent, 'agent time sits right after the time tile');
-    assert.equal(window.document.querySelectorAll('#run-detail .rd-stats b.run-agent-time').length, 1, 'shown once');
+    assert.equal(timeItem(window).title, agentTip('40s'), 'agent time (40s) is larger than the run time (10s)');
+    assert.deepEqual(numIds(window), ['time', 'cost'], 'agent time is no numeral of its own (Q9)');
+    assert.equal(window.document.querySelectorAll('#run-detail .rov-num[title]').length, 1, 'said once');
     c.at(1000);
     assert.equal(tileTime(window), '11s');
-    assert.equal(rdTile(window, 'agent time').querySelector('b').textContent, '42s', 'two steps: 2 s per second of agent time');
-    // A frame in the same second does not rebuild the ticking row.
-    const row = window.document.querySelector('#run-detail .rd-facts .rd-stats');
+    assert.equal(timeItem(window).title, agentTip('40s'), 'the tooltip follows the repaints, not the tick (Q9)');
     frame(c.ctx, { type: 'state', runId: R1, id: P1, status: 'running', elapsedMs: 10_000, elapsedSince: c.t0, steps: running(2, c.t0, 20_000) });
     await settle(window);
-    assert.equal(window.document.querySelector('#run-detail .rd-facts .rd-stats'), row, 'the row is kept while only the ticking texts moved');
-    // The parallel work ends below the run time: the tile goes.
+    assert.equal(timeItem(window).title, agentTip('42s'), 'a repaint: two steps, 2 s per second of agent time');
+    assert.equal(tileTime(window), '11s');
+    // The parallel work ends below the run time: the tooltip goes.
     frame(c.ctx, { type: 'state', runId: R1, id: P1, status: 'running', elapsedMs: 200_000, elapsedSince: c.t0, steps: running(1, c.t0, 20_000) });
     await settle(window);
-    assert.equal(rdTile(window, 'agent time'), null, 'the tile disappearing rebuilds the row');
+    assert.equal(timeItem(window).hasAttribute('title'), false, 'no tooltip once agent time is not larger');
   } finally { c.restore(); }
 
   const seq = await openClocked((t0) => ({ elapsedMs: 200_000, elapsedSince: t0 }));   // STEPS(): 95 s of step time
   try {
-    assert.equal(rdTile(seq.window, 'agent time'), null, 'a sequential run: elapsed is at least the step time');
+    assert.equal(timeItem(seq.window).hasAttribute('title'), false, 'a sequential run: elapsed is at least the step time');
     assert.equal(tileTime(seq.window), '3m 20s');
   } finally { seq.restore(); }
 });
@@ -2731,8 +2729,8 @@ test('the finished run shows the engine\'s elapsed figure, same as the last live
     c.at(90_000);
     assert.equal(rdHeadTime(window).textContent, '12s', 'no jump at the end, and no tick after it');
     assert.equal(tileTime(window), '12s');
-    assert.equal(rdTile(window, 'agent time').querySelector('b').textContent, '44s', 'the summed time stays, as agent time');
-    assert.equal(rdTile(window, 'agent time').querySelector('b').classList.contains('run-agent-time'), false, 'a finished tile does not tick');
+    assert.equal(timeItem(window).title, agentTip('44s'), 'the summed time stays, as agent time');
+    assert.equal(timeItem(window).querySelector(':scope > dd.rov-num-v').classList.contains('rov-time'), false, 'a finished Time does not tick');
   } finally { c.restore(); }
 });
 
@@ -2742,7 +2740,7 @@ test('a live run whose state carries no elapsed figure still shows the summed ti
     const { window } = c;
     assert.equal(rdHeadTime(window).textContent, '10s');
     assert.equal(tileTime(window), '10s');
-    assert.equal(rdTile(window, 'agent time'), null);
+    assert.equal(timeItem(window).hasAttribute('title'), false);
     c.at(1000);
     assert.equal(rdHeadTime(window).textContent, '12s', 'as before: the sum of the running steps');
     assert.equal(tileTime(window), '12s');
@@ -2812,7 +2810,7 @@ test('s5 saved run page head: a marked member that failed reads the shared word 
 const stateLine = (window) => window.document.querySelector('#run-detail .rd-header > .run-state-line');
 const questionHost = (window) => window.document.querySelector('#run-detail .rd-questions');
 
-test('the state line sits under the title and says the state on every tab; the card repeats neither word nor step', async () => {
+test('the state line sits under the title and says the state on every tab, and the reason; the card repeats none of it', async () => {
   const ctx = await bootRunning();
   const { window } = ctx;
   await openGlance(ctx);
@@ -2834,14 +2832,13 @@ test('the state line sits under the title and says the state on every tab; the c
   assert.ok(step, 'a working run names its step or stage');
   assert.ok(!card().querySelector('.run-status-detail').textContent.includes(step), 'the card never repeats the step');
   assert.equal(card().querySelector('.run-status-head').hidden, !card().querySelector('.run-status-detail').textContent);
-  // A paused frame updates the line live; the card line reads the reason only.
+  // A paused frame updates the line live; the line says the reason too (run 06, D6), the card says nothing.
   frame(ctx, { type: 'done', runId: R1, status: 'paused', reason: 'cost_pipeline' });
   await settle(window, 6);
   assert.equal(stateLine(window), line, 'the same node');
-  assert.match(line.textContent, /^Paused( · .+)?$/);
-  assert.doesNotMatch(line.textContent, /cost/i);
-  assert.match(card().querySelector('.run-status-detail').textContent, /^cost limit$/i);
-  assert.equal(card().querySelector('.run-status-head').hidden, false);
+  assert.match(line.textContent, /^Paused( · .+)? · cost limit$/);
+  assert.equal(card().querySelector('.run-status-detail').textContent, '');
+  assert.equal(card().querySelector('.run-status-head').hidden, true);
 });
 
 test('the state line keeps focus across frames and jumps to the question', async () => {
@@ -2895,7 +2892,7 @@ test('the tour\'s card stop looks at the header state line first, then the card'
   await openGlance(ctx);
   const [card] = ctx.window.__np.gsRunPageHops('hi');
   assert.equal(card.target[0], '#run-detail .rd .rd-header .run-state-line');
-  assert.equal(card.target[1], '#run-detail .rd .rd-glance .rd-now-top');
+  assert.equal(card.target[1], '#run-detail .rd .rd-glance .rov-lead');
   assert.ok(ctx.window.document.querySelector(card.target[0]), 'it resolves');
 });
 

@@ -391,28 +391,22 @@ height, so a pick never shifts the card.
 
 ### Stat tiles (checked)
 A row of number tiles, each the value above its label. The module is `ui/public/stat-tiles.mjs`: `statTiles(doc, tiles)`
-builds the row from `{ value, label, cls?, title?, href? }` specs, and `glanceTiles(doc, opts, fmt)` maps the run page's
-facts onto it with the formatters its host passes. Its hosts are the live and saved run pages (`ui/public/app.js`, which
-passes its own `fmtDuration`, `fmtUsd` and line counts) and the feature page's Overview card in the feature layout
-(`ui/public/shape/overview-card.mjs`: runs done, requirements built, cost, time, spelled with `run-decor.mjs`'s `fmtUsd`
-and `fmtDur`, so the cost reads as the Cost tab's Total). Tested by `test/ui-stat-tiles.test.mjs`,
-`test/stat-tiles-run-page-snapshot.test.mjs` (the run page's tiles, frozen byte for byte) and
-`test/ui-shape-overview-card.test.mjs`.
+builds the row from `{ value, label, cls?, title?, href? }` specs. Its host is the feature page's Overview card in the
+feature layout (`ui/public/shape/overview-card.mjs`: runs done, requirements built, cost, time, spelled with
+`run-decor.mjs`'s `fmtUsd` and `fmtDur`, so the cost reads as the Cost tab's Total). Tested by
+`test/ui-stat-tiles.test.mjs` and `test/ui-shape-overview-card.test.mjs`.
 
 Rules: tiles hold numbers only, never an id or a sentence; the label sits under the value. Tiles stand in one row while
-they fit, and 2 × 2 when the run page's facts are 420px or narrower, or the feature card is 520px or narrower; a lone third
-tile spans the row. There is no cost tile before there is a cost. A tile is read, never pressed: only the run page's files
-tile is a link (to the diff). Tokens: the tile is `--field` with `--r-ctrl`, the value `--fs-stat` bold in tabular
-figures, the label `--fs-meta` in `--ink-2`; no motion, no shadow, no theme rule.
+they fit, and 2 × 2 when the feature card is 520px or narrower; a lone third tile spans the row. There is no cost tile
+before there is a cost. A tile is read, never pressed: the builder can wrap one as a link, and no page passes one now.
+Tokens: the tile is `--field` with `--r-ctrl`, the value `--fs-stat` bold in tabular figures, the label `--fs-meta` in
+`--ink-2`; no motion, no shadow, no theme rule.
 
 | Part | Class | Means |
 |---|---|---|
 | row | `.rd-stats` | the grid of tiles; `data-n` holds the tile count |
-| link | `.rd-stat-link` | the run page's files tile wrapped as a link to the diff, the text colour kept |
-| time | `.run-time` | the run page's ticking time value, rewritten in place each second; no rule of its own |
-| agent time | `.run-agent-time` | the run page's ticking agent time value; no rule of its own |
-| files | `.fc-tile` | a folder run's changed files counts, in the stat face |
-| feature host | `.gpage-tiles` | the Overview card's tile row host after the Project row, in the feature layout only; never `.rd-facts`, so it never ticks |
+| link | `.rd-stat-link` | a tile wrapped as a link, the text colour kept; no page passes one now |
+| feature host | `.gpage-tiles` | the Overview card's tile row host after the Project row, in the feature layout only |
 
 ### Role row (checked)
 The Overview card's Requirements row on the feature page, in the feature layout only. The module is
@@ -639,11 +633,13 @@ your confirmation reads "Needs your confirmation: R-ux-2", linked to its Ship ca
 On the run page the state is not the card's: the header's state line under the title says it on every tab
 (`.run-state-line`: the dot or symbol, the state word at 13px / 600, then "· step" in `--ink-2`, one line, the
 step cut with "…"). The step is the one the run status line's bubble is on, and none while it has no bubble; a run
-whose line has no steps keeps the state line it had (see Run status line). The card's head shows only what that line does not say, a reason, a timing or a verdict ("cost
-limit") on the head buttons' line, and nothing otherwise. A finished run whose card has a route says that reason in
-the state line too ("Needs you · conflicts with dev", "Ready to ship · not in dev yet"), its buttons end the route's
-current row, and the card has no head row: it starts at the run status line, then "Where the work is". While a question waits, the state line and the card's status block both
-lead to it. Both are painted from one model (`statusSplit`), so their words and colour cannot differ.
+whose line has no steps keeps the step it said (see Run status line). Since run page restyle run 06 the state line
+also says the reason, a timing or a verdict for every run ("Paused · cost limit", "Needs you · conflicts with dev",
+"Ready to ship · not in dev yet"), and the card's status block says none: it keeps its role rows and, for a line with
+no steps, the stage bar, and its head row hides. The card starts with Progress (`.rov-lead`: the headline says the
+state once, then Time and Cost, then the run status line); a finished run's head buttons end the route's current row.
+While a question waits, only the state line leads to it. Both are painted from one model (`statusSplit`), so their
+words and colour cannot differ.
 
 A card with its own title
 (the chat run card) keeps the state at 13px / 600 under it. Its head is one row centred on the title's line box (no
@@ -694,12 +690,13 @@ branch ("3 of 5 runs are in it", "Nothing is in it yet"), when the PR opens or w
 ### Run status line
 The run page's one-line status bar: `src/shared/run-line.mjs` is its model, `ui/public/run-line.mjs` paints it, on every
 frame and writing nothing when nothing changed. One stop per workflow step, a bubble on the step the run is on, the
-steps that sent work back waiting under the line, the way back, and the task cells of a step that fans out. It leads
-the run card, above the card's head row (`.rl-slot`, the first child of `.rd-sheet-main`), on four hosts with one
-painter: the live and the saved run page, each on the full page and in the chat's run panel. It shows at every level.
+steps that sent work back waiting under the line, the way back, and the task cells of a step that fans out. It sits in
+the run card's Progress card, under its headline and numerals (`.rov-line`, `.rov-lead`'s child after `.rov-head`), on
+four hosts with one painter: the live and the saved run page, each on the full page and in the chat's run panel. It shows at every level.
 While it has steps, the card's status block keeps its stage bar hidden; a run whose line has no steps (a v1 manifest,
 an Auto run still choosing its workflow) keeps that bar, with its focus stop on the live page, and the header's
-state line keeps the text it had. The Runs list,
+state line keeps the step it said (with the reason, as for every run since run 06); the Progress card's headline is
+then the page model's word. The Runs list,
 the chat run card, the home tile and the group page keep the four-stage bar.
 The line is not a control: nothing in it takes focus, and a step's name and state show on hover (`title`). A screen
 reader reads the steps as an ordered list, each with its state, and one sentence spoken when the step, the state, the
@@ -707,7 +704,7 @@ round or the send-back changes (a finished task is not).
 
 | Part | Class | Means |
 |---|---|---|
-| Slot | `.rl-slot` | The host at the top of the run card; the painter owns its `hidden` and its children |
+| Host | `.rov-line` | The host in the Progress card (`.rov-lead`), full card width; the painter owns its `hidden` and its children |
 | Line | `.rl` | The bar, a `role="group"` named "Run progress"; `data-tone` is running, asking, paused, failed, stopped, done, review or merged |
 | Steps | `.rl-steps` | The steps as a list for screen readers only, each "Name · state"; the bubble's step has `aria-current="step"` |
 | Bubble | `.rl-pill` | A step's name pill: `.is-cur` the step the run is on, `.is-park` a step that sent work back and waits under the line |
@@ -719,7 +716,12 @@ round or the send-back changes (a finished task is not).
 | Footer | `.rl-foot` | Under a bar too tight for names: the step before the bubble and the next one, or the others running |
 ### Run page cards
 The run page's Overview is one column of cards (`ui/public/runs/run-overview.css`, run page restyle plan 2): Progress,
-Now or Result beside Where the work is, the Details strip, then the blocks the canvas does not draw. One card shell
+Now or Result beside Where the work is, the Details strip, then the blocks the canvas does not draw. Progress leads, on
+both run pages and in the Chat run panel (`section.rov-card.rov-lead`): the headline and its sub (the run status
+line's words, `paintRovHeadline`), Time and Cost as large numerals and Changes once the run is done
+(`dl.rov-nums`, `paintRovNums`; agent time is the Time numeral's tooltip, a cost note joins the Cost label), then the
+run status line in `.rov-line`. The run pages draw no stat tiles. Until the later cards land, the rest of the old card
+follows in one card of its own (`.rov-rest`), one column, the live workflow graphic its last block. One card shell
 dresses them all, for the run page only: `.rov-card` is `--panel` with a 1px `--line` border, the 12px corner
 (`--r-lg`) and `--pad-card`; `.rov-card-head` is a baseline row, the title left and a quiet 12px `--ink-2` note right;
 `.rov-title` is `--fs-section` / 600 / -0.01em. The headline is `--fs-hero` (`--fs-display` in a card under 760px), the
@@ -1058,8 +1060,9 @@ a coloured word for a state.
 - Page header: title, then one short intro sentence (`.page-intro`), then content. A full-bleed editor (Workflows) has
   no page header; the Marketplace's tabs are its header (Marketplace exceptions). The Models page's tabs are its header
   too: no intro, a line icon before each tab's name (Models tabs).
-- Stat tiles hold numbers only (time, cost, files changed). A list of chips goes in its own labelled row, for example
-  the Cost tags row in the run page's facts block, never stacked inside a tile. The value is sans with tabular figures.
+- Stat tiles hold numbers only (the feature card's runs, cost and time). The run pages draw none: their time and cost
+  are the Progress card's numerals. A list of chips goes in its own labelled row, for example the Cost tags row in the
+  run page's facts block, never stacked inside a tile or a numeral. The value is sans with tabular figures.
 - Run and group pages share one head: the bar (Back, a 28px chevron `Back to Runs`, in every layout; the breadcrumb
   `Runs › Run tags › Run 2` beside it when the list stands beside the page; Run after; on the right the one primary
   action, Stop, ⋯), the title (one line, cut with "…" where the column ends; the cut is CSS only, the stored name is
@@ -1068,13 +1071,15 @@ a coloured word for a state.
   title keeps its kind chip (`Feature` / `Chain` / `Group`). The run page's header has no box: its edges are the tabs'
   and the content's, and under the title row it holds the state line (see Card head); `.pd-header` (project and
   workspace pages) keeps its box. Then the card: the status block (on the group page the state word as the card's
-  headline with its detail under it; on the run page only the reason the state line leaves out), the head buttons at its
-  right, centred on that line, with the PR control among them; see Card head and PR controls. On the run page the card
-  leads with the run status line (see Run status line), above that head row, and the state line names the step the
-  line is on where it named the stage (`Paused · Implementation`). Then the route ("Where the work is") under a `--line` divider, the facts block (`.rd-kv`: Project, Labels, Cost tags and Group, in that order; 12px
-  `--ink-2` labels, 13px values, one row per fact and one place to edit it; a quiet button that leads a value pulls back
-  by its padding so its text sits on the value column), then the tiles (`--fs-stat` sans values with tabular figures,
-  `--pad-tile` padding). No PR bar, no kept-work, merge-back or Apply box: their actions are head buttons.
+  headline with its detail under it; on the run page no words: the state line says the reason), the head buttons at its
+  right, centred on that line, with the PR control among them; see Card head and PR controls. On the run page the
+  Progress card leads (its headline, Time and Cost, the run status line; see Run page cards and Run status line), above
+  that head row, and the state line names the step the line is on where it named the stage
+  (`Paused · Implementation`). Then the route ("Where the work is") under a `--line` divider, the facts block (`.rd-kv`:
+  Project, Labels, Cost tags and Group, in that order; 12px `--ink-2` labels, 13px values, one row per fact and one place
+  to edit it; a quiet button that leads a value pulls back by its padding so its text sits on the value column). The
+  group and feature pages add their tiles under it (`--fs-stat` sans values with tabular figures, `--pad-tile`
+  padding); the run pages have none. No PR bar, no kept-work, merge-back or Apply box: their actions are head buttons.
   The branch's own facts are lines of the route, never of the header: the branch row says "published to origin" or
   "not published", and the base check (`.rd-route-check`, the tone dot, then its files in mono) sits under the row that
   waits: the pull request's while one is open, else the branch's. Those lines carry no buttons.

@@ -4,13 +4,6 @@
    anchored on .rov-strip (Shaper's run facts are a dl.rd-kv too), so the group and feature pages look as before. The
    12px corner is .rov-card's and .rov-strip's alone (S13). Narrow is the rd container under 760px (S2). Tokens only. */
 .rd-sheet.rov{padding:0;background:none;border:0;border-radius:0;gap:16px;}
-/* run-card.css splits the card 7:3 on a wide pane (0,7,0); the Overview stays one column at every width. Its
-   align-items:center would size every card to its content and centre it (the strip, an inline-size container, to
-   nothing), so the column stretches its cards again. Shaper's wait hide (shape-it.css, the glance's
-   data-shaper-wait) still wins: this rule never matches a waiting glance. */
-@container rd (min-width: 960px){
-  .rd-glance:not([data-shaper-wait]) > .rd-sheet.rov:has(> .rd-sheet-nav > :is(.rd-facts:not(:empty),.rd-live:not([hidden]),.rd-nowlist:not(:empty),.rd-result:not([hidden]):has(.rd-srow),.hd-ov:not(:empty))){display:flex;align-items:stretch;}
-}
 
 /* The card shell: one look for every card on the page (C14). */
 .rov-card{min-width:0;padding:var(--pad-card);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);}
@@ -42,6 +35,10 @@ a.rov-sub:hover{color:var(--ink);}
 .rov-num-u:first-child{margin:0 2px 0 0;}
 .rov-num[data-num="changes"] .rov-num-u{margin:0 0 0 6px;}
 .rov-line{margin-top:18px;min-width:0;}
+
+/* The rest of today's card under Progress (run 6): the run's details, then the Overview's own parts, the live graph
+   last (D21), one column at every width, 16px apart as in the old card. */
+.rov-rest{display:flex;flex-direction:column;gap:16px;}
 
 /* The row that needs you (C3, C4; spec §2.3.4): one sentence and its actions under a rule. The text wraps; only a quoted
    question is one line cut with "…" (wide). Its icon is the status symbol or a 16px glyph, amber for a warning. */
@@ -157,6 +154,7 @@ a.rov-sub:hover{color:var(--ink);}
   .rov-num + .rov-num{padding-left:24px;}
   .rov-num-v{font-size:var(--fs-stat);}
   .rov-num-u{font-size:var(--fs-body);}
+  .rov-line{margin-top:14px;}
   .rov-need{display:grid;grid-template-columns:16px minmax(0,1fr);align-items:start;gap:8px 12px;margin-top:20px;}
   .rov-need > :not(.rov-need-ic){grid-column:2;}
   .rov-need-details{padding-left:0;}
@@ -168,6 +166,7 @@ a.rov-sub:hover{color:var(--ink);}
   .rov-card:is(.rov-now,.rov-result){padding:20px 20px 6px;}
   .rov-row{min-height:52px;}
   .rov-card.rov-where,.rov-card.rov-extra{padding:20px;}
+  .rov-card.rov-rest{padding:20px;}
   .rd-kv.rov-strip{grid-template-columns:minmax(0,1fr);}
   .rov-strip > .rd-kv-row{min-height:60px;padding:14px 20px;}
 }
