@@ -459,6 +459,9 @@ test('D7: a slice\'s fresh start from a moved base records its base line as Worc
     assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
     return r.stdout.trim();
   };
+  // The merge commits in this repo: a machine with no git identity of its own (CI) needs one here, or nothing merges.
+  git('config', 'user.name', 't');
+  git('config', 'user.email', 't@example.com');
   const base = git('rev-parse', '--abbrev-ref', 'HEAD');
   git('branch', 'run-one-work', base);
   writeFileSync(join(fx.dir, 'hotfix.txt'), 'hotfix\n');
