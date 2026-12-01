@@ -1,4 +1,4 @@
-/* ---------- The run status line (ui/public/run-line.mjs): one stop per step, the bubble on the running step ---------- */
+/* ---------- Running detail: the run status line (ui/public/run-line.mjs): one stop per step, the bubble on the running step ---------- */
 /* Run page restyle plan 1 (C14, C15): the canvas's StatusLinePipeline sheet in the product's tokens. The painter writes
    every position as a percentage of the zone and hides by the `hidden` attribute; names that are off go by opacity, so
    their widths stay measurable. The pill corners, the glide, the overshoot and the pulse are this line's own exceptions

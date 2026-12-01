@@ -1,4 +1,4 @@
-/* ---------- The run page's Overview cards (run page restyle plan 2): Progress, Now or Result, Where the work is, Details ---------- */
+/* ---------- Running detail: the run page's Overview cards (run page restyle plan 2): Progress, Now or Result, Where the work is, Details ---------- */
 /* C1: the Overview is one column of cards (.rd-sheet.rov). The old hooks (.rd-sheet, .rd-sheet-main, .rd-route, .rd-kv)
    keep their names for code and tests and lose their look here: every rule on them is .rov-scoped, and the strip's are
    anchored on .rov-strip (Shaper's run facts are a dl.rd-kv too), so the group and feature pages look as before. The

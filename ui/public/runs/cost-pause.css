@@ -1,4 +1,4 @@
-/* ---------- Statistics: the stat rows and charts on a narrower page (the cost-pause banners are gone: a pause is the
+/* ---------- Statistics view: the stat rows and charts on a narrower page (the cost-pause banners are gone: a pause is the
    run page's row that needs you) ---------- */
 @media (max-width:1080px){
   .stat-row{grid-template-columns:repeat(2,1fr);}
