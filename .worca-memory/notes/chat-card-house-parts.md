@@ -1,8 +1,8 @@
 ---
 name: chat-card-house-parts
-description: Read before planning or reviewing a Chat card that reuses house parts (failure words, tips, chips, loop rows, the card cache handle): what each part really is a
+description: Read before planning or reviewing a Chat card that reuses house parts (failure words, schedule confirms, tips, chips, loop rows, the card cache handle, the docs
 paths: ui/public/ask-panel.mjs, ui/public/chat/*.mjs, ui/public/chat/*.css
-updated: 2026-11-30T23:45:43.487Z
+updated: 2026-12-01T00:11:15.765Z
 author: Denislav Prinov
 ---
 
@@ -16,6 +16,17 @@ proposed hand-written error words that this module already covers.
   - The Schedules page uses it for the scheduled-card actions: `'start the run now'` (`schedules-view.mjs:428`) and
     `'cancel the waiting run'` (`:278`). Its Delete confirm is at `:336`.
   - Do not write new "Could not reach Worca…" sentences.
+  - The page's `act()` (`schedules-view.mjs:140-144`) wraps the server's text as well (`api()` → `httpError`, and
+    Run now's `failReason`). Using `actionError` only for no-text failures still leaves two wordings.
+  - Every house caller shows it through `notify` (a toast). Its `NEXT` words for a 404 or 409 say "Reload the list…",
+    which reads wrong on a chat line. Pass `next`.
+  - The page's ticket Cancel asks first (`:263-276`): it reads `/api/schedules/dependents`, then shows
+    `Cancel scheduled run` with a note naming the waiting runs that will be marked missed. Today's chat card Cancel
+    asks nothing.
+- **Docs that name the proposal card's words** (`Start run`, `Shaper` / `Run as is`, the Agents lane, Start now /
+  Change…). A card rewrite must update them: `docs/chat.md:65` and `:186`, `docs/shape-it-first.md:23` and
+  `:540-554`, `docs/models.md:1565-1573`, `docs/scheduled-runs.md:284`, `docs/ui-levels.md:453-463`.
+  `test/shape-docs.test.mjs` pins only the `Small runs` section (`docs/shape-it-first.md:613`).
 - **`.rd-tip` assumes it sits on the right.** It is right-aligned (`right:0`) and opens above its host, up to 320px
   wide (`runs/running-detail-bar.css:350`). Its only narrow flip is inside `@container rd-head`.
   - On a left-side control in a narrow card, the tip runs off the card's left edge.
