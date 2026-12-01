@@ -44,8 +44,8 @@ One scale, no half sizes. Use the tokens; never type a px size that is not a ste
 | `--fs-subpage` | 18px | 1.25 | sub-page titles (`.subpage-title`), 600 |
 | `--fs-page` | 22px | 1.25 | page titles (`.page-title`, the run and group page title), 700, -0.02em; the run and group page title is one line, cut with "…" |
 | `--fs-stat` | 22px | 1.25 | stat tile values |
-| `--fs-display` | 28px | 1.25 | the run page's numerals; its headline in a narrow card |
-| `--fs-hero` | 32px | 1.25 | the Chat home hero (22px under 760px) and the run page's headline |
+| `--fs-display` | 28px | 1.25 | the run page's headline and numerals |
+| `--fs-hero` | 32px | 1.25 | the Chat home hero (22px under 760px) |
 `--lh-body` is 1.5 and `--lh-title` is 1.25. A subsection or field label is 13px / 600. Relative sizes are allowed
 only for code inside text (`.92em`) and the workflow graph's zoom (`calc(… * var(--gv-scale))`). Drift that later
 slices remove is listed in `test/fixtures/design-debt.json` under `typeScale`; that list only shrinks.
@@ -815,7 +815,7 @@ the agent; a Row button that opens the note, or a plain row when it opens nothin
 and nothing sits under the card. One card shell
 dresses them all, for the run page only: `.rov-card` is `--panel` with a 1px `--line` border, the 12px corner
 (`--r-lg`) and `--pad-card`; `.rov-card-head` is a baseline row, the title left and a quiet 12px `--ink-2` note right;
-`.rov-title` is `--fs-section` / 600 / -0.01em. The headline is `--fs-hero` (`--fs-display` in a card under 760px), the
+`.rov-title` is `--fs-section` / 600 / -0.01em. The headline is `--fs-display` and its sub `--fs-section`, at every width, the
 numerals `--fs-display` (`--fs-stat` narrow), and every other canvas size snaps to the nearest step. The Details
 strip (`dl.rd-kv.rov-strip`) has the same corner; its ground is `--panel` and each cell draws its own hairlines, a
 1px `--line` outline over the 1px gaps, so a part-filled last row shows the ground, not a grey block. A block the

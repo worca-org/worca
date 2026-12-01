@@ -17,8 +17,8 @@
 .rov-lead:not(:has(> .rov-need:not([hidden]))){padding-bottom:28px;}
 .rov-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:20px 32px;min-width:0;}
 .rov-words{flex:1 1 280px;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;}
-.rov-headline{margin:0;min-width:0;font-size:var(--fs-hero);line-height:var(--lh-title);font-weight:600;letter-spacing:-0.025em;color:var(--ink);overflow-wrap:anywhere;}
-.rov-sub{min-width:0;font-size:var(--fs-subpage);line-height:var(--lh-title);color:var(--ink-2);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+.rov-headline{margin:0;min-width:0;font-size:var(--fs-display);line-height:var(--lh-title);font-weight:600;letter-spacing:-0.025em;color:var(--ink);overflow-wrap:anywhere;}
+.rov-sub{min-width:0;font-size:var(--fs-section);line-height:var(--lh-title);color:var(--ink-2);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
 a.rov-sub{text-decoration:underline;text-underline-offset:3px;}
 a.rov-sub:hover{color:var(--ink);}
 .rov-nums{flex:none;margin:0;display:flex;min-width:0;}
@@ -176,8 +176,7 @@ a.rov-sub:hover{color:var(--ink);}
   .rd-sheet.rov{gap:12px;}
   .rov-card.rov-lead{padding:20px 20px 0;}
   .rov-head{flex-direction:column;align-items:stretch;gap:16px;}
-  .rov-headline{font-size:var(--fs-display);}
-  .rov-sub{font-size:var(--fs-section);}
+  .rov-words{flex:none;}   /* in a column the 280px basis would be its height */
   .rov-num:not(:last-child){padding-right:24px;}
   .rov-num + .rov-num{padding-left:24px;}
   .rov-num-v{font-size:var(--fs-stat);}

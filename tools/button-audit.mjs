@@ -198,7 +198,7 @@ export function auditSizes(root, spec, env) {
 /** Type scale (docs/design-system.md › Type): every visible element with its own text renders at a step. The graph
  *  canvases, SVG and the terminal are skipped (D23). One entry per element signature. */
 export const TYPE_SPEC = Object.freeze({
-  sizes: [11, 12, 13, 15, 18, 22, 26, 28, 32],           // 28 = --fs-display, the run page's numerals; 32 = --fs-hero, the Chat home hero and the run page's headline
+  sizes: [11, 12, 13, 15, 18, 22, 26, 28, 32],           // 28 = --fs-display, the run page's headline and numerals; 32 = --fs-hero, the Chat home hero
   skip: 'svg, .run-flow, .gv-world, .xterm',
 });
 
