@@ -48,7 +48,7 @@ import { changeStoryPart, fillStoryParts, removeStoryPart, setStorySize, storyOp
 import { careSizeOf, normalizeStory, storyReadOutcome, storyRevisionCurrent } from '../shared/shape/story.mjs';
 import { GUIDE_SIZES, guideRegister } from '../shared/prompt-check/assessment.mjs';
 import { PLAN_ASK_KIND, validatePlanAnswer, validateOutlineAnswer, renderPlanFeedback, SHAPING_FEEDBACK_PREVIEW } from './shape/run.mjs';
-import { createSliceFeature, retireFeaturesOf, earlierSliceChanges, featureClarify, featureNotes, featureView, carriedRequirements } from './shape/features.mjs';
+import { createSliceFeature, newFeatureId, retireFeaturesOf, earlierSliceChanges, featureClarify, featureNotes, featureView, carriedRequirements } from './shape/features.mjs';
 import { changeCaseOf } from '../shared/shape/req-change.mjs';
 import { planRequirementChange } from './shape/changes.mjs';
 import { fileSha, planOutputOf } from './shape/outline-file.mjs';
@@ -85,6 +85,7 @@ import { VERIFY_RESULT_FILE } from './shape/verifier.mjs';
 import { criteriaCheck, criteriaList, criterionIds, coverageOf, criteriaExamples } from '../shared/review/coverage.mjs';
 import { normalizeDecisions, conflictDecisions, validateDecisionPicks, decisionClarifications } from '../shared/review/decisions.mjs';
 import { createScheduler, sliceExecutionId, QUIESCENCE_WARNING } from './graph/scheduler.mjs';
+import { stageFeatureFiles, removeFeatureFiles } from './run-inherit.mjs';
 import { sigkillGraceMs } from './engines/spawn.mjs';
 import { runExecution, allocateOutputs, allocateVerdict, readDecomposition, decompositionProblems, CHECKLIST_REVIEWER_KEY, SLICE_PLANNER_KEY, SLICE_SCOPE_AGENT_KEYS, STORY_HANDOVER_KEYS, TEST_WRITER_AGENT_KEY, _testing as executorTesting } from './graph/executor.mjs';
 import { serialQueue, measureCodeCursor, collectStepEvidence, withoutMembers } from './graph/human-evidence.mjs';
@@ -324,6 +325,9 @@ export class GraphOrchestrator extends RunHarness {
     // What THIS run was told to use over the project's settings, beside the cells it resolved to (the run page marks
     // those pills "this run only"; resume reads the cells, never this).
     if (overlay) manifest.runOverlay = structuredClone(overlay);
+    // The person's OK to run an engine that cannot enforce the guardrails: a run started from this one keeps it on the
+    // same engine and guardrail set (run-inherit.mjs), as a resume does.
+    if (this._allowUnguardedEngine) manifest.allowUnguardedEngine = true;
     if (careRun) manifest.careRun = structuredClone(careRun);
     // D8: the named version this run used (plans/workflow-tests-plan.md); absent = the workflow's row.
     if (Number.isInteger(resolved.versionNo)) manifest.workflowVersion = { no: resolved.versionNo };
@@ -2398,8 +2402,8 @@ export class GraphOrchestrator extends RunHarness {
   }
 
   /** D19: the feature's Clarify answers for a later slice; empty when they cannot be read (Clarify is skipped anyway). */
-  _featureClarify() {
-    try { return featureClarify(this.runShape.slice.feature) || { questions: null, answers: null }; }
+  _featureClarify(featureId = this.runShape.slice.feature) {
+    try { return featureClarify(featureId) || { questions: null, answers: null }; }
     catch (err) { this._log('orchestrator', 'warn', `slice clarify: cannot read the feature's answers: ${err?.message || err}`); return { questions: null, answers: null }; }
   }
 
@@ -2544,13 +2548,15 @@ export class GraphOrchestrator extends RunHarness {
       const refusal = splitApproveError(outline, payload.edits, rules);
       if (refusal) { error = refusal; carried = payload.edits?.length ? payload.edits : null; retry += 1; continue; }
       let feature;
+      const featureId = newFeatureId();
+      const base = await this._sliceRequestBase(featureId);
       try {
         feature = createSliceFeature({
-          pipelineId: this.pipeline.id, projectDir: this.projectDir, title: this.state.title || 'Feature',
+          id: featureId, pipelineId: this.pipeline.id, projectDir: this.projectDir, title: this.state.title || 'Feature',
           outline: applied.outline, proposed: outline.slices.length, merges: applied.merges, removals: applied.removals,
           approveEach: payload.approveEach === true, perspectives: this._shapePerspectives(),
           workflowId: this._shapePerspectives().includes('ux') ? SHAPE_UX_WORKFLOW_ID : SHAPE_WORKFLOW_ID,
-          base: this._sliceRequestBase(), replaces: this.runShape?.replaces || null, startedBy: this._runStarter(), pr: this._featurePr(),
+          base, replaces: this.runShape?.replaces || null, startedBy: this._runStarter(), pr: this._featurePr(),
           // B2 (D10, d-3): the marker, not the live flag, decides whether the feature records its Care.
           care: this._shapeRec?.care || null, smallRuns: this._shapeRec?.smallRuns === true,
           // From the outline with the person's edits (a `confirm` edit changes the role). Always an object for a marked run:
@@ -2558,6 +2564,7 @@ export class GraphOrchestrator extends RunHarness {
           requirementKinds: this._shapeRec?.smallRuns === true ? confirmedKindsOf(applied.outline) : null,
         });
       } catch (err) {
+        removeFeatureFiles(featureId);   // the copies staged for a feature that does not exist
         this._log('orchestrator', 'warn', `slices: cannot create the feature: ${err?.message || err}`);
         error = `Could not set up the later slices: ${err?.message || err}. Try again, or choose Don't slice.`;
         carried = payload.edits?.length ? payload.edits : null;   // the card starts from them again (plan.edits)
@@ -2842,14 +2849,26 @@ export class GraphOrchestrator extends RunHarness {
 
   /** L6: what a slice ticket's request copies from this run (F11). `sliceRequest` moves `model` into
    *  `request.internal`, where a fired ticket's model is read (F24). Effort has no /api/run field. */
-  _sliceRequestBase() {
+  async _sliceRequestBase(featureId) {
+    const extrasPaths = this.extrasFiles?.length ? await stageFeatureFiles(this.pipeline.dir, this.extrasFiles.map((f) => f.name), featureId) : [];
     const engine = this.claude.engine;
+    const overlay = this._runOverlay();
     return {
       ...(this.guardrailsId ? { guardrailsId: this.guardrailsId } : {}),
       ...(this.claude.model ? { model: this.claude.model } : {}),
       ...(engine && engine !== 'claude' ? { engine } : {}),
+      // The person's OK to run an engine that cannot enforce the guardrails goes with that engine and guardrail set.
+      ...(this._allowUnguardedEngine ? { allowUnguardedEngine: true } : {}),
       ...(this.claude.mock ? { mock: true } : {}),
       ...(this._night.optIn ? { nightMode: true } : {}),      // the run's mark; "Never on this run" stays on its one run
+      // What the person gave this run that every later run of the feature needs too (a mockup attached to run 1 is
+      // the brief of runs 2..N): the attached files (copies staged now for this feature, which outlive Archive), the
+      // MCP servers they turned off, a remote run they picked (a saved default resolves again), and the per-agent
+      // picks, which name this workflow's nodes and so apply only to a slice on the same workflow (requestOptions).
+      ...(extrasPaths.length ? { extrasPaths } : {}),
+      ...(this.mcpOptOut?.length ? { mcpOptOut: [...this.mcpOptOut] } : {}),
+      ...(this.execEnvKind && this.execEnvKind !== 'local' && !this.opts?.execEnvDefault ? { execEnv: this.execEnvKind } : {}),
+      ...(overlay ? { overlay, overlayWorkflowId: this.workflowId } : {}),
     };
   }
 
@@ -3072,6 +3091,11 @@ export class GraphOrchestrator extends RunHarness {
       if (this.runShape?.slice?.index > 1 && nc.runnerType === 'clarifier') {
         // D19: slices 2…N plan once: Clarify publishes the feature's answers instead of asking again.
         ctx.carriedClarify = this._featureClarify();
+      } else if (this.runShape?.replaces && !this.runShape.slice && nc.runnerType === 'clarifier') {
+        // Re-plan the rest: the person answered Clarify for this feature already; the replaced feature's answers are
+        // published again instead of asked twice. None readable: Clarify asks as for any run.
+        const carried = this._featureClarify(this.runShape.replaces);
+        if (carried.questions || carried.answers) ctx.carriedClarify = { ...carried, replan: true };   // its log line names a run, not a slice
       }
       let result = await this._runNodeAttempts(nc, ctx);
       result = await this._questionsLoop(nc, ctx, result);

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { getDb, tx } from './db.mjs';
 import { tailBytes } from './git-info.mjs';
+import { inheritFromRun, stagedFilesOf } from './run-inherit.mjs';
 import { PR_FIX_WORKFLOW_ID } from './graph/builtin-workflows.mjs';
 import { limitBlocked, noteLimited, readLimitKeyOfPrUrl, _testing as hostLimitsTesting } from './host-rate-limit.mjs';
 
@@ -637,10 +638,18 @@ export function createPrWatcher(deps = {}) {
     let r;
     // Shaper s5 (D20): the fix run is a round of the PR's run; the server numbers it (roundsOf).
     // A conflict / behind run merges conflictRef: the harness then measures from git's own merge of it (mergeIn).
-    try { r = await deps.startRun(body, { startedBy: 'pr-watch', runId, prWatchRunId: runId,
+    // The watched run's MCP opt-outs, night mode and attached files go along (run-inherit.mjs; the fields above win), so
+    // a "does not match the mockup" comment reaches a fix run that has the mockup.
+    // The files are copies worca made of the watched run's (a file it could not copy is left out, never a refused
+    // start); invokeStartRun stages them for the run before it returns, so they are dropped right after.
+    let i = null;
+    try { i = await (deps.inherit ?? inheritFromRun)(body, w.pipelineId);
+      r = await deps.startRun(i.body, { startedBy: 'pr-watch', runId, prWatchRunId: runId,
+      ...(i.extrasPaths.length ? { extrasFiles: stagedFilesOf(i.extrasPaths) } : {}),
       roundOf: { pipelineId: w.pipelineId, ...fixRoundWords(pending, w.memberKey) },
       ...(triggers.conflict ? { mergeIn: { ref: conflictRef(triggers.conflict) } } : {}) }); }
     catch { r = { status: 500 }; }
+    finally { await i?.drop?.(); }
     const cur = getWatch(w.prUrl);
     if (r?.status !== 200) {
       // Refused before any pipeline existed: the reservation still counts toward the cap.

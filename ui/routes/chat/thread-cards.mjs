@@ -42,6 +42,8 @@ import { HARDENED_CLONE_ONLY_TEXT, isHardenedBox } from '../../../src/core/secur
 import { addAskWebHost } from '../../../src/core/settings.mjs';
 import { applyChanges, applyRoute, applyRequirementCard } from '../../../src/core/shape/changes.mjs';
 import { addFeatureNote, appendFeatureRun, currentFeatureId } from '../../../src/core/shape/features.mjs';
+import { originPipelineOfFeature } from '../../../src/core/shape/small-runs.mjs';
+import { inheritFromRun } from '../../../src/core/run-inherit.mjs';
 import { nextRound } from '../../../src/core/shape/rounds.mjs';
 import { shipCardVerb } from '../../../src/core/shape/ship.mjs';
 import { hostAllowed as askHostAllowed } from '../../../src/core/web-allowlist.mjs';
@@ -489,6 +491,7 @@ async function askCardHandler(req, res) {
         const by = actorOf(req);
         // D19: every card start is tag-exempt; the round number is read at Start (nextRound, src/core/shape/rounds.mjs).
         const deps = { startRun: (b, extra) => startRunAs(req, b, { ...extra, _cardStart: true }), nextRound,
+          inherit: inheritFromRun, originOf: (fid) => originPipelineOfFeature(currentFeatureId(fid)),
           addNote: (fid, n) => addFeatureNote(currentFeatureId(fid), { ...n, by }),
           appendRun: (fid, o) => appendFeatureRun(currentFeatureId(fid), { ...o, by }), tick: () => { void schedulerTick(); } };
         r = c.type === 'changes' ? await applyChanges(c, deps) : await applyRoute(c, v, deps);

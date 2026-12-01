@@ -251,6 +251,23 @@ test('C1 prototypeOfPipeline / prototypeOfFeature: the origin run\'s saved proto
   assert.equal(prototypeOfFeature('feat-unknown'), null);
 });
 
+test("C1 prototypeOfFeature after Re-plan the rest: the replaced feature's confirmed prototype, its origin's when it has one", () => {
+  const f = mk(2);
+  const prototype = { v: 1, state: 'confirmed', screenIds: ['R-ux-1'], designId: 'd_2', round: 1, version: 1, screens: [],
+    costUsd: 1, findings: [], reviewRounds: 0, remarks: 0, rebuilt: false,
+    ref: { dir: '/x/prototype-confirmed', version: 1, designId: 'd_2' }, at: '2026-11-21T10:00:00.000Z' };
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?')
+    .run(JSON.stringify(buildShapeStats(shapeRecordFrom({ smallRuns: true, prototype }), [])), f.pid);
+  const replan = mk(2);   // its origin is the re-plan run: no prototype of its own
+  getDb().prepare('UPDATE shape_features SET replaces = ? WHERE id = ?').run(f.id, replan.id);
+  assert.deepEqual(prototypeOfFeature(replan.id).ref, prototype.ref);
+  const again = mk(2);
+  getDb().prepare('UPDATE shape_features SET replaces = ? WHERE id = ?').run(replan.id, again.id);
+  assert.deepEqual(prototypeOfFeature(again.id).ref, prototype.ref, 'two re-plans back');
+  getDb().prepare('UPDATE shape_features SET replaces = ? WHERE id = ?').run(again.id, f.id);   // a loop never hangs
+  assert.equal(prototypeOfFeature(mk(2).id), null);
+});
+
 // ── The story the Decisions tab keeps: the origin run's, once Start saved its Care ──────────────────────────────────
 const START_CARE = { position: 'lean', chosenBy: 'person', worcaPick: 'thorough', reason: 'Worca picks Thorough: it touches payments',
   facts: { touches: ['payments'], requirements: 3, subsystems: [], screens: false, size: 'small' }, at: '2026-11-21T10:00:00.000Z' };

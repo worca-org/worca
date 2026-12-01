@@ -31,6 +31,7 @@ import { holdsUpOf, namedWaits, neededByOf } from '../../shared/shape/run-status
 import { CHANGES_MAX } from '../../shared/shape/req-change.mjs';
 import { PLAN_ASK_KIND } from './run.mjs';
 import { splitAskStop, splitStepStop } from '../../shared/shape/step-stops.mjs';
+import { removeFeatureFiles } from '../run-inherit.mjs';
 import { nextStepOf } from '../../shared/shape/next-step.mjs';
 import { SHAPE_SLICE_REQ_WORKFLOW_ID, SHAPE_UX_SLICE_REQ_WORKFLOW_ID } from '../graph/builtin-workflows.mjs';
 import { roundsOf } from './rounds.mjs';
@@ -54,11 +55,16 @@ export function sliceTitle(featureTitle, index, total, slice) {
   return `Run ${index} · ${clipTitle(slice && slice.title, SLICE_TITLE_MAX) || `slice ${index}`}`;
 }
 
-/** F24: a stored request's run options. A fired ticket reads its model and starter from `request.internal`
- *  (ui/server.mjs:1985-1992, :2331); `engine`, `mock` and `guardrailsId` are ordinary top-level body fields. */
-function requestOptions(base = {}, startedBy = null) {
-  const { model, ...top } = base;
-  return { top, internal: { ...(startedBy ? { startedBy } : {}), ...(model ? { model } : {}) } };
+/** F24: a stored request's run options. A fired ticket reads its model, starter and attached files from
+ *  `request.internal` (startRunHandler: `stored.extrasPaths`, read when the ticket fires, a file gone by then is left
+ *  out); `engine`, `mock`, `guardrailsId`, `mcpOptOut` and `execEnv` are ordinary top-level body fields. The origin's
+ *  per-agent `overlay` names its workflow's nodes, so it goes only to a run on that same workflow (`workflowId`). */
+export function requestOptions(base = {}, startedBy = null, workflowId = undefined) {
+  const { model, extrasPaths, overlay, overlayWorkflowId, ...top } = base || {};
+  return {
+    top: { ...top, ...(overlay && workflowId !== undefined && workflowId === overlayWorkflowId ? { overlay } : {}) },
+    internal: { ...(startedBy ? { startedBy } : {}), ...(model ? { model } : {}), ...(Array.isArray(extrasPaths) && extrasPaths.length ? { extrasPaths: [...extrasPaths] } : {}) },
+  };
 }
 
 /** Small runs C2: a marked feature whose Care has no separate Test writer (Lean) asks its runs for the tests first. */
@@ -72,7 +78,7 @@ function testsFirstOf(featureId) {
 export function sliceRequest({ feature, index, outline, perspectives, workflowId, base = {}, projectDir, startedBy = null, sourceBranch = null,
   requirementsFirst = false }) {
   const total = outline.slices.length;
-  const { top, internal } = requestOptions(base, startedBy);
+  const { top, internal } = requestOptions(base, startedBy, workflowId);
   return {
     projectDir,
     prompt: sliceBrief({ featureTitle: feature.title, outline, index, testsFirst: testsFirstOf(feature.id) }),
@@ -108,12 +114,15 @@ function featureRecord({ care, requirementKinds, replaces, outline }) {
  *  `care` and `requirementKinds` (Shaper small runs A2) are read only when `smallRuns` is true: the live flag by default,
  *  the origin run's marker when the orchestrator splits (B2 D10, d-3); a refused one throws before the tx. */
 // node:sqlite refuses to bind `undefined`: every bound value has a default.
-export function createSliceFeature({ pipelineId, projectDir, title, outline, proposed = null, merges = 0, removals = 0,
+/** A new feature's id (the orchestrator takes one first, to stage the feature's files under it). */
+export const newFeatureId = () => `feat_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+
+export function createSliceFeature({ id = newFeatureId(), pipelineId, projectDir, title, outline, proposed = null, merges = 0, removals = 0,
   approveEach = false, perspectives, workflowId, base = {}, replaces = null, startedBy = null, pr = null, care = null,
   requirementKinds = null, smallRuns = shaperSmallRunsOn(), now = Date.now() }) {
   const db = getDb();
   const record = smallRuns === true ? featureRecord({ care, requirementKinds, replaces, outline }) : null;
-  const id = `feat_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  const ended = [];   // the features this one replaces: their staged files go once it exists
   const ts = iso(now);
   const total = outline.slices.length;
   const feature = { id, title };
@@ -121,7 +130,7 @@ export function createSliceFeature({ pipelineId, projectDir, title, outline, pro
   tx(() => {
     // F48: by origin, not by slice 1's row: a restarted slice 1 points its row at a new ticket.
     const prior = db.prepare("SELECT id FROM shape_features WHERE origin_pipeline_id = ? AND status = 'active'").all(String(pipelineId));
-    for (const p of prior) { cancelOpenTickets(p.id, { by: startedBy, now }); markReplaced(p.id, id, ts); }
+    for (const p of prior) { cancelOpenTickets(p.id, { by: startedBy, now }); markReplaced(p.id, id, ts); ended.push(p.id); }
     db.prepare(`INSERT INTO shape_features (id, title, project_dir, origin_pipeline_id, source_branch, outline, request_base,
       perspectives, workflow_id, approve_each, status, proposed, merges, removals, replaces, replaced_by, created_by, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, NULL, ?, ?, ?)`)
@@ -146,8 +155,9 @@ export function createSliceFeature({ pipelineId, projectDir, title, outline, pro
     const kept = replaces ? db.prepare('SELECT pr_open, pr_slices, pr_source FROM shape_features WHERE id = ?').get(String(replaces)) : null;
     const stored = kept && kept.pr_open ? kept : pr ? { pr_open: pr.open, pr_slices: pr.slices, pr_source: JSON.stringify(pr.source || {}) } : null;
     if (stored) db.prepare('UPDATE shape_features SET pr_open = ?, pr_slices = ?, pr_source = ? WHERE id = ?').run(stored.pr_open, stored.pr_slices, stored.pr_source, id);
-    if (replaces) markReplaced(replaces, id, ts);
+    if (replaces) { markReplaced(replaces, id, ts); ended.push(String(replaces)); }
   });
+  for (const fid of ended) removeFeatureFiles(fid);
   return { id, total };
 }
 
@@ -164,6 +174,7 @@ export function retireFeaturesOf(pipelineId, { by = null, now = Date.now() } = {
       db.prepare("UPDATE shape_features SET status = 'canceled', updated_at = ? WHERE id = ?").run(iso(now), fid);
     }
   });
+  for (const fid of ids) removeFeatureFiles(fid);   // the files staged for its later runs
   return ids.length;
 }
 
@@ -1257,6 +1268,7 @@ export function cancelRest(id, { by = null, now = Date.now() } = {}) {
     canceled = cancelOpenTickets(id, { by, now });
     getDb().prepare("UPDATE shape_features SET status = 'canceled', updated_at = ? WHERE id = ?").run(iso(now), id);
   });
+  removeFeatureFiles(id);   // the files staged for its later runs
   return { canceled };
 }
 
@@ -1545,11 +1557,12 @@ export function replanRest(id, { live = () => null, by = null, now = Date.now() 
   if (prev?.pending) return { status: 409, error: 'the last finished slice is still merging its work back: try again in a moment' };
   if (lastDone && !prev?.sourceBranch) return { status: 409, error: `slice ${lastDone.index} has no branch to start from` };
   const branch = lastDone ? prev.sourceBranch : f.source_branch || null;
-  const { top, internal } = requestOptions(f.base, by);
+  const workflowId = !carried ? f.workflow_id : f.perspectives.includes('ux') ? SHAPE_UX_SLICE_REQ_WORKFLOW_ID : SHAPE_SLICE_REQ_WORKFLOW_ID;
+  const { top, internal } = requestOptions(f.base, by, workflowId);
   const request = {
     projectDir: f.project_dir, prompt: replanBrief({ featureTitle: f.title, outline: f.outline, doneCount: view.done, carried }),
     title: `${f.title} · re-plan`,
-    workflowId: !carried ? f.workflow_id : f.perspectives.includes('ux') ? SHAPE_UX_SLICE_REQ_WORKFLOW_ID : SHAPE_SLICE_REQ_WORKFLOW_ID, ...top, ...(branch ? { sourceBranch: branch } : {}),
+    workflowId, ...top, ...(branch ? { sourceBranch: branch } : {}),
     ...originCarry(f),
     shape: { perspectives: f.perspectives, slices: 'auto', replaces: id },
     internal,

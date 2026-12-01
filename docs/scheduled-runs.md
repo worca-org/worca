@@ -199,6 +199,8 @@ server. `--wait` holds the terminal: the process owns its ticket (the server sho
 it but never starts it while the owner is alive), polls the row so **Run now**,
 **Change time** and **Cancel** from the UI still work, and hands the ticket back to
 the server on Ctrl+C. `--model`, `--permission-mode` and `--yes` survive the wait.
+`--engine`, `--allow-unguarded-engine` and `--exec-env` are stored with the run, so a
+run the server fires starts on that engine and in that environment too.
 
 `worca schedule show` on an after-run prints `after`, `on error` (start anyway / do not
 start) and `source` instead of `when` and `if missed`. `worca schedule cancel` has no

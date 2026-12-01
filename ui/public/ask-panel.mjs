@@ -9038,6 +9038,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     focus: () => focusComposer(),
     announce: (text) => announce(text),
     refit: () => { if (el.fitBar) el.fitBar(); },   // an add-on put a control in the bar or took one out
+    attachedFiles: () => st.pendingFiles.length,     // a send an add-on takes carries text only: it says so instead
   };
   function mountAddons() {
     for (const addon of composerAddons()) {

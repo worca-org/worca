@@ -56,6 +56,21 @@ export function changesCard({ text, facts }) {
     ...(first ? { requirementsFirst: { count: f.agreed.length, block: changesRequirementsBlock(f.agreed, f.acceptance) } } : {}) };
 }
 
+/** A card's run started from the run it changes (`originId`): that run's engine (with the person's OK to run it
+ *  unguarded, where it still applies), mock, night mode, MCP opt-outs, workflow, per-agent picks and attached files go
+ *  with it (src/core/run-inherit.mjs; the card's own fields win), so a round of a Codex or mock run is not a Claude or
+ *  real one, and a mockup attached to the run reaches its changes too. The files are copies in a folder worca owns,
+ *  dropped once the new run has its own (`_dropOnceCopied`, startRunAs) or at once when it did not start.
+ *  `deps.inherit` absent (a caller without the reader): the card's body as it is. */
+async function startFrom(deps, body, originId, extra = {}) {
+  const got = deps.inherit && originId ? await deps.inherit(body, originId, { workflow: true }) : { body, extrasPaths: [], drop: null };
+  const files = got.extrasPaths.length ? { _extrasPaths: got.extrasPaths, _dropOnceCopied: got.drop } : {};
+  let r;
+  try { r = await deps.startRun(got.body, { ...extra, ...files }); } catch (err) { await got.drop?.(); throw err; }
+  if (!(r?.status >= 200 && r.status <= 299)) await got.drop?.();
+  return r;
+}
+
 /** Start on a changes card. @returns {Promise<{ok: true, result: object}|{ok: false, status: number, error: string}>} */
 export async function applyChanges(card, deps) {
   const { kind, target } = card.landing;
@@ -63,7 +78,7 @@ export async function applyChanges(card, deps) {
     // The number is taken now, not when the card was posted: a Watch PR fix round may have run in between (D20).
     const round = deps.nextRound ? deps.nextRound(target.roundOf) : target.round;
     const _roundOf = { pipelineId: target.roundOf, round, request: firstLine(card.text) };
-    const r = await deps.startRun(card.run, { _roundOf });
+    const r = await startFrom(deps, card.run, target.roundOf, { _roundOf });
     return r.status < 300 ? { ok: true, result: { runId: r.body.runId, round, pr: (target.pr && target.pr.number) || null } } : startError(r);
   }
   if (kind === 'next-plan') return planNote(target.featureId, card.text, deps);
@@ -74,7 +89,7 @@ export async function applyChanges(card, deps) {
     deps.tick();
     return { ok: true, result: { index: a.index, ticketId: a.ticketId } };
   }
-  const r = await deps.startRun(card.run, {});                       // a plain run's follow-up from its base
+  const r = await startFrom(deps, card.run, card.pipelineId);         // a plain run's follow-up from its base
   return r.status < 300 ? { ok: true, result: { runId: r.body.runId } } : startError(r);
 }
 
@@ -99,9 +114,10 @@ export async function applyRoute(card, v, deps) {
   if (v.verb === 'add') { const a = deps.appendRun(card.featureId, { title: firstLine(card.text), goal: card.text, kind: 'extra' }); deps.tick(); return { ok: true, result: { index: a.index } }; }
   if (v.verb === 'save') return { ok: true, result: { note: 'idea', index: deps.addNote(card.featureId, { kind: 'idea', text: card.text }).runIndex } };
   // own: from the base at once, runs alongside, its own PR (no shape, no marker)
-  const r = await deps.startRun({ prompt: card.text, projectDir: card.projectDir, ...(card.base ? { sourceBranch: card.base } : {}),
+  const r = await startFrom(deps, { prompt: card.text, projectDir: card.projectDir, ...(card.base ? { sourceBranch: card.base } : {}),
     ...(card.guardrailsId ? { guardrailsId: card.guardrailsId } : {}),
-    ...(card.tags && card.tags.length ? { tags: card.tags } : {}), ...(card.labels && card.labels.length ? { labels: card.labels } : {}) }, {});
+    ...(card.tags && card.tags.length ? { tags: card.tags } : {}), ...(card.labels && card.labels.length ? { labels: card.labels } : {}) },
+  deps.originOf ? deps.originOf(card.featureId) : null);
   return r.status < 300 ? { ok: true, result: { runId: r.body.runId } } : startError(r);
 }
 

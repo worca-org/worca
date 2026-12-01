@@ -4100,7 +4100,7 @@ async function fireResumeTicket(ticket, pipelineId) {
       by: scheduledBy || 'local',
       mock: isTruthy(process.env.WORCA_MOCK ?? process.env.ORCH_MOCK),
       ...(engine ? { engine } : {}),
-      ...(internal.autoLimitResume ? { autoLimitResume: true } : {}),
+      ...(internal.autoLimitResume ? { autoLimitResume: true } : {}), ...(saved.resumePoint?.runAuto === true ? { auto: true } : {}),   // --yes stays
     }); if (out?.held) return { ok: false, hold: true, error: `the run waits its turn (after run ${out.after})` };   // slice 7: kept for the next tick
     // The feed learns how the resumed run ends through the same recordOutcome hook a
     // schedule-started run uses (wireRun keys on entry.ticketId).
@@ -7399,8 +7399,8 @@ async function startRunAs(req, body, extra = {}) {
     status(code) { this.statusCode = code; return this; },
     json(payload) { out = { status: this.statusCode, body: payload }; return this; },
   };
-  await startRunHandler(Object.assign(Object.create(req), { body }, extra), res);
-  return out;
+  await startRunHandler(Object.assign(Object.create(req), { body }, extra), res); const drop = extra._dropOnceCopied;   // copies of an origin run's files (run-inherit.mjs): gone once the new run has its own
+  if (typeof drop === 'function') { if (out.status === 200 && out.body?.runId) dropStagedOnceCopied(out.body.runId, drop); else void drop(); } return out;
 }
 
 /** Write each OPEN member PR's related-PRs block (POST /api/pr/crosslink, and a workspace automation's fix). */

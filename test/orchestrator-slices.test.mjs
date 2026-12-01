@@ -575,6 +575,24 @@ test('D19: slice 2 asks no Clarify question and its Planner gets slice 1\'s answ
   assert.ok(audit(h.orch).some((x) => x.includes("skipped, this slice uses the feature's answers")));
 });
 
+// Finding 7 (PR 1788): Re-plan the rest carries the replaced feature's Clarify answers; its log line names a run.
+test("Re-plan the rest asks no Clarify question again and its log says this run, not this slice, uses the feature's answers", async () => {
+  const pid = `p-replan-clarify-${Date.now()}`;
+  seedPipelineRow({ id: pid });
+  await writeClarify(pid, { questions: { questions: [{ id: 'q1', question: 'Where?', options: ['A', 'B'] }] },
+    answers: { answers: [{ id: 'q1', question: 'Where?', choice: 'B' }], answeredBy: 'local' } });
+  const f = createSliceFeature({ pipelineId: pid, projectDir: gitDir('slices-replan-clarify'), title: 'T', outline: MOCK_OUTLINE,
+    perspectives: SHAPE.perspectives, workflowId: 'wf_shape', approveEach: false });
+  const asked = [];
+  const h = start({ prompt: 'demo', shape: { ...SHAPE, slices: 'off', replaces: f.id } });
+  h.orch.on('question', (q) => asked.push(q.kind));
+  const res = await h.done;
+  assert.equal(res.status, 'done', res.error);
+  assert.ok(!asked.includes('clarify'), `asked: ${asked}`);
+  assert.ok(audit(h.orch).some((x) => x.includes("skipped, this run uses the feature's answers")), audit(h.orch).join('\n'));
+  assert.ok(!audit(h.orch).some((x) => x.includes('this slice uses')));
+});
+
 test('crash orphan: an outline offered again while its feature exists retires it on Don\'t slice', async () => {
   const dir = gitDir('slices-orphan');
   const h = start({ projectDir: dir });
