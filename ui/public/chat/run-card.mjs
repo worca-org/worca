@@ -28,6 +28,7 @@ import { paintRunStatus, statusText, kindLabel, syncActions, pauseResumeOwn, ren
 import { delegateQuestion } from '../question-delegate.mjs';
 import { paintStatusDot } from '../status-dot.mjs';
 import { cardShortWord } from '../../../src/shared/shape/run-agents.mjs';
+import { plainRunNames } from '../../../src/shared/shape/stop-description.mjs';
 import { heldAfterOf, heldResumeTitle, resumeAfterOf, resumeLabel, runStatus } from '../../../src/shared/shape/run-status.mjs';
 import { levelAtLeast } from '../ui-level.mjs';
 import { featureCardModel, oneCardModel, paintFeatureLog, needYouText } from '../shape/feature-card.mjs';
@@ -37,7 +38,9 @@ import { verifierRunRow, fixCause } from '../shape/verifier-mark.mjs';
 import { paintReqChange } from '../shape/req-change.mjs';
 import { renderShipCard, confirmRequirement, acknowledgeNote, answerNote, addFixRunsOf, firstOpenControl } from '../shape/ship-card.mjs';
 import { namedAnswer, forgetAnswer, REQUIREMENTS_AGREED } from '../shape/step-receipt.mjs';
-import { isRequirementsAsk, answerFieldOpen } from '../shape/step-card.mjs';
+import { isRequirementsAsk, answerFieldOpen, plainAsk, smallRunsAsk } from '../shape/step-card.mjs';
+import { criteriaOn, effortOn } from '../shape/effort-word.mjs';
+import { NEW_WORDS, criteriaWords } from '../../../src/shared/shape/stored-words.mjs';
 import { renderChecklistGroups } from '../shape/checklist-view.mjs';
 import { checkLine, roundCheck } from '../shape/plan-text.mjs';
 import { paintFeatureActions, REPLAN_CONFIRM, haltedResumeOf, noteStopHost } from '../shape/feature-actions.mjs';
@@ -193,7 +196,7 @@ export function answerReceipt(sent, painted) {
   if (named) return named;
   const step = (painted && (painted.step || painted.heading)) || '';
   const tail = (t) => (step ? `${t} · ${step}` : t);
-  if (sent && painted && painted.reqAsk && sent.payload && sent.payload.decision === 'approve') return REQUIREMENTS_AGREED;
+  if (sent && painted && painted.reqAsk && sent.payload && sent.payload.decision === 'approve') return painted.marked === true ? NEW_WORDS.agreed : REQUIREMENTS_AGREED;
   if (sent && painted && painted.planAsk && sent.payload && sent.payload.decision === 'approve') return planApprovedLine(painted.roleReviews);
   if (sent && sent.payload && Array.isArray(sent.payload.answers)) {
     const n = sent.payload.answers.length;
@@ -698,7 +701,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       if (!painted || painted.id !== (q.id || null)) { qErr.hidden = true; sent = null; shownFor = null; planSent = null; }
       const planAsk = askKindOf(pq) === 'plan' && !!pq.plan && !pq.plan.outline;
       painted = { id: q.id || null, runId: stepRef().runId, kind: q.kind || askKindOf(pq), heading: q.heading || '', step: q.step || '',
-        stepCard: !!q.stepCard, stop: !!(q.stop || pq.stop), stopNode: (pq.stop && pq.stop.node) || null, planAsk, reqAsk: isRequirementsAsk(pq), roleReviews: planAsk ? pq.plan.roleReviews || null : null };
+        stepCard: !!q.stepCard, stop: !!(q.stop || pq.stop), stopNode: (pq.stop && pq.stop.node) || null, planAsk, reqAsk: isRequirementsAsk(pq), marked: criteriaOn(doc, smallRunsAsk(pq)), roleReviews: planAsk ? pq.plan.roleReviews || null : null };
       qHead.textContent = painted.heading;
       qHead.hidden = !painted.heading || painted.stepCard;   // a step card's own head says it once (shaper-cards D16)
       qBody.hidden = false;
@@ -1049,7 +1052,10 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     const disable = { ...(st === 'pausing' ? { resume: 'Pausing…' } : {}), ...(changesWhy ? { 'ask-changes': changesWhy } : {}) };
     // Feature D1 (R-ux-2): a shipped marked feature's Ship step holds the one view action (View PRs): no View PR here.
     const shipDone = !!oneNow && !!shipEl.parentNode && shipEl.dataset.phase === 'applied';
-    const baseSkip = [...(oneNow || (s && s.sameAsSource && !own.ship) ? ['ship'] : []), ...(stopOpen ? ['answer'] : []), ...(shipDone ? ['open-pr'] : [])];
+    // #1747: a plain run's form drawn here is the card's one primary. Not with `fm` (the form may be a member's) or a live
+    // round (`roundRef`: Answer acts on that run). `painted` is null while a visible panel has nothing to answer.
+    const plainForm = !!painted && !qBody.hidden && !fm && !roundRef && plainAsk(s);
+    const baseSkip = [...(oneNow || (s && s.sameAsSource && !own.ship) ? ['ship'] : []), ...(stopOpen || plainForm ? ['answer'] : []), ...(shipDone ? ['open-pr'] : [])];
     // Item 10: while a stop is open its question's primary is the card's one primary. The foot keeps only Stop; every
     // other action it would draw moves into the feature ⋯ (only where there is one: a feature's controls).
     const moved = stopOpen && fc ? ((m && m.actions) || []).filter((id) => id !== 'stop' && !baseSkip.includes(id)) : [];
@@ -1237,7 +1243,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     const card = renderShipCard(doc, { phase, featureId: feature.id, title: feature.title, runs: feature.total, result: ship.result || null,
       smallRuns: ship.smallRuns, shipMode: ship.mode || null, plain: stopPlain(), prUnknown }, { countShown: true, titleShown: true, onConfirm: (id, mark, reason) => confirmRequirement(feature.id, id, mark, reason),
         onAcknowledge: (note) => acknowledgeNote(feature.id, ship.smallRuns?.findings?.checkAt, note),
-        onAnswer: (note, answer) => answerNote(feature.id, ship.smallRuns?.findings?.checkAt, note, answer),
+        onAnswer: (note, answer, opts) => answerNote(feature.id, ship.smallRuns?.findings?.checkAt, note, answer, opts),
         onAddFixRuns: () => addFixRunsOf(feature) });
     card.dataset.needsGit = '';   // shipping opens pull requests: hidden while git is missing (git-gate.mjs)
     shipEl.replaceChildren(card);
@@ -1279,7 +1285,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       title: (s && s.title) || '', status: String((lr.m && lr.m.status) || lr.r.status || '') } : null;
     curRow = typeof controls.groupOf === 'function' ? controls.groupOf(ref(), s) || null : null;
     const memo = typeof controls.memoFor === 'function' ? controls.memoFor((lr && lr.r.pipelineId) || pid || (s && s.runId) || '') : null;
-    const opts = { memo, ...(typeof controls.modelOpts === 'function' ? controls.modelOpts() : {}) };   // tests pin now / timeZone
+    const opts = { memo, smallRunsOn: effortOn(doc), ...(typeof controls.modelOpts === 'function' ? controls.modelOpts() : {}) };   // tests pin now / timeZone
     // No snapshot yet (update(null) at build, before the REST read lands): an empty status reads `stopped` in the model,
     // with an Archive that works. Show Starting and no actions until the run is known.
     const m = curRow ? curRow.model : runModel(s ? modelInput(s, status, lr) : { status: 'starting' }, opts);
@@ -1306,18 +1312,23 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       // A Requirements fold the person opened stays open across the repaint (the rows are rebuilt each paint).
       const opened = [...membersEl.querySelectorAll('.run-member')].filter((li) => li.querySelector('.plan-check-line[aria-expanded="true"]')).map((li) => li.dataset.key);
       // Small runs C2 (D13): a marked card's run rows say one short word (cardShortWord).
-      const shortState = one ? (mb) => cardShortWord(mb, shaperIn.snapOf(mb.pipelineId), sliceOfMember(shaperIn.card, mb)) : null;
       // Shaper small runs s4 (D7, D10): with the flag on, the one card's rows take word and mark from runStatus.
       const sliceMap = one && flagOn('shaperSmallRuns', doc) ? new Map(((shaperIn.card.feature && shaperIn.card.feature.slices) || []).map((x) => [x.index, x])) : null;
-      const status = sliceMap ? (mb) => runStatus({ slice: sliceOfMember(shaperIn.card, mb), slices: sliceMap, snap: shaperIn.snapOf(mb.pipelineId) }) : null;
+      // Slice 7 (G4): with the flag on, a working run says its stage, then what it does.
+      const working = !!sliceMap;
+      const shortState = one ? (mb) => cardShortWord(mb, shaperIn.snapOf(mb.pipelineId), sliceOfMember(shaperIn.card, mb), { working }) : null;
+      // Slice 8 (D8): a held answer (heldAnswerWord) in the reader's wording, naming the earlier run by the card members' titles.
+      const form = stopPlain() ? 'plain' : 'technical';
+      const names = sliceMap ? plainRunNames(curRow.members) : null;
+      const status = sliceMap ? (mb) => runStatus({ slice: sliceOfMember(shaperIn.card, mb), slices: sliceMap, snap: shaperIn.snapOf(mb.pipelineId), working, form, names }) : null;
       const buildsOn = (mb) => sliceOfMember(shaperIn.card, mb)?.buildsOn ?? null;
       // Slice 11 of the small runs (D7, D8): a fix run's cause after its title, in the reader's wording.
       const suffix = sliceMap ? (mb) => {
         const t = fixCauseText(sliceOfMember(shaperIn.card, mb)?.cause, { plain: stopPlain() });
         return t ? fixCause(doc, t) : null;
       } : null;
-      membersEl.replaceChildren(renderMemberRows(doc, curRow, { checks: fm && fm.requirementChecks, oneLine: !!one, ...(shortState ? { shortState } : {}), ...(status ? { status, buildsOn } : {}),
-        ...(suffix ? { suffix } : {}) }));
+      membersEl.replaceChildren(renderMemberRows(doc, curRow, { checks: fm && fm.requirementChecks, oneLine: !!one, ...(shortState ? { shortState } : {}), ...(status ? { status, buildsOn, working } : {}),
+        ...(suffix ? { suffix } : {}), checkLabel: criteriaWords(!!sliceMap).name }));
       for (const li of membersEl.querySelectorAll('.run-member')) if (opened.includes(li.dataset.key)) li.querySelector('.plan-check-line')?.click();
       membersEl.hidden = false;
     } else { membersEl.replaceChildren(); membersEl.hidden = true; } });
@@ -1355,7 +1366,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       const name = String(sh.approved.file || '').split(/[\\/]/).pop();
       const covered = (Array.isArray(sh.rounds) ? sh.rounds : []).filter((r) => roundCheck(r && r.coverage)).pop();   // the last round with counts
       // a run that agreed its requirements first never had a Clarify
-      shapedEl.replaceChildren(h('span', 'chat-rc-shaped-stages', covered ? `${checkLine(roundCheck(covered.coverage), 'Requirements')} · Plan ✓ · Refine ✓ while planning`
+      shapedEl.replaceChildren(h('span', 'chat-rc-shaped-stages', covered ? `${checkLine(roundCheck(covered.coverage), criteriaWords(smallOn).name)} · Plan ✓ · Refine ✓ while planning`
         : 'Clarify ✓ · Plan ✓ · Refine ✓ while planning'),
         h('span', 'chat-rc-shaped-plan', `Plan: ${name}`));
       if (sh.savedTo) {

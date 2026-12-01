@@ -199,7 +199,7 @@ test('slice 9: an open remark stop repaints from the technical to the plain word
     assert.equal(typeof remarkCard.el.querySelector('.qpanel').__stopRepaint, 'function', 'the remark stop can be repainted');
     assert.equal(offeredCard.el.querySelector('.qpanel').__stopRepaint, undefined, 'one wording: nothing to repaint');
     await readLead('product');
-    assert.equal(titleOf(remarkCard.el), 'Your turn: change the requirement?', 'the lead lands: plain');
+    assert.equal(titleOf(remarkCard.el), 'Your turn: change the criterion?', 'the lead lands: plain');
     assert.deepEqual(buttonsOf(remarkCard.el).slice(0, 2), ['Keep it as it is', 'Change it and rebuild its screens']);
     assert.equal(remarkCard.el.querySelector('.qpanel').textContent.includes('R-ux-2'), false, 'no requirement id in plain');
   } finally { release(lead || 'product'); for (const b of built) { b.dispose(); b.el.remove(); } _resetAnswerer(); }

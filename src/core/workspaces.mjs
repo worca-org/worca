@@ -26,7 +26,7 @@ import { createHash } from 'node:crypto';
 
 import { worcaHome, normalizeProjectPath, getProjectByPath, enclosingRepoOf, nestedInRepoMessage } from './projects.mjs';
 import { workModeForStart, normalizeVcs, effectiveWorkMode } from './project-kind.mjs';
-import { canonicalProjectRoot, projectKey, workspaceStorePath, isNoProjectWorkDir } from './store.mjs';
+import { canonicalProjectRoot, projectKey, workspaceStorePath, isNoProjectWorkDir, gitMarker, noRepoFrom, primeGitFacts, canonicalRootKnown, gitMarkerTargetOk } from './store.mjs';
 import { NO_PROJECT_ERRORS } from '../shared/no-project.mjs';
 import { gitAvailable } from './git-available.mjs';
 import { teamOverHttps, teamRepoState } from './git-free/team-repo.mjs';
@@ -93,18 +93,77 @@ function isDir(p) {
   try { return statSync(p).isDirectory(); } catch { return false; }
 }
 
+// isGitRepo's answers: resolve(p) -> { marker, ok, at }. A yes holds while the nearest .git marker is unchanged
+// (store.mjs gitMarker: created, removed or replaced re-asks git) and, for a .git file, the repository it points to is
+// still there (gitMarkerTargetOk); a no that git gave with a marker present
+// (an unusable .git file, a dubious-ownership refusal that safe.directory may lift) holds only IS_GIT_NO_MS.
+const _isGitRepoCache = new Map();
+const IS_GIT_REPO_MAX = 512;
+const IS_GIT_NO_MS = 5_000;
+let _isGitRepoSpawns = 0;
+/** Test seams: forget every cached isGitRepo answer; count the git calls it made. */
+export const _isGitRepoTesting = { reset() { _isGitRepoCache.clear(); _isGitRepoSpawns = 0; }, spawns: () => _isGitRepoSpawns };
+
 /**
  * True when `p` is inside a git work tree (and a directory). Never throws.
  * Exported so the server's run-target loop can reject a member that exists but is
  * no longer a git repo (§2.6 step 3) using the SAME check createWorkspace applies.
+ * Asks git (`rev-parse --is-inside-work-tree`) once per path while its .git marker is unchanged, and not at
+ * all where no repository sits at or above `p`: on Windows each git call costs ~100 ms of a blocked event loop.
  */
 export function isGitRepo(p) {
   if (!isDir(p) || !gitAvailable()) return false;
+  const dir = resolve(p);
+  const marker = gitMarker(dir);
+  if (noRepoFrom(dir, marker)) { _isGitRepoCache.delete(dir); return false; }
+  const hit = _isGitRepoCache.get(dir);
+  if (hit && hit.marker === marker && (hit.ok ? gitMarkerTargetOk(marker) : Date.now() - hit.at < IS_GIT_NO_MS)) return hit.ok;
+  let ok;
+  let answered = true;
+  _isGitRepoSpawns += 1;
   try {
     execFileSync('git', ['rev-parse', '--is-inside-work-tree'],
-      { cwd: p, stdio: ['ignore', 'pipe', 'ignore'] });
-    return true;
-  } catch { return false; }
+      { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    ok = true;
+  } catch (err) {
+    ok = false;
+    answered = typeof err?.status === 'number';   // git exited saying no; a spawn failure (EAGAIN) is remembered not at all
+  }
+  if (!answered) { _isGitRepoCache.delete(dir); return false; }
+  if (_isGitRepoCache.size >= IS_GIT_REPO_MAX && !_isGitRepoCache.has(dir)) _isGitRepoCache.delete(_isGitRepoCache.keys().next().value);
+  _isGitRepoCache.set(dir, { marker, ok, at: Date.now() });
+  return ok;
+}
+
+/**
+ * Fill isGitRepo's and canonicalProjectRoot's memos for `paths` with async git calls (a few at a time), so the sync
+ * checks a read-only route makes next answer without starting a process: one `git rev-parse` per path whose answers
+ * are not known yet, none for one already known. Never rejects.
+ * @param {string[]} paths
+ */
+export async function primeGitRepoFacts(paths, { concurrency = 4 } = {}) {
+  const want = [...new Set((Array.isArray(paths) ? paths : []).filter((p) => typeof p === 'string' && p).map((p) => resolve(p)))]
+    .filter((dir) => {
+      if (!isDir(dir) || !gitAvailable()) return false;
+      const marker = gitMarker(dir);
+      if (noRepoFrom(dir, marker)) return false;
+      const hit = _isGitRepoCache.get(dir);
+      const known = hit && hit.marker === marker && (hit.ok ? gitMarkerTargetOk(marker) : Date.now() - hit.at < IS_GIT_NO_MS);
+      return !known || !canonicalRootKnown(dir);
+    });
+  let next = 0;
+  const worker = async () => {
+    while (next < want.length) {
+      const dir = want[next++];
+      let r = null;
+      try { r = await primeGitFacts(dir); } catch { r = null; }
+      if (!r || r.marker !== gitMarker(dir)) continue;   // changed while git ran: the sync check asks again
+      _isGitRepoSpawns += 1;
+      if (_isGitRepoCache.size >= IS_GIT_REPO_MAX && !_isGitRepoCache.has(dir)) _isGitRepoCache.delete(_isGitRepoCache.keys().next().value);
+      _isGitRepoCache.set(dir, { marker: r.marker, ok: r.ok, at: Date.now() });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, want.length) }, worker));
 }
 
 /**

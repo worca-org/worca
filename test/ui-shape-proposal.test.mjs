@@ -819,11 +819,44 @@ test('slice 9 renderCareStart: the reason drops the requirement count, so it sho
     const on = careBody(pq, {}, FLAG);
     assert.equal(tipText(on), flagOnTip);
     assert.deepEqual(texts(on.row('care'), '.cap'), ['fixed after Start'], 'flag on: no visible reason line');
-    const count = new RegExp(`about ${facts.requirements} requirements`, 'g');
-    assert.equal((on.panel.textContent.match(count) || []).length, 1, `${original}: "about N requirements" shows once`);
+    const count = new RegExp(`about ${facts.requirements} story criteria`, 'g');
+    assert.equal((on.panel.textContent.match(count) || []).length, 1, `${original}: "about N story criteria" shows once`);
     assert.match(whyOf(on.panel) || '', count, `${original}: in the sentence`);
     assert.equal(pq.care.pick.reason, original, 'the recorded reason is not changed');
     assert.equal(reasonText(careBody(pq)), original, 'flag off: the reason as today');
+  }
+});
+
+test('H7 renderCareStart: a pick reason counting criteria shows the same Effort reason as one counting requirements', () => {
+  for (const [position, requirements, oldReason, newReason, size] of [
+    ['lean', 4, 'Worca picks Lean: about 4 requirements in one part (the server), no screen',
+      'Worca picks Lean: about 4 criteria in one part (the server), no screen', 'small'],
+    ['lean', 1, 'Worca picks Lean: about 1 requirements, nothing sensitive, no screen',
+      'Worca picks Lean: about 1 criterion, nothing sensitive, no screen', 'small'],
+    ['balanced', 16, 'Worca picks Balanced: it touches nothing sensitive, about 16 requirements',
+      'Worca picks Balanced: it touches nothing sensitive, about 16 criteria', 'large'],
+  ]) {
+    const tipOf = (reason) => tipText(careBody(pickPQ(position, requirements, { size, reason }), {}, FLAG));
+    const was = tipOf(oldReason);
+    assert.ok(was && !was.includes(`about ${requirements} `), `fixture: the old count is cut (${was})`);
+    assert.equal(tipOf(newReason), was, newReason);
+  }
+});
+
+test('R-qa-4 renderCareStart: flag on, a pick reason holding the old security words shows "security or compliance rules" in the Effort tooltip; flag off, as saved', () => {
+  for (const [prompt, want] of [['meet SOC 2 compliance requirements', 'security or compliance rules'],
+    ['take payments and meet SOC 2 compliance requirements', 'payments and security or compliance rules']]) {
+    const pq = realPQ(prompt, 'medium');   // picked without the gate: the old words, as saved before the new ones
+    const saved = pq.care.pick.reason;
+    assert.match(saved, /security or compliance requirements$/, 'fixture: a reason in the old words');
+    const on = careBody(pq, {}, FLAG);
+    assert.ok((tipText(on) || '').includes(`: it touches ${want}. Worca suggested Thorough`), tipText(on));
+    // No copy of the reason on the card keeps the old words: text, tooltip or screen-reader description.
+    const strings = [on.panel.textContent, ...[...on.panel.querySelectorAll('*')]
+      .flatMap((el) => ['title', 'aria-label', 'aria-description', 'data-tooltip'].map((a) => el.getAttribute(a) || ''))];
+    assert.deepEqual(strings.filter((s) => s.includes('security or compliance requirements')), []);
+    assert.equal(pq.care.pick.reason, saved, 'the recorded reason is not changed');
+    assert.equal(reasonText(careBody(pq)), saved, 'flag off: the reason as saved');
   }
 });
 
@@ -1286,9 +1319,9 @@ test('R-po-4 (example): with the story not ready Start requirements still posts 
 
 // ── The first step says why it is here (R-ux-2, R-ux-3, R-rel-1, flag shaperSmallRuns): one sentence under the title, the
 // Effort row with "fixed after Start", and Does, Estimate and History in the one fold above its table ──────────────────
-const WHY_UNKNOWN = 'Worca writes the requirements down first, then builds.';
+const WHY_UNKNOWN = 'Worca writes the story criteria down first, then builds.';
 const whySentence = (size, requirements, runs) =>
-  `This is a ${size} task, about ${requirements} requirements. Worca writes them down first, then builds in ${runs}.`;
+  `This is a ${size} task, about ${requirements} story criteria. Worca writes them down first, then builds in ${runs}.`;
 const whyOf = (panel) => panel.querySelector('.care-why')?.textContent;
 const noEstimates = () => Object.fromEntries(['lean', 'balanced', 'thorough'].map((p) => [p, { description: `${p} does`, estimate: null }]));
 const mainRows = (panel) => [...panel.querySelectorAll('.care-start > .rd-kv > .rd-kv-row')];
@@ -1504,12 +1537,12 @@ test('R-qa-6: the stylesheet puts the cap beside the indicator, and under it on 
   }
 });
 
-test('R-ux-3 example: at a 500px card the cap is under the indicator, the fold reads "Estimate and what Thorough does", and the only action is "Start requirements"', () => {
+test('R-ux-3 example: at a 500px card the cap is under the indicator, the fold reads "Estimate and what Thorough does", and the only action is "Start shaping"', () => {
   const { panel, step } = measuredBody(500, { deps: { describe: true } });
   assert.equal(step.classList.contains('is-narrow'), true);
   assert.equal(panel.querySelector('.care-effort > .care-fixed')?.textContent, 'fixed after Start');
   assert.equal(foldLabel(panel), 'Estimate and what Thorough does');
-  assert.deepEqual(texts(panel, '.qpanel-foot button'), ['Start requirements']);
+  assert.deepEqual(texts(panel, '.qpanel-foot button'), ['Start shaping']);
   assert.equal(panel.querySelector('.plan-more'), null, 'no menu');
 });
 
@@ -1606,3 +1639,40 @@ test('the Story on the first step writes its edits to the run\'s own pipeline', 
   assert.deepEqual(posts, [['/api/shape/pipelines/p-wired-run/story', { revision: 1, action: 'remove', id: 'who' }]]);
 });
 
+
+// ── Slice 12 (H2, H3, H9): the Start card of a marked feature with the flag on says story criteria and "Start shaping" ────
+test('H9: flag on, the Start sentence reads "about 16 story criteria", with no size "the story criteria", and "1 story criterion" for one', () => {
+  assert.equal(whyOf(careBody(CARE_PQ(), {}, FLAG).panel),
+    'This is a large task, about 16 story criteria. Worca writes them down first, then builds in about 8 runs.');
+  const unsized = careBody(CARE_PQ({ size: null, facts: { touches: [], requirements: null, subsystems: [], screens: false, size: null } }), {}, FLAG);
+  assert.equal(whyOf(unsized.panel), 'Worca writes the story criteria down first, then builds.');
+  const one = whyOf(careBody(pickPQ('lean', 1, { size: 'small' }), {}, FLAG).panel) || '';
+  assert.match(one, /^This is a small task, about 1 story criterion\. /);
+  assert.doesNotMatch(one, /criterions|requirement/);
+});
+
+test('H9: flag on, the fold\'s last line reads "every criterion is owned by one run"; flag off, today\'s', () => {
+  const on = careBody(CARE_PQ(), {}, FLAG).panel.querySelector('.care-fold-body');
+  assert.equal(on.lastElementChild.textContent, 'In every position: every criterion is owned by one run or confirmed by a person; no agent approves its own work.');
+  const off = careBody().panel.querySelector('.care-fold-body');
+  assert.match(off.lastElementChild.textContent, /^In every position: every requirement is owned by one run/, 'flag off: today');
+});
+
+test('H3: flag on and described, the Start card\'s one action reads "Start shaping" and its Then "the roles write the criteria."; flag off, "Start requirements"', () => {
+  const { panel } = careBody(CARE_PQ(), { describe: true }, FLAG);
+  assert.deepEqual(texts(panel, '.stopa-actions button'), ['Start shaping']);
+  assert.ok(panel.querySelector('.stopa-main').classList.contains('care-go'));
+  assert.equal(panel.querySelector('.stopa-then')?.textContent, 'Then: the roles write the criteria.');
+  assert.equal(careBody().panel.querySelector('.care-go').textContent, 'Start requirements', 'flag off: the older card (D13)');
+});
+
+test('H2: flag on, the lead picker\'s tooltip reads "The role that leads the story criteria"; the flag-off card keeps today\'s', async () => {
+  const { ui } = flagCard();
+  await tick();
+  const lead = ui.el.querySelector('button.shape-lead-pick[data-menu="shape-lead"]');
+  assert.ok(lead, 'the lead picker');
+  assert.equal(lead.title, 'The role that leads the story criteria');
+  assert.equal(ui.el.querySelector('button.shape-lead-pick[data-menu="shape-supporters"]').title, 'The roles that support the lead');
+  const { ui: off } = await reqCard({}, { lead: null });
+  assert.equal(off.el.querySelector('button.shape-lead-pick[data-menu="shape-lead"]').title, 'The role that leads the requirements', 'flag off: today');
+});

@@ -17,13 +17,13 @@ function markError(id, mark, target, reason) {
 }
 
 /** The person's marks → { ok:true, entries } in agreed order (ids may be missing) | { ok:false, error }. */
-export function normalizeAcceptance(raw, agreed) {
+export function normalizeAcceptance(raw, agreed, { criteria = false } = {}) {
   if (!Array.isArray(raw)) return { ok: false, error: 'entries must be a list' };
   const ids = agreedIds(agreed);
   const byId = new Map();
   for (const e of raw) {
     const id = String(e?.id ?? '');
-    if (!ids.includes(id)) return { ok: false, error: `${id} is not an agreed requirement` };
+    if (!ids.includes(id)) return { ok: false, error: `${id} is not an agreed ${criteria ? 'criterion' : 'requirement'}` };
     if (byId.has(id)) return { ok: false, error: `${id} is marked twice` };
     const target = text(e.target);
     const reason = text(e.reason);

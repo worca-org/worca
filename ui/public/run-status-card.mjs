@@ -10,6 +10,7 @@ import { ACTION_LABEL } from '../../src/shared/run-model.mjs';
 import { icon } from './icons.mjs';
 import { CREATE_PR_LABEL } from './ship-words.mjs';
 import { buildCheckFold } from './shape/check-row.mjs';
+import { paintWorkLine, splitWorkLine } from './shape/work-line.mjs';
 
 const BAR_STATES = new Set(['starting', 'working', 'needs-you', 'paused']);       // D20: the states the list draws a bar for
 const GROUP_ENDED = new Set(['ready', 'in-review', 'merged']);
@@ -47,7 +48,8 @@ export function statusText(m, { stageBar = false } = {}) {
   const segs = line ? line.split(SEP) : [];
   const lw = word.toLowerCase();
   let head; let rest;
-  if (segs.length && (!word || (m && m.lineSaysState) || segs[0].toLowerCase().startsWith(lw))) {
+  // A line that is the word itself (a held answer's head, slice 8) adds no detail.
+  if (m && m.still === true && line && line.toLowerCase() === lw) { head = word; rest = []; } else if (segs.length && (!word || (m && m.lineSaysState) || segs[0].toLowerCase().startsWith(lw))) {
     [head, ...rest] = segs;
   } else {
     head = word;
@@ -65,10 +67,23 @@ const dropDevState = (line) => (line == null ? line : String(line).split(SEP)
  *  Null status, a null mark and `done` return `m` itself (a done run keeps its ship line and PR dot). A null word keeps
  *  dev's word and line, only the dot changes. Otherwise the head reads the shared word and the detail keeps the step or
  *  reason, with every dev state segment and dev's "starts after run N" dropped; '' gives an empty head and no detail.
- *  Pure: a new object only when something changes. */
-export function sliceHeadModel(m, st) {
+ *  Pure: a new object only when something changes. Slice 7: `work` (optional) words a live run's head by its stage. */
+export function sliceHeadModel(m, st, work = null) {
   if (!m || !st || !st.mark || st.mark === 'done' || staleLive(st, m)) return m;
+  // Slice 7 (D12): a marked working run (`work`: run-agents.mjs runWorking) reads its stage as the word and what it does
+  // as the step; with no detail, dev's step stays unless it only repeats the stage.
+  if (work && st.mark === 'live' && work.stageLabel) {
+    const dev = dropDevState(m.barLine) || '';
+    const step = work.detail || (dev && dev !== work.stageLabel ? dev : '');
+    return { ...markDot(m, st.mark, work.stageLabel), word: work.stageLabel, lineSaysState: false, stageHead: true,
+      line: step ? `${work.stageLabel}${SEP}${step}` : work.stageLabel, barLine: step };
+  }
   if (st.word == null) return markDot(m, st.mark, m.word);
+  // Slice 8 (R-po-5, D6): a held answer says its words once, on the dashed ring (named by them), over a still bar.
+  if (st.heldAnswer === true) {
+    return { ...markDot(m, 'after', st.word), dotLabel: st.word, word: st.word, line: st.word, barLine: '', lineSaysState: false,
+      pulse: false, still: true };
+  }
   const empty = st.word === '';
   return { ...markDot(m, st.mark, st.word), word: st.word, lineSaysState: false,
     line: empty ? '' : dropDevState(m.line), barLine: empty ? null : dropDevState(m.barLine) };
@@ -89,7 +104,9 @@ export function statusSplit(m, { stageBar = false } = {}) {
   const working = !!m && m.state === 'working';
   const step = working ? String(m.barLine || stage || segs[0] || '') : stage && segs[0] === stage ? stage : '';
   const drop = new Set(working ? [step, stage] : [step]);
-  return { head: st.head, step, rest: segs.filter((s) => s && !drop.has(s)).join(SEP) };
+  // A step that only repeats the head (a working run worded by its stage, slice 7) is said once.
+  const said = m.stageHead && step && step.toLowerCase() === String(st.head || '').toLowerCase() ? '' : step;
+  return { head: st.head, step: said, rest: segs.filter((s) => s && !drop.has(s)).join(SEP) };
 }
 
 /** Run page restyle (C18): the state line's parts with the step `where` standing where the stage `S` stood, by whole-part
@@ -126,7 +143,8 @@ export function stateLineParts(host) {
  *  are built once (stateLineParts), so a live repaint never takes the focus off a line that links to the questions.
  *  `rest` (issue 1692, a finished run whose card has a route): the line also says the reason the card would.
  *  `where` (run page restyle, C18): the step the run page's status line is on ('' with no bubble), said where a stages
- *  progress's stage was; without it (not a string) or without a stage label, the line is as it was.
+ *  progress's stage was; without it (not a string) or without a stage label, the line is as it was. A marked working
+ *  run worded by its stage (`m.stageHead`, Shaper slice 7) keeps that wording: one line on every surface.
  *  `facts` (run page restyle 09, C4): strings said after the state (the project, the start time); empty ones drop, and
  *  with none left the facts span is empty and hidden. `data-text` never holds them (the question link's name reads it);
  *  the title adds them. */
@@ -137,7 +155,7 @@ export function paintStateLine(host, m, { stageBar = false, rest = false, where,
   paintStatusDot(dot, m);
   const S = m.progress && m.progress.mode === 'stages' ? String(m.progress.label || '') : '';
   const rests = rest && sp.rest ? sp.rest.split(SEP) : [];
-  const parts = typeof where === 'string' && S ? namedStep(sp, rests, S, where) : { head: sp.head, step: sp.step, rests };
+  const parts = typeof where === 'string' && S && !m.stageHead ? namedStep(sp, rests, S, where) : { head: sp.head, step: sp.step, rests };
   const after = [parts.step, ...parts.rests].filter(Boolean).join(SEP);
   const said = after ? `${SEP}${after}` : '';
   if (word.textContent !== parts.head) word.textContent = parts.head;
@@ -249,7 +267,7 @@ export function paintRunStatus(host, m, { hold = false, lead = true, rest = true
     return;
   }
   bar.hidden = !show;
-  if (show) paintProgressBar(bar, cur.progress, { pulse: !!cur.pulse });
+  if (show) paintProgressBar(bar, cur.progress, { pulse: !!cur.pulse, still: !!cur.still });
 }
 
 /**
@@ -342,8 +360,10 @@ export function memberStatusText(m) {
  *  over the row. `checks` (the chat card's feature) maps a member's key to its Requirements check: that row gets the
  *  check's fold under its status line. `oneLine` (Shaper's one card): the status sits right of the title on the same
  *  line, as a short state (`.run-member-state`), with no second line under the title. `suffix(mb)` → an element or
- *  null, drawn right after the title; without it nothing new is drawn. */
-export function renderMemberRows(doc, row, { checks, oneLine = false, shortState = null, status = null, buildsOn = null, suffix = null } = {}) {
+ *  null, drawn right after the title; without it nothing new is drawn. Slice 7 (G6): `working` (a marked feature, the
+ *  flag on) paints a live row's working line ("Review · fixing 1 finding") as the one split line (shape/work-line.mjs).
+ *  Slice 14 (R-po-5): `status(mb)` may also give `lead` (a role-narrowed row's ids), painted before the row's word. */
+export function renderMemberRows(doc, row, { checks, oneLine = false, shortState = null, status = null, buildsOn = null, suffix = null, working = false, checkLabel = 'Requirements' } = {}) {
   const ol = doc.createElement('ol');
   ol.className = oneLine ? 'run-members is-table is-one-line' : 'run-members is-table';
   const items = [...(row.planning && row.planning.model ? [{ ...row.planning, isPlanning: true }] : []), ...(row.members || [])];
@@ -366,12 +386,22 @@ export function renderMemberRows(doc, row, { checks, oneLine = false, shortState
     const said = st && typeof st.word === 'string' ? st.word
       : typeof shortState === 'function' && !mb.isPlanning ? shortState(mb) : null;
     const shown = typeof said === 'string' ? said : memberStatusText(m);
-    paintStatusDot(dot, mark ? markDot(m, mark, shown) : m);
+    // Slice 8 (R-po-5): a held answer's dot is named by its words.
+    paintStatusDot(dot, mark ? { ...markDot(m, mark, shown), ...(st.heldAnswer === true ? { dotLabel: shown } : {}) } : m);
     if (mark) li.dataset.mark = mark;
     // Shaper small runs s8 (D3): with `status`, a numbered row whose `buildsOn(mb)` is a list is a link row (run-links.mjs).
     const links = typeof status === 'function' && !unnumbered && typeof buildsOn === 'function' ? buildsOn(mb) : null;
     if (Array.isArray(links)) { li.dataset.run = String(mb.position); li.dataset.buildsOn = links.join(' '); li.tabIndex = 0; }
-    const line = textEl(doc, 'span', oneLine ? 'run-member-state' : 'run-member-line', shown);
+    // Slice 8 (R-po-5, D13): a done row whose word is just `done` is its mark and title; name and tooltip say it.
+    const doneRow = mark === 'done' && shown === 'done';
+    if (doneRow) { title.title = `${name}, done`; title.setAttribute('aria-label', `${name}, done`); }
+    // Slice 14 (R-po-5, D3): a role-narrowed row's `lead` (the role's ids, or a criteria count) comes before the row's
+    // own word and never replaces it; a done row shows the lead alone. `shown` stays the bare word (dot, name).
+    const lead = st && typeof st.lead === 'string' ? st.lead.trim() : '';
+    const text = !lead ? shown : doneRow || !shown ? lead : `${lead} · ${shown}`;
+    const line = textEl(doc, 'span', oneLine ? 'run-member-state' : 'run-member-line', text);
+    const work = working && mark === 'live' ? splitWorkLine(shown) : null;
+    if (work) paintWorkLine(line, lead ? { lead, ...work } : work);
     const pr = textEl(doc, 'span', 'run-member-pr', '');
     if (mb.adhoc) pr.append(textEl(doc, 'span', 'runs-indep', 'Independent'));
     if (m.pr && !m.pr.pending) pr.append(prChip(doc, m.pr, { link: true }));
@@ -381,9 +411,9 @@ export function renderMemberRows(doc, row, { checks, oneLine = false, shortState
     // Slice 11 of the small runs (D8): `suffix(mb)` may add one element right after the title (a fix run's cause).
     const extra = typeof suffix === 'function' ? suffix(mb) : null;
     if (extra) main.append(extra);
-    main.append(line);
+    if (!doneRow || lead) main.append(line);
     const check = checks && !mb.isPlanning ? checks[mb.pipelineId || mb.ticketId] : null;
-    if (check) { const f = buildCheckFold(doc, check, 'Requirements'); main.append(f.line, f.rows); }
+    if (check) { const f = buildCheckFold(doc, check, checkLabel); main.append(f.line, f.rows); }
     const go = doc.createElement('span');
     go.className = 'run-member-go';
     go.setAttribute('aria-hidden', 'true');

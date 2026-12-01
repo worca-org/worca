@@ -335,12 +335,12 @@ test('GET /api/settings returns {root, projectsRoot, projectsRootDefault, defaul
     assert.equal(j.hideBuiltinModels, false);
     assert.deepEqual(j.hideBuiltinEngines, {}, 'no harness hides its built-ins by default');
     assert.deepEqual(j.memoryDefrag, { model: null, effort: null }, 'no defragment model stored -> the workflow default');
-    assert.equal(j.memoryDefragDefault, 'claude-sonnet-5');
+    assert.equal(j.memoryDefragDefault, 'claude-haiku-5-5', 'Worca\'s Quick jobs default');
     assert.deepEqual(j.agentGenModel, { model: null, effort: null }, 'no agent generation model stored -> the CLI default');
     assert.deepEqual(j.namingModel, { model: null, effort: null }, 'no run naming model stored -> the cheapest ready Claude model');
     assert.deepEqual(j.commandSummaryModel, { model: null, effort: null }, 'no command summaries model stored -> the cheapest ready Claude model');
     assert.equal(j.workspaceScan, null, 'no scan models stored -> the defaults');
-    assert.deepEqual(j.workspaceScanDefault, { scanModel: 'claude-sonnet-5', scanEffort: 'medium', agentModel: 'sonnet', agentEffort: 'medium' });
+    assert.deepEqual(j.workspaceScanDefault, { scanModel: 'claude-sonnet-5-5', scanEffort: 'medium', agentModel: 'sonnet', agentEffort: 'medium' });
     assert.equal(j.workspaceScanFromRole, false, 'no Everyday tasks role: the scan default is the built-in one');
     assert.equal(j.root, '', 'nothing set yet');
     assert.equal(j.projectsRoot, '', 'the RAW setting — "" when unset, exactly like root');

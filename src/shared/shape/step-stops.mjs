@@ -5,6 +5,7 @@
 // module never builds a payload. Pure and browser-safe.
 import { applyOutlineEdits, splitBlockers } from './slices.mjs';
 import { careStory } from './story.mjs';
+import { criteriaCount, criteriaWords } from './stored-words.mjs';
 
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 const whole = (v) => (Number.isInteger(v) && v > 0 ? v : null);
@@ -69,29 +70,30 @@ export function splitAskStop(plan) {
 /** The words beside the first step's Effort indicator (the Effort cannot change once Start is pressed). */
 export const START_FIXED = 'fixed after Start';
 
-function describeStart(stop) {
+function describeStart(stop, { criteria } = {}) {
+  const w = criteriaWords(criteria);
   return row('start', {
     title: stop.story ? 'Your turn: check the story and start' : 'Your turn: pick the effort',
-    main: { label: 'Start requirements', value: 'start' },
-    then: 'the roles write the requirements.',
+    main: { label: w.start, value: 'start' },
+    then: `the roles write the ${w.many}.`,
   });
 }
 
-function describeRequirements(stop) {
+function describeRequirements(stop, { criteria } = {}) {
   const { agreed, failing } = stop;
-  const agree = { label: `Agree ${plural(agreed, 'requirement')}`, value: 'approve' };
+  const agree = { label: `Agree ${criteriaCount(agreed, criteria)}`, value: 'approve' };
   const revise = askFor(stop);
   if (failing) {
     const off = stop.agreeOff || `${failing} to fix`;
-    const title = `Your turn: fix ${plural(failing, 'requirement')}`;
+    const title = `Your turn: fix ${criteriaCount(failing, criteria)}`;
     // Not revisable: the off Agree is the only button, so it is the main one and the row has no Then line.
     if (!revise) return row('requirements-fix', { title, main: agree, offReason: off });
-    return row('requirements-fix', { title, main: { label: `Ask for changes to ${plural(failing, 'requirement')}`, value: 'revise' },
+    return row('requirements-fix', { title, main: { label: `Ask for changes to ${criteriaCount(failing, criteria)}`, value: 'revise' },
       then: 'the roles write another round.', other: { ...agree, offReason: off } });
   }
   return row('requirements', {
-    title: `Your turn: agree ${plural(agreed, 'requirement')}`, main: agree,
-    then: `${stop.prototypeNext ? 'the prototype is offered' : 'the runs are proposed'}. A requirement can still change later.`,
+    title: `Your turn: agree ${criteriaCount(agreed, criteria)}`, main: agree,
+    then: `${stop.prototypeNext ? 'the prototype is offered' : 'the runs are proposed'}. ${criteria ? 'A criterion can still change later' : 'A requirement can still change later'}.`,
     other: revise, offReason: stop.agreeOff || null,
   });
 }
@@ -99,7 +101,7 @@ function describeRequirements(stop) {
 const BUILD = { label: 'Build the prototype', value: 'build' };
 const SKIP = { label: 'Skip the prototype', value: 'skip' };
 
-function describePrototype(stop, { plain }) {
+function describePrototype(stop, { plain, criteria }) {
   switch (stop.moment) {
     case 'offered': return stop.lean
       ? row('prototype-offered-lean', { title: 'Your turn: skip the prototype?', main: SKIP, then: 'the split follows now. Cannot be undone.', other: BUILD })
@@ -113,9 +115,9 @@ function describePrototype(stop, { plain }) {
     default: {
       const id = plain ? null : stop.remarkId;
       return row('prototype-remark', {
-        title: `Your turn: change ${id || 'the requirement'}?`,
+        title: `Your turn: change ${id || `the ${criteriaWords(criteria).one}`}?`,
         main: { label: `Change ${id || 'it'} and rebuild its screens`, value: 'change' },
-        then: 'the requirement is rewritten and Design rebuilds its screens.',
+        then: `the ${criteriaWords(criteria).one} is rewritten and Design rebuilds its screens.`,
         other: { label: `Keep ${id || 'it'} as it is`, value: 'keep' },
       });
     }

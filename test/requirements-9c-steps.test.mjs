@@ -364,7 +364,7 @@ test('a pre-9c brief (engine NULL, model set) reads a document exactly as a pre-
   await readsSettled(own(f));
   const strip = (o) => { const { signal, onEvent, prompt, ...rest } = o; return rest; };   // the prompt names the owner
   assert.deepEqual(strip(rb.calls[0]), strip(rf.calls[0]));
-  assert.equal(rb.calls[0].model, 'claude-opus-5-5');
+  assert.equal(rb.calls[0].model, 'claude-sonnet-5-5');
   assert.equal(rb.calls[0].effort, 'medium');
 });
 

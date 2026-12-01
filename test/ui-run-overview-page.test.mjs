@@ -346,7 +346,7 @@ test('live, page: Time and Cost are numerals and no .rd-stats is left', async ()
 test('saved, finished: Time, Cost and Changes are numerals', async () => {
   const summary = { filesNew: 3, filesChanged: 2, filesDeleted: 4, linesAdded: 10, linesRemoved: 1 };
   const hash = (pid, tab) => `#history/${KEY}/${pid}/details/${tab}`;
-  // A finished git run whose agents worked in parallel: agent time is the Time numeral's tooltip.
+  // A finished git run whose agents worked in parallel: the summed time (3m 20s) is not shown.
   const done = await saved({ status: 'done', totalActiveMs: 200_000, elapsedMs: 83_000, totalCostUsd: 2.5 }, {},
     { detail: { results: { summary } } });
   assert.equal(done.screen.querySelector('.rd-stats'), null, 'no tiles on the saved page');
@@ -354,7 +354,7 @@ test('saved, finished: Time, Cost and Changes are numerals', async () => {
   assert.deepEqual(numsOf(done.screen), [['time', 'Time', '1m 23s', null], ['cost', 'Cost', '$2.50', null],
     ['changes', 'Changes', '5 files', hash(done.pid, 'diff')]]);
   const time = done.screen.querySelector('.rov-lead .rov-num[data-num="time"]');
-  assert.equal(time.title, 'Agent time 3m 20s: total time of all agents, parallel work added up');
+  assert.equal(time.hasAttribute('title'), false, 'no agent time tooltip');
   assert.equal(time.querySelector('dd.rov-num-v').classList.contains('rov-time'), false, 'a saved run does not tick');
   // A stopped run did not finish its work: no Changes (the Diff tab's badge has the count).
   const stopped = await saved({ status: 'stopped', totalCostUsd: 1 }, {}, { detail: { results: { summary } } });

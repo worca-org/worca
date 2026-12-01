@@ -132,6 +132,30 @@ test('a second answer while one is held is refused (409) and changes nothing', (
   assert.equal(answers.length, 0);
 });
 
+// ── Shaper small runs slice 8 (R-po-5, G11): what a held run reads, from the server's own slice ───────────────────
+test('R-po-5: a held run reads its answer and the run it continues after: "Answered · continues after run 17", plain "Answered · continues after Retry logic"', async () => {
+  const { runStatus } = await import('../src/shared/shape/run-status.mjs');
+  const stopWords = await import('../src/shared/shape/stop-description.mjs');
+  const live = liveSliceFrom({ runId: 'r9', status: 'running', pendingQuestion: { id: 'gate-w9-3', kind: 'gate', stop: STOP },
+    heldStop: { id: 'gate-w9-3', after: 17, payload: { decision: 'another' } } });
+  assert.deepEqual([live.stop.held, live.stop.after, live.stop.value], [true, 17, 'another'], 'the fixture: the server holds the answer');
+  const slice = { index: 2, state: 'questions', stop: live.stop };
+  assert.deepEqual(runStatus({ slice }), { word: 'Answered · continues after run 17', mark: 'after', heldAnswer: true });
+  assert.equal(typeof stopWords.plainRunNames, 'function', 'stop-description.mjs exports plainRunNames');
+  const names = stopWords.plainRunNames([{ position: 17, title: 'R-po-3 · Retry logic' }]);
+  const plain = runStatus({ slice, form: 'plain', names });
+  assert.equal(plain.word, 'Answered · continues after Retry logic');
+  assert.doesNotMatch(plain.word, /R-[a-z]+-\d+|run 17/, 'plain wording shows no id and no run number');
+});
+
+test('R-po-5: the server refuses a second answer in the held words: "it continues after run 17"', () => {
+  assert.equal(heldRefusal(17), 'this stop is already answered: it continues after run 17');
+  const { e2, held } = setup();
+  held.answer(e2, 'gate-w9-3', { decision: 'another' }, 'ann');
+  assert.throws(() => held.answer(e2, 'gate-w9-3', { decision: 'continue' }, 'bo'),
+    (err) => err.code === 'STOP_HELD' && err.message === 'this stop is already answered: it continues after run 3');
+});
+
 test('clear drops a held answer; deliver re-checks the question id', () => {
   const a = setup();
   a.held.answer(a.e2, 'gate-w9-3', { decision: 'another' }, 'ann');

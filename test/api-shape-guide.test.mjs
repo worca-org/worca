@@ -103,7 +103,8 @@ test('flag on, a fresh profile: the defaults and the Guide model as { id, label 
   assert.deepEqual(prefsOf(body), DEFAULTS);
   const { resolveNamingModel } = await import('../src/core/naming.mjs');
   const { listModels, modelCostConfig, modelLabelOf } = await import('../src/core/config.mjs');
-  const pick = resolveNamingModel({ model: null, effort: null }, await listModels(''), modelCostConfig);
+  const { resolveJobModel } = await import('../src/core/model-roles.mjs');
+  const pick = resolveNamingModel(resolveJobModel('guide'), await listModels(''), modelCostConfig);
   assert.deepEqual(body.model, pick.model ? { id: pick.model, label: modelLabelOf(pick.model) } : null);
   assert.ok(body.model?.label, 'a built-in Claude model is ready in a clean home');
 }));
@@ -190,12 +191,12 @@ test('settings: flag off, GET carries no Guide keys and a posted guideModel is i
   await withFlags('shaperSmallRuns', async () => {
     const unset = await getSettings();
     assert.deepEqual(unset.guideModel, { model: null, effort: null });
-    assert.equal(unset.guideModelEffective.source, 'auto');
+    assert.equal(unset.guideModelEffective.source, 'default');
     const r = await postSettings({ guideModel: { model: 'CLAUDE-OPUS-5-5', effort: 'high' } });
     const j = await r.json();
     assert.equal(r.status, 200, JSON.stringify(j));
     assert.deepEqual(j.guideModel, { model: 'claude-opus-5-5', effort: 'high' });
-    assert.deepEqual(j.guideModelEffective, { model: 'claude-opus-5-5', effort: 'high', source: 'settings', stale: null });
+    assert.deepEqual(j.guideModelEffective, { model: 'claude-opus-5-5', effort: 'high', source: 'settings', stale: null, refusal: null });
     assert.deepEqual(stored().guideModel, { model: 'claude-opus-5-5', effort: 'high' });
     const cleared = await (await postSettings({ guideModel: null })).json();
     assert.deepEqual(cleared.guideModel, { model: null, effort: null });
@@ -296,3 +297,23 @@ test('R-arch-3 example: the saved guideModel still applies under its old field; 
     });
   } finally { seed({ guideModel: undefined }); }
 });
+
+test('signed out + empty role (_setRoleAuthForTests): Refiner names no model and its read calls nothing', on(async () => {
+  seed({ answererProfiles: {}, guideModel: undefined });
+  const { _setRoleAuthForTests, _resetRoleAuthForTests } = await import('../src/core/config.mjs');
+  const { readStory } = await import('../src/core/shape/story-read.mjs');
+  const calls = await stubModel();   // the real pick
+  const read = (storyKey) => readStory({ storyKey, text: PROMPT, register: 'plain', viewer: 'ana' });
+  try {
+    _setRoleAuthForTests('signed-out');
+    const pick = await (await grade()).guideCheckModel();
+    assert.deepEqual([pick.model, pick.refusal?.code, pick.refusal?.role], [null, 'model-role-unset', 'quick']);
+    assert.match(pick.refusal.message, /Set the Quick jobs role in Models › Jobs: Refiner has no model/);
+    assert.equal((await guide()).model, null);
+    assert.deepEqual(await read('signed-out'), { ok: false, reason: 'no model' });
+    assert.equal(calls.length, 0);
+    _setRoleAuthForTests('signed-in');
+    assert.equal((await read('signed-in')).ok, true);
+    assert.deepEqual(calls.map((c) => c.model), ['claude-haiku-5-5'], 'signed in, the same read runs on the Quick default');
+  } finally { _resetRoleAuthForTests(); }
+}));

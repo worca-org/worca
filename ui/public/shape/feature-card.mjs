@@ -9,12 +9,13 @@ import { icon } from '../icons.mjs';
 import { buildCheckRows } from './check-row.mjs';
 import { FEATURE_KIND } from '../run-status-card.mjs';
 import { prototypeDetail } from './prototype-body.mjs';
-import { REQUIREMENTS_AGREED } from '../../../src/shared/shape/feature-log.mjs';
-import { VERIFY_WORDS, VERIFIER_WHY } from '../../../src/shared/shape/verifier.mjs';
+import { isRequirementsAgreed } from '../../../src/shared/shape/stored-words.mjs';
+import { VERIFY_WORDS } from '../../../src/shared/shape/verifier.mjs';
+import { describeWorkingRun, VERIFIER_CHECKING } from '../../../src/shared/shape/working-run.mjs';
 import { confirmHold } from '../../../src/shared/shape/ship-ledger.mjs';
 import { runStatus } from '../../../src/shared/shape/run-status.mjs';
 import { stopLinesOf } from './stop-list.mjs';
-import { effortOn } from './effort-word.mjs';
+import { effortOn, criteriaOn } from './effort-word.mjs';
 import { careStory } from '../../../src/shared/shape/story.mjs';
 import { describesRunStops } from './feature-actions.mjs';
 
@@ -134,12 +135,13 @@ const ONE_DETAIL = Object.freeze({
   S0: ({ start, story, reading }) => (start && story && effortOn() ? 'Check the story and start'
     : !start && reading ? READING_DETAIL
     : start ? (effortOn() ? 'Pick the effort' : 'Pick the Care, then the roles write the requirements') : 'Worca sizes the feature'),
-  S1: ({ q }) => `${plural(q, 'decision')}, then you agree the requirements`,
-  S2: () => 'The roles write the requirements',
-  S3: () => 'Agree the requirements, then the Split',
+  // Slice 12 (D2): `criteria` is the live flag AND the card's marker.
+  S1: ({ q, criteria }) => `${plural(q, 'decision')}, then you agree the ${criteria ? 'criteria' : 'requirements'}`,
+  S2: ({ criteria }) => (criteria ? 'The roles write the story criteria' : 'The roles write the requirements'),
+  S3: ({ criteria }) => (criteria ? 'Agree the criteria, then the Split' : 'Agree the requirements, then the Split'),
   S4: () => SPLIT_WORKING,
   // C1 (D21): the Prototype step's detail per moment, from its open ask or the card's saved state.
-  SP: ({ proto }) => prototypeDetail(proto),
+  SP: ({ proto, criteria }) => prototypeDetail(proto, { criteria }),
   S5: () => 'Check the plan, then the Planner proposes the runs',       // until B4 removes plan approval
   S6: () => SPLIT_PROPOSED,
   S7: ({ asking }) => (asking ? SPLIT_PROPOSED : SPLIT_WORKING),
@@ -147,11 +149,17 @@ const ONE_DETAIL = Object.freeze({
   // Feature D1 (D16): S9 (no Verifier check) and SR ship from the one card: the prototype's words.
   S9: ({ view }) => shipDetail(view),
   // Small runs C5 (D12): the Verifier checks the whole feature (SV); once it is through, Ready to ship is the word (SR).
-  // Slice 11 of the small runs (D12): described and with no question mounted, it says why the Verifier runs.
-  SV: ({ k, n, view, stopOpen }) => (describesRunStops(view) && !stopOpen ? VERIFIER_WHY
+  // Slice 11 of the small runs (D12): described and with no question mounted, it says the Verifier checks; slice 9 (D2):
+  // in the one checking line, with the round and the fix runs it follows (working-run.mjs).
+  SV: ({ k, n, view, stopOpen }) => (describesRunStops(view) && !stopOpen ? checkingLine(view.verify)
     : `the Verifier walks the main flow · ${k} of ${plural(n, 'run')} done`),
   SR: ({ view }) => shipDetail(view),
 });
+/** Small runs slice 9 (D1): the checking line of featureView's `verify` (a missing round reads round 1). */
+function checkingLine(verify) {
+  const v = verify || {};
+  return describeWorkingRun({ verifierRound: Number.isInteger(v.round) && v.round > 0 ? v.round : 1, fixRuns: v.fixRuns }).line;
+}
 /** Fail closed: the ship ledger holds an agreed requirement with no run and no person (ship-ledger.mjs). */
 const unownedOf = (sr) => !!(sr && Array.isArray(sr.unowned) && sr.unowned.length);
 /** Shaper slice 7 (D9): a judged ledger (the server passed the runs: the Shaper small runs flag is on) carries `shown`
@@ -194,6 +202,8 @@ export function shipWaitText(view) {
   if (unownedOf(ship.smallRuns)) return ship.smallRuns.reason;
   if (ship.mode) return 'Already shipped';
   if (view.status === 'replanning') return 'The rest is being re-planned';
+  // Small runs slice 9 (D2): flag-started, the bare checking sentence (the head above it carries the round).
+  if (view.verify && view.verify.state === 'verifying' && ship.smallRuns) return VERIFIER_CHECKING;
   return VERIFY_WAIT[view.verify && view.verify.state] || 'The Verifier has not checked the feature yet';
 }
 
@@ -272,7 +282,7 @@ function oneState(view, step, log, card, ended = false) {
   const plan = pq && pq.kind === 'plan' ? pq.plan : null;
   if (plan && plan.outline) return ['S6', 'split'];
   if (plan && !isRequirementsAsk(pq)) return ['S5', 'split'];
-  if (log.some((l) => l && (l.text === REQUIREMENTS_AGREED || String(l.text || '').startsWith('Plan approved')))) return ['S4', 'split'];
+  if (log.some((l) => l && (isRequirementsAgreed(l.text) || String(l.text || '').startsWith('Plan approved')))) return ['S4', 'split'];
   if (step) return [isRequirementsAsk(pq) ? 'S3' : 'S1', 'requirements'];
   return ['S2', 'requirements'];
 }
@@ -300,6 +310,7 @@ export function oneCardModel({ own = null, card = null, snapOf = () => null } = 
   const reading = state === 'S0' && !pq && !!own && !!own.shaping && own.shaping.storyReading === true;
   const detail = ONE_DETAIL[state]({
     reading,
+    criteria: criteriaOn(undefined, card.smallRuns === true),
     start: !!pq && pq.kind === 'care',
     story: !!pq && !!careStory(pq),
     proto: pq && pq.kind === 'prototype' ? pq.prototype : card.prototype || null,
@@ -348,6 +359,16 @@ function verifyRow(doc, li, text) {
   return li;
 }
 
+/** Slice 4 (D3): a Decisions row: no mark and no id column; the sentence, then its run at the row's end (a link when
+ *  the run has a page), the title saying who and when, and an Away row's hidden " · by Away mode". */
+function runNoteLine(doc, li, line) {
+  const [row] = buildCheckRows(doc, { items: [{ label: line.text, pass: true, noMark: true, textWrap: true, noteEnd: true,
+    note: line.href ? '' : line.runLabel, ...(line.href ? { noteLead: { text: line.runLabel, href: line.href }, noteSep: '' } : {}),
+    ...(line.tip ? { tip: line.tip, quietTip: true } : {}), ...(line.srText ? { srText: line.srText } : {}) }] });
+  li.appendChild(row);
+  return row;
+}
+
 /** Small runs D3 (D10): a log line as the shared .srows row (buildCheckRows, as verifyRow): the `Run N` tag in the id
  *  column (empty, the column kept, for a feature line), ✓ named `decided`, the text. */
 function srowsLine(doc, li, line) {
@@ -358,7 +379,8 @@ function srowsLine(doc, li, line) {
 
 /** The step log (D17): a check, the run tag, the named decision; Show unfolds what was answered, in place.
  *  `opts.srows` (small runs D3, the feature page's Decisions): each line is a .srows row (srowsLine) with Show at its
- *  end; without it the log is the chat card's and Overview's, unchanged. */
+ *  end; without it the log is the chat card's and Overview's, unchanged. `opts.runNote` (slice 4, with `srows`): each row
+ *  is a Decisions row (runNoteLine): its `runLabel`, `href`, `tip` and `srText` in place of the mark and the id column. */
 export function paintFeatureLog(doc, host, lines, opts = {}) {
   const list = Array.isArray(lines) ? lines : [];
   if (!sigOf(host, list)) return;
@@ -381,7 +403,7 @@ export function paintFeatureLog(doc, host, lines, opts = {}) {
       const li = doc.createElement('li'); li.className = 'chat-rc-log-row'; li.dataset.key = line.key;
       if (opts.srows) {
         li.className = 'shape-feature-decision';
-        const row = srowsLine(doc, li, line);
+        const row = opts.runNote ? runNoteLine(doc, li, line) : srowsLine(doc, li, line);
         const d = detailFold(line, 'btn btn-sm btn-quiet chat-rc-log-show');
         if (d) { row.appendChild(d.show); li.appendChild(d.body); }
         host.appendChild(li);

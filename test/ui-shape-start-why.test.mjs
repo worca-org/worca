@@ -77,3 +77,27 @@ test('R-rel-1: no sentence states a cost or says "small runs"', async () => {
   }
   for (const text of all) assert.doesNotMatch(text, /\$|small runs/i);
 });
+
+// ── Slice 12 (H9, D3): the sentence names "story criteria" when its caller passes `criteria` (flag on, a marked feature) ──
+/** The sentence with `criteria`, passed in the input and as a second options argument, so either signature reads it. */
+const withCriteria = async (input) => (await why()).startWhySentence({ ...input, criteria: true }, { criteria: true });
+
+test('H9: with criteria, a large task of 12 reads "about 12 story criteria" and the unknown sentence "the story criteria"; without, today\'s', async () => {
+  const { startWhySentence } = await why();
+  const r = careRunCount(12, 'thorough');
+  assert.equal(await withCriteria({ size: 'large', requirements: 12, position: 'thorough' }),
+    `This is a large task, about 12 story criteria. Worca writes them down first, then builds in about ${r} ${r === 1 ? 'run' : 'runs'}.`);
+  for (const input of [{ size: null, requirements: 12 }, { size: 'large' }, { size: 'large', requirements: 0 }]) {
+    assert.equal(await withCriteria(input), 'Worca writes the story criteria down first, then builds.', JSON.stringify(input));
+  }
+  assert.equal(startWhySentence({ size: 'large', requirements: 16, position: 'thorough', criteria: false }), sentence('large', 16, 'about 8 runs'));
+  assert.equal(startWhySentence({ size: 'large', requirements: 16, position: 'thorough' }), sentence('large', 16, 'about 8 runs'));
+  assert.equal(startWhySentence({ size: null }), UNKNOWN);
+});
+
+test('H9: with criteria, a count of 1 reads "about 1 story criterion", never "criterions"', async () => {
+  const got = await withCriteria({ size: 'small', requirements: 1, position: 'balanced' });
+  assert.match(got, /^This is a small task, about 1 story criterion\. /);
+  assert.doesNotMatch(got, /criterions|requirement/);
+  for (const n of [2, 3, 16]) assert.doesNotMatch(await withCriteria({ size: 'large', requirements: n, position: 'lean' }), /criterions|requirement/, String(n));
+});

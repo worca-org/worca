@@ -10,7 +10,7 @@ import { normalizePerspectives, DEFAULT_PERSPECTIVES } from '../../shared/shape/
 import { normalizeOutline, normalizeEdits, applyOutlineEdits, sliceRequirementIds } from '../../shared/shape/slices.mjs';
 import { normalizePicks } from '../../shared/review/findings.mjs';
 import { validateDecisionPicks } from '../../shared/review/decisions.mjs';
-import { splitRulesOptions, shaperSmallRunsOn } from './small-runs.mjs';
+import { splitRulesOptions, shaperSmallRunsOn, smallRunsOfFeature } from './small-runs.mjs';
 import { answererProfileFor, guidePrefsFor } from '../settings.mjs';
 import { listMessages, getThread } from '../ask/store.mjs';
 import { storySourceOf, STORY_SWITCH_BLOCK } from '../../shared/shape/story.mjs';
@@ -124,14 +124,17 @@ export function resolveShapeRequest({ shape, workflowId }, { internal = false, p
   if (SHAPE_REQ_WORKFLOW_IDS.includes(named)) {
     if (proposal) return { ok: false, error: `a card proposes the Shaper workflow (${SHAPE_WORKFLOW_ID}); the requirements stage is chosen at start` };
     if (resolved.slice && !resolved.requirementsFirst) return { ok: false, error: `a slice ticket runs the Shaper workflow (${SHAPE_WORKFLOW_ID})` };
-    if (!shapeRequirementsEligible(resolved)) return { ok: false, error: 'the requirements stage needs a medium or large task' };
+    // A start (never a slice, refused above) marks its feature when the flag is on, so the flag alone is the gate here.
+    if (!shapeRequirementsEligible(resolved)) return { ok: false, error: `the ${shaperSmallRunsOn() ? 'story criteria' : 'requirements'} stage needs a medium or large task` };
   }
   // A slice of a feature with agreed requirements runs the slice variant, chosen when its ticket fires.
   const sliceIds = resolved.slice ? sliceRequirementIds(resolved.slice) : [];
   // Small runs: a re-plan that carries agreed requirements is planned on it too (its brief is the requirements input).
   const replanReq = SHAPE_SLICE_REQ_WORKFLOW_IDS.includes(named) && !!resolved.replaces && !resolved.slice;
   if (SHAPE_SLICE_REQ_WORKFLOW_IDS.includes(named) && !sliceIds.length && !replanReq) {
-    return { ok: false, error: `${named} runs only as a slice of a feature with agreed requirements` };
+    // A slice's feature is marked or not; a start without a slice is marked when the flag is on.
+    const marked = resolved.slice?.feature ? smallRunsOfFeature(resolved.slice.feature) : true;
+    return { ok: false, error: `${named} runs only as a slice of a feature with agreed ${marked && shaperSmallRunsOn() ? 'criteria' : 'requirements'}` };
   }
   const req = !proposal && shapeRequirementsEligible(resolved);
   // s3 (D13): a requirements-first Changes run updates the requirements before it plans, a slice included.
@@ -196,6 +199,8 @@ export function storySwitchBlocks(on, synthetic) {
 export function validatePlanAnswer(raw, { revisable = false, perspectives = null, conflicts = [], decisions = null, error = false, criteria = null, smallRuns = false } = {}) {
   const bad = (message) => ({ ok: false, errors: [{ path: 'decision', code: 'invalid', message }] });
   const d = raw && typeof raw === 'object' ? raw.decision : undefined;
+  // Slice 12 (H9): a marked ask (smallRuns) with the live flag counts criteria.
+  const w = smallRuns && shaperSmallRunsOn() ? { one: 'criterion', many: 'criteria' } : { one: 'requirement', many: 'requirements' };
   if (error && d === 'retry') return { ok: true, payload: { decision: 'retry' } };
   if (d !== 'approve' && d !== 'stop' && d !== 'revise') return bad('decision must be approve, revise or stop');
   if (error && d === 'approve') return bad('nothing to approve: try again or ask for changes');
@@ -203,9 +208,9 @@ export function validatePlanAnswer(raw, { revisable = false, perspectives = null
     const failing = (criteria.items || []).filter((i) => !i.pass);
     // Small runs B3 (D12): when every failing row is a missing example, say so.
     if (failing.length && failing.every((i) => i.code === 'no-example')) {
-      return bad(`${failing.length === 1 ? '1 requirement has' : `${failing.length} requirements have`} no example yet: ask for changes`);
+      return bad(`${failing.length === 1 ? `1 ${w.one} has` : `${failing.length} ${w.many} have`} no example yet: ask for changes`);
     }
-    return bad(`the requirements check has ${criteria.total - criteria.passed} to fix: ask for changes`);
+    return bad(`the ${w.many} check has ${criteria.total - criteria.passed} to fix: ask for changes`);
   }
   const picks = raw.conflicts === undefined ? null : normalizePicks(raw.conflicts, conflicts);
   if (picks && !picks.ok) return { ok: false, errors: [{ path: 'conflicts', code: 'invalid', message: picks.error }] };

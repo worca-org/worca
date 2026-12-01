@@ -14,7 +14,7 @@ import { ROLE_ICONS, NO_ROLE_ICON } from '../chat/role-picker.mjs';
 import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
 import { shipStop, shipCounts, shipCountLine, shipSectionCount } from '../../../src/shared/shape/ship-stops.mjs';
 import { perspectiveOfRole } from '../../../src/shared/shape/feature-record.mjs';
-import { NOTE_ANSWERS, noteOutcome, noteSettled, answerGroupName, changeLabel, CHANGE_TIP, savingTip, fixRunAdded, pendingFixNotes, FIX_TEXT } from '../../../src/shared/shape/note-answers.mjs';
+import { NOTE_ANSWERS, noteResultWord, noteSettled, fixRunPending, answerGroupName, changeLabel, CHANGE_TIP, savingTip, fixRunTip, pendingFixNotes, FIX_TEXT } from '../../../src/shared/shape/note-answers.mjs';
 
 const MINUS = '\u2212';
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -45,13 +45,13 @@ let openShipDialog = null;
 export function firstOpenControl(card, what) {
   if (!card) return null;
   if (what === 'answer') {
-    // Slice 22 (D9): flag on, the first unanswered note's Accept, else the first Fix now note's Change (its Accept once
-    // Change reopened it); flag off, its Acknowledge.
+    // Slice 22 (D9): flag on, the first unanswered note's Accept, else the first Fix before shipping note's Change, else
+    // its pressed answer; flag off, its Acknowledge.
     const rows = [...card.querySelectorAll('.ask-shipcard-notes > [data-note]')];
     const open = rows.find((r) => r.__noteOpen === 'answer');
     if (open) return open.querySelector('[data-act$="-accept"]');
     const fix = rows.find((r) => r.__noteOpen === 'fix');
-    if (fix) return fix.querySelector('[data-act$="-change"]') || fix.querySelector('[data-act$="-accept"]');
+    if (fix) return fix.querySelector('[data-act$="-change"]') || fix.querySelector('[role="group"] [aria-pressed="true"]') || fix.querySelector('[data-act$="-accept"]');
     return card.querySelector('[data-act^="ship-ack-"]:not([disabled])');
   }
   if (what !== 'mark') return null;
@@ -99,13 +99,14 @@ export async function acknowledgeNote(featureId, checkAt, note) {
 }
 
 /** Slice 15: a person answers one of the Verifier's notes, Accept, Fix now or Later, on the check they read
- *  (POST …/note-answer). → { ok:true, smallRuns } | { ok:false, error } (never throws). */
-export async function answerNote(featureId, checkAt, note, answer) {
+ *  (POST …/note-answer). `onlyIfUnanswered` (Accept all) has the server refuse a note already answered (code ANSWERED).
+ *  → { ok:true, smallRuns } | { ok:false, code?, error } (never throws). */
+export async function answerNote(featureId, checkAt, note, answer, { onlyIfUnanswered = false } = {}) {
   try {
     const r = await fetch(`/api/shape/features/${encodeURIComponent(featureId)}/note-answer`, { method: 'POST',
-      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ checkAt, note, answer }) });
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ checkAt, note, answer, ...(onlyIfUnanswered ? { onlyIfUnanswered: true } : {}) }) });
     const out = await r.json().catch(() => ({}));
-    return r.ok ? { ok: true, smallRuns: out.smallRuns || null } : { ok: false, error: out.error || `HTTP ${r.status}` };
+    return r.ok ? { ok: true, smallRuns: out.smallRuns || null } : { ok: false, ...(out.code ? { code: out.code } : {}), error: out.error || `HTTP ${r.status}` };
   } catch (e) { return { ok: false, error: errorOf(e) }; }
 }
 
@@ -131,12 +132,14 @@ export async function addFixRunsOf(f) {
 
 /** Slice 15: a listed note's answer: 'accept' once acknowledged, else its 'fix' or 'later', else null. */
 const answerOf = (n) => (n.ack ? 'accept' : n.answer === 'fix' || n.answer === 'later' ? n.answer : null);
-/** Slice 16: an answered note's words: "Fix run 3 added" once a Fix now note's run is added, else the answer's own. */
-const answerDone = (n) => {
-  const answer = answerOf(n);
-  if (!answer) return null;
-  return answer === 'fix' && Number.isInteger(n.run) ? fixRunAdded(n.run) : NOTE_ANSWERS[answer].done;
-};
+/** J8: an answered note's one quiet result word (noteResultWord), else null. */
+const answerDone = (n) => (answerOf(n) ? noteResultWord(n) : null);
+/** D15: a note mark's name says its state, never the result word (the row says that once). */
+const noteMarkName = (n) => (noteSettled(n) ? 'answered' : fixRunPending(n) ? 'waiting for its fix run' : 'not answered yet');
+/** D14: an added fix run's word carries the run's number in its tooltip only. */
+const addedRun = (n) => (n && n.answer === 'fix' && Number.isInteger(n.run) ? n.run : null);
+/** J2: a note's text is cut while it is taller than its two lines. */
+const cutByHeight = (label) => !!label && label.scrollHeight > label.clientHeight;
 const MARKS = [['met', 'Met'], ['not-met', 'Not met'], ['dropped', 'Dropped']];
 const MARK_TEXT = { 'not-met': { key: 'target', hint: 'Where it moved' }, dropped: { key: 'reason', hint: 'Why it is dropped' } };
 const ledgerOf = (m) => (m.acceptance && Array.isArray(m.acceptance.agreed) && m.acceptance.agreed.length ? m.acceptance : null);
@@ -403,19 +406,19 @@ function noteMoreButton(h, key, row, open) {
 }
 
 /** Slice 17 (D15, D16): the shipped card's "Verifier notes", read-only: one row per note of the latest check with its
- *  outcome (noteOutcome), then one per follow-up no latest note holds. A latest note whose text is a follow-up reads its
+ *  result word (noteResultWord), then one per follow-up no latest note holds. A latest note whose text is a follow-up reads its
  *  outcome and "Follow-up". A cut note gets Show; nothing else is a control. No section when there is no row. */
 function shippedNotes(doc, h, sr, body) {
   const items = sr.findings && Array.isArray(sr.findings.items) ? sr.findings.items : [];
   const followUps = Array.isArray(sr.followUps) ? sr.followUps.filter((t) => typeof t === 'string') : [];
   const later = NOTE_ANSWERS.later.done;
   const rows = items.map((n, i) => {
-    const outcome = noteOutcome(n);
+    const outcome = noteResultWord(n);
     const note = outcome && outcome !== later && followUps.includes(n.text) ? `${outcome} · ${later}` : outcome;
-    return { key: `n${i + 1}`, text: n.text, note, pass: noteSettled(n) };
+    return { key: `n${i + 1}`, text: n.text, note, pass: noteSettled(n), mark: noteMarkName(n), run: addedRun(n) };
   });
   const latest = new Set(items.map((n) => n.text));
-  followUps.forEach((t, i) => { if (!latest.has(t)) rows.push({ key: `f${i + 1}`, text: t, note: later, pass: true }); });
+  followUps.forEach((t, i) => { if (!latest.has(t)) rows.push({ key: `f${i + 1}`, text: t, note: later, pass: true, mark: 'answered', run: null }); });
   if (!rows.length) return;
   const id = `ask-shipcard-sect-shipped-notes-${++srSeq}`;
   const sect = h('div', 'ask-shipcard-sect'); sect.setAttribute('role', 'group'); sect.setAttribute('aria-labelledby', id);
@@ -423,11 +426,15 @@ function shippedNotes(doc, h, sr, body) {
   sh.append(h('span', null, 'Verifier notes'), ' ', h('span', 'ask-shipcard-sect-count', String(rows.length)));
   const l = h('div', 'plan-checks srows ask-shipcard-grid ask-shipcard-notes');
   // The outcome ends the row's control cell, after a cut note's Show, as the ready card's answered words do.
-  const els = buildCheckRows(doc, { items: rows.map((r) => ({ label: r.text, pass: r.pass, ariaLabel: r.note ? r.note.toLowerCase() : 'open',
+  const els = buildCheckRows(doc, { items: rows.map((r) => ({ label: r.text, pass: r.pass, ariaLabel: r.mark,
     action: h('div', 'ask-shipcard-ctl'), data: { note: r.key } })) });
   els.forEach((row, i) => {
     row.classList.add('is-note');
-    if (rows[i].note) row.querySelector(':scope > .ask-shipcard-ctl').appendChild(h('span', 'plan-check-detail', rows[i].note));
+    row.querySelector('.plan-check-label').title = rows[i].text;
+    if (!rows[i].note) return;
+    const word = h('span', 'plan-check-detail', rows[i].note);
+    if (rows[i].run != null) { word.title = fixRunTip(rows[i].run); word.setAttribute('aria-description', fixRunTip(rows[i].run)); }
+    row.querySelector(':scope > .ask-shipcard-ctl').appendChild(word);
   });
   l.append(...els);
   sect.append(sh, l);
@@ -439,7 +446,7 @@ function shippedNotes(doc, h, sr, body) {
     for (const row of els) {
       const label = row.querySelector('.plan-check-label');
       const ctl = row.querySelector(':scope > .ask-shipcard-ctl');
-      if (!label || !ctl || ctl.querySelector('button') || label.scrollWidth <= label.clientWidth) continue;
+      if (!label || !ctl || ctl.querySelector('button') || !cutByHeight(label)) continue;
       ctl.prepend(noteMoreButton(h, row.dataset.note, row, open));
     }
   };
@@ -601,7 +608,7 @@ function smallRunsShip(doc, h, m, handlers, grid = false) {
           tip: `${o.id} · ${o.text} · ${o.shown.text}` }
         : { id: o.id, idCol: true, label: o.text, pass: true,
           note: `${o.run ? `run ${o.run}` : 'a run'} · ${o.status === 'gap-accepted' ? 'gap accepted' : 'holds'}` }));
-      const fold = buildCheckFold(doc, { items }, 'Requirements', { text: () => `${items.length} checked by the runs' reviews and the Verifier` });
+      const fold = buildCheckFold(doc, { items }, grid ? 'Criteria' : 'Requirements', { text: () => `${items.length} checked by the runs' reviews and the Verifier` });
       ownedEl.append(fold.line, fold.rows);
     }
     const notes = sr.findings && Array.isArray(sr.findings.items) ? sr.findings.items : [];
@@ -743,6 +750,9 @@ function gridShip(doc, h, m, handlers) {
   const marks = section('confirmed', 'To mark');
   if (plain) marks.l.classList.add('is-plain');
   const notes = section('notes', 'Verifier notes');
+  // J1: the sentence under the label, then J6's "Accept all {k}" before the count.
+  const notesLead = h('p', 'ask-shipcard-sect-lead');
+  notes.sect.insertBefore(notesLead, notes.l);
   const ownedEl = h('div', 'srows ask-shipcard-owned');
   const carried = Array.isArray(sr.carried) ? sr.carried : [];
   const carriedEl = carried.length ? h('ul', 'ask-shipcard-carried') : null;
@@ -779,6 +789,7 @@ function gridShip(doc, h, m, handlers) {
   let savingAt = 0;                                       // the position of the note whose answer is being sent
   let adding = false;                                     // slice 16: the fix runs are being added
   let working = false;                                    // slice 16 (D15): fix runs were added; off until the next repaint
+  let acceptingAll = false;                               // J6: while Accept all sends its accepts, the count of its click
   const nameOf = (c) => (plain ? c.text : c.id);
   /** The hollow wait mark in place of the row's ✕, keeping the mark's name. */
   const waitMark = (row) => {
@@ -837,33 +848,49 @@ function gridShip(doc, h, m, handlers) {
     if (confirming === c.id) row.setAttribute('aria-busy', 'true');
   };
 
-  /** Slice 15 (D9): a note's row. Unanswered (or reopened by Change): the Accept / Fix now / Later group on the `.seg`
-   *  pattern of the marks; answered: its words "by you" and a quiet Change. `i` is the note's 1-based position. */
-  const noteRow = (n, row, i) => {
+  /** Slice 15 (D9) and J3–J7: a note's row. Its three answers sit in their own pick cell, the pick pressed, while no fix
+   *  run of the check is added (D8); once one is added, an answered row shows its result word and a quiet Change, and a
+   *  note whose run is added shows its word only. The result word ends the control cell, after Show. `i` is the note's
+   *  1-based position. */
+  const noteRow = (n, row, i, anyAdded) => {
     row.classList.add('is-note');
     if (openNotes.has(n.id)) row.classList.add('is-open');
+    row.querySelector('.plan-check-label').title = n.text;
     const answer = answerOf(n);
     const done = answerDone(n);
-    const added = answer === 'fix' && Number.isInteger(n.run);    // slice 16: its run is added, so the answer stays
-    if (answer) row.title = `${n.text} · ${done}${n.ack && clock(n.ack.at) ? ` · ${clock(n.ack.at)}` : ''}`;
+    const run = addedRun(n);                                         // slice 16: its run is added, so the answer stays
+    if (answer) row.title = `${n.text} · ${done}${run != null ? ` · ${fixRunTip(run)}` : ''}${n.ack && clock(n.ack.at) ? ` · ${clock(n.ack.at)}` : ''}`;
     if (!noteSettled(n)) { waitMark(row); row.__noteOpen = answer === 'fix' ? 'fix' : 'answer'; }   // slice 22 (D8)
     const ctl = row.querySelector(':scope > .ask-shipcard-ctl');
     if (cut.has(n.id) || openNotes.has(n.id)) ctl.appendChild(moreButton(n, row));
-    if (added) ctl.appendChild(h('span', 'ask-shipcard-by', done));
-    else if (!answer || reopened.has(n.id)) {
+    const word = done ? h('span', 'ask-shipcard-by', done) : null;
+    if (word && run != null) { word.title = fixRunTip(run); word.setAttribute('aria-description', fixRunTip(run)); }
+    if (word) ctl.appendChild(word);
+    if (run != null) return;
+    if (!answer || !anyAdded || reopened.has(n.id)) {
+      const pick = h('div', 'ask-shipcard-pick');
       const seg = h('div', 'seg seg-sm');
       seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', answerGroupName(i));
       for (const [value, a] of Object.entries(NOTE_ANSWERS)) {
         const b = h('button', null, a.label); b.type = 'button'; b.dataset.act = answerAct(n.id, value);
         b.setAttribute('aria-pressed', String(answer === value));
+        // D10: one Tab stop per group, the pressed answer, else the first.
+        b.tabIndex = (answer ? answer === value : value === 'accept') ? 0 : -1;
         const tip = confirming ? savingTip(savingAt) : a.tip;
         b.title = tip; b.setAttribute('aria-description', tip);
         if (confirming) b.setAttribute('aria-disabled', 'true');
         b.addEventListener('click', () => answerPick(n, value, i));
         seg.appendChild(b);
       }
-      seg.addEventListener('keydown', (e) => { if (e.key === 'Escape' && answer) { e.preventDefault(); e.stopPropagation(); closeAnswer(n.id); } });
-      ctl.appendChild(seg);
+      seg.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          if (!reopened.has(n.id)) return;
+          e.preventDefault(); e.stopPropagation(); closeAnswer(n.id); return;
+        }
+        rove(seg, e);
+      });
+      pick.appendChild(seg);
+      row.appendChild(pick);
     } else {
       const change = h('button', 'btn btn-sm btn-quiet', 'Change'); change.type = 'button';
       change.dataset.act = answerAct(n.id, 'change');
@@ -871,21 +898,35 @@ function gridShip(doc, h, m, handlers) {
       change.title = CHANGE_TIP; change.setAttribute('aria-description', CHANGE_TIP);
       if (confirming) change.setAttribute('aria-disabled', 'true');
       change.addEventListener('click', () => reopenAnswer(n, answer));
-      ctl.append(h('span', 'ask-shipcard-by', done), change);
+      ctl.appendChild(change);
     }
     if (confirming === n.id) row.setAttribute('aria-busy', 'true');
   };
+  /** D10: the arrow keys move the focus inside a group, wrapping (Right and Down next, Left and Up back); Home and End jump
+   *  to the ends. The same keys at every width. Moving the focus picks nothing. */
+  function rove(seg, e) {
+    const buttons = [...seg.querySelectorAll('button')];
+    const at = buttons.indexOf(e.target);
+    if (at < 0) return;
+    const last = buttons.length - 1;
+    const to = { ArrowRight: at === last ? 0 : at + 1, ArrowDown: at === last ? 0 : at + 1,
+      ArrowLeft: at === 0 ? last : at - 1, ArrowUp: at === 0 ? last : at - 1, Home: 0, End: last }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    buttons.forEach((b, j) => { b.tabIndex = j === to ? 0 : -1; });
+    buttons[to].focus();
+  }
   /** Show / Hide: the note's text wraps in place (no fold(): a cut note's text stays visible); the focus stays on it. */
   function moreButton(n, row) { return noteMoreButton(h, n.id, row, openNotes); }
-  /** Which notes are cut: measured after insertion and whenever the notes list changes width. An open note keeps Show. */
+  /** Which notes are cut (J2: taller than their two lines): measured after insertion and whenever the notes list changes
+   *  width. An open note keeps Show. */
   function measure() {
     if (!notes.l.isConnected) return;
     let changed = false;
     for (const row of notes.l.querySelectorAll(':scope > [data-note]')) {
       const id = row.dataset.note;
       if (!id || openNotes.has(id)) continue;
-      const label = row.querySelector('.plan-check-label');
-      const isCut = !!label && label.scrollWidth > label.clientWidth;
+      const isCut = cutByHeight(row.querySelector('.plan-check-label'));
       if (isCut !== cut.has(id)) { changed = true; if (isCut) cut.add(id); else cut.delete(id); }
     }
     if (changed) { const a = doc.activeElement; const act = a && notes.l.contains(a) ? a.dataset.act : null; paintNotes(); if (act) focusAct(act); }
@@ -895,21 +936,41 @@ function gridShip(doc, h, m, handlers) {
   if (typeof win.ResizeObserver === 'function') new win.ResizeObserver(() => measure()).observe(notes.l);
   if (raf) raf(() => measure());
 
+  const noteItems = () => (sr.findings && Array.isArray(sr.findings.items) ? sr.findings.items : []);
+  /** J6: the notes with no answer yet, in list order. */
+  const unansweredNotes = () => noteItems().filter((n) => n && !answerOf(n));
   const paintNotes = () => {
-    const items = sr.findings && Array.isArray(sr.findings.items) ? sr.findings.items : [];
+    const items = noteItems();
+    const anyAdded = items.some((n) => addedRun(n) != null);
     const rows = buildCheckRows(doc, { items: items.map((n) => ({ label: n.text, pass: noteSettled(n),
-      ariaLabel: answerDone(n) || 'open', action: h('div', 'ask-shipcard-ctl'), data: { note: n.id } })) });
-    items.forEach((n, i) => noteRow(n, rows[i], i + 1));
+      ariaLabel: noteMarkName(n), action: h('div', 'ask-shipcard-ctl'), data: { note: n.id } })) });
+    items.forEach((n, i) => noteRow(n, rows[i], i + 1, anyAdded));
     notes.l.replaceChildren(...rows);
     notes.sect.hidden = !rows.length;
     if (!rows.length) notes.sect.remove();
     else if (notes.sect.parentNode !== body) body.insertBefore(notes.sect, ownedEl);
+    notesLead.textContent = `The Verifier left ${count(items.length, 'note', 'notes')}. Say what happens to each before you ship.`;
+    const had = doc.activeElement;
+    const hadAll = !!had && had.dataset && had.dataset.act === ACCEPT_ALL;
+    const old = notes.sect.querySelector(`[data-act="${ACCEPT_ALL}"]`);
+    const k = unansweredNotes().length;
+    if (k > 1 || (acceptingAll && k > 0)) {
+      const b = h('button', 'btn btn-sm btn-quiet', `Accept all ${acceptingAll || k}`); b.type = 'button'; b.dataset.act = ACCEPT_ALL;
+      b.title = ACCEPT_ALL_TIP;
+      if (acceptingAll || confirming) b.setAttribute('aria-disabled', 'true');
+      b.addEventListener('click', () => acceptAllNotes());
+      if (old) old.replaceWith(b); else notes.n.before(b);
+      if (hadAll) b.focus();
+    } else if (old) old.remove();
     notes.n.textContent = shipSectionCount('note', shipCounts(sr).notes, items.length);
   };
 
   const describe = () => {
     const counts = shipCounts(sr);
-    const d = describeStop(shipStop(counts), { plain });
+    // J5 (D12): the Then line names the notes that go into the pull request.
+    const followUps = noteItems().filter((n) => n && answerOf(n) === 'later').length;
+    // Slice 12 (H9): the grid Ship is a marked feature's with the flag on, so its marks are counted as criteria.
+    const d = describeStop(shipStop({ ...counts, followUps }), { plain, criteria: true });
     // Decision 4: Create is never on while the server says blocked; the case the description does not know (an
     // unowned requirement) keeps "Waiting" with the server's reason.
     // Slice 16 (D9): the notes reason of a ledger whose only open notes are fix runs to add does not turn the add off.
@@ -946,7 +1007,7 @@ function gridShip(doc, h, m, handlers) {
           tip: `${o.id} · ${o.text} · ${o.shown.text}` }
         : { id: o.id, idCol: true, label: o.text, pass: true,
           note: `${o.run ? `run ${o.run}` : 'a run'} · ${o.status === 'gap-accepted' ? 'gap accepted' : 'holds'}` }));
-      const fold = buildCheckFold(doc, { items }, 'Requirements', { text: () => 'Checked by the runs and the Verifier' });
+      const fold = buildCheckFold(doc, { items }, 'Criteria', { text: () => 'Checked by the runs and the Verifier' });
       fold.rows.classList.add('ask-shipcard-grid');
       fold.line.appendChild(h('span', 'ask-shipcard-sect-count', shipSectionCount('checked', 0, items.length)));
       ownedEl.append(fold.line, fold.rows);
@@ -1080,10 +1141,52 @@ function gridShip(doc, h, m, handlers) {
     paint();
     focusAct(answerAct(note, 'change'));
   }
+  /** D8: picking the pressed answer posts nothing (on a group Change reopened, it closes it). */
   function answerPick(n, value, i) {
-    if (confirming) return;
-    if (reopened.has(n.id) && answerOf(n) === value) { closeAnswer(n.id); return; }
+    if (confirming || acceptingAll) return;
+    if (answerOf(n) === value) { if (reopened.has(n.id)) closeAnswer(n.id); return; }
     sendAnswer(n.id, value, i);
+  }
+  /** The Tab stop of the first group drawn among `rows` (note rows), or null. */
+  const groupStop = (rows) => {
+    for (const r of rows) { const b = r && r.querySelector('[role="group"] button[tabindex="0"]'); if (b) return b; }
+    return null;
+  };
+  /** J6 (D7): one accept per note that had no answer at the click, in list order, one at a time; each is re-checked
+   *  against the latest card before it is sent. The first refusal stops the rest and shows in the error line. Then the
+   *  focus goes to the first row's group, or after a refusal stays on Accept all (else the first unanswered group). */
+  async function acceptAllNotes() {
+    if (confirming || acceptingAll || adding || opening) return;
+    const ids = unansweredNotes().map((n) => n.id);
+    if (ids.length < 2) return;
+    err.textContent = '';
+    acceptingAll = ids.length;                              // the label keeps the click's count while it runs
+    root.dataset.focus = ACCEPT_ALL;
+    let error = null;
+    for (const id of ids) {
+      const at = noteItems().findIndex((n) => n && n.id === id);
+      if (at < 0 || answerOf(noteItems()[at])) continue;
+      confirming = id; savingAt = at + 1;
+      paint();
+      let r;
+      try { r = handlers.onAnswer ? await handlers.onAnswer(id, 'accept', { onlyIfUnanswered: true }) : { ok: false, error: 'Open the feature page to answer it' }; }
+      catch (e) { r = { ok: false, error: errorOf(e) }; }
+      confirming = null;
+      if (r && r.ok) { if (r.smallRuns) sr = r.smallRuns; continue; }
+      if (r && r.code === 'ANSWERED') continue;   // answered elsewhere since this card last heard: that answer stays
+      error = (r && r.error) || 'Something went wrong';
+      break;
+    }
+    acceptingAll = false;
+    delete root.dataset.focus;
+    if (error) err.textContent = error;
+    paint();
+    const rows = [...notes.l.querySelectorAll(':scope > [data-note]')];
+    if (!error) { const b = groupStop(rows.slice(0, 1)) || groupStop(rows); if (b) b.focus(); return; }
+    if (focusAct(ACCEPT_ALL)) return;
+    const open = new Set(unansweredNotes().map((n) => n.id));
+    const b = groupStop(rows.filter((r) => open.has(r.dataset.note)));
+    if (b) b.focus();
   }
   /** Busy through aria-disabled (still focusable, never `disabled`), the focus kept on the pressed answer; then the
    *  answered row's Change, or the pressed answer again with the refusal in the error line. */
@@ -1109,6 +1212,9 @@ function gridShip(doc, h, m, handlers) {
   paint();
   return { root, ledger: null };
 }
+
+const ACCEPT_ALL = 'ship-notes-accept-all';
+const ACCEPT_ALL_TIP = `Sets every note without an answer to ${NOTE_ANSWERS.accept.label}`;
 
 function releaseLine(h, rel) {
   if (rel.url) {

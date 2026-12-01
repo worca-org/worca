@@ -74,7 +74,7 @@ test('renderEngineSection: the Cursor card has step rows, no helper rows, its ow
   assert.match(plan.options[0].textContent, /Cursor's default model/);
   assert.equal(card.querySelector('.engine-helpers .engine-slot'), null, 'no helper rows');
   assert.equal(card.querySelector('.engine-helpers h4').textContent, 'Helper jobs');
-  assert.match(card.querySelector('.engine-helpers .engine-slot-rest').textContent, /^Cursor runs its helper jobs \(titles, overview, PR description, Auto classifier, Away mode's decider\) on Claude\. Pick them under Claude Code\.$/);
+  assert.match(card.querySelector('.engine-helpers .engine-slot-rest').textContent, /^Cursor runs its helper jobs \(Titles, Run overview, PR description, Auto workflow classifier, PR comment triage, Away mode's decider\) on Claude\. Pick them under Claude Code\.$/);
   assert.ok(card.querySelector('.engine-card-status'), 'a status line app.js fills');
   assert.equal(host.querySelector('.engine-card[data-engine="claude"] .engine-card-status'), null);
   assert.deepEqual(enginePatchToSettingsBody({ 'models.cursor.steps.planner': { model: 'my-cursor-m' } }), { stepModels: { cursor: { planner: { model: 'my-cursor-m' } } } });
@@ -93,7 +93,7 @@ for (const [engine, label] of [['gemini', 'Gemini CLI'], ['qwen', 'Qwen Code']])
     assert.match(plan.options[0].textContent, new RegExp(`${label}'s default model`));
     assert.equal(card.querySelector('.engine-helpers .engine-slot'), null, 'no helper rows');
     assert.equal(card.querySelector('.engine-helpers .engine-slot-rest').textContent,
-      `${label} runs its helper jobs (titles, overview, PR description, Auto classifier, Away mode's decider) on Claude. Pick them under Claude Code.`);
+      `${label} runs its helper jobs (Titles, Run overview, PR description, Auto workflow classifier, PR comment triage, Away mode's decider) on Claude. Pick them under Claude Code.`);
     assert.deepEqual(enginePatchToSettingsBody({ [`models.${engine}.steps.planner`]: { model: 'm1' } }), { stepModels: { [engine]: { planner: { model: 'm1' } } } });
   });
 }
@@ -221,8 +221,31 @@ test('#1450 renderRolesSection: signed out, a saved "Let Claude Code decide" sta
     claudeAuth: 'signed-out', onChange: (next) => { last = next; } });
   const sel = (r) => host.querySelector(`.inherit-field[data-setting="models.claude.roles.${r}"] .inherit-model`);
   assert.equal(sel('everyday').value, '__cli__');
-  assert.equal(sel('deep').querySelector('option[value="__cli__"]'), null, 'an empty role offers no default to decide over signed out');
+  assert.equal(sel('deep').options[0].textContent, 'None: its jobs stop until you sign in or pick one', 'signed out, an empty role has no model: its jobs refuse');
+  assert.ok(sel('deep').querySelector('option[value="__cli__"]'), 'signed out, "Let Claude Code decide" is still offered');
   sel('deep').value = 'claude-opus-5-5'; sel('deep').dispatchEvent(new window.Event('change', { bubbles: true }));
   assert.deepEqual(last.claude.everyday, { cliDecides: true });
   assert.deepEqual(last.claude.deep, { model: 'claude-opus-5-5' });
+});
+
+test('renderRolesSection: a role\'s effort needs its model, so an effort is never saved alone', async () => {
+  const { readRolesValues } = await import('../ui/public/engine-settings-view.mjs');
+  const { window } = new JSDOM('<!doctype html><div id="h"></div>');
+  const host = window.document.getElementById('h');
+  const catalog = [{ id: 'claude-opus-5-5', label: 'Opus 5.5', engine: 'claude', harnesses: ['claude'], efforts: ['medium', 'high'] }];
+  const roleDefaults = { claude: { deep: { model: 'claude-opus-5-5' } } };
+  renderRolesSection(host, { catalog, engines: ['claude'], roleDefaults, claudeAuth: 'signed-out' });
+  const field = host.querySelector('.inherit-field[data-setting="models.claude.roles.deep"]');
+  const model = field.querySelector('.inherit-model'); const effort = field.querySelector('.inherit-effort');
+  assert.equal(effort.disabled, true, 'no model: no effort to pick');
+  assert.equal(effort.options.length, 1);
+  model.value = 'claude-opus-5-5'; model.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.equal(effort.disabled, false);
+  effort.value = 'high';
+  assert.deepEqual(readRolesValues(host).claude.deep, { model: 'claude-opus-5-5', effort: 'high' });
+  model.value = '__cli__'; model.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.equal(effort.disabled, true, '"Let Claude Code decide" takes no effort');
+  assert.deepEqual(readRolesValues(host).claude.deep, { cliDecides: true });
+  model.value = ''; model.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.equal(readRolesValues(host).claude.deep, null, 'back to empty: nothing, never { effort } alone');
 });

@@ -7,7 +7,6 @@ import { isSafeHref } from './actions-view.mjs';
 import { icon } from './icons.mjs';
 import { paintStatusDot, RUN_MARK_DOTS } from './status-dot.mjs';
 import { openMenu } from './workflows/menu.mjs';
-import { showAgentTime } from '../../src/shared/run-elapsed.mjs';
 import { RUN_STATES } from '../../src/shared/run-model.mjs';
 import { ledgerRows, rowMs } from './graph/run-decor.mjs';
 
@@ -45,11 +44,7 @@ export function progressNums(o, fmt) {
   const x = o || {};
   const out = [];
   const num = (id, label, text, more = {}) => out.push({ id, label, text, title: '', href: '', tick: false, ...more });
-  if (x.activeMs != null) {
-    const agent = showAgentTime(x.agentMs, x.activeMs, fmt.duration)
-      ? `Agent time ${fmt.duration(x.agentMs)}: total time of all agents, parallel work added up` : '';
-    num('time', 'Time', fmt.duration(x.activeMs) || '0s', { title: agent, tick: !!x.ticking });
-  }
+  if (x.activeMs != null) num('time', 'Time', fmt.duration(x.activeMs) || '0s', { tick: !!x.ticking });
   if (x.cost != null) num('cost', x.costNote ? `Cost · ${x.costNote}` : 'Cost', fmt.usd(x.cost));
   if (x.changes) num('changes', 'Changes', plural(countOf(x.changes.files), 'file'), { href: String(x.changes.href || '') });
   return out;

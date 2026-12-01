@@ -32,7 +32,7 @@ import { classifyLoops } from '../../src/shared/graph/loops.mjs';
 import { portsFnFor } from '../../src/shared/graph/ports.mjs';
 import { parseMcpToolName } from '../../src/shared/mcp-tool-name.mjs';
 import { mcpSkipView, mcpCopyNote, skillSkipView } from './mcp-run-picker.mjs';
-import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotReady, SET_UP_HARNESS, needsHarness, moreHarnesses, notInstalledHarnesses, ASK_CHAT_ENGINES, isEngineSetupNotice, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel } from './ask-engine.mjs';
+import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotReady, SET_UP_HARNESS, needsHarness, moreHarnesses, notInstalledHarnesses, ASK_CHAT_ENGINES, isEngineSetupNotice, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel, engineRefusalText } from './ask-engine.mjs';
 import { formatQuotedMessage, parseQuotedMessage } from './pinpoint-model.mjs';
 import { ATTACH_MAX_MESSAGE_BYTES, bytesToBase64 as attachBase64, carriesFiles, checkAttachment, createPasteNamer, pastedFiles } from './attach-files.mjs';
 import { notify, dismissSubject, chatSubject } from './feedback.mjs';
@@ -41,6 +41,7 @@ import { chatCardBuilder, composerAddons } from './chat/extensions.mjs';
 import { keepFocus } from './chat/keep-focus.mjs';
 import { flagOn, onFlagChange } from './flags.mjs';
 import { createAttachStore } from './requirements-attach/store.mjs';
+import { createComposerDrafts, NEW_CHAT } from './chat/composer-drafts.mjs';
 import { mountChatAttach, jsonFetcher } from './requirements-attach/entries.mjs';
 import { renderAttachedCards, pullLabel } from './requirements-attach/cards.mjs';
 import { attachHashSearch } from './requirements-attach/hash-search.mjs';
@@ -314,6 +315,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     stopAfterSend: false,     // voice asked to stop while the send POST was out: stop that turn as soon as the 202 lands
     echo: null,               // the composer's send while its POST is out: {sendId, quoted, requirements, cleared}; its echo clears the composer
     hist: { idx: -1, draft: '' },   // ArrowUp history walk: idx into historyEntries(), -1 = not walking; the draft it replaced
+    draftFor: undefined,      // whose draft the composer holds: a chat id or NEW_CHAT; null = nobody's (a new design's start); undefined = no chat shown yet
+    draftSwapping: false,     // swapDraft() is loading another draft: nothing is saved meanwhile
     basePlaceholder: INPUT_PLACEHOLDER,   // the add-ons' placeholder (addonCtx.setPlaceholder); a suggestion shows only over the default
     suggestion: null,         // the suggestion on screen ({messageId, text}) — what Tab accepts
     suggestDismissed: null,   // the reply id whose suggestion the user typed over (or accepted): never shown again
@@ -326,10 +329,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     for (const fn of [...watchers]) { try { fn(kind); } catch { /* a listener's own trouble */ } }
   }
   const renderer = createMarkdownRenderer({ doc, load: loadMarkdown, hljsLoader });
-  // Requirements attach: ONE store for the whole composer (it mirrors the single `el.input` draft, so text and features
-  // travel together, across newThread too). sessionStorage: a reload keeps it, a new tab does not.
-  const attachStore = createAttachStore({ storage: (() => { try { return win.sessionStorage; } catch { return null; } })(), key: 'worca-cc.attach.chat' });
+  // Requirements attach: ONE store for the composer on screen (it mirrors the `el.input` draft). It keeps nothing
+  // itself: the features are part of each chat's draft (drafts below), loaded here as the chat changes.
+  const attachStore = createAttachStore({ storage: null, key: 'worca-cc.attach.chat' });
   const attachFetch = jsonFetcher((...a) => fetch(...a));
+  // One composer, one draft per chat and one for New chat: swapDraft() moves it, saveDraft() keeps it (storage).
+  const drafts = createComposerDrafts({ storage, now });
+  const goneChats = new Set();   // chats whose drafts were forgotten (an id is never used again)
+  let allGone = 0;               // …and how often every chat's were
   /** revalidate() and the sent card hand their body over as a JSON string; the fetcher takes the object. */
   const resolveFetch = (url, opts = {}) => attachFetch(url, { method: opts.method, body: typeof opts.body === 'string' ? JSON.parse(opts.body) : opts.body });
   // Answer chips (ask-ref-chips.mjs): the PRs, issues, work items, runs and chats an answer names. The run chips follow
@@ -402,6 +409,55 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   function fitInput() {
     el.input.style.height = 'auto';
     el.input.style.height = `${Math.min(el.input.scrollHeight || 0, 120)}px`;
+    saveDraft();
+  }
+
+  // ---- drafts (text, features, files and quote, per chat) ---------------------
+  /** The key of the chat on screen, or loading; null in a new design's start, which keeps no draft. */
+  function draftKeyNow() {
+    if (st.designStart && !st.threadId) return null;
+    return typeof st.wantThread === 'string' ? st.wantThread : st.threadId || NEW_CHAT;
+  }
+  /** What the composer holds becomes its owner's draft (an empty composer removes it). During a history walk the
+   *  draft is the one the walk replaced, never the old message on screen. */
+  function saveDraft() {
+    if (st.draftSwapping || st.draftFor == null) return;
+    drafts.put(st.draftFor, { text: st.hist.idx >= 0 ? st.hist.draft : el.input.value, features: attachStore.get(), files: st.pendingFiles, quote: st.quote });
+  }
+  /** Home without newThread (the first chat shown, a home never left): New chat's draft, in its features' scope. */
+  function showHomeDraft() {
+    if (st.draftFor === NEW_CHAT) return;
+    swapDraft(NEW_CHAT);
+    carryAttachedScope();
+  }
+  /** Chats that are gone (`ids`; null = every chat, New chat is none) lose their drafts. The composer of one of them
+   *  belongs to nobody from here, so the switch away never writes it back. */
+  function forgetDrafts(ids) {
+    if (ids) for (const id of ids) goneChats.add(id); else allGone += 1;
+    if (ids ? ids.includes(st.draftFor) : st.draftFor !== NEW_CHAT && !!st.draftFor) st.draftFor = null;
+    drafts.dropMany(ids);
+  }
+  /** The composer moves to `nextKey`'s draft (a chat id, NEW_CHAT, or null): the outgoing one is saved, the incoming
+   *  one shown. Called where the chat changes, never by a resync of the chat on screen. It fires no input event. */
+  function swapDraft(nextKey) {
+    if (nextKey === st.draftFor) return;
+    // The first chat shown adds what was written to the composer before it (an append to the hidden page) to its draft.
+    const early = st.draftFor === undefined ? { text: el.input.value, files: st.pendingFiles, quote: st.quote } : null;
+    saveDraft();
+    st.draftSwapping = true;
+    const next = drafts.get(nextKey);
+    el.input.value = early?.text ? [next.text.replace(/\s*$/, ''), early.text].filter(Boolean).join('\n') : next.text;
+    st.pendingFiles = early?.files.length ? early.files : next.files;
+    st.quote = early?.quote || next.quote;
+    attachStore.replace(next.features);
+    st.hist = { idx: -1, draft: '' };
+    st.draftFor = nextKey;
+    st.draftSwapping = false;
+    if (el.hash) el.hash.close();
+    fitInput();
+    renderChips();
+    paintAttached();
+    updateSendStop();
   }
 
   // ---- tiny DOM helpers -----------------------------------------------------
@@ -626,6 +682,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       chip.appendChild(x);
       el.chips.appendChild(chip);
     }
+    saveDraft();
   }
 
   /** Pinpoint (#669): the quote the next message carries — a card above the attachments, removable. */
@@ -667,20 +724,31 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // Ask worca beside the page: the side column's first show is still loading the stored chat — send once it is there
     // (sendMessage refuses while a chat loads, and the old route to Chat never waited on one).
     const loading = typeof st.wantThread === 'string' && st.wantThread !== st.threadId ? st.threadLoad : null;
-    (loading ? loading.catch(() => null) : Promise.resolve()).then(() => sendMessage()).catch(() => false).then((ok) => { if (!ok) focusComposer(); });
+    const owner = st.draftFor;
+    // The person moved on while it loaded: the text waits in its chat's draft, and the chat now shown sends nothing.
+    (loading ? loading.catch(() => null) : Promise.resolve()).then(() => st.draftFor === owner && sendMessage()).catch(() => false).then((ok) => { if (!ok) focusComposer(); });
     return true;
   }
 
   async function addFiles(fileList) {
+    // A file belongs to the draft it was added to, even when the chat changes while it is read.
+    const owner = st.draftFor;
+    const here = () => !owner || st.draftFor === owner;
+    const held = () => (here() ? st.pendingFiles : drafts.get(owner).files);
+    const wipes = allGone;
+    const gone = () => goneChats.has(owner) || (wipes !== allGone && !!owner && owner !== NEW_CHAT);
     for (const f of [...(fileList || [])]) {
       // Type, D16 (a Codex chat refuses PDFs), size, count, message total — in that order, with those messages.
-      const v = checkAttachment(f, { pending: st.pendingFiles, engine: pickerEngine() });
+      const v = checkAttachment(f, { pending: held(), engine: pickerEngine() });
       if (!v.ok) { setComposerMsg(v.error); continue; }
       let dataBase64 = '';
       try {
         dataBase64 = bytesToBase64(new Uint8Array(await f.arrayBuffer()));
       } catch { setComposerMsg(`could not read ${v.name}`); continue; }
-      st.pendingFiles = [...v.others, { name: v.name, bytes: f.size, dataBase64, attKind: v.attKind, mime: v.mime }];
+      if (gone()) return;                        // its chat was deleted during the read: no draft takes the file
+      const files = [...held().filter((p) => p.name !== v.name), { name: v.name, bytes: f.size, dataBase64, attKind: v.attKind, mime: v.mime }];
+      if (here()) st.pendingFiles = files;
+      else drafts.put(owner, { ...drafts.get(owner), files });
     }
     renderChips();
   }
@@ -993,6 +1061,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const cur = el.input.value;
     const wasEmpty = !cur.trim();
     el.input.value = cur && !/\s$/.test(cur) ? `${cur} ${text}` : `${cur}${text}`;
+    st.hist = { idx: -1, draft: '' };             // an edit ends a history walk, as typing does
     fitInput();                                   // a programmatic write fires no input event
     if (!autoSend) { focusComposer(); return; }
     const sent = st.voiceSent;
@@ -1050,12 +1119,18 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // (the server refused it). Not taken: the add-ons may reword it (transformSend, e.g. P6's intent prefix) — that
     // text is what is sent and shown. The reword runs only for a send that goes ahead (never under a streaming reply).
     // A queued item already passed this when it was sent to the queue.
+    const owner = st.draftFor;   // an await below lets the person move: the composer is then another chat's
     if (!queued && st.addons.length) {
       st.sending = true;
       let taken = false;
       try { taken = await addonsTakeSend(text); } finally { st.sending = false; }
       if (st.destroyed) return false;
       if (taken === 'keep') { updateSendStop(); return true; }
+      if (st.draftFor !== owner) {
+        if (taken) settleSentElsewhere(owner, draft.text);
+        updateSendStop();
+        return !!taken;
+      }
       if (taken) {
         if (st.quote === quoted) setQuote(null);
         el.input.value = '';
@@ -1070,7 +1145,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       st.sending = true;
       let blocked = null;
       try { await recheckAttached(); blocked = attachedBlock(); } finally { st.sending = false; }
-      if (st.destroyed) return false;
+      if (st.destroyed || st.draftFor !== owner) return false;
       if (blocked) { setComposerMsg(blocked); updateSendStop(); return false; }
     }
     if (!queued) { draft.requirements = attachedSeqs(); draft.features = requirementsOn() ? attachStore.get().items : []; }
@@ -1106,6 +1181,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         id = body.thread.id;
         loadGen += 1;                     // a pending loadThread() must not replace this fresh model
         st.threadId = id;
+        drafts.move(NEW_CHAT, id);        // New chat's draft follows the chat it creates
+        st.draftFor = id;
         onToolScope({ created: id });     // the tool panel: the same chat, now with an id (it keeps its open state)
         st.model = createThreadModel({ threadId: id });
         st.model.load({ thread: body.thread, messages: [], attachments: [], runLinks: [], inFlight: null });
@@ -1142,7 +1219,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         ...(draft.storySwitch === true ? { storySwitch: true } : {}),
       };
       const model = st.model;
-      if (sendId) st.echo = { sendId, quoted, requirements: payload.requirements, cleared: false };
+      if (sendId) st.echo = { sendId, quoted, requirements: payload.requirements, cleared: false, owner: id, text: draft.text };
+      // Taken, but this chat was left (and perhaps reopened) or reloaded before the answer: the composer clears only
+      // if it is this chat's and still holds the message.
+      const settleLate = () => {
+        if (queued || (st.echo && st.echo.cleared)) return;
+        if (st.draftFor === id && drafts.get(id).text.trim() === draft.text) clearSentDraft(quoted, payload.requirements);
+        else settleSentElsewhere(id, draft.text);
+      };
       let res = null;
       let refusedBody = null;
       try {
@@ -1163,7 +1247,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       // message is on the server and arrives with its thread; touching the composer
       // or the (now different or null) model here would be wrong (review of PR #376) —
       // but a queued message the server took is sent, and must leave its queue (else it is sent twice).
-      if (st.destroyed || st.model !== model || st.threadId !== id) return !!queued && accepted;
+      if (st.destroyed || st.model !== model || st.threadId !== id) {
+        if (accepted) settleLate();
+        return !!queued && accepted;
+      }
       if (!accepted) {
         let msg = `request failed (${res ? res.status : 'network'})`;
         let body = refusedBody;
@@ -1182,7 +1269,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const { userMessageId, assistantMessageId, attachments: stored, contexts, superseded, scope: switched } = await res.json();
       // Reading the body yields: the user may have left the chat meanwhile. Its contexts, scope and echo belong to the
       // chat they left; a `scope` applied here would move another chat's pill (review M2).
-      if (st.destroyed || st.model !== model || st.threadId !== id) return !!queued;
+      if (st.destroyed || st.model !== model || st.threadId !== id) { settleLate(); return !!queued; }
       if (Array.isArray(contexts)) setContexts(contexts);   // an older server omits it: keep what is shown
       // A link in this message switched the No-project chat (docs/chat-home.md "Scope from a pasted link"): the pill
       // follows even when the ask-scope frame was missed, so the next send cannot switch the chat back.
@@ -1208,7 +1295,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       // the ask-title frame lands (ask-model marks title dirty, flushExtra repaints).
       // A drained queue item leaves the composer alone: it holds whatever the user is typing now. So does a send whose
       // echo already cleared it: the composer may hold the next message by now.
-      if (!queued && !(st.echo && st.echo.cleared)) clearSentDraft(quoted, payload.requirements);
+      // A next chat still loading owns the composer already.
+      if (!queued && !(st.echo && st.echo.cleared)) {
+        if (st.draftFor === id) clearSentDraft(quoted, payload.requirements);
+        else settleSentElsewhere(id, draft.text);
+      }
       subscribe(id);
       st.pinned = true;
       scheduleFlush();
@@ -1225,13 +1316,18 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    *  features it carried go. Only once the server has the row: a refusal keeps text and features. */
   function clearSentDraft(quoted, requirements) {
     el.input.value = '';
+    st.hist = { idx: -1, draft: '' };
     fitInput();                                    // a programmatic clear fires no input event
     st.pendingFiles = [];
     if (st.quote === quoted) st.quote = null;
     renderChips();
-    st.hist = { idx: -1, draft: '' };
     dropAttached(requirements);
     if (el.hash) el.hash.close();
+  }
+  /** The message from chat `id` is in while the composer is another's: that chat's saved draft goes, unless it holds
+   *  something else by now. The composer is left alone. */
+  function settleSentElsewhere(id, sentText) {
+    if (drafts.get(id).text.trim() === sentText) drafts.drop(id);
   }
 
   // ---- the composer's extension (docs/design.md "In the chat") ----------------------------------------------------
@@ -1243,6 +1339,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    *  {ok} or {ok: false, error}; a sent message clears the composer as an Ask send does. */
   async function sendThroughExt(draft, text, queued) {
     const ext = st.ext;
+    const owner = st.draftFor;
     st.sending = true;
     setComposerMsg(null);
     updateSendStop();
@@ -1254,22 +1351,32 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     } finally {
       st.sending = false;
     }
-    if (st.destroyed || st.ext !== ext) return !!(r && r.ok);
-    if (!r || !r.ok) {
+    const sent = !!(r && r.ok);
+    if (st.destroyed) return sent;
+    if (st.ext !== ext) {
+      // The view took back or re-lent its controls (a switch, perhaps back): the chat that sent still drops the message.
+      if (sent && !queued) { settleExtSent(owner, draft, true); updateSendStop(); }
+      return sent;
+    }
+    if (!sent) {
       if (r && r.error && !r.quiet) setComposerMsg(r.error);
       updateSendStop();
       return false;
     }
-    if (!queued) {
-      el.input.value = '';
-      fitInput();
-      st.pendingFiles = [];
-      if (st.quote === draft.quote) st.quote = null;
-      renderChips();
-      st.hist = { idx: -1, draft: '' };
-    }
+    if (!queued) settleExtSent(owner, draft, false);
     updateSendStop();
     return true;
+  }
+  /** The extension took `draft` from `owner`'s composer: it leaves that composer, or that chat's saved draft when the
+   *  composer is another's. With the controls `relent`, a composer that now holds something else is kept. */
+  function settleExtSent(owner, draft, relent) {
+    if (st.draftFor !== owner || (relent && drafts.get(owner).text.trim() !== draft.text)) { settleSentElsewhere(owner, draft.text); return; }
+    el.input.value = '';
+    st.hist = { idx: -1, draft: '' };
+    fitInput();                                    // a programmatic clear fires no input event
+    st.pendingFiles = [];
+    if (st.quote === draft.quote) st.quote = null;
+    renderChips();
   }
   /**
    * A view's own controls in this composer, so a design chat and a new design use the chat's composer, not one of
@@ -1413,13 +1520,15 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       ...(draft.voice ? { voice: true } : {}), ...(draft.supersedes ? { supersedes: draft.supersedes } : {}),
       ...(draft.voiceSendId ? { voiceSendId: draft.voiceSendId } : {}), ...(draft.storySwitch === true ? { storySwitch: true } : {}) };
     q.items.push(item);
-    el.input.value = '';
-    dropAttached(item.requirements);                 // the features travel with the queued text, like the input
-    fitInput();                                      // a programmatic clear fires no input event
-    st.pendingFiles = [];
-    if (st.quote === draft.quote) st.quote = null;
-    renderChips();
-    st.hist = { idx: -1, draft: '' };
+    if (st.draftFor === id) {
+      el.input.value = '';
+      st.hist = { idx: -1, draft: '' };
+      dropAttached(item.requirements);               // the features travel with the queued text, like the input
+      fitInput();                                    // a programmatic clear fires no input event
+      st.pendingFiles = [];
+      if (st.quote === draft.quote) st.quote = null;
+      renderChips();
+    } else settleSentElsewhere(id, draft.text);      // a "turn in flight" answer while the next chat loads
     renderQueue();
     announce(`Queued: ${q.items.length} of ${QUEUE_MAX}, sends when the reply finishes`);
     return 'queued';
@@ -1752,7 +1861,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.attachCards.hidden = !items.length;
   }
 
-  /** Features carried into a new chat keep their scope: the chat starts in it and stops following the page. */
+  /** New chat's attached features keep their scope: it starts in it and stops following the page. */
   function carryAttachedScope() {
     const { items, scope } = attachStore.get();
     if (!requirementsOn() || !items.length || !scope.pinned) return false;
@@ -1800,9 +1909,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         const n = attachStore.get().items.length;
         const grew = n > count;
         count = n;
-        if (grew) pinAttachedScope();
+        // A draft being loaded is not an attach: the scope on screen is still the chat's being left.
+        if (grew && !st.draftSwapping) pinAttachedScope();
         updateSendStop();
       }),
+      attachStore.subscribe(() => saveDraft()),
       onFlagChange('requirements', () => { paintAttached(); if (!requirementsOn() && el.hash) el.hash.close(); }),
       mountChatAttach({
         button: el.attachBtn, store: attachStore, getScope: () => st.scope, doc, flagOn: requirementsOn, fetchJson: attachFetch,
@@ -1880,7 +1991,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     },
   };
   /** A scope change that cannot move the features out of their scope needs no question: the features' own scope
-   *  again, or the first scope of a chat that has none (a new chat that carried features over). */
+   *  again, or the first scope of a chat that has none (a chat whose row never got the features' scope). */
   function scopeKeepsFeatures(next) {
     if (!next || !next.pinned) return false;
     if (!st.scope.pinned) return true;
@@ -1943,6 +2054,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // Anything typed after a reply retires that reply's suggestion — also one still being written.
     if (el.input.value) st.suggestDismissed = newestAssistantId();
     updateSendStop();
+    saveDraft();
   }
 
   function newestAssistantId() {
@@ -1983,6 +2095,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     updateSendStop();
   }
   function historyUp() {
+    if (switching()) return false;                   // the messages are still the chat's being left
     if (st.hist.idx < 0 ? !canStartHistory() : !caretOnFirstLine()) return false;
     const list = historyEntries();
     if (!list.length) return false;
@@ -2015,7 +2128,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // Voice on owns the placeholder (st.voiceNote): no suggestion shows under it, so Tab cannot take one unseen.
     const show = !!s && !st.voiceNote && !el.input.value && st.basePlaceholder === INPUT_PLACEHOLDER
       && st.suggestDismissed !== s.messageId && !turnBusy() && !st.sending
-      && !(q && q.items.length) && st.hist.idx < 0;
+      && !(q && q.items.length) && st.hist.idx < 0 && !switching();   // while a chat loads, `s` is the one being left's
     st.suggestion = show ? s : null;
     el.input.placeholder = st.voiceNote || (show ? s.text : st.basePlaceholder);
     el.input.classList.toggle('is-suggesting', show);
@@ -2314,6 +2427,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (createVoice && voiceUsedBefore()) voice().preload();   // the mic is ready by the time it is clicked
     }
     if (routed) showThread(req.threadId);
+    if (st.draftFor === undefined) {                 // a bare first open on home: no switch picked a draft
+      const key = draftKeyNow();
+      if (key === NEW_CHAT) showHomeDraft(); else swapDraft(key);
+    }
     // Text appended while the page was hidden (openChat from another page) was measured at 0px under display:none:
     // size the textarea again now that it has a box.
     // Ask worca beside the page: a route that brings the side column back (focus:false) leaves the focus on the page.
@@ -2335,7 +2452,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (st.wantThread === want && !(st.designStart && !want)) return;
     // Home that was never left (no chat shown or loading yet) is the new chat already: Open in Chat of a side column chat
     // with no row (its page scope, its Sets, its model pick) must not reset it on the way to chat/new.
-    if (!want && st.wantThread === undefined && isNewChat()) { st.wantThread = null; storeThread(null); return; }
+    if (!want && st.wantThread === undefined && isNewChat()) { st.wantThread = null; storeThread(null); showHomeDraft(); return; }
     if (want) switchThread(want);
     else newThread();
     onToolScope();
@@ -2359,6 +2476,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!add || st.destroyed) return false;
     const cur = el.input.value;
     el.input.value = cur ? `${cur.replace(/\s*$/, '')}\n${add}` : add;
+    st.hist = { idx: -1, draft: '' };              // an edit ends a history walk, as typing does
     fitInput();                                    // a programmatic write fires no input event
     focusComposer();
     try { el.input.selectionStart = el.input.selectionEnd = el.input.value.length; } catch { /* jsdom */ }
@@ -2444,6 +2562,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   function startDesign({ all = false } = {}) {
     if (!designChat || typeof designChat.mountStart !== 'function' || st.destroyed) return false;
     newThread({ focus: false });
+    swapDraft(null);                    // a design's start is not New chat: its brief is nobody's draft
     st.designStart = true;
     el.designSlot.hidden = false;
     el.designSlot.removeAttribute('data-inline');
@@ -2832,6 +2951,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         else if (historyOverlayOpen()) setHistoryOpen(false, { persist: false });
         chatDep('openRunPanel', ref);
       },
+      openRun: () => chatDep('openRunRef') || null,   // its row is selected while the panel shows it
       onRename: (r) => { void renameThread(r); }, onDelete: (r) => { void deleteThread({ id: r.id, title: r.title }); },
       onHelp: (opener) => openChatKeys(opener),
       flagOn: (k) => flagOn(k, doc), confirm: (o) => confirm(o), requestRefresh: () => scheduleThreadsRefresh(),
@@ -2840,6 +2960,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       onChatsGone: (ids) => {
         onChatsClosed(ids);
         for (const id of ids) { if (readStoredThread() === id) storeThread(null); st.askedIn.delete(id); st.queues.delete(id); }
+        forgetDrafts(ids);
         if (st.unread && ids.includes(st.unreadThread)) setUnread(false);   // the dot never points at a chat that is gone
         dropRecent(ids);                             // nor does the side column's Recent chats
         if (ids.includes(st.threadId) || ids.includes(st.wantThread)) {
@@ -3520,6 +3641,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         const shown = shownEngine();
         const g = sections.find((x) => x.engine === shown);
         let hasMore = false;
+        // A new chat whose engine has no model (catalog.default null: Claude Code signed out, the Everyday role empty):
+        // the line naming the role to set leads the menu. A chat with a reply keeps its own model.
+        const refused = activeEngine() ? null : engineRefusalText(st.catalog, shown || pickerEngine());
+        if (refused) {
+          const line = make('div', 'ask-pop-empty', refused);
+          line.setAttribute('data-ask-refusal', '');
+          panel.appendChild(line);
+        }
         if (g) {
           if (sections.length > 1) panel.appendChild(withMark(make('div', 'ask-pop-group', g.label), g.engine));
           leadWithSetup(g);
@@ -4178,6 +4307,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     loadGen += 1;                       // a load still in flight must not resurrect the old thread
     st.threadId = null;
     st.wantThread = null;               // home: a new chat
+    swapDraft(NEW_CHAT);
     st.model = null;
     syncDesign(null);
     st.hist = { idx: -1, draft: '' };
@@ -4228,6 +4358,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     dropRecent([t.id]);                              // nor does the side column's Recent chats
     onChatsClosed([t.id]);
     st.queues.delete(t.id);                          // its queued messages go with it (newThread below repaints)
+    forgetDrafts([t.id]);                            // …and its draft
     loadHistory();                                   // the column drops the row
     // The chat shown — or the one still loading (its GET may answer after the delete) — goes home; an overlay closes,
     // as after a pick, so the new chat has its room.
@@ -8368,7 +8499,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (res && res.status === 404 && readStoredThread() === id) storeThread(null);
       // A routed chat that is gone (a stale link, deleted elsewhere): home, and the address says so. Any other
       // failure (a 500, a proxy error) keeps the chat on screen and gives the want back (abandonWant).
-      if (res && res.status === 404 && st.wantThread === id) { newThread({ focus: st.host !== 'dock' }); route(null, { replace: true }); }
+      if (res && res.status === 404 && st.wantThread === id) { forgetDrafts([id]); newThread({ focus: st.host !== 'dock' }); route(null, { replace: true }); }
       else abandonWant(id);
       return null;
     }
@@ -8430,6 +8561,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!id) return Promise.resolve(null);
     st.wantThread = id;
     storeThread(id);
+    swapDraft(id);
     syncView();                                      // a chat that loads is a thread already: no home flash
     st.threadLoad = loadThread(id);                  // sendQuoted waits on it
     return st.threadLoad;
@@ -8441,6 +8573,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (st.destroyed || st.wantThread !== id || st.threadId === id) return;
     st.wantThread = st.threadId;                     // null = home
     storeThread(st.threadId);
+    swapDraft(draftKeyNow());
     syncView();
     route(st.threadId, { replace: true });
     // A reconnect or a seq gap during the switch skipped this chat's resync — or started one whose load the switch
@@ -8570,6 +8703,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       // …and so do their queues (every one when it names none).
       if (Array.isArray(frame.threadIds)) for (const id of frame.threadIds) st.queues.delete(id);
       else st.queues.clear();
+      forgetDrafts(Array.isArray(frame.threadIds) ? frame.threadIds : null);   // …and their drafts
       dropRecent(Array.isArray(frame.threadIds) ? frame.threadIds : null);   // …and the side column's Recent chats
       onChatsClosed(Array.isArray(frame.threadIds) ? frame.threadIds : null);   // …and their tool tabs (null: every chat's)
       if (st.unread && (!Array.isArray(frame.threadIds) || frame.threadIds.includes(st.unreadThread))) setUnread(false);
@@ -8617,7 +8751,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // The echo of the composer's own send: the message is in, so it leaves the composer as its bubble appears.
     if (frame.type === 'ask-message' && frame.sendId && st.echo && frame.sendId === st.echo.sendId && !st.echo.cleared) {
       st.echo.cleared = true;
-      clearSentDraft(st.echo.quoted, st.echo.requirements);
+      if (st.draftFor === st.echo.owner) clearSentDraft(st.echo.quoted, st.echo.requirements);
+      else settleSentElsewhere(st.echo.owner, st.echo.text);   // the next chat is loading: the composer is its
       updateSendStop();
     }
     const r = st.model.apply(frame);
@@ -8983,6 +9118,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   // MCP registry §9.4: in Auto the page is the scope, so a route change re-previews the picker.
   const onHashChange = () => { onPageChange(); if (!st.scope.pinned) scheduleMcpRefresh(); };
   win.addEventListener('hashchange', onHashChange);
+  win.addEventListener('pagehide', saveDraft);      // a reload or a closed tab keeps the last keys
   // The rail, the history column and the run panel change the conversation column's width with no window
   // resize; observe the column itself (guarded: jsdom has no ResizeObserver — P5's idiom). The transcript column
   // too: a card that grows after the flush that pinned it (a graph laying out, P3's card answering the run store)
@@ -9044,6 +9180,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     win.removeEventListener('blur', onScrollRelease);
     win.removeEventListener('resize', onWinResize);
     win.removeEventListener('hashchange', onHashChange);
+    win.removeEventListener('pagehide', saveDraft);
     if (st.moments) st.moments.destroy();
     clearMomentHit();
     if (dockRo) { dockRo.disconnect(); dockRo = null; }
@@ -9139,6 +9276,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     setHost,                                        // Ask worca beside the page: 'page' (the Chat section) or 'dock' (the side column)
     host: () => st.host,
     runsChanged: () => { if (chatsCol) chatsCol.runsChanged(); },   // a run moved: the runs under the chats repaint
+    runPanelChanged: () => { if (chatsCol) chatsCol.paintCurrent(); },   // the run panel showed a run or closed
     appendToComposer,
     addFiles: (files) => addFiles(files),           // Pick element (issue 1064 slice 3): files the "+" checks take, as chips
     setQuote,

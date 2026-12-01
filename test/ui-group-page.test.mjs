@@ -417,6 +417,27 @@ test('item 6: a stop in the question slot leaves the bar without an answer, so o
   assert.deepEqual(visibleBar(root).map((b) => b.textContent), ['Agree and plan']);
 });
 
+test('#1747: a plain run\'s drawn form drops the bar Answer; plainQuestion false or no form keeps it', () => {
+  const doc = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
+  const root = buildGroupPage(doc);
+  const draw = (slot) => {
+    slot.hidden = false;
+    slot.innerHTML = '<div class="qpanel"><button class="btn btn-primary" data-qpanel-submit>Submit</button></div>';
+  };
+  const paint = (deps) => paintGroupPage(root, { row: row(), project: 'p', tab: 'runs' }, { ...NOOP, ...deps });
+  const bar = () => [...root.querySelectorAll('.gpage-bar [data-model-action]')].filter((b) => !b.hidden).map((b) => b.dataset.modelAction);
+  const asked = [];
+  paint({ mountQuestion: draw, plainQuestion: (slot) => { asked.push(slot); return true; } });
+  assert.deepEqual(bar(), ['stop']);
+  assert.deepEqual(visiblePrimaries(root).map((b) => b.textContent), ['Submit']);
+  assert.equal(asked.at(-1), root.querySelector('.gpage-question'), 'asked about the slot it just mounted');
+  paint({ mountQuestion: draw, plainQuestion: () => false });
+  assert.deepEqual(bar(), ['answer', 'stop']);
+  paint({ mountQuestion: (slot) => { slot.hidden = true; slot.innerHTML = ''; },
+    plainQuestion: (slot) => !slot.hidden && !!slot.querySelector('.qpanel') });
+  assert.deepEqual(bar(), ['answer', 'stop']);
+});
+
 test('item 7: shortState draws one-line rows with its words; without it the rows are dev\'s', () => {
   const doc = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
   const root = buildGroupPage(doc);
@@ -476,7 +497,8 @@ const s4Paint = (row, view = {}) => {
   const root = buildGroupPage(doc);
   paintGroupPage(root, { row, project: 'acme', tab: 'runs', overview: true, requirements: true, ...view }, NOOP);
   const li = (n) => [...root.querySelectorAll('.gpage-runs .run-member:not([data-key="planning"])')].find((x) => x.querySelector('.run-member-num').textContent === String(n));
-  return { root, li, word: (n) => li(n).querySelector('.run-member-state').textContent, dot: (n) => li(n).querySelector('.status-dot') };
+  return { root, li, word: (n) => li(n).querySelector('.run-member-state')?.textContent ?? null,   // null: a done row (slice 8)
+    name: (n) => li(n).querySelector('a.run-member-title').getAttribute('aria-label'), dot: (n) => li(n).querySelector('.status-dot') };
 };
 const SL4 = (i, state, over = {}) => ({ index: i, state, kind: 'build', waitsFor: [], buildsOn: [], nextTurn: false, cannotStart: false, stop: null, ...over });
 
@@ -484,7 +506,8 @@ test('s4 feature page: with `status` the rows show the dashed ring, "?" and "!" 
   const row = s4Row([SL4(1, 'done'), SL4(2, 'approval', { stop: { reason: 'requirement', held: false }, buildsOn: [1] }), SL4(3, 'running', { buildsOn: [1] }),
     SL4(4, 'held', { stop: { reason: 'check', held: true, after: 3 }, buildsOn: [1, 3] }), SL4(5, 'error', { buildsOn: [3, 4] })]);
   const p = s4Paint(row, { shortState: () => 'dev short', status: s4Status(row) });
-  assert.equal(p.word(4), 'after run 3');
+  assert.equal(p.word(4), 'Answered · continues after run 3');
+  assert.equal(p.dot(4).getAttribute('aria-label'), 'Answered · continues after run 3');
   assert.ok(p.dot(4).classList.contains('is-dashed-ring') && !p.dot(4).classList.contains('has-sym'));
   assert.equal(p.dot(4).dataset.symbol, undefined);
   assert.equal(p.word(2), 'waiting for you');
@@ -492,13 +515,14 @@ test('s4 feature page: with `status` the rows show the dashed ring, "?" and "!" 
   assert.equal(p.word(5), 'failed');
   assert.equal(p.dot(5).dataset.symbol, 'alert');
   assert.equal(p.li(4).dataset.mark, 'after');
-  assert.equal(p.word(1), 'done');
+  assert.equal(p.word(1), null, 'a done row says no word');
+  assert.equal(p.name(1), 'Run 1, done');
   assert.equal(p.word(3), 'dev short', 'a live run with no snapshot keeps the surface\'s own short word');
   assert.ok(p.dot(3).classList.contains('is-pulse'));
   assert.ok(![1, 2, 3, 4, 5].some((n) => /^next/.test(p.word(n))));
 });
 
-test('s4 feature page base state: run 7 waits for run 2 (needs you), 6; run 12 waits for run 7, 10; run 9 next; a free run no word; run 1 done', async () => {
+test('s4 feature page base state: run 7 waits for run 2 (needs you), 6; run 12 waits for run 7, 10; run 9 next; a free run no word; run 1 done by its name', async () => {
   const root = mkdtempSync(join(tmpdir(), 'worca-s4-page-'));
   try {
     await withEnvVars({ WORCA_FLAGS: 'shaperSmallRuns' }, () => {
@@ -511,7 +535,8 @@ test('s4 feature page base state: run 7 waits for run 2 (needs you), 6; run 12 w
       assert.ok(p.dot(9).classList.contains('is-ink-ring'));
       assert.equal(p.word(13), '');
       assert.ok(p.dot(13).classList.contains('is-grey-ring'));
-      assert.equal(p.word(1), 'done');
+      assert.equal(p.word(1), null, 'a done row says no word');
+      assert.equal(p.name(1), 'Run 1, done');
       assert.ok(p.dot(1).classList.contains('is-green'));
       assert.ok(p.dot(12).classList.contains('is-grey-ring'));
       assert.equal(p.root.querySelector('.gpage-runs .run-member-line'), null);
@@ -669,7 +694,8 @@ test('s10 click opens and closes the drawing', () => {
   assert.equal(t.getAttribute('aria-controls'), p.body().id);
   const map = p.body().querySelector('.rom');
   assert.ok(map, 'the drawing is in the body the button controls');
-  assert.equal(map.getAttribute('aria-hidden'), 'true');
+  assert.equal(map.getAttribute('aria-hidden'), null, 'the points name themselves: the map is not hidden');
+  assert.deepEqual([map.getAttribute('role'), map.getAttribute('aria-label')], ['group', 'Run order']);
   assert.equal(map.querySelectorAll('.rom-run').length, 16);
   t.click();
   assertClosed(p, 'after a second click');
@@ -986,25 +1012,43 @@ test('the Cost tab paints the cost table in its panel', () => {
   assert.equal(root.querySelectorAll('.gpage-cost').length, 1, 'a repaint replaces the table');
 });
 
-test('Log: the Open logs rows then the step log; below Expert the tab stays and only the Open logs rows hide', () => {
-  const { doc, root } = s6Root();
-  for (const expert of [false, true]) {
+// Shaper slice 5 (E2, E3): the layout's Log is drawn into the step log part; the run-log links move into its fold.
+test('Log: in the layout the step log part draws the tab and the separate Open logs list stays hidden at every level', () => {
+  const { root } = s6Root();
+  for (const expert of [false, true, false]) {
     const calls = {};
     const r = row();
     paintGroupPage(root, s6View({ row: r, tab: 'logs', expert }), s6Deps(calls));
     assert.equal(s6Selected(root), 'logs', `expert ${expert}`);
     assert.equal(root.querySelector('.rd-tab[data-tab="logs"]').textContent, 'Log');
     assert.equal(root.querySelector('.rd-tab[data-tab="logs"]').hidden, false);
-    const list = root.querySelector('ul.gpage-logs');
-    assert.equal(list.hidden, !expert, `expert ${expert}`);
-    assert.equal(list.querySelectorAll('li.gpage-log').length, 4);
+    assert.equal(root.querySelector('ul.gpage-logs').hidden, true, `no separate runs list, expert ${expert}`);
     assert.equal(calls.steps.length, 1);
     const [host, passed] = calls.steps[0];
     assert.equal(passed, r);
     assert.ok(host.closest('.gpage-steplog'), 'the step log part');
     assert.equal(host.closest('.gpage-panel'), s6Panel(root, 'logs'));
-    assert.ok(list.compareDocumentPosition(host) & doc.defaultView.Node.DOCUMENT_POSITION_FOLLOWING, 'the step log follows the rows');
   }
+});
+
+test('R-arch-9: runLogItems lists Planning, then the members, with today\'s titles; hasRun only for a member with a run', () => {
+  assert.equal(typeof GroupPage.runLogItems, 'function', 'group-page.mjs exports runLogItems');
+  const r = { groupKind: 'feature', planning: { title: 'Plan', href: '#running/r0', pipelineId: 'p0' }, members: [
+    { position: 1, title: 'Store tags', href: '#running/r1', pipelineId: 'p1' },
+    { position: 2, title: 'Run tags', href: '#feature/f1', pipelineId: null, ticketId: 't2' },
+    { position: 3, title: '', href: '#running/r3', pipelineId: 'p3' },
+    { position: 4, title: 'Hand fix', href: '#running/r4', pipelineId: 'p4', adhoc: true },
+  ] };
+  const logsHref = (mb) => `${mb.href}/details/logs`;
+  const items = GroupPage.runLogItems(r, logsHref);
+  assert.deepEqual(items.map((i) => [i.title, i.href, i.hasRun]), [
+    ['Planning', '#running/r0/details/logs', true], ['1 · Store tags', '#running/r1/details/logs', true],
+    ['2 · Run tags', '#feature/f1/details/logs', false], ['3 · (untitled)', '#running/r3/details/logs', true],
+    ['Hand fix', '#running/r4/details/logs', true],
+  ]);
+  assert.equal(new Set(items.map((i) => i.key)).size, items.length, 'each item has its own key');
+  assert.deepEqual(GroupPage.runLogItems({ ...r, planning: null, groupKind: 'user' }, logsHref).map((i) => i.title),
+    ['Store tags', 'Run tags', '(untitled)', 'Hand fix'], 'no Planning row of its own, and a user group is not numbered');
 });
 
 test('the status line does not repeat the ship reason on the tab that shows the Ship card (Requirements in the layout)', () => {
@@ -1784,6 +1828,94 @@ test('outside the feature layout there is no role button and no narrowed line (f
   }
 });
 
+// ── Shaper small runs (R-po-5): a table narrowed to a role reads the whole table's own word after the role's ids ────
+const LEAD_RUNS = ['done', 'working', 'asking', 'scheduled', 'scheduled', 'paused'];
+/** The whole table's status by run number, as runStatus words a marked feature's rows; run 6 leaves its word to the page. */
+const LEAD_STATUS = {
+  1: { word: 'done', mark: 'done' },
+  2: { word: 'Review · fixing 1 finding', mark: 'live' },
+  3: { word: 'waiting for you', mark: 'ask' },
+  4: { word: 'Answered · continues after run 3', mark: 'after', heldAnswer: true },
+  5: { word: '', mark: 'ring' },
+  6: { word: null, mark: null },
+};
+/** A feature page whose run n builds the one Design requirement R-ux-n, so the Design role narrows to every run. */
+const designView = ({ runs, prs = {}, hold = null, mode = null }, more = {}) => s6View({
+  row: rowOf(runs, { prs, hold }), cost: S6_COST,
+  feature: featureOf({ runs, prs, mode, ledger: runs.map((_, i) => ({ id: `R-ux-${i + 1}`, run: i + 1 })),
+    slices: runs.map((_, i) => ({ requirements: { ids: [`R-ux-${i + 1}`] } })) }), ...more });
+const memberRows = (root) => [...root.querySelectorAll('.gpage-runs .run-member:not([data-key="planning"])')];
+/** Each run row's state text by run number; '' where the row draws none. */
+const statesOn = (root) => Object.fromEntries(memberRows(root).map((li) => [li.querySelector('.run-member-num').textContent,
+  li.querySelector('.run-member-state')?.textContent ?? '']));
+const pressDesign = (root) => root.querySelector('.gpage-card > .gpage-labels button.ov-role[data-role="design"]').click();
+/** The page over every state of LEAD_STATUS: the whole table's texts, then the Design role pressed. */
+function leadPage(more = {}) {
+  const { root } = s6Root();
+  paintGroupPage(root, designView({ runs: LEAD_RUNS }, { shortState: (mb) => `short ${mb.position}`, status: (mb) => LEAD_STATUS[mb.position], ...more }), s6Deps());
+  const whole = statesOn(root);
+  pressDesign(root);
+  assert.equal(memberRows(root).length, LEAD_RUNS.length, 'the fixture: Design narrows to every run');
+  return { root, whole, rowAt: (n) => memberRows(root)[n - 1] };
+}
+
+test('narrowed rows read the whole table\'s word after the lead', () => {
+  const { root, whole } = leadPage();
+  assert.deepEqual(whole, { 1: '', 2: 'Review · fixing 1 finding', 3: 'waiting for you', 4: 'Answered · continues after run 3', 5: '', 6: 'short 6' },
+    'the fixture: the whole table');
+  const narrowed = statesOn(root);
+  assert.deepEqual(narrowed, Object.fromEntries(Object.entries(whole).map(([n, word]) => [n, word ? `R-ux-${n} · ${word}` : `R-ux-${n}`])));
+  assert.doesNotMatch(root.querySelector('.gpage-runs').textContent, /\bbuil(t|ding)\b/);
+});
+
+test('a narrowed working row paints lead, stage and the detail "fixing 1 finding"', () => {
+  const line = leadPage().rowAt(2).querySelector('.run-member-state');
+  assert.ok(line.querySelector('.run-work-lead'), 'the split line has its lead');
+  assert.equal(line.querySelector('.run-work-lead').textContent, 'R-ux-2');
+  assert.match(line.querySelector('.run-work-stage')?.textContent || '', /Review$/);
+  const detail = line.querySelector('.run-work-detail').cloneNode(true);
+  detail.querySelector('.run-work-sep')?.remove();
+  assert.equal(detail.textContent, 'fixing 1 finding');
+});
+
+test('a narrowed done row reads the lead alone and stays named "{title}, done"', () => {
+  const li = leadPage().rowAt(1);
+  assert.equal(li.dataset.mark, 'done');
+  assert.equal(li.querySelector('.run-member-state')?.textContent, 'R-ux-1');
+  const title = li.querySelector('a.run-member-title');
+  assert.equal(title.getAttribute('aria-label'), 'Slice 1, done');
+  assert.equal(title.getAttribute('title'), 'Slice 1, done');
+});
+
+test('a narrowed held answer keeps the dot named by the bare word', () => {
+  const li = leadPage().rowAt(4);
+  assert.equal(li.querySelector('.run-member-state').textContent, 'R-ux-4 · Answered · continues after run 3');
+  assert.equal(li.dataset.mark, 'after');
+  assert.equal(li.querySelector('.status-dot').getAttribute('aria-label'), 'Answered · continues after run 3');
+});
+
+test('a narrowed row in plain wording leads with the count, then the whole table\'s word', () => {
+  const { root } = leadPage({ plain: true });
+  assert.equal(statesOn(root)[1], '1 requirement');
+  assert.equal(statesOn(root)[2], '1 requirement · Review · fixing 1 finding');
+});
+
+test('no narrowed row says built or building in any state of the page, with or without a row status', () => {
+  for (const st of OV_STATES) {
+    for (const more of [{}, { shortState: () => 'short' }]) {
+      const where = `${st.name}${more.shortState ? ', short states' : ''}`;
+      const { root } = s6Root();
+      paintGroupPage(root, designView(st, { ...(st.view || {}), ...more }), s6Deps());
+      const whole = Object.fromEntries(memberRows(root).map((li) => [li.querySelector('.run-member-num').textContent,
+        li.querySelector('.run-member-state, .run-member-line')?.textContent ?? '']));
+      pressDesign(root);
+      assert.equal(memberRows(root).length, st.runs.length, `${where}: narrowed to every run`);
+      assert.doesNotMatch(root.querySelector('.gpage-runs').textContent, /\bbuil(t|ding)\b/, where);
+      assert.deepEqual(statesOn(root), Object.fromEntries(Object.entries(whole).map(([n, word]) => [n, word ? `R-ux-${n} · ${word}` : `R-ux-${n}`])), where);
+    }
+  }
+});
+
 // ── Slice 14 (R-ux-4): the Verifier row on the Overview's runs table, never counted as a run done ───────────────────
 const s14Verify = (state, over = {}) => ({ state, round: 1, fixCycles: 0, held: 0, owned: 2, gaps: [], gapsFound: 0, head: null, headSha: null,
   pipelineId: 'v1', ticketId: 'tv', ...over });
@@ -1807,29 +1939,29 @@ const s14Said = (root) => {
 };
 
 // R-ux-4's example, whole. "Peach" is the `checking` tone (its colour rule: test/ui-shape-verifier-mark.test.mjs).
-test('R-ux-4 example: the runs table shows a "Verifier · checking" row with a peach shield, lined up with the run rows, and the runs-done tile is unchanged', () => {
+test('R-ux-4 example: the runs table shows a "Verifier · round 1" row with a pulsing peach shield, lined up with the run rows, and the runs-done tile is unchanged', () => {
   const { root } = s6Root();
   paintGroupPage(root, s14View(null), s6Deps());
   const tiles = tilesOf(root);
   assert.deepEqual(tiles[0], ['5 of 5', 'runs done'], 'the fixture');
   paintGroupPage(root, s14View(s14Verify('verifying'), { checks: [s14Check('verifying')] }), s6Deps());
   const rows = [...root.querySelectorAll('.gpage-runs ol.run-members > li')];
-  const verifier = rows.filter((li) => li.dataset.line === 'Verifier · checking');
-  assert.equal(verifier.length, 1, 'a "Verifier · checking" row in the runs table');
-  assert.equal(verifier[0].firstElementChild.matches('.vmark[data-tone="checking"]'), true, 'a peach shield first, in the mark column');
+  const verifier = rows.filter((li) => li.dataset.line === 'Verifier · round 1');
+  assert.equal(verifier.length, 1, 'a "Verifier · round 1" row in the runs table');
+  assert.equal(verifier[0].firstElementChild.matches('.vmark.is-pulse[data-tone="checking"]'), true, 'a pulsing peach shield first, in the mark column');
   assert.ok(rows.filter((li) => li !== verifier[0]).every((li) => li.firstElementChild.matches('.status-dot')), 'where every run row has its dot');
   assert.equal(verifier[0].parentElement, rows[0].parentElement, 'one list with the run rows');
   assert.deepEqual(tilesOf(root), tiles, 'the runs-done tile is unchanged');
 });
 
-test('s14 runs table: a checking Verifier is the last row, "Verifier" · "checking" with a peach shield in the mark column', () => {
+test('s14 runs table: a checking Verifier is the last row, "Verifier" · "round 1" with a peach shield in the mark column', () => {
   const { root } = s6Root();
   paintGroupPage(root, s14View(s14Verify('verifying'), { checks: [s14Check('verifying')] }), s6Deps());
-  assert.deepEqual(s14Said(root), ['Verifier', 'checking', 'checking', null, '#history/k/v1']);
+  assert.deepEqual(s14Said(root), ['Verifier', 'round 1', 'checking', null, '#history/k/v1']);
   const items = [...root.querySelectorAll('.gpage-runs ol.run-members > li')];
   const last = items.at(-1);
   assert.equal(last, s14Rows(root)[0], 'the last row of the runs table');
-  assert.equal(last.dataset.line, 'Verifier · checking');
+  assert.equal(last.dataset.line, 'Verifier · round 1');
   assert.equal(items.length, OV_ALL.length + 2, 'Planning, the 5 runs, then the Verifier');
   // The mark column: the shield is the first cell, where every run row has its dot; the other cells are the run rows'.
   assert.ok(last.firstElementChild.classList.contains('vmark'), 'the shield in the mark column');
@@ -1850,7 +1982,7 @@ test('s14 runs table: waiting for you amber, halted with a failed check entry "f
     ['halted', 'failed', 'failed', 'failed', 'failed'],
     ['halted', 'stopped', 'stopped', 'other', null],
     ['paused', 'paused', 'paused', 'other', null],
-    ['verifying', 'verifying', 'checking', 'checking', null],
+    ['verifying', 'verifying', 'round 1', 'checking', null],
   ]) {
     paint(state, checkState);   // one page repainted: each state replaces the row before it
     assert.deepEqual(s14Said(root), ['Verifier', word, tone, mark, '#history/k/v1'], `${state} / ${checkState}`);
@@ -1916,6 +2048,9 @@ const WHY_RUNS = 'All runs are done, so the result is checked against the requir
 const whyCount = (root) => root.textContent.split(WHY_RUNS).length - 1;
 const headDetail = (root) => root.querySelector('.gpage-card .run-status-detail').textContent;
 const CHECKING_HOLD = 'The Verifier is checking the feature';
+/** Slice 9 (G7): the head's detail while round `n` checks. */
+const CHECKING = 'The Verifier is checking the result against the story criteria';
+const checkingCount = (root) => root.textContent.split(CHECKING).length - 1;
 /** The Overview of a feature whose 5 runs are done and whose Verifier reads `state`, as app.js paints it. */
 const whyView = (state, more = {}, verifyOver = {}) => {
   const row = rowOf(OV_ALL, { hold: CHECKING_HOLD });
@@ -1938,13 +2073,31 @@ const gapsSlot = async () => {
   };
 };
 
-test('H1: while the Verifier checks, the whole feature page says why once, in the status head\'s detail', () => {
+test('s9 R-po-6: while the Verifier checks, the status head\'s detail is the one checking sentence with its round, said once', () => {
   const p = nsPage();
   p.paint(whyView('verifying'));
-  assert.equal(p.detail(), WHY_RUNS);
-  assert.equal(whyCount(p.root), 1);
+  assert.equal(p.detail(), `${CHECKING} · round 1`);
+  assert.deepEqual([checkingCount(p.root), whyCount(p.root)], [1, 0]);
   p.paint(whyView('verifying'));
-  assert.equal(whyCount(p.root), 1, 'a repaint keeps one');
+  assert.equal(checkingCount(p.root), 1, 'a repaint keeps one');
+});
+
+test('s9 R-po-6: from round 2 the head says why there is another round', () => {
+  const p = nsPage();
+  p.paint(whyView('verifying', {}, { round: 2, fixRuns: 4 }));
+  assert.equal(p.detail(), `${CHECKING} · round 2 · after 4 fix runs`);
+  p.paint(whyView('verifying', {}, { round: 2, fixRuns: 0 }));
+  assert.equal(p.detail(), `${CHECKING} · round 2`);
+});
+
+test('s9 the checking Verifier row reads its round alone, never "checking"; the head says the fix-run count, once on the page', () => {
+  const { root } = s6Root();
+  paintGroupPage(root, s14View(s14Verify('verifying', { round: 2, fixRuns: 4 }), { checks: [{ ...s14Check('verifying'), round: 2, fixRuns: 4 }] }), s6Deps());
+  assert.equal(s14Said(root)[1], 'round 2');
+  assert.equal(headDetail(root), `${CHECKING} · round 2 · after 4 fix runs`);
+  assert.equal(root.textContent.split('after 4 fix runs').length - 1, 1, 'once per screen');
+  paintGroupPage(root, s14View(s14Verify('verifying'), { checks: [s14Check('verifying')] }), s6Deps());
+  assert.equal(s14Said(root)[1], 'round 1');
 });
 
 test('H1: at the open gaps stop the page says why once, in the stop; the head keeps the stop\'s own detail', async () => {
@@ -1981,15 +2134,17 @@ test('H1: a stale "verifying" view beside a mounted gaps question says why in th
   assert.equal(whyCount(p.root), 1);
   assert.equal(p.root.querySelector('.gpage-question .qwhy').textContent, WHY_RUNS);
   assert.equal(p.detail().includes(WHY_RUNS), false);
+  assert.equal(checkingCount(p.root), 0, 's9: with a stop open the stop\'s words win');
 });
 
-test('H1: a page outside the feature layout (flag off, an unmarked feature) never says it', () => {
+test('H1: a page outside the feature layout (flag off, an unmarked feature) says neither why nor the checking line, and draws no pulsing shield', () => {
   const on = s6Root().root;
   paintGroupPage(on, whyView('verifying'), s6Deps());
-  assert.equal(whyCount(on), 1, 'the fixture: the layout says it');
+  assert.equal(checkingCount(on), 1, 'the fixture: the layout says it');
   const off = s6Root().root;
   paintGroupPage(off, whyView('verifying', { requirements: false }), s6Deps());
-  assert.equal(whyCount(off), 0);
+  assert.deepEqual([whyCount(off), checkingCount(off)], [0, 0]);
+  assert.deepEqual([s14Rows(off).length, off.querySelectorAll('.vmark.is-pulse').length], [0, 0]);
 });
 
 const FIX = "fix from the Verifier's round 3 · R-po-5";
@@ -2043,4 +2198,50 @@ test('R-arch-9: outside the feature layout the page draws no cause', () => {
   const off = s6Root().root;
   paintGroupPage(off, causeView({ requirements: false }), s6Deps());
   assert.equal(off.querySelectorAll('.run-member-cause').length, 0);
+});
+
+// ── Slice 12 (H1, H2, D2, D4): a marked feature with the flag on names its tab "Story criteria"; its id stays `requirements` ──
+/** Runs `fn(doc)` on a fresh page whose <html> carries `flags`; that page is the global document too, so a reader with
+ *  no document reads the same flags. */
+function onCriteriaPage(flags, fn) {
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  const doc = trackDom(new JSDOM(`<!doctype html><html data-flags="${flags}"><body></body></html>`)).window.document;
+  globalThis.document = doc;
+  try { return fn(doc); } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+}
+const criteriaTabOf = (root) => root.querySelector('.gpage-tabs .rd-tab[data-tab="requirements"]');
+const CRITERIA_DEPS = { ...NOOP, mountRequirements: () => null };
+const criteriaView = (requirements, tab = 'requirements') => ({ row: row(), project: 'p', tab, overview: true, logs: true, requirements });
+
+test('H2: flag on and marked, the tab reads "Story criteria" (id, panel and host unchanged); unmarked has no such tab; flag off reads "Requirements"', () => {
+  onCriteriaPage('shaperSmallRuns', (doc) => {
+    const root = buildGroupPage(doc);
+    doc.body.append(root);
+    paintGroupPage(root, criteriaView(true), CRITERIA_DEPS);
+    const tab = criteriaTabOf(root);
+    assert.ok(tab, 'the tab is drawn');
+    assert.equal(tab.textContent, 'Story criteria');
+    assert.equal(tab.getAttribute('aria-selected'), 'true');
+    assert.ok(root.querySelector('.gpage-panel[data-tab="requirements"] > .gpage-requirements'), 'the panel keeps its id and host');
+    assert.deepEqual([...root.querySelectorAll('.gpage-tabs .rd-tab')].filter((t) => !t.hidden).map((t) => t.textContent),
+      ['Overview', 'Story criteria', 'Decisions', 'Cost', 'Log']);
+    assert.doesNotMatch(root.querySelector('.gpage-tabs').textContent, /requirement|criterions/i);
+    paintGroupPage(root, criteriaView(true), CRITERIA_DEPS);
+    assert.equal(root.querySelectorAll('.gpage-tabs .rd-tab[data-tab="requirements"]').length, 1, 'a repaint keeps one tab');
+    assert.equal(criteriaTabOf(root).textContent, 'Story criteria');
+  });
+  onCriteriaPage('shaperSmallRuns', (doc) => {
+    const root = buildGroupPage(doc);
+    doc.body.append(root);
+    paintGroupPage(root, criteriaView(false, 'runs'), CRITERIA_DEPS);
+    assert.equal(criteriaTabOf(root), null, 'an unmarked feature with the flag on: no such tab');
+    assert.deepEqual([...root.querySelectorAll('.gpage-tabs .rd-tab')].map((t) => t.textContent), GROUP_TABS.map(([, l]) => l));
+  });
+  onCriteriaPage('', (doc) => {
+    const root = buildGroupPage(doc);
+    doc.body.append(root);
+    paintGroupPage(root, criteriaView(true), CRITERIA_DEPS);
+    assert.equal(criteriaTabOf(root).textContent, 'Requirements', 'the gate is the live flag AND the marker');
+  });
 });

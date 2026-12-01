@@ -237,3 +237,34 @@ test('R-arch-10: flag off, or no story, returns the care record line only', asyn
     }
   });
 });
+
+// ── Slice 12 (H9, D2): a marked Requirements ask with the flag on leaves receipts that name "Story criteria" ────────────
+const MARKED_REQUIREMENTS = { ...REQUIREMENTS, plan: { ...REQUIREMENTS.plan, smallRuns: true } };
+const MARKED_REQ_ERROR = { ...REQ_ERROR, plan: { ...REQ_ERROR.plan, smallRuns: true } };
+const REQ_ANSWERS = [[{ decision: 'approve', decisions: {} }, 'Requirements agreed'], [{ decision: 'revise', feedback: 'x' }, 'Changes asked · Requirements'],
+  [{ decision: 'stop' }, 'Stopped at the requirements']];
+
+test('H9: flag on and marked, the receipts read "Story criteria agreed", "Changes asked · Story criteria", "Stopped at the story criteria"', async () => {
+  await onPage('shaperSmallRuns', () => {
+    assert.equal(stepReceipt(MARKED_REQUIREMENTS, { decision: 'approve', decisions: {} }), 'Story criteria agreed');
+    assert.equal(stepReceipt(MARKED_REQUIREMENTS, { decision: 'revise', feedback: 'x' }), 'Changes asked · Story criteria');
+    assert.equal(stepReceipt(MARKED_REQUIREMENTS, { decision: 'stop' }), 'Stopped at the story criteria');
+    assert.equal(stepReceipt(MARKED_REQ_ERROR, { decision: 'retry' }), 'Tried again');
+    // H1: an unmarked ask with the flag on reads as today.
+    for (const [payload, want] of REQ_ANSWERS) assert.equal(stepReceipt(REQUIREMENTS, payload), want, `unmarked, ${payload.decision}`);
+  });
+  await onPage('', () => {
+    for (const [payload, want] of REQ_ANSWERS) assert.equal(stepReceipt(MARKED_REQUIREMENTS, payload), want, `flag off, ${payload.decision}`);
+  });
+});
+
+test('H9: flag on, a plain remark receipt reads "the criterion is updated"; flag off, today\'s', async () => {
+  const remarked = { id: 'proto-1', kind: 'prototype', prototype: { moment: 'remark',
+    remark: { text: 'R-ux-2 should show dark mode', id: 'R-ux-2', proposed: { text: 'a', example: 'b', was: 'c' } } } };
+  await onPage('shaperSmallRuns', () => {
+    assert.equal(stepReceipt(remarked, { decision: 'change' }, { register: 'plain' }), 'Your remark: “R-ux-2 should show dark mode” → the criterion is updated');
+  });
+  await onPage('', () => {
+    assert.equal(stepReceipt(remarked, { decision: 'change' }, { register: 'plain' }), 'Your remark: “R-ux-2 should show dark mode” → the requirement is updated');
+  });
+});

@@ -22,10 +22,12 @@ Status-dot exceptions: peach = working (it pulses), violet = merged. They are th
 Shaper run row words: `waiting for you` takes `--amber-ink-strong` and `failed` `--red-ink-strong`, so both reach 4.5:1 on the page ground `--bg` (5.38:1 and 5.08:1 light; dark is the same value).
 Working and needs you must read as two states at dot size; `--peach` stays one orange.
 Surfaces: `--panel` page, `--surface` raised, `--field` field and tint fill; `--line` dividers, `--line-2` control borders.
-`--row-selected` is `--ink` at 8% over transparent (no new hue): the selected Runs row, one ink step over whatever it
-sits on, so it reads on the panel and on the Needs-you amber tint alike. Its PR chips take the `-ink-strong` shades to
-stay at 4.5:1. `--row-open` is 50% of `--row-selected`: the
-lighter row highlight of a collapsed Runs group whose run is open.
+`--row-list-selected` is `--ink` over transparent (no new hue), 8% light and 14% dark: the selected row of the Runs and
+Chats lists, one ink step over whatever it sits on, so it reads on the panel and on the Needs-you amber tint alike. Its
+PR chips take the `-ink-strong` shades to stay at 4.5:1; that is why light stops at 8% (at 9% the green one drops to
+4.43:1 on a selected Needs-you row). `--row-group` is `--ink` at 8% in both modes: the one block over a selected chat or
+group with its members open. `--row-selected` (`--ink` at 8%) is the selected, kept or marked row everywhere else.
+`--row-open` is 50% of `--row-selected`: the lighter row highlight of a collapsed Runs group whose run is open.
 
 Known drift (left for a later run): amber `badge waiting` on Guardrails' "built-in"
 label; blue engine and credential badges. The interface
@@ -234,8 +236,9 @@ questions wait, Q&A counts them in amber (`.is-attn`: `--amber-ink-strong` on `-
 blue, as every open count is, and a folded Q&A gives its count to More's row without the amber.
 The group page's tabs (Runs, Overview, Decisions, Logs; Logs at Expert) do not fold. A marked Shaper feature's page
 (flag `shaperSmallRuns`) reads Overview, Requirements, Decisions, Cost, Log instead, with the tabs directly under the
-title and the status card inside Overview as its first thing: Log is offered at every UI level there,
-because it holds the step log, while its "Open logs" rows stay Expert-only. Its Cost table (`.gpage-cost`) is the
+title and the status card inside Overview as its first thing: Log is offered at every UI level there. Its
+"Open logs" links sit in the Log's closed "Run logs · {n} runs" fold (the Check fold), drawn only for technical
+wording at Expert. Its Cost table (`.gpage-cost`) is the
 Table below with two columns, Run and Cost (`.num`), one row per run and the Total in `tfoot`. Its page bar draws no
 primary: the feature's next step is the status head's one main (Card head).
 ### Filter chip
@@ -296,9 +299,13 @@ builds on (rows in run-number order), and only the links that still hold a run b
 (`plans/shaper-refresh/run-order-mock.html`): a link to the next column is one curve, and a link that skips columns curves
 into the lane in the gap under its upper row (below its dots, above the next row's numbers), runs along it and curves out, crossing a row only between columns: no link passes through a number, nor within 7px of a dot it does not join. The module is `ui/public/shape/run-order-map.mjs`
 (`runOrderLayout` is the pure layout, `renderRunOrderMap` the painter, `markRunOrderMap` the marks), tested by `test/ui-shape-run-order-map.test.mjs`.
-Geometry is fixed px (§Charts, no `viewBox` scaling). A dot is the shared status dot through `markDot`, never a class of
-its own, and the only motion is the live dot's pulse. The map is `aria-hidden` and never a tab stop: the run rows beside
-it are its legend and its accessible source, so it has no caption or legend of its own. Skip links under one row share
+Geometry is px (§Charts, no `viewBox` scaling), but the column spacing follows the card's measured width: a share of it,
+never past 64px and with no floor, so every run is visible at once with no sideways scroll; rows keep their height. The
+7px link rule holds from 28px spacing. Numbers that would touch thin out to the multiples of the smallest step (1, 2, 5,
+10 …) that leaves 4px; the first, last and current runs keep theirs. A dot is the shared status dot through `markDot`, never a class of
+its own, and the only motion is the live dot's pulse. The map is a group named "Run order" and never a tab stop: each point
+is an image whose name and tooltip say its run, title and its row's word; the links are hidden from screen readers, and
+the run rows beside it stay its legend and keyboard, so it has no caption or legend of its own. Skip links under one row share
 its lane; pointing tells them apart. Pointing at a run row or keeping it (`bindRunLinks`' `onShow` in
 `ui/public/run-links.mjs`) lights that run and its drawn links, draws them last and dims every other link; the map has
 no listener of its own. The map shows pointing and keeping alike; the rows show which run is kept.
@@ -309,7 +316,7 @@ or an extra run that builds on nothing (no link is drawn into it) stands in the 
 
 | Part | Class | Means |
 |---|---|---|
-| root | `.rom` | the map and its sideways scroll box (`aria-hidden`, `tabindex="-1"`) |
+| root | `.rom` | the map (`role="group"`, named "Run order", `tabindex="-1"`); `overflow-x` is only a safety net |
 | plot | `.rom-plot` | the drawing, sized in px by the layout |
 | links | `.rom-links` | the SVG behind the dots that holds the links |
 | link | `.rom-link` | one link that still holds a run back, 1.5px `--ink-3`, a curve (and a lane run when it skips columns) |
@@ -432,8 +439,9 @@ supports. The dot follows the role's state, not its badge: peach with an open ma
 else green when every requirement is built, else grey.
 
 Pressing a role narrows the runs table to the runs that build its requirements: the narrowed line ("Design · 2 runs")
-with Show all takes Show order's place, each row reads the role's ids and one word, the Ship line is hidden and the open
-stops stay. Pressing it again or Show all restores the table; another role switches in one step. A role with 0 runs shows
+with Show all takes Show order's place, each row reads the role's ids, then the row's own word, none for a done run
+("R-ux-1, R-ux-2", "R-ux-3 · Review · fixing 1 finding"; plain wording "2 criteria"), the Ship line is hidden and the
+open stops stay. Pressing it again or Show all restores the table; another role switches in one step. A role with 0 runs shows
 the line alone ("Compliance · 0 runs") and no table. The filter is page state, never in the address. The Verifier row stays out of a narrowed table, and Show all brings it back.
 
 Rules: a row-first grid of 2 columns, 1 when the card is 648px or narrower; rows divided by one `--line` (none above the
@@ -442,7 +450,7 @@ on hover, its corner and focus ring), `--field` when pressed, where its badge ta
 `--ov-role-name` column, so the badges of a column share one left edge, and is cut with "…"; the badge never shrinks or
 wraps; in two columns only the count may be cut with "…", its title keeping it in full. No new colour,
 no motion, no theme rule. Keyboard: each role is a button (Tab, Enter or Space); Show all moves the focus to the role it
-cleared. Screen readers: each button reads "Design, building, 1 of 3 requirements built" with `aria-pressed`; the narrowed
+cleared. Screen readers: each button reads "Design, building, 1 of 3 criteria built" with `aria-pressed`; the narrowed
 line is a polite live region that announces each narrowing, the 0 runs line too; clearing announces nothing, and the
 pressed state and the focus carry it.
 
@@ -523,7 +531,9 @@ stop anatomy's `.stopa-main`: off with `aria-disabled` (never `disabled`), its r
 `aria-description`, no Then line and no `.btn-primary` while off. While a fix run is to add, the main reads the fix label
 instead ("Add 1 fix run, then check again", `data-act="ship-fix-runs"`, with no PR icon: it opens no PR), busy and then
 off while the runs are added and built, with the same off rules. The card is a size container: on a card 520px wide or
-less the control cell takes its own line under the text, left-aligned with it (a note's controls under the note); on a card
+less the control cell takes its own line under the text, left-aligned with it; a note's Show and result word stay at the
+end of its text line, and its pick cell `.ask-shipcard-pick` (the line under the text at every width, side by side when wide) takes the
+line under it, the three answers stacked in one full-width column of 28px `.seg` buttons, each label on one line; on a card
 under 300px (the chat card at 360px) it starts under the role icon, so the Met / Not met / Dropped group never leaves the
 card; at 360px nothing scrolls sideways.
 Tokens only, no colour of its own, no motion; rows are divided by `--line`.
@@ -538,10 +548,13 @@ Tokens only, no colour of its own, no motion; rows are divided by `--line`.
 | grid list | `.ask-shipcard-grid` | a list whose rows are the grid: mark · icon · id · text · control |
 | plain list | `.is-plain` | the plain wording's list: no id track, the same named lines |
 | role icon | `.plan-check-icon` | the role's 14px icon after the mark, `role=img`, named and titled by the role |
-| note row | `.is-note` | a Verifier note: no icon, no id, one line with an ellipsis; wraps when `.is-open` (Show) |
+| note row | `.is-note` | a Verifier note: no icon, no id (its row has no id track), at most two lines, its whole text in the label's tooltip; wraps whole when `.is-open` (Show) |
+| notes sentence | `p.ask-shipcard-sect-lead` | under the notes' head, 13px `--ink-2`: "The Verifier left {n} notes. Say what happens to each before you ship." |
+| pick | `.ask-shipcard-pick` | a note's answer group on its own line under the text, the three 28px answers side by side; at 520px or less stacked full width |
 | control | `.ask-shipcard-ctl` | the row's control cell: the Met / Not met / Dropped group, "Met by you" with Change, Acknowledge, Show / Hide, or "Your answer" |
 | marked by | `.ask-shipcard-by` | "Met by you", "Not met by you" or "Dropped by you", `--ink-2` |
 | Requirements tab | `.shape-feature-reqs.is-grid` | the feature page's Requirements tab on the same grid (`ui/public/shape/feature-view.mjs`): mark · empty icon column · id · text · the note at the right end, which goes under the text on a tab of 420px or less; `.is-plain` drops the id track |
+| Decisions tab | `.shape-feature-decisions` | the feature page's Decisions tab (`ui/public/shape/feature-view.mjs`): `p.shape-decisions-lead` in body text, its waiting sentence a link; one `section.shape-decisions-group` per group, its `h3.shape-decisions-head` a meta label (12px / 600 / `--ink-2`, the list section head's); rows with no mark and no id column: the sentence, the run at the right end, then Show; the tab is the size container `shape-decisions`, and at 520px or less the run goes under the sentence; the fold of plans approved without changes is `buildCheckFold`, closed |
 
 The fold head icon: on the Requirements tab and the Requirements step, each role fold head draws the role's icon
 (`iconCell`, `.plan-check-icon`) after the mark, in the icon column, so the name starts on the rows' id line. It is
@@ -585,7 +598,7 @@ The Verifier's question when a round finds gaps: one question per gap, before an
 `ui/public/shape/gap-question.mjs` (`buildGapQuestion`), tested by `test/ui-shape-gap-question.test.mjs`; the step card
 (`ui/public/shape/step-card.mjs`) draws it on every surface that answers a stop. It is the card question
 (`buildChatQuestion`, `ui/public/chat/question.mjs`) with one `.qblock` per gap: the gap's id, its why once, and three
-`.qopt` answers (Add a fix run, Ship with the gap, Change the requirement), Add a fix run preset. No list repeats the
+`.qopt` answers (Add a fix run, Ship with the gap, Change the criterion), Add a fix run preset. No list repeats the
 gaps. It adds no class and no CSS of its own. A gap Away mode already answered has no `.qblock`: it is one line above the
 questions, "R-po-1 → fix · decided by Away mode". A gap held for you says why under its title, "Held for you: the
 Verifier calls this a judgement call".
@@ -607,17 +620,26 @@ after To mark; with it off, right after the shipped-gap lines. One `buildCheckRo
 Acknowledge button in the row: the open stop list's per-line button pattern. Create stays off until every note is
 acknowledged. There is no "acknowledge all". Create carries its own reason as its tooltip and `aria-description`
 ("Blocked: 1 note to answer"); no visible reason line is drawn, and the acknowledged time is in the row's tooltip only.
-With the flag on, the button is a note answer group instead: `.seg.seg-sm` "Answer note 1" with Accept, Fix now and Later
+With the flag on, the button is a note answer group instead, in the row's own pick cell `.ask-shipcard-pick`:
+`.seg.seg-sm` "Note 1, what happens to it" with Accept as it is, Fix before shipping and Follow up later
 (`data-act="ship-answer-note-1-accept"`, `-fix`, `-later`), the pattern of the Met / Not met / Dropped marks, each with its
-tooltip and `aria-description`. An answered note reads its words in `.ask-shipcard-by` ("Accepted by you", "Fix run to
-add", "Follow-up") with a quiet `btn btn-sm btn-quiet` Change, as a marked row does; a Fix now note keeps the wait mark.
-Once its fix run is added, a Fix now note reads "Fix run {n} added" with the check mark and no Change: the answer stays.
+tooltip and `aria-description`, one Tab stop per group (the arrow keys, Home and End move inside it). The pick stays
+pressed (`aria-pressed`), with a scoped 1px inset `--ink-3` ring so it reads on the card's ground, and a hovered answer
+takes `--hover-on-field`. Under the section head a `p.ask-shipcard-sect-lead` (13px, `--ink-2`) says "The Verifier left
+{n} notes. Say what happens to each before you ship."; while more than one note has no answer, a quiet
+`btn btn-sm btn-quiet` "Accept all {k}" sits in the head before the count (the head wraps). A note's text clamps to two
+lines, Show only while it is cut. An answered note reads one result word in `.ask-shipcard-by` ("accepted", "fix run to
+add", "follow-up"); once a fix run of the check is added, answered notes go back to that word with a quiet
+`btn btn-sm btn-quiet` Change, as a marked row does; a Fix before shipping note keeps the wait mark. Once its fix run is
+added, it reads "fix run added" (the tooltip names "Fix run {n}") with the check mark and no Change: the answer stays. The
+mark is named by state ("answered", "not answered yet", "waiting for its fix run"). On a card 520px wide or less the three
+answers stack in one full-width column, each button 28px.
 The shipped card (`[data-ship-card="applied"]`, flag on) keeps a **Verifier notes** section after the Effort row and
-before the PR rows, with the same section head and row grid: one read-only row per note of the latest check, its outcome
-as the row's detail ("Accepted", "Fix run 13 added", "Follow-up"; an open note has none and is named "open"), then one
-row per earlier follow-up ("Follow-up"). A listed text the latest check answered otherwise reads both, as in "Accepted ·
-Follow-up". The only control is **Show** (then **Hide**) on a cut note, as on the ready card. The ready card's count line
-counts follow-ups ("2 follow-ups").
+before the PR rows, with the same section head and row grid: one read-only row per note of the latest check, its result
+word as the row's detail ("accepted", "fix run added" with "Fix run 13" in its tooltip, "follow-up"; an open note has
+none and is named "not answered yet"), then one row per earlier follow-up ("follow-up"). A listed text the latest check
+answered otherwise reads both, as in "accepted · follow-up". The only control is **Show** (then **Hide**) on a cut note,
+as on the ready card. The ready card's count line counts follow-ups ("2 follow-ups").
 
 | Part | Class | Means |
 |---|---|---|
@@ -761,7 +783,7 @@ The run page's Overview is one column of cards (`ui/public/runs/run-overview.css
 Now or Result beside Where the work is, the Details strip, then the blocks the canvas does not draw. Progress leads, on
 both run pages and in the Chat run panel (`section.rov-card.rov-lead`): the headline and its sub (the run status
 line's words, `paintRovHeadline`), Time and Cost as large numerals and Changes once the run is done
-(`dl.rov-nums`, `paintRovNums`; agent time is the Time numeral's tooltip, a cost note joins the Cost label), then the
+(`dl.rov-nums`, `paintRovNums`; a cost note joins the Cost label), then the
 run status line in `.rov-line`. The run pages draw no stat tiles. Then, side by side (one column in a card under
 760px), Now or Result beside Where the work is (`div.rov-pair`; with one hidden the other takes the row, an empty pair
 takes no room). Now (`section.rov-card.rov-now`, `paintRovNow`) says what runs: one step names its step, model and
@@ -1181,6 +1203,8 @@ a coloured word for a state.
 - Runs navigation: every row opens its own page in the right pane and the list stays. A group row opens the group
   page; the ⌄ only expands. One row is highlighted at a time, the one whose page is open: a collapsed group whose run
   is open shows the lighter `--row-open` fill over its whole row; expanded, only the open run's row is highlighted.
+  The one exception is the Chats column: a run open beside its chat is a selected row (`aria-current="true"`) over its
+  chat's block (`aria-current="location"`), since both are on screen. With its runs folded, the chat row alone is lit.
   Rows inside a group draw no dividers; the group keeps its own divider before the next row. After Add to group the
   moved row takes the focus and the same `--row-open` fill for 1.5 s (`.is-landed`, static, so nothing to reduce): the
   one moment two rows are lit.
@@ -1191,6 +1215,9 @@ a coloured word for a state.
   its title; a live member with stages draws the four-section block instead (a 2px bar, one step below the group
   row's 3px line, then the 11px Plan / Build / Review / Ready with its stage bold); its status names no step, only a
   state its dot does not say (needs you, paused). A member dispatched but not started yet (Starting) draws no progress. Its ⋯ stays 28px, centred.
+  Short of room, the status gives way first, then the PR word, then the title; the 14px PR icon never shrinks. A member
+  list where no row has a ⌄ has one action column for the ⋯, 28px (40px on touch), not the 56px tail, and its PR chips
+  and live lines end 8px before it; a list where any row folds keeps 56px for all, so its rows end on one line.
   A feature's Verifier round is a check row at the member level, after the runs (`.runs-item.is-check`): no ground of
   its own, the Verifier mark in the mark column in place of the dot, where the members' dot sits (no checkbox, no ⋯),
   then `Verifier · round 2` and its last word (`1 gap`, `checking`, `passed`). The mark's shield takes its colour from

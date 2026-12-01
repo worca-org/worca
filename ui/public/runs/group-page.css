@@ -162,6 +162,10 @@
 }
 .gpage-narrow.is-on{display:flex;align-items:center;gap:8px;margin:8px 0;padding:4px 4px 4px 12px;background:var(--field);border-radius:var(--r-ctrl);}
 .gpage-narrow.is-on > .gpage-narrow-line{flex:1 1 auto;min-width:0;}
+/* R-po-2: a press scrolls the narrowed list clear of the sticky bar (the Ship card's margin) and focuses its line, which
+   shows the row ring (.rd-srow:focus-visible). Tokens only. */
+.gpage .gpage-narrow{scroll-margin-top:69px;}
+.gpage-narrow-line:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;}
 /* Slice 11 (D12): the status head's one main (next-step-main.mjs). A refusal is a line beside it, words in --red-ink. On
    a card 520px wide or less the main moves under the state word and its detail. The chat card's state line holds the
    main at its right, and under the word when the card is narrow. Tokens only. */

@@ -11,6 +11,8 @@ import { applyFlags } from '../ui/public/flags.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { _resetAnswerer } from '../ui/public/answerer.mjs';
 import { featureOf, routeRows, labelValue, visiblePrimaries } from './helpers/shape-overview-card.mjs';
+import { reviewFix } from './helpers/shape-working-states.mjs';
+import { whenLabel } from '../ui/public/runs-list.mjs';
 
 const member = (i) => ({ position: i, title: `Slice ${i}`, pipelineId: `p${i}`, ticketId: null, status: 'done', pr: null, ticket: null, adhoc: false, after: null });
 const GROUPS = { groups: [
@@ -242,6 +244,22 @@ test('#feature/:id for an unknown id says so; #group/:id renders a user group wi
   assert.equal(pageOf(ctx).querySelector('.feature-page-gone').textContent.trim(), 'This chain has finished. Its runs are in the Runs list. Open the Runs list');
 });
 
+test('#1747: a plain group\'s asking member — the page bar draws no Answer', async () => {
+  const ctx = await boot();
+  const pendingQuestion = { id: 'clarify-p4', kind: 'questions', questions: [{ id: 'q1', question: 'Which database?', options: ['Postgres', 'SQLite'] }] };
+  ctx.dispatch({ type: 'hello', runs: [{ runId: 'r4', pipelineId: 'p4', title: 'Slice 4', projectDir: '/tmp/p', status: 'running', kind: 'run', startedAt: '2026-01-01T00:00:00Z', pendingQuestion }] });
+  ctx.dispatch({ type: 'state', runId: 'r4', id: 'p4', status: 'running', steps: [], active: [] });
+  ctx.go('group/g_1');
+  await ctx.settle(12);
+  const gp = pageOf(ctx).querySelector('.gpage');
+  assert.equal(gp.querySelector('.kind-chip').textContent, 'Group');
+  const slot = gp.querySelector('.gpage-question');
+  assert.equal(slot.hidden, false);
+  assert.ok(slot.querySelector('.qpanel:not(.hidden) [data-qpanel-submit]'), 'the member\'s form is drawn');
+  assert.deepEqual(shownButtons(gp.querySelector('.gpage-bar')).map((b) => b.dataset.modelAction).filter(Boolean), ['stop']);
+  assert.deepEqual(shownButtons(gp).filter((b) => b.classList.contains('btn-primary')).map((b) => b.closest('.gpage-question') === slot), [true]);
+});
+
 test('offline: a failed /api/run-groups shows the error with Try again, not "no longer exists" (§5a.2)', async () => {
   for (const [name, fail] of [['rejected', () => Promise.reject(new TypeError('Failed to fetch'))], ['503', () => json({ error: 'busy' }, 503)]]) {
     for (const route of ['group/g_1', 'feature/feat_1']) {
@@ -448,12 +466,16 @@ const liveP2 = (ctx, status) => {
   ctx.dispatch({ type: 'state', runId: 'r2', id: 'p2', status, steps: [], active: [] });
 };
 
-test('D3: a marked feature with the flag on shows Overview, Requirements, Decisions, Cost, Log; #feature/ID/requirements selects Requirements (aria-selected=true); Decisions paints the feature log; Overview lists the planning run as run 1', async () => {
-  const { ctx } = await d3Boot({ feature: () => json(D3_FEATURE('being built')) });
+test('D3: a marked feature with the flag on shows Overview, Requirements, Decisions, Cost, Log; #feature/ID/requirements selects Requirements (aria-selected=true); Decisions paints the recorded decisions; Overview lists the planning run as run 1', async () => {
+  const recorded = { ...D3_FEATURE('being built'), care: { position: 'balanced', chosenBy: 'default', worcaPick: 'balanced' }, history: [
+    { key: 'e-1', run: 1, at: '2026-11-28T10:00:00.000Z', kind: 'decision', by: 'you', source: 'outline', text: 'Slice outline **approve** (round 1) by ann.', facts: { decision: 'approve' } },
+    { key: 'e-2', run: 2, at: '2026-11-28T11:00:00.000Z', kind: 'decision', by: 'you', source: 'plan', text: 'Plan approval **approve** by ann.', facts: { decision: 'approve' }, rounds: 1 },
+  ] };
+  const { ctx } = await d3Boot({ feature: () => json(recorded) });
   ctx.go('feature/feat_1/requirements');
   await ctx.settle(10);
   const gp = pageOf(ctx).querySelector('.gpage');
-  assert.deepEqual([...gp.querySelectorAll('.gpage-tabs .rd-tab')].map((t) => t.textContent), ['Overview', 'Requirements', 'Decisions', 'Cost', 'Log']);
+  assert.deepEqual([...gp.querySelectorAll('.gpage-tabs .rd-tab')].map((t) => t.textContent), ['Overview', 'Story criteria', 'Decisions', 'Cost', 'Log']);
   assert.equal(gp.querySelector('.rd-tab[aria-selected="true"]').dataset.tab, 'requirements');
   assert.equal(ctx.window.location.hash, '#feature/feat_1/requirements');
   assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 being built');
@@ -464,7 +486,8 @@ test('D3: a marked feature with the flag on shows Overview, Requirements, Decisi
   await ctx.settle(10);
   const dec = gp.querySelector('.gpage-decisions');
   assert.ok(dec.classList.contains('shape-feature-decisions'));
-  assert.deepEqual([...dec.querySelectorAll(':scope > ul > li .plan-check-label')].map((x) => x.textContent), ["Effort: Balanced · Worca's pick", 'Split into 2 runs', 'Plan approved']);
+  assert.deepEqual([...dec.querySelectorAll('ul.plan-checks > li .plan-check-label')].map((x) => x.textContent),
+    ['Effort is Balanced, as Worca suggested', 'The work is split into 2 runs', 'The plan was approved after 1 round of changes']);
   assert.equal(dec.querySelector('.gpage-decision'), null, 'not the per-run receipts');
   ctx.go('feature/feat_1');
   await ctx.settle(6);
@@ -682,7 +705,7 @@ test('fail closed: the feature page of an owner-less feature disables Create PR,
   ctx.go('feature/feat_1/requirements');
   await ctx.settle(10);
   assert.equal(gp.querySelector('[data-act="ship-create"]:not([disabled])'), null, 'nor on the Ship card\'s tab');
-  assert.equal(gp.querySelector('.shape-feature-reqs-cap').textContent, '2 requirements · 1 owned by a run · 0 you confirm · 1 owned by no run');
+  assert.equal(gp.querySelector('.shape-feature-reqs-cap').textContent, '2 criteria · 1 owned by a run · 0 you confirm · 1 owned by no run');
   assert.equal(reqNote(ctx, 'R-po-2'), 'owned by no run · confirmed by no person');
   // The member rows of a finished feature keep their own words (Step 7); the list row is held too.
   const row = ctx.window.document.querySelector('.runs-item[data-row-key="chain:feat_1"] > a.runs-row');
@@ -790,18 +813,19 @@ test('item 7: the feature page and the Runs list say the card\'s word for a stop
   ctx.dispatch({ type: 'hello', runs: [stopRun()] });
   ctx.go('feature/feat_1');
   await ctx.settle(12);
-  const words = () => [...pageOf(ctx).querySelectorAll('.gpage-runs .run-member-state')].map((x) => x.textContent);
-  assert.deepEqual(words(), ['done', 'waiting for you']);
+  // One entry per row; '' for a done row, which says no word (slice 8).
+  const words = () => [...pageOf(ctx).querySelectorAll('.gpage-runs .run-member')].map((li) => li.querySelector('.run-member-state')?.textContent ?? '');
+  assert.deepEqual(words(), ['', 'waiting for you']);
   slice = { kind: null, state: 'approval', stop: { reason: 'check', held: true, after: 1 } };
   const before = gets;
   ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
   await ctx.settle(8);
   assert.ok(gets > before, 'the groups were read again');
-  assert.deepEqual(words(), ['done', 'after run 1']);
+  assert.deepEqual(words(), ['', 'Answered · continues after run 1']);
   // The answer reached the run: this tab's live run asks nothing more, so the server's older word is dropped.
   ctx.dispatch({ type: 'question-resolved', runId: 'r2', id: P_STOP.id });
   await ctx.settle(6);
-  assert.notEqual(words()[1], 'after run 1');
+  assert.notEqual(words()[1], 'Answered · continues after run 1');
   const n = gets;
   ctx.dispatch({ type: 'shape-feature', id: 'feat_other' });
   await ctx.settle(6);
@@ -904,8 +928,8 @@ test('a feature that is not ready to ship: one primary, no Create PR to press, n
   ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
   await ctx.settle(10);
   assert.deepEqual([pressable(), primaries(), headControls(ctx)], [null, [], []]);
-  // Slice 11 of the small runs (D12): while it checks, the head says why the Verifier runs.
-  assert.match(status(), /All runs are done, so the result is checked against the requirements\./);
+  // Slice 11 of the small runs (D12): while it checks, the head says so; slice 9 (D2): in the one checking line.
+  assert.match(status(), /The Verifier is checking the result against the story criteria · round 1/);
   // `ready` alone moved: the head repaints, and the Ship card offers Create 2 PRs.
   body = { ...notReady('clean'), ship: { ...FEATURE.ship, ready: true, smallRuns: READY_SR() } };
   ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
@@ -987,7 +1011,7 @@ test('s4: a marked feature with the flag on draws the held ring, "?" and "!" in 
       assert.ok(runs.querySelector('.status-dot[data-symbol="question"]'));
       assert.ok(runs.querySelector('.status-dot[data-symbol="alert"]'));
       assert.equal(runs.querySelectorAll('.status-dot[data-symbol="question"]').length, 1, 'the held answer shows no "?"');
-      assert.equal(runs.querySelector('.run-member[data-key="p3"] .run-member-state').textContent, 'after run 2');
+      assert.equal(runs.querySelector('.run-member[data-key="p3"] .run-member-state').textContent, 'Answered · continues after run 2');
     } else {
       assert.equal(runs.querySelector('[data-mark]'), null);
       assert.equal(runs.querySelector('.is-dashed-ring, .is-ink-ring'), null);
@@ -1040,7 +1064,7 @@ test('s7: the marked feature page shows "Run 6 of 7 · reviewing" and "4 need yo
   const gp = pageOf(ctx).querySelector('.gpage');
   const detail = () => gp.querySelector('.gpage-card .run-status-detail').textContent;
   const chips = () => [...gp.querySelectorAll('.rd-title-row [data-need]')].map((c) => c.textContent);
-  assert.equal(gp.querySelector('.run-member[data-key="p6"] .run-member-state').textContent, 'reviewing', 'the fixture: run 6\'s snapshot is loaded');
+  assert.equal(gp.querySelector('.run-member[data-key="p6"] .run-member-state').textContent, 'Review', 'the fixture: run 6\'s snapshot is loaded');
   assert.equal(detail(), 'Run 6 of 7 · reviewing');
   assert.deepEqual(chips(), ['4 need you']);
   assert.equal(gp.textContent.match(/\bneed you/g)?.length, 1);   // no trailing \b: the chip's text runs into the next word
@@ -1277,7 +1301,7 @@ test('R-ux-2 example: on run 6, the control reads that it resumes after run 4 (r
 });
 
 // ── Feature page slice 6 (R-ux-3, R-arch-2): Overview · Requirements · Decisions · Cost · Log, Mark and ship ──────
-const S6_TABS = ['Overview', 'Requirements', 'Decisions', 'Cost', 'Log'];
+const S6_TABS = ['Overview', 'Story criteria', 'Decisions', 'Cost', 'Log'];
 const S6_RUNS = (n) => Array.from({ length: n }, (_, i) => i + 1);
 const s6Log = () => [{ key: 'outline', run: null, text: 'Split into 6 runs', detail: [] }, { key: 'r1-plan', run: 1, text: 'Plan approved', detail: [] }];
 /** The small-runs ledger of a ready feature: one confirmed requirement, waiting for its mark unless `state` says so. */
@@ -1345,10 +1369,18 @@ const nxMarksFeature = () => {
     waiting, { ...waiting, id: 'R-ux-2' }] };
   return s6Feature({ ship: { smallRuns }, over: { next: nx(nxShip('Your turn: mark 2 requirements', 'Mark 2 requirements', 'mark')) } });
 };
-const s6Lines = (p) => [...p.gp().querySelectorAll('.gpage-panel[data-tab="logs"] ol.shape-feature-log .chat-rc-log-text')].map((x) => x.textContent);
+const s6Lines = (p) => [...p.gp().querySelectorAll('.gpage-panel[data-tab="logs"] ol.shape-log-list .plan-check-label')].map((x) => x.textContent);
+// Shaper slice 5 (E1-E5): the record the layout's Log is drawn from: base merges, one per run, run 1 the oldest.
+const s5Merge = (run, at = `2026-01-15T10:${String(run).padStart(2, '0')}:00.000Z`) => ({ key: `e-${run}`, run, at, kind: 'event', by: 'worca', source: 'base',
+  text: 'Base `dev` moved: merged into `worca/c` (3 commits).' });
+const s5Record = (n = 2) => ({ history: Array.from({ length: n }, (_, i) => s5Merge(i + 1)), logFacts: { runs: [], rounds: [], checks: [] } });
+const s5Sentence = (run) => `The project changed meanwhile; run ${run} starts from the newest version`;
+const S5_LEAD = 'What happened while this feature was built, the newest first. Nothing here needs you.';
+const s5Panel = (p) => p.q('.gpage-panel[data-tab="logs"]');
+const s5Fold = (p) => s5Panel(p).querySelector('button.plan-check-line');
 
-test('R-ux-3 example: a feature with an open mark shows the five tabs and "Mark 1 requirement" in the status head; the button opens Requirements at the first open mark; Cost lists 6 runs plus 2 Verifier rounds and a total equal to their sum; Log holds today\'s log lines and the step log', async () => {
-  const p = await s6Open({ feature: () => json(s6Feature({ over: { next: NX_ONE_MARK } })) });
+test('R-ux-3 example: a feature with an open mark shows the five tabs and "Mark 1 requirement" in the status head; the button opens Requirements at the first open mark; Cost lists 6 runs plus 2 Verifier rounds and a total equal to their sum; Log holds the one list and the shut Run logs fold', async () => {
+  const p = await s6Open({ feature: () => json(s6Feature({ over: { next: NX_ONE_MARK, ...s5Record() } })) });
   assert.deepEqual(s6Shown(p.gp()), S6_TABS);
   assert.equal(headMain(p)?.textContent, 'Mark 1 requirement');
   assert.equal(p.q('.gpage-markship'), null);
@@ -1364,13 +1396,24 @@ test('R-ux-3 example: a feature with an open mark shows the five tabs and "Mark 
   await p.go('feature/feat_1/logs');
   assert.equal(s6Selected(p.gp()), 'logs');
   const logs = p.q('.gpage-panel[data-tab="logs"]');
-  assert.equal(logs.querySelector('ul.gpage-logs').hidden, false);
-  assert.deepEqual([...logs.querySelectorAll('ul.gpage-logs a')].map((a) => a.textContent), Array(6).fill('Open logs'));
-  assert.equal(logs.querySelector('h2.section-title')?.textContent, 'Step log');
-  const list = logs.querySelector('ol.chat-rc-log.shape-feature-log');
-  assert.equal(list.getAttribute('aria-label'), 'Steps');
-  assert.deepEqual(s6Lines(p), ['Split into 6 runs', 'Plan approved']);
-  assert.ok(logs.querySelector('ul.gpage-logs').compareDocumentPosition(list) & p.ctx.window.Node.DOCUMENT_POSITION_FOLLOWING);
+  const logLead = logs.querySelector('p.shape-log-lead')?.textContent;
+  assert.ok(logLead.startsWith(S5_LEAD.replace('Nothing here needs you.', '')), logLead);
+  assert.match(logLead, /waiting for you$/);
+  assert.doesNotMatch(logLead, /Nothing here needs you/, 'an open mark waits: the link takes that sentence\'s place');
+  assert.equal(logs.querySelector('ul.gpage-logs').hidden, true, 'no separate runs list');
+  assert.doesNotMatch(logs.textContent, /Step log|Split into 6 runs|Plan approved/);
+  assert.equal(logs.querySelector('ol.shape-feature-log'), null);
+  assert.equal(logs.querySelector('ol.shape-log-list')?.getAttribute('aria-label'), 'Log');
+  assert.deepEqual(s6Lines(p), [s5Sentence(2), s5Sentence(1)], 'newest first');
+  const fold = s5Fold(p);
+  assert.equal(fold?.querySelector('.plan-fold-text').textContent, 'Run logs · 6 runs', 'Expert, technical wording');
+  assert.notEqual(fold.getAttribute('aria-expanded'), 'true');
+  const linksOf = (sel) => [...logs.querySelectorAll(sel)].map((a) => [a.textContent, a.getAttribute('href')]);
+  const inFold = linksOf('.shape-feature-logtab div.plan-checks a');
+  assert.equal(inFold.length, 6);
+  for (const [text, href] of inFold) assert.deepEqual([text, /\/details\/logs$/.test(href)], ['Open logs', true], href);
+  assert.deepEqual(inFold, linksOf('ul.gpage-logs a'), 'one builder: the same run pages as the hidden list');
+  assert.ok(logs.querySelector('ol.shape-log-list').compareDocumentPosition(fold) & p.ctx.window.Node.DOCUMENT_POSITION_FOLLOWING);
   await p.go('feature/feat_1');
   headMain(p).click();
   await p.ctx.settle(12);
@@ -1560,6 +1603,39 @@ test('a plain-wording lead: the head reads the plain step and main', async () =>
   } finally { _resetAnswerer(); }
 });
 
+// Shaper small runs slice 8 (R-po-5, D8): app.js hands the feature page and the Runs list the lead's wording and the
+// runs' plain titles, so a held answer names the run it continues after.
+async function heldAnswerRows(lead, word, line) {
+  try {
+    _resetAnswerer();
+    const held = { kind: null, state: 'approval', stop: { reason: 'check', held: true, after: 1, value: 'revise' } };
+    const groups = { groups: [{ ...GROUPS.groups[0], smallRuns: true, members: [
+      { ...d3Member(1), title: 'R-po-1 · Auth setup', status: 'running', slice: { kind: null, state: 'running' } },
+      { ...d3Member(2), title: 'R-po-3 · Retry logic', status: 'running', slice: held }] }, GROUPS.groups[1]] };
+    const { ctx } = await d3Boot({ feature: () => json(D3_FEATURE('being built')), groups,
+      extra: (url) => (url.startsWith('/api/answerer') ? json({ lead }) : null) });
+    ctx.dispatch({ type: 'hello', runs: [stopRun()] });
+    ctx.go('feature/feat_1');
+    await ctx.settle(16);
+    const row = pageOf(ctx).querySelector('.gpage-runs .run-member[data-key="p2"]');
+    assert.equal(row.querySelector('.run-member-state').textContent, word, 'the Runs tab row');
+    assert.equal(row.querySelector('.status-dot').getAttribute('aria-label'), word, 'its dot');
+    const first = pageOf(ctx).querySelector('.gpage-runs .run-member[data-key="p1"] .run-member-state');
+    assert.ok(first, 'the run it waits for keeps its own word');
+    const list = () => ctx.window.document.querySelector('.runs-item[data-row-key="chain:feat_1"]');
+    assert.ok(list(), 'the Runs list lists the feature');
+    assert.equal(list().querySelector(':scope > a.runs-row > .runs-row-sub').textContent, line, 'the feature row');
+    const expand = list().querySelector('.runs-expand');
+    if (expand.getAttribute('aria-expanded') !== 'true') { expand.dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true })); await ctx.settle(4); }
+    const subs = [...list().querySelectorAll('.runs-members > .runs-item[data-level="member"] > a.runs-row > .runs-row-sub')].map((x) => x.textContent);
+    assert.ok(subs.includes(word), `the member row: ${JSON.stringify(subs)}`);
+  } finally { _resetAnswerer(); }
+}
+test('s8: a plain-register lead: a held answer on the feature page\'s Runs tab and on the Runs list rows', () =>
+  heldAnswerRows('product', 'Answered · continues after Auth setup', 'Retry logic · Answered · continues after Auth setup'));
+test('s8: a technical lead: a held answer on the feature page\'s Runs tab and on the Runs list rows', () =>
+  heldAnswerRows('architect', 'Answered · continues after run 1', 'Run 2 · Answered · continues after run 1'));
+
 test('flag off: a feature that carries a next step still has no button in the status head', async () => {
   const p = await s6Open({ flag: false, feature: () => json(nxMarksFeature()) });
   assert.equal(p.q('[data-act="next-main"]'), null);
@@ -1612,35 +1688,95 @@ test('the head\'s main follows the step: the last mark made turns it into Create
   assert.equal(p.q('.gpage-markship'), null);
 });
 
-test('R-ux-3: Simple and Advanced show the same five tabs; Log holds the step log and no Open logs row', async () => {
+test('R-ux-3: Simple and Advanced show the same five tabs; Log holds the one list, no Open logs row and no Run logs fold', async () => {
   for (const level of ['simple', 'advanced']) {
-    const p = await s6Open({ level, hash: 'feature/feat_1/logs' });
+    const p = await s6Open({ level, hash: 'feature/feat_1/logs', feature: () => json(s6Feature({ over: s5Record() })) });
     assert.deepEqual(s6Shown(p.gp()), S6_TABS, level);
     assert.equal(s6Selected(p.gp()), 'logs', level);
     assert.equal(headMain(p)?.textContent ?? null, null, `${level}: no step, no main`);
     assert.equal(p.q('.gpage-markship'), null, level);
     assert.equal(p.q('.gpage-panel[data-tab="logs"] ul.gpage-logs').hidden, true, level);
-    assert.deepEqual(s6Lines(p), ['Split into 6 runs', 'Plan approved'], level);
+    assert.deepEqual(s6Lines(p), [s5Sentence(2), s5Sentence(1)], level);
+    assert.equal(s5Fold(p), null, level);
+    assert.doesNotMatch(s5Panel(p).querySelector('.shape-feature-logtab').textContent, /Run logs|Open logs/, level);
   }
 });
 
-test('R-ux-3: with no step lines Log says "No steps yet."; a feature frame brings the list and later lines', async () => {
-  let log = [];
-  const p = await s6Open({ feature: () => json(s6Feature({ log })), hash: 'feature/feat_1/logs' });
-  const logs = () => p.q('.gpage-panel[data-tab="logs"]');
-  const empty = () => [...logs().querySelectorAll('p.muted')].map((x) => x.textContent);
-  assert.deepEqual(empty(), ['No steps yet.']);
-  assert.equal(logs().querySelector('ol.shape-feature-log'), null);
-  assert.doesNotMatch(logs().textContent, /Step log/);
-  for (const next of [s6Log().slice(0, 1), s6Log()]) {
-    log = next;
+test('R-ux-3: with no events Log says "Nothing yet."; a feature frame brings the list and later lines', async () => {
+  let n = 0;
+  const p = await s6Open({ feature: () => json(s6Feature({ over: s5Record(n) })), hash: 'feature/feat_1/logs' });
+  const empty = () => [...s5Panel(p).querySelectorAll('p.muted.empty-line')].map((x) => x.textContent);
+  assert.deepEqual(empty(), ['Nothing yet.']);
+  assert.equal(s5Panel(p).querySelector('ol.shape-log-list'), null);
+  assert.doesNotMatch(s5Panel(p).textContent, /Step log|No steps yet/);
+  for (const next of [1, 2]) {
+    n = next;
     p.ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
     await p.ctx.settle(12);
-    assert.deepEqual(s6Lines(p), next.map((l) => l.text));
+    assert.deepEqual(s6Lines(p), [s5Sentence(2), s5Sentence(1)].slice(2 - next));
     assert.deepEqual(empty(), []);
-    assert.equal(logs().querySelector('h2.section-title').textContent, 'Step log');
-    assert.equal(logs().querySelectorAll('ol.shape-feature-log').length, 1);
+    assert.equal(s5Panel(p).querySelectorAll('ol.shape-log-list').length, 1);
+    assert.equal(s5Panel(p).querySelector('h2.section-title'), null);
   }
+});
+
+// ── Shaper slice 5 (E1, E2, E3, E5): the app wires the Log tab: the page's clock, the lead, the stop link and the cap ──
+test('slice 5: the page shows a stored time as the Runs list words it, today and on an earlier day', async () => {
+  const today = new Date();
+  today.setHours(0, 5, 0, 0);                         // today, so the time is the clock: 00:05
+  const earlier = new Date(2026, 0, 15, 14, 5).toISOString();
+  const history = [s5Merge(1, earlier), s5Merge(2, today.toISOString())];
+  const p = await s6Open({ feature: () => json(s6Feature({ over: { ...s5Record(0), history } })), hash: 'feature/feat_1/logs' });
+  const times = [...s5Panel(p).querySelectorAll('ol.shape-log-list .plan-check-id')].map((x) => x.textContent);
+  assert.deepEqual(times, ['00:05', whenLabel(earlier)]);
+  assert.match(times[1], /14:05/);
+  assert.notEqual(times[1], '14:05', 'another day shows its day');
+});
+
+test('slice 5: an open Verifier question gives the second sentence; its link opens the Overview', async () => {
+  // Every mark is made (`confirmed`), so the Verifier's question is the one decision waiting (an open mark counts 1 too).
+  const p = await s6Open({ feature: () => json(s6Feature({ state: 'confirmed', over: { ...s5Record(), next: nx(nxReader('stop', 'verifier', 'Needs you', 'Your turn: the Verifier asks')) } })),
+    hash: 'feature/feat_1/logs' });
+  const a = s5Panel(p).querySelector('p.shape-log-lead a.rd-fact-link');
+  assert.equal(a?.textContent, '1 decision is waiting for you');
+  assert.equal(a.getAttribute('href'), '#feature/feat_1');
+  a.dispatchEvent(new p.ctx.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await p.ctx.settle(12);
+  assert.equal(p.ctx.window.location.hash, '#feature/feat_1');
+  assert.equal(s6Selected(p.gp()), 'runs');
+});
+
+test('slice 5: 25 events show 20 rows and "Show all 25"; the press sends nothing and the full list survives a feature frame', async () => {
+  const p = await s6Open({ feature: () => json(s6Feature({ over: s5Record(25) })), hash: 'feature/feat_1/logs' });
+  assert.equal(s6Lines(p).length, 20);
+  const b = s5Panel(p).querySelector('button.shape-log-all');
+  assert.equal(b?.textContent, 'Show all 25');
+  const before = p.ctx.calls.length;
+  b.click();
+  assert.equal(p.ctx.calls.length, before, 'no request');
+  await p.ctx.settle(5);
+  assert.equal(s6Lines(p).length, 25);
+  p.ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
+  await p.ctx.settle(12);
+  assert.equal(s6Lines(p).length, 25);
+  assert.equal(s5Panel(p).querySelector('button.shape-log-all'), null);
+});
+
+test('slice 5: in plain wording at Expert the Log names runs by title and has no Run logs fold', async () => {
+  _resetAnswerer();
+  try {
+    const slices = [1, 2].map((i) => ({ index: i, title: `Store tags ${i}`, state: 'done', pipelineId: `p${i}`, pr: null }));
+    const feature = s6Feature({ n: 2, over: { ...s5Record(), slices } });
+    const { ctx } = await d3Boot({ groups: s6Groups(2), feature: () => json(feature),
+      extra: (url) => (url.startsWith('/api/answerer') ? json({ lead: 'product' }) : null) });
+    ctx.go('feature/feat_1/logs');
+    await ctx.settle(16);
+    const panel = pageOf(ctx).querySelector('.gpage-panel[data-tab="logs"]');
+    assert.deepEqual([...panel.querySelectorAll('ol.shape-log-list .plan-check-label')].map((x) => x.textContent),
+      [2, 1].map((i) => `The project changed meanwhile; Store tags ${i} starts from the newest version`));
+    assert.equal(panel.querySelector('button.plan-check-line'), null);
+    assert.equal(panel.querySelector('ul.gpage-logs').hidden, true);
+  } finally { _resetAnswerer(); }
 });
 
 test('R-po-1: the old #feature/ID/overview address opens the Overview tab', async () => {
@@ -1693,13 +1829,13 @@ test('R-po-1: with the flag on, a feature started without it is held too, then s
 
 test('R-ux-3: Runs, then Requirements, then Log fetch the feature once; Requirements paints from the page\'s view with no loading line; another host still fetches', async () => {
   // Every fetch after the first never answers: what Requirements and Log show can only come from the stored view.
-  const p = await s6Open({ feature: (n) => (n === 1 ? json(s6Feature()) : new Promise(() => {})) });
+  const p = await s6Open({ feature: (n) => (n === 1 ? json(s6Feature({ over: s5Record() })) : new Promise(() => {})) });
   await p.go('feature/feat_1/requirements');
   assert.ok(s6Card(p), 'painted with no second fetch');
   assert.equal(p.gp().querySelector('.feature-page-loading'), null);
   assert.equal(p.calls.feature, 1);
   await p.go('feature/feat_1/logs');
-  assert.deepEqual(s6Lines(p), ['Split into 6 runs', 'Plan approved']);
+  assert.deepEqual(s6Lines(p), [s5Sentence(2), s5Sentence(1)]);
   assert.equal(p.calls.feature, 1);
   const plans = p.doc.createElement('div');
   p.doc.body.appendChild(plans);
@@ -2388,8 +2524,8 @@ test('overview roles through the app: an Engineering lead\'s role is listed firs
   try {
     const p = await rolesApp(() => json({ lead: 'architect' }));
     assert.ok(p.asked.length >= 1, 'the page asked for the answerer profile');
-    assert.deepEqual(p.names(), ['Engineering, asks, 0 of 1 requirements built', 'Product, done, 1 of 1 requirements built',
-      'Compliance, supports, 0 of 1 requirements built']);
+    assert.deepEqual(p.names(), ['Engineering, asks, 0 of 1 criterion built', 'Product, done, 1 of 1 criterion built',
+      'Compliance, supports, 0 of 1 criterion built']);
     assert.equal(routeRows(p.gp())[0][0], 'feat/p3', 'technical');
   } finally { _resetAnswerer(); }
 });
@@ -2403,6 +2539,10 @@ test('overview roles through the app: leaving the page and re-entering it leaves
     first.click();
     assert.equal(p.roles()[0].getAttribute('aria-pressed'), 'true');
     assert.deepEqual(p.keys(), ['p2'], 'narrowed to the Engineering run');
+    // R-po-5: the narrowed row leads with the role's ids and never says built or building.
+    const runs = p.gp().querySelector('.gpage-runs');
+    assert.match(runs.querySelector('.run-member[data-key="p2"] .run-member-state')?.textContent ?? '', /^R-arch-1( · |$)/);
+    assert.doesNotMatch(runs.textContent, /\bbuil(t|ding)\b/);
     p.ctx.dispatch({ type: 'run-groups-changed' });
     p.ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
     await p.ctx.settle(12);
@@ -2415,7 +2555,7 @@ test('overview roles through the app: leaving the page and re-entering it leaves
     assert.deepEqual(p.keys(), all, 'the whole table');
     assert.equal(p.gp().querySelector('.gpage-narrow-line').textContent, '');
     assert.equal(p.gp().querySelector('.gpage-narrow-all'), null);
-    assert.equal(p.roles()[0].getAttribute('aria-label'), 'Engineering, asks, 0 of 1 requirements built', 'the lead is kept on a re-entry');
+    assert.equal(p.roles()[0].getAttribute('aria-label'), 'Engineering, asks, 0 of 1 criterion built', 'the lead is kept on a re-entry');
   } finally { _resetAnswerer(); }
 });
 
@@ -2469,4 +2609,179 @@ test('s13: a Product lead\'s Requirements tab has no id column, and an Architect
     await ctx.settle(12);
     assert.equal(reqs().querySelector('.plan-check-id'), null, 'a repaint keeps the wording');
   } finally { _resetAnswerer(); }
+});
+
+// ── Shaper slice 4 (D1, D3, D4): the Decisions tab on the real page: the waiting link, the run links and the wording ─
+const S4_HISTORY = [{ key: 'e-keep', run: 1, at: '2026-11-28T10:05:00.000Z', kind: 'decision', by: 'you', source: 'stop', text: 'Run 1: keep · decided by you',
+  facts: { option: 'keep', short: 'keep', ask: 'concern', plan: 'approve', reason: 'requirement', ids: ['R-ux-4'], text: 'The 30-second timeout' } }];
+const S4_RECORD = { history: S4_HISTORY, care: { position: 'balanced', chosenBy: 'default', worcaPick: 'balanced' } };
+const S4_SHIP = { owned: [], confirmed: [], waiting: [], blocked: false, reason: null, order: [], met: { met: 0, total: 0 }, unmet: [], base: 'main',
+  care: { choice: "Balanced · Worca's pick", outcome: null, line: "Effort: Balanced · Worca's pick" } };
+const s4LocalClock = (at) => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const s4Decisions = (gp) => gp.querySelector('.gpage-decisions');
+
+test('slice 4: the app\'s Decisions tab names the run by its page, shows the local time, and its waiting link opens the open stop', async () => {
+  const p = await s12Open({ states: { 1: 'done', 2: 'questions' }, over: { ...S4_RECORD, ship: { ready: false, mode: null, smallRuns: S4_SHIP } } });
+  p.ctx.go('feature/feat_1/decisions');
+  await p.ctx.settle(12);
+  const dec = s4Decisions(p.gp());
+  const row = dec.querySelector('li[data-key="e-keep"]');
+  assert.ok(row, 'the recorded stop is a row');
+  assert.equal(row.querySelector('.plan-check-label').textContent, 'Kept the 30-second timeout · R-ux-4');
+  assert.equal(row.querySelector('.plan-check-detail').textContent, 'Run 1 · Slice 1');
+  assert.equal(row.querySelector('.plan-check-detail a').getAttribute('href'), '#history/acme/p1');
+  assert.equal(row.querySelector('.plan-check-row').title, `Kept the 30-second timeout · R-ux-4 · by you · ${s4LocalClock(S4_HISTORY[0].at)}`);
+  const a = dec.querySelector('p.shape-decisions-lead a');
+  assert.equal(a?.textContent, '1 decision is waiting for you');
+  a.click();
+  await p.ctx.settle(12);
+  assert.equal(p.gp().querySelector('.gpage-panel[data-tab="runs"]').hidden, false, 'the stop is on screen');
+  assert.equal(p.line(2).querySelector('button.chat-rc-stop-line').getAttribute('aria-expanded'), 'true', 'and open');
+});
+
+test('slice 4: a repaint of the group page keeps the keyboard focus on the waiting link', async () => {
+  const p = await s12Open({ states: { 1: 'done', 2: 'questions' }, over: { ...S4_RECORD, ship: { ready: false, mode: null, smallRuns: S4_SHIP } } });
+  p.ctx.go('feature/feat_1/decisions');
+  await p.ctx.settle(12);
+  const a = s4Decisions(p.gp()).querySelector('p.shape-decisions-lead a');
+  a.focus();
+  assert.equal(p.ctx.window.document.activeElement, a);
+  p.ctx.dispatch({ type: 'state', runId: 'r2', id: 'p2', status: S12_RUN_STATUS.questions, steps: [], active: [],
+    stepper: { version: 2, template: { id: 'wf_shape_slice_req' }, careRun: { position: 'balanced' }, graph: { nodes: [], wires: [] } } });
+  await p.ctx.settle(12);
+  assert.equal(s4Decisions(p.gp()).querySelector('p.shape-decisions-lead a'), a, 'the same link');
+  assert.equal(p.ctx.window.document.activeElement, a, 'still focused');
+});
+
+test('slice 4: the app\'s waiting link for an open Ship mark goes to the Ship card', async () => {
+  const ship = { ready: true, mode: null, smallRuns: { ...S4_SHIP, waiting: ['R-comp-1'], blocked: true, reason: 'Waiting for Compliance to confirm R-comp-1',
+    confirmed: [{ id: 'R-comp-1', text: 'A signed copy is kept', role: 'compliance', roleLabel: 'Compliance', state: 'waiting', mark: null, reason: null, at: null }] } };
+  const p = await s12Open({ states: { 1: 'done', 2: 'done' }, over: { ...S4_RECORD, status: 'done', ship } });
+  p.ctx.go('feature/feat_1/decisions');
+  await p.ctx.settle(12);
+  const a = s4Decisions(p.gp()).querySelector('p.shape-decisions-lead a');
+  assert.equal(a?.textContent, '1 decision is waiting for you');
+  a.click();
+  await p.ctx.settle(12);
+  assert.equal(p.ctx.window.location.hash.startsWith('#feature/feat_1/requirements'), true, p.ctx.window.location.hash);
+  assert.ok(p.gp().querySelector('.gpage-panel[data-tab="requirements"]:not([hidden]) [data-ship-card]'), 'the Ship card is on screen');
+});
+
+test('slice 4: a plain-wording lead reads the app\'s Decisions tab with no requirement id', async () => {
+  try {
+    _resetAnswerer();
+    const feature = { ...D3_FEATURE('being built'), ...S4_RECORD };
+    const { ctx } = await d3Boot({ feature: () => json(feature), extra: (url) => (url === '/api/answerer' ? json({ lead: 'product' }) : null) });
+    _resetAnswerer();                       // the profile is cached per page load: this test's own read
+    ctx.go('feature/feat_1/decisions');
+    await ctx.settle(16);
+    const dec = s4Decisions(pageOf(ctx).querySelector('.gpage'));
+    assert.equal(dec.querySelector('li[data-key="e-keep"] .plan-check-label')?.textContent, 'Kept the 30-second timeout');
+    assert.doesNotMatch(dec.textContent, /R-[a-z]+-\d+/);
+  } finally { _resetAnswerer(); }
+});
+
+// ── Shaper small runs slice 7 (R-arch-1, R-qa-2): app.js hands every flag-on, marked surface the working words ───────
+const WF_TITLE = 'R-po-3 · Retry logic';
+const WF_LINE = 'Review · fixing 1 finding';
+/** Run 1 done and run 2 on its review fix, in the marked (or an unmarked) feature; each case takes its own ids. */
+async function workingApp(n, { marked = true, answerer = () => ({ lead: null }) } = {}) {
+  const pid = `p7${n}`;
+  const runId = `r7${n}`;
+  const slices = [s7Sl(1, 'done'), s7Sl(2, 'running', { pipelineId: pid, title: WF_TITLE })];
+  const members = slices.map((sl) => ({ ...d3Member(sl.index), title: sl.title, pipelineId: sl.pipelineId,
+    status: S7_STATUS[sl.state], ...(marked ? { slice: sl } : {}) }));
+  const groups = { groups: [{ ...GROUPS.groups[0], ...(marked ? { smallRuns: true } : {}), members }, GROUPS.groups[1]] };
+  const feature = { ...s7Feature([]), total: 2, done: 1, slices };
+  const { ctx } = await d3Boot({ groups, feature: () => json(feature), extra: (url) => (url === '/api/answerer' ? json(answerer()) : null) });
+  const state = { ...reviewFix(), id: pid };
+  ctx.dispatch({ type: 'hello', runs: [{ runId, pipelineId: pid, title: WF_TITLE, projectDir: '/tmp/p', status: 'running', kind: 'run', startedAt: state.startedAt }] });
+  ctx.dispatch({ type: 'state', runId, ...state });
+  await ctx.settle(6);
+  const doc = ctx.window.document;
+  /** A fresh feature page: the app reads the reader's wording again (it outlives a test of the shared app). */
+  const mount = async () => {
+    ctx.go('group/g_1');
+    await ctx.settle(6);
+    _resetAnswerer();                       // the profile is cached per page load: this mount's own read
+    ctx.go('feature/feat_1');
+    await ctx.settle(16);
+  };
+  await mount();
+  const item = () => doc.querySelector('#runs-list .runs-item[data-row-key="chain:feat_1"]');
+  const featureRow = () => item()?.querySelector(':scope > a.runs-row > .runs-row-sub');
+  const memberRow = () => [...(item()?.querySelectorAll('.runs-item[data-level="member"]') || [])]
+    .find((i) => i.querySelector(':scope > a.runs-row')?.getAttribute('href') === `#running/${runId}`);
+  return { ctx, doc, pid, runId, featureRow, memberRow, mount };
+}
+/** A flag-started run's role rows are on its Agents tab (slice 10 of the small runs). */
+const agentWord = (doc, name) => [...doc.querySelectorAll('#run-detail .rd-sec[data-sec="agents"] .run-agents .plan-check-row')]
+  .find((r) => r.querySelector('.plan-check-label').textContent === name)?.querySelector('.plan-check-detail').textContent;
+const openAgents = async (ctx) => {
+  ctx.window.document.querySelector('#run-detail .rd-tab[data-sec="agents"]').click();
+  await ctx.settle(4);
+};
+
+test('s7 the Runs list: the feature row reads "Run 2 · Review · fixing 1 finding", its member row beside the bar "fixing 1 finding"', async () => {
+  const p = await workingApp(1);
+  p.ctx.showRunning();
+  await p.ctx.settle(10);
+  assert.equal(p.featureRow()?.textContent, `Run 2 · ${WF_LINE}`);
+  assert.ok(p.featureRow().querySelector('.run-work-stage'), 'painted as the split line');
+  const member = p.memberRow();
+  assert.ok(member, 'run 2\'s member row');
+  assert.ok(member.querySelector(':scope > a.runs-row > .runs-stage'), 'its stage bar');
+  assert.equal(member.querySelector(':scope > a.runs-row > .runs-row-sub').textContent, 'fixing 1 finding');
+});
+
+test('s7 the feature page\'s Runs tab reads "Review · fixing 1 finding"', async () => {
+  const p = await workingApp(2);
+  p.ctx.go('feature/feat_1');
+  await p.ctx.settle(10);
+  const word = pageOf(p.ctx).querySelector(`.run-member[data-key="${p.pid}"] .run-member-state`);
+  assert.equal(word?.textContent, WF_LINE);
+  assert.ok(word.querySelector('.run-work-detail'), 'painted as the split line');
+});
+
+test('s7 a marked run\'s page: the head reads Review and the fix, the Refine line keeps its sentence, the Agents rows read "fixing"', async () => {
+  const p = await workingApp(3);
+  p.ctx.go(`running/${p.runId}`);
+  await p.ctx.settle(10);
+  assert.equal(p.doc.querySelector('#run-detail .run-state-line')?.dataset.text, WF_LINE);
+  // Run page restyle: the Refine line is the Now card's last role row (the status block is gone).
+  assert.equal(p.doc.querySelector('#run-detail .rov-now .rov-role.rov-refine')?.textContent, 'Fixing 1 finding from Correctness');
+  await openAgents(p.ctx);
+  assert.equal(agentWord(p.doc, 'Implementer'), 'fixing');
+});
+
+test('s7 flag on, an unmarked feature: the Agents rows read "building" and no surface takes the working words', async () => {
+  const p = await workingApp(4, { marked: false });
+  p.ctx.go(`running/${p.runId}`);
+  await p.ctx.settle(10);
+  await openAgents(p.ctx);   // the run has a Care plan and the flag is on: its rows are on the Agents tab
+  assert.equal(agentWord(p.doc, 'Implementer'), 'building');
+  assert.notEqual(p.doc.querySelector('#run-detail .run-state-line')?.dataset.text, WF_LINE);
+  p.ctx.showRunning();
+  await p.ctx.settle(10);
+  assert.ok(p.featureRow(), 'the feature row is listed');
+  assert.doesNotMatch(p.featureRow().textContent, /fixing 1 finding/);
+  assert.equal(p.doc.querySelector('[class*="run-work-"]'), null);
+});
+
+// Last: it turns the app's wording plain, and puts it back.
+test('s7 a plain-wording lead repaints the Runs list feature row with the run\'s title, no id and no run number', async () => {
+  let lead = null;
+  const p = await workingApp(5, { answerer: () => ({ lead }) });
+  try {
+    assert.equal(p.featureRow()?.textContent, `Run 2 · ${WF_LINE}`, 'technical');
+    lead = 'product';
+    await p.mount();
+    p.ctx.dispatch({ type: 'run-groups-changed' });
+    await p.ctx.settle(12);
+    assert.equal(p.featureRow().textContent, `Retry logic · ${WF_LINE}`);
+  } finally {
+    lead = null;
+    await p.mount();
+    _resetAnswerer();
+  }
 });

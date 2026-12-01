@@ -63,7 +63,7 @@ const usable = (end) => !!end && end.status === 'done' && !end.reason && Array.i
  * @returns {Promise<{state: 'confirmed'|'skipped'|'stopped'}>}
  */
 export async function runPrototypeStep({ rec, position, agreed, designOn, registry, ask, build, change, awaitBuild, review,
-  matchRemark, rewrite, freeze, persist, audit = async () => {}, now = () => new Date() }) {
+  matchRemark, rewrite, freeze, persist, audit = async () => {}, now = () => new Date(), criteria = false }) {
   const stamp = () => now().toISOString();
   let p = normalizePrototype(rec.prototype);
   const save = async (fields, { at = true } = {}) => {
@@ -72,9 +72,12 @@ export async function runPrototypeStep({ rec, position, agreed, designOn, regist
     rec.prototype = p;
     await persist();
   };
-  const skip = async (cause) => {
+  // D7: every line is an event; `answered` says whether it follows a person's (or Away mode's) answer.
+  const OWN = { kind: 'event', answered: false };
+  const FOLLOWS = { kind: 'event', answered: true };
+  const skip = async (cause, record = OWN) => {
     await save({ state: 'skipped', cause });
-    await audit(`${skipLine(cause)}.`);
+    await audit(`${skipLine(cause, { criteria })}.`, record);
     return { state: 'skipped' };
   };
   if (p && (p.state === 'confirmed' || p.state === 'skipped')) return { state: p.state };
@@ -84,7 +87,7 @@ export async function runPrototypeStep({ rec, position, agreed, designOn, regist
       reviewRounds: 0, remarks: 0, rebuilt: false, at: stamp() };
     // D4: no screen requirement first, then Design off or no registry; each skips with its line and no ask.
     if (!screens.length) return skip('no-screens');
-    if (!registry) await audit(`${REGISTRY_MISSING}.`);
+    if (!registry) await audit(`${REGISTRY_MISSING}.`, OWN);
     if (!designOn || !registry) return skip('design-off');
     await save({});
   }
@@ -157,7 +160,7 @@ export async function runPrototypeStep({ rec, position, agreed, designOn, regist
   const builtNow = async (from = p.reviewRounds + 1) => {
     if (offer.review && !p.rebuilt && from <= prototypeReviewRounds() && !await reviewRounds(from)) return;
     await save({ state: 'built' });
-    await audit(`${prototypeBuiltText(p.screens.length, p.costUsd, p.rebuilt)}.`);
+    await audit(`${prototypeBuiltText(p.screens.length, p.costUsd, p.rebuilt)}.`, OWN);
   };
 
   const buildFrom = async (kind, args) => {
@@ -179,14 +182,14 @@ export async function runPrototypeStep({ rec, position, agreed, designOn, regist
     if (p.state === 'offered') {
       const a = await ask('offered', view());
       if (a.decision === 'stop') return { state: 'stopped' };
-      if (a.decision === 'skip') return skip(position === 'lean' ? 'lean' : 'person');
+      if (a.decision === 'skip') return skip(position === 'lean' ? 'lean' : 'person', FOLLOWS);
       await buildFrom('first');
       continue;
     }
     if (p.state === 'failed') {
       const a = await ask('failed', view());
       if (a.decision === 'stop') return { state: 'stopped' };
-      if (a.decision === 'skip') return skip('person');
+      if (a.decision === 'skip') return skip('person', FOLLOWS);
       // A fresh first build: its review starts again at round 1, as an unreviewed (not a remark's) build.
       await save({ findings: [], reviewRounds: 0, rebuilt: false });
       await buildFrom('first');
@@ -206,11 +209,11 @@ export async function runPrototypeStep({ rec, position, agreed, designOn, regist
       const { id, proposed, text: said } = p.remark;
       if (a.decision === 'keep') { await save({ state: 'built', remark: undefined }); continue; }
       if (!await rewrite(id, { text: proposed.text, example: proposed.example })) {
-        await audit(`Remark not applied: ${id} could not be rewritten with a valid example; the requirement is kept.`);
+        await audit(`Remark not applied: ${id} could not be rewritten with a valid example; the ${criteria ? 'criterion' : 'requirement'} is kept.`, FOLLOWS);
         await save({ state: 'built', remark: undefined });
         continue;
       }
-      await audit(`${remarkUpdatedText(said, id)}.`);
+      await audit(`${remarkUpdatedText(said, id)}.`, FOLLOWS);
       const sections = p.screens.filter((s) => s.ids.includes(id)).map((s) => s.section);
       await save({ remarks: p.remarks + 1, rebuilt: true });
       await buildFrom('change', { instruction: `${id} now reads: ${proposed.text}\nExample: ${proposed.example}\nChange the screens to match it.`,
@@ -237,7 +240,7 @@ export async function runPrototypeStep({ rec, position, agreed, designOn, regist
     }
     if (r && 'stale' in r) { shown = r.stale; continue; }
     await save({ state: 'confirmed', ref: { dir: r.dir, version: r.version, designId: p.designId, ...(r.digest ? { digest: r.digest } : {}) }, version: r.version, remark: undefined });
-    await audit(`${PROTOTYPE_CONFIRMED}.`);
+    await audit(`${PROTOTYPE_CONFIRMED}.`, FOLLOWS);
     return { state: 'confirmed' };
   }
 

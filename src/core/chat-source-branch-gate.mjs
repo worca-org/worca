@@ -6,7 +6,7 @@ import { existsSync, statSync } from 'node:fs';
 import { chatSourceBranchMode } from './settings-cascade.mjs';
 import { workModeForStart } from './project-kind.mjs';
 import { gitAvailable } from './git-available.mjs';
-import { isGitRepo as realIsGitRepo, readWorkspace, WORKSPACE_KEY_RE } from './workspaces.mjs';
+import { isGitRepo as realIsGitRepo, readWorkspace, WORKSPACE_KEY_RE, primeGitRepoFacts } from './workspaces.mjs';
 import { normalizeProjectPath, getProjectByPath } from './projects.mjs';
 import { projectKey } from './store.mjs';
 import { DEFAULT_CHAT_SOURCE_BRANCH, SOURCE_BRANCH_TEXT } from '../shared/chat-source-branch.mjs';
@@ -81,9 +81,12 @@ export async function targetsForBody(body) {
       const ws = WORKSPACE_KEY_RE.test(id) ? await readWorkspace(id) : null;
       if (!ws || !Array.isArray(ws.projectPaths)) return [];
       const keys = Array.isArray(ws.projectKeys) ? ws.projectKeys : [];
+      // Every member's git facts at once, without blocking the event loop: the gate's isGitRepo then answers from its memo.
+      await primeGitRepoFacts(ws.projectPaths);
       return ws.projectPaths.map((p, i) => target(p, keys[i], { member: true }));
     }
     const dir = normalizeProjectPath(body.projectDir);
+    if (dir && isDir(dir)) await primeGitRepoFacts([dir]);
     return dir && isDir(dir) ? [target(dir)] : [];
   } catch { return []; }
 }

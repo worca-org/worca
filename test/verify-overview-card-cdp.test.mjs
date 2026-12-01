@@ -101,7 +101,7 @@ test('it measures the four tiles: their order under the Project row, one row wid
   const needles = [
     ['the card order', /rd-sheet-head,labels,route,rd-kv,tiles/],
     ['the tiles', /\.gpage-tiles/],
-    ...['runs done', 'requirements built', 'cost', 'time'].map((label) => [`the ${label} tile`, new RegExp(`['"\`]${label}['"\`]`)]),
+    ...['runs done', 'story criteria built', 'cost', 'time'].map((label) => [`the ${label} tile`, new RegExp(`['"\`]${label}['"\`]`)]),
     ['rows and columns from the tiles\' positions', /getBoundingClientRect/],
     ['a 520px card', /\b520\b/],
     ['a 420px card', /\b420\b/],
@@ -143,6 +143,18 @@ test('it measures the pressed role, the narrowed line, what gives way, the stops
     ['the stops list present', /the stops list present/],
     ['a shot down to the runs', /captureBeyondViewport|tallShot/],
     ['a role with no run', /0 runs/],
+  ];
+  assert.deepEqual(needles.filter(([, re]) => !re.test(src)).map(([what]) => what), []);
+});
+
+// R-po-5: a narrowed row is the role's ids, then the row's own word, none for a done run.
+test('it expects the Design rows without a state word of their own, and fails on a narrowed row saying built or building', () => {
+  const src = source();
+  // assert.ok / deepEqual on names: a miss names what is missing instead of printing the whole script.
+  const needles = [
+    ['the done Design row, its ids alone', /\['oq000002', 'R-ux-1, R-ux-2'\]/],
+    ['the waiting Design row', /\['oq000004', 'R-ux-3 · waiting for you'\]/],
+    ['the check for "built" or "building" on a narrowed row', /\\+bbuil\((?:\?:)?(?:t\|ding|ding\|t)\)\\+b/],
   ];
   assert.deepEqual(needles.filter(([, re]) => !re.test(src)).map(([what]) => what), []);
 });

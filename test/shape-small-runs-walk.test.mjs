@@ -317,7 +317,7 @@ test('email for website X: Start to Ship with a stop, a change and a Verifier ga
     const sv = featureView(fid);
     assert.deepEqual(sv.ship.smallRuns.order.map((o) => o.pipelineId), finishOrder.map((k) => pids[k]));
     const careLine = sv.ship.smallRuns.care.line;
-    assert.equal(careLine, careOutcome(careOfFeature(fid), featureFigures(fid), sv.ship.smallRuns.met, { effort: true }).line);
+    assert.equal(careLine, careOutcome(careOfFeature(fid), featureFigures(fid), sv.ship.smallRuns.met, { effort: true, criteria: true }).line);
     assert.ok(sv.ship.smallRuns.care.outcome, 'the finished feature has its outcome');
     assert.match(careLine, /^Effort: Balanced · .* · 1 gap found at the end · /);
     assert.deepEqual(sv.ship.smallRuns.unmet.map(({ id, mark, reason }) => ({ id, mark, reason })), [{ id: 'R-comp-4', mark: 'not-met', reason: REASON }]);

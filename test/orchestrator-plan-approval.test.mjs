@@ -428,7 +428,7 @@ test('B1 stamp: a resume after the flag flips keeps the stamp it started with, a
   }
 });
 
-test('B1 audit: a real requirements ask answered via answer() writes "Requirements approval **approve**" only on a marked run', async () => {
+test('B1 audit: a real requirements ask answered via answer() writes "Story criteria approval **approve**" only on a marked run', async () => {
   const lines = {};
   for (const on of [true, false]) {
     const req = resolveShapeRequest({ shape: { size: 'large', lead: 'security' } }, {});
@@ -450,7 +450,7 @@ test('B1 audit: a real requirements ask answered via answer() writes "Requiremen
     lines[on] = auditOf(res.pid);
   }
   const count = (texts, head) => texts.filter((t) => t.startsWith(head)).length;
-  assert.equal(count(lines.true, 'Requirements approval **approve**'), 1, 'marked: the requirements line');
+  assert.equal(count(lines.true, 'Story criteria approval **approve**'), 1, 'marked: the requirements line');
   assert.equal(count(lines.false, 'Requirements approval'), 0, 'unmarked: dev\'s lines');
   assert.equal(count(lines.false, 'Plan approval **approve**'), count(lines.true, 'Plan approval **approve**') + 1,
     'the requirements approval is the one line that changed');
@@ -715,4 +715,27 @@ test('B2: the split writes the saved Care onto the feature row', async () => {
   const row = getDb().prepare('SELECT care, care_chosen_by, care_worca_pick FROM shape_features WHERE origin_pipeline_id = ?').get(h.orch.getState().id);
   assert.ok(row, 'a feature was created');
   assert.deepEqual(careOfRow(row), { position: 'lean', chosenBy: 'person', worcaPick: 'thorough' });
+});
+
+// ── Shaper slice 12 (D7): the approval line's words follow the live flag on a marked run ──────────────────────────────
+test('slice 12: a marked run whose flag goes off while its requirements ask is open keeps "Requirements approval"', async () => {
+  const req = resolveShapeRequest({ shape: { size: 'large', lead: 'security' } }, {});
+  assert.equal(req.ok, true, req.error);
+  const res = await withSmallRuns(true, async () => {
+    const orch = createOrchestrator({ projectDir: gitDir('s12-req-flag-off'), workflowId: req.workflowId, prompt: 'demo', claude: { mock: true }, shape: req.shape });
+    orch.on('question', (q) => {
+      if (q.kind === 'care') setImmediate(() => pickCare(q, orch));
+      else if (q.kind === 'plan') {
+        if (q.plan?.criteria || q.plan?.error) delete process.env.WORCA_FLAGS;   // flag off before the answer is audited
+        setImmediate(() => orch.answer(q.id, { decision: 'approve' }));
+      } else if (q.kind === 'clarify' || q.kind === 'questions') setImmediate(() => orch.answer(q.id, { answers: [] }));
+    });
+    const r = await orch.run();
+    return { r, pid: orch.getState().id, marked: orch._shapeRec?.smallRuns === true };
+  });
+  assert.equal(res.r.status, 'done', res.r.error);
+  assert.equal(res.marked, true, 'the fixture: a marked run');
+  const lines = auditOf(res.pid);
+  assert.equal(lines.filter((t) => t.startsWith('Requirements approval **approve**')).length, 1);
+  assert.equal(lines.filter((t) => t.startsWith('Story criteria approval')).length, 0);
 });

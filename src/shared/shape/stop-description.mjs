@@ -18,6 +18,7 @@ import { resumeLabel, heldResumeTitle } from './run-status.mjs';
 import { STEP_DESCRIBERS } from './step-stops.mjs';
 import { VERIFIER_DESCRIBERS } from './verifier.mjs';
 import { SHIP_DESCRIBERS } from './ship-stops.mjs';
+import { criteriaWords } from './stored-words.mjs';
 
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 const count = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -31,12 +32,17 @@ const ID_THEN_SEP = new RegExp(`${ID}\\s*[,·:]\\s*`, 'g');
 const SEP_THEN_ID = new RegExp(`\\s*[,·:]\\s*${ID}`, 'g');
 const BARE_ID = new RegExp(ID, 'g');
 
+/** A text without its requirement ids and their separators (a `Run N ·` prefix stays); '' when nothing is left. */
+export function stripRequirementIds(text) {
+  return String(text ?? '').replace(ID_THEN_SEP, '').replace(SEP_THEN_ID, '').replace(BARE_ID, ' ')
+    .replace(/\s+/g, ' ').replace(/^[\s,·:]+|[\s,·:]+$/g, '');
+}
+
 /** A run title in the plain register: no `Run N ·` prefix and no requirement id; '' when nothing is left. */
-function plainRunTitle(title) {
+export function plainRunTitle(title) {
   const t = String(title ?? '').slice(0, 300).trim();
   if (!t || t === '(untitled)') return '';
-  return t.replace(RUN_PREFIX, '').replace(ID_THEN_SEP, '').replace(SEP_THEN_ID, '').replace(BARE_ID, ' ')
-    .replace(/\s+/g, ' ').replace(/^[\s,·:]+|[\s,·:]+$/g, '');
+  return stripRequirementIds(t.replace(RUN_PREFIX, ''));
 }
 
 const THEN_REPLAN = 'the Planner rewrites the plan, then the run builds.';
@@ -71,15 +77,15 @@ const described = (key, stop, { title, main, then, other = null, offReason = nul
 });
 
 /** A requirement stop's ids: its proposed changes' ids, else the ids its head names; [] when it names none. */
-const requirementIds = (stop) => (Array.isArray(stop.change) && stop.change.length
+export const requirementIds = (stop) => (Array.isArray(stop.change) && stop.change.length
   ? stop.change.map((c) => c.id) : String(stop.head || '').match(BARE_ID) || []);
 
 /** Decision 5: where a proposed change lands, after the fold's own marked row (req-change.mjs MARKED_ROW). */
-function changeThen(stop, ids, plain) {
+function changeThen(stop, ids, plain, criteria = false) {
   const n = stop.run;
   const to = Number.isInteger(stop.landsRun) ? stop.landsRun : null;
   const as = stop.landsAs || 'none';
-  const lead = plain ? 'the requirement changes now' : `${joinNames(ids)} ${ids.length === 1 ? 'changes' : 'change'} now`;
+  const lead = plain ? `the ${criteriaWords(criteria).one} changes now` : `${joinNames(ids)} ${ids.length === 1 ? 'changes' : 'change'} now`;
   const owner = plain || to === null ? 'the run that owns it' : `run ${to}`;
   let rest;
   if (as === 'none' || (as === 'waiting' && to === n)) rest = plain ? 'this run plans from the new text' : `run ${n} plans from the new text`;
@@ -90,24 +96,25 @@ function changeThen(stop, ids, plain) {
 }
 
 /** "A requirement would have to change", with a proposed text: Change it re-plans from the new text. */
-function describeRequirementChange(stop, { plain }) {
+function describeRequirementChange(stop, { plain, criteria }) {
   const n = stop.run;
   const ids = requirementIds(stop);
   return described('requirement-change', stop, {
-    title: plain ? 'Your turn: change the requirement?' : `Your turn: change ${joinNames(ids)}?`,
+    title: plain ? `Your turn: change the ${criteriaWords(criteria).one}?` : `Your turn: change ${joinNames(ids)}?`,
     main: { label: plain ? 'Change it and re-plan' : `Change ${joinNames(ids)} and re-plan run ${n}`, value: 'change' },
-    then: changeThen(stop, ids, plain),
+    then: changeThen(stop, ids, plain, criteria),
     other: { label: plain ? 'Keep it as agreed' : `Keep ${joinNames(ids)} as agreed`, value: 'keep' },
   });
 }
 
 /** The same with no proposed text: keep the requirement, or stop the run so it can change. */
-function describeRequirementKeep(stop, { plain }) {
+function describeRequirementKeep(stop, { plain, criteria }) {
   const n = stop.run;
   const ids = requirementIds(stop);
-  const req = ids.length ? joinNames(ids) : 'the requirement';
+  const one = criteriaWords(criteria).one;
+  const req = ids.length ? joinNames(ids) : `the ${one}`;
   return described('requirement-keep', stop, {
-    title: plain ? 'Your turn: keep the requirement or stop this run' : `Your turn: keep ${req} or stop run ${n}`,
+    title: plain ? `Your turn: keep the ${one} or stop this run` : `Your turn: keep ${req} or stop run ${n}`,
     main: { label: plain ? 'Keep it and build' : `Keep ${req} and build run ${n}`, value: 'keep' },
     then: plain ? 'the run builds the plan as written.' : `run ${n} builds the plan as written.`,
     other: { label: plain ? 'Stop this run so it can change' : `Stop run ${n} so ${req} can change`, value: 'change' },
@@ -260,10 +267,82 @@ export function stoppedRunStop(halted, { resumeAfter = null, resumeHeld = null, 
  * @returns {{key:string, title:string, body:string|null, main:{label:string,value:string}|null, then:string|null,
  *   other:{label:string,value:string,offReason?:string}|null, offReason:string|null}|null}
  */
-export function describeStop(stop, { plain = false, runTitle = '', check = null, picks = null } = {}) {
+export function describeStop(stop, { plain = false, runTitle = '', check = null, picks = null, criteria = false } = {}) {
   if (!stop || typeof stop !== 'object') return null;
   for (const [, d] of STOP_DESCRIBERS) {
-    if (d.match(stop)) return d.describe(stop, { plain: plain === true, runTitle, check, picks });
+    if (d.match(stop)) return d.describe(stop, { plain: plain === true, runTitle, check, picks, criteria: criteria === true });
   }
   return null;
+}
+
+// ── Shaper slice 4 (D4): the sentence of an answered stop, for the feature page's Decisions tab ───────────────────────
+/** The words of an answered stop with no stored requirement text, by the answer's short word (one family with the
+ *  stop card's own "Keep it as agreed"). Closed: an unknown short reads `answered`. */
+export const GENERIC_STOP_WORDS = Object.freeze({
+  keep: 'Kept a requirement as agreed',
+  change: 'Changed a requirement',
+  'another cycle': 'Started another review cycle',
+  'accepted as is': 'Accepted the review as it is',
+  're-plan': 'Sent the plan back to be re-planned',
+  'approved as is': 'The plan was approved as written',
+  'build the plan': 'The plan was built as it is',
+  answered: 'Answered the run\'s question',
+});
+
+/** A requirement's text inside a sentence: no trailing full stop; its first letter lowered only before a lowercase one. */
+const quoted = (text) => {
+  const t = text.trim().replace(/\.$/, '');
+  return /^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t;
+};
+
+/**
+ * The sentence of an answered stop, read only from its record's facts ({short, reason, plan, ids, text}), so a later
+ * edit of the requirement never rewrites it. A requirement stop names its one requirement's answer-time text
+ * (technical: " · R-ux-4") or counts several; any other answer reads the generic words. Never throws.
+ */
+export function stopAnswerSentence(facts, { plain = false, criteria = false } = {}) {
+  const w = criteriaWords(criteria === true);
+  const f = facts && typeof facts === 'object' ? facts : {};
+  const ids = Array.isArray(f.ids) ? f.ids.filter((x) => typeof x === 'string') : [];
+  const short = typeof f.short === 'string' ? f.short : '';
+  if (f.reason === 'requirement' && (short === 'keep' || short === 'change')) {
+    const verb = short === 'keep' ? 'Kept' : 'Changed';
+    if (ids.length === 1 && typeof f.text === 'string' && f.text.trim()) {
+      return `${verb} ${quoted(f.text)}${plain === true ? '' : ` · ${ids[0]}`}`;
+    }
+    if (ids.length > 1) return short === 'keep' ? `Kept ${ids.length} ${w.many} as agreed` : `Changed ${ids.length} ${w.many}`;
+  }
+  if (f.plan === 'approve' && !(f.reason === 'requirement' && (short === 'keep' || short === 'change'))) return 'The plan was approved as written';
+  if (criteria === true && (short === 'keep' || short === 'change')) return short === 'keep' ? `Kept a ${w.one} as agreed` : `Changed a ${w.one}`;
+  return Object.hasOwn(GENERIC_STOP_WORDS, short) ? GENERIC_STOP_WORDS[short] : GENERIC_STOP_WORDS.answered;
+}
+
+// ── Shaper small runs slice 8 (R-po-5, D3, D4): plain run names, and the receipt of a held answer ─────────────────────
+/** Each run's plain title by its position (else its index); empty and `(untitled)` titles are skipped. */
+export function plainRunNames(items) {
+  const names = new Map();
+  for (const it of Array.isArray(items) ? items : []) {
+    if (!it || typeof it !== 'object') continue;
+    const run = Number.isInteger(it.position) ? it.position : it.index;
+    const name = Number.isInteger(run) ? plainRunTitle(it.title) : '';
+    if (name) names.set(run, name);
+  }
+  return names;
+}
+
+/**
+ * The receipt of a held answer: the Decisions row's sentence (stopAnswerSentence), built from the open stop and the
+ * held option `value` as the orchestrator records them once the answer is delivered. '' when `value` is not one of
+ * the stop's options. `kind` is the ask's kind ('plan', 'concern', 'gate', …).
+ */
+export function heldReceiptSentence(stop, value, { plain = false, kind = null, criteria = false } = {}) {
+  const o = stop && Array.isArray(stop.options) ? stop.options.find((x) => x && x.value === value) : null;
+  if (!o || value == null || value === '') return '';
+  const d = o.payload && typeof o.payload === 'object' ? o.payload['decision'] : null;
+  const ids = requirementIds(stop);
+  const one = ids.length === 1 && Array.isArray(stop.change) && stop.change.length === 1 ? stop.change[0].from : null;
+  const facts = { short: o.short || 'answered', reason: typeof stop.reason === 'string' ? stop.reason : null,
+    plan: (kind === 'plan' || kind === 'concern') && (d === 'revise' || d === 'approve') ? d : null,
+    ids, ...(typeof one === 'string' && one.trim() ? { text: one } : {}) };
+  return stopAnswerSentence(facts, { plain: plain === true, criteria: criteria === true });
 }

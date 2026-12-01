@@ -617,6 +617,13 @@ and the feature ships as one PR or as one PR per run, stacked ([Ship](#ship)). T
 small-runs marker. The Split and its Effort table are in [Plan in slices](#plan-in-slices), and the role folds of the
 Requirements card in [Requirements first](#requirements-first).
 
+The Shaper's items are story criteria; the Requirements feature's items are acceptance criteria. On a feature started
+with the flag, while the flag is on, the step and its tab read "Story criteria", counts read "1 criterion" or
+"{n} criteria", and the first step's button reads "Start shaping". Code names, routes, ids and agent prompts keep
+`requirements`.
+In those features the Effort reason says "security or compliance rules", and a Not now on the change card reads
+"Not now was chosen on the Criterion change card" on the Decisions tab.
+
 **The words.** On screen, nothing says "small runs" except the Labs entry's title, Shaper small runs. The Labs
 description reads "a chain of runs that each own a few requirements", and the refusals name what is missing: a
 requirement change on a feature that "has no runs that own its requirements", or a Resume with nothing to resume
@@ -624,7 +631,8 @@ because "the Shaper Labs switch is off". With the flag off, a marked feature's S
 a stored old outcome reads "each run of this feature ships its own pull request".
 
 **Who is asking.** With the Shaper pinned in the Chat composer, a small role button sits right after the pin and asks
-who is asking: one of the seven roles (Product, Engineering, Design, QA, Security, DevOps, Compliance) or "No role". The
+who is asking: one of the seven roles (Product, Engineering, Design, QA, Security, DevOps, Compliance) or "No role".
+The button reads "As Engineering" ("Your role" while none is picked). The
 pick is remembered in the person's answerer profile; "No role" clears it. The role rides the sent Shaper message as one
 line after the Shaper lead, for the model only: the bubble and the chat title never show it. Sending never needs a
 role, and with no role the message is sent as before. The Shaper card reads the role sent with the message (see
@@ -654,7 +662,7 @@ buttons, Change and Remove. Change turns the proposal into a field in its row: E
 by you"), Escape leaves it as it was, and clicking elsewhere keeps the field and what you typed without saving. Remove
 makes the part open, and the head counts it ("· 1 open"); a part you wrote loses its text. While a part is open, Fill in
 again asks Refiner once for the open parts only, from your message and the parts you kept, also with the Refiner switch
-off. Start requirements with a changed field open saves that change and starts in the same press, with the size the
+off. Start shaping with a changed field open saves that change and starts in the same press, with the size the
 card showed. A new size that arrived before the Start still refuses it: "Refiner sized the feature again. Check the new
 size, then start." Only the person who started the run can change its story. The fold is open, and shut when the card
 is 520 px wide or less, where each label sits above its proposal. With a story the step reads "Your turn: check the
@@ -664,8 +672,8 @@ turns it off.
 
 **Sized again after each edit.** Each change, each removal and each Fill in again has Refiner size the feature again,
 in the same one call (a Fill in again still makes only its own call), also with the Refiner switch off. While it runs,
-the sentence under the step's title reads "Sizing again…", in every tab, and Start requirements stays usable. When the
-answer lands, the sentence shows the new size, requirements and runs. Only the latest edit counts: an answer for an
+the sentence under the step's title reads "Sizing again…", in every tab, and Start shaping stays usable. When the
+answer lands, the sentence shows the new size, criteria and runs. Only the latest edit counts: an answer for an
 earlier edit is dropped. A call that fails, hits the 10 s limit or finds no model keeps the last size and the sentence
 as they were, with one line in the run log. The Effort you picked stays picked; when you have not picked, Worca's pick
 and its reason follow the new size. A part you changed and then removed counts only as open. A Start clicked on a card drawn before
@@ -681,29 +689,29 @@ this once"). Skip, or turning the Refiner switch off while it reads, opens the f
 counts for this once only: the next message is read again. The switch stays off until you turn it back on, and turning
 it on does not restart a read that was ended. When the read hits the 10 s limit, fails, or there is no model for it, the
 first step opens with no Story and the one line "Story not ready · continue from your message.", written once the card
-is on the page so screen readers announce it, and Start requirements works as usual. A message that leaves nothing open
+is on the page so screen readers announce it, and Start shaping works as usual. A message that leaves nothing open
 opens the step with neither. A late result, one that arrives after Skip, the limit or the switch-off, changes nothing,
 also after a reload and in another tab, and turning the switch off while the first step is already open changes nothing
 on that card.
 
 **The first step.** The feature card's detail reads "Pick the effort", or "Check the story and start" with a story. The
 step's title reads "Your turn: pick the effort" or "Your turn: check the story and start". Directly under the title one
-sentence says the size, about how many requirements and the runs at the picked Effort; it changes as you pick. Then
+sentence says the size, about how many criteria and the runs at the picked Effort; it changes as you pick. Then
 come the Story fold or the "Story not ready" line, and the Effort row: the Effort line as the picker, with "fixed after
 Start" beside it, or under it on a card 520 px wide or less. "Gives up" is a row while you pick below Worca's pick, and
 "Models" when you set models. One fold, "Estimate and what Thorough does" (it names the level you pick), shut at
 first, holds Does, Estimate and History above the table of what each level does. Then reads "the roles write the
-requirements.", and the one button is "Start requirements".
+criteria.", and the one button is "Start shaping".
 
 **Quiet composer.** Before you press Send the composer shows nothing from Refiner: no line, no rows and no buttons
 between the field and the bar, and no call to the Refiner model while you type. The field keeps its height, and the
 message you send is your own words, exactly as typed.
 
-**The story reaches the roles.** At Start requirements the story on the first step goes to the agents that write the
-requirements: the drafter, each role reviewer and the requirements refiner in a requirements run, clarify and the
+**The story reaches the roles.** At Start shaping the story on the first step goes to the agents that write the
+criteria: the drafter, each role reviewer and the criteria refiner in a criteria run, clarify and the
 planner in a small run. Their prompt lists each kept part with its author ("by Refiner" or "by the person") and each
-removed part as an open point, which they are told to ask you about before they write a requirement for it. Each part's
-text is quoted as data, never read as an agreed requirement or an instruction. The receipt reads the Effort line, then
+removed part as an open point, which they are told to ask you about before they write a criterion for it. Each part's
+text is quoted as data, never read as an agreed criterion or an instruction. The receipt reads the Effort line, then
 `Story: 3 parts, 1 changed by you, 1 open`; a clause whose count is zero is left out. Once Start hands the story over,
 the feature card's Effort row reads `Effort: … · Story: 3 parts, 1 changed by you, 1 open`, in the open tab too. The feature's Decisions tab keeps
 a Story row with the same words right after the Effort row; its Show lists each part and who wrote it ("by Refiner",
@@ -715,9 +723,9 @@ said. A chat message you send while the first step is open is an ordinary turn a
 The feature has one card, and its step heads read as the card shows them:
 
 1. **Start**: the Effort position.
-2. **Requirements**: the roles agree the requirements.
-3. **Prototype**: asked when a requirement is about a screen and Design is on. Lean picks **Skip the
-   prototype**, Balanced and Thorough **Build prototype**; the other choice is in ⋯. With no screen requirement, or with
+2. **Story criteria**: the roles agree the criteria.
+3. **Prototype**: asked when a criterion is about a screen and Design is on. Lean picks **Skip the
+   prototype**, Balanced and Thorough **Build prototype**; the other choice is in ⋯. With no criterion with a screen, or with
    Design off, the step is skipped without asking. A skipped step says why (`Prototype skipped · Design is turned off`).
 4. **Runs**: the Split step; its chip reads "Runs".
 5. **Ship**.
@@ -741,7 +749,7 @@ same way, with Start now. That attempt is not kept as a failed run: it is archiv
 **Work taken in after a wait.** When a run that waited at a stop goes on, or a paused run is resumed, it first takes in
 the work of every run of its feature that finished meanwhile, from any base, whatever base that run started from, in finish order, and
 the log shows `feat/run-9 moved · run 2 starts from it`; its pull request is based on that branch. An answer waits
-(`after run 3`) while such a run is still saving its work. On a clash the answer is not sent: the stop stays open and
+(`Answered · continues after run 3`) while such a run is still saving its work. On a clash the answer is not sent: the stop stays open and
 says why, and nothing moves. Settle it on the waiting run's branch (merge the other run's branch into it in its checkout
 and commit), then answer again. A resume whose take-in clashes does not start: the run stays paused, Resume is refused
 with the clash reason, and the audit names the clash. An automatic resume (scheduled or network) is refused the same way
@@ -752,15 +760,15 @@ and is not retried until you Resume. Settle it the same way, on the paused run's
 Start offers Lean, Balanced and Thorough, with Worca's pick and its reason. A position other than the pick is recorded as
 your choice ("Worca recommended …"). Effort is fixed after Start: pausing and resuming keep it. It is recorded as one line,
 `Effort: Balanced · Worca's pick`, shown on the Ship card, in each PR body and in the feature page's Decisions. Once the
-feature is finished, the line adds the outcome (requirements met, gaps found at the end, changes after ship). Without a
+feature is finished, the line adds the outcome (criteria met, gaps found at the end, changes after ship). Without a
 finished outcome, no figures are shown. With the flag off, a feature started with it on still reads "Care" in each of these places.
 
 While the flag is on, Start has no Size row. One sentence under the first step's title says why the step is here, for
-example "This is a large task, about 16 requirements. Worca writes them down first, then builds in about 8 runs." The
+example "This is a large task, about 16 story criteria. Worca writes them down first, then builds in about 8 runs." The
 runs follow the level you pick (about 6 at Lean for the same task, "about 1 run" for one), counted as the Effort line's
 upper label counts them. The size is the one Refiner gave with the story when it stays inside the run's kind (medium or
-large for a requirements run, small otherwise), else Worca's own. With no size estimate the sentence reads "Worca writes
-the requirements down first, then builds.", with no number and no cost. So the pick's reason leaves the requirement
+large for a run with a story criteria step, small otherwise), else Worca's own. With no size estimate the sentence reads "Worca writes
+the story criteria down first, then builds.", with no number and no cost. So the pick's reason leaves the criterion
 count to the sentence.
 
 While the flag is on, Start's Effort row is the Effort line: "Lean", a track in three stretches, "Thorough". The fill is
@@ -769,32 +777,32 @@ an estimate), and the lower arrow the plain task word (Simple, Medium or Complex
 tooltip, never a visible line. You pick with a click or the arrow keys. With the flag off, Start keeps the three-way
 control and the reason line under it, also for a feature started with the flag.
 
-### Owned and confirmed requirements
+### Owned and confirmed criteria
 
-Each requirement is owned by exactly one run, or confirmed by a person in a named role: Product, Engineering, Design,
-DevOps, Security, Compliance or QA. A run-owned requirement is checked by its run and the Verifier. A confirmed one gets
+Each criterion is owned by exactly one run, or confirmed by a person in a named role: Product, Engineering, Design,
+DevOps, Security, Compliance or QA. A run-owned criterion is checked by its run and the Verifier. A confirmed one gets
 one of three marks: Met, Not met or Dropped. Not met and Dropped need a one-line reason of at most 300 characters. Only
 Met counts as met. The mark is stored with the role the server records, never one the client sends. The role says
 who should confirm; Worca does not check that the person marking holds it. It records who marked and when.
 
-The approved split is what decides: a requirement it confirms is stored with its role, after the person's edits on the
-Split card. **Re-plan the rest** (with the flag on) carries every agreed requirement no finished run owns into the new
+The approved split is what decides: a criterion it confirms is stored with its role, after the person's edits on the
+Split card. **Re-plan the rest** (with the flag on) carries every agreed criterion no finished run owns into the new
 feature's split, as its agreed list. One a person confirms keeps its role, unless the person changes it on the Split
-card. Its mark is not carried: the role marks it again, and Ship waits for it. A requirement a finished run owns stays
+card. Its mark is not carried: the role marks it again, and Ship waits for it. A criterion a finished run owns stays
 with that run, also while a gap or change run of it is still waiting (Re-plan cancels that run). A re-plan that ends
 with Don't slice carries nothing into a feature: it is planned and reviewed without the list, as before.
 
 With the flag on, the words say that you confirm and name the role as a detail: a waiting row reads
-"waiting for you to confirm · Design", a met one "confirmed by you · Design", and the Requirements caption counts
+"waiting for you to confirm · Design", a met one "confirmed by you · Design", and the Story criteria caption counts
 "1 you confirm". With the flag off the rows read as before ("confirmed by a person · Design").
 
-On the feature page's Requirements tab (flag on), each role's fold head shows the role's icon, named by the role (the
+On the feature page's Story criteria tab (the Requirements tab of the address, `#feature/ID/requirements`; flag on), each role's fold head shows the role's icon, named by the role (the
 role picker's icons; Release gets the person), then the role and "{n} · {k} met · {o} open": the open count always
-shows, "0 open" included, and Not met or Dropped only when they are not zero. A role whose requirements are all met
+shows, "0 open" included, and Not met or Dropped only when they are not zero. A role whose criteria are all met
 starts shut; any other starts open. The rows sit on the Ship card's row grid: mark, id, the text on one line, and the
 note at the row's end, the run link then its word with no dot ("run 4" then "met"). A waiting row reads
 "waiting for you to confirm", with no role after it: the fold's icon names it. In the plain wording there are no ids,
-in the rows or in their tooltips. The Requirements step's folds show the same role icons.
+in the rows or in their tooltips. The Story criteria step's folds show the same role icons.
 
 ### Ship
 
@@ -808,7 +816,7 @@ auto-finisher opens that one PR once every run is done, and no run opens one of 
 refused with `STACKED_ONLY` ("small runs ship a PR per run"), as before.
 
 Each gap you shipped from the Verifier's question is one line on the Ship card, with its reason: "R-po-2 ships with a
-gap: covered by a later feature". The requirement's own row still reads "gap accepted".
+gap: covered by a later feature". The criterion's own row still reads "gap accepted".
 
 The Verifier can also leave notes that are not verdicts, such as "the import test takes 40 s". The Ship card lists each
 note of the check that rules Ship (a clean check, or one whose gaps you shipped) with its own **Acknowledge** button, and
@@ -819,35 +827,45 @@ you acknowledge. Until then the feature reads the note's reason under Needs you 
 counts it. A new check needs its own acknowledgement, even for the same note text. A clean result with no notes adds
 nothing, and Ship opens as before.
 
-With the flag on, each note of the latest check gets one answer instead of Acknowledge: a group "Answer note 1" with
-**Accept** ("Read and accepted as it is"), **Fix now** ("A fix run before shipping") and **Later** ("A follow-up the pull
-request lists"). An answered note reads "Accepted by you", "Fix run to add" or "Follow-up", with a quiet **Change** that
-opens the choices again. A note has one answer, stored on its check (`POST /api/shape/features/:id/note-answer`): Accept
-is the acknowledgement, and an answer switched later replaces it. Accept and Later settle the note; a Later note's text
-goes into the pull request's Follow-ups list (below). Fix now keeps Ship
-waiting until its fix run is added. While a note waits, the one PR's hold names it by position: "The feature's pull
-request waits for your answer to the Verifier's note 1 (Accept, Fix now or Later)." A new check asks again. With the flag
-off, the card keeps Acknowledge and a stored Fix now or Later reads as unanswered.
+With the flag on, each note of the latest check gets one answer instead of Acknowledge. Under the section's label the card
+says "The Verifier left 2 notes. Say what happens to each before you ship." ("1 note" for one). Each note's text shows on
+at most two lines, the whole text in its tooltip, with Show (then Hide) only while it is cut. Its answers form a group
+"Note 1, what happens to it": **Accept as it is** ("Nothing is built. The note stays on record."), **Fix before
+shipping** ("One fix run is added before shipping; the Verifier checks again.") and **Follow up later** ("Listed as a
+follow-up in the pull request."). The pick is shown pressed, and one quiet result word ends the note's line: "accepted",
+"fix run to add", "fix run added" or "follow-up". A pick saves at once; picking another answer saves once more, and
+picking the pressed one saves nothing. Only one answer of a group is in the Tab order (the pressed one, else the first):
+the arrow keys move between the answers (Right and Down to the next, Left and Up to the previous, wrapping), and Home and
+End jump to the first and the last. The answers sit on their own line under the note's text, so the text keeps the
+card's width; on a card 520px wide or less they stack in one full-width column. While more than one note has no answer, **Accept all {k}** beside the count sets each of them to
+Accept as it is, one at a time; the first refusal stops the rest and shows in the card's error line. Once a fix run of
+the check is added, an answered note reads its word with a quiet **Change** that opens the choices again. A note has one
+answer, stored on its check (`POST /api/shape/features/:id/note-answer`): Accept as it is is the acknowledgement, and an
+answer switched later replaces it. Accept as it is and Follow up later settle the note; a Follow up later note's text
+goes into the pull request's Follow-ups list (below). Fix before shipping keeps Ship waiting until its fix run is added.
+While a note waits, the one PR's hold names it by position: "The feature's pull request waits for your answer to the
+Verifier's note 1 (Accept as it is, Fix before shipping or Follow up later)." A new check asks again, with nothing
+pressed. With the flag off, the card keeps Acknowledge and a stored answer reads as unanswered.
 
-A Fix now note counts as "1 fix run to add", not as a note to answer. The Ship card's main button then reads "Add 1 fix
+A Fix before shipping note counts as "1 fix run to add", not as a note to answer. The Ship card's main button then reads "Add 1 fix
 run, then check again" (`POST /api/shape/features/:id/note-fix-runs`): it adds one run per Fix now note that has none yet,
 after the last run, titled "Fix the Verifier's note {n}" (the note's line stays in its goal, fenced as data) and owning
-no requirement, and records the run on the note. Pressing it
-twice adds nothing more. The note's row then reads "Fix run {n} added", and Change is gone once the run is added: a
+no criterion, and records the run on the note. Pressing it
+twice adds nothing more. The note's row then reads "fix run added" (its tooltip names the run, "Fix run {n}"), and Change is gone once the run is added: a
 changed answer for that note is refused (`FIX_RUN_ADDED`). The run starts at once; when it is built, the Verifier checks
 again, and a note it repeats asks for a new answer. Until the run is added, Create PR is refused with the notes refusal,
 and the one PR's hold names the run to add: "The feature's pull request waits for you to add the fix run of the
 Verifier's note 1." Away mode, `--yes` and the finisher never answer a note or add its fix run.
 
 The ready Ship card (with the flag on) reads top to bottom: the title from the shared description ("Your turn: mark 2
-requirements"), a count line ("2 to mark · 1 note to answer", or "Everything is marked and answered"), then three
+criteria"), a count line ("2 to mark · 1 note to answer", or "Everything is marked and answered"), then three
 sections with counts: **To mark** ("2 left", or "all 3 marked"), **Verifier notes** ("1 left", or "all 2 answered") and
 **Checked by the runs and the Verifier** (a fold that starts shut, with its count). A section with no rows is not drawn.
-Each list is one row grid: the mark, the role's icon (named by the role), the requirement id (left out in plain
-wording), the text (two lines at most), and the control in the row. An open requirement has Met / Not met / Dropped;
+Each list is one row grid: the mark, the role's icon (named by the role), the criterion id (left out in plain
+wording), the text (two lines at most), and the control in the row. An open criterion has Met / Not met / Dropped;
 Not met and Dropped open the reason field under the text. A marked one reads "Met by you" (or "Not met by you",
 "Dropped by you") with a quiet **Change** that reopens it; Escape, or the mark already pressed, closes it again with
-nothing saved. Who marked it and when is in the row's tooltip. An open requirement's full text is in its tooltip. A note whose one line is cut gets **Show**, which wraps
+nothing saved. Who marked it and when is in the row's tooltip. An open criterion's full text is in its tooltip. A note whose one line is cut gets **Show**, which wraps
 it in place and turns to **Hide**. On a card 520px wide or less the control goes under the text. Create PR is drawn by
 the stop anatomy: while anything is open it is off (`aria-disabled`, still reachable by Tab), and its reason, "Blocked: 2
 to mark, 1 note to answer", is its tooltip and its `aria-description`; no visible reason line is drawn. With the flag
@@ -871,16 +889,16 @@ runs finished. Each PR is based on the branch of the run that finished before it
 first or that run's PR is merged. With `pr.slices` `each` and `pr.open` on, a run still opens
 its own PR when it finishes, before these blocks. Ship is blocked:
 
-- with `ACCEPTANCE_INCOMPLETE` while a confirmed requirement is unmarked; with the flag on the Ship card reads
+- with `ACCEPTANCE_INCOMPLETE` while a confirmed criterion is unmarked; with the flag on the Ship card reads
   "Waiting for you to confirm R-comp-4" (with the flag off it names the role, as before). With the flag on, once every
   run is done, the feature reads "Needs your confirmation: R-ux-2" in the needs-you tone (up to three ids, then
   "and 2 more") on its page head, its Runs list row and its Chat card, never "Ready to ship". The Runs list lists it
   under Needs you, and the Runs badge counts it. A failed Verifier round or an open confirmation outranks In review,
   also when every run has an open pull request. On the page head the reason is a link to
-  `#feature/ID/requirements/ship`: it opens Requirements, scrolls the Ship card to the top and focuses it, and the
+  `#feature/ID/requirements/ship`: it opens Story criteria, scrolls the Ship card to the top and focuses it, and the
   address then ends in `/requirements`. The disabled **Create N PRs** says the same in a tip drawn above it, never over
   the status line;
-- with `ACCEPTANCE_INCOMPLETE` while an agreed requirement is owned by no run and confirmed by no person (with the flag
+- with `ACCEPTANCE_INCOMPLETE` while an agreed criterion is owned by no run and confirmed by no person (with the flag
   on). The reason names it ("R-ops-1 is owned by no run and confirmed by no person"), no mark opens Ship, and the feature
   reads "Waiting" instead of "Ready to ship" everywhere. Re-plan the rest is the way out;
 - with `NOT_READY` until the rule below holds. It is checked again when you press Ship, before anything is pushed.
@@ -900,14 +918,14 @@ with the gap counts as clean. What follows from it:
   not see a round on an earlier run's branch until that work is in the head. For a commit made outside Worca the card
   reads "Stopped" and **Resume** starts the check.
 - The changelog commit Ship itself makes keeps the check, so a Ship that failed part-way can go on.
-- While the feature is shipping, nothing of it starts: a round, an appended run, a requirement change, a re-plan,
+- While the feature is shipping, nothing of it starts: a round, an appended run, a criterion change, a re-plan,
   **Resume** and a run's own **Create PR** are refused with `SHIPPING`. A run's own **Create PR** that is still opening
   when **One** ships refuses that ship with `HAS_SLICE_PR` instead. The rule is asked again before each pull request Ship opens and after the
   changelog commit, and once more when the feature would be recorded as shipped. If it no longer holds, Ship stops with
   `NOT_READY`, names the pull requests made so far and pushes nothing more. Ship again once the Verifier has checked the
   work, or **Resume** on the feature page, if it reads "Stopped".
 
-Each PR body has exactly one `Effort: …` line, then one line per requirement marked Not met or Dropped
+Each PR body has exactly one `Effort: …` line, then one line per criterion marked Not met or Dropped
 (`Not met: R-comp-4 · the reason`).
 
 **Follow-ups.** With the flag on, every note answered Later, across all the feature's checks, is a follow-up: one line
@@ -927,51 +945,66 @@ them was not written (that refresh failed, or One adopted an open pull request w
 warns "slice 3: follow-ups not listed in its pull request: …" (or "the one pull request: …"), naming each follow-up, and
 the "PR created" toast turns into a warning that shows it until dismissed. The ready card's count line counts them
 ("2 follow-ups"). The shipped card keeps a **Verifier notes** section after the Effort row: each note of the latest check
-with its outcome ("Accepted", "Fix run 13 added", "Follow-up"), then the earlier checks' follow-ups; an earlier accepted
-note has no row, and a listed text the latest check answered otherwise reads both, as in "Accepted · Follow-up". The
-Decisions log keeps one line per answered note, with no note text: `Note 2 → Follow-up · decided by you` always, and
+with its result word ("accepted", "fix run added", "follow-up"), then the earlier checks' follow-ups; an earlier accepted
+note has no row, and a listed text the latest check answered otherwise reads both, as in "accepted · follow-up". The
+words are the card's own, and "follow-up" is the singular of the `Follow-ups:` heading. The Decisions log keeps one line
+per answered note, with no note text, in its stored form: `Note 2 → Follow-up · decided by you` always, and
 `Note 1 → Accepted · decided by you` for a feature started with the flag while the flag is on. With the flag off, and
 for a feature started without it, the bodies, the dialog and the log stay as before.
 
 ### Runs stop, change and the Verifier
 
-A run stops for one of three reasons: a check failed, a role objects, or a requirement would have to change. Finished
-work is never rewritten: when a changed requirement's owner has finished, the change arrives as a new small run. When
+A run stops for one of three reasons: a check failed, a role objects, or a criterion would have to change. Finished
+work is never rewritten: when a changed criterion's owner has finished, the change arrives as a new small run. When
 the Verifier finds a gap, it asks you before any run is added, from round 1 on, on every round with an open gap. Each gap
 gets one of three answers, and **Send answers** stays off until every gap has one:
 
 - **Add a fix run**: one more run closes the gap, then the Verifier checks again.
 - **Ship with the gap**: a reason is required ("R-po-2: a reason is required to ship with the gap" without one). The gap
   is not asked again in the same series, and the Ship card lists it with its reason.
-- **Change the requirement**: you write the new text (1 to 300 characters). It goes through the same change path as a
+- **Change the criterion**: you write the new text (1 to 300 characters). It goes through the same change path as a
   change from chat: the text changes, a change run builds it, and the next Verifier round checks the new text. The run
   that owns it must still be finished.
 
 Each fix run and change run added this way builds on the last run before it, so it starts with all the work so far.
-When every gap is shipped, the check reads "Ready to ship". When the requirement changed since the question, or its run
+When every gap is shipped, the check reads "Ready to ship". When the criterion changed since the question, or its run
 is no longer finished, nothing is added and the check reads Stopped: Resume runs the Verifier again and asks again.
 Anything else the Verifier noticed goes in its result file's optional `findings` list, one line each (at most 8); see Ship.
 
 The Verifier also names each gap's kind: plain (one more run closes it), a judgement call, a fix that adds a screen or
-scope, or a fix that changes the requirement. With Away mode active when the question opens, Away answers each plain gap
+scope, or a fix that changes the criterion. With Away mode active when the question opens, Away answers each plain gap
 with a fix run and the question asks you only for the rest. Each held gap says why under its title: "Held for you: the
 Verifier calls this a judgement call", "Held for you: the fix adds a screen or scope" or "Held for you: the fix changes a
-requirement". The gaps Away answered are listed above the questions, for example "R-po-1 → fix · decided by Away mode".
+criterion" (a gap held before the rename, or asked with the flag off, keeps "the fix changes a requirement"). The gaps Away answered are listed above the questions, for example "R-po-1 → fix · decided by Away mode".
 Once every gap is answered, the feature's log adds one line per gap after the Verifier's line, saying who answered it:
 "Gap R-po-1 → fix, run 6 added · decided by Away mode", "Gap R-po-2 → ships with the gap · decided by you". A check
 recorded before this shows its Verifier line only. After the gap lines, each note answered Fix now adds one line by its
 position: "Note 1 → Fix run to add · decided by you", then "Note {i} → Fix run {n} added · decided by you" once its run is
 added. The line never quotes the note's text.
 
-With the flag on, a feature started with it says why the Verifier runs, once per card, in the same words in both
-wordings: "All runs are done, so the result is checked against the requirements." While the Verifier checks, it is the
-detail of the chat card's status and of the feature page's status head. At an open gaps stop or a stopped Verifier stop
-it is the stop's first line instead, before its body, and the detail keeps the stop's own words. The run page, the
-messenger texts and the Runs list's group line (`Verifier round 1 checking`) do not repeat it.
+With the flag on, a feature started with it says why the Verifier runs once, as the first line of an open gaps stop or
+a stopped Verifier stop, in the same words in both wordings: "All runs are done, so the result is checked against the
+story criteria." It comes before the stop's body, and the status detail keeps the stop's own words.
+
+While the Verifier checks such a feature, the Runs list's feature row, the feature page's status head and the chat
+card's status all say one line, the same in both wordings: "The Verifier is checking the result against the story
+criteria · round 1". From round 2 it also says how many fix runs the round before added: "round 2 · after 4 fix runs"
+(only the runs that round added count; a change run does not). The round is the one the app stores for the check, so
+after a passed round a note's fix run is followed by round 1 again. In the Runs list the line stays one line, cut at
+its end, and its tooltip holds it whole. The feature page's hold text reads the sentence alone, and its Verifier row,
+like the chat card's, reads the round alone ("round 2").
+
+Both bars of such a feature, the Overview card's and the thin line under its Runs list row, count the check as one
+more stretch. Each bar stays one stretch short of full until the check passes ("All 15 runs done · the Verifier is
+checking"), and reads "All 15 runs done · checked" once it has. A waiting, paused, stopped or failed check keeps the runs count,
+still short. The Runs list line is a progressbar a screen reader hears, with the same values as the Overview bar.
+The Verifier round's check row in the Runs list draws its run's stage block while it checks, and has no word: its
+shield pulses like a working dot, on that row, on the feature page's Verifier row and on the chat card's. Under
+reduced motion it does not pulse.
 
 Each fix run says why it is there, after its title on the feature page's runs table and the chat card's run list:
 "fix from the Verifier's round 3 · R-po-5" for a gap, "fix from the Verifier's round 3" in plain wording (the
-requirement id is left out) and "fix from the Verifier's round 3 · note 1" for a note's fix run, in both wordings. A
+criterion id is left out) and "fix from the Verifier's round 3 · note 1" for a note's fix run, in both wordings. A
 change run and a planned run have none. A table narrowed to a role uses the plain form, because its row word already
 lists the ids. In the Runs list the words are in the run row title's tooltip and read to a screen reader, not drawn. The
 cause is stored on the run when the Verifier adds it; a run added before that reads it from the stored checks.
@@ -984,7 +1017,7 @@ record was not kept reads "finished" with the grey shield. A feature started wit
 green shield.
 
 From Telegram or Discord, the gate message lists each gap. `/retry` answers every gap it lists with a fix run. `/approve`
-is refused: shipping with a gap needs a reason, so that and changing a requirement are answered on the feature card.
+is refused: shipping with a gap needs a reason, so that and changing a criterion are answered on the feature card.
 A feature started without a chat has no feature card, so both texts say to answer on its feature page in the Worca UI.
 
 ### The four places
@@ -996,10 +1029,10 @@ A feature started without a chat has no feature card, so both texts say to answe
   ready yet: while a listed round checks, waits or failed, the group row says it instead of `Ready to ship`, which is
   said once, on the group row. A Verifier run started now
   is titled `Verifier · Sign-up · round 2` wherever it shows alone. With the flag on, a feature started with it says
-  its one next step as text, with the row's own time and the project ("Your turn: mark 2 requirements · 19:50 ·
+  its one next step as text, with the row's own time and the project ("Your turn: mark 2 criteria · 19:50 ·
   worka-cc"), and sits in Needs you; a paused feature reads "Paused · Run 2 · Build"; while Worca works the row keeps
   today's line. The row has no button: only its ⌄ and ⋯, and the ⋯ lists no Answer. A planning run started with the
-  flag that waits at its Start, Requirements, Prototype or Split step before its feature exists says that step on its
+  flag that waits at its Start, Story criteria, Prototype or Split step before its feature exists says that step on its
   own row the same way ("Your turn: approve 4 runs · 19:50 · worka-cc"), from the step card's title, as text only.
   A re-planning feature waiting at its re-plan's Split says that Split card's own title on its row, its status head and
   its chat card ("Your turn: 2 objections are open", "Your turn: fix the split"), and a refused Split has no button in
@@ -1009,8 +1042,11 @@ A feature started without a chat has no feature card, so both texts say to answe
   read from the feature's own Verifier state: "Verifier" and its word, with the Verifier mark (a shield in the state's
   colour) where the run rows have their dot. It is never counted in the runs done, it is not drawn while the table is
   narrowed to a role, and the Runs list's check rows carry the same mark on no ground of their own.
-- **The run panel and the Expert run page**: what the run owns, what it starts from, and one Agents place. With the flag
-  off, the Agents tab and Overview stay as today. The facts add **Waits for** (left out when the run waits for nothing)
+- **The run panel and the Expert run page**: what the run owns and what it starts from. A run started with the flag has
+  its agents on the run page's Agents tab at every level: the Effort's roles first, then its sessions under "Sub-agents"
+  (Expert only); the tab's count shows at Expert only. Its Overview and the run panel show one line naming who works now
+  ("Review · fixing 1 finding · Correctness reviewer"), which links to the Agents tab, and nothing while no agent works
+  (a saved run never shows it). With the flag off, the Agents tab and Overview stay as today. The facts add **Waits for** (left out when the run waits for nothing)
   and **Needed by** (`nothing` when no run builds on it). These facts show on a started run's page only: a run that has
   not started has no run page, and its row opens the feature page, where the row's word names the runs it still waits
   for and pointing at the row puts a dashed bar on the runs that build on it. A stopped run's page names the stop and
@@ -1018,28 +1054,31 @@ A feature started without a chat has no feature card, so both texts say to answe
   answer controls. With the flag on, a feature no chat started gets no chat card: its waiting line reads "Ship card
   comes when all 5 runs are done, on this page.", Chat home's Answer on one of its runs, or on its Verifier's question,
   opens its feature page, and the run panel's Prototype stop links "Answer it on the feature page".
-- **The feature page**: Overview (the status card, then the runs), Requirements (each with its owner run or confirming
-  role, and its status) and Decisions with the Effort line, and Show order on its Overview tab. Its run rows are one line with the same short words as the card and the Runs list ("waiting for
+- **The feature page**: Overview (the status card, then the runs), Story criteria (each with its owner run or confirming
+  role, and its status) and Decisions, where the Effort row leads its group and the Story row follows it, and Show order on its Overview tab. Its run rows are one line with the same short words as the card and the Runs list ("waiting for
   you", "waits for run 8", "done"). The Overview's status card reads, top to bottom: the status head (dot, state word
   and detail, and the one main button of the feature's next step), then one bar, the "runs done" bar ("5 of 9 runs done",
   a progressbar named "Runs"; hidden with fewer than 2 runs and once the feature is ready, in review or merged). The
-  detail says the stage in words, "Run 6 of 9 · Build", so the card draws no Plan / Build / Review / Ready bar; then the label rows Goal, Effort and Requirements, with no line between Goal and
-  Effort; then "Where the work is"; then the Project row (and Labels when there are any), then the tiles: runs done ("3 of 5"), requirements built ("4 of 9"), cost (only once there is one) and time from the feature's start (to its ship time once shipped). Goal is the first sentence of the request that started the
+  detail says the stage in words, "Run 6 of 9 · Build", so the card draws no Plan / Build / Review / Ready bar; then the label rows Goal, Effort and Story criteria, with no line between Goal and
+  Effort; then "Where the work is"; then the Project row (and Labels when there are any), then the tiles: runs done ("3 of 5"), story criteria built ("4 of 9"), cost (only once there is one) and time from the feature's start (to its ship time once shipped). Goal is the first sentence of the request that started the
   feature, never the Planner's reason for the split; with no sentence the row is left out. The Effort row is the read-only Effort line with the
   feature's number of runs ("Balanced · 5 runs") and Worca's stored reason in its tooltip, and no cost, since the feature
-  holds no estimate. Requirements lists the roles that hold a requirement, plus the asking role (your profile's lead)
-  first, then the Requirements tab's order, two columns (one on a card 648px wide or narrower). Each role is one button: a dot, the role's
-  icon, its name, one badge and "{b} of {m}" built, as the requirements tile counts them. The name is a fixed column, so
+  holds no estimate. Story criteria lists the roles that hold a criterion, plus the asking role (your profile's lead)
+  first, then the Story criteria tab's order, two columns (one on a card 648px wide or narrower). Each role is one button: a dot, the role's
+  icon, its name, one badge and "{b} of {m}" built, as the criteria tile counts them. The name is a fixed column, so
   in each column the badges share one left edge (a longer name is cut with "…" and its button keeps the full name). In
-  two columns only the count after the badge may be cut with "…"; its tooltip reads "10 of 12 requirements built". The badge is the first that
-  fits: your mark (a confirmed requirement waits for your mark at Ship), asks (the asking role), building (a run that
-  builds one of its requirements goes, or is waiting for you), done (all built), shaping (no run of the feature has
-  started yet), supports. Its name reads "Design, building, 1 of 3 requirements built". Pressing a role narrows the
-  runs to the ones that build its requirements: the line "Design · 2 runs" with Show all takes Show order's place, the
-  Ship line is hidden, the open stops stay, and each run row reads that role's ids and one word ("R-ux-1, R-ux-2 · built",
-  "R-ux-3 · building"; plain wording "2 requirements · built"). A role with no run reads "Compliance · 0 runs" and no
+  two columns only the count after the badge may be cut with "…"; its tooltip reads "10 of 12 criteria built". The badge is the first that
+  fits: your mark (a confirmed criterion waits for your mark at Ship), asks (the asking role), building (a run that
+  builds one of its criteria goes, or is waiting for you), done (all built), shaping (no run of the feature has
+  started yet), supports. Its name reads "Design, building, 1 of 3 criteria built". Pressing a role narrows the
+  runs to the ones that build its criteria: the line "Design · 2 runs" with Show all takes Show order's place, the
+  Ship line is hidden, the open stops stay, and each run row reads that role's ids, then the row's own word as the whole
+  table shows it, none for a done run ("R-ux-1, R-ux-2", "R-ux-3 · Review · fixing 1 finding", "R-ux-3 · waiting for
+  you"; plain wording "2 criteria"). A role with no run reads "Compliance · 0 runs" and no
   table. Pressing it again, or Show all, brings the whole table back; the filter is not in the address and a return to
-  the page starts with none. "Where the work is" has three rows: the
+  the page starts with none. A press that narrows moves the focus to that line and scrolls the narrowed runs into view
+  when the line is out of view; nothing scrolls when it is already in view or when the filter clears, and with reduced
+  motion the page jumps instead of gliding. "Where the work is" has three rows: the
   feature's branch ("3 of 5 runs are in it", "All 5 runs are in it", or, before any run finished, the branch the feature
   started from with "Nothing is in it yet"), the Pull request ("Opens at Ship", "Opens after your 2 marks", "#12 is open"
   or "#12 to #14 are open", each number a link to its PR; after Ship with no open PR the row stays with no state words),
@@ -1049,14 +1088,14 @@ A feature started without a chat has no feature card, so both texts say to answe
   View PR ▾ offered (open, Copy PR link, Watch, Fix conflicts, Watch PRs, Copy PR links) is in the page bar's ⋯ menu.
   An open stop shows its own head and primary, and the page offers no Re-plan beside
   it; the Verifier's stop is asked here too.
-  Its tabs read Overview, Requirements, Decisions, Cost, Log, at every UI level, directly under the title. The status
+  Its tabs read Overview, Story criteria, Decisions, Cost, Log, at every UI level, directly under the title. The status
   card is the first thing in Overview, with the open stops, Show order, the runs and the Ship line under it;
   `#feature/…/runs` and the old `#feature/…/overview` address open Overview too. The Ship card sits at the top of
-  Requirements, above the requirement folds, with the feature's actions under them. The status head says the feature's
+  Story criteria, above the criterion folds, with the feature's actions under them. The status head says the feature's
   one next step, the same words the Runs list row and the chat card read: the state word ("Needs you", or "Ready to
-  ship" when nothing is left), the step as its detail ("Mark 2 requirements", "Run 3 stopped") and one main button.
-  While a mark is open (the feature is ready to ship and a confirmed requirement still waits for its mark or a reason),
-  the status head's main is **Mark {n} requirements**: it opens Requirements, scrolls to the Ship card and focuses the
+  ship" when nothing is left), the step as its detail ("Mark 2 criteria", "Run 3 stopped") and one main button.
+  While a mark is open (the feature is ready to ship and a confirmed criterion still waits for its mark or a reason),
+  the status head's main is **Mark {n} criteria**: it opens Story criteria, scrolls to the Ship card and focuses the
   first open mark. A question stop's main opens its line and focuses that stop's own main, so nothing is answered from
   the head; a stopped or held run's main posts its Resume or Start. While any stop is open below the head, the head
   shows no button and that stop's main is the page's one primary; while Worca works or the feature is paused it shows
@@ -1065,12 +1104,64 @@ A feature started without a chat has no feature card, so both texts say to answe
   "Stopped · The re-plan stopped" when that run ends without asking it (it failed or stopped, or its start was
   canceled); after Cancel the
   rest they read "Canceled · The rest was canceled"; a re-planned feature reads "Re-planned · The rest was re-planned".
-  None of them names the stopped run or offers its Resume. The page bar draws no primary and no Answer. Log holds the per-run "Open logs" rows (Expert only) and then the step log, the lines the card's log
-  shows ("No steps yet." before the first). The Cost tab lists each run with its cost: Planning, each numbered run,
+  None of them names the stopped run or offers its Resume. The page bar draws no primary and no Answer. Log holds what happened while the feature was built (see
+  "The Log tab" below). The Cost tab lists each run with its cost: Planning, each numbered run,
   each Verifier round, and one "Earlier tries and fix runs" row when those cost anything, then the Total, the same
   number as the group row. Verifier rounds count once each in the feature's cost, re-planned rounds included. A round
   that reads "· failed" or "· stopped" is one whose Verifier run failed or was stopped and was run again under the
   same round number.
+
+For a feature started with the `shaperSmallRuns` flag, every new line of that log also keeps a record: whether the entry is a
+decision or an event, who answered (you, Worca or Away mode) and when. Lines written before the record, and features
+started without the flag, keep only their words. The record adds two lines to a run's audit timeline on its History page:
+"Run 8: stopped to ask" when a run stops on a question (once per question), and "Chat: Ship card · not now" (or the
+Route, Changes or Criterion change card) when you answer Not now on a feature's card in the chat. The step log does
+not show either line.
+
+The feature page's Decisions tab draws that record. It opens with "Every choice made while this feature was built.
+Nothing here needs you." While decisions wait, a link follows ("1 decision is waiting for you", "2 decisions are waiting
+for you"): it counts the feature's open run stops (a failed run is a Resume, not a decision), plus one for an open
+Verifier or re-plan question and one for an open Ship mark, and it opens the first of them. Two groups follow, each
+with its count: "Decided for you by Worca" (the answers Away mode gave included, its title says so), then "Decided by
+you"; a group with no rows is not drawn. Each row is one plain sentence ("Kept the 30-second timeout", "The plan was
+approved after 2 rounds of changes"), then its run ("Run 2 · Email service and queue", or "the whole feature"), then
+Show when it has detail; its title says who decided and when. A stop's sentence keeps the criterion's words as they
+were when you answered. Rows sit in time order, oldest first, after the Effort row and the Story row. Plans approved
+without changes draw no rows: one closed fold ("2 plans approved without changes") holds them, after both groups.
+Events stay off the tab: dev moved, stopped to ask, the Prototype step's own lines and the copied Effort. A Prototype
+answer, a Not now, a workflow proposal answer and a recovery answer are rows. Each answer picked when the criteria
+were agreed is its own row on the whole feature, "{question}: {answer}" ("Who can merge on red? Release managers
+only"), with the other answers under its Show; a pick saved before this row existed draws none. When the picks are long,
+each row keeps its question and answer, shortened with "…", and the other answers under Show may be left out. Every try of a run counts, so a
+restarted run keeps the decisions of its earlier tries. A Verifier note's answer reads "Verifier note {i}: accepted"
+(or "fix run to add", "fix run added", "follow-up"), the Ship card's own word, from its stored line, old lines included.
+Lines written before the record go to "Decided by you" with no who or time, except an old Away mode line, which goes to
+Worca's group.
+An older feature's Verifier answers and Clarify answers are rows too, read from their saved line and from the feature's
+Clarify answers.
+An agent's answered questions are a row on its run ("Run 3 · Retry logic"), with its own answers under Show; the first
+Clarify's row stays on the whole feature.
+Readers of the Shaper's own saved lines accept both words, the old "requirement" and the new "criterion" or "criteria", so
+a line saved before the rename is read as before. A saved Verifier line in the old words ("1 changed requirement") shows
+in the new words ("1 changed criterion") on the Decisions tab of a feature started with the flag, while the flag is on;
+nothing saved changes. The Prototype step's saved skip line "Prototype skipped · no screen requirements" shows the same
+way, as "Prototype skipped · no criteria with a screen", on that feature's Log tab and chat card. A fix run's or change
+run's goal, which Worca wrote in the old words, shows under Show in the new words ("the criterion holds in its own run",
+"meets the changed criterion") on that feature's chat card and Decisions tab while the flag is on; the saved goal and the
+run's prompt do not change.
+
+The Log tab draws the events of that record, never a decision. It opens with "What happened while this feature was
+built, the newest first. Nothing here needs you.", then the same waiting link as the Decisions tab. One list follows,
+newest first: each row is a time, then one plain sentence. Its rows are the base merges ("The project changed
+meanwhile; run 3 starts from the newest version", or "… has conflicts with it in 2 files"), each "Run 8 stopped to ask
+you", the Prototype builds ("Design built the prototype · 3 screens · $0.42", the cost the app recorded) and Worca's
+skips, one "Run N started" and one "Run N finished" per run ("· 4 criteria built" only when that run's code review
+recorded a check), each later round of changes, one receipt per Verifier check, and, while the rest is planned again,
+"The rest is being planned again (runs 4–6)" first. A row shows a time only when one is stored; rows without one follow
+the timed rows. The list shows the newest 20 rows, then a "Show all 25" button that shows the rest and moves the focus
+to the 21st row. "Nothing yet." stands in for an empty list. In plain wording runs are named by their title and no
+criterion id is shown. For technical wording at Expert, a closed "Run logs · 3 runs" fold follows the list, with an
+"Open logs" link for each run that has one; the page has no separate list of runs.
 
 ### The run words
 
@@ -1078,10 +1169,10 @@ With the flag on, each run of a marked feature reads one word and one mark, the 
 
 | Word | Mark | When |
 |---|---|---|
-| `done` | green dot | The run finished. |
-| `planning`, `reviewing plan`, `writing tests`, `building`, `reviewing` | peach, pulsing | The run is going: the step it is on. |
+| `done` | green dot | The run finished. In a run list (the Runs list, the feature page's Runs tab and the Chat card) a done row shows only its mark and its title, with no word; its name and tooltip read `Retry logic, done`. |
+| `Plan · writing the plan`, `Build · writing tests`, `Review · fixing 1 finding`, `Review` | peach, pulsing | The run is going: its stage, then what it does there. |
 | `waiting for you` | amber "?" | The run is at a stop or asks you something. |
-| `after run 3` | dashed ring | You answered its stop; the answer waits for its turn. |
+| `Answered · continues after run 3` | dashed ring | You answered its stop; the answer waits for its turn. Plain wording names the run by its title (`Answered · continues after Retry logic`); with no run to wait for it reads `Answered · next` or `Answered`. |
 | `not resumed: the cost limit is reached` | dev's dot | Its resume was held for its turn and refused there; the text names why (`not resumed: ` and the cause). |
 | `failed` | red "!" | The run failed. |
 | `waits for run 2, 6` | grey ring | It has not started; it builds on runs that are not done. |
@@ -1089,12 +1180,29 @@ With the flag on, each run of a marked feature reads one word and one mark, the 
 | no word | grey ring | It has not started, builds on nothing unfinished, and it is not its turn. |
 | `cannot start · waits for run 3 (was canceled)` | grey ring | It can never start: a run it builds on can never finish; the list is the one other rows name, plus that run with its cause. |
 
+A working run reads its stage (the stage bar's word), then what it does: `Plan · reviewing the plan, round 2`,
+`Build · writing tests`, or `Review · fixing 1 finding` when code review sent work back. A step that adds nothing to its
+stage shows the stage alone (`Build`, `Review`). A row with a stage bar beside it (the Runs list's member rows) shows
+only the detail (`fixing 1 finding`), or no word, since the bar already names the stage; its title keeps the whole line.
+The Runs list's feature row names the run too: `Run 9 · Review · fixing 1 finding`, or in plain wording the run's title
+in place of its number (`Retry logic · Review · fixing 1 finding`). The run page head reads `Review` with the step
+`fixing 1 finding`, and its Refine line keeps the fuller `Fixing 1 finding from Correctness`, from the same count.
+Each of these lines stays one line: when it does not fit, the detail is cut first, with an ellipsis; the stage and the
+run number are never cut, and a plain title shrinks only after the detail.
+
 A waiting run names only the unfinished runs nothing else in its list leads to: run 7 builds on runs 2 to 6, but 6
 builds on 3, 4 and 5, so it reads `waits for run 2, 6`. A named run at a stop says so inside the word
 (`waits for run 2 (needs you), 6`), and a named run that failed adds `(failed)` (`waits for run 5 (failed)`).
 `next` comes only from the server's turn: an answer or a resume held for its turn first, lowest run number first (the order held answers are delivered in),
 then a change run, then the lowest free run.
 A free run without the turn shows no word.
+
+A held answer reads `Answered · continues after run 3` on every surface, and the Runs list's feature row names both
+runs: `Run 9 · Answered · continues after run 8`, or in plain wording `Retry logic · Answered · continues after Auth setup`.
+Its run page and the run side panel show one receipt line in place of the question, a full sentence such as
+`Kept the 30-second timeout · R-ux-4` or `Started another review cycle`, with no frame around it and no buttons.
+The held run's stage bar stands still on the stage it stopped in, where it continues, with no pulse.
+A refused answer reopens the stop as before.
 
 The Chat card's run rows, the feature page's Runs tab, the Runs list's member rows and the run page head draw these
 marks (`markDot` in `ui/public/status-dot.mjs`).
@@ -1116,13 +1224,14 @@ holds up nothing has no `holds up` part (`Run 9 · gate`).
 "holds up" names the runs that are not done or canceled and build on that run, directly or through others: they cannot
 finish while it is open.
 
-The feature page shows the same list, first on its Runs tab; its other tabs show none.
+The feature page shows the same list, first on its Overview tab (the Runs tab of a feature without the mark); its other
+tabs show none.
 
 Every stop line is closed when it first shows, so the list shows no step card. You answer a stop by opening its line:
 that mounts one step card, the same one the run page shows, for that run only. Opening another line closes the first,
 and closing the open line removes its card. A paused run is not a stop, so it gets no line. A failed line has its own
 Resume, which restarts that run only; the card's footer and ⋯ then show no second Resume. An answer held for its turn
-(`after run 3`) is not a line. Pause on that run drops the held answer, as before, and after Resume you answer the stop
+(`Answered · continues after run 3`) is not a line. Pause on that run drops the held answer, as before, and after Resume you answer the stop
 again. The bar's Answer is not shown while lines are listed: you open a line to answer it. With the flag off the card
 shows one open step, as before.
 
@@ -1143,7 +1252,7 @@ the main button cannot answer yet, it stays focusable and gives its reason as it
 never as a visible line. Each button sends the stop's own answer, the same as before.
 
 The wording follows your lead: a plain lead (Product, UX, Compliance) reads the run's own title, with no run number and
-no requirement id; no lead, or any other lead, reads the technical form. With the flag off, a stop shows its question as
+no criterion id; no lead, or any other lead, reads the technical form. With the flag off, a stop shows its question as
 before. A stop listed below has its anatomy; the other stops still show their question.
 
 Under the title, a question stop keeps the body it showed before: its question line, its findings or the outline note,
@@ -1153,7 +1262,7 @@ mode and `--yes` give are unchanged: a proposed change still answers Keep it.
 Two kinds of stop are not questions, and each keeps its place. A held run's stop sits in the feature controls, where its
 Start now was; a held stop has no other button. A stopped run's stop sits in the feature controls' footer, where Resume
 and Re-plan the rest were; for a failed run it sits on that run's failed line in the stop list instead, and the footer
-then drops both buttons (Re-plan the rest stays in ⋯). On the feature page the stop draws on the Requirements tab,
+then drops both buttons (Re-plan the rest stays in ⋯). On the feature page the stop draws on the Story criteria tab,
 and the page bar drops its Resume there when that Resume acts on the stopped run. The Runs tab keeps the bar's plain
 Resume for a stopped run that has no failed line. A paused run is not a stop. A failed run's title also reads
 "stopped", while its line keeps "Run 5 failed". The Then of a proposed change follows the first proposal, as the fold
@@ -1167,7 +1276,7 @@ feature's card in Chat, else the feature page) and no buttons. A run that asks k
 The Verifier's two stops have the anatomy too. When a round finds gaps, the gap question keeps one question per gap,
 and its one main button follows your picks and names them: "Add 1 fix run, ship 1 gap, then check again". The parts
 keep the order fix, ship, change. Until every pick has its text, the main button is off, with the reason of the first
-gap that lacks it: "Why it can ship as is first" for a ship with no reason, "The requirement as it should read first"
+gap that lacks it: "Why it can ship as is first" for a ship with no reason, "The criterion as it should read first"
 for a change with no text. When the Verifier itself stopped, its stop sits in the feature controls, where Resume was,
 and the card's line reads "The Verifier stopped". The answers sent are the same as before.
 
@@ -1177,16 +1286,16 @@ and the card's line reads "The Verifier stopped". The answers sent are the same 
 | | plain | Your turn: the plan of Secrets and the CI send check failed 2 of 5 checks | Re-plan it for the 2 failed checks | Build the plan as it is | the Planner rewrites the plan, then the run builds. |
 | The plan check could not run | technical | Your turn: run 3's plan check could not run | Re-plan run 3 | Build run 3's plan as it is | the Planner rewrites the plan, then the run builds. |
 | | plain | Your turn: the plan check of Secrets and the CI send check could not run | Re-plan it | Build the plan as it is | the Planner rewrites the plan, then the run builds. |
-| A requirement would have to change, with a new text | technical | Your turn: change R-arch-2? | Change R-arch-2 and re-plan run 5 | Keep R-arch-2 as agreed | R-arch-2 changes now; run 5 plans from the new text. No undo. |
-| | plain | Your turn: change the requirement? | Change it and re-plan | Keep it as agreed | the requirement changes now; this run plans from the new text. No undo. |
+| A criterion would have to change, with a new text | technical | Your turn: change R-arch-2? | Change R-arch-2 and re-plan run 5 | Keep R-arch-2 as agreed | R-arch-2 changes now; run 5 plans from the new text. No undo. |
+| | plain | Your turn: change the criterion? | Change it and re-plan | Keep it as agreed | the criterion changes now; this run plans from the new text. No undo. |
 | … the run that owns it has not started, or waits | technical | (as above) | (as above) | (as above) | R-arch-2 changes now; run 7 plans from the new text. No undo. |
-| | plain | (as above) | (as above) | (as above) | the requirement changes now; the run that owns it plans from the new text. No undo. |
+| | plain | (as above) | (as above) | (as above) | the criterion changes now; the run that owns it plans from the new text. No undo. |
 | … the run that owns it is running | technical | (as above) | (as above) | (as above) | R-arch-2 changes now; run 7 stops and re-plans. No undo. |
-| | plain | (as above) | (as above) | (as above) | the requirement changes now; the run that owns it stops and re-plans. No undo. |
+| | plain | (as above) | (as above) | (as above) | the criterion changes now; the run that owns it stops and re-plans. No undo. |
 | … the run that owns it is finished | technical | (as above) | (as above) | (as above) | R-arch-2 changes now; run 11 is added. No undo. |
-| | plain | (as above) | (as above) | (as above) | the requirement changes now; one run is added. No undo. |
-| A requirement would have to change, with no new text | technical | Your turn: keep R-arch-2 or stop run 5 | Keep R-arch-2 and build run 5 | Stop run 5 so R-arch-2 can change | run 5 builds the plan as written. |
-| | plain | Your turn: keep the requirement or stop this run | Keep it and build | Stop this run so it can change | the run builds the plan as written. |
+| | plain | (as above) | (as above) | (as above) | the criterion changes now; one run is added. No undo. |
+| A criterion would have to change, with no new text | technical | Your turn: keep R-arch-2 or stop run 5 | Keep R-arch-2 and build run 5 | Stop run 5 so R-arch-2 can change | run 5 builds the plan as written. |
+| | plain | Your turn: keep the criterion or stop this run | Keep it and build | Stop this run so it can change | the run builds the plan as written. |
 | The outline would have to change | technical | Your turn: the outline does not fit run 2 | Build run 2 as outlined | Stop run 2 | the plan is built as written. |
 | | plain | Your turn: the outline does not fit Secrets and the CI send check | Build it as outlined | Stop this run | the plan is built as written. |
 | A role objects after the fix cycles | technical | Your turn: Security objects in run 8 | Run one more fix cycle for Security | Accept run 8 with 1 finding open | fixers and reviewers run once more. It can be paused. |
@@ -1201,14 +1310,14 @@ and the card's line reads "The Verifier stopped". The answers sent are the same 
 | | plain | Your turn: Secrets and the CI send check stopped | Resume the run | Re-plan the rest | the run goes on and takes in finished work first. |
 | The Verifier found gaps, a fix run each | both | Your turn: answer 2 gaps | Add 2 fix runs, then check again | (none) | the fix runs start without asking; the Verifier checks again. |
 | … one gap ships with a reason | both | Your turn: answer 1 gap | Ship with 1 gap | (none) | the gap is listed at Ship with your reason. Nothing starts. |
-| … one requirement changes | technical | Your turn: answer 1 gap | Change R-po-2, then check again | (none) | a change run builds the new text; the Verifier checks again. |
+| … one criterion changes | technical | Your turn: answer 1 gap | Change R-po-2, then check again | (none) | a change run builds the new text; the Verifier checks again. |
 | | plain | Your turn: answer 1 gap | Change it, then check again | (none) | a change run builds the new text; the Verifier checks again. |
 | … one fix and one ship | both | Your turn: answer 2 gaps | Add 1 fix run, ship 1 gap, then check again | (none) | the fix run starts without asking; the Verifier checks again. The gap is listed at Ship with your reason. |
-| … a ship with no reason, or a change with no text | both | (as above) | off: Why it can ship as is first, or The requirement as it should read first | (none) | (none while off) |
+| … a ship with no reason, or a change with no text | both | (as above) | off: Why it can ship as is first, or The criterion as it should read first | (none) | (none while off) |
 | The Verifier stopped | both | Your turn: the Verifier stopped | Run the Verifier check again | (none) | a fresh check starts. |
-| Ship: marks open | both | Your turn: mark {n} requirements | off: Create PR, Blocked: {n} to mark, {k} notes to answer | (none) | (none while off) |
+| Ship: marks open | both | Your turn: mark {n} criteria | off: Create PR, Blocked: {n} to mark, {k} notes to answer | (none) | (none while off) |
 | Ship: notes open | both | Your turn: answer {k} notes | off: Create PR, Blocked: {k} notes to answer | (none) | (none while off) |
-| Ship: a fix run chosen | both | Your turn: add 1 fix run | Add 1 fix run, then check again | (none) | the fix run starts; the Verifier checks again. |
+| Ship: a fix run chosen | both | Your turn: add 1 fix run | Add 1 fix run, then check again | (none) | 1 fix run starts and the Verifier checks again. |
 | Ship: ready, one PR | both | Your turn: create the PR | Create PR | (none) | the branch is pushed and one PR opens. No agents run. |
 | Ship: ready, N PRs | both | Your turn: create {N} PRs | Create {N} PRs | (none) | the branches are pushed and {N} stacked PRs open. No agents run. |
 
@@ -1217,19 +1326,21 @@ again."
 
 Ship rows: the Ship step has its words in the shared description too (the Ship rows of the table above, the same in
 both wordings), and the Ship card draws them (title, Create PR and its Then line). The status head and the chat card's
-state line name the summarised main: **Mark {n} requirements** opens Requirements and focuses the first open mark,
+state line name the summarised main: **Mark {n} criteria** opens Story criteria and focuses the first open mark,
 **Answer {k} notes** focuses the first unanswered note (a Fix now note waiting for its run is not one), and with
 nothing left Create N PRs opens the Create PR dialog under the word "Ready to ship".
 
 Ship: a fix run chosen, with several: "Your turn: add {a} fix runs", the main "Add {a} fix runs, then check again" and
-"the fix runs start; the Verifier checks again.". While a requirement or a note is still open, the main keeps that label,
+"{a} fix runs start and the Verifier checks again.". The Then line names the notes on Follow up later too: "1 fix run
+starts and the Verifier checks again; 2 notes go into the pull request.", and on Create, "… No agents run. 2 follow-ups
+are listed in it." (only when there is one). While a criterion or a note is still open, the main keeps that label,
 off with the open reason, and has no Then line. The status head and the chat card's state line name it under "Needs
 you" and post the same add.
 
-The four feature steps of a run started with the flag (Start, Requirements, Prototype and Split) have the same anatomy.
+The four feature steps of a run started with the flag (Start, Story criteria, Prototype and Split) have the same anatomy.
 Each card keeps its own content (the Effort line and its Estimate row, the role folds, the prototype and its remark
 field, the runs and their checks) and takes its title and action row from the shared description. Only the remark row
-has two wordings; the other rows read the same for every lead. While a requirement check fails, Agree is the other
+has two wordings; the other rows read the same for every lead. While a criterion check fails, Agree is the other
 button, off: it gives its reason as its tooltip and `aria-description`, and the Then line stays, because the main button
 (Ask for changes) is on. The Then line goes only while the main button is off. On a card that can no longer be revised,
 Agree is the off main button, with no other button and no Then line. The Split re-reads its row on every edit, so a
@@ -1238,20 +1349,20 @@ their two answers.
 
 The card's menu (⋯) closes the action row. On the Split it holds Fix all (while a check fails and the card can be
 revised), Don't split (plan it as one) and Stop. On the Prototype it holds Stop only: Skip, Build and Keep are the other
-button. The failed prototype has no menu; its way to stop is the feature's Stop in the page bar. Start and Requirements
+button. The failed prototype has no menu; its way to stop is the feature's Stop in the page bar. Start and Story criteria
 have no menu.
 
 | Step | Wording | Title | Main | Other | Then |
 |---|---|---|---|---|---|
-| Start | both | Your turn: pick the effort | Start requirements | (none) | the roles write the requirements. |
-| Requirements | both | Your turn: agree 16 requirements | Agree 16 requirements | Ask for changes | the prototype is offered. A requirement can still change later. (with no screen requirement, or Design off: the runs are proposed. A requirement can still change later.) |
-| Requirements, a check fails | both | Your turn: fix 1 requirement | Ask for changes to 1 requirement | Agree 16 requirements, off, with the app's reason | the roles write another round. |
+| Start | both | Your turn: pick the effort | Start shaping | (none) | the roles write the criteria. |
+| Story criteria | both | Your turn: agree 16 criteria | Agree 16 criteria | Ask for changes | the prototype is offered. A criterion can still change later. (with no criterion with a screen, or Design off: the runs are proposed. A criterion can still change later.) |
+| Story criteria, a check fails | both | Your turn: fix 1 criterion | Ask for changes to 1 criterion | Agree 16 criteria, off, with the app's reason | the roles write another round. |
 | Prototype offered | both | Your turn: prototype the screens first? | Build the prototype | Skip the prototype | Design's agents build the screens; you confirm before the split. |
 | Prototype offered, Lean | both | Your turn: skip the prototype? | Skip the prototype | Build the prototype | the split follows now. Cannot be undone. |
 | Prototype did not build | both | Your turn: the prototype did not build | Build the prototype again | Skip the prototype | Design starts a fresh build. |
 | Prototype built | both | Your turn: confirm the prototype | Confirm the prototype of 3 screens | (none; Send remark stays above the row) | this version becomes the reference; the split follows. No undo. |
-| A remark changes a requirement | technical | Your turn: change R-ux-2? | Change R-ux-2 and rebuild its screens | Keep R-ux-2 as it is | the requirement is rewritten and Design rebuilds its screens. |
-| | plain | Your turn: change the requirement? | Change it and rebuild its screens | Keep it as it is | the requirement is rewritten and Design rebuilds its screens. |
+| A remark changes a criterion | technical | Your turn: change R-ux-2? | Change R-ux-2 and rebuild its screens | Keep R-ux-2 as it is | the criterion is rewritten and Design rebuilds its screens. |
+| | plain | Your turn: change the criterion? | Change it and rebuild its screens | Keep it as it is | the criterion is rewritten and Design rebuilds its screens. |
 | Split | both | Your turn: approve 4 runs | Start 4 runs, one after another | Ask for changes | run 1 starts now, the rest follow. Pause and Stop stay. |
 | Split, objections open | both | Your turn: 2 objections are open | Start 4 runs and keep the split | Ask for changes | run 1 starts now. Recorded as 2 objections kept. |
 | Split, a rule nobody can waive fails | both | Your turn: fix the split | (none) | Ask for changes | (none) |
@@ -1286,7 +1397,7 @@ shows the same text on its row, lower-cased: `not resumed: the cost limit is rea
 
 ### Show order
 
-With the flag on, the feature page's Runs tab of a marked feature offers a `Show order` button above the run rows when
+With the flag on, the Overview tab of a marked feature (its Runs tab, renamed) offers a `Show order` button above the run rows when
 the feature has 5 runs or more and their links branch or join: some run builds on two or more runs, or two or more runs
 build on one. A plain chain, separate chains or runs without links get no button: each row's own `waits for run N`
 already says it. The button is closed each time the page opens, on another feature and when you come back from another
@@ -1304,7 +1415,11 @@ dot, not the hollow ring of a run not started. A run the Verifier adds (a fix ru
 before it and stands right of it; a change run or an extra run added from the chat card or a run's stop builds on
 nothing yet, has no link drawn into it, and still stands right of the last run before it, never in the first column. A
 follow-up starts from the feature base and keeps its place. Nothing moves
-but the existing pulse of a working run. The drawing is hidden from screen readers: the rows say the same in words.
+but the existing pulse of a working run. The drawing fits its card's width at any size, so every run is visible at
+once with no sideways scroll: the columns move closer together on a narrow card (never further apart than on a wide
+one), and the rule above about links holds while columns stand 28px apart or more. When numbers would touch, only every
+2nd, 5th or 10th (and so on) is drawn; the first, last and current run always keep their number. Each point names its run
+and state, the word its row shows, in its tooltip and for a screen reader, which reads the drawing as the group "Run order".
 The drawing is never on the Chat card or the Runs sidebar.
 
 ### Off
@@ -1332,7 +1447,9 @@ stops, the stacked-only Ship and the marks that block it. It loses what the flag
 - a requirement owned by no run and confirmed by no person does not block Ship, and a re-plan pressed with the flag off
   carries no requirements;
 - the Runs list group row, what a run owns and starts from, a stopped run's head and link, and the feature page's
-  Requirements tab, Care line, one-line rows and head button go back to the classic ones.
+  Requirements tab, Care line, one-line rows and head button go back to the classic ones;
+- the words go back to "Requirements" and "Start requirements" (the tab, the step, its counts and the first step's
+  button); lines saved while it was on keep their words.
 
 **Every feature, flag off.** A run started with the flag off gets no marker, except one that re-plans a marked feature.
 Existing features continue by the linear chain (each run after the one before it), no figures are recorded, figures

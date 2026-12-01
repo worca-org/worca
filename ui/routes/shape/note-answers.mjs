@@ -20,11 +20,11 @@ export function register(app) {
       if (!view.ship.smallRuns) return res.status(409).json({ code: 'NOT_SMALL_RUNS', error: 'this feature has no confirmed requirements' });
       if (view.ship.mode) return res.status(409).json({ error: 'the feature already shipped' });
       if (featureShipping(id)) return res.status(409).json({ error: 'this feature is already shipping' });
-      const { checkAt, note, answer } = req.body || {};
+      const { checkAt, note, answer, onlyIfUnanswered } = req.body || {};
       const named = (v) => typeof v === 'string' && v.trim() !== '';
       if (!named(checkAt) || !named(note)) return res.status(400).json({ code: 'ANSWER_INVALID', error: ANSWER_TEXT.invalid });
       if (!isNoteAnswer(answer)) return res.status(400).json({ code: 'UNKNOWN_ANSWER', error: ANSWER_TEXT.unknown });
-      const r = answerFinding(id, { checkAt, note, answer, by: actorOf(req) });
+      const r = answerFinding(id, { checkAt, note, answer, onlyIfUnanswered: onlyIfUnanswered === true, by: actorOf(req) });
       if (!r.ok) return res.status(r.status).json(r.code ? { code: r.code, error: r.error } : { error: r.error });
       if (r.fresh) {
         broadcastFeature(id);

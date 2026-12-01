@@ -55,7 +55,7 @@ test('numeralParts: digit runs are numbers (with , and . inside), the rest units
 
 test('progressNums: a live run gives Time and Cost, ticking; no file count', async () => {
   const { progressNums } = await load();
-  assert.deepEqual(progressNums({ activeMs: 3493000, agentMs: 3493000, cost: 40.38, costNote: '', changes: null, ticking: true }, FMT), [
+  assert.deepEqual(progressNums({ activeMs: 3493000, cost: 40.38, costNote: '', changes: null, ticking: true }, FMT), [
     { id: 'time', label: 'Time', text: '58m 13s', title: '', href: '', tick: true },
     { id: 'cost', label: 'Cost', text: '$40.38', title: '', href: '', tick: false },
   ]);
@@ -79,14 +79,15 @@ test('progressNums: an unknown figure is left out; 0 and a NaN time read "0s"', 
   assert.equal(progressNums({ activeMs: NaN }, FMT)[0].text, '0s');
 });
 
-test('progressNums: agent time is the Time numeral\'s title, only when it reads differently; a cost note joins the label', async () => {
+test('progressNums: no agent time, even when the summed time is larger; a cost note joins the label', async () => {
   const { progressNums } = await load();
-  const [time, cost] = progressNums({ activeMs: 3493000, agentMs: 7200000, cost: 3, costNote: 'incl. $1.20 Away mode' }, FMT);
-  assert.equal(time.title, 'Agent time 2h 0m: total time of all agents, parallel work added up');
+  const nums = progressNums({ activeMs: 3493000, agentMs: 7200000, cost: 3, costNote: 'incl. $1.20 Away mode' }, FMT);
+  assert.deepEqual(nums.map((n) => n.id), ['time', 'cost'], 'no numeral of its own');
+  const [time, cost] = nums;
+  assert.equal(time.text, '58m 13s');
+  assert.equal(time.title, '', 'no tooltip');
   assert.equal(cost.label, 'Cost · incl. $1.20 Away mode');
   assert.equal(cost.title, '');
-  assert.equal(progressNums({ activeMs: 3493000, agentMs: 3493400 }, FMT)[0].title, '', 'the same on screen: no title');
-  assert.equal(progressNums({ activeMs: 3493000, agentMs: null }, FMT)[0].title, '');
 });
 
 test('setNumeral: numbers and units as spans; the same text keeps the same nodes', async () => {
@@ -196,8 +197,8 @@ test('paintRovNums: a new numeral rebuilds the list; Changes is a link that keep
   assert.equal(dd.querySelector(':scope > a.rov-num-link'), a, 'the link stays');
   assert.deepEqual([...dd.children], [a], 'the value is painted into the link, never the dd');
   assert.equal(a.textContent, '24files');
-  paintRovNums(card, progressNums({ activeMs: 3493000, agentMs: 7200000 }, FMT));
-  assert.equal(dl.querySelector('[data-num="time"]').title, 'Agent time 2h 0m: total time of all agents, parallel work added up');
+  paintRovNums(card, [{ id: 'time', label: 'Time', text: '58m 13s', title: 'A note', href: '', tick: false }]);
+  assert.equal(dl.querySelector('[data-num="time"]').title, 'A note', 'a numeral\'s title is its tooltip');
   paintRovNums(card, []);
   assert.equal(dl.hidden, true);
 });
@@ -207,11 +208,12 @@ test('paintRovNums: a changed title or href alone repaints the numeral; an href 
   const card = leadCard(newDoc());
   const dl = card.querySelector('.rov-nums');
   const time = () => dl.querySelector('[data-num="time"]');
-  paintRovNums(card, progressNums({ activeMs: 3493000, agentMs: 3493000 }, FMT));
+  const timed = (title) => [{ id: 'time', label: 'Time', text: '58m 13s', title: title, href: '', tick: false }];
+  paintRovNums(card, timed(''));
   assert.equal(time().hasAttribute('title'), false);
-  paintRovNums(card, progressNums({ activeMs: 3493000, agentMs: 7200000 }, FMT));
-  assert.equal(time().title, 'Agent time 2h 0m: total time of all agents, parallel work added up', 'a new title shows');
-  paintRovNums(card, progressNums({ activeMs: 3493000, agentMs: 3493000 }, FMT));
+  paintRovNums(card, timed('A note'));
+  assert.equal(time().title, 'A note', 'a new title shows');
+  paintRovNums(card, timed(''));
   assert.equal(time().hasAttribute('title'), false, 'and goes');
   const link = () => dl.querySelector('[data-num="changes"] a.rov-num-link');
   paintRovNums(card, progressNums({ changes: { files: 2, href: '#history/p/a/details/diff' } }, FMT));

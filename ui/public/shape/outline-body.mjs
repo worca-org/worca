@@ -15,7 +15,7 @@ import { toggleMenu } from '../workflows/menu.mjs';
 import { icon } from '../icons.mjs';
 import { makeSwitch } from '../switch.mjs';
 import { flagOn } from '../flags.mjs';
-import { careWord } from './effort-word.mjs';
+import { careWord, criteriaOn } from './effort-word.mjs';
 import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
 import { splitStepStop } from '../../../src/shared/shape/step-stops.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
@@ -35,7 +35,12 @@ export const approveRunsLabel = (n) => (n < 2 ? 'Plan it as one' : `Approve ${n}
 const runWord = (t) => String(t || '').split(/("[^"]*")/).map((part, i) => (i % 2 ? part   // a quoted title stays as written
   : part.replace(/Don't slice/g, 'Don\'t split').replace(/no slicing/g, 'no split')
     .replace(/\b([Ss])lice(s?)\b/g, (_, s, pl) => `${s === 'S' ? 'R' : 'r'}un${pl}`))).join('');
-const runWorded = (c) => ({ ...c, items: c.items.map((it) => ({ ...it, label: runWord(it.label), detail: runWord(it.detail) })) });
+/** Slice 12 (H9): with `criteria` (a marked Split with the live flag) the drawn rows name criteria; quoted titles stay. */
+const criteriaWord = (t) => String(t || '').split(/("[^"]*")/).map((part, i) => (i % 2 ? part
+  : part.replace(/\b([Rr])equirements\b/g, (_, r) => (r === 'R' ? 'Criteria' : 'criteria'))
+    .replace(/\b([Rr])equirement\b/g, (_, r) => (r === 'R' ? 'Criterion' : 'criterion')))).join('');
+const runWorded = (c, criteria = false) => ({ ...c, items: c.items.map((it) => ({ ...it,
+  label: criteria ? criteriaWord(runWord(it.label)) : runWord(it.label), detail: criteria ? criteriaWord(runWord(it.detail)) : runWord(it.detail) })) });
 
 export function renderOutlineBody(panel, pq, deps) {
   // Small runs B4: the marked run's Split step; the unmarked body below is unchanged.
@@ -399,13 +404,13 @@ function renderSplitBody(panel, pq, deps) {
   /** The failing rows first: one per (rule, id) of a non-waivable rule, then the other failing rules, then the
    *  confirmations picked here ("Security will confirm"), then what passed. */
   function checkRows(d, c) {
-    const items = runWorded(c).items;
+    const items = runWorded(c, criteriaOn(d, pq.plan.smallRuns === true)).items;
     const failing = [];
     const passing = [];
     for (const it of items) {
       if (it.pass) { passing.push({ ...it, id: '', detail: '' }); continue; }
       if (Array.isArray(it.failures) && it.failures.length) {
-        for (const f of it.failures) failing.push({ id: f.id, label: it.label, pass: false, detail: runWord(f.text),
+        for (const f of it.failures) failing.push({ id: f.id, label: it.label, pass: false, detail: criteriaOn(d, pq.plan.smallRuns === true) ? criteriaWord(runWord(f.text)) : runWord(f.text),
           ...(it.id === 'confirmRole' ? { action: confirmButton(f.id) } : {}) });
       } else failing.push({ ...it, id: '' });
     }

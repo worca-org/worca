@@ -175,7 +175,7 @@ t('R-sec-1 example: posting the answer "delete", or a note id the check does not
   forge();
   const w = notedFeature(SLOW);
   await refused(w.f.id, { checkAt: CHECK_AT, note: 'note-1', answer: 'delete' }, 400,
-    { code: 'UNKNOWN_ANSWER', error: 'answer Accept, Fix now or Later' }, 'the answer "delete"');
+    { code: 'UNKNOWN_ANSWER', error: 'answer Accept as it is, Fix before shipping or Follow up later' }, 'the answer "delete"');
   await refused(w.f.id, { checkAt: CHECK_AT, note: 'note-9', answer: 'later' }, 400,
     { code: 'UNKNOWN_NOTE', error: 'note-9 is not a note of this check' }, 'a note the check does not have');
   assert.deepEqual(storedFor(w.f.id), [undefined, undefined]);
@@ -185,7 +185,7 @@ t('R-sec-1 example: posting the answer "delete", or a note id the check does not
 t('s15 R-sec-1: only accept, fix or later is an answer, and the note and the check must be named', async () => {
   forge();
   const w = notedFeature(SLOW);
-  const unknown = { code: 'UNKNOWN_ANSWER', error: 'answer Accept, Fix now or Later' };
+  const unknown = { code: 'UNKNOWN_ANSWER', error: 'answer Accept as it is, Fix before shipping or Follow up later' };
   for (const bad of [undefined, null, '', 'ack', 'Later', '__proto__', 'constructor', 1, ['later'], { answer: 'later' }]) {
     await refused(w.f.id, { checkAt: CHECK_AT, note: 'note-1', answer: bad }, 400, unknown, `answer ${JSON.stringify(bad)}`);
   }
@@ -206,6 +206,23 @@ t('R-arch-4 example: an answer posted against an older check time is refused as 
   // A new check lands while the person reads: the time they read is now the older one.
   cleanCheck(w, notes(SLOW), '2026-01-02T00:00:00.000Z');
   await refused(w.f.id, { checkAt: CHECK_AT, note: 'note-1', answer: 'accept' }, 409, stale('answer'), 'a check written after it was read');
+});
+
+t('J6, D7: Accept all\'s onlyIfUnanswered accept never overwrites an answer committed between its posts (409 ANSWERED)', async () => {
+  forge();
+  const w = notedFeature(SLOW, RETRY);
+  const only = (note) => answer(w.f.id, { checkAt: CHECK_AT, note, answer: 'accept', onlyIfUnanswered: true });
+  await ok(await only('note-1'));
+  // Another tab puts note 2 on Later before Accept all's second post lands.
+  await ok(await say(w.f.id, 'later', 'note-2'));
+  const answered = { code: 'ANSWERED', error: 'this note already has an answer' };
+  await refused(w.f.id, { checkAt: CHECK_AT, note: 'note-2', answer: 'accept', onlyIfUnanswered: true }, 409, answered, 'a stored later survives');
+  assert.equal(storedFor(w.f.id, 'note-2')[1]?.answer, 'later');
+  // An accepted note is answered too: a repeat with the field is refused, not a silent no-op.
+  await refused(w.f.id, { checkAt: CHECK_AT, note: 'note-1', answer: 'accept', onlyIfUnanswered: true }, 409, answered, 'an accepted note');
+  // Without the field an answer still replaces another, as a person's pick does.
+  await ok(await say(w.f.id, 'accept', 'note-2'));
+  assert.deepEqual(storedFor(w.f.id, 'note-2').map((s) => typeof s?.at), ['string', 'undefined']);
 });
 
 t('R-arch-4 example: an Acknowledge posted after the answer changed still works, and the note keeps one answer', async () => {
@@ -319,7 +336,7 @@ t('s15: the finisher holds with text naming the note that misses its answer, and
   const finisher = createPrAutoFinisher({ logToRun: (id, level, text) => { logs.push(text); } });
   const held = await finisher.maybeShipOne(w.f.id);
   assert.deepEqual([held?.status, held?.reason, held?.left], ['held', 'findings', 1]);
-  assert.deepEqual(logs, ["The feature's pull request waits for your answer to the Verifier's note 2 (Accept, Fix now or Later). It opens once you answer, or ship it from the Ship card."]);
+  assert.deepEqual(logs, ["The feature's pull request waits for your answer to the Verifier's note 2 (Accept as it is, Fix before shipping or Follow up later). It opens once you answer, or ship it from the Ship card."]);
   assert.equal(ghCalls(seen, 'create').length, 0);
   await ok(await say(w.f.id, 'later', 'note-2'));
   await until(() => featurePrSetting(w.f.id).outcome?.status === 'opened');

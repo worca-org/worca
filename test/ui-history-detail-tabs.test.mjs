@@ -2387,29 +2387,60 @@ async function openD2Run(slice) {
   return ctx;
 }
 
-test('D2 (D12): flag on, a saved Care run has 1 Agents place (no Agents tab, .rd-run-agents visible) and its facts, from a late /slice answer', async () => {
+// Slice 10 (R-ux-2, D14, I7): a flag-started saved run keeps its Agents tab; the Overview's Agents place stays empty.
+const hdAgentsTab = (doc) => doc.querySelector('#hist-detail .hd-tab[data-sec="agents"]');
+
+test('D2 (D12) slice 10: flag on, a saved Care run has an Agents tab at simple holding the role rows and sessions; its Overview place is hidden; the facts and the Planner detail come from a late /slice answer', async () => {
   let release;
   const late = new Promise((r) => { release = r; });
   const ctx = await openD2Run(() => late.then(() => ok(D2_SLICE)));
   const doc = ctx.window.document;
   await settle(ctx.window, 6);
-  assert.equal(doc.querySelector('#hist-detail .hd-tab[data-sec="agents"]'), null, 'the Agents tab is not shown');
-  assert.equal(hdAgentsPlaces(doc), 1);
+  const tab = hdAgentsTab(doc);
+  assert.ok(tab && !tab.hidden, 'the Agents tab is shown');
+  assert.equal(tab.dataset.minLevel, 'simple');
   const box = doc.querySelector('#hist-detail .rd-run-agents');
-  assert.ok(box.querySelector('.run-agents'));
-  const sub = box.querySelector(':scope > .rd-run-subagents');
+  assert.ok(box, 'the Overview keeps its Agents place');
+  assert.equal(box.hidden, true, 'a saved run has no working agent');
+  assert.equal(box.children.length, 0, 'no rows, no sessions, no line');
+  assert.equal(doc.querySelector('#hist-detail .run-agents-now'), null);
+  assert.equal(hdAgentsPlaces(doc), 1, 'the tab alone');
+  assert.equal(doc.querySelector('#hist-detail .rd-run-facts'), null, 'no facts node before the answer');
+  click(ctx.window, tab);
+  await settle(ctx.window, 4);
+  const sec = secOf(doc, 'agents');
+  const rows = sec.querySelector('.run-agents');
+  assert.ok(rows, 'the role rows, before the answer too');
+  const title = rows.nextElementSibling;
+  assert.equal(title?.textContent, 'Sub-agents');
+  assert.equal(title.dataset.minLevel, 'expert');
+  const sub = title.nextElementSibling;
+  assert.ok(sub?.classList.contains('rd-run-subagents'));
   assert.equal(sub.dataset.minLevel, 'expert');
   assert.ok(sub.querySelector('.hd-ag-group, .rd-ag-group, .hint'), 'dev\'s sub-agent body');
-  assert.equal(doc.querySelector('#hist-detail .rd-run-facts'), null, 'no facts node before the answer');
   assert.equal(ctx.sliceAsks(), 1, 'the page asks for the run\'s slice');
   release();
   await settle(ctx.window, 8);
   const facts = doc.querySelectorAll('#hist-detail .rd-run-facts');
   assert.equal(facts.length, 1);
-  assert.equal(facts[0].closest('.rov-extra').nextElementSibling, box, 'its shell is before the Agents box (run 08, D22)');
+  assert.equal(facts[0].closest('.rov-extra').nextElementSibling, box, 'its shell is before the Agents place (run 08, D22)');
+  assert.equal(box.hidden, true);
   assert.equal((doc.querySelector('#hist-detail').textContent.match(/Starts from/g) || []).length, 1);
-  const planner = [...box.querySelectorAll('.plan-check-row')].find((r) => r.querySelector('.plan-check-label').textContent === 'Planner');
-  assert.equal(planner.querySelector('.plan-check-detail').textContent, 'plan v2 · after the plan review');
+  const planner = [...sec.querySelectorAll('.run-agents .plan-check-row')].find((r) => r.querySelector('.plan-check-label').textContent === 'Planner');
+  assert.equal(planner?.querySelector('.plan-check-detail').textContent, 'plan v2 · after the plan review');
+  for (const sel of ['.run-agents', '.run-agents-sessions-title', '.rd-run-subagents']) assert.equal(doc.querySelectorAll(`#hist-detail ${sel}`).length, 1, sel);
+});
+
+test('slice 10 (I6): a saved flag-started run shows its Agents tab at Simple without a count; at Expert with today\'s count', async () => {
+  const ctx = await openD2Run(() => ok(D2_SLICE));
+  const doc = ctx.window.document;
+  await settle(ctx.window, 8);
+  const tab = hdAgentsTab(doc);
+  assert.ok(tab && !tab.hidden, 'the tab');
+  assert.equal(tab.dataset.minLevel, 'simple');
+  const badge = tab.querySelector('.hd-tab-badge');
+  assert.equal(badge?.textContent, '1', 'the sub-agent count');
+  assert.equal(badge.dataset.minLevel, 'expert', 'shown at Expert only');
 });
 
 test('D2 (D16): the saved page paints its facts at build from a cached /slice answer', async () => {

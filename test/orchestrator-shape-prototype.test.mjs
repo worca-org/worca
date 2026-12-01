@@ -278,3 +278,37 @@ test('D14: a slice run owning R-ux-1 stages prototype/ and sets the block; one o
   assert.equal(await none._shapePrototypeCtx(), null);
   assert.equal(existsSync(join(none.pipeline.dir, 'prototype')), false);
 });
+
+// ── The feature log's record (D7): who answered the Prototype step, and which lines are events ────────────────────
+const recordsOf = (orch) => getDb().prepare('SELECT text, actor, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(orch.getState().id)
+  .filter((r) => /^(Prototype|Your remark)/.test(r.text)).map((r) => ({ text: r.text, actor: r.actor, meta: r.meta ? JSON.parse(r.meta) : null }));
+const whoAndKind = (rows, text) => { const m = rows.find((r) => r.text.startsWith(text))?.meta; return m ? [m.kind, m.by, m.source] : m; };
+
+test('D7: a person\'s confirm: the answer is their decision, the built line is Worca\'s event, "confirmed by you" their event', { timeout: 60_000 }, async () => {
+  const h = start();
+  assert.equal((await h.done).status, 'done');
+  const rows = recordsOf(h.orch);
+  assert.deepEqual(whoAndKind(rows, 'Prototype **build** (offered)'), ['decision', 'you', 'prototype']);
+  assert.deepEqual(whoAndKind(rows, 'Prototype **confirm** (built)'), ['decision', 'you', 'prototype']);
+  assert.deepEqual(whoAndKind(rows, "Prototype built by Design's agents"), ['event', 'worca', 'prototype']);
+  assert.deepEqual(whoAndKind(rows, 'Prototype confirmed by you'), ['event', 'you', 'prototype']);
+  const { facts } = rows.find((r) => r.text.startsWith('Prototype **confirm**')).meta;
+  assert.deepEqual([facts.decision, facts.moment], ['confirm', 'built']);
+});
+
+test('D7: an Away mode confirm is recorded as Away mode, on the answer and on its "confirmed by you" line', { timeout: 60_000 }, async () => {
+  // Away only at the built moment: the offer is the person's, and Away is off again once it has answered.
+  const h = start({ onProto: (q, orch) => {
+    if (q.prototype.moment === 'offered') orch.answer(q.id, { decision: 'build' });
+    else orch.setNightOverride('on');
+  } });
+  h.orch.on('night-decision', (d) => { if (d.kind === 'prototype') h.orch.setNightOverride('off'); });
+  const res = await Promise.race([h.done, new Promise((r) => setTimeout(() => r({ status: 'still asking' }), 45_000).unref())]);
+  assert.equal(res.status, 'done', res.error);
+  const rows = recordsOf(h.orch);
+  const answer = rows.find((r) => r.text === 'Prototype **confirm** (built) by night-mode.');
+  assert.ok(answer, rows.map((r) => r.text).join('\n'));
+  assert.deepEqual([answer.actor, answer.meta?.kind, answer.meta?.by], ['night-mode', 'decision', 'away']);
+  assert.deepEqual(whoAndKind(rows, 'Prototype confirmed by you'), ['event', 'away', 'prototype'], 'the words stay; only the record says Away');
+  assert.deepEqual(whoAndKind(rows, 'Prototype **build** (offered)'), ['decision', 'you', 'prototype']);
+});

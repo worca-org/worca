@@ -24,11 +24,12 @@ function stepStop(pq) {
 }
 
 /** `{ kind: 'stop', key: 'planning', title }` for a marked planning ask, in the reader's wording; null otherwise. */
-export function planningStepNext(pq, { plain = false } = {}) {
+export function planningStepNext(pq, { plain = false, criteria = false } = {}) {
   let desc = null;
   try {
     const stop = stepStop(pq);
-    desc = stop ? describeStop(stop, { plain: plain === true }) : null;
+    // Slice 12 (H9): `criteria` (the caller's live flag; a planning step is a marked ask's) words the Shaper's items.
+    desc = stop ? describeStop(stop, { plain: plain === true, criteria: criteria === true }) : null;
   } catch {
     return null;
   }

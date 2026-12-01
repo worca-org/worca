@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
-import { SEND_FAILED, answerFieldOpen, smallRunsAsk, stepChip, stepTitle, stepKind, isStepCard, isRequirementsAsk, stepSender, stepHead, renderGateCard, renderRecoveryCard, questionFocusTarget }
+import { SEND_FAILED, answerFieldOpen, smallRunsAsk, stepChip, stepTitle, stepKind, isStepCard, isRequirementsAsk, stepSender, stepHead, renderGateCard, renderRecoveryCard, questionFocusTarget, plainAsk, plainFormDrawn }
   from '../ui/public/shape/step-card.mjs';
 import { gateStop, planStop, concernStop } from '../src/shared/shape/run-stops.mjs';
 
@@ -358,8 +358,62 @@ test('C3: a held answer draws the one answered line as a finished-step row: no h
   const rows = $$('ol.chat-rc-log > li.chat-rc-log-row');
   assert.equal(rows.length, 1);
   assert.equal(rows[0].querySelector('.chat-rc-log-run').textContent, 'Run 8');
-  assert.equal(rows[0].querySelector('.chat-rc-log-text').textContent, 'another cycle · decided by you', 'drawn like the delivered row');
+  assert.equal(rows[0].querySelector('.chat-rc-log-text').textContent, 'Started another review cycle', 'the answer as a full sentence');
+  assert.doesNotMatch(panel.textContent, /decided by you/);
   assert.equal(runCount(panel), 1, 'the row is the only "Run 8" in the stop area');
+});
+
+// ── Shaper small runs slice 8 (R-po-5, G12, D4, D5): a held answer is one receipt line, in a full sentence ─────────
+/** A stop of run 8 whose requirement has an agreed text. */
+const K_STOP = { id: 'plan-concern-n_impl-k1', kind: 'plan', concern: { title: 'Too short' }, plan: { round: 2 },
+  stop: concernStop({ run: 8, nodeId: 'n_impl', concern: { kind: 'requirement', title: 'Too short', requirements: ['R-ux-4'],
+    proposals: [{ id: 'R-ux-4', from: 'The 30-second timeout.', text: 'A 60-second timeout', landsAs: 'running', landsRun: 8 }] } }) };
+/** The panel as app.js renderQpanel hands it over: its head already built. */
+function mountHeld(pq, extra) {
+  const panel = doc.createElement('div');
+  panel.className = 'qpanel';
+  const head = panel.appendChild(doc.createElement('div'));
+  head.className = 'qpanel-head';
+  doc.body.appendChild(panel);
+  renderGateCard(panel, pq, { doc, title: stepTitle(pq), chip: stepChip(pq), tagLevel: () => {}, submit: async () => true, ...extra });
+  return panel;
+}
+
+test('s8 G12: a held keep reads "Kept …", never the bare "keep"; plain wording drops the id', () => {
+  for (const [plain, want] of [[false, 'Kept the 30-second timeout · R-ux-4'], [true, 'Kept the 30-second timeout']]) {
+    const { $$, panel } = mountStop(K_STOP, { held: { value: 'keep' }, plain });
+    assert.deepEqual($$('ol.chat-rc-log > li.chat-rc-log-row .chat-rc-log-text').map((e) => e.textContent), [want], `plain ${plain}`);
+    assert.doesNotMatch(panel.textContent, /\bkeep\b|decided by you/, `plain ${plain}`);
+  }
+});
+
+test('s8 G12: on the run page and side panel a held answer leaves the panel with the step list alone, marked data-held', () => {
+  for (const extra of [{ runPage: true }, { runPage: true, describe: true, findings: true }]) {
+    const panel = mountHeld(K_STOP, { ...extra, held: { value: 'keep' } });
+    assert.equal(panel.children.length, 1, 'the head renderQpanel built is gone');
+    assert.ok(panel.firstElementChild.matches('ol.chat-rc-log'));
+    assert.equal(panel.firstElementChild.getAttribute('aria-label'), 'Steps');
+    assert.equal(panel.dataset.held, '');
+    assert.equal(panel.querySelectorAll('li.chat-rc-log-row').length, 1);
+    assert.equal(panel.querySelector('.chat-rc-log-text').textContent, 'Kept the 30-second timeout · R-ux-4');
+    assert.equal(panel.querySelectorAll('.qpanel-head, .step-head, .qopt, button').length, 0);
+  }
+});
+
+test('s8 G12: the Chat card (no runPage) keeps its card: the row, and no data-held', () => {
+  const panel = mountHeld(K_STOP, { held: { value: 'keep' } });
+  assert.equal(panel.querySelector('.chat-rc-log-text').textContent, 'Kept the 30-second timeout · R-ux-4');
+  assert.equal(panel.dataset.held, undefined);
+  assert.ok(panel.querySelector(':scope > .qpanel-head'), 'its own frame is left alone');
+});
+
+test('s8: an open stop and a held value that is no option of the stop carry no data-held', () => {
+  for (const extra of [{ runPage: true }, { runPage: true, held: { value: 'nope' } }]) {
+    const panel = mountHeld(K_STOP, extra);
+    assert.equal(panel.dataset.held, undefined, JSON.stringify(extra));
+    assert.equal(panel.querySelectorAll('li.chat-rc-log-row').length, 0, 'no empty row');
+    assert.equal(panel.querySelectorAll('.qopt').length, K_STOP.stop.options.length, 'the stop as open');
+  }
 });
 
 test('C3: readOnly (the side panel) draws 0 buttons, no question and exactly one findings list', () => {
@@ -412,7 +466,7 @@ test('the run page (runPage, not readOnly): the stop\'s head with data-stop, the
   const held = mountStop(G_STOP, { runPage: true, held: { value: 'another' } });
   assert.equal(held.$$('.ask-mcard-title, .stop-home, button, .qopt').length, 0, 'held: no head and no control');
   assert.equal(held.$$('.chat-rc-log-row').length, 1);
-  assert.equal(held.$('.chat-rc-log-text').textContent, 'another cycle · decided by you');
+  assert.equal(held.$('.chat-rc-log-text').textContent, 'Started another review cycle');
 });
 
 // Slice 11 of the small-runs story (H1, D12, D13): the open gaps stop says why the Verifier runs, off the run page.
@@ -800,7 +854,7 @@ test('slice 8: with `describe`, gate, concern and outline stops draw the anatomy
 test('with `describe`, a held answer and the read-only panel keep their own drawing; the Verifier\'s gaps draw their anatomy', async () => {
   const held = mountStop(P_STOP, { describe: true, findings: true, held: { value: 'revise' } });
   assert.equal(held.$$('button, .ask-mcard-title, .stopa-actions').length, 0);
-  assert.equal(held.$('.chat-rc-log-text').textContent, 're-plan · decided by you');
+  assert.equal(held.$('.chat-rc-log-text').textContent, 'Sent the plan back to be re-planned');
   const readOnly = mountStop(P_STOP, { describe: true, readOnly: true });
   assert.equal(readOnly.$$('button, .ask-mcard-title, .stopa-actions').length, 0);
   assert.equal(readOnly.$$('.plan-checks').length, 1);
@@ -902,22 +956,22 @@ test('R-qa-10: the Split whose rule nobody can waive draws no main button, only 
   }
 });
 
-test('R-qa-11: while a check fails, "Agree 16 requirements" is aria-disabled with the app\'s reason as tooltip and aria-description', async () => {
+test('R-qa-11: while a check fails, "Agree 16 criteria" is aria-disabled with the app\'s reason as tooltip and aria-description', async () => {
   const list = Array.from({ length: 17 }, (_, i) => ({ id: `R-po-${i + 1}`, text: `The export keeps rule ${i + 1}` }));
   const items = list.map((c) => ({ id: c.id, label: `${c.id} · ${c.text}`, pass: true, example: 'case' }));
   items.push({ id: 'R-po-1', label: 'R-po-1 · no example', pass: false, code: 'no-example', detail: 'no example yet' });
   const pq = { id: 'q-req-16', kind: 'plan', nodeId: 'requirements', plan: { round: 1, revisable: true, nodeId: 'requirements', smallRuns: true, lead: 'architect', decisions: [],
     criteria: { ok: false, passed: 17, total: 18, items, criteria: list } } };
-  const reason = '1 requirement has no example yet: ask for changes';
+  const reason = '1 criterion has no example yet: ask for changes';
   for (const [where, wrap] of Object.entries(FOUR_HOSTS)) {
     const m = await mountDescribed(pq, wrap);
-    const agree = m.$$('button').find((b) => b.textContent === 'Agree 16 requirements');
-    assert.ok(agree, `${where}: "Agree 16 requirements" is drawn`);
+    const agree = m.$$('button').find((b) => b.textContent === 'Agree 16 criteria');
+    assert.ok(agree, `${where}: "Agree 16 criteria" is drawn`);
     assert.equal(agree.getAttribute('aria-disabled'), 'true', where);
     assert.equal(agree.getAttribute('title'), reason, where);
     assert.equal(agree.getAttribute('aria-description'), reason, where);
     // The main button (Ask for changes) is on, so the Then line stays (brief D7).
-    assert.equal(m.$('.stopa-main')?.textContent, 'Ask for changes to 1 requirement', where);
+    assert.equal(m.$('.stopa-main')?.textContent, 'Ask for changes to 1 criterion', where);
     assert.equal(m.$('.stopa-then')?.textContent, 'Then: the roles write another round.', where);
     agree.click();
     await flush();
@@ -973,4 +1027,112 @@ test('Story: the care ask\'s title is "Your turn: check the story and start" wit
     delete globalThis.document;
     assert.equal(stepTitle(CARE(story)), 'Your turn: how much care?', 'no page: the flag reads off');
   } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+});
+
+test('plainAsk: a live ask of a run with no shaping and no small-runs marker', () => {
+  const run = (pendingQuestion, over = {}) => ({ pendingQuestion, ...over });
+  for (const pq of [CLARIFY, GATE, recovery([]), { id: 'f', kind: 'form' }, { id: 'w', kind: 'workflow' }]) {
+    assert.equal(plainAsk(run(pq)), true, pq.kind);
+  }
+  assert.equal(plainAsk(null), false);
+  assert.equal(plainAsk(undefined), false);
+  assert.equal(plainAsk({}), false, 'no pendingQuestion');
+  assert.equal(plainAsk(run(null)), false);
+  assert.equal(plainAsk(run(GATE, { shaping: {} })), false, 'a Shaper run');
+  for (const pq of [{ id: 'k', kind: 'care' }, { id: 't', kind: 'prototype' }, { ...GATE, stop: {} }, { ...PLAN, plan: { smallRuns: true } }]) {
+    assert.equal(plainAsk(run(pq)), false, JSON.stringify(pq));
+  }
+});
+
+test('plainFormDrawn: needs a plain ask, a shown root and a shown .qpanel', () => {
+  const root = (cls = 'qpanel', hidden = false) => {
+    const el = doc.createElement('div');
+    el.hidden = hidden;
+    el.innerHTML = `<div class="${cls}"></div>`;
+    return el;
+  };
+  const r = { pendingQuestion: GATE };
+  assert.equal(plainFormDrawn(root(), r), true);
+  assert.equal(plainFormDrawn(root('qpanel', true), r), false, 'hidden root');
+  assert.equal(plainFormDrawn(root('qpanel hidden'), r), false, 'hidden panel');
+  assert.equal(plainFormDrawn(doc.createElement('div'), r), false, 'no panel');
+  assert.equal(plainFormDrawn(null, r), false);
+  assert.equal(plainFormDrawn(undefined, r), false);
+  assert.equal(plainFormDrawn(root(), null), false);
+  assert.equal(plainFormDrawn(root(), { ...r, ...SHAPING }), false, 'a Shaper run');
+});
+
+// ── Slice 12 (H2, H6, H9, D2, D6): a marked ask with the flag on names its step "Story criteria", with the tip on the chip ──
+const STORY_CRITERIA_TIP = 'Story criteria: what must be true for this story to be done.';
+/** Runs `fn(d)` with `d`, a page whose <html> carries `flags`, as the global document (stepChip and stepTitle read it). */
+function onCriteriaPage(flags, fn) {
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  const d = new JSDOM(`<!doctype html><html data-flags="${flags}"><body></body></html>`, { pretendToBeVisual: true }).window.document;
+  globalThis.document = d;
+  try { return fn(d); } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+}
+const CRITERIA_ASK = (plan = {}) => ({ id: 'q-req-h', kind: 'plan', nodeId: 'requirements', plan: { round: 1, revisable: true, nodeId: 'requirements',
+  lead: 'architect', decisions: [], criteria: { ok: true, passed: 1, total: 1, items: [{ id: 'R-po-1', label: 'R-po-1 · The export keeps its rule', pass: true, example: 'case' }],
+    criteria: [{ id: 'R-po-1', text: 'The export keeps its rule' }] }, ...plan } });
+
+test('H2: flag on and marked, stepChip reads "Story criteria" and stepTitle "Your turn: agree the story criteria"; unmarked or flag off, today\'s', () => {
+  const marked = CRITERIA_ASK({ smallRuns: true });
+  const unmarked = CRITERIA_ASK();
+  onCriteriaPage('shaperSmallRuns', () => {
+    assert.equal(stepChip(marked, {}), 'Story criteria');
+    assert.equal(stepTitle(marked), 'Your turn: agree the story criteria');
+    assert.equal(stepChip(unmarked, {}), 'Requirements', 'an unmarked ask with the flag on');
+    assert.equal(stepTitle(unmarked), 'Your turn: agree the requirements');
+  });
+  onCriteriaPage('', () => {
+    assert.equal(stepChip(marked, {}), 'Requirements', 'a marked ask with the flag off');
+    assert.equal(stepTitle(marked), 'Your turn: agree the requirements');
+  });
+});
+
+test('H9: flag on, the Prototype remark moment is titled "Change the criterion?"; flag off, today\'s', () => {
+  const remark = { id: 'proto-1', kind: 'prototype', prototype: { moment: 'remark' } };
+  onCriteriaPage('shaperSmallRuns', () => assert.equal(stepTitle(remark), 'Change the criterion?'));
+  onCriteriaPage('', () => assert.equal(stepTitle(remark), 'Change the requirement?'));
+});
+
+test('H6: on the drawn Requirements card of a marked ask with the flag on, the chip alone carries the tip as title and aria-description, with no tab stop', async () => {
+  const { renderPlanBody } = await import('../ui/public/shape/plan-body.mjs');
+  const draw = (flags, pq) => onCriteriaPage(flags, (d) => {
+    const panel = d.body.appendChild(d.createElement('div'));
+    panel.className = 'qpanel';
+    renderPlanBody(panel, pq, { doc: d, run: {}, extras: true, describe: flags !== '' && pq.plan.smallRuns === true, plain: false,
+      title: stepTitle(pq), chip: stepChip(pq), confirm: async () => true, submit: async () => true });
+    return panel;
+  });
+  const on = draw('shaperSmallRuns', CRITERIA_ASK({ smallRuns: true }));
+  const chip = on.querySelector('.ask-mcard-head .ask-mcard-kind');
+  assert.equal(chip.textContent, 'Story criteria');
+  assert.equal(chip.getAttribute('title'), STORY_CRITERIA_TIP);
+  assert.equal(chip.getAttribute('aria-description'), STORY_CRITERIA_TIP);
+  assert.equal(chip.hasAttribute('tabindex'), false, 'no tab stop');
+  assert.equal(on.querySelectorAll(`[title="${STORY_CRITERIA_TIP}"]`).length, 1, 'no other element has the tip');
+  assert.equal(on.querySelectorAll(`[aria-description="${STORY_CRITERIA_TIP}"]`).length, 1);
+  assert.equal(on.querySelector('.ask-mcard-title').hasAttribute('aria-description'), false);
+  for (const [flags, pq, why] of [['', CRITERIA_ASK({ smallRuns: true }), 'marked, flag off'], ['shaperSmallRuns', CRITERIA_ASK(), 'unmarked, flag on']]) {
+    const off = draw(flags, pq);
+    const c = off.querySelector('.ask-mcard-head .ask-mcard-kind');
+    assert.equal(c.textContent, 'Requirements', why);
+    assert.deepEqual([c.hasAttribute('title'), c.hasAttribute('aria-description')], [false, false], why);
+  }
+  const plain = stepHead(doc, 'Your turn: approve the plan', 'Plan').querySelector('.ask-mcard-kind');
+  assert.deepEqual([plain.hasAttribute('title'), plain.hasAttribute('aria-description')], [false, false], 'another chip gets no tip');
+});
+
+test('H9: a described requirement stop on a page with the flag on asks "Your turn: change the criterion?" in plain words; flag off, today\'s', () => {
+  const draw = (flags) => onCriteriaPage(flags, (d) => {
+    const panel = d.body.appendChild(d.createElement('div'));
+    panel.className = 'qpanel';
+    renderGateCard(panel, K_STOP, { doc: d, title: stepTitle(K_STOP), chip: stepChip(K_STOP), tagLevel: () => {}, describe: true, plain: true,
+      submit: async () => true });
+    return panel;
+  });
+  assert.equal(draw('shaperSmallRuns').querySelector('.ask-mcard-title').textContent, 'Your turn: change the criterion?');
+  assert.equal(draw('').querySelector('.ask-mcard-title').textContent, 'Your turn: change the requirement?');
 });

@@ -9,8 +9,9 @@
 import { spawn } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdtemp, mkdir, writeFile, rm, readFile, copyFile, rename, stat } from 'node:fs/promises';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, isAbsolute, resolve } from 'node:path';
+import { join, isAbsolute, dirname, resolve, resolve as resolvePath } from 'node:path';
 import { githubEnv, credentialEnv } from './github-credentials.mjs';
 import { gitEnvFor, githubOnlyEnv, hostLookupNeeded, stripHostCredentials } from './host-credentials.mjs';
 import { parseRemoteUrl, parseGithubPrUrl, remoteRepoSlug, sshUrlHost, forgeOf, forgeOfPrUrl, FORGE_LABEL } from './forge.mjs';
@@ -414,9 +415,118 @@ export const parseRefTips = (out) => new Map(String(out || '').split(/\r?\n/).ma
 export const scopedRefTips = (projectDir) => (refScope.getStore() ? refSnapshot(projectDir) : null);
 function refSnapshot(projectDir) {
   if (!projectDir) return null;
-  return refScopeOnce(`git-info\0${projectDir}`, () => _run('git', ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/remotes', 'refs/tags'], { cwd: projectDir })
-    .then((r) => (r.ok ? parseRefTips(r.stdout) : null)));
+  return refScopeOnce(`git-info\0${refKey(projectDir)}`, () => readRefTips(projectDir));
 }
+// One repository, however the caller spells it (a trailing separator; on Windows the case and slashes).
+const refKey = (dir) => { const r = resolvePath(String(dir)); return process.platform === 'win32' ? r.toLowerCase() : r; };
+
+// ── Across requests: a repository's tips are read again only once its refs changed ──────────────────────────────
+// The UI lists History several times a page load, and a workspace row asks every member: on Windows each
+// for-each-ref costs ~100 ms of a blocked event loop. A snapshot is reused while every place git keeps those refs is
+// unchanged: packed-refs (inode, size, mtime, ctime) and each directory under refs/heads, refs/remotes and refs/tags
+// (git writes a loose ref through a lock file renamed into its directory, so any create, move or delete changes that
+// directory's mtime). Stamps are taken BEFORE the read, so a change during it shows as a mismatch next time; a stamp
+// within REF_RACY_MS of the read is never trusted (a write in the same timestamp tick would look unchanged). A
+// reftable repository, an unresolvable .git, too many ref directories or a test runner: no reuse, read every time.
+const REF_TTL_MS = 15_000;   // also bounds a ref file rewritten in place by a non-git tool (no lock-file rename)
+const refRacy = { ms: 2_000 };   // REF_RACY_MS (a test seam lowers it)
+const REF_MAX_DIRS = 4_000;
+const REF_CACHE_MAX = 256;
+const refTipsCache = new Map();   // refKey -> { stamp, tips, at }
+let refReads = 0;                 // for-each-ref listings actually run (tests)
+
+/** The common git dir of the repository holding `dir` (spawn-free: the .git walk, gitdir pointer, commondir), or null. */
+function commonGitDir(dir) {
+  try {
+    // From the physical folder, as git discovers (a project reached through a symlink belongs to the repository above
+    // the link's target).
+    for (let top = realpathSync.native(resolvePath(dir)); ;) {
+      const dotGit = join(top, '.git');
+      if (existsSync(dotGit)) {
+        let gitDir = dotGit;
+        if (!existsSync(join(dotGit, 'HEAD'))) {
+          const m = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, 'utf8'));
+          if (!m) return null;
+          gitDir = resolvePath(top, m[1]);
+        }
+        const cd = join(gitDir, 'commondir');
+        return existsSync(cd) ? resolvePath(gitDir, readFileSync(cd, 'utf8').trim()) : gitDir;
+      }
+      // As git discovers: after `.git`, the folder itself as a git directory (a bare repository, the inside of a .git).
+      if (existsSync(join(top, 'HEAD')) && existsSync(join(top, 'objects')) && existsSync(join(top, 'refs'))) {
+        const cd = join(top, 'commondir');
+        return existsSync(cd) ? resolvePath(top, readFileSync(cd, 'utf8').trim()) : top;
+      }
+      const up = dirname(top);
+      if (up === top) return null;
+      top = up;
+    }
+  } catch { return null; }
+}
+
+/** The change stamp of every place `dir`'s branch, remote-tracking and tag tips live, or null (cannot be watched). */
+function refsStamp(dir, startedAtMs) {
+  if (process.env.GIT_DIR || process.env.GIT_COMMON_DIR || process.env.GIT_WORK_TREE) return null;
+  const common = commonGitDir(dir);
+  if (!common || existsSync(join(common, 'reftable'))) return null;
+  const floor = BigInt(Math.floor(startedAtMs - refRacy.ms)) * 1_000_000n;
+  const parts = [common];
+  let dirs = 0;
+  const one = (p, isDirExpected) => {
+    let st;
+    try { st = statSync(p, { bigint: true }); } catch (err) {
+      if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') { parts.push(`${p}\0-`); return 'absent'; }
+      return null;
+    }
+    if (st.mtimeNs >= floor || st.ctimeNs >= floor) return null;
+    if (isDirExpected && !st.isDirectory()) return null;
+    parts.push(`${p}\0${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`);
+    return 'ok';
+  };
+  const walk = (p) => {
+    const r = one(p, true);
+    if (r === null) return false;
+    if (r === 'absent') return true;
+    if (++dirs > REF_MAX_DIRS) return false;
+    let ents;
+    try { ents = readdirSync(p, { withFileTypes: true }); } catch { return false; }
+    for (const e of ents) if (e.isDirectory() && !walk(join(p, e.name))) return false;
+    return true;
+  };
+  if (one(join(common, 'packed-refs'), false) === null) return null;
+  if (one(join(common, 'refs'), true) === null) return null;
+  for (const ns of ['heads', 'remotes', 'tags']) if (!walk(join(common, 'refs', ns))) return null;
+  return parts.join('\n');
+}
+
+async function readRefTips(projectDir) {
+  const key = refKey(projectDir);
+  const cacheable = _runner === defaultRun;
+  const startedAt = Date.now();
+  const stamp = cacheable ? refsStamp(projectDir, startedAt) : null;
+  const hit = stamp && refTipsCache.get(key);
+  if (hit && hit.stamp === stamp && startedAt - hit.at < REF_TTL_MS) return hit.tips;
+  // A read of the same refs already on its way (History asked twice at once): its answer is this one's.
+  const running = stamp && refTipsInflight.get(key);
+  if (running && running.stamp === stamp) return running.promise;
+  const promise = (async () => {
+    refReads += 1;
+    const r = await _run('git', ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/remotes', 'refs/tags'], { cwd: projectDir });
+    const tips = r.ok ? parseRefTips(r.stdout) : null;
+    if (stamp && tips) {
+      if (refTipsCache.size >= REF_CACHE_MAX && !refTipsCache.has(key)) refTipsCache.delete(refTipsCache.keys().next().value);
+      refTipsCache.set(key, { stamp, tips, at: startedAt });
+    } else refTipsCache.delete(key);
+    return tips;
+  })();
+  if (stamp) {
+    const entry = { stamp, promise };
+    refTipsInflight.set(key, entry);
+    promise.finally(() => { if (refTipsInflight.get(key) === entry) refTipsInflight.delete(key); }).catch(() => {});
+  }
+  return promise;
+}
+const refTipsInflight = new Map();   // refKey -> { stamp, promise }: the read running now
 
 export async function branchExists(projectDir, branch) {
   if (!projectDir || !branch) return false;
@@ -1715,6 +1825,11 @@ export const _testing = {
   },
   reset() {
     _runner = defaultRun; _ghCache = null; sshAliasCache.clear(); hostCache.clear(); relationCache.clear(); shortstatCache.clear(); aheadCache.clear();
+    refTipsCache.clear(); refTipsInflight.clear();
     limitsTesting.reset(); prStatusTesting.reset();
   },
+  /** for-each-ref tip listings run so far (refSnapshot), and a way to forget the cross-request ones. */
+  refReads: () => refReads,
+  clearRefTips() { refTipsCache.clear(); refTipsInflight.clear(); },
+  setRefRacyMs(ms) { const prev = refRacy.ms; refRacy.ms = ms; return prev; },
 };

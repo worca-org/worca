@@ -30,12 +30,12 @@ beforeEach(() => writeUser({}));
 const FAKE_BIN = '/nonexistent/opencode-must-not-spawn';
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
 
-test('title: Claude, no opencode bin, no run model', () => {
+test('title: Claude, no opencode bin, no run model', async () => {
   const o = createOrchestrator({ projectDir: '/tmp/opencode-helpers', claude: { mock: true, engine: 'opencode', bin: FAKE_BIN, model: 'anthropic/x' } });
-  const t = o._titleGenOpts();
+  const t = await o._titleGenOpts();
   assert.equal(t.engine, 'claude');
   assert.equal(t.bin, undefined);
-  assert.equal(t.runModel, null);
+  assert.notEqual(t.pick.source, 'run-model');
 });
 
 test('night decider: Claude, no opencode bin, never the OpenCode run\'s model', async () => {

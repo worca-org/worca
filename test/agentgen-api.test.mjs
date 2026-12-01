@@ -155,3 +155,17 @@ test('POST /api/agents/generate/stop: calls orch.stop(); idempotent on unknown i
   } finally { runs.delete(entry.id); }
   assert.equal((await post('/api/agents/generate/stop', { genId: 'agen_unknown' })).status, 200);
 });
+
+test('POST /api/agents/generate: signed out + empty Everyday role -> 409 model-role-unset, nothing registered', async () => {
+  const { _setRoleAuthForTests, _resetRoleAuthForTests } = await import('../src/core/config.mjs');
+  const before = [...runs.values()].filter((e) => e.kind === 'agentgen').length;
+  _setRoleAuthForTests('signed-out');
+  try {
+    const r = await post('/api/agents/generate', { name: 'Refused Gen', purpose: 'p' });
+    assert.equal(r.status, 409);
+    const j = await r.json();
+    assert.deepEqual([j.code, j.role], ['model-role-unset', 'everyday']);
+    assert.match(j.error, /Set the Everyday tasks role in Models › Jobs/);
+    assert.equal([...runs.values()].filter((e) => e.kind === 'agentgen').length, before, 'no generation started');
+  } finally { _resetRoleAuthForTests(); }
+});

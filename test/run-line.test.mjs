@@ -230,6 +230,24 @@ test('asking', () => {
   assert.equal(ended.steps[3].state, 'done');
 });
 
+// Shaper slice 8 (G11): an answer held for another run's turn is no open question.
+test('held: the asked step reads paused, and the held words are the headline and the sentence', () => {
+  const HELD = 'Answered · continues after run 7';
+  const run = { ...moment(4), pendingQuestion: { kind: 'gate', nodeId: 'n_reviewer' } };
+  const asking = line(run);
+  const held = line(run, { held: HELD });
+  assert.deepEqual([asking.tone, asking.steps[3].state], ['asking', 'asking']);
+  assert.deepEqual([held.tone, held.cur, held.steps[3].state], ['paused', asking.cur, 'paused']);
+  assert.equal(held.steps[3].text, 'Review Implementation · paused');
+  assert.deepEqual(held.headline, { title: HELD, sub: '', href: '' });
+  assert.equal(held.say, `Step 4 of 4: Review Implementation, ${HELD}`);
+  assert.notEqual(held.sayKey, asking.sayKey);
+  assert.notEqual(held.sayKey, line(run, { held: 'Answered · continues after Auth setup' }).sayKey, 'the reader\'s wording moves the sentence');
+  // Read only while the run asks; an empty word leaves the line as it was.
+  assert.deepEqual(line(moment(3), { held: HELD }), line(moment(3)));
+  assert.deepEqual(line(run, { held: '' }), asking);
+});
+
 test('paused, failed, stopped', () => {
   const paused = line(at(pipeline(), 'x:n_implementer:2', { row: 'paused', status: 'paused', active: [] }));
   assert.deepEqual([paused.tone, paused.cur, paused.steps[2].state], ['paused', 2, 'paused']);

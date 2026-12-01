@@ -255,3 +255,199 @@ test('R-arch-1: the stop words are written once, in the shared module, and in no
   const steps = readFileSync(join(ROOT, 'src/shared/shape/step-stops.mjs'), 'utf8').replaceAll('\\\'', '\'');
   assert.deepEqual(STEP_WORDS.filter((w) => !steps.includes(w)), [], 'the step module holds the step words');
 });
+
+// ── Shaper slice 4 (D4): the sentence of an answered stop, for the feature page's Decisions tab ───────────────────────
+/** The facts a requirement stop's record keeps; a "keep" answer is also an approval of the plan, as the engine writes it. */
+const keptFacts = (over = {}) => ({ option: 'keep', short: 'keep', ask: 'concern', plan: 'approve', reason: 'requirement',
+  ids: ['R-ux-4'], text: 'The 30-second timeout', ...over });
+const changedFacts = (over = {}) => keptFacts({ option: 'change', short: 'change', plan: null, ...over });
+const sentence = async (facts, opts) => (await load()).stopAnswerSentence(facts, opts);
+
+test('D4: a requirement stop answered keep or change names the requirement\'s text; technical ends with the id', async () => {
+  assert.equal(await sentence(keptFacts(), { plain: true }), 'Kept the 30-second timeout');
+  assert.equal(await sentence(keptFacts(), { plain: false }), 'Kept the 30-second timeout · R-ux-4');
+  assert.equal(await sentence(keptFacts()), 'Kept the 30-second timeout · R-ux-4', 'technical by default');
+  assert.equal(await sentence(keptFacts({ ask: 'plan' }), { plain: true }), 'Kept the 30-second timeout', 'asked on the plan approval too');
+  assert.equal(await sentence(changedFacts(), { plain: true }), 'Changed the 30-second timeout');
+  assert.equal(await sentence(changedFacts(), { plain: false }), 'Changed the 30-second timeout · R-ux-4');
+});
+
+test('D4: the requirement\'s text loses its full stop, and its first letter is lowered only before a lowercase one', async () => {
+  const kept = (text) => sentence(keptFacts({ text }), { plain: true });
+  assert.equal(await kept('The 30-second timeout.'), 'Kept the 30-second timeout');
+  assert.equal(await kept('API keys are hashed'), 'Kept API keys are hashed');
+  assert.equal(await kept('A signed copy is kept'), 'Kept A signed copy is kept');
+});
+
+test('D4: two or more requirements are counted, not quoted', async () => {
+  const two = { ids: ['R-ux-4', 'R-ux-5'], text: undefined };
+  for (const plain of [true, false]) {
+    assert.equal(await sentence(keptFacts(two), { plain }), 'Kept 2 requirements as agreed', String(plain));
+    assert.equal(await sentence(changedFacts(two), { plain }), 'Changed 2 requirements', String(plain));
+  }
+});
+
+test('D4: a stop answer that approved the plan reads "The plan was approved as written"', async () => {
+  for (const [short, reason, ask] of [['approved as is', 'check', 'plan'], ['build the plan', 'objection', 'concern']]) {
+    assert.equal(await sentence({ short, reason, ask, plan: 'approve', ids: [] }, { plain: true }), 'The plan was approved as written', short);
+  }
+});
+
+test('D4: without a text the answer\'s short word picks the generic sentence, from a closed frozen map', async () => {
+  const { GENERIC_STOP_WORDS } = await load();
+  const words = {
+    keep: 'Kept a requirement as agreed',
+    change: 'Changed a requirement',
+    'another cycle': 'Started another review cycle',
+    'accepted as is': 'Accepted the review as it is',
+    're-plan': 'Sent the plan back to be re-planned',
+    'approved as is': 'The plan was approved as written',
+    'build the plan': 'The plan was built as it is',
+    answered: 'Answered the run\'s question',
+  };
+  assert.ok(Object.isFrozen(GENERIC_STOP_WORDS));
+  assert.deepEqual({ ...GENERIC_STOP_WORDS }, words);
+  for (const [short, text] of Object.entries(words)) assert.equal(await sentence({ short }, { plain: true }), text, short);
+  assert.equal(await sentence(keptFacts({ text: undefined }), { plain: true }), 'Kept a requirement as agreed', 'a requirement stop with no stored text');
+  assert.equal(await sentence({ short: 'something new' }, { plain: true }), words.answered);
+  assert.equal(await sentence({ short: 'toString' }, { plain: true }), words.answered, 'only the map\'s own keys');
+});
+
+test('D4: null or malformed facts still read as a sentence and never throw', async () => {
+  const { stopAnswerSentence } = await load();
+  for (const facts of [null, undefined, {}, 'keep', 42, { reason: 'requirement', short: 'keep', ids: 'R-ux-4', text: 7 }]) {
+    const s = stopAnswerSentence(facts, { plain: true });
+    assert.ok(typeof s === 'string' && s.length > 0, JSON.stringify(facts));
+  }
+});
+
+test('D4: the id helpers are exported: a stop\'s requirement ids, ids stripped from a text, and the plain run title', async () => {
+  const { requirementIds, stripRequirementIds, plainRunTitle } = await load();
+  assert.deepEqual(requirementIds({ change: [{ id: 'R-po-1' }, { id: 'R-ux-2' }], head: 'Run 3 · R-qa-9 would have to change' }), ['R-po-1', 'R-ux-2']);
+  assert.deepEqual(requirementIds({ head: 'Run 3 · R-po-1, R-ux-2 would have to change' }), ['R-po-1', 'R-ux-2']);
+  assert.deepEqual(requirementIds({ head: 'Run 3 · the outline would have to change' }), []);
+  assert.equal(stripRequirementIds('R-po-1, R-po-2: People save a chart'), 'People save a chart');
+  assert.equal(stripRequirementIds('A gap · R-ux-4'), 'A gap');
+  assert.equal(stripRequirementIds('Run 3 · R-ux-4 · Retry'), 'Run 3 · Retry', 'only the ids go: the run prefix stays');
+  assert.equal(stripRequirementIds('Keeps R-ux-4 honest'), 'Keeps honest');
+  assert.equal(stripRequirementIds('Nothing to strip here'), 'Nothing to strip here');
+  assert.equal(plainRunTitle('Run 3 · Export, R-po-1'), 'Export');
+  assert.equal(plainRunTitle('(untitled)'), '');
+});
+
+// ── Shaper small runs slice 8 (R-po-5, D3, D4): plain run names, and the receipt of a held answer ──────────────────
+test('s8 D3: plainRunNames maps each run (position, else index) to its plain title, skipping empty and untitled ones', async () => {
+  const { plainRunNames } = await load();
+  assert.equal(typeof plainRunNames, 'function', 'stop-description.mjs exports plainRunNames');
+  const names = plainRunNames([{ position: 3, title: 'R-po-3 · Retry logic' }, { index: 4, title: 'Run 4 · Auth setup' },
+    { position: 5, index: 9, title: 'Export' }, { position: 6, title: '(untitled)' }, { position: 7, title: '' }, { position: 8, title: 'R-ux-1' }, { position: 10 }]);
+  assert.ok(names instanceof Map);
+  assert.deepEqual([...names], [[3, 'Retry logic'], [4, 'Auth setup'], [5, 'Export']]);
+  for (const none of [undefined, null, 'x', {}]) assert.deepEqual([...plainRunNames(none)], [], String(none));
+});
+
+/** A requirement stop of run 9 with one proposed text, so the stop holds the requirement's agreed text. */
+const HELD_CHANGE = () => concernStop({ run: 9, nodeId: 'n_impl', concern: { kind: 'requirement', title: 'Too short', requirements: ['R-ux-4'],
+  proposals: [{ id: 'R-ux-4', from: 'The 30-second timeout.', text: 'A 60-second timeout', landsAs: 'running', landsRun: 9 }] } });
+async function receipt(stop, value, opts) {
+  const { heldReceiptSentence } = await load();
+  assert.equal(typeof heldReceiptSentence, 'function', 'stop-description.mjs exports heldReceiptSentence');
+  return heldReceiptSentence(stop, value, opts);
+}
+
+test('s8 D4: a held keep reads "Kept …" with the requirement\'s agreed text; plain wording drops the id', async () => {
+  assert.equal(await receipt(HELD_CHANGE(), 'keep', { kind: 'plan' }), 'Kept the 30-second timeout · R-ux-4', 'technical by default');
+  assert.equal(await receipt(HELD_CHANGE(), 'keep', { plain: true, kind: 'plan' }), 'Kept the 30-second timeout');
+  assert.equal(await receipt(HELD_CHANGE(), 'change', { plain: false, kind: 'concern' }), 'Changed the 30-second timeout · R-ux-4');
+});
+
+test('s8 D4: a held keep with no stored text reads the generic "Kept a requirement as agreed", never the bare "keep"', async () => {
+  const stop = planStop({ run: 5, concern: { kind: 'requirement', title: 'Too strict', requirements: ['R-arch-2'] } });
+  assert.equal(await receipt(stop, 'keep', { kind: 'plan' }), 'Kept a requirement as agreed');
+});
+
+test('s8 D4: every other held answer reads its full sentence, and none ends in "decided by you"', async () => {
+  const gate = gateStop({ run: 8, issues: [{ severity: 'major', title: 'x' }], fixCycles: 3 });
+  const check = stopFor(FAIL);
+  const objection = concernStop({ run: 3, concern: { title: 'Use the DB' }, decidedBefore: true });
+  const rows = [
+    [gate, 'another', 'gate', 'Started another review cycle'],
+    [gate, 'continue', 'gate', 'Accepted the review as it is'],
+    [check, 'revise', 'plan', 'Sent the plan back to be re-planned'],
+    [check, 'approve', 'plan', 'The plan was approved as written'],
+    [objection, 'revise', 'concern', 'Sent the plan back to be re-planned'],
+    [objection, 'approve', 'concern', 'The plan was approved as written'],
+  ];
+  for (const [stop, value, kind, want] of rows) {
+    const got = await receipt(stop, value, { kind });
+    assert.equal(got, want, `${stop.reason} ${value}`);
+    assert.doesNotMatch(got, /decided by you/);
+  }
+});
+
+test('s8 D4: a value that is not one of the stop\'s options gives no sentence', async () => {
+  const gate = gateStop({ run: 8, issues: [{ severity: 'major', title: 'x' }], fixCycles: 3 });
+  for (const value of ['keep', '', null, undefined]) assert.equal(await receipt(gate, value, { kind: 'gate' }), '', String(value));
+});
+
+// ── Slice 12 (D3, D5): the change and keep stops and the answer sentences with { criteria: true } ──────────────────────
+/** The parts a person reads, without the body (the stop's own text, built on the server). */
+const readParts = (d) => ({ title: d.title, main: d.main, then: d.then, other: d.other });
+const D12_REQ = { kind: 'requirement', title: 'Members only is too strict', requirements: ['R-arch-2'] };
+
+test('slice 12: the change stop with criteria, plain: "Your turn: change the criterion?" and "the criterion changes now"', async () => {
+  const { describeStop } = await load();
+  assert.deepEqual(readParts(describeStop(HELD_CHANGE(), { plain: true, criteria: true })), {
+    title: 'Your turn: change the criterion?',
+    main: { label: 'Change it and re-plan', value: 'change' },
+    then: 'the criterion changes now; the run that owns it stops and re-plans. No undo.',
+    other: { label: 'Keep it as agreed', value: 'keep' },
+  });
+  assert.deepEqual(readParts(describeStop(HELD_CHANGE(), { plain: true, criteria: false })), {
+    title: 'Your turn: change the requirement?',
+    main: { label: 'Change it and re-plan', value: 'change' },
+    then: 'the requirement changes now; the run that owns it stops and re-plans. No undo.',
+    other: { label: 'Keep it as agreed', value: 'keep' },
+  });
+  // Technical: the ids name it, so criteria changes nothing.
+  assert.deepEqual(describeStop(HELD_CHANGE(), { criteria: true }), describeStop(HELD_CHANGE()));
+});
+
+test('slice 12: the keep stop with criteria: "Your turn: keep the criterion or stop this run"; with no id the technical form says "the criterion"', async () => {
+  const { describeStop } = await load();
+  const stop = planStop({ run: 5, concern: D12_REQ });
+  assert.deepEqual(readParts(describeStop(stop, { plain: true, criteria: true })), {
+    title: 'Your turn: keep the criterion or stop this run',
+    main: { label: 'Keep it and build', value: 'keep' },
+    then: 'the run builds the plan as written.',
+    other: { label: 'Stop this run so it can change', value: 'change' },
+  });
+  assert.equal(describeStop(stop, { plain: true }).title, 'Your turn: keep the requirement or stop this run', 'without criteria: today');
+  assert.deepEqual(describeStop(stop, { criteria: true }), describeStop(stop), 'technical with an id: unchanged');
+  const none = planStop({ run: 5, concern: { ...D12_REQ, requirements: [] } });
+  assert.deepEqual(readParts(describeStop(none, { criteria: true })), {
+    title: 'Your turn: keep the criterion or stop run 5',
+    main: { label: 'Keep the criterion and build run 5', value: 'keep' },
+    then: 'run 5 builds the plan as written.',
+    other: { label: 'Stop run 5 so the criterion can change', value: 'change' },
+  });
+  assert.equal(describeStop(none).title, 'Your turn: keep the requirement or stop run 5');
+});
+
+test('slice 12: stopAnswerSentence with criteria counts criteria and words the generic keep and change; a stored text is unchanged', async () => {
+  const two = { ids: ['R-ux-4', 'R-ux-5'], text: undefined };
+  for (const plain of [true, false]) {
+    assert.equal(await sentence(keptFacts(two), { plain, criteria: true }), 'Kept 2 criteria as agreed', String(plain));
+    assert.equal(await sentence(changedFacts(two), { plain, criteria: true }), 'Changed 2 criteria', String(plain));
+    assert.equal(await sentence(keptFacts(two), { plain, criteria: false }), 'Kept 2 requirements as agreed', `${plain}: off`);
+  }
+  assert.equal(await sentence({ short: 'keep' }, { plain: true, criteria: true }), 'Kept a criterion as agreed');
+  assert.equal(await sentence({ short: 'change' }, { plain: true, criteria: true }), 'Changed a criterion');
+  assert.equal(await sentence(keptFacts({ text: undefined }), { plain: true, criteria: true }), 'Kept a criterion as agreed', 'no stored text');
+  assert.equal(await sentence(keptFacts(), { criteria: true }), 'Kept the 30-second timeout · R-ux-4', 'the stored text is the person\'s');
+  for (const short of ['another cycle', 'accepted as is', 're-plan', 'approved as is', 'build the plan', 'answered']) {
+    assert.equal(await sentence({ short }, { plain: true, criteria: true }), await sentence({ short }, { plain: true }), short);
+  }
+  const { GENERIC_STOP_WORDS } = await load();
+  assert.equal(GENERIC_STOP_WORDS.keep, 'Kept a requirement as agreed', 'the frozen map keeps today\'s words');
+});

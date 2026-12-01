@@ -55,6 +55,11 @@ function holding(reply) {
   });
   return { calls, run, entered, release: () => { for (const open of gates.splice(0)) open(); } };
 }
+/** AbortSignal.timeout's timer does not hold the event loop open: one ref'd timer while a test's runner hangs. */
+function holdLoop(t) {
+  const hold = setTimeout(() => {}, 5000);
+  t.after(() => clearTimeout(hold));
+}
 /** The prompt with every quoted block cut out: what the model reads as instructions. */
 function outsideQuotes(prompt) {
   let out = prompt;
@@ -173,7 +178,8 @@ test('the default limit is 10 000 ms and is what the model call receives', async
   assert.deepEqual(seen, [10_000, 30]);
 });
 
-test('a failed call, a reply with no JSON and a hung model are results, never throws', async () => {
+test('a failed call, a reply with no JSON and a hung model are results, never throws', async (t) => {
+  holdLoop(t);
   assert.deepEqual(await fill({}, { run: async () => { throw new Error('marmotfill'); } }), { ok: false, reason: 'model call failed' });
   assert.deepEqual(await fill({}, { run: async () => ({ text: 'no json here' }) }), { ok: false, reason: 'unreadable reply' });
   assert.deepEqual(await fill({}, { run: () => new Promise(() => {}), timeoutMs: 30 }), { ok: false, reason: 'timeout' });
@@ -308,7 +314,8 @@ test('sizing with nothing open still makes its one call', async () => {
   assert.equal(calls.length, 1);
 });
 
-test('R-qa-4: a size reply with no valid size, no JSON, a failure or a hung model are reasons, never throws', async () => {
+test('R-qa-4: a size reply with no valid size, no JSON, a failure or a hung model are reasons, never throws', async (t) => {
+  holdLoop(t);
   for (const reply of [{ proposals: {} }, { size: 'huge' }, { proposals: {}, size: null }]) {
     assert.deepEqual(await resize({}, { run: replying([], reply) }), { ok: false, reason: 'unreadable reply' }, JSON.stringify(reply));
   }

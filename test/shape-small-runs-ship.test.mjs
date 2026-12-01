@@ -919,7 +919,7 @@ shipT('s9 acceptance: with Away mode on, the note stays unacknowledged and Ship 
 }, SMALL_ON);
 
 // The requirement's own example (R-po-4).
-shipT("R-po-4 example: all verdicts pass with one note about a slow test; with Away mode on the Ship card lists it beside Accept, Fix now and Later, Ship stays disabled, and it unlocks only after the owner clicks Accept", async () => {
+shipT("R-po-4 example: all verdicts pass with one note about a slow test; with Away mode on the Ship card lists it beside Accept as it is, Fix before shipping and Follow up later, Ship stays disabled, and it unlocks only after the owner clicks Accept", async () => {
   await withAway(async () => {
     const seen = []; forge(seen);
     const w = fiveRuns(notes(SLOW));
@@ -935,7 +935,7 @@ shipT("R-po-4 example: all verdicts pass with one note about a slow test; with A
     const rows = () => [...card.querySelectorAll('.ask-shipcard-notes .plan-check-row')];
     const buttonsOf = () => [...card.querySelectorAll('.ask-shipcard-notes button')];
     assert.deepEqual(rows().map((r) => r.querySelector('.plan-check-label').textContent), [SLOW], 'the note is listed');
-    assert.deepEqual(buttonsOf().map((b) => b.textContent), ['Accept', 'Fix now', 'Later']);
+    assert.deepEqual(buttonsOf().map((b) => b.textContent), ['Accept as it is', 'Fix before shipping', 'Follow up later']);
     assert.equal(createButton(card).getAttribute('aria-disabled'), 'true', 'Ship stays off');
     assert.equal(createButton(card).getAttribute('aria-description'), 'Blocked: 1 note to answer');
     assert.equal('acks' in checkOf(w.f.id), false);
@@ -947,8 +947,10 @@ shipT("R-po-4 example: all verdicts pass with one note about a slow test; with A
       await until(() => createButton(card).getAttribute('aria-disabled') !== 'true');
     } finally { globalThis.fetch = real; }
     assert.equal(createButton(card).getAttribute('aria-disabled'), null, "the owner's click unlocks Ship");
-    assert.deepEqual(buttonsOf().map((b) => b.textContent), ['Change']);
-    assert.match(rows()[0].title, / · Accepted by you · \d\d:\d\d$/);
+    // J4: no fix run is added yet, so the group stays, with the pick pressed (D7).
+    assert.deepEqual(buttonsOf().map((b) => [b.textContent, b.getAttribute('aria-pressed')]),
+      [['Accept as it is', 'true'], ['Fix before shipping', 'false'], ['Follow up later', 'false']]);
+    assert.match(rows()[0].title, / · accepted · \d\d:\d\d$/);
     assert.deepEqual(Object.keys(checkOf(w.f.id).acks), ['note-1']);
     await until(() => featurePrSetting(w.f.id).outcome?.status === 'opened');
     assert.equal(ghCalls(seen, 'create').length, 1);
@@ -1253,3 +1255,18 @@ shipT('flag off: ship.smallRuns has no story key', async () => {
   assert.ok(sr.care, 'fixture: a marked feature');
   assert.equal('story' in sr, false);
 }, { WORCA_FLAGS: undefined });
+
+// ── Shaper slice 12 (Step 6): the confirm and PUT refusals of a marked feature say "criterion" with the flag on ──────
+shipT('slice 12: confirm and PUT refusals of a marked feature say "criterion" with the flag on and "requirement" with it off', async () => {
+  for (const on of [true, false]) {
+    const w = smallWorld();
+    const word = on ? 'criterion' : 'requirement';
+    const out = await withEnvVars(on ? SMALL_ON : { WORCA_FLAGS: undefined }, async () => {
+      const loose = await confirm(w.f.id, { id: 'R-x-9' });
+      const notMet = await putMarks(w.f.id, [{ id: 'R-comp-4', mark: 'not-met', target: 'Run 5' }]);
+      return { loose: [loose.status, await loose.json()], notMet: [notMet.status, await notMet.json()] };
+    });
+    assert.deepEqual(out.loose, [400, { code: 'ACCEPTANCE_INVALID', error: `R-x-9 is not an agreed ${word}` }], `flag ${on}`);
+    assert.deepEqual(out.notMet, [400, { code: 'ACCEPTANCE_INVALID', error: `R-comp-4: a ${word} a person confirms is marked met` }], `flag ${on}`);
+  }
+});

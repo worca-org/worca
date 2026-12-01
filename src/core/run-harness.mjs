@@ -54,8 +54,8 @@ import {
   pipelineCostLimitUsd, totalCostLimitUsd, costLimitResetPeriod,
   memoryCaps,
 } from './settings.mjs';
-import { hasProjectSetting, utilityModelFor, resolveSetting } from './settings-cascade.mjs';
-import { withRole, roleModelFor, jobSlot, roleOf, roleAuthState } from './model-roles.mjs';
+import { hasProjectSetting, resolveSetting } from './settings-cascade.mjs';
+import { roleOf, roleAuthState, modelForJob, resolveJobModel } from './model-roles.mjs';
 import { roleDefaultFor, ROLE_DEFAULT_HARNESSES } from './role-defaults.mjs';
 import { secretPathsFor } from './secret-paths.mjs';
 import { mountDirs, mountMemory, refreshMount, syncBack, memoryTotals, validateMemoryScope, withStoreLock, memoryRulesPath, memoryWorkPath, MEMORY_RULES_REL, MEMORY_INJECTED_ENTRY, memoryLoadedPath, readFrozenSet, frozenManifest, writeFrozenCopies, renderRoleNotes, restoreRulesCopy } from './memory-sync.mjs';
@@ -153,7 +153,7 @@ import { readRunTags } from './run-tags-store.mjs';
 import { missingRequired } from '../shared/tag-dimensions.mjs';
 import { byActor } from './identity.mjs';
 import { isWorkspaceScanWorkflow, WORKSPACE_RESYNTH_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_ID, AUTO_WORKFLOW_ID } from './graph/builtin-workflows.mjs';
-import { signInRefusalText } from './factory-models.mjs';
+import { signInRefusalText, roleUnsetRefusalText } from './factory-models.mjs';
 import { agentIdentity } from './agent-user.mjs';
 import { resolveRegistry, requiredOf, toolNameLimitFor, skipReasonText, cachedTeamFor } from './mcp/registry.mjs';
 import { loadCatalog } from './mcp/catalog.mjs';
@@ -186,7 +186,9 @@ import { nightState, decideDelayMs, nightAnchorMs, runAllowed } from './night/ac
 import { decideAsk } from './night/decider.mjs';
 import { planRule } from './night/strategies.mjs';
 import { PLAN_ASK_KIND, initialShaping } from './shape/run.mjs';
-import { outlineKeptNote, outlineKeptStub, careAuditLine } from '../shared/shape/feature-log.mjs';
+import { outlineKeptNote, outlineKeptStub, careAuditLine, logMeta } from '../shared/shape/feature-log.mjs';
+import { NEW_WORDS } from '../shared/shape/stored-words.mjs';
+import { logBy, auditStoppedToAsk } from './shape/feature-history.mjs';
 import { runNightAnalysis, readMemoryText } from './night/analysis.mjs';
 import { resolveDeciderPair } from './night/decider-model.mjs';
 import { writeNightDecision, countNightDecisions, nightCounts, nightGateCycles, nightSpendSinceUsd } from './night/store.mjs';
@@ -1498,19 +1500,43 @@ export class RunHarness extends EventEmitter {
     if (pq.stop) return;                 // Small runs C3 (D14): the orchestrator writes the stop's one answered line
     const d = value && typeof value === 'object' && typeof value.decision === 'string' ? value.decision : null;
     let line = null;
+    let source = pq.kind;                // D7: the record's source, by ask
     if (pq.kind === 'workflow') line = `Workflow proposal **${d === 'decline' ? 'declined' : d || 'answered'}**`;
     else if (pq.kind === 'gate') line = `Gate **${d || 'answered'}**`;
     else if (pq.kind === 'recovery') line = `Recovery decision **${d || 'answered'}**`;
-    else if (pq.kind === PLAN_ASK_KIND && pq.plan?.attached) line = `Attached requirements **${d === 'approve' ? 'agreed' : d || 'answered'}**`;
-    else if (pq.kind === PLAN_ASK_KIND && pq.plan?.outline) line = `Slice outline **${d || 'answered'}** (round ${pq.plan.round || 1}${outlineKeptNote(pq.plan, d, value)})`;
-    else if (pq.kind === PLAN_ASK_KIND && pq.concern) line = `Plan concern **${d === 'revise' ? 'accepted' : d === 'approve' ? 'overridden' : d || 'answered'}**`;
+    else if (pq.kind === PLAN_ASK_KIND && pq.plan?.attached) { line = `Attached requirements **${d === 'approve' ? 'agreed' : d || 'answered'}**`; source = 'attached'; }
+    else if (pq.kind === PLAN_ASK_KIND && pq.plan?.outline) { line = `Slice outline **${d || 'answered'}** (round ${pq.plan.round || 1}${outlineKeptNote(pq.plan, d, value)})`; source = 'outline'; }
+    else if (pq.kind === PLAN_ASK_KIND && pq.concern) { line = `Plan concern **${d === 'revise' ? 'accepted' : d === 'approve' ? 'overridden' : d || 'answered'}**`; source = 'concern'; }
     // B1 (D6): a marked run's requirements approval names its own step ("Requirements agreed" on the one card).
-    else if (pq.kind === PLAN_ASK_KIND && pq.plan?.requirements && this._shapeRec?.smallRuns) line = `Requirements approval **${d || 'answered'}**`;
-    else if (pq.kind === PLAN_ASK_KIND) line = `Plan approval **${d || 'answered'}**`;
+    else if (pq.kind === PLAN_ASK_KIND && pq.plan?.requirements && this._shapeRec?.smallRuns) { line = shaperSmallRunsOn() ? `${NEW_WORDS.approval} **${d || 'answered'}**` : `Requirements approval **${d || 'answered'}**`; source = 'requirements'; }
+    else if (pq.kind === PLAN_ASK_KIND) { line = `Plan approval **${d || 'answered'}**`; source = 'plan'; }
     else if (pq.kind === 'care') line = careAuditLine(value, { effort: shaperSmallRunsOn() });
     else if (pq.kind === 'prototype') line = `Prototype **${d || 'answered'}** (${pq.prototype?.moment || 'step'})`;   // C1
     if (!line) return;
-    appendAudit(this.pipeline.dir, `${line}${byActor(by)}.`, { actor: by }).catch(() => {});
+    const facts = { decision: d || 'answered', ...(pq.kind === 'prototype' ? { moment: pq.prototype?.moment || 'step' } : {}) };
+    appendAudit(this.pipeline.dir, `${line}${byActor(by)}.`, { actor: by, meta: this._logMeta({ kind: 'decision', source, actor: by, facts }) }).catch(() => {});
+  }
+
+  /** Shaper D7: whether this run's audit rows carry the feature log's record. The run's own marker (set before the
+   *  scheduler starts), its Start record, or, for a slice run before the marker is set and a Verifier run (never
+   *  stamped), its feature's. Never the live flag: a marked feature stays marked. */
+  _recordMarked() {
+    if (this._smallRunsMarked === true || this._shapeRec?.smallRuns === true) return true;
+    const fid = this.runShape?.slice?.feature || this.runShape?.verify?.featureId || null;
+    if (!fid) return false;
+    if (this._recordMarkedOf?.fid !== fid) {
+      let marked = false;
+      try { marked = !!smallRunsOfFeature(fid); } catch { marked = false; }
+      this._recordMarkedOf = { fid, marked };
+    }
+    return this._recordMarkedOf.marked;
+  }
+
+  /** Shaper D7: an audit row's record (src/shared/shape/feature-log.mjs logMeta), or null on a run that is not marked.
+   *  `by` names who answered outright; otherwise it is read from the answer's `actor`. */
+  _logMeta({ kind, source, actor = null, by = null, run = null, qid = null, facts = null }) {
+    if (!this._recordMarked()) return null;
+    return logMeta({ kind, by: by ?? logBy(actor, { auto: this.auto === true }), source, run, qid, facts });
   }
 
   _checkPause() {
@@ -3694,6 +3720,10 @@ export class RunHarness extends EventEmitter {
     if (plan.engines.includes('claude') && this._signInBlocked?.length) {
       throw engineRefusal('claude', signInRefusalText(this._signInBlocked, this._signInLabels), plan.steps.claude);
     }
+    // A Claude step with no model at all (its role empty, Claude Code signed out): the job refusal's rule and words.
+    if (plan.engines.includes('claude') && this._roleUnset?.length) {
+      throw engineRefusal('claude', roleUnsetRefusalText(this._roleUnset), plan.steps.claude);
+    }
     const lines = [];
     for (const name of plan.engines) {
       if (name === 'claude') continue;
@@ -4230,7 +4260,7 @@ export class RunHarness extends EventEmitter {
     if (engine !== 'opencode' || (typeof this.claude.model === 'string' && this.claude.model.trim())) return null;
     let model = null;
     try {
-      const chat = withRole(resolveSetting('models.opencode.ask').value, 'opencode', 'askModels');
+      const chat = resolveJobModel('chat', { engine: 'opencode' });
       if (chat && typeof chat.model === 'string' && chat.model.trim()) model = chat.model;
     } catch { model = null; }
     // Never OpenCode Zen (opencode/…), from the chat slot either: that is exactly the default this gate exists to avoid
@@ -4283,7 +4313,9 @@ export class RunHarness extends EventEmitter {
     const named = [
       ...Object.values(steps || {}).map((s) => s?.model),
       ...manifestModels(onDefault || []),
-      ...(this._helperEngine() === engine ? ['title', 'overview', 'prDescription', 'memoryDefrag'].map((job) => this._utilitySlot(job).model || fallback) : []),
+      ...(this._helperEngine() === engine
+        ? (await Promise.all(['title', 'overview', 'prDescription', 'memoryDefrag'].map((job) => this._jobModel(job, { withRunModel: job === 'title' }))))
+          .map((p) => p.model || fallback) : []),
       effectiveNightConfig(this.projectDir).config?.deciderModel,
     ];
     return new Set([runModel, ...named.filter(Boolean).map((m) => own(m) || runModel)]);
@@ -4452,12 +4484,28 @@ export class RunHarness extends EventEmitter {
     return scope && hasProjectSetting('pipelineCostLimitUsd', scope) ? pipelineCostLimitUsd(scope) : undefined;
   }
 
-  _utilitySlot(job) {
-    const scope = this._settingsScope();
+  /** A helper job's model on this run (model-roles.mjs modelForJob, the job table's row `job`) on the helper engine:
+   *  the job's slot (project > user), else its role (the project's team roles too), else, with `withRunModel`, the
+   *  run's model when the helper runs on the run's engine, else Worca's role default, else a refusal. */
+  async _jobModel(job, { withRunModel = false, own, claudeAuth, explicit = null } = {}) {
+    const dir = this._settingsScope();
+    const scope = dir ? { projectDir: dir, ...(this.pipeline?.projectKey ? { projectKey: this.pipeline.projectKey } : {}) } : { workspace: true };
+    return modelForJob(job, {
+      engine: this._helperEngine(), scope, ...(own !== undefined ? { own } : {}), ...(explicit ? { explicit } : {}),
+      // A sign-in the caller already read (Auto's probe): no second probe.
+      ...(claudeAuth ? { claudeAuth, probeAuth: async () => claudeAuth } : {}),
+      runModel: withRunModel ? this._helperRunModel() : null,
+    });
+  }
+
+  /** The run's model as a helper job's fallback: only when the helper runs on the run's engine and that engine owns it
+   *  (a Cursor model means nothing to Claude). Copilot names it in its own form (_engineModel). */
+  _helperRunModel() {
+    const runEngine = this.claude.engine || 'claude';
     const engine = this._helperEngine();
-    const slot = utilityModelFor(engine, job, scope ? { projectDir: scope } : { workspace: true });
-    // Model roles (D3): an unset helper slot takes its role (Claude's classifier → everyday, every other job → quick).
-    return withRole(slot, engine, jobSlot(engine, job));
+    if (engine !== runEngine) return null;
+    return (engine === 'copilot' ? this._engineModel(this.claude.model || undefined)
+      : modelForEngine(this.claude.model || null, engine, { projectDir: this.projectDir })) || null;
   }
 
   /** The engine worca's helper jobs run on (model-env.mjs helperEngineFor): Claude on a Cursor run. */
@@ -4467,12 +4515,6 @@ export class RunHarness extends EventEmitter {
   _helperSpawn() {
     const engine = this._helperEngine();
     return { engine, ...(engine === (this.claude.engine || 'claude') && this.claude.bin ? { bin: this.claude.bin } : {}) };
-  }
-
-  _titleSlotOpts() {
-    const slot = this._utilitySlot('title');
-    if (this._helperEngine() === 'claude') return slot.source === 'project' && slot.model ? { storedTitle: slot.model } : {};
-    return slot.model ? { model: slot.model, ...(slot.effort ? { effort: slot.effort } : {}) } : {};
   }
 
   /** The run's model for a call on Claude (the run title on a Claude run). Another engine's model means nothing to Claude,
@@ -7462,6 +7504,8 @@ export class RunHarness extends EventEmitter {
         this._log('orchestrator', 'info', `auto-answering gate ${id} -> continue`);
         return { decision: 'continue' };
       }
+      // Shaper D7: a marked run that stops to ask says so once per question id (a resume re-raising it writes nothing).
+      if (stop && !this.auto && this.pipeline?.id && this._recordMarked()) auditStoppedToAsk(this.pipeline.id, { qid: id, stop });
       return await new Promise((resolveP, rejectP) => {
         // An outline ask keeps its marker and round, so _auditDecision can word its answer (F38); a requirements ask its
         // marker (B1, D6: isRequirementsAsk's predicate).
@@ -7699,6 +7743,11 @@ export class RunHarness extends EventEmitter {
       // the check below drops the decision.
       sleep: (ms) => sleepAbortable(ms, this._nightSignal()),
     });
+    // No model can weigh the options (the Deep thinking role is empty and Claude Code is signed out): no decision, the
+    // question waits for a person (_nightAnalyze wrote the one warn line). A --yes run has nobody to wait for.
+    if (analysis.refused && this.pendingQuestion?.id === q.id) {
+      return this.auto ? this._nightAutoFallback(q, 'no model can weigh the options') : undefined;
+    }
     if (!result || this.pendingQuestion?.id !== q.id) return;   // neverDecide, or the user answered while we thought
     // The user may have switched night mode off while we thought (a slow analysis, a backoff):
     // re-resolve the switches and drop the decision unless night mode may still decide.
@@ -7916,6 +7965,12 @@ export class RunHarness extends EventEmitter {
     const id = `night-decider-${randomUUID().slice(0, 8)}`;
     const { config } = effectiveNightConfig(this.projectDir);
     const pair = await this._nightDeciderPair(config);
+    if (pair.refusal) {
+      into.refused = true;
+      const line = `Away mode: ${pair.refusal.message} The question waits for you.`;
+      if (!(this._nightWarned ||= new Set()).has(line)) { this._nightWarned.add(line); this._log('night', 'warn', line); }
+      throw Object.assign(new Error(pair.refusal.message), { notStarted: true, code: pair.refusal.code });
+    }
     // The decision record names the pair the review ran with, even when the call then fails.
     into.model = pair.model; into.effort = pair.effort;
     const tokensOf = (u) => (Number(u?.input_tokens) || 0) + (Number(u?.output_tokens) || 0);
@@ -7985,32 +8040,30 @@ export class RunHarness extends EventEmitter {
     try { models = await listModels(''); } catch { /* unreadable catalog: a configured id reads as not in it */ }
     // The decider runs on the helper engine (helperEngineFor: the run's engine, or Claude on a Cursor run), like every
     // other run-scoped helper job: only that engine's catalog rows can be picked, the run's model counts only when the
-    // decider runs on the run's engine and that engine owns it (a Cursor model means nothing to Claude), and on Codex
-    // an unnamed model is codex's own default, named so the decision record and the cost say which model weighed the options.
-    const runEngine = this.claude.engine || 'claude';
+    // decider runs on the run's engine and that engine owns it (a Cursor model means nothing to Claude).
     const engine = this._helperEngine();
-    const runModel = engine !== runEngine ? null
-      : (engine === 'copilot' ? this._engineModel(this.claude.model || undefined)
-        : modelForEngine(this.claude.model || null, engine, { projectDir: this.projectDir })) || null;
-    // Model roles (D3): an unset decider takes the deep role (a stored one beats the run's model). Worca's default for
-    // the role (#1450) is the floor below the run's model, never above it.
-    const stored = config.deciderModel ? null : roleModelFor(engine, 'nightMode.deciderModel', { floor: false });
-    const floorPick = config.deciderModel || stored || runModel ? null : roleModelFor(engine, 'nightMode.deciderModel');
-    const role = stored || floorPick;
-    // Named before the effort is checked, so an effort codex's default model does not offer (max, xhigh) drops to medium.
-    const fallback = !runModel && !floorPick && engine === 'codex' ? CODEX_DEFAULT_MODEL : null;
+    const runModel = this._helperRunModel();
+    // The decider job (model-jobs.mjs `awayDecider`): the Away settings' pick, else the Deep thinking role (the
+    // project's team roles too), else the run's model, else Worca's Deep default; nothing: a refusal, no decision.
+    const pick = await this._jobModel('awayDecider', {
+      own: { model: config.deciderModel || null, effort: config.deciderEffort || null }, withRunModel: true,
+    });
+    if (pick.refusal) return { model: null, effort: null, source: 'none', stale: null, refusal: pick.refusal };
+    // The run's model goes in as the fallback resolveDeciderPair keeps for a configured model that needs a sign-in. The
+    // Away settings' effort goes in as stored (NIGHT_EFFORTS): resolveDeciderPair checks it against the model's efforts.
     const pair = resolveDeciderPair({
-      deciderModel: config.deciderModel || role?.model,
-      deciderEffort: config.deciderModel ? config.deciderEffort : (role?.effort ?? config.deciderEffort),
-      runModel: runModel || fallback,
+      deciderModel: pick.source === 'run-model' ? null : pick.model,
+      deciderEffort: config.deciderEffort || pick.effort,
+      runModel,
     }, { models: models.filter((m) => m && runsOn(m, engine)) });
-    if (fallback && pair.model === fallback && pair.source === 'run') pair.source = 'default';
     const warn = (text) => {
       if ((this._nightWarned ||= new Set()).has(text)) return;
       this._nightWarned.add(text);
       this._log('night', 'warn', text);
     };
     const used = pair.model ? JSON.stringify(pair.model) : 'the default model';
+    // A set decider model this engine cannot run (another harness's): the resolver skipped it (pick.stale).
+    if (pick.stale && !pair.stale) warn(`Away mode: the model set to weigh the options, ${JSON.stringify(pick.stale)}, does not run on ${engine} — the review uses ${used} instead`);
     if (pair.stale) warn(`Away mode: the model set to weigh the options, ${JSON.stringify(pair.stale)}, ${pair.staleWhy === 'sign-in' ? 'needs its provider set up' : 'is not in the model catalog'} — the review uses ${used} instead`);
     if (pair.effortDropped) warn(`Away mode: ${used} does not offer effort "${pair.effortDropped}" — the review runs at ${pair.effort} effort`);
     return pair;
@@ -9956,7 +10009,13 @@ export class RunHarness extends EventEmitter {
    * binary 157x per `npm test` until 2026-08-30. Exposed as a method so the
    * plumbing is unit-testable (ESM imports cannot be spied).
    */
-  _titleGenOpts() {
+  async _titleGenOpts() {
+    // The title job (model-jobs.mjs `title`) resolved for this run on the helper engine: its slot, the Quick role (team
+    // roles too), the run's model when the helper runs on the run's engine, Worca's Quick default; a refusal spawns
+    // nothing (generateTitle reports it through onError: one warn line). On Claude a non-empty WORCA_TITLE_MODEL is the
+    // explicit pick (title.mjs resolveTitleModel: the operator escape hatch, verbatim, no catalog check).
+    const fromEnv = this._helperEngine() === 'claude' && typeof process.env.WORCA_TITLE_MODEL === 'string' ? process.env.WORCA_TITLE_MODEL.trim() : '';
+    const pick = await this._jobModel('title', { withRunModel: true, ...(fromEnv ? { explicit: { model: fromEnv } } : {}) });
     return {
       // §2.1 row 3: fire-and-forget title generation was the one remaining worca-cc
       // process started inside the user's LIVE checkout. Once a run root exists
@@ -9965,13 +10024,10 @@ export class RunHarness extends EventEmitter {
       cwd: this.runCwd ?? this.projectDir,
       signal: this.abort.signal,
       mock: this.claude.mock,
-      // The run's own model is the title default (#422, title.mjs#resolveTitleModel):
-      // an install with no first-party model titles its runs with no setup. The title
-      // runs on the helper engine (helperEngineFor): Claude, Codex, or Claude for a Cursor run.
-      // Only a Claude run's own model is passed; another engine's model means nothing there.
+      // The title runs on the helper engine (helperEngineFor): Claude, Codex, or Claude for a Cursor run.
       ...this._helperSpawn(),
-      runModel: this._helperEngine() === 'claude' && (this.claude.engine || 'claude') === 'claude' ? this._claudeCallModel() : null,
-      ...this._titleSlotOpts(),
+      pick,
+      ...(this._helperEngine() !== 'claude' && pick.model ? { model: pick.model, ...(pick.effort ? { effort: pick.effort } : {}) } : {}),
       run: this.opts.titleRunClaude,            // test seam (like nightRunClaude); undefined → runClaude
       bridgeTag: `run-title:${this.pipeline?.id || 'run'}`,   // a bridged title model: its upstream cost comes back under this tag
       onCost: (c) => this._bookTitleCost(c),
@@ -10022,7 +10078,7 @@ export class RunHarness extends EventEmitter {
     if (this.opts.titleLocked) { this.state.titleProvisional = false; this._titlePromise = Promise.resolve(); return; }
     if (!prompt || !id) { this._titlePromise = Promise.resolve(); return; }
     this._titlePromise = Promise.resolve()
-      .then(() => generateTitle(prompt, this._titleGenOpts()))
+      .then(async () => generateTitle(prompt, await this._titleGenOpts()))
       .then((real) => {
         if (!real || real === this.state.title) return;     // empty / unchanged → keep provisional
         if (this.abort.signal.aborted) return;
@@ -11077,7 +11133,7 @@ export class RunHarness extends EventEmitter {
     const r = await mergeBaseBeforeRun(resolve(m.projectDir), { base, feature: info.branch })
       .catch((err) => ({ merged: false, status: 'error', behind: 0, files: [], error: err?.message }));
     const line = baseMovedAudit(base, info.branch, r);
-    if (line) await appendAudit(this.pipeline.dir, line).catch(() => {});
+    if (line) await appendAudit(this.pipeline.dir, line, { meta: this._logMeta({ kind: 'event', source: 'base', by: 'worca' }) }).catch(() => {});
     if (r.merged && r.to) {
       const rec = this.state.branches[m.projectKey];
       this.state.branches[m.projectKey] = { ...rec, baseSha: r.to, diffBase: r.to, startHead: r.to, baseMerged: { base, behind: r.behind } };
@@ -11252,7 +11308,8 @@ export class RunHarness extends EventEmitter {
     await this._refreshMergeBases();
     await this._persist();
     for (const [i, d] of missing.entries()) {
-      await appendAudit(this.pipeline.dir, baseMovedAudit(d.branch, info.branch, { merged: true, behind: behind[i] })).catch(() => {});
+      await appendAudit(this.pipeline.dir, baseMovedAudit(d.branch, info.branch, { merged: true, behind: behind[i] }),
+        { meta: this._logMeta({ kind: 'event', source: 'base', by: 'worca' }) }).catch(() => {});
     }
     this._log('worktree', 'info', `took in the work of ${missing.map((d) => d.branch).join(', ')} before going on`);
     return { ok: true, merged: missing.map((d) => ({ index: d.index, branch: d.branch })) };
@@ -11271,8 +11328,9 @@ export class RunHarness extends EventEmitter {
     if (NOTHING.has(r.status)) return;
     const status = r.error === 'dirty' ? 'dirty' : r.status;   // mergeBaseInto refused a checkout with uncommitted work
     const lead = onAnswer ? 'After your answer' : 'Resumed';
-    const line = baseMovedAudit(base, info.branch, r) || (r.merged ? null : `${lead} · could not take in the latest finished work (${status}).`);
-    if (line) await appendAudit(this.pipeline.dir, line).catch(() => {});
+    const moved = baseMovedAudit(base, info.branch, r);
+    const line = moved || (r.merged ? null : `${lead} · could not take in the latest finished work (${status}).`);
+    if (line) await appendAudit(this.pipeline.dir, line, moved ? { meta: this._logMeta({ kind: 'event', source: 'base', by: 'worca' }) } : {}).catch(() => {});
     const tip = r.merged && r.to ? await commitOf(info.worktreeDir, `${r.to}^2`) : null;
     const baseMerged = { base, behind: r.behind || 0, merged: !!tip, onResume: true, ...(tip ? {} : { status }) };
     const patch = (rec) => (rec ? { ...rec, ...(tip ? { baseRefs: { ...(rec.baseRefs || {}), [base]: tip } } : {}), baseMerged } : rec);

@@ -612,7 +612,7 @@ const D2_MEMBERS = `(() => {
     const stage = a.querySelector(':scope > .runs-stage');
     // The D4 truncation proof: the line keeps its natural width (never clipped), the title is what ellipsizes.
     const sub = a.querySelector(':scope > .runs-row-sub'); const sb = sub ? sub.getBoundingClientRect() : null;
-    return { text: t.textContent, pid: a.dataset.pipelineId || '', height: Math.round(ab.height * 10) / 10, staged: !!stage,
+    return { text: t.textContent, tip: a.getAttribute('title'), pid: a.dataset.pipelineId || '', height: Math.round(ab.height * 10) / 10, staged: !!stage,
       sub: sub ? sub.textContent : null, subW: sb ? Math.round(sb.width * 10) / 10 : null, subScroll: sub ? sub.scrollWidth : null, subClient: sub ? sub.clientWidth : null,
       titleCut: t.scrollWidth > t.clientWidth, titleEllipsis: getComputedStyle(t).textOverflow === 'ellipsis', anchorFits: a.scrollWidth <= a.clientWidth + 1,
       stageInside: stage ? stage.getBoundingClientRect().bottom <= ab.bottom + 0.5 : null, rounds: !!it.querySelector(':scope > .runs-rounds-line'),
@@ -716,9 +716,11 @@ async function d2Phase() {
         check(m.rows.some((r) => r.staged) && m.rows.filter((r) => r.staged).every((r) => r.stageInside), `runs-list, ${theme}, ${width}px: the staged live member's .runs-stage bottom is inside its anchor`);
         check(m.rows.some((r) => r.rounds), `runs-list, ${theme}, ${width}px: the member with a fix round keeps its rounds line`);
         // Owner direction db0a5c6c7: a member says the card's short word; runs 1–9 finished, so each reads 'done' (run 3's
-        // line is its fix round's, the rounds line below it: D6).
-        const words = m.rows.slice(0, 9).filter((r) => !r.rounds).map((r) => r.sub);
-        check(words.length === 8 && words.every((w) => w === 'done'), `runs-list, ${theme}, ${width}px: the finished members read the card's short word 'done' (${JSON.stringify(words)})`);
+        // line is its fix round's, the rounds line below it: D6). Slice 8 (R-po-5): a marked done row shows no word; its
+        // tooltip and accessible text say "{title}, done".
+        const doneSaid = (r) => r.sub === 'done' || (r.sub == null && /, done( · |$)/.test(String(r.tip)) && /, done$/.test(r.text));
+        const words = m.rows.slice(0, 9).filter((r) => !r.rounds).map((r) => [r.sub, r.tip, r.text]);
+        check(words.length === 8 && m.rows.slice(0, 9).filter((r) => !r.rounds).every(doneSaid), `runs-list, ${theme}, ${width}px: the finished members say 'done', as the short word or as a marked row's name (${JSON.stringify(words)})`);
         // D4 truncation, measured: every member's line at its natural width (rect width = scrollWidth ±1px, never clipped).
         const clipped = m.rows.filter((r) => r.sub && (Math.abs(r.subW - r.subScroll) > 1 || r.subScroll > r.subClient));
         check(!clipped.length, `runs-list, ${theme}, ${width}px: every member's .runs-row-sub keeps its natural width (${JSON.stringify(m.rows.map((r) => [r.sub, r.subW, r.subScroll, r.subClient]))})`);
@@ -1888,7 +1890,7 @@ async function shipNotesPhase() {
   const NOTE = 'the import test takes 40 s';
   const seedNote = () => setVerify(x.f, vCheck(x, vpid, 'clean', { headSha, result: { held: HELD.concat(GAP.id), gaps: [], findings: [{ id: 'note-1', text: NOTE }] } }));
   const CARD = '#group-detail [data-ship-card="ready"]';
-  // Slice 15: the flag-on grid card answers a note with Accept / Fix now / Later; Create is off through aria-disabled.
+  // Slice 15: the flag-on grid card answers a note with its three answers (J3); Create is off through aria-disabled.
   const ACCEPT = `${CARD} [data-act="ship-answer-note-1-accept"]`;
   const state = () => ev(`(() => { const c = document.querySelector(${JSON.stringify(CARD)}); if (!c) return null;
     const row = c.querySelector('.ask-shipcard-notes .plan-check-row'); const b = c.querySelector('[data-act="ship-create"]');
@@ -1896,6 +1898,7 @@ async function shipNotesPhase() {
     return { row: row ? row.innerText : null, by: row ? row.querySelector('.ask-shipcard-by')?.textContent || null : null,
       title: row ? row.title : null,
       accept: !!c.querySelector('[data-act="ship-answer-note-1-accept"]'), change: !!c.querySelector('[data-act="ship-answer-note-1-change"]'),
+      pressed: c.querySelector('[data-act="ship-answer-note-1-accept"]')?.getAttribute('aria-pressed') ?? null,
       wait: !!(row && row.querySelector('.plan-check-mark.is-wait')),
       disabled: !!(b && (b.disabled || b.getAttribute('aria-disabled') === 'true')), primary: !!(b && b.classList.contains('btn-primary')),
       stats: stats?.textContent || '',
@@ -1918,20 +1921,21 @@ async function shipNotesPhase() {
     if (!await waitFor(`!!document.querySelector(${JSON.stringify(ACCEPT)})`, `the Ship card's note and its Accept (${theme})`)) continue;
     const before = await state();
     results.lists.push({ list: 'ship note before', theme, ...before });
-    check(before.row && before.row.includes(NOTE) && before.wait && before.accept,
-      `ship note, ${theme}: the note is listed with the wait mark and its Accept / Fix now / Later (${JSON.stringify(before)})`);
+    check(before.row && before.row.includes(NOTE) && before.wait && before.accept && before.pressed === 'false',
+      `ship note, ${theme}: the note is listed with the wait mark and its three answers, none pressed (${JSON.stringify(before)})`);
     check(before.disabled && !before.primary && before.stats === 'Your turn: answer 1 note',
       `ship note, ${theme}: Create is off until the note is answered (${JSON.stringify(before)})`);
     check(before.whys === 0 && before.describedBy,
       `ship note, ${theme}: the note is said once, no reason line, and Create says why (${JSON.stringify(before)})`);
     await capture(`app-ship-note-before-${theme}.png`);
     await ev(`(() => { document.querySelector(${JSON.stringify(ACCEPT)}).click(); return true; })()`);
-    if (!await waitFor(`!!document.querySelector(${JSON.stringify(CARD)}) && !document.querySelector(${JSON.stringify(ACCEPT)})`, `the note accepted (${theme})`)) continue;
+    if (!await waitFor(`document.querySelector(${JSON.stringify(ACCEPT)})?.getAttribute('aria-pressed') === 'true'`, `the note accepted (${theme})`)) continue;
     await sleep(300);
     const after = await state();
     results.lists.push({ list: 'ship note after', theme, ...after });
-    check(after.by === 'Accepted by you' && / · Accepted by you · \d\d:\d\d$/.test(after.title || '') && !after.wait && !after.accept && after.change,
-      `ship note, ${theme}: the row reads "Accepted by you" with a check mark and a quiet Change (${JSON.stringify(after)})`);
+    // J4: no fix run is added, so the group stays with Accept as it is pressed, and the row reads one quiet word.
+    check(after.by === 'accepted' && / · accepted · \d\d:\d\d$/.test(after.title || '') && !after.wait && after.accept && after.pressed === 'true' && !after.change,
+      `ship note, ${theme}: the row reads "accepted" with a check mark and its pick pressed (${JSON.stringify(after)})`);
     check(!after.disabled && after.primary && /^Your turn: create \d+ PRs?$/.test(after.stats), `ship note, ${theme}: Create is on and primary (${JSON.stringify(after)})`);
     await capture(`app-ship-note-after-${theme}.png`);
   }
@@ -2467,7 +2471,8 @@ for (const theme of THEMES) {
     check(logs.includes('Verifier: 3 of 4 hold · 1 gap · run 5 added for it'), `gap found, ${theme}: the gap receipt (${JSON.stringify(logs)})`);
     const c = await ev(COUNTS('.chat-rc'));
     check(c && c.gapLists === 1, `gap found, ${theme}: one gap list (${JSON.stringify(c)})`);
-    const words = await ev("[...document.querySelectorAll('.chat-rc-members .run-member .run-member-state')].map((n) => n.textContent)");
+    // Slice 8 (R-po-5): a marked done row shows no word, so count the rows themselves.
+    const words = await ev("[...document.querySelectorAll('.chat-rc-members .run-member')].map((li) => li.querySelector('.run-member-state')?.textContent ?? li.querySelector('.run-member-title')?.getAttribute('aria-label') ?? '')");
     check(words.length === 5, `gap found, ${theme}: the gap run is a run row (${JSON.stringify(words)})`);
     await reveal('.chat-rc .verify-gaps'); judge('verifier gap list', theme, await ev(MEASURE(...GAP_ROWS('.chat-rc'))), { oneLine: false });
     await judgeVerifyLine('gap found', theme);

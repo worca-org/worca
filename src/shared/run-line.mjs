@@ -123,10 +123,12 @@ const modelRun = (run) => ({ ...run, steps: Array.isArray(run.steps) ? run.steps
 
 /**
  * The run's one-line status bar.
- * @param {{run?:object, model?:object, end?:object|null, graph?:object}} input
+ * @param {{run?:object, model?:object, end?:object|null, graph?:object, held?:string}} input
  *   `run`: the state runProgress reads, plus `wireDeliveries` and `gate`; `model`: runModel(run) as the page has it;
  *   `end`: null while live, else the card head's finished words (`{ key, line, base, prBase, pr, pushed }`);
- *   `graph`: lineSteps(run.stepper), when the caller keeps it.
+ *   `graph`: lineSteps(run.stepper), when the caller keeps it;
+ *   `held` (Shaper slice 8): the words of an answer held for another run's turn. The question is no open question
+ *   then: its step reads paused, and the words are the headline and the sentence's. Read only while the run asks.
  * @returns {object} the line (see the plan's C4)
  */
 export function runLine(input) {
@@ -135,7 +137,9 @@ export function runLine(input) {
   const graph = graphFrom(inp.graph, run.stepper);
   const model = isObj(inp.model) && typeof inp.model.state === 'string' && Object.hasOwn(TONE, inp.model.state)
     ? inp.model : runModel(modelRun(run));
-  const tone = model.state === 'needs-you' && model.prNeeds ? 'review' : TONE[model.state];
+  const asks = model.state === 'needs-you' && !model.prNeeds;
+  const held = asks && typeof inp.held === 'string' ? inp.held : '';
+  const tone = held ? 'paused' : model.state === 'needs-you' && model.prNeeds ? 'review' : TONE[model.state];
   const full = FULL_TONES.has(tone);
   const status = String(run.status || '');
 
@@ -184,10 +188,10 @@ export function runLine(input) {
     return -1;
   };
   const pq = isObj(run.pendingQuestion) ? run.pendingQuestion : null;
-  const asking = tone === 'asking' && pq && pq.nodeId != null ? walkIn(pq.nodeId, new Set()) : -1;
+  const asking = asks && pq && pq.nodeId != null ? walkIn(pq.nodeId, new Set()) : -1;
 
   const stateOf = (id, j) => {
-    if (j === asking) return 'asking';
+    if (j === asking) return held ? 'paused' : 'asking';
     if (flying.has(id) && LIVE_STATUS.has(status)) return 'running';
     const latest = latestRun(id);
     if (!latest) return status === 'done' ? 'skipped' : 'todo';
@@ -346,6 +350,7 @@ export function runLine(input) {
   const countWords = !n ? '' : allDone ? (n === 1 ? '1 step passed' : `all ${n} steps passed`) : `${ran} of ${n} steps ran`;
 
   const liveHead = () => {
+    if (held) return [held, ''];
     const deciding = isObj(run.stepper) && isObj(run.stepper.auto) && run.stepper.auto.status === 'deciding';
     if ((tone === 'starting' || tone === 'running') && deciding) return ['Choosing the workflow', ''];
     if (tone === 'starting') {
@@ -414,13 +419,14 @@ export function runLine(input) {
   // One sentence for screen readers; the painter speaks it when it changes.
   let say = title;
   if (S) {
-    say = [`Step ${cur + 1} of ${n}: ${S.label}`, SAY_WORD[tone], taskWords(S), S.round >= 2 ? `round ${S.round}` : '',
+    say = [`Step ${cur + 1} of ${n}: ${S.label}`, held || SAY_WORD[tone], taskWords(S), S.round >= 2 ? `round ${S.round}` : '',
       last ? 'last allowed round' : ''].filter(Boolean).join(', ');
     if (arrow) say += `. Sent back by ${steps[arrow.j].label}`;
     if (waiting.length) say += `. Waiting under the line: ${waiting.map((w) => steps[w.j].label).join(', ')}`;
     if (also.length) say += `. Also running: ${also.map((j) => steps[j].label).join(', ')}`;
   } else if (full && n) say = `${title}. ${cap(countWords)}`;
-  const sayKey = [S ? S.id : '', tone, S ? S.round : 0, arrow ? steps[arrow.j].id : '', full ? 1 : 0].join('|');
+  // The held words are part of the sentence, and they change with the reader's wording.
+  const sayKey = [S ? S.id : '', tone, S ? S.round : 0, arrow ? steps[arrow.j].id : '', full ? 1 : 0].join('|') + (held ? `|${held}` : '');
 
   return {
     key: graph.key, tone, full,

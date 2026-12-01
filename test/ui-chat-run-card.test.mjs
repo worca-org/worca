@@ -2052,6 +2052,56 @@ test('slice 4: a group card acts on its current member, and its Open follows the
   assert.equal(ev.defaultPrevented, false, 'Open follows #group/g_1');
 });
 
+// #1747: a plain run's drawn question form is the card's one primary.
+const shownOn = (el) => { for (let n = el; n; n = n.parentElement) if (n.hidden || n.classList.contains('hidden')) return false; return true; };
+const shownWithin = (root, sel) => [...root.querySelectorAll(sel)].filter(shownOn);
+const shownActions = (root) => shownWithin(root, '[data-model-action]').map((b) => b.dataset.modelAction);
+const plainClarify = () => questionStub({ id: 'q-1', kind: 'clarify', heading: 'A question from Planner', step: 'Planner' },
+  '<button class="qopt">Postgres</button><div class="qpanel-foot"><button class="btn btn-primary" data-qpanel-submit>Submit</button></div>');
+const PLAIN_PQ = { id: 'q-1', kind: 'questions', nodeId: 'n_plan', questions: [{ id: 'q1', question: 'Which database?' }] };
+
+/** The card's one shown primary is the form's own button, its footer has no Answer, and Stop stays. */
+function assertFormIsPrimary(card, form) {
+  assert.ok(!shownActions(card).includes('answer'), shownActions(card).join());
+  const primaries = shownWithin(card, '.btn-primary');
+  assert.equal(primaries.length, 1);
+  assert.ok(form.contains(primaries[0]), 'the form\'s own button');
+  assert.equal(shownOn(card.querySelector('.chat-rc-stop')), true);
+}
+
+test('#1747: a plain run\'s open question is the card\'s one primary: no footer Answer, Stop stays', () => {
+  const { card, $ } = mk({ controls: plainClarify() });
+  card.update(live({ pendingQuestion: PLAIN_PQ }));
+  assertFormIsPrimary(card.el, $('.chat-rc-q'));
+});
+
+test('#1747: every plain ask kind drops the footer Answer', async () => {
+  await checkRows(ASK_KINDS.map((kind) => ({ name: kind, run: () => {
+    const { chat } = askMounts(kind);
+    assertFormIsPrimary(chat.ownerDocument.body.firstElementChild, chat);
+  } })));
+});
+
+test('#1747: a group card drawing its own member\'s form drops Answer; once another member is current it is back', () => {
+  const asking = RUN_STATE_ROWS.find((r) => r.state === 'needs-you').run;
+  const rowFor = (current) => {
+    const model = groupModel({ kind: 'chain', members: [{ status: 'done' }, asking] }, { now: NOW });
+    return { kind: 'chain', groupKind: 'chain', groupId: 'g_1', title: 'Two runs', model, runId: current.runId, pipelineId: current.pipelineId,
+      planning: null, members: model.members.map((m, i) => ({ position: i + 1, title: `Run ${i + 1}`, href: '#runs', model: m,
+        ...(i === 1 ? { ...current, run: asking } : { runId: '', pipelineId: 'p-0', run: { status: 'done' } }) })) };
+  };
+  let row = rowFor({ runId: IDENT.runId, pipelineId: IDENT.pipelineId });
+  const { card, $ } = mk({ controls: { ...plainClarify(), memoFor: () => ({}), groupOf: () => row } });
+  const frame = () => card.update(live({ pendingQuestion: PLAIN_PQ }));
+  frame();
+  assert.equal(shownOn($('.chat-rc-q .qpanel')), true, 'the card draws its own member\'s form');
+  assert.deepEqual(shownActions(card.el), ['stop']);
+  assert.equal(shownWithin(card.el, '.btn-primary').length, 1);
+  row = rowFor({ runId: 'run-other', pipelineId: 'p-other' });
+  frame();
+  assert.deepEqual(shownActions(card.el), ['answer', 'stop']);
+});
+
 test('slice 4: a card painted before its group was known: its own Stop stops the group, never only its run', () => {
   const asking = RUN_STATE_ROWS.find((r) => r.state === 'needs-you').run;
   const model = groupModel({ kind: 'chain', members: [{ status: 'running' }, asking] }, { now: NOW });
@@ -2854,7 +2904,7 @@ function paintVfOn(state, runStatus = null) {
 
 test('s14 one card: verifying, asking, halted and paused each draw one Verifier row with the shield\'s tone and word; halted with a snap status of failed reads "failed" in the failed tone, else "stopped" in grey', () => {
   for (const [state, runStatus, word, tone, mark] of [
-    ['verifying', null, 'checking', 'checking', null],
+    ['verifying', null, 'round 3', 'checking', null],   // slice 9: its round; the pulsing shield says it checks
     ['asking', null, 'waiting for you', 'waiting', 'ask'],
     ['paused', null, 'paused', 'other', null],
     ['halted', null, 'stopped', 'other', null],
@@ -3120,7 +3170,8 @@ test("s16: while the fix row shows, the chat card holds exactly one primary butt
   } finally { globalThis.fetch = real; }
   assert.deepEqual(sent.filter(([u]) => String(u).startsWith('/api/shape/')),
     [['/api/shape/features/feat-1/note-fix-runs', 'POST', { checkAt, notes: ['note-1'] }]]);
-  assert.equal(f.$('.chat-rc-ship .ask-shipcard-notes .ask-shipcard-by')?.textContent, 'Fix run 4 added');
+  assert.equal(f.$('.chat-rc-ship .ask-shipcard-notes .ask-shipcard-by')?.textContent, 'fix run added');
+  assert.equal(f.$('.chat-rc-ship .ask-shipcard-notes .ask-shipcard-by')?.getAttribute('title'), 'Fix run 4');
 });
 
 // The story's counts on the Start step's receipt: counts only, so no part's text reaches the card.
@@ -3207,7 +3258,7 @@ test('R-po-6: the feature card shows the story\'s counts in its care log row and
 });
 
 // ── Slice 11 of the small-runs story (H1, H2): why the Verifier runs, once per card, and a fix run's cause ───────────
-const WHY_RUNS = 'All runs are done, so the result is checked against the requirements.';
+const WHY_RUNS = 'All runs are done, so the result is checked against the story criteria.';
 const WALK = 'the Verifier walks the main flow · 3 of 3 runs done';
 const whyCount = (el) => el.textContent.split(WHY_RUNS).length - 1;
 /** The one card of a Verifier `state` of round `round`. `flag` true: as the server and app.js give it with the flag on
@@ -3229,10 +3280,30 @@ function whyCard(state, { flag = true, round = 3, ask = false } = {}) {
 }
 const detailOfCard = (f) => f.$('.chat-rc-status .run-status-detail').textContent;
 
-test('H1: while the Verifier checks, the card says why once, as the status detail', () => {
+/** Slice 9 (G7): the status detail while the Verifier checks, one sentence and its round. */
+const CHECKING = 'The Verifier is checking the result against the story criteria';
+const checkingCount = (el) => el.textContent.split(CHECKING).length - 1;
+
+test('s9 R-po-6: while the Verifier checks, the card says the one checking sentence with its round once, as the status detail', () => {
   const f = whyCard('verifying');
-  assert.equal(detailOfCard(f), WHY_RUNS);
-  assert.equal(whyCount(f.card.el), 1);
+  assert.equal(detailOfCard(f), `${CHECKING} · round 3`);
+  assert.deepEqual([checkingCount(f.card.el), whyCount(f.card.el)], [1, 0]);
+});
+
+test('s9 R-po-6: the card\'s detail says the fix runs of the round before; its Verifier row reads the round alone, never "checking"', () => {
+  const snap = vfCard('verifying');
+  Object.assign(snap.shaper.card.feature.verify, { round: 2, fixRuns: 4 });
+  snap.shaper.card.feature.asks = [];
+  const row = featureRow([DONE_RUN, DONE_RUN, DONE_RUN]);
+  const f = mk({ controls: { paintQuestion: () => null, releaseQuestion() {}, memoFor: () => ({}), groupOf: () => row, modelOpts: () => ({ now: NOW }) } });
+  applyFlags({ shaperSmallRuns: true }, f.doc);
+  f.card.update(snap);
+  assert.equal(detailOfCard(f), `${CHECKING} · round 2 · after 4 fix runs`);
+  const verifier = f.$('.chat-rc-members .run-member[data-key="verifier"]');
+  assert.equal(verifier.querySelector('.run-member-state').textContent, 'round 2', 'the fix-run count is said once, by the status line');
+  assert.equal(f.card.el.textContent.split('after 4 fix runs').length - 1, 1, 'once per screen');
+  assert.ok(verifier.querySelector('.vmark.is-pulse[data-tone="checking"]'), 'the shield pulses');
+  assert.doesNotMatch(verifier.textContent, /checking/);
 });
 
 test('H1: at an open gaps stop, round 1 or a later round, the card says why once, as the stop\'s first line', () => {
@@ -3258,13 +3329,16 @@ test('H1: a stale "verifying" view beside a mounted gaps question says why in th
   try {
     assert.equal(whyCount(f.card.el), 1);
     assert.equal(f.$('.chat-rc-q .qwhy')?.textContent, WHY_RUNS);
+    assert.equal(checkingCount(f.card.el), 0, 's9: with a stop open the stop\'s words win');
     assert.equal(detailOfCard(f), WALK);
   } finally { f.done(); }
 });
 
 test('H1: with the flag off the card never says it: checking, at the gaps stop or stopped', () => {
-  assert.equal(whyCount(whyCard('verifying').card.el), 1, 'the fixture: with the flag it does');
-  assert.equal(detailOfCard(whyCard('verifying', { flag: false })), WALK);
+  assert.equal(checkingCount(whyCard('verifying').card.el), 1, 'the fixture: with the flag it says the checking line');
+  const off = whyCard('verifying', { flag: false });
+  assert.equal(detailOfCard(off), WALK);
+  assert.deepEqual([checkingCount(off.card.el), off.card.el.querySelectorAll('.vmark.is-pulse').length], [0, 0]);
   for (const [state, ask] of [['verifying', false], ['asking', true], ['halted', false]]) {
     const f = whyCard(state, { flag: false, ask });
     try { assert.equal(whyCount(f.card.el), 0, state); } finally { f.done(); }
@@ -3314,4 +3388,45 @@ test('R-rel-2: for a plain-wording lead the chat card leaves the id out, a note 
 test('R-arch-9: with the flag off the chat card draws no cause', () => {
   assert.equal(causeCard().$$('.run-member-cause').length, 2, 'the fixture: with the flag it does');
   assert.equal(causeCard({ flag: false }).$$('.run-member-cause').length, 0);
+});
+
+// Slice 12 (H): the Requirements step's approve receipt of a marked ask with the flag on (painted.marked).
+test('slice 12 (H): answerReceipt gives "Story criteria agreed" for a marked painted Requirements ask; unmarked keeps "Requirements agreed"', () => {
+  const sent = { id: 'q', payload: { decision: 'approve' } };
+  assert.equal(answerReceipt(sent, { id: 'q', planAsk: true, reqAsk: true, marked: true, step: 'Requirements' }), 'Story criteria agreed');
+  assert.equal(answerReceipt(sent, { id: 'q', planAsk: true, reqAsk: true, marked: false, step: 'Requirements' }), 'Requirements agreed');
+});
+
+test('slice 12 (H): a marked Requirements ask approved on the card with the flag on collapses into "Story criteria agreed"; flag off or unmarked keep "Requirements agreed"', () => {
+  const REQ = (marked) => ({ id: `plan-n_reqrefine-h12${marked ? 'm' : 'u'}`, kind: 'plan', nodeId: 'n_reqrefine', plan: { nodeId: 'n_reqrefine', port: 'requirements',
+    round: 1, revisable: true, file: 'requirements.md', check: null, perspectives: ['product'], decisions: [], ...(marked ? { smallRuns: true } : {}),
+    criteria: { ok: true, passed: 1, total: 1, items: [{ id: 'R-po-1', label: 'R-po-1 · Export the report', pass: true }] } } });
+  const receiptOf = ({ flag, marked }) => {
+    const pq = REQ(marked);
+    const q = questionStub({ id: pq.id, kind: 'plan', heading: '', step: 'Requirements', stepCard: true }, '<div class="qpanel-foot"></div>');
+    const { card, doc, $ } = mk({ controls: q });
+    if (flag) applyFlags({ shaperSmallRuns: true }, doc);
+    card.update(live({ pendingQuestion: pq }));
+    // what renderPlanBody's send dispatches before it posts: the card's planSent hears it
+    $('.chat-rc-q .qpanel').dispatchEvent(new doc.defaultView.CustomEvent('plan-answer', { bubbles: true, detail: { decision: 'approve' } }));
+    card.update(live());
+    return $('.chat-rc-receipt summary').textContent;
+  };
+  assert.equal(receiptOf({ flag: false, marked: true }), 'Requirements agreed');
+  assert.equal(receiptOf({ flag: true, marked: false }), 'Requirements agreed');
+  assert.equal(receiptOf({ flag: true, marked: true }), 'Story criteria agreed');
+});
+
+test('slice 12 (H): with the flag on, a marked one card names its member check fold "Story criteria"; flag off, or a classic feature card, "Requirements"', () => {
+  const folds = ({ flag, marked }) => {
+    const c = ONE_STATES.S8();
+    if (!marked) c.snap.shaper.card.smallRuns = false;
+    const f = mk({ controls: { paintQuestion: () => null, releaseQuestion() {}, memoFor: () => ({}), groupOf: () => c.row, modelOpts: () => ({ now: NOW }) } });
+    if (flag) applyFlags({ shaperSmallRuns: true }, f.doc);
+    f.card.update(c.snap);
+    return f.$$('.chat-rc-members .plan-check-line').map((l) => l.querySelector('.plan-fold-text').textContent);
+  };
+  assert.deepEqual(folds({ flag: false, marked: true }), ['Requirements 1/2 · 1 to fix']);
+  assert.deepEqual(folds({ flag: true, marked: false }), ['Requirements 1/2 · 1 to fix']);
+  assert.deepEqual(folds({ flag: true, marked: true }), ['Story criteria 1/2 · 1 to fix']);
 });

@@ -1189,7 +1189,7 @@ test('a held small-runs feature row says the reason, never "Ready to ship", and 
   assert.equal(shows({ ...done, hold }, 'finished'), true, 'still listed as finished');
 });
 
-test('item 7: a small-runs member reads the card\'s word from its slice: waiting for you, after run 9, waits for run 8; no slice: dev\'s line', () => {
+test('item 7: a small-runs member reads the card\'s word from its slice: waiting for you, the held answer, waits for run 8; no slice: dev\'s line', () => {
   const subs = (host) => [...host.querySelectorAll('.runs-members > .runs-item[data-level="member"] > a.runs-row > .runs-row-sub')].map((s) => s.textContent);
   const ask = { kind: 'plan', plan: {}, stop: { reason: 'check' } };
   const mb = (over) => ({ position: 2, title: 'Slice 2', pipelineId: 'sr2', kind: 'hist', run: { status: 'running', pendingQuestion: ask }, ...over });
@@ -1197,7 +1197,7 @@ test('item 7: a small-runs member reads the card\'s word from its slice: waiting
   const word = (over) => subs(smallHost(smallFeature({ members: [first, mb(over)] }), true)).at(-1);
   assert.equal(word({ snap: { status: 'running', pendingQuestion: ask } }), 'waiting for you', 'a stop on a run without a Care plan');
   assert.equal(word({ slice: { stop: { reason: 'check', held: false } } }), 'waiting for you');
-  assert.equal(word({ slice: { stop: { reason: 'check', held: true, after: 9 } } }), 'after run 9');
+  assert.equal(word({ slice: { stop: { reason: 'check', held: true, after: 9 } } }), 'Answered · continues after run 9');
   const waits = { pipelineId: null, ticketId: 't1', kind: 'sched', run: { ticket: { status: 'scheduled', after: { index: 4 } } } };
   assert.equal(word({ ...waits, slice: { waitsFor: 8 } }), 'waits for run 8');
   assert.equal(word({ ...waits }), 'waits for run 4', 'no slice: the chain predecessor');
@@ -1220,7 +1220,7 @@ const S5_STAGED = { status: 'running', steps: [{ nodeId: 'n' }], active: ['n'], 
 /** Position → member row (.runs-item) of the open feature group. */
 const s5Items = (host) => new Map([...host.querySelectorAll('.runs-members > .runs-item[data-level="member"]')]
   .map((it) => [Number.parseInt(it.querySelector(':scope > a.runs-row > .runs-row-title').textContent, 10), it]));
-const s5Sub = (it) => it.querySelector(':scope > a.runs-row > .runs-row-sub').textContent;
+const s5Sub = (it) => it.querySelector(':scope > a.runs-row > .runs-row-sub')?.textContent ?? null;   // null: a done row (slice 8)
 const s5Dot = (it) => it.querySelector(':scope > .runs-pick > .status-dot');
 const s5Draw = (members, over = {}) => s5Items(smallHost(smallFeature({ members, ...over }), true));
 
@@ -1241,10 +1241,10 @@ const s5Words = () => [
 test('s5 sidebar: members with slices read runStatus\'s word and mark', () => {
   const items = s5Draw(s5Words());
   const rows = [
-    [1, 'done', 'done', 'is-green', null],
+    [1, null, 'done', 'is-green', null],   // slice 8 (R-po-5): a done row is mark and title
     [2, 'waiting for you', 'ask', 'is-amber', 'question'],
     [3, 'building', 'live', 'is-pulse', null],
-    [4, 'after run 3', 'after', 'is-dashed-ring', null],
+    [4, 'Answered · continues after run 3', 'after', 'is-dashed-ring', null],
     [5, 'failed', 'failed', 'is-red', 'alert'],
     [7, 'waits for run 2 (needs you), 5 (failed)', 'faint', 'is-grey-ring', null],
     [9, 'next', 'ring', 'is-ink-ring', null],
@@ -1467,7 +1467,7 @@ test("s11 groupModel: a failed newest round is the group row's state and line, w
 
 test('s11 groupModel: only the newest round counts; a passed or answered one leaves the members to decide', () => {
   for (const [state, gaps, want, line] of [
-    ['verifying', null, 'working', 'Verifier round 2 checking'], ['paused', null, 'paused', 'Verifier round 2 paused'],
+    ['verifying', null, 'working', 'The Verifier is checking the result against the story criteria · round 2'], ['paused', null, 'paused', 'Verifier round 2 paused'],
     ['asking', 1, 'needs-you', 'Verifier round 2 needs you · 1 gap'], ['stopped', null, 'stopped', 'Verifier round 2 stopped']]) {
     const m = verified([round('passed', 0, 1), round(state, gaps)]);
     assert.deepEqual([m.state, m.line, m.actions], [want, line, []], state);
@@ -1542,7 +1542,7 @@ test('s14 check row: its mark\'s tone and word per state, named once for a scree
     ['passed', 0, 'done', 'passed', 'done', null],
     ['passed', 2, 'other', '2 gaps', null, null],           // every gap shipped: grey, and never "passed"
     ['passed', null, 'other', 'finished', null, null, { record: false }],   // an older round with no record kept
-    ['verifying', null, 'checking', 'checking', 'live', null],
+    ['verifying', null, 'checking', '', 'live', null],                      // slice 9: no word; the pulsing shield says it checks
     ['asking', 1, 'waiting', '1 gap', 'ask', 'Needs you'],
     ['asking', null, 'waiting', 'needs you', 'ask', null],
     ['failed', 1, 'failed', '1 gap', 'failed', 'Gaps found'],
@@ -1905,11 +1905,12 @@ test('D3: renderCheckRow reads the group\'s smallRuns: a group without it keeps 
   assert.deepEqual(of(true, shipped), ['other', '2 gaps']);
 });
 
-test('D12: an SV group\'s line still reads "Verifier round 1 checking", with a peach shield on its check row', () => {
+test('D12: an SV group\'s line reads the checking sentence with round 1, with a peach shield on its check row', () => {
   // Round numbers restart per series: an older series's shipped round 1, then the round that checks now.
   const g = checkedFeature([V_CHECK({ round: 1, state: 'passed', gaps: 2, pipelineId: 'v0' }), V_CHECK({ round: 1, state: 'verifying', gaps: null })]);
   const host = checkedHost(g);
-  assert.equal(host.querySelector('.runs-item[data-row-key="chain:feat_small"] > a.runs-row').dataset.line, 'Verifier round 1 checking');
+  assert.equal(host.querySelector('.runs-item[data-row-key="chain:feat_small"] > a.runs-row').dataset.line,
+    'The Verifier is checking the result against the story criteria · round 1');
   assert.deepEqual([...host.querySelectorAll('.runs-item[data-level="check"] .vmark')].map((m) => m.dataset.tone), ['other', 'checking']);
 });
 
@@ -1945,4 +1946,265 @@ test('D9: a note\'s fix run names the round and the note', () => {
   const [, fix] = causeMembers(note);
   assert.equal(fix.querySelector('.runs-row-title').getAttribute('title'), `2 · Close R-po-5 · ${note}`);
   assert.ok([...fix.querySelectorAll('.sr-only')].some((e) => e.textContent === ` · ${note}`));
+});
+
+test('runsRowSig: a change to cost, needs, the next step, working or plain alone repaints the row', () => {
+  // A comment once swallowed the cost, needs and next fields, so a row kept its stale words. Evaluate app.js's signature itself.
+  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
+  const start = app.indexOf('const runsRowSig = (r) => {');
+  const src = app.slice(start, app.indexOf('\n};\n', start) + 3).replace('const runsRowSig = ', 'return ');
+  const sig = new Function('memberStatusOf', 'memberShortWord', 'roundsSig', src)(() => () => null, () => '', () => 0);
+  const row = { key: 'live:r1', pipelineId: 'p1', href: '#r', title: 'T', kind: 'run', groupName: 'g', activityMs: 1, labels: [],
+    model: { state: 'running', line: 'x' }, cost: 1, costUsd: 1, needs: false, next: null, working: false, plain: false };
+  const base = JSON.stringify(sig(row));
+  for (const [k, v] of [['cost', 2], ['costUsd', 2], ['needs', true], ['next', { kind: 'pr', title: 'Open' }], ['working', true], ['plain', true]]) {
+    assert.notEqual(JSON.stringify(sig({ ...row, [k]: v })), base, k);
+  }
+});
+
+// ── Shaper small runs slice 8 (R-po-5): a held answer on the feature row and its member row; a done row ─────────────
+const S8_WORD = 'Answered · continues after run 3';
+const S8_PLAIN = 'Answered · continues after Auth setup';
+const S8_ASK = { id: 'q4', kind: 'gate', stop: { reason: 'check', options: [] } };
+/** A marked feature: runs 1 and 2 done, run 3 "Auth setup" in `three`, run 4 "Retry logic" with its stop answer held
+ *  (`four`: its slice), run 5 not started. */
+function s8Group({ three = 'done', four = { state: 'approval', stop: { reason: 'check', held: true, after: 3, value: 'revise' } },
+  fourStatus = 'running', ...extra } = {}) {
+  const m = (position, title, status, slice, run = {}) => ({ position, title, pipelineId: `sr${position}`, kind: 'hist',
+    run: { status, ...run }, slice: { index: position, kind: null, waitsFor: [], buildsOn: [], state: status, ...slice } });
+  return { id: 'feat_held', groupKind: 'feature', title: 'Five runs', smallRuns: true, members: [
+    m(1, 'Slice 1', 'done'), m(2, 'Slice 2', 'done'), m(3, 'R-po-2 · Auth setup', three),
+    m(4, 'R-po-3 · Retry logic', fourStatus, four, fourStatus === 'running' ? { pendingQuestion: S8_ASK } : {}),
+    { position: 5, title: 'Slice 5', ticketId: 't5', kind: 'sched', run: { ticket: { status: 'scheduled', after: { index: 4 } } },
+      slice: { index: 5, state: 'planned', waitsFor: [4], buildsOn: [4] } }], ...extra };
+}
+const s8Line = (over, section = '') => listLine(groupRow(s8Group(over), { now: NOW }), { section, time: '12:00' });
+
+test('s8 R-qa-11: the feature row reads "Run 4 · Answered · continues after run 3", for the current held run and for one that is not current', () => {
+  for (const three of ['done', 'running']) {
+    const row = groupRow(s8Group({ three }), { now: NOW });
+    assert.equal(row.model.current, row.members[three === 'done' ? 3 : 2].model, `the fixture (${three}): the current member`);
+    for (const section of ['needs', 'running', '']) assert.equal(s8Line({ three }, section), `Run 4 · ${S8_WORD}`, `${three}, section "${section}"`);
+  }
+});
+
+test('s8 R-po-5: in plain wording the feature row names both runs by title, with no id, also while no run works', () => {
+  for (const three of ['done', 'running']) {
+    for (const section of ['needs', 'running', '']) {
+      const line = s8Line({ three, working: true, plain: true }, section);
+      assert.equal(line, `Retry logic · ${S8_PLAIN}`, `${three}, section "${section}"`);
+      assert.doesNotMatch(line, /R-[a-z]+-\d+|[Rr]un \d/);
+    }
+  }
+  assert.equal(groupRow(s8Group({ working: true, plain: true }), { now: NOW }).plain, true, 'the row carries the wording (app.js sets it with `working`)');
+});
+
+test('s8: a held answer with no run to wait for reads "next" with the turn, else "Answered"', () => {
+  const held = (nextTurn) => ({ state: 'approval', stop: { reason: 'check', held: true }, nextTurn });
+  assert.equal(s8Line({ four: held(true) }), 'Run 4 · Answered · next');
+  assert.equal(s8Line({ four: held(false) }), 'Run 4 · Answered');
+});
+
+test('s8 R-qa-11: a held resume keeps "Waiting for its turn", in both wordings', () => {
+  const resume = { four: { state: 'paused', heldResume: { after: 3 } }, fourStatus: 'paused' };
+  assert.equal(s8Line(resume), 'Waiting for its turn · Run 4');
+  assert.equal(s8Line({ ...resume, working: true, plain: true }), 'Waiting for its turn · Run 4');
+  assert.equal(s8Line({ ...resume, three: 'running' }), 'Run 4 waiting for its turn');
+});
+
+test('s8: the open list says the held words on the feature row and the member row, in either wording, and no title keeps the bare "after run 3"', () => {
+  for (const [plain, line, word] of [[false, `Run 4 · ${S8_WORD}`, S8_WORD], [true, `Retry logic · ${S8_PLAIN}`, S8_PLAIN]]) {
+    const host = smallHost(s8Group(plain ? { working: true, plain: true } : {}), true);
+    const group = host.querySelector('.runs-item[data-row-key="chain:feat_held"]');
+    const sub = group.querySelector(':scope > a.runs-row > .runs-row-sub');
+    assert.equal(sub.textContent, line, `plain ${plain}: the feature row`);
+    assert.equal(sub.querySelector('.run-work-line'), null, 'one line, not a stage line');
+    const four = s5Items(host).get(4);
+    assert.equal(s5Sub(four), word, `plain ${plain}: the member row`);
+    assert.equal(four.dataset.mark, 'after');
+    assert.ok(s5Dot(four).classList.contains('is-dashed-ring') && !s5Dot(four).classList.contains('is-pulse'));
+    assert.equal(s5Dot(four).getAttribute('aria-label'), word, 'the dot\'s name');
+    for (const el of [group, ...group.querySelectorAll('[title], [aria-label]')]) {
+      for (const text of [el.getAttribute('title'), el.getAttribute('aria-label')]) {
+        if (text) assert.doesNotMatch(text, /(?<!continues )after run 3/, `plain ${plain}: ${text}`);
+      }
+    }
+  }
+});
+
+test('s8 R-qa-13: a marked done member row says no word: its link is named and titled "{title}, done"', () => {
+  const items = s5Draw(s5Words());
+  const done = items.get(1);
+  assert.equal(done.dataset.mark, 'done');
+  assert.equal(done.querySelectorAll('.runs-row-sub').length, 0, 'no state word');
+  const a = done.querySelector(':scope > a.runs-row');
+  assert.equal(a.getAttribute('aria-label'), null, 'the link keeps its whole name (correctness-1-1)');
+  assert.equal(a.getAttribute('title'), 'Slice 1, done');
+  const t = a.querySelector(':scope > .runs-row-title');
+  assert.equal(t.textContent, '1 · Slice 1, done', 'the accessible text says it');
+  assert.equal(t.querySelector(':scope > .sr-only').textContent, ', done', 'the word is for a screen reader only');
+  assert.ok(s5Dot(done).classList.contains('is-green'));
+  assert.equal(a.querySelector('.runs-stage'), null);
+  // A row that is not done keeps its sub line and is not renamed.
+  const failed = items.get(5);
+  assert.equal(s5Sub(failed), 'failed');
+  assert.equal(failed.querySelector(':scope > a.runs-row').getAttribute('aria-label'), null);
+});
+
+// The cause stays said to a screen reader (slice 11, D9): the link's new name must not hide it.
+test('s8 R-qa-13: a done fix run\'s link is named "{title}, done" and still says its cause', () => {
+  const [first, ...rest] = s5Words();
+  const it = s5Draw([{ ...first, cause: CAUSE }, ...rest]).get(1);
+  assert.equal(it.dataset.mark, 'done', 'the fixture: a done member');
+  assert.equal(it.querySelectorAll('.runs-row-sub').length, 0);
+  const a = it.querySelector(':scope > a.runs-row');
+  assert.equal(a.getAttribute('aria-label'), null);
+  assert.equal(a.textContent, `1 · Slice 1, done · ${CAUSE}`, 'the accessible text has the done word and the cause');
+  assert.equal(a.getAttribute('title'), `Slice 1, done · ${CAUSE}`, 'the tooltip says the cause too');
+  assert.equal(it.querySelector('.runs-row-title').getAttribute('title'), `1 · Slice 1, done · ${CAUSE}`, 'the title\'s tooltip says done too');
+});
+
+// correctness-1-1: the done word must not replace the link's name, which carries the run number and the PR state.
+test('s8 R-qa-13: a positioned done member with a PR keeps its number and PR word in its accessible text', () => {
+  const [first, ...rest] = s5Words();
+  const merged = { url: 'https://github.com/o/r/pull/1', number: 1, state: 'MERGED' };
+  const it = s5Draw([{ ...first, run: { ...first.run, pr: merged } }, ...rest]).get(1);
+  assert.equal(it.dataset.mark, 'done', 'the fixture: a done member');
+  const a = it.querySelector(':scope > a.runs-row');
+  assert.ok(a.querySelector('.runs-pr'), 'the fixture: a PR chip');
+  assert.equal(a.getAttribute('aria-label'), null);
+  const text = a.textContent;
+  assert.match(text, /^1 · Slice 1, done/, text);
+  assert.match(text, /Merged/, `the PR word: ${text}`);
+});
+
+test('s8 R-qa-13: a top-level row and a member without a mark keep their sub line and their name', () => {
+  const { smallRuns, ...unmarked } = smallFeature({ members: s5Words().slice(0, 1).map(({ slice, ...m }) => m) });
+  const bare = smallFeature({ members: s5Words().slice(0, 1).map(({ slice, ...m }) => m) });
+  for (const [name, g] of [['unmarked', unmarked], ['no slice', bare]]) {
+    const it = s5Items(smallHost(g, true)).get(1);
+    assert.equal(s5Sub(it), s5Sub(s5Items(smallHost(g, true)).get(1)), name);
+    assert.ok(s5Sub(it), `${name}: a sub line`);
+    assert.equal(it.querySelector(':scope > a.runs-row').getAttribute('aria-label'), null, name);
+    assert.doesNotMatch(it.querySelector(':scope > a.runs-row').getAttribute('title') || '', /, done$/, name);
+  }
+  const top = doc.createElement('div');
+  top.append(...renderRunsList(doc, buildRunsModel({ history: [histIt('solo', { run: { status: 'done' } })], now: NOW })));
+  const row = top.querySelector('.runs-item > a.runs-row');
+  assert.ok(row.querySelector(':scope > .runs-row-sub'), 'a single done run keeps its line');
+  assert.equal(row.getAttribute('aria-label'), null);
+});
+
+// ── Slice 9 of the small runs (D7, D8): the feature row's line is the feature's bar; a checking round draws its run's stage ──
+const CHECKING = 'The Verifier is checking the result against the story criteria';
+/** A flag-started feature, 2 runs done, round 1 checking. */
+const checkingFeature = (check = {}, extra = {}) => checkedFeature([V_CHECK({ state: 'verifying', round: 1, gaps: null, fixRuns: 0, ...check })], extra);
+const groupLink = (host, id = 'feat_small') => host.querySelector(`.runs-item[data-row-key="chain:${id}"] > a.runs-row`);
+const rowLineOf = (host, id) => groupLink(host, id).querySelector(':scope > .runs-row-prog');
+const barAttrs = (el) => ['role', 'aria-label', 'aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-valuetext', 'aria-hidden'].map((a) => el.getAttribute(a));
+const fillOf = (el) => Number.parseFloat(el.querySelector(':scope > i').style.width);
+const visibleOf = (a, cls) => a.querySelector(`:scope > .${cls}`).textContent;
+
+test('s9 R-arch-2: a flag-started feature row\'s line is a progressbar with the feature bar\'s fill and values, below full while checking', () => {
+  const line = rowLineOf(checkedHost(checkingFeature()));
+  assert.ok(line, 'the row draws its line');
+  const label = 'All 2 runs done · the Verifier is checking';
+  assert.deepEqual(barAttrs(line), ['progressbar', 'Runs', '0', '3', '2', label, null]);
+  assert.ok(Math.abs(fillOf(line) - (2 / 3) * 100) < 0.01, `${fillOf(line)}%`);
+});
+
+test('s9 D7: the row link is named by its visible title and sub line, so the bar\'s value is not read twice', () => {
+  const a = groupLink(checkedHost(checkingFeature()));
+  const name = a.getAttribute('aria-label');
+  const [title, sub] = [visibleOf(a, 'runs-row-title'), visibleOf(a, 'runs-row-sub')];
+  assert.ok(sub.startsWith(`${CHECKING} · round 1`), `the fixture: ${sub}`);
+  assert.ok(name, 'an explicit link name');
+  assert.ok(name.startsWith(title) && name.includes(sub), name);
+  assert.doesNotMatch(name, /All 2 runs done/, 'not the bar\'s value text');
+});
+
+test('s9 D7: the named row link still says its labels, run count, cost and PR state', () => {
+  const m = checkedModel(checkingFeature());
+  const row = m.sections.flatMap((s) => s.rows).find((r) => r.key === 'chain:feat_small');
+  row.labels = ['hotfix'];
+  row.model = { ...row.model, pr: { id: 'open', word: 'Open', icon: 'pr', title: 'PR open' } };
+  const host = doc.createElement('div');
+  host.append(...renderRunsList(doc, m));
+  const a = groupLink(host);
+  const name = a.getAttribute('aria-label');
+  assert.ok(name, 'the fixture: an explicit link name');
+  for (const part of ['hotfix', a.querySelector('.runs-count').textContent, a.querySelector('.runs-cost').textContent, 'Open', visibleOf(a, 'runs-row-sub')]) {
+    assert.ok(part && name.includes(part), `${JSON.stringify(part)} in ${name}`);
+  }
+  assert.doesNotMatch(name, /All 2 runs done/, 'not the bar\'s value text');
+});
+
+test('s9: a feature row without smallRuns keeps today\'s aria-hidden line and no link name', () => {
+  const { smallRuns, ...plain } = checkingFeature();
+  const host = checkedHost(plain);
+  const line = rowLineOf(host);
+  assert.deepEqual(barAttrs(line), [null, null, null, null, null, null, 'true']);
+  assert.equal(fillOf(line), 100, 'today\'s group fill');
+  assert.equal(groupLink(host).getAttribute('aria-label'), null);
+});
+
+test('s9 paintRowLine paints a flag-started row\'s width and values from the feature bar; any other row keeps the group fill, hidden', () => {
+  assert.equal(typeof RL.paintRowLine, 'function', 'runs-list.mjs exports paintRowLine');
+  const line = (() => { const el = doc.createElement('span'); el.className = 'runs-row-prog'; el.setAttribute('aria-hidden', 'true'); el.append(doc.createElement('i')); return el; });
+  const small = line();
+  RL.paintRowLine(small, groupRow(checkingFeature(), { now: NOW }));
+  assert.ok(Math.abs(fillOf(small) - (2 / 3) * 100) < 0.01, `${fillOf(small)}%`);
+  assert.deepEqual(barAttrs(small), ['progressbar', 'Runs', '0', '3', '2', 'All 2 runs done · the Verifier is checking', null]);
+  const { smallRuns, ...g } = checkingFeature();
+  const plain = line();
+  RL.paintRowLine(plain, groupRow(g, { now: NOW }));
+  assert.equal(fillOf(plain), 100);
+  assert.deepEqual(barAttrs(plain), [null, null, null, null, null, null, 'true']);
+  assert.doesNotThrow(() => RL.paintRowLine(null, groupRow(checkingFeature(), { now: NOW })));
+});
+
+const stagesOf = (block) => [...block.querySelectorAll('.run-prog-sec')].map((x) => [x.dataset.stage, x.classList.contains('is-current'), x.classList.contains('is-done')]);
+const checkRowIn = (host) => host.querySelector('.runs-item[data-level="check"]');
+const blockIn = (host) => checkRowIn(host).querySelector(':scope > a.runs-row > .runs-stage');
+/** A running run of wf_default in its Build stage, as a member's `run` carries it. */
+const BUILDING = REPLAY_FRAMES[15];
+
+test('s9 R-qa-12: a checking round\'s row draws its run\'s four-part stage block and a pulsing shield, with no word "checking"', () => {
+  const host = checkedHost(checkingFeature({ runId: 'rv', href: '#running/rv', run: BUILDING }));
+  const block = blockIn(host);
+  assert.ok(block, 'div.run-prog.runs-stage');
+  assert.ok(block.classList.contains('run-prog'));
+  assert.equal(block.querySelectorAll('.run-prog-sec').length, 4, 'four sections');
+  assert.equal(block.querySelector('.run-prog-sec.is-current')?.dataset.stage, 'build', 'at the stage its own run is in');
+  const item = checkRowIn(host);
+  const a = item.querySelector(':scope > a.runs-row');
+  assert.equal(a.querySelector('.runs-row-sub').textContent, '');
+  assert.equal(a.querySelector('.runs-row-title').textContent, 'Verifier · round 1');
+  assert.equal(a.dataset.line, 'Verifier · round 1');
+  assert.doesNotMatch(item.textContent.replace(block.textContent, ''), /checking/);
+  assert.ok(item.querySelector(':scope > .runs-pick > .vmark.is-pulse[data-tone="checking"]'), 'the pulsing shield');
+});
+
+test('s9: a checking round whose run is not known draws no stage block, only its title and the shield', () => {
+  const host = checkedHost(checkingFeature());
+  assert.equal(blockIn(host), null);
+  assert.equal(checkRowIn(host).querySelector('.runs-row-sub').textContent, '');
+  assert.ok(checkRowIn(host).querySelector('.vmark.is-pulse'));
+});
+
+test('s9: without smallRuns a checking round keeps "checking", a still shield and no stage block', () => {
+  const { smallRuns, ...g } = checkingFeature({ run: BUILDING });
+  const item = checkRowIn(checkedHost(g));
+  assert.equal(item.querySelector('.runs-row-sub').textContent, 'checking');
+  assert.equal(item.querySelector('.vmark.is-pulse'), null);
+  assert.equal(item.querySelector('.runs-stage'), null);
+});
+
+test('s9: finished rounds keep their outcome words and draw no stage block, even with a run on record', () => {
+  const outcome = { fixed: [{ run: 22, done: true }], changed: [], shipped: 0, reason: false };
+  for (const [check, word] of [[{ state: 'passed', gaps: 0 }, 'passed'], [{ state: 'gaps', gaps: 2, outcome }, '2 gaps · fixed by run 22']]) {
+    const item = checkRowIn(checkedHost(checkingFeature({ ...check, run: { status: 'done', endReached: true } })));
+    assert.equal(item.querySelector('.runs-row-sub').textContent, word);
+    assert.equal(item.querySelector('.runs-stage'), null, word);
+  }
 });

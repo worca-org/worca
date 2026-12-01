@@ -32,15 +32,16 @@ beforeEach(() => writeUser({}));
 const FAKE_BIN = '/nonexistent/cursor-agent-must-not-spawn';
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
 
-test('title: Claude, no cursor-agent bin, no run model, no sandbox', () => {
+test('title: Claude, no cursor-agent bin, no run model, no sandbox', async () => {
   const o = createOrchestrator({ projectDir: '/tmp/cursor-helpers', claude: { mock: true, engine: 'cursor', bin: FAKE_BIN, model: 'my-cursor-m' } });
-  const t = o._titleGenOpts();
+  const t = await o._titleGenOpts();
   assert.equal(t.engine, 'claude');
   assert.equal(t.bin, undefined);
-  assert.equal(t.runModel, null);
+  assert.notEqual(t.pick.source, 'run-model');
+  assert.notEqual(t.pick.model, 'my-cursor-m');
   assert.equal('sandbox' in t, false);
   // A Claude run keeps its own bin.
-  assert.equal(createOrchestrator({ projectDir: '/tmp/cursor-helpers', claude: { mock: true, bin: '/x/claude' } })._titleGenOpts().bin, '/x/claude');
+  assert.equal((await createOrchestrator({ projectDir: '/tmp/cursor-helpers', claude: { mock: true, bin: '/x/claude' } })._titleGenOpts()).bin, '/x/claude');
 });
 
 test('a mock Cursor run: agent nodes on cursor, the title spawn on Claude with no bin', { timeout: 120000 }, async () => {

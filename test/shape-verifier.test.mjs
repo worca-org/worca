@@ -479,7 +479,7 @@ test("s11 checkRowWords: 'Verifier · round 2 · 1 gap', and one last word per s
 test('s11 checkGroupLine: the newest round on the group row; a passed or answered round leaves the members to decide', () => {
   need('checkGroupLine');
   const of = (state, gaps = null, round = 2) => V.checkGroupLine({ round, state, gaps });
-  assert.deepEqual(of('verifying'), { state: 'working', line: 'Verifier round 2 checking' });
+  assert.deepEqual(of('verifying'), { state: 'working', line: 'The Verifier is checking the result against the story criteria · round 2' });
   assert.deepEqual(of('paused'), { state: 'paused', line: 'Verifier round 2 paused' });
   assert.deepEqual(of('asking', 1), { state: 'needs-you', line: 'Verifier round 2 needs you · 1 gap' });
   assert.deepEqual(of('asking', 2), { state: 'needs-you', line: 'Verifier round 2 needs you · 2 gaps' });
@@ -489,6 +489,42 @@ test('s11 checkGroupLine: the newest round on the group row; a passed or answere
   assert.deepEqual(of('stopped', null, 3), { state: 'stopped', line: 'Verifier round 3 stopped' });
   assert.equal(of('passed', 0), null);
   assert.equal(of('gaps', 2), null, 'an answered gate: its fix runs are members and decide the row');
+});
+
+// ── Slice 9 of the small runs (G7, G10): the checking round reads the one shared sentence ───────────────────────────
+const CHECKING = 'The Verifier is checking the result against the story criteria';
+
+test('s9 checkGroupLine: a checking round reads the sentence, its round and, from round 2, the fix runs; a broken round reads round 1', () => {
+  const of = (round, fixRuns) => V.checkGroupLine({ round, state: 'verifying', gaps: null, fixRuns });
+  assert.deepEqual(of(1, 0), { state: 'working', line: `${CHECKING} · round 1` });
+  assert.deepEqual(of(2, 4), { state: 'working', line: `${CHECKING} · round 2 · after 4 fix runs` });
+  assert.deepEqual(of(2, 1), { state: 'working', line: `${CHECKING} · round 2 · after 1 fix run` });
+  assert.deepEqual(of(3, 2), { state: 'working', line: `${CHECKING} · round 3 · after 2 fix runs` });
+  assert.deepEqual(of(2, undefined), { state: 'working', line: `${CHECKING} · round 2` });
+  for (const round of [undefined, null, 0, -1, 1.5, 'x']) assert.deepEqual(of(round, 4), { state: 'working', line: `${CHECKING} · round 1` }, String(round));
+  assert.deepEqual(V.checkGroupLine({ round: 2, state: 'failed', gaps: 1, fixRuns: 4 }), { state: 'failed', line: 'Verifier round 2 failed · 1 gap' },
+    'the other states keep their words');
+});
+
+test('s9 checkRowWords: with smallRuns a checking round says its title alone (the shield says it checks); without, "checking" stays', () => {
+  const row = { round: 2, state: 'verifying', gaps: null, fixRuns: 4 };
+  assert.deepEqual(V.checkRowWords(row, { smallRuns: true }), { title: 'Verifier · round 2', word: '', text: 'Verifier · round 2' });
+  assert.deepEqual(V.checkRowWords(row), { title: 'Verifier · round 2', word: 'checking', text: 'Verifier · round 2 · checking' });
+  // A finished round keeps its outcome words.
+  assert.equal(V.checkRowWords({ round: 1, state: 'passed', gaps: 0 }, { smallRuns: true }).text, 'Verifier · round 1 · passed');
+  assert.equal(V.checkRowWords({ round: 1, state: 'gaps', gaps: 2, outcome: { fixed: [{ run: 22, done: true }], changed: [], shipped: 0, reason: false } },
+    { smallRuns: true }).word, '2 gaps · fixed by run 22');
+});
+
+test('s9 verifierRunRowOf: with smallRuns a checking round\'s word is its round alone, never the fix runs; without, "checking" stays', () => {
+  const verify = { state: 'verifying', round: 2, fixRuns: 4, pipelineId: 'v2' };
+  assert.deepEqual(V.verifierRunRowOf(verify, { smallRuns: true }), { state: 'verifying', word: 'round 2', tone: 'checking' });
+  assert.equal(V.verifierRunRowOf({ ...verify, round: 1, fixRuns: 0 }, { smallRuns: true }).word, 'round 1');
+  assert.equal(V.verifierRunRowOf({ state: 'verifying', round: 2 }, { smallRuns: true }).word, 'round 2', 'no fix runs known');
+  assert.equal(V.verifierRunRowOf(verify).word, 'checking');
+  for (const [state, word] of [['asking', 'waiting for you'], ['paused', 'paused'], ['halted', 'stopped']]) {
+    assert.equal(V.verifierRunRowOf({ ...verify, state }, { smallRuns: true }).word, word, `${state} keeps its word`);
+  }
 });
 
 test('s11 checkRowDot: marks come from RUN_MARK_DOTS only, and a symbol dot has a label only when the word does not name the state', () => {
@@ -828,11 +864,12 @@ test('R-arch-7 checkRowTone: a shipped round (passed with gaps) and a round with
 
 test('R-arch-7 verifierRunRowOf takes smallRuns: the run-list Verifier row\'s tones are the same as without it', () => {
   const of = (state, opts) => V.verifierRunRowOf({ state, round: 1, pipelineId: 'v1' }, opts);
-  for (const state of ['verifying', 'asking', 'paused', 'halted', 'gaps', 'clean', 'accepted']) {
+  for (const state of ['asking', 'paused', 'halted', 'gaps', 'clean', 'accepted']) {   // slice 9: a checking round has its own word
     for (const runStatus of [null, 'failed', 'stopped']) {
       assert.deepEqual(of(state, { runStatus, smallRuns: true }), of(state, { runStatus }), `${state} ${runStatus}`);
     }
   }
+  assert.equal(of('verifying', { smallRuns: true }).tone, of('verifying', {}).tone, 'a checking round keeps its tone');
   // No run-list state changes tone, so only the code can show that the feature's kind reaches verifierMarkTone.
   assert.match(String(V.verifierRunRowOf), /verifierMarkTone\([^)]*smallRuns/, 'verifierRunRowOf passes smallRuns to verifierMarkTone');
 });
@@ -931,7 +968,7 @@ test('R-qa-8 checkRowWords with smallRuns: a finished round with gaps never read
   assert.deepEqual(said({ state: 'passed', gaps: null, record: false }),
     { title: 'Verifier · round 2', word: 'finished', text: 'Verifier · round 2 · finished' });
   assert.equal(said({ state: 'passed', gaps: 0 }).word, 'passed', 'a clean round');
-  assert.equal(said({ state: 'verifying', gaps: null }).word, 'checking');
+  assert.equal(said({ state: 'verifying', gaps: null }).word, '', 'slice 9: its pulsing shield says it checks');
   assert.equal(said({ state: 'failed', gaps: 1 }).word, '1 gap');
 });
 
@@ -945,4 +982,196 @@ test('R-arch-9 checkRowWords without smallRuns keeps today\'s word, with or with
     }
   }
   assert.equal(said({ state: 'passed', gaps: 2, outcome }).word, '2 gaps · 1 fixed by run 22, 1 shipped with a reason', 'the option is what changes it');
+});
+
+// ── The feature log's record (D7): a note answer carries its own who and when ─────────────────────────────────────
+test('noteAnswerHistory: one record per answered note in check order, the log\'s words and the stored time; verifyLogEntries unchanged', () => {
+  const later = '2026-11-28T09:15:00.000Z';
+  const verify = { checks: [notedCheck({ 'note-2': { answer: 'later', by: 'ann', at: later } }, { acks: { 'note-1': NOTE_BY } })] };
+  const [receipt] = verifyLines(verify);
+  const lines = V.verifyLogEntries(verify, { noteAnswers: true });
+  const history = V.noteAnswerHistory(verify, { accept: true });
+  assert.deepEqual(history.map((e) => ({ ...e })), [
+    { key: 'verify-0-note-1', text: 'Note 1 → Accepted · decided by you', at: NOTE_BY.at, by: 'you' },
+    { key: 'verify-0-note-2', text: 'Note 2 → Follow-up · decided by you', at: later, by: 'you' },
+  ]);
+  assert.deepEqual(history.map((e) => e.text), lines.filter((e) => e.key.includes('-note-')).map((e) => e.text));
+  // An accepted note only with `accept`, as the log's lines.
+  assert.deepEqual(V.noteAnswerHistory(verify).map((e) => e.key), ['verify-0-note-2']);
+  assert.deepEqual(lines, [{ key: 'verify-0', text: receipt }, { key: 'verify-0-note-1', text: 'Note 1 → Accepted · decided by you' },
+    { key: 'verify-0-note-2', text: 'Note 2 → Follow-up · decided by you' }], 'verifyLogEntries keeps {key, text}');
+});
+
+test('noteAnswerHistory: a missing or non-string time reads null; no check, no record', () => {
+  for (const at of [undefined, 7, null]) {
+    const verify = { checks: [notedCheck({ 'note-1': { answer: 'fix', by: 'ann', ...(at === undefined ? {} : { at }), run: 7 } })] };
+    assert.deepEqual(V.noteAnswerHistory(verify).map((e) => [e.text, e.at]), [['Note 1 → Fix run 7 added · decided by you', null]], String(at));
+  }
+  for (const none of [null, undefined, {}, { checks: [] }]) assert.deepEqual(V.noteAnswerHistory(none), []);
+});
+
+// ── Slice 9 of the small runs (D3): the round's fix-run count, assembled in src/core/shape/verifier.mjs ──────────────
+const core = () => import('../src/core/shape/verifier.mjs');
+const runsOf = (n, causes = {}) => Array.from({ length: n }, (_, i) => ({ id: `s${i + 1}`, title: `Slice ${i + 1}`, goal: 'g', inScope: [], outOfScope: [],
+  acceptance: [], dependsOn: [], estimate: 'small', ...(causes[i + 1] ? { cause: causes[i + 1] } : {}) }));
+const byGap = (round, k) => ({ round, id: `R-po-${k}` });
+/** 3 planned runs, 4 gap fixes from round 1 (runs 4 to 7) and 2 from round 2 (runs 8 and 9). */
+const TWO_ROUNDS = () => ({ why: 'w', slices: runsOf(9, { 4: byGap(1, 1), 5: byGap(1, 2), 6: byGap(1, 3), 7: byGap(1, 4), 8: byGap(2, 1), 9: byGap(2, 2) }) });
+
+test('s9 fixRunsOf: counts the runs whose stored cause names the round before', async () => {
+  const { fixRunsOf } = await core();
+  assert.equal(typeof fixRunsOf, 'function', 'core/shape/verifier.mjs exports fixRunsOf');
+  assert.equal(fixRunsOf(TWO_ROUNDS(), 2), 4);
+  assert.equal(fixRunsOf(TWO_ROUNDS(), 3), 2, 'only the round before: not round 1\'s four');
+  assert.equal(fixRunsOf(TWO_ROUNDS(), 4), 0);
+  assert.equal(fixRunsOf(TWO_ROUNDS(), 1), 0, 'round 1 follows no round');
+});
+
+test('s9 fixRunsOf: a note fix counts, a change run does not, a malformed outline gives 0', async () => {
+  const { fixRunsOf } = await core();
+  assert.equal(typeof fixRunsOf, 'function', 'core/shape/verifier.mjs exports fixRunsOf');
+  const noted = { why: 'w', slices: runsOf(4), verify: { checks: [{ round: 1, state: 'clean',
+    result: { held: [], gaps: [], findings: [{ id: 'note-1', text: 'slow' }] }, noteAnswers: { 'note-1': { answer: 'fix', by: 'ann', run: 4 } } }] } };
+  assert.equal(fixRunsOf(noted, 2), 1, 'a note\'s fix run');
+  const changed = { why: 'w', slices: runsOf(5), changes: [{ added: 5 }], verify: { checks: [{ round: 1, state: 'gaps',
+    result: { held: [], gaps: [{ id: 'R-po-1', why: 'x' }, { id: 'R-po-2', why: 'y' }] }, gapRuns: [4, 5],
+    answers: [{ id: 'R-po-1', answer: 'fix' }, { id: 'R-po-2', answer: 'change' }], gapRunOf: { 'R-po-1': 4, 'R-po-2': 5 } }] } };
+  assert.equal(fixRunsOf(changed, 2), 1, 'the gap fix only; the change run has no cause');
+  assert.equal(fixRunsOf({ why: 'w', slices: runsOf(4), changes: [{ added: 4 }] }, 2), 0, 'a change run alone');
+  for (const bad of [null, undefined, 'x', 7, {}, { slices: null }, { slices: 'no' }]) assert.equal(fixRunsOf(bad, 2), 0, String(JSON.stringify(bad)));
+  for (const round of [0, -1, 1.5, '2', null, undefined]) assert.equal(fixRunsOf(TWO_ROUNDS(), round), 0, `round ${round}`);
+});
+
+/** A feature in the DB, its origin marked or not, with round 1 (priced, gaps) and a queued round 2 stored on it. */
+async function storedFeature({ marked, id }) {
+  const { seedPipelineRow } = await import('./helpers/db-seed.mjs');
+  const { getDb } = await import('../src/core/db.mjs');
+  const { createSliceFeature } = await import('../src/core/shape/features.mjs');
+  seedPipelineRow({ id, title: 'Shape it', status: 'done' });
+  if (marked) getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run('{"smallRuns":true}', id);
+  const { id: featureId } = createSliceFeature({ pipelineId: id, projectDir: '/tmp/s9-proj', title: 'Rounds',
+    outline: { why: 'w', slices: runsOf(3) }, perspectives: [], workflowId: 'wf_shape' });
+  const outline = { ...TWO_ROUNDS(), verify: { checks: [
+    { round: 1, ticketId: null, pipelineId: `v1-${id}`, state: 'gaps', result: { held: [], gaps: [{ id: 'R-po-1', why: 'm' }] }, fixCycles: 1 },
+    { round: 2, ticketId: null, pipelineId: null, state: 'verifying', fixCycles: 1 }] } };
+  getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify(outline), featureId);
+  return { f: { id: featureId, status: 'active', outline }, priced: { [`v1-${id}`]: { round: 1, at: '2026-11-27T10:00:00.000Z', status: 'done' } } };
+}
+async function flagged(on, fn) {
+  const prev = process.env.WORCA_FLAGS;
+  try {
+    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+    return await fn();
+  } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
+}
+
+test('s9 R-po-6: verifyView and the own check rows carry fixRuns while the rule holds', async () => {
+  const { verifyView, checkRowsOf } = await core();
+  const { f, priced } = await storedFeature({ marked: true, id: 's9-marked' });
+  await flagged(true, () => {
+    const v = verifyView(f);
+    assert.deepEqual([v.state, v.round, v.fixRuns], ['verifying', 2, 4]);
+    assert.deepEqual(checkRowsOf(f.id, priced).map((r) => [r.round, r.fixRuns]), [[1, 0]]);
+  });
+});
+
+test('s9 invariant: with the flag off, or on an unmarked feature, neither carries fixRuns or a pending row', async () => {
+  const { verifyView, checkRowsOf } = await core();
+  const marked = await storedFeature({ marked: true, id: 's9-off' });
+  const plain = await storedFeature({ marked: false, id: 's9-plain' });
+  for (const [on, world, name] of [[false, marked, 'marked, flag off'], [true, plain, 'unmarked, flag on'], [false, plain, 'unmarked, flag off']]) {
+    await flagged(on, () => {
+      const v = verifyView(world.f);
+      assert.equal('fixRuns' in v, false, name);
+      const rows = checkRowsOf(world.f.id, world.priced, { verify: { state: 'verifying', round: 2 } });
+      assert.equal(rows.length, 1, `${name}: no pending row`);
+      assert.equal('fixRuns' in rows[0], false, name);
+      assert.deepEqual(checkRowsOf(world.f.id, {}, { verify: { state: 'verifying', round: 2 } }), [], name);
+    });
+  }
+});
+
+// ── Slice 12 (H): a marked feature with the flag on names its items criteria; criteria false or absent keeps today's words ──
+const CRIT_GAPS = [{ id: 'R-po-2', why: 'no email', kind: 'requirement' }, { id: 'R-ux-1', why: 'too dense', kind: 'scope' }];
+
+test('s12 verifyStop {criteria}: a requirement gap is held because "the fix changes a criterion"; the default keeps today\'s reason', () => {
+  assert.deepEqual(verifyStop({ gaps: CRIT_GAPS, criteria: true }).gaps.map((g) => g.hold),
+    ['the fix changes a criterion', 'the fix adds a screen or scope']);
+  const off = verifyStop({ gaps: CRIT_GAPS });
+  assert.deepEqual(off.gaps.map((g) => g.hold), ['the fix changes a requirement', 'the fix adds a screen or scope']);
+  assert.deepEqual(verifyStop({ gaps: CRIT_GAPS, criteria: false }), off);
+});
+
+test('s12 verifyStop {criteria}: the change answer reads "Change the criterion"; the other answers and GAP_ANSWERS keep their words', () => {
+  assert.deepEqual(verifyStop({ gaps: CRIT_GAPS, criteria: true }).answers.map((a) => [a.value, a.label, a.sub]), [
+    ['fix', 'Add a fix run', 'One more run closes it, then the Verifier checks again'],
+    ['ship', 'Ship with the gap', 'Say why it can ship as is'],
+    ['change', 'Change the criterion', 'A change run builds the new text, then the Verifier checks it'],
+  ]);
+  assert.deepEqual(verifyStop({ gaps: CRIT_GAPS }).answers, V.GAP_ANSWERS);
+  assert.equal(V.GAP_ANSWERS[2].label, 'Change the requirement', 'the frozen table is untouched');
+});
+
+test('s12 gapAnswerWords(hasChat, {criteria}): the card and page words say "change a criterion"; the default and GAP_REPLY_WORDS stay', () => {
+  assert.equal(V.gapAnswerWords(true, { criteria: true }),
+    'to ship with a gap (a reason is needed) or change a criterion, answer on the feature card');
+  assert.equal(V.gapAnswerWords(undefined, { criteria: true }),
+    'to ship with a gap (a reason is needed) or change a criterion, answer on the feature card');
+  assert.equal(V.gapAnswerWords(false, { criteria: true }),
+    'to ship with a gap (a reason is needed) or change a criterion, answer on the feature page in the Worca UI');
+  assert.equal(V.gapAnswerWords(true, { criteria: false }), V.GAP_REPLY_WORDS.elsewhere);
+  assert.equal(V.gapAnswerWords(false), V.GAP_REPLY_WORDS.page);
+});
+
+test('s12 gapAnswerSummary(answers, {criteria}): "1 changed criterion", "2 changed criteria", never "criterions"; the default keeps "requirement"', () => {
+  const change = (id) => ({ id, answer: 'change', text: 't' });
+  assert.equal(V.gapAnswerSummary([FIX('R-po-2'), change('R-ux-1'), { id: 'R-qa-1', answer: 'ship', reason: 'r' }], { criteria: true }),
+    '1 fix run · 1 changed criterion · 1 ships with a gap');
+  assert.equal(V.gapAnswerSummary([change('R-ux-1'), change('R-qa-1')], { criteria: true }), '2 changed criteria');
+  assert.equal(V.gapAnswerSummary([change('R-ux-1'), change('R-qa-1')]), '2 changed requirements');
+  assert.equal(V.gapAnswerSummary([change('R-ux-1')], { criteria: false }), '1 changed requirement');
+});
+
+test('s12 verifyLines {criteria}: the clean receipt names the owned criteria; the gaps receipt and the default keep their words', () => {
+  const held = (n) => Array.from({ length: n }, (_, i) => `R-h-${i + 1}`);
+  const clean = { checks: [{ round: 2, state: 'clean', result: { held: held(16), gaps: [] }, gapRuns: [] }] };
+  assert.deepEqual(verifyLines(clean, { owned: 16, criteria: true }), ['Verified: the 16 criteria owned by runs hold in the main flow']);
+  assert.deepEqual(verifyLines(clean, { owned: 16 }), ['Verified: the 16 requirements owned by runs hold in the main flow']);
+  const gaps = { checks: [{ round: 1, state: 'gaps', result: { held: held(15), gaps: [{ id: 'R-a', why: 'x', title: 'y' }] }, gapRuns: [11] }] };
+  assert.deepEqual(verifyLines(gaps, { owned: 16, criteria: true }), ['Verifier: 15 of 16 hold · 1 gap · run 11 added for it']);
+});
+
+test('s12 verifyLogEntries {criteria}: a changed gap reads "criterion changed", the clean receipt names criteria; the default is today\'s', () => {
+  const verify = { checks: [
+    { round: 1, state: 'gaps', result: { held: ['R-po-4'], gaps: [gapOf('R-po-3')] }, gapRuns: [7],
+      answers: [{ id: 'R-po-3', answer: 'change', text: 'new', from: 'old' }], gapRunOf: { 'R-po-3': 7 }, answeredBy: { 'R-po-3': 'you' } },
+    { round: 2, state: 'clean', result: { held: ['R-po-3', 'R-po-4'], gaps: [] }, gapRuns: [] },
+  ] };
+  assert.deepEqual(V.verifyLogEntries(verify, { criteria: true }), [
+    { key: 'verify-0', text: 'Verifier: 1 of 2 hold · 1 gap · run 7 added for it' },
+    { key: 'verify-0-R-po-3', text: 'Gap R-po-3 → criterion changed, run 7 added · decided by you' },
+    { key: 'verify-1', text: 'Verified: the 2 criteria owned by runs hold in the main flow' },
+  ]);
+  assert.deepEqual(V.verifyLogEntries(verify).map((e) => e.text), [
+    'Verifier: 1 of 2 hold · 1 gap · run 7 added for it',
+    'Gap R-po-3 → requirement changed, run 7 added · decided by you',
+    'Verified: the 2 requirements owned by runs hold in the main flow',
+  ]);
+});
+
+test('s12 describeStop {criteria}: the plain change part counts criteria, "change the criterion" when mixed, and the text-first reason', async () => {
+  const { describeStop } = await stopWords();
+  const d = (stop, picks, plain, more = {}) => describeStop(stop, { plain, picks, ...more });
+  const on = { criteria: true };
+  const two = picksOf(CHANGED, ['change', 'One line per run']);
+  assert.equal(d(rowStop(2), two, true, on).main.label, 'Change 2 criteria, then check again');
+  assert.equal(d(rowStop(2), picksOf(FIXED, CHANGED), true, on).main.label, 'Add 1 fix run, change the criterion, then check again');
+  for (const plain of [false, true]) {
+    assert.equal(d(rowStop(1), picksOf(['change', '  ']), plain, on).offReason, 'The criterion as it should read first', `plain ${plain}`);
+  }
+  assert.match(d(rowStop(2), two, false, on).main.label, /^Change R-po-2(?:,| and) R-ux-1, then check again$/, 'ids stay ids');
+  assert.equal(d(rowStop(1), picksOf(CHANGED), true, on).main.label, 'Change it, then check again');
+  assert.equal(d(rowStop(2), two, true).main.label, 'Change 2 requirements, then check again');
+  assert.equal(d(rowStop(2), two, true, { criteria: false }).main.label, 'Change 2 requirements, then check again');
+  assert.equal(d(rowStop(1), picksOf(['change', '  ']), false).offReason, TEXT_FIRST);
 });

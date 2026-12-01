@@ -438,7 +438,7 @@ for (const [row, saved, want] of [
     const picker = c.lead.querySelector('.ask-asker-pick');
     assert.ok(picker, 'the picker is in the lead row');
     assert.equal(picker.previousElementSibling, c.lead.querySelector('.chat-intent'));
-    assert.equal(picker.querySelector('.ask-asker-l').textContent, saved ? 'Compliance' : 'Your role');
+    assert.equal(picker.querySelector('.ask-asker-l').textContent, saved ? 'As Compliance' : 'Your role');
     await c.send(SHAPER_TEXT);
     assert.equal(c.rec.messageBodies?.length, 1, 'exactly one message');
     assert.equal(c.rec.messageBodies[0].text, want);

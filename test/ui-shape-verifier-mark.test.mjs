@@ -101,7 +101,9 @@ test('vmark css: one colour rule per tone, with the status dot\'s own tokens and
   const colours = VMARK.flatMap((r) => [...r.body.matchAll(/(?:^|;)\s*(?:color|fill|stroke)\s*:\s*([^;]+)/g)].map((m) => m[1].trim()));
   assert.deepEqual([...new Set(colours)].sort(), TONES.map(([, token]) => `var(${token})`).sort(), 'exactly the five tokens');
   assert.deepEqual(said(VMARK.filter((r) => /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|light-dark)\(/i.test(r.body))), [], 'no raw colour');
-  assert.deepEqual(said(VMARK.filter((r) => /(?:^|;)\s*(?:animation|transition|background)[-\w]*\s*:/.test(r.body))), [], 'no motion, no ground');
+  // Slice 9 (G9): the one motion is the checking shield's pulse, `.vmark.is-pulse`; every other .vmark rule stays still.
+  assert.deepEqual(said(VMARK.filter((r) => r.sel.trim() !== '.vmark.is-pulse' && /(?:^|;)\s*animation[-\w]*\s*:/.test(r.body))), [], 'no other motion');
+  assert.deepEqual(said(VMARK.filter((r) => /(?:^|;)\s*(?:transition|background)[-\w]*\s*:/.test(r.body))), [], 'no transition, no ground');
   assert.deepEqual(said(VMARK.filter((r) => /data-theme|prefers-color-scheme|data-rail|stillhet/i.test(`${r.sel} ${r.media}`))), [], 'no theme rule');
 });
 
@@ -125,6 +127,59 @@ test('vmark css: the card and the feature page give the 16px mark its own top ma
     const own = VMARK.filter((r) => r.sel.includes(host) && r.sel.includes('.is-one-line') && !r.sel.includes('.status-dot') && /(?:^|;)\s*margin-top\s*:/.test(r.body));
     assert.ok(own.length >= 1, `${host}: a margin-top for .vmark alone`);
   }
+});
+
+// ── Slice 9 of the small runs (G9, R-arch-10): the checking shield pulses like a working dot ───────────────────────
+/** A document whose window answers `(prefers-reduced-motion: reduce)` with `reduce`; null: no matchMedia at all. */
+const motionDoc = (reduce) => {
+  const doc = newDoc();
+  if (reduce !== null) doc.defaultView.matchMedia = (q) => ({ matches: /prefers-reduced-motion:\s*reduce/.test(q) && reduce, media: q });
+  return doc;
+};
+const pulses = (el) => el.classList.contains('is-pulse');
+
+test('s9 verifierMark: with pulse, a checking shield has is-pulse; none under reduced motion', async () => {
+  const { verifierMark } = await load();
+  assert.equal(pulses(verifierMark(motionDoc(false), 'checking', null, { pulse: true })), true, 'no preference');
+  assert.equal(pulses(verifierMark(motionDoc(null), 'checking', 'Checking', { pulse: true })), true, 'no matchMedia: not reduced');
+  assert.equal(pulses(verifierMark(motionDoc(true), 'checking', null, { pulse: true })), false, 'reduced motion');
+});
+
+test('s9 verifierMark: no pulse without the option, and none in another tone', async () => {
+  const { verifierMark } = await load();
+  assert.equal(pulses(verifierMark(motionDoc(false), 'checking', null, { pulse: true })), true, 'the positive control');
+  assert.equal(pulses(verifierMark(motionDoc(false), 'checking')), false, 'no option');
+  assert.equal(pulses(verifierMark(motionDoc(false), 'checking', null, { pulse: false })), false);
+  for (const [tone] of TONES.filter(([t]) => t !== 'checking')) {
+    assert.equal(pulses(verifierMark(motionDoc(false), tone, null, { pulse: true })), false, tone);
+  }
+});
+
+test('s9 verifierRunRow: the checking row\'s shield pulses, except under reduced motion; a waiting one never', async () => {
+  const { verifierRunRow } = await load();
+  const mark = (doc, row) => verifierRunRow(doc, row).querySelector('.vmark');
+  assert.equal(pulses(mark(motionDoc(false), { state: 'verifying', word: 'round 1', tone: 'checking' })), true);
+  assert.equal(pulses(mark(motionDoc(true), { state: 'verifying', word: 'round 1', tone: 'checking' })), false);
+  assert.equal(pulses(mark(motionDoc(false), { state: 'asking', word: 'waiting for you', tone: 'waiting' })), false);
+});
+
+test('s9 Runs list: a flag-started checking row\'s shield pulses; a group without smallRuns keeps a still one', () => {
+  const smallRuns = checkRowOf({ state: 'verifying', gaps: null });
+  assert.equal(smallRuns.querySelector('.vmark').classList.contains('is-pulse'), true);
+  for (const state of ['asking', 'passed', 'paused']) assert.equal(checkRowOf({ state, gaps: 0 }).querySelector('.vmark.is-pulse'), null, state);
+});
+
+test('s9 vmark css: .vmark.is-pulse runs the status dot\'s own wr-pulse, still under reduced motion, with no new keyframes', () => {
+  const pulse = VMARK.filter((r) => r.sel.trim() === '.vmark.is-pulse');
+  const moving = pulse.filter((r) => !r.media);
+  assert.equal(moving.length, 1, 'one .vmark.is-pulse rule outside a media query');
+  assert.match(moving[0].body.replace(/\s+/g, ' '), /animation:\s*wr-pulse 1\.6s ease-in-out infinite/);
+  const dot = ALL.find((r) => !r.media && r.sel.split(',').some((x) => x.trim() === '.status-dot.is-pulse'));
+  assert.ok(dot && /wr-pulse 1\.6s ease-in-out infinite/.test(dot.body), 'the same animation as a working dot');
+  const reduced = pulse.filter((r) => /prefers-reduced-motion:\s*reduce/.test(r.media));
+  assert.equal(reduced.length, 1, 'its reduced-motion rule');
+  assert.match(reduced[0].body.replace(/\s+/g, ''), /animation:none/);
+  assert.doesNotMatch(readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8'), /@keyframes\s+[-\w]*(?:vmark|verif)/i, 'no new keyframes');
 });
 
 // ── Slice 11 of the small-runs story (R-rel-2): what happened to a round's gaps, and why a fix run is there ──────────

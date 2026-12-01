@@ -1127,7 +1127,7 @@ export async function runClarifierExecution(ctx) {
         const formBy = clarifyAnswerer(ctx, `${CLARIFY_ASK_KIND}-${node.id}-${ordinal}`);
         const formNight = clarifyNightDecision(ctx, `${CLARIFY_ASK_KIND}-${node.id}-${ordinal}`);
         const answerRow = { kind: 'form', form: gate.ask.form, version: gate.ask.version, values, ...(formBy ? { answeredBy: formBy } : {}), ...(formNight ? { night: formNight } : {}) };
-        auditClarify(ctx, meta, node, formBy);
+        auditClarify(ctx, meta, node, formBy, Object.keys(values || {}).length);
         await writeStepQuestions(ctx.pipelineId, ctx.executionId, ordinal, {
           agentKey: node?.key, nodeId: node?.id, answers: answerRow,
         });
@@ -1176,7 +1176,7 @@ export async function runClarifierExecution(ctx) {
         agentKey: node?.key, nodeId: node?.id, answers: row,
       });
       await writeClarify(ctx.pipelineId, { answers: row });
-      auditClarify(ctx, meta, node, by);
+      auditClarify(ctx, meta, node, by, Array.isArray(answers) ? answers.length : null);
     }
   }
 
@@ -1214,9 +1214,13 @@ function clarifyAnswerer(ctx, id) {
 }
 
 /** The audit line for a human clarifier answer (actor stored always; named unless 'local'). */
-function auditClarify(ctx, meta, node, by) {
+function auditClarify(ctx, meta, node, by, answers = null) {
   if (!by || !ctx.pipelineId) return;
-  appendAuditById(ctx.pipelineId, `${meta?.displayName || node?.key || 'Clarify'}: questions answered${byActor(by)}.`, { actor: by });
+  // Shaper D7: the orchestrator's logMeta seam gives the row's record (null on a run that is not marked, or no seam).
+  let record = null;
+  try { record = typeof ctx.logMeta === 'function' ? ctx.logMeta({ kind: 'decision', source: 'clarify', actor: by, ...(answers != null ? { facts: { answers } } : {}) }) : null; }
+  catch { record = null; }
+  appendAuditById(ctx.pipelineId, `${meta?.displayName || node?.key || 'Clarify'}: questions answered${byActor(by)}.`, { actor: by, meta: record });
 }
 
 // ── flow executors (pure engine: instant, $0, no process spawn) ───────────────

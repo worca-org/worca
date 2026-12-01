@@ -627,7 +627,7 @@ export function workspaceScanModels() {
  * @returns {{scanModel:string, scanEffort:(string|null), agentModel:string, agentEffort:string}|null}
  * @throws {Error} on any malformed field, an unknown model or an effort the model does not offer
  */
-export function assertWorkspaceScanInput(input, models = null) {
+export function assertWorkspaceScanInput(input, models = null, { allowNullScan = false } = {}) {
   if (input === '' || input === null || input === undefined) return null;
   if (typeof input !== 'object' || Array.isArray(input)) {
     throw new Error('workspaceScan must be { scanModel, scanEffort, agentModel, agentEffort } or null');
@@ -637,11 +637,14 @@ export function assertWorkspaceScanInput(input, models = null) {
   const scanEffort = s(input.scanEffort) || null;
   const agentModel = s(input.agentModel);
   const agentEffort = s(input.agentEffort);
-  if (!scanModel || scanModel.length > DEFRAG_MODEL_MAX_LEN) throw new Error('workspaceScan.scanModel must be a catalog model id');
+  // A null scan model only for the resolved defaults (model-roles.mjs jobScanModels under "Let Claude Code decide"):
+  // no model flag. A stored body always names one.
+  if (allowNullScan && (input.scanModel === null || input.scanModel === undefined)) scanModel = null;
+  else if (!scanModel || scanModel.length > DEFRAG_MODEL_MAX_LEN) throw new Error('workspaceScan.scanModel must be a catalog model id');
   if (scanEffort && !EFFORTS.includes(scanEffort)) throw new Error(`workspaceScan.scanEffort must be one of ${EFFORTS.join(' | ')}`);
   if (!SUBAGENT_MODELS.includes(agentModel)) throw new Error(`workspaceScan.agentModel must be one of ${SUBAGENT_MODELS.join(' | ')}`);
   if (!EFFORTS.includes(agentEffort)) throw new Error(`workspaceScan.agentEffort must be one of ${EFFORTS.join(' | ')}`);
-  if (Array.isArray(models)) {
+  if (Array.isArray(models) && scanModel) {
     const hit = models.find((m) => m && typeof m.id === 'string' && m.id.toLowerCase() === scanModel.toLowerCase());
     if (!hit) throw new Error(`unknown model "${scanModel}" — add it to the catalog first`);
     scanModel = hit.id;

@@ -154,6 +154,23 @@ test('followUpsBlock takes its own size limit', async () => {
   assert.match(block.split('\n').at(-1), ITEM_MORE);
 });
 
+// ── J8: the pull request's side of the answer words (D5, R-arch-10) ─────────────
+test('J8: the Follow-ups list names each note by its text with no answer word; "follow-up" is the singular of its heading', async () => {
+  const { followUpsOf, followUpsBlock, FOLLOW_UPS_HEAD } = await load();
+  const A = await import('../src/shared/shape/note-answers.mjs');
+  assert.equal(typeof A.noteResultWord, 'function', 'note-answers.mjs exports noteResultWord');
+  const verify = { checks: [check(['kept as it is', 'no retry', 'built now'],
+    { acks: { 'note-1': ACK }, noteAnswers: { 'note-2': LATER, 'note-3': FIX } })] };
+  const block = followUpsBlock(followUpsOf(verify));
+  assert.equal(block, 'Follow-ups:\n- no retry', 'byte for byte as before: the heading and the note, nothing else');
+  assert.equal(FOLLOW_UPS_HEAD, 'Follow-ups:', 'the heading is unchanged');
+  assert.equal(A.NOTE_ANSWERS.later.done, 'follow-up');
+  assert.equal(`${A.noteResultWord({ ack: null, answer: 'later' })}s:`, FOLLOW_UPS_HEAD.toLowerCase(), 'the card\'s word is the heading\'s singular');
+  for (const word of [...Object.values(A.NOTE_ANSWERS).map((a) => a.label), A.FIX_RUN_ADDED, A.NOTE_ANSWERS.accept.done, A.NOTE_ANSWERS.fix.done]) {
+    assert.ok(word && !block.includes(word), `no answer word in the body: ${word}`);
+  }
+});
+
 // ── the warning (D7) and the withheld line (D4) ────────────────────────────────
 test('followUpsNotListed names where, and each follow-up in plain text', async () => {
   const { followUpsNotListed, FOLLOW_UPS_NOT_LISTED } = await load();

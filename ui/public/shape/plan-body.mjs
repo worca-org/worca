@@ -16,6 +16,8 @@ import { SEND_FAILED, stepHead, stepSender, isRequirementsAsk } from './step-car
 import { buildRoleFold, buildConflictCards } from './role-rows.mjs';
 import { renderRequirementsBody } from './requirements-body.mjs';
 import { renderAttachedBody } from './attached-body.mjs';
+import { criteriaOn } from './effort-word.mjs';
+import { criteriaWords } from '../../../src/shared/shape/stored-words.mjs';
 import { buildFeedbackRow } from './feedback-row.mjs';
 import { buildNoteBody } from './note-body.mjs';
 
@@ -48,6 +50,8 @@ export function renderPlanBody(panel, pq, deps) {
   if (isRequirementsAsk(pq)) return renderRequirementsBody(panel, pq, deps);
   const { doc } = deps;
   const plan = pq.plan || {};
+  // Slice 12 (H): a marked plan ask with the live flag names the Shaper's items story criteria.
+  const words = criteriaWords(criteriaOn(doc, plan.smallRuns === true));
   const check = plan.check || null;
   const items = check && Array.isArray(check.items) ? check.items : [];
   // Requirements first: `coverage` (which agreed requirements a step delivers) draws only when it has items; without it
@@ -94,13 +98,13 @@ export function renderPlanBody(panel, pq, deps) {
     const c = pq.concern;
     const req = c.kind === 'requirement';
     const note = h('div', 'shape-plan-outline-change plan-concern');
-    note.append(h('div', 'shape-plan-outline-change-head', req ? 'A reviewer says an agreed requirement is wrong or cannot be met:'
+    note.append(h('div', 'shape-plan-outline-change-head', req ? `A reviewer says an agreed ${words.one} is wrong or cannot be met:`
       : 'The implementer has a concern about this plan:'),
       h('p', 'shape-plan-outline-change-text plan-concern-title', String(c.title)));
     if (c.detail) for (const line of req ? String(c.detail).split('\n') : [String(c.detail)]) note.appendChild(h('p', 'shape-plan-outline-change-text', line));
     if (c.section) note.appendChild(h('p', 'shape-plan-outline-change-text', `Section: ${c.section}`));
     note.appendChild(h('p', 'shape-plan-outline-change-text plan-concern-what', req
-      ? 'Approve keeps the requirement as agreed and builds the plan. Ask for changes sends your answer to the planner.'
+      ? `Approve keeps the ${words.one} as agreed and builds the plan. Ask for changes sends your answer to the planner.`
       : 'Approve overrides the concern and builds the plan as written. Ask for changes accepts it and sends the plan back to the planner with this concern.'));
     body.appendChild(note);
   }
@@ -126,7 +130,7 @@ export function renderPlanBody(panel, pq, deps) {
 
   // Requirements first: the coverage fold sits above Shape and opens when a row fails
   if (coverage) {
-    const f = buildCheckFold(doc, displayCoverage(coverage), 'Requirements');
+    const f = buildCheckFold(doc, displayCoverage(coverage), words.name);
     if (uncovered.length) f.line.click();
     body.append(f.line, f.rows);
   }

@@ -26,7 +26,7 @@ const MAX_PAGE = 200;
 export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = () => Date.now(), level = () => 'simple',
   scopeName = () => '', currentId = () => null, onOpen, onRename, onDelete, onHelp = () => {},
   flagOn = () => false, confirm = async () => false, onChatsGone = () => {}, onChatsArchived = () => {}, requestRefresh = null, onThreads = () => {}, newButton = null, howtoButton = null,
-  runRows = null, onOpenRun = () => {} }) {
+  runRows = null, onOpenRun = () => {}, openRun = () => null }) {
   const doc = host.ownerDocument;
   const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   // focusKey uses list-dom.mjs's navKey form (`row:chat:ID`, `sec:older`), as runsUi does.
@@ -174,10 +174,15 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
   }
   function paintCurrent() {
     const id = currentId();
-    for (const a of list.querySelectorAll('a.runs-row')) {
-      const on = !!id && a.dataset.rowKey === `chat:${id}`;
-      a.classList.toggle('selected', on);
-      if (on) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
+    const ref = id ? openRun() : null;   // { kind, id }: the run the chat's run panel shows
+    const rows = [...list.querySelectorAll('a.runs-row')];
+    // Only the open chat's own runs: its row holds the block fill, the run's row the selected one over it.
+    const run = ref ? rows.find((a) => a.dataset.rowKey?.startsWith(`chatrun:${id}/`)
+      && (ref.id === a.dataset.runId || ref.id === a.dataset.pipelineId)) : null;
+    for (const a of rows) {
+      const chat = !!id && a.dataset.rowKey === `chat:${id}`;
+      a.classList.toggle('selected', chat || a === run);
+      if (chat || a === run) a.setAttribute('aria-current', chat && run ? 'location' : 'true'); else a.removeAttribute('aria-current');
     }
     // #948 s3: a collapsed group holding the open chat takes the lighter fill (the Runs member-open rule).
     for (const a of list.querySelectorAll('a.runs-row-chat-group')) {
@@ -372,11 +377,11 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
   };
   const isRun = (r) => !!r && !!r.chatId;   // a run under its chat (chats-list.mjs withRuns)
   const foldable = (r) => !!r && (r.kind === 'chat-group' || (r.kind === 'chat' && !!(r.members && r.members.length)));
-  const menuItems = (r) => (isRun(r) ? [{ label: 'Open run', key: 'open', onSelect: () => openRun(r) },
+  const menuItems = (r) => (isRun(r) ? [{ label: 'Open run', key: 'open', onSelect: () => openRunRow(r) },
     { label: 'Show in Runs', onSelect: () => { win.location.hash = r.href; } }]
     : r.kind === 'chat-group' ? chatGroupMenuItems(r, { mac: isMac(win), on }) : chatRowMenuItems(r, { mac: isMac(win), on }));
-  /** A run under a chat opens beside its chat: the chat first, then the run (ask-panel.mjs openRun). */
-  function openRun(r) {
+  /** A run under a chat opens beside its chat: the chat first, then the run (ask-panel.mjs onOpenRun). */
+  function openRunRow(r) {
     st.focusKey = `row:${r.key}`;
     onOpenRun({ runId: r.runId || '', pipelineId: r.pipelineId || '', projectKey: r.projectKey || '' }, r.chatId);
   }
@@ -418,7 +423,7 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
       if (!r) return;
       if (st.selecting || st.sel.size) { if (!isRun(r)) toggleSel(r.key); return; }
       if (r.kind === 'chat-group') { toggleGroup(r.key); return; }   // a chat group has no page: the row expands
-      if (isRun(r)) { openRun(r); return; }
+      if (isRun(r)) { openRunRow(r); return; }
       st.focusKey = navKey(a);
       onOpen(r.id);
     }
@@ -458,7 +463,7 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
       }
       case 'open':
         if (r && r.kind === 'chat-group') { toggleGroup(r.key); return; }
-        if (isRun(r)) { openRun(r); return; }
+        if (isRun(r)) { openRunRow(r); return; }
         if (r) { st.focusKey = navKey(rowEl); onOpen(r.id); }
         return;
       case 'unfold': case 'fold': {

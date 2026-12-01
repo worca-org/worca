@@ -14,6 +14,8 @@ const source = () => {
 const missingFrom = (src, needles) => needles.filter(([, re]) => !re.test(src)).map(([what]) => what);
 const quoted = (word) => new RegExp(`['"\`]${word}['"\`]`);
 const SHOTS = ['runs-list-gap', 'runs-list-done', 'feature-page', 'checking-card', 'waiting-card'];
+// Slice 9 of the small runs (G7-G10): the checking head, the Overview's bar and the Runs list's checking rows.
+const CHECKING_SHOTS = ['checking-head', 'checking-overview', 'runs-list-checking'];
 
 test('npm run verify:verifier-row runs it', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -30,6 +32,10 @@ test('it shoots the Verifier row states in light and dark, at 1280px and 360px, 
     ['SHOTS', /\bSHOTS/],
     ['STILLS_DIR', /STILLS_DIR/],
   ]), []);
+});
+
+test('s9: it also shoots the checking head, the Overview bar and the Runs list while the Verifier checks', () => {
+  assert.deepEqual(missingFrom(source(), CHECKING_SHOTS.map((state) => [`the shot ${state}`, quoted(state)])), []);
 });
 
 test('it measures a transparent ground, the shield within 1px across and 2px down, its colours, the tile and the 360px fit', () => {

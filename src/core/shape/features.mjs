@@ -24,7 +24,8 @@ import { followUpsOf, followUpsBlock, WITHHELD_FOLLOW_UP, FOLLOW_UPS_HEAD } from
 import { scanSecrets } from '../secret-scan.mjs';
 import { forgeOfPrUrl, REST_PR_FORGES } from '../forge.mjs';
 import { latestChecklist, checklistMarkdown } from '../../shared/shape/review-checklist.mjs';
-import { buildDecisionLog } from '../../shared/shape/feature-log.mjs';
+import { buildDecisionLog, logOnlyRow } from '../../shared/shape/feature-log.mjs';
+import { featureHistory, featureLogFacts } from './feature-history.mjs';
 import { stopOptionOf } from '../../shared/shape/run-stops.mjs';
 import { holdsUpOf, namedWaits, neededByOf } from '../../shared/shape/run-status.mjs';
 import { CHANGES_MAX } from '../../shared/shape/req-change.mjs';
@@ -95,7 +96,9 @@ function featureRecord({ care, requirementKinds, replaces, outline }) {
   const keptKinds = () => Object.fromEntries(requirementKindsOf(j(kept.requirement_kinds, null), outline)
     .filter((k) => k.kind === 'confirmed').map(({ id, kind, role }) => [id, { kind, role }]));
   const c = normalizeCare(care === null && kept ? careOfRow(kept) : care, { effort: shaperSmallRunsOn() });
-  const k = c.ok ? normalizeRequirementKinds(requirementKinds === null && kept ? keptKinds() : requirementKinds, agreed.map((a) => a.id)) : c;
+  // Read only for a feature marked at creation (smallRuns === true), so the flag is the gate of the criteria words.
+  const k = c.ok ? normalizeRequirementKinds(requirementKinds === null && kept ? keptKinds() : requirementKinds, agreed.map((a) => a.id),
+    { criteria: shaperSmallRunsOn() }) : c;
   if (!k.ok) throw Object.assign(new Error(k.error), { code: k.code });
   return { care: c.care, kinds: agreed.length ? JSON.stringify(k.kinds) : null };
 }
@@ -325,7 +328,7 @@ function smallRunsShip(f, slices, verify) {
   const stackedOff = followUps.length > 0 && REST_PR_FORGES.has(forgeOfPrUrl(order.at(-1)?.pr?.url));
   // E7 (D8): the origin run's story as Start handed it over, for the Decisions tab's Story row.
   const story = on ? storyOfPipeline(originPipelineOfFeature(f.id)) : null;
-  return { ...ledger, care: careOutcome(careOfRow(f), featureFigures(f.id), ledger.met, { effort: on }), base: baseName(f.project_dir, root), order,
+  return { ...ledger, care: careOutcome(careOfRow(f), featureFigures(f.id), ledger.met, { effort: on, criteria: on }), base: baseName(f.project_dir, root), order,
     ...(chain ? { along: true } : {}), ...(on ? { newPrs: newPrCount(order) } : {}), ...(carried.length ? { carried } : {}),
     ...(followUps.length ? { followUps } : {}), ...(stackedOff ? { followUpsStackedOff: true } : {}),
     ...(story ? { story: { line: storyReceiptLine(story), detail: storyRecordDetail(story) } } : {}) };
@@ -489,7 +492,9 @@ export function liveSliceHeldResume(slice, after) {
   return { ...slice, heldResume: { after } };
 }
 
-const auditTexts = (pid) => (pid ? getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(String(pid)).map((r) => r.text) : []);
+// D7: the rows only the record reads ("stopped to ask", the chat's "Not now") are dropped, so the log's keys stay put.
+const auditTexts = (pid) => (pid ? getDb().prepare('SELECT text, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(String(pid))
+  .filter((r) => !logOnlyRow(r.meta)).map((r) => r.text) : []);
 function clarifyOf(pid) {
   const r = readClarifyRow(pid);
   return { questions: Array.isArray(r.questions?.questions) ? r.questions.questions : [], answers: Array.isArray(r.answers?.answers) ? r.answers.answers : [] };
@@ -510,7 +515,7 @@ function featureLog(f, slices, oneCard = false, changes = [], verify = null) {
     }),
     replan,
     rounds: slices.flatMap((s) => (s.rounds || []).map((r) => ({ run: s.index, ...r }))),
-    oneCard, changes, effort: shaperSmallRunsOn(), noteAnswers: !!(smallRunsOfFeature(f.id) && shaperSmallRunsOn()),
+    oneCard, changes, effort: shaperSmallRunsOn(), noteAnswers: !!(smallRunsOfFeature(f.id) && shaperSmallRunsOn()), criteria: !!(smallRunsOfFeature(f.id) && shaperSmallRunsOn()),
     // Slice 13 (R-po-6): the story Start handed over; its counts join the care row (null before Start saved the Care).
     story: shaperSmallRunsOn() ? storyOfPipeline(f.origin_pipeline_id) : null,
     // Small runs C5 (D13): the Verifier's receipts, after the changes.
@@ -626,7 +631,11 @@ export function featureView(id, { live = () => null, finishing = () => false, on
     // Slice 11 (D2): the feature's one next step in both wordings, under the same gate; only words leave.
     ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { next: nextStepOf({ status, asks: asks || [], slices, halted, held: heldView,
       replan: replan && f.status === 'replanning' && replanEnded(rt, live) ? { ...replan, ended: true } : replan, verify, ship, open },
-      { questionOf: (pid) => live(pid)?.question || null }) } : {}),
+      { questionOf: (pid) => live(pid)?.question || null, criteria: true }) } : {}),
+    // D7: the log's record (who, when, decision or event), under the same gate; s4 and s5 draw it.
+    ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { history: featureHistory(f, slices) } : {}),
+    // Slice 5 (E2): the Log tab's stored times (runs, rounds, Verifier checks), under the same gate.
+    ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { logFacts: featureLogFacts(f, slices) } : {}),
   };
 }
 
@@ -1206,7 +1215,7 @@ export function refreshedSliceBody(body, fresh, followUps = null) {
  *  requirement marked Not met or Dropped, with its reason (owner direction da6198d8d). */
 function carePrLines(f) {
   const ledger = ledgerOf(f, verifyView(f));
-  return [careOutcome(careOfRow(f), featureFigures(f.id), ledger.met, { effort: shaperSmallRunsOn() }).line, ...unmetLines(ledger).map(oneLine)].join('\n');
+  return [careOutcome(careOfRow(f), featureFigures(f.id), ledger.met, { effort: shaperSmallRunsOn(), criteria: !!smallRunsOfFeature(f.id) && shaperSmallRunsOn() }).line, ...unmetLines(ledger).map(oneLine)].join('\n');
 }
 
 /** L6, D14: each done earlier slice's last review summary and changed files (results.json), oldest first. */
