@@ -562,8 +562,10 @@ opens Add model's Copilot list ([Import from Copilot](#import-from-copilot)), an
 *GHE.com tenant (data residency).* The fourth account type is for a GitHub
 Enterprise Cloud tenant at `<tenant>.ghe.com`. Choosing it reveals a **GHE.com host**
 field (`acme.ghe.com`; an `https://` prefix and a trailing `/` are accepted, any
-path, port or credentials are refused) and *Save host* stores the type and the host
-together. Then everything goes to the tenant, and nothing to github.com: sign-in on
+path, port or credentials are refused) and **Save** stores the type and the host
+together. **Sign in** saves an Account, GHE.com host or cap you have not saved yet,
+then starts the sign-in on that host; a save the server refuses starts no sign-in.
+Then everything goes to the tenant, and nothing to github.com: sign-in on
 `<tenant>.ghe.com` (the device code and the address to enter it at come from there),
 `/user`, the token exchange, the quota and the model list on `api.<tenant>.ghe.com`,
 and requests on the gateway the exchange names (`endpoints.api`) when it is GitHub's

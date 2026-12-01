@@ -3,6 +3,22 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Sign in saves your GHE.com host first
+
+**Sign in on the GitHub Copilot row now saves an Account and GHE.com host you have not saved yet, so a GHE.com tenant signs in on `<tenant>.ghe.com`, not github.com.**
+
+Pick **GHE.com tenant**, type `bosch.ghe.com` and press **Sign in**: the row is saved with the same checks as **Save**, then the sign-in starts on that host, and the waiting line names it. A save the server refuses shows "Not saved" and starts no sign-in. With nothing changed in the row, Sign in sends no save, as before.
+
+The setup assistant's waiting line now names the host the sign-in started on instead of always saying github.com. A saved GHE.com tenant shows its host there instead of the Plan control, so Apply no longer moves it back to github.com.
+
+Chips: Models
+
+Read it: [Providers](../models.md#providers)
+
+Pull requests (add each number when it opens):
+
+- Sign in saves an unsaved GHE.com host first
+
 ## Chat moments
 
 **A long chat now has a tick for each message you sent, at the left edge of the conversation.**
