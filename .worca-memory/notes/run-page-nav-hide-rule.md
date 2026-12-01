@@ -2,21 +2,22 @@
 name: run-page-nav-hide-rule
 description: The run page's `.rd-sheet-nav` "hide when empty" rule decides whether the Overview's undrawn blocks show; read before moving any block in or out of that nav (ru
 paths: ui/public/runs/running-detail-bar.css, ui/public/runs/run-overview.css, ui/public/runs/runs.html, test/ui-run-overview-page.test.mjs
-updated: 2026-12-01T05:21:30.370Z
+updated: 2026-12-01T05:51:58.074Z
 author: Denislav Prinov
 ---
 
-**TRAP, read first: this rule has NEVER applied in a browser.** It nests `:has()` inside `:has()`
+**TRAP, read first: until run 08's fix cycle this rule NEVER applied in a browser.** It nested `:has()` inside `:has()`
 (`> .hd-ov:has(…)`; before run 08 also `> .rd-result…:has(.rd-srow)`). Selectors 4 forbids that, and `:has()` is
 unforgiving, so Chrome drops the WHOLE rule. Checked in headless Chrome 158 (run 08 review, 2026-12-01): a sheet holding
 only this rule parses 0 rules; `CSS.supports('selector(:has(> .a:has(> .b)))')` is false; `querySelector` with it throws
 `SyntaxError`. jsdom (nwsapi) accepts it, so every jsdom row and the CSS-text pin stay green. This is why "removing a
 clause stayed green across the CDP proofs" below: the proofs never saw the rule at all. Write the flat form,
 `> .hd-ov > :not([hidden])`, as the Simple rule in `run-overview.css` does. Prove any new `:has()` rule with a
-`--dump-dom` probe page (rule in its own `<style>`, read `sheet.cssRules.length`), never with jsdom.
+`--dump-dom` probe page (rule in its own `<style>`, read `sheet.cssRules.length`), never with jsdom. Since the fix cycle
+the page file's "stylesheet: no selector nests :has() inside :has()" row scans the WHOLE assembled sheet for it.
 
-Since run 08 (2026-12-01) `running-detail-bar.css` hides the nav with exactly two clauses:
-`.rd-sheet-nav:not(:has(> .rd-live:not([hidden]), > .hd-ov:has(> :not([hidden])))){display:none;}`.
+Since run 08 (2026-12-01, fix cycle) `running-detail-bar.css` hides the nav with exactly two flat clauses:
+`.rd-sheet-nav:not(:has(> .rd-live:not([hidden]), > .hd-ov > :not([hidden])))){display:none;}`.
 Run 08 moved `.rd-nowlist` (gone) and `.rd-result` (into the Where card) out of the nav, and the verdict box became the
 Result card. `adoptRunCard` still puts the Overview's short facts (`.hd-ov`: Findings, checklists, skills, the facts
 shell) INTO the nav. The `.hd-ov` clause needs a SHOWN child, not `:not(:empty)`: the live `.hd-ov` always keeps its

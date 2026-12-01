@@ -2,7 +2,7 @@
 name: run-page-needs-row-wiring
 description: Traps wiring the run page's "row that needs you" (run-needs.mjs / paintRovNeed) into app.js, and facts about the old banners it replaces; read before planning,
 paths: ui/public/app.js, ui/public/run-overview.mjs, ui/public/run-needs.mjs, ui/public/run-head.mjs, test/ui-run-overview-page.test.mjs
-updated: 2026-12-01T05:21:30.370Z
+updated: 2026-12-01T05:51:58.074Z
 author: Denislav Prinov
 ---
 
@@ -31,13 +31,15 @@ plan, which had already passed planning.
 - History rows never carry `watch`, so the head's watch-stopped branch was dead until a page model took the watch
   from `prStatusCache`. Do it page-only: `rdModelRun` and `histRun` feed the Runs list.
 - The detail payload already carries `data.awayAnswers`; `loadHdAwayAnswers` needs `.rd-away-note` to exist.
-- **`data.state.status` goes stale; the head does not.** The History route shows a LIVE pipeline on the saved page,
-  and `refreshHdFromRow` re-reads the detail only when a PARKED loaded status (`HD_RESUMABLE`) meets a terminal row.
-  The head reads the tab's run, else the History row (`hdModelRun`, `hdShownStatus`). So a card fed from
-  `data.state` (run 08's saved Now and Result in `paintHdCards`) keeps "Now · 1 agent" and hides Result after the
-  head says "Failed" or "Ready to ship". Repro: `saved({ ...moment(3), status: 'running' })`, then set
-  `ctx.box.rows` to `done` and send `pipelines-changed` (or hello a tab run and send `done` `error`). Checked
-  2026-12-01 on run 08's tree.
+- **`data.state.status` goes stale; the head does not.** The History route shows a LIVE pipeline on the saved page.
+  The head reads the tab's run, else the History row (`hdModelRun`, `hdShownStatus`). A saved card fed from
+  `data.state` alone kept "Now · 1 agent" and hid Result after the head said "Failed" or "Ready to ship" (run 08
+  review, M3). Since its fix cycle: `paintHdCards` reads `hdPipelineRun(record)` when it has rows (else the saved
+  steps), the status through `hdShownStatus(tabRun, record.status || st.status)` and the question from `hdLiveRun`;
+  `refreshHdFromRow` re-reads the detail when ANY non-terminal load meets a terminal row (was: parked loads only), so
+  Result gets its results. Any new saved-page card must read the same way. Only whole glance paints
+  (`pipelines-changed` → `refreshHdFromRow` → `paintHdGlance`) repaint the cards; tests send hello + `state`, then
+  `pipelines-changed`. Pins: the page file's "saved, a run in this tab: Now and Result follow the run the head reads…".
 
 **Repaint paths (for tests)**
 - A level change already repaints both heads: `onLevelChange(() => repaintOpenRunGroupLine())`. Tests must dispatch
