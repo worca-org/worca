@@ -1442,9 +1442,9 @@ test('.effort-* rules: tokens --ink, --ink-2, --line-2, --panel only, 4px bars, 
 // ---- Stat tiles (R-arch-3): the shared builder's guide entry, and the feature card's narrow layout ------------------
 const TILES_MODULE = 'ui/public/stat-tiles.mjs';
 const TILES_HEADING = '### Stat tiles (checked)';
-const TILES_OWN = ['rd-stats', 'rd-stat-link', 'run-time', 'run-agent-time', 'fc-tile'];
+const TILES_OWN = ['rd-stats', 'rd-stat-link', 'run-time', 'fc-tile'];
 // The run page's ticking hooks: a guide row each, no tile rule of their own.
-const TILES_HOOKS = ['run-time', 'run-agent-time'];
+const TILES_HOOKS = ['run-time'];
 
 test('gallery: Stat tiles: stat-tiles.mjs has its guide entry', async () => {
   const missing = [];
@@ -1462,13 +1462,13 @@ test('gallery: Stat tiles: stat-tiles.mjs has its guide entry', async () => {
     ['2 × 2', /2\s*(?:×|x|by)\s*2|two by two/i], ['the 520px card', /520/], ['no cost tile before there is a cost', /no cost tile/i]]) {
     if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
   }
-  // The classes the real builder emits: a ticking row with agent time, a folder changes tile and a linked files tile.
+  // The classes the real builder emits: a ticking row, a folder changes tile and a linked files tile.
   const emitted = new Set();
   try {
     const { glanceTiles } = await import(`../${TILES_MODULE}`);
     const doc = new JSDOM('<!doctype html><body></body>').window.document;
     const fmt = { duration: (ms) => `${ms}ms`, usd: (n) => `$${n}`, fileCounts: (d) => d.createElement('span') };
-    for (const opts of [{ activeMs: 1, agentMs: 2, ticking: true, cost: 1, changes: { added: 1 } }, { summary: { filesNew: 1 }, diffHref: '#d' }]) {
+    for (const opts of [{ activeMs: 1, ticking: true, cost: 1, changes: { added: 1 } }, { summary: { filesNew: 1 }, diffHref: '#d' }]) {
       const row = glanceTiles(doc, opts, fmt);
       for (const el of [row, ...row.querySelectorAll('*')]) {
         if (el.closest('.fc-counts')) continue;   // the counts node is folder-changes.mjs's part

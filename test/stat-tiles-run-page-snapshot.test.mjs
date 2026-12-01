@@ -5,7 +5,8 @@
 // nothing. To capture it again, take a copy of the checkpoint, put this file in it and run it there:
 //   git archive 82d2c5f1e | tar -x -C "$D" && ln -s "$PWD/node_modules" "$D/node_modules" && cp test/stat-tiles-run-page-snapshot.test.mjs "$D/test/"
 //   (cd "$D" && UPDATE_STAT_TILES_SNAPSHOT=1 node tools/test.mjs test/stat-tiles-run-page-snapshot.test.mjs)
-// The one normalisation: in the running case the two ticking texts (`b.run-time`, `b.run-agent-time`) read `T`.
+// The one normalisation: in the running case the ticking time text (`b.run-time`) reads `T`.
+// The agent time tile was removed by hand from `live-running` and `saved-parallel` afterwards, every other byte as captured.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -15,7 +16,7 @@ import { openDetail, settle as hdSettle, ok, DETAIL, RESULTS, detailOn, historyF
 
 const FIXTURE = new URL('./fixtures/stat-tiles-run-page.json', import.meta.url);
 const CAPTURED_AT = '82d2c5f1e';
-const CASES = ['live-running', 'live-finished-git', 'live-finished-folder', 'saved-changes', 'saved-agent-time'];
+const CASES = ['live-running', 'live-finished-git', 'live-finished-folder', 'saved-changes', 'saved-parallel'];
 const UPDATE = process.env.UPDATE_STAT_TILES_SNAPSHOT === '1';
 const captured = {};
 
@@ -51,7 +52,7 @@ test('the fixture was captured at the checkpoint and holds the five cases', { sk
 });
 
 // ── live ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-test('live, running with two steps in parallel: time, agent time and cost, with the ticking classes', async () => {
+test('live, running with two steps in parallel: time and cost, the time tile ticking', async () => {
   const t0 = Date.now();
   const steps = [1, 2].map((i) => ({ key: `implement#${i}`, nodeId: 'implement', cycle: i, status: 'start', activeMs: 20_000, runningSince: t0, costUsd: 0.1 }));
   app.recv({ type: 'run-created', runId: 'r-par', title: 'Add dark mode', projectDir: '/tmp/proj',
@@ -60,9 +61,9 @@ test('live, running with two steps in parallel: time, agent time and cost, with 
   app.go('running/r-par');
   await app.settle(6);
   const stats = statsOf('#run-detail').cloneNode(true);
-  assert.deepEqual(labelsOf(stats), ['time', 'agent time', 'cost'], 'the fixture: parallel work draws agent time');
-  const ticking = [...stats.querySelectorAll('b.run-time, b.run-agent-time')];
-  assert.equal(ticking.length, 2, 'the fixture: both ticking classes');
+  assert.deepEqual(labelsOf(stats), ['time', 'cost'], 'the fixture: parallel work draws no second time tile');
+  const ticking = [...stats.querySelectorAll('b.run-time')];
+  assert.equal(ticking.length, 1, 'the fixture: the ticking class');
   for (const b of ticking) b.textContent = 'T';
   pin('live-running', stats.outerHTML);
 });
@@ -152,9 +153,9 @@ test('saved, a finished run: time, cost and the files tile that links to the dif
   pin('saved-changes', stats.outerHTML);
 });
 
-test('saved, a parallel run: the agent time tile, with its tooltip and no ticking class', async () => {
+test('saved, a parallel run: time and cost, no agent time tile and no ticking class', async () => {
   const stats = await savedStats({ ...DETAIL, state: { ...DETAIL.state, totalActiveMs: 200_000, elapsedMs: 83_000 } });
-  assert.deepEqual(labelsOf(stats), ['time', 'agent time', 'cost'], 'the fixture: parallel work draws agent time');
-  assert.equal(stats.querySelector('b.run-time, b.run-agent-time'), null, 'a saved run does not tick');
-  pin('saved-agent-time', stats.outerHTML);
+  assert.deepEqual(labelsOf(stats), ['time', 'cost'], 'the fixture: parallel work draws no second time tile');
+  assert.equal(stats.querySelector('b.run-time'), null, 'a saved run does not tick');
+  pin('saved-parallel', stats.outerHTML);
 });

@@ -2654,7 +2654,7 @@ test('D2: flag off: no .rd-run-facts, no /slice ask from the Overview, dev\'s Ag
     ['overview', 'task', 'diff', 'artifacts', 'actions', 'workflow', 'qa', 'logs', 'agents']);
 });
 
-// --- The run time is the engine's elapsed clock; the summed step time is "agent time" ----------
+// --- The run time is the engine's elapsed clock; the summed step time is not shown on run cards ----
 // A state frame carries `elapsedMs` (folded) + `elapsedSince` (the anchor). The header and the
 // Overview time tile read it and tick 1 s per second, however many steps run at once.
 
@@ -2726,35 +2726,30 @@ test('the run time stands still while a question waits', async () => {
   } finally { c.restore(); }
 });
 
-test('agent time tile appears when parallel work exceeds the run time and ticks; its title is the tooltip text; absent for a sequential run', async () => {
+test('parallel work: no agent time tile, live; the time tile ticks and the row is not rebuilt in the same second', async () => {
   const c = await openClocked((t0) => ({ elapsedMs: 10_000, elapsedSince: t0, steps: running(2, t0, 20_000) }));
   try {
     const { window } = c;
-    const agent = rdTile(window, 'agent time');
-    assert.ok(agent, 'agent time (40s) is larger than the run time (10s)');
-    assert.equal(agent.title, AGENT_TIP);
-    assert.equal(agent.querySelector('b').textContent, '40s');
-    assert.ok(agent.querySelector('b').classList.contains('run-agent-time'), 'the tick target');
-    assert.equal(rdTiles(window)[0], rdTile(window, 'time'), 'the time tile stays first');
-    assert.equal(rdTiles(window)[1], agent, 'agent time sits right after the time tile');
-    assert.equal(window.document.querySelectorAll('#run-detail .rd-stats b.run-agent-time').length, 1, 'shown once');
+    const noAgentTime = () => {
+      assert.deepEqual(rdTiles(window).map((t) => t.querySelector('span').textContent).slice(0, 2), ['time', 'cost']);
+      assert.equal(rdTile(window, 'agent time'), null, 'the summed time (40s) is larger than the run time (10s)');
+      assert.equal(window.document.querySelector('#run-detail b.run-agent-time'), null);
+      assert.equal(rdTiles(window).some((t) => t.title === AGENT_TIP), false, 'no tooltip');
+    };
+    noAgentTime();
     c.at(1000);
     assert.equal(tileTime(window), '11s');
-    assert.equal(rdTile(window, 'agent time').querySelector('b').textContent, '42s', 'two steps: 2 s per second of agent time');
+    noAgentTime();
     // A frame in the same second does not rebuild the ticking row.
     const row = window.document.querySelector('#run-detail .rd-facts .rd-stats');
     frame(c.ctx, { type: 'state', runId: R1, id: P1, status: 'running', elapsedMs: 10_000, elapsedSince: c.t0, steps: running(2, c.t0, 20_000) });
     await settle(window);
-    assert.equal(window.document.querySelector('#run-detail .rd-facts .rd-stats'), row, 'the row is kept while only the ticking texts moved');
-    // The parallel work ends below the run time: the tile goes.
-    frame(c.ctx, { type: 'state', runId: R1, id: P1, status: 'running', elapsedMs: 200_000, elapsedSince: c.t0, steps: running(1, c.t0, 20_000) });
-    await settle(window);
-    assert.equal(rdTile(window, 'agent time'), null, 'the tile disappearing rebuilds the row');
+    assert.equal(window.document.querySelector('#run-detail .rd-facts .rd-stats'), row, 'the row is kept while only the ticking text moved');
   } finally { c.restore(); }
 
   const seq = await openClocked((t0) => ({ elapsedMs: 200_000, elapsedSince: t0 }));   // STEPS(): 95 s of step time
   try {
-    assert.equal(rdTile(seq.window, 'agent time'), null, 'a sequential run: elapsed is at least the step time');
+    assert.equal(rdTile(seq.window, 'agent time'), null, 'a sequential run');
     assert.equal(tileTime(seq.window), '3m 20s');
   } finally { seq.restore(); }
 });
@@ -2771,8 +2766,7 @@ test('the finished run shows the engine\'s elapsed figure, same as the last live
     c.at(90_000);
     assert.equal(rdHeadTime(window).textContent, '12s', 'no jump at the end, and no tick after it');
     assert.equal(tileTime(window), '12s');
-    assert.equal(rdTile(window, 'agent time').querySelector('b').textContent, '44s', 'the summed time stays, as agent time');
-    assert.equal(rdTile(window, 'agent time').querySelector('b').classList.contains('run-agent-time'), false, 'a finished tile does not tick');
+    assert.equal(rdTile(window, 'agent time'), null, 'the summed time (44s) is not shown');
   } finally { c.restore(); }
 });
 
