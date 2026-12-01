@@ -2,7 +2,7 @@
 name: run-page-header-row-traps
 description: Traps for any change to the run screens' header row (.rd-bar-end, the tool strip, ⋯ runMoreItems) or the state line (.run-state-line): sizing pins, the panel hi
 paths: ui/public/runs/runs.html, ui/public/runs/run-chrome.css, ui/public/run-status-card.mjs, ui/public/terminal/terminal-pane.css, ui/public/shape/shape-it.css, ui/public/run-width.mjs
-updated: 2026-12-01T08:52:40.488Z
+updated: 2026-12-01T10:44:17.135Z
 author: Denislav Prinov
 ---
 
@@ -86,3 +86,16 @@ had all of these wrong or missing.
   `#hist-detail-tpl` from the assembled index.html, cloned into `.runs-pane > .run-shell > .run-screen-detail` and moved
   like `barIntoHeader`; a ~40-line CDP driver (global WebSocket, `--remote-debugging-port=0`). The first mount measures
   with fallback fonts: mount once and discard it.
+
+**Live seeded probe of the finished run's buttons (run 10 review, 2026-12-01)** — the header group is painted by app.js,
+so the template probe above cannot show it. Seed as in [[actions-checkout-live-probe]], plus:
+- A FAILED run must be seeded `status: 'error'`. `'failed'` reads Stopped (`run-model.mjs` `stateOf`): no Report.
+- Create PR needs `ghAvailable` (`hasGh` runs `gh --version`). Put a fake `gh` first on PATH that answers `--version`
+  and exits 1 otherwise, so nothing reaches GitHub. Add a local bare `origin`, else Link remote replaces Create PR.
+  An OPEN PR: `UPDATE pipelines SET pr_url = ?, pr_number = ?, pr_state = 'OPEN' WHERE id = ?`.
+- The chat run panel opens with no thread at `#chat/new/run/<pid>`: 464.6px wide at a 1280 viewport, 440 at 1000,
+  a 360 sheet at 360.
+- Measured at `275ef31d5` + run 10: a ready / in-review run's bar is never on the title row at ≤1280 (title basis
+  330 + 332-453px of bar > the 652px split header). The group shrinks only below ~520; at 320-340 View PR's label is
+  0px wide (icon only). The View PR ▾ menu was 33.5px off the left edge at 320-380 at the checkpoint (Where card), and
+  10px off at 320 only in the header: pre-existing, not a header regression.

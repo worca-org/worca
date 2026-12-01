@@ -2,7 +2,7 @@
 name: run-header-row-test-traps
 description: Testing the run page's header row, ⋯ menu and state line (run page restyle 09 on): jsdom value forms, fixture arms the plan's rows assume, equivalent chip-order
 paths: test/ui-running-detail.test.mjs, test/ui-functional-css.test.mjs, test/ui-attribution.test.mjs, test/ui-history-detail-tabs.test.mjs, ui/public/runs/run-chrome.css, ui/public/run-status-card.mjs
-updated: 2026-12-01T10:13:32.431Z
+updated: 2026-12-01T10:44:17.135Z
 author: Denislav Prinov
 ---
 
@@ -45,6 +45,13 @@ touches them; plans' Tests lists name only the live twin and the behaviour rows:
   stayed green. Add a `winning()` row for each declaration the plan gives a reason for.
 - **A cut order cannot be pinned by `flex-shrink` values.** `winning()` reads the declared value, not which span loses
   first. See the Chrome-measured trap in [[run-page-header-row-traps]].
+- **Run 10's review (2026-12-01): the plan's Tests list skipped Look-table lines, and the implementer's "every style
+  declaration killed" claim was wrong for three.** `align-items:center` on the group (full page and panel) matters:
+  a `.rd-head-note` in a `display:flex` group without it sits 8px above the button labels. Mutate EVERY declaration
+  of the Look table, not just the plan's row list.
+- **`winning()` is blind to `:hover`** (jsdom `matches(':hover')` is false). A hover arm such as the busy
+  `:is(.rd-head-acts,.rd-bar-result) > .rd-head-btn[aria-disabled="true"]:hover` needs a CSS-text row, or a helper
+  that strips `:hover` before `matches()`.
 
 **Fixtures that silently show another run (implementing run 10, 2026-12-01).** Each passed its boot, then asserted on
 the wrong state with no error:
