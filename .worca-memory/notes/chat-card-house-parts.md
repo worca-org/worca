@@ -2,9 +2,22 @@
 name: chat-card-house-parts
 description: Read before planning or reviewing a Chat card that reuses house parts (failure words, schedule confirms, tips, chips, loop rows, the card cache handle, the docs
 paths: ui/public/ask-panel.mjs, ui/public/chat/*.mjs, ui/public/chat/*.css
-updated: 2026-12-01T00:11:15.765Z
+updated: 2026-12-01T03:50:41.488Z
 author: Denislav Prinov
 ---
+
+**Fit defects the cycle-1 implementation review flagged (2026-12-01).** Each one recurs on any new card or sheet:
+- **A dialog title on a `div.card` loses to `.card h2`.** That rule is `{margin:0 0 18px}`, 0,1,1
+  (`shell/views.css:22`), and it beats a one-class `.x-title{margin:0}`. Build the head as `div.card-head > h2`
+  (`schedule-sheet.mjs:291`), or scope the rule.
+- **A native `select` laid over a text face is still a choice in a sentence.**
+  - The face takes the `btn btn-sm btn-quiet` look and the 12px ▾ (design-system › Menu).
+  - A class beside `.btn` may set layout only (`buttons-component.css:4`): never its colour or weight.
+- **Any new Run now or Skip surface needs the Schedules page's #1482 one-press guard** (`schedules-view.mjs:150-161`).
+  A ⋯ menu item can be picked again while its POST is out.
+- **A busy button kept focusable with `aria-disabled` still fires clicks.** The refused second press must return before
+  it touches the first press's busy state (`idle()`). A "2 presses post 1 run" row must also assert the busy label after
+  the second press.
 
 Checked at `b7b5be31d` (2026-12-01, compact proposal card plan v4). Three review cycles missed these. One reviewer even
 proposed hand-written error words that this module already covers.
