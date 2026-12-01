@@ -2,7 +2,7 @@
 name: proposal-card-press-races
 description: Read before changing or reviewing the compact run proposal card's press paths (startCard, Shape first, Decline, the sheet's Start) in ui/public/ask-panel.mjs; r
 paths: ui/public/ask-panel.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/chat/run-proposal-sheet.mjs
-updated: 2026-12-01T05:07:25.382Z
+updated: 2026-12-01T05:20:52.608Z
 author: Denislav Prinov
 ---
 
@@ -72,11 +72,22 @@ the input, click a textarea outside the card, read `document.activeElement`.
     live while every press does nothing. End the hold for ANY non-proposed block, cached or not. Mutation records
     calling "no release on a state change" equivalent because "never proposed again" are wrong. The killer row: start,
     then the scheduled frame, then leave the chat, then come back on `proposed`; a press must post.
+  - The client may never SEE the non-proposed state: scheduled AND released back to `proposed` while the chat is not
+    shown (cycle-2 correctness probe: Schedule with the POST held, switch chat, POST ok, snapshot `proposed`, switch
+    back: 1 POST, every later press swallowed). So also mark a token settled on an ok start and release a settled
+    token on any build of the card with no cached entry.
+  - A card REBUILT mid-start (chat switch away and back) must paint busy from the live token, and the start's
+    refusal must reach the current controller (`st.compactCards.get(id)`): a `report` that returns on the old
+    controller's `dead` drops it (cycle 2: the rebuilt card read `Start`, every control live, the 422 never said).
 - **Each press keeps its own `{ accepted }` record.** Only the press whose start passed `onAccept` idles the card.
 - **Side effects go in `onAccept`, never before `startCard`.** The lead's `commit()` is the case in point.
 - **Every `await` in a press path is followed by the same re-check**: busy, the gate, `dead`. See `shapeFirstReady()`.
-- **A focus intent records `at: doc.activeElement`** and applies only while the focus is still there: on body, on a
-  removed node, or inside the old card or its sheet.
+- **A focus intent records `at: doc.activeElement` AT THE PRESS, before any await**, and applies only while the
+  focus is still there: on body, on a removed node, or inside the old card or its sheet.
+  - TRAP (cycle 2, probed): taking `at` in `outcome()` / after `await dismissCard` records wherever the person moved
+    DURING the request (the composer), so `a === intent.at` passes and the frame still steals the focus. A row that
+    moves the focus only after the POST answered (`:4914`) cannot see it: hold the POST, focus the composer, then
+    answer and push the frame.
   - Safari's click and jsdom's `click()` move no focus, so the focus at the press can be the composer.
   - `loadThread` clears the intents on a chat switch.
 - **The D31 keeper runs in a `setTimeout(0)`**, after the focus change already under way.
