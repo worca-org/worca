@@ -2,7 +2,7 @@
 name: started-proposal-run-card-hosts
 description: Read before changing how a started Chat run proposal renders (run card head, state word) or before writing a test that asserts it.
 paths: ui/public/chat/run-card.mjs, ui/public/ask-panel.mjs, ui/public/run-status-card.mjs, ui/public/ask-run-card.mjs
-updated: 2026-12-01T03:50:22.851Z
+updated: 2026-12-01T12:09:55.040Z
 author: Denislav Prinov
 ---
 
@@ -16,7 +16,11 @@ author: Denislav Prinov
   `buildProgressCard`, and with it the OLD `ask-run-card.mjs` card ("Pipeline run" kicker, "Open run"), through
   ask-panel's own `progressIdent` (`:7717`).
 - So a test of the chat run card's head needs `test/ui-chat-run-card.test.mjs` (the unit) plus a real-app boot row
-  (`test/ui-ask-card.test.mjs`). A `makePanel` row never sees that head.
+  (`test/ui-ask-card.test.mjs`). A bare `makePanel` row never sees that head.
+- Cheaper fix, no app boot: call `registerChatRunCard({ runStore: <fake>, tickMs: 0 })` (`chat/run-card.mjs`) BEFORE
+  `makePanel`, and reset it with `_resetChatExtensions()` (`chat/extensions.mjs`). The panel then renders `.chat-rc`
+  (`test/ui-chat-run-card-feed.test.mjs:733-750`). A plan's 1.21.0 stored-card fixtures (slice 2 v2, 2026-12-01)
+  asserted the fallback `.ask-rc` for started and failed-with-runId blocks instead. That was a fit review major.
 - A research lane misread this as "the side panel uses ask-run-card.mjs". The team note line "Ask sheet
   `ask-run-card.mjs`" is about the jsdom fallback, not the app.
 
