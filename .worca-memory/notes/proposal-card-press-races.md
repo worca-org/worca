@@ -2,7 +2,7 @@
 name: proposal-card-press-races
 description: Read before changing or reviewing the compact run proposal card's press paths (startCard, Shape first, Decline, the sheet's Start) in ui/public/ask-panel.mjs; r
 paths: ui/public/ask-panel.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/chat/run-proposal-sheet.mjs
-updated: 2026-12-01T05:20:52.608Z
+updated: 2026-12-01T06:06:16.715Z
 author: Denislav Prinov
 ---
 
@@ -91,3 +91,14 @@ the input, click a textarea outside the card, read `document.activeElement`.
   - Safari's click and jsdom's `click()` move no focus, so the focus at the press can be the composer.
   - `loadThread` clears the intents on a chat switch.
 - **The D31 keeper runs in a `setTimeout(0)`**, after the focus change already under way.
+
+**What fix cycle 2 settled (2026-12-01), and what slice 2 (Undo) breaks:**
+- A token records `which` was pressed and `done` once its start (or Decline) went through. A rebuilt card paints the
+  live token (`heldBy()`); a dead element's outcome goes to the card shown now only when that card holds the same
+  token (`heir`).
+- Undo makes a DECLINED card return to proposed. Today `hold.done` on a Decline token is an equivalent mutant (N20
+  in mutation-results.md) only because nothing undoes a Decline: the Undo slice must pin "Decline, Undo while the chat
+  is away, back: a press posts".
+- A late refusal can meet a NEWER hold of the same card (start or Decline out, the card started and cancelled in
+  another window, a new start, then the old answer): the own-token checks are live, not equivalent. The rig's
+  `rec.runResponse` is ONE promise shared by every POST, so such a row needs a fetch that holds each POST apart.

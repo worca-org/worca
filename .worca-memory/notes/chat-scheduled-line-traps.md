@@ -2,7 +2,7 @@
 name: chat-scheduled-line-traps
 description: Read before building or reviewing a schedule action or an answered one-line state outside the Schedules page (the chat card's Scheduled / Failed / Declined line
 paths: ui/public/schedule-sheet.mjs, ui/public/ask-panel.mjs, ui/public/chat/run-proposal-lines.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/schedules-view.mjs, tools/verify-chat-layout-cdp.mjs
-updated: 2026-12-01T05:25:45.275Z
+updated: 2026-12-01T06:06:16.715Z
 author: Denislav Prinov
 ---
 
@@ -62,6 +62,16 @@ a once ticket's `whenText` (17 chars) were measured on ONE string, `Sat Dec 19, 
 review-cycle-2 Chrome probe (2026-12-01) found 135 of 730 once dates push ⋯ out (`Wed May 26, 09:00`, 113.6 px), and
 7 repeat forms within 16 chars too (`Wed every 45 min`). Measure the WIDEST strings (a W/M weekday and month, `every
 45 min`), and seed them in the CDP check, never one date.
+- Exact limit (real line, assembled stylesheet, 291 px): the time may be 104.5 px (`.ask-card-sched-text` is
+  `500 12px Poppins`). `Monthly 04:44 +4` (16 chars, 104.9 px) also pushes ⋯ out by 0.5 px; the 730-date sample
+  missed it because it used 09:00/22:22 only. The widest time digits are `04:44` (33.9 px), the narrowest `11:11`.
+- Measuring a million strings costs seconds: canvas `measureText` with `'500 12px Poppins'` (font loaded with
+  `document.fonts.load`) equals the DOM width, and a per-glyph sum is exact (0.00 px off over 2,545 forms), so a JS
+  glyph table is a valid width model here.
+- Measured bound (2026-12-01): once without the weekday (`May 26, 09:00`) is at most 83.4 px over every minute of a
+  year; with `SHORT_MAX` 15 every repeat form is at most 100.2 px (`Weekdays 04:44`), and none of the 15 rule rows in
+  `ui-run-proposal-view` changes. Consistent shorter minute words do not fit: `{day} every Nm` fits only for 2-digit
+  minutes (3 digits 102.8 px, `Wed every 1044m` 107 px), `{day} /N min` reaches 114.5 px.
 
 ## Proving it in verify:chat-layout
 
