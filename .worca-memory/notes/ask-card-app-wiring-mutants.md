@@ -2,7 +2,7 @@
 name: ask-card-app-wiring-mutants
 description: Read before planning or reviewing the app.js wiring rows and mutation sweep of a Chat run proposal card (createAskPanel deps, registerChatRunCard), a card rule
 paths: ui/public/ask-panel.mjs, ui/public/app.js, ui/public/chat/run-card.mjs
-updated: 2026-12-01T00:23:23.426Z
+updated: 2026-12-01T06:17:40.712Z
 author: Denislav Prinov
 ---
 
@@ -50,3 +50,13 @@ author: Denislav Prinov
   instance (a sheet) adds GETs to every pinned request count.
 - The makePanel rig's `confirm` is `async () => true` (`test/helpers/ask-panel-harness.mjs:78`). A row that only counts
   the request after a confirm stays green with the confirm deleted: record the argument.
+
+**Fix-cycle survivors that cost a review cycle (compact card, review round 3, 2026-12-01):**
+- **A guard with several arms gets a row for its first arm only.** The sheet seed replay's `scopeMine` guards the project
+  branch, the workspace default and member branches, and the card's tags (`ask-panel.mjs` `replay()`). Only the project
+  arm had a row. Dropping `&& !scopeMine` from the workspace or the tag line stayed green. Mutate each arm on its own.
+- **A failure row matching `· .+Nothing was changed` cannot catch a dropped server reason.** The fallback reason fills
+  the `.+`. Assert the server's own words (R-ux-4).
+- **Several role reviewers each list R-qa-8 survivors.** The fix cycle took one review's list. The other's row (the
+  role-mode `Your role` label of Shape first's menu) stayed unpinned, and the disposition still said "fixed". Build the
+  mutation record from the union of every review's list.
