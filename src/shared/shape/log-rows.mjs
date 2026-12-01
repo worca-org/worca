@@ -7,7 +7,7 @@ import { parseBaseLine, parsePrototypeLine } from './feature-log.mjs';
 import { SKIP_ACCEPTED, SKIP_LINES } from './prototype.mjs';
 import { stripRequirementIds, plainRunTitle } from './stop-description.mjs';
 import { waitingOf } from './decision-rows.mjs';
-import { criteriaWords } from './stored-words.mjs';
+import { criteriaWords, rewordStored } from './stored-words.mjs';
 
 export const LOG_LEAD = 'What happened while this feature was built, the newest first. Nothing here needs you.';
 /** The rows shown before "Show all {n}". */
@@ -45,12 +45,13 @@ export const LOG_WORDS = Object.freeze({
 });
 
 /** A prototype line's sentence, or null when it is a person's (a decision) or not a build or a Worca skip. `event`:
- *  a recorded Worca event, whose other prototype lines keep their stored words. */
-function prototypeSentence(text, event) {
+ *  a recorded Worca event, whose other prototype lines keep their stored words. `criteria`: a Worca skip saved in the
+ *  old words is drawn in the new ones. */
+function prototypeSentence(text, event, criteria) {
   const t = String(text || '').replace(/\.$/, '');
   const b = BUILT_RE.exec(t);
   if (b) return LOG_WORDS.built({ rebuilt: b[1].startsWith('rebuilt'), screens: Number(b[2]), cost: b[3] });
-  if (WORCA_SKIPS.includes(t)) return t;
+  if (WORCA_SKIPS.includes(t)) return criteria ? rewordStored(t) : t;
   if (event) return t || null;
   return null;
 }
@@ -95,7 +96,7 @@ export function logTabModel(f, { plain = false, criteria = false, runTitleOf = (
       const b = parseBaseLine(text);
       add(e.key, run, at, LOG_WORDS.base({ r: nameOf(run, false), files: b ? b.files : 0 }));
     } else if (source === 'asked') add(e.key, run, at, LOG_WORDS.asked({ R: nameOf(run, true) }));
-    else add(e.key, run, at, prototypeSentence(text, !!e.kind));
+    else add(e.key, run, at, prototypeSentence(text, !!e.kind, criteria));
   }
 
   for (const r of listOf(facts.runs)) {

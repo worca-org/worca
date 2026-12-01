@@ -1139,7 +1139,8 @@ Worca's group.
 Readers of the Shaper's own saved lines accept both words, the old "requirement" and the new "criterion" or "criteria", so
 a line saved before the rename is read as before. A saved Verifier line in the old words ("1 changed requirement") shows
 in the new words ("1 changed criterion") on the Decisions tab of a feature started with the flag, while the flag is on;
-nothing saved changes.
+nothing saved changes. The Prototype step's saved skip line "Prototype skipped · no screen requirements" shows the same
+way, as "Prototype skipped · no criteria with a screen", on that feature's Log tab and chat card.
 
 The Log tab draws the events of that record, never a decision. It opens with "What happened while this feature was
 built, the newest first. Nothing here needs you.", then the same waiting link as the Decisions tab. One list follows,

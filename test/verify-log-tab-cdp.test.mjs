@@ -58,3 +58,27 @@ test('slice 5: the shots are compared with the README\'s stills, read from STILL
   assert.match(s, /STILLS_DIR/);
   for (const still of ['wave6-log-tab-plain', 'D-E-log-quiet-plain-420-light', 'E-log-folds-open']) assert.ok(section().includes(still), still);
 });
+
+// ── Slice 17 (R-arch-4, D7, R-qa-11): a feature saved before the rename shows the old skip line in the new words ───────
+const OLD_SKIP = 'Prototype skipped · no screen requirements';
+const NEW_SKIP = 'Prototype skipped · no criteria with a screen';
+
+test('slice 17: it seeds one recorded prototype event with the old skip line, newer than the 24 base merges', () => {
+  const s = section();
+  assert.ok(s.includes(OLD_SKIP), 'the old stored sentence');
+  assert.match(s, /source: 'prototype'/, 'a recorded prototype event');
+  assert.match(s, /kind: 'event'[^\n]*source: 'prototype'|source: 'prototype'[^\n]*kind: 'event'/, 'an event, not a decision');
+});
+
+test('slice 17: it checks the new words on the Log tab and on the feature page\'s step log', () => {
+  const s = section();
+  assert.ok(s.includes(NEW_SKIP), 'the sentence in the criteria words');
+  assert.match(s, /\.shape-feature-logtab/, 'the Log tab');
+  assert.match(s, /\.gpage-steplog/, 'the feature page\'s step log, read by its own selector');
+});
+
+test('slice 17: it reads the saved skip row back byte-equal after the page drew it', () => {
+  const s = section();
+  assert.match(s, /SELECT text FROM pipeline_events/, 'the saved row is read back');
+  assert.match(s, /read[s]? back byte-equal|byte-equal/, 'and compared byte for byte');
+});

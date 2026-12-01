@@ -294,6 +294,8 @@ test('s11: every parse-back reader returns the same result for old and new words
     ['rewordStored, a changed count', rewordStored, '2 changed requirements', `2 changed ${NEW_WORDS.many}`, 'gap-changed'],
     ['rewordStored, the stop sentence', rewordStored, 'a requirement would have to change', `a ${NEW_WORDS.one} would have to change`,
       'stop-would-change'],
+    ['rewordStored, the Prototype skip line', rewordStored, 'Prototype skipped · no screen requirements',
+      'Prototype skipped · no criteria with a screen', 'proto-skip-no-screens'],
     ['requirementIds, the stop head', stopHead, 'Run 3 · requirement R-ux-4 would have to change', `Run 3 · ${NEW_WORDS.one} R-ux-4 would have to change`],
     ['STOP_DONE_RE', (line) => STOP_DONE_RE.test(line), 'Run 3: keep the requirement · decided by you', `Run 3: keep the ${NEW_WORDS.one} · decided by you`],
     ['the Decisions row of an older stop line', stopRow, 'keep the requirement', `keep the ${NEW_WORDS.one}`],

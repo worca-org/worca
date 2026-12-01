@@ -7,7 +7,7 @@ import { SKIP_ACCEPTED } from './prototype.mjs';
 import { STOP_DONE_RE, settledLine } from './run-stops.mjs';
 import { reqChangeLogText } from './req-change.mjs';
 import { storyReceiptLine } from './story.mjs';
-import { NEW_WORDS } from './stored-words.mjs';
+import { NEW_WORDS, rewordStored } from './stored-words.mjs';
 
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 
@@ -129,7 +129,7 @@ export function buildDecisionLog({ clarify = null, origin = [], sliced = false, 
       const b = run ? parseBaseLine(text) : null;
       if (b) { out.push({ key: `${run}-${n}`, run: null, text: baseMovedText(b.base, run, b.files), detail: [] }); return; }
       const proto = oneCard ? parsePrototypeLine(text) : null;
-      if (proto) { out.push({ key: `${run || 'p'}-${n}`, run, text: proto.text, detail: [] }); return; }
+      if (proto) { out.push({ key: `${run || 'p'}-${n}`, run, text: criteria ? rewordStored(proto.text) : proto.text, detail: [] }); return; }
       // Small runs C3 (D14): a stop a person answered (run-stops.mjs stopDoneText), its own decision row.
       // The run shows once, in the row's span; the text drops its own "Run N: " (fit-2-1).
       if (STOP_DONE_RE.test(String(text || ''))) { out.push({ key: `${run || 'p'}-${n}`, run, text: String(text).replace(/^Run \d+: /, ''), detail: [] }); return; }

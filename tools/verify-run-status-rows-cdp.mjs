@@ -1800,6 +1800,14 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'log
       new Date(Date.UTC(2026, 10, 28, 10, i)).toISOString(), 'Base `main` moved: merged into `feat/run-2` (2 commits).', null,
       JSON.stringify(logMeta({ kind: 'event', by: 'worca', source: 'base', run: 2 })));
   }
+  // Shaper slice 17 (R-arch-4): a feature saved before the rename holds the Prototype step's no-screens skip line in the
+  // old words, recorded newer than the merges so the cap keeps it. The Log tab (the feature page's step log, the same
+  // node) draws it in the new words; the saved row reads back byte-equal afterwards.
+  const OLD_SKIP = 'Prototype skipped · no screen requirements.';
+  const NEW_SKIP = 'Prototype skipped · no criteria with a screen';
+  const skipId = getDb().prepare('INSERT INTO pipeline_events (pipeline_id, ts, text, actor, meta) VALUES (?, ?, ?, ?, ?)').run(routes.pipelineOf(1),
+    new Date(Date.UTC(2026, 10, 28, 10, 30)).toISOString(), OLD_SKIP, null,
+    JSON.stringify(logMeta({ kind: 'event', by: 'worca', source: 'prototype', run: 1 }))).lastInsertRowid;
   const two = getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(routes.pipelineOf(2));
   const round = { ...two, id: `${two.id}r2`, branch: JSON.stringify({ roundOf: { pipelineId: two.id, round: 2, request: 'Keep the cache between runs' } }),
     status: 'done', started_at: new Date(Date.UTC(2026, 10, 28, 11, 0)).toISOString() };
@@ -1819,7 +1827,8 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'log
       page: { sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth },
       gpageLogs: !!document.querySelector('#group-detail ul.gpage-logs:not([hidden])'),
       fold: fold ? { expanded: fold.getAttribute('aria-expanded'), text: fold.querySelector('.plan-fold-text')?.textContent || '' } : null,
-      text: tab.textContent };
+      text: tab.textContent,
+      steplog: [...document.querySelectorAll('#group-detail .gpage-steplog')].find((x) => x.offsetParent)?.textContent ?? null };
   })()`;
   const READY = `(() => { const t = [...document.querySelectorAll('.shape-feature-logtab')].find((x) => x.offsetParent); return !!t && t.querySelectorAll('ol.shape-log-list > li').length > 0; })()`;
   const setLead = async (lead) => {
@@ -1831,6 +1840,9 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'log
     check(!!m && m.tab.sw <= m.tab.cw && m.page.sw <= m.page.cw, `${where}: no sideways scroll, scrollWidth (tab ${m && m.tab.sw}/${m && m.tab.cw}, page ${m && m.page.sw}/${m && m.page.cw})`);
     check(!!m && !m.gpageLogs, `${where}: no separate runs list`);
     check(!!m && !/approved|Decided|Kept the|Effort is/.test(m.text), `${where}: no decision on the Log (${m && m.text.slice(0, 300)})`);
+    check(!!m && m.text.includes(NEW_SKIP) && !m.text.includes('no screen requirements'), `${where}: the old skip line reads "${NEW_SKIP}" on the Log tab`);
+    check(!!m && typeof m.steplog === 'string' && m.steplog.includes(NEW_SKIP) && !m.steplog.includes('no screen requirements'),
+      `${where}: the feature page's step log (.gpage-steplog) reads "${NEW_SKIP}"`);
   };
   // The stills are in plain wording: the tab is read as a plain-wording lead (no requirement id on screen).
   await setLead('product');
@@ -1881,6 +1893,8 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'log
     await shotOf('.shape-feature-logtab', `log-folds-${theme}-1280.png`);
     await besideStill(`log-folds-${theme}-1280.png`, `E-log-folds-open-${theme}.png`, `log-folds-vs-still-${theme}-1280.png`, theme);
   }
+  const savedSkip = getDb().prepare('SELECT text FROM pipeline_events WHERE id = ?').get(skipId)?.text;
+  check(savedSkip === OLD_SKIP, `log: the saved skip row reads back byte-equal after the page drew it (${JSON.stringify(savedSkip)})`);
 }
 
 // ---- Shaper small runs slice 7 (G3, G4, G6): the work surface. Run 9 on its review fix: the Runs list's feature row

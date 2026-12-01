@@ -423,3 +423,35 @@ test('H9: in the plain wording with criteria the plain run names stay and only t
   const m = await model(view({ logFacts }), ctx({ plain: true, criteria: true }));
   assert.equal(rowOf(m, 'check-1').text, 'The Verifier checked the feature: 2 of 4 criteria hold; Cache the test runner was added');
 });
+
+// ── Slice 17 (R-arch-4, D3): the old stored skip line is drawn in the criteria words ──────────────────────────────────
+/** The D8 world: the old and the new no-screens skip line, each as a recorded event and as an older row. */
+const skipWorld = () => {
+  const OLD_SKIP = SKIP_LINES['no-screens'];
+  return view({ history: [
+    ev('e-old', 'prototype', `${OLD_SKIP}.`, { run: 1 }), ev('e-new', 'prototype', `${NEW_SKIP}.`, { run: 1 }),
+    old('o-old', `${OLD_SKIP}.`, { run: 1 }), old('o-new', `${NEW_SKIP}.`, { run: 1 }),
+  ] });
+};
+
+test('R-qa-8: with criteria an old stored skip line, recorded or older, reads in the new words; the history is unchanged', async () => {
+  for (const plain of [false, true]) {
+    const f = skipWorld();
+    const saved = structuredClone(f.history);
+    const m = await model(f, ctx({ plain, criteria: true }));
+    for (const key of ['e-old', 'e-new']) {
+      assert.deepEqual(rowOf(m, key), { key, run: 1, at: T('10:00'), time: '10:00', text: NEW_SKIP }, `${key}, plain ${plain}`);
+    }
+    for (const key of ['o-old', 'o-new']) assert.deepEqual(rowOf(m, key), { key, run: 1, at: null, time: '', text: NEW_SKIP }, `${key}, plain ${plain}`);
+    assert.equal(m.rows.length, 4);
+    assert.deepEqual(f.history, saved, 'drawing changes no saved line');
+  }
+  const person = await model(view({ history: [old('p', 'Prototype skipped by you.', { run: 1 })] }), ctx({ criteria: true }));
+  assert.deepEqual(person.rows, [], 'the person\'s skip stays a decision');
+});
+
+test('R-qa-8: without criteria the old stored skip line keeps its stored words', async () => {
+  const m = await model(skipWorld(), ctx({ criteria: false }));
+  for (const key of ['e-old', 'o-old']) assert.equal(rowOf(m, key).text, SKIP_LINES['no-screens'], key);
+  for (const key of ['e-new', 'o-new']) assert.equal(rowOf(m, key).text, NEW_SKIP, key);
+});

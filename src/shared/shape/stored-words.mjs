@@ -34,6 +34,9 @@ export const STORED_PATTERNS = Object.freeze([
     to: (m) => `${m[1] || ''}${m[2]} ${NEW_WORDS.one}${m[3]}` }),
   Object.freeze({ id: 'gap-changed', re: /^(\d+) changed requirements?$/,
     to: (m) => `${m[1]} changed ${Number(m[1]) === 1 ? NEW_WORDS.one : NEW_WORDS.many}` }),
+  // The Prototype step's no-screens skip line (prototype.mjs SKIP_LINES): the whole sentence only, never a segment.
+  Object.freeze({ id: 'proto-skip-no-screens', re: /^Prototype skipped · no screen requirements(\.?)$/,
+    to: (m) => `Prototype skipped · no criteria with a screen${m[1]}` }),
 ]);
 
 /** A stored sentence in the new words when it is on the closed list; any other text comes back as it is. */

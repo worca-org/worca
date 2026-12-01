@@ -16,9 +16,9 @@ test('the new words are fixed and frozen, and the reader fragment takes both plu
   assert.equal(W.REQ_MANY_SRC, '(?:requirements|criteria)');
 });
 
-test('the closed list holds exactly stop-would-change and gap-changed, each frozen and anchored to the whole sentence', async () => {
+test('R-arch-6: the closed list holds exactly gap-changed, proto-skip-no-screens and stop-would-change, each frozen and anchored', async () => {
   const { STORED_PATTERNS } = await load();
-  assert.deepEqual(STORED_PATTERNS.map((p) => p.id).sort(), ['gap-changed', 'stop-would-change']);
+  assert.deepEqual(STORED_PATTERNS.map((p) => p.id).sort(), ['gap-changed', 'proto-skip-no-screens', 'stop-would-change']);
   assert.ok(Object.isFrozen(STORED_PATTERNS));
   for (const p of STORED_PATTERNS) {
     assert.ok(Object.isFrozen(p), p.id);
@@ -212,4 +212,25 @@ test('D1: never "criterions": no count from 0 to 100 and no word set holds it', 
   const W = await load();
   for (let n = 0; n <= 100; n += 1) assert.doesNotMatch(`${W.criteriaCount(n, true)} ${W.criteriaCount(n, false)}`, /criterions|requirementss/i, String(n));
   assert.doesNotMatch(JSON.stringify([W.criteriaWords(true), W.criteriaWords(false), W.NEW_WORDS]), /criterions/i);
+});
+
+// ── Slice 17 (R-arch-4, D1, D2): the Prototype step's stored no-screens skip line ──────────────────────────────────────
+test('R-qa-7: the old Prototype skip line comes out in the criteria words, and every other sentence unchanged', async () => {
+  const { rewordStored } = await load();
+  const { SKIP_LINES, skipLine } = await import('../src/shared/shape/prototype.mjs');
+  const OLD = 'Prototype skipped · no screen requirements';
+  const NEW = 'Prototype skipped · no criteria with a screen';
+  // D2: the two literals are the writer's own, so they cannot drift.
+  assert.equal(SKIP_LINES['no-screens'], OLD);
+  assert.equal(skipLine('no-screens', { criteria: true }), NEW);
+  for (const [old, want] of [[OLD, NEW], [`${OLD}.`, `${NEW}.`]]) {
+    assert.equal(rewordStored(old), want, old);
+    assert.equal(rewordStored(old), want, `${old}: the same on a second call`);
+    assert.equal(rewordStored(want), want, `${want}: the new words stay as they are`);
+  }
+  // Anchored to the whole sentence: the bare ` · ` segment, a longer text and the other skip lines stay.
+  for (const text of ['no screen requirements', 'no screen requirements.', `${OLD} today`, `Ann wrote ${OLD}`, `Run 3 · ${OLD}`,
+    SKIP_LINES.lean, SKIP_LINES['design-off'], SKIP_LINES.person, `${SKIP_LINES.lean}.`]) {
+    assert.equal(rewordStored(text), text, JSON.stringify(text));
+  }
 });

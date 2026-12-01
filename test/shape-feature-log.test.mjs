@@ -571,3 +571,22 @@ test('D8: parsePrototypeLine reads the new no-screens skip line as it reads the 
   assert.deepEqual(buildDecisionLog({ origin: [`${NEW_SKIP}.`] }).map((l) => l.text), [], "not on dev's card");
   assert.equal(LOG.parsePrototypeLine('Prototype skipped · no criteria'), null, 'only the whole sentence');
 });
+
+// ── Slice 17 (R-arch-4, D4, D5): the chat card and step log draw an old stored skip line in the criteria words ─────────
+const OLD_SKIP = 'Prototype skipped · no screen requirements';
+
+test('R-qa-9: buildDecisionLog rewords the old no-screens skip line only when criteria is true', () => {
+  const origin = [`${OLD_SKIP}.`];
+  const entry = (text) => [{ key: 'p-0', run: null, text, detail: [] }];
+  assert.deepEqual(buildDecisionLog({ origin, oneCard: true, effort: true }), entry(NEW_SKIP), 'flag on, marked');
+  assert.deepEqual(buildDecisionLog({ origin, oneCard: true }), entry(OLD_SKIP), 'flag off');
+  assert.deepEqual(buildDecisionLog({ origin, oneCard: true, effort: true, criteria: false }), entry(OLD_SKIP), 'criteria off');
+  assert.deepEqual(buildDecisionLog({ origin }), [], "not on dev's card");
+  assert.deepEqual(origin, [`${OLD_SKIP}.`], 'the stored line is unchanged');
+});
+
+test('R-qa-9: with criteria the other skip lines are drawn as stored, and the parser still returns the stored words', () => {
+  const others = ['Prototype skipped · Lean builds it only when asked', 'Prototype skipped · Design is turned off', 'Prototype skipped by you'];
+  assert.deepEqual(buildDecisionLog({ origin: others.map((l) => `${l}.`), oneCard: true, effort: true }).map((l) => l.text), others);
+  for (const l of [OLD_SKIP, NEW_SKIP]) assert.deepEqual(LOG.parsePrototypeLine(`${l}.`), { kind: 'prototype', text: l }, l);
+});

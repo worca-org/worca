@@ -29,7 +29,7 @@ import { applyLevel } from '../ui/public/ui-level.mjs';
 import { featureView } from '../src/core/shape/features.mjs';
 import { changesCard } from '../src/core/shape/changes.mjs';
 import { auditNotNow } from '../src/core/shape/feature-history.mjs';
-import { notNowText } from '../src/shared/shape/feature-log.mjs';
+import { notNowText, buildDecisionLog } from '../src/shared/shape/feature-log.mjs';
 import { worcaCarePick } from '../src/shared/shape/feature-record.mjs';
 import { renderCareStart } from '../ui/public/shape/proposal.mjs';
 import { renderPlanBody } from '../ui/public/shape/plan-body.mjs';
@@ -214,6 +214,12 @@ const RECEIPT_ASKS = () => [
 const OLD_SECURITY_REASON = 'Worca picks Thorough: it touches security or compliance requirements';
 const NOT_NOW_ENTRY = () => ({ key: 'e-guard-not-now', run: 1, at: new Date(NOW).toISOString(), kind: 'decision', by: 'you',
   source: 'not-now', text: notNowText('req-change'), facts: { card: 'req-change' } });
+// Slice 17: the no-screens skip line as a feature saved before the rename holds it: an older history row (no record),
+// and the step log entry the server builds from the saved audit line.
+const OLD_SKIP_LINE = 'Prototype skipped · no screen requirements';
+const NEW_SKIP_LINE = 'Prototype skipped · no criteria with a screen';
+const OLD_SKIP_ENTRY = () => ({ key: 'e-guard-old-skip', run: 1, text: `${OLD_SKIP_LINE}.` });
+const OLD_SKIP_LOG = () => buildDecisionLog({ origin: [`${OLD_SKIP_LINE}.`], oneCard: true, effort: true });
 
 // ── the walk ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** Items 1 to 3 and 5 and 8 of the walk, for one wording. Returns the collected entries and the roots it drew. */
@@ -323,7 +329,8 @@ async function walkWorlds(plain, expert) {
   for (const state of WALKED) {
     const world = await withFlag(true, () => walkWorld(projectRoot, state));
     assert.ok(world.view && world.view.ship && world.view.ship.smallRuns, `${state.name}: the world is a marked feature`);
-    const view = { ...world.view, history: [...(world.view.history || []), NOT_NOW_ENTRY()] };
+    const view = { ...world.view, history: [...(world.view.history || []), NOT_NOW_ENTRY(), OLD_SKIP_ENTRY()],
+      log: [...OLD_SKIP_LOG(), ...(world.view.log || [])] };
     // The full chat card, with the slices' check folds (the run-status card's member rows).
     const checked = { ...view, slices: view.slices.map((s, i) => (i === 0 ? { ...s, requirements: { check: COVERAGE } } : s)) };
     const card = cardHost(doc(), checked.slices, world.snaps, { own: world.own, view: checked, plain });
@@ -487,6 +494,21 @@ test('R-qa-4 the walk draws the Effort security reason and the req-change Not no
     assert.ok(drew(`Decisions tab (${name})`, 'Not now was chosen on the'), `the Decisions tab draws the Not now row (${name})`);
   }
   assert.ok(drew('Decisions tab (shipped feature)', 'Not now was chosen on the'), 'the Decisions tab draws the saved Not now row');
+});
+
+test('R-qa-10 the Log tab and the chat card of each walked state draw the old skip line in the criteria words', async () => {
+  const { all } = await walk();
+  const missing = [];
+  for (const { name } of WALKED) {
+    for (const surface of [`Log tab (${name})`, `chat card (${name})`]) {
+      for (const wording of ['plain', 'technical']) {
+        if (!all.some((x) => x.surface === surface && x.state.startsWith(`${wording},`) && x.attr === 'text' && x.text === NEW_SKIP_LINE)) {
+          missing.push(`${surface} · ${wording}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(missing, [], `"${NEW_SKIP_LINE}" is not drawn on:\n${missing.join('\n')}`);
 });
 
 test('T1 the walked pull request body carries the Effort outcome "16 of 29 built criteria met"', async () => {
