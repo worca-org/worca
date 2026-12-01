@@ -189,7 +189,7 @@ test('a composer mounted while the Shaper pin is set shows the picker at once', 
   const s = setup({ pin: 'shape', profile: 'qa' });
   assert.ok(s.picker(), 'in the DOM without another intent change');
   await settle();
-  assert.equal(s.name(), 'QA');
+  assert.equal(s.name(), 'As QA');
 });
 
 test('R-qa-8: the menu is the app menu: 7 roles in order, each with its icon, one separator, then "No role"', async () => {
@@ -201,12 +201,14 @@ test('R-qa-8: the menu is the app menu: 7 roles in order, each with its icon, on
   assert.equal(m.getAttribute('aria-label'), 'Your role');
   assert.equal(s.picker().getAttribute('aria-expanded'), 'true');
   const kids = [...m.children];
-  assert.equal(kids.length, 9);
-  assert.ok(kids[7].matches('.menu-sep[role="separator"]'));
+  assert.equal(kids.length, 10);
+  assert.ok(kids[0].matches('.menu-h.wfv-menu-h'));
+  assert.equal(kids[0].textContent, 'Shaping as', 'the composer\'s menu says what the list picks');
+  assert.ok(kids[8].matches('.menu-sep[role="separator"]'));
   assert.equal(m.querySelectorAll('.menu-sep').length, 1);
   const items = rows(s.doc);
   assert.deepEqual(items.map(rowLabel), [...LABELS, 'No role']);
-  assert.equal(items[7], kids[8], '"No role" is last, after the separator');
+  assert.equal(items[7], kids[9], '"No role" is last, after the separator');
   [...ROLES.map((k) => ICON_OF[k]), 'person'].forEach((name, i) => {
     assert.equal(items[i].querySelector('.wfv-menu-ic svg')?.innerHTML, glyph(s.doc, name), `${rowLabel(items[i])}: ${name}`);
   });
@@ -221,7 +223,7 @@ test('R-qa-8: the menu is the app menu: 7 roles in order, each with its icon, on
 test('R-qa-8: the saved role is on the picker, checked in the menu, and alone carries "you, last time"', async () => {
   const s = setup({ profile: 'compliance' });
   await s.shaper();
-  assert.equal(s.name(), 'Compliance');
+  assert.equal(s.name(), 'As Compliance');
   assert.equal(s.ctl.role(), 'compliance');
   assert.equal(s.picker().getAttribute('aria-label'), 'Your role: Compliance');
   assert.equal(s.picker().title, `Compliance. ${TITLE_NONE}`);
@@ -238,7 +240,7 @@ test('a pick paints at once and saves the key exactly once', async () => {
   const s = setup({ save: () => d.promise });
   await s.shaper();
   await pick(s, 'Engineering');
-  assert.equal(s.name(), 'Engineering', 'painted while the save is still out');
+  assert.equal(s.name(), 'As Engineering', 'painted while the save is still out');
   assert.equal(s.ctl.role(), 'architect');
   assert.equal(s.picker().getAttribute('aria-label'), 'Your role: Engineering');
   assert.equal(s.picker().title, `Engineering. ${TITLE_NONE}`);
@@ -248,7 +250,7 @@ test('a pick paints at once and saves the key exactly once', async () => {
   assert.equal(s.picker().getAttribute('aria-expanded'), 'false');
   d.resolve({ lead: 'architect' });
   await settle();
-  assert.equal(s.name(), 'Engineering');
+  assert.equal(s.name(), 'As Engineering');
   assert.deepEqual(s.calls.save, ['architect']);
 });
 
@@ -270,7 +272,7 @@ test('picking the role already set makes no request', async () => {
   await s.shaper();
   await pick(s, 'QA');
   assert.deepEqual(s.calls.save, []);
-  assert.equal(s.name(), 'QA');
+  assert.equal(s.name(), 'As QA');
   const none = setup();
   await none.shaper();
   await pick(none, 'No role');
@@ -283,10 +285,10 @@ test('a failed save puts the previous role back, says nothing and holds nothing'
   await s.shaper();
   const announced = s.said.length;
   await pick(s, 'Design');
-  assert.equal(s.name(), 'Design');
+  assert.equal(s.name(), 'As Design');
   d.reject(new Error('disk full'));
   await settle();
-  assert.equal(s.name(), 'Product');
+  assert.equal(s.name(), 'As Product');
   assert.equal(s.ctl.role(), 'product');
   assert.equal(s.picker().getAttribute('aria-label'), 'Your role: Product');
   assert.equal(s.said.length, announced, 'no announcement');
@@ -300,7 +302,7 @@ test('a failed "No role" keeps the role that was saved; a failed first pick goes
   const s = setup({ profile: 'devops', save: fail });
   await s.shaper();
   await pick(s, 'No role');
-  assert.equal(s.name(), 'DevOps');
+  assert.equal(s.name(), 'As DevOps');
   const none = setup({ save: fail });
   await none.shaper();
   await pick(none, 'QA');
@@ -319,10 +321,10 @@ test('two quick picks save in order: the second save starts only after the first
   outs[0].d.resolve({ lead: 'ux' });
   await settle();
   assert.deepEqual(s.calls.save, ['ux', 'security'], 'then runs, in pick order');
-  assert.equal(s.name(), 'Security');
+  assert.equal(s.name(), 'As Security');
   outs[1].d.resolve({ lead: 'security' });
   await settle();
-  assert.equal(s.name(), 'Security');
+  assert.equal(s.name(), 'As Security');
   assert.equal(s.ctl.role(), 'security');
 });
 
@@ -334,10 +336,10 @@ test('of two quick picks, a refused first save leaves the latest pick; a refused
   await pick(s, 'Security');
   outs[0].d.reject(new Error('refused'));
   await settle();
-  assert.equal(s.name(), 'Security', 'not the latest pick: nothing put back');
+  assert.equal(s.name(), 'As Security', 'not the latest pick: nothing put back');
   outs[1].d.reject(new Error('refused'));
   await settle();
-  assert.equal(s.name(), 'Product', 'the profile still holds Product');
+  assert.equal(s.name(), 'As Product', 'the profile still holds Product');
   assert.equal(s.ctl.role(), 'product');
 });
 
@@ -352,7 +354,7 @@ test('a profile read that a pick overtook does not put the old role back, whethe
       },
     });
     await s.shaper();
-    assert.equal(s.name(), 'QA', 'the first read landed');
+    assert.equal(s.name(), 'As QA', 'the first read landed');
     s.intent.clear();
     await s.shaper();
     assert.equal(reads.length, 1, 'a second read is out');
@@ -360,7 +362,7 @@ test('a profile read that a pick overtook does not put the old role back, whethe
     assert.deepEqual(s.calls.save, ['compliance'], 'its save resolved first');
     reads[0].resolve(late);
     await settle();
-    assert.equal(s.name(), 'Compliance', `the older read (${late.lead}) leaves the pick`);
+    assert.equal(s.name(), 'As Compliance', `the older read (${late.lead}) leaves the pick`);
     assert.equal(s.ctl.role(), 'compliance');
     s.picker().click();
     assert.equal(row(s.doc, 'Compliance').querySelector('.wfv-menu-hint')?.textContent, 'you, last time');
@@ -392,7 +394,7 @@ test('a profile read that failed is asked again the next time the picker shows',
   s.intent.clear();
   await s.shaper();
   assert.equal(s.calls.load, 2);
-  assert.equal(s.name(), 'DevOps');
+  assert.equal(s.name(), 'As DevOps');
 });
 
 test('with the app\'s own loader, a role the Shaper card saves shows on the picker the next time it shows, with no extra request', async () => {
@@ -413,12 +415,12 @@ test('with the app\'s own loader, a role the Shaper card saves shows on the pick
   ctl.addon.mount(p.lead, p.ctx);
   intent.set('shape', { focus: false });
   await settle();
-  assert.equal(p.name(), 'QA');
+  assert.equal(p.name(), 'As QA');
   await saveAnswerer('compliance');   // the Shaper card's write
   intent.clear();
   intent.set('shape', { focus: false });
   await settle();
-  assert.equal(p.name(), 'Compliance');
+  assert.equal(p.name(), 'As Compliance');
   assert.deepEqual(urls, ['GET /api/answerer', 'PUT /api/answerer']);
 });
 
@@ -560,7 +562,7 @@ test('before the profile lands the picker reads "Your role" and a send carries n
   assert.equal(s.sent('x'), `${LEAD}\n\nx`);
   d.resolve({ lead: 'security' });
   await settle();
-  assert.equal(s.name(), 'Security');
+  assert.equal(s.name(), 'As Security');
   assert.equal(s.sent('x'), `${LEAD}\n\nAsking as: security.\n\nx`);
 });
 
@@ -608,12 +610,12 @@ test('R-qa-14: with the app\'s own loader, no request without the Shaper pin; on
   intent.set('shape', { focus: false });
   await settle();
   assert.deepEqual(urls, ['GET /api/answerer']);
-  assert.equal(p.name(), 'QA');
+  assert.equal(p.name(), 'As QA');
   intent.clear();
   intent.set('shape', { focus: false });
   await settle();
   assert.deepEqual(urls, ['GET /api/answerer'], 'the cached profile');
-  assert.equal(p.name(), 'QA');
+  assert.equal(p.name(), 'As QA');
 });
 
 test('the picker leaves with the pin (cleared, ✕, another intent, spent by its message) and comes back with it', async () => {
@@ -624,7 +626,7 @@ test('the picker leaves with the pin (cleared, ✕, another intent, spent by its
   assert.equal(s.lead.childElementCount, 0);
   await s.shaper();
   assert.equal(s.lead.querySelectorAll('.ask-asker-pick').length, 1);
-  assert.equal(s.name(), 'Design');
+  assert.equal(s.name(), 'As Design');
   s.lead.querySelector('.chat-intent-x').click();
   assert.equal(s.picker(), null);
   await s.shaper();
@@ -645,7 +647,7 @@ test('the picker follows the flag while the Shaper pin is set', async () => {
   assert.equal(s.calls.load, 0);
   s.setFlag(true);
   await settle();
-  assert.equal(s.name(), 'QA');
+  assert.equal(s.name(), 'As QA');
   s.setFlag(false);
   assert.equal(s.picker(), null);
   assert.equal(s.sent('x'), `${LEAD}\n\nx`);
@@ -723,7 +725,7 @@ test('R-po-1 example: pick Compliance and send; next week it reads "Compliance" 
   closeMenus();
 
   const nextWeek = await visit();
-  assert.equal(nextWeek.name(), 'Compliance');
+  assert.equal(nextWeek.name(), 'As Compliance');
   nextWeek.picker().click();
   assert.equal(row(nextWeek.doc, 'Compliance').querySelector('.wfv-menu-hint')?.textContent, 'you, last time');
   row(nextWeek.doc, 'No role').click();
@@ -775,7 +777,7 @@ test('R-arch-10: openMenu from any anchor shows the composer\'s items; a pick th
   assert.equal(s.doc.activeElement, anchor, 'focus returns to the opener');
   assert.deepEqual(s.calls.save, ['security']);
   assert.equal(s.ctl.role(), 'security');
-  assert.equal(s.name(), 'Security', 'the composer follows');
+  assert.equal(s.name(), 'As Security', 'the composer follows');
 });
 
 test('R-arch-10: choose() saves and repaints, and onChange tells its listeners after each repaint until off()', async () => {
@@ -789,7 +791,7 @@ test('R-arch-10: choose() saves and repaints, and onChange tells its listeners a
   assert.equal(seen[0], 'ux', 'told at once, as the picker paints');
   await settle();
   assert.deepEqual(s.calls.save, ['ux']);
-  assert.equal(s.name(), 'Design');
+  assert.equal(s.name(), 'As Design');
   const n = seen.length;
   off();
   s.ctl.choose('devops');
@@ -851,7 +853,7 @@ test('R-arch-5 example: "No role" in Settings › Chat makes the composer read "
   ctl.addon.mount(p.lead, p.ctx);
   intent.set('shape', { focus: false });
   await settle();
-  assert.equal(p.name(), 'Compliance');
+  assert.equal(p.name(), 'As Compliance');
   const card = shapeCardExtras(p.doc, { shape: { perspectives: ['qa'], size: 'large' } }, { fetch: globalThis.fetch, sentRole: 'compliance' });
   p.doc.body.appendChild(card.el);
   await settle();

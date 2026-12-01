@@ -1,6 +1,6 @@
 // ui/public/chat/role-picker.mjs — who is asking, picked in the Chat composer (a CONTRACT §2 composer add-on, registered
 // right after the intent chip). With the shaperSmallRuns flag on and the Shaper pin set, one small quiet button sits
-// right after the pin and names the person's role; the app's menu (workflows/menu.mjs) picks one of the leads or
+// right after the pin and names the person's role ("As Engineering"); the app's menu (workflows/menu.mjs) picks one of the leads or
 // "No role". A pick is saved to the answerer profile (PUT /api/answerer) and rides the sent Shaper message as one
 // paragraph after the lead (`shapeRoleLine`), for the model only. It never takes or holds a send: no beforeSend, and
 // a send before the profile lands simply carries no role. With the flag off or no Shaper pin it is not in the DOM and
@@ -22,6 +22,10 @@ export const NO_ROLE_ICON = 'person';
 
 const FLAG = 'shaperSmallRuns';
 const NAME_NONE = 'Your role';
+// A picked role reads "As {role}" on the button ("As" muted), and the composer's menu is headed "Shaping as", so a
+// person reads what the list picks: the perspective they shape from.
+const AS = 'As ';
+const HEADING = 'Shaping as';
 const TITLE = 'Who is asking: Worca words its questions for you. Remembered; change it in Settings › Chat.';
 const LAST_TIME = 'you, last time';
 
@@ -115,8 +119,9 @@ export function createRolePicker({
   }
 
   /** The role menu, one builder for every opener (the composer's button, the Settings › Chat row). */
-  function openMenu({ doc, anchor, returnFocus = null }) {
+  function openMenu({ doc, anchor, returnFocus = null, heading = '' }) {
     const items = [
+      ...(heading ? [{ header: heading }] : []),
       ...answererLeadKeys({ smallRuns: true }).map((k) => ({
         label: leadLabel(k), icon: ROLE_ICONS[k], checked: k === role,
         ...(k === saved ? { hint: LAST_TIME } : {}),
@@ -156,7 +161,12 @@ export function createRolePicker({
       const next = icon(doc, role ? ROLE_ICONS[role] || NO_ROLE_ICON : NO_ROLE_ICON, 14);
       glyph.replaceWith(next);
       glyph = next;
-      label.textContent = name || NAME_NONE;
+      if (name) {
+        const as = doc.createElement('span');
+        as.className = 'ask-asker-as';
+        as.textContent = AS;
+        label.replaceChildren(as, name);
+      } else label.textContent = NAME_NONE;
       btn.setAttribute('aria-label', `Your role: ${name || 'not picked'}`);
       btn.title = name ? `${name}. ${TITLE}` : TITLE;
       fold();
@@ -182,7 +192,7 @@ export function createRolePicker({
       read();
     }
 
-    btn.addEventListener('click', () => { menu = openMenu({ doc, anchor: btn, returnFocus: input }); });
+    btn.addEventListener('click', () => { menu = openMenu({ doc, anchor: btn, returnFocus: input, heading: HEADING }); });
 
     const offIntent = intent.onChange(decide);
     const offFlag = onFlagChange(FLAG, decide);
