@@ -75,6 +75,7 @@
 .hd-meta .strong{font-weight:700;color:var(--ink);}   /* no global .strong rule exists */
 /* New text on this line meets 4.5:1 (--ink-2); the older --ink-3 parts sit in the light contrast baseline, which only shrinks. */
 .hd-meta .hd-engine{color:var(--ink-2);}
+.hd-meta .hd-exec-env{color:var(--ink-2);}
 .hd-diffcounts{display:inline-flex;align-items:center;gap:6px;}
 .hd-dot{font-weight:700;color:var(--ink);}
 .hd-status-word{font:600 var(--fs-body) var(--sans);}
@@ -114,7 +115,7 @@
    open panel must never cover Back, Pause or Stop. */
 .rd:has(> .rd-details > .rd-header > .cost-pop:not([hidden])) > .rd-bar,.hd:has(> .hd-details > .hd-header > .cost-pop:not([hidden])) > .hd-bar{z-index:7;}
 .cost-pop{position:absolute;z-index:1;box-sizing:border-box;min-width:220px;max-width:calc(100% - 16px);padding:10px 12px;
-  background:var(--panel);color:var(--ink);border:1px solid var(--line-2);border-radius:var(--r-card);
+  background:var(--menu);color:var(--ink);border:1px solid var(--line-2);border-radius:var(--r-card);
   box-shadow:var(--shadow-menu);font:400 var(--fs-body) var(--sans);}
 .cost-pop[hidden]{display:none;}
 .cost-bd{display:grid;grid-template-columns:1fr auto;gap:4px 16px;}

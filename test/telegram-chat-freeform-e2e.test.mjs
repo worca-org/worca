@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { setCurrentSourceBranch } from './helpers/source-branch-current.mjs';
 import { setProxyEnv } from './helpers/proxy-net.mjs';
 import { writePluginsLock, pluginCurrentDir } from '../src/core/plugins-lock.mjs';
 import { writePluginConfig } from '../src/core/plugin-config.mjs';
@@ -202,7 +203,7 @@ before(async () => {
     '',
   ].join('\n'));
   writePluginsLock({ [NAME]: LOCK });
-  writePluginConfig(NAME, SCHEMA, CFG);
+  await writePluginConfig(NAME, SCHEMA, CFG);
   mod = await import('../ui/server.mjs');
   ({ _testing } = mod);
   ({ channelHost } = _testing);
@@ -213,6 +214,7 @@ before(async () => {
   gitInit(projectDir);
   const { addProject } = await import('../src/core/projects.mjs');
   await addProject({ name: 'demo', path: projectDir });
+  await setCurrentSourceBranch(projectDir);   // branchless chat cards on git repos keep today's path (Current (checked out))
 });
 
 after(async () => {

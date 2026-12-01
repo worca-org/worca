@@ -89,3 +89,18 @@ test('changesRequirementsBlock lists the agreed ids so criterionIds parses them 
   assert.match(b, /R-sec-2 not met, moved to Run 5/);
   assert.equal(changesRequirementsBlock([], []), '');
 });
+
+test('D1: normalizeAcceptance drops client attribution: an entry with role, by and at keeps only id and mark', () => {
+  const r = normalizeAcceptance([{ id: 'R-po-1', mark: 'met', role: 'compliance', by: 'eve', at: '2026-01-01T00:00:00Z' }], AGREED);
+  assert.equal(r.ok, true);
+  assert.deepEqual(Object.keys(r.entries[0]), ['id', 'mark']);
+});
+
+test('s12 normalizeAcceptance(raw, agreed, {criteria}): an unknown id is "not an agreed criterion"; the default and other errors keep their words', () => {
+  const unknown = [{ id: 'R-po-9', mark: 'met' }];
+  assert.deepEqual(normalizeAcceptance(unknown, AGREED, { criteria: true }), { ok: false, error: 'R-po-9 is not an agreed criterion' });
+  assert.deepEqual(normalizeAcceptance(unknown, AGREED), { ok: false, error: 'R-po-9 is not an agreed requirement' });
+  assert.equal(normalizeAcceptance(unknown, AGREED, { criteria: false }).error, 'R-po-9 is not an agreed requirement');
+  assert.equal(normalizeAcceptance([{ id: 'R-po-1', mark: 'done' }], AGREED, { criteria: true }).error, 'R-po-1: the mark must be met, not-met or dropped');
+  assert.deepEqual(normalizeAcceptance(MARKED, AGREED, { criteria: true }), normalizeAcceptance(MARKED, AGREED));
+});

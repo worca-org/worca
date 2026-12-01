@@ -44,7 +44,8 @@ const UNSET = { model: null, effort: null };
 async function unsetEffective(stale = null) {
   const { resolveNamingModel } = await import('../src/core/naming.mjs');
   const { listModels, modelCostConfig } = await import('../src/core/config.mjs');
-  return { ...resolveNamingModel(UNSET, await listModels(''), modelCostConfig), stale };
+  const { resolveJobModel } = await import('../src/core/model-roles.mjs');
+  return { ...resolveNamingModel(resolveJobModel('commandSummary', { engine: 'claude', own: null }), await listModels(''), modelCostConfig), stale };
 }
 
 test('commandSummaryModel: unset resolves to the cheapest ready Claude model; a catalog pair round-trips; a refused write changes nothing; null clears', async () => {

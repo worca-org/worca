@@ -23,7 +23,7 @@ function applyBody(s, body) {
   if (key === 'theme') { if (v === '' || v === 'system') delete s.theme; else s.theme = v; return; }
   if (v === '' || v === null) delete s[key]; else s[key] = v;
 }
-function setup({ settings = {}, own = {}, writable = true } = {}) {
+function setup({ settings = {}, own = {}, writable = true, projectIds = null } = {}) {
   const s = { ...settings };
   const layer = { ...own };
   const bodies = []; const patches = []; const slots = [];
@@ -35,7 +35,7 @@ function setup({ settings = {}, own = {}, writable = true } = {}) {
       slots.push(...items);
       for (const it of items) if (!MODELS.some((m) => m.id === it.value.model)) throw new Error(`${it.id}: unknown model "${it.value.model}" — add it to the catalog first`);
     },
-    projectSettingIds: (roles) => ['run.engine', 'pipelineCostLimitUsd', 'askMaxTurns', 'askWeb', 'nightMode.enabled', 'skillMount', ...roles.map((r) => `models.claude.steps.${r}`)],
+    projectSettingIds: (roles) => projectIds || ['run.engine', 'pipelineCostLimitUsd', 'askMaxTurns', 'askWeb', 'nightMode.enabled', 'skillMount', ...roles.map((r) => `models.claude.steps.${r}`)],
     resolveSetting: (id) => {
       const dflt = id === 'askMaxTurns' ? 400 : null;
       return { value: layer[id] ?? dflt, source: layer[id] !== undefined ? 'project' : 'default', layers: { project: layer[id], user: undefined, team: undefined, default: dflt } };
@@ -182,6 +182,29 @@ test('every user setting writes exactly one known POST key — never an empty bo
       assert.ok(SETTINGS_POST_KEYS.includes(keys[0]) && !['root', 'projectsRoot', 'actions'].includes(keys[0]), `${def.id} → ${keys[0]}`);
     }
   }
+});
+
+test('chat.sourceBranch is project-only: no user setting, and a user-scope change says to use scope "project"', async () => {
+  const { reg, bodies } = setup({ projectIds: ['chat.sourceBranch'] });
+  assert.equal(reg.defsFor('user').find((d) => d.id === 'chat.sourceBranch'), undefined);
+  for (const act of ['check', 'apply']) {
+    const r = await reg[act]({ id: 'chat.sourceBranch', scope: 'user', value: 'require' });
+    assert.equal(r.ok, false, act);
+    assert.match(r.error, /set per project: scope "project"/);
+  }
+  assert.deepEqual(bodies, []);
+});
+
+test('chat.sourceBranch at project scope: listed with the same label and written through applyProject', async () => {
+  const { reg, patches } = setup({ projectIds: ['chat.sourceBranch'] });
+  const row = (await reg.list({ scope: 'project', projectKey: PROJECT.key })).settings.find((r) => r.id === 'chat.sourceBranch');
+  assert.equal(row.label, 'Chat runs: source branch');
+  assert.equal(row.group, 'Runs');
+  const def = reg.defsFor('project').find((d) => d.id === 'chat.sourceBranch');
+  assert.deepEqual(['current', 'ask', 'require'].map(def.fmt), ['Current (checked out)', 'Ask me on the card', 'Only when the chat names one']);
+  assert.equal(def.allowed, '"current" | "ask" | "require"');
+  await reg.apply({ id: 'chat.sourceBranch', scope: 'project', projectKey: PROJECT.key, value: 'current' });
+  assert.deepEqual(patches, [[PROJECT.key, { 'chat.sourceBranch': 'current' }]]);
 });
 
 test('updateCheck is a default-on General boolean that writes exactly { updateCheck }', () => {

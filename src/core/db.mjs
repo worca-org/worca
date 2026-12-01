@@ -66,7 +66,7 @@ const OPEN_BACKOFF_MS = 15;
 /** Latest schema version. Bump + append a new migration step when the DDL grows.
  *  Exported so migration tests assert "reached the module's current version"
  *  instead of hardcoding the number — a schema bump then touches no test file. */
-export const SCHEMA_VERSION = 106;
+export const SCHEMA_VERSION = 110;
 
 /** store_meta row holding the install's default guardrail set id (JSON string). */
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
@@ -898,7 +898,8 @@ const INCREMENTAL_COLUMNS = {
                             setup: 'TEXT', changes: 'TEXT' },              // v104: its setup run (JSON) and its change list (JSON)
   ...WORKFLOW_TEST_CRITERIA_COLUMNS,   // v105 (workflow tests Part 4): wf_test_examples.criteria, .judge
   config_workflow_nodes:  { ask_questions: 'INTEGER', subagent_model: 'TEXT',   // v25: sub-agent model policy
-                            roles: 'TEXT' },   // v84: JSON { roleKey: { model?, effort? } }, a role-review node's per-role picks; NULL = none
+                            roles: 'TEXT',     // v84: JSON { roleKey: { model?, effort?, engine? } }, a role-review node's per-role picks; NULL = none
+                            engine: 'TEXT' },  // v108 (per-step harness): the harness the node's pick pins; NULL = none (the run's)
   ask_run_links:          { comment_ids: 'TEXT' },        // v22: JSON array of dc_ ids pending at launch
   artifacts:              { step_key: 'TEXT', node_id: 'TEXT', cycle: 'INTEGER', created_at: 'TEXT' }, // per-step attribution
   ask_attachments:        { kind: "TEXT NOT NULL DEFAULT 'text'",  // v27: text | image | binary (#398)
@@ -923,7 +924,7 @@ const INCREMENTAL_COLUMNS = {
                             archived_at: 'TEXT',     // v75 (#948 s2): when the chat was archived; NULL = not archived
                             pinned_at: 'TEXT',       // v75 (#948 s2): when the chat was pinned; NULL = not pinned
                             group_id: 'TEXT',        // v76 (#948 s3): the chat's topic group (ask_chat_groups.id); NULL = ungrouped
-                            workflow_pin: 'TEXT' },  // v106: the chat's pinned workflow id (the composer's workflow pill); NULL = none
+                            workflow_pin: 'TEXT' },  // v110: the chat's pinned workflow id (the composer's workflow pill); NULL = none
   shape_features:         { ship_mode: 'TEXT',        // v58 (D24): 'stacked' | 'one'; NULL = not shipped
                             ship_pr_url: 'TEXT',      // v58: the one PR (mode 'one'); NULL otherwise
                             shipped_at: 'TEXT',       // v58: when Ship as ran
@@ -936,10 +937,15 @@ const INCREMENTAL_COLUMNS = {
                             pr_open: 'TEXT',          // v87: the feature's PR-when-done choice, saved at outline approval; NULL = before v87 (reads as none)
                             pr_slices: 'TEXT',        // v87: 'each' | 'one'
                             pr_source: 'TEXT',        // v87: JSON { open, slices } — where the values came from
-                            pr_outcome: 'TEXT' },     // v87: JSON outcome of the automatic one-PR attempt; NULL = none yet
+                            pr_outcome: 'TEXT',       // v87: JSON outcome of the automatic one-PR attempt; NULL = none yet
+                            care: "TEXT NOT NULL DEFAULT 'balanced'",           // v106 (Shaper small runs A2): the feature's Care position, 'lean' | 'balanced' | 'thorough'
+                            care_chosen_by: "TEXT NOT NULL DEFAULT 'default'",  // v106 (Shaper small runs A2): who chose it, 'default' | 'person' (the person is created_by)
+                            care_worca_pick: 'TEXT',  // v106 (Shaper small runs A2): the position Worca suggested; NULL = no pick
+                            requirement_kinds: 'TEXT' },   // v106 (Shaper small runs A2): JSON { 'R-po-1': {kind:'owned'} | {kind:'confirmed', role} }; NULL = every requirement owned by its run
   shape_feature_slices:   { draft_pr_url: 'TEXT',      // v58 (D24): the PR openSliceDraft opened as a draft
                             kind: 'TEXT' },            // v67 (Shaper s5): 'extra' | 'follow-up' (appendFeatureRun); NULL = from the outline
-  pipeline_events:        { actor: 'TEXT' },         // v38: who did it (identity.mjs actor); NULL = the run itself / before attribution
+  pipeline_events:        { actor: 'TEXT',              // v38: who did it (identity.mjs actor); NULL = the run itself / before attribution
+                            meta: 'TEXT' },             // v109 (Shaper D7): the log record {v, kind, by, source, run, qid?, facts?}; NULL = before the record / an unmarked run
   workspaces:             { metrics_project: 'TEXT',    // v30: team-metrics home (member absolute path); NULL = no home
                             policy_project: 'TEXT',     // v32: team-policy home (member absolute path); NULL = no home
                             map_json: 'TEXT',           // v40: the last scan's { map, synthesis } (workspace map); NULL = none yet
@@ -1639,6 +1645,19 @@ CREATE TABLE IF NOT EXISTS design_cost_ledger (
 CREATE INDEX IF NOT EXISTS design_cost_ledger_ts ON design_cost_ledger(ts);
 `;
 
+// v107 (Shaper small runs A4): one row per finished feature, its Care position and its figures (JSON). Rewritten each
+// time the feature finishes again; no foreign key (like run_group_members). Only src/core/shape/measure.mjs writes it.
+const SHAPE_FIGURES_DDL = `
+CREATE TABLE IF NOT EXISTS shape_feature_figures (
+  feature_id  TEXT PRIMARY KEY,
+  care        TEXT NOT NULL,
+  figures     TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_shape_feature_figures_care ON shape_feature_figures(care);
+`;
+
 // v94 Design pictures (D10): one row per picture ask, written once when the ask ends (`made` or `failed`; "making" is a
 // frame only). A remake under the same name adds a row. Reconcile-safe: IF NOT EXISTS + INCREMENTAL_TABLES; no foreign
 // keys. designs.pictures (the design's Pictures switch) comes from INCREMENTAL_COLUMNS.
@@ -1715,6 +1734,7 @@ const INCREMENTAL_TABLES = {
   design_cost_ledger: DESIGN_DDL,  // v92
   design_pictures:    DESIGN_PICTURES_DDL,  // v94
   tool_tabs: TOOL_TABS_DDL,  // v97 (#1064)
+  shape_feature_figures: SHAPE_FIGURES_DDL,  // v107 (Shaper small runs A4)
 };
 
 /**
@@ -2996,11 +3016,16 @@ export function migrate(db) {
     // reset runs (`current < 100`). IF NOT EXISTS; the repair adds wf_test_examples.criteria and .judge
     // (INCREMENTAL_COLUMNS) to the v103 table, as v104 did for wf_test_tries.
     if (current < 105) { db.exec(WORKFLOW_TEST_CRITERIA_DDL); repairSchemaGaps(db, schemaGaps(db)); }
-    // v106: ask_threads.workflow_pin (the chat's pinned workflow) — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps.
-    // First written as v102, before dev took 102–105 (workflow tests). A DB that branch stamped 102 has the pin but none of
-    // the workflow-tests tables and skips the v102 rung (`current < 102` is false): the hoisted repairSchemaGaps
-    // (current < SCHEMA_VERSION) creates workflow_revisions from INCREMENTAL_TABLES and adds workflows.live_version_no, and
-    // the v103–v105 rungs run.
+    // v106 (Shaper small runs A2): shape_features.care, care_chosen_by, care_worca_pick, requirement_kinds — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps
+    // v107 (Shaper small runs A4): shape_feature_figures, one row per finished feature
+    if (current < 107) db.exec(SHAPE_FIGURES_DDL);
+    // v108 (per-step harness): config_workflow_nodes.engine — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps
+    // v109 (Shaper D7): pipeline_events.meta — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps
+    // v110: ask_threads.workflow_pin (the chat's pinned workflow) — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps.
+    // First written as v102, then v106, before dev took 102–109. A DB that branch stamped 102 or 106 has the pin but not
+    // dev's tables and columns of the same numbers, and skips those rungs: the hoisted repairSchemaGaps
+    // (current < SCHEMA_VERSION) creates workflow_revisions and shape_feature_figures from INCREMENTAL_TABLES and adds the
+    // missing columns, and the later rungs run.
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

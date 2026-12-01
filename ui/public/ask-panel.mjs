@@ -21,25 +21,28 @@ import { createCommandCard, createCommandGroup, COMMAND_CARD_TYPE } from './ask-
 import { commandRuns } from './ask-command-group.mjs';
 import { buildTrace, scheduleTrace, playAssembly } from './auto-build.mjs';
 import { buildNodeConfigRows, buildRoleRows, pruneNodeSelection, modifiedFieldsOf, healForEngine } from './node-tunables.mjs';
-import { ENGINE_EFFORTS } from './engine-settings-view.mjs';
 import { ENGINE_NAMES, engineLabel, isBetaEngine } from '../../src/shared/engine-switch.mjs';
 import { PR_OPEN, PR_OPEN_LABELS, prSourceText } from '../../src/shared/pr-auto.mjs';
+import { SOURCE_BRANCH_TEXT, currentBranchLabel } from '../../src/shared/chat-source-branch.mjs';
 import { lockEngineOptions } from './engine-locks.mjs';
-import { runsOn, modelGroups, connectionOf, connectionLabel } from '../../src/shared/connections.mjs';
-import { appendModelGroups, modelOptionText } from './model-options.mjs';
+import { execEnvList, execEnvLabel, execEnvKnown } from './exec-envs.mjs';
+import { remoteRefusesDefault } from '../../src/shared/exec-env.mjs';
+import { runsOn, modelGroups, connectionOf, connectionLabel, effortsOn, HARNESS_EFFORTS } from '../../src/shared/connections.mjs';
+import { modelTrigger, columnsValue } from './models/model-columns.mjs';
 import { classifyLoops } from '../../src/shared/graph/loops.mjs';
 import { portsFnFor } from '../../src/shared/graph/ports.mjs';
 import { parseMcpToolName } from '../../src/shared/mcp-tool-name.mjs';
 import { mcpSkipView, mcpCopyNote, skillSkipView } from './mcp-run-picker.mjs';
-import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, moreHarnesses, ASK_CHAT_ENGINES, isEngineSetupNotice, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel } from './ask-engine.mjs';
+import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotReady, SET_UP_HARNESS, needsHarness, moreHarnesses, notInstalledHarnesses, ASK_CHAT_ENGINES, isEngineSetupNotice, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel, engineRefusalText } from './ask-engine.mjs';
 import { formatQuotedMessage, parseQuotedMessage } from './pinpoint-model.mjs';
 import { ATTACH_MAX_MESSAGE_BYTES, bytesToBase64 as attachBase64, carriesFiles, checkAttachment, createPasteNamer, pastedFiles } from './attach-files.mjs';
-import { notify } from './feedback.mjs';
-import { currentLevel, keepVisible, levelShows } from './ui-level.mjs';
+import { notify, dismissSubject, chatSubject } from './feedback.mjs';
+import { currentLevel, levelShows, keepVisible } from './ui-level.mjs';
 import { chatCardBuilder, composerAddons } from './chat/extensions.mjs';
 import { keepFocus } from './chat/keep-focus.mjs';
 import { flagOn, onFlagChange } from './flags.mjs';
 import { createAttachStore } from './requirements-attach/store.mjs';
+import { createComposerDrafts, NEW_CHAT } from './chat/composer-drafts.mjs';
 import { mountChatAttach, jsonFetcher } from './requirements-attach/entries.mjs';
 import { renderAttachedCards, pullLabel } from './requirements-attach/cards.mjs';
 import { attachHashSearch } from './requirements-attach/hash-search.mjs';
@@ -57,12 +60,13 @@ import { NO_PROJECT_KEY, NO_PROJECT_NAME, NEEDS_REPO_NOTE } from '../../src/shar
 import { createTagInput, fetchTagVocabulary, createTagRulesLine } from './tag-input.mjs';
 import { INTENTS, splitIntentLead } from './chat/intent.mjs';
 import { homeIcon } from './chat/home-icons.mjs';
+import { mountMomentTrack, momentKeyAction } from './chat/moments.mjs';
 import { NO_PROJECT_LABEL, scopeFromContext, scopeKind, scopeIcon, kindChip, projectKind } from './chat/scope-ui.mjs';
-import { icon, ICONS as ICON_NAMES } from './icons.mjs';
+import { icon, ICONS as ICON_NAMES, runIcon, setRunButton } from './icons.mjs';
 import { withoutChips } from './ask-page-chips.mjs';
 import { sideSuggestions } from './ask-side-suggest.mjs';
 import { makeSwitch } from './switch.mjs';
-import { shapeCardExtras, shapeWhatHappens, shapeAdvancedSummary } from './shape/proposal.mjs';
+import { shapeCardExtras, shapeWhatHappens, shapeAdvancedSummary, sentShapeRole } from './shape/proposal.mjs';
 import { createAskComposerCards, ASK_COMPOSER_CARD_TYPES } from './ask-composer-cards.mjs';
 import { cardKit, scriptApprovalCardView } from './workflows/card-views.mjs';
 import { applyPresetStart } from '../../src/shared/run-presets.mjs';
@@ -197,12 +201,14 @@ const THREADS_REFRESH_MS = 250;
 const HISTORY_KEY = 'worca-cc.chat.history';
 const HISTORY_OVERLAY_BELOW = 1100;
 
-export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContext, openNewPipeline, openComposer = null, showTerminal = () => {}, openClaudeSetup = null, openAddModel = null, loadMarkdown, hljsLoader, storage, raf, now, runStore = null, createVoice = null, voiceLongPressMs = 500, chatDeps = null, onRoute = null, onUnread = null, composerActions = null, summariseCommands = () => true, getPageChips = () => [], getPageScope = () => null, sideActions = null, onToolScope = () => {}, onChatsClosed = () => {}, designChat = null }) {
+export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContext, openNewPipeline, openComposer = null, showTerminal = () => {}, openEngineSetup = null, openAddModel = null, engineRows = () => null, loadMarkdown, hljsLoader, storage, raf, now, runStore = null, createVoice = null, voiceLongPressMs = 500, chatDeps = null, onRoute = null, onUnread = null, composerActions = null, summariseCommands = () => true, getPageChips = () => [], getPageScope = () => null, sideActions = null, onToolScope = () => {}, onChatsClosed = () => {}, designChat = null }) {
   const homePick = browserPick();         // hoisted declaration (defined below)
   const st = {
     open: false,
     threadId: null,
     designThread: null,       // the design chat whose dock the design slot shows (syncDesign), else null
+    listDesigns: false,       // the chats list shows only chats with a design (setListDesigns: the sidebar lights Design)
+    listDesignsQueued: false, // a setListDesigns waits for the end of the task
     designStart: false,       // the design slot shows a new design's start (startDesign)
     ext: null,                // the composer's extension (setComposerExt): a design chat's or a new design's own controls
     lentTips: [],             // [{btn, title}]: the ext's buttons whose title became a tip while lent (setComposerExt gives it back)
@@ -260,10 +266,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     commandsRowOpen: new Map(),  // blockId → the person's open choice on a summary row (#911); absent = none
     commandsGroupOpen: new Map(),  // a group's first blockId → the person's recorded fold (#911)
     commandGroupOf: new Map(),   // blockId → its group { ids, box, live } (#911), for the head's live total
+    moments: null,         // the moment track beside the conversation (chat/moments.mjs)
+    momentHit: null,       // { el, timer } while a jump's target wears its ring
     pinned: true,
     leftAt: null,          // #958: { threadId, top, pinned } recorded when the page hides; read on the next show
     restoreTop: null,      // #958: a scrollTop the next applyPin() writes back (a same-chat return, unpinned)
     scrollIntentAt: null,  // #958: now() of the last wheel / touch / press / key on the transcript
+    scrollSeen: null,      // #958: the transcript's last known scrollTop (its last scroll event or our last write), so
+                           // a reader's scroll reads as up or down; null = unknown (the page hid), today's rule applies
     scrollHeld: false,     // #958: a press on the transcript (its scrollbar) is held until pointerup
     cardMemo: null,        // #958: card id → element built in the current renderTranscript pass (one build per card)
     wantThread: undefined,    // the chat the page shows or is loading: an id, null = home (a new chat), undefined = none yet
@@ -311,7 +321,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     queueEdit: null,          // {id, item, li, ta}: the queued card whose text is being edited in place (one at a time)
     stopBy: null,             // who asked the live turn to stop: 'button' pauses the queue, 'voice' (barge-in) lets it send
     stopAfterSend: false,     // voice asked to stop while the send POST was out: stop that turn as soon as the 202 lands
+    echo: null,               // the composer's send while its POST is out: {sendId, quoted, requirements, cleared}; its echo clears the composer
     hist: { idx: -1, draft: '' },   // ArrowUp history walk: idx into historyEntries(), -1 = not walking; the draft it replaced
+    draftFor: undefined,      // whose draft the composer holds: a chat id or NEW_CHAT; null = nobody's (a new design's start); undefined = no chat shown yet
+    draftSwapping: false,     // swapDraft() is loading another draft: nothing is saved meanwhile
     basePlaceholder: INPUT_PLACEHOLDER,   // the add-ons' placeholder (addonCtx.setPlaceholder); a suggestion shows only over the default
     suggestion: null,         // the suggestion on screen ({messageId, text}) — what Tab accepts
     suggestDismissed: null,   // the reply id whose suggestion the user typed over (or accepted): never shown again
@@ -324,10 +337,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     for (const fn of [...watchers]) { try { fn(kind); } catch { /* a listener's own trouble */ } }
   }
   const renderer = createMarkdownRenderer({ doc, load: loadMarkdown, hljsLoader });
-  // Requirements attach: ONE store for the whole composer (it mirrors the single `el.input` draft, so text and features
-  // travel together, across newThread too). sessionStorage: a reload keeps it, a new tab does not.
-  const attachStore = createAttachStore({ storage: (() => { try { return win.sessionStorage; } catch { return null; } })(), key: 'worca-cc.attach.chat' });
+  // Requirements attach: ONE store for the composer on screen (it mirrors the `el.input` draft). It keeps nothing
+  // itself: the features are part of each chat's draft (drafts below), loaded here as the chat changes.
+  const attachStore = createAttachStore({ storage: null, key: 'worca-cc.attach.chat' });
   const attachFetch = jsonFetcher((...a) => fetch(...a));
+  // One composer, one draft per chat and one for New chat: swapDraft() moves it, saveDraft() keeps it (storage).
+  const drafts = createComposerDrafts({ storage, now });
+  const goneChats = new Set();   // chats whose drafts were forgotten (an id is never used again)
+  let allGone = 0;               // …and how often every chat's were
   /** revalidate() and the sent card hand their body over as a JSON string; the fetcher takes the object. */
   const resolveFetch = (url, opts = {}) => attachFetch(url, { method: opts.method, body: typeof opts.body === 'string' ? JSON.parse(opts.body) : opts.body });
   // Answer chips (ask-ref-chips.mjs): the PRs, issues, work items, runs and chats an answer names. The run chips follow
@@ -400,6 +417,55 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   function fitInput() {
     el.input.style.height = 'auto';
     el.input.style.height = `${Math.min(el.input.scrollHeight || 0, 120)}px`;
+    saveDraft();
+  }
+
+  // ---- drafts (text, features, files and quote, per chat) ---------------------
+  /** The key of the chat on screen, or loading; null in a new design's start, which keeps no draft. */
+  function draftKeyNow() {
+    if (st.designStart && !st.threadId) return null;
+    return typeof st.wantThread === 'string' ? st.wantThread : st.threadId || NEW_CHAT;
+  }
+  /** What the composer holds becomes its owner's draft (an empty composer removes it). During a history walk the
+   *  draft is the one the walk replaced, never the old message on screen. */
+  function saveDraft() {
+    if (st.draftSwapping || st.draftFor == null) return;
+    drafts.put(st.draftFor, { text: st.hist.idx >= 0 ? st.hist.draft : el.input.value, features: attachStore.get(), files: st.pendingFiles, quote: st.quote });
+  }
+  /** Home without newThread (the first chat shown, a home never left): New chat's draft, in its features' scope. */
+  function showHomeDraft() {
+    if (st.draftFor === NEW_CHAT) return;
+    swapDraft(NEW_CHAT);
+    carryAttachedScope();
+  }
+  /** Chats that are gone (`ids`; null = every chat, New chat is none) lose their drafts. The composer of one of them
+   *  belongs to nobody from here, so the switch away never writes it back. */
+  function forgetDrafts(ids) {
+    if (ids) for (const id of ids) goneChats.add(id); else allGone += 1;
+    if (ids ? ids.includes(st.draftFor) : st.draftFor !== NEW_CHAT && !!st.draftFor) st.draftFor = null;
+    drafts.dropMany(ids);
+  }
+  /** The composer moves to `nextKey`'s draft (a chat id, NEW_CHAT, or null): the outgoing one is saved, the incoming
+   *  one shown. Called where the chat changes, never by a resync of the chat on screen. It fires no input event. */
+  function swapDraft(nextKey) {
+    if (nextKey === st.draftFor) return;
+    // The first chat shown adds what was written to the composer before it (an append to the hidden page) to its draft.
+    const early = st.draftFor === undefined ? { text: el.input.value, files: st.pendingFiles, quote: st.quote } : null;
+    saveDraft();
+    st.draftSwapping = true;
+    const next = drafts.get(nextKey);
+    el.input.value = early?.text ? [next.text.replace(/\s*$/, ''), early.text].filter(Boolean).join('\n') : next.text;
+    st.pendingFiles = early?.files.length ? early.files : next.files;
+    st.quote = early?.quote || next.quote;
+    attachStore.replace(next.features);
+    st.hist = { idx: -1, draft: '' };
+    st.draftFor = nextKey;
+    st.draftSwapping = false;
+    if (el.hash) el.hash.close();
+    fitInput();
+    renderChips();
+    paintAttached();
+    updateSendStop();
   }
 
   // ---- tiny DOM helpers -----------------------------------------------------
@@ -480,6 +546,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     page.appendChild(el.scrim);
 
     const convo = make('div', 'chat-convo');
+    el.convo = convo;
     const head = make('header', 'chat-head');
     el.head = head;                                   // mountChats adds the head's New chat + and meter
     const threadsBtn = iconButton('btn btn-quiet btn-icon chat-head-btn chat-history-toggle', 'History', historyIcon(), () => toggleHistory());
@@ -623,6 +690,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       chip.appendChild(x);
       el.chips.appendChild(chip);
     }
+    saveDraft();
   }
 
   /** Pinpoint (#669): the quote the next message carries — a card above the attachments, removable. */
@@ -664,20 +732,31 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // Ask worca beside the page: the side column's first show is still loading the stored chat — send once it is there
     // (sendMessage refuses while a chat loads, and the old route to Chat never waited on one).
     const loading = typeof st.wantThread === 'string' && st.wantThread !== st.threadId ? st.threadLoad : null;
-    (loading ? loading.catch(() => null) : Promise.resolve()).then(() => sendMessage()).catch(() => false).then((ok) => { if (!ok) focusComposer(); });
+    const owner = st.draftFor;
+    // The person moved on while it loaded: the text waits in its chat's draft, and the chat now shown sends nothing.
+    (loading ? loading.catch(() => null) : Promise.resolve()).then(() => st.draftFor === owner && sendMessage()).catch(() => false).then((ok) => { if (!ok) focusComposer(); });
     return true;
   }
 
   async function addFiles(fileList) {
+    // A file belongs to the draft it was added to, even when the chat changes while it is read.
+    const owner = st.draftFor;
+    const here = () => !owner || st.draftFor === owner;
+    const held = () => (here() ? st.pendingFiles : drafts.get(owner).files);
+    const wipes = allGone;
+    const gone = () => goneChats.has(owner) || (wipes !== allGone && !!owner && owner !== NEW_CHAT);
     for (const f of [...(fileList || [])]) {
       // Type, D16 (a Codex chat refuses PDFs), size, count, message total — in that order, with those messages.
-      const v = checkAttachment(f, { pending: st.pendingFiles, engine: pickerEngine() });
+      const v = checkAttachment(f, { pending: held(), engine: pickerEngine() });
       if (!v.ok) { setComposerMsg(v.error); continue; }
       let dataBase64 = '';
       try {
         dataBase64 = bytesToBase64(new Uint8Array(await f.arrayBuffer()));
       } catch { setComposerMsg(`could not read ${v.name}`); continue; }
-      st.pendingFiles = [...v.others, { name: v.name, bytes: f.size, dataBase64, attKind: v.attKind, mime: v.mime }];
+      if (gone()) return;                        // its chat was deleted during the read: no draft takes the file
+      const files = [...held().filter((p) => p.name !== v.name), { name: v.name, bytes: f.size, dataBase64, attKind: v.attKind, mime: v.mime }];
+      if (here()) st.pendingFiles = files;
+      else drafts.put(owner, { ...drafts.get(owner), files });
     }
     renderChips();
   }
@@ -990,6 +1069,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const cur = el.input.value;
     const wasEmpty = !cur.trim();
     el.input.value = cur && !/\s$/.test(cur) ? `${cur} ${text}` : `${cur}${text}`;
+    st.hist = { idx: -1, draft: '' };             // an edit ends a history walk, as typing does
     fitInput();                                   // a programmatic write fires no input event
     if (!autoSend) { focusComposer(); return; }
     const sent = st.voiceSent;
@@ -1005,7 +1085,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     Promise.resolve()
       // Another send is out (the queue draining at the turn's end that a merge stopped): the words wait behind it.
       .then(() => (st.sending && el.input.value.trim()
-        ? enqueueDraft({ text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, ...takeVoiceFields() })
+        ? enqueueDraft({ text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, ...takeVoiceFields(), ...addonsSendFields() })
         : sendMessage()))
       .catch(() => false)                          // sendMessage can throw on a malformed response body
       .then((ok) => {
@@ -1032,7 +1112,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    */
   async function sendMessage(queued = null) {
     if (st.sending || st.destroyed) return false;
-    const draft = queued || { text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, requirements: [], ...takeVoiceFields() };
+    const draft = queued || { text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, requirements: [], ...takeVoiceFields(), ...addonsSendFields() };
     let text = draft.text;
     if (!text) return false;
     // Pinpoint (#669): the quote chip rides as a blockquote above the text — for an add-on's direction too.
@@ -1047,12 +1127,18 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // (the server refused it). Not taken: the add-ons may reword it (transformSend, e.g. P6's intent prefix) — that
     // text is what is sent and shown. The reword runs only for a send that goes ahead (never under a streaming reply).
     // A queued item already passed this when it was sent to the queue.
+    const owner = st.draftFor;   // an await below lets the person move: the composer is then another chat's
     if (!queued && st.addons.length) {
       st.sending = true;
       let taken = false;
       try { taken = await addonsTakeSend(text); } finally { st.sending = false; }
       if (st.destroyed) return false;
       if (taken === 'keep') { updateSendStop(); return true; }
+      if (st.draftFor !== owner) {
+        if (taken) settleSentElsewhere(owner, draft.text);
+        updateSendStop();
+        return !!taken;
+      }
       if (taken) {
         if (st.quote === quoted) setQuote(null);
         el.input.value = '';
@@ -1067,7 +1153,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       st.sending = true;
       let blocked = null;
       try { await recheckAttached(); blocked = attachedBlock(); } finally { st.sending = false; }
-      if (st.destroyed) return false;
+      if (st.destroyed || st.draftFor !== owner) return false;
       if (blocked) { setComposerMsg(blocked); updateSendStop(); return false; }
     }
     if (!queued) { draft.requirements = attachedSeqs(); draft.features = requirementsOn() ? attachStore.get().items : []; }
@@ -1105,6 +1191,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         id = body.thread.id;
         loadGen += 1;                     // a pending loadThread() must not replace this fresh model
         st.threadId = id;
+        drafts.move(NEW_CHAT, id);        // New chat's draft follows the chat it creates
+        st.draftFor = id;
         onToolScope({ created: id });     // the tool panel: the same chat, now with an id (it keeps its open state)
         st.model = createThreadModel({ threadId: id });
         st.model.load({ thread: body.thread, messages: [], attachments: [], runLinks: [], inFlight: null });
@@ -1125,8 +1213,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         }
       }
       const sentOff = st.mcp.off;
+      // The composer's own send is tagged: the server's echo of the user row carries the tag, and the composer clears
+      // as the bubble appears (pushServerFrame). The 202 comes only after the prompt is assembled, seconds later on
+      // Windows. A drained queue item is not tagged: it never touches the composer.
+      const sendId = queued ? null : `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
       const payload = {
         text,
+        ...(sendId ? { sendId } : {}),
         model: st.picker.model,
         effort: st.picker.effort,
         // The browser's zone rides along: "tomorrow 02:00" is read in it (docs/scheduled-runs.md "Chat").
@@ -1142,8 +1235,18 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         ...(extNow && typeof extNow.payload === 'function' ? (extNow.payload() || {}) : {}),
         // Flag off: no field at all (a queued item that waited past a flag flip drops it too).
         ...(requirementsOn() && draft.requirements && draft.requirements.length ? { requirements: draft.requirements } : {}),
+        // The Refiner switch as it was at Send (a queued item keeps it): only ever true, never false.
+        ...(draft.storySwitch === true ? { storySwitch: true } : {}),
       };
       const model = st.model;
+      if (sendId) st.echo = { sendId, quoted, requirements: payload.requirements, cleared: false, owner: id, text: draft.text };
+      // Taken, but this chat was left (and perhaps reopened) or reloaded before the answer: the composer clears only
+      // if it is this chat's and still holds the message.
+      const settleLate = () => {
+        if (queued || (st.echo && st.echo.cleared)) return;
+        if (st.draftFor === id && drafts.get(id).text.trim() === draft.text) clearSentDraft(quoted, payload.requirements);
+        else settleSentElsewhere(id, draft.text);
+      };
       let res = null;
       let refusedBody = null;
       try {
@@ -1164,7 +1267,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       // message is on the server and arrives with its thread; touching the composer
       // or the (now different or null) model here would be wrong (review of PR #376) —
       // but a queued message the server took is sent, and must leave its queue (else it is sent twice).
-      if (st.destroyed || st.model !== model || st.threadId !== id) return !!queued && accepted;
+      if (st.destroyed || st.model !== model || st.threadId !== id) {
+        if (accepted) settleLate();
+        return !!queued && accepted;
+      }
       if (!accepted) {
         let msg = `request failed (${res ? res.status : 'network'})`;
         let body = refusedBody;
@@ -1183,7 +1289,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const { userMessageId, assistantMessageId, attachments: stored, contexts, superseded, scope: switched } = await res.json();
       // Reading the body yields: the user may have left the chat meanwhile. Its contexts, scope and echo belong to the
       // chat they left; a `scope` applied here would move another chat's pill (review M2).
-      if (st.destroyed || st.model !== model || st.threadId !== id) return !!queued;
+      if (st.destroyed || st.model !== model || st.threadId !== id) { settleLate(); return !!queued; }
       if (Array.isArray(contexts)) setContexts(contexts);   // an older server omits it: keep what is shown
       // A link in this message switched the No-project chat (docs/chat-home.md "Scope from a pasted link"): the pill
       // follows even when the ask-scope frame was missed, so the next send cannot switch the chat back.
@@ -1207,16 +1313,12 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       st.askedIn.add(id);                            // its replies may light the Chat row's dot, even after a switch
       // No provisional title from the prompt: the header keeps "New chat" until
       // the ask-title frame lands (ask-model marks title dirty, flushExtra repaints).
-      // A drained queue item leaves the composer alone: it holds whatever the user is typing now.
-      if (!queued) {
-        el.input.value = '';
-        fitInput();                                    // a programmatic clear fires no input event
-        st.pendingFiles = [];
-        if (st.quote === quoted) st.quote = null;
-        renderChips();
-        st.hist = { idx: -1, draft: '' };
-        dropAttached(payload.requirements);            // only after the 202: a refusal keeps text and features
-        if (el.hash) el.hash.close();
+      // A drained queue item leaves the composer alone: it holds whatever the user is typing now. So does a send whose
+      // echo already cleared it: the composer may hold the next message by now.
+      // A next chat still loading owns the composer already.
+      if (!queued && !(st.echo && st.echo.cleared)) {
+        if (st.draftFor === id) clearSentDraft(quoted, payload.requirements);
+        else settleSentElsewhere(id, draft.text);
       }
       subscribe(id);
       st.pinned = true;
@@ -1225,8 +1327,27 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     } finally {
       st.sending = false;
       st.stopAfterSend = false;
+      st.echo = null;
       updateSendStop();
     }
+  }
+
+  /** The composer after its message is in (the echo or the 202, whichever lands first): text, files, its quote and the
+   *  features it carried go. Only once the server has the row: a refusal keeps text and features. */
+  function clearSentDraft(quoted, requirements) {
+    el.input.value = '';
+    st.hist = { idx: -1, draft: '' };
+    fitInput();                                    // a programmatic clear fires no input event
+    st.pendingFiles = [];
+    if (st.quote === quoted) st.quote = null;
+    renderChips();
+    dropAttached(requirements);
+    if (el.hash) el.hash.close();
+  }
+  /** The message from chat `id` is in while the composer is another's: that chat's saved draft goes, unless it holds
+   *  something else by now. The composer is left alone. */
+  function settleSentElsewhere(id, sentText) {
+    if (drafts.get(id).text.trim() === sentText) drafts.drop(id);
   }
 
   // ---- the composer's extension (docs/design.md "In the chat") ----------------------------------------------------
@@ -1238,6 +1359,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    *  {ok} or {ok: false, error}; a sent message clears the composer as an Ask send does. */
   async function sendThroughExt(draft, text, queued) {
     const ext = st.ext;
+    const owner = st.draftFor;
     st.sending = true;
     setComposerMsg(null);
     updateSendStop();
@@ -1249,22 +1371,32 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     } finally {
       st.sending = false;
     }
-    if (st.destroyed || st.ext !== ext) return !!(r && r.ok);
-    if (!r || !r.ok) {
+    const sent = !!(r && r.ok);
+    if (st.destroyed) return sent;
+    if (st.ext !== ext) {
+      // The view took back or re-lent its controls (a switch, perhaps back): the chat that sent still drops the message.
+      if (sent && !queued) { settleExtSent(owner, draft, true); updateSendStop(); }
+      return sent;
+    }
+    if (!sent) {
       if (r && r.error && !r.quiet) setComposerMsg(r.error);
       updateSendStop();
       return false;
     }
-    if (!queued) {
-      el.input.value = '';
-      fitInput();
-      st.pendingFiles = [];
-      if (st.quote === draft.quote) st.quote = null;
-      renderChips();
-      st.hist = { idx: -1, draft: '' };
-    }
+    if (!queued) settleExtSent(owner, draft, false);
     updateSendStop();
     return true;
+  }
+  /** The extension took `draft` from `owner`'s composer: it leaves that composer, or that chat's saved draft when the
+   *  composer is another's. With the controls `relent`, a composer that now holds something else is kept. */
+  function settleExtSent(owner, draft, relent) {
+    if (st.draftFor !== owner || (relent && drafts.get(owner).text.trim() !== draft.text)) { settleSentElsewhere(owner, draft.text); return; }
+    el.input.value = '';
+    st.hist = { idx: -1, draft: '' };
+    fitInput();                                    // a programmatic clear fires no input event
+    st.pendingFiles = [];
+    if (st.quote === draft.quote) st.quote = null;
+    renderChips();
   }
   /**
    * A view's own controls in this composer, so a design chat and a new design use the chat's composer, not one of
@@ -1408,15 +1540,17 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // Ask worca beside the page: the page it was typed on rides with it — the person may be elsewhere when it sends.
     const item = { key: `q${++queueSeq}`, text: draft.text, quote: draft.quote || null, files: draft.files.slice(), requirements: (draft.requirements || []).slice(), features: (draft.features || []).map((f) => ({ ...f })), page: draft.page || pageContext(),
       ...(draft.voice ? { voice: true } : {}), ...(draft.supersedes ? { supersedes: draft.supersedes } : {}),
-      ...(draft.voiceSendId ? { voiceSendId: draft.voiceSendId } : {}) };
+      ...(draft.voiceSendId ? { voiceSendId: draft.voiceSendId } : {}), ...(draft.storySwitch === true ? { storySwitch: true } : {}) };
     q.items.push(item);
-    el.input.value = '';
-    dropAttached(item.requirements);                 // the features travel with the queued text, like the input
-    fitInput();                                      // a programmatic clear fires no input event
-    st.pendingFiles = [];
-    if (st.quote === draft.quote) st.quote = null;
-    renderChips();
-    st.hist = { idx: -1, draft: '' };
+    if (st.draftFor === id) {
+      el.input.value = '';
+      st.hist = { idx: -1, draft: '' };
+      dropAttached(item.requirements);               // the features travel with the queued text, like the input
+      fitInput();                                    // a programmatic clear fires no input event
+      st.pendingFiles = [];
+      if (st.quote === draft.quote) st.quote = null;
+      renderChips();
+    } else settleSentElsewhere(id, draft.text);      // a "turn in flight" answer while the next chat loads
     renderQueue();
     announce(`Queued: ${q.items.length} of ${QUEUE_MAX}, sends when the reply finishes`);
     return 'queued';
@@ -1749,7 +1883,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.attachCards.hidden = !items.length;
   }
 
-  /** Features carried into a new chat keep their scope: the chat starts in it and stops following the page. */
+  /** New chat's attached features keep their scope: it starts in it and stops following the page. */
   function carryAttachedScope() {
     const { items, scope } = attachStore.get();
     if (!requirementsOn() || !items.length || !scope.pinned) return false;
@@ -1797,9 +1931,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         const n = attachStore.get().items.length;
         const grew = n > count;
         count = n;
-        if (grew) pinAttachedScope();
+        // A draft being loaded is not an attach: the scope on screen is still the chat's being left.
+        if (grew && !st.draftSwapping) pinAttachedScope();
         updateSendStop();
       }),
+      attachStore.subscribe(() => saveDraft()),
       onFlagChange('requirements', () => { paintAttached(); if (!requirementsOn() && el.hash) el.hash.close(); }),
       mountChatAttach({
         button: el.attachBtn, store: attachStore, getScope: () => st.scope, doc, flagOn: requirementsOn, fetchJson: attachFetch,
@@ -1877,7 +2013,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     },
   };
   /** A scope change that cannot move the features out of their scope needs no question: the features' own scope
-   *  again, or the first scope of a chat that has none (a new chat that carried features over). */
+   *  again, or the first scope of a chat that has none (a chat whose row never got the features' scope). */
   function scopeKeepsFeatures(next) {
     if (!next || !next.pinned) return false;
     if (!st.scope.pinned) return true;
@@ -1940,6 +2076,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // Anything typed after a reply retires that reply's suggestion — also one still being written.
     if (el.input.value) st.suggestDismissed = newestAssistantId();
     updateSendStop();
+    saveDraft();
   }
 
   function newestAssistantId() {
@@ -1980,6 +2117,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     updateSendStop();
   }
   function historyUp() {
+    if (switching()) return false;                   // the messages are still the chat's being left
     if (st.hist.idx < 0 ? !canStartHistory() : !caretOnFirstLine()) return false;
     const list = historyEntries();
     if (!list.length) return false;
@@ -2012,7 +2150,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // Voice on owns the placeholder (st.voiceNote): no suggestion shows under it, so Tab cannot take one unseen.
     const show = !!s && !st.voiceNote && !el.input.value && st.basePlaceholder === INPUT_PLACEHOLDER
       && st.suggestDismissed !== s.messageId && !turnBusy() && !st.sending
-      && !(q && q.items.length) && st.hist.idx < 0;
+      && !(q && q.items.length) && st.hist.idx < 0 && !switching();   // while a chat loads, `s` is the one being left's
     st.suggestion = show ? s : null;
     el.input.placeholder = st.voiceNote || (show ? s.text : st.basePlaceholder);
     el.input.classList.toggle('is-suggesting', show);
@@ -2330,6 +2468,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (createVoice && voiceUsedBefore()) voice().preload();   // the mic is ready by the time it is clicked
     }
     if (routed) showThread(req.threadId);
+    if (st.draftFor === undefined) {                 // a bare first open on home: no switch picked a draft
+      const key = draftKeyNow();
+      if (key === NEW_CHAT) showHomeDraft(); else swapDraft(key);
+    }
     // Text appended while the page was hidden (openChat from another page) was measured at 0px under display:none:
     // size the textarea again now that it has a box.
     // Ask worca beside the page: a route that brings the side column back (focus:false) leaves the focus on the page.
@@ -2351,16 +2493,17 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (st.wantThread === want && !(st.designStart && !want)) return;
     // Home that was never left (no chat shown or loading yet) is the new chat already: Open in Chat of a side column chat
     // with no row (its page scope, its Sets, its model pick) must not reset it on the way to chat/new.
-    if (!want && st.wantThread === undefined && isNewChat()) { st.wantThread = null; storeThread(null); return; }
+    if (!want && st.wantThread === undefined && isNewChat()) { st.wantThread = null; storeThread(null); showHomeDraft(); return; }
     if (want) switchThread(want);
     else newThread();
     onToolScope();
   }
 
-  /** The panel moved to another chat: app.js points the address at it (pushed, or swapped with `replace`). */
-  function route(threadId, { replace = false } = {}) {
+  /** The panel moved to another chat: app.js points the address at it (pushed, or swapped with `replace`). `design`:
+   *  a new design's start (#chat/new/design), not a chat. */
+  function route(threadId, { replace = false, design = false } = {}) {
     if (typeof onRoute !== 'function') return;
-    try { onRoute(threadId || null, { replace }); } catch { /* the address is a nicety */ }
+    try { onRoute(threadId || null, design ? { replace, design: true } : { replace }); } catch { /* the address is a nicety */ }
   }
 
   /**
@@ -2374,6 +2517,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!add || st.destroyed) return false;
     const cur = el.input.value;
     el.input.value = cur ? `${cur.replace(/\s*$/, '')}\n${add}` : add;
+    st.hist = { idx: -1, draft: '' };              // an edit ends a history walk, as typing does
     fitInput();                                    // a programmatic write fires no input event
     focusComposer();
     try { el.input.selectionStart = el.input.selectionEnd = el.input.value.length; } catch { /* jsdom */ }
@@ -2387,6 +2531,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // still loading has no place worth keeping.
     const loading = typeof st.wantThread === 'string' && st.wantThread !== st.threadId;
     st.leftAt = st.threadId && !loading ? { threadId: st.threadId, top: el.transcript.scrollTop, pinned: st.pinned, host: st.host } : null;
+    st.scrollSeen = null;   // display:none drops the offset; the restore write sets a fresh baseline
     stopVoice();
     closePopover({ focusTrigger: false });
     if (historyOverlayOpen()) setHistoryOpen(false, { persist: false });
@@ -2418,6 +2563,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (hadFocus) focusComposer();
     }
     paintHistoryCurrent();
+    st.moments?.refresh();                           // a view, host or thread switch: the track follows it
   }
 
   /** A chat with a design (thread.designId) mounts its design (designChat, app.js) in the slot above the composer: the
@@ -2425,14 +2571,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    *  chat stays a chat: this transcript draws its messages and the design's cards. Any other thread, or none, gives the
    *  slot back. */
   function syncDesign(thread) {
-    const leftStart = st.designStart;
     if (st.designStart) { st.designStart = false; el.designSlot.hidden = true; setComposerExt(null); try { designChat.unmount(); } catch { /* the page's own trouble */ } }
     const clearHead = () => { el.headSlot.replaceChildren(); el.headSlot.hidden = true; };
     const want = designChat && designChat.enabled?.() !== false && thread && typeof thread.id === 'string' && typeof thread.designId === 'string' && thread.designId
       ? thread.id : null;
-    // Only the design start folds the chats list (startDesign): on any chat after it, the design's chat included, it is
-    // as the person left it (open by default).
-    if (leftStart) setHistoryOpen(initialHistoryOpen(), { persist: false });
+    // The chats list is as the person left it (open by default) on a design's start and its chat, as on any chat.
     if (want === st.designThread) { syncView(); return; }
     if (st.designThread) { setComposerExt(null); try { designChat.unmount(); } catch { /* the dock's own trouble */ } }
     clearHead();
@@ -2454,17 +2597,18 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (inline) { if (el.designSlot.parentNode !== el.transcript) el.transcript.appendChild(el.designSlot); }
     else if (el.designSlot.previousSibling !== el.transcript) el.transcript.after(el.designSlot);
   }
-  /** A new design chat (#chat/new/design, the sidebar's Design): the design start in the slot. Its Send creates the
-   *  design and its chat, and opens it (app.js). → false where there is no design start (the flag off). */
-  function startDesign() {
+  /** A new design chat (#chat/new/design, the sidebar's Design; #chat/new/design/all, `#design`): the design start in
+   *  the slot, with the designs under it (`all`: every one shown). Its Send creates the design and its chat, and opens it
+   *  (app.js). → false where there is no design start (the flag off). */
+  function startDesign({ all = false } = {}) {
     if (!designChat || typeof designChat.mountStart !== 'function' || st.destroyed) return false;
     newThread({ focus: false });
+    swapDraft(null);                    // a design's start is not New chat: its brief is nobody's draft
     st.designStart = true;
-    setHistoryOpen(false, { persist: false });   // a new design starts with the chats list folded (the person's choice is kept)
     el.designSlot.hidden = false;
     el.designSlot.removeAttribute('data-inline');
     placeDesignSlot(false);
-    try { designChat.mountStart(el.designSlot, { setComposer: (ext) => (st.designStart ? setComposerExt(ext) : null) }); } catch (e) { console.warn('[worca] the design start failed to open', e); }
+    try { designChat.mountStart(el.designSlot, { setComposer: (ext) => (st.designStart ? setComposerExt(ext) : null), all }); } catch (e) { console.warn('[worca] the design start failed to open', e); }
     paintTitle('New design');
     syncView();
     return true;
@@ -2667,6 +2811,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     paintHistory();                                  // crossing 1100px turns the column into an overlay, or back
     relayoutCards();
     applyPin();
+    st.moments?.refresh();
     if (st.popover && st.popover.trigger === el.ctxBtn) anchorCtxPopover(st.popover.panel, el.ctxBtn);
   }
 
@@ -2687,12 +2832,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (e.target && typeof e.target.closest === 'function' && e.target.closest('.term-pane, [data-chat-panel]')) return false;
     // A menu or group picker the Chats column opened closes itself first: one Escape closes one thing.
     if (doc.querySelector('.wfv-menu, .group-picker')) return false;
-    return !!st.popover || historyOverlayOpen();
+    return !!st.popover || historyOverlayOpen() || !!st.moments?.cardOpen();
   }
 
   function onDocKeydown(e) {
     if (!ownsKey(e)) return;
     e.preventDefault();
+    if (st.moments?.dismiss()) return;               // the moment card sits on top: it goes first
     if (st.popover) { closePopover({ focusTrigger: true }); return; }
     setHistoryOpen(false, { persist: false });       // the overlay (below 1100px) closes; focus back on its toggle
     try { historyToggle().focus(); } catch { /* detached */ }
@@ -2804,28 +2950,49 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   let chatsCol = null;
   /** The head's one New chat: a + right after the list toggle (mock 11). It carries [data-ask-new-btn], which the add-ons'
    *  capture-phase listeners read (chat/home-flip.mjs arms the glide, chat/intent.mjs drops the intent). Below 1100px
-   *  the overlay closes first, as after a pick, so the new chat has its room and newThread() can focus its composer. */
-  function newChatPlus() {
+   *  the overlay closes first, as after a pick, so the new chat has its room and newThread() can focus its composer.
+   *  `words` is the visible text; the list's copy reads "New", and the accessible name keeps "New chat ⌥⌘N". */
+  function newChatPlus(words = 'New chat', { list = false } = {}) {
     // Like the Runs page's New run: a small primary button with its icon and its words (the key stays in the tooltip).
+    // The list's New beside Design (st.listDesigns) starts a new design, as the sidebar's Design does.
     const b = iconButton('btn btn-sm btn-primary chat-head-btn chat-new-plus', `New chat ${keyHint(['alt', 'mod', 'N'], isMac(win))}`,
-      svgIcon(ICONS.plus, 14, 2), () => { if (historyOverlayOpen()) setHistoryOpen(false, { persist: false }); newThread(); route(null); });
-    b.append(doc.createTextNode('New chat'));
+      svgIcon(ICONS.plus, 14, 2), () => {
+        if (historyOverlayOpen()) setHistoryOpen(false, { persist: false });
+        if (list && st.listDesigns) { route(null, { design: true }); return; }
+        newThread();
+        route(null);
+      });
+    b.append(doc.createTextNode(words));
     b.setAttribute('data-ask-new-btn', '');
     return b;
   }
   function mountChats() {
     el.page.dataset.chats = 'on';
-    el.listNew = newChatPlus();   // New chat on top of the chats list (the head's own shows only while the list is folded)
+    el.listNew = newChatPlus('New', { list: true });   // New chat at the end of the chats list's head (the head's own shows only while the list is folded)
+    el.listNewName = el.listNew.getAttribute('aria-label');
     el.listNew.classList.add('chat-list-new');
-    chatsCol = mountChatsColumn({ host: el.history, newButton: el.listNew, fetch, storage, win, now, level: () => currentLevel(doc),
-      scopeName: (sc) => chatDep('scopeName', sc) || '', currentId: () => (typeof st.wantThread === 'string' ? st.wantThread : st.threadId),
-      onOpen: (id) => {
-        const overlay = historyOverlayOpen();
-        if (overlay) setHistoryOpen(false, { persist: false });   // the overlay gives the chat its room
-        showThread(id);
-        route(id);
-        if (overlay) focusComposer();                // the picked row is hidden now: focus goes to the chat
+    // The page's How it works button (app.js: chatDeps.howtoButton, one per call) ends the list's head. The chat's own
+    // head carries a second one while the list is folded (a phone, a folded column), as it does New chat: paintHistory.
+    el.listHowto = chatDep('howtoButton', doc) || null;
+    const currentId = () => (typeof st.wantThread === 'string' ? st.wantThread : st.threadId);
+    const openChat = (id) => {
+      const overlay = historyOverlayOpen();
+      if (overlay) setHistoryOpen(false, { persist: false });   // the overlay gives the chat its room
+      showThread(id);
+      route(id);
+      if (overlay) focusComposer();                // the picked row is hidden now: focus goes to the chat
+    };
+    chatsCol = mountChatsColumn({ host: el.history, newButton: el.listNew, howtoButton: el.listHowto, fetch, storage, win, now, level: () => currentLevel(doc),
+      scopeName: (sc) => chatDep('scopeName', sc) || '', currentId,
+      onOpen: openChat,
+      // A run under its chat (View › Runs › Under chats): its Runs list row, and a click opens the chat, then the run beside it.
+      runRows: (refs) => chatDep('chatRunRows', refs) || [],
+      onOpenRun: (ref, chatId) => {
+        if (chatId && chatId !== currentId()) openChat(chatId);
+        else if (historyOverlayOpen()) setHistoryOpen(false, { persist: false });
+        chatDep('openRunPanel', ref);
       },
+      openRun: () => chatDep('openRunRef') || null,   // its row is selected while the panel shows it
       onRename: (r) => { void renameThread(r); }, onDelete: (r) => { void deleteThread({ id: r.id, title: r.title }); },
       onHelp: (opener) => openChatKeys(opener),
       flagOn: (k) => flagOn(k, doc), confirm: (o) => confirm(o), requestRefresh: () => scheduleThreadsRefresh(),
@@ -2834,6 +3001,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       onChatsGone: (ids) => {
         onChatsClosed(ids);
         for (const id of ids) { if (readStoredThread() === id) storeThread(null); st.askedIn.delete(id); st.queues.delete(id); }
+        forgetDrafts(ids);
         if (st.unread && ids.includes(st.unreadThread)) setUnread(false);   // the dot never points at a chat that is gone
         dropRecent(ids);                             // nor does the side column's Recent chats
         if (ids.includes(st.threadId) || ids.includes(st.wantThread)) {
@@ -2878,6 +3046,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.head.appendChild(Object.assign(make('span', 'tool-icons chat-tool-icons'), { role: 'group' }));
     el.head.lastChild.setAttribute('data-tool-icons', '');
     el.head.lastChild.setAttribute('aria-label', 'Tools');
+    // How it works is the last thing on the head's row, after the tools, as it ends the list's head.
+    el.headHowto = chatDep('howtoButton', doc) || null;
+    if (el.headHowto) el.head.appendChild(el.headHowto);
+    paintHistory();
     updateMeters();
     loadHistory();                                // hidden (a boot on another page): stale until Chat shows
   }
@@ -2887,7 +3059,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!title || title === r.title) return;
     const res = await fetch(`/api/ask/threads/${encodeURIComponent(r.id)}`, { method: 'PATCH',
       headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }) }).catch(() => null);
-    if (!res || !res.ok) { notify({ tone: 'err', title: 'Could not rename the chat', detail: res ? (await res.json().catch(() => ({}))).error || '' : '' }, { doc }); return; }
+    if (!res || !res.ok) { notify({ tone: 'err', title: 'Could not rename the chat', detail: res ? (await res.json().catch(() => ({}))).error || '' : '', subject: chatSubject(r.id) }, { doc }); return; }
     if (r.id === st.threadId) paintTitle(title);
     loadHistory();
   }
@@ -2912,6 +3084,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       }
       return;
     }
+    // [ and ]: the previous or next moment of the Chat page's conversation. In a text field the key types.
+    const jump = momentKeyAction({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, inField });
+    if (jump && st.host === 'page' && st.moments?.step(jump === 'next' ? 1 : -1)) { e.preventDefault(); return; }
     if (e.key === '?' && !inField && !e.metaKey && !e.ctrlKey && !e.altKey && !st.popover && !doc.querySelector('.wfv-menu, .keys-modal')) {
       e.preventDefault();
       openChatKeys(t);
@@ -2954,6 +3129,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (el.historyBtn) el.historyBtn.setAttribute('aria-pressed', String(open));
     if (el.sideThread) el.sideThread.setAttribute('aria-expanded', String(open && st.host === 'dock'));
     if (el.scrim) el.scrim.hidden = !(open && overlayMode());
+    // How it works belongs to the Chat page: beside another page (the dock) that page has its own. On the Chat page
+    // it is the list's while the list shows, the head's while it is folded.
+    const docked = st.host === 'dock';
+    if (el.listHowto) el.listHowto.hidden = docked;
+    if (el.headHowto) el.headHowto.hidden = docked || open;
   }
 
   /** Refresh the Chats column. While Chat is hidden it only marks the list stale; the next show fetches it. */
@@ -2995,13 +3175,37 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
   /** The engine the next message will run on: the chat's, else the picked model's. */
   function pickerEngine() { return activeEngine() || engineOfEntry(catalogEntry(st.picker.model)); }
+  /** pickerGroups' options now: an engine whose CLI is not installed here is shown only to the chat already on it. */
+  function groupOpts() { return { active: activeEngine(), notReady: st.catalog && st.catalog.notReady, current: st.picker.model }; }
 
   function updatePickerButton() {
     if (!el.modelBtnLabel) return;
+    const btn = el.modelBtnLabel.parentNode;
+    // No engine in the picker has a model a chat can take, some not being installed here: the button asks for a harness
+    // to be set up, and its menu lists them. No model, effort or mark: none of them would run.
+    if (needsHarness(st.catalog, st.catalog && st.catalog.models, groupOpts())) {
+      el.modelBtnLabel.textContent = SET_UP_HARNESS;
+      el.modelBtnEffort.textContent = '';
+      el.modelBtnEffort.hidden = true;
+      el.modelBtnEngine.textContent = '';
+      el.modelBtnEngine.hidden = true;
+      if (el.modelBtnMark) { el.modelBtnMark.remove(); el.modelBtnMark = null; }
+      if (btn) {
+        delete btn.dataset.engine;
+        btn.dataset.setup = '';
+        const name = `${SET_UP_HARNESS}: no harness on this machine can run a chat yet`;
+        btn.setAttribute('aria-label', name);
+        setTip(btn, name);
+      }
+      if (el.fitBar) el.fitBar();
+      return;
+    }
     const entry = catalogEntry(st.picker.model);
+    // A chat on an engine whose CLI is not installed here keeps its model, flagged: its next turn says why it cannot run.
+    const notReady = engineNotReady(st.catalog, pickerEngine());
     // Same '⚠' marker the run-graph node label uses (ui/public/app.js:998).
-    const flagged = !!entry && (entry.costUnreliable === true
-      || (Array.isArray(entry.secretsMissing) && entry.secretsMissing.length > 0));
+    const flagged = !!notReady || (!!entry && (entry.costUnreliable === true
+      || (Array.isArray(entry.secretsMissing) && entry.secretsMissing.length > 0)));
     el.modelBtnLabel.textContent = (entry ? entry.label : st.picker.model) + (flagged ? ' ⚠' : '');
     // A model that takes no reasoning effort shows none (the bridge leaves it out).
     el.modelBtnEffort.textContent = entry && entry.noEffort ? '' : st.picker.effort;
@@ -3010,7 +3214,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // engine word (R2, L1); an engine with no mark, or whose mark file failed to load, keeps today's word, shown
     // whenever the catalog offers more than one engine (the extension's button says the same).
     const eng = pickerEngine();
-    const btn = el.modelBtnLabel.parentNode;
     const hasMark = Object.hasOwn(HARNESS_MARKS, eng) && !st.markFailed.has(eng);
     if (el.modelBtnMark && (!hasMark || el.modelBtnMarkEngine !== eng)) { el.modelBtnMark.remove(); el.modelBtnMark = null; }
     if (hasMark && !el.modelBtnMark && btn) {
@@ -3025,7 +3228,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       el.modelBtnMark = mark;
       el.modelBtnMarkEngine = eng;
     }
-    const engName = hasMark ? '' : pickerEngineName(st.catalog ? st.catalog.models : [], eng);
+    const engName = hasMark ? '' : pickerEngineName(st.catalog ? st.catalog.models : [], eng, groupOpts());
     el.modelBtnEngine.textContent = engName;
     el.modelBtnEngine.hidden = !engName;
     // One accessible name, which is also the tip. It names the connection too: the same model can come from the
@@ -3034,7 +3237,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const via = entry && connectionOf(entry).kind === 'provider' ? ` · ${connectionLabel(entry)}` : '';
     if (btn) {
       btn.dataset.engine = eng;
-      const name = `${pickerEngineLabel(eng)} · ${el.modelBtnLabel.textContent}${effort}${via}`;
+      delete btn.dataset.setup;
+      const name = `${pickerEngineLabel(eng)} · ${el.modelBtnLabel.textContent}${effort}${via}${notReady ? ` · ${notReady}` : ''}`;
       btn.setAttribute('aria-label', name);
       setTip(btn, name);
     }
@@ -3066,7 +3270,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // A thread's pick claims both slots.
     // D12/D17: a new chat starts on the user's Ask engine; a stored pick of the OTHER engine does not override it.
     const askEngine = st.catalog && ASK_CHAT_ENGINES.includes(st.catalog.askEngine) ? st.catalog.askEngine : 'claude';
-    const storeFits = st.pickerFromStore && (st.pickerExplicit || !catalogEntry(st.picker.model) || engineOfEntry(catalogEntry(st.picker.model)) === askEngine);
+    // A stored pick on an engine whose CLI is not installed here does not fit either: the catalog leaves that engine out.
+    const storeFits = st.pickerFromStore && (st.pickerExplicit || !catalogEntry(st.picker.model) || engineOfEntry(catalogEntry(st.picker.model)) === askEngine)
+      && !engineNotReady(st.catalog, engineOfEntry(catalogEntry(st.picker.model)));
     if (st.pickerFromStore && !storeFits && !st.pickerFromThread) {
       // The stored pick is the other engine's: this chat claims neither its model nor its effort (the Ask slot's pair
       // applies), and nothing short of an explicit model choice writes over it (storeModel).
@@ -3082,7 +3288,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!wantedEntry && list.length) st.pickerExplicit = false;   // the picked model left the catalog: the fallback below is not a user pick
     // Unknown stored/default id -> the backend default -> the first model we do
     // have that is not a hidden built-in (#422; a hidden id is still a valid pick).
-    const entry = wantedEntry || catalogEntry(fallback.model) || list.find((m) => m && !m.hidden && !m.needsSignIn) || list[0] || null;
+    const entry = wantedEntry || catalogEntry(fallback.model) || list.find((m) => m && !m.hidden && !m.needsSignIn && !engineNotReady(st.catalog, engineOfEntry(m))) || list[0] || null;
     if (!entry) { updatePickerButton(); return; }  // empty catalog: keep what we have
     const effort = wantedEntry ? wanted.effort : fallback.effort;
     const next = { model: entry.id, effort: coerceEffort(entry, effort) };
@@ -3243,7 +3449,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!id || st.switching) return;
     // Never mid-reply: the server refuses it too (TURN_IN_FLIGHT). A row can be enabled still when the menu opened
     // before the reply began, so say why nothing happens.
-    const busyNote = () => notify({ tone: 'err', title: `Could not switch this chat to ${engineLabel(engine)}`, detail: 'A reply is running. Switch engines when it finishes.', key: `ask-engine-${id}` }, { doc });
+    const busyNote = () => notify({ tone: 'err', title: `Could not switch this chat to ${engineLabel(engine)}`, detail: 'A reply is running. Switch engines when it finishes.', key: `ask-engine-${id}`, subject: chatSubject(id) }, { doc });
     if (turnBusy()) { busyNote(); return; }
     st.switching = true;
     try {
@@ -3265,7 +3471,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const action = again ? { label: 'Review again', run: () => { void switchEngine(m, engine); } }
         : e && e.docsUrl ? { label: e.setupLabel || 'Set up', run: () => { try { win.open(e.docsUrl, '_blank', 'noopener'); } catch { /* blocked */ } } }
           : null;
-      notify({ tone: 'err', title: `Could not switch this chat to ${engineLabel(engine)}`, detail: (e && e.message) || 'network error', action, key: `ask-engine-${id}` }, { doc });
+      notify({ tone: 'err', title: `Could not switch this chat to ${engineLabel(engine)}`, detail: (e && e.message) || 'network error', action, key: `ask-engine-${id}`, subject: chatSubject(id) }, { doc });
       focusComposer();
     } finally {
       st.switching = false;
@@ -3292,6 +3498,16 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (title) t.title = title;
       return t;
     };
+    // The harness mark the model button leads with, before an engine's name in the menu (its heading, its row in
+    // another engine's list, its More harnesses row). An engine with no mark, or whose mark file failed to load, keeps
+    // its name alone: never a broken image box.
+    const withMark = (node, engine) => {
+      if (!Object.hasOwn(HARNESS_MARKS, engine) || st.markFailed.has(engine)) return node;
+      const mark = markTile(doc, { kind: 'harness', key: engine, size: 'sm' });
+      mark.querySelector('img').addEventListener('error', () => { st.markFailed.add(engine); mark.remove(); });
+      node.prepend(mark);
+      return node;
+    };
     const modelItem = (m, engine) => {
       const active = activeEngine();
       const moves = !!active && !!engine && engine !== active;   // #943: this row moves the chat to another engine
@@ -3316,6 +3532,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (m.needsSignIn) {
         item.appendChild(tag('needs sign-in', 'is-err', m.signInMessage || 'The provider behind this model is not usable yet. See Models › Providers.'));
       }
+      const notReady = engineNotReady(st.catalog, engine || engineOfEntry(m));
+      if (notReady) item.appendChild(tag('not installed', 'is-warn', notReady));   // amber: a warning, as ⚠cost
       if (moves && (readEnginePicks(storage)[engine] || {}).model === m.id) item.appendChild(tag('last used', null, 'The model you last used on this engine.'));
       // Credential broker: whether the signed-in person has the key this model spends from.
       const cb = credentialBadge(m.id);
@@ -3339,7 +3557,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const lead = active && g.engine !== active ? engineLead(g.models, readEnginePicks(storage)[g.engine], ((st.catalog && st.catalog.defaults) || {})[g.engine]) : null;
       return splitCatalog(lead ? [lead, ...g.models.filter((x) => x !== lead)] : g.models);
     };
-    const sectionsNow = () => pickerGroups(st.catalog ? st.catalog.models : [], { active: activeEngine() });
+    const sectionsNow = () => pickerGroups(st.catalog ? st.catalog.models : [], groupOpts());
     // The engine the main pane lists: the chat's, else the picked model's, else the first with models.
     const shownEngine = () => {
       const sections = sectionsNow();
@@ -3353,9 +3571,56 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       moreRow.appendChild(make('span', 'ask-pop-row-chev', '›'));
       return moreRow;
     };
+    // A harness not installed here opens its setup dialog (Connect <engine>: how to install it and sign it in, and Check
+    // again), the same for every engine; a host with no dialog (the extension, a bare panel) opens its setup docs in a new
+    // tab; with neither, a disabled row with the reason. The reason is the row's tip, and a quiet "not installed" sits
+    // where a row's value goes. `lead`: the row that leads that engine's own section (only a chat already on it has one),
+    // not dimmed, its "not installed" amber as the chat's own model row.
+    const setupRow = (h, { lead = false } = {}) => {
+      const dialog = typeof openEngineSetup === 'function';
+      const open = dialog ? () => { closePopover(); openEngineSetup(h.engine); }
+        : h.docsUrl ? () => { closePopover(); try { win.open(h.docsUrl, '_blank', 'noopener'); } catch { /* blocked */ } } : null;
+      const row = menuItem(lead ? 'ask-harness-row ask-setup-lead' : 'ask-harness-row is-missing', open);
+      row.setAttribute('data-ask-harness', h.engine);
+      row.setAttribute(lead ? 'data-ask-setup-lead' : 'data-ask-harness-missing', '');
+      if (!open) row.disabled = true;
+      row.title = !open ? h.reason : `${h.reason} ${dialog ? `Opens Connect ${pickerEngineLabel(h.engine)}.` : 'Opens its setup docs.'}`;
+      row.appendChild(make('span', null, lead ? `Set up ${pickerEngineLabel(h.engine)}` : h.label));
+      if (!lead) withMark(row, h.engine);
+      row.appendChild(make('span', 'ask-pop-row-value', 'not installed'));
+      if (open) row.appendChild(make('span', 'ask-pop-row-chev', dialog ? '›' : '↗'));   // › a dialog here, ↗ a new tab
+      return row;
+    };
+    const leadWithSetup = (g) => {
+      const h = g.notReady ? notInstalledHarnesses(st.catalog).find((x) => x.engine === g.engine) : null;
+      if (!h) return;
+      panel.appendChild(setupRow(h, { lead: true }));
+      panel.appendChild(make('div', 'ask-pop-divider'));
+    };
     // The chat engines with no model yet sit behind one row, so the menu grows by one line however many there are.
-    // Without a host that can open Add model (the extension, a bare panel) there is nowhere to lead, so no row.
-    const harnessesNow = () => (typeof openAddModel === 'function' ? moreHarnesses(st.catalog ? st.catalog.models : []) : []);
+    // Without a host that can open Add model (the extension, a bare panel) there is nowhere to lead, so no row. An engine
+    // not installed here is not one (catalog.notReady): those are listed below them, each opening its setup, so a
+    // machine with no other engine installed still has a way on. One a chat is already on has its own section instead.
+    const harnessesNow = () => (typeof openAddModel === 'function' ? moreHarnesses(st.catalog ? st.catalog.models : [], st.catalog && st.catalog.notReady) : []);
+    const missingNow = () => notInstalledHarnesses(st.catalog, sectionsNow().map((g) => g.engine));
+    const anyHarnessNow = () => harnessesNow().length > 0 || missingNow().length > 0;
+    // Each installed engine with no model yet leaves the chat for Models › Add model with that harness picked; below them,
+    // the ones not installed here.
+    const appendHarnessRows = () => {
+      const installed = harnessesNow();
+      for (const h of installed) {
+        const row = menuItem('ask-harness-row', () => { closePopover(); openAddModel(h.engine); });
+        row.setAttribute('data-ask-harness', h.engine);
+        row.title = `Set up ${h.label} in Models`;
+        row.appendChild(make('span', null, h.label));
+        withMark(row, h.engine);
+        row.appendChild(make('span', 'ask-pop-row-chev', '›'));
+        panel.appendChild(row);
+      }
+      const missing = missingNow();
+      if (installed.length && missing.length) panel.appendChild(make('div', 'ask-pop-divider'));
+      for (const h of missing) panel.appendChild(setupRow(h));
+    };
     let shownPane = 'main';
     let effortPaneKey = '';   // the model + effort list the effort pane was painted from
     const effortKeyNow = () => { const e = catalogEntry(st.picker.model); return `${st.picker.model}:${e && Array.isArray(e.efforts) ? e.efforts.join() : ''}`; };
@@ -3383,14 +3648,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         back.appendChild(make('span', null, '‹ More harnesses'));
         panel.appendChild(back);
         panel.appendChild(make('div', 'ask-pop-divider'));
-        for (const h of harnessesNow()) {
-          const row = menuItem('ask-harness-row', () => { closePopover(); openAddModel(h.engine); });
-          row.setAttribute('data-ask-harness', h.engine);
-          row.title = `Set up ${h.label} in Models`;
-          row.appendChild(make('span', null, h.label));
-          row.appendChild(make('span', 'ask-pop-row-chev', '›'));
-          panel.appendChild(row);
-        }
+        appendHarnessRows();
       } else if (pane.startsWith('more:') || pane.startsWith('engine:')) {
         // 'engine:<name>': another engine's main list, led by the model last used there (else its default), so a pick
         // moves the chat after a confirm; 'more:<name>': that engine's more models, back to the list it came from.
@@ -3404,6 +3662,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         panel.appendChild(back);
         panel.appendChild(make('div', 'ask-pop-divider'));
         if (g) {
+          if (!more) leadWithSetup(g);
           const split = sectionSplit(g, activeEngine());
           appendByConnection(more ? split.rest : split.primary, g.engine);
           if (!more && split.rest.length) {
@@ -3411,6 +3670,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
             panel.appendChild(moreModelsRow(engine));
           }
         }
+      } else if (needsHarness(st.catalog, st.catalog && st.catalog.models, groupOpts())) {
+        // No engine has a model a chat can take (the model button says "Set up a harness"): the harnesses to set up are
+        // the whole menu.
+        appendHarnessRows();
+        if (!panel.childElementCount) panel.appendChild(make('div', 'ask-pop-empty', 'No harness on this machine can run a chat yet.'));
       } else {
         // D12 / #943: the shown engine's models under its name (the chat's own is marked); every other engine is one
         // row that opens its own list, so the menu stays short however many engines have models.
@@ -3418,22 +3682,32 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         const shown = shownEngine();
         const g = sections.find((x) => x.engine === shown);
         let hasMore = false;
+        // A new chat whose engine has no model (catalog.default null: Claude Code signed out, the Everyday role empty):
+        // the line naming the role to set leads the menu. A chat with a reply keeps its own model.
+        const refused = activeEngine() ? null : engineRefusalText(st.catalog, shown || pickerEngine());
+        if (refused) {
+          const line = make('div', 'ask-pop-empty', refused);
+          line.setAttribute('data-ask-refusal', '');
+          panel.appendChild(line);
+        }
         if (g) {
-          if (sections.length > 1) panel.appendChild(make('div', 'ask-pop-group', g.label));
+          if (sections.length > 1) panel.appendChild(withMark(make('div', 'ask-pop-group', g.label), g.engine));
+          leadWithSetup(g);
           const split = sectionSplit(g, activeEngine());
           appendByConnection(split.primary, g.engine);
           hasMore = split.rest.length > 0;
         }
         const others = sections.filter((x) => x !== g);
-        if (others.length || harnessesNow().length) panel.appendChild(make('div', 'ask-pop-divider'));
+        if (others.length || anyHarnessNow()) panel.appendChild(make('div', 'ask-pop-divider'));
         for (const o of others) {
           const engineRow = menuItem('ask-engine-row', () => renderPane(`engine:${o.engine}`));
           engineRow.setAttribute('data-ask-engine-group', o.engine);
           engineRow.appendChild(make('span', null, o.label));
+          withMark(engineRow, o.engine);
           engineRow.appendChild(make('span', 'ask-pop-row-chev', '›'));
           panel.appendChild(engineRow);
         }
-        if (harnessesNow().length) {
+        if (anyHarnessNow()) {
           const harnessRow = menuItem('ask-more-harnesses', () => renderPane('harnesses'));
           harnessRow.setAttribute('data-ask-more-harnesses', '');
           harnessRow.appendChild(make('span', null, 'More harnesses'));
@@ -4106,7 +4380,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
   /** DELETE `url`; a refusal or a network failure raises an error toast in this panel's own
    *  document (#555). Returns true only when the server accepted it. */
-  async function deleteOrReport(url, title, key) {
+  async function deleteOrReport(url, title, key, subject = null) {
     let detail = '';
     try {
       const res = await fetch(url, { method: 'DELETE' });
@@ -4116,7 +4390,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     } catch (e) {
       detail = (e && e.message) || 'network error';
     }
-    notify({ tone: 'err', title, detail, key }, { doc });
+    notify({ tone: 'err', title, detail, key, subject }, { doc });
     return false;
   }
 
@@ -4128,7 +4402,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       danger: true,
     });
     if (!ok) return;
-    await deleteOrReport(`/api/ask/threads/${st.threadId}/worktrees/${w.worktreeId}`, 'Could not remove the worktree', `ask-wt-del-${w.worktreeId}`);
+    await deleteOrReport(`/api/ask/threads/${st.threadId}/worktrees/${w.worktreeId}`, 'Could not remove the worktree', `ask-wt-del-${w.worktreeId}`, chatSubject(st.threadId));
     await refreshWorktrees();   // the refetch shows the truth either way
   }
 
@@ -4205,6 +4479,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     loadGen += 1;                       // a load still in flight must not resurrect the old thread
     st.threadId = null;
     st.wantThread = null;               // home: a new chat
+    swapDraft(NEW_CHAT);
     st.model = null;
     syncDesign(null);
     st.hist = { idx: -1, draft: '' };
@@ -4249,13 +4524,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       danger: true,
     });
     if (!ok) { back(); return; }
-    if (!(await deleteOrReport(`/api/ask/threads/${t.id}`, 'Could not delete the chat', `ask-thread-del-${t.id}`))) { back(); return; }
+    if (!(await deleteOrReport(`/api/ask/threads/${t.id}`, 'Could not delete the chat', `ask-thread-del-${t.id}`, chatSubject(t.id)))) { back(); return; }
     if (readStoredThread() === t.id) storeThread(null);
     st.askedIn.delete(t.id);                         // a stopped turn's late reply never lights the Chat row for it
     if (st.unread && st.unreadThread === t.id) setUnread(false);   // the dot never points at a chat that is gone (as ask-history-cleared)
     dropRecent([t.id]);                              // nor does the side column's Recent chats
     onChatsClosed([t.id]);
     st.queues.delete(t.id);                          // its queued messages go with it (newThread below repaints)
+    forgetDrafts([t.id]);                            // …and its draft
     loadHistory();                                   // the column drops the row
     // The chat shown — or the one still loading (its GET may answer after the delete) — goes home; an overlay closes,
     // as after a pick, so the new chat has its room.
@@ -4299,6 +4575,15 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const a = make('a', 'ask-notice-link', b.hrefLabel || 'open');
       if (isEngineSetupNotice(b)) { a.target = '_blank'; a.rel = 'noopener'; }   // §4.6: the engine's setup docs
       a.setAttribute('href', b.href);
+      n.appendChild(a);
+    }
+    if (b.claudeSetup && typeof openEngineSetup === 'function') {
+      // Claude Code is not on this machine: Connect Claude Code says where to get it and checks again.
+      n.appendChild(doc.createTextNode(' '));
+      const a = make('a', 'ask-notice-link', 'Set up…');
+      a.href = '#';
+      a.setAttribute('data-ask-claude-setup', '');
+      a.addEventListener('click', (e) => { e.preventDefault(); openEngineSetup('claude'); });
       n.appendChild(a);
     }
     if (b.mcp) {
@@ -4395,23 +4680,37 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (value != null && [...select.options].some((o) => o.value === value)) select.value = value;
   }
 
-  /** Returns the fill promise so a caller can re-read the select once the list lands. */
-  function loadBranchesInto(select, projectDir, want) {
-    fillSelect(select, [{ value: '', label: 'current branch (auto)' }], '');
-    if (!projectDir) return Promise.resolve();
+  /** Fill a Source branch select: "Loading branches…" until the list lands, then the first option `firstLabel(current)`
+   *  (it may wait for the card's gate read, so both land in ONE paint) and the branches. Resolves to
+   *  { status: 'ok' | 'empty' | 'failed', current }, or null when a newer fill of the same select took over. */
+  function loadBranchesInto(select, projectDir, want, firstLabel = (current) => currentBranchLabel(current)) {
+    const mine = (select.__branchFill = (select.__branchFill || 0) + 1);
+    fillSelect(select, [{ value: '', label: SOURCE_BRANCH_TEXT.loading }], '');
     return Promise.resolve()
-      .then(() => fetch(`/api/branches?projectDir=${encodeURIComponent(projectDir)}`))
-      .then((r) => (r && r.ok ? r.json() : null))
+      .then(() => (projectDir ? fetch(`/api/branches?projectDir=${encodeURIComponent(projectDir)}`) : null))
+      .then((r) => (!projectDir ? { branches: [] } : r && r.ok ? r.json() : null))
       .catch(() => null)
-      .then((body) => {
+      .then(async (body) => {
         const branches = Array.isArray(body) ? body : (body && Array.isArray(body.branches)) ? body.branches : [];
-        const opts = [{ value: '', label: 'current branch (auto)' }, ...branches.map((b) => ({ value: b, label: b }))];
+        const current = body && typeof body.current === 'string' && body.current ? body.current : null;
+        const status = !body ? 'failed' : branches.length ? 'ok' : 'empty';
+        const label = await firstLabel(current);
+        if (mine !== select.__branchFill) return null;
+        const opts = [{ value: '', label }, ...branches.map((b) => ({ value: b, label: b }))];
         if (want && !opts.some((o) => o.value === want)) opts.push({ value: want, label: want });
         fillSelect(select, opts, want || '');
+        return { status, current };
       });
   }
 
-  function wsBasename(p) { return String(p || '').replace(/\/+$/, '').split('/').pop() || String(p || ''); }
+  // Both separators: a Windows workspace sends c:\…\name paths.
+  function wsBasename(p) { return String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || String(p || ''); }
+  // The line under the Workspace select: the first few member names, the rest as a count; every name in the tooltip.
+  const WS_MEMBERS_SHOWN = 3;
+  function wsMembersLine(names) {
+    const rest = names.length - WS_MEMBERS_SHOWN;
+    return rest > 0 ? `${names.slice(0, WS_MEMBERS_SHOWN).join(', ')} and ${rest} more` : names.join(', ');
+  }
 
   // ---- Run proposal card v2 (spec 2026-09-06-ask-run-card-v2 §7.3) --------------------------------------------------
   const RP_ACC = new Set(['violet', 'blue', 'green', 'peach', 'red', 'amber']);
@@ -4471,7 +4770,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const config = (cfg.config && typeof cfg.config === 'object') ? cfg.config : { steps: {}, customModels: [] };
     const runConfig = (config.workflows && config.workflows[workflowId]) || { nodes: {}, feedbacks: {} };
     const allModels = Array.isArray(cfg.models) ? cfg.models : [];
-    const models = allModels.filter((m) => m && runsOn(m, engine));
     // `models` + `engine`: the rows are built exactly as New pipeline builds them (app.js buildNodeConfigRows) — a pick
     // of the other engine shows as inherit (D10: it is skipped at run time) and rides the row as `enginePair`, so a
     // save that leaves it untouched re-sends it (pruneNodeSelection) instead of erasing it. `slotDefaults`: the
@@ -4483,24 +4781,43 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // them as its defaults ("Save as project defaults", saveLaneEdits). `explicit`: a workspace card's rows are the
     // built-in defaults, not the run's baseline (laneOverlay names its picks outright). `proposal` / `proposed` /
     // `warnings`: Ask Worca's per-agent picks (card.nodes) once applyProposal lays them in as the lane's baseline.
+    // The saved run.execEnv default, raw: the card names what it gives THIS run (cardExecEnvDefault).
+    const savedExecEnv = defaults && defaults.execEnv && typeof defaults.execEnv.value === 'string' ? defaults.execEnv.value : 'local';
     // `reviewRoleRows`: a role-review node's declared roles (node-tunables buildRoleRows); their edits live apart from
     // the node rows' in `reviewRoleEdits[nodeId][roleKey]` (`row.role` already names Default's legacy step role).
     return { wf, registry, runConfig, rows, edits: {}, reviewRoleRows: buildRoleRows(wf, rows, runConfig), reviewRoleEdits: {},
-      editable: true, explicit: !projectDir, engine, defaultEngine, allModels, proposal: {}, proposed: {}, warnings: [],
+      editable: true, explicit: !projectDir, engine, defaultEngine, savedExecEnv, allModels, proposal: {}, proposed: {}, warnings: [],
       prDefault: defaults && defaults.pr && defaults.pr.scope === 'project' ? defaults.pr : null,
-      models, efforts: engine === 'claude' ? (Array.isArray(cfg.efforts) ? cfg.efforts : []) : [...(ENGINE_EFFORTS[engine] || [])],
+      // A row's harness decides its models and efforts (the picker lists every harness), so the lane keeps the whole
+      // catalog (`allModels`) and Claude Code's efforts as /api/config gives them; other harnesses' come from HARNESS_EFFORTS.
+      claudeEfforts: Array.isArray(cfg.efforts) ? cfg.efforts : [],
       subagentModels: Array.isArray(cfg.subagentModels) ? cfg.subagentModels : [] };
   }
   const laneEffective = (lane, row) => ({ ...row, ...(lane.edits[row.nodeId] || {}) });
+  /** The harness a row runs on: its pick's own (`engine`, a pinned pick), else the run's default harness. */
+  const rowHarness = (lane, row) => laneEffective(lane, row).engine || lane.engine;
+  /** The pills a harness shows: Claude Code's from /api/config (as before), every other harness's own list. */
+  const harnessEfforts = (lane, h) => (h === 'claude' ? (lane.claudeEfforts.length ? lane.claudeEfforts : [...HARNESS_EFFORTS.claude]) : [...(HARNESS_EFFORTS[h] || [])]);
+  const modelEntry = (lane, id) => (id ? lane.allModels.find((m) => m && m.id === id) || null : null);
+  /** Where the card's run executes with "Default" picked: the saved run.execEnv, except a saved remote default on a run
+   *  no remote backend takes (an engine no sandbox runs, a workspace run), which the server runs locally (resolveRunExecEnv). */
+  function cardExecEnvDefault(lane, local) {
+    const saved = lane && execEnvKnown(lane.savedExecEnv) ? lane.savedExecEnv : 'local';
+    if (saved === 'local') return 'local';
+    return remoteRefusesDefault({ engine: local.engine() || lane.defaultEngine, workspace: local.target === 'workspace',
+      workMode: local.target === 'none' ? 'none' : 'git' }) ? 'local' : saved;
+  }
   const laneCaps = (row) => ({ asksQuestions: row.askQuestions !== null, questionsLocked: row.questionsLocked });
   const laneReviewRoleEdit = (lane, rr) => (lane.reviewRoleEdits[rr.nodeId] || {})[rr.roleKey] || null;
   const laneReviewRoleEffective = (lane, rr) => ({ ...rr, ...(laneReviewRoleEdit(lane, rr) || {}) });
-  const laneReviewRoleChanged = (lane, rr) => { const c = laneReviewRoleEffective(lane, rr); return (c.model || '') !== (rr.def.model || '') || (c.effort || '') !== (rr.def.effort || ''); };
+  const laneReviewRoleChanged = (lane, rr) => { const c = laneReviewRoleEffective(lane, rr); return (c.model || '') !== (rr.def.model || '') || (c.effort || '') !== (rr.def.effort || '') || (c.engine || '') !== (rr.def.engine || ''); };
+  /** A role row's harness: its own pick's, else its node row's. */
+  const roleHarness = (lane, rr) => { const node = lane.rows.find((r) => r.nodeId === rr.nodeId); return laneReviewRoleEffective(lane, rr).engine || (node ? rowHarness(lane, node) : lane.engine); };
   const laneReviewRoleEdited = (lane) => (lane.reviewRoleRows || []).filter((rr) => laneReviewRoleEdit(lane, rr));
   const laneEditedRows = (lane) => lane.rows.filter((r) => lane.edits[r.nodeId] || laneReviewRoleEdited(lane).some((rr) => rr.nodeId === r.nodeId));
   const laneOverrideCount = (lane) => lane.rows.filter((r) => modifiedFieldsOf(laneEffective(lane, r), r.def, laneCaps(r)).length).length
     + (lane.reviewRoleRows || []).filter((rr) => laneReviewRoleChanged(lane, rr)).length;
-  const modelLabel = (lane, id) => { const m = lane.models.find((x) => x.id === id); return m ? (m.label || m.id).replace(' (1M)', '') : id; };
+  const modelLabel = (lane, id) => { const m = modelEntry(lane, id); return m ? (m.label || m.id).replace(' (1M)', '') : id; };
   function laneSummary(lane) {
     const counts = new Map();
     let fan = 0;
@@ -4515,25 +4832,28 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
   function laneSet(lane, row, patch) {
     const next = { ...(lane.edits[row.nodeId] || {}), ...patch };
-    for (const k of Object.keys(next)) if (next[k] === row[k]) delete next[k];   // back to the proposal = no edit
+    // Back to the proposal = no edit. Rows carry `engine` only when set, so an absent key and '' are equal.
+    for (const k of Object.keys(next)) if ((next[k] ?? '') === (row[k] ?? '')) delete next[k];
     if (Object.keys(next).length) lane.edits[row.nodeId] = next; else delete lane.edits[row.nodeId];
   }
   /** laneSet for a review-role row: the same "back to the row = no edit" rule, keyed by node and role. */
   function laneReviewRoleSet(lane, rr, patch) {
     const byRole = { ...(lane.reviewRoleEdits[rr.nodeId] || {}) };
     const next = { ...(byRole[rr.roleKey] || {}), ...patch };
-    for (const k of Object.keys(next)) if (next[k] === rr[k]) delete next[k];
+    for (const k of Object.keys(next)) if ((next[k] ?? '') === (rr[k] ?? '')) delete next[k];
     if (Object.keys(next).length) byRole[rr.roleKey] = next; else delete byRole[rr.roleKey];
     if (Object.keys(byRole).length) lane.reviewRoleEdits[rr.nodeId] = byRole; else delete lane.reviewRoleEdits[rr.nodeId];
   }
-  /** What a review-role row runs as a pick `{ model?, effort? }`, or null for "the node's setting". "Node's model" over
-   *  a template or project pick names the node's own model, since a pick cannot be cleared by naming nothing. */
+  /** What a review-role row runs as a pick `{ model?, effort?, engine? }`, or null for "the node's setting". "Node's model"
+   *  over a template or project pick names the node's own model (and its harness), since a pick cannot be cleared by
+   *  naming nothing. */
   function laneReviewRolePick(lane, rr) {
     const c = laneReviewRoleEffective(lane, rr);
     const node = lane.rows.find((r) => r.nodeId === rr.nodeId);
     const n = node ? laneEffective(lane, node) : {};
-    const pair = c.model ? { model: c.model, effort: c.effort } : (rr.def.model && n.model ? { model: n.model, effort: c.effort || n.effort } : { effort: c.effort });
-    const out = { ...(pair.model ? { model: pair.model } : {}), ...(pair.effort ? { effort: pair.effort } : {}) };
+    const pair = c.model ? { model: c.model, effort: c.effort, engine: c.engine }
+      : (rr.def.model && n.model ? { model: n.model, effort: c.effort || n.effort, engine: n.engine } : { effort: c.effort });
+    const out = { ...(pair.model ? { model: pair.model } : {}), ...(pair.effort ? { effort: pair.effort } : {}), ...(pair.model && pair.engine ? { engine: pair.engine } : {}) };
     return Object.keys(out).length ? out : null;
   }
   // Ask Worca's per-agent picks (card.nodes) are the lane's BASELINE edits: "changed" means the user moved a row off
@@ -4551,14 +4871,16 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!Object.hasOwn(lane.proposed, row.nodeId) || laneDropped(lane, row)) return null;
     const p = lane.proposed[row.nodeId];
     const c = laneEffective(lane, row);
-    return (c.model || '') === p.model && (c.effort || '') === p.effort ? p : null;
+    // Chat's picks are soft: a row pinned to a harness is no longer its pick.
+    return (c.model || '') === p.model && (c.effort || '') === p.effort && (c.engine || '') === '' ? p : null;
   };
   const laneProposedCount = (lane) => lane.rows.filter((r) => proposedPick(lane, r)).length;
   /** The project's own setting for a row, as the lane shows it: "Opus 5.5 · high", "inherit". */
   const projectPick = (lane, row) => `${row.model ? modelLabel(lane, row.model) : 'inherit'}${row.model && row.effort ? ` · ${row.effort}` : ''}`;
   /** Lay Ask Worca's picks in as the lane's baseline: each healed to the run's engine first (healForEngine — another
    *  engine's model is dropped and the row keeps the project's setting) and dropped when this catalog lacks it; a row
-   *  Settings › Memory pins keeps its pin. `lane.proposal` is what "Reset to proposal" restores. */
+   *  Settings › Memory pins keeps its pin. A pick is soft (`engine: ''`): laid over a project pick pinned to a harness,
+   *  it runs on the run's. `lane.proposal` is what "Reset to proposal" restores. */
   function applyProposal(lane, nodes) {
     lane.edits = {};
     lane.proposed = {};
@@ -4571,9 +4893,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const healed = healForEngine({ def: { model: row.model, effort: row.effort }, override: { model: p.model, effort }, model: p.model, effort },
         { models: lane.allModels, engine: lane.engine });
       if (healed.enginePair) continue;                       // a model this run's engine cannot run
-      const hit = lane.models.find((m) => typeof m.id === 'string' && m.id.toLowerCase() === p.model.toLowerCase());
+      const hit = lane.allModels.find((m) => m && typeof m.id === 'string' && runsOn(m, lane.engine) && m.id.toLowerCase() === p.model.toLowerCase());
       if (!hit) continue;                                    // left the catalog since the proposal
-      const patch = { model: hit.id, effort: (hit.efforts || []).includes(effort) ? effort : '' };
+      const patch = { model: hit.id, effort: (hit.efforts || []).includes(effort) ? effort : '', engine: '' };
       if (lane.engine === 'claude' && typeof p.subagentModel === 'string' && lane.subagentModels.includes(p.subagentModel)) patch.subagentModel = p.subagentModel;
       laneSet(lane, row, patch);
       lane.proposed[row.nodeId] = { model: patch.model, effort: patch.effort, reason: typeof p.reason === 'string' ? p.reason : '', facts: typeof p.facts === 'string' ? p.facts : '' };
@@ -4598,8 +4920,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const named = !!lane.explicit && ((!!pp && (c.model || '') === pp.model) || (!!ed && ('model' in ed || 'effort' in ed)));
       if (!ed && !named) continue;
       const e = {};
-      if (named || (c.model || '') !== (row.model || '') || (c.effort || '') !== (row.effort || '')) {
-        const pair = c.model ? { model: c.model, effort: c.effort || '' } : (row.def.model ? { model: row.def.model, effort: row.def.effort || '' } : null);
+      if (named || (c.model || '') !== (row.model || '') || (c.effort || '') !== (row.effort || '') || (c.engine || '') !== (row.engine || '')) {
+        // The pair carries the harness its pick names (the edit's, or the workflow default's for an inherit).
+        const pair = c.model ? { model: c.model, effort: c.effort || '', ...(c.engine ? { engine: c.engine } : {}) }
+          : (row.def.model ? { model: row.def.model, effort: row.def.effort || '', ...(row.def.engine ? { engine: row.def.engine } : {}) } : null);
         if (!pair && !lane.explicit) return { error: `${row.label}: "inherit" over this project's own model only works as a project default. Turn on "Save as project defaults", or pick a model` };
         if (pair) Object.assign(e, pair);
       }
@@ -4671,6 +4995,36 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     return null;
   }
   const lanePending = (local) => !!(local.lane && local.lane.editable && laneEditedRows(local.lane).length);
+  /** The edits of every row and role whose effective pick (laneEffective / laneReviewRoleEffective) names a harness, each
+   *  as { ...edit, engine: <that harness> } (an edit equal to its row's engine holds no `engine` key of its own), as
+   *  { nodes: { [nodeId]: edit }, roles: { [nodeId]: { [roleKey]: edit } } }, or null with no lane. */
+  function pinnedEdits(lane) {
+    if (!lane) return null;
+    const nodes = {};
+    const roles = {};
+    for (const row of lane.rows) {
+      const c = laneEffective(lane, row);
+      if (c.engine) nodes[row.nodeId] = { ...(lane.edits[row.nodeId] || {}), engine: c.engine };
+    }
+    for (const rr of lane.reviewRoleRows || []) {
+      const c = laneReviewRoleEffective(lane, rr);
+      if (c.engine) roles[rr.nodeId] = { ...(roles[rr.nodeId] || {}), [rr.roleKey]: { ...(laneReviewRoleEdit(lane, rr) || {}), engine: c.engine } };
+    }
+    return { nodes, roles };
+  }
+  /** Lays `kept` back over a reloaded lane, through laneSet / laneReviewRoleSet, for rows still in it. */
+  function layPinned(lane, kept) {
+    for (const [nodeId, edit] of Object.entries((kept && kept.nodes) || {})) {
+      const row = lane.rows.find((r) => r.nodeId === nodeId);
+      if (row) laneSet(lane, row, edit);
+    }
+    for (const [nodeId, byRole] of Object.entries((kept && kept.roles) || {})) {
+      for (const [roleKey, edit] of Object.entries(byRole || {})) {
+        const rr = (lane.reviewRoleRows || []).find((r) => r.nodeId === nodeId && r.roleKey === roleKey);
+        if (rr) laneReviewRoleSet(lane, rr, edit);
+      }
+    }
+  }
   // D3: as much as one message may carry; /api/run's JSON window (ui/server.mjs) is sized for it at base64's 4/3
   const RP_EXTRAS_MAX_BYTES = ATTACH_MAX_MESSAGE_BYTES;
   /** The pills as /api/run extras. {extras} or {error}. */
@@ -4697,6 +5051,25 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     input.addEventListener('change', () => onChange(input.checked));
     return row;
   }
+  /** A lane row's model: the columns picker's trigger (models/model-columns.mjs). It keeps the select's contract (`value`,
+   *  `disabled`, a bubbling `change` is the row's one write path) and adds `data-engine`, the harness a pick names ('' =
+   *  soft). `soft`: the harness the row's inherit and soft picks run on; `find()` looks the same row's trigger up again
+   *  after a repaint. A pick sets value and data-engine and fires `change`. */
+  function laneModelTrigger(lane, c, label, { soft, inheritHint, disabled, title = '', find }) {
+    return modelTrigger({ doc, win, value: columnsValue(c), catalog: lane.allModels, label: `Model for ${label}`, cls: 'ask-rp-model',
+      defaultEngine: soft, engines: engineRows, inheritHint, onAddModel: openAddModel ? (e) => openAddModel(e) : null, refocus: find,
+      disabled, title });
+  }
+  /** The trigger of the lane tile for `nodeId` (and `roleKey`, a role row), by data attributes, never a built selector. */
+  const tileTrigger = (laneSec, nodeId, roleKey = '') => {
+    const tile = [...laneSec.querySelectorAll('.ask-rp-tile')].find((t) => t.dataset.nodeId === nodeId && (t.dataset.role || '') === roleKey);
+    return tile ? tile.querySelector('button.ask-rp-model') : null;
+  };
+  /** A model change kept by today's rule: the effort stays when the model on its harness offers it, else its second. */
+  const keptEffort = (lane, model, harness, effort) => {
+    const list = effortsOn(modelEntry(lane, model), harness);
+    return list.includes(effort) ? effort : (list[1] || list[0] || '');
+  };
   /** Paint the lane section: header (sub-line + Reset), tiles, footer. Re-run on every edit.
    *  `lc` = { summary: <span>, workflowId(): string }. lane === null → the unusable state. */
   function renderLane(laneSec, lane, lc, loadingText = null) {
@@ -4775,31 +5148,31 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       } else small.textContent = `step ${i + 1} · ${row.pinned ? 'model from Settings › Memory' : row.modified ? 'project override' : 'workflow default'}`;
       name.appendChild(small);
       l1.appendChild(name);
-      // model
-      const sel = rpSelect('ask-rp-model', `Model for ${row.label}`);
-      sel.appendChild(opt('', 'inherit (workflow default)'));
-      appendModelGroups(sel, lane.models.filter((m) => (!m.hidden && !m.needsSignIn) || m.id === c.model), {
-        engine: lane.engine, text: (m) => modelOptionText(m) + (m.needsSignIn ? ' (needs sign-in)' : '') });
-      sel.value = c.model || '';
+      // model: the columns picker's trigger; the row's harness is its pick's own, else the run's.
+      const harness = rowHarness(lane, row);
+      const find = () => tileTrigger(laneSec, row.nodeId);
       // Settings › Memory pins a defragment run's pair (node-tunables.mjs `pinned`): shown, locked.
-      sel.disabled = !lane.editable || !!row.pinned;
-      if (row.pinned) sel.title = 'Set in Settings › Memory';
+      const sel = laneModelTrigger(lane, c, row.label, { soft: lane.engine, inheritHint: 'workflow default', find,
+        disabled: !lane.editable || !!row.pinned, title: row.pinned ? 'Set in Settings › Memory' : '' });
       sel.addEventListener('change', () => {
         const mid = sel.value;
-        const list = (lane.models.find((m) => m.id === mid) || {}).efforts || [];
-        const keep = list.includes(c.effort) ? c.effort : (list[1] || list[0] || '');   // the qpanel's rule (app.js buildTunablesTable)
-        laneSet(lane, row, { model: mid, effort: mid ? keep : '' });
+        const engine = sel.dataset.engine || '';
+        const keep = keptEffort(lane, mid, engine || lane.engine, c.effort);   // the qpanel's rule (app.js buildTunablesTable)
+        laneSet(lane, row, { model: mid, effort: mid ? keep : '', engine });
         renderLane(laneSec, lane, lc);
+        const now = find();
+        if (now) now.focus();
       });
       l1.appendChild(sel);
-      // effort pills — none for an engine without effort levels (Copilot, Cursor…): an empty group would leave only
-      // its "inherits workflow" label, overflowing the tile.
-      if (lane.efforts.length) {
+      // effort pills, the row's harness's — none for a harness without effort levels (Cursor…): an empty group would
+      // leave only its "inherits workflow" label, overflowing the tile.
+      const pills = harnessEfforts(lane, harness);
+      if (pills.length) {
         const eff = make('div', `ask-rp-eff${c.model ? '' : ' unset'}`);
         eff.setAttribute('role', 'radiogroup');
         eff.setAttribute('aria-label', `Effort for ${row.label}`);
-        const offered = (lane.models.find((m) => m.id === c.model) || {}).efforts || [];
-        for (const e of lane.efforts) {
+        const offered = c.model ? effortsOn(modelEntry(lane, c.model), harness) : [];
+        for (const e of pills) {
           const b = make('button', `ask-rp-effbtn${e === c.effort ? ' on' : ''}`, e);
           b.type = 'button';
           b.setAttribute('role', 'radio');
@@ -4830,7 +5203,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       subSel.title = 'Model for the sub-agents this node spawns (needs fan-out)';
       subSel.addEventListener('change', () => { laneSet(lane, row, { subagentModel: subSel.value }); renderLane(laneSec, lane, lc); });
       subWrap.appendChild(subSel);
-      if (lane.engine === 'claude') l2.appendChild(subWrap);   // §6: sub-agents are Claude only; a Codex or Cursor run has none
+      if (harness === 'claude') l2.appendChild(subWrap);   // §6: sub-agents are Claude Code only; a step on Codex or Cursor has none
       if (row.askQuestions !== null) {
         l2.appendChild(rpSwitch('questions', 'Questions', c.askQuestions, row.questionsLocked, (v) => { laneSet(lane, row, { askQuestions: v }); renderLane(laneSec, lane, lc); }, lane.editable));
       }
@@ -4862,28 +5235,30 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const name = make('div', 'ask-rp-name');
       name.appendChild(make('b', null, rr.label));
       l1.appendChild(name);
-      const sel = rpSelect('ask-rp-model', `Model for ${rr.label}`);
-      sel.appendChild(opt('', "Node's model"));
-      appendModelGroups(sel, lane.models.filter((m) => (!m.hidden && !m.needsSignIn) || m.id === c.model), {
-        engine: lane.engine, text: (m) => modelOptionText(m) + (m.needsSignIn ? ' (needs sign-in)' : '') });
-      sel.value = c.model || '';
-      sel.disabled = !lane.editable;
+      // A soft role pick runs on its node's harness; a pinned one on its own.
+      const nodeHarness = node ? rowHarness(lane, node) : lane.engine;
+      const harness = roleHarness(lane, rr);
+      const find = () => tileTrigger(laneSec, rr.nodeId, rr.roleKey);
+      const sel = laneModelTrigger(lane, c, rr.label, { soft: nodeHarness, inheritHint: "Node's model", find, disabled: !lane.editable });
       sel.addEventListener('change', () => {
         const mid = sel.value;
-        const list = (lane.models.find((m) => m.id === mid) || {}).efforts || [];
-        const keep = list.includes(c.effort) ? c.effort : (list[1] || list[0] || '');
-        laneReviewRoleSet(lane, rr, { model: mid, effort: mid ? keep : '' });
+        const engine = sel.dataset.engine || '';
+        const keep = keptEffort(lane, mid, engine || nodeHarness, c.effort);
+        laneReviewRoleSet(lane, rr, { model: mid, effort: mid ? keep : '', engine });
         renderLane(laneSec, lane, lc);
+        const now = find();
+        if (now) now.focus();
       });
       l1.appendChild(sel);
-      if (lane.efforts.length) {
+      const pills = harnessEfforts(lane, harness);
+      if (pills.length) {
         // A role naming no model runs on the node's: its pills follow the node tile's model.
         const runsOnModel = c.model || (node ? laneEffective(lane, node).model : '');
         const eff = make('div', `ask-rp-eff${c.model ? '' : ' unset'}`);
         eff.setAttribute('role', 'radiogroup');
         eff.setAttribute('aria-label', `Effort for ${rr.label}`);
-        const offered = (lane.models.find((m) => m.id === runsOnModel) || {}).efforts || [];
-        for (const e of lane.efforts) {
+        const offered = runsOnModel ? effortsOn(modelEntry(lane, runsOnModel), harness) : [];
+        for (const e of pills) {
           const b = make('button', `ask-rp-effbtn${e === c.effort ? ' on' : ''}`, e);
           b.type = 'button';
           b.setAttribute('role', 'radio');
@@ -4979,7 +5354,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       btn.disabled = false;   // the flip frame re-renders the card on success
     };
     const target = series ? block.scheduleId : block.runId;
-    const runNow = make('button', 'btn btn-sm btn-quiet ask-card-not-now', 'Run now');
+    const runNow = make('button', 'btn btn-sm btn-quiet ask-card-not-now');
+    setRunButton(runNow, 'Run now');
     runNow.type = 'button';
     runNow.addEventListener('click', () => call('POST', `/api/schedules/${target}/run-now`, runNow));
     const cancel = make('button', 'btn btn-sm btn-quiet ask-card-not-now', series ? 'Delete schedule' : 'Cancel schedule');
@@ -5416,6 +5792,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const destructive = card.action === 'cancel' || card.action === 'delete';
       const apply = btn(destructive ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary', SC_APPLY_LABEL[card.action] || 'Apply', 'data-ask-sc-apply',
         card.action === 'run_now' ? null : WF_ICO.save);
+      if (card.action === 'run_now') setRunButton(apply, 'Run now');
       apply.addEventListener('click', () => postCard(block, rootEl, { state: 'applied' }, apply));
       actions.append(make('span', 'ask-card-actions-spacer'), decline, apply);
       rootEl.appendChild(actions);
@@ -6046,6 +6423,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const card = block.card || {};
     const rootEl = make('div', 'ask-card ask-rp');
     const local = { target: card.target === 'workspace' ? 'workspace' : card.target === 'none' ? 'none' : 'project', options: null, lane: null, pills: [], projectDir: () => '', workflowId: () => '' };
+    // Chat runs: source branch (plan D7–D21): the target's gate from GET /api/run-defaults ({ status, mode, source, needs }),
+    // the project select's branch list ({ status, current }), and the one hint line's id.
+    local.branchGate = { status: 'loading' };
+    local.branchList = null;
+    local.branchBlocked = false;
+    const hintId = `${block.id}-src-hint`;
+    let gateSeq = 0;
     const summary = make('span', 'ask-rp-summary');   // footer; renderLane paints it from the loaded lane
 
     // head
@@ -6073,7 +6457,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     head.appendChild(tagRow);
     if (typeof card.note === 'string' && card.note) head.appendChild(make('p', 'ask-rp-why', card.note));
     // A shaped card follows card.shape; the nudge is advisory.
-    const shapeUi = card.shape || card.nudge ? shapeCardExtras(doc, card, { fetch }) : null;
+    const shapeUi = card.shape || card.nudge
+      ? shapeCardExtras(doc, card, { fetch, sentRole: sentShapeRole(st.model ? st.model.messages() : [], block.id) }) : null;
     local.shapeUi = shapeUi;
     // A direct Shaper card on the requirements workflow: Shape requirements is its only start button.
     const direct = !!(card.shape && shapeUi && shapeUi.requirements);
@@ -6117,14 +6502,20 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     wfDesc.setAttribute('data-for', 'workflow');
     const wfField = rpField('Workflow', workflowSel);
     wfField.appendChild(wfDesc);
-    // Engine: "Default" sends none, so /api/run resolves the user's / project's engine (the label names it once the
-    // lane has read it); a proposal that names an engine preselects it. Beta engines say so.
-    const engineSel = rpSelect('ask-card-engine', 'Engine');
+    // Default harness: where every step set to inherit (or to a soft pick) runs; a step pinned to a harness keeps its
+    // own. "Default" sends none, so /api/run resolves the user's / project's engine (the label names it once the lane
+    // has read it); a proposal that names an engine preselects it. Beta engines say so.
+    const engineSel = rpSelect('ask-card-engine', 'Default harness');
     fillSelect(engineSel, [{ value: '', label: 'Default' }, ...ENGINE_NAMES.map((e) => ({ value: e, label: `${engineLabel(e)}${isBetaEngine(e) ? ' (Beta)' : ''}` }))], card.engine || '');
     // An engine this instance never starts (the credential broker is on) is greyed out; a proposal naming one falls back to Default.
     if (lockEngineOptions(engineSel)) engineSel.value = '';
-    const engineField = rpField('Engine', engineSel);
+    const engineField = rpField('Default harness', engineSel, 'Steps set to inherit run here');
     local.engine = () => engineSel.value;
+    // Runs in (docs/e2b.md): "Default" sends none, so /api/run resolves run.execEnv (named once the lane has read it);
+    // a proposal that names an environment preselects it.
+    const execEnvSel = rpSelect('ask-card-exec-env', 'Runs in');
+    fillSelect(execEnvSel, [{ value: '', label: 'Default' }, ...execEnvList().map((e) => ({ value: e.name, label: e.label }))], card.execEnv || '');
+    const execEnvField = rpField('Runs in', execEnvSel);
     const guardSel = rpSelect('ask-card-guardrails', 'Guardrails');
     const guardDesc = make('span', 'ask-rp-wfdesc', 'Applies to every agent in this run');
     guardDesc.setAttribute('data-for', 'guardrails');
@@ -6136,7 +6527,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     lvTag(guardField, 'advanced', !!card.guardrailsId && card.guardrailsId !== 'permissive');
     lvTag(seg, 'advanced', card.target === 'workspace' || card.target === 'none');
     lvTag(engineField, 'advanced', !!card.engine && card.engine !== 'claude');
-    wfRow.append(wfField, engineField, guardField);
+    lvTag(execEnvField, 'advanced', !!card.execEnv && card.execEnv !== 'local');
+    wfRow.append(wfField, engineField, execEnvField, guardField);
     targetSec.appendChild(wfRow);
     // Pull request when the run finishes: "Use the setting" sends nothing (the project's or workspace's value, with its source, once the lane has read it); a pick is this run's own choice.
     const prSel = rpSelect('ask-card-pr', 'Pull request when done');
@@ -6147,9 +6539,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     targetSec.appendChild(prRow);
     if (shapeUi) rootEl.appendChild(shapeUi.el);
     rootEl.appendChild(targetSec);
-    engineSel.addEventListener('change', () => reloadLane());   // the agent rows offer the engine's models
+    // the rows heal to the new harness; pinned ones stay. A change while a reload is loading (local.lane null) carries
+    // that reload's keep, so arrowing through the select does not drop the pins.
+    engineSel.addEventListener('change', () => reloadLane({ keep: pinnedEdits(local.lane) ?? local.pendingKeep }));
     workflowSel.addEventListener('change', () => {
-      if (local.workflowUnavailable) { local.workflowUnavailable = false; err.textContent = ''; startBtn.disabled = false; }
+      if (local.workflowUnavailable) { local.workflowUnavailable = false; err.textContent = ''; refreshStartGate(); }
       paintNeedsRepo();
       reloadLane();
     });
@@ -6263,7 +6657,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
     // footer
     const foot = make('footer', 'ask-rp-foot');
-    const openNp = make('button', 'link-btn ask-card-open-np', '↗ Open in New run');
+    const openNp = make('button', 'link-btn ask-card-open-np');
+    setRunButton(openNp, 'Open in New run');
     openNp.type = 'button';
     openNp.setAttribute('data-ask-card-open-np', '');
     openNp.dataset.minLevel = 'advanced';
@@ -6277,10 +6672,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const startBtn = make('button', 'btn btn-sm btn-primary');
     startBtn.type = 'button';
     startBtn.setAttribute('data-ask-card-start', '');
-    const play = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');   // filled, unlike svgIcon's stroked glyphs
-    play.setAttribute('viewBox', '0 0 24 24'); play.setAttribute('fill', 'currentColor'); play.setAttribute('aria-hidden', 'true');
-    const playPath = doc.createElementNS('http://www.w3.org/2000/svg', 'path'); playPath.setAttribute('d', 'M6 4l14 8-14 8V4Z');
-    play.appendChild(playPath); startBtn.appendChild(play);
+    const play = runIcon(doc);   // not setRunButton: the label stays a text node, which the relabels below rewrite
+    startBtn.appendChild(play);
     startBtn.appendChild(doc.createTextNode('Start run'));
     // A proposal Ask Worca scheduled starts at its (possibly changed) time; any other starts now.
     startBtn.addEventListener('click', () => startCard(block, rootEl, local, local.schedulePick || null));
@@ -6314,13 +6707,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         local.schedulePick = { ...picked, ...(local.schedulePick && local.schedulePick.sourceFromPrevious && picked.after ? { sourceFromPrevious: true } : {}) };
         badge.textContent = picked.repeat ? 'Repeats' : picked.after ? 'After run' : 'Scheduled';
         text.textContent = pickedLineText(local.schedulePick);
+        refreshStartGate();   // a pick that drops sourceFromPrevious needs a source branch again
       });
       line.append(badge, text, change);
       rootEl.insertBefore(line, err);
       play.replaceWith(svgIcon(CLOCK_ICO, 13, 2.2));
       startBtn.lastChild.textContent = 'Schedule';
       startBtn.setAttribute('data-ask-card-schedule-go', '');
-      laterBtn.textContent = 'Start now';
+      setRunButton(laterBtn, 'Start now');
       laterBtn.title = 'Start this run now instead';
       laterBtn.setAttribute('data-ask-card-start-now', '');
       laterBtn.addEventListener('click', () => startCard(block, rootEl, local));
@@ -6350,17 +6744,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           shapeBtn.type = 'button';
           shapeBtn.setAttribute('data-ask-card-shape', '');
           if (!card.shape) startBtn.classList.replace('btn-primary', 'btn-quiet');
-          const syncLead = () => {
-            const blocked = shapeUi.blocked();
-            if (blocked) shapeBtn.setAttribute('aria-disabled', 'true'); else shapeBtn.removeAttribute('aria-disabled');
-            // described by "You lead as" only once that span exists (the profile is still loading before)
-            if (blocked && shapeUi.el.querySelector(`#${shapeUi.labelId}`)) shapeBtn.setAttribute('aria-describedby', shapeUi.labelId); else shapeBtn.removeAttribute('aria-describedby');
-            if (direct) laterBtn.disabled = blocked;     // Schedule… starts a run too: no requirements run without a lead
-          };
-          shapeUi.el.addEventListener('shape-lead-change', syncLead);
-          syncLead();
+          // The lead and the source branch gate it (aria-disabled, described by "You lead as" and the branch hint):
+          // refreshStartGate paints both, with every other blocker.
+          shapeUi.el.addEventListener('shape-lead-change', () => refreshStartGate());
           shapeBtn.addEventListener('click', () => {
-            if (shapeUi.blocked()) return;
+            if (shapeUi.blocked() || local.branchBlocked) return;
             shapeUi.commit();
             startCard(block, rootEl, local, null, { shaped: true });
           });
@@ -6375,6 +6763,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     }
     foot.append(openNp, summary, dismissBtn, laterBtn, ...(shapeBtn ? [shapeBtn] : []), startBtn);
     rootEl.appendChild(foot);
+    refreshStartGate();
 
     // Shaper (D20, mock board 13): a shaped card shows the title, the brief clamped, Project, Base branch,
     // Perspectives and what happens; every other field MOVES, unchanged, into a collapsed Advanced. Moves only: each
@@ -6451,7 +6840,12 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         const chip = kindChip(doc, projectKind(projectRowOf(projSel ? projSel.value : '')));
         const parts = [doc.createTextNode(name)];
         if (chip) parts.push(chip);
-        if (!noBranches(projSel ? projSel.value : '')) parts.push(doc.createTextNode(` · branch ${(srcSel && srcSel.value) || 'current'} · feature ${featureWord()}`));
+        if (!noBranches(projSel ? projSel.value : '')) {
+          // Chat runs: source branch — the picked branch, "not picked" while one is needed, else the checked-out one.
+          const b = branchState();
+          const word = (srcSel && srcSel.value) || (b.loading ? '' : b.need ? SOURCE_BRANCH_TEXT.notPicked : currentBranchLabel(local.branchList && local.branchList.current));
+          parts.push(doc.createTextNode(`${word ? ` · branch ${word}` : ''} · feature ${featureWord()}`));
+        }
         targetSub.replaceChildren(...parts);
       } else {
         const wsSel = rootEl.querySelector('.ask-card-workspace-select');
@@ -6463,6 +6857,128 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       rootEl.__rp?.refreshTagRules?.();
     }
     feature.addEventListener('input', updateTargetSub);
+
+    // ── Chat runs: source branch ──────────────────────────────────────────────────────────────────────────────────────
+    /** GET /api/run-defaults' chatSourceBranch; a failed read is { status: 'failed' } (D12: the safe side, ask). */
+    function fetchBranchGate(query) {
+      return Promise.resolve()
+        .then(() => fetch(`/api/run-defaults?${query}`))
+        .then((r) => (r && r.ok ? r.json() : null))
+        .catch(() => null)
+        .then((body) => {
+          const g = body && body.chatSourceBranch;
+          return g && Array.isArray(g.needs) ? { status: 'ok', mode: g.mode, source: g.source, needs: g.needs } : { status: 'failed' };
+        });
+    }
+    /** Does a project target's gate need a branch? `require` reads as `ask` on the card (D13); a failed read too (D12). */
+    function gateNeeds(g) { return !!g && (g.status === 'failed' || (g.status === 'ok' && g.needs.length > 0)); }
+    /** { loading, need, blocked, hint, field, control } for the card's target right now. */
+    function branchState() {
+      const none = { loading: false, need: false, blocked: false, hint: '', field: null, control: null };
+      const g = local.branchGate;
+      if (local.target === 'none' || !g || g.status === 'off') return none;
+      if (local.target === 'project') {
+        const control = rootEl.querySelector('.ask-card-source');
+        const field = control && control.closest('.ask-rp-field');
+        if (g.status === 'loading' || !local.branchList) return { ...none, loading: true, blocked: true, field, control };
+        const need = gateNeeds(g);
+        if (!need || (control && control.value)) return { ...none, need, field, control };
+        const list = local.branchList;
+        const hint = list.status === 'failed' ? SOURCE_BRANCH_TEXT.failed : list.status === 'empty' ? SOURCE_BRANCH_TEXT.empty
+          : `${SOURCE_BRANCH_TEXT.pick} ${SOURCE_BRANCH_TEXT.where}`;
+        return { loading: false, need, blocked: true, hint, field, control };
+      }
+      const control = rootEl.querySelector('.ask-card-source-input');
+      const field = control && control.closest('.ask-rp-field');
+      const members = Array.isArray(local.wsMembers) ? local.wsMembers : [];
+      if (!gitOn(doc) || (members.length && members.every((m) => m.folder))) return none;
+      if (g.status === 'loading') return { ...none, loading: true, blocked: true, field, control };
+      // D12: a failed read asks for every member the card shows a source field for.
+      const needs = g.status === 'ok' ? g.needs : members.filter((m) => !m.folder).map((m) => ({ key: m.projectKey, name: m.name }));
+      const own = (key) => { const inp = rootEl.querySelector(`.ask-card-member-src[data-project-key="${key}"]`); return inp ? inp.value.trim() : ''; };
+      const covered = !!(control && control.value.trim());
+      const order = (k) => { const i = members.findIndex((m) => m.projectKey === k); return i < 0 ? members.length : i; };
+      const open = covered ? [] : needs.filter((n) => !own(n.key)).sort((a, b) => order(a.key) - order(b.key));
+      const nameOf = (n) => (members.find((m) => m.projectKey === n.key) || {}).name || n.name || n.key;
+      const hint = open.length ? `${SOURCE_BRANCH_TEXT.members(open.map(nameOf))} ${SOURCE_BRANCH_TEXT.where}` : '';
+      return { loading: false, need: needs.length > 0, blocked: open.length > 0, hint, field, control, needs };
+    }
+    /** Repaint the branch hint, aria-describedby, the level keep and the workspace placeholders, then every button. */
+    function syncBranchGate() {
+      const b = branchState();
+      local.branchBlocked = b.blocked;
+      let p = rootEl.querySelector(`[id="${hintId}"]`);
+      if (b.hint && b.field) {
+        if (!p || p.parentElement !== b.field) { if (p) p.remove(); p = make('p', 'hint'); p.id = hintId; b.field.appendChild(p); }
+        p.textContent = b.hint;
+      } else if (p) p.remove();
+      for (const c of rootEl.querySelectorAll('.ask-card-source, .ask-card-source-input')) describedBy(c, hintId, !!(b.hint && c === b.control));
+      // D21: a field that needs a branch shows at every level, and stays shown once a branch is picked on this card.
+      if (b.need && b.blocked && b.field) keepVisible(b.field, true);
+      if (local.target === 'workspace' && b.control) {
+        const keys = new Set((b.needs || []).map((n) => n.key));
+        b.control.placeholder = keys.size ? SOURCE_BRANCH_TEXT.option : 'auto';
+        for (const inp of rootEl.querySelectorAll('.ask-card-member-src')) inp.placeholder = keys.has(inp.getAttribute('data-project-key')) ? SOURCE_BRANCH_TEXT.option : 'auto';
+      }
+      updateTargetSub();
+      refreshStartGate();
+    }
+    /** Add or drop one id in an element's aria-describedby, keeping any other blocker's. */
+    function describedBy(el, id, on) {
+      if (!el) return;
+      const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter((x) => x && x !== id);
+      if (on) ids.push(id);
+      if (ids.length) el.setAttribute('aria-describedby', ids.join(' ')); else el.removeAttribute('aria-describedby');
+    }
+    /** The ONE writer of Start, Schedule… / Start now and Shape requirements: every blocker at once (a missing enforced
+     *  tag, an unavailable workflow, a missing lead, a missing source branch, a Start in flight), so none clears another. */
+    function refreshStartGate() {
+      const tagWhy = (rootEl.__rp && rootEl.__rp.tagRules && rootEl.__rp.tagRules.blocked()) || '';
+      const busy = !!local.starting;
+      const wfOff = !!local.workflowUnavailable;
+      const lead = !!(shapeUi && shapeUi.requirements && shapeUi.blocked());
+      const branch = !!local.branchBlocked;
+      const hint = branch && rootEl.querySelector(`[id="${hintId}"]`) ? hintId : null;
+      const focused = [startBtn, laterBtn, shapeBtn].find((x) => x && x === doc.activeElement);   // before any disable (Chromium blurs)
+      // The proposed "Schedule" of an after + sourceFromPrevious card starts on the previous run's branch: no branch needed.
+      const startBranch = branch && !(card.schedule && local.schedulePick && local.schedulePick.sourceFromPrevious);
+      startBtn.disabled = busy || wfOff || (!direct && !!tagWhy) || startBranch;
+      describedBy(startBtn, hintId, !!(hint && startBranch));
+      laterBtn.disabled = branch || (direct && lead);
+      describedBy(laterBtn, hintId, !!hint);
+      if (shapeBtn) {
+        shapeBtn.disabled = busy || !!tagWhy || (direct && wfOff) || (!shapeUi.requirements && branch);
+        if (shapeUi.requirements) {
+          if (lead || branch) shapeBtn.setAttribute('aria-disabled', 'true'); else shapeBtn.removeAttribute('aria-disabled');
+          // described by "You lead as" only once that span exists (the profile is still loading before)
+          describedBy(shapeBtn, shapeUi.labelId, lead && !!shapeUi.el.querySelector(`#${shapeUi.labelId}`));
+        }
+        describedBy(shapeBtn, hintId, !!hint);
+      }
+      if (rootEl.__rp && rootEl.__rp.tagRules) (direct ? shapeBtn : startBtn).title = tagWhy;
+      // The focused button just went off for a missing branch: focus moves to the field that lifts it.
+      if (focused && (focused.disabled || focused.getAttribute('aria-disabled') === 'true') && branch && !busy) {
+        const b = branchState();
+        if (b.control) { try { b.control.focus(); } catch { /* ignore */ } }
+      }
+    }
+    local.refreshStartGate = refreshStartGate;
+    /** D17: the server refused a Start for a missing branch — the card shows the ask state for those targets, at every level. */
+    local.onSourceBranchRequired = (members) => {
+      const keys = Array.isArray(members) ? members.filter((k) => typeof k === 'string') : [];
+      const prev = local.branchGate && local.branchGate.status === 'ok' ? local.branchGate : null;
+      const sourceOf = (k) => ((prev && prev.needs.find((n) => n.key === k)) || {}).source || 'user';
+      if (local.target === 'project') {
+        const key = keys[0] || card.projectKey || '';
+        local.branchGate = { status: 'ok', mode: 'ask', source: sourceOf(key), needs: [{ key, name: '', mode: 'ask', source: sourceOf(key) }] };
+        if (!local.branchList) local.branchList = { status: 'ok', current: null };
+        const first = (rootEl.querySelector('.ask-card-source') || { options: [] }).options[0];
+        if (first && first.value === '') first.textContent = SOURCE_BRANCH_TEXT.option;
+      } else if (local.target === 'workspace') {
+        local.branchGate = { status: 'ok', mode: 'ask', source: 'user', needs: keys.map((k) => ({ key: k, name: '', mode: 'ask', source: sourceOf(k) })) };
+      }
+      syncBranchGate();
+    };
 
     function paintNeedsRepo() {
       targetHost.querySelector('.ask-card-needs-repo')?.remove();
@@ -6476,7 +6992,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (local.target === 'none') {
         if (local.shapeBranchHost) local.shapeBranchHost.replaceChildren();
         paintNeedsRepo();
-        updateTargetSub();
+        local.branchGate = { status: 'off' };
+        syncBranchGate();
         return;
       }
       if (local.target === 'project') {
@@ -6487,23 +7004,40 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         const srcHint = srcField.querySelector('.ask-rp-hint');
         srcSel.addEventListener('change', () => {
           if (srcHint && srcSel.value !== card.sourceBranch) srcHint.textContent = '';
-          updateTargetSub();
+          syncBranchGate();
         });
         const featureField = lvTag(rpField('Feature branch', feature, 'created for the run'), 'advanced', !!card.featureBranch);
         const sameField = lvTag(rpField('Run on the source branch', sameSw.row, 'commits onto the source branch'), 'advanced', !!card.sameAsSource);
         for (const f of [srcField, featureField, sameField]) f.dataset.needsGit = '';
         // S12: a Folder project, or no git, shows no branch rows and asks for no branches. The fill is async: the
         // sub-line reads the select again when the branches land, or a proposed sourceBranch would read "branch current".
+        // Chat runs: source branch — the gate (GET /api/run-defaults) and the branches are read together and painted
+        // once; a later project change drops a stale answer (gateSeq).
         const paintBranches = (want) => {
           const off = noBranches(projSel.value);
           for (const f of [srcField, featureField, sameField]) f.hidden = off;
-          if (!off) loadBranchesInto(srcSel, projSel.value, want).then(updateTargetSub); else updateTargetSub();
+          const seq = ++gateSeq;
+          local.branchList = null;
+          if (off) { local.branchGate = { status: 'off' }; syncBranchGate(); return; }
+          local.branchGate = { status: 'loading' };
+          const gate = fetchBranchGate(`projectDir=${encodeURIComponent(projSel.value)}`);
+          syncBranchGate();
+          loadBranchesInto(srcSel, projSel.value, want, async (current) => {
+            const g = await gate;
+            return gateNeeds(g) ? SOURCE_BRANCH_TEXT.option : currentBranchLabel(current);
+          }).then(async (list) => {
+            const g = await gate;
+            if (!list || seq !== gateSeq || st.destroyed) return;
+            local.branchGate = g;
+            local.branchList = list;
+            syncBranchGate();
+          });
         };
         if (opts) {
           fillSelect(projSel, opts.projects.map((p) => ({ value: p.path, label: p.exists === false ? `${p.name} (missing)` : p.name })), card.projectDir || (opts.projects[0] && opts.projects[0].path) || '');
           paintBranches(card.sourceBranch || '');
         }
-        projSel.addEventListener('change', () => { paintBranches(''); updateTargetSub(); reloadLane(); });
+        projSel.addEventListener('change', () => { paintBranches(''); reloadLane(); });
         if (local.shapeBranchHost) {
           // Shaper (D20): Project and Base branch on the small card, at every level; the rest in Advanced.
           srcField.querySelector('.ask-rp-label').firstChild.textContent = 'Base branch';
@@ -6514,7 +7048,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           grid.append(rpField('Project', projSel), lvTag(srcField, 'advanced', !!card.sourceBranch), featureField, sameField);
         }
         targetHost.appendChild(grid);
-        updateTargetSub();
+        if (!opts) { local.branchGate = { status: 'loading' }; local.branchList = null; }
+        syncBranchGate();
         return;
       }
       if (local.shapeBranchHost) local.shapeBranchHost.replaceChildren();
@@ -6526,6 +7061,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       srcInput.placeholder = 'auto';
       srcInput.value = card.sourceBranch || '';
       srcInput.setAttribute('aria-label', 'Source branch default');
+      srcInput.addEventListener('input', () => syncBranchGate());
       const details = doc.createElement('details');
       details.className = 'ask-card-members-src disclosure';   // .disclosure swaps the OS triangle for the app's chevron
       details.appendChild(make('summary', null, 'Per-member source branches'));
@@ -6539,7 +7075,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         const list = row && Array.isArray(row.projectKeys)
           ? row.projectKeys.map((k, i) => ({ projectKey: k, name: wsBasename(row.projectPaths && row.projectPaths[i]), folder: Array.isArray(row.vcs) && row.vcs[i] === 'none' }))
           : Array.isArray(card.members) ? card.members.map((m) => ({ projectKey: m.projectKey, name: m.projectName, folder: m.workMode === 'folder' })) : [];
-        members.textContent = list.map((m) => m.name).join(', ');
+        const names = list.map((m) => m.name);
+        members.textContent = wsMembersLine(names);
+        members.title = names.length > WS_MEMBERS_SHOWN ? names.join(', ') : '';
         for (const m of list) {
           if (m.folder) continue;   // listed above, but no per-member source input: never in sourceBranchByKey
           const inp = doc.createElement('input');
@@ -6548,11 +7086,24 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           inp.placeholder = 'auto';
           inp.setAttribute('data-project-key', m.projectKey);
           if (card.sourceBranchByKey && card.sourceBranchByKey[m.projectKey]) inp.value = card.sourceBranchByKey[m.projectKey];
+          inp.addEventListener('input', () => syncBranchGate());
           memberHost.appendChild(rpField(m.name, inp));
         }
         details.hidden = list.length > 0 && !memberHost.childElementCount;   // every member a Folder project: nothing to pick
         for (const f of wsGitFields) f.hidden = list.length > 0 && list.every((m) => m.folder);   // ...and no branch to start from, name or commit onto
-        updateTargetSub();
+        // Chat runs: source branch — the members that need a branch come from GET /api/run-defaults (needs only).
+        local.wsMembers = list;
+        const seq = ++gateSeq;
+        if (!wsSel.value) local.branchGate = { status: 'loading' };
+        else {
+          local.branchGate = { status: 'loading' };
+          fetchBranchGate(`workspaceId=${encodeURIComponent(wsSel.value)}`).then((g) => {
+            if (seq !== gateSeq || st.destroyed) return;
+            local.branchGate = g;
+            syncBranchGate();
+          });
+        }
+        syncBranchGate();
       };
       wsSel.addEventListener('change', renderMembers);
       const wsField = rpField('Workspace', wsSel);
@@ -6567,22 +7118,27 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (opts) {
         fillSelect(wsSel, opts.workspaces.map((w) => ({ value: w.id, label: w.name || w.id })), card.workspaceId || (opts.workspaces[0] && opts.workspaces[0].id) || '');
         renderMembers();
+      } else {
+        local.wsMembers = null;
+        local.branchGate = { status: 'loading' };
+        syncBranchGate();
       }
-      updateTargetSub();
     }
 
     // A reload (workflow / project / target change) rebuilds the lane from scratch:
-    // `edits` are per workflow-and-project and are DISCARDED, silently.
+    // `edits` are per workflow-and-project and are DISCARDED, silently. A Default harness change keeps the rows pinned
+    // to a harness (`keep`, pinnedEdits): they do not run on the default, so the change leaves them as they were.
     // `saveDefaults`: the card's "Save as project defaults" switch (off by default), kept across lane reloads.
     const laneCtx = { summary, workflowId: () => local.workflowId(), projectDir: () => local.projectDir(),
       saveDefaults: () => !!local.saveDefaults, setSaveDefaults: (v) => { local.saveDefaults = !!v; },
       onPaint: (lane) => paintAdvanced(lane) };
     let laneSeq = 0;
-    function reloadLane() {
+    function reloadLane({ keep = null } = {}) {
       const seq = ++laneSeq;
       const workflowId = local.workflowId();
       const projectDir = local.projectDir();
       local.lane = null;
+      local.pendingKeep = keep;   // until this reload lands (or a later one replaces it)
       if (workflowId === 'wf_auto') {
         // No graph yet: the run classifies its task and picks the agents when it starts.
         renderLane(laneSec, null, laneCtx, 'Auto picks the agents when the run starts.');
@@ -6594,6 +7150,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       local.lanePending = loadLane(workflowId, projectDir, local.engine()).then((lane) => {
         if (st.destroyed || seq !== laneSeq) return;            // a later reload won
         local.lane = lane;
+        local.pendingKeep = null;
         // A workspace run fans out every workspaceFanOut agent (fanForced): the lane locks that switch there.
         if (lane) lane.workspace = local.target === 'workspace';
         // Ask Worca's per-agent picks are for the workflow it proposed: laid in again on every reload of it (another
@@ -6604,10 +7161,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           const proposedTarget = local.target === (card.target === 'workspace' ? 'workspace' : 'project') && projectDir === (card.projectDir || '');
           lane.warnings = proposedTarget && Array.isArray(card.warnings) ? card.warnings.filter((w) => typeof w === 'string') : [];
         }
+        if (lane && keep) layPinned(lane, keep);
         if (lane) {
           engineSel.options[0].textContent = `${engineLabel(lane.defaultEngine)} (default)`;
           prSel.options[0].textContent = lane.prDefault && local.target === 'project' ? `Use the setting: ${PR_OPEN_LABELS[lane.prDefault.open.value]} (${prSourceText(lane.prDefault.open.source)})` : 'Use the setting';
           for (const o of engineSel.options) o.hidden = o.value !== '' && o.value === lane.defaultEngine && engineSel.value !== o.value;   // listed once
+          const envDefault = cardExecEnvDefault(lane, local);
+          execEnvSel.options[0].textContent = `${execEnvLabel(envDefault)} (default)`;
+          for (const o of execEnvSel.options) o.hidden = o.value !== '' && o.value === envDefault && execEnvSel.value !== o.value;   // listed once
         }
         wfDesc.textContent = lane ? workflowDesc(lane.wf, lane.registry, lane.runConfig) : '';
         renderLane(laneSec, lane, laneCtx);
@@ -6633,8 +7194,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     function markWorkflowUnavailable() {
       workflowSel.selectedIndex = -1;
       err.textContent = `Workflow ${card.workflowId} is not available: pick one`;
-      startBtn.disabled = true;
       local.workflowUnavailable = true;
+      refreshStartGate();
     }
 
     renderTarget();
@@ -6662,9 +7223,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const line = createTagRulesLine(doc, tagInput);
       tagRow.appendChild(line.el);
       rootEl.__rp.tagRules = line;
-      const gated = direct ? shapeBtn : startBtn;
-      const sync = () => { const why = line.blocked(); gated.disabled = !!why || !!local.workflowUnavailable; gated.title = why || ''; };   // a missing workflow keeps Start off
-      line.onChange(sync);
+      line.onChange(() => refreshStartGate());   // an enforced tag still missing keeps Start off (with every other blocker)
       let gen = 0;
       let lastQ = null;
       const refreshTagRules = () => {
@@ -6704,6 +7263,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const prOpen = (rootEl.querySelector('.ask-card-pr') || {}).value;
     const pr = { ...(prOpen ? { open: prOpen } : {}), ...(card.pr && card.pr.slices && local.target === 'project' ? { slices: card.pr.slices } : {}) };
     if (local.target !== 'none' && Object.keys(pr).length) body.pr = pr;
+    const execEnv = (rootEl.querySelector('.ask-card-exec-env') || {}).value;
+    if (execEnv) body.execEnv = execEnv;                    // none: the run.execEnv default
+    // Default on a card that proposed an environment: '' says so, or /api/run would take the card's own pick.
+    else if (card.execEnv) body.execEnv = '';
     // A tracker task: the reference, never a prompt (POST /api/run takes source OR prompt).
     if (card.source) {
       delete body.prompt;
@@ -6749,7 +7312,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    *  repoints the lane (reloadLane nulls local.lane) while saveLaneEdits still holds the old
    *  one, so the config written and the body posted would describe different runs. */
   function freezeTargetInputs(rootEl, on) {
-    for (const sel of ['.ask-card-workflow', '.ask-card-engine', '.ask-card-project-select', '.ask-card-workspace-select', '[data-ask-card-seg]']) {
+    for (const sel of ['.ask-card-workflow', '.ask-card-engine', '.ask-card-exec-env', '.ask-card-project-select', '.ask-card-workspace-select', '[data-ask-card-seg]']) {
       for (const node of rootEl.querySelectorAll(sel)) node.disabled = on;
     }
   }
@@ -6758,9 +7321,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const err = rootEl.querySelector('.ask-card-err');
     const startBtn = rootEl.querySelector('[data-ask-card-start]');
     err.textContent = '';
-    if (startBtn) startBtn.disabled = true;               // a direct card's only start button is Shape requirements
-    const shapeBtn = rootEl.querySelector('[data-ask-card-shape]');
-    if (shapeBtn) shapeBtn.disabled = true;               // a double click must not post /api/run twice
+    // A double click must not post /api/run twice: Start and Shape requirements stay off while this runs.
+    local.starting = true;
+    if (local.refreshStartGate) local.refreshStartGate();
+    else for (const b of [startBtn, rootEl.querySelector('[data-ask-card-shape]')]) if (b) b.disabled = true;
     freezeTargetInputs(rootEl, true);
     try {
       // D3: read-only, so it runs BEFORE saveLaneEdits — a refusal here must not leave the config already written.
@@ -6794,8 +7358,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (ex.extras.length) body.extras = ex.extras;
       if (block.card && block.card.preset) applyPresetStart(body, block.card.preset);
       let res = null;
+      // Every resend is built from the last body sent, so a later one keeps an earlier one's choices.
+      let sent = body;
       try {
-        res = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        res = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sent) });
       } catch { err.textContent = 'network error'; return; }
       if (!res.ok) {
         let b = null;
@@ -6805,8 +7371,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         if (b && (b.code === 'sync-diverged' || b.code === 'sync-fetch-failed')) {
           const choice = await chooseSyncRefusal(b);
           if (!choice) { err.textContent = 'Start cancelled.'; return; }
+          sent = { ...sent, syncPolicy: choice };
           try {
-            res = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, syncPolicy: choice }) });
+            res = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sent) });
           } catch { err.textContent = 'network error'; return; }
           b = null;
           if (!res.ok) { try { b = await res.json(); } catch { /* keep */ } }
@@ -6818,11 +7385,30 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
             text: b.error || 'An attached feature already has a run in progress. Start another run anyway?',
           });
           if (!again) { err.textContent = 'Start cancelled.'; return; }
+          sent = { ...sent, confirmAttachedRunning: true };
           try {
-            res = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, confirmAttachedRunning: true }) });
+            res = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sent) });
           } catch { err.textContent = 'network error'; return; }
           b = null;
           if (!res.ok) { try { b = await res.json(); } catch { /* keep */ } }
+        }
+        // A step's harness (or a card moved to Normal) cannot enforce the guardrail rules: ask once, resend with the
+        // consent. A refusal the consent cannot lift (overridable false) keeps the server's error line.
+        if (!res.ok && res.status === 409 && b && ((b.code === 'engine-refused' && b.overridable === true) || b.code === 'GUARDRAILS_CARD_ENGINE')) {
+          const allow = await askTwoChoice({ title: 'Start without some guardrails?', text: b.error || '', action: 'Allow unguarded' });
+          if (!allow) { err.textContent = 'Start cancelled.'; return; }
+          sent = { ...sent, allowUnguardedEngine: true };
+          try {
+            res = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sent) });
+          } catch { err.textContent = 'network error'; return; }
+          b = null;
+          if (!res.ok) { try { b = await res.json(); } catch { /* keep */ } }
+        }
+        // Chat runs: source branch (D17): no error line — the card shows the branch field, hint and disabled Start instead.
+        if (!res.ok && b && b.code === 'source-branch-required' && local.onSourceBranchRequired) {
+          local.starting = false;
+          local.onSourceBranchRequired(b.members);
+          return;
         }
         if (!res.ok) {
           err.textContent = (b && b.error) || `request failed (${res.status})`;
@@ -6833,9 +7419,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       // the flip frame renders the terminal state. The browser never navigates
       // (beginRun is NEVER called — spec §10.5).
     } finally {
-      const tagBlocked = !!rootEl.__rp?.tagRules?.blocked();   // an enforced tag still missing keeps Start off
-      if (startBtn) startBtn.disabled = tagBlocked;
-      if (shapeBtn) shapeBtn.disabled = tagBlocked;            // Shaper starts a run too: the same tag rule
+      // Every blocker at once (tag, workflow, lead, branch): refreshStartGate never lets one clear another.
+      local.starting = false;
+      if (local.refreshStartGate) local.refreshStartGate();
       freezeTargetInputs(rootEl, false);
       // freezeTargetInputs re-enabled the select; a shaped card's workflow is fixed.
       if ((block.card || {}).shape && local.shapeUi) rootEl.querySelector('.ask-card-workflow').disabled = true;
@@ -6889,6 +7475,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       // otherwise start with the row's default `global` and restructure the wrong scope (B17).
       memoryScope: card.memoryScope || null,
       engine: (rootEl.querySelector('.ask-card-engine') || {}).value || null,
+      execEnv: (rootEl.querySelector('.ask-card-exec-env') || {}).value || null,
     };
     if ((rootEl.querySelector('.ask-card-same-source') || {}).checked) p.sameAsSource = true;
     const tags = rootEl.__rp?.tagInput ? rootEl.__rp.tagInput.get() : (card.tags || []);
@@ -7919,30 +8506,31 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         if (sig === tailSig) return;
         tailSig = sig;
         const cards = inlineCards(cur);
-        const sameInline = cards.length === inline.length && cards.every((b, i) => b.id === inline[i].id);
-        if (sameInline) {
-          // Kept in place: a card swaps its element only when buildCard hands back a new one. #958: the old element
-          // may already be detached (a command card's dispose removes it), and the same element may sit in a gone
-          // row: in both cases the card goes back before its answer piece.
-          cards.forEach((b, i) => {
-            const cardEl = buildCard(b, cur);
-            if (cardEl !== inline[i].card || !wrap.contains(cardEl)) {
-              if (cardEl !== inline[i].card) inline[i].card.remove();
-              inline[i].piece.before(cardEl);
-              inline[i].card = cardEl;
-            }
-          });
+        // The cards this message already shows, in order, stay where they are: a new card (the next command of a
+        // stack) only adds its own element. Rebuilding them all re-inserted every row and group, so each new command
+        // replayed the rows' entrance and flashed the group head.
+        let keep = 0;
+        while (keep < inline.length && keep < cards.length && cards[keep].id === inline[keep].id) keep += 1;
+        // Kept in place: a card swaps its element only when buildCard hands back a new one. #958: the old element
+        // may already be detached (a command card's dispose removes it), and the same element may sit in a gone
+        // row: in both cases the card goes back before its answer piece.
+        for (let i = 0; i < keep; i += 1) {
+          const cardEl = buildCard(cards[i], cur);
+          if (cardEl !== inline[i].card || !wrap.contains(cardEl)) {
+            if (cardEl !== inline[i].card) inline[i].card.remove();
+            inline[i].piece.before(cardEl);
+            inline[i].card = cardEl;
+          }
         }
-        const last = inline.length ? inline[inline.length - 1].piece : answer;
+        const last = keep ? inline[keep - 1].piece : answer;
         while (wrap.lastChild && wrap.lastChild !== last) wrap.removeChild(wrap.lastChild);
-        if (!sameInline) {
-          while (wrap.lastChild && wrap.lastChild !== answer) wrap.removeChild(wrap.lastChild);
-          inline = cards.map((b) => {
+        if (keep !== inline.length || keep !== cards.length) {
+          inline = inline.slice(0, keep).concat(cards.slice(keep).map((b) => {
             const card = buildCard(b, cur);
             const piece = make('div', 'ask-answer');
             wrap.append(card, piece);
             return { id: b.id, card, piece };
-          });
+          }));
           renderAnswer();
         }
         paintGroups();
@@ -7952,12 +8540,12 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           else if (b.kind === 'card' && !Number.isFinite(b.textAt)) wrap.appendChild(buildCard(b, cur));
         }
         if (cur.status === 'error') {
-          if (cur.errorCode === 'claude-signed-out' && typeof openClaudeSetup === 'function') {
+          if (cur.errorCode === 'claude-signed-out' && typeof openEngineSetup === 'function') {
             // The CLI's raw "Not logged in" → one line whose link opens Connect Claude Code.
             const line = make('div', 'ask-error-line', "Claude Code isn't signed in. ");
             const link = make('a', '', 'Sign in…');
             link.href = '#';
-            link.addEventListener('click', (e) => { e.preventDefault(); openClaudeSetup(); });
+            link.addEventListener('click', (e) => { e.preventDefault(); openEngineSetup('claude'); });
             line.appendChild(link);
             wrap.appendChild(line);
           } else {
@@ -8084,7 +8672,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (res && res.status === 404 && readStoredThread() === id) storeThread(null);
       // A routed chat that is gone (a stale link, deleted elsewhere): home, and the address says so. Any other
       // failure (a 500, a proxy error) keeps the chat on screen and gives the want back (abandonWant).
-      if (res && res.status === 404 && st.wantThread === id) { newThread({ focus: st.host !== 'dock' }); route(null, { replace: true }); }
+      if (res && res.status === 404 && st.wantThread === id) { forgetDrafts([id]); newThread({ focus: st.host !== 'dock' }); route(null, { replace: true }); }
       else abandonWant(id);
       return null;
     }
@@ -8149,6 +8737,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!id) return Promise.resolve(null);
     st.wantThread = id;
     storeThread(id);
+    swapDraft(id);
     syncView();                                      // a chat that loads is a thread already: no home flash
     st.threadLoad = loadThread(id);                  // sendQuoted waits on it
     return st.threadLoad;
@@ -8160,6 +8749,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (st.destroyed || st.wantThread !== id || st.threadId === id) return;
     st.wantThread = st.threadId;                     // null = home
     storeThread(st.threadId);
+    swapDraft(draftKeyNow());
     syncView();
     route(st.threadId, { replace: true });
     // A reconnect or a seq gap during the switch skipped this chat's resync — or started one whose load the switch
@@ -8273,6 +8863,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
   function pushServerFrame(frame) {
     if (st.destroyed || !frame) return;
+    // A deleted chat takes its toasts with it, in every tab; a clear that names none removed every chat's.
+    if (frame.type === 'ask-thread-deleted' || frame.type === 'ask-history-cleared') {
+      const ids = Array.isArray(frame.threadIds) ? frame.threadIds.map(chatSubject) : null;
+      if (ids) dismissSubject(ids, { doc });
+      else if (frame.type === 'ask-history-cleared') dismissSubject((s) => s.startsWith(chatSubject('')), { doc });
+      if (frame.type === 'ask-thread-deleted') return;
+    }
     if (chatsCol) chatsCol.onFrame(frame);   // #948 s2: before the ask-command branch below returns
     if (frame.type === 'ask-history-cleared') {
       // The chats it removed (every one when it names none) leave the "asked in" set, and a Chat row dot lit for one
@@ -8282,6 +8879,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       // …and so do their queues (every one when it names none).
       if (Array.isArray(frame.threadIds)) for (const id of frame.threadIds) st.queues.delete(id);
       else st.queues.clear();
+      forgetDrafts(Array.isArray(frame.threadIds) ? frame.threadIds : null);   // …and their drafts
       dropRecent(Array.isArray(frame.threadIds) ? frame.threadIds : null);   // …and the side column's Recent chats
       onChatsClosed(Array.isArray(frame.threadIds) ? frame.threadIds : null);   // …and their tool tabs (null: every chat's)
       if (st.unread && (!Array.isArray(frame.threadIds) || frame.threadIds.includes(st.unreadThread))) setUnread(false);
@@ -8326,6 +8924,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     }
     // Defence-in-depth: the model's own threadId filter is the real router — this early return only saves an apply() call and cannot be observed from tests (the model would drop the frame identically).
     if (!st.model || frame.threadId !== st.threadId) return;
+    // The echo of the composer's own send: the message is in, so it leaves the composer as its bubble appears.
+    if (frame.type === 'ask-message' && frame.sendId && st.echo && frame.sendId === st.echo.sendId && !st.echo.cleared) {
+      st.echo.cleared = true;
+      if (st.draftFor === st.echo.owner) clearSentDraft(st.echo.quoted, st.echo.requirements);
+      else settleSentElsewhere(st.echo.owner, st.echo.text);   // the next chat is loading: the composer is its
+      updateSendStop();
+    }
     const r = st.model.apply(frame);
     if (r && r.gap) { resync(); return; }
     if (!r || !r.ok) return;
@@ -8439,6 +9044,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (st.open) void composerCards().sweep();   // a draft saved through its wizard is recorded saved
     if (st.open && describedGraphShowing()) void composerCards().describeGraphs();   // the graph wells' description footers
     applyPin();
+    st.moments?.refresh();
     updateAddons();                                  // CONTRACT §2: every render hands the add-ons the open chat
     // A row counts as SHOWN once a flush ends with it in the column. Marking it
     // inside renderTranscript() would be too early: loadThread paints once and the
@@ -8447,8 +9053,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (st.rowEls) for (const id of st.rowEls.keys()) st.seenRows.add(id);
   }
 
-  // #958: only the reader's own scroll (wheel, touch, a press on the transcript or its scrollbar, a key on the
-  // transcript) leaves the bottom. A scroll the browser makes after a layout change (a clamp while a card measures)
+  // #958: only the reader's own scroll UP (wheel, touch, a press on the transcript or its scrollbar, a key on the
+  // transcript) leaves the bottom; a scroll down toward an end the stream keeps moving away follows it. A scroll the browser makes after a layout change (a clamp while a card measures)
   // is not theirs. Tab, and Enter/Space on a control, count: they can scroll a card control into view.
   const USER_SCROLL_MS = 600;
   const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
@@ -8466,6 +9072,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
 
   function updatePinFromScroll() {
+    st.moments?.paintCurrent();
     const t = el.transcript;
     // The scroll event of our OWN pin write (applyPin, jumpToLatest) can arrive after the column grew again (a card's
     // graph laying out): that is not the user leaving the bottom — stay pinned and follow. A user scroll up from
@@ -8473,6 +9080,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (st.pinned && st.pinWrite != null && t.scrollTop >= st.pinWrite) {
       st.pinWrite = null;
       applyPin();
+      st.scrollSeen = t.scrollTop;
       return;
     }
     st.pinWrite = null;
@@ -8480,10 +9088,20 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!userScrolling()) {                          // #958: not the reader: never unpins; reaching the bottom re-pins
       if (st.pinned) applyPin();
       else if (atBottom) { st.pinned = true; if (el.jump) el.jump.hidden = true; }
+      st.scrollSeen = t.scrollTop;
       return;
     }
-    st.pinned = atBottom;
-    if (el.jump) el.jump.hidden = st.pinned;
+    // The reader's scroll. Down (more than 1px, for a fractional scrollTop at zoom) while pinned, short of an end the
+    // stream moved further: keep following. Up, or an unknown direction: the bottom decides, as before.
+    const up = st.scrollSeen == null || t.scrollTop < st.scrollSeen - 1;
+    if (st.pinned && !atBottom && !up) {
+      applyPin();
+      if (el.jump) el.jump.hidden = true;
+    } else {
+      st.pinned = atBottom;
+      if (el.jump) el.jump.hidden = st.pinned;
+    }
+    st.scrollSeen = t.scrollTop;
   }
 
   function applyPin() {
@@ -8492,14 +9110,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (st.restoreTop != null && t.clientHeight > 0) {   // #958: a same-chat return, unpinned, once the page has a box
       const top = st.restoreTop;
       st.restoreTop = null;
-      if (!st.pinned) t.scrollTop = top;
+      if (!st.pinned) { t.scrollTop = top; st.scrollSeen = t.scrollTop; }
     }
     if (st.pinned) {
       // Only when the bottom has actually moved away. flush() runs this on EVERY
       // rAF of a stream, and an unconditional write re-snapped the scrollport on
       // each one — which is what turned a growing answer into a twitch.
       const max = t.scrollHeight - t.clientHeight;
-      if (max > 0 && t.scrollTop < max) { t.scrollTop = t.scrollHeight; st.pinWrite = t.scrollTop; }
+      if (max > 0 && t.scrollTop < max) { t.scrollTop = t.scrollHeight; st.pinWrite = t.scrollTop; st.scrollSeen = t.scrollTop; }
     }
     if (el.jump) el.jump.hidden = st.pinned;
   }
@@ -8515,6 +9133,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     change();
     const moved = control.getBoundingClientRect().top - before;
     if (moved) t.scrollTop += moved;
+    st.scrollSeen = t.scrollTop;   // the toggle's geometry is a fresh baseline, moved or not
     st.pinWrite = null;
     st.pinned = t.scrollHeight - t.scrollTop - t.clientHeight < 24;
     if (el.jump) el.jump.hidden = st.pinned;
@@ -8525,7 +9144,50 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     st.restoreTop = null;
     el.transcript.scrollTop = el.transcript.scrollHeight;
     st.pinWrite = el.transcript.scrollTop;
+    st.scrollSeen = st.pinWrite;
     if (el.jump) el.jump.hidden = true;
+  }
+
+  // ---- the moment track (chat/moments.mjs) ----------------------------------
+  /** The chat's rows, for moments.mjs to read its moments from (one per message you sent). The Chat page's own thread
+   *  only: none in the side column, on the home or in a design's chat. */
+  function momentRows() {
+    if (st.host !== 'page' || el.page.dataset.view !== 'thread' || st.designThread || !st.model || !st.rowEls) return [];
+    return st.model.messages();
+  }
+  /** A row's or a card's element while it is on the page; else null, and the track counts it absent. */
+  const onPage = (n) => (n && n.isConnected ? n : null);
+
+  const MOMENT_HIT_MS = 1400;
+  function clearMomentHit() {
+    if (!st.momentHit) return;
+    clearTimeout(st.momentHit.timer);
+    st.momentHit.el.classList.remove('chat-moment-hit');
+    st.momentHit = null;
+  }
+  /** A jump to the message in `row`: it lands 24px under the top of the view (its scroll-margin-top), and the reader
+   *  leaves the bottom, so a stream cannot pull them back. Where it lands decides that: a message of the last screenful,
+   *  or a chat that fits the view, can only land at the bottom, so the reader stays at the latest (no scroll would come
+   *  to pin them again). Its bubble takes the focus and a ring; a message with no bubble (only a quote) takes them on
+   *  the row. */
+  function revealMoment(row) {
+    const t = el.transcript;
+    const max = Math.max(0, t.scrollHeight - t.clientHeight);
+    const margin = parseFloat(win.getComputedStyle(row).scrollMarginTop) || 0;
+    const to = Math.min(max, Math.max(0, row.getBoundingClientRect().top - t.getBoundingClientRect().top + t.scrollTop - margin));
+    st.pinned = max - to < 24;                       // updatePinFromScroll's "at the bottom"
+    st.pinWrite = null;
+    st.restoreTop = null;
+    noteScrollIntent();                              // the scroll is the reader's own
+    if (el.jump) el.jump.hidden = st.pinned;
+    const target = row.querySelector(':scope > .ask-user-bubble') || row;
+    if (!target.hasAttribute('tabindex') && target.tabIndex < 0) target.setAttribute('tabindex', '-1');
+    target.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'start', behavior: motionOk() ? 'smooth' : 'auto' });
+    clearMomentHit();
+    void target.offsetWidth;                         // the same message again: restart the fade
+    target.classList.add('chat-moment-hit');
+    st.momentHit = { el: target, timer: setTimeout(clearMomentHit, MOMENT_HIT_MS) };
   }
 
   // ---- composer add-ons (worca Chat CONTRACT §2) ----------------------------
@@ -8551,6 +9213,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     setPlaceholder: (text) => { st.basePlaceholder = typeof text === 'string' && text ? text : INPUT_PLACEHOLDER; updateSuggestion(); },
     focus: () => focusComposer(),
     announce: (text) => announce(text),
+    refit: () => { if (el.fitBar) el.fitBar(); },   // an add-on put a control in the bar or took one out
   };
   function mountAddons() {
     for (const addon of composerAddons()) {
@@ -8593,6 +9256,16 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     }
     return out;
   }
+  /** CONTRACT §2 (sendFields): the fields an add-on adds to the draft as it is built at Send. Only the Refiner add-on
+   *  (id 'guide', GUIDE_ADDON_ID) is asked, and only `storySwitch: true` is kept; a missing or throwing hook is `{}`. */
+  function addonsSendFields() {
+    const a = st.addons.find((x) => x.id === 'guide');
+    if (!a || typeof a.handle.sendFields !== 'function') return {};
+    try {
+      const f = a.handle.sendFields();
+      return f && f.storySwitch === true ? { storySwitch: true } : {};
+    } catch (err) { console.warn(`[worca] composer add-on "${a.id}" sendFields failed`, err); return {}; }
+  }
   function destroyAddons() {
     for (const a of st.addons.splice(0)) {
       if (typeof a.handle.destroy === 'function') { try { a.handle.destroy(); } catch { /* a dead add-on never blocks teardown */ } }
@@ -8621,6 +9294,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   // MCP registry §9.4: in Auto the page is the scope, so a route change re-previews the picker.
   const onHashChange = () => { onPageChange(); if (!st.scope.pinned) scheduleMcpRefresh(); };
   win.addEventListener('hashchange', onHashChange);
+  win.addEventListener('pagehide', saveDraft);      // a reload or a closed tab keeps the last keys
   // The rail, the history column and the run panel change the conversation column's width with no window
   // resize; observe the column itself (guarded: jsdom has no ResizeObserver — P5's idiom). The transcript column
   // too: a card that grows after the flush that pinned it (a graph laying out, P3's card answering the run store)
@@ -8648,6 +9322,18 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     }
   }
 
+  // The moment track sits beside the scroller, never in it: it stays put, and renderTranscript's cleanup of the column
+  // cannot take it. Mounted after the panel's own observers: it watches the conversation too, with its own.
+  st.moments = mountMomentTrack({ doc, win, host: el.convo, scroller: el.transcript, column: el.transcriptCol, dock: el.chatDock,
+    rows: momentRows, rowEl: (id) => onPage(st.rowEls?.get(id)?.el), cardEl: (id) => onPage(st.cardEls?.get(id)?.el),
+    live: () => st.model?.live() || null, busy: () => !!st.model?.inFlight(), reveal: revealMoment, now, raf });
+  // The track lies over the transcript's gutter but outside the scroller: a wheel there scrolls the transcript too.
+  st.moments.el.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) return;                           // a pinch zoom
+    noteScrollIntent();
+    el.transcript.scrollTop += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.transcript.clientHeight : 1);
+  }, { passive: true });
+
   function destroy() {
     if (st.destroyed) return;
     st.destroyed = true;
@@ -8670,6 +9356,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     win.removeEventListener('blur', onScrollRelease);
     win.removeEventListener('resize', onWinResize);
     win.removeEventListener('hashchange', onHashChange);
+    win.removeEventListener('pagehide', saveDraft);
+    if (st.moments) st.moments.destroy();
+    clearMomentHit();
     if (dockRo) { dockRo.disconnect(); dockRo = null; }
     if (clearRo) { clearRo.disconnect(); clearRo = null; }
     if (el.scopeRo) { el.scopeRo.disconnect(); el.scopeRo = null; }
@@ -8740,8 +9429,30 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (st.destroyed || !threadId || st.threadId !== threadId) return;
       syncDesign({ id: threadId, designId: typeof designId === 'string' && designId ? designId : null });
     },
+    /** Chat `id` is not the chat on screen yet (it loads) and its chats-list row has a design. The chat on screen
+     *  answers through its mounted design (app.js designStudio). */
+    designChatLoading: (id) => typeof id === 'string' && !!id && st.threadId !== id && !!chatsCol && chatsCol.hasDesign(id),
+    /** The sidebar lights Design (on) or not: the chats list shows only chats with a design, or every chat. Settled at
+     *  the end of the task, so a design chat switching to another (its design leaves, the next one mounts) keeps the
+     *  list as it is. */
+    setListDesigns(on) {
+      st.listDesigns = !!on;
+      if (el.listNew) {                              // its New names what it starts
+        const name = st.listDesigns ? 'New design' : el.listNewName;
+        el.listNew.title = name;
+        el.listNew.setAttribute('aria-label', name);
+      }
+      if (st.listDesignsQueued) return;
+      st.listDesignsQueued = true;
+      queueMicrotask(() => {
+        st.listDesignsQueued = false;
+        if (!st.destroyed && chatsCol && chatsCol.setDesigns(st.listDesigns)) loadHistory();
+      });
+    },
     setHost,                                        // Ask worca beside the page: 'page' (the Chat section) or 'dock' (the side column)
     host: () => st.host,
+    runsChanged: () => { if (chatsCol) chatsCol.runsChanged(); },   // a run moved: the runs under the chats repaint
+    runPanelChanged: () => { if (chatsCol) chatsCol.paintCurrent(); },   // the run panel showed a run or closed
     appendToComposer,
     addFiles: (files) => addFiles(files),           // Pick element (issue 1064 slice 3): files the "+" checks take, as chips
     setQuote,

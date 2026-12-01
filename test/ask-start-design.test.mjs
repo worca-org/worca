@@ -142,3 +142,11 @@ test('designPromptBlock reads the image service for the pictures line', async ()
   assert.match(await designPromptBlock({ id: 't' }, { ...io, picturesReady: () => true }), /^pictures: on$/m);
   assert.doesNotMatch(await designPromptBlock({ id: 't' }, { ...io, picturesReady: () => { throw new Error('x'); } }), /^pictures:/m);
 });
+
+test('designPromptBlock shows the latest round when it stopped unfinished, and never a finished one', async () => {
+  const io = (b) => ({ designIdForThread: () => 'd_0123456789ab', getDesign: () => ({ id: 'd_0123456789ab', title: 'T', kind: 'web', status: 'done', version: 2 }),
+    readPlan: () => null, latestBuild: () => b, picturesReady: () => true });
+  const stalled = await designPromptBlock({ id: 't' }, io({ id: 'b_1', round: 2, status: 'error', reason: 'turn-limit' }));
+  assert.match(stalled, /^build: none running$\n^unfinished build: b_1 error \(round 2\) · reason turn-limit/m);
+  assert.doesNotMatch(await designPromptBlock({ id: 't' }, io({ id: 'b_1', round: 2, status: 'done', reason: null })), /unfinished/);
+});

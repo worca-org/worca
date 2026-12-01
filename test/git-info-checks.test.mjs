@@ -149,8 +149,9 @@ test('findPrForBranch: the verdict is opt-in (withVerdict), read only for an OPE
     calls.push([cmd, ...args]);
     if (cmd === 'gh' && args[0] === '--version') return ok('gh 2.x');
     if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'view' && args[4] === 'number,state,url,isDraft,mergeable') return ok(JSON.stringify({ number: 781, state, url: URL }));
-    if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'view' && args[4] === 'isDraft,reviewDecision,mergeable,statusCheckRollup') {
-      return ok(JSON.stringify({ isDraft: false, reviewDecision: null, mergeable: 'MERGEABLE',
+    // A recorded URL read with the verdict: one view with both field sets.
+    if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'view' && args[4] === 'number,state,url,isDraft,mergeable,reviewDecision,statusCheckRollup') {
+      return ok(JSON.stringify({ number: 781, state, url: URL, isDraft: false, reviewDecision: null, mergeable: 'MERGEABLE',
         statusCheckRollup: [run('COMPLETED', 'FAILURE'), run('COMPLETED', 'FAILURE'), run('COMPLETED', 'FAILURE'), run('COMPLETED', 'SUCCESS')] }));
     }
     return ok('');
@@ -158,6 +159,7 @@ test('findPrForBranch: the verdict is opt-in (withVerdict), read only for an OPE
   const views = () => calls.filter((c) => c[0] === 'gh' && c[2] === 'view').length;
   const withV = await findPrForBranch({ projectDir: '/p', head: 'feat/x', prUrl: URL, withVerdict: true });
   assert.equal(withV.verdict.checks.failed, 3);
+  assert.equal(views(), 1, 'the PR and its verdict in one view');
   calls.length = 0;
   assert.deepEqual(await findPrForBranch({ projectDir: '/p', head: 'feat/x', prUrl: URL }), { state: 'OPEN', url: URL, number: 781, isDraft: false, mergeable: 'UNKNOWN' });
   assert.equal(views(), 1, 'no verdict call without withVerdict');

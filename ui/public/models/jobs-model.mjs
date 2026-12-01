@@ -5,8 +5,8 @@
 // and Design cards), counts what differs, and turns the differences into ONE POST /api/settings body by handing each
 // of today's two mappers only its own ids: role ids to rolesPatchToSettingsBody (which reads any id as a role), every
 // other id to enginePatchToSettingsBody. The words a row shows when it follows something are today's.
-import { HELPER_JOBS, DESIGN_JOBS } from '../../../src/shared/model-jobs.mjs';
-import { MODEL_ROLES, ROLE_LABELS, ROLE_SUBS, roleOfSettingId, jobSlot } from '../../../src/shared/model-roles.mjs';
+import { HELPER_JOBS, DESIGN_JOBS, coversOf } from '../../../src/shared/model-jobs.mjs';
+import { MODEL_ROLES, ROLE_LABELS, ROLE_SUBS, roleOfSettingId, jobSlot, isCliDecides, CLI_DECIDES, decidesLabel, toolDecidesText } from '../../../src/shared/model-roles.mjs';
 import { DESIGN_ENGINE_NAMES } from '../../../src/shared/design-names.mjs';
 import { engineLabel, SIGN_IN_ENGINE_NAMES } from '../../../src/shared/engine-switch.mjs';
 import { rolesPatchToSettingsBody, enginePatchToSettingsBody, helpersNote } from '../engine-settings-view.mjs';
@@ -25,11 +25,14 @@ const WORCA_DEFAULT = "Worca's default";
 function norm(v) {
   if (typeof v === 'string') return v ? { model: v } : null;
   if (!v || typeof v !== 'object') return null;
+  if (isCliDecides(v)) return { ...CLI_DECIDES };   // #1450 "Let <tool> decide": kept, never read as "cleared"
   const model = str(v.model);
   const effort = str(v.effort);
   return model || effort ? { ...(model ? { model } : {}), ...(effort ? { effort } : {}) } : null;
 }
-const same = (a, b) => (a?.model || '') === (b?.model || '') && (a?.effort || '') === (b?.effort || '');
+const same = (a, b) => isCliDecides(a) === isCliDecides(b) && (a?.model || '') === (b?.model || '') && (a?.effort || '') === (b?.effort || '');
+/** The tool's name in "Let <tool> decide" / "From <Role> · <tool> decides". */
+const toolName = (engine) => (engine === 'codex' ? 'Codex' : engineLabel(engine));
 
 /** What is stored, by setting id; an id with nothing stored is absent. Values { model?, effort? } with null/'' keys
  *  dropped (a string setting becomes { model }; '' / null / { model: null, effort: null } are absent).
@@ -95,23 +98,17 @@ export function jobDefaultText(id, { engine, settings, catalog } = {}) {
   const ownDefault = `${engineLabel(e)}'s default model`;
   if (rest.startsWith('steps.')) return words(SIGN_IN_ENGINE_NAMES.includes(e) ? ownDefault : "The workflow's model");
   if (rest.startsWith('design.')) {
-    if (e === 'codex') return words("Codex's default model (GPT-5.6 Sol)");
+    if (e === 'codex') return words("Codex's default model");
     return words(e === 'copilot' || SIGN_IN_ENGINE_NAMES.includes(e) ? ownDefault : DEFAULT_MODEL);
   }
-  if (e === 'codex') return words(`${engineLabel('codex')}'s default model (GPT-5.6 Sol)`);
+  if (e === 'codex') return words(`${engineLabel('codex')}'s default model`);
   if (e !== 'claude') return words(DEFAULT_MODEL);
   const s = plain(settings);
   const job = rest.startsWith('utility.') ? rest.slice('utility.'.length) : rest;
-  if (job === 'memoryDefrag' || job === 'secondOpinion') {
+  // Every other job follows its role (model-jobs.mjs MODEL_JOBS); only the role-less second opinion keeps a factory pair.
+  if (job === 'secondOpinion') {
     const p = own(own(own(s.factoryModels, 'claude'), 'helpers'), job);
     if (p && str(p.model)) return pairText(p, catalog);
-  } else if (job === 'commandSummary') {
-    // Unset, it runs on the cheapest ready Claude model: today's empty option names that model, never an effort.
-    const c = plain(s.commandSummaryModelEffective);
-    if (c.source === 'auto' && str(c.model)) return words(`${labelOf(c.model, catalog)} (default)`);
-  } else if (job === 'requirementsInterview') {
-    const p = plain(s.requirementsInterviewDefault);
-    if (str(p.model)) return pairText(p, catalog);
   }
   return words(DEFAULT_MODEL);
 }
@@ -119,7 +116,7 @@ export function jobDefaultText(id, { engine, settings, catalog } = {}) {
 const countText = (n, one, many) => (n === 1 ? one : `${n} ${many}`);
 
 /** data = { settings, steps: [{ key, label }], catalog, engines: [{ name, label, ready, reason }] | null,
- *    locks: [{ name, reason }], flags: { requirements, design, smartRunNaming, commandSummaries } (resolved booleans;
+ *    locks: [{ name, reason }], flags: { requirements, design, smartRunNaming, commandSummaries, shaperSmallRuns } (resolved booleans;
  *    a missing flag is off), testable: Set<string> }
  *  view = { engine, showAll: { steps: false, helpers: false }, revealed: Set<string> }
  *  → { engine, engineLabel, defaultEngine, isDefault, canDefault, defaultTitle, reason,
@@ -152,11 +149,29 @@ export function buildJobs(data, draft, view) {
     const pick = valueOf(`models.${engine}.roles.${role}`);
     return pick && pick.model ? pick : null;
   };
+  // #1450: what an empty role runs here — Worca's default (GET /api/settings roleDefaults) on Claude Code (unless it is
+  // signed out) and Codex; on every other harness, or Claude Code signed out, the tool decides.
+  const defaults = plain(own(plain(settings.roleDefaults), engine));
+  const hasDefaults = Object.keys(defaults).length > 0 && !(engine === 'claude' && settings.claudeAuth === 'signed-out');
+  const knowsDefaults = Object.keys(plain(settings.roleDefaults)).length > 0;   // an older payload: today's words
+  const roleDefault = (role) => (hasDefaults && role ? str(own(plain(own(defaults, role)), 'model')) : '');
+  const roleCliDecides = (role) => !!role && isCliDecides(valueOf(`models.${engine}.roles.${role}`));
+  // Claude Code and Codex with no default to run (Claude Code signed out, or the default not in the catalog): an empty
+  // role has no model and its jobs refuse (model-roles.mjs roleUnsetMessage) until a model or "Let <tool> decide".
+  const refusesHere = knowsDefaults && (engine === 'claude' || engine === 'codex');
+  const roleRefuses = (role) => refusesHere && !!role && !roleDefault(role);
+  const noneText = engine === 'claude' && settings.claudeAuth === 'signed-out' ? 'None: its jobs stop until you sign in or pick one'
+    : 'None: its jobs stop until you pick one';
   /** What a row with no model of its own shows: its role's "From …" words when that role is set (the model's name,
-   *  else its id, as today's empty option), else today's default words. */
+   *  else its id, as today's empty option), the role's Worca default or "<tool> decides", else today's default words. */
   const fallback = (id, role) => {
     const pick = rolePick(role);
-    return pick ? { text: `From ${ROLE_LABELS[role]} · ${labelOf(pick.model, catalog)}`, effort: pick.effort || '' } : jobDefaultText(id, ctx);
+    if (pick) return { text: `From ${ROLE_LABELS[role]} · ${labelOf(pick.model, catalog)}`, effort: pick.effort || '' };
+    if (role && roleCliDecides(role)) return { text: `From ${ROLE_LABELS[role]} · ${toolName(engine)} decides`, effort: '' };
+    const dflt = roleDefault(role);
+    if (dflt) return { text: `From ${ROLE_LABELS[role]} · ${labelOf(dflt, catalog)} (Worca default)`, effort: '' };
+    if (roleRefuses(role)) return { text: `From ${ROLE_LABELS[role]} · not set: this job stops`, effort: '' };
+    return jobDefaultText(id, ctx);
   };
 
   // clearLabel: what a tile's picker clears back to (the prototype's words). A stored effort with no model (the server
@@ -164,13 +179,21 @@ export function buildJobs(data, draft, view) {
   const roles = MODEL_ROLES.map((role) => {
     const id = `models.${engine}.roles.${role}`;
     const value = valueOf(id);
-    const label = value ? pickLabel(value, catalog) : null;
+    const decides = isCliDecides(value);
+    const label = value && !decides ? pickLabel(value, catalog) : null;
+    const dflt = roleDefault(role);
+    const emptyText = !knowsDefaults ? "Each job's own default"
+      : dflt ? `Worca default · ${labelOf(dflt, catalog)}` : roleRefuses(role) ? noneText : toolDecidesText(engineLabel(engine));
     return {
       id, role, name: ROLE_LABELS[role], sub: ROLE_SUBS[role], value,
-      text: value && value.model ? label.text : "Each job's own default",
-      effortText: !value ? '' : value.effort ? `${value.effort} effort` : 'Model default effort',
+      // The jobs this role covers on this harness, from the one job table (empty: no Covers line).
+      covers: coversOf(role, engine),
+      text: decides ? decidesLabel(toolName(engine)) : value && value.model ? label.text : emptyText,
+      effortText: !value || decides ? '' : value.effort ? `${value.effort} effort` : 'Model default effort',
       model: label ? label.model : null,
-      clearLabel: "Each job's own default",
+      clearLabel: !knowsDefaults ? "Each job's own default" : dflt ? `Worca's default (${labelOf(dflt, catalog)})` : roleRefuses(role) ? noneText : toolDecidesText(engineLabel(engine)),
+      // "Let Claude Code decide" / "Let Codex decide" is offered where an empty role means a Worca default or a refusal.
+      decideLabel: hasDefaults || roleRefuses(role) ? decidesLabel(toolName(engine)) : '',
     };
   });
 
@@ -178,9 +201,10 @@ export function buildJobs(data, draft, view) {
     const value = valueOf(id);
     const clearLabel = role ? `Follow ${ROLE_LABELS[role]}` : WORCA_DEFAULT;
     if (!value) {
-      // A job that keeps a model only (today's disabled "Default" effort) never runs at its role's effort.
+      // A job that keeps a model only (no effort of its own to pick) still runs at its role's effort when the role
+      // wins (the job resolver's pick.effort): the row shows it.
       const f = fallback(id, role);
-      return { id, name, sub: '', own: false, value: null, text: f.text, effort: modelOnly ? '' : f.effort, model: null, missing: false, inherit: true,
+      return { id, name, sub: '', own: false, value: null, text: f.text, effort: f.effort, model: null, missing: false, inherit: true,
         role, clearLabel, modelOnly, allowEffortOnly, canTest: false };
     }
     // An effort with no model (a step, a Codex helper job, the interview) reads as the row would without a value.
@@ -219,7 +243,7 @@ export function buildJobs(data, draft, view) {
   const helperJobs = Object.hasOwn(HELPER_JOBS, engine) ? HELPER_JOBS[engine] : null;
   if (helperJobs) {
     const jobs = helperJobs.filter((j) => !j.flag || flagOn(j.flag))
-      .map((j) => ({ id: j.settingId, name: j.label, role: j.key === 'requirementsInterview' ? null : j.role, modelOnly: !!j.modelOnly }));
+      .map((j) => ({ id: j.settingId, name: j.label, role: j.role, modelOnly: !!j.modelOnly }));
     sections.push(section({ key: 'helpers', title: 'Helper jobs', jobs, overrideLabel: 'Override a helper job', showingAll: !!showAll.helpers }));
   } else {
     sections.push({ key: 'helpers', title: 'Helper jobs', count: 0, overrideLabel: '', note: helpersNote(engine), rows: [], moreText: '',
@@ -235,9 +259,15 @@ export function buildJobs(data, draft, view) {
   // warning says nothing.
   const ready = (Array.isArray(d.engines) ? d.engines : []).find((x) => x && x.name === engine) || null;
   const label = (ready && str(ready.label)) || engineLabel(engine);
-  const reason = !ready ? ''
+  const local = !ready ? ''
     : !ready.ready ? `${label} can't start runs yet: ${String(ready.reason || 'its check did not answer').replace(/\.$/, '')}.`
       : ready.reason ? `${label} can start runs: its CLI is installed and signed in. Note: ${String(ready.reason).replace(/\.$/, '')}.` : '';
+  // A configured remote backend (GET /api/engines `sandbox`): whether Worca can sign this harness's model calls from a
+  // sandbox (the credential stays on the server; the sandbox reaches the model through Worca's relay).
+  const box = ready && ready.sandbox && Array.isArray(ready.sandbox.titles)
+    ? `Remote sandbox (${ready.sandbox.titles.join(', ')}): ${ready.sandbox.ready ? 'Worca can sign its model calls from the sandbox.'
+      : `${String(ready.sandbox.reason || 'Worca cannot sign its model calls').replace(/\.$/, '')}.`}` : '';
+  const reason = [local, box].filter(Boolean).join(' ');
   const lock = (Array.isArray(d.locks) ? d.locks : []).find((l) => l && l.name === engine) || null;
   const isDefault = defaultEngine === engine;
   const dirty = jobsDirty(draft, saved).length;

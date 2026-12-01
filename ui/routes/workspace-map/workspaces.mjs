@@ -356,7 +356,10 @@ app.post('/api/workspaces/:id/map/render', async (req, res) => {
  * signed-out install that reaches its models through a gateway (auto/runnable.mjs) still scans.
  */
 async function refuseSignedOutScan(res, models) {
-  if (models && modelHasBaseUrlRouting(models.scanModel)) return false;
+  // No scan model at all (the Everyday tasks role is empty and Claude Code is signed out): the role's 409.
+  if (models && models.refusal) { res.status(409).json({ code: models.refusal.code, error: models.refusal.message, role: models.refusal.role }); return true; }
+  // A null scan model ("Let Claude Code decide" as the role) names no model to sign in for.
+  if (models && ((models.scanModel === null && !models.needsModel) || modelHasBaseUrlRouting(models.scanModel))) return false;
   return refuseSignedOutClaude(res, scanSignInMessage(models));
 }
 

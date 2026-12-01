@@ -261,7 +261,7 @@ app.delete('/api/schedules/:id', async (req, res) => {
   res.status(r.status).json(r.body);
 });
 
-// POST /api/schedules/:id/run-now — start a ticket now, or one extra occurrence of a series.
+// POST /api/schedules/:id/run-now — start a ticket now, or one extra run of a series (not an occurrence).
 app.post('/api/schedules/:id/run-now', async (req, res) => {
   const r = await scheduleVerb('run-now', req.params.id, {}, { by: actorOf(req) });
   res.status(r.status).json(r.body);

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
 
 useTempHome(after);
@@ -129,4 +130,26 @@ test('Add to group answers an Undo token: Undo puts the chat back in its old gro
   const page = await (await call('GET', '/api/ask/threads?show=all&limit=50')).json();
   assert.equal(page.threads.find((t) => t.id === a.id).groupId, one.id);
   assert.equal((await call('POST', '/api/ask/groups/undo', { token: moved.undo })).status, 410);
+});
+
+test('deleting a group with its chats broadcasts ask-thread-deleted with the deleted ids; ungrouping sends none', async () => {
+  process.env.WORCA_FLAGS = '';
+  const msgs = [];
+  const ws = new WebSocket(`${base.replace('http', 'ws')}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
+  const deleted = () => msgs.filter((x) => x.type === 'ask-thread-deleted');
+  const settle = () => new Promise((r) => setTimeout(r, 60));
+  const [a, b] = [await chat('da'), await chat('db')];
+  let { group } = await (await call('POST', '/api/ask/groups', { name: 'G', threadIds: [a.id, b.id] })).json();
+  assert.equal((await call('DELETE', `/api/ask/groups/${group.id}`)).status, 200);
+  await settle();
+  assert.deepEqual(deleted(), [], 'ungrouped: every chat stays');
+  ({ group } = await (await call('POST', '/api/ask/groups', { name: 'G', threadIds: [a.id, b.id] })).json());
+  assert.equal((await call('DELETE', `/api/ask/groups/${group.id}?deleteChats=true`)).status, 200);
+  await settle();
+  assert.equal(deleted().length, 1);
+  assert.deepEqual(Object.keys(deleted()[0]).sort(), ['threadIds', 'type']);
+  assert.deepEqual([...deleted()[0].threadIds].sort(), [a.id, b.id].sort());
+  ws.close();
 });

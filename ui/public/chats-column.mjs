@@ -16,7 +16,7 @@ import { openChatGroupDialog } from './chat-group-dialog.mjs';
 import { readRecentGroups, noteRecentGroup, addedNotice } from './group-add.mjs';
 import { CHAT_BUSY, chatGroupBusyText } from '../../src/shared/chat-busy.mjs';
 import { buildChatsModel, chatArchivePlan, chatRowMenuItems, chatGroupMenuItems, CHAT_STATES, chatsViewChip, chatsViewMenuItems, loadChatsView,
-  saveChatsView, DEFAULT_CHATS_VIEW, CHATS_PAGE, CHATS_EMPTY, CHATS_LOADING, CHATS_OFFLINE, CHATS_LIST_W_KEY } from './chats-list.mjs';
+  saveChatsView, DEFAULT_CHATS_VIEW, CHATS_PAGE, CHATS_EMPTY, DESIGN_CHATS_EMPTY, CHATS_LOADING, CHATS_OFFLINE, CHATS_LIST_W_KEY } from './chats-list.mjs';
 
 // The route's own clamp. A refresh re-reads as many chats as are loaded, up to this; past it the refresh keeps the
 // first MAX_PAGE and the cursor after them, so "Show older" / "Show more" carries on from there (rows loaded beyond
@@ -25,14 +25,16 @@ const MAX_PAGE = 200;
 
 export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = () => Date.now(), level = () => 'simple',
   scopeName = () => '', currentId = () => null, onOpen, onRename, onDelete, onHelp = () => {},
-  flagOn = () => false, confirm = async () => false, onChatsGone = () => {}, onChatsArchived = () => {}, requestRefresh = null, onThreads = () => {}, newButton = null }) {
+  flagOn = () => false, confirm = async () => false, onChatsGone = () => {}, onChatsArchived = () => {}, requestRefresh = null, onThreads = () => {}, newButton = null, howtoButton = null,
+  runRows = null, onOpenRun = () => {}, openRun = () => null }) {
   const doc = host.ownerDocument;
   const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   // focusKey uses list-dom.mjs's navKey form (`row:chat:ID`, `sec:older`), as runsUi does.
   const st = { view: loadChatsView(storage), threads: [], cursor: null, total: null, counts: {}, gen: 0, olderOpen: false,
     collapsed: new Set(), sel: createRunsSelection(), selecting: false, anchorKey: null, focusKey: null, near: [], byKey: new Map(),
     model: null, timer: null, cmd: new Map(), destroyed: false, loaded: false, failed: false,
-    groups: [], toggled: new Map() };   // #948 s3: the topic groups (GET /api/ask/groups) and the person's ⌄ per group row
+    groups: [], toggled: new Map(),   // #948 s3: the topic groups (GET /api/ask/groups) and the person's ⌄ per group row
+    designs: false };                 // only chats with a design: the list beside Design (setDesigns)
 
   // Head, chip, list, bar: the Runs markup (index.html #runs-list-pane and #runs-bulk), built here because ask-panel
   // builds the whole aside in JS.
@@ -43,8 +45,10 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
   viewBtn.setAttribute('aria-haspopup', 'menu');
   viewBtn.setAttribute('aria-expanded', 'false');
   viewBtn.append(icon(doc, 'chevron-down', 14));
-  // New chat leads the list's head, as New run does the Runs list's (`newButton`: the panel's own button).
-  head.append(el('h2', 'runs-head-title', 'Chats'), ...(newButton ? [newButton] : []), viewBtn);
+  // New chat comes after View, as New run does in the Runs list's head (`newButton`: the panel's own button); the page's
+  // How it works button ends the head (`howtoButton`: how-it-works.mjs's, named for Chat or Design as the route goes).
+  const title = el('h2', 'runs-head-title', 'Chats');
+  head.append(title, viewBtn, ...(newButton ? [newButton] : []), ...(howtoButton ? [howtoButton] : []));
   const chip = el('div', 'runs-view-chip');
   chip.id = 'chats-view-chip';
   chip.hidden = true;
@@ -83,7 +87,7 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
   // selects like a row; selectedRows() expands it. The range is the one Shift+↑/↓ extends over.
   const unbindSelect = bindPointerSelect({ list, win, visibleKeys: () => rove.items().map((n) => n.dataset.rowKey).filter(Boolean),
     getAnchor: () => st.anchorKey, setAnchor: (k) => { st.anchorKey = k; },
-    toggle: (k) => { st.selecting = true; toggleSel(k); },
+    toggle: (k) => { if (isRun(st.byKey.get(k))) return; st.selecting = true; toggleSel(k); },
     selectRange: (keys) => { st.selecting = true; st.sel.selectAll(keys); paint(); } });
   const page = host.closest('[data-chat-page]') || host.parentElement;
   const resize = mountRunsResize(page, { storage, win, key: CHATS_LIST_W_KEY, cssVar: '--chats-list-w', paneSel: '.chat-history',
@@ -92,7 +96,7 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
   // ---- data ----
   const sortOf = () => (st.view.groupBy === 'date' && st.view.show === 'all' ? 'activity' : st.view.sort);
   const query = (extra = {}) => new URLSearchParams({ show: st.view.show, sort: sortOf(),
-    limit: String(extra.limit || CHATS_PAGE), ...(extra.cursor ? { cursor: extra.cursor } : {}) }).toString();
+    limit: String(extra.limit || CHATS_PAGE), ...(extra.cursor ? { cursor: extra.cursor } : {}), ...(st.designs ? { designs: '1' } : {}) }).toString();
   async function load({ cursor = null } = {}) {
     const gen = ++st.gen;
     const limit = cursor ? CHATS_PAGE : Math.min(MAX_PAGE, Math.max(CHATS_PAGE, st.threads.length));
@@ -139,15 +143,18 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
     if (st.destroyed) return;
     const hadFocus = list.contains(doc.activeElement);
     st.model = buildChatsModel({ threads: st.threads, view: st.view, total: st.total, more: !!st.cursor, olderOpen: st.olderOpen,
-      collapsed: st.collapsed, groups: st.groups, toggled: st.toggled, scopeName, now: now() });
-    st.byKey = new Map(st.model.sections.flatMap((s) => s.rows)
-      .flatMap((r) => (r.kind === 'chat-group' ? [r, ...r.members] : [r])).map((r) => [r.key, r]));
+      collapsed: st.collapsed, groups: st.groups, toggled: st.toggled, scopeName, runRows, now: now() });
+    // Every row and member: a group's chats, and the runs under a chat (View › Runs › Under chats).
+    const flat = (r) => [r, ...(r.members || []).flatMap(flat)];
+    st.byKey = new Map(st.model.sections.flatMap((s) => s.rows).flatMap(flat).map((r) => [r.key, r]));
+    st.runsSig = runsSig();
     // D9: a group the model opened (a chat needs you or works) stays open for the session once the chat settles.
     for (const r of st.byKey.values()) if (r.kind === 'chat-group' && r.open && !st.toggled.has(r.key)) st.toggled.set(r.key, true);
     st.sel.prune(new Set(st.byKey.keys()));
     const checked = new Set([...st.sel.keys()]);
     list.replaceChildren(...renderRunsList(doc, st.model, { checked, selecting: st.selecting || st.sel.size > 0,
-      emptyText: 'No chats yet.', emptyByShow: CHATS_EMPTY, loading: !st.loaded && !st.failed, offline: st.failed,
+      emptyText: st.designs ? 'No design chats yet.' : 'No chats yet.', emptyByShow: st.designs ? DESIGN_CHATS_EMPTY : CHATS_EMPTY,
+      loading: !st.loaded && !st.failed, offline: st.failed,
       retry: st.failed, loadingText: CHATS_LOADING, offlineText: CHATS_OFFLINE }));
     paintCurrent();
     paintChip();
@@ -155,7 +162,8 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
     // The chats the list holds now, in its view (ask-panel.mjs: the side column's Recent chats). `loaded`: false while
     // "Loading chats…" (a view change); `newest`: they hold the newest chats by activity — the All view in activity order
     // (pinned chats lead its page), or every chat the view has.
-    onThreads(st.threads, st.view, { loaded: st.loaded, newest: st.view.show === 'all' && (!st.cursor || sortOf() === 'activity') });
+    // Design chats only are never the newest chats.
+    onThreads(st.threads, st.view, { loaded: st.loaded, newest: !st.designs && st.view.show === 'all' && (!st.cursor || sortOf() === 'activity') });
     // A focused row the repaint dropped (E, a bulk archive) hands its stop to the nearest row still shown.
     if (st.near.length && !rove.find([st.focusKey])) { const n = rove.find(st.near); if (n) st.focusKey = navKey(n); }
     st.near = [];
@@ -166,10 +174,15 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
   }
   function paintCurrent() {
     const id = currentId();
-    for (const a of list.querySelectorAll('a.runs-row')) {
-      const on = !!id && a.dataset.rowKey === `chat:${id}`;
-      a.classList.toggle('selected', on);
-      if (on) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
+    const ref = id ? openRun() : null;   // { kind, id }: the run the chat's run panel shows
+    const rows = [...list.querySelectorAll('a.runs-row')];
+    // Only the open chat's own runs: its row holds the block fill, the run's row the selected one over it.
+    const run = ref ? rows.find((a) => a.dataset.rowKey?.startsWith(`chatrun:${id}/`)
+      && (ref.id === a.dataset.runId || ref.id === a.dataset.pipelineId)) : null;
+    for (const a of rows) {
+      const chat = !!id && a.dataset.rowKey === `chat:${id}`;
+      a.classList.toggle('selected', chat || a === run);
+      if (chat || a === run) a.setAttribute('aria-current', chat && run ? 'location' : 'true'); else a.removeAttribute('aria-current');
     }
     // #948 s3: a collapsed group holding the open chat takes the lighter fill (the Runs member-open rule).
     for (const a of list.querySelectorAll('a.runs-row-chat-group')) {
@@ -187,7 +200,7 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
     const seen = new Set();
     return [...st.sel.keys()].map((k) => st.byKey.get(k)).filter(Boolean)
       .flatMap((r) => (r.kind === 'chat-group' ? r.members : [r]))
-      .filter((r) => (seen.has(r.key) ? false : seen.add(r.key)));
+      .filter((r) => r.kind === 'chat' && (seen.has(r.key) ? false : seen.add(r.key)));   // a run under a chat is not one
   };
   function paintBar() {
     const on = st.selecting || st.sel.size > 0;
@@ -362,10 +375,19 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
       rove.focus(rove.rove());
     },
   };
-  const menuItems = (r) => (r.kind === 'chat-group' ? chatGroupMenuItems(r, { mac: isMac(win), on }) : chatRowMenuItems(r, { mac: isMac(win), on }));
+  const isRun = (r) => !!r && !!r.chatId;   // a run under its chat (chats-list.mjs withRuns)
+  const foldable = (r) => !!r && (r.kind === 'chat-group' || (r.kind === 'chat' && !!(r.members && r.members.length)));
+  const menuItems = (r) => (isRun(r) ? [{ label: 'Open run', key: 'open', onSelect: () => openRunRow(r) },
+    { label: 'Show in Runs', onSelect: () => { win.location.hash = r.href; } }]
+    : r.kind === 'chat-group' ? chatGroupMenuItems(r, { mac: isMac(win), on }) : chatRowMenuItems(r, { mac: isMac(win), on }));
+  /** A run under a chat opens beside its chat: the chat first, then the run (ask-panel.mjs onOpenRun). */
+  function openRunRow(r) {
+    st.focusKey = `row:${r.key}`;
+    onOpenRun({ runId: r.runId || '', pipelineId: r.pipelineId || '', projectKey: r.projectKey || '' }, r.chatId);
+  }
   function toggleGroup(key, open = null) {
     const r = st.byKey.get(key);
-    if (!r || r.kind !== 'chat-group') return;
+    if (!foldable(r)) return;
     st.toggled.set(key, open == null ? !r.open : open);
     paint();
     st.focusKey = `row:${key}`;          // after the paint (runs-list repaint-refocus trap)
@@ -399,11 +421,20 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
       e.preventDefault();
       const r = st.byKey.get(a.dataset.rowKey);
       if (!r) return;
-      if (st.selecting || st.sel.size) { toggleSel(r.key); return; }
+      if (st.selecting || st.sel.size) { if (!isRun(r)) toggleSel(r.key); return; }
       if (r.kind === 'chat-group') { toggleGroup(r.key); return; }   // a chat group has no page: the row expands
+      if (isRun(r)) { openRunRow(r); return; }
       st.focusKey = navKey(a);
       onOpen(r.id);
     }
+  });
+  // A double click on a chat with runs under it folds or unfolds them (its first click opened the chat).
+  list.addEventListener('dblclick', (e) => {
+    const a = e.target.closest('a.runs-row');
+    const r = a ? st.byKey.get(a.dataset.rowKey) : null;
+    if (!r || r.kind !== 'chat' || !foldable(r) || st.selecting || st.sel.size) return;
+    e.preventDefault();
+    toggleGroup(r.key);
   });
   list.addEventListener('keydown', (e) => {
     const t = e.target;
@@ -432,23 +463,24 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
       }
       case 'open':
         if (r && r.kind === 'chat-group') { toggleGroup(r.key); return; }
+        if (isRun(r)) { openRunRow(r); return; }
         if (r) { st.focusKey = navKey(rowEl); onOpen(r.id); }
         return;
       case 'unfold': case 'fold': {
-        if (r && r.kind === 'chat-group') { toggleGroup(r.key, act === 'unfold'); return; }
+        if (foldable(r)) { toggleGroup(r.key, act === 'unfold'); return; }
         const h = t.closest('button.runs-sec-head');
         if (h) toggleSection(h.dataset.sectionKey, act === 'unfold');
         return;
       }
       case 'menu': if (r) openRowMenu(r, rowEl.closest('.runs-item').querySelector('.runs-more')); return;
-      case 'toggle': if (r) { st.selecting = true; toggleSel(r.key); } return;
-      case 'all': st.selecting = true; st.sel.selectAll([...st.byKey.keys()]); paint(); return;
+      case 'toggle': if (r && !isRun(r)) { st.selecting = true; toggleSel(r.key); } return;
+      case 'all': st.selecting = true; st.sel.selectAll([...st.byKey.values()].filter((x) => !isRun(x)).map((x) => x.key)); paint(); return;
       case 'clear': st.sel.clear(); st.selecting = false; st.anchorKey = null; paint(); return;
       default: break;
     }
     if (act === 'archive' && st.sel.size) { void archive(selectedRows(), { unarchive: st.view.show === 'archived' }); return; }
     if (act === 'add-to-group' && st.sel.size) { addToGroup(selectedRows(), groupBtn); return; }
-    if (!r) return;
+    if (!r || isRun(r)) return;   // a run under a chat takes Enter and ⋯ only
     // A busy row's Archive is disabled in ⋯; from the keyboard the reason comes as a toast (no hover there).
     if (act === 'archive' && r.busy && !r.isArchived) {
       notify({ tone: 'info', title: r.kind === 'chat-group' ? chatGroupBusyText(r.busyTitle) : CHAT_BUSY[r.busy], key: 'chat-busy' }, { doc });
@@ -468,6 +500,12 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
   function setView(p) {
     st.view = { ...st.view, ...p };
     saveChatsView(storage, st.view);
+    if (Object.keys(p).every((k) => k === 'runs')) { paint(); return; }   // Runs only arranges the rows on hand
+    restart();
+    void refresh();
+  }
+  /** A new set of chats: "Loading chats…" until it answers, never the old set's rows or count. */
+  function restart() {
     st.threads = [];
     st.cursor = null;
     st.total = null;          // "Loading chats…" until the new view answers, never the old view's count
@@ -476,7 +514,6 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
     st.anchorKey = null;
     st.olderOpen = false;
     paint();
-    void refresh();
   }
   bar.addEventListener('click', (e) => {
     const b = e.target.closest('[data-bulk]');
@@ -486,10 +523,28 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
     void archive(selectedRows(), { unarchive: st.view.show === 'archived' });
   });
 
+  /** What the runs under the chats show: a run's frame repaints the column only when this changes. */
+  function runsSig() {
+    if (!runRows || st.view.runs !== 'nested') return '';
+    const out = [];
+    for (const t of st.threads) {
+      if (!Array.isArray(t.startedRunRefs) || !t.startedRunRefs.length) continue;
+      for (const m of runRows(t.startedRunRefs) || []) {
+        if (!m) continue;
+        const pr = m.model.progress;
+        out.push([m.runId || m.pipelineId, m.title, m.model.state, m.model.line, m.model.symbol || '', m.model.pulse ? 1 : 0,
+          pr ? [pr.stage || '', pr.label || '', Math.round((pr.fraction || 0) * 20)] : 0]);
+      }
+    }
+    return JSON.stringify(out);
+  }
+
   paint();   // "Loading chats…" until the first answer
   return {
     refresh,
     paintCurrent,
+    /** The runs changed (app.js): repaint when a run under a chat shows something new. */
+    runsChanged() { if (!st.destroyed && st.loaded && runsSig() !== st.runsSig) paint(); },
     /** A WS frame the panel saw: a command starting or ending changes a chat's busy state (ask-command tails do not). */
     onFrame(f) {
       // Clear chat history: the chats it names (every one when it names none) leave at once, then the list re-reads.
@@ -518,6 +573,19 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
       return k ? k.slice('chat:'.length) : null;
     },
     focusTarget: () => rove.rove() || viewBtn,
+    /** Only chats with a design (`on`, the list beside Design), or every chat. A change empties the list and drops a
+     *  load in flight; the caller fetches the new set (true = changed). */
+    setDesigns(on) {
+      if (!!on === st.designs) return false;
+      st.designs = !!on;
+      st.gen += 1;
+      title.textContent = st.designs ? 'Design chats' : 'Chats';
+      list.setAttribute('aria-label', title.textContent);
+      restart();
+      return true;
+    },
+    /** Whether the list's row for chat `id` says it has a design (false for a chat the list does not hold). */
+    hasDesign: (id) => st.threads.some((t) => t.id === id && typeof t.designId === 'string' && !!t.designId),
     destroy() {
       unbindSelect();
       st.destroyed = true;

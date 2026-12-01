@@ -1,0 +1,10 @@
+{
+  "capturedAt": "82d2c5f1e",
+  "cases": {
+    "live-running": "<div class=\"rd-stats\" data-n=\"2\"><div><b class=\"run-time\">T</b><span>time</span></div><div><b>$1.50</b><span>cost</span></div></div>",
+    "live-finished-git": "<div class=\"rd-stats\" data-n=\"3\"><div><b>2m 0s</b><span>time</span></div><div><b>$0.50</b><span>cost</span></div><div><a class=\"rd-stat-link\" href=\"#running/r-done/details/diff\"><b><span class=\"mono hd-diff-counts\"><span class=\"diff-add\">+12</span> <span class=\"diff-del\">−3</span></span></b></a><span>2 files changed</span></div></div>",
+    "live-finished-folder": "<div class=\"rd-stats\" data-n=\"3\"><div><b>0s</b><span>time</span></div><div><b>$0.00</b><span>cost</span></div><div><b class=\"fc-tile\"><span class=\"fc-counts mono\"><span class=\"fc-add\">+9</span> <span class=\"fc-upd\">~4</span> <span class=\"fc-del\">−1</span></span></b><span>files changed</span></div></div>",
+    "saved-changes": "<div class=\"rd-stats\" data-n=\"3\"><div><b>1h 40m</b><span>time</span></div><div><b>$153.21</b><span>cost</span></div><div><a class=\"rd-stat-link\" href=\"#history/proj-alpha-abcd1234/fcec04e8/details/diff\"><b><span class=\"mono hd-diff-counts\"><span class=\"diff-add\">+412</span> <span class=\"diff-del\">−188</span></span></b></a><span>14 files changed</span></div></div>",
+    "saved-parallel": "<div class=\"rd-stats\" data-n=\"2\"><div><b>1m 23s</b><span>time</span></div><div><b>$153.21</b><span>cost</span></div></div>"
+  }
+}

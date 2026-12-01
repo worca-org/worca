@@ -49,6 +49,8 @@ const COMMENT_WRITE_TOOLS = new Set([
 // the REST DELETE route emits (ui/server.mjs emitAskWorktrees). `git` counts
 // only when its subcommand is one noteNav acts on; a `log`/`status` never pokes.
 const WORKTREE_TOOLS = new Set(['mcp__worca__open_worktree', 'mcp__worca__remove_worktree', 'mcp__worca__git']);
+// The environment cards' tools (env-proposal.mjs ENV_PROPOSAL_TOOLS; events.mjs imports no proposal module).
+const ENV_PROPOSAL_NAMES = new Set(['mcp__worca__propose_environment_spec_change', 'mcp__worca__propose_environment_build']);
 const GIT_NAV_SUBCOMMANDS = new Set(['checkout', 'switch', 'fetch']);
 // The memory writers (agent-memory-design.md §9.1): a successful remember/forget in the CHILD
 // becomes the same `memory-changed` broadcast the REST routes emit (ui/server.mjs emitMemoryChanged).
@@ -68,7 +70,8 @@ const SCHEDULE_WRITE_TOOLS = new Set(['mcp__worca__pause_schedule', 'mcp__worca_
 // for the two schedule verbs the child already ran, posts their receipt) and adds the receipt or card to the reply.
 const CHAT_ACTION_TOOLS = new Set(['mcp__worca__change_setting', 'mcp__worca__pause_run', 'mcp__worca__resume_run',
   'mcp__worca__propose_stop_run', 'mcp__worca__send_direction', 'mcp__worca__propose_pull_request',
-  'mcp__worca__pause_schedule', 'mcp__worca__resume_schedule', 'mcp__worca__propose_changes', 'mcp__worca__route_message']);
+  'mcp__worca__pause_schedule', 'mcp__worca__resume_schedule', 'mcp__worca__propose_changes', 'mcp__worca__route_message',
+  'mcp__worca__change_requirement']);
 // The Workflows chat's card tools (D13): their RESULT becomes a composer card in the parent (turn.mjs).
 const COMPOSER_CARD_TOOLS = new Set(['mcp__worca__edit_canvas', 'mcp__worca__build_workflow', 'mcp__worca__draft_agent', 'mcp__worca__draft_script']);
 // The Design chat's tools (Design P5): the child validated; the PARENT acts on the RESULT — starts or changes the build,
@@ -110,6 +113,42 @@ export function matchModelKey(model, modelUsage, { single = true } = {}) {
     if (stripped) return stripped;
   }
   return single && keys.length === 1 ? keys[0] : null;
+}
+
+/** What a result's cost adds to the turn (#1479), the rule of run-harness `_sessionCostDelta`. A `cumulativeCost` figure
+ *  (Claude Code) is the session's running total: `--resume` restores the earlier turns' cost into the first result and a
+ *  re-woken process repeats it. So `seen` (session id → the last total booked) gets the new total and the difference is
+ *  booked; a total below the kept one books nothing, and becomes the baseline only on a result that is not an error (a
+ *  killed process that saved less). An error result below it (a resume that failed before the CLI restored the cost
+ *  reports 0) leaves the baseline, or the next turn would book the whole session again. Any other cost is the result's
+ *  own, as is a cumulative one with no session id. NaN when the result carries no cost. Only a difference is rounded (to
+ *  the micro-dollar, so 0.08 − 0.05 books 0.03): a session's first total is exact. */
+export function sessionCostDelta(seen, e) {
+  const cost = e?.costUsd != null ? Number(e.costUsd) : NaN;
+  if (!isSessionTotal(e)) return cost;
+  const prior = seen.get(e.sessionId);
+  if (prior != null && cost < prior && e.isError) return 0;
+  seen.set(e.sessionId, cost);
+  return prior == null ? cost : usdDiff(cost, prior);
+}
+
+/** `total − base` to the micro-dollar (never below 0); the whole total when there is no base. */
+const usdDiff = (total, base) => (base == null ? total : Math.round(Math.max(0, total - base) * 1e6) / 1e6);
+/** `a + b`, rounded only when both carry something: a lone figure stays exact. */
+const usdAdd = (a, b) => (!a ? b : !b ? a : Math.round((a + b) * 1e6) / 1e6);
+
+/** Is this result's cost a session's running total that sessionCostDelta books the difference of? */
+function isSessionTotal(e) {
+  return e?.cumulativeCost === true && typeof e.sessionId === 'string' && !!e.sessionId && e.costUsd != null && Number.isFinite(Number(e.costUsd));
+}
+
+/** A thread's persisted `{sessionId, usd}` (store.mjs addThreadTotals `sessionCost`) as a fresh `seen` map. */
+export function sessionCostSeen(baseline) {
+  const seen = new Map();
+  if (baseline && typeof baseline.sessionId === 'string' && baseline.sessionId && typeof baseline.usd === 'number' && Number.isFinite(baseline.usd)) {
+    seen.set(baseline.sessionId, baseline.usd);
+  }
+  return seen;
 }
 
 /** Spec §6.6: costUSD × w(agent) / w(model total), clamped; null without usage or a matching model. Always estimated:true. */
@@ -230,6 +269,11 @@ export function labelForTool(name, input = {}, attachmentNames = {}) {
     case 'test_network_proxy': return 'Testing the corporate proxy';
     case 'propose_network_proxy_change': return 'Proposing a proxy change';
     case 'propose_corporate_proxy_on': return 'Proposing to turn the corporate proxy on';
+    case 'get_security_posture': return 'Reading the security setup';
+    case 'get_execution_environments': return 'Reading the execution environments';
+    case 'get_project_environment': return "Reading the project's sandbox environment";
+    case 'propose_environment_spec_change': return 'Proposing an environment spec change';
+    case 'propose_environment_build': return 'Proposing an environment build';
     case 'list_settings': return 'Reading settings';
     case 'change_setting': return input?.id ? `Changing ${String(input.id).slice(0, 40)}` : 'Changing a setting';
     case 'pause_run': return 'Pausing a run';
@@ -239,6 +283,7 @@ export function labelForTool(name, input = {}, attachmentNames = {}) {
     case 'propose_pull_request': return 'Preparing a pull request';
     case 'propose_changes': return 'Preparing a Changes card';
     case 'route_message': return 'Asking where this goes';
+    case 'change_requirement': return 'Preparing a requirement change';
     case 'web_fetch': { let host = ''; try { host = new URL(String(input?.url ?? '')).hostname; } catch { /* label only */ } return host ? `Reading ${host}` : 'Reading a web page'; }
     case 'web_search': return 'Searching the web';
     case 'propose_web_access': return 'Asking to read a new site';
@@ -303,6 +348,8 @@ export function scriptResultNote(name, text, isError = false) {
  *   AUTHORITATIVE cost. Injected (rather than imported) to keep this reducer free
  *   of config/DB dependencies. Default: trust the CLI. A non-finite return, or a
  *   throw, falls back to the CLI figure.
+ * @param {{sessionId:string, usd:number}|null} [o.costBaseline]  the session total the thread last booked (#1479): a
+ *   cumulative result of that session books only what it adds (sessionCostDelta)
  * @param {object} [o.limits]
  * @param {boolean} [o.emitWholeMessages]  Codex (D15): a message that arrives whole, with no deltas, still streams as one ask-delta
  */
@@ -337,6 +384,7 @@ export function createTurnReducer({
   onAwayProposal = null,         // propose_away_mode_change RESULT (Away mode card; the parent re-validates the input)
   onProxyProposal = null,        // propose_network_proxy_change RESULT (proxy card; the parent re-validates the input)
   onProxyFlagProposal = null,    // propose_corporate_proxy_on RESULT (proxy flag card; same split)
+  onEnvProposal = null,          // propose_environment_spec_change / propose_environment_build RESULT (environment card; same split)
   onCommentMutation = null,
   onWorktreeMutation = null,
   onMemoryMutation = null,
@@ -348,6 +396,7 @@ export function createTurnReducer({
   estimateLiveCost = null,
   attachmentNames = {},
   resolveCost = null,
+  costBaseline = null,
   limits = ASK_LIMITS,
   emitWholeMessages = false,
 } = {}) {
@@ -377,6 +426,11 @@ export function createTurnReducer({
   let sawResult = false;
   let sessionId = null;
   let lastResult = null;
+  const sessionTotals = sessionCostSeen(costBaseline);   // session id → the last running total booked (#1479)
+  // session id → { base: the total before this turn's results (null: none), closed: what the turn added before a drop }.
+  // The turn's share is closed + (latest total − base): one subtraction, never a sum of rounded steps (#1479).
+  const turnSpans = new Map();
+  let sessionCost = null;         // { sessionId, usd }: the last cumulative total seen — the next turn's baseline
   let mainModel = null;           // the init frame's model — picks this turn's entry out of result.modelUsage
   let reducerErrors = 0;
   let summary = null;
@@ -430,8 +484,17 @@ export function createTurnReducer({
     if (w) u.ctxWindow = w;                                               // absent, not null, when unknown: old payloads stay byte-identical
     return u;
   };
-  /** What the CLI itself reported for this turn — null until the `result` frame lands. */
-  const cliCost = () => (lastResult && typeof lastResult.costUsd === 'number' && Number.isFinite(lastResult.costUsd) ? lastResult.costUsd : null);
+  /** What the CLI itself reported for this turn — null until the `result` frame lands. A session's running total
+   *  counts only what this turn's results added to it (#1479). */
+  const cliCost = () => {
+    if (!lastResult) return null;
+    if (isSessionTotal(lastResult)) {
+      let share = 0;
+      for (const [sid, span] of turnSpans) share = usdAdd(share, usdAdd(span.closed, usdDiff(sessionTotals.get(sid), span.base)));
+      return share;
+    }
+    return typeof lastResult.costUsd === 'number' && Number.isFinite(lastResult.costUsd) ? lastResult.costUsd : null;
+  };
   // The AUTHORITATIVE turn cost: cliCost() re-priced by the injected override, if
   // any. Memoized on lastResult — resolveCost reads the model catalog off disk, and
   // this is read by every ask-usage frame as well as finish()/snapshot(). null
@@ -913,6 +976,13 @@ export function createTurnReducer({
           if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
         } catch { reducerErrors += 1; }
       }
+      if (ENV_PROPOSAL_NAMES.has(b.name) && typeof onEnvProposal === 'function') {
+        // The parent re-validates the INPUT against the project as it is now (env-proposal.mjs).
+        try {
+          const ret = onEnvProposal({ toolUseId: b.id, name: b.name.slice('mcp__worca__'.length), input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
+          if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
+        } catch { reducerErrors += 1; }
+      }
       if (b.name === 'mcp__worca__propose_corporate_proxy_on' && typeof onProxyFlagProposal === 'function') {
         try {
           const ret = onProxyFlagProposal({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, text, isError: !!c.is_error });
@@ -966,6 +1036,23 @@ export function createTurnReducer({
     sawResult = true;
     lastResult = evt;                                                     // the LAST result wins; never sum
     if (typeof evt.sessionId === 'string') sessionId = evt.sessionId;
+    if (isSessionTotal(evt)) {
+      // A running total: each result adds only its share, so a re-woken process never books the earlier turns again.
+      const sid = evt.sessionId;
+      const cost = Number(evt.costUsd);
+      const top = sessionTotals.get(sid);
+      if (!turnSpans.has(sid)) turnSpans.set(sid, { base: top ?? null, closed: 0 });
+      const span = turnSpans.get(sid);
+      if (top == null || cost >= top) sessionTotals.set(sid, cost);
+      else if (!evt.isError) {
+        // Below the kept total (a killed process that saved less): books nothing and starts a new span from it. An error
+        // result below it (a failed resume reports 0) changes nothing (sessionCostDelta).
+        span.closed = usdAdd(span.closed, usdDiff(top, span.base));
+        span.base = cost;
+        sessionTotals.set(sid, cost);
+      }
+      sessionCost = { sessionId: sid, usd: sessionTotals.get(sid) };
+    }
     emitUsage();
   }
 
@@ -1042,7 +1129,7 @@ export function createTurnReducer({
     },
     snapshot() {
       return {
-        text: mainText(), blocks: blocks.map(clone), usage: currentUsage(), costUsd: currentCost(), sessionId,
+        text: mainText(), blocks: blocks.map(clone), usage: currentUsage(), costUsd: currentCost(), sessionId, sessionCost,
         ...terminal(), sawInit, sawAssistant, sawResult, agents: blocks.filter((b) => b.kind === 'agent').length,
         runningAgents, labels: [...labels], reducerErrors, cliErrorText: cliErrorText || null,
       };
@@ -1084,7 +1171,7 @@ export function createTurnReducer({
       const text = mainText() || splitSpoken(lastResult && !lastResult.isError && typeof lastResult.text === 'string' ? lastResult.text : '').text
         || [...messages.values()].map(messageSpoken).filter(Boolean).join('\n\n').trim();
       summary = {
-        text: redact(text), blocks: blocks.map(clone), usage: currentUsage(), costUsd: currentCost(), sessionId,
+        text: redact(text), blocks: blocks.map(clone), usage: currentUsage(), costUsd: currentCost(), sessionId, sessionCost,
         ...terminal(), sawInit, sawAssistant, sawResult, agents: agents.length, labels: [...labels], reducerErrors,
         cliErrorText: cliErrorText || null,
       };

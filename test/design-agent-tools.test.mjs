@@ -49,7 +49,7 @@ test('the lead and every builder may read the picked project', () => {
 });
 
 test('starting the product and shooting it takes turns: the lead\'s plan stage has them', () => {
-  assert.deepEqual(DESIGN_MAX_TURNS, { 'lead:plan': 80, 'builder:first': 25, 'lead:integrate': 40, 'lead:change': 20, 'builder:change': 15 });
+  assert.deepEqual(DESIGN_MAX_TURNS, { 'lead:plan': 150, 'builder:first': 60, 'lead:integrate': 120, 'lead:change': 100, 'builder:change': 50 });
 });
 
 test('the lead prompt: real pictures from the project, the product started when none fits, nothing from the web', () => {

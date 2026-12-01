@@ -118,7 +118,8 @@ app.get('/api/ask/threads', (req, res) => {
     if (show) {
       const sort = THREAD_SORTS.includes(req.query.sort) ? req.query.sort : 'activity';
       const needIds = [...askFollowers.keys()].filter((tid) => askWaitingCount(tid) > 0);
-      const base = { visibleTo, mode, query };
+      // designs=1: the column beside Design lists only chats with a design; `total` and `counts` count those too.
+      const base = { visibleTo, mode, query, designs: req.query.designs === '1' };
       const page = askListThreadsPage({ ...base, limit, sort, cursor, show: show === 'needs' ? 'all' : show, ids: show === 'needs' ? needIds : null });
       const counts = {
         all: askCountThreads({ ...base, show: 'all' }),
@@ -368,7 +369,9 @@ app.delete('/api/ask/threads/:id', async (req, res) => {
   try {
     const t = askGetThread(id);
     if (!t) return res.status(404).json({ error: 'thread not found' });
-    await deleteAskThreadFully(id);
+    const r = await deleteAskThreadFully(id);
+    // No threadId, as ask-history-cleared: the row an owner lookup would read is gone.
+    if (r.deleted) broadcast({ type: 'ask-thread-deleted', threadIds: [id] });
     if (t.groupId) emitChanged('ask-groups-changed', 'removed');   // #948 s3: its delete may have dropped the group
     res.json({ ok: true });
   } catch (err) {

@@ -47,7 +47,7 @@ test('open() shows the page and focuses the composer; close() hides it, moves no
   assert.equal('toggle' in panel, false, 'toggle() is gone');
 });
 
-test('routing: open({threadId}) loads that chat once (the address echo is a no-op) and shows it as a thread, composer in the dock; open({threadId:null}) is home with the draft kept', async () => {
+test('routing: open({threadId}) loads that chat once (the address echo is a no-op) and shows it as a thread, composer in the dock; open({threadId:null}) is home, and the draft waits with its chat', async () => {
   const rec = {};
   const ctx = makePanel({ fetchHandler: api(rec) });
   ctx.storage.setItem('worca-cc.ask.thread', TID2);                  // a routed open never restores the stored pointer
@@ -72,8 +72,10 @@ test('routing: open({threadId}) loads that chat once (the address echo is a no-o
   assert.equal(page.dataset.view, 'home');
   assert.ok(page.querySelector('[data-chat-hero-slot] > .ask-composer'));
   assert.equal(page.querySelector('.ask-title').textContent, 'New chat');
-  assert.equal(input.value, 'half a thought', 'a new chat keeps the draft');
+  assert.equal(input.value, '', 'a new chat never shows another chat\'s draft');
   assert.equal(ctx.panel.threadId(), null);
+  ctx.panel.open({ threadId: TID });
+  assert.equal(input.value, 'half a thought', 'it is back with its chat');
 });
 
 test('a bare open() (no route) restores the stored chat', async () => {
@@ -615,7 +617,7 @@ test('a send while another chat loads waits for it: nothing is posted, the draft
   }
 });
 
-test('a switch the user makes while a first send creates its chat wins: nothing is sent, the draft stays', async () => {
+test('a switch the user makes while a first send creates its chat wins: nothing is sent, the draft stays in New chat', async () => {
   let releaseCreate;
   const createHeld = new Promise((r) => { releaseCreate = r; });
   const calls = [];
@@ -644,8 +646,10 @@ test('a switch the user makes while a first send creates its chat wins: nothing 
   assert.equal(ctx.panel.threadId(), LA_A, 'chat A shows');
   assert.equal(ctx.doc.querySelector('.ask-title').textContent, 'Chat A');
   assert.equal(calls.filter((c) => /\/messages$/.test(c)).length, 0, 'the message is not sent');
-  assert.equal(input.value, 'question');
+  assert.equal(input.value, '', 'chat A does not take New chat\'s draft');
   assert.deepEqual(routes, [], 'A\'s address is never swapped');
+  ctx.panel.open({ threadId: null });
+  assert.equal(input.value, 'question');
 });
 
 test('a reconnect skipped during a switch that then fails is made up once the shown chat is given back', async () => {
@@ -1008,5 +1012,79 @@ test('#958: a press on the transcript (a scrollbar drag) counts while it is held
   assert.equal(t.scrollTop, 2000, 'Enter in a field: still following');
   assert.equal(jump.hidden, true);
   input.remove();
+  ctx.panel.destroy();
+});
+
+// #958 and the dock-scrollbar fix: only the reader's scroll UP leaves the bottom; a scroll down toward an end the
+// stream keeps moving away follows it. Every panel write to scrollTop is the direction baseline.
+async function pinnedAt(T, sh, ch = 400) {
+  const ctx = makePanel({ fetchHandler: api({}), now: () => T.now });
+  ctx.panel.open({ threadId: TID });
+  await ticks(ctx);
+  ctx.flush();
+  const t = ctx.doc.querySelector('.ask-transcript');
+  const jump = ctx.doc.querySelector('.ask-jump');
+  Object.defineProperty(t, 'scrollHeight', { configurable: true, get: () => sh.v });
+  Object.defineProperty(t, 'clientHeight', { configurable: true, value: ch });
+  ctx.flush();
+  return { ctx, t, jump };
+}
+
+test('a pinned reader scrolling DOWN while a reply grows the column by more than 24px stays pinned and follows', async () => {
+  const T = { now: 1_000_000 };
+  const sh = { v: 1000 };
+  const { ctx, t, jump } = await pinnedAt(T, sh);
+  t.scrollTop = 600;                                 // our write's own event: pinWrite consumed
+  t.dispatchEvent(new ctx.window.Event('scroll'));
+  assert.equal(jump.hidden, true);
+  sh.v = 1100;                                       // the reply grew; no frame has followed yet
+  userScroll(ctx, t, 640);                           // the reader scrolls down, short of the moved end
+  assert.equal(jump.hidden, true, 'a scroll down never unpins');
+  assert.equal(t.scrollTop, 1100, 'followed to the new end');
+  ctx.panel.destroy();
+});
+
+test('a pinned reader\'s scroll UP still unpins, even while the column grows', async () => {
+  const T = { now: 1_000_000 };
+  const sh = { v: 1000 };
+  const { ctx, t, jump } = await pinnedAt(T, sh);
+  t.scrollTop = 600;
+  t.dispatchEvent(new ctx.window.Event('scroll'));
+  sh.v = 1100;
+  userScroll(ctx, t, 500);
+  assert.equal(jump.hidden, false, 'the reader left the bottom');
+  assert.equal(t.scrollTop, 500);
+  ctx.flush();
+  assert.equal(t.scrollTop, 500, 'and the next frame does not pull them back');
+  ctx.panel.destroy();
+});
+
+test('a reader\'s scroll up that lands in the same frame as our pin write still unpins: the write is the baseline', async () => {
+  const T = { now: 1_000_000 };
+  const sh = { v: 1000 };
+  const { ctx, t, jump } = await pinnedAt(T, sh);
+  t.scrollTop = 600;
+  t.dispatchEvent(new ctx.window.Event('scroll'));
+  sh.v = 1500;
+  ctx.flush();                                       // our pin write; its scroll event never arrives
+  const written = t.scrollTop;
+  assert.ok(written > 900);
+  userScroll(ctx, t, 900);                           // up from our write, though below the last seen event
+  assert.equal(jump.hidden, false, 'a scroll up from our own write unpins');
+  assert.equal(t.scrollTop, 900);
+  ctx.panel.destroy();
+});
+
+test('an unpinned reader scrolling down short of the bottom stays unpinned; reaching it re-pins', async () => {
+  const T = { now: 1_000_000 };
+  const sh = { v: 2000 };
+  const { ctx, t, jump } = await pinnedAt(T, sh);
+  userScroll(ctx, t, 500);
+  assert.equal(jump.hidden, false);
+  userScroll(ctx, t, 700);
+  assert.equal(jump.hidden, false, 'down, but short of the bottom: still unpinned');
+  assert.equal(t.scrollTop, 700);
+  userScroll(ctx, t, 1590);
+  assert.equal(jump.hidden, true, 'within 24px of the bottom: pinned again');
   ctx.panel.destroy();
 });

@@ -7,7 +7,7 @@
 import { decorFromState, applyDecor, manifestTemplate, manifestPortsFn, manifestAgents, isGraphManifest, fmtDur, fmtUsd } from './graph/run-decor.mjs';
 import { mountStaticGraph } from './graph/view.mjs';
 import { FLOW_SCALE } from './graph/model.mjs';
-import { engineReportsCost } from '../../src/shared/engine-switch.mjs';
+import { runCostKnown } from '../../src/shared/engine-switch.mjs';
 import { runProgress } from '../../src/shared/run-progress.mjs';
 import { runHeadlineMs } from '../../src/shared/run-elapsed.mjs';
 import { workModeOf } from './run-kind.mjs';
@@ -19,7 +19,7 @@ export const TERMINAL_RUN_STATUS = new Set(['done', 'error', 'stopped', 'aborted
 const LIVE_STATUS = new Set(['starting', 'running', 'pausing']);
 /** The six manifest colours the view's h-* / --c vocabulary knows (style.css .gv-world .h-*; app.js PILL_FAMILIES). */
 const NODE_COLORS = new Set(['violet', 'blue', 'green', 'red', 'peach', 'amber']);
-const PAUSE_WHY = { cost_pipeline: 'cost limit', cost_total: 'total budget', cost_pipeline_policy: 'team cap', cost_total_policy: 'team total', error: 'error', recoverable: 'recoverable', usage_limit: 'usage limit', drain: 'restart' };
+const PAUSE_WHY = { cost_pipeline: 'cost limit', cost_total: 'total budget', cost_pipeline_policy: 'team cap', cost_total_policy: 'team total', error: 'error', recoverable: 'recoverable', usage_limit: 'usage limit', drain: 'restart', model_confirm: 'confirm model' };
 
 /** Chat P3 (U10): the active nodes with what the chat run card's agent chips show — the node's model (the run's
  *  manifest cell, as app.js activeNodes reads it) named through `modelLabel` (app.js: the catalog label; REST: the
@@ -51,6 +51,7 @@ export function snapshotFromState(state, { now = Date.now(), extras = null } = {
   const ws = state.target === 'workspace';
   const x = extras && typeof extras === 'object' ? extras : null;
   const pr = x && x.pr && typeof x.pr.url === 'string' && x.pr.url ? x.pr : null;
+  const prUnknown = !pr && !!x && x.prUnknown === true;   // never read: the card says so instead of "Ready to ship"
   return {
     source: 'rest',
     runId: null,
@@ -69,7 +70,7 @@ export function snapshotFromState(state, { now = Date.now(), extras = null } = {
     terminal: TERMINAL_RUN_STATUS.has(status),
     startedAt: state.startedAt || null,
     elapsedMs: runHeadlineMs(state) || 0,
-    costUsd: engineReportsCost(state.runEngine) ? (Number(state.totalCostUsd) || 0) : null,   // null: cost unknown (Cursor), never $0.00
+    costUsd: runCostKnown(state.runEngine, state.runEngines) !== 'none' ? (Number(state.totalCostUsd) || 0) : null,   // null: cost unknown (Cursor), never $0.00; a mixed run: the known part
     progress: decor ? decor.progress : null,
     stageProgress: graph ? runProgress(state) : null,   // a frozen state is final: no memo
     active: decor ? activeAgents(decor, state.stepper) : [],   // a v1 row names no agent even when state.active is set
@@ -82,6 +83,7 @@ export function snapshotFromState(state, { now = Date.now(), extras = null } = {
     moreArtifacts: !!(x && x.moreArtifacts),
     artifactsTotal: x && Number.isInteger(x.artifactsTotal) ? x.artifactsTotal : null,   // P3: the run card's Artifacts · <n>
     pr,
+    ...(prUnknown ? { prUnknown } : {}),
     // A run on its source branch (extras.source, sourceShipFacts): the run page's Push rule reads these.
     ...(x && x.source && x.source.sameAsSource === true ? { sameAsSource: true, sourceBranch: x.source.sourceBranch || null, mergeBack: x.source.mergeBack || null, push: x.source.push || null } : {}),
     rounds: x && Array.isArray(x.rounds) ? x.rounds : [],          // Shaper s5: the run's rounds (askRunCardExtras)
@@ -92,7 +94,7 @@ export function snapshotFromState(state, { now = Date.now(), extras = null } = {
     // Runs redesign slice 4 (D9): the raw state runModel reads, so the card draws the same model as the list and the page.
     run: { stepper: state.stepper || null, status, steps: state.steps || [], active: state.active || [],
       endReached: !!state.endReached, tokens: state.tokens || {}, progressFacts: state.progressFacts || null,
-      pendingQuestion: null, pauseReason: state.pauseReason || '', pr,
+      pendingQuestion: null, pauseReason: state.pauseReason || '', pr, ...(prUnknown ? { prUnknown } : {}),
       // Tri-state: a live state carries no flag (it stays resumable); only the saved detail's `false` means never.
       ...(typeof state.resumable === 'boolean' ? { resumable: state.resumable } : {}),
       // D24: the round marker (branch.roundOf) and the Watch PR fact (extras.watch) pass through; the model words them.

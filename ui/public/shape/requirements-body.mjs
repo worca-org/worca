@@ -3,13 +3,28 @@
 // buildChatQuestion, Worca's pick pre-picked, each answer saying which persona wants it and why) · the agreed requirements
 // folded, grouped by persona (check-row.mjs) · the foot. It adds no control of its own: every part is an existing builder.
 // The decisions are worded for the lead (src/shared/answerer.mjs) and are built only once the lead is known.
+// Small runs B3 (`plan.smallRuns`): one fold per role (role-rows.mjs buildRequirementRoleFolds) in the fixed
+// CONFIRM_ROLES order instead of the one persona fold, each row with its example, and "Agree requirements".
 import { buildChatQuestion } from '../chat/question.mjs';
 import { buildCheckFold, buildCheckRows, swapOpen } from './check-row.mjs';
 import { stepHead, stepSender } from './step-card.mjs';
 import { buildFeedbackRow } from './feedback-row.mjs';
 import { loadAnswerer, leadLabel } from '../answerer.mjs';
-import { plainWords, wordsFor } from '../../../src/shared/answerer.mjs';
+import { plainWords, wordsFor, isPlainLead } from '../../../src/shared/answerer.mjs';
 import { criterionPerspective } from '../../../src/shared/shape/requirements.mjs';
+import { CONFIRM_ROLES, roleOfPerspective, perspectiveOfRole } from '../../../src/shared/shape/feature-record.mjs';
+import { roleSummaries, countsText } from '../../../src/shared/shape/role-review.mjs';
+import { buildRequirementRoleFolds } from './role-rows.mjs';
+import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
+import { requirementsStepStop } from '../../../src/shared/shape/step-stops.mjs';
+import { screenRequirements } from '../../../src/shared/shape/prototype.mjs';
+import { renderStopActions } from './stop-anatomy.mjs';
+import { flagOn } from '../flags.mjs';
+import { criteriaOn } from './effort-word.mjs';
+import { criteriaCount, criteriaWords } from '../../../src/shared/shape/stored-words.mjs';
+
+const BLOCKING = new Set(['critical', 'major']);
+const RELEASE = Object.freeze({ key: 'release', label: 'Release' });
 
 let whySeq = 0;
 
@@ -34,6 +49,9 @@ function subOf(o, lead) {
   return name && reason ? `${name}: ${reason}` : name || reason;
 }
 
+/** Small runs: the plain wording (no lead yet, or a plain-register lead) leaves the requirement ids out. */
+const plainLead = (lead) => !lead || isPlainLead(lead);
+
 /** An item's label without its `R-x-n · ` prefix. */
 const wordsOfItem = (it) => {
   const label = String(it.label ?? '');
@@ -43,7 +61,7 @@ const wordsOfItem = (it) => {
 /** The criteria check as one row per id, merged before anything is counted: criteriaCheck emits a passing and a failing
  *  item for a repeated id. `{ rows: [{ id, text, pass, detail, persona }], agreed, failing }`; an id the requirements
  *  lost has no text of its own, so its id is its label; an item with no id keeps its label and belongs to no persona. */
-function agreedModel(criteria) {
+export function agreedModel(criteria) {
   const items = criteria && Array.isArray(criteria.items) ? criteria.items : [];
   const texts = new Map((criteria && Array.isArray(criteria.criteria) ? criteria.criteria : []).map((c) => [c.id, c.text]));
   const rows = [];
@@ -74,6 +92,56 @@ function personaGroups(rows, lead) {
   return [...groups.values()].sort((a, b) => rank(a) - rank(b));
 }
 
+/** Small runs B3 (D17–D19): the role folds' groups. One per role in CONFIRM_ROLES order, then "Release" when it wrote
+ *  rows, drawn for every role that reviewed (the requirements pass's roles) and every role with rows. A role asks when it
+ *  is in a decision's `from`, owns a row in a decision's `criteria`, has an open blocking finding, or owns a requirement with no example. */
+function roleFoldGroups(criteria, plan, decisions, lead) {
+  const items = criteria && Array.isArray(criteria.items) ? criteria.items : [];
+  const texts = new Map((criteria && Array.isArray(criteria.criteria) ? criteria.criteria : []).map((c) => [c.id, c.text]));
+  const byId = new Map();
+  for (const it of items) {
+    if (!it.id) continue;
+    let row = byId.get(it.id);
+    if (!row) { row = { id: it.id, text: texts.get(it.id) || wordsOfItem(it) || it.id, pass: true, details: [], example: null, noExample: false }; byId.set(it.id, row); }
+    if (typeof it.example === 'string' && it.example) row.example = it.example;
+    if (it.pass) continue;
+    row.pass = false;
+    if (it.code === 'no-example') row.noExample = true; else row.details.push(wordsOfItem(it));
+  }
+  const inQuestion = new Set(decisions.flatMap((d) => (Array.isArray(d.criteria) ? d.criteria : [])));
+  const asking = new Set(decisions.flatMap((d) => (Array.isArray(d.from) ? d.from : [])));
+  const summaries = typeof plan.roleNode === 'string' ? roleSummaries(plan.roleReviews, { node: plan.roleNode }) : [];
+  const roleOf = (id) => roleOfPerspective(criterionPerspective(id, { smallRuns: true }));
+  const rowOf = (r) => {
+    const eg = r.example ? `e.g. ${r.example}` : 'no example yet';
+    const asked = inQuestion.has(r.id);
+    const note = [...new Set(r.details)].concat(asked ? [`in question: the decision above · ${eg}`] : [eg]).join(' · ');
+    return { id: r.id, idCol: true, label: r.text, pass: r.pass, note, tip: r.example ? `${r.id} · ${eg}` : r.id, ...(asked ? { mark: '?', ariaLabel: 'in question' } : {}) };
+  };
+  const group = (role, perspective, rows) => {
+    const sum = perspective ? summaries.find((x) => x.key === perspective) : null;
+    const findings = sum ? sum.findings.filter((f) => f.status === 'open' && BLOCKING.has(f.severity)) : [];
+    const asked = rows.filter((r) => inQuestion.has(r.id)).length;
+    const agreed = rows.filter((r) => r.pass && !inQuestion.has(r.id)).length;
+    const isLead = !!perspective && perspective === lead;
+    const parts = asked ? [`${agreed} agreed`, `${asked} in question`]
+      : [...(rows.length ? [`${isLead ? 'wrote' : 'added'} ${rows.length}`] : []), ...(sum && sum.counts.raised ? [countsText(sum.counts)] : [])];
+    const state = asked || (perspective && asking.has(perspective)) ? 'asks' : findings.length ? 'open' : rows.some((r) => r.noExample) ? 'example' : 'clean';
+    return { key: role.key, perspective, label: role.label, lead: isLead, summary: parts.join(' · ') || 'nothing added', state, findings, rows: rows.map(rowOf) };
+  };
+  const all = [...byId.values()];
+  const reviewed = new Set(summaries.map((x) => x.key));
+  const out = [];
+  for (const role of CONFIRM_ROLES) {
+    const perspective = perspectiveOfRole(role.key);
+    const rows = all.filter((r) => roleOf(r.id) === role.key);
+    if (rows.length || reviewed.has(perspective)) out.push(group(role, perspective, rows));
+  }
+  const release = all.filter((r) => !roleOf(r.id));
+  if (release.length) out.push(group(RELEASE, 'release', release));
+  return out;
+}
+
 export function renderRequirementsBody(panel, pq, deps) {
   const { doc } = deps;
   const plan = pq.plan || {};
@@ -101,7 +169,10 @@ export function renderRequirementsBody(panel, pq, deps) {
     err.hidden = !msgs.length;
   };
 
-  panel.appendChild(stepHead(doc, deps.title, deps.chip));
+  // Slice 9 (D7): a marked run with the flag on (`describe`) draws its head and foot from the shared description; the
+  // error and "nothing written" cards keep today's.
+  const described = deps.describe === true && !error && (agreed > 0 || failing > 0);
+  const head = panel.appendChild(stepHead(doc, deps.title, deps.chip));
   const sub = h('div', 'plan-sub');
   if (!error) body.appendChild(sub);
   const count = decisions.length;
@@ -116,16 +187,25 @@ export function renderRequirementsBody(panel, pq, deps) {
 
   let lead = plan.lead || null;
   let agreedFold = null;
+  let roleFolds = null;                            // small runs: the role folds
+  const smallRuns = plan.smallRuns === true;
+  // Slice 12 (H9): a marked ask with the live flag names the Shaper's items criteria.
+  const crit = criteriaOn(doc, smallRuns);
+  const words = criteriaWords(crit);
   if (error) {
     const line = h('div', 'empty-line is-err');
     line.setAttribute('role', 'alert');
-    line.appendChild(h('span', 'el-t', 'Could not load the requirements.'));
+    line.appendChild(h('span', 'el-t', `Could not load the ${words.many}.`));
     if (error.message) line.appendChild(h('span', '', error.message));
     body.appendChild(line);
   } else if (!agreed && !failing) {
     const line = h('div', 'empty-line');
-    line.appendChild(h('span', 'el-t', 'No requirements were written.'));
+    line.appendChild(h('span', 'el-t', `No ${words.many} were written.`));
     body.appendChild(line);
+  } else if (smallRuns) {
+    roleFolds = buildRequirementRoleFolds(doc, roleFoldGroups(criteria, plan, decisions, lead), { roleIcons: flagOn('shaperSmallRuns', doc), sectionFallback: words.name });
+    roleFolds.setPlain(plainLead(lead));
+    body.appendChild(roleFolds.el);
   } else {
     const foldText = () => [
       `${agreed} agreed`, ...(failing ? [`${failing} to fix`] : []),
@@ -149,20 +229,56 @@ export function renderRequirementsBody(panel, pq, deps) {
     body.append(agreedFold.line, agreedFold.rows);
   }
 
-  const typed = plan.revisable ? buildFeedbackRow(doc, { label: 'Changes to the requirements', primary: true, onSend: (text) => {
+  const typed = plan.revisable ? buildFeedbackRow(doc, { label: `Changes to the ${words.many}`, primary: true, onSend: (text) => {
     if (!text) { setErrors([{ path: 'feedback', message: 'Write what should change first' }]); return; }
     send({ decision: 'revise', feedback: text, decisions: picks() });
   } }) : null;
   if (typed) { typed.row.hidden = true; body.appendChild(typed.row); }
 
+  // Slice 9: the reason Agree is off, the same words on today's note and on the described row's tooltip.
+  const hint = typed ? ': ask for changes' : '';
+  // Small runs B3 (D20): when every failing row lacks only its example, the reason says so, on one visible line.
+  const failingItems = (criteria && Array.isArray(criteria.items) ? criteria.items : []).filter((i) => !i.pass);
+  const noExample = smallRuns && failingItems.length > 0 && failingItems.every((i) => i.code === 'no-example') ? failingItems.length : 0;
+  const reason = !agreed && !failing ? `Nothing to agree yet${hint}`
+    : noExample ? `${criteriaCount(noExample, crit)} ${noExample === 1 ? 'has' : 'have'} no example yet${hint}`
+      : failing ? `${failing} to fix${hint}` : '';
+  const primaryChanged = () => panel.dispatchEvent(new doc.defaultView.CustomEvent('step-primary', { bubbles: true }));
+  if (described) {
+    let waiting = decisions.length > 0;            // the decisions are not on screen yet
+    const prototypeNext = screenRequirements(criteria && criteria.criteria).length > 0 && flagOn('design', doc);
+    let row = null;
+    const paintRow = () => {
+      const desc = describeStop(requirementsStepStop({ agreed, failing, revisable: !!typed, prototypeNext,
+        agreeOff: reason || (waiting ? 'Loading your role…' : ''), waiting }), { plain: deps.plain === true, criteria: crit });
+      head.querySelector('.ask-mcard-title').textContent = desc.title;
+      const answer = (part) => () => { if (part && part.value === 'approve') send({ decision: 'approve', decisions: picks() }); };
+      const next = renderStopActions(doc, desc, { onMain: answer(desc.main), onOther: answer(desc.other) });
+      next.classList.add('qpanel-foot');
+      for (const [sel, part] of [['.stopa-main', desc.main], ['.stopa-other', desc.other]]) {
+        const b = part && next.querySelector(sel);
+        if (!b) continue;
+        b.classList.add(part.value === 'approve' ? 'plan-approve' : 'plan-ask-changes');
+        // Open, the field takes over: the row hides, so Send changes is the only primary; Cancel brings it back.
+        if (part.value === 'revise' && typed) {
+          swapOpen(b, typed.row, typed.cancel, () => { row.hidden = true; typed.typed.focus(); primaryChanged(); }, () => { row.hidden = false; primaryChanged(); });
+          // A repaint while the field is open keeps it open (as the Split's paintDescribed does).
+          if (!typed.row.hidden) { next.hidden = true; b.hidden = true; b.setAttribute('aria-expanded', 'true'); }
+        }
+      }
+      if (row) row.replaceWith(next); else body.append(err, next);
+      row = next;
+    };
+    paintRow();
+    decisionsShown = () => { waiting = false; paintRow(); primaryChanged(); };
+  }
   const foot = h('div', 'qpanel-foot plan-actions');
   const note = h('span', 'qanswered');
   note.id = `shape-reqs-note-${++whySeq}`;
   // Open, the field takes over: the foot hides, so Send changes is the only primary. While a requirement fails, Ask for
   // changes is the way on, so it is the primary and Agree and plan a plain button.
   // The host's bar mirrors the foot's primary, so each change tells it (step-primary).
-  const primaryChanged = () => panel.dispatchEvent(new doc.defaultView.CustomEvent('step-primary', { bubbles: true }));
-  if (typed) {
+  if (typed && !described) {
     foot.appendChild(swapOpen(btn(`${failing ? 'btn-primary' : 'btn-quiet'} plan-ask-changes`, 'Ask for changes'), typed.row, typed.cancel,
       () => { foot.hidden = true; typed.typed.focus(); primaryChanged(); }, () => { foot.hidden = false; primaryChanged(); }));
   }
@@ -171,10 +287,8 @@ export function renderRequirementsBody(panel, pq, deps) {
     const retry = btn('btn-primary plan-retry', 'Try again');
     retry.addEventListener('click', (e) => { e.stopPropagation(); send({ decision: 'retry' }); });
     foot.appendChild(retry);
-  } else {
-    agree = btn(`${failing ? '' : 'btn-primary '}plan-approve`, 'Agree and plan');
-    const hint = typed ? ': ask for changes' : '';
-    const reason = !agreed && !failing ? `Nothing to agree yet${hint}` : failing ? `${failing} to fix${hint}` : '';
+  } else if (!described) {               // described: Agree is a button of the row above
+    agree = btn(`${failing ? '' : 'btn-primary '}plan-approve`, smallRuns ? `Agree ${words.many}` : 'Agree and plan');
     // aria-disabled, not disabled: it stays in the tab order, keeps its words, and setPanelBusy cannot re-enable it
     let waiting = decisions.length > 0;            // the decisions are not on screen yet
     const syncAgree = () => {
@@ -183,7 +297,7 @@ export function renderRequirementsBody(panel, pq, deps) {
       if (shown) { agree.title = shown; agree.setAttribute('aria-describedby', note.id); } else { agree.removeAttribute('title'); agree.removeAttribute('aria-describedby'); }
       note.textContent = shown;
       // A failing card that can be revised says why in Ask for changes being the primary; the note only describes the button.
-      note.hidden = !shown || (failing > 0 && !!typed);
+      note.hidden = !shown || (failing > 0 && !!typed && !noExample);
     };
     agree.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -195,17 +309,24 @@ export function renderRequirementsBody(panel, pq, deps) {
     syncAgree();
   }
   if (note.textContent) foot.insertBefore(note, foot.firstChild);
-  body.append(err, foot);
+  if (!described) body.append(err, foot);
   panel.appendChild(body);
   primaryChanged();
   panel.__plan = { setErrors };
 
+  // Small runs: once the lead is known, only "(you ask as)" moves; the folds keep their order and open state.
+  const moveLead = (known) => {
+    for (const f of roleFolds.folds) f.setLead(!!known && f.key === roleOfPerspective(known));
+    roleFolds.setPlain(plainLead(known));
+  };
+  if (roleFolds && !plan.lead && !decisions.length) loadAnswerer(deps.fetch).then((p) => { lead = p.lead; paintSub(lead); moveLead(lead); });
   if (!decisions.length || error) return;
   const paintDecisions = (known) => {
     if (list) return;
     lead = known;
     paintSub(lead);
     if (agreedFold) agreedFold.update(criteria);
+    if (roleFolds) moveLead(lead);
     list = buildChatQuestion(doc, {
       id: `req-${pq.id || 'q'}`,
       heading: 'Decisions',

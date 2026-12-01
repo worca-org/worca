@@ -92,6 +92,15 @@ test('every nav item, Settings tab and card, and detail tab declares an explicit
         for (const l of levels) assert.match(l, LEVEL_RE);
       }
     } },
+    { name: 'the project page Settings tab is Simple; its house brief, Away mode and readiness cards stay Advanced', run: () => {
+      const tabs = app.slice(app.indexOf('const PD_TABS = ['), app.indexOf('\n];', app.indexOf('const PD_TABS = [')));
+      assert.match(tabs, /key: 'settings', label: 'Settings', level: 'simple'/);
+      const start = app.indexOf('function buildPdSettings(');
+      const build = app.slice(start, app.indexOf('\n}', start));
+      assert.match(build, /const brief = tagLevel\(document\.createElement\('div'\), 'advanced'\)/);
+      assert.match(build, /sec\.appendChild\(tagLevel\(buildPdNightCard\(p\), 'advanced'\)\)/);
+      assert.match(build, /sec\.appendChild\(tagLevel\(buildReadinessSettingsCard\(p\.key\), 'advanced'\)\)/);
+    } },
     { name: 'every data-min-level / data-max-level value in the shell is a real level', run: () => {
       for (const m of html.matchAll(/data-(?:min|max)-level="([^"]*)"/g)) assert.match(m[1], LEVEL_RE, m[0]);
     } },
@@ -378,7 +387,7 @@ test('catalogue lists level elements', async () => {
     ['the level avatar art in the corner', /level avatar art in the corner/i],
     ['the account-menu level card', /account-menu level card/i],
     ['Profile (the level section)', /Profile \(the level section\)/],
-    ['the level welcome and celebration', /level welcome and celebration/i],
+    ['the level celebration and summary', /level celebration and summary/i],
     ['the Getting started level line', /Getting started level line/i],
   ].map(([name, re]) => ({ name, run: () => {
     const row = rowFor(re);
@@ -386,4 +395,13 @@ test('catalogue lists level elements', async () => {
     assert.match(row, /\|\s*all\b[^|]*\|\s*$/, `${name} is not marked all`);
   } })));
   assert.match(doc, /Levels are not Interface modes: no level element carries `data-min-level`/);
+});
+
+test('catalogue: the chat card\'s Source branch shows at Simple under Ask me on the card, and stays once picked', () => {
+  const doc = readFileSync(join(__dir, '..', 'docs', 'ui-levels.md'), 'utf8');
+  const row = doc.split('\n').find((l) => l.startsWith('| Ask: proposal card\'s Source branch'));
+  assert.ok(row, 'the catalogue names the row');
+  assert.match(row, /Ask me on the card/);
+  assert.match(row, /stays shown once a branch is picked/);
+  assert.match(row, /\|\s*S\b[^|]*\|\s*$/);
 });

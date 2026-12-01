@@ -92,6 +92,8 @@ const PAIRS = [
   ['--blue-ink-strong', '--blue-bg', 4.5], ['--violet-ink', '--violet-bg', 4.5],   // the PR state colours (.rd-pr-fill.pr-view / .pr-merged, .hd-pr-link)
   ['--amber-ink-strong', '--field', 4.5], ['--red-ink-strong', '--field', 4.5],   // the -strong amber and red inks on a --field ground
   ['--amber-ink-strong', '--panel', 4.5], ['--red-ink-strong', '--panel', 4.5],   // the account menu's spend card tones, flat on the --panel sheet
+  // Shaper slice 16 (R-qa-5): the run row words "waiting for you" and "failed" read on the page ground.
+  ['--amber-ink-strong', '--bg', 4.5], ['--red-ink-strong', '--bg', 4.5],
   ['--side-ink', '--side-bg', 4.5], ['--side-sel-ink', '--side-sel-bg', 4.5],   // the sidebar rows and group labels (.nav button, .nav-sect) and the open page
   ['--on-signal', '--amber', 4.5], ['--on-signal', '--red', 4.5],   // the status dot's '?' / '!' glyph (ui/public/status-dot.mjs)
   ['--violet-ink-strong', '--violet-bg', 4.5], ['--lime-ink-strong', '--lime-bg', 4.5], ['--slate-ink-strong', '--slate-bg', 4.5],
@@ -102,12 +104,14 @@ const PAIRS = [
   ['--ink-2', '--hover', 4.5],   // the Marketplace "off" chip (.mk-chip-off)
   ['--ink-2', '--line', 4.5],   // the Marketplace counts (.mk-count in the tabs and group heads, LC-P3-18)
   ['--slate-ink', '--slate-bg', 4.5],   // .badge.slate: the Official and policy badges
+  ['--ink', '--menu', 4.5], ['--ink-2', '--menu', 4.5],   // menus and popovers (.menu and the pickers)
 ];
 const DARK_ONLY = [   // light fails these today (spec §7.4 baseline); dark must not
   ['--ink-3', '--panel', 4.5], ['--ink-3', '--bg', 4.5], ['--ink-3', '--field', 4.5], ['--ink-3', '--field-focus', 4.5], ['--ink-3', '--surface', 4.5], ['--ink-3', '--canvas-2', 4.5], ['--ink-3', '--amber-wash', 4.5],
   ['--on-ink', '--ink-3', 4.5], ['--h-green-ink', '--green-bg', 4.5],
   ...['green', 'peach', 'red', 'blue', 'violet', 'amber', 'teal', 'pink', 'indigo', 'lime', 'cocoa', 'slate'].flatMap((f) => [[`--${f}-ink`, `--${f}-bg`, 4.5], [`--${f}-ink`, '--panel', 4.5], [`--${f}`, '--panel', 3], [`--${f}`, '--surface', 3], ['--on-status', `--${f}`, 4.5]]),
   ['--amber-ink', '--amber-wash', 4.5], ['--seq', '--panel', 3], ['--seq', '--canvas-2', 3],
+  ['--ink-3', '--hover', 4.5], ['--ink-3', '--menu', 4.5], ['--menu', '--panel', 1.05],   // a hovered row's meta; the menu a step off its panel (its --line-2 edge and shadow do the rest)
   ['--line-2', '--panel', 1.5], ['--amber-wash', '--panel', 1.08], ['--surface', '--field', 1.1], ['--panel', '--bg', 1.1],
 ];
 test('theme: light and dark arms clear the spec minimums', async () => {
@@ -133,4 +137,13 @@ test('theme: no colour literal outside the token blocks (spec §4.2; Task 2 code
     if (m) offenders.push(`${m.join(' ')}  ←  ${b.slice(0, 110).replace(/\s+/g, ' ')}`);
   }
   assert.deepEqual(offenders, []);
+});
+
+// Shaper slice 16 (R-qa-5's example): a row on the page ground reads "failed" in --red-ink-strong at 5.08:1.
+test('s16 R-qa-5 example: on the light page the "failed" row word is --red-ink-strong, 5.08:1 on --bg ("waiting for you": --amber-ink-strong, 5.38:1)', () => {
+  for (const [mark, token, ratio] of [['failed', '--red-ink-strong', '5.08'], ['ask', '--amber-ink-strong', '5.38']]) {
+    const word = ruleBody(`.chat-rc-members .run-member[data-mark="${mark}"] .run-member-state`);
+    assert.equal(word?.match(/(?:^|;)\s*color:\s*([^;]+)/)?.[1].trim(), `var(${token})`, mark);
+    assert.equal(contrast(arm(token, 'light'), arm('--bg', 'light')).toFixed(2), ratio, token);
+  }
 });

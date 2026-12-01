@@ -345,3 +345,30 @@ test('a stale history-pr item draws as the PR it carries; a row the final batch 
   // "Ready to ship" is the state that offers Create PR: the row must not fall back to it.
   assert.equal(wordOf(ctx), 'Merged', 'a row no batch names keeps its PR, so no Create PR is offered');
 });
+
+test('a prUnknown batch item reaches the row', async () => {
+  const ctx = await boot({ fetchHandler: (url) => (url.endsWith('/api/history') ? skeleton([ROW(READY)]) : null) });
+  ctx.showRuns();
+  await ctx.tick();
+  const sub = () => ctx.window.document.querySelector(`${rowSel('p1', 'proj-0000abcd')} > .runs-row-sub`);
+  const reads = (words, muted, msg) => assert.deepEqual([sub().textContent.split(' · ')[0], sub().classList.contains('tone-muted')], [words, muted], msg);
+  const send = async (item, done = true) => {
+    ctx.dispatchPr({ token: ctx.prTokens().at(-1), done, items: item ? [{ projectKey: 'proj-0000abcd', id: 'p1', ...item }] : [] });
+    await ctx.tick();
+  };
+  const dot = () => ctx.window.document.querySelector(rowSel('p1', 'proj-0000abcd')).closest('.runs-item').querySelector('.status-dot');
+  await send({ pr: null, prUnknown: true });
+  reads('PR status unknown', true, 'never a false "Ready to ship"');
+  assert.ok(dot().classList.contains('has-ic') && dot().classList.contains('is-grey'), 'the muted unknown icon');
+
+  ctx.refresh();
+  await ctx.tick();
+  reads('PR status unknown', true, 'a reload keeps it until the lookup answers');
+  await send(null);
+  reads('PR status unknown', true, 'a row no batch names keeps it');
+  const cached = ctx.window.localStorage.getItem('worca-cc.history.cache.v1');
+  assert.ok(cached && !cached.includes('prUnknown'), 'a live PR fact is never cached');
+
+  await send({ pr: null });
+  reads('Ready to ship', false, 'an answered "no PR" clears it');
+});

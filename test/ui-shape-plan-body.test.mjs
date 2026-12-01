@@ -9,6 +9,7 @@ import { renderPlanBody, SEND_FAILED } from '../ui/public/shape/plan-body.mjs';
 import { buildFeedbackRow } from '../ui/public/shape/feedback-row.mjs';
 import { fixAllFeedback, perspectiveChangeFeedback } from '../ui/public/shape/plan-text.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { assertRunMenuIcon } from './helpers/run-icon.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -107,9 +108,23 @@ test('the card: head, summary, footer of four, Stop only in ⋯, no Run anyway',
 test('D19: plan.outlineChange shows the planner\'s note as text; without it there is no note', () => {
   const withNote = setup({ pq: ask({ outlineChange: 'Slice 1 did not add the <b>tags</b> table.' }) });
   assert.equal(withNote.$('.shape-plan-outline-change-head').textContent, 'The planner says this run can\'t be built as outlined:');
-  assert.equal(withNote.$('.shape-plan-outline-change-text').textContent, 'Slice 1 did not add the <b>tags</b> table.');
-  assert.equal(withNote.$('.shape-plan-outline-change-text b'), null, 'text, never markup');
+  assert.equal(withNote.$('.shape-plan-outline-change .note-body').textContent, 'Slice 1 did not add the <b>tags</b> table.');
+  assert.equal(withNote.$('.shape-plan-outline-change b'), null, 'text, never markup');
+  assert.equal(withNote.$('.note-toggle'), null, 'a note that fits has no control');
   assert.equal(setup().$('.shape-plan-outline-change'), null);
+});
+
+test('D19: a long outline note is drawn whole (its title as the first paragraph), folded, and opens without an answer', () => {
+  const outlineChange = `## The tags table is missing\n\n${'Run 1 did not add it. '.repeat(40)}\n\nPlan the route without it.`;
+  const pq = { ...ask({ outlineChange }), id: 'q-outline-long' };
+  const card = setup({ pq });
+  assert.equal(card.$('.shape-plan-outline-change .note-body > p').textContent, 'The tags table is missing');
+  const toggle = card.$('.shape-plan-outline-change .note-toggle');
+  assert.equal(toggle.textContent, 'Show the full note');
+  toggle.click();
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(card.calls.submit, []);
+  assert.equal(setup({ pq }).$('.note-toggle').getAttribute('aria-expanded'), 'true', 'a repaint keeps it open');
 });
 
 test('s5: notes from the chat list as "From the chat", the same with the gate on and off', () => {
@@ -409,7 +424,11 @@ test('a plain markdown result shows the text in a pre; a missing text says so', 
 test('Open in New run from the ⋯ menu sends the plan text', async () => {
   const { $, calls } = setup();
   await flush();
-  menu($).pick('Open in New run');
+  const m = menu($);
+  const rows = [...doc.querySelectorAll('.wfv-menu .wfv-menu-item')];
+  assertRunMenuIcon(rows.find((b) => b.textContent === 'Open in New run'));
+  assert.deepEqual(rows.filter((b) => b.querySelector('.wfv-menu-ic')).map((b) => b.textContent), ['Open in New run']);
+  m.pick('Open in New run');
   await flush();
   assert.deepEqual(calls.openNew, [PLAN_MD]);
 });
@@ -705,4 +724,40 @@ test('U11 scope: with no coverage and a failing shape row the foot is today\'s (
   const empty = setup({ pq: ask({ coverage: { ok: true, passed: 0, total: 0, items: [] } }) });
   assert.equal(lines(empty.$).length, 1, 'a coverage with no items draws nothing');
   assert.deepEqual(primaries(empty.$), ['Approve and build']);
+});
+
+// Small runs B3 (D22): the run's snapshot on the ask (`plan.smallRuns`) decides whether the chips offer Compliance.
+test('perspective chips show Compliance only when pq.plan.smallRuns is true', () => {
+  for (const [smallRuns, n] of [[undefined, 0], [false, 0], [true, 1]]) {
+    const { $$ } = setup({ pq: ask(smallRuns === undefined ? {} : { smallRuns }) });
+    assert.equal($$('.shape-chip[data-perspective="compliance"]').length, n, `smallRuns ${smallRuns}`);
+  }
+  const { $ } = setup({ pq: ask({ smallRuns: true, perspectives: ['architect', 'compliance'] }) });
+  assert.equal($('.plan-persp-names').textContent, 'Product · Architect · Compliance');
+});
+
+// Slice 12 (H): a marked plan ask (pq.plan.smallRuns) with shaperSmallRuns live names its coverage fold "Story criteria" and
+// its reviewer's requirement concern "an agreed criterion"; the flag off, or an unmarked ask, keeps today's words.
+test('slice 12 (H): coverage fold "Story criteria" and the concern note in criteria only for a marked plan with the flag on', async () => {
+  const { requirementConcernOf } = await import('../src/shared/review/plan-concern.mjs');
+  const concern = requirementConcernOf([{ round: 1, roles: [{ key: 'qa', label: 'QA', findings: [{ id: 'qa-1-R-po-1', severity: 'major',
+    title: 'R-po-1: Export needs a server we do not have', fix: 'drop the server export', requirement: 'R-po-1' }] }] }]);
+  const paint = ({ flag, smallRuns }) => {
+    const pq = ask({ coverage: COVERAGE, ...(smallRuns ? { smallRuns: true } : {}) });
+    pq.concern = concern;
+    const had = doc.documentElement.dataset.flags;
+    doc.documentElement.dataset.flags = flag ? 'shaperSmallRuns' : '';
+    try {
+      const { $ } = setup({ pq });
+      return { fold: $('.plan-check-line .plan-fold-text').textContent,
+        head: $('.plan-concern .shape-plan-outline-change-head').textContent, what: $('.plan-concern-what').textContent };
+    } finally { if (had === undefined) delete doc.documentElement.dataset.flags; else doc.documentElement.dataset.flags = had; }
+  };
+  const TODAY = { fold: 'Requirements 7/8 · 1 to fix', head: 'A reviewer says an agreed requirement is wrong or cannot be met:',
+    what: 'Approve keeps the requirement as agreed and builds the plan. Ask for changes sends your answer to the planner.' };
+  assert.deepEqual(paint({ flag: false, smallRuns: true }), TODAY, 'flag off');
+  assert.deepEqual(paint({ flag: true, smallRuns: false }), TODAY, 'unmarked');
+  assert.deepEqual(paint({ flag: true, smallRuns: true }), { fold: 'Story criteria 7/8 · 1 to fix',
+    head: 'A reviewer says an agreed criterion is wrong or cannot be met:',
+    what: 'Approve keeps the criterion as agreed and builds the plan. Ask for changes sends your answer to the planner.' });
 });

@@ -7,6 +7,7 @@ import { TABS, CARDS, UNLISTED_CARDS, SETTING_ENTRIES, ADDON_ENTRIES, ADDON_PAGE
 import { tabFromParam } from '../ui/public/marketplace/page.mjs';
 import { parseMcpParam } from '../ui/public/mcp-view.mjs';
 import { parseModelsParam, PROVIDER_ROWS } from '../ui/public/models/page-tabs.mjs';
+import { searchRows } from '../ui/public/global-search.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 const doc = new JSDOM(readIndexHtml()).window.document;
@@ -32,13 +33,19 @@ test('every catalogued card sits on its form tab with the same mode, flag and he
     assert.equal(card.dataset.minLevel, c.min, `${c.id} min level`);
     assert.equal(card.dataset.flag || '', c.flag, `${c.id} flag`);
     // The card's h2; the root folder card has none, its first field's label names it.
-    assert.equal((card.querySelector('h2') || card.querySelector('.label-row label')).textContent.trim(), c.title, `${c.id} heading`);
+    const heading = (card.querySelector('h2') || card.querySelector('.label-row label')).textContent.trim();
+    assert.equal(heading, c.title, `${c.id} heading`);
     assert.ok(FORM_TABS.includes(c.tab), `${c.id}: only form tabs scroll to a card`);
   }
   const onForms = [...doc.querySelectorAll('.settings-pane .settings-card')]
     .filter((n) => FORM_TABS.includes(n.closest('.settings-pane').dataset.tab)).map((n) => n.id);
   assert.deepEqual(onForms.filter((id) => !UNLISTED_CARDS.includes(id)).sort(), CARDS.map((c) => c.id).sort(),
     'a new Settings card is catalogued (with its alternative words) or named in UNLISTED_CARDS');
+});
+
+test('Chat runs: source branch is per project: no index entry, and a search for "source branch" finds no Settings card', () => {
+  assert.ok(!SETTING_ENTRIES.some((e) => e.id === 'card:chat-runs-settings-card'));
+  assert.deepEqual(searchRows({ level: 'expert', flags: {} }, 'source branch').settings, []);
 });
 
 test('locks: a mode lock below the effective mode, a flag lock per Labs feature that is off; the note names both', () => {

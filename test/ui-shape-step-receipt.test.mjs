@@ -11,11 +11,13 @@ const OUTLINE = { why: 'too big', slices: [
   { id: 's3', title: 'Three', goal: 'g3', estimate: 'S', acceptance: [], dependsOn: [], inScope: [], outOfScope: [] },
 ] };
 const SPLIT = { id: 'o1', kind: 'plan', plan: { round: 1, revisable: true, outline: OUTLINE } };
+const SPLIT_SR = { id: 'o1', kind: 'plan', plan: { round: 1, revisable: true, outline: OUTLINE, smallRuns: true, challenge: { roles: [], challenger: true, rounds: 1, open: 2 } } };
 const REQUIREMENTS = { id: 'q1', kind: 'plan', plan: { round: 1, revisable: true, criteria: { ok: true, passed: 8, total: 8, items: [], criteria: [] }, decisions: [] } };
 const REQ_ERROR = { id: 'q2', kind: 'plan', plan: { round: 1, revisable: true, error: { message: 'boom' } } };
 const GATE = { id: 'g1', kind: 'gate', issues: [] };
 const RECOVERY = { id: 'r1', kind: 'recovery', recovery: { cls: 'auth', options: [{ id: 'retry' }, { id: 'pause' }] } };
 const CLARIFY = { id: 'c1', kind: 'questions', questions: [{ id: 'a', question: 'Where?' }, { id: 'b', question: 'Who?' }] };
+const CARE = { id: 'care-1', kind: 'care', care: { pick: { position: 'thorough', reason: 'r' } } };
 const TWO = { answers: [{ id: 'a', question: 'Where?', choice: 'Chat' }, { id: 'b', question: 'Who?', choice: 'Admins' }] };
 
 const ROWS = [
@@ -31,12 +33,17 @@ const ROWS = [
   ['outline of 3, approve', SPLIT, { decision: 'approve', approveEach: false }, {}, 'Split into 3 runs'],
   ['outline of 3, approve after a merge', SPLIT, { decision: 'approve', edits: [{ op: 'merge', id: 's1' }] }, {}, 'Split into 2 runs'],
   ['outline, flat', SPLIT, { decision: 'flat' }, {}, 'Not split · planned as one run'],
+  ['small runs Split, approve keeping 2 objections', SPLIT_SR, { decision: 'approve', approveEach: false, openObjections: 'kept' }, {}, 'Runs approved · 2 objections kept'],
+  ['small runs Split, approve', SPLIT_SR, { decision: 'approve', approveEach: false }, {}, 'Runs approved'],
+  ['small runs Split, revise', SPLIT_SR, { decision: 'revise', feedback: 'x' }, {}, 'Changes asked · Runs'],
   ['gate, another', GATE, { decision: 'another' }, {}, 'Another cycle started'],
   ['gate, continue', GATE, { decision: 'continue' }, {}, 'Accepted as is'],
   ['recovery, retry', RECOVERY, { decision: 'retry' }, {}, 'Retried'],
   ['recovery, pause', RECOVERY, { decision: 'pause' }, {}, 'Paused'],
   ['recovery, abort', RECOVERY, { decision: 'abort' }, {}, 'Aborted'],
   ['clarify, shaping, 2 of 2', CLARIFY, TWO, { shaping: true }, 'Clarify · 2 answers'],
+  ['care below the pick (B2)', CARE, { care: { position: 'lean' } }, {}, 'Care: Lean · your choice · Worca recommended Thorough'],
+  ['care at the pick (B2)', CARE, { care: { position: 'thorough' } }, {}, "Care: Thorough · Worca's pick"],
 ];
 
 for (const [name, pq, payload, opts, want] of ROWS) {
@@ -46,6 +53,20 @@ for (const [name, pq, payload, opts, want] of ROWS) {
     assert.doesNotMatch(got, /Answered/);
   });
 }
+
+test('Effort, flag on: the Start step\'s receipt reads "Effort: …"', async () => {
+  const { JSDOM } = await import('jsdom');
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  try {
+    // stepReceipt takes no document: it reads the page's.
+    globalThis.document = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>').window.document;
+    assert.equal(stepReceipt(CARE, { care: { position: 'thorough' } }), "Effort: Thorough · Worca's pick");
+    assert.equal(stepReceipt(CARE, { care: { position: 'lean' } }), 'Effort: Lean · your choice · Worca recommended Thorough');
+    globalThis.document = new JSDOM('<!doctype html><body></body>').window.document;
+    assert.equal(stepReceipt(CARE, { care: { position: 'thorough' } }), "Care: Thorough · Worca's pick");
+  } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+});
 
 test('stepReceipt: a non-shaping Clarify and a missing question have no step name (today\'s wording)', () => {
   assert.equal(stepReceipt(CLARIFY, TWO), null);
@@ -138,4 +159,112 @@ test('the gate card without roleReviews keeps its issue list', async () => {
   const panel = await gateCard({ id: 'gate-n_review-3', kind: 'gate', nodeId: 'n_review', issues: GATE_ISSUES });
   assert.equal(panel.querySelectorAll('ul.issues li').length, 1);
   assert.equal(panel.querySelectorAll('.plan-roles').length, 0);
+});
+
+test('C1: the Prototype receipts: the remark that changed a requirement, the confirm, the skip; nothing for the rest', () => {
+  const pq = (prototype) => ({ id: 'proto-1', kind: 'prototype', prototype });
+  const remark = { text: 'R-ux-2 should show dark mode', id: 'R-ux-2', proposed: { text: 'a', example: 'b', was: 'c' } };
+  assert.equal(stepReceipt(pq({ moment: 'remark', remark }), { decision: 'change' }), 'Your remark: “R-ux-2 should show dark mode” → R-ux-2 updated');
+  assert.equal(stepReceipt(pq({ moment: 'remark', remark }), { decision: 'change' }, { register: 'plain' }), 'Your remark: “R-ux-2 should show dark mode” → the requirement is updated');
+  assert.equal(stepReceipt(pq({ moment: 'built', screens: [{}, {}], remarks: 1 }), { decision: 'confirm' }), 'Prototype confirmed · 2 screens · 1 remark');
+  assert.equal(stepReceipt(pq({ moment: 'built', screens: [{}], remarks: 0 }), { decision: 'confirm' }), 'Prototype confirmed · 1 screen');
+  assert.equal(stepReceipt(pq({ moment: 'offered', position: 'lean' }), { decision: 'skip' }), 'Prototype skipped · Lean builds it only when asked');
+  assert.equal(stepReceipt(pq({ moment: 'offered', position: 'balanced' }), { decision: 'skip' }), 'Prototype skipped by you');
+  assert.equal(stepReceipt(pq({ moment: 'failed' }), { decision: 'skip' }), 'Prototype skipped by you');
+  for (const [m, d] of [['offered', 'build'], ['built', 'remark'], ['remark', 'keep'], ['failed', 'build']]) assert.equal(stepReceipt(pq({ moment: m, remark }), { decision: d }), null, `${m} ${d}`);
+});
+
+test('C3: a stop\'s receipt is its answered line (stopDoneText), and the log reads the audit line back the same', async () => {
+  const { gateStop, stopDoneText } = await import('../src/shared/shape/run-stops.mjs');
+  const { buildDecisionLog } = await import('../src/shared/shape/feature-log.mjs');
+  const stop = gateStop({ run: 8, issues: [{ severity: 'major', title: 'x' }], fixCycles: 3 });
+  const pq = { id: 'gate-w9-3', kind: 'gate', issues: [], stop };
+  assert.equal(stepReceipt(pq, { decision: 'another' }), 'Run 8: another cycle · decided by you');
+  assert.equal(stepReceipt(pq, { decision: 'another' }), stopDoneText(stop, { decision: 'another' }));
+  const log = buildDecisionLog({ sliced: true, runs: [{ index: 8, events: [stepReceipt(pq, { decision: 'continue' })] }] });
+  assert.deepEqual(log.map((r) => [r.run, r.text]), [[8, 'accepted as is · decided by you']]);
+});
+
+// ── The story's counts on the Start step's receipt ──────────────────────────────────────────────────────────────────
+const storyPart = (id, text, by = 'refiner') => ({ id, label: id, text, by });
+const storyGone = (id, by = 'refiner') => ({ id, label: id, by });
+const careWith = (story) => ({ ...CARE, care: { ...CARE.care, story } });
+const FOUR_ONE_ONE = { revision: 3, register: 'technical', size: 'small',
+  parts: [storyPart('who', 'Only me.', 'person'), storyPart('what', '<img src=x onerror=alert(1)>'), storyPart('trigger', 'Mondays.')],
+  removed: [storyGone('done', 'person')] };
+const UNCHANGED = { revision: 1, register: 'technical',
+  parts: ['who', 'what', 'trigger', 'done'].map((id) => storyPart(id, `About ${id}.`)), removed: [] };
+/** Runs `fn` on a page whose <html> carries `flags` ('' for none): stepReceipt reads the page's document. */
+async function onPage(flags, fn) {
+  const { JSDOM } = await import('jsdom');
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  try {
+    globalThis.document = new JSDOM(`<!doctype html><html data-flags="${flags}"><body></body></html>`).window.document;
+    return fn();
+  } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+}
+
+test('R-po-6: care with a 4/1/1 story and the flag on returns the Effort line · Story: 3 parts, 1 changed by you, 1 open', () => onPage('shaperSmallRuns', () => {
+  assert.equal(stepReceipt(careWith(FOUR_ONE_ONE), { care: { position: 'thorough' } }),
+    "Effort: Thorough · Worca's pick · Story: 3 parts, 1 changed by you, 1 open");
+  assert.equal(stepReceipt(careWith(FOUR_ONE_ONE), { care: { position: 'lean' } }),
+    'Effort: Lean · your choice · Worca recommended Thorough · Story: 3 parts, 1 changed by you, 1 open');
+}));
+
+test('R-po-6: nothing changed or removed returns · Story: 4 parts', () => onPage('shaperSmallRuns', () => {
+  assert.equal(stepReceipt(careWith(UNCHANGED), { care: { position: 'thorough' } }), "Effort: Thorough · Worca's pick · Story: 4 parts");
+}));
+
+test('R-sec-3: the receipt holds counts only, never a part\'s text, and the latest re-emitted frame wins', () => onPage('shaperSmallRuns', () => {
+  const got = stepReceipt(careWith(FOUR_ONE_ONE), { care: { position: 'thorough' } });
+  assert.match(got, /· Story: 3 parts, 1 changed by you, 1 open$/);
+  assert.doesNotMatch(got, /<|img|onerror|Only me|Mondays/);
+  // An edit re-emits care-1 with the new story: the receipt noted from that frame counts it.
+  noteAnswer('run-story', careWith(UNCHANGED), { care: { position: 'thorough' } });
+  noteAnswer('run-story', careWith(FOUR_ONE_ONE), { care: { position: 'thorough' } });
+  assert.equal(namedAnswer('run-story', 'care-1').text, "Effort: Thorough · Worca's pick · Story: 3 parts, 1 changed by you, 1 open");
+  forgetAnswer('run-story', 'care-1');
+}));
+
+test('R-arch-10: flag off, or no story, returns the care record line only', async () => {
+  await onPage('', () => {
+    assert.equal(stepReceipt(careWith(FOUR_ONE_ONE), { care: { position: 'thorough' } }), "Care: Thorough · Worca's pick");
+  });
+  await onPage('shaperSmallRuns', () => {
+    for (const story of [undefined, null, {}, { revision: 0, parts: UNCHANGED.parts }, { revision: 1, parts: [], removed: [] }]) {
+      assert.equal(stepReceipt(careWith(story), { care: { position: 'thorough' } }), "Effort: Thorough · Worca's pick", JSON.stringify(story));
+    }
+  });
+});
+
+// ── Slice 12 (H9, D2): a marked Requirements ask with the flag on leaves receipts that name "Story criteria" ────────────
+const MARKED_REQUIREMENTS = { ...REQUIREMENTS, plan: { ...REQUIREMENTS.plan, smallRuns: true } };
+const MARKED_REQ_ERROR = { ...REQ_ERROR, plan: { ...REQ_ERROR.plan, smallRuns: true } };
+const REQ_ANSWERS = [[{ decision: 'approve', decisions: {} }, 'Requirements agreed'], [{ decision: 'revise', feedback: 'x' }, 'Changes asked · Requirements'],
+  [{ decision: 'stop' }, 'Stopped at the requirements']];
+
+test('H9: flag on and marked, the receipts read "Story criteria agreed", "Changes asked · Story criteria", "Stopped at the story criteria"', async () => {
+  await onPage('shaperSmallRuns', () => {
+    assert.equal(stepReceipt(MARKED_REQUIREMENTS, { decision: 'approve', decisions: {} }), 'Story criteria agreed');
+    assert.equal(stepReceipt(MARKED_REQUIREMENTS, { decision: 'revise', feedback: 'x' }), 'Changes asked · Story criteria');
+    assert.equal(stepReceipt(MARKED_REQUIREMENTS, { decision: 'stop' }), 'Stopped at the story criteria');
+    assert.equal(stepReceipt(MARKED_REQ_ERROR, { decision: 'retry' }), 'Tried again');
+    // H1: an unmarked ask with the flag on reads as today.
+    for (const [payload, want] of REQ_ANSWERS) assert.equal(stepReceipt(REQUIREMENTS, payload), want, `unmarked, ${payload.decision}`);
+  });
+  await onPage('', () => {
+    for (const [payload, want] of REQ_ANSWERS) assert.equal(stepReceipt(MARKED_REQUIREMENTS, payload), want, `flag off, ${payload.decision}`);
+  });
+});
+
+test('H9: flag on, a plain remark receipt reads "the criterion is updated"; flag off, today\'s', async () => {
+  const remarked = { id: 'proto-1', kind: 'prototype', prototype: { moment: 'remark',
+    remark: { text: 'R-ux-2 should show dark mode', id: 'R-ux-2', proposed: { text: 'a', example: 'b', was: 'c' } } } };
+  await onPage('shaperSmallRuns', () => {
+    assert.equal(stepReceipt(remarked, { decision: 'change' }, { register: 'plain' }), 'Your remark: “R-ux-2 should show dark mode” → the criterion is updated');
+  });
+  await onPage('', () => {
+    assert.equal(stepReceipt(remarked, { decision: 'change' }, { register: 'plain' }), 'Your remark: “R-ux-2 should show dark mode” → the requirement is updated');
+  });
 });

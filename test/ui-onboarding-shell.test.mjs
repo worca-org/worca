@@ -40,7 +40,7 @@ const status = (done = [], flags = {}) => ({
   done: done.length, total: 9, claude: { bin: 'claude', hint: null }, hidden: false, welcomeSeen: false, setupFinished: true, ...flags,
 });
 
-async function boot({ onboarding = status(['claude']), projects = [], level = null, settingsError = null, width = null, holdOnboarding = null, levelView = null } = {}) {
+async function boot({ onboarding = status(['claude']), projects = [], level = null, settingsError = null, width = null, holdOnboarding = null, settings = null, levelView = null } = {}) {
   // `level`: the server-rendered interface mode (docs/ui-levels.md); null = no attribute (gates nothing).
   const shellHtml = level ? html.replace('<html lang="en" data-theme="system">', `<html lang="en" data-theme="system" data-level="${level}">`) : html;
   const dom = trackDom(new JSDOM(shellHtml, { url: 'http://localhost:4317/', pretendToBeVisual: true }));
@@ -77,6 +77,8 @@ async function boot({ onboarding = status(['claude']), projects = [], level = nu
     }
     // settingsError: the error POST /api/settings answers with (a mode switch the server refuses).
     if (settingsError && url.includes('/api/settings') && init.method === 'POST') return Promise.resolve({ ok: false, status: 500, json: async () => ({ error: settingsError }) });
+    // settings: what GET /api/settings answers (#1450's one-time notice reads modelRoles and roleDefaults).
+    if (settings && url.includes('/api/settings') && init.method !== 'POST') return json(settings);
     // levelView: a getter for the served WorcaLevelView; every worca-level call (read, ack, events) is logged in `levelCalls`.
     if (levelView && url.includes('/api/worca-level')) {
       levelCalls.push({ url, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null });
@@ -221,10 +223,11 @@ test('Settings › Show again brings every How it works mark back, Workspaces in
   const seen = { chat: true, runs: true, stats: true, workspaces: true };
   const { doc, window, posts } = await boot({ onboarding: status(['claude'], { welcomeSeen: true, hidden: true, guidesSeen: seen, workspaceGuideSeen: true }) });
   const markOf = (id) => doc.getElementById(id)?.dataset.new;
+  const runsMark = () => doc.querySelector('[data-howto-slot="runs"] > .page-howto')?.dataset.new;
   window.location.hash = 'runs';
   window.dispatchEvent(new window.Event('hashchange'));
   await settle();
-  assert.equal(markOf('howto-btn'), 'false', 'precondition: Runs is seen');
+  assert.equal(runsMark(), 'false', 'precondition: Runs is seen');
   window.location.hash = 'workspaces';
   window.dispatchEvent(new window.Event('hashchange'));
   await settle();
@@ -240,7 +243,7 @@ test('Settings › Show again brings every How it works mark back, Workspaces in
   window.location.hash = 'runs';
   window.dispatchEvent(new window.Event('hashchange'));
   await settle();
-  assert.equal(markOf('howto-btn'), 'true', 'Runs mark is back');
+  assert.equal(runsMark(), 'true', 'Runs mark is back');
 });
 
 test('Connect Claude Code re-checks on open: a page that loaded while signed out does not keep saying so', async () => {
@@ -251,7 +254,7 @@ test('Connect Claude Code re-checks on open: a page that loaded while signed out
   await settle();
   click(window, doc.querySelector('.gs-tile[data-step="claude"]'));
   await settle();
-  const line = doc.getElementById('claude-setup-status');
+  const line = doc.getElementById('engine-setup-status');
   assert.match(line.textContent, /installed and signed in/);
   assert.match(line.className, /\bok\b/);
 });
@@ -264,10 +267,10 @@ test('Connect Claude Code › Check again: busy while it asks, a result line eve
   await settle();
   click(window, doc.querySelector('.gs-tile[data-step="claude"]'));
   await settle();
-  const box = doc.getElementById('claude-setup-status');
-  const btn = doc.getElementById('claude-setup-check');
-  const where = () => box.querySelector('.ob-claude-where')?.textContent;
-  const checked = () => box.querySelector('.ob-claude-checked')?.textContent;
+  const box = doc.getElementById('engine-setup-status');
+  const btn = doc.getElementById('engine-setup-check');
+  const where = () => box.querySelector('.ob-setup-where')?.textContent;
+  const checked = () => box.querySelector('.ob-setup-checked')?.textContent;
   assert.match(box.textContent, /not signed in yet/);
   assert.equal(where(), `Worca checked ${dir}. If your terminal is signed in, Worca may be running with a different HOME or CLAUDE_CONFIG_DIR.`);
   assert.equal(checked(), undefined, 'the check on open leaves no "Checked just now" line');
@@ -308,7 +311,7 @@ test('Connect Claude Code › Check again: busy while it asks, a result line eve
   assert.match(box.textContent, /installed and signed in/);
   assert.equal(checked(), 'Checked just now: signed in.');
   assert.equal(where(), undefined, 'signed in: no folder line');
-  click(window, doc.getElementById('claude-setup-close'));
+  click(window, doc.getElementById('engine-setup-close'));
   click(window, doc.querySelector('.gs-tile[data-step="claude"]'));
   await settle();
   assert.equal(checked(), undefined, 'opened again: no stale "Checked just now" line');
@@ -319,13 +322,13 @@ test('a tile guide: "Connect Claude Code" opens the setup dialog; "Chat" rings t
   click(window, doc.querySelector('.gs-pill'));
   await settle();
   click(window, doc.querySelector('.gs-tile[data-step="claude"]'));
-  const setup = doc.getElementById('claude-setup-modal');
+  const setup = doc.getElementById('engine-setup-modal');
   assert.equal(setup.classList.contains('hidden'), false);
-  assert.match(doc.getElementById('claude-setup-status').textContent, /not on the PATH/);
-  click(window, doc.getElementById('claude-setup-close'));
+  assert.match(doc.getElementById('engine-setup-status').textContent, /not on the PATH/);
+  click(window, doc.getElementById('engine-setup-close'));
   assert.equal(setup.classList.contains('hidden'), true);
   click(window, doc.querySelector('.gs-tile[data-step="claude"]'));       // open it again
-  dragOut(window, doc.getElementById('claude-setup-status'), setup);
+  dragOut(window, doc.getElementById('engine-setup-status'), setup);
   assert.equal(setup.classList.contains('hidden'), false, 'a selection dragged out of the status does not close it');
   backdropClick(window, setup);
   assert.equal(setup.classList.contains('hidden'), true, 'read-only: a backdrop click closes it');
@@ -550,9 +553,9 @@ test('the project tour: the dialog opens on New (canvas AddNew), the guide rings
   assert.doesNotMatch(readFileSync(appPath, 'utf8'), /give the dialog that opens its folder/);
 });
 
-test('first start: a fresh install opens the setup assistant before the welcome; Set up later shows the welcome (AC-4.1)', async () => {
+test('first start: a fresh install opens the setup assistant before the welcome; Skip all shows the welcome (AC-4.1)', async () => {
   await checkRows([
-    { name: 'fresh: #setup-modal up, #welcome-modal hidden; Set up later closes it at once and shows the welcome', run: async () => {
+    { name: 'fresh: #setup-modal up, #welcome-modal hidden; Skip all closes it at once and shows the welcome', run: async () => {
       const { doc, window, posts } = await boot({ onboarding: status(['claude'], { fresh: true }) });
       assert.ok(doc.getElementById('setup-modal'), 'the assistant is up');
       assert.equal(doc.getElementById('welcome-modal').classList.contains('hidden'), true);
@@ -562,7 +565,7 @@ test('first start: a fresh install opens the setup assistant before the welcome;
       assert.equal(doc.getElementById('setup-modal'), null);
       assert.equal(doc.querySelector('.discard-modal'), null, 'no Discard changes? question');
       assert.equal(doc.getElementById('welcome-modal').classList.contains('hidden'), false, 'the welcome follows');
-      assert.deepEqual(posts, [], 'Set up later writes nothing');
+      assert.deepEqual(posts, [], 'Skip all writes nothing');
     } },
     { name: 'a boot without fresh shows the welcome first, and no assistant', run: async () => {
       const { doc } = await boot();
@@ -570,6 +573,41 @@ test('first start: a fresh install opens the setup assistant before the welcome;
       assert.equal(doc.getElementById('welcome-modal').classList.contains('hidden'), false);
     } },
   ]);
+});
+
+// ---- #1450: the one-time notice about Worca's role defaults ----
+const ROLE_DEFAULTS = { claude: { deep: { model: 'claude-opus-5-5' }, everyday: { model: 'claude-sonnet-5-5' }, quick: { model: 'claude-haiku-5-5' } } };
+// The notice's warn toast (#toasts), or null.
+const noticeToast = (doc) => [...doc.querySelectorAll('#toasts .toast.warn')]
+  .find((t) => t.querySelector('.tt')?.textContent === 'Steps now run on Worca’s defaults') || null;
+
+test('role-defaults notice: a warn toast shown once with an empty role (never over the welcome), seen recorded on show, Open Models goes to Models; hidden once seen or with every role set', async () => {
+  const seenWelcome = status(['claude'], { welcomeSeen: true });
+  const { doc, window, posts } = await boot({ onboarding: seenWelcome, settings: { modelRoles: {}, roleDefaults: ROLE_DEFAULTS } });
+  await until(() => noticeToast(doc));
+  const toast = noticeToast(doc);
+  assert.ok(toast, 'the warn toast is up');
+  assert.match(toast.querySelector('.td').textContent, /^Steps with no model now run on Worca's defaults \(Opus 5\.5 \/ Sonnet 5\.5 \/ Haiku 5\.5\)/);
+  assert.equal(toast.querySelector('.toast-act').textContent, 'Open Models');
+  assert.equal(doc.getElementById('confirm-modal').classList.contains('hidden'), true, 'no modal opens');
+  assert.equal(doc.getElementById('toasts').contains(doc.activeElement), false, 'the toast never takes focus');
+  await until(() => posts.some((p) => p.roleDefaultsNoticeSeen === true));
+  assert.ok(posts.some((p) => p.roleDefaultsNoticeSeen === true), `seen is recorded on show, before any click: ${JSON.stringify(posts)}`);
+  click(window, toast.querySelector('.toast-act'));
+  await settle();
+  assert.equal(window.location.hash, '#models/jobs');
+  assert.equal(noticeToast(doc), null, 'Open Models closes the toast');
+
+  const again = await boot({ onboarding: { ...seenWelcome, roleDefaultsNoticeSeen: true }, settings: { modelRoles: {}, roleDefaults: ROLE_DEFAULTS } });
+  await settle(10);
+  assert.equal(noticeToast(again.doc), null, 'seen: never again');
+  const allSet = { claude: { deep: { model: 'claude-opus-5-5' }, everyday: { cliDecides: true }, quick: { model: 'claude-haiku-5-5' } } };
+  const set = await boot({ onboarding: seenWelcome, settings: { modelRoles: allSet, roleDefaults: { claude: ROLE_DEFAULTS.claude } } });
+  await settle(10);
+  assert.equal(noticeToast(set.doc), null, 'every role set: nothing to say');
+  const welcome = await boot({ settings: { modelRoles: {}, roleDefaults: ROLE_DEFAULTS } });
+  await settle(10);
+  assert.equal(noticeToast(welcome.doc), null, 'the welcome is up: no notice over it');
 });
 
 test('fresh install: open -> setup done (earned) -> Start your first run -> at most 2 modal dialogs were ever opened before the first run, and no levels welcome exists (R-po-3)', async () => {

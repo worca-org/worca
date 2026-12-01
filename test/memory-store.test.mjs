@@ -371,3 +371,81 @@ test('renderMemoryBlock: a team folder adds ONE sentence to the ONE intro line; 
   assert.equal(renderMemoryBlock(sections, { teamDir: null }), plain, 'no team folder: byte-identical (the < 2100-byte pin holds)');
   assert.match(renderMemoryBlock(sections, { engine: 'codex', teamDir: '/t' }), /are under \/t — read the ones whose `description` fits your task too/);
 });
+
+import { MEMORY_BLOCK_INTRO_READ, MEMORY_BLOCK_INTRO_LOCAL, MEMORY_BLOCK_INTRO_READ_LOCAL } from '../src/core/memory-store.mjs';
+
+// Text L (an ordinary local run): the run's writes reach the store with no approval, so the intro says so, counts the
+// budget per run, points at the run's earlier notes, and sends a file-reading agent to the read-only copy.
+test('renderMemoryBlock local: text L on Claude Code and on Codex, with and without a team folder; P and F unchanged', async () => {
+  const sections = [{ label: 'Global', dir: '/m/global' }, { label: 'Project worca-cc', dir: '/m/project' }];
+  const SCOPE_LINE = /^(?:Global|Project .*) — (.+):$/;
+  const DIRECT = 'worca syncs them back to its store after your turn';
+  const PROPOSAL = 'what you write there is a proposal a person approves (this run keeps its starting notes)';
+  const BUDGET = 'Budget: at most 1–2 files per run; ';
+  const PLACE_CLAUDE = 'read the files in the directories below if you are one';
+  const PLACE_READ = 'read the files in the directories below whose `description` fits your task';
+  const REPLACED = [PLACE_CLAUDE, PLACE_READ, BUDGET, PROPOSAL];
+  const BUDGET_L = 'Budget: at most 1–2 files for the whole run; the notes this run already wrote are in the directories below, not loaded: look there before adding a file; ';
+  const RULES = "the cwd's `.claude/rules/worca`";
+  const engines = [
+    { engine: 'claude', intro: MEMORY_BLOCK_INTRO_LOCAL, never: "is Claude Code's own and a write there is refused as a sensitive path, so never write there",
+      place: `read the files under ${RULES} if you are one` },
+    { engine: 'codex', intro: MEMORY_BLOCK_INTRO_READ_LOCAL, never: 'is a read-only copy, so never write there',
+      place: `read the files under ${RULES} whose \`description\` fits your task; list that folder by its path, it is git-ignored and a search skips it; if you cannot list it, read the files in the directories below instead` },
+  ];
+  const count = (s, piece) => s.split(piece).length - 1;
+  await checkRows([
+    { name: 'the four replaced strings are each present ONCE in the base intros (a drifted target would make a replace a silent no-op)', run: () => {
+      for (const piece of [PLACE_CLAUDE, BUDGET, PROPOSAL]) assert.equal(count(MEMORY_BLOCK_INTRO, piece), 1, piece);
+      for (const piece of [PLACE_READ, BUDGET, PROPOSAL]) assert.equal(count(MEMORY_BLOCK_INTRO_READ, piece), 1, piece);
+    } },
+    ...engines.map(({ engine, intro }) => ({ name: `${engine}: heading, the L intro as the ONE intro line, one dir line per scope, parser unchanged`, run: () => {
+      const block = renderMemoryBlock(sections, { engine, local: true });
+      const lines = block.split('\n');
+      assert.equal(lines.at(-1), '', 'one trailing newline');
+      const body = lines.slice(0, -1);
+      assert.equal(body.length, 2 + sections.length, `heading + 1 intro line + ${sections.length} dir lines: ${body.length}`);
+      assert.equal(body[0], MEMORY_BLOCK_HEADING);
+      assert.equal(body[1], intro, 'line 2 is the exported L intro');
+      assert.ok(!intro.includes('\n'), 'one line: memoryDirsFromPrompt stops at the first blank line');
+      assert.equal(SCOPE_LINE.test(intro), false, 'the intro must never read as a scope line');
+      assert.deepEqual(body.slice(2).map((l) => SCOPE_LINE.exec(l)?.[1]), ['/m/global', '/m/project']);
+      assert.deepEqual(memoryDirsFromPrompt(block), ['/m/global', '/m/project']);
+      assert.equal(renderMemoryBlock(sections, { engine, local: true, direct: true }), block, 'with local, direct changes nothing');
+      // Deliberate: L is about 2 170 bytes, above P's < 2100 pin; its own bound, on renders without a team folder.
+      assert.ok(Buffer.byteLength(block, 'utf8') < 2300, `text L stays a pointer, not an index (short test dirs): ${Buffer.byteLength(block, 'utf8')}`);
+    } })),
+    ...engines.map(({ engine, intro, never, place }) => ({ name: `${engine}: L says the store gets the notes with no approval, counts the budget per run and names the read-only copy as the place to read`, run: () => {
+      assert.ok(intro.includes(DIRECT), 'the direct clause');
+      assert.ok(intro.includes(BUDGET_L), 'the budget is for the whole run; the run\'s earlier notes are in the dirs below');
+      assert.ok(intro.includes('The directories below hold the WRITABLE copy'), 'the dir lines are still where to write');
+      assert.ok(intro.includes(`the read-only copy under ${RULES} ${never}`), 'the never-write sentence of this engine');
+      assert.ok(intro.includes(place), 'the place to read');
+      assert.ok(!intro.includes('/.claude/rules/worca'), 'the read-only copy is named by the relative phrase only, never by a path');
+      assert.doesNotMatch(intro, /proposal|approve/i, 'no proposal, no approval');
+      for (const piece of REPLACED) assert.ok(!intro.includes(piece), `replaced: ${piece}`);
+    } })),
+    { name: 'the two L intros differ; only Codex is told to list the folder by its path, with the fallback', run: () => {
+      assert.notEqual(MEMORY_BLOCK_INTRO_LOCAL, MEMORY_BLOCK_INTRO_READ_LOCAL);
+      assert.ok(MEMORY_BLOCK_INTRO_LOCAL.startsWith('Durable rules, preferences and traps kept across runs and chats. Claude Code has already loaded them'));
+      assert.ok(MEMORY_BLOCK_INTRO_READ_LOCAL.startsWith('Durable rules, preferences and traps kept across runs and chats. Nothing has loaded them for you'));
+      assert.ok(!MEMORY_BLOCK_INTRO_LOCAL.includes('list that folder by its path'));
+    } },
+    ...engines.map(({ engine, intro }) => ({ name: `${engine}: a team folder adds its sentence to the ONE L intro line; dir lines and the parser are unchanged`, run: () => {
+      const plain = renderMemoryBlock(sections, { engine, local: true });
+      const team = renderMemoryBlock(sections, { engine, local: true, teamDir: '/t' });
+      assert.equal(team.split('\n').length, plain.split('\n').length);
+      assert.equal(team.split('\n')[1], `${intro}${memoryBlockTeamSentence('/t', { engine })}`);
+      assert.deepEqual(team.split('\n').slice(2), plain.split('\n').slice(2), 'dir lines unchanged');
+      assert.deepEqual(memoryDirsFromPrompt(team), ['/m/global', '/m/project']);
+    } })),
+    { name: 'P and F stay byte for byte: local:false renders what the call without the key renders', run: () => {
+      for (const o of [{}, { direct: true }, { engine: 'codex' }, { engine: 'codex', direct: true }, { teamDir: '/t' }, { engine: 'codex', direct: true, teamDir: '/t' }]) {
+        assert.equal(renderMemoryBlock(sections, { ...o, local: false }), renderMemoryBlock(sections, o), JSON.stringify(o));
+      }
+      assert.ok(renderMemoryBlock(sections).includes(PROPOSAL), 'P keeps the proposal clause');
+      assert.ok(renderMemoryBlock(sections, { direct: true }).includes(BUDGET), 'F keeps the per-run budget');
+      assert.ok(renderMemoryBlock(sections, { engine: 'codex', direct: true }).includes(PLACE_READ), 'F keeps the dirs below as the place to read');
+    } },
+  ]);
+});
