@@ -47,3 +47,24 @@
 .run-state-chips:empty{display:none;}
 /* D7: the Overview reads as drawn (mark, word, project, time): the step and the reason hide while it is the open tab. */
 :is(.rd,.hd):has(:is(.rd-tab,.hd-tab).active[data-sec="overview"]) .run-state-step{display:none;}
+
+/* Run page restyle 11 (C9): the Memory tab's one card (plan 2's shell, S13; no corner of its own), one row per note per
+   execution: two columns from 872px of content, else one (the path is cut first). The count line wraps under the
+   title: five parts do not fit a 360px panel (.rov-count is flex:none and nowrap). A row is the product's Row button
+   (.row-btn sets the width, the hover fill, the corner and the ring): an <a> when it opens a note, a <div> when it
+   opens nothing. It pulls out by its padding, as .rov-row does. */
+.rmem > .rov-card-head{flex-wrap:wrap;row-gap:4px;}
+.rmem .rov-count{flex:0 1 auto;min-width:0;white-space:normal;}
+.rmem-list{list-style:none;margin:12px 0 0;padding:0;min-width:0;columns:420px 2;column-gap:32px;}
+.rmem-list > li{border-top:1px solid var(--line);break-inside:avoid;}
+.rmem-row{display:flex;align-items:center;gap:10px;min-height:40px;padding:0 8px;margin:0 -8px;width:calc(100% + 16px);text-decoration:none;color:inherit;}
+.rmem-path{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-family:var(--mono);font-size:var(--fs-body);color:var(--ink);}
+.rmem-state{flex:none;white-space:nowrap;font-size:var(--fs-meta);color:var(--ink-2);}
+/* --red-ink fails on the row's grey hover in light; the strong ink holds 4.5:1 there (ui-theme-tokens PAIRS). */
+.rmem-state.is-bad{color:var(--red-ink-strong);}
+.rmem-agent{flex:none;font-size:var(--fs-meta);color:var(--ink-2);}
+
+/* Run page restyle 11 (C9, Q14): the live Q&A count while questions wait. (0,2,0) beats .rd-tab-badge; the open tab's
+   blue count (.rd-tab.active .rd-tab-badge, 0,3,0) still wins (D9). --amber-ink is 3.90:1 on --amber-bg in light; the
+   strong ink is a checked 4.5 pair. */
+.rd-tab-badge.is-attn{background:var(--amber-bg);color:var(--amber-ink-strong);}

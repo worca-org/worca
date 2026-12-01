@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootChat, liveRun, hello, openPanel, panelOf, screenOf, click, ROW } from './helpers/chat-panel-boot.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { cssRules } from './helpers/css-rules.mjs';
 import { moment } from './helpers/run-line-fixtures.mjs';
 
 
@@ -346,4 +347,15 @@ test('opening the sheet from a control behind it still hands focus back to that 
   await ctx.settle();
   assert.equal(card.closest('[inert]'), null, 'released before the hand-back');
   assert.equal(doc.activeElement, card, 'focus is back on the opener');
+});
+
+test('run page restyle 11 (C13): no rule of the assembled CSS hides a tab count, in the panel at any width or anywhere; Q&A\'s waiting count is amber', () => {
+  const rules = cssRules(readStyleCss());
+  const hides = rules.filter((r) => /:is\([^)]*\.(?:rd|hd)-tab-badge|\.(?:rd|hd)-tab-badge(?![\w-])/.test(r.sel)
+    && /(?:^|;)\s*(?:display:none|visibility:hidden)/.test(r.body));
+  assert.deepEqual(hides.map((r) => `${r.media} ${r.sel}`), [], 'a tab count shows at every width');
+  const attn = rules.filter((r) => r.media === '' && r.sel === '.rd-tab-badge.is-attn');
+  assert.equal(attn.length, 1, 'one amber count rule');
+  assert.match(attn[0].body, /background:var\(--amber-bg\);/);
+  assert.match(attn[0].body, /color:var\(--amber-ink-strong\);/, 'the checked 4.5 pair (--amber-ink is 3.90:1 in light)');
 });

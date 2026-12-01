@@ -106,8 +106,8 @@ const HISTORY_ROW = {
   mtime: 1, totalCostUsd: 1, totalActiveMs: 1000,
 };
 
-async function bootRunning({ budget = okBudget(), rows = [HISTORY_ROW] } = {}) {
-  const box = { budget, rows, chains: [], schedulesFail: false, groups: null };
+async function bootRunning({ budget = okBudget(), rows = [HISTORY_ROW], projects = null } = {}) {
+  const box = { budget, rows, chains: [], schedulesFail: false, groups: null, projects };
   // boot(): ({url, fetchHandler}) -> {window, calls, recv}, socket already open.
   const ctx = await boot({
     fetchHandler: (url) => {
@@ -119,6 +119,9 @@ async function bootRunning({ budget = okBudget(), rows = [HISTORY_ROW] } = {}) {
       if (url.endsWith('/api/history/pr')) return ok({ ok: true });
       if (url.endsWith('/api/history')) return ok({ pipelines: box.rows, ghAvailable: false });
       if (url.endsWith('/api/budget')) return ok(box.budget);
+      // Run page restyle 11: projects with their store keys (the Memory tab's links), only when a test sets them; a
+      // promise holds the load.
+      if (box.projects && url.endsWith('/api/projects')) return Promise.resolve(box.projects).then((list) => ({ ok: true, status: 200, json: async () => ({ projects: list }) }));
       // Runs redesign slice 4: the groups the Group row reads, only when a test sets box.groups.
       if (box.groups && url.includes('/api/run-groups')) return ok({ groups: box.groups });
       // D16: the slice endpoint, only when a test sets box.slice (else the boot's benign default: not a slice).
@@ -3179,4 +3182,266 @@ test('a tick leaves the Actions view\'s elapsed time alone', async () => {
   }
   assert.equal(span.textContent, 'keep');
   assert.equal(rd.querySelector('.rov-now [data-step-time]').textContent, '1m 11s', 'while the run\'s own rows tick');
+});
+
+// ── Run page restyle 11 (C9): the Memory tab — its rebuild keeps the open tab and the focus; its body ───────────────
+const MEM_PROJECTS = [{ name: 'proj', key: KEY, path: PROJECT, exists: true }];
+const memEntry = (over = {}) => ({ executionId: 'x:n_impl:1', nodeId: 'n_impl', agentKey: 'implementer', at: '2026-12-01T10:00:00Z',
+  added: [], modified: [], deleted: [], rejected: [], failed: [], ...over });
+const memOf = (...entries) => ({ changes: entries, totals: {} });
+const memNotes = (...names) => memOf(memEntry({ added: names.map((name) => ({ scope: 'global', name })) }));
+const memFrame = (ctx, memory, over = {}) => frame(ctx, { type: 'state', runId: R1, id: P1, status: 'running', memory, ...over });
+const rdTabKeys = (window) => [...window.document.querySelectorAll('#run-detail .rd-tab')].map((b) => b.dataset.sec);
+const memRows = (window) => [...secOf(window, 'memory').querySelectorAll('.rmem-list > li > .rmem-row')];
+/** The shared app read /api/projects once, at its first boot (no store keys): a projects-changed frame reads them again. */
+async function withKeyedProjects(ctx) { frame(ctx, { type: 'projects-changed' }); await settle(ctx.window, 6); }
+/** Back to the file's projects (no keys), so later tests see the app as they always did. */
+async function unkeyProjects(ctx) { ctx.box.projects = [{ name: 'proj', path: PROJECT, exists: true }]; await withKeyedProjects(ctx); }
+
+test('C9: a state frame with memory adds the Memory tab after Artifacts, with its count; its body lists one row per note', async () => {
+  await checkRows([
+    { name: 'the tab, its place, count, icon and level; the body\'s card, count line and rows; a project row links with the store key', run: async () => {
+      const ctx = await bootRunning({ projects: MEM_PROJECTS });
+      await withKeyedProjects(ctx);
+      await openRun(ctx);
+      const { window } = ctx;
+      assert.equal(tabOf(window, 'memory'), null, 'no memory yet: no tab');
+      memFrame(ctx, memOf(memEntry({ added: [{ scope: 'global', name: 'testing' }], modified: [{ scope: 'project', name: 'conv' }],
+        rejected: [{ scope: 'global', name: 'huge', reason: 'over the 32768-byte cap' }] })));
+      await settle(window);
+      const keys = rdTabKeys(window);
+      assert.equal(keys[keys.indexOf('artifacts') + 1], 'memory', keys.join());
+      const btn = tabOf(window, 'memory');
+      assert.equal(btn.querySelector('.rd-tab-badge').textContent, '2', 'the refused write is listed but not counted');
+      assert.equal(btn.dataset.minLevel, 'advanced');
+      assert.ok(btn.querySelector('svg'), 'the brain icon');
+      assert.match(btn.textContent, /Memory/);
+      openTab(window, btn);
+      await settle(window);
+      const card = secOf(window, 'memory').querySelector(':scope > .rov-card.rmem');
+      assert.ok(card, 'one card, the plan 2 shell');
+      assert.equal(card.querySelector(':scope > header.rov-card-head > h2.rov-title').textContent, 'Memory changes');
+      assert.equal(card.querySelector(':scope > header.rov-card-head > span.rov-count').textContent, '2 notes written by this run · 1 refused');
+      const rows = memRows(window);
+      assert.deepEqual(rows.map((a) => [a.tagName, a.getAttribute('href'), a.querySelector('.rmem-path').textContent, a.querySelector('.rmem-state')?.textContent ?? null,
+        a.querySelector('.rmem-agent').textContent]), [
+        ['A', '#settings/memory/testing', 'global/testing.md', null, 'implementer'],
+        ['A', `#projects/${KEY}/memory/conv`, 'project/conv.md', 'updated', 'implementer'],
+        ['A', '#settings/memory/huge', 'global/huge.md', 'refused', 'implementer'],
+      ]);
+      assert.ok(rows.every((a) => a.classList.contains('row-btn')), 'the product\'s row button');
+      assert.equal(rows[0].querySelector('.rmem-path').title, 'global/testing.md');
+      assert.deepEqual(rows.map((a) => a.querySelector('.rmem-state')?.classList.contains('is-bad') ?? null), [null, false, true]);
+      assert.equal(rows[2].querySelector('.rmem-state').title, 'over the 32768-byte cap');
+      assert.equal(rows[1].dataset.key, '0 mod project/conv.md');
+      await unkeyProjects(ctx);
+    } },
+    { name: 'at Simple the Memory button is built, tagged Advanced (a level-hidden tab keeps its button)', run: async () => {
+      const ctx = await bootRunning();
+      ctx.window.document.documentElement.dataset.level = 'simple';
+      await openRun(ctx);
+      memFrame(ctx, memNotes('a'));
+      await settle(ctx.window);
+      assert.equal(tabOf(ctx.window, 'memory')?.dataset.minLevel, 'advanced');
+    } },
+    { name: 'a run whose only memory events are a refused and a failed write gets no tab, also when the bar is rebuilt for another reason', run: async () => {
+      const ctx = await bootRunning();
+      await openRun(ctx);
+      const refused = memOf(memEntry({ rejected: [{ scope: 'global', name: 'huge', reason: 'big' }], failed: [{ scope: 'project', name: 'trap', reason: 'refused' }] }));
+      memFrame(ctx, refused);
+      await settle(ctx.window);
+      assert.equal(tabOf(ctx.window, 'memory'), null);
+      memFrame(ctx, refused, { sessionHosts: { s1: {} } });   // a session: the bar is rebuilt
+      await settle(ctx.window);
+      assert.ok(tabOf(ctx.window, 'sessions'), 'precondition: rebuilt');
+      assert.equal(tabOf(ctx.window, 'memory'), null, 'the tab is for changes only');
+    } },
+    { name: 'a finished run no frame described (hello only, no saved row yet) reads its saved detail; a frame\'s memory, null too, is the truth', run: async () => {
+      const ctx = await bootRunning();
+      ctx.box.runData = { state: { id: P1, status: 'done', steps: [] }, memory: memNotes('a') };
+      frame(ctx, { type: 'hello', runs: [live(R1, { pipelineId: P1, status: 'done' })] });
+      await settle(ctx.window, 4);
+      go(ctx.window, `running/${R1}`);
+      await settle(ctx.window, 8);
+      assert.equal(tabOf(ctx.window, 'memory')?.querySelector('.rd-tab-badge').textContent, '1', 'from the saved detail');
+      memFrame(ctx, null, { status: 'done' });
+      await settle(ctx.window, 6);
+      assert.equal(tabOf(ctx.window, 'memory'), null, 'the harness says nothing changed');
+    } },
+    { name: 'a saved detail whose memory is only in results.json: the tab and its rows', run: async () => {
+      const ctx = await bootRunning();
+      ctx.box.runData = { state: { id: P1, status: 'done', steps: [] }, results: { memory: memNotes('a', 'b') } };
+      frame(ctx, { type: 'hello', runs: [live(R1, { pipelineId: P1, status: 'done' })] });
+      await settle(ctx.window, 4);
+      go(ctx.window, `running/${R1}/details/memory`);
+      await settle(ctx.window, 8);
+      assert.equal(tabOf(ctx.window, 'memory')?.querySelector('.rd-tab-badge').textContent, '2');
+      assert.deepEqual(memRows(ctx.window).map((a) => a.getAttribute('href')), ['#settings/memory/a', '#settings/memory/b']);
+    } },
+  ]);
+});
+
+test('C9 review focus 1: the first note lands while the person reads another tab — one rebuild, the open tab stays, the focus goes back', async () => {
+  await checkRows([
+    { name: 'Logs open, its button focused: the first memory frame keeps Logs open and focused and adds Memory; a second does not rebuild', run: async () => {
+      const ctx = await bootRunning();
+      await openRun(ctx);
+      const { window } = ctx;
+      tabOf(window, 'logs').focus();
+      memFrame(ctx, memNotes('a'));
+      await settle(window);
+      assert.ok(tabOf(window, 'memory'), 'Memory was added');
+      assert.ok(tabOf(window, 'logs').classList.contains('active'), 'Logs stays open');
+      assert.equal(window.document.activeElement, tabOf(window, 'logs'), 'the focus is on the new Logs button');
+      const logs = tabOf(window, 'logs');
+      memFrame(ctx, memNotes('a', 'b'));
+      await settle(window);
+      assert.equal(tabOf(window, 'logs'), logs, 'the same button: no second rebuild');
+      assert.equal(tabOf(window, 'memory').querySelector('.rd-tab-badge').textContent, '2', 'the count follows');
+    } },
+    { name: 'a focused tab that is not the open one (Task, Logs open): its new button gets the focus', run: async () => {
+      const ctx = await bootRunning();
+      await openRun(ctx);
+      const { window } = ctx;
+      tabOf(window, 'task').focus();
+      memFrame(ctx, memNotes('a'));
+      await settle(window);
+      assert.ok(tabOf(window, 'memory') && tabOf(window, 'logs').classList.contains('active'));
+      assert.equal(window.document.activeElement, tabOf(window, 'task'));
+    } },
+    { name: 'Overview open, a button in the run card focused: the first memory frame leaves the focus on that button', run: async () => {
+      const ctx = await bootRunning();
+      await openRun(ctx);
+      const { window } = ctx;
+      click(window, tabOf(window, 'overview'));
+      await settle(window);
+      const btn = [...secOf(window, 'overview').querySelectorAll('.rd-glance button')].find((b) => !b.disabled);
+      assert.ok(btn, 'a button in the card');
+      btn.focus();
+      assert.equal(window.document.activeElement, btn, 'precondition');
+      memFrame(ctx, memNotes('a'));
+      await settle(window);
+      assert.ok(tabOf(window, 'memory') && tabOf(window, 'overview').classList.contains('active'));
+      assert.ok(btn.isConnected, 'the card was re-adopted');
+      assert.equal(window.document.activeElement, btn);
+    } },
+    { name: 'the focus in the open body (the Logs filter): it lands on the open tab\'s button, never <body>', run: async () => {
+      const ctx = await bootRunning();
+      await openRun(ctx);
+      const { window } = ctx;
+      const inner = secOf(window, 'logs').querySelector('input, button, select');
+      assert.ok(inner, 'a control in the Logs body');
+      inner.focus();
+      memFrame(ctx, memNotes('a'));
+      await settle(window);
+      assert.equal(window.document.activeElement, tabOf(window, 'logs'));
+    } },
+    { name: 'the focus outside the bar and the body is left alone', run: async () => {
+      const ctx = await bootRunning();
+      await openRun(ctx);
+      const { window } = ctx;
+      const outside = window.document.createElement('button');
+      window.document.body.appendChild(outside);
+      outside.focus();
+      memFrame(ctx, memNotes('a'));
+      await settle(window);
+      assert.equal(window.document.activeElement, outside);
+      outside.remove();
+    } },
+    { name: 'a run without a project (workMode none) with Logs open: the memory frame keeps Logs', run: async () => {
+      const ctx = await bootRunning();
+      await openRun(ctx, { workMode: 'none' });
+      const { window } = ctx;
+      assert.ok(tabOf(window, 'logs').classList.contains('active'), 'precondition: the route opened Logs');
+      memFrame(ctx, memNotes('a'), { workMode: 'none' });
+      await settle(window);
+      assert.ok(tabOf(window, 'memory'));
+      assert.ok(tabOf(window, 'logs').classList.contains('active'), 'not Artifacts: the mode did not turn none on this rebuild');
+    } },
+  ]);
+});
+
+test('C9: the open Memory body repaints only when its rows change, keeps the focused row, and links a project row on the first frame after the projects load', async () => {
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const ctx = await bootRunning({ projects: held });
+  frame(ctx, { type: 'projects-changed' });   // its read waits on `held`
+  await openRun(ctx);
+  const { window } = ctx;
+  memFrame(ctx, memOf(memEntry({ added: [{ scope: 'global', name: 'a' }, { scope: 'project', name: 'p' }] })));
+  await settle(window);
+  openTab(window, tabOf(window, 'memory'));
+  await settle(window);
+  assert.deepEqual(memRows(window).map((r) => r.tagName), ['A', 'DIV'], 'the project row before the projects load: no link');
+  const list = secOf(window, 'memory').querySelector('.rmem-list');
+  const first = memRows(window)[0];
+  first.focus();
+  memFrame(ctx, memOf(memEntry({ added: [{ scope: 'global', name: 'a' }, { scope: 'project', name: 'p' }] })));
+  await settle(window);
+  assert.equal(secOf(window, 'memory').querySelector('.rmem-list'), list, 'the same rows: the list is left as it was');
+  assert.equal(memRows(window)[0], first, 'and its rows');
+  memFrame(ctx, memOf(memEntry({ added: [{ scope: 'global', name: 'a' }, { scope: 'project', name: 'p' }] }), memEntry({ nodeId: 'n_rev', agentKey: 'reviewer', modified: [{ scope: 'global', name: 'a' }] })));
+  await settle(window);
+  assert.equal(memRows(window).length, 3, 'a row was added');
+  assert.equal(window.document.activeElement?.dataset?.key, '0 add global/a.md', 'the focused row keeps the focus');
+  assert.equal(tabOf(window, 'memory').querySelector('.rd-tab-badge').textContent, '3');
+  release(MEM_PROJECTS);
+  await settle(window, 6);
+  assert.equal(memRows(window)[1].tagName, 'DIV', 'precondition: no frame yet since the projects loaded');
+  memFrame(ctx, memOf(memEntry({ added: [{ scope: 'global', name: 'a' }, { scope: 'project', name: 'p' }] }), memEntry({ nodeId: 'n_rev', agentKey: 'reviewer', modified: [{ scope: 'global', name: 'a' }] })));
+  await settle(window);
+  assert.equal(memRows(window)[1].getAttribute('href'), `#projects/${KEY}/memory/p`, 'the store key landed: the row links');
+  await unkeyProjects(ctx);
+});
+
+// The deep link to …/details/memory before the hello is in test/ui-run-tabs-more.test.mjs: this file's shared app is always
+// hello-seeded, so an unknown run's link is bounced to #runs.
+
+test('C9: a finished run with Memory open hands over to its saved run on …/details/memory, Memory open', async () => {
+  const ctx = await bootRunning();
+  await openRun(ctx);
+  const { window } = ctx;
+  memFrame(ctx, memNotes('a'));
+  await settle(window);
+  click(window, tabOf(window, 'memory'));
+  await settle(window);
+  assert.equal(window.location.hash, `#running/${R1}/details/memory`);
+  ctx.box.detail = { id: P1, body: { state: { id: P1, status: 'done', steps: [] }, results: null, artifacts: [], memory: memNotes('a') } };
+  ctx.box.rows = [HISTORY_ROW, { ...HISTORY_ROW, id: P1, status: 'done' }];
+  frame(ctx, { type: 'done', runId: R1, status: 'done' });
+  await settle(window, 10);
+  assert.equal(window.location.hash, `#history/${KEY}/${P1}/details/memory`);
+  assert.ok(window.document.querySelector('#hist-detail .hd-tab[data-sec="memory"]')?.classList.contains('active'), 'the saved Memory tab is open');
+  assert.equal(window.document.querySelectorAll('#hist-detail .hd-sec[data-sec="memory"] .rmem-row').length, 1);
+});
+
+test('C9: Q&A counts the questions while they wait, in amber (is-attn); a rebuilt bar keeps the mark; answered, the count goes', async () => {
+  const ctx = await bootRunning();
+  await openRun(ctx);
+  const { window } = ctx;
+  const qa = () => tabOf(window, 'qa').querySelector('.rd-tab-badge');
+  assert.equal(qa(), null, 'no question, no count');
+  frame(ctx, { type: 'question', runId: R1, ...clarify() });
+  await settle(window);
+  assert.equal(qa()?.textContent, '2', 'two questions wait');
+  assert.equal(qa().classList.contains('is-attn'), true);
+  memFrame(ctx, memNotes('a'));
+  await settle(window);
+  assert.ok(tabOf(window, 'memory'), 'precondition: the bar was rebuilt');
+  assert.equal(qa()?.classList.contains('is-attn'), true, 'the rebuilt bar keeps the mark');
+  assert.equal(tabOf(window, 'memory').querySelector('.rd-tab-badge').classList.contains('is-attn'), false, 'only Q&A');
+  frame(ctx, { type: 'question-resolved', runId: R1, id: 'q1' });
+  await settle(window);
+  assert.equal(qa(), null, 'answered: the resolve frame alone takes the count away');
+});
+
+test('C9: a gate question counts its issues on Q&A, in amber', async () => {
+  const ctx = await bootRunning();
+  await openRun(ctx);
+  const { window } = ctx;
+  frame(ctx, { type: 'question', runId: R1, id: 'g1', kind: 'gate', issues: [{ severity: 'major', title: 'Missing test', detail: 'x' }, { severity: 'critical', title: 'Bug', detail: 'y' }, { severity: 'major', title: 'Docs', detail: 'z' }] });
+  await settle(window);
+  const badge = tabOf(window, 'qa').querySelector('.rd-tab-badge');
+  assert.equal(badge?.textContent, '3');
+  assert.ok(badge.classList.contains('is-attn'));
 });

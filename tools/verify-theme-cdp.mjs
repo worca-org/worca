@@ -89,7 +89,7 @@ const TYPE_STATES = new Set(['new', 'running-list', 'running-detail', 'running-d
 const FIXTURE_FILE = new URL('test/fixtures/theme-kitchen-sink.html', ROOT);
 
 /** The i-th run page tab button in RD_TABS / HD_TABS order, whatever order the row draws them in (a page expression). */
-const TAB_ORDER = ['overview', 'task', 'diff', 'changes', 'artifacts', 'actions', 'workflow', 'qa', 'clarify', 'logs', 'sessions', 'agents'];
+const TAB_ORDER = ['overview', 'task', 'diff', 'changes', 'artifacts', 'memory', 'actions', 'workflow', 'qa', 'clarify', 'logs', 'sessions', 'agents'];
 function tabAt(sel, i) {
   return `[...document.querySelectorAll(${JSON.stringify(sel)})].sort((a, b) => ${JSON.stringify(TAB_ORDER)}.indexOf(a.dataset.sec) - ${JSON.stringify(TAB_ORDER)}.indexOf(b.dataset.sec))[${i}]`;
 }
@@ -906,6 +906,15 @@ const CONTROL_CHECKS = {
     }
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   },
+  // Run page restyle 11 (C9, Q14): the run is held at its question, so Q&A's count waits in amber, on screen: the audit
+  // that follows samples the amber pair (--amber-ink-strong on --amber-bg).
+  'running-detail-details': async () => {
+    const qa = await ev(`(() => { const b = document.querySelector('#run-detail .rd-tab[data-sec="qa"] .rd-tab-badge'); if (!b) return null;
+      const cs = getComputedStyle(b); return { attn: b.classList.contains('is-attn'), text: b.textContent, display: cs.display, shown: b.getClientRects().length > 0,
+        open: b.closest('.rd-tab').classList.contains('active') }; })()`);
+    designChecks.push({ what: 'Q&A count: while the question waits, Q&A\'s count is shown and amber (is-attn)',
+      ok: !!qa && qa.attn && qa.display !== 'none' && qa.shown && !qa.open && Number(qa.text) > 0, got: qa });
+  },
   kitchen: async () => {
     await ev(`document.getElementById('kit-indeterminate').indeterminate = true; 0`);
     await switchCheck('kitchen sink, all five states', '[data-kit="controls"]', 5)();
@@ -1092,7 +1101,7 @@ try {
     if (!c.ok) { failed += 1; console.log(JSON.stringify(c.got)); }
   }
   const missing = ['project Back', 'filter chip', 'table', 'divided row', 'cost tags cell', 'no sideways scroll', 'fresh load', 'stats range at 290px', 'settings field at',
-    'divided rows', 'quiet chip', 'grey badge', 'team policy type', 'page intro', 'dialog'].filter((w) => !designChecks.some((c) => c.what.startsWith(w)))
+    'divided rows', 'quiet chip', 'grey badge', 'team policy type', 'page intro', 'dialog', 'Q&A count'].filter((w) => !designChecks.some((c) => c.what.startsWith(w)))
     // Run 1 (shared controls): matched as `name:` prefixes, so `chip` cannot be satisfied by an unrelated line starting with chip.
     .concat(['switch', 'checkbox ink', 'menu', 'badge slate', 'no ring on load', 'labels table', 'chip', 'card padding', 'scope label'].filter((w) => !designChecks.some((c) => c.what.startsWith(`${w}:`))));
   if (missing.length && !ONLY.length) { failed += 1; console.log(`FAIL design checks never ran: ${missing.join(', ')}`); }

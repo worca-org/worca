@@ -579,3 +579,21 @@ test('S12: a stop line has a third column for its chevron, in --ink-2, which tur
   assert.match(turn(), /(rotate\()?90deg/, 'open: it points down');
   document.body.innerHTML = '';
 });
+
+// Run page restyle 11 (C9): the Memory card. Neither CDP proof renders a `.rmem` row, so its layout and the refused
+// state's ink (the reason the `--red-ink-strong` / `--hover` pair is checked) are pinned here.
+test('run page restyle 11 (C9): the Memory list is two columns of whole rows when they fit, a row spans the card padding, a refused or failed state reads in the strong red', () => {
+  document.body.innerHTML = '<div class="rd"><section class="rd-sec"><div class="rov-card rmem"><header class="rov-card-head"><h2 class="rov-title"></h2>'
+    + '<span class="rov-count"></span></header><ul class="rmem-list"><li><a class="row-btn rmem-row" href="#x"><span class="rmem-path"></span>'
+    + '<span class="rmem-state is-bad"></span><span class="rmem-agent"></span></a></li></ul></div></section></div>';
+  for (const [sel, prop, value, by] of [
+    ['.rmem-list', 'columns', '420px 2', '.rmem-list'],
+    ['.rmem-list > li', 'break-inside', 'avoid', '.rmem-list > li'],
+    ['.rmem-row', 'width', 'calc(100% + 16px)', '.rmem-row'],
+    ['.rmem-state', 'color', 'var(--red-ink-strong)', '.rmem-state.is-bad'],
+  ]) {
+    const got = winning(document.querySelector(sel), prop);
+    assert.deepEqual([got.value, got.by], [value, by], `${sel} ${prop}`);
+  }
+  document.body.innerHTML = '';
+});

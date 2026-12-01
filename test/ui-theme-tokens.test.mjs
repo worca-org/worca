@@ -113,6 +113,7 @@ const PAIRS = [
   ['--green-ink-strong', '--green-bg', 4.5], ['--amber-ink-strong', '--amber-bg', 4.5], ['--red-ink-strong', '--red-bg', 4.5],   // Marketplace status chips (L19)
   ['--ink-2', '--sess-head', 4.5], ['--red-ink-strong', '--sess-head', 4.5],   // the session tray's header text, and its error text (.gv-sess-head, .gv-sess.bad)
   ['--ink-2', '--hover', 4.5],   // the Marketplace "off" chip (.mk-chip-off)
+  ['--red-ink-strong', '--hover', 4.5],   // the Memory tab's refused or failed row on its hover (.rmem-state.is-bad, run page restyle 11)
   ['--ink-2', '--line', 4.5],   // the Marketplace counts (.mk-count in the tabs and group heads, LC-P3-18)
   ['--slate-ink', '--slate-bg', 4.5],   // .badge.slate: the Official and policy badges
   ['--ink', '--menu', 4.5], ['--ink-2', '--menu', 4.5],   // menus and popovers (.menu and the pickers)

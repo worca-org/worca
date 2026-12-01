@@ -9,19 +9,6 @@
 /* Agent memory (agent-memory-design.md §6): what this run wrote into worca's memory. */
 .hd-ov-mem{padding:16px 20px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);display:flex;flex-direction:column;gap:8px;}
 .hd-ov-mem .mono{font-family:var(--mono);}
-.hd-mem-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;}
-.hd-mem-node{color:var(--ink-3);min-width:90px;}
-/* A linked chip is a real <button> (B6): reset the UA look so it reads as the span next to it. The
-   kind colour rules below are compound (.hd-mem-chip.hd-mem-*, 0,2,0) so they outrank
-   button.hd-mem-chip's color reset (0,1,1) — source order alone would not. */
-.hd-mem-chip{padding:2px 8px;border-radius:var(--r-xs);border:1px solid var(--line);font-size:12px;}
-button.hd-mem-chip{background:transparent;font:inherit;font-family:var(--mono);font-size:12px;line-height:inherit;color:inherit;cursor:pointer;}
-button.hd-mem-chip:hover{background:var(--hover);}
-button.hd-mem-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
-.hd-mem-chip.hd-mem-add{color:var(--green-ink);}
-.hd-mem-chip.hd-mem-mod{color:var(--blue-ink);}
-.hd-mem-chip.hd-mem-del{color:var(--ink-3);text-decoration:line-through;}
-.hd-mem-chip.hd-mem-rej{color:var(--red-ink);}
 .hd-ov-label{font:600 var(--fs-caption) var(--sans);color:var(--ink-3);}
 .pd-ov-label{font:500 var(--fs-meta)/var(--lh-body) var(--sans);color:var(--ink-2);}
 .hd-ov-value,.pd-ov-value{margin-top:10px;font-size:22px;color:var(--ink);}

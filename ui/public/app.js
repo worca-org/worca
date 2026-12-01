@@ -156,7 +156,7 @@ import { ACTION_LABEL, HEAD_ACTIONS, MENU_ACTIONS, groupModel, runModel } from '
 // lost their last app.js caller with the retired card accordion, and `sourceBadge` with the
 // History list card. They stay EXPORTED
 // from results-view.mjs (test/results-view-helpers.test.mjs imports four of them).
-import { workflowPickerLabel, memoryChangesRows } from './results-view.mjs';
+import { workflowPickerLabel, memoryNoteRows, memoryChanged, memoryHeadText } from './results-view.mjs';
 // The memory view's history list is `renderMemoryHistory`: "History" alone names the saved runs here.
 import {
   memoryRoute, renderHealthCard, renderFileList, renderEditor, collectEditor, renderProposals,
@@ -3468,7 +3468,8 @@ function onState(r, msg) {
   // roleReviews: the role-review rounds runModel's live role rows read (review A12).
   // sessionHosts: each session's summary (session groups), read by the tray decor and the Sessions tab.
   // scopeNotices (E9): the paths each execution touched outside its checkout, the run page's one quiet scope line.
-  for (const k of ['active', 'endReached', 'result', 'warnings', 'scopeNotices', 'wireDeliveries', 'tokens', 'gate', 'progressFacts', 'roleReviews', 'sessionHosts']) {
+  // memory (run page restyle 11, C7): the run's memory changes, memorySummary() or null, for its Memory tab.
+  for (const k of ['active', 'endReached', 'result', 'warnings', 'scopeNotices', 'wireDeliveries', 'tokens', 'gate', 'progressFacts', 'roleReviews', 'sessionHosts', 'memory']) {
     if (msg[k] !== undefined) r[k] = msg[k];
   }
   // Skills registry §6 board 9: the run's set skills (run-harness state.skillMount) for its Overview.
@@ -4549,6 +4550,7 @@ if (typeof window !== 'undefined') {
     gateWireCopy,
     paintHdHeaderMeta,
     buildHdOverview,
+    buildHdMemory,
     paintRdHeader,
     runStatusMeta,
     histStatusMeta,
@@ -29989,6 +29991,8 @@ const HD_TAB_ICONS = {
   changes: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3h8l4 4v14H6z" stroke-linejoin="round"/><path d="M14 3v4h4" stroke-linejoin="round"/><path d="M12 11v6M9 14h6" stroke-linecap="round"/></svg>',
   // Sessions (session groups): the tray's own glyph, a terminal prompt in a frame.
   sessions: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7.5 10l3 2.5-3 2.5M12.5 15.5h4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  // Memory (run page restyle 11): the canvas's brain, the nine paths of icons.mjs `brain` (its More row).
+  memory: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg>',
 };
 
 // Per-screen tab state, keyed by the SCREEN element. The cells + activate() pair
@@ -30012,6 +30016,8 @@ function detailTabsOf(screen) {
 // structural check.
 //   t.icon    — trusted static SVG markup on the TAB, injected as innerHTML (no
 //               interpolation). Omitted -> label only; never the string "undefined".
+//   t.attn    — optional (ctx) => boolean: the badge it draws wears `is-attn` (the live Q&A count while
+//               questions wait, run page restyle 11). rdPaintTabBadges keeps it on every live paint.
 //   initial   — (ctx) => key for the initially active tab; first visible otherwise
 //   buildArgs — (ctx) => extra args appended after `sec`, evaluated at ACTIVATION
 //               time so a builder sees late-corrected context (History's record)
@@ -30058,6 +30064,7 @@ function initDetailTabs(screen, tabs, ctx, opts) {
       const b = document.createElement('span');
       b.className = badgeClass;
       b.textContent = badge;
+      if (typeof t.attn === 'function' && t.attn(ctx)) b.classList.add('is-attn');
       btn.appendChild(b);
     }
     bar.appendChild(btn);
@@ -30276,6 +30283,12 @@ const HD_TABS = [
     },
     visible: (d) => Array.isArray(d.artifacts) && d.artifacts.some(isDisplayableArtifact),
     build: (...a) => buildHdArtifacts(...a) },
+  // Run page restyle 11 (C9, D10): what the run changed in memory, right after Artifacts as on the Running page, and only
+  // when it changed something (a refused or failed write is listed, never a reason for the tab). Read from the detail.
+  { key: 'memory', label: 'Memory', menuIcon: 'brain', level: 'advanced',
+    badge: (d) => { const n = memoryChanged(memoryNoteRows(d.memory || (d.results && d.results.memory))); return n ? String(n) : null; },
+    visible: (d) => memoryChanged(memoryNoteRows(d.memory || (d.results && d.results.memory))) > 0,
+    build: (...a) => buildHdMemory(...a) },
   { key: 'actions', label: 'Actions', menuIcon: 'play', level: 'advanced', needsGit: true, badge: () => null, visible: (d) => isGitRun(d.state),
     build: (...a) => buildHdActions(...a) },
   // The graph, moved off the page body into its own tab (as on the Running page).
@@ -31831,8 +31844,9 @@ function hdChecks(r) {
 // One level (no separate glance): the run card is the Overview tab's body. Moves the screen's card (.rd-glance) into
 // `sec`, puts the Overview's own blocks (`side`: the blocks the canvas does not draw, each in the card shell, run page
 // restyle run 08, D22) at the end of the card's nav, above the live graph (the card's last block, D21; the saved nav has
-// none, so there they go last), and `below` (a saved run's Memory changes) under the card, full width. A screen
-// without the card gets both alone. A rebuild swaps only the Overview's own parts:
+// none, so there they go last), and `below` under the card, full width (empty since its Memory changes became the Memory
+// tab, run page restyle 11; run-card.css hides it then). A screen without the card gets both alone. A rebuild swaps only
+// the Overview's own parts:
 // the card stays attached, so a field being edited in it (Edit cost tags) keeps its focus.
 function adoptRunCard(sec, side, below) {
   const glance = sec.closest('.rd, .hd')?.querySelector('.rd-glance') || null;
@@ -31849,8 +31863,8 @@ function adoptRunCard(sec, side, below) {
 function buildHdOverview(sec, record, data) {
   const st = data.state;
   const results = data.results;
-  // The blocks the canvas does not draw go in the card's nav, each in the card shell (D22); Memory changes under the
-  // card, full width.
+  // The blocks the canvas does not draw go in the card's nav, each in the card shell (D22). `below` sits under the card,
+  // full width, and holds nothing since the Memory changes became the Memory tab (run page restyle 11, S10).
   const wrap = document.createElement('div');
   wrap.className = 'hd-ov';
   const below = document.createElement('div');
@@ -31907,45 +31921,104 @@ function buildHdOverview(sec, record, data) {
   skills.className = 'hd-ov-skills-host rov-card rov-extra';
   paintRunSkills(skills, data.skillMount);
   wrap.appendChild(skills);
-  // Agent memory (§6): what this run wrote into worca's memory, per execution.
-  const memRows = memoryChangesRows(data.memory || (results && results.memory));
-  if (memRows.length) {
-    const box = tagLevel(document.createElement('div'), 'expert');
-    box.className = 'hd-ov-mem';
-    const l = document.createElement('div'); l.className = 'hd-ov-label'; l.textContent = 'Memory changes';
-    box.appendChild(l);
-    for (const row of memRows) {
-      const line = document.createElement('div'); line.className = 'hd-mem-row';
-      const who = document.createElement('span'); who.className = 'hd-mem-node mono'; who.textContent = row.node;
-      line.appendChild(who);
-      for (const c of row.chips) {
-        // A chip opens the file in its Memory view (B6): `global` under Settings, a project scope on
-        // its project page's Memory tab. The mount-relative `project` is THIS run's project (the History record's
-        // key); a workspace run's `projects/<key>` passes straight through. A deleted file has
-        // nothing to open, and neither has a `project` chip on a record with no key.
-        const scopeKey = c.scope === 'global' ? 'global'
-          : c.scope === 'project' ? (hdStoreKey(record) ? `projects/${hdStoreKey(record)}` : '') : c.scope;
-        // A deleted file has nothing to open, a `project` chip on a record with no key neither, and a
-        // FAILED write never reached the store — those stay inert spans.
-        const linked = !!scopeKey && c.kind !== 'del' && c.kind !== 'fail';
-        const chip = document.createElement(linked ? 'button' : 'span');
-        // `fail` borrows the rejected colour: no new CSS class, no new light-contrast baseline signature.
-        // `prop` (#943, a proposal waiting for approval) borrows the modified colour and opens the scope, where it waits.
-        chip.className = `hd-mem-chip hd-mem-${c.kind === 'fail' ? 'rej' : c.kind === 'prop' ? 'mod' : c.kind} mono`;
-        if (c.kind === 'fail' || c.kind === 'prop') chip.dataset.kind = c.kind;
-        chip.textContent = c.text;
-        if (c.title) chip.title = c.title;
-        if (linked) {
-          chip.type = 'button';
-          chip.addEventListener('click', () => { location.hash = memoryRoute(scopeKey, c.kind === 'prop' ? '' : c.name); });
-        }
-        line.appendChild(chip);
-      }
-      box.appendChild(line);
-    }
-    below.appendChild(box);
-  }
   // spec §8's quiescence line is one of the run's warnings: the row that needs you says it (run page restyle run 07).
+}
+
+// ── Run page restyle 11 (C8, C9): the Memory tab's body, one painter for both screens ─────────────────────────────
+// One card (plan 2's shell), one row per note per execution (memoryNoteRows). Paths, agent keys and reasons are text; a
+// row's link is only memoryRoute's (I12): a row that opens nothing is a div.
+
+/** C7: the memory changes a run's Memory tab reads. A frame's `memory` (null included) is the truth for a run the
+ *  harness drives; a run no frame described (a finished run seen through hello) reads its saved detail. Falling back on
+ *  null too would flip the tab whenever a forced rdLoadData empties `_rdData`. */
+function runMemoryOf(r) {
+  if (!r) return null;
+  if (r.memory !== undefined) return r.memory;
+  const d = r._rdData && r._rdData.data;
+  return (d && (d.memory || (d.results && d.results.memory))) || null;
+}
+
+/** The store key of a live run's project: the `state.projects` entry at its folder, '' for none (a workspace run, the
+ *  projects not loaded yet). A live run never carries `projectKey`. */
+function rdMemoryStoreKey(r) {
+  const dir = r && r.projectDir;
+  const p = dir ? (state.projects || []).find((x) => x && x.path === dir) : null;
+  return (p && p.key) || '';
+}
+
+/** The live run's Memory rows. */
+function rdMemoryRows(r) {
+  return memoryNoteRows(runMemoryOf(r), { storeKey: rdMemoryStoreKey(r), route: memoryRoute });
+}
+
+function memoryCard(rows) {
+  const card = document.createElement('div');
+  card.className = 'rov-card rmem';
+  const head = document.createElement('header');
+  head.className = 'rov-card-head';
+  const title = document.createElement('h2');
+  title.className = 'rov-title';
+  title.textContent = 'Memory changes';
+  const count = document.createElement('span');
+  count.className = 'rov-count';
+  head.append(title, count);
+  const list = document.createElement('ul');
+  list.className = 'rmem-list';
+  card.append(head, list);
+  paintMemoryCard(card, rows);
+  return card;
+}
+
+function paintMemoryCard(card, rows) {
+  card.querySelector(':scope > .rov-card-head > .rov-count').textContent = memoryHeadText(rows);
+  const text = (cls, value) => { const n = document.createElement('span'); n.className = cls; n.textContent = value; return n; };
+  card.querySelector(':scope > .rmem-list').replaceChildren(...rows.map((r) => {
+    const li = document.createElement('li');
+    const row = document.createElement(r.href ? 'a' : 'div');
+    row.className = r.href ? 'row-btn rmem-row' : 'rmem-row';
+    if (r.href) row.setAttribute('href', r.href);
+    row.dataset.key = r.key;
+    const path = text('rmem-path', r.path);
+    path.title = r.path;
+    row.append(path);
+    if (r.state) {
+      const st = text('rmem-state', r.state);
+      if (r.bad) st.classList.add('is-bad');
+      if (r.title) st.title = r.title;
+      row.append(st);
+    }
+    row.append(text('rmem-agent', r.agent));
+    li.append(row);
+    return li;
+  }));
+}
+
+/** The saved screen's Memory tab: the detail's memory, linked through the record's store key. */
+function buildHdMemory(sec, record, data) {
+  sec.replaceChildren(memoryCard(memoryNoteRows(data.memory || (data.results && data.results.memory), { storeKey: hdStoreKey(record), route: memoryRoute })));
+}
+
+/** The live screen's Memory tab. Each frame (rdUpdateSections, the open tab only) repaints the card only when its rows'
+ *  keys, states or links changed (the store key can land after the frame); the focused row keeps the focus, found by
+ *  its key (agent-written: never a selector). */
+function buildRdMemory(sec, ctx) {
+  const card = memoryCard([]);
+  let seen = '';
+  const paint = (c) => {
+    const rows = rdMemoryRows(c.run);
+    const sig = JSON.stringify(rows.map((r) => [r.key, r.state, r.href]));
+    if (sig === seen) return;
+    seen = sig;
+    const had = document.activeElement;
+    const key = had && had !== card && card.contains(had) ? had.closest('.rmem-row')?.dataset.key : undefined;
+    paintMemoryCard(card, rows);
+    if (key === undefined) return;
+    const again = [...card.querySelectorAll('.rmem-row')].find((el) => el.dataset.key === key);
+    if (again) again.focus({ preventScroll: true });
+  };
+  sec.replaceChildren(card);
+  paint(ctx);
+  sec.__update = paint;
 }
 
 /** Shaper small runs D2 (D12, D16): the saved Overview's run facts and its one Agents place. With the flag on, a Care run
@@ -32394,6 +32467,14 @@ const RD_TABS = [
     visible: () => true,
     build: (sec, ctx) => buildRdArtifacts(sec, ctx),
   },
+  // Run page restyle 11 (C9, D10): what the run changed in memory, once it changed something (a refused or failed write
+  // alone is listed in the body, never a reason for the tab). Live from the state frames (C7), else the saved detail.
+  {
+    key: 'memory', label: 'Memory', menuIcon: 'brain', icon: HD_TAB_ICONS.memory, level: 'advanced',
+    badge: (ctx) => { const n = memoryChanged(rdMemoryRows(ctx.run)); return n ? String(n) : null; },
+    visible: (ctx) => memoryChanged(rdMemoryRows(ctx.run)) > 0,
+    build: (sec, ctx) => buildRdMemory(sec, ctx),
+  },
   {
     key: 'actions', label: 'Actions', menuIcon: 'play', icon: HD_TAB_ICONS.actions, level: 'advanced', needsGit: true,
     badge: () => null, visible: (ctx) => isGitRun(ctx.run),
@@ -32405,8 +32486,11 @@ const RD_TABS = [
     build: (sec, ctx) => buildRdWorkflow(sec, ctx),
   },
   {
+    // Run page restyle 11 (C9, Q14): while questions wait, their count, in amber (attn); none once they are answered.
     key: 'qa', label: 'Q&A', menuIcon: 'tab-qa', icon: HD_TAB_ICONS.clarify, level: 'simple',
-    badge: () => null, visible: () => true,
+    badge: (ctx) => (ctx.run.pendingQuestion ? String(questionCount(ctx.run.pendingQuestion)) : null),
+    attn: (ctx) => !!ctx.run.pendingQuestion,
+    visible: () => true,
     build: (sec, ctx) => buildRdQa(sec, ctx),
   },
   {
@@ -32931,23 +33015,70 @@ function buildRdQa(sec, ctx) {
 function ensureRdTabs(screen, r) {
   if (!screen || !r) return;
   const mode = workModeOf(r);
-  const sig = `${mode}|${rdFolderMembers(r).map((m) => m.memberKey).join(',')}${sessionsTabVisible(r) ? '|sessions' : ''}`;   // P5: Folder members learned later rebuild the tabs; so does a session (its manifest can come after the first paint)
+  // P5: Folder members learned later rebuild the tabs; so does a session (its manifest can come after the first paint),
+  // and the run's first memory change (C9: the Memory tab shows only then).
+  const sig = `${mode}|${rdFolderMembers(r).map((m) => m.memberKey).join(',')}${sessionsTabVisible(r) ? '|sessions' : ''}${memoryChanged(rdMemoryRows(r)) > 0 ? '|memory' : ''}`;
   const built = !!screen.querySelector('.rd-tab');
   if (built && screen.dataset.tabsMode === sig) return;
+  let open = '';
+  let refocus = null;
   if (built) {
-    const open = screen.querySelector('.rd-tab.active');
-    if (open && !screen.dataset.wantTab && mode !== 'none') screen.dataset.wantTab = open.dataset.sec;   // P3: a run found to have no project opens on its Artifacts   // the existing hand-off below reopens it when the new set has it
+    // C9: the open tab is kept on every rebuild, except when the mode turns `none` on this one (P3: a run found to have no
+    // project opens on its Artifacts).
+    const was = screen.querySelector('.rd-tab.active');
+    const turnsNone = mode === 'none' && String(screen.dataset.tabsMode || '').split('|')[0] !== 'none';
+    if (was && !turnsNone) open = was.dataset.sec;
+    refocus = rdTabsFocus(screen);
     const secs = screen.querySelector('.rd-sections'); destroyActionsIn(secs); destroyGraphMounts(secs);
   }
   screen.dataset.tabsMode = sig;
   initRdTabs(screen, r);
+  const tabs = detailTabsOf(screen);
   const want = screen.dataset.wantTab;
   if (want) {
     delete screen.dataset.wantTab;
-    const tabs = detailTabsOf(screen);
     if (tabs && tabs.cells.has(want) && levelAtLeast(tabs.cells.get(want).tab.level || 'simple') && (gitOn() || !tabs.cells.get(want).tab.needsGit)) tabs.activate(want);
+    // C9: a deep link to a tab a later frame reveals (…/details/memory before the run's first change) waits for it; the
+    // .rd-tabs click handler drops it once the person picks a tab.
+    else if (RD_TABS.some((t) => t.key === want) && !(tabs && tabs.cells.has(want))) screen.dataset.wantTab = want;
   }
+  const linked = !!want && !!(tabs && tabs.cells.get(want)?.btn.classList.contains('active'));
+  if (open && !linked && tabs && tabs.cells.has(open)) tabs.activate(open);
   rdSyncAgentsPlace(screen, rdCtx(r));   // D2 (D11): a rebuilt bar keeps the one Agents place
+  if (refocus) refocus();
+}
+
+/** C9: initDetailTabs empties the bar and the sections, so a rebuild drops the focus to <body>. Read where it is first: on a
+ *  tab of this bar, on More or in its open menu (in document.body), or in this screen's sections; focus elsewhere is left
+ *  alone (null). The returned step puts it back: the same node when the rebuild kept it and it takes the focus (the run
+ *  card, re-adopted: a move drops the focus; parked off Overview it takes none), else that tab's new button while it is
+ *  drawn on the line, else More while it is there (it goes when nothing folds), else the open tab's button. */
+function rdTabsFocus(screen) {
+  const had = document.activeElement;
+  const bar = screen.querySelector('.rd-tabs');
+  if (!had || had === document.body || !bar) return null;
+  const menu = detailTabsOf(screen)?.menu?.el || null;
+  let tab = '';
+  let more = false;
+  if (bar.contains(had)) {
+    if (had.closest('.tab-more')) more = true;
+    else tab = had.closest('.rd-tab')?.dataset.sec || '';
+  } else if (menu && menu.contains(had)) more = true;
+  else if (!screen.querySelector('.rd-sections')?.contains(had)) return null;
+  return () => {
+    const keep = { preventScroll: true };
+    if (had.isConnected) {
+      if (document.activeElement !== had) had.focus(keep);
+      if (document.activeElement === had) return;   // else it is parked (the run card off Overview): the open tab's button
+    }
+    const line = screen.querySelector('.rd-tabs');
+    if (!line) return;
+    const btn = tab ? [...line.querySelectorAll('.rd-tab')].find((b) => b.dataset.sec === tab) : null;
+    const drawn = !!btn && !btn.hidden && (!btn.hasAttribute('data-overflow') || btn.classList.contains('active'));
+    const moreBtn = line.querySelector(':scope > .tab-more');
+    const to = drawn ? btn : ((tab || more) && moreBtn) ? moreBtn : line.querySelector('.rd-tab[aria-selected="true"]');
+    if (to) to.focus(keep);
+  };
 }
 
 // ── Live log tab ────────────────────────────────────────────────────────────
@@ -33730,6 +33861,7 @@ function rdPaintTabBadges(screen, ctx) {
       btn.appendChild(b);
     }
     b.textContent = want;
+    b.classList.toggle('is-attn', typeof t.attn === 'function' && !!t.attn(ctx));   // C9: the waiting Q&A count, amber
   }
 }
 
@@ -38548,7 +38680,9 @@ function openRunDetail(runId, { instant = false, host: where = 'page' } = {}) {
   // Keep the address in step with the open tab without adding a history entry per click.
   screen.querySelector('.rd-tabs').addEventListener('click', (e) => {
     const btn = e.target.closest && e.target.closest('.rd-tab');
-    if (!btn || screen.dataset.mode !== 'details') return;
+    if (!btn) return;
+    delete screen.dataset.wantTab;   // C9: a deep link kept for a tab a later frame reveals never pulls the person off their pick
+    if (screen.dataset.mode !== 'details') return;
     const want = `#${rdScreenHash('details', btn.dataset.sec)}`;
     if (location.hash !== want) { try { window.history.replaceState(null, '', want); } catch { /* ignore */ } }
   });

@@ -974,7 +974,8 @@ test('saved, finished: the strip\'s cells, each with its label over its value an
     assert.equal(wv.firstChild.textContent, 'Released');
     assert.ok(wv.lastElementChild.matches('p.hint'));
     assert.equal(wv.lastElementChild.textContent, 'Removed when the run ended');
-    // The undrawn blocks: in the nav's .hd-ov, each in the card shell; Memory changes alone under the card.
+    // The undrawn blocks: in the nav's .hd-ov, each in the card shell; nothing under the card (its Memory changes are the
+    // Memory tab, run page restyle 11).
     const side = screen.querySelector('.rd-sheet.rov > .rd-sheet-nav > .hd-ov');
     const findings = side.querySelector(':scope > .rov-card.rov-extra:has(> .issues)');
     assert.ok(findings, 'the findings shell');
@@ -986,7 +987,8 @@ test('saved, finished: the strip\'s cells, each with its label over its value an
     assert.ok(skills.querySelector('.hd-ov-skills'));
     assert.equal(screen.querySelector('.hd-ov-verdict, .hd-ov-wt'), null, 'no verdict box, no worktree box');
     const below = screen.querySelector('.rd-glance > .hd-ov-below');
-    assert.deepEqual([...below.children].map((c) => c.matches('.hd-ov-mem:not(.hd-ov-skills)')), [true], 'Memory changes and nothing else');
+    assert.equal(below.children.length, 0, '.hd-ov-below is empty');
+    assert.ok(screen.closest('#hist-detail').querySelector('.hd-tab[data-sec="memory"]'), 'the same memory is the Memory tab');
     // The CSS: the shells' gap and the switched-off boxes.
     assert.ok(declared(rulesOf('.rov .rd-sheet-nav > .hd-ov'), 'gap:16px'));
     const off = cssRules(readStyleCss()).find((r) => r.media === '' && r.sel.startsWith('.rov-extra :is('));

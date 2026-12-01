@@ -70,13 +70,18 @@ Every finished run keeps its full record, with one tab for each part:
 - **Task**: the task the run was started with.
 - **Diff**: every changed file with its +/− and patch. It takes line comments ([Diff comments](diff-comments.md)).
 - **Artifacts**: the plans, reviews and other files the steps wrote.
+- **Memory**, on a run that changed memory: one row for each note it wrote, removed, or left waiting for approval
+  (a run in a sandbox), per step, with the agent that wrote it. A row opens the note in its Memory view; the row of
+  a removed note or of a failed write opens nothing. A write the store refused or that failed is listed too, its
+  "refused" or "failed" in red, with the reason on hover. A live run shows the tab as soon as its first note is stored.
 - **Actions**.
 - **Workflow**: the graph as it ran. At Expert it adds time and cost per step.
-- **Q&A**: the clarify answers and any questions asked mid-run.
+- **Q&A**: the clarify answers and any questions asked mid-run. While a live run's questions wait, the tab counts them
+  in amber.
 - **Logs**, and **Agents** at Expert.
 
-Overview, Task, Diff, Workflow and Q&A show in Simple mode. Artifacts and Actions start at Advanced; Logs and Agents at Expert (a live run's page shows Logs at
-Advanced). See [UI levels](ui-levels.md).
+Overview, Task, Diff, Workflow and Q&A show in Simple mode. Artifacts, Memory and Actions start at Advanced; Logs and Agents at Expert (a live run's page
+shows Logs at Advanced). See [UI levels](ui-levels.md).
 
 A run in a Folder project works on a copy of the folder. Instead of **Diff** and **Actions** it has **Changes**, at
 every level, listing each file it added, updated or deleted. You land the work with **Apply to folder** or drop it

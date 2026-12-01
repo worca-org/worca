@@ -39,6 +39,22 @@ Pull requests (add each number when it opens):
 - Run page restyle 09 of 13: the header row
 - Run page restyle 10 of 13: the finished run's buttons in the header
 
+## A run's memory changes, in their own tab
+
+**A run that changed Worca's memory now has a Memory tab, with a count, after Artifacts.**
+
+The tab shows as soon as a live run stores its first note, and stays on the finished run. It holds one card, "Memory changes", with a row for each note the run wrote, removed or left waiting for approval (a run in a sandbox), per step, with the agent that wrote it, in two columns on a wide page. A row opens the note in its Memory view (the row of a removed note or of a failed write opens nothing). A write the store refused, or one that failed, is listed too, its "refused" or "failed" in red with the reason on hover, but alone it makes no tab. The tab is at Advanced; the Memory changes block it replaces sat under the saved run's Overview card at Expert.
+
+While a live run's questions wait, the Q&A tab counts them in amber. In a narrow Chat run panel the tab counts now stay: only the tab icons hide.
+
+Chips: Runs · Memory
+
+Read it: [Runs › A run's record](../runs.md#a-runs-record), [Memory › What runs write](../memory.md#what-runs-write)
+
+Pull requests (add each number when it opens):
+
+- Run page restyle 11 of 13: the Memory tab
+
 ## Chat moments
 
 **A long chat now has a tick for each message you sent, at the left edge of the conversation.**

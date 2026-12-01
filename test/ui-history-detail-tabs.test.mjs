@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   PROJECT, settle, go, KEY, ROW, DETAIL, PAUSED_DETAIL, RESULTS, retainedRow, blockedBudget, ok, okBudget,
   fail, DETAIL_URL, detailHash, historyArms, openDetail, deliverRows, click, secOf, badgeOf, PATCH,
-  diffResults, diffDetail, patchArm, filesOf, paneOf, confirmDialog, proposalFor,
+  diffResults, diffDetail, patchArm, filesOf, paneOf, confirmDialog, proposalFor, TABS_DETAIL,
 } from './helpers/history-detail-boot.mjs';
 import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
 import { lastToast } from './helpers/feedback.mjs';
@@ -2365,4 +2365,54 @@ test('saved run: the state line says the state on every tab; the card repeats ne
   // The row's refresh repaints the same node.
   await deliverRows(ctx, [{ ...ROW, mtime: 2 }]);
   assert.equal(doc.querySelector('#hist-detail .hd-header > .run-state-line'), line);
+});
+
+// ── Run page restyle 11 (C9): the saved run's Memory tab ───────────────────────────────────────────────────────────
+const MEMORY_DETAIL = { ...TABS_DETAIL, artifacts: [...TABS_DETAIL.artifacts, { kind: 'plan', relPath: 'plans/plan.md' }], memory: { changes: [{ executionId: 'x:n_impl:1', nodeId: 'n_impl', agentKey: 'implementer',
+  added: [{ scope: 'global', name: 'testing' }], modified: [{ scope: 'project', name: 'conv' }], deleted: [],
+  rejected: [{ scope: 'global', name: 'huge', reason: 'over the 32768-byte cap' }], failed: [] }] } };
+
+test('C9: a saved run that changed memory has the Memory tab after Artifacts, at Advanced, with its count; the Overview holds no memory block', async () => {
+  await checkRows([
+    { name: 'the tab, its place, level, icon and count; its body; nothing on the Overview', run: async () => {
+      const ctx = await bootDetail({ detail: MEMORY_DETAIL });
+      ctx.window.document.documentElement.dataset.level = 'advanced';
+      await openDetail(ctx, 'details/overview');
+      await settle(ctx.window, 6);
+      const doc = ctx.window.document;
+      const keys = [...doc.querySelectorAll('#hist-detail .hd-tab')].map((b) => b.dataset.sec);
+      assert.equal(keys[keys.indexOf('artifacts') + 1], 'memory', keys.join());
+      const btn = doc.querySelector('#hist-detail .hd-tab[data-sec="memory"]');
+      assert.equal(btn.dataset.minLevel, 'advanced');
+      assert.equal(btn.querySelector('.hd-tab-badge').textContent, '2', 'the refused write is not counted');
+      assert.match(btn.querySelector('svg').innerHTML, /M12 5a3 3 0 1 0-5\.997\.125/, 'the brain icon');
+      assert.equal(doc.querySelector('#hist-detail .rd-glance > .hd-ov-below')?.children.length, 0, 'nothing under the run card');
+      assert.equal(doc.querySelector('#hist-detail .hd-ov-mem:not(.hd-ov-skills)'), null);
+      click(ctx.window, btn);
+      await settle(ctx.window, 4);
+      const rows = [...doc.querySelectorAll('#hist-detail .hd-sec[data-sec="memory"] .rov-card.rmem .rmem-row')];
+      assert.deepEqual(rows.map((r) => [r.tagName, r.getAttribute('href')]), [
+        ['A', '#settings/memory/testing'], ['A', `#projects/${KEY}/memory/conv`], ['A', '#settings/memory/huge'],
+      ]);
+    } },
+    { name: 'a deep link to …/details/memory opens it', run: async () => {
+      const ctx = await bootDetail({ detail: MEMORY_DETAIL });
+      go(ctx.window, `${detailHash}/details/memory`);
+      await settle(ctx.window, 8);
+      assert.ok(ctx.window.document.querySelector('#hist-detail .hd-tab[data-sec="memory"]').classList.contains('active'));
+    } },
+    { name: 'memory from results.json alone shows the tab too; a refused write alone does not', run: async () => {
+      const ctx = await bootDetail({ detail: { ...TABS_DETAIL, results: { ...RESULTS, memory: MEMORY_DETAIL.memory } } });
+      await openDetail(ctx, 'details/overview');
+      const btn = ctx.window.document.querySelector('#hist-detail .hd-tab[data-sec="memory"]');
+      assert.equal(btn?.querySelector('.hd-tab-badge').textContent, '2');
+      click(ctx.window, btn);
+      await settle(ctx.window, 4);
+      assert.deepEqual([...ctx.window.document.querySelectorAll('#hist-detail .hd-sec[data-sec="memory"] .rmem-row')].map((r) => r.querySelector('.rmem-path').textContent).slice(0, 1),
+        ['global/testing.md'], 'its rows, from results.json');
+      const ctx2 = await bootDetail({ detail: { ...TABS_DETAIL, memory: { changes: [{ nodeId: 'n', rejected: [{ scope: 'global', name: 'huge', reason: 'big' }] }] } } });
+      await openDetail(ctx2, 'details/overview');
+      assert.equal(ctx2.window.document.querySelector('#hist-detail .hd-tab[data-sec="memory"]'), null);
+    } },
+  ]);
 });

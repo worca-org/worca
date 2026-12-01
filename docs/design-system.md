@@ -220,14 +220,18 @@ shows, so its selects keep their content width and search shares the switch row 
 ### Tabs
 `.tabs` / `.tab`: underline tabs, 32px, never boxed (checked).
 Overflow under "More" is opt-in per row (`initDetailTabs` `overflow`); only the run pages use it. Every shown tab sits
-on the one line, in table order: Overview, Task, Diff / Changes, Artifacts, Actions, Workflow, Q&A, Logs, Sessions,
-Agents. "More" appears only when the line does not hold them all (`tab-fold.mjs`, by measured width; no setting and no
+on the one line, in table order: Overview, Task, Diff / Changes, Artifacts, Memory (a run that changed memory; a
+brain icon), Actions, Workflow, Q&A, Logs, Sessions, Agents. "More" appears only when the line does not hold them all
+(`tab-fold.mjs`, by measured width; no setting and no
 level rule): the tabs fold into it one at a time from the right end, until the line fits. They come back in reverse order
 as the width grows, and "More" goes away with the last of them. The line never wraps and never scrolls. "More" is a
 `.tab`-styled button (`.tab-more`, never `role=tab`) with a 12px `chevron-down` and `aria-haspopup="menu"`, opening the
 shared menu (`toggleMenu`): one row per folded tab with its icon, its name
 and its count as the hint. Overview, the open tab and "More" are never folded: an open tab past the fold point is the
 last one on the line, just before "More". The label is "More", never "…", which is the run's ⋯ menu.
+A tab's count (`.rd-tab-badge`, `.hd-tab-badge`) shows at every width, in the Chat run panel too. While a live run's
+questions wait, Q&A counts them in amber (`.is-attn`: `--amber-ink-strong` on `--amber-bg`); the open tab's count is
+blue, as every open count is, and a folded Q&A gives its count to More's row without the amber.
 The group page's tabs (Runs, Overview, Decisions, Logs; Logs at Expert) do not fold. A marked Shaper feature's page
 (flag `shaperSmallRuns`) reads Overview, Requirements, Decisions, Cost, Log instead, with the tabs directly under the
 title and the status card inside Overview as its first thing: Log is offered at every UI level there,
@@ -774,8 +778,10 @@ hides with nothing to show (a failed run with no route: its Report is the header
 git run, Worktree (Expert: Released, Retained or Checked out, then its note or its path's copy button), each cell its
 label over its value and its one control at the right. Then the blocks the canvas does not draw, each in the card
 shell: a Shaper run's stop line and facts, its agents, the findings (titled "Findings"), the Perspective checklists and
-the skills (Advanced), and, while the run goes, the live workflow graphic, the card's last block. A saved run's
-Memory changes stay under the card. One card shell
+the skills (Advanced), and, while the run goes, the live workflow graphic, the card's last block. A run's Memory
+changes are its Memory tab (`div.rov-card.rmem`, "Memory changes", one row per note per execution: the path, its state,
+the agent; a Row button that opens the note, or a plain row when it opens nothing; two columns from 872px of content),
+and nothing sits under the card. One card shell
 dresses them all, for the run page only: `.rov-card` is `--panel` with a 1px `--line` border, the 12px corner
 (`--r-lg`) and `--pad-card`; `.rov-card-head` is a baseline row, the title left and a quiet 12px `--ink-2` note right;
 `.rov-title` is `--fs-section` / 600 / -0.01em. The headline is `--fs-hero` (`--fs-display` in a card under 760px), the
