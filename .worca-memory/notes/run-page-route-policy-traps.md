@@ -2,7 +2,7 @@
 name: run-page-route-policy-traps
 description: Facts about the run page's "Where the work is" route (run-head.mjs renderRoute/routeModel) and the PR policy cache (pr-auto-view.mjs) that contradicted the run
 paths: ui/public/run-head.mjs, ui/public/pr-auto-view.mjs, ui/public/runs/running-detail-bar.css, ui/public/runs/run-overview.css, test/run-page-flag-off-golden.test.mjs
-updated: 2026-12-01T04:35:11.686Z
+updated: 2026-12-01T05:21:30.370Z
 author: Denislav Prinov
 ---
 
@@ -68,3 +68,13 @@ script; its `run-page` screen is a saved finished run. `npm run verify:theme` ne
   (the base connector rule carries the `width:0`).
 - `renderRoute` takes `fold: false`, `labelEl` and `iconSize`; the run pages pass all three, the feature page none.
   The run pages' title id comes from `routeLabelId(host)` (the flag-off golden's `rd-route-label-\d+` canon).
+
+**Found reviewing run 08 (2026-12-01, mutation lane)**
+- `slices === 'one'` alone does NOT mean a feature slice: a plain project run whose project setting `pr.slices` is
+  `one` saves `slices: 'one'` with no `feature` (`src/core/pr-auto.mjs:101-104`). Keep the `prAuto.feature` conjunct
+  in every one-PR check, and pin it with such a run (dropping it from `prStopLine` rule 6 stayed green).
+- `knownPrAuto`'s "newest `at`" is the time an answer LANDED, not when it was asked. Two reads of one run for two
+  statuses (`running`, then `done`), the first landing last: the head shows the older answer, and a terminal answer
+  for the current status is never asked again. Probe it with two held `fetchFn`s, release the second first.
+- `isTerminal`'s feature branch (`TERMINAL.feature`) was pinned only by the deleted row test "a waiting slice answer
+  is asked again … the feature's opened outcome is terminal": red at `6458bd1d3`, green after its deletion.
