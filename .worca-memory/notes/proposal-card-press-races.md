@@ -2,7 +2,7 @@
 name: proposal-card-press-races
 description: Read before changing or reviewing the compact run proposal card's press paths (startCard, Shape first, Decline, the sheet's Start) in ui/public/ask-panel.mjs; r
 paths: ui/public/ask-panel.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/chat/run-proposal-sheet.mjs
-updated: 2026-12-01T06:17:09.485Z
+updated: 2026-12-01T06:32:18.044Z
 author: Denislav Prinov
 ---
 
@@ -107,3 +107,10 @@ the input, click a textarea outside the card, read `document.activeElement`.
   holds the newer token. Without the check the old refusal idles it mid-start (label back, Advanced live, the stale
   409 shown). A POST-count assertion cannot see that, and all 12 `hold:` rows stayed green. Assert the card's look
   after the old answer: aria-busy, Advanced disabled, no error line.
+- "An ok start keeps its hold until its frame" had NO row from cycle 1 to cycle 3: making an ok start release its
+  token at once (`if (ok) hold.done = true; else …` → `if (false) …`) kept `ask-panel-card` and `ui-ask-card` green.
+  Kill row: Start (or the sheet's Start) answers ok, push no frame, press again: 1 POST (the server's 409 hides it).
+- The sheet's touch flags are not scope changes: `touchKind` marks `target` for ANY `[data-ask-card-seg]` click, the
+  already-selected segment too, so a replay guard built on `mine('target')` drops the card's branch and tags on a
+  no-op click (review cycle 3). Compare the sheet's scope with the seed's instead. For `WS_CARD`,
+  `holdSecond('/api/branches')` holds the CARD's second member read, not the sheet's: hold `/api/tag-dimensions`.
