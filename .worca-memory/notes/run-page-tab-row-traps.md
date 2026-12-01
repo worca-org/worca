@@ -1,8 +1,8 @@
 ---
 name: run-page-tab-row-traps
 description: Adding or changing a Details tab (RD_TABS / HD_TABS), its badge or its count on the run pages — facts that contradicted the run page restyle 11 request.
-paths: ui/public/app.js, ui/public/runs/running-detail-tab.css, ui/public/tab-fold.mjs
-updated: 2026-12-01T11:05:07.047Z
+paths: ui/public/app.js, ui/public/runs/running-detail-tab.css, ui/public/tab-fold.mjs, ui/public/results-view.mjs
+updated: 2026-12-01T11:24:31.658Z
 author: Denislav Prinov
 ---
 
@@ -50,3 +50,21 @@ Checked at `269e8c48b` (refining run page restyle 11, the Memory tab, 2026-12-01
 - `resume()` emits its first frames BEFORE `_mountMemory({ resume: true })`.
 - A field set after an await can ride a sibling execution's frame half-updated. Set it synchronously right after
   the change.
+
+**Found in refine cycle 2 (same checkpoint): each turned a reviewed contract wrong**
+- **The restored ledger is unchecked per entry.** `_checkedMemoryLedger` keeps `changes` whole, and `memoryTotals`
+  and `memoryChangesRows` throw on a `null` entry (or a `null` ref, or a non-array kind list in the client helper).
+  Anything that computes from the ledger after a restore (harness) or on every frame (a tab signature) must filter
+  or be total first; a throw after the restore skips the resume sync and the stop's final sync.
+- **Row keys.** The run-end, error-pause and resume syncs all write `executionId: null`: key a row by the entry's
+  ledger index, not its execution.
+- **`.row-btn` sets `width:100%`** (`buttons-component.css:89`): a row with `margin:0 -8px` also needs
+  `width:calc(100% + 16px)`, as `.rov-row` does. `.rov-count` is `flex:none;white-space:nowrap`: to wrap it, also
+  give it `flex:0 1 auto`.
+- **jsdom drops the focus when a focused node is moved** (`appendChild` elsewhere gives `<body>`, as Chrome does), so a
+  "the parked run card keeps its focus across a rebuild" row is a real pin. The file click helpers send a plain
+  `Event`, which jsdom does not follow on an `<a href>`: assert `getAttribute('href')`.
+- **`ensureRdTabs` keeps the open tab only through `wantTab`**, and not on a run whose mode is `none`. `relayout`
+  (`app.js:30161`) is the house rule for keeping the focus on a tab, on More, or on the open tab when More goes.
+- **`RUN_PAGE_LABEL` is not exported**, and `buildContextHeader` drops the line silently for a key with no label
+  (`prompt.mjs:709`). Pin labels through the header (`test/ask-prompt.test.mjs` "every Details tab…").
