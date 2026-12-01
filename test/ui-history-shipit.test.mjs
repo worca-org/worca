@@ -1647,8 +1647,11 @@ test('an open PR: no Overview row; the head words GitHub\'s verdict, the route t
     const ctx = await bootAdvanced({ rows: [openRow()], arms: (url) => (/\/api\/pr\/checks\?/.test(url) ? ok(CHECKS({ watch: state })) : null) });
     await openDetail(ctx, ovHash); await settle(ctx.window, 6);
     assert.equal(ovPr(ctx.window), null, 'no PR row on the Overview');
-    assert.equal(ctx.window.document.querySelector('#hist-detail .rd-sheet .run-status').dataset.line, 'In review · ready to merge');
-    const route = prRoute(ctx.window).querySelector('.rd-route-second').textContent;
+    // Run page restyle run 07 (C13): the page's model reads Needs you from a watch that stopped for a person.
+    assert.equal(ctx.window.document.querySelector('#hist-detail .rd-sheet .run-status').dataset.line, state.status === 'needs-person' ? 'Needs you' : 'In review · ready to merge');
+    // A stopped watch makes the PR row the one that waits (C13).
+    const prRow = state.status === 'needs-person' ? ctx.window.document.querySelector('#hist-detail .rd-route .rd-route-row.is-problem') : prRoute(ctx.window);
+    const route = prRow.querySelector('.rd-route-second').textContent;
     assert.match(route, /All 12 checks passed/);
     if (label) assert.ok(route.includes(label), label);
     else assert.doesNotMatch(route, /Watch|Fixing|Disabled/);

@@ -6,7 +6,7 @@ import { JSDOM } from 'jsdom';
 import { readFileSync } from 'node:fs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { headModel, groupHead, routeModel, routeGroupOf, landingOf, prRef, renderRoute, routeOpenWanted, setRouteOpen, ROUTE_OPEN_KEY,
-  renderHeadButtons, prMenuItems, trackerWatchWords, canResolvePr, showsFixConflicts, hdPrWatchLabel, ASK_IN_CHAT, verdictWords,
+  renderHeadButtons, prMenuItems, trackerWatchWords, canResolvePr, showsFixConflicts, hdPrWatchLabel, verdictWords,
   tryStep, tryServiceOf } from '../ui/public/run-head.mjs';
 import { icon, RUN_ICON } from '../ui/public/icons.mjs';   // the remote icon check, the run icon
 import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
@@ -30,10 +30,10 @@ const TABLE = {
   push: [F({ push: true }), 'push', 'Ready to ship', ['try']],
   'pr closed': [F({ pr: { ...OPEN, state: 'CLOSED' } }), 'pr-closed', 'Ready to ship · the PR was closed', ['try']],
   'in review': [F({ m: M('in-review'), pr: OPEN, prStatus: { status: { label: 'Review required' }, watch: null } }), 'in-review', 'In review · waiting for a review', []],
-  conflicts: [F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: { watching: false, status: 'idle' } } }), 'conflicts', 'Needs you · conflicts with dev', ['fix-conflicts']],
-  'watch stopped': [F({ m: STOPPED_WATCH, pr: OPEN, prStatus: { watch: { watching: true, status: 'needs-person' } } }), 'watch-stopped', 'Needs you', ['ask-changes']],
+  conflicts: [F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: { watching: false, status: 'idle' } } }), 'conflicts', 'Needs you · conflicts with dev', []],
+  'watch stopped': [F({ m: STOPPED_WATCH, pr: OPEN, prStatus: { watch: { watching: true, status: 'needs-person' } } }), 'watch-stopped', 'Needs you', []],
   merged: [F({ m: M('merged', { dot: 'violet' }), pr: { ...OPEN, state: 'MERGED' } }), 'merged', 'Merged', []],
-  kept: [F({ kept: { provisional: false } }), 'kept', 'Needs you · the changes could not be committed', ['discard-kept', 'apply-kept']],
+  kept: [F({ kept: { provisional: false } }), 'kept', 'Needs you · the changes could not be committed', []],
   'kept provisional': [F({ kept: { provisional: true } }), 'kept', 'Needs you · the changes could not be committed', []],
   'not merged back': [F({ notMergedBack: true }), 'not-merged-back', 'Needs you · not merged back into main', ['how-to-merge']],
   folder: [F({ mode: 'folder', gitChrome: false, folder: { state: 'pending', total: 14 } }), 'folder', 'Ready · 14 files changed in a copy', ['discard-folder', 'apply-folder']],
@@ -161,10 +161,33 @@ test('head: the PR control per state (pending, push, view ▾, merged ▾, creat
   assert.equal(headModel(F({ canTry: false })).before.length, 0);
 });
 
-test('Watch stopped: the head says Needs you (the route says why) and draws Ask for changes disabled', () => {
+test('Watch stopped: the head says Needs you (the route says why); Ask for changes is the row that needs you\'s', () => {
   const h = headModel(TABLE['watch stopped'][0]);
   assert.equal(h.status.line, 'Needs you');
-  assert.deepEqual(h.after.map((b) => [b.id, !!b.primary, !!b.disabled, b.title]), [['ask-changes', true, true, "Ask for changes from the run's chat"]]);
+  assert.deepEqual(h.after, []);
+  assert.equal(h.cta.state, 'view', 'View PR stays');
+});
+
+// Run page restyle run 07 (S16): these five are the row that needs you's (run-needs.mjs cases 2, 9 and 11).
+const ROW_IDS = ['fix-conflicts', 'base-pipeline', 'discard-kept', 'apply-kept', 'ask-changes'];
+test('S16: headModel emits none of fix-conflicts, base-pipeline, discard-kept, apply-kept or ask-changes', () => {
+  const kept = { provisional: false };
+  const base = { tone: 'red', label: 'Conflicts in 2 files', files: [], more: 0, canResolve: true };
+  const heads = {
+    'kept, done': F({ kept }), 'kept, stopped': F({ m: M('stopped'), kept }), 'kept, failed': F({ m: FAILED, kept }),
+    'kept with a patch': F({ kept: { ...kept, recovery: { href: '/p', download: 'p.patch' } } }),
+    conflicts: TABLE.conflicts[0], 'watch stopped': TABLE['watch stopped'][0],
+    'base conflict, no PR': F({ published: { state: 'published', remote: 'origin' }, baseLine: base }),
+    'base conflict, PR': F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: { watching: false, status: 'idle' } }, baseLine: { ...base, prOpen: true } }),
+    'base conflict, failed': F({ m: FAILED, baseLine: base }),
+  };
+  for (const [name, f] of Object.entries(heads)) {
+    for (const level of ['simple', 'advanced', 'expert']) {
+      const h = headModel({ ...f, level });
+      assert.deepEqual(ids(h).filter((id) => ROW_IDS.includes(id)), [], `${name} at ${level}`);
+      assert.ok([...h.before, ...h.after].every((b) => !b.menu), `${name} at ${level}: no split`);
+    }
+  }
 });
 
 test('head: the In review detail is GitHub verdict only; the checks line stays in the route', () => {
@@ -192,12 +215,15 @@ test('head: kept work wins over the run end state (done, stopped, failed); a liv
     const h = headModel(F({ m, kept }));
     assert.equal(h.key, 'kept', m.state);
     assert.equal(h.status.line, 'Needs you · the changes could not be committed', m.state);
-    assert.deepEqual(ids(h), ['discard-kept', 'apply-kept'], m.state);
+    assert.deepEqual(ids(h), [], `${m.state}: Discard and Apply to branch are the row's`);
   }
   const f = headModel(F({ m: FAILED, kept }));
   assert.equal(f.key, 'kept');
   assert.equal(f.status.line, 'Failed · Build · Implementation');
-  assert.deepEqual(ids(f), ['discard-kept', 'apply-kept', 'report']);
+  assert.deepEqual(ids(f), ['report']);
+  // The route keeps the kept work's line: the patch and the commands.
+  assert.match(say(routeModel(F({ branch: 'feat/x', kept: { ...kept, recovery: { href: '/p', download: 'p.patch' } } })).rows[0].second),
+    /^Changes not committed · Download patch · Commit it yourself/);
   assert.equal(headModel(F({ m: M('working'), kept })).key, 'live');
   for (const m of [FAILED, M('stopped')]) {
     assert.deepEqual(ids(headModel(F({ m, mode: 'folder', gitChrome: false, folder: { state: 'pending', total: 14 } }))).filter((x) => x !== 'report'),
@@ -221,15 +247,15 @@ test('renderHeadButtons: a rebuild keeps the slot in place, so a focused item in
   slot.className = 'rd-pr-slot';
   const item = d.createElement('button');
   slot.append(item);
-  const conflicts = (watching) => headModel(F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: { watching, status: 'idle' } } }));
-  renderHeadButtons(host, conflicts(false), slot, {});
-  assert.deepEqual([...host.children].map((c) => c.dataset.head || c.className), ['rd-pr-slot', 'fix-conflicts']);
+  const folder = (m) => headModel(F({ m, mode: 'folder', gitChrome: false, folder: { state: 'pending', total: 14 } }));
+  renderHeadButtons(host, folder(M('ready')), slot, {});
+  assert.deepEqual([...host.children].map((c) => c.dataset.head || c.className), ['discard-folder', 'rd-pr-slot', 'apply-folder']);
   item.focus();
-  renderHeadButtons(host, conflicts(true), slot, {});
-  assert.deepEqual([...host.children].map((c) => c.dataset.head || c.className), ['rd-pr-slot']);
+  renderHeadButtons(host, folder(FAILED), slot, {});
+  assert.deepEqual([...host.children].map((c) => c.dataset.head || c.className), ['discard-folder', 'rd-pr-slot', 'apply-folder', 'report']);
   assert.equal(d.activeElement, item, 'the item in the slot keeps the focus');
-  renderHeadButtons(host, headModel(F({ kept: { provisional: false } })), slot, {});
-  assert.deepEqual([...host.children].map((c) => c.dataset.head || c.className), ['discard-kept', 'rd-pr-slot', 'apply-kept']);
+  renderHeadButtons(host, headModel(F({ notMergedBack: true })), slot, {});
+  assert.deepEqual([...host.children].map((c) => c.dataset.head || c.className), ['how-to-merge', 'rd-pr-slot']);
   assert.equal(d.activeElement, item);
 });
 
@@ -244,7 +270,7 @@ test('trackerWatchWords: Watching, Fixing, Resolving conflicts and Watch stopped
   assert.equal(hdPrWatchLabel({ watching: true, status: 'idle' }), '');
 });
 
-test('canResolvePr and showsFixConflicts: one rule for the head and the ▾ menu', () => {
+test('canResolvePr and showsFixConflicts: the ▾ menu\'s rule; the head offers no Fix conflicts (S16)', () => {
   assert.equal(canResolvePr(null), false);
   assert.equal(canResolvePr({ watching: true, status: 'idle' }), false);
   assert.equal(canResolvePr({ watching: true, status: 'fixing' }), false);
@@ -252,16 +278,15 @@ test('canResolvePr and showsFixConflicts: one rule for the head and the ▾ menu
   assert.equal(canResolvePr({ watching: true, status: 'needs-person' }), true);
   for (const w of [null, { watching: true, status: 'idle' }, { watching: false, status: 'idle' }, { watching: true, status: 'needs-person' }]) {
     const h = headModel(F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: w } }));
-    assert.equal(h.after.some((b) => b.id === 'fix-conflicts'), canResolvePr(w), JSON.stringify(w));
+    assert.equal(h.after.some((b) => b.id === 'fix-conflicts'), false, JSON.stringify(w));
+    assert.equal(showsFixConflicts(CONFLICTS, w), canResolvePr(w), JSON.stringify(w));
   }
   const needsPerson = { watching: true, status: 'needs-person' };
   assert.equal(showsFixConflicts(STOPPED_WATCH, needsPerson), false);
   assert.equal(canResolvePr(needsPerson), true);
   assert.equal(showsFixConflicts(CONFLICTS, { watching: false, status: 'idle' }), true);
-  for (const name of ['conflicts', 'watch stopped', 'in review']) {
-    const f = TABLE[name][0];
-    assert.equal(headModel(f).after.some((b) => b.id === 'fix-conflicts'), showsFixConflicts(f.m, f.prStatus.watch), name);
-  }
+  assert.deepEqual(['conflicts', 'watch stopped', 'in review'].map((name) => showsFixConflicts(TABLE[name][0].m, TABLE[name][0].prStatus.watch)),
+    [true, false, false]);
 });
 
 test('prMenuItems: Watch switch at Advanced and Expert only, Fix conflicts when asked, one block per workspace member', () => {
@@ -289,21 +314,11 @@ test('prMenuItems: Watch switch at Advanced and Expert only, Fix conflicts when 
   assert.equal(one({ watch: null, watchFailed: true }, 'simple').some((i) => i.label === 'Watch unavailable'), false);
 });
 
-test('#1706: Fix conflicts starts a fix run, so the head and the ▾ menu give it the run icon; the terminal ways keep theirs', () => {
+// The row that needs you's Fix conflicts gets its run icon from the page (D21, test/ui-run-overview-page.test.mjs).
+test('#1706: the ▾ menu\'s Fix conflicts starts a fix run, so it has the run icon; the terminal ways keep theirs', () => {
   const stopped = { watching: false, status: 'idle' };
-  const prFix = headModel(F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: stopped } }));
-  const baseFix = headModel(F({ published: PUB, baseLine: BASE_CONFLICTS }));
-  for (const [id, head] of [['fix-conflicts', prFix], ['base-pipeline', baseFix]]) {
-    const model = head.after.find((b) => b.id === id);
-    assert.equal(model.icon, RUN_ICON, id);
-    const d = doc();
-    const host = d.querySelector('.acts');
-    renderHeadButtons(host, head, null, {});
-    assertRunIcon(host.querySelector(`[data-head="${id}"]`), 'Fix conflicts');
-  }
   const terminal = headModel(F({ published: PUB, baseLine: { ...BASE_CONFLICTS, prOpen: true } })).after.find((b) => b.id === 'base-terminal');
   assert.equal(terminal.icon, 'terminal');
-  assert.equal(baseFix.after.at(-1).menu[0].icon, 'terminal');
   const d = doc();
   const host = d.querySelector('.acts');
   renderHeadButtons(host, headModel(F({ published: PUB, baseLine: { ...BASE_CONFLICTS, prOpen: true } })), null, {});
@@ -321,19 +336,20 @@ test('renderHeadButtons: before, the slot, after; rebuilt only on change, and a 
   const slot = d.createElement('div');
   slot.className = 'rd-pr-slot';
   const clicks = [];
-  const h = headModel(F({ kept: { provisional: false } }));
+  const folder = (m) => headModel(F({ m, mode: 'folder', gitChrome: false, folder: { state: 'pending', total: 14 } }));
+  const h = folder(M('ready'));
   renderHeadButtons(host, h, slot, { onHead: (id) => clicks.push(id) });
-  assert.deepEqual([...host.children].map((c) => c.dataset.head || c.className), ['discard-kept', 'rd-pr-slot', 'apply-kept']);
+  assert.deepEqual([...host.children].map((c) => c.dataset.head || c.className), ['discard-folder', 'rd-pr-slot', 'apply-folder']);
   assert.equal(host.querySelectorAll('.btn-primary').length, 1);
-  host.querySelector('[data-head="apply-kept"]').click();
-  assert.deepEqual(clicks, ['apply-kept']);
-  const first = host.querySelector('[data-head="discard-kept"]');
+  host.querySelector('[data-head="apply-folder"]').click();
+  assert.deepEqual(clicks, ['apply-folder']);
+  const first = host.querySelector('[data-head="discard-folder"]');
   renderHeadButtons(host, h, slot, {});
-  assert.equal(host.querySelector('[data-head="discard-kept"]'), first, 'same buttons: no rebuild');
+  assert.equal(host.querySelector('[data-head="discard-folder"]'), first, 'same buttons: no rebuild');
   first.focus();
-  renderHeadButtons(host, headModel(F({ m: FAILED, kept: { provisional: false } })), slot, {});
-  assert.notEqual(host.querySelector('[data-head="discard-kept"]'), first);
-  assert.equal(d.activeElement, host.querySelector('[data-head="discard-kept"]'));
+  renderHeadButtons(host, folder(FAILED), slot, {});
+  assert.notEqual(host.querySelector('[data-head="discard-folder"]'), first);
+  assert.equal(d.activeElement, host.querySelector('[data-head="discard-folder"]'));
   renderHeadButtons(host, headModel(F({ m: M('working') })), slot, {});
   assert.equal(host.hidden, true);
 });
@@ -687,11 +703,11 @@ test('route DOM: every control the facts rows had sits in a route row\'s second 
   renderRoute(host, routeModel(F({ m: M('in-review'), branch: 'feat/x', pr: PR(914), level: 'simple',
     prStatus: { watch: { watching: true, status: 'fixing', activePipelineId: 'p-fix' } } })), h);
   assert.equal(host.querySelector('button.rd-fact-watch'), null);
-  // ASK_IN_CHAT and resolveError, each on its own line.
+  // resolveError on its own line. A stopped watch's way on is the row that needs you's Ask for changes (run 07): no line.
   renderRoute(host, routeModel(F({ m: STOPPED_WATCH, branch: 'feat/x', pr: PR(866),
     prStatus: { watch: { watching: true, status: 'needs-person' }, resolveError: 'Could not merge dev in' } })), h);
   const lines = [...host.querySelectorAll('.rd-route-second .is-line')].map((x) => x.textContent);
-  assert.deepEqual(lines, [ASK_IN_CHAT, 'Could not merge dev in']);
+  assert.deepEqual(lines, ['Could not merge dev in']);
   for (const x of host.querySelectorAll('.rd-route-second .is-line')) second(x);
   assert.deepEqual(calls, ['commit', 'watch:Watching', 'fix:p-fix']);
 });
@@ -884,10 +900,11 @@ test('1692 head: the branch buttons join the one group, the primary last', () =>
     ['published and current', F({ published: PUB }), ['try'], 'create'],
     ['the base moved on', F({ published: PUB, baseLine: BASE_CLEAN }), ['try', 'base-update'], 'create'],
     ['the check failed', F({ published: PUB, baseLine: BASE_ERROR }), ['try', 'base-recheck'], 'create'],
-    ['conflicts, no pull request', F({ published: PUB, baseLine: BASE_CONFLICTS }), ['base-pipeline'], null],
+    // The row that needs you offers the fix (case 11): Try it and Create PR step aside.
+    ['conflicts, no pull request', F({ published: PUB, baseLine: BASE_CONFLICTS }), [], null],
     ['conflicts at Simple: the head stays whole', F({ level: 'simple', published: PUB, baseLine: BASE_CONFLICTS }), ['try'], 'create'],
     ['an open pull request with conflicts', F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: { watching: false, status: 'idle' } }, published: PUB,
-      baseLine: { ...BASE_CONFLICTS, prOpen: true } }), ['fix-conflicts'], 'view'],
+      baseLine: { ...BASE_CONFLICTS, prOpen: true } }), [], 'view'],
     ['an open pull request a watch is fixing', F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: { watching: true, status: 'fixing' } }, published: PUB,
       baseLine: { ...BASE_CONFLICTS, prOpen: true } }), ['base-terminal'], 'view'],
   ];
@@ -899,14 +916,40 @@ test('1692 head: the branch buttons join the one group, the primary last', () =>
   assert.equal(headModel(F({ published: { state: 'unpublished' } })).before[1].label, 'Publish');
   assert.equal(headModel(F({ published: { state: 'moved' } })).before[1].label, 'Push changes');
   assert.equal(headModel(F({ baseLine: BASE_CLEAN })).before[1].label, 'Update');
-  for (const f of [F({ published: PUB, baseLine: BASE_CONFLICTS }),
-    F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: { watching: false, status: 'idle' } }, baseLine: { ...BASE_CONFLICTS, prOpen: true } })]) {
-    const fix = headModel(f).after.at(-1);
-    assert.deepEqual([fix.label, fix.primary, fix.menu.map((x) => [x.id, x.label])], ['Fix conflicts', true, [['base-terminal', 'Fix in terminal']]]);
-  }
   // Every branch button is Advanced and up, as it was under the title.
-  for (const b of [...headModel(F({ published: { state: 'unpublished' }, baseLine: BASE_CLEAN })).before.slice(1), headModel(F({ baseLine: BASE_CONFLICTS })).after[0]]) {
+  for (const b of [...headModel(F({ published: { state: 'unpublished' }, baseLine: BASE_CLEAN })).before.slice(1),
+    headModel(F({ m: FAILED, baseLine: BASE_CONFLICTS })).after.find((x) => x.id === 'base-terminal')]) {
     assert.equal(b.minLevel, 'advanced', b.id);
+  }
+});
+
+// Run 07 (S16): the head keeps Fix in terminal only where the row that needs you does not carry it in its menu.
+test('1692 head: Fix in terminal stays in the head exactly where the row does not offer it', () => {
+  const base = (prOpen) => ({ ...BASE_CONFLICTS, prOpen });
+  const pr = (m, watch) => F({ m, pr: OPEN, prStatus: { watch }, published: PUB, baseLine: base(true) });
+  const present = {
+    'watch fixing': pr(CONFLICTS, { watching: true, status: 'fixing' }),
+    'watch idle': pr(CONFLICTS, { watching: true, status: 'idle' }),
+    'watch unread': pr(CONFLICTS, null),
+    'watch stopped': pr(STOPPED_WATCH, { watching: true, status: 'needs-person' }),
+    'PR not reported conflicting': pr(M('in-review'), { watching: false, status: 'idle' }),
+    'a failed run with a PR': F({ m: FAILED, pr: OPEN, prStatus: {}, baseLine: base(true) }),
+    'a failed run, no PR': F({ m: FAILED, baseLine: base(false) }),
+    'a stopped run, no PR': F({ m: M('stopped'), baseLine: base(false) }),
+  };
+  for (const [name, f] of Object.entries(present)) {
+    const h = headModel(f);
+    assert.equal(h.after.filter((b) => b.id === 'base-terminal').length, 1, name);
+    assert.equal(h.after.find((b) => b.id === 'base-terminal').minLevel, 'advanced', name);
+  }
+  assert.deepEqual(ids(headModel(present['a failed run, no PR'])), ['report', 'base-terminal'], 'after Report');
+  const absent = {
+    'a conflicts head whose watch can resolve': pr(CONFLICTS, { watching: false, status: 'idle' }),
+    "a done run's no-PR conflict": F({ published: PUB, baseLine: base(false) }),
+  };
+  for (const [name, f] of Object.entries(absent)) assert.equal(ids(headModel(f)).includes('base-terminal'), false, name);
+  for (const [name, f] of Object.entries({ ...present, ...absent })) {
+    assert.equal(ids(headModel({ ...f, level: 'simple' })).includes('base-terminal'), false, `${name} at Simple`);
   }
 });
 
@@ -950,7 +993,10 @@ test('1692 render: the check line and its files; a split button; the group ends 
   const h = { onHead: (id) => calls.push(id), onHeadMenu: (b, anchor, main) => calls.push(['menu', b.id, anchor.dataset.head, main.dataset.head]),
     storage: { getItem: () => null, setItem() {} }, acts, actsHome: home };
   const f = F({ branch: 'feat/x', published: PUB, baseLine: BASE_CONFLICTS });
-  renderHeadButtons(acts, headModel(f), slot, h);
+  // The head draws no split since run 07 (S16): a hand-built head keeps renderHeadButtons' split pins until run 08 drops it.
+  const split = { ...headModel(f), after: [{ id: 'base-pipeline', label: 'Fix conflicts', minLevel: 'advanced', icon: RUN_ICON, primary: true,
+    title: 'Merge the base branch into this branch in a fix run', menu: [{ id: 'base-terminal', label: 'Fix in terminal', icon: 'terminal' }] }] };
+  renderHeadButtons(acts, split, slot, h);
   renderRoute(host, routeModel(f), h);
 
   const row = host.querySelector('.rd-route-row[aria-current="step"]');
@@ -961,9 +1007,9 @@ test('1692 render: the check line and its files; a split button; the group ends 
   assert.deepEqual([...row.querySelectorAll('.rd-route-second > .rd-route-file')].map((x) => [x.textContent, x.className]),
     [['a.js', 'rd-route-file mono is-line'], ['b.js', 'rd-route-file mono is-line'], ['…and 1 more', 'rd-route-file mono is-line']]);
 
-  const split = acts.querySelector('.btn-split.rd-head-split');
-  const [main, more] = split.children;
-  assert.deepEqual([main.dataset.head, main.textContent, main.className, split.dataset.minLevel], ['base-pipeline', 'Fix conflicts', 'btn btn-primary rd-head-btn', 'advanced']);
+  const splitEl = acts.querySelector('.btn-split.rd-head-split');
+  const [main, more] = splitEl.children;
+  assert.deepEqual([main.dataset.head, main.textContent, main.className, splitEl.dataset.minLevel], ['base-pipeline', 'Fix conflicts', 'btn btn-primary rd-head-btn', 'advanced']);
   assert.deepEqual([more.dataset.head, more.getAttribute('aria-haspopup'), more.getAttribute('aria-label'), more.classList.contains('btn-primary')],
     ['base-pipeline-more', 'menu', 'More ways: Fix conflicts', true]);
   main.click(); more.click();

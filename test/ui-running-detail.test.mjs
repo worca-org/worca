@@ -8,7 +8,6 @@ import { checkRows as checkEachRow } from './helpers/rows.mjs';
 import { openTab } from './helpers/run-tabs.mjs';
 import { useAppTimers } from './helpers/app-timers.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
-import { ASK_IN_CHAT } from '../ui/public/run-head.mjs';
 import { applyFlags } from '../ui/public/flags.mjs';
 import { careRunPlan } from '../src/shared/shape/feature-record.mjs';
 
@@ -203,37 +202,34 @@ const click = (window, node) => node.dispatchEvent(new window.Event('click', { b
 
 // ---------- banners ----------
 
-test('a cost-paused run renders the cost banner above the card\'s Overview parts, and a plain repaint keeps the same banner node', async () => {
+// Run page restyle run 07: the banners are cases of the Progress card's row that needs you (C5).
+const needRow = (window) => window.document.querySelector('#run-detail .rd-sheet.rov > .rov-lead > .rov-need');
+const needAct = (window, id) => [...needRow(window).querySelectorAll('[data-act]')].find((el) => el.dataset.act === id) || null;
+
+test('a cost-paused run is the row\'s cost case, and a plain repaint keeps the same button node', async () => {
   await checkRows([
-    { name: 'a cost-paused run renders the cost banner above the graph', run: async () => {
+    { name: 'a cost-paused run is the Progress card\'s row, with no banner', run: async () => {
       const { window, recv } = await openDetail();
       // onDone is the ONLY writer of r.pauseReason: `r.pauseReason = msg.reason ||
-      // null;`. onState never sets it, so a `state` frame cannot drive this banner.
+      // null;`. onState never sets it, so a `state` frame cannot drive this case.
       recv({ type: 'done', runId: ID, status: 'paused', reason: 'cost_pipeline' });
       await settle(window);
-
-      const banners = window.document.querySelector('#run-detail .rd-banners');
-      const banner = banners.querySelector('.cost-banner');
-      assert.ok(banner, 'the cost-pause banner renders on the detail page too (D11)');
-      assert.ok(banner.classList.contains('cb-pipeline'));
-      assert.match(banner.textContent, /pipeline cost limit reached/);
-      // The graph moved into Details › Workflow; on the glance the banners sit in the rest of the run card (run 06),
-      // above its Overview parts (spec §5.2's "above everything the run shows").
-      const rest = window.document.querySelector('#run-detail .rd-glance .rd-sheet.rov > .rov-rest');
-      assert.ok(rest.contains(banners), 'the banners are in the rest card');
-      const nav = rest.querySelector(':scope > .rd-sheet-nav');
-      assert.equal(banners.compareDocumentPosition(nav) & window.Node.DOCUMENT_POSITION_FOLLOWING,
-        window.Node.DOCUMENT_POSITION_FOLLOWING, 'banners sit ABOVE the card\'s Overview parts');
+      const row = needRow(window);
+      assert.equal(row.hidden, false);
+      assert.equal(row.dataset.need, 'cost');
+      assert.equal(row.querySelector('.rov-need-text').textContent, 'Pipeline cost limit reached');
+      assert.ok(needAct(window, 'cost-override'), 'the override is offered');
+      assert.equal(window.document.querySelector('#run-detail .rd-banners, #run-detail .cost-banner'), null, 'no banner left');
     } },
-    { name: 'the cost banner is rebuilt only when the reason changes', run: async () => {
+    { name: 'the row is rebuilt only when what it says changes', run: async () => {
       const { window, recv } = await openDetail();
       recv({ type: 'done', runId: ID, status: 'paused', reason: 'cost_pipeline' });
       await settle(window);
-      const first = window.document.querySelector('#run-detail .rd-banners .cost-banner');
+      const first = needAct(window, 'cost-override');
       recv({ type: 'state', runId: ID, status: 'paused', steps: [] });     // plain repaint
       await settle(window);
-      assert.equal(window.document.querySelector('#run-detail .rd-banners .cost-banner'), first,
-        'an unchanged reason must not detach the node the .cb-override click is mid-flight on');
+      assert.equal(needAct(window, 'cost-override'), first,
+        'an unchanged need must not detach the node the override click is mid-flight on');
     } },
   ]);
 });
@@ -256,8 +252,8 @@ test('"Continue without cap" confirms, then resumes with ignoreCostCap', async (
   ctx.recv({ type: 'done', runId: ID, status: 'paused', reason: 'cost_pipeline' });
   await settle(window);
 
-  const override = window.document.querySelector('#run-detail .rd-banners .cb-override');
-  assert.ok(override, 'the pipeline banner offers the override button');
+  const override = needAct(window, 'cost-override');
+  assert.ok(override, 'the row offers the override button');
   override.dispatchEvent(new window.Event('click', { bubbles: true }));
   await settle(window);
 
@@ -272,8 +268,9 @@ test('"Continue without cap" confirms, then resumes with ignoreCostCap', async (
 });
 
 const KEPT_LINE = 'Needs you · the changes could not be committed';
-const DISCARD_KEPT = '#run-detail .rd-head-acts [data-head="discard-kept"]';
-const APPLY_KEPT = '#run-detail .rd-head-acts [data-head="apply-kept"]';
+// Run page restyle run 07 (S16): Discard and Apply to branch are the row that needs you's (case 2), not the head's.
+const DISCARD_KEPT = '#run-detail .rov-lead > .rov-need[data-need="kept"] [data-act="discard-kept"]';
+const APPLY_KEPT = '#run-detail .rov-lead > .rov-need[data-need="kept"] [data-act="apply-kept"]';
 
 test('retained work renders from branch.commitFailed and binds Discard exactly once', async () => {
   const posts = [];
@@ -298,7 +295,7 @@ test('retained work renders from branch.commitFailed and binds Discard exactly o
   recv(RETAINED);
   await settle(window);
 
-  // Slice 3 (D13): no banner; the card head says it and carries Discard · Apply to branch.
+  // No banner; the card head says it and the row that needs you carries Discard · Apply to branch (run 07).
   assert.equal(window.document.querySelector('#run-detail .retained-banner'), null);
   assert.equal(window.document.querySelector('#run-detail .rd-sheet .run-status').dataset.line, KEPT_LINE);
   assert.doesNotMatch(window.document.querySelector('#run-detail .rd-sheet').textContent, /worktree/i);
@@ -421,30 +418,33 @@ test('the gate and recovery bodies render on the detail page too (D6)', async ()
   assert.equal(rpanel.querySelector('.recovery-abort'), null, 'no Abort control remains');
 });
 
-test('waiting for the network: a hello paints the banner naming the host; a state frame with networkWait null removes it', async () => {
+test('waiting for the network: a hello paints the row naming the host; a state frame with networkWait null clears it', async () => {
   const until = new Date(Date.now() + 3_600_000).toISOString();
   const nw = { node: 'implementer', host: 'api.anthropic.com', since: new Date().toISOString(), until };
   const { window, recv } = await openDetail({ run: { networkWait: nw } });
-  const banner = window.document.querySelector('#run-detail .rd-banners .net-wait-banner');
-  assert.ok(banner, 'the banner renders from the first hello (makeRun keeps networkWait)');
-  assert.match(banner.textContent, /Waiting for network… api\.anthropic\.com is unreachable/);
+  const row = needRow(window);
+  assert.equal(row.dataset.need, 'network', 'the row renders from the first hello (makeRun keeps networkWait)');
+  const hhmm = new Date(until).toTimeString().slice(0, 5);
+  assert.equal(row.querySelector('.rov-need-text').textContent,
+    `Waiting for the network. api.anthropic.com is unreachable; Worca retries the step by itself until ${hhmm}.`);
   recv({ type: 'state', runId: ID, status: 'running', steps: [], networkWait: null });
   await settle(window);
-  assert.equal(window.document.querySelector('#run-detail .rd-banners .net-wait-banner'), null, 'the network is back: no banner');
+  assert.notEqual(needRow(window).dataset.need, 'network', 'the network is back: no such row');
 });
 
 test('an E2B run lists the files from the sandbox to review before running them here; a state frame adds to the list', async () => {
   const one = [{ path: 'package.json', why: 'npm scripts postinstall added or changed' }];
   const { window, recv } = await openDetail({ run: { execEnv: 'e2b', execEnvReview: one } });
-  const banner = () => window.document.querySelector('#run-detail .rd-banners .exec-review-banner');
-  assert.ok(banner(), 'the banner renders from the first hello');
-  assert.match(banner().textContent, /Review them before running them here/);
-  assert.match(banner().textContent, /package\.json: npm scripts postinstall/);
+  const row = needRow(window);
+  assert.equal(row.dataset.need, 'sandbox-review', 'the row renders from the first hello');
+  assert.match(row.querySelector('.rov-need-text').textContent, /changed 1 file that run on this machine.*Review them before running them here/);
+  const items = () => { click(window, needAct(window, 'details')); return [...row.querySelectorAll('.rov-need-details li')].map((li) => li.textContent); };
+  assert.deepEqual(items(), ['package.json: npm scripts postinstall added or changed'], 'the list is under Details');
   recv({ type: 'state', runId: ID, status: 'running', steps: [], execEnv: 'e2b',
     execEnvReview: [...one, { path: '.vscode/tasks.json', why: 'VS Code workspace config' }] });
   await settle(window);
-  assert.equal(banner().querySelectorAll('li').length, 2);
-  assert.match(banner().textContent, /\.vscode\/tasks\.json/);
+  assert.match(row.querySelector('.rov-need-text').textContent, /changed 2 files/);
+  assert.deepEqual(items(), ['package.json: npm scripts postinstall added or changed', '.vscode/tasks.json: VS Code workspace config']);
 });
 
 test('the recovery body carries the network note only when the prompt waits for the network', async () => {
@@ -835,9 +835,11 @@ test('a run that finishes while its page is open keeps the page, goes terminal, 
       await settle(window);
       frame(ctx, { type: 'done', runId: R1, status: 'stopped' });
       await settle(window, 6);
-      const copy = secOf(window, 'overview').querySelector('.rd-ov-copy').textContent;
-      assert.match(copy, /^Stopped\. Finished at \d\d:\d\d:\d\d\.$/);
-      assert.ok(secOf(window, 'overview').querySelector('.rd-ov-chip').classList.contains('st-red'));
+      // The row's case 8 says it: the finish this tab saw as 24-hour HH:MM, and no step chip.
+      const row = secOf(window, 'overview').querySelector('.rov-lead > .rov-need');
+      assert.equal(row.dataset.need, 'stopped');
+      assert.match(row.querySelector('.rov-need-text').textContent, /^Stopped\. Finished at \d\d:\d\d\.$/);
+      assert.equal(secOf(window, 'overview').querySelector('.rd-ov-chip, .rd-ov-state'), null, 'no state banner, no chip');
     } },
   ]);
 });
@@ -1344,19 +1346,22 @@ test('slice 3: a read that lands while the ▾ is open adds Watch and keeps the 
   assert.equal(doc.activeElement.textContent, 'Copy PR link', 'the keyboard user stays on their item');
 });
 
-test('slice 3: turning Watch on from the open ▾ drops Fix conflicts from the head and the menu, and the switch keeps focus', async () => {
+// Run page restyle run 07 (S16): Fix conflicts is the row that needs you's (case 11); the ▾ menu keeps its own.
+const ROW_FIX = '.rov-lead > .rov-need[data-need="conflicts"] [data-act="fix-conflicts"]';
+test('slice 3: turning Watch on from the open ▾ drops Fix conflicts from the row and the menu, and the switch keeps focus', async () => {
   const conflicts = { ...CHECKS, mergeable: 'CONFLICTING', status: { tone: 'bad', label: 'Merge conflicts' } };
   const { ctx, doc, scr, menu, openMenu } = await prGlance({ row: prRow('OPEN', { mergeable: 'CONFLICTING' }), checks: () => ok(conflicts) });
-  assert.ok(scr.querySelector('.rd-head-acts [data-head="fix-conflicts"]'), 'Watch off: the head offers Fix conflicts');
+  assert.ok(scr.querySelector(ROW_FIX), 'Watch off: the row offers Fix conflicts');
+  assert.equal(scr.querySelector('.rd-head-acts [data-head="fix-conflicts"]'), null, 'never the head');
   const m = await openMenu();
   assert.ok(itemsOf(m).some((b) => labelOf(b) === 'Fix conflicts'));
   const sw = m.querySelector('[role="menuitemcheckbox"]');
   sw.focus();
   click(ctx.window, sw);
   await settle(ctx.window, 6);
-  assert.equal(scr.querySelector('.rd-head-acts [data-head="fix-conflicts"]'), null, 'a watch now fixes it: no head Fix conflicts');
+  assert.equal(scr.querySelector(ROW_FIX), null, 'a watch now fixes it: no Fix conflicts in the row');
   assert.ok(menu() && menu().isConnected, 'the menu stays open');
-  assert.equal(itemsOf(menu()).some((b) => labelOf(b) === 'Fix conflicts'), false, 'the menu follows the head');
+  assert.equal(itemsOf(menu()).some((b) => labelOf(b) === 'Fix conflicts'), false, 'the menu follows the row');
   assert.equal(doc.activeElement.getAttribute('role'), 'menuitemcheckbox', 'the Watch switch keeps the focus');
   assert.equal(doc.activeElement.getAttribute('aria-checked'), 'true');
 });
@@ -1388,14 +1393,15 @@ test('slice 3: a failed Watch POST keeps the menu open and says why on the item'
   assert.ok(menu() && menu().isConnected);
 });
 
-test('slice 3: conflicts offer Fix conflicts in the head and the ▾; Watch stopped offers a disabled Ask for changes and no Fix conflicts', async () => {
+test('slice 3: conflicts offer Fix conflicts in the row and the ▾; Watch stopped offers Ask for changes in the row and no Fix conflicts', async () => {
   const conflicts = { ...CHECKS, mergeable: 'CONFLICTING', status: { tone: 'bad', label: 'Merge conflicts' } };
   await checkRows([
     { name: 'conflicts, Watch off', run: async () => {
       const { scr, openMenu } = await prGlance({ row: prRow('OPEN', { mergeable: 'CONFLICTING' }), checks: () => ok(conflicts) });
       assert.equal(scr.querySelector('.rd-sheet .run-status').dataset.line, 'Needs you · conflicts with main');
-      const fix = scr.querySelector('.rd-head-acts [data-head="fix-conflicts"]');
+      const fix = scr.querySelector(ROW_FIX);
       assert.ok(fix && fix.classList.contains('btn-primary'));
+      assert.equal(scr.querySelector('.rd-head-acts [data-head="fix-conflicts"]'), null);
       assert.ok(scr.querySelectorAll('.rd-route .rd-route-row')[1].classList.contains('is-problem'));
       const m = await openMenu();
       assert.ok(itemsOf(m).some((b) => labelOf(b) === 'Fix conflicts'));
@@ -1403,16 +1409,45 @@ test('slice 3: conflicts offer Fix conflicts in the head and the ▾; Watch stop
     { name: 'Watch stopped with conflicts', run: async () => {
       const stopped = { watching: true, status: 'needs-person', fixRuns: 3, reason: 'cap' };
       const row = { ...prRow('OPEN', { mergeable: 'CONFLICTING' }), watch: stopped };
-      const { scr, openMenu } = await prGlance({ row, checks: () => ok({ ...conflicts, watch: stopped }) });
-      const ask = scr.querySelector('.rd-head-acts [data-head="ask-changes"]');
-      assert.ok(ask && ask.disabled);
-      assert.equal(ask.title, "Ask for changes from the run's chat");
-      assert.equal(scr.querySelector('.rd-head-acts [data-head="fix-conflicts"]'), null);
-      assert.equal(scr.querySelector('.rd-route .rd-route-second .is-line').textContent, ASK_IN_CHAT);
+      const { ctx, scr, openMenu } = await prGlance({ row, checks: () => ok({ ...conflicts, watch: stopped }) });
+      await settle(ctx.window, 6);
+      assert.equal(scr.querySelector('.rd-head-acts [data-head="ask-changes"]'), null, 'not in the head');
+      const ask = scr.querySelector('.rov-lead > .rov-need[data-need="watch-stopped"] [data-act="ask-changes"]');
+      assert.ok(ask && ask.disabled, 'no chat follows this run: the row\'s Ask for changes is disabled');
+      assert.equal(ask.title, 'No chat follows this run');
+      assert.equal(scr.querySelector('[data-act="fix-conflicts"], [data-head="fix-conflicts"]'), null);
+      assert.equal(scr.querySelector('.rd-route .rd-route-second .is-line'), null, 'no "Ask for changes from the run\'s chat" line');
       const m = await openMenu();
       assert.equal(itemsOf(m).some((b) => labelOf(b) === 'Fix conflicts'), false);
     } },
   ]);
+});
+
+test('run 07: Escape in the row\'s Ask for changes field is the field\'s, in the slide layout too', async () => {
+  const stopped = { watching: true, status: 'needs-person', fixRuns: 1, reason: 'cap' };
+  // The History row carries no watch (C13): the page reads the stopped watch from the PR status.
+  const { ctx, scr } = await prGlance({ row: prRow('OPEN'), checks: () => ok({ ...CHECKS, watch: stopped }),
+    more: (u) => (/^\/api\/shape\/pipelines\/[^/]+\/slice$/.test(u) ? ok({ threadId: 'ask_0000abcf' }) : null) });
+  await settle(ctx.window, 6);
+  const ask = scr.querySelector('.rov-lead > .rov-need[data-need="watch-stopped"] [data-act="ask-changes"]');
+  assert.equal(ask.disabled, false, 'a chat follows the run');
+  assert.equal(scr.querySelector('.rd-sheet .run-status').dataset.line, 'Needs you', 'the live page model reads the watch (C13)');
+  frame(ctx, { type: 'pipelines-changed' });                 // a later repaint of the whole page (paintRdStatus's model)
+  await settle(ctx.window, 8);
+  assert.equal(scr.querySelector('.rd-sheet .run-status').dataset.line, 'Needs you', 'and keeps reading it');
+  click(ctx.window, ask);
+  const input = scr.querySelector('.rov-lead > .rov-need .ask-changes input');
+  input.value = 'Rename it';
+  const shell = ctx.window.document.getElementById('runs-shell');
+  const layout = shell.dataset.layout;
+  shell.dataset.layout = 'slide';
+  const hash = ctx.window.location.hash;
+  try {
+    input.dispatchEvent(new ctx.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await settle(ctx.window, 2);
+  } finally { if (layout === undefined) delete shell.dataset.layout; else shell.dataset.layout = layout; }
+  assert.equal(ctx.window.location.hash, hash, 'the page stays');
+  assert.equal(input.value, 'Rename it');
 });
 
 test('slice 3: a merged PR is View PR │ ▾ with the merge glyph, no checks fetch and no Watch', async () => {

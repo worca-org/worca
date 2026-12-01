@@ -544,7 +544,8 @@ test('a failed log fetch re-arms the Logs tab for a retry', async () => {
 // ---------------------------------------------------------------------------
 
 // Slice 3 (D13): kept work's Discard is a card head button; the recovery patch is the route's Download patch.
-const DISCARD_KEPT = '#hist-detail .hd-glance .rd-head-acts [data-head="discard-kept"]';
+// Run page restyle run 07 (S16): Discard is the row that needs you's (case 2).
+const DISCARD_KEPT = '#hist-detail .hd-glance .rov-lead > .rov-need[data-need="kept"] [data-act="discard-kept"]';
 const keptLine = (doc) => doc.querySelector('#hist-detail .hd-glance .rd-sheet .run-status').dataset.line;
 
 test('discard confirms honestly, POSTs the keyed route and shows/links the saved recovery patch', async () => {
@@ -613,7 +614,7 @@ test('a failed or refused discard keeps the kept head and Archive block and offe
       await settle(ctx.window, 5);
 
       assert.equal(keptLine(doc), 'Needs you · the changes could not be committed', 'the kept status stays');
-      assert.ok(doc.querySelector(DISCARD_KEPT), 'the head keeps Discard');
+      assert.ok(doc.querySelector(DISCARD_KEPT), 'the row keeps Discard');
       assert.equal(doc.querySelector('#hist-detail .hd-archive').disabled, true, 'Archive stays blocked');
       const discardBtn = doc.querySelector(DISCARD_KEPT);
       assert.equal(discardBtn.disabled, false, 'the user can retry');

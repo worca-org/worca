@@ -1264,7 +1264,7 @@ worca can run pipelines on Cursor's headless CLI agent. Chat does not run on Cur
 
 - **A harness's own sign-in** (your Claude Code, ChatGPT or Cursor subscription): the paused run offers to continue on each other harness that is ready (installed and signed in); the limit is the harness of the step that hit it, and continuing moves every remaining step to the new harness, steps set to another harness included. From the command line every other harness is listed; the resume refuses one that is not ready.
 - **A provider or a custom endpoint** (a gateway's quota, an API key's limit): the pause names the provider (*OpenAI-compatible limit — …*). No other harness is offered: it would reach the same provider.
-- **Either way**, *Switch model…* (the run page's banner and the Resume menu) picks a model on another connection, and every remaining step of the run runs on it. From the command line: `worca resume <id> --model <model id>`. It must be a catalog model the run's harness can run.
+- **Either way**, *Switch model…* (the run page's row that needs you and the Resume menu) picks a model on another connection, and every remaining step of the run runs on it. From the command line: `worca resume <id> --model <model id>`. It must be a catalog model the run's harness can run.
 
 **Chat on Cursor is not available.** A chat needs every shell and disk tool switched off, and no Cursor switch for that has been verified: `cursor-agent` could not be installed where worca's lockdowns were checked, and it has no setting worca knows that points it at a test model endpoint, which the [self-test](#gemini-cli-and-qwen-code) every locked-down chat engine passes needs. Cursor models are not offered in Chat. What is left to verify is in `plans/ask-on-qwen-gemini-spike.md` (Cursor).
 
@@ -1692,8 +1692,8 @@ talks to answers at all.
   endpoint answers ("network back — retrying", with a fresh retry budget). An
   interactive run opens the recovery prompt at once with a "waiting for network…"
   note; the prompt picks Retry by itself when the endpoint answers, and you can
-  still pick Retry or Pause yourself. The run page shows a "Waiting for network…"
-  banner while a step waits. Pause and Stop end the wait at once.
+  still pick Retry or Pause yourself. The run page's row that needs you says
+  it is waiting for the network while a step waits. Pause and Stop end the wait at once.
 - **The longest wait** — 4 hours by default, counted from the run's FIRST network
   failure and kept across resumes. Past it, a `--yes` run pauses as recoverable and
   an interactive prompt waits for your answer, as before.

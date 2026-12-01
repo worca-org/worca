@@ -139,7 +139,7 @@ a.rov-sub:hover{color:var(--ink);}
    box is off (border:0, so the button audit counts no side), keyed on .rov-extra alone. The findings become divided
    rows. A hidden or empty block shows no shell. */
 .rov-extra:not(:has(> :not([hidden]))){display:none;}
-.rov-extra :is(.hd-ov-verdict,.hd-ov-wt,.hd-ov-card,.hd-cl-card,.hd-cl-form,.rd-ov-state,.shape-cl-cycle){padding:0;background:none;border:0;border-radius:0;}
+.rov-extra :is(.hd-ov-verdict,.hd-ov-wt,.hd-ov-card,.hd-cl-card,.hd-cl-form,.shape-cl-cycle){padding:0;background:none;border:0;border-radius:0;}
 .rov-extra .issues{gap:0;margin:0;}
 .rov-extra .issue{padding:12px 0;background:none;border:0;border-top:1px solid var(--line);border-radius:0;}
 

@@ -162,12 +162,14 @@ Every pull request button and link looks the same everywhere (`test/ui-pr-contro
 5. Links. A PR text link (`.rd-prs-link`, the route's PR link `.rd-fact-link`, `.chat-rc-watch-pr`, `.ask-prcard-link`, `.ask-shipcard-pr`,
    `.hd-pr-repo-link`) is `--blue-ink-strong`, weight 600.
 Placement: on the run page the PR control sits in the head's button group at every level (`.rd-head-acts`, the
-`.rd-pr-slot` among the head buttons: Try it, Publish, Update, Re-check, Create PR, Push, Fix conflicts, Ask for changes,
-Discard / Apply, How to merge, Report), with at most one primary, last. The group ends the current row of "Where the
+`.rd-pr-slot` among the head buttons: Try it, Publish, Update, Re-check, Create PR, Push, How to merge, Discard / Apply to
+folder, Report), with at most one primary, last. Fix conflicts, Ask for changes and kept work's Discard / Apply to branch
+are the row that needs you's (`.rov-need`, below), not the head's. The group ends the current row of "Where the
 work is" (`.rd-route-row.has-acts`; a folded route's one line), so every button of the branch is in that box; under
 420px of route width it wraps under the row, on the text's edge. A card with no route keeps the group in its head
-(`.rd-sheet-head`), centred on the status line. A button with other ways is one split (`.rd-head-split`, the PR
-control's shape): `Fix conflicts │ ▾` holds "Fix in terminal". View PR is a split button `View PR │ ▾`
+(`.rd-sheet-head`), centred on the status line. The head draws no split of its own now (`.rd-head-split` waits for
+run 8); it keeps "Fix in terminal" as its own button only where the row does not offer it in its
+`Fix conflicts │ ▾`. View PR is a split button `View PR │ ▾`
 (`.btn-split.mini.rd-pr-split`): the main half opens the PR, the ▾ (PR scope) holds Watch (Advanced and above), Copy PR
 link and Fix conflicts (while the PR conflicts). A workspace run has one `View PRs ▾` button that lists each member's PR.
 The group page has the same head: Create PR, View PR ▾ or View PRs ▾ on the status line; View PRs ▾ holds each PR, then
@@ -733,6 +735,15 @@ a card (the button audit's `nested-border` rule counts `.rov-card` as a card). T
 controls stay as they are: the 32px button, the split, the switch, the status dot, the Row button and the `--ink`
 focus ring. The old hooks (`.rd-sheet`, `.rd-kv`, `.rd-route`) keep their names; their run-page look is `.rov`-scoped,
 so the group and feature pages do not change.
+The Progress card ends with the row that needs you (`div.rov-need`, `paintRovNeed`; run-needs.mjs `runNeed` picks the
+one case, most urgent first, and the page fills its input): a 16px icon (the status dot for a question, a failure or
+work under way), one line of words (`role="status"`, a quote cut to one line), "+N more" when a case has more, then
+its controls: plain buttons, links with a chevron, a Watch switch and at most one primary (the waiting question's card
+keeps the page's one primary, so the row's Answer is plain). Details opens a list under the row; Ask for changes opens
+the one-line field there. Every banner and notice of the run page is a case of this row: cost and team-cap pauses,
+error pauses, the network wait, the sandbox review, the usage limit, kept work, Away mode's answers, the warnings and
+the files outside the checkout. A row with nothing to say is hidden. It shows at every level; a single action may
+carry `data-min-level`.
 ### Workflow canvas: session tray
 One session (2–4 consecutive agent steps run together) is drawn as a tray behind its member cards, in the
 `.gv-sessions` layer (z 0, before the wire SVG, so wires and the glass cards stay on top). Anatomy: the tray

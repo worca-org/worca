@@ -37,8 +37,6 @@
 .crp :is(.rd-tabs,.hd-tabs){top:0;gap:6px;padding:12px 0 10px;}
 .crp :is(.rd-tab,.hd-tab){gap:7px;}
 .crp .crp-head{display:flex;flex-direction:column;gap:12px;margin:12px 16px 0;}
-.crp .crp-head > :is(.rd-banners,.hd-banners){margin-top:0;}
-.crp .crp-head > :is(.rd-banners,.hd-banners):not(:has(> :not([hidden]))){display:none;}
 .crp .crp-head > .rd-questions{margin:0;padding:14px;border:1px solid var(--amber-line);border-radius:var(--r-card);background:var(--amber-wash-2);}
 .crp .crp-head > .rd-questions .qpanel-head{display:none;}
 .crp .rd-ask-head{font-size:15px;scroll-margin-top:12px;}

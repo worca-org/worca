@@ -106,7 +106,7 @@ import { createLogDrawer } from './log-drawer.mjs';
 import { mountRunsResize } from './runs-resize.mjs';
 import { decorFromState, applyDecor, isGraphManifest, ledgerRows } from './graph/run-decor.mjs';
 import { mountRunGraph } from './graph/run-hosts.mjs';
-import { paintRunScope } from './run-scope-line.mjs';
+import { paintRunScope, scopeDetails } from './run-scope-line.mjs';
 import { nowRows, glanceCopy, nodeLabel, preflightOpen, dotState } from './run-glance.mjs';
 import { foldTabs } from './tab-fold.mjs';
 import { workModeOf, isGitRun, isFolderRun, isNoProjectRun, NO_PROJECT_KEY, projectKind, kindChip, RUN_KIND_CHIP, folderMembersOf } from './run-kind.mjs';
@@ -125,7 +125,9 @@ import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
 import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintStageBlocks, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
 import { paintRunStatus, paintStateLine, stageBarOf, syncActions, pauseResumeOwn, sliceHeadModel } from './run-status-card.mjs';
 import { paintRunLine, lineCache } from './run-line.mjs';
-import { paintRovHeadline, paintRovNums, progressNums, setNumeral } from './run-overview.mjs';
+import { paintRovHeadline, paintRovNums, progressNums, setNumeral, paintRovNeed } from './run-overview.mjs';
+import { runNeed } from './run-needs.mjs';
+import { renderAskChanges } from './chat/ask-changes.mjs';
 import { buildGroupPage, paintGroupPage, runReceipts, groupPrList, showCard } from './group-page.mjs';
 import { overviewLeadOf } from './shape/overview-card.mjs';
 import { createStopLead } from './shape/stop-lead.mjs';
@@ -273,7 +275,7 @@ import {
 import {
   renderSourcePane, collectSourcePane, renderProfileGate, renderProfileBar,
 } from './source-pane.mjs';
-import { renderStatsBody, renderStatsView, renderBudgetReadout, renderCostPauseBanner, statsQuery, groupsToCsv, statsRangeLabel, DEFAULT_FMT } from './stats-view.mjs';
+import { renderStatsBody, renderStatsView, renderBudgetReadout, costPauseWords, statsQuery, groupsToCsv, statsRangeLabel, DEFAULT_FMT } from './stats-view.mjs';
 import { createCostReport } from './cost-report.mjs';
 import { personInitials, describeAccount, paintAccountCorner, paintIdentityCard, renderSpendCard, paintAwayRow, paintAppearanceIcon } from './account-menu.mjs';
 import { usageModel, ringParts, paintUsageRings, paintUsageRow, renderUsageMenu } from './usage-view.mjs';
@@ -4540,7 +4542,6 @@ if (typeof window !== 'undefined') {
     paintExecChip,
     wireExecChip,
     openRunArtifact,
-    paintRunWarnings,
     progressText,
     histCountsLine,
     gateWireCopy,
@@ -23171,7 +23172,8 @@ const COST_OVERRIDE_CONFIRM = {
   confirmLabel: 'Continue without cap',
 };
 
-/** cb-override click: confirm, then resume with the persistent cap override. */
+/** Continue without cap (the row that needs you, case 3, on the live page): confirm, then resume with the persistent cap
+ *  override. */
 async function confirmCostOverride(runId, btn) {
   const ok = await confirmModal({ ...COST_OVERRIDE_CONFIRM });
   if (ok) resumeRunFromCard(runId, btn, { ignoreCostCap: true });
@@ -25766,8 +25768,8 @@ function refreshHistResumeGating() {
   }
 }
 
-// cb-override from the History detail screen: same confirmation as the Running
-// card, then resumePipeline's POST -> upsert -> land-on-the-live-card recipe
+// Continue without cap from the saved run's row that needs you: same confirmation as the live
+// page, then resumePipeline's POST -> upsert -> land-on-the-live-card recipe
 // with the persistent per-pipeline cap override.
 async function histCostOverride(projectDir, id, record, btn) {
   const ok = await confirmModal({ ...COST_OVERRIDE_CONFIRM });
@@ -26267,6 +26269,7 @@ function histRecordFor(parsed) {
 
 // `host: 'panel'` mounts the screen in the Chat run panel instead of the Runs page (Chat P4).
 function openHistDetail(parsed, { instant = false, host: where = 'page' } = {}) {
+  forgetNoRunChats();                                   // run 07 (D4): ask again whether a chat follows a run
   const panel = where === 'panel';
   const host = panel ? crpMountHost() : el.histDetail;
   const shell = el.histShell;
@@ -26457,7 +26460,6 @@ async function loadHistDetailScreen(screen, record, parsed, ship = null) {
     // `logs`: the run saved a log (HD_TABS' Logs tab shows), so a tray header has a log to open; its cards link the same way.
     { run: st, runId: parsed.id, mode: 'monitor', record: rec, logs: Array.isArray(data.artifacts) && data.artifacts.some((a) => a && a.kind === 'live-log') })
     : null, st.steps);
-  if (isGraphManifest(st.stepper)) paintRunWarnings(screen.querySelector('.hd-banners'), decorFromState(st, { live: false, now: 0 }));
 
   paintHdHeaderMeta(screen, rec, data);
   setupHdActions(screen, rec, data);
@@ -27913,7 +27915,6 @@ function hdSyncPr(projectKey, id, row) {
 function paintHdGlance(screen, record, data) {
   const glance = screen && screen.querySelector('.hd-glance');
   if (!glance || !data || !data.state) return;
-  void loadHdAwayAnswers(screen, record && record.id);
   const st = data.state;
   const run = { status: st.status, steps: st.steps, stepper: st.stepper, pendingQuestion: null, active: st.active };
   const meta = histStatusMeta({ status: st.status });
@@ -28166,7 +28167,11 @@ function hdRunEngine(record, data) {
 
 /** The pipeline's run in this tab that stands for the record (hdPipelineRun: its live run, else the newest one that
  *  ended, which a History row still reading `running` or `paused` has not caught up with), else the saved row. */
-const hdModelRun = (record, data) => { const r = hdPipelineRun(record); return r ? rdModelRun(r) : histRun(record, data && data.state); };
+const hdModelRun = (record, data) => {
+  const r = hdPipelineRun(record);
+  // C13 (run 07): the run page's model reads Needs you from a stopped watch too (the PR status cache's).
+  return withPrWatch(r ? rdModelRun(r) : histRun(record, data && data.state), record && record.id ? { id: record.id, projectKey: record.projectKey } : null);
+};
 /** A finished saved run's header word, from the run model the Runs list and hdChip read (Ready to ship, In review,
  *  Merged, Needs you). A PR status never read is the model's own word, never "Ready to ship". */
 function hdDoneWord(record, data) {
@@ -28227,7 +28232,7 @@ function hdShownStatus(tabRun, savedStatus) {
   return { status: ended ? savedStatus : tabRun.status };
 }
 function paintHdLive(screen, record, data) {
-  // Three exits (the busy return, the not-resumable return, the end): the model has the last word after each.
+  // Three exits (the busy return, the not-resumable return, the end): the model, then the row, has the last word after each.
   try {
     const pauseBtn = screen.querySelector('.hd-pause');
     const stopBtn = screen.querySelector('.hd-stop');
@@ -28273,7 +28278,6 @@ function paintHdLive(screen, record, data) {
     const resumable = !archived && (live ? isPaused(live)
       : !over && HD_RESUMABLE.has(savedStatus) && st.resumable !== false);
     resumeBtn.dataset.resumable = resumable ? '1' : '';   // paintHdActions owns the split's and the button's visibility
-    paintHdLimitNotice(screen, record, data, live, resumable);
     // The callback re-reads the CURRENT record and data (refreshHdFromRow replaces histDetailState.record), and a run
     // that is not resumable never asks.
     const ready = resumable ? readyFor(hdPauseOf(live, screen, data, record), () => {
@@ -28305,6 +28309,8 @@ function paintHdLive(screen, record, data) {
       pause.reason === 'usage_limit' ? hdLimitPauseOf(screen, data, record, pause) : null);
   } finally {
     paintHdActions(screen, record, data);
+    // Run 07 (C4): the row reads .hd-resume[data-resumable], set above, and the tab's run: every exit repaints it.
+    repaintRunNeed(screen);
   }
 }
 
@@ -28312,25 +28318,6 @@ function paintHdLive(screen, record, data) {
 function hdLimitPauseOf(screen, data, record, pause) {
   return { pipelineId: record.id, pauseDetail: screen.dataset.pauseDetail || data.state?.pauseDetail || '',
     limitEngine: pause.limitEngine, limitResetAt: pause.limitResetAt };
-}
-
-/** The usage-limit notice under the History detail's status line, for a resumable usage-limit pause only. */
-function paintHdLimitNotice(screen, record, data, live, resumable) {
-  const notice = screen.querySelector('.hd-limit-notice');
-  if (!notice) return;
-  const pause = hdPauseOf(live, screen, data, record);
-  const on = resumable && pause.reason === 'usage_limit';
-  notice.hidden = !on;
-  const copy = notice.querySelector('.rd-ov-copy');
-  if (on) {
-    const p = hdLimitPauseOf(screen, data, record, pause);
-    copy.textContent = rdStateCopy({ status: 'paused', pauseReason: 'usage_limit', pauseDetail: p.pauseDetail, limitEngine: p.limitEngine }, '');
-    paintLimitNotice(copy, notice, p, () => paintHdLive(screen, record, data));
-  } else {
-    delete copy.dataset.limitRepaint;
-    notice.querySelectorAll('.limit-resume, .limit-cancel').forEach((n) => n.remove());
-  }
-  ensureLimitTick();
 }
 
 function paintHdPr(screen, record, data) {
@@ -29201,71 +29188,21 @@ function renderErrorPauseBanner(detail, reason = 'error') {
   return el;
 }
 
+/** The saved page's pause stamps, kept work and card head (the banners it once drew are the row that needs you's
+ *  cases, run 07 C5). Returns { retained, checkout } for setupHdActions and the Archive gate. */
 function paintHdBanners(screen, record, data) {
   const st = data.state;
-  const banners = screen.querySelector('.hd-banners');
 
-  // Pause banners. The LIST row is authoritative, but a deep link has only the
-  // stub until the row lands — so fall back to the DETAIL payload, which now
-  // carries both keys too. Rebuild idempotently instead of once.
+  // The pause cause, stamped on the screen for hdResumeReason, hdPauseOf and hdLimitPauseOf. The LIST row is
+  // authoritative, but a deep link has only the stub until the row lands, so fall back to the DETAIL payload.
   const pauseReason = typeof record.pauseReason === 'string' ? record.pauseReason
     : (typeof st.pauseReason === 'string' ? st.pauseReason : '');
   if (pauseReason) screen.dataset.pauseReason = pauseReason; else delete screen.dataset.pauseReason;
   const pauseDetail = typeof record.pauseDetail === 'string' ? record.pauseDetail
     : (typeof st.pauseDetail === 'string' ? st.pauseDetail : '');
   if (pauseDetail) screen.dataset.pauseDetail = pauseDetail; else delete screen.dataset.pauseDetail;
-  // Keyed on the detail so a corrected cause replaces the banner instead of stacking.
-  const wantErr = (pauseReason === 'error' || pauseReason === 'recoverable') && HD_RESUMABLE.has(String(st.status || '').toLowerCase());
-  const oldErr = banners.querySelector('.pause-error-banner');
-  if (oldErr && (!wantErr || oldErr.dataset.detail !== pauseDetail || oldErr.dataset.reason !== pauseReason)) oldErr.remove();
-  if (wantErr && !banners.querySelector('.pause-error-banner')) {
-    const errBanner = renderErrorPauseBanner(pauseDetail, pauseReason);
-    errBanner.dataset.detail = pauseDetail;
-    banners.prepend(errBanner);
-  }
-  // Rebuild the cost banner ONLY when the reason actually changed. An
-  // unconditional remove+rebuild detaches the `.cb-override` button mid-flight:
-  // that click awaits confirmModal then resumePipeline, and ANY paintHistory()
-  // inside that window (a `pipelines-changed` broadcast, a WS reconnect's
-  // onHello -> loadHistoryView) would replace the node — after which
-  // resumePipeline writes disabled / 'Resuming…' / the D3 title to a DETACHED
-  // button while the user faces a fresh, enabled one. `.hd-resume` is protected by
-  // dataset.resumeState; this path needs NODE STABILITY instead, because its host
-  // is what gets replaced.
-  const oldBanner = banners.querySelector('.cost-banner');
-  const wantCost = pauseReason.startsWith('cost_');
-  if (oldBanner && (!wantCost || oldBanner.dataset.pauseReason !== pauseReason)) oldBanner.remove();
-  if (wantCost && !banners.querySelector('.cost-banner')) {
-    const banner = renderCostPauseBanner(
-      { pauseReason, pauseDetail, pipelineId: record.id, totalCostUsd: st.totalCostUsd },
-      { budget: budgetState.budget || {}, fmt: { usd: fmtUsd, usd4: fmtUsd4, duration: fmtDuration, estTitle } });
-    const settingsBtn = banner.querySelector('.cb-settings');
-    if (settingsBtn) settingsBtn.addEventListener('click', () => { location.hash = 'settings/runs'; });
-    const overrideBtn = banner.querySelector('.cb-override');
-    if (overrideBtn) {
-      overrideBtn.addEventListener('click', () => {
-        const r = hdCurrentRecord(record);   // never the load-time object
-        histCostOverride(r.projectDir || null, r.id, r, overrideBtn); // fire-and-forget
-      });
-    }
-    // Team-cap banner (team-policy design board 9): the same resume recipe, past the team cap.
-    const pastBtn = banner.querySelector('.cb-past-team-cap');
-    if (pastBtn) {
-      pastBtn.addEventListener('click', async () => {
-        const r = hdCurrentRecord(record);
-        const choice = await promptPastTeamCap({ total: pauseReason === 'cost_total_policy' });
-        if (!choice) return;
-        await resumePipeline({ ...(r || {}), id: r.id }, r.projectDir || null, pastBtn, { pastTeamCap: true, policyReason: choice.reason });
-      });
-    }
-    const openPolicy = banner.querySelector('.cb-policy-open');
-    if (openPolicy) openPolicy.addEventListener('click', () => { location.hash = 'team-policy'; });
-    banner.dataset.pauseReason = pauseReason;   // what the conditional rebuild keys on
-    banners.prepend(banner);
-  }
-
-  // Kept work (the end-of-run commit failed); a live checkout is the Actions row. Slice 3 (D13): the card head carries
-  // Discard · Apply to branch and the route its patch and commands (screen._headKept). A PROVISIONAL retention (deep
+  // Kept work (the end-of-run commit failed); a live checkout is the Actions row. Run 07: the row that needs you carries
+  // Discard · Apply to branch (case 2) and the route its patch and commands (screen._headKept). A PROVISIONAL retention (deep
   // link, cache-warm row) offers no action: Apply and Discard must act on the authoritative row, which arrives one
   // fetch later and re-runs this painter. Handlers read the record at click time (hdCurrentRecord): refreshHdFromRow
   // REPLACES histDetailState.record.
@@ -31990,14 +31927,7 @@ function buildHdOverview(sec, record, data) {
     }
     below.appendChild(box);
   }
-  // spec §8: the one-line quiescence note, under the stat grid, v2 runs only.
-  if (isGraphManifest(st.stepper) && decorFromState(st, { live: false, now: 0 }).quiescent) {
-    const note = document.createElement('div');
-    note.className = 'hd-ov-note run-warn';
-    note.setAttribute('role', 'status');
-    note.textContent = 'finished at quiescence — End not reached';
-    wrap.appendChild(note);
-  }
+  // spec §8's quiescence line is one of the run's warnings: the row that needs you says it (run page restyle run 07).
 }
 
 /** Shaper small runs D2 (D12, D16): the saved Overview's run facts and its one Agents place. With the flag on, a Care run
@@ -33334,13 +33264,17 @@ function ensureLimitTick() {
   }
 }
 
-/** Repaint the open run page's Overview banner and the open History detail (a ticket arrived or left, or a minute boundary passed). */
+/** Repaint the usage-limit notices (a ticket arrived or left, or a minute boundary passed): the row that needs you on the
+ *  open run screen when it holds the notice, and the Resume menu's Resume at item, which shows whether or not a row
+ *  does; the open History detail through paintHdLive (its menu item, then its row). */
 function repaintLimitNotices() {
   // The open run screen, on the Runs page or in the Chat run panel.
   const screen = runDetailState.screen?.isConnected ? runDetailState.screen : document.querySelector('#run-detail');
-  const host = screen && screen.querySelector('.rd-ov-state');
-  const r = host && runs.get(runDetailState.runId);
-  if (r) { rdOvStateBanner(host, r); paintRdLimitItem(screen, r); }
+  const r = screen && runs.get(runDetailState.runId);
+  if (r) {
+    if (screen.querySelector('.rov-need[data-need="usage-limit"]')) repaintRunNeed(screen);
+    paintRdLimitItem(screen, r);
+  }
   if (histDetailState?.data && histDetailState.screen?.isConnected) paintHdLive(histDetailState.screen, histDetailState.record, histDetailState.data);
 }
 
@@ -33423,65 +33357,6 @@ function rdStateCopy(r, stepName) {
   return '';
 }
 
-function rdOvStateBanner(host, r) {
-  const restoreLimitFocus = limitFocusKeeper(host);
-  host.innerHTML = '';
-  const { n, m, name } = runStepLabel(r);
-  const chip = document.createElement('span');
-  chip.className = `rd-ov-chip st-${runStatusMeta(r).family}`;
-  chip.textContent = name || `step ${n}/${m}`;
-  const copy = document.createElement('span');
-  copy.className = 'rd-ov-copy';
-  copy.textContent = rdStateCopy(r, name);
-  host.append(chip);
-  if (copy.textContent) host.append(copy);
-  // A usage limit the engine hit: each other engine has its own allowance, so offer them here, at
-  // every interface level (the Resume menu's caret is Advanced only).
-  const pause = { reason: r.pauseReason, limitEngine: r.limitEngine };
-  const offers = isPaused(r) && r.pipelineId ? usageLimitSwitches(pause, readyFor(pause, () => {
-    const cur = runs.get(r.runId);
-    if (cur && host.isConnected) rdOvStateBanner(host, cur);
-  })) : [];
-  for (const other of offers) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'btn btn-sm rd-ov-switch';
-    btn.dataset.engine = other;
-    btn.textContent = `Resume on ${engineLabel(other)}`;
-    btn.title = engineSwitchNote(other, { mixed: Array.isArray(r.runEngines) });
-    btn.addEventListener('click', () => {
-      // The toggle carries the busy state (the banner repaints on every frame).
-      const pauseBtn = rdOpenPauseBtn();
-      if (pauseBtn && pauseBtn.disabled) return;
-      resumeRunOnEngine(r.runId, pauseBtn || btn, other, { offer: true });
-    });
-    host.append(btn);
-  }
-  // Any usage limit, the sign-in's or a provider's: another model on another connection has its own allowance.
-  if (isPaused(r) && r.pipelineId && r.pauseReason === 'usage_limit') {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'btn btn-sm rd-ov-model';
-    btn.textContent = 'Switch model…';
-    btn.title = 'Every remaining step runs on the model you pick';
-    btn.addEventListener('click', async () => {
-      const pauseBtn = rdOpenPauseBtn();
-      if (pauseBtn && pauseBtn.disabled) return;
-      const model = await pickResumeModel(r.runEngine || 'claude', pause);
-      if (model) resumeRunFromCard(r.runId, pauseBtn || btn, { model });
-    });
-    host.append(btn);
-  }
-  if (isPaused(r) && r.pipelineId && r.pauseReason === 'usage_limit') {
-    paintLimitNotice(copy, host, r, () => {
-      const cur = runs.get(r.runId);
-      if (cur && host.isConnected) rdOvStateBanner(host, cur);
-    });
-  }
-  restoreLimitFocus();
-  ensureLimitTick();
-}
-
 function buildRdTask(sec, ctx) {
   const r = ctx.run;
   // A workspace run carries NO projectDir (the New form sends workspaceId instead): name it by its member list
@@ -33530,8 +33405,6 @@ function paintRdChecklists(host, run) {
 function buildRdOverview(sec, ctx) {
   const wrap = document.createElement('div');
   wrap.className = 'hd-ov';
-  const banner = document.createElement('div');
-  banner.className = 'rd-ov-state';
   // The Task card is built ONCE and never re-rendered: the prompt cannot change
   // mid-run, and rebuilding it would slam the "Show more" expander shut under the
   // user on every arriving `state` frame. Time and cost are the Progress card's numerals; the Actions tab has the controls.
@@ -33547,7 +33420,7 @@ function buildRdOverview(sec, ctx) {
   agents.hidden = true;
   const below = document.createElement('div');
   below.className = 'hd-ov hd-ov-below';
-  wrap.append(banner, agents);
+  wrap.append(agents);
   below.append(checklists, skills);
   adoptRunCard(sec, wrap, below);
   // Shaper small runs D2 (D16): the run's facts host is made only once a /slice answer carries `owns` (a marked feature,
@@ -33584,7 +33457,6 @@ function buildRdOverview(sec, ctx) {
   };
   const paint = (c) => {
     last = c;
-    rdOvStateBanner(banner, c.run);
     const info = flagOn('shaperSmallRuns') && c.run.pipelineId ? sliceInfoFor(c.run.pipelineId, repaint) : null;
     if (info && 'owns' in info) { mountRunFacts(ensureFactsHost(), info); mountRunStopHome(stopHome, runStopHomeModel(info, { plain: stopLead.plain() })); }
     else if (facts && info) { mountRunFacts(facts, null); mountRunStopHome(stopHome, null); }
@@ -33990,6 +33862,7 @@ document.addEventListener('keydown', (e) => {
   if (askPanel?.ownsKey(e)) return;
   if (e.target?.closest?.('.term-pane')) return;                     // Escape typed in the terminal (vim, less) is the shell's
   if (e.target?.closest?.('#ask-side')) return;                      // Ask worca beside the page: an Escape typed in the side column is the chat's
+  if (e.target?.closest?.('.ask-changes')) return;                   // the row's Ask for changes field: its Escape is the field's
   // Any pop-up on screen owns Escape — modal-guard.mjs hands it to the one on top — and the detail screen
   // stays. Capture phase, so this reads the state BEFORE the guard closes that pop-up.
   if (dialogOpen(document)) return;
@@ -34015,6 +33888,7 @@ document.addEventListener('keydown', (e) => {
   if (askPanel?.ownsKey(e)) return;
   if (e.target?.closest?.('.term-pane')) return;                     // Escape typed in the terminal (vim, less) is the shell's
   if (e.target?.closest?.('#ask-side')) return;                      // Ask worca beside the page: an Escape typed in the side column is the chat's
+  if (e.target?.closest?.('.ask-changes')) return;                   // the row's Ask for changes field: its Escape is the field's
   if (dialogOpen(document)) return;                                    // a pop-up owns Escape (modal-guard.mjs)
   if (currentView() !== 'running') return;
   if (!el.runShell || !el.runShell.classList.contains('detail-open')) return;
@@ -34521,28 +34395,6 @@ function runDecorFor(r, mode = 'monitor') {
   let bag = cache.views.get(mode);
   if (!bag) { bag = { ...cache.decor, run: r, runId: r.runId, mode }; cache.views.set(mode, bag); }
   return bag;
-}
-
-/** The run's warnings (decor.warnings: a dropped model pick, the scheduler's lines, the quiescence line of spec §8) as
- *  amber banners in .rd-banners / .hd-banners: one `.run-warn` per distinct text, in order. Idempotent; an empty list
- *  leaves none. Under them, E9's ONE quiet scope line (decor.scope: run-scope-line.mjs), never a banner per spawn. */
-function paintRunWarnings(host, decor) {
-  if (!host) return;
-  const texts = [...new Set((decor && Array.isArray(decor.warnings) ? decor.warnings : []).filter(Boolean))];
-  const els = [...host.querySelectorAll(':scope > .run-warn')];
-  texts.forEach((text, i) => {
-    let el = els[i];
-    if (!el) {
-      el = document.createElement('div');
-      el.className = 'run-warn';
-      el.setAttribute('role', 'status');
-      host.insertBefore(el, host.querySelector(':scope > .run-scope'));
-    }
-    el.textContent = text;
-    el.hidden = false;
-  });
-  for (const el of els.slice(texts.length)) el.remove();
-  paintRunScope(host, decor ? decor.scope : null, { doc: document });
 }
 
 /** The P5 line ("Build · task 2 of 4"); supersedes the D15 "3/6 done" counter (spec 2026-10-14 P12). '' on a v1 run. */
@@ -38630,6 +38482,7 @@ function setRdMode(screen, mode, tab = '', { focus = true } = {}) {
 
 // `host: 'panel'` mounts the screen in the Chat run panel instead of the Runs page (Chat P4).
 function openRunDetail(runId, { instant = false, host: where = 'page' } = {}) {
+  forgetNoRunChats();                                   // run 07 (D4): ask again whether a chat follows a run
   const panel = where === 'panel';
   const host = panel ? crpMountHost() : el.runDetail;
   const shell = el.runShell;
@@ -38930,7 +38783,6 @@ function paintRunDetail(r) {
   ensureRdTabs(screen, r);   // builds the pill row + lazy panels exactly once
   paintRdHeader(screen, r);
   paintRdBanners(screen, r);
-  if (isGraphRun(r)) paintRunWarnings(screen.querySelector('.rd-banners'), runDecorFor(r, 'monitor'));
   paintRdGraph(screen, r);
   paintRdQuestions(screen, r);
   paintShaperWait(screen, r);
@@ -38951,40 +38803,9 @@ async function loadNightDecisions(r) {
   } catch { /* the list stays live-only */ }
 }
 
+/** Away mode's answers are the row's case 15 (run 07): a stored list that landed repaints the row. */
 function paintNightDecisions(screen, r) {
-  paintAwayNote(screen.querySelector('.rd-away-note'), r.nightDecisions, () => rdGoDetails('qa'));
-}
-
-/** The History run page's Away note: the stored answers, read once per run. Q&A lists each one with its reason. */
-async function loadHdAwayAnswers(screen, pipelineId) {
-  const note = screen && screen.querySelector('.rd-away-note');
-  if (!note || !pipelineId || note.dataset.for === pipelineId) return;
-  note.dataset.for = pipelineId;
-  note.hidden = true;
-  try {
-    const res = await fetch(`/api/night-decisions?pipelineId=${encodeURIComponent(pipelineId)}`);
-    const data = res.ok ? await safeJson(res) : null;
-    if (note.dataset.for !== pipelineId) return;                 // another run was opened meanwhile
-    paintAwayNote(note, data && Array.isArray(data.decisions) ? data.decisions : [], () => {
-      const tabs = detailTabsOf(screen);
-      if (!tabs || !tabs.cells.has('clarify')) return;
-      tabs.activate('clarify');
-      try { window.history.replaceState(null, '', `#${hdScreenHash('details', 'clarify')}`); } catch { /* sandboxed */ }
-    });
-  } catch { /* the note stays hidden */ }
-}
-
-/** The note at the top of the run card (run page and History run page): how many answers Away mode gave, how many to
- *  check, and a hop to the Q&A tab, where each answer shows with its reason. Hidden when Away mode gave no answer. */
-function paintAwayNote(note, decisions, toQa) {
-  if (!note) return;
-  const line = awayAnswersSummary(awayAnswerCounts(Array.isArray(decisions) ? decisions : []));
-  note.hidden = !line;
-  if (!line) return;
-  note.classList.toggle('has-checks', awayAnswerCounts(decisions).checks > 0);
-  const text = note.querySelector('.rd-away-note-text');
-  if (text.textContent !== `Away mode: ${line}.`) text.textContent = `Away mode: ${line}.`;
-  note.querySelector('.rd-away-jump').onclick = toQa;
+  repaintRunNeed(screen);
 }
 
 /** "Answered for you" into `sec` (run page and History run page): one group per ask, captioned with
@@ -39135,22 +38956,19 @@ function crpMountHost() { const els = crpEls(); return els ? els.host : null; }
 function crpBuiltHost() { return (crp.aside && crp.aside.querySelector('.crp-host')) || document.querySelector('[data-chat-panel] .crp-host'); }
 
 // The panel presentation of a run screen: Details only (no glance), with the panel's own Open full page
-// and Close at the end of its bar. The parts of the card the panel needs on every tab move under the Details
-// header — the banners (a cost or error pause with its override, retained work, a stalled graph) and, live, the
-// waiting question, answerable from every tab; Time and Cost stay the Overview's Progress numerals, as on the page
-// (run 06, D7). Their painters find them through the screen (paintRdBanners / paintHdBanners, paintRdQuestions).
-// CSS dresses the rest (style.css "Chat P4: run panel").
+// and Close at the end of its bar. Panel and page are one layout (run page restyle run 07, D7): only the live screen's
+// waiting question moves under the Details header, answerable from every tab (paintRdQuestions finds it through the
+// screen); the saved screen gets no panel head. The cost, error and network notices are the Overview's row that needs
+// you and Time and Cost its Progress numerals, as on the page. CSS dresses the rest (style.css "Chat P4: run panel").
 function presentRunScreenInPanel(screen) {
   screen.dataset.presentation = 'panel';
   const live = screen.classList.contains('rd');
-  const header = screen.querySelector(live ? '.rd-header' : '.hd-header');
-  if (header) {
+  const header = live ? screen.querySelector('.rd-header') : null;
+  const ask = live ? screen.querySelector('.rd-questions') : null;
+  if (header && ask) {
     const head = document.createElement('div');
     head.className = 'crp-head';
-    const banners = screen.querySelector(live ? '.rd-banners' : '.hd-banners');
-    if (banners) head.appendChild(banners);
-    const ask = live ? screen.querySelector('.rd-questions') : null;
-    if (ask) head.appendChild(ask);
+    head.appendChild(ask);
     header.after(head);
   }
   const end = screen.querySelector('.rd-bar-end');
@@ -39523,9 +39341,10 @@ document.addEventListener('keydown', (e) => {
   if (!els || (t && t !== document.body && t !== document.documentElement && !els.aside.contains(t))) return;
   if (document.querySelector('.viewer-modal:not(.hidden), dialog[open], .guide-layer')) return;
   // A field keeps its draft. Escape typed in an answer, a comment, a log search or a select — or on any control of a
-  // waiting question or a comment composer, whose draft lives beside it — never closes the panel (closing empties
-  // the screen and loses the text). The Workflow tab's step log drawer owns its Escape too (it closes itself).
-  if (t && typeof t.closest === 'function' && (t.closest('.hd-cmt-composer, .qpanel, .wf-log-drawer')
+  // waiting question, a comment composer or the row's Ask for changes field, whose draft lives beside it — never closes
+  // the panel (closing empties the screen and loses the text). The Workflow tab's step log drawer owns its Escape too
+  // (it closes itself).
+  if (t && typeof t.closest === 'function' && (t.closest('.hd-cmt-composer, .qpanel, .wf-log-drawer, .ask-changes')
     || t.matches('input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable="true"]'))) return;
   // An open Resume split menu: its own Escape closes it when focus is inside it; from anywhere else in the panel,
   // close it here (and only it).
@@ -39746,10 +39565,22 @@ function rdModelRun(r) {
       ...(prUnknown ? { prUnknown } : {}) } : base;
 }
 const rdModel = (r) => runModel(rdModelRun(r), { memo: memoFor(r.pipelineId || r.runId) });
+/** Run page restyle run 07 (C13): the run PAGE's model. History rows never carry `watch`, so the page reads Needs you
+ *  from a stopped watch through the PR status cache, keyed on the History record's scope (as headFactsOf builds it,
+ *  never the live run's own projectKey). Page only: rdModelRun, rdModel and histRun feed the Runs list and stay. */
+function withPrWatch(run, scope) {
+  if (!run || run.watch || !scope || !scope.id) return run;
+  const hit = prStatusCache.get(prStatusKey(scope));
+  return hit && hit.watch ? { ...run, watch: hit.watch } : run;
+}
+function rdPageModel(r) {
+  const rec = r && r.pipelineId && isTerminalStatus(r.status) ? rdHistoryRecord(r) : null;
+  return runModel(withPrWatch(rdModelRun(r), rec ? { id: rec.id, projectKey: rec.projectKey } : null), { memo: memoFor(r.pipelineId || r.runId) });
+}
 /** `r` is the live run from `runs` (never paintRdGlance's rdGlanceRun display copy), so the memo and the PR lookup
  *  key on the real run. Returns the model, which paintRdGlance's is-link toggle reads. */
 function paintRdStatus(screen, r) {
-  const m = rdModel(r);
+  const m = rdPageModel(r);
   const block = screen.querySelector('.rd-sheet .run-status');
   // Where its agents run, painted first: the card head (paintRunHead) reads whether this frame's exec line shows (R2).
   paintRunExecLine(block, runExecEnvSeg(r, { box: worcaBox(), label: execEnvLabel, titleWithArticle: execEnvTitleWithArticle }));
@@ -39809,7 +39640,7 @@ function leaveLiveRun(screen) {
   if (screen.dataset.presentation === 'panel') closeChatRunPanelRoute({ restoreFocus: true });
   else goRunsList();
 }
-function paintRdActions(screen, r, m = rdModel(r)) {
+function paintRdActions(screen, r, m = rdPageModel(r)) {
   const bar = screen.querySelector('.rd-bar-end');
   const slot = bar && bar.querySelector('.rd-actions');
   if (!slot) return;
@@ -39872,7 +39703,8 @@ function repaintOpenRunGroupLine() {
     const home = groupHomeOf(hd.record.id || '');
     paintGroupLine(hd.screen.querySelector('.hd-glance .rd-kv .rd-group-line'), hd.record.id || '', hd.record.title || '', home);
     paintRunPlace(hd.screen, home);
-    if (hd.data) paintHdHead(hd.screen, hdCurrentRecord(hd.record), hd.data);   // s2: the route reads the group
+    // s2: the route reads the group; run 07: the row that needs you reads the level (a base conflict's Fix is Advanced).
+    if (hd.data) paintHdHead(hd.screen, hdCurrentRecord(hd.record), hd.data);
   }
 }
 
@@ -40439,6 +40271,8 @@ function paintRunHead(screen, f, h) {
   // An exec line that kept its row (R2) still has something to say.
   if (home) home.classList.toggle('is-bare', !f.workspace && !!acts && acts.parentNode !== home && !block?.querySelector(':scope > :not([hidden])')
     && !home.classList.contains('has-exec'));
+  // Run 07 (C4): the Progress card's last row, the one thing the run needs from the person.
+  paintRunNeed(screen, f, h);
   return head;
 }
 
@@ -40469,12 +40303,16 @@ function paintHdHead(screen, record, data) {
     published: screen._headPublish || null, baseLine: baseLineOf(record, data),
   });
   const now = () => [hdCurrentRecord(record), (histDetailState && histDetailState.screen === screen && histDetailState.data) || data];
-  paintRunHead(glance, f, headHandlers(glance, () => hdCurrentRecord(record), { kept, ctaCls: 'hd-g-pr', folderTotal: f.folder ? f.folder.total : 0,
+  const h = headHandlers(glance, () => hdCurrentRecord(record), { kept, ctaCls: 'hd-g-pr', folderTotal: f.folder ? f.folder.total : 0,
     onCreate: () => { const b = screen.querySelector('.hd-pr'); if (b) b.click(); }, onActions: () => hdGoDetails('actions'),
     branch: {
       publish: () => { const [r, d] = now(); const ms = screen._headPublishMembers || []; if (ms.length) openPublishModal(screen, r, d, ms.filter((x) => x.state !== 'diverged')); },
       base: (action, b) => { const [r, d] = now(); const m = hdBaseMembers(r, d)[0]; if (m) hdBaseAction(screen, r, d, m, action, b); },
-    } }));
+    } });
+  // Run 07 (C3/C4): the row's facts and actions read the saved screen (.hd), never the glance.
+  h.needFacts = (ff) => rovNeedFacts(screen, ff, { record, data });
+  h.needHandlers = (ff) => rovNeedHandlers(screen, ff, h);
+  paintRunHead(glance, f, h);
 }
 
 /** Issue 1692: the run's stored base check as the route shows it (run-head.mjs baseLines), or null: a workspace keeps
@@ -40538,8 +40376,8 @@ function headHandlers(screen, cur, { onCreate, kept, ctaCls = '', folderTotal = 
       const build = () => base.map((p) => {
         const s = p.open ? prStatusCache.get(prStatusKey(scopeOf(p.key))) || null : null;
         const watch = s && s.watch ? s.watch : null;
-        // Single PR: exactly the head's rule (showsFixConflicts, R-ux-4). A workspace head has no per-member Fix
-        // conflicts, so a member offers it when its own PR conflicts and no watch is fixing it.
+        // Single PR: showsFixConflicts (R-ux-4; the row that needs you has its own case 11 rule). A workspace head has no
+        // per-member Fix conflicts, so a member offers it when its own PR conflicts and no watch is fixing it.
         const conflicts = p.single ? showsFixConflicts(facts.m, watch) : !!s && s.mergeable === 'CONFLICTING' && canResolvePr(watch);
         return { ...p, watch, conflicts, watchFailed: failed.has(p.key) || !!(s && s.failed) };
       });
@@ -40567,8 +40405,8 @@ function headHandlers(screen, cur, { onCreate, kept, ctaCls = '', folderTotal = 
           if (back) back.focus();
         }
       };
-      // paintRunHead calls this on every head paint: Fix conflicts in the menu follows the head's (R-ux-4), e.g. after
-      // the Watch switch turns a watch on. A Watch error the switch shows is never wiped.
+      // paintRunHead calls this on every head paint: Fix conflicts in the menu follows the PR's status (R-ux-4), e.g.
+      // after the Watch switch turns a watch on. A Watch error the switch shows is never wiped.
       const slot = anchor.closest('.rd-pr-slot');
       if (slot) slot._prMenuOpen = (nf) => { facts = nf; rebuild('.sw-item[title]'); };
       const cold = shown.filter((p) => p.open && !p.watch);
@@ -40629,6 +40467,397 @@ async function resolvePrFlow(btn, scope, feed) {
   if (btn && btn.isConnected) btn.disabled = false;
   if (feed && feed.dataset.key === k) renderPrHost(feed, scope, next);
 }
+
+// ── Run page restyle run 07 (plan 2, C3/C4): the row that needs you ───────────────────────────────────────────────────
+// The Progress card's last row says the one thing the run needs from the person (run-needs.mjs runNeed, most urgent
+// first), painted by run-overview.mjs paintRovNeed. The page fills the arbiter's input (rovNeedFacts) and runs each
+// action (rovNeedHandlers); paintRunHead ends with the row's paint. `screen` is always the run screen (.rd / .hd), never
+// its glance: the kept work, the pause stamps and .hd-resume live outside the glance.
+
+const NEED_PARKED = new Set(['paused', 'pausing', 'interrupted']);
+/** A stepper node's label, '' when the stepper does not hold that node (never the raw id). */
+function stepperNodeLabel(stepper, id) {
+  const nodes = stepper && stepper.graph && Array.isArray(stepper.graph.nodes) ? stepper.graph.nodes : [];
+  return id && nodes.some((n) => n && n.id === id) ? nodeLabel(stepper, id) : '';
+}
+/** Who stopped a run (a person's stop only), '' otherwise. */
+const needStopBy = (a) => (a && a.kind === 'stop' ? personLabel(a.by) : '');
+/** C3 `end`: the failed step (its stepper label), who stopped the run, and when it finished as 24-hour HH:MM: the
+ *  finish this tab saw, else the latest ledger row's end. */
+function needEnd(run, { by = '', finishedAtMs = null } = {}) {
+  const rows = Array.isArray(run && run.steps) ? run.steps : [];
+  const failed = ledgerRows(run || {}).filter((x) => x && x.status === 'error').pop();
+  const step = failed && failed.nodeId ? stepperNodeLabel(run.stepper, failed.nodeId) : '';
+  let ms = Number(finishedAtMs) || 0;
+  if (!ms) {
+    for (const x of rows) {
+      const t = x && x.endedAt ? new Date(x.endedAt).getTime() : NaN;
+      if (Number.isFinite(t) && t > ms) ms = t;
+    }
+  }
+  return { step, by, at: ms ? startedLabel(new Date(ms).toISOString()).slice(0, 5) : '' };
+}
+/** C3 `pause` of a parked run: its reason, the parked line (never the question's "until the questions above are
+ *  answered") and, on a cost pause, the cost words (no clock in them, so the need stays the same between frames, I2).
+ *  `src` holds pauseReason, pauseDetail, limitEngine, modelConfirm, lastAction, pipelineId and totalCostUsd. */
+function needPause(src, status, stepper) {
+  const reason = String(src.pauseReason || '');
+  const mc = src.modelConfirm;
+  const step = mc && mc.nodeId ? stepperNodeLabel(stepper, mc.nodeId) : '';
+  const line = status === 'interrupted' && !reason ? 'Interrupted mid-step. Resume continues from here.'
+    : rdStateCopy({ ...src, status, pendingQuestion: null }, step);
+  const words = reason.startsWith('cost_')
+    ? costPauseWords({ pauseReason: reason, pauseDetail: src.pauseDetail, pipelineId: src.pipelineId, totalCostUsd: src.totalCostUsd },
+      { budget: budgetState.budget || {}, fmt: { usd: fmtUsd, usd4: fmtUsd4, duration: fmtDuration, estTitle } })
+    : null;
+  return { reason, detail: String(src.pauseDetail || ''), line, ...(words ? { words } : {}) };
+}
+/** C3 `ask`: the waiting question as the row sums it up; `answerable` is the bar's rule (paintRdActions). */
+function needAsk(r, pq) {
+  const qs = Array.isArray(pq.questions) ? pq.questions : [];
+  return { kind: askKindOf(pq), quote: qs[0] && typeof qs[0].question === 'string' ? qs[0].question : '', heading: askHeading(r, pq),
+    who: pq.nodeId ? nodeLabel(r.stepper, pq.nodeId) : '', questions: qs.length, issues: Array.isArray(pq.issues) ? pq.issues.length : 0,
+    answerable: !(pq.kind === 'prototype' || pq.stop) };
+}
+/** C3 `kept`: the head's kept work (screen._headKept) as the row reads it. */
+const needKept = (k) => (k ? { provisional: !!k.provisional,
+  patch: k.recovery && k.recovery.href ? { href: k.recovery.href, download: k.recovery.download || '' } : null } : null);
+/** C3 `pr`: the run's own pull request (never a workspace's), with the model's conflicts / failing reason. */
+function needPr(f) {
+  if (f.workspace || !f.gitChrome || !f.pr || !f.pr.url) return null;
+  const id = f.m && f.m.pr ? f.m.pr.id : '';
+  return { ref: prRef(f.pr), url: f.pr.url, base: f.base || '', open: String(f.pr.state || '').toUpperCase() === 'OPEN',
+    problem: id === 'conflicts' || id === 'failing' ? id : '' };
+}
+/** C3 `watch`: the PR status's watch. While a pr-watch-changed frame has the PR read again, refreshRdPrStatus keeps the
+ *  last answer (marked stale), so the row keeps its PR cases, as the head and the page model keep theirs. */
+const needWatch = (f) => (f.prStatus && f.prStatus.watch) || null;
+/** The decor's warnings once each, in order (the old banners' rule). */
+const needWarnings = (decor) => [...new Set((decor && Array.isArray(decor.warnings) ? decor.warnings : []).filter(Boolean).map(String))];
+/** The saved state's decor bag, once per loaded state. */
+const savedNeedDecor = new WeakMap();
+function savedDecorOf(st) {
+  if (!st || typeof st !== 'object' || !isGraphManifest(st.stepper)) return null;
+  if (!savedNeedDecor.has(st)) savedNeedDecor.set(st, decorFromState(st, { live: false, now: 0 }));
+  return savedNeedDecor.get(st);
+}
+
+/**
+ * C3: the arbiter's input for the run on `screen`, from the head's facts `f` (headFactsOf). `extra`: `{ run }` on the
+ * live screen (the run read fresh), `{ record, data }` on the saved one. Plain data; every field may be missing.
+ */
+function rovNeedFacts(screen, f, extra = {}) {
+  const pid = f.pipelineId || '';
+  const watch = needWatch(f);
+  const repaint = () => { if (screen.isConnected) repaintRunNeed(screen); };
+  const common = {
+    state: f.m && f.m.state, round: !!(f.m && f.m.round), kept: needKept(screen._headKept), pr: needPr(f), watch,
+    chat: watch && watch.status === 'needs-person' ? runChatFor(pid, repaint) : undefined, level: f.level,
+  };
+  if (extra.run) {
+    const r = extra.run;
+    const g = f.run || r;                                   // S15: an ended run's glance copy (rdGlanceRun)
+    const status = String(r.status || '');
+    const decor = isGraphRun(g) ? runDecorFor(g, 'monitor') : null;
+    const files = Array.isArray(r.execEnvReview) ? r.execEnvReview.filter((x) => x && typeof x.path === 'string') : [];
+    const nw = r.networkWait && typeof r.networkWait === 'object' ? r.networkWait : null;
+    return { ...common, status,
+      ask: r.pendingQuestion ? needAsk(r, r.pendingQuestion) : null,
+      pause: NEED_PARKED.has(status) ? needPause(r, status, r.stepper) : null,
+      end: RD_TERMINAL.includes(status) ? needEnd(g, { by: needStopBy(r.lastAction), finishedAtMs: r.finishedAtMs }) : null,
+      base: null,
+      review: files.length ? { sandbox: execEnvTitle(r.execEnv), files } : null,
+      // As the old banner: the retry's end as local HH:MM (runNeeds prints it as given).
+      network: nw ? { host: String(nw.host || ''), until: new Date(nw.until).toTimeString().slice(0, 5) } : null,
+      away: awayAnswerCounts(Array.isArray(r.nightDecisions) ? r.nightDecisions : []),
+      warnings: needWarnings(decor), scope: decor ? decor.scope : null, logsLevel: 'advanced' };
+  }
+  const rec = hdCurrentRecord(extra.record) || {};
+  const data = (histDetailState && histDetailState.screen === screen && histDetailState.data) || extra.data || {};
+  const st = data.state || {};
+  const t = hdLiveRun(rec);                                 // the tab's live run, or null
+  const seen = hdPipelineRun(rec);                          // the tab's run, live or one that ended here
+  const status = String(hdShownStatus(seen, String(rec.status || st.status || '').toLowerCase()).status || '').toLowerCase();
+  let pause = null;
+  if (NEED_PARKED.has(status)) {
+    const why = hdResumeReason(screen, t);
+    const p = hdPauseOf(t, screen, data, rec);
+    pause = needPause({ pauseReason: why.reason, pauseDetail: why.detail, limitEngine: p.limitEngine, modelConfirm: p.modelConfirm,
+      lastAction: t ? t.lastAction : null, pipelineId: rec.id, totalCostUsd: st.totalCostUsd ?? rec.totalCostUsd }, status, (t && t.stepper) || st.stepper);
+  }
+  const files = Array.isArray(st.execEnvReview) ? st.execEnvReview.filter((x) => x && typeof x.path === 'string') : [];
+  const decor = savedDecorOf(st);
+  return { ...common, status,
+    ask: t && t.pendingQuestion ? needAsk(t, t.pendingQuestion) : null,
+    pause,
+    end: RD_TERMINAL.includes(status) ? needEnd(st, { by: needStopBy(seen && seen.lastAction), finishedAtMs: seen && seen.finishedAtMs }) : null,
+    base: f.baseLine ? { canResolve: !!f.baseLine.canResolve, prOpen: !!f.baseLine.prOpen, name: f.base || '' } : null,
+    review: files.length ? { sandbox: execEnvTitle(st.execEnv), files } : null,
+    network: null,
+    away: awayAnswerCounts(Array.isArray(data.awayAnswers) ? data.awayAnswers : []),
+    warnings: needWarnings(decor), scope: decor ? decor.scope : null, logsLevel: 'expert' };
+}
+
+/** C4 (D23): the arbiter's need for this screen, adjusted for what its input cannot say. It never adds a case or
+ *  reorders them. Live: continuing past a cap needs a paused run (resumeRunFromCard ignores any other). Saved: Open
+ *  logs only where the Logs tab exists (a `live-log` artifact). */
+function rovNeedFor(screen, f, h) {
+  const need = runNeed(h.needFacts(f));
+  if (!need) return null;
+  if (screen.classList.contains('hd')) {
+    const data = (histDetailState && histDetailState.screen === screen && histDetailState.data) || null;
+    const logs = !!data && Array.isArray(data.artifacts) && data.artifacts.some((a) => a && a.kind === 'live-log');
+    return logs ? need : { ...need, actions: need.actions.filter((a) => a.id !== 'open-logs') };
+  }
+  const r = runDetailState.screen === screen ? runs.get(runDetailState.runId) : null;
+  if (r && isPaused(r)) return need;
+  return { ...need, actions: need.actions.map((a) => (a.id === 'cost-override' || a.id === 'past-team-cap'
+    ? { ...a, disabled: true, title: 'Possible once the run has paused' } : a)) };
+}
+
+/** C4: paint the row into the Progress card under `root` (the screen paintRunHead got), from the head's facts. */
+function paintRunNeed(root, f, h) {
+  const host = root && root.querySelector('.rov-lead > .rov-need');
+  if (!host || !h || typeof h.needFacts !== 'function') return;
+  const screen = host.closest('.rd, .hd');
+  if (!screen) return;
+  const need = rovNeedFor(screen, f, h);
+  host._rov = { f, h, need };
+  paintRovNeed(host, need, h.needHandlers(f));
+  rovNeedAfter(host, need, h);
+}
+/** C4: repaint only the row, from the head's last facts and handlers (the facts read the run, the tab's run and the
+ *  screen fresh). Nothing before the first head paint. */
+function repaintRunNeed(screen) {
+  const host = screen && screen.querySelector('.rov-lead > .rov-need');
+  const s = host && host._rov;
+  if (!s) return;
+  paintRunNeed(host.closest('.rov-lead').parentNode, s.f, s.h);
+}
+/** After each row paint: Fix conflicts keeps the run icon (D21, #1706); a row that no longer holds the usage-limit
+ *  notice stops the minute tick; View fix run's click goes through the head's onFixRun (one listener per host). */
+function rovNeedAfter(host, need, h) {
+  for (const el of host.querySelectorAll('.rov-need-acts [data-act]')) {
+    if ((el.dataset.act === 'fix-conflicts' || el.dataset.act === 'base-pipeline') && !el.querySelector(':scope > .run-ic')) el.prepend(runIcon(document));
+  }
+  if (!(need && need.custom === 'limit')) {
+    const text = host.querySelector('.rov-need-text');
+    if (text) delete text.dataset.limitRepaint;
+    const acts = host.querySelector('.rov-need-acts');
+    if (acts) acts._limitSig = null;
+    ensureLimitTick();
+  }
+  if (!host._rovFixRun) {
+    host._rovFixRun = true;
+    host.addEventListener('click', (e) => {
+      const a = e.target && e.target.closest ? e.target.closest('a[data-act="fix-run"]') : null;
+      const s = host._rov;
+      if (!a || !host.contains(a) || !s || !s.need) return;
+      const act = s.need.actions.find((x) => x.id === 'fix-run');
+      if (act && s.h && typeof s.h.onFixRun === 'function') s.h.onFixRun(e, act.arg);
+    });
+  }
+}
+
+/** D4: the chat that follows a run, by pipeline id: a thread id, null (none follows it) or a read in flight, which the
+ *  facts read as undefined. One read per pipeline (the slice's thread, else findFollowingThread); `repaint` runs when it
+ *  lands. A null is dropped when a run screen opens again (forgetNoRunChats). */
+const RUN_CHATS = new Map();
+const RUN_CHAT_PENDING = Symbol('run-chat-pending');
+function runChatFor(pid, repaint) {
+  if (!pid) return null;
+  if (!RUN_CHATS.has(pid)) {
+    RUN_CHATS.set(pid, RUN_CHAT_PENDING);
+    void featureHomeFor({ pipelineId: pid }).then((home) => (home && home.threadId) || null, () => null).then((id) => {
+      RUN_CHATS.set(pid, typeof id === 'string' && CHAT_THREAD_RE.test(id) ? id : null);
+      if (typeof repaint === 'function') repaint();
+    });
+  }
+  const v = RUN_CHATS.get(pid);
+  return v === RUN_CHAT_PENDING ? undefined : v;
+}
+function forgetNoRunChats() {
+  for (const [pid, v] of RUN_CHATS) if (v === null) RUN_CHATS.delete(pid);
+}
+
+/** D4: Ask for changes from the run page: the one-line field under the row; Send posts to the run's chat, then opens
+ *  that chat (the side column on a page). A click while the field is open only focuses it. */
+function askChangesFlow(pid, threadId, row) {
+  const box = row && row.details;
+  if (!box || !pid || typeof threadId !== 'string' || !CHAT_THREAD_RE.test(threadId)) return;
+  if (!box.hidden && box._askField && box.contains(box._askField.el)) { box._askField.focus(); return; }
+  const field = renderAskChanges(document, { onSend: async (text) => {
+    const res = await fetch(`/api/ask/threads/${encodeURIComponent(threadId)}/changes`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pipelineId: pid, text }) });
+    const body = await safeJson(res);
+    if (!res.ok) throw Object.assign(new Error((body && body.error) || `HTTP ${res.status}`), { body });
+    openChat({ threadId });
+    return body;
+  } });
+  box._askField = field;
+  box.replaceChildren(field.el);
+  box.hidden = false;
+  field.focus();
+}
+
+/** The row's Answer: live, the question card above the tabs (its own primary takes the focus); saved, the run's live
+ *  page, or the Chat panel's live run. Never runAction: from a .hd its answerOrApprove can reach the hidden live screen. */
+function needAnswer(screen) {
+  if (screen.classList.contains('rd')) { scrollToQuestions(screen); return; }
+  const rec = hdCurrentRecord(null);
+  const t = rec ? hdLiveRun(rec) : null;
+  if (!t) return;
+  if (screen.dataset.presentation === 'panel') openChatRunPanel({ runId: t.runId, pipelineId: t.pipelineId, projectKey: rec.projectKey || '' });
+  else location.hash = rdHash(t.runId);
+}
+
+/** C4: what the row's controls run, for the run on `screen` (`h`: headHandlers' object). No new endpoint. */
+function rovNeedHandlers(screen, f, h) {
+  const saved = screen.classList.contains('hd');
+  const liveRun = () => (saved ? null : runs.get(runDetailState.runId) || null);
+  const record = () => (saved ? hdCurrentRecord(null) : null);
+  const pid = () => (saved ? (record() || {}).id : (liveRun() || {}).pipelineId) || f.pipelineId || '';
+  const goDetails = (tab) => (saved ? hdGoDetails(tab) : rdGoDetails(tab));
+  // The History record's scope, as headFactsOf builds it (never the live run's own projectKey).
+  const prScope = () => {
+    const r = liveRun();
+    const rec = saved ? record() : r && r.pipelineId ? rdHistoryRecord(r) : null;
+    return rec && rec.id ? { id: rec.id, projectKey: rec.projectKey } : null;
+  };
+  const onAct = (id, el, a, row) => {
+    switch (id) {
+      case 'answer': needAnswer(screen); return;
+      case 'discard-kept': case 'apply-kept': case 'fix-conflicts': case 'base-pipeline': case 'base-terminal':
+        h.onHead(id, el); return;
+      case 'open-settings': location.hash = 'settings/runs'; return;
+      case 'open-policy': location.hash = 'team-policy'; return;
+      case 'open-logs': goDetails('logs'); return;
+      case 'away-answers': goDetails(saved ? 'clarify' : 'qa'); return;
+      case 'ask-changes': { const p = pid(); askChangesFlow(p, RUN_CHATS.get(p), row); return; }
+      case 'watch': {
+        const scope = prScope();
+        if (el.getAttribute('aria-disabled') === 'true' || !scope) return;
+        void togglePrWatch(el, scope, screen.querySelector('.rd-pr-feed'));
+        return;
+      }
+      case 'cost-override': {
+        if (!saved) { const r = liveRun(); if (r) void confirmCostOverride(r.runId, el); return; }
+        const rec = record();
+        if (rec) void histCostOverride(rec.projectDir || null, rec.id, rec, el);
+        return;
+      }
+      case 'past-team-cap': {
+        if (!saved) { const r = liveRun(); if (r) void confirmPastTeamCap(r.runId, el); return; }
+        const rec = record();
+        if (!rec) return;
+        const why = hdResumeReason(screen, hdLiveRun(rec));
+        void promptPastTeamCap({ total: why.reason === 'cost_total_policy' }).then((choice) => {
+          if (choice) return resumePipeline({ ...rec, id: rec.id }, rec.projectDir || null, el, { pastTeamCap: true, policyReason: choice.reason });
+          return undefined;
+        });
+        return;
+      }
+      default:
+    }
+  };
+  return {
+    onAct,
+    custom: (need, textEl, actsEl) => (saved ? hdLimitCustom(screen, need, textEl, actsEl) : rdLimitCustom(screen, need, textEl, actsEl)),
+    scopeDetails: (scope) => scopeDetails(document, scope),
+    hrefOf: (a) => (a.id === 'fix-run' && a.arg ? h.fixRunHref(a.arg) : ''),
+  };
+}
+
+/**
+ * C4 case 4: the usage-limit notice as the row's custom need (the Overview banner's and the saved notice's code).
+ * Written only when what it shows changes (`sig`, I2): a mid-request Resume at keeps its node and no focus moves; the
+ * minute tick updates `.limit-countdown` in place and repaints at `repaintAt`. `o`: { p, gated, switches, model, busy,
+ * repaint, onSwitch(engine, btn), switchTitle(engine), onModel(btn) }.
+ */
+function limitCustom(need, textEl, actsEl, o) {
+  const model = o.p ? limitModelOf(o.p) : null;
+  const sig = JSON.stringify([need.text, o.gated, o.switches, o.model, o.busy,
+    model && [model.state, model.sentence, model.timeAt, model.countdownTo, model.repaintAt, model.action]]);
+  if (actsEl._limitSig === sig) return;
+  actsEl._limitSig = sig;
+  const giveBack = limitFocusKeeper(actsEl);
+  textEl.textContent = need.text;
+  for (const n of actsEl.querySelectorAll('.rd-ov-switch, .rd-ov-model')) n.remove();
+  if (o.gated) {
+    for (const other of o.switches) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-sm rd-ov-switch';
+      btn.dataset.engine = other;
+      btn.dataset.act = 'resume-on';
+      btn.textContent = `Resume on ${engineLabel(other)}`;
+      btn.title = o.switchTitle(other);
+      btn.addEventListener('click', () => o.onSwitch(other, btn));
+      actsEl.append(btn);
+    }
+    if (o.model) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-sm rd-ov-model';
+      btn.dataset.act = 'switch-model';
+      btn.textContent = 'Switch model…';
+      btn.title = 'Every remaining step runs on the model you pick';
+      btn.addEventListener('click', () => o.onModel(btn));
+      actsEl.append(btn);
+    }
+    paintLimitNotice(textEl, actsEl, o.p, o.repaint);
+    for (const b of actsEl.querySelectorAll('.limit-resume')) b.dataset.act = 'limit-resume';
+    for (const b of actsEl.querySelectorAll('.limit-cancel')) b.dataset.act = 'limit-cancel';
+  } else {
+    actsEl.querySelectorAll('.limit-resume, .limit-cancel').forEach((n) => n.remove());
+    delete textEl.dataset.limitRepaint;
+  }
+  giveBack();
+  ensureLimitTick();
+}
+/** Case 4 on the live screen: the other engines' allowances and another model, then the notice, while the run is
+ *  paused (the Overview banner's gate). */
+function rdLimitCustom(screen, need, textEl, actsEl) {
+  const r = runDetailState.screen === screen ? runs.get(runDetailState.runId) : null;
+  if (!r) return;
+  const repaint = () => { if (screen.isConnected) repaintRunNeed(screen); };
+  const gated = isPaused(r) && !!r.pipelineId && r.pauseReason === 'usage_limit';
+  const pause = { reason: r.pauseReason, limitEngine: r.limitEngine };
+  const pauseBtn = rdOpenPauseBtn();
+  limitCustom(need, textEl, actsEl, {
+    p: gated ? r : null, gated, switches: gated ? usageLimitSwitches(pause, readyFor(pause, repaint)) : [], model: gated,
+    busy: !!(pauseBtn && pauseBtn.disabled), repaint,
+    switchTitle: (other) => engineSwitchNote(other, { mixed: Array.isArray(r.runEngines) }),
+    onSwitch: (other, btn) => {
+      // The bar's toggle carries the busy state (the row repaints on every frame).
+      const p = rdOpenPauseBtn();
+      if (p && p.disabled) return;
+      resumeRunOnEngine(r.runId, p || btn, other, { offer: true });
+    },
+    onModel: async (btn) => {
+      const p = rdOpenPauseBtn();
+      if (p && p.disabled) return;
+      const model = await pickResumeModel(r.runEngine || 'claude', pause);
+      if (model) resumeRunFromCard(r.runId, p || btn, { model });
+    },
+  });
+}
+/** Case 4 on the saved screen: the notice for a resumable usage-limit pause (the switches are the Resume menu's). */
+function hdLimitCustom(screen, need, textEl, actsEl) {
+  const hd = histDetailState && histDetailState.screen === screen ? histDetailState : null;
+  if (!hd || !hd.data || !hd.record) return;
+  const record = hdCurrentRecord(hd.record);
+  const live = hdLiveRun(record);
+  const resumeBtn = screen.querySelector('.hd-resume');
+  const resumable = !!resumeBtn && resumeBtn.dataset.resumable === '1';
+  const pause = hdPauseOf(live, screen, hd.data, record);
+  const gated = resumable && pause.reason === 'usage_limit';
+  limitCustom(need, textEl, actsEl, {
+    p: gated ? hdLimitPauseOf(screen, hd.data, record, pause) : null, gated, switches: [], model: false, busy: false,
+    repaint: () => { if (histDetailState && histDetailState.screen === screen && histDetailState.data) paintHdLive(screen, histDetailState.record, histDetailState.data); },
+  });
+}
+
 /** One ship flow (D12): a group's View PR ▾ / View PRs ▾ menu, prMenuItems' words; several PRs add Watch PRs and
  *  Copy PR links. */
 function openGroupPrMenu(row, anchor) {
@@ -41047,7 +41276,12 @@ function renderRdPrStatus(host, scope, s) {
 function refreshRdPrStatus(projectKey, id, memberKey = '') {
   const scope = { projectKey, id, ...(memberKey ? { memberKey } : {}) };
   const key = prStatusKey(scope);
-  prStatusCache.delete(key);
+  // Run 07 (review M1): the last answer stays, marked stale, until the new one lands. Every paint meanwhile (the head,
+  // its route, the row that needs you and the page model alike) reads the facts it showed: with no status the PR's base
+  // read as the source branch, the head took back Fix in terminal and the row was rebuilt under a Fix conflicts in
+  // flight. The stale time makes every reader (ensurePrStatus, paintRdPrStatus) ask again.
+  const last = prStatusCache.get(key);
+  if (last) prStatusCache.set(key, { ...last, at: 0 });
   for (const host of document.querySelectorAll('.rd-pr-status, .rd-pr-feed')) {
     if (host.dataset.key !== key || host._prScope?.checks === false) continue;   // a merged or closed PR reads nothing (D11)
     // QA 3: the painted scope (its chipOf re-reads the model at paint time).
@@ -41056,7 +41290,7 @@ function refreshRdPrStatus(projectKey, id, memberKey = '') {
     else void loadRdPrStatus(host, sc);
   }
   // A workspace member's status has no host of its own: the open run page's head reads it (ensurePrStatus from
-  // headFactsOf), so repaint that head and it reads the dropped entry again.
+  // headFactsOf), so repaint that head and it reads the stale entry again.
   if (!memberKey) return;
   const hd = histDetailState;
   if (hd && hd.screen && hd.screen.isConnected && hd.data && hd.record && hd.record.id === id) paintHdHead(hd.screen, hdCurrentRecord(hd.record), hd.data);
@@ -41066,7 +41300,7 @@ function refreshRdPrStatus(projectKey, id, memberKey = '') {
 
 /** Slice 3: the live page's card head (paintRunHead), from History's row once a finished run has one. Create PR hands
  *  over to History's ship-it modal (pendingShipIt), which owns the remotes picker and the push. */
-function paintRdHead(screen, r, m = rdModel(r)) {
+function paintRdHead(screen, r, m = rdPageModel(r)) {
   const terminal = RD_TERMINAL.includes(r.status);
   const rec = terminal && r.pipelineId ? rdHistoryRecord(r) : null;
   const kept = screen._headKept || null;
@@ -41085,11 +41319,15 @@ function paintRdHead(screen, r, m = rdModel(r)) {
     canTry: !!(rec && rec.branch) && terminal && !kept && !!r.pipelineId,
     tryIt: terminal && r.pipelineId ? tryFactsOf(rec) : null,
   });
-  paintRunHead(screen, f, headHandlers(screen, () => rdNoticeCarrier(r), { kept, ctaCls: 'rd-create-pr', folderTotal: f.folder ? f.folder.total : 0, onActions: () => rdGoDetails('actions'), onCreate: () => {
+  const h = headHandlers(screen, () => rdNoticeCarrier(r), { kept, ctaCls: 'rd-create-pr', folderTotal: f.folder ? f.folder.total : 0, onActions: () => rdGoDetails('actions'), onCreate: () => {
     const key = historyKeyForRun(r);
     pendingShipIt = { id: r.pipelineId, projectKey: key };
     location.hash = `history/${key}/${r.pipelineId}`;
-  } }));
+  } });
+  // Run 07 (C3/C4): the row reads the run fresh (a later frame may have replaced the object this paint got).
+  h.needFacts = (ff) => rovNeedFacts(screen, ff, { run: runs.get(r.runId) || r });
+  h.needHandlers = (ff) => rovNeedHandlers(screen, ff, h);
+  paintRunHead(screen, f, h);
 }
 
 // Every tab (Activity) always (the card head carries the pull request, paintRdHead; the Progress card carries Time and
@@ -41232,85 +41470,9 @@ function rdRetainedFor(r) {
   };
 }
 
+/** The live page's kept work and Actions row (paintRdWorktreeNotice, which paints the card head and with it the row
+ *  that needs you). The banners it once drew are the row's cases (run 07, C5); it keeps its name and callers. */
 function paintRdBanners(screen, r) {
-  const banners = screen.querySelector('.rd-banners');
-  if (!banners) return;
-
-  // ---- cost-pause banner (D11) ----
-  // Rebuild ONLY when the reason (or a printed figure) actually changed. An
-  // unconditional remove+rebuild would detach `.cb-override` mid-flight: its click
-  // awaits confirmModal then resumeRunFromCard, and any repaint inside that window
-  // (a `state` frame, a budget refresh) would replace the node the busy state is
-  // being written to. Same reasoning as paintHdBanners' `oldBanner.dataset
-  // .pauseReason` guard.
-  // The key is the reason PLUS the budget figures the banner prints: keying on the
-  // reason alone froze the "$X of $Y" copy for the life of the pause, since a
-  // raised limit or a window reset changes neither the status nor the reason.
-  const costPaused = isPaused(r) && typeof r.pauseReason === 'string' && r.pauseReason.startsWith('cost_');
-  const b = budgetState.budget || {};
-  // Every number the banner PRINTS is in the key, or the copy goes stale in place.
-  // stats-view.mjs renders `usd(rec.totalCostUsd)` + `usd(b.pipelineLimitUsd)`, and
-  // `usd(b.windowSpendUsd)` + `usd(b.totalLimitUsd)` + the reset clock.
-  // `remainingUsd` appears in neither, so it is NOT a key.
-  const bkey = `${r.pauseReason}|${r.totalCostUsd ?? ''}|${b.windowSpendUsd ?? ''}|${b.windowEndMs ?? ''}|${b.pipelineLimitUsd ?? ''}|${b.totalLimitUsd ?? ''}`;
-  const old = banners.querySelector('.cost-banner');
-  if (old && (!costPaused || old.dataset.bkey !== bkey)) old.remove();
-  if (costPaused && !banners.querySelector('.cost-banner')) {
-    // renderCostPauseBanner reads only fmt.usd, but pass the full DEFAULT_FMT-shaped
-    // object the card already passes so the two call sites stay identical.
-    const fresh = renderCostPauseBanner(
-      { pauseReason: r.pauseReason, pauseDetail: r.pauseDetail, pipelineId: r.pipelineId, totalCostUsd: r.totalCostUsd },
-      { budget: budgetState.budget || {},
-        fmt: { usd: fmtUsd, usd4: fmtUsd4, duration: fmtDuration, estTitle } });
-    fresh.dataset.bkey = bkey;                   // what the conditional rebuild keys on
-    banners.prepend(fresh);                      // above the retained-work banner
-  }
-
-  // ---- error-pause banner (D11) ----
-  // Same conditional-rebuild shape as paintHdBanners': keyed on the detail so a
-  // repaint neither stacks a second banner nor freezes a corrected cause.
-  const errPaused = isPaused(r) && (r.pauseReason === 'error' || r.pauseReason === 'recoverable');
-  const errDetail = r.pauseDetail || '';
-  const oldErr = banners.querySelector('.pause-error-banner');
-  if (oldErr && (!errPaused || oldErr.dataset.detail !== errDetail)) oldErr.remove();
-  if (errPaused && !banners.querySelector('.pause-error-banner')) {
-    const errBanner = renderErrorPauseBanner(errDetail);
-    errBanner.dataset.detail = errDetail;
-    banners.prepend(errBanner);
-  }
-
-  // ---- waiting for the network (network-wait.mjs) ----
-  const nw = !isPaused(r) && r.networkWait && typeof r.networkWait === 'object' ? r.networkWait : null;
-  const nwKey = nw ? `${nw.host}|${nw.until}` : '';
-  const oldNw = banners.querySelector('.net-wait-banner');
-  if (oldNw && oldNw.dataset.key !== nwKey) oldNw.remove();
-  if (nw && !banners.querySelector('.net-wait-banner')) {
-    const b = document.createElement('div');
-    b.className = 'net-wait-banner';
-    b.dataset.key = nwKey;
-    const until = new Date(nw.until).toTimeString().slice(0, 5);
-    b.textContent = `Waiting for network… ${nw.host} is unreachable. worca checks again with backoff and retries the step by itself (until ${until}).`;
-    banners.prepend(b);
-  }
-
-  // ---- files from the sandbox to review before running them here (docs/e2b.md) ----
-  const rv = Array.isArray(r.execEnvReview) ? r.execEnvReview.filter((x) => x && typeof x.path === 'string') : [];
-  const rvKey = rv.map((x) => x.path).join('\n');
-  const oldRv = banners.querySelector('.exec-review-banner');
-  if (oldRv && oldRv.dataset.key !== rvKey) oldRv.remove();
-  if (rv.length && !banners.querySelector('.exec-review-banner')) {
-    const b = document.createElement('div');
-    b.className = 'net-wait-banner exec-review-banner';
-    b.dataset.key = rvKey;
-    const head = document.createElement('p');
-    head.textContent = `The ${execEnvTitle(r.execEnv)} sandbox changed files that run on this machine when someone uses them. Review them before running them here:`;
-    const ul = document.createElement('ul');
-    for (const x of rv) { const li = document.createElement('li'); li.textContent = `${x.path}: ${x.why || ''}`; ul.append(li); }
-    b.append(head, ul);
-    banners.append(b);
-  }
-
-  // ---- the worktree notice (retained work) and the Actions row ----
   paintRdWorktreeNotice(screen, r);
 }
 
@@ -41360,12 +41522,6 @@ function paintRdWorktreeNotice(screen, r) {
 function onRdDelegatedClick(e) {
   const r = runs.get(runDetailState.runId);
   if (!r) return;
-  const override = e.target.closest && e.target.closest('.cb-override');
-  if (override) { confirmCostOverride(r.runId, override); return; }   // async, fire-and-forget
-  if (e.target.closest && e.target.closest('.cb-settings')) { location.hash = 'settings/runs'; return; }
-  const past = e.target.closest && e.target.closest('.cb-past-team-cap');
-  if (past) { confirmPastTeamCap(r.runId, past); return; }             // team-policy board 9
-  if (e.target.closest && e.target.closest('.cb-policy-open')) { location.hash = 'team-policy'; return; }
   const qbtn = e.target.closest && e.target.closest(
     '.qpanel [data-qpanel-submit], .qpanel .gate-continue, .qpanel .gate-another, .qpanel .recovery-retry, .qpanel .recovery-pause, .qpanel .recovery-abort');
   if (!qbtn) return;
@@ -43504,7 +43660,7 @@ void mcpApi('GET', '/api/flags').then((r) => {
 // is a hoisted function declaration.
 onLevelChange(() => { refreshNewPipelinePickers(); });     // Simple lists Auto, Default and chat-saved workflows
 onLevelChange(() => paintHiddenSettings());
-onLevelChange(() => repaintOpenRunGroupLine());               // the Group row's "Add to group…" is Advanced (D18)
+onLevelChange(() => repaintOpenRunGroupLine());               // the Group row's "Add to group…" is Advanced (D18); both heads and their rows
 onLevelChange(() => scheduleGroupPagePaint());                // the group page's Logs tab is Expert
 onLevelChange(() => paintShelf());
 onLevelChange(() => { reselectHiddenDetailTabs(); relayoutDetailTabs(); });

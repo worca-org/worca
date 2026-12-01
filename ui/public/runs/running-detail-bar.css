@@ -255,15 +255,13 @@
 .rg-tstack{display:inline-flex;flex-direction:column;align-items:center;gap:3px;}
 .rg-tmore{font:600 var(--fs-caption)/1 var(--mono);color:var(--ink-2);}
 
-/* The sheet under the status line: banners, the waiting question, the result,
-   what runs now, and the way into Details. */
+/* The sheet under the status line: the waiting question, the result, what runs now,
+   and the way into Details. */
 .rd-sheet{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);box-shadow:none;
   padding:var(--pad-card);display:flex;flex-direction:column;gap:16px;}
 .rd-sheet-main,.rd-sheet-nav{display:flex;flex-direction:column;gap:16px;min-width:0;}
-.rd-sheet-nav:not(:has(> .rd-live:not([hidden]), > .rd-nowlist:not(:empty), > .rd-result:not([hidden]):has(.rd-srow), > .hd-ov:not(:empty))){display:none;}
+.rd-sheet-nav:not(:has(> .rd-live:not([hidden]), > .rd-nowlist:not(:empty), > .rd-result:not([hidden]):has(.rd-srow), > .hd-ov:has(> :not([hidden])))){display:none;}
 .rd-result:not(:has(.rd-srow)){display:none;}   /* the Local copy group, only while a checkout exists */
-.rd-sheet .rd-banners:has(> :not([hidden])){margin-top:0;}
-.rd-sheet .rd-banners:not(:has(> :not([hidden]))){display:none;}
 .rd-nowlist{display:flex;flex-direction:column;gap:16px;}
 .rd-nowlist:empty{display:none;}
 .rd-sgroup{display:flex;flex-direction:column;gap:6px;}
@@ -406,14 +404,4 @@ button.rd-prs-link:disabled{opacity:.6;cursor:default;text-decoration:none;}
    `margin:0 0 18px` is zeroed so it does not double up with .rd-graph's. */
 .rd-graph{margin-top:18px;}
 .rd-graph .run-flow-wrap{margin:0;}
-
-/* ---------- Running detail: banners ---------- */
-/* align-items:flex-start, NOT the default stretch, as .hd-banners: only the
-   BANNERS want the full row. */
-.rd-banners{display:flex;flex-direction:column;align-items:flex-start;gap:12px;}
-/* The reused cost banner carries a legacy margin from its old host
-   (`.cost-banner{margin-top:12px}`), which doubles up with this column's own gap. */
-.rd-banners .cost-banner{align-self:stretch;margin:0;}
-/* NOT `:empty`: key the margin off "has a visible child", as .hd-banners does. */
-.rd-banners:has(> :not([hidden])){margin-top:18px;}
 

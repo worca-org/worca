@@ -206,13 +206,13 @@ test('a team-cap question on the way keeps the engine on the re-send', async () 
   assert.deepEqual([ctx.resumes[1].engine, ctx.resumes[1].pastTeamCap], ['claude', true]);
 });
 
-test('run page banner: a usage limit an engine hit offers "Resume on <other>", at every level', async () => {
+test('run page row: a usage limit an engine hit offers "Resume on <other>", at every level', async () => {
   const ctx = await boot({ level: 'simple' });
   const page = await pausedRun(ctx, { done: { reason: 'usage_limit', detail: "You've hit your usage limit · try again at 3:47 PM", limitEngine: 'codex' } });
-  const btn = page.querySelector('.rd-ov-state .rd-ov-switch');
-  assert.ok(btn, 'the banner carries the button');
+  const btn = page.querySelector('.rov-need[data-need="usage-limit"] .rd-ov-switch');
+  assert.ok(btn, 'the row that needs you carries the button');
   assert.equal(btn.textContent, 'Resume on Claude Code');
-  assert.match(page.querySelector('.rd-ov-copy').textContent, /Resume after the reset\./);
+  assert.match(page.querySelector('.rov-need[data-need="usage-limit"] .rov-need-text').textContent, /Resume after the reset\./);
   btn.click();
   await ctx.settle();
   assert.equal(modal(ctx.doc).message, NOTE);
@@ -221,7 +221,7 @@ test('run page banner: a usage limit an engine hit offers "Resume on <other>", a
   assert.equal(ctx.resumes.at(-1).engine, 'claude');
 });
 
-test('run page banner: other pauses, and a limit that was not the engine\'s, offer no switch', async () => {
+test('run page row: other pauses, and a limit that was not the engine\'s, offer no switch', async () => {
   for (const done of [
     { reason: 'usage_limit', detail: "OpenRouter's free-model requests for today are used up" },
     { reason: 'error', detail: 'disk full', limitEngine: 'codex' },

@@ -26,11 +26,12 @@ const PROJECT = '/tmp/p';
 const lineHost = (screen) => screen.querySelector('.rov-lead > .rov-line');
 const failedCut = (over = {}) => at(pipeline(), 'x:n_implementer:1:p1t2', { row: 'error', status: 'error', active: [], ...over });
 
-/** A live screen: no History row (a finished run would hand off to the saved screen), `runData` the saved states. */
-async function openLive({ runData = {}, hold = null } = {}) {
+/** A live screen: no History row (a finished run would hand off to the saved screen), `runData` the saved states.
+ *  `rows`: History rows that are still live (no hand-off while a row is). */
+async function openLive({ runData = {}, hold = null, rows = [] } = {}) {
   return openRunPage({
     fetchHandler: (url) => {
-      if (url.endsWith('/api/history')) return ok({ pipelines: [], ghAvailable: false });
+      if (url.endsWith('/api/history')) return ok({ pipelines: rows.map((x) => ({ ...x })), ghAvailable: false });
       const m = /^\/api\/runs\/([^/?]+)\?/.exec(url);
       if (m && runData[m[1]]) return hold && hold.pid === m[1] ? hold.gate.then(() => ok(runData[m[1]])) : ok(runData[m[1]]);
       return null;
@@ -315,17 +316,29 @@ test('the exec line keeps its row while the old bar is hidden (R2)', async () =>
   assert.equal(head.classList.contains('is-bare'), false);
   const done = await live(moment(7));
   assert.equal(done.screen.querySelector('.rd-sheet-head').classList.contains('has-exec'), false, 'the bar was not hidden here');
-  // A finished run whose work was kept (its commit failed) is amber "Needs you": the old bar shows (needs-you is one of
-  // its states) and the line hides it, while the head's buttons (Discard, Apply to branch) move into the route. With
-  // nothing else left in the head, only `has-exec` keeps it from going bare and taking the exec line with it.
-  const kept = await live({ ...moment(7), status: 'done',
-    branch: { feature: 'worca-cc/kept', source: 'main', worktreeDir: '/tmp/wt', commitFailed: { code: 'hook' } } });
-  const keptHead = kept.screen.querySelector('.rd-sheet-head');
-  assert.equal(keptHead.classList.contains('has-exec'), true, 'kept work: the line hid the old bar');
-  assert.equal(keptHead.classList.contains('is-bare'), false, 'kept work: the exec line keeps the head');
-  const keptExec = keptHead.querySelector(':scope > .rd-exec-line');
-  assert.equal(keptExec.hidden, false);
-  assert.match(keptExec.textContent, /Not sandboxed/);
+  // A finished run whose work did not merge back into its source branch is amber "Needs you": the old bar shows
+  // (needs-you is one of its states) and the line hides it, while the head's How to merge moves into the route. With
+  // nothing else left in the head, only `has-exec` keeps it from going bare and taking the exec line with it. (Kept work
+  // pinned this until run 07: its Discard and Apply to branch are the row that needs you's now, so its head has no button.)
+  const nmPid = app.uid('p');
+  const nmRun = app.uid('r');
+  const nmRow = { ...ROW, id: nmPid, projectDir: PROJECT, status: 'done', live: true, survived: true, branch: 'worca-cc/nm', sourceBranch: 'main',
+    pr: null, sameAsSource: true, mergeBack: { merged: false, members: [{ projectKey: KEY, source: 'main', branch: 'worca-cc/nm', merged: false,
+      kind: 'dirty', reason: 'main is checked out with 2 uncommitted change(s)' }] } };
+  const nm = await openLive({ rows: [nmRow] });
+  helloRun(nm, { runId: nmRun, pipelineId: nmPid, projectDir: PROJECT });
+  nm.dispatch({ type: 'state', runId: nmRun, id: nmPid, ...moment(7), status: 'done' });
+  nm.go(`running/${nmRun}`);
+  await nm.settle(10);
+  const nmScreen = liveScreen();
+  assert.equal(nmScreen.querySelector('.rd-sheet .run-status').dataset.line, 'Needs you · not merged back into main');
+  const nmHead = nmScreen.querySelector('.rd-sheet-head');
+  assert.ok(nmScreen.querySelector('.rd-route [data-head="how-to-merge"]'), 'How to merge moved into the route');
+  assert.equal(nmHead.classList.contains('has-exec'), true, 'not merged back: the line hid the old bar');
+  assert.equal(nmHead.classList.contains('is-bare'), false, 'not merged back: the exec line keeps the head');
+  const nmExec = nmHead.querySelector(':scope > .rd-exec-line');
+  assert.equal(nmExec.hidden, false);
+  assert.match(nmExec.textContent, /Not sandboxed/);
   const css = readFileSync(new URL('../ui/public/runs/running-detail-bar.css', import.meta.url), 'utf8');
   const tail = css.slice(css.indexOf('Nothing at all for the head'));
   const rule = tail.slice(tail.indexOf('*/') + 2).trimStart();

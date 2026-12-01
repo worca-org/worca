@@ -407,23 +407,31 @@ test('1692: the two facts sit in the card, marked as a single run\'s, and nothin
   for (const sel of ['.hd-published', '.hd-base-check', '.hd-publish']) assert.equal(doc(ctx).querySelector(`#hist-detail ${sel}`).dataset.scope, 'run', sel);
 });
 
-test('1692 conflicts, no pull request: the lines on the branch row, Fix conflicts with Fix in terminal in its menu', async () => {
+test('1692 conflicts, no pull request: the lines on the branch row; the row that needs you offers Fix conflicts with Fix in terminal in its menu', async () => {
   const ctx = await bootBase({ ...CONFLICTS, at: now(-3 * 60_000) }, { more: publishArm('published'),
     answer: (action) => (action === 'resolve-terminal' ? ok({ ok: true, session: { id: 's1' }, conflicts: ['a.js', 'b.js'] }) : ok({ ok: true })) });
   const row = current(ctx);
-  assert.equal(row.className, 'rd-route-row is-problem has-acts');
+  // Run page restyle run 07 (S16): the head has no button left (Try it and Create PR step aside, Fix conflicts is the
+  // row's), so its group goes home, hidden, and the route row holds none.
+  assert.equal(row.className, 'rd-route-row is-problem');
   assert.equal(row.querySelector('.rd-route-second').firstChild.textContent, "This run's branch");
   assert.match(row.querySelector('.rd-route-second').textContent, /changes done · published to origin/);
   assert.deepEqual(lines(row), ['Conflicts in 2 files', 'a.js', 'b.js']);
   assert.match(row.querySelector('.rd-route-check').title, /checked 3 min ago/);
-  assert.deepEqual(headIds(ctx), ['base-pipeline', 'base-pipeline-more'], 'Try it and Create PR step aside');
-  assert.equal(glance(ctx).querySelector('.rd-head-acts').parentNode, row);
+  assert.deepEqual(headIds(ctx), [], 'Try it and Create PR step aside; Fix conflicts is the row\'s');
+  const acts = glance(ctx).querySelector('.rd-head-acts');
+  assert.equal(acts.hidden, true);
+  assert.equal(acts.parentNode, glance(ctx).querySelector('.rd-sheet-head'));
+  const need = glance(ctx).querySelector('.rov-lead > .rov-need');
+  assert.equal(need.dataset.need, 'conflicts');
+  const rowActs = [...need.querySelectorAll('[data-act]')].map((b) => b.dataset.act);
+  assert.deepEqual(rowActs, ['base-pipeline', 'base-pipeline-more']);
   // The state line gives the reason; the card keeps no head row.
   const line = doc(ctx).querySelector('#hist-detail .hd-header > .run-state-line');
   assert.equal(line.textContent, glance(ctx).querySelector('.rd-sheet .run-status').dataset.text);
-  assert.equal(glance(ctx).querySelector('.rd-sheet-head').classList.contains('is-bare'), true);
+  assert.equal(glance(ctx).querySelector('.rd-sheet-head').classList.contains('is-bare'), false, 'its group is home');
 
-  click(ctx.window, glance(ctx).querySelector('[data-head="base-pipeline-more"]'));
+  click(ctx.window, need.querySelector('[data-act="base-pipeline-more"]'));
   const menu = [...doc(ctx).querySelectorAll('body > .wfv-menu .menu-item')];
   assert.deepEqual(menu.map((n) => n.textContent.trim()), ['Fix in terminal']);
   click(ctx.window, menu[0]);
@@ -436,7 +444,7 @@ test('1692 conflicts, no pull request: the lines on the branch row, Fix conflict
 
 test('1692 conflicts: Fix conflicts starts the fix run', async () => {
   const ctx = await bootBase(CONFLICTS, { answer: (action) => (action === 'resolve-pipeline' ? ok({ ok: true }) : ok({ ok: true })) });
-  click(ctx.window, glance(ctx).querySelector('[data-head="base-pipeline"]'));
+  click(ctx.window, glance(ctx).querySelector('.rov-lead > .rov-need [data-act="base-pipeline"]'));
   await settle(ctx.window, 6);
   assert.deepEqual(ctx.posts.map((p) => p.action), ['resolve-pipeline']);
 });

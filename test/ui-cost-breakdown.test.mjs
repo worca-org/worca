@@ -245,25 +245,26 @@ test('awayTotalText: booked reviews, else the stopped reviews\' lower bound apar
 });
 
 // One level: no "Answered for you" on the History run page either (so no per-ask model or review cost, no summed
-// heading); the card's away note keeps the counts, the Q&A tab lists each answer with its reason.
-test('History: the card\'s away note counts the stored answers; no "Answered for you" section, no review cost', async () => {
+// heading); the row that needs you keeps the counts (run 07, case 15), the Q&A tab lists each answer with its reason.
+test('History: the row that needs you counts the stored answers; no "Answered for you" section, no review cost', async () => {
   const decisions = [
     { questionId: 'c-1', kind: 'clarify', at: '2026-01-01T14:02:00', choice: 'Redis', strategy: 'analysis', model: null,
       reviewId: 'night-decider-ab12cd34', reviewStatus: 'finished', costUsd: 0.05, tokens: 900, executionId: 'n_plan:1', flagged: false, rationale: 'r',
       questions: [{ id: 'store', question: 'Which store?', choice: 'Redis', strategy: 'analysis', confidence: 80, flagged: false, rationale: 'fits' }] },
     { questionId: 'gate-w-2', kind: 'gate', at: '2026-01-01T14:52:00', choice: 'continue', strategy: 'rule', flagged: false, rationale: 'r' },
   ];
-  const ctx = await bootDetail({ detail: histDetail(STEPS()),
-    arms: (url) => (url.includes('/api/night-decisions') ? Promise.resolve({ ok: true, status: 200, json: async () => ({ decisions }) }) : null) });
+  const ctx = await bootDetail({ detail: { ...histDetail(STEPS()), awayAnswers: decisions } });
   await openDetail(ctx, '');
   await settle(ctx.window, 4);
   const hd = ctx.window.document.querySelector('#hist-detail');
   assert.equal(hd.querySelector('.hd-night-sec'), null);
   assert.equal(hd.querySelector('.rd-na'), null);
-  const note = secOf(ctx.window.document, 'overview').querySelector('.rd-sheet .rd-away-note');
+  const note = secOf(ctx.window.document, 'overview').querySelector('.rd-sheet .rov-lead > .rov-need');
   assert.equal(note.hidden, false);
-  assert.equal(note.querySelector('.rd-away-note-text').textContent, 'Away mode: 2 answers while you were away — nothing to check.');
-  assert.doesNotMatch(note.textContent, /\$/, 'the note names no cost');
+  assert.equal(note.dataset.need, 'away');
+  assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 2 answers while you were away — nothing to check.');
+  assert.equal(note.querySelector('.rov-need-ic').dataset.icon, 'info', 'nothing to check: no warning');
+  assert.doesNotMatch(note.textContent, /\$/, 'the row names no cost');
 });
 
 test('a run on an engine that reports no cost: Agents reads "cost unknown", the Total is worca\'s own calls', () => {

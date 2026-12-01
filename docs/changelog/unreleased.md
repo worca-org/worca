@@ -15,6 +15,8 @@ The Progress card says where the run is in a large headline, with its time and c
 
 On a live run, the times of the steps running side by side under the line count up again, every second, as the run's time does. A saved run's Agents tab now names the model each step ran, as the live one does.
 
+The Progress card now ends with **the row that needs you**: the one thing the run needs from you, most urgent first, with the button that does it. A waiting question is summed up there (its card stays above the tabs), and so are kept work (Discard, Apply to branch), a cost or team-cap pause (Continue without cap, Continue past team cap), an error pause, the usage limit (Resume at), a failure, a stop, a pull request's conflicts (Fix conflicts), failing checks and a fix run (the Watch switch, at every level), a watch that stopped (Ask for changes, which posts to the run's chat and opens it), the files a sandbox changed, Away mode's answers, the run's warnings and the files outside the checkout. Each of those banners and notices is gone from the run page, its head buttons and the Chat run panel, which now looks like the page.
+
 Chips: Runs
 
 Read it: [Runs › Following runs live](../runs.md#following-runs-live)
@@ -24,6 +26,7 @@ Pull requests (add each number when it opens):
 - Run page restyle 04 of 13: the line on the run pages
 - Run page restyle 05 of 13: Overview foundations
 - Run page restyle 06 of 13: the Progress card
+- Run page restyle 07 of 13: the row that needs you
 
 ## Chat moments
 

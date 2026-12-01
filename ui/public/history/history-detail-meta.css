@@ -131,20 +131,6 @@
    (measured in headless Chrome). The extra pixel per side matches .hd-pr, which
    is the same type size and already pays it. */
 .hd-archive[hidden]{display:none;}
-/* align-items:flex-start, NOT the default stretch: `.badge.hist-retained-badge`
-   (696) is inline-flex with no width, so a stretching column blows it up to the
-   full body width. Only the BANNERS want the full row (the Discard worktree button
-   lives inside the worktree notice now) — an unstretched `.cost-banner` renders
-   ~738px inside a 1068px column and its own `.cb-actions{justify-content:flex-end}`
-   then right-aligns short of the edge. */
-.hd-banners{display:flex;flex-direction:column;align-items:flex-start;gap:12px;}
-/* The reused cost banner carries a legacy margin from its old host
-   (`.cost-banner{margin-top:12px}`), which doubles up with this column's own
-   `gap:12px`. Zero it here rather than editing the shared rule. */
-.hd-banners .cost-banner{align-self:stretch;margin:0;}
-/* NOT `.hd-banners:empty` — the container can hold hidden banners, so :empty does
-   not say whether one shows. Key the margin off "has a visible child". */
-.hd-banners:has(> :not([hidden])){margin-top:18px;}
 /* .hist-discard's existing rules (1661-1665) still style the worktree notice's own
    Discard worktree button, which lives inside the notice. */
 

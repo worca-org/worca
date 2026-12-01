@@ -311,10 +311,10 @@ test('an in-flight Archive survives a concurrent repaint (never a second DELETE)
 // Retained work
 // ---------------------------------------------------------------------------
 
-// Slice 3 (D13): kept work has no banner; the card head carries Discard · Apply to branch, the route its patch and
-// commands.
+// Kept work has no banner; the head says it, the row that needs you carries Discard · Apply to branch (run page restyle
+// run 07, S16: case 2), the route its patch and commands.
 const KEPT_LINE = 'Needs you · the changes could not be committed';
-const keptBtn = (doc, id) => doc.querySelector(`#hist-detail .hd-glance .rd-head-acts [data-head="${id}"]`);
+const keptBtn = (doc, id) => doc.querySelector(`#hist-detail .hd-glance .rov-lead > .rov-need[data-need="kept"] [data-act="${id}"]`);
 const statusLine = (doc) => doc.querySelector('#hist-detail .hd-glance .rd-sheet .run-status').dataset.line;
 const keptShown = (doc) => statusLine(doc) === KEPT_LINE;
 const PATCH_DETAIL = { ...DETAIL, artifacts: [{ kind: 'retained-work-patch', relPath: 'retained-work.patch' }] };
@@ -432,19 +432,22 @@ test('deep link derives retained work from state.branch.commitFailed, then DEFER
 // Cost-pause banner + resume gating
 // ---------------------------------------------------------------------------
 
-test('a deep-linked cost-paused run gains its banner exactly once when the row arrives', async () => {
+test('a deep-linked cost-paused run gains the row\'s cost case once the row arrives', async () => {
   const ctx = await bootDetail({ rows: [], detail: PAUSED_DETAIL, deepLink: true });
   await settle(ctx.window, 5);
   const doc = ctx.window.document;
-  assert.equal(doc.querySelector('#hist-detail .hd-banners .cost-banner'), null,
-    'the stub carries no pauseReason and the detail payload none either');
+  const row = () => doc.querySelector('#hist-detail .rov-lead > .rov-need');
+  assert.notEqual(row().dataset.need, 'cost', 'the stub carries no pauseReason and the detail payload none either');
 
   await deliverRows(ctx, [{ ...ROW, status: 'paused', pauseReason: 'cost_total' }]);
-  assert.equal(doc.querySelectorAll('#hist-detail .hd-banners .cost-banner').length, 1);
+  assert.equal(row().dataset.need, 'cost');
+  assert.equal(row().querySelector('.rov-need-text').textContent, 'Total budget reached');
+  const settings = row().querySelector('[data-act="open-settings"]');
 
-  // An idempotent repaint must not stack a second banner.
+  // A repaint that changes nothing keeps the row's nodes.
   await deliverRows(ctx, [{ ...ROW, status: 'paused', pauseReason: 'cost_total' }]);
-  assert.equal(doc.querySelectorAll('#hist-detail .hd-banners .cost-banner').length, 1);
+  assert.equal(row().querySelector('[data-act="open-settings"]'), settings);
+  assert.equal(doc.querySelector('#hist-detail .cost-banner'), null, 'no banner');
 });
 
 test('a failed resume keeps its title across a repaint; a later budget block still disables it', async () => {

@@ -45,11 +45,11 @@ export function canResolvePr(w) {
 /** A live run, or a run asking a question (needs-you with no PR reason): no head, a working Changes node. Teardown has
  *  not run yet, so no kept work or folder copy can exist here. */
 const isLive = (m) => LIVE.has(m.state) || (m.state === 'needs-you' && !m.prNeeds);
-/** The model's Watch-stopped state (runModel gives it `ask-changes`): the head shows Ask for changes, not Fix conflicts. */
+/** The model's Watch-stopped state (runModel gives it `ask-changes`): the row that needs you offers Ask for changes
+ *  there (run page restyle run 07, case 9), never Fix conflicts. */
 const watchStopped = (m) => (m.actions || []).includes('ask-changes');
-export const ASK_IN_CHAT = "Ask for changes from the run's chat";
-/** The ONE Fix conflicts rule (R-ux-4): the head's conflicts button and the single-PR ▾ item both read it, so the menu
- *  offers Fix conflicts exactly when the head does. */
+/** The View PR ▾ menu's Fix conflicts rule (R-ux-4). The row that needs you offers the PR's Fix conflicts on its own
+ *  rule (run-needs.mjs case 11); this one also holds on a failed or stopped run, whose row says the failure. */
 export function showsFixConflicts(m, w) {
   return !!m && !watchStopped(m) && !!(m.pr && m.pr.id === 'conflicts') && canResolvePr(w);
 }
@@ -150,10 +150,12 @@ export function headModel(f) {
 }
 
 /** Issue 1692: the branch's own buttons join the head's group. `f.published` ({ state, remote } of the run's branch, or
- *  null) gives Publish / Push changes; `f.baseLine` (the stored base check, app.js baseLineOf) gives Update, Re-check
- *  and Fix conflicts. Fix conflicts is one split with and without a pull request: its menu holds Fix in terminal.
- *  Advanced and up, as the buttons were under the title. Never on a live run, a workspace, a folder copy or kept work. */
+ *  null) gives Publish / Push changes; `f.baseLine` (the stored base check, app.js baseLineOf) gives Update and
+ *  Re-check. Fix conflicts is the row that needs you's (run 07, S16, case 11), with Fix in terminal in its menu; the head
+ *  keeps Fix in terminal only where the row does not carry it. Advanced and up, as the buttons were under the title.
+ *  Never on a live run, a workspace, a folder copy or kept work. */
 const FIX_IN_TERMINAL = Object.freeze({ id: 'base-terminal', label: 'Fix in terminal', icon: 'terminal' });
+// Unused since run 07 (S16), with onHeadMenu and renderHeadButtons' split: run 08 (T21) deletes them.
 const FIX_TITLE = 'Merge the base branch into this branch in a fix run';
 function withBranchActs(head, f) {
   const pub = f.published || null;
@@ -161,22 +163,26 @@ function withBranchActs(head, f) {
   if ((!pub && !base) || !f.gitChrome || f.workspace || f.kept || isLive(f.m || {}) || head.key === 'folder' || head.key === 'kept') return head;
   const adv = { minLevel: 'advanced' };
   const before = [...head.before];
-  let after = [...head.after];
+  const after = [...head.after];
   if (pub && pub.state === 'unpublished') before.push(btn('publish', 'Publish', { ...adv, title: 'Push this branch to a remote, without a pull request' }));
   if (pub && pub.state === 'moved') before.push(btn('publish', 'Push changes', { ...adv, title: 'Push the new commits of this branch' }));
   if (base && base.canUpdate) before.push(btn('base-update', 'Update', { ...adv, title: 'Merge the base branch into this branch' }));
   if (base && base.recheck) before.push(btn('base-recheck', 'Re-check', { ...adv, title: 'Check this branch against its base again' }));
   if (base && base.canResolve) {
-    const fix = after.findIndex((b) => b.id === 'fix-conflicts');
-    if (fix >= 0) after = after.map((b, i) => (i === fix ? { ...b, menu: [FIX_IN_TERMINAL] } : b));
-    // An open pull request's fix run is Watch PR's (showsFixConflicts): when it is not offered, the terminal still is.
-    else if (base.prOpen) after.push(btn('base-terminal', FIX_IN_TERMINAL.label, { ...adv, icon: FIX_IN_TERMINAL.icon }));
-    else if (!ADV.has(f.level)) return { ...head, before, after };   // Simple shows no Fix conflicts: its head stays whole
-    else {
-      // No pull request yet: Fix conflicts is the one way on, so Try it and Create PR step aside until it is done.
+    if (!ADV.has(f.level)) return { ...head, before, after };   // Simple shows nothing of the fix: its head stays whole
+    const terminal = btn('base-terminal', FIX_IN_TERMINAL.label, { ...adv, icon: FIX_IN_TERMINAL.icon });
+    if (base.prOpen) {
+      // The row's case 11 carries Fix in terminal in its menu exactly while it offers the pull request's fix run (a done
+      // run whose head is `conflicts` has no higher case): everywhere else the head keeps the terminal.
+      if (!(head.key === 'conflicts' && canResolvePr(f.prStatus && f.prStatus.watch))) after.push(terminal);
+    } else if (head.key === 'failed' || head.key === 'stopped') {
+      // The row says the failure (cases 7 and 8 outrank 11), and a single run hides the Overview's base-check buttons:
+      // the terminal stays here. Fix conflicts in a fix run is then offered nowhere (S16 + D1).
+      after.push(terminal);
+    } else {
+      // No pull request yet: the row's Fix conflicts is the one way on, so Try it and Create PR step aside until it is done.
       const keep = before.filter((b) => b.group !== 'try');
-      return { ...head, before: keep, cta: head.cta && head.cta.state === 'create' ? null : head.cta,
-        after: [...after, btn('base-pipeline', 'Fix conflicts', { ...adv, icon: RUN_ICON, primary: true, title: FIX_TITLE, menu: [FIX_IN_TERMINAL] })] };
+      return { ...head, before: keep, cta: head.cta && head.cta.state === 'create' ? null : head.cta, after };
     }
   }
   return { ...head, before, after };
@@ -191,12 +197,10 @@ function runHead(f) {
   const report = m.state === 'failed' ? [btn('report', 'Report', { title: 'Report this run' })] : [];
   const failed = m.state === 'failed' ? failedLine(m.line) : '';
   if (f.kept) {
-    const act = !f.kept.provisional;
     // A failed run keeps its failure line (the bigger news) and its Report; any other run reads the amber kept line.
+    // Discard and Apply to branch are the row that needs you's (run 07, S16, case 2).
     const status = m.state === 'failed' ? (failed ? { line: failed } : null) : { ...AMBER, line: 'Needs you · the changes could not be committed' };
-    return { key: 'kept', status, cta: null,
-      before: act ? [btn('discard-kept', 'Discard', { title: 'Save a patch of anything uncommitted, then remove the local copy. The branch is kept.' })] : [],
-      after: [...(act ? [btn('apply-kept', 'Apply to branch', { primary: true, title: 'Commit the kept work onto the branch, then remove the local copy' })] : []), ...report] };
+    return { ...NONE, key: 'kept', status, after: report };
   }
   if (f.folder && f.folder.state === 'pending') {
     // A pending copy is offered on a failed or stopped run too (the old .rd-apply-slot showed whenever applyBarModel did).
@@ -217,17 +221,13 @@ function runHead(f) {
   if (s === 'MERGED') return { ...NONE, key: 'merged', status: { line: 'Merged' }, cta: { state: 'merged', href: pr.url, menu: true } };
   if (s === 'OPEN') {
     const cta = { state: 'view', href: pr.url, menu: true };
-    const w = f.prStatus && f.prStatus.watch;
     if (watchStopped(m)) {
-      // "Watch stopped" is the route's pull request row (with the disabled button's reason, visible text, not only its
-      // title): the head says only Needs you. The Runs list and the chat card keep the model's full line.
-      return { ...NONE, key: 'watch-stopped', status: { line: 'Needs you' }, cta,
-        after: [btn('ask-changes', 'Ask for changes', { primary: true, disabled: true, title: ASK_IN_CHAT })] };
+      // "Watch stopped" is the route's pull request row: the head says only Needs you, and the row that needs you offers
+      // Ask for changes (run 07, case 9). The Runs list and the chat card keep the model's full line.
+      return { ...NONE, key: 'watch-stopped', status: { line: 'Needs you' }, cta };
     }
-    if (m.pr && m.pr.id === 'conflicts') {
-      return { ...NONE, key: 'conflicts', status: { ...AMBER, line: `Needs you · conflicts with ${prBase}` }, cta,
-        after: showsFixConflicts(m, w) ? [btn('fix-conflicts', 'Fix conflicts', { icon: RUN_ICON, primary: true, title: 'Merge the base branch into this pull request in a fix run, then push' })] : [] };
-    }
+    // Fix conflicts is the row's (case 11); the head says the conflict.
+    if (m.pr && m.pr.id === 'conflicts') return { ...NONE, key: 'conflicts', status: { ...AMBER, line: `Needs you · conflicts with ${prBase}` }, cta };
     const words = verdictWords(f.prStatus && f.prStatus.status);
     return { ...NONE, key: 'in-review', status: m.state === 'in-review' ? { line: words ? `In review · ${words}` : 'In review' } : null, cta };
   }
@@ -414,14 +414,13 @@ function branchRow(f) {
 }
 
 /** The PR row's second line (today's prSecond): the checks line in its colour (GitHub's verdict stays in the status
- *  line), `note`, the Watch words (a ▾ opener at Advanced and up), View fix run, then the Watch-stopped hint and a
- *  failed Resolve's error, each on its own line. */
+ *  line), `note`, the Watch words (a ▾ opener at Advanced and up), View fix run, then a failed Resolve's error on its own
+ *  line. A stopped watch's way on is the row that needs you's Ask for changes (run 07). */
 function prSecond(f, st, note = []) {
   const v = st.status;
   const text = v && v.label ? (v.detail || (VERDICTS.has(v.label) ? '' : v.label)) : '';
   const tone = CHECKS_TONE[st.checks && st.checks.state] || (v && ['bad', 'run', 'ok'].includes(v.tone) ? v.tone : '');
   return sep(text ? txt(text, tone) : [], note, ...watchParts(st, ADV.has(f.level)).map((p) => [p]),
-    watchStopped(f.m) ? [{ kind: 'text', text: ASK_IN_CHAT, line: true }] : [],
     st.resolveError ? [{ kind: 'text', text: st.resolveError, tone: 'bad', line: true }] : []);
 }
 

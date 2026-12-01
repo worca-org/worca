@@ -260,7 +260,9 @@ test('blocking prompts are never under a gated ancestor in the shell', () => {
   for (const sel of ['#run-detail-tpl', '#hist-detail-tpl']) {
     const tpl = doc.querySelector(sel).content;
     assert.ok(tpl.querySelector('.rd-head-acts') && tpl.querySelector('.rd-route'), `${sel}: the card head and route`);   // slice 3, s2
-    for (const q of tpl.querySelectorAll('.qpanel, .cost-banner, .rd-head-acts, .rd-route, .rd-questions')) {
+    // Run page restyle run 07: the cost pause (and every other banner) is a case of the row that needs you (.rov-need).
+    assert.ok(tpl.querySelector('.rov-need'), `${sel}: the row that needs you`);
+    for (const q of tpl.querySelectorAll('.qpanel, .rov-need, .rd-head-acts, .rd-route, .rd-questions')) {
       assert.equal(minLevelFor(q), 'simple', `${sel} ${q.className} must show at every level`);
     }
   }

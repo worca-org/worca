@@ -144,7 +144,8 @@
                   <!-- The run card is the Overview tab's body (buildRdOverview / buildHdOverview move this glance into it).
                        Run page restyle (plan 2, C1): one column of cards. Progress leads: the headline and its sub, the
                        numerals (run-overview.mjs) and plan 1's one-line status bar in .rov-line (run-line.mjs paintRunLine,
-                       from paintRunHead; the painter owns its hidden and children). .rov-need is run 7's. The rest of the
+                       from paintRunHead; the painter owns its hidden and children), then the row that needs you
+                       (.rov-need, run-overview.mjs paintRovNeed: the banners and notices are its cases). The rest of the
                        card follows in one column: the run's details, then the Overview's own parts, the live graph last. -->
                   <section class="rov-card rov-lead" aria-label="Progress">
                     <div class="rov-head">
@@ -178,9 +179,6 @@
                     <div class="rd-kv-row" data-fact="rerun" hidden><dt class="rd-kv-k">Rerun</dt><dd class="rd-kv-v"></dd></div>
                     <div class="rd-kv-row" data-fact="group" hidden><dt class="rd-kv-k">Group</dt><dd class="rd-kv-v rd-group-line"></dd></div>
                   </dl>
-                  <div class="rd-banners"></div>
-                  <!-- Away mode's answers on this run: how many, how many to check, and a hop to the Q&A tab (paintAwayNote). -->
-                  <div class="rd-away-note" hidden><span class="rd-away-note-text"></span><button type="button" class="btn btn-sm rd-away-jump">See the answers</button></div>
                   </div>
                   <div class="rd-sheet-nav">
                     <div class="rd-nowlist"></div>
@@ -349,10 +347,6 @@
                     <div class="rd-kv-row" data-fact="rerun" hidden><dt class="rd-kv-k">Rerun</dt><dd class="rd-kv-v"></dd></div>
                     <div class="rd-kv-row" data-fact="group" hidden><dt class="rd-kv-k">Group</dt><dd class="rd-kv-v rd-group-line"></dd></div>
                   </dl>
-                  <div class="hd-limit-notice rd-ov-state" hidden><span class="rd-ov-copy"></span></div>
-                  <div class="hd-banners"></div>
-                  <!-- Away mode's answers on this run: how many, how many to check, and a hop to the Q&A tab (paintAwayNote). -->
-                  <div class="rd-away-note" hidden><span class="rd-away-note-text"></span><button type="button" class="btn btn-sm rd-away-jump">See the answers</button></div>
                   </div>
                   <div class="rd-sheet-nav">
                     <div class="rd-nowlist"></div>

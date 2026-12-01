@@ -58,6 +58,9 @@ work is committed to its own `worca-cc/…` branch, ready for **Create PR**.
 Every finished run keeps its full record, with one tab for each part:
 
 - **Overview**: the review verdict and its findings, time and cost, and, once the run is done, how many files changed.
+  Its Progress card ends with the row that needs you: the one thing the run needs from you, most urgent first (a
+  question, kept work, a cost pause, a failure, a pull request's conflicts or stopped watch, Away mode's answers, a
+  warning), with the button that does it. The others show once it clears.
 - **Task**: the task the run was started with.
 - **Diff**: every changed file with its +/− and patch. It takes line comments ([Diff comments](diff-comments.md)).
 - **Artifacts**: the plans, reviews and other files the steps wrote.
@@ -148,9 +151,9 @@ side by side don't collide. When a run ends, its work is committed to that branc
 branch stays. A worktree isolates changes, not the host: natively, agents run as your user and can reach whatever
 you can (see [Guardrails](guardrails.md)).
 
-If agents read or wrote files outside the run's checkout, the run's page shows one quiet line under its banners, such as
+If agents read or wrote files outside the run's checkout, the row that needs you says so when nothing more urgent does, such as
 "3 steps touched 4 files outside the checkout". It is information, not an error. Click **Details** to see the paths
-grouped by step. The line turns amber when a path belongs to another run or session.
+grouped by step. Its icon turns amber when a path belongs to another run or session.
 
 ### Run on the source branch
 
@@ -253,7 +256,7 @@ The reviewer list takes GitHub login names; on Bitbucket, list the account UUID 
 counts every reviewer.
 
 After a run, Worca also checks whether the branch still merges into its base. If it does, you get **Update**. If it
-conflicts, you get **Fix conflicts**, with **Fix in terminal** in its menu.
+conflicts, the row that needs you offers **Fix conflicts** (Advanced), with **Fix in terminal** in its menu.
 
 ### Mock mode
 
