@@ -2,7 +2,7 @@
 name: chat-scheduled-line-traps
 description: Read before building or reviewing a schedule action or an answered one-line state outside the Schedules page (the chat card's Scheduled / Failed / Declined line
 paths: ui/public/schedule-sheet.mjs, ui/public/ask-panel.mjs, ui/public/chat/run-proposal-lines.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/schedules-view.mjs, tools/verify-chat-layout-cdp.mjs
-updated: 2026-12-01T06:06:16.715Z
+updated: 2026-12-01T07:39:01.341Z
 author: Denislav Prinov
 ---
 
@@ -37,6 +37,12 @@ sheet. Pin it with GET 500 → 0 PATCH, for a series and for a ticket.
 - `runScheduleNow` creates a forced ticket on EVERY call. So ⋯ → Run now picked twice while the first POST is out
   starts two paid runs. A `toggleMenu` closes after each pick and reopens fine, so the menu itself guards nothing.
 - Give each surface its own in-flight flag, and add a row that counts POSTs with a held fetch.
+
+**2b. A series made on a chat card never ran at b7b5be31d** (every Run now and every timed fire: 409 `card is
+scheduled`, `failureStreak` climbing). The fired ticket's stored request carries `askThreadId`/`askCardId`, but the
+card holds `scheduleId`, never that ticket's id, and `startRunHandler` accepted only `block.runId === ticket.id`. Fixed
+in the web UI review fix (`ownSeries`). Such a run must leave the card on the series: no `started` flip, no link, no
+notice. Only a server row firing Run now TWICE (`test/ask-api-cards.test.mjs`) catches this; jsdom card rows stub the POST.
 
 ## Answered lines inside the chat panel
 
@@ -80,6 +86,11 @@ review-cycle-2 Chrome probe (2026-12-01) found 135 of 730 once dates push ⋯ ou
   unmodified tree (states check, cycle 2: 5 entries, two seeds still `Checking branches…`), and passed in quieter
   runs. Scope the query to the seed ids, and wait for each seed's FINAL state before measuring.
 - One green run proves nothing for a timing check: run it while other work loads the host, or twice.
+- **Seed a budget check with the DEFAULT setting's state.** The 180 px seed named `sourceBranch: 'main'` (a 16 px
+  line), while under the default `chat.sourceBranch: ask` every fresh card shows the 28 px picker: 184 px live. Make
+  the check fail when that state is absent (`measured.picker`), and wait for it to land first.
+- A line with `flex-wrap:wrap` holding a `white-space:nowrap` ellipsis span never cuts it: the span wraps whole (the
+  amber line became 3 rows). Give every new line kind its own one-row CDP check; seeds alone check nothing.
 
 ## Rig
 
