@@ -1,0 +1,61 @@
+---
+name: proposal-card-press-races
+description: Read before changing or reviewing the compact run proposal card's press paths (startCard, Shape first, Decline, the sheet's Start) in ui/public/ask-panel.mjs; r
+paths: ui/public/ask-panel.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/chat/run-proposal-sheet.mjs
+updated: 2026-12-01T03:50:22.851Z
+author: Denislav Prinov
+---
+
+Found by the cycle-1 adversarial review (2026-12-01). The 236 rows of `test/ask-panel-card.test.mjs` and
+`test/ui-ask-card.test.mjs` all pass while each of these holds. Each was confirmed with a jsdom probe.
+
+**A side effect placed before startCard's checks.** `shapeUi.commit()` sends the lead PUT to `/api/answerer`.
+`startCard` owns the busy, loading and blocker checks (D28), so a commit that runs before it can save a lead on a press
+that is then refused.
+- The sheet's `onShapeFirst` calls `commit()` with no gate check. A branch-blocked nudge still PUTs the lead the person
+  picked in Workflow, and posts 0 runs.
+- Safe home for it: inside startCard's `onAccept`, which runs only after every check has passed.
+
+**A deferred press that never re-checks.** `pressShapeFirst` awaits `leadSettled()`, which can take up to 5 s. It then
+opens the You lead as menu, or shapes, without re-reading `st.cardBusy` or the gate. Reproduce it like this:
+1. Hold the `/api/answerer` GET.
+2. Press Shape first.
+3. Press Start, so its POST is in flight.
+4. Release the GET.
+
+The menu then opens over the starting card and takes the focus from the pressed button, and a pick PUTs the lead. Any
+new `await` in a press path needs a busy, gate and `dead` re-check after it.
+
+**Other gaps of the same kind:**
+- Decline holds no `cardBusy`, and Start never checks `declining`. A Start pressed while the dismiss POST is out posts
+  a run. This was already so at the checkpoint, where Not now never held the card.
+- A state frame that lands while a confirmation is open leaves the confirmation live. Cancel then announces
+  `Start cancelled.` for a card already Declined. Run again sends a second POST and announces the server's 409.
+  `form.local.report` has no `dead` check.
+- The compact card's `dispose` does not close the members popover. `form.destroy()` only closes a popover whose trigger
+  is inside the hidden form, and the members trigger is on the compact card, so the popover stays open after the frame.
+- The compact view puts `loading.lead` into `blocked` for every card. A nudge's plain Start therefore reads
+  aria-disabled `Loading…` while the saved lead loads, yet a press posts. That is because startCard checks
+  `loading.lead` only for a shaped start.
+
+- `outcome()`'s `accepted` flag is shared by every press. A second Start while the first POST is out returns
+  `{busy:true}` and still runs `if (accepted) compact.idle()`: the card reads Start again with no fill, and Decline,
+  Advanced and the chips are live mid-start. "2 presses post 1 run" stays green; assert the label after the 2nd press.
+
+**A D31 focus keeper fed by the form's microtask `notify()` steals a click (Chrome only).** A free-text required tag
+(`.tag-rule-pick` input, no fixed values) commits on `change`, which Chrome fires INSIDE the focus move of the
+person's click. The microtask paint runs before the new element is focused, sees `activeElement === body`, focuses
+Start, and Blink then drops the click's focus: the composer never gets it. jsdom fires no change-on-blur, so no jsdom
+row can show it, and the keeper's `a !== body` guard survives every jsdom test. Prove a fix with headless Chrome over a
+page that imports the module from an http server rooted at the worktree (`file://` module imports fail): type into
+the input, click a textarea outside the card, read `document.activeElement`.
+
+**The probe rig, with no worktree edit:**
+- Put a `*.test.mjs` file in your own scratch folder. Import
+  `<worktree>/test/helpers/ask-card-rig.mjs` and `<worktree>/ui/public/answerer.mjs` by absolute path. The rig exports
+  `openWithCard`, `settle`, `cardStart`, `openSheet`, `apiHandler`, `CARD_ID`, `TID` and `MID`.
+- Copy the file-local helpers you need from the test file: `answererApi` (with a `hold` promise for the GET), and
+  `flipTo`, which pushes an `ask-card` frame at seq 3.
+- Run it from the worktree:
+  `HOME=<s>/home USERPROFILE=<s>/home WORCA_HOME=<s>/wh TMPDIR=<s>/tmp node --test --test-reporter=spec <s>/probe.test.mjs`.
+  It takes about 1 s for 5 probes.

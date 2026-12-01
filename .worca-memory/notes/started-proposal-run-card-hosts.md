@@ -2,7 +2,7 @@
 name: started-proposal-run-card-hosts
 description: Read before changing how a started Chat run proposal renders (run card head, state word) or before writing a test that asserts it.
 paths: ui/public/chat/run-card.mjs, ui/public/ask-panel.mjs, ui/public/run-status-card.mjs, ui/public/ask-run-card.mjs
-updated: 2026-11-30T23:39:59.324Z
+updated: 2026-12-01T03:50:22.851Z
 author: Denislav Prinov
 ---
 
@@ -47,6 +47,12 @@ step is lost. To show the word once and keep the step, hide only the dot and the
   the run was shaped. Client signals for such a run: `s.shaper` (from `withShaper`, once `ctx.shaperCard`'s GET lands,
   `chat/run-card.mjs:1514-1536`) and `fm` (the feature-card model, `:1268`). Exclude `fm || s.shaping || s.shaper` too.
   Plan review cycle 3, 2026-12-01.
+- Even `fm || s.shaping || s.shaper` misses such a run that never split into a feature, once the server no longer holds
+  its entry (restart, eviction): `GET /api/ask/runs/:id` adds `state.shaping` only from a feature row at idx 1
+  (`ui/routes/chat/ask.mjs:184`), and `shaperCard` answers null (404) with no live entry and no feature
+  (`src/core/shape/features.mjs:1026`). Probed 2026-12-01 (impl review): the card took the proposal head
+  (`● Paused · {title} · View run`) for an interrupted `wf_shape` run, for good, not as a first-paint flash. The REST
+  snapshot still carries `stepper.template.id === 'wf_shape'`: key on that as well.
 - Do not add a `word` option to `paintRunStatus` by plain destructuring. It already declares
   `const { head, dot, word, … } = host.__rs` (`run-status-card.mjs:157`), so `{ word }` in its parameter list is a
   redeclaration SyntaxError. Write it as `{ word: showWord = true }`.
