@@ -2,7 +2,7 @@
 name: ask-card-app-wiring-mutants
 description: Read before planning or reviewing the app.js wiring rows and mutation sweep of a Chat run proposal card (createAskPanel deps, registerChatRunCard), a card rule
 paths: ui/public/ask-panel.mjs, ui/public/app.js, ui/public/chat/run-card.mjs
-updated: 2026-12-01T06:17:40.712Z
+updated: 2026-12-01T12:16:39.494Z
 author: Denislav Prinov
 ---
 
@@ -60,3 +60,14 @@ author: Denislav Prinov
 - **Several role reviewers each list R-qa-8 survivors.** The fix cycle took one review's list. The other's row (the
   role-mode `Your role` label of Shape first's menu) stayed unpinned, and the disposition still said "fixed". Build the
   mutation record from the union of every review's list.
+
+**Rows that cannot see what they claim (Decline/Undo plan v2 QA review, 2026-12-01, read at 1dfb59394):**
+- `tailSignature` gates only the live-turn `ask-card` path (`renderTail`, `ask-panel.mjs:9144`). Every `ask-message`
+  frame goes through `upsertRow`, which sets `dirty.structure` (`ask-model.mjs:79`) and rebuilds through `buildCardNow`
+  whatever the signature says. A signature mutant therefore survives every `ask-message`/reconnect row. To kill it, use
+  `openWithCard`, two `ask-card` frames, then ONE flush (`flipTo` flushes after each frame).
+- A per-entry field that `applyFocusIntent` compares must also sit on the REGISTERED builder's entry (`:8313`, kept by
+  the `:8300` reuse branch). In the real app that entry is the chat run card for every started proposal. `makePanel`
+  registers no builder, so only a `test/ui-ask-card.test.mjs` row sees a field missing there.
+- G1 answers 403 `AGENT_CALLER_BLOCKED` to paths that do not exist yet. An agent-caller row for a NEW route is
+  therefore green at the checkpoint. End it with a `withToken` call that expects 200.
