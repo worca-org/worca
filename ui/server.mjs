@@ -482,6 +482,7 @@ import { defaultShapeToolDeps } from '../src/core/ask/shape-tool-deps.mjs';
 import { routeCardVerb, changesCardVerb } from '../src/shared/shape/route.mjs';
 import { scanRunPrompt, scanRunTitle, createWorkspaceWithHomes, resolveScanModels } from '../src/core/workspace-scan-run.mjs';
 import { listWorkspacePipelines, readWorkspacePipeline, appendAuditById, listNetworkWaitRuns } from '../src/core/artifacts.mjs';
+import { streamHandle } from '../src/core/stream-handle.mjs';
 import { createNetworkWatch, NETWORK_ACTOR } from '../src/core/network-wait.mjs';
 import { probeReachable, hostOf } from '../src/core/upstream-probe.mjs';
 import { editRunTags, readRunTags, tagVocabulary } from '../src/core/run-tags-store.mjs';
@@ -5800,10 +5801,8 @@ async function sendRawFile(res, { rel, open, download = false, asPdf = false, no
     // an unforgeable token in the PATH (so relative subresource URLs inherit it),
     // not a header the caller chooses.
     if (res.req?.method === 'HEAD' || size === 0) return res.end();
-    const stream = fh.createReadStream({ start, end, autoClose: true });
     streaming = true;
-    stream.on('error', () => res.destroy());
-    stream.pipe(res);
+    streamHandle(fh, res, { start, end });
   } finally {
     if (!streaming) await fh.close().catch(() => {});
   }
@@ -5844,9 +5843,9 @@ async function sendOfficePdf(res, { name, open, notFound = 'file not found' }) {
     'Content-Disposition': `inline; filename="${safeFilename(`${base}.pdf`)}"`, 'Cache-Control': 'no-store',
   });
   if (res.req?.method === 'HEAD') return res.end();
+  // pipeline, not pipe: a client gone mid-PDF destroys the stream (and closes its fd) instead of leaving it paused.
   const stream = fs.createReadStream(pdf.path);
-  stream.on('error', () => res.destroy());
-  stream.pipe(res);
+  try { pipeline(stream, res, () => {}); } catch { stream.destroy(); }
 }
 
 /** The run dir behind a LIVE id: the pipeline id (what /api/runs/:id/artifact

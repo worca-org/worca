@@ -6,8 +6,8 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pipeline } from 'node:stream';
 import { openArtifactUnder } from '../artifacts.mjs';
+import { streamHandle } from '../stream-handle.mjs';
 import { mockEnabled } from '../claude-runner.mjs';
 import { assertSlotModels as realAssertSlotModels, listModels as realListModels } from '../config.mjs';
 import { effortsForEngine } from '../model-env.mjs';
@@ -208,9 +208,8 @@ async function sendSoundFile(req, res, fh, type) {
     res.set('Content-Type', type);
     // A zero-byte file never streams: createReadStream({start: 0, end: -1}) throws ERR_OUT_OF_RANGE.
     if (req.method === 'HEAD' || size === 0) return res.end();
-    const stream = fh.createReadStream({ start, end });
     streaming = true;
-    pipeline(stream, res, () => {});
+    streamHandle(fh, res, { start, end });
   } finally {
     if (!streaming) await fh.close().catch(() => {});
   }
