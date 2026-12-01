@@ -121,7 +121,7 @@ import { engineSetup } from '../../src/shared/engine-setup.mjs';
 import { DEFAULT_HOME_PINS, isPinned, pinWorkflow, unpinWorkflow } from '../../src/shared/home-pins.mjs';
 import { outcomeNote } from './run-outcome.mjs';
 import { CREATE_PR_LABEL, CREATE_PR_FAILED, CREATING_PR, VIEW_PR_LABEL, VIEW_PRS_LABEL, viewPrLabel, createPrLabel, doneStatusWord } from './ship-words.mjs';
-import { worktreeNoticeModel, worktreeRowState, retainedCommands, recoveryPatchKind, uncommittedPatchName, applyConfirmMessage, applyOutcome, checkoutRowValue, memberLabel } from './worktree-notice.mjs';
+import { worktreeNoticeModel, worktreeRowState, retainedCommands, recoveryPatchKind, uncommittedPatchName, applyConfirmMessage, applyOutcome, checkoutRowValue, memberLabel, hasOwnBranch } from './worktree-notice.mjs';
 import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
 import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintStageBlocks, paintRowLine, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
 import { paintStateLine, stateLineParts, stageBarOf, syncActions, pauseResumeOwn, sliceHeadModel } from './run-status-card.mjs';
@@ -29745,9 +29745,9 @@ async function archiveRunFlow({ btn, rec: r, run, screen, onGone }) {
 // Base conflicts (#620): one line per branch from the loaded detail (data.state), Re-check / Update branch /
 // Resolve in a pipeline / Resolve in a terminal. Idempotent (re-run by refreshHdFromRow); handlers are properties.
 const BASE_FINISHED = new Set(['done', 'stopped', 'error']);
-// The Actions row offers "Try it on this machine" only when Check out would be accepted: finished, a branch, no kept work.
+// The Actions row offers "Try it on this machine" only when Check out would be accepted: finished, a branch of its own, no kept work.
 function hdCanTry(record, st, retained, provisional) {
-  return !!(record && record.branch) && BASE_FINISHED.has(st && st.status) && !retained && !provisional;
+  return hasOwnBranch(record) && BASE_FINISHED.has(st && st.status) && !retained && !provisional;
 }
 
 /** [{ key, name, rec, published, resolving, prOpen }] from the detail state; a row-level summary newer than the
@@ -42068,7 +42068,7 @@ function paintRdHead(screen, r, m = rdPageModel(r)) {
     // Run page restyle 09 (C4): the state line names the project and when the run started.
     lineFacts: [isNoProjectRun(r) ? '' : projectName(r.projectDir), r.startedAt ? `started ${whenLabel(r.startedAt)}` : ''],
     folder: bar ? { state: bar.state, total: changesCounts(changes).total, dir: r.projectDir || '' } : null,
-    canTry: !!(rec && rec.branch) && terminal && !kept && !!r.pipelineId,
+    canTry: hasOwnBranch(rec) && terminal && !kept && !!r.pipelineId,
     tryIt: terminal && r.pipelineId ? tryFactsOf(rec) : null,
   });
   const h = headHandlers(screen, () => rdNoticeCarrier(r), { kept, ctaCls: 'rd-create-pr', folderTotal: f.folder ? f.folder.total : 0, onActions: () => rdGoDetails('actions'), onCreate: () => {
@@ -42265,7 +42265,7 @@ function paintRdWorktreeNotice(screen, r) {
     onApply: (btn) => applyRetainedFlow(btn, rdNoticeCarrier(r), model, () => { r._retainedApplied = true; repaint(); }),
     onDiscard: (btn) => discardRetainedWorktree(btn, r.projectDir || null, rdNoticeCarrier(r), () => { r._retainedDiscarded = true; repaint(); }) } : null;
   paintRdHead(screen, r);
-  const canTry = !!(rec && rec.branch) && RD_TERMINAL.includes(r.status) && !retained && !!r.pipelineId;
+  const canTry = hasOwnBranch(rec) && RD_TERMINAL.includes(r.status) && !retained && !!r.pipelineId;
   paintActionsRowValue(screen, checkout, canTry, () => rdNoticeCarrier(r));
 }
 

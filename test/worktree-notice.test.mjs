@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   worktreeNoticeModel, retainedCommands, memberLabel, recoveryPatchKind, uncommittedPatchName,
-  applyConfirmMessage, applyOutcome, NOTICE_TITLES, worktreeRowState, checkoutRowValue, TRY_IT_ROW,
+  applyConfirmMessage, applyOutcome, NOTICE_TITLES, worktreeRowState, checkoutRowValue, TRY_IT_ROW, hasOwnBranch,
 } from '../ui/public/worktree-notice.mjs';
 
 const RETAINED = { reason: 'commit_failed', members: [{ projectKey: 'app-0cea65fb', worktreeDir: '/tmp/wt', branch: 'worca-cc/x',
@@ -84,4 +84,13 @@ test('worktreeRowState: one word for the Overview row from the notice model (F-2
   assert.equal(worktreeRowState(re).dir, '/w/re');
   assert.deepEqual(worktreeRowState(null), { word: 'released', dir: '' });
   assert.deepEqual(worktreeRowState(null, { live: true, dir: '/w/x', removed: false }), { word: 'active', dir: '/w/x' });
+});
+
+test('hasOwnBranch: a round merged back into its source has no branch of its own to try', () => {
+  assert.equal(hasOwnBranch({ branch: 'feat/x' }), true);
+  assert.equal(hasOwnBranch({ branch: null }), false);
+  assert.equal(hasOwnBranch(null), false);
+  assert.equal(hasOwnBranch({ branch: 'feat/r2', sameAsSource: true, mergeBack: { merged: true } }), false, 'landed on the source');
+  assert.equal(hasOwnBranch({ branch: 'feat/r2', sameAsSource: true, mergeBack: { merged: false } }), true, 'refused: the work is on its branch');
+  assert.equal(hasOwnBranch({ branch: 'feat/r2', sameAsSource: true }), true);
 });

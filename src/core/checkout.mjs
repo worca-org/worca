@@ -137,6 +137,10 @@ export async function checkoutRunUnderLock({ id, members = null, by = null, poli
       if (existsSync(target)) throw cerr(`${target} already exists and is not this run's checkout. Move or delete it, then try again.`, 'TARGET_EXISTS');
       if (!(await branchExists(m.projectDir, feature))) {
         const pushed = await branchPushedTo(m.projectDir, feature);
+        // A run on its source branch whose own branch is gone: its work landed on the source after a refused merge
+        // back (artifacts.mjs settleLandedMergeBack reads it as merged), so it has no branch, as membersOfRow says of
+        // a recorded merge back.
+        if (!pushed && m.br.sameAsSource === true) { out.push({ projectKey: m.projectKey, state: 'no-branch' }); continue; }
         if (!pushed || !(await restoreBranchFromRemote(m.projectDir, feature, pushed.remote))) {
           throw cerr(`The branch ${feature} no longer exists locally or on a remote.`, 'BRANCH_MISSING');
         }

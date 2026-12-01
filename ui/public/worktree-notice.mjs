@@ -110,6 +110,12 @@ export function retainedCommands(model) {
   return `${why}\n\n${cmds}\n\nThe changes are already staged, so git status lists them under "Changes to be committed". After committing, Discard removes the leftover copy. A patch of anything still uncommitted is saved first.`;
 }
 
+/** A History row's own branch, the one Check out takes: none for a run on its source branch whose work was merged back
+ *  (History settles a merge back that landed later as merged), as checkout.mjs membersOfRow says. */
+export function hasOwnBranch(rec) {
+  return !!(rec && rec.branch) && !(rec.sameAsSource === true && rec.mergeBack && rec.mergeBack.merged === true);
+}
+
 /** The glance's Results › Actions row value before a checkout. */
 export const TRY_IT_ROW = 'Try it on this machine';
 
