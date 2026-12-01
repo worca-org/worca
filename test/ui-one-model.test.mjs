@@ -172,9 +172,6 @@ const asking = REPLAY_FRAMES.find((f) => f.pendingQuestion);
 const workingFrame = RUN_STATE_ROWS.find((r) => r.state === 'working').run;
 const frameOf = (f, over = {}) => ({ type: 'state', runId: 'r1', id: 'p1', status: f.status, stepper: f.stepper, steps: f.steps, active: f.active,
   endReached: f.endReached, tokens: f.tokens, progressFacts: f.progressFacts, subAgents: [], totalCostUsd: 1, ...over });
-/** Slice 3 (D5): the run page words a failed run "Failed · Build · Implementation"; the list and the card keep the model's
- *  "Build · failed · Implementation". */
-const pageLine = (line) => line.replace(/^(.*?) · failed(?: · (.*))?$/, (_, a, b) => ['Failed', a, b].filter(Boolean).join(' · '));
 const shownActions = (root) => [...root.querySelectorAll('[data-model-action]')].filter((b) => !b.hidden && !b.closest('[hidden]')).map((b) => b.dataset.modelAction);
 
 // `row`: the run's History row (the live page reads a finished run's PR and Watch from it, as app.js rdModelRun does).
@@ -185,23 +182,27 @@ async function runPage(frames, { row = null } = {}) {
   ctx.go('running/r1');
   await ctx.settle(6);
   const doc = ctx.window.document;
-  return { ctx, doc, block: doc.querySelector('#run-detail .rd-sheet .run-status'), bar: doc.querySelector('#run-detail .rd-bar-end') };
+  return { ctx, doc, block: doc.querySelector('#run-detail .rd-header > .run-state-line'), bar: doc.querySelector('#run-detail .rd-bar-end') };
 }
 
-test('§5.3 boot: #running/r1 paints the one status block and the model actions (needs you, failed, working, a round)', async () => {
+test('§5.3 boot: #running/r1 paints the state line and the model actions (needs you, failed, working, a round)', async () => {
   const roundOf = { pipelineId: 'p1', round: 2, request: 'add a filter', by: 'person' };
   const CASES = [
     { name: 'needs you', frames: [frameOf(asking, { status: 'running' }), { type: 'question', runId: 'r1', ...asking.pendingQuestion }],
-      raw: { ...asking, status: 'running' }, symbol: 'question' },
-    { name: 'failed', frames: [frameOf(workingFrame, { status: 'error', active: [] })], raw: { ...workingFrame, status: 'error', active: [] }, symbol: 'alert' },
-    { name: 'working', frames: [frameOf(workingFrame)], raw: workingFrame, symbol: null },
-    { name: 'round 2', frames: [frameOf(workingFrame, { branch: { feature: 'feat/x', roundOf } })], raw: { ...workingFrame, branch: { feature: 'feat/x', roundOf } }, symbol: null },
+      raw: { ...asking, status: 'running' }, symbol: 'question', line: 'Needs you · Clarify · 2 questions' },
+    { name: 'failed', frames: [frameOf(workingFrame, { status: 'error', active: [] })], raw: { ...workingFrame, status: 'error', active: [] }, symbol: 'alert',
+      line: 'Failed · Clarify' },
+    { name: 'working', frames: [frameOf(workingFrame)], raw: workingFrame, symbol: null, line: 'Working · Clarify' },
+    { name: 'round 2', frames: [frameOf(workingFrame, { branch: { feature: 'feat/x', roundOf } })], raw: { ...workingFrame, branch: { feature: 'feat/x', roundOf } },
+      symbol: null, line: 'Running · Clarify · Round 2' },
   ];
   await checkRows(CASES.map((c) => ({ name: c.name, run: async () => {
     const { block, bar } = await runPage(c.frames);
     const m = runModel({ ...c.raw, pendingQuestion: c.raw.pendingQuestion || null, pr: null });
+    // Run page restyle run 08: the card has no status block; the header's state line says the state, the step the run
+    // line is on (C18) and the reason.
     assert.equal(block.dataset.state, m.state);
-    assert.equal(block.dataset.line, m.state === 'failed' ? pageLine(m.line) : m.line);
+    assert.equal(block.dataset.text, c.line);
     // Slice 2: Archive and Report live in the run page's ⋯, never in its bar; slice 3: the head actions in the card head;
     // the one-level page draws the waiting question under its header, so no Answer there.
     assert.deepEqual(new Set(shownActions(bar)), new Set(m.actions.filter((id) => !MENU_ACTIONS.includes(id) && !HEAD_ACTIONS.includes(id) && id !== 'answer')), 'the bar shows the model actions');
@@ -313,12 +314,11 @@ test('§5.3 boot: the finished page owns its Resume for a resumable paused row, 
       const { doc } = await finishedPage({ row: { ...hd.ROW, status: 'error' },
         detail: { ...hd.DETAIL, state: { ...hd.DETAIL.state, status: 'error', stepper: failed.stepper, steps: failed.steps, active: [],
           progressFacts: failed.progressFacts || null } } });
-      const block = doc.querySelector('#hist-detail .hd-glance .rd-sheet .run-status');
+      const block = doc.querySelector('#hist-detail .hd-header > .run-state-line');
       const card = cardFacts(trackDom(new JSDOM('<!doctype html><body></body>')).window.document, failed);
       assert.equal(block.dataset.state, 'failed');
-      assert.notEqual(block.dataset.line, 'Failed', 'the stage is known from the saved state');
-      assert.equal(block.dataset.line, pageLine(card.line), 'page and card: the same status line, the page in its own order (D5)');
-      assert.match(block.dataset.line, /^Failed · /);
+      assert.equal(card.line, 'Plan · failed · Clarify', 'the card words the stage and the failed step');
+      assert.equal(block.dataset.text, 'Failed · Clarify', 'the page\'s state line names the failed step where the stage was (C18)');
     } },
     { name: 'workspace, a conflicting member PR: the page reads the same rollup as its Runs row (#784)', run: async () => {
       const gh = (n, more = {}) => ({ state: 'OPEN', url: `https://github.com/o/r/pull/${n}`, number: n, isDraft: false, mergeable: 'UNKNOWN', ...more });
@@ -327,13 +327,13 @@ test('§5.3 boot: the finished page owns its Resume for a resumable paused row, 
           survived: true, affected: true, added: 1, removed: 0, pr })) };
       // A workspace record loads from /api/workspaces/…/runs/:id (app.js historyDetailUrl).
       const { doc } = await finishedPage({ row, detail: hd.DETAIL, more: (url) => (url.endsWith(`/runs/${row.id}`) ? hd.ok(hd.DETAIL) : null) });
-      const block = doc.querySelector('#hist-detail .hd-glance .rd-sheet .run-status');
+      const block = doc.querySelector('#hist-detail .hd-header > .run-state-line');
       const host = doc.createElement('div');
       const run = { status: 'done', pr: row.pr, memberPrs: memberPrsOf(row) };   // as app.js histRun builds the row's run
       host.append(...renderRunsList(doc, buildRunsModel({ history: [{ ...row, run, memo: {}, mtime: NOW - 60000 }], now: NOW })));
       const a = host.querySelector(`a.runs-row[data-pipeline-id="${row.id}"]`);
       assert.equal(a.querySelector('.runs-pr-word').textContent, 'Conflicts · 3 PRs');
-      assert.deepEqual([block.dataset.state, block.dataset.line], [a.dataset.state, a.dataset.line], 'page and row: one model');
+      assert.deepEqual([block.dataset.state, block.dataset.text], [a.dataset.state, `Needs you · ${a.dataset.line}`], 'page and row: one model');
       assert.equal(block.dataset.state, 'needs-you');
     } },
     { name: 'done, the card head offers Create pull request', run: async () => {
@@ -374,7 +374,7 @@ test('slice 2: the run pages\' bars never make Archive or Report (stopped, merge
 // or Ask for changes button in .rd-actions, for every finished state, on both pages, at Simple and Expert.
 const NEEDLE_URL = 'https://github.com/acme/app/pull/866';
 const NEEDLE_OPEN = { state: 'OPEN', url: NEEDLE_URL, number: 866, isDraft: false, mergeable: 'MERGEABLE' };
-// `state`: the painted status block's state on both pages, so each case is proven to be the state it names.
+// `state`: the painted state line's state on both pages, so each case is proven to be the state it names.
 const NEEDLE_CASES = {
   stopped: { status: 'stopped', state: 'stopped' },
   merged: { status: 'done', pr: { ...NEEDLE_OPEN, state: 'MERGED' }, state: 'merged' },
@@ -394,7 +394,7 @@ async function needleLive(name, level) {
   live.doc.documentElement.dataset.level = level;
   live.ctx.dispatch(frameOf(workingFrame, over));
   await live.ctx.settle(4);
-  assert.equal(live.doc.querySelector('#run-detail .rd-sheet .run-status').dataset.state, c.state);
+  assert.equal(live.doc.querySelector('#run-detail .rd-header > .run-state-line').dataset.state, c.state);
   assert.equal(live.doc.querySelector('#run-detail').querySelector(NEEDLE_SEL), null);
 }
 
@@ -404,7 +404,7 @@ async function needleSaved(name, level) {
   const saved = await finishedPage({ row, detail: { ...hd.DETAIL, state: { ...hd.DETAIL.state, status: c.status } }, ghAvailable: true });
   saved.doc.documentElement.dataset.level = level;
   await hd.settle(saved.ctx.window, 2);
-  assert.equal(saved.doc.querySelector('#hist-detail .hd-glance .rd-sheet .run-status').dataset.state, c.state);
+  assert.equal(saved.doc.querySelector('#hist-detail .hd-header > .run-state-line').dataset.state, c.state);
   assert.equal(saved.doc.querySelector('#hist-detail').querySelector(NEEDLE_SEL), null);
 }
 

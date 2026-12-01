@@ -477,7 +477,7 @@ const states = [
   ['history-list', async () => { await ev(`localStorage.removeItem('worca-cc.lingerRuns');0`); await go('runs'); await until(`document.querySelector('#runs-list .runs-row[data-kind="hist"]')`, 'a finished run row'); }],
   // History opens on the glance (like the Running detail); Details is its own state.
   ['history-detail', async () => { await go(`history/${projectKey}/${pipelineId}`); await until(`document.querySelector('.hd-glance:not([hidden]) .hd-result .rd-sgroup')`, 'the history glance'); }],
-  // D15/D16: the facts block's Cost tags row in the run card (run 06: no tiles); one wrapping row, the control last, no sideways scroll.
+  // D15/D16: the Details strip's Cost tags cell in the run card (run 08, C9); the label over the chips, the control last, no sideways scroll.
   // The run header's ⋯ menu, open (measured by CONTROL_CHECKS; the page behind it is audited as history-detail-details). (the shared .menu: 8px corner, the menu shadow, rows of 30px or more).
   // The ⋯ lives in the Details pane. Its trigger and rows stay hidden for a run that can be neither archived nor reported (app.js setupHdActions): the
   // proof un-hides them to measure the menu's CSS.
@@ -488,21 +488,24 @@ const states = [
     await api(`/api/runs/${encodeURIComponent(pipelineId)}/tags`, { method: 'PUT', headers: json, body: JSON.stringify({ tags: ['client:northwind', 'team:docs'] }) });
     await go(`history/${projectKey}/${pipelineId}`);
     await until(`document.querySelector('#hist-detail .rd-kv [data-fact="tags"] .rd-cost-row .hd-tags-edit')`, 'the Cost tags row');
-    // prepare() runs before auditCurrent's theme loop, so the row is measured in light and dark here (R-ux-5). Run 3 (D8):
-    // the row is the facts block's Cost tags row; run page restyle run 06: inside the card under Progress (.rov-rest).
+    // prepare() runs before auditCurrent's theme loop, so the cell is measured in light and dark here (R-ux-5). Run page
+    // restyle run 08 (C9): the facts block is the Details strip, and its .rd-cost-row is display:contents there (no box),
+    // so the cell itself is measured: the label over the chips, the control last, inside the strip.
     for (const theme of THEMES.slice(0, 2)) for (const width of [1440, 375, 290]) {
       await setTheme(theme);
       await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
       await freeze(`cost-tags-${theme[0]}-${width}`);
-      const m = await ev(`(() => { const row = document.querySelector('#hist-detail .rd-kv [data-fact="tags"] .rd-cost-row'); const cs = getComputedStyle(row);
-        const card = row.closest('.rov-rest'); const box = card ? card.getBoundingClientRect() : null; const r = row.getBoundingClientRect();
-        const tops = [...row.querySelectorAll(':scope > .tag-chip')].map((c) => Math.round(c.getBoundingClientRect().top));
-        return { label: row.closest('.rd-kv-row').querySelector('.rd-kv-k').textContent,
-          inCard: !!box && r.left >= box.left - 0.5 && r.right <= box.right + 0.5, oneLine: new Set(tops).size === 1,
-          wraps: cs.display === 'flex' && cs.flexWrap === 'wrap', last: !!row.lastElementChild.querySelector('.hd-tags-edit'),
+      const m = await ev(`(() => { const cell = document.querySelector('#hist-detail .rov-strip > .rd-kv-row[data-fact="tags"]'); const v = cell.querySelector(':scope > .rd-kv-v');
+        const strip = cell.closest('.rov-strip'); const box = strip ? strip.getBoundingClientRect() : null; const r = cell.getBoundingClientRect();
+        const k = cell.querySelector(':scope > .rd-kv-k').getBoundingClientRect(); const ctl = v.querySelector('.hd-tags-edit'); const cr = ctl.getBoundingClientRect();
+        const chips = [...v.querySelectorAll('.tag-chip')];
+        return { label: cell.querySelector('.rd-kv-k').textContent, chips: chips.length,
+          inCard: !!box && r.left >= box.left - 0.5 && r.right <= box.right + 0.5 && cr.right <= box.right + 0.5,
+          labelOver: chips.every((c) => c.getBoundingClientRect().top >= k.bottom - 0.5),
+          last: [...v.querySelectorAll('.tag-chip, .hd-tags-edit')].pop() === ctl && chips.every((c) => c.getBoundingClientRect().right <= cr.left + 0.5),
           scroll: document.scrollingElement.scrollWidth, client: document.scrollingElement.clientWidth }; })()`);
-      designChecks.push({ what: `cost tags row (${theme[0]}) at ${width}px: the facts block's Cost tags row inside the card, the control last, no sideways scroll`,
-        ok: m.label === 'Cost tags' && m.inCard && m.wraps && m.last && (width === 290 || m.oneLine) && m.scroll === m.client, got: m });
+      designChecks.push({ what: `cost tags cell (${theme[0]}) at ${width}px: the Details strip's Cost tags cell, its label over the chips, the control last, no sideways scroll`,
+        ok: m.label === 'Cost tags' && m.chips === 2 && m.inCard && m.labelOver && m.last && m.scroll === m.client, got: m });
     }
     await setTheme(THEMES[0]);
     // The inline editor opens inside the row: at 290px (still emulated) it must not push the page sideways either.
@@ -510,8 +513,8 @@ const states = [
     await until(`document.querySelector('#hist-detail .rd-kv [data-fact="tags"] .rd-cost-row .hd-tags .tag-input-text')`, 'the cost tags editor');
     await freeze('cost-tags-editor-290');
     const ed = await ev(`({ scroll: document.scrollingElement.scrollWidth, client: document.scrollingElement.clientWidth,
-      inRow: !!document.querySelector('#hist-detail .rd-kv [data-fact="tags"] .rd-cost-row .tag-input-text') })`);
-    designChecks.push({ what: 'cost tags row at 290px: the open editor stays in the row, no sideways scroll',
+      inRow: !!document.querySelector('#hist-detail .rov-strip > .rd-kv-row[data-fact="tags"] .rd-cost-row .tag-input-text') })`);
+    designChecks.push({ what: 'cost tags cell at 290px: the open editor stays in the cell, no sideways scroll',
       ok: ed.inRow && ed.scroll === ed.client, got: ed });
     // Close it without saving (a reload drops the unsaved editor), so the audits below see the resting row.
     await go(`history/${projectKey}/${pipelineId}`);
@@ -1088,7 +1091,7 @@ try {
     console.log(`${c.ok ? 'PASS' : 'FAIL'} ${c.what}`);
     if (!c.ok) { failed += 1; console.log(JSON.stringify(c.got)); }
   }
-  const missing = ['project Back', 'filter chip', 'table', 'divided row', 'cost tags row', 'no sideways scroll', 'fresh load', 'stats range at 290px', 'settings field at',
+  const missing = ['project Back', 'filter chip', 'table', 'divided row', 'cost tags cell', 'no sideways scroll', 'fresh load', 'stats range at 290px', 'settings field at',
     'divided rows', 'quiet chip', 'grey badge', 'team policy type', 'page intro', 'dialog'].filter((w) => !designChecks.some((c) => c.what.startsWith(w)))
     // Run 1 (shared controls): matched as `name:` prefixes, so `chip` cannot be satisfied by an unrelated line starting with chip.
     .concat(['switch', 'checkbox ink', 'menu', 'badge slate', 'no ring on load', 'labels table', 'chip', 'card padding', 'scope label'].filter((w) => !designChecks.some((c) => c.what.startsWith(`${w}:`))));

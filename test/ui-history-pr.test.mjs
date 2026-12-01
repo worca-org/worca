@@ -207,6 +207,9 @@ const sameArms = (rows, pushes) => (url, opts) => {
   return armsFor(rows)(url);
 };
 
+/** The run page's state line (run page restyle run 08: the card has no status block): its state, word and words. */
+const pageStateOf = (el) => { const l = el.closest('.rd, .hd').querySelector('.run-state-line');
+  return { state: l.dataset.state, word: l.querySelector('.run-state-word').textContent, text: l.dataset.text }; };
 test('same-branch, merged back: Push replaces Create PR and posts /api/push; the header arrow points into the source', async () => {
   const pushes = [];
   const ctx = await boot({ fetchHandler: sameArms([SAME_MERGED], pushes) });
@@ -232,7 +235,7 @@ test('same-branch, merged back: Push replaces Create PR and posts /api/push; the
   assert.ok(cta.classList.contains('btn-primary'), cta.className);
   for (const b of [push, cta]) assert.equal(b.querySelector(':scope > .ic svg').innerHTML, ICONS['arrow-up'], b.className);
   // Slice 3: the head's Push shares the header's flow (pushSourceFlow) and shows its outcome.
-  assert.equal(doc.querySelector('#hist-detail .hd-glance .run-status').dataset.line, 'Ready to ship', 'the tracker\'s Push path says where the work is');
+  assert.equal(pageStateOf(doc.querySelector('#hist-detail .hd-glance')).text, 'Ready to ship', 'the tracker\'s Push path says where the work is');
   cta.click();
   await ctx.settle();
   assert.deepEqual(pushes[0], { projectKey: DONE.projectKey, projectDir: DONE.projectDir, id: 'ps' });
@@ -329,7 +332,7 @@ test('same-branch, not merged back: no Push; Create PR lands the work from its o
   // Slice 3 (D12): no merge-back banner; the head's How to merge opens the commands in the viewer.
   assert.equal(doc.querySelector('#hist-detail .merge-back-banner'), null);
   const glance = doc.querySelector('#hist-detail .hd-glance');
-  assert.equal(glance.querySelector('.run-status').dataset.line, 'Needs you · not merged back into main');
+  assert.equal(pageStateOf(glance).text, 'Needs you · not merged back into main');
   // The card's main column says nothing about a worktree; the Overview's side column
   // (.rd-sheet-nav) carries the WORKTREE row on its own.
   assert.doesNotMatch(glance.querySelector('.rd-sheet-main').textContent, /worktree/i);

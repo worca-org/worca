@@ -2,7 +2,7 @@
 // Pure DOM renderers for the team-policy surfaces (team-policy design §11, boards 1–11):
 // the Projects cell, the enable dialog body, the effective-policy table, the editor, the
 // workspace card line, the Settings readout, the New pipeline notes line, the team-cap
-// pause banner, the Plugins strip and the setup checklist. Like team-metrics-surfaces.mjs:
+// pause words, the Plugins strip and the setup checklist. Like team-metrics-surfaces.mjs:
 // no fetch, no network — app.js owns data and delegates events. The few listeners here are
 // purely local (a show-all toggle, chip add/remove inside the editor).
 
@@ -1451,7 +1451,7 @@ export function renderPolicyNotesLine({ policy, notes = [] }, { doc = globalThis
   return root;
 }
 
-// ---- Team-cap pause banner (board 9) --------------------------------------------------------------
+// ---- Team-cap pause words (board 9) ---------------------------------------------------------------
 // The harness detail carries the numbers and the home: "team cost cap reached ($11.40 >= $10.00, acme/gateway)"
 // or "team total cap reached ($160.00 >= $150.00 this month, acme/gateway)".
 const teamCapFigures = (rec) => /\(\$([\d.,]+) >= \$([\d.,]+)(?: this (week|month))?, ([^)]+)\)/.exec(String(rec.pauseDetail || ''));
@@ -1460,8 +1460,8 @@ const TEAM_CAP_ANY = {
   pipeline: "This is the per-pipeline cap set by the team policy; your own limits still apply. You can continue past it for this pipeline; the overshoot is recorded to team metrics.",
 };
 
-/** The team-cap pause in words (run page restyle plan 2, the row that needs you): `title` is the banner's bold line without
- *  "Paused: ", `text` its sentence as plain text, figures raw as the banner prints them. Pure. */
+/** The team-cap pause in words (run page restyle plan 2, the row that needs you): `title` the pause's headline, `text` its
+ *  sentence as plain text, the figures raw as the harness detail carries them. Pure. */
 export function teamCapPauseWords(rec, { budget = null } = {}) {
   const r = rec || {};
   const total = r.pauseReason === 'cost_total_policy';
@@ -1478,39 +1478,6 @@ export function teamCapPauseWords(rec, { budget = null } = {}) {
       + (b.pipelineLimitUsd != null ? ` Your own limit is $${Number(b.pipelineLimitUsd).toFixed(2)}.` : '')
       + ' You can continue past the team cap for this pipeline; the overshoot is recorded to team metrics.';
   return { title, text };
-}
-
-export function renderTeamCapPauseBanner(rec, { doc = globalThis.document, budget = null } = {}) {
-  const total = rec.pauseReason === 'cost_total_policy';
-  const el = h(doc, 'div', `cost-banner cb-policy ${total ? 'cb-policy-total' : 'cb-policy-pipeline'}`);
-  const { title } = teamCapPauseWords(rec, { budget });
-  el.append(h(doc, 'b', null, `Paused: ${title.charAt(0).toLowerCase()}${title.slice(1)}`));
-  const text = h(doc, 'div', 'cb-text');
-  const m = teamCapFigures(rec);
-  const mono = (v) => h(doc, 'span', 'mono', `$${v}`);
-  const b = budget || {};
-  if (m) {
-    const [, spent, cap, period, home] = m;
-    if (total) {
-      text.append('Estimated spend is ', mono(spent), ` this ${period || 'period'}, past the `, mono(cap), ' total cap set by ', h(doc, 'span', 'cb-home ref', home), "'s team policy.");
-      if (b.totalLimitUsd != null) text.append(' Your own total limit ', mono(Number(b.totalLimitUsd).toFixed(2)), ' still applies.');
-      text.append(' You can continue past the team cap once for this period; the overshoot is recorded to team metrics.');
-    } else {
-      text.append("This pipeline's estimated cost hit ", mono(spent), ', the per-pipeline cap of ', mono(cap), ' set by ', h(doc, 'span', 'cb-home ref', home), "'s team policy.");
-      if (b.pipelineLimitUsd != null) text.append(' Your own limit is ', mono(Number(b.pipelineLimitUsd).toFixed(2)), '.');
-      text.append(' You can continue past the team cap for this pipeline; the overshoot is recorded to team metrics.');
-    }
-  } else {
-    text.append(total ? TEAM_CAP_ANY.total : TEAM_CAP_ANY.pipeline);
-  }
-  el.append(text);
-  const actions = h(doc, 'div', 'cb-actions');
-  const open = h(doc, 'button', 'btn btn-sm cb-policy-open', 'Open Team policy'); open.type = 'button';
-  const past = h(doc, 'button', 'btn btn-primary btn-sm cb-past-team-cap', total ? 'Continue past team cap (this period)' : 'Continue past team cap (this pipeline)'); past.type = 'button';
-  past.dataset.pipelineId = rec.pipelineId || '';
-  actions.append(open, past);
-  el.append(actions);
-  return el;
 }
 
 // ---- Plugins page strip + setup checklist (boards 10, 11) ---------------------------------------

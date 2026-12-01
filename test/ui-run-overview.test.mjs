@@ -469,7 +469,6 @@ test('paintRovNeed: a changed need puts the focus back on the same data-act and 
 test('paintRovNeed: Details toggles aria-expanded and stays open across a repaint; a list and a scope', async () => {
   const { paintRovNeed } = await load();
   const { scopeDetails } = await import('../ui/public/run-scope-line.mjs');
-  const { paintRunScope } = await import('../ui/public/run-scope-line.mjs');
   const { doc, host } = needHost();
   const list = N('sandbox-review', 'warn', 'x', { actions: [A('details', 'chev', 'Details')],
     details: { kind: 'list', items: ['a: <b>w</b>', 'b: w'] } });
@@ -489,15 +488,16 @@ test('paintRovNeed: Details toggles aria-expanded and stays open across a repain
   btn.click();
   assert.equal(details.hidden, true);
   assert.equal(btn.getAttribute('aria-expanded'), 'false');
-  // A scope fills from h.scopeDetails: the scope line's own list, byte for byte.
+  // A scope fills from h.scopeDetails: run-scope-line.mjs's list, byte for byte.
   const scope = { steps: 1, files: 2, cross: true, groups: [{ label: 'Implementation', count: 3, paths: [{ path: '/etc/hosts', tool: 'Bash', cross: true },
     { path: '/opt/x', tool: '' }] }] };
   paintRovNeed(host, N('scope', 'warn', 'x', { actions: [A('details', 'chev', 'Details')], details: { kind: 'scope', scope } }),
     { ...handlers(), scopeDetails: (s) => scopeDetails(doc, s) });
   host.querySelector('[data-act="details"]').click();
-  const line = doc.createElement('div');
-  paintRunScope(line, scope, { doc });
-  assert.equal(details.innerHTML, line.querySelector('.run-scope-details').innerHTML);
+  assert.equal(details.innerHTML, '<div class="run-scope-step"><div class="run-scope-step-name">Implementation</div><ul class="run-scope-paths">'
+    + '<li><code class="run-scope-path">/etc/hosts</code> <span class="run-scope-tool">Bash</span> <span class="run-scope-x">another run or session</span></li>'
+    + '<li><code class="run-scope-path">/opt/x</code></li><li class="run-scope-more">and 1 more</li></ul></div>'
+    + '<p class="run-scope-note">Each step\'s full list, with the paths it was expected to touch, is in executions.ndjson in the run\'s pipeline folder.</p>');
   assert.match(details.textContent, /\/etc\/hosts Bash another run or session/);
 });
 

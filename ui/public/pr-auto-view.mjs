@@ -1,8 +1,9 @@
 // ui/public/pr-auto-view.mjs
-// "Create a PR when a run finishes" in the browser: the New run form's two fields, the read-only line on a run's page,
-// the Workspace page's setting and the Schedules row. app.js only calls these; the logic lives here.
+// "Create a PR when a run finishes" in the browser: the New run form's two fields, the run's saved policy the run page's
+// route reads (run-head.mjs prStopLine), the Workspace page's setting and the Schedules row. app.js only calls these; the
+// logic lives here.
 
-import { PR_OPEN, PR_OPEN_LABELS, PR_SLICES, PR_SLICES_LABELS, prSourceText, prExemptText, outcomeReasonText } from '../../src/shared/pr-auto.mjs';
+import { PR_OPEN, PR_OPEN_LABELS, PR_SLICES, PR_SLICES_LABELS, prSourceText, outcomeReasonText } from '../../src/shared/pr-auto.mjs';
 import { notify, cardAlert } from './feedback.mjs';
 import { flagOn } from './flags.mjs';
 
@@ -38,39 +39,18 @@ export function prBodyOf(current, defaults, { slicesShown = false } = {}) {
 
 // A stored reason is shown as it is, except that with the Shaper small runs flag on a legacy one reads in its new words.
 const reasonOf = (o, doc) => (flagOn('shaperSmallRuns', doc) ? outcomeReasonText(o.reason) : o.reason || '');
-const OUTCOME_TEXT = {
-  opened: (o) => ({ prefix: 'Opened: ', urls: o.urls || [] }),
-  skipped: (o, doc) => ({ prefix: 'Not opened: ', text: reasonOf(o, doc) }),
-  failed: (o, doc) => ({ prefix: 'Not opened: ', text: reasonOf(o, doc) }),
-  blocked: (o, doc) => ({ prefix: 'Not opened: ', text: reasonOf(o, doc) }),
-  held: () => ({ prefix: '', text: 'Waiting for the requirements to be marked' }),
-  waiting: () => ({ prefix: '', text: 'Waiting for the feature' }),
-};
 
-/** The run's saved decision, read-only: the value and where it came from, then what happened. @returns {HTMLElement} div.hd-pr-auto */
-export function renderRunPrFact(doc, prAuto) {
-  const box = node(doc, 'div', 'hd-pr-auto');
-  if (!prAuto) return box;
-  if (prAuto.exempt) { box.append(node(doc, 'span', 'hd-pr-auto-value', prExemptText(prAuto.exempt))); return box; }
-  const source = prAuto.feature ? `${prSourceText('feature')} (${prSourceText(prAuto.feature.source?.open)})` : prSourceText(prAuto.source?.open);
-  const parts = [PR_OPEN_LABELS[prAuto.open] || prAuto.open];
-  if (prAuto.feature && prAuto.slices && prAuto.open !== 'none') parts.push(PR_SLICES_LABELS[prAuto.slices]);
-  box.append(node(doc, 'span', 'hd-pr-auto-value', `${parts.join(' · ')} · ${source}`));
-  const outcome = (prAuto.slices === 'one' && prAuto.feature && prAuto.feature.outcome) || prAuto.outcome;
-  const shown = outcome && OUTCOME_TEXT[outcome.status] ? OUTCOME_TEXT[outcome.status](outcome, doc) : null;
-  if (shown && prAuto.open !== 'none') {
-    const line = node(doc, 'div', `hd-pr-auto-outcome ${outcome.status}`, shown.prefix);
-    if (shown.urls) for (const [i, url] of shown.urls.entries()) {
-      if (i) line.append(', ');
-      if (!/^https?:\/\//i.test(url)) { line.append(String(url)); continue; }
-      const a = node(doc, 'a', null, url); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; line.append(a);
-    } else line.append(shown.text);
-    box.append(line);
-  }
-  return box;
+/** The outcome the run page's route shows for a saved decision (`prAuto`): a one-PR feature slice's is its feature's,
+ *  any other run's its own; its reason in today's words. null with no decision or no outcome yet. */
+export function prAutoOutcome(prAuto, doc) {
+  if (!prAuto) return null;
+  const o = (prAuto.slices === 'one' && prAuto.feature && prAuto.feature.outcome) || prAuto.outcome;
+  return o && o.status ? { status: o.status, reason: reasonOf(o, doc) } : null;
 }
 
-const KNOWN = new Map();   // `${id}:${status}` -> { at, prAuto }; a terminal answer stays, anything else is asked again after a few seconds
+const KNOWN = new Map();   // `${id}:${status}` -> { at, seq, prAuto }; a terminal answer stays, anything else is asked again after a few seconds
+const ASKING = new Map();  // `${id}:${status}` -> the fetch in flight
+let ASKS = 0;              // each read's place in line, taken when it is ASKED: `seq` orders a run's answers (`at` is when one landed)
 const RECHECK_MS = 4000;
 const KNOWN_MAX = 200;
 const TERMINAL = { run: ['opened', 'failed', 'skipped'], feature: ['opened', 'blocked', 'failed', 'skipped'] };
@@ -82,34 +62,51 @@ const isTerminal = (prAuto) => {
   if (!own || own.final === false) return false;
   return TERMINAL.run.includes(own.status);
 };
+const idOf = (key) => key.slice(0, key.lastIndexOf(':'));
 /** C5: why a run opens no PR (`prAuto.exempt`, e.g. 'verify'), once any answer for it was fetched, else null. The
  *  exemption is fixed when the run starts, so the status part of the key does not matter. */
 export function knownPrExempt(id) {
   if (!id) return null;
-  for (const [key, hit] of KNOWN) if (key.slice(0, key.lastIndexOf(':')) === id && hit.prAuto && hit.prAuto.exempt) return hit.prAuto.exempt;
+  for (const [key, hit] of KNOWN) if (idOf(key) === id && hit.prAuto && hit.prAuto.exempt) return hit.prAuto.exempt;
   return null;
 }
 
-/** Fill a run page's "Pull request" fact row. Re-checks isCurrent() after the await, like the other painters. */
-export async function paintRunPrAuto(row, id, status, isCurrent, { fetchFn = (url) => fetch(url), now = () => Date.now() } = {}) {
-  if (!row || !id) return;
+/** Run page restyle run 08 (C8): the run's saved decision as last read, whatever the status it was read for: among the
+ *  run's answers the one ASKED last (a re-read keeps its key's place in the Map, and an older read can land after a
+ *  newer one, so the ask order decides), `null` included (no saved decision); undefined before any answer. A status
+ *  change shows the last answer until the new one lands. */
+export function knownPrAuto(id) {
+  if (!id) return undefined;
+  let best = null;
+  for (const [key, hit] of KNOWN) if (idOf(key) === id && (!best || hit.seq > best.seq)) best = hit;
+  return best ? best.prAuto : undefined;
+}
+
+/**
+ * C8: read the run's saved decision (GET /api/pipelines/:id/pr-auto) for its status, through the cache: a terminal answer
+ * stays, any other is asked again after RECHECK_MS. One fetch per key in flight: a second call while one is out gets the
+ * same promise. Resolves the answer (`null`: no saved decision), or undefined when the read failed (the cache keeps what
+ * it had).
+ * @returns {Promise<object|null|undefined>}
+ */
+export function loadRunPrAuto(id, status, { fetchFn = (url) => fetch(url), now = () => Date.now() } = {}) {
+  if (!id) return Promise.resolve(undefined);
   const key = `${id}:${status || ''}`;
-  let hit = KNOWN.get(key);
-  if (!hit || (!isTerminal(hit.prAuto) && now() - hit.at > RECHECK_MS)) {
-    if (row.dataset.prAutoFor !== id) { row.querySelector('.rd-kv-v')?.replaceChildren(); row.hidden = true; }
+  const hit = KNOWN.get(key);
+  if (hit && (isTerminal(hit.prAuto) || now() - hit.at <= RECHECK_MS)) return Promise.resolve(hit.prAuto);
+  if (ASKING.has(key)) return ASKING.get(key);
+  const seq = ++ASKS;
+  const asked = (async () => {
     let data = null;
     try { const r = await fetchFn(`/api/pipelines/${encodeURIComponent(id)}/pr-auto`); data = r.ok ? await jsonOf(r) : null; } catch { data = null; }
-    if (!data) return;
-    hit = { at: now(), prAuto: data.prAuto || null };
-    KNOWN.set(key, hit);
+    if (!data) return undefined;
+    const prAuto = data.prAuto || null;
+    KNOWN.set(key, { at: now(), seq, prAuto });
     if (KNOWN.size > KNOWN_MAX) KNOWN.delete(KNOWN.keys().next().value);
-  }
-  if (!isCurrent()) return;
-  const value = row.querySelector('.rd-kv-v');
-  if (!value) return;
-  value.replaceChildren(...(hit.prAuto ? [renderRunPrFact(row.ownerDocument, hit.prAuto)] : []));
-  row.hidden = !hit.prAuto;
-  row.dataset.prAutoFor = id;
+    return prAuto;
+  })().finally(() => { ASKING.delete(key); });
+  ASKING.set(key, asked);
+  return asked;
 }
 
 /** The Workspace page's row: the workspace's own pr.open, with what applies and from where. */

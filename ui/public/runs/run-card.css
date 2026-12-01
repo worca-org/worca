@@ -25,10 +25,6 @@
    breadcrumb. The slide layout keeps its Back. */
 .runs-shell:not([data-layout="slide"]) :is(.rd > .rd-bar,.hd > .hd-bar):not(:has(> .rd-crumbs:not([hidden]))){display:none;}
 .runs-shell:not([data-layout="slide"]) :is(.rd-back,.hd-back){display:none;}
-/* Publish branch sits beside the pull request buttons, level with them; under them on a narrow card. */
-.rd-sheet-head > .hd-publish{grid-area:1 / 4;align-self:start;margin:calc((var(--rd-word-line) - var(--rd-btn-h)) / 2) 0 0 8px;}
-.rd-sheet-head > .hd-publish[hidden]{display:none;}
-@container rd-head (max-width:420px){.rd-sheet-head > .hd-publish{grid-area:3 / 1 / 4 / -1;justify-self:start;margin:8px 0 0;}}
 /* The title shares its row with the controls, so a long name wraps to a second line instead of cutting off. */
 :is(.rd-row1 > .rd-title,.hd-row1 > .hd-title){white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;}
 :is(.rd-row1,.hd-row1):has(> .rd-bar-end){align-items:flex-start;}

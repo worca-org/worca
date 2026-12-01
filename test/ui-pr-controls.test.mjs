@@ -40,10 +40,12 @@ test('slice 3: the card head holds the head buttons with the one PR slot, then t
     assert.ok(head.nextElementSibling.matches('.rd-route'), `${id}: the route follows the head`);
     assert.equal(tpl.querySelectorAll('.rd-route').length, 1, `${id}: one route`);
     assert.equal(tpl.querySelector('.rd-pr-box'), null, `${id}: no PR bar`);
-    assert.ok(tpl.querySelector('.rd-sheet-head > .rd-now-top.run-status:first-child'), `${id}: the status block opens the head`);
+    assert.equal(tpl.querySelector('.run-status'), null, `${id}: no status block (run page restyle run 08, D6)`);
+    assert.ok(tpl.querySelector('.rov-where > .rd-sheet-main > .rd-sheet-head > .rd-head-acts:first-child'),
+      `${id}: with no route the head buttons are the Where card head's first child`);
   }
   const live = page.getElementById('run-detail-tpl').content.querySelector('.rd-sheet-head > .rd-head-acts');
-  assert.ok(live.previousElementSibling.matches('.rd-now-top'), 'the head buttons follow the status block (no Live view row)');
+  assert.ok(live.nextElementSibling.matches('.rd-pr-feed[hidden]'), 'the live head: the buttons, then the hidden feed');
   const saved = page.getElementById('hist-detail-tpl').content.querySelector('.rd-sheet-head > .rd-head-acts');
   assert.ok(saved.nextElementSibling.matches('.hd-publish[hidden]'), 'Publish branch sits beside the head buttons');
   assert.equal(page.querySelectorAll('.hd-header .hd-publish').length, 0, 'never in the Details header');

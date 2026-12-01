@@ -13,9 +13,13 @@ The state line under the run's title now names the step where it named the stage
 
 The Progress card says where the run is in a large headline, with its time and cost as large numbers beside it (and, once the run is done, how many files it changed, a link to its Diff). Agent time is the time's tooltip. The time, cost and changes tiles are gone, and the rest of the card follows in one column, the live workflow last. The reason a run waits or stopped ("cost limit") is said in the state line under the title.
 
-On a live run, the times of the steps running side by side under the line count up again, every second, as the run's time does. A saved run's Agents tab now names the model each step ran, as the live one does.
+A saved run's Agents tab now names the model each step ran, as the live one does.
 
 The Progress card now ends with **the row that needs you**: the one thing the run needs from you, most urgent first, with the button that does it. A waiting question is summed up there (its card stays above the tabs), and so are kept work (Discard, Apply to branch), a cost or team-cap pause (Continue without cap, Continue past team cap), an error pause, the usage limit (Resume at), a failure, a stop, a pull request's conflicts (Fix conflicts), failing checks and a fix run (the Watch switch, at every level), a watch that stopped (Ask for changes, which posts to the run's chat and opens it), the files a sandbox changed, Away mode's answers, the run's warnings and the files outside the checkout. Each of those banners and notices is gone from the run page, its head buttons and the Chat run panel, which now looks like the page.
+
+Under the Progress card, **Now** says what runs: the step, the model it runs on and its time, said once, or one row per task or step running side by side, each with its own time counting up, every second; a paused run says where it waits and a failed or stopped one where it stopped. A row opens the Workflow tab. Once the run has finished its work, **Result** takes its place: the review's verdict ("No blocking issues flagged", or how many things to check), the tasks done, the files changed with their lines added and removed, and the artifacts, each a way into its tab. Beside it, **Where the work is** draws the route in larger stops: every stop shows, the branch says where the agents are, a parked run's branch where they pick up, the pull request is its link with "Open" and GitHub's verdict (or "conflicts with dev"), and before a pull request opens its stop says what the run's pull request policy does ("Not opened by this run · Worca default", "Opens when the changes are done · Project setting", then the outcome), so the Pull request row is gone. The head buttons end the route's current row. The status block above them is gone too: the headline says the state once.
+
+The run's facts are now the **Details** strip: Project, Labels, Cost tags, Group ("None" and Add), Sandbox (where the agents run, which used to be a line under the status), Rerun and, on a finished run at Expert, its Worktree. The findings, the Perspective checklists, the skills and a Shaper run's facts and agents follow the strip, each in a card of its own, and the run's live workflow stays last.
 
 Chips: Runs
 
@@ -27,6 +31,7 @@ Pull requests (add each number when it opens):
 - Run page restyle 05 of 13: Overview foundations
 - Run page restyle 06 of 13: the Progress card
 - Run page restyle 07 of 13: the row that needs you
+- Run page restyle 08 of 13: Now, Result, Where the work is, and the Details strip
 
 ## Chat moments
 

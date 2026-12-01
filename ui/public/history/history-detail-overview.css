@@ -1,24 +1,10 @@
 /* ---------- History detail: Overview tab ---------- */
 .hd-ov{display:flex;flex-direction:column;gap:18px;}
-.hd-ov-verdict{display:flex;align-items:center;gap:12px;padding:16px 20px;background:var(--panel);
-  border:1px solid var(--line);border-radius:var(--r-card);font:500 var(--fs-body) var(--sans);}
-.hd-ov-verdict.clean{color:var(--green-ink);}
-.hd-ov-verdict.warn{color:var(--amber-ink);}
-.hd-ov-verdict.none{color:var(--ink-2);}   /* the class the results-less arm emits */
 .hd-ov-chip{padding:5px 12px;border-radius:var(--r-xs);font:600 var(--fs-caption) var(--sans);}
 .hd-ov-chip.clean,.hd-ov-chip.st-done{background:var(--green-bg);color:var(--green-ink);}
 .hd-ov-chip.warn,.hd-ov-chip.st-paused{background:var(--amber-bg);color:var(--amber-ink-strong);}
 .hd-ov-chip.st-stopped,.hd-ov-chip.st-error{background:var(--red-bg);color:var(--red-ink);}
 .hd-ov-grid,.pd-ov-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px;}
-/* The worktree: one full-width line (label · state · shortened copyable path), spanning
-   the stat grid on the Running Overview and sitting under it on History's. */
-.hd-ov-wt{grid-column:1/-1;display:flex;align-items:center;gap:12px;min-width:0;padding:12px 20px;
-  background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);}
-.hd-ov-wt .hd-ov-label{margin:0;color:var(--ink-2);}   /* new text: --ink-2, never --ink-3 (contrast) */
-.hd-ov-wt-state{font:600 13px var(--mono);color:var(--ink);white-space:nowrap;}
-.hd-ov-wt-note{font-size:13px;color:var(--ink-2);min-width:0;}
-.hd-ov-wt-path{margin-left:auto;max-width:60%;}
-@media (max-width:640px){ .hd-ov-wt{flex-wrap:wrap;} .hd-ov-wt-path{margin-left:0;max-width:100%;} }
 .hd-ov-card,.pd-ov-card{padding:var(--pad-card);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);}
 /* Agent memory (agent-memory-design.md §6): what this run wrote into worca's memory. */
 .hd-ov-mem{padding:16px 20px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);display:flex;flex-direction:column;gap:8px;}

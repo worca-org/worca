@@ -43,6 +43,9 @@ test('a saved run without a project opens Details on Artifacts, at Simple level,
   assert.equal(after.onclick, null);
 });
 
+/** The run page's state line (run page restyle run 08: the card has no status block): its state, word and words. */
+const stateOf = (el) => { const l = el.closest('.rd, .hd').querySelector('.run-state-line');
+  return { state: l.dataset.state, word: l.querySelector('.run-state-word').textContent, text: l.dataset.text }; };
 test('a finished run without a project: its Overview never says it did not complete; Archive says its files go', async () => {
   const ctx = await boot({ fetchHandler: (u) => arms(u) || ok({}) });
   go(ctx.window, `history/${NP_KEY}/abcd1234/details`);
@@ -54,7 +57,7 @@ test('a finished run without a project: its Overview never says it did not compl
   assert.ok(sec && sec.querySelector('.rd-sheet') && sec.querySelector('.hd-ov-below'), 'the Overview painted: the run card and the lists below it');
   assert.equal(sec.querySelector('.hd-ov-verdict'), null, 'no results.json: its files are the result, no verdict line');
   assert.doesNotMatch(sec.textContent, /did not complete/);
-  assert.equal(doc.querySelector('#hist-detail .rd-sheet .run-status').dataset.text, 'Finished', 'never Ready to ship');
+  assert.equal(stateOf(doc.querySelector('#hist-detail .hd')).text, 'Finished', 'never Ready to ship');
   assert.equal(doc.querySelectorAll('#hist-detail [data-model-action="ship"]').length, 0, 'no Ship it');
   click(ctx.window, doc.querySelector('#hist-detail .hd-archive'));
   await settle(ctx.window, 4);

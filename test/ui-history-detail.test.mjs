@@ -315,7 +315,7 @@ test('an in-flight Archive survives a concurrent repaint (never a second DELETE)
 // run 07, S16: case 2), the route its patch and commands.
 const KEPT_LINE = 'Needs you · the changes could not be committed';
 const keptBtn = (doc, id) => doc.querySelector(`#hist-detail .hd-glance .rov-lead > .rov-need[data-need="kept"] [data-act="${id}"]`);
-const statusLine = (doc) => doc.querySelector('#hist-detail .hd-glance .rd-sheet .run-status').dataset.line;
+const statusLine = (doc) => doc.querySelector('#hist-detail .hd-header > .run-state-line').dataset.text;   // run page restyle run 08: no status block
 const keptShown = (doc) => statusLine(doc) === KEPT_LINE;
 const PATCH_DETAIL = { ...DETAIL, artifacts: [{ kind: 'retained-work-patch', relPath: 'retained-work.patch' }] };
 
@@ -1134,10 +1134,11 @@ test('F-2: the Local copy row, the Overview WORKTREE row and the Actions tab rea
   await openDetail(ctx, 'details/overview');
   await settle(ctx.window, 6);
   const doc = ctx.window.document;
-  const wt = () => doc.querySelector('#hist-detail .hd-ov-wt');
-  assert.match(wt().textContent, /checked out/);
-  assert.doesNotMatch(wt().textContent, /released/);
-  assert.match(wt().querySelector('.hd-ov-wt-path').title, /\/tmp\/co/);
+  // Run page restyle run 08 (C9): the Details strip's Worktree cell.
+  const wt = () => doc.querySelector('#hist-detail .rov-strip > [data-fact="worktree"] > .rd-kv-v');
+  assert.equal(wt().firstChild.textContent, 'Checked out');
+  assert.doesNotMatch(wt().textContent, /Released/);
+  assert.match(wt().querySelector('.copy-btn').title, /\/tmp\/co/);
   assert.match(checkoutTextOf(doc), /^Local copy open · since /);
   assert.equal(secOf(doc, 'overview').querySelector('.act-strip'), null, 'no Actions strip on the Overview');
   const offersCheckout = () => [...secOf(doc, 'actions').querySelectorAll('button')].some((b) => b.textContent.startsWith('Check out'));
@@ -1146,7 +1147,7 @@ test('F-2: the Local copy row, the Overview WORKTREE row and the Actions tab rea
   await deliverRows(ctx, [ROW]);
   ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'actions-changed', action: 'checkout' }) });
   await settle(ctx.window, 6);
-  assert.match(wt().textContent, /released/);
+  assert.equal(wt().firstChild.textContent, 'Released');
   assert.equal(simpleRowOf(doc), null, 'the Local copy row goes with the checkout');
   openTab(ctx.window, doc.querySelector('#hist-detail .hd-tab[data-sec="actions"]'));
   await settle(ctx.window, 6);

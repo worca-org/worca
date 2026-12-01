@@ -58,6 +58,8 @@ const OV_DETAIL = {
 // Persisted results make Diff the default tab, so Overview has to be clicked;
 // a results-null run opens on Overview already and must NOT be re-clicked (that
 // would be a no-op anyway, but asserting the state keeps the intent explicit).
+/** The Result card's verdict row (run page restyle run 08, C7): its one row that opens no tab. */
+const verdictRow = (sec) => sec.querySelector('.rov-result:not([hidden]) > .rov-rows > li > div.rov-row');
 async function openOverview(ctx) {
   await openDetail(ctx);
   const doc = ctx.window.document;
@@ -73,21 +75,24 @@ test('Overview: clean verdict, no stat cards, no task card (it is the Task tab);
       const ctx = await bootDetail({ detail: OV_DETAIL });
       const sec = await openOverview(ctx);
 
-      const verdict = sec.querySelector('.hd-ov-verdict');
-      assert.ok(verdict, 'the verdict banner renders');
-      assert.ok(verdict.classList.contains('clean'), 'an empty keyThingsToCheck is a clean verdict');
-      assert.match(verdict.textContent, /Clean: no blocking issues flagged\./);
+      // Run page restyle run 08 (C7): the verdict is the Result card's first row; the Overview has no verdict box.
+      assert.equal(sec.querySelector('.hd-ov-verdict'), null);
+      const verdict = verdictRow(sec);
+      assert.ok(verdict, 'the verdict row renders');
+      assert.equal(verdict.querySelector('.rov-row-title').textContent, 'No blocking issues flagged', 'an empty keyThingsToCheck is a clean verdict');
+      assert.equal(verdict.querySelector('.hd-ov-chip').textContent, 'Clean');
       assert.equal(sec.querySelector('ul.issues'), null, 'nothing to list when there are no findings');
 
       // One level: the stat cards are gone (the card's facts row carries Time · Cost).
       assert.equal(sec.querySelector('.hd-ov-card-duration'), null);
       assert.equal(sec.querySelector('.hd-ov-card-cost'), null);
 
-      // The worktree is a one-line row in the card's side column: its path only while it is on disk.
-      const wt = sec.querySelector('.hd-ov-wt');
-      assert.match(wt.textContent, /retained|released/);
-      if (/retained/.test(wt.textContent)) assert.equal(wt.querySelector('.hd-ov-wt-path').title, '/tmp/wt');
-      else assert.equal(wt.querySelector('.hd-ov-wt-path'), null, 'a released worktree has no path to show');
+      // Run page restyle run 08 (C9): the worktree is the Details strip's Worktree cell: its path only while it is on disk.
+      assert.equal(sec.querySelector('.hd-ov-wt'), null, 'no worktree box');
+      const wt = sec.querySelector('.rov-strip > [data-fact="worktree"] > .rd-kv-v');
+      assert.match(wt.firstChild.textContent, /^(Retained|Released)$/);
+      if (wt.firstChild.textContent === 'Retained') assert.equal(wt.querySelector('.copy-btn').title, '/tmp/wt');
+      else assert.equal(wt.querySelector('.copy-btn'), null, 'a released worktree has no path to show');
 
       // The task card left Overview for the Task tab.
       assert.equal(sec.querySelector('.hd-ov-task, .run-task, .hd-ov-tag'), null, 'Overview carries no task card or chips');
@@ -110,7 +115,7 @@ test('Overview: clean verdict, no stat cards, no task card (it is the Task tab);
       assert.ok(chips.includes('feat/log-ux'), `the source branch is a chip — got ${JSON.stringify(chips)}`);
       assert.ok(chips.includes('Alpha'), 'and so is the project name');
     } },
-    { name: 'Overview: non-done run shows the status verdict line', run: async () => {
+    { name: 'Overview: a non-done run shows no Result card and no "did not complete" sentence (Q9)', run: async () => {
       const ctx = await bootDetail({
         rows: [{ ...ROW, status: 'stopped' }],
         detail: { ...OV_DETAIL, results: null, state: { ...OV_DETAIL.state, status: 'stopped' } },
@@ -118,12 +123,9 @@ test('Overview: clean verdict, no stat cards, no task card (it is the Task tab);
       await openDetail(ctx);
       const sec = await openOverview(ctx);
 
-      const verdict = sec.querySelector('.hd-ov-verdict');
-      assert.ok(verdict.classList.contains('none'));
-      assert.match(verdict.textContent, /No review results captured\. The run did not complete\./);
-      const chip = sec.querySelector('.hd-ov-chip');
-      assert.ok(chip.classList.contains('st-stopped'), 'the chip wears the status family class');
-      assert.equal(chip.textContent, 'Stopped');
+      assert.equal(sec.querySelector('.hd-ov-verdict'), null);
+      assert.equal(sec.querySelector('.rov-result').hidden, true, 'a stopped run did not finish its work: no Result');
+      assert.ok(!sec.textContent.includes('No review results captured'));
       assert.equal(sec.querySelector('ul.issues'), null);
     } },
   ]);
@@ -141,10 +143,9 @@ test('Overview findings: keyThingsToCheck render, workspace findings collected f
       const ctx = await bootDetail({ detail: { ...OV_DETAIL, results } });
       const sec = await openOverview(ctx);
 
-      const verdict = sec.querySelector('.hd-ov-verdict');
-      assert.ok(verdict.classList.contains('warn'));
-      assert.match(verdict.textContent, /1 thing to check/);
-      assert.equal(sec.querySelector('.hd-ov-chip').textContent, '1');
+      const verdict = verdictRow(sec);
+      assert.equal(verdict.querySelector('.rov-row-title').textContent, '1 thing to check');
+      assert.equal(verdict.querySelector('.hd-ov-chip').textContent, '1');
 
       const list = sec.querySelector('ul.issues');
       assert.ok(list, 'the findings list renders beneath the verdict');
@@ -173,9 +174,8 @@ test('Overview findings: keyThingsToCheck render, workspace findings collected f
       const ctx = await bootDetail({ detail: { ...OV_DETAIL, results } });
       const sec = await openOverview(ctx);
 
-      const verdict = sec.querySelector('.hd-ov-verdict');
-      assert.ok(verdict.classList.contains('warn'), 'a perProject finding is not "Clean"');
-      assert.match(verdict.textContent, /1 thing to check/);
+      const verdict = verdictRow(sec);
+      assert.equal(verdict.querySelector('.rov-row-title').textContent, '1 thing to check', 'a perProject finding is not "Clean"');
       assert.equal(sec.querySelector('.issue-loc').textContent, 'proj-a-00000001: x.js:2',
         'the location is prefixed with its project key');
     } },
@@ -546,7 +546,7 @@ test('a failed log fetch re-arms the Logs tab for a retry', async () => {
 // Slice 3 (D13): kept work's Discard is a card head button; the recovery patch is the route's Download patch.
 // Run page restyle run 07 (S16): Discard is the row that needs you's (case 2).
 const DISCARD_KEPT = '#hist-detail .hd-glance .rov-lead > .rov-need[data-need="kept"] [data-act="discard-kept"]';
-const keptLine = (doc) => doc.querySelector('#hist-detail .hd-glance .rd-sheet .run-status').dataset.line;
+const keptLine = (doc) => doc.querySelector('#hist-detail .hd-header > .run-state-line').dataset.text;   // run page restyle run 08: no status block
 
 test('discard confirms honestly, POSTs the keyed route and shows/links the saved recovery patch', async () => {
   await checkRows([
@@ -1008,15 +1008,16 @@ test('History opens on Overview, one level: page title, status line, facts; the 
   assert.equal(hd.querySelector('.rd-to-details'), null, 'no Details button');
   assert.equal(hd.querySelector('.hd-to-run'), null, 'no ‹ Run button: there is no glance to go back to');
   // A finished run: the state word alone (its own glyph), no trail, the facts as the Progress card's numerals (run 06).
-  const st = glance.querySelector('.rd-sheet .run-status');
-  assert.ok(st.dataset.state, 'the status block names the state');
-  assert.ok(st.dataset.text.toLowerCase().includes(st.dataset.word.toLowerCase()), 'the state word is in the status line');
+  const st = hd.querySelector('.hd-header > .run-state-line');
+  assert.ok(st.dataset.state, 'the state line names the state');
+  assert.equal(glance.querySelector('.run-status'), null, 'the card has no status block (run 08, D6)');
+  assert.ok(st.dataset.text.startsWith(st.querySelector('.run-state-word').textContent), 'the state word leads the status line');
   assert.equal(hd.querySelector('.rd-trail-btn'), null, 'no trail of dots');
   assert.equal(hd.querySelector('.rd-stats'), null, 'no tiles');
   assert.deepEqual([...hd.querySelectorAll('.rov-lead .rov-nums > .rov-num > dt')].map((d) => d.textContent), ['Time', 'Cost', 'Changes'],
     'time · cost · changes');
   assert.equal(hd.querySelector('.hd-result .issues'), null, 'the things to check live below the card, not in its result column');
-  assert.equal(hd.querySelector('.rd-nowlist').textContent, '', 'no step list on a finished run');
+  assert.equal(hd.querySelector('.rov-now').hidden, true, 'no Now rows on a finished run');
   // The card no longer lists the tabs as rows (Results / How it ran are gone).
   assert.deepEqual([...hd.querySelectorAll('.hd-result [data-rd-tab]')], [], 'no tab rows on the card');
   assert.ok(![...hd.querySelectorAll('.hd-result .rd-slabel')].some((l) => /Results|How it ran/.test(l.textContent)));
@@ -1678,7 +1679,7 @@ test('History glance: the card head\'s Create PR (every level), View PR │ ▾,
         assert.equal(ctas[0].classList.contains('btn-block'), false, 'at its natural width');
         assert.equal(ctas[0].textContent, 'Create PR');
         if (pr) {
-          assert.equal(glance.querySelector('.run-status').dataset.line, 'Ready to ship · the PR was closed');
+          assert.equal(ctx.window.document.querySelector('#hist-detail .hd-header > .run-state-line').dataset.text, 'Ready to ship · the PR was closed');
           assert.ok(steps[1].classList.contains('is-closed'));
           assert.equal(steps[1].querySelector('.rd-route-place a.rd-fact-link').textContent, 'o/r#7');
           assert.equal(steps[1].querySelector('.rd-route-second').textContent, 'Closed without merging', 'the route says it was closed');
@@ -2276,7 +2277,7 @@ test('D2 (D12): flag on, a saved Care run has 1 Agents place (no Agents tab, .rd
   await settle(ctx.window, 8);
   const facts = doc.querySelectorAll('#hist-detail .rd-run-facts');
   assert.equal(facts.length, 1);
-  assert.equal(facts[0].nextElementSibling, box, 'before the Agents box');
+  assert.equal(facts[0].closest('.rov-extra').nextElementSibling, box, 'its shell is before the Agents box (run 08, D22)');
   assert.equal((doc.querySelector('#hist-detail').textContent.match(/Starts from/g) || []).length, 1);
   const planner = [...box.querySelectorAll('.plan-check-row')].find((r) => r.querySelector('.plan-check-label').textContent === 'Planner');
   assert.equal(planner.querySelector('.plan-check-detail').textContent, 'plan v2 · after the plan review');
@@ -2319,25 +2320,21 @@ test('saved run: the state line says the state on every tab; the card repeats ne
   const line = doc.querySelector('#hist-detail .hd-header > .run-state-line');
   assert.ok(line, 'the state line is a direct child of the header');
   assert.equal(line.previousElementSibling.className, 'hd-row1', 'right under the title row');
-  const card = doc.querySelector('#hist-detail .hd-glance .rd-sheet .run-status');
+  // Run page restyle run 08 (D6): the card has no status block; the headline says the state once.
+  assert.equal(doc.querySelector('#hist-detail .hd-glance .run-status'), null);
   for (const tab of [...doc.querySelectorAll('#hist-detail .hd-tab')]) {
     click(ctx.window, tab);
     await settle(ctx.window);
     assert.equal(line.dataset.text, line.textContent, tab.dataset.sec);
-    assert.ok(line.textContent.startsWith(card.dataset.word) || line.textContent.startsWith('Ready'), `${tab.dataset.sec}: ${line.textContent}`);
+    assert.ok(line.textContent.startsWith('Ready'), `${tab.dataset.sec}: ${line.textContent}`);
     assert.equal(line.closest('.hd-sec'), null);
   }
   assert.equal(line.classList.contains('is-link'), false, 'a saved run has no question to jump to');
-  const [head, ...rest] = card.dataset.text.split(' · ');
+  const [head, ...rest] = line.dataset.text.split(' · ');
   assert.equal(line.querySelector('.run-state-word').textContent, head);
-  assert.equal(card.querySelector('.run-status-word').hidden, true);
-  assert.equal(card.querySelector('.status-dot').hidden, true);
-  // Issue 1692: this finished run's card has a route, so the line says the reason too and the card's head row is gone.
-  assert.equal(line.textContent, card.dataset.text);
+  // Issue 1692: this finished run's card has a route, so the line says the reason too and the Where head is gone.
   assert.equal(line.querySelector('.run-state-step').textContent, rest.length ? ` · ${rest.join(' · ')}` : '');
-  assert.equal(card.querySelector('.run-status-detail').textContent, '');
-  assert.equal(card.querySelector('.run-status-head').hidden, true);
-  assert.equal(card.closest('.rd-sheet-head').classList.contains('is-bare'), true);
+  assert.equal(doc.querySelector('#hist-detail .hd-glance .rd-sheet-head').classList.contains('is-bare'), true);
   // The row's refresh repaints the same node.
   await deliverRows(ctx, [{ ...ROW, mtime: 2 }]);
   assert.equal(doc.querySelector('#hist-detail .hd-header > .run-state-line'), line);

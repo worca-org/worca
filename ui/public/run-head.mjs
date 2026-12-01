@@ -6,7 +6,7 @@ import { icon, runIcon, RUN_ICON } from './icons.mjs';
 import { copyButton } from './copy-button.mjs';
 import { CREATE_PR_LABEL, createPrLabel, VIEW_PRS_LABEL, viewPrLabel } from './ship-words.mjs';
 import { isSafeHref } from './actions-view.mjs';
-import { prExemptText } from '../../src/shared/pr-auto.mjs';
+import { prExemptText, prSourceText } from '../../src/shared/pr-auto.mjs';
 
 // Watch PR (#619), moved from app.js: the route and the Overview's PR rows read one wording.
 export const HD_PR_WATCH_ACTIVE = new Set(['starting', 'fixing', 'publishing']);
@@ -155,7 +155,8 @@ export function headModel(f) {
  *  keeps Fix in terminal only where the row does not carry it. Advanced and up, as the buttons were under the title.
  *  Never on a live run, a workspace, a folder copy or kept work. */
 const FIX_IN_TERMINAL = Object.freeze({ id: 'base-terminal', label: 'Fix in terminal', icon: 'terminal' });
-// Unused since run 07 (S16), with onHeadMenu and renderHeadButtons' split: run 08 (T21) deletes them.
+// Unused since run 07 (S16), with onHeadMenu and renderHeadButtons' split; not in run 08's T21 list, so a later
+// clean-up deletes them.
 const FIX_TITLE = 'Merge the base branch into this branch in a fix run';
 function withBranchActs(head, f) {
   const pub = f.published || null;
@@ -302,7 +303,7 @@ function watchParts(s, adv) {
   return out;
 }
 
-const NODE_WORD = Object.freeze({ done: 'Done', working: 'In progress', ready: 'Current', merged: 'Merged', problem: 'Needs you',
+const NODE_WORD = Object.freeze({ done: 'Done', working: 'In progress', paused: 'Paused', ready: 'Current', merged: 'Merged', problem: 'Needs you',
   review: 'With reviewers', failed: 'Failed', closed: 'Closed', future: 'Not yet' });
 
 // "Where the work is" (s2): the places the run's work passes through, in order, each with its state and one quiet line.
@@ -317,6 +318,9 @@ const DONEISH = new Set(['done', 'merged']);
 const CURRENT = new Set(['working', 'problem', 'review', 'failed']);
 const OWN = "This run's branch";
 const repos = (n) => `${n} ${n === 1 ? 'repository' : 'repositories'}`;
+/** Run page restyle run 08 (C8): a branch line is its parts joined by " · ", the first capitalised. */
+const capFirst = (parts) => (parts.length && parts[0].kind === 'text' && parts[0].text
+  ? [{ ...parts[0], text: parts[0].text[0].toUpperCase() + parts[0].text.slice(1) }, ...parts.slice(1)] : parts);
 
 /** "owner/repo#N" from a GitHub pull request URL; "#N" for any other host. */
 export function prRef(pr) {
@@ -398,7 +402,9 @@ function branchRow(f) {
   const own = sep(name ? txt(OWN) : [], builds);
   if (isLive(m)) {
     if (!name) return row('branch', 'future', place, txt('Created when the agents start building'));
-    return row('branch', 'working', place, sep(own, txt('the agents are working here')), { ...copy, pulse: !!m.pulse });
+    // C8: a parked run (model state paused) is where its agents pick up; it never pulses.
+    if (m.state === 'paused') return row('branch', 'paused', place, capFirst(sep(builds, txt('agents pick up here when it resumes'))), copy);
+    return row('branch', 'working', place, capFirst(sep(builds, txt('agents are working here'))), { ...copy, pulse: !!m.pulse });
   }
   if (f.kept) {
     const patch = f.kept.recovery && f.kept.recovery.href
@@ -410,32 +416,86 @@ function branchRow(f) {
   const base = baseOnPr(f) ? [] : baseLines(f);
   const conflicts = base.length > 0 && !!f.baseLine.canResolve;
   return row('branch', conflicts ? 'problem' : 'done', place,
-    [...sep(builds.length ? own : sep(own, txt('changes done')), publishedWords(f)), ...base], copy);
+    [...capFirst(sep(builds.length ? builds : txt('changes done'), publishedWords(f))), ...base], copy);
 }
 
 /** The PR row's second line (today's prSecond): the checks line in its colour (GitHub's verdict stays in the status
  *  line), `note`, the Watch words (a ▾ opener at Advanced and up), View fix run, then a failed Resolve's error on its own
  *  line. A stopped watch's way on is the row that needs you's Ask for changes (run 07). */
-function prSecond(f, st, note = []) {
+function prSecond(f, st, note = [], tail = []) {
   const v = st.status;
   const text = v && v.label ? (v.detail || (VERDICTS.has(v.label) ? '' : v.label)) : '';
   const tone = CHECKS_TONE[st.checks && st.checks.state] || (v && ['bad', 'run', 'ok'].includes(v.tone) ? v.tone : '');
-  return sep(text ? txt(text, tone) : [], note, ...watchParts(st, ADV.has(f.level)).map((p) => [p]),
+  return sep(text ? txt(text, tone) : [], note, ...watchParts(st, ADV.has(f.level)).map((p) => [p]), tail,
     st.resolveError ? [{ kind: 'text', text: st.resolveError, tone: 'bad', line: true }] : []);
+}
+
+/** C8: what the PR stop and the landing read: a live run, a run whose work goes no further (failed, stopped, kept
+ *  work) and a merged one (never for a run that builds on another run's branch, nor while that is not known: D2). */
+export function routeEnds(f) {
+  const m = (f && f.m) || {};
+  const g = f && f.group;
+  const live = isLive(m);
+  const ended = !live && (m.state === 'failed' || m.state === 'stopped' || !!f.kept);
+  const pr = !live && f.pr && f.pr.url ? f.pr : null;
+  const merged = upper(pr) === 'MERGED' || (!pr && m.state === 'merged' && !(g && g.buildsOn !== false) && !(!g && f.groupPending));
+  return { live, ended, merged };
+}
+
+/** The PR stop's words before C8, for a run with no saved decision or an outcome with nothing to say. */
+function todayStopWords(f, ends) {
+  const g = f.group;
+  return g ? `Opens from the ${g.kind}'s Ship card once all ${g.total} runs are done`
+    : ends.live ? 'Opens when the changes are done'
+      : f.prInput === 'PENDING' ? 'Opening' : f.prInput === 'UNKNOWN' ? 'PR status unknown' : f.noRemote ? 'Needs a git remote'
+        : f.canCreatePr ? (f.baseLine && f.baseLine.canResolve ? 'Opens once the conflicts are resolved' : 'Not opened yet') : 'Not opened';
+}
+const OUTCOME_TONE = Object.freeze({ failed: 'bad', skipped: '', blocked: 'bad' });
+/** A finished run's PR outcome in the stop's words, or null for an outcome they do not word. */
+function outcomeWords(o) {
+  if (!o) return null;
+  if (Object.hasOwn(OUTCOME_TONE, o.status)) return { text: o.reason ? `Not opened: ${o.reason}` : 'Not opened', tone: OUTCOME_TONE[o.status] };
+  if (o.status === 'held') return { text: 'Waiting for the requirements to be marked', tone: '' };
+  if (o.status === 'waiting') return { text: 'Waiting for the feature', tone: '' };
+  return null;
+}
+
+/**
+ * C8: the PR stop's second line while the run has no pull request, `{ text, tone }` (tone '' or 'bad'). It reads the
+ * run's saved PR policy `f.prAuto` (undefined: not read yet; null: no saved decision) and its outcome `f.prOutcome`
+ * (pr-auto-view.mjs prAutoOutcome). `ends`: routeEnds(f). First match wins. Pure.
+ */
+export function prStopLine(f, ends) {
+  const say = (text, tone = '') => ({ text, tone });
+  if (ends.ended || ends.merged) return say('Not opened');
+  const a = f.prAuto;
+  if (a === undefined) return say(ends.live ? '' : todayStopWords(f, ends));
+  if (a === null) return say(todayStopWords(f, ends));
+  if (a.exempt) return say(prExemptText(a.exempt));             // every exempt run is open: none
+  const source = a.feature ? `${prSourceText('feature')} (${prSourceText(a.feature.source && a.feature.source.open)})`
+    : prSourceText(a.source && a.source.open);
+  if (a.open === 'none') return say(`Not opened by this run · ${source}`);   // live and finished alike
+  if (a.feature && a.slices === 'one') {
+    // One PR for the whole feature: it opens from the feature's Ship card. A chain member and an `each` slice open their own.
+    const g = f.group;
+    const w = outcomeWords(f.prOutcome)
+      || say(g ? `Opens from the ${g.kind}'s Ship card once all ${g.total} runs are done` : "Opens from the feature's Ship card");
+    return say(`${w.text} · ${source}`, w.tone);
+  }
+  if (ends.live) return say(`${a.open === 'draft' ? 'Opens as a draft when the changes are done' : 'Opens when the changes are done'} · ${source}`);
+  // The outcome before PENDING: a live run that just ended reads PENDING until its History row lands.
+  return outcomeWords(f.prOutcome) || say(todayStopWords(f, ends));
 }
 
 function prRoute(f) {
   const m = f.m || {};
   const g = f.group;
-  const live = isLive(m);
-  const ended = !live && (m.state === 'failed' || m.state === 'stopped' || !!f.kept);   // the work goes no further
+  const ends = routeEnds(f);
+  const { live, ended, merged } = ends;
   const pr = !live && f.pr && f.pr.url ? f.pr : null;
   const s = upper(pr);
   const landing = landingOf(f);
   const target = landing ? mono(landing) : txt(g ? `The ${g.kind}'s base branch` : 'The base branch');
-  // In its base without a PR of its own: never for a run that builds on another run's branch, nor while that is not
-  // known yet (D2).
-  const merged = s === 'MERGED' || (!pr && m.state === 'merged' && !(g && g.buildsOn !== false) && !(!g && f.groupPending));
   const stackedOn = !!pr && !!g && g.shipMode === 'stacked' && g.buildsOn && !!g.prev && !g.prevPrMerged;
   const rows = [branchRow(f)];
   // C5: the Verifier opens no PR and lands nothing; its route says why instead of promising a pull request.
@@ -444,23 +504,24 @@ function prRoute(f) {
     const one = !!g && g.shipMode === 'one';
     const note = one ? txt(`carries all ${g.total} runs`) : stackedOn ? txt(`stacked on ${g.prev.label}'s pull request`) : [];
     const st = f.prStatus || {};
-    const second = s === 'OPEN' ? [...prSecond(f, st, note), ...(baseOnPr(f) ? baseLines(f) : [])]
+    // C8: the link alone (a group's one PR too). Open: then the checks line and the rest, then GitHub's verdict, or the
+    // conflict with the PR's base in its place.
+    const verdict = st.mergeable === 'CONFLICTING' ? txt(`conflicts with ${f.base || landingOf(f) || 'the base branch'}`, 'bad')
+      : verdictWords(st.status) ? txt(verdictWords(st.status)) : [];
+    const second = s === 'OPEN' ? [...sep(txt('Open'), prSecond(f, st, note, verdict)), ...(baseOnPr(f) ? baseLines(f) : [])]
       : sep(txt(s === 'MERGED' ? 'Merged' : 'Closed without merging'), note,
         st.resolveError ? [{ kind: 'text', text: st.resolveError, tone: 'bad', line: true }] : []);
-    rows.push(row('pr', s === 'MERGED' ? 'done' : s === 'CLOSED' ? 'closed' : m.prNeeds || watchStopped(m) ? 'problem' : 'review',
-      [{ kind: 'text', text: one ? `The ${g.kind}'s pull request` : 'Pull request' }, { kind: 'link', text: prRef(pr), href: pr.url }], second));
+    rows.push(row('pr', s === 'MERGED' ? 'merged' : s === 'CLOSED' ? 'closed' : m.prNeeds || watchStopped(m) ? 'problem' : 'review',
+      [{ kind: 'link', text: prRef(pr), href: pr.url }], second));
   } else {
-    const line = ended || merged ? 'Not opened'
-      : g ? `Opens from the ${g.kind}'s Ship card once all ${g.total} runs are done`
-        : live ? 'Opens when the changes are done'
-          : f.prInput === 'PENDING' ? 'Opening' : f.prInput === 'UNKNOWN' ? 'PR status unknown' : f.noRemote ? 'Needs a git remote' : f.canCreatePr ? (f.baseLine && f.baseLine.canResolve ? 'Opens once the conflicts are resolved' : 'Not opened yet') : 'Not opened';
-    rows.push(row('pr', 'future', txt('Pull request'), txt(line)));
+    const line = prStopLine(f, ends);
+    rows.push(row('pr', 'future', txt('Pull request'), line.text ? txt(line.text, line.tone) : []));
   }
   const tLine = merged ? 'Merged here'
     : ended || s === 'CLOSED' ? 'Not merged'
       : g && !pr ? `Lands here when the ${g.kind} ships`
         : stackedOn ? `Lands here after ${g.prev.label}'s pull request merges`
-          : 'Lands here when the pull request is merged';
+          : pr ? 'Lands here when the pull request is merged' : 'Lands here when a pull request is merged';
   rows.push(row('target', merged ? 'merged' : 'future', target, txt(tLine)));
   const link = pr ? [{ kind: 'link', text: prRef(pr), href: pr.url }] : [];
   const fold = merged ? { state: 'merged', kind: 'target', parts: sep([{ kind: 'text', text: 'Merged into ' }, ...(landing ? mono(landing) : txt('the base branch'))], link) }
@@ -566,17 +627,28 @@ export function setRouteOpen(on, store = globalThis.localStorage) {
   try { store.setItem(ROUTE_OPEN_KEY, v); } catch { routeOpenMemo = v; }
 }
 let routeLabelIds = 0;
+/** The route host's label id (`rd-route-label-N`), assigned once per host: both page templates carry a route. The run
+ *  pages give it to their Where card's title (C8). */
+export function routeLabelId(host) {
+  if (!host.dataset.labelId) host.dataset.labelId = `rd-route-label-${(routeLabelIds += 1)}`;
+  return host.dataset.labelId;
+}
 
 /**
  * Paint routeModel's route into `host` (.rd-route), idempotent through a signature. `h`: { onCopy(btn, name),
  * onWatch(anchor), onCommit(), fixRunHref(pid), onFixRun(event, pid), storage? }. A rebuild refocuses the control that
- * had focus (its `data-route` key).
+ * had focus (its `data-route` key). Run page restyle run 08 (C8), the run pages' options: `fold: false` draws no head
+ * row and every stop whatever `model.fold` says; `labelEl` (the card's title, carrying routeLabelId(host)) names the
+ * list in place of the route's own label; `iconSize` sizes the stop icons (icon() writes an inline size; default 11).
  */
 export function renderRoute(host, model, h = {}) {
   if (!host) return;
   host.hidden = !model;
-  const open = !!model && !!model.fold && routeOpenWanted(h.storage);
-  const sig = model ? JSON.stringify([model, open]) : '';
+  const foldable = h.fold !== false && !!model && !!model.fold;
+  const open = foldable && routeOpenWanted(h.storage);
+  const size = h.iconSize || 11;
+  const labelId = h.labelEl ? h.labelEl.id || routeLabelId(host) : routeLabelId(host);
+  const sig = model ? JSON.stringify([model, open, foldable, size, labelId, !h.labelEl]) : '';
   if (host.dataset.sig === sig) { placeHeadActs(host, h); return; }
   host.dataset.sig = sig;
   if (!model) { placeHeadActs(host, h); host.replaceChildren(); return; }
@@ -584,14 +656,14 @@ export function renderRoute(host, model, h = {}) {
   const had = doc.activeElement && host.contains(doc.activeElement) ? doc.activeElement.dataset.route || '' : '';
   const head = doc.createElement('div');
   head.className = 'rd-route-head';
-  const label = doc.createElement('span');
-  label.className = 'rd-route-label';
-  // One id per host (both page templates carry a route), kept across rebuilds; the list is aria-labelledby it.
-  if (!host.dataset.labelId) host.dataset.labelId = `rd-route-label-${(routeLabelIds += 1)}`;
-  label.id = host.dataset.labelId;
-  label.textContent = 'Where the work is';
-  head.append(label);
-  if (model.fold) {
+  if (!h.labelEl) {
+    const label = doc.createElement('span');
+    label.className = 'rd-route-label';
+    label.id = labelId;   // the list is aria-labelledby it, kept across rebuilds
+    label.textContent = 'Where the work is';
+    head.append(label);
+  }
+  if (foldable) {
     const t = doc.createElement('button');
     t.type = 'button';
     t.className = 'btn btn-sm btn-quiet rd-route-toggle';
@@ -605,7 +677,8 @@ export function renderRoute(host, model, h = {}) {
   }
   const acts = h.acts || null;
   const actsFocus = acts && doc.activeElement && acts.contains(doc.activeElement) ? doc.activeElement : null;
-  host.replaceChildren(head, model.fold && !open ? foldLine(doc, model.fold, h) : routeList(doc, model, h, label.id));
+  host.replaceChildren(...(head.childNodes.length ? [head] : []),
+    foldable && !open ? foldLine(doc, model.fold, h, size) : routeList(doc, model, h, labelId, size));
   placeHeadActs(host, h);
   if (actsFocus && actsFocus.isConnected) actsFocus.focus();   // the rebuild moved the group with its focused button
   if (had) { const back = host.querySelector(`[data-route="${had}"]`); if (back) back.focus(); }
@@ -627,18 +700,18 @@ export function placeHeadActs(host, h = {}) {
   if (to && acts.parentNode !== to) to.append(acts);
 }
 
-function routeDot(doc, kind, state, pulse = false) {
+function routeDot(doc, kind, state, pulse = false, size = 11) {
   const dot = doc.createElement('span');
   dot.className = `rd-route-dot is-${state}${pulse ? ' is-pulse' : ''}`;
   dot.setAttribute('role', 'img');
   dot.setAttribute('aria-label', NODE_WORD[state]);
-  dot.append(icon(doc, KIND_ICON[kind], 11, 'ic rd-route-ic'));
+  dot.append(icon(doc, KIND_ICON[kind], size, 'ic rd-route-ic'));
   return dot;
 }
-function routeList(doc, model, h, labelId) {
+function routeList(doc, model, h, labelId, size = 11) {
   const ol = doc.createElement('ol');
   ol.className = 'rd-route-list';
-  ol.setAttribute('aria-labelledby', labelId);   // the visible "Where the work is" label
+  ol.setAttribute('aria-labelledby', labelId);   // the visible "Where the work is": the route's label or the card's title
   model.rows.forEach((r, i) => {
     const li = doc.createElement('li');
     li.className = `rd-route-row is-${r.state}`;
@@ -655,18 +728,18 @@ function routeList(doc, model, h, labelId) {
     second.className = 'rd-route-second';
     for (const p of r.second) second.append(routePart(doc, p, h, i));   // focus keys watch-N / commit-N
     main.append(place, second);
-    li.append(routeDot(doc, r.kind, r.state, r.pulse), main);
+    li.append(routeDot(doc, r.kind, r.state, r.pulse, size), main);
     ol.append(li);
   });
   return ol;
 }
-function foldLine(doc, fold, h) {
+function foldLine(doc, fold, h, size = 11) {
   const p = doc.createElement('p');
   p.className = `rd-route-fold is-${fold.state}`;
   const tx = doc.createElement('span');
   tx.className = 'rd-route-fold-tx';
   for (const x of fold.parts) tx.append(routePart(doc, x, h, 'fold'));
-  p.append(routeDot(doc, fold.kind, fold.state), tx);
+  p.append(routeDot(doc, fold.kind, fold.state, false, size), tx);
   return p;
 }
 /** D15: the one copy button (copy-button.mjs); the host's onCopy copies through copyFromButton (the tick, "Copied"). */

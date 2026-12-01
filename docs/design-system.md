@@ -311,7 +311,7 @@ or an extra run that builds on nothing (no link is drawn into it) stands in the 
 | lit run | `.rom-run.is-lit::before` | the pointed or kept run's still ring: 22px, `2px solid var(--ink)`, on the run box, never on the pulsing dot; no transition |
 | number | `.rom-n` | the run's number above its dot, centred, on `--bg`, its bottom 11px over the dot's centre, 11px `--ink-2` (§Charts) |
 
-The map is placed on the feature page's Runs tab only, behind a Show order / Hide order toggle (the run page's
+The map is placed on the feature page's Runs tab only, behind a Show order / Hide order toggle (the route fold's
 `.rd-route-toggle` pattern: a quiet small button with a chevron, `aria-expanded`, `aria-controls`). It is closed each time
 the page opens and offered only from 5 runs whose links branch or join (`showOrderOffered`), never for a plain chain. The
 Chat card and the Runs sidebar never show it. `ui/public/group-page.mjs` `syncShowOrder` creates and removes the node.
@@ -637,11 +637,11 @@ On the run page the state is not the card's: the header's state line under the t
 step cut with "…"). The step is the one the run status line's bubble is on, and none while it has no bubble; a run
 whose line has no steps keeps the step it said (see Run status line). Since run page restyle run 06 the state line
 also says the reason, a timing or a verdict for every run ("Paused · cost limit", "Needs you · conflicts with dev",
-"Ready to ship · not in dev yet"), and the card's status block says none: it keeps its role rows and, for a line with
-no steps, the stage bar, and its head row hides. The card starts with Progress (`.rov-lead`: the headline says the
-state once, then Time and Cost, then the run status line); a finished run's head buttons end the route's current row.
-While a question waits, only the state line leads to it. Both are painted from one model (`statusSplit`), so their
-words and colour cannot differ.
+"Ready to ship · not in dev yet"). Since run 08 the card has no status block: it starts with Progress (`.rov-lead`: the
+headline says the state once, then Time and Cost, then the run status line, or for a line with no steps the old stage
+bar, `.rov-oldbar`), the role reviews are the Now card's rows, and the head buttons end the route's current row, or,
+with no route, sit in the Where the work is card's head. While a question waits, only the state line leads to it. The
+state line and the headline are painted from one model, so their words and colour cannot differ.
 
 A card with its own title
 (the chat run card) keeps the state at 13px / 600 under it. Its head is one row centred on the title's line box (no
@@ -659,31 +659,42 @@ carries `aria-disabled` and its reason as `title` and `aria-description`; a refu
 `p.run-status-err[role="alert"]` beside it. The chat card's state line holds the same main at its right. There is no
 Create PR and no View PR ▾ in the head: Create N PRs is on the Ship card, and the PR actions are in the page bar's ⋯ menu.
 ### Route
-The run page card's read-only "Where the work is" route (`.rd-route`, `ui/public/run-head.mjs` `routeModel` /
-`renderRoute`), under the status line after a `--line` divider, at every level from the start of the run. The label
-"Where the work is" is sentence case, 12px `--ink-2` (`.rd-route-label`, the facts labels' style), and names the `ol`
-(`aria-labelledby`). One row per place the work passes through, in order: the PR path (the run's branch → Pull request →
+The run page's read-only "Where the work is" route (`.rd-route`, `ui/public/run-head.mjs` `routeModel` /
+`renderRoute`), in the Where the work is card (`.rov-where`), at every level from the start of the run. The card's
+title (`h2.rov-title`, "Where the work is") names the card and the `ol` (`aria-labelledby`, the route's own id,
+`routeLabelId`); the run pages pass it as `labelEl`, so the route draws no label of its own. One row per place the
+work passes through, in order: the PR path (the run's branch → Pull request →
 where it lands), the Push path (the source branch, after the run's own branch when it was not merged back → the remote,
 `remote/source`), a Folder run (The run's copy → the project folder) and a workspace (one row per member: its name, then
 `branch → target` in mono; an unchanged member reads "No changes in this repository"). Where a feature's or chain's run
 lands is the feature's base (`landingOf`), never the previous run's branch; while the group lists load it reads "The
-base branch". Each row is a 20px circle (`.rd-route-dot`: an 11px `icons.mjs` icon for the kind of place, `git`,
-`pull-request`, `merge`, `remote` or `folder`; a 1.5px ring in the state's colour, its `aria-label` the state word), the
-place (mono names truncate with an ellipsis, the full name in `title`) and one quiet 12px `--ink-2` status line
-(`.rd-route-second`, it wraps). States: working peach (pulses), done green, problem amber, review blue (with reviewers),
-failed red, merged violet, closed slate, future a hollow `--line-2` ring. A 1px connector runs under each circle but the
-last, `--green` between two done or merged rows (`.is-linked`), `--line-2` otherwise. The current row
-(`aria-current="step"`) is the first row in progress, needing someone or failed, else the last row that is not future.
+base branch". Each row is a 28px circle (`.rd-route-dot`: a 14px `icons.mjs` icon for the kind of place, `git`,
+`pull-request`, `merge`, `remote` or `folder`, sized by `renderRoute`'s `iconSize`; a 2px ring in the state's colour, its
+`aria-label` the state word), the place (mono names truncate with an ellipsis, the full name in `title`) on the circle's
+line, and one quiet 12px `--ink-2` status line (`.rd-route-second`, it wraps); 16px between rows. States: working peach
+(pulses), paused slate (a parked run's branch), done green, problem amber, review green (with reviewers), failed red,
+merged violet, closed slate, future a hollow `--line-2` ring. A 2px dotted `--line-2` connector runs under each circle
+but the last, solid `--green` between two done or merged rows (`.is-linked`; after a merged pull request too). The
+current row (`aria-current="step"`) is the first row in progress, needing someone or failed, else the last row that is
+not future. A branch line is its parts joined by " · ", the first capitalised: "Agents are working here" ("Builds on
+Run 2 · agents are working here"), "Agents pick up here when it resumes", "Changes done · published to origin".
 The run's own branch row carries the copy button (`.rd-route-copy`, `.btn.btn-sm.btn-quiet`, never shrinks; `margin-block:-4px`
-keeps the place line 20px so the name centres on its circle; the copied tick as `.hd-branch-copy`). The status lines hold what the facts rows used to: the checks line in its colour
-(`--green-ink` passed, `--blue-ink` running, `--amber-ink` failed; GitHub's verdict stays in the head status line),
-Download patch, `Commit it yourself` and `Watching` (a ▾ opener at Advanced and up) as `button.rd-fact-act`, View fix
-run, and the Watch-stopped hint and a failed Resolve's error each on their own line. The route's PR is a plain
-`owner/repo#N` link (`.rd-fact-link`): the circle and the status line carry its state, so it has no `prChip`; the Runs
-list keeps the `prChip` with its state word, since a list row has no circle. At an end state (merged, PR closed,
-pushed, applied or discarded, every changed workspace member merged) the route folds to one line (`.rd-route-fold`,
-for example "Merged into dev · worca/worka-cc#905") with a `Show route` / `Hide route` toggle (`.rd-route-toggle`,
-`aria-expanded`); the choice is remembered once for every run page (`worca-cc.run.showRoute`).
+keeps the place line short so the name centres on its circle; the copied tick as `.hd-branch-copy`). The status lines hold what the facts rows used to: the checks line in its colour
+(`--green-ink` passed, `--blue-ink` running, `--amber-ink` failed), Download patch, `Commit it yourself` and `Watching`
+(a ▾ opener at Advanced and up) as `button.rd-fact-act`, View fix run, and a failed Resolve's error on its own line.
+The route's pull request is its `owner/repo#N` link alone (`.rd-fact-link`; a feature's one PR too): the circle and
+the status line carry its state, so it has no `prChip`; the Runs list keeps the `prChip` with its state word, since a
+list row has no circle. An open PR's line reads "Open", then the checks line and the watch words, then GitHub's
+verdict ("waiting for a review"), or, while it conflicts, "conflicts with dev" in `--amber-ink` in the verdict's
+place; a merged one reads "Merged" (the violet state), a closed one "Closed without merging". Before a pull request
+exists its stop reads the run's PR policy (`prStopLine`, the policy read by `pr-auto-view.mjs` `loadRunPrAuto`), so
+the run page has no Pull request fact row: nothing while a live run's policy is unread, "Not opened by this run ·
+Worca default" for a run that opens none, "Opens when the changes are done · Project setting" (or "as a draft")
+while it works, a one-PR feature slice's "Opens from the feature's Ship card · From the feature (…)", an exempt run's
+reason, and once it finished its outcome ("Not opened: <reason>", "Waiting for the feature"). Without a pull request
+the landing reads "Lands here when a pull request is merged". The run pages never fold the route (`fold: false`):
+every stop shows at every state. `renderRoute` keeps its fold for a caller that does not pass `fold: false` (one line,
+`.rd-route-fold`, with a `Show route` / `Hide route` toggle, `.rd-route-toggle`).
 
 The feature page (feature layout) draws the same Route in its Overview card (`.gpage-route`), never folded, with three
 rows: the feature's branch, the Pull request and the base branch. Their status lines read how many runs are in the
@@ -695,10 +706,10 @@ frame and writing nothing when nothing changed. One stop per workflow step, a bu
 steps that sent work back waiting under the line, the way back, and the task cells of a step that fans out. It sits in
 the run card's Progress card, under its headline and numerals (`.rov-line`, `.rov-lead`'s child after `.rov-head`), on
 four hosts with one painter: the live and the saved run page, each on the full page and in the chat's run panel. It shows at every level.
-While it has steps, the card's status block keeps its stage bar hidden; a run whose line has no steps (a v1 manifest,
-an Auto run still choosing its workflow) keeps that bar, with its focus stop on the live page, and the header's
-state line keeps the step it said (with the reason, as for every run since run 06); the Progress card's headline is
-then the page model's word. The Runs list,
+A run whose line has no steps (a v1 manifest, an Auto run still choosing its workflow) shows the old stage bar under
+it instead (`.rov-lead > .rov-oldbar`, `paintProgressBar`), with its "Run progress" focus stop on the live page, and
+the header's state line keeps the step it said (with the reason, as for every run since run 06); the Progress card's
+headline is then the page model's word. A line with steps hides that bar, and nothing in it takes the focus. The Runs list,
 the chat run card, the home tile and the group page keep the four-stage bar.
 The line is not a control: nothing in it takes focus, and a step's name and state show on hover (`title`). A screen
 reader reads the steps as an ordered list, each with its state, and one sentence spoken when the step, the state, the
@@ -722,8 +733,24 @@ Now or Result beside Where the work is, the Details strip, then the blocks the c
 both run pages and in the Chat run panel (`section.rov-card.rov-lead`): the headline and its sub (the run status
 line's words, `paintRovHeadline`), Time and Cost as large numerals and Changes once the run is done
 (`dl.rov-nums`, `paintRovNums`; agent time is the Time numeral's tooltip, a cost note joins the Cost label), then the
-run status line in `.rov-line`. The run pages draw no stat tiles. Until the later cards land, the rest of the old card
-follows in one card of its own (`.rov-rest`), one column, the live workflow graphic its last block. One card shell
+run status line in `.rov-line`. The run pages draw no stat tiles. Then, side by side (one column in a card under
+760px), Now or Result beside Where the work is (`div.rov-pair`; with one hidden the other takes the row, an empty pair
+takes no room). Now (`section.rov-card.rov-now`, `paintRovNow`) says what runs: one step names its step, model and
+time once in its step line; several tasks or steps each get a row (`button.row-btn.rov-row`, into the Workflow tab),
+each with its step's time, which the page's one ticker moves; the role reviews follow. A parked run reads "Paused
+here", a failed or stopped one "Where it stopped"; with nothing running it says what happens ("Setting up the
+worktree", "Between steps"). Once the run finished its work Result takes its place (`section.rov-card.rov-result`,
+`paintRovResult`): the review's verdict as its first row, with the product's chip, then the tasks done, the files
+changed (+added −removed, into the Diff tab; a Folder run's copy, into Changes) and the artifacts (Advanced; Simple on
+a run without a project); a row whose data has not landed is left out, and a card with no row hides. Where the work
+is (`section.rov-card.rov-where`) holds the route (see Route), the head buttons and the Local copy group, and hides
+with nothing to show. The Details strip follows (`dl.rd-kv.rov-strip`, "Details"): Project, Labels, Cost tags, Group
+(Advanced: "None" and Add), Sandbox (where the agents run; "Not sandboxed" links Choose a setup), Rerun and, on a saved
+git run, Worktree (Expert: Released, Retained or Checked out, then its note or its path's copy button), each cell its
+label over its value and its one control at the right. Then the blocks the canvas does not draw, each in the card
+shell: a Shaper run's stop line and facts, its agents, the findings (titled "Findings"), the Perspective checklists and
+the skills (Advanced), and, while the run goes, the live workflow graphic, the card's last block. A saved run's
+Memory changes stay under the card. One card shell
 dresses them all, for the run page only: `.rov-card` is `--panel` with a 1px `--line` border, the 12px corner
 (`--r-lg`) and `--pad-card`; `.rov-card-head` is a baseline row, the title left and a quiet 12px `--ink-2` note right;
 `.rov-title` is `--fs-section` / 600 / -0.01em. The headline is `--fs-hero` (`--fs-display` in a card under 760px), the
@@ -1072,8 +1099,8 @@ a coloured word for a state.
   no page header; the Marketplace's tabs are its header (Marketplace exceptions). The Models page's tabs are its header
   too: no intro, a line icon before each tab's name (Models tabs).
 - Stat tiles hold numbers only (the feature card's runs, cost and time). The run pages draw none: their time and cost
-  are the Progress card's numerals. A list of chips goes in its own labelled row, for example the Cost tags row in the
-  run page's facts block, never stacked inside a tile or a numeral. The value is sans with tabular figures.
+  are the Progress card's numerals. A list of chips goes in its own labelled row, for example the Cost tags cell of
+  the run page's Details strip, never stacked inside a tile or a numeral. The value is sans with tabular figures.
 - Run and group pages share one head: the bar (Back, a 28px chevron `Back to Runs`, in every layout; the breadcrumb
   `Runs › Run tags › Run 2` beside it when the list stands beside the page; Run after; on the right the one primary
   action, Stop, ⋯), the title (one line, cut with "…" where the column ends; the cut is CSS only, the stored name is
@@ -1081,14 +1108,15 @@ a coloured word for a state.
   a run in a group has no group row in its facts block, and the breadcrumb names and links its group. A group page's
   title keeps its kind chip (`Feature` / `Chain` / `Group`). The run page's header has no box: its edges are the tabs'
   and the content's, and under the title row it holds the state line (see Card head); `.pd-header` (project and
-  workspace pages) keeps its box. Then the card: the status block (on the group page the state word as the card's
-  headline with its detail under it; on the run page no words: the state line says the reason), the head buttons at its
-  right, centred on that line, with the PR control among them; see Card head and PR controls. On the run page the
-  Progress card leads (its headline, Time and Cost, the run status line; see Run page cards and Run status line), above
-  that head row, and the state line names the step the line is on where it named the stage
-  (`Paused · Implementation`). Then the route ("Where the work is") under a `--line` divider, the facts block (`.rd-kv`:
-  Project, Labels, Cost tags and Group, in that order; 12px `--ink-2` labels, 13px values, one row per fact and one place
-  to edit it; a quiet button that leads a value pulls back by its padding so its text sits on the value column). The
+  workspace pages) keeps its box. Then the card. On the group page: the status block (the state word as the card's
+  headline with its detail under it), the head buttons at its right, centred on that line, with the PR control among
+  them (see Card head and PR controls), then the route ("Where the work is") under a `--line` divider and the facts
+  block (`.rd-kv`: 12px `--ink-2` labels, 13px values, one row per fact and one place to edit it; a quiet button that
+  leads a value pulls back by its padding so its text sits on the value column). On the run page there is no status
+  block: the Progress card leads (its headline, Time and Cost, the run status line; see Run page cards and Run status
+  line), the state line says the state and the reason and names the step the line is on where it named the stage
+  (`Paused · Implementation`), then Now or Result beside Where the work is (its route ends with the head buttons) and
+  the Details strip (Project, Labels, Cost tags, Group, Sandbox, Rerun, Worktree), each fact a cell. The
   group and feature pages add their tiles under it (`--fs-stat` sans values with tabular figures, `--pad-tile`
   padding); the run pages have none. No PR bar, no kept-work, merge-back or Apply box: their actions are head buttons.
   The branch's own facts are lines of the route, never of the header: the branch row says "published to origin" or

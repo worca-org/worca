@@ -234,7 +234,7 @@ test('sensitivity: flag on for a marked run differs from the unmarked twin, live
   differs(ownsOn.facts, twin.facts, 'live · owns on vs twin on (.rd-run-facts)');
   const savedCareOn = await savedPage(RUNS.care, true);
   differs(savedCareOn, await savedTwin(), 'saved · care on vs twin on');
-  assert.match(savedCareOn.overview, /class="rd-run-agents"/, 'sensitivity · saved · care on: the Overview holds .rd-run-agents');
+  assert.match(savedCareOn.overview, /class="rd-run-agents[ "]/, 'sensitivity · saved · care on: the Overview holds .rd-run-agents');
 });
 
 // ── The Runs-list group row ─────────────────────────────────────────────────────────────────────────────────────────

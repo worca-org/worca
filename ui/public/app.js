@@ -106,7 +106,7 @@ import { createLogDrawer } from './log-drawer.mjs';
 import { mountRunsResize } from './runs-resize.mjs';
 import { decorFromState, applyDecor, isGraphManifest, ledgerRows } from './graph/run-decor.mjs';
 import { mountRunGraph } from './graph/run-hosts.mjs';
-import { paintRunScope, scopeDetails } from './run-scope-line.mjs';
+import { scopeDetails } from './run-scope-line.mjs';
 import { nowRows, glanceCopy, nodeLabel, preflightOpen, dotState } from './run-glance.mjs';
 import { foldTabs } from './tab-fold.mjs';
 import { workModeOf, isGitRun, isFolderRun, isNoProjectRun, NO_PROJECT_KEY, projectKind, kindChip, RUN_KIND_CHIP, folderMembersOf } from './run-kind.mjs';
@@ -123,9 +123,10 @@ import { CREATE_PR_LABEL, CREATE_PR_FAILED, CREATING_PR, VIEW_PR_LABEL, VIEW_PRS
 import { worktreeNoticeModel, worktreeRowState, retainedCommands, recoveryPatchKind, uncommittedPatchName, applyConfirmMessage, applyOutcome, checkoutRowValue, memberLabel } from './worktree-notice.mjs';
 import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
 import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintStageBlocks, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
-import { paintRunStatus, paintStateLine, stageBarOf, syncActions, pauseResumeOwn, sliceHeadModel } from './run-status-card.mjs';
+import { paintStateLine, stageBarOf, syncActions, pauseResumeOwn, sliceHeadModel } from './run-status-card.mjs';
+import { paintProgressBar } from './run-progress-bar.mjs';
 import { paintRunLine, lineCache } from './run-line.mjs';
-import { paintRovHeadline, paintRovNums, progressNums, setNumeral, paintRovNeed } from './run-overview.mjs';
+import { paintRovHeadline, paintRovNums, progressNums, setNumeral, paintRovNeed, nowModel, paintRovNow, stepRunMs, resultModel, paintRovResult } from './run-overview.mjs';
 import { runNeed } from './run-needs.mjs';
 import { renderAskChanges } from './chat/ask-changes.mjs';
 import { buildGroupPage, paintGroupPage, runReceipts, groupPrList, showCard } from './group-page.mjs';
@@ -137,7 +138,7 @@ import { setShipDialogOpener, shipReason, firstOpenControl, addFixRunsOf } from 
 import { focusOncePainted, runNextMain } from './shape/next-step-main.mjs';
 import { pageModel, runCrumbs, paintCrumbs, syncFacts, groupHrefOf } from './run-page-head.mjs';
 import { rerunGate, rerunPrefill, rerunNotes, rerunLinkModel } from './run-rerun.mjs';
-import { headModel, routeModel, routeGroupOf, renderHeadButtons, renderRoute, prMenuItems, canResolvePr, showsFixConflicts, HD_PR_WATCH_ACTIVE,
+import { headModel, routeModel, routeGroupOf, renderHeadButtons, renderRoute, routeLabelId, prMenuItems, canResolvePr, showsFixConflicts, HD_PR_WATCH_ACTIVE,
   hdPrWatchLabel, WATCH_HELP, pushLabel, pushTip, tryServiceOf, withTip, landingOf, prRef } from './run-head.mjs';
 import { delegateQuestion } from './question-delegate.mjs';
 import { loadRunsView, saveRunsView, viewChip, viewMenuItems } from './runs-view-menu.mjs';
@@ -201,7 +202,7 @@ import { loadExecEnvs, execEnvKnown, execEnvLabel, execEnvTitle, execEnvTitleWit
 import { paintExecEnvStatusChip, watchExecEnvStatus } from './exec-env-status.mjs';
 import { paintExecEnvCardBackend, paintExecEnvCardValues, readExecEnvCard } from './exec-env-settings-card.mjs';
 import { paintProjectAddForBox, projectAddModeForBox, setWorcaBox, worcaBox } from './worca-box.mjs';
-import { execEnvSegNode, paintLocalRunNote, paintRunExecLine, runExecEnvSeg } from './run-sandbox-note.mjs';
+import { execEnvSegNode, paintLocalRunNote, paintSandboxCell, runExecEnvSeg } from './run-sandbox-note.mjs';
 import { loadSecurityStatus } from './security-status-view.mjs';
 import { guardModal, dialogOpen, DISCARD_MESSAGE } from './modal-guard.mjs';
 import { createVoiceController } from './ask-voice.mjs';
@@ -357,7 +358,7 @@ import { runCostBreakdown, floorText, auxLabelForSubagent } from '../../src/shar
 import { costBreakdownEl, costSummaryText, awayTotalText } from './cost-breakdown.mjs';
 import { describeRun, describeNewRun, describeAwayRow } from '../../src/shared/away-mode/describe.mjs';
 import { createSchedulesView } from './schedules-view.mjs';
-import { createRunPrFields, mountWorkspacePrSetting, paintRunPrAuto, knownPrExempt } from './pr-auto-view.mjs';
+import { createRunPrFields, mountWorkspacePrSetting, knownPrExempt, loadRunPrAuto, knownPrAuto, prAutoOutcome } from './pr-auto-view.mjs';
 import { createRequirementsView } from './requirements-view.mjs';
 import { mountDesignView, pushDesignFrame, designHello, designNavCount, paintDesignNav } from './design/view.mjs';
 import { createDesignChat } from './design/chat.mjs';
@@ -27945,9 +27946,11 @@ function paintHdGlance(screen, record, data) {
   paintGroupLine(glance.querySelector('.rd-kv .rd-group-line'), record.id || '', record.title || '', home);
   paintRunPlace(screen, home);
   paintRunLabels(glance.querySelector('.rd-kv [data-fact="labels"] > .rd-kv-v'), { pipelineId: data.state.id, labels: data.state.labels, onSaved: (l) => { data.state.labels = l; } });
-  const hdExempt = knownPrExempt(data.state.id);
-  void paintRunPrAuto(glance.querySelector('.rd-kv [data-fact="pr-auto"]'), data.state.id, st.status, () => !!histDetailState && histDetailState.data === data)
-    .then(() => { if (!hdExempt && knownPrExempt(data.state.id) && histDetailState && histDetailState.data === data) paintHdHead(screen, hdCurrentRecord(record), data); });   // C5: the route reads it
+  // C8: the route's PR stop reads the run's PR policy; a new answer repaints the head while this run is still the one shown.
+  const hdPrAuto = JSON.stringify(knownPrAuto(data.state.id));
+  void loadRunPrAuto(data.state.id, st.status).then((a) => {
+    if (a !== undefined && JSON.stringify(a) !== hdPrAuto && histDetailState && histDetailState.data === data) paintHdHead(screen, hdCurrentRecord(record), data);
+  });
   paintRerunOf(glance.querySelector('.rd-kv [data-fact="rerun"]'), st.rerunOf);
   paintRerunCarrier(screen.querySelector('.hd-rerun'), { id: st.id, title: record.title || st.title, status: record.status || st.status, live: runLiveHere(st.id) });
   syncFacts(glance.querySelector('.rd-kv'));
@@ -28627,6 +28630,9 @@ function paintHdFacts(screen, record, data) {
   const st = data.state;
   const tags = costTagsFact(st.tags, record && record.projectDir, () => { if (screen.isConnected) paintHdGlance(screen, record, data); }, record && record.target);
   paintHdCards(screen, record, data);
+  // Where its agents ran: the Details strip's Sandbox cell (C9), from the saved state's execution environment.
+  paintSandboxCell(glance.querySelector('.rd-kv [data-fact="sandbox"]'),
+    runExecEnvSeg({ execEnv: st.execEnv }, { box: worcaBox(), label: execEnvLabel, titleWithArticle: execEnvTitleWithArticle }));
   // D16: a finished run always has the row, so "Add cost tags" stays reachable.
   paintCostTagsCell(screen, tags || { tags: [], missing: [] });
   // Only when the row was rebuilt (its control is gone): re-appending on every glance repaint would move an open
@@ -28657,6 +28663,29 @@ function paintHdCards(screen, record, data) {
     costNote: glanceCostNote(st, costSummaryText(runCostBreakdown(st.steps, st.totalCostUsd), fmtUsd)),
     changes,
   }, { duration: fmtDuration, usd: fmtUsd }));
+  // Run 08 (C6): the Now card reads the run the head reads. The pipeline's run in this tab, when it has rows (as
+  // paintHdHead's line: a run seen through hello alone keeps the saved rows), else the saved state; its status is the one
+  // the page shows (hdShownStatus: an ended row beats a parked run in this tab), and a waiting question is the live
+  // run's (a saved state has none). A saved run's role reviews are in the Workflow tab. The status always reaches
+  // nowModel, which reads it before the page model's state.
+  const tabRun = hdPipelineRun(record);
+  const src = tabRun && Array.isArray(tabRun.steps) && tabRun.steps.length ? tabRun : st;
+  const shown = String(hdShownStatus(tabRun, String((record && record.status) || st.status || '').toLowerCase()).status || '').toLowerCase();
+  const asking = hdLiveRun(record);
+  paintRovNow(screen.querySelector('.hd-glance .rov-pair > .rov-now'), nowModel(
+    { steps: src.steps, stepper: src.stepper || st.stepper, active: src.active, pendingQuestion: asking ? asking.pendingQuestion : null, status: shown },
+    { state: '', models: nowModelLabels(src.stepper || st.stepper, src.runEngine || st.runEngine, src.steps), now: Date.now(), roles: null,
+      setup: { workMode: hdWorkMode(record, data) } }), { duration: fmtDuration });
+  // Run 08 (C7): Result, from the saved results (the verdict the Overview's box said), the ledger and the artifacts.
+  const results = data.results || null;
+  const fcS = hdWorkMode(record, data) === 'folder' ? changesCounts(hdChangesOf(record, data) || { state: 'pending' }) : null;
+  paintResultCard(screen.querySelector('.hd-glance .rov-pair > .rov-result'), {
+    done: shown === 'done', checks: results ? hdChecks(results).length : null, tasksDone: tasksDoneOf(src.steps),
+    files: gitOn() && isGitRun(hdRunOf(record, data)) ? resultFiles(results, hdFolderMembers(record, data)) : null,
+    folderFiles: fcS ? fcS.total : null,
+    artifacts: Array.isArray(data.artifacts) ? data.artifacts.filter(isDisplayableArtifact).length : 0,
+    artifactsLevel: isNoProjectRun({ ...(record || {}), state: st }) ? '' : 'advanced',
+  });
 }
 function paintHdTags(screen, record, data) {
   // D16: the glance's control is the last item of the Cost tags row, on every screen that had the meta-line host.
@@ -29166,26 +29195,6 @@ function hdRetainedFor(record, st) {
     }],
   };
   return { retained: derived, provisional: true };
-}
-
-// Error-pause banner (D11): the cause, and the promise that nothing was discarded.
-function renderErrorPauseBanner(detail, reason = 'error') {
-  const recoverable = reason === 'recoverable';
-  const el = document.createElement('div');
-  el.className = 'pause-error-banner';
-  el.dataset.reason = reason;
-  const b = document.createElement('b');
-  b.textContent = recoverable ? 'Paused on a recoverable error' : 'Paused after an error';
-  const text = document.createElement('div');
-  text.className = 'peb-text';
-  text.textContent = detail || 'The run hit an error it could not recover from.';
-  const hint = document.createElement('div');
-  hint.className = 'peb-hint';
-  hint.textContent = recoverable
-    ? 'The run could not reach the model and parked itself. Nothing was discarded. Once the cause clears (re-login, connectivity, credit, a rate limit), Resume retries the step.'
-    : 'Nothing was discarded: the worktree and the run position are kept. Fix the cause, then Resume.';
-  el.append(b, text, hint);
-  return el;
 }
 
 /** The saved page's pause stamps, kept work and card head (the banners it once drew are the row that needs you's
@@ -29899,10 +29908,11 @@ function refreshHdFromRow() {
   const row = (state.historyAll || []).find(match)
     || (state.historyArchived || []).find(match);
   if (!row) return;                       // filtered out of the model entirely
-  // A parked saved run that ended under the page (stopped through this tab's paused entry, or from
-  // another tab, the CLI or chat): its header, banners and tabs read the loaded detail, so load it again.
+  // A saved run loaded before it ended that ended under the page (stopped through this tab's paused entry, or from
+  // another tab, the CLI or chat; a working run that finished): its header, banners, tabs and the Result card read the
+  // loaded detail, so load it again.
   const loaded = String((histDetailState.data.state && histDetailState.data.state.status) || '').toLowerCase();
-  if (HD_RESUMABLE.has(loaded) && RD_TERMINAL.includes(String(row.status || '').toLowerCase()) && reloadHistDetail()) return;
+  if (loaded && !RD_TERMINAL.includes(loaded) && RD_TERMINAL.includes(String(row.status || '').toLowerCase()) && reloadHistDetail()) return;
   // History rows intentionally carry only base-check summaries. If one is newer than the loaded detail,
   // rehydrate the detail instead of replacing its authoritative conflicting-file list with that summary.
   const st = histDetailState.data.state || {};
@@ -31760,31 +31770,42 @@ function buildHdDiff(sec, record, data) {
 
 // --- Overview tab: verdict, stat cards, task card ---------------------------
 
-// The worktree is a path, not a number: a full-width one-line row under the stat
-// cards, never a card of its own (a long path wrapped into a tall column). The path
-// shows only while it is on disk — shortened to its last segments, the full path in
-// the tooltip and on the clipboard.
+// Run page restyle run 08 (C9): the worktree is the Details strip's Worktree cell (Expert). Its word, bare text
+// (Released, Retained, Checked out), and its one control: a note for a released or checked-out worktree, else the copy
+// button for its path while it is on disk, shortened to its last segments (the full path in the tooltip and on the
+// clipboard). null without a word.
 function hdWorktreeRow(word, dir) {
-  const row = document.createElement('div');
-  row.className = 'hd-ov-wt';
-  row.dataset.needsGit = '';
-  row.dataset.sig = `${word}|${dir}`;
-  const l =document.createElement('span'); l.className = 'hd-ov-label'; l.textContent = 'Worktree';
-  const w = document.createElement('span'); w.className = 'hd-ov-wt-state'; w.textContent = word;
-  row.append(l, w);
+  if (!word) return null;
+  const shown = word[0].toUpperCase() + word.slice(1);
   if (word === 'released' || !dir) {
-    const n = document.createElement('span'); n.className = 'hd-ov-wt-note';
-    n.textContent = word === 'released' ? 'Removed when the run ended' : '';
-    if (word === 'checked out') n.textContent = 'Checked out to try; discard it from the card above';
-    if (n.textContent) row.appendChild(n);
-    return row;
+    const note = word === 'released' ? 'Removed when the run ended' : word === 'checked out' ? 'Checked out to try; discard it from the card above' : '';
+    if (!note) return { word: shown, control: null };
+    const n = document.createElement('p');
+    n.className = 'hint';
+    n.textContent = note;
+    return { word: shown, control: n };
   }
   const segs = String(dir).split('/').filter(Boolean);
   const short = segs.length > 3 ? `…/${segs.slice(-3).join('/')}` : dir;
-  const btn = copyButton(document, { name: 'Copy worktree path', label: short, title: dir, cls: 'hd-branch-copy hd-ov-wt-path' });
+  const btn = copyButton(document, { name: 'Copy worktree path', label: short, title: dir });
   btn.addEventListener('click', () => copyFromButton(btn, dir));
-  row.appendChild(btn);
-  return row;
+  return { word: shown, control: btn };
+}
+/** Run page restyle run 08 (D22): a block the canvas does not draw, in the card shell; `title` gives it a head. */
+function rovExtraShell(title, ...kids) {
+  const shell = document.createElement('div');
+  shell.className = 'rov-card rov-extra';
+  if (title) {
+    const head = document.createElement('header');
+    head.className = 'rov-card-head';
+    const h = document.createElement('h2');
+    h.className = 'rov-title';
+    h.textContent = title;
+    head.append(h);
+    shell.append(head);
+  }
+  shell.append(...kids);
+  return shell;
 }
 
 // Workspace results have NO top-level keyThingsToCheck — findings live under
@@ -31800,11 +31821,11 @@ function hdChecks(r) {
 }
 
 // One level (no separate glance): the run card is the Overview tab's body. Moves the screen's card (.rd-glance) into
-// `sec`, puts the Overview's short facts (`side`: the verdict, the run's state) at the end of the card's nav, above the
-// live graph (the card's last block, D21; the saved nav has none, so there they go last), and its long lists (`below`:
-// findings, checklists, skills, memory) under the card, full width. A screen without the card (the Chat run panel
-// takes it out) gets both alone. A rebuild swaps only the Overview's own parts: the card stays attached, so a field
-// being edited in it (Edit cost tags) keeps its focus.
+// `sec`, puts the Overview's own blocks (`side`: the blocks the canvas does not draw, each in the card shell, run page
+// restyle run 08, D22) at the end of the card's nav, above the live graph (the card's last block, D21; the saved nav has
+// none, so there they go last), and `below` (a saved run's Memory changes) under the card, full width. A screen
+// without the card gets both alone. A rebuild swaps only the Overview's own parts:
+// the card stays attached, so a field being edited in it (Edit cost tags) keeps its focus.
 function adoptRunCard(sec, side, below) {
   const glance = sec.closest('.rd, .hd')?.querySelector('.rd-glance') || null;
   for (const c of [...sec.children]) if (c !== glance) c.remove();
@@ -31820,47 +31841,27 @@ function adoptRunCard(sec, side, below) {
 function buildHdOverview(sec, record, data) {
   const st = data.state;
   const results = data.results;
-  // Short facts beside the card's details; the long lists under the card, full width.
+  // The blocks the canvas does not draw go in the card's nav, each in the card shell (D22); Memory changes under the
+  // card, full width.
   const wrap = document.createElement('div');
   wrap.className = 'hd-ov';
   const below = document.createElement('div');
   below.className = 'hd-ov hd-ov-below';
   adoptRunCard(sec, wrap, below);
 
-  // 1) Verdict banner (+ findings list).
-  const verdict = document.createElement('div');
-  verdict.className = 'hd-ov-verdict';
-  const chip = document.createElement('span');
-  chip.className = 'hd-ov-chip';
+  // The review's verdict is the Result card's first row (run page restyle run 08, C7). The blocks the canvas does not
+  // draw follow the Details strip, each in the card shell (D22): the run's facts and agents (hdRunPlaces), the findings,
+  // the Perspective checklists, the skills.
   const checks = hdChecks(results);
-  if (results && !checks.length) {
-    verdict.classList.add('clean');
-    chip.classList.add('clean');
-    chip.textContent = 'Clean';
-    verdict.append(chip, document.createTextNode(' Clean: no blocking issues flagged.'));
-  } else if (results) {
-    verdict.classList.add('warn');
-    chip.classList.add('warn');
-    chip.textContent = String(checks.length);
-    verdict.append(chip, document.createTextNode(
-      ` ${checks.length} thing${checks.length === 1 ? '' : 's'} to check`));
-  } else if (!(st.status === 'done' && isNoProjectRun({ ...(record || {}), state: st }))) {   // P3: its files are the result, no results.json
-    const { family, word } = histStatusMeta({ status: st.status });
-    verdict.classList.add('none');
-    chip.classList.add(`st-${family}`);
-    chip.textContent = word;
-    verdict.append(chip, document.createTextNode(' No review results captured. The run did not complete.'));
-  }
-  if (verdict.childNodes.length) wrap.appendChild(verdict);
   hdRunPlaces(wrap, record, data);
   // The pull request is the card head's; the Actions tab has the controls.
   const git = gitOn() && isGitRun(hdRunOf(record, data));
-  if (checks.length) below.appendChild(issueList(checks.map((c) => ({ ...c, origin: 'review' }))));
+  if (checks.length) wrap.appendChild(rovExtraShell('Findings', issueList(checks.map((c) => ({ ...c, origin: 'review' })))));
   // spec D7: the same groups as the run page
   const cl = renderChecklistGroups(document, data.reviews);
-  if (cl) below.appendChild(cl);
+  if (cl) wrap.appendChild(rovExtraShell('', cl));
 
-  // Time and cost are the card's tiles. The worktree row (Expert) stays here.
+  // The worktree is the Details strip's Expert cell (C9).
   const wt = st.branch && typeof st.branch === 'object' ? st.branch : {};
   // `worktreeRemoved` is ABSENT on a paused run, `true` after teardown
   // (orchestrator.mjs:1443/1489/1498/1597/1604) and explicitly `false` on the
@@ -31885,10 +31886,19 @@ function buildHdOverview(sec, record, data) {
     workspace: record.target === 'workspace', names: memberNamesOf(record) });
   const wtRowState = worktreeRowState(ovModel, { dir: wt.worktreeDir || '' });
   if (wtRowState.word === 'released' && retained) wtRowState.word = 'retained';
-  if (git) wrap.appendChild(tagLevel(hdWorktreeRow(wtRowState.word, wtRowState.dir || wt.worktreeDir || ''), 'expert'));
-  // Skills registry §6 board 9: the set skills the run got (run.json.skillMount, in the detail payload).
-  const skillsCard = renderRunSkills(data.skillMount, { doc: document });
-  if (skillsCard) below.appendChild(tagLevel(skillsCard, 'advanced'));
+  // A git run's only (git off, a Folder or no-project run: the cell is emptied, and syncFacts hides it).
+  const wtCell = sec.querySelector('.rd-glance .rov-strip > .rd-kv-row[data-fact="worktree"]');
+  if (wtCell) {
+    const parts = git ? hdWorktreeRow(wtRowState.word, wtRowState.dir || wt.worktreeDir || '') : null;
+    wtCell.querySelector('.rd-kv-v').replaceChildren(...(parts ? [document.createTextNode(parts.word), ...(parts.control ? [parts.control] : [])] : []));
+    syncFacts(wtCell.closest('.rd-kv'));
+  }
+  // Skills registry §6 board 9: the set skills the run got (run.json.skillMount, in the detail payload), in the host the
+  // live page fills (Advanced).
+  const skills = tagLevel(document.createElement('div'), 'advanced');
+  skills.className = 'hd-ov-skills-host rov-card rov-extra';
+  paintRunSkills(skills, data.skillMount);
+  wrap.appendChild(skills);
   // Agent memory (§6): what this run wrote into worca's memory, per execution.
   const memRows = memoryChangesRows(data.memory || (results && results.memory));
   if (memRows.length) {
@@ -31939,7 +31949,7 @@ function hdRunPlaces(wrap, record, data) {
   let agents = null;
   if (hdAgentsMerged(st)) {
     agents = document.createElement('div');
-    agents.className = 'rd-run-agents';
+    agents.className = 'rd-run-agents rov-card rov-extra';   // its own card shell (D22)
     wrap.appendChild(agents);
   }
   const paintAgents = (info) => {
@@ -31958,12 +31968,14 @@ function hdRunPlaces(wrap, record, data) {
   const paintFacts = (info) => {
     if (info && 'owns' in info) {
       if (!facts) {
+        // D22: the stop line and the facts share one card shell, always the first block (a late answer too).
         facts = document.createElement('div');
         facts.className = 'rd-run-facts';
-        if (agents) agents.before(facts); else wrap.appendChild(facts);
-        facts.before(stopHome);
+        wrap.prepend(rovExtraShell('', stopHome, facts));
       }
-      mountRunStopHome(stopHome, runStopHomeModel(info, { plain: stopLead.plain() }));   // run 10 (D6)
+      const stop = runStopHomeModel(info, { plain: stopLead.plain() });
+      mountRunStopHome(stopHome, stop);   // run 10 (D6)
+      stopHome.hidden = !stop;
       mountRunFacts(facts, info);
     }
     paintAgents(info);
@@ -33408,28 +33420,34 @@ function buildRdOverview(sec, ctx) {
   // The Task card is built ONCE and never re-rendered: the prompt cannot change
   // mid-run, and rebuilding it would slam the "Show more" expander shut under the
   // user on every arriving `state` frame. Time and cost are the Progress card's numerals; the Actions tab has the controls.
+  // Run page restyle run 08 (D22): the blocks the canvas does not draw, under the Details strip, each in the card shell:
+  // the run's facts (made on demand, first), the agents, the Perspective checklists, the skills.
   const skills = tagLevel(document.createElement('div'), 'advanced');   // the set skills it got (§6 board 9)
-  skills.className = 'hd-ov-skills-host';
+  skills.className = 'hd-ov-skills-host rov-card rov-extra';
   const checklists = document.createElement('div');   // Perspective checklists (spec D7)
-  checklists.className = 'rd-checklists';
+  checklists.className = 'rd-checklists rov-card rov-extra';
   checklists.hidden = true;
   // Small runs C2 (D14): the Care roles of a marked slice run and their step word, inside the card (item 11); hidden and
   // empty for every other run.
   const agents = document.createElement('div');
-  agents.className = 'rd-run-agents';
+  agents.className = 'rd-run-agents rov-card rov-extra';
   agents.hidden = true;
   const below = document.createElement('div');
   below.className = 'hd-ov hd-ov-below';
-  wrap.append(agents);
-  below.append(checklists, skills);
+  wrap.append(agents, checklists, skills);
   adoptRunCard(sec, wrap, below);
   // Shaper small runs D2 (D16): the run's facts host is made only once a /slice answer carries `owns` (a marked feature,
   // flag on), so every other Overview keeps dev's DOM. The facts and the Agents rows' detail paint from the same answer.
   let facts = null;
-  const stopHome = document.createElement('div');   // run 10 (D6): a stopped run's stop line, first in the facts area
+  const stopHome = document.createElement('div');   // run 10 (D6): a stopped run's stop line, first in the facts' shell
   const ensureFactsHost = () => {
-    if (!facts) { facts = document.createElement('div'); facts.className = 'rd-run-facts'; agents.before(facts); facts.before(stopHome); }
+    if (!facts) { facts = document.createElement('div'); facts.className = 'rd-run-facts'; wrap.prepend(rovExtraShell('', stopHome, facts)); }
     return facts;
+  };
+  const paintStop = (info) => {
+    const stop = info ? runStopHomeModel(info, { plain: stopLead.plain() }) : null;
+    mountRunStopHome(stopHome, stop);
+    stopHome.hidden = !stop;
   };
   let last = ctx;
   let doneSig = null;
@@ -33458,8 +33476,8 @@ function buildRdOverview(sec, ctx) {
   const paint = (c) => {
     last = c;
     const info = flagOn('shaperSmallRuns') && c.run.pipelineId ? sliceInfoFor(c.run.pipelineId, repaint) : null;
-    if (info && 'owns' in info) { mountRunFacts(ensureFactsHost(), info); mountRunStopHome(stopHome, runStopHomeModel(info, { plain: stopLead.plain() })); }
-    else if (facts && info) { mountRunFacts(facts, null); mountRunStopHome(stopHome, null); }
+    if (info && 'owns' in info) { mountRunFacts(ensureFactsHost(), info); paintStop(info); }
+    else if (facts && info) { mountRunFacts(facts, null); paintStop(null); }
     paintAgents(c.run, info);
     paintRdChecklists(checklists, c.run);
     paintRunSkills(skills, c.run.skillMount);
@@ -39581,15 +39599,10 @@ function rdPageModel(r) {
  *  key on the real run. Returns the model, which paintRdGlance's is-link toggle reads. */
 function paintRdStatus(screen, r) {
   const m = rdPageModel(r);
-  const block = screen.querySelector('.rd-sheet .run-status');
-  // Where its agents run, painted first: the card head (paintRunHead) reads whether this frame's exec line shows (R2).
-  paintRunExecLine(block, runExecEnvSeg(r, { box: worcaBox(), label: execEnvLabel, titleWithArticle: execEnvTitleWithArticle }));
+  // Where its agents run: the Details strip's Sandbox cell (run page restyle C9).
+  paintSandboxCell(screen.querySelector('.rd-glance .rd-kv [data-fact="sandbox"]'),
+    runExecEnvSeg(r, { box: worcaBox(), label: execEnvLabel, titleWithArticle: execEnvTitleWithArticle }));
   paintRdHead(screen, r, m);                                 // slice 3: the card head (status line, head buttons, route)
-  // R1: while the run status line has no steps the old bar shows, and it keeps the focus stop it had ("Run progress",
-  // which opens its Advanced breakdown from the keyboard); once the line hides it, nothing in the bar takes focus (C16).
-  const bar = block && block.querySelector(':scope > .run-status-bar');
-  if (bar && !bar.hidden && !bar.hasAttribute('tabindex')) { bar.tabIndex = 0; bar.setAttribute('aria-label', 'Run progress'); }
-  else if (bar && bar.hidden && bar.hasAttribute('tabindex')) { bar.removeAttribute('tabindex'); bar.removeAttribute('aria-label'); }
   const home = groupHomeOf(r.pipelineId || '');
   paintGroupLine(screen.querySelector('.rd-kv .rd-group-line'), r.pipelineId || '', r.title || '', home);
   paintRunPlace(screen, home);
@@ -39668,9 +39681,9 @@ function paintRdActions(screen, r, m = rdPageModel(r)) {
   });
   if (split) split.hidden = !!pause && pause.hidden;      // the split wrapper follows its button
 }
-/** D18, run 3 D8: the facts block's group row (its last row). A run in a group has none: the split view's breadcrumb
- *  names its place and links the group page (paintRunPlace). A run in no group offers "Add to group…" at Advanced; the
- *  row hides below it. */
+/** D18, run 3 D8: the Details strip's Group cell. A run in a group has none: the split view's breadcrumb names its place
+ *  and links the group page (paintRunPlace). A run in no group reads "None" and offers Add (run page restyle run 08, C9)
+ *  at Advanced; the cell hides below it. */
 function paintGroupLine(el, pipelineId, title, home) {
   if (!el) return;
   const row = el.closest('.rd-kv-row') || el;
@@ -39681,10 +39694,12 @@ function paintGroupLine(el, pipelineId, title, home) {
   row.hidden = false;
   if (el.dataset.sig === 'add') return;
   el.dataset.sig = 'add';
-  const b = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn-sm btn-quiet rd-group-add', textContent: 'Add to group…' });
+  const none = Object.assign(document.createElement('span'), { className: 'rd-kv-none', textContent: 'None' });
+  const b = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn-sm btn-quiet rd-group-add', textContent: 'Add' });
+  b.setAttribute('aria-label', 'Add to group');
   b.prepend(icon(document, 'plus', 12));
   b.addEventListener('click', () => openAddToGroup(b, [{ pipelineId, title }]));
-  el.replaceChildren(b);
+  el.replaceChildren(none, b);
 }
 /** Run 3 (D6): the breadcrumb, from the run's group, and the facts rows' hidden state. The breadcrumb is the split
  *  layout's alone: the Chat run panel keeps none (its "Runs" crumb would leave Chat). The run head has no kind chip. */
@@ -39735,11 +39750,11 @@ function paintRdGlance(screen, r) {
   });
   screen.dataset.glance = copy.state;
 
-  // Runs redesign slice 4 (D19): the one status block, the Group row and the model's actions. The run's own bar only:
-  // the Group row says where the run sits, so no chain bar and no slice line (Known bug 9).
+  // Runs redesign slice 4 (D19): the card head, the Group row and the model's actions. The run's own bar only: the
+  // Group row says where the run sits, so no chain bar and no slice line (Known bug 9).
   const m = paintRdStatus(screen, live);
-  // Only while a question waits is the header's state line a control (see openRunDetail); the status block says no
-  // reason any more (run 06, D6), so it is none. A PR-driven Needs you has no question to jump to.
+  // Only while a question waits is the header's state line a control (see openRunDetail); the card says the state once,
+  // in its headline (D6). A PR-driven Needs you has no question to jump to.
   const asking = m.state === 'needs-you' && !m.prNeeds;
   for (const link of screen.querySelectorAll('.rd-header > .run-state-line')) {
     if (link.classList.contains('is-link') !== asking) {
@@ -39757,20 +39772,19 @@ function paintRdGlance(screen, r) {
     if (asking) link.setAttribute('aria-label', [link.dataset.text, 'Go to the questions'].filter(Boolean).join('. '));
   }
 
-  // The facts block's Cost tags cell, then the Progress card's numerals (run page restyle run 06).
+  // The Details strip's Cost tags cell, then the Progress card's numerals and the Now card (run page restyle runs 06, 08).
   paintCostTagsCell(screen, costTagsFact(r.tags, r.projectDir, () => rdRepaintOpenGlance(r.pipelineId), r.workspaceId ? 'workspace' : 'project'));
-  paintRdCards(screen, live);
+  paintRdCards(screen, live, m);
   const rdFm = rdFolderMembers(live);   // P5: a workspace run applies per member (its Changes tab)
   paintFolderBars(screen, { pipelineId: live.pipelineId, status: live.status, changes: live.kind === 'workspace-run' ? null : fchanges });
   paintMemberBars(screen, { pipelineId: live.pipelineId, status: live.status, members: rdFm });
   if ((folder || rdFm.length) && terminal) rdPaintTabBadges(screen, rdCtx(live));   // the saved counts land after the tabs were built (P5: a mixed run's Folder members too)
 
   paintRdLive(screen, r);
-  paintRdNowList(screen, r, copy.state);
   paintRdResult(screen, r);
 }
 
-function rdSheetRow({ label, detail = '', value = '', tab = '', state = '', icon = null, since = '' }) {
+function rdSheetRow({ label, detail = '', value = '', tab = '', state = '', icon = null }) {
   const b = document.createElement(tab ? 'button' : 'div');
   if (tab) { b.type = 'button'; b.dataset.rdTab = tab; }
   b.className = 'rd-srow' + (tab ? ' chv' : '');
@@ -39793,11 +39807,7 @@ function rdSheetRow({ label, detail = '', value = '', tab = '', state = '', icon
     tx.appendChild(sm);
   }
   b.appendChild(tx);
-  if (value) {
-    const v = rdSrowValue(value);
-    if (since) v.dataset.since = since;   // a live elapsed time: _timerTick keeps it moving
-    b.appendChild(v);
-  }
+  if (value) b.appendChild(rdSrowValue(value));
   return b;
 }
 function rdSrowValue(text) {
@@ -39945,8 +39955,9 @@ function paintCostTagsCell(screen, costTags) {
 /** Run page restyle run 06 (C2): the live screen's Progress numerals. `r` is the live run; an ended one reads its saved
  *  facts (rdGlanceRun). Time ticks (`.rov-time`, timerTick) only while steps execute; agent time is its tooltip. Changes
  *  only once the run finished its work (status done, D8): new and changed files, to the Diff tab (a Folder run's copy, to
- *  its Changes tab); a live run shows no file count (the Diff tab's badge has it). */
-function paintRdCards(screen, r) {
+ *  its Changes tab); a live run shows no file count (the Diff tab's badge has it).
+ *  Run 08 (C6): the Now card, from the same run; `m` is the page model paintRdStatus returned (its state and role rows). */
+function paintRdCards(screen, r, m = null) {
   const g = RD_TERMINAL.includes(r.status) ? rdGlanceRun(r) : r;
   let changes = null;
   if (r.status === 'done') {
@@ -39965,6 +39976,52 @@ function paintRdCards(screen, r) {
     ticking: (g.status === 'running' || g.status === 'starting') && g.pendingQuestion == null,
     changes,
   }, { duration: fmtDuration, usd: fmtUsd }));
+  paintRovNow(screen.querySelector('.rov-pair > .rov-now'), nowModel(
+    { steps: g.steps, stepper: g.stepper, active: g.active, pendingQuestion: g.pendingQuestion, status: g.status },
+    { state: m ? m.state : '', models: nowModelLabels(g.stepper, g.runEngine, g.steps), now: Date.now(), roles: m ? m.roles : null,
+      setup: { workMode: workModeOf(r), preflight: preflightOpen(g), stage: g.setupStage } }), { duration: fmtDuration });
+  // Run 08 (C7): Result, once the run finished its work. A row whose data has not landed is left out: rdLoadData repaints
+  // the glance when the saved results arrive.
+  const results = r._rdData?.data?.results || null;
+  const fcR = isFolderRun(r) ? changesCounts(rdFolderChanges(r) || { state: 'pending' }) : null;
+  paintResultCard(screen.querySelector('.rov-pair > .rov-result'), {
+    done: r.status === 'done', checks: rdChecksCount(r), tasksDone: tasksDoneOf(g.steps),
+    files: gitOn() && isGitRun(r) ? resultFiles(results, rdFolderMembers(r)) : null, folderFiles: fcR ? fcR.total : null,
+    artifacts: Array.isArray(r.artifacts) ? r.artifacts.filter(isDisplayableArtifact).length : 0,
+    artifactsLevel: isNoProjectRun(r) ? '' : 'advanced',
+  });
+}
+
+/** Run page restyle (C7): the Result card from resultModel's input; hidden too while it has no row to list (results not
+ *  loaded yet, a finished run with nothing to list). */
+function paintResultCard(card, o) {
+  const model = resultModel(o);
+  paintRovResult(card, { ...model, hidden: model.hidden || !model.rows.length });
+}
+/** C7: the tasks a run finished: the distinct task ids of its done task rows, role reviews (`role-<key>`) left out. */
+function tasksDoneOf(steps) {
+  const ids = new Set();
+  for (const s of Array.isArray(steps) ? steps : []) {
+    if (s && s.kind === 'task' && s.status === 'done' && s.taskId != null && !/^role-/.test(String(s.taskId))) ids.add(String(s.taskId));
+  }
+  return ids.size;
+}
+/** C7: the files row of a git run, the Diff badge's count (new and changed files, a Folder member's left out) and its
+ *  lines; null with no results summary. */
+function resultFiles(results, folderMembers) {
+  const sum = gitOnlyResults(results, folderMembers.map((x) => x.memberKey))?.summary;
+  return sum ? { n: (sum.filesNew || 0) + (sum.filesChanged || 0), added: sum.linesAdded, removed: sum.linesRemoved } : null;
+}
+
+/** Run page restyle (C6): the Now card's model words per node id, from stepModelByNode: who decides when the tool picks
+ *  (stepModelPillHtml's words without its "Default · "), else the model's catalogue label (its id when the catalogue
+ *  does not know it); '' for a node with neither. */
+function nowModelLabels(stepper, runEngine, steps) {
+  const out = {};
+  for (const [id, sel] of Object.entries(stepModelByNode(stepper, runEngine || 'claude', steps))) {
+    out[id] = sel.decides ? `${sel.tool || 'Claude Code'} decides` : sel.model ? (modelById(sel.model)?.label || sel.model) : '';
+  }
+  return out;
 }
 
 // The finished headline's PR input (glanceCopy): the PR's own state, or what is known.
@@ -40143,6 +40200,9 @@ function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = 
   const sliceStatus = home && home.row && home.row.smallRuns && home.member && home.member.slice
     ? memberStatusOf(home.row.members)(home.member) : null;
   const prExempt = knownPrExempt((rec && rec.id) || pipelineId);
+  // Run page restyle run 08 (C8): the route's PR stop reads the run's saved PR policy (undefined until it is read) and
+  // the outcome it shows.
+  const prAuto = knownPrAuto((rec && rec.id) || pipelineId);
   return {
     m, mode, gitChrome, folder, canTry, tryIt, kept, level: currentLevel(),
     workspace: ws ? { members: histWsMembers(rec).map((x) => ({
@@ -40160,6 +40220,7 @@ function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = 
     groupPending: !group && routeGroupsPending(),   // D2: never guess the landing branch before the groups answer
     pr: own, prInput: glancePrInput(rec), prStatus, watch: (rec && rec.watch) || null,
     prExempt,   // C5: a Verifier's route says why it opens no PR
+    prAuto, prOutcome: prAutoOutcome(prAuto, document),
     mock: !!(rec && rec.mock),
     canCreatePr: !!rec && prExempt !== 'verify' && histPrEligible(rec) && !(own && open) && !recHasNoRemote(rec),
     noRemote: !!rec && recHasNoRemote(rec),
@@ -40221,28 +40282,17 @@ function runLineFor(f, head) {
 }
 
 /** Slice 3: the card's status line, head buttons and route. `h`: the page's calls (headHandlers). The header's state
- *  line and the card's status block are painted from one model: the line says the state, the step and the reason (run
- *  06, D6), the block its role rows. Run page restyle (C17): the one-line status bar is the Progress card's (.rov-line),
- *  in place of the status block's stage bar, which stays there hidden. A line with no steps (a v1 manifest, no stepper
- *  yet, an Auto run choosing its workflow) keeps the old bar and the state line's step as they were (R1). */
+ *  line says the state, the step and the reason (run 06, D6); the card says the state once, in its headline (run 08: no
+ *  status block). Run page restyle (C17): the one-line status bar is the Progress card's (.rov-line). A line with no
+ *  steps (a v1 manifest, no stepper yet, an Auto run choosing its workflow) keeps the old stage bar under it
+ *  (.rov-oldbar, D23) and the state line's step as they were (R1). */
 function paintRunHead(screen, f, h) {
   const head = headModel(f);
   const runLineNow = runLineFor(f, head);
   const legacy = !runLineNow || !runLineNow.steps.length;
-  const block = screen.querySelector('.rd-sheet .run-status');
   const m = sliceHeadModel(head.status ? { ...f.m, ...head.status, lineSaysState: false } : f.m, f.sliceStatus);
   const route = routeModel(f);
-  // Run page restyle run 06 (D6): the Progress card says the state once, in its headline; the block keeps its role rows
-  // and the legacy bar (R1), so the header's state line says the reason (the cost limit, the questions, the failed step).
-  paintRunStatus(block, m, { lead: false, rest: false });
-  // paintRunStatus writes the old bar's hidden on every call: the line hides it again where it shows.
-  const oldBar = legacy ? null : block?.querySelector(':scope > .run-status-bar');
-  const hid = !!oldBar && !oldBar.hidden;
-  if (hid) oldBar.hidden = true;
-  // R2: the exec line under the status block keeps the row the old bar held for it.
   const home = screen.querySelector('.rd-sheet-head');
-  const exec = home && home.querySelector(':scope > .rd-exec-line');
-  if (home) home.classList.toggle('has-exec', hid && !!exec && !exec.hidden);
   // `screen` is the saved page's glance: the header is the run screen's.
   const line = screen.closest('.rd, .hd')?.querySelector('.run-state-line');
   // C18: beside the line the state line names the step where it named the stage (the bubble's, '' with none).
@@ -40254,6 +40304,15 @@ function paintRunHead(screen, f, h) {
   // for the whole run, while R1 keeps the progress in the old bar).
   paintRovHeadline(screen.querySelector('.rov-lead'), { state: f.m.state, tone: legacy ? '' : runLineNow.tone,
     headline: legacy ? { title: f.m.word, sub: '', href: '' } : runLineNow.headline });
+  // R1 (D23): the bar the old status block showed, for a line with no steps only. On the live page it keeps its focus
+  // stop ("Run progress", which opens its Advanced breakdown from the keyboard) while it shows, on every head paint;
+  // once the line hides it, nothing in it takes the focus (I16). The saved page never had the stop.
+  const oldBar = screen.querySelector('.rov-lead > .rov-oldbar');
+  paintProgressBar(oldBar, legacy && stageBarOf(m) ? m.progress : null, { pulse: !!m.pulse });
+  if (oldBar && screen.classList.contains('rd')) {
+    if (!oldBar.hidden && !oldBar.hasAttribute('tabindex')) { oldBar.tabIndex = 0; oldBar.setAttribute('aria-label', 'Run progress'); }
+    else if (oldBar.hidden && oldBar.hasAttribute('tabindex')) { oldBar.removeAttribute('tabindex'); oldBar.removeAttribute('aria-label'); }
+  }
   const slot = screen.querySelector('.rd-head-acts .rd-pr-slot');
   const c = head.cta;
   if (!c) paintPrCta(slot, { state: 'none' });
@@ -40266,11 +40325,20 @@ function paintRunHead(screen, f, h) {
   // storage: app.js's guarded localStorage (reading window.localStorage throws with site data blocked).
   // Issue 1692: the head's buttons end the route's current row; with no route they stay in the card's head.
   const acts = slot ? slot.parentNode : screen.querySelector('.rd-head-acts');
-  renderRoute(screen.querySelector('.rd-route'), route, { ...h, storage: localStorage, onCopy: (btn, name) => copyFromButton(btn, name), acts, actsHome: home });
-  // With its buttons on the route and nothing left to say, the card's head row is gone (a workspace's may get a Publish).
-  // An exec line that kept its row (R2) still has something to say.
-  if (home) home.classList.toggle('is-bare', !f.workspace && !!acts && acts.parentNode !== home && !block?.querySelector(':scope > :not([hidden])')
-    && !home.classList.contains('has-exec'));
+  // Run page restyle run 08 (C8): the Where card's title names the route (and the card, with no route too); the route
+  // never folds here and draws 14px stop icons.
+  const routeHost = screen.querySelector('.rd-route');
+  const where = screen.querySelector('.rov-where');
+  const title = where && where.querySelector(':scope > .rov-title');
+  if (routeHost && title) {
+    const id = routeLabelId(routeHost);
+    if (title.id !== id) title.id = id;
+    if (where.getAttribute('aria-labelledby') !== id) where.setAttribute('aria-labelledby', id);
+  }
+  renderRoute(routeHost, route, { ...h, storage: localStorage, onCopy: (btn, name) => copyFromButton(btn, name), acts, actsHome: home,
+    fold: false, labelEl: title, iconSize: 14 });
+  // With its buttons on the route, the Where card's head row is gone (a workspace's may get a Publish).
+  if (home) home.classList.toggle('is-bare', !f.workspace && !!acts && acts.parentNode !== home);
   // Run 07 (C4): the Progress card's last row, the one thing the run needs from the person.
   paintRunNeed(screen, f, h);
   return head;
@@ -40988,37 +41056,6 @@ function rdSheetGroup(title, rows) {
   return g;
 }
 
-// Now: every execution in flight. Earlier: what already ran, folded per step.
-// Rebuilt only when what it lists changes: a node replaced on every frame would drop
-// the pointer's :hover and keyboard focus. The elapsed times update in place.
-function paintRdNowList(screen, r, state) {
-  const host = screen.querySelector('.rd-nowlist');
-  if (!host) return;
-  const groups = [];
-  const now = nowRows(r);
-  const elapsed = (x) => (x.runningSince ? fmtDuration(Math.max(0, Date.now() - new Date(x.runningSince).getTime())) : '');
-  // One step is named (and timed) on the status line; the list is for steps in parallel.
-  if (now.length > 1 && (state === 'run' || state === 'ask' || state === 'paused')) {
-    const waiting = state === 'ask' ? 'ask' : state === 'paused' ? 'stop' : 'act';
-    groups.push(['Now', now.map((x) => ({
-      label: x.label, detail: [x.detail, x.model].filter(Boolean).join(' · '),
-      value: elapsed(x), tab: 'workflow', state: waiting, live: true,
-      // The 1 s ticker (_timerTick) advances this between frames, as it does the total.
-      since: x.runningSince || '',
-    }))]);
-  }
-  // No "what already ran" list: the trail above shows it and opens the Workflow tab.
-  const sig = JSON.stringify(groups.map(([t, rows]) => [t, rows.map((x) => [x.label, x.detail, x.state, x.since, x.live ? '' : x.value])]));
-  if (host.dataset.sig === sig) {
-    const vals = host.querySelectorAll('.rd-srow-v');
-    let i = 0;
-    for (const [, rows] of groups) for (const x of rows) { if (vals[i] && x.value) vals[i].textContent = x.value; i += 1; }
-    return;
-  }
-  host.dataset.sig = sig;
-  host.replaceChildren(...groups.map(([title, rows]) => rdSheetGroup(title, rows.map((x) => rdSheetRow(x)))));
-}
-
 // The run's History record (PR state, ship-it eligibility), once History has it.
 function rdHistoryRecord(r) {
   return (state.historyAll || []).find((p) => p && p.id === r.pipelineId) || null;
@@ -41624,9 +41661,12 @@ function paintRdHeader(screen, r) {
   // Run tags (#718): read-only chips after the person chip, replaced on every paint.
   for (const c of screen.querySelectorAll('.rd-page-meta .tag-chip')) c.remove();   // s2: the chips moved to the Cost tags row
   paintRunLabels(screen.querySelector('.rd-glance .rd-kv [data-fact="labels"] > .rd-kv-v'), { pipelineId: r.pipelineId || '', labels: r.labels, onSaved: (l) => { r.labels = l; } });
-  const rdExempt = knownPrExempt(r.pipelineId);
-  void paintRunPrAuto(screen.querySelector('.rd-glance .rd-kv [data-fact="pr-auto"]'), r.pipelineId, r.status, () => screen.isConnected && runs.get(r.runId) === r)
-    .then(() => { if (!rdExempt && knownPrExempt(r.pipelineId) && screen.isConnected && runs.get(r.runId) === r) paintRdHead(screen, r); });   // C5: the route reads it
+  // Run page restyle run 08 (C8): the route's PR stop reads the run's PR policy; a new answer repaints the head while this
+  // run is still the one shown.
+  const rdPrAuto = JSON.stringify(knownPrAuto(r.pipelineId));
+  void loadRunPrAuto(r.pipelineId, r.status).then((a) => {
+    if (a !== undefined && JSON.stringify(a) !== rdPrAuto && screen.isConnected && runs.get(r.runId) === r) paintRdHead(screen, r);
+  });
   paintRunKindChip(screen.querySelector('.rd-page-meta'), workModeOf(r));
   syncFacts(screen.querySelector('.rd-glance .rd-kv'));
 
@@ -43847,13 +43887,9 @@ function timerTick() {
       for (const timeEl of host.querySelectorAll('.run-time')) timeEl.textContent = elapsed;
       // Run 06: the Progress card's Time numeral (paintRovNums tags it while it ticks), as number and unit spans.
       for (const el of host.querySelectorAll('.rov-time')) setNumeral(el, elapsed || '0s');
-      // The glance's step times (its status line and Now rows), each from when it started: an epoch number (the
-      // harness's runningSince) or an ISO time (startedAt). The Actions tab's elapsed time ticks on its own.
-      for (const el of host.querySelectorAll('[data-since]:not(.act-elapsed)')) {
-        const v = el.dataset.since;
-        const t = /^\d+$/.test(v) ? Number(v) : new Date(v).getTime();
-        if (Number.isFinite(t)) el.textContent = fmtDuration(Math.max(0, now - t));
-      }
+      // Run 08 (C6): the Now card's step times (paintRovNow tags them while the run works): a step's own time, its
+      // side-by-side rows never added up (stepRunMs).
+      for (const el of host.querySelectorAll('[data-step-time]')) el.textContent = fmtDuration(stepRunMs(r.steps, el.dataset.stepTime, now, true));
       for (const el of host.querySelectorAll('.run-node[data-id]')) {
         const durEl = el.querySelector('.dur');
         if (!durEl) continue;

@@ -13,6 +13,9 @@ beforeEach((t) => restoreAfter(t, app.document.documentElement.dataset, 'git'));
 const COUNTS = { added: 9, modified: 4, deleted: 1 };
 const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 const tabs = (ctx) => [...ctx.window.document.querySelectorAll('#run-detail .rd-tab')].map((b) => b.dataset.sec);
+/** The run page's state line (run page restyle run 08: the card has no status block): its state, word and words. */
+const stateOf = (el) => { const l = el.closest('.rd, .hd').querySelector('.run-state-line');
+  return { state: l.dataset.state, word: l.querySelector('.run-state-word').textContent, text: l.dataset.text }; };
 const $ = (ctx, sel) => ctx.window.document.querySelector(`#run-detail ${sel}`);
 const FOLDER_TABS = ['overview', 'task', 'changes', 'artifacts', 'workflow', 'qa', 'logs', 'agents'];   // the table's order
 
@@ -81,8 +84,8 @@ test('a finished folder run before its saved row lands: Ready · 14 files change
   assert.equal(ctx.window.location.hash, '#running/r1', 'no saved row yet: it stays here');
   // Runs redesign: the one status block (run-model.mjs) words the run.
   // Slice 3 (D14): the card head words the pending copy and carries its actions; the route has 2 rows (s2).
-  assert.equal($(ctx, '.rd-now-top').dataset.word, 'Ready');
-  assert.equal($(ctx, '.rd-now-top').dataset.text, 'Ready · 14 files changed in a copy');
+  assert.equal(stateOf($(ctx, '.rd-glance')).word, 'Ready');
+  assert.equal(stateOf($(ctx, '.rd-glance')).text, 'Ready · 14 files changed in a copy');
   assert.equal($(ctx, '.rd-apply-slot'), null);
   assert.deepEqual([...ctx.window.document.querySelectorAll('#run-detail .rd-head-acts [data-head]')].map((b) => b.textContent), ['Discard', 'Apply to folder']);
   assert.equal(ctx.window.document.querySelectorAll('#run-detail .rd-route .rd-route-row').length, 2);
@@ -156,7 +159,7 @@ test('Apply from the Running page settles its head and headline (the run models 
   ctx.window.document.querySelector('.fc-modal .fc-go').click();
   await ctx.settle(8);
   assert.equal($(ctx, '.rd-head-acts [data-head="apply-folder"]'), null);
-  assert.equal($(ctx, '.rd-now-top').dataset.word, 'Applied');
+  assert.equal(stateOf($(ctx, '.rd-glance')).word, 'Applied');
 });
 
 test('a starting folder run reads Copying the folder', async () => {
@@ -164,7 +167,8 @@ test('a starting folder run reads Copying the folder', async () => {
   helloRun(ctx, { runId: 'r1', pipelineId: 'p1', status: 'starting', workMode: 'folder', projectDir: '/tmp/tax' });
   ctx.go('running/r1');
   await ctx.settle();
-  assert.equal($(ctx, '.rd-now-top').dataset.line, 'Copying the folder');
+  assert.equal(stateOf($(ctx, '.rd-glance')).text, 'Starting · Copying the folder');
+  assert.equal($(ctx, '.rov-now .rov-empty').textContent, 'Copying the folder', 'the Now card says it while no step runs (C12)');
 });
 
 test('the tab bar rebuilt for a Folder run keeps the open tab', async () => {
@@ -194,7 +198,7 @@ test('a finished git run while git is missing: no pull-request placeholder, a li
   await ctx.settle(8);
   assert.equal($(ctx, '.rd-pr-slot').hidden, true);
   assert.equal($(ctx, '.rd-pr-slot .rd-pr-spin'), null);
-  assert.equal($(ctx, '.rd-now-top').dataset.text, 'Finished', 'not "Ready to ship": Ship it is hidden');
+  assert.equal(stateOf($(ctx, '.rd-glance')).text, 'Finished', 'not "Ready to ship": Ship it is hidden');
 });
 
 test('a finished folder run: changes that land after the detail payload fill the Changes tab badge', async () => {
@@ -275,7 +279,7 @@ test('P5: a finished all-Folder workspace run before its saved row lands: no run
   await ctx.settle(8);
   assert.equal($(ctx, '.rd-head-acts [data-head="apply-folder"]'), null, 'no run-level Apply on the glance (it would POST without a memberKey)');
   assert.equal($(ctx, '.rd-head-acts [data-head="discard-folder"]'), null);
-  assert.equal($(ctx, '.rd-now-top').dataset.word, 'Finished', 'notes is still pending');
+  assert.equal(stateOf($(ctx, '.rd-glance')).word, 'Finished', 'notes is still pending');
   // Applying the last pending member settles the saved state's rollup too: with no History row the headline reads it.
   ctx.go('running/w2/details/changes');
   await ctx.settle(8);
@@ -286,7 +290,7 @@ test('P5: a finished all-Folder workspace run before its saved row lands: no run
   await ctx.settle(10);
   ctx.go('running/w2');
   await ctx.settle(8);
-  assert.equal($(ctx, '.rd-now-top').dataset.word, 'Applied', 'both members applied: the run reads Applied, as a single Folder run does');
+  assert.equal(stateOf($(ctx, '.rd-glance')).word, 'Applied', 'both members applied: the run reads Applied, as a single Folder run does');
 });
 
 test('P5: a live mixed workspace run that finishes on the run page badges Changes once its saved counts land', async () => {

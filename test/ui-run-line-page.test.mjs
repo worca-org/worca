@@ -1,12 +1,11 @@
 // test/ui-run-line-page.test.mjs — run page restyle, run 04 (plan 1 slice 5): the one-line status bar on both run
 // screens. The live screen (`#running/<id>`, `.rd`) and the saved one (`#history/<key>/<id>`, `.hd`) paint the line
-// from paintRunHead into the Progress card's `.rov-lead > .rov-line`; the old stage bar stays in the status block, hidden there while
-// the line has steps (R1), and the exec line keeps its row (R2). One app for the whole file: the line cache lives as
+// from paintRunHead into the Progress card's `.rov-lead > .rov-line`; the old stage bar sits under it (`.rov-oldbar`), hidden while
+// the line has steps (R1, D23), and the Details strip's Sandbox cell says where the agents run (run 08, C9). One app for the whole file: the line cache lives as
 // long, so every saved case has its own pipeline id and every live case `app.uid('p')`.
 // jsdom has no ResizeObserver and no layout: the bar's width is 0. Cases read classes, attributes, counts and text.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { runPageOn, helloRun } from './helpers/run-page-boot.mjs';
 import { detailOn, historyFetch, ok, KEY, ROW, DETAIL } from './helpers/history-detail-boot.mjs';
@@ -85,7 +84,7 @@ const bubbles = (screen) => screen.querySelectorAll('.rov-lead > .rov-line .rl-p
 const toneOf = (screen) => screen.querySelector('.rov-lead > .rov-line .rl[data-tone]')?.dataset.tone ?? null;
 const cells = (screen) => screen.querySelectorAll('.rov-lead > .rov-line .rl-pill.is-cur .rl-cell').length;
 const stepTexts = (screen) => [...screen.querySelectorAll('.rov-lead > .rov-line .rl-steps li')].map((li) => li.textContent);
-const oldBar = (screen) => screen.querySelector('.rd-sheet .run-status > .run-status-bar');
+const oldBar = (screen) => screen.querySelector('.rd-sheet.rov > .rov-lead > .rov-oldbar');   // R1 (D23)
 const clarify = () => ({ id: 'q1', kind: 'clarify', questions: [{ id: 'q1a', question: 'Which auth flow?', options: ['OAuth', 'Magic link', ''] }] });
 
 /** Hello a running run, send its state frame, open its live screen. */
@@ -110,7 +109,7 @@ test('live: the line leads the run card, the old bar is hidden and takes no focu
   assert.ok(slot.querySelector(':scope > .rl'), 'the line is painted into it');
   const head = screen.querySelector('.rd-sheet-main > .rd-sheet-head');
   assert.ok(head.nextElementSibling.matches('.rd-route'), 'the route still follows the head (I8)');
-  assert.ok(head.firstElementChild.matches('.run-status'), 'the status block still leads the head (I8)');
+  assert.equal(head.querySelector('.run-status'), null, 'the head has no status block (D6)');
   assert.equal(oldBar(screen).hidden, true, 'the old bar is hidden by attribute');
   assert.equal(oldBar(screen).hasAttribute('tabindex'), false, 'nothing in the bar takes focus');
   assert.equal(bubbleName(screen), 'Implementation');
@@ -296,30 +295,33 @@ test('the state line names the step where it named the stage', async () => {
   noErrors();
 });
 
-test('the exec line keeps its row while the old bar is hidden (R2)', async () => {
-  // The first paint of the page already reads this frame's exec line (paintRdStatus paints it before the head).
+test('the Sandbox cell says where the agents run, on both screens (C9)', async () => {
+  // The first paint of the page already writes the cell (paintRdStatus); the card has no exec line under a status block.
   const pid = app.uid('p');
   const runId = app.uid('r');
   const ctx = await openLive();
   helloRun(ctx, { runId, pipelineId: pid });
   ctx.dispatch({ type: 'state', runId, id: pid, ...moment(3) });
   ctx.go(`running/${runId}`);
-  assert.equal(liveScreen().querySelector('.rd-sheet-head').classList.contains('has-exec'), true, 'on the first paint');
+  const cell = (screen) => screen.querySelector('.rd-sheet.rov > .rov-strip > .rd-kv-row[data-fact="sandbox"]');
+  assert.equal(cell(liveScreen()).hidden, false, 'on the first paint');
   await ctx.settle(8);
   const screen = liveScreen();
-  const head = screen.querySelector('.rd-sheet-head');
-  const exec = head.querySelector(':scope > .rd-exec-line');
-  assert.ok(exec, 'a Local run on a native install says so');
-  assert.equal(exec.hidden, false);
-  assert.match(exec.textContent, /Not sandboxed/);
-  assert.equal(head.classList.contains('has-exec'), true);
-  assert.equal(head.classList.contains('is-bare'), false);
-  const done = await live(moment(7));
-  assert.equal(done.screen.querySelector('.rd-sheet-head').classList.contains('has-exec'), false, 'the bar was not hidden here');
-  // A finished run whose work did not merge back into its source branch is amber "Needs you": the old bar shows
-  // (needs-you is one of its states) and the line hides it, while the head's How to merge moves into the route. With
-  // nothing else left in the head, only `has-exec` keeps it from going bare and taking the exec line with it. (Kept work
-  // pinned this until run 07: its Discard and Apply to branch are the row that needs you's now, so its head has no button.)
+  const dd = cell(screen).querySelector(':scope > .rd-kv-v');
+  assert.equal(cell(screen).querySelector('.rd-kv-k').textContent, 'Sandbox');
+  assert.equal(dd.firstChild.textContent, 'Not sandboxed', 'a Local run on a native install says so, capitalised');
+  const link = dd.querySelector(':scope > a.docs-link');
+  assert.equal(link.textContent, 'Choose a setup');
+  assert.match(link.getAttribute('href'), /choose-a-setup/);
+  assert.equal(screen.querySelector('.rd-exec-line'), null, 'no exec line');
+  assert.equal(screen.querySelector('.rd-sheet-head').classList.contains('has-exec'), false);
+  // A sandboxed run waiting for its slot: the segment's words, no link.
+  ctx.dispatch({ type: 'state', runId, id: pid, ...moment(3), execEnv: 'docker', execEnvWaiting: true });
+  await ctx.settle(6);
+  assert.equal(dd.textContent, 'Waiting for a docker slot');
+  assert.equal(dd.querySelector('a'), null);
+  // A finished run whose work did not merge back: How to merge moves into the route, so the Where head goes bare; the
+  // Sandbox cell is the strip's, whatever the head does.
   const nmPid = app.uid('p');
   const nmRun = app.uid('r');
   const nmRow = { ...ROW, id: nmPid, projectDir: PROJECT, status: 'done', live: true, survived: true, branch: 'worca-cc/nm', sourceBranch: 'main',
@@ -331,18 +333,13 @@ test('the exec line keeps its row while the old bar is hidden (R2)', async () =>
   nm.go(`running/${nmRun}`);
   await nm.settle(10);
   const nmScreen = liveScreen();
-  assert.equal(nmScreen.querySelector('.rd-sheet .run-status').dataset.line, 'Needs you · not merged back into main');
-  const nmHead = nmScreen.querySelector('.rd-sheet-head');
+  assert.equal(nmScreen.querySelector('.rd-header > .run-state-line').dataset.text, 'Needs you · not merged back into main');
   assert.ok(nmScreen.querySelector('.rd-route [data-head="how-to-merge"]'), 'How to merge moved into the route');
-  assert.equal(nmHead.classList.contains('has-exec'), true, 'not merged back: the line hid the old bar');
-  assert.equal(nmHead.classList.contains('is-bare'), false, 'not merged back: the exec line keeps the head');
-  const nmExec = nmHead.querySelector(':scope > .rd-exec-line');
-  assert.equal(nmExec.hidden, false);
-  assert.match(nmExec.textContent, /Not sandboxed/);
-  const css = readFileSync(new URL('../ui/public/runs/running-detail-bar.css', import.meta.url), 'utf8');
-  const tail = css.slice(css.indexOf('Nothing at all for the head'));
-  const rule = tail.slice(tail.indexOf('*/') + 2).trimStart();
-  assert.ok(rule.startsWith('.rd-sheet-head:not(.has-exec):has('), rule.slice(0, 160));
+  assert.equal(nmScreen.querySelector('.rd-sheet-head').classList.contains('is-bare'), true, 'the head has nothing left');
+  assert.equal(cell(nmScreen).hidden, false);
+  // The saved page says it from the saved state.
+  const old = await saved({ status: 'done' });
+  assert.equal(cell(old.screen).querySelector('.rd-kv-v').firstChild.textContent, 'Not sandboxed');
   noErrors();
 });
 

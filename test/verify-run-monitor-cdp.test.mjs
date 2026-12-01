@@ -11,12 +11,13 @@ test('verify:run-monitor keeps the one-level proof (1d) and the live graph in th
   for (const needle of ["check('1d'", '1d one level', '#run-detail .rd-details .rd-glance .rd-sheet',
     "one.mode === 'details'", '/overview/i', 'strayGlance', ':scope > .rd-glance:not([hidden])',
     "check('1e'", '.rd-sheet-nav > .rd-live:not([hidden]) .gv-world .node', "1e live graph: the card\\'s last block, under the cards",
-    'live===nav.lastElementChild', "nav.closest('.rov-rest')", 'lg.top >= lg.leadBottom', 'lg.top >= lg.mainBottom',
+    'live===nav.lastElementChild', "nav===q('.rd-sheet.rov').lastElementChild", "main=q('.rov-where > .rd-sheet-main')",
+    "strip=q('.rd-sheet.rov > .rov-strip')", 'lg.top >= lg.leadBottom', 'lg.top >= lg.mainBottom', 'lg.top >= lg.stripBottom',
     'Math.abs(parseFloat(lg.wrap) - 320) < 1']) {
     assert.ok(src.includes(needle), needle);
   }
   // Run page restyle run 06: one column, so the graph is no longer beside the details.
-  for (const gone of ['1d graph beside the card', '1d graph under the details', '.rd-live-switch', 'rd-live.is-in', 'lg.left >= lg.mainRight']) {
+  for (const gone of ['1d graph beside the card', '1d graph under the details', '.rd-live-switch', 'rd-live.is-in', 'lg.left >= lg.mainRight', '.rov-rest']) {
     assert.ok(!src.includes(gone), `the Live view proof is gone: ${gone}`);
   }
 });

@@ -57,10 +57,16 @@ work is committed to its own `worca-cc/…` branch, ready for **Create PR**.
 
 Every finished run keeps its full record, with one tab for each part:
 
-- **Overview**: the review verdict and its findings, time and cost, and, once the run is done, how many files changed.
-  Its Progress card ends with the row that needs you: the one thing the run needs from you, most urgent first (a
-  question, kept work, a cost pause, a failure, a pull request's conflicts or stopped watch, Away mode's answers, a
-  warning), with the button that does it. The others show once it clears.
+- **Overview**: time and cost, and, once the run is done, how many files changed, in its Progress card, which ends with
+  the row that needs you: the one thing the run needs from you, most urgent first (a question, kept work, a cost pause,
+  a failure, a pull request's conflicts or stopped watch, Away mode's answers, a warning), with the button that does
+  it. The others show once it clears. Beside **Where the work is** (the branch, the pull request and where the work
+  lands, every stop shown; before a pull request opens its stop says what the run's PR policy does, "Not opened by
+  this run · Worca default"), **Now** says what runs, one row per task or step with its time and model, and once the
+  run finished its work **Result** gives the review's verdict, the tasks done, the files changed and the artifacts,
+  each a way into its tab. The **Details** strip holds the project, labels, cost tags, group, where the agents ran
+  (Sandbox), what it reran and, at Expert, its worktree; the findings, the Perspective checklists and the skills
+  follow, each in its own card.
 - **Task**: the task the run was started with.
 - **Diff**: every changed file with its +/− and patch. It takes line comments ([Diff comments](diff-comments.md)).
 - **Artifacts**: the plans, reviews and other files the steps wrote.

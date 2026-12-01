@@ -414,8 +414,9 @@ test('1692 conflicts, no pull request: the lines on the branch row; the row that
   // Run page restyle run 07 (S16): the head has no button left (Try it and Create PR step aside, Fix conflicts is the
   // row's), so its group goes home, hidden, and the route row holds none.
   assert.equal(row.className, 'rd-route-row is-problem');
-  assert.equal(row.querySelector('.rd-route-second').firstChild.textContent, "This run's branch");
-  assert.match(row.querySelector('.rd-route-second').textContent, /changes done · published to origin/);
+  // Run page restyle run 08 (C8): the branch line's parts, the first capitalised.
+  assert.equal(row.querySelector('.rd-route-second').firstChild.textContent, 'Changes done');
+  assert.match(row.querySelector('.rd-route-second').textContent, /^Changes done · published to origin/);
   assert.deepEqual(lines(row), ['Conflicts in 2 files', 'a.js', 'b.js']);
   assert.match(row.querySelector('.rd-route-check').title, /checked 3 min ago/);
   assert.deepEqual(headIds(ctx), [], 'Try it and Create PR step aside; Fix conflicts is the row\'s');
@@ -426,9 +427,9 @@ test('1692 conflicts, no pull request: the lines on the branch row; the row that
   assert.equal(need.dataset.need, 'conflicts');
   const rowActs = [...need.querySelectorAll('[data-act]')].map((b) => b.dataset.act);
   assert.deepEqual(rowActs, ['base-pipeline', 'base-pipeline-more']);
-  // The state line gives the reason; the card keeps no head row.
+  // The state line says the run's state; the conflicts are the row that needs you's (run 07). The head keeps its group.
   const line = doc(ctx).querySelector('#hist-detail .hd-header > .run-state-line');
-  assert.equal(line.textContent, glance(ctx).querySelector('.rd-sheet .run-status').dataset.text);
+  assert.equal(line.textContent, 'Ready to ship · not in feat/log-ux yet');
   assert.equal(glance(ctx).querySelector('.rd-sheet-head').classList.contains('is-bare'), false, 'its group is home');
 
   click(ctx.window, need.querySelector('[data-act="base-pipeline-more"]'));
@@ -475,7 +476,7 @@ test('1692 a failed check: Re-check in the group', async () => {
 test('1692 publishing: the branch row says where; Publish and Push changes open the publish dialog', async () => {
   for (const [state, words, label] of [['unpublished', 'not published', 'Publish'], ['moved', 'published to origin', 'Push changes'], ['published', 'published to origin', null]]) {
     const ctx = await bootBase(UP, { more: publishArm(state) });
-    assert.match(current(ctx).querySelector('.rd-route-second').textContent, new RegExp(`changes done · ${words}$`), state);
+    assert.match(current(ctx).querySelector('.rd-route-second').textContent, new RegExp(`^Changes done · ${words}$`), state);
     const b = glance(ctx).querySelector('[data-head="publish"]');
     assert.equal(b ? b.textContent : null, label, state);
     if (!b) continue;

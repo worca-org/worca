@@ -1,7 +1,8 @@
-// test/ui-run-overview-page.test.mjs — run page restyle, run 06 (plan 2, pull request 2): the Progress card leads the
-// Overview on both run screens. `.rd-sheet.rov` holds two cards: `.rov-lead` (the headline, the numerals and plan 1's
-// line in `.rov-line`) and `.rov-rest` (today's card, one column: `.rd-sheet-main`, then `.rd-sheet-nav`, the live graph
-// last). One app for the whole file (the line cache lives as long): every case has its own run and pipeline ids.
+// test/ui-run-overview-page.test.mjs — run page restyle, runs 06 to 08 (plan 2): the Overview's cards on both run
+// screens. `.rd-sheet.rov` holds Progress (`.rov-lead`: the headline, the numerals, plan 1's line in `.rov-line`, the old
+// bar for a stepless line and the row that needs you), the pair (Now or Result beside Where the work is), the Details
+// strip and the nav (the blocks the canvas does not draw, the live graph last). One app for the whole file (the line
+// cache lives as long): every case has its own run and pipeline ids.
 // jsdom has no layout: cases read the tree, classes, attributes and text; the stylesheet rows read the assembled sheet.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,6 +12,7 @@ import { detailOn, historyFetch, ok, KEY, ROW, DETAIL, retainedRow } from './hel
 import { at, moment, pipeline } from './helpers/run-line-fixtures.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { cssRules } from './helpers/css-rules.mjs';
+import { applyFlags } from '../ui/public/flags.mjs';
 
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: historyFetch() });
 const openRunPage = runPageOn(app);
@@ -57,8 +59,9 @@ async function live(state, { run = {}, runData = {}, arms = null, level = null }
 }
 
 /** The saved screen of a fresh pipeline whose detail state is `state` (over DETAIL's). `row`: more History row fields;
- *  `arms`: the test's own answers first; `gh`: History says gh is there (the PR cases); `level`: the UI level. */
-async function saved(state, row = {}, { detail: more = {}, arms = null, gh = false, level = null } = {}) {
+ *  `arms`: the test's own answers first; `gh`: History says gh is there (the PR cases); `level`: the UI level; `flags`:
+ *  flags to turn on for this page (after the app's reset). */
+async function saved(state, row = {}, { detail: more = {}, arms = null, gh = false, level = null, flags = null } = {}) {
   const pid = app.uid('p');
   const url = `/api/history/${KEY}/${pid}`;
   const detail = { ...DETAIL, ...more, state: { ...DETAIL.state, id: pid, ...state } };
@@ -69,6 +72,7 @@ async function saved(state, row = {}, { detail: more = {}, arms = null, gh = fal
     || (gh && u.endsWith('/api/history') ? ok({ pipelines: rows(box), ghAvailable: true }) : null)
     || (u.split('?')[0].endsWith(url) ? ok(detail) : null) });
   if (level) app.document.documentElement.dataset.level = level;
+  if (flags) applyFlags(flags, app.document);
   app.go(`history/${KEY}/${pid}/details/overview`);
   await app.settle(10);
   return { ctx, pid, rec, detail, screen: savedScreen() };
@@ -89,21 +93,19 @@ test('live, page: the Progress card leads the Overview and holds the line', asyn
   const { ctx, runId, pid, screen } = await live(moment(3));
   const sheet = screen.querySelector('.rd-glance > .rd-sheet.rov');
   assert.ok(sheet, 'the card is .rd-sheet.rov');
-  assert.deepEqual(classesOf(sheet), ['rov-card rov-lead', 'rov-card rov-rest'], 'two cards: Progress, then the rest');
+  assert.deepEqual(classesOf(sheet), ['rov-card rov-lead', 'rov-pair', 'rd-kv rov-strip', 'rd-sheet-nav'],
+    'Progress, the pair, the Details strip, then the undrawn blocks and the graph (C1)');
   const lead = sheet.querySelector(':scope > .rov-lead');
   assert.equal(lead.tagName, 'SECTION');
   assert.equal(lead.getAttribute('aria-label'), 'Progress');
-  assert.deepEqual(classesOf(lead), ['rov-head', 'rov-line', 'rov-need']);
-  assert.equal(lead.querySelector(':scope > .rov-need').hidden, true, 'the row that needs you is run 7\'s');
+  assert.deepEqual(classesOf(lead), ['rov-head', 'rov-line', 'run-prog rov-oldbar', 'rov-need']);
+  assert.equal(lead.querySelector(':scope > .rov-need').hidden, true, 'no row needs you');
   const host = lead.querySelector(':scope > .rov-line');
   assert.equal(host.hidden, false, 'a line with steps shows');
   assert.ok(host.querySelector(':scope > .rl'), 'plan 1\'s line is painted into .rov-line');
   assert.equal(screen.querySelectorAll('.rl').length, 1, 'one line on the screen');
   assert.ok([...screen.querySelectorAll(RL)].every((el) => el.closest('.rov-lead > .rov-line > .rl')), 'every line part is in it');
-  const rest = sheet.querySelector(':scope > .rov-rest');
-  assert.equal(rest.tagName, 'SECTION');
-  assert.deepEqual(classesOf(rest), ['rd-sheet-main', 'rd-sheet-nav'], 'today\'s card, one column');
-  const nav = rest.querySelector(':scope > .rd-sheet-nav');
+  const nav = sheet.querySelector(':scope > .rd-sheet-nav');
   const side = nav.querySelector(':scope > .hd-ov');
   assert.ok(side, 'the Overview\'s short facts are in the nav');
   assert.ok(nav.lastElementChild.matches('.rd-live'), 'the live graph is the card\'s last block');
@@ -126,30 +128,101 @@ test('live, page: the Progress card leads the Overview and holds the line', asyn
   // The saved page: the same card; its short facts are appended last (it has no live graph).
   const old = await saved(moment(7));
   const sSheet = old.screen.querySelector('.hd-glance > .rd-sheet.rov');
-  assert.deepEqual(classesOf(sSheet), ['rov-card rov-lead', 'rov-card rov-rest']);
+  assert.deepEqual(classesOf(sSheet), ['rov-card rov-lead', 'rov-pair', 'rd-kv rov-strip', 'rd-sheet-nav']);
   assert.ok(sSheet.querySelector(':scope > .rov-lead > .rov-line:not([hidden]) > .rl'), 'the saved line in .rov-line');
   assert.equal(old.screen.querySelectorAll('.rl').length, 1);
-  const sNav = sSheet.querySelector(':scope > .rov-rest > .rd-sheet-nav');
-  assert.ok(sNav, 'the saved nav is in .rov-rest');
+  const sNav = sSheet.querySelector(':scope > .rd-sheet-nav');
+  assert.ok(sNav, 'the saved nav is the sheet\'s last child');
   assert.equal(sNav.querySelector('.rd-live'), null);
   assert.ok(sNav.lastElementChild.matches('.hd-ov'), 'the saved page appends its short facts last');
 
   // 14px between the head row and the line on a narrow card (18px wide).
   assert.ok(rulesOf('.rov-line', NARROW).some((r) => /(^|;)\s*margin-top:14px\s*(;|$)/.test(r.body)), 'the narrow 14px');
-  // The rest card is one column, 16px apart, with a 20px padding on a narrow card.
   const has = (rules, decl) => rules.some((r) => new RegExp(`(^|;)\\s*${decl}\\s*(;|$)`).test(r.body));
-  for (const decl of ['display:flex', 'flex-direction:column', 'gap:16px']) assert.ok(has(rulesOf('.rov-rest'), decl), `.rov-rest ${decl}`);
-  assert.ok(has(rulesOf('.rov-card.rov-rest', NARROW), 'padding:20px'), 'the narrow rest card\'s 20px');
-  // The nav hides only when it holds nothing: with no tile row left, the short facts (.hd-ov, the verdict) and the
-  // live graph are what keep it shown on most pages, so the hiding rule must name both. The live .hd-ov keeps its hidden
-  // .rd-run-agents (run 07: no state banner), so it counts only with a shown child; the saved one always has its verdict.
+  // The nav hides only when it holds nothing: the short facts (.hd-ov) and the live graph keep it shown. The live .hd-ov
+  // keeps its hidden .rd-run-agents, so it counts only with a shown child. The Now list and the Local copy left it (C1).
   const navHide = cssRules(readStyleCss()).filter((r) => r.media === '' && r.sel.startsWith('.rd-sheet-nav:not(:has('));
   assert.equal(navHide.length, 1, 'one rule hides an empty nav');
   assert.ok(has(navHide, 'display:none'));
-  for (const keep of ['> .hd-ov:has(> :not([hidden]))', '> .rd-live:not([hidden])', '> .rd-nowlist:not(:empty)', '> .rd-result:not([hidden]):has(.rd-srow)']) {
+  for (const keep of ['> .hd-ov > :not([hidden])', '> .rd-live:not([hidden])']) {
     assert.ok(navHide[0].sel.includes(keep), `a nav with ${keep} shows`);
   }
+  assert.equal(navHide[0].sel.split(', >').length, 2, `the nav rule keeps exactly its two clauses: ${navHide[0].sel}`);
+  assert.doesNotMatch(navHide[0].sel, /rd-nowlist|rd-result/);
   noErrors();
+});
+
+test('stylesheet: every selector balances its parentheses and none nests :has() inside :has() (browsers drop the whole rule)', () => {
+  /** True when every `)` closes an open `(` and none is left open. */
+  const balanced = (sel) => {
+    let depth = 0;
+    for (const ch of sel) {
+      if (ch === '(') depth++;
+      else if (ch === ')' && --depth < 0) return false;
+    }
+    return depth === 0;
+  };
+  assert.equal(balanced('.a:not(:has(> .b > :not([hidden])))'), true, 'a closed selector balances');
+  assert.equal(balanced('.a:not(:has(> .b > :not([hidden]))))'), false, 'the check sees one ")" too many');
+  assert.equal(balanced('.a:not(:has(> .b'), false, 'and one left open');
+  assert.deepEqual(cssRules(readStyleCss()).filter((r) => !balanced(r.sel) || !balanced(r.media)).map((r) => r.sel), []);
+  /** True when a `:has(` argument holds another `:has(`. */
+  const nested = (sel) => {
+    for (let i = sel.indexOf(':has('); i >= 0; i = sel.indexOf(':has(', i + 1)) {
+      let depth = 0;
+      let j = i + 4;
+      for (; j < sel.length; j++) {
+        if (sel[j] === '(') depth++;
+        else if (sel[j] === ')' && --depth === 0) break;
+      }
+      if (sel.slice(i + 5, j).includes(':has(')) return true;
+    }
+    return false;
+  };
+  assert.equal(nested('.a:not(:has(> .b:has(> .c)))'), true, 'the check sees a nested :has()');
+  assert.equal(nested('.a:not(:has(> .b > .c, > .d:not([hidden]))):has(.e)'), false, 'two flat :has() are fine');
+  assert.deepEqual(cssRules(readStyleCss()).filter((r) => nested(r.sel)).map((r) => r.sel), []);
+});
+
+test('stylesheet: the nav hide rules apply — a nav with nothing shown matches them, one with a shown block does not', () => {
+  // The rules' own text, matched on a built tree (jsdom throws on a selector a browser would drop).
+  const sels = (prefix) => cssRules(readStyleCss()).filter((r) => r.media === '' && r.sel.startsWith(prefix));
+  const navHide = sels('.rd-sheet-nav:not(:has(');
+  const simpleHide = sels(':root[data-level="simple"] .rov > .rd-sheet-nav:not(:has(');
+  assert.equal(navHide.length, 1);
+  assert.equal(simpleHide.length, 1);
+  // Its own document: the Simple rule reads :root, and the shared app's level stays as it is.
+  const doc = app.document.implementation.createHTMLDocument('');
+  const el = (tag, cls, parent) => { const n = doc.createElement(tag); if (cls) n.className = cls; parent.append(n); return n; };
+  const sheet = el('div', 'rd-sheet rov', doc.body);
+  const nav = el('div', 'rd-sheet-nav', sheet);
+  const liveGraph = el('div', 'rd-live', nav);
+  const ov = el('div', 'hd-ov', nav);
+  const agents = el('div', 'rd-run-agents', ov);
+  const hides = (rule) => nav.matches(rule[0].sel);
+
+  liveGraph.hidden = true;
+  agents.hidden = true;
+  assert.equal(hides(navHide), true, 'a nav whose blocks are all hidden hides');
+  liveGraph.hidden = false;
+  assert.equal(hides(navHide), false, 'a shown live graph keeps it');
+  liveGraph.hidden = true;
+  const facts = el('div', 'rd-ov-state', ov);
+  assert.equal(hides(navHide), false, 'a shown short fact keeps it');
+
+  doc.documentElement.dataset.level = 'simple';
+  facts.dataset.minLevel = 'advanced';
+  assert.equal(hides(simpleHide), true, 'at Simple a nav holding only a level-hidden block hides');
+  delete facts.dataset.minLevel;
+  assert.equal(hides(simpleHide), false, 'a block shown at Simple keeps it');
+  liveGraph.hidden = false;
+  facts.remove();
+  assert.equal(hides(simpleHide), false, 'so does a shown live graph');
+  doc.documentElement.dataset.level = 'advanced';
+  facts.dataset.minLevel = 'advanced';
+  ov.append(facts);
+  liveGraph.hidden = true;
+  assert.equal(hides(simpleHide), false, 'the Simple rule is for Simple only');
 });
 
 test('live, shaped run waiting: .rd-sheet is the hidden node and .rd-live is inside it', async () => {
@@ -161,7 +234,8 @@ test('live, shaped run waiting: .rd-sheet is the hidden node and .rd-live is ins
   const sheet = glance.querySelector(':scope > .rd-sheet');
   assert.ok(sheet.contains(glance.querySelector('.rd-live')), 'the live graph hides with the card');
   assert.ok(sheet.contains(glance.querySelector('.rov-lead')), 'so does the Progress card');
-  assert.ok(sheet.contains(glance.querySelector('.rov-rest')));
+  assert.ok(sheet.contains(glance.querySelector('.rov-pair')), 'and the pair');
+  assert.ok(sheet.contains(glance.querySelector('.rd-kv.rov-strip')), 'and the Details strip');
   const wait = rulesOf('.rd-glance[data-shaper-wait] > .rd-sheet');
   assert.ok(wait.some((r) => /(^|;)\s*display:none\s*(;|$)/.test(r.body)), 'the wait rule hides .rd-sheet');
   noErrors();
@@ -207,13 +281,11 @@ test('live, page: Time and Cost are numerals and no .rd-stats is left', async ()
     const tags = screen.querySelector('.rd-kv [data-fact="tags"]');
     assert.equal(tags.hidden, false, 'syncFacts showed the row');
     assert.ok(tags.querySelector(':scope > .rd-kv-v > .rd-cost-row'), 'the cell holds the chips');
-    // A pause: the reason is the state line's; the block says nothing and its head hides.
+    // A pause: the reason is the state line's; the card has no status block (D6).
     ctx.dispatch({ type: 'done', runId, status: 'paused', reason: 'cost_pipeline' });
     await ctx.settle(6);
     assert.match(stateLineOf(screen).textContent, /^Paused · .*cost limit/);
-    const block = screen.querySelector('.rd-sheet .run-status');
-    assert.equal(block.querySelector('.run-status-detail').textContent, '');
-    assert.equal(block.querySelector('.run-status-head').hidden, true);
+    assert.equal(screen.querySelector('.rd-sheet .run-status'), null, 'no status block on the run page');
   } finally { Date.now = realNow; }
 
   // The rows are synced after the cell is written, on the very paint that writes it (I17): the route's first,
@@ -237,23 +309,17 @@ test('live, page: Time and Cost are numerals and no .rd-stats is left', async ()
   assert.equal(lSub.hidden, true);
   assert.equal(legacy.screen.querySelector('.rov-lead').dataset.tone, undefined);
 
-  // A waiting question: the state line is the way to it; the status block is no control.
+  // A waiting question: the state line is the way to it.
   const asking = await live(moment(3), { run: { pendingQuestion: { id: 'q1', kind: 'clarify', questions: [{ id: 'a', question: 'Which one?' }] } } });
   const sl = stateLineOf(asking.screen);
   assert.equal(sl.getAttribute('role'), 'button');
   assert.ok(sl.classList.contains('is-link'));
-  const top = asking.screen.querySelector('.rd-now-top');
-  assert.equal(top.getAttribute('role'), null);
-  assert.equal(top.getAttribute('tabindex'), null);
-  assert.equal(top.classList.contains('is-link'), false);
-  // Only the state line leads to the question (the open-time bind skips the block).
+  assert.equal(asking.screen.querySelector('.rd-now-top'), null, 'no status block');
   const proto = asking.ctx.window.Element.prototype;
   const had = Object.getOwnPropertyDescriptor(proto, 'scrollIntoView');
   let jumps = 0;
   proto.scrollIntoView = function () { if (asking.screen.querySelector('.rd-questions')?.contains(this)) jumps += 1; };
   try {
-    top.dispatchEvent(new asking.ctx.window.Event('click', { bubbles: true }));
-    assert.equal(jumps, 0, 'a click on the status block goes nowhere');
     sl.dispatchEvent(new asking.ctx.window.Event('click', { bubbles: true }));
     assert.equal(jumps, 1, 'the state line jumps to the question');
   } finally { if (had) Object.defineProperty(proto, 'scrollIntoView', had); else delete proto.scrollIntoView; }
@@ -315,6 +381,658 @@ test('saved, finished: Time, Cost and Changes are numerals', async () => {
   assert.equal(cell().querySelector(':scope > .rd-cost-row'), row, 'the cell kept its row');
   assert.equal(cell().querySelector('.hd-tags-editor'), editor, 'and the open editor');
   assert.ok(editor.isConnected);
+  noErrors();
+});
+
+// ── Run 08: Now, the pair and the card's anatomy (plan 2, pull request 4) ─────────────────────────────────────────────
+const nowOf = (screen) => screen.querySelector('.rd-sheet.rov > .rov-pair > .rov-now');
+const whereOf = (screen) => screen.querySelector('.rd-sheet.rov > .rov-pair > .rov-where');
+const rowsOf = (card) => [...card.querySelectorAll(':scope > .rov-rows > li > .rov-row')];
+const ruleSels = (prefix) => cssRules(readStyleCss()).filter((r) => r.media === '' && r.sel.startsWith(prefix));
+const declared = (rules, decl) => rules.some((r) => new RegExp(`(^|;)\\s*${decl.replace(/[()[\]]/g, '\\$&')}\\s*(;|$)`).test(r.body));
+
+test('live: one running step shows a Now row with its model', async () => {
+  const np = app.window.__np;
+  np._setModels([{ id: 'claude-opus-4-5', label: 'Opus 4.5' }]);
+  try {
+    const st = moment(1);
+    st.stepper.graph.nodes.find((n) => n.id === 'n_refiner').model = 'claude-opus-4-5';
+    const { screen } = await live(st);
+    const now = nowOf(screen);
+    assert.equal(now.hidden, false);
+    assert.equal(now.querySelector(':scope > .rov-card-head > .rov-title').textContent, 'Now');
+    const rows = rowsOf(now);
+    assert.equal(rows.length, 1, 'one execution in flight');
+    assert.ok(rows[0].matches('button.row-btn[data-rd-tab="workflow"]'), 'a row opens the Workflow tab');
+    assert.equal(rows[0].querySelector('.rov-row-title').textContent, 'Refine Plan');
+    assert.equal(rows[0].querySelector('.rov-row-sub').textContent, 'Opus 4.5', 'the catalogue label of the node\'s model (D9)');
+    // A node with no model of its own: the tool decides, in stepModelPillHtml's words without "Default · ".
+    const tool = moment(1);
+    tool.stepper.graph.nodes.find((n) => n.id === 'n_refiner').modelSource = 'tool';
+    const t = await live(tool);
+    assert.equal(rowsOf(nowOf(t.screen))[0].querySelector('.rov-row-sub').textContent, 'Claude Code decides');
+  } finally { np._setModels([]); }
+  // The page model's role rows (A12) close the card: here the Refine line of a role review with an open finding.
+  const roles = { ...moment(4), progressFacts: { roleReview: { nodeId: 'n_roles', round: 1 } },
+    roleReviews: { rounds: [{ node: 'n_roles', round: 1, roles: [{ key: 'security', label: 'Security', findings: [{ severity: 'major', status: 'open' }] }] }] } };
+  const r = await live(roles);
+  const last = nowOf(r.screen).querySelector(':scope > .rov-rows').lastElementChild;
+  assert.ok(last.matches('li.rov-role.rov-refine'));
+  assert.equal(last.textContent, 'Fixing 1 finding from Security');
+  noErrors();
+});
+
+test('live, three tasks: after two ticks one second apart the step time moved by one second', async () => {
+  const realNow = Date.now;
+  const t0 = realNow();
+  try {
+    const st = moment(3);
+    for (const r of st.steps) {
+      if (/^x:n_implementer:1:p1t[123]$/.test(r.executionId)) Object.assign(r, { status: 'start', runningSince: t0 - 5000, activeMs: 0 });
+    }
+    const { ctx, screen } = await live(st);
+    const now = nowOf(screen);
+    assert.equal(rowsOf(now).length, 3, 'three tasks in flight');
+    const times = () => [...now.querySelectorAll('[data-step-time]')].map((el) => [el.dataset.stepTime, el.textContent]);
+    assert.equal(times().length, 3, 'each row\'s time is the ticker\'s while the run works');
+    Date.now = () => t0 + 1000;
+    ctx.window.__np.timerTick();
+    assert.deepEqual(times(), Array(3).fill(['n_implementer', '6s']));
+    Date.now = () => t0 + 2000;
+    ctx.window.__np.timerTick();
+    assert.deepEqual(times(), Array(3).fill(['n_implementer', '7s']), 'the step time moved by one second');
+  } finally { Date.now = realNow; }
+  noErrors();
+});
+
+/** The Now card as read: hidden, or its title, [count, count hidden] and [title, sub, word, ticks] per row. */
+const nowFacts = (screen) => {
+  const n = nowOf(screen);
+  if (n.hidden) return { hidden: true };
+  const head = n.querySelector(':scope > .rov-card-head');
+  const count = head.querySelector('.rov-count');
+  return { title: head.querySelector('.rov-title').textContent, count: [count.textContent, count.hidden],
+    rows: rowsOf(n).map((b) => [b.querySelector('.rov-row-title').textContent, b.querySelector('.rov-row-sub')?.textContent ?? null,
+      b.querySelector('.rov-row-word')?.textContent ?? null, !!b.querySelector('[data-step-time]')]) };
+};
+
+test('saved: a parked run reads Paused here with its count, a failed one Where it stopped with none, a step its model label', async () => {
+  // Paused: the two tasks the pause caught, each with its count and no ticking time (D10).
+  const paused = at(pipeline(), 'x:n_implementer:1:p1t3', { row: 'paused', status: 'paused', active: [] });
+  paused.steps.find((r) => r.executionId === 'x:n_implementer:1:p1t2').status = 'paused';
+  const p = await saved(paused);
+  assert.deepEqual(nowFacts(p.screen), { title: 'Paused here', count: ['2 agents', false],
+    rows: [['Implementation', null, 'Paused', false], ['Implementation', null, 'Paused', false]] });
+  // Failed: where it stopped, no count (I19).
+  const f = await saved(at(pipeline(), 'x:n_implementer:1:p1t2', { row: 'error', status: 'error', active: [] }));
+  assert.deepEqual(nowFacts(f.screen), { title: 'Where it stopped', count: ['', true], rows: [['Implementation', null, 'Failed', false]] });
+  // The step's model: the catalogue label of the saved stepper node's model (D9).
+  const np = app.window.__np;
+  np._setModels([{ id: 'claude-opus-4-5', label: 'Opus 4.5' }]);
+  try {
+    const st = at(pipeline(), 'x:n_refiner:1', { row: 'paused', status: 'paused', active: [] });
+    st.stepper.graph.nodes.find((n) => n.id === 'n_refiner').model = 'claude-opus-4-5';
+    const m = await saved(st);
+    assert.deepEqual(nowFacts(m.screen).rows, [['Refine Plan', 'Opus 4.5', 'Paused', false]]);
+  } finally { np._setModels([]); }
+  noErrors();
+});
+
+test('live: a waiting question marks its row Asking, and a held gate gets a row of its own', async () => {
+  const st = moment(3);
+  for (const r of st.steps) if (/^x:n_implementer:1:p1t[123]$/.test(r.executionId)) r.status = 'start';
+  const q = await live(st, { run: { pendingQuestion: { id: 'q1', kind: 'clarify', nodeId: 'n_implementer',
+    executionId: 'x:n_implementer:1:p1t2', questions: [{ id: 'a', question: 'Which port?' }] } } });
+  const facts = nowFacts(q.screen);
+  assert.equal(facts.title, 'Now');
+  assert.deepEqual(facts.count, ['3 agents', false]);
+  assert.deepEqual(facts.rows.map((r) => r[2]), [null, 'Asking', null], 'only the asking task reads Asking');
+  assert.ok(facts.rows.every((r) => r[3] === false), 'a question stops the step time');
+  // A held loop gate: its step has no row in flight, so the ask has its own row (C12).
+  const gate = await live(at(pipeline(), 'x:n_reviewer:1', { row: 'done', active: [] }), { run: { pendingQuestion: {
+    id: 'gate-n_reviewer-1', kind: 'gate', nodeId: 'n_reviewer', wireId: 'w8', deliveryNo: 1,
+    issues: [{ severity: 'major', title: 'Missing test', detail: 'x' }] } } });
+  assert.deepEqual(nowFacts(gate.screen), { title: 'Now', count: ['', true], rows: [['Review Implementation', null, 'Asking', false]] });
+  noErrors();
+});
+
+test('live, page: the anatomy of C1', async () => {
+  const { screen } = await live(moment(3));
+  const sheet = screen.querySelector('.rd-glance > .rd-sheet.rov');
+  const pair = sheet.querySelector(':scope > .rov-pair');
+  assert.deepEqual(classesOf(pair), ['rov-card rov-now', 'rov-card rov-result', 'rov-card rov-where']);
+  assert.equal(pair.querySelector(':scope > .rov-result').hidden, true, 'no Result while the run works');
+  const where = whereOf(screen);
+  assert.deepEqual(classesOf(where), ['rov-title', 'rd-sheet-main']);
+  assert.equal(where.querySelector(':scope > .rov-title').textContent, 'Where the work is');
+  const main = where.querySelector(':scope > .rd-sheet-main');
+  assert.deepEqual([...main.children].map((c) => c.classList[0]), ['rd-sheet-head', 'rd-route', 'rd-result']);
+  assert.ok(main.querySelector(':scope > .rd-sheet-head > .rd-head-acts > .rd-pr-slot'), 'the head buttons keep their slot');
+  // The Details strip is a direct child of the sheet, after the pair.
+  const strip = sheet.querySelector(':scope > .rd-kv.rov-strip');
+  assert.equal(strip.previousElementSibling, pair);
+  assert.equal(strip.getAttribute('aria-label'), 'Details');
+  assert.deepEqual([...strip.children].map((c) => c.dataset.fact), ['project', 'labels', 'tags', 'group', 'sandbox', 'rerun']);
+  const nav = sheet.querySelector(':scope > .rd-sheet-nav');
+  assert.equal(nav.previousElementSibling, strip);
+  assert.ok(nav.lastElementChild.matches('.rd-live'), 'the workflow graphic is the nav\'s last child');
+  for (const gone of ['.rov-rest', '.rd-now-top', '.run-status', '.rd-nowlist', '.rd-stats', '.rd-banners', '.rd-facts', '.rd-exec-line']) {
+    assert.equal(screen.querySelector(gone), null, `no ${gone}`);
+  }
+  // Sandbox: the run's execution environment, a cell of its own (a native install: not sandboxed).
+  const sandbox = strip.querySelector('[data-fact="sandbox"]');
+  assert.equal(sandbox.hidden, false);
+  assert.equal(sandbox.querySelector('.rd-kv-k').textContent, 'Sandbox');
+  assert.equal(sandbox.querySelector('.rd-kv-v').firstChild.textContent, 'Not sandboxed');
+  assert.equal(sandbox.querySelector('.rd-kv-v > a').textContent, 'Choose a setup');
+
+  // The saved page: the same anatomy, with the saved head's Publish and branch lines in the Where card.
+  const old = await saved({ status: 'done' });
+  const sMain = whereOf(old.screen).querySelector(':scope > .rd-sheet-main');
+  assert.deepEqual([...sMain.children].map((c) => c.classList[0]), ['rd-sheet-head', 'rd-route', 'hd-published', 'hd-base-check', 'rd-result']);
+  assert.ok(sMain.querySelector(':scope > .rd-sheet-head > .hd-publish'));
+  assert.ok(sMain.querySelector(':scope > .hd-base-check > .hd-base-members'), 'the base check keeps its list');
+  assert.ok(sMain.querySelector(':scope > .rd-result.hd-result'));
+  const sStrip = old.screen.querySelector('.hd-glance > .rd-sheet.rov > .rd-kv.rov-strip');
+  assert.deepEqual([...sStrip.children].map((c) => c.dataset.fact), ['project', 'labels', 'tags', 'group', 'sandbox', 'rerun', 'worktree']);
+  assert.equal(old.screen.querySelector('.run-status'), null);
+  assert.equal(sStrip.querySelector('[data-fact="sandbox"]').hidden, false, 'the saved page says it too');
+  noErrors();
+});
+
+test('saved, a No-project run keeps its strip', async () => {
+  const { screen } = await saved({ status: 'done', workMode: 'none', branch: { workMode: 'none', runRootMode: 'detached' } }, { workMode: 'none' });
+  const where = whereOf(screen);
+  assert.equal(where.querySelector('.rd-route').hidden, true, 'no route');
+  assert.equal(where.querySelector('.rd-head-acts .btn:not([hidden])'), null, 'no buttons');
+  const hide = ruleSels('.rov-where:not(:has(');
+  assert.equal(hide.length, 1);
+  assert.ok(where.matches(hide[0].sel), 'the Where card matches its hide rule');
+  const strip = screen.querySelector('.rd-kv.rov-strip');
+  for (const fact of ['project', 'tags']) assert.equal(strip.querySelector(`[data-fact="${fact}"]`).hidden, false, `${fact} shows`);
+  noErrors();
+});
+
+test('saved, a stopped workspace run with no route keeps its Publish branch: the Where card and the pair show', async () => {
+  const branches = { 'api-00000001': { source: 'dev', feature: 'worca/ws-x' } };
+  const publishGet = (u, o) => /\/api\/runs\/[^/]+\/publish\?/.test(u) && (!o || !o.method || o.method === 'GET');
+  const { screen } = await saved({ status: 'stopped', target: 'workspace', branches,
+    projects: [{ projectKey: 'api-00000001', projectName: 'api' }] }, { target: 'workspace' }, {
+    arms: (u, o) => (publishGet(u, o) ? ok({ ok: true, members: [{ memberKey: 'api-00000001', name: 'api', branch: 'worca/ws-x',
+      remote: null, state: 'unpublished', published: null }] }) : null) });
+  const where = whereOf(screen);
+  const publish = where.querySelector(':scope > .rd-sheet-main > .rd-sheet-head > .hd-publish');
+  assert.equal(publish.hidden, false, 'a workspace\'s Publish shows on a stopped run');
+  assert.equal(publish.dataset.scope, 'workspace');
+  assert.equal(where.querySelector('.rd-route').hidden, true, 'no route on a stopped run with no kept work');
+  assert.equal(where.querySelector('.rd-head-acts .btn:not([hidden])'), null, 'no head buttons');
+  const whereHide = ruleSels('.rov-where:not(:has(')[0].sel;
+  const pairHide = ruleSels('.rov-pair:not(:has(')[0].sel;
+  const pair = screen.querySelector('.rd-sheet.rov > .rov-pair');
+  assert.equal(where.matches(whereHide), false, 'the Where card shows: Publish is its only action');
+  assert.equal(where.querySelector('.rd-sheet-head').matches('.rov-where .rd-sheet-head:not(:has(> .rd-head-acts:not([hidden]) .btn:not([hidden]), > .hd-publish:not([hidden]):not([data-scope="run"])))'), false, 'and its head');
+  // The pair shows for Where alone too, with Now and Result hidden.
+  const now = nowOf(screen);
+  const wasHidden = now.hidden;
+  now.hidden = true;
+  try {
+    assert.equal(resultOf(screen).hidden, true, 'a stopped run shows no Result');
+    assert.equal(pair.matches(pairHide), false, 'the pair keeps the Where card');
+  } finally { now.hidden = wasHidden; }
+  // A single run's Publish (data-scope="run") counts for neither: its words ride the route.
+  publish.dataset.scope = 'run';
+  assert.equal(where.matches(whereHide), true);
+  noErrors();
+});
+
+test('a line with no steps shows the old bar in the Progress card, with its focus stop live', async () => {
+  const { ctx, runId, pid, screen } = await live({ status: 'running', stepper: CHOOSING, steps: [], active: [] });
+  const bar = () => screen.querySelector('.rd-sheet.rov > .rov-lead > .run-prog.rov-oldbar');
+  assert.equal(bar().previousElementSibling, screen.querySelector('.rov-lead > .rov-line'), 'right after the line\'s host');
+  assert.equal(bar().hidden, false, 'R1: a stepless line keeps the old bar');
+  assert.equal(bar().dataset.mode, 'stages');
+  assert.equal(bar().getAttribute('tabindex'), '0', 'the live page\'s focus stop');
+  assert.equal(bar().getAttribute('aria-label'), 'Run progress');
+  assert.ok(bar().querySelector(':scope > .run-prog-detail'), 'its breakdown, opened from the keyboard');
+  // Every head repaint keeps the stop (a frame repaints the head, the PR feed's paintRdHead among them).
+  ctx.dispatch({ type: 'pipelines-changed' });
+  ctx.dispatch({ type: 'state', runId, id: pid, status: 'running', stepper: CHOOSING, steps: [], active: [] });
+  await ctx.settle(6);
+  assert.equal(bar().hidden, false);
+  assert.equal(bar().getAttribute('tabindex'), '0');
+  // Once the line has steps it shows and the old bar hides, with nothing in it taking the focus (I16).
+  ctx.dispatch({ type: 'state', runId, id: pid, ...moment(3) });
+  await ctx.settle(6);
+  assert.equal(screen.querySelector('.rov-lead > .rov-line').hidden, false);
+  assert.equal(bar().hidden, true);
+  assert.equal(bar().getAttribute('tabindex'), null);
+  assert.equal(bar().getAttribute('aria-label'), null);
+  // The saved page shows the old bar for a stepless line too, never as a focus stop.
+  const old = await saved({ status: 'paused', stepper: CHOOSING, steps: [] });
+  const sBar = old.screen.querySelector('.rov-lead > .rov-oldbar');
+  assert.equal(sBar.hidden, false);
+  assert.equal(sBar.getAttribute('tabindex'), null);
+  noErrors();
+});
+
+test('the stylesheet: the Where head, the empty pair, the old bar and the Simple nav', () => {
+  const head = rulesOf('.rov-where .rd-sheet-head:not(.is-bare)');
+  for (const d of ['display:flex', 'flex-wrap:wrap', 'justify-content:flex-end', 'align-items:center', 'gap:8px']) {
+    assert.ok(declared(head, d), `the Where head: ${d}`);
+  }
+  const acts = rulesOf('.rov-where .rd-sheet-head > :is(.rd-head-acts,.hd-publish)');
+  for (const d of ['grid-area:auto', 'margin:0', 'align-self:center']) assert.ok(declared(acts, d), `its buttons: ${d}`);
+  const headHide = ruleSels('.rov-where .rd-sheet-head:not(:has(');
+  assert.equal(headHide.length, 1, 'one rule hides a Where head with nothing to show');
+  assert.ok(declared(headHide, 'display:none'));
+  for (const keep of ['> .rd-head-acts:not([hidden]) .btn:not([hidden])', '> .hd-publish:not([hidden]):not([data-scope="run"])']) {
+    assert.ok(headHide[0].sel.includes(keep), `a head with ${keep} shows`);
+  }
+  const pair = ruleSels('.rov-pair:not(:has(');
+  assert.equal(pair.length, 1, 'one rule hides an empty pair');
+  assert.ok(declared(pair, 'display:none'));
+  for (const keep of ['> .rov-now:not([hidden])', '> .rov-result:not([hidden])', '> .rov-where .rd-route:not([hidden])',
+    '> .rov-where .rd-head-acts:not([hidden]) .btn:not([hidden])', '> .rov-where .hd-publish:not([hidden]):not([data-scope="run"])',
+    '> .rov-where .rd-result:not([hidden]) .rd-srow', '> .rov-where .hd-published:not([hidden]):not(:empty)',
+    '> .rov-where .hd-base-check:not([hidden]):not(:empty)']) {
+    assert.ok(pair[0].sel.includes(keep), `a pair with ${keep} shows`);
+  }
+  // The Where card's own show list names the same blocks: a workspace's Publish keeps it (a stopped run has no route).
+  const whereHide = ruleSels('.rov-where:not(:has(');
+  assert.equal(whereHide.length, 1, 'one rule hides an empty Where card');
+  for (const keep of ['.rd-route:not([hidden])', '.rd-head-acts:not([hidden]) .btn:not([hidden])',
+    '.hd-publish:not([hidden]):not([data-scope="run"])', '.rd-result:not([hidden]) .rd-srow',
+    '.hd-published:not([hidden]):not(:empty)', '.hd-base-check:not([hidden]):not(:empty)']) {
+    assert.ok(whereHide[0].sel.includes(keep), `a Where card with ${keep} shows`);
+  }
+  assert.ok(declared(rulesOf('.rov-lead > .rov-oldbar'), 'margin-top:18px'), 'the old bar 18px under the head');
+  assert.ok(declared(rulesOf('.rov-lead > .rov-oldbar', NARROW), 'margin-top:14px'), '14px on a narrow card');
+  const simple = ruleSels(':root[data-level="simple"] .rov > .rd-sheet-nav:not(:has(');
+  assert.equal(simple.length, 1, 'at Simple a nav holding only level-hidden blocks hides');
+  assert.ok(declared(simple, 'display:none'));
+  assert.ok(simple[0].sel.includes('> .hd-ov > :not([hidden]):not([data-min-level])'));
+  assert.deepEqual(rulesOf('.rov-rest'), [], 'no .rov-rest rules left');
+});
+
+// ── Run 08: Result (C7) ─────────────────────────────────────────────────────────────────────────────────────────────
+const resultOf = (screen) => screen.querySelector('.rd-sheet.rov > .rov-pair > .rov-result');
+/** [tab, words, level] of every Result row. */
+const resultRows = (screen) => rowsOf(resultOf(screen)).map((el) => [el.dataset.rdTab || '', el.querySelector('.rov-row-title').textContent, el.dataset.minLevel || '']);
+const taskRow = (taskId, status = 'done') => ({ executionId: `x:n_impl:1:${taskId}`, nodeId: 'n_impl', kind: 'task', taskId, ordinal: 1, status });
+const SUMMARY = { filesNew: 2, filesChanged: 3, filesDeleted: 4, linesAdded: 1234, linesRemoved: 56 };
+const FINDING = { title: 'The retry loop never backs off', severity: 'medium', detail: 'Add a delay.' };
+const ARTIFACTS = [{ kind: 'work', relPath: 'work/a.md' }, { kind: 'work', relPath: 'work/b.md' }, { kind: 'live-log', relPath: 'live-log.ndjson' }];
+
+test('saved, finished: Result with its verdict', async () => {
+  const { screen } = await saved({ status: 'done', steps: [taskRow('p1t1'), taskRow('p1t2'), taskRow('p2t1')] }, {},
+    { detail: { results: { summary: SUMMARY, keyThingsToCheck: [FINDING] }, artifacts: ARTIFACTS } });
+  assert.equal(nowOf(screen).hidden, true, 'no Now once the run finished its work');
+  const card = resultOf(screen);
+  assert.equal(card.hidden, false);
+  assert.equal(card.querySelector(':scope > .rov-card-head > .rov-title').textContent, 'Result');
+  // The verdict first (a plain row), then the tasks, the files (new and changed, never deleted) and the artifacts.
+  assert.deepEqual(resultRows(screen), [['', '1 thing to check', ''], ['workflow', '3 tasks done', ''], ['diff', '5 files changed', ''],
+    ['artifacts', '2 artifacts', 'advanced']]);
+  const files = rowsOf(card)[2];
+  assert.deepEqual([files.querySelector('.rov-row-add').textContent, files.querySelector('.rov-row-del').textContent], ['+1,234', '−56']);
+  assert.equal(rowsOf(card)[0].querySelector('.hd-ov-chip').textContent, '1');
+  // The verdict box is gone (C5); the findings stay a list.
+  assert.equal(screen.querySelector('.hd-ov-verdict'), null);
+  assert.ok([...screen.querySelectorAll('.issues .issue-title')].some((t) => t.textContent === FINDING.title), 'the findings are listed');
+  // A clean review says so.
+  const clean = await saved({ status: 'done' }, {}, { detail: { results: { summary: SUMMARY, keyThingsToCheck: [] } } });
+  assert.deepEqual(resultRows(clean.screen)[0], ['', 'No blocking issues flagged', '']);
+  assert.equal(rowsOf(resultOf(clean.screen))[0].querySelector('.hd-ov-chip').textContent, 'Clean');
+  noErrors();
+});
+
+test('a role review is not a task done', async () => {
+  // p1t2 ran twice (a retry: its own execution id), and is one task.
+  const retry = { ...taskRow('p1t2'), executionId: 'x:n_impl:2:p1t2', ordinal: 2 };
+  const { screen } = await saved({ status: 'done', steps: [taskRow('p1t1'), taskRow('p1t2'), retry, taskRow('p1t3', 'error'),
+    taskRow('role-security'), taskRow('role-ux')] });
+  assert.deepEqual(resultRows(screen), [['workflow', '2 tasks done', '']], 'distinct done tasks, no role review');
+  noErrors();
+});
+
+test('a done run with nothing to list shows no Result card', async () => {
+  const { screen } = await saved({ status: 'done' }, {}, { detail: { results: null, artifacts: [] } });
+  assert.equal(resultOf(screen).hidden, true);
+  assert.equal(nowOf(screen).hidden, true);
+  // The sentence for a run with no review results is gone (Q9).
+  assert.ok(!screen.textContent.includes('No review results captured'));
+  const stopped = await saved({ status: 'stopped', steps: [taskRow('p1t1')] }, {}, { detail: { results: { summary: SUMMARY, keyThingsToCheck: [FINDING] } } });
+  assert.equal(resultOf(stopped.screen).hidden, true, 'a stopped run did not finish its work');
+  noErrors();
+});
+
+test('git off: no files row', async () => {
+  const root = app.document.documentElement;
+  try {
+    root.dataset.git = 'off';
+    const { screen } = await saved({ status: 'done' }, {}, { detail: { results: { summary: SUMMARY, keyThingsToCheck: [] } } });
+    assert.deepEqual(resultRows(screen).map(([tab]) => tab), [''], 'the verdict alone: the Diff tab needs git');
+    // The live page reads the same gate once the run's saved results land.
+    const done = (pid) => ({ [pid]: { state: { id: pid, status: 'done', steps: [] }, results: { summary: SUMMARY, keyThingsToCheck: [] } } });
+    const one = await live(null, { run: { status: 'done', projectDir: '/tmp/p' }, runData: done });
+    assert.deepEqual(resultRows(one.screen).map(([tab]) => tab), [''], 'live: the verdict alone');
+    delete root.dataset.git;
+    const two = await live(null, { run: { status: 'done', projectDir: '/tmp/p' }, runData: done });
+    assert.deepEqual(resultRows(two.screen).map(([tab, words]) => [tab, words]), [['', 'No blocking issues flagged'], ['diff', '5 files changed']],
+      'with git, the files row');
+  } finally { delete root.dataset.git; }
+  noErrors();
+});
+
+test('a Folder run\'s Result row opens Changes', async () => {
+  const counts = (added, modified, deleted) => ({ state: 'pending', counts: { added, modified, deleted } });
+  const { screen } = await saved({ status: 'done', workMode: 'folder', branch: { workMode: 'folder' }, changes: counts(9, 4, 1) },
+    { workMode: 'folder', changes: counts(2, 1, 0) }, { detail: { results: { summary: SUMMARY, keyThingsToCheck: [] } } });
+  assert.deepEqual(resultRows(screen), [['', 'No blocking issues flagged', ''], ['changes', '3 files changed', '']]);
+  // The live page: the copy's counts from the run's saved state.
+  const done = (pid) => ({ [pid]: { state: { id: pid, status: 'done', steps: [], workMode: 'folder', changes: counts(5, 1, 1) },
+    results: { summary: SUMMARY, keyThingsToCheck: [] } } });
+  const one = await live(null, { run: { status: 'done', workMode: 'folder', projectDir: '/tmp/f' }, runData: done });
+  assert.deepEqual(resultRows(one.screen).map(([tab, words]) => [tab, words]), [['', 'No blocking issues flagged'], ['changes', '7 files changed']]);
+  noErrors();
+});
+
+test('a No-project run\'s artifacts row has no level', async () => {
+  const { screen } = await saved({ status: 'done', workMode: 'none', branch: { workMode: 'none', runRootMode: 'detached' } }, { workMode: 'none' },
+    { detail: { artifacts: [{ kind: 'work', relPath: 'work/deck.html' }] } });
+  assert.deepEqual(resultRows(screen), [['artifacts', '1 artifact', '']], 'its Artifacts tab is Simple and first');
+  // The live page: the run's artifacts as they are written; Advanced for a git run, no level without a project.
+  for (const [run, level] of [[{ workMode: 'none', projectDir: '/tmp/np' }, ''], [{ projectDir: '/tmp/p' }, 'advanced']]) {
+    const one = await live(null, { run: { status: 'done', ...run } });
+    one.ctx.dispatch({ type: 'artifact', runId: one.runId, kind: 'work', path: `${run.projectDir}/work/deck.html` });
+    one.ctx.dispatch({ type: 'state', runId: one.runId, id: one.pid, status: 'done', steps: [] });
+    await one.ctx.settle(6);
+    assert.deepEqual(resultRows(one.screen).filter(([tab]) => tab === 'artifacts'), [['artifacts', '1 artifact', level]], run.workMode || 'git');
+  }
+  noErrors();
+});
+
+test('live: a run that ends paints Result once its data lands', async () => {
+  const hold = holder();
+  const summary = { filesNew: 1, filesChanged: 1, filesDeleted: 0, linesAdded: 7, linesRemoved: 2 };
+  const { ctx, runId, pid, screen } = await live(moment(6), { arms: (u) => {
+    const m = /^\/api\/runs\/([^/?]+)\?/.exec(u);
+    return m ? hold.gate.then(() => ok({ state: { id: m[1], status: 'done', steps: [] }, results: { summary, keyThingsToCheck: [] } })) : null;
+  } });
+  assert.equal(resultOf(screen).hidden, true, 'no Result while the run works');
+  assert.equal(nowOf(screen).hidden, false);
+  ctx.dispatch({ type: 'state', runId, id: pid, ...moment(7) });
+  ctx.dispatch({ type: 'done', runId, status: 'done' });
+  await ctx.settle(6);
+  assert.equal(nowOf(screen).hidden, true);
+  assert.equal(resultOf(screen).hidden, false, 'the tasks row shows at once');
+  assert.ok(!resultRows(screen).some(([, words]) => /blocking|to check/.test(words)), 'no verdict row while the results are not loaded');
+  assert.ok(!resultRows(screen).some(([tab]) => tab === 'diff'));
+  hold.release();
+  await ctx.settle(8);
+  assert.deepEqual(resultRows(screen).map(([tab, words]) => [tab, words]).filter(([tab]) => tab !== 'artifacts'),
+    [['', 'No blocking issues flagged'], ['workflow', '8 tasks done'], ['diff', '2 files changed']]);
+  // A row opens its tab, on the page.
+  click(rowsOf(resultOf(screen)).find((el) => el.dataset.rdTab === 'diff'));
+  await ctx.settle(4);
+  assert.match(app.window.location.hash, new RegExp(`^#running/${runId}/details/diff`));
+  noErrors();
+});
+
+// ── Run 08: Where the work is (C8) ──────────────────────────────────────────────────────────────────────────────────
+/** The route's Pull request stop (no pull request yet) and its second line. */
+const prStopOf = (root) => [...root.querySelectorAll('.rov-where .rd-route-row')].find((r) => r.querySelector('.rd-route-place')?.textContent === 'Pull request') || null;
+const prStopText = (root) => prStopOf(root).querySelector('.rd-route-second').textContent;
+const POLICY = /^\/api\/pipelines\/[^/?]+\/pr-auto$/;
+
+test('the PR stop says nothing while the policy is unread, never "Opens when the changes are done", and the late answer repaints without moving the focus', async () => {
+  // Live, running, git: the read is held, then answers 500.
+  const hold = holder();
+  const fail = { ok: false, status: 500, json: async () => ({ error: 'boom' }) };
+  const one = await live(moment(3), { arms: (u) => (POLICY.test(u) ? hold.gate.then(() => fail) : null) });
+  const asked = () => gets(new RegExp(`^/api/pipelines/${one.pid}/pr-auto$`)).length;
+  assert.equal(prStopText(one.screen), '', 'unread: nothing');
+  one.ctx.dispatch({ type: 'state', runId: one.runId, id: one.pid, ...moment(3) });
+  await one.ctx.settle(4);
+  assert.equal(asked(), 1, 'one read in flight, however many head paints');
+  hold.release();
+  await one.ctx.settle(4);
+  assert.equal(prStopText(one.screen), '', 'a failed read says nothing either');
+  one.ctx.dispatch({ type: 'pipelines-changed' });
+  one.ctx.dispatch({ type: 'state', runId: one.runId, id: one.pid, ...moment(3) });
+  await one.ctx.settle(4);
+  assert.equal(asked(), 2, 'the next head paint asks again');
+  assert.ok(!one.screen.querySelector('.rov-where').textContent.includes('Opens when the changes are done'));
+  // The route is the Where card's: its title names the card and the list (C8).
+  const where = whereOf(one.screen);
+  const title = where.querySelector(':scope > .rov-title');
+  assert.match(title.id, /^rd-route-label-\d+$/);
+  assert.equal(where.getAttribute('aria-labelledby'), title.id);
+  assert.equal(where.querySelector('.rd-route-list').getAttribute('aria-labelledby'), title.id);
+  assert.equal(where.querySelector('.rd-route-label, .rd-route-toggle'), null, 'no route label and no Show route');
+  assert.equal(where.querySelector('.rd-route-dot > .ic').style.width, '14px');
+
+  // Saved, finished, no PR: today's words until the policy lands; the late answer repaints and Create PR keeps the focus.
+  const held = holder();
+  const NONE = { prAuto: { open: 'none', source: { open: 'default' } } };
+  const s = await saved({ status: 'done' }, { pr: null }, { gh: true, arms: (u) => (POLICY.test(u) ? held.gate.then(() => ok(NONE)) : null) });
+  assert.equal(prStopText(s.screen), 'Not opened yet', 'unread on a finished run: today\'s words');
+  const create = s.screen.querySelector('.rov-where .rd-head-acts .rd-pr-slot [data-rd-cta]');
+  assert.equal(create.textContent, 'Create PR');
+  create.focus();
+  held.release();
+  await app.settle(6);
+  assert.equal(prStopText(s.screen), 'Not opened by this run · Worca default');
+  assert.equal(app.document.activeElement, create, 'the same Create PR button keeps the focus');
+  // A finished run's saved outcome reaches the stop through the page's facts (headFactsOf's prOutcome).
+  const FAILED = { prAuto: { open: 'ready', source: { open: 'default' }, outcome: { status: 'failed', reason: 'gh refused' } } };
+  const f = await saved({ status: 'done' }, { pr: null }, { gh: true, arms: (u) => (POLICY.test(u) ? ok(FAILED) : null) });
+  assert.equal(prStopText(f.screen), 'Not opened: gh refused', 'the outcome, not "Not opened yet"');
+
+  // The same held answer released after the page moved to another run, in the same app: the old run's head is not
+  // repainted (a fresh app would drop the held read, so both runs are served by one page). The other run's policy reads
+  // differently, so a repaint of the old head with the page's current record would show.
+  const late = holder();
+  const t = app.uid('p');
+  const o = app.uid('p');
+  const det = (pid) => ({ ...DETAIL, state: { ...DETAIL.state, id: pid, status: 'done' } });
+  const rows = [{ ...ROW, id: t, status: 'done', pr: null }, { ...ROW, id: o, status: 'done', pr: null }];
+  await openSavedPage({ rows, detail: det(t), arms: (u) => {
+    const path = u.split('?')[0];
+    if (path === `/api/pipelines/${t}/pr-auto`) return late.gate.then(() => ok(NONE));
+    if (path === `/api/pipelines/${o}/pr-auto`) return ok(NONE);
+    if (path.endsWith('/api/history')) return ok({ pipelines: rows.map((x) => ({ ...x })), ghAvailable: true });
+    if (path.endsWith(`/api/history/${KEY}/${t}`)) return ok(det(t));
+    if (path.endsWith(`/api/history/${KEY}/${o}`)) return ok(det(o));
+    return null;
+  } });
+  app.go(`history/${KEY}/${t}/details/overview`);
+  await app.settle(10);
+  const oldRoute = savedScreen().querySelector('.rov-where .rd-route');
+  assert.equal(prStopText(oldRoute.parentElement), 'Not opened yet');
+  app.go(`history/${KEY}/${o}/details/overview`);
+  await app.settle(10);
+  assert.notEqual(savedScreen().querySelector('.rov-where .rd-route'), oldRoute, 'another run\'s page');
+  assert.equal(prStopText(savedScreen().querySelector('.rov-where')), 'Not opened by this run · Worca default', 'the other run\'s policy');
+  late.release();
+  await app.settle(6);
+  assert.ok(gets(new RegExp(`^/api/pipelines/${t}/pr-auto$`)).length > 0, 'the old run\'s read was out');
+  assert.equal(prStopText(oldRoute.parentElement), 'Not opened yet', 'the answer of a run no longer shown paints nothing');
+  // The same on the live page: a running run's held answer lands after the page moved to another run.
+  const held2 = holder();
+  const ra = app.uid('r');
+  const rb = app.uid('r');
+  const pa = app.uid('p');
+  const two = await openLive({ arms: (u) => (u.split('?')[0] === `/api/pipelines/${pa}/pr-auto` ? held2.gate.then(() => ok(NONE)) : null) });
+  helloRun(two, { runId: ra, pipelineId: pa });
+  helloRun(two, { runId: rb, pipelineId: app.uid('p') });
+  two.dispatch({ type: 'state', runId: ra, id: pa, ...moment(3) });
+  two.go(`running/${ra}`);
+  await two.settle(8);
+  const aRoute = liveScreen().querySelector('.rov-where .rd-route');
+  assert.equal(prStopText(aRoute.parentElement), '');
+  two.go(`running/${rb}`);
+  await two.settle(8);
+  assert.notEqual(liveScreen().querySelector('.rov-where .rd-route'), aRoute, 'another run\'s page');
+  held2.release();
+  await two.settle(6);
+  assert.equal(prStopText(aRoute.parentElement), '', 'live: the answer of a run no longer shown paints nothing');
+  noErrors();
+});
+
+test('a policy answer the page already shows adds no head paint, live and saved', async () => {
+  // Every head paint writes the state line's title (an equal write is still a mutation record), so its records count the
+  // paints. A failed read never repaints: the page with a known answer must paint the head as often as that one.
+  const titleWrites = async (root, act) => {
+    const line = root.closest('#run-detail, #hist-detail').querySelector('.run-state-line');
+    let n = 0;
+    const mo = new app.window.MutationObserver((recs) => { n += recs.length; });
+    mo.observe(line, { attributes: true, attributeFilter: ['title'] });
+    await act();
+    mo.disconnect();
+    return n;
+  };
+  const fail = () => Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'boom' }) });
+  const KNOWN = ok({ prAuto: { open: 'ready', source: { open: 'default' } } });
+  const frame = (one) => async () => { one.ctx.dispatch({ type: 'state', runId: one.runId, id: one.pid, ...moment(3) }); await one.ctx.settle(6); };
+  const unread = await live(moment(3), { arms: (u) => (POLICY.test(u) ? fail() : null) });
+  const a = await titleWrites(unread.screen, frame(unread));
+  const known = await live(moment(3), { arms: (u) => (POLICY.test(u) ? KNOWN : null) });
+  assert.equal(prStopText(known.screen), 'Opens when the changes are done · Worca default');
+  const b = await titleWrites(known.screen, frame(known));
+  assert.ok(a > 0, 'a frame paints the head');
+  assert.equal(b, a, 'live: the same answer again paints nothing more');
+  // The saved page: a History broadcast repaints its glance (refreshHdFromRow), which reads the policy again.
+  const broadcast = async () => { app.dispatch({ type: 'pipelines-changed' }); await app.settle(10); };
+  const sUnread = await saved({ status: 'done' }, { pr: null }, { arms: (u) => (POLICY.test(u) ? fail() : null) });
+  const c = await titleWrites(sUnread.screen, broadcast);
+  const sKnown = await saved({ status: 'done' }, { pr: null }, { arms: (u) => (POLICY.test(u) ? KNOWN : null) });
+  const d = await titleWrites(sKnown.screen, broadcast);
+  assert.ok(c > 0, 'a broadcast paints the head');
+  assert.equal(d, c, 'saved: the same answer again paints nothing more');
+  noErrors();
+});
+
+// ── Run 08: the Details strip and the blocks under it (C9, D22) ─────────────────────────────────────────────────────
+const MEMORY = { changes: [{ nodeId: 'n', agentKey: 'implementer', added: [{ scope: 'project', name: 'lesson' }], modified: [], deleted: [], rejected: [] }] };
+const SKILLS = { base: '/w/skills', plugins: [{ setId: 'general', setName: 'General', pluginName: 'general', renamedPlugin: false, skills: ['graphify'] }],
+  skipped: [], layer: { blocked: null, text: null } };
+/** The cell's parts: its label, the text of its value without the control, the control's tag and class. */
+const cellOf = (strip, fact) => strip.querySelector(`:scope > .rd-kv-row[data-fact="${fact}"]`);
+
+test('saved, finished: the strip\'s cells, each with its label over its value and its control last', async () => {
+  const { screen } = await saved({ status: 'done', labels: [] }, {}, { level: 'expert', flags: { runLabels: true },
+    detail: { results: { summary: SUMMARY, keyThingsToCheck: [FINDING] }, skillMount: SKILLS, memory: MEMORY } });
+  {
+    const strip = screen.querySelector('.rd-sheet.rov > .rd-kv.rov-strip');
+    assert.deepEqual([...strip.children].map((c) => c.dataset.fact), ['project', 'labels', 'tags', 'group', 'sandbox', 'rerun', 'worktree']);
+    // Each cell: the label (dt) first, the value (dd) after it, the control the dd's last element.
+    const shown = [...strip.children].filter((c) => !c.hidden);
+    assert.deepEqual(shown.map((c) => c.dataset.fact), ['project', 'labels', 'tags', 'group', 'sandbox', 'worktree']);
+    for (const c of shown) assert.deepEqual([...c.children].map((x) => x.tagName), ['DT', 'DD'], c.dataset.fact);
+    const last = (fact) => cellOf(strip, fact).querySelector('.rd-kv-v').querySelectorAll('button, a, .hint');
+    assert.ok([...last('labels')].at(-1).matches('.rd-labels-edit'), 'Labels: Add last');
+    assert.ok([...last('tags')].at(-1).matches('.hd-tags-edit'), 'Cost tags: Add last');
+    // Group (Advanced): "None", then Add.
+    const group = cellOf(strip, 'group').querySelector('.rd-kv-v');
+    assert.deepEqual([...group.children].map((x) => x.className), ['rd-kv-none', 'btn btn-sm btn-quiet rd-group-add']);
+    assert.equal(group.querySelector('.rd-kv-none').textContent, 'None');
+    const add = group.querySelector('button.rd-group-add');
+    assert.equal(add.textContent, 'Add');
+    assert.equal(add.getAttribute('aria-label'), 'Add to group');
+    assert.ok([...last('sandbox')].at(-1).matches('a.docs-link'), 'Sandbox: Choose a setup last');
+    // Worktree (Expert, git): bare words, then the note.
+    const wt = cellOf(strip, 'worktree');
+    assert.equal(wt.dataset.minLevel, 'expert');
+    assert.ok(wt.hasAttribute('data-needs-git'));
+    assert.equal(wt.querySelector('.rd-kv-k').textContent, 'Worktree');
+    const wv = wt.querySelector('.rd-kv-v');
+    assert.equal(wv.firstChild.nodeType, 3, 'the word is a bare text node');
+    assert.equal(wv.firstChild.textContent, 'Released');
+    assert.ok(wv.lastElementChild.matches('p.hint'));
+    assert.equal(wv.lastElementChild.textContent, 'Removed when the run ended');
+    // The undrawn blocks: in the nav's .hd-ov, each in the card shell; Memory changes alone under the card.
+    const side = screen.querySelector('.rd-sheet.rov > .rd-sheet-nav > .hd-ov');
+    const findings = side.querySelector(':scope > .rov-card.rov-extra:has(> .issues)');
+    assert.ok(findings, 'the findings shell');
+    assert.equal(findings.querySelector(':scope > header.rov-card-head > h2.rov-title').textContent, 'Findings');
+    assert.equal(findings.querySelector(':scope > ul.issues .issue-title').textContent, FINDING.title);
+    const skills = side.querySelector(':scope > .hd-ov-skills-host');
+    assert.ok(skills.classList.contains('rov-card') && skills.classList.contains('rov-extra'), 'the skills shell');
+    assert.equal(skills.dataset.minLevel, 'advanced');
+    assert.ok(skills.querySelector('.hd-ov-skills'));
+    assert.equal(screen.querySelector('.hd-ov-verdict, .hd-ov-wt'), null, 'no verdict box, no worktree box');
+    const below = screen.querySelector('.rd-glance > .hd-ov-below');
+    assert.deepEqual([...below.children].map((c) => c.matches('.hd-ov-mem:not(.hd-ov-skills)')), [true], 'Memory changes and nothing else');
+    // The CSS: the shells' gap and the switched-off boxes.
+    assert.ok(declared(rulesOf('.rov .rd-sheet-nav > .hd-ov'), 'gap:16px'));
+    const off = cssRules(readStyleCss()).find((r) => r.media === '' && r.sel.startsWith('.rov-extra :is('));
+    for (const cls of ['.hd-ov-skills', '.hd-ag-group', '.rd-ag-group']) assert.ok(off.sel.includes(cls), cls);
+    assert.ok(declared([off], 'border:0'));
+  }
+  // Git goes missing, then comes back: refreshHdFromRow paints the glance (its rows synced) BEFORE it rebuilds the
+  // Overview, which fills the Worktree cell again, so the Overview syncs the rows itself.
+  const { screen: s2 } = await saved({ status: 'done' }, {}, { level: 'expert' });
+  const wtOf = () => cellOf(s2.querySelector('.rov-strip'), 'worktree');
+  assert.equal(wtOf().hidden, false);
+  try {
+    app.dispatch({ type: 'git', git: { available: false, version: null } });
+    await app.settle(4);
+    assert.equal(wtOf().hidden, true, 'git off: an empty cell, hidden');
+    app.dispatch({ type: 'git', git: { available: true, version: '2.47.0' } });
+    await app.settle(4);
+    assert.equal(wtOf().hidden, false, 'git back: the cell shows again');
+    assert.equal(wtOf().querySelector('.rd-kv-v').firstChild.textContent, 'Released');
+  } finally { delete app.document.documentElement.dataset.git; }
+  noErrors();
+});
+
+test('saved: a late /slice answer puts the facts shell first', async () => {
+  {
+    const hold = holder();
+    const SLICE = { featureId: 'feat_late', index: 2, owns: [], startsFrom: null, links: { waitsFor: [], neededBy: [] } };   // a slice, no Care run
+    const { screen } = await saved({ status: 'done' }, {}, { flags: { shaperSmallRuns: true },
+      detail: { results: { summary: SUMMARY, keyThingsToCheck: [FINDING] }, skillMount: SKILLS },
+      arms: (u) => (/\/api\/shape\/pipelines\/[^/]+\/slice$/.test(u) ? hold.gate.then(() => ok(SLICE)) : null) });
+    const side = screen.querySelector('.rd-sheet-nav > .hd-ov');
+    assert.equal(side.querySelector('.rd-run-facts'), null, 'no facts before the answer');
+    assert.ok(side.children.length >= 2, 'the findings and the skills are there first');
+    hold.release();
+    await app.settle(6);
+    const shell = side.firstElementChild;
+    assert.ok(shell.matches('.rov-card.rov-extra'), 'the facts shell leads');
+    assert.ok(shell.querySelector(':scope > .rd-run-facts:not([hidden])'));
+    const stop = shell.firstElementChild;
+    assert.equal(stop.nextElementSibling, shell.querySelector('.rd-run-facts'), 'the stop line\'s home, then the facts');
+    assert.equal(stop.hidden, true, 'no stop line: its home is hidden');
+  }
+  noErrors();
+});
+
+test('hand-off: a run that ends on the live page lands on the saved page with the same card order', async () => {
+  const pid = app.uid('p');
+  const runId = app.uid('r');
+  const order = (root) => [...root.querySelector('.rd-sheet.rov').children].map((c) => c.className);
+  const box = { rows: [] };
+  const detail = { ...DETAIL, state: { ...DETAIL.state, id: pid, status: 'done' } };
+  const ctx = await openRunPage({ fetchHandler: (u) => {
+    if (u.endsWith('/api/history')) return ok({ pipelines: box.rows.map((x) => ({ ...x })), ghAvailable: false });
+    if (u.split('?')[0].endsWith(`/api/history/${KEY}/${pid}`)) return ok(detail);
+    return null;
+  } });
+  helloRun(ctx, { runId, pipelineId: pid, projectDir: ROW.projectDir });
+  ctx.dispatch({ type: 'state', runId, id: pid, ...moment(6) });
+  ctx.go(`running/${runId}`);
+  await ctx.settle(8);
+  const live = order(liveScreen());
+  assert.deepEqual(live, ['rov-card rov-lead', 'rov-pair', 'rd-kv rov-strip', 'rd-sheet-nav']);
+  box.rows = [{ ...ROW, id: pid, status: 'done' }];
+  ctx.dispatch({ type: 'state', runId, id: pid, ...moment(7) });
+  ctx.dispatch({ type: 'done', runId, status: 'done' });
+  ctx.dispatch({ type: 'pipelines-changed' });
+  await ctx.settle(12);
+  assert.match(app.window.location.hash, new RegExp(`^#history/[^/]+/${pid}`), 'the finished run hands off to its saved page');
+  assert.deepEqual(order(savedScreen()), live, 'the same card order');
   noErrors();
 });
 
@@ -854,10 +1572,13 @@ test('live, an ended run seen only through hello: the row reads its end step, wa
     runData: savedAs(at(pipeline(), 'x:n_implementer:1:p1t2', { row: 'error', status: 'error', active: [] })) });
   assert.equal(needOf(failed.screen).dataset.need, 'failed');
   assert.equal(needText(failed.screen), 'Implementation failed.', 'the saved ledger\'s failed step, by its stepper label');
+  assert.deepEqual(nowFacts(failed.screen), { title: 'Where it stopped', count: ['', true], rows: [['Implementation', null, 'Failed', false]] },
+    'Now reads the saved ledger too');
   const warned = await live(null, { run: { status: 'done', projectDir: '/tmp/p' },
     runData: savedAs({ ...moment(7), warnings: ['The reviewer skipped two files.'] }) });
   assert.equal(needOf(warned.screen).dataset.need, 'warnings');
   assert.equal(needText(warned.screen), 'The reviewer skipped two files.');
+  assert.deepEqual(resultRows(warned.screen), [['workflow', '8 tasks done', '']], 'Result counts the saved ledger\'s tasks');
   const notice = { nodeId: 'n_implementer', executionId: 'x:n_implementer:1', count: 1, cross: false, notable: [{ path: '/etc/hosts', tool: 'Read' }] };
   const scoped = await live(null, { run: { status: 'done', projectDir: '/tmp/p' }, runData: savedAs({ ...moment(7), scopeNotices: [notice] }) });
   assert.equal(needOf(scoped.screen).dataset.need, 'scope');
@@ -867,7 +1588,7 @@ test('live, an ended run seen only through hello: the row reads its end step, wa
 
 test('saved, a run in this tab fresher than its History row: the row follows the tab\'s run', async () => {
   // History still says running; the run failed in this tab (its done frame came before pipelines-changed).
-  const { pid, screen } = await saved({ status: 'running' });
+  const { pid, screen } = await saved(at(pipeline(), 'x:n_implementer:1:p1t2'));
   const runId = app.uid('r');
   app.dispatch({ type: 'hello', runs: [{ runId, pipelineId: pid, title: 'Demo run', projectDir: '/tmp/proj', status: 'running', kind: 'run',
     startedAt: '2026-01-01T00:00:00Z' }] });
@@ -877,6 +1598,70 @@ test('saved, a run in this tab fresher than its History row: the row follows the
   await app.settle(8);
   assert.equal(needOf(screen).dataset.need, 'failed', 'the tab\'s run, not the row\'s running');
   assert.match(needText(screen), /^The run failed\./);
+  // A whole repaint (the row still says running): Now reads the status the page shows, the tab's run's end.
+  app.dispatch({ type: 'pipelines-changed' });
+  await app.settle(8);
+  assert.equal(nowFacts(screen).title, 'Where it stopped', 'Now follows the tab\'s run, not the loaded running');
+  noErrors();
+});
+
+test('saved, a run in this tab: Now and Result follow the run the head reads, and its end loads the detail again', async () => {
+  // The page loaded while the run refined; the tab's run moved on to building, then finished. The head reads the tab's
+  // run, so the cards do too; once the row says done the detail is loaded again for the results.
+  const late = { pid: '', detail: null };
+  const { ctx, pid, rec } = await saved(moment(1), {}, {
+    arms: (u) => (late.detail && u.split('?')[0] === `/api/history/${KEY}/${late.pid}` ? ok(late.detail) : null) });
+  late.pid = pid;
+  const detailGets = () => gets(new RegExp(`^/api/history/${KEY}/${pid}(\\?|$)`)).length;
+  assert.equal(detailGets(), 1);
+  assert.deepEqual(nowFacts(savedScreen()).rows.map((r) => r[0]), ['Refine Plan'], 'the load\'s step');
+  const runId = app.uid('r');
+  app.dispatch({ type: 'hello', runs: [{ runId, pipelineId: pid, title: 'Demo run', projectDir: '/tmp/proj', status: 'running', kind: 'run',
+    startedAt: '2026-01-01T00:00:00Z' }] });
+  app.dispatch({ type: 'state', runId, id: pid, ...moment(3) });
+  app.dispatch({ type: 'pipelines-changed' });
+  await app.settle(10);
+  assert.equal(headlineOf(savedScreen())[0], 'Building', 'the head reads the tab\'s run');
+  assert.deepEqual(nowFacts(savedScreen()).rows.map((r) => r[0]), ['Implementation'], 'Now reads it too');
+  // The run ends in this tab before its row catches up: Now hides and Result counts the tab's run's tasks (no results yet).
+  app.dispatch({ type: 'state', runId, id: pid, ...moment(7) });
+  app.dispatch({ type: 'done', runId, status: 'done' });
+  app.dispatch({ type: 'pipelines-changed' });
+  await app.settle(10);
+  assert.equal(detailGets(), 1, 'the row still says running');
+  assert.equal(nowOf(savedScreen()).hidden, true, 'the tab\'s run finished its work');
+  assert.deepEqual(resultRows(savedScreen()), [['workflow', '8 tasks done', '']]);
+  // The row catches up: the detail is loaded again, and Result shows the verdict and the files.
+  ctx.box.rows = [{ ...rec, status: 'done' }];
+  late.detail = { ...DETAIL, results: { summary: SUMMARY, keyThingsToCheck: [] }, state: { ...DETAIL.state, id: pid, ...moment(7) } };
+  app.dispatch({ type: 'pipelines-changed' });
+  await app.settle(12);
+  assert.equal(detailGets(), 2, 'a working load met a finished row: loaded again');
+  assert.equal(nowOf(savedScreen()).hidden, true);
+  assert.deepEqual(resultRows(savedScreen()), [['', 'No blocking issues flagged', ''], ['workflow', '8 tasks done', ''], ['diff', '5 files changed', '']]);
+  noErrors();
+});
+
+test('saved, a parked run in this tab under a row that ended: Now reads the row\'s end', async () => {
+  // A stop from another tab or the CLI reaches only the row; the tab's paused run never hears of it (hdShownStatus).
+  const paused = at(pipeline(), 'x:n_implementer:1:p1t3', { row: 'paused', status: 'paused', active: [] });
+  const late = { pid: '', detail: null };
+  const { ctx, pid, rec } = await saved(paused, {}, {
+    arms: (u) => (late.detail && u.split('?')[0] === `/api/history/${KEY}/${late.pid}` ? ok(late.detail) : null) });
+  late.pid = pid;
+  const runId = app.uid('r');
+  app.dispatch({ type: 'hello', runs: [{ runId, pipelineId: pid, title: 'Demo run', projectDir: '/tmp/proj', status: 'paused', kind: 'run',
+    startedAt: '2026-01-01T00:00:00Z' }] });
+  app.dispatch({ type: 'state', runId, id: pid, ...paused });
+  app.dispatch({ type: 'pipelines-changed' });
+  await app.settle(10);
+  assert.deepEqual(nowFacts(savedScreen()), { title: 'Paused here', count: ['1 agent', false], rows: [['Implementation', null, 'Paused', false]] });
+  ctx.box.rows = [{ ...rec, status: 'stopped' }];
+  late.detail = { ...DETAIL, state: { ...DETAIL.state, id: pid, ...paused, status: 'stopped' } };
+  app.dispatch({ type: 'pipelines-changed' });
+  await app.settle(12);
+  assert.equal(app.window.__np.getRun(runId).status, 'paused', 'the tab\'s run never heard of the stop');
+  assert.deepEqual(nowFacts(savedScreen()), { title: 'Where it stopped', count: ['', true], rows: [['Implementation', null, 'Stopped', false]] });
   noErrors();
 });
 
@@ -891,7 +1676,12 @@ test('saved, live in this tab: a waiting question is case 1, and its plain Answe
   assert.equal(app.window.location.hash, `#history/${KEY}/${pid}/details/overview`, 'still the saved page');
   assert.equal(needOf(screen).dataset.need, 'question');
   assert.match(needText(screen), /"Which database should it use\?"$/);
-  const answer = act(screen, 'answer');
+  // Now reads the tab's run and its question (a saved state has none): the step in flight is the one asking.
+  app.dispatch({ type: 'state', runId, id: pid, ...moment(1) });
+  app.dispatch({ type: 'pipelines-changed' });
+  await app.settle(8);
+  assert.deepEqual(nowFacts(savedScreen()).rows, [['Refine Plan', null, 'Asking', false]]);
+  const answer = act(savedScreen(), 'answer');
   assert.equal(answer.className, 'btn', 'a plain Answer (S12)');
   click(answer);
   assert.equal(app.window.location.hash, `#running/${runId}`, 'the run\'s live page (rdHash)');

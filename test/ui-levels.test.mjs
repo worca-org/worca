@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { checkRows } from './helpers/rows.mjs';
-import { paintRunStatus } from '../ui/public/run-status-card.mjs';
+import { paintProgressBar } from '../ui/public/run-progress-bar.mjs';
 import { backdropClick, dragOut } from './helpers/popups.mjs';
 
 import {
@@ -163,17 +163,16 @@ test('level helpers: ordered/cumulative with unknown -> expert, levelAtLeast rea
 
 test('run progress bars are Simple (no data-min-level); only the hover breakdown is Advanced', () => {
   const doc = new JSDOM(html).window.document;
-  // Runs redesign slice 4 (D19): the run page's bar lives in the shared status block (run-status-card.mjs).
-  const tpl = [...doc.querySelectorAll('template')].find((t) => t.content.querySelector('.rd-now-top.run-status'));
-  assert.ok(tpl, 'the run page template carries the status block host');
-  const host = tpl.content.querySelector('.rd-now-top.run-status');
-  assert.equal(host.hasAttribute('data-min-level'), false, 'the status block carries no data-min-level');
+  // Run page restyle run 08 (D23): a line with no steps keeps the old stage bar, the Progress card's .rov-oldbar.
+  const tpl = [...doc.querySelectorAll('template')].find((t) => t.content.querySelector('.rov-lead > .rov-oldbar'));
+  assert.ok(tpl, 'the run page template carries the old bar\'s host');
+  const host = tpl.content.querySelector('.rov-lead > .rov-oldbar');
+  assert.equal(host.hasAttribute('data-min-level'), false, 'the old bar carries no data-min-level');
   const prog = { mode: 'stages', fraction: 0.4, tone: 'blue', stages: [], passes: 0, text: 'Build', label: 'Build' };
-  paintRunStatus(host, { state: 'working', word: 'Working', line: 'Build', dot: 'peach', pulse: true, symbol: null, actions: [], progress: prog });
-  const bar = host.querySelector('.run-status-bar');
-  assert.equal(bar.hidden, false);
-  for (const el of [host, bar, host.querySelector('.run-status-group')]) assert.equal(el.hasAttribute('data-min-level'), false, 'painting does not gate the bar');
-  assert.equal(bar.querySelector('.run-prog-detail').dataset.minLevel, 'advanced', 'the hover breakdown is Advanced');
+  paintProgressBar(host, prog, { pulse: true });
+  assert.equal(host.hidden, false);
+  assert.equal(host.hasAttribute('data-min-level'), false, 'painting does not gate the bar');
+  assert.equal(host.querySelector('.run-prog-detail').dataset.minLevel, 'advanced', 'the hover breakdown is Advanced');
 });
 
 // ── the CSS gate ──────────────────────────────────────────────────────────────
