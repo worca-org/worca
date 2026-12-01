@@ -2,7 +2,7 @@
 name: run-page-tab-row-traps
 description: Adding or changing a Details tab (RD_TABS / HD_TABS), its badge or its count on the run pages — facts that contradicted the run page restyle 11 request.
 paths: ui/public/app.js, ui/public/runs/running-detail-tab.css, ui/public/tab-fold.mjs, ui/public/results-view.mjs
-updated: 2026-12-01T11:24:31.658Z
+updated: 2026-12-01T12:09:10.359Z
 author: Denislav Prinov
 ---
 
@@ -68,3 +68,22 @@ Checked at `269e8c48b` (refining run page restyle 11, the Memory tab, 2026-12-01
   (`app.js:30161`) is the house rule for keeping the focus on a tab, on More, or on the open tab when More goes.
 - **`RUN_PAGE_LABEL` is not exported**, and `buildContextHeader` drops the line silently for a key with no label
   (`prompt.mjs:709`). Pin labels through the header (`test/ask-prompt.test.mjs` "every Details tab…").
+
+**Rigs that cost a cycle implementing run 11 (2026-12-01)**
+- `test/ui-running-detail.test.mjs` runs ONE shared app, and every `fresh()` sends a hello. `routeRunDetail` then
+  bounces a link to an unknown run to `#runs` (`helloSeeded`), so "a link before the hello" cannot happen there. Use a
+  per-test app: `bootApp()` + `ctx.go(link)` + `helloRun()` (`test/helpers/run-page-boot.mjs`, as `ui-run-tabs-more`).
+- That shared app read `/api/projects` once, at its first boot, without store keys. A row that needs
+  `state.projects` with keys arms `/api/projects` and sends `{ type: 'projects-changed' }` (it reloads quietly off the
+  Projects page); put the file's list back the same way afterwards.
+- The live page reads the saved detail (`rdLoadData`) from the glance only for a TERMINAL run (`paintRdGlance`). A
+  "hello-only run reads its saved detail" row needs a finished run with no saved History row (it stays on the page).
+- `foldTabs` folds from the right end, so adding a tab never folds one to its left. A "the focused tab folds on the
+  rebuild" row needs a tab that leaves the bar (Diff, on a `workMode: 'none'` frame).
+- `test/ui-git-hide-set.test.mjs:170` counts the gated `… needsGit)) tabs.activate(want);` line verbatim (2 copies):
+  keep that exact line in `ensureRdTabs` and put new logic on lines of its own.
+- Equivalent, do not chase: `qa`'s `attn: () => true` (its badge exists only while a question waits) and an
+  `isConnected` check on More found by `querySelector` inside the bar.
+- One orchestrator row by name, without `tools/test.mjs` (it takes no name filter): `WORCA_GIT=1`, a scratch
+  HOME/USERPROFILE/WORCA_HOME and `test/helpers/no-real-claude` first on PATH, then
+  `node --test --test-name-pattern=…`. Without `WORCA_GIT=1` every mock run pauses and the rows fail for the wrong reason.
