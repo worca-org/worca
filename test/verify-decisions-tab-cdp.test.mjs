@@ -107,3 +107,17 @@ test('slice 13: it shoots decisions-picks-show-{theme}-{width}.png beside the D-
   assert.match(s, /D-decisions-show-open-/, 'the still beside it');
   assert.match(s, /D-decisions-show-open-[^\n]*420/, 'the 420px still for the narrow shot');
 });
+
+// ── Slice 16 (R-po-3): 7 long plain picks, stored as the writer shortens them ────────────────────────────────────────
+test('slice 16: the decisions surface has the case "long picks": 7 picks as fitPickFacts stores them, all 7 rows checked', () => {
+  const s = src();
+  assert.match(s, /src\/shared\/shape\/pick-facts\.mjs/, 'the tool imports the writer\'s module');
+  assert.match(s, /\bfitPickFacts\(/, 'the seed shortens the picks with the writer\'s own function');
+  const own = ownSection();
+  assert.ok(own.includes('long picks'), 'the case, named, on the decisions surface');
+  assert.match(own, /===\s*7\b/, 'it checks that all 7 pick rows are drawn');
+});
+
+test('slice 16: it shoots decisions-long-picks-{theme}-{width}.png for both themes and widths', () => {
+  assert.match(ownSection(), /decisions-long-picks-\$\{[\w.]+\}-\$\{[\w.]+\}\.png/, 'the shot, per theme and width');
+});

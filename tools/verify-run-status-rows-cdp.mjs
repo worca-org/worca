@@ -191,6 +191,7 @@ const { NEW_WORDS } = await imp('../src/shared/shape/stored-words.mjs');
 const { getDb } = await imp('../src/core/db.mjs');
 const { recordCostDelta } = await imp('../src/core/cost-budget.mjs');
 const { logMeta } = await imp('../src/shared/shape/feature-log.mjs');
+const { fitPickFacts } = await imp('../src/shared/shape/pick-facts.mjs');
 srv = server;
 await new Promise((r, rej) => { srv.once('error', (err) => rej(new Error(`cannot listen on VERIFY_PORT ${process.env.VERIFY_PORT}: ${err.message}`))); srv.listen(Number(process.env.VERIFY_PORT || 0), '127.0.0.1', r); });
 const base = `http://127.0.0.1:${srv.address().port}`;
@@ -333,6 +334,8 @@ const SPECS = {
   'decisions-waiting': { spec: { done: [1, 2, 3], states: { 4: { stop: 'requirement' } } } },
   // Shaper slice 11 (H7): a feature saved before the rename, its two old-word lines seeded by the decisions surface.
   'decisions-old': { spec: { done: [1, 2, 3], states: {} } },
+  // Shaper slice 16 (R-po-3): 7 long plain picks, stored as the writer shortens them, seeded by the decisions surface.
+  'decisions-long-picks': { spec: { done: [1, 2, 3], states: {} } },
   still: { spec: { done: SIXTEEN_RUN_STATES.base.done, states: { ...SIXTEEN_RUN_STATES.base.states, 3: { pipe: 'paused' }, 5: { pipe: 'error' }, 6: { pipe: 'stopped' } } } },
 };
 /** Seeds one world (cancelling the previous world's tickets and live runs) and its Chat thread; returns the routes. */
@@ -1707,6 +1710,34 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'dec
       const text = await ev(`document.querySelector('.gpage-decisions p.shape-decisions-lead a').textContent`);
       check(text === '1 decision is waiting for you', `${where}: the link reads "1 decision is waiting for you" (${text})`);
       await shotOf('.gpage-decisions', 'decisions-waiting-light-1280.png');
+    } }
+  // Shaper slice 16 (R-po-3): long picks. 7 picks in plain wording pass the record's cap untrimmed; they are seeded as
+  // the writer stores them (fitPickFacts with the record's own measure), and every pick draws its row.
+  { const longs = seed('decisions-long-picks');
+    const wide = (what, end = '') => `${what} ${'and more of it '.repeat(20)}`.slice(0, 200 - end.length) + end;
+    const picks = Array.from({ length: 7 }, (_, i) => ({ id: `d-${i + 1}`, choice: 'a',
+      question: wide(`Question ${i + 1}`, '?'), label: wide('The answer'), others: [wide('Another answer'), wide('A third answer')],
+      plainQuestion: wide(`Plain question ${i + 1}`, '?'), plainLabel: wide('Plain answer'), plainOthers: [wide('Plain other'), wide('Plain third')] }));
+    const record = (facts) => logMeta({ kind: 'decision', by: 'you', source: 'requirement-picks', run: 1, facts });
+    const facts = fitPickFacts({ count: 7, picks }, (f) => JSON.stringify(record(f)).length <= 4096);
+    check(facts.picks.length === 7 && JSON.stringify(record(facts)).length <= 4096, `decisions long picks: 7 picks stored within 4096 characters (${JSON.stringify(record(facts)).length})`);
+    getDb().prepare('INSERT INTO pipeline_events (pipeline_id, ts, text, actor, meta) VALUES (?, ?, ?, ?, ?)')
+      .run(longs.pipelineOf(1), new Date(Date.UTC(2026, 10, 28, 9, 0)).toISOString(), 'Approval plan-n_reqrefine-1: 7 decision(s) recorded.', 'proof', JSON.stringify(record(facts)));
+    for (const theme of THEMES) {
+      for (const width of [WIDE, DECISIONS_NARROW]) {
+        await metrics(width);
+        const where = `decisions long picks, ${theme}, ${width}px`;
+        await go(`${longs.page}/decisions`, theme);
+        if (!await waitFor(`(() => { const t = [...document.querySelectorAll('.gpage-decisions')].find((x) => x.offsetParent); return !!t && !!t.querySelector('h3.shape-decisions-head'); })()`, `${where}: the Decisions tab`)) continue;
+        const m = await ev(DECISIONS_MEASURE);
+        const rows = await ev(`[...[...document.querySelectorAll('.gpage-decisions')].find((x) => x.offsetParent).querySelectorAll('ul.plan-checks > li .plan-check-label')]
+          .map((l) => l.textContent).filter((t) => t.startsWith('Plain question '))`);
+        check(Array.isArray(rows) && rows.length === 7, `${where}: all 7 pick rows are drawn (${rows && rows.length})`);
+        check(Array.isArray(rows) && rows.every((t, i) => t === `${facts.picks[i].plainQuestion}: ${facts.picks[i].plainLabel}`), `${where}: each row reads its shortened question, then its answer (${JSON.stringify(rows && rows[0])})`);
+        check(!!m && m.tab.sw <= m.tab.cw && m.page.sw <= m.page.cw, `${where}: no sideways scroll`);
+        await shotOf('.gpage-decisions', `decisions-long-picks-${theme}-${width}.png`);
+        await besideStill(`decisions-long-picks-${theme}-${width}.png`, `wave6-decisions-tab-plain-${width === DECISIONS_NARROW ? `narrow-${theme}` : theme}.png`, `decisions-long-picks-vs-still-${theme}-${width}.png`, theme);
+      }
     } }
   // Shaper slice 11 (H7): saved before the rename. A marked feature holds the two lines the app saved in the old words:
   // an approval line with no record and the Verifier's answer line with its record. The tab reads the approval as today

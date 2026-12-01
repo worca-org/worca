@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { reqChangeLogText } from '../src/shared/shape/req-change.mjs';
+import { logMeta } from '../src/shared/shape/feature-log.mjs';
 import { LOG_ROWS } from './helpers/feature-log-rows.mjs';
 
 const load = () => import('../src/shared/shape/decision-rows.mjs');
@@ -661,6 +662,37 @@ test('slice 13: pick rows are the whole feature\'s, in "Decided by you" with dis
     assert.ok(l.tip.includes('· by Away mode'), l.tip);
     assert.deepEqual([l.runLabel, l.srText], ['the whole feature', ' · by Away mode']);
   }
+});
+
+// ── Slice 16 (R-po-3): a pick record shortened to fit the audit log's cap still draws every row ───────────────────────
+test('slice 16: a trimmed pick still draws its row: 7 long plain picks read 7 rows, each question "…" then its answer', async () => {
+  const { fitPickFacts } = await import('../src/shared/shape/pick-facts.mjs');
+  const wide = (what, end = '') => `${what} ${'and more of it '.repeat(20)}`.slice(0, 200 - end.length) + end;
+  const stored = Array.from({ length: 7 }, (_, i) => ({ id: `d-${i + 1}`, choice: 'a',
+    question: wide(`Question ${i + 1}`, '?'), label: wide('The answer'), others: [wide('Another answer'), wide('A third answer')],
+    plainQuestion: wide(`Plain question ${i + 1}`, '?'), plainLabel: wide('Plain answer'), plainOthers: [wide('Plain other'), wide('Plain third')] }));
+  const fits = (facts) => JSON.stringify(logMeta({ kind: 'decision', by: 'you', source: 'requirement-picks', facts })).length <= 4096;
+  assert.equal(fits({ count: 7, picks: stored }), false, 'over the cap before it is shortened');
+  const facts = fitPickFacts({ count: 7, picks: stored }, fits);
+  const m = await model(view({ history: [rec('p', 'requirement-picks', PICKS_AUDIT, { facts })] }), ctx({ plain: true }));
+  const keys = stored.map((x) => `p:${x.id}`);
+  assert.deepEqual(historyKeys(m), keys, 'one row per pick, in the stored order');
+  assert.equal(groupOf(m, 'you').count, 8, 'the 7 picks and the Effort row');
+  keys.forEach((k, i) => {
+    const row = lineOf(m, k);
+    const { plainQuestion, plainLabel } = facts.picks[i];
+    assert.ok(plainQuestion.startsWith(`Plain question ${i + 1} `) && plainQuestion.endsWith('…'), plainQuestion);
+    assert.equal(row.text, `${plainQuestion}: ${plainLabel}`);
+    assert.deepEqual(row.detail, [], 'the other answers are left out: nothing under Show');
+  });
+});
+
+// The requirement's own example (R-po-3), as one reading of the row: its sentence, then its run.
+test('R-po-3 example: a stop answered "keep" reads "Kept the 30-second timeout · Run 3 · Retry logic", not "keep · decided by you"', async () => {
+  const m = await model(view({ history: [KEEP('k')] }), ctx({ plain: true }));
+  const row = lineOf(m, 'k');
+  assert.equal(`${row.text} · ${row.runLabel}`, 'Kept the 30-second timeout · Run 3 · Retry logic');
+  for (const s of [row.text, row.tip, row.runLabel, ...row.detail]) assert.doesNotMatch(s, /keep · decided by you/, s);
 });
 
 test('slice 13: no Decisions row built from the writers\' log rows reads audit text or an internal step id', async () => {

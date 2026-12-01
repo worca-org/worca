@@ -20,6 +20,7 @@ import { projectKey, projectStorePath } from '../src/core/store.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { getTicket } from '../src/core/scheduler.mjs';
 import { slicePrPreamble } from '../src/core/shape/features.mjs';
+import { normalizeDecisions } from '../src/shared/review/decisions.mjs';
 
 useTempHome(after);
 
@@ -818,6 +819,41 @@ test('slice 13: a long question is stored cut to 200 characters in the pick\'s f
   const d1 = picks.find((p) => p.id === 'd-1');
   assert.deepEqual([d1.question, d1.label, d1.others], [long.slice(0, 200), 'The first', ['The second']]);
   assert.ok(!('plainQuestion' in d1) && !('plainLabel' in d1) && !('plainOthers' in d1), 'no plain words, no plain fields');
+}));
+
+// Slice 16 (R-po-3): 7 picks in plain wording pass the audit record's 4096 characters; every pick is still stored.
+test('slice 16: a large pick record keeps every pick, at most 4096 characters, under the same audit line', () => withSmallRuns(true, async () => {
+  const wide = (what) => what.padEnd(200, ' and more of it');
+  const { decisions: large } = normalizeDecisions({ decisions: Array.from({ length: 7 }, (_, i) => ({
+    text: wide(`Question ${i + 1}`), plain: wide(`Plain question ${i + 1}`), recommended: 'a',
+    options: ['a', 'b', 'c'].map((value) => ({ value, label: wide(`Answer ${value}`), plain: wide(`Plain answer ${value}`) })),
+  })) });
+  assert.equal(large.length, 7);
+  const h = startSR();
+  // Before the run reaches its requirements hold: the hold asks about these decisions.
+  const loadCriteria = h.orch._criteriaLoad.bind(h.orch);
+  h.orch._criteriaLoad = async (...args) => {
+    const got = await loadCriteria(...args);
+    return got.error ? got : { ...got, decisions: large };
+  };
+  const res = await h.done;
+  assert.equal(res.status, 'done', `${res.error} | ${h.orch.pauseDetail}`);
+  assert.deepEqual(reqAskOf(h).plan.decisions.map((d) => d.text), large.map((d) => d.text), 'the hold asked the large decisions');
+  assert.ok(JSON.stringify(large).length > 4096);
+  const row = getDb().prepare('SELECT text, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(h.orch.getState().id)
+    .find((r) => /decision\(s\) recorded\.$/.test(r.text));
+  assert.equal(row?.text, `Approval ${reqAskOf(h).id}: 7 decision(s) recorded.`);
+  assert.ok(row.meta.length <= 4096, String(row.meta.length));
+  const meta = JSON.parse(row.meta);
+  assert.deepEqual([meta.kind, meta.by, meta.source], ['decision', 'you', 'requirement-picks']);
+  assert.ok(meta.facts, 'the record keeps its facts');
+  assert.equal(meta.facts.count, 7);
+  assert.deepEqual(meta.facts.picks.map((p) => p.id), large.map((d) => d.id), 'every pick, in decision order');
+  for (const [i, p] of meta.facts.picks.entries()) {
+    assert.equal(p.choice, 'a', p.id);
+    for (const [k, start] of [['question', `Question ${i + 1}`], ['label', 'Answer a'], ['plainQuestion', `Plain question ${i + 1}`],
+      ['plainLabel', 'Plain answer a']]) assert.ok(p[k]?.startsWith(start), `${p.id}: ${k} ${p[k]}`);
+  }
 }));
 
 test('D7: a marked run\'s attached agreement is the person\'s decision, sourced attached', () => withSmallRuns(true, async () => {

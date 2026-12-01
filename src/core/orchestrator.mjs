@@ -63,6 +63,7 @@ import { distDir as designDistDir, designWorkDir } from './design/paths.mjs';
 import { splitChallengePlan, normalizeChallenge, challengeBlock, runSplitChallenge, skipsPlanAfterSplit, splitRevisable, splitApproveError, keptObjections, splitAskFields, planReviewNode, CHALLENGER_LABEL, CHALLENGE_FILE_MAX_BYTES } from './shape/split-step.mjs';
 import { careStartAsk, careAnswerValidator, careStartResized, careFrameBefore } from './shape/care-start.mjs';
 import { careAuditLine } from '../shared/shape/feature-log.mjs';
+import { pickFacts, fitPickFacts } from '../shared/shape/pick-facts.mjs';
 import { careFactsOf, careModelRoles, careRunPlan, confirmedKindsOf, CARE_LABELS, careLabel } from '../shared/shape/feature-record.mjs';
 import { readRunPrAuto } from './pr-auto.mjs';
 import { checkSlices, applyOutlineEdits, normalizeOutline, keepConfirmed, settleLeftOut, sliceRequirementIds, OUTLINE_FILE, OUTLINE_CHANGE_FILE } from '../shared/shape/slices.mjs';
@@ -113,7 +114,7 @@ import { helperEngineFor } from './model-env.mjs';
 import {
   appendAudit, writeReview, reviewKindOf, writeDecomposition, updateTaskStatus,
   updatePhaseStatus, writeStepQuestions, readStepQuestions, forgetMissingArtifacts,
-  indexedNamesUnder, forgetOtherKinds,
+  indexedNamesUnder, forgetOtherKinds, metaFits,
 } from './artifacts.mjs';
 import { readAskFile } from './protocol.mjs';
 import { prepareFormAsk, formAnswerValidator, downgradeQuestion, redactSecrets } from './ask-forms.mjs';
@@ -2053,21 +2054,13 @@ export class GraphOrchestrator extends RunHarness {
           return ask(attempt + 1);
         }
         if (decisions.length) {
-          const facts = { count: decisions.length, picks: decisions.map((x) => {
-            const c = picks?.[x.id];
-            // Slice 13 (R-po-3): the words the Decisions tab's row reads; the option is found as decisionClarifications finds it.
-            const opts = Array.isArray(x.options) ? x.options : [];
-            const value = c ?? x.recommended;
-            const chosen = opts.find((o) => o.value === value) || opts.find((o) => o.value === x.recommended) || null;
-            const rest = opts.filter((o) => o !== chosen);
-            const cut = (t) => String(t ?? '').slice(0, 200);
-            return { id: x.id, choice: typeof c === 'string' ? c.slice(0, 200) : (x.recommended ?? null),
-              question: cut(x.text), label: cut(chosen?.label), others: rest.map((o) => cut(o.label)),
-              ...(x.plain ? { plainQuestion: cut(x.plain) } : {}), ...(chosen?.plain ? { plainLabel: cut(chosen.plain) } : {}),
-              ...(rest.some((o) => o.plain) ? { plainOthers: rest.map((o) => cut(o.plain || o.label)) } : {}) };
-          }) };
+          // Slice 13 (R-po-3): the words the Decisions tab's rows read; slice 16: shortened until the record fits the cap.
+          const full = pickFacts(decisions, picks);
+          const record = { kind: 'decision', source: 'requirement-picks', actor: this.answeredBy(id) };
+          const base = this._logMeta(record);
+          const meta = base && this._logMeta({ ...record, facts: fitPickFacts(full, (f) => metaFits({ ...base, facts: f })) });
           await appendAudit(this.pipeline.dir, `Approval ${id}: ${decisions.length} decision(s) recorded.`,
-            { actor: this.answeredBy(id), meta: this._logMeta({ kind: 'decision', source: 'requirement-picks', actor: this.answeredBy(id), facts }) }).catch(() => {});
+            { actor: this.answeredBy(id), meta }).catch(() => {});
         }
       }
       return { payload, decisions, picks, id };

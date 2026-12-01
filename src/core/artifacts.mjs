@@ -1457,6 +1457,12 @@ function metaJson(meta) {
   return JSON.stringify(rest);
 }
 
+/** True when metaJson stores `meta` whole (its facts kept); what it stores as NULL has no size and fits. */
+export function metaFits(meta) {
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return true;
+  return JSON.stringify(meta).length <= META_MAX;
+}
+
 /** Resolve the 8-hex pipeline id for a run dir: cache hit, else parse the basename. */
 export function resolvePipelineId(pipelineDir) {
   if (!pipelineDir) return null;
