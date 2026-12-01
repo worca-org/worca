@@ -1,15 +1,22 @@
 ---
 name: run-page-nav-hide-rule
-description: The run page's `.rd-sheet-nav` "hide when empty" rule decides whether the saved Overview's verdict shows; read before moving any block in or out of that nav (ru
+description: The run page's `.rd-sheet-nav` "hide when empty" rule decides whether the Overview's undrawn blocks show; read before moving any block in or out of that nav (ru
 paths: ui/public/runs/running-detail-bar.css, ui/public/runs/run-overview.css, ui/public/runs/runs.html, test/ui-run-overview-page.test.mjs
-updated: 2026-11-30T22:27:38.077Z
+updated: 2026-12-01T04:35:11.686Z
 author: Denislav Prinov
 ---
 
-`running-detail-bar.css` hides the nav with
+Since run 08 (2026-12-01) `running-detail-bar.css` hides the nav with exactly two clauses:
+`.rd-sheet-nav:not(:has(> .rd-live:not([hidden]), > .hd-ov:has(> :not([hidden])))){display:none;}`.
+Run 08 moved `.rd-nowlist` (gone) and `.rd-result` (into the Where card) out of the nav, and the verdict box became the
+Result card. `adoptRunCard` still puts the Overview's short facts (`.hd-ov`: Findings, checklists, skills, the facts
+shell) INTO the nav. The `.hd-ov` clause needs a SHOWN child, not `:not(:empty)`: the live `.hd-ov` always keeps its
+hidden `.rd-run-agents`, so `:not(:empty)` would keep an empty nav on screen. Simple has its own rule in
+`run-overview.css` (`:root[data-level="simple"] .rov > .rd-sheet-nav:not(:has(…))`), which ignores leveled children.
+The pin (page file, first test) asserts both clauses and that the selector has exactly two (`split(', >').length`).
+
+Before run 08 the rule was:
 `.rd-sheet-nav:not(:has(> .rd-live:not([hidden]), > .rd-nowlist:not(:empty), > .rd-result:not([hidden]):has(.rd-srow), > .hd-ov:not(:empty))){display:none;}`.
-`adoptRunCard` puts the Overview's short facts (`.hd-ov`, the run's verdict and state) INTO that nav, so the rule decides
-whether the verdict shows at all.
 
 Until run 06 the list also named `> .rd-facts:not(:empty)`, and the tile row is never empty, so the nav always showed and
 the other clauses did nothing. Run 06 removed the tiles. Now `> .hd-ov:not(:empty)` alone keeps the nav, and with it the
@@ -20,7 +27,6 @@ Removing that clause stayed green across all 17 changed test files and the CDP p
 
 Rule: when a change drops a child that a `:not(:has(…))` hide rule lists, the remaining clauses become load-bearing.
 Pin each one that keeps a needed block visible with a CSS-text row, and watch it go red with the clause removed.
-The pin is in `test/ui-run-overview-page.test.mjs` (first test, "the nav hides only when it holds nothing"): it finds
-the one `.rd-sheet-nav:not(:has(` rule and asserts that its selector names `> .hd-ov:not(:empty)` and
-`> .rd-live:not([hidden])`. When run 7 or 8 moves `.rd-nowlist` or `.rd-result` out of the nav, edit the rule and keep
-that row green. If `.hd-ov` itself moves, the verdict needs a new home, not a looser rule.
+The pin is in `test/ui-run-overview-page.test.mjs` (first test): it finds the one `.rd-sheet-nav:not(:has(` rule and
+asserts its clauses. A later run that moves a block in or out of the nav edits the rule and that row together, and
+mutates each remaining clause. If `.hd-ov` itself moves, its blocks need a new home, not a looser rule.

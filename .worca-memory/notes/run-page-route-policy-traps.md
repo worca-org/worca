@@ -2,7 +2,7 @@
 name: run-page-route-policy-traps
 description: Facts about the run page's "Where the work is" route (run-head.mjs renderRoute/routeModel) and the PR policy cache (pr-auto-view.mjs) that contradicted the run
 paths: ui/public/run-head.mjs, ui/public/pr-auto-view.mjs, ui/public/runs/running-detail-bar.css, ui/public/runs/run-overview.css, test/run-page-flag-off-golden.test.mjs
-updated: 2026-12-01T03:03:03.578Z
+updated: 2026-12-01T04:35:11.686Z
 author: Denislav Prinov
 ---
 
@@ -61,3 +61,10 @@ script; its `run-page` screen is a saved finished run. `npm run verify:theme` ne
 - Saved `hdRunPlaces` appends the Shaper facts host to the wrap when there is no agents box: with more blocks in the
   wrap, a late `/slice` answer lands last. `initHdTabs`/`initRdTabs` make Artifacts Simple and first on a No-project
   run. `rerunLinkModel` already says `Rerun of …`, so a label `Rerun of` doubles it.
+
+**Found implementing run 08 (2026-12-01)**
+- `ui-design-language` "no coloured left-border accent cards" fails any rule with a `border-left` of 2px or more unless
+  the same rule body has `width:0`. A per-state connector colour must use `border-left-style` / `border-left-color`
+  (the base connector rule carries the `width:0`).
+- `renderRoute` takes `fold: false`, `labelEl` and `iconSize`; the run pages pass all three, the feature page none.
+  The run pages' title id comes from `routeLabelId(host)` (the flag-off golden's `rd-route-label-\d+` canon).

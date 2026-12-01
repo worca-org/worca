@@ -2,7 +2,7 @@
 name: run-page-need-row-test-traps
 description: Traps when testing or changing the run page's "row that needs you" (.rov-need, run 07) in the jsdom app tests; read before runs 08-13 touch its rows, fixtures o
 paths: test/ui-run-overview-page.test.mjs, ui/public/app.js, ui/public/run-needs.mjs, ui/public/run-overview.mjs
-updated: 2026-12-01T01:54:15.822Z
+updated: 2026-12-01T04:35:11.686Z
 author: Denislav Prinov
 ---
 
@@ -64,3 +64,26 @@ Found implementing run page restyle 07 (2026-12-01). Each cost a cycle.
 **Mutation sweeps over this code**
 - Removing the `RUN_CHATS.has(pid)` cache is not a red test, it is an endless loop (each lookup's repaint asks again,
   the test child spins at 99% CPU and never ends). Give a sweep's `spawnSync` a `timeout` and count a timeout as killed.
+
+**Found implementing run 08 (2026-12-01), each a cycle**
+- `app.fresh()` (every `saved()` / `openSavedPage` call) resets the flags and the level. `applyFlags` before it does
+  nothing: set flags after the page boots, before the route (the page file's `saved(…, { flags })` option).
+- A `/api/shape/pipelines/<pid>/slice` answer needs `featureId` AND an integer `index` (`isSliceInfo`), or its
+  waiters never run: `{ owns: [] }` alone paints no facts and nothing errors.
+- The shared app answers an unarmed `GET /api/pipelines/<pid>/pr-auto` with DEFAULT_BODY, which reads as `prAuto: null`
+  (no saved decision): the route's PR stop then says today's words. Arm it to test the policy words.
+- `textContent` keeps a hidden card's words (a done run's hidden Now card still holds "Setting up the worktree"): a
+  "no X on the page" text check needs the shown text (clone, drop `[hidden]`), as `shownText` in ui-running-detail.
+- The old status block's `data-line` / `data-text` are not the header state line's `data-text`: the state line says
+  `Word · step · reason` with the step where the stage was (`Working · Clarify`, not `Plan · Clarify`). Take the new
+  literal from a green run.
+- A "the late answer of the old run paints nothing" row is vacuous across `saved()` / `live()` calls: `app.fresh()`
+  drops the held fetch, so the answer never lands. Open both runs in ONE page (`openSavedPage({ rows: [a, b] })` + two
+  `app.go`, or one `openLive` + two `helloRun`), then release.
+- Wiring rows the plan's list missed (run 08 sweep, 12 of 56 survived): each fact `headFactsOf`/`paintRdCards` passes on
+  (`prOutcome`, the page model's `roles`, `folderFiles`, the git gate, `artifactsLevel`) needs a page row with an input
+  where it shows (a saved `outcome: { status: 'failed', reason }`; `moment(4)` + `progressFacts.roleReview` and an
+  open finding gives the Refine line; a retried task has its own executionId).
+- `node tools/verify-run-status-rows-cdp.mjs` exits 1 at checkpoint `6458bd1d3` too: 5 FAILs in "stops busy light"
+  (the chat card's stop lines mount no `.qpanel`, run 5 has no Resume), then an EVAL crash. Compare the check NAMES
+  with a checkpoint clone's log (same 324 ok), never the exit code.
