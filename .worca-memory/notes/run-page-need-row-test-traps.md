@@ -2,7 +2,7 @@
 name: run-page-need-row-test-traps
 description: Traps when testing or changing the run page's "row that needs you" (.rov-need, run 07) in the jsdom app tests; read before runs 08-13 touch its rows, fixtures o
 paths: test/ui-run-overview-page.test.mjs, ui/public/app.js, ui/public/run-needs.mjs, ui/public/run-overview.mjs
-updated: 2026-12-01T01:33:36.683Z
+updated: 2026-12-01T01:54:15.822Z
 author: Denislav Prinov
 ---
 
@@ -33,12 +33,11 @@ Found implementing run page restyle 07 (2026-12-01). Each cost a cycle.
 
 **Pins that pass on the mutant (sweep of run 07, 34 mutants)**
 - `paintRovNeed(host, null)` only HIDES the row and keeps its children and its last key. So "the open Ask for changes
-  field and its text survive" stays green when the need briefly goes null (the watch fallback deleted): assert
+  field and its text survive" stays green when the need briefly goes null (the PR status missing): assert
   `row.hidden === false` while the PR read is held. A browser drops the focus from a hidden field.
-- Only a WHOLE head paint during a held `/api/pr/checks` sees no cached status (`pipelines-changed` →
-  `refreshHdFromRow`); a frame of any run reaches only `paintHdLive` → `repaintRunNeed`, which reuses the stored `f`.
-  While no status is cached `f.base` falls back to the source branch, so case 11's words change: hold focus 1 as the
-  plan wrote it and pin the fallback on case 9.
+- To test the PR status re-read window, repaint with a WHOLE head paint during the held `/api/pr/checks`
+  (`pipelines-changed` → `refreshHdFromRow`); a frame of any run reaches only `paintHdLive` → `repaintRunNeed`,
+  which reuses the stored `f` and so reads nothing new.
 - The live head is painted three ways per change; the PR feed's own repaint (`paintRdHead(screen, r)`, default model)
   often lands last and hides what `paintRdStatus` passes. To pin `paintRdStatus`'s model, end with a
   `pipelines-changed` frame and assert again.
@@ -53,6 +52,11 @@ Found implementing run page restyle 07 (2026-12-01). Each cost a cycle.
   without `hdShownStatus`, and the saved Answer/ask from the tab's live run.
 - For every row action a later run adds, write a click row that asserts its effect (hash, POST body, focus). For every
   fallback in `rovNeedFacts`, use an input where the fallback differs.
+- A person's name ("Stopped by <name>.", "Paused by …") can NOT be pinned in `test/ui-run-overview-page.test.mjs`:
+  `personLabel` is `''` unless `viewer.shared`, which `loadWhoami` sets ONCE at boot from `GET /api/whoami`, and that
+  file's shared app answers whoami with the default body. Such rows live in `test/ui-attribution.test.mjs` (a boot per
+  test with `whoami: SHARED`). The saved "Stopped by" needs the run hello'd, stopped (`state` with
+  `lastAction: { kind: 'stop', by }`, then `done`) in this tab BEFORE the History page opens (`hdPipelineRun`).
 - Equivalent, do not chase: `paintRdActions`' default model (the bar skips HEAD_ACTIONS), `pendingQuestion: null` in
   `needPause` (case 1 outranks the paused line), `needPr`'s workspace check (`headFactsOf` gives a workspace no
   `f.pr`), `withPrWatch`'s `run.watch` (no History row or live run carries it).
