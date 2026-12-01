@@ -2,12 +2,11 @@
 name: run-page-tab-row-traps
 description: Adding or changing a Details tab (RD_TABS / HD_TABS), its badge or its count on the run pages — facts that contradicted the run page restyle 11 request.
 paths: ui/public/app.js, ui/public/runs/running-detail-tab.css, ui/public/tab-fold.mjs, ui/public/results-view.mjs
-updated: 2026-12-01T12:46:56.763Z
+updated: 2026-12-01T13:02:12.133Z
 author: Denislav Prinov
 ---
 
-Checked at `269e8c48b` (refining run page restyle 11, the Memory tab, 2026-12-01). The request had each of these as
-"today's" behaviour, and each was wrong.
+Checked at `269e8c48b` (run page restyle 11, the Memory tab, 2026-12-01).
 
 **A new Details tab key**
 - It must join `RUN_PAGE_PARTS` and `RUN_PAGE_LABEL` (`src/core/ask/prompt.mjs:578`) and `RUN_PART_LABELS`
@@ -40,7 +39,6 @@ Checked at `269e8c48b` (refining run page restyle 11, the Memory tab, 2026-12-01
   beats any `.rd-tab-badge.<x>` rule.
 - `--amber-ink` on `--amber-bg` is 3.90:1 in light (`DARK_ONLY` in `test/ui-theme-tokens.test.mjs`). `verify:theme`
   Phase A audits a live run held at its clarify question, so amber text there must be `--amber-ink-strong`.
-- The chat panel hid every tab badge at 420px and below (`chat-run-panel.css:84`) until run 11 removed that rule.
 
 **Harness state frames**
 - `getState()` deep-copies, so each frame is a snapshot.
@@ -92,8 +90,16 @@ Checked at `269e8c48b` (refining run page restyle 11, the Memory tab, 2026-12-01
   rebuild" row needs a tab that leaves the bar (Diff, on a `workMode: 'none'` frame).
 - `test/ui-git-hide-set.test.mjs:170` counts the gated `… needsGit)) tabs.activate(want);` line verbatim (2 copies):
   keep that exact line in `ensureRdTabs` and put new logic on lines of its own.
+- Two `ensureRdTabs` guards survive every happy-path row (review cycle 1). Inputs that kill them
+  (`ui-run-tabs-more`):
+  - `tabs.cells.has(open)`: Memory open on a finished run read from its saved detail, then
+    `{ type: 'state', status: 'done', memory: null }`. Without the guard no tab is selected and no section shows.
+  - the keep line's `!(tabs && tabs.cells.has(want))`: Simple, `…/details/logs` (refused), `worca:level` to Advanced,
+    then a frame that rebuilds the bar.
+- A connected node can refuse the focus: the run card parked off Overview takes none (jsdom too). Check
+  `activeElement` after `focus()` before giving up on the other arms.
 - Equivalent, do not chase: `qa`'s `attn: () => true` (its badge exists only while a question waits) and an
   `isConnected` check on More found by `querySelector` inside the bar.
-- One orchestrator row by name, without `tools/test.mjs` (it takes no name filter): `WORCA_GIT=1`, a scratch
-  HOME/USERPROFILE/WORCA_HOME and `test/helpers/no-real-claude` first on PATH, then
-  `node --test --test-name-pattern=…`. Without `WORCA_GIT=1` every mock run pauses and the rows fail for the wrong reason.
+- One orchestrator row by name (`tools/test.mjs` takes no name filter): `WORCA_GIT=1`, scratch HOME/USERPROFILE/
+  WORCA_HOME, `test/helpers/no-real-claude` first on PATH, `node --test --test-name-pattern=…`. Without
+  `WORCA_GIT=1` every mock run pauses and the rows fail for the wrong reason.
