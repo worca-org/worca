@@ -2,7 +2,7 @@
 name: browser-only-painter-traps
 description: Traps in a ui/public DOM painter and its CDP proof that jsdom tests cannot see (text measuring, icon() sizes, animation rank, computed colour forms, mutation-fr
 paths: ui/public/**/*.mjs, ui/public/**/*.css, tools/verify-*-cdp.mjs, test/verify-*-cdp.test.mjs
-updated: 2026-11-30T14:38:21.218Z
+updated: 2026-12-01T03:26:11.450Z
 author: Denislav Prinov
 ---
 
@@ -18,6 +18,15 @@ two plan reviews on reading. jsdom has no layout, so every jsdom test stays gree
   spans are still empty and read 0, so the names count as not measured. The new ResizeObserver's first answer has the
   same width, and a callback that acts only on a width change returns early. The names then stay off for good. Pinned
   in `test/ui-run-line.test.mjs` ("the observer and the fonts": a rebuild at 1150 shows names on that paint).
+- A bare text node in a `display:flex` element becomes an anonymous flex item, and its edge spaces collapse: `' → '`
+  between two spans drew `main→fix/…`, and `'Commits to '` before a span drew `Commits tomain` (the compact proposal's
+  branch line, 2026-12-01). `textContent` and every jsdom assert still read the spaces. Put `white-space:pre` on the
+  flex element, or wrap the words in a span. To pin it live, measure the text node's `Range` width (at least 1 em).
+
+**Hit tests in a CDP check**
+- `elementFromPoint` skips `pointer-events:none` elements. `.rd-tip` has it, so an "is the tip on top at its corners"
+  check fails on a correct page. Set `pointer-events:auto` on the tip for the read only, then put it back.
+- A transcript that pins to the bottom pulls a bare `scrollIntoView` back. Send a CDP `mouseWheel` over it first.
 
 **Proving the proof (implementing run 03, 2026-11-30)**
 - `npm run verify:run-line` takes ~32 s. A mutant of a browser-only fact must turn it red. Proved: names as inline

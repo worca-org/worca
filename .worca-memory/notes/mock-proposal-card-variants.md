@@ -1,7 +1,7 @@
 ---
 name: mock-proposal-card-variants
 description: Which Chat run proposal card variants WORCA_MOCK=1 can produce, with the exact message words; read before planning or walking a live proposal-card check
-updated: 2026-11-30T22:37:58.662Z
+updated: 2026-12-01T03:26:11.450Z
 author: Denislav Prinov
 ---
 
@@ -13,16 +13,25 @@ The mock assistant (`mockAsk`, `src/core/engines/mock.mjs`) chooses its branch f
   - Auto workflow: the word "auto" (`wf_auto`).
   - Workspace card: send it from a workspace chat (`mockAskCard`, `ui/server.mjs`).
   - Branch picker: `chat.sourceBranch` defaults to `ask` and the mock sends no branch, so the picker shows by default.
-- **Variants it cannot produce:** its tool input is only `{...card, workflowId?}` or the `source` form. So it cannot make:
-  - per-agent `nodes`, and with them the policy and premium warnings (`checkNodes`);
-  - the large-task Shape offer, which needs `assess` in the tool input (`shape/nudge.mjs`);
-  - non-default engine, `execEnv` or PR values (the guardrails are always `normal`);
-  - tags or attachments;
-  - an unknown workflow (refused, not shown as a card);
-  - a proposal marked as a revision of an earlier one.
-
-  Live walks and server end-to-end tests that need these require a new mock branch, or a card built by hand.
-- **`npm run verify:chat-layout`** (CI `cdp` job) is the only real-browser check of the proposal card. It measures only at 1024 and 1440 px, in the dark theme only, and builds its proposal with `validateProposal`, not through the mock.
+- **Message markers (compact proposal cards, 2026-12-01):** words in the person's message add fields to the proposal,
+  each re-validated by the real `validateProposal`:
+  - `MOCK_MODELS`: `nodes.n_plan` = Fable 5.1, which gives the premium warning;
+  - `MOCK_LARGE`: `assess` large with 3 open decisions, so the card gets a `nudge`;
+  - `MOCK_CODEX`: engine codex, in its own message (never with `MOCK_MODELS`: a Claude pick on Codex refuses all);
+  - `MOCK_NO_PR`: `pr.open` none;
+  - `MOCK_TAGS`: `kind:spike, team:web` (bare `spike` refuses the whole proposal: tags are strict `key:value`);
+  - `MOCK_PRESET:rp_…` and `MOCK_FILES:att_…,att_…`: the preset and the files must exist; send the files in an
+    EARLIER message of the same chat, wait for its `ask-done`, then read their ids from the thread snapshot.
+- **Still not producible:** non-default `execEnv` or guardrails, an unknown workflow (refused, not shown as a card), a
+  proposal marked as a revision of an earlier one (slice 3 adds that branch).
+- **`npm run verify:chat-layout`** (CI `cdp` job) is the real-browser check of the card. It seeds the cards with
+  `validateProposal` in its own process, which must `await gitState()` (`src/core/git-available.mjs`) first. Before
+  that probe git reads as off there: every named branch fails with `sourceBranch "main" exists neither locally nor on
+  origin`.
+  - Its compact section measures at 1280 and 390 px on the Chat page and in the real 360 px side column. For the side
+    column it navigates to `#runs` after setting `localStorage` `worca-cc.askSide.open` = `1`,
+    `worca-cc.askSide.width` = `360` and `worca-cc.ask.thread`.
+  - A card proposed with no `sourceBranch` shows the branch picker, because `chat.sourceBranch` defaults to `ask`.
 
 **Adding mock markers.** In the chat arm the mock reads markers only from the SYSTEM prompt
 (`mock.mjs:567-568` `parseMarkers('', systemPrompt)`).
