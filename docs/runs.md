@@ -66,7 +66,9 @@ Every finished run keeps its full record, with one tab for each part:
   run finished its work **Result** gives the review's verdict, the tasks done, the files changed and the artifacts,
   each a way into its tab. The **Details** strip holds the labels, cost tags, group, where the agents ran
   (Sandbox), what it reran and, at Expert, its worktree (the line under the run's title names its project and when it
-  started); the findings, the Perspective checklists and the skills follow, each in its own card.
+  started); the findings, the Perspective checklists and the skills follow, each in its own card. The **Live
+  workflow** card ends it (**Workflow** once the run ended): the run's workflow graph, with a switch to show or hide it
+  that is remembered for every run.
 - **Task**: the task the run was started with.
 - **Diff**: every changed file with its +/− and patch. It takes line comments ([Diff comments](diff-comments.md)).
 - **Artifacts**: the plans, reviews and other files the steps wrote.
@@ -201,7 +203,7 @@ the setting again when you start or schedule the card, so a card proposed earlie
 Waiting, Finished, **Ready to ship** (finished, no PR yet) or Archived, and groups runs by project or by date. More in [The Runs list](runs-list.md).
 
 A live run's page shows its state and current step, the time ticking, its cost and the files it changed. Its Overview leads with a one-line status bar: one stop per workflow step, the step it is on, work sent back, and the task cells of a step that fans out. The
-**Workflow** tab shows the running step inside its graph. **Diff** shows the worktree's changes so far. **Open in <Editor>** is at the top right (edits you make there go into the run). Each file's head, on live and finished runs, has an icon that opens the file at its first changed line; on a finished run that is not checked out, that one click checks it out first (see [Actions](actions.md#built-ins)). **Logs**
+**Workflow** tab shows the running step inside its graph, and so does the Overview's **Live workflow** card: the whole graph, or on a narrow screen the running step alone, with the steps before and after it. **Diff** shows the worktree's changes so far. **Open in <Editor>** is at the top right (edits you make there go into the run). Each file's head, on live and finished runs, has an icon that opens the file at its first changed line; on a finished run that is not checked out, that one click checks it out first (see [Actions](actions.md#built-ins)). **Logs**
 streams every step with search, and at Expert you can filter by source, level, step and cycle.
 
 The top bar's **Activity** pill counts what needs you and what is running. To hear about it outside the tab, turn

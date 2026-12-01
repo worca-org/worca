@@ -169,7 +169,7 @@ a.rov-sub:hover{color:var(--ink);}
 .rov-extra .issue{padding:12px 0;background:none;border:0;border-top:1px solid var(--line);border-radius:0;}
 /* A level-hidden block is not [hidden]: at Simple, a nav holding only Advanced or Expert blocks (the skills) leaves no
    gap. */
-:root[data-level="simple"] .rov > .rd-sheet-nav:not(:has(> .rd-live:not([hidden]), > .hd-ov > :not([hidden]):not([data-min-level]))){display:none;}
+:root[data-level="simple"] .rov > .rd-sheet-nav:not(:has(> .hd-ov > :not([hidden]):not([data-min-level]))){display:none;}
 
 /* Narrow (C11): the rd container under 760px, whatever the viewport. */
 @container rd (max-width: 759.98px){

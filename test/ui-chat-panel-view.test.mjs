@@ -72,7 +72,7 @@ test('the saved screen\'s numerals are in its Overview section too, not the pane
   assert.ok(screen.querySelector('.hd-sec[data-sec="overview"] > .hd-glance .rov-lead .rov-nums'), 'the Progress numerals (D7)');
 });
 
-test('U8: the only graph wells (dotted) are in the Workflow tab or the hidden glance', async () => {
+test('U8: the only graph wells (dotted) are in the Workflow tab or the Live workflow card', async () => {
   const ctx = await bootChat();
   hello(ctx, [liveRun()]);
   await ctx.settle();
@@ -81,7 +81,8 @@ test('U8: the only graph wells (dotted) are in the Workflow tab or the hidden gl
   await ctx.settle();
   const wells = [...screen.querySelectorAll('.run-flow-wrap')];
   assert.ok(wells.some((w) => w.closest('.rd-sec[data-sec="workflow"]')), 'the Workflow tab has its graph well');
-  for (const w of wells) assert.ok(w.closest('.rd-sec[data-sec="workflow"], .rd-glance'), 'no dotted well outside the Workflow tab');
+  assert.ok(wells.some((w) => w.closest('.rwf')), 'the Live workflow card has its well');
+  for (const w of wells) assert.ok(w.closest('.rd-sec[data-sec="workflow"], .rwf'), 'no dotted well outside the Workflow tab and the card');
 });
 
 test('style.css "Chat P4: run panel": width, 900px sheet, pinned tabs, scrolling details, no dots, no edge lines, reduced motion', () => {

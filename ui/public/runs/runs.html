@@ -152,7 +152,8 @@
                        from paintRunHead; the painter owns its hidden and children); a line with no steps keeps the old stage
                        bar under it (.rov-oldbar, R1), then the row that needs you (.rov-need, run-overview.mjs paintRovNeed).
                        Then the pair: Now (or Result once the run finished its work) beside Where the work is; the Details
-                       strip; the nav last: the blocks the canvas does not draw (.hd-ov) and the live workflow graphic. -->
+                       strip; the nav last: the blocks the canvas does not draw (.hd-ov). The Live workflow card follows the
+                       sheet (run page restyle 12). -->
                   <section class="rov-card rov-lead" aria-label="Progress">
                     <div class="rov-head">
                       <div class="rov-words"><h2 class="rov-headline"></h2><span class="rov-sub" hidden></span></div>
@@ -200,15 +201,21 @@
                     <div class="rd-kv-row" data-fact="sandbox" hidden><dt class="rd-kv-k">Sandbox</dt><dd class="rd-kv-v"></dd></div>
                     <div class="rd-kv-row" data-fact="rerun" hidden><dt class="rd-kv-k">Rerun</dt><dd class="rd-kv-v"></dd></div>
                   </dl>
-                  <div class="rd-sheet-nav">
-                    <!-- While the run goes: its workflow framed on the running step(s), fogged at the edges (app.js
-                         paintRdLive), the card's last block (adoptRunCard keeps it last). One control, so the graph inside
-                         is inert; a click opens the Workflow tab. -->
-                    <div class="rd-live" role="button" tabindex="0" aria-label="Open the workflow" hidden>
-                      <div class="rd-live-clip" inert><div class="run-flow-wrap"><div class="run-flow"></div></div></div>
-                    </div>
-                  </div>
+                  <div class="rd-sheet-nav"></div>
                 </div>
+                <!-- Run page restyle 12 (C10): the Live workflow card, the Overview's last card ("Workflow" once the run ended).
+                     app.js paintWorkflowCard builds its switch and paints it: the whole graph, or on a narrow run screen the running
+                     step alone with the steps around it. The graph is look-only (inert); a link opens the Workflow tab. -->
+                <section class="rov-card rwf" aria-label="Workflow" data-view="whole" data-open="0" hidden>
+                  <header class="rov-card-head rwf-head">
+                    <div class="rwf-titles"><h2 class="rov-title">Live workflow</h2><span class="rwf-status" hidden></span></div>
+                    <div class="rwf-acts"><a class="rov-link rwf-link-head" href="#"><span>Open the workflow</span></a></div>
+                  </header>
+                  <div class="rwf-body" hidden>
+                    <div class="run-flow-wrap rwf-well" role="img" aria-label="Workflow graph." tabindex="-1"><div class="run-flow" inert></div></div>
+                    <div class="rwf-foot" hidden><span class="rwf-caption"></span><a class="rov-link rwf-link" href="#"><span>Whole pipeline</span></a></div>
+                  </div>
+                </section>
               </section>
 
               <section class="rd-details" hidden aria-label="Run details">
@@ -388,6 +395,19 @@
                   </dl>
                   <div class="rd-sheet-nav"></div>
                 </div>
+                <!-- Run page restyle 12 (C10): the Live workflow card, the Overview's last card ("Workflow" once the run ended).
+                     app.js paintWorkflowCard builds its switch and paints it: the whole graph, or on a narrow run screen the running
+                     step alone with the steps around it. The graph is look-only (inert); a link opens the Workflow tab. -->
+                <section class="rov-card rwf" aria-label="Workflow" data-view="whole" data-open="0" hidden>
+                  <header class="rov-card-head rwf-head">
+                    <div class="rwf-titles"><h2 class="rov-title">Live workflow</h2><span class="rwf-status" hidden></span></div>
+                    <div class="rwf-acts"><a class="rov-link rwf-link-head" href="#"><span>Open the workflow</span></a></div>
+                  </header>
+                  <div class="rwf-body" hidden>
+                    <div class="run-flow-wrap rwf-well" role="img" aria-label="Workflow graph." tabindex="-1"><div class="run-flow" inert></div></div>
+                    <div class="rwf-foot" hidden><span class="rwf-caption"></span><a class="rov-link rwf-link" href="#"><span>Whole pipeline</span></a></div>
+                  </div>
+                </section>
               </section>
               <section class="rd-details hd-details" hidden aria-label="Run details">
               <header class="hd-header">

@@ -102,7 +102,9 @@ const ROWS = [
   ['.rd-bar-result', 'run page restyle 10: the finished run\'s group hides with nothing in it'],
   ['.hd-sec', 'ui-projects-view: the projects shell is a twin of the History track'], ['.pd-sec', 'ui-projects-view: the projects shell is a twin of the History track'],
   ['.rd-questions', 'ui-running-detail: the question panel rises in'],
-  ['.rd-live', 'ui-running-detail: the live workflow in the card\'s right column goes when the run ends'],
+  // Run page restyle 12: the Live workflow card (no graph manifest) and its body (switched off). Guards: the global
+  // [hidden] rule holds both.
+  ...['.rwf', '.rwf-body'].map((sel) => [sel, 'run page restyle 12: the Live workflow card hides with no graph, its body when off']),
   ['.wm-add-msg', 'workspace-map-css: hidden lines stay hidden'],
   // The account corner's popups and cards (side-flyout.mjs and app.js toggle `hidden`).
   ...['.acct-menu', '.lvl-menu', '.acct-spend', '.id-card'].map((sel) => [sel, 'ui-account-corner: a closed menu, an empty card']),

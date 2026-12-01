@@ -260,7 +260,7 @@
 .rd-sheet{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);box-shadow:none;
   padding:var(--pad-card);display:flex;flex-direction:column;gap:16px;}
 .rd-sheet-main,.rd-sheet-nav{display:flex;flex-direction:column;gap:16px;min-width:0;}
-.rd-sheet-nav:not(:has(> .rd-live:not([hidden]), > .hd-ov > :not([hidden]))){display:none;}   /* flat: a :has() inside a :has() drops the rule */
+.rd-sheet-nav:not(:has(> .hd-ov > :not([hidden]))){display:none;}   /* flat: a :has() inside a :has() drops the rule */
 .rd-result:not(:has(.rd-srow)){display:none;}   /* the Local copy group, only while a checkout exists */
 .rd-sgroup{display:flex;flex-direction:column;gap:6px;}
 .rd-slabel{font:600 12px var(--sans);color:var(--ink-2);padding:0 4px;}

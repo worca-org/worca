@@ -246,9 +246,12 @@ test('a deep link into the last tab: lit in its place when wide, drawn just befo
   } })));
 });
 
-test('a click on the live graph opens Workflow in its table place', async () => {
-  const p = await openLive();
-  click(p.window, p.doc.querySelector('#run-detail .rd-live'));
+/** A v2 manifest: without a graph the Live workflow card is hidden (run page restyle 12). */
+const CARD_MANIFEST = { version: 2, template: { id: 'wf', name: 'WF' }, graph: { nodes: [{ id: 'n_impl', kind: 'agent', key: 'implementer',
+  label: 'Implement', color: 'blue', x: 0, y: 0, ports: { inputs: [], outputs: [], await: true } }], wires: [] } };
+test('the card\'s link opens Workflow in its table place', async () => {
+  const p = await openLive({ state: { stepper: CARD_MANIFEST } });
+  click(p.window, p.doc.querySelector('#run-detail .rwf-link-head'));
   await p.ctx.settle(6);
   assert.equal(p.active(), 'workflow');
   allOnLine(p, LIVE_ROW);

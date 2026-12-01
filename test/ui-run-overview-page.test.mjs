@@ -108,7 +108,9 @@ test('live, page: the Progress card leads the Overview and holds the line', asyn
   const nav = sheet.querySelector(':scope > .rd-sheet-nav');
   const side = nav.querySelector(':scope > .hd-ov');
   assert.ok(side, 'the Overview\'s short facts are in the nav');
-  assert.ok(nav.lastElementChild.matches('.rd-live'), 'the live graph is the card\'s last block');
+  assert.equal(nav.lastElementChild, side, 'the short facts end the nav (run page restyle 12: no graphic in it)');
+  const glance = screen.querySelector('.rd-glance');
+  assert.ok(glance.lastElementChild.matches('section.rov-card.rwf'), 'the Live workflow card is the glance\'s last card');
 
   // A tab rebuild (the run turns out to work on a folder) adopts the card again: the graph stays last.
   ctx.dispatch({ type: 'state', runId, id: pid, ...moment(3), workMode: 'folder', branch: { workMode: 'folder', copyDir: '/tmp/worca/runs/x/repos/tax' } });
@@ -116,8 +118,8 @@ test('live, page: the Progress card leads the Overview and holds the line', asyn
   const side2 = nav.querySelector(':scope > .hd-ov');
   assert.ok(side2 && side2 !== side, 'the Overview was rebuilt');
   assert.equal(nav.querySelectorAll(':scope > .hd-ov').length, 1);
-  assert.ok(nav.lastElementChild.matches('.rd-live'), 'after a rebuild the live graph is still last');
-  assert.equal(nav.lastElementChild.previousElementSibling, side2, 'the short facts sit right above it');
+  assert.equal(nav.lastElementChild, side2, 'after a rebuild the short facts still end the nav');
+  assert.ok(glance.lastElementChild.matches('.rwf'), 'and the Live workflow card is still the glance\'s last card');
 
   // A line with no steps (R1): the old bar keeps the progress, the card's host stays hidden.
   const legacy = await live({ status: 'running', stepper: CHOOSING, steps: [], active: [] });
@@ -133,22 +135,21 @@ test('live, page: the Progress card leads the Overview and holds the line', asyn
   assert.equal(old.screen.querySelectorAll('.rl').length, 1);
   const sNav = sSheet.querySelector(':scope > .rd-sheet-nav');
   assert.ok(sNav, 'the saved nav is the sheet\'s last child');
-  assert.equal(sNav.querySelector('.rd-live'), null);
+  assert.ok(old.screen.querySelector('.hd-glance').lastElementChild.matches('section.rov-card.rwf'), 'the saved glance ends with the card too');
   assert.ok(sNav.lastElementChild.matches('.hd-ov'), 'the saved page appends its short facts last');
 
   // 14px between the head row and the line on a narrow card (18px wide).
   assert.ok(rulesOf('.rov-line', NARROW).some((r) => /(^|;)\s*margin-top:14px\s*(;|$)/.test(r.body)), 'the narrow 14px');
   const has = (rules, decl) => rules.some((r) => new RegExp(`(^|;)\\s*${decl}\\s*(;|$)`).test(r.body));
-  // The nav hides only when it holds nothing: the short facts (.hd-ov) and the live graph keep it shown. The live .hd-ov
-  // keeps its hidden .rd-run-agents, so it counts only with a shown child. The Now list and the Local copy left it (C1).
+  // The nav hides only when it holds nothing: the short facts (.hd-ov) keep it shown (I16). The live .hd-ov keeps its
+  // hidden .rd-run-agents, so it counts only with a shown child. The Now list, the Local copy (C1) and the live graphic
+  // (run page restyle 12) left it.
   const navHide = cssRules(readStyleCss()).filter((r) => r.media === '' && r.sel.startsWith('.rd-sheet-nav:not(:has('));
   assert.equal(navHide.length, 1, 'one rule hides an empty nav');
   assert.ok(has(navHide, 'display:none'));
-  for (const keep of ['> .hd-ov > :not([hidden])', '> .rd-live:not([hidden])']) {
-    assert.ok(navHide[0].sel.includes(keep), `a nav with ${keep} shows`);
-  }
-  assert.equal(navHide[0].sel.split(', >').length, 2, `the nav rule keeps exactly its two clauses: ${navHide[0].sel}`);
-  assert.doesNotMatch(navHide[0].sel, /rd-nowlist|rd-result/);
+  assert.ok(navHide[0].sel.includes('> .hd-ov > :not([hidden])'), 'a nav with a shown short fact shows');
+  assert.equal(navHide[0].sel.split(', >').length, 1, `the nav rule keeps exactly its one clause: ${navHide[0].sel}`);
+  assert.doesNotMatch(navHide[0].sel, /rd-nowlist|rd-result|rd-live/);
   noErrors();
 });
 
@@ -196,17 +197,13 @@ test('stylesheet: the nav hide rules apply — a nav with nothing shown matches 
   const el = (tag, cls, parent) => { const n = doc.createElement(tag); if (cls) n.className = cls; parent.append(n); return n; };
   const sheet = el('div', 'rd-sheet rov', doc.body);
   const nav = el('div', 'rd-sheet-nav', sheet);
-  const liveGraph = el('div', 'rd-live', nav);
   const ov = el('div', 'hd-ov', nav);
   const agents = el('div', 'rd-run-agents', ov);
   const hides = (rule) => nav.matches(rule[0].sel);
 
-  liveGraph.hidden = true;
+  assert.equal(hides(navHide), false, 'a shown block keeps it');
   agents.hidden = true;
   assert.equal(hides(navHide), true, 'a nav whose blocks are all hidden hides');
-  liveGraph.hidden = false;
-  assert.equal(hides(navHide), false, 'a shown live graph keeps it');
-  liveGraph.hidden = true;
   const facts = el('div', 'rd-ov-state', ov);
   assert.equal(hides(navHide), false, 'a shown short fact keeps it');
 
@@ -215,25 +212,30 @@ test('stylesheet: the nav hide rules apply — a nav with nothing shown matches 
   assert.equal(hides(simpleHide), true, 'at Simple a nav holding only a level-hidden block hides');
   delete facts.dataset.minLevel;
   assert.equal(hides(simpleHide), false, 'a block shown at Simple keeps it');
-  liveGraph.hidden = false;
   facts.remove();
-  assert.equal(hides(simpleHide), false, 'so does a shown live graph');
+  assert.equal(hides(simpleHide), true, 'at Simple a nav with nothing shown hides too');
   doc.documentElement.dataset.level = 'advanced';
   facts.dataset.minLevel = 'advanced';
   ov.append(facts);
-  liveGraph.hidden = true;
   assert.equal(hides(simpleHide), false, 'the Simple rule is for Simple only');
 });
 
-test('live, shaped run waiting: .rd-sheet is the hidden node and .rd-live is inside it', async () => {
+test('live, shaped run waiting: .rd-sheet is the hidden node, and the Live workflow card hides by its own rule', async () => {
   const PLAN_Q = { id: 'plan-q-1', kind: 'plan', plan: { round: 1, file: 'plans/demo-plan.md', revisable: true, perspectives: ['ux'],
     check: { ok: true, passed: 3, total: 4, items: [{ key: 'a', label: 'Has goals', pass: true }], grounding: [] } } };
   const { screen } = await live(null, { run: { shaping: { perspectives: ['ux'], rounds: [], approved: null, savedTo: null }, pendingQuestion: PLAN_Q } });
   const glance = screen.querySelector('.rd-glance');
   assert.equal(glance.dataset.shaperWait, 'plan', 'the glance waits on the person');
   const sheet = glance.querySelector(':scope > .rd-sheet');
-  assert.ok(sheet.contains(glance.querySelector('.rd-live')), 'the live graph hides with the card');
-  assert.ok(sheet.contains(glance.querySelector('.rov-lead')), 'so does the Progress card');
+  const card = glance.querySelector(':scope > .rwf');
+  assert.ok(card && !sheet.contains(card), 'the Live workflow card is outside the sheet');
+  const cardWait = rulesOf('.rd-glance[data-shaper-wait] > .rwf');
+  assert.ok(cardWait.some((r) => /(^|;)\s*display:none\s*(;|$)/.test(r.body)), 'its own wait rule hides it');
+  assert.equal(card.matches(cardWait[0].sel), true, 'and it applies to the card while the glance waits');
+  delete glance.dataset.shaperWait;
+  assert.equal(card.matches(cardWait[0].sel), false, 'never once the run works again');
+  glance.dataset.shaperWait = 'plan';
+  assert.ok(sheet.contains(glance.querySelector('.rov-lead')), 'the Progress card hides with the sheet');
   assert.ok(sheet.contains(glance.querySelector('.rov-pair')), 'and the pair');
   assert.ok(sheet.contains(glance.querySelector('.rd-kv.rov-strip')), 'and the Details strip');
   const wait = rulesOf('.rd-glance[data-shaper-wait] > .rd-sheet');
@@ -520,8 +522,9 @@ test('live, page: the anatomy of C1', async () => {
   assert.deepEqual([...strip.children].map((c) => c.dataset.fact), ['labels', 'tags', 'group', 'sandbox', 'rerun'], 'no Project cell (run page restyle 09, S17)');
   const nav = sheet.querySelector(':scope > .rd-sheet-nav');
   assert.equal(nav.previousElementSibling, strip);
-  assert.ok(nav.lastElementChild.matches('.rd-live'), 'the workflow graphic is the nav\'s last child');
-  for (const gone of ['.rov-rest', '.rd-now-top', '.run-status', '.rd-nowlist', '.rd-stats', '.rd-banners', '.rd-facts', '.rd-exec-line']) {
+  assert.ok(nav.lastElementChild.matches('.hd-ov'), 'the short facts are the nav\'s last child');
+  assert.ok(screen.querySelector('.rd-glance').lastElementChild.matches('.rwf'), 'the Live workflow card ends the glance');
+  for (const gone of ['.rov-rest', '.rd-now-top', '.run-status', '.rd-nowlist', '.rd-stats', '.rd-banners', '.rd-facts', '.rd-exec-line', '.rd-live']) {
     assert.equal(screen.querySelector(gone), null, `no ${gone}`);
   }
   // Sandbox: the run's execution environment, a cell of its own (a native install: not sandboxed).

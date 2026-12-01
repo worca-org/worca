@@ -32,6 +32,10 @@
 /* The names under the dots, centred on them; the check folds to 0 on a name to go (a margin, so it stays centred). */
 .rl-name{position:absolute;top:69px;transform:translate(-50%,-50%);display:flex;align-items:center;font-size:12px;line-height:18px;white-space:nowrap;color:var(--ink-2);pointer-events:none;transition:opacity .35s ease,color .4s ease;}
 .rl[data-names="0"] .rl-name,.rl-name.is-gone{opacity:0;}
+/* Off names keep their boxes (measured) and would scroll a narrow run screen sideways (run page restyle 12, verify:run-page
+   check 6): while they are off the zone clips across. The clip is at the zone's edge (overflow-clip-margin needs both axes
+   clipped), so it also shaves the edge stops' ink, about 3px past the zone. */
+.rl[data-names="0"] .rl-zone{overflow-x:clip;}
 .rl-name.is-done,.rl-name.is-also{font-weight:500;}
 .rl-name.is-also{color:var(--ink);}
 .rl-lb{flex:none;}

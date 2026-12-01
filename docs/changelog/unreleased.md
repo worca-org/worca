@@ -25,6 +25,8 @@ The header row now reads the tools first: **Terminal**, **Browser** and **Files*
 
 A finished run's buttons now sit in the header row too, between Stop and ⋯, on every tab: **Try it** (and its next step, Setting up… then Start and Open), then the pull request button, **Create PR**, **Push** or **View PR ▾** (a workspace's **View PRs ▾**, with its Create PR while one is due), and a failed run's **Report**. Try it stays while the pull request is open, as it does once a run is ready. In the Chat run panel they are a row of their own under the line that says the state. The branch's own buttons (How to merge, Link remote, Publish or Push changes, Update, Re-check, Fix in terminal, Discard or Apply to folder) stay at the end of the route's current row in Where the work is. A failed run with no route, which had Report as that card's only button, no longer shows the card.
 
+The fogged picture of the workflow is now the **Live workflow** card at the end of the Overview (**Workflow** once the run ended), on a finished run's page too. It shows the run's whole graph, crisp, with its status beside the title ("Implementation is running · step 3 of 4"). Its switch shows or hides it, and your choice is remembered for every run; until you use it, the card is open while a run works, asks for you or failed, and closed while it is paused or finished. On a run page under 760px wide, while the run goes, it shows only the running step, with the steps before and after it under it. The Chat run panel shows the card at every width. **Open the workflow** and **Whole pipeline** open the Workflow tab. A new browser check, `npm run verify:run-page`, now opens a run on the full page and in the Chat run panel at six widths, in light and dark, while it waits for an answer and once it is done, and checks the header, the tabs, the Overview's cards and this card on each.
+
 Chips: Runs
 
 Read it: [Runs › Following runs live](../runs.md#following-runs-live)
@@ -38,6 +40,7 @@ Pull requests (add each number when it opens):
 - Run page restyle 08 of 13: Now, Result, Where the work is, and the Details strip
 - Run page restyle 09 of 13: the header row
 - Run page restyle 10 of 13: the finished run's buttons in the header
+- Run page restyle 12 of 13: the Live workflow card, and the proof of the whole page
 
 ## A run's memory changes, in their own tab
 

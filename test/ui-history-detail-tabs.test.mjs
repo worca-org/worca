@@ -759,7 +759,7 @@ test('Auto badge: an Auto run is badged with classifier rows under Preflight, a 
     { name: 'a History run frozen while Auto was still deciding: the still line, no orb (A24)', run: async () => {
       const ctx = await bootDetail({ detail: { ...DETAIL, state: { ...DETAIL.state, stepper: DECIDING_BOOTSTRAP } } });
       await openDetail(ctx);
-      const host = ctx.window.document.querySelector('#hist-detail .run-flow');
+      const host = ctx.window.document.querySelector('#hist-detail .hd-graph .run-flow');
       assert.ok(host.classList.contains('auto-deciding-host'), 'the placeholder, not an empty graph');
       assert.equal(host.querySelector('.auto-deciding-label').textContent, 'Auto did not decide a workflow');
       assert.equal(host.querySelector('.ask-orb'), null, 'no orb on a frozen run');
@@ -1034,6 +1034,127 @@ test('History opens on Overview, one level: page title, status line, facts; the 
   await settle(ctx.window, 4);
   assert.equal(hd.dataset.mode, 'details');
   assert.ok(doc.querySelector('#hist-detail .hd-tab[data-sec="overview"]').classList.contains('active'));
+});
+
+// Run page restyle 12 (C10-C12): the saved page's Live workflow card, the Overview's last card, read from the line the
+// head paints (S3) and its own host (the Workflow tab keeps its monitor graph, I9).
+const rwfSaved = (doc) => {
+  const card = doc.querySelector('#hist-detail .hd-glance > .rwf');
+  return { card, well: card.querySelector('.rwf-well'), body: card.querySelector('.rwf-body'), input: card.querySelector('input.rwf-toggle'),
+    stages: () => card.querySelectorAll('.gv-stage').length };
+};
+/** G_MANIFEST and its End card (not a step: stepOrder lists agents and scripts only). */
+const END_MANIFEST = { ...G_MANIFEST, graph: { ...G_MANIFEST.graph, nodes: [...G_MANIFEST.graph.nodes,
+  { id: 'n_end', kind: 'end', key: null, label: 'End', color: '', x: 600, y: 0, ports: { inputs: [{ id: 'result', type: 'any' }], outputs: [], await: false } }] } };
+
+test('saved workflow card: the last card of the Overview; the Workflow tab keeps its monitor graph, the card a host of its own', async () => {
+  const ctx = await bootDetail({ detail: GLANCE_DETAIL });
+  await openDetail(ctx, '');
+  await settle(ctx.window, 6);
+  const doc = ctx.window.document;
+  const { card, well, input, stages } = rwfSaved(doc);
+  assert.equal(doc.querySelector('#hist-detail .hd-glance').lastElementChild, card, 'the glance\'s last card');
+  assert.equal(card.hidden, false);
+  assert.equal(card.dataset.open, '0', 'a finished run starts closed');
+  assert.equal(stages(), 0);
+  assert.equal(card.querySelector('.rwf-link-head').getAttribute('href'), `#${detailHash}/details/workflow`);
+  openRunTab(ctx.window, doc.querySelector('#hist-detail .hd-tab[data-sec="workflow"]'));
+  await settle(ctx.window, 4);
+  const tab = secOf(doc, 'workflow').querySelector('.hd-graph .run-flow-wrap');
+  assert.ok(tab.classList.contains('gv-wrap-monitor'), 'the Workflow tab\'s graph is the monitor host');
+  assert.notEqual(well.querySelector('.run-flow'), tab.querySelector('.run-flow'), 'the card never takes its host');
+  input.click();
+  assert.ok(well.classList.contains('gv-wrap-static'), 'switched on: the card\'s own static host');
+  assert.equal(stages(), 1);
+  assert.ok(tab.classList.contains('gv-wrap-monitor'), 'the tab keeps its monitor graph');
+  assert.equal(tab.querySelectorAll('.gv-stage').length, 1);
+});
+
+test('saved workflow card: a run without a graph manifest has no card', async () => {
+  const ctx = await bootDetail();
+  await openDetail(ctx, '');
+  await settle(ctx.window, 6);
+  const { card, stages } = rwfSaved(ctx.window.document);
+  assert.equal(card.hidden, true, 'no graph manifest (a legacy run), no card');
+  assert.equal(stages(), 0);
+});
+
+test('saved workflow card: a merged run reads Workflow and Finished · all its steps, closed; switched on, the whole graph', async () => {
+  const url = 'https://github.com/o/r/pull/7';
+  const row = { ...ROW, pr: { state: 'MERGED', number: 7, url } };
+  const detail = { ...GLANCE_DETAIL, state: { ...GLANCE_DETAIL.state, stepper: END_MANIFEST,
+    steps: [gRow('n_plan', 1, 0, 1), gRow('n_impl', 1, 1, 2), gRow('n_end', 1, 2, 3)] } };
+  const ctx = await bootDetail({
+    rows: [row], detail,
+    // A copy per answer: the app writes into a History row's pr (patchHistoryPr).
+    arms: (u) => (u.endsWith('/api/history') ? ok({ pipelines: [{ ...row, pr: { ...row.pr } }], ghAvailable: true }) : null),
+  });
+  await openDetail(ctx, '');
+  await settle(ctx.window, 6);
+  const doc = ctx.window.document;
+  const { card, well, body, input, stages } = rwfSaved(doc);
+  assert.equal(card.querySelector('.rov-title').textContent, 'Workflow', 'an ended run\'s card');
+  assert.equal(card.querySelector('.rwf-status').textContent, 'Finished · all 2 steps done', 'its two steps, the End card aside');
+  assert.equal(card.dataset.open, '0', 'a merged run starts closed');
+  assert.equal(body.hidden, true);
+  assert.equal(stages(), 0);
+  assert.equal(input.checked, false);
+  assert.equal(input.getAttribute('aria-label'), 'Show the workflow');
+  input.click();
+  assert.equal(ctx.window.localStorage.getItem('worca-cc.run.showWorkflow'), '1');
+  assert.equal(card.dataset.open, '1');
+  assert.equal(card.dataset.view, 'whole');
+  assert.ok(well.classList.contains('gv-wrap-static'), 'the whole graph');
+  assert.equal(stages(), 1);
+  assert.ok(doc.querySelector('#hist-detail .hd-graph .run-flow-wrap').classList.contains('gv-wrap-monitor'), 'the Workflow tab stays monitor');
+});
+
+test('saved workflow card: a plain click on its link opens this saved run\'s Workflow tab', async () => {
+  const ctx = await bootDetail({ detail: GLANCE_DETAIL });
+  await openDetail(ctx, '');
+  await settle(ctx.window, 6);
+  const doc = ctx.window.document;
+  const { card, input } = rwfSaved(doc);
+  input.click();   // a finished run starts closed; the head's link shows once open
+  const link = card.querySelector('.rwf-link-head');
+  assert.equal(link.hidden, false);
+  // A plain Event: jsdom follows no href on it, so only the card's own handler can route.
+  const e = new ctx.window.Event('click', { bubbles: true, cancelable: true });
+  link.dispatchEvent(e);
+  assert.equal(e.defaultPrevented, true);
+  await settle(ctx.window, 4);
+  assert.equal(ctx.window.location.hash, `#${detailHash}/details/workflow`, 'the saved run\'s own address');
+  assert.ok(doc.querySelector('#hist-detail .hd-tab[data-sec="workflow"]').classList.contains('active'), 'the Workflow tab is open');
+  assert.equal(secOf(doc, 'workflow').hidden, false);
+});
+
+test('saved workflow card: a finished run counts only the steps that ran', async () => {
+  // Three steps; the run finished before Docs. A done state rates the unreached step skipped; a saved state read while the
+  // run still went (the head reads the History row, which says done) rates it pending.
+  const manifest = { ...G_MANIFEST, graph: { ...G_MANIFEST.graph, nodes: [...G_MANIFEST.graph.nodes,
+    { id: 'n_docs', kind: 'agent', key: 'docs', label: 'Docs', color: 'blue', x: 600, y: 0, ports: { inputs: [], outputs: [], await: true } }] } };
+  for (const status of ['done', 'running']) {
+    const detail = { ...GLANCE_DETAIL, state: { ...GLANCE_DETAIL.state, status, stepper: manifest, steps: [gRow('n_plan', 1, 0, 1), gRow('n_impl', 1, 1, 2)] } };
+    const ctx = await bootDetail({ detail });
+    await openDetail(ctx, '');
+    await settle(ctx.window, 6);
+    const { card } = rwfSaved(ctx.window.document);
+    assert.equal(card.querySelector('.rwf-status').textContent, 'Finished · 2 of 3 steps done', `a saved state that says ${status}`);
+  }
+});
+
+test('saved workflow card: it reads the run the head reads, a parked run in this tab over a row that says stopped', async () => {
+  const ctx = await bootDetail({ detail: { ...GLANCE_DETAIL, state: { ...GLANCE_DETAIL.state, status: 'stopped' } }, rows: [{ ...ROW, status: 'stopped' }] });
+  const frame = (msg) => ctx.wsBox.ws.dispatch('message', { data: JSON.stringify(msg) });
+  // A stop that reached only the row: the pipeline's run in this tab is still parked.
+  frame({ type: 'hello', runs: [{ runId: 'r-park', title: ROW.title, projectDir: PROJECT, status: 'paused', startedAt: '00:00:00', pipelineId: ROW.id }] });
+  await settle(ctx.window, 4);
+  await openDetail(ctx, '');
+  await settle(ctx.window, 6);
+  const { card } = rwfSaved(ctx.window.document);
+  assert.equal(card.querySelector('.rov-title').textContent, 'Live workflow', 'the head\'s run is parked, not ended');
+  assert.match(card.querySelector('.rwf-status').textContent, /^Paused/);
+  assert.equal(card.dataset.open, '0', 'a paused run starts closed');
 });
 
 // The saved run's bar controls (.rd-bar-end, moved into the header's title row on the full page: barIntoHeader) are the

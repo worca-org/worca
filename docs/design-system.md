@@ -778,7 +778,16 @@ hides with nothing to show (a failed run with no route: its Report is the header
 git run, Worktree (Expert: Released, Retained or Checked out, then its note or its path's copy button), each cell its
 label over its value and its one control at the right. Then the blocks the canvas does not draw, each in the card
 shell: a Shaper run's stop line and facts, its agents, the findings (titled "Findings"), the Perspective checklists and
-the skills (Advanced), and, while the run goes, the live workflow graphic, the card's last block. A run's Memory
+the skills (Advanced). The card's last block is the Live workflow card (`section.rov-card.rwf`, `paintWorkflowCard`):
+its head is one centred row that wraps, the title ("Live workflow", "Workflow" once the run ended) and its status on
+one baseline ("Implement is running · step 2 of 5", "Failed at Plan · step 2 of 5", "Finished · all 5 steps done"),
+then the head's link and the product's switch; under 760px of the run screen the title and the status stack beside the
+switch. The switch is one stored choice for every run; until it is used, the card is open while the run works, asks or
+failed, and closed while it is paused or finished, and a closed card is its head alone. Open, it shows the whole graph in
+the product's 300px graph well (fitted down to 0.3×, then scrolling sideways), or, under 760px of the run screen while
+the run goes, the running step alone in a 260px well with no border or fill, its dotted ground fading toward the edges,
+and "After … · next …" under it. One link per view: "Open the workflow ›" in the head of the whole view, "Whole
+pipeline ›" under the step view; both open the Workflow tab. A run's Memory
 changes are its Memory tab (`div.rov-card.rmem`, "Memory changes", one row per note per execution: the path, its state,
 the agent; a Row button that opens the note, or a plain row when it opens nothing; two columns from 872px of content),
 and nothing sits under the card. One card shell
@@ -789,7 +798,8 @@ numerals `--fs-display` (`--fs-stat` narrow), and every other canvas size snaps 
 strip (`dl.rd-kv.rov-strip`) has the same corner; its ground is `--panel` and each cell draws its own hairlines, a
 1px `--line` outline over the 1px gaps, so a part-filled last row shows the ground, not a grey block. A block the
 canvas does not draw (`.rov-extra`) keeps its heading and content and loses its own box, so no box is bordered inside
-a card (the button audit's `nested-border` rule counts `.rov-card` as a card). The product's
+a card but one: the Live workflow card's whole graph keeps its bordered well and its cards, as the Main artboard draws
+(the button audit's `nested-border` rule counts `.rov-card` as a card). The product's
 controls stay as they are: the 32px button, the split, the switch, the status dot, the Row button and the `--ink`
 focus ring. The old hooks (`.rd-sheet`, `.rd-kv`, `.rd-route`) keep their names; their run-page look is `.rov`-scoped,
 so the group and feature pages do not change.
