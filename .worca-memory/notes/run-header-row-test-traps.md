@@ -1,0 +1,37 @@
+---
+name: run-header-row-test-traps
+description: Testing the run page's header row, ⋯ menu and state line (run page restyle 09 on): jsdom value forms, fixture arms the plan's rows assume, equivalent chip-order
+paths: test/ui-running-detail.test.mjs, test/ui-functional-css.test.mjs, test/ui-attribution.test.mjs, test/ui-history-detail-tabs.test.mjs, ui/public/runs/run-chrome.css, ui/public/run-status-card.mjs
+updated: 2026-12-01T08:27:36.110Z
+author: Denislav Prinov
+---
+
+Found implementing run page restyle 09 (the header row, 2026-12-01). Each cost a cycle or contradicted the plan.
+
+**`winning()` in `test/ui-functional-css.test.mjs` reads jsdom's normalised value, not the source text.**
+- A corner written `0` (the source must say `0`, `ui-design-language:34`) reads back `0px`; `gap:0` reads `0px`.
+- `flex:none` reads `0 0 auto`. Assert the value and `winning(el, p).by` (which rule won), e.g. Stop's
+  `flex:none` by `.rd-stop,.hd-stop`, not by `.btn-danger`.
+- A shorthand holding `var()` (`border-left:1px solid var(--line)`, `.btn`'s `border:`) reads `''` under every
+  longhand: write single-value properties and read them by the name the rule writes.
+
+**The state line's `textContent` holds the facts and chips since run 09.** `stateLineParts` builds five children
+(dot, word, step, facts, chips). A check of the state words reads `line.dataset.text` (word + step + reason only);
+`title` is data-text plus the facts. A `textContent === data-text` row stays true only for a line painted with no
+facts (the unit rows in `ui-one-model`).
+
+**⋯ menu rows (`runMoreItems`).**
+- The tools are listed only while `runScreenNarrow(root)`; jsdom reads 0 (wide). Stub
+  `root.getBoundingClientRect = () => ({ width: 700, … })` on `#run-detail > .rd` / `#hist-detail .hd`.
+- Close a `toggleMenu` menu by clicking its anchor again. Removing `body > .wfv-menu` by hand leaves menu.mjs's
+  `current` set, so the next anchor click CLOSES instead of opening.
+- The live ⋯ lists Save as preset only once `GET /api/pipelines/<pid>/setup` answers a truthy `setup`. The
+  shared app's default body hides it, so a row expecting "Save as preset, Rerun, |, Away…" needs an arm
+  (`ctx.box.setup` in `ui-running-detail`'s `bootRunning`).
+- Selecting a tool item clicks the strip's icon; tool-panel.mjs's document listener then opens the kind. In a row,
+  count the click with a listener on the icon that calls `stopPropagation()`, so no panel opens.
+
+**Equivalent mutants, do not chase:** the person chip's `prepend` → `append` (both hosts). Live, `paintRdHeader` writes
+the person and then re-appends the kind chip on every paint. Saved, every path that repaints the person also repaints
+the glance after it (`hdSyncPr` ends with `paintHdGlance`), except Create PR's success
+(`paintHdHeaderMeta` after `patchHistoryPr`). Only a git run reaches that, and a git run has no kind chip.
