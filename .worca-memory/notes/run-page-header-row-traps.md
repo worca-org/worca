@@ -2,7 +2,7 @@
 name: run-page-header-row-traps
 description: Traps for any change to the run screens' header row (.rd-bar-end, the tool strip, ⋯ runMoreItems) or the state line (.run-state-line): sizing pins, the panel hi
 paths: ui/public/runs/runs.html, ui/public/runs/run-chrome.css, ui/public/run-status-card.mjs, ui/public/terminal/terminal-pane.css, ui/public/shape/shape-it.css, ui/public/run-width.mjs
-updated: 2026-12-01T07:26:18.479Z
+updated: 2026-12-01T08:52:40.488Z
 author: Denislav Prinov
 ---
 
@@ -70,3 +70,19 @@ had all of these wrong or missing.
   cell lists. `test/parity-visual.test.mjs:53` pins `tools/parity/visual-masks.json` row for row against
   `docs/parity-harness.md`'s table: change both together.
 - `node tools/test.mjs --related` picks 306 files for `app.js` and 811 for `parts.json`. List the pins by hand.
+
+**Proved in headless Chrome (implementation review, 2026-12-01)**
+- A `flex-shrink` ratio is NOT "this part gives way first". Shrink is weighted by shrink x basis, so facts
+  `0 1000 auto` beside step `0 100 auto` still takes ~10% of the cut from the step: at a 336px line, "Working · Implement ·
+  task 3 of 8 · worca · started 13:21" showed BOTH the step and the facts cut with "…" (step 155/156px, facts 125/136px).
+  A ratio of ~1e6 (`.run-state-facts{flex-shrink:1000000}`) leaves the step whole until the facts reach 0. Prove a
+  cut order by measuring each span's `scrollWidth > clientWidth`, never by reading the rule.
+- `.tool-icon.has-dot{position:relative}` (`terminal-pane.css:97`) paints a dotted icon ABOVE its later, unpositioned
+  neighbour, so in the joined strip that divider shows the dotted icon's `--line-2` right border, not the follower's
+  `--line` (pixel 227 vs 236). Joined siblings that may be positioned all need `position:relative`, so DOM order decides.
+- No padding or border sits on `.rd`/`.hd` in any host, so `runScreenNarrow` (border box) and `@container rd` (content
+  box) agree at every width, classic scrollbars included (`.run-screen-detail` scrolls, the root does not).
+- Probe recipe that worked: the assembled `style.css` (fonts rewritten to `file://`) + the real `#run-detail-tpl` /
+  `#hist-detail-tpl` from the assembled index.html, cloned into `.runs-pane > .run-shell > .run-screen-detail` and moved
+  like `barIntoHeader`; a ~40-line CDP driver (global WebSocket, `--remote-debugging-port=0`). The first mount measures
+  with fallback fonts: mount once and discard it.
