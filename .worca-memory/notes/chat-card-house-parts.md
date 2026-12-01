@@ -2,7 +2,7 @@
 name: chat-card-house-parts
 description: Read before planning or reviewing a Chat card that reuses house parts (failure words, schedule confirms, tips, chips, loop rows, the card cache handle, the docs
 paths: ui/public/ask-panel.mjs, ui/public/chat/*.mjs, ui/public/chat/*.css
-updated: 2026-12-01T03:50:41.488Z
+updated: 2026-12-01T05:19:04.639Z
 author: Denislav Prinov
 ---
 
@@ -18,6 +18,13 @@ author: Denislav Prinov
 - **A busy button kept focusable with `aria-disabled` still fires clicks.** The refused second press must return before
   it touches the first press's busy state (`idle()`). A "2 presses post 1 run" row must also assert the busy label after
   the second press.
+- **`toggleMenu` (`workflows/menu.mjs:145`) sets only `aria-expanded` on its anchor, never `aria-haspopup`.**
+  - A cleanup that finds an open menu by `[aria-haspopup="menu"][aria-expanded="true"]` misses any plain button used
+    as an anchor. In cycle 2 the compact card's `dispose` missed Shape first's You lead as menu this way.
+  - Give every anchor `aria-haspopup="menu"` (the house triggers do), or match on `aria-expanded` alone.
+- **A "this run is a shaping run" check needs four ids, not `wf_shape`.** A shaped start runs `wf_shape`,
+  `wf_shape_ux`, `wf_shape_req` or `wf_shape_ux_req` (`src/core/shape/run.mjs:143`), and the snapshot's
+  `stepper.template.id` is the one that ran. The browser has the sets in `ui/public/graph/composer.mjs:45, :47`.
 
 Checked at `b7b5be31d` (2026-12-01, compact proposal card plan v4). Three review cycles missed these. One reviewer even
 proposed hand-written error words that this module already covers.
