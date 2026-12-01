@@ -118,13 +118,13 @@ export function requirementKindsOf(stored, outline) {
 
 // ---- Shaper small runs B2: the Start step's Care pick, its facts and the Care table ----
 
-const fact = (key, label, words) => Object.freeze({ key, label, words: Object.freeze(words) });
+const fact = (key, label, words, criteriaLabel) => Object.freeze({ key, label, words: Object.freeze(words), ...(criteriaLabel ? { criteriaLabel } : {}) });
 /** What makes Worca pick Thorough: one hit of any word (whole word, any case). */
 export const CARE_TRIGGERS = Object.freeze([
   fact('accounts', 'sign-in or accounts', ['sign-in', 'sign in', 'signin', 'login', 'log in', 'logout', 'account', 'accounts', 'password', 'passwords', 'auth', 'authentication', 'oauth', 'sso']),
   fact('personalData', 'personal data', ['personal data', 'pii', 'gdpr', 'privacy', 'user data', 'email address', 'email addresses', 'phone number', 'phone numbers']),
   fact('payments', 'payments', ['payment', 'payments', 'billing', 'invoice', 'invoices', 'checkout', 'refund', 'refunds', 'subscription', 'subscriptions', 'credit card']),
-  fact('security', 'security or compliance requirements', ['security', 'compliance', 'soc 2', 'soc2', 'hipaa', 'iso 27001', 'encryption', 'encrypt', 'secret', 'secrets', 'vulnerability', 'audit log']),
+  fact('security', 'security or compliance requirements', ['security', 'compliance', 'soc 2', 'soc2', 'hipaa', 'iso 27001', 'encryption', 'encrypt', 'secret', 'secrets', 'vulnerability', 'audit log'], 'security or compliance rules'),
   fact('migration', 'a data migration', ['migration', 'migrations', 'migrate', 'backfill', 'schema change']),
 ]);
 /** The parts of a product a feature can touch; `screens` also means the feature has a screen. */
@@ -160,7 +160,8 @@ export function careFactsOf({ prompt, size } = {}) {
 }
 
 const andList = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
-const labelsOf = (list, keys) => list.filter((x) => keys.includes(x.key)).map((x) => x.label);
+// Slice 15: under the criteria gate a trigger with a `criteriaLabel` reads it ("security or compliance rules").
+const labelsOf = (list, keys, criteria = false) => list.filter((x) => keys.includes(x.key)).map((x) => (criteria && x.criteriaLabel) || x.label);
 
 /** Worca's Care pick and its reason: any trigger is Thorough; a small feature in at most one part with no screen is
  *  Lean (an unknown size never is); everything else is Balanced. */
@@ -172,7 +173,7 @@ export function worcaCarePick(facts, { criteria = false } = {}) {
   const req = Number.isInteger(f.requirements) ? f.requirements : null;
   const unknown = req === null ? ', and its size is not known' : '';
   if (touches.length) {
-    return { position: 'thorough', reason: `Worca picks Thorough: it touches ${andList(labelsOf(CARE_TRIGGERS, touches))}${unknown}` };
+    return { position: 'thorough', reason: `Worca picks Thorough: it touches ${andList(labelsOf(CARE_TRIGGERS, touches, criteria))}${unknown}` };
   }
   if (req !== null && req <= LEAN_MAX_REQUIREMENTS && subsystems.length <= 1 && !f.screens) {
     const part = subsystems.length ? ` in one part (${labelsOf(CARE_SUBSYSTEMS, subsystems)[0]})` : ', nothing sensitive';

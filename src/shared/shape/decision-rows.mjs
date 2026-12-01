@@ -37,7 +37,12 @@ export function careSentence(care, label = 'Effort') {
 }
 
 const NOT_NOW_RE = /^Chat: (.+) · not now$/;
-const notNowCard = (card) => { const m = NOT_NOW_RE.exec(notNowText(card)); return m ? `the ${m[1]}` : 'a card'; };
+// Slice 15: under the criteria gate the req-change card is named for what it acts on; the saved audit line is unchanged.
+const NOT_NOW_CRITERIA = Object.freeze({ 'req-change': 'Criterion change card' });
+const notNowCard = (card, criteria) => {
+  if (criteria && Object.hasOwn(NOT_NOW_CRITERIA, card)) return `the ${NOT_NOW_CRITERIA[card]}`;
+  const m = NOT_NOW_RE.exec(notNowText(card)); return m ? `the ${m[1]}` : 'a card';
+};
 /** The stored text minus a trailing " · decided by …" / " · settled by …" and its full stop. */
 const withoutWho = (text) => String(text || '').replace(/ · (?:decided|settled) by [^·]*$/, '').replace(/\.$/, '');
 /** The Verifier person's answer: the words between "Verifier: " and " · decided by", " · " read as ", ". Slice 11 (H7): a
@@ -78,7 +83,7 @@ export const DECISION_WORDS = Object.freeze({
   },
   prototype: (e) => (e.decision === 'confirm' ? 'The prototype was confirmed' : e.decision === 'skip' ? 'The prototype was skipped'
     : 'The prototype question was answered'),
-  'not-now': (e) => `Not now was chosen on ${notNowCard(e.facts?.card)}`,
+  'not-now': (e, c) => `Not now was chosen on ${notNowCard(e.facts?.card, c.criteria)}`,
   workflow: (e) => (e.decision === 'accept' ? 'The proposed workflow was accepted' : e.decision === 'decline' ? 'The proposed workflow was declined'
     : 'The workflow proposal was answered'),
   recovery: (e) => (e.decision === 'retry' ? 'The failed step was tried again' : e.decision === 'giveup' || e.decision === 'abort'

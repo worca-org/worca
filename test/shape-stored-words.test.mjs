@@ -105,6 +105,50 @@ test('stripPickCount leaves a reason with no count as it is, and reads anything 
   for (const v of [undefined, null, 3, {}]) assert.equal(stripPickCount(v), '', String(v));
 });
 
+// ── Slice 15 (R-qa-4): the Effort pick reason as it is drawn: no count, and the security trigger in the new words ──────
+/** The module, with the export checked by name first. */
+async function shown() {
+  const W = await load();
+  assert.equal(typeof W.pickReasonShown, 'function', 'stored-words.mjs exports pickReasonShown');
+  return W.pickReasonShown;
+}
+
+test('R-qa-4 pickReasonShown: the old security fragment reads "security or compliance rules", alone, in a list and every time', async () => {
+  const pickReasonShown = await shown();
+  for (const [old, want] of [
+    ['Worca picks Thorough: it touches security or compliance requirements',
+      'Worca picks Thorough: it touches security or compliance rules'],
+    ['Worca picks Thorough: it touches payments and security or compliance requirements',
+      'Worca picks Thorough: it touches payments and security or compliance rules'],
+    ['Worca picks Thorough: it touches security or compliance requirements and a data migration, and its size is not known',
+      'Worca picks Thorough: it touches security or compliance rules and a data migration, and its size is not known'],
+    ['security or compliance requirements; security or compliance requirements',
+      'security or compliance rules; security or compliance rules'],
+  ]) {
+    assert.equal(pickReasonShown(old), want, old);
+    assert.equal(pickReasonShown(old), want, `${old}: the same on a second call`);
+    assert.equal(pickReasonShown(want), want, `${want}: the new words stay as they are`);
+  }
+});
+
+test('pickReasonShown also cuts the count, as stripPickCount does', async () => {
+  const pickReasonShown = await shown();
+  for (const [reason, want] of [
+    ['Worca picks Balanced: it touches nothing sensitive, about 4 requirements', 'Worca picks Balanced: it touches nothing sensitive'],
+    ['Worca picks Lean: about 4 requirements in one part (the server), no screen', 'Worca picks Lean: in one part (the server), no screen'],
+    ['Worca picks Lean: about 1 criterion, nothing sensitive, no screen', 'Worca picks Lean: nothing sensitive, no screen'],
+  ]) assert.equal(pickReasonShown(reason), want, reason);
+});
+
+test('R-arch-7 pickReasonShown: a text with no old fragment and no count comes back unchanged; anything else reads ""', async () => {
+  const pickReasonShown = await shown();
+  for (const text of ['Worca picks Thorough: it touches payments', 'Worca picks Thorough: it touches security or compliance rules',
+    'the security requirements', 'compliance requirements', 'a requirement would have to change', '']) {
+    assert.equal(pickReasonShown(text), text, JSON.stringify(text));
+  }
+  for (const v of [undefined, null, 0, 3, true, {}, ['security or compliance requirements']]) assert.equal(pickReasonShown(v), '', String(v));
+});
+
 test('isRequirementsAgreed: true only for the exact old or new "agreed" line', async () => {
   const { isRequirementsAgreed, NEW_WORDS } = await load();
   assert.equal(isRequirementsAgreed('Requirements agreed'), true);

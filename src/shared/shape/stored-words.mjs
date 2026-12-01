@@ -52,6 +52,13 @@ export function stripPickCount(reason) {
   return typeof reason === 'string' ? reason.replace(PICK_COUNT_RE, '') : '';
 }
 
+const OLD_SECURITY_RE = /security or compliance requirements/g;
+/** Slice 15: the Effort pick reason as drawn under the criteria words: no count, and the old security label (saved
+ *  before slice 15, or by the resize path) in the new words. The saved text is never rewritten. */
+export function pickReasonShown(reason) {
+  return stripPickCount(reason).replace(OLD_SECURITY_RE, 'security or compliance rules');
+}
+
 /** True only for the exact "agreed" log line, in the old or the new words. */
 export function isRequirementsAgreed(text) {
   return text === 'Requirements agreed' || text === NEW_WORDS.agreed;

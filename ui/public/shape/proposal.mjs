@@ -24,7 +24,7 @@ import { SIZING_AGAIN, startWhySentence } from './start-why.mjs';
 import { NARROW_CARD_MAX, watchCardWidth } from './card-width.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
 import { careRunCount } from '../../../src/shared/shape/slices.mjs';
-import { stripPickCount } from '../../../src/shared/shape/stored-words.mjs';
+import { pickReasonShown } from '../../../src/shared/shape/stored-words.mjs';
 import { careWord, effortOn, criteriaOn } from './effort-word.mjs';
 import { criteriaWords } from '../../../src/shared/shape/stored-words.mjs';
 import { effortLineModel, renderEffortPicker, usd } from './effort-line.mjs';
@@ -365,7 +365,7 @@ export function renderCareStart(doc, pq, deps = {}) {
   const reason = start.pick && start.pick.reason ? start.pick.reason : '';
 
   const err = errLine(doc);
-  const shownReason = smallRuns ? stripPickCount(reason) : reason;
+  const shownReason = smallRuns ? pickReasonShown(reason) : reason;
   const onPick = (p) => { sel = p; if (view) view.pick = p; paint(); if (picker) picker.update(lineModel()); if (deps.onPick) deps.onPick(p); };
   // shaperSmallRuns: the Effort line's picker, Worca's reason in its tooltip. Flag off: today's three-way control and
   // its visible reason line, also for a feature started with the flag.

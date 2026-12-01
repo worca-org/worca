@@ -232,6 +232,27 @@ test('the closed sentence table: one plain sentence for every other decision', a
   assert.equal(lineOf(m, 'picks'), undefined, 'no row for the audit line itself');
 });
 
+// Slice 15 (R-qa-4): the same table's Not now rows under the criteria gate.
+test('R-qa-10 Not now under the criteria gate: the req-change card is the "Criterion change card"; off, and every other card, as today', async () => {
+  const cards = [['req-change', 'Requirement change card', 'Criterion change card'], ['ship', 'Ship card', 'Ship card'],
+    ['changes', 'Changes card', 'Changes card'], ['route', 'Route card', 'Route card']];
+  const history = [...cards.map(([card, saved]) => rec(`nn-${card}`, 'not-now', `Chat: ${saved} · not now`, { run: null, facts: { card } })),
+    rec('nn-unknown', 'not-now', 'Chat: something · not now', { run: null, facts: { card: 'other' } })];
+  const keys = history.map((e) => e.key);
+  for (const plain of [false, true]) {
+    const textsAt = async (criteria) => {
+      const m = await model(view({ history }), ctx({ plain, criteria }));
+      return keys.map((k) => [k, lineOf(m, k)?.text]);
+    };
+    const want = (column) => [...cards.map((c) => [`nn-${c[0]}`, `Not now was chosen on the ${c[column]}`]), ['nn-unknown', 'Not now was chosen on a card']];
+    assert.deepEqual(await textsAt(true), want(2), `criteria on, plain ${plain}`);
+    assert.deepEqual(await textsAt(false), want(1), `criteria off, plain ${plain}`);
+  }
+  const on = await model(view({ history }), ctx({ criteria: true }));
+  assert.equal(lineOf(on, 'nn-req-change').tip, 'Not now was chosen on the Criterion change card · by you · 10:00', 'the tooltip reads the same');
+  assert.equal(history[0].text, 'Chat: Requirement change card · not now', 'the saved line is not rewritten');
+});
+
 // J8 (D3, D4): a note row reads the card's own result word. The stored log line keeps its form, old or new words.
 const NOTE_ROWS = [
   ['Note 1 → Accepted · decided by you', 'Verifier note 1: accepted'],

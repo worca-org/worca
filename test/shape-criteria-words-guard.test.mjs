@@ -28,6 +28,9 @@ import { applyFlags, currentFlags } from '../ui/public/flags.mjs';
 import { applyLevel } from '../ui/public/ui-level.mjs';
 import { featureView } from '../src/core/shape/features.mjs';
 import { changesCard } from '../src/core/shape/changes.mjs';
+import { auditNotNow } from '../src/core/shape/feature-history.mjs';
+import { notNowText } from '../src/shared/shape/feature-log.mjs';
+import { worcaCarePick } from '../src/shared/shape/feature-record.mjs';
 import { renderCareStart } from '../ui/public/shape/proposal.mjs';
 import { renderPlanBody } from '../ui/public/shape/plan-body.mjs';
 import { renderPrototypeBody } from '../ui/public/shape/prototype-body.mjs';
@@ -116,9 +119,11 @@ function nonEmpty(list, what) {
 
 // ── fixtures ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 const careEst = (costUsd) => ({ costUsd, minutes: 10, perRun: costUsd });
+// A feature that touches security: the pick and its reason are the real ones a marked Start ask carries.
+const CARE_FACTS = () => ({ touches: ['payments', 'security'], requirements: 12, subsystems: [], screens: true, size: 'large' });
 const CARE_PQ = () => ({ id: 'care-1', kind: 'care', care: {
-  size: 'large', facts: { touches: ['payments'], requirements: 12, subsystems: [], screens: true, size: 'large' },
-  pick: { position: 'thorough', reason: 'Worca picks Thorough: it touches payments' },
+  size: 'large', facts: CARE_FACTS(),
+  pick: worcaCarePick(CARE_FACTS(), { criteria: true }),
   positions: { lean: { description: 'Lean does', estimate: careEst(18) }, balanced: { description: 'Balanced does', estimate: careEst(18) }, thorough: { description: 'Thorough does', estimate: careEst(24) } },
   estimateCap: null,
   history: { lean: { enough: false, features: 0, line: 'Lean: not enough history yet' }, balanced: { enough: false, features: 0, line: 'Balanced: not enough history yet' },
@@ -203,6 +208,12 @@ const RECEIPT_ASKS = () => [
   [SPLIT_PQ, [{ decision: 'approve' }, { decision: 'flat' }, { decision: 'stop' }, { decision: 'revise', feedback: 'x' }]],
   [PLAN_PQ, [{ decision: 'approve' }, { decision: 'stop' }]],
 ];
+
+// A pick reason saved before the criteria words, and the history entry the chat's "Not now" writer saves for the
+// req-change card (auditNotNow), as featureView reads it back.
+const OLD_SECURITY_REASON = 'Worca picks Thorough: it touches security or compliance requirements';
+const NOT_NOW_ENTRY = () => ({ key: 'e-guard-not-now', run: 1, at: new Date(NOW).toISOString(), kind: 'decision', by: 'you',
+  source: 'not-now', text: notNowText('req-change'), facts: { card: 'req-change' } });
 
 // ── the walk ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** Items 1 to 3 and 5 and 8 of the walk, for one wording. Returns the collected entries and the roots it drew. */
@@ -311,8 +322,8 @@ async function walkWorlds(plain, expert) {
   applyLevel(expert ? 'expert' : 'simple', doc());
   for (const state of WALKED) {
     const world = await withFlag(true, () => walkWorld(projectRoot, state));
-    const view = world.view;
-    assert.ok(view && view.ship && view.ship.smallRuns, `${state.name}: the world is a marked feature`);
+    assert.ok(world.view && world.view.ship && world.view.ship.smallRuns, `${state.name}: the world is a marked feature`);
+    const view = { ...world.view, history: [...(world.view.history || []), NOT_NOW_ENTRY()] };
     // The full chat card, with the slices' check folds (the run-status card's member rows).
     const checked = { ...view, slices: view.slices.map((s, i) => (i === 0 ? { ...s, requirements: { check: COVERAGE } } : s)) };
     const card = cardHost(doc(), checked.slices, world.snaps, { own: world.own, view: checked, plain });
@@ -338,6 +349,12 @@ async function walkWorlds(plain, expert) {
     const effort = newHost();
     effort.append(renderEffortLine(doc(), effortLineModel({ ...ov.effort, pick: ov.effort.pick || 'lean', chosen: ov.effort.chosen || 'lean' })));
     take(effort, `Overview Effort line (${state.name})`);
+    // The same line with a security pick reason saved in the old words.
+    const secured = { ...view, overview: { ...(view.overview || {}), reason: OLD_SECURITY_REASON } };
+    const so = overviewCardModel(secured, groupRow(world.group, { now: NOW }), { plain });
+    const securedLine = newHost();
+    securedLine.append(renderEffortLine(doc(), effortLineModel({ ...so.effort, pick: so.effort.pick || 'thorough', chosen: so.effort.chosen || 'thorough' })));
+    take(securedLine, `Overview Effort line, security (${state.name})`);
   }
   return out;
 }
@@ -348,6 +365,8 @@ async function walkShipAndPr() {
   const out = [];
   const fx = await seedFeature({ marked: true, flag: true });
   try {
+    // The chat's "Not now" on the req-change card, saved by the real writer before the view is read.
+    assert.equal(auditNotNow(fx.id, 'req-change', 'ann'), true, 'the fixture: the Not now line is saved');
     const view = await withFlag(true, () => featureView(fx.id));
     assert.equal(view.ship.ready, true, 'the fixture: ready to ship');
     assert.deepEqual(view.ship.smallRuns.met, { met: 16, total: 29 }, 'the fixture: 16 of 29 met');
@@ -457,6 +476,17 @@ test('R-qa-7 H8_ALLOWED is closed: two entries, each hit at least once by the at
   assert.ok(Object.isFrozen(H8_ALLOWED) && H8_ALLOWED.every((e) => Object.isFrozen(e) && e.source && e.why), 'frozen, each with its source and why');
   const { all } = await walk();
   for (const e of H8_ALLOWED) assert.ok(all.some((x) => allowedOf(x.text).includes(e)), `${e.id} is hit`);
+});
+
+test('R-qa-4 the walk draws the Effort security reason and the req-change Not now row', async () => {
+  const { all } = await walk();
+  const drew = (surface, part) => all.some((x) => x.surface === surface && x.text.includes(part));
+  assert.ok(drew('Start card', 'security or compliance'), 'the Start card draws the security reason');
+  for (const { name } of WALKED) {
+    assert.ok(drew(`Overview Effort line, security (${name})`, 'security or compliance'), `the Overview Effort line draws the security reason (${name})`);
+    assert.ok(drew(`Decisions tab (${name})`, 'Not now was chosen on the'), `the Decisions tab draws the Not now row (${name})`);
+  }
+  assert.ok(drew('Decisions tab (shipped feature)', 'Not now was chosen on the'), 'the Decisions tab draws the saved Not now row');
 });
 
 test('T1 the walked pull request body carries the Effort outcome "16 of 29 built criteria met"', async () => {

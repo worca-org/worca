@@ -181,6 +181,30 @@ test('B2 worcaCarePick: each of the 5 triggers picks Thorough, and the reason na
   assert.equal(pickOf('add sign-in with accounts and store personal data').reason, 'Worca picks Thorough: it touches sign-in or accounts and personal data');
 });
 
+test('R-arch-6 worcaCarePick: under the criteria gate the security trigger reads "security or compliance rules"; off, today\'s reason', () => {
+  const facts = { touches: ['security'], requirements: 8 };
+  assert.deepEqual(worcaCarePick(facts, { criteria: true }),
+    { position: 'thorough', reason: 'Worca picks Thorough: it touches security or compliance rules' });
+  const today = { position: 'thorough', reason: 'Worca picks Thorough: it touches security or compliance requirements' };
+  assert.deepEqual(worcaCarePick(facts, { criteria: false }), today);
+  assert.deepEqual(worcaCarePick(facts), today);
+  assert.equal(worcaCarePick({ touches: ['security'], requirements: null }, { criteria: true }).reason,
+    'Worca picks Thorough: it touches security or compliance rules, and its size is not known');
+  // From a prompt, among other triggers: the facts and the position are the same under both gates.
+  const real = careFactsOf({ prompt: 'take payments and meet SOC 2 compliance requirements', size: 'large' });
+  assert.deepEqual(real.touches, ['payments', 'security']);
+  assert.deepEqual(worcaCarePick(real, { criteria: true }),
+    { position: 'thorough', reason: 'Worca picks Thorough: it touches payments and security or compliance rules' });
+  assert.deepEqual(worcaCarePick(real),
+    { position: 'thorough', reason: 'Worca picks Thorough: it touches payments and security or compliance requirements' });
+  // The other triggers read the same under both gates, and the table keeps today's label for the flag-off path.
+  for (const key of ['accounts', 'personalData', 'payments', 'migration']) {
+    const one = { touches: [key], requirements: 8 };
+    assert.deepEqual(worcaCarePick(one, { criteria: true }), worcaCarePick(one), key);
+  }
+  assert.equal(CARE_TRIGGERS.find((t) => t.key === 'security').label, 'security or compliance requirements');
+});
+
 test('B2 worcaCarePick: small with one part and no screen is Lean; 0 parts says nothing sensitive', () => {
   const one = pickOf('add a health endpoint to the server');
   assert.deepEqual(one, { position: 'lean', reason: 'Worca picks Lean: about 3 requirements in one part (the server), no screen' });

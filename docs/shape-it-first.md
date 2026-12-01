@@ -621,6 +621,8 @@ The Shaper's items are story criteria; the Requirements feature's items are acce
 with the flag, while the flag is on, the step and its tab read "Story criteria", counts read "1 criterion" or
 "{n} criteria", and the first step's button reads "Start shaping". Code names, routes, ids and agent prompts keep
 `requirements`.
+In those features the Effort reason says "security or compliance rules", and a Not now on the change card reads
+"Not now was chosen on the Criterion change card" on the Decisions tab.
 
 **The words.** On screen, nothing says "small runs" except the Labs entry's title, Shaper small runs. The Labs
 description reads "a chain of runs that each own a few requirements", and the refusals name what is missing: a

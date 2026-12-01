@@ -527,6 +527,22 @@ test('effort row: run count and Worca\'s reason', () => {
   assert.equal(line.getAttribute('aria-label'), line.title, 'its name is its tooltip');
 });
 
+test('R-qa-9 effort: a marked feature shows a stored old security reason as "security or compliance rules" and keeps the stored text; unmarked, as stored', async () => {
+  const { overviewCardModel } = await load();
+  const stored = 'Worca picks Thorough: it touches security or compliance requirements';
+  const shown = 'Worca picks Thorough: it touches security or compliance rules';
+  const feature = featureOf({ runs: THREE_OF_FIVE, overview: { goal: 'G', branch: 'feat/p3', started: 'dev', reason: stored } });
+  assert.equal(overviewCardModel(feature, rowOf(THREE_OF_FIVE), { criteria: false }).effort.reason, stored, 'unmarked: byte-identical');
+  assert.equal(overviewCardModel(feature, rowOf(THREE_OF_FIVE), { criteria: true }).effort.reason, shown);
+  assert.equal(feature.overview.reason, stored, 'the view keeps the stored words');
+  // On the painted card: the live flag AND the mark.
+  const tipOf = (flags, f = feature) => labelRow(criteriaPage(flags, f), 'effort').querySelector('.effort-line').title;
+  const tip = (reason) => `Complex task: ${reason.replace('Worca picks Thorough: ', '')}. Worca suggested Thorough. You chose Balanced. No estimate: not enough history yet.`;
+  assert.equal(tipOf('shaperSmallRuns'), tip(shown), 'flag on, marked');
+  assert.equal(tipOf(''), tip(stored), 'flag off, marked');
+  assert.equal(tipOf('shaperSmallRuns', { ...feature, ship: { ready: false, mode: null } }), tip(stored), 'flag on, unmarked');
+});
+
 test('effort row: an origin run with no stored reason has no reason clause', () => {
   const p = page({ overview: { goal: 'G', branch: 'feat/p3', started: 'dev', reason: '' } });
   const line = labelRow(p.root, 'effort').querySelector('.effort-line');

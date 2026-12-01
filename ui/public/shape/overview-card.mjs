@@ -9,7 +9,7 @@ import { ledgerEntries, markOpen } from './feature-view.mjs';
 import { loadAnswerer } from '../answerer.mjs';
 import { isPlainLead } from '../../../src/shared/answerer.mjs';
 import { roleOfPerspective } from '../../../src/shared/shape/feature-record.mjs';
-import { stripPickCount } from '../../../src/shared/shape/stored-words.mjs';
+import { pickReasonShown } from '../../../src/shared/shape/stored-words.mjs';
 import { overviewRolesOf, renderOverviewRoles } from './overview-roles.mjs';
 import { statTiles } from '../stat-tiles.mjs';
 import { fmtUsd, fmtDur } from '../graph/run-decor.mjs';
@@ -99,7 +99,7 @@ export function overviewCardModel(feature, row, { plain = false, costUsd, now = 
   const marks = markOpen(feature) ? (feature.ship.smallRuns.confirmed || []).filter((e) => e && (e.state === 'waiting' || e.state === 'needs-reason')).length : 0;
   return {
     goal: typeof ov.goal === 'string' ? ov.goal : '',
-    effort: { chosen: care.position || null, pick: care.worcaPick || null, reason: typeof ov.reason !== 'string' ? '' : criteria ? stripPickCount(ov.reason) : ov.reason,   // slice 12: no count, as the Start card
+    effort: { chosen: care.position || null, pick: care.worcaPick || null, reason: typeof ov.reason !== 'string' ? '' : criteria ? pickReasonShown(ov.reason) : ov.reason,   // slice 12: no count, as the Start card
       runs: Array.isArray(feature.slices) && feature.slices.length ? feature.slices.length : null },
     roles: overviewRolesOf(feature, { asking: roleOfPerspective(lead), criteria }),   // slice 6 (R-ux-2): the lead's role asks
     route: routeRowsOf(feature, done, total, { plain, markCount: marks }),

@@ -843,6 +843,23 @@ test('H7 renderCareStart: a pick reason counting criteria shows the same Effort 
   }
 });
 
+test('R-qa-4 renderCareStart: flag on, a pick reason holding the old security words shows "security or compliance rules" in the Effort tooltip; flag off, as saved', () => {
+  for (const [prompt, want] of [['meet SOC 2 compliance requirements', 'security or compliance rules'],
+    ['take payments and meet SOC 2 compliance requirements', 'payments and security or compliance rules']]) {
+    const pq = realPQ(prompt, 'medium');   // picked without the gate: the old words, as saved before the new ones
+    const saved = pq.care.pick.reason;
+    assert.match(saved, /security or compliance requirements$/, 'fixture: a reason in the old words');
+    const on = careBody(pq, {}, FLAG);
+    assert.ok((tipText(on) || '').includes(`: it touches ${want}. Worca suggested Thorough`), tipText(on));
+    // No copy of the reason on the card keeps the old words: text, tooltip or screen-reader description.
+    const strings = [on.panel.textContent, ...[...on.panel.querySelectorAll('*')]
+      .flatMap((el) => ['title', 'aria-label', 'aria-description', 'data-tooltip'].map((a) => el.getAttribute(a) || ''))];
+    assert.deepEqual(strings.filter((s) => s.includes('security or compliance requirements')), []);
+    assert.equal(pq.care.pick.reason, saved, 'the recorded reason is not changed');
+    assert.equal(reasonText(careBody(pq)), saved, 'flag off: the reason as saved');
+  }
+});
+
 test('slice 9 renderCareStart: flag off, the Size row is today\'s and names no run', () => {
   for (const [position, requirements, size, want] of [
     ['thorough', 16, 'large', 'Large · about 16 requirements'],
