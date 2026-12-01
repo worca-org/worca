@@ -2,7 +2,7 @@
 name: proposal-card-press-races
 description: Read before changing or reviewing the compact run proposal card's press paths (startCard, Shape first, Decline, the sheet's Start) in ui/public/ask-panel.mjs; r
 paths: ui/public/ask-panel.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/chat/run-proposal-sheet.mjs
-updated: 2026-12-01T03:50:22.851Z
+updated: 2026-12-01T04:55:19.374Z
 author: Denislav Prinov
 ---
 
@@ -59,3 +59,17 @@ the input, click a textarea outside the card, read `document.activeElement`.
 - Run it from the worktree:
   `HOME=<s>/home USERPROFILE=<s>/home WORCA_HOME=<s>/wh TMPDIR=<s>/tmp node --test --test-reporter=spec <s>/probe.test.mjs`.
   It takes about 1 s for 5 probes.
+
+**The rules the cycle-1 fix settled on.** Keep them when you touch a press path.
+- **`st.cardBusy` is a Map from card id to a hold token.**
+  - `startCard`, and Decline too, take a token. A refusal releases only its own token.
+  - The hold otherwise ends in `buildCardNow`, when the card's state changes. It never ends in the card's `dispose`:
+    a chat switch prunes and rebuilds the element while the POST is still out.
+- **Each press keeps its own `{ accepted }` record.** Only the press whose start passed `onAccept` idles the card.
+- **Side effects go in `onAccept`, never before `startCard`.** The lead's `commit()` is the case in point.
+- **Every `await` in a press path is followed by the same re-check**: busy, the gate, `dead`. See `shapeFirstReady()`.
+- **A focus intent records `at: doc.activeElement`** and applies only while the focus is still there: on body, on a
+  removed node, or inside the old card or its sheet.
+  - Safari's click and jsdom's `click()` move no focus, so the focus at the press can be the composer.
+  - `loadThread` clears the intents on a chat switch.
+- **The D31 keeper runs in a `setTimeout(0)`**, after the focus change already under way.
