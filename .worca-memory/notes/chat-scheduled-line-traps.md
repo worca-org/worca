@@ -2,7 +2,7 @@
 name: chat-scheduled-line-traps
 description: Read before building or reviewing a schedule action or an answered one-line state outside the Schedules page (the chat card's Scheduled / Failed / Declined line
 paths: ui/public/schedule-sheet.mjs, ui/public/ask-panel.mjs, ui/public/chat/run-proposal-lines.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/schedules-view.mjs, tools/verify-chat-layout-cdp.mjs
-updated: 2026-12-01T07:39:01.341Z
+updated: 2026-12-01T07:51:41.171Z
 author: Denislav Prinov
 ---
 
@@ -43,6 +43,9 @@ scheduled`, `failureStreak` climbing). The fired ticket's stored request carries
 card holds `scheduleId`, never that ticket's id, and `startRunHandler` accepted only `block.runId === ticket.id`. Fixed
 in the web UI review fix (`ownSeries`). Such a run must leave the card on the series: no `started` flip, no link, no
 notice. Only a server row firing Run now TWICE (`test/ask-api-cards.test.mjs`) catches this; jsdom card rows stub the POST.
+The ownership test exists twice, before and after the awaits (`:2864`, re-check `:3608`). Its series arm survived every
+schedule and card file at both sites (review cycle 4). Pin it: hold the fired run's source-ref await (`sourceBranch`, as
+the double-Start row does), delete and re-schedule the card, then expect 409.
 
 ## Answered lines inside the chat panel
 
