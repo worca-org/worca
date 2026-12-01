@@ -2,7 +2,7 @@
 name: chat-scheduled-line-traps
 description: Read before building or reviewing a schedule action or an answered one-line state outside the Schedules page (the chat card's Scheduled / Failed / Declined line
 paths: ui/public/schedule-sheet.mjs, ui/public/ask-panel.mjs, ui/public/chat/run-proposal-lines.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/schedules-view.mjs, tools/verify-chat-layout-cdp.mjs
-updated: 2026-12-01T07:51:41.171Z
+updated: 2026-12-01T11:35:02.188Z
 author: Denislav Prinov
 ---
 
@@ -49,16 +49,17 @@ the double-Start row does), delete and re-schedule the card, then expect 409.
 
 ## Answered lines inside the chat panel
 
-**3. A typeless card that is not `proposed` and not a run card is rebuilt on every reconcile.**
-- `buildCardNow` returns the cached element only for typed cards, run cards (`isProgress`) and `state === 'proposed'`.
-- A `scheduled`, `failed` (no runId) or `dismissed` line is built again each time `renderTranscript` runs. Its
-  `cardsAway` check calls `buildCard`, and the row rebuilds. Any unrelated new row in the chat triggers it.
-- An error line written under the line is gone, and a focus put on Edit or on the Declined line (D22) falls to `<body>`.
-- Probe:
-  1. Push the scheduled block at seq 3, then `ask-done`.
-  2. Focus `[data-ask-card-edit]`.
-  3. Push an `ask-message` holding a new system row.
-  4. The element is replaced, and `activeElement` is BODY.
+**3. CLOSED at `1dfb59394` (slice 1 merged): answered lines are now cached.** At `b7b5be31d` a typeless card that was
+not `proposed` and not a run card was rebuilt on every reconcile, so its error line was lost and the focus fell to
+`<body>`.
+- Now `buildCardNow` caches it as `isLine` with view `line:${answeredLineKey(block)}` (`ask-panel.mjs:8340-8342`). Only a
+  change of `state` or of `answeredLineKey` (`sentence`, `scheduledFor`, `scheduleId`, `after`, `error`) rebuilds it, or
+  a chat switch that prunes `st.cardEls`.
+- The error text and the focus still live on the element itself, so those rebuilds still drop them. Only an action
+  still out in `st.lineBusy` reports to the new line.
+- Re-check with the old probe: push the scheduled block at seq 3, then `ask-done`; focus `[data-ask-card-edit]`; push an
+  `ask-message` holding a new system row. The element must stay, with the focus on Edit.
+- A new field that an answered line SHOWS must join `answeredLineKey`, or the cached line never repaints.
 
 **4. `tailSignature` reads a card's id, state, type, runId and error only.**
 - An `ask-card` frame that changes only `sentence` or `scheduledFor` repaints nothing. That is what `flipCard` sends
