@@ -2,7 +2,7 @@
 name: run-page-needs-row-wiring
 description: Traps wiring the run page's "row that needs you" (run-needs.mjs / paintRovNeed) into app.js, and facts about the old banners it replaces; read before planning,
 paths: ui/public/app.js, ui/public/run-overview.mjs, ui/public/run-needs.mjs, ui/public/run-head.mjs, test/ui-run-overview-page.test.mjs
-updated: 2026-11-30T23:25:14.033Z
+updated: 2026-12-01T01:33:36.683Z
 author: Denislav Prinov
 ---
 
@@ -47,6 +47,19 @@ plan, which had already passed planning.
   paint breaks "never replace a mid-request button" unless it skips on an unchanged signature.
 - `refreshRdPrStatus` DELETES the cache entry before it re-reads. Head paints meanwhile see no watch, so PR cases drop
   and the row rebuilds, wiping an open field.
+  - The watch is not the only casualty (review lane, 2026-12-01, probed). `f.base` falls back to the run's source
+    branch, so case 11's "conflicts with <base>" changes and the row rebuilds: a mid-request Fix conflicts became a
+    fresh enabled button, and a second click sent a second `POST /api/pr/resolve`. The page model (C13 `withPrWatch`)
+    loses the watch too.
+  - It then STICKS: when the re-read answers the same values, `renderPrHost`'s `dataset.sig` check skips
+    `feed._prRender`, so whatever the window's head paint computed stays until the next full head paint.
+  - Repro: saved page, PR base ≠ `ROW.sourceBranch` (the fixture's `checksArm` answers base `main`, ROW has
+    `feat/log-ux`), hold the checks read, send `pr-watch-changed`, then `pipelines-changed` (a full head paint),
+    then release.
+  - Any head rule that reads `f.prStatus` directly disagrees with a row that falls back to `screen._needWatch`.
+    `withBranchActs`' `base-terminal` rule (`canResolvePr(f.prStatus && f.prStatus.watch)`) put Fix in terminal in
+    the head while the row's `Fix conflicts ▾` still held it (probed 2026-12-01: saved, Expert, PR conflicting, a
+    base-check conflict, watch idle; same repro), and it stuck after the release. Feed both from one watch.
 - `runStepLabel(r).name` is `Running` on a paused run; `rdStateCopy`'s step is meaningful only for `model_confirm`
   (`modelConfirm.nodeId`).
 - `paintRunHead`'s `screen` is the GLANCE; `.hd-resume`, the pause stamps and `_headKept` are on the `.hd` / `.rd`.

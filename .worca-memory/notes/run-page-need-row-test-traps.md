@@ -2,7 +2,7 @@
 name: run-page-need-row-test-traps
 description: Traps when testing or changing the run page's "row that needs you" (.rov-need, run 07) in the jsdom app tests; read before runs 08-13 touch its rows, fixtures o
 paths: test/ui-run-overview-page.test.mjs, ui/public/app.js, ui/public/run-needs.mjs, ui/public/run-overview.mjs
-updated: 2026-12-01T00:48:58.486Z
+updated: 2026-12-01T01:33:36.683Z
 author: Denislav Prinov
 ---
 
@@ -44,6 +44,18 @@ Found implementing run page restyle 07 (2026-12-01). Each cost a cycle.
   `pipelines-changed` frame and assert again.
 - Escape exemptions are dead in jsdom unless `#runs-shell` has `data-layout="slide"` (both arms only route in the
   slide layout). Set it in a `try`/`finally`.
+
+**Rows the plan's case list never asks for (review of run 07, cycle 1: 59-mutant sweep, a blocking finding)**
+- The plan's page cases check that an action is SHOWN, not what its click does. These one-token mutants stayed green
+  on all 24 changed files: `case 'open-logs'` doing nothing, the saved Continue past team cap (its `total` flag; the
+  whole saved handler had no test at the checkpoint either), `needStopBy(...)` → `''` live and saved ("Stopped by
+  <person>." is never asserted), `g = f.run || r` → `r` (S15: needs a run seen through hello alone), the saved status
+  without `hdShownStatus`, and the saved Answer/ask from the tab's live run.
+- For every row action a later run adds, write a click row that asserts its effect (hash, POST body, focus). For every
+  fallback in `rovNeedFacts`, use an input where the fallback differs.
+- Equivalent, do not chase: `paintRdActions`' default model (the bar skips HEAD_ACTIONS), `pendingQuestion: null` in
+  `needPause` (case 1 outranks the paused line), `needPr`'s workspace check (`headFactsOf` gives a workspace no
+  `f.pr`), `withPrWatch`'s `run.watch` (no History row or live run carries it).
 
 **Mutation sweeps over this code**
 - Removing the `RUN_CHATS.has(pid)` cache is not a red test, it is an endless loop (each lookup's repaint asks again,
