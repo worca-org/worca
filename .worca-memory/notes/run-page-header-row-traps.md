@@ -2,7 +2,7 @@
 name: run-page-header-row-traps
 description: Traps for any change to the run screens' header row (.rd-bar-end, the tool strip, ⋯ runMoreItems) or the state line (.run-state-line): sizing pins, the panel hi
 paths: ui/public/runs/runs.html, ui/public/runs/run-chrome.css, ui/public/run-status-card.mjs, ui/public/terminal/terminal-pane.css, ui/public/shape/shape-it.css, ui/public/run-width.mjs
-updated: 2026-12-01T06:57:09.216Z
+updated: 2026-12-01T07:26:18.479Z
 author: Denislav Prinov
 ---
 
@@ -48,6 +48,22 @@ had all of these wrong or missing.
 - `test/ui-run-overview-page.test.mjs` ~:884-893 counts the line's `title` writes to count head paints. Keep writing
   `title` on every paint.
 - `.run-state-step` uses `white-space:pre` to keep its leading " · ". A new sibling span needs it too.
+
+**Found in refine cycle 2 (same checkpoint), each missed by cycle 1**
+- jsdom does not split a shorthand that holds `var()` into longhands: `border-left:1px solid var(--line)` reads `''`
+  under every name, `background:var(--panel)` reads `''` as `background-color`. A `winning(el, prop)` row
+  (`ui-functional-css`) must read the name the rule writes; write single-value properties, one corner each, `0` not
+  `0px` (`ui-design-language` `TOKEN`). jsdom DOES match `:has()`: pin such a rule with `winning()`, not its text.
+- app.js does not import `runScreenNarrow` (only `run-line.mjs` does).
+- Saved paint order: `paintHdHeaderMeta` (the person chip, `.hd-row2` today) runs BEFORE the line's first paint
+  (`setupHdActions` → `paintHdBanners`), `paintHdGlance` (kind chip) after; some paths repaint the meta alone. Two
+  painters sharing one chip host need `prepend` for the first chip.
+- `whenLabel` already holds the clock ("Nov 22, 17:49"); `splitDateStamp`'s `clock` is always `''`.
+- On the Runs page the run screen sits beside the sidebar (224px) and the list (340px) from an 880px shell: a 1280px
+  window is a ~716px `rd` container, under any 760px container rule.
+- `docs/design-system.md`: `shape-docs` reads `### Card head` up to the next heading; a new heading inside it cuts the
+  pinned feature-page sentences. The ⋯ paragraph (Patterns, ~:1129) and `docs/runs.md:67` (Details strip) name the
+  bar's and strip's contents too.
 
 **The strip and the masks**
 - `test/ui-run-page-head.test.mjs` ~:81 and `test/ui-run-overview-page.test.mjs` (~:515, ~:537, ~:928) pin the strip's
