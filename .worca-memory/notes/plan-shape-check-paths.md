@@ -1,7 +1,7 @@
 ---
 name: plan-shape-check-paths
 description: How the plan shape check reads repo paths (ranges, globs, the 200-key cap); read before writing or revising a plan's Decisions table or path citations
-updated: 2026-11-30T23:24:58.047Z
+updated: 2026-12-01T00:40:54.661Z
 author: Denislav Prinov
 ---
 
@@ -19,6 +19,9 @@ v3, 2026-12-01, a whole plan-review cycle):
 - `path:N` is found only when the file has at least N lines (files over 2 MB, e.g. `ui/public/app.js`, skip the check).
 - "(new)" applies to EVERY path on its line.
 - A `|` inside a code span in a table row splits the cell; write "a, b or c" instead.
+- `placeholders` reads code spans line by line: a backticked row name that wraps onto the next line leaves its
+  `<img src=x onerror=…>` sample "outside code" and fails ("Placeholder … left in the plan"; v6 refine, 2026-12-01).
+  Keep any `<…>` in a span that opens and closes on one line.
 
 Run the real check before handing a plan on (`perspectives` from the prompt, `size: 'large'` for a large slice):
 
