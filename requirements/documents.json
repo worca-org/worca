@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "documents": [
+    {
+      "id": "URS",
+      "title": "User and stakeholder requirements",
+      "level": "UR",
+      "groups": []
+    },
+    {
+      "id": "SRS",
+      "title": "Software requirements",
+      "level": "SR",
+      "groups": []
+    }
+  ]
+}

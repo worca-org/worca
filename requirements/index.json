@@ -78,7 +78,7 @@
       "level": "UR",
       "parent": null,
       "status": "draft",
-      "priority": "wont",
+      "priority": null,
       "verify": null,
       "owner": null,
       "tags": [],
@@ -216,7 +216,7 @@
       "level": "UR",
       "parent": null,
       "status": "draft",
-      "priority": "must",
+      "priority": null,
       "verify": null,
       "owner": null,
       "tags": [],
@@ -1168,11 +1168,5 @@
       "path": "requirements/srs/SR-030.md"
     }
   ],
-  "problems": [
-    {
-      "path": "requirements/documents.json",
-      "code": "STRUCTURE_MISSING",
-      "message": "documents.json is missing"
-    }
-  ]
+  "problems": []
 }
