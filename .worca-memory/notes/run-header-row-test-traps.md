@@ -2,7 +2,7 @@
 name: run-header-row-test-traps
 description: Testing the run page's header row, ⋯ menu and state line (run page restyle 09 on): jsdom value forms, fixture arms the plan's rows assume, equivalent chip-order
 paths: test/ui-running-detail.test.mjs, test/ui-functional-css.test.mjs, test/ui-attribution.test.mjs, test/ui-history-detail-tabs.test.mjs, ui/public/runs/run-chrome.css, ui/public/run-status-card.mjs
-updated: 2026-12-01T08:52:40.488Z
+updated: 2026-12-01T10:13:32.431Z
 author: Denislav Prinov
 ---
 
@@ -45,3 +45,12 @@ touches them; plans' Tests lists name only the live twin and the behaviour rows:
   stayed green. Add a `winning()` row for each declaration the plan gives a reason for.
 - **A cut order cannot be pinned by `flex-shrink` values.** `winning()` reads the declared value, not which span loses
   first. See the Chrome-measured trap in [[run-page-header-row-traps]].
+
+**Fixtures that silently show another run (implementing run 10, 2026-12-01).** Each passed its boot, then asserted on
+the wrong state with no error:
+- `ui-running-detail` mints `P1`, `R1`, `P2` per test (`mintIds()` → `app.uid`, `:37`). A module-level row
+  `const X = { ...HISTORY_ROW, id: P1, … }` keeps the id of module load, so the History row matches no run: a
+  not-merged-back row painted "Ready to ship · not in the base branch yet" with a pending PR slot. Build such rows in a
+  function called inside the test, and assert the state line's `data-text` first.
+- A saved run that failed has status `'error'`, not `'failed'` (`run-model.mjs:148` maps `error` → `failed`).
+  `saved({ status: 'failed' })` in `ui-run-overview-page` reads "Stopped" and shows no Report.
