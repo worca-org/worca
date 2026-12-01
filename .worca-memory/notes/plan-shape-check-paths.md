@@ -1,7 +1,7 @@
 ---
 name: plan-shape-check-paths
 description: How the plan shape check reads repo paths (ranges, globs, the 200-key cap); read before writing or revising a plan's Decisions table or path citations
-updated: 2026-12-01T11:23:09.099Z
+updated: 2026-12-01T12:01:00.361Z
 author: Denislav Prinov
 ---
 
@@ -33,5 +33,8 @@ Run the real check before handing a plan on (`perspectives` from the prompt, `si
 const { checkShape } = await import(`${repo}/src/shared/shape/shape.mjs`);
 const { checkPaths } = await import(`${repo}/src/core/shape/grounding.mjs`);
 const grounding = await checkPaths(md, repo);
-checkShape(md, { perspectives: ['product', 'architect', 'qa', 'ux', 'fit'], size: 'large', grounding }).items;
+checkShape(md, { perspectives: ['product', 'architect', 'qa', 'ux', 'fit'], size: 'large', grounding }).items
+  .filter((i) => !i.pass);   // each item is { id, label, pass, detail }: there is no `ok`, so `!i.ok` lists every item
 ```
+A path inside a longer code span (`` `node tools/test.mjs test/x.test.mjs` ``) is not read as a path, so a Run line with
+a new file passes without "(new)"; a span holding the bare path does not.
