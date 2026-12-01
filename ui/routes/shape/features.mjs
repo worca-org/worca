@@ -188,7 +188,7 @@ app.put('/api/shape/features/:id/acceptance', (req, res) => {
     // Feature D1 (D9): on a marked feature a run-owned id is never marked by hand, and a confirmed one only as met.
     const refused = view.ship.smallRuns && Array.isArray(raw) ? smallRunsMarkRefusal(view, raw) : null;
     if (refused) return res.status(refused.status).json(refused.body);
-    const r = normalizeAcceptance(raw, agreed);
+    const r = normalizeAcceptance(raw, agreed, { criteria: !!view.ship.smallRuns && shaperSmallRunsOn() });
     if (!r.ok) return res.status(400).json({ error: r.error, code: 'ACCEPTANCE_INVALID' });
     const kept = new Map((view.ship.acceptance?.entries || []).map((e) => [e.id, e]));
     const sent = new Map(r.entries.map((e) => [e.id, view.ship.smallRuns ? confirmedMark(view, e.id, kept.get(e.id), req) : e]));
@@ -214,7 +214,7 @@ function smallRunsMarkRefusal(view, raw) {
     const rid = String(e?.id ?? '');
     const k = kindOf(view, rid);
     if (k && k.kind === 'owned') return runOwned(rid, k);
-    if (k && e.mark !== 'met') return { status: 400, body: { code: 'ACCEPTANCE_INVALID', error: `${rid}: a requirement a person confirms is marked met` } };
+    if (k && e.mark !== 'met') return { status: 400, body: { code: 'ACCEPTANCE_INVALID', error: `${rid}: a ${view.ship.smallRuns && shaperSmallRunsOn() ? 'criterion' : 'requirement'} a person confirms is marked met` } };
   }
   return null;
 }
@@ -250,7 +250,7 @@ app.post('/api/shape/features/:id/confirm', (req, res) => {
     if (featureShipping(id)) return res.status(409).json({ error: 'this feature is already shipping' });
     const rid = String((req.body || {}).id ?? '');
     const k = kindOf(view, rid);
-    if (!k) return res.status(400).json({ code: 'ACCEPTANCE_INVALID', error: `${rid} is not an agreed requirement` });
+    if (!k) return res.status(400).json({ code: 'ACCEPTANCE_INVALID', error: `${rid} is not an agreed ${view.ship.smallRuns && shaperSmallRunsOn() ? 'criterion' : 'requirement'}` });
     if (k.kind === 'owned') { const o = runOwned(rid, k); return res.status(o.status).json(o.body); }
     const want = confirmBody(rid, req.body || {});
     if (want.status) return res.status(want.status).json(want.body);

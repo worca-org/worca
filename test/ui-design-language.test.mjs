@@ -693,12 +693,17 @@ test('Runs list: selected and Needs-you rows take the sidebar nav item\'s corner
   }
 });
 
-test('Runs list: the selected row takes --row-selected, a translucent ink step that shows on the panel and on the Needs-you tint', () => {
+test('Runs list: the selected row takes --row-list-selected, a translucent ink step that shows on the panel and on the Needs-you tint', () => {
   const root = ALL.find((r) => r.sel === ':root').body;
+  // The theme contract (ui-theme-tokens) wants literal arms in light-dark(), so --ink's own two colours at an alpha.
+  const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(',');
+  const [, light, dark] = root.match(/--ink:light-dark\((#[0-9A-F]{6}),(#[0-9A-F]{6})\)/i);
+  assert.ok(root.includes(`--row-list-selected:light-dark(rgba(${rgb(light)},.08),rgba(${rgb(dark)},.14));`), 'no new hue: translucent --ink, 8% light, 14% dark');
+  assert.match(root, /--row-group:color-mix\(in srgb,var\(--ink\) 8%,transparent\);/, 'the selected block: ink 8% in both modes');
   assert.match(root, /--row-selected:color-mix\(in srgb,var\(--ink\) \d+%,transparent\);/, 'no new hue: a translucent --ink mix');
   assert.match(root, /--row-open:color-mix\(in srgb,var\(--row-selected\) 50%,transparent\);/, 'the open-group fill stays a step lighter');
   const selected = ALL.filter((r) => splitTop(r.sel).includes('.runs-item:has(> a.runs-row.selected)')).map((r) => r.body).join(';');
-  assert.match(selected, /background:var\(--row-selected\)/);
+  assert.match(selected, /background:var\(--row-list-selected\)/);
   assert.doesNotMatch(selected, /var\(--field\)/);
 });
 
@@ -748,6 +753,49 @@ test('#955 Runs list: rows inside a group are one 26px line (40px on touch); a g
   // Top-level rows unchanged.
   assert.match(bodyOf('.runs-row-title'), /font-weight:500/);
   assert.match(bodyOf('.runs-pick'), /height:36px/);
+});
+
+test('Runs list: a member\'s PR icon never shrinks and its right column gives way before the title', () => {
+  const bodyOf = (sel) => ALL.filter((r) => splitTop(r.sel).includes(sel)).map((r) => r.body).join(';');
+  assert.match(bodyOf('.runs-pr > .ic'), /flex:none/);
+  const right = bodyOf('.runs-members .runs-row-right');
+  assert.match(right, /flex:0 100 auto/, 'after the status (1000), before the title (1)');
+  assert.match(right, /overflow:hidden/);
+  // The floor is the icon's box: the size prChip draws it at.
+  const size = readFileSync(join(ROOT, 'ui/public/runs-list.mjs'), 'utf8').match(/icon\(doc, pr\.icon, (\d+)\)/)[1];
+  assert.match(right, new RegExp(`min-width:${size}px`));
+  assert.match(bodyOf('.runs-members .runs-row-right:empty'), /min-width:0/, 'a member with no chip reserves no room');
+  assert.match(bodyOf('.runs-members .runs-row-sub'), /flex:0 1000 auto/, 'the status still goes first');
+});
+
+test('Runs list: a member list with no ⌄ keeps one action column (40px on touch), its rows end 8px before it', () => {
+  const nf = ':not(:has(> .runs-item > .runs-row-tail > .runs-expand))';
+  const group = `.runs-members${nf} > .runs-item`;
+  const chat = `.runs-members-chat${nf} > .runs-item`;
+  const rules = (sel) => ALL.filter((r) => splitTop(r.sel).includes(sel));
+  const bodyOf = (sel) => rules(sel).map((r) => r.body).join(';');
+  for (const [sel, mark] of [[group, 28], [chat, 44]]) {
+    const widths = rules(sel).map((r) => r.body.match(/grid-template-columns:(\d+)px minmax\(0,1fr\) (\d+)px/).slice(1).join('/'));
+    assert.deepEqual(widths, [`${mark}/28`, `${mark}/40`], `${sel}: fine pointer, then touch`);
+  }
+  // 40px is the ⋯'s own width on a coarse pointer (buttons-component.css), so it never covers the PR icon.
+  const buttons = readFileSync(join(ROOT, 'ui/public/design-system/buttons-component.css'), 'utf8');
+  assert.match(buttons, /@media \(pointer:coarse\)\{[^@]*\.btn-icon\{min-width:40px;\}/);
+  const css = readFileSync(join(ROOT, 'ui/public/runs/running-redesign.css'), 'utf8');
+  assert.match(css, /@media \(pointer: coarse\)\{\s*\.runs-members:not[^{]+\{grid-template-columns:28px minmax\(0,1fr\) 40px;\}/);
+  assert.match(bodyOf(`${group} > a.runs-row`), /padding-right:8px/);
+  assert.match(bodyOf(`${group} > a.runs-row > .runs-row-prog`), /right:8px/, 'the live line ends where the row does');
+  // The chat twin has the same specificity as the group rule, so it must come after it.
+  const at = (sel) => ALL.findIndex((r) => splitTop(r.sel).includes(sel));
+  assert.ok(at(chat) > at(group), 'the chat column wins over the group one');
+  // Scope: every row of a list where nothing folds (a check row too); no row of a list where one does.
+  const more = '<span class="runs-row-tail"><button class="runs-more"></button></span>';
+  const fold = '<span class="runs-row-tail"><button class="runs-expand"></button><button class="runs-more"></button></span>';
+  const { document } = new JSDOM(`<div class="runs-item" id="top">${more}</div>
+    <div class="runs-members"><div class="runs-item" id="a">${more}</div><div class="runs-item is-check" id="check"></div></div>
+    <div class="runs-members"><div class="runs-item" id="plain">${more}</div><div class="runs-item" id="folds">${fold}
+      <div class="runs-members runs-members-chat"><div class="runs-item" id="nested">${more}</div></div></div></div>`).window;
+  assert.deepEqual([...document.querySelectorAll(group)].map((n) => n.id), ['a', 'check', 'nested']);
 });
 
 test('a script-focused control shows no ring for a pointer user; fields keep their focus border', () => {
@@ -1317,3 +1365,325 @@ test('s16: the six "waiting for you" and "failed" row word selectors use --amber
   assert.deepEqual(got, want);
 });
 
+// ---- The Effort line (R-ux-1): its guide entry; the four ink tokens only, 4px bars, 2px gaps, still ----
+const EFFORT_MODULE = 'ui/public/shape/effort-line.mjs';
+const EFFORT_HEADING = '### Effort line (checked)';
+const EFFORT_OWN = ['effort-line', 'effort-end', 'effort-body', 'effort-upper', 'effort-arrow', 'effort-label', 'effort-track',
+  'effort-stretch', 'effort-stop-dot', 'effort-lower', 'effort-word'];
+
+test('gallery: effort-line.mjs has its guide entry', async () => {
+  const missing = [];
+  const guide = readFileSync(GUIDE, 'utf8');
+  const at = guide.indexOf(`\n${EFFORT_HEADING}\n`);
+  const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
+  if (at < 0) missing.push(`guide: the section "${EFFORT_HEADING}"`);
+  else if (at < guide.indexOf('\n### Open stop list (checked)\n')) missing.push('guide: the section comes after "Open stop list (checked)"');
+  for (const file of [EFFORT_MODULE, 'test/ui-shape-effort-line.test.mjs', 'ui/public/shape/proposal.mjs']) {
+    if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
+  }
+  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
+  for (const [what, re] of [['the fill', /\bfill/i], ['the arrows', /\barrow/i], ['--ink', /--ink(?![-\w])/], ['--ink-2', /--ink-2(?![-\w])/],
+    ['--line-2', /--line-2(?![-\w])/], ['role=img', /role="?img|\brole\b[^.\n]*\bimg\b/], ['the radiogroup', /radiogroup/],
+    ['the busy state', /\bbusy\b/i], ['the 360px rule', /360/]]) {
+    if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
+  }
+  // The classes the real painters emit: the read-only line and the picker.
+  const emitted = new Set();
+  try {
+    const { effortLineModel, renderEffortLine, renderEffortPicker } = await import(`../${EFFORT_MODULE}`);
+    const doc = new JSDOM('<!doctype html><body></body>').window.document;
+    const model = effortLineModel({ chosen: 'balanced', pick: 'thorough', runs: 3 });
+    for (const root of [renderEffortLine(doc, model), renderEffortPicker(doc, model, { labelledBy: 'k', onPick: () => {} }).el]) {
+      for (const el of [root, ...root.querySelectorAll('*')]) {
+        for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c && !/^is-[\w-]+$/.test(c)) emitted.add(c);
+      }
+    }
+  } catch (e) { missing.push(`module: ${EFFORT_MODULE} does not paint (${e.message.split('\n')[0]})`); }
+  for (const c of EFFORT_OWN) if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
+  for (const c of emitted) {
+    if (!new RegExp(`^\\|[^|\\n]*\\|\\s*\`\\.${c}\`\\s*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
+    if (!ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('.effort-* rules: tokens --ink, --ink-2, --line-2, --panel only, 4px bars, 2px gaps, no motion or shadow', () => {
+  const own = ALL.filter((r) => /\.effort-/.test(r.sel));
+  assert.ok(own.length > 0, 'the .effort-* rules exist');
+  const paint = own.flatMap((r) => decls(r.body, 'color|background(?:-color|-image)?|border(?:-(?:top|bottom|left|right))?(?:-color)?|outline(?:-color)?|fill|stroke')
+    .map(([p, v]) => ({ r, p, v })));
+  const other = paint.flatMap(({ r, p, v }) => [...v.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1])
+    .filter((t) => !['--ink', '--ink-2', '--line-2', '--panel'].includes(t)).map((t) => where(r, `${p}:${t}`)));
+  assert.deepEqual(other, [], 'no other colour token, so no state colour');
+  assert.deepEqual(paint.filter(({ v }) => /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(|(?<![-\w])(?:white|black)(?![-\w])/i.test(v))
+    .map(({ r, p, v }) => where(r, `${p}:${v}`)), [], 'no raw colour');
+  const motion = own.flatMap((r) => decls(r.body, 'animation[\\w-]*|transition[\\w-]*|box-shadow|text-shadow|filter').map(([p, v]) => where(r, `${p}:${v}`)));
+  assert.deepEqual(motion, [], 'a still line');
+  assert.deepEqual(own.filter((r) => /data-theme|prefers-color-scheme/.test(`${r.sel} ${r.media}`)).map((r) => where(r, 'theme rule')), [], 'the tokens switch the theme');
+  assert.deepEqual(own.flatMap((r) => decls(r.body, 'font|font-size')
+    .filter(([, v]) => !/var\(--fs-meta\)|^inherit$/.test(v)).map(([p, v]) => where(r, `${p}:${v}`))), [], 'the only type size is --fs-meta');
+  // Per selector part, outside any media block.
+  const of = (test) => own.filter((r) => !r.media && splitTop(r.sel).some((s) => test(s.trim())));
+  const val = (test, prop) => of(test).flatMap((r) => decls(r.body, prop).map(([, v]) => v));
+  const bar = (s) => /\.effort-stretch(?![-\w])[^ ]*::before$/.test(s) && !s.includes('.is-filled');
+  assert.ok(val(bar, 'height').includes('4px'), 'the bars are 4px');
+  assert.ok(val(bar, 'background(?:-color)?').includes('var(--line-2)'), 'the track is --line-2');
+  assert.ok(val((s) => s.includes('.is-filled') && s.endsWith('::before'), 'background(?:-color)?').includes('var(--ink)'), 'the fill is --ink');
+  assert.ok(val((s) => /\.effort-track(?![-\w])/.test(s), 'gap|column-gap|grid-column-gap').includes('2px'), 'the stretches stand 2px apart');
+  assert.ok(val((s) => /\.effort-stretch(?:\[[^\]]*\])?$/.test(s), 'height').includes('28px'), 'a 28px hit box');
+  assert.ok(val((s) => /\.effort-stop-dot$/.test(s), 'background(?:-color)?').includes('var(--panel)'), 'the stop dot\'s centre is --panel');
+  assert.ok(val((s) => /\.effort-stretch(?![-\w]).*:focus-visible$/.test(s), 'outline').includes('2px solid var(--ink)'), 'the app\'s focus ring');
+  const disabled = of((s) => s.includes('[aria-disabled'));
+  assert.ok(disabled.flatMap((r) => decls(r.body, 'cursor')).some(([, v]) => v === 'default'), 'a busy radio takes cursor:default');
+  assert.deepEqual(disabled.flatMap((r) => decls(r.body, 'color|background[\\w-]*|border[\\w-]*|opacity').map(([p, v]) => where(r, `${p}:${v}`))), [],
+    'busy changes no colour');
+});
+
+// ---- Stat tiles (R-arch-3): the shared builder's guide entry, and the feature card's narrow layout ------------------
+const TILES_MODULE = 'ui/public/stat-tiles.mjs';
+const TILES_HEADING = '### Stat tiles (checked)';
+const TILES_OWN = ['rd-stats', 'rd-stat-link', 'run-time', 'fc-tile'];
+// The run page's ticking hooks: a guide row each, no tile rule of their own.
+const TILES_HOOKS = ['run-time'];
+
+test('gallery: Stat tiles: stat-tiles.mjs has its guide entry', async () => {
+  const missing = [];
+  const guide = readFileSync(GUIDE, 'utf8');
+  const at = guide.indexOf(`\n${TILES_HEADING}\n`);
+  const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
+  if (at < 0) missing.push(`guide: the section "${TILES_HEADING}"`);
+  else if (at < guide.indexOf('\n### Effort line (checked)\n')) missing.push('guide: the section comes after "Effort line (checked)"');
+  for (const file of [TILES_MODULE, 'test/ui-stat-tiles.test.mjs', 'test/stat-tiles-run-page-snapshot.test.mjs',
+    'test/ui-shape-overview-card.test.mjs', 'ui/public/app.js', 'ui/public/shape/overview-card.mjs']) {
+    if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
+  }
+  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
+  for (const [what, re] of [['numbers only', /numbers only/i], ['the label under the value', /label[^.]*under[^.]*value/i],
+    ['2 × 2', /2\s*(?:×|x|by)\s*2|two by two/i], ['the 520px card', /520/], ['no cost tile before there is a cost', /no cost tile/i]]) {
+    if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
+  }
+  // The classes the real builder emits: a ticking row, a folder changes tile and a linked files tile.
+  const emitted = new Set();
+  try {
+    const { glanceTiles } = await import(`../${TILES_MODULE}`);
+    const doc = new JSDOM('<!doctype html><body></body>').window.document;
+    const fmt = { duration: (ms) => `${ms}ms`, usd: (n) => `$${n}`, fileCounts: (d) => d.createElement('span') };
+    for (const opts of [{ activeMs: 1, ticking: true, cost: 1, changes: { added: 1 } }, { summary: { filesNew: 1 }, diffHref: '#d' }]) {
+      const row = glanceTiles(doc, opts, fmt);
+      for (const el of [row, ...row.querySelectorAll('*')]) {
+        if (el.closest('.fc-counts')) continue;   // the counts node is folder-changes.mjs's part
+        for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c && !/^is-[\w-]+$/.test(c)) emitted.add(c);
+      }
+    }
+  } catch (e) { missing.push(`module: ${TILES_MODULE} does not paint (${e.message.split('\n')[0]})`); }
+  for (const c of TILES_OWN) if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
+  // .gpage-tiles is the feature card's host, drawn by group-page.mjs.
+  for (const c of new Set([...TILES_OWN, ...emitted, 'gpage-tiles'])) {
+    if (!new RegExp(`^\\|[^|\\n]*\\|\\s*\`\\.${c}\`\\s*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
+    if (!TILES_HOOKS.includes(c) && !ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('feature card tiles: only the card with tiles is a container; at 520px they stand two by two, a third spanning; tokens only', () => {
+  const tight = (sel) => sel.replace(/\s*>\s*/g, '>');
+  const own = ALL.filter((r) => /\.gpage-tiles(?![-\w])|@container gpage-card(?![-\w])/.test(`${r.sel} ${r.media}`));
+  assert.ok(own.length > 0, 'the .gpage-tiles rules exist');
+  const containers = ALL.filter((r) => /(?:^|;)\s*container(?:-name)?:\s*gpage-card(?![-\w])/.test(r.body));
+  assert.deepEqual(containers.map((r) => [tight(r.sel), r.media]), [['.gpage-card:has(>.gpage-tiles)', '']], 'no other card is the container');
+  assert.match(containers[0].body, /container:\s*gpage-card\s*\/\s*inline-size/);
+  const narrow = own.filter((r) => /@container gpage-card \(max-width:\s*520px\)/.test(r.media));
+  const bodyOf = (sel) => narrow.filter((r) => splitTop(r.sel).some((s) => tight(s) === sel)).map((r) => r.body).join(';');
+  assert.match(bodyOf('.gpage-tiles>.rd-stats'), /grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/, 'two by two');
+  assert.match(bodyOf('.gpage-tiles>.rd-stats[data-n="3"]>div:last-child'), /grid-column:\s*1\s*\/\s*-1/, 'a lone third tile spans the row');
+  const values = [...own, ...containers].flatMap((r) => decls(r.body, '[\\w-]+').map(([p, v]) => ({ r, p, v })));
+  assert.deepEqual(values.filter(({ v }) => /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(|(?<![-\w])(?:white|black)(?![-\w])/i.test(v))
+    .map(({ r, p, v }) => where(r, `${p}:${v}`)), [], 'no raw colour');
+  assert.deepEqual(values.filter(({ p }) => /^(?:animation|transition|box-shadow|text-shadow|filter)/.test(p)).map(({ r, p, v }) => where(r, `${p}:${v}`)), [], 'still');
+  assert.deepEqual(own.filter((r) => /data-theme|prefers-color-scheme/.test(`${r.sel} ${r.media}`)).map((r) => where(r, 'theme rule')), [], 'the tokens switch the theme');
+});
+
+// ---- Stop anatomy (R-arch-1): its guide entry; the stopa- classes live in shape-it.css only, tokens only, still ----
+const STOPA_MODULE = 'ui/public/shape/stop-anatomy.mjs';
+const STOPA_HEADING = '### Stop anatomy (checked)';
+const STOPA_OWN = ['stopa-actions', 'stopa-then', 'stopa-main', 'stopa-other'];
+// The two buttons are hooks on the shared .btn: a guide row each, no rule of their own.
+const STOPA_HOOKS = ['stopa-main', 'stopa-other'];
+const STOPA_SHARED = ['plan-actions', 'btn', 'btn-primary', 'btn-quiet'];
+const cssFiles = () => walk(join(ROOT, 'ui/public')).filter((f) => f.endsWith('.css'));
+
+test('gallery: Stop anatomy: stop-anatomy.mjs has its guide entry', async () => {
+  const missing = [];
+  const guide = readFileSync(GUIDE, 'utf8');
+  const at = guide.indexOf(`\n${STOPA_HEADING}\n`);
+  const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
+  if (at < 0) missing.push(`guide: the section "${STOPA_HEADING}"`);
+  else if (at < guide.indexOf('\n### Role row (checked)\n')) missing.push('guide: the section comes after "Role row (checked)"');
+  for (const file of [STOPA_MODULE, 'test/ui-shape-stop-anatomy.test.mjs', 'ui/public/shape/step-card.mjs', 'src/shared/shape/stop-description.mjs']) {
+    if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
+  }
+  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
+  for (const [what, re] of [['"Then:"', /Then:/], ['aria-disabled', /aria-disabled/], ['aria-description', /aria-description/],
+    ['at most one other button', /at most one/i], ['the 360px rule', /360/], ['--ink-2', /--ink-2(?![-\w])/]]) {
+    if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
+  }
+  // The classes the real painter emits.
+  const emitted = new Set();
+  try {
+    const { renderStopActions } = await import(`../${STOPA_MODULE}`);
+    const doc = new JSDOM('<!doctype html><body></body>').window.document;
+    const desc = { main: { label: 'Main', value: 'a' }, then: 'it goes on.', other: { label: 'Other', value: 'b' }, offReason: null };
+    for (const d of [desc, { ...desc, offReason: 'Blocked' }]) {
+      const row = renderStopActions(doc, d, { onMain: () => {}, onOther: () => {} });
+      for (const el of [row, ...row.querySelectorAll('*')]) {
+        if (el.tagName === 'STRONG' && el.hasAttribute('class')) missing.push('painter: the "Then:" <strong> has no class');
+        for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c) emitted.add(c);
+      }
+    }
+  } catch (e) { missing.push(`module: ${STOPA_MODULE} does not paint (${e.message.split('\n')[0]})`); }
+  for (const c of STOPA_OWN) if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
+  for (const c of new Set([...STOPA_OWN, ...[...emitted].filter((x) => !STOPA_SHARED.includes(x))])) {
+    if (!new RegExp(`^\\|[^|\\n]*\\|\\s*\`\\.${c}\`\\s*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
+    if (!STOPA_HOOKS.includes(c) && !ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('gallery: Stop anatomy names the step descriptions, the four step hosts, the off other button and where the ⋯ sits', () => {
+  const guide = readFileSync(GUIDE, 'utf8');
+  const at = guide.indexOf(`\n${STOPA_HEADING}\n`);
+  assert.ok(at >= 0, `the section "${STOPA_HEADING}"`);
+  const section = guide.slice(at + 1).split(/\n##+ /)[0];
+  const missing = ['src/shared/shape/step-stops.mjs', 'ui/public/shape/proposal.mjs', 'ui/public/shape/requirements-body.mjs',
+    'ui/public/shape/prototype-body.mjs', 'ui/public/shape/outline-body.mjs', 'test/ui-shape-step-stops-anatomy.test.mjs']
+    .filter((file) => !section.includes(file));
+  if (!/off other|other button[^.]{0,80}?\boff\b/i.test(section)) missing.push('the off other button');
+  if (!/⋯[^.]{0,120}?after[^.]{0,80}?main|after[^.]{0,80}?main[^.]{0,120}?⋯/i.test(section)) missing.push('the ⋯ after the main button');
+  assert.deepEqual(missing, []);
+});
+
+test('.stopa-* rules: a row that ends in the card\'s ⋯ puts its Then line above, so the ⋯ stays beside the main button', () => {
+  const css = readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8');
+  const body = (sel) => rules(css).filter((r) => !r.media && r.sel.split(',').map((x) => x.trim()).includes(sel)).map((r) => r.body).join(';');
+  assert.match(body('.stopa-actions:has(> .plan-more) > .stopa-then'), /flex-basis:\s*100%/);
+  assert.match(body('.plan-actions.stopa-actions > .plan-more'), /margin-left:\s*0\b/);
+});
+
+test('.stopa-* rules: in shape-it.css only, tokens only, still; .stop-actions keeps its one rule', () => {
+  const found = cssFiles().flatMap((f) => rules(readFileSync(f, 'utf8')).map((r) => ({ ...r, file: rel(f) })));
+  const own = found.filter((r) => /\.stopa-/.test(r.sel));
+  assert.ok(own.length > 0, 'the .stopa-* rules exist');
+  assert.deepEqual([...new Set(own.map((r) => r.file))], ['ui/public/shape/shape-it.css']);
+  assert.deepEqual(found.filter((r) => /\.stop-actions(?![-\w])/.test(r.sel)).map((r) => r.file), ['ui/public/runs/running-detail-tab.css']);
+  const values = own.flatMap((r) => decls(r.body, '[\\w-]+').map(([p, v]) => ({ r, p, v })));
+  assert.deepEqual(values.filter(({ v }) => /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(|(?<![-\w])(?:white|black)(?![-\w])/i.test(v))
+    .map(({ r, p, v }) => `${r.file} ${r.sel} ${p}:${v}`), [], 'no raw colour');
+  assert.deepEqual(values.filter(({ p }) => /^(?:animation|transition|box-shadow|text-shadow|filter)/.test(p))
+    .map(({ r, p, v }) => `${r.file} ${r.sel} ${p}:${v}`), [], 'still');
+  assert.deepEqual(own.filter((r) => /data-theme|prefers-color-scheme|data-rail|stillhet/i.test(`${r.sel} ${r.media}`)).map((r) => r.sel), [], 'classic tokens, no theme rule');
+});
+
+// ---- The Ship row grid (R-ux-3, R-ux-5): its guide entry; every class it adds has a table row and a CSS rule ----
+const SHIPGRID_HEADING = '### Ship row grid (checked)';
+// The classes the grid adds (the state ones, is-open, shows only after a press).
+const SHIPGRID_OWN = ['ask-shipcard-gridcard', 'ask-shipcard-grid', 'ask-shipcard-count', 'ask-shipcard-sect', 'ask-shipcard-sect-head', 'ask-shipcard-sect-count',
+  'ask-shipcard-ctl', 'ask-shipcard-by', 'plan-check-icon', 'is-plain', 'is-note'];
+// The Ship card's classes from before the grid: any other `ask-shipcard-*` the painter emits is the grid's.
+const SHIPGRID_EARLIER = ['ask-shipcard-stats', 'ask-shipcard-carried', 'ask-shipcard-mark', 'ask-shipcard-gap', 'ask-shipcard-care',
+  'ask-shipcard-confirmed', 'ask-shipcard-owned', 'ask-shipcard-notes', 'ask-shipcard-prs', 'ask-shipcard-unmet', 'ask-shipcard-reason',
+  'ask-shipcard-id', 'ask-shipcard-done'];
+
+test('gallery: Ship row grid (checked): the small-runs Ship card has its guide entry', async () => {
+  const missing = [];
+  const guide = readFileSync(GUIDE, 'utf8');
+  const at = guide.indexOf(`\n${SHIPGRID_HEADING}\n`);
+  const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
+  if (at < 0) missing.push(`guide: the section "${SHIPGRID_HEADING}"`);
+  else if (at < guide.indexOf(`\n${STOPA_HEADING}\n`)) missing.push(`guide: the section comes after "${STOPA_HEADING.slice(4)}"`);
+  for (const file of ['ui/public/shape/ship-card.mjs', 'ui/public/shape/check-row.mjs', 'src/shared/shape/ship-stops.mjs', 'test/ui-ship-card.test.mjs']) {
+    if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
+  }
+  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
+  for (const [what, re] of [['aria-disabled', /aria-disabled/], ['aria-description', /aria-description/], ['the 520px card', /520/], ['the 360px rule', /360/]]) {
+    if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
+  }
+  // The classes the real painter emits.
+  const emitted = new Set();
+  try {
+    const { renderShipCard } = await import('../ui/public/shape/ship-card.mjs');
+    const doc = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>').window.document;
+    const row = (id, state, mark = null, reason = null) => ({ id, text: `Text of ${id}`, role: 'design', roleLabel: 'Design', state, mark, reason, at: null });
+    const smallRuns = { confirmed: [row('R-ux-1', 'waiting'), row('R-ux-2', 'confirmed', 'not-met', 'later')], waiting: ['R-ux-1'], blocked: true, reason: 'x',
+      owned: [{ id: 'R-po-1', text: 'Owned', run: 1, status: 'holds' }], shippedGaps: [{ id: 'R-po-2', reason: 'later' }],
+      carried: [{ index: 2, by: 3, line: 'carried' }], care: { choice: 'Balanced', outcome: null }, base: 'main',
+      findings: { items: [{ id: 'note-1', text: 'a note', ack: null }], checkAt: '2026-11-27T10:00:00.000Z', open: 1 },
+      order: [{ index: 1, pipelineId: 'p1', title: 'A', pr: { number: 1, url: 'https://x/pull/1' }, onto: null }],
+      unmet: [{ id: 'R-ux-2', text: 'Text', mark: 'not-met', reason: 'later' }] };
+    for (const [phase, plain] of [['ready', false], ['ready', true], ['applied', false]]) {
+      const card = renderShipCard(doc, { phase, plain, featureId: `feat_grid_${phase}_${plain}`, title: 'T', runs: 2, smallRuns }, {});
+      for (const el of [card, ...card.querySelectorAll('*')]) for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c) emitted.add(c);
+    }
+  } catch (e) { missing.push(`module: ui/public/shape/ship-card.mjs does not paint (${e.message.split('\n')[0]})`); }
+  for (const c of SHIPGRID_OWN) if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
+  const added = [...emitted].filter((c) => c.startsWith('ask-shipcard-') && !SHIPGRID_EARLIER.includes(c));
+  for (const c of new Set([...SHIPGRID_OWN, ...added])) {
+    if (!new RegExp(`^\\|[^|\\n]*\\|[^|\\n]*\\.${c}(?![-\\w])[^|\\n]*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
+    if (!ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
+  }
+  assert.deepEqual(missing, []);
+});
+
+// ---- The Verifier mark (R-ux-4, R-rel-2): its guide entry; its class has a table row and a CSS rule, tokens only ----
+const VMARK_HEADING = '### Verifier mark (checked)';
+const VMARK_TONES = [['done', '--green'], ['checking', '--peach'], ['waiting', '--amber'], ['failed', '--red'], ['other', '--ink-3']];
+
+test('gallery: Verifier mark (checked): verifier-mark.mjs has its guide entry', async () => {
+  const missing = [];
+  const guide = readFileSync(GUIDE, 'utf8');
+  const at = guide.indexOf(`\n${VMARK_HEADING}\n`);
+  const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
+  if (at < 0) missing.push(`guide: the section "${VMARK_HEADING}"`);
+  else {
+    if (at < guide.indexOf(`\n${SHIPGRID_HEADING}\n`)) missing.push(`guide: the section comes after "${SHIPGRID_HEADING.slice(4)}"`);
+    if (at > guide.indexOf('\n### Gap question\n')) missing.push('guide: the section comes before "Gap question"');
+  }
+  for (const file of ['ui/public/shape/verifier-mark.mjs', 'test/ui-shape-verifier-mark.test.mjs', 'ui/public/runs-list.mjs',
+    'ui/public/group-page.mjs', 'ui/public/chat/run-card.mjs']) {
+    if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
+  }
+  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
+  for (const [tone, token] of VMARK_TONES) {
+    if (!new RegExp(`${token}(?![-\\w])`).test(section)) missing.push(`guide: the token ${token}`);
+    const row = section.split('\n').some((l) => l.startsWith('|') && l.includes('.vmark[data-tone') && new RegExp(`\\b${tone}\\b`).test(l));
+    if (!row) missing.push(`guide: a table row for .vmark[data-tone] ${tone}`);
+  }
+  for (const [what, re] of [['never colour alone', /colou?r alone/i], ['aria-hidden', /aria-hidden/], ['select mode', /select/i],
+    ['the 360px rule', /360/], ['the flag', /shaperSmallRuns|\bflag\b/], ['a gaps round', /gaps/i]]) {
+    if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
+  }
+  // The classes the real painter emits (`ic` is the shared icon cell).
+  const emitted = new Set();
+  try {
+    const { verifierMark } = await import('../ui/public/shape/verifier-mark.mjs');
+    const doc = new JSDOM('<!doctype html><body></body>').window.document;
+    for (const [tone] of VMARK_TONES) {
+      const mark = verifierMark(doc, tone);
+      for (const el of [mark, ...mark.querySelectorAll('*')]) for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c && c !== 'ic') emitted.add(c);
+    }
+  } catch (e) { missing.push(`module: ui/public/shape/verifier-mark.mjs does not paint (${e.message.split('\n')[0]})`); }
+  if (!emitted.has('vmark')) missing.push('painter: .vmark not emitted');
+  for (const c of new Set(['vmark', ...emitted])) {
+    if (!new RegExp(`^\\|[^|\\n]*\\|[^|\\n]*\\.${c}(?![-\\w])[^|\\n]*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
+    if (!ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
+  }
+  // Tokens only, no motion, no theme rule.
+  for (const r of ALL.filter((x) => /\.vmark(?![-\w])/.test(x.sel))) {
+    if (/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|light-dark)\(/i.test(r.body)) missing.push(`css: a raw colour in ${r.sel}`);
+    // Small runs slice 9 (G9, D10): the one motion is the checking shield's pulse, `.vmark.is-pulse` (the status dot's
+    // wr-pulse); no other .vmark rule animates, and none has a transition.
+    const motion = r.sel.trim() === '.vmark.is-pulse' ? /(?:^|;)\s*transition[-\w]*\s*:/ : /(?:^|;)\s*(?:animation|transition)[-\w]*\s*:/;
+    if (motion.test(r.body)) missing.push(`css: motion in ${r.sel}`);
+    if (/data-theme|prefers-color-scheme|data-rail|stillhet/i.test(`${r.sel} ${r.media}`)) missing.push(`css: a theme rule ${r.sel}`);
+  }
+  assert.deepEqual(missing, []);
+});

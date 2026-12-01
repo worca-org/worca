@@ -101,7 +101,7 @@ test('POST /api/ask/threads mode design: another person\'s design reads 404', as
   }
 });
 
-// Several designs per chat (v109): the active design, the chat's list, a tool's target, the per-chat open build.
+// Several designs per chat (v110): the active design, the chat's list, a tool's target, the per-chat open build.
 const cht = await import('../src/core/design/chat-thread.mjs');
 const dstore = await import('../src/core/design/store.mjs');
 const askStore = await import('../src/core/ask/store.mjs');

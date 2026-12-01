@@ -119,6 +119,12 @@
   .srows .shape-role-fold-head{flex-wrap:wrap;}
   .srows .shape-role-fold-head .plan-fold-text{order:1;flex:1 0 100%;padding-left:calc(var(--row-mark) + 18px + 2 * var(--row-gap));}
 }
+/* Run 13 (brief F5, flag shaperSmallRuns): a head's role icon takes the Ship grid's icon column, so the name starts on
+   the rows' id line; under 480px the summary starts there too. */
+.srows .shape-role-fold-head > .plan-check-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;width:var(--row-mark);height:var(--row-line);color:var(--ink-2);}
+@media (max-width:480px){
+  .srows .shape-role-fold-head:has(> .plan-check-icon) .plan-fold-text{padding-left:calc(2 * var(--row-mark) + 2 * var(--row-gap));}
+}
 /* The Split's runs (B4, prototype splitRow): a flat list of one-line rows; the fold button holds the number (id column),
    the title, the R-ids right-aligned and the chevron; the row ⋯ sits beside it. The facts start under the number. */
 .srows .split-runs{gap:0;counter-reset:none;}
@@ -149,7 +155,9 @@
 }
 /* 1px top border + 5 + 20 + 6 = 32px; the text starts 6px below the border-box top, as in the other rows. */
 .chat-rc-members .run-members.is-table.is-one-line > .run-member{align-items:start;min-height:32px;box-sizing:border-box;padding:5px 0 6px;line-height:20px;}
-.chat-rc-members .run-members.is-one-line > .run-member > .status-dot{justify-self:center;margin-top:6px;}
+.chat-rc-members .run-members.is-one-line > .run-member > :is(.status-dot, .vmark){justify-self:center;margin-top:6px;}
+/* Slice 14: the 16px Verifier mark on the plain 8px dot's centre (6 + 4 = 2 + 8). */
+.chat-rc-members .run-members.is-one-line > .run-member > .vmark{margin-top:2px;}
 /* C3: a run waiting on the person draws dev's 12px symbol dot (14px with an icon): the same centre, on the first line. */
 .chat-rc-members .run-members.is-one-line > .run-member > .status-dot.has-sym,
 .chat-rc-members .run-members.is-one-line > .run-member > .status-dot.is-dashed-ring{margin-top:4px;}
@@ -158,7 +166,9 @@
 .chat-rc-members .run-members.is-one-line .run-member-main{flex-direction:row;flex-wrap:wrap;align-items:center;column-gap:8px;}
 /* C3 (D15): a long title stays one line (the full title is in its tooltip), so a row with a stop word stays 32px. */
 .chat-rc-members .run-members.is-one-line .run-member-title{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;}
-.chat-rc-members .run-members.is-one-line .run-member-main > :not(.run-member-title, .run-member-state){flex-basis:100%;}
+.chat-rc-members .run-members.is-one-line .run-member-main > :not(.run-member-title, .run-member-state, .run-member-cause){flex-basis:100%;}
+/* Slice 11 of the small runs (D14): a fix run's cause never wraps the row: no width of its own to wrap on, at most its text. */
+.chat-rc-members .run-members.is-one-line .run-member-cause{flex:1 1 0;max-width:max-content;}
 .chat-rc-members .run-member-state{color:var(--ink-2);font-size:var(--fs-meta);white-space:nowrap;}
 /* s4 (owner direction): an open stop's word reads amber ink, a failed run's red ink; every other word stays --ink-2.
    Slice 16 (H4): the -strong shades, so both reach 4.5:1 on the light --bg (dark is the same value). */
@@ -176,7 +186,8 @@
 .chat-rc-stop-q{flex:1 1 100%;min-width:0;}
 /* Slice 13: the stop line is the step card's head (run and kind once); the question text below keeps the reason. */
 .chat-rc-stop-body > .chat-rc-stop-q{margin-top:0;}
-.chat-rc-stop-q .qpanel .step-head{display:none;}
+/* Run 7: a described stop (its action row, flag on) keeps its title as the visible head. */
+.chat-rc-stop-q .qpanel:not(:has(.stopa-actions)) .step-head{display:none;}
 .chat-rc-stop-err{color:var(--red-ink);font-size:var(--fs-meta);}
 /* Slice 12 (R-ux-5): an open stop's line is a Row button (.row-btn), closed until pressed, with a third column for its
    chevron, which turns down while the line is open (no motion). The 4px inline inset keeps the hover wash and the focus
@@ -187,7 +198,8 @@ button.chat-rc-stop-line{grid-template-columns:16px minmax(0,1fr) 16px;width:cal
 .chat-rc-stop-line[aria-expanded="true"] .chat-rc-stop-chev{transform:rotate(90deg);}
 /* The feature page's step card hides the renderer's banner, as the Chat card's question does. */
 .chat-rc-stop-q .qpanel-head{display:none;}
-/* Run order map (run-order-map.mjs): the still map. Fixed px geometry (no viewBox scaling); each run is the shared
+/* Run order map (run-order-map.mjs): the still map. Px geometry (no viewBox scaling) whose column
+   spacing follows the card's measured width, never past 64px; overflow-x stays a safety net only; each run is the shared
    status dot centred on its inline left/top, its number above it, centred, on --bg (a lane running under a lower row
    passes behind it); links in --ink-3. R-ux-6: a pointed or kept run (markRunOrderMap) lights its links in --ink and
    dims the rest, and rings its dot. No motion but the dot's pulse. */
@@ -227,7 +239,7 @@ div.gpage-order-body > .gpage-order-hint{margin:0 0 8px;max-width:70ch;font-size
   .chat-rc-members .run-members.is-table.is-one-line > .run-member:has(> .run-member-pr:empty):has(> .run-member-cost:empty){grid-template-areas:"dot num main main";}
   .chat-rc-members .run-members.is-table.is-one-line > .run-member{grid-template-areas:"dot num main pr";}
   .chat-rc-members .run-members.is-table.is-one-line > .run-member:has(> .run-member-pr:empty){grid-template-areas:"dot num main main";}
-  .chat-rc-members .run-members.is-table.is-one-line > .run-member > .status-dot{grid-area:dot;}
+  .chat-rc-members .run-members.is-table.is-one-line > .run-member > :is(.status-dot, .vmark){grid-area:dot;}
   .chat-rc-members .run-members.is-table.is-one-line > .run-member > .run-member-num{grid-area:num;}
   .chat-rc-members .run-members.is-table.is-one-line > .run-member > .run-member-main{grid-area:main;}
   .chat-rc-members .run-members.is-table.is-one-line > .run-member > .run-member-pr{grid-area:pr;}
@@ -240,7 +252,8 @@ div.gpage-order-body > .gpage-order-hint{margin:0 0 8px;max-width:70ch;font-size
    `div.gpage…`: a rule that starts with .gpage would be the split tool's runs/group-page. */
 div.gpage-runs .run-members.is-table.is-one-line{grid-template-columns:16px 20px minmax(0,1fr) max-content 64px 16px;column-gap:8px;}
 div.gpage-runs .run-members.is-table.is-one-line > .run-member{align-items:start;min-height:32px;box-sizing:border-box;padding:5px 0 6px;line-height:20px;}
-div.gpage-runs .run-members.is-one-line > .run-member > .status-dot{justify-self:center;margin-top:6px;}
+div.gpage-runs .run-members.is-one-line > .run-member > :is(.status-dot, .vmark){justify-self:center;margin-top:6px;}
+div.gpage-runs .run-members.is-one-line > .run-member > .vmark{margin-top:2px;}
 div.gpage-runs .run-members.is-one-line > .run-member > .status-dot.has-sym,
 div.gpage-runs .run-members.is-one-line > .run-member > .status-dot.is-dashed-ring{margin-top:4px;}
 div.gpage-runs .run-members.is-one-line > .run-member > .status-dot.has-ic{margin-top:3px;}
@@ -296,6 +309,13 @@ div.gpage-question[data-stop] .qpanel-head{display:none;}
    evidence) would leave the question a sliver here, so its card is one column. */
 .rd-questions .qpanel[data-kind="gate"]:has(> :is([data-stop], .chat-rc-log)){grid-template-columns:minmax(0,1fr);row-gap:4px;}
 .rd-questions .qpanel[data-kind="gate"]:has(> :is([data-stop], .chat-rc-log)) > .issues{grid-column:1;}
+/* Stop anatomy (docs/design-system.md): the action row of a described stop. "Then: …" takes the room left of the
+   buttons and wraps above them when the card is narrow. */
+.stopa-actions{justify-content:flex-end;}
+.stopa-then{flex:1 1 16em;min-width:0;margin:0;color:var(--ink-2);}
+/* Slice 9: a step card's ⋯ closes its row beside the main button; its Then line then takes the line above. */
+.stopa-actions:has(> .plan-more) > .stopa-then{flex-basis:100%;}
+.plan-actions.stopa-actions > .plan-more{margin-left:0;}
 /* Too narrow for a failing row's words side by side: its detail goes under its label. */
 @container shape-reqs-rows (max-width:320px){
   .shape-reqs .plan-check-row:has(.plan-check-detail){display:grid;grid-template-columns:1em minmax(0,1fr);}
@@ -397,6 +417,12 @@ a.rd-crumb:hover{color:var(--ink);text-decoration:underline;}
 /* Small runs C2: the Overview's Agents section (.srows rows) sits like the Perspective checklists above. D2: so does the
    run's facts box (Starts from, Owns) above it. */
 .run-agents,.run-facts{margin:12px 0;gap:6px;padding-top:0;}
+/* Run 10 (D6): a stopped run's stop line, first in the facts: its title, then one link to where it is answered; no buttons. */
+.stop-home{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:12px 0 0;}
+.stop-home-title{font-weight:600;}
+/* Run 10 (D5): the gap question's off main reads off, as the Requirements card's off Agree (buttons-component.css). */
+.qpanel[data-kind="gaps"] .stopa-main[aria-disabled="true"]{opacity:.45;cursor:not-allowed;}
+.qpanel[data-kind="gaps"] .stopa-main[aria-disabled="true"]:hover{background-color:var(--ink);}
 .shape-cl-title{font-size:13px;margin:0;color:var(--ink-2);}
 .shape-cl-cycle{border:1px solid var(--line);border-radius:var(--r-ctrl);padding:6px 10px;background:var(--panel);
   display:flex;flex-direction:column;align-items:flex-start;gap:6px;}
@@ -457,6 +483,11 @@ a.rd-crumb:hover{color:var(--ink);text-decoration:underline;}
 .shape-feature-held{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;}
 .shape-feature-held-word{font-weight:600;}
 .shape-feature-held-why{color:var(--ink-2);}
+/* Stop anatomy: a held or stopped stop in the feature controls or on a failed line, its title over its row. */
+.stopa-block{display:flex;flex-direction:column;align-items:stretch;gap:6px;flex:1 1 100%;min-width:0;}
+/* A footer that holds one takes the card's full width, so the block wraps inside the card instead of running past it. */
+.chat-rc-foot:has(.stopa-block){flex-wrap:wrap;}
+:is(.chat-rc-factions, .shape-feature-actions):has(> .stopa-block){flex:1 1 100%;min-width:0;}
 /* Run 3 (D1): the group page's host in the Runs pane (#group-detail); .gpage pads itself like the run page. Its loading,
    gone and error lines sit under the bar's Back with the run page's gutter. */
 .feature-page{padding:0;}
@@ -476,7 +507,7 @@ a.rd-crumb:hover{color:var(--ink);text-decoration:underline;}
    shrinks first (ellipsis), the status note keeps its natural width, the id never wraps; the full words are in the
    row's tooltip. Only the Care row ([data-fact="care"]) wraps, so its outcome is never cut. */
 .shape-feature-reqs-cap{margin:0 0 4px;font-size:var(--fs-meta);color:var(--ink-2);}
-.srows.shape-feature-decisions > .plan-checks{margin:0;list-style:none;}
+.srows.shape-feature-decisions > .plan-checks,.srows.shape-feature-decisions > .shape-decisions-group > .plan-checks,.srows.shape-feature-logtab > .plan-checks{margin:0;list-style:none;}
 /* The rows share the fold heads' mark column (the prototype's one column), so a 375px row keeps its whole status note.
    The head keeps the turned chevron's room, as .shape-reqs does. */
 .srows.shape-feature-reqs .shape-role-fold > .plan-checks{padding-left:0;}
@@ -486,7 +517,33 @@ a.rd-crumb:hover{color:var(--ink);text-decoration:underline;}
 .srows.shape-feature-reqs .plan-check-text > .plan-check-label,
 .srows.shape-feature-decisions .shape-feature-decision:not([data-fact="care"]) .plan-check-text > .plan-check-label{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal;}
 .srows.shape-feature-reqs .plan-check-text > .plan-check-detail{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal;color:var(--ink-2);font-size:var(--fs-meta);}
-.srows.shape-feature-decisions .chat-rc-log-detail{margin:0 0 4px;padding-left:calc(var(--row-mark) + var(--row-id) + 2 * var(--row-gap));}
+/* Run 13 (brief F6, flag shaperSmallRuns): the tab's rows share the Ship row grid's rules (mark, icon, id, text; below,
+   as a second selector of each). The note is the row's own cell, at the right end on one line; a tab of 420px or less
+   puts it under the text, wrapped. */
+.srows.shape-feature-reqs.is-grid{container:feature-reqs / inline-size;}
+.srows.shape-feature-reqs.is-grid .shape-role-fold > .plan-checks > .plan-check-row > .plan-check-detail{grid-column:ctl;justify-self:end;min-width:0;white-space:nowrap;color:var(--ink-2);font-size:var(--fs-meta);}
+@container feature-reqs (max-width:420px){
+  .srows.shape-feature-reqs.is-grid .shape-role-fold > .plan-checks > .plan-check-row > .plan-check-detail{grid-column:text / end;justify-self:start;white-space:normal;overflow-wrap:anywhere;}
+}
+.srows.shape-feature-decisions .chat-rc-log-detail{margin:0 0 4px;padding-left:calc(2 * var(--row-gap));}
+/* Slice 4 (D1-D3): the Decisions tab: the lead sentence (and the waiting link in it), a meta-label head per group (the
+   list section head's 12px / 600 / --ink-2), then rows of sentence, run and Show. A tab of 520px or less puts the run
+   under the sentence. */
+.srows.shape-feature-decisions{container:shape-decisions / inline-size;}
+.shape-decisions-lead,.shape-log-lead{margin:0 0 8px;font-size:var(--fs-body);color:var(--ink);}
+.shape-decisions-head{margin:12px 0 4px;font-size:var(--fs-meta);font-weight:600;color:var(--ink-2);}
+.srows.shape-feature-decisions :is(.shape-feature-decision,div.plan-checks) > .plan-check-row > .plan-check-detail{flex:0 1 auto;min-width:0;max-width:45%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink-2);font-size:var(--fs-meta);}
+.srows.shape-feature-decisions > .plan-check-line,.srows.shape-feature-logtab > .plan-check-line{margin-top:12px;}
+/* The Log tab paints onto the group page's grid (.gpage-steplog): its Show all button and Run logs fold head start at
+   the left, as on the Decisions tab. */
+.srows.shape-feature-logtab > :is(.shape-log-all,.plan-check-line){justify-self:start;}
+@container shape-decisions (max-width:520px){
+  .srows.shape-feature-decisions :is(.shape-feature-decision,div.plan-checks) > .plan-check-row{flex-wrap:wrap;row-gap:0;}
+  .srows.shape-feature-decisions :is(.shape-feature-decision,div.plan-checks) > .plan-check-row > .plan-check-detail{order:1;flex-basis:100%;max-width:100%;}
+  /* There the sentence wraps instead of being cut. */
+  .srows.shape-feature-decisions :is(.shape-feature-decision,div.plan-checks) .plan-check-row > .plan-check-text{flex-wrap:wrap;}
+  .srows.shape-feature-decisions :is(.shape-feature-decision,div.plan-checks) .plan-check-row > .plan-check-text > .plan-check-label{flex:1 1 auto;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;}
+}
 /* D19: why a later slice's plan stopped. */
 .shape-plan-outline-change{padding:8px 10px;border-radius:var(--r-ctrl);background:var(--amber-wash);border:1px solid var(--amber-line);}
 .shape-plan-outline-change-head{font-weight:600;color:var(--amber-ink);}
@@ -549,6 +606,80 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 /* A person's Not met / Dropped reason (owner direction da6198d8d): its own line above the row's mark picker. */
 .ask-shipcard.is-small-runs .ask-shipcard-reason{flex:1 1 100%;font-size:12px;color:var(--ink-2);overflow-wrap:anywhere;}
 .ask-shipcard.is-small-runs .ask-shipcard-id{white-space:nowrap;}
+/* Run 12 (brief F1–F4, F7–F10; docs/design-system.md "Ship row grid"): the flag's ready Ship card. The title, the count
+   line, three counted sections, then one row grid per list: mark · role icon · id · text (two lines at most) · control.
+   Placement uses named lines only, so the plain list (no id track) places the same. The card is its own container: at
+   520px and below the control cell takes its own line under the text, left-aligned with it. */
+.ask-shipcard.ask-shipcard-gridcard{container:ask-shipcard / inline-size;}
+.ask-shipcard.ask-shipcard-gridcard .ask-shipcard-stats{font-weight:600;color:var(--ink);}
+.ask-shipcard.ask-shipcard-gridcard .ask-shipcard-count{color:var(--ink-2);}
+/* An off Create PR reads off, as the Requirements card's off Agree (buttons-component.css); it is secondary then, so its hover keeps the panel. */
+.ask-shipcard.is-small-runs .stopa-main[aria-disabled="true"]{opacity:.45;cursor:not-allowed;}
+.ask-shipcard.is-small-runs .stopa-main[aria-disabled="true"]:hover{background-color:var(--panel);}
+.ask-shipcard.is-small-runs .ask-shipcard-sect{display:flex;flex-direction:column;min-width:0;padding-top:8px;border-top:1px solid var(--line);}
+.ask-shipcard.is-small-runs .ask-shipcard-sect-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:var(--row-gap);font-weight:600;color:var(--ink);}
+/* J6: "Accept all {k}" sits beside the count, at the right of the notes' head. */
+.ask-shipcard.is-small-runs .ask-shipcard-sect-head > .btn{margin-left:auto;font-weight:400;}
+/* J1: the sentence under the notes' label. */
+.ask-shipcard.is-small-runs .ask-shipcard-sect-lead{margin:2px 0 4px;color:var(--ink-2);font-size:13px;}
+.ask-shipcard.is-small-runs .ask-shipcard-sect-count{font-weight:400;color:var(--ink-2);font-variant-numeric:tabular-nums;}
+.ask-shipcard.is-small-runs .ask-shipcard-owned > .plan-check-line{width:100%;}
+.ask-shipcard.is-small-runs .ask-shipcard-owned > .plan-check-line > .ask-shipcard-sect-count{margin-left:auto;}
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row,
+.srows.shape-feature-reqs.is-grid .shape-role-fold > .plan-checks > .plan-check-row{display:grid;margin:0;column-gap:var(--row-gap);row-gap:4px;align-items:start;
+  grid-template-columns:[mark] var(--row-mark) [icon] var(--row-mark) [id] var(--row-id) [text] minmax(0,1fr) [ctl] auto [end];}
+.ask-shipcard.is-small-runs .ask-shipcard-grid.is-plain > .plan-check-row,
+.srows.shape-feature-reqs.is-grid.is-plain .shape-role-fold > .plan-checks > .plan-check-row{grid-template-columns:[mark] var(--row-mark) [icon] var(--row-mark) [text] minmax(0,1fr) [ctl] auto [end];}
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row + .plan-check-row,
+.srows.shape-feature-reqs.is-grid .shape-role-fold > .plan-checks > .plan-check-row + .plan-check-row{border-top:1px solid var(--line);}
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .plan-check-mark,
+.srows.shape-feature-reqs.is-grid .shape-role-fold > .plan-checks > .plan-check-row > .plan-check-mark{grid-column:mark;}
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .plan-check-icon,
+.srows.shape-feature-reqs.is-grid .shape-role-fold > .plan-checks > .plan-check-row > .plan-check-icon{grid-column:icon;display:inline-flex;align-items:center;justify-content:center;height:var(--row-line);color:var(--ink-2);}
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .plan-check-id,
+.srows.shape-feature-reqs.is-grid .shape-role-fold > .plan-checks > .plan-check-row > .plan-check-id{grid-column:id;width:auto;}
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > :is(.plan-check-text,.plan-check-label),
+.srows.shape-feature-reqs.is-grid .shape-role-fold > .plan-checks > .plan-check-row > :is(.plan-check-text,.plan-check-label){grid-column:text;min-width:0;}
+.ask-shipcard.is-small-runs .ask-shipcard-confirmed .plan-check-label{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .ask-shipcard-ctl{grid-column:ctl;justify-self:end;display:flex;align-items:center;gap:var(--row-gap);margin-block:-4px;white-space:nowrap;}
+.ask-shipcard.is-small-runs .ask-shipcard-ctl:empty{display:none;}
+.ask-shipcard.is-small-runs .ask-shipcard-gap > .ask-shipcard-ctl{margin-block:0;}
+.ask-shipcard.is-small-runs .ask-shipcard-by{color:var(--ink-2);}
+/* Slice 17: a shipped note's outcome ends its control cell, after Show, at its own width. */
+.ask-shipcard.is-small-runs .ask-shipcard-ctl > .plan-check-detail{flex:none;}
+.ask-shipcard.is-small-runs.is-applied .ask-shipcard-grid > .plan-check-row > .ask-shipcard-ctl:not(:has(button)){margin-block:0;}
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .ask-shipcard-reason{grid-column:text / end;flex:none;}
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .input{grid-column:text / end;flex:none;max-width:none;width:100%;min-width:0;box-sizing:border-box;}
+/* A Verifier note: no icon, no id; two lines, the whole text once Show opens it (J2). */
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note > .plan-check-label{grid-column:icon / ctl;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;}
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note.is-open > .plan-check-label{display:block;-webkit-line-clamp:unset;overflow:visible;}
+/* A note has no id: its row drops the id track, so Show and the result word fit beside the text on a 360px card. */
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note{grid-template-columns:[mark] var(--row-mark) [icon] var(--row-mark) [text] minmax(0,1fr) [ctl] auto [end];}
+/* J7: a note's three answers take their own line under its text, side by side, so the text keeps the row's width. */
+.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .ask-shipcard-pick{grid-column:icon / end;justify-self:start;margin-block:0;}
+/* J4: the pick reads on the card's ground in both themes: a 1px inset ring on the pressed answer, the field hover on the others. */
+.ask-shipcard.is-small-runs .ask-shipcard-pick .seg button:hover:not([aria-pressed="true"]){background:var(--hover-on-field);}
+.ask-shipcard.is-small-runs .ask-shipcard-pick .seg button[aria-pressed="true"]{box-shadow:inset 0 0 0 1px var(--ink-3);}
+.ask-shipcard.is-small-runs .ask-shipcard-ctl .plan-chev{width:16px;margin-block:0;}
+.ask-shipcard.is-small-runs .ask-shipcard-ctl [aria-expanded="true"] .plan-chev{transform:rotate(90deg);}
+@container ask-shipcard (max-width:520px){
+  /* A note's Show and result word end its text line; its three answers stack under it, full width, each 28px (J7). */
+  .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note > .ask-shipcard-ctl{grid-column:ctl;justify-self:end;}
+  .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .ask-shipcard-pick{grid-column:icon / end;justify-self:stretch;margin-block:0;}
+  .ask-shipcard.is-small-runs .ask-shipcard-pick .seg{display:flex;flex-direction:column;width:100%;}
+  .ask-shipcard.is-small-runs .ask-shipcard-pick .seg button{width:100%;white-space:nowrap;justify-content:flex-start;text-align:left;padding:0 8px;}
+  .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .ask-shipcard-ctl{grid-column:text / end;justify-self:start;margin-block:0;}
+  .ask-shipcard.is-small-runs .ask-shipcard-ctl .seg button{padding:0 8px;}
+}
+/* A phone-width card: the mark group keeps its words on one line; on a card under 300px (the chat card at 360px) it starts under the role icon. */
+@container ask-shipcard (max-width:400px){
+  .ask-shipcard.is-small-runs .ask-shipcard-ctl .seg button{padding:0 5px;}
+}
+@container ask-shipcard (max-width:300px){
+  .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .ask-shipcard-ctl{grid-column:icon / end;}
+  /* A note's Show and its result word: the word drops to the next line rather than out of the card. */
+  .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note > .ask-shipcard-ctl{flex-wrap:wrap;}
+}
 /* Shaper small runs D2 (D4): a marked feature's expanded Runs-list members are .srows rows: one line, at least 32px on a
    fine pointer (a floor, never a cap). A staged live member keeps dev's whole in-anchor stage block, and coarse pointers
    keep dev's 40px member rows (runs/running-redesign.css). */
@@ -561,6 +692,12 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
    short word and the right column (the PR chip) keep their width, so the title's min-width:0 takes the whole overflow. */
 .srows.runs-members .runs-row-title{min-width:0;}
 .srows.runs-members .runs-row-sub{flex:none;}
+/* Small runs slice 9 (G7): a checking feature's row line stays one line, cut at its end (its title holds the whole line). */
+.runs-row-sub.is-one-line{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+/* A check row's outcome can be long ("4 gaps · fixed by runs …"): the outcome is cut, never the row's name; the row's
+   tooltip holds it whole. */
+.srows.runs-members .runs-item.is-check .runs-row-title{flex:none;}
+.srows.runs-members .runs-item.is-check .runs-row-sub{flex:0 1 auto;min-width:0;}
 .srows.runs-members .runs-row-right{flex:none;}
 /* s5 (D7): the sidebar's ask word in amber ink and its failed word in red ink, as on the card and the feature page. */
 .srows.runs-members .runs-item[data-mark="ask"] .runs-row-sub{color:var(--amber-ink-strong);}
@@ -574,10 +711,98 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
 .srows.run-facts .plan-check-text > .plan-check-label{flex:0 1 auto;}
 .srows.run-facts .plan-check-text > .plan-check-detail{flex:none;white-space:nowrap;}
 .srows.run-agents .plan-check-text{max-height:var(--row-line);overflow:hidden;}
-/* Slice 11 (D9, D11): a Verifier round's check row after a feature's runs, on the field ground, the shield in quiet ink
-   beside its dot in the pick column (no checkbox, no ⋯): the shield in the column's 16px indent, the dot on the members'
-   mark column. Inside a Needs you frame the ground stays inside the frame's 1px ring. Its word takes the data-mark inks above. */
-.srows.runs-members .runs-item.is-check{background:var(--field);}
-.srows.runs-members .runs-item.is-check > .runs-pick{padding-left:0;grid-template-columns:16px 12px;}
-.srows.runs-members .runs-item.is-check > .runs-pick > .ic{color:var(--ink-3);}
-.runs-item.is-needs > .srows.runs-members > .runs-item.is-check:last-child{margin:0 1px 1px;border-radius:0 0 var(--r-sm) var(--r-sm);}
+/* Slice 11 (D9, D11), slice 14 (G1, G2): a Verifier round's check row after a feature's runs, with no ground of its own:
+   the Verifier mark (shape/verifier-mark.mjs) sits in the pick column where the members' dot sits (no checkbox, no ⋯).
+   Its word takes the data-mark inks above. */
+/* Slice 14 (R-ux-4): the Verifier mark, a shield in the status dot's own tokens; no motion, no theme rule. */
+.vmark{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:none;}
+.vmark[data-tone="done"]{color:var(--green);}
+.vmark[data-tone="checking"]{color:var(--peach);}
+.vmark[data-tone="waiting"]{color:var(--amber);}
+.vmark[data-tone="failed"]{color:var(--red);}
+.vmark[data-tone="other"]{color:var(--ink-3);}
+/* Small runs slice 9 (G9): a checking shield pulses as a working status dot does; still under reduced motion. */
+.vmark.is-pulse{animation:wr-pulse 1.6s ease-in-out infinite;}
+@media (prefers-reduced-motion:reduce){.vmark.is-pulse{animation:none;}}
+/* Slice 11 of the small runs (D14): a fix run's cause after its title, one quiet line cut with an ellipsis.
+   Scoped to its two hosts so the rule stays out of runs/group-page.css. */
+:is(.chat-rc-members, .gpage-runs) .run-member-cause{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2);font-size:var(--fs-meta);}
+/* The Runs list pick column is 12px inside its 16px indent: the 16px mark keeps the dot's centre (2px either side). */
+.runs-pick > .vmark{margin-inline:-2px;}
+/* The Effort line (R-ux-1, effort-line.mjs): "Lean", a 4px track in three stretches, "Thorough". The fill is Worca's
+   pick, the upper arrow the person's choice, the lower arrow the plain task word. Each stretch is a 28px hit box whose
+   ::before draws its bar and which holds an 8px stop dot. The body keeps both label rows' height, so a pick never shifts
+   the card; each arrow sits at its stretch's middle. Ink tokens only, no motion. */
+.effort-line{display:flex;align-items:center;gap:8px;width:100%;min-width:0;max-width:440px;font-size:var(--fs-meta);color:var(--ink-2);}
+/* The fact row's value is one flex line: the block holding the line takes the row's width. */
+.rd-kv-v > div:has(> .effort-line){flex:1 1 auto;min-width:0;}
+.effort-end{flex-shrink:0;color:var(--ink-2);white-space:nowrap;}
+.effort-body{flex:1 1 auto;min-width:0;height:78px;display:grid;grid-template-rows:minmax(0,1fr) 28px minmax(0,1fr);}
+.effort-upper,.effort-lower{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:2px;min-width:0;}
+.effort-upper{grid-row:1;align-items:end;padding-bottom:7px;}
+.effort-lower{grid-row:3;align-items:start;padding-top:7px;}
+.effort-label,.effort-word{grid-column:1 / -1;min-width:0;line-height:1.25;}
+.effort-label{color:var(--ink);font-weight:600;}
+.effort-word{color:var(--ink-2);}
+.effort-upper[data-at="lean"] > .effort-label,.effort-lower[data-at="lean"] > .effort-word{justify-self:start;text-align:start;}
+.effort-upper[data-at="balanced"] > .effort-label,.effort-lower[data-at="balanced"] > .effort-word{justify-self:center;text-align:center;}
+.effort-upper[data-at="thorough"] > .effort-label,.effort-lower[data-at="thorough"] > .effort-word{justify-self:end;text-align:end;}
+.effort-arrow{position:absolute;width:0;height:0;margin-left:-5px;border:5px solid transparent;pointer-events:none;}
+.effort-arrow.is-down{bottom:0;border-top-color:var(--ink);border-bottom-width:0;}
+.effort-arrow.is-up{top:0;border-bottom-color:var(--ink-2);border-top-width:0;}
+[data-at="lean"] > .effort-arrow{left:calc((100% - 4px) / 6);}
+[data-at="balanced"] > .effort-arrow{left:50%;}
+[data-at="thorough"] > .effort-arrow{left:calc(100% - (100% - 4px) / 6);}
+.effort-track{grid-row:2;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;align-items:center;}
+.effort-stretch{position:relative;display:block;height:28px;border-radius:var(--r-xs);}
+.effort-stretch::before{content:"";position:absolute;left:0;right:0;top:12px;height:4px;background:var(--line-2);}
+.effort-stretch.is-filled::before{background:var(--ink);}
+.effort-stop-dot{position:absolute;left:50%;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;box-sizing:border-box;border-radius:50%;background:var(--panel);border:1.5px solid var(--ink-2);}
+.effort-line.is-picker .effort-stretch{cursor:pointer;}
+.effort-line.is-picker .effort-stretch:hover .effort-stop-dot,.effort-stretch[aria-checked="true"] .effort-stop-dot{border-color:var(--ink);}
+.effort-stretch:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;}
+.effort-line.is-picker .effort-stretch[aria-disabled="true"]{cursor:default;}
+/* The Story on the first step (shape/story-fold.mjs, flag shaperSmallRuns): label beside the proposal in a column as
+   wide as the longest label; above it once the card is 520px or less (.is-narrow, set by the fold, not the rd-kv query). */
+.care-story .rd-kv{container-type:normal;}
+.care-story .rd-kv-row{grid-template-columns:max-content minmax(0,1fr);}
+/* One label column for every row: the rows share the list's two tracks, so each proposal starts at the same edge. */
+@supports (grid-template-columns:subgrid){
+  .care-story .rd-kv{display:grid;grid-template-columns:max-content minmax(0,1fr);}
+  .care-story .rd-kv-row{grid-column:1 / -1;grid-template-columns:subgrid;}
+}
+.care-story.is-narrow .rd-kv-row{grid-template-columns:minmax(0,1fr);gap:2px;}
+.care-story .rd-kv-v{flex-wrap:nowrap;align-items:flex-start;}
+.care-story .rd-kv-v > .btn{flex:none;}
+.care-story .care-story-text{flex:1;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;}
+.care-story .care-story-intro,.care-start > .care-story-missing{margin:0;font-size:var(--fs-meta);color:var(--ink-2);}
+/* An edit (shape/story-edit.mjs): the field takes the proposal's place in its row; "Fill in again" at the right end of
+   the head line; the polite status line is empty until an edit says something. */
+.care-story-head{display:flex;align-items:center;gap:8px;min-width:0;}
+.care-story-head > .plan-check-line{box-sizing:border-box;min-width:0;max-width:100%;padding-right:8px;text-align:left;white-space:normal;}   /* a long counted head wraps on a narrow card */
+.care-story-head > .care-story-fill{flex:none;margin-left:auto;}
+.care-story .care-story-input{flex:1;min-width:0;width:auto;}
+.care-story .care-story-status{margin:0;font-size:var(--fs-meta);color:var(--ink-2);}
+.care-story .care-story-status:empty{display:none;}
+/* The first step says why it is here (shape/proposal.mjs, flag shaperSmallRuns): one body sentence under the title, then
+   the Effort row's indicator with its fixed-Effort cap beside it; under it once the card is 520px or less (.is-narrow,
+   set from card-width.mjs, the Story fold's rule). */
+.care-start > .care-why{margin:0 0 8px;font-size:var(--fs-body);line-height:var(--lh-body);color:var(--ink);}
+.care-effort{display:flex;align-items:center;gap:8px;min-width:0;}
+.rd-kv-v > div:has(> .care-effort){flex:1 1 auto;min-width:0;}
+.care-effort > .effort-line{flex:1 1 auto;}
+.care-effort > .care-fixed{flex-shrink:0;white-space:nowrap;font-size:var(--fs-meta);color:var(--ink-2);}
+.care-start.is-narrow .care-effort{flex-direction:column;align-items:flex-start;gap:2px;}
+/* Shaper small runs slice 7 (G6): a working run's split line (shape/work-line.mjs) stays one line. The stage and a run
+   number are never cut; the detail shrinks first, with an ellipsis, then the tail, then a plain title. */
+.run-work-line{display:flex;align-items:baseline;min-width:0;white-space:nowrap;overflow:hidden;}
+.run-work-line > span{flex:none;}
+.run-work-line .run-work-sep{white-space:pre;}
+.run-work-line > .run-work-detail{flex:0 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
+.run-work-line > .run-work-tail{flex:0 100 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
+.run-work-line > .run-work-lead.is-title{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
+/* Shaper small runs slice 10 (D15): the Overview's one "who is working now" line, a link to the run's Agents tab. One
+   line (the split work line above cuts the detail first), in the design system's link colour. */
+a.run-agents-now{display:flex;max-width:100%;color:var(--blue-ink-strong);text-decoration:none;font-size:var(--fs-body);line-height:var(--lh-body);}
+a.run-agents-now:hover{text-decoration:underline;}
+a.run-agents-now:focus-visible{text-decoration:underline;outline:2px solid var(--ink);outline-offset:2px;border-radius:var(--r-xs);}

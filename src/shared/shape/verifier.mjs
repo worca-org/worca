@@ -5,6 +5,9 @@
 // and the card read it.
 import { oneLineText, CHANGE_TEXT_MAX, normalizeChange } from './req-change.mjs';
 import { reasonLine, CONFIRM_REASON_MAX } from './ship-ledger.mjs';
+import { noteAnswerOf, noteOutcome } from './note-answers.mjs';
+import { describeWorkingRun } from './working-run.mjs';
+import { criteriaCount, criteriaWords } from './stored-words.mjs';
 
 /** The stored states of one check (`outline.verify.checks[].state`). */
 export const VERIFY_STATES = Object.freeze(['verifying', 'gaps', 'clean', 'accepted']);
@@ -64,6 +67,12 @@ export const GAP_KIND_WORDS = Object.freeze({
   scope: Object.freeze({ chip: 'adds a screen or scope', reason: 'the fix adds a screen or scope' }),
   requirement: Object.freeze({ chip: 'changes a requirement', reason: 'the fix changes a requirement' }),
 });
+/** Slice 12: a held kind's reason; a requirement gap names a criterion with `criteria`. */
+export const gapHoldReason = (kind, criteria = false) => (kind === 'requirement' && criteria
+  ? `the fix changes a ${criteriaWords(true).one}` : GAP_KIND_WORDS[kind]?.reason || '');
+/** Slice 12: a held kind's chip; a requirement gap names a criterion with `criteria`. */
+export const gapKindChip = (kind, criteria = false) => (kind === 'requirement' && criteria
+  ? `changes a ${criteriaWords(true).one}` : GAP_KIND_WORDS[kind]?.chip || '');
 /** Who answered a gap (the record's `answeredBy` values). */
 export const ANSWERED_BY_WORDS = Object.freeze({ away: 'decided by Away mode', you: 'decided by you' });
 /** The chat words of the gap stop: the gate message's reply line and the `/approve` refusal read both. */
@@ -74,7 +83,10 @@ export const GAP_REPLY_WORDS = Object.freeze({
   page: 'to ship with a gap (a reason is needed) or change a requirement, answer on the feature page in the Worca UI',
 });
 /** Slice 18 (D2): the page words only when no chat follows the feature (`false`); an unknown place keeps the card words. */
-export const gapAnswerWords = (hasChat) => (hasChat === false ? GAP_REPLY_WORDS.page : GAP_REPLY_WORDS.elsewhere);
+export const gapAnswerWords = (hasChat, { criteria = false } = {}) => {
+  const words = hasChat === false ? GAP_REPLY_WORDS.page : GAP_REPLY_WORDS.elsewhere;
+  return criteria ? words.replace('change a requirement', `change a ${criteriaWords(true).one}`) : words;
+};
 
 const missing = () => Object.assign(new TypeError('The Verifier wrote no result'), { code: 'VERIFY_RESULT_MISSING' });
 
@@ -145,13 +157,20 @@ export const GAP_ANSWERS = Object.freeze([
   Object.freeze({ value: 'ship', label: 'Ship with the gap', sub: 'Say why it can ship as is' }),
   Object.freeze({ value: 'change', label: 'Change the requirement', sub: 'A change run builds the new text, then the Verifier checks it' }),
 ]);
+/** Slice 12: the same answers with the change named in the story-criteria words. */
+const GAP_ANSWERS_CRITERIA = Object.freeze(GAP_ANSWERS.map((a) => (a.value === 'change'
+  ? Object.freeze({ ...a, label: `Change the ${criteriaWords(true).one}` }) : a)));
 const GAP_ANSWER_VALUES = new Set(GAP_ANSWERS.map((a) => a.value));
+/** Slice 12: was this gate stop built in the story-criteria words (verifyStop's `criteria`: live flag AND a marked
+ *  feature at ask time)? Read from its answers, so a stop saved and read back still says so. */
+export const stopInCriteria = (stop) => Array.isArray(stop?.answers)
+  && stop.answers.some((a) => a && a.value === 'change' && a.label === GAP_ANSWERS_CRITERIA[2].label);
 
 /** The gate stop (slice 8): C3's stop shape with reason `check` and `form: 'gaps'`. Every open gap is answered (fix, ship
  *  or change) before a run is added; Worca picks a fix run. `texts` holds each requirement's current text. Slice 10: `gaps`
  *  are the gaps held for the person (a non-plain one carries `kind` and its `hold` reason); `decided` lists the gaps Away
  *  mode already answered (`[{id, answer:'fix', by:'away'}]`, only when non-empty). */
-export function verifyStop({ gaps = [], round = 1, texts = {}, decided = [] } = {}) {
+export function verifyStop({ gaps = [], round = 1, texts = {}, decided = [], criteria = false } = {}) {
   const list = Array.isArray(gaps) ? gaps : [];
   const n = list.length;
   const first = list[0] || { id: '', why: NO_VERDICT };
@@ -166,9 +185,9 @@ export function verifyStop({ gaps = [], round = 1, texts = {}, decided = [] } = 
     gaps: list.map((g) => {
       const k = kindField(g.kind);
       return { id: g.id, why: g.why, text: typeof textOf[g.id] === 'string' ? textOf[g.id] : '',
-        ...(k.kind ? { kind: k.kind, hold: GAP_KIND_WORDS[k.kind].reason } : {}) };
+        ...(k.kind ? { kind: k.kind, hold: gapHoldReason(k.kind, criteria) } : {}) };
     }),
-    answers: GAP_ANSWERS,
+    answers: criteria ? GAP_ANSWERS_CRITERIA : GAP_ANSWERS,
     options: [opt('answer', 'Send answers', 'Every gap answered, then Worca adds the runs', 'answered the gaps', { decision: 'answer' })],
     ...(done.length ? { decided: done } : {}),
   };
@@ -263,13 +282,13 @@ export function verifyGateAnswer(stop, raw) {
 }
 
 /** The card log and audit words of a gate answer: `1 fix run · 1 changed requirement · 1 ships with a gap`. */
-export function gapAnswerSummary(answers) {
+export function gapAnswerSummary(answers, { criteria = false } = {}) {
   const list = Array.isArray(answers) ? answers : [];
   const n = (v) => list.filter((a) => a && a.answer === v).length;
   const fix = n('fix'); const change = n('change'); const ship = n('ship');
   return [
     fix ? plural(fix, 'fix run') : '',
-    change ? plural(change, 'changed requirement') : '',
+    change ? (criteria ? `${change} changed ${change === 1 ? criteriaWords(true).one : criteriaWords(true).many}` : plural(change, 'changed requirement')) : '',
     ship ? `${ship} ${ship === 1 ? 'ships' : 'ship'} with a gap` : '',
   ].filter(Boolean).join(' · ');
 }
@@ -288,7 +307,7 @@ function addedText(runs) {
 
 /** The receipts, one per check with a result. `owned` = the owned count (or the list). The gaps line says each fact
  *  once (owner direction d86d13181): "Verifier: 3 of 4 hold · 1 gap · run 5 added for it". */
-export function verifyLines(verify, { owned = null } = {}) {
+export function verifyLines(verify, { owned = null, criteria = false } = {}) {
   const out = [];
   for (const c of checksOf(verify)) {
     const r = c && c.result;
@@ -296,7 +315,7 @@ export function verifyLines(verify, { owned = null } = {}) {
     const held = Array.isArray(r.held) ? r.held.length : 0;
     const g = Array.isArray(r.gaps) ? r.gaps.length : 0;
     const n = Array.isArray(owned) ? owned.length : Number.isInteger(owned) ? owned : held + g;
-    if (c.state === 'clean') out.push(`Verified: the ${n} requirements owned by runs hold in the main flow`);
+    if (c.state === 'clean') out.push(`Verified: the ${n} ${criteriaWords(criteria).many} owned by runs hold in the main flow`);
     else if (c.state === 'accepted') out.push(`Verifier: ${plural(g, 'gap')} left open · you chose to ship with it`);
     else if (c.state === 'gaps') out.push(`Verifier: ${held} of ${n} hold · ${plural(g, 'gap')}${addedText(Array.isArray(c.gapRuns) ? c.gapRuns : [])}`);
   }
@@ -304,15 +323,16 @@ export function verifyLines(verify, { owned = null } = {}) {
 }
 
 /** Slice 10 (D9): one log line per gap a check's answer named: `Gap R-po-1 → fix, run 6 added · decided by Away mode`. */
-function gapAnswerLine(a, run, by) {
+function gapAnswerLine(a, run, by, criteria = false) {
   const added = Number.isInteger(run) ? `, run ${run} added` : '';
-  const what = a.answer === 'fix' ? `fix${added}` : a.answer === 'change' ? `requirement changed${added}` : 'ships with the gap';
+  const what = a.answer === 'fix' ? `fix${added}` : a.answer === 'change' ? `${criteriaWords(criteria).one} changed${added}` : 'ships with the gap';
   return `Gap ${a.id} → ${what} · ${ANSWERED_BY_WORDS[by]}`;
 }
 
 /** Slice 10 (D8): the card log's Verifier entries. Every verifyLines receipt at key `verify-N` (N = its index), and after
  *  the receipt of a check with `answeredBy`, one line per answered gap at `verify-N-ID`. A gap whose `answeredBy` value
- *  is unknown gets no line. */
+ *  is unknown gets no line. Slice 16 (D16): then one line per Fix now note at `verify-N-ID` (the note id); slice 17 (D17):
+ *  Later notes too, and accepted ones only with `opts.noteAnswers === true`. */
 export function verifyLogEntries(verify, opts = {}) {
   const out = [];
   let n = 0;
@@ -323,12 +343,54 @@ export function verifyLogEntries(verify, opts = {}) {
     n += 1;
     out.push({ key, text });
     const by = c.answeredBy && typeof c.answeredBy === 'object' ? c.answeredBy : null;
-    if (!by) continue;
-    const runOf = c.gapRunOf && typeof c.gapRunOf === 'object' ? c.gapRunOf : {};
-    for (const a of Array.isArray(c.answers) ? c.answers : []) {
-      if (!a || typeof a.id !== 'string' || !Object.hasOwn(by, a.id) || !Object.hasOwn(ANSWERED_BY_WORDS, by[a.id])) continue;
-      out.push({ key: `${key}-${a.id}`, text: gapAnswerLine(a, runOf[a.id], by[a.id]) });
+    if (by) {
+      const runOf = c.gapRunOf && typeof c.gapRunOf === 'object' ? c.gapRunOf : {};
+      for (const a of Array.isArray(c.answers) ? c.answers : []) {
+        if (!a || typeof a.id !== 'string' || !Object.hasOwn(by, a.id) || !Object.hasOwn(ANSWERED_BY_WORDS, by[a.id])) continue;
+        out.push({ key: `${key}-${a.id}`, text: gapAnswerLine(a, runOf[a.id], by[a.id], opts.criteria === true) });
+      }
     }
+    out.push(...noteAnswerEntries(c, key, { accept: opts.noteAnswers === true }));
+  }
+  return out;
+}
+
+/** Slices 16 and 17 (D16, D17): after a check's gap lines, one line per answered note of that check, by its 1-based
+ *  position, in note order, with its current answer's outcome (noteOutcome): `Note 1 → Fix run 13 added · decided by you`,
+ *  `Note 1 → Fix run to add · …`, `Note 2 → Follow-up · …`, and with `accept` `Note 3 → Accepted · …`. Only the position
+ *  and the run number enter the line, never the note's text. Fix now and Later are not gated on the flag: only the flag's
+ *  routes write `noteAnswers`. */
+function noteAnswerEntries(c, key, { accept = false, withAt = false } = {}) {
+  const notes = c.result && Array.isArray(c.result.findings) ? c.result.findings : [];
+  const out = [];
+  notes.forEach((n, i) => {
+    if (!n || typeof n.id !== 'string') return;
+    const answer = noteAnswerOf(c, n.id);
+    if (!answer || (answer === 'accept' && !accept)) return;
+    const run = answer === 'fix' ? c.noteAnswers[n.id].run : undefined;
+    const what = noteOutcome({ answer, ...(Number.isInteger(run) ? { run } : {}) });
+    const entry = { key: `${key}-${n.id}`, text: `Note ${i + 1} → ${what} · decided by you` };
+    if (withAt) {
+      const at = (answer === 'accept' ? c.acks : c.noteAnswers)[n.id].at;
+      entry.at = typeof at === 'string' ? at : null;
+    }
+    out.push(entry);
+  });
+  return out;
+}
+
+/** Shaper D7: the feature log's record of the note answers, one per answered note in check order: the log's words and
+ *  keys (verifyLogEntries), the stored time (null when missing) and who (`you`: only a person answers a note). An
+ *  accepted note only with `accept`. */
+export function noteAnswerHistory(verify, { accept = false } = {}) {
+  const out = [];
+  let n = 0;
+  for (const c of checksOf(verify)) {
+    // The keys follow verifyLogEntries' skip rule: a check without a line is skipped and takes no key.
+    if (verifyLines({ checks: [c] })[0] === undefined) continue;
+    const key = `verify-${n}`;
+    n += 1;
+    for (const e of noteAnswerEntries(c, key, { accept, withAt: true })) out.push({ ...e, by: 'you' });
   }
   return out;
 }
@@ -350,11 +412,47 @@ function checkRowWord(state, gaps) {
 }
 const roundText = (round) => (Number.isInteger(round) && round > 0 ? String(round) : '1');
 
-/** A check row's words: `{title: 'Verifier · round 2', word: '1 gap', text: 'Verifier · round 2 · 1 gap'}`. */
-export function checkRowWords({ round, state, gaps } = {}) {
+const runList = (runs) => (runs.length === 1 ? `run ${runs[0].run}` : `runs ${joinNames(runs.map((r) => String(r.run)))}`);
+const allDone = (runs) => runs.every((r) => r && r.done === true);
+/** One kind of answer in a finished round's outcome, one entry per gap: each run is named once, the gaps are counted.
+ *  `counted` (two or more kinds): `1 fixed by run 22`, `run 23 changes 2`; alone: `fixed by run 22`, `run 22 fixes it`,
+ *  `run 23 changes them`, `runs 22 and 23 fix them`. */
+function runsPart(runs, counted, { done, one, many }) {
+  const n = runs.length;
+  const named = runs.filter((r, k) => runs.findIndex((o) => o.run === r.run) === k);
+  if (allDone(runs)) return `${counted ? `${n} ` : ''}${done} by ${runList(named)}`;
+  const verb = named.length === 1 ? one : many;
+  return `${runList(named)} ${verb} ${counted ? n : n === 1 ? 'it' : 'them'}`;
+}
+/** Slice 11 (D11): what happened to a finished round's gaps, in order fixed, changed, shipped; '' when nothing is on record. */
+function outcomeParts(outcome) {
+  const o = outcome && typeof outcome === 'object' ? outcome : {};
+  const fixed = Array.isArray(o.fixed) ? o.fixed : [];
+  const changed = Array.isArray(o.changed) ? o.changed : [];
+  const shipped = Number.isInteger(o.shipped) && o.shipped > 0 ? o.shipped : 0;
+  const counted = [fixed.length > 0, changed.length > 0, shipped > 0].filter(Boolean).length > 1;
+  const shipWord = o.reason === false ? 'shipped' : 'shipped with a reason';
+  return [
+    fixed.length ? runsPart(fixed, counted, { done: 'fixed', one: 'fixes', many: 'fix' }) : '',
+    changed.length ? runsPart(changed, counted, { done: 'changed', one: 'changes', many: 'change' }) : '',
+    shipped ? `${counted ? `${shipped} ` : ''}${shipWord}` : '',
+  ].filter(Boolean).join(', ');
+}
+
+/** A check row's words: `{title: 'Verifier · round 2', word: '1 gap', text: 'Verifier · round 2 · 1 gap'}`. Slice 11
+ *  (D11), with `smallRuns`: a round with no record reads `finished`, and a finished round with gaps (gaps, or passed once
+ *  shipped) reads its count and its outcome, `2 gaps · 1 fixed by run 22, 1 shipped with a reason`, never `passed`.
+ *  Small runs slice 9 (D9), with `smallRuns`: a checking round says its title alone; its pulsing shield says it checks. */
+export function checkRowWords({ round, state, gaps, outcome, record } = {}, { smallRuns = false } = {}) {
   const title = `Verifier · round ${roundText(round)}`;
-  const word = checkRowWord(state, gaps);
-  return { title, word, text: `${title} · ${word}` };
+  let word = checkRowWord(state, gaps);
+  if (smallRuns && state === 'verifying') word = '';
+  else if (smallRuns && record === false) word = 'finished';
+  else if (smallRuns && (state === 'passed' || state === 'gaps') && gapCountOf(gaps) !== null) {
+    const parts = outcome ? outcomeParts(outcome) : '';
+    word = `${plural(gaps, 'gap')}${parts ? ` · ${parts}` : ''}`;
+  }
+  return { title, word, text: word ? `${title} · ${word}` : title };
 }
 
 const GROUP_LINE = Object.freeze({
@@ -363,10 +461,14 @@ const GROUP_LINE = Object.freeze({
   stopped: { state: 'stopped', word: 'stopped', count: false },
 });
 /** The group row's state and line from the newest round (`{state, line}`), or null for a passed or answered round: the
- *  members (and the group's hold) decide then. */
+ *  members (and the group's hold) decide then. Small runs slice 9 (D6): a checking round reads the one checking line
+ *  (working-run.mjs), with its round and, from round 2, the fix runs it follows. */
 export function checkGroupLine(check) {
   const g = check && Object.hasOwn(GROUP_LINE, check.state) ? GROUP_LINE[check.state] : null;
   if (!g) return null;
+  if (check.state === 'verifying') {
+    return { state: g.state, line: describeWorkingRun({ verifierRound: Number(roundText(check.round)), fixRuns: check.fixRuns }).line };
+  }
   const n = g.count ? gapCountOf(check.gaps) : null;
   return { state: g.state, line: `Verifier round ${roundText(check.round)} ${g.word}${n !== null ? ` · ${plural(n, 'gap')}` : ''}` };
 }
@@ -385,8 +487,130 @@ export function checkRowDot(state, gaps) {
   return { ...ROW_DOT[s], label: Object.hasOwn(DOT_LABEL, s) && !named ? DOT_LABEL[s] : null };
 }
 
+/** Slice 14 (R-ux-4): the Verifier mark's tones (ui/public/shape/verifier-mark.mjs paints them). */
+export const VERIFIER_MARK_TONES = Object.freeze(['done', 'checking', 'waiting', 'failed', 'other']);
+const MARK_TONE = Object.freeze({ passed: 'done', gaps: 'done', verifying: 'checking', asking: 'waiting', failed: 'failed' });
+/** A check row state's mark tone. A finished round with gaps reads done, or other (grey) with `smallRuns` (slice 11, D1);
+ *  paused, stopped and anything unknown are other. */
+export function verifierMarkTone(state, { smallRuns = false } = {}) {
+  if (smallRuns && state === 'gaps') return 'other';
+  return Object.hasOwn(MARK_TONE, state) ? MARK_TONE[state] : 'other';
+}
+
+/** Slice 11 (D2): a check row's tone. With `smallRuns` a shipped round (passed with gaps) and a round with no record kept
+ *  read as a finished round with gaps; everything else is verifierMarkTone. */
+export function checkRowTone({ state, gaps, record } = {}, { smallRuns = false } = {}) {
+  const s = smallRuns && state === 'passed' && (gapCountOf(gaps) !== null || record === false) ? 'gaps' : state;
+  return verifierMarkTone(s, { smallRuns });
+}
+
+/** Slice 11 (D12): why the Verifier runs, one sentence in both wordings. */
+export const VERIFIER_WHY = 'All runs are done, so the result is checked against the requirements.';
+/** Slice 12: the same sentence, naming the story criteria with `criteria` (live flag AND a marked feature). */
+export const verifierWhy = (criteria = false) => (criteria ? `All runs are done, so the result is checked against the ${criteriaWords(true).lower}.` : VERIFIER_WHY);
+
+/** Slice 11 (D7): a fix run's cause (`{round, id}` or `{round, note}`) as its row's suffix; null when missing or malformed.
+ *  The plain wording leaves the requirement id out; a note is named by its number in both. */
+export function fixCauseText(cause, { plain = false } = {}) {
+  if (!cause || typeof cause !== 'object' || !Number.isInteger(cause.round) || cause.round < 1) return null;
+  const head = `fix from the Verifier's round ${cause.round}`;
+  if (typeof cause.id === 'string' && cause.id) return plain ? head : `${head} · ${cause.id}`;
+  if (Number.isInteger(cause.note) && cause.note > 0) return `${head} · note ${cause.note}`;
+  return null;
+}
+
+const RUN_ROW_WORD = Object.freeze({ verifying: 'checking', asking: 'waiting for you', paused: 'paused', failed: 'failed', stopped: 'stopped' });
+/** The run-list Verifier row from featureView's `verify` (`{state, word, tone}`), or null when the Verifier is not
+ *  checking, waiting, paused or halted. A halted check splits by its run's status, as checkRowState does. Small runs
+ *  slice 9 (D9), with `smallRuns`: a checking round's word is its round alone (`round 2`); the head says the fix runs. */
+export function verifierRunRowOf(verify, { runStatus = null, smallRuns = false } = {}) {
+  const v = verify && verify.state;
+  let state = null;
+  if (v === 'verifying' || v === 'asking' || v === 'paused') state = v;
+  else if (v === 'halted') state = runStatus === 'failed' || runStatus === 'error' ? 'failed' : 'stopped';
+  if (!state) return null;
+  const word = smallRuns && state === 'verifying' ? `round ${roundText(verify.round)}` : RUN_ROW_WORD[state];
+  return { state, word, tone: verifierMarkTone(state, { smallRuns }) };
+}
+
 /** A Verifier run's stored title: it starts with `Verifier`, so the run reads as one wherever it shows alone. */
 export function verifierRunTitle(featureTitle, round) {
   const base = `Verifier · ${featureTitle}`;
   return Number.isInteger(round) && round > 0 ? `${base} · round ${round}` : base;
 }
+
+// ── Run 10 (D5, D7): the Verifier's two stops on the shared description (stop-description.mjs spreads
+// VERIFIER_DESCRIBERS into STOP_DESCRIBERS). The gaps' main button follows the per-gap picks and names them; it is off,
+// with the reason, until every pick has the text it needs. A button names an option by `value`, never a payload.
+
+/** The halted Verifier check (featureView.verify) as a stop-shaped input; null for any other state. */
+export function verifierStoppedStop(verify) {
+  if (!verify || verify.state !== 'halted') return null;
+  return { reason: 'verifier-stopped', run: null, node: 'n_verify', options: [{ value: 'resume' }] };
+}
+
+const isBlank = (v) => !String(v || '').trim();
+const GAP_OFF = Object.freeze({ ship: 'Why it can ship as is first', change: 'The requirement as it should read first' });
+const GAP_OFF_CRITERIA = Object.freeze({ ...GAP_OFF, change: `The ${criteriaWords(true).one} as it should read first` });
+const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** One gap's pick: `picks[id]` ({answer, text}), else Worca's pick with no text. */
+function pickOf(stop, picks, id) {
+  const p = picks && typeof picks === 'object' ? picks[id] : null;
+  const answer = p && GAP_ANSWER_VALUES.has(p.answer) ? p.answer : stop.pick;
+  return { answer, text: p && typeof p.text === 'string' ? p.text : '' };
+}
+
+/** The change part of the main label: ids in the technical form, "it" or a count in the plain one. */
+function changePart(ids, plain, mixed, criteria = false) {
+  if (!plain) return `${mixed ? 'change' : 'Change'} ${joinNames(ids)}`;
+  if (ids.length === 1) return mixed ? `change the ${criteriaWords(criteria).one}` : 'Change it';
+  return `${mixed ? 'change' : 'Change'} ${criteriaCount(ids.length, criteria)}`;
+}
+
+function describeGaps(stop, { plain, picks, criteria }) {
+  const gaps = stop.gaps;
+  const chosen = gaps.map((g) => ({ id: g.id, ...pickOf(stop, picks, g.id) }));
+  const ids = (v) => chosen.filter((p) => p.answer === v).map((p) => p.id);
+  const fix = ids('fix').length; const ship = ids('ship').length; const change = ids('change');
+  const lacking = chosen.find((p) => (p.answer === 'ship' || p.answer === 'change') && isBlank(p.text));
+  const offReason = lacking ? (criteria ? GAP_OFF_CRITERIA : GAP_OFF)[lacking.answer] : null;
+  const runs = fix > 0 || change.length > 0;
+  let label;
+  if (!runs) label = `Ship with ${plural(ship, 'gap')}`;
+  else {
+    const parts = [
+      fix ? `add ${plural(fix, 'fix run')}` : '',
+      ship ? `ship ${plural(ship, 'gap')}` : '',
+      change.length ? changePart(change, plain, true, criteria) : '',
+    ].filter(Boolean);
+    label = parts.length === 1 && change.length ? `${changePart(change, plain, false, criteria)}, then check again`
+      : `${capital(parts.join(', '))}, then check again`;
+  }
+  const listed = ship === 1 ? 'the gap is listed at Ship with your reason' : 'the gaps are listed at Ship with your reasons';
+  let then;
+  if (!runs) then = `${listed}. Nothing starts.`;
+  else {
+    const clauses = [
+      fix ? (fix === 1 ? 'the fix run starts without asking' : 'the fix runs start without asking') : '',
+      change.length ? (change.length === 1 ? 'a change run builds the new text' : `${change.length} change runs build the new texts`) : '',
+    ].filter(Boolean);
+    then = `${clauses.join(', ')}; the Verifier checks again.${ship ? ` ${capital(listed)}.` : ''}`;
+  }
+  return {
+    key: 'verifier-gaps', title: `Your turn: answer ${plural(gaps.length, 'gap')}`, body: stop.text ?? null,
+    main: { label, value: 'answer' }, then: offReason ? null : then, other: null, offReason,
+  };
+}
+
+const describeVerifierStopped = () => ({
+  key: 'verifier-stopped', title: 'Your turn: the Verifier stopped',
+  body: 'The check did not finish. Nothing is added or shipped until it runs again.',
+  main: { label: 'Run the Verifier check again', value: 'resume' }, then: 'a fresh check starts.', other: null, offReason: null,
+});
+
+/** The registry entries stop-description.mjs spreads into STOP_DESCRIBERS, after the stopped run. */
+export const VERIFIER_DESCRIBERS = [
+  ['verifier-gaps', { match: (stop) => stop.node === 'n_verify' && stop.form === 'gaps' && Array.isArray(stop.gaps), describe: describeGaps }],
+  ['verifier-stopped', { match: (stop) => stop.reason === 'verifier-stopped', describe: describeVerifierStopped }],
+];

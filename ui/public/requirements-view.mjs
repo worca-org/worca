@@ -12,7 +12,7 @@
 
 import { gitOn, onGitChange, GIT_MISSING_TEXT } from './git-gate.mjs';
 import { makeSwitch } from './switch.mjs';
-import { icon as sharedIcon } from './icons.mjs';
+import { icon as sharedIcon, runIcon } from './icons.mjs';
 import { openRunSetupOverlay, RUN_IN_PROGRESS_TEXT } from './run-setup-overlay.mjs';
 import { STATE, READY_CHECKS, RUN_LIVE, liveStart, readyText } from './feature-pull/labels.mjs';
 import { START_AGAIN_TEXT } from './feature-pull/run-flow.mjs';
@@ -79,7 +79,6 @@ const ICONS = Object.freeze({
   dots: [['circle', { cx: 5, cy: 12, r: 1.6 }], ['circle', { cx: 12, cy: 12, r: 1.6 }], ['circle', { cx: 19, cy: 12, r: 1.6 }]],
   ask: [['path', { d: 'M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-6.5L8 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z' }],
     ['path', { d: 'M9.9 9.1a2.2 2.2 0 1 1 3.2 2c-.7.4-1.1.9-1.1 1.6' }], ['path', { d: 'M12 15v.01' }]],
-  play: [['path', { d: 'M6 4l14 8-14 8V4Z' }]],
   warn: [['path', { d: 'M12 3l9.5 17h-19L12 3z' }], ['path', { d: 'M12 10v4.5M12 17.5v.01' }]],
   // A8 (board 15): the drop zone's clip, a file chip's page and picture, the privacy note's i
   clip: [['path', { d: 'M21 12.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5' }]],
@@ -2032,7 +2031,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         workflowsFailed && !c.open ? h('p', { class: 'hint warn req-build-warn', role: 'status', text: 'Could not load workflows; only Auto is offered.' }) : null,
         filesForRun(f), reportRow(f, 'card')),   // A6 D15, board 29 (6)
       h('button', { type: 'button', class: 'btn btn-primary req-build-go', 'data-ui': 'start-go', 'data-start': '', disabled: starting,
-        onclick: (e) => startFlow(f, { trigger: e.currentTarget }) }, icon(ICONS.play, { size: 14, fill: 'currentColor', stroke: 'none' }), 'Start in Worca'));
+        onclick: (e) => startFlow(f, { trigger: e.currentTarget }) }, runIcon(document), 'Start in Worca'));
   }
 
   // ---- Started (board Started.dc.html, A2 D10/D11): the runs, the total, what changed since ----
@@ -2068,7 +2067,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': 'start-again', 'data-start': '',
           disabled: !changed || isLocked(f) || starting || !(r.ok || r.overridable),
           title: changed ? null : 'Nothing changed since the last start',
-          onclick: (e) => startFlow(f, { trigger: e.currentTarget }) }, `Start again with v${nextVersion(f)}`)),
+          onclick: (e) => startFlow(f, { trigger: e.currentTarget }) }, runIcon(document), `Start again with v${nextVersion(f)}`)),
       h('div', { class: 'req-run-rows' }, ...starts.flatMap((s) => [row(s), noteBlock(s)])),
       reportRow(f, 'runs'),   // A6 D15: Start again reports back too
       h('p', { class: 'hint req-run-total' }, `Total for ${f.id} so far: `, h('code', { text: `${f.anyEstimated && req > 0 ? '≈' : ''}${usd(req + build)}` }),
@@ -2518,7 +2517,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
           r.overridable ? h('button', { type: 'button', class: 'link-btn req-start-anyway', 'data-ui': 'start-anyway', 'data-start': '', disabled: locked,
             onclick: (e) => startFlow(f, { override: true, trigger: e.currentTarget }) }, "Start before it's Ready…") : null,
           cardStarts ? null : h('button', { type: 'button', class: r.ok ? 'btn btn-primary btn-sm req-start' : 'btn btn-sm req-start', 'data-ui': 'start', 'data-start': '', disabled: !r.ok || locked,
-            onclick: (e) => startFlow(f, { override: false, trigger: e.currentTarget }) }, 'Start in Worca'))));
+            onclick: (e) => startFlow(f, { override: false, trigger: e.currentTarget }) }, runIcon(document), 'Start in Worca'))));
   }
 
   // ---- A8: the Files card (board 16; 17 is its dark theme; 20 its phone width) ----

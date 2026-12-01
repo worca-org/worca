@@ -1,4 +1,5 @@
 import { icon } from './icons.mjs';
+import { jobRow } from '../../src/shared/model-jobs.mjs';
 import { renderInheritField, readDirtyFields, readInheritField, inheritText, formatPair } from './inherit-field.mjs';
 import { engineLabel, engineChoiceLabel, isBetaEngine, ENGINE_NAMES, MODEL_ENGINE_NAMES, SIGN_IN_ENGINE_NAMES, CHAT_ENGINE_NAMES, ENGINES } from '../../src/shared/engine-switch.mjs';
 import { applyEngineLocks, engineLock } from './engine-locks.mjs';
@@ -12,9 +13,11 @@ export const ENGINE_EFFORTS = Object.freeze({ claude: Object.freeze(['medium', '
   gemini: Object.freeze(['low', 'medium', 'high']), qwen: Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']) });
 // An inherited value's label; an unset one stays null, so the field shows its bare heading.
 const engineName = (v) => (v == null ? null : engineLabel(v));
-export const helpersNote = (engine) => (engine === 'copilot' ? "Copilot runs its helper jobs (titles, overview, PR description, Auto classifier, Away mode's decider) on its own default model."
-  : `${engineLabel(engine)} runs its helper jobs (titles, overview, PR description, Auto classifier, Away mode's decider) on Claude. Pick them under Claude Code.`);
-export const JOB_LABELS = Object.freeze({ title: 'Titles', classifier: 'Auto workflow classifier', overview: 'Run overview', prDescription: 'PR description', memoryDefrag: 'Memory defragment', agentGen: 'Agent generation', naming: 'Run naming', commandSummary: 'Command summaries', guide: 'Guide', workspaceScan: 'Workspace scan', requirementsInterview: 'Requirements interview', secondOpinion: 'Second-opinion reviewer' });
+// The run's helper jobs, named from the one job table (model-jobs.mjs MODEL_JOBS).
+const RUN_HELPER_JOBS = ['title', 'overview', 'prDescription', 'classifier', 'prTriage', 'awayDecider'].map((id) => jobRow(id).label).join(', ');
+export const helpersNote = (engine) => (engine === 'copilot' ? `Copilot runs its helper jobs (${RUN_HELPER_JOBS}) on its own default model.`
+  : `${engineLabel(engine)} runs its helper jobs (${RUN_HELPER_JOBS}) on Claude. Pick them under Claude Code.`);
+export const JOB_LABELS = Object.freeze({ title: 'Titles', classifier: 'Auto workflow classifier', overview: 'Run overview', prDescription: 'PR description', memoryDefrag: 'Memory defragment', agentGen: 'Agent generation', naming: 'Run naming', commandSummary: 'Command summaries', guide: 'Refiner', workspaceScan: 'Workspace scan', requirementsInterview: 'Requirements interview', secondOpinion: 'Second-opinion reviewer' });
 // The setting id of an engine's helper slot, as settings-cascade.mjs names it: memory defragment
 // and workspace scan are runs of their own (spec §3.1 "own-run models"), the rest are utility jobs.
 // Agent generation, Run naming and Command summaries have no cascade entry (user-only, Claude-only); their ids are the
@@ -224,6 +227,8 @@ const ROLES_HOST = new WeakMap();
 /** The role picks (the setup assistant): per harness, one model + effort row per role. Binds its
  *  listeners once per host. `engines`: the harnesses to show (every engine with roles by default; the setup assistant
  *  passes the ready ones); `switchLevel`: the engine switch's level (Expert by default; the setup assistant passes null, every level). */
+// The harnesses where an empty role runs Worca's default (src/core/role-defaults.mjs ROLE_DEFAULT_HARNESSES).
+const WORCA_DEFAULT_HARNESSES = Object.freeze(['claude', 'codex']);
 export function renderRolesSection(host, { roles = {}, catalog = [], engine = 'claude', engines = ROLE_HARNESSES, switchLevel = 'expert', status = null, onChange = null, roleDefaults = null, claudeAuth = 'unknown' } = {}) {
   const doc = host.ownerDocument; host.replaceChildren();
   const shown = ROLE_HARNESSES.filter((h) => engines.includes(h));
@@ -239,15 +244,21 @@ export function renderRolesSection(host, { roles = {}, catalog = [], engine = 'c
     panel.append(Object.assign(doc.createElement('h3'), { className: 'engine-card-name', textContent: engineLabel(h) }));
     for (const r of MODEL_ROLES) {
       // #1450: an empty role runs Worca's default on Claude Code (signed in or unknown) and Codex; elsewhere the tool decides.
+      // With no default there (Claude Code signed out, or the default not in the catalog) an empty role has no model, and
+      // its jobs refuse (model-roles.mjs roleUnsetMessage) until a model or "Let <tool> decide" is picked.
       const dflt = roleDefaults && !(h === 'claude' && claudeAuth === 'signed-out') ? roleDefaults?.[h]?.[r]?.model : null;
       const tool = h === 'codex' ? 'Codex' : engineLabel(h);
+      const refuses = !!roleDefaults && !dflt && WORCA_DEFAULT_HARNESSES.includes(h);
       const defaultLabel = !roleDefaults ? "each job's own default"
-        : dflt ? `Worca's default (${catalog.find((m) => m?.id === dflt)?.label || dflt})` : toolDecidesText(engineLabel(h));
+        : dflt ? `Worca's default (${catalog.find((m) => m?.id === dflt)?.label || dflt})`
+          : refuses ? (h === 'claude' && claudeAuth === 'signed-out' ? 'None: its jobs stop until you sign in or pick one' : 'None: its jobs stop until you pick one')
+            : toolDecidesText(engineLabel(h));
       const el = renderInheritField(doc, { id: `models.${h}.roles.${r}`, label: ROLE_LABELS[r], hint: ROLE_HINTS[r], kind: 'model', level: 'user', engine: h,
         catalog, efforts: ENGINE_EFFORTS[h], own: roles?.[h]?.[r], inherited: { value: undefined, source: 'default' }, defaultLabel,
-        // A saved "Let <tool> decide" always keeps its option (Claude Code signed out has no default to offer it over):
-        // without it the select would read empty and the next change would clear the stored choice.
-        ...(dflt || isCliDecides(roles?.[h]?.[r]) ? { decideLabel: decidesLabel(tool) } : {}) });
+        effortNeedsModel: true,
+        // "Let <tool> decide" is offered over Worca's default, over a role whose jobs would refuse, and whenever it is saved
+        // (without it the select would read empty and the next change would clear the stored choice).
+        ...(dflt || refuses || isCliDecides(roles?.[h]?.[r]) ? { decideLabel: decidesLabel(tool) } : {}) });
       const clear = el.querySelector('.inherit-clear');
       if (clear) { clear.replaceChildren(icon(doc, 'x', 14)); clear.setAttribute('aria-label', `Clear ${ROLE_LABELS[r]}`); clear.title = 'Clear: each job uses its own default'; }
       panel.append(el);

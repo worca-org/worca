@@ -6,11 +6,14 @@ import { applyOutlineEdits } from '../../../src/shared/shape/slices.mjs';
 import { askKindOf } from '../ask/registry.mjs';
 import { clarifyText, planApprovedText, splitText, gateText, NOT_SPLIT_TEXT, REQUIREMENTS_AGREED, runsApprovedText } from '../../../src/shared/shape/feature-log.mjs';
 import { planApprovedLine } from '../log-line.mjs';
-import { isRequirementsAsk } from './step-card.mjs';
+import { isRequirementsAsk, smallRunsAsk } from './step-card.mjs';
 import { careRecordLine } from '../../../src/shared/shape/feature-record.mjs';
 import { remarkUpdatedText } from '../../../src/shared/shape/feature-log.mjs';
 import { skipLine } from '../../../src/shared/shape/prototype.mjs';
 import { stopDoneText } from '../../../src/shared/shape/run-stops.mjs';
+import { effortOn, criteriaOn } from './effort-word.mjs';
+import { NEW_WORDS } from '../../../src/shared/shape/stored-words.mjs';
+import { careStory, storyReceiptLine } from '../../../src/shared/shape/story.mjs';
 
 /** The receipt of an agreed Requirements step; the chat run card's fallback says the same. One source: feature-log (B1). */
 export { REQUIREMENTS_AGREED };
@@ -30,14 +33,24 @@ export function stepReceipt(pq, payload, opts = {}) {
     // B2 (D18): the fixed fact Care reads as after Start; who chose it is the server's rule (the pick is the default).
     const position = p.care && p.care.position;
     const pick = pq.care && pq.care.pick ? pq.care.pick.position : null;
-    return position ? careRecordLine({ position, worcaPick: pick, chosenBy: position === pick ? 'default' : 'person' }) : null;
+    if (!position) return null;
+    const effort = effortOn();
+    const line = careRecordLine({ position, worcaPick: pick, chosenBy: position === pick ? 'default' : 'person' }, { effort });
+    // E7: the story's counts (never a part's text) follow the Effort line once Start hands it over.
+    const story = effort ? careStory(pq) : null;
+    return story ? `${line} · ${storyReceiptLine(story)}` : line;
   }
-  if (kind === 'prototype') return prototypeReceipt(pq.prototype || {}, p, opts);
+  if (kind === 'prototype') return prototypeReceipt(pq.prototype || {}, p, { ...opts, criteria: criteriaOn(undefined, smallRunsAsk(pq)) });
   if (kind === 'gate') return gateText(d);
   if (kind === 'recovery') return d === 'retry' ? 'Retried' : d === 'abort' ? 'Aborted' : 'Paused';
   if (kind === 'plan') {
     const plan = pq.plan || {};
     if (isRequirementsAsk(pq)) {
+      // Slice 12 (H9): a marked ask with the live flag names the story criteria.
+      if (criteriaOn(undefined, smallRunsAsk(pq))) {
+        return d === 'approve' ? NEW_WORDS.agreed : d === 'stop' ? `Stopped at the ${NEW_WORDS.name.toLowerCase()}`
+          : d === 'retry' ? 'Tried again' : `Changes asked · ${NEW_WORDS.name}`;
+      }
       return d === 'approve' ? REQUIREMENTS_AGREED : d === 'stop' ? 'Stopped at the requirements'
         : d === 'retry' ? 'Tried again' : 'Changes asked · Requirements';
     }
@@ -72,10 +85,10 @@ export function stepReceipt(pq, payload, opts = {}) {
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 /** C1: the Prototype step's receipts: the remark that changed a requirement, the confirm and the skip; nothing for the
  *  other answers (a build, a remark still to match, Keep). `register: 'plain'` names no id. */
-function prototypeReceipt(v, p, { register } = {}) {
+function prototypeReceipt(v, p, { register, criteria = false } = {}) {
   const d = p.decision;
   if (d === 'change' && v.remark && v.remark.id) {
-    return register === 'plain' ? `Your remark: “${v.remark.text}” → the requirement is updated` : remarkUpdatedText(v.remark.text, v.remark.id);
+    return register === 'plain' ? `Your remark: “${v.remark.text}” → the ${criteria ? NEW_WORDS.one : 'requirement'} is updated` : remarkUpdatedText(v.remark.text, v.remark.id);
   }
   if (d === 'confirm') {
     const n = Array.isArray(v.screens) ? v.screens.length : 0;

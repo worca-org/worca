@@ -757,7 +757,9 @@
           ".chat-rc-actions",
           ".rd-actions",
           ".run-member",
-          ".gpage"
+          ".gpage",
+          ".ov-role",
+          ".chat-rc-next"
         ],
         "feature": "runs",
         "name": "group-page"

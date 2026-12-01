@@ -709,3 +709,82 @@ test('without smallRuns, a hold carrying R-comp-1 draws no "Compliance" and toda
   assert.equal($$(FOLD).length, 1);
   assert.equal($('.plan-approve').textContent, 'Agree and plan');
 });
+
+// ── Run 13 (R-ux-3, brief F5): the step's role folds draw the role icons, named by the role ───────────────────────────
+test('s13: flag on, the step\'s role folds draw the role icons named by the role; flag off keeps the letter box', async () => {
+  const { ROLE_ICONS, NO_ROLE_ICON } = await import('../ui/public/chat/role-picker.mjs');
+  const { icon } = await import('../ui/public/icons.mjs');
+  const WANT = [['Product', ROLE_ICONS.product], ['Engineering', ROLE_ICONS.architect], ['Design', ROLE_ICONS.ux], ['DevOps', ROLE_ICONS.devops],
+    ['Security', ROLE_ICONS.security], ['Compliance', ROLE_ICONS.compliance], ['QA', ROLE_ICONS.qa], ['Release', NO_ROLE_ICON]];
+  doc.documentElement.dataset.flags = 'shaperSmallRuns';
+  try {
+    for (const lead of ['architect', 'product']) {
+      const { $$ } = setup({ pq: srAsk({ lead }) });
+      const all = heads($$);
+      assert.deepEqual(all.map(nameOf), WANT.map(([n]) => n), lead);
+      assert.equal($$('.shape-role-fold-ic').length, 0, `${lead}: no letter box`);
+      all.forEach((head, i) => {
+        const [name, glyph] = WANT[i];
+        const ic = head.querySelector(':scope > .plan-check-icon[role="img"]');
+        assert.ok(ic, `${name}: an icon`);
+        assert.deepEqual([ic.getAttribute('aria-label'), ic.getAttribute('title')], [name, name]);
+        assert.equal(ic.innerHTML, icon(doc, glyph, 14).outerHTML, `${name}: the role picker's icon`);
+        assert.equal(ic.nextElementSibling.className, 'shape-role-fold-name');
+      });
+      // F6's summary words and grid are the tab's only: the step keeps its own, and its plain wording hides the ids.
+      assert.equal(all[2].querySelector('.plan-fold-text').textContent, 'added 1', 'Design, never the lead here');
+      assert.equal($$('.shape-role-fold .plan-check-id').every((e) => e.hidden), lead === 'product', lead);
+      assert.equal($$('.shape-role-fold .plan-check-row .plan-check-icon').length, 0, 'the step\'s rows keep their layout');
+    }
+  } finally { delete doc.documentElement.dataset.flags; }
+  const off = setup({ pq: srAsk() });
+  assert.equal(off.$$('.shape-role-fold-head > .plan-check-icon').length, 0, 'flag off: no role icon');
+  assert.equal(off.$$('.shape-role-fold-ic').length, WANT.length, 'flag off: the letter boxes');
+});
+
+// ── Slice 12 (H9, D2): a marked Requirements step with the flag on says criteria; unmarked or flag off, today's words ───
+/** Runs `fn()` with the shared document's <html> carrying shaperSmallRuns, and that document as the global one. */
+function withCriteriaFlag(fn) {
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  doc.documentElement.dataset.flags = 'shaperSmallRuns';
+  globalThis.document = doc;
+  try { return fn(); } finally {
+    delete doc.documentElement.dataset.flags;
+    if (had) globalThis.document = prev; else delete globalThis.document;
+  }
+}
+const NONE_WRITTEN = { ok: true, passed: 0, total: 0, items: [], criteria: [] };
+
+test('H9: flag on and marked, the empty, error and changes words read criteria, and Agree reads "Agree criteria"', () => {
+  withCriteriaFlag(() => {
+    assert.equal(setup({ pq: srAsk({ criteria: NONE_WRITTEN }) }).$('.empty-line .el-t').textContent, 'No criteria were written.');
+    const failed = setup({ pq: ask({ smallRuns: true, criteria: undefined, decisions: [], error: { message: 'boom' } }) });
+    assert.equal(failed.$('.empty-line.is-err .el-t').textContent, 'Could not load the criteria.');
+    const card = setup({ pq: srAsk() });
+    assert.equal(card.$('.plan-approve').textContent, 'Agree criteria');
+    assert.equal(card.$('.plan-feedback').getAttribute('aria-label'), 'Changes to the criteria');
+    assert.doesNotMatch(card.panel.textContent, /criterions/);
+    // H1: an unmarked ask with the flag on reads as today.
+    const unmarked = setup({ pq: ask({ criteria: NONE_WRITTEN, decisions: [] }) });
+    assert.equal(unmarked.$('.empty-line .el-t').textContent, 'No requirements were written.');
+    assert.equal(unmarked.$('.plan-feedback').getAttribute('aria-label'), 'Changes to the requirements');
+    const unmarkedErr = setup({ pq: ask({ criteria: undefined, decisions: [], error: { message: 'boom' } }) });
+    assert.equal(unmarkedErr.$('.empty-line.is-err .el-t').textContent, 'Could not load the requirements.');
+  });
+  const off = setup({ pq: srAsk() });
+  assert.equal(off.$('.plan-approve').textContent, 'Agree requirements', 'marked, flag off');
+  assert.equal(off.$('.plan-feedback').getAttribute('aria-label'), 'Changes to the requirements');
+});
+
+test('H9: flag on and marked, the no-example reason reads "1 criterion has" and "2 criteria have"; flag off, today\'s', () => {
+  withCriteriaFlag(() => {
+    const one = setup({ pq: srAsk({ criteria: srCheck({ noExample: ['R-po-1'] }) }) });
+    assert.equal(one.$('.qanswered').textContent, '1 criterion has no example yet: ask for changes');
+    const two = setup({ pq: srAsk({ criteria: srCheck({ noExample: ['R-po-1', 'R-sec-1'] }) }) });
+    assert.equal(two.$('.qanswered').textContent, '2 criteria have no example yet: ask for changes');
+    assert.equal(two.$('.plan-approve').getAttribute('title'), '2 criteria have no example yet: ask for changes');
+  });
+  assert.equal(setup({ pq: srAsk({ criteria: srCheck({ noExample: ['R-po-1'] }) }) }).$('.qanswered').textContent,
+    '1 requirement has no example yet: ask for changes', 'flag off: today');
+});

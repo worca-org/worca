@@ -355,3 +355,11 @@ test('fromDesignId: the new design\'s work/.from/ holds the source\'s kept versi
     await mod.designBuilds.settled();
   } finally { b.dispose(); }
 });
+
+test('designPromptBlock shows the latest round when it stopped unfinished, and never a finished one', async () => {
+  const io = (b) => ({ designIdForThread: () => 'd_0123456789ab', designsForThread: () => [], getDesign: () => ({ id: 'd_0123456789ab', title: 'T', kind: 'web', status: 'done', version: 2 }),
+    readPlan: () => null, latestBuild: () => b, picturesReady: () => true });
+  const stalled = await designPromptBlock({ id: 't' }, io({ id: 'b_1', round: 2, status: 'error', reason: 'turn-limit' }));
+  assert.match(stalled, /^build: none running$\n^unfinished build: b_1 error \(round 2\) · reason turn-limit/m);
+  assert.doesNotMatch(await designPromptBlock({ id: 't' }, io({ id: 'b_1', round: 2, status: 'done', reason: null })), /unfinished/);
+});

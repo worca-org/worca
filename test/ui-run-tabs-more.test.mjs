@@ -314,7 +314,7 @@ test('a level change while the page is open: the open tab gives way and More fol
   assert.equal(p.active(), 'overview');
 });
 
-test('a tab hidden while the page is open leaves the line: a Care run merges Agents away', async () => {
+test('a Care run known while the page is open keeps Agents on the line, open, and at Simple too', async () => {
   const agent = (id, key) => ({ id, kind: 'agent', key, label: key });
   const p = await openLive();                               // no manifest yet, so no careRun
   applyFlags({ shaperSmallRuns: true }, p.doc);
@@ -325,9 +325,14 @@ test('a tab hidden while the page is open leaves the line: a Care run merges Age
   p.ctx.dispatch(stateFrame({ stepper: { version: 2, template: { id: 'wf_shape_slice_req' }, careRun,
     graph: { nodes: [agent('n_plan', 'planner'), agent('n_impl', 'implementer')], wires: [] } } }));
   await p.ctx.settle(8);
-  assert.equal(p.btn('agents').hidden, true);
-  assert.equal(p.active(), 'overview');
-  allOnLine(p, without(LIVE_ROW, 'agents'));
+  assert.equal(p.btn('agents').hidden, false);
+  assert.equal(p.btn('agents').dataset.minLevel, 'simple');
+  assert.equal(p.active(), 'agents');
+  allOnLine(p, LIVE_ROW);
+  applyLevel('simple', p.doc);                              // slice 10 (R-ux-2): a flag-started run's tab is at every level
+  await p.ctx.settle(6);
+  assert.equal(p.active(), 'agents');
+  allOnLine(p, ['overview', 'task', 'diff', 'workflow', 'qa', 'agents']);
 });
 
 // --- the width fit (tab-fold.mjs) --------------------------------------------
@@ -370,6 +375,24 @@ test('narrow (375px): the tabs fold from the right end, Overview and the open ta
     p.resize(1200);
     allOnLine(p, row);
   } })));
+});
+
+test('a flag-started run\'s Agents under More: its count is a hint at Expert only (R-ux-8)', async () => {
+  const agent = (id, key) => ({ id, kind: 'agent', key, label: key });
+  const p = await openLive({ layout: true });
+  applyFlags({ shaperSmallRuns: true }, p.doc);
+  p.ctx.dispatch(stateFrame({ subAgents: [{ id: 'a1', nodeId: 'n_impl', cycle: 0, status: 'running' }],
+    stepper: { version: 2, template: { id: 'wf_shape_slice_req' }, careRun: careRunPlan('balanced', { runRoles: ['product'] }),
+      graph: { nodes: [agent('n_plan', 'planner'), agent('n_impl', 'implementer')], wires: [] } } }));
+  await p.ctx.settle(8);
+  p.resize(NARROW);
+  assert.ok(p.btn('agents').hasAttribute('data-overflow'));
+  assert.ok(p.menu().includes('Agents 1'), 'Expert: the folded tab keeps its count');
+  applyLevel('simple', p.doc);
+  await p.ctx.settle(6);
+  p.resize(NARROW);
+  const rows = p.menu();
+  assert.ok(rows.includes('Agents'), `Simple: the tab, without its count (${rows})`);
 });
 
 test('open a folded tab from More: it joins the line, lit, and another gives way', async () => {

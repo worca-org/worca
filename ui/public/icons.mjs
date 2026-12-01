@@ -22,6 +22,8 @@ export const ICONS = Object.freeze({
   remember: '<path d="M7 4.5h10v15l-5-3.5-5 3.5z"></path>',
   tasks: '<path d="M10 7h10M10 12h10M10 17h10M4 7l1.2 1.2L7.5 6M4 12l1.2 1.2 2.3-2.2M4 17l1.2 1.2 2.3-2.2"></path>',
   x: '<path d="M7 7l10 10M17 7 7 17"></path>',
+  // A Story part's Change button (shape/story-fold.mjs).
+  pencil: '<path d="M4 20h4L19 9a2.83 2.83 0 0 0-4-4L4 16z"></path><path d="M13.5 6.5l4 4"></path>',
   expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"></path>',
   chevron: '<path d="M9.5 6l6 6-6 6"></path>',
   'chevron-left': '<path d="M14.5 6l-6 6 6 6"></path>',
@@ -30,6 +32,8 @@ export const ICONS = Object.freeze({
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"></path>',
   plus: '<path d="M12 5v14M5 12h14"></path>',
   play: '<path d="M8 5.5v13l10.5-6.5z"></path>',
+  // The run icon (runIcon below): the filled triangle on every control that starts a run or opens New run.
+  'run-start': '<path d="M6 4l14 8-14 8V4Z" fill="currentColor" stroke="none"></path>',
   pause: '<path d="M9 5v14M15 5v14"></path>',
   'arrow-up': '<path d="M12 19V5M6 11l6-6 6 6"></path>',
   'arrow-down': '<path d="M12 5v14M6 13l6 6 6-6"></path>',
@@ -127,4 +131,35 @@ export function icon(doc, name, size = 16, cls = 'ic') {
   span.style.height = `${px(size)}px`;
   span.innerHTML = iconSvg(name, size);
   return span;
+}
+
+/** The run icon's name, for the painters that take one (menu rows, run-head buttons). */
+export const RUN_ICON = 'run-start';
+/** The one size of a button's run icon. */
+export const RUN_ICON_PX = 14;
+
+/** The run icon: one aria-hidden span, first inside its control; the label around it carries the name. */
+export function runIcon(doc) {
+  const span = icon(doc, RUN_ICON, RUN_ICON_PX, 'ic run-ic');
+  span.setAttribute('data-run-icon', '');
+  return span;
+}
+
+/** runIcon's outerHTML, which the static HTML shells carry verbatim (test/ui-run-start-icon.test.mjs compares them). */
+export function runIconHtml() {
+  return `<span class="ic run-ic" aria-hidden="true" style="width: ${RUN_ICON_PX}px; height: ${RUN_ICON_PX}px;" data-run-icon="">${iconSvg(RUN_ICON, RUN_ICON_PX)}</span>`;
+}
+
+/** Every control that starts a run or opens New run uses this: `btn` holds the run icon and `label`, nothing else. */
+export function setRunButton(btn, label) {
+  const first = btn.firstElementChild;
+  let text = first?.hasAttribute('data-run-icon') ? [...btn.children].find((c) => c.classList.contains('run-label')) : null;
+  const glyph = text ? first : runIcon(btn.ownerDocument);
+  if (!text) {
+    text = btn.ownerDocument.createElement('span');
+    text.className = 'run-label';
+  }
+  text.textContent = label;
+  if (btn.childNodes.length !== 2 || btn.firstChild !== glyph || btn.lastChild !== text) btn.replaceChildren(glyph, text);
+  return btn;
 }

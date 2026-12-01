@@ -1,7 +1,8 @@
 // ui/public/ship-group-dialog.mjs — one ship flow, slice 2: the Create PR dialog's Pull requests zone for a Shaper
 // feature or a Run-after chain, or a user group (slice 3). One or N stacked, the suggestion under it; the title and the
 // confirm follow the pick (createPrLabel). Pure DOM over the shared #shipit-modal; app.js opens, posts and closes it.
-import { createPrLabel } from './ship-words.mjs';
+import { createPrLabel, FOLLOW_UPS_LABEL, followUpsRowText, followUpsOffText, PR_CREATED } from './ship-words.mjs';
+import { FOLLOW_UPS_NOT_LISTED } from '../../src/shared/shape/follow-ups.mjs';
 import { LEGACY_PER_RUN_REASON, openPrReason, needsNewPr, keptOpenNote } from '../../src/shared/shape/ship-ledger.mjs';
 
 export const PER_RUN_NOTE = 'Each PR takes its own run summary';
@@ -66,6 +67,7 @@ export function resetGroupShip(modal) {
   note.textContent = '';
   note.hidden = true;
   paintCarried(modal, []);
+  q('.shipit-follow-ups')?.remove();                   // Slice 17: no stale Follow-ups row on a later open
   // Slice 3: a user group's open put its title in the Title placeholder (app.js); give the input its own back.
   const t = q('.shipit-title-input');
   if (t && t.dataset.ph !== undefined) { t.placeholder = t.dataset.ph; delete t.dataset.ph; }
@@ -83,6 +85,33 @@ function paintCarried(modal, carried) {
   box.hidden = true;
   kept.hidden = true;
   return [box, kept];
+}
+
+/** Slice 17 (D10): the Follow-ups zone (a label and a sentence, no control) before After it opens, only with at least one
+ *  follow-up (`count`, a positive integer). → the sentence element paint() words, or null. */
+function paintFollowUps(modal, count) {
+  modal.querySelector('.shipit-follow-ups')?.remove();
+  if (!Number.isInteger(count) || count <= 0) return null;
+  const doc = modal.ownerDocument;
+  const zone = doc.createElement('section');
+  zone.className = 'shipit-zone shipit-follow-ups';
+  zone.setAttribute('aria-labelledby', 'shipit-follow-ups-label');
+  const label = doc.createElement('span');
+  label.className = 'shipit-zone-label';
+  label.id = 'shipit-follow-ups-label';
+  label.textContent = FOLLOW_UPS_LABEL;
+  const sentence = doc.createElement('span');
+  zone.append(label, sentence);
+  const after = modal.querySelector('.shipit-after');
+  after.parentNode.insertBefore(zone, after);
+  return sentence;
+}
+
+/** Slice 17 (D23): the toast of a successful ship. A warning that a follow-up was not listed turns it into a warn toast
+ *  naming them (drawn through textContent); any other warning keeps the "PR created" toast. */
+export function shipNotice(out) {
+  const missed = (Array.isArray(out?.warnings) ? out.warnings : []).filter((w) => typeof w === 'string' && w.includes(FOLLOW_UPS_NOT_LISTED));
+  return missed.length ? { tone: 'warn', title: PR_CREATED, detail: missed.join('\n') } : { tone: 'ok', title: PR_CREATED };
 }
 
 /** Paint the zone and wire the radios; `setLabel(label)` sets the dialog's title and confirm (app.js setShipItLabel).
@@ -120,6 +149,7 @@ export function paintGroupShip(modal, view, { setLabel }) {
   const desc = q('.shipit-desc');
   const note = q('.shipit-slice-note');
   const carried = paintCarried(modal, Array.isArray(view.carried) ? view.carried : []);
+  const followUps = paintFollowUps(modal, view.followUps);
   const mode = () => (one.checked ? 'one' : user ? 'separate' : 'stacked');
   const paint = () => {
     setLabel(createPrLabel(mode() === 'one' ? 1 : choice.n));
@@ -130,6 +160,11 @@ export function paintGroupShip(modal, view, { setLabel }) {
     desc.hidden = !own;
     note.textContent = mode() !== 'one' ? PER_RUN_NOTE : user ? ONE_GROUP_NOTE : own ? '' : ONE_FEATURE_NOTE;
     note.hidden = !note.textContent;
+    // Slice 17 (D10): the Follow-ups sentence follows the pick: Stacked on a forge Ship cannot edit says it cannot list them.
+    if (followUps) {
+      followUps.textContent = mode() !== 'one' && view.followUpsStackedOff === true
+        ? followUpsOffText(view.followUps) : followUpsRowText(view.followUps);
+    }
     if (view.onMode) view.onMode(mode());
   };
   one.onchange = paint;          // properties, not listeners: each open replaces the last

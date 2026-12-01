@@ -3,7 +3,7 @@
    The namespace is `mem-*`: `mv-*` is the Models page. */
 .mem-host{display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,2fr);gap:18px;align-items:start;}
 .mem-host > .mem-health{grid-column:1 / -1;}
-/* #943: notes runs proposed, full width above the file list. */
+/* #943: notes waiting for approval, full width above the file list. */
 .mem-host > .mem-proposals{grid-column:1 / -1;min-width:0;}
 .mem-prop{padding:10px 0;border-bottom:1px solid var(--line);}
 .mem-prop:last-child{border-bottom:0;}

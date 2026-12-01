@@ -4,7 +4,7 @@
 // `buildsOn`: features.mjs stopWords), the feature's other slices and, for a live run, its snapshot. It owns no turn
 // rule: `next` comes only from the server's `nextTurn`.
 import { runShortWord } from './run-agents.mjs';
-import { waitsForRunWord } from './run-stops.mjs';
+import { waitsForRunWord, heldAnswerWord } from './run-stops.mjs';
 
 /** The closed set of marks a run row shows: s4 maps them to the status dot classes. */
 export const RUN_MARKS = Object.freeze(['done', 'live', 'ask', 'after', 'ring', 'faint', 'failed']);
@@ -102,20 +102,26 @@ export function stopLineText(entry) {
 }
 
 /**
- * D5: one run's word and mark, first match wins: done; a held stop answer (`after run N`); a held resume (`after run
+ * D5: one run's word and mark, first match wins: done; a held stop answer (`Answered · continues after run N`); a held resume (`after run
  * N`, slice 8); an open stop or ask
  * (`waiting for you`); failed; not started (cannot start, `waits for run …`, `next`, or no word); live (today's phase
- * word). `word` null means "the caller keeps dev's text", '' means "deliberately no word".
- * @param {{slice?: object, slices?: Map<number, object>, snap?: object|null}} input
- * @returns {{word: string|null, mark: string|null}}
+ * word). `word` null means "the caller keeps dev's text", '' means "deliberately no word". Slice 7: `working` (a marked
+ * feature, the flag on) words a live run as its stage, then what it does; every other word is unchanged.
+ * Slice 8: `form` ('technical' or 'plain') and `names` (run → plain title) word a held answer; it alone carries
+ * `heldAnswer: true`.
+ * @param {{slice?: object, slices?: Map<number, object>, snap?: object|null, working?: boolean, form?: string,
+ *   names?: Map<number, string>}} input
+ * @returns {{word: string|null, mark: string|null, heldAnswer?: true}}
  */
-export function runStatus({ slice, slices = new Map(), snap = null } = {}) {
+export function runStatus({ slice, slices = new Map(), snap = null, working = false, form = 'technical', names = new Map() } = {}) {
   if (!isObj(slice)) return { word: null, mark: null };
   const state = slice.state;
   if (state === 'done') return { word: 'done', mark: 'done' };
+  // Slice 8 (R-po-5, D2): a held stop answer says so, and which run it continues after (by title in plain wording).
   if (heldStop(slice)) {
     const after = slice.stop.after;
-    return { word: Number.isInteger(after) ? `after run ${after}` : slice.nextTurn === true ? 'next' : '', mark: 'after' };
+    const name = Number.isInteger(after) && names instanceof Map ? names.get(after) : '';
+    return { word: heldAnswerWord({ after, next: slice.nextTurn === true, name, form }), mark: 'after', heldAnswer: true };
   }
   // Slice 8 (d8-1): a paused run whose Resume is held behind another run of its feature.
   if (isObj(slice.heldResume) && Number.isInteger(slice.heldResume.after)) return { word: `after run ${slice.heldResume.after}`, mark: 'after' };
@@ -142,7 +148,7 @@ export function runStatus({ slice, slices = new Map(), snap = null } = {}) {
     if (slice.nextTurn === true) return { word: slice.kind === 'change' ? 'next · small change run' : 'next', mark: 'ring' };
     return { word: '', mark: 'ring' };
   }
-  if (LIVE.has(state)) return { word: runShortWord(snap) || null, mark: 'live' };
+  if (LIVE.has(state)) return { word: runShortWord(snap, null, { working }) || null, mark: 'live' };
   return { word: null, mark: null };
 }
 
@@ -244,14 +250,14 @@ export function resumeAfterOf(slices, pipelineId) {
 /**
  * Slice 5 (D1): a feature's members as runStatus input, for the sidebar, the feature page and the run page. The
  * `position → slice` Map is built once from the members that carry a `slice` (an integer `position`); a member without a
- * `slice` object gives null. Pure; never reads a flag.
+ * `slice` object gives null. Pure; never reads a flag: `working` is the caller's (slice 7).
  * @param {Array<{position?: number, slice?: object, snap?: object|null}>} members
  * @returns {(member: object) => ({word: string|null, mark: string|null} | null)}
  */
-export function memberStatusOf(members = []) {
+export function memberStatusOf(members = [], { working = false, form = 'technical', names = new Map() } = {}) {
   const slices = new Map();
   for (const mb of Array.isArray(members) ? members : []) {
     if (isObj(mb) && isObj(mb.slice) && Number.isInteger(mb.position)) slices.set(mb.position, mb.slice);
   }
-  return (mb) => (isObj(mb) && isObj(mb.slice) ? runStatus({ slice: mb.slice, slices, snap: mb.snap || null }) : null);
+  return (mb) => (isObj(mb) && isObj(mb.slice) ? runStatus({ slice: mb.slice, slices, snap: mb.snap || null, working, form, names }) : null);
 }

@@ -186,14 +186,14 @@ test('layout: rows follow run number inside a column', async () => {
 test('layout: the pixel geometry places each dot, its label and the drawing\'s size', async () => {
   const { RUN_ORDER_GEOMETRY, runOrderLayout } = await load();
   assert.deepEqual({ ...RUN_ORDER_GEOMETRY },
-    { COL_W: 64, ROW_H: 38, PAD: 24, DOT: 12, LABEL_PX: 11, DIGIT_W: 7, LANE_IN: 0.6, PULL: 0.35 });
+    { COL_W: 64, ROW_H: 38, PAD: 24, DOT: 12, LABEL_PX: 11, DIGIT_W: 7, LANE_IN: 0.6, PULL: 0.35, LABEL_GAP: 4 });
   assert.ok(Object.isFrozen(RUN_ORDER_GEOMETRY));
   const layout = runOrderLayout(sixteenSlices('base'));
   assert.deepEqual([layout.width, layout.height], [48 + 7 * 64, 48 + 3 * 38]);
   for (const r of layout.runs) {
     assert.deepEqual([r.x, r.y], [24 + r.col * 64, 24 + r.row * 38], `run ${r.index}`);
     assert.deepEqual(r.dot, dotBox(r), `run ${r.index}'s dot box`);
-    assert.deepEqual(r.label, labelBox(r), `run ${r.index}'s label box`);
+    assert.deepEqual(r.label, { ...labelBox(r), shown: true }, `run ${r.index}'s label box, its number shown`);
   }
   assert.equal(byRun(layout).get(1).label.y0, 2, 'a top-row number stays inside the plot');
 });
@@ -650,7 +650,7 @@ test('later runs: an extra run whose buildsOn is empty stands in the column afte
 });
 
 // ── painter ──
-test('render: root aria-hidden, every dot class from markDot and in the CSS dot set', async () => {
+test('render: root a named group, every dot class from markDot and in the CSS dot set', async () => {
   const { runOrderLayout, renderRunOrderMap } = await load();
   const doc = newDoc();
   const slices = sixteenSlices('busy');
@@ -658,12 +658,15 @@ test('render: root aria-hidden, every dot class from markDot and in the CSS dot 
   assert.equal(root.tagName, 'DIV');
   assert.equal(root.ownerDocument, doc);
   assert.ok(root.classList.contains('rom'));
-  assert.equal(root.getAttribute('aria-hidden'), 'true');
+  assert.equal(root.getAttribute('aria-hidden'), null, 'the points name themselves: the map is not hidden');
+  assert.equal(root.getAttribute('role'), 'group');
+  assert.equal(root.getAttribute('aria-label'), 'Run order');
   assert.equal(root.getAttribute('tabindex'), '-1');
   const svg = root.querySelector('.rom-plot > svg.rom-links');
   assert.ok(svg, 'the links svg is in the plot');
   assert.equal(svg.namespaceURI, 'http://www.w3.org/2000/svg');
   assert.equal(svg.getAttribute('focusable'), 'false');
+  assert.equal(svg.getAttribute('aria-hidden'), 'true', 'the links are drawing only');
   assert.equal(root.querySelectorAll('a, button, input, [tabindex]').length, 0, 'nothing inside takes focus');
   assert.equal(root.querySelectorAll('.rom-run').length, 16);
   const cssDots = new Set([...readStyleCss().matchAll(/\.status-dot\.(is-[a-z][a-z-]*)/g)].map((m) => m[1]));
@@ -744,12 +747,19 @@ test('render: one path per drawn link', async () => {
 // ── malformed input, imports ──
 test('malformed input: a non-array or empty input gives the empty layout and an empty map', async () => {
   const { runOrderLayout, renderRunOrderMap } = await load();
-  for (const bad of [null, undefined, {}, 'runs', []]) assert.deepEqual(runOrderLayout(bad), EMPTY, JSON.stringify(bad));
+  for (const bad of [null, undefined, {}, 'runs', []]) {
+    for (const opts of [undefined, { width: 312 }]) {
+      const { colW, ...rest } = runOrderLayout(bad, opts);
+      assert.deepEqual(rest, EMPTY, JSON.stringify(bad));
+      assert.ok(colW === undefined || colW === 64, `an empty drawing's spacing (${colW})`);
+    }
+  }
   const doc = newDoc();
   for (const bad of [[], null]) {
     const root = renderRunOrderMap(doc, bad);
     assert.ok(root.classList.contains('rom'));
-    assert.equal(root.getAttribute('aria-hidden'), 'true');
+    assert.equal(root.getAttribute('aria-hidden'), null);
+    assert.equal(root.getAttribute('role'), 'group');
     assert.equal(root.querySelectorAll('.rom-run, path.rom-link').length, 0);
   }
 });
@@ -1000,4 +1010,401 @@ test('render: the map binds no listener', async () => {
     assert.deepEqual(bound, []);
     assert.equal(map.querySelectorAll('[onclick], [onpointerover], [onfocus], [onkeydown]').length, 0);
   } finally { proto.addEventListener = real; }
+});
+
+// ── the map fits its width (item B): opts.width narrows the column spacing, never stretches it ─────────────────────
+/** Today's `base` drawing, captured before the map learned its width: runs [index, col, row, x, y, mark, word, kind,
+ *  rowState], links [from, to, d] and the implied pairs. */
+const BASE_TODAY = {
+  width: 496, height: 162,
+  runs: [[1, 0, 0, 24, 24, 'done', 'done', null, 'waiting'], [2, 1, 0, 88, 24, 'ask', 'waiting for you', null, 'waiting'],
+    [3, 1, 1, 88, 62, 'live', null, null, 'waiting'], [4, 2, 0, 152, 24, 'faint', 'waits for run 3', null, 'waiting'],
+    [5, 3, 0, 216, 24, 'faint', 'waits for run 4', null, 'waiting'], [6, 4, 0, 280, 24, 'faint', 'waits for run 5', null, 'waiting'],
+    [7, 5, 0, 344, 24, 'faint', 'waits for run 2 (needs you), 6', null, 'waiting'],
+    [8, 2, 1, 152, 62, 'faint', 'waits for run 2 (needs you)', null, 'waiting'], [9, 0, 1, 24, 62, 'ring', 'next', null, 'waiting'],
+    [10, 2, 2, 152, 100, 'faint', 'waits for run 3', null, 'waiting'], [11, 0, 2, 24, 100, 'done', 'done', null, 'waiting'],
+    [12, 6, 0, 408, 24, 'faint', 'waits for run 7, 10', null, 'waiting'], [13, 1, 2, 88, 100, 'ring', '', null, 'waiting'],
+    [14, 2, 3, 152, 138, 'faint', 'waits for run 13', null, 'waiting'],
+    [15, 3, 1, 216, 62, 'faint', 'waits for run 8, 14', null, 'waiting'],
+    [16, 7, 0, 472, 24, 'faint', 'waits for run 9, 12, 15', null, 'waiting']],
+  links: [[2, 7, 'M 94 24 C 116.4 24 110 37 132.4 37 L 299.6 37 C 322 37 315.6 24 338 24'], [2, 8, 'M 94 24 C 120 24 120 62 146 62'],
+    [3, 4, 'M 94 62 C 120 62 120 24 146 24'], [3, 10, 'M 94 62 C 120 62 120 100 146 100'], [4, 5, 'M 158 24 C 184 24 184 24 210 24'],
+    [5, 6, 'M 222 24 C 248 24 248 24 274 24'], [6, 7, 'M 286 24 C 312 24 312 24 338 24'], [7, 12, 'M 350 24 C 376 24 376 24 402 24'],
+    [8, 15, 'M 158 62 C 184 62 184 62 210 62'], [9, 16, 'M 30 62 C 52.4 62 46 37 68.4 37 L 427.6 37 C 450 37 443.6 24 466 24'],
+    [10, 12, 'M 158 100 C 180.4 100 174 37 196.4 37 L 363.6 37 C 386 37 379.6 24 402 24'], [12, 16, 'M 414 24 C 440 24 440 24 466 24'],
+    [13, 14, 'M 94 100 C 120 100 120 138 146 138'], [14, 15, 'M 158 138 C 184 138 184 62 210 62'],
+    [15, 16, 'M 222 62 C 244.4 62 238 37 260.4 37 L 427.6 37 C 450 37 443.6 24 466 24']],
+  implied: [[1, 4], [1, 7], [1, 8], [1, 12], [3, 5], [3, 6], [3, 7], [4, 7], [5, 7], [11, 14], [11, 16], [13, 15], [13, 16], [14, 16]],
+};
+const near = (a, b, why) => assert.ok(Math.abs(a - b) < 0.051, `${why}: ${a} ≈ ${b}`);
+/** Every link set fixture: the walked states, and every run done (every link faint). */
+const everyOrderState = () => [...Object.keys(ORDER_STATES).map((n) => [n, sixteenSlices(n)]), ['all done', allDone(sixteenSlices('none'))]];
+const maxColOf = (layout) => Math.max(0, ...layout.runs.map((r) => r.col));
+/** `n` runs in a chain, all planned. */
+const chainRuns = (n) => slicesOf(Array.from({ length: n }, (_, i) => [i + 1, i ? [i] : []]));
+const upTo = (n) => Array.from({ length: n }, (_, i) => i + 1);
+/** A 40-run feature in 39 columns: runs 2 and 3 both build on run 1 and share a column (3 in row 1), run 4 joins them,
+ *  then a chain. Run 23 (row 0, column 21) is two columns from run 25. `states` per run; `done` run numbers. */
+const fortyEarlyBranch = ({ done = upTo(22), states = { 23: { state: 'running' } } } = {}) =>
+  slicesOf(upTo(40).map((i) => [i, i === 1 ? [] : i === 3 ? [1] : i === 4 ? [2, 3] : [i - 1]]), { done, states });
+const shownOf = (layout) => layout.runs.filter((r) => r.label.shown).map((r) => r.index).sort((a, b) => a - b);
+const currentOf = (layout) => layout.runs.filter((r) => r.current).map((r) => r.index).sort((a, b) => a - b);
+/** Every pair of shown numbers in one row that stand closer than 4px. */
+function crowded(layout) {
+  const out = [];
+  const shown = layout.runs.filter((r) => r.label.shown);
+  for (const a of shown) {
+    for (const b of shown) {
+      if (a.row === b.row && a.col < b.col && b.label.x0 - a.label.x1 < 4 - 1e-6) out.push([a.index, b.index]);
+    }
+  }
+  return out;
+}
+
+test('layout: no width keeps today\'s geometry (only colW, label.shown, current, title and name are added)', async () => {
+  const { runOrderLayout } = await load();
+  const layout = runOrderLayout(sixteenSlices('base'));
+  assert.equal(layout.colW, 64);
+  assert.deepEqual([layout.width, layout.height], [BASE_TODAY.width, BASE_TODAY.height]);
+  assert.deepEqual(Object.keys(layout).sort(), ['colW', 'height', 'implied', 'links', 'runs', 'width']);
+  assert.deepEqual(layout.runs.map(({ current, title, name, label: { shown, ...label }, ...r }) => ({ ...r, label })),
+    BASE_TODAY.runs.map(([index, col, row, x, y, mark, word, kind, rowState]) => ({
+      index, col, row, x, y, mark, word, kind, rowState, dot: dotBox({ x, y }), label: labelBox({ index, x, y }) })));
+  for (const r of layout.runs) {
+    assert.equal(r.label.shown, true, `run ${r.index}'s number`);
+    assert.equal(r.title, `Run ${r.index}`, `run ${r.index}'s title is the slice's`);
+    assert.equal(typeof r.current, 'boolean', `run ${r.index}`);
+    assert.equal(typeof r.name, 'string', `run ${r.index}`);
+  }
+  assert.deepEqual(layout.links.map((l) => [l.from, l.to, l.d]), BASE_TODAY.links);
+  assert.deepEqual(pairs(layout.implied), BASE_TODAY.implied);
+});
+
+test('fit: an unusable width (none, not finite, not a number, 48 or less) keeps today\'s drawing', async () => {
+  const { runOrderLayout } = await load();
+  const slices = sixteenSlices('base');
+  const today = runOrderLayout(slices);
+  for (const width of [undefined, null, Number.NaN, Number.POSITIVE_INFINITY, '312', {}, 48, 0, -1]) {
+    const layout = runOrderLayout(slices, { width });
+    assert.deepEqual([layout.colW, layout.width], [64, 496], String(width));
+    assert.deepEqual(layout, today, String(width));
+  }
+});
+
+test('fit: a one-column feature keeps today\'s drawing at any width', async () => {
+  const { runOrderLayout } = await load();
+  const slices = slicesOf([[1, []], [2, []], [3, []]]);
+  for (const width of [0, 49, 312, 1280]) {
+    const layout = runOrderLayout(slices, { width });
+    assert.deepEqual([layout.colW, layout.width, layout.height], [64, 48, 48 + 2 * 38], String(width));
+    assert.deepEqual(layout.runs.map((r) => [r.x, r.y]), [[24, 24], [24, 62], [24, 100]], String(width));
+  }
+});
+
+test('fit: the spacing is a share of the width, to a tenth below, and the drawing is never wider than the width', async () => {
+  const { runOrderLayout } = await load();
+  assert.equal(runOrderLayout(sixteenSlices('base'), { width: 312 }).colW, 37.7);
+  assert.equal(runOrderLayout(fortyEarlyBranch(), { width: 312 }).colW, 6.9);
+  assert.equal(runOrderLayout(fortyEarlyBranch(), { width: 360 }).colW, 8.2);
+  const graphs = [...everyOrderState().map(([, s]) => s), ...randomGraphs(), fortyEarlyBranch()];
+  for (const slices of graphs) {
+    const today = runOrderLayout(slices);
+    const cols = maxColOf(today);
+    for (const width of [49, 100, 200, 312, 360, 496, 1280]) {
+      const layout = runOrderLayout(slices, { width });
+      const where = `${slices.length} runs, ${cols + 1} columns at ${width}`;
+      assert.ok(layout.width <= width + 1e-6, `${where}: drawn ${layout.width} wide`);
+      assert.ok(layout.colW <= 64, `${where}: spacing ${layout.colW}`);
+      if (cols) {
+        const share = Math.min(64, (width - 48) / cols);
+        assert.ok(layout.colW <= share + 1e-6 && layout.colW > share - 0.1 - 1e-6, `${where}: spacing ${layout.colW} for a share of ${share}`);
+      }
+      near(layout.width, 48 + cols * layout.colW, where);
+      assert.equal(layout.height, today.height, `${where}: rows keep their height`);
+      assert.equal(layout.runs.length, slices.length, where);
+      for (const [i, r] of layout.runs.entries()) {
+        near(r.x, 24 + r.col * layout.colW, `${where}: run ${r.index}'s x`);
+        assert.equal(r.y, today.runs[i].y, `${where}: run ${r.index}'s y`);
+        near(r.dot.x0, r.x - 6, `${where}: run ${r.index}'s dot`);
+        near(r.dot.x1, r.x + 6, `${where}: run ${r.index}'s dot`);
+        near(r.label.x0, labelBox(r).x0, `${where}: run ${r.index}'s number`);
+        near(r.label.x1, labelBox(r).x1, `${where}: run ${r.index}'s number`);
+      }
+    }
+  }
+});
+
+test('fit: spacing is never stretched past 64px, so a wide card draws today\'s drawing', async () => {
+  const { runOrderLayout } = await load();
+  const slices = sixteenSlices('base');
+  for (const width of [496, 1280]) {
+    const layout = runOrderLayout(slices, { width });
+    assert.deepEqual([layout.colW, layout.width], [64, 496], String(width));
+    assert.deepEqual(layout, runOrderLayout(slices), String(width));
+  }
+});
+
+test('fit: a 40-run, 39-column feature at 312px draws all 40 runs inside the width', async () => {
+  const { runOrderLayout, showOrderOffered } = await load();
+  const slices = fortyEarlyBranch();
+  assert.equal(showOrderOffered(slices), true, 'the fixture: the map is offered');
+  const layout = runOrderLayout(slices, { width: 312 });
+  assert.equal(maxColOf(layout), 38, 'the fixture: 39 columns');
+  assert.equal(layout.runs.length, 40);
+  assert.ok(layout.width <= 312, `${layout.width}`);
+  for (const r of layout.runs) assert.ok(r.dot.x0 >= 0 && r.dot.x1 <= layout.width, `run ${r.index}'s dot (${r.dot.x0}–${r.dot.x1})`);
+  const at = byRun(layout);
+  for (const s of slices) for (const d of s.buildsOn) assert.ok(at.get(s.index).x > at.get(d).x, `run ${s.index} right of ${d}`);
+});
+
+test('fit: from 14px spacing no two dots in a row touch (19 columns on a 312px card)', async () => {
+  const { runOrderLayout } = await load();
+  for (const [slices, width, colW] of [[sixteenSlices('base'), 146, 14], [chainRuns(19), 312, 14.6]]) {
+    const layout = runOrderLayout(slices, { width });
+    assert.equal(layout.colW, colW);
+    for (const a of layout.runs) {
+      for (const b of layout.runs) {
+        if (a.row === b.row && a.col < b.col) assert.ok(b.dot.x0 - a.dot.x1 >= 2 - 1e-6, `runs ${a.index} and ${b.index} (${b.dot.x0 - a.dot.x1})`);
+      }
+    }
+  }
+});
+
+test('fit: at 28px spacing no link passes through a number or within 7px of a dot it does not join', async () => {
+  const { runOrderLayout } = await load();
+  for (const [name, slices] of everyOrderState()) {
+    const layout = runOrderLayout(slices, { width: 244 });
+    assert.equal(layout.colW, 28, name);
+    assert.ok(layout.links.length > 0, name);
+    assert.deepEqual(tooClose(layout), [], name);
+    assert.deepEqual(laneThroughBoxes(layout), [], name);
+  }
+  let checked = 0;
+  for (const slices of randomGraphs()) {
+    const cols = maxColOf(runOrderLayout(slices));
+    if (!cols) continue;
+    const layout = runOrderLayout(slices, { width: 48 + 28 * cols });
+    near(layout.colW, 28, 'spacing');
+    assert.deepEqual(tooClose(layout).slice(0, 5), [], JSON.stringify(slices.map((s) => [s.index, s.buildsOn])));
+    checked += layout.links.length;
+  }
+  assert.ok(checked > 200, `links checked: ${checked}`);
+});
+
+test('fit: a narrow link starts and ends min(6, colW / 4) from its dots and its lane follows the spacing', async () => {
+  const { runOrderLayout } = await load();
+  for (const [width, colW, e] of [[244, 28, 6], [160, 16, 4]]) {
+    const layout = runOrderLayout(sixteenSlices('base'), { width });
+    assert.equal(layout.colW, colW);
+    const runs = byRun(layout);
+    let skips = 0;
+    for (const link of layout.links) {
+      const [a, b] = [runs.get(link.from), runs.get(link.to)];
+      const segs = segmentsOf(link);
+      const name = `${link.from}→${link.to} at ${colW}px`;
+      const [x1, x2] = [a.x + e, b.x - e];
+      near(segs[0].p[0][0], x1, `${name}: starts`);
+      near(segs.at(-1).p.at(-1)[0], x2, `${name}: ends`);
+      assert.deepEqual([segs[0].p[0][1], segs.at(-1).p.at(-1)[1]], [a.y, b.y], name);
+      if (b.col - a.col <= 1) {
+        assert.equal(segs.length, 1, name);
+        near(segs[0].p[1][0], (x1 + x2) / 2, `${name}: the mid x`);
+        continue;
+      }
+      skips += 1;
+      near(segs[0].p[1][0], x1 + 0.35 * colW, `${name}: the pull`);
+      near(segs[1].p[0][0], x1 + 0.6 * colW, `${name}: into the lane`);
+      near(segs[1].p[1][0], x2 - 0.6 * colW, `${name}: out of the lane`);
+      assert.deepEqual(parsePath(link.d), segs, `${name}: d`);
+    }
+    assert.ok(skips > 0, 'the fixture draws skip links');
+  }
+});
+
+test('fit: every link runs left to right from its source to its target at any spacing', async () => {
+  const { runOrderLayout } = await load();
+  for (const slices of [...everyOrderState().map(([, s]) => s), ...randomGraphs().slice(0, 60), fortyEarlyBranch()]) {
+    for (const width of [60, 200, 312]) {
+      const layout = runOrderLayout(slices, { width });
+      assert.ok(layout.width <= width + 1e-6, `drawn ${layout.width} wide at ${width}`);
+      for (const link of layout.links) {
+        const xs = sample(link).map((p) => p[0]);
+        const back = xs.findIndex((x, i) => i && x < xs[i - 1] - 0.11);
+        assert.equal(back, -1, `${link.from}→${link.to} at ${width}: turns back at x ${xs[back]}`);
+      }
+    }
+  }
+});
+
+test('fit: links and holding do not change with width', async () => {
+  const { runOrderLayout } = await load();
+  const sets = (l) => ({ links: l.links.map((x) => [x.from, x.to, x.faint === true]), implied: pairs(l.implied),
+    runs: l.runs.map((r) => [r.index, r.col, r.row, r.mark, r.word, r.rowState]) });
+  for (const [name, slices] of everyOrderState()) {
+    const narrow = runOrderLayout(slices, { width: 312 });
+    assert.ok(narrow.width <= 312, `${name}: the narrow drawing is narrow (${narrow.width})`);
+    assert.deepEqual(sets(narrow), sets(runOrderLayout(slices)), name);
+  }
+});
+
+// ── numbers thin out when they would touch (item B2) ───────────────────────────────────────────────────────────────
+test('thinning: at 64px spacing every number is shown', async () => {
+  const { runOrderLayout } = await load();
+  for (const opts of [undefined, { width: 1280 }]) {
+    for (const [name, slices] of [...everyOrderState(), ['40 runs', fortyEarlyBranch()]]) {
+      const layout = runOrderLayout(slices, opts);
+      assert.deepEqual(shownOf(layout), slices.map((s) => s.index), name);
+    }
+  }
+});
+
+test('thinning: the smallest step that leaves 4px is used, and a step multiple next to the current run is dropped', async () => {
+  const { runOrderLayout } = await load();
+  // 312px (6.9px a column): step 5. Run 25 stands two columns from run 23, so 25 goes and 23 stays.
+  const narrow = runOrderLayout(fortyEarlyBranch(), { width: 312 });
+  assert.deepEqual(currentOf(narrow), [23]);
+  assert.deepEqual(shownOf(narrow), [1, 5, 10, 15, 20, 23, 30, 35, 40]);
+  assert.deepEqual(crowded(narrow), []);
+  // 428px (10px a column): step 2 leaves 4px between two 2-digit numbers. Run 2 (next to run 1), 22 and 24 (next to
+  // the current run 23) go.
+  const wider = runOrderLayout(fortyEarlyBranch(), { width: 428 });
+  assert.equal(wider.colW, 10);
+  assert.deepEqual(shownOf(wider), [1, 4, 6, 8, 10, 12, 14, 16, 18, 20, 23, 26, 28, 30, 32, 34, 36, 38, 40]);
+  assert.deepEqual(crowded(wider), []);
+});
+
+test('thinning: every working, asking and failed run keeps its number', async () => {
+  const { runOrderLayout } = await load();
+  const layout = runOrderLayout(fortyEarlyBranch({ done: upTo(12), states: { 13: { state: 'error' }, 23: { state: 'running' },
+    33: { state: 'approval', stop: { reason: 'check', held: false } } } }), { width: 312 });
+  assert.deepEqual([13, 23, 33].map((n) => byRun(layout).get(n).mark), ['failed', 'live', 'ask'], 'the fixture\'s marks');
+  assert.deepEqual(currentOf(layout), [13, 23, 33]);
+  assert.deepEqual(shownOf(layout), [1, 5, 10, 13, 20, 23, 30, 33, 40]);
+  assert.deepEqual(crowded(layout), []);
+});
+
+test('thinning: a paused or stopped run counts as current, ahead of the run whose turn is next', async () => {
+  const { runOrderLayout } = await load();
+  const layout = runOrderLayout(fortyEarlyBranch({ done: upTo(12), states: { 13: { state: 'paused' }, 33: { state: 'stopped' },
+    23: { state: 'planned', waitsFor: [], nextTurn: true } } }), { width: 312 });
+  assert.equal(byRun(layout).get(23).mark, 'ring', 'the fixture: run 23 is next');
+  assert.deepEqual(currentOf(layout), [13, 33]);
+  assert.deepEqual(shownOf(layout), [1, 5, 10, 13, 20, 25, 30, 33, 40]);
+});
+
+test('thinning: with no run working, waiting, failed, paused or stopped, the run whose turn is next keeps its number', async () => {
+  const { runOrderLayout } = await load();
+  const layout = runOrderLayout(fortyEarlyBranch({ states: { 23: { nextTurn: true } } }), { width: 312 });
+  assert.equal(byRun(layout).get(23).mark, 'ring', 'the fixture: run 23 is next');
+  assert.deepEqual(currentOf(layout), [23]);
+  assert.deepEqual(shownOf(layout), [1, 5, 10, 15, 20, 23, 30, 35, 40]);
+});
+
+test('thinning: with every run done there is no current run, and the first and last numbers stay', async () => {
+  const { runOrderLayout } = await load();
+  const layout = runOrderLayout(fortyEarlyBranch({ done: upTo(40), states: {} }), { width: 312 });
+  assert.deepEqual(currentOf(layout), []);
+  assert.deepEqual(shownOf(layout), [1, 5, 10, 15, 20, 25, 30, 35, 40]);
+  // 41 runs: the last one is no multiple of the step, and the multiple beside it gives way.
+  const odd = runOrderLayout(chainRuns(41).map(({ waitsFor, ...s }) => ({ ...s, state: 'done' })), { width: 312 });
+  assert.deepEqual(shownOf(odd), [1, 5, 10, 15, 20, 25, 30, 35, 41]);
+});
+
+test('thinning: two numbers that must stay are both shown even when they touch', async () => {
+  const { runOrderLayout } = await load();
+  const layout = runOrderLayout(fortyEarlyBranch({ done: [1], states: { 2: { state: 'running' } } }), { width: 312 });
+  const at = byRun(layout);
+  assert.deepEqual([at.get(1).label.shown, at.get(2).label.shown], [true, true]);
+  assert.ok(at.get(2).label.x0 - at.get(1).label.x1 < 4, 'the fixture: runs 1 and 2 stand closer than 4px');
+  assert.deepEqual(crowded(layout), [[1, 2]], 'only the two forced numbers are that close');
+});
+
+// ── every point names its run and state (item B2) ──────────────────────────────────────────────────────────────────
+const TITLE_7 = 'Email preferences page';
+const withTitle = (title, slices = sixteenSlices('base')) => slices.map((s) => (s.index === 7 ? { ...s, title } : s));
+const nameOf = async (slices, opts, run = 7) => byRun((await load()).runOrderLayout(slices, opts)).get(run).name;
+
+test('names: technical wording reads "Run 7 · title · word", plain wording "title · word", with the row\'s word', async () => {
+  const slices = withTitle(TITLE_7);
+  const words = new Map([[7, 'next']]);
+  assert.equal(await nameOf(slices, { words }), 'Run 7 · Email preferences page · next');
+  assert.equal(await nameOf(slices, { words, plain: false }), 'Run 7 · Email preferences page · next');
+  assert.equal(await nameOf(slices, { words, plain: true }), 'Email preferences page · next');
+  assert.equal(await nameOf(slices, { words, width: 60 }), 'Run 7 · Email preferences page · next', 'at any width');
+});
+
+test('names: a run missing from the words, or words that are no Map, use the layout\'s word', async () => {
+  const slices = withTitle(TITLE_7);
+  const want = 'Run 7 · Email preferences page · waits for run 2 (needs you), 6';
+  assert.equal(await nameOf(slices, undefined), want);
+  assert.equal(await nameOf(slices, { words: new Map([[2, 'next']]) }), want);
+  for (const words of [null, 'next', { 7: 'next' }, [[7, 'next']]]) assert.equal(await nameOf(slices, { words }), want, JSON.stringify(words));
+});
+
+test('names: a missing word or title is left out with its separator', async () => {
+  assert.equal(await nameOf(sixteenSlices('base'), undefined, 3), 'Run 3 · Run 3', 'a working run has no word without a snapshot');
+  assert.equal(await nameOf(sixteenSlices('base'), undefined, 13), 'Run 13 · Run 13', 'a deliberately empty word');
+  for (const title of [undefined, null, '']) {
+    const slices = withTitle(title);
+    const words = new Map([[7, 'next']]);
+    assert.equal(await nameOf(slices, { words }), 'Run 7 · next', String(title));
+    assert.equal(await nameOf(slices, { words, plain: true }), 'next', String(title));
+  }
+  const { runOrderLayout } = await load();
+  assert.equal(byRun(runOrderLayout(withTitle(undefined))).get(7).title, null, 'a slice without a title has title null');
+});
+
+test('names: every rendered point at 312px is an image named by its title and label; a thinned one draws no number', async () => {
+  const { runOrderLayout, renderRunOrderMap } = await load();
+  const slices = fortyEarlyBranch();
+  const words = new Map([[23, 'building'], [25, 'waits for run 24']]);
+  for (const plain of [false, true]) {
+    const opts = { width: 312, words, plain };
+    const layout = runOrderLayout(slices, opts);
+    const root = renderRunOrderMap(newDoc(), slices, opts);
+    assert.equal(root.querySelectorAll('.rom-run').length, 40);
+    for (const r of layout.runs) {
+      const point = runEl(root, r.index);
+      assert.equal(point.getAttribute('role'), 'img', `run ${r.index}`);
+      assert.equal(point.getAttribute('aria-label'), r.name, `run ${r.index}`);
+      assert.equal(point.getAttribute('title'), r.name, `run ${r.index}`);
+      assert.equal(point.querySelectorAll('.status-dot').length, 1, `run ${r.index} keeps its dot`);
+      assert.equal(point.querySelectorAll('[title]').length, 0, `run ${r.index}: nothing inside hides the point's tooltip`);
+      const number = point.querySelector('.rom-n');
+      if (!r.label.shown) { assert.equal(number, null, `run ${r.index} draws no number`); continue; }
+      assert.equal(number.textContent, String(r.index));
+      assert.equal(number.getAttribute('aria-hidden'), 'true', `run ${r.index}: the name already says the number`);
+    }
+    assert.equal(root.querySelectorAll('.rom-n').length, shownOf(layout).length);
+    assert.equal(runEl(root, 23).getAttribute('title'), plain ? 'Run 23 · building' : 'Run 23 · Run 23 · building');
+    assert.equal(runEl(root, 25).getAttribute('title'), plain ? 'Run 25 · waits for run 24' : 'Run 25 · Run 25 · waits for run 24',
+      'a thinned point is named too');
+  }
+});
+
+test('names: the map is a group named "Run order", never hidden, with hidden links and nothing that takes focus', async () => {
+  const { renderRunOrderMap } = await load();
+  const root = renderRunOrderMap(newDoc(), fortyEarlyBranch(), { width: 312 });
+  assert.equal(root.getAttribute('role'), 'group');
+  assert.equal(root.getAttribute('aria-label'), 'Run order');
+  assert.equal(root.hasAttribute('aria-hidden'), false);
+  assert.equal(root.getAttribute('tabindex'), '-1');
+  assert.equal(root.querySelector('svg.rom-links').getAttribute('aria-hidden'), 'true');
+  assert.equal(root.querySelectorAll('a, button, input, select, textarea, [tabindex]').length, 0);
+});
+
+test('render: the painter draws the layout of the width it is given', async () => {
+  const { runOrderLayout, renderRunOrderMap } = await load();
+  const slices = fortyEarlyBranch();
+  const layout = runOrderLayout(slices, { width: 312 });
+  const root = renderRunOrderMap(newDoc(), slices, { width: 312 });
+  const plot = root.querySelector(':scope > .rom-plot');
+  assert.ok(Number.parseFloat(plot.style.width) <= 312, plot.style.width);
+  near(Number.parseFloat(plot.style.width), layout.width, 'plot width');
+  assert.ok(Number(root.querySelector('svg.rom-links').getAttribute('width')) <= 312, 'the links svg');
+  for (const r of layout.runs) near(Number.parseFloat(runEl(root, r.index).style.left), r.x, `run ${r.index}`);
+  for (const link of layout.links) {
+    assert.equal(root.querySelector(`path.rom-link[data-from="${link.from}"][data-to="${link.to}"]`)?.getAttribute('d'), link.d,
+      `${link.from}→${link.to}`);
+  }
 });

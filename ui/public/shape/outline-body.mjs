@@ -8,13 +8,17 @@
 import { applyOutlineEdits, checkSlices, outlineFixAllFeedback, settleLeftOut, objectionFeedback } from '../../../src/shared/shape/slices.mjs';
 import { CONFIRM_ROLES, CARE_LABELS } from '../../../src/shared/shape/feature-record.mjs';
 import { swapOpen, buildCheckFold, buildCheckRows, checkMark, fold } from './check-row.mjs';
-import { stepHead, stepSender, splitRefused, SPLIT_APPROVE_TITLE, SPLIT_FIX_TITLE } from './step-card.mjs';
+import { stepHead, stepSender, splitRefused, splitOpenedEdits, SPLIT_APPROVE_TITLE, SPLIT_FIX_TITLE, markStopTitle } from './step-card.mjs';
 import { findingList } from './role-rows.mjs';
 import { buildChatQuestion } from '../chat/question.mjs';
 import { toggleMenu } from '../workflows/menu.mjs';
 import { icon } from '../icons.mjs';
 import { makeSwitch } from '../switch.mjs';
 import { flagOn } from '../flags.mjs';
+import { careWord, criteriaOn } from './effort-word.mjs';
+import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
+import { splitStepStop } from '../../../src/shared/shape/step-stops.mjs';
+import { renderStopActions } from './stop-anatomy.mjs';
 
 /** "3 runs · v2 · why" — the round only after the first, the why when set. */
 export function outlineSummary(outline, round = 1) {
@@ -31,7 +35,12 @@ export const approveRunsLabel = (n) => (n < 2 ? 'Plan it as one' : `Approve ${n}
 const runWord = (t) => String(t || '').split(/("[^"]*")/).map((part, i) => (i % 2 ? part   // a quoted title stays as written
   : part.replace(/Don't slice/g, 'Don\'t split').replace(/no slicing/g, 'no split')
     .replace(/\b([Ss])lice(s?)\b/g, (_, s, pl) => `${s === 'S' ? 'R' : 'r'}un${pl}`))).join('');
-const runWorded = (c) => ({ ...c, items: c.items.map((it) => ({ ...it, label: runWord(it.label), detail: runWord(it.detail) })) });
+/** Slice 12 (H9): with `criteria` (a marked Split with the live flag) the drawn rows name criteria; quoted titles stay. */
+const criteriaWord = (t) => String(t || '').split(/("[^"]*")/).map((part, i) => (i % 2 ? part
+  : part.replace(/\b([Rr])equirements\b/g, (_, r) => (r === 'R' ? 'Criteria' : 'criteria'))
+    .replace(/\b([Rr])equirement\b/g, (_, r) => (r === 'R' ? 'Criterion' : 'criterion')))).join('');
+const runWorded = (c, criteria = false) => ({ ...c, items: c.items.map((it) => ({ ...it,
+  label: criteria ? criteriaWord(runWord(it.label)) : runWord(it.label), detail: criteria ? criteriaWord(runWord(it.detail)) : runWord(it.detail) })) });
 
 export function renderOutlineBody(panel, pq, deps) {
   // Small runs B4: the marked run's Split step; the unmarked body below is unchanged.
@@ -224,11 +233,14 @@ function renderSplitBody(panel, pq, deps) {
   const ch = plan.challenge || { roles: [], challenger: false, rounds: 0, open: 0 };
   const reqs = new Map((Array.isArray(plan.requirements) ? plan.requirements : []).map((r) => [r.id, r]));
   const { h, btn } = makers(doc);
-  const carried = Array.isArray(plan.edits) ? plan.edits.filter((e) => e && typeof e.id === 'string' && ['merge', 'remove', 'confirm'].includes(e.op)) : [];
-  let edits = carried.length && applyOutlineEdits(asked, carried).ok ? carried : [];
+  // Slice 9 (D7, D8): described, the head and the action row come from the shared description on every paint; the
+  // open objections are rows only (the row's two buttons are their two answers) and the ⋯ closes the row.
+  const described = deps.describe === true;
+  let edits = splitOpenedEdits(plan);
   const head = stepHead(doc, deps.title, deps.chip);
   const title = head.querySelector('.ask-mcard-title');
   panel.appendChild(head);
+  if (!described) markStopTitle(panel, null);
   const body = h('div', 'plan-body plan-card outline-body split-body srows');
   const err = h('div', 'plan-err'); err.hidden = true; err.setAttribute('role', 'alert');
   const send = stepSender(deps, err);
@@ -241,20 +253,20 @@ function renderSplitBody(panel, pq, deps) {
   const list = h('ol', 'outline-slices split-runs');
   const undo = btn('outline-undo', 'Undo edits');
   // Undo hides itself: the focus moves to the first failing row's action when refused, else to the primary.
-  undo.addEventListener('click', (e) => { e.stopPropagation(); edits = []; paint(); if (wasRefused) focusFirstFailing(); else approve.focus(); });
+  undo.addEventListener('click', (e) => { e.stopPropagation(); edits = []; paint(); if (wasRefused) focusFirstFailing(); else primary()?.focus(); });
   const under = h('div', 'outline-under'); under.append(undo);
   const checks = buildCheckFold(doc, { items: [] }, 'Outline', { text: checkText, rows: checkRows });
   const challenge = challengeFold();
   const careKv = h('dl', 'rd-kv split-care');
   const careRow = h('div', 'rd-kv-row'); careRow.dataset.fact = 'care';
-  careRow.append(h('dt', 'rd-kv-k', 'Care'), h('dd', 'rd-kv-v', `${CARE_LABELS[care] || CARE_LABELS.balanced} · chosen at the start`));
+  careRow.append(h('dt', 'rd-kv-k', careWord(doc)), h('dd', 'rd-kv-v', `${CARE_LABELS[care] || CARE_LABELS.balanced} · chosen at the start`));
   careKv.appendChild(careRow);
-  const question = ch.open > 0 ? objectionsQuestion() : null;
+  const question = ch.open > 0 ? objectionsQuestion({ options: !described }) : null;
   body.append(capLine, summary, list, under, checks.line, checks.rows, ...challenge, careKv, ...(question ? [question.el] : []));
 
   const typed = plan.revisable ? typedRow(doc, send, setErrors) : null;
   if (typed) { typed.row.hidden = true; body.appendChild(typed.row); }
-  const askChanges = typed ? swapOpen(btn('btn-quiet plan-ask-changes', 'Ask for changes'), typed.row, typed.cancel, () => typed.typed.focus()) : null;
+  const askChanges = typed && !described ? swapOpen(btn('btn-quiet plan-ask-changes', 'Ask for changes'), typed.row, typed.cancel, () => typed.typed.focus()) : null;
   const approve = btn('btn-primary outline-approve', '');
   approve.title = 'Starts run 1; the rest follow one after another';
   approve.addEventListener('click', (e) => {
@@ -262,11 +274,15 @@ function renderSplitBody(panel, pq, deps) {
     if (question && pickOf() === CHANGES) { send({ decision: 'revise', feedback: objectionFeedback(openFindings()) }); return; }
     send({ decision: 'approve', ...(edits.length ? { edits } : {}), ...(ch.open > 0 ? { openObjections: 'kept' } : {}) });
   });
-  const foot = h('div', 'qpanel-foot plan-actions');
+  // Described, the row is drawn by paint(): `foot` is the current one, `mainBtn` / `otherBtn` its buttons.
+  let foot = described ? null : h('div', 'qpanel-foot plan-actions');
+  let mainBtn = null;
+  let otherBtn = null;
+  let rowSig = '';
   if (askChanges) foot.appendChild(askChanges);
   const more = moreButton(doc, { plan, send, confirm: deps.confirm, check: currentCheck });
-  foot.append(approve, more);
-  body.append(live, err, foot);
+  if (foot) foot.append(approve, more);
+  body.append(live, err, ...(foot ? [foot] : []));
   if (plan.error) { err.hidden = false; err.textContent = plan.error; }
   panel.appendChild(body);
   let wasRefused = null;
@@ -277,7 +293,35 @@ function renderSplitBody(panel, pq, deps) {
 
   function applied() { const r = applyOutlineEdits(asked, edits); return r.ok ? r.outline : asked; }
   function currentCheck() { return checkSlices(settleLeftOut(applied()), { smallRuns: true, care }); }
-  function pickOf() { return question ? question.list.picks().get('objections') : null; }
+  function pickOf() { return question && question.list ? question.list.picks().get('objections') : null; }
+  function primary() { return described ? mainBtn : approve; }
+  function askButton() { return described ? otherBtn : askChanges; }
+
+  /** Described: the head and the action row for `n` runs; rebuilt only when the description changes. */
+  function paintDescribed(n, refused) {
+    const desc = describeStop(splitStepStop({ n, refused, objections: ch.open, revisable: !!plan.revisable }), { plain: deps.plain === true });
+    title.textContent = desc.title;
+    markStopTitle(panel, desc.title);   // slice 11 (D7): the status head reads the title this card paints
+    const sig = JSON.stringify(desc);
+    if (sig === rowSig) return;
+    rowSig = sig;
+    // While objections are open, Ask for changes answers them; otherwise it opens the typed field.
+    const objectionsAnswer = ch.open > 0 && !refused;
+    const next = renderStopActions(doc, desc, { more,
+      onMain: () => send({ decision: 'approve', ...(edits.length ? { edits } : {}), ...(ch.open > 0 ? { openObjections: 'kept' } : {}) }),
+      onOther: () => { if (objectionsAnswer) send({ decision: 'revise', feedback: objectionFeedback(openFindings()) }); } });
+    next.classList.add('qpanel-foot');
+    mainBtn = next.querySelector('.stopa-main');
+    if (mainBtn) mainBtn.classList.add('outline-approve');
+    otherBtn = next.querySelector('.stopa-other');
+    if (otherBtn && typed && !objectionsAnswer) {
+      otherBtn.classList.add('plan-ask-changes');
+      swapOpen(otherBtn, typed.row, typed.cancel, () => typed.typed.focus());
+      if (!typed.row.hidden) { otherBtn.hidden = true; otherBtn.setAttribute('aria-expanded', 'true'); }
+    }
+    if (foot) foot.replaceWith(next); else body.appendChild(next);
+    foot = next;
+  }
 
   function paint() {
     let r = applyOutlineEdits(asked, edits);
@@ -297,19 +341,22 @@ function renderSplitBody(panel, pq, deps) {
       if (target) target.focus();
     }
     summary.textContent = `${plural(n, 'run')} proposed, one after another`;
-    title.textContent = refused ? SPLIT_FIX_TITLE : SPLIT_APPROVE_TITLE;
+    if (!described) title.textContent = refused ? SPLIT_FIX_TITLE : SPLIT_APPROVE_TITLE;
     capLine.hidden = !(refused && !plan.revisable);
     checks.update(currentCheck());
     if (refused) { checks.rows.hidden = false; checks.line.setAttribute('aria-expanded', 'true'); }
     undo.hidden = !edits.length;
-    // State 2 wins over the question: no primary while refused (card and bar), and no Keep the split to pick. The open
-    // objections stay on the card as rows, so the person still sees them before asking for changes.
-    if (question) question.list.el.hidden = refused;
-    // One way to ask for changes (owner d3ef1cb79 #4): while the question shows, its pick drives the one primary.
-    if (askChanges && typed.row.hidden) askChanges.hidden = !!(question && !refused);
-    if (refused) { approve.remove(); foot.dataset.noPrimary = ''; }
-    else { if (!approve.isConnected) foot.insertBefore(approve, more); delete foot.dataset.noPrimary; }
-    approve.textContent = question && pickOf() === CHANGES ? 'Send changes' : approveRunsLabel(n);
+    if (described) paintDescribed(n, refused);
+    else {
+      // State 2 wins over the question: no primary while refused (card and bar), and no Keep the split to pick. The open
+      // objections stay on the card as rows, so the person still sees them before asking for changes.
+      if (question) question.list.el.hidden = refused;
+      // One way to ask for changes (owner d3ef1cb79 #4): while the question shows, its pick drives the one primary.
+      if (askChanges && typed.row.hidden) askChanges.hidden = !!(question && !refused);
+      if (refused) { approve.remove(); foot.dataset.noPrimary = ''; }
+      else { if (!approve.isConnected) foot.insertBefore(approve, more); delete foot.dataset.noPrimary; }
+      approve.textContent = question && pickOf() === CHANGES ? 'Send changes' : approveRunsLabel(n);
+    }
     if (wasRefused === true && !refused) live.textContent = SPLIT_APPROVABLE_NOW;
     else if (refused) live.textContent = '';
     wasRefused = refused;
@@ -319,7 +366,7 @@ function renderSplitBody(panel, pq, deps) {
   /** A refused split opens on the first failing row's action, or on Ask for changes when that row has none. */
   function focusFirstFailing() {
     const first = [...checks.rows.children].find((row) => !row.classList.contains('ok'));
-    const target = (first && first.querySelector('button')) || askChanges;
+    const target = (first && first.querySelector('button')) || askButton();
     if (target) target.focus();
   }
 
@@ -342,7 +389,8 @@ function renderSplitBody(panel, pq, deps) {
    *  Approve primary once it is back, else Ask for changes. */
   function focusAfterEdit() {
     const next = [...checks.rows.children].find((row) => !row.classList.contains('ok') && row.querySelector('button'));
-    const target = (next && next.querySelector('button')) || (approve.isConnected ? approve : askChanges);
+    const main = primary();
+    const target = (next && next.querySelector('button')) || (main && main.isConnected ? main : askButton());
     if (target) target.focus();
   }
 
@@ -356,13 +404,13 @@ function renderSplitBody(panel, pq, deps) {
   /** The failing rows first: one per (rule, id) of a non-waivable rule, then the other failing rules, then the
    *  confirmations picked here ("Security will confirm"), then what passed. */
   function checkRows(d, c) {
-    const items = runWorded(c).items;
+    const items = runWorded(c, criteriaOn(d, pq.plan.smallRuns === true)).items;
     const failing = [];
     const passing = [];
     for (const it of items) {
       if (it.pass) { passing.push({ ...it, id: '', detail: '' }); continue; }
       if (Array.isArray(it.failures) && it.failures.length) {
-        for (const f of it.failures) failing.push({ id: f.id, label: it.label, pass: false, detail: runWord(f.text),
+        for (const f of it.failures) failing.push({ id: f.id, label: it.label, pass: false, detail: criteriaOn(d, pq.plan.smallRuns === true) ? criteriaWord(runWord(f.text)) : runWord(f.text),
           ...(it.id === 'confirmRole' ? { action: confirmButton(f.id) } : {}) });
       } else failing.push({ ...it, id: '' });
     }
@@ -423,14 +471,22 @@ function renderSplitBody(panel, pq, deps) {
 
   /** D14: the open objections as one question in dev's decision pattern; Worca's pick is Keep the split when the
    *  checks pass. Each objection is its role and one line. After a send-back (round 2 on) they were raised before the
-   *  person's changes, and the question says so. */
-  function objectionsQuestion() {
+   *  person's changes, and the question says so. Described (`options: false`), only the rows: no question. */
+  function objectionsQuestion({ options = true } = {}) {
     const open = openFindings();
     const recommended = currentCheck().ok || !plan.revisable ? KEEP : CHANGES;
     const wrap = h('div', 'split-objections');
     const heading = (plan.round || 1) > 1
       ? `${plural(ch.open, 'objection')} ${ch.open === 1 ? 'was' : 'were'} raised before your changes`
       : `${plural(ch.open, 'objection')} ${ch.open === 1 ? 'is' : 'are'} still open`;
+    // Each open objection is a shared row (owner d3ef1cb79 #3): ?, the role in the id column, the fix, the state at the end.
+    const objectionRows = () => {
+      const rows = h('div', 'plan-checks split-objection-rows');
+      rows.append(...buildCheckRows(doc, { items: open.map((o) => ({ mark: '?', ariaLabel: 'open objection', id: o.label, idCol: true,
+        label: o.fix || o.title || '', pass: true, action: h('span', 'split-objection-state', `${o.severity} · open`) })) }));
+      return rows;
+    };
+    if (!options) { wrap.append(objectionRows()); return { el: wrap, list: null }; }
     const l = buildChatQuestion(doc, {
       id: `split-${pq.id || 'q'}`,
       heading,
@@ -446,11 +502,7 @@ function renderSplitBody(panel, pq, deps) {
       onSubmit: () => {},
       onPick: () => paint(),       // a click or a key: the primary follows the pick
     }, { strip: true, register: 'plain' });
-    // Each open objection is a shared row (owner d3ef1cb79 #3): ?, the role in the id column, the fix, the state at the end.
-    const rows = h('div', 'plan-checks split-objection-rows');
-    rows.append(...buildCheckRows(doc, { items: open.map((o) => ({ mark: '?', ariaLabel: 'open objection', id: o.label, idCol: true,
-      label: o.fix || o.title || '', pass: true, action: h('span', 'split-objection-state', `${o.severity} · open`) })) }));
-    wrap.append(rows, l.el);
+    wrap.append(objectionRows(), l.el);
     return { el: wrap, list: l };
   }
 

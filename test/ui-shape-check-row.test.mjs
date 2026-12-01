@@ -234,3 +234,90 @@ test('buildCheckRows: noteLead starts the note with a link, then the note', () =
   const [plain] = buildCheckRows(doc, { items: [{ ...item('a', true), idCol: true, note: 'run 2 · met' }] });
   assert.equal(plain.querySelector('.plan-check-detail').outerHTML, '<span class="plan-check-detail">run 2 · met</span>');
 });
+
+// ---- Run 12 (the Ship card on one row grid): an optional role icon after the mark ----
+const ROLE_ROW = () => ({ id: 'R-comp-4', idCol: true, label: 'The data stays in the EU', pass: false, ariaLabel: 'waiting' });
+// A row without `icon`, as buildCheckRows drew it before the field existed (taken before the change).
+const ROLE_ROW_HTML = '<div class="plan-check-row"><span class="plan-check-mark" aria-label="waiting"><span class="ic" aria-hidden="true" style="width: 12px; height: 12px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 7l10 10M17 7 7 17"></path></svg></span></span><span class="plan-check-id">R-comp-4</span><span class="plan-check-text"><span class="plan-check-label">The data stays in the EU</span></span></div>';
+
+test('buildCheckRows icon: the role icon follows the mark, an image named by the role, holding one 14px icon', async () => {
+  const { icon } = await import('../ui/public/icons.mjs');
+  const [row] = buildCheckRows(doc, { items: [{ ...ROLE_ROW(), icon: { name: 'scale', label: 'Compliance' } }] });
+  const el = row.querySelector('.plan-check-mark').nextElementSibling;
+  assert.ok(el, 'something follows the mark');
+  assert.equal(el.className, 'plan-check-icon');
+  assert.deepEqual([el.getAttribute('role'), el.getAttribute('aria-label'), el.getAttribute('title')], ['img', 'Compliance', 'Compliance']);
+  assert.equal(el.querySelectorAll('svg').length, 1);
+  assert.equal(el.innerHTML, icon(doc, 'scale', 14).outerHTML, 'the 14px icon of icons.mjs');
+  assert.equal(el.nextElementSibling.className, 'plan-check-id', 'before the id column');
+  assert.equal(row.querySelectorAll(':is(button, [tabindex])').length, 0, 'no tab stop');
+});
+
+test('buildCheckRows icon: "" keeps an empty, hidden column', () => {
+  const [row] = buildCheckRows(doc, { items: [{ ...ROLE_ROW(), icon: '' }] });
+  const el = row.querySelector('.plan-check-mark').nextElementSibling;
+  assert.ok(el.matches('span.plan-check-icon[aria-hidden="true"]'), el.outerHTML);
+  assert.equal(el.textContent, '');
+  assert.equal(el.children.length, 0);
+  assert.equal(el.hasAttribute('role'), false);
+});
+
+test('buildCheckRows icon: a row without it is byte for byte as before (R-arch-9)', () => {
+  const [row] = buildCheckRows(doc, { items: [ROLE_ROW()] });
+  assert.equal(row.outerHTML, ROLE_ROW_HTML);
+});
+
+// ---- Run 13 (the Requirements tab on the Ship grid): the icon cell as one helper, a note at the row's end, a tooltip
+// with no screen-reader copy ----
+// A row with a role icon, as buildCheckRows drew it before the icon moved into iconCell (taken before the change).
+const ICON_ROW_HTML = '<div class="plan-check-row"><span class="plan-check-mark" aria-label="waiting"><span class="ic" aria-hidden="true" style="width: 12px; height: 12px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 7l10 10M17 7 7 17"></path></svg></span></span><span class="plan-check-icon" role="img" aria-label="Compliance" title="Compliance"><span class="ic" aria-hidden="true" style="width: 14px; height: 14px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 4v16M8 20h8M5 7h14"></path><path d="M5 7l-2.5 6a2.6 2.6 0 0 0 5 0zM19 7l-2.5 6a2.6 2.6 0 0 0 5 0z"></path></svg></span></span><span class="plan-check-id">R-comp-4</span><span class="plan-check-text"><span class="plan-check-label">The data stays in the EU</span></span></div>';
+
+test('s13: an icon item\'s row is byte-identical through iconCell', () => {
+  const [row] = buildCheckRows(doc, { items: [{ ...ROLE_ROW(), icon: { name: 'scale', label: 'Compliance' } }] });
+  assert.equal(row.outerHTML, ICON_ROW_HTML);
+});
+
+test('s13 iconCell: the one helper draws the role icon cell, the empty column for "", and nothing for anything else', async () => {
+  const { iconCell } = await import('../ui/public/shape/check-row.mjs');
+  assert.equal(typeof iconCell, 'function', 'check-row.mjs exports iconCell');
+  const icon = { name: 'scale', label: 'Compliance' };
+  const [row] = buildCheckRows(doc, { items: [{ ...ROLE_ROW(), icon }] });
+  assert.equal(iconCell(doc, icon).outerHTML, row.querySelector('.plan-check-icon').outerHTML, 'the row\'s own cell');
+  const [empty] = buildCheckRows(doc, { items: [{ ...ROLE_ROW(), icon: '' }] });
+  assert.equal(iconCell(doc, '').outerHTML, empty.querySelector('.plan-check-icon').outerHTML);
+  for (const none of [undefined, null, {}]) assert.equal(iconCell(doc, none), null, JSON.stringify(none));
+});
+
+test('s13: noteEnd puts the note, link first, as the row\'s last child', () => {
+  const lead = { text: 'run 4', href: '#running/r4' };
+  const items = [
+    { ...ROLE_ROW(), icon: '', noteEnd: true, note: 'met', noteLead: lead },
+    { id: 'R-comp-4', label: 'The data stays in the EU', pass: true, textWrap: true, icon: '', noteEnd: true, note: 'met', noteLead: lead },
+    { ...ROLE_ROW(), icon: '', noteEnd: true, note: 'waiting for you to confirm' },
+  ];
+  const [tech, plain, bare] = buildCheckRows(doc, { items });
+  for (const [row, name] of [[tech, 'with an id column'], [plain, 'without one'], [bare, 'with no link']]) {
+    const note = row.querySelector('.plan-check-detail');
+    assert.ok(note, `${name}: a note`);
+    assert.equal(note.parentElement, row, `${name}: a direct child of the row, outside .plan-check-text`);
+    assert.equal(row.lastElementChild, note, `${name}: the last child`);
+    assert.equal(note.previousElementSibling.className, 'plan-check-text', `${name}: right after the text`);
+    assert.equal(row.querySelectorAll('.plan-check-detail').length, 1, `${name}: drawn once`);
+  }
+  for (const row of [tech, plain]) {
+    const a = row.querySelector('.plan-check-detail').firstElementChild;
+    assert.ok(a.matches('a.rd-fact-link'), a.outerHTML);
+    assert.deepEqual([a.textContent, a.getAttribute('href')], ['run 4', '#running/r4']);
+    // The joint between the link and the word is the Requirements tab's contract (test/ui-shape-feature-view.test.mjs).
+    assert.match(row.querySelector('.plan-check-detail').textContent, /^run 4\s*(?:·\s*)?met$/);
+  }
+  assert.equal(bare.querySelector('.plan-check-detail').textContent, 'waiting for you to confirm');
+});
+
+test('s13: quietTip sets the title and adds no sr-only copy', () => {
+  const item0 = { id: 'R-po-1', label: 'People see it', pass: true, textWrap: true, tip: 'People see it · run 1 · met' };
+  const [loud, quiet] = buildCheckRows(doc, { items: [item0, { ...item0, quietTip: true }] });
+  assert.equal(loud.querySelector('.sr-only').textContent, item0.tip, 'without it the sr-only copy stays');
+  assert.equal(quiet.title, item0.tip);
+  assert.equal(quiet.querySelectorAll('.sr-only').length, 0);
+});

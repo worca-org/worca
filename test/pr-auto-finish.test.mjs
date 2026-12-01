@@ -640,3 +640,122 @@ test('one: a 409 FINDINGS_UNACKNOWLEDGED ship answer is held with reason finding
   assert.deepEqual(w.notices.map((x) => x.text), [NOTES_HELD(2)]);
   assert.equal(w.notifs.length, 0, 'no problem notification');
 });
+
+// ── Slice 15 (R-arch-4): with the small-runs flag on, the notes hold names each waiting note by its position ──────
+const ANSWER_HELD = (which) => `The feature's pull request waits for your answer to the Verifier's ${which} (Accept as it is, Fix before shipping or Follow up later). It opens once you answer, or ship it from the Ship card.`;
+const NOTE_IDS = ['note-1', 'note-2', 'note-3'];
+/** An unmarked-feature world whose view lists three notes, with the finisher's small-runs flag `on`. */
+function answerWorld({ on = true } = {}) {
+  const f = feature();
+  const view = f.view;
+  f.view = () => { const v = view(); return { ...v, ship: { ...v.ship, smallRuns: { findings: { items: NOTE_IDS.map((id) => ({ id, text: id, ack: null })) } } } }; };
+  const w = sliceWorld(f);
+  w.deps.smallRunsOn = () => on;
+  return w;
+}
+const refusalOf = (notes) => ({ ...notesRefusal(notes.length), notes });
+
+test('s15 one: flag on, the notes hold names the waiting notes by position, on the gate and on a 409 ship answer', async () => {
+  for (const [notes, which] of [[['note-2'], 'note 2'], [['note-1', 'note-3'], 'notes 1 and 3'], [NOTE_IDS, 'notes 1, 2 and 3']]) {
+    for (const path of ['gate', 'ship']) {
+      const w = answerWorld();
+      if (path === 'gate') w.deps.acceptanceRefusal = () => refusalOf(notes);
+      else w.shipResult = () => ({ status: 409, body: refusalOf(notes) });
+      w.fin = createPrAutoFinisher(w.deps);
+      await w.fin.afterSettled(slice('s2'));
+      const o = w.features.f1.setting.outcome;
+      assert.deepEqual([o.status, o.final, o.reason, o.left], ['held', false, 'findings', notes.length], `${path} ${which}`);
+      assert.deepEqual(w.notices.map((x) => x.text), [ANSWER_HELD(which)], `${path} ${which}`);
+      assert.ok(logTexts(w).includes(ANSWER_HELD(which)), logTexts(w).join('\n'));
+    }
+  }
+});
+
+test('s15 one: a note id the view does not list is dropped from the text; with none listed it reads as before', async () => {
+  const run = async (notes) => {
+    const w = answerWorld();
+    w.deps.acceptanceRefusal = () => refusalOf(notes);
+    w.fin = createPrAutoFinisher(w.deps);
+    await w.fin.afterSettled(slice('s2'));
+    return w.notices.map((x) => x.text);
+  };
+  assert.deepEqual(await run(['note-9', 'note-3']), [ANSWER_HELD('note 3')], 'no position 0 or -1 reaches the text');
+  assert.deepEqual(await run(['note-9']), [NOTES_HELD(1)]);
+});
+
+test('s15 one: flag off, the notes hold reads byte for byte as before', async () => {
+  const w = answerWorld({ on: false });
+  w.deps.acceptanceRefusal = () => refusalOf(['note-2']);
+  w.fin = createPrAutoFinisher(w.deps);
+  await w.fin.afterSettled(slice('s2'));
+  assert.deepEqual(w.notices.map((x) => x.text), [NOTES_HELD(1)]);
+});
+
+// ── Slice 16 (R-arch-5): a Fix now note with no run holds the one PR; the text names the run still to add ───────
+const FIX_HELD = (what) => `The feature's pull request waits for you to add ${what}. Add it from the Ship card; the Verifier checks again once it is built.`;
+/** As answerWorld, with the view's items carrying their answers: note-1 and note-3 on `answers`. */
+function fixWorld(answers, { on = true } = {}) {
+  const f = feature();
+  const view = f.view;
+  const items = NOTE_IDS.map((id) => ({ id, text: id, ack: null, answer: null, ...(answers[id] || {}) }));
+  f.view = () => { const v = view(); return { ...v, ship: { ...v.ship, smallRuns: { findings: { items } } } }; };
+  const w = sliceWorld(f);
+  w.deps.smallRunsOn = () => on;
+  return w;
+}
+const holdOf = async (w, notes, path) => {
+  if (path === 'gate') w.deps.acceptanceRefusal = () => refusalOf(notes);
+  else w.shipResult = () => ({ status: 409, body: refusalOf(notes) });
+  w.fin = createPrAutoFinisher(w.deps);
+  await w.fin.afterSettled(slice('s2'));
+  return { outcome: w.features.f1.setting.outcome, texts: w.notices.map((x) => x.text) };
+};
+
+test('R-qa-9: one Fix now note with no run: the hold names "the fix run of the Verifier\'s note 1", on the gate and on a 409', async () => {
+  for (const path of ['gate', 'ship']) {
+    const w = fixWorld({ 'note-1': { answer: 'fix' } });
+    const { outcome, texts } = await holdOf(w, ['note-1'], path);
+    assert.deepEqual([outcome.status, outcome.final, outcome.reason, outcome.left], ['held', false, 'findings', 1], path);
+    assert.deepEqual(texts, [FIX_HELD("the fix run of the Verifier's note 1")], path);
+    assert.ok(logTexts(w).includes(texts[0]), logTexts(w).join('\n'));
+    assert.equal(w.ships.length, path === 'gate' ? 0 : 1, path);
+  }
+});
+
+test('s16: two Fix now notes with no run are named together', async () => {
+  const w = fixWorld({ 'note-1': { answer: 'fix' }, 'note-3': { answer: 'fix' } });
+  const { texts } = await holdOf(w, ['note-1', 'note-3'], 'gate');
+  assert.equal(texts.length, 1);
+  assert.match(texts[0], /^The feature's pull request waits for you to add the fix runs of the Verifier's notes 1 and 3\. /);
+  assert.doesNotMatch(texts[0], /your answer/, 'the person already answered them');
+});
+
+test('s16: an unanswered note and a Fix now note: both sentences, the answer first, joined by one space', async () => {
+  const w = fixWorld({ 'note-1': { answer: 'fix' } });
+  const { outcome, texts } = await holdOf(w, ['note-1', 'note-2'], 'gate');
+  assert.equal(outcome.left, 2);
+  assert.deepEqual(texts, [`${ANSWER_HELD('note 2')} ${FIX_HELD("the fix run of the Verifier's note 1")}`]);
+});
+
+test('s16: flag off, a stored Fix now note reads byte for byte as before', async () => {
+  const w = fixWorld({ 'note-1': { answer: 'fix' } }, { on: false });
+  const { texts } = await holdOf(w, ['note-1'], 'gate');
+  assert.deepEqual(texts, [NOTES_HELD(1)]);
+});
+
+// ── Shaper slice 12 (Step 6): the held notice of a marked feature with the flag on says "criterion" ──────────────────
+test('slice 12: one, a marked feature with the flag on: the held notice waits for every agreed criterion; unmarked keeps "requirement"', async () => {
+  const noticeOf = async (marked) => {
+    const acceptance = () => ({ ready: false, items: [{ id: 'a', pass: false }, { id: 'b', pass: false }] });
+    const w = sliceWorld(feature({ acceptance, marked }));
+    w.deps.smallRunsOn = () => true;
+    w.fin = createPrAutoFinisher(w.deps);
+    await w.fin.afterSettled(slice('s2'));
+    assert.equal(w.features.f1.setting.outcome.status, 'held');
+    assert.equal(w.notices.length, 1);
+    return w.notices[0].text;
+  };
+  const tail = 'to be marked (2 left). It opens when the last one is marked, or ship it from the Ship card.';
+  assert.equal(await noticeOf(true), `The feature's pull request waits for every agreed criterion ${tail}`);
+  assert.equal(await noticeOf(false), `The feature's pull request waits for every agreed requirement ${tail}`);
+});

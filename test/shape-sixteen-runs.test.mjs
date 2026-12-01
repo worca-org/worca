@@ -609,12 +609,12 @@ test('S6 resume: a named paused run resumes that run, not the first halted one',
 const s7Mods = async () => ({ ...(await import('../ui/public/shape/feature-card.mjs')),
   ...(await import('../ui/public/shape/stop-list.mjs')), walkWorld: (await import('./helpers/shape-surfaces.mjs')).walkWorld });
 
-test('S7-T17 busy: the real view reads "Run 6 reviewing · next: run 9" and lists 4 stop lines', () => withEnvVars(ON, async () => {
+test('S7-T17 busy: the real view reads "Run 6 of 16 · reviewing" and lists 4 stop lines', () => withEnvVars(ON, async () => {
   const { featureStateLine, needYouText, stopLinesOf, walkWorld } = await s7Mods();
   const { fx, snaps } = walkWorld(root, { name: 'busy', spec: 'busy', at: { 6: 'n_review' } });
   const view = viewOf(fx);
   const snapOf = (pid) => snaps.get(pid) || null;
-  assert.equal(featureStateLine(view, { snapOf }), 'Run 6 reviewing · next: run 9');
+  assert.equal(featureStateLine(view, { snapOf }), 'Run 6 of 16 · reviewing');
   assert.equal(stopLinesOf(view, { snapOf }).length, 4);
   assert.equal(needYouText(stopLinesOf(view, { snapOf }).length), '4 need you');
 }));
@@ -629,8 +629,9 @@ test('S7-T18 M5b: runs 8 and 10 both working are named once each, in run order',
   const { featureStateLine, stopLinesOf, walkWorld } = await s7Mods();
   const { fx, snaps } = walkWorld(root, { name: 'two', spec: { done: M4_DONE, states: { 5: { pipe: 'paused' }, 8: { pipe: 'running' }, 10: { pipe: 'running' } } } });
   const view = viewOf(fx);
-  // Frozen from the real payload: run 5 is paused, runs 8 and 10 build, and the server gives run 13 the next turn.
-  assert.equal(featureStateLine(view, { snapOf: (pid) => snaps.get(pid) || null }), 'Run 8 building, run 10 building · next: run 13');
+  // Frozen from the real payload: run 5 is paused and runs 8 and 10 build; the server's next turn (run 13) is not said
+  // beside a working run.
+  assert.equal(featureStateLine(view, { snapOf: (pid) => snaps.get(pid) || null }), 'Run 8 of 16 · building, run 10 · building');
   assert.equal(stopLinesOf(view).length, 0);
 }));
 
@@ -1143,7 +1144,7 @@ test('C1 (R-arch-4a): runs 8 and 9 clash in src/a.mjs: run 10 stays held with th
   assert.equal(view.approveEach, false);
   assert.equal(ticketHeld(getTicket(ticketId)), true);
   assert.equal(featureHoldsTicket(getTicket(ticketId)), true);
-  assert.deepEqual(view.held, { index: 4, ticketId, reason: CLASH });
+  assert.deepEqual(view.held, { index: 4, ticketId, reason: CLASH, runs: [2, 3] });
   assert.equal(view.slices[3].state, 'held');
   assert.equal(view.slices.some((s) => s.nextTurn), false, 'next never names a run the scheduler will not start');
   assert.equal(getTicket(ticketId).status, 'scheduled');

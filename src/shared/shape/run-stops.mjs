@@ -10,8 +10,11 @@ import { BLOCKING, normalizeSeverity } from '../graph/verdict.mjs';
 import { requirementChangedFeedback, oneLineText } from './req-change.mjs';
 import { noteTitle, noteClause } from './outline-note.mjs';
 import { verifyGateAnswer } from './verifier.mjs';
+import { criteriaWords } from './stored-words.mjs';
 
 export const STOP_REASONS = Object.freeze(['check', 'objection', 'requirement']);
+/** The outline stop's findings line: the shared description tells the outline stop by it (slice 8, Decision 2). */
+export const OUTLINE_FINDINGS_LINE = 'The outline no longer fits';
 // Small runs C5: the Verifier's gate stop is a `check` stop of the same shape (slice 8: `form: 'gaps'`).
 export { verifyStop } from './verifier.mjs';
 
@@ -23,9 +26,9 @@ const blocks = (iss) => BLOCKING.has(normalizeSeverity(iss?.severity));
 const opt = (value, label, sub, short, payload) => ({ value, label, sub, go: label, short, payload });
 
 /** The names of the roles still objecting in the last round of `roleReviews` for `nodeId`, else ['Code review']. */
-function objectingRoles(roleReviews, nodeId) {
+function objectingRoles(roleReviews, nodeId, criteria = false) {
   const roles = roleReviews && Array.isArray(roleReviews.rounds) && roleReviews.rounds.length
-    ? roleSummaries(roleReviews, nodeId ? { node: nodeId } : {}).filter((r) => r.open > 0).map((r) => r.label || r.key) : [];
+    ? roleSummaries(roleReviews, { ...(nodeId ? { node: nodeId } : {}), criteria }).filter((r) => r.open > 0).map((r) => r.label || r.key) : [];
   return roles.length ? roles : ['Code review'];
 }
 
@@ -34,9 +37,9 @@ const plainTitle = (t) => String(t || '').replace(/^\s*\[?[A-Za-z][\w]*(?:-\w+)*
 
 /** Who objects to what: the first open blocking finding, from the role reviews (its role's label), else the first
  *  blocking gate issue (its `role`, else `fallback`; an issue's `section` is a location, never a role). */
-function firstObjection(roleReviews, nodeId, open, fallback) {
+function firstObjection(roleReviews, nodeId, open, fallback, criteria = false) {
   const rows = roleReviews && Array.isArray(roleReviews.rounds) && roleReviews.rounds.length
-    ? roleSummaries(roleReviews, nodeId ? { node: nodeId } : {}) : [];
+    ? roleSummaries(roleReviews, { ...(nodeId ? { node: nodeId } : {}), criteria }) : [];
   for (const r of rows) {
     const f = r.open > 0 && r.findings.find((x) => x.status === 'open' && blocks(x));
     if (f && plainTitle(f.title)) return { role: r.label || r.key, title: plainTitle(f.title) };
@@ -47,18 +50,19 @@ function firstObjection(roleReviews, nodeId, open, fallback) {
 
 /**
  * The review loop ran out. Null when every open issue is minor or a suggestion: the agents settle it (`continue`).
- * Else an objection: Worca picks one more cycle. The question names the role and its finding in one line.
+ * Else an objection: Worca picks one more cycle. The question names the role and its finding in one line; with
+ * `criteria` (live flag AND a marked run) the coverage role reads "Story criteria".
  */
-export function gateStop({ run, issues = [], roleReviews = null, fixCycles = 0, nodeId = null } = {}) {
+export function gateStop({ run, issues = [], roleReviews = null, fixCycles = 0, nodeId = null, criteria = false } = {}) {
   const open = (Array.isArray(issues) ? issues : []).filter(blocks);
   if (!open.length) return null;
-  const roles = objectingRoles(roleReviews, nodeId);
+  const roles = objectingRoles(roleReviews, nodeId, criteria === true);
   const who = joinNames(roles);
   const one = roles.length === 1;
   const n = open.length;
-  const first = firstObjection(roleReviews, nodeId, open, roles[0]);
+  const first = firstObjection(roleReviews, nodeId, open, roles[0], criteria === true);
   return {
-    reason: 'objection', run, node: nodeId || null, pick: 'another',
+    reason: 'objection', run, node: nodeId || null, pick: 'another', who, open: n,
     head: `Run ${run} · ${who} ${one ? 'objects' : 'object'}`,
     text: `${first.role}: ${first.title}${n > 1 ? ` and ${n - 1} more` : ''}. Still open after ${plural(Number(fixCycles) || 0, 'fix cycle')}.`,
     findingsLine: `${plural(n, 'finding')} open`,
@@ -71,12 +75,12 @@ export function gateStop({ run, issues = [], roleReviews = null, fixCycles = 0, 
 
 /** Keep it / Change it. Small runs C4 (D10): with a proposed change, Change it re-plans from the new text (the change
  *  path applies it first; the stop card shows every new text in full); without one it stops the run (C3). */
-const keepChange = (change = null) => [
-  opt('keep', 'Keep it', 'The run goes on with the requirement as agreed', 'keep', { decision: 'approve' }),
+const keepChange = (change = null, criteria = false) => [
+  opt('keep', 'Keep it', `The run goes on with the ${criteriaWords(criteria).one} as agreed`, 'keep', { decision: 'approve' }),
   change
     ? opt('change', 'Change it', `Re-plans from the new ${change.length === 1 ? 'text' : `texts (${change.length})`} below`, 'change',
       { decision: 'revise', feedback: requirementChangedFeedback(change), source: 'requirement' })
-    : opt('change', 'Change it', 'The run stops here so the requirement can change', 'change', { decision: 'stop' }),
+    : opt('change', 'Change it', `The run stops here so the ${criteriaWords(criteria).one} can change`, 'change', { decision: 'stop' }),
 ];
 
 /** D10: the concern's proposals that can be applied (each names the text it changes), as `{id, from, to}`; null for none. */
@@ -87,17 +91,20 @@ function changeOf(concern) {
   return list.length ? list : null;
 }
 
-function requirementStop({ run, concern = null, outlineChange = null, node = null }) {
+function requirementStop({ run, concern = null, outlineChange = null, node = null, criteria = false }) {
   const ids = concern && Array.isArray(concern.requirements) ? concern.requirements : [];
   const head = ids.length ? `Run ${run} · ${ids.join(', ')} would have to change` : `Run ${run} · the outline would have to change`;
   // An outline change asks with its reason only; the card draws the rest of the note under the question.
   const title = noteTitle(outlineChange);
   const text = concern
-    ? `A reviewer wants ${ids.length ? ids.join(', ') : 'an agreed requirement'} changed: ${concern.title}.`
+    ? `A reviewer wants ${ids.length ? ids.join(', ') : `an agreed ${criteriaWords(criteria).one}`} changed: ${concern.title}.`
     : `The Planner says this run cannot be built as outlined${title ? `: ${noteClause(title)}` : '.'}`;
   const change = changeOf(concern);
-  return { reason: 'requirement', run, node, pick: 'keep', head, text, findingsLine: concern ? concern.title : 'The outline no longer fits',
-    ...(change ? { change, landsAs: concern.proposals.find((p) => p.landsAs)?.landsAs || 'none' } : {}), options: keepChange(change) };
+  // Slice 8 (Decision 4): the run that takes the change (`landsRun`, from the engine's planner) rides beside `landsAs`.
+  const lands = change ? concern.proposals.find((p) => p.landsAs) : null;
+  return { reason: 'requirement', run, node, pick: 'keep', head, text, findingsLine: concern ? concern.title : OUTLINE_FINDINGS_LINE,
+    ...(change ? { change, landsAs: lands?.landsAs || 'none', ...(Number.isInteger(lands?.landsRun) ? { landsRun: lands.landsRun } : {}) } : {}),
+    options: keepChange(change, criteria) };
 }
 
 /** What the Planner is asked to fix after a failing (or missing) shape check. */
@@ -112,8 +119,8 @@ export function checkFeedback(check) {
  * The plan approval of a marked run. A requirement concern from the role reviews, or an outline change, is a
  * `requirement` stop (it wins); a failing or missing check is a `check` stop; null when nothing holds it.
  */
-export function planStop({ run, check = null, concern = null, outlineChange = null, node = null } = {}) {
-  if (concern || outlineChange) return requirementStop({ run, concern, outlineChange, node });
+export function planStop({ run, check = null, concern = null, outlineChange = null, node = null, criteria = false } = {}) {
+  if (concern || outlineChange) return requirementStop({ run, concern, outlineChange, node, criteria });
   if (check && check.ok === true) return null;
   return {
     reason: 'check', run, node, pick: 'revise',
@@ -131,9 +138,9 @@ export function planStop({ run, check = null, concern = null, outlineChange = nu
  * The Implementer's plan concern. A requirement concern is a `requirement` stop; any other is settled once (null: the
  * Planner re-plans with it); a second one from the same node after an earlier was decided is an objection.
  */
-export function concernStop({ run, concern, nodeId = null, decidedBefore = false } = {}) {
+export function concernStop({ run, concern, nodeId = null, decidedBefore = false, criteria = false } = {}) {
   if (!concern) return null;
-  if (concern.kind === 'requirement') return requirementStop({ run, concern, node: nodeId });
+  if (concern.kind === 'requirement') return requirementStop({ run, concern, node: nodeId, criteria });
   if (!decidedBefore) return null;
   return {
     reason: 'objection', run, node: nodeId || null, pick: 'approve',
@@ -189,7 +196,7 @@ const SETTLED = Object.freeze({
 export const settledLine = (kind, n = 0) => (SETTLED[kind] ? SETTLED[kind](n) : '');
 
 /** A second answer while one is held. */
-export const heldRefusal = (after) => `this stop is already answered: it goes on after run ${after}`;
+export const heldRefusal = (after) => `this stop is already answered: it continues after run ${after}`;
 /** Slice 3 (D11): a second answer while the first is being taken in. */
 export const sendingRefusal = () => 'this stop is already answered: its answer is being sent';
 /** An answer to a stop this run has already taken. */
@@ -198,16 +205,28 @@ export const answeredRefusal = () => 'this stop is already answered';
 /** The stopped reviewer's word in the Agents rows. */
 export const reviewerStopWord = (stop) => (stop && stop.reason === 'objection' ? 'objects' : null);
 
+/**
+ * Shaper small runs slice 8 (R-po-5, D1): the one wording of a held stop answer. `after` is the run it continues
+ * after; plain wording names that run by its title (`name`) when one is known. With no run number: `Answered · next`
+ * when the run has the next turn, else `Answered`. Pure; never throws.
+ */
+export function heldAnswerWord({ after, next = false, name = '', form = 'technical' } = {}) {
+  if (!Number.isInteger(after)) return next === true ? 'Answered · next' : 'Answered';
+  const n = typeof name === 'string' ? name.trim() : '';
+  return `Answered · continues after ${form === 'plain' && n ? n : `run ${after}`}`;
+}
+
 /** A run that builds on (or starts after) run `n`: its short row word. */
 export const waitsForRunWord = (n) => `waits for run ${n}`;
 
 /**
- * A marked run's row word: its answer is held (`after run 9`), it waits for the person (`waiting for you`), or it builds
- * on a stopped run (`waits for run 8`). Null otherwise. `slice` is featureView's slice; `snap` the run's snapshot.
+ * A marked run's row word: its answer is held (`Answered · continues after run 9`), it waits for the person (`waiting
+ * for you`), or it builds on a stopped run (`waits for run 8`). Null otherwise. `slice` is featureView's slice; `snap`
+ * the run's snapshot; `form` and `names` (run → plain title) word the held answer (slice 8, D2).
  */
-export function runStopWord({ snap = null, slice = null } = {}) {
+export function runStopWord({ snap = null, slice = null, form = 'technical', names = null } = {}) {
   const st = slice && slice.stop;
-  if (st && st.held && Number.isInteger(st.after)) return `after run ${st.after}`;
+  if (st && st.held && Number.isInteger(st.after)) return heldAnswerWord({ after: st.after, name: names?.get?.(st.after), form });
   if ((st && !st.held) || (snap && snap.pendingQuestion && snap.pendingQuestion.stop && !st)) return 'waiting for you';
   if (slice && Number.isInteger(slice.waitsFor)) return waitsForRunWord(slice.waitsFor);
   // Slice 2 (D10): with the flag on, the runs the gate holds it on, unreduced (slice 3 phrases them).

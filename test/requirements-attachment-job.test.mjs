@@ -77,13 +77,13 @@ test('a small text file is read inline, redacted, with no tools, on the intervie
   await job.readsSettled(own(f));
   const c = r.calls[0];
   assert.deepEqual([c.systemPrompt, c.systemPromptMode, c.tools, c.allowedTools, c.maxTurns, c.model, c.effort],
-    [ATTACHMENT_SYSTEM_PROMPT, 'replace', [], [], undefined, 'claude-opus-5-5', 'medium']);
+    [ATTACHMENT_SYSTEM_PROMPT, 'replace', [], [], undefined, 'claude-sonnet-5-5', 'medium']);
   assert.deepEqual([c.permissionRules, 'readGuard' in c], [{ deny: [...REQUIREMENTS_READ_DENY_RULES] }, false], 'deny rules; no tool, so no guard');
   assert.equal(c.noSessionPersistence, true, 'D15: no Claude Code session transcript of the file');
   assert.match(c.prompt, /<file>\nName: policy\.md\nKind: Text\nSize: \d+ B\n\nRefunds in 14 days\. sk-ant-&lt;redacted>/);
   assert.doesNotMatch(c.prompt, /sk-ant-api03/);
   const a = getAttachment(row.id);
-  assert.deepEqual([a.status, a.summary, a.readCostUsd, a.readModel, a.costUsd], ['done', 'Refunds within 14 days.', 0.1, 'claude-opus-5-5', 0.1]);
+  assert.deepEqual([a.status, a.summary, a.readCostUsd, a.readModel, a.costUsd], ['done', 'Refunds within 14 days.', 0.1, 'claude-sonnet-5-5', 0.1]);
   assert.equal(getFeature(f.seq).costUsd, 0.1);
   const turns = listTurns(f.seq).filter((t) => t.kind === 'file');
   assert.deepEqual(turns.map((t) => [t.payload.action, t.payload.name]), [['added', 'policy.md'], ['read', 'policy.md']]);

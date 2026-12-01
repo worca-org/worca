@@ -10,6 +10,7 @@ import { runClaude, mockEnabled } from '../claude-runner.mjs';
 import { worcaHome } from '../projects.mjs';
 import { listModels, modelCostConfig } from '../config.mjs';
 import { resolveGuideModel } from '../guide-model.mjs';
+import { modelForJob } from '../model-roles.mjs';
 import {
   GUIDE_CHECK_IDS, GUIDE_CHECK_LABELS, GUIDE_DEFAULT_QUESTIONS, normalizeGuideCheck, sizeByWords,
 } from '../../shared/prompt-check/assessment.mjs';
@@ -61,8 +62,8 @@ const SYSTEM = [
   'Reply with ONE JSON object and nothing else.',
 ].join(' ');
 
-/** What each check covers, in words that name neither register's labels. */
-const COVERS = Object.freeze({
+/** What each check covers, in words that name neither register's labels (the Refiner's story read uses it too). */
+export const COVERS = Object.freeze({
   who: 'who uses the result or calls it, and in what role',
   what: 'what it does or delivers',
   trigger: 'what starts it and how far it reaches',
@@ -134,15 +135,15 @@ const mockRun = async (o) => {
   return { text: JSON.stringify(mockCheck(text, register)) };
 };
 
-/** The runner auxTextCall spawns with: a test override, else `mock` under WORCA_MOCK, else runClaude. */
-export function guideRunner(mock = mockRun) {
-  return testRun ?? (mockEnabled({}) ? mock : runClaude);
+/** The runner auxTextCall spawns with: a test override, else `mock` under WORCA_MOCK or `forceMock` (a mock run), else runClaude. */
+export function guideRunner(mock = mockRun, { forceMock = false } = {}) {
+  return testRun ?? (forceMock || mockEnabled({}) ? mock : runClaude);
 }
 
 /** The Guide job's model pick, exactly as GET /api/shape/guide names it. */
 export async function guideCheckModel() {
   if (testPickModel) return testPickModel();
-  return resolveGuideModel(await listModels(''), modelCostConfig);
+  return resolveGuideModel(await listModels(''), modelCostConfig, await modelForJob('guide', { engine: 'claude' }));
 }
 
 /** Counts one check or write call of the person; false once they have started GUIDE_RATE_PER_MIN within a minute. */
@@ -174,10 +175,11 @@ const rejectOnAbort = (signal) => new Promise((_, reject) => {
 
 /**
  * One locked-down Guide call: a fresh empty folder (removed afterwards), the timeout and the abort race. Never throws.
+ * `run` replaces the runner for this call; `forceMock` takes `mock` without WORCA_MOCK (a mock run).
  * @returns {Promise<{ok:true, reply:string}|{ok:false, reason:'timeout'|'model call failed'|'aborted'}>}
  */
 export async function runGuideCall({ systemPrompt, prompt }, {
-  model, effort, signal, onCost, timeoutMs = GUIDE_CHECK_TIMEOUT_MS, mock = mockRun,
+  model, effort, signal, onCost, timeoutMs = GUIDE_CHECK_TIMEOUT_MS, mock = mockRun, run, forceMock = false,
 } = {}) {
   const timeout = AbortSignal.timeout(timeoutMs);
   const sig = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -195,7 +197,7 @@ export async function runGuideCall({ systemPrompt, prompt }, {
       cwd,
       signal: sig,
       onCost,
-      run: guideRunner(mock),
+      run: run ?? guideRunner(mock, { forceMock }),
     });
     call.catch(() => {});
     const reply = await Promise.race([call, rejectOnAbort(sig)]);

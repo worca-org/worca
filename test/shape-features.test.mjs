@@ -3,6 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1179,7 +1180,7 @@ test('a refused record writes nothing', () => withSmallRuns(true, () => {
   refused({ requirementKinds: { 'R-xx-9': { kind: 'owned' } } }, 'REQUIREMENT_UNKNOWN');
   refused({ care: { position: 'careful' } }, 'CARE_POSITION_UNKNOWN');
   assert.throws(() => mk(2, { pipelineId: earlier.pid, outline: kindsOutline(), requirementKinds: { 'R-sec-1': { kind: 'confirmed', role: 'Legal' } } }),
-    { message: 'R-sec-1: "Legal" cannot confirm a requirement. Pick Product, Engineering, Design, DevOps, Security, Compliance or QA.' });
+    { message: 'R-sec-1: "Legal" cannot confirm a criterion. Pick Product, Engineering, Design, DevOps, Security, Compliance or QA.' });
   assert.deepEqual({ f: countFeatures(), t: countTickets() }, before1);
   assert.equal(getDb().prepare('SELECT status FROM shape_features WHERE id = ?').get(earlier.id).status, 'active');
   for (const t of tickets(earlier.id).map((r) => r.ticket_id).filter(Boolean)) assert.equal(getTicket(t).status, 'scheduled');
@@ -1509,6 +1510,7 @@ test('B1: chatShipCardOffered is false for a marked feature, true otherwise', ()
 // ---- Shaper small runs B2: the Care saved at the Start step -----------------------------------------------------------
 const START_CARE = { position: 'lean', chosenBy: 'person', worcaPick: 'thorough', reason: 'Worca picks Thorough: it touches payments',
   facts: { touches: ['payments'], requirements: 3, subsystems: [], screens: false, size: 'small' }, at: '2026-11-21T10:00:00.000Z' };
+const slicePreambleOf = (pid) => FEATURES.slicePrPreamble(pid);
 const markWithCare = (pid) => getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?')
   .run(JSON.stringify({ questions: { asked: 0, skipped: 0 }, revises: [], shapeScore: null, smallRuns: true, care: START_CARE }), pid);
 
@@ -1536,6 +1538,88 @@ test('B2: createSliceFeature with smallRuns writes Care with the flag off; small
   const b = mk(2, { care: START_CARE });
   assert.deepEqual(careRow(b.id), { position: 'balanced', chosenBy: 'default', worcaPick: null });
 }));
+
+// ---- Effort in place of Care (R-po-3, R-arch-2): a wording change only, read from the live flag -----------------------
+const careColumns = (id) => ({ ...getDb().prepare('SELECT care, care_chosen_by, care_worca_pick FROM shape_features WHERE id = ?').get(id) });
+
+test('Effort: a stored care level still loads and shows as "Effort: Balanced" with the flag on; the columns keep care', () => {
+  const pid = pipe('running');
+  const { id } = withSmallRuns(true, () => mk(2, { pipelineId: pid }));
+  mark(pid);
+  withSmallRuns(true, () => {
+    const v = featureView(id);
+    assert.equal(v.ship.smallRuns.care.line, "Effort: Balanced · Worca's pick");
+    assert.equal(v.ship.smallRuns.care.choice, "Balanced · Worca's pick");
+    assert.deepEqual(v.care, DEFAULT_CARE, 'the field keeps its name and value');
+    assert.match(slicePreambleOf(pid), /^Effort: Balanced · Worca's pick$/m);
+    assert.doesNotMatch(slicePreambleOf(pid), /^Care: /m);
+  });
+  withSmallRuns(false, () => {
+    assert.equal(featureView(id).ship.smallRuns.care.line, "Care: Balanced · Worca's pick", 'flag off: as before');
+    assert.match(slicePreambleOf(pid), /^Care: Balanced · Worca's pick$/m);
+  });
+  assert.deepEqual(careColumns(id), { care: 'balanced', care_chosen_by: 'default', care_worca_pick: null });
+});
+
+test('Effort: the Decisions row of a stored Care audit line reads Effort with the flag on, before and after the split', () => {
+  const line = "Care **lean** · Worca's pick **thorough**.";
+  const words = (word) => `${word}: Lean · your choice · Worca recommended Thorough`;
+  const solo = pipe('running');
+  markWithCare(solo);
+  appendAuditById(solo, line);
+  const pid = pipe('running');
+  const { id } = withSmallRuns(true, () => mk(2, { pipelineId: pid }));
+  markWithCare(pid);
+  appendAuditById(pid, line);
+  for (const [on, word] of [[true, 'Effort'], [false, 'Care']]) {
+    withSmallRuns(on, () => {
+      assert.equal(shaperCard(solo, { shaped: () => true }).log[0].text, words(word), `card before the split, flag ${on}`);
+      assert.equal(featureView(id, { oneCard: true }).log[0].text, words(word), `feature log, flag ${on}`);
+      assert.equal(shaperCard(pid).log[0].text, words(word), `card after the split, flag ${on}`);
+    });
+  }
+});
+
+test('Effort: createSliceFeature refuses an unknown level in Effort words with the flag on, with the same code', () => {
+  const bad = { care: { position: 'max' }, smallRuns: true };
+  withSmallRuns(true, () => assert.throws(() => mk(2, bad), { code: 'CARE_POSITION_UNKNOWN', message: 'Effort must be Lean, Balanced or Thorough.' }));
+  withSmallRuns(false, () => assert.throws(() => mk(2, bad), { code: 'CARE_POSITION_UNKNOWN', message: 'Care must be Lean, Balanced or Thorough.' }));
+});
+
+// ---- The story's counts on the card's care log row (R-po-6) ----------------------------------------------------------
+const HANDED_STORY = { revision: 2, size: 'small', register: 'technical',
+  parts: [{ id: 'who', text: 'Reviewers.', by: 'person' }, { id: 'what', text: 'A weekly digest.', by: 'refiner' },
+    { id: 'trigger', text: 'Every Monday.', by: 'refiner' }],
+  removed: [{ id: 'done', by: 'person' }] };
+const saveStory = (pid, { marked = true } = {}) => {
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?')
+    .run(JSON.stringify({ ...(marked ? { smallRuns: true } : {}), care: START_CARE, story: HANDED_STORY }), pid);
+  appendAuditById(pid, "Effort **lean** · Worca's pick **thorough**.");
+};
+
+test('R-po-6: shaperCard before the split: a marked run\'s log care row carries its story\'s counts', () => {
+  const effort = 'Effort: Lean · your choice · Worca recommended Thorough';
+  const counts = `${effort} · Story: 3 parts, 1 changed by you, 1 open`;
+  const solo = pipe('running');
+  saveStory(solo);
+  const plain = pipe('running');
+  saveStory(plain, { marked: false });
+  const pid = pipe('running');
+  const { id } = withSmallRuns(true, () => mk(2, { pipelineId: pid }));
+  saveStory(pid);
+  withSmallRuns(true, () => {
+    assert.equal(shaperCard(solo, { shaped: () => true }).log[0].text, counts, 'before the split');
+    assert.equal(shaperCard(plain, { shaped: () => true }).log[0].text, effort, 'an unmarked run: no counts');
+    assert.equal(shaperCard(pid).log[0].text, counts, 'the card after the split');
+    assert.equal(featureView(id, { oneCard: true }).log[0].text, counts, 'the feature view');
+  });
+  withSmallRuns(false, () => {
+    const today = 'Care: Lean · your choice · Worca recommended Thorough';
+    assert.equal(shaperCard(solo, { shaped: () => true }).log[0].text, today, 'flag off, before the split');
+    assert.equal(shaperCard(pid).log[0].text, today, 'flag off, after the split');
+    assert.equal(featureView(id, { oneCard: true }).log[0].text, today, 'flag off, the feature view');
+  });
+});
 
 // ---- Shaper small runs C1: the Prototype step's record on the card ---------------------------------------------------
 const PROTO = { v: 1, state: 'confirmed', screenIds: ['R-ux-1'], designId: 'd_1', buildId: 'b_1', round: 1, version: 2,
@@ -2044,7 +2128,12 @@ test('clash hold: it holds the ticket and reads on the view with Ask me before e
   FEATURES.setClashHold(ticketId, hold);
   assert.deepEqual(FEATURES.clashHoldOf(ticketId), hold);
   assert.equal(holds(), true);
-  assert.deepEqual(featureView(fx.featureId).held, { index: 2, ticketId, reason: hold.reason });
+  assert.deepEqual(featureView(fx.featureId).held, { index: 2, ticketId, reason: hold.reason, runs: [2, 3] });
+  // The view lists the clashing runs in ascending numeric order, on a copy: the stored hold is not reordered.
+  FEATURES.setClashHold(ticketId, { ...hold, runs: [10, 9] });
+  assert.deepEqual(featureView(fx.featureId).held.runs, [9, 10]);
+  assert.deepEqual(FEATURES.clashHoldOf(ticketId).runs, [10, 9]);
+  FEATURES.setClashHold(ticketId, hold);
   getDb().prepare("UPDATE shape_features SET status = 'replanning' WHERE id = ?").run(fx.featureId);
   assert.equal(holds(), false, 'only an active feature holds');
   getDb().prepare("UPDATE shape_features SET status = 'active' WHERE id = ?").run(fx.featureId);
@@ -2259,3 +2348,381 @@ test('small runs PR base (flag on): a run with no PR of its own whose source no 
   });
 });
 
+
+// ── One next step per feature (R-po-5, D2, D3): the live ask's stop reaches featureView, and only its words leave ───
+const NEXT_PQ = { id: 'g-next', kind: 'gate', stop: { reason: 'check', run: 2, node: 'n_refine', pick: 'revise', head: 'h', text: 't', findingsLine: 'f',
+  options: [{ value: 'revise', label: 'Re-plan', payload: { decision: 'revise', feedback: 'secret words' } },
+    { value: 'approve', label: 'Approve as is', payload: { decision: 'approve' } }] } };
+const NEXT_CHECK = { passed: 3, total: 5, ok: false, items: [] };
+const outlinePq = (n) => ({ id: 'out-1', kind: 'plan', plan: { outline: { why: 'w', slices: Array.from({ length: n }, (_, i) => slice(i + 1)) } } });
+
+test('next: liveSliceFrom keeps the asked stop and its check only with the flag on; flag off its output is today\'s', () => {
+  const input = { runId: 'r', status: 'running', pendingQuestion: { ...NEXT_PQ, plan: { check: NEXT_CHECK } } };
+  const off = withSmallRuns(false, () => liveSliceFrom(input));
+  assert.deepEqual(off, { runId: 'r', status: 'running', waiting: false, asking: true, approved: false, ask: { id: 'g-next', kind: 'gate' },
+    stop: { reason: 'check', held: false } });
+  const on = withSmallRuns(true, () => liveSliceFrom(input));
+  assert.deepEqual(on.question, { stop: NEXT_PQ.stop, check: NEXT_CHECK });
+  const { question, ...rest } = on;
+  assert.deepEqual(rest, off, 'nothing else changes');
+  assert.deepEqual(withSmallRuns(true, () => liveSliceFrom({ runId: 'r', status: 'running', pendingQuestion: NEXT_PQ })).question,
+    { stop: NEXT_PQ.stop, check: null });
+});
+
+test('next: an outline ask with no stop is the Split stop over the asked runs; a question with neither carries none', () => withSmallRuns(true, () => {
+  const split = liveSliceFrom({ runId: 'r', status: 'running', pendingQuestion: outlinePq(4) });
+  assert.deepEqual([split.question?.stop.reason, split.question?.stop.step, split.question?.stop.n, split.question?.check], ['step', 'split', 4, null]);
+  assert.equal('question' in liveSliceFrom({ runId: 'r', status: 'running', pendingQuestion: { id: 'c', kind: 'clarify', questions: [] } }), false);
+  assert.equal('question' in liveSliceFrom({ runId: 'r', status: 'running' }), false);
+}));
+
+/** A 3-run feature whose runs 1 and 2 are done and run 3 stopped; marked unless `marked` is false. */
+function stoppedAtThree({ marked = true } = {}) {
+  const origin = pipe('done');
+  const f = withSmallRuns(true, () => mk(3, { pipelineId: origin }));
+  setTicket(tickets(f.id)[1].ticket_id, 'fired', { pipelineId: pipe('done') });
+  const third = pipe('stopped');
+  setTicket(tickets(f.id)[2].ticket_id, 'fired', { pipelineId: third });
+  if (marked) mark(origin);
+  return { id: f.id, third };
+}
+
+test('next: a marked feature with stopped run 3 reads "Your turn: run 3 stopped", and featureNextStep returns the same', () => withSmallRuns(true, () => {
+  const { id } = stoppedAtThree();
+  const v = featureView(id);
+  assert.deepEqual([v.next?.kind, v.next?.key], ['stop', 'run-3']);
+  assert.equal(v.next.technical.title, 'Your turn: run 3 stopped');
+  assert.deepEqual(v.next.technical.main, { label: 'Resume run 3', value: 'resume', go: 'act', run: 3 });
+  assert.equal(v.next.plain.title, 'Your turn: Slice 3 stopped');
+  assert.equal(typeof FEATURES.featureNextStep, 'function', 'features.mjs exports featureNextStep');
+  assert.deepEqual(FEATURES.featureNextStep(id), v.next);
+  assert.equal(FEATURES.featureNextStep('feat_missing'), null);
+}));
+
+test('next: after Re-plan the rest from stopped run 3 the view\'s next is replanning; after Cancel the rest it is closed', () => withSmallRuns(true, () => {
+  const closedAs = (id, kind, detail) => {
+    const v = featureView(id);
+    assert.deepEqual([v.next?.kind, v.next?.key], [kind, null], detail);
+    for (const wording of ['technical', 'plain']) {
+      const s = v.next[wording];
+      assert.deepEqual([s.detail, s.title, s.main], [detail, null, null], wording);
+    }
+    assert.deepEqual(FEATURES.featureNextStep(id), v.next);
+  };
+  const replanned = stoppedAtThree();
+  const rp = pipe('running');
+  const t = createTicket({ title: 'Re-plan the rest', projectDir: root, request: {}, runAtMs: Date.now() });
+  getDb().prepare("UPDATE scheduled_runs SET status = 'fired', pipeline_id = ? WHERE id = ?").run(rp, t.id);
+  getDb().prepare("UPDATE shape_features SET status = 'replanning', replan_ticket_id = ? WHERE id = ?").run(t.id, replanned.id);
+  closedAs(replanned.id, 'replanning', 'Re-planning the rest');
+  // fit-1-1: a re-plan run that ended without its Split (error, stopped, or its ticket canceled) is no longer working.
+  for (const status of ['error', 'stopped']) {
+    setPipe(rp, status);
+    closedAs(replanned.id, 'closed', 'The re-plan stopped');
+  }
+  setPipe(rp, 'done');
+  closedAs(replanned.id, 'replanning', 'Re-planning the rest');
+  const unfired = stoppedAtThree();
+  const t2 = createTicket({ title: 'Re-plan the rest', projectDir: root, request: {}, runAtMs: Date.now() });
+  getDb().prepare("UPDATE scheduled_runs SET status = 'canceled' WHERE id = ?").run(t2.id);
+  getDb().prepare("UPDATE shape_features SET status = 'replanning', replan_ticket_id = ? WHERE id = ?").run(t2.id, unfired.id);
+  closedAs(unfired.id, 'closed', 'The re-plan stopped');
+  const canceled = stoppedAtThree();
+  assert.equal(cancelRest(canceled.id).error, undefined, 'the fixture: the rest is canceled');
+  closedAs(canceled.id, 'closed', 'The rest was canceled');
+}));
+
+test('next: no key with the flag off or for an unmarked feature, and featureNextStep answers null', () => {
+  const marked = stoppedAtThree();
+  const plain = stoppedAtThree({ marked: false });
+  withSmallRuns(true, () => {
+    assert.equal('next' in featureView(marked.id), true, 'the control: marked, flag on');
+    assert.equal('next' in featureView(plain.id), false, 'unmarked');
+    assert.equal(FEATURES.featureNextStep(plain.id), null);
+  });
+  withSmallRuns(false, () => {
+    assert.equal('next' in featureView(marked.id), false, 'flag off');
+    assert.equal(FEATURES.featureNextStep(marked.id), null);
+  });
+});
+
+test('next: a live question is worded from its own stop, and the view carries no question and no option payload', () => withSmallRuns(true, () => {
+  const origin = pipe('done');
+  const f = mk(3, { pipelineId: origin });
+  const second = pipe('running');
+  setTicket(tickets(f.id)[1].ticket_id, 'fired', { pipelineId: second });
+  mark(origin);
+  const live = (pid) => (pid === second ? liveSliceFrom({ runId: 'r2', status: 'running', pendingQuestion: { ...NEXT_PQ, plan: { check: NEXT_CHECK } } }) : null);
+  const v = featureView(f.id, { live });
+  assert.equal(v.next?.technical.title, 'Your turn: run 2\'s plan failed 2 of 5 checks');
+  assert.deepEqual([v.next.key, v.next.technical.main.go], ['run-2', 'stop']);
+  // The 2 reads a client gets: the feature view and the run's card (which carries that view).
+  for (const sent of [v, shaperCard(origin, { live })]) {
+    const json = JSON.stringify(sent);
+    assert.match(json, /"next"/);
+    assert.doesNotMatch(json, /"question"/);
+    assert.doesNotMatch(json, /"payload"|secret words/);
+  }
+}));
+
+test('next: a re-planning feature whose Re-plan run asks its Split reads "Your turn: approve 4 runs" (key replan)', () => withSmallRuns(true, () => {
+  const origin = pipe('done');
+  const f = mk(2, { pipelineId: origin });
+  mark(origin);
+  const rp = pipe('running');
+  const t = createTicket({ title: 'Re-plan the rest', projectDir: root, request: {}, runAtMs: Date.now() });
+  getDb().prepare("UPDATE scheduled_runs SET status = 'fired', pipeline_id = ? WHERE id = ?").run(rp, t.id);
+  getDb().prepare("UPDATE shape_features SET status = 'replanning', replan_ticket_id = ? WHERE id = ?").run(t.id, f.id);
+  const v = featureView(f.id, { live: (pid) => (pid === rp ? liveSliceFrom({ runId: 'r-rp', status: 'running', pendingQuestion: outlinePq(4) }) : null) });
+  assert.deepEqual([v.next?.kind, v.next?.key, v.next?.technical.title], ['stop', 'replan', 'Your turn: approve 4 runs']);
+  assert.doesNotMatch(JSON.stringify(v), /"question"|"payload"/);
+}));
+
+// A re-plan's Split on the feature's one next step: the same facts the Split card words it from (R-po-4).
+const REPLAN_IDS = ['R-po-1', 'R-arch-1', 'R-qa-1', 'R-sec-1'];
+const replanOutline = (slices, confirmed = []) => ({ why: 'w', slices, agreed: REPLAN_IDS.map((id) => ({ id, text: `text of ${id}` })), leftOut: [], confirmed });
+const REPLAN_FOUR = replanOutline(REPLAN_IDS.map((id, i) => slice(i + 1, { requirements: [id] })));
+const REPLAN_ONE = replanOutline([slice(1, { requirements: REPLAN_IDS })]);
+/** R-sec-1 confirmed by a role that cannot confirm: a rule nobody can waive. */
+const REPLAN_BROKEN = replanOutline([slice(1, { requirements: ['R-po-1', 'R-arch-1'] }), slice(2, { requirements: ['R-qa-1'], dependsOn: ['s1'] })],
+  [{ id: 'R-sec-1', role: 'Legal' }]);
+const markedSplitPq = (outline, over = {}) => ({ id: 'out-1', kind: 'plan',
+  plan: { smallRuns: true, care: 'balanced', revisable: true, outline, challenge: { open: 0 }, ...over } });
+const OBJECTIONS_PQ = () => markedSplitPq(REPLAN_FOUR, { challenge: { open: 2 } });
+const REFUSED_PQ = () => markedSplitPq(REPLAN_BROKEN);
+const MERGED_PQ = () => markedSplitPq(REPLAN_FOUR, { edits: [{ op: 'merge', id: 's1' }] });
+
+/** The view of a marked, re-planning feature whose Re-plan run waits at `pq`. Call it with the flag on. */
+function replanningViewAt(pq) {
+  const origin = pipe('done');
+  const f = mk(2, { pipelineId: origin });
+  mark(origin);
+  const rp = pipe('running');
+  const t = createTicket({ title: 'Re-plan the rest', projectDir: root, request: {}, runAtMs: Date.now() });
+  getDb().prepare("UPDATE scheduled_runs SET status = 'fired', pipeline_id = ? WHERE id = ?").run(rp, t.id);
+  getDb().prepare("UPDATE shape_features SET status = 'replanning', replan_ticket_id = ? WHERE id = ?").run(t.id, f.id);
+  return featureView(f.id, { live: (pid) => (pid === rp ? liveSliceFrom({ runId: 'r-rp', status: 'running', pendingQuestion: pq }) : null) });
+}
+
+for (const [name, pq, title, label] of [
+  // The requirement's example: "Your turn: approve 4 runs", "Start 4 runs, one after another".
+  ['4 runs, nothing open', () => markedSplitPq(REPLAN_FOUR), 'Your turn: approve 4 runs', 'Start 4 runs, one after another'],
+  ['4 runs, 2 objections open', OBJECTIONS_PQ, 'Your turn: 2 objections are open', 'Start 4 runs and keep the split'],
+  ['a rule nobody can waive fails', REFUSED_PQ, 'Your turn: fix the split', null],
+  ['a re-ask carrying a merge of 4 runs', MERGED_PQ, 'Your turn: approve 3 runs', 'Start 3 runs, one after another'],
+  ['1 run left', () => markedSplitPq(REPLAN_ONE), 'Your turn: plan it as one?', 'Plan it as one'],
+]) {
+  test(`R-po-4: a re-planning feature's next step at its re-plan's Split, ${name}: "${title}"`, () => withSmallRuns(true, () => {
+    const v = replanningViewAt(pq());
+    assert.deepEqual([v.next?.kind, v.next?.key], ['stop', 'replan']);
+    for (const wording of ['technical', 'plain']) {
+      const s = v.next[wording];
+      assert.deepEqual([s.word, s.title], ['Needs you', title], wording);
+      assert.deepEqual(s.main, label === null ? null : { label, value: 'approve', go: 'stop', run: null }, wording);
+    }
+    assert.doesNotMatch(JSON.stringify(v), /"question"|"payload"|"options"/);
+  }));
+}
+
+test('next: a re-plan\'s Split ask carries the card\'s facts; flag off there is no question', async () => {
+  const { splitAskStop } = await import('../src/shared/shape/step-stops.mjs');
+  assert.equal(typeof splitAskStop, 'function', 'step-stops.mjs exports splitAskStop');
+  for (const [name, pq, facts] of [
+    ['2 objections open', OBJECTIONS_PQ(), { n: 4, refused: false, objections: 2 }],
+    ['a refused confirm', REFUSED_PQ(), { n: 2, refused: true, objections: 0 }],
+    ['a carried merge', MERGED_PQ(), { n: 3, refused: false, objections: 0 }],
+  ]) {
+    const input = { runId: 'r', status: 'running', pendingQuestion: pq };
+    const on = withSmallRuns(true, () => liveSliceFrom(input));
+    assert.deepEqual(on.question, { stop: splitAskStop(pq.plan), check: null }, name);
+    const { n, refused, objections } = on.question.stop;
+    assert.deepEqual({ n, refused, objections }, facts, name);
+    assert.equal('question' in withSmallRuns(false, () => liveSliceFrom(input)), false, `${name}: flag off`);
+  }
+});
+
+test('next: a Split ask whose slices have no dependsOn falls back to the run count, and nothing throws', async () => {
+  const { splitAskStop, splitStepStop } = await import('../src/shared/shape/step-stops.mjs');
+  assert.equal(typeof splitAskStop, 'function', 'step-stops.mjs exports splitAskStop');
+  const slices = [1, 2, 3].map((n) => ({ id: `s${n}`, title: `Slice ${n}` }));
+  const pq = markedSplitPq({ why: 'w', slices }, { challenge: { open: 2 } });
+  assert.throws(() => splitAskStop(pq.plan), TypeError, 'the fixture: the shared builder cannot open this outline');
+  const on = withSmallRuns(true, () => liveSliceFrom({ runId: 'r', status: 'running', pendingQuestion: pq }));
+  assert.deepEqual(on.question, { stop: splitStepStop({ n: slices.length }), check: null });
+});
+
+/** A marked 2-run feature in a real repository whose clean Verifier check covers the head, with 2 marks open. */
+function readyWithTwoMarks() {
+  const dir = mkdtempSync(join(tmpdir(), 'worca-shape-features-next-'));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  git('init', '-q', '-b', 'main');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base');
+  const ids = [nextId(), nextId()];
+  const row = (id) => {
+    git('branch', `feat/${id}`);
+    seedPipelineRow({ id, projectKey: projectKey(dir), status: 'done', title: id, branch: { source: 'main', feature: `feat/${id}` } });
+  };
+  row(ids[0]);
+  const outline = kindsOutline();
+  outline.agreed.push({ id: 'R-ux-2', text: 'The words say who confirms' });
+  const f = createSliceFeature({ pipelineId: ids[0], projectDir: dir, title: 'Ready', outline, perspectives: ['product'], workflowId: 'wf_shape',
+    requirementKinds: { ...COMPLIANCE, 'R-ux-2': { kind: 'confirmed', role: 'Design' } } });
+  row(ids[1]);
+  setTicket(tickets(f.id)[1].ticket_id, 'fired', { pipelineId: ids[1] });
+  mark(ids[0]);
+  const check = { round: 1, ticketId: null, pipelineId: null, head: { pipelineId: ids[1] }, headSha: git('rev-parse', `feat/${ids[1]}`), state: 'clean',
+    result: { held: ['R-po-1', 'R-qa-1'], gaps: [], findings: [] }, gapRuns: [], extra: 0, fixCycles: 1, at: '2026-11-27T10:00:00.000Z' };
+  const stored = JSON.parse(getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(f.id).outline);
+  getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify({ ...stored, verify: { checks: [check] } }), f.id);
+  return { id: f.id, ids, remove: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+test('next: 2 marks open at Ship give the main "Mark 2 criteria" (go mark); a finishing run keeps the row out', (t) => withSmallRuns(true, () => {
+  const fx = readyWithTwoMarks();
+  t.after(fx.remove);
+  const v = featureView(fx.id);
+  assert.deepEqual([v.ship.ready, v.ship.smallRuns.waiting], [true, ['R-sec-1', 'R-ux-2']], 'the fixture: ready with 2 marks open');
+  assert.deepEqual([v.next?.kind, v.next?.key], ['ship', 'ship']);
+  assert.equal(v.next.technical.title, 'Your turn: mark 2 criteria');
+  assert.deepEqual(v.next.technical.main, { label: 'Mark 2 criteria', value: 'mark', go: 'mark', run: null });
+  assert.equal(FEATURES.featureNextStep(fx.id, { finishing: (pid) => pid === fx.ids[1] })?.kind, 'working');
+}));
+
+// ── Slice 17 (R-po-6, R-sec-2): the follow-ups the Ship payload and the ship input carry, and the log's note lines ────
+const BY = { by: 'ann', at: '2026-11-27T14:02:00.000Z' };
+const LATER = { answer: 'later', ...BY };
+const FOLLOW = 'Translate the emails';
+const ACCEPTED = 'the import test takes 40 s';
+/** One stored clean Verifier check whose notes are `texts` (ids note-1…), answered by `answers` = { noteAnswers, acks }. */
+const notedCheck = (texts, { noteAnswers, acks } = {}, round = 1) => ({ round, ticketId: null, pipelineId: null, head: null, headSha: `sha${round}`,
+  state: 'clean', result: { held: [], gaps: [], findings: texts.map((text, i) => ({ id: `note-${i + 1}`, text })) }, gapRuns: [], extra: 0, fixCycles: 1,
+  at: `2026-11-27T1${round}:00:00.000Z`, ...(noteAnswers ? { noteAnswers } : {}), ...(acks ? { acks } : {}) });
+const putChecks = (fid, checks) => {
+  const outline = JSON.parse(getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(fid).outline);
+  getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify({ ...outline, verify: { checks } }), fid);
+};
+/** A marked 4-run feature, every run done in run order, with these checks. */
+function checkedFeature(checks) {
+  const fx = branchFeature({});
+  putChecks(fx.id, checks);
+  return fx;
+}
+const onePlusLater = () => [notedCheck([ACCEPTED, FOLLOW], { acks: { 'note-1': BY }, noteAnswers: { 'note-2': LATER } })];
+const acceptOnly = () => [notedCheck([ACCEPTED], { acks: { 'note-1': BY } })];
+const smallRunsOf = (id) => featureView(id).ship.smallRuns;
+const prUrlOn = (pid, url) => getDb().prepare("UPDATE pipelines SET pr_url = ?, pr_number = 9, pr_state = 'OPEN' WHERE id = ?").run(url, pid);
+const AZURE = 'https://dev.azure.com/acme/Shop/_git/api/pullrequest/9';
+const BITBUCKET = 'https://bitbucket.org/acme/api/pull-requests/12';
+const GITHUB = 'https://github.com/me/repo/pull/7';
+
+test('s17 R-arch-7: with the flag on, a marked feature\'s Ship payload lists the Later notes\' texts', () => withSmallRuns(true, () => {
+  const { id } = checkedFeature(onePlusLater());
+  assert.deepEqual(smallRunsOf(id).followUps, [FOLLOW]);
+}));
+
+test('s17 R-arch-11: followUps is absent with the flag off, for an unmarked feature and with no Later note', () => {
+  const later = checkedFeature(onePlusLater());
+  withSmallRuns(false, () => {
+    const sr = smallRunsOf(later.id);
+    assert.ok(sr, 'the marked feature keeps its small-runs Ship with the flag off');
+    assert.equal('followUps' in sr, false);
+    assert.equal('followUpsStackedOff' in sr, false);
+  });
+  withSmallRuns(true, () => {
+    const unmarked = mk(2);
+    putChecks(unmarked.id, onePlusLater());
+    assert.equal(smallRunsOf(unmarked.id), undefined);
+    assert.doesNotMatch(JSON.stringify(featureView(unmarked.id).ship), /followUps/);
+    for (const checks of [acceptOnly(), [notedCheck([FOLLOW])], [notedCheck([FOLLOW], { noteAnswers: { 'note-1': { answer: 'fix', ...BY } } })]]) {
+      const { id, p } = checkedFeature(checks);
+      prUrlOn(p[4], AZURE);
+      assert.equal('followUps' in smallRunsOf(id), false, JSON.stringify(checks[0].noteAnswers));
+      assert.equal('followUpsStackedOff' in smallRunsOf(id), false);
+    }
+  });
+});
+
+test('s17 D2: followUpsStackedOff is set only when the last listed PR is on Azure or Bitbucket', () => withSmallRuns(true, () => {
+  for (const [url, off] of [[AZURE, true], [BITBUCKET, true], [GITHUB, undefined]]) {
+    const { id, p } = checkedFeature(onePlusLater());
+    const last = smallRunsOf(id).order.at(-1).pipelineId;
+    assert.equal(last, p[4], 'the fixture: run 4 is listed last');
+    prUrlOn(last, url);
+    const sr = smallRunsOf(id);
+    assert.deepEqual([sr.followUps, sr.followUpsStackedOff], [[FOLLOW], off], url);
+  }
+  // Only the last PR decides: an earlier run's Azure PR changes nothing.
+  const { id, p } = checkedFeature(onePlusLater());
+  prUrlOn(p[1], AZURE);
+  prUrlOn(p[4], GITHUB);
+  assert.equal(smallRunsOf(id).followUpsStackedOff, undefined);
+}));
+
+test('s17: after a second check, a Later text of check 1 stays a follow-up and an accepted one does not', () => withSmallRuns(true, () => {
+  const { id } = checkedFeature([...onePlusLater(), notedCheck(['no retry on export'], { noteAnswers: { 'note-1': LATER } }, 2)]);
+  const sr = smallRunsOf(id);
+  assert.deepEqual(sr.followUps, [FOLLOW, 'no retry on export']);
+  // The fixture's branches have no tips, so the latest check reads halted and the ledger has no notes gate: read the
+  // check's notes from the Verifier view.
+  assert.deepEqual(featureView(id).verify.findings.map((i) => i.text), ['no retry on export'], 'the notes are the latest check\'s');
+}));
+
+test('s17 R-arch-7: the ship input carries the follow-ups beside the preamble, under the same condition as the payload', async () => {
+  const later = checkedFeature(onePlusLater());
+  await withSmallRunsAsync(true, async () => {
+    const input = await featureShipInput(featureView(later.id));
+    assert.deepEqual(input.followUps, [FOLLOW]);
+    assert.match(String(input.preamble), /^Effort: [^\n]+$/, 'the preamble is unchanged');
+    const unmarked = mk(2);
+    putChecks(unmarked.id, onePlusLater());
+    assert.equal('followUps' in await featureShipInput(featureView(unmarked.id)), false);
+    assert.equal('followUps' in await featureShipInput(featureView(checkedFeature(acceptOnly()).id)), false);
+  });
+  await withSmallRunsAsync(false, async () => {
+    assert.equal('followUps' in await featureShipInput(featureView(later.id)), false);
+  });
+});
+
+test('s17 R-sec-2, R-qa-11: a follow-up holding a token is withheld from the ship input, and the count is kept', () => withSmallRunsAsync(true, async () => {
+  const token = `ghp_${'a1B2'.repeat(9)}`;          // built here, so no token sits in this file
+  const { id } = checkedFeature([notedCheck([FOLLOW, `rotate ${token} now`], { noteAnswers: { 'note-1': LATER, 'note-2': LATER } })]);
+  const input = await featureShipInput(featureView(id));
+  const { WITHHELD_FOLLOW_UP, followUpsBlock, prPlainText } = await import('../src/shared/shape/follow-ups.mjs');
+  assert.deepEqual(input.followUps, [FOLLOW, WITHHELD_FOLLOW_UP]);
+  const block = followUpsBlock(input.followUps);
+  assert.ok(block.includes(`- ${prPlainText(WITHHELD_FOLLOW_UP)}`), block);
+  assert.ok(!block.includes(token) && !block.includes('ghp\\_') && !block.includes('ghp_'), 'the scan runs before any escape');
+}));
+
+test('s17 R-qa-14: the Decisions log holds the accepted note\'s line only for a marked feature with the flag on; the Later line always', () => {
+  const later = 'Note 2 → Follow-up · decided by you';
+  const accepted = 'Note 1 → Accepted · decided by you';
+  const lines = (id) => featureView(id).log.map((r) => r.text).filter((t) => /^Note \d+ →/.test(t));
+  const marked = checkedFeature(onePlusLater());
+  withSmallRuns(true, () => assert.deepEqual(lines(marked.id), [accepted, later]));
+  withSmallRuns(false, () => assert.deepEqual(lines(marked.id), [later]));
+  withSmallRuns(true, () => {
+    const unmarked = mk(2);
+    putChecks(unmarked.id, onePlusLater());
+    assert.deepEqual(lines(unmarked.id), [later]);
+  });
+});
+
+// ── Shaper slice 12 (D9): a marked feature's Effort outcome counts criteria while the flag is on ──────────────────────
+test('slice 12 (D9): the outcome reads "built criteria met" in the Ship model, the slice PR and the one PR with the flag on; Care keeps "requirements"', async () => {
+  const pid = pipe('running');
+  const { id } = withSmallRuns(true, () => mk(2, { pipelineId: pid }));
+  mark(pid);
+  getDb().prepare('INSERT INTO shape_feature_figures (feature_id, care, figures, recorded_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+    .run(id, 'balanced', JSON.stringify({ care: 'balanced', runs: 2, requirementsMet: { met: 0, total: 0 }, gapsAtEnd: 1, changesAfterShip: 0 }),
+      '2026-03-09T00:00:00Z', '2026-03-09T00:00:00Z');
+  const tail = '· 1 gap found at the end · 0 changes after ship so far';
+  for (const [on, line] of [[true, `Effort: Balanced · Worca's pick · 0 of 0 built criteria met ${tail}`],
+    [false, `Care: Balanced · Worca's pick · 0 of 0 built requirements met ${tail}`]]) {
+    await withSmallRunsAsync(on, async () => {
+      assert.equal(featureView(id).ship.smallRuns.care.line, line, `flag ${on}`);
+      assert.ok(slicePreambleOf(pid).split('\n').includes(line), slicePreambleOf(pid));
+      assert.equal(String((await featureShipInput(featureView(id))).preamble).split('\n')[0], line);
+    });
+  }
+});

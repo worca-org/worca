@@ -11,23 +11,32 @@ import { readPrState, readPipelineExtras, readRunResultsById, readClarifyRow, li
 import { projectKey } from '../store.mjs';
 import { sliceBrief, replanBrief } from '../../shared/shape/slices.mjs';
 import { normalizeCare, normalizeRequirementKinds, careOfRow, requirementKindsOf, careRunPlan } from '../../shared/shape/feature-record.mjs';
-import { shaperSmallRunsOn, smallRunsOfFeature, smallRunsOfPipeline, careOfPipeline, careOfFeature, prototypeOfPipeline } from './small-runs.mjs';
+import { shaperSmallRunsOn, smallRunsOfFeature, smallRunsOfPipeline, careOfPipeline, careOfFeature, prototypeOfPipeline, storyOfPipeline, originPipelineOfFeature } from './small-runs.mjs';
 import { prototypeView } from '../../shared/shape/prototype.mjs';
+import { storyReceiptLine, storyRecordDetail } from '../../shared/shape/story.mjs';
 import { planVersionOf, startsFromOf, ownsOf } from '../../shared/shape/run-facts.mjs';
 import { requirementsCheck } from '../../shared/review/requirements-coverage.mjs';
 import { acceptanceGate, ledgerCheck } from '../../shared/shape/acceptance.mjs';
 import { shipLedger, unownedReason, confirmHold, findingsReason, careOutcome, unmetLines, newPrCount, carriedLine, needsNewPr } from '../../shared/shape/ship-ledger.mjs';
 import { rerunsOf } from '../../shared/shape/req-status.mjs';
+import { noteSettled } from '../../shared/shape/note-answers.mjs';
+import { followUpsOf, followUpsBlock, WITHHELD_FOLLOW_UP, FOLLOW_UPS_HEAD } from '../../shared/shape/follow-ups.mjs';
+import { scanSecrets } from '../secret-scan.mjs';
+import { forgeOfPrUrl, REST_PR_FORGES } from '../forge.mjs';
 import { latestChecklist, checklistMarkdown } from '../../shared/shape/review-checklist.mjs';
-import { buildDecisionLog } from '../../shared/shape/feature-log.mjs';
+import { buildDecisionLog, logOnlyRow } from '../../shared/shape/feature-log.mjs';
+import { featureHistory, featureLogFacts } from './feature-history.mjs';
 import { stopOptionOf } from '../../shared/shape/run-stops.mjs';
 import { holdsUpOf, namedWaits, neededByOf } from '../../shared/shape/run-status.mjs';
 import { CHANGES_MAX } from '../../shared/shape/req-change.mjs';
 import { PLAN_ASK_KIND } from './run.mjs';
+import { splitAskStop, splitStepStop } from '../../shared/shape/step-stops.mjs';
+import { nextStepOf } from '../../shared/shape/next-step.mjs';
 import { SHAPE_SLICE_REQ_WORKFLOW_ID, SHAPE_UX_SLICE_REQ_WORKFLOW_ID } from '../graph/builtin-workflows.mjs';
 import { roundsOf } from './rounds.mjs';
+import { featureOverviewOf } from './feature-overview.mjs';
 import { refuseWhileShipping } from './ship-lock.mjs';
-import { verifyView, startVerifyCheck, stillFinishing, roundOpen, shipRuleOn, checkFindings } from './verifier.mjs';
+import { verifyView, startVerifyCheck, stillFinishing, roundOpen, shipRuleOn, checkFindings, fixCauseOf } from './verifier.mjs';
 import { getWatch, stoppedWatchFact } from '../pr-watch.mjs';
 import { clipTitle } from '../title.mjs';
 import { readRunTags } from '../run-tags-store.mjs';
@@ -86,8 +95,10 @@ function featureRecord({ care, requirementKinds, replaces, outline }) {
     ? getDb().prepare('SELECT care, care_chosen_by, care_worca_pick, requirement_kinds FROM shape_features WHERE id = ?').get(String(replaces)) : null;
   const keptKinds = () => Object.fromEntries(requirementKindsOf(j(kept.requirement_kinds, null), outline)
     .filter((k) => k.kind === 'confirmed').map(({ id, kind, role }) => [id, { kind, role }]));
-  const c = normalizeCare(care === null && kept ? careOfRow(kept) : care);
-  const k = c.ok ? normalizeRequirementKinds(requirementKinds === null && kept ? keptKinds() : requirementKinds, agreed.map((a) => a.id)) : c;
+  const c = normalizeCare(care === null && kept ? careOfRow(kept) : care, { effort: shaperSmallRunsOn() });
+  // Read only for a feature marked at creation (smallRuns === true), so the flag is the gate of the criteria words.
+  const k = c.ok ? normalizeRequirementKinds(requirementKinds === null && kept ? keptKinds() : requirementKinds, agreed.map((a) => a.id),
+    { criteria: shaperSmallRunsOn() }) : c;
   if (!k.ok) throw Object.assign(new Error(k.error), { code: k.code });
   return { care: c.care, kinds: agreed.length ? JSON.stringify(k.kinds) : null };
 }
@@ -280,7 +291,7 @@ export function acceptanceRefusal(view) {
     const unowned = sr.unowned || [];
     // Slice 9 (D9): the Verifier's notes are the only block.
     if (sr.findings?.open > 0 && sr.reason === findingsReason(sr.findings.open)) {
-      return { error: sr.reason, code: 'FINDINGS_UNACKNOWLEDGED', missing: [], notes: sr.findings.items.filter((n) => !n.ack).map((n) => n.id) };
+      return { error: sr.reason, code: 'FINDINGS_UNACKNOWLEDGED', missing: [], notes: sr.findings.items.filter((n) => !noteSettled(n)).map((n) => n.id) };
     }
     return { error: sr.reason, code: 'ACCEPTANCE_INCOMPLETE', missing: [...sr.waiting, ...unowned],
       role: unowned.length ? null : sr.confirmed.find((c) => c.state === 'waiting')?.role || null };
@@ -312,8 +323,15 @@ function smallRunsShip(f, slices, verify) {
       onto: base && base !== root && prev && prev.pr && prev.pr.url ? (prev.pr.number ?? null) : null };
   });
   const carried = on && chain ? carriedOf(chain, slices, prOf) : [];
-  return { ...ledger, care: careOutcome(careOfRow(f), featureFigures(f.id), ledger.met), base: baseName(f.project_dir, root), order,
-    ...(chain ? { along: true } : {}), ...(on ? { newPrs: newPrCount(order) } : {}), ...(carried.length ? { carried } : {}) };
+  // Slice 17 (D2): the notes answered Later, and whether the last listed PR's forge keeps Ship from editing its body.
+  const followUps = on ? followUpsOf(f.outline?.verify) : [];
+  const stackedOff = followUps.length > 0 && REST_PR_FORGES.has(forgeOfPrUrl(order.at(-1)?.pr?.url));
+  // E7 (D8): the origin run's story as Start handed it over, for the Decisions tab's Story row.
+  const story = on ? storyOfPipeline(originPipelineOfFeature(f.id)) : null;
+  return { ...ledger, care: careOutcome(careOfRow(f), featureFigures(f.id), ledger.met, { effort: on, criteria: on }), base: baseName(f.project_dir, root), order,
+    ...(chain ? { along: true } : {}), ...(on ? { newPrs: newPrCount(order) } : {}), ...(carried.length ? { carried } : {}),
+    ...(followUps.length ? { followUps } : {}), ...(stackedOff ? { followUpsStackedOff: true } : {}),
+    ...(story ? { story: { line: storyReceiptLine(story), detail: storyRecordDetail(story) } } : {}) };
 }
 
 /** Slice 5 (D4, D5): `shipChain`'s carried runs as Ship shows them, in run order: `by` is the carrier's run index (an
@@ -419,6 +437,19 @@ function sliceState(row, live, { held = true } = {}) {
   return (p && PIPELINE_STATE[p.status]) || 'starting';
 }
 
+// Slice 22 (fit-1-1): a Re-plan the rest run that will never ask its Split: its ticket canceled, skipped or failed, or
+// its pipeline, no longer live, stored as error or stopped. Only the next step reads it; the view's `replan` keeps its keys.
+const REPLAN_ENDED_TICKET = new Set(['canceled', 'skipped', 'failed']);
+const REPLAN_ENDED_PIPELINE = new Set(['error', 'stopped']);
+function replanEnded(ticket, live) {
+  if (!ticket) return false;
+  if (!ticket.pipelineId) return REPLAN_ENDED_TICKET.has(ticket.status);
+  const l = live(ticket.pipelineId);
+  if (l && !(l.resuming && l.runId === null)) return false;
+  const p = getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(ticket.pipelineId);
+  return !!p && REPLAN_ENDED_PIPELINE.has(p.status);
+}
+
 /** L8: the runs-map entry as featureView's `live` reads it (ui/server.mjs liveSliceOf). `waiting` is a pending plan
  *  ask, `asking` any other pending ask; `ask` names it for the feature card's open step (s2, D9). */
 export function liveSliceFrom({ runId, status, pendingQuestion = null, approved = false, heldStop = null, refused = null, going = false }) {
@@ -432,8 +463,21 @@ export function liveSliceFrom({ runId, status, pendingQuestion = null, approved 
     ...(refused ? { refused } : {}), ...(going ? { going: true } : {}),
     // Slice 11 (D14): a Verifier gate's gap count, so its check row and group line can say it.
     ...(Array.isArray(pq.stop.gaps) ? { gapCount: pq.stop.gaps.length } : {}) } : null;
+  const question = shaperSmallRunsOn() ? questionOf(pq) : null;
   return { runId, status: String(status || ''), waiting: plan, asking: !!pq && !plan, approved: !!approved,
-    ask: pq ? { id: pq.id || null, kind: plan && pq.plan && pq.plan.outline ? 'outline' : pq.kind } : null, ...(stop ? { stop } : {}) };
+    ask: pq ? { id: pq.id || null, kind: plan && pq.plan && pq.plan.outline ? 'outline' : pq.kind } : null, ...(stop ? { stop } : {}),
+    ...(question ? { question } : {}) };
+}
+
+/** Slice 11 (D3): the stop the next step words a live ask from; server-internal, only its words leave (next-step.mjs). */
+function questionOf(pq) {
+  if (!pq) return null;
+  if (pq.stop && typeof pq.stop === 'object') return { stop: pq.stop, check: pq.plan?.check ?? null };
+  const slices = pq.plan?.outline?.slices;
+  if (!Array.isArray(slices)) return null;
+  let stop;   // slice 21 (D3): the card's facts; a malformed outline keeps the run count
+  try { stop = splitAskStop(pq.plan); } catch { stop = splitStepStop({ n: slices.length }); }
+  return { stop, check: null };
 }
 
 /** Slice 5 (D1): the overlay of a run being resumed at server start that has no usable runs-map entry yet. */
@@ -448,7 +492,9 @@ export function liveSliceHeldResume(slice, after) {
   return { ...slice, heldResume: { after } };
 }
 
-const auditTexts = (pid) => (pid ? getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(String(pid)).map((r) => r.text) : []);
+// D7: the rows only the record reads ("stopped to ask", the chat's "Not now") are dropped, so the log's keys stay put.
+const auditTexts = (pid) => (pid ? getDb().prepare('SELECT text, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(String(pid))
+  .filter((r) => !logOnlyRow(r.meta)).map((r) => r.text) : []);
 function clarifyOf(pid) {
   const r = readClarifyRow(pid);
   return { questions: Array.isArray(r.questions?.questions) ? r.questions.questions : [], answers: Array.isArray(r.answers?.answers) ? r.answers.answers : [] };
@@ -469,7 +515,9 @@ function featureLog(f, slices, oneCard = false, changes = [], verify = null) {
     }),
     replan,
     rounds: slices.flatMap((s) => (s.rounds || []).map((r) => ({ run: s.index, ...r }))),
-    oneCard, changes,
+    oneCard, changes, effort: shaperSmallRunsOn(), noteAnswers: !!(smallRunsOfFeature(f.id) && shaperSmallRunsOn()), criteria: !!(smallRunsOfFeature(f.id) && shaperSmallRunsOn()),
+    // Slice 13 (R-po-6): the story Start handed over; its counts join the care row (null before Start saved the Care).
+    story: shaperSmallRunsOn() ? storyOfPipeline(f.origin_pipeline_id) : null,
     // Small runs C5 (D13): the Verifier's receipts, after the changes.
     ...(verify ? { verify } : {}),
   });
@@ -558,12 +606,13 @@ export function featureView(id, { live = () => null, finishing = () => false, on
     if (l && l.ask) ask = { index: null, runId: l.runId || null, pipelineId: verify.pipelineId, id: l.ask.id, kind: l.ask.kind };
   }
   const ch = changeKeys(f, slices);
+  const halted = h ? { index: h.index, state: h.state, waiting } : null;
+  const open = slices.some((s) => ['planned', 'missed', 'held'].includes(s.state));
+  const heldView = held ? { index: held.index, ticketId: held.ticketId, ...(clash ? { reason: clash.reason, ...(Array.isArray(clash.runs) ? { runs: clash.runs.slice().sort((a, b) => a - b) } : {}) } : {}) } : null;
   return {
     id: f.id, title: f.title, projectKey: projectKey(f.project_dir),   // a History link needs it (F28)
     status, approveEach: f.approve_each !== 0, total: slices.length, done,
-    halted: h ? { index: h.index, state: h.state, waiting } : null,
-    open: slices.some((s) => ['planned', 'missed', 'held'].includes(s.state)),
-    held: held ? { index: held.index, ticketId: held.ticketId, ...(clash ? { reason: clash.reason } : {}) } : null,
+    halted, open, held: heldView,
     replacedBy: f.replaced_by || null, replan, slices, ship,
     originPipelineId: f.origin_pipeline_id, ask, ...(asks ? { asks } : {}), log: featureLog(f, slices, oneCard, ch.logged, f.outline.verify || null), notes: { ideas },
     // Shaper small runs A2: the record's 2 keys, last, only with the flag on or (B2, D20) for a marked feature; an unmarked
@@ -577,7 +626,33 @@ export function featureView(id, { live = () => null, finishing = () => false, on
     ...(verify ? { verify } : {}),
     // Shaper slice 7 (D10): whether a chat follows a marked feature (flag on); read each view, stored nowhere.
     ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { hasChat: featureThread(f.id) !== null } : {}),
+    // Slice 4 (D17): what the Overview card reads (Goal, branch, start branch, Worca's reason), under the same gate.
+    ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { overview: overviewOf(f, slices) } : {}),
+    // Slice 11 (D2): the feature's one next step in both wordings, under the same gate; only words leave.
+    ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { next: nextStepOf({ status, asks: asks || [], slices, halted, held: heldView,
+      replan: replan && f.status === 'replanning' && replanEnded(rt, live) ? { ...replan, ended: true } : replan, verify, ship, open },
+      { questionOf: (pid) => live(pid)?.question || null, criteria: true }) } : {}),
+    // D7: the log's record (who, when, decision or event), under the same gate; s4 and s5 draw it.
+    ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { history: featureHistory(f, slices) } : {}),
+    // Slice 5 (E2): the Log tab's stored times (runs, rounds, Verifier checks), under the same gate.
+    ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { logFacts: featureLogFacts(f, slices) } : {}),
   };
+}
+
+/** Slice 11 (D2): the feature's next step as featureView words it; null when the view has none. */
+export function featureNextStep(id, { live, finishing } = {}) {
+  return featureView(id, { ...(live ? { live } : {}), ...(finishing ? { finishing } : {}) })?.next ?? null;
+}
+
+/** Slice 4 (D17): the Overview card's inputs from reads this module already has; a DB error gives the empty forms. */
+function overviewOf(f, slices) {
+  try {
+    const prompt = getDb().prepare('SELECT prompt FROM pipelines WHERE id = ?').get(String(f.origin_pipeline_id))?.prompt ?? null;
+    return featureOverviewOf({ prompt,
+      finished: slices.filter((s) => s.state === 'done').map((s) => ({ index: s.index, branch: workBranchOf(branchOf(s.pipelineId)) })),
+      started: baseName(f.project_dir, featureRootSource(f.id)), reason: careOfPipeline(f.origin_pipeline_id)?.reason,
+      createdAt: f.created_at, shippedAt: f.ship_mode ? f.shipped_at : null });
+  } catch { return featureOverviewOf({}); }
 }
 
 const FAILED_RUN = new Set(['error', 'failed']);   // run-status.mjs FAILED: the red "!"
@@ -646,6 +721,11 @@ function stopWords(f, rows, slices, live) {
         if (l && l.resuming) continue;
         const t = heldStopTurn(f.id, s.index, { live });
         if (t.due === false) s.resumeAfter = t.after;
+      }
+      // Slice 11 (D6): a fix run says which Verifier round and gap or note it fixes; the key is absent otherwise.
+      for (const s of slices) {
+        const cause = fixCauseOf(f.outline, s.index);
+        if (cause) s.cause = cause;
       }
     }
     return;
@@ -735,12 +815,13 @@ export function appendFeatureRun(featureId, { title, goal, kind, by = null, requ
 /** The tx-free body of appendFeatureRun (D6): the slice, its ticket, the grown outline and the held notes. `f` must be
  *  the fresh row: the outline written is `f.outline` plus the new slice. Slice 8 (D8): `dependsOn` (slice ids) is what
  *  the run builds on; the Verifier gate's runs name the last run before them, every other append none. */
-function appendRunRows(f, rows, { title, goal, kind, by = null, requirementsFirst = false, requirements = null, dependsOn = [], now = Date.now() }) {
+function appendRunRows(f, rows, { title, goal, kind, by = null, requirementsFirst = false, requirements = null, dependsOn = [], cause = null, now = Date.now() }) {
   const db = getDb();
   const index = rows.length + 1;
   const last = rows[rows.length - 1];
   const s = { id: `s${index}`, title: String(title).slice(0, 120), goal: String(goal || ''), inScope: [], outOfScope: [],
-    acceptance: [], dependsOn: Array.isArray(dependsOn) ? [...dependsOn] : [], estimate: null, ...(kind === 'change' && Array.isArray(requirements) ? { requirements: [...requirements] } : {}) };
+    acceptance: [], dependsOn: Array.isArray(dependsOn) ? [...dependsOn] : [], estimate: null, ...(kind === 'change' && Array.isArray(requirements) ? { requirements: [...requirements] } : {}),
+    ...(cause ? { cause: { ...cause } } : {}) };
   const outline = { ...f.outline, slices: [...f.outline.slices, s] };
   const feature = { id: f.id, title: f.title };
   const chained = kind !== 'follow-up';
@@ -825,7 +906,7 @@ export function changeAgreedRequirementsIn(featureId, { changes, entries = [], r
   const added = [];
   for (const a of appendFor) {
     const r = appendRunRows(f, sliceRows(featureId), { title: a.title, goal: a.goal, kind: 'change', requirements: a.ids,
-      dependsOn: a.dependsOn, by, now });
+      dependsOn: a.dependsOn, cause: a.cause || null, by, now });
     added.push({ ownerIndex: a.ownerIndex, index: r.index, ticketId: r.ticketId });
     f = featureRow(featureId);
   }
@@ -897,7 +978,15 @@ export async function featureShipInput(view) {
   const carried = view.slices.filter((s) => s.pipelineId && ids.has(s.pipelineId)).map(inputOf);
   // A marked feature's one PR opens with its Care line and its Not met / Dropped lines, once (slice PRs carry them each).
   const f = smallRunsOfFeature(view.id) ? featureRow(view.id) : null;
-  return { id: view.id, title: view.title, slices, ...(carried.length ? { carried } : {}), ...(f ? { preamble: carePrLines(f) } : {}) };
+  const followUps = f && shaperSmallRunsOn() ? followUpsForPr(f) : [];
+  return { id: view.id, title: view.title, slices, ...(carried.length ? { carried } : {}), ...(f ? { preamble: carePrLines(f) } : {}),
+    ...(followUps.length ? { followUps } : {}) };
+}
+
+/** Slice 17 (D4): a marked feature's follow-ups as its pull request lists them: a text the secret scan flags is replaced
+ *  by the fixed withheld line, which still counts as one follow-up. */
+function followUpsForPr(f) {
+  return followUpsOf(f.outline?.verify).map((t) => (scanSecrets(t).length > 0 ? WITHHELD_FOLLOW_UP : t));
 }
 
 /** F47: the newest feature in a Re-plan the rest chain (replaced_by), so a host pointed at an old feature shows the
@@ -948,7 +1037,8 @@ export function shaperCard(pipelineId, { live = () => null, finishing = () => fa
   // B2 (D18): the Care saved at the Start step, for a marked run; absent until Start is answered.
   const care = marked ? careOfPipeline(feature ? feature.originPipelineId : pid) : null;
   return { pipelineId: pid, feature,
-    log: feature ? feature.log : buildDecisionLog({ clarify: clarifyOf(pid), origin: auditTexts(pid), oneCard: marked }),
+    log: feature ? feature.log : buildDecisionLog({ clarify: clarifyOf(pid), origin: auditTexts(pid), oneCard: marked, effort: shaperSmallRunsOn(),
+      story: marked && shaperSmallRunsOn() ? storyOfPipeline(pid) : null }),
     ...(marked ? { smallRuns: true } : {}), ...(care ? { care } : {}),
     // C1 (D12): the Prototype step's state, for a marked card with a record.
     ...protoKey(marked ? prototypeOfPipeline(feature ? feature.originPipelineId : pid) : null) };
@@ -1095,15 +1185,37 @@ export function slicePrPreamble(pipelineId) {
   return `Part of ${t(f.title)}: slice ${at.idx} of ${rows.length}\n${ids.length ? `Satisfies: ${ids.join(', ')}\n` : ''}${care}\n${others.join('\n')}`;
 }
 
-/** A line of a slice PR's preamble that sits under "Part of" (the agreed ids, the Care line and the Not met / Dropped
- *  lines carePrLines adds): refreshSliceBody skips these before it swaps in the fresh preamble. */
-export const isSlicePreambleLine = (line) => /^(Satisfies|Care|Not met|Dropped): /.test(String(line || ''));
+/** A line of a slice PR's preamble that sits under "Part of" (the agreed ids, the Care or Effort line and the Not met /
+ *  Dropped lines carePrLines adds): refreshedSliceBody skips these before it swaps in the fresh preamble. */
+export const isSlicePreambleLine = (line) => /^(Satisfies|Care|Effort|Not met|Dropped): /.test(String(line || ''));
 
-/** A marked feature's `Care: …` PR line, from the live ledger and the recorded figures (careOutcome), then one line per
+/** A slice PR's body with its preamble swapped for `fresh`: the "Part of" line, the preamble lines under it, blank lines,
+ *  then the "- Slice" list go; the tail stays as written. Null when the body is not a slice body or `fresh` is empty.
+ *  Slice 17 (D8): with `followUps` (a non-empty list) the "Follow-ups:" block comes right after the slice list. A block
+ *  already at the head of the tail (the heading and its `- ` lines) is replaced; anything later in the tail is kept. */
+export function refreshedSliceBody(body, fresh, followUps = null) {
+  if (typeof body !== 'string' || !body.startsWith('Part of ') || !fresh) return null;
+  const lines = body.split('\n');
+  let end = 1; while (isSlicePreambleLine(lines[end])) end += 1;
+  while (end < lines.length && lines[end] === '') end += 1;
+  while (end < lines.length && lines[end].startsWith('- Slice ')) end += 1;
+  if (!Array.isArray(followUps) || !followUps.length) return [fresh, ...lines.slice(end)].join('\n');
+  let head = end; while (head < lines.length && lines[head] === '') head += 1;
+  let rest = head;
+  if (lines[head] === FOLLOW_UPS_HEAD) {
+    rest = head + 1;
+    while (rest < lines.length && lines[rest].startsWith('- ')) rest += 1;
+    while (rest < lines.length && lines[rest] === '') rest += 1;
+  }
+  const tail = lines.slice(rest);
+  return [fresh, '', followUpsBlock(followUps), ...(tail.length ? ['', ...tail] : [])].join('\n');
+}
+
+/** A marked feature's `Care: …` (flag on: `Effort: …`) PR line, from the live ledger and the recorded figures (careOutcome), then one line per
  *  requirement marked Not met or Dropped, with its reason (owner direction da6198d8d). */
 function carePrLines(f) {
   const ledger = ledgerOf(f, verifyView(f));
-  return [careOutcome(careOfRow(f), featureFigures(f.id), ledger.met).line, ...unmetLines(ledger).map(oneLine)].join('\n');
+  return [careOutcome(careOfRow(f), featureFigures(f.id), ledger.met, { effort: shaperSmallRunsOn(), criteria: !!smallRunsOfFeature(f.id) && shaperSmallRunsOn() }).line, ...unmetLines(ledger).map(oneLine)].join('\n');
 }
 
 /** L6, D14: each done earlier slice's last review summary and changed files (results.json), oldest first. */
@@ -1368,7 +1480,8 @@ function nextTurnOf(f, rows, holdsByIndex, isHeld) {
  * Shaper small runs (D4): whether slice ticket `ticket` may start now. Its builds-on links (`dependsOn`) decide, not
  * the stored linear `after`: an unfinished or halted dependency → waiting; a missed, canceled, could-not-start or
  * archived one → bad (predecessorState's reason, the dependency's title). Then the feature runs one slice at a time:
- * another slice going, an earlier slice that is due and not held, or a finished run still merging back → waiting.
+ * another slice going, an earlier slice that is due and not held, or a finished run still merging back or still
+ * committing its work in its teardown (`isLive`: its run has not settled) → waiting.
  * → {state:'ok'|'waiting'} | {state:'bad', reason, title} | null (not a slice ticket, or a DB error). Never reads
  * ticketHeld (sliceState with held:false), so ticketHeld can call it.
  */
@@ -1389,7 +1502,9 @@ export function sliceGateState(ticket, { now = Date.now(), isLive = null, live =
     const featureHeld = featureHeldOf(f);
     const mine = rows.find((r) => r.index === at.index);
     if (others.some((r) => turnBefore(r, mine) && dueRow(r, () => sliceHolds(f, rows, r.index, { now, isLive, bySlice }), featureHeld))) return { state: 'waiting' };
-    if (others.some((r) => r.pipelineId && previousBranchesOf(r.pipelineId, { now })?.pending)) return { state: 'waiting' };
+    // A done run's work is on its branch only once its teardown committed it: the next slice starts from that branch.
+    const finishing = (r) => !!isLive && sliceState(r, live, { held: false }) === 'done' && isLive({ id: r.pipelineId, pipelineId: r.pipelineId });
+    if (others.some((r) => r.pipelineId && (previousBranchesOf(r.pipelineId, { now })?.pending || finishing(r)))) return { state: 'waiting' };
     return { state: 'ok' };
   } catch { return null; }
 }

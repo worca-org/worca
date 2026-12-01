@@ -2,7 +2,7 @@
 // View PR ▾ items) and its read-only route of where the work is (s2), for both run pages. Pure: headModel / routeModel
 // read the facts app.js builds (headFactsOf); renderHeadButtons / renderRoute draw over the host's ownerDocument, never
 // fetch.
-import { icon } from './icons.mjs';
+import { icon, runIcon, RUN_ICON } from './icons.mjs';
 import { copyButton } from './copy-button.mjs';
 import { CREATE_PR_LABEL, createPrLabel, VIEW_PRS_LABEL, viewPrLabel } from './ship-words.mjs';
 import { isSafeHref } from './actions-view.mjs';
@@ -176,7 +176,7 @@ function withBranchActs(head, f) {
       // No pull request yet: Fix conflicts is the one way on, so Try it and Create PR step aside until it is done.
       const keep = before.filter((b) => b.group !== 'try');
       return { ...head, before: keep, cta: head.cta && head.cta.state === 'create' ? null : head.cta,
-        after: [...after, btn('base-pipeline', 'Fix conflicts', { ...adv, primary: true, title: FIX_TITLE, menu: [FIX_IN_TERMINAL] })] };
+        after: [...after, btn('base-pipeline', 'Fix conflicts', { ...adv, icon: RUN_ICON, primary: true, title: FIX_TITLE, menu: [FIX_IN_TERMINAL] })] };
     }
   }
   return { ...head, before, after };
@@ -226,7 +226,7 @@ function runHead(f) {
     }
     if (m.pr && m.pr.id === 'conflicts') {
       return { ...NONE, key: 'conflicts', status: { ...AMBER, line: `Needs you · conflicts with ${prBase}` }, cta,
-        after: showsFixConflicts(m, w) ? [btn('fix-conflicts', 'Fix conflicts', { primary: true, title: 'Merge the base branch into this pull request in a fix run, then push' })] : [] };
+        after: showsFixConflicts(m, w) ? [btn('fix-conflicts', 'Fix conflicts', { icon: RUN_ICON, primary: true, title: 'Merge the base branch into this pull request in a fix run, then push' })] : [] };
     }
     const words = verdictWords(f.prStatus && f.prStatus.status);
     return { ...NONE, key: 'in-review', status: m.state === 'in-review' ? { line: words ? `In review · ${words}` : 'In review' } : null, cta };
@@ -236,11 +236,12 @@ function runHead(f) {
       before: [btn('how-to-merge', 'How to merge')], cta: f.canCreatePr ? { state: 'create' } : null };
   }
   // The tracker's Push labels ("In {source} here", "On the remote") say where the work is.
-  if (f.push) return { ...NONE, key: 'push', status: { line: 'Ready to ship' }, before: tryIt, cta: { state: 'push', label: pushLabel(f.pushState), title: pushTip(f.source, f.pushState),
+  if (f.push) return { ...NONE, key: 'push', status: m.prUnknown ? null : { line: 'Ready to ship' }, before: tryIt, cta: { state: 'push', label: pushLabel(f.pushState), title: pushTip(f.source, f.pushState),
     disabled: f.pushState?.state === 'pushed' || f.pushState?.state === 'diverged' } };
   if (m.state !== 'ready') return { ...NONE, key: m.state };             // merged into its base without a PR (inBase)
-  // A mock run's change is a placeholder: it never reads as work that is ready.
-  const readyStatus = f.mock ? { word: 'Mock run', line: 'Mock run · no model was called' } : { line: `Ready to ship · not in ${base} yet` };
+  // A mock run's change is a placeholder: it never reads as work that is ready. With the PR status unknown the model's
+  // own line stands: nothing here knows that the work is not in its base.
+  const readyStatus = f.mock ? { word: 'Mock run', line: 'Mock run · no model was called' } : f.m.prUnknown ? null : { line: `Ready to ship · not in ${base} yet` };
   // No remote: a PR has nowhere to go, so the head offers the way to get one and the way to land it without.
   if (f.noRemote && !pr) {
     return { ...NONE, key: 'no-remote', status: readyStatus,
@@ -453,7 +454,7 @@ function prRoute(f) {
     const line = ended || merged ? 'Not opened'
       : g ? `Opens from the ${g.kind}'s Ship card once all ${g.total} runs are done`
         : live ? 'Opens when the changes are done'
-          : f.prInput === 'PENDING' ? 'Opening' : f.noRemote ? 'Needs a git remote' : f.canCreatePr ? (f.baseLine && f.baseLine.canResolve ? 'Opens once the conflicts are resolved' : 'Not opened yet') : 'Not opened';
+          : f.prInput === 'PENDING' ? 'Opening' : f.prInput === 'UNKNOWN' ? 'PR status unknown' : f.noRemote ? 'Needs a git remote' : f.canCreatePr ? (f.baseLine && f.baseLine.canResolve ? 'Opens once the conflicts are resolved' : 'Not opened yet') : 'Not opened';
     rows.push(row('pr', 'future', txt('Pull request'), txt(line)));
   }
   const tLine = merged ? 'Merged here'
@@ -762,7 +763,7 @@ export function renderHeadButtons(host, head, slot, h = {}) {
     el.className = b.primary ? 'btn btn-primary rd-head-btn' : 'btn rd-head-btn';
     el.dataset.head = b.id;
     if (b.group) el.dataset.headGroup = b.group;
-    if (b.icon) el.append(icon(doc, b.icon, 16));
+    if (b.icon) el.append(b.icon === RUN_ICON ? runIcon(doc) : icon(doc, b.icon, 16));
     const tx = doc.createElement('span');
     tx.textContent = b.label;
     el.append(tx);
@@ -820,7 +821,7 @@ export function prMenuItems(prs, { level, onWatch, onCopy, onOpen, onResolve, on
     // openMenu's arrow keys (its `enabled()` filter).
     else if (adv && p.open && p.watchFailed) items.push({ label: 'Watch unavailable', icon: 'eye', disabled: true, title: "Could not read this pull request's status" });
     items.push({ label: 'Copy PR link', icon: 'link', onSelect: () => onCopy(p) });
-    if (p.conflicts) items.push({ label: 'Fix conflicts', icon: 'git', onSelect: () => onResolve(p) });
+    if (p.conflicts) items.push({ label: 'Fix conflicts', icon: RUN_ICON, onSelect: () => onResolve(p) });
   }
   // A group's several PRs (D12): Watch every open one (Advanced and up) and copy every link. The workspace menu passes
   // neither, so it is unchanged.

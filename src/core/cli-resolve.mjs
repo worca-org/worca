@@ -49,9 +49,9 @@ const _resolveCache = new Map();
  *  shell script for a native .exe. Clears the memo. */
 export const _testing = {
   set({ isNativeExe: native = _ov.isNativeExe, readFile = _ov.readFile } = {}) {
-    _ov.isNativeExe = native; _ov.readFile = readFile; _resolveCache.clear();
+    _ov.isNativeExe = native; _ov.readFile = readFile; _resolveCache.clear(); _readyCache.clear(); _explainCache.clear();
   },
-  reset() { _ov.isNativeExe = null; _ov.readFile = null; _resolveCache.clear(); },
+  reset() { _ov.isNativeExe = null; _ov.readFile = null; _resolveCache.clear(); _readyCache.clear(); _explainCache.clear(); },
 };
 
 const lastMatch = (re, text) => { let m = null; for (const x of text.matchAll(re)) m = x; return m; };
@@ -209,6 +209,22 @@ export function resolveCliCommand(bin, args, spec = GENERIC_CLI, opts = {}) {
 export function explainUnspawnableCli(bin, spec = GENERIC_CLI, opts = {}) {
   const platform = opts.platform ?? process.platform;
   if (platform !== 'win32') return null;
+  // Uninjected: memoised per spec+bin+PATH for READY_TTL_MS (engine readiness asks on every chat engine check).
+  if (Object.keys(opts).length === 0) {
+    const key = `${spec?.id ?? ''}\0${bin}\0${process.env.PATH ?? ''}`;
+    const hit = _explainCache.get(key);
+    const now = Date.now();
+    if (hit && now - hit.at < READY_TTL_MS) return hit.hint;
+    const hint = explainNow(bin, spec, opts);
+    if (_explainCache.size >= 256 && !_explainCache.has(key)) _explainCache.delete(_explainCache.keys().next().value);
+    _explainCache.set(key, { hint, at: now });
+    return hint;
+  }
+  return explainNow(bin, spec, opts);
+}
+const _explainCache = new Map();
+
+function explainNow(bin, spec, opts) {
   let p;
   try { p = probe(bin, spec, opts); } catch { return null; }
   if (p.exe || !p.shims.length) return null;
@@ -258,6 +274,29 @@ export function cliNotInstalled(bin, spec, label) {
  * @returns {{ready:boolean, bin:string, hint:string|null}}
  */
 export function cliReady(bin, spec = GENERIC_CLI, opts = {}) {
+  // Uninjected on Windows: memoised per spec+bin+PATH (there the walk is PATH × PATHEXT stats, on each model list
+  // and engine check). A yes holds while what it names still exists (an absolute path is re-checked); any answer is
+  // asked again after READY_TTL_MS, so a CLI installed or removed while the server runs is seen within that.
+  // `memo: true` is the tests' seam: the memo with their injected platform / PATH / exists.
+  const { memo = null, ...seams } = opts;
+  const platform = seams.platform ?? process.platform;
+  if (memo === true || (memo == null && Object.keys(seams).length === 0 && platform === 'win32')) {
+    const key = `${spec?.id ?? ''}\0${String(bin ?? '').trim()}\0${seams.pathEnv ?? process.env.PATH ?? ''}\0${platform}`;
+    const hit = _readyCache.get(key);
+    const now = Date.now();
+    if (hit && now - hit.at < READY_TTL_MS && (!hit.r.ready || readyStillThere(hit.r.bin, seams.exists))) return { ...hit.r };
+    const r = cliReadyNow(bin, spec, seams);
+    if (_readyCache.size >= 256 && !_readyCache.has(key)) _readyCache.delete(_readyCache.keys().next().value);
+    _readyCache.set(key, { r: { ...r }, at: now });
+    return r;
+  }
+  return cliReadyNow(bin, spec, seams);
+}
+const READY_TTL_MS = 10_000;
+const _readyCache = new Map();
+const readyStillThere = (b, exists = existsSync) => { try { return !(isAbs(b) && !exists(b)); } catch { return false; } };
+
+function cliReadyNow(bin, spec, opts) {
   const platform = opts.platform ?? process.platform;
   const pathEnv = opts.pathEnv ?? (process.env.PATH ?? '');
   const exists = opts.exists ?? existsSync;

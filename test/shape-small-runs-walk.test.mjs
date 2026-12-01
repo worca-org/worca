@@ -58,7 +58,8 @@ const ship = (fid) => post(`/api/shape/features/${fid}/ship`, { mode: 'stacked' 
 const confirm = (fid, body) => post(`/api/shape/features/${fid}/confirm`, body);
 const iso = (ms) => new Date(ms).toISOString();
 const ghOnly = (seen) => seen.filter((a) => a[0] === 'gh');
-const careLines = (body) => String(body).match(/^Care: .*$/gm) || [];
+const careLines = (body) => String(body).match(/^Effort: .*$/gm) || [];   // flag on: exactly one Effort line
+const oldCareLines = (body) => (String(body).match(/^Care: /gm) || []).length;
 
 // The prototype's example feature: its title, its requirement ids and texts. R-comp-4 (the signed agreement) is the one a
 // person confirms; every other id is owned by a run (Decision 3).
@@ -316,15 +317,16 @@ test('email for website X: Start to Ship with a stop, a change and a Verifier ga
     const sv = featureView(fid);
     assert.deepEqual(sv.ship.smallRuns.order.map((o) => o.pipelineId), finishOrder.map((k) => pids[k]));
     const careLine = sv.ship.smallRuns.care.line;
-    assert.equal(careLine, careOutcome(careOfFeature(fid), featureFigures(fid), sv.ship.smallRuns.met).line);
+    assert.equal(careLine, careOutcome(careOfFeature(fid), featureFigures(fid), sv.ship.smallRuns.met, { effort: true, criteria: true }).line);
     assert.ok(sv.ship.smallRuns.care.outcome, 'the finished feature has its outcome');
-    assert.match(careLine, /^Care: Balanced · .* · 1 gap found at the end · /);
+    assert.match(careLine, /^Effort: Balanced · .* · 1 gap found at the end · /);
     assert.deepEqual(sv.ship.smallRuns.unmet.map(({ id, mark, reason }) => ({ id, mark, reason })), [{ id: 'R-comp-4', mark: 'not-met', reason: REASON }]);
     const unmet = unmetLines(sv.ship.smallRuns)[0];
     assert.equal(bodies.size, 5);
     assert.deepEqual([...edited.keys()].sort(), [...bodies.keys()].sort(), 'Ship rewrites every PR body once they all exist');
     for (const body of [...bodies.values(), ...edited.values()]) {
       assert.deepEqual(careLines(body), [careLine], body);
+      assert.equal(oldCareLines(body), 0, body);
       assert.ok(body.includes(unmet), body);
     }
     // (c) every agreed id traced once: to a run, or to a role

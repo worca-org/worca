@@ -16,7 +16,7 @@ import { awayAnswersSummary } from '../../shared/away-mode/labels.mjs';
 import { usageLimitSwitches, engineLabel, engineReportsCost, runCostLabel, runCostKnown } from '../../shared/engine-switch.mjs';
 import { readyEnginesCached } from '../engines/ready-cache.mjs';
 import { runHeadlineMs } from '../../shared/run-elapsed.mjs';
-import { GAP_KIND_WORDS, ANSWERED_BY_WORDS, GAP_REPLY_WORDS, gapKindOf, gapAnswerWords } from '../../shared/shape/verifier.mjs';
+import { ANSWERED_BY_WORDS, GAP_REPLY_WORDS, gapKindOf, gapKindChip, gapAnswerWords, stopInCriteria } from '../../shared/shape/verifier.mjs';
 
 const md = (value) => ({ kind: 'markdown', value });
 
@@ -162,6 +162,8 @@ export function renderQuestion(meta, payload = {}) {
   // listed here.
   if (payload.stop?.form === 'gaps') {
     const stop = payload.stop;
+    // Slice 12: a stop built in the story-criteria words (flag AND a marked feature) keeps them in the message.
+    const criteria = stopInCriteria(stop);
     const clip120 = (t) => { const x = String(t || '').trim(); return x.length > 120 ? `${x.slice(0, 120)}…` : x; };
     const capped = (list, line) => {
       for (const x of list.slice(0, 5)) parts.push(`   • ${line(x)}`);
@@ -170,10 +172,10 @@ export function renderQuestion(meta, payload = {}) {
     parts.push(`   **Status:** ${String(stop.head || 'Verifier · gaps found')}, waiting for an answer per gap`);
     capped(Array.isArray(stop.gaps) ? stop.gaps : [], (g) => {
       const k = gapKindOf(g?.kind);
-      return `${g?.id}: ${clip120(g?.why)}${k === 'plain' ? '' : ` (${GAP_KIND_WORDS[k].chip})`}`;
+      return `${g?.id}: ${clip120(g?.why)}${k === 'plain' ? '' : ` (${gapKindChip(k, criteria)})`}`;
     });
     capped(Array.isArray(stop.decided) ? stop.decided : [], (a) => `${a?.id} → fix · ${ANSWERED_BY_WORDS.away}`);
-    parts.push(`   Reply: \`/retry ${ref}\` — ${GAP_REPLY_WORDS.retry} · ${gapAnswerWords(meta.hasChat)}`);
+    parts.push(`   Reply: \`/retry ${ref}\` — ${GAP_REPLY_WORDS.retry} · ${gapAnswerWords(meta.hasChat, { criteria })}`);
     return mdMsg(parts.join('\n'), 'warning');
   }
 

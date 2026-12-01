@@ -76,6 +76,8 @@
 .gpage-actions{display:inline-flex;gap:6px;}
 .gpage-ship{margin:8px 0 0;font-size:13px;color:var(--ink-2);}
 .gpage-ship[hidden],.gpage-panel[hidden],.gpage-question[hidden]{display:none;}
+/* R-po-1 (A1): in the feature layout the status card opens the Overview panel, with the page's gap under it. */
+.gpage-panel > .gpage-card{margin:0 0 22px;}
 /* Feature page slice 6: the Log tab's step log under the Open logs rows, and the Cost table's run number (the member
    rows' number style). Only existing tokens. */
 .gpage-steplog{display:grid;gap:8px;margin-top:16px;}
@@ -90,7 +92,7 @@
   .run-members.is-table{grid-template-columns:12px 20px minmax(0,1fr) max-content;}
   .run-members.is-table > .run-member{grid-template-columns:subgrid;grid-template-areas:"dot num main go" ". . pr cost";}
   .run-members.is-table .run-member-num{grid-area:num}
-  .run-members.is-table .run-member > .status-dot{grid-area:dot}
+  .run-members.is-table .run-member > :is(.status-dot, .vmark){grid-area:dot}
   .run-members.is-table .run-member-main{grid-area:main}
   .run-members.is-table .run-member-pr{grid-area:pr}
   .run-members.is-table .run-member-cost{grid-area:cost}
@@ -104,7 +106,7 @@
   .run-members.is-table{grid-template-columns:12px 20px minmax(0,1fr) max-content;column-gap:8px;}
   .run-members.is-table > .run-member{grid-template-columns:subgrid;grid-template-areas:"dot num main main" ". . pr cost";}
   .run-members.is-table .run-member-num{grid-area:num}
-  .run-members.is-table .run-member > .status-dot{grid-area:dot}
+  .run-members.is-table .run-member > :is(.status-dot, .vmark){grid-area:dot}
   .run-members.is-table .run-member-main{grid-area:main}
   .run-members.is-table .run-member-pr{grid-area:pr}
   .run-members.is-table .run-member-cost{grid-area:cost}
@@ -118,7 +120,7 @@
   .run-members.is-table{grid-template-columns:12px 20px minmax(0,1fr) max-content;column-gap:8px;}
   .run-members.is-table > .run-member{grid-template-columns:subgrid;grid-template-areas:"dot num main main" ". . pr cost";}
   .run-members.is-table .run-member-num{grid-area:num}
-  .run-members.is-table .run-member > .status-dot{grid-area:dot}
+  .run-members.is-table .run-member > :is(.status-dot, .vmark){grid-area:dot}
   .run-members.is-table .run-member-main{grid-area:main}
   .run-members.is-table .run-member-pr{grid-area:pr}
   .run-members.is-table .run-member-cost{grid-area:cost}
@@ -130,3 +132,47 @@
 /* QA 8: the group heading keeps a sane width (one line, cut with "…"); the kind chip wraps under it when there is no room. */
 .gpage .rd-title-row{flex-wrap:wrap;}
 .gpage .gpage-title{flex:1 1 160px;min-width:min(100%,160px);}
+/* Shaper slice 4 (D9): the Overview card's label rows. Goal and Effort read as one block (no line between them); the
+   Requirements row keeps the facts' divider. Only existing tokens. */
+.gpage-card > .gpage-labels > .rd-kv-row[data-fact="effort"]{border-top:0;}
+/* Shaper slice 5 (D14): the Overview card's tiles (stat-tiles.mjs). Only the card that holds them measures itself, so a
+   card 520px wide or narrower stands them two by two, a lone third spanning the row, as the run page's facts do. */
+.gpage-card:has(> .gpage-tiles){container:gpage-card / inline-size;}
+@container gpage-card (max-width:520px){.gpage-tiles > .rd-stats{grid-template-columns:repeat(2,minmax(0,1fr));}.gpage-tiles > .rd-stats[data-n="3"] > div:last-child{grid-column:1 / -1;}}
+/* Shaper slice 6 (R-ux-2): the Requirements row's roles (overview-roles.mjs), a row-first grid of 2 columns, 1 at a card
+   648px wide or narrower (slice 10). Rows are divided by one --line (none above the first row of a column, none on the pressed row);
+   the badge is the neutral .badge chip. The narrowed line takes no space until a role is pressed. Only existing tokens. */
+/* Slice 10 (G1): the name is a fixed column (the .srows --row-id pattern) that never shrinks, so every badge of a column
+   starts at one x; a longer name ellipsizes inside it. */
+.ov-roles{--ov-role-name:6.4em;flex:1 1 100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px;}
+/* Each role is the shared Row button (.row-btn: hover fill, corner, focus ring); only its row layout, divider and pressed
+   fill are its own. The badge on the pressed --field row takes --panel, so the chip keeps its edge. */
+.ov-roles > .ov-role{display:flex;align-items:center;gap:6px;width:auto;min-width:0;min-height:32px;padding:4px 6px;border-top:1px solid var(--line);}
+.ov-roles > .ov-role:nth-child(-n+2){border-top-color:transparent;}
+.ov-roles > .ov-role[aria-pressed="true"]{background:var(--field);border-top-color:transparent;}
+.ov-role[aria-pressed="true"] > .badge{background:var(--panel);}
+.ov-role > .ic{flex:0 0 auto;color:var(--ink-2);}
+.ov-role-name{flex:0 0 var(--ov-role-name);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* Slice 10 (D13, D14): one column up to a 648px card (648 - 2 x 1px border - 2 x --pad-card 24px = 598px of content): the
+   widest ordinary row measures 238.9px and a column 239px from 598px, so two columns fit the ordinary row; in two columns only the count after the badge gives way, with "…" and its title. */
+.ov-role-count{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;margin-left:auto;white-space:nowrap;color:var(--ink-2);font-variant-numeric:tabular-nums;}
+@container gpage-card (max-width:598px){
+  .ov-roles{grid-template-columns:minmax(0,1fr);}
+  .ov-roles > .ov-role:nth-child(2):not([aria-pressed="true"]){border-top-color:var(--line);}
+}
+.gpage-narrow.is-on{display:flex;align-items:center;gap:8px;margin:8px 0;padding:4px 4px 4px 12px;background:var(--field);border-radius:var(--r-ctrl);}
+.gpage-narrow.is-on > .gpage-narrow-line{flex:1 1 auto;min-width:0;}
+/* R-po-2: a press scrolls the narrowed list clear of the sticky bar (the Ship card's margin) and focuses its line, which
+   shows the row ring (.rd-srow:focus-visible). Tokens only. */
+.gpage .gpage-narrow{scroll-margin-top:69px;}
+.gpage-narrow-line:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;}
+/* Slice 11 (D12): the status head's one main (next-step-main.mjs). A refusal is a line beside it, words in --red-ink. On
+   a card 520px wide or less the main moves under the state word and its detail. The chat card's state line holds the
+   main at its right, and under the word when the card is narrow. Tokens only. */
+.run-status-err{margin:0;font-size:var(--fs-meta);line-height:var(--lh-body);color:var(--red-ink);overflow-wrap:anywhere;}
+@container rd-head (max-width:520px){.gpage-card .rd-sheet-head > .rd-head-acts:has(> [data-act="next-main"]){grid-area:2 / 1 / 3 / -1;justify-self:start;flex-wrap:wrap;margin:8px 0 0;}}
+.chat-rc-status:has(> .chat-rc-next:not([hidden])){display:flex;flex-wrap:wrap;align-items:flex-start;column-gap:12px;row-gap:8px;}
+.chat-rc-status:has(> .chat-rc-next:not([hidden])) > .run-status-head{flex:1 1 12rem;}
+.chat-rc-status:has(> .chat-rc-next:not([hidden])) > :not(.run-status-head,.chat-rc-next){order:2;flex:1 0 100%;}
+.chat-rc-next{order:1;display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.chat-rc-next[hidden]{display:none;}

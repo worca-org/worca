@@ -2,6 +2,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#requirements' });
 for (const k of ['document', 'window', 'Event']) Object.defineProperty(globalThis, k, { value: k === 'window' ? window : window[k], configurable: true, writable: true });
@@ -119,7 +120,8 @@ test('the workflow is a text label with no select; the rows show the project con
   assert.equal(o.q('[data-ui="model-n_plan"]').value, '');
   assert.equal(o.q('[data-ui="effort-n_plan"]').disabled, true, 'no model, no effort');
   assert.deepEqual(o.qa('.req-runsetup-cycles').map((i) => [i.dataset.fbId, i.value]), [['w5', '4']]);
-  assert.equal(o.q('[data-ui="runsetup-go"]').textContent, 'Start run');
+  assertRunIcon(o.q('[data-ui="runsetup-go"]'), 'Start run');
+  assertNoRunIcon(o.q('[data-ui="runsetup-cancel"]'));
   assert.equal(o.q('[data-ui="runsetup-go"]').disabled, false);
 });
 
@@ -351,7 +353,7 @@ test('while checking Start shows the checking text and is off; Cancel aborts the
   const o = await open({}, { note: true, checkNote: (_n, sig) => { signal = sig; return new Promise(() => {}); }, onConfirm: c.onConfirm });
   typeInto(o.q(NOTE), 'x');
   o.q(GO).click(); await settle();
-  assert.equal(o.q(GO).textContent, CHECKING_TEXT);
+  assertRunIcon(o.q(GO), CHECKING_TEXT);
   assert.equal(o.q(GO).disabled, true);
   assert.equal(signal.aborted, false);
   o.q('[data-ui="runsetup-cancel"]').click(); await settle();
@@ -376,7 +378,7 @@ test('a conflict swaps the footer for an alert naming it; nothing is confirmed u
   assert.equal(o.q('.req-runsetup-conflicts'), null);
   assert.equal(o.q(NOTE).value, 'skip the tests');
   assert.equal(document.activeElement, o.q(NOTE));
-  assert.equal(o.q(GO).textContent, 'Start run');
+  assertRunIcon(o.q(GO), 'Start run');   // after the check settled: a textContent write would have dropped the icon
   assert.equal(o.q(GO).disabled, false);
   assert.equal(c.confirms.length, 0);
 });

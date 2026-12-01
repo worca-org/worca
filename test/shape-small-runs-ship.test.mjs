@@ -14,9 +14,11 @@ import { JSDOM } from 'jsdom';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { appendAuditById } from '../src/core/artifacts.mjs';
 import { featureView, featureShipInput, recordShip, sliceNeedsPr } from '../src/core/shape/features.mjs';
 import { prAutoView, readRunPrAuto, featurePrSetting } from '../src/core/pr-auto.mjs';
-import { prAutoFinisher } from '../src/core/pr-auto-finish.mjs';
+import { createPrAutoFinisher, prAutoFinisher } from '../src/core/pr-auto-finish.mjs';
+import { verifyAfterSettled } from '../src/core/shape/verifier.mjs';
 import { groupShipChoice, paintGroupShip } from '../ui/public/ship-group-dialog.mjs';
 import { renderShipCard } from '../ui/public/shape/ship-card.mjs';
 // A namespace read, so a missing new export (acknowledgeNote) fails only its own test.
@@ -87,15 +89,18 @@ function smallWorld({ order = [1, 3, 4, 2], root = null, slices = 4 } = {}) {
 const finish = (pid, i) => getDb().prepare(`INSERT INTO pipeline_steps (pipeline_id, key, status, updated_at) VALUES (?, ?, 'done', ?)`)
   .run(pid, `${i}:n_impl`, `2026-03-0${i + 1}T00:00:00Z`);
 
-/** The forge stub (`hold(cmd, args)` → a promise holds that command, then it succeeds): every argv recorded; `gh pr create` mints PR N and keeps the body it was sent, `gh pr view … body`
+/** The forge stub (`hold(cmd, args)` → a promise holds that command, then it succeeds; `answer(cmd, args)` → a result
+ *  replaces the stub's for that command): every argv recorded; `gh pr create` mints PR N and keeps the body it was sent, `gh pr view … body`
  *  answers that body plus a tail; a remote-tracking `refs/remotes/origin/dev` exists. */
-function forge(seen, { hold = () => null } = {}) {
+function forge(seen, { hold = () => null, answer = () => null } = {}) {
   let n = 0;
   const bodies = new Map();
   gitInfo.setRunner((cmd, args) => {
     const wait = hold(cmd, args);   // a promise holds that command until it settles
     if (wait) return wait.then(() => okRun(''));
     seen.push([cmd, ...args]);
+    const other = answer(cmd, args);
+    if (other) return other;
     if (cmd === 'gh' && args[0] === '--version') return okRun('gh 2.x');
     if (cmd === 'git' && args[0] === 'remote') return okRun(REMOTES_V);
     if (cmd === 'git' && args[0] === 'describe') return failRun('fatal: No names found');
@@ -125,6 +130,7 @@ const noChangelog = (w) => {
   }
 };
 const careLines = (body) => (String(body).match(/^Care: /gm) || []).length;
+const effortLines = (body) => (String(body).match(/^Effort: /gm) || []).length;
 const SMALL_ON = { WORCA_FLAGS: 'shaperSmallRuns' };
 const CHECK_AT = '2026-01-01T00:00:00.000Z';   // cleanCheck's `at`
 const PER_RUN_REASON = 'small runs ship a PR per run';   // the flag-off reason, word for word as before
@@ -157,7 +163,9 @@ async function dialogView(fid, oneOk) {
   const listed = sr && sr.along ? sr.order.map((o) => f.slices.find((x) => x.index === o.index)) : f.slices;
   const member = (x) => ({ position: x.index, pr: x.pr || null });
   return { kind: 'feature', members: listed.map(member), all: f.slices.map(member), suggested: f.ship.suggested, smallRuns: !!sr,
-    carried: (sr && sr.carried) || [], ...(oneOk ? { oneOk: true } : {}) };
+    carried: (sr && sr.carried) || [], ...(oneOk ? { oneOk: true } : {}),
+    // Slice 17 (D12): the follow-ups' count, and whether Stacked cannot carry them.
+    followUps: sr?.followUps?.length || 0, followUpsStackedOff: !!sr?.followUpsStackedOff };
 }
 
 // ── Slice 4: the whole feature as one pull request (R-po-1, R-arch-1, R-arch-6) ─────────────────────────────────────
@@ -177,8 +185,8 @@ shipT('One: 5 finished runs and no PR, so One is enabled, and a One ship opens o
   const body = argOf(created[0], '--body');
   assert.deepEqual(body.match(/^## Slice \d+:/gm), [1, 2, 3, 4, 5].map((k) => `## Slice ${k}:`));
   assert.deepEqual(body.match(/^Satisfies: .*$/gm), [1, 2, 3].map((k) => `Satisfies: R-po-${k}`), 'each owning run\'s requirement marks');
-  assert.equal(careLines(body), 1, body);
-  assert.ok(body.startsWith("Care: Balanced · Worca's pick"), body.slice(0, 120));
+  assert.deepEqual([effortLines(body), careLines(body)], [1, 0], body);
+  assert.ok(body.startsWith("Effort: Balanced · Worca's pick"), body.slice(0, 120));
   assert.deepEqual(prUrls(w), w.pids.map(() => 'https://github.com/me/repo/pull/1'), 'every run records the one PR');
   assert.equal(featureView(w.f.id).ship.mode, 'one');
 }, SMALL_ON);
@@ -253,19 +261,36 @@ shipT('One with the flag off is refused with the reason as before', async () => 
   assert.equal(groupShipChoice(await dialogView(w.f.id, false)).oneOff, PER_RUN_REASON, 'the dialog says what the server says');
 });
 
-shipT('D7: only a marked feature\'s one PR body gets a preamble: the Care line, then each Dropped line, once', async () => {
+shipT('D7: only a marked feature\'s one PR body gets a preamble: the Effort line, then each Dropped line, once', async () => {
   const seen = []; forge(seen);
   const w = fiveRuns();
   assert.equal((await confirm(w.f.id, { id: 'R-comp-4', mark: 'dropped', reason: 'Out of scope' })).status, 200);
   const input = await featureShipInput(featureView(w.f.id));
-  assert.match(String(input.preamble), /^Care: [^\n]+\nDropped: R-comp-4 · Out of scope$/);
+  assert.match(String(input.preamble), /^Effort: [^\n]+\nDropped: R-comp-4 · Out of scope$/);
   assert.equal('preamble' in await featureShipInput(featureView(plainWorld().f.id)), false, 'an unmarked feature has no preamble key');
   const r = await ship(w.f.id, 'one');
   assert.equal(r.status, 200, await r.clone().text());
   const body = argOf(ghCalls(seen, 'create')[0], '--body');
   assert.ok(body.startsWith(`${input.preamble}\n\n## Slice 1:`), body.slice(0, 200));
-  assert.equal(careLines(body), 1);
+  assert.deepEqual([effortLines(body), careLines(body)], [1, 0], body);
   assert.equal(body.match(/^Dropped: R-comp-4 /gm).length, 1);
+}, SMALL_ON);
+
+shipT('Effort, flag on: each stacked slice PR body holds one Effort line and no Care line, created and refreshed', async () => {
+  const seen = []; const bodies = forge(seen);
+  const w = fiveRuns();
+  assert.equal((await confirm(w.f.id, { id: 'R-comp-4' })).status, 200);
+  const r = await ship(w.f.id, 'stacked');
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.equal(bodies.size, 5);
+  for (const body of bodies.values()) assert.deepEqual([effortLines(body), careLines(body)], [1, 0], body);
+  const edits = ghCalls(seen, 'edit');
+  assert.ok(edits.length >= 1, 'the bodies are refreshed once every PR exists');
+  for (const e of edits) {
+    const body = argOf(e, '--body');
+    assert.deepEqual([effortLines(body), careLines(body)], [1, 0], body);
+    assert.match(body, /What changed\.$/);
+  }
 }, SMALL_ON);
 
 shipT('R-arch-1 (pr-auto-finish): after a One ship merges, every run\'s requirement marks are recorded, every run is finished, and no run has its own PR', async () => {
@@ -422,7 +447,7 @@ for (const mode of ['stacked', 'one']) {
     assert.equal(r.status, 200, await r.clone().text());
     assert.equal(featureView(b.f.id).ship.smallRuns, undefined);
     assert.equal(shape(on, b), shape(off, a));
-    assert.ok(ghCalls(on, 'create').every((x) => careLines(argOf(x, '--body')) === 0));
+    assert.ok(ghCalls(on, 'create').every((x) => careLines(argOf(x, '--body')) === 0 && effortLines(argOf(x, '--body')) === 0));
   }, { WORCA_FLAGS: 'shaperSmallRuns' });
 }
 
@@ -664,7 +689,7 @@ const getFeature = async (fid) => (await fetch(`${base}/api/shape/features/${fid
 const textsOf = (root, sel) => [...root.querySelectorAll(sel)].map((x) => x.textContent);
 /** The Ship card in its ready phase, drawn from the feature as GET answers it. */
 function shipCardOf(f) {
-  const doc = new JSDOM('<!doctype html><body></body>').window.document;
+  const doc = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>').window.document;
   return renderShipCard(doc, { phase: 'ready', featureId: f.id, title: f.title, runs: f.total, smallRuns: f.ship.smallRuns }, {});
 }
 const cardLabel = (f) => shipCardOf(f).querySelector('[data-act="ship-create"]').textContent;
@@ -842,7 +867,7 @@ shipT('s9 acceptance: a clean result with one note leaves Ship disabled until Ac
   const f = await getFeature(w.f.id);
   assert.equal(f.ship.ready, true, 'a note does not touch ship.ready');
   assert.deepEqual([f.ship.smallRuns.blocked, f.ship.smallRuns.reason], [true, NOTES_ONE]);
-  assert.equal(createButton(shipCardOf(f)).disabled, true);
+  assert.equal(createButton(shipCardOf(f)).getAttribute('aria-disabled'), 'true');
   const refused = await ship(w.f.id, 'one');
   assert.equal(refused.status, 409);
   assert.deepEqual(await refused.json(), { error: NOTES_ONE, code: 'FINDINGS_UNACKNOWLEDGED', missing: [], notes: ['note-1'] });
@@ -852,7 +877,7 @@ shipT('s9 acceptance: a clean result with one note leaves Ship disabled until Ac
   const { smallRuns } = await ok.json();
   assert.deepEqual([smallRuns.blocked, smallRuns.reason, smallRuns.findings.open], [false, null, 0]);
   assert.equal(typeof checkOf(w.f.id).acks['note-1'].at, 'string');
-  assert.equal(createButton(shipCardOf({ ...f, ship: { ...f.ship, smallRuns } })).disabled, false);
+  assert.equal(createButton(shipCardOf({ ...f, ship: { ...f.ship, smallRuns } })).getAttribute('aria-disabled'), null);
   // Apart from the notes key, the acknowledged ledger is the one a result with no note gives.
   const acked = outlineText(w.f.id);
   const { findings, ...rest } = featureView(w.f.id).ship.smallRuns;
@@ -888,7 +913,7 @@ shipT('s9 acceptance: with Away mode on, the note stays unacknowledged and Ship 
 }, SMALL_ON);
 
 // The requirement's own example (R-po-4).
-shipT("R-po-4 example: all verdicts pass with one note about a slow test; with Away mode on the Ship card lists it beside Acknowledge, Ship stays disabled, and it unlocks only after the owner clicks Acknowledge", async () => {
+shipT("R-po-4 example: all verdicts pass with one note about a slow test; with Away mode on the Ship card lists it beside Accept as it is, Fix before shipping and Follow up later, Ship stays disabled, and it unlocks only after the owner clicks Accept", async () => {
   await withAway(async () => {
     const seen = []; forge(seen);
     const w = fiveRuns(notes(SLOW));
@@ -896,29 +921,58 @@ shipT("R-po-4 example: all verdicts pass with one note about a slow test; with A
     onePrSetting(w);
     await prAutoFinisher().maybeShipOne(w.f.id);
     const f = await getFeature(w.f.id);
-    const doc = new JSDOM('<!doctype html><body></body>').window.document;
+    const doc = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>').window.document;
     const card = renderShipCard(doc, { phase: 'ready', featureId: f.id, title: f.title, runs: f.total, smallRuns: f.ship.smallRuns },
-      { onAcknowledge: (note) => CARD.acknowledgeNote(f.id, f.ship.smallRuns.findings?.checkAt, note) });
+      { onAnswer: (note, answer) => CARD.answerNote(f.id, f.ship.smallRuns.findings?.checkAt, note, answer),
+        onAcknowledge: (note) => CARD.acknowledgeNote(f.id, f.ship.smallRuns.findings?.checkAt, note) });
     doc.body.appendChild(card);
     const rows = () => [...card.querySelectorAll('.ask-shipcard-notes .plan-check-row')];
     const buttonsOf = () => [...card.querySelectorAll('.ask-shipcard-notes button')];
     assert.deepEqual(rows().map((r) => r.querySelector('.plan-check-label').textContent), [SLOW], 'the note is listed');
-    assert.deepEqual(buttonsOf().map((b) => b.textContent), ['Acknowledge']);
-    assert.equal(createButton(card).disabled, true, 'Ship stays disabled');
+    assert.deepEqual(buttonsOf().map((b) => b.textContent), ['Accept as it is', 'Fix before shipping', 'Follow up later']);
+    assert.equal(createButton(card).getAttribute('aria-disabled'), 'true', 'Ship stays off');
+    assert.equal(createButton(card).getAttribute('aria-description'), 'Blocked: 1 note to answer');
     assert.equal('acks' in checkOf(w.f.id), false);
     assert.equal(ghCalls(seen, 'create').length, 0);
     const real = globalThis.fetch;
     globalThis.fetch = (u, init) => real(String(u).startsWith('/') ? `${base}${u}` : u, init);
     try {
       buttonsOf()[0].click();
-      await until(() => !createButton(card).disabled);
+      await until(() => createButton(card).getAttribute('aria-disabled') !== 'true');
     } finally { globalThis.fetch = real; }
-    assert.equal(createButton(card).disabled, false, "the owner's click unlocks Ship");
-    assert.deepEqual(buttonsOf(), []);
-    assert.match(rows()[0].querySelector('.plan-check-detail').textContent, /^acknowledged · \d\d:\d\d$/);
+    assert.equal(createButton(card).getAttribute('aria-disabled'), null, "the owner's click unlocks Ship");
+    // J4: no fix run is added yet, so the group stays, with the pick pressed (D7).
+    assert.deepEqual(buttonsOf().map((b) => [b.textContent, b.getAttribute('aria-pressed')]),
+      [['Accept as it is', 'true'], ['Fix before shipping', 'false'], ['Follow up later', 'false']]);
+    assert.match(rows()[0].title, / · accepted · \d\d:\d\d$/);
     assert.deepEqual(Object.keys(checkOf(w.f.id).acks), ['note-1']);
     await until(() => featurePrSetting(w.f.id).outcome?.status === 'opened');
     assert.equal(ghCalls(seen, 'create').length, 1);
+  });
+}, SMALL_ON);
+
+shipT('R-qa-12: an Away-mode run (and --yes, which has no path to the writer) leaves a Fix now note with no run unanswered and adds no run', async () => {
+  await withAway(async () => {
+    const seen = []; forge(seen);
+    const w = fiveRuns(notes(SLOW));
+    await comp(w);
+    onePrSetting(w);
+    // The person's part: Fix now. The add is theirs too.
+    assert.equal((await post(`/api/shape/features/${w.f.id}/note-answer`, { checkAt: CHECK_AT, note: 'note-1', answer: 'fix' })).status, 200);
+    const stored = JSON.stringify(checkOf(w.f.id).noteAnswers);
+    const count = () => getDb().prepare('SELECT COUNT(*) AS n FROM shape_feature_slices WHERE feature_id = ?').get(w.f.id).n;
+    await verifyAfterSettled({ id: w.pids[4], status: 'done' }, {});
+    await prAutoFinisher().afterSettled({ id: w.pids[4], status: 'done' });
+    const logs = [];
+    getDb().prepare('UPDATE shape_features SET pr_outcome = NULL WHERE id = ?').run(w.f.id);
+    const held = await createPrAutoFinisher({ logToRun: (id, level, text) => { logs.push(text); } }).maybeShipOne(w.f.id);
+    assert.deepEqual([held?.status, held?.reason, held?.left], ['held', 'findings', 1]);
+    assert.deepEqual(logs, ["The feature's pull request waits for you to add the fix run of the Verifier's note 1. Add it from the Ship card; the Verifier checks again once it is built."]);
+    assert.equal(JSON.stringify(checkOf(w.f.id).noteAnswers), stored, 'no run is recorded on the note');
+    assert.equal('acks' in checkOf(w.f.id), false);
+    assert.equal(count(), 5, 'no run added');
+    assert.equal((await ship(w.f.id, 'one')).status, 409);
+    assert.equal(ghCalls(seen, 'create').length, 0);
   });
 }, SMALL_ON);
 
@@ -934,7 +988,8 @@ shipT('s9 acceptance: a clean result with no findings opens no gate, and Ship is
   assert.deepEqual([f.ship.ready, f.ship.smallRuns.blocked, f.ship.smallRuns.reason], [true, false, null]);
   const card = shipCardOf(f);
   assert.equal(card.querySelector('.ask-shipcard-notes'), null);
-  assert.equal(createButton(card).disabled, false);
+  assert.equal(createButton(card).getAttribute('aria-disabled'), null);
+  assert.ok(createButton(card).matches('.stopa-main'), 'on, in the stop anatomy');
   const r = await ship(w.f.id, 'one');
   assert.equal(r.status, 200, await r.clone().text());
   assert.equal(ghCalls(seen, 'create').length, 1);
@@ -1012,3 +1067,200 @@ shipT('s9 (R-qa-10): every refusal of /acknowledge answers its code and leaves t
   assert.equal((await ship(quiet.f.id, 'one')).status, 200);
   await refused(quiet.f.id, { checkAt: CHECK_AT, note: 'note-1' }, 409, { error: 'the feature already shipped' }, 'already shipped');
 }, SMALL_ON);
+
+// ── Slice 17 (R-po-6, R-sec-2): a Later note is listed in the pull request, end to end ────────────────────────────────
+const answerNoteAt = async (fid, note, answer) => {
+  const r = await post(`/api/shape/features/${fid}/note-answer`, { checkAt: CHECK_AT, note, answer });
+  assert.equal(r.status, 200, await r.clone().text());
+};
+const followUpHeads = (body) => (String(body).match(/^Follow-ups:$/gm) || []).length;
+/** The Create PR dialog painted from the live feature, as app.js opens it. → the modal. */
+async function dialogFor(fid) {
+  const modal = new JSDOM(readIndexHtml()).window.document.getElementById('shipit-modal');
+  paintGroupShip(modal, await dialogView(fid, true), { setLabel: () => {} });
+  return modal;
+}
+const followUpsZone = (modal) => {
+  const zone = modal.querySelector('.shipit-follow-ups');
+  return zone ? [...zone.children].map((c) => c.textContent) : null;
+};
+
+shipT('R-po-6 example: with one note on Later the dialog shows the Follow-ups row and only the last stacked PR body lists it', async () => {
+  const seen = []; const bodies = forge(seen);
+  const w = fiveRuns(notes(SLOW));
+  await comp(w);
+  await answerNoteAt(w.f.id, 'note-1', 'later');
+  assert.deepEqual((await getFeature(w.f.id)).ship.smallRuns.followUps, [SLOW]);
+  assert.deepEqual(followUpsZone(await dialogFor(w.f.id)), ['Follow-ups', '1 follow-up is listed in the pull request']);
+  const r = await ship(w.f.id, 'stacked');
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.deepEqual((await r.json()).warnings.filter((x) => /follow-up/i.test(x)), [], 'the list was written');
+  assert.equal(bodies.size, 5);
+  for (const body of bodies.values()) assert.equal(followUpHeads(body), 0, 'no PR is opened with the list');
+  const edits = ghCalls(seen, 'edit');
+  const listing = edits.filter((e) => followUpHeads(argOf(e, '--body')) > 0);
+  assert.deepEqual(listing.map((e) => e[3]), ['https://github.com/me/repo/pull/5'], 'the last PR of the stack, and no other');
+  const body = argOf(listing[0], '--body');
+  assert.equal(followUpHeads(body), 1, body);
+  assert.ok(body.includes(`\n\nFollow-ups:\n- ${SLOW}\n`), body);
+  assert.deepEqual([effortLines(body), careLines(body)], [1, 0], body);
+  assert.match(body, /What changed\.$/);
+}, SMALL_ON);
+
+/** `gh pr <verb> …` */
+const isPr = (verb) => (cmd, args) => cmd === 'gh' && args[0] === 'pr' && args[1] === verb;
+
+shipT('a stacked ship whose last PR body cannot be edited warns, naming the follow-up', async () => {
+  const seen = []; forge(seen, { answer: (cmd, args) => (isPr('edit')(cmd, args) ? failRun('HTTP 403') : null) });
+  const w = fiveRuns(notes(SLOW));
+  await comp(w);
+  await answerNoteAt(w.f.id, 'note-1', 'later');
+  const r = await ship(w.f.id, 'stacked');
+  assert.equal(r.status, 200, await r.clone().text());
+  const { warnings } = await r.json();
+  assert.ok(warnings.includes(`slice 5: follow-ups not listed in its pull request: ${SLOW}`), JSON.stringify(warnings));
+}, SMALL_ON);
+
+shipT('R-qa-9: a One ship with one Later note lists it once, after the Effort line', async () => {
+  const seen = []; forge(seen);
+  const w = fiveRuns(notes(SLOW));
+  await comp(w);
+  await answerNoteAt(w.f.id, 'note-1', 'later');
+  const input = await featureShipInput(featureView(w.f.id));
+  const r = await ship(w.f.id, 'one');
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.deepEqual((await r.json()).warnings.filter((x) => /follow-up/i.test(x)), []);
+  const body = argOf(ghCalls(seen, 'create')[0], '--body');
+  assert.ok(body.startsWith(`${input.preamble}\n\nFollow-ups:\n- ${SLOW}\n\n## Slice 1:`), body.slice(0, 300));
+  assert.equal(followUpHeads(body), 1);
+  assert.deepEqual([effortLines(body), careLines(body)], [1, 0], body);
+}, SMALL_ON);
+
+/** The forge already has an open PR (pull 3) for the head, and `gh pr edit` answers `edit()`. */
+const adopting = (edit) => (cmd, args) => {
+  if (isPr('create')(cmd, args)) return failRun('a pull request for branch "x" into branch "main" already exists:\nhttps://github.com/me/repo/pull/3');
+  return isPr('edit')(cmd, args) ? edit() : null;
+};
+
+for (const [name, edit, warned] of [['written', () => okRun(''), false], ['refused', () => failRun('HTTP 403'), true]]) {
+  shipT(`D9: a One ship that adopts an open PR whose body edit is ${name} ${warned ? 'warns' : 'warns nothing'}`, async () => {
+    const seen = []; forge(seen, { answer: adopting(edit) });
+    const w = fiveRuns(notes(SLOW));
+    await comp(w);
+    await answerNoteAt(w.f.id, 'note-1', 'later');
+    const r = await ship(w.f.id, 'one');
+    assert.equal(r.status, 200, await r.clone().text());
+    const edits = ghCalls(seen, 'edit');
+    assert.equal(edits.length, 1, 'the adopted PR is given the combined body');
+    assert.equal(followUpHeads(argOf(edits[0], '--body')), 1);
+    const warning = `the one pull request: follow-ups not listed in its pull request: ${SLOW}`;
+    const { warnings } = await r.json();
+    assert.equal(warnings.includes(warning), warned, JSON.stringify(warnings));
+  }, SMALL_ON);
+}
+
+shipT('flag on without a Later note: no body holds a Follow-ups list and the dialog has no Follow-ups row', async () => {
+  const seen = []; const bodies = forge(seen);
+  const w = fiveRuns(notes(SLOW));
+  await comp(w);
+  await answerNoteAt(w.f.id, 'note-1', 'accept');
+  assert.equal('followUps' in (await getFeature(w.f.id)).ship.smallRuns, false);
+  assert.equal(followUpsZone(await dialogFor(w.f.id)), null);
+  const r = await ship(w.f.id, 'stacked');
+  assert.equal(r.status, 200, await r.clone().text());
+  for (const body of [...bodies.values(), ...ghCalls(seen, 'edit').map((e) => argOf(e, '--body'))]) assert.equal(followUpHeads(body), 0, body);
+}, SMALL_ON);
+
+shipT('R-qa-13 acceptance: an accepted note of check 1 shows no row on the shipped card after check 2', async () => {
+  const seen = []; forge(seen);
+  const w = fiveRuns(notes('the export has no retry'));
+  await comp(w);
+  await answerNoteAt(w.f.id, 'note-1', 'accept');
+  // An earlier check: one accepted note and one on Later.
+  const outline = JSON.parse(outlineText(w.f.id));
+  const earlier = { ...outline.verify.checks[0], at: '2025-12-01T00:00:00.000Z', result: { held: [], gaps: [], findings: notes(SLOW, 'Translate the emails') },
+    acks: { 'note-1': { by: 'ann', at: '2025-12-01T00:00:00.000Z' } },
+    noteAnswers: { 'note-2': { answer: 'later', by: 'ann', at: '2025-12-01T00:00:00.000Z' } } };
+  getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?')
+    .run(JSON.stringify({ ...outline, verify: { checks: [earlier, ...outline.verify.checks] } }), w.f.id);
+  const r = await ship(w.f.id, 'one');
+  assert.equal(r.status, 200, await r.clone().text());
+  const f = await getFeature(w.f.id);
+  const doc = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>').window.document;
+  const card = renderShipCard(doc, { phase: 'applied', featureId: f.id, title: f.title, runs: f.total, smallRuns: f.ship.smallRuns, result: f.ship.result,
+    shipMode: f.ship.mode }, {});
+  const labels = [...card.querySelectorAll('.plan-check-label')].map((x) => x.textContent);
+  assert.ok(labels.includes('the export has no retry'), `the latest check's note is shown (${JSON.stringify(labels)})`);
+  assert.ok(labels.includes('Translate the emails'), 'the earlier follow-up is shown');
+  assert.ok(!labels.includes(SLOW), 'the earlier accepted note is not');
+}, SMALL_ON);
+
+// ── The story the Decisions tab keeps (ship.smallRuns.story) ────────────────────────────────────────────────────────
+const START_CARE = { position: 'balanced', chosenBy: 'default', worcaPick: 'balanced', reason: 'Worca picks Balanced',
+  facts: { touches: [], requirements: 8, subsystems: [], screens: false, size: 'medium' }, at: '2026-03-01T10:00:00.000Z' };
+const SAVED_STORY = { revision: 3, size: 'medium', register: 'technical',
+  parts: [{ id: 'who', text: '<img src=x onerror=alert(1)>', by: 'person' }, { id: 'what', text: 'A weekly digest.', by: 'refiner' },
+    { id: 'trigger', text: 'Every Monday.', by: 'refiner' }],
+  removed: [{ id: 'done', by: 'person' }] };
+/** A marked feature whose planning run saved `stats`. */
+function storyWorld(stats) {
+  const w = smallWorld();
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true, ...stats }), w.pids[0]);
+  return w;
+}
+
+shipT('R-po-6: flag on: ship.smallRuns.story carries the line and the detail of the planning run\'s story', async () => {
+  const { storyReceiptLine, storyRecordDetail } = await import('../src/shared/shape/story.mjs');
+  const w = storyWorld({ care: START_CARE, story: SAVED_STORY });
+  const sr = (await getFeature(w.f.id)).ship.smallRuns;
+  assert.equal(sr.story?.line, 'Story: 3 parts, 1 changed by you, 1 open');
+  assert.equal(sr.story.detail.length, 4, 'each part and the open point');
+  assert.match(sr.story.detail[0], /: <img src=x onerror=alert\(1\)> · by you$/);
+  assert.deepEqual(sr.story, { line: storyReceiptLine(SAVED_STORY), detail: storyRecordDetail(SAVED_STORY) });
+  // No story, or Start not answered yet: no key.
+  assert.equal('story' in (await getFeature(storyWorld({ care: START_CARE }).f.id)).ship.smallRuns, false, 'no story');
+  assert.equal('story' in (await getFeature(storyWorld({ story: SAVED_STORY }).f.id)).ship.smallRuns, false, 'before Start');
+}, SMALL_ON);
+
+/** A story world whose planning run also logged the Start step's Effort line: the feature view's care log row. */
+function careLogWorld(stats) {
+  const w = storyWorld(stats);
+  appendAuditById(w.pids[0], "Effort **balanced** · Worca's pick **balanced**.");
+  return w;
+}
+/** The care rows of the feature view's log: the entry the Overview and Log tabs draw. */
+const careTexts = async (w) => (await getFeature(w.f.id)).log.filter((r) => r.key === 'care').map((r) => r.text);
+
+shipT('R-po-6: flag on: the feature view\'s care log row carries the story\'s counts', async () => {
+  assert.deepEqual(await careTexts(careLogWorld({ care: START_CARE, story: SAVED_STORY })),
+    ["Effort: Balanced · Worca's pick · Story: 3 parts, 1 changed by you, 1 open"]);
+  // A story saved before Start was answered was not handed over: no counts.
+  assert.deepEqual(await careTexts(careLogWorld({ story: SAVED_STORY })), ["Effort: Balanced · Worca's pick"], 'before Start');
+  assert.deepEqual(await careTexts(careLogWorld({ care: START_CARE })), ["Effort: Balanced · Worca's pick"], 'no story');
+}, SMALL_ON);
+
+shipT('R-po-6: flag off: the feature view\'s care log row has no story counts', async () => {
+  assert.deepEqual(await careTexts(careLogWorld({ care: START_CARE, story: SAVED_STORY })), ["Care: Balanced · Worca's pick"]);
+}, { WORCA_FLAGS: undefined });
+
+shipT('flag off: ship.smallRuns has no story key', async () => {
+  const w = storyWorld({ care: START_CARE, story: SAVED_STORY });
+  const sr = (await getFeature(w.f.id)).ship.smallRuns;
+  assert.ok(sr.care, 'fixture: a marked feature');
+  assert.equal('story' in sr, false);
+}, { WORCA_FLAGS: undefined });
+
+// ── Shaper slice 12 (Step 6): the confirm and PUT refusals of a marked feature say "criterion" with the flag on ──────
+shipT('slice 12: confirm and PUT refusals of a marked feature say "criterion" with the flag on and "requirement" with it off', async () => {
+  for (const on of [true, false]) {
+    const w = smallWorld();
+    const word = on ? 'criterion' : 'requirement';
+    const out = await withEnvVars(on ? SMALL_ON : { WORCA_FLAGS: undefined }, async () => {
+      const loose = await confirm(w.f.id, { id: 'R-x-9' });
+      const notMet = await putMarks(w.f.id, [{ id: 'R-comp-4', mark: 'not-met', target: 'Run 5' }]);
+      return { loose: [loose.status, await loose.json()], notMet: [notMet.status, await notMet.json()] };
+    });
+    assert.deepEqual(out.loose, [400, { code: 'ACCEPTANCE_INVALID', error: `R-x-9 is not an agreed ${word}` }], `flag ${on}`);
+    assert.deepEqual(out.notMet, [400, { code: 'ACCEPTANCE_INVALID', error: `R-comp-4: a ${word} a person confirms is marked met` }], `flag ${on}`);
+  }
+});

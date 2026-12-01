@@ -39,7 +39,7 @@ import { mockSlowMs } from '../src/core/engines/mock.mjs';
 import { stopPausedRun, StopPausedError } from '../src/core/stop-paused.mjs';
 import {
   listPipelines, readPipeline, listAllPipelines, readPipelineByKey,
-  enrichPipelinesPr, reconcileStaleRunning, foreignActiveWorkspaceRuns, readPipelineForResume, persistPrState, readPrState,
+  enrichPipelinesPr, reconcileStaleRunning, foreignActiveWorkspaceRuns, readPipelineForResume, persistPrState, readPrState, onPrRecorded, prTargetsOfRun,
   readRunLogText, readRunArtifactText, countPipelines, isTestPipeline, runRootSweepLookups, legacySweepLookups, slugify, newPipelineId,
   listArtifacts, listRunArtifacts, lookupPipelineRow, findPipelineRowById, readPipelineStateById, resolveIndexedArtifact, resolveIndexedArtifactForRow,
   folderApplyRetainFor, bareWorkspaceKey,
@@ -121,7 +121,7 @@ import {
   askEngineSetting, assertAskEngineInput, setAskEngineSetting, askModelsSetting, assertAskModelsInput, setAskModels,
   chatHomePinsFor, setChatHomePinsFor,
 } from '../src/core/settings.mjs';
-import { resolveSetting, resolveAll, writeProjectSettings, applyCreationSourceBranch, assertProjectSettingsPatch, resolveRunEngine, runExecEnvOpts, defragSlotPair } from '../src/core/settings-cascade.mjs';
+import { resolveSetting, resolveAll, writeProjectSettings, applyCreationSourceBranch, assertProjectSettingsPatch, resolveRunEngine, runExecEnvOpts } from '../src/core/settings-cascade.mjs';
 import { sweepAllBackends } from '../src/core/exec-env/sweep.mjs';
 import { markServerProcess } from '../src/core/exec-env/build.mjs';
 import { branchNeeds, targetsForBody, sourceBranchRefusal } from '../src/core/chat-source-branch-gate.mjs';
@@ -131,12 +131,12 @@ import { effectiveNightConfig, nightLayers } from '../src/core/night/effective.m
 import { readNightDecisions, nightAnsweredSince } from '../src/core/night/store.mjs';
 import { createAwayHoursWatch } from '../src/core/night/hours-watch.mjs';
 import { resolveDefragModel, defragDefaultModel, defragWorkflowView, checkStartPair } from '../src/core/memory-defrag-model.mjs';
-import { withRole, withScanRole } from '../src/core/model-roles.mjs';
+import { modelForJob, requireJobModel, resolveJobModel, jobScanModels } from '../src/core/model-roles.mjs';
 import { parseRunOverlay, checkRunOverlay, overlayWorkflowRefusal, OVERLAY_ERRORS } from '../src/core/run-overlay.mjs';
 import { listPresets, readPreset, createPreset, updatePreset, duplicatePreset, deletePreset, readRunSetup, createPresetFromRun } from '../src/core/run-presets-store.mjs';
 import { presetRefusals, completeSnapshot } from '../src/core/run-presets-check.mjs';
 import { setupFromBody, bodyFollowingPreset, overriddenKeys, PRESET_LIMITS } from '../src/shared/run-presets.mjs';
-import { describeTitleModel, auxTextCall, resolveTitleModel } from '../src/core/title.mjs';
+import { describeTitleModel, auxTextCall } from '../src/core/title.mjs';
 import { validatePinpointInput, runPinpoint, pinpointCwd } from '../src/core/pinpoint.mjs';
 import { demoChunks, demoPinpointReply } from '../src/core/demo-scenario.mjs';
 import { effectiveHumanRateUsd } from '../src/core/human-rate.mjs';
@@ -196,7 +196,7 @@ import { validateMcpOff, resolveAskMcp, askMcpPromptInput, askMcpPreview, askMcp
 import { attachRunFollower } from '../src/core/ask/follow.mjs';
 import { mockEnabled, MOCK_WRITER_ROLES } from '../src/core/claude-runner.mjs';
 import { budgetStatus, readCostCapOverride, setCostCapOverride, recordUtilityCost } from '../src/core/cost-budget.mjs';
-import { resolveNamingModel, suggestNames, mockSuggestion, estimateNamingUsd, legacyBranchHint, suggestGroupName } from '../src/core/naming.mjs';
+import { namingRuns, resolveNamingModel, suggestNames, mockSuggestion, estimateNamingUsd, legacyBranchHint, suggestGroupName } from '../src/core/naming.mjs';
 import { createCommandSummariser, summariseCommandCard, commandSummariesWanted } from '../src/core/ask/command-summary.mjs';
 import { getStats, budgetWindowSavings, shapingGroups } from '../src/core/stats.mjs';
 import {
@@ -376,7 +376,7 @@ import {
 import { workflowTestOf, tryStartRefusal, tryRunOptions, holdTryOrch, recoverTestsAtBoot, sweepTestCopiesAtBoot, TRY_NEVER_SHIPS_TEXT, TRY_NEEDS_GIT_TEXT, TEST_TRY_PAUSE_TEXT, TEST_TRY_RESUME_TEXT } from '../src/core/workflow-tests/start.mjs';
 import { resolveRunAttachments, composeAttachedPrompt } from '../src/core/requirements/attach.mjs';
 import { createRunEventHook, createRunSummary } from '../src/core/requirements/start.mjs';
-import { recoverInterrupted as recoverRequirements, requirementsModel, DEFAULT_INTERVIEW_EFFORT } from '../src/core/requirements/interview.mjs';
+import { recoverInterrupted as recoverRequirements, DEFAULT_INTERVIEW_EFFORT } from '../src/core/requirements/interview.mjs';
 import { recoverBriefs } from '../src/core/requirements/brief-job.mjs';
 import { recoverAttachmentReads, sweepReadFolders, sweepTempBodies, withStagedRunFiles } from '../src/core/requirements/attachment-job.mjs';
 import { createDesignBuilds } from '../src/core/design/registry.mjs';
@@ -426,8 +426,9 @@ import { hasGh, pushBranch, createPr, createIssue, prMergeable, listRemotes, lis
   prProviderFor, prHostsAvailable, anyPrHost, issueClosingLine, parseGithubIssueUrl,
   prWatchSnapshot, prChecks, prWatchJobLog, prWatchRerun, prWatchReply, prWatchComment, commitSubjects, checkConflictMerge,
   markPrReady, closePr, uncommittedPatch, ghItemSummaries, ghApi, branchExists, commitsAhead } from '../src/core/git-info.mjs';
-import { prNumberFromUrl, watchablePrUrl, forgeOfPrUrl, FORGE_LABEL } from '../src/core/forge.mjs';
+import { prNumberFromUrl, watchablePrUrl, forgeOfPrUrl, FORGE_LABEL, REST_PR_FORGES } from '../src/core/forge.mjs';
 import { getWatch, setWatch, createPrWatcher, watchActive, FIX_WORKFLOW_ID, stoppedWatchFact } from '../src/core/pr-watch.mjs';
+import { onRunEnded } from '../src/core/pr-status-read.mjs';
 import {
   createAutomationEngine, listRules as listAutomationRules, getRule as getAutomationRule, createRule as createAutomationRule,
   updateRule as updateAutomationRule, deleteRule as deleteAutomationRule, validateRule as validateAutomationRule, listEvents as listAutomationEvents,
@@ -439,8 +440,6 @@ import { ensureAutomationTemplate, listAutomationTemplates, TEMPLATE_FOR_ACTION 
 import { createAzureAutomationHost, azureWebhookItems } from '../src/core/automation-azure.mjs';
 import { forkRefusal, workItemIdFromSourceRef, prSummary, workItemSummaries } from '../src/core/pr/azure.mjs';
 import { forkRefusal as bitbucketForkRefusal } from '../src/core/pr/bitbucket.mjs';
-// Forges whose PRs worca opens over REST (pr/azure.mjs, pr/bitbucket.mjs): gh body edits and GitHub "Closes" lines skip them.
-const REST_PR_FORGES = new Set(['azure', 'bitbucket']);
 import { checkRunPrBody, resolveRunPr } from '../src/core/pr-auto.mjs';
 import { createPrAutoFinisher, setPrAutoFinisher, prAutoFinisher } from '../src/core/pr-auto-finish.mjs';
 import { workspaceMembers as prStateMembers, memberPrTarget, relatedPrsBlock, withRelatedPrsBlock, openWorkspaceRunPrs, createPrWithDraftRetry } from '../src/core/workspace-prs.mjs';
@@ -469,13 +468,13 @@ import {
 } from '../src/core/graph/builtin-workflows.mjs';
 import { latestChecklist, checklistMarkdown, CHECKLIST_PR_MARKER } from '../src/shared/shape/review-checklist.mjs';
 import { attachRoleReviews } from '../src/shared/shape/role-review.mjs';
-import { resolveShapeStart, PLAN_ASK_KIND, planFileOf } from '../src/core/shape/run.mjs';
+import { resolveShapeStart, PLAN_ASK_KIND, planFileOf, storySwitchBlocks } from '../src/core/shape/run.mjs';
 import { savePlanToCheckout } from '../src/core/shape/save.mjs';
 import { shaperSmallRunsOn } from '../src/core/shape/small-runs.mjs';
 import { featureView, currentFeatureId, featureOfPipeline, featuresOfTickets, cancelRest, resumeFeature,
   rechainWaiting, replanRest, setApproveEach, recordShapePlan, listShapePlans, chainFeature,
   sliceOfPipeline, slicePrPreamble, featureShipSuggestion, recordSliceDraft, recordShip, clearShip, featureShipInput,
-  liveSliceFrom, liveSliceResuming, shaperCard, featureThread, addFeatureNote, appendFeatureRun, liveRoundOf, acceptanceRefusal, featureHoldsTicket, chatShipCardOffered, stackedPrBase, shipOrder, sliceNeedsPr, isSlicePreambleLine } from '../src/core/shape/features.mjs';
+  liveSliceFrom, liveSliceResuming, shaperCard, featureThread, addFeatureNote, appendFeatureRun, liveRoundOf, acceptanceRefusal, featureHoldsTicket, chatShipCardOffered, stackedPrBase, shipOrder, sliceNeedsPr, refreshedSliceBody } from '../src/core/shape/features.mjs';
 import { smallRunsChainGate, sliceFireStart, sliceCombineGate, oneShipCheck, shipHeadRow, shipHeadBase, recordSettledFigures, recordShipCommit, shipCover, shipStopped, SHIPPING, featureShipping, roundWhileShipping, oneShipRaced, createHeldStops, featureOfAnyPipeline, holdAfterSetupClash, resumeTakeInVerdict, whereToAnswerOf } from '../src/core/shape/chain.mjs';
 import { roundsOf, roundOrigin, nextRound, setRoundOutcome } from '../src/core/shape/rounds.mjs';
 import { changesCard, applyChanges, applyRoute, landingFacts, landingFactsOfFeature, shapeToolCheck, threadWork, shapeThreadFacts, createRequirementChanges } from '../src/core/shape/changes.mjs';
@@ -903,7 +902,7 @@ function liveRunIds() {
 // engine AND for the v2 shim until the graph cut-over retires it.
 // `artifact-gone` is this branch's: an indexed artifact whose file the run later
 // removed, so the client can drop the row instead of leaving one that 404s.
-const EVENT_NAMES = ['exec', 'token', 'log', 'question', 'artifact', 'artifact-gone', 'state', 'done', 'error', 'subagent', 'stepskills', 'stepgraphify', 'title', 'night-decision', 'recovery-auto', 'sessionHost', 'shape-prototype'];
+const EVENT_NAMES = ['exec', 'token', 'log', 'question', 'artifact', 'artifact-gone', 'state', 'done', 'error', 'subagent', 'stepskills', 'stepgraphify', 'title', 'night-decision', 'recovery-auto', 'sessionHost', 'shape-prototype', 'shape-care-saved'];
 // The agentgen-* WS family (Agent Platform, Phase 2): a NEW family in the SAME
 // runs Map. createAgentGen emits many agentgen-progress then exactly one terminal
 // agentgen-done OR agentgen-error. (The scan-* family is gone: dev made a
@@ -1296,8 +1295,7 @@ function broadcast(obj) {
     }
   }
 }
-/** The chat's active design changed (switch, start_design, delete): ids only (null = none left), never a title; the panel reads the list from the guarded GET. */
-function broadcastDesignAttached(threadId) { broadcast({ type: 'design-attached', threadId, designId: designIdForThread(threadId) }); }
+function broadcastDesignAttached(threadId) { broadcast({ type: 'design-attached', threadId, designId: designIdForThread(threadId) }); }   // ids only, never a title
 // CONTRACT §0: a git flip (installed / removed) reaches every open tab as one `git` frame.
 onGitChange((s) => broadcast({ type: 'git', git: { available: s.available, version: s.version } }));
 
@@ -1694,6 +1692,8 @@ function wireRun(entry) {
         } catch (err) { console.error(`[worca-ui] chain nudge failed: ${err && err.message ? err.message : err}`); }
       }
       if (name === 'done' && entry.pipelineId && entry.status !== 'paused') {
+        // The stored PR answers predate this end: the next read asks (pr-status-read.mjs).
+        try { for (const t of prTargetsOfRun(entry.pipelineId)) void onRunEnded(t); } catch (err) { console.error(`[worca-ui] PR status after run end: ${err?.message || err}`); }
         // Terminal (done/stopped/error) — a pending scheduled resume no longer applies.
         // (A 'paused' done is exactly the state a resume ticket targets; never sweep then.)
         cancelScheduledResumes(entry.pipelineId, {
@@ -2969,7 +2969,7 @@ const startRunHandler = async (req, res) => {
     // plan at run start; here we only normalize + reject an unknown id up front
     // so the client gets a clean 400 instead of a mid-run error event.
     // Shape it first (spec D9/D12): `shape` and the shape workflows.
-    const shapeReq = resolveShapeStart({ shape: body.shape, workflowId: body.workflowId }, { internal: !!internal, person: presetOwner });
+    const shapeReq = resolveShapeStart({ shape: body.shape, workflowId: body.workflowId }, { internal: !!internal, person: presetOwner, askLink });
     if (!shapeReq.ok) return badRequest(res, shapeReq.error);
     const { shape: askedShape } = shapeReq;
     // L7: a sliced Shape-it-first run chains tickets per slice, and a run without a project cannot be scheduled. So with
@@ -3010,7 +3010,7 @@ const startRunHandler = async (req, res) => {
     const scopeReason = validateMemoryScope({ workflowId, memoryScope, isWorkspace: !!hasWorkspace });
     if (scopeReason) return badRequest(res, scopeReason);
     if (noProject && memoryScope === 'project') return badRequest(res, NO_PROJECT_ERRORS.memory);   // U13 + CONTRACT §3: global memory only
-    // #943: a run without memory — no notes load, none are proposed. A defragment run IS memory: never with it.
+    // #943: a run without memory — no notes load, none are written. A defragment run IS memory: never with it.
     if (body.noMemory != null && typeof body.noMemory !== 'boolean') return badRequest(res, 'noMemory must be true or false');
     const noMemory = body.noMemory === true;
     if (noMemory && memoryScope) return badRequest(res, 'noMemory cannot be set on a Memory defragment run');
@@ -4187,10 +4187,10 @@ async function fireTicket(ticket) {
   const combine = await sliceCombineGate(ticket, own, combineGateDeps); if (combine) return combine;   // small runs: a clash holds it
   // Every occurrence of a series needs its own feature branch: the local date, plus the time
   // when the series runs several times a day — except a run on its source branch, which has
-  // none of its own (the server ignores featureBranch for it).
+  // none of its own (the server ignores featureBranch for it). A Run now extra stamps to the second (#1486).
   if (ticket.scheduleId && body.sameAsSource !== true && typeof body.featureBranch === 'string' && body.featureBranch.trim()) {
     const s = getSchedule(ticket.scheduleId);
-    const stamp = s && s.rule && s.tz ? occurrenceStamp(Date.parse(ticket.runAt), s.rule) : ticket.runAt.slice(0, 10).replace(/-/g, '');
+    const stamp = occurrenceStamp(Date.parse(ticket.runAt), s && s.rule && s.tz ? s.rule : { tz: 'UTC' }, { extra: !!ticket.extraRun });
     body.featureBranch = `${body.featureBranch.trim()}-${stamp}`;
   }
   // A "Run now" click names its clicker for this one firing (scheduleVerb records it).
@@ -4214,10 +4214,13 @@ async function fireTicket(ticket) {
 
 /** The host's in-memory view of a run: by run id, or by the pipeline id it became. liveRunEntry is the
  *  house lookup: it skips scans / agentgens / benches and, on a resumed lineage (D23), prefers the entry
- *  still driving the pipeline over a settled same-pipeline entry that sits earlier in Map order. */
+ *  still driving the pipeline over a settled same-pipeline entry that sits earlier in Map order. A run stays live
+ *  until it settles (isFinishingRun): its done frame comes before the teardown that commits its work to its branch,
+ *  and a chained run started on that frame branched off without that commit. */
 function liveProbe({ id, pipelineId }) {
   const e = liveRunEntry(id) || (pipelineId ? liveRunEntry(pipelineId) : null);
-  return !!e && !SETTLED_RUN.has(String(e.status || ''));
+  const pid = e?.pipelineId || pipelineId;
+  return (!!e && !SETTLED_RUN.has(String(e.status || ''))) || (!!pid && isFinishingRun(pid));
 }
 
 // Run on the source branch: the merge back happens in teardown, AFTER `done` — the history row a client
@@ -4239,9 +4242,9 @@ function afterRunSettled(orch) {
     }
     // PR when the run finishes, after the Ship card exists (a ship flips it); never throws.
     card = Promise.resolve(card).then(() => prAutoFinisher()?.afterSettled(st)).catch((err) => console.error(`[worca-ui] PR when done failed: ${err?.message || err}`));
-    if (!ranMergeBack(st)) return card;
-    emitChanged('pipelines-changed', 'updated');
-    setTimeout(() => { void schedulerTick(); }, 0);
+    if (ranMergeBack(st)) emitChanged('pipelines-changed', 'updated');
+    // A run chained after this one may start only now (liveProbe: live until settled), not at the next 30 s tick.
+    if (ranMergeBack(st) || (st?.id && dependentsOfRun({ pipelineId: st.id }).length)) setTimeout(() => { void schedulerTick(); }, 0);
   } catch { /* a refresh hint only */ }
   return card;
 }
@@ -4425,7 +4428,7 @@ const BRANCH_SETTLED = new Set(['done', 'stopped', 'error', 'interrupted']);
 //   verb 'patch'     a ticket: { scheduledFor?, ifMissed?, graceMin? }
 //                    a series: { title?, rule?, overlap?, maxFailures?, ifMissed?, graceMin? }
 //   verb 'delete'    cancel a one-off ticket, or delete a series
-//   verb 'run-now'   start a ticket now, or one extra occurrence of a series
+//   verb 'run-now'   start a ticket now, or one extra run of a series (not an occurrence)
 //   verb 'pause' | 'resume' | 'skip-next'   a series only
 async function scheduleVerb(verb, id, body = {}, { by = null } = {}) {
   const found = findScheduleItem(id);
@@ -4983,10 +4986,9 @@ async function stopPausedPipelineOnce(pipelineId, by = 'local') {
           prev = { orch: entry.orch, lastAction: entry.lastAction };   // restored unless the stop lands
           entry.orch = orch;
           entry.lastAction = { kind: 'stop', by: by || 'local', at: new Date().toISOString() };
-          // The pause latched both (its done frame): re-arm them so wireRun records the stop on
-          // a scheduled run's ticket feed and opens a waiting run chain at once.
+          // The pause latched it (its done frame): re-arm it so wireRun records the stop on a scheduled run's
+          // ticket feed. A waiting run chain opens below, once the stop has committed the work.
           entry._outcomeRecorded = false;
-          entry._chainNudged = false;
           wireRun(entry);                     // tab frames + chat notifier, on the same runId
         } else if (!isTestPipeline(pipelineId)) {   // D21: no chat notifier for a test try
           try { chatNotifier.attach(orch, { runId: pipelineId }); }
@@ -5008,12 +5010,10 @@ async function stopPausedPipelineOnce(pipelineId, by = 'local') {
   }
   cancelScheduledResumes(pipelineId, { by, reason: `the run was stopped${byActor(by || 'local')}` });
   emitChanged('pipelines-changed', 'stopped');
-  // Run chains without a wired entry: a run waiting on this one decides now, not at the next
-  // 30 s tick (a wired entry's done frame nudges them through wireRun).
-  if (!entry) {
-    try { if (dependentsOfRun({ pipelineId }).length) setTimeout(() => { void schedulerTick(); }, 0); }
-    catch (err) { console.error(`[worca-ui] chain nudge failed: ${err && err.message ? err.message : err}`); }
-  }
+  // Run chains: a run waiting on this one decides now, not at the next 30 s tick. Not on the stop's done frame: the
+  // teardown commits the work after it, and liveProbe holds the chain while the stop is in flight.
+  try { if (dependentsOfRun({ pipelineId }).length) setTimeout(() => { void schedulerTick(); }, 0); }
+  catch (err) { console.error(`[worca-ui] chain nudge failed: ${err && err.message ? err.message : err}`); }
   return { ...out, runId: entry ? entry.id : null };
 }
 
@@ -5089,18 +5089,13 @@ function shipCtxOf(view, { base: forced = null, head = null } = {}) {
 }
 /** Stacked: a gh slice PR's "Part of …" preamble gets the other slices' current PR links (best effort; Azure and Bitbucket keep
  *  their body). Any other body is left alone. */
-async function refreshSliceBody(prUrl, pid, repoDir) {
+async function refreshSliceBody(prUrl, pid, repoDir, followUps) {
   if (REST_PR_FORGES.has(forgeOfPrUrl(prUrl))) return null;
   const cur = await readPrBody({ projectDir: repoDir, prUrl });
   if (!cur.ok || !cur.body.startsWith('Part of ')) return null;
-  // The preamble: the "Part of" line, a blank line, the "- Slice" list; it ends at the first blank line after the list.
-  const lines = cur.body.split('\n');
-  let end = 1; while (isSlicePreambleLine(lines[end])) end += 1;   // the agreed ids, the Care and Not met / Dropped lines (D1)
-  while (end < lines.length && lines[end] === '') end += 1;
-  while (end < lines.length && lines[end].startsWith('- Slice ')) end += 1;
-  const fresh = slicePrPreamble(pid);
-  if (!fresh) return null;
-  return editPrBody({ projectDir: repoDir, prUrl, body: [fresh, ...lines.slice(end)].join('\n') });
+  // The preamble ("Part of", its lines, the "- Slice" list) is swapped for the fresh one; the tail stays (refreshedSliceBody).
+  const body = refreshedSliceBody(cur.body, slicePrPreamble(pid), followUps);
+  return body === null ? null : editPrBody({ projectDir: repoDir, prUrl, body });
 }
 /** Ship's `finishing` probe: a run still finishing, or one with a round that started and may have no row yet. */
 const shipBusy = (pid) => isFinishingRun(pid) || [...runs.values()].some((e) => !e.settled && e.orch?.branchOpts?.roundOf?.pipelineId === pid);
@@ -5170,8 +5165,8 @@ async function shipFeatureNow(id, mode, { actor = null, release = null, watch = 
       adoptOnePr: async ({ url, body }) => {
         const r = draft ? { ok: true } : await markPrReady({ prUrl: url });   // a draft ship leaves the PR it found a draft
         if (!r.ok) return r;
-        if (!REST_PR_FORGES.has(forgeOfPrUrl(url))) await editPrBody({ projectDir: ctx.target.repoDir, prUrl: url, body }).catch(() => null);
-        return { ok: true };
+        const w = REST_PR_FORGES.has(forgeOfPrUrl(url)) ? null : await editPrBody({ projectDir: ctx.target.repoDir, prUrl: url, body }).catch(() => null);
+        return { ok: true, bodyWritten: w?.ok === true };
       },
       markReady: async (prUrl) => {
         const r = await markPrReady({ prUrl });
@@ -5184,7 +5179,7 @@ async function shipFeatureNow(id, mode, { actor = null, release = null, watch = 
         if (r.ok) { const pr = readPrState(pid); if (pr && pr.url === prUrl) persistPrState(pid, { ...pr, state: 'CLOSED' }); }
         return r;
       },
-      refreshBody: (prUrl, pid) => refreshSliceBody(prUrl, pid, ctx.target.repoDir),
+      refreshBody: (prUrl, pid, followUps) => refreshSliceBody(prUrl, pid, ctx.target.repoDir, followUps),
     });
     if (raced) return raced;
     const late = stopped(out.error); if (late || !out.ok) return late || { status: out.status, body: { error: out.error } };
@@ -6408,6 +6403,7 @@ const prWatcherDeps = {
   log: (m) => console.warn(`[worca-ui] ${m}`),
 };
 const prWatcher = createPrWatcher(prWatcherDeps);
+onPrRecorded((pipelineId, memberKey) => broadcast({ type: 'run-pr-changed', pipelineId, memberKey }));   // a chat's Overview refetches
 /** Nudge the loop after a toggle; a no-op unless it started (listen) and WORCA_PR_WATCH is on. */
 const kickPrWatch = () => { void prWatcher.runner.kick(); };
 
@@ -6558,9 +6554,10 @@ const automationHost = {
 async function automationClassify(ev) {
   if (mockEnabled({})) return mockTriage(ev);
   if (budgetStatus().blocked) return null;
-  const pick = await namingPick();
-  const out = await auxTextCall({ systemPrompt: TRIAGE_SYSTEM, prompt: triagePrompt(ev), model: pick?.model || resolveTitleModel({}).model || undefined },
-    { effortOverride: pick?.effort || undefined, onCost: (c) => { try { recordUtilityCost('triage', c); } catch { /* the ledger never fails triage */ } } });
+  const pick = resolveNamingModel(await modelForJob('automationTriage'), await listModels(''), modelCostConfig);
+  if (!namingRuns(pick)) return null;   // a refusal (nothing set, Claude Code signed out): the engine proposes a root-cause plan
+  const out = await auxTextCall({ systemPrompt: TRIAGE_SYSTEM, prompt: triagePrompt(ev), model: pick.model || undefined },
+    { effortOverride: pick.effort || undefined, onCost: (c) => { try { recordUtilityCost('triage', c); } catch { /* the ledger never fails triage */ } } });
   return parseTriage(out);
 }
 // Azure DevOps (automation-azure.mjs): the same contract in GitHub's shapes; a PR head is its source branch.
@@ -7812,6 +7809,7 @@ async function startAutoRescan(ws, { workflowId = WORKSPACE_SCAN_WORKFLOW_ID, se
     if (models && models.needsModel && seedPick && !ws.scanModels) await setWorkspaceScanPick(ws.id, models = await scanModelsFor({}, ws.projectPaths, null)); }
   catch (err) { return { skipped: err && err.message ? err.message : String(err) }; }
   if (models && models.needsModel) return { needsModel: true };   // legacy, or its model left the catalog: the page asks
+  if (models && models.refusal) return { skipped: models.refusal.message };
   if (!(models && modelHasBaseUrlRouting(models.scanModel))) {
     const { state } = await probeClaudeAuth({ bin: configuredClaudeBin(), mock: isTruthy(process.env.WORCA_MOCK ?? process.env.ORCH_MOCK) });
     if (state === 'signed-out') return { skipped: CLAUDE_SIGNED_OUT_MESSAGE };
@@ -7953,10 +7951,10 @@ async function refuseSignedOutClaude(res, message = CLAUDE_SIGNED_OUT_MESSAGE) {
  *  resolveScanModels' defaultScanModelsOrThrow. A pick whose scan model left the catalog (or no
  *  longer offers its effort) is UNUSABLE: it would fail at the endpoint, so the rescan must ask the
  *  user instead of silently degrading to Settings/default (the pick was deliberately chosen once). */
-function workspacePickUsable(pick, models) {
+function workspacePickUsable(pick, models, allowNullScan = false) {
   if (!pick || typeof pick !== 'object') return false;
   if (!Array.isArray(models) || !models.length) return true;
-  try { assertWorkspaceScanInput(pick, models); return true; } catch { return false; }
+  try { assertWorkspaceScanInput(pick, models, { allowNullScan }); return true; } catch { return false; }
 }
 
 /** The scan's models (D18, D19): the request's pick, else the workspace's stored pick (source
@@ -7969,13 +7967,16 @@ function workspacePickUsable(pick, models) {
  *  still force a pick). */
 async function scanModelsFor(body, projectPaths, workspace = null) {
   const models = await listModels(primaryMemberOf(projectPaths));
-  if (workspace && !(body && body.models) && !workspacePickUsable(workspace.scanModels, models) && !workspacePickUsable(withScanRole(null, WORKSPACE_SCAN_DEFAULT_MODELS), models)) {
-    return { needsModel: true, models };
-  }
+  const saved = workspaceScanModels();   // the scan job (`workspaceScan`): Settings › Runs › Workspaces, the Everyday role, Worca's default
+  const pick = await modelForJob('workspaceScan', { engine: 'claude', scope: { workspace: true }, own: saved ? { model: saved.scanModel } : null });
+  if (pick.refusal && !(body && body.models) && !workspacePickUsable(workspace?.scanModels, models)) return { refusal: pick.refusal, models };
+  // Only a STORED role stands in for a pick-less workspace's scan pick (Settings or a Worca default never do: the page asks).
+  const rolePick = resolveJobModel('workspaceScan', { scope: { workspace: true }, own: null });
+  const roleScan = rolePick.source === 'role' || rolePick.source === 'cli-decides' ? jobScanModels(null, WORKSPACE_SCAN_DEFAULT_MODELS, rolePick) : null;
+  if (workspace && !(body && body.models) && !workspacePickUsable(workspace.scanModels, models) && !workspacePickUsable(roleScan, models, true)) return { needsModel: true, models };
   return resolveScanModels({
     explicit: body && body.models,
-    // Model roles (D3): with no stored pick, the Everyday tasks role is the scan model.
-    stored: withScanRole(workspaceScanModels(), WORKSPACE_SCAN_DEFAULT_MODELS), storedSource: workspaceScanModels() ? 'settings' : 'role',
+    stored: jobScanModels(saved, WORKSPACE_SCAN_DEFAULT_MODELS, pick), storedSource: saved ? 'settings' : pick.source === 'worca-default' ? 'default' : 'role',
     workspacePick: workspace && workspace.scanModels ? workspace.scanModels : null,
     models,
   });
@@ -8604,7 +8605,7 @@ async function applySettingsPatch(body, { person = null } = {}) {
     if (hasBudgetKey) emitChanged('budget-changed');
     // Other open tabs repaint their Settings cards (a stale tab could otherwise
     // "save" its old checkbox state over this one with no feedback to either).
-    if (hasSmartNaming || hasNamingModelKey) cachedPick = undefined;
+    if (hasSmartNaming || hasNamingModelKey || hasModelRolesKey) cachedPicks.clear();   // the pick follows the Quick role too
     if (hasAskKey || hasAskWeb || hasChatLinksKey || hasSmartNaming || hasDebugSpawnKey || hasTitleModelKey || hasHideBuiltinKey || hasHideEnginesKey || hasThemeKey || hasScreensaverKey || hasUiLevelKey || hasAutoKey || hasPrDescKey || hasAutoPrDescKey || hasHumanRateKey || hasMemoryDefragKey || hasAgentGenKey || hasNamingModelKey || hasCommandSummaryModelKey || secondOpinionModels || hasWorkspaceScanKey || has('schedule') || has('sync') || has('tagDimensions') || has('enforceTags') || has('chat') || hasAskEngineKey || hasAskModelsKey || hasRequirementsInterviewKey || hasNetworkWaitKey || hasRunLimitsKey || hasActionsKey || hasNightKey || hasRunEngineKey || hasStepModelsKey || hasDesignModelsKey || hasModelRolesKey || hasUtilityModelsKey || hasUpdateCheckKey || hasKeepAwakeKey) emitChanged('settings-changed');
     // Editor / Terminal: saved as typed; a program Worca cannot find comes back as a warning on its field.
     const actionsWarnings = hasActionsKey ? Object.fromEntries(['editor', 'terminal']
@@ -9464,7 +9465,7 @@ function askSignedIn(req) {
 /** The voice-merge pre-check startAskTurn runs (tests swap it to reach the write's own in-tx refusal). */
 let askSupersedePrecheck = askSupersedeRefusal;
 
-async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, files = [], synthetic = null, signedIn = null, reader = null, mcpOff = undefined, agentMode = undefined, handsFree = false, client = null, onUserRow = null, chatContext = null, scopeNote = null, supersedes = null, sendId = null }, { features = [] } = {}) {
+async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, files = [], synthetic = null, signedIn = null, reader = null, mcpOff = undefined, agentMode = undefined, handsFree = false, client = null, onUserRow = null, chatContext = null, scopeNote = null, supersedes = null, sendId = null, storySwitch = false }, { features = [] } = {}) {
   // §6.2.2 ATOMIC re-check + slot reservation. Today every await between the
   // top 409/429 pair and here resolves in microtasks (validateModelEffort ->
   // composeCatalog; askBuildCatalog -> three synchronous better-sqlite3
@@ -9520,10 +9521,10 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
     const deterministicTitle = titleWasAuto && !synthetic ? ((dChat && getDesign(dChat)?.title) || askSanitizeTitle(stripIntentLead(text).slice(0, 80)) || 'New chat') : thread.title;   // a design chat falls back to its design's title
     // P3: a synthetic row keeps the EVENT as its text (buildRestoredPrompt replays it truthfully) and carries the
     // human notice as a block the panel renders instead of a bubble.
-    // Ask worca beside the page: the page a message was sent from ("on Run · Diff") leads its blocks; none for a Chat-page
-    // message or an event turn. whereOf is pure, so the row is still written before the first await.
+    // Ask worca beside the page: the page a message was sent from ("on Run · Diff") leads its blocks, then the Refiner switch's
+    // stamp when it was on at Send; neither for an event turn. whereOf is pure, so the row is still written before the first await.
     const where = synthetic ? null : whereOf(ctx);
-    const whereBlocks = where ? [{ kind: 'where', label: where.label, icon: where.icon }] : [];
+    const whereBlocks = [...(where ? [{ kind: 'where', label: where.label, icon: where.icon }] : []), ...storySwitchBlocks(storySwitch, synthetic)];
     ({ message: userMsg, superseded } = askAppendSupersedingMessage(id, synthetic   // supersedes null = a plain append
       ? { role: 'user', text, blocks: [{ kind: 'notice', synthetic: true, ...(synthetic.quiet ? { quiet: true } : {}), text: synthetic.notice }] }
       : { role: 'user', text, ...(whereBlocks.length ? { blocks: whereBlocks } : {}) }, supersedes, { now: supersedeAt }));
@@ -9604,8 +9605,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
     // can attach (ask/mcp.mjs mcpForEngine): a locked-down chat's lockdown allows them by name beside worca's own server.
     const engine = ASK_ENGINES.includes(modelEngine) ? modelEngine : 'claude';
     const lockedDown = engine !== 'claude';
-    // Design P8 (L8.13): every turn of a chat with designs claims them for the turn's person's agent (a turn with none:
-    // each design's maker's). A refused claim throws its own safe text, which the catch below answers.
+    // Design P8 (L8.13): every turn claims each design of the chat for the turn's person's agent (else its maker's); a refused claim throws.
     for (const did of dChat ? designIdsForThread(id) : []) designBuilds.claim(did, { owner: currentOwner() ?? getDesign(did)?.createdBy ?? null });   // every design of the chat: a tool may target any
     // Design P8 (L8.10): a locked-down chat with a design reads its design with worca's file tools: work/ first, then its project.
     const did = lockedDown ? dChat : null;
@@ -9775,7 +9775,7 @@ function askSwitchTranscript(id, { from, to, budget }) {
 // the Models page's Command summaries helper job — the redacted command alone, cached per process.
 // ---------------------------------------------------------------------------
 const commandSummariser = createCommandSummariser({
-  pickModel: async () => resolveNamingModel(withRole(storedCommandSummaryModel(), 'claude', 'commandSummaryModel', { floor: false }), await listModels(''), modelCostConfig),
+  pickModel: async () => resolveNamingModel(await modelForJob('commandSummary'), await listModels(''), modelCostConfig),   // a refusal: no model, no summary
   onCost: (c) => { try { recordUtilityCost('commandSummary', c); } catch { /* a ledger write never fails a summary */ } },
 });
 /** Read before the call and after the answer: the Labs flag, the person's Settings › Chat switch, no mock, the cost limit not reached. */
@@ -9789,22 +9789,23 @@ const commandSummariesOpen = () => commandSummariesWanted({ flag: flagEnabled('c
 // ---------------------------------------------------------------------------
 const namingOn = requireFlag('smartRunNaming');
 const namingBucket = new TokenBucket(30);
-let cachedPick;
-let cachedPickAt = 0;
+const cachedPicks = new Map();   // scope (JSON) → { pick, at }: the Run naming job reads the project's team roles
 const NAMING_PICK_TTL_MS = 60_000;
 const warnedStaleNaming = new Set();
-async function namingCatalog() {
+async function namingCatalog(scope = null) {
   const rows = await listModels('');
-  const picked = resolveNamingModel(withRole(storedNamingModel(), 'claude', 'namingModel', { floor: false }), rows, modelCostConfig);
+  const picked = resolveNamingModel(await modelForJob('naming', { scope }), rows, modelCostConfig);
   if (picked.stale && !warnedStaleNaming.has(picked.stale)) {
     warnedStaleNaming.add(picked.stale);
-    console.warn(`[worca] namingModel ${JSON.stringify(picked.stale)} is no longer in the catalog — run naming uses the cheapest ready Claude model`);
+    console.warn(`[worca] namingModel ${JSON.stringify(picked.stale)} is no longer in the catalog — run naming uses ${picked.model || 'no model (its fallback name)'} until the setting is fixed`);
   }
   return { rows, picked };
 }
-async function namingPick() {
-  if (cachedPick === undefined || Date.now() - cachedPickAt > NAMING_PICK_TTL_MS) { cachedPick = (await namingCatalog()).picked; cachedPickAt = Date.now(); }
-  return cachedPick;
+async function namingPick(scope = null) {
+  const k = JSON.stringify(scope); const hit = cachedPicks.get(k);
+  if (hit && Date.now() - hit.at <= NAMING_PICK_TTL_MS) return hit.pick;
+  const pick = (await namingCatalog(scope)).picked; if (!pick?.refusal) cachedPicks.set(k, { pick, at: Date.now() });   // a refusal is never kept
+  return pick;
 }
 
 // ---------------------------------------------------------------------------
@@ -9946,9 +9947,8 @@ async function startMetricsEventTurn(threadId, block) {
   return failedEventTurn(threadId, { error: r.error, status: r.status, ...(r.budget ? { budget: r.budget } : {}) });
 }
 
-/** P4 (CONTRACT §4): switch the chat (when `scope` is given) and start the event turn that continues the user's
- *  message — or queue both while a reply runs (PD5/PD26), so the scope never changes under a running turn. The
- *  switch, `beforeStart` (run as the turn really starts) and the reservation have no I/O between them. U7 too. */
+/** P4 (CONTRACT §4): switch the chat (when `scope` is given) and start the event turn that continues the user's message —
+ *  or queue both while a reply runs (PD5/PD26). The switch, `beforeStart` (run as the turn starts) and the reservation have no I/O between them. */
 async function startScopeEventTurn(threadId, { scope = null, text, notice, onDeferredStart = null, beforeStart = null }) {
   const thread = askGetThread(threadId);
   if (!thread) return null;
@@ -10021,10 +10021,10 @@ function agentErrorStatus(code) {
  * @returns {string} genId
  */
 async function startAgentGen(input) {
-  // Claude Code's Agent generation helper job (Models › Jobs › Helper jobs), read per Generate. Unset, or a model the
-  // catalog no longer carries: no --model, the CLI's default (as before the setting existed).
-  const pick = resolveAgentGenModel(withRole(storedAgentGenModel(), 'claude', 'agentGenModel'), await listModels(''));
-  if (pick.stale) console.warn(`[worca] agentGenModel ${JSON.stringify(pick.stale)} is no longer in the catalog — agent generation uses the CLI default`);
+  // Agent generation (Models › Jobs): the stored model, else (unset or stale) the Everyday role, else Worca's default; none: 409.
+  const job = await requireJobModel('agentGen');   // a refusal throws JobModelRefusal: the route answers 409
+  const pick = resolveAgentGenModel({ model: job.model, effort: job.effort ?? null }, await listModels(''));
+  const stale = job.stale || pick.stale; if (stale) console.warn(`[worca] agentGenModel ${JSON.stringify(stale)} is no longer in the catalog — agent generation uses ${pick.model || 'the CLI default'}`);
   const orch = createAgentGen({
     ...input,
     claude: {

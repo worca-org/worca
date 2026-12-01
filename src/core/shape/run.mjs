@@ -10,8 +10,10 @@ import { normalizePerspectives, DEFAULT_PERSPECTIVES } from '../../shared/shape/
 import { normalizeOutline, normalizeEdits, applyOutlineEdits, sliceRequirementIds } from '../../shared/shape/slices.mjs';
 import { normalizePicks } from '../../shared/review/findings.mjs';
 import { validateDecisionPicks } from '../../shared/review/decisions.mjs';
-import { splitRulesOptions, shaperSmallRunsOn } from './small-runs.mjs';
-import { answererProfileFor } from '../settings.mjs';
+import { splitRulesOptions, shaperSmallRunsOn, smallRunsOfFeature } from './small-runs.mjs';
+import { answererProfileFor, guidePrefsFor } from '../settings.mjs';
+import { listMessages, getThread } from '../ask/store.mjs';
+import { storySourceOf, STORY_SWITCH_BLOCK } from '../../shared/shape/story.mjs';
 import { splitApprovable, splitRefusedMessage } from './split-step.mjs';
 
 export const PLAN_ASK_KIND = 'plan';
@@ -122,14 +124,17 @@ export function resolveShapeRequest({ shape, workflowId }, { internal = false, p
   if (SHAPE_REQ_WORKFLOW_IDS.includes(named)) {
     if (proposal) return { ok: false, error: `a card proposes the Shaper workflow (${SHAPE_WORKFLOW_ID}); the requirements stage is chosen at start` };
     if (resolved.slice && !resolved.requirementsFirst) return { ok: false, error: `a slice ticket runs the Shaper workflow (${SHAPE_WORKFLOW_ID})` };
-    if (!shapeRequirementsEligible(resolved)) return { ok: false, error: 'the requirements stage needs a medium or large task' };
+    // A start (never a slice, refused above) marks its feature when the flag is on, so the flag alone is the gate here.
+    if (!shapeRequirementsEligible(resolved)) return { ok: false, error: `the ${shaperSmallRunsOn() ? 'story criteria' : 'requirements'} stage needs a medium or large task` };
   }
   // A slice of a feature with agreed requirements runs the slice variant, chosen when its ticket fires.
   const sliceIds = resolved.slice ? sliceRequirementIds(resolved.slice) : [];
   // Small runs: a re-plan that carries agreed requirements is planned on it too (its brief is the requirements input).
   const replanReq = SHAPE_SLICE_REQ_WORKFLOW_IDS.includes(named) && !!resolved.replaces && !resolved.slice;
   if (SHAPE_SLICE_REQ_WORKFLOW_IDS.includes(named) && !sliceIds.length && !replanReq) {
-    return { ok: false, error: `${named} runs only as a slice of a feature with agreed requirements` };
+    // A slice's feature is marked or not; a start without a slice is marked when the flag is on.
+    const marked = resolved.slice?.feature ? smallRunsOfFeature(resolved.slice.feature) : true;
+    return { ok: false, error: `${named} runs only as a slice of a feature with agreed ${marked && shaperSmallRunsOn() ? 'criteria' : 'requirements'}` };
   }
   const req = !proposal && shapeRequirementsEligible(resolved);
   // s3 (D13): a requirements-first Changes run updates the requirements before it plans, a slice included.
@@ -147,12 +152,44 @@ export function resolveShapeRequest({ shape, workflowId }, { internal = false, p
  * started without a lead (the API, the CLI, a re-plan) leads as `person`'s saved lead, else Product; nothing is asked.
  * Only a run with a Requirements step takes it; a small run or a slice ticket keeps its shape as fired. `deps` are test seams.
  */
-export function resolveShapeStart({ shape, workflowId }, { internal = false, person = null, deps = {} } = {}) {
+export function resolveShapeStart({ shape, workflowId }, { internal = false, person = null, askLink = null, deps = {} } = {}) {
   const smallRuns = (deps.smallRunsOn || shaperSmallRunsOn)();
   const req = resolveShapeRequest({ shape, workflowId }, { internal, smallRuns });
-  if (!req.ok || !smallRuns || !req.shape || req.shape.lead !== undefined || req.shape.slice || !shapeRequirementsEligible(req.shape)) return req;
+  if (!req.ok || !smallRuns || !req.shape || req.shape.lead !== undefined || req.shape.slice || !shapeRequirementsEligible(req.shape)) {
+    return withRefine(req, { smallRuns, internal, person, askLink, deps });
+  }
   const lead = (deps.profileFor || answererProfileFor)(person, { smallRuns }).lead || 'product';
-  return resolveShapeRequest({ shape: { ...(shape || {}), lead }, workflowId }, { internal, smallRuns });
+  return withRefine(resolveShapeRequest({ shape: { ...(shape || {}), lead }, workflowId }, { internal, smallRuns }),
+    { smallRuns, internal, person, askLink, deps });
+}
+
+/** Refiner reads after Send (C1): `shape.refine = { text, role }`, the chat card's sent message, set only here and only
+ *  for a non-internal chat-card start of a planning shape with the person's Refiner switch on, from a thread the starter
+ *  owns (an ownerless or 'local' thread, or one `person` created): a start linked to another person's card reads nothing. */
+function withRefine(req, { smallRuns, internal, person, askLink, deps }) {
+  const s = req.ok ? req.shape : null;
+  if (!s || !smallRuns || internal || !askLink?.threadId || !askLink?.cardId || s.slice || s.replaces || s.verify) return req;
+  if (!(deps.guideOn || ((p) => guidePrefsFor(p).on))(person)) return req;
+  let owner;
+  try { owner = (deps.threadOf || getThread)(askLink.threadId)?.createdBy || null; } catch { return req; }
+  if (owner && owner !== 'local' && owner !== person) return req;
+  const source = storySourceOf((deps.messagesOf || listMessages)(askLink.threadId), askLink.cardId, { sentOn: true });
+  // `reader` is the person checked here, the key a Skip or a switch-off of this read is matched against.
+  return source ? { ...req, shape: { ...s, refine: { ...source, reader: person ?? null } } } : req;
+}
+
+/** The Refiner switch as the server holds it when a chat message is sent: true only with `shaperSmallRuns` on and
+ *  `person`'s saved switch on. Never throws (an error counts as off). `deps` are test seams. */
+export function refineSwitchAtSend(person, deps = {}) {
+  try {
+    return (deps.smallRunsOn || shaperSmallRunsOn)() === true
+      && (deps.guideOn || ((p) => guidePrefsFor(p).on))(person) === true;
+  } catch { return false; }
+}
+
+/** The blocks a sent user row carries for the switch: the stamp when it was on at Send, none for off or an event turn. */
+export function storySwitchBlocks(on, synthetic) {
+  return on === true && !synthetic ? [STORY_SWITCH_BLOCK] : [];
 }
 
 /** The `plan` ask's validator (RunHarness.answer → 422 on {ok:false}). `conflicts` are the asked round's conflicts:
@@ -162,6 +199,8 @@ export function resolveShapeStart({ shape, workflowId }, { internal = false, per
 export function validatePlanAnswer(raw, { revisable = false, perspectives = null, conflicts = [], decisions = null, error = false, criteria = null, smallRuns = false } = {}) {
   const bad = (message) => ({ ok: false, errors: [{ path: 'decision', code: 'invalid', message }] });
   const d = raw && typeof raw === 'object' ? raw.decision : undefined;
+  // Slice 12 (H9): a marked ask (smallRuns) with the live flag counts criteria.
+  const w = smallRuns && shaperSmallRunsOn() ? { one: 'criterion', many: 'criteria' } : { one: 'requirement', many: 'requirements' };
   if (error && d === 'retry') return { ok: true, payload: { decision: 'retry' } };
   if (d !== 'approve' && d !== 'stop' && d !== 'revise') return bad('decision must be approve, revise or stop');
   if (error && d === 'approve') return bad('nothing to approve: try again or ask for changes');
@@ -169,9 +208,9 @@ export function validatePlanAnswer(raw, { revisable = false, perspectives = null
     const failing = (criteria.items || []).filter((i) => !i.pass);
     // Small runs B3 (D12): when every failing row is a missing example, say so.
     if (failing.length && failing.every((i) => i.code === 'no-example')) {
-      return bad(`${failing.length === 1 ? '1 requirement has' : `${failing.length} requirements have`} no example yet: ask for changes`);
+      return bad(`${failing.length === 1 ? `1 ${w.one} has` : `${failing.length} ${w.many} have`} no example yet: ask for changes`);
     }
-    return bad(`the requirements check has ${criteria.total - criteria.passed} to fix: ask for changes`);
+    return bad(`the ${w.many} check has ${criteria.total - criteria.passed} to fix: ask for changes`);
   }
   const picks = raw.conflicts === undefined ? null : normalizePicks(raw.conflicts, conflicts);
   if (picks && !picks.ok) return { ok: false, errors: [{ path: 'conflicts', code: 'invalid', message: picks.error }] };

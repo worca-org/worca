@@ -148,6 +148,9 @@ export function forgeOf(parsed) {
   return null;
 }
 
+/** Forges whose PRs worca opens over REST (pr/azure.mjs, pr/bitbucket.mjs): gh body edits and GitHub "Closes" lines skip them. */
+export const REST_PR_FORGES = new Set(['azure', 'bitbucket']);
+
 /** The forge of a persisted pr_url. */
 export function forgeOfPrUrl(url) {
   if (/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/i.test(String(url || ''))) return 'github';

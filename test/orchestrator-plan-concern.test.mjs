@@ -305,3 +305,32 @@ test('#990 s5 a concern stops a later slice even when Approve each slice\'s plan
   assert.deepEqual(h.plans.map((q) => q.id), ['plan-concern-n_impl-c1'], 'the plan itself was approved without an ask');
   assert.equal(index, 2);
 });
+
+// ── Shaper slice 12 (D7): the override line of a marked run says "criterion" while the flag is on ──────────────────
+test('slice 12: a marked run with the flag on writes "Concern about a criterion overridden"; flag off from the Requirements keeps today\'s line', async () => {
+  const hit = { 1: { severity: 'major', requirement: 'R-po-1' } };
+  process.env.WORCA_MOCK_ROLE_REVIEW = JSON.stringify({ product: hit, qa: hit });   // product always reviews a marked plan
+  const prev = process.env.WORCA_FLAGS;
+  const run = async (tag, flagOffAtRequirements) => {
+    process.env.WORCA_FLAGS = 'shaperSmallRuns';
+    const req = resolveShapeRequest({ shape: { size: 'large', lead: 'security' } }, { smallRuns: true });
+    const h = start({ projectDir: gitDir(tag), workflowId: req.workflowId, shape: req.shape });
+    h.orch._planCheck = async () => ({ ok: true, passed: 8, total: 8, items: [] });
+    h.orch.on('question', (q) => { if (q.kind === 'care') setImmediate(() => h.orch.answer(q.id, { care: { position: q.care.pick.position } })); });
+    if (flagOffAtRequirements) h.orch.on('exec', (e) => { if (e.nodeId === 'n_reqrefine' && e.status === 'start') delete process.env.WORCA_FLAGS; });
+    assert.equal((await h.done).status, 'done');
+    assert.equal(h.orch._shapeRec?.smallRuns, true, 'the fixture: a marked run');
+    assert.ok(h.plans.some((q) => q.concern?.kind === 'requirement'), 'the fixture: a plan ask carries a requirement concern');
+    return auditOf(h.orch);
+  };
+  try {
+    const on = await run('concern-s12-on', false);
+    assert.ok(on.includes('Concern about a criterion overridden: R-po-1 kept as agreed.'), on.join('\n'));
+    assert.equal(on.some((t) => t.startsWith('Requirement concern overridden')), false);
+    const off = await run('concern-s12-off', true);
+    assert.ok(off.includes('Requirement concern overridden: R-po-1 kept as agreed.'), off.join('\n'));
+  } finally {
+    delete process.env.WORCA_MOCK_ROLE_REVIEW;
+    if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev;
+  }
+});

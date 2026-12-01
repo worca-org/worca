@@ -199,12 +199,12 @@ The **Auto** workflow option is available for both targets — a project and a w
 | Plan approval: Open in New run | A |
 | Split approval (Plan in runs): one step card — head (title + Runs chip), the runs, the outline check, Ask for changes / Approve N runs / ⋯ (Fix all, Don't split, Stop) | all (rule 1) |
 | Split extras: per-run ⋯ (Merge with next, Remove), Undo edits, "Ask me before each run" | S |
-| Split with small runs: one fold row per run (Owns, Starts from, Checked by), the challenge fold, the open-objections question, the Care row, "Ask the role to confirm" on a refused split; no "Ask me before each run" | all (rule 1) |
+| Split with small runs: one fold row per run (Owns, Starts from, Checked by), the challenge fold, the open-objections question, the Effort row, "Ask the role to confirm" on a refused split; no "Ask me before each run" | all (rule 1) |
 | Small runs, the one card (flag `shaperSmallRuns`): the state line, the steps as one line each, the runs as one-line rows (mark, title, short state word), one primary button, ⋯ (Stop) | all (rule 1) |
 | Small runs, open stops on the one card: one line per open stop or failed run with what it holds up, its step card or Resume; the "N need you" count | all (rule 1) |
 | Small runs, run order: the link bars on pointing at a run row (Chat card, feature page); the run page facts Waits for and Needed by; Show order and its drawing on the feature page's Runs tab | S |
-| Small runs, Start step: the size, the Care dial (Lean, Balanced, Thorough) with Worca's pick and its reason, the estimate per position, "What it does" and "Gives up" for the picked position, Start requirements | all (rule 1) |
-| Small runs, Requirements step: the decisions as one question each, one expand / collapse row per role (mark, what the role did, its question), Ask for changes, Agree requirements | all (rule 1) |
+| Small runs, Start step: the size, the Effort dial (Lean, Balanced, Thorough) with Worca's pick and its reason, the estimate per position, "What it does" and "Gives up" for the picked position, Start shaping | all (rule 1) |
+| Small runs, Story criteria step: the decisions as one question each, one expand / collapse row per role (mark, what the role did, its question), Ask for changes, Agree criteria | all (rule 1) |
 | Run page Overview: Perspective checklists (Shaper): the latest review cycle as one summary line, unmet items open with their evidence, met items behind "Show N met items", earlier cycles behind "Earlier cycles" | S |
 | Run page: usage-limit notice (reset time, Resume at HH:MM, Cancel) | S |
 | Runs list / glance: "resets HH:MM" / "resumes HH:MM" | S |
@@ -234,7 +234,7 @@ The **Auto** workflow option is available for both targets — a project and a w
 | Running-action pill in the header, sidebar Running actions rows (one tile on the rail) | all — shown only while a service runs |
 | Log filters (source, level, node, cycle) | E |
 | Graph node totals, fan and execution strips, Away mode chips and bands, loop badges | E |
-| Agents tab, worktree row, Auto proposal tunables table | E |
+| Agents tab (a run started with the Shaper's small runs flag: S), worktree row, Auto proposal tunables table | E |
 
 ### History
 
@@ -455,6 +455,7 @@ missing (`data-needs-git`), at every level.
 | Tool panel beside the chat and run pages: the icon strip, Overview, Terminal, Browser, Files and Design tabs, Pick element | S — never level-gated; the chat's tab tools ride the `toolPanel` flag |
 | Chat tab: Links in answers (Open chat links in the panel) | S — behind the `toolPanel` flag |
 | Pinpoint (#669): select text in a chat answer, a Markdown artifact or the Diff tab for Copy · Explain · Alternatives · Disagree · Note / Comment · Quote / Send to chat; the composer's quote chip; an artifact's pending-changes tray (sent back to the run as one direction while it still takes directions); the diff's open-comments tray (Propose fix run) | all — follows the surface it is on |
+| Ask: the Chat page's moment track beside the conversation (one tick per message you sent, its card, the `[` and `]` keys) | S — never level-gated: it only moves through the chat |
 | Ask: the run card's Pause / Resume / Stop, its answer receipt, its result (verdict, changes, top changed files) and the composer's "→ run" direction chip | S — the run card's controls, as on the Running card |
 | Ask: the run card's question (clarify, form, cycle gate, recovery, Auto proposal) | all (rule 1) — its own controls keep the run page's levels (Auto proposal Revise A, tunables E) |
 | Ask: Chat home default pin "Shaper" (can be unpinned, see [Chat home](chat-home.md)) | S |

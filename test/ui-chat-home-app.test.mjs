@@ -455,3 +455,53 @@ test('bundle QA 2: a History row in Needs you through its PR is a tile that says
   }
   assert.equal([...doc.querySelectorAll('.chat-run-tile-pt')].filter((n) => n.textContent === 'Done').length, 0);
 });
+
+// The Chats column's runs under a chat read History rows by id (app.js histOf, an index rebuilt per history list):
+// a run this tab knows only from History nests under its chat, and a reload's new list replaces the old row.
+test('a History-only run nests under the chat that started it, and a History reload repaints it from the new list', async () => {
+  let history = [HROW({ id: 'pp000001', title: 'Trail in the top bar' }), HROW({ id: 'pp000002', title: 'Not this chat' })];
+  const thread = { id: 'ask_000000c1', title: 'Plan the API rewrite', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    model: null, effort: null, sessionId: null, context: null, totals: {}, startedRuns: 1, startedRunRefs: [{ runId: 'run-h1', pipelineId: 'pp000001' }] };
+  const base = arms({ threads: [thread] });
+  const ctx = await bootApp({ fetchHandler: (url, o) => (url === '/api/history' ? ok({ pipelines: history, ghAvailable: false, prHosts: {} })
+    : url.startsWith('/api/ask/threads?') ? ok({ threads: [thread], total: 1 }) : base(url, o)) });   // on Runs: History loaded
+  ctx.go('chat/new');
+  await ctx.settle(6);
+  const doc = ctx.window.document;
+  const toggle = doc.querySelector('.chat-history-toggle');
+  if (toggle && toggle.getAttribute('aria-pressed') !== 'true') toggle.click();
+  await ctx.settle(4);
+  const titles = () => [...doc.querySelectorAll('.runs-item[data-row-key="chat:ask_000000c1"] > .runs-members-chat .runs-row-title')].map((n) => n.textContent);
+  assert.deepEqual(titles(), ['Trail in the top bar']);
+  history = [HROW({ id: 'pp000001', title: 'Trail in the top bar, renamed' })];
+  await revisit(ctx);
+  if (toggle && toggle.getAttribute('aria-pressed') !== 'true') toggle.click();
+  await ctx.settle(4);
+  assert.deepEqual(titles(), ['Trail in the top bar, renamed'], 'the new history list, not the first one');
+});
+
+// The column marks the run the panel shows: app.js hands it the panel's run (openRunRef) and says when it changes.
+test('the run opened beside its chat is selected over the chat row, and closing the panel clears it', async () => {
+  const history = [HROW({ id: 'qq000001', title: 'Trail in the top bar' })];
+  const id = 'ask_000000c2';
+  const thread = { id, title: 'Plan the API rewrite', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    model: null, effort: null, sessionId: null, context: null, totals: {}, startedRuns: 1, startedRunRefs: [{ runId: 'run-q1', pipelineId: 'qq000001' }] };
+  const base = arms({ history, threads: [thread] });
+  const ctx = await bootApp({ fetchHandler: (url, o) => (url.startsWith('/api/ask/threads?') ? ok({ threads: [thread], total: 1 })
+    : url === `/api/ask/threads/${id}` ? ok({ thread, messages: [], attachments: [], runLinks: [], inFlight: null }) : base(url, o)) });
+  ctx.go(`chat/${id}`);
+  await ctx.settle(6);
+  const doc = ctx.window.document;
+  const toggle = doc.querySelector('.chat-history-toggle');
+  if (toggle && toggle.getAttribute('aria-pressed') !== 'true') toggle.click();
+  await ctx.settle(4);
+  const marked = () => [...doc.querySelectorAll('.runs-row.selected')].map((a) => `${a.dataset.rowKey.split(':')[0]} ${a.getAttribute('aria-current')}`);
+  assert.deepEqual(marked(), ['chat true']);
+  doc.querySelector('.runs-members-chat a.runs-row').click();
+  await ctx.settle(6);
+  assert.deepEqual(marked(), ['chat location', 'chatrun true']);
+  ctx.go(`chat/${id}`);   // the address steps back to the chat: the panel closes
+  await ctx.settle(6);
+  assert.deepEqual(marked(), ['chat true']);
+});
+

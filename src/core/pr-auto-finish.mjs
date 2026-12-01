@@ -7,6 +7,7 @@
 
 import { PR_OPEN_LABELS, prExemptText } from '../shared/pr-auto.mjs';
 import { LEGACY_PER_RUN_REASON } from '../shared/shape/ship-ledger.mjs';
+import { noteHoldText, fixRunHoldText, fixRunPending } from '../shared/shape/note-answers.mjs';
 import { readRunPrAuto, setRunPrOutcome, featurePrSetting, setFeaturePrOutcome, logToRun } from './pr-auto.mjs';
 import { featureOfPipeline, featureView, featureThread, featureRootSource, featureBase, acceptanceRefusal } from './shape/features.mjs';
 import { roundOrigin } from './shape/rounds.mjs';
@@ -248,7 +249,7 @@ export function createPrAutoFinisher(deps = {}) {
       return o;
     };
     const held = (left) => {
-      const text = `The feature's pull request waits for every agreed requirement to be marked (${left} left). It opens when the last one is marked, or ship it from the Ship card.`;
+      const text = `The feature's pull request waits for every agreed ${d.smallRunsOfFeature(featureId) && d.smallRunsOn() ? 'criterion' : 'requirement'} to be marked (${left} left). It opens when the last one is marked, or ship it from the Ship card.`;
       const o = outcome('held', false, { reason: 'requirements', left });
       d.setFeaturePrOutcome(featureId, o);
       say(logTo, 'info', text);
@@ -256,15 +257,24 @@ export function createPrAutoFinisher(deps = {}) {
       return o;
     };
     // Slice 9 (D11): the Verifier's notes wait for a person's acknowledgement; only a person gives it.
-    const heldFindings = (left) => {
-      const text = `The feature's pull request waits for you to acknowledge the Verifier's ${left === 1 ? 'note' : 'notes'}. It opens once you do, or ship it from the Ship card.`;
+    // Slice 15 (D8): with the flag on, the text names the waiting notes by their position among the view's notes.
+    const heldFindings = (notes) => {
+      const left = notes.length;
+      const items = view.ship.smallRuns?.findings?.items || [];
+      // Slice 16 (D7): a Fix now note whose run is still to add is named apart: the person already answered it.
+      const at = (id) => items.findIndex((n) => n.id === id) + 1;
+      const toAdd = (id) => fixRunPending(items.find((n) => n.id === id));
+      const named = d.smallRunsOn()
+        ? [noteHoldText(notes.filter((id) => !toAdd(id)).map(at)), fixRunHoldText(notes.filter(toAdd).map(at))].filter(Boolean).join(' ') || null
+        : null;
+      const text = named ?? `The feature's pull request waits for you to acknowledge the Verifier's ${left === 1 ? 'note' : 'notes'}. It opens once you do, or ship it from the Ship card.`;
       const o = outcome('held', false, { reason: 'findings', left });
       d.setFeaturePrOutcome(featureId, o);
       say(logTo, 'info', text);
       if (!wasHeld) noticeFeature(featureId, text, ctx);
       return o;
     };
-    const heldFor = (body) => (body?.code === 'FINDINGS_UNACKNOWLEDGED' ? heldFindings(body.notes?.length ?? 0) : held(body?.missing?.length ?? 0));
+    const heldFor = (body) => (body?.code === 'FINDINGS_UNACKNOWLEDGED' ? heldFindings(body.notes ?? []) : held(body?.missing?.length ?? 0));
     const keptRun = view.slices.find((s) => s.pipelineId && keptBranch(s.pipelineId === triggerPipelineId && triggerState ? triggerState : d.readState(s.pipelineId)));
     if (keptRun) {
       const text = `One pull request for "${view.title}" was not opened: run ${keptRun.index} kept uncommitted work, so the last branch does not hold every slice's work. Commit it, then ship the feature from the Ship card.`;

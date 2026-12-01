@@ -161,6 +161,17 @@ test('careChoiceText: careRecordLine is "Care: " plus it, as before', () => {
     "a person who kept Worca's pick reads as Worca's pick, never 'your choice · Worca recommended Balanced'");
 });
 
+test('careOutcome { effort: true }: only the line\'s first word changes; choice and outcome are the same', () => {
+  const figures = { requirementsMet: { met: 1, total: 9 }, gapsAtEnd: 1, changesAfterShip: 0 };
+  const care = { position: 'thorough', chosenBy: 'default', worcaPick: 'thorough' };
+  const was = careOutcome(care, figures, { met: 3, total: 4 });
+  const now = careOutcome(care, figures, { met: 3, total: 4 }, { effort: true });
+  assert.equal(now.line, "Effort: Thorough · Worca's pick · 3 of 4 built requirements met · 1 gap found at the end · 0 changes after ship so far");
+  assert.deepEqual([now.choice, now.outcome], [was.choice, was.outcome]);
+  assert.ok(was.line.startsWith('Care: '), 'with no option, today\'s line');
+  assert.equal(careOutcome(null, null, { met: 0, total: 0 }, { effort: true }).line, "Effort: Balanced · Worca's pick");
+});
+
 // ---- Slice 4 (R-po-1): why One is off, in the words the dialog and the server share ----
 const at = (n) => `https://github.com/me/repo/pull/${n}`;
 
@@ -280,7 +291,7 @@ test('s7 the judged block reason says you confirm; the unjudged one keeps naming
   const reason = (ids, roles) => shipLedger(CONF(ids, roles)).reason;
   assert.equal(reason(['R-ux-2']), 'Waiting for you to confirm R-ux-2');
   assert.equal(reason(['R-ux-2', 'R-ux-5']), 'Waiting for you to confirm R-ux-2 and 1 more');
-  assert.equal(reason(['R-ux-2', 'R-ux-5', 'R-sec-1'], ['design', 'design', 'security']), 'Waiting for you to confirm 3 requirements');
+  assert.equal(reason(['R-ux-2', 'R-ux-5', 'R-sec-1'], ['design', 'design', 'security']), 'Waiting for you to confirm 3 criteria');
   const { runs, ...unjudged } = CONF(['R-comp-1'], ['compliance']);
   assert.equal(shipLedger(unjudged).reason, 'Waiting for Compliance to confirm R-comp-1');
   assert.equal(shipLedger({ ...CONF(['R-ux-2']), acceptance: [{ id: 'R-ux-2', mark: 'dropped' }] }).reason, REASON_FIRST, 'needs-reason keeps its words');
@@ -378,4 +389,78 @@ test('s9 shipLedger reason order: unowned, then waiting for you, then the missin
   assert.deepEqual(state(noted(verify, { acceptance: [{ id: 'R-comp-4', mark: 'dropped' }] })), [true, REASON_FIRST, 1]);
   assert.deepEqual(state(noted(verify, { acceptance: [{ id: 'R-comp-4', mark: 'dropped', reason: 'later' }] })), [true, ONE_NOTE_REASON, 1],
     'once the reason is given, the note is what blocks');
+});
+
+// ── Slice 15 (R-arch-4): the ledger judges a note by its answer: Accept and Later settle it ─────────────────────
+const ANSWERED = (n, answer, ack = null) => ({ ...NOTE(n, ack), answer });
+
+test('s15 shipLedger: a note on Later is settled: nothing is open, Ship is not blocked, and the item carries its answer', () => {
+  for (const state of ['clean', 'accepted']) {
+    const l = noted(NOTED(state, [ANSWERED(1, 'later')]));
+    assert.deepEqual([l.blocked, l.reason, l.findings.open], [false, null, 0], state);
+    assert.deepEqual(l.findings.items, [ANSWERED(1, 'later')], state);
+  }
+});
+
+test('s15 shipLedger (D6): a Fix now note stays open and blocks Ship with the notes reason', () => {
+  const l = noted(NOTED('clean', [ANSWERED(1, 'fix')]));
+  assert.deepEqual([l.blocked, l.reason, l.findings.open], [true, ONE_NOTE_REASON, 1]);
+  assert.deepEqual(l.findings.items, [ANSWERED(1, 'fix')]);
+});
+
+test('s15 shipLedger: only the unsettled notes count as open', () => {
+  const l = noted(NOTED('clean', [ANSWERED(1, 'later'), ANSWERED(2, null)]));
+  assert.deepEqual([l.blocked, l.reason, l.findings.open], [true, ONE_NOTE_REASON, 1]);
+  const done = noted(NOTED('clean', [ANSWERED(1, 'accept', ACK), ANSWERED(2, 'later')]));
+  assert.deepEqual([done.blocked, done.findings.open], [false, 0]);
+});
+
+// ── Slice 16 (R-arch-5): a Fix now note is open until its run is added ───────────────────────────────────────────
+test('s16 shipLedger: a Fix now note with run 3 is settled: nothing is open, Ship is not blocked, and the item carries its run', () => {
+  for (const state of ['clean', 'accepted']) {
+    const added = { ...ANSWERED(1, 'fix'), run: 3 };
+    const l = noted(NOTED(state, [added]));
+    assert.deepEqual([l.blocked, l.reason, l.findings.open], [false, null, 0], state);
+    assert.deepEqual(l.findings.items, [added], state);
+  }
+});
+
+test('s16 shipLedger: of two Fix now notes only the one without a run stays open; an item without a run gets no run key', () => {
+  const l = noted(NOTED('clean', [{ ...ANSWERED(1, 'fix'), run: 3 }, ANSWERED(2, 'fix')]));
+  assert.deepEqual([l.blocked, l.reason, l.findings.open], [true, ONE_NOTE_REASON, 1]);
+  assert.equal(l.findings.items[0].run, 3);
+  assert.equal('run' in l.findings.items[1], false);
+});
+
+// ── Slice 12 (H9, D9): the Effort outcome and the judged reason in the criteria words ──────────────────────────────────
+test('slice 12: careOutcome { effort, criteria } reads "16 of 29 built criteria met"; without criteria today\'s words', () => {
+  const figures = { requirementsMet: { met: 1, total: 9 }, gapsAtEnd: 1, changesAfterShip: 0 };
+  const care = { position: 'balanced', chosenBy: 'default', worcaPick: null };
+  assert.deepEqual(careOutcome(care, figures, { met: 16, total: 29 }, { effort: true, criteria: true }), {
+    choice: "Balanced · Worca's pick",
+    outcome: '16 of 29 built criteria met · 1 gap found at the end · 0 changes after ship so far',
+    line: "Effort: Balanced · Worca's pick · 16 of 29 built criteria met · 1 gap found at the end · 0 changes after ship so far",
+  });
+  const today = "Effort: Balanced · Worca's pick · 16 of 29 built requirements met · 1 gap found at the end · 0 changes after ship so far";
+  assert.equal(careOutcome(care, figures, { met: 16, total: 29 }, { effort: true }).line, today);
+  assert.equal(careOutcome(care, figures, { met: 16, total: 29 }, { effort: true, criteria: false }).line, today);
+  assert.equal(careOutcome(care, null, { met: 16, total: 29 }, { effort: true, criteria: true }).line, "Effort: Balanced · Worca's pick", 'no figures: no outcome');
+});
+
+test('slice 12: careOutcome with criteria and a total of 1 reads "built criterion met"', () => {
+  const figures = { requirementsMet: { met: 1, total: 1 }, gapsAtEnd: 0, changesAfterShip: 2 };
+  const care = { position: 'lean', chosenBy: 'person', worcaPick: 'thorough' };
+  assert.equal(careOutcome(care, figures, { met: 1, total: 1 }, { effort: true, criteria: true }).outcome,
+    '1 of 1 built criterion met · 0 gaps found at the end · 2 changes after ship so far');
+  assert.equal(careOutcome(care, figures, { met: 0, total: 1 }, { effort: true, criteria: true }).outcome,
+    '0 of 1 built criterion met · 0 gaps found at the end · 2 changes after ship so far');
+  assert.doesNotMatch(careOutcome(care, figures, { met: 1, total: 1 }, { criteria: true }).line, /criterions/);
+});
+
+test('slice 12: the judged reason (flag on, marked) counts criteria; the unjudged one keeps requirements', () => {
+  assert.equal(shipLedger(CONF(['R-ux-2', 'R-ux-5', 'R-sec-1'], ['design', 'design', 'security'])).reason, 'Waiting for you to confirm 3 criteria');
+  assert.equal(shipLedger(CONF(['R-ux-2', 'R-sec-1'], ['design', 'security'])).reason, 'Waiting for you to confirm 2 criteria');
+  const { runs: _runs, ...unjudged } = CONF(['R-ux-2', 'R-ux-5', 'R-sec-1'], ['design', 'design', 'security']);
+  assert.equal(shipLedger(unjudged).reason, 'Waiting for Design and Security to confirm 3 requirements');
+  assert.equal(shipLedger(CONF(['R-ux-2', 'R-ux-5'])).reason, 'Waiting for you to confirm R-ux-2 and 1 more', 'one role: the ids, as before');
 });

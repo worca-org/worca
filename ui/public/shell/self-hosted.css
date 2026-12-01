@@ -39,15 +39,18 @@
   --field:light-dark(#F6F6F4,#0D0D0D);
   /* A field's edge: none in light; in dark the sunken #0D0D0D fill needs an edge to show on the black page. */
   --field-line:light-dark(rgba(0,0,0,0),#3A3A3A);
-  /* The selected Runs row: a translucent ink step, so it darkens (light) or lightens (dark) whatever it sits on and still
-     shows over the Needs-you amber tint (--field there was 1.01:1). 1.17:1 on the panel light, 1.24:1 dark; --ink-2 on it
-     stays at 5.2:1 or more, the tint included; its PR chips take the -ink-strong shades (4.5:1 or more, .runs-pr).
-     --row-open is half of it, so the two keep their step. */
+  /* A selected, kept or marked row outside the Runs and Chats lists: a translucent ink step, so it darkens (light) or
+     lightens (dark) whatever it sits on. --row-open is half of it, so the two keep their step. */
   --row-selected:color-mix(in srgb,var(--ink) 8%,transparent);
   --row-open:color-mix(in srgb,var(--row-selected) 50%,transparent);
-  /* A selected group with its members open: in dark a calmer step than --row-selected, so the block of rows does not read
-     as one heavy grey slab (#1C1C1C over the panel). Light keeps --row-selected's ink 8%. */
-  --row-group:light-dark(rgba(25,25,27,.08),rgba(237,237,237,.04));
+  /* The selected row of the Runs and Chats lists. It shows over the Needs-you amber tint too (--field there was 1.01:1).
+     Light stays at 8% (1.17:1 on the panel): at 9% --green-ink-strong on a selected Needs-you row drops to 4.43:1 (4.53:1
+     at 8%). Dark is 14% (1.45:1 on the panel): --red-ink-strong on that row reads 4.54:1, --ink-2 5.2:1 or more. Its PR
+     chips take the -ink-strong shades (.runs-pr). The arms are --ink's two colours: light-dark() takes literals here. */
+  --row-list-selected:light-dark(rgba(25,25,27,.08),rgba(237,237,237,.14));
+  /* A selected chat or group with its members open: one block at ink 8% in both modes (1.17:1 light, 1.21:1 dark on the
+     panel), in dark a calmer step than a selected row, so the block of rows does not read as one heavy grey slab. */
+  --row-group:color-mix(in srgb,var(--ink) 8%,transparent);
   /* A thin progress track inside a row: --field in light; in dark a grey that shows on the panel and on a row fill. */
   --track:light-dark(#F6F6F4,#2A2A2A);
   --field-focus:light-dark(#FFFFFF,#151515);

@@ -160,3 +160,47 @@ test('R-arch-11: the module imports nothing from src/core or ui', () => {
   const src = readFileSync(new URL('../src/shared/shape/prototype.mjs', import.meta.url), 'utf8');
   for (const m of src.matchAll(/from '([^']+)'/g)) assert.ok(!/\/core\/|\/ui\//.test(m[1]), m[1]);
 });
+
+// ── Slice 12 (D8): the no-screens skip line in the criteria words; the cause and the record validator stay ─────────────
+const NEW_SKIP = 'Prototype skipped · no criteria with a screen';
+const OLD_SKIPS = {
+  'no-screens': 'Prototype skipped · no screen requirements',
+  lean: 'Prototype skipped · Lean builds it only when asked',
+  'design-off': 'Prototype skipped · Design is turned off',
+  person: 'Prototype skipped by you',
+};
+
+test('D8: skipLine(cause, { criteria: true }) gives the new no-screens sentence; one argument or criteria false gives today\'s', async () => {
+  const P = await import('../src/shared/shape/prototype.mjs');
+  assert.equal(P.skipLine('no-screens', { criteria: true }), NEW_SKIP);
+  assert.equal(P.skipLine('no-screens', { criteria: false }), OLD_SKIPS['no-screens']);
+  assert.equal(P.skipLine('no-screens'), OLD_SKIPS['no-screens']);
+  for (const c of ['lean', 'design-off', 'person']) assert.equal(P.skipLine(c, { criteria: true }), OLD_SKIPS[c], c);
+  assert.equal(P.skipLine('nope', { criteria: true }), '');
+  assert.equal(P.skipLine(undefined, { criteria: true }), '');
+  assert.deepEqual({ ...P.SKIP_LINES }, OLD_SKIPS, 'SKIP_LINES is unchanged');
+});
+
+test('D8: SKIP_LINES_CRITERIA is frozen and holds the new no-screens sentence', async () => {
+  const P = await import('../src/shared/shape/prototype.mjs');
+  assert.ok(P.SKIP_LINES_CRITERIA && typeof P.SKIP_LINES_CRITERIA === 'object', 'prototype.mjs exports SKIP_LINES_CRITERIA');
+  assert.ok(Object.isFrozen(P.SKIP_LINES_CRITERIA));
+  assert.equal(P.SKIP_LINES_CRITERIA['no-screens'], NEW_SKIP);
+  assert.doesNotMatch(Object.values(P.SKIP_LINES_CRITERIA).join('\n'), /requirement/i);
+});
+
+test('D8: SKIP_ACCEPTED, what both readers check, is frozen and holds the 4 old sentences plus the new one', async () => {
+  const P = await import('../src/shared/shape/prototype.mjs');
+  assert.ok(Array.isArray(P.SKIP_ACCEPTED), 'prototype.mjs exports SKIP_ACCEPTED');
+  assert.ok(Object.isFrozen(P.SKIP_ACCEPTED));
+  assert.deepEqual([...P.SKIP_ACCEPTED].sort(), [...Object.values(OLD_SKIPS), NEW_SKIP].sort());
+});
+
+test('D8: the record validator still accepts only the four causes; the new sentence is no cause', async () => {
+  const P = await import('../src/shared/shape/prototype.mjs');
+  assert.ok(Array.isArray(P.SKIP_ACCEPTED) && P.SKIP_ACCEPTED.includes(NEW_SKIP), 'the readers accept the new sentence');
+  for (const cause of Object.keys(OLD_SKIPS)) assert.equal(normalizePrototype({ ...REC, state: 'skipped', cause }).cause, cause, cause);
+  for (const cause of ['no-criteria', 'criteria', NEW_SKIP, OLD_SKIPS['no-screens']]) {
+    assert.equal(normalizePrototype({ ...REC, state: 'skipped', cause }), null, cause);
+  }
+});

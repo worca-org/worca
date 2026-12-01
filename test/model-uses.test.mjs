@@ -12,8 +12,9 @@ const whome = mkdtempSync(join(tmpdir(), 'worca-cc-model-uses-whome-'));
 const dirs = [home, whome];
 const prevEnv = {
   HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME,
-  WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK,
+  WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK, WORCA_FLAGS: process.env.WORCA_FLAGS,
 };
+delete process.env.WORCA_FLAGS;
 process.env.HOME = home; process.env.USERPROFILE = home;
 process.env.WORCA_HOME = whome;
 process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -27,6 +28,7 @@ const { projectKey } = await import('../src/core/store.mjs');
 const { HELPER_JOBS, DESIGN_JOBS } = await import('../src/shared/model-jobs.mjs');
 const { roleOfJob, jobSlot, SLOT_ROLES } = await import('../src/shared/model-roles.mjs');
 const { JOB_LABELS, DESIGN_ROW_LABELS, utilityId } = await import('../ui/public/engine-settings-view.mjs');
+const { setFlags } = await import('../src/core/flags.mjs');
 
 after(() => {
   _resetForTests();
@@ -65,17 +67,29 @@ test('model-jobs: the helper and Design job tables match the Settings rows they 
 test('R-arch-7: the Guide helper job: Claude only, the quick role, shown with shaperSmallRuns, stored under guideModel', () => {
   const job = HELPER_JOBS.claude.find((j) => j.key === 'guide');
   assert.ok(job, 'HELPER_JOBS.claude has "guide"');
-  assert.deepEqual({ ...job }, { key: 'guide', label: 'Guide', settingId: 'models.claude.utility.guide', role: 'quick', flag: 'shaperSmallRuns' });
+  assert.deepEqual({ ...job }, { key: 'guide', label: 'Refiner', settingId: 'models.claude.utility.guide', role: 'quick', flag: 'shaperSmallRuns', offLabel: 'Guide' });
+  assert.equal(JOB_LABELS.guide, 'Refiner');
   assert.equal(jobSlot('claude', 'guide'), 'guideModel');
   assert.equal(SLOT_ROLES.guideModel, 'quick');
   assert.equal(HELPER_JOBS.codex.some((j) => j.key === 'guide'), false);
 });
 
-test('modelUses / clearModelUses: the Guide pick is a use named "Guide", and a clear removes it', async () => {
-  writeSettings({ guideModel: { model: 'm7', effort: 'high' } });
-  assert.deepEqual((modelUses({ projects: false }).m7 || []).map((u) => [u.kind, u.engine, u.key, u.label]), [['helper', 'claude', 'guide', 'Guide']]);
+// A saved guide pick is listed with the flag off too: m7 is the top-level pick, m8 a nested utility pick.
+const GUIDE_PICKS = { guideModel: { model: 'm7', effort: 'high' }, utilityModels: { claude: { guide: { model: 'm8' } } } };
+const usesOf = (id) => (modelUses({ projects: false })[id] || []).map((u) => [u.kind, u.engine, u.key, u.label]);
+
+test('modelUses / clearModelUses: flag off, the guide pick is a use named "Guide", and a clear removes it', async () => {
+  writeSettings(GUIDE_PICKS);
+  for (const id of ['m7', 'm8']) assert.deepEqual(usesOf(id), [['helper', 'claude', 'guide', 'Guide']], id);
   assert.equal(await clearModelUses('m7'), 1);
   assert.equal('guideModel' in readBack(), false);
+});
+
+test('modelUses: with shaperSmallRuns on, the guide pick is a use named "Refiner"', async (t) => {
+  writeSettings(GUIDE_PICKS);   // before setFlags: it rewrites the file that holds the stored flags
+  t.after(() => setFlags({ shaperSmallRuns: false }));
+  await setFlags({ shaperSmallRuns: true });
+  for (const id of ['m7', 'm8']) assert.deepEqual(usesOf(id), [['helper', 'claude', 'guide', 'Refiner']], id);
 });
 
 test('modelUses: every user-level job naming a model, keyed by the lower-cased id, with its label', () => {

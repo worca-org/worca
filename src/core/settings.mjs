@@ -627,7 +627,7 @@ export function workspaceScanModels() {
  * @returns {{scanModel:string, scanEffort:(string|null), agentModel:string, agentEffort:string}|null}
  * @throws {Error} on any malformed field, an unknown model or an effort the model does not offer
  */
-export function assertWorkspaceScanInput(input, models = null) {
+export function assertWorkspaceScanInput(input, models = null, { allowNullScan = false } = {}) {
   if (input === '' || input === null || input === undefined) return null;
   if (typeof input !== 'object' || Array.isArray(input)) {
     throw new Error('workspaceScan must be { scanModel, scanEffort, agentModel, agentEffort } or null');
@@ -637,11 +637,14 @@ export function assertWorkspaceScanInput(input, models = null) {
   const scanEffort = s(input.scanEffort) || null;
   const agentModel = s(input.agentModel);
   const agentEffort = s(input.agentEffort);
-  if (!scanModel || scanModel.length > DEFRAG_MODEL_MAX_LEN) throw new Error('workspaceScan.scanModel must be a catalog model id');
+  // A null scan model only for the resolved defaults (model-roles.mjs jobScanModels under "Let Claude Code decide"):
+  // no model flag. A stored body always names one.
+  if (allowNullScan && (input.scanModel === null || input.scanModel === undefined)) scanModel = null;
+  else if (!scanModel || scanModel.length > DEFRAG_MODEL_MAX_LEN) throw new Error('workspaceScan.scanModel must be a catalog model id');
   if (scanEffort && !EFFORTS.includes(scanEffort)) throw new Error(`workspaceScan.scanEffort must be one of ${EFFORTS.join(' | ')}`);
   if (!SUBAGENT_MODELS.includes(agentModel)) throw new Error(`workspaceScan.agentModel must be one of ${SUBAGENT_MODELS.join(' | ')}`);
   if (!EFFORTS.includes(agentEffort)) throw new Error(`workspaceScan.agentEffort must be one of ${EFFORTS.join(' | ')}`);
-  if (Array.isArray(models)) {
+  if (Array.isArray(models) && scanModel) {
     const hit = models.find((m) => m && typeof m.id === 'string' && m.id.toLowerCase() === scanModel.toLowerCase());
     if (!hit) throw new Error(`unknown model "${scanModel}" — add it to the catalog first`);
     scanModel = hit.id;
@@ -2219,11 +2222,11 @@ export function guideModel() {
   };
   const m = isObj(v) ? v.model : undefined;
   if (typeof m !== 'string' || !m.trim() || m.length > DEFRAG_MODEL_MAX_LEN) {
-    warnOnce(v, 'Guide uses the cheapest ready Claude model');
+    warnOnce(v, 'Refiner uses the cheapest ready Claude model');
     return { model: null, effort: null };
   }
   const effort = typeof v.effort === 'string' && EFFORTS.includes(v.effort) ? v.effort : null;
-  if (v.effort !== undefined && v.effort !== null && effort === null) warnOnce(v, 'Guide uses the model\'s default effort');
+  if (v.effort !== undefined && v.effort !== null && effort === null) warnOnce(v, 'Refiner uses the model\'s default effort');
   return { model: m.trim(), effort };
 }
 
@@ -3876,7 +3879,7 @@ export async function setScheduleDefaults(patch = {}) {
 }
 
 /** The person a Chat home pin list belongs to: the signed-in name lowercased, '' for a local or operator install. */
-const pinsPersonKey = (person) => String(person ?? '').trim().toLowerCase();
+export const pinsPersonKey = (person) => String(person ?? '').trim().toLowerCase();
 function pinsMap(settings) {
   const m = settings.chatHomePins;
   // A null-prototype copy: a person named "__proto__" stays an ordinary key.
@@ -3947,7 +3950,7 @@ export function guidePrefsFor(person) {
 
 /** A prefs patch: an object of one or more of on, offerSeen, rowsOpen, each a boolean. Throws { code: 'BAD_GUIDE_PREFS' }. */
 export function assertGuidePrefsInput(patch) {
-  const bad = () => Object.assign(new Error('Guide preferences take on, offerSeen and rowsOpen, each true or false'), { code: 'BAD_GUIDE_PREFS' });
+  const bad = () => Object.assign(new Error('Refiner preferences take on, offerSeen and rowsOpen, each true or false'), { code: 'BAD_GUIDE_PREFS' });
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw bad();
   const keys = Object.keys(patch);
   if (!keys.length) throw bad();
@@ -3971,6 +3974,33 @@ export async function setGuidePrefsFor(person, patch) {
   settings.answererProfiles = map;
   await persistSettings(settings);
   return guidePrefsFor(person);
+}
+
+// The Story's once-only sentence (flag shaperSmallRuns): `storyIntroSeen` in the person's answerer record, outside the
+// Guide prefs. Person keys claimed in this process, set before any write so two stories stored at once get one sentence.
+const storyIntroClaimed = new Set();
+
+/** True exactly once per person: when their first story is stored. Marks the record (keeping every other key). False
+ *  when already marked or claimed, under the test home guard, or when the write fails (the claim is kept: at worst one
+ *  sentence missed, never two). Never throws. */
+export async function claimStoryIntro(person) {
+  try {
+    if (homeGuarded()) return false;
+    const key = pinsPersonKey(person);
+    if (storyIntroClaimed.has(key)) return false;
+    storyIntroClaimed.add(key);
+    const settings = readSettings();
+    const map = answererMap(settings);
+    const record = map[key] && typeof map[key] === 'object' && !Array.isArray(map[key]) ? { ...map[key] } : {};
+    if (record.storyIntroSeen === true) return false;
+    record.storyIntroSeen = true;
+    map[key] = record;
+    settings.answererProfiles = map;
+    await persistSettings(settings);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Local tag dimensions (Settings › Tags): used when the run target's team policy sets none. Never throws. */

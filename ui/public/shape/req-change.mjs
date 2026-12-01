@@ -3,13 +3,16 @@
 // chat card share. Words from src/shared/shape/req-change.mjs; rows, marks and fold from check-row.mjs inside the
 // shared `.srows` layout (shape-it.css), no style of its own.
 import { buildCheckFold } from './check-row.mjs';
-import { CHANGE_RULE_LINE, changeRuleRows, reqChangeHead, reqChangeNotice } from '../../../src/shared/shape/req-change.mjs';
+import { CHANGE_RULE_LINE, CHANGE_RULE_LINE_CRITERIA, changeRuleRows, reqChangeHead, reqChangeNotice } from '../../../src/shared/shape/req-change.mjs';
+import { criteriaOn } from './effort-word.mjs';
 
-/** The fold, open: 3 rows, the mark on `caseKey`'s row (none for `none`). */
-export function renderChangeRule(doc, caseKey) {
+/** The fold, open: 3 rows, the mark on `caseKey`'s row (none for `none`). Slice 12 (D2): `criteria` is the live flag
+ *  AND the feature's marker, from the caller. */
+export function renderChangeRule(doc, caseKey, { criteria = false } = {}) {
   const box = doc.createElement('div');
   box.className = 'srows req-change-rule';
-  const f = buildCheckFold(doc, { items: changeRuleRows(caseKey) }, 'Shape', { open: true, text: () => CHANGE_RULE_LINE });
+  const line = criteria === true ? CHANGE_RULE_LINE_CRITERIA : CHANGE_RULE_LINE;
+  const f = buildCheckFold(doc, { items: changeRuleRows(caseKey) }, 'Shape', { open: true, text: () => line });
   box.append(f.line, f.rows);
   return box;
 }
@@ -33,7 +36,8 @@ export function renderReqChange(doc, change, { time = changeTime(change && chang
   const cap = doc.createElement('div');
   cap.className = 'cap';
   cap.textContent = reqChangeNotice(change, { time });
-  box.append(head, cap, renderChangeRule(doc, change.case));
+  // A requirement change is recorded only on a marked feature (src/core/shape/changes.mjs), so the record is the marker.
+  box.append(head, cap, renderChangeRule(doc, change.case, { criteria: criteriaOn(doc, true) }));
   return box;
 }
 

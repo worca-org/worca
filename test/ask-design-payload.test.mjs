@@ -340,3 +340,11 @@ test('fromDesignNote: one line within FROM_NOTE_MAX, names never cut, and n more
   assert.equal(shown.length + Number(m[2]), names.length);
   assert.match(fromDesignNote({ title: 'P', kind: 'web', entries: ['a'], skipped: 3 }), /: a \(3 files left out: too many or too large\)$/);
 });
+
+test('the block names why a build paused, and a round that stopped unfinished', () => {
+  const paused = renderDesignBlock({ design: D, plan: P, build: { id: 'b_0123456789ab', round: 3, status: 'paused', reason: 'usage_limit' }, pins: [] });
+  assert.match(paused, /^build: b_0123456789ab paused \(round 3\) · reason usage_limit$/m);
+  const stalled = renderDesignBlock({ design: D, plan: P, build: null, unfinishedBuild: { id: 'b_0123456789ab', round: 2, status: 'error', reason: 'turn-limit' }, pins: [] });
+  assert.match(stalled, /^build: none running$\n^unfinished build: b_0123456789ab error \(round 2\) · reason turn-limit · the user can press Resume to pick it up$/m);
+  assert.doesNotMatch(renderDesignBlock({ design: D, plan: P, build: null, pins: [] }), /unfinished/, 'none: no line');
+});

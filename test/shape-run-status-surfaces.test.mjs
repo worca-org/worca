@@ -4,7 +4,7 @@
 // (test/helpers/shape-surfaces.mjs reads each from its real builder).
 import { test, after, afterEach, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
@@ -14,12 +14,19 @@ import { withEnv as withEnvVars } from './helpers/with-env.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { getTicket, predecessorState } from '../src/core/scheduler.mjs';
 import { listRunGroups } from '../src/core/run-groups.mjs';
-import { sliceGateState } from '../src/core/shape/features.mjs';
+import { sliceGateState, createSliceFeature, featureView } from '../src/core/shape/features.mjs';
+import { seedPipelineRow } from './helpers/db-seed.mjs';
+import { execFileSync } from 'node:child_process';
 import { featureStateLine } from '../ui/public/shape/feature-card.mjs';
 import { memberStatusOf } from '../src/shared/shape/run-status.mjs';
-import { buildRunsModel, groupRow, renderRunsList } from '../ui/public/runs-list.mjs';
+// Slice 7: a namespace read, so a missing new export fails only the reads that need it.
+import * as runAgents from '../src/shared/shape/run-agents.mjs';
+import { buildRunsModel, groupRow, listLine, renderRunsList } from '../ui/public/runs-list.mjs';
+import { applyFlags } from '../ui/public/flags.mjs';
+import { reviewFix, workingGroup, historyOf } from './helpers/shape-working-states.mjs';
 import { SIXTEEN_RUN_LINKS, startable } from './helpers/shape-sixteen-runs.mjs';
-import { WALKED, walked, walkWorld, groupItem, cardStatus, pageStatus, sidebarStatus, runPageStatus, headRead, cardHost, pageHost, NOW } from './helpers/shape-surfaces.mjs';
+import { WALKED, walked, walkWorld, groupItem, cardStatus, pageStatus, sidebarStatus, runPageStatus, headRead, cardHost, pageHost, headLine, rowLine, NOW } from './helpers/shape-surfaces.mjs';
+import { readStyleCss } from '../src/core/read-style-css.mjs';
 
 useTempHome(after, 'worca-shape-surfaces-');
 const trackDom = useDomRelease(afterEach);
@@ -35,15 +42,22 @@ const sorted = (m) => [...m.keys()].sort((a, b) => a - b);
 
 /** The three row surfaces carry data-mark; the run page head does not. */
 const ROW_SURFACES = ['card', 'page', 'sidebar'];
+const HELD_WORD = 'Answered · continues after run 3';
+/** The old bare words: "after run 3" that does not follow "continues ". */
+const BARE_AFTER = /(?<!continues )after run 3/;
 /** The card options of a walked world: run 1's real pipeline and the whole featureView payload. */
 const cardOf = (w) => ({ own: w.own, view: w.view });
+/** What app.js paintRunHead hands the head beside the status: the description of a live member's snapshot. */
+const workOf = (m) => (m.snap ? runAgents.runWorking?.(m.snap) ?? null : null);
+/** A live run's stage word: the run page head says it, the detail sitting beside it. */
+const stageOf = (line) => line.split(' · ')[0];
 /** The four surfaces' reads of one walked world: {card, page, sidebar, run}, each Map run → {word, dot, mark, text}. */
 function surfaces(w) {
   const card = cardStatus(doc(), w.slices, w.snaps, cardOf(w));
   const sidebar = sidebarStatus(doc(), w.group);
   const page = pageStatus(doc(), w.members);
   const d = doc();
-  const run = new Map(w.members.map((m) => [m.position, runPageStatus(d, m, w.members)]));
+  const run = new Map(w.members.map((m) => [m.position, runPageStatus(d, m, w.members, workOf(m))]));
   const out = { card, page, sidebar, run };
   for (const [name, m] of Object.entries(out)) assert.deepEqual(sorted(m), RUNS, `${w.name} ${name}: all 16 runs are read`);
   return out;
@@ -77,8 +91,13 @@ test('R-qa-6 every walked state: the four surfaces agree on word and mark, with 
         const where = `${state.name} ${name}: run ${run}`;
         assert.equal(got.dot, want.dot, `${where} dot`);
         if (name !== 'run') assert.equal(got.mark, want.mark, `${where} mark`);
-        if (shared) assert.equal(got.word, want.word, `${where} word`);
+        if (shared) assert.equal(got.word, name === 'run' && want.mark === 'live' ? stageOf(want.word) : want.word, `${where} word`);
         else assert.ok(got.word, `${where}: a non-empty dev fallback`);
+        // Slice 8 (R-po-5): a done row is mark and title; its name says done.
+        if (isDone(w, run)) {
+          assert.equal(got.bare, true, `${where}: no state element`);
+          assert.match(String(got.name), /, done$/, `${where}: the accessible name`);
+        }
         compared++;
       }
     }
@@ -101,7 +120,7 @@ test('R-qa-6 every walked state: the four surfaces agree on word and mark, with 
 
 test('R-qa-8 busy (run 6 reviewing, run 2 waiting for you): run 9 reads next and run 7 "waits for run 2 (needs you), 6" on all four', () => withEnvVars(ON, () => {
   const s = surfaces(walkWorld(root, walked('failed')));
-  assertWordEverywhere(s, 6, 'reviewing', 'busy');
+  assertWordEverywhere(s, 6, 'Review', 'busy');
   assertWordEverywhere(s, 2, 'waiting for you', 'busy');
   assertWordEverywhere(s, 9, 'next', 'busy');
   assertWordEverywhere(s, 7, 'waits for run 2 (needs you), 6', 'busy');
@@ -148,26 +167,56 @@ test('R-qa-6 every not-started run\'s word matches the gate (R-arch-2)', () => w
   assert.ok(checked > 40, `walked ${checked} runs`);
 }));
 
-test('R-qa-9 held (owner direction): run 2 carries nextTurn in both payloads, no surface shows next, run 2 reads "after run 3" on the dashed ring', () => withEnvVars(ON, () => {
+test('R-qa-9 held (owner direction): run 2 carries nextTurn in both payloads, no surface shows next, run 2 reads "Answered · continues after run 3" on the dashed ring', () => withEnvVars(ON, () => {
   const w = walkWorld(root, walked('held'));
   const turns = (list) => list.filter(([, sl]) => sl && sl.nextTurn).map(([run]) => run);
   assert.deepEqual(turns(w.slices.map((sl) => [sl.index, sl])), [2], 'featureView');
   assert.deepEqual(turns(w.raw.members.map((m) => [m.position, m.slice])), [2], 'listRunGroups');
   const s = surfaces(w);
-  assertWordEverywhere(s, 2, 'after run 3', 'held');
+  assertWordEverywhere(s, 2, HELD_WORD, 'held');
   for (const [name, m] of Object.entries(s)) {
     assert.ok(m.get(2).dot.includes('is-dashed-ring'), `${name}: run 2 dashed ring (${m.get(2).dot})`);
+    assert.ok(!m.get(2).dot.includes('is-pulse'), `${name}: no pulse`);
+    assert.equal(m.get(2).dotName, HELD_WORD, `${name}: the dot says the held words`);
+    for (const label of m.get(2).labels) assert.doesNotMatch(label, BARE_AFTER, `${name}: "${label}"`);
     assert.deepEqual([...m].filter(([, r]) => /^next/.test(r.word)).map(([run]) => run), [], `${name}: no run reads next`);
   }
   for (const name of ROW_SURFACES) assert.equal(s[name].get(2).mark, 'after', name);
+  // The run page head's bar stands still.
+  assert.equal(s.run.get(2).still, 'on', 'the head\'s bar is still');
+  assert.equal(s.run.get(2).text, HELD_WORD, 'the head says it once');
 }));
 
-test('D9 done runs: card, page and sidebar read done; the run page keeps dev\'s head and dot', () => withEnvVars(ON, () => {
+test('s8 R-po-5 held, plain wording: all four surfaces name run 3 by its title, with no requirement id, in the word, names and titles', () => withEnvVars(ON, () => {
+  const base = walkWorld(root, walked('held'));
+  const TITLE = 'R-po-3 · Retry logic';
+  const retitle = (list, key) => list.map((x) => (x[key] === 3 ? { ...x, title: TITLE } : x));
+  const slices = retitle(base.slices, 'index');
+  const members = retitle(base.members, 'position');
+  const group = { ...base.group, plain: true, members: retitle(base.group.members, 'position') };
+  const titles = new Map(members.map((m) => [m.position, m.title]));
+  const m = members.find((x) => x.position === 2);
+  const reads = {
+    card: cardStatus(doc(), slices, base.snaps, { own: base.own, view: { ...base.view, slices }, plain: true, titles }).get(2),
+    page: pageStatus(doc(), members, { plain: true }).get(2),
+    sidebar: sidebarStatus(doc(), group).get(2),
+    run: runPageStatus(doc(), m, members, workOf(m), { plain: true }),
+  };
+  for (const [name, got] of Object.entries(reads)) {
+    assert.equal(got.word, 'Answered · continues after Retry logic', name);
+    assert.equal(got.dotName, 'Answered · continues after Retry logic', `${name}: the dot`);
+    for (const label of got.labels) assert.doesNotMatch(label, /after run 3|continues after R-/, `${name}: "${label}"`);
+  }
+}));
+
+test('D9 done runs (slice 8): card, page and sidebar show mark and title, named "…, done"; the run page keeps dev\'s head and dot', () => withEnvVars(ON, () => {
   const w = walkWorld(root, walked('some-done'));
   const s = surfaces(w);
   for (const run of [1, 3, 11]) {
     for (const name of ROW_SURFACES) {
-      assert.equal(s[name].get(run).word, 'done', `${name}: run ${run}`);
+      assert.equal(s[name].get(run).bare, true, `${name}: run ${run} has no state element`);
+      assert.match(String(s[name].get(run).name), /, done$/, `${name}: run ${run}'s accessible name`);
+      assert.ok(s[name].get(run).labels.some((l) => /, done$/.test(l)), `${name}: run ${run}'s tooltip`);
       assert.equal(s[name].get(run).mark, 'done', `${name}: run ${run}`);
       assert.equal(s[name].get(run).dot, s.card.get(run).dot, `${name}: run ${run} dot`);
     }
@@ -227,11 +276,11 @@ test('s10: no drawing on the card or the sidebar', () => withEnvVars(ON, () => {
 test('R-arch-1 run 1 reviewing in the card\'s own pipeline: word, dot and state line match the other surfaces', () => withEnvVars(ON, () => {
   const w = walkWorld(root, walked('none-done'));
   const s = surfaces(w);
-  assertWordEverywhere(s, 1, 'reviewing', 'none-done');
+  assertWordEverywhere(s, 1, 'Review', 'none-done');
   for (const name of Object.keys(s)) assert.equal(s[name].get(1).dot, s.card.get(1).dot, `${name}: run 1's dot`);
   assert.ok(s.card.get(1).dot.includes('is-pulse'), `run 1's dot is live (${s.card.get(1).dot})`);
   const line = featureStateLine(w.view, { snapOf: (p) => w.snaps.get(p) || null });
-  assert.equal(line, 'Run 1 reviewing · next: run 9');
+  assert.equal(line, 'Run 1 of 16 · reviewing');
   assert.ok(String(s.card.line).startsWith(line), `the card's state line reads "${s.card.line}"`);
 }));
 
@@ -309,3 +358,267 @@ test("R-ux-1 flag off: run 6's member row has no data-mark and dev's text", () =
     assert.equal(text, row6((pid) => (pid === six ? null : w.fx.live(pid))), 'as with no held resume at all');
   });
 }));
+
+// ---- Shaper small runs slice 7 (R-arch-1, G4, G6): the rows of a working run, run 9 on its review fix -------------
+const LINE = 'Review · fixing 1 finding';
+const WORK_CLASS = '[class*="run-work-"]';
+/** The Runs list over one marked feature group, open, left in a fresh document: {host, sub (the feature row's line),
+ *  member (run 9's member row)}. */
+function runsRows(group, { groupBy = 'none', extra = [] } = {}) {
+  const d = doc();
+  const host = d.createElement('div');
+  d.body.append(host);
+  host.append(...renderRunsList(d, buildRunsModel({ history: [...historyOf(group), ...extra], groups: [group], groupBy,
+    toggled: new Map([[`chain:${group.id}`, true]]), now: NOW })));
+  const item = host.querySelector(`.runs-item[data-row-key="chain:${group.id}"]`);
+  const member = [...item.querySelectorAll('.runs-item[data-level="member"]')]
+    .find((i) => i.querySelector(':scope > a.runs-row > .runs-row-title').textContent.startsWith('9 · '));
+  return { d, host, sub: item.querySelector(':scope > a.runs-row > .runs-row-sub'), member };
+}
+const spanText = (el, name) => el.querySelector(`.run-work-${name}`)?.textContent ?? '';
+/** `el` is (or holds) the split line of `lead`, `stage` and `detail`; returns the split element. */
+function assertSplit(el, { lead = '', stage = 'Review', detail = 'fixing 1 finding' }) {
+  const split = el.matches('.run-work-line') ? el : el.querySelector('.run-work-line');
+  assert.ok(split, `a split line: ${el.outerHTML}`);
+  if (lead) assert.ok(spanText(split, 'lead').includes(lead), `lead "${spanText(split, 'lead')}"`);
+  assert.ok(spanText(split, 'stage').includes(stage), `stage "${spanText(split, 'stage')}"`);
+  assert.ok(!spanText(split, 'stage').includes('fixing'), 'the stage span holds no detail');
+  assert.ok(spanText(split, 'detail').includes(detail), `detail "${spanText(split, 'detail')}"`);
+  assert.ok(!spanText(split, 'detail').includes(stage), 'the detail span holds no stage');
+  assert.ok(split.getAttribute('title').includes([lead, stage, detail].filter(Boolean).join(' · ')), `title "${split.getAttribute('title')}"`);
+  return split;
+}
+
+test('s7 the feature row reads "Run 9 · Review · fixing 1 finding" (technical)', () => {
+  const group = workingGroup(reviewFix());
+  const { sub } = runsRows(group);
+  assert.equal(sub.textContent, `Run 9 · ${LINE}`);
+  assertSplit(sub, { lead: 'Run 9' });
+});
+
+test('s7 plain wording: the feature row names the run by its title, with no requirement id and no run number', () => {
+  const { sub } = runsRows(workingGroup(reviewFix(), { plain: true, title: 'R-po-3 · Retry logic' }));
+  assert.equal(sub.textContent, `Retry logic · ${LINE}`);
+  assert.doesNotMatch(sub.textContent, /R-[a-z]+-\d+|Run 9/);
+  const split = assertSplit(sub, { lead: 'Retry logic' });
+  assert.doesNotMatch(split.getAttribute('title'), /R-[a-z]+-\d+|Run 9/);
+});
+
+test('s7 outside the Running section the feature row says "Working · " before the split', () => {
+  const group = workingGroup(reviewFix());
+  const row = groupRow(group, { now: NOW });
+  assert.equal(listLine(row, { section: 'running' }), `Run 9 · ${LINE}`);
+  assert.equal(listLine(row, { section: '' }), `Working · Run 9 · ${LINE}`);
+  const { sub } = runsRows(group, { groupBy: 'project' });
+  assert.equal(sub.textContent, `Working · Run 9 · ${LINE}`);
+  const split = assertSplit(sub, { lead: 'Run 9' });
+  assert.doesNotMatch(spanText(split, 'lead'), /Working/);
+});
+
+test('s7 a project after the feature line sits in .run-work-tail', () => {
+  const group = workingGroup(reviewFix(), { groupKey: 'k', groupName: 'worca-cc' });
+  const other = { id: 'zz', projectKey: 'other', title: 'Other', status: 'done', run: { status: 'done' } };
+  const { sub } = runsRows(group, { extra: [other] });
+  assert.equal(sub.textContent, `Run 9 · ${LINE} · worca-cc`);
+  const split = assertSplit(sub, { lead: 'Run 9' });
+  assert.match(spanText(split, 'tail'), /worca-cc/);
+  assert.doesNotMatch(spanText(split, 'detail'), /worca-cc/);
+});
+
+test('s7 a live fix round still names itself on the feature row', () => {
+  const { sub } = runsRows(workingGroup(reviewFix(), { round: { n: 2, request: 'merge dev in', by: 'watch' } }));
+  assert.equal(sub.textContent, 'Run 9 · Round 2 · merge dev in');
+  assert.equal(sub.querySelector(WORK_CLASS), null);
+});
+
+test('s7 beside its bar the member row says the detail alone and its title keeps the stage', () => {
+  const { member } = runsRows(workingGroup(reviewFix()));
+  assert.ok(member.querySelector(':scope > a.runs-row > .runs-stage'), 'the stage bar');
+  const sub = member.querySelector(':scope > a.runs-row > .runs-row-sub');
+  assert.equal(sub.textContent, 'fixing 1 finding');
+  const titles = [...member.querySelectorAll('[title]')].filter((e) => !e.closest('.runs-stage')).map((e) => e.getAttribute('title'));
+  assert.ok(titles.some((t) => t.includes(LINE)), JSON.stringify(titles));
+});
+
+test('s7 the bar-less Chat card row and Runs tab row read "Review · fixing 1 finding" as one split line', () => {
+  const group = workingGroup(reviewFix());
+  const card = cardHost(doc(), group.members.map((m) => m.slice), new Map([['p9', group.members[8].snap]]));
+  const page = pageHost(doc(), groupRow(group, { now: NOW }).members);
+  for (const [name, root] of [['Chat card', card.root], ['Runs tab', page.root]]) {
+    const word = root.querySelector('.run-member[data-key="p9"] .run-member-state');
+    assert.equal(word.textContent, LINE, name);
+    assertSplit(word, {});
+    assert.equal(root.querySelectorAll('.run-work-line').length, 1, `${name}: only the working row is split`);
+  }
+  card.dispose();
+  page.dispose();
+});
+
+test('s7 G6 in a narrow row the line stays one line, the detail is cut with an ellipsis and the stage word is whole', () => {
+  const { d, sub } = runsRows(workingGroup(reviewFix()));
+  const style = d.createElement('style');
+  style.textContent = readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8');
+  d.head.append(style);
+  const split = assertSplit(sub, { lead: 'Run 9' });
+  const css = (el) => d.defaultView.getComputedStyle(el);
+  assert.equal(css(split).whiteSpace, 'nowrap');
+  assert.equal(css(split.querySelector('.run-work-detail')).textOverflow, 'ellipsis');
+  assert.equal(css(split.querySelector('.run-work-detail')).overflow, 'hidden');
+  assert.notEqual(css(split.querySelector('.run-work-stage')).textOverflow, 'ellipsis', 'the stage word is never cut');
+});
+
+test('s7 flag off and unmarked: the feature row, member row and Chat card row read today\'s words, with no run-work classes', () => {
+  // As app.js hands them over: no slices, no working; an unmarked group carries no mark either.
+  for (const smallRuns of [true, false]) {
+    const g = workingGroup(reviewFix(), { smallRuns, working: false });
+    const group = { ...g, members: g.members.map(({ slice, ...m }) => m) };
+    const { host, sub, member } = runsRows(group);
+    assert.equal(sub.textContent, 'Run 9 · Review', `smallRuns ${smallRuns}`);
+    assert.equal(member.querySelector(':scope > a.runs-row > .runs-row-sub').textContent, smallRuns ? 'building' : '', `smallRuns ${smallRuns}`);
+    assert.equal(host.querySelector(WORK_CLASS), null);
+  }
+  const g = workingGroup(reviewFix());
+  const slices = g.members.map((m) => m.slice);
+  const snaps = new Map([['p9', g.members[8].snap]]);
+  for (const opts of [{ flag: false }, { marked: false }, { flag: false, marked: false }]) {
+    const d = doc();
+    const card = cardHost(d, slices, snaps, opts);
+    const text = card.root.querySelector('.run-member[data-key="p9"]').textContent;
+    assert.doesNotMatch(text, /Review|fixing/, `${JSON.stringify(opts)}: ${text}`);
+    if (opts.marked !== false) assert.match(text, /building/, JSON.stringify(opts));
+    assert.equal(card.root.querySelector(WORK_CLASS), null, JSON.stringify(opts));
+    card.dispose();
+    applyFlags({ shaperSmallRuns: false }, d);
+  }
+});
+
+// ── Slice 9 (R-po-6): one checking sentence on the feature row, the Overview head and the chat card; the shield pulses ──
+const CHECKING = 'The Verifier is checking the result against the story criteria';
+const DONE_RUNS = [1, 2, 3, 4, 5];
+/** A flag-started feature whose 5 runs are done and whose Verifier checks: the three surfaces' inputs, as the server
+ *  and app.js give them. `checks`: the group's Verifier rounds; `verify`: featureView's key. */
+function checkingWorld(checks, verify) {
+  const slices = DONE_RUNS.map((i) => ({ index: i, title: `Slice ${i}`, state: 'done', runId: null, pipelineId: `p${i}`, ticketId: `t${i}`, pr: null, rounds: [] }));
+  const members = slices.map((s) => ({ position: s.index, title: s.title, pipelineId: s.pipelineId, ticketId: s.ticketId, kind: 'hist',
+    href: `#history/k/${s.pipelineId}`, run: { status: 'done', endReached: true }, slice: s }));
+  const group = { id: 'feat_1', groupKind: 'feature', title: 'Charts', members, smallRuns: true, working: true,
+    checks: checks.map((c) => ({ kind: 'check', gaps: null, runId: '', href: c.pipelineId ? `#history/k/${c.pipelineId}` : '#runs', ...c })) };
+  const view = { id: 'feat_1', title: 'Charts', status: 'active', total: 5, done: 5, halted: null, slices, ask: null, asks: [], log: [],
+    originPipelineId: 'p1', ship: { ready: false, mode: null }, verify: { fixCycles: 0, held: 0, owned: 1, gaps: [], gapsFound: 0, ticketId: 'tv', ...verify } };
+  return { slices, group, view, members: groupRow(group, { now: NOW }).members };
+}
+const ROUND_ONE = () => checkingWorld([{ round: 1, state: 'verifying', pipelineId: 'v1', fixRuns: 0 }],
+  { state: 'verifying', round: 1, fixRuns: 0, pipelineId: 'v1' });
+const ROUND_TWO = () => checkingWorld([{ round: 1, state: 'gaps', gaps: 4, pipelineId: 'v1', fixRuns: 0 }, { round: 2, state: 'verifying', pipelineId: 'v2', fixRuns: 4 }],
+  { state: 'verifying', round: 2, fixRuns: 4, pipelineId: 'v2' });
+const threeLines = (w) => ({ row: rowLine(doc(), w.group).text, head: headLine(doc(), w.members, { verify: w.view.verify }),
+  card: cardStatus(doc(), w.slices, new Map(), { own: 'p1', view: w.view }).line });
+const all = (line) => ({ row: line, head: line, card: line });
+
+test('s9 R-qa-10: the feature row, the Overview head and the chat card read the same checking sentence, round 2 after 4 fix runs', () => {
+  assert.deepEqual(threeLines(ROUND_TWO()), all(`${CHECKING} · round 2 · after 4 fix runs`));
+});
+
+test('s9 R-po-6: round 1 reads the sentence and its round alone on all three', () => {
+  assert.deepEqual(threeLines(ROUND_ONE()), all(`${CHECKING} · round 1`));
+});
+
+test('s9: with a stop open, the head says the stop\'s words', () => {
+  const w = ROUND_TWO();
+  const stop = { kind: 'stop', key: 'verifier', word: 'Needs you', detail: 'Answer 1 gap', title: 'Your turn: answer 1 gap', main: null };
+  assert.equal(headLine(doc(), w.members, { verify: { ...w.view.verify, state: 'asking' }, next: stop }), 'Answer 1 gap');
+  assert.equal(headLine(doc(), w.members, { verify: w.view.verify }), `${CHECKING} · round 2 · after 4 fix runs`, 'the positive control');
+});
+
+test('s9 G7 narrow: the feature row\'s line stays one line, cut at its end, and its tooltip holds the full line', () => {
+  const d = doc();
+  const style = d.createElement('style');
+  style.textContent = readStyleCss();
+  d.head.append(style);
+  const line = rowLine(d, ROUND_TWO().group);
+  const full = `${CHECKING} · round 2 · after 4 fix runs`;
+  assert.deepEqual([line.text, line.title], [full, full]);
+  assert.ok(line.text.startsWith('The Verifier'), 'the round fact is at the end, where the cut falls');
+  const css = d.defaultView.getComputedStyle(line.el);
+  assert.deepEqual([css.whiteSpace, css.overflow, css.textOverflow], ['nowrap', 'hidden', 'ellipsis']);
+});
+
+/** A marked 2-run feature in a real repository whose round 1 passed and whose note's fix then moved the head: the settle
+ *  that stores the next check has not come. Read as the server gives it: featureView and the listRunGroups group. */
+function passedThenNoteFix() {
+  const dir = mkdtempSync(join(root, 'note-fix-'));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const commit = (m) => git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', m);
+  git('init', '-q', '-b', 'main');
+  commit('base');
+  const ids = ['s9fix-run-1', 's9fix-run-2'];
+  for (const id of ids) git('branch', `feat/${id}`);
+  const seed = (id, title) => seedPipelineRow({ id, title, status: 'done', branch: { source: 'main', feature: `feat/${id}` } });
+  seed(ids[0], 'Shape it');
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run('{"smallRuns":true}', ids[0]);
+  const outline = { why: 'w', slices: [1, 2].map((i) => ({ id: `s${i}`, title: `Slice ${i}`, goal: 'g', inScope: [], outOfScope: [],
+    acceptance: [], dependsOn: [], estimate: 'small' })), agreed: [{ id: 'R-po-1', text: 'People see it' }], leftOut: [] };
+  const { id } = createSliceFeature({ pipelineId: ids[0], projectDir: dir, title: 'Charts', outline, perspectives: [], workflowId: 'wf_shape' });
+  const t = getDb().prepare('SELECT ticket_id FROM shape_feature_slices WHERE feature_id = ? AND idx = 2').get(id).ticket_id;
+  seed(ids[1], 'Slice 2');
+  getDb().prepare("UPDATE scheduled_runs SET status = 'fired', pipeline_id = ? WHERE id = ?").run(ids[1], t);
+  const check = { round: 1, ticketId: null, pipelineId: null, head: { pipelineId: ids[1] }, headSha: git('rev-parse', `feat/${ids[1]}`), state: 'clean',
+    result: { held: ['R-po-1'], gaps: [], findings: [] }, gapRuns: [], extra: 0, fixCycles: 1, at: '2026-11-27T10:00:00.000Z' };
+  const stored = JSON.parse(getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(id).outline);
+  getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify({ ...stored, verify: { checks: [check] } }), id);
+  git('checkout', '-q', `feat/${ids[1]}`);
+  commit('note fix');
+  getDb().prepare('UPDATE pipelines SET updated_at = ? WHERE id IN (?, ?)').run(new Date().toISOString(), ...ids);
+  const view = featureView(id);
+  const raw = listRunGroups().find((g) => g.id === id);
+  const group = { ...groupItem(raw), checks: (raw.checks || []).map((c) => ({ kind: 'check', round: c.round, state: c.state, gaps: c.gaps,
+    fixRuns: c.fixRuns, pipelineId: c.pipelineId, runId: '', href: c.pipelineId ? `#history/k/${c.pipelineId}` : '#runs' })) };
+  return { own: ids[0], view, group, members: groupRow(group, { now: NOW }).members };
+}
+
+test('s9 D5: after a passed round whose note fix moved the head, the row, the head and the chat card read one checking line', () => withEnvVars(ON, () => {
+  const w = passedThenNoteFix();
+  assert.equal(w.view.verify.state, 'verifying', 'the fixture: the view already reads checking');
+  const lines = {
+    row: rowLine(doc(), w.group).text,
+    head: headLine(doc(), w.members, { verify: w.view.verify, next: w.view.next?.technical ?? null }),
+    card: cardStatus(doc(), w.view.slices, new Map(), { own: w.own, view: w.view }).line,
+  };
+  assert.ok(lines.head?.startsWith(CHECKING), JSON.stringify(lines));
+  assert.deepEqual(lines, all(lines.head));
+}));
+
+/** The Verifier row's shield on the Runs list, the feature page and the chat card, in a document whose window answers
+ *  reduced motion with `reduce`. */
+function shields(w, reduce) {
+  const still = () => {
+    const d = doc();
+    d.defaultView.matchMedia = (q) => ({ matches: reduce && /prefers-reduced-motion:\s*reduce/.test(q), media: q, addEventListener() {}, removeEventListener() {} });
+    return d;
+  };
+  const list = still();
+  const host = list.createElement('div');
+  list.body.append(host);
+  host.append(...renderRunsList(list, buildRunsModel({ history: historyOf(w.group), groups: [w.group], toggled: new Map([['chain:feat_1', true]]), now: NOW })));
+  const page = pageHost(still(), w.members, { feature: w.view });
+  const card = cardHost(still(), w.slices, new Map(), { own: 'p1', view: w.view });
+  const marks = {
+    'Runs list': [...host.querySelectorAll('.runs-item[data-level="check"] > .runs-pick > .vmark[data-tone="checking"]')],
+    'feature page': [...page.root.querySelectorAll('.run-member[data-key="verifier"] > .vmark[data-tone="checking"]')],
+    'chat card': [...card.root.querySelectorAll('.run-member[data-key="verifier"] > .vmark[data-tone="checking"]')],
+  };
+  const out = Object.fromEntries(Object.entries(marks).map(([name, m]) => [name, m.map((x) => x.classList.contains('is-pulse'))]));
+  page.dispose();
+  card.dispose();
+  return out;
+}
+
+test('s9 R-qa-11: the checking shield pulses on the Runs list check row, the feature page and the chat card', () => {
+  assert.deepEqual(shields(ROUND_ONE(), false), { 'Runs list': [true], 'feature page': [true], 'chat card': [true] });
+});
+
+test('s9 R-qa-11: under reduced motion none of the three shields pulses', () => {
+  assert.deepEqual(shields(ROUND_ONE(), true), { 'Runs list': [false], 'feature page': [false], 'chat card': [false] });
+  assert.deepEqual(shields(ROUND_ONE(), false)['chat card'], [true], 'the positive control');
+});
+

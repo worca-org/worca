@@ -31,6 +31,12 @@ export function engineNotReady(catalog, engine) {
   const why = catalog && catalog.notReady && typeof catalog.notReady === 'object' ? catalog.notReady[engine] : null;
   return typeof why === 'string' && why ? why : null;
 }
+/** Why a new chat on `engine` has no model (GET /api/ask/models `refusals`: Claude Code signed out with the Everyday
+ *  tasks role empty, or Worca's default not in the catalog): the line naming the role to set, or null. */
+export function engineRefusalText(catalog, engine) {
+  const r = catalog && catalog.refusals && typeof catalog.refusals === 'object' ? catalog.refusals[engine] : null;
+  return r && typeof r.message === 'string' && r.message ? r.message : null;
+}
 /** The model button's words when the catalog names engines not installed here and no engine in the picker has a model
  *  a new chat can take (the rest have none yet): its menu lists the harnesses to set up instead. */
 export const SET_UP_HARNESS = 'Set up a harness';

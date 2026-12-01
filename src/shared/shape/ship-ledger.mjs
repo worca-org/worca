@@ -2,8 +2,10 @@
 // once (featureView's `ship.smallRuns`): the requirement rows (owned by a run, or confirmed by a person in a role), the
 // block reason while a confirmed one waits, the Not met / Dropped lines and the Care outcome line. Pure; the server computes it and every surface
 // reads the result.
-import { CONFIRM_ROLES, careChoiceText } from './feature-record.mjs';
+import { CONFIRM_ROLES, careChoiceText, careLabel } from './feature-record.mjs';
 import { MARK_WORDS, requirementStatus } from './req-status.mjs';
+import { noteSettled } from './note-answers.mjs';
+import { criteriaCount } from './stored-words.mjs';
 
 export { MARK_WORDS };
 
@@ -101,9 +103,12 @@ export const findingsState = (n) => (n === 1 ? FINDINGS_STATE : "Your turn: ackn
  *  null when there are none. */
 function findingsGate(verify) {
   if (!verify || (verify.state !== 'clean' && verify.state !== 'accepted')) return null;
-  const items = list(verify.findings).filter((f) => f && f.id).map((f) => ({ id: f.id, text: f.text, ack: f.ack ?? null }));
+  const items = list(verify.findings).filter((f) => f && f.id)
+    .map((f) => ({ id: f.id, text: f.text, ack: f.ack ?? null, ...('answer' in f ? { answer: f.answer } : {}),
+      ...('run' in f ? { run: f.run } : {}) }));
   if (!items.length) return null;
-  return { items, checkAt: verify.checkAt ?? null, open: items.filter((f) => !f.ack).length };
+  // Slice 15 (D6): a note on Later is settled too; slice 16: a Fix now note once its run is added.
+  return { items, checkAt: verify.checkAt ?? null, open: items.filter((f) => !noteSettled(f)).length };
 }
 
 /** Slice 9 (owner direction): whether a hold text needs you: the confirmation hold, or the Verifier's notes hold
@@ -164,7 +169,7 @@ export function shipLedger({ agreed = [], kinds = [], acceptance = [], verify = 
   // Slice 7 (D5): judged (flag on, marked), the reason names you; unjudged it names the role, as before.
   const who = judged ? 'you' : andList(labels);
   const reason = unowned.length ? unownedReason(unowned) : open.length
-    ? labels.length > 1 ? `Waiting for ${who} to confirm ${plural(open.length, 'requirement')}`
+    ? labels.length > 1 ? `Waiting for ${who} to confirm ${criteriaCount(open.length, judged)}`
       : `Waiting for ${who} to confirm ${waiting[0]}${waiting.length > 1 ? ` and ${waiting.length - 1} more` : ''}`
     : needs.length ? REASON_FIRST : null;
   const findings = findingsGate(verify);
@@ -191,10 +196,11 @@ export function unmetLines(ledger) {
 
 /** The Care row and PR line: the choice, and the outcome once the feature has recorded figures. `met` is the live
  *  ledger's count; only the gaps and the changes after ship come from the figures. → {choice, outcome, line} */
-export function careOutcome(care, figures, met) {
+export function careOutcome(care, figures, met, { effort = false, criteria = false } = {}) {
   const choice = careChoiceText(care);
   const m = met || { met: 0, total: 0 };
-  const outcome = figures ? `${m.met} of ${m.total} built requirements met · ${plural(Number(figures.gapsAtEnd) || 0, 'gap')} found at the end`
+  const noun = !criteria ? 'requirements' : m.total === 1 ? 'criterion' : 'criteria';
+  const outcome = figures ? `${m.met} of ${m.total} built ${noun} met · ${plural(Number(figures.gapsAtEnd) || 0, 'gap')} found at the end`
     + ` · ${Number(figures.changesAfterShip) || 0} changes after ship so far` : null;
-  return { choice, outcome, line: `Care: ${choice}${outcome ? ` · ${outcome}` : ''}` };
+  return { choice, outcome, line: `${careLabel(effort)}: ${choice}${outcome ? ` · ${outcome}` : ''}` };
 }

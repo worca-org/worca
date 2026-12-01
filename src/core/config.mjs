@@ -36,8 +36,8 @@ import { policyCatalogModels, teamDefault, cachedFieldsFor } from './policy/cach
 import { PREDEFINED_LIST_PRICES, CODEX_PRICES, codexCachedRate } from './list-prices.mjs';
 import { validateNightPatch } from './night/config.mjs';
 import { normalizeProjectActions, EMPTY_PROJECT_ACTIONS } from './actions/model.mjs';
-import { setCascadeModelOwnerReader, resolveSetting } from './settings-cascade.mjs';
-import { resolveRolePick, roleOf, projectRoles, setRoleModelOwnerReader, setRoleAuthReader } from './model-roles.mjs';
+import { setCascadeModelOwnerReader, stepSlotLayers } from './settings-cascade.mjs';
+import { projectRoles, setRoleModelOwnerReader, setRoleAuthReader, setRoleModelLabelReader, setRoleCatalogReader, stepRolePick } from './model-roles.mjs';
 
 /**
  * Recompute the agent step list FRESH from the layered registry (repo agents/ +
@@ -668,6 +668,10 @@ export async function listModels(projectDir) {
   return composeCatalog(customModels, { projectDir });
 }
 
+/** The project-less catalog (listModels('')), synchronously: what a sync reader such as the judge's followed model
+ *  checks against. */
+export function listModelsNow() { return composeCatalog([]); }
+
 /** A vault reference in a model's env, resolved as that env key's settings field ('' when it does not resolve). */
 function resolveModelEnvRef(value, key) {
   try { return resolveSettingsSecretSync(value, settingsSecretField('models', 'env', key)); } catch { return ''; }
@@ -854,8 +858,13 @@ export function engineOfModel(modelId, { projectDir = null } = {}) {
 setCascadeModelOwnerReader((id, { projectDir = null } = {}) => enginesOfModel(id, { projectDir }));
 // Roles check their model with the same reader (a role on a model a failed import never created falls back, D3).
 setRoleModelOwnerReader((id) => enginesOfModel(id));
-// #1450 D-n: helpers read Claude's sign-in synchronously from the role probe's memo; cold → 'unknown' → Worca default.
-setRoleAuthReader(() => roleAuthMemo?.state ?? 'unknown');
+// A stored getter-slot id (Run naming, Command summaries…) is checked for catalog membership with this reader.
+setRoleCatalogReader((id, engine) => catalogHasModel(id, { engine }));
+// #1450 D-n: helpers read Claude's sign-in synchronously from the role probe's memo; cold or expired → 'unknown', so
+// the next async job probes again (a stale 'signed-out' would keep refusing after the person signs in).
+setRoleAuthReader(() => (roleAuthMemo && Date.now() - roleAuthMemo.at < ROLE_AUTH_TTL_MS ? roleAuthMemo.state : 'unknown'));
+// Refusal lines name Worca's default by its catalog label.
+setRoleModelLabelReader((id) => modelLabelOf(id));
 
 /** Why a run-level model cannot run on `engine` (no harness of its connection is that engine), else null. */
 export function foreignRunModel(model, engine, projectDir = null) {
@@ -922,7 +931,8 @@ export async function assertDesignModelsSlots(input) {
 export function stepSlotDefaults(engine = 'claude', { projectDir = null, workspace = false } = {}) {
   const eng = MODEL_ENGINES.includes(engine) ? engine : 'claude'; const out = {};
   for (const { key } of agentSteps()) {
-    let layers; try { layers = resolveSetting(`models.${eng}.steps.${key}`, projectDir ? { projectDir, workspace } : { workspace }).layers; } catch { continue; }
+    const layers = stepSlotLayers(eng, key, projectDir ? { projectDir, workspace } : { workspace });
+    if (!layers) continue;
     const pick = eng === 'claude' ? (layers.user !== undefined ? ['user', layers.user] : layers.team !== undefined ? ['team', layers.team] : null)
       : (!workspace && layers.project !== undefined ? ['project', layers.project] : layers.user !== undefined ? ['user', layers.user] : null);
     if (pick) out[key] = { ...pick[1], source: pick[0] };
@@ -942,8 +952,13 @@ async function roleClaudeAuth(now = Date.now()) {
   roleAuthMemo = { state, at: now };
   return state;
 }
+/** Claude Code's sign-in state for role resolution (memoised ROLE_AUTH_TTL_MS): what an async resolver awaits so the
+ *  sync readers (roleAuthState) see a definite state. */
+export const claudeAuthForRoles = roleClaudeAuth;
 /** Test seam: forget the memoised auth state (qa-2-4). */
 export function _resetRoleAuthForTests() { roleAuthMemo = null; }
+/** Test seam: set the memoised auth state ('signed-in' | 'signed-out' | 'unknown'), stored at `at`. */
+export function _setRoleAuthForTests(state, at = Date.now()) { roleAuthMemo = { state, at }; }
 export async function projectRolesFor(engine, projectDir, deps = {}) {
   const user = deps.user ?? modelRolesSetting();
   let team = deps.team !== undefined ? deps.team : (projectDir ? cachedFieldsFor(projectDir)['models.roles'] || null : null);
@@ -976,7 +991,7 @@ export async function resolveStepModels(projectDir, fallbackModel, engine = 'cla
     const sel = own.model || own.effort ? own : (slots[key] || {});
     // Model roles (D3, D15): after the slot's own value and the run's model, before "no --model"; team roles included.
     // #1450: an empty role resolves to Worca's default (filled like a role); "Let <tool> decide" leaves it unset.
-    const pick = !sel.model && !sel.effort && !fallback ? resolveRolePick(eng, roleOf(`steps.${key}`, { name: label }), { roles }) : null;
+    const pick = !sel.model && !sel.effort && !fallback ? stepRolePick(eng, { key, name: label }, { roles }) : null;
     const role = pick && pick.kind !== 'cli-decides' ? pick : null;
     const roleModel = role ? modelForEngine(role.model, eng, { projectDir }) : undefined;
     out[key] = { model: modelForEngine(sel.model || undefined, eng, { projectDir }) || fallback || roleModel || undefined, effort: sel.effort || (roleModel ? role.effort : undefined) };

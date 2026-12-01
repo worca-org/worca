@@ -31,7 +31,7 @@ test('it seeds the four worlds (base, held, change, failed) and shoots the Chat 
 
 test('it checks the four required words and marks', () => {
   const s = src();
-  for (const w of ['waits for run 2 (needs you), 6', 'after run 3', 'next · small change run', 'waits for run 7, 10']) assert.ok(s.includes(w), w);
+  for (const w of ['waits for run 2 (needs you), 6', 'Answered · continues after run 3', 'next · small change run', 'waits for run 7, 10']) assert.ok(s.includes(w), w);
   assert.match(s, /data-symbol|dataset\.symbol/);
   assert.match(s, /alert/);
   assert.match(s, /is-dashed-ring/);
@@ -129,7 +129,7 @@ test('s7: it adds the line surface (SURFACE=line), the worlds busy, next, two an
 
 test('s7: it checks the exact lines, "4 need you" once, no chip in two, the chip height and the card detail\'s line count', () => {
   const s = src();
-  for (const t of ['Run 6 reviewing · next: run 9', '2 of 16 runs done', 'next: run 9', 'Run 8 building, run 10 building · next: run 13',
+  for (const t of ['Run 6 of 16 · Review', '2 of 16 runs done', 'next: run 9', 'Run 8 of 16 · Build, run 10 · Build',
     'Nothing can go on until you act', '4 need you', '1 needs you']) assert.ok(s.includes(t), t);
   assert.match(s, /data-need|dataset\.need/);
   assert.match(s, /need you[^\n]*once|once[^\n]*need you/i, 'the count is checked to appear once');
@@ -168,7 +168,7 @@ test('s8: the pointing log has before, pointed, kept and released row positions,
 });
 
 // ── Slice 9 (R-ux-4, R-qa-4): the same proof mounts the run order map on the served page and checks its real rects ─────
-test('s9: it adds the map surface (SURFACE=map), the worlds base, busy, held, change and after2, shoots map-{world}-{theme}.png and checks segments against the dot and label rects, the base world\'s 15 pairs, aria-hidden, the Tab check on an overflowing map, the card\'s dot classes, the pulse, and fails on overlaps', () => {
+test('s9: it adds the map surface (SURFACE=map), the worlds base, busy, held, change and after2, shoots map-{world}-{theme}.png and checks segments against the dot and label rects, the base world\'s 15 pairs, the root named "Run order" and not hidden, no sideways scroll and the Tab check at 240px, the card\'s dot classes, the pulse, and fails on overlaps', () => {
   const s = src();
   assert.match(s, /!process\.env\.SURFACE[^\n]*SURFACE === 'map'/, 'SURFACE=map runs it, and so does a run with no SURFACE');
   assert.match(s, /WORLDS = [^\n]*SURFACE !== 'map'/, 'SURFACE=map skips the rows worlds');
@@ -183,7 +183,13 @@ test('s9: it adds the map surface (SURFACE=map), the worlds base, busy, held, ch
     assert.match(s, new RegExp(`\\b${a}\\s*(?:,|→|->|>|-)\\s*${b}\\b`), `base pair ${a}→${b}`);
   }
   assert.match(s, /aria-hidden|ariaHidden/);
+  // The map fits its width (item B): a named group, never hidden, with no sideways scroll when its host is narrow.
+  assert.match(s, /['"]group['"]/, 'the root is checked to have role="group"');
+  assert.match(s, /['"]Run order['"]/, 'the root is checked to be named "Run order"');
+  assert.doesNotMatch(s, /ariaHidden === 'true'/, 'the root is no longer expected to be aria-hidden');
   assert.match(s, /\b240\b/, 'the host is narrowed to 240px');
+  assert.match(s, /check\([\w.]*\.sw <= [\w.]*\.cw\b[^\n]*MAP_NARROW/, 'narrowed to 240px: scrollWidth <= clientWidth');
+  assert.doesNotMatch(s, /scroll\.sw > scroll\.cw/, 'the narrowed map is no longer expected to overflow');
   assert.match(s, /Input\.dispatchKeyEvent/);
   assert.match(s, /['"]Tab['"]/);
   assert.match(s, /is-violet/, 'merged rows keep a model-only dot');
@@ -196,11 +202,11 @@ test('s9: it adds the map surface (SURFACE=map), the worlds base, busy, held, ch
 });
 
 // ── Slice 12 (R-arch-1): the line surface proves run 1, which runs in the Chat card's own pipeline ────────────────────
-test('s12: the line surface adds the first world (run 1 reviewing, nothing done) and checks the card\'s run 1 row', () => {
+test('s12: the line surface adds the first world (run 1 at the Reviewer, nothing done) and checks the card\'s run 1 row', () => {
   const s = src();
   assert.match(s, /['"]line-first['"]\s*:[^\n]*1:\s*\{\s*pipe:\s*'running'\s*\}[^\n]*1:\s*'n_review'/, 'SPECS line-first: run 1 running at the Reviewer');
-  assert.match(s, /\bfirst\s*:\s*\{\s*line:\s*'Run 1 reviewing · next: run 9',\s*done:\s*'0 of 16 runs done',\s*chip:\s*''/, 'LINE_WORLDS first');
-  assert.match(s, /===\s*'first'[\s\S]{0,600}reviewing/, 'the first world\'s extra card check: run 1\'s row reads reviewing');
+  assert.match(s, /\bfirst\s*:\s*\{\s*line:\s*'Run 1 of 16 · Review',\s*done:\s*'0 of 16 runs done',\s*chip:\s*''/, 'LINE_WORLDS first');
+  assert.match(s, /===\s*'first'[\s\S]{0,600}['"]Review['"]/, 'the first world\'s extra card check: run 1\'s row reads Review');
 });
 
 // ── Slice 13 (R-ux-5): the stops surface proves each open line's step card draws as the card question, each fact once ──
@@ -280,4 +286,133 @@ test('s16: it shoots the held group line, Resume, menu and toasts, the refused r
   for (const w of ['runs-group-held-', 'chat-resume-held-', 'resume-menu-held-', 'resume-held-toast-', 'resume-refused-',
     'rows-refused-', 'rows-cannot-start-']) assert.ok(s.includes(w), w);
   assert.match(s, /\/api\/resume/, 'the hold and the refusal come from a real resume');
+});
+
+// ── Shaper small runs slice 7 (G3, G4, G6): the work surface proves the working-run wording and the narrow line ───────
+test('s7: it adds the work surface with a review-fix world and names its shots per theme and width', () => {
+  const s = src();
+  assert.match(s, /\bwork\b\s*:|['"]work['"]/, 'the work surface');
+  assert.match(s, /work-review-fix/, 'the review-fix world');
+  assert.match(s, /work-review-fix-\$\{[^}]*theme[^}]*\}-\$\{[^}]+\}\.png/i, 'work-review-fix-{theme}-{width}.png');
+  assert.match(s, /Review · fixing \d+ findings?/, 'the line it expects');
+});
+
+test('s7: at 360px it measures each split line: lead and stage whole, the detail cut, one line box', () => {
+  const s = src();
+  for (const part of ['run-work-line', 'run-work-lead', 'run-work-stage', 'run-work-detail']) assert.ok(s.includes(part), part);
+  assert.match(s, /scrollWidth\s*<=\s*[\w.]*clientWidth|\.sw\s*<=\s*[\w.]*\.cw/, 'whole: scrollWidth <= clientWidth');
+  assert.match(s, /scrollWidth\s*>\s*[\w.]*clientWidth|\.sw\s*>\s*[\w.]*\.cw/, 'cut: scrollWidth > clientWidth');
+  assert.match(s, /lineHeight/, 'one line box');
+});
+
+test('s7: the side list\'s barred row is judged as the card\'s word without its stage lead', () => {
+  const s = src();
+  const judge = s.match(/function judgeSide\b[\s\S]*?\n\}/)?.[0] || '';
+  assert.ok(judge, 'judgeSide');
+  assert.doesNotMatch(judge, /filter\(\(r\) => r\.word !== cat\(r\.run\)\.word \|\|/, 'a barred row no longer has to repeat the card\'s word');
+  assert.match(judge, /stage ?lead|dropLead|withoutStage/i, 'the rule names the stage lead it takes off');
+});
+
+// ── Slice 8 (R-po-5: G11, G12): the held answer's proof ─────────────────────────────────────────────────────────────
+test('s8: it adds the held-answer surface, shot light and dark at 1280px and 360px, with the done rows', () => {
+  const s = src();
+  assert.match(s, /['"]held-answer['"]|\bheld-answer\b\s*:/, 'the held-answer surface');
+  assert.match(s, /held-answer-\$\{[A-Za-z.]+\}-\$\{[A-Za-z.]+\}\.png/, 'shots named held-answer-{theme}-{width}.png');
+  assert.match(s, /THEMES = \['light', 'dark'\]/);
+  assert.match(s, /\b1280\b/);
+  assert.match(s, /\b360\b/);
+  assert.match(s, /some-done/, 'the done rows come from the some-done world');
+  // The review's fit-1-1 and requirements-1-1: the bar is on screen, the done rows are shot at 360px too.
+  assert.ok(s.includes('!bar.hidden && !!bar.offsetParent'), 'the held bar is checked visible, not only marked still');
+  assert.ok(s.includes('check(h.barShown,'), 'a hidden bar fails the walk');
+  assert.ok(s.includes('for (const width of [WIDE, SIDE_NARROW]) for (const surface of [\'card\', \'page\'])'), 'done rows at 1280px and 360px');
+});
+
+test('s8: it reads the held bar\'s fill transition and the receipt panel\'s wash in the browser', () => {
+  const s = src();
+  assert.match(s, /transitionDuration|transition-duration/);
+  assert.match(s, /backgroundColor|background-color/);
+  assert.match(s, /data-held|dataset\.held/);
+  assert.match(s, /data-still|dataset\.still/);
+});
+
+// ── Slice 10 (R-ux-2, I1-I6): a flag-started run's Agents tab and the one linking line ──────────────────────────────
+test('s10: it adds the agents-tab surface, skips the world loop for it, and shoots light and dark at 1280px and 360px', () => {
+  const s = src();
+  assert.match(s, /SURFACE === ['"]agents-tab['"]/, 'the agents-tab surface');
+  assert.match(s, /WORLDS = [^\n]*SURFACE !== 'agents-tab'/, 'excluded from the default world loop');
+  assert.match(s, /agents-tab-\$\{[A-Za-z.]+\}-\$\{[A-Za-z.]+\}\.png/, 'shots named agents-tab-{theme}-{width}.png');
+  assert.match(s, /THEMES = \['light', 'dark'\]/);
+  assert.match(s, /\b1280\b/);
+  assert.match(s, /\b360\b/);
+  assert.match(s.slice(0, s.indexOf('\nimport ')), /agents-tab/, 'the header comment names the surface');
+});
+
+test('s10: it judges the line, the tab at Simple and Expert, the side panel, the underline and the four-reviewer line', () => {
+  // Each needle is new with this surface: none is satisfied by an earlier surface's code.
+  const s = src();
+  for (const part of ['Review · fixing 1 finding · Correctness reviewer', 'run-agents-now', 'Sub-agents', 'and 3 more', 'run-work-tail', '/overview']) {
+    assert.ok(s.includes(part), part);
+  }
+  assert.match(s, /uiLevel[^\n]*simple|setLevel\([^)]*simple|['"]simple['"]/, 'a Simple walk of the tab');
+  assert.match(s, /textDecoration|text-decoration/, 'the underline is read on hover and focus');
+});
+
+// ── Shaper slice 12 (D16, T12, R-qa-9): the criteria surface, a marked feature's Shaper words on five cells ───────────
+/** The `criteria` section of the script: from its SURFACE guard to the next top-level `if (` or the closing log. */
+const criteriaPart = (s) => {
+  const at = s.search(/\|\| process\.env\.SURFACE === 'criteria'\) \{/);
+  if (at < 0) return '';
+  const rest = s.slice(at);
+  const end = rest.slice(1).search(/\n(?:if \(|\/\/ Slice 16 \(R-qa-5\): each ask)/);
+  return end < 0 ? rest : rest.slice(0, end + 1);
+};
+
+test('s12: it adds the criteria surface (SURFACE=criteria), skips the world loop for it, and the header names it', () => {
+  const s = src();
+  assert.match(s, /\(!process\.env\.WORLD && !process\.env\.SURFACE\) \|\| process\.env\.SURFACE === 'criteria'\) \{/, 'run alone or in a full run');
+  assert.match(s, /WORLDS = [^\n]*SURFACE !== 'criteria'/, 'excluded from the default world loop');
+  assert.match(s.slice(0, s.indexOf('\nimport ')), /SURFACE=criteria/, 'the header comment names the surface');
+  assert.ok(criteriaPart(s), 'the criteria section');
+});
+
+test('s12: the five cells of a marked feature, shot light and dark at 1280px and 360px', () => {
+  const part = criteriaPart(src());
+  assert.match(part, /CRITERIA_CELLS = \['tab', 'overview', 'start', 'ship', 'stop'\]/, 'the five cells, in order');
+  assert.match(part, /for \(const theme of THEMES\)/);
+  assert.match(part, /for \(const width of \[WIDE, SIDE_NARROW\]\)/, '1280px and 360px');
+  assert.match(part, /criteria-\$\{[A-Za-z.]*cell[A-Za-z.]*\}-\$\{[A-Za-z.]*theme[A-Za-z.]*\}-\$\{[A-Za-z.]*width[A-Za-z.]*\}\.png/,
+    'shots named criteria-{cell}-{theme}-{width}.png');
+});
+
+test('s12: the cells read the new words: the tab, the Overview label, Start shaping, the Ship card and a run stop', () => {
+  const part = criteriaPart(src());
+  assert.match(part, /\.gpage-tabs \.rd-tab\[data-tab=\\?["']requirements\\?["']\]/, 'the tab is read by its kept id');
+  assert.match(part, /['"]Story criteria['"]/, 'the tab and the Overview label read "Story criteria"');
+  assert.match(part, /\.gpage-labels[^\n]*data-fact=\\?["']requirements\\?["']/, 'the Overview card\'s label row');
+  assert.ok(part.includes("'Start shaping'"), 'the Start card\'s main button');
+  assert.match(part, /\.stopa-main|\.care-go/, 'the Start card\'s main is read');
+  assert.match(part, /ask-shipcard/, 'the Ship card is read');
+  assert.match(part, /\bcriteri(?:on|a)\b[^\n]*(?:stop|Your turn)|(?:stop|Your turn)[^\n]*\bcriteri(?:on|a)\b/, 'a run stop in the new words');
+  assert.match(part, /\/requirement\/i/, 'no cell of the marked feature says "requirement"');
+});
+
+test('s12: at 360px the tab strip shows "Story criteria" whole, and the step chip and the label carry the H6 tip as aria-description', () => {
+  const part = criteriaPart(src());
+  assert.match(part, /\.gpage-tabs/);
+  assert.match(part, /check\([\w.]*\.sw <= [\w.]*\.cw\b[^\n]*(?:SIDE_NARROW|360)/, 'the tab strip: scrollWidth <= clientWidth at 360px');
+  assert.match(part, /\.step-head \.ask-mcard-kind|\.ask-mcard-kind/, 'the Requirements step\'s chip');
+  assert.match(part, /aria-description/);
+  assert.match(part, /NEW_WORDS\.tip|Story criteria: what must be true for this story to be done\./, 'compared with the H6 sentence');
+});
+
+test('s12: a marked feature with the flag off keeps today\'s words, light and dark at 1280px', () => {
+  const part = criteriaPart(src());
+  assert.match(part, /CRITERIA_OFF_CELLS = \['start', 'tab'\]/, 'the two flag-off cells');
+  assert.match(part, /shaperSmallRuns['"]?\s*:\s*false/, 'the flag is turned off for these cells');
+  assert.ok(part.includes("'Start requirements'"), 'the older Start card\'s button');
+  // With the flag off dev draws no feature-layout tab (app.js storeGroupFeature): the walk checks what it does draw.
+  assert.match(part, /['"]Requirements['"]/, 'the walk names today\'s tab word');
+  assert.match(part, /criteria-off-\$\{[A-Za-z.]*cell[A-Za-z.]*\}-\$\{[A-Za-z.]*theme[A-Za-z.]*\}-1280\.png/, 'criteria-off-{cell}-{theme}-1280.png');
+  assert.doesNotMatch(part, /criteria-off-[^\n]*-360/, 'the flag-off cells are shot at 1280px only');
 });

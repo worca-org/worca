@@ -509,6 +509,7 @@ test('a refused switch keeps the chat on its engine and says why', async () => {
   assert.equal(toasts.length, 1);
   assert.match(toasts[0].textContent, /Could not switch this chat to Claude/);
   assert.match(toasts[0].textContent, /not signed in/);
+  assert.equal(toasts[0].dataset.subject, `chat:${TID}`, 'leaves with its chat');
 });
 
 test('while a reply runs, other engines\' models are disabled and nothing is sent', async () => {
@@ -522,6 +523,7 @@ test('while a reply runs, other engines\' models are disabled and nothing is sen
   await settle(ctx);
   assert.deepEqual(posts, []);
   assert.match(ctx.doc.querySelector('#toasts .toast.err').textContent, /A reply is running/, 'a row enabled from before the reply says why nothing happens');
+  assert.equal(ctx.doc.querySelector('#toasts .toast.err').dataset.subject, `chat:${TID}`);
 });
 
 test('a model or effort picked on an engine is remembered for that engine', async () => {

@@ -51,7 +51,7 @@ import {
 } from './graph/builtin-workflows.mjs';
 export { GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, LEAN_WORKFLOW_ID, AUTO_WORKFLOW_ID, GRAPH_MEMORY_DEFRAG_WORKFLOW, GRAPH_SHAPE_WORKFLOW, MEMORY_DEFRAG_WORKFLOW_ID, WORKSPACE_SCAN_WORKFLOW_ID, GRAPH_WORKSPACE_RESYNTH_WORKFLOW, WORKSPACE_RESYNTH_WORKFLOW_ID, isReservedWorkflowId, runnableOf, readRunnableWorkflow };
 import { registryPortsFn } from './graph/registry-ports.mjs';
-import { resolveRolePick, resolveRoleModel, roleOf, MODEL_ROLES } from './model-roles.mjs';
+import { resolveRolePick, resolveRoleModel, roleOf, MODEL_ROLES, stepRolePick } from './model-roles.mjs';
 import { roleDefaultFor } from './role-defaults.mjs';
 import { parseFrontmatter } from './frontmatter.mjs';
 
@@ -769,12 +769,13 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
     if (runModel) return NO_PICK;
     const role = roleOf(`steps.${authored}`, { name: meta?.displayName || '' });
     const floorAuth = async () => (engine === 'claude' ? authState() : 'unknown');
-    let hit = ignore ? null : resolveRolePick(engine, role, { ...(projectRoleSet ? { roles: projectRoleSet } : {}), floor: false });
+    const step = { key: authored, name: meta?.displayName || '' };
+    let hit = ignore ? null : stepRolePick(engine, step, { ...(projectRoleSet ? { roles: projectRoleSet } : {}), floor: false });
     if (hit?.kind === 'cli-decides') return { ...NO_PICK, kind: 'cli-decides' };
     if (hit) return { ...owned(hit), raw: hit, kind: 'role' };
     if (!floor) return NO_PICK;
     hit = ignore ? roleDefaultFor(engine, role, { claudeAuth: await floorAuth() })
-      : resolveRolePick(engine, role, { ...(projectRoleSet ? { roles: projectRoleSet } : {}), claudeAuth: await floorAuth() });
+      : stepRolePick(engine, step, { ...(projectRoleSet ? { roles: projectRoleSet } : {}), claudeAuth: await floorAuth() });
     if (!hit) return NO_PICK;
     const o = owned(hit);
     return o.pick.model ? { ...o, kind: 'worca-default' } : NO_PICK;
@@ -1114,11 +1115,23 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
     if (runModel && needsSignIn(runModel)) candidates.push({ model: runModel, source: 'runModel' });
     if (candidates.length && (await authState()) === 'signed-out') signInBlocked.push(...candidates);
   }
+  // The step refusal (one rule with every job's, model-roles.mjs resolveJobModel): a Claude agent node no layer gave a
+  // model (its role empty, Worca's default dropped: Claude Code is definitely signed out). An Auto run skips the
+  // person's roles, so it keeps the sign-in wording; "Let Claude Code decide" and run-model nodes are never listed.
+  const roleUnset = [];
+  if (!ignore) {
+    const empty = Object.values(nodes).filter((nc) => nc.kind === 'agent' && (nc.engine || engine) === 'claude' && !nc.model && nc.modelSource === null);
+    if (empty.length && (await authState()) === 'signed-out') {
+      for (const nc of empty) {
+        roleUnset.push({ nodeId: nc.nodeId, node: nc.meta?.displayName || nc.key, role: roleOf(`steps.${nc.authoredKey || nc.key}`, { name: nc.meta?.displayName || '' }) });
+      }
+    }
+  }
   // #1450: Claude Code's sign-in when this resolve read a definite one ('signed-in' | 'signed-out'); absent otherwise.
   const authSeen = authP ? await authP : 'unknown';
   return {
     template: tpl, ports: portsFn, loops, nodes, wires, agentsByKey, agentKeys, scriptsByKey, scriptKeys,
-    ...(factoryNotes.length ? { factoryNotes } : {}), ...(signInBlocked.length ? { signInBlocked } : {}),
+    ...(factoryNotes.length ? { factoryNotes } : {}), ...(signInBlocked.length ? { signInBlocked } : {}), ...(roleUnset.length ? { roleUnset } : {}),
     ...(authSeen === 'unknown' ? {} : { claudeAuth: authSeen }),
     ...(fillNotes ? { fillNotes } : {}),
     ...(Number.isInteger(stored.versionNo) ? { versionNo: stored.versionNo } : {}), // the named version that runs, only when one does

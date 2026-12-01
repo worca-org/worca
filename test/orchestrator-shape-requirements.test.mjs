@@ -20,6 +20,7 @@ import { projectKey, projectStorePath } from '../src/core/store.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { getTicket } from '../src/core/scheduler.mjs';
 import { slicePrPreamble } from '../src/core/shape/features.mjs';
+import { normalizeDecisions } from '../src/shared/review/decisions.mjs';
 
 useTempHome(after);
 
@@ -653,7 +654,7 @@ test('small runs: no example: approve refused with the no-example message, the h
   await h.done;
   assert.ok(refused, 'the requirements hold was raised');
   const errors = refused.err?.errors || refused.err?.payload?.errors;
-  assert.deepEqual(errors, [{ path: 'decision', code: 'invalid', message: '1 requirement has no example yet: ask for changes' }]);
+  assert.deepEqual(errors, [{ path: 'decision', code: 'invalid', message: '1 criterion has no example yet: ask for changes' }]);
 })));
 
 test('small runs: an example removed from the file during the hold is caught on approve', () => withSmallRuns(true, async () => {
@@ -671,7 +672,7 @@ test('small runs: an example removed from the file during the hold is caught on 
   });
   await h.done;
   assert.equal(ids.length, 2, 'asked again after the stale approve');
-  assert.ok(auditOf(h.orch).some((t) => /requirements changed during the hold/.test(t)));
+  assert.ok(auditOf(h.orch).some((t) => /criteria changed during the hold/.test(t)));
 }));
 
 const SEC_DESIGN = (round) => JSON.stringify([
@@ -756,6 +757,124 @@ function startSplit({ position = 'balanced', outline = 'pass', challenge = null,
   });
   return h;
 }
+
+// The feature log's record (D7) on a marked run's attached agreement and requirement picks, as their writers store it.
+const recordOf = (orch, re) => {
+  const row = getDb().prepare('SELECT text, actor, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(orch.getState().id)
+    .find((r) => re.test(r.text));
+  assert.ok(row?.meta, `${re}: ${auditOf(orch).join('\n')}`);
+  return { text: row.text, actor: row.actor, meta: JSON.parse(row.meta) };
+};
+
+test('D7: a marked run\'s requirement picks are the person\'s decision, with each pick in its facts', () => withSmallRuns(true, async () => {
+  const h = startSR({}, (q, orch) => (isReqAsk(q) ? orch.answer(q.id, { decision: 'approve', decisions: { 'd-1': 'include' } }, 'ann') : approve(q, orch)));
+  const res = await h.done;
+  assert.equal(res.status, 'done', `${res.error} | ${h.orch.pauseDetail}`);
+  const row = recordOf(h.orch, /^Approval .+: \d+ decision\(s\) recorded\.$/);
+  assert.equal(row.actor, 'ann');
+  assert.deepEqual([row.meta.kind, row.meta.by, row.meta.source], ['decision', 'you', 'requirement-picks']);
+  const decisions = reqAskOf(h).plan.decisions;
+  assert.equal(row.meta.facts.count, decisions.length);
+  assert.deepEqual(row.meta.facts.picks.map((p) => p.id), decisions.map((d) => d.id));
+  assert.equal(row.meta.facts.picks.find((p) => p.id === 'd-1').choice, 'include');
+  for (const p of row.meta.facts.picks) assert.equal(typeof p.choice, 'string', `${p.id}: a missing pick records the recommended one`);
+  // Slice 13 (R-po-3): each pick carries the words its Decisions row reads; the audit line keeps its form.
+  assert.equal(row.text, `Approval ${reqAskOf(h).id}: ${decisions.length} decision(s) recorded.`);
+  for (const p of row.meta.facts.picks) {
+    const d = decisions.find((x) => x.id === p.id);
+    const chosen = d.options.find((o) => o.value === p.choice);
+    assert.equal(p.question, d.text.slice(0, 200), `${p.id}: question`);
+    assert.equal(p.label, chosen.label.slice(0, 200), `${p.id}: label`);
+    assert.deepEqual(p.others, d.options.filter((o) => o !== chosen).map((o) => o.label.slice(0, 200)), `${p.id}: others`);
+  }
+  const of = (id) => row.meta.facts.picks.find((p) => p.id === id);
+  assert.deepEqual([of('d-1').label, of('d-1').others], ['Include them', ['Leave them out']], 'the picked option, left out of others');
+  assert.equal(of('d-2').choice, 'members', 'left to the default');
+  assert.deepEqual([of('d-2').label, of('d-2').others], ['Require project:read', ['Owner only']], 'the recommended option\'s label');
+  // The plain fields are stored only where the decision or an option has plain words.
+  assert.deepEqual([of('d-1').plainQuestion, 'plainLabel' in of('d-1'), 'plainOthers' in of('d-1')],
+    ['Should exports include email addresses?', false, false]);
+  assert.deepEqual([of('d-2').plainLabel, 'plainOthers' in of('d-2')], ['Anyone who can see the project', false]);
+  assert.deepEqual([of('d-3').plainQuestion, of('d-3').plainLabel, of('d-3').plainOthers],
+    ['What access does exporting need?', 'View access', ['Edit access']]);
+}));
+
+test('slice 13: a long question is stored cut to 200 characters in the pick\'s facts', () => withSmallRuns(true, async () => {
+  const long = `Which of these ${'very '.repeat(45)}long choices applies?`;
+  assert.ok(long.length > 200 && long.length <= 300, String(long.length));
+  _testing.runClaude = async (o) => {
+    const out = await runClaude(o);
+    const m = /^MOCK_ROLE: requirements-refine$/m.test(o.prompt) && /^MOCK_OUTS: (.+)$/m.exec(o.prompt);
+    if (m) {
+      await writeFile(m[1].split('|')[0], JSON.stringify({ decisions: [
+        { text: long, options: [{ value: 'a', label: 'The first' }, { value: 'b', label: 'The second' }], recommended: 'a' },
+      ] }), 'utf8');
+    }
+    return out;
+  };
+  const h = startSR();
+  const res = await h.done;
+  assert.equal(res.status, 'done', `${res.error} | ${h.orch.pauseDetail}`);
+  const picks = recordOf(h.orch, /^Approval .+: \d+ decision\(s\) recorded\.$/).meta.facts.picks;
+  const d1 = picks.find((p) => p.id === 'd-1');
+  assert.deepEqual([d1.question, d1.label, d1.others], [long.slice(0, 200), 'The first', ['The second']]);
+  assert.ok(!('plainQuestion' in d1) && !('plainLabel' in d1) && !('plainOthers' in d1), 'no plain words, no plain fields');
+}));
+
+// Slice 16 (R-po-3): 7 picks in plain wording pass the audit record's 4096 characters; every pick is still stored.
+test('slice 16: a large pick record keeps every pick, at most 4096 characters, under the same audit line', () => withSmallRuns(true, async () => {
+  const wide = (what) => what.padEnd(200, ' and more of it');
+  const { decisions: large } = normalizeDecisions({ decisions: Array.from({ length: 7 }, (_, i) => ({
+    text: wide(`Question ${i + 1}`), plain: wide(`Plain question ${i + 1}`), recommended: 'a',
+    options: ['a', 'b', 'c'].map((value) => ({ value, label: wide(`Answer ${value}`), plain: wide(`Plain answer ${value}`) })),
+  })) });
+  assert.equal(large.length, 7);
+  const h = startSR();
+  // Before the run reaches its requirements hold: the hold asks about these decisions.
+  const loadCriteria = h.orch._criteriaLoad.bind(h.orch);
+  h.orch._criteriaLoad = async (...args) => {
+    const got = await loadCriteria(...args);
+    return got.error ? got : { ...got, decisions: large };
+  };
+  const res = await h.done;
+  assert.equal(res.status, 'done', `${res.error} | ${h.orch.pauseDetail}`);
+  assert.deepEqual(reqAskOf(h).plan.decisions.map((d) => d.text), large.map((d) => d.text), 'the hold asked the large decisions');
+  assert.ok(JSON.stringify(large).length > 4096);
+  const row = getDb().prepare('SELECT text, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(h.orch.getState().id)
+    .find((r) => /decision\(s\) recorded\.$/.test(r.text));
+  assert.equal(row?.text, `Approval ${reqAskOf(h).id}: 7 decision(s) recorded.`);
+  assert.ok(row.meta.length <= 4096, String(row.meta.length));
+  const meta = JSON.parse(row.meta);
+  assert.deepEqual([meta.kind, meta.by, meta.source], ['decision', 'you', 'requirement-picks']);
+  assert.ok(meta.facts, 'the record keeps its facts');
+  assert.equal(meta.facts.count, 7);
+  assert.deepEqual(meta.facts.picks.map((p) => p.id), large.map((d) => d.id), 'every pick, in decision order');
+  for (const [i, p] of meta.facts.picks.entries()) {
+    assert.equal(p.choice, 'a', p.id);
+    for (const [k, start] of [['question', `Question ${i + 1}`], ['label', 'Answer a'], ['plainQuestion', `Plain question ${i + 1}`],
+      ['plainLabel', 'Plain answer a']]) assert.ok(p[k]?.startsWith(start), `${p.id}: ${k} ${p[k]}`);
+  }
+}));
+
+test('D7: a marked run\'s attached agreement is the person\'s decision, sourced attached', () => withSmallRuns(true, async () => {
+  const req = resolveShapeRequest({ shape: { size: 'large', lead: 'security' } }, { smallRuns: true });
+  const orch = createOrchestrator({ projectDir: gitDir('shapereq-attached'), workflowId: req.workflowId, prompt: 'demo', claude: { mock: true },
+    shape: req.shape, attachedRequirements: [{ seq: 2, id: 'FEAT-2', title: 'Draft two', version: 1, ready: false, criteriaCount: 0, agreed: false }] });
+  let attachedAsks = 0;
+  orch.on('question', (q) => {
+    if (q.kind === 'plan' && q.plan?.attached) { attachedAsks += 1; return setImmediate(() => orch.answer(q.id, { decision: 'approve', agreedSeqs: [2] }, 'ann')); }
+    if (q.kind === 'care') setImmediate(() => orch.answer(q.id, { care: { position: q.care.pick.position } }));
+    else if (q.kind === 'plan') setImmediate(() => approve(q, orch));
+    else if (q.kind === 'clarify' || q.kind === 'questions') setImmediate(() => orch.answer(q.id, { answers: [] }));
+    else if (q.kind === 'gate') setImmediate(() => orch.answer(q.id, { decision: 'continue' }));
+  });
+  const res = await orch.run();
+  assert.equal(res.status, 'done', `${res.error} | ${orch.pauseDetail}`);
+  assert.equal(attachedAsks, 1);
+  const row = recordOf(orch, /^Attached requirements \*\*agreed\*\* by ann\.$/);
+  assert.equal(row.actor, 'ann');
+  assert.deepEqual([row.meta.kind, row.meta.by, row.meta.source, row.meta.facts.decision], ['decision', 'you', 'attached', 'approve']);
+}));
 
 test('B4: a marked run asks Start, Requirements and Split only; the approved split starts run 1 with the Start Care', async () => {
   let lastId = null;
@@ -1080,7 +1199,9 @@ test('small runs C2: run 1 follows its Care plan under every position (Test writ
     const label = { lean: 'Lean', balanced: 'Balanced', thorough: 'Thorough' }[position];
     const tw = want.testWriter ? 'by a separate Test writer' : 'by the Implementer';
     const audit = getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(h.orch.getState().id).map((r) => r.text);
-    assert.ok(audit.some((t) => t.startsWith(`Care ${label}: tests first, ${tw}, fix cycles ${want.fixCycles}, plan reviewers `)), audit.join('\n'));
+    assert.ok(audit.some((t) => t.startsWith(`Effort ${label}: tests first, ${tw}, fix cycles ${want.fixCycles}, plan reviewers `)), audit.join('\n'));
+    // The requirements review's round budget is audited in the same word.
+    assert.ok(audit.some((t) => t.startsWith(`Effort ${label}: criteria reviewed in at most `)), audit.join('\n'));
   }
 }));
 
@@ -1094,7 +1215,7 @@ test('small runs C2: a project w9 budget wins over run 1\'s Care fix cycles', ()
   assert.equal(startsOf(h.execs).filter((id) => id === 'n_impl').length, 2);
   assert.deepEqual(h.gates(), ['gate-w9-2']);
   const audit = getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(h.orch.getState().id).map((r) => r.text);
-  assert.ok(audit.some((t) => t.startsWith('Care Lean: tests first, by the Implementer, fix cycles 2, set by the project, plan reviewers ')), audit.join('\n'));
+  assert.ok(audit.some((t) => t.startsWith('Effort Lean: tests first, by the Implementer, fix cycles 2, set by the project, plan reviewers ')), audit.join('\n'));
 }));
 
 test('small runs C2: an unmarked sliced run 1 has no Care plan, no Test writer and keeps w9 at 3', () => withSmallRuns(false, async () => {
@@ -1103,4 +1224,23 @@ test('small runs C2: an unmarked sliced run 1 has no Care plan, no Test writer a
   assert.equal('careRun' in h.orch.state.stepper, false);
   assert.ok(!h.orch.state.stepper.graph.nodes.some((n) => n.id === 'n_tests'));
   assert.equal(h.orch.state.stepper.graph.wires.find((w) => w.id === 'w9').maxCycles, 3);
+}));
+
+// ── Shaper slice 12 (D7): a marked run's own audit lines in the new words while the flag is on ──────────────────────
+test('slice 12: a marked run with the flag on writes "Story criteria approval" and an Effort budget of criteria; the flag off at Care keeps today\'s words', () => withSmallRuns(true, async () => {
+  const on = startSR({ position: 'lean', projectDir: gitDir('shapereq-s12-on') });
+  assert.equal((await on.done).status, 'done');
+  const a = auditOf(on.orch);
+  assert.ok(a.some((t) => t.startsWith('Story criteria approval **approve**')), a.join('\n'));
+  assert.equal(a.filter((t) => t.startsWith('Requirements approval')).length, 0, a.join('\n'));
+  assert.ok(a.includes('Effort Lean: criteria reviewed in at most 1 round.'), a.join('\n'));
+
+  const off = startSR({ position: 'lean', projectDir: gitDir('shapereq-s12-off') });
+  off.orch.on('question', (q) => { if (q.kind === 'care') delete process.env.WORCA_FLAGS; });   // before startSR's setImmediate answer
+  assert.equal((await off.done).status, 'done');
+  assert.equal(off.orch._shapeRec?.smallRuns, true, 'the fixture: still a marked run');
+  const b = auditOf(off.orch);
+  assert.ok(b.some((t) => t.startsWith('Requirements approval **approve**')), b.join('\n'));
+  assert.ok(b.includes('Care Lean: requirements reviewed in at most 1 round.'), b.join('\n'));
+  assert.equal(b.filter((t) => t.startsWith('Story criteria approval')).length, 0);
 }));

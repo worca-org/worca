@@ -14,8 +14,20 @@ import { segmented } from '../ask/widgets-input.mjs';
 import { buildFacts, factRow, setFactText, syncFacts } from '../run-page-head.mjs';
 import { fold, buildCheckFold } from './check-row.mjs';
 import { splitIntentLead } from '../chat/intent.mjs';
-import { stepHead, stepSender, errLine, ownButton } from './step-card.mjs';
+import { stepHead, stepSender, errLine, ownButton, smallRunsAsk } from './step-card.mjs';
+import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
+import { careStepStop, START_FIXED } from '../../../src/shared/shape/step-stops.mjs';
+import { careNotReady, careStory, STORY_NOT_READY } from '../../../src/shared/shape/story.mjs';
+import { renderStoryFold } from './story-fold.mjs';
+import { storyFocusKey, storyFocusTarget, storyViewState } from './story-edit.mjs';
+import { SIZING_AGAIN, startWhySentence } from './start-why.mjs';
+import { NARROW_CARD_MAX, watchCardWidth } from './card-width.mjs';
+import { renderStopActions } from './stop-anatomy.mjs';
 import { careRunCount } from '../../../src/shared/shape/slices.mjs';
+import { pickReasonShown } from '../../../src/shared/shape/stored-words.mjs';
+import { careWord, effortOn, criteriaOn } from './effort-word.mjs';
+import { criteriaWords } from '../../../src/shared/shape/stored-words.mjs';
+import { effortLineModel, renderEffortPicker, usd } from './effort-line.mjs';
 import { CARE_LABELS, CARE_POSITIONS, CARE_TABLE, careCell, careGivesUp, careGivesUpSentence } from '../../../src/shared/shape/feature-record.mjs';
 
 /** The facts line: `Large task · ≈ $31 · ~84 min` (the shaped choice's estimate), or `no estimate yet`. */
@@ -168,7 +180,7 @@ function roleFactsCard(doc, card, h, fetchFn, { el, offered, supporters, sentRol
     roleValue.textContent = leadLabel(sent);
     roleValue.title = 'Sent with your message';
   } else {
-    leadBtn = picker('shape-lead', 'pick a role', 'The role that leads the requirements');
+    leadBtn = picker('shape-lead', 'pick a role', `The role that leads the ${criteriaWords(true).lower}`);
     leadBtn.addEventListener('click', () => toggleMenu({ doc, anchor: leadBtn, label: 'Your role', items: answererLeadKeys({ smallRuns: true }).map((k) => ({
       label: leadLabel(k), checked: k === shown(), ...(k === saved ? { hint: 'you, last time' } : {}),
       onSelect: () => { picked = k; paint(); emit(); },
@@ -254,53 +266,139 @@ export function shapeAdvancedSummary({ engine = '', guardrails = '', agents = 0,
 
 // ---- Shaper small runs B2: the Start step's body (the one card's `.chat-rc-q`, ask kind `care`) ----
 const CARE_ROWS = [['size', 'Size'], ['care', 'Care'], ['does', 'Does'], ['estimate', 'Estimate'], ['gives', 'Gives up'], ['history', 'History'], ['models', 'Models']];
+/** shaperSmallRuns: the first step's main rows, and the rows on top of its one fold. */
+const EFFORT_ROWS = [['care', 'Care'], ['gives', 'Gives up'], ['models', 'Models']];
+const EFFORT_FOLD_ROWS = [['does', 'Does'], ['estimate', 'Estimate'], ['history', 'History']];
 const CARE_EVERY = 'In every position: every requirement is owned by one run or confirmed by a person; no agent approves its own work.';
+const CARE_EVERY_CRITERIA = 'In every position: every criterion is owned by one run or confirmed by a person; no agent approves its own work.';
 const NOT_ENOUGH = 'not enough history yet';
 const capOf = (doc, text) => { const c = doc.createElement('div'); c.className = 'cap'; c.textContent = text; return c; };
 const lineOf = (doc, text) => { const d = doc.createElement('div'); d.textContent = text; return d; };
 /** `.rd-kv-v` is one flex line: a value of several lines goes in one block child, so its lines stack. */
 const stackOf = (doc, nodes) => { const d = doc.createElement('div'); d.append(...nodes); return d; };
-const usd = (n) => (n < 10 ? n.toFixed(2) : String(Math.round(n)));
 let careSeq = 0;
 
 /**
  * The Start step (B2): the size, the Care dial preselected on Worca's pick with its reason, what the selected position
  * does, the estimates, what it gives up below the pick (one sentence, the full list in a fold), the History per
- * position, the models a person set, the "What … does" fold and one "Start requirements". With shaperSmallRuns the Size
- * row adds the runs at Worca's pick (`careRunCount`) and the reason drops its "about N requirements" clause.
+ * position, the models a person set, the "What … does" fold and one "Start requirements". With shaperSmallRuns the
+ * first step says why it is here: one sentence under the title (`start-why.mjs`, the runs at the picked Effort), no Size
+ * row, and the reason drops its "about N requirements" clause. The care row is then the Effort line's picker
+ * (`effort-line.mjs`) with the START_FIXED cap beside it (under it on a card of 520px or less), Worca's reason in its
+ * tooltip and no visible reason line; Does, Estimate and History sit on top of the "Estimate and what … does" fold.
  * `deps` = the step card's (`title`, `chip`, `submit`) plus `onPick`.
  * @returns {{el: HTMLElement, render: (panel: HTMLElement) => void, collect: () => object, setErrors: (errors: object[]) => void}}
  */
 export function renderCareStart(doc, pq, deps = {}) {
   const start = (pq && pq.care) || {};
-  const pick = start.pick && CARE_POSITIONS.includes(start.pick.position) ? start.pick.position : 'balanced';
+  const worcaPick = start.pick && CARE_POSITIONS.includes(start.pick.position) ? start.pick.position : null;
+  const pick = worcaPick ?? 'balanced';
   const names = start.names || {};
   const positions = start.positions || {};
   const history = start.history || {};
-  let sel = pick;
   const el = doc.createElement('div');
   el.className = 'care-start';
-  el.appendChild(stepHead(doc, deps.title || 'Your turn: how much care?', deps.chip || 'Start'));
-  const kv = buildFacts(doc, CARE_ROWS);
-  const value = (key) => factRow(kv, key).querySelector('.rd-kv-v');
+  // Slice 9 (D7): a marked run with the flag on (`describe`) words its head and foot from the shared description.
+  // Slice 12 (D2): the live flag AND the ask's marker (a Start ask is a marked run's).
+  const criteria = criteriaOn(doc, smallRunsAsk(pq));
+  const desc = deps.describe === true ? describeStop(careStepStop(pq), { plain: deps.plain === true, criteria }) : null;
+  // shaperSmallRuns: the story Refiner filled in, under the head (story-fold.mjs). An edit repaints the step, so the
+  // person's pick and the Estimate fold's state come from the Story's view state (story-edit.mjs).
+  const story = flagOn('shaperSmallRuns', doc) ? careStory(pq) : null;
+  const pipelineId = (deps.run && deps.run.pipelineId) || null;
+  const view = story ? storyViewState(pipelineId) : null;
+  let sel = view && CARE_POSITIONS.includes(view.pick) ? view.pick : pick;
+  const ownTitle = story ? 'Your turn: check the story and start' : effortOn(doc) ? 'Your turn: pick the effort' : 'Your turn: how much care?';
+  el.appendChild(stepHead(doc, desc ? desc.title : deps.title || ownTitle, deps.chip || 'Start'));
+  const smallRuns = flagOn('shaperSmallRuns', doc);
+  const facts = start.facts || {};
+  let why = null;
+  // With a story the sentence is a polite live region, written only once the card is on the page (the first write a
+  // task after render), so a rebuilt card's sentence is announced: "Sizing again…" while Refiner sizes the feature
+  // again, then the new size. Cards with no story write it at once, as before.
+  let whyLive = !story;
+  if (smallRuns) {
+    why = doc.createElement('p');
+    why.className = 'care-why';
+    if (story) { why.setAttribute('role', 'status'); why.setAttribute('aria-live', 'polite'); }
+    el.appendChild(why);
+  }
+  const whyText = () => (story && start.sizing === true ? SIZING_AGAIN
+    : startWhySentence({ size: start.size, requirements: facts.requirements, position: sel, criteria }));
+  const storyFold = story ? renderStoryFold(doc, story, { edit: { pipelineId, seen: pq.version } }) : null;
+  // The Story not ready line is a polite live region too: it is connected empty and written only once the card is on
+  // the page (a task after render, a later check while the host has not connected it yet, or a repaint), so it is
+  // announced. The text is written once.
+  let missing = null;
+  let missingLive = false;
+  const writeMissing = (tries) => {
+    if (!missing || missingLive) return;
+    if (!el.isConnected) {
+      if (tries < 20) setTimeout(() => writeMissing(tries + 1), 50);
+      return;
+    }
+    missingLive = true;
+    missing.textContent = STORY_NOT_READY;
+  };
+  if (storyFold) el.appendChild(storyFold.el);
+  // While Refiner reads: a read that ended without a story (time limit, a failure, no model) says so where the fold sits.
+  else if (flagOn('shaperSmallRuns', doc) && careNotReady(pq)) {
+    missing = doc.createElement('p');
+    missing.className = 'cap care-story-missing';
+    missing.setAttribute('role', 'status');
+    missing.setAttribute('aria-live', 'polite');
+    el.appendChild(missing);
+  }
+  const kv = buildFacts(doc, (smallRuns ? EFFORT_ROWS : CARE_ROWS).map(([k, l]) => [k, k === 'care' ? careWord(doc) : l]));
+  // shaperSmallRuns: Does, Estimate and History open from the fold, above its table.
+  const foldKv = smallRuns ? buildFacts(doc, EFFORT_FOLD_ROWS) : null;
+  const value = (key) => (factRow(kv, key) || factRow(foldKv, key)).querySelector('.rd-kv-v');
   const careKey = factRow(kv, 'care').querySelector('.rd-kv-k');
   careKey.id = `care-k-${++careSeq}`;
 
-  const facts = start.facts || {};
-  // shaperSmallRuns (ask screens slice 9): the Size row is the one place with a number of runs, at Worca's pick, so the
-  // reason leaves the requirement count to it. Set once: the count does not follow the selection.
-  const smallRuns = flagOn('shaperSmallRuns', doc);
-  const runs = smallRuns ? careRunCount(facts.requirements, pick) : null;
-  const runsPart = runs === null ? '' : runs === 1 ? ' · one run' : ` · about ${runs} runs`;
-  value('size').textContent = start.size
-    ? `${start.size[0].toUpperCase()}${start.size.slice(1)} · about ${facts.requirements} requirements${runsPart}` : 'Size not known yet';
+  // Flag off: the Size row. shaperSmallRuns: the sentence says the size, the requirements and the runs instead, so the
+  // reason leaves the requirement count to it.
+  if (!smallRuns) {
+    value('size').textContent = start.size
+      ? `${start.size[0].toUpperCase()}${start.size.slice(1)} · about ${facts.requirements} requirements` : 'Size not known yet';
+  }
   const reason = start.pick && start.pick.reason ? start.pick.reason : '';
 
   const err = errLine(doc);
-  const seg = segmented({ doc, readonly: false }, CARE_POSITIONS.map((p) => ({ value: p, label: CARE_LABELS[p] })), pick,
-    (p) => { sel = p; paint(); if (deps.onPick) deps.onPick(p); }, { idBase: `${careKey.id}-seg`, labelledBy: careKey.id });
-  const pickBtn = seg.children[CARE_POSITIONS.indexOf(pick)];
-  value('care').append(stackOf(doc, [seg, capOf(doc, smallRuns ? reason.replace(/, about \d+ requirements\b|\babout \d+ requirements(?:, | )/, '') : reason), err]));
+  const shownReason = smallRuns ? pickReasonShown(reason) : reason;
+  const onPick = (p) => { sel = p; if (view) view.pick = p; paint(); if (picker) picker.update(lineModel()); if (deps.onPick) deps.onPick(p); };
+  // shaperSmallRuns: the Effort line's picker, Worca's reason in its tooltip. Flag off: today's three-way control and
+  // its visible reason line, also for a feature started with the flag.
+  let picker = null;
+  let pickBtn = null;
+  let tip = null;
+  const lineModel = () => effortLineModel({ chosen: sel, pick: worcaPick, reason: shownReason,
+    estimates: Object.fromEntries(CARE_POSITIONS.map((p) => [p, (positions[p] && positions[p].estimate) || null])),
+    runs: smallRuns ? Object.fromEntries(CARE_POSITIONS.map((p) => [p, careRunCount(facts.requirements, p)])) : null });
+  if (effortOn(doc)) {
+    picker = renderEffortPicker(doc, lineModel(), { labelledBy: careKey.id, onPick });
+    if (worcaPick) pickBtn = picker.el.querySelector(`[role="radio"][data-position="${worcaPick}"]`);
+    // The START_FIXED cap beside the indicator (under it on a narrow card). The radiogroup is described by Worca's reason
+    // (a screen-reader-only copy of the tooltip, repainted on each pick) and the cap: aria-describedby wins over the
+    // picker's own aria-description, so both are named.
+    const fixed = doc.createElement('span');
+    fixed.className = 'cap care-fixed';
+    fixed.id = `${careKey.id}-fixed`;
+    fixed.textContent = START_FIXED;
+    tip = doc.createElement('span');
+    tip.className = 'sr-only care-tip';
+    tip.id = `${careKey.id}-tip`;
+    picker.el.querySelector('[role="radiogroup"]').setAttribute('aria-describedby', `${tip.id} ${fixed.id}`);
+    const line = doc.createElement('div');
+    line.className = 'care-effort';
+    line.append(picker.el, fixed);
+    value('care').append(stackOf(doc, [line, tip, err]));
+  } else {
+    const seg = segmented({ doc, readonly: false }, CARE_POSITIONS.map((p) => ({ value: p, label: CARE_LABELS[p] })), pick,
+      onPick, { idBase: `${careKey.id}-seg`, labelledBy: careKey.id });
+    pickBtn = seg.children[CARE_POSITIONS.indexOf(pick)];
+    value('care').append(stackOf(doc, [seg, capOf(doc, shownReason), err]));
+  }
 
   const foldBtn = doc.createElement('button');
   foldBtn.type = 'button';
@@ -314,8 +412,22 @@ export function renderCareStart(doc, pq, deps = {}) {
   region.className = 'care-fold-body';
   region.hidden = true;
   fold(foldBtn, region);
-  const tableKv = buildFacts(doc, CARE_TABLE.map((r) => [r.key, r.label]));
-  region.append(tableKv, capOf(doc, CARE_EVERY));
+  if (view) {
+    // A size repaint rebuilds the card: the focused control's key is kept in the view state (story-edit.mjs, D13).
+    el.addEventListener('focusin', (e) => { view.focus = storyFocusKey(el, e.target); });
+    el.addEventListener('focusout', (e) => {
+      const was = view.focus;
+      const to = e.relatedTarget;
+      if (to) { if (to.isConnected && !el.contains(to)) view.focus = null; return; }
+      // No relatedTarget: a blur of the page, or the control a repaint removes (Chrome). Only a blur clears it.
+      const from = e.target;
+      setTimeout(() => { if (from.isConnected && view.focus === was) view.focus = null; }, 0);
+    });
+    if (view.estimateOpen === true) { region.hidden = false; foldBtn.setAttribute('aria-expanded', 'true'); }
+    foldBtn.addEventListener('click', () => { view.estimateOpen = !region.hidden; });
+  }
+  const tableKv = buildFacts(doc, CARE_TABLE.map((r) => [r.key, criteria && r.key === 'requirements' ? criteriaWords(true).name : r.label]));
+  region.append(...(foldKv ? [foldKv] : []), tableKv, capOf(doc, criteria ? CARE_EVERY_CRITERIA : CARE_EVERY));
 
   // Gives up: one sentence with "Recorded as your choice" on the same line, then every differing row in a fold,
   // closed by default (owner direction d9a830854). Built once, so the fold stays as the person left it.
@@ -346,17 +458,24 @@ export function renderCareStart(doc, pq, deps = {}) {
       cap.textContent = ` ${start.size ? 'the whole build, from recorded step costs' : 'one run, from recorded step costs'}`;
       est.replaceChildren(stackOf(doc, [stackOf(doc, [...parts, cap]), ...(start.estimateCap ? [capOf(doc, start.estimateCap)] : [])]));
     }
-    const gives = careGivesUp(sel, pick, names);
-    if (gives.length) { givesText.textContent = careGivesUpSentence(sel, pick) || gives[0]; givesFold.update(gives); }
+    // The Effort line with no pick (D10): nothing to give up against, so no Gives up row.
+    const against = picker ? worcaPick : pick;
+    const gives = careGivesUp(sel, against, names, { criteria });
+    if (gives.length) { givesText.textContent = careGivesUpSentence(sel, against) || gives[0]; givesFold.update(gives); }
     value('gives').replaceChildren(...(gives.length ? [givesBlock] : []));
-    if (gives.length) delete pickBtn.dataset.preset; else if (sel === pick) pickBtn.dataset.preset = '1';
+    if (pickBtn) { if (gives.length) delete pickBtn.dataset.preset; else if (sel === pick) pickBtn.dataset.preset = '1'; }
     const hist = CARE_POSITIONS.map((p) => history[p] || { enough: false, line: `${CARE_LABELS[p]}: ${NOT_ENOUGH}` });
     value('history').replaceChildren(hist.every((x) => !x.enough)
       ? lineOf(doc, `Quality figures per position: ${NOT_ENOUGH}`) : stackOf(doc, hist.map((x) => lineOf(doc, x.line))));
     value('models').textContent = start.modelsLine ? start.modelsLine.replace(/^Models: /, '') : '';
     syncFacts(kv);
-    foldText.textContent = `What ${CARE_LABELS[sel]} does`;
-    for (const r of CARE_TABLE) setFactText(tableKv, r.key, careCell(r.key, sel, names));
+    if (foldKv) syncFacts(foldKv);
+    if (why && !whyLive && el.isConnected) whyLive = true;   // a repaint after the card is on the page writes it
+    if (why && whyLive) why.textContent = whyText();
+    if (missing && !missingLive && el.isConnected) { missingLive = true; missing.textContent = STORY_NOT_READY; }
+    if (tip) tip.textContent = lineModel().tooltip;
+    foldText.textContent = smallRuns ? `Estimate and what ${CARE_LABELS[sel]} does` : `What ${CARE_LABELS[sel]} does`;
+    for (const r of CARE_TABLE) setFactText(tableKv, r.key, careCell(r.key, sel, names, { criteria }));
     syncFacts(tableKv);
   }
   paint();
@@ -367,17 +486,50 @@ export function renderCareStart(doc, pq, deps = {}) {
   let go = null;
   const send = stepSender({ ...deps, doc, submit: (payload) => {
     go.disabled = true;
-    return Promise.resolve().then(() => deps.submit(payload)).finally(() => { go.disabled = false; });
+    if (picker) picker.setBusy(true);
+    return new Promise((resolve) => resolve(deps.submit(payload))).finally(() => { go.disabled = false; if (picker) picker.setBusy(false); });
   } }, err);
-  go = ownButton(doc, 'btn-sm btn-primary care-go', 'Start requirements', () => send({ care: { position: sel } }));
-  const foot = doc.createElement('div');
-  foot.className = 'qpanel-foot plan-actions';
-  foot.appendChild(go);
-  el.appendChild(foot);
+  // With a story the answer names the frame the card was drawn from, so the server refuses a Start on a size this card
+  // did not show (careAnswerValidator).
+  // `version` overrides the card's own: the start version a saved change's reply gave (startRun only).
+  const answerOf = (version = pq.version) => ({ care: { position: sel, ...(story && version != null ? { version } : {}) } });
+  // A changed field open on the Story is saved first; a refused save keeps the field and does not start.
+  const startRun = async () => {
+    // No Story: send in the press's own tick, as before.
+    const f = storyFold ? await storyFold.flushOpen() : null;
+    if (f && !f.ok) return;
+    send(answerOf(f?.version));
+  };
+  if (desc) {
+    const row = renderStopActions(doc, desc, { onMain: () => startRun() });
+    row.classList.add('qpanel-foot');
+    go = row.querySelector('.stopa-main');
+    go.classList.add('care-go');
+    el.appendChild(row);
+  } else {
+    go = ownButton(doc, 'btn-sm btn-primary care-go', 'Start requirements', () => startRun());
+    const foot = doc.createElement('div');
+    foot.className = 'qpanel-foot plan-actions';
+    foot.appendChild(go);
+    el.appendChild(foot);
+  }
   return {
     el,
-    render: (panel) => panel.appendChild(el),
-    collect: () => ({ care: { position: sel } }),
+    render: (panel) => {
+      panel.appendChild(el);
+      if (storyFold) storyFold.fit(panel);
+      if (view && view.focus && (!doc.activeElement || doc.activeElement === doc.body)) storyFocusTarget(el, view.focus)?.focus();
+      if (why && !whyLive) {
+        setTimeout(() => {
+          if (!el.isConnected) return;
+          whyLive = true;
+          why.textContent = whyText();
+        }, 0);
+      }
+      if (missing && !missingLive) setTimeout(() => writeMissing(0), 0);
+      if (smallRuns) watchCardWidth(doc, panel, (width) => el.classList.toggle('is-narrow', width <= NARROW_CARD_MAX));
+    },
+    collect: () => answerOf(),
     setErrors: (errors) => {
       const first = Array.isArray(errors) && errors.find((e) => e && e.message);
       if (!first) return;

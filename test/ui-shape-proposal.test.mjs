@@ -2,7 +2,9 @@
 // the nudge (open decisions, both choices with estimates) on a nudged one.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
+import { cssRules } from './helpers/css-rules.mjs';
 import { shapeCardExtras, shapeWhatHappens, shapeAdvancedSummary } from '../ui/public/shape/proposal.mjs';
 // A namespace read, so a missing new export (sentShapeRole) fails only its own tests.
 import * as PROPOSAL from '../ui/public/shape/proposal.mjs';
@@ -353,9 +355,7 @@ test('card and run agree for every size', async () => {
 // ── Shaper small runs B2: the Start step's body (renderCareStart) ──
 import { renderCareStart } from '../ui/public/shape/proposal.mjs';
 import { questionFocusTarget } from '../ui/public/shape/step-card.mjs';
-import { careGivesUp, careGivesUpSentence, careFactsOf, worcaCarePick } from '../src/shared/shape/feature-record.mjs';
-import { careEstimates } from '../src/core/shape/estimate.mjs';
-import { RUN_REQUIREMENTS_MAX } from '../src/shared/shape/slices.mjs';
+import { CARE_TABLE, careGivesUp, careGivesUpSentence, careFactsOf, worcaCarePick } from '../src/shared/shape/feature-record.mjs';
 // A namespace read, so a missing new export (careRunCount) fails only its own tests.
 import * as SLICES from '../src/shared/shape/slices.mjs';
 
@@ -379,6 +379,9 @@ function careBody(pq = CARE_PQ(), deps = {}, { flags } = {}) {
   return { d, panel, r, posted, row: (k) => panel.querySelector(`.rd-kv-row[data-fact="${k}"]`) };
 }
 const seg = (panel) => [...panel.querySelector('.care-start > .rd-kv .seg').children];
+/** The Effort line's three radios (shaperSmallRuns on: the Start card's picker). */
+const radios = (panel) => [...panel.querySelectorAll('.care-start > .rd-kv [role="radiogroup"] [role="radio"]')];
+const checkedOf = (panel) => radios(panel).map((r) => r.getAttribute('aria-checked'));
 const click = (b) => b.dispatchEvent(new b.ownerDocument.defaultView.MouseEvent('click', { bubbles: true }));
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -767,8 +770,23 @@ test('flag on, a small card: a sent role changes nothing (chips, no picker, no l
   assert.equal('lead' in ui.body().shape, false);
 });
 
-// ── Ask screens slice 9 (R-po-5, R-ux-6): under shaperSmallRuns the Start card's Size row adds the number of runs at
-// Worca's pick, the one place the screens show that number; the pick reason then leaves the requirement count to it.
+// ── Effort in place of Care (R-po-3, R-qa-9): the Start card's row label and its own title, by the live flag ──
+test('Effort, flag on: the Start card\'s row reads "Effort" (it still names the dial) and the title "Your turn: pick the effort"', () => {
+  const { panel, row } = careBody(CARE_PQ(), { title: undefined }, { flags: 'shaperSmallRuns' });
+  assert.equal(row('care').querySelector('.rd-kv-k').textContent, 'Effort');
+  assert.equal(row('care').querySelector('[role="radiogroup"]').getAttribute('aria-labelledby'), row('care').querySelector('.rd-kv-k').id);
+  assert.equal(panel.querySelector('.ask-mcard-title').textContent, 'Your turn: pick the effort');
+});
+
+test('Effort, flag off: the Start card\'s row reads "Care" and the title "Your turn: how much care?", also after a flag-on render', () => {
+  careBody(CARE_PQ(), { title: undefined }, { flags: 'shaperSmallRuns' });
+  const { panel, row } = careBody(CARE_PQ(), { title: undefined });
+  assert.equal(row('care').querySelector('.rd-kv-k').textContent, 'Care');
+  assert.equal(panel.querySelector('.ask-mcard-title').textContent, 'Your turn: how much care?');
+});
+
+// ── The Start ask's fixtures. With shaperSmallRuns on, the size, the requirements and the runs are said by the one sentence
+// under the step title, and the pick reason leaves the requirement count to it. With the flag off the Size row says them.
 const FLAG = { flags: 'shaperSmallRuns' };
 /** The Start ask for `requirements` at Worca's pick `position`. */
 const pickPQ = (position, requirements, { size = 'large', reason = `Worca picks ${position}`, subsystems = [] } = {}) => CARE_PQ({
@@ -780,94 +798,65 @@ const realPQ = (prompt, size) => {
 };
 const sizeText = (body) => body.row('size').querySelector('.rd-kv-v').textContent;
 const reasonText = (body) => body.row('care').querySelector('.cap').textContent;
-/** The runs careEstimates multiplies by at a position: with a per-run figure of 1 minute, the minutes are the runs. */
-const estimateRuns = (requirements, position) => careEstimates({ requirements, perRun: { costUsd: 1, minutes: 1 } })[position].minutes;
-
-test('slice 9 renderCareStart: flag on, the Size row adds the run count at Worca\'s pick', () => {
-  for (const [position, requirements, size, want, runs] of [
-    ['thorough', 16, 'large', 'Large · about 16 requirements · about 8 runs', 8],
-    ['thorough', 20, 'large', 'Large · about 20 requirements · about 10 runs', 10],
-    ['balanced', 16, 'large', 'Large · about 16 requirements · about 6 runs', 6],
-    ['thorough', 3, 'small', 'Small · about 3 requirements · about 2 runs', 2],
-  ]) {
-    const pq = pickPQ(position, requirements, { size });
-    const sent = structuredClone(pq);
-    const calls = [];
-    globalThis.fetch = async (url) => { calls.push(url); throw new Error(`unexpected ${url}`); };
-    const body = careBody(pq, {}, FLAG);
-    assert.equal(sizeText(body), want, `${requirements} at ${position}`);
-    assert.equal(runs, Math.ceil(requirements / RUN_REQUIREMENTS_MAX[position]), 'ceil over the per-run cap');
-    assert.equal(runs, estimateRuns(requirements, position), 'the number careEstimates computes at the pick');
-    assert.equal(SLICES.careRunCount(requirements, position), runs, 'the one shared formula');
-    assert.deepEqual(calls, [], 'the card asks for nothing');
-    assert.deepEqual(pq, sent, 'the ask body is not changed');
-  }
-});
-
-test('slice 9 R-po-5 example: a Large Start card reads its 16 requirements and the runs of Worca\'s own pick', () => {
-  for (const [prompt, position, want] of [
-    ['Add card payments to checkout', 'thorough', 'Large · about 16 requirements · about 8 runs'],
-    ['Export the list as a file', 'balanced', 'Large · about 16 requirements · about 6 runs'],
-  ]) {
-    const pq = realPQ(prompt, 'large');
-    assert.equal(pq.care.pick.position, position, 'fixture: Worca\'s pick');
-    const body = careBody(pq, {}, FLAG);
-    assert.equal(sizeText(body), want, position);
-    assert.ok(want.endsWith(`about ${estimateRuns(pq.care.facts.requirements, position)} runs`), 'as careEstimates counts');
-  }
-});
-
-test('slice 9 renderCareStart: one run reads "· one run"; no size or no count adds nothing', () => {
-  for (const position of ['lean', 'balanced']) {
-    const body = careBody(pickPQ(position, 3, { size: 'small' }), {}, FLAG);
-    assert.equal(sizeText(body), 'Small · about 3 requirements · one run', position);
-  }
-  const unknown = careBody(CARE_PQ({ size: null }), {}, FLAG);
-  assert.equal(sizeText(unknown), 'Size not known yet');
-  for (const requirements of [undefined, null, 0]) {
-    const body = careBody(pickPQ('balanced', requirements), {}, FLAG);
-    assert.doesNotMatch(sizeText(body), /\bruns?\b/, `no count (${requirements}): no runs part`);
-  }
-});
-
+/** Flag on: the reason is only in the Effort line's tooltip. */
+const tipText = (body) => body.row('care').querySelector('.effort-line')?.getAttribute('title');
 test('slice 9 renderCareStart: the reason drops the requirement count, so it shows once', () => {
-  for (const [facts, original, flagOnReason] of [
+  for (const [facts, original, flagOnTip] of [
     [{ requirements: 16, subsystems: [] },
       'Worca picks Balanced: it touches nothing sensitive, about 16 requirements',
-      'Worca picks Balanced: it touches nothing sensitive'],
+      'Medium task: it touches nothing sensitive. Worca suggested Balanced (≈ $18). You chose it.'],
     [{ requirements: 3, subsystems: ['server'] },
       'Worca picks Lean: about 3 requirements in one part (the server), no screen',
-      'Worca picks Lean: in one part (the server), no screen'],
+      'Simple task: in one part (the server), no screen. Worca suggested Lean (≈ $18). You chose it.'],
     [{ requirements: 3, subsystems: [] },
       'Worca picks Lean: about 3 requirements, nothing sensitive, no screen',
-      'Worca picks Lean: nothing sensitive, no screen'],
+      'Simple task: nothing sensitive, no screen. Worca suggested Lean (≈ $18). You chose it.'],
   ]) {
     const size = facts.requirements === 16 ? 'large' : 'small';
     const pick = worcaCarePick({ touches: [], screens: false, size, ...facts });
     assert.equal(pick.reason, original, 'fixture: the reason Worca really writes');
     const pq = CARE_PQ({ size, facts: { touches: [], screens: false, size, ...facts }, pick });
     const on = careBody(pq, {}, FLAG);
-    assert.equal(reasonText(on), flagOnReason);
-    const count = new RegExp(`about ${facts.requirements} requirements`, 'g');
-    assert.equal((on.panel.textContent.match(count) || []).length, 1, `${original}: "about N requirements" shows once`);
+    assert.equal(tipText(on), flagOnTip);
+    assert.deepEqual(texts(on.row('care'), '.cap'), ['fixed after Start'], 'flag on: no visible reason line');
+    const count = new RegExp(`about ${facts.requirements} story criteria`, 'g');
+    assert.equal((on.panel.textContent.match(count) || []).length, 1, `${original}: "about N story criteria" shows once`);
+    assert.match(whyOf(on.panel) || '', count, `${original}: in the sentence`);
     assert.equal(pq.care.pick.reason, original, 'the recorded reason is not changed');
     assert.equal(reasonText(careBody(pq)), original, 'flag off: the reason as today');
   }
 });
 
-test('slice 9 renderCareStart: the run count stays at Worca\'s pick and shows once', () => {
-  const body = careBody(CARE_PQ(), {}, FLAG);
-  const want = 'Large · about 16 requirements · about 8 runs';
-  // Value by value: joined as one string, the next row's label would swallow the word boundary after "runs".
-  const factCounts = () => [...body.panel.querySelectorAll('.care-start > .rd-kv .rd-kv-v')]
-    .flatMap((v) => v.textContent.match(/about \d+ runs\b|· one run\b/g) || []);
-  assert.equal(sizeText(body), want);
-  assert.deepEqual(factCounts(), ['about 8 runs']);
-  for (const [i, name] of [[0, 'Lean'], [1, 'Balanced'], [2, 'Thorough']]) {
-    click(seg(body.panel)[i]);
-    assert.equal(seg(body.panel)[i].getAttribute('aria-pressed'), 'true', `${name} selected`);
-    assert.equal(sizeText(body), want, `${name} selected: the Size row is unchanged`);
-    assert.deepEqual(factCounts(), ['about 8 runs'], `${name} selected: one run count`);
+test('H7 renderCareStart: a pick reason counting criteria shows the same Effort reason as one counting requirements', () => {
+  for (const [position, requirements, oldReason, newReason, size] of [
+    ['lean', 4, 'Worca picks Lean: about 4 requirements in one part (the server), no screen',
+      'Worca picks Lean: about 4 criteria in one part (the server), no screen', 'small'],
+    ['lean', 1, 'Worca picks Lean: about 1 requirements, nothing sensitive, no screen',
+      'Worca picks Lean: about 1 criterion, nothing sensitive, no screen', 'small'],
+    ['balanced', 16, 'Worca picks Balanced: it touches nothing sensitive, about 16 requirements',
+      'Worca picks Balanced: it touches nothing sensitive, about 16 criteria', 'large'],
+  ]) {
+    const tipOf = (reason) => tipText(careBody(pickPQ(position, requirements, { size, reason }), {}, FLAG));
+    const was = tipOf(oldReason);
+    assert.ok(was && !was.includes(`about ${requirements} `), `fixture: the old count is cut (${was})`);
+    assert.equal(tipOf(newReason), was, newReason);
+  }
+});
+
+test('R-qa-4 renderCareStart: flag on, a pick reason holding the old security words shows "security or compliance rules" in the Effort tooltip; flag off, as saved', () => {
+  for (const [prompt, want] of [['meet SOC 2 compliance requirements', 'security or compliance rules'],
+    ['take payments and meet SOC 2 compliance requirements', 'payments and security or compliance rules']]) {
+    const pq = realPQ(prompt, 'medium');   // picked without the gate: the old words, as saved before the new ones
+    const saved = pq.care.pick.reason;
+    assert.match(saved, /security or compliance requirements$/, 'fixture: a reason in the old words');
+    const on = careBody(pq, {}, FLAG);
+    assert.ok((tipText(on) || '').includes(`: it touches ${want}. Worca suggested Thorough`), tipText(on));
+    // No copy of the reason on the card keeps the old words: text, tooltip or screen-reader description.
+    const strings = [on.panel.textContent, ...[...on.panel.querySelectorAll('*')]
+      .flatMap((el) => ['title', 'aria-label', 'aria-description', 'data-tooltip'].map((a) => el.getAttribute(a) || ''))];
+    assert.deepEqual(strings.filter((s) => s.includes('security or compliance requirements')), []);
+    assert.equal(pq.care.pick.reason, saved, 'the recorded reason is not changed');
+    assert.equal(reasonText(careBody(pq)), saved, 'flag off: the reason as saved');
   }
 });
 
@@ -882,4 +871,808 @@ test('slice 9 renderCareStart: flag off, the Size row is today\'s and names no r
     assert.equal(sizeText(body), want, `${position} ${size}`);
     assert.doesNotMatch(sizeText(body), /\bruns?\b/);
   }
+});
+
+// ── The Effort line on the Start card (R-ux-1): drawn only while shaperSmallRuns is on; with the flag off the card stays
+// today's, the three-way control and the visible reason line included, also for a feature started with the flag. ──
+/** The acceptance example's ask: 8 requirements, Worca's pick Thorough, no history. */
+const EXAMPLE_PQ = () => CARE_PQ({ facts: { touches: ['payments'], requirements: 8, subsystems: [], screens: false, size: 'large' },
+  positions: { lean: { description: 'Lean does', estimate: null }, balanced: { description: 'Balanced does', estimate: null }, thorough: { description: 'Thorough does', estimate: null } },
+  estimateCap: null });
+const noPickPQ = () => CARE_PQ({ pick: null });
+const arrow = (n, k) => n.dispatchEvent(new n.ownerDocument.defaultView.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+const filledCount = (panel) => panel.querySelectorAll('.effort-stretch.is-filled').length;
+
+test('Effort line, flag on: the care row shows one .effort-line and no .seg; a radiogroup "Effort" of Lean, Balanced and Thorough with one tab stop', () => {
+  const { panel, row } = careBody(CARE_PQ(), {}, FLAG);
+  assert.equal(row('care').querySelectorAll('.effort-line').length, 1);
+  assert.equal(panel.querySelectorAll('.effort-line').length, 1);
+  assert.equal(panel.querySelector('.seg'), null);
+  assert.deepEqual(texts(row('care'), '.cap'), ['fixed after Start'], 'the reason is never a visible line');
+  assert.doesNotMatch(panel.textContent, /Worca picks/);
+  const group = row('care').querySelector('[role="radiogroup"]');
+  const label = panel.ownerDocument.getElementById(group.getAttribute('aria-labelledby'));
+  assert.equal(label, row('care').querySelector('.rd-kv-k'));
+  assert.equal(label.textContent, 'Effort');
+  assert.deepEqual(radios(panel).map((r) => r.getAttribute('aria-label')), ['Lean', 'Balanced', 'Thorough']);
+  assert.deepEqual(radios(panel).map((r) => r.getAttribute('tabindex')), ['-1', '-1', '0']);
+});
+
+test('Effort line, flag on: Worca\'s pick is preselected with data-preset; below it the Gives up row shows and the preset goes, back at it both return', () => {
+  const { panel, row } = careBody(CARE_PQ(), {}, FLAG);
+  assert.deepEqual(checkedOf(panel), ['false', 'false', 'true']);
+  const pickRadio = radios(panel)[2];
+  assert.equal(pickRadio.dataset.preset, '1');
+  assert.equal(panel.querySelectorAll('[data-preset]').length, 1);
+  assert.equal(row('gives').hidden, true);
+  click(radios(panel)[0]);
+  assert.deepEqual(checkedOf(panel), ['true', 'false', 'false']);
+  assert.equal(pickRadio.dataset.preset, undefined);
+  assert.equal(row('gives').querySelector('.care-gives').firstChild.textContent, careGivesUpSentence('lean', 'thorough'));
+  assert.equal(row('does').querySelector('.rd-kv-v').textContent, 'Lean does');
+  assert.equal(row('estimate').querySelector('b').textContent, 'Lean ≈ $18');
+  assert.equal(panel.querySelector('.care-fold .plan-fold-text').textContent, 'Estimate and what Lean does');
+  assert.equal(filledCount(panel), 3, 'the fill stays at Worca\'s pick');
+  click(radios(panel)[2]);
+  assert.equal(pickRadio.dataset.preset, '1');
+  assert.equal(row('gives').hidden, true);
+});
+
+test('Effort line, flag on: the upper label shows the estimate and the runs at the chosen level', () => {
+  const { panel, row } = careBody(CARE_PQ(), {}, FLAG);
+  const label = () => panel.querySelector('.effort-label')?.textContent;
+  assert.equal(label(), 'Thorough · ≈ $24 · 8 runs');
+  click(radios(panel)[1]);
+  assert.equal(label(), 'Balanced · ≈ $18 · 6 runs');
+  assert.deepEqual(radios(panel).map((r) => r.getAttribute('aria-description')), ['≈ $18 · 6 runs', '≈ $18 · 6 runs', '≈ $24 · 8 runs']);
+  assert.equal(whyOf(panel), whySentence('large', 16, 'about 6 runs'), 'the sentence reads the runs at the chosen level');
+});
+
+test('Effort line, flag on: Worca picked Thorough, Left chooses Balanced, no history; Start posts care=balanced', async () => {
+  const { panel, posted } = careBody(EXAMPLE_PQ(), {}, FLAG);
+  radios(panel)[2].focus();
+  arrow(radios(panel)[2], 'ArrowLeft');
+  assert.deepEqual(checkedOf(panel), ['false', 'true', 'false']);
+  assert.equal(panel.ownerDocument.activeElement, radios(panel)[1]);
+  assert.equal(filledCount(panel), 3);
+  assert.equal(panel.querySelector('.effort-label').textContent, 'Balanced · 3 runs');
+  assert.equal(panel.querySelector('.effort-word').textContent, 'Complex task');
+  assert.equal(panel.querySelector('.effort-lower').dataset.at, 'thorough');
+  const tip = panel.querySelector('.effort-line').getAttribute('title');
+  assert.ok(tip.endsWith('No estimate: not enough history yet.'), tip);
+  assert.equal(panel.querySelector('[role="radiogroup"]').getAttribute('aria-description'), tip);
+  click(panel.querySelector('.btn-primary'));
+  await settle();
+  assert.deepEqual(posted, [{ care: { position: 'balanced' } }]);
+});
+
+test('Effort line, flag on: Start posts exactly {care:{position}} for every level, and onPick hears each change', async () => {
+  for (const [i, position] of [[0, 'lean'], [1, 'balanced'], [2, 'thorough']]) {
+    const picks = [];
+    const { panel, posted, r } = careBody(CARE_PQ(), { onPick: (p) => picks.push(p) }, FLAG);
+    click(radios(panel)[i]);
+    assert.deepEqual(r.collect(), { care: { position } });
+    click(panel.querySelector('.btn-primary'));
+    await settle();
+    assert.deepEqual(posted, [{ care: { position } }]);
+    assert.deepEqual(picks, position === 'thorough' ? [] : [position]);
+  }
+});
+
+test('Effort line, flag on: with no pick the track is unfilled with no lower arrow or word, no data-preset and no Gives up row at any level', async () => {
+  for (const pq of [noPickPQ(), CARE_PQ({ pick: { position: 'max', reason: 'r' } })]) {
+    const { panel, row, posted } = careBody(pq, {}, FLAG);
+    assert.deepEqual(checkedOf(panel), ['false', 'true', 'false'], 'Balanced is preselected, as today');
+    for (const i of [1, 0, 2]) {
+      click(radios(panel)[i]);
+      assert.equal(filledCount(panel), 0);
+      assert.equal(panel.querySelector('.effort-lower'), null);
+      assert.equal(panel.querySelector('.effort-word'), null);
+      assert.equal(panel.querySelector('[data-preset]'), null);
+      assert.equal(row('gives').hidden, true, 'no Gives up row');
+    }
+    assert.match(panel.querySelector('.effort-line').getAttribute('title'), /^Worca made no suggestion\. You chose Thorough/);
+    click(panel.querySelector('.btn-primary'));
+    await settle();
+    assert.deepEqual(posted, [{ care: { position: 'thorough' } }]);
+  }
+});
+
+test('state: busy', async () => {
+  let release = null;
+  const picks = [];
+  const { panel, r } = careBody(CARE_PQ(), { onPick: (p) => picks.push(p), submit: () => new Promise((res) => { release = res; }) }, FLAG);
+  const go = panel.querySelector('.btn-primary');
+  click(go);
+  await settle();
+  assert.equal(go.disabled, true);
+  assert.equal(panel.querySelector('[role="radiogroup"]').getAttribute('aria-disabled'), 'true');
+  assert.deepEqual(radios(panel).map((x) => x.getAttribute('aria-disabled')), ['true', 'true', 'true']);
+  radios(panel)[2].focus();
+  arrow(radios(panel)[2], 'ArrowLeft');
+  click(radios(panel)[0]);
+  assert.deepEqual(checkedOf(panel), ['false', 'false', 'true'], 'a key or a click changes nothing');
+  assert.deepEqual(picks, []);
+  assert.deepEqual(r.collect(), { care: { position: 'thorough' } });
+  release(true);
+  await settle(); await settle();
+  assert.equal(go.disabled, false);
+  assert.deepEqual(radios(panel).map((x) => x.getAttribute('aria-disabled') === 'true'), [false, false, false]);
+  arrow(radios(panel)[2], 'ArrowLeft');
+  assert.deepEqual(checkedOf(panel), ['false', 'true', 'false']);
+});
+
+test('state: 422', async () => {
+  let r = null;
+  const deps = { submit: () => { r.setErrors([{ field: 'care', message: 'Effort must be Lean, Balanced or Thorough.' }]); return false; } };
+  const body = careBody(CARE_PQ(), deps, FLAG);
+  r = body.r;
+  const { d, panel } = body;
+  // Chromium blurs a focused button when it is disabled (focus-after-disable): blur first, then set.
+  const proto = d.defaultView.HTMLButtonElement.prototype;
+  const desc = Object.getOwnPropertyDescriptor(proto, 'disabled');
+  Object.defineProperty(proto, 'disabled', { configurable: true, get: desc.get, set(v) { if (v) this.blur(); desc.set.call(this, v); } });
+  click(radios(panel)[0]);
+  const go = panel.querySelector('.btn-primary');
+  go.focus();
+  click(go);
+  assert.equal(go.disabled, true);
+  await settle(); await settle();
+  const err = panel.querySelector('.plan-err');
+  assert.equal(err.hidden, false);
+  assert.equal(err.textContent, 'Effort must be Lean, Balanced or Thorough.');
+  assert.ok(err.closest('.rd-kv-row[data-fact="care"]'), 'under the line');
+  assert.deepEqual(checkedOf(panel), ['true', 'false', 'false'], 'the selection is kept');
+  assert.deepEqual(radios(panel).map((x) => x.getAttribute('aria-disabled') === 'true'), [false, false, false]);
+  assert.equal(go.disabled, false);
+  assert.equal(d.activeElement, go);
+  assert.deepEqual(r.collect(), { care: { position: 'lean' } });
+});
+
+test('flag off: the Start card stays today\'s, also for a feature started with the flag: the three-way control, the visible reason line and no Effort line', async () => {
+  careBody(CARE_PQ(), {}, FLAG); // the flag is read at each render, also after a flag-on card
+  const pq = realPQ('Add card payments to checkout', 'large');
+  const { panel, row, posted } = careBody(pq);
+  assert.equal(panel.querySelector('.effort-line'), null);
+  assert.equal(panel.querySelector('[role="radiogroup"], [role="radio"]'), null);
+  assert.equal(panel.querySelectorAll('.seg').length, 1);
+  assert.deepEqual(seg(panel).map((b) => b.textContent), ['Lean', 'Balanced', 'Thorough']);
+  assert.deepEqual(seg(panel).map((b) => b.getAttribute('aria-pressed')), ['false', 'false', 'true']);
+  assert.equal(reasonText({ row }), pq.care.pick.reason, 'the reason is a visible line, as today');
+  assert.equal(row('care').querySelector('.rd-kv-k').textContent, 'Care');
+  click(seg(panel)[1]);
+  click(panel.querySelector('.btn-primary'));
+  await settle();
+  assert.deepEqual(posted, [{ care: { position: 'balanced' } }]);
+  // The same ask with the flag on draws the line instead.
+  const on = careBody(pq, {}, FLAG);
+  assert.equal(on.panel.querySelectorAll('.effort-line').length, 1);
+  assert.equal(on.panel.querySelector('.seg'), null);
+});
+
+// ── The Story on the first step (R-ux-4, R-sec-1, R-ux-5): the fold sits under the head, above the facts table ──────
+const STORY = (over = {}) => ({ revision: 1, size: 'large', register: 'plain',
+  parts: [{ id: 'who', label: 'Who is it for', text: 'Team leads.', by: 'refiner' },
+    { id: 'trigger', label: 'What starts it', text: 'Every Monday', by: 'refiner' }],
+  removed: [{ id: 'limits', label: 'Limits', by: 'refiner' }], ...over });
+const STORY_HEAD = 'Story · Refiner filled in 2 parts your message left open · 1 open';
+const hadObserver = Object.hasOwn(globalThis, 'ResizeObserver');
+const realObserver = globalThis.ResizeObserver;
+afterEach(() => { if (hadObserver) globalThis.ResizeObserver = realObserver; else delete globalThis.ResizeObserver; });
+class QuietObserver { observe() {} unobserve() {} disconnect() {} }
+/** The Start body in a `.qpanel` of `width` px (when given), with a ResizeObserver as every browser has. */
+function storyBody(story, { width, flags = 'shaperSmallRuns', deps = {} } = {}) {
+  const d = flagDoc(flags);
+  d.defaultView.ResizeObserver = globalThis.ResizeObserver = QuietObserver;
+  const panel = d.createElement('div'); panel.className = 'qpanel';
+  if (width !== undefined) Object.defineProperty(panel, 'clientWidth', { configurable: true, get: () => width });
+  d.body.appendChild(panel);
+  const posted = [];
+  const pq = CARE_PQ(story === undefined ? {} : { story });
+  const r = renderCareStart(d, pq, { chip: 'Start', submit: (p) => { posted.push(p); return true; }, ...deps });
+  r.render(panel);
+  return { d, panel, r, posted, fold: panel.querySelector('.care-story'),
+    head: panel.querySelector('.care-story button.plan-check-line') };
+}
+/** The panel's markup, with the per-render id counter taken out. */
+const markup = (body) => body.panel.innerHTML.replace(/care-k-\d+/g, 'care-k-N');
+
+test('Story: with the flag and a story the fold sits right under the sentence and above the facts table', () => {
+  const { panel, fold: story, head } = storyBody(STORY());
+  assert.ok(story, 'the fold is drawn');
+  assert.equal(panel.querySelectorAll('.care-story').length, 1);
+  assert.equal(story.parentElement, panel.querySelector('.care-start'));
+  assert.ok(story.previousElementSibling.matches('p.care-why'), 'under the sentence');
+  assert.ok(story.previousElementSibling.previousElementSibling.classList.contains('step-head'), 'the sentence under the head');
+  assert.ok(story.nextElementSibling.matches('.rd-kv'), 'above the facts');
+  assert.ok(story.nextElementSibling.querySelector(':scope > .rd-kv-row[data-fact="care"]'), 'the Start facts table');
+  assert.equal(head.querySelector('.plan-fold-text').textContent, STORY_HEAD);
+  assert.deepEqual([...story.querySelectorAll('.care-story-text')].map((e) => e.textContent), ['Team leads.', 'Every Monday']);
+});
+
+test('Story, R-qa-6: the step measures its own panel: shut and narrow at 520px, open and not narrow at 521px', () => {
+  for (const [width, expanded, narrow] of [[520, 'false', true], [521, 'true', false]]) {
+    const { fold: story, head } = storyBody(STORY(), { width });
+    assert.ok(head, `${width}px: the fold is drawn`);
+    assert.equal(head.getAttribute('aria-expanded'), expanded, `${width}px`);
+    assert.equal(story.querySelector('.plan-checks').hidden, expanded === 'false', `${width}px: the rows`);
+    assert.equal(story.classList.contains('is-narrow'), narrow, `${width}px: narrow`);
+  }
+});
+
+test('Story: with the flag off a stored story changes nothing on the Start card, also after a flag-on render', () => {
+  storyBody(STORY({ intro: true }));
+  const off = storyBody(STORY({ intro: true }), { flags: '' });
+  assert.equal(off.panel.querySelector('.care-story'), null);
+  assert.equal(off.panel.querySelector('.ask-mcard-title').textContent, 'Your turn: how much care?');
+  assert.equal(markup(off), markup(storyBody(undefined, { flags: '' })), 'the same markup as a run with no story');
+});
+
+test('Story: with the flag on and no story, or a record that is none, the Start card is the one without a story', () => {
+  const without = markup(storyBody(undefined));
+  for (const story of [null, 'text', STORY({ revision: 0 }), STORY({ parts: [], removed: [] })]) {
+    const body = storyBody(story);
+    assert.equal(body.panel.querySelector('.care-story'), null, JSON.stringify(story));
+    assert.equal(markup(body), without, JSON.stringify(story));
+  }
+});
+
+test('Story: with the flag and a story the step is titled "Your turn: check the story and start", also from the shared description', () => {
+  for (const deps of [{}, { describe: true }, { describe: true, plain: true }]) {
+    const { panel } = storyBody(STORY(), { deps });
+    assert.equal(panel.querySelector('.ask-mcard-title').textContent, 'Your turn: check the story and start', JSON.stringify(deps));
+  }
+  const allGone = storyBody(STORY({ parts: [] }), { deps: { describe: true } });
+  assert.equal(allGone.panel.querySelector('.ask-mcard-title').textContent, 'Your turn: check the story and start', 'every part removed');
+  assert.equal(allGone.panel.querySelector('.care-story p.plan-fold-text')?.textContent, 'Story · no parts filled in · 1 open');
+});
+
+test('Story, R-sec-1: a stored label that is markup draws the part\'s own label, and no img', () => {
+  const xss = '<img src=x onerror=alert(1)>';
+  const { d, panel } = storyBody(STORY({ parts: [{ id: 'who', label: xss, text: xss, by: 'refiner' }], removed: [] }));
+  const row = panel.querySelector('.care-story .rd-kv-row[data-fact="who"]');
+  assert.ok(row, 'the row is drawn');
+  assert.equal(row.querySelector('.rd-kv-k').textContent, 'Who is it for');
+  assert.deepEqual([...row.querySelectorAll('button')].map((b) => b.getAttribute('aria-label')),
+    ['Change: Who is it for', 'Remove: Who is it for']);
+  assert.equal(row.querySelector('.care-story-text').textContent, xss);
+  assert.equal(row.querySelector('.care-story-text').title, xss);
+  assert.equal(d.querySelectorAll('img').length, 0);
+});
+
+test('Story, R-ux-5: the ask\'s intro shows the once-only sentence on the step; without it there is none', () => {
+  const first = storyBody(STORY({ intro: true }));
+  assert.equal(first.panel.querySelector('.care-story .care-story-intro')?.textContent,
+    'Refiner fills in what your message leaves open; the Refiner switch in the chat composer turns it off.');
+  const later = storyBody(STORY());
+  assert.ok(later.fold, 'the fold is drawn');
+  assert.equal(later.panel.querySelector('.care-story-intro'), null);
+});
+
+test('Story: picking an Effort repaints the step and leaves the fold as the person set it', () => {
+  const { panel, fold: story, head } = storyBody(STORY(), { width: 800 });
+  assert.ok(head, 'the fold is drawn');
+  click(head);
+  assert.equal(head.getAttribute('aria-expanded'), 'false');
+  click(radios(panel)[0]);
+  assert.deepEqual(checkedOf(panel), ['true', 'false', 'false']);
+  assert.equal(panel.querySelector('.care-story'), story, 'the same fold');
+  assert.equal(head.getAttribute('aria-expanded'), 'false');
+  assert.equal(story.querySelector('.plan-checks').hidden, true);
+});
+
+test('B2 renderCareStart: collect() still answers the card\'s own version with a story', () => {
+  const { r } = careBody({ ...CARE_PQ({ story: STORY() }), version: '1.2' }, {}, { flags: 'shaperSmallRuns' });
+  assert.deepEqual(r.collect(), { care: { position: 'thorough', version: '1.2' } });
+});
+
+test('Story: the pencil and X answer nothing; Start still posts the picked Effort', async () => {
+  const { panel, posted } = storyBody(STORY(), { width: 800 });
+  const buttons = [...panel.querySelectorAll('.care-story .rd-kv button')];
+  assert.equal(buttons.length, 4);
+  for (const b of buttons) click(b);
+  await settle();
+  assert.deepEqual(posted, []);
+  click(panel.querySelector('.care-go'));
+  await settle();
+  assert.deepEqual(posted, [{ care: { position: 'thorough' } }]);
+});
+
+// ── While Refiner reads: a first step whose story is not ready says so, in a polite live region ──────────────────────
+const NOT_READY = 'Story not ready · continue from your message.';
+/** The Start body of a care ask whose `care` holds `over`. */
+function startBody(over, { flags = 'shaperSmallRuns' } = {}) {
+  const body = careBody(CARE_PQ(over), { title: undefined }, { flags });
+  return { ...body, line: body.panel.querySelector('.care-story-missing') };
+}
+
+test('R-po-4 / R-qa-7: a story that is not ready shows exactly the one line, under the sentence where the Story would sit', async () => {
+  const { panel, line } = startBody({ storyNotReady: true });
+  assert.ok(line, 'the line is drawn');
+  assert.equal(panel.querySelectorAll('.care-story-missing').length, 1);
+  await settle();   // the text lands a task after the card is on the page
+  assert.equal(line.textContent, NOT_READY);
+  assert.equal(line.tagName, 'P');
+  assert.ok(line.classList.contains('cap'));
+  assert.equal(line.parentElement, panel.querySelector('.care-start'));
+  assert.ok(line.previousElementSibling?.matches('p.care-why'), 'under the sentence');
+  assert.ok(line.previousElementSibling.previousElementSibling.classList.contains('step-head'), 'the sentence under the head');
+  assert.ok(line.nextElementSibling.matches('.rd-kv'), 'above the facts');
+  assert.equal(panel.querySelector('.care-story'), null, 'no Story fold');
+  assert.equal(panel.querySelector('.ask-mcard-title').textContent, 'Your turn: pick the effort');
+});
+
+test('R-qa-1 / R-qa-10: the line is in a polite live region', () => {
+  const { line } = startBody({ storyNotReady: true });
+  assert.ok(line, 'the line is drawn');
+  assert.equal(line.getAttribute('role'), 'status');
+  assert.equal(line.getAttribute('aria-live'), 'polite');
+});
+
+// A screen reader announces a live region's changes, not the text it was inserted with: the line is connected empty.
+test('R-qa-1: the Story not ready line is connected empty and written a task later, so it is announced', async () => {
+  const { panel, line } = startBody({ storyNotReady: true });
+  assert.ok(line, 'the line is drawn');
+  assert.equal(line.isConnected, true);
+  assert.deepEqual([line.getAttribute('role'), line.getAttribute('aria-live')], ['status', 'polite']);
+  assert.equal(line.textContent, '', 'connected empty, so the text that follows is announced');
+  await settle();
+  assert.equal(panel.querySelector('.care-story-missing'), line, 'the same element');
+  assert.equal(line.textContent, NOT_READY);
+});
+
+/** The Start body of a not-ready story, rendered into a panel that is not on the page yet (the chat card's order). */
+function detachedNotReady() {
+  const d = flagDoc('shaperSmallRuns');
+  const panel = d.createElement('div'); panel.className = 'qpanel';
+  renderCareStart(d, CARE_PQ({ storyNotReady: true }), { chip: 'Start', submit: () => true }).render(panel);
+  return { d, panel, line: panel.querySelector('.care-story-missing') };
+}
+
+test('R-qa-1: a card connected late writes the Story not ready line after it is on the page', async () => {
+  const { d, panel, line } = detachedNotReady();
+  assert.ok(line, 'the line is drawn');
+  for (let i = 0; i < 3; i += 1) await settle();
+  assert.equal(line.textContent, '', 'nothing is written off the page');
+  d.body.appendChild(panel);
+  assert.equal(line.textContent, '', 'connected empty');
+  const end = Date.now() + 200;
+  while (!line.textContent && Date.now() < end) await settle();
+  assert.equal(line.textContent, NOT_READY, 'within 200 ms of connecting');
+});
+
+test('R-qa-1: a card never put on the page keeps the Story not ready line empty, and nothing throws', async () => {
+  const { panel, line } = detachedNotReady();
+  assert.ok(line, 'the line is drawn');
+  // An error thrown by one of the card's later checks fails this test as an uncaught exception.
+  await new Promise((r) => setTimeout(r, 1200));
+  assert.equal(panel.isConnected, false);
+  assert.equal(line.textContent, '');
+});
+
+/** `ms` of mocked time in 50 ms steps, so a check scheduled by an earlier check runs too. */
+const passMocked = (t, ms) => { for (let at = 0; at < ms; at += 50) t.mock.timers.tick(50); };
+
+test('R-qa-1: a card connected 900 ms after render still writes the Story not ready line, within 50 ms', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { d, panel, line } = detachedNotReady();
+  passMocked(t, 900);
+  assert.equal(line.textContent, '', 'nothing is written off the page');
+  d.body.appendChild(panel);
+  passMocked(t, 50);
+  assert.equal(line.textContent, NOT_READY);
+});
+
+test('R-qa-1: the checks stop after about a second: a card connected later writes the line on its next Effort pick', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { d, panel, line } = detachedNotReady();
+  passMocked(t, 1300);
+  d.body.appendChild(panel);
+  passMocked(t, 500);
+  assert.equal(line.textContent, '', 'no check is left running');
+  click(radios(panel)[0]);
+  assert.equal(line.textContent, NOT_READY);
+});
+
+test('R-qa-1: an Effort pick before the timer writes the Story not ready line at once', async () => {
+  const { d, panel, line } = startBody({ storyNotReady: true });
+  assert.ok(line, 'the line is drawn');
+  const records = [];
+  const observer = new d.defaultView.MutationObserver((list) => records.push(...list));
+  observer.observe(line, { childList: true, characterData: true, subtree: true });
+  click(radios(panel)[0]);
+  assert.equal(line.textContent, NOT_READY, 'written by the pick, before any task runs');
+  await settle();
+  assert.equal(panel.querySelector('.care-story-missing'), line, 'the same element');
+  assert.equal(line.textContent, NOT_READY);
+  records.push(...observer.takeRecords());
+  observer.disconnect();
+  assert.deepEqual(records.map((r) => r.type), ['childList'], 'the text is written once');
+});
+
+test('R-po-4: no line without storyNotReady, with the flag off, or beside a story (the fold only)', () => {
+  assert.ok(startBody({ storyNotReady: true }).line, 'the fixture draws the line');
+  for (const over of [{}, { storyNotReady: false }, { storyNotReady: 'true' }]) {
+    assert.equal(startBody(over).line, null, JSON.stringify(over));
+  }
+  const off = startBody({ storyNotReady: true }, { flags: '' });
+  assert.equal(off.line, null, 'flag off');
+  assert.equal(markup(off), markup(startBody({}, { flags: '' })), 'flag off: the same markup as a run without the key');
+  const d = flagDoc('shaperSmallRuns');
+  d.defaultView.ResizeObserver = globalThis.ResizeObserver = QuietObserver;
+  const panel = d.body.appendChild(d.createElement('div'));
+  renderCareStart(d, CARE_PQ({ story: STORY(), storyNotReady: true }), { chip: 'Start', submit: () => true }).render(panel);
+  assert.ok(panel.querySelector('.care-story'), 'the fold');
+  assert.equal(panel.querySelector('.care-story-missing'), null);
+});
+
+test('R-po-4 (example): with the story not ready Start requirements still posts the picked Effort', async () => {
+  const { panel, posted, line } = startBody({ storyNotReady: true });
+  assert.ok(line, 'the line is drawn');
+  const go = panel.querySelector('.care-go');
+  assert.equal(go.textContent, 'Start requirements');
+  assert.equal(go.disabled, false);
+  click(go);
+  await settle();
+  assert.deepEqual(posted, [{ care: { position: 'thorough' } }]);
+});
+
+// ── The first step says why it is here (R-ux-2, R-ux-3, R-rel-1, flag shaperSmallRuns): one sentence under the title, the
+// Effort row with "fixed after Start", and Does, Estimate and History in the one fold above its table ──────────────────
+const WHY_UNKNOWN = 'Worca writes the story criteria down first, then builds.';
+const whySentence = (size, requirements, runs) =>
+  `This is a ${size} task, about ${requirements} story criteria. Worca writes them down first, then builds in ${runs}.`;
+const whyOf = (panel) => panel.querySelector('.care-why')?.textContent;
+const noEstimates = () => Object.fromEntries(['lean', 'balanced', 'thorough'].map((p) => [p, { description: `${p} does`, estimate: null }]));
+const mainRows = (panel) => [...panel.querySelectorAll('.care-start > .rd-kv > .rd-kv-row')];
+const shownFacts = (rows) => rows.filter((r) => !r.hidden).map((r) => r.dataset.fact);
+const foldLabel = (panel) => panel.querySelector('.care-fold .plan-fold-text').textContent;
+/** Everything the step says: its text, and every tooltip and accessible name or description. */
+const saidBy = (panel) => [panel.textContent, ...[...panel.querySelectorAll('*')].flatMap((el) => ['title', 'aria-label', 'aria-description']
+  .map((a) => el.getAttribute(a) || ''))].join('\n');
+/** The Start body in a card whose clientWidth the test sets, with a ResizeObserver the test fires. */
+function measuredBody(width, { pq = CARE_PQ(), flags = 'shaperSmallRuns', deps = {} } = {}) {
+  const d = flagDoc(flags);
+  const observers = [];
+  class Observer {
+    constructor(cb) { this.cb = cb; this.targets = new Set(); observers.push(this); }
+    observe(el) { this.targets.add(el); }
+    unobserve(el) { this.targets.delete(el); }
+    disconnect() { this.targets.clear(); }
+  }
+  d.defaultView.ResizeObserver = globalThis.ResizeObserver = Observer;
+  const panel = d.createElement('div'); panel.className = 'qpanel';
+  let now = width;
+  Object.defineProperty(panel, 'clientWidth', { configurable: true, get: () => now });
+  d.body.appendChild(panel);
+  renderCareStart(d, pq, { chip: 'Start', submit: () => true, ...deps }).render(panel);
+  return {
+    d, panel, observers, step: panel.querySelector('.care-start'),
+    resize(w) { now = w; for (const o of observers.filter((x) => x.targets.has(panel))) o.cb([{ target: panel }], o); },
+  };
+}
+
+test('R-ux-2: directly under the step title one sentence states the size, the requirements and the runs at the picked Effort', () => {
+  const { panel } = careBody(CARE_PQ(), {}, FLAG);
+  const all = panel.querySelectorAll('.care-why');
+  assert.equal(all.length, 1);
+  const why = all[0];
+  assert.equal(why.tagName, 'P');
+  assert.equal(why.parentElement, panel.querySelector('.care-start'));
+  assert.ok(why.previousElementSibling.classList.contains('step-head'), 'directly under the title');
+  assert.ok(why.nextElementSibling.matches('.rd-kv'), 'with no story, above the facts');
+  assert.equal(why.textContent, whySentence('large', 16, 'about 8 runs'));
+  assert.equal(why.closest('[aria-live], [role="status"]'), null, 'the picker already announces the pick');
+});
+
+test('R-ux-2 example: switching Effort from Thorough to Lean changes the runs in the sentence, about 8 runs to about 6', () => {
+  // The requirement's own figures (9 to 5) cannot come from the one run formula: 16 requirements give 8 and 6, 18 give 9 and 6.
+  for (const [requirements, thorough, lean] of [[16, 'about 8 runs', 'about 6 runs'], [18, 'about 9 runs', 'about 6 runs']]) {
+    const { panel } = careBody(pickPQ('thorough', requirements), {}, FLAG);
+    const why = panel.querySelector('.care-why');
+    assert.equal(why?.textContent, whySentence('large', requirements, thorough));
+    click(radios(panel)[0]);
+    assert.equal(panel.querySelector('.care-why'), why, 'repainted in place');
+    assert.equal(why.textContent, whySentence('large', requirements, lean));
+    click(radios(panel)[2]);
+    assert.equal(why.textContent, whySentence('large', requirements, thorough));
+  }
+});
+
+test('R-ux-2: the sentence follows the arrow keys', () => {
+  const { panel } = careBody(CARE_PQ(), {}, FLAG);
+  radios(panel)[2].focus();
+  arrow(radios(panel)[2], 'ArrowLeft');
+  assert.equal(whyOf(panel), whySentence('large', 16, 'about 6 runs'));
+  arrow(radios(panel)[1], 'ArrowRight');
+  assert.equal(whyOf(panel), whySentence('large', 16, 'about 8 runs'));
+});
+
+test('R-ux-2: a small task reads the same sentence', () => {
+  const { panel } = careBody(pickPQ('balanced', 3, { size: 'small' }), {}, FLAG);
+  assert.equal(whyOf(panel), whySentence('small', 3, 'about 1 run'));
+});
+
+test('R-ux-2: the sentence reads the ask\'s size and requirement count, also beside a story that names another size', async () => {
+  const pq = pickPQ('thorough', 8, { size: 'medium' });
+  pq.care.story = STORY({ size: 'large' });
+  const { panel } = careBody(pq, {}, FLAG);
+  await settle();   // on a card with a story the text lands a task after the card is on the page
+  assert.equal(whyOf(panel), whySentence('medium', 8, 'about 4 runs'));
+});
+
+test('a card with no story keeps its sentence as today: no role, and its text right after render', () => {
+  for (const over of [{}, { storyNotReady: true }, { sizing: true }]) {
+    const { panel } = careBody(CARE_PQ(over), {}, FLAG);
+    const why = panel.querySelector('.care-why');
+    assert.equal(why.textContent, whySentence('large', 16, 'about 8 runs'), JSON.stringify(over));
+    assert.equal(why.hasAttribute('role'), false);
+    assert.equal(why.hasAttribute('aria-live'), false);
+  }
+});
+
+test('R-ux-2: at every pick the sentence and the Effort line state the same runs', () => {
+  const { panel } = careBody(pickPQ('balanced', 20), {}, FLAG);
+  for (const [i, position] of [[0, 'lean'], [1, 'balanced'], [2, 'thorough']]) {
+    click(radios(panel)[i]);
+    const runs = SLICES.careRunCount(20, position);
+    assert.equal(whyOf(panel), whySentence('large', 20, `about ${runs} runs`), position);
+    assert.match(panel.querySelector('.effort-label').textContent, new RegExp(` · ${runs} runs$`), position);
+  }
+});
+
+test('R-ux-2: the order is title, sentence, then the Story or the "Story not ready" line', () => {
+  for (const [over, next] of [[{ story: STORY() }, '.care-story'], [{ storyNotReady: true }, '.care-story-missing'], [{}, '.rd-kv']]) {
+    const { panel } = careBody(CARE_PQ(over), {}, FLAG);
+    const why = panel.querySelector('.care-why');
+    assert.ok(why, `${next}: the sentence is drawn`);
+    assert.ok(why.previousElementSibling.classList.contains('step-head'), next);
+    assert.ok(why.nextElementSibling.matches(next), next);
+  }
+});
+
+test('R-rel-1 example: with no size estimate the sentence leaves out the run count; with no cost estimate no price is shown', () => {
+  const unsized = careBody(CARE_PQ({ size: null, facts: { touches: [], requirements: null, subsystems: [], screens: false, size: null },
+    positions: noEstimates(), estimateCap: null, history: {} }), {}, FLAG);
+  assert.equal(whyOf(unsized.panel), WHY_UNKNOWN);
+  assert.doesNotMatch(saidBy(unsized.panel), /\$/);
+  // The run count does not depend on cost history: it is still said with no estimate at all.
+  const unpriced = careBody(CARE_PQ({ positions: noEstimates(), estimateCap: null, history: {} }), {}, FLAG);
+  assert.equal(whyOf(unpriced.panel), whySentence('large', 16, 'about 8 runs'));
+  for (const i of [0, 1, 2]) {
+    click(radios(unpriced.panel)[i]);
+    assert.doesNotMatch(saidBy(unpriced.panel), /\$/, `level ${i}`);
+  }
+});
+
+test('R-rel-1: with no size and priced positions the sentence states no cost, and outside the Effort line only the Estimate row in the fold does', () => {
+  const { panel, row } = careBody(CARE_PQ({ size: null, facts: { touches: [], requirements: null, subsystems: [], screens: false, size: null },
+    estimateCap: null, history: {} }), {}, FLAG);
+  assert.equal(whyOf(panel), WHY_UNKNOWN);
+  assert.ok(row('estimate').closest('.care-fold-body'), 'the Estimate row is in the fold');
+  assert.match(row('estimate').textContent, /\$.*one run, from recorded step costs/);
+  const rest = panel.querySelector('.care-start').cloneNode(true);
+  for (const e of rest.querySelectorAll('.effort-line, .care-tip, .rd-kv-row[data-fact="estimate"]')) e.remove();
+  assert.doesNotMatch(rest.textContent, /\$/);
+});
+
+test('R-ux-3: the facts rows are Effort, Gives up and Models; there is no Size row', () => {
+  for (const pq of [CARE_PQ(), CARE_PQ({ size: null }), CARE_PQ({ story: STORY() })]) {
+    const { panel } = careBody(pq, {}, FLAG);
+    assert.equal(panel.querySelectorAll('.rd-kv-row[data-fact="size"]').length, 0);
+    assert.deepEqual(mainRows(panel).map((r) => r.dataset.fact), ['care', 'gives', 'models']);
+  }
+  const { panel } = careBody(CARE_PQ(), {}, FLAG);
+  assert.deepEqual(shownFacts(mainRows(panel)), ['care'], 'at Worca\'s pick');
+  click(radios(panel)[0]);
+  assert.deepEqual(shownFacts(mainRows(panel)), ['care', 'gives'], '"Gives up" stays a row below the pick');
+  const models = careBody(CARE_PQ({ modelsLine: 'Models: your project\'s picks are kept for 3 agents' }), {}, FLAG);
+  assert.deepEqual(shownFacts(mainRows(models.panel)), ['care', 'models']);
+});
+
+test('R-ux-3: the Effort row keeps the indicator as the picker, with "fixed after Start" right after it', () => {
+  const { panel, row } = careBody(CARE_PQ(), {}, FLAG);
+  const line = row('care').querySelector('.care-effort');
+  assert.ok(line, 'the indicator and the cap share one line box');
+  assert.equal(line.children.length, 2);
+  assert.ok(line.children[0].matches('.effort-line.is-picker'), 'the indicator first');
+  assert.ok(line.children[1].matches('span.cap.care-fixed'), 'then the cap');
+  assert.equal(line.children[1].textContent, 'fixed after Start');
+  assert.equal(panel.querySelectorAll('.care-fixed').length, 1);
+});
+
+test('R-qa-1: the indicator keeps its name and one tab stop, and is described by Worca\'s reason and "fixed after Start", also after a pick', () => {
+  const { d, panel, row } = careBody(CARE_PQ(), {}, FLAG);
+  const group = row('care').querySelector('[role="radiogroup"]');
+  const described = () => {
+    const ids = (group.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+    assert.equal(ids.length, 2, 'the reason and the cap');
+    return ids.map((id) => d.getElementById(id)?.textContent ?? `(no #${id})`).join(' ');
+  };
+  const tooltip = () => panel.querySelector('.effort-line').getAttribute('title');
+  const check = (chosen) => {
+    const text = described();
+    assert.match(tooltip(), /it touches payments\. Worca suggested Thorough/, 'fixture: Worca\'s reason');
+    assert.ok(text.includes(tooltip()), `${chosen}: ${text}`);
+    assert.ok(text.includes('fixed after Start'), `${chosen}: ${text}`);
+    assert.equal(panel.querySelector('.care-tip.sr-only')?.textContent, tooltip(), `${chosen}: the reason is not a visible line`);
+    assert.equal(d.getElementById(group.getAttribute('aria-labelledby')).textContent, 'Effort');
+    assert.deepEqual(radios(panel).map((r) => r.getAttribute('tabindex')).filter((t) => t === '0'), ['0'], 'one tab stop');
+  };
+  check('Thorough');
+  click(radios(panel)[0]);
+  assert.match(tooltip(), /You chose Lean/);
+  check('Lean');
+  assert.match(radios(panel)[0].getAttribute('aria-description'), /6 runs/, 'the new count is heard with the pick');
+  assert.equal(panel.querySelector('.care-start [aria-live], .care-start [role="status"]'), null, 'no live region is added');
+});
+
+test('R-qa-6: the step measures its card: narrow at 520px, so "fixed after Start" goes under the indicator, and not at 521px', () => {
+  for (const [width, narrow] of [[520, true], [521, false]]) {
+    const { step } = measuredBody(width);
+    assert.equal(step.classList.contains('is-narrow'), narrow, `${width}px`);
+  }
+  const later = measuredBody(0);
+  assert.equal(later.step.classList.contains('is-narrow'), false, 'no width yet');
+  later.resize(520);
+  assert.equal(later.step.classList.contains('is-narrow'), true);
+  later.resize(521);
+  assert.equal(later.step.classList.contains('is-narrow'), false);
+});
+
+test('R-qa-6: the stylesheet puts the cap beside the indicator, and under it on a narrow card, with no colour or motion of its own', () => {
+  const rules = cssRules(readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8'))
+    .filter((r) => /\.care-(?:why|effort|fixed)(?![\w-])/.test(r.sel));
+  const bodyOfRule = (selector) => rules.filter((r) => r.sel.split(',').some((s) => selector.test(s.trim())))
+    .map((r) => r.body.replace(/\s+/g, '')).join(';');
+  const beside = bodyOfRule(/^(?:\.care-start )?\.care-effort$/);
+  assert.match(beside, /display:flex/);
+  assert.match(beside, /align-items:center/);
+  assert.doesNotMatch(beside, /flex-direction:column/);
+  assert.match(bodyOfRule(/^\.care-start\.is-narrow \.care-effort$/), /flex-direction:column/);
+  const why = bodyOfRule(/\.care-why$/);
+  for (const token of ['var(--fs-body)', 'var(--lh-body)', 'var(--ink)']) assert.ok(why.includes(token), `.care-why uses ${token}`);
+  for (const r of rules) {
+    assert.doesNotMatch(r.body, /#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(|\btransition\b|\banimation\b|\bborder-radius\b/i, r.sel);
+  }
+});
+
+test('R-ux-3 example: at a 500px card the cap is under the indicator, the fold reads "Estimate and what Thorough does", and the only action is "Start shaping"', () => {
+  const { panel, step } = measuredBody(500, { deps: { describe: true } });
+  assert.equal(step.classList.contains('is-narrow'), true);
+  assert.equal(panel.querySelector('.care-effort > .care-fixed')?.textContent, 'fixed after Start');
+  assert.equal(foldLabel(panel), 'Estimate and what Thorough does');
+  assert.deepEqual(texts(panel, '.qpanel-foot button'), ['Start shaping']);
+  assert.equal(panel.querySelector('.plan-more'), null, 'no menu');
+});
+
+test('R-ux-3: the fold follows the pick and holds Does, Estimate and History above its table', () => {
+  const { panel, row } = careBody(CARE_PQ(), {}, FLAG);
+  const button = panel.querySelector('.care-fold');
+  const region = panel.querySelector('.care-fold-body');
+  assert.equal(foldLabel(panel), 'Estimate and what Thorough does');
+  assert.equal(button.getAttribute('aria-expanded'), 'false');
+  assert.equal(region.hidden, true, 'closed by default');
+  assert.deepEqual(shownFacts([...region.querySelectorAll('.rd-kv-row')]), ['does', 'estimate', 'history', ...CARE_TABLE.map((r) => r.key)]);
+  assert.match(region.lastElementChild.textContent, /^In every position: /);
+  for (const key of ['does', 'estimate', 'history']) assert.equal(panel.querySelectorAll(`.rd-kv-row[data-fact="${key}"]`).length, 1, key);
+  click(radios(panel)[0]);
+  assert.equal(foldLabel(panel), 'Estimate and what Lean does');
+  assert.equal(row('does').querySelector('.rd-kv-v').textContent, 'Lean does');
+  assert.equal(row('estimate').querySelector('b').textContent, 'Lean ≈ $18');
+});
+
+test('R-qa-1: the fold toggles by Enter and Space on its native button, and a pick leaves it as the person set it', () => {
+  const { panel } = careBody(CARE_PQ(), {}, FLAG);
+  const button = panel.querySelector('.care-fold');
+  const region = panel.querySelector('.care-fold-body');
+  assert.equal(button.tagName, 'BUTTON');
+  assert.equal(button.type, 'button');
+  assert.equal(button.textContent.replace('›', ''), 'Estimate and what Thorough does', 'its accessible name');
+  for (const key of ['Enter', ' ']) assert.equal(keyOn(button, key).defaultPrevented, false, `${key}: left to native activation`);
+  click(button);
+  assert.deepEqual([button.getAttribute('aria-expanded'), region.hidden], ['true', false]);
+  click(radios(panel)[0]);
+  assert.deepEqual([button.getAttribute('aria-expanded'), region.hidden], ['true', false], 'still open after a pick');
+  click(button);
+  click(radios(panel)[1]);
+  assert.deepEqual([button.getAttribute('aria-expanded'), region.hidden], ['false', true], 'still shut after a pick');
+});
+
+test('R-rel-1: the first step never says "small runs", and Start still posts exactly the picked Effort', async () => {
+  for (const [pq, deps] of [[CARE_PQ(), {}], [CARE_PQ({ story: STORY({ intro: true }) }), { describe: true, plain: true }],
+    [CARE_PQ({ storyNotReady: true, modelsLine: 'Models: your picks are kept' }), { describe: true }],
+    [CARE_PQ({ size: null, positions: noEstimates() }), {}]]) {
+    const sent = structuredClone(pq);
+    const { panel, posted } = careBody(pq, deps, FLAG);
+    assert.ok(panel.querySelector('.care-why'), 'the first step with its sentence');
+    await settle();
+    assert.ok(panel.querySelector('.care-why').textContent, 'the sentence is written');
+    for (const i of [0, 1, 2]) {
+      click(radios(panel)[i]);
+      assert.doesNotMatch(saidBy(panel), /small runs/i);
+    }
+    click(panel.querySelector('.care-go'));
+    await settle();
+    assert.deepEqual(posted, [{ care: { position: 'thorough' } }]);
+    assert.deepEqual(pq, sent, 'the ask body is not changed');
+  }
+});
+
+test('flag off: a narrow card draws no sentence and no cap, keeps today\'s rows and fold label, and nothing watches its width', () => {
+  const { panel, step, observers } = measuredBody(500, { flags: '' });
+  for (const sel of ['.care-why', '.care-effort', '.care-fixed', '.care-tip', '[aria-describedby]']) assert.equal(panel.querySelector(sel), null, sel);
+  assert.deepEqual(mainRows(panel).map((r) => r.dataset.fact), ['size', 'care', 'does', 'estimate', 'gives', 'history', 'models']);
+  assert.equal(foldLabel(panel), 'What Thorough does');
+  assert.equal(step.classList.contains('is-narrow'), false);
+  assert.equal(observers.length, 0);
+});
+
+test('flag off: an ask raised with a Refiner size differs from today\'s only in the Size row\'s text, and answers the same', async () => {
+  const raised = CARE_PQ();   // raised with the flag on and Refiner "large": care.size large, 16 requirements
+  const today = CARE_PQ({ size: 'medium', facts: { ...raised.care.facts, requirements: 8 } });
+  const drawn = [raised, today].map((pq) => {
+    const body = careBody(pq);
+    const value = body.row('size').querySelector('.rd-kv-v');
+    const size = value.textContent;
+    value.textContent = '';
+    return { body, size, html: body.panel.innerHTML.replace(/care-k-\d+/g, 'care-k-N') };
+  });
+  assert.deepEqual(drawn.map((x) => x.size), ['Large · about 16 requirements', 'Medium · about 8 requirements']);
+  assert.equal(drawn[0].html, drawn[1].html);
+  for (const { body } of drawn) {
+    click(body.panel.querySelector('.btn-primary'));
+    await settle();
+    assert.deepEqual(body.posted, [{ care: { position: 'thorough' } }]);
+  }
+});
+
+test('the Story on the first step writes its edits to the run\'s own pipeline', async (t) => {
+  const posts = [];
+  const was = globalThis.fetch;
+  t.after(() => { globalThis.fetch = was; });
+  globalThis.fetch = async (url, opts) => { posts.push([String(url), JSON.parse(opts.body)]); return { ok: true, status: 200, json: async () => ({ ok: true, revision: 2 }) }; };
+  const story = { revision: 1, register: 'plain', parts: [{ id: 'who', text: 'Team leads.', by: 'refiner' }], removed: [] };
+  const { panel } = careBody(CARE_PQ({ story }), { run: { pipelineId: 'p-wired-run' } }, FLAG);
+  click(panel.querySelector('.care-story button[aria-label^="Remove: "]'));
+  await settle();
+  assert.deepEqual(posts, [['/api/shape/pipelines/p-wired-run/story', { revision: 1, action: 'remove', id: 'who' }]]);
+});
+
+
+// ── Slice 12 (H2, H3, H9): the Start card of a marked feature with the flag on says story criteria and "Start shaping" ────
+test('H9: flag on, the Start sentence reads "about 16 story criteria", with no size "the story criteria", and "1 story criterion" for one', () => {
+  assert.equal(whyOf(careBody(CARE_PQ(), {}, FLAG).panel),
+    'This is a large task, about 16 story criteria. Worca writes them down first, then builds in about 8 runs.');
+  const unsized = careBody(CARE_PQ({ size: null, facts: { touches: [], requirements: null, subsystems: [], screens: false, size: null } }), {}, FLAG);
+  assert.equal(whyOf(unsized.panel), 'Worca writes the story criteria down first, then builds.');
+  const one = whyOf(careBody(pickPQ('lean', 1, { size: 'small' }), {}, FLAG).panel) || '';
+  assert.match(one, /^This is a small task, about 1 story criterion\. /);
+  assert.doesNotMatch(one, /criterions|requirement/);
+});
+
+test('H9: flag on, the fold\'s last line reads "every criterion is owned by one run"; flag off, today\'s', () => {
+  const on = careBody(CARE_PQ(), {}, FLAG).panel.querySelector('.care-fold-body');
+  assert.equal(on.lastElementChild.textContent, 'In every position: every criterion is owned by one run or confirmed by a person; no agent approves its own work.');
+  const off = careBody().panel.querySelector('.care-fold-body');
+  assert.match(off.lastElementChild.textContent, /^In every position: every requirement is owned by one run/, 'flag off: today');
+});
+
+test('H3: flag on and described, the Start card\'s one action reads "Start shaping" and its Then "the roles write the criteria."; flag off, "Start requirements"', () => {
+  const { panel } = careBody(CARE_PQ(), { describe: true }, FLAG);
+  assert.deepEqual(texts(panel, '.stopa-actions button'), ['Start shaping']);
+  assert.ok(panel.querySelector('.stopa-main').classList.contains('care-go'));
+  assert.equal(panel.querySelector('.stopa-then')?.textContent, 'Then: the roles write the criteria.');
+  assert.equal(careBody().panel.querySelector('.care-go').textContent, 'Start requirements', 'flag off: the older card (D13)');
+});
+
+test('H2: flag on, the lead picker\'s tooltip reads "The role that leads the story criteria"; the flag-off card keeps today\'s', async () => {
+  const { ui } = flagCard();
+  await tick();
+  const lead = ui.el.querySelector('button.shape-lead-pick[data-menu="shape-lead"]');
+  assert.ok(lead, 'the lead picker');
+  assert.equal(lead.title, 'The role that leads the story criteria');
+  assert.equal(ui.el.querySelector('button.shape-lead-pick[data-menu="shape-supporters"]').title, 'The roles that support the lead');
+  const { ui: off } = await reqCard({}, { lead: null });
+  assert.equal(off.el.querySelector('button.shape-lead-pick[data-menu="shape-lead"]').title, 'The role that leads the requirements', 'flag off: today');
 });

@@ -195,16 +195,14 @@ on Settings › General › **Alerts** for desktop notifications and a tab badge
 
 **Archived runs** (Advanced) lists deleted runs and lets you restore them.
 
-#### Run time and agent time
+#### Run time
 
 A run's page shows its time in the **time** tile, ticking while the run works. This is the run clock: one second per
 real second, with parallel steps counted once. The clock stands still while the run waits for you (a question, an
 approval or a recovery prompt) and while it is paused, and it stops for good when the run ends. So a run that sat on
 **Waiting for you** overnight doesn't show the night.
 
-When steps ran side by side, a second tile, **agent time**, appears. It adds up every agent's own time, so it is larger
-than the run time. Hover it for "Total time of all agents, parallel work added up". A run with no parallel work shows
-only **time**. A run saved before Worca kept the clock shows its summed agent time as its time.
+A run saved before Worca kept the clock shows its summed step time as its time.
 
 ### One-click pull requests
 

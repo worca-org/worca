@@ -3,6 +3,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#schedules' });
 for (const k of ['document', 'location', 'DOMParser']) Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true });
@@ -171,5 +172,36 @@ test('a resolved miss with no run says only Resolved; one whose run is known but
     assert.equal(note(5), 'Resolved.');
     assert.equal(note(4), 'Resolved · the run started after all.');
     assert.equal(hosts.feedHost.querySelector('.sched-feed-item[data-id="5"] .sched-feed-open'), null, 'no run: no Open run');
+  } finally { view.destroy(); }
+});
+
+test('#1706: the three Run now buttons (waiting row, series row, missed notice) show the run icon; Resume now does not', async () => {
+  const SERIES = { id: 'sch_1', kind: 'recurring', title: 'Nightly', rule: { freq: 'daily', interval: 1, time: '02:00', tz: 'UTC' }, sentence: 'Every day at 02:00',
+    tz: 'UTC', overlap: 'skip', maxFailures: 3, failureStreak: 0, ifMissed: 'run', graceMin: 360, status: 'active', pauseReason: null,
+    nextRunAt: new Date(Date.now() + 3600_000).toISOString(), lastResult: null, summary };
+  const missed = ticketAt('t_missed', -3600_000, { status: 'missed' });
+  const feed = [{ id: 1, kind: 'missed', severity: 'problem', scope: 'schedule', scheduleId: null, ticketId: 't_missed', pipelineId: null, projectDir: '/p',
+    title: 'Missed', message: 'was due while worca was off.', unread: true, readAt: null, resolvedAt: null, createdAt: new Date().toISOString() }];
+  globalThis.fetch = async (url) => {
+    const key = String(url).split('?')[0];
+    const body = key === '/api/schedules' ? { schedules: [SERIES], tickets: [SOON, WEEK, missed], counts: {} } : { notifications: feed, unread: 1 };
+    return { ok: true, status: 200, json: async () => body };
+  };
+  const hosts = { feedHost: document.createElement('div'), onceHost: document.createElement('div'), repeatingHost: document.createElement('div') };
+  document.body.replaceChildren(hosts.feedHost, hosts.onceHost, hosts.repeatingHost);
+  const view = createSchedulesView({ ...hosts, msgEl: document.createElement('p'),
+    deps: { confirmModal: async () => true, targetLabel: () => '', workflowLabel: () => '', labelResumeTarget: () => 'x' } });
+  try {
+    await view.load();
+    const buttons = (host) => [...host.querySelectorAll('button')];
+    const named = (host, text) => buttons(host).filter((b) => b.textContent === text);
+    const once = (id) => hosts.onceHost.querySelector(`[data-id="${id}"]`);
+    assertRunIcon(named(once('t_soon'), 'Run now')[0], 'Run now');
+    assertNoRunIcon(named(once('t_week'), 'Resume now')[0]);
+    assertRunIcon(named(hosts.repeatingHost, 'Run now')[0], 'Run now');
+    assertRunIcon(named(hosts.feedHost, 'Run now')[0], 'Run now');
+    const others = [hosts.feedHost, hosts.onceHost, hosts.repeatingHost].flatMap(buttons).filter((b) => b.textContent !== 'Run now');
+    assert.ok(others.length > 3);
+    for (const b of others) assertNoRunIcon(b);
   } finally { view.destroy(); }
 });

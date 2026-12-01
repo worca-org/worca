@@ -26,7 +26,7 @@
 // the Labs entry's words (LABS_WORDS_ONLY=1 runs it alone): "small runs" only in its title, light and dark at 1280px;
 // the Verifier's Away answers (GAP_AWAY_ONLY=1 runs it alone): the Log tab's and the Chat card's "decided by" lines and the
 //   gap question with Away's answer and a held judgement call, light and dark;
-// the feature page tabs (FEATURE_TABS_ONLY=1 runs it alone): the Cost tab, Mark and ship to the Ship card on Requirements,
+// the feature page tabs (FEATURE_TABS_ONLY=1 runs it alone): the Cost tab, the status head's Mark to the Ship card on Requirements,
 //   and the Log tab, light and dark at 1280px, the Cost tab and the bar at 375px in light;
 // and one reduced-motion capture of Prototype building. A live phase then follows a REAL paced mock Design build
 // (WORCA_MOCK_DESIGN_MS=400) on the Chat card: the Lead row, a row per screen and pieces assembling, captured mid-build
@@ -105,7 +105,7 @@ const askStore = await imp('../src/core/ask/store.mjs');
 const { normalizeOutline } = await imp('../src/shared/shape/slices.mjs');
 const { gateStop, planStop } = await imp('../src/shared/shape/run-stops.mjs');
 const { baseMovedAudit } = await imp('../src/core/git-sync.mjs');
-const { verifyStop } = await imp('../src/shared/shape/verifier.mjs');
+const { verifyStop, VERIFIER_WHY } = await imp('../src/shared/shape/verifier.mjs');
 const { prototypeView } = await imp('../src/shared/shape/prototype.mjs');
 const { careRunPlan } = await imp('../src/shared/shape/feature-record.mjs');
 const { runRolesOf } = await imp('../src/shared/shape/requirements.mjs');
@@ -612,7 +612,7 @@ const D2_MEMBERS = `(() => {
     const stage = a.querySelector(':scope > .runs-stage');
     // The D4 truncation proof: the line keeps its natural width (never clipped), the title is what ellipsizes.
     const sub = a.querySelector(':scope > .runs-row-sub'); const sb = sub ? sub.getBoundingClientRect() : null;
-    return { text: t.textContent, pid: a.dataset.pipelineId || '', height: Math.round(ab.height * 10) / 10, staged: !!stage,
+    return { text: t.textContent, tip: a.getAttribute('title'), pid: a.dataset.pipelineId || '', height: Math.round(ab.height * 10) / 10, staged: !!stage,
       sub: sub ? sub.textContent : null, subW: sb ? Math.round(sb.width * 10) / 10 : null, subScroll: sub ? sub.scrollWidth : null, subClient: sub ? sub.clientWidth : null,
       titleCut: t.scrollWidth > t.clientWidth, titleEllipsis: getComputedStyle(t).textOverflow === 'ellipsis', anchorFits: a.scrollWidth <= a.clientWidth + 1,
       stageInside: stage ? stage.getBoundingClientRect().bottom <= ab.bottom + 0.5 : null, rounds: !!it.querySelector(':scope > .runs-rounds-line'),
@@ -716,9 +716,11 @@ async function d2Phase() {
         check(m.rows.some((r) => r.staged) && m.rows.filter((r) => r.staged).every((r) => r.stageInside), `runs-list, ${theme}, ${width}px: the staged live member's .runs-stage bottom is inside its anchor`);
         check(m.rows.some((r) => r.rounds), `runs-list, ${theme}, ${width}px: the member with a fix round keeps its rounds line`);
         // Owner direction db0a5c6c7: a member says the card's short word; runs 1–9 finished, so each reads 'done' (run 3's
-        // line is its fix round's, the rounds line below it: D6).
-        const words = m.rows.slice(0, 9).filter((r) => !r.rounds).map((r) => r.sub);
-        check(words.length === 8 && words.every((w) => w === 'done'), `runs-list, ${theme}, ${width}px: the finished members read the card's short word 'done' (${JSON.stringify(words)})`);
+        // line is its fix round's, the rounds line below it: D6). Slice 8 (R-po-5): a marked done row shows no word; its
+        // tooltip and accessible text say "{title}, done".
+        const doneSaid = (r) => r.sub === 'done' || (r.sub == null && /, done( · |$)/.test(String(r.tip)) && /, done$/.test(r.text));
+        const words = m.rows.slice(0, 9).filter((r) => !r.rounds).map((r) => [r.sub, r.tip, r.text]);
+        check(words.length === 8 && m.rows.slice(0, 9).filter((r) => !r.rounds).every(doneSaid), `runs-list, ${theme}, ${width}px: the finished members say 'done', as the short word or as a marked row's name (${JSON.stringify(words)})`);
         // D4 truncation, measured: every member's line at its natural width (rect width = scrollWidth ±1px, never clipped).
         const clipped = m.rows.filter((r) => r.sub && (Math.abs(r.subW - r.subScroll) > 1 || r.subScroll > r.subClient));
         check(!clipped.length, `runs-list, ${theme}, ${width}px: every member's .runs-row-sub keeps its natural width (${JSON.stringify(m.rows.map((r) => [r.sub, r.subW, r.subScroll, r.subClient]))})`);
@@ -793,10 +795,10 @@ appendAuditById(D3.pid(1), 'Slice outline **approve** by proof.');
 appendAuditById(D3.pid(2), 'Plan approval **approve** by proof.');
 { const r = reqChanges.apply(D3.f.id, [{ id: 'R-po-1', from: D3_AGREED[0].text, to: 'Export members as CSV with a header row' }], { kind: 'chat', by: 'proof' });
   check(r.ok && r.result.changes[0].case === 'finished', `seed: the D3 change lands on a change run (${JSON.stringify(r)})`); }
-const D3_BEFORE = { 'R-po-1': 'run 2 · changed · run 6 builds it', 'R-po-2': 'run 3 · being built', 'R-po-3': 'run 4 · to do', 'R-po-4': 'run 5 · to do',
-  'R-comp-1': 'waiting for you to confirm · Compliance' };
+const D3_BEFORE = { 'R-po-1': 'run 2 changed · run 6 builds it', 'R-po-2': 'run 3 being built', 'R-po-3': 'run 4 to do', 'R-po-4': 'run 5 to do',
+  'R-comp-1': 'waiting for you to confirm' };
 const D3_REASON = 'unsigned';
-const D3_AFTER = { 'R-po-1': 'run 2 · met · changed by run 6', 'R-po-2': 'run 3 · met', 'R-po-3': 'run 4 · met', 'R-po-4': 'run 5 · met',
+const D3_AFTER = { 'R-po-1': 'run 2 met · changed by run 6', 'R-po-2': 'run 3 met', 'R-po-3': 'run 4 met', 'R-po-4': 'run 5 met',
   'R-comp-1': `Marked Not met by you · ${D3_REASON}` };
 const D3_REQS = '.gpage-requirements .shape-feature-reqs';
 const D3_DECS = '.gpage-decisions.shape-feature-decisions';
@@ -868,7 +870,7 @@ async function d3Cells(phase, theme, width, want) {
     await sleep(500);
     const f = await ev(D3_DEC_FACTS);
     results.lists.push({ list: `d3 decisions facts ${phase}`, theme, width, ...f });
-    check(f && f.care === 1 && f.first && /^Care: Balanced/.test(f.careText || '') && !f.careCut, `decisions, ${at}: one Care row, first, its label whole (${JSON.stringify(f && [f.care, f.careText, f.careCut])})`);
+    check(f && f.care === 1 && f.first && /^Effort: Balanced/.test(f.careText || '') && !f.careCut, `decisions, ${at}: one Effort row, first, its label whole (${JSON.stringify(f && [f.care, f.careText, f.careCut])})`);
     check(f && f.lines.length > 0 && f.decided && f.folded && f.idLines.every((n) => n <= 1) && !f.overflow,
       `decisions, ${at}: the log lines, each named decided, folds closed, ids on one line, no overflow (${JSON.stringify(f && f.lines)})`);
     judge(`d3 decisions ${phase}`, theme, await ev(MEASURE(D3_DECS, 'li:not([data-fact="care"]) > .plan-check-row', '.plan-check-mark', '.plan-check-text')), { width, oneLine: true });
@@ -1604,30 +1606,32 @@ async function featureTabsPhase() {
       check(after, `feature log, ${theme}: the Open logs rows, then the step log`);
       await capture(`feature-log-tab-${theme}.png`);
     }
-    // Mark and ship from a scrolled Runs tab: Requirements opens with its Ship card focused and inside the viewport.
+    // Slice 11: the status head's main ("Mark N requirements") from a scrolled Runs tab: Requirements opens with its Ship
+    // card inside the viewport and the focus on its first open mark.
     await go(page);
-    if (await waitFor("!!document.querySelector('#group-detail .gpage-markship')", `Mark and ship (${theme})`)) {
+    const MAIN = "#group-detail .gpage-card .rd-sheet-head [data-act=\"next-main\"]";
+    if (await waitFor(`!!document.querySelector('${MAIN}')`, `the head's Mark (${theme})`)) {
       await ev(`(() => { for (let n = document.querySelector('#group-detail .gpage'); n; n = n.parentElement) n.scrollTop = n.scrollHeight;
         document.scrollingElement.scrollTop = document.scrollingElement.scrollHeight; return true; })()`);
-      await ev("(() => { document.querySelector('#group-detail .gpage-markship').click(); return true; })()");
-      if (await waitFor("!!document.activeElement && document.activeElement.matches('#group-detail [data-ship-card]')", `the Ship card focused (${theme})`)) {
+      await ev(`(() => { document.querySelector('${MAIN}').click(); return true; })()`);
+      if (await waitFor("!!document.activeElement && !!document.activeElement.closest('#group-detail [data-ship-card]')", `the first open mark focused (${theme})`)) {
         await sleep(300);
-        const at = await ev(`(() => { const c = document.activeElement; const r = c.getBoundingClientRect();
+        const at = await ev(`(() => { const c = document.activeElement.closest('[data-ship-card]'); const r = c.getBoundingClientRect();
           const panel = c.closest('.gpage-panel'); return { hash: location.hash, tab: panel && panel.dataset.tab, first: !!panel && panel.firstElementChild.contains(c)
             && panel.firstElementChild.querySelector('.shape-feature').firstElementChild === c,
             inView: r.top >= 0 && r.top < innerHeight && r.left >= 0 && r.right <= innerWidth }; })()`);
         check(at.hash === `${page}/requirements` && at.tab === 'requirements' && at.first && at.inView,
-          `Mark and ship, ${theme}: Requirements with the Ship card first, focused and inside the viewport (${JSON.stringify(at)})`);
+          `the head's Mark, ${theme}: Requirements with the Ship card first, the focus inside it, in the viewport (${JSON.stringify(at)})`);
         await capture(`feature-requirements-ship-card-${theme}.png`);
       }
     }
     if (theme !== 'light') continue;
-    // 375px, light: the Cost table stacks, and the bar with Mark and ship never scrolls sideways.
+    // 375px, light: the Cost table stacks, and the page bar never scrolls sideways.
     await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 900, deviceScaleFactor: 1, mobile: false });
     await go(`${page}/cost`);
     if (await waitFor(`/\\$11\\.50/.test(${FOOT})`, 'the narrow Cost tab')) await capture('feature-cost-tab-narrow-light.png');
     await go(`${page}/requirements`);
-    if (await waitFor("!!document.querySelector('#group-detail .gpage-markship')", 'the narrow page bar')) {
+    if (await waitFor("!!document.querySelector('#group-detail .gpage-panel[data-tab=\"requirements\"]:not([hidden]) [data-ship-card]')", 'the narrow page bar')) {
       const bar = await ev("(() => { const b = document.querySelector('#group-detail .gpage-bar'); return { scrollWidth: b.scrollWidth, clientWidth: b.clientWidth }; })()");
       check(bar.scrollWidth <= bar.clientWidth, `the page bar at 375px fits (${JSON.stringify(bar)})`);
       await capture('feature-requirements-bar-narrow-light.png');
@@ -1766,7 +1770,7 @@ async function confirmInPlacePhase() {
       check(r.tab === 'requirements' && r.inView && (r.top <= 120 || !reachable) && r.hash === `${page}/requirements`,
         `confirm reason, ${at}: Requirements, the Ship card focused and in view, at the top where the page is long enough, the address ends /requirements (${JSON.stringify(r && [r.tab, r.top, r.room, r.hash])})`);
       if (r.top > 120) results.notes.push(`confirm reason, ${at}: the page is too short to bring the Ship card within 120px of the top (top ${r.top}px, ${r.room}px of scroll left)`);
-      check(r.rows.includes('waiting for you to confirm · Design') && r.card.includes('Waiting for you to confirm R-ux-2') && !/confirmed by a person/.test(r.card),
+      check(r.rows.includes('waiting for you to confirm') && r.card.includes('Waiting for you to confirm R-ux-2') && !/confirmed by a person/.test(r.card),
         `confirm reason, ${at}: the row and the card's reason name you (${JSON.stringify(r.rows)})`);
       await capture(width === 1280 ? `feature-confirm-reason-${theme}.png` : 'feature-confirm-reason-narrow-light.png');
     }
@@ -1884,14 +1888,20 @@ async function shipNotesPhase() {
   const NOTE = 'the import test takes 40 s';
   const seedNote = () => setVerify(x.f, vCheck(x, vpid, 'clean', { headSha, result: { held: HELD.concat(GAP.id), gaps: [], findings: [{ id: 'note-1', text: NOTE }] } }));
   const CARD = '#group-detail [data-ship-card="ready"]';
+  // Slice 15: the flag-on grid card answers a note with its three answers (J3); Create is off through aria-disabled.
+  const ACCEPT = `${CARD} [data-act="ship-answer-note-1-accept"]`;
   const state = () => ev(`(() => { const c = document.querySelector(${JSON.stringify(CARD)}); if (!c) return null;
     const row = c.querySelector('.ask-shipcard-notes .plan-check-row'); const b = c.querySelector('[data-act="ship-create"]');
-    return { row: row ? row.innerText : null, detail: row ? row.querySelector('.plan-check-detail').textContent : null,
-      ack: !!c.querySelector('[data-act="ship-ack-note-1"]'), wait: !!(row && row.querySelector('.plan-check-mark.is-wait')),
-      disabled: !!(b && b.disabled), primary: !!(b && b.classList.contains('btn-primary')),
-      stats: c.querySelector('.ask-shipcard-stats')?.textContent || '',
+    const stats = c.querySelector('.ask-shipcard-stats');
+    return { row: row ? row.innerText : null, by: row ? row.querySelector('.ask-shipcard-by')?.textContent || null : null,
+      title: row ? row.title : null,
+      accept: !!c.querySelector('[data-act="ship-answer-note-1-accept"]'), change: !!c.querySelector('[data-act="ship-answer-note-1-change"]'),
+      pressed: c.querySelector('[data-act="ship-answer-note-1-accept"]')?.getAttribute('aria-pressed') ?? null,
+      wait: !!(row && row.querySelector('.plan-check-mark.is-wait')),
+      disabled: !!(b && (b.disabled || b.getAttribute('aria-disabled') === 'true')), primary: !!(b && b.classList.contains('btn-primary')),
+      stats: stats?.textContent || '',
       whys: c.querySelectorAll('.ask-shipcard-why:not(.ask-shipcard-gap)').length,
-      describedBy: !!(b && c.querySelector('.ask-shipcard-stats')?.id && b.getAttribute('aria-describedby') === c.querySelector('.ask-shipcard-stats').id) }; })()`);
+      describedBy: !!(b && ((stats?.id && b.getAttribute('aria-describedby') === stats.id) || /note to answer/.test(b.getAttribute('aria-description') || ''))) }; })()`);
   const capture = async (name) => {
     await sleep(400);
     const el = await ev(`(() => { const c = document.querySelector(${JSON.stringify(CARD)}); if (c) c.scrollIntoView({ block: 'center' }); return !!c; })()`);
@@ -1906,24 +1916,25 @@ async function shipNotesPhase() {
     seedNote();
     await open(`${base}/?ship-note-${theme}#feature/${encodeURIComponent(x.f.id)}/requirements`);
     await skipWelcome(); await setTheme(theme);
-    if (!await waitFor(`!!document.querySelector(${JSON.stringify(`${CARD} [data-act="ship-ack-note-1"]`)})`, `the Ship card's note and its Acknowledge (${theme})`)) continue;
+    if (!await waitFor(`!!document.querySelector(${JSON.stringify(ACCEPT)})`, `the Ship card's note and its Accept (${theme})`)) continue;
     const before = await state();
     results.lists.push({ list: 'ship note before', theme, ...before });
-    check(before.row && before.row.includes(NOTE) && before.detail === 'from the Verifier' && before.wait && before.ack,
-      `ship note, ${theme}: the note is listed with the wait mark and its Acknowledge (${JSON.stringify(before)})`);
-    check(before.disabled && !before.primary && before.stats === "Your turn: acknowledge the Verifier's note",
-      `ship note, ${theme}: Create is disabled until the note is acknowledged (${JSON.stringify(before)})`);
+    check(before.row && before.row.includes(NOTE) && before.wait && before.accept && before.pressed === 'false',
+      `ship note, ${theme}: the note is listed with the wait mark and its three answers, none pressed (${JSON.stringify(before)})`);
+    check(before.disabled && !before.primary && before.stats === 'Your turn: answer 1 note',
+      `ship note, ${theme}: Create is off until the note is answered (${JSON.stringify(before)})`);
     check(before.whys === 0 && before.describedBy,
-      `ship note, ${theme}: the note is said once, no reason line, and Create is described by the state line (${JSON.stringify(before)})`);
+      `ship note, ${theme}: the note is said once, no reason line, and Create says why (${JSON.stringify(before)})`);
     await capture(`app-ship-note-before-${theme}.png`);
-    await ev(`(() => { document.querySelector(${JSON.stringify(`${CARD} [data-act="ship-ack-note-1"]`)}).click(); return true; })()`);
-    if (!await waitFor(`!!document.querySelector(${JSON.stringify(CARD)}) && !document.querySelector(${JSON.stringify(`${CARD} [data-act="ship-ack-note-1"]`)})`, `the note acknowledged (${theme})`)) continue;
+    await ev(`(() => { document.querySelector(${JSON.stringify(ACCEPT)}).click(); return true; })()`);
+    if (!await waitFor(`document.querySelector(${JSON.stringify(ACCEPT)})?.getAttribute('aria-pressed') === 'true'`, `the note accepted (${theme})`)) continue;
     await sleep(300);
     const after = await state();
     results.lists.push({ list: 'ship note after', theme, ...after });
-    check(/^acknowledged · \d\d:\d\d$/.test(after.detail || '') && !after.wait && !after.ack,
-      `ship note, ${theme}: the row reads acknowledged with a check mark, and no button (${JSON.stringify(after)})`);
-    check(!after.disabled && after.primary && after.stats === 'Ready to ship', `ship note, ${theme}: Create is enabled and primary (${JSON.stringify(after)})`);
+    // J4: no fix run is added, so the group stays with Accept as it is pressed, and the row reads one quiet word.
+    check(after.by === 'accepted' && / · accepted · \d\d:\d\d$/.test(after.title || '') && !after.wait && after.accept && after.pressed === 'true' && !after.change,
+      `ship note, ${theme}: the row reads "accepted" with a check mark and its pick pressed (${JSON.stringify(after)})`);
+    check(!after.disabled && after.primary && /^Your turn: create \d+ PRs?$/.test(after.stats), `ship note, ${theme}: Create is on and primary (${JSON.stringify(after)})`);
     await capture(`app-ship-note-after-${theme}.png`);
   }
   await cdp('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -2254,6 +2265,167 @@ async function inReviewPhase() {
   await cdp('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 900, deviceScaleFactor: 1, mobile: false });
 }
 
+// ---- Shaper slice 18 (R-po-4): a planning run's open step in its Runs list row, before its feature exists. Four live
+// planning runs with no feature, one per step (Start, Requirements with 4 agreed, Prototype offered, a 4-run Split),
+// each row's sub line read as "Your turn: … · time · project", text only, light and dark at 1280px and 360px (no
+// sideways scroll at 360px): app-planning-row-{theme}-{width}.png in SHOTS_DIR, beside the agreed mock's still
+// E-runs-list-your-turn-{theme}.png (copied in from MOCK_SHOTS_DIR when it is set). Then a flag-off control: the Split
+// row keeps today's line: its stage word ("Plan"), and a data-line that ends "needs you · approve the slices" both ways.
+const PLANNING_TODAY = 'Needs you · approve the slices';
+const isPlanningToday = (line) => typeof line === 'string' && line.toLowerCase().endsWith(PLANNING_TODAY.toLowerCase());
+const PLANNING_REQS = ['R-po-1', 'R-arch-1', 'R-sec-1', 'R-ux-1'];
+const PLANNING_SLICE = (id, req, dependsOn = []) => ({ id, title: `Slice ${id}`, goal: `Make ${id} possible`, inScope: ['a'], outOfScope: ['b'],
+  acceptance: ['GET /api/x returns 200'], dependsOn, requirements: [req], estimate: 'medium' });
+const PLANNING_STEPS = [
+  { pid: 'pr18care0001', title: 'Plan the export · Start', want: 'Your turn: pick the effort',
+    pq: { id: 'q-p18-care', kind: 'care', care: { size: 'medium', facts: { touches: [], requirements: 4, subsystems: [], screens: false, size: 'medium' },
+      pick: { position: 'balanced', reason: 'Worca picks Balanced' }, positions: {}, estimateCap: null, history: {}, names: {}, modelsLine: null } } },
+  { pid: 'pr18reqs0001', title: 'Plan the export · Requirements', want: 'Your turn: agree 4 requirements',
+    pq: { id: 'q-p18-reqs', kind: 'plan', nodeId: 'requirements', plan: { file: 'requirements.md', round: 1, revisable: true, nodeId: 'requirements', smallRuns: true,
+      criteria: { ok: true, passed: 4, total: 4, items: PLANNING_REQS.map((id) => ({ id, label: `${id} · text of ${id}`, pass: true })),
+        criteria: PLANNING_REQS.map((id) => ({ id, text: `text of ${id}` })) }, decisions: [] } } },
+  { pid: 'pr18prot0001', title: 'Plan the export · Prototype', want: 'Your turn: prototype the screens first?',
+    pq: { id: 'q-p18-prot', kind: 'prototype', prototype: { moment: 'offered', offer: { primary: 'build', menu: 'skip', review: false },
+      requirements: [{ id: 'R-ux-1', text: 'The export button says what it downloads' }], screenIds: ['R-ux-1'] } } },
+  { pid: 'pr18splt0001', title: 'Plan the export · Split', want: 'Your turn: approve 4 runs', split: true,
+    pq: { id: 'q-p18-split', kind: 'plan', nodeId: 'plan', plan: { port: 'plan', round: 1, revisable: true, nodeId: 'plan', smallRuns: true, care: 'balanced', runSize: 3,
+      outline: { why: 'w', leftOut: [], confirmed: [], agreed: PLANNING_REQS.map((id) => ({ id, text: `text of ${id}` })),
+        slices: PLANNING_REQS.map((req, i) => PLANNING_SLICE(`s${i + 1}`, req, i ? [`s${i}`] : [])) },
+      requirements: PLANNING_REQS.map((id) => ({ id, text: `text of ${id}`, example: `example of ${id}`, role: 'Product' })),
+      challenge: { roles: [], challenger: false, rounds: 1, open: 0 } } } },
+];
+const PLANNING_ROW = (runId) => `(() => { const item = document.querySelector('.runs-item[data-row-key="live:${runId}"]');
+  const a = item && item.querySelector(':scope > a.runs-row'); const sub = a && a.querySelector(':scope > .runs-row-sub');
+  if (!sub || !a.offsetParent) return null;
+  return { sub: sub.textContent, line: a.dataset.line || '', buttons: a.querySelectorAll('button, [role="button"]').length,
+    section: (item.closest('section') || {}).dataset?.section || '',
+    overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth, scrollWidth: document.documentElement.scrollWidth }; })()`;
+async function planningRowPhase() {
+  const ids = PLANNING_STEPS.map((st) => liveRun(st.pid, st.title, { at: st.split ? 'n_plan' : 'n_clarify', pendingQuestion: st.pq }));
+  const splitId = ids[PLANNING_STEPS.findIndex((st) => st.split)];
+  const lineOn = new Set();   // the Split row's data-line with the flag on, in every cell
+  const still = (theme) => {
+    const from = process.env.MOCK_SHOTS_DIR ? path.join(process.env.MOCK_SHOTS_DIR, `E-runs-list-your-turn-${theme}.png`) : '';
+    if (!from || !existsSync(from)) { results.notes.push(`planning row: no mock still E-runs-list-your-turn-${theme}.png (set MOCK_SHOTS_DIR)`); return; }
+    const file = path.join(SHOTS, `mock-E-runs-list-your-turn-${theme}.png`);
+    writeFileSync(file, readFileSync(from));
+    results.shots.push(file);
+  };
+  for (const theme of THEMES) {
+    still(theme);
+    for (const width of [1280, 360]) {
+      await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      // #runs reopens the last run opened: forget it, so the list itself is on screen.
+      await ev("(() => { try { localStorage.removeItem('worca-cc.runs.last'); } catch {} return 0; })()");
+      await open(`${base}/?planning-row-${theme}-${width}#runs`);
+      await skipWelcome(); await setTheme(theme);
+      if (!await waitFor(`!!${PLANNING_ROW(splitId)}`, `the planning rows (${theme}, ${width}px)`)) continue;
+      await sleep(500);
+      for (const [i, st] of PLANNING_STEPS.entries()) {
+        const r = await ev(PLANNING_ROW(ids[i]));
+        results.lists.push({ list: 'planning row', step: st.title, theme, width, ...r });
+        check(r && r.sub.startsWith(`${st.want} · `) && r.buttons === 0 && r.section === 'needs',
+          `planning row, ${st.title}, ${theme}, ${width}px: "${st.want} · …", in Needs you, no button (${JSON.stringify(r)})`);
+        if (st.split) { check(r && isPlanningToday(r.line), `planning row, Split, ${theme}, ${width}px: data-line is today's (${JSON.stringify(r && r.line)})`); if (r) lineOn.add(r.line); }
+        if (width === 360) check(r && !r.overflow, `planning row, ${theme}, 360px: no sideways scroll (scrollWidth ${r && r.scrollWidth})`);
+      }
+      await reveal(`.runs-item[data-row-key="live:${splitId}"]`);
+      await sleep(300);
+      await shot(`app-planning-row-${theme}-${width}`);
+    }
+  }
+  // ---- the flag-off control: the same rows, the flag off (env cleared, PATCH /api/flags): the Split row reads today's line.
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  delete process.env.WORCA_FLAGS;
+  const offRes = await fetch(`${base}/api/flags`, { method: 'PATCH', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ shaperSmallRuns: false }) });
+  check(offRes.ok, `planning row, flag-off control: PATCH /api/flags turns shaperSmallRuns off (${offRes.status})`);
+  await ev("(() => { try { localStorage.removeItem('worca-cc.runs.last'); } catch {} return 0; })()");
+  await open(`${base}/?planning-row-off#runs`);
+  await skipWelcome(); await setTheme('light');
+  if (await waitFor(`!!${PLANNING_ROW(splitId)}`, 'the planning Split row (flag off)')) {
+    await sleep(500);
+    const r = await ev(PLANNING_ROW(splitId));
+    results.lists.push({ list: 'planning row, flag off', ...r });
+    check(r && !/Your turn/.test(r.sub) && !r.sub.includes(' · ') && isPlanningToday(r.line) && lineOn.size === 1 && lineOn.has(r.line) && r.section === 'needs',
+      `planning row, flag-off control: the Split row reads today's short line, in Needs you, with the flag-on row's data-line (${JSON.stringify({ ...r, lineOn: [...lineOn] })})`);
+    await shot('app-planning-row-flag-off-light-1280');
+  }
+  const onRes = await fetch(`${base}/api/flags`, { method: 'PATCH', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ shaperSmallRuns: true }) });
+  process.env.WORCA_FLAGS = 'shaperSmallRuns';
+  check(onRes.ok, `planning row, flag-off control: the flag is back on (${onRes.status})`);
+  await cdp('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 900, deviceScaleFactor: 1, mobile: false });
+}
+
+// ---- Slice 21 (R-po-4; REPLAN_SPLIT_ROW_ONLY=1 runs it alone): two marked features re-planning, each waiting at its
+// re-plan run's Split (a live runs-map entry): one with 2 objections open, one whose confirm names a role that cannot
+// confirm (a rule nobody can waive). Each feature's group row says the Split card's own title as text, with its time and
+// project, in Needs you, with no button; light and dark at 1280px and 360px (no sideways scroll at 360px):
+// app-replan-split-row-{theme}-{width}.png beside the mock still E-runs-list-your-turn-{theme}.png.
+const REPLAN_SPLIT_ASK = (id, outlineOver, challenge) => ({ id, kind: 'plan', nodeId: 'plan', plan: { port: 'plan', round: 1, revisable: true, nodeId: 'plan',
+  smallRuns: true, care: 'balanced', runSize: 3,
+  outline: { why: 'w', leftOut: [], confirmed: [], agreed: PLANNING_REQS.map((r) => ({ id: r, text: `text of ${r}` })),
+    slices: PLANNING_REQS.map((req, i) => PLANNING_SLICE(`s${i + 1}`, req, i ? [`s${i}`] : [])), ...outlineOver },
+  requirements: PLANNING_REQS.map((r) => ({ id: r, text: `text of ${r}`, example: `example of ${r}`, role: 'Product' })),
+  challenge: { roles: [], challenger: false, rounds: 1, ...challenge } } });
+const REPLAN_SPLITS = [
+  { tag: 'ro', title: 'Re-plan with objections', want: 'Your turn: 2 objections are open',
+    pq: REPLAN_SPLIT_ASK('q-r21-open', {}, { open: 2 }) },
+  // R-sec-1 confirmed by "Legal", which cannot confirm: splitBlockers' confirmRole fails, and nobody can waive it.
+  { tag: 'rf', title: 'Re-plan to fix', want: 'Your turn: fix the split',
+    pq: REPLAN_SPLIT_ASK('q-r21-fix', { confirmed: [{ id: 'R-sec-1', role: 'Legal' }],
+      slices: PLANNING_REQS.filter((r) => r !== 'R-sec-1').map((req, i) => PLANNING_SLICE(`s${i + 1}`, req, i ? [`s${i}`] : [])) }, { open: 0 }) },
+];
+const REPLAN_GROUP_ROW = (fid) => `(() => { const g = document.querySelector('.runs-item[data-row-key="chain:${fid}"]');
+  const a = g && g.querySelector(':scope > a.runs-row'); const sub = a && a.querySelector(':scope > .runs-row-sub');
+  if (!sub || !a.offsetParent) return null;
+  return { sub: sub.textContent, buttons: a.querySelectorAll('button, [role="button"]').length,
+    needs: !!g.closest('.runs-sec[data-section="needs"]'),
+    overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth, scrollWidth: document.documentElement.scrollWidth }; })()`;
+async function replanSplitRowPhase() {
+  try { await addProject({ name: 'Proof', path: proj }); } catch { /* already onboarded */ }
+  const seeded = REPLAN_SPLITS.map((x) => {
+    const { f } = seedFeature(x.tag, x.title, ['done', 'planned', 'planned', 'planned'], { chat: false });
+    const rpid = `c5${x.tag}rp0001`;
+    getDb().prepare(`INSERT INTO scheduled_runs (id, status, pipeline_id, request, run_at, created_at, updated_at, title)
+      VALUES (?, 'fired', ?, ?, ?, ?, ?, ?)`).run(`t-${rpid}`, rpid,
+      JSON.stringify({ workflowId: 'wf_shape', shape: { slices: 'auto', replaces: f.id } }), now, now, now, `${x.title} · re-plan`);
+    getDb().prepare("UPDATE shape_features SET status = 'replanning', replan_ticket_id = ? WHERE id = ?").run(`t-${rpid}`, f.id);
+    liveRun(rpid, `${x.title} · re-plan`, { at: 'n_plan', pendingQuestion: x.pq });
+    return { ...x, f };
+  });
+  const still = (theme) => {
+    const from = process.env.MOCK_SHOTS_DIR ? path.join(process.env.MOCK_SHOTS_DIR, `E-runs-list-your-turn-${theme}.png`) : '';
+    if (!from || !existsSync(from)) { results.notes.push(`re-plan Split row: no mock still E-runs-list-your-turn-${theme}.png (set MOCK_SHOTS_DIR)`); return; }
+    const file = path.join(SHOTS, `mock-E-runs-list-your-turn-${theme}.png`);
+    writeFileSync(file, readFileSync(from));
+    results.shots.push(file);
+  };
+  for (const theme of THEMES) {
+    still(theme);
+    for (const width of [1280, 360]) {
+      await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      await ev("(() => { try { localStorage.removeItem('worca-cc.runs.last'); } catch {} return 0; })()");
+      await open(`${base}/?replan-split-row-${theme}-${width}#runs`);
+      await skipWelcome(); await setTheme(theme);
+      if (!await waitFor(`!!${REPLAN_GROUP_ROW(seeded[0].f.id)} && !!${REPLAN_GROUP_ROW(seeded[1].f.id)}`, `the re-planning rows (${theme}, ${width}px)`)) continue;
+      await sleep(500);
+      for (const x of seeded) {
+        const r = await ev(REPLAN_GROUP_ROW(x.f.id));
+        results.lists.push({ list: 're-plan Split row', feature: x.title, theme, width, ...r });
+        check(r && r.sub.startsWith(`${x.want} · `) && r.buttons === 0 && r.needs,
+          `re-plan Split row, ${x.title}, ${theme}, ${width}px: "${x.want} · …", in Needs you, no button (${JSON.stringify(r)})`);
+        if (width === 360) check(r && !r.overflow, `re-plan Split row, ${theme}, 360px: no sideways scroll (scrollWidth ${r && r.scrollWidth})`);
+      }
+      await reveal(`.runs-item[data-row-key="chain:${seeded[0].f.id}"]`);
+      await sleep(300);
+      await shot(`app-replan-split-row-${theme}-${width}`);
+    }
+  }
+  await cdp('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 900, deviceScaleFactor: 1, mobile: false });
+}
+
+if (process.env.PLANNING_ROW_ONLY === '1') { await planningRowPhase(); await finish(); }
+if (process.env.REPLAN_SPLIT_ROW_ONLY === '1') { await replanSplitRowPhase(); await finish(); }
 if (process.env.IN_REVIEW_ONLY === '1') { await inReviewPhase(); await finish(); }
 if (process.env.D2_ONLY === '1') { await d2Phase(); await finish(); }
 if (process.env.GAP_AWAY_ONLY === '1') { await gapAwayPhase(); await finish(); }
@@ -2283,7 +2455,7 @@ for (const theme of THEMES) {
   // ---- C5: verifying, gap found, the gap question, no gap; the Verifier's and a gap run's run page and side panel.
   if (await card(VW.threadId, 'vw', 'the verifying card', theme)) {
     const s = await ev(STATUS);
-    check(s && s.word === 'Verifying' && s.detail === 'the Verifier walks the main flow · 4 of 4 runs done', `verifying, ${theme}: word and detail (${JSON.stringify(s)})`);
+    check(s && s.word === 'Verifying' && s.detail === VERIFIER_WHY, `verifying, ${theme}: word and detail (${JSON.stringify(s)})`);
     const c = await ev(COUNTS('.chat-rc'));
     check(c && c.questions === 0 && !c.primaries.includes('Pause') && !c.overflow, `verifying, ${theme}: no question, no Pause, no overflow (${JSON.stringify(c)})`);
     await reveal('.chat-rc-members'); judge('verifying run rows', theme, await ev(MEASURE(...RUN_ROWS)));
@@ -2297,7 +2469,8 @@ for (const theme of THEMES) {
     check(logs.includes('Verifier: 3 of 4 hold · 1 gap · run 5 added for it'), `gap found, ${theme}: the gap receipt (${JSON.stringify(logs)})`);
     const c = await ev(COUNTS('.chat-rc'));
     check(c && c.gapLists === 1, `gap found, ${theme}: one gap list (${JSON.stringify(c)})`);
-    const words = await ev("[...document.querySelectorAll('.chat-rc-members .run-member .run-member-state')].map((n) => n.textContent)");
+    // Slice 8 (R-po-5): a marked done row shows no word, so count the rows themselves.
+    const words = await ev("[...document.querySelectorAll('.chat-rc-members .run-member')].map((li) => li.querySelector('.run-member-state')?.textContent ?? li.querySelector('.run-member-title')?.getAttribute('aria-label') ?? '')");
     check(words.length === 5, `gap found, ${theme}: the gap run is a run row (${JSON.stringify(words)})`);
     await reveal('.chat-rc .verify-gaps'); judge('verifier gap list', theme, await ev(MEASURE(...GAP_ROWS('.chat-rc'))), { oneLine: false });
     await judgeVerifyLine('gap found', theme);

@@ -11,6 +11,7 @@ import { groupModel } from '../src/shared/run-model.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { appendAuditById } from '../src/core/artifacts.mjs';
 import { createThread, linkRun } from '../src/core/ask/store.mjs';
 import { shaperCard, liveSliceFrom } from '../src/core/shape/features.mjs';
 import { createRunCardController } from '../ui/public/chat/run-card.mjs';
@@ -31,6 +32,7 @@ import { stopLinesOf } from '../ui/public/shape/stop-list.mjs';
 import { renderGateCard, stepChip, stepTitle } from '../ui/public/shape/step-card.mjs';
 import { planStop } from '../src/shared/shape/run-stops.mjs';
 import { shipLedger } from '../src/shared/shape/ship-ledger.mjs';
+import { visiblePrimaries } from './helpers/shape-overview-card.mjs';
 
 useTempHome(after, 'worca-shape-feature-card-');
 
@@ -277,6 +279,13 @@ const ONE_CASES = {
     'Ready to ship', null],
 };
 
+test('H7 oneCardModel: a log saying "Story criteria agreed" reads S4, like "Requirements agreed"', () => {
+  for (const line of ['Requirements agreed', 'Story criteria agreed']) {
+    const m = oneCardModel({ own: shapingOwn(), card: marked(null, [CL, L(line)]) });
+    assert.deepEqual([m.state, m.step, m.detail], ['S4', 'split', 'The Planner proposes the runs'], line);
+  }
+});
+
 test('B1 oneCardModel: null without smallRuns: true, so every flag-off path stays on featureCardModel', () => {
   for (const c of [null, card(null, []), card(v3(['done', 'running', 'planned'])), { ...card(null, []), smallRuns: 'true' }]) {
     assert.equal(oneCardModel({ own: shapingOwn(PQ_CL), card: c }), null);
@@ -342,6 +351,44 @@ test('B2 oneCardModel: S0 needs-you for an open care ask, S0 working for a marke
   assert.equal(after.receipts[0].text, 'Care: Lean · your choice · Worca recommended Thorough');
   const s2 = oneCardModel({ own: shapingOwn(), card: { ...marked(null, [CARE_LINE]), care: { position: 'lean' } } });
   assert.equal(s2.state, 'S2', 'after Start, the roles write the requirements');
+});
+
+test('Effort, flag on: the S0 detail reads "Pick the effort" and the first receipt, from the server\'s log, starts "Effort: "', async () => {
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  const pid = 'p-effort-card';
+  seedPipelineRow({ id: pid });
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true }), pid);
+  appendAuditById(pid, "Care **lean** · Worca's pick **thorough**.");
+  try {
+    await withEnvVars({ WORCA_FLAGS: 'shaperSmallRuns' }, () => {
+      globalThis.document = trackDom(new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>')).window.document;
+      const ask = oneCardModel({ own: shapingOwn(PQ_CARE), card: marked(null, []) });
+      assert.equal(ask.detail, 'Pick the effort');
+      const built = shaperCard(pid, { shaped: () => true });
+      const after = oneCardModel({ own: shapingOwn(PQ_CL), card: { ...built, care: { position: 'lean' } } });
+      assert.equal(after.receipts[0].text, 'Effort: Lean · your choice · Worca recommended Thorough');
+    });
+  } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+});
+
+test('R-ux-2: the S0 detail reads "Check the story and start" with the flag and a story, else "Pick the effort"; with the flag off as before', () => {
+  const story = { revision: 1, register: 'technical', parts: [{ id: 'who', text: 'Team leads.', by: 'refiner' }], removed: [] };
+  const withStory = (s) => ({ ...PQ_CARE, care: { ...PQ_CARE.care, story: s } });
+  const detailOf = (pq) => oneCardModel({ own: shapingOwn(pq), card: marked(null, []) }).detail;
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  try {
+    globalThis.document = trackDom(new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>')).window.document;
+    assert.equal(detailOf(withStory(story)), 'Check the story and start');
+    assert.equal(detailOf(withStory({ revision: 2, parts: [], removed: [{ id: 'who', by: 'person' }] })), 'Check the story and start',
+      'every part removed is still a story');
+    assert.equal(detailOf(PQ_CARE), 'Pick the effort');
+    assert.equal(detailOf(withStory({ ...story, revision: 0 })), 'Pick the effort');
+    assert.equal(oneCardModel({ own: shapingOwn(), card: marked(null, []) }).detail, 'Worca sizes the feature', 'no ask yet: as before');
+    globalThis.document = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
+    assert.equal(detailOf(withStory(story)), 'Pick the Care, then the roles write the requirements');
+  } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
 });
 
 // Small runs B4 (D12): the host's bar reads the card's foot; a refused Split gives it no primary to mirror.
@@ -419,8 +466,9 @@ const c2Snap = (pid, { careRun = C2_CARE, at = 'n_tests', status = 'running' } =
   source: 'live', runId: `run-${pid}` };
 };
 /** Paints a feature card (marked or not) whose member rows come from `members` (groupModel inputs) and `snaps`. */
-function c2Card({ marked = true, members, pids, snaps, slices = {}, view = {} }) {
+function c2Card({ marked = true, members, pids, snaps, slices = {}, view = {}, flag = false }) {
   const dom = trackDom(new JSDOM('<!doctype html><body></body>'));
+  if (flag) applyFlags({ shaperSmallRuns: true }, dom.window.document);
   const v = VIEW(pids.map((pid, i) => SL(i + 1, members[i].status === 'done' ? 'done' : 'running', { pipelineId: pid, runId: `run-${pid}`, ...(slices[i + 1] || {}) })),
     { originPipelineId: 'p0', ...view });
   const cardJson = { pipelineId: 'p0', feature: v, log: [], ...(marked ? { smallRuns: true } : {}) };
@@ -465,7 +513,7 @@ test('C2 marked card, run without careRun: the row text equals memberStatusText;
   plain.built.dispose(); plain.ctl.destroy();
 });
 
-// Small runs C3 (D15): the stopped run reads `waiting for you`, its held answer `after run 3`, a run building on it
+// Small runs C3 (D15): the stopped run reads `waiting for you`, its held answer `Answered · continues after run 3`, a run building on it
 // `waits for run 2`; an independent running run keeps its C2 word. The marked card's rows are one line.
 test('C3 one card: open stop and held rows, a dependent waits for its builds-on run, and the run list is one line', () => {
   const members = [{ status: 'done', endReached: true }, { status: 'running' }, { status: 'running' }, { status: 'scheduled' }];
@@ -477,7 +525,7 @@ test('C3 one card: open stop and held rows, a dependent waits for its builds-on 
   assert.ok(open.built.el.querySelector('.run-members.is-one-line'));
   open.built.dispose(); open.ctl.destroy();
   const held = c2Card({ members, pids, snaps, slices: { 2: { stop: { reason: 'objection', held: true, after: 3 } }, 4: { waitsFor: 2 } } });
-  assert.deepEqual(held.states().slice(1, 2), ['after run 3']);
+  assert.deepEqual(held.states().slice(1, 2), ['Answered · continues after run 3']);
   held.built.dispose(); held.ctl.destroy();
   const css = readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8');
   assert.match(css, /\.chat-rc-members \.run-members\.is-one-line \.run-member-title\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;\}/);
@@ -531,6 +579,12 @@ test('C3: a not-started chain run with no stop reads \'waits for run 2\' on the 
     assert.equal(m({ ...vw('halted'), status: 'active' }).base.controls.rest, false, 'Re-plan the rest stays the runs\'');
     const gaps = m(vw('gaps', [...DONE4, { index: 5, state: 'planned', pipelineId: null, rounds: [], kind: 'change' }]));
     assert.deepEqual([gaps.state, gaps.word, gaps.detail], ['S8', 'Working', '4 of 5 runs done']);
+  });
+  // Run 10 (D7, decision 11): while the Verifier stopped stop draws, the status line names no button that is not there.
+  test('run 10: a marked, active feature\'s halted Verifier reads "The Verifier stopped"; the others keep today\'s line', () => {
+    const marked = m({ ...vw('halted'), status: 'active', asks: [] });
+    assert.deepEqual([marked.state, marked.word, marked.detail], ['S8', 'Stopped', 'The Verifier stopped']);
+    assert.equal(m({ ...vw('halted'), status: 'active' }).detail, 'The Verifier stopped · Resume checks again', 'unmarked');
   });
   test('C5: S9 unchanged without verify; a clean check then a new change run is plain S8 (no word)', () => {
     const plain = vw('clean'); delete plain.verify;
@@ -590,10 +644,17 @@ test('D1 one card: the ship step mounts the Ship card once: Met unpressed while 
     care: { choice: "Balanced · Worca's pick", outcome: null, line: '' }, base: 'main',
     order: [{ index: 1, pipelineId: 'p1', title: 'A', pr: null, onto: null }, { index: 2, pipelineId: 'p2', title: 'B', pr: null, onto: null }] });
   for (const blocked of [true, false]) {
-    const { built, ctl } = c2Card({ members, pids: ['p1', 'p2'], snaps: {}, view: { status: 'done', ship: { ready: true, mode: null, smallRuns: sr(blocked) } } });
+    const { built, ctl } = c2Card({ members, pids: ['p1', 'p2'], snaps: {}, flag: true, view: { status: 'done', ship: { ready: true, mode: null, smallRuns: sr(blocked) } } });
     const cards = built.el.querySelectorAll('.chat-rc-ship .ask-shipcard.is-small-runs');
     assert.equal(cards.length, 1);
-    assert.equal(built.el.querySelector('[data-act="ship-mark-R-comp-4-met"]').getAttribute('aria-pressed'), String(!blocked));
+    const met = built.el.querySelector('[data-act="ship-mark-R-comp-4-met"]');
+    const row = built.el.querySelector('.chat-rc-ship .ask-shipcard-confirmed .plan-check-row');
+    if (blocked) assert.equal(met.getAttribute('aria-pressed'), 'false');
+    else {
+      assert.equal(met, null, 'a marked row draws no picker');
+      assert.equal(row.querySelector('.ask-shipcard-by')?.textContent, 'Met by you');
+      assert.ok(row.querySelector('[data-act="ship-mark-R-comp-4-change"]'));
+    }
     assert.equal(built.el.querySelectorAll('.btn-primary').length, blocked ? 0 : 1);
     assert.equal(built.el.querySelector('[data-act="ship-create"]').textContent, 'Create 2 PRs');
     assert.equal([...built.el.querySelectorAll('button')].filter((b) => !b.hidden && /^Answer$/.test(b.textContent.trim())).length, 0);
@@ -647,14 +708,15 @@ function s4Card(slices, { flag = true, marked = true, snaps = {}, view = {}, con
   const update = (next) => { cardJson.feature = { ...cardJson.feature, ...next }; changed(); };
   const rowOf = (run) => built.el.querySelector(`.run-member:not([data-key="planning"]):nth-of-type(${slices.findIndex((x) => x.index === run) + 2})`);
   const li = (run) => [...built.el.querySelectorAll('.run-member:not([data-key="planning"])')][slices.findIndex((x) => x.index === run)];
-  const word = (run) => li(run).querySelector('.run-member-state').textContent;
+  const word = (run) => li(run).querySelector('.run-member-state')?.textContent ?? null;   // null: a done row (slice 8)
+  const name = (run) => li(run).querySelector('a.run-member-title').getAttribute('aria-label');
   const dot = (run) => li(run).querySelector('.status-dot');
-  return { built, ctl, row, li, word, dot, rowOf, update, doc, win: dom.window, done: () => { built.dispose(); ctl.destroy(); } };
+  return { built, ctl, row, li, word, name, dot, rowOf, update, doc, win: dom.window, done: () => { built.dispose(); ctl.destroy(); } };
 }
 const S = (i, state, over = {}) => ({ index: i, title: `Part ${i}`, state, runId: null, pipelineId: ['planned', 'held', 'canceled'].includes(state) ? null : `p${i}`,
   ticketId: `t${i}`, pr: null, kind: 'build', waitsFor: [], buildsOn: [], nextTurn: false, cannotStart: false, stop: null, ...over });
 
-test('s4 R-ux-1 card: run 2 open stop shows "?", run 4 (held, after run 3) the dashed ring with no "?", run 5 failed the "!"', () => {
+test('s4 R-ux-1 card: run 2 open stop shows "?", run 4 (held behind run 3) the dashed ring with no "?", run 5 failed the "!"', () => {
   const slices = [S(1, 'done'), S(2, 'approval', { stop: { reason: 'requirement', held: false }, buildsOn: [1] }), S(3, 'running', { buildsOn: [1] }),
     S(4, 'held', { stop: { reason: 'check', held: true, after: 3 }, buildsOn: [1, 3] }), S(5, 'error', { buildsOn: [3, 4] })];
   const c = s4Card(slices, { snaps: { p3: c2Snap('p3') } });
@@ -662,7 +724,8 @@ test('s4 R-ux-1 card: run 2 open stop shows "?", run 4 (held, after run 3) the d
   assert.equal(c.dot(2).dataset.symbol, 'question');
   assert.ok(c.dot(2).classList.contains('is-amber') && c.dot(2).classList.contains('has-sym'));
   assert.equal(c.dot(2).getAttribute('aria-label'), 'waiting for you');
-  assert.equal(c.word(4), 'after run 3');
+  assert.equal(c.word(4), 'Answered · continues after run 3');
+  assert.equal(c.dot(4).getAttribute('aria-label'), 'Answered · continues after run 3');
   assert.ok(c.dot(4).classList.contains('is-dashed-ring'));
   assert.ok(!c.dot(4).classList.contains('has-sym'));
   assert.equal(c.dot(4).dataset.symbol, undefined);
@@ -672,7 +735,8 @@ test('s4 R-ux-1 card: run 2 open stop shows "?", run 4 (held, after run 3) the d
   assert.equal(c.dot(5).dataset.symbol, 'alert');
   assert.ok(c.dot(5).classList.contains('is-red'));
   assert.equal(c.dot(5).getAttribute('aria-label'), 'failed');
-  assert.equal(c.word(1), 'done');
+  assert.equal(c.word(1), null, 'a done row says no word');
+  assert.equal(c.name(1), 'Part 1, done');
   assert.ok(c.dot(1).classList.contains('is-green'));
   // Only the open stop shows "?", only the failed run "!".
   assert.deepEqual([...c.built.el.querySelectorAll('.run-members .status-dot[data-symbol]')].map((d) => d.dataset.symbol).sort(), ['alert', 'question']);
@@ -686,14 +750,14 @@ test('s4 R-ux-1 card: run 2 open stop shows "?", run 4 (held, after run 3) the d
   c.done();
 });
 
-test('s4 card: a held slice with no `after` reads next with the turn, else no word; the dashed ring either way', () => {
+test('s4 card: a held slice with no `after` reads "Answered · next" with the turn, else "Answered"; the dashed ring either way', () => {
   const held = (turn) => [S(1, 'done'), S(2, 'held', { stop: { reason: 'check', held: true }, nextTurn: turn, buildsOn: [1] })];
   const a = s4Card(held(true));
-  assert.equal(a.word(2), 'next');
+  assert.equal(a.word(2), 'Answered · next');
   assert.ok(a.dot(2).classList.contains('is-dashed-ring'));
   a.done();
   const b = s4Card(held(false));
-  assert.equal(b.word(2), '');
+  assert.equal(b.word(2), 'Answered');
   assert.ok(b.dot(2).classList.contains('is-dashed-ring'));
   b.done();
 });
@@ -726,10 +790,11 @@ test('s4 base state (R-qa-9): run 12 reads "waits for run 7, 10" and run 7 "wait
       assert.equal(c.word(9), 'next');
       assert.ok(c.dot(9).classList.contains('is-ink-ring'));
       assert.equal(c.word(13), '', 'a free run without the turn has no word');
-      assert.equal(c.word(1), 'done');
+      assert.equal(c.word(1), null, 'a done row says no word');
+      assert.match(c.name(1), /, done$/);
       assert.ok(c.built.el.querySelector('.run-members.is-one-line'));
       assert.equal(c.built.el.querySelector('.run-member-line'), null, 'no second line');
-      assert.equal(c.built.el.querySelectorAll('.run-member-state').length, 17, 'one state per row, planning included');
+      assert.equal(c.built.el.querySelectorAll('.run-member-state').length, 15, 'one state per row that is not done (runs 1 and 11 are), planning included');
       assert.equal([...c.built.el.querySelectorAll('.run-member-state')].filter((n) => n.textContent === 'next').length, 1);
       for (const r of [7, 12]) assert.ok(c.dot(r).classList.contains('is-grey-ring'), `run ${r}: waiting is a grey ring`);
       const css = readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8');
@@ -820,8 +885,12 @@ test('S6 card busy: four lines, 0 step cards, and the slot stays hidden; opening
     const c = s4Card(S6_SLICES, { view: asksView(), controls, snaps });
     assert.deepEqual(stopTexts(c), S6_TEXTS);
     assert.equal(stopTexts(c)[0], 'Run 2 · plan approval · holds up 7, 8, 12, 15, 16');
-    assert.equal(stopRow(c, 5).querySelector('.chat-rc-stop-resume').getAttribute('aria-label'), 'Resume run 5');
-    assert.equal(stopCards(c).length, 0, 'no step card while every line is closed');
+    // Slice 8: a marked feature's failed line draws the stopped stop, whose main button names the run. Run 10 (D10):
+    // the line paints closed and opens on a press.
+    assert.equal(stopRow(c, 5).querySelector('.stopa-main'), null, 'closed when painted');
+    openStop(c, 5);
+    assert.equal(stopRow(c, 5).querySelector('.stopa-main').textContent, 'Resume run 5');
+    assert.equal(stopCards(c).length, 0, 'no step card: every question line is closed');
     assert.equal(c.built.el.querySelector('.s6-approve'), null);
     assert.equal(qSecOf(c).hidden, true);
     const list = c.built.el.querySelector('ol.chat-rc-stops');
@@ -917,8 +986,11 @@ test('S6 Resume once: the failed line holds the only Resume (no footer, no ⋯ i
     const c = s4Card(S6_SLICES, { view: asksView(asks), controls });
     const el = c.built.el;
     assert.equal(el.querySelector('.chat-rc-factions [data-act="feature-resume"]'), null, 'no footer Resume');
+    assert.deepEqual([...el.querySelectorAll('button')].filter((b) => !b.hidden && /^Resume/.test(b.textContent.trim())), [],
+      'run 10 (D10): no Resume while the failed line is closed');
+    openStop(c, 5);
     const resumes = [...el.querySelectorAll('button')].filter((b) => !b.hidden && /^Resume/.test(b.textContent.trim()));
-    assert.deepEqual(resumes.map((b) => b.getAttribute('aria-label')), ['Resume run 5']);
+    assert.deepEqual(resumes.map((b) => b.textContent.trim()), ['Resume run 5'], 'slice 8: the stopped stop\'s main button');
     el.querySelector('.chat-rc-factions [data-act="feature-more"]').click();
     const items = [...c.doc.querySelectorAll('.wfv-menu-item')].map((i) => i.textContent.trim());
     assert.ok(items.includes('Cancel the rest'), items.join());
@@ -933,6 +1005,64 @@ test('S6 Resume once: the failed line holds the only Resume (no footer, no ⋯ i
     closeMenus();
     c.done();
   }
+});
+
+// ── slice 8 (R-qa-2): the card's own held and stopped stops, wired to the feature's actions ────────────────────────
+/** s6Controls with the card's confirm recorded and answered by `answer`. */
+function s8Controls(answer = true) {
+  const six = s6Controls();
+  six.log.confirmed = [];
+  six.controls.confirm = async (o) => { six.log.confirmed.push(o.title); return answer; };
+  return six;
+}
+const posted = (log) => log.acted.map(([id, action, body]) => [id, action, body || {}]);
+
+test('S8 card: a failed run\'s line draws the stopped stop; Resume posts the run\'s index, Re-plan the rest asks and posts, once each', async () => {
+  const { controls, log } = s8Controls();
+  const c = s4Card(S6_SLICES, { view: asksView([A5]), controls });
+  const el = c.built.el;
+  openStop(c, 5);                                    // run 10 (D10): the failed line paints closed
+  assert.equal(stopRow(c, 5).querySelector('.ask-mcard-title')?.textContent, 'Your turn: run 5 stopped');
+  const named = (re) => [...el.querySelectorAll('button')].filter((b) => !b.hidden && re.test(b.textContent.trim())).map((b) => b.textContent.trim());
+  assert.deepEqual(named(/^Resume/), ['Resume run 5']);
+  assert.deepEqual(named(/^Re-plan the rest$/), ['Re-plan the rest'], 'the footer gives both up to the line');
+  assert.equal(el.querySelector('.chat-rc-factions [data-act="feature-replan"]'), null);
+  stopRow(c, 5).querySelector('.stopa-main').click();
+  await tickOnce();
+  assert.deepEqual(posted(log), [['feat-1', 'resume', { index: 5 }]]);
+  stopRow(c, 5).querySelector('.stopa-other').click();
+  await tickOnce(); await tickOnce();
+  assert.deepEqual(log.confirmed, ['Re-plan the rest']);
+  assert.deepEqual(posted(log).slice(1), [['feat-1', 'replan', {}]]);
+  c.done();
+});
+
+test('S8 card: declining the re-plan confirm on the failed line posts nothing', async () => {
+  const { controls, log } = s8Controls(false);
+  const c = s4Card(S6_SLICES, { view: asksView([A5]), controls });
+  openStop(c, 5);                                    // run 10 (D10): the failed line paints closed
+  const other = stopRow(c, 5).querySelector('.stopa-other');
+  assert.ok(other, 'the stopped stop\'s other button');
+  other.click();
+  await tickOnce(); await tickOnce();
+  assert.deepEqual(log.confirmed, ['Re-plan the rest']);
+  assert.deepEqual(log.acted, []);
+  c.done();
+});
+
+test('S8 card: a run held for a clash reads as a stop in the card\'s controls; its button posts today\'s Start now', async () => {
+  const slices = [S(1, 'done'), S(2, 'done'), S(3, 'done'), S(4, 'held', { buildsOn: [2, 3] })];
+  const { controls, log } = s8Controls();
+  const c = s4Card(slices, { controls, view: { asks: [], ask: null, halted: null, open: true,
+    held: { index: 4, ticketId: 't4', reason: 'runs 2 and 3 clash in src/a.mjs', runs: [2, 3] } } });
+  const foot = c.built.el.querySelector('.chat-rc-factions');
+  assert.equal(foot.querySelector('.ask-mcard-title')?.textContent, 'Your turn: settle the clash in run 4');
+  assert.equal(foot.querySelector('.stopa-then')?.textContent, 'Then: run 4 starts once runs 2 and 3 no longer clash.');
+  assert.equal(foot.querySelectorAll('.stopa-other').length, 0);
+  foot.querySelector('.stopa-main').click();
+  await tickOnce();
+  assert.deepEqual(posted(log), [['feat-1', 'start', {}]]);
+  c.done();
 });
 
 test('S6 off: flag off, an unmarked card, or no entries appends no stop list; a Verifier step stays in the slot', () => {
@@ -1029,7 +1159,7 @@ test('R-ux-5 card: the only open line leaves with the focus inside: the focus la
 });
 
 // ---- Shaper small runs slice 7 (R-po-5, R-qa-2): the feature's state line, the need-you count, two open views ---------
-const S7_LINE = 'Run 6 reviewing · next: run 9';
+const S7_LINE = 'Run 6 of 16 · reviewing';
 /** The busy slices: runs 1 and 3 done, 2, 4 and 11 at stops, 5 failed, 6 running; run 9 carries the server's nextTurn.
  *  `over`: run → slice keys laid over it. */
 const s7Slices = (over = {}) => S6_SLICES.map((x) => ({ ...x, nextTurn: x.index === 9, ...(over[x.index] || {}) }));
@@ -1038,15 +1168,15 @@ const s7Snaps = (at = { p6: 'n_review' }) => Object.fromEntries(Object.entries(a
 const s7SnapOf = (snaps) => (pid) => snaps[pid] || null;
 const s7Line = (view, snaps = s7Snaps()) => FC.featureStateLine(view, { snapOf: s7SnapOf(snaps) });
 
-test('s7 T1 featureStateLine busy (R-po-5): the line names the working run and the run with the next turn', () => {
+test('s7 T1 featureStateLine busy (R-po-5): the line names the working run of the total, and no next beside it', () => {
   assert.equal(s7Line(s7View()), S7_LINE);
 });
 
 test('s7 T2 (D2): with no snapshot word the working run reads its slice state\'s word, never "working"', () => {
-  assert.equal(s7Line(s7View(), {}), 'Run 6 building · next: run 9');
-  assert.equal(s7Line(s7View(), { p6: c2Snap('p6', { careRun: null }) }), 'Run 6 building · next: run 9', 'a run without a Care plan has no phase word');
+  assert.equal(s7Line(s7View(), {}), 'Run 6 of 16 · building');
+  assert.equal(s7Line(s7View(), { p6: c2Snap('p6', { careRun: null }) }), 'Run 6 of 16 · building', 'a run without a Care plan has no phase word');
   for (const [state, word] of [['starting', 'starting'], ['shaping', 'planning']]) {
-    assert.equal(s7Line(s7View({ over: { 6: { state } } }), {}), `Run 6 ${word} · next: run 9`, state);
+    assert.equal(s7Line(s7View({ over: { 6: { state } } }), {}), `Run 6 of 16 · ${word}`, state);
   }
   assert.doesNotMatch(s7Line(s7View(), {}), /working/i);
 });
@@ -1057,9 +1187,10 @@ test('s7 D2: a running run with an open stop is not a working run', () => {
 });
 
 test('s7 T3 (R-arch-8): the next half names the one slice with nextTurn, and nothing else changes with it', () => {
-  const moved = s7View({ over: { 9: { nextTurn: false }, 10: { nextTurn: true } } });
-  assert.equal(s7Line(moved), 'Run 6 reviewing · next: run 10');
-  assert.equal(s7Line(s7View({ over: { 9: { nextTurn: false } } })), 'Run 6 reviewing', 'no nextTurn: only the working half');
+  const turn = { 9: { nextTurn: false }, 10: { nextTurn: true } };
+  assert.equal(s7Line(s7View({ over: turn })), S7_LINE, 'a run works: no next is said');
+  assert.equal(s7Line(s7View({ over: { ...turn, 6: { state: 'planned', pipelineId: null } } })), 'next: run 10', 'no run works: the next half follows nextTurn');
+  assert.equal(s7Line(s7View({ over: { 9: { nextTurn: false } } })), S7_LINE, 'no nextTurn: the same working line');
 });
 
 test('s7 T3b: a held answer with the turn and nothing working reads next: run 2', () => {
@@ -1072,7 +1203,7 @@ test('s7 T4 (R-qa-9, R-qa-10): no working run reads only next: run 9; two workin
   assert.equal(s7Line(s7View({ over: { 6: { state: 'planned', pipelineId: null } } }), {}), 'next: run 9');
   const two = s7View({ over: { 6: { state: 'planned', pipelineId: null }, 8: { state: 'running', pipelineId: 'p8' }, 10: { state: 'running', pipelineId: 'p10' } } });
   two.slices = [...two.slices].sort((a, b) => b.index - a.index);          // listed out of order
-  assert.equal(s7Line(two, s7Snaps({ p8: 'n_impl', p10: 'n_review' })), 'Run 8 building, run 10 reviewing · next: run 9');
+  assert.equal(s7Line(two, s7Snaps({ p8: 'n_impl', p10: 'n_review' })), 'Run 8 of 16 · building, run 10 · reviewing');
 });
 
 test('s7 T5 (R-qa-9, D4): with neither half the line says who must act, by the ordered rule, naming no stop-list run', () => {
@@ -1110,6 +1241,26 @@ test('s7 T5 (R-qa-9, D4): with neither half the line says who must act, by the o
   assert.equal(FC.shipWaitText(bare([S(1, 'done'), S(2, 'done')], { verify, ship: {} })), 'The Verifier waits for your answer');
 });
 
+// ---- Slice 9 of the small runs (G7, D2): the hold text of a checking feature is the bare sentence ------------------------
+test('s9 shipWaitText: a flag-started checking feature reads the bare checking sentence; a flag-off one keeps today\'s words', () => {
+  const done = [1, 2, 3].map((i) => S(i, 'done'));
+  const verify = { state: 'verifying', round: 2, fixRuns: 4, fixCycles: 2, held: 3, owned: 4, gaps: [], gapsFound: 0, pipelineId: 'pv', ticketId: 'tv' };
+  const view = (ship) => VIEW(done, asksView([], { halted: null, verify, ship }));
+  const small = { confirmed: [], owned: [], waiting: [], blocked: false, reason: null, order: [] };
+  assert.equal(FC.shipWaitText(view({ ready: false, mode: null, smallRuns: small })), 'The Verifier is checking the result against the story criteria',
+    'no round: the head above it carries the round');
+  assert.equal(FC.shipWaitText(view({ ready: false, mode: null })), 'The Verifier is checking the feature');
+  const asking = { ...view({ ready: false, mode: null, smallRuns: small }), verify: { ...verify, state: 'asking' } };
+  assert.equal(FC.shipWaitText(asking), 'The Verifier waits for your answer', 'every other state keeps its words');
+});
+
+test('s9: a flag-off checking card keeps "the Verifier walks the main flow · 15 of 15 runs done"', () => {
+  const done = Array.from({ length: 15 }, (_, i) => S(i + 1, 'done'));
+  const verify = { state: 'verifying', round: 1, fixCycles: 2, held: 3, owned: 4, gaps: [], gapsFound: 0, pipelineId: 'pv', ticketId: 'tv' };
+  const m = oneCardModel({ own: snap('p1', { status: 'done', terminal: true }), card: marked(VIEW(done, { verify })) });
+  assert.deepEqual([m.state, m.detail], ['SV', 'the Verifier walks the main flow · 15 of 15 runs done']);
+});
+
 test('s7 T6 (D6): needYouText: nothing at zero, "1 needs you", then "N need you"', () => {
   assert.deepEqual([0, 1, 2, 4, -1, NaN, 1.5].map((n) => FC.needYouText(n)), ['', '1 needs you', '2 need you', '4 need you', '', '', '']);
 });
@@ -1135,14 +1286,97 @@ test('s7 T8 (R-qa-7): oneCardModel busy: the state line, then the runs-done figu
   const allDone = [1, 2, 3, 4].map((i) => S(i, 'done'));
   const verifier = (state) => ({ state, round: 1, fixCycles: 2, held: 3, owned: 4, gaps: [], gapsFound: 0, pipelineId: 'pv', ticketId: 'tv' });
   const halted = model(VIEW(allDone, asksView([], { halted: null, verify: verifier('halted') })), {});
-  assert.deepEqual([halted.state, halted.detail, halted.need], ['S8', 'The Verifier stopped · Resume checks again', 0]);
+  // Run 10 (decision 11): a marked, active feature draws the Verifier stopped stop, so its line names no Resume.
+  assert.deepEqual([halted.state, halted.detail, halted.need], ['S8', 'The Verifier stopped', 0]);
   const gaps = model(VIEW([...allDone, S(5, 'running')], asksView([], { halted: null, verify: verifier('halted') })), {});
-  assert.deepEqual([gaps.state, gaps.detail], ['S8', 'The Verifier stopped · Resume checks again'], 'halted while gap runs build');
+  assert.deepEqual([gaps.state, gaps.detail], ['S8', 'The Verifier stopped'], 'halted while gap runs build');
   const sv = model(VIEW(allDone, asksView([], { halted: null, verify: verifier('verifying') })), {});
-  assert.deepEqual([sv.state, sv.detail], ['SV', 'the Verifier walks the main flow · 4 of 4 runs done']);
+  assert.deepEqual([sv.state, sv.detail], ['SV', 'The Verifier is checking the result against the story criteria · round 1']);
   const asking = model(VIEW(allDone, asksView([], { halted: null, verify: verifier('asking') })), {});
   assert.deepEqual([asking.state, asking.detail, asking.verify.state], ['S8', '4 of 4 runs done', 'asking'],
     'every run done: no state line, the runs-done figure and the Verifier\'s word');
+});
+
+// ---- Slice 11 (H1, D12): the checking detail says why the Verifier runs ----------------------------------------------
+const WHY = 'All runs are done, so the result is checked against the requirements.';
+const WALK = 'the Verifier walks the main flow · 4 of 4 runs done';
+
+test('H1 oneCardModel: a described SV card with no question reads the checking line with its round; with a mounted question, or undescribed, today\'s detail', () => {
+  const own = snap('p1', { status: 'done', terminal: true });
+  const model = (view, snaps = s7Snaps()) => oneCardModel({ own, card: marked(view), snapOf: s7SnapOf(snaps) });
+  const allDone = [1, 2, 3, 4].map((i) => S(i, 'done'));
+  const verify = { state: 'verifying', round: 1, fixCycles: 2, held: 3, owned: 4, gaps: [], gapsFound: 0, pipelineId: 'pv', ticketId: 'tv' };
+  const described = model(VIEW(allDone, asksView([], { halted: null, verify })), {});
+  assert.deepEqual([described.state, described.detail], ['SV', 'The Verifier is checking the result against the story criteria · round 1']);
+  const second = model(VIEW(allDone, asksView([], { halted: null, verify: { ...verify, round: 2, fixRuns: 4 } })), {});
+  assert.equal(second.detail, 'The Verifier is checking the result against the story criteria · round 2 · after 4 fix runs', 's9: from round 2, why another');
+  assert.equal(described.detail.includes(WHY), false, 's9: one wording, the checking line');
+  // A stale verifying view beside a mounted gaps ask: the question says why, so the detail must not.
+  const asking = model(VIEW(allDone, asksView([], { halted: null, verify,
+    ask: { index: null, runId: 'rv', pipelineId: 'pv', id: 'vq', kind: 'gate' } })), {});
+  assert.ok(asking.question, 'the fixture: a question is mounted');
+  assert.deepEqual([asking.state, asking.detail], ['SV', WALK]);
+  // No `asks`: an unmarked feature, or the flag off.
+  const plain = model(VIEW(allDone, { verify }), {});
+  assert.deepEqual([plain.state, plain.detail], ['SV', WALK]);
+});
+
+// ---- Slice 10 (R-ux-6): the stage said in words, "Run 6 of 9 · Build" ------------------------------------------------
+/** A graph whose agents name their stage, so a run's snapshot has the stage word the Runs list row shows. */
+const stageAgent = (id, key, progressStage) => ({ ...c2Agent(id, key), progressStage });
+const STAGE_MANIFEST = { version: 2, template: { id: 'wf_shape_slice_req' }, careRun: C2_CARE,
+  graph: { nodes: [stageAgent('n_refine', 'refiner', 'plan'), stageAgent('n_impl', 'implementer', 'build'), stageAgent('n_review', 'reviewer', 'review')], wires: [] } };
+const stageRow = (nodeId, ordinal = 1, status = 'done') => ({ ...c2Row(nodeId, status), key: `x:${nodeId}:${ordinal}`, executionId: `x:${nodeId}:${ordinal}`, ordinal, cycle: ordinal });
+const stageState = (pid, steps, at) => ({ id: pid, status: 'running', stepper: STAGE_MANIFEST,
+  steps: [...steps, stageRow(at[0], at[1], 'start')], active: [{ nodeId: at[0], executionId: `x:${at[0]}:${at[1]}` }] });
+/** A live run in Build, as the run store holds it. */
+const buildSnap = (pid) => ({ ...snapshotFromState(stageState(pid, [stageRow('n_refine')], ['n_impl', 1])), source: 'live', runId: `run-${pid}` });
+const working = (pid) => ({ state: 'running', pipelineId: pid });
+/** `n` runs: 1 to `done` finished, `over` (run → slice keys) laid over the rest, which have not started. */
+const nView = (n, done, over = {}, view = {}) => VIEW(Array.from({ length: n }, (_, i) => S(i + 1, i < done ? 'done' : 'planned', over[i + 1] || {})),
+  asksView([], { halted: null, ...view }));
+const lineOf = (view, snaps = {}) => FC.featureStateLine(view, { snapOf: (pid) => snaps[pid] || null });
+
+test('state line: run 6 of 9 at build reads "Run 6 of 9 · Build"', () => {
+  assert.equal(lineOf(nView(9, 5, { 6: working('p6') }), { p6: buildSnap('p6') }), 'Run 6 of 9 · Build');
+});
+
+test('state line: run 6 of 9 at build with run 7 next still reads "Run 6 of 9 · Build"; with no live run it reads "next: run 7"', () => {
+  assert.equal(lineOf(nView(9, 5, { 6: working('p6'), 7: { nextTurn: true } }), { p6: buildSnap('p6') }), 'Run 6 of 9 · Build');
+  assert.equal(lineOf(nView(9, 6, { 7: { nextTurn: true } })), 'next: run 7');
+});
+
+test('state line: two working runs say the total once', () => {
+  const view = nView(16, 7, { 8: working('p8'), 10: working('p10'), 11: { nextTurn: true } });
+  assert.equal(lineOf(view, { p8: buildSnap('p8'), p10: buildSnap('p10') }), 'Run 8 of 16 · Build, run 10 · Build');
+});
+
+test('state line: a mixed pair reads "Run 8 of 16 · Build, run 10 · starting"', () => {
+  const view = nView(16, 7, { 8: working('p8'), 10: { state: 'starting' } });
+  assert.equal(lineOf(view, { p8: buildSnap('p8') }), 'Run 8 of 16 · Build, run 10 · starting');
+});
+
+test('state line: with no snapshot, or one with no stage, the run reads its own word in lower case', () => {
+  for (const [state, word] of [['running', 'building'], ['starting', 'starting'], ['shaping', 'planning']]) {
+    assert.equal(lineOf(nView(9, 5, { 6: { state } })), `Run 6 of 9 · ${word}`, state);
+  }
+  const unstaged = c2Snap('p6', { at: 'n_review' });
+  assert.equal(lineOf(nView(9, 5, { 6: working('p6') }), { p6: unstaged }), 'Run 6 of 9 · reviewing', 'a graph with no stages');
+});
+
+test('state line: the total is view.total, else the number of slices', () => {
+  const at = (total) => lineOf(nView(9, 5, { 6: working('p6') }, { total }), { p6: buildSnap('p6') });
+  assert.equal(at(12), 'Run 6 of 12 · Build');
+  for (const none of [undefined, null, 0, 2.5]) assert.equal(at(none), 'Run 6 of 9 · Build', `total ${none}`);
+});
+
+// The store snapshot keeps its ledger under `run`, and its own `stageProgress`: the word is the one the Runs list row says.
+test('state line: the stage word is the Runs list row\'s, so a run fixing review findings reads "Review"', () => {
+  const fixing = stageState('p6', [stageRow('n_refine'), stageRow('n_impl'), stageRow('n_review')], ['n_impl', 2]);
+  assert.match(groupModel({ kind: 'feature', title: 'T', members: [fixing] }, { now: Date.parse('2026-11-21T12:00:00Z') }).line,
+    /^Run 1 of 1 · Review$/, 'the fixture: the group row says Review');
+  const snap = { ...snapshotFromState(fixing), source: 'live', runId: 'run-p6' };
+  assert.equal(lineOf(nView(9, 5, { 6: working('p6') }), { p6: snap }), 'Run 6 of 9 · Review');
 });
 
 const needChips = (c) => [...c.built.el.querySelectorAll('.ask-rc-head [data-need]')];
@@ -1151,7 +1385,7 @@ const s7Card = (over = {}) => s4Card(s7Slices(), { view: asksView(), snaps: s7Sn
 test('s7 T9 (R-po-5): the busy card shows the state line, then "2 of 16 runs done", and "4 need you" once, in its head', () => {
   const c = s7Card();
   const detail = () => c.built.el.querySelector('.chat-rc-status .run-status-detail').textContent;
-  assert.equal(c.word(6), 'reviewing', 'the fixture: run 6\'s snapshot is loaded');
+  assert.equal(c.word(6), 'Review', 'the fixture: run 6\'s snapshot is loaded');
   assert.equal(detail(), `${S7_LINE} · 2 of 16 runs done`);
   assert.deepEqual(needChips(c).map((n) => n.textContent), ['4 need you']);
   const chip = needChips(c)[0];
@@ -1319,3 +1553,428 @@ test('s8: controls carry resumeAfter 4 from halted run 6, and none when the slic
     assert.doesNotMatch(shown.card, /Needs your confirmation|waiting for you to confirm|Needs you/);
   });
 }
+
+// ── One next step per feature (R-po-5, R-qa-3, D7): the one card's state line reads `next` and holds the one main ───
+{
+  const reader = (kind, key, word, title, main = null) => ({ kind, key, word, title,
+    detail: title ? title.replace(/^Your turn: /, '').replace(/^./, (c) => c.toUpperCase()) : null, main, offReason: null });
+  /** featureView's `next`: both wordings, the plain one the technical one unless given. */
+  const nx = (technical, plain = technical) => ({ kind: technical.kind, key: technical.key, technical, plain });
+  const shipStep = (title, label, go, word = 'Needs you') => nx(reader('ship', 'ship', word, title, { label, value: go, go, run: null }));
+  const OBJECTS = nx(reader('stop', 'run-8', 'Needs you', 'Your turn: Security objects in run 8',
+    { label: 'Run one more fix cycle for Security', value: 'another', go: 'stop', run: 8 }));
+  const STOPPED = nx(reader('stop', 'run-3', 'Needs you', 'Your turn: run 3 stopped', { label: 'Resume run 3', value: 'resume', go: 'act', run: 3 }),
+    reader('stop', 'run-3', 'Needs you', 'Your turn: Part 3 stopped', { label: 'Resume the run', value: 'resume', go: 'act', run: 3 }));
+  const PAUSED = nx(reader('paused', null, 'Paused', null));
+  const WORKING = nx(reader('working', null, null, null));
+
+  const word = (c) => c.built.el.querySelector('.chat-rc-status .run-status-word').textContent;
+  const detail = (c) => c.built.el.querySelector('.chat-rc-status .run-status-detail').textContent;
+  const primaries = (c) => visiblePrimaries(c.built.el);
+  const mains = (c) => [...c.built.el.querySelectorAll('[data-act="next-main"]')].filter((b) => !b.closest('[hidden]'));
+  const resumes = (c) => [...c.built.el.querySelectorAll('button')].filter((b) => !b.closest('[hidden]') && /^Resume\b/.test(b.textContent.trim()));
+  const settle = async () => { for (let i = 0; i < 4; i++) await tickOnce(); };
+  /** s6Controls whose step card stub draws its own main as the app's stop anatomy does (`.stopa-main`). */
+  const nsControls = (over = {}) => {
+    const { controls, log } = s6Controls();
+    const paintQuestion = controls.paintQuestion;
+    log.opened = [];
+    return { log, controls: { ...controls,
+      paintQuestion: (ref, host) => { const r = paintQuestion(ref, host); host.querySelector('.s6-approve').classList.add('stopa-main'); return r; },
+      openShip: (...a) => { log.opened.push(a); return Promise.resolve({ ok: true }); }, ...over } };
+  };
+
+  const stopSlices = () => [S(1, 'done'), S(8, 'questions', { stop: { reason: 'objection', held: false } })];
+  const stopView = () => ({ asks: [s6Open(8, 'gate', 'objection', [])], ask: s6Open(8, 'gate', 'objection', []), open: false, next: OBJECTS });
+  const stoppedCard = (controls, next = STOPPED) => s4Card([S(1, 'done'), S(2, 'done'), S(3, 'error'), S(4, 'planned', { buildsOn: [3] })],
+    { controls, view: { asks: [{ ...A5, index: 3, pipelineId: 'p3', holdsUp: [4] }], ask: null, open: true,
+      halted: { index: 3, state: 'error', waiting: [4] }, next } });
+
+  const SHIP_ROW = (state) => ({ id: 'R-comp-4', text: 'EU only', role: 'compliance', roleLabel: 'Compliance', state,
+    mark: state === 'confirmed' ? 'met' : null, reason: null, at: state === 'confirmed' ? '2026-11-22T16:55:00Z' : null });
+  const ledgerOf = ({ marks = false, note = false }) => ({ confirmed: [SHIP_ROW(marks ? 'waiting' : 'confirmed')], owned: [], waiting: marks ? ['R-comp-4'] : [],
+    blocked: marks || note, reason: marks ? 'Waiting for Compliance to confirm R-comp-4' : note ? "Acknowledge the Verifier's note to ship" : null,
+    ...(note ? { findings: { items: [{ id: 'note-1', text: 'the import test takes 40 s', ack: null }], checkAt: '2026-11-27T10:00:00.000Z', open: 1 } } : {}),
+    met: { met: 0, total: 1 }, care: { choice: "Balanced · Worca's pick", outcome: null, line: '' }, base: 'main',
+    order: [1, 2, 3].map((i) => ({ index: i, pipelineId: `p${i}`, title: `Part ${i}`, pr: null, onto: null })) });
+  const shipCard = (sr, next, controls, ship = {}) => s4Card([S(1, 'done'), S(2, 'done'), S(3, 'done')],
+    { controls, view: { status: 'done', ship: { ready: true, mode: null, smallRuns: sr, ...ship }, next } });
+
+  const TABLE = [
+    { name: 'a closed stop', card: (c) => s4Card(stopSlices(), { controls: c, view: stopView() }), main: 'Run one more fix cycle for Security' },
+    { name: 'an opened stop', card: (c) => s4Card(stopSlices(), { controls: c, view: stopView() }), open: 8, below: 'Approve' },
+    { name: 'marks open', card: (c) => shipCard(ledgerOf({ marks: true }), shipStep('Your turn: mark 1 requirement', 'Mark 1 requirement', 'mark'), c), main: 'Mark 1 requirement' },
+    { name: 'notes open', card: (c) => shipCard(ledgerOf({ note: true }), shipStep('Your turn: answer 1 note', 'Answer 1 note', 'answer'), c), main: 'Answer 1 note' },
+    { name: 'ship ready', card: (c) => shipCard(ledgerOf({}), shipStep('Your turn: create 3 PRs', 'Create 3 PRs', 'create', 'Ready to ship'), c), below: 'Create 3 PRs' },
+  ];
+
+  test('R-qa-9 card: exactly one primary on the chat card in each state with a step: the state line\'s main, or the opened stop\'s or the Ship card\'s own', () => {
+    for (const row of TABLE) {
+      const c = row.card(nsControls().controls);
+      if (row.open) openStop(c, row.open);
+      assert.deepEqual(primaries(c).map((b) => b.textContent.trim()), [row.main || row.below], row.name);
+      assert.deepEqual(mains(c).map((b) => b.textContent), row.main ? [row.main] : [], `${row.name}: the state line's main`);
+      if (row.main) {
+        const [b] = mains(c);
+        assert.equal(b.closest('.chat-rc-stops, .chat-rc-q, .chat-rc-ship, .chat-rc-foot'), null, `${row.name}: on the state line`);
+      }
+      c.done();
+    }
+  });
+
+  test('next step card: the state word and detail are the next step\'s', () => {
+    for (const [i, expectedWord, expectedDetail] of [[0, 'Needs you', 'Security objects in run 8'], [2, 'Needs you', 'Mark 1 requirement'],
+      [3, 'Needs you', 'Answer 1 note'], [4, 'Ready to ship', 'Create 3 PRs']]) {
+      const c = TABLE[i].card(nsControls().controls);
+      assert.deepEqual([word(c), detail(c)], [expectedWord, expectedDetail], TABLE[i].name);
+      c.done();
+    }
+  });
+
+  test('R-arch-11 card: opening the stop takes the main away and closing it brings it back; the main opens the line, focuses its own main and posts nothing', async () => {
+    const { controls, log } = nsControls();
+    const c = s4Card(stopSlices(), { controls, view: stopView() });
+    openStop(c, 8);
+    assert.deepEqual(mains(c), []);
+    c.update({});
+    assert.deepEqual(mains(c), [], 'a repaint keeps it away');
+    stopButton(c, 8).click();
+    assert.deepEqual(mains(c).map((b) => b.textContent), ['Run one more fix cycle for Security']);
+    mains(c)[0].click();
+    await settle();
+    assert.equal(stopButton(c, 8).getAttribute('aria-expanded'), 'true');
+    const own = stopRow(c, 8).querySelector('.stopa-main');
+    assert.equal(c.doc.activeElement, own, `focus is on ${c.doc.activeElement.tagName}.${c.doc.activeElement.className}`);
+    assert.deepEqual([log.acted, log.answered], [[], []], 'no POST');
+    c.done();
+  });
+
+  test('R-qa-11 card: a stopped run 3 shows "Resume run 3" in the state line, then only in the stop once opened; the main posts that run\'s resume', async () => {
+    const { controls, log } = nsControls();
+    const c = stoppedCard(controls);
+    assert.deepEqual([word(c), detail(c)], ['Needs you', 'Run 3 stopped']);
+    assert.deepEqual(resumes(c).map((b) => b.textContent.trim()), ['Resume run 3']);
+    assert.deepEqual(resumes(c), mains(c), 'only the state line\'s');
+    mains(c)[0].click();
+    await settle();
+    assert.deepEqual(log.acted, [['feat-1', 'resume', { index: 3 }]]);
+    openStop(c, 3);
+    assert.deepEqual(mains(c), []);
+    assert.deepEqual(resumes(c).map((b) => b.textContent.trim()), ['Resume run 3']);
+    assert.ok(stopRow(c, 3).contains(resumes(c)[0]), 'only in the stop');
+    assert.equal(primaries(c).length, 1);
+    c.done();
+  });
+
+  test('next step card: a refused Resume shows its text on the card', async () => {
+    const { controls } = nsControls({ featureAct: () => Promise.resolve({ ok: false, error: 'Run 3 is already going' }) });
+    const c = stoppedCard(controls);
+    assert.equal(mains(c).length, 1);
+    mains(c)[0].click();
+    await settle();
+    assert.equal(c.built.el.querySelector('.run-status-err[role="alert"]')?.textContent, 'Run 3 is already going');
+    c.done();
+  });
+
+  test('next step card: a plain-wording lead reads the plain step', () => {
+    const { controls } = nsControls({ stopPlain: () => true });
+    const c = stoppedCard(controls);
+    assert.deepEqual([word(c), detail(c)], ['Needs you', 'Part 3 stopped']);
+    assert.deepEqual(mains(c).map((b) => b.textContent), ['Resume the run']);
+    c.done();
+  });
+
+  test('R-qa-13 card: a paused feature reads "Paused" with no main, and today\'s Resume control is unchanged', () => {
+    const paused = (next) => s4Card([S(1, 'done'), S(2, 'paused')], { controls: nsControls().controls,
+      memberOf: (sl) => (sl.state === 'done' ? { status: 'done', endReached: true } : { status: 'paused' }),
+      snaps: { p2: snap('p2', { status: 'paused' }) },
+      view: { halted: { index: 2, state: 'paused', waiting: [] }, open: false, ...(next ? { next } : {}) } });
+    const today = paused(null);
+    const control = (c) => [...c.built.el.querySelectorAll('button')].filter((b) => !b.closest('[hidden]') && /Resume/.test(`${b.textContent} ${b.getAttribute('aria-label') || ''}`))
+      .map((b) => [b.textContent.trim(), b.className]);
+    const want = control(today);
+    assert.ok(want.length, 'the fixture: today\'s card offers Resume');
+    today.done();
+    const c = paused(PAUSED);
+    assert.equal(word(c), 'Paused');
+    assert.deepEqual(mains(c), []);
+    assert.deepEqual(control(c), want);
+    c.done();
+  });
+
+  test('R-qa-10 card: while Worca works the state line has no main', () => {
+    const c = s4Card([S(1, 'done'), S(2, 'running')], { controls: nsControls().controls, view: { next: WORKING } });
+    assert.deepEqual(mains(c), []);
+    c.done();
+    // A main goes once the feature is back at work.
+    const s = stoppedCard(nsControls().controls);
+    assert.equal(mains(s).length, 1);
+    s.update({ asks: [], halted: null, next: WORKING });
+    assert.deepEqual(mains(s), []);
+    s.done();
+  });
+
+  test('next step card: "Mark 1 requirement" focuses the first open mark on the card\'s own Ship card, asking the app for nothing', async () => {
+    const { controls, log } = nsControls();
+    const c = TABLE[2].card(controls);
+    assert.equal(mains(c).length, 1);
+    mains(c)[0].click();
+    await settle();
+    assert.equal(c.doc.activeElement, c.built.el.querySelector('.chat-rc-ship [data-act="ship-mark-R-comp-4-met"]'),
+      `focus is on ${c.doc.activeElement.tagName}.${c.doc.activeElement.className}`);
+    assert.deepEqual([log.opened, log.acted], [[], []]);
+    c.done();
+  });
+
+  test('next step card: with no Ship card drawn the mark press asks the app to open the feature\'s Ship card, and posts nothing', async () => {
+    const { controls, log } = nsControls();
+    const c = shipCard(ledgerOf({ marks: true }), shipStep('Your turn: mark 1 requirement', 'Mark 1 requirement', 'mark'), controls, { ready: false });
+    assert.equal(c.built.el.querySelector('.chat-rc-ship'), null, 'the fixture: no Ship card on the card');
+    assert.equal(mains(c).length, 1);
+    mains(c)[0].click();
+    await settle();
+    assert.deepEqual(log.opened, [['feat-1', 'mark']]);
+    assert.deepEqual(log.acted, []);
+    c.done();
+  });
+
+  test('next step card: while the Re-plan the rest Split is mounted, the detail is that card\'s title and the state line has no main', () => {
+    const next = nx(reader('stop', 'replan', 'Needs you', 'Your turn: approve 4 runs', { label: 'Start 4 runs, one after another', value: 'approve', go: 'stop', run: null }));
+    const paintQuestion = (ref, host) => {
+      const panel = host.querySelector('.qpanel');
+      if (!panel.querySelector('button')) {
+        const b = host.ownerDocument.createElement('button');
+        b.type = 'button'; b.className = 'btn btn-primary stopa-main'; b.textContent = 'Start 3 runs, one after another';
+        panel.replaceChildren(b); panel.classList.remove('hidden');
+      }
+      host.dataset.stopTitle = 'Your turn: approve 3 runs';          // the person's edits left 3 runs; the server asked 4
+      return { id: 'q-split', kind: 'outline', heading: '', step: '', stepCard: true };
+    };
+    const c = s4Card([S(1, 'done'), S(2, 'canceled')], { controls: nsControls({ paintQuestion }).controls,
+      memberOf: (sl) => (sl.state === 'done' ? { status: 'done', endReached: true } : { ticket: { status: 'canceled' } }),
+      view: { status: 'replanning', replan: { ticketId: 't9', pipelineId: 'rp1', runId: 'run-rp1' },
+        ask: { index: null, runId: 'run-rp1', pipelineId: 'rp1', id: 'q-split', kind: 'outline' }, next } });
+    assert.deepEqual(primaries(c).map((b) => b.textContent), ['Start 3 runs, one after another']);
+    assert.deepEqual([word(c), detail(c)], ['Needs you', 'Approve 3 runs']);
+    assert.deepEqual(mains(c), []);
+    c.done();
+  });
+
+  test('next step card flag off: a card whose view carries `next` shows no main', () => {
+    const c = s4Card([S(1, 'done'), S(2, 'error')], { flag: false, controls: nsControls().controls, view: { halted: { index: 2, state: 'error', waiting: [] }, next: STOPPED } });
+    assert.equal(c.built.el.querySelector('[data-act="next-main"]'), null);
+    assert.doesNotMatch(c.built.el.querySelector('.chat-rc-status').textContent, /Needs you/);
+    c.done();
+  });
+}
+
+// ── While Refiner reads: "Worca is working", the detail and a quiet Skip on the feature's chat card ──────────────────
+const READING_DETAIL = 'Refiner reads your message · Worca sizes the feature';
+const SKIP_TITLE = 'Continue from your message alone, this once';
+const SKIP_REFUSED = 'Only the person who sent the message can skip its read.';
+const readingOwn = (pq = null) => snap('p1', { shaping: { rounds: [], storyReading: true }, pendingQuestion: pq });
+
+test('R-po-3 oneCardModel: S0 while Refiner reads says "Worca is working" and its detail, marked reading', () => {
+  const m = oneCardModel({ own: readingOwn(), card: marked(null, []) });
+  assert.deepEqual([m.state, m.step, m.reading, m.word, m.detail, m.question],
+    ['S0', 'start', true, 'Worca is working', READING_DETAIL, null]);
+});
+
+test('R-arch-10 oneCardModel: without storyReading the model is as before; an open ask or an unmarked card never reads', () => {
+  const plain = oneCardModel({ own: shapingOwn(), card: marked(null, []) });
+  assert.equal(Object.hasOwn(plain, 'reading'), false);
+  assert.equal(plain.detail, 'Worca sizes the feature');
+  for (const storyReading of [false, undefined, 'true', 1]) {
+    const own = snap('p1', { shaping: { rounds: [], storyReading }, pendingQuestion: null });
+    assert.deepEqual(oneCardModel({ own, card: marked(null, []) }), plain, `storyReading ${storyReading}`);
+  }
+  const asking = oneCardModel({ own: readingOwn(PQ_CARE), card: marked(null, []) });
+  assert.equal(Object.hasOwn(asking, 'reading'), false, 'the open ask wins');
+  assert.notEqual(asking.detail, READING_DETAIL);
+  assert.notEqual(asking.word, 'Worca is working');
+  assert.equal(oneCardModel({ own: readingOwn(), card: card(null, []) }), null, 'an unmarked card is not the one card');
+});
+
+/** The feature's chat card while its planning run reads. `push` delivers the run's next snapshot as a live frame. */
+async function readingCard({ controls: over = {} } = {}) {
+  const dom = trackDom(new JSDOM('<!doctype html><body></body>'));
+  const doc = dom.window.document;
+  applyFlags({ shaperSmallRuns: true }, doc);
+  let own = readingOwn();
+  let listener = null;
+  const runStore = { subscribe: (fn) => { listener = fn; return () => {}; }, byPipeline: (pid) => (pid === 'p1' ? own : null), get: () => null };
+  const skips = [];
+  const announced = [];
+  const controls = { paintQuestion: () => null, releaseQuestion() {}, groupOf: () => null, memoFor: () => ({}),
+    skipStoryRead: (ref, btn) => { skips.push({ ref, btn }); return Promise.resolve({ ok: true }); }, ...over };
+  const ctl = createRunCardController({ controls, runStore, tickMs: 0 });
+  const cardJson = { pipelineId: 'p1', feature: null, log: [], smallRuns: true };
+  const built = ctl.build({ id: 'card_read', card: { type: PROGRESS_CARD_TYPE, pipelineId: 'p1', runId: 'run-p1', title: 'Charts' } },
+    { doc, win: dom.window, shaperCard: () => cardJson, announce: (text) => announced.push(text) });
+  doc.body.appendChild(built.el);
+  const wait = async () => { for (let i = 0; i < 5; i += 1) await new Promise((r) => setTimeout(r, 0)); };
+  const push = async (next = own) => { own = next; listener('run-p1', 'state'); await wait(); };
+  await push();
+  const find = () => [...built.el.querySelectorAll('button.chat-rc-skip-read')].filter((b) => !b.closest('[hidden], .hidden'));
+  const word = () => built.el.querySelector('.chat-rc-status .run-status-word').textContent;
+  const detail = () => built.el.querySelector('.chat-rc-status .run-status-detail').textContent;
+  return { built, doc, win: dom.window, push, wait, find, word, detail, skips, announced, done: () => { built.dispose(); ctl.destroy(); } };
+}
+/** The one Skip button, failing by name while there is none. */
+function theSkip(c) {
+  const all = c.find();
+  assert.equal(all.length, 1, 'one Skip on the card');
+  return all[0];
+}
+const press = (b) => b.dispatchEvent(new b.ownerDocument.defaultView.MouseEvent('click', { bubbles: true, detail: 1 }));
+
+test('R-po-3 card: while Refiner reads the card says "Worca is working" with its detail and one quiet Skip', async () => {
+  const c = await readingCard();
+  assert.deepEqual([c.word(), c.detail()], ['Worca is working', READING_DETAIL]);
+  const b = theSkip(c);
+  assert.equal(b.textContent, 'Skip');
+  assert.equal(b.title, SKIP_TITLE);
+  for (const cls of ['btn', 'btn-sm', 'btn-quiet', 'chat-rc-skip-read']) assert.ok(b.classList.contains(cls), cls);
+  assert.equal(b.classList.contains('btn-primary'), false);
+  assert.equal([...c.built.el.querySelectorAll('button.btn-quiet')].filter((x) => x.textContent.trim() === 'Skip').length, 1);
+  c.done();
+});
+
+test('R-qa-1 / R-qa-10 card: Skip is a button reached by Tab after the state line, and its accessible name is Skip', async () => {
+  const c = await readingCard();
+  const b = theSkip(c);
+  assert.equal(b.tagName, 'BUTTON');
+  assert.equal(b.type, 'button');
+  assert.equal(b.disabled, false);
+  assert.ok(b.tabIndex >= 0, 'in the Tab order');
+  assert.equal(b.getAttribute('aria-label') ?? b.textContent.trim(), 'Skip');
+  assert.equal(b.hasAttribute('aria-labelledby'), false);
+  assert.equal(b.closest('[aria-hidden="true"], [inert]'), null);
+  const status = c.built.el.querySelector('.chat-rc-status');
+  assert.ok(status.contains(b), 'in the state line');
+  const line = status.querySelector('.run-status-detail');
+  assert.ok(line.compareDocumentPosition(b) & c.win.Node.DOCUMENT_POSITION_FOLLOWING, 'after the detail in DOM order');
+  b.focus();
+  assert.equal(c.doc.activeElement, b);
+  c.done();
+});
+
+test('R-po-3 card: a press calls skipStoryRead once with the feature\'s pipeline, and repaints keep the one pressed button', async () => {
+  const c = await readingCard();
+  const b = theSkip(c);
+  b.focus();
+  await c.push();
+  assert.equal(theSkip(c), b, 'the same node across a repaint');
+  assert.equal(c.doc.activeElement, b, 'a repaint keeps the focus');
+  press(b);
+  press(b);
+  await c.wait();
+  assert.equal(c.skips.length, 1);
+  assert.equal(c.skips[0].ref.pipelineId, 'p1');
+  assert.equal(c.skips[0].btn, b);
+  assert.equal(b.getAttribute('aria-disabled'), 'true');
+  await c.push();
+  assert.equal(theSkip(c).getAttribute('aria-disabled'), 'true', 'still pressed while the run reads');
+  c.done();
+});
+
+test('R-po-3 card: a refused Skip is enabled again and the refusal announced once', async () => {
+  const asked = [];
+  const c = await readingCard({ controls: { skipStoryRead: (ref) => { asked.push(ref.pipelineId); return Promise.resolve({ ok: false, error: SKIP_REFUSED }); } } });
+  const b = theSkip(c);
+  press(b);
+  await c.wait();
+  assert.deepEqual(asked, ['p1']);
+  assert.notEqual(b.getAttribute('aria-disabled'), 'true');
+  await c.push();
+  await c.push();
+  assert.equal(c.announced.length, 1, JSON.stringify(c.announced));
+  assert.ok(c.announced[0].includes(SKIP_REFUSED.replace(/\.$/, '')), c.announced[0]);
+  press(theSkip(c));
+  await c.wait();
+  assert.equal(asked.length, 2, 'it can be pressed again');
+  c.done();
+});
+
+test('R-po-3 card: once the read ends the Skip is gone and the card reads as before', async () => {
+  const c = await readingCard();
+  theSkip(c);
+  await c.push(shapingOwn());
+  assert.equal(c.built.el.querySelector('.chat-rc-skip-read'), null);
+  assert.notEqual(c.word(), 'Worca is working');
+  assert.equal(c.detail(), 'Worca sizes the feature');
+  c.done();
+});
+
+/** The card's question host painted with the real Start step once the run asks it. */
+async function paintStart() {
+  const { renderCareStart } = await import('../ui/public/shape/proposal.mjs');
+  const paintQuestion = (_ref, host) => {
+    const panel = host.querySelector('.qpanel');
+    if (!panel.querySelector('.care-go')) {
+      panel.replaceChildren();
+      renderCareStart(host.ownerDocument, PQ_CARE, { chip: 'Start', submit: () => true }).render(panel);
+      panel.classList.remove('hidden');
+    }
+    return { id: PQ_CARE.id, kind: 'care', heading: '', step: '', stepCard: true };
+  };
+  return { paintQuestion };
+}
+
+test('R-po-3 card: when the focused Skip goes and the first step opens, the focus moves to the step\'s main control', async () => {
+  const c = await readingCard({ controls: await paintStart() });
+  const b = theSkip(c);
+  b.focus();
+  press(b);
+  await c.push(shapingOwn(PQ_CARE));
+  assert.equal(c.built.el.querySelector('.chat-rc-skip-read'), null);
+  const main = c.built.el.querySelector('.care-go');
+  assert.ok(main, 'the first step is painted on the card');
+  assert.equal(c.doc.activeElement, main, `focus is on ${c.doc.activeElement.tagName}.${c.doc.activeElement.className}`);
+  c.done();
+});
+
+test('card: a read that ends while the focus is elsewhere leaves the focus where it is', async () => {
+  const c = await readingCard({ controls: await paintStart() });
+  theSkip(c);
+  const input = c.doc.body.appendChild(c.doc.createElement('input'));
+  input.focus();
+  await c.push(shapingOwn(PQ_CARE));
+  assert.equal(c.built.el.querySelector('.chat-rc-skip-read'), null);
+  assert.equal(c.doc.activeElement, input);
+  c.done();
+});
+
+test('R-po-3 card: the focused Skip goes on a frame with no ask yet, and the step\'s main control takes the focus once the ask lands', async () => {
+  const c = await readingCard({ controls: await paintStart() });
+  const b = theSkip(c);
+  b.focus();
+  press(b);
+  await c.push(shapingOwn());   // the read ended: its state frame comes before the question frame
+  assert.equal(c.built.el.querySelector('.chat-rc-skip-read'), null);
+  await new Promise((r) => setTimeout(r, 120));   // longer than one round of paint retries
+  await c.push(shapingOwn(PQ_CARE));
+  const main = c.built.el.querySelector('.care-go');
+  assert.ok(main, 'the first step is painted on the card');
+  assert.equal(c.doc.activeElement, main, `focus is on ${c.doc.activeElement.tagName}.${c.doc.activeElement.className}`);
+  c.done();
+});
+
+// ── Slice 12 (H9): with the flag on, the one card's details under the Requirements step say criteria ─────────────────
+test('H9 oneCardModel: flag on, S1 to S3 read "…then you agree the criteria", "The roles write the story criteria", "Agree the criteria, then the Split"', () => {
+  const WANT = { S1: '2 decisions, then you agree the criteria', 'S1 (one)': '1 decision, then you agree the criteria',
+    S2: 'The roles write the story criteria', S3: 'Agree the criteria, then the Split' };
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  try {
+    globalThis.document = trackDom(new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>')).window.document;
+    for (const [name, want] of Object.entries(WANT)) {
+      const [input, state] = ONE_CASES[name];
+      const m = oneCardModel(input);
+      assert.deepEqual([m.state, m.detail], [state, want], name);
+      assert.doesNotMatch(m.detail, /requirement|criterions/i, name);
+    }
+    globalThis.document = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
+    for (const name of Object.keys(WANT)) assert.equal(oneCardModel(ONE_CASES[name][0]).detail, ONE_CASES[name][3], `${name}, flag off: today`);
+  } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+});

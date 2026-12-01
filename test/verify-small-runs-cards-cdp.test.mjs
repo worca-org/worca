@@ -44,7 +44,10 @@ test('the run page and the side panel of the Verifier run and of one gap run', (
 
 test('the Verifier strings, the gap list and the measurements', () => {
   const s = src();
-  for (const needle of ["'Verifying'", "'the Verifier walks the main flow · 4 of 4 runs done'", "'Ready to ship'",
+  // The checking card's detail says why the Verifier runs (VERIFIER_WHY), no longer the walk line.
+  assert.match(s, /detail === (?:VERIFIER_WHY\b|'All runs are done, so the result is checked against the requirements\.')/);
+  assert.doesNotMatch(s, /detail === 'the Verifier walks the main flow/);
+  for (const needle of ["'Verifying'", "'Ready to ship'",
     "'Verifier: 3 of 4 hold · 1 gap · run 5 added for it'",
     "'Verified: the 4 requirements owned by runs hold in the main flow'", "'Send answers'", "'Needs you'"]) assert.ok(s.includes(needle), needle);
   assert.match(s, /judge\('verifier gap list'/);
@@ -100,7 +103,8 @@ test('D2: runs-list, run-facts, agents-place and card-members at Expert, the 10 
   assert.match(s, /m\.spreadX <= 1/);
   // The truncation proof (fit-1-1, requirements-1-2): a long-title member; the line's natural width; the title ellipsizes.
   for (const needle of ['const D2_LONG = 4;', 'Math.abs(r.subW - r.subScroll) > 1 || r.subScroll > r.subClient', 'long.titleEllipsis && long.titleCut',
-    "words.length === 8 && words.every((w) => w === 'done')"]) assert.ok(s.includes(needle), needle);
+    'words.length === 8 && m.rows.slice(0, 9).filter((r) => !r.rounds).every(doneSaid)',
+    "r.sub === 'done' || (r.sub == null && /, done( · |$)/.test(String(r.tip)) && /, done$/.test(r.text))"]) assert.ok(s.includes(needle), needle);
   assert.match(s, /await d2Phase\(\);\nawait d3Phase\(\);\nawait heldPhase\(\);\nawait takeIn\w*\(\);\nawait finish\(\);\n$/, 'D2 before D3, the held row, then the take-in, before the verdict');
 });
 
@@ -109,8 +113,8 @@ test('d3Phase seeds, measures both lists with the width, pairs with the prototyp
   for (const needle of ["seedFeature('d3'", "'R-comp-1': { kind: 'confirmed', role: 'compliance' }", "reqChanges.apply(D3.f.id",
     "post(`/api/shape/features/${D3.f.id}/confirm`", "recordShip(D3.f.id", '#feature/${D3.f.id}/requirements', '#feature/${D3.f.id}/decisions',
     "MEASURE(D3_REQS, '.plan-check-row', '.plan-check-mark', '.plan-check-text')", "'li:not([data-fact=\"care\"]) > .plan-check-row'",
-    '{ width, oneLine: true }', "'run 2 · changed · run 6 builds it'", "'run 3 · being built'", "'waiting for you to confirm · Compliance'",
-    "'run 2 · met · changed by run 6'", 'Marked Not met by you · ${D3_REASON}', 'r.idLines <= 1', '!r.noteCut', '!f.careCut', 'f.link.color !== f.link.noteColor',
+    '{ width, oneLine: true }', "'run 2 changed · run 6 builds it'", "'run 3 being built'", "'waiting for you to confirm'",
+    "'run 2 met · changed by run 6'", 'Marked Not met by you · ${D3_REASON}', 'r.idLines <= 1', '!r.noteCut', '!f.careCut', 'f.link.color !== f.link.noteColor',
     'visible label widths', 'results.d3Minutes', 'for (const width of [1280, WIDTH])', "process.env.D3_ONLY === '1'", 'await skipWelcome(); await setTheme(theme);']) {
     assert.ok(s.includes(needle), needle);
   }
@@ -296,8 +300,9 @@ test('the FEATURE_TABS_ONLY phase captures feature-cost-tab, feature-requirement
   assert.match(body, /THEMES/, 'both themes');
   assert.match(body, /1280/, 'at 1280px');
   assert.match(body, /375/, 'the narrow shots at 375px');
-  // The Mark and ship click, what it must leave behind, and the bar that must not overflow.
-  for (const needle of ['.gpage-markship', '[data-ship-card]', 'activeElement', 'scrollWidth', 'clientWidth']) assert.ok(body.includes(needle), needle);
+  // The status head's Mark press (it stands where Mark and ship was), what it must leave behind, and the bar that must not overflow.
+  for (const needle of ['next-main', '[data-ship-card]', 'activeElement', 'scrollWidth', 'clientWidth']) assert.ok(body.includes(needle), needle);
+  assert.equal(s.includes('.gpage-markship'), false, 'no check of the removed button');
   // The files, with these exact names (no prefix), in SHOTS_DIR.
   for (const surface of ['cost-tab', 'requirements-ship-card', 'log-tab']) {
     assert.match(s, new RegExp(`[\`'/]feature-${surface}-(\\$\\{theme\\}|light|dark)\\.png`), `the ${surface} screenshots`);
@@ -334,8 +339,8 @@ test('the gap question: a 2-gap gate stop, shot in both themes', () => {
 });
 
 
-// Slice 9 (R-po-4, D15): the Verifier's note on the Ship card, before and after Acknowledge.
-test('the SHIP_NOTES_ONLY phase: the note row before and after Acknowledge, 1280px, light and dark, 4 screenshots', () => {
+// Slice 9 (R-po-4, D15), slice 15: the Verifier's note on the Ship card, before and after Accept.
+test('the SHIP_NOTES_ONLY phase: the note row before and after Accept, 1280px, light and dark, 4 screenshots', () => {
   const s = src();
   assert.ok(/process\.env\.SHIP_NOTES_ONLY === '1'\) \{ await shipNotesPhase\(\); await finish\(\); \}/.test(s), 'the SHIP_NOTES_ONLY=1 gate');
   const at = s.indexOf('async function shipNotesPhase(');
@@ -346,9 +351,12 @@ test('the SHIP_NOTES_ONLY phase: the note row before and after Acknowledge, 1280
   assert.match(body, /findings/, 'with one note');
   assert.match(body, /1280/, 'at 1280px');
   assert.match(body, /THEMES|'dark'/, 'both themes');
-  for (const needle of ['ship-create', 'disabled', 'btn-primary', 'acknowledged']) assert.ok(body.includes(needle), needle);
-  assert.match(body, /ship-ack-note-1|Acknowledge/, 'the note row\'s button');
-  assert.match(body, /click/i, 'Acknowledge is clicked');
+  for (const needle of ['ship-create', 'disabled', 'btn-primary', 'aria-pressed']) assert.ok(body.includes(needle), needle);
+  assert.match(body, /after\.by === 'accepted'/, 'the new result word');
+  assert.match(body, / · accepted · /, 'and the row\'s tooltip');
+  assert.equal(body.includes('Accepted by you'), false, 'no old word');
+  assert.match(body, /ship-answer-note-1-accept/, 'the note row\'s Accept');
+  assert.match(body, /click/i, 'Accept is clicked');
   assert.match(body, /check\(/, 'what it shoots is asserted');
   // Before Acknowledge the note is said once: no reason line, and Create described by the state line.
   for (const needle of ['whys', 'describedBy', '.ask-shipcard-why', 'ask-shipcard-gap', 'aria-describedby', '.ask-shipcard-stats']) {
@@ -479,4 +487,59 @@ test('s19: the confirm-in-place phase clicks Answer on the chat-less Verifier ti
   for (const theme of ['light', 'dark']) {
     assert.match(body, new RegExp(`[\`'/]chat-home-verifier-answer-(\\$\\{theme\\}|${theme})\\.png`), `the ${theme} screenshot`);
   }
+});
+
+// Run 13: flag on, a Requirements tab row ends with the run link then the state word (no dot), and a waiting row names no role.
+test('the confirm-reason cell reads the tab\'s waiting row without a role', () => {
+  const s = src();
+  assert.ok(s.includes("r.rows.includes('waiting for you to confirm')"), 'the new tab words');
+  assert.equal(s.includes("r.rows.includes('waiting for you to confirm · Design')"), false, 'the old tab words are gone');
+});
+
+// R-po-4: a planning run's open step in its Runs list row, before its feature exists.
+test('the PLANNING_ROW_ONLY phase: the planning row at the four steps, light and dark at 1280px and 360px, beside the mock still, with a flag-off control', () => {
+  const s = src();
+  const gate = s.match(/process\.env\.PLANNING_ROW_ONLY === '1'\) \{ await (\w+)\(\); await finish\(\); \}/);
+  assert.ok(gate, 'the PLANNING_ROW_ONLY=1 gate');
+  const at = s.indexOf(`async function ${gate[1]}(`);
+  assert.ok(at >= 0, 'the planning row phase');
+  // The phase with the constants declared right above it (as HELD_REASON sits above heldPhase).
+  const phase = s.slice(s.lastIndexOf('\n}\n', at) + 1, s.indexOf('\n}\n', at));
+  assert.match(phase, /\b1280\b/, 'at 1280px');
+  assert.match(phase, /\b360\b/, 'at 360px');
+  assert.match(phase, /THEMES|'light'[\s\S]*'dark'/, 'both themes');
+  for (const needle of ['liveRun(', 'worca-cc.runs.last', '.runs-row-sub', 'scrollWidth', 'E-runs-list-your-turn',
+    // the four seeded steps, by the title each row is asserted to read
+    'Your turn: pick the effort', 'Your turn: agree 4 requirements', 'Your turn: prototype the screens first?', 'Your turn: approve 4 runs',
+    'smallRuns: true',
+    // the flag-off control row
+    'Needs you · approve the slices']) assert.ok(phase.includes(needle), needle);
+  const body = s.slice(at, s.indexOf('\n}\n', at));
+  assert.match(body, /check\(/, 'what it shoots is asserted');
+  assert.match(body, /capture(?:Screenshot)?\b|\bshot\(/, 'the rows are shot');
+  assert.ok(body.indexOf('check(') < body.search(/capture(?:Screenshot)?\b|\bshot\(/), 'asserted before the first screenshot');
+  assert.doesNotMatch(s, /\/api\/run'/, 'no live mock run is started');
+});
+
+// R-po-4: a re-planning feature's Runs row at its re-plan's Split says the Split card's own title.
+test('the REPLAN_SPLIT_ROW_ONLY phase: 2 re-planning features\' Runs rows, light and dark at 1280px and 360px, beside the mock still', () => {
+  const s = src();
+  const gate = s.match(/process\.env\.REPLAN_SPLIT_ROW_ONLY === '1'\) \{ await (\w+)\(\); await finish\(\); \}/);
+  assert.ok(gate, 'the REPLAN_SPLIT_ROW_ONLY=1 gate');
+  const at = s.indexOf(`async function ${gate[1]}(`);
+  assert.ok(at >= 0, 'the re-plan Split row phase');
+  const before = s.indexOf('async function planningRowPhase(');
+  assert.ok(before >= 0 && at > before, 'a new phase after planningRowPhase');
+  // The phase with what is declared for it: everything after planningRowPhase's closing brace up to its own.
+  const phase = s.slice(s.indexOf('\n}\n', before) + 3, s.indexOf('\n}\n', at));
+  assert.match(phase, /\b1280\b/, 'at 1280px');
+  assert.match(phase, /\b360\b/, 'at 360px');
+  assert.match(phase, /THEMES|'light'[\s\S]*'dark'/, 'both themes');
+  for (const needle of ['replanning', 'replan_ticket_id', 'liveRun(', 'open: 2', 'scrollWidth', 'button', 'E-runs-list-your-turn',
+    'Your turn: 2 objections are open', 'Your turn: fix the split']) assert.ok(phase.includes(needle), needle);
+  assert.match(phase, /app-replan-split-row-(\$\{theme\}|light|dark)-/, 'the screenshots');
+  const body = s.slice(at, s.indexOf('\n}\n', at));
+  assert.match(body, /check\(/, 'what it shoots is asserted');
+  assert.match(body, /capture(?:Screenshot)?\b|\bshot\(/, 'the rows are shot');
+  assert.ok(body.indexOf('check(') < body.search(/capture(?:Screenshot)?\b|\bshot\(/), 'asserted before the first screenshot');
 });
