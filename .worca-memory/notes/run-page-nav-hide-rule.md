@@ -2,11 +2,11 @@
 name: run-page-nav-hide-rule
 description: The run page's `.rd-sheet-nav` "hide when empty" rule decides whether the Overview's undrawn blocks show; read before moving any block in or out of that nav (ru
 paths: ui/public/runs/running-detail-bar.css, ui/public/runs/run-overview.css, ui/public/runs/runs.html, test/ui-run-overview-page.test.mjs
-updated: 2026-12-01T06:06:55.672Z
+updated: 2026-12-01T06:13:39.665Z
 author: Denislav Prinov
 ---
 
-**TRAP, read first: this rule has never applied in a browser, through run 08's cycle 2.** Two different reasons:
+**TRAP, read first: this rule did not apply in any browser until run 08's fix cycle 2.** Two different reasons:
 1. Until run 08's fix cycle it nested `:has()` inside `:has()` (`> .hd-ov:has(…)`; before run 08 also
    `> .rd-result…:has(.rd-srow)`). Selectors 4 forbids that, and `:has()` is unforgiving, so Chrome drops the WHOLE rule.
    Headless Chrome 158 (2026-12-01): a sheet holding only this rule parses 0 rules,
@@ -21,13 +21,21 @@ author: Denislav Prinov
 
 This is why "removing a clause stayed green across the CDP proofs" below: the proofs never saw the rule at all.
 
+Fixed in run 08's fix cycle 2: both rules now close three `)`. Chrome 158 parses 1 rule from each; an empty nav and,
+at Simple, a nav holding only a `[data-min-level]` block are `display:none`. The pins that now catch both traps, in
+`test/ui-run-overview-page.test.mjs`:
+- "stylesheet: every selector balances its parentheses and none nests :has() inside :has()": a paren-depth count over
+  every selector and `@media`/`@container` head of `cssRules(readStyleCss())`, plus the nesting check.
+- "stylesheet: the nav hide rules apply …": builds a nav in its OWN document
+  (`app.document.implementation.createHTMLDocument('')`, so `:root[data-level]` can be set without touching the
+  shared app) and asserts `nav.matches(rule.sel)` for each clause. jsdom throws on a selector a browser drops, so a
+  broken rule turns this row red.
+
 How to prove a hide rule:
 - Prove any new `:has()` rule with a `--dump-dom` probe page (the rule in its own `<style>`; read
   `sheet.cssRules.length` and the `getComputedStyle(...).display` of an empty and a filled nav), never with jsdom text.
-- In jsdom, pin it by BEHAVIOUR: `nav.matches(rule.sel)` on a nav whose `.hd-ov` holds only hidden blocks, and not on
-  one with a shown block. An invalid selector throws there.
-- A paren-depth scan over every `ui/public/**/*.css` prelude (comments and strings blanked) found exactly these two
-  unbalanced rules. The checkpoint `6458bd1d3` had none.
+- In jsdom, pin it by BEHAVIOUR with `matches()`, as above. A text pin (`sel.includes`) passes on a rule no engine
+  applies.
 
 The correct rule hides the nav with exactly two flat clauses. It has THREE `)` after the last `[hidden]`; the broken one
 has four:
