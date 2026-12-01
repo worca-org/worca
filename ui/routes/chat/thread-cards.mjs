@@ -34,6 +34,7 @@ import { clearPendingCardComments } from '../../../src/core/diff-comments.mjs';
 import { flagEnabled } from '../../../src/core/flags.mjs';
 import { FS_OUTSIDE_ALLOWED, checkInside, outsideAllowedMessage } from '../../../src/core/fs-scope.mjs';
 import { actorOf } from '../../../src/core/identity.mjs';
+import { auditNotNow } from '../../../src/core/shape/feature-history.mjs';
 import { displayPath, listProjects, normalizeProjectPath } from '../../../src/core/projects.mjs';
 import { PROXY_AGENT_TEXT } from '../../../src/core/proxy-host.mjs';
 import { isInContainer } from '../../../src/core/remote-access.mjs';
@@ -456,7 +457,11 @@ async function askCardHandler(req, res) {
       if (!v.ok) return badRequest(res, v.error);
       if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
       if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
-      if (v.verb === 'not-now') { const block = flipCard(id, cardId, { state: 'declined' }); return block ? res.json({ block }) : res.status(409).json({ error: 'card vanished' }); }
+      if (v.verb === 'not-now') {
+        const block = flipCard(id, cardId, { state: 'declined' });
+        if (block && c.featureId) { try { auditNotNow(currentFeatureId(c.featureId), c.type, actorOf(req)); } catch { /* best-effort log line */ } }   // Shaper D7: the feature log's line
+        return block ? res.json({ block }) : res.status(409).json({ error: 'card vanished' });
+      }
       askCardBusy.add(cardId);
       let r;
       try { r = applyRequirementCard(c, { apply: reqChanges.apply, by: actorOf(req) }); }
@@ -473,7 +478,11 @@ async function askCardHandler(req, res) {
       if (!v.ok) return badRequest(res, v.error);
       if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
       if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
-      if (v.verb === 'not-now') { const block = flipCard(id, cardId, { state: 'declined' }); return block ? res.json({ block }) : res.status(409).json({ error: 'card vanished' }); }
+      if (v.verb === 'not-now') {
+        const block = flipCard(id, cardId, { state: 'declined' });
+        if (block && c.featureId) { try { auditNotNow(currentFeatureId(c.featureId), c.type, actorOf(req)); } catch { /* best-effort log line */ } }   // Shaper D7: the feature log's line
+        return block ? res.json({ block }) : res.status(409).json({ error: 'card vanished' });
+      }
       askCardBusy.add(cardId);
       let r;
       try {
@@ -499,6 +508,7 @@ async function askCardHandler(req, res) {
       if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
       if (v.mode === null) {
         const block = flipCard(id, cardId, { state: 'declined' });
+        if (block && found.block.card.featureId) { try { auditNotNow(currentFeatureId(found.block.card.featureId), 'ship', actorOf(req)); } catch { /* best-effort log line */ } }   // Shaper D7
         return block ? res.json({ block }) : res.status(409).json({ error: 'card vanished' });
       }
       askCardBusy.add(cardId);

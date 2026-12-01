@@ -142,12 +142,13 @@ test('assertAgentGenModelInput / setAgentGenModel / agentGenModel: the pair rule
   ]);
 });
 
-test('GET /api/settings: a stored id the catalog no longer carries reports the CLI default as effective', async () => {
+test('GET /api/settings: a stored id the catalog no longer carries follows the Everyday tasks role, named stale', async () => {
   await writeStored({ model: 'gone-model', effort: 'high' });
   try {
     const j = await get();
     assert.deepEqual(j.agentGenModel, { model: 'gone-model', effort: 'high' }, 'the stored pair, as stored');
-    assert.deepEqual(j.agentGenModelEffective, { model: null, effort: null, source: 'default', stale: 'gone-model' }, 'a stale pick still names a model, so no role applies: the CLI default');
+    assert.deepEqual([j.agentGenModelEffective.model, j.agentGenModelEffective.effort], ['claude-sonnet-5-5', null],
+      'a stale pick follows the role (Worca\'s Everyday default), never with the stale pair\'s effort');
     await writeStored({ model: 'claude-haiku-4-5', effort: 'max' });
     assert.deepEqual((await get()).agentGenModelEffective, { model: 'claude-haiku-4-5', effort: null, source: 'settings', stale: null },
       'an effort the model does not offer is dropped');
@@ -171,7 +172,7 @@ async function generate() {
   return entry;
 }
 
-test('POST /api/agents/generate runs on the setting read at click time; unset and stale run on the CLI default', async () => {
+test('POST /api/agents/generate runs on the setting read at click time; unset and stale run on the Everyday tasks role', async () => {
   const { mockSpawnLog } = await import('../src/core/claude-runner.mjs');
   const warn = console.warn;
   const warnings = [];
@@ -189,8 +190,8 @@ test('POST /api/agents/generate runs on the setting read at click time; unset an
     assert.deepEqual([entry.orch.claude.model, entry.orch.claude.effort], ['claude-haiku-4-5', undefined], 'no effort: the model\'s default effort');
     await writeStored({ model: 'gone-model', effort: 'high' });
     entry = await generate();
-    assert.deepEqual([entry.orch.claude.model, entry.orch.claude.effort], [undefined, undefined], 'stale: the CLI default');
-    assert.ok(warnings.some((w) => /^\[worca\] agentGenModel "gone-model" is no longer in the catalog — agent generation uses the CLI default$/.test(w)), warnings.join('\n'));
+    assert.deepEqual([entry.orch.claude.model, entry.orch.claude.effort], ['claude-sonnet-5-5', undefined], 'stale: the role (Worca\'s Everyday default), not the stale pair\'s effort');
+    assert.ok(warnings.some((w) => /^\[worca\] agentGenModel "gone-model" is no longer in the catalog — agent generation uses claude-sonnet-5-5$/.test(w)), warnings.join('\n'));
   } finally {
     console.warn = warn;
     await post({ agentGenModel: null });

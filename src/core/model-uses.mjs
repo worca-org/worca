@@ -7,6 +7,7 @@ import { agentSteps, engineOfModel, projectModelPicks } from './config.mjs';
 import { assertTestSettingsAccess, readSettings, writeSettingsKeys } from './settings.mjs';
 import { HELPER_JOBS, DESIGN_JOBS } from '../shared/model-jobs.mjs';
 import { ROLE_LABELS } from '../shared/model-roles.mjs';
+import { flagEnabled } from './flags.mjs';
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const idOf = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -14,14 +15,19 @@ const idOf = (v) => (typeof v === 'string' ? v.trim() : '');
 const pairModel = (pair) => (isObj(pair) ? idOf(pair.model) : '');
 // Engine, role and job keys come from settings.json as written: one named after an Object.prototype member
 // (`constructor`, `toString`) is a plain key, never the prototype's.
-const helperLabel = (engine, key) => (Object.hasOwn(HELPER_JOBS, engine) ? HELPER_JOBS[engine].find((j) => j.key === key)?.label : '') || key;
+// A job behind a flag that is off reads its offLabel when it has one (a saved pick outlives the flag).
+const helperLabel = (engine, key) => {
+  const job = Object.hasOwn(HELPER_JOBS, engine) ? HELPER_JOBS[engine].find((j) => j.key === key) : null;
+  if (job?.flag && typeof job.offLabel === 'string' && !flagEnabled(job.flag)) return job.offLabel;
+  return job?.label || key;
+};
 const designLabel = (key) => DESIGN_JOBS.find((j) => j.key === key)?.label || key;
 const roleLabel = (key) => (Object.hasOwn(ROLE_LABELS, key) ? ROLE_LABELS[key] : '') || key;
 
 // Claude's helper jobs keep their picks in top-level keys: a bare id, or a { model, effort } pair.
 const CLAUDE_ID_KEYS = Object.freeze({ title: 'titleModel', classifier: 'autoWorkflowModel', prDescription: 'prDescriptionModel' });
 const CLAUDE_PAIR_KEYS = Object.freeze({
-  agentGen: 'agentGenModel', naming: 'namingModel', commandSummary: 'commandSummaryModel',
+  agentGen: 'agentGenModel', naming: 'namingModel', commandSummary: 'commandSummaryModel', guide: 'guideModel',
   secondOpinion: 'secondOpinionModel', requirementsInterview: 'requirementsInterview',
 });
 

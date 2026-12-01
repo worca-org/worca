@@ -326,7 +326,7 @@ test('a refused change leaves the feature, tickets and slices byte-identical', (
   const before = snapshot(w.f.id);
   const cases = [
     ['FEATURE_NOT_FOUND', 404, () => w.reqChanges.apply('feat_000000000000', [ch(2)], { kind: 'chat', by: 'ann' })],
-    ['UNKNOWN_REQUIREMENT', 422, () => w.chat([ch(9)]), 'R-po-9 is not an agreed requirement of Reset emails'],
+    ['UNKNOWN_REQUIREMENT', 422, () => w.chat([ch(9)]), 'R-po-9 is not an agreed criterion of Reset emails'],
     ['INVALID_TEXT', 422, () => w.chat([ch(2, { to: '  ' })])],
     ['INVALID_TEXT', 422, () => w.chat([ch(2, { to: 'x'.repeat(301) })])],
     ['INVALID_ID', 422, () => w.chat([ch(2, { id: 'R-2' })])],
@@ -342,7 +342,7 @@ test('a refused change leaves the feature, tickets and slices byte-identical', (
   assert.deepEqual(w.log.stops, []);
   getDb().prepare('UPDATE pipelines SET shape_stats = NULL WHERE id = ?').run(w.pids[0]);
   const off = w.chat([ch(2)]);
-  assert.deepEqual([off.code, off.status, off.error], ['NOT_SMALL_RUNS', 409, 'requirement changes need Shaper small runs']);
+  assert.deepEqual([off.code, off.status, off.error], ['NOT_SMALL_RUNS', 409, 'requirement changes need a feature whose runs own its requirements']);
   assert.equal(snapshot(w.f.id), before);
   getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true }), w.pids[0]);
   cancelRest(w.f.id);

@@ -127,7 +127,7 @@ test('s2: a feature run built on Run 1\'s branch reads "Merged into dev" in its 
   await openDetail(ctx, '');
   await settle(ctx.window, 6);
   const route = ctx.window.document.querySelector('#hist-detail .hd-glance .rd-route');
-  assert.equal(text(route.querySelector('.rd-route-fold')), 'Merged into dev · o/r#915');
+  assert.equal(text(route.querySelector('.rd-route-fold-tx')), 'Merged into dev · o/r#915');
   route.querySelector('.rd-route-toggle').click();
   assert.equal(text(route.querySelector('ol .rd-route-row:last-child .rd-route-place')), 'dev');
   assert.ok(!route.textContent.includes('feat/run-1'), 'Run 1\'s branch appears nowhere in the route');

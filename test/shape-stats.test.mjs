@@ -99,3 +99,27 @@ test('C1 prototype: shapeRecordFrom and buildShapeStats carry a valid prototype 
   assert.equal(JSON.stringify(buildShapeStats(plain, [])), JSON.stringify(buildShapeStats({ ...plain, prototype: null }, [])));
   assert.equal('prototype' in buildShapeStats(plain, []), false);
 });
+
+test('While Refiner reads: shapeRecordFrom and buildShapeStats keep a valid storyRead, drop junk, and change no other key', () => {
+  const stored = { questions: { asked: 1, skipped: 0 }, revises: [], shapeScore: null, smallRuns: true };
+  const plain = buildShapeStats(shapeRecordFrom(stored), steps);
+  assert.equal('storyRead' in plain, false, 'no key without a stored outcome');
+  for (const storyRead of [{ state: 'skipped', reason: 'skip' }, { state: 'skipped', reason: 'switch' },
+    { state: 'not-ready', reason: 'timeout' }, { state: 'not-ready', reason: 'no model' }]) {
+    const rec = shapeRecordFrom({ ...stored, storyRead });
+    assert.deepEqual(rec.storyRead, storyRead);
+    const out = buildShapeStats(rec, steps);
+    assert.deepEqual(out.storyRead, storyRead);
+    const { storyRead: _read, ...rest } = out;
+    assert.deepEqual(rest, plain, 'no other key moves');
+    assert.deepEqual(shapeRecordFrom(JSON.parse(JSON.stringify(out))).storyRead, storyRead, 'a round trip (a resume) keeps it');
+  }
+  for (const bad of ['skipped', null, {}, { state: 'story', reason: 'skip' }, { state: 'not-ready', reason: 'Vexilloerr' }]) {
+    const rec = shapeRecordFrom({ ...stored, storyRead: bad });
+    assert.equal('storyRead' in rec, false, JSON.stringify(bad));
+    assert.equal('storyRead' in buildShapeStats(rec, []), false);
+  }
+  const rec = shapeRecordFrom(stored);
+  rec.storyRead = { state: 'not-ready', reason: 'Vexilloerr' };
+  assert.equal('storyRead' in buildShapeStats(rec, []), false, 'buildShapeStats checks it too');
+});

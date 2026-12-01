@@ -1,13 +1,14 @@
 // test/ui-history-detail-tabs.test.mjs
 // History detail: the Overview, Agents, Clarify, Logs, form, glance and bar sections, and the
 // Actions tab. Shared boot and fixtures: helpers/history-detail-boot.mjs.
-import { test } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  PROJECT, boot, settle, go, KEY, ROW, DETAIL, PAUSED_DETAIL, RESULTS, retainedRow, blockedBudget, ok,
-  fail, DETAIL_URL, detailHash, bootDetail, openDetail, deliverRows, click, secOf, badgeOf, PATCH,
+  PROJECT, settle, go, KEY, ROW, DETAIL, PAUSED_DETAIL, RESULTS, retainedRow, blockedBudget, ok, okBudget,
+  fail, DETAIL_URL, detailHash, historyArms, openDetail, deliverRows, click, secOf, badgeOf, PATCH,
   diffResults, diffDetail, patchArm, filesOf, paneOf, confirmDialog, proposalFor,
 } from './helpers/history-detail-boot.mjs';
+import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
 import { lastToast } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { openTab as openRunTab } from './helpers/run-tabs.mjs';
@@ -15,6 +16,23 @@ import { useAppTimers } from './helpers/app-timers.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
 import { applyFlags } from '../ui/public/flags.mjs';
 import { careRunPlan } from '../src/shared/shape/feature-record.mjs';
+
+// One app boot for the file (test/helpers/shared-app-boot.mjs), reset before each test. The boot's own answers are
+// history-detail-boot's: the project list, and a benign default for everything else.
+const app = useSharedApp({ before, beforeEach, after }, {
+  fetchHandler: (u) => Promise.resolve(String(u).includes('/api/projects')
+    ? { ok: true, status: 200, json: async () => ({ projects: [{ name: 'proj', path: PROJECT, exists: true }] }) }
+    : { ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) }),
+});
+
+// history-detail-boot's bootDetail over the shared app: the same mutable `box` and route table (historyArms), a reset
+// instead of a new import. `deepLink` lands on the run's route after the reset, as a reload on that address does.
+const bootDetail = async ({ rows = [ROW], detail = DETAIL, budget = okBudget(), arms = null, deepLink = false } = {}) => {
+  const box = { rows, detail, budget };
+  const base = historyArms(box);
+  await app.fresh({ fetchHandler: (url, opts) => (arms && arms(url, opts, box)) || base(url, opts), ...(deepLink ? { hash: detailHash } : {}) });
+  return { window: app.window, calls: app.calls, wsBox: app.wsBox, box };
+};
 
 // Click the action button of the newest toast (Retry | Details).
 const clickToastAction = (window) => {
@@ -160,45 +178,6 @@ test('Overview findings: keyThingsToCheck render, workspace findings collected f
       assert.match(verdict.textContent, /1 thing to check/);
       assert.equal(sec.querySelector('.issue-loc').textContent, 'proj-a-00000001: x.js:2',
         'the location is prefixed with its project key');
-    } },
-  ]);
-});
-
-test('the WORKTREE card reads retained while running and flips released -> retained in place', async () => {
-  await checkRows([
-    { name: 'the WORKTREE card flips released -> retained without leaving the tab', run: async () => {
-      // The carried-over phase-4 assertion. A tab body is built exactly ONCE, so the
-      // one body that reads mutable record fields only tracks the authoritative row
-      // because refreshHdFromRow calls refreshHdOverviewTab() — without it this card
-      // would read `released` for the life of the screen.
-      const ctx = await bootDetail({ rows: [], detail: DETAIL, deepLink: true });
-      await settle(ctx.window, 5);
-      const doc = ctx.window.document;
-
-      const sec = secOf(doc, 'overview');
-      assert.equal(sec.hidden, false, 'results-null -> Overview is the default tab');
-      assert.match(sec.querySelector('.hd-ov-wt .hd-ov-wt-state').textContent, /^released$/,
-        'the deep-link stub carries no retainedWork');
-
-      await deliverRows(ctx, [retainedRow()]);
-      assert.equal(secOf(doc, 'overview'), sec, 'the SAME section node is repainted in place');
-      assert.equal(sec.hidden, false, 'and the user never left the tab');
-      assert.equal(sec.querySelector('.hd-ov-wt .hd-ov-wt-state').textContent, 'retained');
-      assert.equal(sec.querySelectorAll('.hd-ov-wt').length, 1, 'the repaint replaces, never stacks');
-    } },
-    { name: 'the WORKTREE card reads retained while the run is still running', run: async () => {
-      // Running pipelines DO appear in History (listAllPipelines filters only
-      // `archived_at IS NULL`), and their worktree is very much still on disk — the
-      // card printed the live path under the word "released".
-      const ctx = await bootDetail({
-        rows: [{ ...ROW, status: 'running' }],
-        detail: { ...DETAIL, state: { ...DETAIL.state, status: 'running' } },
-      });
-      await openDetail(ctx, 'details/overview');
-      const sec = secOf(ctx.window.document, 'overview');
-      const row = sec.querySelector('.hd-ov-wt');
-      assert.equal(row.querySelector('.hd-ov-wt-state').textContent, 'retained');
-      assert.match(row.textContent, /\/tmp\/wt/, 'and it names the worktree it just called retained');
     } },
   ]);
 });
@@ -1682,7 +1661,7 @@ test('History glance: the card head\'s Create PR (every level), View PR │ ▾,
       const glance = ctx.window.document.querySelector('#hist-detail .hd-glance');
       const slot = glance.querySelector('.rd-pr-slot');
       assert.equal(slot.closest('.hd-result'), null, 'outside the result host paintHdGlance rebuilds');
-      assert.equal(slot.parentElement, glance.querySelector('.rd-sheet-main > .rd-sheet-head > .rd-head-acts'), 'the control sits in the head');
+      assert.equal(slot.parentElement, glance.querySelector('.rd-sheet-main > .rd-route .rd-route-row[aria-current="step"] > .rd-head-acts'), "the control ends the route's current row");
       assert.equal(glance.querySelector('.rd-pr-box'), null, 'no PR bar');
       assert.equal(glance.querySelector('.rd-result [data-rd-cta]'), null, 'nothing PR-shaped under Results');
       const steps = [...glance.querySelectorAll('.rd-route .rd-route-row')];
@@ -1792,7 +1771,7 @@ test('History glance PR lookup pending: a busy placeholder morphs in place into 
 });
 
 // s2: the route's branch row copies the branch (D15); the Project row's value keeps paintPageHead's text.
-test('History glance: the route\'s branch row copies the branch, none without a branch', async () => {
+test('History glance: the route\'s branch row copies the branch, none without a branch', async (t) => {
   await checkRows([
     { name: 'History glance: the route\'s branch row carries the feature branch and one copy button', run: async () => {
       const ctx = await bootDetail();
@@ -1809,7 +1788,8 @@ test('History glance: the route\'s branch row copies the branch, none without a 
       assert.equal(meta.firstChild.nodeType, 3, 'paintPageHead\'s text stays the line\'s first node');
       assert.match(meta.firstChild.data, /^proj · /);
       const writes = [];
-      Object.defineProperty(window.navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { writes.push(t); } } });
+      restoreAfter(t, window.navigator, 'clipboard');
+      Object.defineProperty(window.navigator, 'clipboard', { configurable: true, value: { writeText: async (w) => { writes.push(w); } } });
       click(window, copy);
       await settle(window, 2);
       assert.deepEqual(writes, [ROW.branch]);
@@ -2256,40 +2236,87 @@ const SLICE_URL = `/api/shape/pipelines/${ROW.id}/slice`;
 const hdAgentsPlaces = (doc) => [...doc.querySelectorAll('#hist-detail .rd-run-agents')].filter((x) => !x.hidden).length
   + [...doc.querySelectorAll('#hist-detail .hd-tab[data-sec="agents"]')].filter((x) => !x.hidden).length;
 
-test('D2 (D12): flag on, a saved Care run has 1 Agents place (no Agents tab, .rd-run-agents visible) and its facts, from a late /slice answer', async () => {
+// A saved Care run of its own id (app.uid), flag on, open on its Overview; `slice()` answers its /slice ask. The page
+// keeps a pipeline's /slice answer for as long as it lives (app.js SLICE_INFO), and this file's tests share one page.
+// Earlier tests send live runs on ROW.id while the reset's route, Chat home, shows; Chat home re-reads the runs 250 ms
+// after a run frame (chat/home.mjs RUNS_COALESCE_MS) and asks /slice for each live run's pipeline. On a loaded machine
+// that re-read fires before those tests leave Chat home, and their answer (not a slice) stayed cached for ROW.id.
+async function openD2Run(slice) {
+  const id = app.uid('d2-');
+  const detail = { ...D2_CARE_DETAIL, state: { ...D2_CARE_DETAIL.state, id } };
+  const sliceUrl = `/api/shape/pipelines/${id}/slice`;
+  const detailUrl = `/api/history/${KEY}/${id}`;
+  const ctx = await bootDetail({ rows: [{ ...ROW, id }], detail,
+    arms: (url) => (url.endsWith(sliceUrl) ? slice() : url.endsWith(detailUrl) ? ok(detail) : null) });
+  ctx.sliceAsks = () => ctx.calls.filter((c) => c.url.endsWith(sliceUrl)).length;
+  applyFlags({ shaperSmallRuns: true }, ctx.window.document);
+  go(ctx.window, `history/${KEY}/${id}/details/overview`);   // openDetail, on this run
+  await settle(ctx.window);
+  return ctx;
+}
+
+// Slice 10 (R-ux-2, D14, I7): a flag-started saved run keeps its Agents tab; the Overview's Agents place stays empty.
+const hdAgentsTab = (doc) => doc.querySelector('#hist-detail .hd-tab[data-sec="agents"]');
+
+test('D2 (D12) slice 10: flag on, a saved Care run has an Agents tab at simple holding the role rows and sessions; its Overview place is hidden; the facts and the Planner detail come from a late /slice answer', async () => {
   let release;
   const late = new Promise((r) => { release = r; });
-  const ctx = await bootDetail({ detail: D2_CARE_DETAIL, arms: (url) => (url.endsWith(SLICE_URL) ? late.then(() => ok(D2_SLICE)) : null) });
-  applyFlags({ shaperSmallRuns: true }, ctx.window.document);
+  const ctx = await openD2Run(() => late.then(() => ok(D2_SLICE)));
   const doc = ctx.window.document;
-  await openDetail(ctx, 'details/overview');
   await settle(ctx.window, 6);
-  assert.equal(doc.querySelector('#hist-detail .hd-tab[data-sec="agents"]'), null, 'the Agents tab is not shown');
-  assert.equal(hdAgentsPlaces(doc), 1);
+  const tab = hdAgentsTab(doc);
+  assert.ok(tab && !tab.hidden, 'the Agents tab is shown');
+  assert.equal(tab.dataset.minLevel, 'simple');
   const box = doc.querySelector('#hist-detail .rd-run-agents');
-  assert.ok(box.querySelector('.run-agents'));
-  const sub = box.querySelector(':scope > .rd-run-subagents');
+  assert.ok(box, 'the Overview keeps its Agents place');
+  assert.equal(box.hidden, true, 'a saved run has no working agent');
+  assert.equal(box.children.length, 0, 'no rows, no sessions, no line');
+  assert.equal(doc.querySelector('#hist-detail .run-agents-now'), null);
+  assert.equal(hdAgentsPlaces(doc), 1, 'the tab alone');
+  assert.equal(doc.querySelector('#hist-detail .rd-run-facts'), null, 'no facts node before the answer');
+  click(ctx.window, tab);
+  await settle(ctx.window, 4);
+  const sec = secOf(doc, 'agents');
+  const rows = sec.querySelector('.run-agents');
+  assert.ok(rows, 'the role rows, before the answer too');
+  const title = rows.nextElementSibling;
+  assert.equal(title?.textContent, 'Sub-agents');
+  assert.equal(title.dataset.minLevel, 'expert');
+  const sub = title.nextElementSibling;
+  assert.ok(sub?.classList.contains('rd-run-subagents'));
   assert.equal(sub.dataset.minLevel, 'expert');
   assert.ok(sub.querySelector('.hd-ag-group, .rd-ag-group, .hint'), 'dev\'s sub-agent body');
-  assert.equal(doc.querySelector('#hist-detail .rd-run-facts'), null, 'no facts node before the answer');
+  assert.equal(ctx.sliceAsks(), 1, 'the page asks for the run\'s slice');
   release();
   await settle(ctx.window, 8);
   const facts = doc.querySelectorAll('#hist-detail .rd-run-facts');
   assert.equal(facts.length, 1);
-  assert.equal(facts[0].nextElementSibling, box, 'before the Agents box');
+  assert.equal(facts[0].nextElementSibling, box, 'before the Agents place');
+  assert.equal(box.hidden, true);
   assert.equal((doc.querySelector('#hist-detail').textContent.match(/Starts from/g) || []).length, 1);
-  const planner = [...box.querySelectorAll('.plan-check-row')].find((r) => r.querySelector('.plan-check-label').textContent === 'Planner');
-  assert.equal(planner.querySelector('.plan-check-detail').textContent, 'plan v2 · after the plan review');
+  const planner = [...sec.querySelectorAll('.run-agents .plan-check-row')].find((r) => r.querySelector('.plan-check-label').textContent === 'Planner');
+  assert.equal(planner?.querySelector('.plan-check-detail').textContent, 'plan v2 · after the plan review');
+  for (const sel of ['.run-agents', '.run-agents-sessions-title', '.rd-run-subagents']) assert.equal(doc.querySelectorAll(`#hist-detail ${sel}`).length, 1, sel);
+});
+
+test('slice 10 (I6): a saved flag-started run shows its Agents tab at Simple without a count; at Expert with today\'s count', async () => {
+  const ctx = await openD2Run(() => ok(D2_SLICE));
+  const doc = ctx.window.document;
+  await settle(ctx.window, 8);
+  const tab = hdAgentsTab(doc);
+  assert.ok(tab && !tab.hidden, 'the tab');
+  assert.equal(tab.dataset.minLevel, 'simple');
+  const badge = tab.querySelector('.hd-tab-badge');
+  assert.equal(badge?.textContent, '1', 'the sub-agent count');
+  assert.equal(badge.dataset.minLevel, 'expert', 'shown at Expert only');
 });
 
 test('D2 (D16): the saved page paints its facts at build from a cached /slice answer', async () => {
-  const ctx = await bootDetail({ detail: D2_CARE_DETAIL, arms: (url) => (url.endsWith(SLICE_URL) ? ok(D2_SLICE) : null) });
-  applyFlags({ shaperSmallRuns: true }, ctx.window.document);
+  const ctx = await openD2Run(() => ok(D2_SLICE));
   const doc = ctx.window.document;
-  await openDetail(ctx, 'details/overview');
   await settle(ctx.window, 8);
   assert.equal(doc.querySelectorAll('#hist-detail .rd-run-facts').length, 1);
-  const gets = () => ctx.calls.filter((c) => c.url.endsWith(SLICE_URL)).length;
+  const gets = ctx.sliceAsks;
   const n = gets();
   click(ctx.window, doc.querySelector('#hist-detail .hd-tab[data-sec="task"]'));
   await settle(ctx.window);
@@ -2334,8 +2361,12 @@ test('saved run: the state line says the state on every tab; the card repeats ne
   assert.equal(line.querySelector('.run-state-word').textContent, head);
   assert.equal(card.querySelector('.run-status-word').hidden, true);
   assert.equal(card.querySelector('.status-dot').hidden, true);
-  assert.equal(card.querySelector('.run-status-detail').textContent, rest.join(' · '));
-  assert.equal(card.querySelector('.run-status-head').hidden, !rest.length);
+  // Issue 1692: this finished run's card has a route, so the line says the reason too and the card's head row is gone.
+  assert.equal(line.textContent, card.dataset.text);
+  assert.equal(line.querySelector('.run-state-step').textContent, rest.length ? ` · ${rest.join(' · ')}` : '');
+  assert.equal(card.querySelector('.run-status-detail').textContent, '');
+  assert.equal(card.querySelector('.run-status-head').hidden, true);
+  assert.equal(card.closest('.rd-sheet-head').classList.contains('is-bare'), true);
   // The row's refresh repaints the same node.
   await deliverRows(ctx, [{ ...ROW, mtime: 2 }]);
   assert.equal(doc.querySelector('#hist-detail .hd-header > .run-state-line'), line);

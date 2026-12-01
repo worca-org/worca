@@ -4,6 +4,7 @@ import {
   readSettings, setProjectLayerReader, nightModeSettings, memoryDefragModel,
   runEngineSetting, execEnvSetting, stepModelsSetting, utilityModelsSetting, normalizeModelPair, SETTING_CHECKS,
   askEngineSetting, askModelsSetting, requirementsInterviewSetting, secondOpinionModelSetting,
+  namingModel, agentGenModel, commandSummaryModel, guideModel,
   assertAskWebInput, askWebStoreShape, assertSmartNamingInput, SMART_NAMING_DEFAULTS, UTILITY_JOBS,
   DEFAULT_CONTEXT_MAX_BYTES_PER_FILE, DEFAULT_CONTEXT_MAX_BYTES_TOTAL, DEFAULT_SKILL_MOUNT,
   DEFAULT_MEMORY_SOFT_BYTES_PER_FILE, DEFAULT_MEMORY_HARD_BYTES_PER_FILE, DEFAULT_MEMORY_MAX_FILES_PER_SCOPE,
@@ -16,7 +17,7 @@ import { fieldsForRun } from './policy/effective.mjs';
 import { MODEL_ENGINES, HELPER_ENGINES, ASK_ENGINES } from './model-env.mjs';
 import { NIGHT_FIELDS, NIGHT_DEFAULTS, fieldError as nightFieldError } from './night/config.mjs';
 import { PR_OPEN, PR_SLICES } from '../shared/pr-auto.mjs';
-import { CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_MODES, DEFAULT_CHAT_SOURCE_BRANCH, SOURCE_BRANCH_TEXT, normalizeChatSourceBranch } from '../shared/chat-source-branch.mjs';
+import { CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_MODES, CHAT_SOURCE_BRANCH_SETTING, DEFAULT_CHAT_SOURCE_BRANCH, SOURCE_BRANCH_TEXT, normalizeChatSourceBranch } from '../shared/chat-source-branch.mjs';
 import { EXEC_ENVS, selectExecEnv } from './exec-env/index.mjs';
 import { getExecBackend } from './exec-env/registry.mjs';
 import { remoteRefusesDefault } from './exec-env/policy.mjs';
@@ -87,11 +88,11 @@ const SCALARS = [
   scalar({ id: 'memory.defrag.files', path: ['memory', 'defrag', 'files'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_DEFRAG_FILES }),
   scalar({ id: 'memory.defrag.bytesPct', path: ['memory', 'defrag', 'bytesPct'], check: SETTING_CHECKS.pct, def: DEFAULT_MEMORY_DEFRAG_BYTES_PCT }),
   scalar({ id: 'memory.defrag.alwaysOnBytes', path: ['memory', 'defrag', 'alwaysOnBytes'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_DEFRAG_ALWAYS_ON_BYTES }),
-  // Chat runs: source branch. No team layer. A present value outside the modes reads 'ask' at ITS layer (D4), so a
-  // corrupt project value never falls through to the user's 'current'; writes still refuse it.
+  // Chat runs: source branch. Project only (no user layer, no team layer): a value an older Worca left in
+  // settings.json is never read. A present value outside the modes reads 'ask' at the project layer (D4); writes refuse it.
   { ...scalar({ id: CHAT_SOURCE_BRANCH_ID, path: ['chat', 'sourceBranch'], check: (value) => CHAT_SOURCE_BRANCH_MODES.includes(value),
     def: DEFAULT_CHAT_SOURCE_BRANCH, hint: SOURCE_BRANCH_TEXT.invalid.slice(CHAT_SOURCE_BRANCH_ID.length + 1),
-    readUser: (ctx) => presentMode(dig(ctx.settings(), ['chat', 'sourceBranch'])) }),
+    readUser: () => undefined }),
   readProject: (ctx) => presentMode(dig(ctx.projectSettings(), ['chat', 'sourceBranch'])) },
   // Project-only (not scalar()): scalar() defaults readUser to the user layer, which would inherit.
   { id: 'readiness.ignore', path: ['readiness', 'ignore'], store: 'settings', default: [],
@@ -274,6 +275,15 @@ export function writeProjectSettings(scope, patch, { roles = null } = {}) {
   });
 }
 
+/** Add project's "Chat runs: source branch" pick, written once the project is registered (null or undefined = no own
+ *  value). The project exists by now, so a failed write is logged and the add still succeeds: it reads 'ask', the safe
+ *  side. Callers check the value first (assertChatSourceBranchInput), before they create anything. */
+export function applyCreationSourceBranch(projectDir, value) {
+  if (value === null || value === undefined) return;
+  try { writeProjectSettings({ projectDir }, { [CHAT_SOURCE_BRANCH_ID]: value }); }
+  catch (error) { console.warn(`worca: "${CHAT_SOURCE_BRANCH_SETTING}" was not saved for ${projectDir}: ${error.message}`); }
+}
+
 export function hasProjectSetting(id, scope) {
   const entry = settingEntry(id);
   if (!entry || entry.userOnly) return false;
@@ -321,17 +331,16 @@ export function resolveRunExecEnv({ explicit = null, projectDir = null, projectK
  */
 export function runExecEnvOpts(body, scope = {}, engine = 'claude') {
   if (body.execEnv != null && body.execEnv !== '' && typeof body.execEnv !== 'string') return { error: 'execEnv must be a string' };
-  let execEnv; let fallback;
+  let execEnv; let fallback; let source;
   try {
     const resolved = resolveRunExecEnv({ explicit: typeof body.execEnv === 'string' ? body.execEnv : null, ...scope, engine });
     fallback = resolved.fallback;
+    source = resolved.source;
     execEnv = selectExecEnv(resolved.execEnv);
   } catch (err) { return { error: err.message }; }
-  if (execEnv !== 'local') return { opts: { execEnv } };
+  // `execEnvDefault`: the remote environment is the saved default, not this start's pick (a mixed-harness run steps aside).
+  if (execEnv !== 'local') return { opts: { execEnv, ...(source !== 'run' ? { execEnvDefault: true } : {}) } };
   return { opts: fallback ? { execEnvFallback: fallback } : {} };
-}
-export function resolvedModelPair(engine, family, name, scope = null) {
-  return resolveSetting(`models.${engine}.${family}.${name}`, scope).value;
 }
 export function scopeForRunKey(key) {
   if (typeof key !== 'string' || !key) return null;
@@ -346,9 +355,35 @@ export function utilityModelFor(engine, job, scope = null) {
   const result = resolveWith(entry, makeCtx(scope)); const value = result.value || {};
   return { model: value.model || null, effort: value.effort || null, source: result.source };
 }
-export function defragSlotPair(engine, projectDir = null) {
-  const slot = utilityModelFor(engine, 'memoryDefrag', projectDir ? { projectDir } : null);
-  return { model: slot.model, effort: slot.effort };
+// The Claude-only, user-only helper slots kept by their own settings.mjs getters (each `{ model, effort }`).
+const GETTER_SLOTS = Object.freeze({ naming: namingModel, agentGen: agentGenModel, commandSummary: commandSummaryModel, guide: guideModel });
+const EMPTY_SLOT = () => ({ model: null, effort: null, source: 'default' });
+/** Whether jobSlotPair's own read of `slotJob` is checked against the catalog (the helper slots, utilityModelFor) or
+ *  left to its reader (the Ask slot; the getter slots, which keep any stored id). */
+export const slotCatalogChecked = (slotJob) => slotJob !== 'ask' && !Object.hasOwn(GETTER_SLOTS, slotJob);
+/** The own slot a job reads (model-jobs.mjs MODEL_JOBS `slot`) on `engine`: `'ask'` (Chat's slot, Ask engines only),
+ *  `'naming'|'agentGen'|'commandSummary'|'guide'` (Claude only), else the helper slot (utilityModelFor). The ONE place
+ *  a job's `models.*` setting is read. Never throws: an engine without the slot gets an empty pair.
+ *  @returns {{model:(string|null), effort:(string|null), source:string}} */
+export function jobSlotPair(engine, slotJob, scope = null) {
+  const e = engine || 'claude';
+  if (slotJob === 'ask') {
+    try {
+      const result = resolveSetting(`models.${e}.ask`, scope); const value = result.value || {};
+      return { model: value.model || null, effort: value.effort || null, source: result.source };
+    } catch { return EMPTY_SLOT(); }
+  }
+  if (Object.hasOwn(GETTER_SLOTS, slotJob)) {
+    if (e !== 'claude') return EMPTY_SLOT();
+    let pair = null;
+    try { pair = GETTER_SLOTS[slotJob](); } catch { pair = null; }
+    return pair && pair.model ? { model: pair.model, effort: pair.effort || null, source: 'user' } : EMPTY_SLOT();
+  }
+  try { return utilityModelFor(e, slotJob, scope); } catch { return EMPTY_SLOT(); }
+}
+/** The cascade layers of `engine`'s step slot `key` (config.mjs stepSlotDefaults), or null for an unknown slot. */
+export function stepSlotLayers(engine, key, scope = null) {
+  try { return resolveSetting(`models.${engine}.steps.${key}`, scope).layers; } catch { return null; }
 }
 export function nightRawLayers(projectDir) {
   const ctx = makeCtx(projectDir ? { projectDir } : null);

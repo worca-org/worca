@@ -79,7 +79,7 @@ test('POST /api/settings memoryDefrag: round trip through GET and settings.json;
     assert.equal(r.status, 200, JSON.stringify(j));
     assert.equal(j.root, root, 'a memoryDefrag-only POST must not clear the projects root (the legacy fallback)');
     assert.deepEqual(j.memoryDefrag, { model: 'claude-opus-5-5', effort: 'high' }, 'stored in the catalog\'s casing');
-    assert.equal(j.memoryDefragDefault, 'claude-sonnet-5');
+    assert.equal(j.memoryDefragDefault, 'claude-haiku-5-5', 'Worca\'s Quick jobs default');
     assert.deepEqual((await readSettingsJson()).memory, { defrag: { model: 'claude-opus-5-5', effort: 'high' } });
     j = await (await get('/api/settings')).json();
     assert.deepEqual(j.memoryDefrag, { model: 'claude-opus-5-5', effort: 'high' });

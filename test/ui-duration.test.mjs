@@ -75,8 +75,7 @@ test('duration: the saved run\'s glance shows the total active time; durByNode b
   ]);
 });
 
-// ── The run time is the saved elapsed clock; the summed step time is "agent time" ──
-const AGENT_TIP = 'Total time of all agents, parallel work added up';
+// ── The run time is the saved elapsed clock; the summed step time is not shown on run cards ──
 const KEY2 = 'proj-a1b2c3d4';
 async function openSaved(state) {
   const row = { id: 'p1', projectKey: KEY2, title: 'Run', status: 'done', startedAt: '2026-01-01T00:00:00Z', totalActiveMs: state.totalActiveMs, elapsedMs: state.elapsedMs ?? null };
@@ -99,20 +98,12 @@ test('History shows the saved elapsed time in header and tile', async () => {
   assert.equal(hdDur(ctx.window), '1m 23s', 'the header reads the same figure');
 });
 
-test('History shows agent time with its tooltip only when it is larger', async () => {
-  const par = await openSaved({ totalActiveMs: 200_000, elapsedMs: 83_000 });
-  const tile = agentTile(par.window);
-  assert.ok(tile, 'parallel work: the summed time is larger');
-  assert.equal(tile.querySelector('b').textContent, '3m 20s');
-  assert.equal(tile.title, AGENT_TIP);
-  assert.equal(tile.querySelector('b').classList.contains('run-agent-time'), false, 'a saved run does not tick');
-  const tiles = [...par.window.document.querySelectorAll('#hist-detail .rd-facts .rd-stats > div')];
-  assert.equal(tiles.indexOf(tile), 1, 'right after the time tile');
-
-  const seq = await openSaved({ totalActiveMs: 60_000, elapsedMs: 83_000 });
-  assert.equal(agentTile(seq.window), null, 'a sequential run: not larger');
-  const same = await openSaved({ totalActiveMs: 83_400, elapsedMs: 83_000 });
-  assert.equal(agentTile(same.window), null, 'larger, but both read 1m 23s: the fact shows once');
+test('History: a parallel run shows only the time tile, no agent time', async () => {
+  const ctx = await openSaved({ totalActiveMs: 200_000, elapsedMs: 83_000 });
+  assert.equal(agentTile(ctx.window), null, 'the summed time (3m 20s) is larger than the run time');
+  assert.equal(factTiles(ctx.window).time, '1m 23s');
+  assert.deepEqual(Object.keys(factTiles(ctx.window)), ['time', 'cost']);
+  assert.equal([...ctx.window.document.querySelectorAll('#hist-detail .rd-facts .rd-stats > div')].some((t) => t.title), false);
 });
 
 test('a run without an elapsed figure shows its summed time and no agent time tile', async () => {

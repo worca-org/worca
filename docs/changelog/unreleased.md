@@ -3,6 +3,40 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Chat moments
+
+**A long chat now has a tick for each message you sent, at the left edge of the conversation.**
+
+Point at a tick and a card shows your message, the first three lines of the reply and, when that turn has a card that asks for something or stands for work, its state. An amber tick has something waiting for you; a red tick has a failure. Click a tick to bring its message to the top of the view, or press **[** and **]** to step to the previous or the next one.
+
+Moments are read from the chat as it is saved, so the chats you already have get them, and they are the same after a reload. The ticks show on the Chat page only: not in the Ask worca dock, a design's chat or the Workflows chat, and not in a window 760px wide or less.
+
+Chips: Chat
+
+Read it: [Chat basics](../chat-basics.md#move-through-a-long-chat)
+
+Pull requests (add each number when it opens):
+
+- Chat moments (#1736)
+
+## A run's agents write memory themselves
+
+**A run's agents now write memory themselves: no approval.**
+
+After each step of a run on this machine, the notes its agents added, changed or emptied go straight into memory, stamped with the run. The run's log names each one. With team memory on, a project note is shared and an emptied shared note leaves the team, with no click. The secret check still stops a push.
+
+A run in a sandbox (Docker or E2B) still proposes its notes. They wait under **Waiting for approval** on the Memory page, with the proposals older runs left, and you approve or reject each one as before.
+
+History keeps the last 20 snapshots of each scope, and each step of a run that changes a note takes one first. **Restore** puts the whole scope back as it was at a snapshot, so it also removes the notes written since. A full scope refuses new notes until a defragment, and a repeating schedule can run the defragment with no one there.
+
+Chips: Memory · Runs · Team memory
+
+Read it: [Memory](../memory.md#what-runs-write)
+
+Pull requests (add each number when it opens):
+
+- A run's agents write memory themselves
+
 ## Vault commands need your own terminal
 
 **worca secrets export, reset and ack now run only in a terminal, after you type a word they show.**
@@ -298,6 +332,26 @@ Read it: [E2B](../e2b.md)
 Pull requests (add each number when it opens):
 
 - Run a pipeline's agents in a remote E2B sandbox (#826)
+
+## Chat offers only installed engines
+
+**The model picker no longer lists an engine that is not on this machine.**
+
+Claude Code, Codex, Copilot CLI, Gemini CLI, Qwen Code, Goose and OpenCode appear in Chat's model picker only when their program is installed. A new chat starts on your Chat engine when it is installed, else on the first engine that is. A chat already on a missing engine keeps its model, marked *not installed* with the reason, and its models are led by a **Set up** row for that engine.
+
+An engine that is not installed is listed at the foot of **More harnesses** instead, dimmed and marked *not installed*, and its row opens that engine's setup docs; Claude Code's opens Connect Claude Code. So with only one engine installed, the picker still shows how to add another.
+
+When no engine is installed, the model button says **Set up a harness**, and its menu lists the engines to set up. A Claude chat sent while Claude Code is missing says "Claude Code is not installed", with the path it looked for, instead of "The endpoint was unreachable", with a **Set up…** link to the same dialog.
+
+The picker shows each engine's mark next to its name, as the model button does.
+
+Chips: Chat · Models
+
+Read it: [Models › Chat](../models.md#chat)
+
+Pull requests (add each number when it opens):
+
+- Chat: offer only installed engines (#1612)
 
 ## Steady command rows in Chat
 

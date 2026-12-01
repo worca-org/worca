@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { setNodeModel, setStep, stepSlotDefaults, resolveStepModels, slotSourceLines } from '../src/core/config.mjs';
-import { writeProjectSettings } from '../src/core/settings-cascade.mjs';
+import { writeProjectSettings, stepSlotLayers } from '../src/core/settings-cascade.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { writeGraphWorkflow, resolveGraph } from '../src/core/workflows.mjs';
 import { getDb, prepare } from '../src/core/db.mjs';
@@ -177,4 +177,14 @@ test('a resume that switches the Codex run to Claude Code keeps the start lines,
   const warnings = orch2.getState().warnings;
   assert.equal(warnings.filter((w) => w.includes('is not on Claude Code,')).length, 0, 'no false line for the engine the run switched to');
   assert.equal(warnings.filter((w) => w === PLAN_DROP).length, 1, 'the line judged at start is kept once');
+});
+
+test('stepSlotLayers: the layers stepSlotDefaults reads; an unknown engine/key reads nothing', () => {
+  writeUser({ stepModels: { codex: { planner: { model: 'gpt-5.5' } } } });
+  writeProjectSettings({ projectDir }, { 'models.codex.steps.planner': { model: 'gpt-5.6-sol', effort: 'high' } });
+  const layers = stepSlotLayers('codex', 'planner', { projectDir });
+  assert.deepEqual([layers.user, layers.project], [{ model: 'gpt-5.5' }, { model: 'gpt-5.6-sol', effort: 'high' }]);
+  assert.equal(stepSlotLayers('nope', 'planner', null), null);
+  writeProjectSettings({ projectDir }, { 'models.codex.steps.planner': null });
+  writeUser({});
 });

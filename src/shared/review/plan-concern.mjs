@@ -30,7 +30,7 @@ export function normalizePlanConcern(raw) {
 
 /** The current pass's role-review rounds → the requirement concern, or null. Every finding carrying `requirement`,
  *  across rounds in order, one per id (the first finding wins). The id stays in the detail line only. */
-export function requirementConcernOf(rounds) {
+export function requirementConcernOf(rounds, { criteria = false } = {}) {
   const byId = new Map();
   for (const round of Array.isArray(rounds) ? rounds : []) {
     for (const r of Array.isArray(round?.roles) ? round.roles : []) {
@@ -44,7 +44,7 @@ export function requirementConcernOf(rounds) {
   const [firstId, { f: first }] = all[0];
   const bare = String(first.title || '').replace(new RegExp(`^\\s*${firstId}\\s*[:\u2014\u2013-]?\\s*`), '');
   const out = normalizePlanConcern({
-    title: all.length === 1 ? bare || first.title : `${all.length} requirement concerns`,
+    title: all.length === 1 ? bare || first.title : criteria ? `${all.length} concerns about criteria` : `${all.length} requirement concerns`,
     detail: all.map(([id, { f, label }]) => `${id} (${label}): ${f.fix || ''}`.trim()).join('\n'),
     section: first.section,
     kind: 'requirement',

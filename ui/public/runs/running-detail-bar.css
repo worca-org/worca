@@ -41,6 +41,8 @@
 .run-prog-sec[data-stage="review"]{--sec-ink:color-mix(in srgb,var(--ink) 80%,var(--line-2));}
 .run-prog-sec[data-stage="ready"]{--sec-ink:color-mix(in srgb,var(--ink) 100%,var(--line-2));}
 .run-prog-fill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--sec-ink,var(--ink-2));transition:width .6s ease;}
+/* Shaper small runs slice 8 (G11): a held run's bar stands still (run-progress-bar.mjs data-still). */
+.run-prog[data-still="on"] .run-prog-fill{transition:none;}
 .run-prog[data-pulse="on"] .run-prog-sec.is-current > .run-prog-fill::after{content:"";position:absolute;top:0;right:0;bottom:0;width:2px;background:var(--surface);animation:wr-pulse 1.6s ease-in-out infinite;}
 .run-prog-marks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;margin-top:5px;font-size:11px;color:var(--ink-3);}
 .run-prog-mark{min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
@@ -111,6 +113,7 @@
    take a row of their own and the card starts at its progress bar. */
 .run-status-head:has(> .run-status-word[hidden]){column-gap:0;}
 .run-status-head:has(> .run-status-word[hidden]) > .run-status-detail{margin-top:0;line-height:var(--rd-word-line);}
+.run-status-head:has(> .run-status-detail > .run-status-link){column-gap:8px;}   /* Shaper slice 7: the linked status beside its dot */
 .rd-sheet-head:has(> .run-status > .run-status-head[hidden]) > .run-status{grid-area:2 / 1 / 3 / -1;}
 .rd-sheet-head:has(> .run-status > .run-status-head[hidden]) > .rd-head-acts:not([hidden]){grid-area:1 / 1 / 2 / 4;justify-self:end;margin:0;}
 .rd-sheet-head:has(> .run-status > .run-status-head[hidden]) > .hd-publish:not([hidden]){margin:0 0 0 8px;}
@@ -177,6 +180,27 @@
 .rd-route-second > .is-line{display:block;}
 .rd-route-fold{display:flex;align-items:center;gap:12px;margin:0;min-width:0;font-size:var(--fs-body);color:var(--ink);}
 .rd-route-fold-tx{min-width:0;overflow-wrap:anywhere;}
+/* Issue 1692: the head's buttons (.rd-head-acts, the same node the card's head holds) end the route's current row or
+   its folded line: one group, the primary last. The 32px buttons keep the row's 20px line. Narrow: under the row. */
+.rd-route{container:rd-route / inline-size;}
+.rd-route-row.has-acts{grid-template-columns:20px minmax(0,1fr) auto;}
+.rd-route-row > .rd-head-acts{grid-column:3;grid-row:1;align-self:start;display:flex;align-items:center;gap:8px;margin:-6px 0;}
+.rd-route-fold > .rd-head-acts{display:flex;align-items:center;gap:8px;flex:none;margin:-6px 0 -6px auto;}
+@container rd-route (max-width:420px){
+  .rd-route-row > .rd-head-acts{grid-column:2;grid-row:2;justify-self:start;flex-wrap:wrap;margin:8px 0 0;max-width:100%;}
+  .rd-route-fold{flex-wrap:wrap;}
+  .rd-route-fold > .rd-head-acts{flex-wrap:wrap;margin:0;}
+}
+/* The card's head row with nothing left in it: gone, and the route starts the card. */
+.rd-sheet-head.is-bare{display:none;}
+.rd-sheet-head.is-bare + .rd-route{border-top:0;padding-top:0;}
+/* The base check and its files, lines of the row that waits (the pill's tone dot is .hd-base-pill's). */
+.rd-route-second > .rd-route-check.is-line{display:flex;margin-top:6px;font-weight:500;}
+.rd-route-second > .rd-route-file.is-line{margin-left:14px;font-size:12px;overflow-wrap:anywhere;}
+/* A single run's branch facts are the route's: the card's two plain lines show only while it has no route, and never
+   their buttons (the head's group has them). A workspace keeps its lines, one per repository. */
+.rd-sheet-main:has(> .rd-route:not([hidden])) > :is(.hd-published,.hd-base-check)[data-scope="run"]{display:none;}
+.hd-publish[data-scope="run"],.hd-base-check[data-scope="run"] .btn{display:none;}
 .rd-fact-tx.is-merged{color:var(--violet-ink);}
 /* The route's second-line parts (run-head.mjs renderRoute): links, Watch / Commit it yourself, plain words. */
 .rd-fact-link{color:var(--blue-ink-strong);font-weight:500;text-decoration:none;}
@@ -320,6 +344,15 @@ button.rd-prs-link:disabled{opacity:.6;cursor:default;text-decoration:none;}
 .rd-pr-slot:is(.is-pending,.is-morph,.is-out){overflow:hidden;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);}
 .rd-pr-slot > [data-rd-cta]{position:relative;max-width:100%;}   /* above the colour layer */
 .rd-pr-slot > [data-rd-cta] > span:not(.ic){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* Lock tip (Shaper slice 7): why a small-runs feature's Create N PRs is off, drawn above the button so it never covers
+   the status line (a native title opens below the pointer, on top of it). The Composer bar tip's look, tokens only, no
+   motion, no box at rest. A disabled button takes no focus: the same reason is the linked status line, and the button's
+   aria-describedby names this tip. .rd-pr-slot is already positioned; a head button gets .rd-tip-host. */
+.rd-tip-host{position:relative;display:inline-flex;}
+.rd-tip{display:none;position:absolute;z-index:9;bottom:calc(100% + 8px);right:0;width:max-content;max-width:min(320px, calc(100vw - 32px));padding:5px 8px;border-radius:var(--r-sm);background:var(--ink);color:var(--on-ink);font:500 11px/1.3 var(--sans);white-space:normal;pointer-events:none;}
+.rd-pr-slot:hover > .rd-tip,.rd-tip-host:hover > .rd-tip{display:block;}
+/* A narrow head puts the buttons on their own row under the status line, left-aligned: the tip opens below them. */
+@container rd-head (max-width:420px){.rd-head-acts .rd-tip{top:calc(100% + 8px);bottom:auto;left:0;right:auto;}}
 .rd-pr-wait{display:flex;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;height:32px;padding:0 12px;
   font:500 13px var(--sans);color:var(--ink-2);cursor:default;}
 .rd-pr-wait > *{opacity:0;}

@@ -401,6 +401,13 @@ test('propose_run explains the "Chat runs: source branch" modes and says to ask 
   assert.match(def.description, /never guess/i);
 });
 
+test('propose_run says the source-branch setting is the project\'s, set in its Settings › Chat', () => {
+  const text = tools.list().find((d) => d.name === 'propose_run').inputSchema.properties.sourceBranch.description;
+  assert.match(text, /the project's "Chat runs: source branch" setting/);
+  assert.match(text, /Settings › Chat/);
+  assert.doesNotMatch(text, /the user's "Chat runs/);
+});
+
 test('list(): forty-five tools with JSON-Schema inputs', () => {
   const defs = tools.list();
   assert.deepEqual(defs.map((d) => d.name), ['list_projects', 'list_branches', 'list_workflows', 'list_runs', 'list_people', 'get_run', 'get_run_diff', 'track_run', 'propose_run', 'propose_workflow', 'read_attachment',

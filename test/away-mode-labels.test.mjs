@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { awayAnswersSummary, KIND_LABELS, METHOD_OPTIONS, CRITERIA_LABELS, FIELD_LABELS, RUN_SWITCH_OPTIONS, STATUS_ACTIONS, statusActions, GRACE_NO_HOURS, kindLabel, pillText, KIND_SHORT, kindShort, askShort, awayAnswerRows, awayAnswerCounts, checksFirst, DECIDER_WORDS, awayAskCaption } from '../src/shared/away-mode/labels.mjs';
 import { floorText } from '../src/shared/cost/breakdown.mjs';
+import { criteriaWords } from '../src/shared/shape/stored-words.mjs';
 import { NIGHT_KINDS, NIGHT_STRATEGIES, NIGHT_CRITERIA, NIGHT_FIELDS } from '../src/core/night/config.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
@@ -205,4 +206,16 @@ test('awayAnswerRows: only an answer the review gave names its model (judged per
   assert.equal('by' in awayAnswerRows({ kind: 'clarify', choice: 'Redis', questions: [qs[0]] })[0], false);
   // Rule-based answers never show one.
   assert.equal('by' in awayAnswerRows({ kind: 'gate', choice: 'continue', strategy: 'rule', model: 'claude-opus-5-5' })[0], false);
+});
+
+test('s12 askShort(d, {criteria}): ask requirements reads "Story criteria"; without it "Requirements"; "Attached requirements" either way', () => {
+  const rec = (ask) => ({ kind: 'plan', choice: 'approve', flagged: true, meta: { ask }, rationale: 'x' });
+  assert.equal(askShort(rec('requirements'), { criteria: true }), 'Story criteria');
+  assert.equal(askShort(rec('requirements'), { criteria: true }), criteriaWords(true).name, 'the zero-import literal equals the one word source');
+  assert.equal(askShort(rec('requirements')), 'Requirements');
+  assert.equal(askShort(rec('requirements'), { criteria: false }), 'Requirements');
+  assert.equal(askShort(rec('attached'), { criteria: true }), 'Attached requirements');
+  assert.equal(askShort(rec('attached')), 'Attached requirements');
+  for (const ask of ['outline', 'plan', 'concern']) assert.equal(askShort(rec(ask), { criteria: true }), askShort(rec(ask)), ask);
+  assert.equal(askShort({ kind: 'gate', choice: 'continue', meta: { ask: 'requirements' } }, { criteria: true }), 'Review loop');
 });

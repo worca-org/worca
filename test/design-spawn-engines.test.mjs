@@ -513,7 +513,7 @@ test('off the hook row, a deck stages its kit again before assembly, so a lead e
     // The lead edits the kit's runtime during its plan pass, as an engine with no write hook can.
     const lead = async (o) => {
       const r = await mockRun(o);
-      if (o.maxTurns === 80) {
+      if (o.maxTurns === 150) {
         const runtime = join(kitDir(d.id), 'deck-stage.js');
         assert.ok(existsSync(runtime), 'the drive staged the deck runtime');
         writeFileSync(runtime, 'window.LEAD_EDIT = 1;');

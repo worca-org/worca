@@ -137,6 +137,8 @@ function rowToTicket(r, { withRequest = false } = {}) {
     updatedBy: r.updated_by || null,
     summary: summarizeRequest(request),
     ...(r.preset_id ? { presetId: r.preset_id } : {}),
+    // The extra run a series' Run now added (runScheduleNow), not an occurrence of the series.
+    ...(r.schedule_id && request.internal?.extraRun === true ? { extraRun: true } : {}),
   };
   if (withRequest) t.request = request;
   return t;
@@ -939,15 +941,17 @@ function dropPendingTickets(scheduleId) {
  * Catch-up is bounded by construction: the next slot is always computed from `now`,
  * so a backlog is never replayed. A sub-daily series starts one late slot within its
  * grace; the passed slots are reported in one `missed` notification, never replayed.
+ * `after`: a slot the series already used, still ahead of `now` (an occurrence started
+ * early, a skipped one); the next slot comes after it, so it is never planned again.
  * @returns {object|null} the open ticket
  */
-export function materializeNext(scheduleId, { now = Date.now() } = {}) {
+export function materializeNext(scheduleId, { now = Date.now(), after = now } = {}) {
   const s = getSchedule(scheduleId, { withRequest: true });
   if (!s || s.status !== 'active') return null;
   const open = getDb().prepare(`SELECT * FROM scheduled_runs WHERE schedule_id = ? AND status IN (${OPEN_TICKET.map(() => '?').join(', ')}) AND forced = 0 ORDER BY run_at ASC LIMIT 1`)
     .get(scheduleId, ...OPEN_TICKET);
   if (open) return rowToTicket(open);
-  const next = nextOccurrence(s.rule, now, { firedCount: s.runsCount });
+  const next = nextOccurrence(s.rule, Math.max(now, after), { firedCount: s.runsCount });
   if (next == null) {
     getDb().prepare("UPDATE schedules SET status = 'ended', next_run_at = NULL, updated_at = ? WHERE id = ?").run(iso(now), scheduleId);
     addNotification({ kind: 'ended', severity: 'info', scheduleId, projectDir: s.projectDir, title: s.title, message: 'reached its end and will not run again.', now: new Date(now) });
@@ -1024,17 +1028,20 @@ export function skipNext(id, { now = Date.now(), by = undefined } = {}) {
   if (!row) return s;
   touchTicket(row.id, "status = 'skipped', fail_reason = 'skipped by user'", [], now, by);
   if (byOf(by)) getDb().prepare('UPDATE schedules SET updated_at = ?, updated_by = ? WHERE id = ?').run(iso(now), byOf(by), id);
-  materializeNext(id, { now: Math.max(now, Date.parse(row.run_at)) });
+  materializeNext(id, { now, after: Date.parse(row.run_at) });
   return getSchedule(id);
 }
 
-/** Start one extra occurrence now; the series itself does not shift. */
+/** Start one extra run now; the series itself does not shift. The ticket is marked `internal.extraRun`
+ *  (the ticket's `extraRun`): it is not an occurrence, so it never counts towards the series' end (#1485)
+ *  and gets a branch stamp of its own (#1486). */
 export function runScheduleNow(id, { now = Date.now(), by = undefined } = {}) {
   const s = getSchedule(id, { withRequest: true });
   if (!s || s.status === 'ended') return null;
+  const request = { ...(s.request || {}), internal: { ...(s.request?.internal || {}), extraRun: true } };
   return createTicket({
     scheduleId: id, title: s.title, projectDir: s.projectDir, workspaceId: s.workspaceId, runAtMs: now,
-    request: s.request, ifMissed: 'run', graceMin: s.graceMin, forced: true, presetId: s.presetId || null, createdBy: byOf(by) || s.createdBy, now,
+    request, ifMissed: 'run', graceMin: s.graceMin, forced: true, presetId: s.presetId || null, createdBy: byOf(by) || s.createdBy, now,
   });
 }
 
@@ -1304,8 +1311,10 @@ export async function runDueTickets({
         });
       }
       if (schedule) {
-        getDb().prepare('UPDATE schedules SET runs_count = runs_count + 1, updated_at = ? WHERE id = ?').run(iso(now), schedule.id);
-        materializeNext(schedule.id, { now });
+        // runs_count is what an end after N runs counts: occurrences only, never a Run now extra (#1485).
+        if (!t.extraRun) getDb().prepare('UPDATE schedules SET runs_count = runs_count + 1, updated_at = ? WHERE id = ?').run(iso(now), schedule.id);
+        // An occurrence started early (Run now on its ticket) has used its slot: the next run comes after it.
+        materializeNext(schedule.id, { now, after: Date.parse(t.runAt) });
       }
       out.fired.push(t.id);
       continue;
@@ -1427,6 +1436,17 @@ export function scheduleSignature() {
 export function markTicketFired(id, { pipelineId = null, now = Date.now() } = {}) {
   markFired(String(id), pipelineId, now);
   if (pipelineId) setTicketPipeline(id, pipelineId, { now });
+}
+
+/** Shaper small runs: a clash found while fired run `pipelineId` set up undoes the fire, so the same ticket waits again
+ *  (no fail reason, unforced). A compare-and-set: only while the ticket is fired as that pipeline. No tx, no notice.
+ *  → true when the row changed. */
+export function unfireTicket(id, { pipelineId, now = Date.now() } = {}) {
+  if (!id || !pipelineId) return false;
+  const r = getDb().prepare(`UPDATE scheduled_runs SET status = 'scheduled', pipeline_id = NULL, forced = 0, queued = 0,
+    retry_at = NULL, fail_reason = NULL, owner_pid = NULL, owner_host = NULL, updated_at = ?
+    WHERE id = ? AND status = 'fired' AND pipeline_id = ?`).run(new Date(now).toISOString(), String(id), String(pipelineId));
+  return r.changes === 1;
 }
 
 /** Counts for nav badges: { scheduled, recurring, missed }. */

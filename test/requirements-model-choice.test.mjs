@@ -156,3 +156,24 @@ test('defaultChoice: an engine that is not offered (not Cursor) reads the can-no
   const r = await defaultChoice({ projectKey: 'k' }, deps('opencode'));
   assert.deepEqual(r, { choice: claude, fallbackReason: "OpenCode can't run Requirements, so this starts on Claude." });
 });
+
+test('the interview takes a project\'s team Everyday role (AC-3): defaultChoice, briefDefault and featureModel pass the feature\'s scope; a workspace reads none', async () => {
+  const { interviewModel } = await import('../src/core/requirements/interview-model.mjs');
+  const { modelForJob } = await import('../src/core/model-roles.mjs');
+  const { writeStoreMeta } = await import('../src/core/artifacts.mjs');
+  writeStoreMeta('team-roles-k', 'project', { path: '/p/team-roles' });
+  const dirs = [];
+  const teamRoles = async (engine, dir) => { dirs.push(dir); return { roles: { claude: { everyday: { model: 'claude-opus-x', effort: 'high' } } }, unmapped: [] }; };
+  const owners = (id) => (/^claude-/.test(id) ? ['claude'] : null);
+  const pickModel = (job, ctx) => modelForJob(job, { ...ctx, teamRoles, owners, claudeAuth: 'signed-in' });
+  const d = deps('claude', { interviewModel: (x) => interviewModel({ ...x, interviewSlot: () => null }), pickModel });
+  const team = { engine: 'claude', model: 'claude-opus-x', effort: 'high' };
+  assert.deepEqual((await defaultChoice({ projectKey: 'team-roles-k' }, d)).choice, team);
+  assert.deepEqual((await briefDefault({ projectKey: 'team-roles-k' }, d)).choice, team);
+  const fm = await featureModel({ model: null, scopeType: 'project', scopeKey: 'team-roles-k' }, d);
+  assert.deepEqual([fm.engine, fm.model, fm.effort], ['claude', 'claude-opus-x', 'high']);
+  assert.deepEqual(dirs, ['/p/team-roles', '/p/team-roles', '/p/team-roles']);
+  const ws = await featureModel({ model: null, scopeType: 'workspace', scopeKey: 'w' }, d);
+  assert.notEqual(ws.model, 'claude-opus-x', 'a workspace reads no team roles');
+  assert.equal(dirs.length, 3);
+});

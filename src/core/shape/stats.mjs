@@ -1,6 +1,7 @@
 // src/core/shape/stats.mjs — Shaper D28: what a shaped run records about its shaping. Pure.
 import { normalizeStartCare } from '../../shared/shape/feature-record.mjs';
 import { normalizePrototype } from '../../shared/shape/prototype.mjs';
+import { normalizeStory, normalizeStoryRead } from '../../shared/shape/story.mjs';
 
 /** The nodes that run before the approval stop; every other step row is building. */
 export const SHAPING_NODES = Object.freeze(['n_clarify', 'n_plan', 'n_roles', 'n_refine']);
@@ -24,9 +25,15 @@ export function shapeRecordFrom(stored) {
     ...careEntry(s.care),
     // Shaper small runs C1 (D12): the Prototype step's state, kept only when it is a valid record.
     ...protoEntry(s.prototype),
+    // Refiner reads after Send: the story read at the planning run's start, kept only when it is a valid record.
+    ...storyEntry(s.story),
+    // While Refiner reads: how a read ended without a story (skipped, or not ready), kept only when it is a valid record.
+    ...storyReadEntry(s.storyRead),
   };
 }
 
+const storyEntry = (raw) => { const st = raw ? normalizeStory(raw) : null; return st ? { story: st } : {}; };
+const storyReadEntry = (raw) => { const r = raw ? normalizeStoryRead(raw) : null; return r ? { storyRead: r } : {}; };
 const protoEntry = (raw) => { const p = raw ? normalizePrototype(raw) : null; return p ? { prototype: p } : {}; };
 const careEntry = (raw) => { const c = raw ? normalizeStartCare(raw) : null; return c?.ok ? { care: c.care } : {}; };
 
@@ -64,5 +71,7 @@ export function buildShapeStats(record, steps) {
     ...(record.smallRuns === true ? { smallRuns: true } : {}),
     ...careEntry(record.care),
     ...protoEntry(record.prototype),
+    ...storyEntry(record.story),
+    ...storyReadEntry(record.storyRead),
   };
 }

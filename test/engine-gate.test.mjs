@@ -256,6 +256,17 @@ test('a codex run skips the sign-in only when every Codex model it can name is o
   });
 });
 
+test('a codex run\'s title runs the run\'s model below an empty Quick role: with the other helpers on endpoint slots, no sign-in', async () => {
+  await withCatalogHome(async () => {
+    await addGlobalModel({ id: 'gate-cx-t', engine: 'codex', upstream: ENDPOINT });
+    // Every helper but the title has its own endpoint slot; the title has none and no role.
+    await setUtilityModels({ codex: Object.fromEntries(['overview', 'prDescription', 'memoryDefrag'].map((j) => [j, { model: 'gate-cx-t' }])) });
+    const run = (claude = {}) => createOrchestrator({ projectDir: tmp(), claude: { mock: true, engine: 'codex', ...claude } });
+    assert.equal(await run({ model: 'gate-cx-t' })._codexNeedsSignIn(), false, 'the title takes the endpoint run model, not codex\'s default');
+    assert.equal(await run()._codexNeedsSignIn(), true, 'no run model: the title runs Worca\'s Codex default, which needs the sign-in');
+  });
+});
+
 test('a real codex run on endpoint models only checks the binary, not the sign-in', POSIX, async () => {
   await withCatalogHome(async () => {
     await addGlobalModel({ id: 'gate-cx-only', engine: 'codex', upstream: ENDPOINT });
@@ -305,14 +316,14 @@ test('the night decider runs on the run\'s engine: that engine\'s model kept, an
   assert.deepEqual(seen, [['codex', 'gpt-5.5'], ['codex', 'gpt-5.6-sol'], ['claude', 'claude-opus-5-5'], ['claude', 'claude-opus-5-5'], ['codex', 'gpt-5.6-sol']]);
 });
 
-test('the run title runs on the run\'s engine: codex gets no model, Claude keeps the run model', () => {
+test('the run title runs on the run\'s engine, with the run\'s model below an empty role on either engine', async () => {
   const t = (claude) => orch(claude)._titleGenOpts();
-  assert.equal(t({ engine: 'codex', model: 'gpt-5.6-sol' }).engine, 'codex');
-  assert.equal(t({ engine: 'codex', model: 'gpt-5.6-sol' }).runModel, null);
-  assert.equal(t({ engine: 'codex', model: 'claude-sonnet-5' }).runModel, null);
-  assert.equal(t({ engine: 'claude', model: 'claude-opus-5-5' }).engine, 'claude');
-  assert.equal(t({ engine: 'claude', model: 'claude-opus-5-5' }).runModel, 'claude-opus-5-5');
-  assert.equal(t({}).runModel, null);
+  assert.equal((await t({ engine: 'codex', model: 'gpt-5.6-sol' })).engine, 'codex');
+  assert.deepEqual([(await t({ engine: 'codex', model: 'gpt-5.6-sol' })).pick.model, (await t({ engine: 'codex', model: 'gpt-5.6-sol' })).pick.source], ['gpt-5.6-sol', 'run-model']);
+  assert.equal((await t({ engine: 'codex', model: 'claude-sonnet-5' })).pick.source, 'worca-default', 'a Claude id is not the codex run model');
+  assert.equal((await t({ engine: 'claude', model: 'claude-opus-5-5' })).engine, 'claude');
+  assert.deepEqual([(await t({ engine: 'claude', model: 'claude-opus-5-5' })).pick.model, (await t({ engine: 'claude', model: 'claude-opus-5-5' })).pick.source], ['claude-opus-5-5', 'run-model']);
+  assert.equal((await t({})).pick.source, 'worca-default');
 });
 
 test('the node ctx on codex: engine named, fan-out on (codex\'s own spawn_agent, worca\'s investigator role)', () => {
@@ -531,7 +542,7 @@ test("a single-project codex run's project deny rules reach every codex spawn an
   // Without the consent the Permissive set's run is refused: the command rule holds only in part.
   assert.deepEqual(await make({ engine: 'codex' }).engineStartRefusal(), {
     error: `engine codex: the project's .claude/settings.json denies Bash(git push:*), which this engine holds only in part: ${REACH} — pass --allow-unguarded-engine to run it with them as a partial guard`,
-    overridable: true,
+    overridable: true, engines: ['codex'],
   });
   const o = make({ engine: 'codex', allowUnguardedEngine: true });
   const seen = [];
@@ -572,7 +583,7 @@ test('engineStartRefusal answers before a run exists, and says when the consent 
   const strict = make({ engine: 'codex' }, { guardrailsId: 'normal' });
   assert.deepEqual(await strict.engineStartRefusal(), {
     error: 'engine codex: guardrail set "normal" has permission rules this engine cannot enforce (Read(.env*), Edit(.env*), Read(*.pem) (+32 more)) — run it with --guardrails permissive, or pass --allow-unguarded-engine to run it without them',
-    overridable: true,
+    overridable: true, engines: ['codex'],
   });
   assert.equal(await make({ engine: 'codex', allowUnguardedEngine: true }, { guardrailsId: 'normal' }).engineStartRefusal(), null);
   // Secure was already refused for its path rules; WebFetch now joins the rules it lists, and the consent still lifts it.
@@ -600,7 +611,7 @@ test('engineStartRefusal reports an MCP registry layer as not liftable', async (
   o._resolveMcp = layer([{ name: 'sentry_billing', setName: 'Billing' }]);
   assert.deepEqual(await o.engineStartRefusal(), {
     error: 'engine codex: this run attaches MCP servers codex cannot attach — remote, and codex attaches stdio servers only: sentry_billing',
-    overridable: false,
+    overridable: false, engines: ['codex'],
   });
   // Rules AND copies: the consent would lift only the rules, so the answer is the copies, not liftable.
   const both = createOrchestrator({ projectDir: tmp(), guardrailsId: 'normal', claude: { mock: true, engine: 'codex' } });
@@ -622,7 +633,7 @@ test('engineStartRefusal sees the Team set\'s copies before the run resolves its
   };
   assert.deepEqual(await o.engineStartRefusal(), {
     error: 'engine codex: this run attaches MCP servers codex cannot attach — remote, and codex attaches stdio servers only: github',
-    overridable: false,
+    overridable: false, engines: ['codex'],
   });
   assert.deepEqual(asked, { team }, 'the cached Team set reaches the early look');
   o.policyRun = { home: 'acme/platform', fields: {}, deviations: [] };
@@ -1273,4 +1284,13 @@ test('a project that ignores .claude/ still commits and stages: the memory exclu
   assert.equal(commit.ok, true, JSON.stringify(commit));
   assert.equal(commit.committed, true);
   assert.deepEqual(tree(wt, 'HEAD'), ['.gitignore', 'a.txt', 'seed.txt']);
+});
+
+test('the engine gate refuses a Claude step with no model (roleUnset) in the job refusal\'s words; none listed: no refusal', () => {
+  const o = orch();
+  o.resolved = { nodeCtx: { n_impl: { kind: 'agent', key: 'implementer', nodeId: 'n_impl', engine: 'claude', meta: { displayName: 'Implementation' } } } };
+  o._roleUnset = [{ nodeId: 'n_impl', node: 'Implementation', role: 'everyday' }];
+  assert.throws(() => o._engineGate(), { message: /^engine claude[^:]*: Set the Everyday tasks role in Models › Jobs: Implementation has no model, because Claude Code isn't signed in.*Let Claude Code decide/ });
+  o._roleUnset = null;
+  assert.doesNotThrow(() => o._engineGate());
 });

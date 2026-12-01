@@ -24,7 +24,7 @@ test('s10: it shoots order-closed and order-open per world and theme at 2x, and 
   assert.match(s, /THEMES = \['light', 'dark'\]/);
 });
 
-test('s10: it checks closed-first after a reload, Hide order with focus kept, 16 dots, aria-hidden and the right-aligned toggle', () => {
+test('s10: it checks closed-first after a reload, Hide order with focus kept, 16 dots, the named map and the right-aligned toggle', () => {
   const s = src();
   assert.match(s, /location\.reload\(\)|Page\.reload/, 'each pass starts from a fresh mount');
   for (const t of ['Show order', 'Hide order', 'gpage-order-toggle', 'aria-expanded', 'activeElement', 'rom-run', 'aria-hidden']) {
@@ -32,6 +32,9 @@ test('s10: it checks closed-first after a reload, Hide order with focus kept, 16
   }
   assert.match(s, /\.rom-run[^\n]*\b16\b|\b16\b[^\n]*\.rom-run/, '16 dots');
   assert.match(s, /Input\.dispatchMouseEvent/, 'real input clicks the toggle');
+  // The map fits its width (item B): named "Run order", never hidden.
+  assert.match(s, /['"]Run order['"]/, 'the open map is checked to be named "Run order"');
+  assert.doesNotMatch(s, /romHidden === 'true'/, 'the open map is no longer expected to be aria-hidden');
   assert.match(s, /gpage-order[\s\S]*getBoundingClientRect|getBoundingClientRect[\s\S]*gpage-order/, 'the rects are read');
 });
 
@@ -41,4 +44,11 @@ test('s10: it checks it is closed after #runs and back, and no drawing on the ca
   assert.match(s, /no drawing[^\n]*(?:card|Runs list)|(?:card|Runs list)[^\n]*no drawing/i, 'a check named for the card and the list');
   assert.ok(s.includes('.chat-rc'), 'the Chat card is read');
   assert.match(s, /scrollWidth/, 'the 360px pass reads the horizontal scroll');
+});
+
+test('at 360px it checks the open map has no sideways scroll in its own box', () => {
+  const s = src();
+  assert.match(s, /\b360\b/);
+  assert.match(s, /romScroll\.sw <= [\w.]*romScroll\.cw\b/, 'scrollWidth <= clientWidth of .rom');
+  assert.doesNotMatch(s, /romScroll\.sw > [\w.]*romScroll\.cw\b/, 'the map is no longer expected to scroll sideways');
 });

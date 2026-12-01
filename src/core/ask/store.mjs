@@ -206,6 +206,9 @@ function excerptAround(text, q) {
   return `${from > 0 ? '…' : ''}${flat.slice(from, to)}${to < flat.length ? '…' : ''}`;
 }
 
+/** The runs a list row names as started by its chat (the Chats column draws them under it), oldest first. */
+const STARTED_REFS_MAX = 50;
+
 /** A list row's link counts and what the chat did (the Chats column's kind icon), over `t`. A run card's launch links its
  *  run WITH the card id and a track_run without one; a later track of a run the chat started only patches the row, so
  *  its card id stays. A workflow card is a propose_workflow (`workflow`) or build_workflow (`workflow-build`) card in
@@ -213,6 +216,8 @@ function excerptAround(text, q) {
 const LIST_FACTS_SQL = `(SELECT count(*) FROM ask_run_links l WHERE l.thread_id = t.id) AS run_links,
            (SELECT count(*) FROM ask_run_links l WHERE l.thread_id = t.id AND l.card_id IS NOT NULL) AS started_runs,
            (SELECT count(*) FROM ask_run_links l WHERE l.thread_id = t.id AND l.card_id IS NULL) AS tracked_runs,
+           (SELECT json_group_array(json_array(s.run_id, s.pipeline_id)) FROM (SELECT l.run_id, l.pipeline_id FROM ask_run_links l
+              WHERE l.thread_id = t.id AND l.card_id IS NOT NULL ORDER BY l.created_at, l.run_id LIMIT ${STARTED_REFS_MAX}) s) AS started_refs,
            EXISTS (SELECT 1 FROM ask_messages m, json_each(CASE WHEN json_valid(m.blocks) THEN m.blocks END) b
                    WHERE m.thread_id = t.id AND m.blocks LIKE '%"type":"workflow%' AND json_extract(b.value, '$.kind') = 'card'
                      AND json_extract(b.value, '$.card.type') IN ('workflow', 'workflow-build')) AS workflow_card,
@@ -226,7 +231,10 @@ function toListRow(r, q) {
   const match = !q || r.title_hit ? {}
     : r.group_hit != null ? { match: { group: r.group_hit } }
     : r.hit_text != null ? { match: { snippet: excerptAround(r.hit_text, q) } } : {};
+  const refs = parse(r.started_refs, []);
   return { ...t, runLinks: r.run_links, startedRuns: r.started_runs, trackedRuns: r.tracked_runs, hasWorkflowCard: !!r.workflow_card,
+    // Each run this chat's run cards launched: { runId, pipelineId } (pipelineId null until the run's first state).
+    startedRunRefs: Array.isArray(refs) ? refs.map(([runId, pipelineId]) => ({ runId, pipelineId: pipelineId ?? null })) : [],
     worktrees: r.worktrees, ...(r.design_id ? { designId: r.design_id } : {}), ...match };
 }
 
@@ -543,8 +551,10 @@ export function setThreadTitle(id, title, { onlyIf } = {}) {
   return info.changes > 0;
 }
 
-/** Every turn — done, stopped or error — adds to the thread totals; a null cost adds 0 but counts the turn. */
-export function addThreadTotals(id, { costUsd = null, usage = null, agents = 0 } = {}) {
+/** Every turn — done, stopped or error — adds to the thread totals; a null cost adds 0 but counts the turn.
+ *  `sessionCost` {sessionId, usd}: the CLI's running total of the thread's session after the turn (#1479). It REPLACES the
+ *  stored one (a turn without one keeps it): the next turn books only what its session total adds to it (events.mjs). */
+export function addThreadTotals(id, { costUsd = null, usage = null, agents = 0, sessionCost = null } = {}) {
   return tx(() => {
     const row = prepare('SELECT totals FROM ask_threads WHERE id = ?').get(id);
     if (!row) return null;
@@ -553,6 +563,9 @@ export function addThreadTotals(id, { costUsd = null, usage = null, agents = 0 }
     for (const k of ['input', 'output', 'cacheRead', 'cacheCreation']) t[k] += Number(usage?.[k]) || 0;
     if (Number.isFinite(usage?.ctx)) t.ctx = usage.ctx;                   // context fill: the turn's last per-call figure REPLACES (never sums)
     if (Number.isInteger(usage?.ctxWindow) && usage.ctxWindow > 0) t.ctxWindow = usage.ctxWindow;   // the model's window: REPLACES; a turn without one keeps the last
+    if (typeof sessionCost?.sessionId === 'string' && sessionCost.sessionId && typeof sessionCost.usd === 'number' && Number.isFinite(sessionCost.usd)) {
+      t.sessionCost = { sessionId: sessionCost.sessionId, usd: sessionCost.usd };
+    }
     t.turns += 1;
     t.agents += Number.isInteger(agents) && agents > 0 ? agents : 0;
     prepare('UPDATE ask_threads SET totals = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(t), now(), id);
@@ -657,10 +670,11 @@ export function switchThreadEngine(threadId, { engine, model, effort, text, bloc
     if (!row) throw new Error(`switchThreadEngine: unknown thread ${threadId}`);
     // The context meter starts over: the fresh session has no fill yet, and the old model's window is not the new
     // one (addThreadTotals keeps the last window when a turn reports none, and only Claude reports one). Cost, tokens
-    // and turns stay: the chat's total spans every engine.
+    // and turns stay: the chat's total spans every engine. The old session's running total goes with the session.
     const totals = { ...emptyTotals(), ...(parse(row.totals, {}) || {}) };
     delete totals.ctx;
     delete totals.ctxWindow;
+    delete totals.sessionCost;
     prepare('UPDATE ask_threads SET engine = ?, model = ?, effort = ?, session_id = NULL, totals = ?, updated_at = ? WHERE id = ?')
       .run(engine, model, effort, JSON.stringify(totals), t, threadId);
     const id = insertMessage(threadId, { role: 'system', text, blocks }, t);
@@ -683,8 +697,9 @@ function supersedeCheck(threadId, userMessageId, nowMs) {
   if (Array.isArray(m.blocks) && m.blocks.some((b) => b && b.kind === 'notice' && b.synthetic === true)) return refuse('it is an event, not a message');
   if (m.supersededBy) return refuse('it was already replaced');
   // Hiding the fragment must not hide what it carried: the merged message holds the words only. A voice fragment has at
-  // most its page's where block; an attachment, a chat-context block or a leading quote (Pinpoint) keeps the row.
-  if ((Array.isArray(m.blocks) && m.blocks.some((b) => !b || b.kind !== 'where')) || /^>( |$)/.test(m.text || '')) return refuse('it carried a file or a quote');
+  // most its page's where block and the Refiner switch's story-switch stamp (the merged row gets its own from its draft);
+  // an attachment, a chat-context block or a leading quote (Pinpoint) keeps the row.
+  if ((Array.isArray(m.blocks) && m.blocks.some((b) => !b || (b.kind !== 'where' && b.kind !== 'story-switch'))) || /^>( |$)/.test(m.text || '')) return refuse('it carried a file or a quote');
   const at = Date.parse(m.createdAt);
   if (!Number.isFinite(at) || nowMs - at > SUPERSEDE_MAX_AGE_MS) return refuse('it is too old');
   const later = prepare('SELECT * FROM ask_messages WHERE thread_id = ? AND seq > ? AND superseded_by IS NULL ORDER BY seq')

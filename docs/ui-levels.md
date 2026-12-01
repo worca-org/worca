@@ -136,6 +136,7 @@ be skipped by forgetting it.
 |---|---|
 | Getting started, Runs, Projects | S |
 | New run: the Runs page head (#runs-new; the top bar no longer has it) | S — the way to the New run page at every level and width; the guide's New run hop rings it after the Runs row |
+| How it works: the **?** that ends each page's own top row (the intro line, the tabs or the list header; on Chat and Design the Chats list's head, or the chat's head while the list is folded; the top bar no longer has it) | all — never gated: every page with an explainer shows it at every level. The Workflows editor's, after the zoom menu, is S |
 | Build: the group label, Workflows (the full-screen editor; agents and scripts live in its Library) | S |
 | Build: Requirements (behind the requirements flag) | S |
 | Runs counts: the amber Needs-you number (no symbol), else the live count as a grey number | S — each hidden at zero |
@@ -188,7 +189,8 @@ The **Auto** workflow option is available for both targets — a project and a w
 | "Scheduled" group (runs due within 24 h) | S — it only exists when something is scheduled |
 | Needs-input pill and banner; clarify questions; Auto proposal ("Review the workflow": preview that opens a pan/zoom popup, Accept) — all answered on the run page | S |
 | Recovery prompt, cycle gate, cost-pause banner | all |
-| Run page card head: the status line, the head buttons (Try it and its next step: Checking out… / Setting up…, Start <service>, Open :port and Stop, a failed setup's error, Create PR, Push, View PR │ ▾, Fix conflicts, Ask for changes, Discard / Apply to branch, How to merge, Discard / Apply to folder, Report) and the route (Where the work is) | S |
+| Run page card head: the status line, the head buttons (Try it and its next step: Checking out… / Setting up…, Start <service>, Open :port and Stop, a failed setup's error, Create PR, Push, View PR │ ▾, Fix conflicts, Ask for changes, Discard / Apply to branch, How to merge, Discard / Apply to folder, Report), at the end of the route's current row, and the route (Where the work is) with the branch's facts: where it is published and its base check | S |
+| Run page, the branch's own buttons in that group: Publish / Push changes, Update, Re-check, Fix conflicts │ ▾ with Fix in terminal | A |
 | View PR ▾ › Watch | A |
 | Summary card › a live checkout: the Results row with Discard / Unlink | S |
 | Summary card › the Actions row value (`Local copy open · since 18:12`, `Try it on this machine`) and the Actions tab's Download patch | A |
@@ -197,12 +199,12 @@ The **Auto** workflow option is available for both targets — a project and a w
 | Plan approval: Open in New run | A |
 | Split approval (Plan in runs): one step card — head (title + Runs chip), the runs, the outline check, Ask for changes / Approve N runs / ⋯ (Fix all, Don't split, Stop) | all (rule 1) |
 | Split extras: per-run ⋯ (Merge with next, Remove), Undo edits, "Ask me before each run" | S |
-| Split with small runs: one fold row per run (Owns, Starts from, Checked by), the challenge fold, the open-objections question, the Care row, "Ask the role to confirm" on a refused split; no "Ask me before each run" | all (rule 1) |
+| Split with small runs: one fold row per run (Owns, Starts from, Checked by), the challenge fold, the open-objections question, the Effort row, "Ask the role to confirm" on a refused split; no "Ask me before each run" | all (rule 1) |
 | Small runs, the one card (flag `shaperSmallRuns`): the state line, the steps as one line each, the runs as one-line rows (mark, title, short state word), one primary button, ⋯ (Stop) | all (rule 1) |
 | Small runs, open stops on the one card: one line per open stop or failed run with what it holds up, its step card or Resume; the "N need you" count | all (rule 1) |
 | Small runs, run order: the link bars on pointing at a run row (Chat card, feature page); the run page facts Waits for and Needed by; Show order and its drawing on the feature page's Runs tab | S |
-| Small runs, Start step: the size, the Care dial (Lean, Balanced, Thorough) with Worca's pick and its reason, the estimate per position, "What it does" and "Gives up" for the picked position, Start requirements | all (rule 1) |
-| Small runs, Requirements step: the decisions as one question each, one expand / collapse row per role (mark, what the role did, its question), Ask for changes, Agree requirements | all (rule 1) |
+| Small runs, Start step: the size, the Effort dial (Lean, Balanced, Thorough) with Worca's pick and its reason, the estimate per position, "What it does" and "Gives up" for the picked position, Start shaping | all (rule 1) |
+| Small runs, Story criteria step: the decisions as one question each, one expand / collapse row per role (mark, what the role did, its question), Ask for changes, Agree criteria | all (rule 1) |
 | Run page Overview: Perspective checklists (Shaper): the latest review cycle as one summary line, unmet items open with their evidence, met items behind "Show N met items", earlier cycles behind "Earlier cycles" | S |
 | Run page: usage-limit notice (reset time, Resume at HH:MM, Cancel) | S |
 | Runs list / glance: "resets HH:MM" / "resumes HH:MM" | S |
@@ -211,7 +213,7 @@ The **Auto** workflow option is available for both targets — a project and a w
 | Runs list: Delete (the action bar and the row ⋯ menu); Add to group… and Remove from group (the row ⋯ menu); their keys ⌫, G and ⇧G | A |
 | Run page: "Add to group…" on the Group row of a run in no group, the same as in the list's row menu | A |
 | Resume menu: Resume at HH:MM (when the limit resets) | A |
-| Run page (one level): the header, with no box (the run's name, Run after, Pause/Resume, Stop and ⋯ ending the title row, and under it the state line, state · step, on every tab), a waiting question above the tabs on every tab, then the tabs: Overview, Task, Diff/Changes, Artifacts (at Simple only on a run without a project), Q&A and Logs, the others under "More" (at Simple, Workflow stays in the row; a row too narrow for its tabs folds the last ones under "More"); the run card is the Overview tab's body: the status line (only the reason, timing or verdict the state line leaves out), the Cost tags row, the result actions; on a wide pane its right column holds time · cost (with its Away mode share) · changes, the verdict and, while the run goes, its fogged workflow framed on the running step(s) (a click opens the Workflow tab); parallel steps (Now) | S |
+| Run page (one level): the header, with no box (the run's name, Run after, Pause/Resume, Stop and ⋯ ending the title row, and under it the state line, state · step, on every tab), a waiting question above the tabs on every tab, then the tabs, on one line in table order: Overview, Task, Diff/Changes, Artifacts (at Simple only on a run without a project), Actions, Workflow, Q&A, Logs, Sessions, Agents, each at its own level, with "More" only when the line is too narrow; the run card is the Overview tab's body: the status line (only the reason, timing or verdict the state line leaves out), the Cost tags row, the result actions; on a wide pane its right column holds time · cost (with its Away mode share) · changes, the verdict and, while the run goes, its fogged workflow framed on the running step(s) (a click opens the Workflow tab); parallel steps (Now) | S |
 | Task tab (second): the prompt in full as markdown and the Run setup card, which shows each choice at the level the New run form shows it: workflow, Away mode, mock run (S); engine (kept visible when it is not Claude), guardrails, human in the loop, source branch, MCP servers off, code graph, each agent's model and effort (A); each agent's sub-agents and questions, each loop's round budget (E) | S |
 | Run progress: the bar under the status line (Plan · Build · Review · Ready, blue / amber / green), its text ("Build · task 2 of 4") in place of "Step: …", the chain's overall bar ("Run 2 of 3"), the Runs list's group bar and group row with its ⌄ | S |
 | Run page: the execution environment in the status line (the sandbox's label, "waiting for a Docker slot", "building the sandbox image, first use…" while the Local sandbox builds its image) and a waiting question's "Answer by HH:MM" line on a sandbox run | all (rule 1) |
@@ -232,7 +234,7 @@ The **Auto** workflow option is available for both targets — a project and a w
 | Running-action pill in the header, sidebar Running actions rows (one tile on the rail) | all — shown only while a service runs |
 | Log filters (source, level, node, cycle) | E |
 | Graph node totals, fan and execution strips, Away mode chips and bands, loop badges | E |
-| Agents tab, worktree row, Auto proposal tunables table | E |
+| Agents tab (a run started with the Shaper's small runs flag: S), worktree row, Auto proposal tunables table | E |
 
 ### History
 
@@ -327,9 +329,10 @@ inside the view.
 
 | Element | Level |
 |---|---|
-| Projects list, add, project page Overview, remove, Use git (Folder projects) and Link remote (Git projects without origin) | S |
+| Projects list, add (with **Chat runs: source branch** for a project that uses git), project page Overview, remove, Use git (Folder projects) and Link remote (Git projects without origin) | S |
 | Agent readiness chip (Projects row, project page header) and its report, incl. Not used here / Undo and Recheck | S — status of the project a run starts in; its Settings links open the project Settings tab by deep link |
-| Project Settings tab: Agent readiness card (Detect / Used / Not used per tool, skipped checks) | A — the tab's level |
+| Project page Settings › Chat › Chat runs: source branch (at Simple it is the only row of the tab: every other card and row there is Advanced or higher) | S |
+| Project Settings tab: Agent readiness card (Detect / Used / Not used per tool, skipped checks) | A |
 | Project Memory tab (view and edit files) | A |
 | Memory: the "Held for review" badge on a file a sandbox run wrote, and its Approve button (Save on any other file) | A — with the Memory tab |
 | Project Memory tab › Team view (Local · Team · Both choice, note states, share existing notes, Compare, Undo seeding); project Settings › Team memory | A |
@@ -452,6 +455,7 @@ missing (`data-needs-git`), at every level.
 | Tool panel beside the chat and run pages: the icon strip, Overview, Terminal, Browser, Files and Design tabs, Pick element | S — never level-gated; the chat's tab tools ride the `toolPanel` flag |
 | Chat tab: Links in answers (Open chat links in the panel) | S — behind the `toolPanel` flag |
 | Pinpoint (#669): select text in a chat answer, a Markdown artifact or the Diff tab for Copy · Explain · Alternatives · Disagree · Note / Comment · Quote / Send to chat; the composer's quote chip; an artifact's pending-changes tray (sent back to the run as one direction while it still takes directions); the diff's open-comments tray (Propose fix run) | all — follows the surface it is on |
+| Ask: the Chat page's moment track beside the conversation (one tick per message you sent, its card, the `[` and `]` keys) | S — never level-gated: it only moves through the chat |
 | Ask: the run card's Pause / Resume / Stop, its answer receipt, its result (verdict, changes, top changed files) and the composer's "→ run" direction chip | S — the run card's controls, as on the Running card |
 | Ask: the run card's question (clarify, form, cycle gate, recovery, Auto proposal) | all (rule 1) — its own controls keep the run page's levels (Auto proposal Revise A, tunables E) |
 | Ask: Chat home default pin "Shaper" (can be unpinned, see [Chat home](chat-home.md)) | S |
@@ -480,7 +484,7 @@ missing (`data-needs-git`), at every level.
 | Ask: files card (show_files) — image tiles, file rows, viewer | S — an answer is never hidden (rule 4) |
 | Ask: the context ring and its popover's window fill and topics | S |
 | Ask: the chat scope pill and its menu (No project, projects, workspaces, Add project…) | S |
-| Ask: model picker, cost meter, tool rows, branches, guardrails, "Open in New run" | A |
+| Ask: model picker (with its harness marks, a not-installed engine's *not installed* tag and Set up row, and *Set up a harness* when no engine is installed), cost meter, tool rows, branches, guardrails, "Open in New run" | A |
 | Ask: the project switch card ("Your turn: pick a project") and the "Switched to …" divider | all (rule 4) |
 | Ask: the chevron on a reply's activity line (`Done · 7.4s · …`) | A when it opens tool rows, E when it opens only sub-agents; the line itself shows at every level |
 | Ask: per-agent lane, the context popover's Agents and Worktrees sections, sub-agent logs | E — a run card carrying Chat's per-agent picks shows its lane at every mode (the picks apply at Start) |

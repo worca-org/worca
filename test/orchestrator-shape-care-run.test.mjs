@@ -126,6 +126,57 @@ test('Balanced: n_plan → n_roles → n_refine → n_tests → n_impl → n_rev
   assert.ok(audit.includes('Care Balanced: tests first, by a separate Test writer, fix cycles 2, plan reviewers Product, Architect, Security.'), audit.join('\n'));
 });
 
+// ── Effort in place of Care (R-po-3): the run log and audit lines read the live flag ──
+test('flag on: a slice run\'s log and audit read "Effort Balanced: …", never "Care …"', async () => {
+  const fx = await feature({ position: 'balanced', tag: 'effort-bal' });
+  const logs = [];
+  const h = await withFlag(true, async () => {
+    const x = sliceRun(fx);
+    x.orch.on('log', (e) => logs.push(e.text));
+    assert.equal((await x.done).status, 'done');
+    return x;
+  });
+  const line = 'Effort Balanced: tests first, by a separate Test writer, fix cycles 2, plan reviewers Product, Architect, Security.';
+  const audit = auditOf(h.orch.getState().id);
+  assert.ok(audit.includes(line), audit.join('\n'));
+  assert.ok(logs.includes(line.slice(0, -1)), logs.join('\n'));
+  assert.deepEqual([...audit, ...logs].filter((t) => /^Care\b/.test(t)), []);
+});
+
+test('flag on: the fill, plan-review, warning, refusal and model-fallback lines say Effort', async () => {
+  const fx = await feature({ position: 'lean', tag: 'effort-lines' });
+  await withFlag(true, async () => {
+    const h = sliceRun(fx);
+    assert.equal((await h.done).status, 'done');
+    const orch = h.orch;
+    const logs = [];
+    orch.on('log', (e) => logs.push(e.text));
+
+    orch._logCareFill('lean', { fillNotes: { filled: ['n_plan'] }, nodes: { n_plan: { key: 'planner', model: 'm1' } } });
+    assert.equal(logs.at(-1), 'Effort Lean: planner runs on m1');
+
+    // A planned reviewer the node does not declare: one audit line.
+    orch.state.stepper.careRun = { ...orch.state.stepper.careRun, planReviewers: ['product', 'compliance'] };
+    orch._careRolesMissingNoted = false;
+    orch._careRoles({ target: 'plan', roles: [{ key: 'product', label: 'Product' }] }, [{ key: 'product', label: 'Product' }]);
+    const missing = () => auditOf(orch.getState().id).filter((t) => /the plan review has no .* role/.test(t));
+    for (let i = 0; i < 100 && !missing().length; i += 1) await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(missing(), ['Effort Lean: the plan review has no Compliance role; reviewing without it.']);
+
+    delete orch.state.stepper.careGraph;
+    orch._careRunGraph = () => { throw new Error('refused'); };
+    await orch._careOriginGraph('lean');
+    assert.ok(logs.some((t) => t.startsWith("Effort: cannot shape the run's graph, it keeps its start graph: ")), logs.join('\n'));
+
+    await orch._noteFactoryFallbacks([{ setting: 'care', wanted: { model: 'zz-model' }, used: {} }]);
+    assert.ok(orch.state.warnings.includes("Effort: zz-model needs Claude Code sign-in; using Claude's default model"), orch.state.warnings.join('\n'));
+
+    // An answer that does not pass the validator.
+    orch._enqueueAsk = async () => ({});
+    await assert.rejects(() => orch._careAsk(), { code: 'INVALID_ANSWER', message: 'invalid Effort answer' });
+  });
+});
+
 test('plan reviewers that ran: Lean Product plus one, Balanced the run\'s roles, Thorough plus devil; two runs with different ids differ', async () => {
   const ran = {};
   for (const position of ['lean', 'balanced', 'thorough']) {

@@ -77,7 +77,7 @@ const STRAY_AUDIT = (sel) => `(${auditStray})(document.querySelector(${JSON.stri
 const strayReport = [];   // { state, theme, sig, rule, text }
 // Beside STRAY_ROOTS: the same action selector as test/ui-catalogue-rulebook.test.mjs (keep both in step).
 const FOOT = ['.confirm-actions', '.stop-actions', '.add-project-actions', '.mode-foot', '.report-head-actions', '.publish-actions',
-  '.shipit-actions', '.mv-editor-btns', '.viewer-actions', '[data-card-actions]'].map((s) => `${s} .btn`).concat('#plugin-modal-close', '#claude-setup-close').join(', ');
+  '.shipit-actions', '.mv-editor-btns', '.viewer-actions', '[data-card-actions]'].map((s) => `${s} .btn`).concat('#plugin-modal-close', '#engine-setup-close').join(', ');
 const DEBT = JSON.parse(readFileSync(new URL('../test/fixtures/design-debt.json', import.meta.url), 'utf8'));
 const SIZE_AUDIT = `(${auditSizes})(document.body, ${JSON.stringify({ ...SIZE_SPEC, debt: DEBT.fieldSizeOverrides })}, null)`;
 const SIZE_STATES = new Set(['settings-general', 'settings-runs', 'settings-tags', 'settings-ask', 'settings-guardrails', 'settings-memory', 'settings-presets',
@@ -923,6 +923,7 @@ const CONTROL_CHECKS = {
     });
     await menuCheck('the kitchen-sink menu', '[data-kit="controls"] .menu')();
     await menuCheck('the kitchen-sink split menu (two-line items)', '[data-kit="controls"] .btn-split-menu')();
+    await menuCheck('the kitchen-sink model picker columns', '[data-kit="controls"] .mdl-cols-pop')();
     const why = await ev(`(() => { const w = document.querySelector('[data-kit="controls"] .switch-why:not([hidden])'); return w && { fs: getComputedStyle(w).fontSize, shown: !!w.offsetParent, text: w.textContent }; })()`);
     designChecks.push({ what: 'switch reason: the locked kitchen-sink switch shows its reason as 12px text', ok: !!why && why.shown && why.fs === '12px' && why.text.length > 0, got: why });
     const chips = await ev(`[...document.querySelectorAll('[data-kit="controls"] :is(.tag-chip,.ps-pill,.ask-cmd-pill,.tp-tab-badge)')].map((e) => { const cs = getComputedStyle(e);

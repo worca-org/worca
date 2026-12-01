@@ -2,7 +2,7 @@
 // View PR ▾ items) and its read-only route of where the work is (s2), for both run pages. Pure: headModel / routeModel
 // read the facts app.js builds (headFactsOf); renderHeadButtons / renderRoute draw over the host's ownerDocument, never
 // fetch.
-import { icon } from './icons.mjs';
+import { icon, runIcon, RUN_ICON } from './icons.mjs';
 import { copyButton } from './copy-button.mjs';
 import { CREATE_PR_LABEL, createPrLabel, VIEW_PRS_LABEL, viewPrLabel } from './ship-words.mjs';
 import { isSafeHref } from './actions-view.mjs';
@@ -146,6 +146,43 @@ export function tryStep(f) {
  * @param {object} f headFactsOf(…) in app.js
  */
 export function headModel(f) {
+  return withBranchActs(runHead(f), f);
+}
+
+/** Issue 1692: the branch's own buttons join the head's group. `f.published` ({ state, remote } of the run's branch, or
+ *  null) gives Publish / Push changes; `f.baseLine` (the stored base check, app.js baseLineOf) gives Update, Re-check
+ *  and Fix conflicts. Fix conflicts is one split with and without a pull request: its menu holds Fix in terminal.
+ *  Advanced and up, as the buttons were under the title. Never on a live run, a workspace, a folder copy or kept work. */
+const FIX_IN_TERMINAL = Object.freeze({ id: 'base-terminal', label: 'Fix in terminal', icon: 'terminal' });
+const FIX_TITLE = 'Merge the base branch into this branch in a fix run';
+function withBranchActs(head, f) {
+  const pub = f.published || null;
+  const base = f.baseLine || null;
+  if ((!pub && !base) || !f.gitChrome || f.workspace || f.kept || isLive(f.m || {}) || head.key === 'folder' || head.key === 'kept') return head;
+  const adv = { minLevel: 'advanced' };
+  const before = [...head.before];
+  let after = [...head.after];
+  if (pub && pub.state === 'unpublished') before.push(btn('publish', 'Publish', { ...adv, title: 'Push this branch to a remote, without a pull request' }));
+  if (pub && pub.state === 'moved') before.push(btn('publish', 'Push changes', { ...adv, title: 'Push the new commits of this branch' }));
+  if (base && base.canUpdate) before.push(btn('base-update', 'Update', { ...adv, title: 'Merge the base branch into this branch' }));
+  if (base && base.recheck) before.push(btn('base-recheck', 'Re-check', { ...adv, title: 'Check this branch against its base again' }));
+  if (base && base.canResolve) {
+    const fix = after.findIndex((b) => b.id === 'fix-conflicts');
+    if (fix >= 0) after = after.map((b, i) => (i === fix ? { ...b, menu: [FIX_IN_TERMINAL] } : b));
+    // An open pull request's fix run is Watch PR's (showsFixConflicts): when it is not offered, the terminal still is.
+    else if (base.prOpen) after.push(btn('base-terminal', FIX_IN_TERMINAL.label, { ...adv, icon: FIX_IN_TERMINAL.icon }));
+    else if (!ADV.has(f.level)) return { ...head, before, after };   // Simple shows no Fix conflicts: its head stays whole
+    else {
+      // No pull request yet: Fix conflicts is the one way on, so Try it and Create PR step aside until it is done.
+      const keep = before.filter((b) => b.group !== 'try');
+      return { ...head, before: keep, cta: head.cta && head.cta.state === 'create' ? null : head.cta,
+        after: [...after, btn('base-pipeline', 'Fix conflicts', { ...adv, icon: RUN_ICON, primary: true, title: FIX_TITLE, menu: [FIX_IN_TERMINAL] })] };
+    }
+  }
+  return { ...head, before, after };
+}
+
+function runHead(f) {
   const m = f.m || {};
   // Only a truly live run (or one asking a question) comes before the kept work: kept work and a pending folder copy
   // are recovery the glance has no other home for (the banners are gone), and teardown leaves them on a run whose
@@ -189,7 +226,7 @@ export function headModel(f) {
     }
     if (m.pr && m.pr.id === 'conflicts') {
       return { ...NONE, key: 'conflicts', status: { ...AMBER, line: `Needs you · conflicts with ${prBase}` }, cta,
-        after: showsFixConflicts(m, w) ? [btn('fix-conflicts', 'Fix conflicts', { primary: true, title: 'Merge the base branch into this pull request in a fix run, then push' })] : [] };
+        after: showsFixConflicts(m, w) ? [btn('fix-conflicts', 'Fix conflicts', { icon: RUN_ICON, primary: true, title: 'Merge the base branch into this pull request in a fix run, then push' })] : [] };
     }
     const words = verdictWords(f.prStatus && f.prStatus.status);
     return { ...NONE, key: 'in-review', status: m.state === 'in-review' ? { line: words ? `In review · ${words}` : 'In review' } : null, cta };
@@ -199,11 +236,12 @@ export function headModel(f) {
       before: [btn('how-to-merge', 'How to merge')], cta: f.canCreatePr ? { state: 'create' } : null };
   }
   // The tracker's Push labels ("In {source} here", "On the remote") say where the work is.
-  if (f.push) return { ...NONE, key: 'push', status: { line: 'Ready to ship' }, before: tryIt, cta: { state: 'push', label: pushLabel(f.pushState), title: pushTip(f.source, f.pushState),
+  if (f.push) return { ...NONE, key: 'push', status: m.prUnknown ? null : { line: 'Ready to ship' }, before: tryIt, cta: { state: 'push', label: pushLabel(f.pushState), title: pushTip(f.source, f.pushState),
     disabled: f.pushState?.state === 'pushed' || f.pushState?.state === 'diverged' } };
   if (m.state !== 'ready') return { ...NONE, key: m.state };             // merged into its base without a PR (inBase)
-  // A mock run's change is a placeholder: it never reads as work that is ready.
-  const readyStatus = f.mock ? { word: 'Mock run', line: 'Mock run · no model was called' } : { line: `Ready to ship · not in ${base} yet` };
+  // A mock run's change is a placeholder: it never reads as work that is ready. With the PR status unknown the model's
+  // own line stands: nothing here knows that the work is not in its base.
+  const readyStatus = f.mock ? { word: 'Mock run', line: 'Mock run · no model was called' } : f.m.prUnknown ? null : { line: `Ready to ship · not in ${base} yet` };
   // No remote: a PR has nowhere to go, so the head offers the way to get one and the way to land it without.
   if (f.noRemote && !pr) {
     return { ...NONE, key: 'no-remote', status: readyStatus,
@@ -234,12 +272,14 @@ export function groupHead({ state, prs, unmarked = 0, ship = null }) {
   const ready = state === 'ready';
   const label = ship ? createPrLabel(ship.n) : CREATE_PR_LABEL;
   const lock = ship ? (ship.blocked ? ship.reason || '' : '') : unmarked > 0 ? `Mark every requirement before you create the PR · ${unmarked} left` : '';
-  if (!prs.length) return { ...NONE, key: 'group', cta: ready ? { state: 'create', ...(ship ? { label } : {}), ...(lock ? { disabled: true, quiet: true, title: lock } : {}) } : null };
+  // Shaper slice 7 (D8): a small-runs lock travels as `tip` (a styled tip, drawn above the button), never a native title.
+  const how = ship ? 'tip' : 'title';
+  if (!prs.length) return { ...NONE, key: 'group', cta: ready ? { state: 'create', ...(ship ? { label } : {}), ...(lock ? { disabled: true, quiet: true, [how]: lock } : {}) } : null };
   const cta = prs.length === 1
     ? { state: prs[0].merged ? 'merged' : 'view', href: prs[0].url, menu: true }
     : { state: 'view', label: VIEW_PRS_LABEL, menu: true, ws: true };
   return { ...NONE, key: 'group', cta,
-    after: ready ? [btn('ship', label, lock ? { disabled: true, title: lock, icon: 'pr-create' } : { primary: true, icon: 'pr-create' })] : [] };
+    after: ready ? [btn('ship', label, lock ? { disabled: true, [how]: lock, icon: 'pr-create' } : { primary: true, icon: 'pr-create' })] : [] };
 }
 
 /** The route's Watch words (D16): status only; the ▾ menu edits Watch. */
@@ -328,6 +368,25 @@ export function routeGroupOf(home, { sourceBranch = '', histOf = () => null } = 
     buildsOn, root, shipMode, prevPrMerged: !!(ph && ph.pr && upper(ph.pr) === 'MERGED') };
 }
 
+/** Issue 1692: where the branch is published, in the branch row's line ('' when not known). */
+function publishedWords(f) {
+  const p = f.published;
+  if (!p) return [];
+  return txt(p.state === 'unpublished' ? 'not published' : `published to ${p.remote || 'origin'}`);
+}
+/** Issue 1692: the stored base check as lines of the row that waits: the check, the last action's answer, the files. */
+function baseLines(f) {
+  const b = f.baseLine;
+  if (!b) return [];
+  // An up-to-date branch has no check line, only the last action's answer (and a waiting resolution its Re-check).
+  return [...(b.label ? [{ kind: 'check', text: b.label, tone: b.tone, line: true, ...(b.when ? { title: b.when } : {}) }] : []),
+    ...(b.msg ? [{ kind: 'text', text: b.msg.text, line: true, ...(b.msg.err ? { tone: 'bad' } : {}) }] : []),
+    ...(b.files || []).map((x) => ({ kind: 'file', text: x, line: true })),
+    ...(b.more ? [{ kind: 'file', text: `…and ${b.more} more`, line: true }] : [])];
+}
+/** The base check sits on the pull request row while one is open, else on the branch row. */
+const baseOnPr = (f) => !!(f.baseLine && f.baseLine.prOpen);
+
 /** The run's own branch row: where the agents work, then what is left on it. */
 function branchRow(f) {
   const m = f.m || {};
@@ -348,7 +407,10 @@ function branchRow(f) {
       sep(txt('Changes not committed', 'bad'), patch, [{ kind: 'commit', text: 'Commit it yourself' }]), copy);
   }
   if (m.state === 'failed') return row('branch', 'failed', place, own.length ? own : txt('The run stopped here'), copy);
-  return row('branch', 'done', place, builds.length ? own : sep(own, txt('changes done')), copy);
+  const base = baseOnPr(f) ? [] : baseLines(f);
+  const conflicts = base.length > 0 && !!f.baseLine.canResolve;
+  return row('branch', conflicts ? 'problem' : 'done', place,
+    [...sep(builds.length ? own : sep(own, txt('changes done')), publishedWords(f)), ...base], copy);
 }
 
 /** The PR row's second line (today's prSecond): the checks line in its colour (GitHub's verdict stays in the status
@@ -383,7 +445,7 @@ function prRoute(f) {
     const one = !!g && g.shipMode === 'one';
     const note = one ? txt(`carries all ${g.total} runs`) : stackedOn ? txt(`stacked on ${g.prev.label}'s pull request`) : [];
     const st = f.prStatus || {};
-    const second = s === 'OPEN' ? prSecond(f, st, note)
+    const second = s === 'OPEN' ? [...prSecond(f, st, note), ...(baseOnPr(f) ? baseLines(f) : [])]
       : sep(txt(s === 'MERGED' ? 'Merged' : 'Closed without merging'), note,
         st.resolveError ? [{ kind: 'text', text: st.resolveError, tone: 'bad', line: true }] : []);
     rows.push(row('pr', s === 'MERGED' ? 'done' : s === 'CLOSED' ? 'closed' : m.prNeeds || watchStopped(m) ? 'problem' : 'review',
@@ -392,7 +454,7 @@ function prRoute(f) {
     const line = ended || merged ? 'Not opened'
       : g ? `Opens from the ${g.kind}'s Ship card once all ${g.total} runs are done`
         : live ? 'Opens when the changes are done'
-          : f.prInput === 'PENDING' ? 'Opening' : f.noRemote ? 'Needs a git remote' : f.canCreatePr ? `Not opened yet · ${CREATE_PR_LABEL} from the button above` : 'Not opened';
+          : f.prInput === 'PENDING' ? 'Opening' : f.prInput === 'UNKNOWN' ? 'PR status unknown' : f.noRemote ? 'Needs a git remote' : f.canCreatePr ? (f.baseLine && f.baseLine.canResolve ? 'Opens once the conflicts are resolved' : 'Not opened yet') : 'Not opened';
     rows.push(row('pr', 'future', txt('Pull request'), txt(line)));
   }
   const tLine = merged ? 'Merged here'
@@ -516,9 +578,9 @@ export function renderRoute(host, model, h = {}) {
   host.hidden = !model;
   const open = !!model && !!model.fold && routeOpenWanted(h.storage);
   const sig = model ? JSON.stringify([model, open]) : '';
-  if (host.dataset.sig === sig) return;
+  if (host.dataset.sig === sig) { placeHeadActs(host, h); return; }
   host.dataset.sig = sig;
-  if (!model) { host.replaceChildren(); return; }
+  if (!model) { placeHeadActs(host, h); host.replaceChildren(); return; }
   const doc = host.ownerDocument;
   const had = doc.activeElement && host.contains(doc.activeElement) ? doc.activeElement.dataset.route || '' : '';
   const head = doc.createElement('div');
@@ -542,8 +604,28 @@ export function renderRoute(host, model, h = {}) {
     t.addEventListener('click', () => { setRouteOpen(!open, h.storage); renderRoute(host, model, h); });
     head.append(t);
   }
+  const acts = h.acts || null;
+  const actsFocus = acts && doc.activeElement && acts.contains(doc.activeElement) ? doc.activeElement : null;
   host.replaceChildren(head, model.fold && !open ? foldLine(doc, model.fold, h) : routeList(doc, model, h, label.id));
+  placeHeadActs(host, h);
+  if (actsFocus && actsFocus.isConnected) actsFocus.focus();   // the rebuild moved the group with its focused button
   if (had) { const back = host.querySelector(`[data-route="${had}"]`); if (back) back.focus(); }
+}
+
+/**
+ * Issue 1692: the head's button group (`h.acts`, .rd-head-acts) ends the route's current row, or its folded line, so
+ * every button of the branch sits in the box. With no route, no current row or no button it goes back to the card's
+ * head (`h.actsHome`). The same node moves: the PR control inside keeps its state.
+ */
+export function placeHeadActs(host, h = {}) {
+  const acts = h.acts;
+  if (!acts) return;
+  const at = host.hidden || acts.hidden ? null
+    : host.querySelector('.rd-route-row[aria-current="step"]') || host.querySelector('.rd-route-fold');
+  for (const n of host.querySelectorAll('.has-acts')) if (n !== at) n.classList.remove('has-acts');
+  const to = at || h.actsHome || null;
+  if (at) at.classList.add('has-acts');
+  if (to && acts.parentNode !== to) to.append(acts);
 }
 
 function routeDot(doc, kind, state, pulse = false) {
@@ -601,7 +683,12 @@ function routeCopyButton(doc, name, h) {
 function routePart(doc, p, h, at = 0) {
   if (p.kind === 'sep') return doc.createTextNode(p.text);
   let el;
-  if (p.kind === 'mono') {
+  if (p.kind === 'check' || p.kind === 'file') {
+    // Issue 1692: the base check (the header's old pill, its tone dot) and its files, each on its own line.
+    el = doc.createElement('span');
+    el.className = p.kind === 'check' ? `rd-route-check hd-base-pill tone-${p.tone || 'grey'}` : 'rd-route-file mono';
+    if (p.title) el.title = p.title;
+  } else if (p.kind === 'mono') {
     el = doc.createElement('span');
     el.className = 'rd-route-name';
     el.title = p.text;
@@ -632,6 +719,25 @@ function routePart(doc, p, h, at = 0) {
  *  runs a button's flow. Rebuilt only when the buttons change; a rebuilt button that had focus gets it back, else the
  *  first item of its `group` (the Try it step changes id as it moves on), else the head's first control. Items: a button; `href` an http(s) link in a
  *  new tab (the model checked it); `busy` an aria-disabled button that keeps the focus and runs nothing; `note` text. */
+let tipSeq = 0;
+/** Shaper slice 7 (D8a): the styled tip of a locked control: `span.rd-tip[role=tooltip]` describes it. A disabled
+ *  button takes no focus, so the tip shows on hover (running-detail-bar.css); the same fact is on the status line. With
+ *  `host` (the PR slot) the tip is appended there beside the control; else both go in a `span.rd-tip-host`. */
+export function withTip(el, text, host = null) {
+  const doc = el.ownerDocument;
+  const tip = doc.createElement('span');
+  tip.className = 'rd-tip';
+  tip.id = `rd-tip-${++tipSeq}`;
+  tip.setAttribute('role', 'tooltip');
+  tip.textContent = text;
+  el.setAttribute('aria-describedby', tip.id);
+  if (host) { host.append(tip); return el; }
+  const wrap = doc.createElement('span');
+  wrap.className = 'rd-tip-host';
+  wrap.append(el, tip);
+  return wrap;
+}
+
 export function renderHeadButtons(host, head, slot, h = {}) {
   if (!host) return;
   const doc = host.ownerDocument;
@@ -657,15 +763,33 @@ export function renderHeadButtons(host, head, slot, h = {}) {
     el.className = b.primary ? 'btn btn-primary rd-head-btn' : 'btn rd-head-btn';
     el.dataset.head = b.id;
     if (b.group) el.dataset.headGroup = b.group;
-    if (b.icon) el.append(icon(doc, b.icon, 16));
+    if (b.icon) el.append(b.icon === RUN_ICON ? runIcon(doc) : icon(doc, b.icon, 16));
     const tx = doc.createElement('span');
     tx.textContent = b.label;
     el.append(tx);
     if (b.title) el.title = b.title;
     if (b.disabled) el.disabled = true;
     if (b.busy) el.setAttribute('aria-disabled', 'true');
+    if (b.minLevel) el.dataset.minLevel = b.minLevel;
     if (!b.href) el.addEventListener('click', () => { if (!el.disabled && !b.busy && h.onHead) h.onHead(b.id, el); });
-    return el;
+    if (b.menu && b.menu.length) {
+      // Issue 1692: one split (the PR control's shape): the main half runs the button, the caret opens its other ways.
+      const more = doc.createElement('button');
+      more.type = 'button';
+      more.className = `btn btn-icon rd-head-more${b.primary ? ' btn-primary' : ''}`;
+      more.dataset.head = `${b.id}-more`;
+      more.setAttribute('aria-haspopup', 'menu');
+      more.setAttribute('aria-expanded', 'false');
+      more.setAttribute('aria-label', `More ways: ${b.label}`);
+      more.append(icon(doc, 'chevron-down', 16));
+      more.addEventListener('click', () => { if (h.onHeadMenu) h.onHeadMenu(b, more, el); });
+      const split = doc.createElement('span');
+      split.className = 'btn-split mini rd-head-split';
+      if (b.minLevel) split.dataset.minLevel = b.minLevel;
+      split.append(el, more);
+      return split;
+    }
+    return b.tip ? withTip(el, b.tip) : el;
   };
   if (slot && slot.parentNode === host) {
     // The slot stays in place (an open View PR ▾ menu inside it keeps its focus): only its siblings are swapped.
@@ -697,7 +821,7 @@ export function prMenuItems(prs, { level, onWatch, onCopy, onOpen, onResolve, on
     // openMenu's arrow keys (its `enabled()` filter).
     else if (adv && p.open && p.watchFailed) items.push({ label: 'Watch unavailable', icon: 'eye', disabled: true, title: "Could not read this pull request's status" });
     items.push({ label: 'Copy PR link', icon: 'link', onSelect: () => onCopy(p) });
-    if (p.conflicts) items.push({ label: 'Fix conflicts', icon: 'git', onSelect: () => onResolve(p) });
+    if (p.conflicts) items.push({ label: 'Fix conflicts', icon: RUN_ICON, onSelect: () => onResolve(p) });
   }
   // A group's several PRs (D12): Watch every open one (Advanced and up) and copy every link. The workspace menu passes
   // neither, so it is unchanged.
