@@ -2,22 +2,36 @@
 name: run-page-nav-hide-rule
 description: The run page's `.rd-sheet-nav` "hide when empty" rule decides whether the Overview's undrawn blocks show; read before moving any block in or out of that nav (ru
 paths: ui/public/runs/running-detail-bar.css, ui/public/runs/run-overview.css, ui/public/runs/runs.html, test/ui-run-overview-page.test.mjs
-updated: 2026-12-01T05:51:58.074Z
+updated: 2026-12-01T06:06:55.672Z
 author: Denislav Prinov
 ---
 
-**TRAP, read first: until run 08's fix cycle this rule NEVER applied in a browser.** It nested `:has()` inside `:has()`
-(`> .hd-ov:has(…)`; before run 08 also `> .rd-result…:has(.rd-srow)`). Selectors 4 forbids that, and `:has()` is
-unforgiving, so Chrome drops the WHOLE rule. Checked in headless Chrome 158 (run 08 review, 2026-12-01): a sheet holding
-only this rule parses 0 rules; `CSS.supports('selector(:has(> .a:has(> .b)))')` is false; `querySelector` with it throws
-`SyntaxError`. jsdom (nwsapi) accepts it, so every jsdom row and the CSS-text pin stay green. This is why "removing a
-clause stayed green across the CDP proofs" below: the proofs never saw the rule at all. Write the flat form,
-`> .hd-ov > :not([hidden])`, as the Simple rule in `run-overview.css` does. Prove any new `:has()` rule with a
-`--dump-dom` probe page (rule in its own `<style>`, read `sheet.cssRules.length`), never with jsdom. Since the fix cycle
-the page file's "stylesheet: no selector nests :has() inside :has()" row scans the WHOLE assembled sheet for it.
+**TRAP, read first: this rule has never applied in a browser, through run 08's cycle 2.** Two different reasons:
+1. Until run 08's fix cycle it nested `:has()` inside `:has()` (`> .hd-ov:has(…)`; before run 08 also
+   `> .rd-result…:has(.rd-srow)`). Selectors 4 forbids that, and `:has()` is unforgiving, so Chrome drops the WHOLE rule.
+   Headless Chrome 158 (2026-12-01): a sheet holding only this rule parses 0 rules,
+   `CSS.supports('selector(:has(> .a:has(> .b)))')` is false, and `querySelector` with it throws `SyntaxError`. jsdom
+   (nwsapi) accepts it.
+2. The fix cycle's flat rewrite turned `> .hd-ov:has(> :not([hidden]))` into `> .hd-ov > :not([hidden])`. That drops
+   one `(`, but the fix kept the old `))))`. It also copied the extra `)` from the Simple twin in `run-overview.css`,
+   which run 08 itself added. Both rules close 5 parentheses after opening 4. Chrome parses 0 rules from each (run 08
+   review cycle 2, Chrome 158). jsdom's `el.matches()` THROWS "Invalid selector" on them. The pins only read the rule's
+   TEXT (`sel.includes`, `split(', >')`), and the "no nested :has()" row checks nesting, not balance, so everything stayed
+   green.
 
-Since run 08 (2026-12-01, fix cycle) `running-detail-bar.css` hides the nav with exactly two flat clauses:
-`.rd-sheet-nav:not(:has(> .rd-live:not([hidden]), > .hd-ov > :not([hidden])))){display:none;}`.
+This is why "removing a clause stayed green across the CDP proofs" below: the proofs never saw the rule at all.
+
+How to prove a hide rule:
+- Prove any new `:has()` rule with a `--dump-dom` probe page (the rule in its own `<style>`; read
+  `sheet.cssRules.length` and the `getComputedStyle(...).display` of an empty and a filled nav), never with jsdom text.
+- In jsdom, pin it by BEHAVIOUR: `nav.matches(rule.sel)` on a nav whose `.hd-ov` holds only hidden blocks, and not on
+  one with a shown block. An invalid selector throws there.
+- A paren-depth scan over every `ui/public/**/*.css` prelude (comments and strings blanked) found exactly these two
+  unbalanced rules. The checkpoint `6458bd1d3` had none.
+
+The correct rule hides the nav with exactly two flat clauses. It has THREE `)` after the last `[hidden]`; the broken one
+has four:
+`.rd-sheet-nav:not(:has(> .rd-live:not([hidden]), > .hd-ov > :not([hidden])))` followed by `{display:none;}`.
 Run 08 moved `.rd-nowlist` (gone) and `.rd-result` (into the Where card) out of the nav, and the verdict box became the
 Result card. `adoptRunCard` still puts the Overview's short facts (`.hd-ov`: Findings, checklists, skills, the facts
 shell) INTO the nav. The `.hd-ov` clause needs a SHOWN child, not `:not(:empty)`: the live `.hd-ov` always keeps its
