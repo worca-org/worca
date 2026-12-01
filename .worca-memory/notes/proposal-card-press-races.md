@@ -2,7 +2,7 @@
 name: proposal-card-press-races
 description: Read before changing or reviewing the compact run proposal card's press paths (startCard, Shape first, Decline, the sheet's Start) in ui/public/ask-panel.mjs; r
 paths: ui/public/ask-panel.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/chat/run-proposal-sheet.mjs
-updated: 2026-12-01T06:32:18.044Z
+updated: 2026-12-01T06:33:20.570Z
 author: Denislav Prinov
 ---
 
@@ -65,17 +65,17 @@ the input, click a textarea outside the card, read `document.activeElement`.
   - `startCard`, and Decline too, take a token. A refusal releases only its own token.
   - The hold otherwise ends in `buildCardNow`, when the card's state changes. It never ends in the card's `dispose`:
     a chat switch prunes and rebuilds the element while the POST is still out.
-  - TRAP (cycle-2 review, probed): "when a CACHED entry sees the state change" is not enough. After a chat switch
-    `renderTranscript` prunes the entry, so the card comes back as a line with no cache and the hold is never released.
-    A card CAN return to `proposed`: `releaseAskCard` (`ui/server.mjs`) flips a scheduled card back when its ticket
-    dies, or when the ticket or series is cancelled or deleted (the line's own ⋯ too). The returned card then looks
-    live while every press does nothing. End the hold for ANY non-proposed block, cached or not. Mutation records
-    calling "no release on a state change" equivalent because "never proposed again" are wrong. The killer row: start,
-    then the scheduled frame, then leave the chat, then come back on `proposed`; a press must post.
-  - The client may never SEE the non-proposed state: scheduled AND released back to `proposed` while the chat is not
-    shown (cycle-2 correctness probe: Schedule with the POST held, switch chat, POST ok, snapshot `proposed`, switch
-    back: 1 POST, every later press swallowed). So also mark a token settled on an ok start and release a settled
-    token on any build of the card with no cached entry.
+  - TRAP (reviews of cycles 2 and 3, probed): a card CAN return to `proposed`. `releaseAskCard` (`ui/server.mjs`)
+    flips a scheduled card back when its ticket dies or is cancelled or deleted. So "release when a CACHED entry sees
+    the state change" misses three paths where the panel never builds the non-proposed state:
+    - a chat switch prunes the entry;
+    - a hidden browser tab runs no rAF, so `scheduled` and `proposed` frames land in ONE flush (`ask-panel.mjs`
+      `scheduleFlush`);
+    - an `onHello` resync re-reads the same chat with the cache kept.
+    `(hold.done && !cached)` covers only the first; the other two leave `Scheduling…` with every press swallowed. A
+    token settled by an ok start must end on ANY later server copy of the block. Killer rows: two frames pushed
+    before one `settle`; `ctx.panel.onHello([])` with a snapshot reading `proposed`. Mutation records calling a
+    release "equivalent" because "never proposed again" are wrong.
   - A card REBUILT mid-start (chat switch away and back) must paint busy from the live token, and the start's
     refusal must reach the current controller (`st.compactCards.get(id)`): a `report` that returns on the old
     controller's `dead` drops it (cycle 2: the rebuilt card read `Start`, every control live, the 422 never said).
