@@ -2,7 +2,7 @@
 name: scheduled-ticket-card-link
 description: Read before changing which fired scheduler ticket may start a run linked to a chat card, or any guard keyed on a ticket's card link (ui/server.mjs startRunHandl
 paths: ui/server.mjs, src/core/scheduler.mjs, src/core/ask/proposal.mjs
-updated: 2026-12-01T09:47:58.264Z
+updated: 2026-12-01T09:52:13.301Z
 author: Denislav Prinov
 ---
 
@@ -28,10 +28,23 @@ How to apply:
   real once ticket has it in both), and "a series from an Ask card never fires on Permissive either…" pins the body
   arm, for both Run now and the timed fire.
 - When widening the card-ownership check, list every guard keyed on the card link and run its series twin.
-- The card check is doubled: once before the awaits (~2864) and again before launch (~3608). Dropping either equality
-  alone is caught by the other, so it is equivalent. Dropping both still survived all 108 server card/schedule tests at
-  cycle 5. A refusal row needs a fake fired ticket of ANOTHER series: `mod.invokeStartRun(body, { ticket: { id,
-  scheduleId: 'sch_0badbeef', runAt } })` must answer 409 and add no `mod.runs` entry.
+- The card check is doubled: once before the awaits (~2864) and again before launch (~3608). Dropping both still
+  survived all 108 server card/schedule tests at cycle 5. A refusal row needs a fake fired ticket of ANOTHER series:
+  `mod.invokeStartRun(body, { ticket: { id, scheduleId: 'sch_0badbeef', runAt } })` must answer 409 and add no
+  `mod.runs` entry.
+- Only the FIRST check's equality is equivalent (the re-check still refuses; only the error text differs: `card is
+  scheduled` vs `card is no longer proposed (scheduled)`). The RE-CHECK's series arm is the only guard for a card
+  moved DURING the awaits. Hold that window with no product seam: `runs.set(runId, entry)` (~3598) runs right before
+  the re-check, so wrap `mod.runs.set` and, for the fired ticket's id, `deleteSchedule(A)` + `updateCardBlock(…,
+  {state:'scheduled', scheduleId:'sch_0b0b0b0b'})` inside the wrapper; `_testing.fireTicket(t)` must answer
+  `ok:false`. Forcing the arm `true` made it `ok:true` (cycle 5 probe).
+- Open (cycle 5, probed): a series DELETED in that window releases the card to `proposed`, and the re-check's
+  `proposed` arm lets the deleted series' run launch (card stays proposed, can be started again). A fire that reads
+  the card only after the delete passes the first check as a plain proposed start and flips the card to `started`
+  (same code at the checkpoint).
+- Guardrails asymmetry (D9): with no preset, a Permissive PICKED on the card fires on Permissive (`permissiveCardNote`
+  treats a sent set as a pick); with a preset the same pick is kept in `presetOverrides` and `fireTicket` refuses
+  every fire with "the run preset … now resolves to Permissive", though scheduling answered 202.
 - Older race, still open: two schedule POSTs for one proposed card (`Promise.all` of a `repeat` and a `scheduledFor`)
   both answer 202. The card is left with `runId` T and `scheduleId` S: `scheduleRequest` never re-checks the card, and
   the once flip keeps `scheduleId`.
