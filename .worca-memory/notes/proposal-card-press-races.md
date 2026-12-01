@@ -2,7 +2,7 @@
 name: proposal-card-press-races
 description: Read before changing or reviewing the compact run proposal card's press paths (startCard, Shape first, Decline, the sheet's Start) in ui/public/ask-panel.mjs; r
 paths: ui/public/ask-panel.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/chat/run-proposal-sheet.mjs
-updated: 2026-12-01T04:55:19.374Z
+updated: 2026-12-01T05:07:25.382Z
 author: Denislav Prinov
 ---
 
@@ -65,6 +65,13 @@ the input, click a textarea outside the card, read `document.activeElement`.
   - `startCard`, and Decline too, take a token. A refusal releases only its own token.
   - The hold otherwise ends in `buildCardNow`, when the card's state changes. It never ends in the card's `dispose`:
     a chat switch prunes and rebuilds the element while the POST is still out.
+  - TRAP (cycle-2 review, probed): "when a CACHED entry sees the state change" is not enough. After a chat switch
+    `renderTranscript` prunes the entry, so the card comes back as a line with no cache and the hold is never released.
+    A card CAN return to `proposed`: `releaseAskCard` (`ui/server.mjs`) flips a scheduled card back when its ticket
+    dies, or when the ticket or series is cancelled or deleted (the line's own ⋯ too). The returned card then looks
+    live while every press does nothing. End the hold for ANY non-proposed block, cached or not. Mutation records
+    calling "no release on a state change" equivalent because "never proposed again" are wrong. The killer row: start,
+    then the scheduled frame, then leave the chat, then come back on `proposed`; a press must post.
 - **Each press keeps its own `{ accepted }` record.** Only the press whose start passed `onAccept` idles the card.
 - **Side effects go in `onAccept`, never before `startCard`.** The lead's `commit()` is the case in point.
 - **Every `await` in a press path is followed by the same re-check**: busy, the gate, `dead`. See `shapeFirstReady()`.

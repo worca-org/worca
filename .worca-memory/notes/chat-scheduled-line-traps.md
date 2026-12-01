@@ -2,7 +2,7 @@
 name: chat-scheduled-line-traps
 description: Read before building or reviewing a schedule action or an answered one-line state outside the Schedules page (the chat card's Scheduled / Failed / Declined line
 paths: ui/public/schedule-sheet.mjs, ui/public/ask-panel.mjs, ui/public/chat/run-proposal-lines.mjs, ui/public/schedules-view.mjs
-updated: 2026-12-01T03:57:26.042Z
+updated: 2026-12-01T05:07:25.382Z
 author: Denislav Prinov
 ---
 
@@ -22,6 +22,14 @@ frame.
 - Any caller that edits a ticket must pass the Schedules page's
   `candidates: () => GET /api/schedules/after-candidates?workspaceId=|projectDir=` (`schedules-view.mjs:252`).
 - Pin it with a ticket that has `after`, then Edit, then Save; the PATCH must keep `after`.
+
+**1b. Never seed an Edit sheet from the CARD when the schedule GET fails.** The Schedules page always has the item.
+A chat Edit that falls back to `{ title, rule }` or `{ title, runAt }` after a 500 or a thrown fetch hands the sheet
+no `overlap`, `maxFailures`, `ifMissed` or `graceMin`. The sheet shows its defaults, and `seriesEdit.body` PATCHes all
+five: probed `queue`/0/skip/30 → skip/3/run/360, plus the card's old rule. Any read that gave no item opens no
+sheet. Pin it with GET 500 → 0 PATCH, for a series and for a ticket.
+- An in-flight flag kept in the line ELEMENT dies with it: a chat switch rebuilds the line. Keep it panel-level by id,
+  as the page's `busy` Set is.
 
 **2. The action loses the page's in-flight hold.**
 - The page holds a series' Run now / Skip next (`holdSeries`, #1482 "one click, one run"), and Cancel during its
