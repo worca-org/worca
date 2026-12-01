@@ -3,7 +3,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,7 +25,9 @@ test('CLI and git', async () => {
       writeFileSync(join(bin, 'git'), '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$WORCA_FAKE_GIT_LOG"\n[ "$1" = "--version" ] && { echo "git version 2.99.0"; exit 0; }\nexit 128\n');
       chmodSync(join(bin, 'git'), 0o755);
       const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, WORCA_FAKE_GIT_LOG: log }; delete env.WORCA_GIT;
+      // A .git (HEAD only) so git is asked about the folder at all: with no repository above it, nothing starts git.
       const proj = mkdtempSync(join(tmpdir(), 'worca-p0-cliproj-'));
+      mkdirSync(join(proj, '.git')); writeFileSync(join(proj, '.git', 'HEAD'), 'ref: refs/heads/main\n');
       const r = run(['add', 'p0cli', '--path', proj], env);
       assert.equal(r.status, 0, r.stderr);
       const lines = readFileSync(log, 'utf8').trim().split('\n');

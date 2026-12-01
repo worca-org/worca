@@ -47,7 +47,8 @@ const UNSET = { model: null, effort: null };
 async function unsetEffective(stale = null) {
   const { resolveNamingModel } = await import('../src/core/naming.mjs');
   const { listModels, modelCostConfig } = await import('../src/core/config.mjs');
-  return { ...resolveNamingModel(UNSET, await listModels(''), modelCostConfig), stale };
+  const { resolveJobModel } = await import('../src/core/model-roles.mjs');
+  return { ...resolveNamingModel(resolveJobModel('naming', { engine: 'claude', own: null }), await listModels(''), modelCostConfig), stale };
 }
 
 async function writeStored(value) {
@@ -70,7 +71,7 @@ test('settings: namingModel round-trips through the API, validates BEFORE any wr
   j = await r.json();
   assert.equal(r.status, 200, JSON.stringify(j));
   assert.deepEqual(j.namingModel, { model: 'claude-opus-5-5', effort: 'high' }, 'canonical catalog casing');
-  assert.deepEqual(j.namingModelEffective, { model: 'claude-opus-5-5', effort: 'high', source: 'settings', stale: null });
+  assert.deepEqual(j.namingModelEffective, { model: 'claude-opus-5-5', effort: 'high', source: 'settings', stale: null, refusal: null });
   assert.deepEqual((await settingsJson()).namingModel, { model: 'claude-opus-5-5', effort: 'high' });
   assert.deepEqual(namingModel(), { model: 'claude-opus-5-5', effort: 'high' });
   // Refusals change nothing on disk.
@@ -147,14 +148,15 @@ test('assertNamingModelInput / setNamingModel / namingModel: the pair rule, the 
   ]);
 });
 
-test('GET /api/settings: a stored id the catalog no longer carries reports the cheapest ready model as effective, with stale', async () => {
+test('GET /api/settings: a stored id the catalog no longer carries follows the Quick jobs role, named stale', async () => {
   await writeStored({ model: 'gone-model', effort: 'high' });
   try {
     const j = await get();
     assert.deepEqual(j.namingModel, { model: 'gone-model', effort: 'high' }, 'the stored pair, as stored');
-    assert.deepEqual(j.namingModelEffective, await unsetEffective('gone-model'));
+    assert.deepEqual(j.namingModelEffective, { model: 'claude-haiku-5-5', effort: null, source: 'default', stale: 'gone-model', refusal: null },
+      'a stale stored id: Worca\'s Quick default, never the stale pair\'s effort, named stale');
     await writeStored({ model: 'claude-haiku-4-5', effort: 'max' });
-    assert.deepEqual((await get()).namingModelEffective, { model: 'claude-haiku-4-5', effort: null, source: 'settings', stale: null },
+    assert.deepEqual((await get()).namingModelEffective, { model: 'claude-haiku-4-5', effort: null, source: 'settings', stale: null, refusal: null },
       'an effort the model does not offer is dropped');
   } finally { await post({ namingModel: null }); }
 });

@@ -26,6 +26,12 @@ test('the set has the run-state symbols and the PR state icons (runs redesign §
   }
 });
 
+test('the set has a pencil (a part\'s Change button), drawn with paths only and unlike the other glyphs', () => {
+  assert.ok(Object.hasOwn(ICONS, 'pencil'), 'pencil');
+  assert.match(ICONS.pencil, /^(?:<path d="[^"]+"(?:><\/path>|\s*\/>))+$/);
+  assert.deepEqual(Object.keys(ICONS).filter((n) => n !== 'pencil' && ICONS[n] === ICONS.pencil), []);
+});
+
 test('stepped-out is the walking person (the away badge, the away row); away stays the moon', () => {
   assert.match(ICONS['stepped-out'], /^<path d="M14 2\.2a1\.8 1\.8 0 1 1 0 3\.6/);
   assert.equal((ICONS['stepped-out'].match(/<path /g) || []).length, 5);

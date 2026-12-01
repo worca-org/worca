@@ -394,6 +394,63 @@ test('Ship card: Not now declines it (no release allowed); it cannot ship any mo
   assert.equal(seen.filter((a) => a[0] === 'gh' && a[1] === 'pr').length, 0);
 }));
 
+// ── The chat's "Not now" in the feature log (D7): one recorded line on the origin run, for a feature started with the flag ──
+const notNowRows = (pid) => getDb().prepare('SELECT text, actor, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(pid)
+  .filter((r) => / · not now$/.test(r.text)).map((r) => ({ ...r }));
+/** The 3-run ship world with its Ship card in a thread. A feature started with the flag gets no Ship card from the
+ *  server, so the card is offered first and the origin run is marked after. */
+async function shipCardOf(cardId, { marked }) {
+  const { _testing: testing } = await import('../ui/server.mjs');
+  const world = ship.shipWorld();
+  const thread = createThread();
+  askLinkRun(thread.id, { runId: world.pids[0], pipelineId: world.pids[0], cardId });
+  const msg = await testing.offerShipCard(world.pids[2]);
+  if (marked) getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true }), world.pids[0]);
+  return { world, url: `/api/ask/threads/${thread.id}/cards/${msg.blocks[0].id}` };
+}
+
+test('D7: "Not now" on a marked feature\'s Ship card leaves one recorded line on its origin run', () => withShip(async () => {
+  stubShip([]);
+  const { world, url } = await shipCardOf('card_00000071', { marked: true });
+  assert.equal((await post(url, { verb: 'not-now' })).status, 200);
+  const rows = notNowRows(world.pids[0]);
+  assert.deepEqual(rows.map((r) => r.text), ['Chat: Ship card · not now']);
+  const meta = JSON.parse(rows[0].meta);
+  assert.deepEqual([meta.source, meta.kind, meta.by], ['not-now', 'decision', 'you']);
+  assert.deepEqual(notNowRows(world.pids[2]), [], 'on the origin run only');
+}));
+
+test('D7: a second "Not now" answers 409 and writes no second line', () => withShip(async () => {
+  stubShip([]);
+  const { world, url } = await shipCardOf('card_00000072', { marked: true });
+  await post(url, { verb: 'not-now' });
+  assert.equal((await post(url, { verb: 'not-now' })).status, 409);
+  assert.equal(notNowRows(world.pids[0]).length, 1);
+}));
+
+test('D7: "Not now" on an unmarked feature\'s Ship card writes no line', () => withShip(async () => {
+  stubShip([]);
+  const { world, url } = await shipCardOf('card_00000073', { marked: false });
+  assert.equal((await post(url, { verb: 'not-now' })).status, 200);
+  assert.deepEqual(notNowRows(world.pids[0]), []);
+}));
+
+test('D7: "Not now" on a marked feature\'s Route, Changes and Requirement change cards writes each card\'s line', async () => {
+  const { f, thread } = await seedFeature('s5-not-now', 'asfnn0001');
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true }), 'asfnn0001');
+  let n = 0;
+  for (const type of ['route', 'changes', 'req-change']) {
+    const msg = askAppendMessage(thread.id, { role: 'assistant', text: '', status: 'done',
+      blocks: [{ kind: 'card', id: `card_d700000${++n}`, state: 'proposed', card: { type, featureId: f.id, featureTitle: 'Charts' } }] });
+    const r = await post(`/api/ask/threads/${thread.id}/cards/${msg.blocks[0].id}`, { verb: 'not-now' });
+    assert.equal(r.status, 200, `${type}: ${await r.clone().text()}`);
+  }
+  const rows = notNowRows('asfnn0001');
+  assert.deepEqual(rows.map((r) => r.text),
+    ['Chat: Route card · not now', 'Chat: Changes card · not now', 'Chat: Requirement change card · not now']);
+  assert.deepEqual(rows.map((r) => JSON.parse(r.meta).source), ['not-now', 'not-now', 'not-now']);
+});
+
 // ── Shaper s5: Ask for changes, the Route card, thread replies, card-started runs and fix rounds ────────────────────
 const { execSync: sh } = await import('node:child_process');
 const blocksOf = (threadId) => listMessages(threadId).flatMap((m) => m.blocks || []).filter((b) => b && b.kind === 'card');

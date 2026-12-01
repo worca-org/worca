@@ -17,6 +17,7 @@ import { answererProfileFor, chatHomePinsFor, setAnswererProfileFor, setChatHome
 import { featureOfPipeline } from '../../../src/core/shape/features.mjs';
 import { shaperSmallRunsOn } from '../../../src/core/shape/small-runs.mjs';
 import { roundsOf } from '../../../src/core/shape/rounds.mjs';
+import { runPrUnknown } from '../../../src/core/run-status.mjs';
 import { isNoProjectKey } from '../../../src/core/store.mjs';
 import { REFS_MAX } from '../../../src/shared/chip-refs.mjs';
 import { REMOTE_MODE, agentMayBeCaller, askCommandBridges, askCommands, askCommandsEnabled, askIdParam, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askThreadVisible, askTurnEngine, askViewer, badRequest, builtins, liveRunEntry, proxyHost, terminalSameOrigin } from '../../server.mjs';
@@ -162,7 +163,8 @@ async function askRunCardExtras(row) {
   let source = null;                                   // a run on its source branch: the run page's Push facts
   try { source = await sourceShipFacts(row, (readPipelineStateById(row.id) || {}).projectDir || null); } catch { source = null; }
   const { changes } = folderFacts(row);                // S9: a folder row's { state, counts }; git rows carry none
-  return { results, artifacts, moreArtifacts, ...(artifactsTotal != null ? { artifactsTotal } : {}), pr, rounds, watch, ...(source ? { source } : {}), ...(changes ? { changes } : {}) };
+  return { results, artifacts, moreArtifacts, ...(artifactsTotal != null ? { artifactsTotal } : {}), pr,
+    ...(!pr && runPrUnknown(row.id) ? { prUnknown: true } : {}), rounds, watch, ...(source ? { source } : {}), ...(changes ? { changes } : {}) };
 }
 
 // Ask Worca progress card hydration (plan D9): the run's detail state by pipeline id OR live run id, no store key.

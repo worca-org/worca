@@ -3,7 +3,7 @@
 // Split's foot ⋯ (toggleMenu) and live line, and the shared stop question (buildChatQuestion). The moments a person
 // answers (offered, built, remark, failed) post through stepSender; the working ones (building, reviewing, matching)
 // draw no button.
-import { stepHead, stepSender, errLine, ownButton, prototypeTitle } from './step-card.mjs';
+import { stepHead, stepSender, errLine, ownButton, prototypeTitle, smallRunsAsk } from './step-card.mjs';
 import { buildCheckRows, buildCheckFold } from './check-row.mjs';
 import { buildChatQuestion } from '../chat/question.mjs';
 import { toggleMenu } from '../workflows/menu.mjs';
@@ -14,6 +14,7 @@ import { REMARK_MAX } from '../../../src/shared/shape/prototype.mjs';
 import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
 import { prototypeStepStop } from '../../../src/shared/shape/step-stops.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
+import { criteriaOn } from './effort-word.mjs';
 
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 const usd = (n) => `$${(Number(n) || 0).toFixed(2)}`;
@@ -22,33 +23,45 @@ export const REMARK_PLACEHOLDER = 'A remark? e.g. Preview should show dark mode'
 export const REMARK_PLACEHOLDER_SHORT = 'A remark?';
 export const NO_MATCH = 'That remark matches no requirement. Name the one it changes, for example R-ux-2.';
 export const NO_MATCH_PLAIN = 'That remark matches no requirement. Name the requirement it changes.';
+// Slice 12 (H9): a Prototype step is always a marked feature's, so the live flag alone picks the criteria words.
+const NO_MATCH_CRITERIA = 'That remark matches no criterion. Name the one it changes, for example R-ux-2.';
+const NO_MATCH_PLAIN_CRITERIA = 'That remark matches no criterion. Name the criterion it changes.';
+const SCREEN_WORDS = Object.freeze({ one: 'screen requirement', count: (n) => plural(n, 'screen requirement'), remark: 'Your remark changes a requirement',
+  changed: 'changed requirement', change: 'Change requirement', keep: 'Keep the requirement', stay: 'The requirements stay in the run\'s artifacts.' });
+const SCREEN_WORDS_CRITERIA = Object.freeze({ one: 'criterion with a screen', count: (n) => `${n} ${n === 1 ? 'criterion' : 'criteria'} with a screen`,
+  remark: 'Your remark changes a criterion', changed: 'changed criterion', change: 'Change criterion', keep: 'Keep the criterion',
+  stay: 'The criteria stay in the run\'s artifacts.' });
+/** Slice 12 (D2): `criteria` is the live flag AND the marker. */
+const wordsOf = (criteria) => (criteria ? SCREEN_WORDS_CRITERIA : SCREEN_WORDS);
 const ASKS = new Set(['offered', 'built', 'remark', 'failed']);
 
 /** The step's moment: the ask's, else the saved state's. */
 const momentOf = (p) => (p && (p.moment || p.state)) || '';
 
-/** D21: the one card's detail for the Prototype step (Section 3's table); '' where it has none. */
-export function prototypeDetail(p) {
+/** D21: the one card's detail for the Prototype step (Section 3's table); '' where it has none. `criteria`: the live
+ *  flag AND the feature's marker (slice 12). */
+export function prototypeDetail(p, { criteria = false } = {}) {
   const v = p || {};
+  const w = wordsOf(criteria === true);
   const screens = Array.isArray(v.screens) ? v.screens.length : 0;
   switch (momentOf(v)) {
-    case 'offered': return plural(Array.isArray(v.screenIds) ? v.screenIds.length : (v.requirements || []).length, 'screen requirement');
+    case 'offered': return w.count(Array.isArray(v.screenIds) ? v.screenIds.length : (v.requirements || []).length);
     case 'building': return screens ? `Building the prototype · ${plural(screens, 'screen')}` : 'Building the prototype';
     case 'reviewing': return `Round ${Math.max(1, Number(v.reviewRounds) || 1)} of ${Number(careCell('fixCycles', 'thorough'))}`;
     case 'built': return v.rebuilt ? `Prototype rebuilt with your remark · ${usd(v.costUsd)}` : `Prototype built · ${plural(screens, 'screen')} · ${usd(v.costUsd)}`;
-    case 'remark': return 'Your remark changes a requirement';
+    case 'remark': return w.remark;
     case 'failed': return 'The prototype did not build';
     default: return '';
   }
 }
 
 /** The step's ⋯: "Stop", plus at most one item (Section 3). */
-function moreButton(doc, { extra = null, send, confirm }) {
+function moreButton(doc, { extra = null, send, confirm, stay = SCREEN_WORDS.stay }) {
   const more = ownButton(doc, 'btn-sm btn-quiet btn-icon plan-more', '', () => {
     toggleMenu({ doc, anchor: more, align: 'end', label: 'More for the prototype', items: [
       ...(extra ? [extra] : []),
       { label: 'Stop', onSelect: async () => {
-        if (!confirm || await confirm({ title: 'Stop this run', message: 'The requirements stay in the run\'s artifacts.', confirmLabel: 'Stop', danger: true })) send({ decision: 'stop' });
+        if (!confirm || await confirm({ title: 'Stop this run', message: stay, confirmLabel: 'Stop', danger: true })) send({ decision: 'stop' });
       } },
     ] });
   });
@@ -72,7 +85,9 @@ export function renderPrototypeBody(panel, pq, deps = {}) {
   const moment = momentOf(p);
   // Slice 9 (D7, D8): described, an answerable moment reads its head and action row from the shared description; the
   // other choice is the row's other button and the ⋯ holds Stop only. The working moments keep today's.
-  const desc = deps.describe === true ? describeStop(prototypeStepStop(p), { plain: deps.plain === true }) : null;
+  const criteria = criteriaOn(doc, smallRunsAsk(pq));
+  const w = wordsOf(criteria);
+  const desc = deps.describe === true ? describeStop(prototypeStepStop(p), { plain: deps.plain === true, criteria }) : null;
   const plain = deps.describe === true ? deps.plain === true : deps.register === 'plain';
   const h = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   panel.appendChild(stepHead(doc, desc ? desc.title : deps.title || prototypeTitle(p), deps.chip || 'Prototype'));
@@ -80,7 +95,7 @@ export function renderPrototypeBody(panel, pq, deps = {}) {
   const live = h('div', 'sr-only proto-live');
   live.setAttribute('aria-live', 'polite');
   const word = ASKS.has(moment) ? 'Needs you' : 'Running';
-  const detail = prototypeDetail(p);
+  const detail = prototypeDetail(p, { criteria });
   live.textContent = detail ? `${word} · ${detail}` : word;
   const err = errLine(doc);
   const send = stepSender(deps, err);
@@ -104,7 +119,7 @@ export function renderPrototypeBody(panel, pq, deps = {}) {
   };
   const reqRows = (list) => {
     const box = h('div', 'plan-checks proto-reqs');
-    box.append(...buildCheckRows(doc, { items: list.map((r) => ({ id: plain ? '' : r.id, idCol: true, label: r.text, pass: true, mark: 'wait', ariaLabel: 'screen requirement' })) }));
+    box.append(...buildCheckRows(doc, { items: list.map((r) => ({ id: plain ? '' : r.id, idCol: true, label: r.text, pass: true, mark: 'wait', ariaLabel: w.one })) }));
     return box;
   };
   const well = (opts) => {
@@ -120,8 +135,8 @@ export function renderPrototypeBody(panel, pq, deps = {}) {
     const BUILD = { label: 'Build prototype', onSelect: () => send({ decision: 'build' }) };
     const SKIP = { label: 'Skip the prototype', onSelect: () => send({ decision: 'skip' }) };
     const [primary, extra] = offer.primary === 'skip' ? [SKIP, BUILD] : [BUILD, SKIP];
-    if (!readOnly && desc) describedRow('proto-go', moreButton(doc, { send, confirm: deps.confirm }));
-    else if (!readOnly) foot.append(ownButton(doc, 'btn-sm btn-primary proto-go', primary.label, primary.onSelect), moreButton(doc, { extra, send, confirm: deps.confirm }));
+    if (!readOnly && desc) describedRow('proto-go', moreButton(doc, { send, confirm: deps.confirm, stay: w.stay }));
+    else if (!readOnly) foot.append(ownButton(doc, 'btn-sm btn-primary proto-go', primary.label, primary.onSelect), moreButton(doc, { extra, send, confirm: deps.confirm, stay: w.stay }));
   } else if (moment === 'built') {
     body.append(well({ settled: true }));
     if (Array.isArray(p.findings) && p.findings.length && p.offer && p.offer.review) {
@@ -139,13 +154,13 @@ export function renderPrototypeBody(panel, pq, deps = {}) {
     const r = p.remark || {};
     const pr = r.proposed || {};
     const rows = h('div', 'plan-checks proto-reqs');
-    rows.append(...buildCheckRows(doc, { items: [{ id: plain ? '' : r.id || '', idCol: true, label: pr.text || '', pass: true, mark: 'wait', ariaLabel: 'changed requirement', note: `Example: ${pr.example || ''}` }] }));
+    rows.append(...buildCheckRows(doc, { items: [{ id: plain ? '' : r.id || '', idCol: true, label: pr.text || '', pass: true, mark: 'wait', ariaLabel: w.changed, note: `Example: ${pr.example || ''}` }] }));
     const was = h('div', 'proto-was', `Was: ${pr.was || ''}`);
     body.append(rows, was);
-    if (!readOnly && desc) describedRow('proto-change', moreButton(doc, { send, confirm: deps.confirm }));
+    if (!readOnly && desc) describedRow('proto-change', moreButton(doc, { send, confirm: deps.confirm, stay: w.stay }));
     else if (!readOnly) {
-      foot.append(ownButton(doc, 'btn-sm btn-primary proto-change', 'Change requirement', () => send({ decision: 'change' })),
-        moreButton(doc, { extra: { label: 'Keep the requirement', onSelect: () => send({ decision: 'keep' }) }, send, confirm: deps.confirm }));
+      foot.append(ownButton(doc, 'btn-sm btn-primary proto-change', w.change, () => send({ decision: 'change' })),
+        moreButton(doc, { extra: { label: w.keep, onSelect: () => send({ decision: 'keep' }) }, send, confirm: deps.confirm, stay: w.stay }));
     }
   } else if (moment === 'failed' && (readOnly || desc)) {
     const why = (p.findings || []).map((f) => f.text).join(' · ');
@@ -201,14 +216,14 @@ export function renderPrototypeBody(panel, pq, deps = {}) {
     if (p.remarkError) {
       field.value = p.remarkText || '';
       err.id = `proto-err-${String(pq.id || 'q').replace(/[^A-Za-z0-9_-]/g, '')}`;
-      err.textContent = plain ? NO_MATCH_PLAIN : NO_MATCH;
+      err.textContent = criteria ? (plain ? NO_MATCH_PLAIN_CRITERIA : NO_MATCH_CRITERIA) : plain ? NO_MATCH_PLAIN : NO_MATCH;
       err.hidden = false;
       field.setAttribute('aria-describedby', err.id);
       setTimeout(() => field.focus(), 0);
     }
     sync();
-    if (desc) describedRow('proto-confirm', moreButton(doc, { send, confirm: deps.confirm }));
-    else foot.append(ownButton(doc, 'btn-sm btn-primary proto-confirm', 'Confirm prototype', () => send({ decision: 'confirm' })), moreButton(doc, { send, confirm: deps.confirm }));
+    if (desc) describedRow('proto-confirm', moreButton(doc, { send, confirm: deps.confirm, stay: w.stay }));
+    else foot.append(ownButton(doc, 'btn-sm btn-primary proto-confirm', 'Confirm prototype', () => send({ decision: 'confirm' })), moreButton(doc, { send, confirm: deps.confirm, stay: w.stay }));
   }
 
   /** The failed moment's question: Build again (Worca's pick) or Skip the prototype. */

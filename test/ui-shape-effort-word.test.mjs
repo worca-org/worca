@@ -48,3 +48,25 @@ test('the shared text builders never read the flag', () => {
     assert.doesNotMatch(src, /\bflag(On|Enabled)\s*\(/, name);
   }
 });
+
+// ── Slice 12 (D2): the story-criteria gate is the live flag AND the feature's marker, never the flag alone ─────────────
+test('D2: criteriaOn is true only with shaperSmallRuns on and marked === true (four flag × marker combinations)', async () => {
+  const W = await word();
+  assert.equal(typeof W.criteriaOn, 'function', 'effort-word.mjs exports criteriaOn');
+  const on = docWith('shaperSmallRuns');
+  const off = docWith('design');
+  assert.equal(W.criteriaOn(on, true), true, 'flag on, marked');
+  assert.equal(W.criteriaOn(on, false), false, 'flag on, unmarked');
+  assert.equal(W.criteriaOn(off, true), false, 'flag off, marked');
+  assert.equal(W.criteriaOn(off, false), false, 'flag off, unmarked');
+  for (const m of [undefined, null, 1, 'true', {}]) assert.equal(W.criteriaOn(on, m), false, `marked ${JSON.stringify(m)}`);
+});
+
+test('D2: criteriaOn reads the global document with no argument, and is false with no document at all', async () => {
+  const { criteriaOn } = await word();
+  withGlobalDocument(docWith('shaperSmallRuns'), () => {
+    assert.equal(criteriaOn(undefined, true), true);
+    assert.equal(criteriaOn(undefined, false), false);
+  });
+  withGlobalDocument(undefined, () => assert.equal(criteriaOn(undefined, true), false));
+});

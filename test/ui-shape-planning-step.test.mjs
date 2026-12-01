@@ -30,6 +30,13 @@ const CARE = () => ({ id: 'care-1', kind: 'care', care: {
     thorough: { enough: false, features: 0, line: 'Thorough: not enough history yet' } },
   names: { everyday: 'Sonnet', strong: 'Opus', second: 'GPT' }, modelsLine: null } });
 
+/** The Start ask of a run that holds a story; `over` changes the stored record. */
+const STORIED = (over = {}) => {
+  const pq = CARE();
+  pq.care.story = { revision: 1, register: 'technical', parts: [{ id: 'who', text: 'Team leads.', by: 'refiner' }], removed: [], ...over };
+  return pq;
+};
+
 const FOUR_REQS = [['R-po-1', 'A person can export their own runs as CSV'], ['R-arch-1', 'The export reads the stored runs only'],
   ['R-sec-1', 'The export never includes secrets'], ['R-ux-1', 'The export button says what it downloads']];
 /** The criteria check: every id passes, and each id in `failing` also has a failing item (one failing row). */
@@ -85,14 +92,17 @@ const splitCard = (doc, panel, deps, pq) => renderOutlineBody(panel, pq, { ...de
 // Every answerable step of a marked planning run: its ask, its card and its title (`plain` only where it differs).
 const STEPS = [
   { name: 'Start', pq: CARE(), card: careCard, title: 'Your turn: pick the effort' },
-  { name: 'Requirements, 4 agreed', pq: REQUIREMENTS(), card: planCard, title: 'Your turn: agree 4 requirements' },
+  { name: 'Start with a story', pq: STORIED(), card: careCard, title: 'Your turn: check the story and start' },
+  { name: 'Start with a story, every part removed', pq: STORIED({ parts: [], removed: [{ id: 'who', by: 'person' }] }), card: careCard,
+    title: 'Your turn: check the story and start' },
+  { name: 'Requirements, 4 agreed', pq: REQUIREMENTS(), card: planCard, title: 'Your turn: agree 4 criteria' },
   { name: 'Requirements, 2 failing', pq: REQUIREMENTS({ criteria: criteria({ failing: ['R-po-1', 'R-sec-1'] }) }), card: planCard,
-    title: 'Your turn: fix 2 requirements' },
+    title: 'Your turn: fix 2 criteria' },
   { name: 'Prototype offered', pq: PROTO(OFFERED()), card: protoCard, title: 'Your turn: prototype the screens first?' },
   { name: 'Prototype offered, Lean', pq: PROTO(OFFERED('skip')), card: protoCard, title: 'Your turn: skip the prototype?' },
   { name: 'Prototype did not build', pq: PROTO(FAILED), card: protoCard, title: 'Your turn: the prototype did not build' },
   { name: 'Prototype built', pq: PROTO(BUILT), card: protoCard, title: 'Your turn: confirm the prototype' },
-  { name: 'Prototype remark', pq: PROTO(REMARK), card: protoCard, title: 'Your turn: change R-ux-2?', plain: 'Your turn: change the requirement?' },
+  { name: 'Prototype remark', pq: PROTO(REMARK), card: protoCard, title: 'Your turn: change R-ux-2?', plain: 'Your turn: change the criterion?' },
   { name: 'Split, 4 runs', pq: SPLIT(FOUR), card: splitCard, title: 'Your turn: approve 4 runs' },
   { name: 'Split, one run', pq: SPLIT(ONE), card: splitCard, title: 'Your turn: plan it as one?' },
   { name: 'Split, 2 objections open', pq: SPLIT(FOUR, { challenge: challenge([finding('f1'), finding('f2')]) }), card: splitCard,
@@ -114,12 +124,13 @@ for (const step of STEPS) {
     const plain = wording === 'plain';
     const title = (plain && step.plain) || step.title;
     test(`R-po-4 (${wording}): ${step.name}: the planning row's next step reads "${title}"`, () => {
-      assert.deepEqual(planningStepNext(step.pq, { plain }), { kind: 'stop', key: 'planning', title });
+      // Slice 12: app.js passes `criteria` under the live flag, as the card is painted with it on.
+      assert.deepEqual(planningStepNext(step.pq, { plain, criteria: true }), { kind: 'stop', key: 'planning', title });
     });
     test(`R-po-4 (${wording}): ${step.name}: the title is the one the step card paints`, () => {
       const painted = cardTitle((doc, panel, deps) => step.card(doc, panel, deps, step.pq), { plain });
       assert.equal(painted, title, 'the card');
-      assert.equal(planningStepNext(step.pq, { plain })?.title, painted, 'the row');
+      assert.equal(planningStepNext(step.pq, { plain, criteria: true })?.title, painted, 'the row');
     });
   }
 }
@@ -226,7 +237,7 @@ test('pure: no DOM, no fetch and no flag are needed, and the ask is left as it w
   assert.equal(typeof globalThis.document, 'undefined', 'the fixture: no document');
   for (const step of STEPS) {
     const pq = structuredClone(step.pq);
-    assert.equal(planningStepNext(pq)?.title, step.title, step.name);
+    assert.equal(planningStepNext(pq, { criteria: true })?.title, step.title, step.name);
     assert.deepEqual(pq, step.pq, `${step.name}: unchanged`);
   }
   assert.equal(fetched, 0);

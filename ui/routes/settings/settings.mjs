@@ -16,14 +16,14 @@ import { defragDefaultModel } from '../../../src/core/memory-defrag-model.mjs';
 import { approveProposal, listProposals, rejectProposal } from '../../../src/core/memory-proposals.mjs';
 import { memoryRoot } from '../../../src/core/memory-store.mjs';
 import { queueTeamChanges, teamClientText } from '../../../src/core/memory-team.mjs';
-import { withRole, withScanRole, roleAuthState } from '../../../src/core/model-roles.mjs';
+import { roleAuthState, resolveJobModel, jobScanModels } from '../../../src/core/model-roles.mjs';
 import { roleDefaultsPayload } from '../../../src/core/role-defaults.mjs';
 import { resolveNamingModel } from '../../../src/core/naming.mjs';
 import { resolveNightConfig } from '../../../src/core/night/config.mjs';
 import { syncPluginSlots } from '../../../src/core/plugin-broker-slots.mjs';
 import { resolvePrDescriptionModel } from '../../../src/core/pr-description.mjs';
 import { listProjects, normalizeProjectPath } from '../../../src/core/projects.mjs';
-import { DEFAULT_INTERVIEW_EFFORT, requirementsModel } from '../../../src/core/requirements/interview.mjs';
+import { DEFAULT_INTERVIEW_EFFORT } from '../../../src/core/requirements/interview.mjs';
 import { asSettingsField, settingsErrorReply } from '../../../src/core/settings-errors.mjs';
 import { resolveGuideModel } from '../../../src/core/guide-model.mjs';
 import { engineLabel } from '../../../src/shared/engine-switch.mjs';
@@ -35,9 +35,10 @@ import { APP_INFO, REMOTE_MODE, actionsEnabledHere, agentMayBeCaller, applySetti
 
 export function register(app) {
 
-// #943: the notes pipeline agents proposed (memory-proposals.mjs). A run never writes the store; a person approves each
-// note here (Settings › Memory › Proposed notes) or with `worca memory proposals approve <id>`. Approving is the
-// person's consent, like a team share: same-origin pages only, never a possible agent (teamOriginOk).
+// #943: the notes runs in a sandbox propose, and the ones earlier runs left (memory-proposals.mjs). A local run writes
+// the store itself; a person approves each proposal here (Memory › Waiting for approval) or with `worca memory proposals
+// approve <id>`. Approving is the person's consent, like a team share: same-origin pages only, never a possible agent
+// (teamOriginOk).
 async function proposalProject(item) {
   if (!String(item.scope).startsWith('projects/')) return null;
   const key = item.scope.slice('projects/'.length);
@@ -144,9 +145,9 @@ const settingsState = () => ({
   roleDefaults: roleDefaultsPayload(),                    // #1450: what an empty role runs on Claude Code / Codex (Models › Jobs)
   claudeAuth: roleAuthState(),                            // the sign-in state the role defaults read ('unknown' when not probed yet)
   workspaceScan: workspaceScanModels(),                   // Settings › Runs › Workspaces: the STORED pick (null = the defaults)
-  // What null means: the Everyday tasks role as the scan model when set, else Sonnet 5 · medium; project agents sonnet · medium.
-  workspaceScanDefault: withScanRole(null, WORKSPACE_SCAN_DEFAULT_MODELS) || WORKSPACE_SCAN_DEFAULT_MODELS,
-  workspaceScanFromRole: !!withScanRole(null, WORKSPACE_SCAN_DEFAULT_MODELS),   // the wizard stores no pick of its own then (re-scans follow the role)
+  // What null means: the scan job's pick (the Everyday tasks role, else Worca's default) as the scan model; project agents sonnet · medium.
+  workspaceScanDefault: jobScanModels(null, WORKSPACE_SCAN_DEFAULT_MODELS, resolveJobModel('workspaceScan', { engine: 'claude', own: null })),
+  workspaceScanFromRole: resolveJobModel('workspaceScan', { engine: 'claude', own: null }).source === 'role',   // the wizard stores no pick of its own then (re-scans follow the role)
   runEngine: runEngineSetting() ?? null,
   // Raw values (unlike askMaxTurns): an unset field stays empty and Save never persists a default nobody typed.
   execEnv: execEnvSetting() ?? null,
@@ -180,20 +181,22 @@ const settingsState = () => ({
 async function autoModelState() {
   const models = await listModels('');
   const stored = storedAutoWorkflowModel();
-  const model = resolveAutoModel(models, { setting: stored });
+  const pick = resolveJobModel('classifier', { engine: 'claude' });
+  const model = resolveAutoModel(models, { pick });
   const source = process.env[AUTO_MODEL_ENV]?.trim() ? 'env'
-    : (stored && model.toLowerCase() === stored.toLowerCase()) ? 'settings' : 'default';
+    : (stored && model && model.toLowerCase() === stored.toLowerCase()) ? 'settings' : 'default';
   return { autoWorkflowModel: stored, autoWorkflowModelEffective: { model, source } };
 }
 
-/** What "(default)" means for the Requirements interview row: the newest plain Opus at medium effort (A1-D8).
- *  Nothing while the requirements flag is off. */
+/** What "(default)" means for the Requirements interview row: the interview job's pick with nothing stored (the
+ *  Everyday tasks role, else Worca's default) at its effort. Nothing while the requirements flag is off. */
 async function requirementsInterviewState() {
   if (!flagEnabled('requirements')) return {};
-  return { requirementsInterviewDefault: { model: (await requirementsModel(() => listModels(''))) ?? null, effort: DEFAULT_INTERVIEW_EFFORT } };
+  const pick = resolveJobModel('requirementsInterview', { engine: 'claude', own: null });
+  return { requirementsInterviewDefault: { model: pick.model ?? null, effort: pick.effort || DEFAULT_INTERVIEW_EFFORT } };
 }
 /** Settings ▸ PR description model: the stored id + what Generate with AI will actually
- *  use (stored catalog id > the Sonnet-class default). Async because the catalog is. */
+ *  use (the PR description job: stored catalog id > the Quick jobs role > Worca's default). Async because the catalog is. */
 async function prDescriptionModelState() {
   const stored = storedPrDescriptionModel();
   const { model, source } = resolvePrDescriptionModel(await listModels(''), { setting: stored });
@@ -204,19 +207,20 @@ async function prDescriptionModelState() {
  *  (the stored catalog model, else the CLI default). Async because the catalog is. */
 async function agentGenModelState() {
   const stored = storedAgentGenModel();
-  return { agentGenModel: stored, agentGenModelEffective: resolveAgentGenModel(withRole(stored, 'claude', 'agentGenModel'), await listModels('')) };
+  const pick = resolveJobModel('agentGen', { engine: 'claude' });
+  return { agentGenModel: stored, agentGenModelEffective: resolveAgentGenModel({ model: pick.model, effort: pick.effort ?? null }, await listModels('')) };
 }
 
 /** Models › Jobs › Helper jobs › Run naming: the stored pair + what a suggestion will actually run on. */
 async function namingModelState() {
   const stored = storedNamingModel();
-  return { namingModel: stored, namingModelEffective: resolveNamingModel(withRole(stored, 'claude', 'namingModel', { floor: false }), await listModels(''), modelCostConfig) };
+  return { namingModel: stored, namingModelEffective: resolveNamingModel(resolveJobModel('naming', { engine: 'claude' }), await listModels(''), modelCostConfig) };
 }
 
 /** Models › Jobs › Helper jobs › Command summaries: the stored pair + what a summary will actually run on. */
 async function commandSummaryModelState() {
   const stored = storedCommandSummaryModel();
-  return { commandSummaryModel: stored, commandSummaryModelEffective: resolveNamingModel(withRole(stored, 'claude', 'commandSummaryModel', { floor: false }), await listModels(''), modelCostConfig) };
+  return { commandSummaryModel: stored, commandSummaryModelEffective: resolveNamingModel(resolveJobModel('commandSummary', { engine: 'claude' }), await listModels(''), modelCostConfig) };
 }
 
 /** Models › Jobs › Helper jobs › Guide (flag shaperSmallRuns): the stored pair + what a check will run on; {} while off. */

@@ -3,6 +3,40 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Chat moments
+
+**A long chat now has a tick for each message you sent, at the left edge of the conversation.**
+
+Point at a tick and a card shows your message, the first three lines of the reply and, when that turn has a card that asks for something or stands for work, its state. An amber tick has something waiting for you; a red tick has a failure. Click a tick to bring its message to the top of the view, or press **[** and **]** to step to the previous or the next one.
+
+Moments are read from the chat as it is saved, so the chats you already have get them, and they are the same after a reload. The ticks show on the Chat page only: not in the Ask worca dock, a design's chat or the Workflows chat, and not in a window 760px wide or less.
+
+Chips: Chat
+
+Read it: [Chat basics](../chat-basics.md#move-through-a-long-chat)
+
+Pull requests (add each number when it opens):
+
+- Chat moments (#1736)
+
+## A run's agents write memory themselves
+
+**A run's agents now write memory themselves: no approval.**
+
+After each step of a run on this machine, the notes its agents added, changed or emptied go straight into memory, stamped with the run. The run's log names each one. With team memory on, a project note is shared and an emptied shared note leaves the team, with no click. The secret check still stops a push.
+
+A run in a sandbox (Docker or E2B) still proposes its notes. They wait under **Waiting for approval** on the Memory page, with the proposals older runs left, and you approve or reject each one as before.
+
+History keeps the last 20 snapshots of each scope, and each step of a run that changes a note takes one first. **Restore** puts the whole scope back as it was at a snapshot, so it also removes the notes written since. A full scope refuses new notes until a defragment, and a repeating schedule can run the defragment with no one there.
+
+Chips: Memory · Runs · Team memory
+
+Read it: [Memory](../memory.md#what-runs-write)
+
+Pull requests (add each number when it opens):
+
+- A run's agents write memory themselves
+
 ## Vault commands need your own terminal
 
 **worca secrets export, reset and ack now run only in a terminal, after you type a word they show.**

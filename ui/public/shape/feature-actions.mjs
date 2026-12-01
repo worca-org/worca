@@ -9,7 +9,8 @@ import { paintStatusDot } from '../status-dot.mjs';
 import { ACTION_LABEL, RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { resumeLabel, heldResumeNote, heldResumeTitle } from '../../../src/shared/shape/run-status.mjs';
 import { describeStop, heldRunStop, stoppedRunStop } from '../../../src/shared/shape/stop-description.mjs';
-import { verifierStoppedStop } from '../../../src/shared/shape/verifier.mjs';
+import { verifierStoppedStop, verifierWhy } from '../../../src/shared/shape/verifier.mjs';
+import { criteriaOn } from './effort-word.mjs';
 import { stepHead } from './step-card.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
 
@@ -60,7 +61,9 @@ export function drawsVerifierStop(c) {
  *  footer). */
 function describedOf(c, deps, { stopOpen, resumeListed, omit }) {
   if (!c || !c.describe || !c.active || stopOpen) return { held: null, stopped: null, verifier: null };
-  const ctx = (index) => ({ plain: !!deps.plain, runTitle: typeof deps.runTitleOf === 'function' ? deps.runTitleOf(index) || '' : '' });
+  // Slice 12 (D2): `describe` is set only on a marked feature: the live flag AND that marker.
+  const criteria = criteriaOn(undefined, !!c.describe);
+  const ctx = (index) => ({ plain: !!deps.plain, runTitle: typeof deps.runTitleOf === 'function' ? deps.runTitleOf(index) || '' : '', criteria });
   const heldStop = !c.halted && c.held ? heldRunStop(c.held) : null;
   // A host whose own footer draws Resume (`omit`) keeps it: the Resume shows once.
   const stoppedStop = c.halted && !omit.includes('resume') ? stoppedRunStop(c.haltedRun, c) : null;
@@ -233,10 +236,12 @@ export function paintFeatureActions(doc, host, c, deps, { omit = [], menu: withM
   };
   /** Slice 8: a described stop's block: its title, its body line, then its action row. Each button keeps today's path
    *  (the same `pick`, so the same post, confirm and in-flight guard) under today's data-act. */
-  const stopBlock = (cls, d, acts) => {
+  const line = (box, text) => { const why = doc.createElement('span'); why.className = 'shape-feature-held-why'; why.textContent = text; box.appendChild(why); };
+  const stopBlock = (cls, d, acts, { verifier = false } = {}) => {
     const box = doc.createElement('div'); box.className = cls;
     box.appendChild(stepHead(doc, d.title, ''));
-    if (d.body) { const why = doc.createElement('span'); why.className = 'shape-feature-held-why'; why.textContent = d.body; box.appendChild(why); }
+    if (verifier) line(box, verifierWhy(criteriaOn(doc, !!c.describe)));   // slice 11 of the small runs (D12): why the Verifier runs, first
+    if (d.body) line(box, d.body);
     const actions = renderStopActions(doc, d, { onMain: () => pick[acts[0]](main), onOther: () => pick[acts[1]](other) });
     const main = actions.querySelector('.stopa-main');
     const other = actions.querySelector('.stopa-other');
@@ -249,7 +254,7 @@ export function paintFeatureActions(doc, host, c, deps, { omit = [], menu: withM
   let row = null;
   if (desc.held) stopBlock('shape-feature-held stopa-block', desc.held, ['start']);
   else if (desc.stopped) stopBlock('stopa-block', desc.stopped, ['resume', 'replan']);
-  else if (desc.verifier) stopBlock('shape-feature-held stopa-block', desc.verifier, ['resume']);
+  else if (desc.verifier) stopBlock('shape-feature-held stopa-block', desc.verifier, ['resume'], { verifier: true });
   else if (held) {
     row = doc.createElement('div'); row.className = 'shape-feature-held';
     const dot = doc.createElement('span');                        // paintStatusDot owns its className

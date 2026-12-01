@@ -72,6 +72,23 @@ test('the design pick wins, then the Models page row, then the role, then the en
   assert.deepEqual(designModelPick('lead', { engine: 'claude', settings: () => { throw new Error('bad file'); } }).source, 'role', 'an unreadable setting is none');
 });
 
+test('"Let Claude Code decide" as the role: no model, the lead and builders keep their own effort', async () => {
+  const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, FLAG: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
+  const home = mkdtempSync(join(tmpdir(), 'worca-design-cli-'));
+  process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+  const { setModelRoles } = await import('../src/core/settings.mjs');
+  try {
+    await setModelRoles({ claude: { deep: { cliDecides: true }, everyday: { cliDecides: true } } });
+    assert.deepEqual(designModelPick('lead', { engine: 'claude', settings: () => ({}) }), { model: null, effort: 'high', source: 'default' });
+    assert.deepEqual(designModelPick('builder', { engine: 'claude', settings: () => ({}) }), { model: null, effort: 'medium', source: 'default' });
+  } finally {
+    for (const [k, v] of [['HOME', prev.HOME], ['USERPROFILE', prev.USERPROFILE], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prev.FLAG]]) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+    try { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch { /* best effort */ }
+  }
+});
+
 test('resolveDesignModel and designBuildModels read the design picks', () => {
   const design = { engine: 'claude', models: { lead: { model: 'claude-opus-5-5', effort: 'xhigh' }, builder: { model: 'claude-sonnet-5-5' } } };
   assert.deepEqual(resolveDesignModel('lead', { engine: 'claude', design }), { model: 'claude-opus-5-5', effort: 'xhigh' });

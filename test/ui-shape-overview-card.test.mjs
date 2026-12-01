@@ -1,5 +1,5 @@
 // test/ui-shape-overview-card.test.mjs — the feature page's Overview card (R-po-2, ui/public/shape/overview-card.mjs):
-// the pure model (Goal, Effort, role names, the "Where the work is" rows, the current run's bar, the four tiles), the
+// the pure model (Goal, Effort, role names, the "Where the work is" rows, the one runs-done bar, the four tiles), the
 // wording switch and the painted card as group-page.mjs hosts it. Every value comes from real state; a missing one leaves
 // its row or tile out.
 import { test, afterEach } from 'node:test';
@@ -12,6 +12,9 @@ import { buildGroupPage, paintGroupPage } from '../ui/public/group-page.mjs';
 import { _resetAnswerer } from '../ui/public/answerer.mjs';
 import { rowOf, featureOf, prOf, routeRows, routeRow, labelRow, labelValue, tilesOf, NINE_FOUR_BUILT } from './helpers/shape-overview-card.mjs';
 import { featureCostModel } from '../ui/public/shape/feature-cost.mjs';
+import { featureStateLine } from '../ui/public/shape/feature-card.mjs';
+import { snapshotFromState } from '../ui/public/ask-run-card.mjs';
+import { REPLAY_FRAMES } from './helpers/run-states.mjs';
 
 // Loaded per test, so a missing module fails each test by name instead of the whole file at once.
 const load = () => import('../ui/public/shape/overview-card.mjs');
@@ -41,14 +44,17 @@ function page({ runs = THREE_OF_FIVE, plain, prs, costUsd, ...over } = {}) {
   const deps = { onAction: () => {}, onTab: () => {}, mountQuestion: () => {}, mountOverview: () => {}, mountDecisions: () => {}, logsHref: (mb) => mb.href || '#' };
   const paint = (next = {}) => {
     const o = { runs, plain, prs, costUsd, ...over, ...next };
-    const row = rowOf(o.runs, { prs: o.prs || {} });
+    const row = rowOf(o.runs, { prs: o.prs || {}, checks: o.checks });
     if (o.costUsd !== undefined) row.costUsd = o.costUsd;
+    // Slice 9: a flag-started feature's row, as groupRow gives it, carries `smallRuns` and its Verifier rounds.
+    if (o.smallRuns) Object.assign(row, { smallRuns: true, checks: o.checks || null });
     paintGroupPage(root, { row, project: 'acme', tab: 'runs', overview: true, logs: true, requirements: o.layout !== false,
       feature: featureOf({ ...o, prs: o.prs || {} }), ...(o.plain === undefined ? {} : { plain: o.plain }),
       ...(o.view || {}) }, deps);
   };
   paint();
-  return { doc, root, paint, card: () => root.querySelector('.gpage-card'), bar: () => root.querySelector('.gpage-card .run-status-bar') };
+  return { doc, root, paint, card: () => root.querySelector('.gpage-card'), bar: () => root.querySelector('.gpage-card .run-status-bar'),
+    runsBar: () => root.querySelector('.gpage-card .gpage-runs-bar') };
 }
 
 // ── the model ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -66,6 +72,7 @@ test('model: it is pure: the same input gives the same output and the input is l
   const before = JSON.stringify([feature, row]);
   assert.deepEqual(overviewCardModel(feature, row), overviewCardModel(feature, row));
   assert.equal(JSON.stringify([feature, row]), before);
+  assert.equal(overviewCardModel(feature, row).runsBar?.text, '3 of 5 runs done', 'the purity covers the runs bar');
 });
 
 test('branch row: 0, 3 and 5 of 5 done', async () => {
@@ -159,54 +166,220 @@ test('pull request row: shipped with no open PR keeps the row, with no state wor
   }
 });
 
-// ── the current run's bar ────────────────────────────────────────────────────────────────────────────────────────────
+// ── the one bar: the runs done (slice 10, R-ux-6, R-qa-1) ────────────────────────────────────────────────────────────
 const TWO_DONE = (third) => ['done', 'done', third, 'scheduled', 'scheduled'];
+/** 9 runs: `done` finished, the next one `going`, the rest not started. */
+const OF_NINE = (done = 5, going = 'working') => [...Array(done).fill('done'), going, ...Array(8 - done).fill('scheduled')];
+const SIX = OF_NINE();
+const NINE_DONE = Array(9).fill('done');
+const everyPr = (state) => Object.fromEntries(NINE_DONE.map((_, i) => [i + 1, prOf(20 + i, { state })]));
+const shown = (el) => !el.closest('[hidden]');
+/** Every progress bar a reader can see on the card, of any kind. */
+const visibleBars = (p) => [...p.card().querySelectorAll('.run-prog, .run-prog-chain, [role="progressbar"]')].filter(shown);
+const widthOf = (bar) => Number.parseFloat(bar.querySelector('.run-chain-track > .run-prog-fill').style.width);
+/** The runs bar, shown, as [visible label, valuenow, valuemax, valuetext]. */
+const saidBy = (p) => {
+  const bar = p.runsBar();
+  assert.ok(bar, 'the card has the runs bar (.gpage-runs-bar)');
+  assert.equal(shown(bar), true, 'the runs bar is shown');
+  return [bar.querySelector('.run-chain-label')?.textContent, ...['aria-valuenow', 'aria-valuemax', 'aria-valuetext'].map((a) => bar.getAttribute(a))];
+};
+const SAID = (d, n) => [`${d} of ${n} runs done`, String(d), String(n), `${d} of ${n} runs done`];
+/** A Verifier round's check item as app.js builds it. */
+const CHECK = (round, state, over = {}) => ({ kind: 'check', key: `check:feat_1/v${round}`, round, state, gaps: null, pipelineId: `v${round}`, runId: '',
+  href: '#history/k/v1', cost: 1, ...over });
 
-test('run bar: shown and named while going or asking, hidden when paused, between runs or held for a clash', async () => {
-  const bar = async (over) => (await modelOf(over)).runBar;
-  assert.deepEqual(await bar({ runs: TWO_DONE('working') }), { show: true, name: 'Run 3: Build' });
-  assert.deepEqual(await bar({ runs: TWO_DONE('working'), plain: true }), { show: true, name: 'The run going now: Build' });
-  assert.deepEqual(await bar({ runs: TWO_DONE('asking') }), { show: true, name: 'Run 3: Plan' });
-  assert.equal((await bar({ runs: TWO_DONE('starting') })).show, true, 'starting is going');
-  for (const state of ['paused', 'failed', 'stopped', 'scheduled']) assert.equal((await bar({ runs: TWO_DONE(state) })).show, false, state);
-  assert.equal((await bar({ runs: ALL_DONE })).show, false, 'nothing goes');
-  const clash = (index) => ({ index, ticketId: `t${index}`, reason: 'Runs 1 and 2 change the same lines' });
-  assert.equal((await bar({ runs: TWO_DONE('asking'), held: clash(3) })).show, false, 'the current run is held for a clash');
-  assert.equal((await bar({ runs: TWO_DONE('working'), held: clash(4) })).show, true, 'another run\'s clash hides nothing');
+test('one bar: the model\'s runsBar holds the runs done of the runs, the group\'s fill and the words, in both wordings; runBar is gone', async () => {
+  const fraction = rowOf(SIX).model.progress.fraction;
+  for (const plain of [false, true]) {
+    const m = await modelOf({ runs: SIX, plain });
+    assert.deepEqual(m.runsBar, { show: true, done: 5, total: 9, fraction, text: '5 of 9 runs done' }, `plain ${plain}`);
+    assert.equal('runBar' in m, false, 'the current run\'s bar left the model');
+  }
+  assert.equal((await modelOf({ runs: NINE_DONE })).runsBar?.show, false, 'a ready group');
 });
 
-test('run bar: its name is "Run {n}: {Stage}" or "The run going now: {Stage}", and without a stage the run alone', async () => {
-  const { runBarName } = await load();
-  assert.equal(runBarName(3, 'Build', { plain: false }), 'Run 3: Build');
-  assert.equal(runBarName(3, 'Build', { plain: true }), 'The run going now: Build');
-  for (const none of ['', null, undefined]) {
-    assert.equal(runBarName(3, none, { plain: false }), 'Run 3');
-    assert.equal(runBarName(3, none, { plain: true }), 'The run going now');
+test('one bar: during run 6\'s build the card has one bar "5 of 9 runs done" and the detail "Run 6 of 9 · Build"', () => {
+  // The state line as app.js featureLineOf computes it: the feature view and the live run's store snapshot.
+  const six = { ...snapshotFromState({ id: 'p6', ...REPLAY_FRAMES[15] }), source: 'live', runId: 'r6' };
+  for (const [name, over] of [['no run has the next turn', {}], ['run 7 has the next turn', { nextTurn: true }]]) {
+    const slices = [...Array(6).fill({}), over];
+    const view = { ...featureOf({ runs: SIX, slices }), asks: [] };
+    const stateLine = featureStateLine(view, { snapOf: (pid) => (pid === 'p6' ? six : null) });
+    const p = page({ runs: SIX, slices, view: { stateLine } });
+    assert.equal(p.card().querySelector('.run-status-detail').textContent, 'Run 6 of 9 · Build', name);
+    assert.deepEqual(saidBy(p), SAID(5, 9), name);
+    assert.deepEqual(visibleBars(p), [p.runsBar()], `${name}: exactly one bar`);
+    assert.equal(p.runsBar().querySelectorAll('.run-prog-fill').length, 1, `${name}: one solid fill`);
+    assert.ok(Math.abs(widthOf(p.runsBar()) - rowOf(SIX).model.progress.fraction * 100) < 0.01, `${name}: the group's fill (${widthOf(p.runsBar())}%)`);
+    assert.deepEqual(tilesOf(p.root)[0], ['5 of 9', 'runs done'], `${name}: the runs-done tile stays`);
   }
 });
 
-test('run bar: painted as a named group the Tab key reaches', () => {
-  const p = page({ runs: TWO_DONE('working') });
-  const bar = p.bar();
-  assert.equal(bar.hidden, false);
-  assert.deepEqual(['role', 'aria-label', 'tabindex'].map((a) => bar.getAttribute(a)), ['group', 'Run 3: Build', '0']);
-  bar.focus();
-  assert.equal(p.doc.activeElement, bar);
-  const plain = page({ runs: TWO_DONE('working'), plain: true });
-  assert.equal(plain.bar().getAttribute('aria-label'), 'The run going now: Build');
-  assert.equal(page({ runs: TWO_DONE('paused') }).bar().hidden, true, 'paused');
+test('one bar: a progressbar, valuenow 5, valuemax 9, valuetext "5 of 9 runs done", named "Runs", not in the Tab order', () => {
+  const p = page({ runs: SIX });
+  saidBy(p);
+  const bar = p.runsBar();
+  assert.deepEqual(['role', 'aria-label', 'aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-valuetext', 'tabindex'].map((a) => bar.getAttribute(a)),
+    ['progressbar', 'Runs', '0', '9', '5', '5 of 9 runs done', null]);
+  assert.equal(bar.matches('a, button, input, select, textarea'), false, 'not a control');
+  assert.equal(bar.querySelector('a, button, input, [tabindex]'), null);
+  assert.equal(p.card().querySelectorAll('[role="progressbar"]').length, 1);
+  assert.deepEqual(['role', 'aria-label', 'tabindex'].map((a) => p.bar().getAttribute(a)), [null, null, null], 'the old run bar is no named group any more');
 });
 
-test('run bar: between runs it is hidden, though the status block keeps the last bar elsewhere (hold)', () => {
-  const p = page({ runs: TWO_DONE('working') });
-  assert.equal(p.bar().hidden, false, 'the fixture: run 3 is going');
-  p.paint({ runs: ['done', 'done', 'done', 'scheduled', 'scheduled'] });
-  assert.equal(p.bar().hidden, true, 'between runs');
-  p.paint({ runs: ['done', 'done', 'done', 'working', 'scheduled'] });
-  assert.equal(p.bar().hidden, false);
-  assert.equal(p.bar().getAttribute('aria-label'), 'Run 4: Build', 'named for the run that goes now');
-  p.paint({ runs: ['done', 'done', 'done', 'working', 'scheduled'], held: { index: 4, ticketId: 't4', reason: 'a clash' } });
-  assert.equal(p.bar().hidden, true, 'held for a clash');
+test('one bar: no Plan / Build / Review / Ready bar and no chain bar in the status head while going, asking, paused and between runs', () => {
+  const cases = [
+    ['going', { runs: SIX }],
+    ['asking', { runs: OF_NINE(5, 'asking') }],
+    ['paused', { runs: OF_NINE(5, 'paused') }],
+    ['between runs', { runs: OF_NINE(5, 'scheduled') }],
+    // The next step repaints the status head a second time (group-page.mjs paintNextHead).
+    ['a paused next step', { runs: OF_NINE(5, 'paused'), view: { next: { kind: 'paused', word: 'Paused', detail: 'Run 6 is paused' } } }],
+    ['a stop as the next step', { runs: OF_NINE(5, 'asking'), view: { next: { kind: 'stop', state: 'needs-you', word: 'Needs you', detail: 'Your turn: run 6' } } }],
+  ];
+  for (const [name, over] of cases) {
+    const p = page(over);
+    p.paint();                                                   // a second frame draws no bar back
+    assert.equal(p.card().querySelector('.run-status-group').hidden, true, `${name}: no chain bar in the status head`);
+    assert.equal(p.bar().hidden, true, `${name}: no stage bar`);
+    assert.deepEqual([...p.card().querySelectorAll('.run-prog-mark')].filter(shown).map((n) => n.textContent), [], `${name}: no stage names`);
+    assert.deepEqual(visibleBars(p), [p.runsBar()], `${name}: only the runs bar`);
+    assert.deepEqual(saidBy(p), SAID(5, 9), name);
+  }
+});
+
+test('one bar: a page root reused from outside the layout keeps no old stage bar between runs', () => {
+  const p = page({ runs: TWO_DONE('working'), layout: false });
+  assert.equal(p.bar().hidden, false, 'the fixture: outside the layout the stage bar shows');
+  // Between two runs the status block would hold the last stage bar (slice 3's hold).
+  p.paint({ layout: true, runs: TWO_DONE('scheduled') });
+  assert.equal(p.bar().hidden, true);
+  assert.deepEqual(saidBy(p), SAID(2, 5));
+});
+
+test('one bar: "0 of 9 runs done" before a run is done, and with no flag-started row "9 of 9 runs done" while a check row holds', () => {
+  assert.deepEqual(saidBy(page({ runs: OF_NINE(0) })), SAID(0, 9));
+  const checks = [CHECK(1, 'verifying')];
+  assert.notEqual(rowOf(NINE_DONE, { checks }).model.state, 'ready', 'the fixture: the Verifier holds the group');
+  assert.deepEqual(saidBy(page({ runs: NINE_DONE, checks })), SAID(9, 9));
+});
+
+// ── slice 9 (R-po-6, R-arch-2): the bar of a flag-started feature counts the Verifier's check ───────────────────────
+test('s9: a flag-started feature with 9 runs done and the Verifier checking is one stretch short and says so', () => {
+  const p = page({ smallRuns: true, runs: NINE_DONE, checks: [CHECK(1, 'verifying')] });
+  const label = 'All 9 runs done · the Verifier is checking';
+  assert.deepEqual(saidBy(p), [label, '9', '10', label]);
+  assert.ok(Math.abs(widthOf(p.runsBar()) - 90) < 0.01, `${widthOf(p.runsBar())}%`);
+  assert.equal(p.runsBar().getAttribute('role'), 'progressbar');
+});
+
+test('s9 R-po-6: 15 runs done and round 1 checking, then "15 of 19 runs done" after 4 fix runs, then "checked" once passed', async () => {
+  const fifteen = Array(15).fill('done');
+  const p = page({ smallRuns: true, runs: fifteen, checks: [CHECK(1, 'verifying')] });
+  const checking = 'All 15 runs done · the Verifier is checking';
+  assert.deepEqual(saidBy(p), [checking, '15', '16', checking]);
+  assert.ok(Math.abs(widthOf(p.runsBar()) - (15 / 16) * 100) < 0.01, `${widthOf(p.runsBar())}%`);
+  const added = [...fifteen, 'scheduled', 'scheduled', 'scheduled', 'scheduled'];   // added, none started: exactly 15 of 19
+  p.paint({ runs: added, checks: [CHECK(1, 'gaps', { gaps: 4 })] });
+  assert.deepEqual(saidBy(p), ['15 of 19 runs done', '15', '20', '15 of 19 runs done']);
+  assert.ok(widthOf(p.runsBar()) < (15 / 19) * 100, `${widthOf(p.runsBar())}% is below 15 of 19`);
+  // Passed: the group is ready, so the bar is hidden; its model still says checked, full.
+  const passed = [CHECK(1, 'passed', { gaps: 0 })];
+  const row = { ...rowOf(fifteen, { checks: passed }), smallRuns: true, checks: passed };
+  assert.equal(row.model.state, 'ready', 'the fixture');
+  const { overviewCardModel } = await load();
+  const m = overviewCardModel(featureOf({ runs: fifteen }), row);
+  assert.deepEqual([m.runsBar.show, m.runsBar.label ?? m.runsBar.text], [false, 'All 15 runs done · checked']);
+  assert.equal(m.runsBar.fill ?? m.runsBar.fraction, 1, 'full');
+  assert.deepEqual([m.runsBar.valueNow ?? m.runsBar.done, m.runsBar.valueMax ?? m.runsBar.total], [16, 16], 'announced full only now');
+  p.paint({ runs: fifteen, checks: passed });
+  assert.equal(p.runsBar().hidden, true, 'no bar where none is drawn today');
+});
+
+test('s9: the bar of a checking feature repaints its values only when they change', () => {
+  const p = page({ smallRuns: true, runs: NINE_DONE, checks: [CHECK(1, 'verifying')] });
+  saidBy(p);
+  const bar = p.runsBar();
+  const observer = new p.doc.defaultView.MutationObserver(() => {});
+  observer.observe(bar, { childList: true, subtree: true, attributes: true, characterData: true });
+  p.paint();
+  assert.deepEqual(observer.takeRecords().map((r) => `${r.type} ${r.attributeName || ''}`), []);
+  observer.disconnect();
+  assert.equal(bar.getAttribute('aria-valuemax'), '10');
+});
+
+test('one bar: hidden with 1 run and when ready, in review or merged, and shown again when a run goes again', () => {
+  const one = page({ runs: ['working'] });
+  assert.ok(one.runsBar(), 'the layout has the bar\'s element');
+  assert.deepEqual(visibleBars(one), [], '1 run: no bar');
+  const ended = [['ready', { runs: NINE_DONE }], ['in-review', { runs: NINE_DONE, mode: 'stacked', prs: everyPr('OPEN') }],
+    ['merged', { runs: NINE_DONE, mode: 'stacked', prs: everyPr('MERGED') }]];
+  for (const [state, over] of ended) {
+    assert.equal(rowOf(over.runs, { prs: over.prs }).model.state, state, 'the fixture');
+    const p = page({ runs: SIX });
+    assert.deepEqual(saidBy(p), SAID(5, 9), state);
+    p.paint(over);
+    assert.equal(p.runsBar().hidden, true, state);
+    assert.deepEqual(visibleBars(p), [], state);
+    p.paint({ runs: SIX, mode: null, prs: {} });               // the same counts as before it was hidden
+    assert.deepEqual(saidBy(p), SAID(5, 9), `${state}, then going again`);
+  }
+});
+
+test('one bar: a changed count repaints the label and the values, and a changed fill alone repaints the fill', () => {
+  const p = page({ runs: SIX });
+  assert.deepEqual(saidBy(p), SAID(5, 9));
+  const fraction = (runs) => rowOf(runs).model.progress.fraction * 100;
+  const asking = OF_NINE(5, 'asking');
+  assert.ok(Math.abs(fraction(SIX) - fraction(asking)) > 0.5, 'the fixture: the same counts, another fill');
+  p.paint({ runs: asking });
+  assert.ok(Math.abs(widthOf(p.runsBar()) - fraction(asking)) < 0.01, `the fill follows run 6 (${widthOf(p.runsBar())}%)`);
+  p.paint({ runs: OF_NINE(6) });
+  assert.deepEqual(saidBy(p), SAID(6, 9));
+  assert.ok(Math.abs(widthOf(p.runsBar()) - fraction(OF_NINE(6))) < 0.01);
+});
+
+test('one bar: an unchanged repaint records no mutation', async () => {
+  const { overviewCardModel, paintOverviewCard } = await load();
+  const p = page({ runs: SIX });
+  const bar = p.runsBar();
+  assert.ok(bar, 'the runs bar');
+  const nodes = [...bar.children];
+  const observer = new p.doc.defaultView.MutationObserver(() => {});
+  observer.observe(bar, { childList: true, subtree: true, attributes: true, characterData: true });
+  p.paint();
+  p.paint();
+  paintOverviewCard(p.card(), overviewCardModel(featureOf({ runs: SIX }), rowOf(SIX)));
+  assert.deepEqual(observer.takeRecords().map((r) => `${r.type} ${r.target.className} ${r.attributeName || ''}`), []);
+  observer.disconnect();
+  assert.equal(p.runsBar(), bar, 'the same node');
+  nodes.forEach((n, i) => assert.equal(bar.children[i], n, `child ${i}`));
+});
+
+test('one bar: on, off, on again, it exists only with the layout', () => {
+  const p = page({ runs: SIX, layout: false });
+  const count = () => p.root.querySelectorAll('.gpage-runs-bar').length;
+  assert.equal(count(), 0, 'never in the flag-off DOM');
+  for (const [layout, want] of [[true, 1], [true, 1], [false, 0], [false, 0], [true, 1]]) {
+    p.paint({ layout });
+    assert.equal(count(), want, `layout ${layout}`);
+  }
+  assert.deepEqual(saidBy(p), SAID(5, 9), 'painted again');
+});
+
+test('one bar: it is the last child of .run-status, after the status head, and the Goal row follows the sheet head', () => {
+  const p = page({ runs: SIX });
+  const bar = p.runsBar();
+  assert.ok(bar, 'the runs bar');
+  assert.ok(bar.matches('div.run-prog-chain.gpage-runs-bar'), bar.className);
+  const status = p.card().querySelector(':scope > .rd-sheet-head > .run-status');
+  assert.equal(bar.parentElement, status, 'inside the status block, so the head\'s buttons column is untouched');
+  assert.equal(status.lastElementChild, bar);
+  assert.ok(status.querySelector(':scope > .run-status-head').compareDocumentPosition(bar) & p.doc.defaultView.Node.DOCUMENT_POSITION_FOLLOWING);
+  const [head, labels] = p.card().children;
+  assert.ok(head.matches('.rd-sheet-head') && labels.matches('.gpage-labels'), `${head.className} | ${labels.className}`);
+  assert.equal(labels.querySelector('.rd-kv-row:not([hidden])').dataset.fact, 'goal');
 });
 
 // ── wording ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -230,7 +403,6 @@ test('wording: plain only for a plain lead', async () => {
   const feature = featureOf();
   const row = rowOf(THREE_OF_FIVE);
   assert.deepEqual(overviewCardModel(feature, row), overviewCardModel(feature, row, { plain: false }));
-  assert.equal(overviewCardModel(feature, row).runBar.name, 'Run 4: Build');
 });
 
 // ── Goal, Effort, Requirements ───────────────────────────────────────────────────────────────────────────────────────
@@ -355,6 +527,22 @@ test('effort row: run count and Worca\'s reason', () => {
   assert.equal(line.getAttribute('aria-label'), line.title, 'its name is its tooltip');
 });
 
+test('R-qa-9 effort: a marked feature shows a stored old security reason as "security or compliance rules" and keeps the stored text; unmarked, as stored', async () => {
+  const { overviewCardModel } = await load();
+  const stored = 'Worca picks Thorough: it touches security or compliance requirements';
+  const shown = 'Worca picks Thorough: it touches security or compliance rules';
+  const feature = featureOf({ runs: THREE_OF_FIVE, overview: { goal: 'G', branch: 'feat/p3', started: 'dev', reason: stored } });
+  assert.equal(overviewCardModel(feature, rowOf(THREE_OF_FIVE), { criteria: false }).effort.reason, stored, 'unmarked: byte-identical');
+  assert.equal(overviewCardModel(feature, rowOf(THREE_OF_FIVE), { criteria: true }).effort.reason, shown);
+  assert.equal(feature.overview.reason, stored, 'the view keeps the stored words');
+  // On the painted card: the live flag AND the mark.
+  const tipOf = (flags, f = feature) => labelRow(criteriaPage(flags, f), 'effort').querySelector('.effort-line').title;
+  const tip = (reason) => `Complex task: ${reason.replace('Worca picks Thorough: ', '')}. Worca suggested Thorough. You chose Balanced. No estimate: not enough history yet.`;
+  assert.equal(tipOf('shaperSmallRuns'), tip(shown), 'flag on, marked');
+  assert.equal(tipOf(''), tip(stored), 'flag off, marked');
+  assert.equal(tipOf('shaperSmallRuns', { ...feature, ship: { ready: false, mode: null } }), tip(stored), 'flag on, unmarked');
+});
+
 test('effort row: an origin run with no stored reason has no reason clause', () => {
   const p = page({ overview: { goal: 'G', branch: 'feat/p3', started: 'dev', reason: '' } });
   const line = labelRow(p.root, 'effort').querySelector('.effort-line');
@@ -445,13 +633,13 @@ test('paint is idempotent: a repaint with the same data keeps every node and the
   const { overviewCardModel, paintOverviewCard } = await load();
   const p = page({ prs: { 1: prOf(12) } });
   const parts = () => [labelRow(p.root, 'goal').querySelector('.rd-kv-v'), p.root.querySelector('.gpage-card .effort-line'),
-    routeRow(p.root, 'Pull request').querySelector('a'), p.bar()];
+    routeRow(p.root, 'Pull request').querySelector('a')];
   const before = parts();
-  assert.ok(before.every(Boolean), 'the fixture: goal, Effort line, PR link and run bar');
+  assert.ok(before.every(Boolean), 'the fixture: goal, Effort line and PR link');
   const seen = [];
   const observer = new p.doc.defaultView.MutationObserver((records) => seen.push(...records));
   for (const sel of ['.gpage-labels', '.gpage-route']) observer.observe(p.root.querySelector(`.gpage-card > ${sel}`), { childList: true, subtree: true });
-  for (const focus of [before[2], before[3]]) {
+  for (const focus of [before[2]]) {
     focus.focus();
     p.paint();
     assert.equal(p.doc.activeElement, focus);
@@ -657,3 +845,42 @@ test('painted tiles: no ticking class or anchor, and nothing the Tab key reaches
   assert.equal(host.querySelector('[aria-hidden="true"]'), null, 'a screen reader reads every value and label');
 });
 
+
+// ── Slice 12 (H2, H6, D2, D4): with the flag on, a marked feature's label row and tile say "Story criteria" ──────────────
+const STORY_CRITERIA_TIP = 'Story criteria: what must be true for this story to be done.';
+/** The feature layout's page painted in a document whose <html> carries `flags` (the global document while it paints). */
+function criteriaPage(flags, feature = featureOf({ runs: THREE_OF_FIVE, ledger: NINE_FOUR_BUILT })) {
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  const doc = trackDom(new JSDOM(`<!doctype html><html data-flags="${flags}"><body></body></html>`)).window.document;
+  globalThis.document = doc;
+  try {
+    const root = buildGroupPage(doc);
+    doc.body.append(root);
+    paintGroupPage(root, { row: rowOf(THREE_OF_FIVE), project: 'acme', tab: 'runs', overview: true, logs: true, requirements: true, feature },
+      { onAction: () => {}, onTab: () => {}, mountQuestion: () => {}, mountOverview: () => {}, mountDecisions: () => {}, logsHref: (mb) => mb.href || '#' });
+    return root;
+  } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+}
+const criteriaLabel = (root) => labelRow(root, 'requirements').querySelector('.rd-kv-k');
+
+test('H2, H6: flag on and marked, the label reads "Story criteria" with the tip as title and aria-description and no tab stop; the tile reads "story criteria built"', () => {
+  const root = criteriaPage('shaperSmallRuns');
+  const label = criteriaLabel(root);
+  assert.equal(label.textContent, 'Story criteria');
+  assert.equal(label.getAttribute('title'), STORY_CRITERIA_TIP);
+  assert.equal(label.getAttribute('aria-description'), STORY_CRITERIA_TIP);
+  assert.equal(label.hasAttribute('tabindex'), false, 'no tab stop');
+  assert.equal(root.querySelectorAll(`[title="${STORY_CRITERIA_TIP}"]`).length, 1, 'no other element has the tip');
+  assert.equal(root.querySelectorAll(`[aria-description="${STORY_CRITERIA_TIP}"]`).length, 1);
+  assert.deepEqual(tilesOf(root), [['3 of 5', 'runs done'], ['4 of 9', 'story criteria built'], ['$4.20', 'cost']]);
+  // H1: a marked feature with the flag off, and an unmarked one with the flag on, read as today.
+  const off = criteriaPage('');
+  assert.equal(criteriaLabel(off).textContent, 'Requirements');
+  assert.deepEqual([criteriaLabel(off).hasAttribute('title'), criteriaLabel(off).hasAttribute('aria-description')], [false, false]);
+  assert.deepEqual(tilesOf(off)[1], ['4 of 9', 'requirements built']);
+  const unmarked = criteriaPage('shaperSmallRuns', { ...featureOf({ runs: THREE_OF_FIVE }), ship: { ready: false, mode: null } });
+  assert.equal(criteriaLabel(unmarked).textContent, 'Requirements');
+  assert.equal(criteriaLabel(unmarked).hasAttribute('aria-description'), false);
+  assert.equal(tilesOf(unmarked).some(([, l]) => /criteri/.test(l)), false);
+});

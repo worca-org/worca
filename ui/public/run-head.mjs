@@ -236,11 +236,12 @@ function runHead(f) {
       before: [btn('how-to-merge', 'How to merge')], cta: f.canCreatePr ? { state: 'create' } : null };
   }
   // The tracker's Push labels ("In {source} here", "On the remote") say where the work is.
-  if (f.push) return { ...NONE, key: 'push', status: { line: 'Ready to ship' }, before: tryIt, cta: { state: 'push', label: pushLabel(f.pushState), title: pushTip(f.source, f.pushState),
+  if (f.push) return { ...NONE, key: 'push', status: m.prUnknown ? null : { line: 'Ready to ship' }, before: tryIt, cta: { state: 'push', label: pushLabel(f.pushState), title: pushTip(f.source, f.pushState),
     disabled: f.pushState?.state === 'pushed' || f.pushState?.state === 'diverged' } };
   if (m.state !== 'ready') return { ...NONE, key: m.state };             // merged into its base without a PR (inBase)
-  // A mock run's change is a placeholder: it never reads as work that is ready.
-  const readyStatus = f.mock ? { word: 'Mock run', line: 'Mock run · no model was called' } : { line: `Ready to ship · not in ${base} yet` };
+  // A mock run's change is a placeholder: it never reads as work that is ready. With the PR status unknown the model's
+  // own line stands: nothing here knows that the work is not in its base.
+  const readyStatus = f.mock ? { word: 'Mock run', line: 'Mock run · no model was called' } : f.m.prUnknown ? null : { line: `Ready to ship · not in ${base} yet` };
   // No remote: a PR has nowhere to go, so the head offers the way to get one and the way to land it without.
   if (f.noRemote && !pr) {
     return { ...NONE, key: 'no-remote', status: readyStatus,
@@ -453,7 +454,7 @@ function prRoute(f) {
     const line = ended || merged ? 'Not opened'
       : g ? `Opens from the ${g.kind}'s Ship card once all ${g.total} runs are done`
         : live ? 'Opens when the changes are done'
-          : f.prInput === 'PENDING' ? 'Opening' : f.noRemote ? 'Needs a git remote' : f.canCreatePr ? (f.baseLine && f.baseLine.canResolve ? 'Opens once the conflicts are resolved' : 'Not opened yet') : 'Not opened';
+          : f.prInput === 'PENDING' ? 'Opening' : f.prInput === 'UNKNOWN' ? 'PR status unknown' : f.noRemote ? 'Needs a git remote' : f.canCreatePr ? (f.baseLine && f.baseLine.canResolve ? 'Opens once the conflicts are resolved' : 'Not opened yet') : 'Not opened';
     rows.push(row('pr', 'future', txt('Pull request'), txt(line)));
   }
   const tLine = merged ? 'Merged here'

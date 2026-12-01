@@ -30,7 +30,7 @@ import { PICTURE_TYPES, readKeptPicture } from './pictures.mjs';
 import { validatePlan } from './plan.mjs';
 import { createDesignBuilds, RESTORE_RUNNING, ROUND_STARTING } from './registry.mjs';
 import { SOUND_DIR, soundTracks } from './sound.mjs';
-import { designDenyRules, designModelPick } from './spawn-options.mjs';
+import { designDenyRules, designModelPick, designRoleRefusal } from './spawn-options.mjs';
 import {
   createDesign, deleteDesign, DESIGN_MODEL_ROLES, designsWithUnknownCost, getBuild, getDesign, getPicture, latestBuild,
   listAgents, listDesigns, listPictures, updateDesign,
@@ -304,6 +304,8 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
     const projectDir = await projectDirFor(projectKey);
     // The design's own lead and builder picks, checked against the engine it will build on.
     const models = ownPicks(await checkModels(body.models, engine));
+    const unset = await designRoleRefusal({ engine, design: { models } });
+    if (unset) throw new DesignRefusal(409, unset.message, unset.code);
     const check = designEngineGate({
       engine, allowed: body.allowUnguarded === true, project: !!projectDir, design: { models },
       rules: { deny: await designDenyRules({ projectDir }) }, models: designBuildModels({ engine, models }),

@@ -89,7 +89,7 @@ const criteria = ({ list = SIX, noExample = [], failing = [] } = {}) => {
 };
 const REQ_PQ = (over = {}) => ({ id: 'q-req-1', kind: 'plan', nodeId: 'requirements', executionId: 'e1',
   plan: { file: '/x/requirements.md', round: 1, revisable: true, nodeId: 'requirements', smallRuns: true, roleNode: 'n_reqroles', criteria: criteria(), decisions: [], lead: 'architect', ...over } });
-const NO_EXAMPLE = '1 requirement has no example yet: ask for changes';
+const NO_EXAMPLE = '1 criterion has no example yet: ask for changes';
 
 const REQS = [{ id: 'R-ux-1', text: 'The template editor shows a preview' }, { id: 'R-ux-2', text: 'The preview shows light mode' }];
 const SCREENS = [{ section: 'editor', name: 'Template editor', ids: ['R-ux-1'], pieces: [{ tag: 'h1', text: 'Editor' }] },
@@ -152,16 +152,16 @@ function rowMenu(m, i, label) {
 // `post` per button: the payload today's card posts for that option; `typed` the words sent through the card's field.
 
 const ROWS = [
-  { name: 'Start', card: (o) => careCard(CARE_PQ(), o), title: 'Your turn: pick the effort', main: 'Start requirements',
-    then: 'the roles write about 16 requirements. Effort is fixed after Start.', other: null,
+  { name: 'Start', card: (o) => careCard(CARE_PQ(), o), title: 'Your turn: pick the effort', main: 'Start shaping',
+    then: 'the roles write the criteria.', other: null,
     onMain: { post: { care: { position: 'thorough' } }, hook: 'care-go' } },
-  { name: 'Requirements', card: (o) => reqCard(REQ_PQ(), o), title: 'Your turn: agree 6 requirements', main: 'Agree 6 requirements',
-    then: 'the prototype is offered. A requirement can still change later.', other: 'Ask for changes',
+  { name: 'Requirements', card: (o) => reqCard(REQ_PQ(), o), title: 'Your turn: agree 6 criteria', main: 'Agree 6 criteria',
+    then: 'the prototype is offered. A criterion can still change later.', other: 'Ask for changes',
     onMain: { post: { decision: 'approve', decisions: {} }, hook: 'plan-approve' },
     onOther: { typed: 'Add a size limit', post: { decision: 'revise', feedback: 'Add a size limit', decisions: {} }, hook: 'plan-ask-changes' } },
   // The failing stop's main is on, so it keeps its Then line (D4 drops it only while the main button is off).
   { name: 'Requirements, a check fails', card: (o) => reqCard(REQ_PQ({ criteria: criteria({ noExample: ['R-po-1'] }) }), o),
-    title: 'Your turn: fix 1 requirement', main: 'Ask for changes to 1 requirement', then: 'the roles write another round.', other: 'Agree 5 requirements',
+    title: 'Your turn: fix 1 criterion', main: 'Ask for changes to 1 criterion', then: 'the roles write another round.', other: 'Agree 5 criteria',
     onMain: { typed: 'Name an example', post: { decision: 'revise', feedback: 'Name an example', decisions: {} }, hook: 'plan-ask-changes' },
     onOther: { off: NO_EXAMPLE, hook: 'plan-approve' } },
   { name: 'Prototype offered, Balanced or Thorough', card: (o) => protoCard(OFFERED('build'), o), title: 'Your turn: prototype the screens first?',
@@ -177,8 +177,8 @@ const ROWS = [
     then: 'this version becomes the reference; the split follows. No undo.', other: null,
     onMain: { post: { decision: 'confirm' }, hook: 'proto-confirm' } },
   { name: 'A remark changes a requirement', card: (o) => protoCard(REMARK, o), title: 'Your turn: change R-ux-2?',
-    main: 'Change R-ux-2 and rebuild its screens', then: 'the requirement is rewritten and Design rebuilds its screens.', other: 'Keep R-ux-2 as it is',
-    plain: { title: 'Your turn: change the requirement?', main: 'Change it and rebuild its screens', other: 'Keep it as it is' },
+    main: 'Change R-ux-2 and rebuild its screens', then: 'the criterion is rewritten and Design rebuilds its screens.', other: 'Keep R-ux-2 as it is',
+    plain: { title: 'Your turn: change the criterion?', main: 'Change it and rebuild its screens', other: 'Keep it as it is' },
     onMain: { post: { decision: 'change' }, hook: 'proto-change' }, onOther: { post: { decision: 'keep' } } },
   { name: 'Split', card: (o) => splitCard(SPLIT_PQ(FOUR), o), title: 'Your turn: approve 4 runs', main: 'Start 4 runs, one after another',
     then: 'run 1 starts now, the rest follow. Pause and Stop stay.', other: 'Ask for changes',
@@ -242,6 +242,7 @@ test('Start: the main posts the picked effort, the Estimate row stays and the ca
   assert.ok(m.$('.stopa-main'), 'the described row');
   assert.ok(m.$('.rd-kv-row[data-fact="estimate"]'), 'D3: the Estimate row stays');
   assert.equal(m.$('.plan-more'), null);
+  assert.deepEqual(m.$$('.stopa-actions button').map((b) => b.textContent), ['Start shaping'], 'the step\'s one action');
   const radio = m.$$('[role="radiogroup"] [role="radio"]')[1];
   radio.click();
   await press(m, '.stopa-main');
@@ -265,11 +266,11 @@ test('Start: while the answer is in flight the main is busy; a refused answer sa
 
 // ---- Requirements ----------------------------------------------------------------------------------------------------
 
-test('R-qa-11: while a check fails, Agree m requirements is aria-disabled, reachable by Tab, says the reason as tooltip and aria-description, and nowhere in view', async () => {
+test('R-qa-11: while a check fails, Agree m criteria is aria-disabled, reachable by Tab, says the reason as tooltip and aria-description, and nowhere in view', async () => {
   const m = reqCard(REQ_PQ({ criteria: criteria({ noExample: ['R-po-1'] }) }));
   const agree = m.$('.stopa-other');
   assert.ok(agree, 'Agree is the other button');
-  assert.equal(agree.textContent, 'Agree 5 requirements');
+  assert.equal(agree.textContent, 'Agree 5 criteria');
   assert.equal(agree.getAttribute('aria-disabled'), 'true');
   assert.equal(agree.getAttribute('title'), NO_EXAMPLE);
   assert.equal(agree.getAttribute('aria-description'), NO_EXAMPLE);
@@ -285,10 +286,10 @@ test('R-qa-11: while a check fails, Agree m requirements is aria-disabled, reach
   assert.equal(m.$('.plan-more'), null, 'the Requirements card has no ⋯');
 });
 
-test('two failing requirements: "fix 2 requirements", and the off Agree keeps the app\'s "2 to fix" reason', () => {
+test('two failing criteria: "fix 2 criteria", and the off Agree keeps the app\'s "2 to fix" reason', () => {
   const m = reqCard(REQ_PQ({ criteria: criteria({ failing: ['R-po-1', 'R-arch-1'] }) }));
-  assert.deepEqual(read(m), { title: 'Your turn: fix 2 requirements', main: 'Ask for changes to 2 requirements',
-    then: 'Then: the roles write another round.', other: 'Agree 4 requirements' });
+  assert.deepEqual(read(m), { title: 'Your turn: fix 2 criteria', main: 'Ask for changes to 2 criteria',
+    then: 'Then: the roles write another round.', other: 'Agree 4 criteria' });
   assert.equal(m.$('.stopa-other').title, '2 to fix: ask for changes');
   assert.equal(m.$('.stopa-other').getAttribute('aria-description'), '2 to fix: ask for changes');
   assert.equal(m.panel.textContent.includes('2 to fix: ask for changes'), false);
@@ -296,18 +297,18 @@ test('two failing requirements: "fix 2 requirements", and the off Agree keeps th
 
 test('a failing check on a card that cannot be revised: Agree is the off main, with no other button and no Then line', async () => {
   const m = reqCard(REQ_PQ({ revisable: false, criteria: criteria({ noExample: ['R-po-1'] }) }));
-  assert.deepEqual(read(m), { title: 'Your turn: fix 1 requirement', main: 'Agree 5 requirements', then: null, other: null });
+  assert.deepEqual(read(m), { title: 'Your turn: fix 1 criterion', main: 'Agree 5 criteria', then: null, other: null });
   const main = m.$('.stopa-main');
   assert.ok(isOff(main));
-  assert.equal(main.title, '1 requirement has no example yet');
-  assert.equal(main.getAttribute('aria-description'), '1 requirement has no example yet');
+  assert.equal(main.title, '1 criterion has no example yet');
+  assert.equal(main.getAttribute('aria-description'), '1 criterion has no example yet');
   main.click();
   await flush();
   assert.deepEqual(m.posts, []);
 });
 
 test('Requirements Then: no screen requirement, or Design off, reads "the runs are proposed"', () => {
-  const PROPOSED = 'Then: the runs are proposed. A requirement can still change later.';
+  const PROPOSED = 'Then: the runs are proposed. A criterion can still change later.';
   assert.equal(textOf(reqCard(REQ_PQ({ criteria: criteria({ list: NO_SCREENS }) })), '.stopa-then'), PROPOSED);
   assert.equal(textOf(reqCard(REQ_PQ(), { flags: 'shaperSmallRuns' }), '.stopa-then'), PROPOSED);
 });
@@ -334,7 +335,7 @@ test('Requirements while the lead loads: Agree is off with "Loading your role…
   const m = reqCard(REQ_PQ({ lead: undefined, decisions }), { fetch: () => new Promise((r) => { answer = r; }) });
   const off = m.$('.stopa-main');
   assert.ok(off, 'the described row');
-  assert.equal(off.textContent, 'Agree 6 requirements');
+  assert.equal(off.textContent, 'Agree 6 criteria');
   assert.ok(isOff(off));
   assert.equal(off.title, 'Loading your role…');
   assert.equal(off.getAttribute('aria-description'), 'Loading your role…');
@@ -350,7 +351,7 @@ test('Requirements while the lead loads: Agree is off with "Loading your role…
   assert.equal(m.$$('.stopa-actions').length, 1, 'the row is repainted, not repeated');
   assert.equal(isOff(m.$('.stopa-main')), false);
   assert.equal(m.$('.stopa-main').hasAttribute('title'), false);
-  assert.equal(textOf(m, '.stopa-then'), 'Then: the prototype is offered. A requirement can still change later.');
+  assert.equal(textOf(m, '.stopa-then'), 'Then: the prototype is offered. A criterion can still change later.');
   assert.ok(m.primaries() > before, 'the host\'s bar is told (step-primary)');
   await press(m, '.stopa-main');
   assert.deepEqual(m.posts, [{ decision: 'approve', decisions: { 'd-1': 'leave-out' } }]);

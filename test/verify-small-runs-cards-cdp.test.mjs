@@ -44,7 +44,10 @@ test('the run page and the side panel of the Verifier run and of one gap run', (
 
 test('the Verifier strings, the gap list and the measurements', () => {
   const s = src();
-  for (const needle of ["'Verifying'", "'the Verifier walks the main flow · 4 of 4 runs done'", "'Ready to ship'",
+  // The checking card's detail says why the Verifier runs (VERIFIER_WHY), no longer the walk line.
+  assert.match(s, /detail === (?:VERIFIER_WHY\b|'All runs are done, so the result is checked against the requirements\.')/);
+  assert.doesNotMatch(s, /detail === 'the Verifier walks the main flow/);
+  for (const needle of ["'Verifying'", "'Ready to ship'",
     "'Verifier: 3 of 4 hold · 1 gap · run 5 added for it'",
     "'Verified: the 4 requirements owned by runs hold in the main flow'", "'Send answers'", "'Needs you'"]) assert.ok(s.includes(needle), needle);
   assert.match(s, /judge\('verifier gap list'/);
@@ -100,7 +103,8 @@ test('D2: runs-list, run-facts, agents-place and card-members at Expert, the 10 
   assert.match(s, /m\.spreadX <= 1/);
   // The truncation proof (fit-1-1, requirements-1-2): a long-title member; the line's natural width; the title ellipsizes.
   for (const needle of ['const D2_LONG = 4;', 'Math.abs(r.subW - r.subScroll) > 1 || r.subScroll > r.subClient', 'long.titleEllipsis && long.titleCut',
-    "words.length === 8 && words.every((w) => w === 'done')"]) assert.ok(s.includes(needle), needle);
+    'words.length === 8 && m.rows.slice(0, 9).filter((r) => !r.rounds).every(doneSaid)',
+    "r.sub === 'done' || (r.sub == null && /, done( · |$)/.test(String(r.tip)) && /, done$/.test(r.text))"]) assert.ok(s.includes(needle), needle);
   assert.match(s, /await d2Phase\(\);\nawait d3Phase\(\);\nawait heldPhase\(\);\nawait takeIn\w*\(\);\nawait finish\(\);\n$/, 'D2 before D3, the held row, then the take-in, before the verdict');
 });
 
@@ -347,7 +351,10 @@ test('the SHIP_NOTES_ONLY phase: the note row before and after Accept, 1280px, l
   assert.match(body, /findings/, 'with one note');
   assert.match(body, /1280/, 'at 1280px');
   assert.match(body, /THEMES|'dark'/, 'both themes');
-  for (const needle of ['ship-create', 'disabled', 'btn-primary', 'Accepted by you']) assert.ok(body.includes(needle), needle);
+  for (const needle of ['ship-create', 'disabled', 'btn-primary', 'aria-pressed']) assert.ok(body.includes(needle), needle);
+  assert.match(body, /after\.by === 'accepted'/, 'the new result word');
+  assert.match(body, / · accepted · /, 'and the row\'s tooltip');
+  assert.equal(body.includes('Accepted by you'), false, 'no old word');
   assert.match(body, /ship-answer-note-1-accept/, 'the note row\'s Accept');
   assert.match(body, /click/i, 'Accept is clicked');
   assert.match(body, /check\(/, 'what it shoots is asserted');

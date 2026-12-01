@@ -378,9 +378,14 @@ them: you only set a model elsewhere to override a role.
 
 | Role | Setting key | What it covers |
 |---|---|---|
-| Deep thinking | `deep` | Plans and reviews: the Plan, Plan review, Refine plan, Review implementation, Deck review and Bug Root Cause steps, Away mode's decider (`nightMode.deciderModel`) and the Design page's lead (`designLead`) |
-| Everyday tasks | `everyday` | Every other step, Chat (`askModels`), Agent generation (`agentGenModel`), the Requirements interview (`requirementsInterview`), Claude's Auto classifier (`autoWorkflowModel`), the Workspace scan (`workspaceScan`, the scan agent; it surveys every member and writes the cross-project synthesis) and Design builders (`designBuilder`) |
-| Quick jobs | `quick` | Titles (`titleModel`), Run naming (`namingModel`), Command summaries (`commandSummaryModel`), PR description (`prDescriptionModel`), Memory defragment (`memoryDefrag`, including its step) and every other `utilityModels.<engine>.*` job, Codex's Auto classifier included (not `secondOpinion`, which has no role) |
+| Deep thinking | `deep` | Plans and reviews: the Plan, Plan review, Refine plan, Review implementation, Deck review and Bug Root Cause steps, Away mode's decider (`nightMode.deciderModel`), the Design page's lead (`designLead`) and the Workflow-test judge (an example with no checking model of its own) |
+| Everyday tasks | `everyday` | Every other step, Chat (`askModels`; an empty one starts on Everyday's Worca default), Pinpoint (Chat's model, at its own effort), Agent generation (`agentGenModel`), the Requirements interview (`requirementsInterview`), Claude's Auto classifier (`autoWorkflowModel`), the Workspace scan (`workspaceScan`, the scan agent; it surveys every member and writes the cross-project synthesis) and Design builders (`designBuilder`) |
+| Quick jobs | `quick` | Chat's next-message suggestions, Titles (`titleModel`), PR comment triage, PR description (`prDescriptionModel`), Run overview, Memory defragment (`memoryDefrag`, including its step), Run naming (`namingModel`), Automation triage, Command summaries (`commandSummaryModel`), Refiner (`guideModel`) and every other `utilityModels.<engine>.*` job, Codex's Auto classifier included (not `secondOpinion`, which has no role) |
+
+Each role tile on Models › Jobs lists these jobs as its **Covers:** line, from the same table the jobs resolve with
+(`src/shared/model-jobs.mjs`). An empty role runs Worca's default for it on Claude Code and Codex; when that cannot run
+(Claude Code signed out), the job is refused with "Set the <role> role in Models › Jobs …", unless the role is "Let
+<tool> decide". Cursor, Gemini, Goose, OpenCode and Qwen runs' helper jobs run on Claude Code and follow Claude's roles.
 
 Where a slot looks, in order:
 
@@ -489,7 +494,7 @@ their factory default applies to role reviews only:
 | Models › Jobs › Steps › Requirements Review | role reviews of the requirements (Shaper with requirements first) | Sonnet 5.5 · medium |
 | Models › Jobs › Helper jobs › Second-opinion reviewer | the one role a role review names as its second opinion (Shaper's Product reviewer) | Opus 5.5 · medium |
 | Models › Jobs › Helper jobs › Memory defragment | the Memory defragment run | Sonnet 5 |
-| Models › Jobs › Helper jobs › Guide | the quick check of a Shaper prompt in the chat composer (`shaperSmallRuns`) | the cheapest ready Claude model |
+| Models › Jobs › Helper jobs › Refiner | the quick check of a Shaper prompt in the chat composer (`shaperSmallRuns`) | your Quick jobs role (else Haiku 5.5) |
 | Settings › Runs › Workspaces | the workspace scan | your Everyday tasks role (else Sonnet 5 · medium), project agents `sonnet` · medium |
 
 The factory default comes after your role: a node pick, a project pick, your
@@ -837,20 +842,17 @@ free model touching only the pipeline steps. Command summaries' redaction is bes
 switch in Settings › Chat turns the job off. A changed Command summaries model applies to new
 commands within a minute, while lines already written stay until a restart.
 
-*Guide* is the quick check of a Shaper prompt in the chat composer, listed under Helper jobs only
+*Refiner* is the quick check of a Shaper prompt from the chat composer, made after you press Send, listed under Helper jobs only
 while the shaperSmallRuns flag is on (`shaperSmallRuns`). It takes a model and an effort, on the
-Claude Code tile only (`guideModel`, user-level); unset, it runs on the cheapest ready Claude model
-at its lowest effort. Change it at Models › Jobs › Helper jobs › Guide: the composer's Guide switch
-names the model in its tooltip and follows a save without a reload. Guide is asked the prompt
+Claude Code tile only (`guideModel`, user-level); unset, it follows the Quick jobs role, else Worca's
+Quick default; when neither can run, Refiner makes no call. Change it at Models › Jobs › Helper jobs › Refiner: the composer's Refiner switch
+names the model in its tooltip and follows a save without a reload. Refiner is asked the prompt
 alone: no chat, no files, no role name and no tools, from an empty folder. It checks five things in
 the asker's wording, plain for Product, UX and Compliance and technical otherwise: who it is for,
 what they get, what starts it, its limits and how you know it worked. For each check it returns
 covered or one open question, plus a size of small, medium or large. A prompt over 8000 characters
-is not sent, and with the Guide switch off nothing is sent. Write it out asks the same model for one short line per
-open gap and nothing else; it never returns the prompt, so the written text is your prompt unchanged plus one
-"(suggested)" line per filled gap. The check's wording follows the role picked in the composer's role picker, the
-composer shows the size as "Large: several runs", "Medium: a few runs" or "Small: one run", and Add on a gap row puts
-your own answer in with no model call.
+is not sent, and with the Refiner switch off nothing is sent. The check's wording follows the role picked in the
+composer's role picker. The composer makes no Refiner call before you press Send. The setting is stored as `guideModel`, and its API fields and error codes keep the `guide` name.
 
 The *Requirements interview* helper (the Requirements page's product briefs, code looks and interview
 rounds) runs on Claude only and is set per user. Unlike Memory defragment, it takes an effort without a

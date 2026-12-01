@@ -25,7 +25,6 @@ export const FACTORY_MODELS = deepFreeze({
   },
   helpers: {
     secondOpinion: { model: 'claude-opus-5-5', effort: 'medium' },
-    memoryDefrag: { model: 'claude-sonnet-5' },
     workspaceScan: WORKSPACE_SCAN_DEFAULT_MODELS,
   },
 });
@@ -45,7 +44,6 @@ const SCAN_FANOUT_KEYS = new Set(['workspaceScanner', 'workspaceUsageMapper']);
  *  @returns {{setting:string, pick:{model?:string, effort?:string, subagentModel?:string, subagentEffort?:string}}|null} */
 export function factoryNodePick(authoredKey, spec) {
   const scan = WORKSPACE_SCAN_DEFAULT_MODELS;
-  if (authoredKey === 'memoryDefragmenter') return { setting: 'memoryDefrag', pick: { model: FACTORY_MODELS.helpers.memoryDefrag.model } };
   if (SCAN_FANOUT_KEYS.has(authoredKey)) {
     return { setting: 'workspaceScan', pick: { model: scan.scanModel, effort: scan.scanEffort, subagentModel: scan.agentModel, subagentEffort: scan.agentEffort } };
   }
@@ -131,8 +129,22 @@ export function signInRefusalText(blocked, labels) {
   return `Claude Code isn't signed in, and ${items.join('; ')}, which ${items.length > 1 ? 'need' : 'needs'} it — pick a model routed through a provider on the Models page, or sign in (run \`claude\`, then /login)`;
 }
 
+/** The step refusal's text (resolveGraph `roleUnset`), in the job refusal's words (model-roles.mjs roleUnsetMessage):
+ *  one sentence per role, naming its steps.
+ *  @param {Array<{node:string, role:string}>} list */
+export function roleUnsetRefusalText(list) {
+  const byRole = new Map();
+  for (const u of Array.isArray(list) ? list : []) {
+    const k = u && u.role ? u.role : 'everyday';
+    if (!byRole.has(k)) byRole.set(k, []);
+    if (!byRole.get(k).includes(u.node)) byRole.get(k).push(u.node);
+  }
+  return [...byRole].map(([role, steps]) => `Set the ${ROLE_LABELS[role] || role} role in Models › Jobs: ${steps.join(', ')} ${steps.length > 1 ? 'have' : 'has'} no model, because Claude Code isn't signed in and Worca's default needs it`)
+    .join('; ') + '. Or choose “Let Claude Code decide”.';
+}
+
 /** The factory defaults the Models page shows as "(default)" (the settings GET). */
 export function factoryModelsPayload() {
-  const { secondOpinion, memoryDefrag } = FACTORY_MODELS.helpers;
-  return { claude: { steps: FACTORY_MODELS.steps, helpers: { secondOpinion, memoryDefrag } } };
+  const { secondOpinion } = FACTORY_MODELS.helpers;
+  return { claude: { steps: FACTORY_MODELS.steps, helpers: { secondOpinion } } };
 }

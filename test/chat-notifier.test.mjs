@@ -324,3 +324,17 @@ test('s18 (R-arch-4): with a chat, an unknown place or a throwing lookup the car
     }
   } })));
 });
+
+// An edit on the first step's Story re-emits the open `care-1` marked `storyEdit`: a repaint, not a new ask.
+test('Story edit: the re-emitted care-1 frame sends no chat message; the first care-1 still sends one to each chat', async () => {
+  const care = { pick: { position: 'balanced', reason: 'r' } };
+  const first = await fixture();
+  first.orch.emit('question', { id: 'care-1', kind: 'care', care });
+  await first.settle();
+  assert.equal(first.sent.length, 2, 'the first ask: one message to each of the two chat ids');
+  first.sent.length = 0;
+  first.orch.emit('question', { id: 'care-1', kind: 'care', care, version: 2, storyEdit: true });
+  first.orch.emit('question', { id: 'care-1', kind: 'care', care, version: 3, storyEdit: true });
+  await first.settle();
+  assert.equal(first.sent.length, 0, 'no message for a repaint');
+});

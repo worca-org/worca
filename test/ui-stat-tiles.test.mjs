@@ -59,7 +59,6 @@ test('statTiles: a Node value is appended into the b as given', async () => {
 });
 
 // ── glanceTiles: the run page's branches ──────────────────────────────────────────────────────────────────────────
-const AGENT_TIP = 'Total time of all agents, parallel work added up';
 /** Stub formatters, so each value names the formatter that made it. */
 function stubs() {
   const counts = [];
@@ -96,14 +95,13 @@ test('glanceTiles time: the given duration formatter, "0s" when it says nothing,
   assert.deepEqual(tilesOf(await glance({ activeMs: 5000 }, { ...stubs().fmt, duration: () => '' })), [['0s', 'time', null]]);
 });
 
-test('glanceTiles agent time: only when larger than the run time and spelled differently, with its tooltip', async () => {
-  const row = await glance({ activeMs: 1000, agentMs: 3000 });
-  assert.deepEqual(tilesOf(row), [['d1000', 'time', null], ['d3000', 'agent time', null]]);
-  assert.equal(row.children[1].title, AGENT_TIP);
-  assert.deepEqual(tilesOf(await glance({ activeMs: 1000, agentMs: 3000, ticking: true })),
-    [['d1000', 'time', 'run-time'], ['d3000', 'agent time', 'run-agent-time']]);
-  assert.equal((await glance({ activeMs: 1000, agentMs: 1000 })).children.length, 1, 'not larger');
-  assert.equal((await glance({ activeMs: 1000, agentMs: 3000 }, { ...stubs().fmt, duration: () => '1s' })).children.length, 1, 'the same text');
+test('glanceTiles: no agent time tile, even when the summed time is larger', async () => {
+  for (const [ticking, cls] of [[false, null], [true, 'run-time']]) {
+    const row = await glance({ activeMs: 1000, agentMs: 3000, ticking });
+    assert.deepEqual(tilesOf(row), [['d1000', 'time', cls]]);
+    assert.equal([...row.children].some((t) => t.title), false, 'no tooltip');
+    assert.equal(row.querySelector('b.run-agent-time'), null);
+  }
 });
 
 test('glanceTiles cost: the given money formatter, the note as the label, 0 still drawn, null left out', async () => {
@@ -136,10 +134,10 @@ test('glanceTiles live files: the count, one and many', async () => {
   assert.deepEqual(tilesOf(await glance({ liveFiles: 0 })), [['0', 'files changed', null]]);
 });
 
-test('glanceTiles: time, agent time, cost, files, in that order, and data-n counts them', async () => {
+test('glanceTiles: time, cost, files, in that order, and data-n counts them', async () => {
   const row = await glance({ activeMs: 1000, agentMs: 3000, cost: 2, liveFiles: 4 });
-  assert.deepEqual(tilesOf(row).map((t) => t[1]), ['time', 'agent time', 'cost', 'files changed']);
-  assert.equal(row.dataset.n, '4');
+  assert.deepEqual(tilesOf(row).map((t) => t[1]), ['time', 'cost', 'files changed']);
+  assert.equal(row.dataset.n, '3');
 });
 
 // ── one builder for both pages ────────────────────────────────────────────────────────────────────────────────────

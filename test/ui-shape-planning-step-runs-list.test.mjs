@@ -10,9 +10,9 @@ import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const json = (b, status = 200) => Promise.resolve(new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } }));
 /** Who the reader is; the plain-wording test swaps it. */
-const served = { answerer: () => json({ lead: null }) };
-const app = useSharedApp({ before, beforeEach, after }, { flags: { shaperSmallRuns: true }, fetchHandler: (url) => (url.startsWith('/api/run-groups') ? json({ groups: [] })
-  : url.startsWith('/api/history') ? json({ pipelines: [] })
+const served = { answerer: () => json({ lead: null }), groups: [], history: [] };
+const app = useSharedApp({ before, beforeEach, after }, { flags: { shaperSmallRuns: true }, fetchHandler: (url) => (url.startsWith('/api/run-groups') ? json({ groups: served.groups })
+  : url.startsWith('/api/history') ? json({ pipelines: served.history })
   : url.startsWith('/api/answerer') ? served.answerer() : null) });
 
 // ---- the asks --------------------------------------------------------------------------------------------------------
@@ -143,7 +143,7 @@ test('booted: a new Split with another count repaints the row, although its stat
 
 test('booted: the Requirements and Prototype steps say their step too', async () => {
   const { runId } = await openList(REQUIREMENTS);
-  assert.match(subOf(runId), yourTurn('Your turn: agree 4 requirements'));
+  assert.match(subOf(runId), yourTurn('Your turn: agree 4 criteria'));
   await ask(runId, OFFERED);
   assert.match(subOf(runId), yourTurn('Your turn: prototype the screens first?'));
   await ask(runId, REMARK);
@@ -159,7 +159,7 @@ test('booted: a plain-wording lead\'s row reads the plain remark title', async (
     applyFlags({ shaperSmallRuns: true }, app.document);
     await app.settle(6);
     const { runId } = await openList(REMARK);
-    assert.match(subOf(runId), yourTurn('Your turn: change the requirement?'));
+    assert.match(subOf(runId), yourTurn('Your turn: change the criterion?'));
     assert.doesNotMatch(subOf(runId), /R-ux-2/);
   } finally {
     served.answerer = () => json({ lead: null });
@@ -194,4 +194,108 @@ test('booted: an unmarked Split, a plain approval, a Clarify, a working Prototyp
     await ask(runId, pq);
     assert.equal(subOf(runId), 'Needs you', name);
   }
+});
+
+// ---- a feature's group on the same list (slice 11 of the small-runs story, D7, D9, D10, D2b): app.js hands the list each
+// check's outcome and record and each fix run's cause, in the lead's wording, and the list repaints when only those change.
+
+const CAUSE = "fix from the Verifier's round 3 · R-po-5";
+const CAUSE_PLAIN = "fix from the Verifier's round 3";
+const OUTCOME = (done) => ({ fixed: [{ run: 2, done }], changed: [], shipped: 1, reason: true });
+/** A marked feature as GET /api/run-groups sends it: two done runs, run 2 a fix run, and one finished Verifier round. */
+function featureGroup(check = {}) {
+  const ids = [app.uid('pcause'), app.uid('pcause'), app.uid('pverify')];
+  const at = '2026-09-29T09:30:00Z';
+  const member = (position, slice) => ({ position, title: `Slice ${position}`, pipelineId: ids[position - 1], ticketId: null, status: 'done', pr: null,
+    ticket: null, adhoc: false, after: null, slice });
+  return { id: app.uid('feat_cause_'), kind: 'feature', title: 'Sign-up', smallRuns: true, projectKey: null, planning: null,
+    cost: { usd: 5, byPipeline: { [ids[0]]: 2, [ids[1]]: 2, [ids[2]]: 1 }, checks: { [ids[2]]: { round: 2, at, status: 'done' } } },
+    members: [member(1, { kind: null, state: 'done', buildsOn: [] }), member(2, { kind: 'change', state: 'done', buildsOn: [1], cause: { round: 3, id: 'R-po-5' } })],
+    checks: [{ round: 2, pipelineId: ids[2], at, state: 'gaps', gaps: 2, ...check }] };
+}
+/** The booted Runs list showing `group`, open. `reload(next)` serves `next` and says the groups changed. */
+async function openGroup(t, group) {
+  t.after(() => { served.groups = []; served.history = []; });
+  // The list shows a group over its members' History rows.
+  served.history = [...group.members.map((m) => m.pipelineId), group.checks[0].pipelineId].map((id) => ({ id, projectKey: 'proj-0000abcd',
+    projectName: 'worka-cc', projectDir: '/tmp/worka-cc', title: id, status: 'done', startedAt: '2026-09-29T09:00:00Z', mtime: 10 }));
+  served.groups = [group];
+  const reload = async (next) => {
+    served.groups = [next];
+    app.dispatch({ type: 'run-groups-changed' });
+    await app.settle(8);
+  };
+  app.window.localStorage.removeItem('worca-cc.runs.last');
+  app.go('runs');
+  await app.settle(6);
+  await reload(group);
+  const item = () => app.document.querySelector(`#runs-list .runs-item[data-row-key="chain:${group.id}"]`);
+  assert.ok(item(), 'the group row');
+  const expand = item().querySelector(':scope > .runs-row-tail .runs-expand');
+  if (expand.getAttribute('aria-expanded') !== 'true') {
+    expand.dispatchEvent(new app.window.MouseEvent('click', { bubbles: true }));
+    await app.settle(6);
+  }
+  const checkRow = () => item().querySelector(':scope > .runs-members > .runs-item[data-level="check"]');
+  const fixRow = () => item().querySelector(`:scope > .runs-members > .runs-item[data-level="member"] > a.runs-row[data-pipeline-id="${group.members[1].pipelineId}"]`);
+  assert.ok(checkRow() && fixRow(), 'the fix run row and the check row');
+  return { item, checkRow, fixRow, reload };
+}
+
+test('booted: the check row says the round\'s outcome, and repaints when only the outcome changes', async (t) => {
+  const group = featureGroup({ outcome: OUTCOME(false) });
+  const w = await openGroup(t, group);
+  const sub = () => w.checkRow().querySelector('.runs-row-sub').textContent;
+  assert.equal(sub(), '2 gaps · run 2 fixes 1, 1 shipped with a reason');
+  assert.equal(w.checkRow().querySelector('.vmark').dataset.tone, 'other');
+  await w.reload({ ...group, checks: [{ ...group.checks[0], outcome: OUTCOME(true) }] });
+  assert.equal(sub(), '2 gaps · 1 fixed by run 2, 1 shipped with a reason');
+  assert.equal(w.checkRow().querySelector(':scope > a.runs-row').title,
+    'Verifier · round 2 · 2 gaps · 1 fixed by run 2, 1 shipped with a reason · Cost $1.00');
+});
+
+test('booted: the check row of a round with no record reads "finished" with the grey shield', async (t) => {
+  const w = await openGroup(t, featureGroup({ state: 'passed', gaps: null, record: false }));
+  assert.equal(w.checkRow().querySelector('.runs-row-sub').textContent, 'finished');
+  assert.equal(w.checkRow().querySelector('.vmark').dataset.tone, 'other');
+});
+
+test('booted: the fix run row carries its cause, and repaints when only the cause changes', async (t) => {
+  const group = featureGroup();
+  const w = await openGroup(t, group);
+  const tip = () => w.fixRow().querySelector('.runs-row-title').getAttribute('title');
+  const spoken = [...w.fixRow().querySelectorAll('.sr-only')].map((e) => e.textContent).filter((x) => x.includes('Verifier'));
+  assert.equal(tip(), `2 · Slice 2, done · ${CAUSE}`);
+  assert.deepEqual(spoken, [` · ${CAUSE}`]);
+  const [first, second] = group.members;
+  await w.reload({ ...group, members: [first, { ...second, slice: { ...second.slice, cause: { round: 3, note: 1 } } }] });
+  assert.equal(tip(), "2 · Slice 2, done · fix from the Verifier's round 3 · note 1");
+});
+
+test('booted: for a plain-wording lead the fix run row leaves the requirement id out', async (t) => {
+  served.answerer = () => json({ lead: 'product' });
+  try {
+    _resetAnswerer();
+    applyFlags({ shaperSmallRuns: false }, app.document);
+    applyFlags({ shaperSmallRuns: true }, app.document);
+    await app.settle(6);
+    const w = await openGroup(t, featureGroup());
+    assert.equal(w.fixRow().querySelector('.runs-row-title').getAttribute('title'), `2 · Slice 2, done · ${CAUSE_PLAIN}`);
+    assert.equal(w.fixRow().textContent.includes('R-po-5'), false);
+  } finally {
+    served.answerer = () => json({ lead: null });
+    _resetAnswerer();
+    applyFlags({ shaperSmallRuns: false }, app.document);
+  }
+});
+
+test('booted: with the flag off the list says no cause', async (t) => {
+  const group = featureGroup();
+  const w = await openGroup(t, group);
+  const said = () => app.document.getElementById('runs-list').innerHTML.includes('fix from the Verifier');
+  assert.equal(said(), true, 'the fixture: with the flag it does');
+  applyFlags({ shaperSmallRuns: false }, app.document);
+  await w.reload({ ...group, title: 'Sign-up again' });
+  assert.match(w.item().textContent, /Sign-up again/, 'the fixture: repainted with the flag off');
+  assert.equal(said(), false);
 });

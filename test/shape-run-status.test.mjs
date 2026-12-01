@@ -42,10 +42,51 @@ test('open stop and open ask read "waiting for you"', () => {
   assert.deepEqual(runStatus({ slice: { index: 2, state: 'questions' } }), { word: 'waiting for you', mark: 'ask' });
 });
 
-test('held before open ask: a held answer reads "after run N", also with nextTurn', () => {
+test('held before open ask: a held answer reads "Answered · continues after run N", also with nextTurn', () => {
   const slice = { index: 2, state: 'approval', stop: { held: true, after: 3 } };
-  assert.deepEqual(runStatus({ slice }), { word: 'after run 3', mark: 'after' });
-  assert.deepEqual(runStatus({ slice: { ...slice, nextTurn: true } }), { word: 'after run 3', mark: 'after' });
+  const held = { word: 'Answered · continues after run 3', mark: 'after', heldAnswer: true };
+  assert.deepEqual(runStatus({ slice }), held);
+  assert.deepEqual(runStatus({ slice: { ...slice, nextTurn: true } }), held);
+});
+
+test('s8 R-po-5: a held answer in plain wording names the run it continues after by its title', () => {
+  const slice = { index: 2, state: 'approval', stop: { held: true, after: 3 } };
+  const names = new Map([[3, 'Retry logic']]);
+  assert.deepEqual(runStatus({ slice, form: 'plain', names }), { word: 'Answered · continues after Retry logic', mark: 'after', heldAnswer: true });
+  assert.equal(runStatus({ slice, names }).word, 'Answered · continues after run 3', 'technical by default');
+  assert.equal(runStatus({ slice, form: 'plain' }).word, 'Answered · continues after run 3', 'no names: the number');
+  assert.equal(runStatus({ slice, form: 'plain', names: new Map([[4, 'Other']]) }).word, 'Answered · continues after run 3', 'no name for run 3');
+  assert.equal(runStatus({ slice, form: 'plain', names, working: true }).word, 'Answered · continues after Retry logic');
+});
+
+test('s8 R-po-5: a held answer with no `after` reads "Answered · next" with the turn, else "Answered"; both stay held', () => {
+  for (const [nextTurn, word] of [[true, 'Answered · next'], [false, 'Answered'], [undefined, 'Answered']]) {
+    assert.deepEqual(runStatus({ slice: { index: 2, state: 'approval', stop: { held: true }, nextTurn } }),
+      { word, mark: 'after', heldAnswer: true }, String(nextTurn));
+  }
+});
+
+test('s8 R-arch-7: only a held answer carries heldAnswer; every other branch is today\'s, whatever the wording', () => {
+  const names = new Map([[2, 'Auth setup'], [3, 'Retry logic']]);
+  const rows = [
+    [{ index: 1, state: 'done' }, { word: 'done', mark: 'done' }],
+    [{ index: 4, state: 'paused', heldResume: { after: 3 } }, { word: 'after run 3', mark: 'after' }],
+    [{ index: 2, state: 'approval', stop: { reason: 'check', held: false } }, { word: 'waiting for you', mark: 'ask' }],
+    [{ index: 5, state: 'error' }, { word: 'failed', mark: 'failed' }],
+    [{ index: 7, state: 'planned', waitsFor: [2] }, { word: 'waits for run 2', mark: 'faint' }],
+    [{ index: 9, state: 'planned', nextTurn: true }, { word: 'next', mark: 'ring' }],
+    [{ index: 6, state: 'running' }, { word: null, mark: 'live' }],
+  ];
+  for (const [slice, want] of rows) assert.deepEqual(runStatus({ slice, form: 'plain', names }), want, JSON.stringify(slice));
+});
+
+test('s8 D2: memberStatusOf passes the wording and the names to a held member', () => {
+  const members = [{ position: 3, slice: { state: 'running' } }, { position: 4, slice: { state: 'approval', stop: { held: true, after: 3 } } }];
+  const names = new Map([[3, 'Retry logic']]);
+  assert.deepEqual(memberStatusOf(members, { form: 'plain', names })(members[1]),
+    { word: 'Answered · continues after Retry logic', mark: 'after', heldAnswer: true });
+  assert.deepEqual(memberStatusOf(members, { working: true, form: 'technical', names })(members[1]),
+    { word: 'Answered · continues after run 3', mark: 'after', heldAnswer: true });
 });
 
 test('failed: error and failed states', () => {
@@ -193,7 +234,9 @@ test('S5 R-arch-6: the sidebar and app.js build runStatus input only through mem
     assert.doesNotMatch(src, /\[\s*\w+\.position\s*,\s*\w+\.slice\s*\]/, `${name}: no position → slice Map of its own`);
   }
   const fn = app.match(/function featureRowStatus\(row\)\s*\{[^}]*\}/)?.[0] ?? '';
-  assert.match(fn, /memberStatusOf\(row\.members\)/, 'featureRowStatus is one call');
+  // Slice 8 (D8): the same one call also passes the reader's wording and the plain run names.
+  assert.match(fn, /memberStatusOf\(row\.members, \{ working: true, form: GROUP_PAGE\.plain \? 'plain' : 'technical', names: plainRunNames\(row\.members\) \}/,
+    'featureRowStatus is one call, in the working words');
   assert.doesNotMatch(fn, /new Map|runStatus\(/);
 });
 
@@ -270,7 +313,8 @@ test('s8: a held resume reads "after run 4" with the after mark; a plain paused 
 test('s8: a held stop on the same slice still wins (first match): its own after', () => {
   const heldResume = { after: 4 };
   assert.deepEqual(runStatus({ slice: { index: 6, state: 'paused', heldResume } }), { word: 'after run 4', mark: 'after' }, 'with no stop');
-  assert.deepEqual(runStatus({ slice: { index: 6, state: 'approval', stop: { held: true, after: 3 }, heldResume } }), { word: 'after run 3', mark: 'after' });
+  assert.deepEqual(runStatus({ slice: { index: 6, state: 'approval', stop: { held: true, after: 3 }, heldResume } }),
+    { word: 'Answered · continues after run 3', mark: 'after', heldAnswer: true });
 });
 
 test('s8: resumeLabel(4) is "Resume after run 4"; resumeLabel(undefined), resumeLabel(null) and resumeLabel(\'4\') are "Resume"', () => {
@@ -430,7 +474,8 @@ test('s16 D4: a paused run whose held resume was refused reads "not resumed: …
 test('s16 D4: a held resume or answer wins over an old refusal, and only a paused run reads it', () => {
   const resumeRefused = { code: null, error: 'pipeline cost limit reached' };
   assert.deepEqual(runStatus({ slice: { index: 4, state: 'paused', resumeRefused, heldResume: { after: 3 } } }), { word: 'after run 3', mark: 'after' });
-  assert.deepEqual(runStatus({ slice: { index: 4, state: 'paused', resumeRefused, stop: { held: true, after: 2 } } }), { word: 'after run 2', mark: 'after' });
+  assert.deepEqual(runStatus({ slice: { index: 4, state: 'paused', resumeRefused, stop: { held: true, after: 2 } } }),
+    { word: 'Answered · continues after run 2', mark: 'after', heldAnswer: true });
   assert.deepEqual(runStatus({ slice: { index: 4, state: 'done', resumeRefused } }), { word: 'done', mark: 'done' });
   assert.deepEqual(runStatus({ slice: { index: 4, state: 'running', resumeRefused } }), { word: null, mark: 'live' });
   assert.deepEqual(runStatus({ slice: { index: 4, state: 'paused' } }), { word: null, mark: null }, 'no refusal: dev\'s text');
@@ -438,7 +483,7 @@ test('s16 D4: a held resume or answer wins over an old refusal, and only a pause
 
 test('s16 R-arch-7: the hosts write none of the held or refusal words', () => {
   const words = ['waiting for its turn', 'is still saving its work', 'holds the turn', 'not resumed:', 'the cost limit is reached',
-    'goes on after run', 'cannot start ·'];
+    'goes on after run', 'cannot start ·', 'continues after', 'answered ·'];
   const code = (p) => readFileSync(new URL(`../ui/public/${p}`, import.meta.url), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[\s;,{}()])\/\/.*$/gm, '$1').toLowerCase();
   for (const p of ['app.js', 'chat/run-card.mjs', 'runs-list.mjs', 'shape/feature-actions.mjs']) {
@@ -447,4 +492,56 @@ test('s16 R-arch-7: the hosts write none of the held or refusal words', () => {
   }
   assert.match(code('app.js'), /\bresumenote\(/, 'app.js asks resumeNote for the toast');
   assert.match(code('chat/run-card.mjs'), /\bheldafterof\(/, 'the chat card reads heldAfterOf');
+});
+
+// ── Shaper small runs slice 7 (R-arch-8, G5): `working` changes only a live working word ─────────────────────────────
+test('s7 runStatus with working: a live run reads the stage and what it does, and still returns exactly { word, mark }', () => {
+  const slice = { index: 6, state: 'running' };
+  const LINE = { n_clarify: 'Plan', n_plan: 'Plan · writing the plan', n_roles: 'Plan · reviewing the plan', n_tests: 'Build · writing tests', n_impl: 'Build', n_review: 'Review' };
+  for (const [node, line] of Object.entries(LINE)) {
+    const out = runStatus({ slice, snap: snapAt(node), working: true });
+    assert.deepEqual(out, { word: line, mark: 'live' }, node);
+  }
+  assert.deepEqual(runStatus({ slice, snap: snapAt('n_impl') }), { word: 'building', mark: 'live' }, 'the default is today\'s word');
+  assert.deepEqual(runStatus({ slice, snap: snapAt('n_impl'), working: false }), { word: 'building', mark: 'live' });
+  assert.deepEqual(runStatus({ slice, snap: null, working: true }), { word: null, mark: 'live' });
+});
+
+test('s7 G5: every not-working word is today\'s string with working', () => {
+  const rows = [
+    { index: 1, state: 'done' },
+    { index: 2, state: 'approval', stop: { reason: 'check', held: false } },
+    { index: 2, state: 'approval', stop: { held: true, after: 3 } },
+    { index: 2, state: 'running', stop: { held: true, after: 3 } },
+    { index: 4, state: 'paused', heldResume: { after: 3 } },
+    { index: 4, state: 'paused', resumeRefused: { code: null, error: 'pipeline cost limit reached' } },
+    { index: 4, state: 'paused' },
+    { index: 5, state: 'error' },
+    { index: 7, state: 'planned', waitsFor: [2, 6] },
+    { index: 9, state: 'planned', nextTurn: true },
+    { index: 9, state: 'planned', nextTurn: true, kind: 'change' },
+    { index: 10, state: 'planned' },
+    { index: 15, state: 'planned', cannotStart: { run: 3, reason: 'was canceled' } },
+    { index: 16, state: 'canceled' },
+  ];
+  for (const slice of rows) {
+    const today = runStatus({ slice, snap: null });
+    assert.deepEqual(runStatus({ slice, snap: null, working: true }), today, JSON.stringify(slice));
+    // Slice 8 (D2): a held stop answer alone also carries heldAnswer.
+    assert.deepEqual(Object.keys(today).sort(), slice.stop?.held ? ['heldAnswer', 'mark', 'word'] : ['mark', 'word']);
+  }
+  const doneSnap = { ...snapAt('n_impl'), status: 'done' };
+  assert.deepEqual(runStatus({ slice: { index: 6, state: 'running' }, snap: doneSnap, working: true }),
+    runStatus({ slice: { index: 6, state: 'running' }, snap: doneSnap }));
+  const asking = { ...snapAt('n_impl'), pendingQuestion: { id: 'q' } };
+  assert.deepEqual(runStatus({ slice: { index: 6, state: 'running' }, snap: asking, working: true }), { word: 'waiting for you', mark: 'ask' });
+});
+
+test('s7 memberStatusOf passes working to every member', () => {
+  const members = baseMembers();
+  const at = (n) => members.find((m) => m.position === n);
+  const status = memberStatusOf(members, { working: true });
+  assert.deepEqual(status(at(3)), { word: 'Build', mark: 'live' });
+  assert.deepEqual(memberStatusOf(members)(at(3)), { word: 'building', mark: 'live' });
+  for (const n of [1, 2, 7, 9, 12]) assert.deepEqual(status(at(n)), memberStatusOf(members)(at(n)), `run ${n}`);
 });

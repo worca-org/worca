@@ -74,17 +74,21 @@ export function iconCell(doc, ic) {
  *  link. `markRole` (Guide rows) sets the mark's `role`, so its `aria-label` is read as an image's name. `icon` ({name, label},
  *  the Ship row grid) draws the role's icon after the mark, an image named by `label` (iconCell). Run 13 (the Requirements
  *  tab on the Ship grid): `noteEnd` puts the note in its own cell at the row's end, after the text; `noteSep` replaces the
- *  ` · ` between the note's link and its word; `quietTip` puts `tip` in the row's tooltip only, with no screen-reader copy. */
+ *  ` · ` between the note's link and its word; `quietTip` puts `tip` in the row's tooltip only, with no screen-reader copy. Slice 4 (the Decisions tab): `noMark` draws no
+ *  mark cell, and `srText` adds its own screen-reader-only text after the label. */
 export function buildCheckRows(doc, check) {
   const h = (tag, cls, text) => { const e = doc.createElement(tag); e.className = cls; if (text != null) e.textContent = text; return e; };
   return (check && Array.isArray(check.items) ? check.items : []).map((it) => {
     const met = it.pass && !it.state;
     const row = h('div', `plan-check-row${met ? ' ok' : ''}`);
     for (const [k, v] of Object.entries(it.data || {})) if (v != null) row.dataset[k] = v;
-    const mark = checkMark(doc, it.mark || (it.state === 'dropped' ? 'none' : met ? 'check' : 'x'));
-    mark.setAttribute('aria-label', it.ariaLabel || (it.pass ? 'met' : 'unmet'));
-    if (typeof it.markRole === 'string') mark.setAttribute('role', it.markRole);
-    row.appendChild(mark);
+    // Slice 4 (the Decisions tab): `noMark` draws no mark cell.
+    if (!it.noMark) {
+      const mark = checkMark(doc, it.mark || (it.state === 'dropped' ? 'none' : met ? 'check' : 'x'));
+      mark.setAttribute('aria-label', it.ariaLabel || (it.pass ? 'met' : 'unmet'));
+      if (typeof it.markRole === 'string') mark.setAttribute('role', it.markRole);
+      row.appendChild(mark);
+    }
     // `icon` (the Ship row grid): the role's icon after the mark, named by the role; '' keeps the column, empty.
     const ic = iconCell(doc, it.icon);
     if (ic) row.appendChild(ic);
@@ -94,6 +98,8 @@ export function buildCheckRows(doc, check) {
     if (idCol) row.appendChild(h('span', 'plan-check-id', it.id));
     const text = idCol || it.textWrap ? row.appendChild(h('span', 'plan-check-text')) : row;
     text.appendChild(h('span', 'plan-check-label', it.label));
+    // Slice 4: `srText` is read after the label by screen readers only (quietTip gives the tip no such copy).
+    if (typeof it.srText === 'string' && it.srText) text.appendChild(h('span', 'sr-only', it.srText));
     if (noted) {
       const note = (it.noteEnd ? row : text).appendChild(h('span', 'plan-check-detail', it.note));
       if (it.noteLead) {

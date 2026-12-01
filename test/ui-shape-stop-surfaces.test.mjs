@@ -188,7 +188,7 @@ test('R-po-4 (R-qa-9): the Split reads the same title, main and Then, with "Stop
 for (const [name, pq, title] of [
   ['Start', () => ({ id: app.uid('care-step-'), kind: 'care', care: { facts: { requirements: 16 }, pick: { position: 'thorough', reason: 'r' } } }), 'Your turn: pick the effort'],
   ['Requirements', () => ({ id: app.uid('req-step-'), kind: 'plan', nodeId: 'requirements', plan: { round: 1, revisable: true, nodeId: 'requirements', smallRuns: true, lead: 'architect', decisions: [],
-    criteria: { ok: true, passed: 1, total: 1, items: [{ id: 'R-po-1', label: 'R-po-1 · Export', pass: true, example: 'e' }], criteria: [{ id: 'R-po-1', text: 'Export' }] } } }), 'Your turn: agree 1 requirement'],
+    criteria: { ok: true, passed: 1, total: 1, items: [{ id: 'R-po-1', label: 'R-po-1 · Export', pass: true, example: 'e' }], criteria: [{ id: 'R-po-1', text: 'Export' }] } } }), 'Your turn: agree 1 criterion'],
   ['Prototype', () => ({ id: app.uid('proto-step-'), kind: 'prototype', prototype: { moment: 'offered', offer: { primary: 'build', menu: 'skip', review: false },
     requirements: [{ id: 'R-ux-1', text: 'The editor shows a preview' }] } }), 'Your turn: prototype the screens first?'],
 ]) {

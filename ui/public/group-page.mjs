@@ -3,7 +3,7 @@
 // primary action, Stop, ⋯) · title + kind · the card (status block, facts block, inline question) · tabs Runs ·
 // Overview · Decisions · Logs. Pure DOM; app.js owns the data (runs-list.mjs groupRow) and binds every dep. Classes
 // use `gpage-`: group-picker.mjs owns `gp-`.
-import { paintRunStatus, syncActions, renderMemberRows, groupShipLine, groupBarShows } from './run-status-card.mjs';
+import { paintRunStatus, syncActions, renderMemberRows, groupShipLine, groupBarShows, memberStatusText } from './run-status-card.mjs';
 import { fmtUsd } from './graph/run-decor.mjs';
 import { groupKindWord, pageModel, paintCrumbs, buildFacts, setFactText, factRow, syncFacts, GROUP_FACTS, featureShipHref } from './run-page-head.mjs';
 import { isNeedsYouHold } from '../../src/shared/shape/ship-ledger.mjs';
@@ -14,13 +14,17 @@ import { answerFieldOpen } from './shape/step-card.mjs';
 import { needYouText } from './shape/feature-card.mjs';
 import { bindRunLinks } from './run-links.mjs';
 import { showOrderOffered, renderRunOrderMap, markRunOrderMap } from './shape/run-order-map.mjs';
+import { watchCardWidth } from './shape/card-width.mjs';
 import { renderFeatureCost } from './shape/feature-cost.mjs';
 import { paintStopList, openStopKey } from './shape/stop-list.mjs';
 import { paintNextMain } from './shape/next-step-main.mjs';
 import { OVERVIEW_LABELS, overviewCardModel, paintOverviewCard } from './shape/overview-card.mjs';
-import { narrowedRunsOf, narrowLine, paintRolePressed } from './shape/overview-roles.mjs';
-import { verifierRunRow } from './shape/verifier-mark.mjs';
-import { verifierRunRowOf } from '../../src/shared/shape/verifier.mjs';
+import { narrowedRunsOf, narrowLine, paintRolePressed, revealNarrowLine } from './shape/overview-roles.mjs';
+import { verifierRunRow, fixCause } from './shape/verifier-mark.mjs';
+import { verifierRunRowOf, fixCauseText } from '../../src/shared/shape/verifier.mjs';
+import { describeWorkingRun } from '../../src/shared/shape/working-run.mjs';
+import { criteriaOn } from './shape/effort-word.mjs';
+import { criteriaWords } from '../../src/shared/shape/stored-words.mjs';
 
 export const GROUP_TABS = Object.freeze([['runs', 'Runs'], ['overview', 'Overview'], ['decisions', 'Decisions'], ['logs', 'Logs']]);
 const el = (doc, tag, cls, text = '') => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
@@ -113,9 +117,11 @@ export function syncRequirementsTab(root, on) {
   const tab = root.querySelector('.gpage-tabs .rd-tab[data-tab="requirements"]');
   const panel = root.querySelector('.gpage-panel[data-tab="requirements"]');
   if (!on) { tab?.remove(); panel?.remove(); return; }
-  if (tab && panel) return;
   const doc = root.ownerDocument;
-  const t = el(doc, 'button', 'rd-tab tab', 'Requirements');
+  // Slice 12 (H2): the tab exists only for a marked feature, so the gate is the live flag; its id stays `requirements`.
+  const name = criteriaWords(criteriaOn(doc, true)).name;
+  if (tab && panel) { if (tab.textContent !== name) tab.textContent = name; return; }
+  const t = el(doc, 'button', 'rd-tab tab', name);
   t.type = 'button';
   t.setAttribute('role', 'tab');
   t.dataset.tab = 'requirements';
@@ -240,9 +246,11 @@ function syncStopList(root, lines, stopDeps) {
 
 /** Slice 10 (D4, D6, D7): "Show order" on the Runs tab, the run order drawing behind a toggle. Idempotent: the node
  *  exists only while showOrderOffered(slices) (created and removed, never only hidden, so other pages keep dev's DOM).
- *  The open state lives on the root (`root.__order = { gid, open, slices }`); a missing state or another `gid` reads as
- *  closed. The button is built once and never replaced, so focus survives every repaint. */
-export function syncShowOrder(root, slices, gid) {
+ *  The open state lives on the root (`root.__order = { gid, open, slices, width, plain, words }`); a missing state or
+ *  another `gid` reads as closed. The button is built once and never replaced, so focus survives every repaint.
+ *  Item B: `opts.plain` and `opts.words` (run number → its row's word) name the points; the block's measured width
+ *  (kept on the node, so another feature on the same page fits too) sets the drawing's spacing. */
+export function syncShowOrder(root, slices, gid, opts = {}) {
   const panel = root.querySelector('.gpage-panel[data-tab="runs"]');
   const node = panel.querySelector(':scope > .gpage-order');
   if (!slices || !showOrderOffered(slices)) {
@@ -255,7 +263,7 @@ export function syncShowOrder(root, slices, gid) {
     return;
   }
   if (!root.__order || root.__order.gid !== gid) root.__order = { gid, open: false, slices };
-  root.__order.slices = slices;
+  Object.assign(root.__order, { slices, plain: opts.plain === true, words: opts.words instanceof Map ? opts.words : null });
   paintShowOrder(root, node || buildShowOrder(root, panel));
 }
 
@@ -278,12 +286,18 @@ function buildShowOrder(root, panel) {
   bar.append(t);
   node.append(bar, body);
   placeTop(panel, node);
+  // Item B: the drawing fits the block's width; an unchanged width repaints nothing.
+  watchCardWidth(doc, node, (w) => {
+    if (w === node.__width) return;
+    node.__width = w;
+    if (root.__order) paintShowOrder(root, node);
+  });
   return node;
 }
 
 function paintShowOrder(root, node) {
   const doc = root.ownerDocument;
-  const { open, slices } = root.__order;
+  const { open, slices, plain, words } = root.__order;
   const t = node.querySelector('.gpage-order-toggle');
   t.setAttribute('aria-expanded', String(open));
   t.firstElementChild.textContent = open ? 'Hide order' : 'Show order';
@@ -291,7 +305,7 @@ function paintShowOrder(root, node) {
   if (t.lastElementChild.outerHTML !== chevron.outerHTML) t.lastElementChild.replaceWith(chevron);
   const body = node.querySelector('.gpage-order-body');
   body.hidden = !open;
-  keepUnchanged(body, [el(doc, 'p', 'gpage-order-hint', ORDER_HINT), ...(open ? [renderRunOrderMap(doc, slices)] : [])]);
+  keepUnchanged(body, [el(doc, 'p', 'gpage-order-hint', ORDER_HINT), ...(open ? [renderRunOrderMap(doc, slices, { width: node.__width, plain, words })] : [])]);
   // R-ux-6 (D10): a rebuilt or newly opened map shows the rows' pointed or kept run. The marks live only in the DOM,
   // never in body.__sig, so they force no rebuild.
   if (open) markRunOrderMap(body.querySelector('.rom'), root.querySelector('.gpage-runs')?.__links?.shown() ?? null);
@@ -309,12 +323,13 @@ function syncNarrow(root, on) {
     wrap = el(doc, 'div', 'gpage-narrow');
     const line = el(doc, 'span', 'gpage-narrow-line');
     line.setAttribute('aria-live', 'polite');
+    line.setAttribute('tabindex', '-1');   // R-po-2: a press moves the focus here (revealNarrowLine)
     wrap.append(line);
     wrap.addEventListener('click', (e) => {
       if (!e.target.closest('.gpage-narrow-all') || !root.__roleFilter) return;
       const { role } = root.__roleFilter;
       setRoleFilter(root, null);
-      [...root.querySelectorAll('.gpage-card > .gpage-labels button.ov-role')].find((b) => b.dataset.role === role)?.focus();
+      [...root.querySelectorAll('.gpage-card > .gpage-labels button.ov-role')].find((b) => b.dataset.role === role)?.focus({ preventScroll: true });
     });
   }
   if (runsHost.previousElementSibling !== wrap) runsHost.before(wrap);
@@ -330,7 +345,9 @@ function bindRolePress(root, card) {
     const b = e.target.closest('button.ov-role');
     if (!b || !card.contains(b) || !root.__runsPart) return;
     const f = root.__roleFilter;
-    setRoleFilter(root, f && f.role === b.dataset.role ? null : b.dataset.role);
+    const next = f && f.role === b.dataset.role ? null : b.dataset.role;
+    setRoleFilter(root, next);
+    if (next) revealNarrowLine(root, root.ownerDocument.defaultView);   // R-po-2: only a press that narrows moves the page
   });
 }
 
@@ -341,17 +358,30 @@ function setRoleFilter(root, role) {
   paintRolePressed(root.querySelector('.gpage-card > .gpage-labels'), role);
 }
 
+/** Item B: run number → the word its unnarrowed row shows: `status(mb).word` when a string, else `shortState(mb)`,
+ *  else dev's status text, the order renderMemberRows reads. */
+function rowWords(row, view) {
+  const words = new Map();
+  for (const mb of row.members || []) {
+    const st = typeof view.status === 'function' ? view.status(mb) : null;
+    const said = st && typeof st.word === 'string' ? st.word : typeof view.shortState === 'function' ? view.shortState(mb) : null;
+    words.set(mb.position, typeof said === 'string' ? said : memberStatusText(mb.model));
+  }
+  return words;
+}
+
 /** Slice 6 (D8, D10): Show order, the runs table and the Ship line, from the last paint's view. With a role filter in
  *  the feature layout, the line names the role and its runs, Show order gives way, the table lists only the role's runs
- *  (each with its ids and one word; none with 0 runs) and the Ship line is hidden. */
+ *  (each led by its ids, then its own word; none with 0 runs) and the Ship line is hidden. */
 function paintRunsPart(root) {
   const doc = root.ownerDocument;
   const { view, row } = root.__runsPart;
   const layout = !!view.requirements;
-  syncShowOrder(root, view.order || null, row.groupId);   // slice 10 (D4): Show order, above the rows
+  // Slice 10 (D4): Show order, above the rows. Item B: each point says the word its row shows (as renderMemberRows reads it).
+  syncShowOrder(root, view.order || null, row.groupId, { plain: view.plain === true, words: view.order ? rowWords(row, view) : null });
   const wrap = syncNarrow(root, layout);
   const f = layout ? root.__roleFilter : null;
-  const narrowed = f ? narrowedRunsOf(view.feature, f.role, { plain: view.plain === true }) : null;
+  const narrowed = f ? narrowedRunsOf(view.feature, f.role, { plain: view.plain === true, criteria: criteriaOn(root.ownerDocument, !!view.feature?.ship?.smallRuns) }) : null;
   const order = root.querySelector('.gpage-panel[data-tab="runs"] > .gpage-order');
   if (order && order.hidden !== !!f) order.hidden = !!f;
   if (wrap) {
@@ -374,19 +404,25 @@ function paintRunsPart(root) {
   }
   const runsHost = root.querySelector('.gpage-runs');
   const shown = f ? { ...row, planning: null, members: (row.members || []).filter((mb) => narrowed.positions.includes(mb.position)) } : row;
+  // Slice 14 (R-po-5): a narrowed row keeps the whole table's own word and mark and only adds the role's lead.
   const status = f && view.status
-    ? (mb) => { const st = view.status(mb); return { ...(st || {}), mark: st ? st.mark : null, word: narrowed.words.get(mb.position) }; }
-    : f ? (mb) => ({ mark: null, word: narrowed.words.get(mb.position) }) : view.status;
+    ? (mb) => { const st = view.status(mb); return { ...(st || {}), mark: st ? st.mark : null, lead: narrowed.leads.get(mb.position) }; }
+    : f ? (mb) => ({ mark: null, word: null, lead: narrowed.leads.get(mb.position) }) : view.status;
   const hide = !!f && !narrowed.positions.length;
   if (runsHost.hidden !== hide) runsHost.hidden = hide;
   // Slice 14 (G3): the Verifier row after the runs (never a member, so never counted), not while a role narrows.
   const verify = layout && !f && view.feature ? view.feature.verify : null;
   const chk = verify && verify.pipelineId ? (row.checks || []).find((c) => c.pipelineId === verify.pipelineId) : null;
-  const vr = verify ? verifierRunRowOf(verify, { runStatus: chk ? chk.state : null }) : null;
+  const vr = verify ? verifierRunRowOf(verify, { runStatus: chk ? chk.state : null, smallRuns: true }) : null;
+  // Slice 11 of the small runs (D7, D8): a fix run's cause after its title; a table narrowed to a role says it plainly
+  // (its row already leads with the ids).
+  const plain = !!f || view.plain === true;
+  const causeOf = (mb) => { const t = fixCauseText(mb.slice?.cause, { plain }); return t ? fixCause(doc, t) : null; };
+  const suffix = layout ? { suffix: causeOf } : {};
   runsHost.__links.repaint(row.groupId, () => {
     const ol = view.shortState || status
       ? renderMemberRows(doc, shown, { oneLine: true, shortState: view.shortState || null,
-        ...(status ? { status, buildsOn: (mb) => mb.slice?.buildsOn ?? null } : {}) }) : renderMemberRows(doc, shown);
+        ...(status ? { status, buildsOn: (mb) => mb.slice?.buildsOn ?? null, working: true } : {}), ...suffix }) : renderMemberRows(doc, shown, suffix);
     if (vr) ol.append(verifierRunRow(doc, vr, { href: chk && chk.href ? chk.href : `#feature/${encodeURIComponent(view.feature.id)}` }));
     return keepUnchanged(runsHost, [ol]);
   });
@@ -424,24 +460,30 @@ export function groupPrList(row) {
 }
 
 /** Shaper slice 4 (D8, D20): the Overview card's label rows and "Where the work is", right after the status head, only
- *  in the feature layout (created and removed, never only hidden, so other pages keep dev's DOM). Off also drops the run
- *  bar's name the layout gave it. */
+ *  in the feature layout (created and removed, never only hidden, so other pages keep dev's DOM). Slice 10 (D7): so is
+ *  the one runs bar, the last child of the status block. */
 function ensureOverviewParts(root, card, on) {
   bindRolePress(root, card);
   const labels = card.querySelector(':scope > .gpage-labels');
   const route = card.querySelector(':scope > .gpage-route');
   const tiles = card.querySelector(':scope > .gpage-tiles');
+  const status = card.querySelector('.run-status');
+  const runsBar = status.querySelector(':scope > .gpage-runs-bar');
   if (!on) {
-    if (!labels && !route && !tiles) return;
+    if (!labels && !route && !tiles && !runsBar) return;
     labels?.remove();
     route?.remove();
     tiles?.remove();
-    const bar = card.querySelector('.run-status-bar');
-    if (bar) for (const a of ['role', 'aria-label', 'tabindex']) bar.removeAttribute(a);
+    runsBar?.remove();
     return;
   }
-  if (labels && route && tiles) return;
   const doc = card.ownerDocument;
+  if (!runsBar) {
+    const bar = el(doc, 'div', 'run-prog-chain gpage-runs-bar');
+    bar.hidden = true;
+    status.append(bar);
+  }
+  if (labels && route && tiles) return;
   if (!labels || !route) {
     const kv = labels || buildFacts(doc, OVERVIEW_LABELS);
     kv.classList.add('gpage-labels');
@@ -452,6 +494,10 @@ function ensureOverviewParts(root, card, on) {
   // Slice 5 (D6): the tile row's host, right after the facts block. Never .rd-facts, which the run page's painter owns.
   if (!tiles) card.querySelector(':scope > .rd-kv:not(.gpage-labels)').after(el(doc, 'div', 'gpage-tiles'));
 }
+
+/** Slice 10 (D6): a copy of the status model with neither the chain bar nor the current run's stage bar (`pm` and its
+ *  `current` keep their identity). */
+const barless = (m) => ({ ...m, progress: null, current: m.current ? { ...m.current, progress: null } : m.current });
 
 /** Shaper slice 4 (D4): in the feature layout the status head holds no button: the PR slot and the head buttons are
  *  emptied and hidden (the Pull request row of "Where the work is" stands for the slot). */
@@ -480,7 +526,10 @@ function paintNextHead(root, view, pm, deps) {
   // The Overview card decides whether the current run's bar shows (paintOverviewCard); a repaint here keeps that.
   const bar = status.querySelector('.run-status-bar');
   const barHidden = bar ? bar.hidden : null;
-  if (next && (next.kind === 'stop' || next.kind === 'ship')) {
+  const stopOpen = (list && openStopKey(list) !== null) || ('stop' in question.dataset && asked) || (!!next && next.key === 'replan' && asked);
+  if (pm.prUnknown && next && next.word === 'Ready to ship') {
+    paintRunStatus(status, pm, { hold: true });   // a run's PR status is unknown: the group model's words, never the step's
+  } else if (next && (next.kind === 'stop' || next.kind === 'ship')) {
     const split = next.key === 'replan' && asked && question.dataset.stopTitle ? detailOf(question.dataset.stopTitle) : null;
     paintRunStatus(status, { ...pm, state: next.word === 'Ready to ship' ? 'ready' : 'needs-you', word: next.word, line: split || next.detail || '',
       lineSaysState: false }, { hold: true });
@@ -489,9 +538,14 @@ function paintNextHead(root, view, pm, deps) {
   } else if (next && next.state && !next.main) {
     // Slice 22 (D5): a re-planning or closed feature says its step's own words, never the group model's stopped run.
     paintRunStatus(status, { ...pm, state: next.state, word: next.word, line: next.detail, lineSaysState: false }, { hold: true });
+  } else if (view.feature?.verify?.state === 'verifying' && !stopOpen) {
+    // Slice 11 of the small runs (D12): while the Verifier checks, the head says so (a stop open below says it). Slice 9
+    // (D2): the one checking line, with the round and the fix runs it follows (working-run.mjs).
+    const v = view.feature.verify;
+    const line = describeWorkingRun({ verifierRound: Number.isInteger(v.round) && v.round > 0 ? v.round : 1, fixRuns: v.fixRuns }).line;
+    paintRunStatus(status, { ...pm, line, lineSaysState: false }, { hold: true });
   }
   if (bar && bar.hidden !== barHidden) bar.hidden = barHidden;
-  const stopOpen = (list && openStopKey(list) !== null) || ('stop' in question.dataset && asked) || (!!next && next.key === 'replan' && asked);
   const btn = paintNextMain(acts, next, { hidden: stopOpen, onPress: deps.onNextMain });
   acts.hidden = !btn;
 }
@@ -522,7 +576,8 @@ function paintNeed(kindEl, text) {
  * tab's table and whether the Log tab's Open logs rows show), next?: the reader's wording of featureView's `next` (slice
  * 11, in the feature layout only: the status head's word, detail and one main), stops?: stopLinesOf output
  * (slice 12, in the feature layout only: the Runs tab's stop list) }.
- * `deps`: { onAction(id, btn), onTab(tab), onMore(anchor), mountQuestion(slot, member|null), answerLabel?(), resumeLabel?() (slice 11: the footer
+ * `deps`: { onAction(id, btn), onTab(tab), onMore(anchor), mountQuestion(slot, member|null), plainQuestion?(slot) (outside the
+ * feature layout: true while the just-mounted slot draws a plain run's form, so the bar draws no Answer), answerLabel?(), resumeLabel?() (slice 11: the footer
  * Resume's text, '' for the plain word), mountOverview(host),
  * mountDecisions(host, row), mountRequirements?(host, row) → Node|null (D3, while `view.requirements`), logsHref(member),
  * labelChip(doc, label), paintHead?(acts, slot, head), mountStepLog?(host, row) (slice 6: the Log tab's step log),
@@ -558,7 +613,9 @@ export function paintGroupPage(root, view, deps) {
   // and so does the tab with the Ship card (Requirements in the feature layout, else Overview).
   const why = view.ship && view.ship.blocked && m.state === 'ready' && !m.hold && tab !== (layout ? 'requirements' : 'overview') ? view.ship.reason : '';
   const pm = why ? { ...shown, line: `${shown.line} · ${why}` } : shown;
-  paintRunStatus(root.querySelector('.gpage-card .run-status'), pm, { hold: true,   // run 3 (D10); slice 3: keep the last bar
+  // Slice 10 (D6): in the feature layout the status head draws no bar; the Overview card's runs bar is the one bar.
+  const head = layout ? barless(pm) : pm;
+  paintRunStatus(root.querySelector('.gpage-card .run-status'), head, { hold: true,   // run 3 (D10); slice 3: keep the last bar
     ...(confirm && layout ? { detailHref: featureShipHref(row.groupId) } : {}) });
   // Run 3 (D15): the facts block — Project, Runs, Total cost, Labels (the read-only union of the members' labels).
   const kv = root.querySelector('.gpage-card > .rd-kv:not(.gpage-labels)');
@@ -588,6 +645,8 @@ export function paintGroupPage(root, view, deps) {
   const stops = layout && Array.isArray(view.stops) ? view.stops : null;
   const listed = !!stops && stops.some((l) => !l.failed);
   deps.mountQuestion(question, listed ? null : current);
+  // #1747: a plain run's form drawn in the slot is the page's one primary (the feature layout keeps its own rule).
+  const plainForm = !layout && typeof deps.plainQuestion === 'function' && deps.plainQuestion(question) === true;
   // Small runs: an open stop's own primary is the page's one primary, as on the run page and the Chat card.
   const stopOpen = listed || ('stop' in question.dataset && !question.hidden);
   // One next step (D8): in the feature layout the bar draws no primary and no Answer, nor what the head's main does.
@@ -598,9 +657,9 @@ export function paintGroupPage(root, view, deps) {
   syncActions(root.querySelector('.gpage-actions'), hm, { own: { stop }, pool: [stop], onAction: deps.onAction,
     disable: { 'ask-changes': "Ask for changes from the run's chat" }, labels: { answer: deps.answerLabel ? deps.answerLabel() : '', resume: deps.resumeLabel ? deps.resumeLabel() : '' },
     plain: layout ? [...((hm && hm.actions) || [])] : answerFieldOpen(question) ? ['answer'] : [],
-    ...(layout ? { skip: layoutSkip } : stopOpen ? { skip: ['answer'] } : {}) });
+    ...(layout ? { skip: layoutSkip } : stopOpen || plainForm ? { skip: ['answer'] } : {}) });
   // Shaper slice 4 (D1, D4, D20): the feature layout's card — no head button, the label rows, "Where the work is" and
-  // the current run's bar shown only while that run goes or asks. Outside the layout the head is painted as before.
+  // (slice 10) the one runs bar. Outside the layout the head is painted as before.
   const card = root.querySelector('.gpage-card');
   ensureOverviewParts(root, card, layout);
   root.__runsPart = { view, row, deps };
@@ -632,7 +691,7 @@ export function paintGroupPage(root, view, deps) {
   if (!layout) delete root.__roleFilter;
   paintRunsPart(root);
   if (stops) syncStopList(root, stops, deps.stopDeps);
-  if (layout) paintNextHead(root, view, pm, deps);
+  if (layout) paintNextHead(root, view, head, deps);
   // D12: the rows carry no listeners, so keepUnchanged may keep or replace them (a focused run link moves to its successor).
   if (tab === 'requirements') {
     if (layout) deps.mountOverview(root.querySelector('.gpage-overview'), { shipFirst: true });   // slice 6 (D3): Ship card first
@@ -644,16 +703,26 @@ export function paintGroupPage(root, view, deps) {
   if (tab === 'decisions') deps.mountDecisions(root.querySelector('.gpage-decisions'), row);
   if (layout && view.cost) keepUnchanged(root.querySelector('.gpage-panel[data-tab="cost"]'), [renderFeatureCost(doc, view.cost)]);
   if (layout && tab === 'logs' && deps.mountStepLog) deps.mountStepLog(root.querySelector('.gpage-steplog'), row);
-  // Slice 6 (D7): the Open logs rows stay Expert-only in the layout, where Log itself is offered at every level.
-  if (layout) root.querySelector('ul.gpage-logs').hidden = !view.expert;
-  const numbered = (mb) => !mb.isPlanning && !mb.adhoc && row.groupKind !== 'user';
-  keepUnchanged(root.querySelector('.gpage-logs'), all.map((mb) => {
+  // Slice 5 (E3): in the layout the Log tab's Run logs fold holds these links, so the separate list stays hidden.
+  if (layout) root.querySelector('ul.gpage-logs').hidden = true;
+  keepUnchanged(root.querySelector('.gpage-logs'), runLogItems(row, deps.logsHref).map((it) => {
     const li = el(doc, 'li', 'gpage-log');
     const a = el(doc, 'a', 'btn btn-sm btn-quiet', 'Open logs');
-    a.setAttribute('href', deps.logsHref(mb));
-    li.append(el(doc, 'span', 'gpage-log-title', mb.isPlanning ? 'Planning' : `${numbered(mb) ? `${mb.position} · ` : ''}${mb.title || '(untitled)'}`), a);
+    a.setAttribute('href', it.href);
+    li.append(el(doc, 'span', 'gpage-log-title', it.title), a);
     return li;
   }));
+}
+
+/** Slice 5 (E3): the group's run-log links, one per member (Planning first, as its own member): its title (`Planning`,
+ *  `{position} · {title}` for a numbered member, `(untitled)` without one), its logs page and whether it has a run.
+ *  The page's Open logs list draws every item; the feature Log's Run logs fold only those with a run. */
+export function runLogItems(row, logsHref) {
+  const all = [...(row.planning ? [{ ...row.planning, isPlanning: true }] : []), ...(row.members || [])];
+  const numbered = (mb) => !mb.isPlanning && !mb.adhoc && row.groupKind !== 'user';
+  return all.map((mb, i) => ({ key: mb.isPlanning ? 'planning' : `member-${i}`,
+    title: mb.isPlanning ? 'Planning' : `${numbered(mb) ? `${mb.position} · ` : ''}${mb.title || '(untitled)'}`,
+    href: logsHref(mb), hasRun: !!mb.pipelineId }));
 }
 
 /** D15: the plan / gate receipts a run already carries client-side (its ledger rows, progressFacts.reviews and its

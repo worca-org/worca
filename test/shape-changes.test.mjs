@@ -1,7 +1,9 @@
 // test/shape-changes.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { changesCard, applyChanges, routeCard, applyRoute, shapeToolFit, shapeThreadFacts, threadWork, applyRequirementCard } from '../src/core/shape/changes.mjs';
+import { changesCard, applyChanges, routeCard, applyRoute, shapeToolFit, shapeThreadFacts, threadWork, applyRequirementCard, applyRequirementChange, planRequirementChange } from '../src/core/shape/changes.mjs';
+// A namespace read, so a missing new export (GOAL_SENTENCES) fails only the test that reads it.
+import * as STORED from '../src/shared/shape/stored-words.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 
@@ -323,4 +325,46 @@ test('C4: applyRequirementCard applies the card\'s one change as a chat change',
   const r = applyRequirementCard(card, { apply: (...a) => { calls.push(a); return { ok: true, result: { changes: [] } }; }, by: 'ann' });
   assert.equal(r.ok, true);
   assert.deepEqual(calls, [['f1', [{ id: 'R-po-3', from: 'requirement 3', to: 'reset emails retry once' }], { kind: 'chat', by: 'ann' }]]);
+});
+
+// ── Shaper slice 12 (Step 6): a marked feature's change refusals say "criterion" with the flag on ────────────────────
+function withSmallRunsFlag(on, fn) {
+  const prev = process.env.WORCA_FLAGS;
+  if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+  try { return fn(); } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
+}
+const REQ_VIEW = { id: 'f1', title: 'Reset emails', status: 'active', ship: { acceptance: { agreed: [{ id: 'R-po-1', text: 'requirement 1' }] } } };
+const changeRefusal = (changes, marked = true) => {
+  const r = applyRequirementChange('f1', changes, { kind: 'chat', by: 'ann' }, { view: () => REQ_VIEW, smallRuns: () => marked });
+  return [r.code, r.error];
+};
+
+test('slice 12: change refusals of a marked feature say "criterion" with the flag on; flag off and the unmarked refusals keep today\'s words', () => {
+  withSmallRunsFlag(true, () => {
+    assert.equal(shapeToolFit('requirement', { ...REQ_IN, requirement: 'R-po-9' }, reqWork()).error, 'R-po-9 is not an agreed criterion of Reset emails');
+    assert.equal(shapeToolFit('requirement', REQ_IN, reqWork({ smallRuns: false })).error, 'Reset emails has no runs that own its requirements', 'D13: unmarked stays');
+    assert.deepEqual(changeRefusal([{ id: 'R-po-9', from: 'x', to: 'y' }]), ['UNKNOWN_REQUIREMENT', 'R-po-9 is not an agreed criterion of Reset emails']);
+    assert.deepEqual(changeRefusal([{ id: 'R-2', from: 'x', to: 'y' }]), ['INVALID_ID', 'a criterion id looks like R-po-1']);
+    assert.deepEqual(changeRefusal([]), ['INVALID_ID', 'a criterion id looks like R-po-1']);
+    assert.deepEqual(changeRefusal([{ id: 'R-po-1', from: 'requirement 1', to: 'y' }], false),
+      ['NOT_SMALL_RUNS', 'requirement changes need a feature whose runs own its requirements'], 'D13: unmarked stays');
+  });
+  withSmallRunsFlag(false, () => {
+    assert.equal(shapeToolFit('requirement', { ...REQ_IN, requirement: 'R-po-9' }, reqWork()).error, 'R-po-9 is not an agreed requirement of Reset emails');
+    assert.deepEqual(changeRefusal([{ id: 'R-po-9', from: 'x', to: 'y' }]), ['UNKNOWN_REQUIREMENT', 'R-po-9 is not an agreed requirement of Reset emails']);
+    assert.deepEqual(changeRefusal([]), ['INVALID_ID', 'a requirement id looks like R-po-1']);
+  });
+});
+
+// ── Shaper slice 19 (D6, R-arch-7): the change run's goal is written as before, with the sentence the draw-time reword knows ──
+test('slice 19: each change run\'s goal starts with GOAL_SENTENCES[2].old, and the writer\'s text is unchanged, flag on or off', () => {
+  const done = (index, id) => ({ index, state: 'done', pipelineId: `p${index}`, requirements: { ids: [id] } });
+  const goals = (flag) => withSmallRunsFlag(flag, () => planRequirementChange([done(1, 'R-po-1'), done(2, 'R-po-2')],
+    [{ id: 'R-po-1', from: 'requirement 1', to: 'the export meets every requirement' }, { id: 'R-po-2', from: 'requirement 2', to: 'people pick columns' }],
+    { source: { kind: 'chat' }, at: '2026-11-28T10:00:00.000Z', by: 'ann' }).plan.appendFor.map((a) => a.goal));
+  const written = ['R-po-1 now reads: the export meets every requirement', 'R-po-2 now reads: people pick columns']
+    .map((line) => `Change the finished work so it meets the changed requirement.\n\n${line}`);
+  for (const flag of [true, false]) assert.deepEqual(goals(flag), written, `flag ${flag}`);
+  assert.ok(Array.isArray(STORED.GOAL_SENTENCES), 'stored-words.mjs exports GOAL_SENTENCES');
+  for (const goal of goals(true)) assert.equal(goal.split('\n')[0], STORED.GOAL_SENTENCES[2].old);
 });

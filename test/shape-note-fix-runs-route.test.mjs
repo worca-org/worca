@@ -258,7 +258,7 @@ t('R-sec-1: an unknown note id, an older check and a note not on Fix now are ref
   await refused(w.f.id, { checkAt: '2025-12-31T00:00:00.000Z', notes: ['note-1'] }, 409,
     { code: 'STALE', error: 'the Verifier checked again: read its notes, then answer' }, 'an older check time');
   await refused(w.f.id, { checkAt: CHECK_AT, notes: ['note-2'] }, 409,
-    { code: 'NOT_FIX', error: 'note 2 is not set to Fix now' }, 'a note on Later');
+    { code: 'NOT_FIX', error: 'note 2 is not set to Fix before shipping' }, 'a note on Later');
 });
 
 t('R-qa-8: no notes, no check time, a wrong shape or more than 32 notes is FIX_INVALID; 32 are read', async () => {

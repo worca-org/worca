@@ -345,8 +345,8 @@ test('7: flags repaint rows: Requirements re-reads the settings; Run naming and 
   await settle();
   assert.ok(count(calls, 'GET /api/settings') > reads, 'the flag re-reads the settings (its default comes only while on)');
   assert.equal(jobRow(doc, interview).querySelector('.mdl-job-name').textContent, 'Requirements interview');
-  assert.equal(rowText(doc, interview), 'Opus 5.5 (default)');
-  assert.equal(rowEffort(doc, interview), ' · medium (default)');
+  assert.equal(rowText(doc, interview), 'The default model');
+  assert.equal(rowEffort(doc, interview), '', 'it follows Everyday tasks: no per-job default effort shown');
   const before = count(calls, 'GET /api/settings');
   applyFlags({ smartRunNaming: true }, doc);
   await settle(2);
@@ -514,7 +514,7 @@ test('14: Command summaries sits under Helper jobs while its flag is on, with it
   applyFlags({ commandSummaries: true }, doc);
   await settle();
   assert.equal(jobRow(doc, id).querySelector('.mdl-job-name').textContent, 'Command summaries');
-  assert.equal(rowText(doc, id), 'Opus 5.5 (default)', 'the cheapest ready Claude model');
+  assert.equal(rowText(doc, id), 'The default model', 'it follows Quick jobs: no per-job built-in');
   assert.equal(rowEffort(doc, id), '', 'it inherits the model only');
 });
 
@@ -532,8 +532,8 @@ test('14b: Guide sits under Helper jobs only while shaperSmallRuns is on, with i
   await settle();
   try {
     assert.ok(jobRow(doc, id), 'flag on: the tab repaints with the row');
-    assert.equal(jobRow(doc, id).querySelector('.mdl-job-name').textContent, 'Guide');
-    assert.equal(rowText(doc, id), 'Opus 5.5 (default)', 'the cheapest ready Claude model');
+    assert.equal(jobRow(doc, id).querySelector('.mdl-job-name').textContent, 'Refiner');
+    assert.equal(rowText(doc, id), 'The default model', 'it follows Quick jobs: no per-job built-in');
     assert.equal(rowEffort(doc, id), '', 'it inherits the model only');
     press(window, jobRow(doc, id).querySelector('.mdl-pick'));
     await settle(2);

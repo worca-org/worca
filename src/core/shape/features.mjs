@@ -11,8 +11,9 @@ import { readPrState, readPipelineExtras, readRunResultsById, readClarifyRow, li
 import { projectKey } from '../store.mjs';
 import { sliceBrief, replanBrief } from '../../shared/shape/slices.mjs';
 import { normalizeCare, normalizeRequirementKinds, careOfRow, requirementKindsOf, careRunPlan } from '../../shared/shape/feature-record.mjs';
-import { shaperSmallRunsOn, smallRunsOfFeature, smallRunsOfPipeline, careOfPipeline, careOfFeature, prototypeOfPipeline } from './small-runs.mjs';
+import { shaperSmallRunsOn, smallRunsOfFeature, smallRunsOfPipeline, careOfPipeline, careOfFeature, prototypeOfPipeline, storyOfPipeline, originPipelineOfFeature } from './small-runs.mjs';
 import { prototypeView } from '../../shared/shape/prototype.mjs';
+import { storyReceiptLine, storyRecordDetail } from '../../shared/shape/story.mjs';
 import { planVersionOf, startsFromOf, ownsOf } from '../../shared/shape/run-facts.mjs';
 import { requirementsCheck } from '../../shared/review/requirements-coverage.mjs';
 import { acceptanceGate, ledgerCheck } from '../../shared/shape/acceptance.mjs';
@@ -23,7 +24,8 @@ import { followUpsOf, followUpsBlock, WITHHELD_FOLLOW_UP, FOLLOW_UPS_HEAD } from
 import { scanSecrets } from '../secret-scan.mjs';
 import { forgeOfPrUrl, REST_PR_FORGES } from '../forge.mjs';
 import { latestChecklist, checklistMarkdown } from '../../shared/shape/review-checklist.mjs';
-import { buildDecisionLog } from '../../shared/shape/feature-log.mjs';
+import { buildDecisionLog, logOnlyRow } from '../../shared/shape/feature-log.mjs';
+import { featureHistory, featureLogFacts } from './feature-history.mjs';
 import { stopOptionOf } from '../../shared/shape/run-stops.mjs';
 import { holdsUpOf, namedWaits, neededByOf } from '../../shared/shape/run-status.mjs';
 import { CHANGES_MAX } from '../../shared/shape/req-change.mjs';
@@ -34,7 +36,7 @@ import { SHAPE_SLICE_REQ_WORKFLOW_ID, SHAPE_UX_SLICE_REQ_WORKFLOW_ID } from '../
 import { roundsOf } from './rounds.mjs';
 import { featureOverviewOf } from './feature-overview.mjs';
 import { refuseWhileShipping } from './ship-lock.mjs';
-import { verifyView, startVerifyCheck, stillFinishing, roundOpen, shipRuleOn, checkFindings } from './verifier.mjs';
+import { verifyView, startVerifyCheck, stillFinishing, roundOpen, shipRuleOn, checkFindings, fixCauseOf } from './verifier.mjs';
 import { getWatch, stoppedWatchFact } from '../pr-watch.mjs';
 import { clipTitle } from '../title.mjs';
 import { readRunTags } from '../run-tags-store.mjs';
@@ -94,7 +96,9 @@ function featureRecord({ care, requirementKinds, replaces, outline }) {
   const keptKinds = () => Object.fromEntries(requirementKindsOf(j(kept.requirement_kinds, null), outline)
     .filter((k) => k.kind === 'confirmed').map(({ id, kind, role }) => [id, { kind, role }]));
   const c = normalizeCare(care === null && kept ? careOfRow(kept) : care, { effort: shaperSmallRunsOn() });
-  const k = c.ok ? normalizeRequirementKinds(requirementKinds === null && kept ? keptKinds() : requirementKinds, agreed.map((a) => a.id)) : c;
+  // Read only for a feature marked at creation (smallRuns === true), so the flag is the gate of the criteria words.
+  const k = c.ok ? normalizeRequirementKinds(requirementKinds === null && kept ? keptKinds() : requirementKinds, agreed.map((a) => a.id),
+    { criteria: shaperSmallRunsOn() }) : c;
   if (!k.ok) throw Object.assign(new Error(k.error), { code: k.code });
   return { care: c.care, kinds: agreed.length ? JSON.stringify(k.kinds) : null };
 }
@@ -322,9 +326,12 @@ function smallRunsShip(f, slices, verify) {
   // Slice 17 (D2): the notes answered Later, and whether the last listed PR's forge keeps Ship from editing its body.
   const followUps = on ? followUpsOf(f.outline?.verify) : [];
   const stackedOff = followUps.length > 0 && REST_PR_FORGES.has(forgeOfPrUrl(order.at(-1)?.pr?.url));
-  return { ...ledger, care: careOutcome(careOfRow(f), featureFigures(f.id), ledger.met, { effort: on }), base: baseName(f.project_dir, root), order,
+  // E7 (D8): the origin run's story as Start handed it over, for the Decisions tab's Story row.
+  const story = on ? storyOfPipeline(originPipelineOfFeature(f.id)) : null;
+  return { ...ledger, care: careOutcome(careOfRow(f), featureFigures(f.id), ledger.met, { effort: on, criteria: on }), base: baseName(f.project_dir, root), order,
     ...(chain ? { along: true } : {}), ...(on ? { newPrs: newPrCount(order) } : {}), ...(carried.length ? { carried } : {}),
-    ...(followUps.length ? { followUps } : {}), ...(stackedOff ? { followUpsStackedOff: true } : {}) };
+    ...(followUps.length ? { followUps } : {}), ...(stackedOff ? { followUpsStackedOff: true } : {}),
+    ...(story ? { story: { line: storyReceiptLine(story), detail: storyRecordDetail(story) } } : {}) };
 }
 
 /** Slice 5 (D4, D5): `shipChain`'s carried runs as Ship shows them, in run order: `by` is the carrier's run index (an
@@ -485,7 +492,9 @@ export function liveSliceHeldResume(slice, after) {
   return { ...slice, heldResume: { after } };
 }
 
-const auditTexts = (pid) => (pid ? getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(String(pid)).map((r) => r.text) : []);
+// D7: the rows only the record reads ("stopped to ask", the chat's "Not now") are dropped, so the log's keys stay put.
+const auditTexts = (pid) => (pid ? getDb().prepare('SELECT text, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(String(pid))
+  .filter((r) => !logOnlyRow(r.meta)).map((r) => r.text) : []);
 function clarifyOf(pid) {
   const r = readClarifyRow(pid);
   return { questions: Array.isArray(r.questions?.questions) ? r.questions.questions : [], answers: Array.isArray(r.answers?.answers) ? r.answers.answers : [] };
@@ -506,7 +515,9 @@ function featureLog(f, slices, oneCard = false, changes = [], verify = null) {
     }),
     replan,
     rounds: slices.flatMap((s) => (s.rounds || []).map((r) => ({ run: s.index, ...r }))),
-    oneCard, changes, effort: shaperSmallRunsOn(), noteAnswers: !!(smallRunsOfFeature(f.id) && shaperSmallRunsOn()),
+    oneCard, changes, effort: shaperSmallRunsOn(), noteAnswers: !!(smallRunsOfFeature(f.id) && shaperSmallRunsOn()), criteria: !!(smallRunsOfFeature(f.id) && shaperSmallRunsOn()),
+    // Slice 13 (R-po-6): the story Start handed over; its counts join the care row (null before Start saved the Care).
+    story: shaperSmallRunsOn() ? storyOfPipeline(f.origin_pipeline_id) : null,
     // Small runs C5 (D13): the Verifier's receipts, after the changes.
     ...(verify ? { verify } : {}),
   });
@@ -620,7 +631,11 @@ export function featureView(id, { live = () => null, finishing = () => false, on
     // Slice 11 (D2): the feature's one next step in both wordings, under the same gate; only words leave.
     ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { next: nextStepOf({ status, asks: asks || [], slices, halted, held: heldView,
       replan: replan && f.status === 'replanning' && replanEnded(rt, live) ? { ...replan, ended: true } : replan, verify, ship, open },
-      { questionOf: (pid) => live(pid)?.question || null }) } : {}),
+      { questionOf: (pid) => live(pid)?.question || null, criteria: true }) } : {}),
+    // D7: the log's record (who, when, decision or event), under the same gate; s4 and s5 draw it.
+    ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { history: featureHistory(f, slices) } : {}),
+    // Slice 5 (E2): the Log tab's stored times (runs, rounds, Verifier checks), under the same gate.
+    ...(shaperSmallRunsOn() && smallRunsOfFeature(f.id) ? { logFacts: featureLogFacts(f, slices) } : {}),
   };
 }
 
@@ -706,6 +721,11 @@ function stopWords(f, rows, slices, live) {
         if (l && l.resuming) continue;
         const t = heldStopTurn(f.id, s.index, { live });
         if (t.due === false) s.resumeAfter = t.after;
+      }
+      // Slice 11 (D6): a fix run says which Verifier round and gap or note it fixes; the key is absent otherwise.
+      for (const s of slices) {
+        const cause = fixCauseOf(f.outline, s.index);
+        if (cause) s.cause = cause;
       }
     }
     return;
@@ -795,12 +815,13 @@ export function appendFeatureRun(featureId, { title, goal, kind, by = null, requ
 /** The tx-free body of appendFeatureRun (D6): the slice, its ticket, the grown outline and the held notes. `f` must be
  *  the fresh row: the outline written is `f.outline` plus the new slice. Slice 8 (D8): `dependsOn` (slice ids) is what
  *  the run builds on; the Verifier gate's runs name the last run before them, every other append none. */
-function appendRunRows(f, rows, { title, goal, kind, by = null, requirementsFirst = false, requirements = null, dependsOn = [], now = Date.now() }) {
+function appendRunRows(f, rows, { title, goal, kind, by = null, requirementsFirst = false, requirements = null, dependsOn = [], cause = null, now = Date.now() }) {
   const db = getDb();
   const index = rows.length + 1;
   const last = rows[rows.length - 1];
   const s = { id: `s${index}`, title: String(title).slice(0, 120), goal: String(goal || ''), inScope: [], outOfScope: [],
-    acceptance: [], dependsOn: Array.isArray(dependsOn) ? [...dependsOn] : [], estimate: null, ...(kind === 'change' && Array.isArray(requirements) ? { requirements: [...requirements] } : {}) };
+    acceptance: [], dependsOn: Array.isArray(dependsOn) ? [...dependsOn] : [], estimate: null, ...(kind === 'change' && Array.isArray(requirements) ? { requirements: [...requirements] } : {}),
+    ...(cause ? { cause: { ...cause } } : {}) };
   const outline = { ...f.outline, slices: [...f.outline.slices, s] };
   const feature = { id: f.id, title: f.title };
   const chained = kind !== 'follow-up';
@@ -885,7 +906,7 @@ export function changeAgreedRequirementsIn(featureId, { changes, entries = [], r
   const added = [];
   for (const a of appendFor) {
     const r = appendRunRows(f, sliceRows(featureId), { title: a.title, goal: a.goal, kind: 'change', requirements: a.ids,
-      dependsOn: a.dependsOn, by, now });
+      dependsOn: a.dependsOn, cause: a.cause || null, by, now });
     added.push({ ownerIndex: a.ownerIndex, index: r.index, ticketId: r.ticketId });
     f = featureRow(featureId);
   }
@@ -1016,7 +1037,8 @@ export function shaperCard(pipelineId, { live = () => null, finishing = () => fa
   // B2 (D18): the Care saved at the Start step, for a marked run; absent until Start is answered.
   const care = marked ? careOfPipeline(feature ? feature.originPipelineId : pid) : null;
   return { pipelineId: pid, feature,
-    log: feature ? feature.log : buildDecisionLog({ clarify: clarifyOf(pid), origin: auditTexts(pid), oneCard: marked, effort: shaperSmallRunsOn() }),
+    log: feature ? feature.log : buildDecisionLog({ clarify: clarifyOf(pid), origin: auditTexts(pid), oneCard: marked, effort: shaperSmallRunsOn(),
+      story: marked && shaperSmallRunsOn() ? storyOfPipeline(pid) : null }),
     ...(marked ? { smallRuns: true } : {}), ...(care ? { care } : {}),
     // C1 (D12): the Prototype step's state, for a marked card with a record.
     ...protoKey(marked ? prototypeOfPipeline(feature ? feature.originPipelineId : pid) : null) };
@@ -1193,7 +1215,7 @@ export function refreshedSliceBody(body, fresh, followUps = null) {
  *  requirement marked Not met or Dropped, with its reason (owner direction da6198d8d). */
 function carePrLines(f) {
   const ledger = ledgerOf(f, verifyView(f));
-  return [careOutcome(careOfRow(f), featureFigures(f.id), ledger.met, { effort: shaperSmallRunsOn() }).line, ...unmetLines(ledger).map(oneLine)].join('\n');
+  return [careOutcome(careOfRow(f), featureFigures(f.id), ledger.met, { effort: shaperSmallRunsOn(), criteria: !!smallRunsOfFeature(f.id) && shaperSmallRunsOn() }).line, ...unmetLines(ledger).map(oneLine)].join('\n');
 }
 
 /** L6, D14: each done earlier slice's last review summary and changed files (results.json), oldest first. */

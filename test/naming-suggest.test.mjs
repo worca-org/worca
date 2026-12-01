@@ -46,8 +46,8 @@ test('the model comes from deps.pickModel (resolveNamingModel), never a leftover
   const rows = [row('claude-opus-5-5'), row('claude-haiku-5-5', { efforts: ['minimal', 'low'] })];
   await suggestNames(base, deps(run, { settings, pickModel: () => resolveNamingModel({ model: 'claude-opus-5-5', effort: 'high' }, rows, () => null) }));
   assert.deepEqual([seen.model, seen.effort], ['claude-opus-5-5', 'high'], 'the Run naming setting wins');
-  await suggestNames(base, deps(run, { settings, pickModel: () => resolveNamingModel({ model: null, effort: null }, rows, () => null) }));
-  assert.deepEqual([seen.model, seen.effort], ['claude-haiku-5-5', 'minimal'], 'unset: the cheapest ready Claude model at its lowest effort');
+  await suggestNames(base, deps(run, { settings, pickModel: () => resolveNamingModel({ model: 'claude-haiku-5-5', effort: 'low', source: 'worca-default' }, rows, () => null) }));
+  assert.deepEqual([seen.model, seen.effort], ['claude-haiku-5-5', 'low'], 'unset: the Quick role\'s Worca default at the job\'s low effort');
 });
 
 test('groupNamePrompt: titles and first messages only, 300 characters, at most 20 chats', () => {

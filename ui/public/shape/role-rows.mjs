@@ -127,7 +127,7 @@ export function buildConflictCards(doc, roleReviews, { labelOf = (k) => k } = {}
  * the person) in place of the letter box, and the visible name is aria-hidden, so the role is read once.
  * @returns {{ el: HTMLElement, folds: Array<{ key: string, line: HTMLElement, rows: HTMLElement, setLead(on: boolean): void }>, setPlain(on: boolean): void }}
  */
-export function buildRequirementRoleFolds(doc, groups, { roleIcons = false } = {}) {
+export function buildRequirementRoleFolds(doc, groups, { roleIcons = false, sectionFallback = 'Requirements' } = {}) {
   const box = el(doc, 'div', 'shape-role-folds srows');   // the shared row layout (shape-it.css .srows)
   const folds = (Array.isArray(groups) ? groups : []).map((g) => {
     const state = Object.hasOwn(FOLD_MARK_WORDS, g.state) ? g.state : 'clean';
@@ -136,7 +136,7 @@ export function buildRequirementRoleFolds(doc, groups, { roleIcons = false } = {
       text: () => g.summary || '',
       rows: () => {
         const out = buildCheckRows(doc, { items: g.rows || [] });
-        if (findings.length) { const list = findingList(doc, findings, 'Requirements'); list.hidden = false; out.push(list); }
+        if (findings.length) { const list = findingList(doc, findings, sectionFallback); list.hidden = false; out.push(list); }
         return out;
       },
       open: state !== 'clean',

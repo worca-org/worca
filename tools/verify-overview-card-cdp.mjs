@@ -6,9 +6,9 @@
 // stack, PRs #12 to #14 open), then `working-product`: the `working` feature after PUT /api/answerer {"lead":"product"}
 // and a reload (set last, so the other states stay technical). Each state is shot in light and dark at 1280px, and
 // `working` and `paused` at 360px too. It measures the 360px fit (scrollWidth <= clientWidth), no button in
-// .rd-sheet-head, the label rows and the three "Where the work is" rows, the run bar hidden while paused, Tab reaching
-// the run bar and its name in the accessibility tree ("Run 4: Build", or "The run going now: Build" for the Product
-// lead). Slice 5: the four tiles under the Project row ("runs done", "requirements built", "cost", "time") in one row at
+// .rd-sheet-head, the label rows and the three "Where the work is" rows, and (slice 10) the one bar: the runs bar
+// "3 of 5 runs done", a progressbar named "Runs" whose value text the accessibility tree reads, no Plan / Build /
+// Review / Ready bar on the card while going or paused, the bar hidden once shipped. Slice 5: the four tiles under the Project row ("runs done", "story criteria built", "cost", "time") in one row at
 // 1280px, 2 × 2 at a 520px card, the label rows' labels above their values at a 420px card (both in light only), the
 // Runs and Total cost rows hidden, the panel's order under the card, and nothing focusable in the tiles. Writes the PNGs, overview-card-measure.json and overview-card-proof.md (each shot paired with its still in
 // STILLS_DIR) to SHOTS_DIR. Slice 6 (R-ux-2): a fourth feature, `roles` (Design owns R-ux-1 and R-ux-2 in run 2 and R-ux-3
@@ -24,6 +24,16 @@
 // 1280px beside E-chat-card-your-turn-*. It checks 1 head main in your-turn and mark and 0 while paused, 0 .btn-primary
 // in .gpage-bar, Tab reaching the head main with its accessible name equal to its label, the Mark press landing the focus
 // inside [data-ship-card] on Requirements, and no sideways scroll at 360px.
+// Slice 10 (R-ux-6, R-qa-6): a `progress` feature (run 4 builds; Product, Design, Engineering, QA and Compliance hold
+// requirements) shot at 1280px and 420px in light and dark beside the F-progress-{theme} and F-progress-420-{theme} stills,
+// at 360px in light beside F-progress-420-light (the nearest still), and measured at 648px and 649px cards in light (no
+// still), each reached at its exact content width (598 / 599px, the roles' container query) or, when no viewport hits it,
+// by the measured bracket either side of the 598.5px edge. Each cell checks the bar's AX role and value text, no visible
+// .run-prog-mark, the detail "Run 4 of 5 · Build", the bar label uncut, one badge left edge per column of roles (0.5px or
+// less), the column count (1 up to a 648px card, 2 from 649px), no cut name, no cut badge, no cut count and no
+// overflowing role, and the bar spanning the status head between the detail and the label rows; the your-turn cell
+// repeats the placement with the head's main shown. A `worst` feature (all runs done, Engineering at "your mark" with 10
+// of 12 requirements built) is measured at 1280px in light: only that row's count is cut, with "…" and its title.
 // NOT part of `npm test`: it needs Chrome. It writes the verdict "incomplete" first and stops with "timeout" after 30
 // minutes. Run: H=$(mktemp -d "$TMPDIR/x.XXXXXX"); env -u FORCE_COLOR HOME=$H VERIFY_PORT=4958 SHOTS_DIR=… STILLS_DIR=… node --disable-warning=ExperimentalWarning tools/verify-overview-card-cdp.mjs
 import { spawn, execFileSync } from 'node:child_process';
@@ -43,7 +53,10 @@ const THEMES = ['light', 'dark'];
 const WIDE = 1280;
 const NARROW = 360;
 const CARD_WIDTHS = [520, 420];   // layout cells, light only: the viewport is set so the measured .gpage-card is this wide
-const TILE_LABELS = ['runs done', 'requirements built', 'cost', 'time'];
+const MID = 420;
+const PROGRESS_CARDS = [648, 649];   // slice 10: the roles' last one-column and first two-column card, measure only
+const ROLES_EDGE = 598;   // the .ov-roles one-column query (group-page.css): a 648px card's content width
+const TILE_LABELS = ['runs done', 'story criteria built', 'cost', 'time'];
 const UNDER_CARD = ['chat-rc-stops', 'gpage-order', 'gpage-narrow', 'gpage-runs', 'gpage-ship'];
 const STILLS = process.env.STILLS_DIR || '';
 const T0 = Date.now();
@@ -93,6 +106,7 @@ const { createTicket } = await imp('../src/core/scheduler.mjs');
 const askStore = await imp('../src/core/ask/store.mjs');
 const { normalizeOutline } = await imp('../src/shared/shape/slices.mjs');
 const { planStop } = await imp('../src/shared/shape/run-stops.mjs');
+const { careRunPlan } = await imp('../src/shared/shape/feature-record.mjs');
 srv = server;
 await new Promise((r, rej) => { srv.once('error', (err) => rej(new Error(`cannot listen on VERIFY_PORT ${process.env.VERIFY_PORT}: ${err.message}`))); srv.listen(Number(process.env.VERIFY_PORT || 0), '127.0.0.1', r); });
 const base = `http://127.0.0.1:${srv.address().port}`;
@@ -120,16 +134,17 @@ const CARE = { position: 'balanced', chosenBy: 'person', worcaPick: 'thorough', 
 // The recorded wf_default replay's Build frame (test/fixtures/run-replay): a live run 4 whose bar reads Build.
 const REPLAY = JSON.parse(readFileSync(new URL('../test/fixtures/run-replay/wf_default.json', import.meta.url), 'utf8'));
 const BUILD = REPLAY.frames[15];   // test/helpers/shape-overview-card.mjs RUN.working: the Build stage
-function liveRun(pid, { pendingQuestion = null, slice = null } = {}) {
+function liveRun(pid, { pendingQuestion = null, slice = null, care = false } = {}) {
   const orch = new EventEmitter();
-  orch.state = { ...BUILD, stepper: REPLAY.stepper, status: 'running', pipelineId: pid, ...(pendingQuestion ? { active: [], shaping: { approved: { file: 'plan.md' } } } : {}) };
+  // Slice 10: a real slice run carries its Care plan, which gives the page the run's snapshot (and so its stage word).
+  orch.state = { ...BUILD, stepper: care ? { ...REPLAY.stepper, careRun: careRunPlan('balanced', { runRoles: ['product', 'architect'] }) } : REPLAY.stepper, status: 'running', pipelineId: pid, ...(pendingQuestion ? { active: [], shaping: { approved: { file: 'plan.md' } } } : {}) };
   orch.getState = () => orch.state;
   if (slice) orch.runShape = { slice };
   for (const m of ['pause', 'stop', 'answer']) orch[m] = () => true;
   runs.set(`run-${pid}`, { id: `run-${pid}`, kind: 'run', pipelineId: pid, status: 'running', events: [], pendingQuestion, projectDir: proj, startedAt: now, orch });
 }
 // Slice 6: the role feature's requirements, owned across runs (Design in runs 2 and 4) plus one Compliance confirms.
-const ROLE_OWNS = [['R-po-1'], ['R-ux-1', 'R-ux-2'], ['R-arch-1'], ['R-ux-3'], ['R-po-2']];
+const ROLE_OWNS = [['R-po-1'], ['R-ux-1', 'R-ux-2'], ['R-arch-1'], ['R-ux-3'], ['R-po-2', 'R-qa-1']];   // slice 10: QA too
 const ROLE_OUTLINE = normalizeOutline({ why: 'People tag runs and filter the Runs list by tag.', leftOut: [], confirmed: [{ id: 'R-comp-1', role: 'compliance' }],
   slices: TITLES.map((title, i) => ({ id: `s${i + 1}`, title, goal: `Goal ${i + 1}`, inScope: [], outOfScope: [], acceptance: [`ok ${i + 1}`],
     dependsOn: [], estimate: 'medium', requirements: ROLE_OWNS[i] })) },
@@ -143,7 +158,17 @@ const MARK_OUTLINE = normalizeOutline({ why: 'People tag runs and filter the Run
 { agreed: [...ROLE_OWNS.flat().map((id) => ({ id, text: `${id} works` })), { id: 'R-comp-1', text: 'Tags stay in the EU' },
   { id: 'R-comp-2', text: 'Tags are kept for a year' }], smallRuns: true }).outline;
 const MARK_KINDS = { ...ROLE_KINDS, 'R-comp-2': { kind: 'confirmed', role: 'compliance' } };
-function seed(tag, title, fourth, { shipped = false, all = false, outline = OUTLINE, kinds = null, ask = false } = {}) {
+// Slice 10: the worst-case role as data. Engineering owns 10 requirements, all built once the 5 runs are done, and
+// confirms 2 more that wait for their marks at Ship: "Engineering · your mark · 10 of 12", the widest badge and count.
+const WORST_OWNS = [['R-arch-1', 'R-arch-2', 'R-po-1'], ['R-arch-3', 'R-arch-4', 'R-qa-1'], ['R-arch-5', 'R-arch-6', 'R-comp-1'], ['R-arch-7', 'R-arch-8'], ['R-arch-9', 'R-arch-10']];
+const WORST_CONFIRMED = ['R-arch-11', 'R-arch-12'];
+const WORST_OUTLINE = normalizeOutline({ why: 'People tag runs and filter the Runs list by tag.', leftOut: [],
+  confirmed: WORST_CONFIRMED.map((id) => ({ id, role: 'engineering' })),
+  slices: TITLES.map((title, i) => ({ id: `s${i + 1}`, title, goal: `Goal ${i + 1}`, inScope: [], outOfScope: [], acceptance: [`ok ${i + 1}`],
+    dependsOn: [], estimate: 'medium', requirements: WORST_OWNS[i] })) },
+{ agreed: [...WORST_OWNS.flat(), ...WORST_CONFIRMED].map((id) => ({ id, text: `${id} works` })), smallRuns: true }).outline;
+const WORST_KINDS = Object.fromEntries(WORST_CONFIRMED.map((id) => [id, { kind: 'confirmed', role: 'engineering' }]));
+function seed(tag, title, fourth, { shipped = false, all = false, outline = OUTLINE, kinds = null, ask = false, care = false } = {}) {
   const id = (n) => `${tag}00000${n}`;
   pipeline(id(1), 'done', `${title} · 1/5: ${TITLES[0]}`, { source: 'main', feature: `feat/${tag}1` });
   getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true, care: CARE }), id(1));
@@ -159,7 +184,7 @@ function seed(tag, title, fourth, { shipped = false, all = false, outline = OUTL
   }
   if (fourth === 'running') liveRun(id(4), ask ? { slice: { feature: f.id, index: 4 },
     pendingQuestion: { id: 'plan-n_refine-1', kind: 'plan', nodeId: 'n_refine', executionId: 'x:n_refine:1',
-      plan: { nodeId: 'n_refine', port: 'plan', file: 'plan.md', round: 1, revisable: true }, stop: planStop({ run: 4, node: 'n_refine' }) } } : {});
+      plan: { nodeId: 'n_refine', port: 'plan', file: 'plan.md', round: 1, revisable: true }, stop: planStop({ run: 4, node: 'n_refine' }) } } : { care });
   if (all) {
     // The Verifier's clean check of the head it ships: with the flag on, a finished feature is ready to ship only then.
     execFileSync('git', ['branch', `feat/${tag}5`], { cwd: proj });
@@ -182,6 +207,9 @@ const IDS = { working: seed('ow', 'Run tags', 'running'), paused: seed('op', 'Ru
   // Slice 11: the Mark cell, and the chat card's feature (hex ids: the card reads its run over /api/ask/runs/:id).
   mark: seed('om', 'Run tags, two marks', 'done', { all: true, outline: MARK_OUTLINE, kinds: MARK_KINDS }),
   chat: seed('ac', 'Run tags, in chat', 'running', { outline: ROLE_OUTLINE, kinds: ROLE_KINDS, ask: true }),
+  // Slice 10: run 4 builds; QA, Engineering and Compliance among the roles.
+  progress: seed('og', 'Run tags, in progress', 'running', { outline: ROLE_OUTLINE, kinds: ROLE_KINDS, care: true }),
+  worst: seed('oz', 'Run tags, widest role', 'done', { all: true, outline: WORST_OUTLINE, kinds: WORST_KINDS }),
   // Slice 22: run 4 stopped, then Re-plan the rest (a fired re-plan ticket whose run asks nothing yet) or Cancel the rest.
   'replan-after-stop': seed('ox', 'Run tags, re-planning', 'stopped'), 'cancel-after-stop': seed('oy', 'Run tags, canceled', 'stopped') };
 {
@@ -302,6 +330,7 @@ const MEASURE = `(() => {
   const c = document.querySelector(${JSON.stringify(CARD)});
   const se = document.scrollingElement;
   const bar = c.querySelector('.run-status-bar');
+  const one = c.querySelector('.run-status > .gpage-runs-bar');
   const shown = (n) => !n.closest('[hidden]') && !!n.offsetParent;
   return { headButtons: c.querySelectorAll('.rd-sheet-head :is(button, [role="button"])').length,
     nextMain: [...c.querySelectorAll('.rd-sheet-head [data-act="next-main"]')].filter(shown).map((b) => b.textContent),
@@ -324,21 +353,54 @@ const MEASURE = `(() => {
       ?.querySelector('.rd-kv-v')?.textContent ?? null,
     route: [...c.querySelectorAll('.gpage-route .rd-route-row')].map((r) => [r.querySelector('.rd-route-place').textContent, r.querySelector('.rd-route-second').textContent]),
     chain: c.querySelector('.run-status-group:not([hidden]) .run-chain-label')?.textContent ?? null,
-    bar: bar ? { hidden: bar.hidden || !bar.offsetParent, name: bar.getAttribute('aria-label') } : null,
+    stageBar: bar ? shown(bar) : false,
+    marks: [...c.querySelectorAll('.run-prog-mark')].filter(shown).length,
+    runsBar: one && shown(one) ? { label: one.querySelector('.run-chain-label')?.textContent ?? null, role: one.getAttribute('role'),
+      name: one.getAttribute('aria-label'), now: one.getAttribute('aria-valuenow'), max: one.getAttribute('aria-valuemax'),
+      valuetext: one.getAttribute('aria-valuetext'), tabindex: one.getAttribute('tabindex') } : null,
     scrollWidth: se.scrollWidth, clientWidth: se.clientWidth };
 })()`;
 async function axName(selector) {
   const { result } = await cdp('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})` });
   if (!result.objectId) return null;
   const { nodes } = await cdp('Accessibility.getPartialAXTree', { objectId: result.objectId, fetchRelatives: false });
-  return { role: nodes[0].role?.value, name: nodes[0].name?.value };
+  const props = Object.fromEntries((nodes[0].properties || []).map((x) => [x.name, x.value?.value]));
+  return { role: nodes[0].role?.value, name: nodes[0].name?.value, value: nodes[0].value?.value ?? null, valuetext: props.valuetext ?? null,
+    description: nodes[0].description?.value ?? null, raw: nodes[0] };
 }
-/** Tab from the Overview tab until the run bar has the focus (at most 10 presses). */
-async function tabToBar() {
-  await ev(`document.querySelector(${JSON.stringify(`${PAGE} .gpage-tabs .rd-tab[data-tab="runs"]`)}).focus();0`);
-  let presses = 0;
-  while (presses < 10 && !(await ev('!!document.activeElement?.matches(".run-status-bar")'))) { await key('Tab'); presses += 1; }
-  return { presses, reached: await ev('document.activeElement?.matches(".run-status-bar") ?? false') };
+const RUNS_BAR = `${CARD} .run-status > .gpage-runs-bar`;
+/** Slice 10 (R-qa-1): the one bar as the accessibility tree reads it: a progressbar named "Runs" whose value is the
+ *  runs done. Chrome's CDP leaves the node's `valuetext` property empty even for a plain static progressbar with
+ *  aria-valuetext (checked on a bare data: page), so the value text is read from the attribute the tree is built from. */
+async function checkRunsBarAx(where, text, done) {
+  const ax = await axName(RUNS_BAR);
+  const attr = await ev(`document.querySelector(${JSON.stringify(RUNS_BAR)})?.getAttribute('aria-valuetext') ?? null`);
+  results.ax[where] = { role: ax?.role, name: ax?.name, value: ax?.value, valuetext: ax?.valuetext, attrValuetext: attr };
+  check(ax?.role === 'progressbar' && ax?.name === 'Runs' && ax?.value === done && attr === text,
+    `${where} AX: a progressbar "Runs", value ${done}, aria-valuetext "${text}" (${JSON.stringify(results.ax[where])})`);
+}
+/** Slice 10 (D7): the bar spans the status head's width, under the detail and above the label rows; its label is uncut. */
+const PLACEMENT = `(() => {
+  const c = document.querySelector(${JSON.stringify(CARD)});
+  const r = (n) => n && !n.closest('[hidden]') ? n.getBoundingClientRect() : null;
+  const bar = r(c.querySelector('.run-status > .gpage-runs-bar')); const head = r(c.querySelector('.run-status > .run-status-head'));
+  const acts = r(c.querySelector('.rd-sheet-head > .rd-head-acts'));
+  const detail = r(c.querySelector('.run-status-detail')); const labels = r(c.querySelector(':scope > .gpage-labels'));
+  const label = c.querySelector('.gpage-runs-bar .run-chain-label');
+  return { bar: bar && [bar.left, bar.right, bar.top, bar.bottom], head: head && [head.left, head.right], acts: acts && [acts.left, acts.right], detailBottom: detail ? detail.bottom : null,
+    labelsTop: labels ? labels.top : null, labelFits: !!label && label.scrollWidth <= label.clientWidth,
+    main: !!c.querySelector('.rd-sheet-head [data-act="next-main"]:not([hidden])') };
+})()`;
+async function checkPlacement(where, w) {
+  const p = await ev(PLACEMENT);
+  results.measures.push({ state: 'placement', where, width: w, ...p, measureOnly: true });
+  // With the head's main shown, the status head's text column stops before it; the bar still runs to the card's edge,
+  // the main's right (the agreed still draws it the card's width).
+  const right = p.main && p.acts ? Math.max(p.head?.[1] ?? 0, p.acts[1]) : p.head?.[1];
+  const ok = !!p.bar && !!p.head && Math.abs(p.bar[0] - p.head[0]) <= 1 && Math.abs(p.bar[1] - right) <= 1
+    && (p.detailBottom === null || p.bar[2] >= p.detailBottom - 0.5) && p.labelsTop !== null && p.bar[3] <= p.labelsTop + 0.5;
+  check(ok, `${where}: the bar spans the status head, under the detail and above .gpage-labels, main ${p.main ? 'shown' : 'hidden'} (${JSON.stringify(p)})`);
+  if (w === NARROW) check(p.labelFits, `${where}: .run-chain-label is not cut (scrollWidth <= clientWidth)`);
 }
 
 await cdp('Page.enable'); await cdp('Runtime.enable'); await cdp('DOM.enable'); await cdp('Accessibility.enable');
@@ -358,13 +420,8 @@ async function proveState(state, id, widths) {
   await width(WIDE); await setTheme('light');
   await go(id);
   if (state === 'working' || state === 'working-product') {
-    const want = state === 'working' ? 'Run 4: Build' : 'The run going now: Build';
-    await waitFor(`document.querySelector(${JSON.stringify(`${CARD} .run-status-bar`)})?.getAttribute('aria-label') === ${JSON.stringify(want)}`, `${state}: the run bar named ${want}`, 10000);
-    const ax = await axName(`${CARD} .run-status-bar`);
-    results.ax[state] = ax;
-    check(ax?.name === want, `${state} AX: the run bar is named "${want}" (${JSON.stringify(ax)})`);
-    results.keys[state] = await tabToBar();
-    check(results.keys[state].reached, `${state} keyboard: Tab from the Overview tab reaches the run bar (${results.keys[state].presses} presses)`);
+    await waitFor(`document.querySelector(${JSON.stringify(RUNS_BAR)})?.getAttribute('aria-valuetext') === '3 of 5 runs done'`, `${state}: the runs bar`, 10000);
+    await checkRunsBarAx(state, '3 of 5 runs done', 3);
   }
   for (const theme of THEMES) {
     for (const w of widths) {
@@ -382,12 +439,14 @@ async function proveState(state, id, widths) {
       check(m.facts.join(',') === 'Project', `${where}: the only fact row shown is Project (${m.facts.join(', ')})`);
       checkTiles(m, where, w === WIDE ? 'row' : null);
       check(JSON.stringify(m.route) === JSON.stringify(ROUTE[state]), `${where}: the route reads ${JSON.stringify(m.route)}`);
-      check(m.labels.join(',') === 'Goal,Effort,Requirements', `${where}: the label rows ${m.labels.join(', ')}`);
+      check(m.labels.join(',') === 'Goal,Effort,Story criteria', `${where}: the label rows ${m.labels.join(', ')}`);
       check(m.effort === 'Balanced · 5 runs', `${where}: the Effort row reads ${m.effort}`);
       check(m.goal === 'Let people tag runs.', `${where}: the Goal row reads the request's first sentence, not the split reason (${m.goal})`);
-      if (state !== 'open-pr') check(m.chain === '3 done', `${where}: the runs-done bar reads ${m.chain}`);
-      if (state === 'paused') check(m.bar && m.bar.hidden, `${where}: the run bar is hidden while paused`);
-      if (state === 'working') check(m.bar && !m.bar.hidden, `${where}: the run bar shows while run 4 goes`);
+      // Slice 10: one bar, the runs done; no chain bar and no stage bar in the status head; none once shipped.
+      check(m.chain === null && !m.stageBar && m.marks === 0, `${where}: no chain bar, no stage bar, no stage names (${m.chain}, ${m.stageBar}, ${m.marks})`);
+      if (state === 'open-pr') check(m.runsBar === null, `${where}: no runs bar once the feature is in review`);
+      else check(m.runsBar?.label === '3 of 5 runs done' && m.runsBar.valuetext === '3 of 5 runs done' && m.runsBar.now === '3' && m.runsBar.max === '6'   // the Verifier's check is one stretch of the bar
+        && m.runsBar.role === 'progressbar' && m.runsBar.tabindex === null, `${where}: the one bar reads 3 of 5 runs done (${JSON.stringify(m.runsBar)})`);
       if (w === NARROW) check(m.scrollWidth <= m.clientWidth, `${where}: no sideways scroll (scrollWidth ${m.scrollWidth} <= clientWidth ${m.clientWidth})`);
       await shot(`${state}-${w}-${theme}`);
     }
@@ -462,8 +521,14 @@ async function proveNext(state, id) {
       check(m.word === want.word, `${where}: the state word reads ${want.word} (${m.word})`);
       check(m.barPrimaries === 0, `${where}: no .btn-primary in .gpage-bar (${m.barPrimaries})`);
       if (w === NARROW) check(m.scrollWidth <= m.clientWidth, `${where}: no sideways scroll (scrollWidth ${m.scrollWidth} <= clientWidth ${m.clientWidth})`);
+      if (state === 'your-turn') await checkPlacement(where, w);
       await shot(`${state}-${w}-${theme}`);
     }
+  }
+  if (state === 'your-turn') {
+    // Slice 10: the placement at 420px too, the head's main shown (measure only).
+    await width(MID); await setTheme('light'); await sleep(300);
+    await checkPlacement(`${state} light ${MID}px`, MID);
   }
   if (state === 'mark') {
     await width(WIDE); await setTheme('light');
@@ -587,28 +652,30 @@ for (const [state, id, role] of ROLE_STATES) {
         check(m.stops === before.stops, `${where}: ol.chat-rc-stops is unchanged`);
         check(!!m.stops, `${where}: the stops list present while narrowed`);
       }
-      if (role === 'design') check(JSON.stringify(m.rows) === JSON.stringify([['oq000002', 'R-ux-1, R-ux-2 · built'], ['oq000004', 'R-ux-3 · waiting for you']]), `${where}: the Design runs ${JSON.stringify(m.rows)}`);
+      if (role === 'design') check(JSON.stringify(m.rows) === JSON.stringify([['oq000002', 'R-ux-1, R-ux-2'], ['oq000004', 'R-ux-3 · waiting for you']]), `${where}: the Design runs ${JSON.stringify(m.rows)}`);
+      // Slice 14 (R-po-5): a narrowed row reads the role's ids, then its own word; never "built" or "building".
+      if (role) check(!(m.rows || []).some(([, t]) => /\bbuil(t|ding)\b/.test(t)), `${where}: no narrowed row says built or building ${JSON.stringify(m.rows)}`);
       if (state === 'roles-filter-asking-stop') check(!!m.stops, `${where}: the open stop is listed`);
       if (w === NARROW) {
         check(m.scrollWidth <= m.clientWidth, `${where}: no sideways scroll (${m.scrollWidth} <= ${m.clientWidth})`);
         check(m.columns === 1, `${where}: one column of roles (${m.columns})`);
         check(m.names.every((n) => n.inside && n.ellipsis), `${where}: each role name ends inside its button, styled to cut with an ellipsis (${JSON.stringify(m.names.filter((n) => !n.inside || !n.ellipsis))})`);
         if (state === 'roles-your-mark') {
-          // A long name: the last role's button narrowed until its name has half its room; the name must then be cut,
-          // with the ellipsis, still inside the button, and the button still named in full. The probe's width goes after.
-          const long = await ev(`(() => { const bs = [...document.querySelectorAll(${JSON.stringify(`${CARD} button.ov-role`)})]; const b = bs.at(-1);
-            const n = b.querySelector('.ov-role-name'); const full = n.scrollWidth;
-            b.style.boxSizing = 'border-box';
-            for (let px = Math.floor(b.getBoundingClientRect().width); px > 40 && n.clientWidth > full * 0.6; px -= 1) { b.style.width = px + 'px'; b.style.maxWidth = b.style.width; }
-            return { role: b.dataset.role, name: b.getAttribute('aria-label'), width: b.style.width }; })()`);
+          // Slice 10: the seeded names are never cut; then a name longer than the fixed name column (6.4em) is set on the
+          // last role: it must be cut with the ellipsis, end inside its button, and the button still names the role in full.
+          check(m.names.every((n) => !n.cut), `${where}: no seeded role name is cut (${JSON.stringify(m.names.filter((n) => n.cut))})`);
+          const long = await ev(`(() => { const b = [...document.querySelectorAll(${JSON.stringify(`${CARD} button.ov-role`)})].at(-1);
+            const n = b.querySelector('.ov-role-name'); b.dataset.proofName = n.textContent; n.textContent = 'Compliance and legal review';
+            return { role: b.dataset.role, name: b.getAttribute('aria-label') }; })()`);
           await sleep(150);
           const lm = await ev(ROLE_MEASURE);
           const ln = lm.names.find((n) => n.role === long.role);
           results.measures.push({ state: 'roles-long-name', theme, width: w, longName: { ...long, ...ln } });
           check(ln && ln.cut && ln.ellipsis && ln.inside && lm.roles.find((r) => r[0] === long.role)?.[2] === long.name,
-            `${where}: a long role name (${long.role} at ${long.width}) is cut with an ellipsis inside its button, named in full (${JSON.stringify(ln)})`);
+            `${where}: a long role name ("Compliance and legal review" on ${long.role}) is cut with an ellipsis inside its button, named in full (${JSON.stringify(ln)})`);
           await tallShot(`roles-long-name-${w}-${theme}`, w);
-          await ev(`(() => { const b = [...document.querySelectorAll(${JSON.stringify(`${CARD} button.ov-role`)})].at(-1); b.style.width = ''; b.style.maxWidth = ''; b.style.boxSizing = ''; return 0; })()`);
+          await ev(`(() => { const b = [...document.querySelectorAll(${JSON.stringify(`${CARD} button.ov-role`)})].at(-1);
+            b.querySelector('.ov-role-name').textContent = b.dataset.proofName; delete b.dataset.proofName; return 0; })()`);
           await sleep(150);
         }
       }
@@ -625,20 +692,133 @@ for (const [state, id, role] of ROLE_STATES) {
     }
   }
 }
+// ---- slice 10 (R-ux-6, R-qa-6): the one bar and the role badges on one axis per column, beside the F-progress stills.
+/** The badges' left edges per column (buttons grouped by their left), the column count, the card's content width (what
+ *  the container query reads: the unrounded width less both borders and both paddings) and every cut part. Read only. */
+const AXIS = `(() => {
+  const c = document.querySelector(${JSON.stringify(CARD)});
+  const bs = [...c.querySelectorAll('button.ov-role')];
+  const cols = new Map();
+  for (const b of bs) {
+    const at = Math.round(b.getBoundingClientRect().left);
+    if (!cols.has(at)) cols.set(at, []);
+    cols.get(at).push(b.querySelector('.ov-role > .badge').getBoundingClientRect().left);
+  }
+  const cut = (n) => !!n && n.scrollWidth > n.clientWidth;
+  const cs = getComputedStyle(c);
+  const px = (v) => parseFloat(v) || 0;
+  const label = c.querySelector('.run-status > .gpage-runs-bar:not([hidden]) .run-chain-label');
+  return { roles: bs.map((b) => b.dataset.role), columns: cols.size, spreads: [...cols.values()].map((ls) => Math.max(...ls) - Math.min(...ls)),
+    contentWidth: c.getBoundingClientRect().width - px(cs.borderLeftWidth) - px(cs.borderRightWidth) - px(cs.paddingLeft) - px(cs.paddingRight),
+    cutNames: bs.filter((b) => cut(b.querySelector('.ov-role-name'))).map((b) => b.dataset.role),
+    cutBadges: bs.filter((b) => cut(b.querySelector('.ov-role > .badge'))).map((b) => b.dataset.role),
+    overflowRows: bs.filter((b) => cut(b)).map((b) => b.dataset.role),
+    cutLabel: label && cut(label) ? [label.textContent] : [],
+    cutCounts: bs.filter((b) => cut(b.querySelector('.ov-role-count'))).map((b) => { const n = b.querySelector('.ov-role-count');
+      return { role: b.dataset.role, badge: b.querySelector('.ov-role > .badge').textContent, text: n.textContent, title: n.title,
+        textOverflow: getComputedStyle(n).textOverflow }; }),
+    sizes: bs.map((b) => [b.dataset.role, b.scrollWidth, b.clientWidth, ...[...b.children].map((x) => Math.round(x.getBoundingClientRect().width))]),
+    // The widest row's own width with nothing cut (the count at its scrollWidth), against the button it sits in.
+    need: Math.max(0, ...bs.map((b) => { const st = getComputedStyle(b); const kids = [...b.children];
+      return px(st.paddingLeft) + px(st.paddingRight) + px(st.columnGap) * (kids.length - 1)
+        + kids.reduce((t, x) => t + (x.classList.contains('ov-role-count') ? x.scrollWidth : x.getBoundingClientRect().width), 0); })),
+    button: bs.length ? bs[0].getBoundingClientRect().width : 0 };
+})()`;
+const contentWidth = async () => (await ev(AXIS)).contentWidth;
+/** One progress cell. `columns` is the count the width must show; `worst` measures only the roles of the worst feature. */
+async function proveProgressCell(where, w, { shotName = null, card = null, theme = 'light', columns, worst = false, bracket = null } = {}) {
+  await ev('document.querySelectorAll(".toast-x").forEach((x) => x.click()); window.scrollTo(0, 0); document.activeElement?.blur?.(); 0');
+  await sleep(300);
+  const m = await ev(MEASURE);
+  const a = await ev(AXIS);
+  results.measures.push({ state: worst ? 'progress-worst' : 'progress', theme, width: w, ...(card || worst ? { card, measureOnly: true } : {}),
+    ...(bracket ? { bracket } : {}), ...m, axis: a });
+  if (!worst) {
+    check(m.runsBar?.label === '3 of 5 runs done' && m.runsBar.valuetext === '3 of 5 runs done', `${where}: one bar "3 of 5 runs done" (${JSON.stringify(m.runsBar)})`);
+    check(m.marks === 0 && !m.stageBar && m.chain === null, `${where}: no .run-prog-mark, no stage bar and no chain bar on the card`);
+    check(m.detail === 'Run 4 of 5 · Build', `${where}: the detail reads "Run 4 of 5 · Build" (${m.detail})`);
+    check(a.cutLabel.length === 0, `${where}: the bar label is not cut (${JSON.stringify(a.cutLabel)})`);
+  }
+  check(['qa', 'engineering', 'compliance'].every((r) => a.roles.includes(r)), `${where}: QA, Engineering and Compliance are listed (${a.roles.join(', ')})`);
+  check(a.spreads.length > 0 && a.spreads.every((d) => d <= 0.5), `${where}: one badge left edge per column (spreads ${a.spreads.map((d) => d.toFixed(2)).join(', ')}px)`);
+  check(a.columns === columns, `${where}: ${columns} column${columns === 1 ? '' : 's'} of roles at a ${a.contentWidth.toFixed(2)}px content width (${a.columns})`);
+  check(a.cutNames.length === 0 && a.cutBadges.length === 0 && a.overflowRows.length === 0,
+    `${where}: no cut role name, no cut badge and no overflowing .ov-role (${JSON.stringify({ cutNames: a.cutNames, cutBadges: a.cutBadges, overflowRows: a.overflowRows, sizes: a.sizes })})`);
+  if (worst) {
+    const [c] = a.cutCounts;
+    check(a.cutCounts.length === 1 && c.role === 'engineering' && c.badge === 'your mark' && c.text === '10 of 12' && c.textOverflow === 'ellipsis'
+      && c.title === '10 of 12 requirements built', `${where}: only Engineering's count ("your mark", "10 of 12") is cut, with "…" and its title (${JSON.stringify(a.cutCounts)})`);
+  } else {
+    check(a.cutCounts.length === 0, `${where}: no role count is cut (${JSON.stringify(a.cutCounts)})`);
+  }
+  if (w <= MID) check(m.scrollWidth <= m.clientWidth, `${where}: no sideways scroll (${m.scrollWidth} <= ${m.clientWidth})`);
+  if (!card && !worst) await checkPlacement(where, w);
+  if (shotName) await shot(shotName);
+}
+{
+  await width(WIDE); await setTheme('light');
+  await go(IDS.progress);
+  await waitFor(`document.querySelector(${JSON.stringify(RUNS_BAR)})?.getAttribute('aria-valuetext') === '3 of 5 runs done'`, 'progress: the runs bar', 10000);
+  await checkRunsBarAx('progress', '3 of 5 runs done', 3);
+  const cells = [[WIDE, 'light'], [WIDE, 'dark'], [MID, 'light'], [MID, 'dark'], [NARROW, 'light']];
+  for (const [w, theme] of cells) {
+    await width(w); await setTheme(theme);
+    await go(IDS.progress);
+    await proveProgressCell(`progress ${theme} ${w}px`, w, { shotName: `progress-${w}-${theme}`, theme, columns: w === WIDE ? 2 : 1 });
+  }
+  // The roles' edge, light only: a 648px card (598px of content, 1 column) and a 649px card (599px, 2 columns). The card's
+  // offset from the viewport changes with the layout, so the viewport is stepped until the content width is the target.
+  await setTheme('light');
+  const samples = [];
+  for (const card of PROGRESS_CARDS) {
+    const target = card - 50;   // 2 × 1px border + 2 × --pad-card 24px
+    const columns = target <= ROLES_EDGE ? 1 : 2;
+    let vw = card + 32; let cw = 0;
+    for (let i = 0; i < 12; i += 1) {
+      await width(vw); await sleep(250);
+      cw = await contentWidth();
+      samples.push([vw, cw]);
+      if (Math.abs(cw - target) <= 0.01) break;
+      vw += Math.round(target - cw) || (target > cw ? 1 : -1);
+    }
+    if (Math.abs(cw - target) <= 0.01) {
+      await proveProgressCell(`progress light card ${card}px`, vw, { card, columns });
+      continue;
+    }
+    // No viewport hit it: the nearest measured widths on its side of the 598.5px edge (at or below 598 for one column,
+    // from 599 to below 600 for two), sampled around the last viewport.
+    for (let d = -6; d <= 6; d += 1) { await width(vw + d); await sleep(200); samples.push([vw + d, await contentWidth()]); }
+    const side = columns === 1 ? samples.filter(([, x]) => x <= ROLES_EDGE).sort((p, q) => q[1] - p[1])[0]
+      : samples.filter(([, x]) => x >= ROLES_EDGE + 1 && x < ROLES_EDGE + 2).sort((p, q) => p[1] - q[1])[0];
+    check(!!side, `progress light card ${card}px: no viewport gives a ${target}px content width, and the bracket has a side ${columns === 1 ? `at or below ${ROLES_EDGE}px` : `from ${ROLES_EDGE + 1}px to below ${ROLES_EDGE + 2}px`} (${JSON.stringify(samples)})`);
+    if (!side) continue;
+    await width(side[0]); await sleep(250);
+    await proveProgressCell(`progress light card ${card}px (bracket ${side[1].toFixed(2)}px content)`, side[0], { card, columns, bracket: { target, viewport: side[0], contentWidth: side[1] } });
+  }
+  // The worst case as data: Engineering at "your mark" with 10 of 12 built, at the card's widest, light only.
+  await width(WIDE);
+  await go(IDS.worst);
+  await proveProgressCell('progress-worst light 1280px', WIDE, { worst: true, columns: 2 });
+}
+
 check(errors.length === 0, `no page exceptions (${errors.slice(0, 3).join(' | ')})`);
 
 // ---- the proof: each shot beside its still.
 const STILL = { working: 'A-overview-working-', paused: 'A-overview-paused-', 'open-pr': 'A-overview-shipped-', 'working-product': 'A-overview-working-product-',
   'your-turn': 'A-overview-your-turn-', mark: 'A-overview-mark-', 'chat-your-turn': 'E-chat-card-your-turn-',
   // Slice 22: the mock has no re-planning or canceled head; the feature still is the layout they are compared with.
-  'replan-after-stop': 'A-overview-working-', 'cancel-after-stop': 'A-overview-working-' };
+  'replan-after-stop': 'A-overview-working-', 'cancel-after-stop': 'A-overview-working-',
+  // Slice 10: the agreed F-progress stills; 420px and 360px (the nearest) beside F-progress-420-.
+  progress: 'F-progress-' };
 const ROLE_STILL = { 'roles-your-mark': 'C-roles-your-mark-', 'roles-long-name': 'C-roles-your-mark-', 'roles-zero-runs': 'C-roles-filter-design-', 'roles-filter-design': 'C-roles-filter-design-', 'roles-filter-asking-stop': 'C-roles-filter-asking-stop-' };
 // The your-turn and Mark cells have their own stills at every width (the mock draws them once).
 const OWN_STILL = new Set(['your-turn', 'mark', 'chat-your-turn']);
-const still = (state, theme, w, card) => `${STILLS ? `${STILLS}/` : ''}${ROLE_STILL[state] || (OWN_STILL.has(state) ? STILL[state] : w === NARROW || card ? 'A-overview-narrow-' : STILL[state])}${theme}.png`;
+const still = (state, theme, w, card) => `${STILLS ? `${STILLS}/` : ''}${ROLE_STILL[state] || (OWN_STILL.has(state) ? STILL[state]
+  : state === 'progress' ? (w === WIDE ? 'F-progress-' : 'F-progress-420-') : w === NARROW || card ? 'A-overview-narrow-' : STILL[state])}${theme}.png`;
 const REGIONS = [
   ['The status head: dot, state word and detail; no button while Worca works or the feature is paused', 'slice 4, matches'],
-  ['The runs-done bar "3 done" and the current run\'s Plan / Build / Review / Ready bar', 'slice 4, matches'],
+  ['The one bar "3 of 5 runs done" under the detail "Run 4 of 5 · Build"; no Plan / Build / Review / Ready bar', 'slice 10, built here'],
+  ['The role badges on one left edge per column, the name a fixed column; one column up to a 648px card; in two columns only a count is cut, with "…" and its title', 'slice 10, built here'],
   ['The label rows Goal, Effort and Requirements', 'slice 4, matches'],
   ['The Requirements row: one button per role (dot, icon, name, one badge, "{b} of {m}"), the asking role first, 2 columns (1 at 360px)', 'slice 6, built here'],
   ['Pressing a role: the line "{Role} · {n} runs" with Show all in place of Show order, the role\'s runs only, no Ship line, the stops kept', 'slice 6, built here'],
@@ -652,10 +832,15 @@ const REGIONS = [
 ];
 const rows = [];
 for (const m of results.measures) {
+  if (m.measureOnly) {
+    rows.push(`| ${m.state}${m.where ? ` (${m.where})` : ''} | ${m.theme || 'light'} | ${m.card ? `${m.width} (card ${m.card})` : m.width} | measure only | none |`);
+    continue;
+  }
   const png = m.card ? `overview-card-${m.state}-card${m.card}-${m.theme}.png` : `overview-card-${m.state}-${m.width}-${m.theme}.png`;
   rows.push(`| ${m.state} | ${m.theme} | ${m.card ? `${m.width} (card ${m.card})` : m.width} | ${png} | ${still(m.state, m.theme, m.width, m.card)} |`);
 }
 const md = ['# Overview status card proof', '', `Verdict: ${failed ? `FAIL (${failed})` : 'pass'} · ${new Date().toISOString()} · Expert`, '',
+  'The progress cells\' seed: 5 runs, 3 done, run 4 at build ("3 of 5 runs done", "Run 4 of 5 · Build"); the F-progress stills\' sample numbers differ.', '',
   '| State | Theme | Width | App shot | Still |', '|---|---|---|---|---|', ...rows,
   '', '## Regions', '', ...REGIONS.map(([r, mark]) => `- ${r} (${mark})`), '',
   '## Checks', '', ...results.checks.map((c) => `- ${c.ok ? 'ok' : 'FAIL'} ${c.what}`), ''];

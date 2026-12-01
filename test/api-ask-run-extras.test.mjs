@@ -10,7 +10,8 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
-import { recordArtifact, persistPrState } from '../src/core/artifacts.mjs';
+import { recordArtifact, persistPrState, prTargetsOfRun } from '../src/core/artifacts.mjs';
+import { markUnread, prStatusKey } from '../src/core/pr-status-cache.mjs';
 import { noProjectWorkDir } from '../src/core/store.mjs';
 import { runCardResults, lastArtifactsWindow, RUN_CARD_ARTIFACTS } from '../src/core/ask/run-card-extras.mjs';
 
@@ -156,4 +157,16 @@ test('GET /api/ask/runs/:id carries extras.source for a run merged back onto its
   assert.deepEqual(body.extras.source.mergeBack, { merged: true });
   const plain = await seedPipeline(await makeProjectDir(), { title: 'Plain', status: 'done', steps: [], branch: { feature: 'f', source: 'main' } });
   assert.equal((await (await fetch(`${base}/api/ask/runs/${plain.id}`)).json()).extras.source, undefined);
+});
+
+test('GET /api/ask/runs/:id: a finished run whose PR was never read says prUnknown, in extras only', async () => {
+  const projectDir = await makeProjectDir();
+  const feature = 'worca-cc/unread';
+  const { id } = await seedPipeline(projectDir, { title: 'Unread', status: 'done', steps: [], branch: { source: 'main', feature, branchKept: true } });
+  const read = async () => (await (await fetch(`${base}/api/ask/runs/${id}`)).json()).extras;
+  assert.equal('prUnknown' in (await read()), false);
+  const [target] = prTargetsOfRun(id);
+  await markUnread(prStatusKey(target));
+  const extras = await read();
+  assert.deepEqual([extras.pr, extras.prUnknown], [null, true]);
 });

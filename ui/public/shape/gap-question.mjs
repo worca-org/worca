@@ -10,7 +10,8 @@
 // then check again"). It is aria-disabled with the reason, never `disabled`, until every pick has its text, and busy
 // while sending. The posted body is the same.
 import { buildChatQuestion } from '../chat/question.mjs';
-import { ANSWERED_BY_WORDS } from '../../../src/shared/shape/verifier.mjs';
+import { ANSWERED_BY_WORDS, verifierWhy } from '../../../src/shared/shape/verifier.mjs';
+import { criteriaOn } from './effort-word.mjs';
 import { CONFIRM_REASON_MAX } from '../../../src/shared/shape/ship-ledger.mjs';
 import { CHANGE_TEXT_MAX } from '../../../src/shared/shape/req-change.mjs';
 import { errLine } from './step-card.mjs';
@@ -19,15 +20,16 @@ import { renderStopActions } from './stop-anatomy.mjs';
 const SEND_FAILED = 'Answer not sent';
 const REASON_HINT = 'Why it can ship as is';
 const TEXT_HINT = 'The requirement as it should read';
+const TEXT_HINT_CRITERIA = 'The criterion as it should read';
 const blank = (v) => !String(v || '').trim();
 
 /**
  * `stop` = verifyStop's (form 'gaps'); `submit(payload)` resolves true, or the refusal (a string) / false.
  * → HTMLElement (the question; its panel is `.qpanel[data-kind=gaps]`), with `setErrors(errors)` for a 422's
  * `[{path: 'answers.R-po-2', message}]`. `describe(picks)` (gap id → {answer, text}) gives the shared description, or null
- * for today's "Send answers".
+ * for today's "Send answers". `why`: the first line says why the Verifier runs (VERIFIER_WHY).
  */
-export function buildGapQuestion(doc, stop, { submit, busy = false, describe = null } = {}) {
+export function buildGapQuestion(doc, stop, { submit, busy = false, describe = null, why = false } = {}) {
   const h = (tag, cls, text) => {
     const n = doc.createElement(tag);
     if (cls) n.className = cls;
@@ -48,6 +50,9 @@ export function buildGapQuestion(doc, stop, { submit, busy = false, describe = n
     return [g.id, { answer, text }];
   }));
   const first = typeof describe === 'function' ? describe(pickTexts()) : null;
+  // Slice 12 (D2): a described stop is a marked feature's: the live flag AND that marker.
+  const criteria = criteriaOn(doc, typeof describe === 'function');
+  const textHint = criteria ? TEXT_HINT_CRITERIA : TEXT_HINT;
 
   const q = buildChatQuestion(doc, {
     // Described, the step head carries the title: the heading only names the section (aria-label).
@@ -63,6 +68,8 @@ export function buildGapQuestion(doc, stop, { submit, busy = false, describe = n
   const decided = Array.isArray(stop.decided) ? stop.decided : [];
   panel.prepend(...decided.map((a) => h('div', 'qwhy meta', `${a.id} → fix · ${ANSWERED_BY_WORDS.away}`)));
   if (first && first.body) panel.prepend(h('div', 'qwhy', first.body));
+  // Slice 11 of the small runs (D12): `why`, the stop's first line says why the Verifier runs.
+  if (why) panel.prepend(h('div', 'qwhy', verifierWhy(criteria)));
 
   /** A field types: a letter in it is never an answer's key (buildChatQuestion's panel keys). */
   const typing = (el) => { el.addEventListener('keydown', (e) => e.stopPropagation()); el.addEventListener('input', paint); return el; };
@@ -73,8 +80,8 @@ export function buildGapQuestion(doc, stop, { submit, busy = false, describe = n
     reason.type = 'text'; reason.maxLength = CONFIRM_REASON_MAX; reason.placeholder = REASON_HINT;
     reason.setAttribute('aria-label', `${g.id}: ${REASON_HINT.toLowerCase()}`);
     const text = typing(h('textarea', 'textarea'));
-    text.maxLength = CHANGE_TEXT_MAX; text.rows = 2; text.value = typeof g.text === 'string' ? g.text : ''; text.placeholder = TEXT_HINT;
-    text.setAttribute('aria-label', `${g.id}: ${TEXT_HINT.toLowerCase()}`);
+    text.maxLength = CHANGE_TEXT_MAX; text.rows = 2; text.value = typeof g.text === 'string' ? g.text : ''; text.placeholder = textHint;
+    text.setAttribute('aria-label', `${g.id}: ${textHint.toLowerCase()}`);
     const err = errLine(doc);
     block.append(reason, text, err);
     return { g, block, reason, text, err };

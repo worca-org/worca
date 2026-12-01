@@ -81,7 +81,7 @@ test('the whole flow in mock mode, with frames', async () => {
     assert.equal(row.latestRun, null);
     assert.ok(listed.lookCostUsd === null || typeof listed.lookCostUsd === 'number');
     assert.equal(listed.interview.default.engine, 'claude');
-    assert.match(listed.interview.default.model, /^claude-opus-/);
+    assert.match(listed.interview.default.model, /^claude-sonnet-5-5$/);
     assert.ok(listed.interview.default.label && listed.interview.default.label.length > 0);
     assert.equal(listed.interview.default.effort, 'medium');
     assert.equal(listed.interview.fallbackReason, null);

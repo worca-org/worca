@@ -346,18 +346,8 @@ test('New chat hands the add-ons the empty chat at once (update(null)), before a
 const SHAPER_TEXT = 'Uploads fail on large files';
 
 const GUIDE_READ = Object.freeze({ model: { id: 'claude-haiku-5-5', label: 'Haiku 5.5' }, on: true, offerSeen: false, rowsOpen: false });
-// The Guide switch and line (ui/public/chat/guide-line.mjs) are registered after the picker; their requests are recorded.
-// The check (POST /api/shape/guide/check) answers CHECK_REPLY, refuses with a code once failChecks(code) is called, or
-// waits for ever once holdChecks() is called, and the 2-second pause runs on a timer the test drives (wait).
-// The write (POST /api/shape/guide/write) answers the sent prompt written out, or once holdWrites() is called waits until
-// releaseWrite(), whatever its signal says, so a late answer to an aborted write still arrives.
-const CHECK_REPLY = Object.freeze({
-  register: 'technical', size: 'large', model: GUIDE_READ.model,
-  checks: ['who', 'what', 'trigger', 'limits', 'done'].map((id, i) => ({ id, label: id, covered: i < 2, question: i < 2 ? '' : 'q' })),
-});
-const FILLED_LINES = ['Trigger and scope: any upload (suggested)', 'Constraints: files up to 2 GB (suggested)',
-  'Acceptance checks: a large file arrives (suggested)'];
-const writtenFor = (prompt) => `${prompt}${prompt.endsWith('\n') ? '' : '\n'}${FILLED_LINES.join('\n')}`;
+// The Refiner switch (ui/public/chat/guide-line.mjs) is registered after the picker; every request is recorded, the
+// panel's and the page's. A timer the test drives (wait) stands in for the add-on's own.
 function manualTimers() {
   let now = 0;
   let ids = 0;
@@ -373,12 +363,12 @@ function manualTimers() {
     },
   };
 }
-async function composer(t, { lead = null, flag = true, picker = true, guide = picker, pin = 'shape', guideOn = true, model = GUIDE_READ.model, rowsOpen = false } = {}) {
+/** `probe(addonCtx)` runs when an add-on registered ahead of Refiner mounts; `innerWidth` fixes the window's width. */
+async function composer(t, { lead = null, flag = true, picker = true, guide = picker, pin = 'shape', guideOn = true, model = GUIDE_READ.model, probe = null, innerWidth = null } = {}) {
   _resetChatExtensions();
   _resetAnswerer();
   const rec = {};
   const requests = [];
-  const prefsPuts = [];    // the bodies of PUT /api/shape/guide/prefs
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
     requests.push(`${init?.method || 'GET'} ${url}`);
@@ -387,52 +377,25 @@ async function composer(t, { lead = null, flag = true, picker = true, guide = pi
   t.after(() => { globalThis.fetch = realFetch; _resetAnswerer(); });
   const intent = installIntentAddon();
   const timers = manualTimers();
-  const checks = [];       // the bodies of the check requests
-  let holding = false;
-  let failing = null;      // the error code the check refuses with
-  let checkReply = CHECK_REPLY;   // the body the next check answers (replyWith)
-  let roles = null;
-  const writes = [];       // { body, signal } of the write requests
-  let holdingWrites = false;
-  const heldWrites = [];
   if (picker) {
     const { installRolePicker } = await import('../ui/public/chat/role-picker.mjs');
-    roles = installRolePicker({ intent, flagOn: () => flag, onFlagChange: () => () => {} });
+    installRolePicker({ intent, flagOn: () => flag, onFlagChange: () => () => {} });
   }
+  if (probe) registerComposerAddon({ id: 'probe', mount: (_lead, c) => { probe(c); return {}; } });
   if (guide) {
-    const { installGuideLine, loadGuide, saveGuidePrefs, checkGuide, writeGuide } = await import('../ui/public/chat/guide-line.mjs');
+    const { installGuideLine, loadGuide, saveGuidePrefs } = await import('../ui/public/chat/guide-line.mjs');
     const record = async (url, init) => {
       requests.push(`${init?.method || 'GET'} ${url}`);
-      if (url === '/api/shape/guide/prefs') prefsPuts.push(JSON.parse(init.body));
-      if (url === '/api/shape/guide/check') {
-        checks.push(JSON.parse(init.body));
-        if (holding) {
-          return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
-        }
-        if (failing) {
-          const status = failing === 'GUIDE_NO_MODEL' ? 503 : 502;
-          return { ok: false, status, json: async () => ({ error: { code: failing } }) };
-        }
-        const body = checkReply;
-        return { ok: true, status: 200, json: async () => body };
-      }
-      if (url === '/api/shape/guide/write') {
-        const body = JSON.parse(init.body);
-        writes.push({ body, signal: init.signal });
-        const reply = { ok: true, status: 200, json: async () => ({ text: writtenFor(body.prompt), filled: ['trigger', 'limits', 'done'], model }) };
-        if (holdingWrites) return new Promise((resolve) => { heldWrites.push(() => resolve(reply)); });
-        return reply;
-      }
-      return { ok: true, status: 200, json: async () => ({ ...GUIDE_READ, model, on: guideOn, rowsOpen }) };
+      return { ok: true, status: 200, json: async () => ({ ...GUIDE_READ, model, on: guideOn }) };
     };
     installGuideLine({
       intent, flagOn: () => flag, onFlagChange: () => () => {}, load: () => loadGuide(record), save: (patch) => saveGuidePrefs(patch, record),
-      timers, role: () => roles?.role() ?? null, check: (body, opts) => checkGuide(body, { ...opts, fetchFn: record }),
-      write: (body, opts) => writeGuide(body, { ...opts, fetchFn: record }),
+      timers,
     });
   }
   const panelApi = api(rec);
   const ctx = makePanel({
+    ...(innerWidth ? { innerWidth } : {}),
     fetchHandler: (url, opts) => {
       requests.push(`${(opts.method || 'GET').toUpperCase()} ${url}`);
       if (url === '/api/ask/threads' && opts.method === 'POST') return { ok: true, status: 201, json: async () => ({ thread: THREAD }) };
@@ -461,44 +424,9 @@ async function composer(t, { lead = null, flag = true, picker = true, guide = pi
     input.value = text;
     input.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
   };
-  /** Let `ms` pass on Guide's timer, then let the panel settle. */
+  /** Let `ms` pass on the injected timer, then let the panel settle. */
   const wait = async (ms = 2000) => { timers.advance(ms); await settle(); };
-  const holdChecks = () => { holding = true; };
-  const failChecks = (code) => { failing = code; };
-  const replyWith = (body) => { checkReply = body; };
-  const line = () => ctx.doc.querySelector('.ask-guide');
-  /** Click Send on the composer exactly as it stands: no input event first (that would close an open Add field). */
-  const sendAsIs = async () => {
-    assert.equal(ctx.doc.querySelector('.ask-send').disabled, false, 'Send is enabled');
-    ctx.doc.querySelector('.ask-send').click();
-    await settle();
-  };
-  /** Open the Guide rows with the fold (when shut), then activate the first gap's Add. */
-  const openAdd = async () => {
-    const fold = ctx.doc.querySelector('.ask-guide .ask-guide-fold');
-    assert.ok(fold, 'the result fold');
-    if (fold.getAttribute('aria-expanded') !== 'true') fold.click();
-    await settle();
-    const add = ctx.doc.querySelector('.ask-guide-rows button[aria-label^="Add: "]');
-    assert.ok(add, 'a gap row\'s Add');
-    add.focus();
-    add.click();
-    await settle();
-    const input = ctx.doc.querySelector('.ask-guide-ans input');
-    assert.ok(input, 'the Add field');
-    return input;
-  };
-  const holdWrites = () => { holdingWrites = true; };
-  const releaseWrite = async () => { assert.ok(heldWrites.length, 'a held write'); heldWrites.shift()(); await settle(); };
-  /** The person activates the line's button named `label` (Write it out, Stop or Undo). */
-  const press = async (label) => {
-    const b = ctx.doc.querySelector('.ask-guide .ask-guide-do');
-    assert.equal(b?.textContent, label, `a "${label}" button on the line`);
-    b.focus();
-    b.click();
-    await settle();
-  };
-  return { ...ctx, rec, requests, prefsPuts, intent, lead: lead0, send, sendAsIs, openAdd, settle, type, wait, checks, holdChecks, failChecks, replyWith, line, writes, holdWrites, releaseWrite, press };
+  return { ...ctx, rec, requests, intent, lead: lead0, send, settle, type, wait };
 }
 
 for (const [row, saved, want] of [
@@ -510,7 +438,7 @@ for (const [row, saved, want] of [
     const picker = c.lead.querySelector('.ask-asker-pick');
     assert.ok(picker, 'the picker is in the lead row');
     assert.equal(picker.previousElementSibling, c.lead.querySelector('.chat-intent'));
-    assert.equal(picker.querySelector('.ask-asker-l').textContent, saved ? 'Compliance' : 'Your role');
+    assert.equal(picker.querySelector('.ask-asker-l').textContent, saved ? 'As Compliance' : 'Your role');
     await c.send(SHAPER_TEXT);
     assert.equal(c.rec.messageBodies?.length, 1, 'exactly one message');
     assert.equal(c.rec.messageBodies[0].text, want);
@@ -545,7 +473,6 @@ test('R-arch-1: with the flag off, even with the Shaper pin, the lead row, the r
   assert.equal(withPicker.text, `${INTENT_LEADS.shape}\n\n${SHAPER_TEXT}`);
 });
 
-const barHtml = (c) => c.doc.querySelector('.ask-composer-row[data-bar="compact"]').outerHTML;
 /** The side column takes the one chat page, as app.js moves it. */
 async function dock(c) {
   const host = c.doc.createElement('div');
@@ -555,72 +482,105 @@ async function dock(c) {
   await c.settle();
 }
 const guideReads = (c) => c.requests.filter((r) => r === 'GET /api/shape/guide').length;
+const refinerRoutes = (c) => c.requests.filter((r) => /\/api\/shape\/guide\/(check|write)/.test(r));
+const barSwitch = (c) => c.doc.querySelector('.ask-composer-row[data-bar="compact"] > .ask-guide-sw');
+/** Three lines as a person types them. */
+const THREE_LINES = 'Uploads of large files fail.\nThe progress bar stops at 90%.\nPeople retry and lose the file.';
 
-test('R-ux-1: flag on with the Shaper pin, main and docked: pin, picker, switch and one line, the bar unchanged, one Guide read', async (t) => {
-  const barWithout = barHtml(await composer(t, { guide: false }));
+test('R-po-2 / R-qa-5: flag on, Shaper pin, main composer: three lines typed and 3 s waited make no request at all, the box and the field height are as without the add-on, and the thread shows exactly the three lines', async (t) => {
+  /** The composer box's markup without the switch, whatever the panel's random ids. */
+  const boxOf = (c) => {
+    const box = c.doc.querySelector('.ask-composer-box').cloneNode(true);
+    for (const sw of box.querySelectorAll('.ask-guide-sw')) sw.remove();
+    return box.innerHTML.replace(/ask-suggest-[a-z0-9]+/g, 'ask-suggest');
+  };
+  const height = (c) => c.doc.querySelector('.ask-input').style.height;
+  const plain = await composer(t, { guide: false });
+  plain.type(THREE_LINES);
+  await plain.settle();
   const c = await composer(t, {});
+  const before = [...c.requests];
+  t.mock.timers.enable({ apis: ['setTimeout'] });   // a timer of the add-on's own, not only the injected one
+  c.type(THREE_LINES);
+  t.mock.timers.tick(3000);
+  t.mock.timers.reset();
+  await c.wait(3000);
+  assert.deepEqual(c.requests, before, 'typing made no request');
+  assert.deepEqual(refinerRoutes(c), []);
+  assert.equal(boxOf(c), boxOf(plain), 'the box is as without the add-on');
+  assert.equal(height(c), height(plain), 'the field keeps its height');
+  assert.equal(c.doc.querySelector('.ask-send').disabled, false);
+  c.doc.querySelector('.ask-send').click();
+  await c.settle();
+  assert.equal(c.rec.messageBodies?.length, 1, 'exactly one message');
+  assert.equal(c.rec.messageBodies[0].text, `${INTENT_LEADS.shape}\n\n${THREE_LINES}`);
+  assert.equal(c.doc.querySelector('.ask-user-bubble').textContent, THREE_LINES);
+  await c.wait(3000);
+  assert.deepEqual(refinerRoutes(c), []);
+});
+
+test('R-ux-1 / 360px: main and docked, the bar reads switch then model picker, and the lead row holds no switch', async (t) => {
+  const c = await composer(t, { lead: 'product', innerWidth: 360 });
   const check = (where) => {
     assert.equal(c.intent.current(), 'shape', where);
-    const kids = [...c.lead.children];
-    assert.equal(kids.length, 3, `${where}: pin, picker, switch`);
-    assert.ok(kids[0].matches('.chat-intent') && kids[1].matches('.ask-asker-pick') && kids[2].matches('.ask-guide-sw'), `${where}: in that order`);
-    const lines = c.doc.querySelectorAll('.ask-guide');
-    assert.equal(lines.length, 1, `${where}: one line`);
-    assert.ok(lines[0].previousElementSibling.matches('.ask-composer-msg'), `${where}: after the field and its message`);
-    assert.ok(lines[0].nextElementSibling.matches('.ask-composer-row[data-bar="compact"]'), `${where}: right before the bar`);
+    assert.equal(c.doc.querySelectorAll('.ask-guide-sw').length, 1, `${where}: one switch`);
+    const model = c.doc.querySelector('.ask-composer-row[data-bar="compact"] > [data-ask-model-btn]');
+    assert.ok(model.previousElementSibling === barSwitch(c), `${where}: the switch right before the model picker`);
+    assert.equal(c.lead.querySelector('.ask-guide-sw, [role="switch"]'), null, `${where}: no switch in the lead row`);
     assert.equal(guideReads(c), 1, `${where}: one read`);
   };
   check('main');
-  assert.equal(barHtml(c), barWithout, 'the bar is as without the slice');
+  const kids = [...c.lead.children];
+  assert.equal(kids.length, 2, 'main: the lead row holds the pin and the picker');
+  assert.ok(kids[0].matches('.chat-intent') && kids[1].matches('.ask-asker-pick'), 'main: in that order');
   await dock(c);
   check('docked');
   await c.send(SHAPER_TEXT);
-  assert.equal(c.rec.messageBodies.length, 1, 'Guide never holds a send');
-  assert.equal(c.rec.messageBodies[0].text, `${INTENT_LEADS.shape}\n\n${SHAPER_TEXT}`);
-  assert.deepEqual(c.requests.filter((r) => r.includes('/guide/')), ['PUT /api/shape/guide/prefs'], 'only the offer-seen save');
+  assert.equal(c.rec.messageBodies.length, 1, 'the switch never holds a send');
+  assert.equal(c.rec.messageBodies[0].text, `${INTENT_LEADS.shape}\n\nAsking as: product.\n\n${SHAPER_TEXT}`);
+  assert.deepEqual(c.requests.filter((r) => /guide/i.test(r)), ['GET /api/shape/guide'], 'the one read, and nothing more');
 });
 
-test('R-arch-1: with the flag off the docked composer with the Shaper pin has no switch, no line and no Guide request', async (t) => {
-  const c = await composer(t, { flag: false });
-  await dock(c);
-  await c.send(SHAPER_TEXT);
-  assert.equal(c.doc.querySelector('.ask-guide, .ask-guide-sw'), null);
-  assert.deepEqual(c.requests.filter((r) => /guide/i.test(r)), []);
-});
-
-const GAPS = 'Prompt 2/5 · 3 gaps';
-const checkRequests = (c) => c.requests.filter((r) => r.includes('/api/shape/guide/check'));
-const foldText = (c) => c.doc.querySelector('.ask-guide .ask-guide-fold')?.textContent;
-
-for (const where of ['main', 'docked']) {
-  test(`R-po-2, the ${where} chat: 2 seconds after "Export runs as CSV" one check goes out with the saved role, and the line reads "${GAPS}"`, async (t) => {
-    const c = await composer(t, { lead: 'product' });
-    if (where === 'docked') await dock(c);
-    c.type('Export runs as CSV');
-    await c.wait(1999);
-    assert.deepEqual(checkRequests(c), []);
-    await c.wait(1);
-    assert.deepEqual(checkRequests(c), ['POST /api/shape/guide/check']);
-    assert.deepEqual(c.checks, [{ prompt: 'Export runs as CSV', role: 'product' }]);
-    assert.equal(foldText(c), GAPS);
-    await c.wait(3000);
-    assert.equal(c.checks.length, 1, 'renders after it ask nothing more');
-    assert.equal(foldText(c), GAPS);
+test('R-ux-1: inserting the switch refits the bar once, through the one new add-on ctx member', async (t) => {
+  let actx = null;
+  let keys = null;
+  let refits = 0;
+  const c = await composer(t, {
+    pin: null,
+    probe: (ctx) => {
+      actx = ctx;
+      keys = Object.keys(ctx).sort();
+      const fit = ctx.refit;
+      if (typeof fit === 'function') ctx.refit = () => { refits += 1; fit(); };
+    },
   });
-}
-
-test('with no role saved the check goes out with role null', async (t) => {
-  const c = await composer(t, { lead: null });
-  c.type('Export runs as CSV');
-  await c.wait();
-  assert.deepEqual(c.checks, [{ prompt: 'Export runs as CSV', role: null }]);
+  assert.deepEqual(keys, ['announce', 'doc', 'fetch', 'focus', 'refit', 'runStore', 'scope', 'setPlaceholder', 'thread', 'threadId']);
+  const set = async () => { c.intent.set('shape', { focus: false }); await c.settle(); };
+  refits = 0;   // count from here: only inserts and removals matter
+  await set();
+  assert.ok(barSwitch(c), 'inserted');
+  assert.equal(refits, 1, 'once per insertion');
+  c.type(SHAPER_TEXT);
+  await c.settle();
+  assert.equal(refits, 1, 'a render that moves nothing does not refit');
+  c.intent.clear();
+  await c.settle();
+  assert.equal(c.doc.querySelector('.ask-guide-sw'), null);
+  assert.equal(refits, 2, 'and after the removal');
+  await set();
+  assert.equal(refits, 3);
+  // The member is the bar's own fit: it measures again, so a stale tier goes.
+  const row = c.doc.querySelector('.ask-composer-row[data-bar="compact"]');
+  row.dataset.fit = '3';
+  actx.refit();
+  assert.equal(row.dataset.fit, undefined);
 });
 
-test('R-qa-2 example: 40 characters and 3 seconds ask for no check with the flag off, with no Shaper pin (main and docked), or with Guide off after a reload', async (t) => {
+test('R-qa-2 example: 40 characters and 3 seconds ask for no check with the flag off, with no Shaper pin (main and docked), with Guide off after a reload, or with the Shaper pin and Refiner on', async (t) => {
   const forty = 'Uploads of large files fail with no word';
   assert.equal(forty.length, 40);
   for (const [row, opts, docked, wanted] of [
-    ['control: Guide on with the Shaper pin', {}, false, ['GET /api/shape/guide', 'PUT /api/shape/guide/prefs', 'POST /api/shape/guide/check']],
+    ['control: with the Shaper pin and Refiner on: no check either', {}, false, ['GET /api/shape/guide']],
     ['flag off, main', { flag: false }, false, []],
     ['flag off, docked', { flag: false }, true, []],
     ['no pin, main', { pin: null }, false, []],
@@ -631,235 +591,23 @@ test('R-qa-2 example: 40 characters and 3 seconds ask for no check with the flag
     const c = await composer(t, opts);
     if (docked) await dock(c);
     c.type(forty);
-    await c.settle();       // the offer's save goes out before the pause ends
+    await c.settle();
     await c.wait(3000);
     assert.deepEqual(c.requests.filter((r) => /guide/i.test(r)), wanted, row);
-    // Write it out is offered only where a check ran, and nothing is written until the person asks.
-    assert.equal(c.doc.querySelectorAll('.ask-guide-do').length, wanted.includes('POST /api/shape/guide/check') ? 1 : 0, row);
-    assert.deepEqual(c.writes, [], row);
+    assert.equal(c.doc.querySelector('.ask-guide'), null, row);
   }
 });
 
-for (const [name, press] of [
-  ['the Send button', (c) => c.doc.querySelector('.ask-send').click()],
-  ['Enter', (c) => c.doc.querySelector('.ask-input').dispatchEvent(new c.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))],
-]) {
-  test(`R-arch-4, never on send: a send by ${name} before the pause ends makes no check`, async (t) => {
-    const c = await composer(t, {});
-    c.type(SHAPER_TEXT);
-    await c.wait(1000);
-    press(c);
-    await c.settle();
-    await c.wait(3000);
-    assert.equal(c.rec.messageBodies?.length, 1, 'sent');
-    assert.equal(c.rec.messageBodies[0].text, `${INTENT_LEADS.shape}\n\n${SHAPER_TEXT}`);
-    assert.deepEqual(c.checks, []);
-    // The control: the same text left alone for the pause is checked.
-    const quiet = await composer(t, {});
-    quiet.type(SHAPER_TEXT);
-    await quiet.wait(3000);
-    assert.equal(quiet.checks.length, 1);
-  });
-}
-
-/** The line reads a failure: its sentence and its one action. */
-const failurePainted = (sentence, action) => (c) => {
-  assert.equal(c.line().querySelector('.ask-guide-t')?.textContent, sentence);
-  assert.equal(c.line().querySelector('.ask-guide-act')?.textContent, action);
-};
-const failedCheck = (code) => async (c) => { c.failChecks(code); c.type(SHAPER_TEXT); await c.wait(); };
-
-/** What a landed write of SHAPER_TEXT puts in the field: no outer whitespace, so Send's trim keeps every byte. */
-const WRITTEN = writtenFor(SHAPER_TEXT);
-
-// The Send table: every state the line can be in keeps Send on and sends the person's text.
-for (const [row, arrange, painted, opts = {}] of [
-  ['checking', async (c) => { c.holdChecks(); c.type(SHAPER_TEXT); await c.wait(); },
-    (c) => assert.equal(c.line().querySelector('.ask-guide-t')?.textContent, 'Checking your prompt…')],
-  ['re-checking', async (c) => { c.type('Uploads fail on big'); await c.wait(); c.holdChecks(); c.type(SHAPER_TEXT); await c.wait(); },
-    (c) => { assert.equal(foldText(c), GAPS); assert.equal(c.line().querySelector('.ask-guide-q')?.textContent, 'checking…'); }],
-  ['result', async (c) => { c.type(SHAPER_TEXT); await c.wait(); },
-    (c) => { assert.equal(foldText(c), GAPS); assert.equal(c.line().querySelector('.ask-guide-q'), null); }],
-  ['failure', failedCheck('GUIDE_MODEL_FAILED'), failurePainted('Guide is not answering right now.', 'Try again')],
-  // R-ux-4's example: with the Guide model unset, the line offers "Open Models" and Send still works.
-  ['no model', failedCheck('GUIDE_NO_MODEL'), failurePainted('Guide has no model to run on.', 'Open Models'), { model: null }],
-  // Slice 7: an open Add field. `sendAsIs` clicks Send with no input event, so the field is still open at the click.
-  ['add open', async (c) => { c.type(SHAPER_TEXT); await c.wait(); await c.openAdd(); },
-    (c) => { assert.equal(foldText(c), GAPS); assert.ok(c.doc.querySelector('.ask-guide-ans input'), 'the Add field is open'); },
-    { sendAsIs: true }],
-  // `sendAsIs`: typing before the click would itself abort the write.
-  ['writing it out', async (c) => { c.holdWrites(); c.type(SHAPER_TEXT); await c.wait(); await c.press('Write it out'); },
-    (c) => {
-      assert.equal(c.line().querySelector('.ask-guide-t')?.textContent, 'Writing it out…');
-      assert.equal(c.line().querySelector('.ask-guide-do')?.textContent, 'Stop');
-    },
-    {
-      sendAsIs: true,
-      after: async (c) => {
-        assert.equal(c.writes[0].signal.aborted, true, 'the send aborts the write');
-        const field = c.doc.querySelector('.ask-input').value;
-        const line = c.line()?.textContent;
-        await c.releaseWrite();
-        assert.equal(c.doc.querySelector('.ask-input').value, field, 'a late answer leaves the field');
-        assert.equal(c.line()?.textContent, line, 'and the line');
-      },
-    }],
-  ['written out with Undo', async (c) => {
-    assert.equal(WRITTEN, WRITTEN.trim(), 'fixture');
-    c.type(SHAPER_TEXT); await c.wait(); await c.press('Write it out');
-  },
-  (c) => {
-    assert.equal(c.doc.querySelector('.ask-input').value, WRITTEN);
-    assert.match(c.line().textContent, /^Guide filled 3 gaps · check them/);
-    assert.equal(c.line().querySelector('.ask-guide-do')?.textContent, 'Undo');
-  },
-  { sendAsIs: true, expected: WRITTEN }],
-]) {
-  test(`the Send table, ${row}: Send stays on, one message goes out with the person's words, and no check follows`, async (t) => {
-    const { sendAsIs = false, expected = SHAPER_TEXT, after = null, ...composerOpts } = opts;
-    const c = await composer(t, composerOpts);
-    await arrange(c);
-    painted(c);
-    const before = c.checks.length;
-    if (sendAsIs) await c.sendAsIs();  // asserts Send is enabled
-    else await c.send(SHAPER_TEXT);    // asserts Send is enabled
-    assert.equal(c.doc.querySelector('.ask-guide-ans'), null, 'no Add field after the send');
-    assert.equal(c.rec.messageBodies?.length, 1, 'exactly one message');
-    assert.equal(c.rec.messageBodies[0].text, `${INTENT_LEADS.shape}\n\n${expected}`);
-    assert.equal(c.doc.querySelector('.ask-user-bubble').textContent, expected);
-    await c.wait(3000);
-    assert.equal(c.checks.length, before);
-    assert.doesNotMatch(c.line()?.textContent ?? '', /Prompt|checking|not answering|no model|Writing|Guide filled|Undo/i, 'nothing of the sent prompt stays on the line');
-    if (after) await after(c);
-  });
-}
-
-// Slice 7: the check rows and Add in the real panel, main and docked.
-const pressInField = (c, input, key) => {
-  const e = new c.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
-  input.dispatchEvent(e);
-  return e;
-};
-
-for (const where of ['main', 'docked']) {
-  test(`R-po-3, the ${where} chat: Enter in an Add field adds "<question>: <answer>" and sends nothing; Send then carries it`, async (t) => {
-    const c = await composer(t, {});
-    if (where === 'docked') await dock(c);
-    c.type(SHAPER_TEXT);
-    await c.wait();
-    const input = await c.openAdd();
-    input.value = 'people on the team';
-    input.dispatchEvent(new c.window.Event('input', { bubbles: true }));
-    pressInField(c, input, 'Enter');
-    await c.settle();
-    const prompt = c.doc.querySelector('.ask-input');
-    assert.equal(prompt.value, `${SHAPER_TEXT}\nq: people on the team`);
-    assert.equal(c.rec.messageBodies, undefined, 'Enter in an Add field never sends');
-    assert.equal(foldText(c), 'Prompt 3/5 · 2 gaps');
-    assert.equal(c.doc.activeElement, c.doc.querySelector('.ask-guide-ans input'), 'on to the next gap\'s field');
-    await c.sendAsIs();
-    assert.equal(c.rec.messageBodies?.length, 1, 'exactly one message');
-    assert.equal(c.rec.messageBodies[0].text, `${INTENT_LEADS.shape}\n\n${SHAPER_TEXT}\nq: people on the team`);
-    assert.equal(c.doc.querySelector('.ask-guide-ans, .ask-guide-rows'), null, 'nothing of the sent prompt stays');
-  });
-}
-
-test('R-qa-3, the docked chat: Escape in an Add field closes only the field and focuses the prompt; the dock stays open', async (t) => {
-  const c = await composer(t, {});
+test('R-arch-1: with the flag off the docked composer with the Shaper pin has no switch, no line and no Guide request', async (t) => {
+  const c = await composer(t, { flag: false });
   await dock(c);
-  c.type(SHAPER_TEXT);
-  await c.wait();
-  const input = await c.openAdd();
-  assert.equal(c.doc.activeElement, input);
-  let outer = 0;
-  c.doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') outer += 1; });   // the page's own Escape handlers
-  const e = pressInField(c, input, 'Escape');
-  await c.settle();
-  assert.equal(c.doc.querySelector('.ask-guide-ans'), null);
-  assert.equal(c.doc.activeElement, c.doc.querySelector('.ask-input'));
-  assert.equal(e.defaultPrevented, true);
-  assert.equal(outer, 0, 'the Escape goes no further');
-  assert.equal(c.panel.isOpen(), true, 'the dock is still open');
-  assert.equal(c.doc.querySelector('.ask-guide-rows')?.hidden, false, 'the rows stay open');
+  await c.send(SHAPER_TEXT);
+  assert.equal(c.doc.querySelector('.ask-guide, .ask-guide-sw'), null);
+  assert.deepEqual(c.requests.filter((r) => /guide/i.test(r)), []);
 });
 
-test('R-ux-5: a click on the fold PUTs rowsOpen:true, and a new composer whose read answers it shows its first result open', async (t) => {
-  const rowsPuts = (c) => c.prefsPuts.filter((p) => 'rowsOpen' in p);
-  const c = await composer(t, {});
-  c.type(SHAPER_TEXT);
-  await c.wait();
-  const rows = () => c.doc.querySelector('.ask-guide-rows');
-  assert.equal(rows()?.hidden, true, 'shut on arrival');
-  assert.equal(c.line().nextElementSibling, rows(), 'right under the line');
-  assert.ok(rows().nextElementSibling.matches('.ask-composer-row[data-bar="compact"]'), 'right before the bar');
-  c.doc.querySelector('.ask-guide .ask-guide-fold').click();
-  await c.settle();
-  assert.equal(rows().hidden, false);
-  assert.deepEqual(rowsPuts(c), [{ rowsOpen: true }]);
-  const next = await composer(t, { rowsOpen: true });
-  next.type(SHAPER_TEXT);
-  await next.wait();
-  assert.equal(next.doc.querySelector('.ask-guide-rows')?.hidden, false, 'arrives open');
-  assert.equal(next.doc.querySelector('.ask-guide .ask-guide-fold').getAttribute('aria-expanded'), 'true');
-  assert.deepEqual(rowsPuts(next), [], 'arriving saves nothing');
-});
-
-// Write it out, Stop and Undo in the real panel, main and docked.
-/** The person's two lines, with trailing spaces and a last line of spaces. */
-const TWO_LINES = 'Line one  \nLine two \n  ';
-for (const where of ['main', 'docked']) {
-  /** A write of TWO_LINES that is out (held) or landed. */
-  const writing = async (t, { hold = true } = {}) => {
-    const c = await composer(t, {});
-    if (where === 'docked') await dock(c);
-    if (hold) c.holdWrites();
-    c.type(TWO_LINES);
-    await c.wait();
-    await c.press('Write it out');
-    assert.deepEqual(c.writes.map((w) => w.body), [{ prompt: TWO_LINES, role: null, gaps: ['trigger', 'limits', 'done'] }]);
-    return c;
-  };
-  const prompt = (c) => c.doc.querySelector('.ask-input');
-
-  test(`R-qa-9, the ${where} chat: typing a letter mid-write aborts the request and the field keeps the text plus the letter`, async (t) => {
-    const c = await writing(t);
-    c.type(`${TWO_LINES}x`);
-    await c.settle();
-    assert.equal(c.writes[0].signal.aborted, true);
-    await c.releaseWrite();
-    assert.equal(prompt(c).value, `${TWO_LINES}x`);
-    assert.doesNotMatch(c.line().textContent, /Writing|Guide filled|Undo/);
-    assert.equal(c.rec.messageBodies, undefined, 'nothing is sent');
-  });
-
-  test(`R-qa-9, the ${where} chat: Stop mid-write aborts the request and the field is byte-identical`, async (t) => {
-    const c = await writing(t);
-    await c.press('Stop');
-    assert.equal(c.writes[0].signal.aborted, true);
-    await c.releaseWrite();
-    assert.equal(prompt(c).value, TWO_LINES);
-    assert.equal(foldText(c), GAPS);
-    assert.equal(c.line().querySelector('.ask-guide-do')?.textContent, 'Write it out');
-    assert.equal(c.doc.querySelector('.ask-send').disabled, false);
-    assert.equal(c.rec.messageBodies, undefined, 'nothing is sent');
-  });
-
-  test(`R-qa-10, the ${where} chat: after Undo the field equals the pre-write text byte for byte and no Undo is left`, async (t) => {
-    const c = await writing(t, { hold: false });
-    assert.equal(prompt(c).value, writtenFor(TWO_LINES));
-    assert.equal(c.doc.querySelector('.ask-send').disabled, false);
-    await c.press('Undo');
-    assert.equal(prompt(c).value, TWO_LINES);
-    assert.equal(c.line().querySelector('.ask-guide-do')?.textContent, 'Write it out');
-    assert.doesNotMatch(c.line().textContent, /Guide filled|Undo/);
-    await c.wait(3000);
-    assert.equal(c.checks.length, 1, 'neither the write nor Undo asks for a check');
-    assert.equal(c.rec.messageBodies, undefined, 'nothing is sent');
-  });
-}
-
-// Ask screens slice 9 (R-ux-6): the composer says the size in words only. The number of runs is on the Start card.
-/** "small runs", and a number of runs in digits or words. "Small: one run" is a size phrase and stays allowed. */
+// Ask screens slice 9 (R-ux-6): the composer names no number of runs. That number is on the Start card.
+/** "small runs", and a number of runs in digits or words. */
 const RUN_NUMBERS = [/small runs/i, /\b\d+\s+runs?\b/i, /about \w+ runs?\b/i, /\b(two|three|four|five|six|seven|eight|nine|ten)\s+runs\b/i];
 /** No "small runs" and no number of runs in the composer's text (whole, and node by node), in any title, aria label,
  *  placeholder, styled tip or description in the panel, or in what the panel last announced. */
@@ -868,7 +616,7 @@ function noRunNumber(c, state) {
   const walker = c.doc.createTreeWalker(composerEl, c.window.NodeFilter.SHOW_TEXT);
   const nodes = [];
   while (walker.nextNode()) nodes.push(walker.currentNode.nodeValue);
-  const attrs = ['title', 'aria-label', 'placeholder', 'data-tip']
+  const attrs = ['title', 'aria-label', 'aria-description', 'placeholder', 'data-tip']
     .flatMap((a) => [...c.panel.root.querySelectorAll(`[${a}]`)].map((el) => el.getAttribute(a)));
   const described = [...c.panel.root.querySelectorAll('[aria-describedby]')]
     .flatMap((el) => el.getAttribute('aria-describedby').split(/\s+/).map((id) => c.doc.getElementById(id)?.textContent ?? ''));
@@ -881,26 +629,153 @@ function noRunNumber(c, state) {
 test('R-ux-6 docked: the docked composer holds no "small runs" and no number of runs', async (t) => {
   const c = await composer(t, { lead: 'product' });
   await dock(c);
-  assert.match(c.line().textContent, /^New: Guide checks/);
-  noRunNumber(c, 'offer');
+  assert.match(c.doc.querySelector('.ask-guide-sw-tip')?.getAttribute('data-tip') ?? '', /^Refiner fills in /, 'the switch and its tip');
+  noRunNumber(c, 'the switch');
   c.type('Export runs as CSV');
   await c.wait();
-  assert.equal(foldText(c), GAPS);
-  noRunNumber(c, 'a result with gaps');
-  await c.openAdd();
-  noRunNumber(c, 'the rows opened, an Add field open');
-  for (const [size, words] of [
-    ['small', 'Clear enough · Small: one run'], ['medium', 'Prompt 5/5 · Medium: a few runs'], ['large', 'Prompt 5/5 · Large: several runs'],
-  ]) {
-    c.replyWith({ ...CHECK_REPLY, size, checks: CHECK_REPLY.checks.map((x) => ({ ...x, covered: true, question: '' })) });
-    c.type(`Export runs as CSV, the ${size} one`);   // typing closes an open Add field and asks for a new check
-    await c.wait();
-    assert.equal(c.line().textContent, words, size);
-    noRunNumber(c, `no gap, ${size}`);
-  }
-  c.failChecks('GUIDE_MODEL_FAILED');
-  c.type(SHAPER_TEXT);
-  await c.wait();
-  failurePainted('Guide is not answering right now.', 'Try again')(c);
-  noRunNumber(c, 'a failure');
+  noRunNumber(c, 'typed');
+  c.doc.querySelector('.ask-guide-sw input').click();
+  await c.settle();
+  noRunNumber(c, 'switched off');
 });
+
+// ── sendFields: the Refiner switch's state travels with the message, as it was at Send ───────────────────────────────
+const DONE = { type: 'ask-done', text: 'ok', blocks: [], usage: null, costUsd: 0, durationMs: 5, model: 'm', status: 'done', threadTotals: {} };
+
+/** A stand-in add-on under `id` whose sendFields() answers `box.fields` as it is at the moment of the call. */
+function fieldsAddon(box, id = 'guide') {
+  registerComposerAddon({ id, mount: () => ({ sendFields: () => box.fields }) });
+}
+const sendTyped = async (ctx, text) => {
+  const input = ctx.doc.querySelector('.ask-input');
+  input.value = text;
+  input.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
+  ctx.doc.querySelector('.ask-send').click();
+  await ctx.tick(); await ctx.tick(); await ctx.tick();
+  ctx.flush();
+};
+/** A reply runs: a send now joins the queue. */
+const replyRuns = (ctx) => push(ctx, [START, { type: 'ask-delta', text: 'thinking' }], 1);
+/** The reply ends cleanly: the queue drains. */
+const replyEnds = async (ctx) => {
+  push(ctx, [DONE], 3);
+  for (let i = 0; i < 4; i += 1) await ctx.tick();
+  ctx.flush();
+};
+
+test('R-sec-2: an add-on\'s sendFields storySwitch rides the POST; with {} the body has no storySwitch key', async () => {
+  const box = { fields: { storySwitch: true } };
+  fieldsAddon(box);
+  const rec = {};
+  const ctx = await openThread(rec);
+  await sendTyped(ctx, 'sent with the switch on');
+  assert.equal(rec.messageBodies.at(-1).storySwitch, true);
+  box.fields = {};
+  await sendTyped(ctx, 'sent with the switch off');
+  assert.equal(rec.messageBodies.at(-1).text, 'sent with the switch off');
+  assert.equal(Object.hasOwn(rec.messageBodies.at(-1), 'storySwitch'), false, 'no key at all');
+});
+
+test('R-sec-2: only storySwitch:true is taken from the add-on: no other value and no other field reaches the POST', async () => {
+  const box = { fields: { storySwitch: 'true', blocks: [{ kind: 'story-switch', on: true }] } };
+  fieldsAddon(box);
+  const rec = {};
+  const ctx = await openThread(rec);
+  await sendTyped(ctx, 'not the boolean');
+  assert.equal(Object.hasOwn(rec.messageBodies.at(-1), 'storySwitch'), false, 'the string "true" counts as off');
+  assert.equal(Object.hasOwn(rec.messageBodies.at(-1), 'blocks'), false);
+  box.fields = { storySwitch: true, text: 'FORGED', handsFree: true };
+  await sendTyped(ctx, 'the person\'s words');
+  assert.equal(rec.messageBodies.at(-1).storySwitch, true);
+  assert.equal(rec.messageBodies.at(-1).text, 'the person\'s words');
+  assert.equal(Object.hasOwn(rec.messageBodies.at(-1), 'handsFree'), false);
+});
+
+test('R-sec-2: a draft queued with the switch off and drained after it is turned on POSTs no storySwitch key', async () => {
+  const box = { fields: {} };
+  fieldsAddon(box);
+  const rec = {};
+  const ctx = await openThread(rec);
+  replyRuns(ctx);
+  await sendTyped(ctx, 'queued while off');
+  assert.equal(rec.messageBodies, undefined, 'queued, not posted');
+  box.fields = { storySwitch: true };
+  await replyEnds(ctx);
+  assert.deepEqual(rec.messageBodies?.map((b) => b.text), ['queued while off']);
+  assert.equal(Object.hasOwn(rec.messageBodies[0], 'storySwitch'), false);
+});
+
+test('R-sec-2: a draft queued with the switch on and drained after it is turned off still POSTs storySwitch:true', async () => {
+  const box = { fields: { storySwitch: true } };
+  fieldsAddon(box);
+  const rec = {};
+  const ctx = await openThread(rec);
+  replyRuns(ctx);
+  await sendTyped(ctx, 'queued while on');
+  assert.equal(rec.messageBodies, undefined, 'queued, not posted');
+  box.fields = {};
+  await replyEnds(ctx);
+  assert.deepEqual(rec.messageBodies?.map((b) => [b.text, b.storySwitch]), [['queued while on', true]]);
+});
+
+test('R-arch-9: a send answered 409 "turn in flight" is re-queued and keeps the state it had at Send', async () => {
+  const box = { fields: { storySwitch: true } };
+  fieldsAddon(box);
+  const posted = [];
+  const base = api({});
+  const ctx = makePanel({ fetchHandler: (url, opts) => {
+    if (url === `/api/ask/threads/${TID}/messages` && (opts.method || 'GET').toUpperCase() === 'POST') {
+      posted.push(JSON.parse(opts.body));
+      return posted.length === 1
+        ? { ok: false, status: 409, json: async () => ({ error: 'turn in flight' }) }
+        : { ok: true, status: 202, json: async () => ({ userMessageId: 'askm_u0000009', attachments: [], contexts: [] }) };
+    }
+    return base(url, opts);
+  } });
+  ctx.storage.setItem('worca-cc.ask.thread', TID);
+  ctx.panel.open();
+  await ctx.tick(); await ctx.tick(); await ctx.tick();
+  ctx.flush();
+  await sendTyped(ctx, 'met a running turn');
+  assert.equal(ctx.doc.querySelectorAll('[data-ask-queue-item]').length, 1, 're-queued');
+  box.fields = {};
+  replyRuns(ctx);
+  await replyEnds(ctx);
+  assert.deepEqual(posted.map((b) => [b.text, b.storySwitch]), [['met a running turn', true], ['met a running turn', true]]);
+});
+
+test('R-sec-2: a throwing sendFields counts as off and the message is still sent', async (t) => {
+  let asked = 0;
+  t.mock.method(console, 'warn', () => {});
+  registerComposerAddon({ id: 'guide', mount: () => ({ sendFields: () => { asked += 1; throw new Error('boom'); } }) });
+  const rec = {};
+  const ctx = await openThread(rec);
+  await sendTyped(ctx, 'still goes');
+  assert.ok(asked > 0, 'the panel asked the add-on');
+  assert.deepEqual(rec.messageBodies?.map((b) => b.text), ['still goes']);
+  assert.equal(Object.hasOwn(rec.messageBodies[0], 'storySwitch'), false);
+});
+
+test('R-sec-2: only the add-on with id \'guide\' sets storySwitch: another id adds no key to the POST', async () => {
+  // The control first: the same hook under 'guide' does set it, so the second half proves the id gate.
+  fieldsAddon({ fields: { storySwitch: true } });
+  const control = {};
+  await sendTyped(await openThread(control), 'from the guide add-on');
+  assert.equal(control.messageBodies.at(-1).storySwitch, true);
+  _resetChatExtensions();
+  fieldsAddon({ fields: { storySwitch: true } }, 'probe');
+  const rec = {};
+  await sendTyped(await openThread(rec), 'from another add-on');
+  assert.equal(rec.messageBodies.at(-1).text, 'from another add-on');
+  assert.equal(Object.hasOwn(rec.messageBodies.at(-1), 'storySwitch'), false);
+});
+
+for (const [name, guideOn] of [['on', true], ['off', false]]) {
+  test(`R-sec-2: the real Refiner switch ${name}: a Shaper send ${guideOn ? 'carries storySwitch:true' : 'carries no storySwitch key'}`, async (t) => {
+    const c = await composer(t, { guideOn });
+    await c.send(SHAPER_TEXT);
+    assert.equal(c.rec.messageBodies?.length, 1);
+    if (guideOn) assert.equal(c.rec.messageBodies[0].storySwitch, true);
+    else assert.equal(Object.hasOwn(c.rec.messageBodies[0], 'storySwitch'), false);
+  });
+}

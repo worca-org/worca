@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { getDb, tx } from './db.mjs';
 import { getTicket } from './scheduler.mjs';
-import { featureOfPipeline, ticketHeld, shipHold, sliceWords, featureNextStep } from './shape/features.mjs';
+import { featureOfPipeline, ticketHeld, shipHold, sliceWords, featureView } from './shape/features.mjs';
 import { shaperSmallRunsOn, smallRunsOfFeature } from './shape/small-runs.mjs';
 import { checkRowsOf } from './shape/verifier.mjs';
 import { nextStepOf } from '../shared/shape/next-step.mjs';
@@ -49,7 +49,8 @@ function pipelineRows(ids) {
  *  member's `slice` also carries `waitsFor` (number[]) and `cannotStart` {run, reason}; the one run that goes on next
  *  (a run whose stop answer is held waiting its turn, else the scheduler's next start) carries `nextTurn`. Slice 11: a
  *  marked feature with a priced Verifier round (`cost.checks`) also carries `checks`, one row per round, oldest first
- *  (verifier.mjs checkRowsOf: {round, pipelineId, at, state, gaps}); a round is never one of `members`. */
+ *  (verifier.mjs checkRowsOf: {round, pipelineId, at, state, gaps}); a round is never one of `members`. Small runs slice 9:
+ *  each own row also carries `fixRuns`, and a round featureView's `verify` awaits before it is priced is a last pending row. */
 export function listRunGroups({ live = () => null, finishing = () => false } = {}) {
   const db = getDb();
   const small = shaperSmallRunsOn();
@@ -86,7 +87,8 @@ export function listRunGroups({ live = () => null, finishing = () => false } = {
     return p ? { pipelineId: p.id, title: 'Planning', status: p.status } : null;
   };
   // One feature's broken view leaves out only its next step: the row keeps today's line, the list still answers.
-  const nextOrNull = (id, o) => { try { return featureNextStep(id, o); } catch { return null; } };
+  // Small runs slice 9 (D5): the same one view also gives the feature's current Verifier fact, the head's own source.
+  const viewOrNull = (id, o) => { try { return featureView(id, o); } catch { return null; } };
   const out = feats.map((f) => {
     const own = slices.filter((s) => s.feature_id === f.id);
     const marked = small && smallRunsOfFeature(f.id);
@@ -95,18 +97,23 @@ export function listRunGroups({ live = () => null, finishing = () => false } = {
     // Slice 11 (D2): a marked feature's one next step, as its feature page words it; slice 22 (D6): a canceled or
     // re-planned one too, so its row says it is closed instead of its stopped run.
     // A canceled one reads only its status (next-step.mjs pickNextStop), so it needs no view.
+    const view = !marked || !NEXT_STATUSES.has(f.status) || f.status === 'canceled' ? null : viewOrNull(f.id, { live, finishing });
     const next = !marked || !NEXT_STATUSES.has(f.status) ? null
-      : f.status === 'canceled' ? nextStepOf({ status: 'canceled' }) : nextOrNull(f.id, { live, finishing });
+      : f.status === 'canceled' ? nextStepOf({ status: 'canceled' }) : view?.next ?? null;
     return { id: f.id, kind: 'feature', title: f.title, projectKey: null, planning: planningOf(f, new Set(own.map((s) => s.pipeline_id).filter(Boolean))),
       members: withAfter(withAdhoc(f.id, own.map((s) => member(s.idx, s.title, s.pipeline_id, s.ticket_id, false))))
         .map((m) => (words && !m.adhoc && words.has(m.position) ? { ...m, slice: words.get(m.position) } : m)),
-      ...(marked ? { smallRuns: true, ...(hold ? { hold } : {}) } : {}), ...(next ? { next } : {}), marked };
+      ...(marked ? { smallRuns: true, ...(hold ? { hold } : {}) } : {}), ...(next ? { next } : {}), marked, words, verify: view?.verify ?? null };
   });
   for (const u of users) out.push({ id: u.id, kind: 'user', title: u.title, nameSource: u.name_source || 'user', projectKey: u.project_key || null, planning: null, members: withAfter(withAdhoc(u.id, [])) });
-  return out.filter((g) => g.members.length).map(({ marked, ...g }) => {
+  return out.filter((g) => g.members.length).map(({ marked, words, verify, ...g }) => {
     const cost = groupCost(g, small);
-    // Slice 11 (D1–D3): a marked feature's priced Verifier rounds, as check rows after its members (never members).
-    return marked && cost.checks ? { ...g, cost, checks: checkRowsOf(g.id, cost.checks, { live }) } : { ...g, cost };
+    // Slice 11 (D1–D3): a marked feature's priced Verifier rounds, as check rows after its members (never members). Slice
+    // 11 of the small runs (D10): a run is done when its slice reads done, as allRunsDone reads it.
+    const doneRun = (index) => words?.get(index)?.state === 'done';
+    // Small runs slice 9 (D5): with the view's Verifier fact, a round awaited but not priced yet is a pending row too.
+    const checks = marked ? checkRowsOf(g.id, cost.checks ?? {}, { live, doneRun, verify }) : [];
+    return marked && (cost.checks || checks.length) ? { ...g, cost, checks } : { ...g, cost };
   });
 }
 

@@ -11,6 +11,8 @@ import { runPageOn, runPanel } from './helpers/run-page-boot.mjs';
 import { namedAnswer } from '../ui/public/shape/step-receipt.mjs';
 import { chatCardBuilder } from '../ui/public/chat/extensions.mjs';
 import { gateStop, planStop } from '../src/shared/shape/run-stops.mjs';
+import { storyHead } from '../src/shared/shape/story.mjs';
+import { GUIDE_CHECK_LABELS } from '../src/shared/prompt-check/assessment.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { detailOn, openDetail, ROW, DETAIL } from './helpers/history-detail-boot.mjs';
 
@@ -960,6 +962,23 @@ test('C1: a shape-prototype frame re-reads its planning run\'s card', async () =
   assert.equal(gets.length, 2);
 });
 
+test('R-po-6: a shape-care-saved frame re-reads its planning run\'s card', async () => {
+  // a planning run of its own: app.js keeps each run's Shaper card, and earlier tests read other ids
+  const url = '/api/shape/pipelines/p-care-saved/card';
+  const gets = [];
+  const ctx = await bootApp({ fetchHandler: (u) => (u === url ? (gets.push(u), res(200, { pipelineId: 'p-care-saved', log: [] })) : null) });
+  ctx.wsBox.ws.dispatch('open', {});
+  ctx.window.__shapeFeature.shaperCard('p-care-saved');
+  await ctx.settle(5);
+  assert.equal(gets.length, 1, 'fixture: the card was read once');
+  ctx.dispatch({ type: 'shape-care-saved', pipelineId: 'p-care-saved' });
+  await ctx.settle(5);
+  assert.equal(gets.length, 2, 'the frame re-reads the card');
+  ctx.dispatch({ type: 'shape-care-saved', pipelineId: 'other' });
+  await ctx.settle(5);
+  assert.equal(gets.length, 2, 'another pipeline\'s frame reads nothing more');
+});
+
 test('C1: the run page draws the building moment in its step area from the planning run\'s saved card, and drops it once an ask opens', async () => {
   // a planning run of its own: app.js keeps each run's Shaper card, and earlier tests read p-pb's
   const card = { pipelineId: 'p-pb-page', smallRuns: true, care: { position: 'balanced' }, log: [],
@@ -1140,7 +1159,9 @@ test('flag on: a held answer repaints the run page live to the one answered row'
   await ctx.settle(6);
   const panel = ctx.window.document.querySelector('#run-detail .qpanel');
   assert.equal(panel.querySelectorAll('.chat-rc-log-row').length, 1);
-  assert.equal(panel.querySelector('.chat-rc-log-text').textContent, 'another cycle · decided by you');
+  assert.equal(panel.querySelector('.chat-rc-log-text').textContent, 'Started another review cycle');
+  assert.equal(panel.dataset.held, '', 's8: the run page draws the receipt alone');
+  assert.equal(panel.querySelectorAll('.qpanel-head').length, 0);
   assert.equal(panel.querySelectorAll('button, .qopt').length, 0);
   off();
 });
@@ -1155,6 +1176,7 @@ test('slice 3, flag on: a held answer refused at delivery reopens the stop on th
   await frame({ held: true, value: 'another', after: 7 });
   assert.equal(q().querySelectorAll('.stopa-main, .stopa-other, .qopt').length, 0, 'held');
   await frame({ held: false, refused: 'runs 2 and 3 clash in src/a.mjs' });
+  assert.equal(q().dataset.held, undefined, 's8: a reopened stop is framed again');
   assert.equal(q().querySelectorAll('.stopa-main').length, 1, 'the stop is open again');
   assert.equal(stopButtons(q()).length, C3_GATE_STOP.stop.options.length, 'the stop is open again: every option');
   assert.deepEqual([...q().querySelectorAll('.plan-err:not([hidden])')].map((e) => e.textContent), ['Not sent: runs 2 and 3 clash in src/a.mjs']);
@@ -1335,7 +1357,8 @@ test('C3: a shape-feature frame keeps an open stop\'s pick and focus; only a hel
   await ctx.settle(6);
   assert.equal(q().querySelectorAll('.qopt').length, 0, 'the held answer draws its answered line');
   assert.equal(q().querySelector('.chat-rc-log-run').textContent, 'Run 8');
-  assert.equal(q().querySelector('.chat-rc-log-text').textContent, 'accepted as is · decided by you');
+  assert.equal(q().querySelector('.chat-rc-log-text').textContent, 'Accepted the review as it is');
+  assert.equal(q().dataset.held, undefined, 's8: the Chat card keeps its card');
   assert.equal(q().querySelectorAll('.step-head, .chat-rc-receipt').length, 0, 'one answered row: no head, no box');
   assert.equal(barAnswer(built.el), null, 'held stop: no Answer in the card foot');
 });
@@ -1523,4 +1546,264 @@ test('s17 R-qa-12: a ship with no follow-up warning keeps the "PR created" toast
   const toasts = [...doc.querySelectorAll('#toasts > .toast')];
   assert.deepEqual(toasts.map((t) => [t.classList.contains('ok'), t.querySelector('.tt').textContent, t.querySelector('.td')]), [[true, 'PR created', null]]);
   dismissToasts(doc);
+});
+
+// ---- Edits on the first step's Story: the re-emitted frame repaints the card, and the focus and the new head follow ---
+
+const SL = GUIDE_CHECK_LABELS.technical;
+const storyPart = (id, text, by = 'refiner') => ({ id, label: SL[id], text, by });
+const openPart = (id) => ({ id, label: SL[id], by: 'person' });
+const STORY_V1 = { revision: 1, register: 'technical',
+  parts: [storyPart('who', 'Team leads.'), storyPart('trigger', 'Every Monday'), storyPart('limits', 'Their own runs')], removed: [] };
+const careAsk = (story) => ({ id: 'care-1', kind: 'care', care: { pick: { position: 'thorough', reason: 'r' }, story } });
+/** The frame the engine re-emits after an edit: the same ask, versioned by the story's revision. */
+const repaintFrame = (story) => ({ type: 'question', runId: 'run-rr', ...careAsk(story), version: story.revision, storyEdit: true });
+
+/** run-rr waiting at its first step with `story`, on the chat card or the run page. Each write is recorded in `posts`;
+ *  its answer stays back until `answer(body)`. */
+async function openStoryStep(story, surface) {
+  const { applyFlags } = await import('../ui/public/flags.mjs');
+  const posts = [];
+  const gates = [];
+  const url = `/api/shape/pipelines/${PRR}/story`;
+  const ctx = await bootApp({ fetchHandler: recordAnswers('run-rr', [], (u, opts) => {
+    if (u !== url) return null;
+    posts.push(JSON.parse(opts.body));
+    return new Promise((resolve) => gates.push(resolve));
+  }) });
+  const doc = ctx.window.document;
+  applyFlags({ shaperSmallRuns: true }, doc);
+  ctx.wsBox.ws.dispatch('open', {});
+  ctx.dispatch({ type: 'hello', runs: [reqRun(careAsk(story))] });
+  let built = null;
+  if (surface === 'chat') {
+    await ctx.settle();
+    built = chatCardBuilder('progress')(
+      { kind: 'card', id: ctx.uid('c-story-'), state: 'tracked', card: { type: 'progress', pipelineId: PRR, runId: 'run-rr', projectKey: 'p', title: 'Story' } },
+      { doc, win: ctx.window, fetch: (...a) => ctx.window.fetch(...a), openRunPanel() {}, openArtifact() {}, announce() {} });
+    doc.body.appendChild(built.el);
+  } else ctx.go('running/run-rr');
+  await ctx.settle(6);
+  const q = () => (built ? built.el.querySelector('.qpanel') : runPanel(ctx));
+  assert.ok(q()?.querySelector('.care-story'), `${surface}: the first step with its Story`);
+  return {
+    ctx, doc, posts, q,
+    pencil: (id) => q().querySelector(`.care-story button[aria-label="Change: ${SL[id]}"]`),
+    x: (id) => q().querySelector(`.care-story button[aria-label="Remove: ${SL[id]}"]`),
+    fill: () => [...q().querySelectorAll('.care-story button')].find((b) => b.textContent.trim() === 'Fill in again'),
+    said: () => q().querySelector('.care-story-status[role="status"]')?.textContent ?? null,
+    press(el) { assert.ok(el, 'the control is on the card'); el.focus(); click(ctx, el); },
+    async answer(body) {
+      for (const resolve of gates.splice(0)) resolve({ ok: true, status: 200, json: async () => body });
+      await ctx.settle(6);
+    },
+    async frame(next) { ctx.dispatch(repaintFrame(next)); await ctx.settle(6); },
+    focused(el, what) {
+      assert.ok(el, `${what} is on the card`);
+      const now = doc.activeElement;
+      assert.ok(now === el, `focus on ${what}, not on ${now?.tagName} ${now?.getAttribute('aria-label') || ''}`);
+    },
+    done() { built?.dispose(); built?.el.remove(); applyFlags({ shaperSmallRuns: false }, doc); },
+  };
+}
+/** Runs `step` twice over: the frame before the POST answer resolves, or after it. */
+async function inOrder(order, step, next, body) {
+  if (order === 'frame first') { await step.frame(next); await step.answer(body); } else { await step.answer(body); await step.frame(next); }
+}
+const WITHOUT_WHO = { ...STORY_V1, revision: 2, parts: STORY_V1.parts.slice(1), removed: [openPart('who')] };
+
+async function removesRowOne(order) {
+  const step = await openStoryStep(STORY_V1, 'chat');
+  try {
+    step.press(step.x('who'));
+    await step.ctx.settle();
+    assert.deepEqual(step.posts, [{ revision: 1, action: 'remove', id: 'who' }]);
+    await inOrder(order, step, WITHOUT_WHO, { ok: true, revision: 2 });
+    assert.equal(step.x('who'), null, 'painted at revision 2');
+    step.focused(step.pencil('trigger'), 'row 2\'s pencil');
+    assert.equal(step.said(), storyHead(WITHOUT_WHO), 'the rebuilt status line says the new head');
+    // A reconnect replays every care-1 version in order: the last one stays painted.
+    step.ctx.dispatch({ type: 'question', runId: 'run-rr', ...careAsk(STORY_V1) });
+    step.ctx.dispatch(repaintFrame(WITHOUT_WHO));
+    await step.ctx.settle(6);
+    assert.equal(step.q().querySelector('.care-story .plan-fold-text').textContent, storyHead(WITHOUT_WHO));
+    assert.equal(step.x('who'), null);
+  } finally { step.done(); }
+}
+test('Chat card: a removal repainted by the version 2 frame before the POST answer focuses row 2\'s pencil and says the new head',
+  () => removesRowOne('frame first'));
+test('Chat card: a removal repainted by the version 2 frame after the POST answer focuses row 2\'s pencil and says the new head',
+  () => removesRowOne('answer first'));
+
+async function savesOnRunPage(order) {
+  const step = await openStoryStep(STORY_V1, 'run page');
+  try {
+    step.press(step.pencil('trigger'));
+    const field = step.q().querySelector('.care-story input');
+    assert.ok(field, 'a field is open');
+    field.value = 'Each Friday';
+    field.dispatchEvent(new step.ctx.window.Event('input', { bubbles: true }));
+    field.dispatchEvent(new step.ctx.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await step.ctx.settle();
+    assert.deepEqual(step.posts, [{ revision: 1, action: 'change', id: 'trigger', text: 'Each Friday' }]);
+    const next = { ...STORY_V1, revision: 2,
+      parts: STORY_V1.parts.map((p) => (p.id === 'trigger' ? storyPart('trigger', 'Each Friday', 'person') : p)) };
+    await inOrder(order, step, next, { ok: true, revision: 2 });
+    assert.equal(step.q().querySelector('.care-story input'), null, 'painted at revision 2');
+    assert.match(step.q().querySelector('.care-story .plan-fold-text').textContent, /1 changed by you/);
+    step.focused(step.pencil('trigger'), 'the row\'s pencil');
+  } finally { step.done(); }
+}
+test('run page: Enter, repainted by the version 2 frame before the POST answer, returns the focus to the row\'s pencil',
+  () => savesOnRunPage('frame first'));
+test('run page: Enter, repainted by the version 2 frame after the POST answer, returns the focus to the row\'s pencil',
+  () => savesOnRunPage('answer first'));
+
+async function fillsAgain(order) {
+  const open = { ...STORY_V1, parts: [storyPart('trigger', 'Every Monday')], removed: [openPart('who'), openPart('done')] };
+  const step = await openStoryStep(open, 'chat');
+  try {
+    step.press(step.fill());
+    await step.ctx.settle();
+    assert.deepEqual(step.posts, [{ revision: 1, action: 'fill' }]);
+    const next = { ...open, revision: 2, parts: [...open.parts, storyPart('who', 'Team leads.')], removed: [openPart('done')] };
+    await inOrder(order, step, next, { ok: true, revision: 2, filled: 1 });
+    step.focused(step.pencil('who'), 'the first filled pencil');
+    assert.equal(step.said(), storyHead(next));
+    assert.ok(step.fill(), 'one part is still open');
+  } finally { step.done(); }
+}
+test('Chat card: Fill in again, repainted before the POST answer, focuses the first filled pencil and says the new head',
+  () => fillsAgain('frame first'));
+test('Chat card: Fill in again, repainted after the POST answer, focuses the first filled pencil and says the new head',
+  () => fillsAgain('answer first'));
+
+
+// ── Slice 9 of the small runs (D5, D7, D8): app.js carries the Verifier round's facts to the Runs list ───────────────
+const S9_CHECKING = 'The Verifier is checking the result against the story criteria';
+const S9_KEY = 'chain:feat_s9';
+/** A flag-started feature, 2 runs done, round 1 found gaps and round `2` checks after 4 fix runs, as GET /api/run-groups
+ *  sends it. */
+const s9Group = (over = {}) => ({ id: 'feat_s9', kind: 'feature', title: 'Sign-up', smallRuns: true, projectKey: null, planning: null,
+  members: [groupMember(1, 'ps91'), groupMember(2, 'ps92')], cost: { usd: 3, byPipeline: { ps91: 1, ps92: 1, ps9v2: 1 } },
+  checks: [{ round: 1, pipelineId: 'ps9v1', at: '2026-01-01T00:00:00Z', state: 'gaps', gaps: 4, fixRuns: 0 },
+    { round: 2, pipelineId: 'ps9v2', at: '2026-01-01T01:00:00Z', state: 'verifying', gaps: null, fixRuns: 4 }], ...over });
+const S9_STEPPER = { version: 2, template: { id: 'wf_shape_verify', name: 'Verify' }, graph: { nodes: [
+  { id: 'n_plan', kind: 'agent', key: 'planner', label: 'Planner', progressStage: 'plan', ports: { inputs: [], outputs: [], await: true } },
+  { id: 'n_verify', kind: 'agent', key: 'featureVerifier', label: 'Verifier', progressStage: 'review', ports: { inputs: [], outputs: [], await: true } },
+], wires: [] } };
+const s9Steps = () => [
+  { key: 'x:n_plan:1', executionId: 'x:n_plan:1', nodeId: 'n_plan', ordinal: 1, kind: 'cycle', cycle: 1, status: 'done' },
+  { key: 'x:n_verify:1', executionId: 'x:n_verify:1', nodeId: 'n_verify', ordinal: 1, kind: 'cycle', cycle: 1, status: 'start' },
+];
+
+/** The Verifier run before its check began: only its Planner step runs. */
+const s9Planning = () => ({ steps: [{ ...s9Steps()[0], status: 'start' }], active: [{ nodeId: 'n_plan', executionId: 'x:n_plan:1' }] });
+const s9Checking = () => ({ steps: s9Steps(), active: [{ nodeId: 'n_verify', executionId: 'x:n_verify:1' }] });
+/** The same feature at its first round: every run done, round 1 checking. */
+const s9RoundOne = () => s9Group({ cost: { usd: 3, byPipeline: { ps91: 1, ps92: 1, ps9v2: 1 } },
+  checks: [{ round: 1, pipelineId: 'ps9v2', at: '2026-01-01T01:00:00Z', state: 'verifying', gaps: null, fixRuns: 0 }] });
+
+/** The Runs list over `group`, open, with the newest round's Verifier run live at `frame`. */
+async function openChecking(group = s9Group(), frame = s9Checking()) {
+  const server = featureServer();
+  server.groups = [group];
+  const ctx = await bootApp({ fetchHandler: server.fetchHandler });
+  const { applyFlags } = await import('../ui/public/flags.mjs');
+  ctx.wsBox.ws.dispatch('open', {});
+  ctx.dispatch({ type: 'hello', flags: { shaperSmallRuns: true }, runs: [{ runId: 'rs9', pipelineId: 'ps9v2', title: 'Verifier · Sign-up · round 2',
+    projectDir: '/tmp/p', status: 'running', kind: 'run', startedAt: '2026-01-01T01:00:00Z', pendingQuestion: null }] });
+  applyFlags({ shaperSmallRuns: true }, ctx.window.document);
+  ctx.go('runs');
+  await ctx.settle(4);
+  ctx.dispatch({ type: 'state', runId: 'rs9', id: 'ps9v2', status: 'running', stepper: S9_STEPPER, ...frame });
+  ctx.dispatch({ type: 'run-groups-changed' });
+  await ctx.settle(8);
+  const doc = ctx.window.document;
+  const item = () => doc.querySelector(`#runs-list .runs-item[data-row-key="${S9_KEY}"]`);
+  assert.ok(item(), 'the feature row');
+  const expand = item().querySelector(':scope > .runs-row-tail .runs-expand');
+  if (expand.getAttribute('aria-expanded') !== 'true') { click(ctx, expand); await ctx.settle(4); }
+  return { ctx, server, doc, item, done: () => applyFlags({ shaperSmallRuns: false }, ctx.window.document),
+    link: () => item().querySelector(':scope > a.runs-row'),
+    line: () => item().querySelector(':scope > a.runs-row > .runs-row-prog'),
+    check: () => [...item().querySelectorAll(':scope > .runs-members > .runs-item[data-level="check"]')].at(-1) };
+}
+
+test('s9 app wiring: the Verifier check items carry the round\'s fix runs and its live run: the row\'s line and the stage block', async () => {
+  const w = await openChecking();
+  try {
+    assert.ok(w.link().querySelector(':scope > .runs-row-sub').textContent.startsWith(`${S9_CHECKING} · round 2 · after 4 fix runs`),
+      w.link().querySelector(':scope > .runs-row-sub').textContent);
+    const block = w.check().querySelector(':scope > a.runs-row > .runs-stage');
+    assert.ok(block, 'the checking round\'s stage block');
+    assert.equal(block.querySelector('.run-prog-sec.is-current')?.dataset.stage, 'review', 'the stage its own run is in');
+    assert.ok(w.check().querySelector('.vmark.is-pulse'));
+  } finally { w.done(); }
+});
+
+test('s9 app wiring: a changed fix-run count alone repaints the feature row', async () => {
+  const w = await openChecking();
+  try {
+    const group = s9Group();
+    group.checks[1].fixRuns = 1;
+    w.server.groups = [group];
+    w.ctx.dispatch({ type: 'run-groups-changed' });
+    await w.ctx.settle(8);
+    const sub = w.link().querySelector(':scope > .runs-row-sub').textContent;
+    assert.ok(sub.startsWith(`${S9_CHECKING} · round 2 · after 1 fix run`) && !sub.includes('fix runs'), sub);
+  } finally { w.done(); }
+});
+
+test('s9 app wiring: a frame that moves the Verifier run on repaints the checking round\'s stage block', async () => {
+  const w = await openChecking(s9Group(), s9Planning());
+  try {
+    const current = () => w.check().querySelector(':scope > a.runs-row > .runs-stage .run-prog-sec.is-current')?.dataset.stage;
+    assert.equal(current(), 'plan', 'the checking round draws its stage block, at the stage its run is in');
+    // No row text changes with this frame: the list is not rebuilt, so the block must be repainted.
+    w.ctx.dispatch({ type: 'state', runId: 'rs9', id: 'ps9v2', status: 'running', ...s9Checking() });
+    await w.ctx.settle(6);
+    assert.equal(current(), 'review');
+  } finally { w.done(); }
+});
+
+test('s9 R-arch-2 app wiring: repainting a flag-started row with every run done and round 1 checking never fills its line', async () => {
+  const w = await openChecking(s9RoundOne());
+  try {
+    const below = (when) => {
+      const line = w.line();
+      assert.ok(line, `${when}: the row's line`);
+      const width = Number.parseFloat(line.querySelector('i').style.width);
+      assert.ok(width < 100, `${when}: ${width}%`);
+      assert.equal(line.getAttribute('role'), 'progressbar', when);
+      assert.ok(Number(line.getAttribute('aria-valuenow')) < Number(line.getAttribute('aria-valuemax')), when);
+      assert.equal(line.getAttribute('aria-valuetext'), 'All 2 runs done · the Verifier is checking', when);
+    };
+    below('first paint');
+    const line = w.line();
+    // A frame that changes no row text: the list is not rebuilt, the in-place repaint runs.
+    w.ctx.dispatch({ type: 'state', runId: 'rs9', id: 'ps9v2', status: 'running', steps: s9Steps(), active: [{ nodeId: 'n_verify', executionId: 'x:n_verify:1' }] });
+    await w.ctx.settle(6);
+    assert.equal(w.line(), line, 'the same line node');
+    below('repaint');
+  } finally { w.done(); }
+});
+
+// Slice 12 (D17): the Away answers caption of a marked run reads "Story criteria": every paintAwayAnswers call in app.js
+// passes `criteria` in place (flag AND marker on the same line), and the painter hands it to askShort.
+test('s12 (D17) app wiring: every paintAwayAnswers call passes criteria in place, and the painter passes it to askShort', () => {
+  const src = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
+  const lines = src.split('\n');
+  const calls = lines.filter((l) => /\bpaintAwayAnswers\(/.test(l) && !/function paintAwayAnswers\(/.test(l) && !/^\s*(\/\/|\*)/.test(l));
+  assert.equal(calls.length, 2, 'the History run page and the feature page Decisions');
+  for (const l of calls) {
+    assert.match(l, /paintAwayAnswers\([^;]*\bcriteria\b/, l.trim());
+    assert.match(l, /flagOn\('shaperSmallRuns'\)/, `the live flag, in place: ${l.trim()}`);
+    assert.match(l, /smallRuns/, `and the marker: ${l.trim()}`);
+  }
+  const def = lines.find((l) => /function paintAwayAnswers\(/.test(l));
+  assert.match(def, /\bcriteria\b/, 'the painter takes criteria');
+  const start = src.indexOf(def);
+  const body = src.slice(start, src.indexOf('\n}\n', start));
+  assert.match(body, /askShort\(d, \{[^}]*\bcriteria\b/, 'and hands it to askShort');
 });

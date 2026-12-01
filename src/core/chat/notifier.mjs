@@ -90,6 +90,7 @@ export function createNotifier({ channelHost, getPrefs, chatContext, logger = ()
       };
 
       orch.on('question', guard((payload) => {
+        if (payload?.storyEdit === true) return;   // a Story edit's repaint of the open ask, not a new question
         if (getPrefsSafe().notify.question === false) return;
         const p = payload || {};
         // Slice 18 (D6): only a gap stop asks where it is answered; a throw or a non-boolean keeps the card words.

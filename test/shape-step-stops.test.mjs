@@ -50,7 +50,7 @@ const ASK = other('Ask for changes', 'revise');
 /** Brief D7, one entry per row: how to make it, and the parts it reads. `plain` only where the wording differs. */
 const ROWS = [
   { name: 'Start', build: ['careStepStop', care(16)], want: { key: 'start', title: 'Your turn: pick the effort',
-    main: act('Start requirements', 'start'), then: 'the roles write about 16 requirements. Effort is fixed after Start.', other: null, offReason: null } },
+    main: act('Start requirements', 'start'), then: 'the roles write the requirements.', other: null, offReason: null } },
   { name: 'Requirements', build: ['requirementsStepStop', reqs()], want: { key: 'requirements', title: 'Your turn: agree 16 requirements',
     main: act('Agree 16 requirements', 'approve'), then: 'the prototype is offered. A requirement can still change later.', other: ASK, offReason: null } },
   { name: 'Requirements, no prototype next', build: ['requirementsStepStop', reqs({ prototypeNext: false })], want: { key: 'requirements',
@@ -110,8 +110,6 @@ test('R-po-4: a button only names an option of the stop: every main and other va
 });
 
 test('counts: one requirement, one screen and one objection read in the singular; two read in the plural', async () => {
-  const start = await parts('careStepStop', care(1), false);
-  assert.equal(start.then, 'the roles write about 1 requirement. Effort is fixed after Start.');
   const one = await parts('requirementsStepStop', reqs({ agreed: 1 }), false);
   assert.equal(one.title, 'Your turn: agree 1 requirement');
   assert.equal(one.main.label, 'Agree 1 requirement');
@@ -129,10 +127,17 @@ test('counts: one requirement, one screen and one objection read in the singular
   assert.equal((await parts('splitStepStop', split({ n: 2 }), false)).title, 'Your turn: approve 2 runs');
 });
 
-test('Start with no positive whole requirement count reads "the roles write the requirements"', async () => {
-  for (const n of [undefined, null, 0, -3, 2.5]) {
-    assert.equal((await parts('careStepStop', care(n), false)).then, 'the roles write the requirements. Effort is fixed after Start.', String(n));
+test('R-ux-3: Start\'s Then is "the roles write the requirements." for every count and none, in both wordings; the count stays on the stop', async () => {
+  for (const n of [16, 1, undefined, null, 0, -3, 2.5]) {
+    for (const plain of [false, true]) {
+      assert.equal((await parts('careStepStop', care(n), plain)).then, 'the roles write the requirements.', `${n}, plain ${plain}`);
+    }
   }
+  assert.equal((await stopOf('careStepStop', care(16))).requirements, 16);
+});
+
+test('START_FIXED is the words beside the Effort indicator: "fixed after Start"', async () => {
+  assert.equal((await steps()).START_FIXED, 'fixed after Start');
 });
 
 test('Prototype built with no screen listed names no count: "Confirm the prototype"', async () => {
@@ -295,4 +300,104 @@ test('STEP_DESCRIBERS holds the four steps, each matching its own step stop only
     assert.equal(entry.match({ reason: 'check', step: key, options: [] }), false, `${key}: only a step stop`);
     for (const [name] of STEP_DESCRIBERS) if (name !== key) assert.equal(entry.match({ reason: 'step', step: name, options: [] }), false, `${key} vs ${name}`);
   }
+});
+
+// ── The Story on the first step: with one, the Start stop's title names it ─────────────────────────────────────────
+const STORY = { revision: 1, register: 'technical', parts: [{ id: 'who', text: 'Team leads.', by: 'refiner' }], removed: [] };
+const storied = (pq, story) => ({ ...pq, care: { ...pq.care, story } });
+
+test('Story: with a story the Start stop reads "Your turn: check the story and start", its button and Then line unchanged', async () => {
+  for (const plain of [false, true]) {
+    const without = await parts('careStepStop', care(16), plain);
+    for (const story of [STORY, { revision: 2, parts: [], removed: [{ id: 'who', by: 'person' }] }]) {
+      const d = await parts('careStepStop', storied(care(16), story), plain);
+      assert.deepEqual(d, { ...without, title: 'Your turn: check the story and start' });
+    }
+    assert.equal(without.title, 'Your turn: pick the effort', 'without one: as before');
+  }
+});
+
+test('Story: a record that is no story leaves the Start stop\'s title as it is without one', async () => {
+  for (const story of [null, 'story', {}, { ...STORY, revision: 0 }, { revision: 1, parts: [], removed: [] }]) {
+    const d = await parts('careStepStop', storied(care(16), story), false);
+    assert.equal(d.title, 'Your turn: pick the effort', JSON.stringify(story));
+  }
+});
+
+// ── Slice 12 (D3, D5, H3, H9): the step stops in the criteria words, through describeStop(stop, { criteria: true }) ────
+/** The four parts (and the off reason) of the described stop, with describeStop's options passed as they are. */
+async function partsWith(builder, input, opts) {
+  const { describeStop } = await shared();
+  const d = describeStop(await stopOf(builder, input), opts);
+  assert.ok(d, `${builder}: described`);
+  return {
+    key: d.key, title: d.title,
+    main: d.main ? { label: d.main.label, value: d.main.value } : null,
+    then: d.then || null,
+    other: d.other ? { label: d.other.label, value: d.other.value, offReason: d.other.offReason || null } : null,
+    offReason: d.offReason || null,
+  };
+}
+
+/** The rows whose words change with criteria; `plain` only where the plain wording differs. */
+const CRITERIA_ROWS = [
+  { name: 'Start', build: ['careStepStop', care(16)], want: { key: 'start', title: 'Your turn: pick the effort',
+    main: act('Start shaping', 'start'), then: 'the roles write the criteria.', other: null, offReason: null } },
+  { name: 'Requirements', build: ['requirementsStepStop', reqs()], want: { key: 'requirements', title: 'Your turn: agree 16 criteria',
+    main: act('Agree 16 criteria', 'approve'), then: 'the prototype is offered. A criterion can still change later.', other: ASK, offReason: null } },
+  { name: 'Requirements, no prototype next', build: ['requirementsStepStop', reqs({ prototypeNext: false })], want: { key: 'requirements',
+    title: 'Your turn: agree 16 criteria', main: act('Agree 16 criteria', 'approve'),
+    then: 'the runs are proposed. A criterion can still change later.', other: ASK, offReason: null } },
+  { name: 'Requirements, a check fails', build: ['requirementsStepStop', reqs({ failing: 1, agreeOff: NO_EXAMPLE })], want: { key: 'requirements-fix',
+    title: 'Your turn: fix 1 criterion', main: act('Ask for changes to 1 criterion', 'revise'), then: 'the roles write another round.',
+    other: other('Agree 16 criteria', 'approve', NO_EXAMPLE), offReason: null } },
+  { name: 'A remark changes a criterion', build: ['prototypeStepStop', remark('R-ux-2')], want: { key: 'prototype-remark',
+    title: 'Your turn: change R-ux-2?', main: act('Change R-ux-2 and rebuild its screens', 'change'),
+    then: 'the criterion is rewritten and Design rebuilds its screens.', other: other('Keep R-ux-2 as it is', 'keep'), offReason: null },
+  plain: { title: 'Your turn: change the criterion?', main: act('Change it and rebuild its screens', 'change'), other: other('Keep it as it is', 'keep') } },
+  { name: 'A remark with no id', build: ['prototypeStepStop', remark(null)], want: { key: 'prototype-remark',
+    title: 'Your turn: change the criterion?', main: act('Change it and rebuild its screens', 'change'),
+    then: 'the criterion is rewritten and Design rebuilds its screens.', other: other('Keep it as it is', 'keep'), offReason: null } },
+];
+
+for (const row of CRITERIA_ROWS) {
+  for (const wording of ['technical', 'plain']) {
+    test(`slice 12 (${wording}): ${row.name} with criteria reads the criteria words; criteria false reads today's`, async () => {
+      const plain = wording === 'plain';
+      const want = plain && row.plain ? { ...row.want, ...row.plain } : row.want;
+      assert.deepEqual(await partsWith(...row.build, { plain, criteria: true }), want);
+      assert.deepEqual(await partsWith(...row.build, { plain, criteria: false }), await parts(...row.build, plain), 'criteria false: today\'s words');
+    });
+  }
+}
+
+test('slice 12: with criteria one criterion reads in the singular and two in the plural', async () => {
+  const on = { plain: false, criteria: true };
+  const one = await partsWith('requirementsStepStop', reqs({ agreed: 1 }), on);
+  assert.deepEqual([one.title, one.main.label], ['Your turn: agree 1 criterion', 'Agree 1 criterion']);
+  const fix = await partsWith('requirementsStepStop', reqs({ agreed: 1, failing: 2, agreeOff: '2 to fix: ask for changes' }), on);
+  assert.deepEqual([fix.title, fix.main.label, fix.other.label, fix.other.offReason],
+    ['Your turn: fix 2 criteria', 'Ask for changes to 2 criteria', 'Agree 1 criterion', '2 to fix: ask for changes']);
+  const notRevisable = await partsWith('requirementsStepStop', reqs({ revisable: false, agreed: 5, failing: 1, agreeOff: 'x' }), on);
+  assert.deepEqual([notRevisable.title, notRevisable.main], ['Your turn: fix 1 criterion', { label: 'Agree 5 criteria', value: 'approve' }]);
+});
+
+test('slice 12: with criteria Start reads "Start shaping" and "the roles write the criteria." for every count, with or without a story', async () => {
+  for (const n of [16, 1, undefined, 0]) {
+    for (const plain of [false, true]) {
+      const d = await partsWith('careStepStop', care(n), { plain, criteria: true });
+      assert.deepEqual([d.main, d.then], [{ label: 'Start shaping', value: 'start' }, 'the roles write the criteria.'], `${n}, plain ${plain}`);
+    }
+  }
+  const withStory = await partsWith('careStepStop', storied(care(16), STORY), { criteria: true });
+  assert.deepEqual([withStory.title, withStory.main.label], ['Your turn: check the story and start', 'Start shaping']);
+});
+
+test('slice 12: criteria leaves the Prototype offer, build and Split rows as they are', async () => {
+  for (const build of [['prototypeStepStop', offered('build')], ['prototypeStepStop', offered('skip')], ['prototypeStepStop', failed],
+    ['prototypeStepStop', built(3)], ['splitStepStop', split()], ['splitStepStop', split({ objections: 2 })], ['splitStepStop', split({ n: 1 })]]) {
+    assert.deepEqual(await partsWith(...build, { criteria: true }), await parts(...build, false), build[0]);
+  }
+  // Fails today: the Start row is the one that must change.
+  assert.equal((await partsWith('careStepStop', care(16), { criteria: true })).main.label, 'Start shaping');
 });

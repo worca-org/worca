@@ -1,6 +1,8 @@
 // ui/public/shape/changes-card.mjs — Shaper s5: the "Changes to …" proposal card (type 'changes'). Chrome: .ask-mcard.
 // Small runs C4: the requirement-change card (type 'req-change') shares the chrome.
 import { renderChangeRule } from './req-change.mjs';
+import { criteriaOn } from './effort-word.mjs';
+import { flagOn as liveFlagOn } from '../flags.mjs';
 const errorOf = (e) => String((e && e.body && e.body.error) || (e && e.message) || e || 'Something went wrong');
 const APPLIED = {
   round: (r) => `Round ${r.round} started · ${r.pr ? `push it to update PR #${r.pr}` : "it reports into the run's card"}`,
@@ -23,7 +25,7 @@ export function renderChangesCard(doc, { state, card }, { onStart, onNotNow }) {
   body.appendChild(h('blockquote', 'ask-changescard-quote', card.text));
   // Shaper requirements s3 (3.C): a shipped feature with agreed requirements updates them before it plans.
   const first = card.requirementsFirst && Number.isInteger(card.requirementsFirst.count) ? card.requirementsFirst.count : 0;
-  if (first) body.appendChild(h('div', 'ask-changescard-first', `Requirements first: the ${first} agreed ${first === 1 ? 'requirement is' : 'requirements are'} updated before the plan.`));
+  if (first) body.appendChild(h('div', 'ask-changescard-first', firstLine(first, false)));
   if (l.kind === 'round') body.appendChild(h('div', 'ask-changescard-where', [`Branch ${l.target.sourceBranch}`, l.target.pr && l.target.pr.number ? `PR #${l.target.pr.number}` : ''].filter(Boolean).join(' · ')));
   const err = h('div', 'ask-card-err'); err.setAttribute('aria-live', 'polite');
   const actions = h('div', 'ask-mcard-actions');
@@ -39,12 +41,55 @@ export function renderChangesCard(doc, { state, card }, { onStart, onNotNow }) {
   return root;
 }
 
+/** The "first" line: today's words, or (slice 12, D18) the story-criteria words for a marked feature with the flag on. */
+function firstLine(n, criteria) {
+  return criteria
+    ? `Criteria first: the ${n} agreed ${n === 1 ? 'criterion is' : 'criteria are'} updated before the plan.`
+    : `Requirements first: the ${n} agreed ${n === 1 ? 'requirement is' : 'requirements are'} updated before the plan.`;
+}
+
+const getJson = async (fetch, url) => {
+  const r = await fetch(url);
+  if (!r || !r.ok) throw new Error(`${url} answered ${r ? r.status : 'nothing'}`);
+  return r.json();
+};
+
+/** Slice 12 (D18): whether the card's feature is marked (its view has `ship.smallRuns`) with the live flag. Flag off: false
+ *  with no fetch. The feature is the landing's own (a follow-up), else the slice of the round's run. Any failure: false. */
+export async function changesCriteriaOn(card, { fetch, flagOn } = {}) {
+  if (typeof flagOn !== 'function' || !flagOn('shaperSmallRuns') || typeof fetch !== 'function') return false;
+  try {
+    const t = (card && card.landing && card.landing.target) || {};
+    let featureId = typeof t.featureId === 'string' && t.featureId ? t.featureId : null;
+    if (!featureId && typeof t.roundOf === 'string' && t.roundOf) {
+      featureId = (await getJson(fetch, `/api/shape/pipelines/${encodeURIComponent(t.roundOf)}/slice`))?.featureId || null;
+    }
+    if (!featureId) return false;
+    const view = await getJson(fetch, `/api/shape/features/${encodeURIComponent(featureId)}`);
+    return !!(view && view.ship && view.ship.smallRuns);
+  } catch { return false; }
+}
+
 export function buildChangesChatCard(block, ctx) {
   const card = { ...(block.card || {}), result: block.card && block.card.result };
-  const el = renderChangesCard(ctx.doc, { state: block.state === 'applied' || block.state === 'declined' ? block.state : 'proposed', card }, {
+  const state = block.state === 'applied' || block.state === 'declined' ? block.state : 'proposed';
+  const el = renderChangesCard(ctx.doc, { state, card }, {
     onStart: () => ctx.postCard(block, { verb: 'start' }),
     onNotNow: () => ctx.postCard(block, { verb: 'not-now' }),
   });
+  // Slice 12 (D18): flag off, today's line is drawn at once. Flag on, the line is inserted at its place once the marker
+  // resolves, in the criteria words for a marked feature and today's otherwise, so its words never swap on screen.
+  const line = el.querySelector('.ask-changescard-first');
+  const flagOn = (k) => liveFlagOn(k, ctx.doc);
+  if (line && flagOn('shaperSmallRuns')) {
+    const parent = line.parentNode;
+    const next = line.nextSibling;
+    line.remove();
+    changesCriteriaOn(card, { fetch: ctx.fetch, flagOn }).then((on) => {
+      line.textContent = firstLine(card.requirementsFirst.count, on);
+      parent.insertBefore(line, next && next.parentNode === parent ? next : null);
+    });
+  }
   return { el };
 }
 
@@ -63,7 +108,8 @@ export function renderReqChangeCard(doc, { state, card }, { onStart, onNotNow })
   if (state === 'applied') { body.appendChild(h('div', 'ask-changescard-done', `Changed: ${card.requirement}`)); return root; }
   if (card.reason) body.appendChild(h('blockquote', 'ask-changescard-quote', card.reason));
   body.appendChild(h('div', 'ask-changescard-where', `Now it reads: “${card.to}”`));
-  body.appendChild(renderChangeRule(doc, card.landsAs || 'none'));
+  // A req-change card is proposed only on a marked feature (src/core/shape/changes.mjs requirementFit): the card is the marker.
+  body.appendChild(renderChangeRule(doc, card.landsAs || 'none', { criteria: criteriaOn(doc, true) }));
   const err = h('div', 'ask-card-err'); err.setAttribute('aria-live', 'polite');
   const actions = h('div', 'ask-mcard-actions');
   actions.appendChild(h('span', 'ask-card-actions-spacer'));

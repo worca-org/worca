@@ -26,14 +26,15 @@ const STOP = {
     payload: { decision: 'answer' } }],
 };
 
-function mount({ submit = async () => true, stop = STOP, describe = null, setup = null } = {}) {
+function mount({ submit = async () => true, stop = STOP, describe = null, setup = null, why = undefined } = {}) {
   const dom = new JSDOM('<!doctype html><body></body>');
   if (setup) setup(dom.window);
   doms.push(dom);
   const doc = dom.window.document;
   const host = doc.body.appendChild(doc.createElement('div'));
   const posts = [];
-  host.appendChild(buildGapQuestion(doc, stop, { submit: (p) => { posts.push(p); return submit(p); }, ...(describe ? { describe } : {}) }));
+  host.appendChild(buildGapQuestion(doc, stop, { submit: (p) => { posts.push(p); return submit(p); }, ...(describe ? { describe } : {}),
+    ...(why === undefined ? {} : { why }) }));
   const panel = host.querySelector('.qpanel[data-kind="gaps"]');
   assert.ok(panel, 'the panel is .qpanel[data-kind=gaps]');
   const blocks = () => [...panel.querySelectorAll('.qblock')];
@@ -420,4 +421,47 @@ test('undescribed (flag off, or no description): today\'s "Send answers", really
     assert.equal(g.send().getAttribute('aria-disabled'), null);
     assert.equal(g.panel.querySelectorAll('.stopa-actions, .stopa-main, .stopa-then').length, 0);
   }
+});
+
+// ── Slice 11 (H1, D12): the open gaps stop says first why the Verifier runs ──────────────────────────────────────────
+const WHY_RUNS = 'All runs are done, so the result is checked against the requirements.';
+const times = (g, text) => g.host.textContent.split(text).length - 1;
+
+test('H1: with `why`, the sentence is the first line of the stop, before its body, once', () => {
+  for (const [name, g] of [['plain wording', mountDescribed({ why: true, plain: true })], ['technical', mountDescribed({ why: true })],
+    ['with an Away row', mount({ stop: MIXED, describe: described(MIXED), why: true })]]) {
+    const lines = [...g.panel.querySelectorAll('.qwhy')];
+    assert.equal(lines[0].textContent, WHY_RUNS, `${name}: the first line`);
+    assert.equal(lines[0].tagName, 'DIV', name);
+    assert.equal(g.panel.firstElementChild, lines[0], `${name}: the panel's first child`);
+    assert.equal(times(g, WHY_RUNS), 1, `${name}: once`);
+    assert.equal(times(g, STOP.text), 1, `${name}: the body still shows once`);
+  }
+});
+
+test('H1: the sentence stays once, and first, after a pick repaints the question', () => {
+  const g = mountDescribed({ why: true });
+  g.pick(0, 'ship');
+  g.pick(0, 'fix');
+  assert.equal(times(g, WHY_RUNS), 1);
+  assert.equal(g.panel.firstElementChild.textContent, WHY_RUNS);
+});
+
+test('H1: without `why` (the run page) there is no sentence', () => {
+  assert.equal(times(mountDescribed({ why: true }), WHY_RUNS), 1, 'the fixture: `why` draws it');
+  for (const g of [mountDescribed(), mountDescribed({ why: false }), mount()]) assert.equal(times(g, WHY_RUNS), 0);
+});
+
+// ── Slice 12 (H9): a marked feature's Verifier question with the flag on hints "The criterion as it should read" ────────
+test('H9: flag on and described, the change field\'s placeholder and name read "the criterion as it should read"; flag off, today\'s', () => {
+  const on = mount({ describe: described(STOP), setup: (win) => { win.document.documentElement.dataset.flags = 'shaperSmallRuns'; } });
+  on.pick(0, 'change');
+  const text = on.textOf(0);
+  assert.ok(text, 'the textarea shows');
+  assert.equal(text.placeholder, 'The criterion as it should read');
+  assert.equal(text.getAttribute('aria-label'), 'R-po-2: the criterion as it should read');
+  const off = mount();
+  off.pick(0, 'change');
+  assert.equal(off.textOf(0).placeholder, 'The requirement as it should read', 'flag off: today');
+  assert.equal(off.textOf(0).getAttribute('aria-label'), 'R-po-2: the requirement as it should read');
 });

@@ -14,6 +14,7 @@ import { JSDOM } from 'jsdom';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { appendAuditById } from '../src/core/artifacts.mjs';
 import { featureView, featureShipInput, recordShip, sliceNeedsPr } from '../src/core/shape/features.mjs';
 import { prAutoView, readRunPrAuto, featurePrSetting } from '../src/core/pr-auto.mjs';
 import { createPrAutoFinisher, prAutoFinisher } from '../src/core/pr-auto-finish.mjs';
@@ -912,7 +913,7 @@ shipT('s9 acceptance: with Away mode on, the note stays unacknowledged and Ship 
 }, SMALL_ON);
 
 // The requirement's own example (R-po-4).
-shipT("R-po-4 example: all verdicts pass with one note about a slow test; with Away mode on the Ship card lists it beside Accept, Fix now and Later, Ship stays disabled, and it unlocks only after the owner clicks Accept", async () => {
+shipT("R-po-4 example: all verdicts pass with one note about a slow test; with Away mode on the Ship card lists it beside Accept as it is, Fix before shipping and Follow up later, Ship stays disabled, and it unlocks only after the owner clicks Accept", async () => {
   await withAway(async () => {
     const seen = []; forge(seen);
     const w = fiveRuns(notes(SLOW));
@@ -928,7 +929,7 @@ shipT("R-po-4 example: all verdicts pass with one note about a slow test; with A
     const rows = () => [...card.querySelectorAll('.ask-shipcard-notes .plan-check-row')];
     const buttonsOf = () => [...card.querySelectorAll('.ask-shipcard-notes button')];
     assert.deepEqual(rows().map((r) => r.querySelector('.plan-check-label').textContent), [SLOW], 'the note is listed');
-    assert.deepEqual(buttonsOf().map((b) => b.textContent), ['Accept', 'Fix now', 'Later']);
+    assert.deepEqual(buttonsOf().map((b) => b.textContent), ['Accept as it is', 'Fix before shipping', 'Follow up later']);
     assert.equal(createButton(card).getAttribute('aria-disabled'), 'true', 'Ship stays off');
     assert.equal(createButton(card).getAttribute('aria-description'), 'Blocked: 1 note to answer');
     assert.equal('acks' in checkOf(w.f.id), false);
@@ -940,8 +941,10 @@ shipT("R-po-4 example: all verdicts pass with one note about a slow test; with A
       await until(() => createButton(card).getAttribute('aria-disabled') !== 'true');
     } finally { globalThis.fetch = real; }
     assert.equal(createButton(card).getAttribute('aria-disabled'), null, "the owner's click unlocks Ship");
-    assert.deepEqual(buttonsOf().map((b) => b.textContent), ['Change']);
-    assert.match(rows()[0].title, / · Accepted by you · \d\d:\d\d$/);
+    // J4: no fix run is added yet, so the group stays, with the pick pressed (D7).
+    assert.deepEqual(buttonsOf().map((b) => [b.textContent, b.getAttribute('aria-pressed')]),
+      [['Accept as it is', 'true'], ['Fix before shipping', 'false'], ['Follow up later', 'false']]);
+    assert.match(rows()[0].title, / · accepted · \d\d:\d\d$/);
     assert.deepEqual(Object.keys(checkOf(w.f.id).acks), ['note-1']);
     await until(() => featurePrSetting(w.f.id).outcome?.status === 'opened');
     assert.equal(ghCalls(seen, 'create').length, 1);
@@ -1191,3 +1194,73 @@ shipT('R-qa-13 acceptance: an accepted note of check 1 shows no row on the shipp
   assert.ok(labels.includes('Translate the emails'), 'the earlier follow-up is shown');
   assert.ok(!labels.includes(SLOW), 'the earlier accepted note is not');
 }, SMALL_ON);
+
+// ── The story the Decisions tab keeps (ship.smallRuns.story) ────────────────────────────────────────────────────────
+const START_CARE = { position: 'balanced', chosenBy: 'default', worcaPick: 'balanced', reason: 'Worca picks Balanced',
+  facts: { touches: [], requirements: 8, subsystems: [], screens: false, size: 'medium' }, at: '2026-03-01T10:00:00.000Z' };
+const SAVED_STORY = { revision: 3, size: 'medium', register: 'technical',
+  parts: [{ id: 'who', text: '<img src=x onerror=alert(1)>', by: 'person' }, { id: 'what', text: 'A weekly digest.', by: 'refiner' },
+    { id: 'trigger', text: 'Every Monday.', by: 'refiner' }],
+  removed: [{ id: 'done', by: 'person' }] };
+/** A marked feature whose planning run saved `stats`. */
+function storyWorld(stats) {
+  const w = smallWorld();
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true, ...stats }), w.pids[0]);
+  return w;
+}
+
+shipT('R-po-6: flag on: ship.smallRuns.story carries the line and the detail of the planning run\'s story', async () => {
+  const { storyReceiptLine, storyRecordDetail } = await import('../src/shared/shape/story.mjs');
+  const w = storyWorld({ care: START_CARE, story: SAVED_STORY });
+  const sr = (await getFeature(w.f.id)).ship.smallRuns;
+  assert.equal(sr.story?.line, 'Story: 3 parts, 1 changed by you, 1 open');
+  assert.equal(sr.story.detail.length, 4, 'each part and the open point');
+  assert.match(sr.story.detail[0], /: <img src=x onerror=alert\(1\)> · by you$/);
+  assert.deepEqual(sr.story, { line: storyReceiptLine(SAVED_STORY), detail: storyRecordDetail(SAVED_STORY) });
+  // No story, or Start not answered yet: no key.
+  assert.equal('story' in (await getFeature(storyWorld({ care: START_CARE }).f.id)).ship.smallRuns, false, 'no story');
+  assert.equal('story' in (await getFeature(storyWorld({ story: SAVED_STORY }).f.id)).ship.smallRuns, false, 'before Start');
+}, SMALL_ON);
+
+/** A story world whose planning run also logged the Start step's Effort line: the feature view's care log row. */
+function careLogWorld(stats) {
+  const w = storyWorld(stats);
+  appendAuditById(w.pids[0], "Effort **balanced** · Worca's pick **balanced**.");
+  return w;
+}
+/** The care rows of the feature view's log: the entry the Overview and Log tabs draw. */
+const careTexts = async (w) => (await getFeature(w.f.id)).log.filter((r) => r.key === 'care').map((r) => r.text);
+
+shipT('R-po-6: flag on: the feature view\'s care log row carries the story\'s counts', async () => {
+  assert.deepEqual(await careTexts(careLogWorld({ care: START_CARE, story: SAVED_STORY })),
+    ["Effort: Balanced · Worca's pick · Story: 3 parts, 1 changed by you, 1 open"]);
+  // A story saved before Start was answered was not handed over: no counts.
+  assert.deepEqual(await careTexts(careLogWorld({ story: SAVED_STORY })), ["Effort: Balanced · Worca's pick"], 'before Start');
+  assert.deepEqual(await careTexts(careLogWorld({ care: START_CARE })), ["Effort: Balanced · Worca's pick"], 'no story');
+}, SMALL_ON);
+
+shipT('R-po-6: flag off: the feature view\'s care log row has no story counts', async () => {
+  assert.deepEqual(await careTexts(careLogWorld({ care: START_CARE, story: SAVED_STORY })), ["Care: Balanced · Worca's pick"]);
+}, { WORCA_FLAGS: undefined });
+
+shipT('flag off: ship.smallRuns has no story key', async () => {
+  const w = storyWorld({ care: START_CARE, story: SAVED_STORY });
+  const sr = (await getFeature(w.f.id)).ship.smallRuns;
+  assert.ok(sr.care, 'fixture: a marked feature');
+  assert.equal('story' in sr, false);
+}, { WORCA_FLAGS: undefined });
+
+// ── Shaper slice 12 (Step 6): the confirm and PUT refusals of a marked feature say "criterion" with the flag on ──────
+shipT('slice 12: confirm and PUT refusals of a marked feature say "criterion" with the flag on and "requirement" with it off', async () => {
+  for (const on of [true, false]) {
+    const w = smallWorld();
+    const word = on ? 'criterion' : 'requirement';
+    const out = await withEnvVars(on ? SMALL_ON : { WORCA_FLAGS: undefined }, async () => {
+      const loose = await confirm(w.f.id, { id: 'R-x-9' });
+      const notMet = await putMarks(w.f.id, [{ id: 'R-comp-4', mark: 'not-met', target: 'Run 5' }]);
+      return { loose: [loose.status, await loose.json()], notMet: [notMet.status, await notMet.json()] };
+    });
+    assert.deepEqual(out.loose, [400, { code: 'ACCEPTANCE_INVALID', error: `R-x-9 is not an agreed ${word}` }], `flag ${on}`);
+    assert.deepEqual(out.notMet, [400, { code: 'ACCEPTANCE_INVALID', error: `R-comp-4: a ${word} a person confirms is marked met` }], `flag ${on}`);
+  }
+});

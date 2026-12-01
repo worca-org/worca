@@ -5,6 +5,7 @@
 // or requirement id, so both wordings read the same. This module never builds a payload. Pure and browser-safe.
 
 import { fixRunPending } from './note-answers.mjs';
+import { criteriaCount } from './stored-words.mjs';
 
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 const count = (v) => (Number.isInteger(v) && v > 0 ? v : 0);
@@ -44,32 +45,36 @@ export function shipSectionCount(kind, left, total) {
 }
 
 /** The Ship step as a stop-shaped input: `marks` requirements to mark, `notes` to answer, `fixToAdd` fix runs to add,
- *  `prs` the PRs it creates. */
-export function shipStop({ marks = 0, notes = 0, fixToAdd = 0, prs = 1 } = {}) {
-  return { reason: 'ship', marks: count(marks), notes: count(notes), fixToAdd: count(fixToAdd), prs: count(prs) || 1, options: [{ value: 'create' }] };
+ *  `followUps` the notes on Follow up later (J5), `prs` the PRs it creates. */
+export function shipStop({ marks = 0, notes = 0, fixToAdd = 0, followUps = 0, prs = 1 } = {}) {
+  return { reason: 'ship', marks: count(marks), notes: count(notes), fixToAdd: count(fixToAdd), followUps: count(followUps), prs: count(prs) || 1, options: [{ value: 'create' }] };
 }
 
-function describeShip(stop) {
+function describeShip(stop, { criteria = false } = {}) {
   const { marks, notes, prs } = stop;
   const fixToAdd = count(stop.fixToAdd);
+  const followUps = count(stop.followUps);
   const create = { label: prs > 1 ? `Create ${prs} PRs` : 'Create PR', value: 'create' };
   // Slice 16 (D9): while a fix run is to add, the main adds it, even while it is off for the marks or the notes.
   const fix = fixToAdd ? { label: `Add ${plural(fixToAdd, 'fix run')}, then check again`, value: 'fix-runs' } : null;
   const row = (title, offReason, summary, then = null) => ({ key: 'ship', title, body: null, main: fix || create, then, other: null, offReason, summary });
   if (marks) {
-    return row(`Your turn: mark ${plural(marks, 'requirement')}`, `Blocked: ${marks} to mark${notes ? `, ${plural(notes, 'note')} to answer` : ''}`,
-      { label: `Mark ${plural(marks, 'requirement')}`, value: 'mark' });
+    return row(`Your turn: mark ${criteriaCount(marks, criteria)}`, `Blocked: ${marks} to mark${notes ? `, ${plural(notes, 'note')} to answer` : ''}`,
+      { label: `Mark ${criteriaCount(marks, criteria)}`, value: 'mark' });
   }
   if (notes) {
     return row(`Your turn: answer ${plural(notes, 'note')}`, `Blocked: ${plural(notes, 'note')} to answer`,
       { label: `Answer ${plural(notes, 'note')}`, value: 'answer' });
   }
   if (fix) {
+    // J5 (D12): the Then line names what the picks will do.
+    const later = followUps ? `; ${plural(followUps, 'note')} ${followUps === 1 ? 'goes' : 'go'} into the pull request` : '';
     return row(`Your turn: add ${plural(fixToAdd, 'fix run')}`, null, fix,
-      fixToAdd === 1 ? 'the fix run starts; the Verifier checks again.' : 'the fix runs start; the Verifier checks again.');
+      `${plural(fixToAdd, 'fix run')} ${fixToAdd === 1 ? 'starts' : 'start'} and the Verifier checks again${later}.`);
   }
+  const listed = followUps ? ` ${plural(followUps, 'follow-up')} ${followUps === 1 ? 'is' : 'are'} listed in it.` : '';
   return row(prs > 1 ? `Your turn: create ${prs} PRs` : 'Your turn: create the PR', null, create,
-    prs > 1 ? `the branches are pushed and ${prs} stacked PRs open. No agents run.` : 'the branch is pushed and one PR opens. No agents run.');
+    `${prs > 1 ? `the branches are pushed and ${prs} stacked PRs open. No agents run.` : 'the branch is pushed and one PR opens. No agents run.'}${listed}`);
 }
 
 /** The registry entry stop-description.mjs spreads into STOP_DESCRIBERS, after the steps. */
