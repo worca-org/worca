@@ -1518,3 +1518,15 @@ test('s12 (H5): ui-levels.md\'s Start step row ends with "Start shaping"; the Re
   assert.match(req, /, Agree criteria \|/);
   assert.doesNotMatch(req, /Agree requirements/);
 });
+
+// ── Shaper slice 18 (D11): an older feature's Verifier and Clarify answers are Decisions rows ───────────────────────
+test('slice 18: the guide says an older feature\'s Verifier answers and Clarify answers are rows too, and where they are read from', () => {
+  const small = slices['shape-it-first.md'];
+  const from = small.indexOf('Lines written before the record');
+  assert.ok(from >= 0, 'the sentence about older lines');
+  // In the Decisions paragraph: from that sentence to the readers paragraph.
+  const part = small.slice(from, small.indexOf('Readers of the Shaper', from));
+  const says = (...res) => part.split(/(?<=\.)\s+/).some((s) => res.every((re) => re.test(s)));
+  assert.ok(says(/\bolder\b/i, /Verifier answers/, /Clarify answers/, /\brows?\b/i, /saved line/i),
+    'one sentence: both are rows, read from their saved line and from the feature\'s Clarify answers');
+});

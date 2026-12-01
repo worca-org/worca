@@ -705,3 +705,79 @@ test('slice 13: no Decisions row built from the writers\' log rows reads audit t
   }
   assert.ok(texts.includes('Keep the export? Keep it') && texts.includes('Scope: Only the main branch'), JSON.stringify(texts));
 });
+
+// ── Slice 18 (R-arch-3): an older feature's Verifier and Clarify answers are rows ───────────────────────────────────
+const OLD_AWAY_GAP = 'Verifier: Gap R-po-1 → fix · decided by Away mode';
+const OLD_SUMMARY = 'Verifier: 1 fix run · 1 changed requirement · decided by you';
+const CLARIFY_LINES = ['Where is it stored? → Redis', 'Which format? → JSON'];
+/** featureView's `log` clarify entry, whose lines the row shows under Show. */
+const CLARIFY_LOG = [{ key: 'clarify', run: null, text: 'Clarify · 2 answers', detail: CLARIFY_LINES }];
+const NO_TIME = /\d\d:\d\d/;
+
+test('slice 18 R-qa-7: an older Away mode gap line is a row in Worca\'s group, "by Away mode", with no round and no time', async () => {
+  const f = view({ history: [old('gap', OLD_AWAY_GAP, { run: null })] });
+  const m = await model(f);
+  assert.deepEqual(keysOf(m, 'worca'), ['gap']);
+  assert.deepEqual(keysOf(m, 'you'), ['care']);
+  const l = lineOf(m, 'gap');
+  assert.equal(l.text, 'A gap the Verifier found gets a fix run · R-po-1');
+  assert.match(l.tip, /by Away mode/);
+  assert.doesNotMatch(l.tip, NO_TIME);
+  assert.deepEqual([l.srText, l.run, l.runLabel], [' · by Away mode', null, 'the whole feature']);
+  const plain = lineOf(await model(f, ctx({ plain: true })), 'gap');
+  assert.equal(plain.text, 'A gap the Verifier found gets a fix run');
+  for (const s of [plain.text, plain.tip]) assert.doesNotMatch(s, R_ID, s);
+});
+
+test('slice 18 R-qa-8: an older Verifier summary is in "Decided by you", in the criteria words, its title the sentence alone', async () => {
+  const m = await model(view({ history: [old('sum', OLD_SUMMARY, { run: null })] }), ctx({ criteria: true }));
+  assert.deepEqual(keysOf(m, 'you'), ['care', 'sum']);
+  assert.equal(groupOf(m, 'worca'), undefined);
+  const l = lineOf(m, 'sum');
+  assert.equal(l.text, "The Verifier's gaps were answered: 1 fix run, 1 changed criterion");
+  assert.deepEqual([l.tip, l.srText, l.runLabel], [l.text, null, 'the whole feature']);
+});
+
+test('slice 18 R-qa-9: the older clarify entry reads "2 questions were answered", with its two lines under Show, first of the untimed rows', async () => {
+  const history = [
+    old('clarify', 'Clarify · 2 answers', { run: null }),
+    old('gate', 'Gate **another** by ann.'),
+    PLAN('timed', 1, { at: T('08:00') }),
+  ];
+  const m = await model(view({ story: STORY, log: CLARIFY_LOG, history }));
+  assert.deepEqual(keysOf(m, 'you'), ['care', 'story', 'clarify', 'gate', 'timed']);
+  const l = lineOf(m, 'clarify');
+  assert.equal(l.text, '2 questions were answered');
+  assert.deepEqual([l.run, l.runLabel, l.href, l.srText], [null, 'the whole feature', null, null]);
+  assert.deepEqual(l.detail, CLARIFY_LINES);
+  assert.equal(l.tip, l.text, 'no who and no time');
+});
+
+test('slice 18 R-qa-9: an older clarify entry answered by Away mode is in Worca\'s group', async () => {
+  const m = await model(view({ log: CLARIFY_LOG, history: [old('clarify', 'Clarify · 1 answer · by Away mode', { run: null })] }));
+  assert.deepEqual(keysOf(m, 'worca'), ['clarify']);
+  const l = lineOf(m, 'clarify');
+  assert.equal(l.text, '1 question was answered');
+  assert.match(l.tip, /by Away mode/);
+  assert.doesNotMatch(l.tip, NO_TIME);
+  assert.equal(l.srText, ' · by Away mode');
+});
+
+test('slice 18 R-arch-3 example: a feature from last week: only its Away mode line is in Worca\'s group, and no line has a time', async () => {
+  // Built by the writer of featureView's `history`, from the saved rows of an older feature.
+  const { buildFeatureHistory } = await import('../src/shared/shape/feature-log.mjs');
+  const saved = (id, text) => ({ id, ts: T('09:00'), text, actor: null, meta: null });
+  const history = buildFeatureHistory({
+    runs: [{ index: 1, rows: [saved(1, 'Clarify: questions answered.'), saved(2, 'Plan approval **approve** by ann.'),
+      saved(3, 'Gate **another** by ann.')] }, { index: null, rows: [saved(4, OLD_AWAY_GAP), saved(5, OLD_SUMMARY)] }],
+    clarify: { questions: [{ id: 'q1', question: 'Where is it stored?' }, { id: 'q2', question: 'Which format?' }],
+      answers: [{ id: 'q1', choice: 'Redis' }, { id: 'q2', choice: 'JSON' }] },
+  });
+  const m = await model(view({ log: CLARIFY_LOG, history }), ctx({ criteria: true }));
+  assert.deepEqual(keysOf(m, 'worca'), ['e-4']);
+  assert.deepEqual(keysOf(m, 'you'), ['care', 'clarify', 'e-3', 'e-5']);
+  assert.deepEqual(m.fold.lines.map((l) => l.key), ['e-2'], 'the plan approved without changes stays in the fold');
+  assert.deepEqual(['clarify', 'e-5'].map((k) => lineOf(m, k).text),
+    ['2 questions were answered', "The Verifier's gaps were answered: 1 fix run, 1 changed criterion"]);
+  for (const l of allOf(m)) assert.doesNotMatch(l.tip, NO_TIME, l.key);
+});

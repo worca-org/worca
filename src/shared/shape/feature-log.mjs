@@ -1,7 +1,7 @@
 // src/shared/shape/feature-log.mjs — Shaper s2: the feature card's step log (D7) and the receipt words it shares with
 // ui/public/shape/step-receipt.mjs (D8). Pure and browser-safe (B2: the Care words come from feature-record.mjs): the server builds the log from durable rows (the run
 // harness's audit lines, the clarify row, the feature row); the browser names a receipt with the same words.
-import { verifyLogEntries } from './verifier.mjs';
+import { verifyLogEntries, ANSWERED_BY_WORDS } from './verifier.mjs';
 import { careRecordLine, careLabel } from './feature-record.mjs';
 import { SKIP_ACCEPTED } from './prototype.mjs';
 import { STOP_DONE_RE, settledLine } from './run-stops.mjs';
@@ -100,6 +100,36 @@ export function parseDecisionLine(text) {
   return null;
 }
 const byAway = (text, d) => (d.away ? `${text} · by Away mode` : text);
+const choiceOf = (a) => (a && typeof a.choice === 'string' ? a.choice.trim() : '');
+
+/** Slice 18 (D5): the number of chosen Clarify answers (the log's "Clarify · N answers"); null without a question or an
+ *  answer. The one count buildDecisionLog and buildFeatureHistory use. */
+export function clarifyAnswerCount(clarify) {
+  const qs = clarify && Array.isArray(clarify.questions) ? clarify.questions : [];
+  const as = clarify && Array.isArray(clarify.answers) ? clarify.answers : [];
+  return qs.length && as.length ? as.filter((a) => choiceOf(a)).length : null;
+}
+/** Slice 18 (D4): an older clarify entry's text (clarifyText, optionally " · by Away mode") read back; null otherwise. */
+const CLARIFY_ENTRY_RE = /^Clarify · (?:no answers|(\d+) answers?)( · by Away mode)?$/;
+export function parseClarifyEntryText(text) {
+  const m = typeof text === 'string' ? CLARIFY_ENTRY_RE.exec(text) : null;
+  return m ? { answers: m[1] ? Number(m[1]) : 0, away: !!m[2] } : null;
+}
+/** Slice 18 (D1): a saved Verifier answer line ("Verifier: Gap R-po-1 → fix · decided by Away mode", "Verifier: 1 fix
+ *  run · 1 changed requirement · decided by you") → { gap, away }; null for anything else (the stop, the receipts). */
+const VERIFIER_ENDINGS = [[` · ${ANSWERED_BY_WORDS.you}`, false], [` · ${ANSWERED_BY_WORDS.away}`, true]];
+const VERIFIER_GAP_RE = /^Gap (\S+) → fix$/;
+export function parseVerifierAnswerLine(text) {
+  if (typeof text !== 'string' || !text.startsWith('Verifier: ')) return null;
+  for (const [end, away] of VERIFIER_ENDINGS) {
+    if (!text.endsWith(end)) continue;
+    const middle = text.slice('Verifier: '.length, -end.length);
+    if (!middle.trim()) return null;
+    const g = VERIFIER_GAP_RE.exec(middle);
+    return { gap: g ? g[1] : null, away };
+  }
+  return null;
+}
 
 /**
  * The answered steps, oldest first: { key, run: number|null, text, detail: string[] }.
@@ -113,13 +143,11 @@ const byAway = (text, d) => (d.away ? `${text} · by Away mode` : text);
 export function buildDecisionLog({ clarify = null, origin = [], sliced = false, runs = [], slices = [], replan = null, rounds = [], oneCard = false, changes = [], verify = null, effort = false, noteAnswers = false, story = null, criteria = oneCard && effort } = {}) {
   const out = [];
   const front = [];
-  const qs = clarify && Array.isArray(clarify.questions) ? clarify.questions : [];
-  const as = clarify && Array.isArray(clarify.answers) ? clarify.answers : [];
-  if (qs.length && as.length) {
-    const byId = new Map(as.map((a) => [String(a && a.id), a]));
-    const choice = (a) => (a && typeof a.choice === 'string' ? a.choice.trim() : '');
-    out.push({ key: 'clarify', run: null, text: clarifyText(as.filter((a) => choice(a)).length),
-      detail: qs.map((q) => `${(q && q.question) || ''} → ${choice(byId.get(String(q && q.id))) || '—'}`) });
+  const k = clarifyAnswerCount(clarify);
+  if (k !== null) {
+    const byId = new Map(clarify.answers.map((a) => [String(a && a.id), a]));
+    out.push({ key: 'clarify', run: null, text: clarifyText(k),
+      detail: clarify.questions.map((q) => `${(q && q.question) || ''} → ${choiceOf(byId.get(String(q && q.id))) || '—'}`) });
   }
   const sliceOf = (i) => slices.find((s) => s.index === i) || null;
   const goalOf = (i) => { const s = sliceOf(i); return s ? [s.goal ? `Goal: ${s.goal}` : '', ...(s.acceptance || []).map((a) => `✓ ${a}`)].filter(Boolean) : []; };
@@ -217,7 +245,10 @@ export const logOnlyRow = (meta) => ['asked', 'not-now'].includes(parseLogMeta(m
 const OLD_REPLAN_RE = /^Run \d+: re-plan · decided by you$/;
 const SETTLED_CONCERN = settledLine('concern');
 /** An older row (no record) enters history only when today's log reads its line. */
-const readToday = (text) => !!(parseDecisionLine(text) || STOP_DONE_RE.test(String(text || '')) || parsePrototypeLine(text) || parseBaseLine(text));
+const readToday = (text) => !!(parseDecisionLine(text) || STOP_DONE_RE.test(String(text || '')) || parsePrototypeLine(text) || parseBaseLine(text)
+  || parseVerifierAnswerLine(text));
+/** The clarifier's stored Away mark (core NIGHT_ACTOR; this module stays browser-safe). */
+const AWAY_ANSWERER = 'night-mode';
 
 /**
  * The feature's history: one entry per recorded row, change and note answer, in source order (the runs, then the
@@ -225,11 +256,20 @@ const readToday = (text) => !!(parseDecisionLine(text) || STOP_DONE_RE.test(Stri
  *   new entry: { key: 'e-ID', run, at, kind, by, source, text, qid?, facts?, rounds? }
  *   older entry (no readable record): { key: 'e-ID', run, text, rounds? }, only for a line today's log reads.
  * `rounds` (on a plan approval only): the rounds of changes since the last plan approval of the same run.
+ * `clarify` (slice 18): the origin's clarify row; it leads as the older entry { key: 'clarify', run: null, text }.
  * @param {{runs?: Array<{index: number|null, rows: Array<{id: number, ts: string, text: string, actor: string|null, meta: string|null}>}>,
- *   changes?: object[], notes?: Array<{key: string, text: string, at: string|null}>}} input
+ *   changes?: object[], notes?: Array<{key: string, text: string, at: string|null}>,
+ *   clarify?: {questions: object[], answers: object[], answeredBy?: string|null, night?: object|null}|null}} input
  */
-export function buildFeatureHistory({ runs = [], changes = [], notes = [] } = {}) {
+export function buildFeatureHistory({ runs = [], changes = [], notes = [], clarify = null } = {}) {
   const out = [];
+  // Slice 18 (D3): the origin's Clarify answers, as one older entry, when no row records them.
+  const k = clarifyAnswerCount(clarify);
+  const recorded = (Array.isArray(runs) ? runs : []).some((r) => (Array.isArray(r?.rows) ? r.rows : []).some((x) => parseLogMeta(x?.meta)?.source === 'clarify'));
+  if (k !== null && !recorded) {
+    const away = clarify.answeredBy === AWAY_ANSWERER || (clarify.night != null && typeof clarify.night === 'object');
+    out.push({ key: 'clarify', run: null, text: away ? `${clarifyText(k)} · by Away mode` : clarifyText(k) });
+  }
   for (const { index = null, rows = [] } of Array.isArray(runs) ? runs : []) {
     let revises = 0;
     for (const r of Array.isArray(rows) ? rows : []) {

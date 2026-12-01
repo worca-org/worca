@@ -182,6 +182,19 @@ test('R-qa-11: the Log\'s keys and the Decisions tab\'s keys are disjoint', asyn
   assert.deepEqual(keysOf(log).filter((k) => decisionKeys.includes(k)), []);
 });
 
+// Slice 18 (R-qa-12, D9): the older answers history now admits are decisions, so the Log draws none of them.
+test('slice 18: the older Verifier lines and the older clarify entry draw no Log row; the Decisions tab draws all three', async () => {
+  const history = [
+    old('clarify', 'Clarify · 2 answers', { run: null }),
+    old('o-gap', 'Verifier: Gap R-po-1 → fix · decided by Away mode', { run: null }),
+    old('o-sum', 'Verifier: 1 fix run · 1 changed requirement · decided by you', { run: null }),
+  ];
+  const f = view({ history, ship: { ready: false, mode: null, smallRuns: { owned: [], confirmed: [], care: { line: "Effort: Balanced · Worca's pick" } } } });
+  assert.deepEqual(keysOf(await model(f)), []);
+  const drawn = decisionTabModel(f, ctx()).groups.flatMap((g) => g.lines).map((l) => l.key);
+  for (const key of ['clarify', 'o-gap', 'o-sum']) assert.ok(drawn.includes(key), `${key}: a Decisions row`);
+});
+
 // ── Run lines (L4, L5) ───────────────────────────────────────────────────────────────────────────────────────────────
 test('E2: one "Run N started" per stored run, and "Run N finished" when a finish is stored or the slice is done', async () => {
   const slices = [

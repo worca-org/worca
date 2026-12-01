@@ -121,3 +121,49 @@ test('slice 16: the decisions surface has the case "long picks": 7 picks as fitP
 test('slice 16: it shoots decisions-long-picks-{theme}-{width}.png for both themes and widths', () => {
   assert.match(ownSection(), /decisions-long-picks-\$\{[\w.]+\}-\$\{[\w.]+\}\.png/, 'the shot, per theme and width');
 });
+
+// ── Slice 18 (D10): an older feature's Verifier and Clarify answers ──────────────────────────────────────────────────
+/** The "decisions-older" world alone: from the block that seeds it to the next block's comment or the surface's end. */
+function olderWorld() {
+  const own = ownSection();
+  const seeded = own.indexOf("seed('decisions-older')");
+  assert.ok(seeded >= 0, 'the decisions surface seeds the world "decisions-older"');
+  // A world is a block at the surface's own indent; the next one opens with a comment at that indent.
+  const from = Math.max(0, own.lastIndexOf('\n  {', seeded));
+  const next = own.indexOf('\n  // ', seeded);
+  return own.slice(from, next < 0 ? undefined : next);
+}
+
+test('slice 18: "decisions-older" seeds the older Verifier lines with no record, and a clarify row on the origin run', () => {
+  assert.match(src(), /'decisions-older':\s*\{\s*spec:/, 'the world is in SPECS');
+  const s = olderWorld();
+  for (const line of ['Verifier: Gap R-po-1 → fix · decided by Away mode', 'Verifier: 1 fix run · 1 changed requirement · decided by you']) {
+    assert.ok(s.includes(line), line);
+  }
+  // Either the insert names no meta column, or it binds meta as null.
+  assert.match(s, /INSERT INTO pipeline_events \((?![^)]*meta)|INSERT INTO pipeline_events[\s\S]*\bnull\b/, 'meta NULL');
+  assert.match(s, /INSERT INTO clarify|writeClarify\(/, 'the origin run\'s clarify row');
+});
+
+test('slice 18: it checks each group\'s rows, shows no time, and reads the saved rows back', () => {
+  const s = olderWorld();
+  assert.ok(s.includes('2 questions were answered'), 'the Clarify row, in "Decided by you"');
+  assert.ok(s.includes('A gap the Verifier found gets a fix run'), 'the gap row, in Worca\'s group');
+  assert.ok(s.includes('1 changed criterion'), 'the Verifier summary');
+  assert.match(s, /Decided for you by Worca|HEADS\[0\]/, 'the Worca group, by its head');
+  assert.match(s, /Decided by you|HEADS\[1\]/, 'the person\'s group, by its head');
+  assert.match(s, /\\+d(?:\\+d|\{[\d,]+\}|\+)?:\\+d/, 'a check that no row shows a time');
+  assert.match(s, /scroll|\.sw <= /, 'no sideways scroll');
+  assert.match(s, /cut\.length === 0/, 'no cut sentence');
+  assert.match(s, /SELECT [^'"`]*FROM (?:pipeline_events|clarify)/, 'the DB read-back');
+});
+
+test('slice 18: it shoots decisions-older-{theme}-{width}.png for both themes and widths, each beside its still', () => {
+  const s = olderWorld();
+  assert.match(s, /for \(const theme of THEMES\)/);
+  assert.match(s, /\[WIDE, DECISIONS_NARROW\]/);
+  assert.match(s, /decisions-older-\$\{[\w.]+\}-\$\{[\w.]+\}\.png/, 'the shot, per theme and width');
+  assert.match(s, /besideStill\(/);
+  assert.match(s, /wave6-decisions-tab-plain-\$\{[^\n]*narrow-\$\{[\w.]+\}/, 'the still, the narrow one at the narrow width');
+  assert.match(s, /decisions-older-vs-still-\$\{[\w.]+\}-\$\{[\w.]+\}\.png/, 'the pair\'s file');
+});

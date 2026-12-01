@@ -460,7 +460,9 @@ test('D7: an older entry without meta reads as today: no kind, by or at; a line 
   const entries = historyOf({ runs: [{ index: 2, rows: [row(1, 'Plan approval **approve** by ann.', null, 'ann'), row(2, 'Paused.'),
     row(3, 'Run 2: another cycle · decided by you'), row(4, "Prototype built by Design's agents · 2 screens · $2.80."),
     row(5, 'Base `dev` moved: merged into `worca/c-2` (3 commits).'), row(6, 'Verifier: 1 ships with a gap · decided by you')] }] });
-  assert.deepEqual(entries.map((e) => e.key), ['e-1', 'e-3', 'e-4', 'e-5']);
+  // Slice 18 (D2): row 6, an older Verifier answer, is an entry too.
+  assert.deepEqual(entries.map((e) => e.key), ['e-1', 'e-3', 'e-4', 'e-5', 'e-6']);
+  assert.deepEqual({ ...entries[4] }, { key: 'e-6', run: 2, text: 'Verifier: 1 ships with a gap · decided by you' });
   assert.deepEqual({ ...entries[0] }, { key: 'e-1', run: 2, text: 'Plan approval **approve** by ann.', rounds: 0 });
   for (const e of entries) for (const k of ['kind', 'by', 'at']) assert.equal(k in e, false, `${e.key}: no ${k}`);
 });
@@ -589,4 +591,115 @@ test('R-qa-9: with criteria the other skip lines are drawn as stored, and the pa
   const others = ['Prototype skipped · Lean builds it only when asked', 'Prototype skipped · Design is turned off', 'Prototype skipped by you'];
   assert.deepEqual(buildDecisionLog({ origin: others.map((l) => `${l}.`), oneCard: true, effort: true }).map((l) => l.text), others);
   for (const l of [OLD_SKIP, NEW_SKIP]) assert.deepEqual(LOG.parsePrototypeLine(`${l}.`), { kind: 'prototype', text: l }, l);
+});
+
+// ── Slice 18 (R-arch-3): an older feature's Verifier and Clarify answers enter history ──────────────────────────────
+const AWAY_GAP = 'Verifier: Gap R-po-1 → fix · decided by Away mode';
+const SUMMARY_OLD = 'Verifier: 1 fix run · 1 changed requirement · decided by you';
+const SUMMARY_NEW = 'Verifier: 1 fix run · 1 changed criterion · decided by you';
+/** An origin clarify row as featureHistory hands it over: `k` questions, each with a chosen answer. */
+const clarifyRow = (k, over = {}) => ({ questions: CLARIFY.questions.slice(0, k),
+  answers: CLARIFY.questions.slice(0, k).map((q) => ({ id: q.id, choice: 'Redis' })), ...over });
+const clarifyEntries = (entries) => entries.filter((e) => e.key === 'clarify');
+
+test('slice 18: parseVerifierAnswerLine reads a saved Verifier answer: its gap id, if it names one, and Away mode', () => {
+  assert.equal(typeof LOG.parseVerifierAnswerLine, 'function', 'parseVerifierAnswerLine is exported');
+  for (const [line, want] of [
+    [AWAY_GAP, { gap: 'R-po-1', away: true }],
+    ['Verifier: Gap R-po-1 → fix · decided by you', { gap: 'R-po-1', away: false }],
+    [SUMMARY_OLD, { gap: null, away: false }],
+    [SUMMARY_NEW, { gap: null, away: false }],
+    ['Verifier: 1 ships with a gap · decided by you', { gap: null, away: false }],
+  ]) assert.deepEqual(LOG.parseVerifierAnswerLine(line), want, line);
+});
+
+test('slice 18 R-qa-11: parseVerifierAnswerLine returns null for the stop, the receipts and any other line, and never throws', () => {
+  assert.equal(typeof LOG.parseVerifierAnswerLine, 'function', 'parseVerifierAnswerLine is exported');
+  for (const line of ['Verifier: stopped to ask', 'Verifier: 3 of 4 hold · 1 gap · run 5 added for it', 'Verified: 4 of 4 requirements hold',
+    'Verifier:  · decided by you', `${AWAY_GAP}.`, `${AWAY_GAP} and more`, 'Verifier: 1 fix run · decided by ann', 'Run 3: keep · decided by you',
+    'Clarify: questions answered by ann.', `Note: ${AWAY_GAP}`, '', null, undefined, 7, {}]) {
+    assert.equal(LOG.parseVerifierAnswerLine(line), null, String(line));
+  }
+});
+
+test('slice 18 R-arch-9: clarifyAnswerCount counts the chosen answers, and is null without a question or an answer', () => {
+  assert.equal(typeof LOG.clarifyAnswerCount, 'function', 'clarifyAnswerCount is exported');
+  const { questions, answers } = clarifyRow(2);
+  for (const empty of [null, undefined, {}, { questions }, { answers }, { questions: [], answers }, { questions, answers: [] }]) {
+    assert.equal(LOG.clarifyAnswerCount(empty), null, JSON.stringify(empty));
+  }
+  assert.equal(LOG.clarifyAnswerCount({ questions, answers }), 2);
+  assert.equal(LOG.clarifyAnswerCount({ questions, answers: [answers[0], { id: 'q2', choice: ' ' }] }), 1, 'a blank choice');
+  assert.equal(LOG.clarifyAnswerCount({ questions, answers: [{ id: 'q1' }, { id: 'q2', choice: 4 }] }), 0, 'answered with no choice');
+  assert.equal(LOG.clarifyAnswerCount(CLARIFY), 2, 'the number buildDecisionLog shows');
+  assert.equal(buildDecisionLog({ clarify: CLARIFY })[0].text, clarifyText(LOG.clarifyAnswerCount(CLARIFY)));
+});
+
+test('slice 18: parseClarifyEntryText reads clarifyText back, with and without the Away words; nothing else', () => {
+  assert.equal(typeof LOG.parseClarifyEntryText, 'function', 'parseClarifyEntryText is exported');
+  for (const k of [0, 1, 2, 12]) {
+    assert.deepEqual(LOG.parseClarifyEntryText(clarifyText(k)), { answers: k, away: false }, clarifyText(k));
+    assert.deepEqual(LOG.parseClarifyEntryText(`${clarifyText(k)} · by Away mode`), { answers: k, away: true }, `${clarifyText(k)}, Away`);
+  }
+  for (const line of ['Clarify: questions answered.', 'Clarify: questions answered by ann.', 'Clarify · 2 answers.',
+    'Clarify · 2 answers · by ann', 'Clarify · some answers', 'Plan approved · by Away mode', '', null, undefined, 7]) {
+    assert.equal(LOG.parseClarifyEntryText(line), null, String(line));
+  }
+});
+
+test('slice 18: older Verifier answers enter history with the older shape: no kind, by or at', () => {
+  const entries = historyOf({ runs: [{ index: null, rows: [row(1, AWAY_GAP, null, 'night-mode'), row(2, 'Verifier: stopped to ask'),
+    row(3, SUMMARY_OLD, null, 'ann')] }] });
+  assert.deepEqual(entries.map((e) => ({ ...e })),
+    [{ key: 'e-1', run: null, text: AWAY_GAP }, { key: 'e-3', run: null, text: SUMMARY_OLD }]);
+});
+
+test('slice 18: a Verifier line with unreadable meta enters once, as an older entry', () => {
+  const entries = historyOf({ runs: [{ index: null, rows: [row(1, AWAY_GAP, '{')] }] });
+  assert.deepEqual(entries.map((e) => ({ ...e })), [{ key: 'e-1', run: null, text: AWAY_GAP }]);
+});
+
+test('slice 18 R-arch-6: the origin\'s clarify row leads history as one older entry, before the older rows', () => {
+  const clarify = clarifyRow(2);
+  const saved = structuredClone(clarify);
+  const entries = historyOf({ runs: [{ index: 1, rows: [row(1, 'Plan approval **approve** by ann.')] }, { index: null, rows: [row(2, AWAY_GAP)] }], clarify });
+  assert.deepEqual({ ...entries[0] }, { key: 'clarify', run: null, text: 'Clarify · 2 answers' });
+  assert.deepEqual(entries.map((e) => e.key), ['clarify', 'e-1', 'e-2']);
+  assert.deepEqual(clarify, saved, 'reading changes nothing');
+  assert.deepEqual(historyOf({ clarify: clarifyRow(1) }).map((e) => e.text), ['Clarify · 1 answer'], 'no audit row at all');
+  const blank = clarifyRow(2, { answers: [{ id: 'q1', choice: ' ' }] });
+  assert.deepEqual(historyOf({ clarify: blank }).map((e) => e.text), ['Clarify · no answers']);
+});
+
+test('slice 18: the older clarify entry says Away mode for answeredBy night-mode, and for a night object', () => {
+  const textOf = (over) => historyOf({ clarify: clarifyRow(2, over) })[0]?.text;
+  assert.equal(textOf({ answeredBy: 'night-mode' }), 'Clarify · 2 answers · by Away mode');
+  assert.equal(textOf({ answeredBy: null, night: { choice: 'Redis' } }), 'Clarify · 2 answers · by Away mode');
+  assert.equal(textOf({ night: { choice: 'Redis' } }), 'Clarify · 2 answers · by Away mode', 'no answeredBy key');
+  for (const over of [{ answeredBy: 'ann' }, { answeredBy: 'local', night: null }, { answeredBy: null, night: null }, {}]) {
+    assert.equal(textOf(over), 'Clarify · 2 answers', JSON.stringify(over));
+  }
+});
+
+test('slice 18 R-arch-8: a recorded clarify row on any run suppresses the older clarify entry', () => {
+  const record = recorded(1, 'Clarify: questions answered by ann.', { source: 'clarify', facts: { answers: 2 } });
+  for (const index of [1, 2]) {
+    const entries = historyOf({ runs: [{ index, rows: [record] }], clarify: clarifyRow(2) });
+    assert.deepEqual(entries.map((e) => e.key), ['e-1'], `the record on run ${index}: exactly one clarify entry`);
+  }
+  // Another source's record, or a clarify record nobody can read, does not suppress it.
+  for (const other of [recorded(1, 'Gate **another**.', { source: 'gate' }), row(1, 'Clarify: questions answered.', '{')]) {
+    assert.equal(clarifyEntries(historyOf({ runs: [{ index: 1, rows: [other] }], clarify: clarifyRow(2) })).length, 1, other.text);
+  }
+});
+
+test('slice 18 R-arch-8: no clarify entry without a question and an answer, or without the row', () => {
+  const rows = [row(1, 'Gate **another**.')];
+  for (const clarify of [clarifyRow(2), { questions: [], answers: clarifyRow(2).answers }, { questions: clarifyRow(2).questions, answers: [] }]) {
+    const has = clarify.questions.length && clarify.answers.length ? 1 : 0;
+    assert.equal(clarifyEntries(historyOf({ runs: [{ index: 1, rows }], clarify })).length, has, JSON.stringify(clarify));
+  }
+  for (const input of [{ runs: [{ index: 1, rows }] }, { runs: [{ index: 1, rows }], clarify: null }]) {
+    assert.deepEqual(historyOf(input).map((e) => e.key), ['e-1']);
+  }
 });

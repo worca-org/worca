@@ -330,3 +330,78 @@ test('slice 5: a DB error gives three empty lists and never throws', async () =>
       [{ index: 1, pipelineId: 'p1', rounds: [] }]), EMPTY_FACTS);
   } finally { delete db.prepare; }
 });
+
+// ── Slice 18 (R-arch-3, D8): an older feature's Verifier and Clarify answers are in history ─────────────────────────
+const QUESTIONS = [{ id: 'q1', question: 'Where is it stored?' }, { id: 'q2', question: 'Which format?' }];
+const ANSWERS = [{ id: 'q1', choice: 'Redis' }, { id: 'q2', choice: 'JSON' }];
+const AWAY_GAP = 'Verifier: Gap R-po-1 → fix · decided by Away mode';
+const SUMMARY = 'Verifier: 1 fix run · 1 changed requirement · decided by you';
+/** The clarify row of a run, as the clarifier saves it; `extra` joins the answers object (answeredBy, night). */
+const clarify = (pid, extra = {}, { questions = QUESTIONS, answers = ANSWERS } = {}) => getDb()
+  .prepare('INSERT INTO clarify (pipeline_id, questions, answers) VALUES (?, ?, ?)')
+  .run(pid, JSON.stringify({ questions }), JSON.stringify({ answers, ...extra }));
+const clarifyRowOf = (pid) => ({ ...getDb().prepare('SELECT questions, answers FROM clarify WHERE pipeline_id = ?').get(pid) });
+/** An older feature: audit rows with no record, the Verifier's two answers on its round's own pipeline. */
+function olderFeature(extra = {}) {
+  const f = seeded();
+  event(f[1], 1, 'Clarify: questions answered.');
+  event(f[1], 2, 'Plan approval **approve** by ann.', null, 'ann');
+  const gap = event(f.null, 3, AWAY_GAP, null, 'night-mode');
+  const summary = event(f.null, 4, SUMMARY, null, 'local');
+  clarify(f[1], extra);
+  return { ...f, gap, summary };
+}
+const historyOf = (id) => withSmallRuns(true, () => featureView(id)).history;
+
+test('slice 18: an older feature\'s history leads with its Clarify answers and holds both Verifier answers', () => {
+  const f = olderFeature();
+  const history = historyOf(f.id);
+  assert.deepEqual({ ...history[0] }, { key: 'clarify', run: null, text: 'Clarify · 2 answers' });
+  assert.deepEqual([f.gap, f.summary].map((n) => ({ ...history.find((e) => e.key === `e-${n}`) })),
+    [{ key: `e-${f.gap}`, run: null, text: AWAY_GAP }, { key: `e-${f.summary}`, run: null, text: SUMMARY }]);
+  assert.equal(history.length, 4, 'the clarify entry, the plan approval and the two answers; the audit "Clarify:" line is none');
+  for (const e of history) for (const k of ['kind', 'by', 'at']) assert.equal(k in e, false, `${e.key}: no ${k}`);
+});
+
+test('slice 18: the stored Away marks of the clarify row reach history (answeredBy night-mode, or a night object)', () => {
+  for (const extra of [{ answeredBy: 'night-mode' }, { night: { choice: 'Redis', strategy: 'rule' } }]) {
+    const history = historyOf(olderFeature(extra).id);
+    assert.equal(history.find((e) => e.key === 'clarify')?.text, 'Clarify · 2 answers · by Away mode', JSON.stringify(extra));
+  }
+});
+
+test('slice 18 R-qa-10: a recorded clarify entry on the origin run is the only clarify entry', () => {
+  const f = seeded();
+  const id = event(f[1], 1, 'Clarify: questions answered by ann.',
+    metaOf({ kind: 'decision', by: 'you', source: 'clarify', run: 1, facts: { answers: 2 } }), 'ann');
+  clarify(f[1], { answeredBy: 'ann' });
+  assert.deepEqual(historyOf(f.id).map((e) => e.key), [`e-${id}`]);
+});
+
+test('slice 18: a Clarify with no answers, or answered on a later run only, adds no entry', () => {
+  const unanswered = seeded();
+  clarify(unanswered[1], {}, { answers: [] });
+  assert.deepEqual(historyOf(unanswered.id), []);
+  const later = seeded();
+  clarify(later[2]);
+  assert.deepEqual(historyOf(later.id), [], 'only the origin run\'s row, as the old tab read it');
+});
+
+test('slice 18 R-qa-13: featureView leaves the saved audit rows and the clarify row byte-equal, and its log as before', () => {
+  const f = olderFeature({ answeredBy: 'ann' });
+  const saved = () => JSON.stringify([eventsOf(f[1]), eventsOf(f.null), clarifyRowOf(f[1])]);
+  const before = saved();
+  const view = withSmallRuns(true, () => featureView(f.id));
+  assert.ok(view.history.some((e) => e.key === 'clarify'), 'history read the clarify row');
+  assert.equal(saved(), before);
+  assert.deepEqual(view.log.find((l) => l.key === 'clarify'), { key: 'clarify', run: null, text: 'Clarify · 2 answers',
+    detail: ['Where is it stored? → Redis', 'Which format? → JSON'] });
+});
+
+test('slice 18: a feature started without the flag reads no Clarify answers into a history', () => {
+  const f = seeded({ marked: false });
+  clarify(f[1]);
+  assert.equal('history' in withSmallRuns(true, () => featureView(f.id)), false, 'unmarked, flag on');
+  const marked = olderFeature();
+  assert.equal('history' in withSmallRuns(false, () => featureView(marked.id)), false, 'flag off');
+});

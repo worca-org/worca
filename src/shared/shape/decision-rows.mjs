@@ -4,7 +4,7 @@
 // you by Worca", then "Decided by you") of one plain sentence per decision, and the fold of plans approved without
 // changes. Events never draw a row. Pure and browser-safe: no DOM, no clock, no fetch; the page passes the run titles,
 // the run pages, the HH:MM of a stored time and what waits.
-import { parseDecisionLine, parsePrototypeLine, parseBaseLine, notNowText } from './feature-log.mjs';
+import { parseDecisionLine, parsePrototypeLine, parseBaseLine, notNowText, parseVerifierAnswerLine, parseClarifyEntryText } from './feature-log.mjs';
 import { stopAnswerSentence, stripRequirementIds, plainRunTitle, GENERIC_STOP_WORDS } from './stop-description.mjs';
 import { STOP_DONE_RE } from './run-stops.mjs';
 import { CARE_LABELS } from './feature-record.mjs';
@@ -121,6 +121,11 @@ function readEntry(e) {
     if (s[1] === 're-plan') return null;
     return { ...e, source: 'stop', old: true, short: s[1], facts: {}, by: null, at: null };
   }
+  // Slice 18 (D6): an older Verifier answer, and the origin's Clarify answers.
+  const v = parseVerifierAnswerLine(text);
+  if (v) return { ...e, source: 'verifier', facts: v.gap ? { gap: v.gap } : {}, by: v.away ? 'away' : null, at: null, old: true, away: v.away };
+  const c = parseClarifyEntryText(text);
+  if (c) return { ...e, source: 'clarify', facts: { answers: c.answers }, by: c.away ? 'away' : null, at: null, old: true, away: c.away };
   if (!p || p.decision === 'revise') return null;
   const by = p.away ? 'away' : null;
   return { ...e, source: p.kind, facts: {}, by, at: null, decision: p.decision, kept: p.kept || 0, away: !!p.away, old: true };

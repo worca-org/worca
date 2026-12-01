@@ -87,6 +87,9 @@
 // shot is put beside its `wave6-decisions-tab-plain-*` still (`decisions-vs-still-{theme}-{width}.png`).
 // Shaper slice 11 adds its case "saved before the rename": two lines saved in the old words, the tab shot light and dark
 // at 1280px and 360px (`decisions-old-{theme}-{width}.png`), the Verifier row read in the new words, the lines read back.
+// Shaper slice 18 adds its case "decisions-older": the two Verifier answer lines and the origin's Clarify answers saved
+// with no record; the Away gap row is in Worca's group, the rest in "Decided by you", no row shows a time
+// (`decisions-older-{theme}-{width}.png`, each beside its `wave6-decisions-tab-plain-*` still).
 // Shaper slice 5 adds the `log` surface (SURFACE=log): the decisions world's record plus 24 base merges, a later round
 // of changes and a finished Verifier check. Its Log tab is shot in plain wording, light and dark at 1280px and 360px
 // (`log-{theme}-{width}.png`), and in technical wording at Expert with the Run logs fold opened (`log-folds-{theme}-1280.png`).
@@ -336,6 +339,8 @@ const SPECS = {
   'decisions-old': { spec: { done: [1, 2, 3], states: {} } },
   // Shaper slice 16 (R-po-3): 7 long plain picks, stored as the writer shortens them, seeded by the decisions surface.
   'decisions-long-picks': { spec: { done: [1, 2, 3], states: {} } },
+  // Shaper slice 18 (R-arch-3): an older feature: its Verifier answers and Clarify answers saved with no record.
+  'decisions-older': { spec: { done: [1, 2, 3], states: {} } },
   still: { spec: { done: SIXTEEN_RUN_STATES.base.done, states: { ...SIXTEEN_RUN_STATES.base.states, 3: { pipe: 'paused' }, 5: { pipe: 'error' }, 6: { pipe: 'stopped' } } } },
 };
 /** Seeds one world (cancelling the previous world's tickets and live runs) and its Chat thread; returns the routes. */
@@ -1739,6 +1744,46 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'dec
         await besideStill(`decisions-long-picks-${theme}-${width}.png`, `wave6-decisions-tab-plain-${width === DECISIONS_NARROW ? `narrow-${theme}` : theme}.png`, `decisions-long-picks-vs-still-${theme}-${width}.png`, theme);
       }
     } }
+  // Shaper slice 18 (R-arch-3): an older feature. Its two Verifier answer lines are saved with no record (meta NULL) and
+  // its origin run holds the Clarify answers; the tab draws the Away gap row in Worca's group, the Verifier summary and
+  // "2 questions were answered" in "Decided by you", and no time. The saved rows read back byte-equal.
+  { const older = seed('decisions-older');
+    const OLDER_LINES = ['Verifier: Gap R-po-1 → fix · decided by Away mode', 'Verifier: 1 fix run · 1 changed requirement · decided by you'];
+    const threePid = older.pipelineOf(3);
+    const ins = getDb().prepare('INSERT INTO pipeline_events (pipeline_id, ts, text, actor) VALUES (?, ?, ?, ?)');
+    const ids = [ins.run(threePid, new Date(Date.UTC(2026, 10, 28, 9, 0)).toISOString(), OLDER_LINES[0], 'night-mode').lastInsertRowid,
+      ins.run(threePid, new Date(Date.UTC(2026, 10, 28, 9, 1)).toISOString(), OLDER_LINES[1], 'proof').lastInsertRowid];
+    const CLARIFY_ROW = [JSON.stringify({ questions: [{ id: 'q1', question: 'Who can merge on red?' }, { id: 'q2', question: 'Where does the gate run?' }] }),
+      JSON.stringify({ answers: [{ id: 'q1', choice: 'Release managers only' }, { id: 'q2', choice: 'On main only' }] })];
+    getDb().prepare('INSERT INTO clarify (pipeline_id, questions, answers) VALUES (?, ?, ?)').run(older.origin, ...CLARIFY_ROW);
+    const GROUP_ROWS = `(() => { const t = [...document.querySelectorAll('.gpage-decisions')].find((x) => x.offsetParent); if (!t) return null;
+      return Object.fromEntries([...t.querySelectorAll('ul.plan-checks[aria-label]')].map((u) => [u.getAttribute('aria-label'),
+        [...u.querySelectorAll(':scope > li .plan-check-label')].map((l) => l.textContent)])); })()`;
+    for (const theme of THEMES) {
+      for (const width of [WIDE, DECISIONS_NARROW]) {
+        await metrics(width);
+        const where = `decisions-older, ${theme}, ${width}px`;
+        await go(`${older.page}/decisions`, theme);
+        if (!await waitFor(`(() => { const t = [...document.querySelectorAll('.gpage-decisions')].find((x) => x.offsetParent); return !!t && !!t.querySelector('h3.shape-decisions-head'); })()`, `${where}: the Decisions tab`)) continue;
+        const m = await ev(DECISIONS_MEASURE);
+        const groups = await ev(GROUP_ROWS) || {};
+        const worca = groups[HEADS[0]] || [];
+        const you = groups[HEADS[1]] || [];
+        check(JSON.stringify(worca) === JSON.stringify(['A gap the Verifier found gets a fix run']), `${where}: Decided for you by Worca holds only the Away gap row (${JSON.stringify(worca)})`);
+        check(you.includes('2 questions were answered'), `${where}: Decided by you holds "2 questions were answered" (${JSON.stringify(you)})`);
+        check(you.includes("The Verifier's gaps were answered: 1 fix run, 1 changed criterion"), `${where}: Decided by you holds the Verifier summary in "1 changed criterion"`);
+        check(!!m && !/\d{1,2}:\d{2}/.test(m.text), `${where}: no row shows a time (${m && m.text.slice(0, 400)})`);
+        check(!!m && m.tab.sw <= m.tab.cw && m.page.sw <= m.page.cw, `${where}: no sideways scroll`);
+        check(!!m && m.cut.length === 0, `${where}: no sentence is cut (${m && JSON.stringify(m.cut)})`);
+        await shotOf('.gpage-decisions', `decisions-older-${theme}-${width}.png`);
+        await besideStill(`decisions-older-${theme}-${width}.png`, `wave6-decisions-tab-plain-${width === DECISIONS_NARROW ? `narrow-${theme}` : theme}.png`, `decisions-older-vs-still-${theme}-${width}.png`, theme);
+      }
+    }
+    const saved = getDb().prepare('SELECT text, meta FROM pipeline_events WHERE id IN (?, ?) ORDER BY id').all(...ids);
+    check(JSON.stringify(saved) === JSON.stringify(OLDER_LINES.map((text) => ({ text, meta: null }))), `decisions-older: the saved lines read back byte-equal, still with no record (${JSON.stringify(saved)})`);
+    const row = getDb().prepare('SELECT questions, answers FROM clarify WHERE pipeline_id = ?').get(older.origin);
+    check(!!row && row.questions === CLARIFY_ROW[0] && row.answers === CLARIFY_ROW[1], 'decisions-older: the clarify row reads back byte-equal');
+  }
   // Shaper slice 11 (H7): saved before the rename. A marked feature holds the two lines the app saved in the old words:
   // an approval line with no record and the Verifier's answer line with its record. The tab reads the approval as today
   // and the Verifier row in the new words; the saved lines read back byte-equal. With DEV_SHOTS_DIR set (the same case

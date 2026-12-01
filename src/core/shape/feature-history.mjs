@@ -4,7 +4,7 @@
 // src/shared/shape/feature-log.mjs; this module only reads and writes rows. It imports leaf modules only:
 // features.mjs imports it, never the reverse.
 import { getDb, tx } from '../db.mjs';
-import { appendAuditById } from '../artifacts.mjs';
+import { appendAuditById, readClarifyRow } from '../artifacts.mjs';
 import { smallRunsOfFeature, originPipelineOfFeature } from './small-runs.mjs';
 import { NIGHT_ACTOR } from '../night/config.mjs';
 import { NETWORK_ACTOR } from '../network-wait.mjs';
@@ -52,7 +52,8 @@ export function auditNotNow(featureId, cardType, actor) {
 }
 
 /** featureView's `history`: the audit rows of the origin run (run 1), each later run and each Verifier round, in one
- *  read, plus the requirement changes and note answers the feature row holds. A DB error gives []. */
+ *  read, plus the requirement changes and note answers the feature row holds, and (slice 18) the origin's clarify row.
+ *  A DB error gives []. */
 export function featureHistory(f, slices) {
   try {
     const db = getDb();
@@ -86,8 +87,12 @@ export function featureHistory(f, slices) {
     const runs = groups.filter((g) => !seen.has(String(g.id)) && seen.add(String(g.id)))
       .map((g) => ({ index: g.index, rows: byPipeline.get(String(g.id)) }));
     const outline = f.outline || {};
+    // Slice 18 (D8): the origin's Clarify answers, shaped as features.mjs clarifyOf, plus the stored Away marks.
+    const c = readClarifyRow(f.origin_pipeline_id);
+    const clarify = { questions: Array.isArray(c.questions?.questions) ? c.questions.questions : [],
+      answers: Array.isArray(c.answers?.answers) ? c.answers.answers : [], answeredBy: c.answers?.answeredBy ?? null, night: c.answers?.night ?? null };
     return buildFeatureHistory({ runs, changes: Array.isArray(outline.changes) ? outline.changes : [],
-      notes: noteAnswerHistory(outline.verify || null, { accept: true }) });
+      notes: noteAnswerHistory(outline.verify || null, { accept: true }), clarify });
   } catch { return []; }
 }
 
