@@ -2,7 +2,7 @@
 name: stored-card-fixtures-from-validator
 description: Building chat run-proposal card fixtures from the real createProposalValidator and rendering them in the makePanel rig; the deps that work and four assertions t
 paths: test/ui-run-proposal-stored-*.test.mjs, test/helpers/ask-card-rig.mjs, src/core/ask/proposal.mjs
-updated: 2026-12-01T12:16:39.494Z
+updated: 2026-12-01T12:32:15.899Z
 author: Denislav Prinov
 ---
 
@@ -18,6 +18,13 @@ Probed 2026-12-01 at 1dfb59394 (all 16 slice-2 fixtures validated AND rendered t
 - No git is needed: `resolveSourceRef`/`sourceBranchNeeds` default to null in the factory (only the module singleton
   binds them), so `sourceBranch: 'main'` is checked syntactically only.
 - Always pass `featureBranch`, or a derived one reads the real `smartRunNaming` flag.
+
+**Started and failed (with `runId`) blocks are the CHAT run card in the real app** ([[started-proposal-run-card-hosts]]):
+asserting the rig's `.ask-rc` fallback was a round-2 fit major (2026-12-01). Before `openStored`/`openFromSnapshot`:
+`_resetChatExtensions()` (`ui/public/chat/extensions.mjs`) + `registerChatRunCard({ runStore, tickMs: 0 })` with an
+empty store (`get`/`byPipeline` → null, `subscribe` → no-op), `_resetChatExtensions()` in `afterEach`. Keep the
+snapshot's `runLinks: []`: a link with a pipeline id hydrates and wipes `Run failed: {error}`. Then `.chat-rc`, head
+`.ask-rc-head.is-proposal`, word `Starting` (no run snapshot), `a.ask-rc-open[data-ask-card-view-run]`.
 
 **Assertions that read wrong:**
 - "nodes with warnings": a catalog without a premium model gives NO `warnings` key. Add `claude-fable-5-1`
