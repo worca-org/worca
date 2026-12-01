@@ -265,11 +265,11 @@ test('booted: the fix run row carries its cause, and repaints when only the caus
   const w = await openGroup(t, group);
   const tip = () => w.fixRow().querySelector('.runs-row-title').getAttribute('title');
   const spoken = [...w.fixRow().querySelectorAll('.sr-only')].map((e) => e.textContent).filter((x) => x.includes('Verifier'));
-  assert.equal(tip(), `2 · Slice 2 · ${CAUSE}`);
+  assert.equal(tip(), `2 · Slice 2, done · ${CAUSE}`);
   assert.deepEqual(spoken, [` · ${CAUSE}`]);
   const [first, second] = group.members;
   await w.reload({ ...group, members: [first, { ...second, slice: { ...second.slice, cause: { round: 3, note: 1 } } }] });
-  assert.equal(tip(), "2 · Slice 2 · fix from the Verifier's round 3 · note 1");
+  assert.equal(tip(), "2 · Slice 2, done · fix from the Verifier's round 3 · note 1");
 });
 
 test('booted: for a plain-wording lead the fix run row leaves the requirement id out', async (t) => {
@@ -280,7 +280,7 @@ test('booted: for a plain-wording lead the fix run row leaves the requirement id
     applyFlags({ shaperSmallRuns: true }, app.document);
     await app.settle(6);
     const w = await openGroup(t, featureGroup());
-    assert.equal(w.fixRow().querySelector('.runs-row-title').getAttribute('title'), `2 · Slice 2 · ${CAUSE_PLAIN}`);
+    assert.equal(w.fixRow().querySelector('.runs-row-title').getAttribute('title'), `2 · Slice 2, done · ${CAUSE_PLAIN}`);
     assert.equal(w.fixRow().textContent.includes('R-po-5'), false);
   } finally {
     served.answerer = () => json({ lead: null });

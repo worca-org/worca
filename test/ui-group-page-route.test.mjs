@@ -1396,7 +1396,10 @@ test('R-ux-3 example: a feature with an open mark shows the five tabs and "Mark 
   await p.go('feature/feat_1/logs');
   assert.equal(s6Selected(p.gp()), 'logs');
   const logs = p.q('.gpage-panel[data-tab="logs"]');
-  assert.ok(logs.querySelector('p.shape-log-lead')?.textContent.startsWith(S5_LEAD));
+  const logLead = logs.querySelector('p.shape-log-lead')?.textContent;
+  assert.ok(logLead.startsWith(S5_LEAD.replace('Nothing here needs you.', '')), logLead);
+  assert.match(logLead, /waiting for you$/);
+  assert.doesNotMatch(logLead, /Nothing here needs you/, 'an open mark waits: the link takes that sentence\'s place');
   assert.equal(logs.querySelector('ul.gpage-logs').hidden, true, 'no separate runs list');
   assert.doesNotMatch(logs.textContent, /Step log|Split into 6 runs|Plan approved/);
   assert.equal(logs.querySelector('ol.shape-feature-log'), null);

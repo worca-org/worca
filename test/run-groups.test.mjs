@@ -927,7 +927,7 @@ test('next: the finishing probe keeps a finishing run\'s Ship row out', (t) => {
   t.after(f.remove);
   const of = (probes) => withSmallRuns(true, () => listRunGroups(probes)).find((x) => x.id === f.id);
   const settled = of({ finishing: () => false });
-  assert.deepEqual([settled.next?.kind, settled.next?.technical.title], ['ship', 'Your turn: mark 1 requirement']);
+  assert.deepEqual([settled.next?.kind, settled.next?.technical.title], ['ship', 'Your turn: mark 1 criterion']);
   const finishing = of({ finishing: (pid) => pid === f.ids[1] });
   assert.equal(finishing.next?.kind, 'working', 'a run still finishing: no Ship row yet');
 });

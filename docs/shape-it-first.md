@@ -1223,7 +1223,8 @@ holds up nothing has no `holds up` part (`Run 9 · gate`).
 "holds up" names the runs that are not done or canceled and build on that run, directly or through others: they cannot
 finish while it is open.
 
-The feature page shows the same list, first on its Runs tab; its other tabs show none.
+The feature page shows the same list, first on its Overview tab (the Runs tab of a feature without the mark); its other
+tabs show none.
 
 Every stop line is closed when it first shows, so the list shows no step card. You answer a stop by opening its line:
 that mounts one step card, the same one the run page shows, for that run only. Opening another line closes the first,
@@ -1395,7 +1396,7 @@ shows the same text on its row, lower-cased: `not resumed: the cost limit is rea
 
 ### Show order
 
-With the flag on, the feature page's Runs tab of a marked feature offers a `Show order` button above the run rows when
+With the flag on, the Overview tab of a marked feature (its Runs tab, renamed) offers a `Show order` button above the run rows when
 the feature has 5 runs or more and their links branch or join: some run builds on two or more runs, or two or more runs
 build on one. A plain chain, separate chains or runs without links get no button: each row's own `waits for run N`
 already says it. The button is closed each time the page opens, on another feature and when you come back from another

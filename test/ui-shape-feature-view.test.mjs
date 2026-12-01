@@ -1059,7 +1059,8 @@ test('slice 4 (D1): the top sentence shows on every paint; nothing open, no seco
   assert.equal(waitingLink(host), null);
   paintTab(f, s4Opts({ stops: [stopLine('run-2')] }), host);
   assert.equal(host.querySelectorAll('p.shape-decisions-lead').length, 1);
-  assert.ok(leadOf(host).textContent.startsWith(LEAD));
+  assert.equal(leadOf(host).textContent, 'Every choice made while this feature was built. 1 decision is waiting for you',
+    'the link takes the place of "Nothing here needs you."');
   assert.equal(waitingLink(host).textContent, '1 decision is waiting for you');
   paintTab(f, s4Opts(), host);
   assert.equal(leadOf(host).textContent.trim(), LEAD);
@@ -1281,7 +1282,8 @@ test('slice 5 (E1): with a stop open, "1 decision is waiting for you" links to t
   const opts = logOpts({ stops: [stopLine('run-2')] });
   const host = paintLog(f, opts);
   const a = logLead(host).querySelector('a.rd-fact-link');
-  assert.ok(logLead(host).textContent.startsWith(LOG_TAB_LEAD));
+  assert.equal(logLead(host).textContent, 'What happened while this feature was built, the newest first. 1 decision is waiting for you',
+    'the link takes the place of "Nothing here needs you."');
   assert.equal(a.textContent, '1 decision is waiting for you');
   assert.equal(a.getAttribute('href'), '#feature/f_d3');
   assert.equal(press(a), true);

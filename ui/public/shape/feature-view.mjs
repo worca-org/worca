@@ -196,7 +196,8 @@ const foldItem = (l) => ({ label: l.text, pass: true, noMark: true, textWrap: tr
   note: l.href ? '' : l.runLabel, ...(l.href ? { noteLead: { text: l.runLabel, href: l.href }, noteSep: '' } : {}),
   tip: l.tip, quietTip: true, ...(l.srText ? { srText: l.srText } : {}) });
 
-/** The tab's top sentence in `lead`, then, while decisions wait, the waiting link (both tabs: Decisions and Log). The
+/** The tab's top sentence in `lead` (both tabs: Decisions and Log); while decisions wait, the waiting link takes the
+ *  place of its "Nothing here needs you." (D1, E1). The
  *  link is kept while its words and target hold, so a repaint never takes the focus from it. `optsOf()` gives the host's
  *  latest opts, read on a click. */
 function paintWaitingLead(doc, lead, model, f, optsOf) {
@@ -216,10 +217,11 @@ function paintWaitingLead(doc, lead, model, f, optsOf) {
       else o.openStop?.(t.key);
     });
   }
+  const head = model.lead.replace(/ Nothing here needs you\.$/, '');
   a.__target = target;
   if (a.textContent !== model.waiting.text) a.textContent = model.waiting.text;
   if (a.getAttribute('href') !== href) a.setAttribute('href', href);
-  if (lead.firstChild?.nodeValue !== model.lead || lead.childNodes.length !== 3 || lead.childNodes[2] !== a) lead.replaceChildren(model.lead, ' ', a);
+  if (lead.firstChild?.nodeValue !== head || lead.childNodes.length !== 3 || lead.childNodes[2] !== a) lead.replaceChildren(head, ' ', a);
 }
 
 /** Put `nodes` as `host`'s children in this order, moving only what is out of place (a moved node loses the focus). */
