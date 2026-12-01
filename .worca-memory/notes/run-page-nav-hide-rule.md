@@ -2,7 +2,7 @@
 name: run-page-nav-hide-rule
 description: The run page's `.rd-sheet-nav` "hide when empty" rule decides whether the Overview's undrawn blocks show; read before moving any block in or out of that nav (ru
 paths: ui/public/runs/running-detail-bar.css, ui/public/runs/run-overview.css, ui/public/runs/runs.html, test/ui-run-overview-page.test.mjs
-updated: 2026-12-01T06:13:39.665Z
+updated: 2026-12-01T06:31:09.886Z
 author: Denislav Prinov
 ---
 
@@ -36,6 +36,11 @@ How to prove a hide rule:
   `sheet.cssRules.length` and the `getComputedStyle(...).display` of an empty and a filled nav), never with jsdom text.
 - In jsdom, pin it by BEHAVIOUR with `matches()`, as above. A text pin (`sel.includes`) passes on a rule no engine
   applies.
+- Also probe against the WHOLE assembled sheet (`readStyleCss()` written beside the page, linked), toggling
+  `<html data-level>`: the level rules (`:root[data-level="simple"] [data-min-level="advanced"]`) only apply there.
+- Once a clause works, it can only see the `hidden` ATTRIBUTE. A child hidden by CSS alone still keeps the nav:
+  `.rov-extra:not(:has(> :not([hidden])))` (an emptied shell), a level or `data-needs-git` tag. `:has()` cannot nest,
+  so the rule cannot look inside. Set `hidden` on an emptied shell in JS instead (known open minor, run 08 cycle 3).
 
 The correct rule hides the nav with exactly two flat clauses. It has THREE `)` after the last `[hidden]`; the broken one
 has four:
