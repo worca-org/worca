@@ -2,7 +2,7 @@
 name: run-page-route-policy-traps
 description: Facts about the run page's "Where the work is" route (run-head.mjs renderRoute/routeModel) and the PR policy cache (pr-auto-view.mjs) that contradicted the run
 paths: ui/public/run-head.mjs, ui/public/pr-auto-view.mjs, ui/public/runs/running-detail-bar.css, ui/public/runs/run-overview.css, test/run-page-flag-off-golden.test.mjs
-updated: 2026-12-01T02:35:21.959Z
+updated: 2026-12-01T03:03:03.578Z
 author: Denislav Prinov
 ---
 
@@ -41,4 +41,23 @@ hit live code here:
 Delete by name, and grep each name first.
 
 **Proofs:** the button audit's `nested-border` rule runs only in `tools/ui-polish-cdp.mjs`, which has no npm
-script; its `run-page` screen is a saved finished run. `npm run verify:theme` never runs it.
+script; its `run-page` screen is a saved finished run. `npm run verify:theme` never runs it. It always exits 0
+(`shutdown(0)`): judge it by `--before <checkpoint run's --out>`.
+
+**Found by the second refine cycle (same checkpoint), each missed by a reviewed v2 plan**
+- `headFactsOf` takes no status, and the two policy loaders key `KNOWN` by different statuses (`r.status` live,
+  `data.state.status` saved). A head read by `id:status` can stay `undefined` forever: read the newest `at` per id.
+- Only a `slices: 'one'` feature slice ships through its feature's Ship card. A chain member (its `prAuto` never has
+  `feature`) and an `each` slice open their own PR in the finisher (`pr-auto-finish.mjs` `settle` → `openRun`,
+  `settleSlice` `each`), so today's route group line is wrong for them.
+- `.rov-strip :is(.rd-labels,.rd-cost-row,.hd-tags){display:contents}` (`run-overview.css:114`): any proof that
+  measures `.rd-cost-row` (`verify-theme-cdp.mjs` Cost tags state) reads a zero rect and `display:contents` once the
+  facts list carries `.rov-strip`. Measure the `.rd-kv-row` cell.
+- In `.rd-sheet-head`: `.rd-pr-feed` is always `hidden`; a single run's `.hd-publish` is hidden by `[data-scope="run"]`
+  (`running-detail-bar.css:202`), not `[hidden]`. `.rd-sheet-head.is-bare{display:none}` is (0,2,0), so a later
+  `.rov-where .rd-sheet-head{display:…}` beats it: add `:not(.is-bare)`.
+- `.rov-where` hides by CSS only (`run-overview.css:99`), so a parent "empty" rule cannot test `[hidden]`, and
+  `:has()` cannot nest: write `:99`'s clauses under `> .rov-where` inside the parent's `:has()`.
+- Saved `hdRunPlaces` appends the Shaper facts host to the wrap when there is no agents box: with more blocks in the
+  wrap, a late `/slice` answer lands last. `initHdTabs`/`initRdTabs` make Artifacts Simple and first on a No-project
+  run. `rerunLinkModel` already says `Rerun of …`, so a label `Rerun of` doubles it.
