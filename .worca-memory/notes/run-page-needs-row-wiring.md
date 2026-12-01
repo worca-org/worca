@@ -2,7 +2,7 @@
 name: run-page-needs-row-wiring
 description: Traps wiring the run page's "row that needs you" (run-needs.mjs / paintRovNeed) into app.js, and facts about the old banners it replaces; read before planning,
 paths: ui/public/app.js, ui/public/run-overview.mjs, ui/public/run-needs.mjs, ui/public/run-head.mjs, test/ui-run-overview-page.test.mjs
-updated: 2026-12-01T01:54:15.822Z
+updated: 2026-12-01T02:09:52.760Z
 author: Denislav Prinov
 ---
 
@@ -53,7 +53,14 @@ plan, which had already passed planning.
   others wrong: review cycle 1's blocking finding. Since cycle 2 it keeps `{ ...last, at: 0 }`, so all readers show one
   status and each re-asks. Pin: `ui-run-overview-page` "while a PR status re-read is out…" (saved, Expert, PR base
   `main` ≠ `ROW.sourceBranch` `feat/log-ux`, a base-check conflict, hold the checks read, `pr-watch-changed`, then
-  `pipelines-changed`, then release); deleting again turns it and the half-typed-words row red.
+  `pipelines-changed`, then release); deleting again turns it and the half-typed-words row red. Keeping it without
+  `at: 0` turns `ui-history-workspace-pr` "rereads only the named member" red.
+  The stale mark covers only the window. The ANSWER can still drop facts:
+  - gh unreadable gives a 200 with no `base` (`pull-requests.mjs:276`), and a 500 gives the `failed` mark.
+    `loadRdPrStatus` writes both over the last answer. `ensurePrStatus` keeps the last facts instead.
+  - `renderPrHost`'s sig is `[checks, status, watch, resolveError]` (no `base`, no `mergeable`). So "an equal answer
+    has nothing to correct" holds only for those four fields.
+  Review cycle 2 graded this minor: the server refuses a second resolve with 409 `BUSY`.
 - `runStepLabel(r).name` is `Running` on a paused run; `rdStateCopy`'s step is meaningful only for `model_confirm`
   (`modelConfirm.nodeId`).
 - `paintRunHead`'s `screen` is the GLANCE; `.hd-resume`, the pause stamps and `_headKept` are on the `.hd` / `.rd`.
