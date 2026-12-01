@@ -109,7 +109,17 @@ function lineInView(root, line, win) {
   } catch { return true; }
 }
 
-/** R-po-2: after a press that narrows, bring the narrowed line into view (scrolling its host, so the list follows) only
+/** Brings `wrap` to the top of the page's own scroller, under its scroll margin (the sticky bar). Never
+ *  scrollIntoView: that also scrolls every ancestor that hides its overflow (the app's shell), which a person cannot
+ *  scroll back. */
+function scrollPageTo(root, wrap, win) {
+  const pane = root.closest('.group-screen-detail');
+  const margin = parseFloat(win.getComputedStyle(wrap).scrollMarginTop) || 0;
+  const top = wrap.getBoundingClientRect().top - (pane ? pane.getBoundingClientRect().top : 0) - margin;
+  (pane || win).scrollBy({ top, behavior: reducedMotion(win) ? 'auto' : 'smooth' });
+}
+
+/** R-po-2: after a press that narrows, bring the narrowed line into view (scrolling the page, so the list follows) only
  *  when it is out of view, then move the focus to it without scrolling. Returns 'scrolled', 'focused' or null when
  *  there is no line. Never throws. */
 export function revealNarrowLine(root, win) {
@@ -120,7 +130,7 @@ export function revealNarrowLine(root, win) {
   let got = 'focused';
   if (!lineInView(root, line, win)) {
     got = 'scrolled';
-    try { wrap.scrollIntoView({ block: 'start', inline: 'nearest', behavior: reducedMotion(win) ? 'auto' : 'smooth' }); } catch { /* the focus still moves */ }
+    try { scrollPageTo(root, wrap, win); } catch { /* the focus still moves */ }
   }
   try { line.focus({ preventScroll: true }); } catch { /* nothing to focus */ }
   return got;
