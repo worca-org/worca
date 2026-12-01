@@ -1,7 +1,7 @@
 ---
 name: chat-run-proposal-mock-walk
 description: Read before walking the chat run proposal card, the Scheduled line or the Advanced sheet against a WORCA_MOCK server: what the mock cannot produce, how to set e
-updated: 2026-12-01T09:04:38.020Z
+updated: 2026-12-01T09:38:11.798Z
 author: Denislav Prinov
 ---
 
@@ -58,7 +58,8 @@ Learned on the compact proposal cards Web UI walks (2026-12-01, cycles 1 and 2, 
 - New run's Feedback loops row (`#agent-body-feedbacks`) is Expert-only; at Advanced it is hidden.
 - Measure the branch line with SHORT names (`main`, `dev`) at 390 px and in the side column, not only the long
   checklist branch. The feature branch takes the width, and the picked source shrank to `i`, or to nothing, on
-  2026-12-01. `verify:chat-layout` seeds only long names.
+  2026-12-01. Fixed in fix cycle 4; `verify:chat-layout` now measures `main` plain, picked and checked out
+  ([[chat-branch-line-widths]]).
 - `MOCK_NO_PR` shows no chip on a project whose `pr.open` default is `none`, which is the case with no remote. Set a
   project's `pr.open` to `draft` to see the chip.
 - Repeated `404 /api/shape/pipelines/<id>/slice` console lines come from `app.js` on every runs list. They are noise.
