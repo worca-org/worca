@@ -1138,6 +1138,8 @@ Lines written before the record go to "Decided by you" with no who or time, exce
 Worca's group.
 An older feature's Verifier answers and Clarify answers are rows too, read from their saved line and from the feature's
 Clarify answers.
+An agent's answered questions are a row on its run ("Run 3 · Retry logic"), with its own answers under Show; the first
+Clarify's row stays on the whole feature.
 Readers of the Shaper's own saved lines accept both words, the old "requirement" and the new "criterion" or "criteria", so
 a line saved before the rename is read as before. A saved Verifier line in the old words ("1 changed requirement") shows
 in the new words ("1 changed criterion") on the Decisions tab of a feature started with the flag, while the flag is on;

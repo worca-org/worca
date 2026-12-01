@@ -836,3 +836,72 @@ test('R-arch-8: with the criteria gate off the fix run\'s goal detail is today\'
   assert.deepEqual(lineOf(plain, 'gap').detail, [GAP_PLAIN_NEW.replace('the criterion holds', 'the requirement holds')
     .replace('The criterion and', 'The requirement and')]);
 });
+
+// ── Slice 20 (R-po-3): an agent's answered question names its run and shows its own answers ─────────────────────────
+const ASK_TEXT = 'Implementation: 2 answer(s) received by ann (round 1).';
+const ASKED = ['Which list? → All of them', 'How often? → —'];
+/** An agent's question entry of `history`, as buildFeatureHistory hands it over: `ask`, and `asked` when paired. */
+const AGENT_ASK = (key, over = {}) => rec(key, 'clarify', ASK_TEXT, { run: 3, facts: { answers: 2 }, ask: true, asked: ASKED, ...over });
+
+test('slice 20: an agent\'s question in run 3 shows "Run 3 · Retry logic" and its own answers under Show, never the first Clarify\'s', async () => {
+  const history = [
+    rec('step', 'clarify', 'Clarify: questions answered by ann.', { facts: { answers: 2 } }),
+    AGENT_ASK('ask'),
+    AGENT_ASK('round', { run: null }),
+  ];
+  const m = await model(view({ log: CLARIFY_LOG, history }));
+  const l = lineOf(m, 'ask');
+  assert.equal(l.text, '2 questions were answered');
+  assert.deepEqual([l.run, l.runLabel, l.href], [3, 'Run 3 · Retry logic', '#history/acme/p3']);
+  assert.deepEqual(l.detail, ASKED);
+  // The Clarify step's recorded row keeps today's behaviour.
+  const step = lineOf(m, 'step');
+  assert.deepEqual([step.run, step.runLabel, step.href, step.detail], [null, 'the whole feature', null, CLARIFY_LINES]);
+  // An ask from a Verifier round's pipeline has no run, and still shows its own answers.
+  const round = lineOf(m, 'round');
+  assert.deepEqual([round.run, round.runLabel, round.detail], [null, 'the whole feature', ASKED]);
+});
+
+test('slice 20: on an older feature the first Clarify row stays on the whole feature with its lines, and its run label differs from the ask row\'s', async () => {
+  // Built by the writer of featureView's `history`, from an origin clarify row with no record and run 3's saved rows.
+  const { buildFeatureHistory } = await import('../src/shared/shape/feature-log.mjs');
+  const saved = { id: 7, ts: T('11:00'), text: ASK_TEXT, actor: 'ann',
+    meta: JSON.stringify(logMeta({ kind: 'decision', by: 'you', source: 'clarify', facts: { answers: 2 } })) };
+  const history = buildFeatureHistory({
+    runs: [{ index: 1, rows: [] }, { index: 3, rows: [saved],
+      asks: [{ round: 1, answers: [{ question: 'Which list?', choice: 'All of them' }, { question: 'How often?', choice: '' }] }] }],
+    clarify: { questions: [{ id: 'q1', question: 'Where is it stored?' }, { id: 'q2', question: 'Which format?' }],
+      answers: [{ id: 'q1', choice: 'Redis' }, { id: 'q2', choice: 'JSON' }] },
+  });
+  const m = await model(view({ log: CLARIFY_LOG, history }));
+  assert.deepEqual(keysOf(m, 'you'), ['care', 'clarify', 'e-7']);
+  const first = lineOf(m, 'clarify');
+  const ask = lineOf(m, 'e-7');
+  assert.deepEqual([first.text, ask.text], ['2 questions were answered', '2 questions were answered']);
+  assert.deepEqual([first.runLabel, first.detail], ['the whole feature', CLARIFY_LINES]);
+  assert.deepEqual([ask.runLabel, ask.detail], ['Run 3 · Retry logic', ASKED]);
+  assert.notEqual(first.runLabel, ask.runLabel, 'the two rows differ by their run label');
+});
+
+test('slice 20: plain wording strips ids from the ask lines and names the run by its plain title; no asked gives no Show', async () => {
+  const asked = ['R-ux-2: Which list? → All of them'];
+  const titles = { 3: 'R-po-1 · Retry logic' };
+  const f = view({ log: CLARIFY_LOG, history: [AGENT_ASK('ask', { asked }), AGENT_ASK('bare', { asked: undefined })] });
+  const plain = await model(f, ctx({ plain: true, titles }));
+  const l = lineOf(plain, 'ask');
+  assert.equal(l.runLabel, 'Run 3 · Retry logic');
+  assert.equal(l.detail.length, 1);
+  assert.match(l.detail[0], /Which list\? → All of them$/);
+  for (const s of [l.text, l.tip, l.runLabel, ...l.detail]) assert.doesNotMatch(s, R_ID, s);
+  const technical = await model(f, ctx({ titles }));
+  assert.deepEqual(lineOf(technical, 'ask').detail, asked);
+  for (const m of [plain, technical]) assert.deepEqual(lineOf(m, 'bare').detail, [], 'never the first Clarify\'s lines');
+});
+
+test('slice 20: an Away-mode agent answer lands in Worca\'s group and its title says "by Away mode"', async () => {
+  const m = await model(view({ log: CLARIFY_LOG, history: [AGENT_ASK('ask', { by: 'away' })] }));
+  assert.deepEqual(keysOf(m, 'worca'), ['ask']);
+  const l = lineOf(m, 'ask');
+  assert.equal(l.tip, '2 questions were answered · by Away mode · 10:00');
+  assert.deepEqual([l.srText, l.runLabel, l.detail], [' · by Away mode', 'Run 3 · Retry logic', ASKED]);
+});

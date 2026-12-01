@@ -14,6 +14,7 @@ import { createSliceFeature, featureView } from '../src/core/shape/features.mjs'
 import * as LOG from '../src/shared/shape/feature-log.mjs';
 import { settledLine } from '../src/shared/shape/run-stops.mjs';
 import { reqChangeLogText } from '../src/shared/shape/req-change.mjs';
+import { writeStepQuestions } from '../src/core/artifacts.mjs';
 import { LOG_ROWS, CHANGE_RECORD, NOTE_VERIFY, metaTextOf } from './helpers/feature-log-rows.mjs';
 
 // Loaded per test, so a missing module fails each test that needs it by name instead of the whole file at once.
@@ -404,4 +405,51 @@ test('slice 18: a feature started without the flag reads no Clarify answers into
   assert.equal('history' in withSmallRuns(true, () => featureView(f.id)), false, 'unmarked, flag on');
   const marked = olderFeature();
   assert.equal('history' in withSmallRuns(false, () => featureView(marked.id)), false, 'flag off');
+});
+
+// ── Slice 20 (R-po-3): a later run's agent question keeps the first Clarify, and carries its own saved answers ──────
+const AGENT_LINE = 'Implementation: 2 answer(s) received by ann (round 1).';
+const askMeta = (answers) => metaOf({ kind: 'decision', by: 'you', source: 'clarify', facts: { answers } });
+const AGENT_ANSWERS = [{ id: 'q1', question: 'Which list?', choice: 'All of them' }, { id: 'q2', question: 'How often?', choice: '' }];
+/** One answered question round of an agent, saved as the orchestrator saves it: the questions, then the answers. */
+async function stepQuestions(pid, stepKey, answers = AGENT_ANSWERS) {
+  const who = { agentKey: 'implementer', nodeId: 'n_ask' };
+  await writeStepQuestions(pid, stepKey, 1, { ...who, questions: { questions: AGENT_ANSWERS.map(({ id, question }) => ({ id, question })) } });
+  if (answers) await writeStepQuestions(pid, stepKey, 1, { ...who, answers: { answers, answeredBy: 'ann' } });
+}
+const stepRowsOf = (pid) => getDb().prepare('SELECT step_key, round, node_id, agent_key, questions, answers FROM step_questions WHERE pipeline_id = ? ORDER BY rowid')
+  .all(pid).map((r) => ({ ...r }));
+
+test('slice 20: an older feature\'s later-run agent question returns the clarify entry and the ask entry with its own lines; saved rows read back byte-equal', async () => {
+  const f = seeded();
+  event(f[1], 1, 'Clarify: questions answered.');
+  clarify(f[1]);
+  await stepQuestions(f[2], 'x:n_ask:1');
+  const ask = event(f[2], 3, AGENT_LINE, askMeta(2), 'ann');
+  const saved = () => JSON.stringify([eventsOf(f[1]), eventsOf(f[2]), clarifyRowOf(f[1]), stepRowsOf(f[2])]);
+  assert.equal(stepRowsOf(f[2]).length, 1, 'the fixture: the step_questions row is saved');
+  const before = saved();
+  const history = historyOf(f.id);
+  assert.deepEqual(history.map((e) => e.key), ['clarify', `e-${ask}`]);
+  assert.deepEqual({ ...history[0] }, { key: 'clarify', run: null, text: 'Clarify · 2 answers' });
+  assert.deepEqual({ ...history[1] }, { key: `e-${ask}`, run: 2, at: TS(3), kind: 'decision', by: 'you', source: 'clarify', text: AGENT_LINE,
+    facts: { answers: 2 }, ask: true, asked: ['Which list? → All of them', 'How often? → —'] });
+  assert.equal(saved(), before);
+});
+
+test('slice 20: a form row and an unanswered question round are not paired; the answered round beside them is', async () => {
+  const f = seeded();
+  const who = { agentKey: 'implementer', nodeId: 'n_form' };
+  await writeStepQuestions(f[2], 'x:n_form:1', 1, { ...who, questions: { kind: 'form', form: 'pick-db', version: 1, title: 'Pick' } });
+  await writeStepQuestions(f[2], 'x:n_form:1', 1, { ...who, answers: { kind: 'form', form: 'pick-db', version: 1, values: { db: 'redis' } } });
+  const form = event(f[2], 1, 'Implementation: form "pick-db" answered by ann (round 1).', askMeta(1), 'ann');
+  await stepQuestions(f[2], 'x:n_open:1', null);
+  await stepQuestions(f[2], 'x:n_ask:1');
+  const ask = event(f[2], 2, AGENT_LINE, askMeta(2), 'ann');
+  assert.equal(stepRowsOf(f[2]).length, 3, 'the fixture: three saved rows');
+  const history = historyOf(f.id);
+  const entry = (id) => history.find((e) => e.key === `e-${id}`);
+  assert.deepEqual(entry(ask).asked, ['Which list? → All of them', 'How often? → —']);
+  assert.equal(entry(form).ask, true);
+  assert.equal('asked' in entry(form), false, 'a form row gives no lines');
 });

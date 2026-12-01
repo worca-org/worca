@@ -741,3 +741,106 @@ test('R-arch-8 buildDecisionLog: with the criteria gate off the Goal detail is t
     assert.deepEqual(fixRunLog(over), today, JSON.stringify(over));
   }
 });
+
+// ── Slice 20 (R-po-3): an agent's answered question is told apart from the Clarify step's answers ───────────────────
+/** The two lines the orchestrator writes when an agent's question is answered (`by`: byActor's " by ann", or ''). */
+const answeredLine = (n, { round = 1, by = ' by ann', agent = 'Implementation' } = {}) => `${agent}: ${n} answer(s) received${by} (round ${round}).`;
+const formLine = (name, { round = 1, by = ' by ann', agent = 'Implementation' } = {}) => `${agent}: form "${name}" answered${by} (round ${round}).`;
+const STEP_LINE = 'Clarify: questions answered by ann.';
+/** The recorded row of an answered agent question: `n` is both the line's count and the record's facts.answers. */
+const askRecord = (id, n, over = {}) => recorded(id, answeredLine(n, over), { source: 'clarify', facts: { answers: n } });
+const formRecord = (id, name = 'pick-db', over = {}) => recorded(id, formLine(name, over), { source: 'clarify', facts: { answers: 1 } });
+/** A run's answered step-question row, as featureHistory hands it over. */
+const askRow = (round, ...answers) => ({ round, answers });
+const answer = (question, choice) => ({ id: question, question, choice });
+const TWO_ANSWERS = [answer('Which list?', 'All of them'), answer('How often?', '  ')];
+const TWO_LINES = ['Which list? → All of them', 'How often? → —'];
+const entryOf = (entries, id) => entries.find((e) => e.key === `e-${id}`);
+
+test('slice 20: parseAgentAskLine reads both agent lines, with and without the actor, and returns null for the Clarify step\'s line and the ask lines', () => {
+  assert.equal(typeof LOG.parseAgentAskLine, 'function', 'parseAgentAskLine is exported');
+  const q = (answers, round, agent = 'Implementation') => ({ agent, form: null, answers, round });
+  const f = (form, round, agent = 'Implementation') => ({ agent, form, answers: null, round });
+  for (const [line, want] of [
+    [answeredLine(1, { by: '' }), q(1, 1)],
+    [answeredLine(2, { round: 3 }), q(2, 3)],
+    [answeredLine(0, { round: 2, by: ' by ada@example.com' }), q(0, 2)],
+    [answeredLine(12, { agent: 'Review: security' }), q(12, 1, 'Review: security')],
+    [answeredLine(1, { by: ' by worca (network watch)' }), q(1, 1)],
+    [formLine('pick-db', { by: '' }), f('pick-db', 1)],
+    [formLine('pick-db', { round: 2 }), f('pick-db', 2)],
+    [formLine('pick-db', { agent: 'Review: security' }), f('pick-db', 1, 'Review: security')],
+  ]) assert.deepEqual({ ...LOG.parseAgentAskLine(line) }, want, line);
+  for (const line of [STEP_LINE, 'Clarify: questions answered.', 'Implementation asked 1 question(s) (round 1).',
+    'Implementation asked with form "pick-db" (round 1).',
+    'Implementation: questions file was malformed — proceeding without asking (round 1).',
+    'Implementation: form "pick-db" downgraded to a free-text question after two refusals.',
+    'Plan approval **approve** by ann.', '', null, undefined, 7, {}, []]) {
+    assert.equal(LOG.parseAgentAskLine(line), null, String(line));
+  }
+});
+
+test('slice 20: an agent\'s question record on run 2 keeps the older Clarify entry, and gets ask: true', () => {
+  for (const record of [askRecord(1, 2), formRecord(1)]) {
+    const entries = historyOf({ runs: [{ index: 2, rows: [record] }], clarify: clarifyRow(2) });
+    assert.deepEqual(entries.map((e) => e.key), ['clarify', 'e-1'], record.text);
+    assert.deepEqual({ ...entries[0] }, { key: 'clarify', run: null, text: 'Clarify · 2 answers' });
+    // No saved answers were handed over: the entry is an ask with no `asked` key.
+    assert.deepEqual({ ...entries[1] }, { key: 'e-1', run: 2, at: TS(1), kind: 'decision', by: 'you', source: 'clarify', text: record.text,
+      facts: JSON.parse(record.meta).facts, ask: true }, record.text);
+  }
+});
+
+test('slice 20: a paired record gets asked lines "{question} → {choice}" ("—" without a choice)', () => {
+  // Run 1 holds the Clarify step's record and one agent's; run 2 holds two agents' records, paired by insert order.
+  const runs = [
+    { index: 1, rows: [recorded(1, STEP_LINE, { source: 'clarify', facts: { answers: 2 } }), askRecord(2, 2)],
+      asks: [askRow(1, ...TWO_ANSWERS)] },
+    { index: 2, rows: [askRecord(3, 1), row(4, 'Paused.'), askRecord(5, 3, { agent: 'Planner' })],
+      asks: [askRow(1, answer('Which store?', 'Redis')), askRow(1, 'oops', null, { question: 'Which format?' })] },
+  ];
+  const saved = structuredClone(runs);
+  const entries = historyOf({ runs });
+  assert.deepEqual([2, 3, 5].map((id) => entryOf(entries, id).ask), [true, true, true]);
+  assert.deepEqual(entryOf(entries, 2).asked, TWO_LINES);
+  assert.deepEqual(entryOf(entries, 3).asked, ['Which store? → Redis']);
+  assert.deepEqual(entryOf(entries, 5).asked, [' → —', ' → —', 'Which format? → —'], 'an answer that is no question/choice object never throws');
+  for (const key of ['ask', 'asked']) assert.equal(key in entryOf(entries, 1), false, `the Clarify step's record has no ${key}`);
+  assert.deepEqual(runs, saved, 'reading changes nothing');
+});
+
+test('slice 20: a count, round or answer-count mismatch gives no asked to any entry of that run; a form record gets ask and no asked', () => {
+  const records = () => [askRecord(1, 1), askRecord(2, 1, { round: 2 })];
+  const one = answer('Which store?', 'Redis');
+  for (const [name, asks] of [
+    ['a row is missing', [askRow(1, one)]],
+    ['one row too many', [askRow(1, one), askRow(2, one), askRow(3, one)]],
+    ['the second round differs', [askRow(1, one), askRow(3, one)]],
+    ['the rows are in the other order', [askRow(2, one), askRow(1, one)]],
+    ['the second answer count differs', [askRow(1, one), askRow(2, one, one)]],
+    ['no rows', []],
+    ['asks is missing', undefined],
+    ['asks is not a list', { round: 1, answers: [one] }],
+  ]) {
+    // Run 3 agrees, so the failed pairing of run 2 is that run's alone.
+    const entries = historyOf({ runs: [{ index: 2, rows: records(), asks }, { index: 3, rows: [askRecord(3, 1)], asks: [askRow(1, one)] }] });
+    for (const id of [1, 2]) {
+      assert.equal(entryOf(entries, id).ask, true, `${name}: e-${id} is an ask`);
+      assert.equal('asked' in entryOf(entries, id), false, `${name}: e-${id} has no asked`);
+    }
+    assert.deepEqual(entryOf(entries, 3).asked, ['Which store? → Redis'], `${name}: the other run still pairs`);
+  }
+  // A form record is left out of the pairing: it gets no lines, and the question record beside it still pairs.
+  const entries = historyOf({ runs: [{ index: 2, rows: [formRecord(1), askRecord(2, 1, { round: 2 })], asks: [askRow(2, one)] }] });
+  assert.equal(entryOf(entries, 1).ask, true);
+  assert.equal('asked' in entryOf(entries, 1), false, 'a form record has no asked');
+  assert.deepEqual(entryOf(entries, 2).asked, ['Which store? → Redis']);
+});
+
+test('slice 20: the Clarify step\'s record still suppresses the older Clarify entry', () => {
+  const step = recorded(1, STEP_LINE, { source: 'clarify', facts: { answers: 2 } });
+  const entries = historyOf({ runs: [{ index: 1, rows: [step] }, { index: 3, rows: [askRecord(2, 1)] }], clarify: clarifyRow(2) });
+  assert.deepEqual(entries.map((e) => e.key), ['e-1', 'e-2'], 'the Clarify is shown once, from its record');
+  assert.equal('ask' in entries[0], false, 'the Clarify step\'s record is no ask');
+  assert.equal(entries[1].ask, true);
+});

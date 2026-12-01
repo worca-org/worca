@@ -211,3 +211,51 @@ test('slice 19: it shoots decisions-fix-goal-{theme}-{width}.png for both themes
   assert.match(s, /besideStill\(/);
   assert.match(s, /wave6-decisions-tab-plain-\$\{[^\n]*narrow-\$\{[\w.]+\}/, 'the still, the narrow one at the narrow width');
 });
+
+// ── Slice 20 (D10): an agent's answered question on a later run ──────────────────────────────────────────────────────
+/** The "decisions-agent-ask" world alone: from the block that seeds it to the next block's comment or the surface's end. */
+function agentAskWorld() {
+  const own = ownSection();
+  const seeded = own.indexOf("seed('decisions-agent-ask')");
+  assert.ok(seeded >= 0, 'the decisions surface seeds the world "decisions-agent-ask"');
+  // A world is a block at the surface's own indent; the next one opens with a comment at that indent.
+  const from = Math.max(0, own.lastIndexOf('\n  {', seeded));
+  const next = own.indexOf('\n  // ', seeded);
+  return own.slice(from, next < 0 ? undefined : next);
+}
+
+test('slice 20: "decisions-agent-ask" seeds a clarify row on the origin run with no record, and run 3\'s agent question with its record and saved answers', () => {
+  assert.match(src(), /'decisions-agent-ask':\s*\{\s*spec:/, 'the world is in SPECS');
+  const s = agentAskWorld();
+  assert.match(s, /INSERT INTO clarify|writeClarify\(/, 'the origin run\'s clarify row');
+  assert.match(s, /pipelineOf\(3\)/, 'run 3');
+  assert.match(s, /answer\(s\) received/, 'the agent\'s audit line');
+  assert.match(s, /logMeta\(/, 'its record');
+  assert.match(s, /'clarify'/, 'the record\'s source');
+  assert.match(s, /\bfacts\b[^\n]*\banswers\b/, 'the record\'s answer count');
+  assert.match(s, /INSERT INTO step_questions|writeStepQuestions\(/, 'the saved answers');
+});
+
+test('slice 20: it checks the run label, Show and the kept Clarify row and reads the rows back', () => {
+  const s = agentAskWorld();
+  assert.ok(s.includes('Run 3 · '), 'the ask row\'s run label');
+  assert.ok(s.includes('2 questions were answered'), 'both rows\' sentence');
+  assert.ok(s.includes('the whole feature'), 'the first Clarify\'s row stays');
+  assert.match(s, /chat-rc-log-show/, 'Show');
+  assert.match(s, /\.click\(\)/);
+  assert.match(s, /chat-rc-log-detail/, 'what Show opens is read');
+  assert.match(s, /scroll|\.sw <= /, 'no sideways scroll');
+  assert.match(s, /cut\.length === 0/, 'no cut sentence');
+  for (const table of ['pipeline_events', 'clarify', 'step_questions']) {
+    assert.match(s, new RegExp(`SELECT [^'"\`]*FROM ${table}\\b`), `the ${table} read-back`);
+  }
+});
+
+test('slice 20: it shoots decisions-agent-ask-{theme}-{width}.png for both themes and widths, each beside its still', () => {
+  const s = agentAskWorld();
+  assert.match(s, /for \(const theme of THEMES\)/);
+  assert.match(s, /\[WIDE, DECISIONS_NARROW\]/);
+  assert.match(s, /decisions-agent-ask-\$\{[\w.]+\}-\$\{[\w.]+\}\.png/, 'the shot, per theme and width');
+  assert.match(s, /besideStill\(/);
+  assert.match(s, /wave6-decisions-tab-plain-\$\{[^\n]*narrow-\$\{[\w.]+\}/, 'the still, the narrow one at the narrow width');
+});

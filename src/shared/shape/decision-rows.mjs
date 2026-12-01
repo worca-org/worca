@@ -192,7 +192,8 @@ export function decisionTabModel(f, { plain = false, criteria = false, runTitleO
   const clarifyDetail = (Array.isArray(f.log) ? f.log : []).find((l) => l && l.key === 'clarify')?.detail;
   for (const r of read) {
     if (r.source === 'care') continue;
-    const run = FEATURE_SOURCES.has(r.source) || !Number.isInteger(r.run) ? null : r.run;
+    // Slice 20 (D4): an agent's answered question belongs to its run.
+    const run = (FEATURE_SOURCES.has(r.source) && !r.ask) || !Number.isInteger(r.run) ? null : r.run;
     if (r.source === 'requirement-picks') {
       for (const p of pickRows(r.facts)) {
         const others = c.plain && Array.isArray(p.plainOthers) ? p.plainOthers : Array.isArray(p.others) ? p.others : [];
@@ -203,7 +204,8 @@ export function decisionTabModel(f, { plain = false, criteria = false, runTitleO
     }
     const text = words(DECISION_WORDS[r.source](r, c));
     let detail = [];
-    if (r.source === 'clarify' && Array.isArray(clarifyDetail)) detail = clarifyDetail.map((x) => words(String(x)));
+    if (r.source === 'clarify' && r.ask) detail = (Array.isArray(r.asked) ? r.asked : []).map((x) => words(String(x)));
+    else if (r.source === 'clarify' && Array.isArray(clarifyDetail)) detail = clarifyDetail.map((x) => words(String(x)));
     else if (r.source === 'outline' && r.decision !== 'flat') {
       detail = (Array.isArray(f.slices) ? f.slices : []).map((s) => runLabelOf(s.index));
     } else if (r.source === 'plan' && run && sliceOf(run)?.goal) detail = [words(`Goal: ${c.criteria ? rewordGoal(sliceOf(run).goal) : sliceOf(run).goal}`)];

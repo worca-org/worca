@@ -250,14 +250,44 @@ const readToday = (text) => !!(parseDecisionLine(text) || STOP_DONE_RE.test(Stri
 /** The clarifier's stored Away mark (core NIGHT_ACTOR; this module stays browser-safe). */
 const AWAY_ANSWERER = 'night-mode';
 
+// Slice 20 (D1): the two lines the orchestrator writes when an agent's question is answered (a question round, a form).
+// The agent part may hold ": "; the tail anchors the match.
+const AGENT_ANSWERED_RE = /^(.+): (\d+) answer\(s\) received(?: by .+)? \(round (\d+)\)\.$/s;
+const AGENT_FORM_RE = /^(.+): form "(.*)" answered(?: by .+)? \(round (\d+)\)\.$/s;
+/** An agent's answered-question audit line → { agent, form, answers, round }; null for any other value (the Clarify
+ *  step's line, the ask lines, the malformed-file line). Pure, never throws. */
+export function parseAgentAskLine(text) {
+  if (typeof text !== 'string') return null;
+  let m = AGENT_ANSWERED_RE.exec(text);
+  if (m) return { agent: m[1], form: null, answers: Number(m[2]), round: Number(m[3]) };
+  m = AGENT_FORM_RE.exec(text);
+  if (m) return { agent: m[1], form: m[2], answers: null, round: Number(m[3]) };
+  return null;
+}
+/** Slice 20 (D7): a run's question-kind ask entries and its answered step-question rows pair only when the counts,
+ *  the rounds and the answer counts all agree; then each entry gains `asked`, one "{question} → {choice}" per answer. */
+function pairAsks(entries, asks) {
+  const rows = Array.isArray(asks) ? asks : [];
+  if (entries.length !== rows.length) return;
+  const answersOf = (a) => (Array.isArray(a?.answers) ? a.answers : []);
+  const agree = entries.every(({ entry, parsed }, i) => rows[i]?.round === parsed.round && entry.facts?.answers === answersOf(rows[i]).length);
+  if (!agree) return;
+  entries.forEach(({ entry }, i) => {
+    entry.asked = answersOf(rows[i]).map((a) => `${(a && typeof a.question === 'string' && a.question) || ''} → ${choiceOf(a) || '—'}`);
+  });
+}
+
 /**
  * The feature's history: one entry per recorded row, change and note answer, in source order (the runs, then the
  * changes, then the notes); readers sort by `at`. Pure.
- *   new entry: { key: 'e-ID', run, at, kind, by, source, text, qid?, facts?, rounds? }
+ *   new entry: { key: 'e-ID', run, at, kind, by, source, text, qid?, facts?, rounds?, ask?, asked? }
  *   older entry (no readable record): { key: 'e-ID', run, text, rounds? }, only for a line today's log reads.
  * `rounds` (on a plan approval only): the rounds of changes since the last plan approval of the same run.
  * `clarify` (slice 18): the origin's clarify row; it leads as the older entry { key: 'clarify', run: null, text }.
- * @param {{runs?: Array<{index: number|null, rows: Array<{id: number, ts: string, text: string, actor: string|null, meta: string|null}>}>,
+ * `ask` (slice 20): a clarify record whose line is an agent's answered question; `asked`: its paired saved answers,
+ *   from `runs[i].asks` (the run's answered non-form step-question rows, { round, answers }, in insert order).
+ * @param {{runs?: Array<{index: number|null, rows: Array<{id: number, ts: string, text: string, actor: string|null, meta: string|null}>,
+ *   asks?: Array<{round: number, answers: object[]}>}>,
  *   changes?: object[], notes?: Array<{key: string, text: string, at: string|null}>,
  *   clarify?: {questions: object[], answers: object[], answeredBy?: string|null, night?: object|null}|null}} input
  */
@@ -265,13 +295,16 @@ export function buildFeatureHistory({ runs = [], changes = [], notes = [], clari
   const out = [];
   // Slice 18 (D3): the origin's Clarify answers, as one older entry, when no row records them.
   const k = clarifyAnswerCount(clarify);
-  const recorded = (Array.isArray(runs) ? runs : []).some((r) => (Array.isArray(r?.rows) ? r.rows : []).some((x) => parseLogMeta(x?.meta)?.source === 'clarify'));
+  // Slice 20 (D3): an agent's answered question is no record of the Clarify.
+  const recorded = (Array.isArray(runs) ? runs : []).some((r) => (Array.isArray(r?.rows) ? r.rows : [])
+    .some((x) => parseLogMeta(x?.meta)?.source === 'clarify' && !parseAgentAskLine(x?.text)));
   if (k !== null && !recorded) {
     const away = clarify.answeredBy === AWAY_ANSWERER || (clarify.night != null && typeof clarify.night === 'object');
     out.push({ key: 'clarify', run: null, text: away ? `${clarifyText(k)} · by Away mode` : clarifyText(k) });
   }
-  for (const { index = null, rows = [] } of Array.isArray(runs) ? runs : []) {
+  for (const { index = null, rows = [], asks } of Array.isArray(runs) ? runs : []) {
     let revises = 0;
+    const questions = [];
     for (const r of Array.isArray(rows) ? rows : []) {
       const text = String(r.text ?? '');
       const meta = parseLogMeta(r.meta);
@@ -285,6 +318,11 @@ export function buildFeatureHistory({ runs = [], changes = [], notes = [], clari
       if (meta) {
         entry = { key: `e-${r.id}`, run: meta.run ?? index, at: r.ts, kind: meta.kind, by: meta.by, source: meta.source, text,
           ...(meta.qid ? { qid: meta.qid } : {}), ...(meta.facts ? { facts: meta.facts } : {}) };
+        const parsed = meta.source === 'clarify' ? parseAgentAskLine(text) : null;
+        if (parsed) {
+          entry.ask = true;
+          if (parsed.form === null) questions.push({ entry, parsed });
+        }
       } else if (readToday(text)) entry = { key: `e-${r.id}`, run: index, text };
       if (approval) {
         if (entry) entry.rounds = revises;
@@ -292,6 +330,7 @@ export function buildFeatureHistory({ runs = [], changes = [], notes = [], clari
       }
       if (entry) out.push(entry);
     }
+    pairAsks(questions, asks);
   }
   for (const e of Array.isArray(changes) ? changes : []) {
     if (!e || typeof e !== 'object') continue;

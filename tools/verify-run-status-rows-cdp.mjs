@@ -92,6 +92,8 @@
 // (`decisions-older-{theme}-{width}.png`, each beside its `wave6-decisions-tab-plain-*` still).
 // Shaper slice 19 adds its case "decisions-fix-goal": run 3 a fix run whose saved goal is the gap goal; Show on its
 // Decisions plan row and on the chat card's step log reads the new words (`decisions-fix-goal-{theme}-{width}.png`).
+// Shaper slice 20 adds its case "decisions-agent-ask": run 3 an agent's answered question; its row names run 3 and its
+// Show lists its own answers, the first Clarify's row stays (`decisions-agent-ask-{theme}-{width}.png`).
 // Shaper slice 5 adds the `log` surface (SURFACE=log): the decisions world's record plus 24 base merges, a later round
 // of changes and a finished Verifier check. Its Log tab is shot in plain wording, light and dark at 1280px and 360px
 // (`log-{theme}-{width}.png`), and in technical wording at Expert with the Run logs fold opened (`log-folds-{theme}-1280.png`).
@@ -345,6 +347,8 @@ const SPECS = {
   'decisions-older': { spec: { done: [1, 2, 3], states: {} } },
   // Shaper slice 19 (R-qa-4): run 3 is a fix run whose saved goal is the gap goal, its plan approved after one revise.
   'decisions-fix-goal': { spec: { done: [1, 2, 3], states: {} } },
+  // Shaper slice 20 (R-po-3): run 3 holds an agent's answered question; the origin holds Clarify answers with no record.
+  'decisions-agent-ask': { spec: { done: [1, 2, 3], states: {} } },
   still: { spec: { done: SIXTEEN_RUN_STATES.base.done, states: { ...SIXTEEN_RUN_STATES.base.states, 3: { pipe: 'paused' }, 5: { pipe: 'error' }, 6: { pipe: 'stopped' } } } },
 };
 /** Seeds one world (cancelling the previous world's tickets and live runs) and its Chat thread; returns the routes. */
@@ -1842,6 +1846,63 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'dec
     }
     const back = JSON.parse(getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(fixGoal.featureId).outline);
     check(back.slices[2].goal === GAP_GOAL, `decisions-fix-goal: the saved goal reads back byte-equal (${JSON.stringify(back.slices[2].goal)})`);
+  }
+  // Shaper slice 20 (R-po-3): an agent's answered question on a later run. The origin run holds the Clarify answers
+  // with no record; run 3 holds an agent's "answer(s) received" line with its clarify-sourced record and the saved
+  // step_questions row. The agent's row names run 3 and its Show lists its own answers; the first Clarify's row stays
+  // on the whole feature. The saved rows read back byte-equal.
+  { const ask = seed('decisions-agent-ask');
+    const CLARIFY_ROW = [JSON.stringify({ questions: [{ id: 'q1', question: 'Who can merge on red?' }, { id: 'q2', question: 'Where does the gate run?' }] }),
+      JSON.stringify({ answers: [{ id: 'q1', choice: 'Release managers only' }, { id: 'q2', choice: 'On main only' }] })];
+    getDb().prepare('INSERT INTO clarify (pipeline_id, questions, answers) VALUES (?, ?, ?)').run(ask.origin, ...CLARIFY_ROW);
+    const threePid = ask.pipelineOf(3);
+    const ASK_LINE = 'Implementation: 2 answer(s) received by proof (round 1).';
+    const ASK_META = JSON.stringify(logMeta({ kind: 'decision', by: 'you', source: 'clarify', facts: { answers: 2 } }));
+    const askId = getDb().prepare('INSERT INTO pipeline_events (pipeline_id, ts, text, actor, meta) VALUES (?, ?, ?, ?, ?)')
+      .run(threePid, new Date(Date.UTC(2026, 10, 28, 9, 0)).toISOString(), ASK_LINE, 'proof', ASK_META).lastInsertRowid;
+    const STEP_ROW = [JSON.stringify({ questions: [{ id: 'a1', question: 'Which list?' }, { id: 'a2', question: 'How often?' }] }),
+      JSON.stringify({ answers: [{ id: 'a1', question: 'Which list?', choice: 'All of them' }, { id: 'a2', question: 'How often?', choice: 'Every hour' }], answeredBy: 'proof' })];
+    getDb().prepare('INSERT INTO step_questions (pipeline_id, step_key, round, node_id, agent_key, questions, answers) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(threePid, 'x:n_impl:1', 1, 'n_impl', 'implementer', ...STEP_ROW);
+    const ASKED = ['Which list? → All of them', 'How often? → Every hour'];
+    /** The visible tab's "2 questions were answered" rows: the run label beside each, and what its Show opens. */
+    const ASK_ROWS = `(() => {
+      const t = [...document.querySelectorAll('.gpage-decisions')].find((x) => x.offsetParent); if (!t) return null;
+      return [...t.querySelectorAll('ul.plan-checks > li')].filter((li) => li.querySelector('.plan-check-label')?.textContent === '2 questions were answered')
+        .map((li) => { const b = li.querySelector('.chat-rc-log-show'); if (b && b.getAttribute('aria-expanded') !== 'true') b.click();
+          const d = li.querySelector('.chat-rc-log-detail');
+          return { note: li.querySelector('.plan-check-detail')?.textContent || '', expanded: b ? b.getAttribute('aria-expanded') : null,
+            hidden: !d || d.hidden, lines: d ? [...d.querySelectorAll('li')].map((x) => x.textContent) : [] }; });
+    })()`;
+    for (const theme of THEMES) {
+      for (const width of [WIDE, DECISIONS_NARROW]) {
+        await metrics(width);
+        const where = `decisions-agent-ask, ${theme}, ${width}px`;
+        await go(`${ask.page}/decisions`, theme);
+        if (!await waitFor(`(() => { const t = [...document.querySelectorAll('.gpage-decisions')].find((x) => x.offsetParent); return !!t && !!t.querySelector('h3.shape-decisions-head'); })()`, `${where}: the Decisions tab`)) continue;
+        const rows = await ev(ASK_ROWS) || [];
+        await sleep(300);
+        const opened = await ev(ASK_ROWS) || [];
+        const agent = opened.find((r) => r.note.includes('Run 3 · '));
+        const first = opened.find((r) => r.note.includes('the whole feature'));
+        check(rows.length === 2 && opened.length === 2, `${where}: two "2 questions were answered" rows (${JSON.stringify(opened)})`);
+        check(!!agent, `${where}: the agent's row names "Run 3 · …" (${JSON.stringify(opened.map((r) => r.note))})`);
+        check(!!agent && agent.expanded === 'true' && !agent.hidden && JSON.stringify(agent.lines) === JSON.stringify(ASKED),
+          `${where}: the agent's Show lists its own answers, not the Clarify's (${agent && JSON.stringify(agent.lines)})`);
+        check(!!first && first.lines.some((x) => x.startsWith('Who can merge on red?')), `${where}: the first Clarify's row stays on the whole feature with its lines (${first && JSON.stringify(first.lines)})`);
+        const m = await ev(DECISIONS_MEASURE);
+        check(!!m && m.tab.sw <= m.tab.cw && m.page.sw <= m.page.cw, `${where}: no sideways scroll`);
+        check(!!m && m.cut.length === 0, `${where}: no sentence is cut (${m && JSON.stringify(m.cut)})`);
+        await shotOf('.gpage-decisions', `decisions-agent-ask-${theme}-${width}.png`);
+        await besideStill(`decisions-agent-ask-${theme}-${width}.png`, `wave6-decisions-tab-plain-${width === DECISIONS_NARROW ? `narrow-${theme}` : theme}.png`, `decisions-agent-ask-vs-still-${theme}-${width}.png`, theme);
+      }
+    }
+    const event = getDb().prepare('SELECT text, meta FROM pipeline_events WHERE id = ?').get(askId);
+    check(!!event && event.text === ASK_LINE && event.meta === ASK_META, `decisions-agent-ask: the agent's line and record read back byte-equal (${JSON.stringify(event)})`);
+    const row = getDb().prepare('SELECT questions, answers FROM clarify WHERE pipeline_id = ?').get(ask.origin);
+    check(!!row && row.questions === CLARIFY_ROW[0] && row.answers === CLARIFY_ROW[1], 'decisions-agent-ask: the clarify row reads back byte-equal');
+    const step = getDb().prepare('SELECT questions, answers FROM step_questions WHERE pipeline_id = ?').all(threePid);
+    check(step.length === 1 && step[0].questions === STEP_ROW[0] && step[0].answers === STEP_ROW[1], 'decisions-agent-ask: the step_questions row reads back byte-equal');
   }
   // Shaper slice 11 (H7): saved before the rename. A marked feature holds the two lines the app saved in the old words:
   // an approval line with no record and the Verifier's answer line with its record. The tab reads the approval as today

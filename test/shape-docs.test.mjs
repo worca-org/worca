@@ -1539,3 +1539,14 @@ test('slice 19: the guide says a fix run\'s or change run\'s saved goal shows in
   assert.deepEqual(missing(said, [/change run/i, /\bold words\b/i, /\bnew words\b/i, 'the criterion holds in its own run', /chat card/i,
     /Decisions tab/, /flag/i, /saved goal/i, /\bprompt\b/i, /\b(?:not|never)\b[^.]*\bchange|\bunchanged\b/i]), []);
 });
+
+// ── Shaper slice 20 (R-po-3): an agent's answered question is a row on its run ──────────────────────────────────────
+test('slice 20: the guide says an agent\'s answered questions are a row on its run with its own answers under Show', () => {
+  const small = slices['shape-it-first.md'];
+  const from = small.indexOf('The feature page\'s Decisions tab draws that record');
+  assert.ok(from >= 0, 'the Decisions paragraph');
+  const sentences = small.slice(from, small.indexOf('Readers of the Shaper', from)).split(/(?<=\.)\s+/);
+  const said = sentences.find((s) => /\bagent/i.test(s) && /\banswered questions\b/i.test(s)) || '';
+  assert.ok(said, 'a sentence about an agent\'s answered questions');
+  assert.deepEqual(missing(said, [/\brow\b/i, /\brun\b/i, /\bown answers\b/i, /\bShow\b/, /first Clarify/, /\b(?:stays|kept|remains)\b/i]), []);
+});
