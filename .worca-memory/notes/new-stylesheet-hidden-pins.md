@@ -2,7 +2,7 @@
 name: new-stylesheet-hidden-pins
 description: Tests outside a feature's own list that a new ui/public stylesheet, icon or design-system doc edit trips; read before planning or reviewing CSS, an icon or a gu
 paths: ui/public/**/*.css, ui/public/parts.json, ui/public/icons.mjs, ui/public/shell/self-hosted.css, docs/design-system.md
-updated: 2026-11-30T20:43:46.847Z
+updated: 2026-12-01T18:21:10.648Z
 author: Denislav Prinov
 ---
 
@@ -46,6 +46,13 @@ More pins, checked at `960769979` (run page restyle 05, refine, 2026-11-30):
 - `ui-functional-css:154-162` takes the FIRST rule whose selector is exactly `.rd-kv-row` and expects `display:grid`:
   a bare `.rd-kv-row` in a part that loads earlier (even inside `@container`) hijacks it.
 - Parts are concatenated with nothing between them: a new part must end with a newline.
+- `test/split-by-feature-css.test.mjs` "real style.css … no problem" (run page restyle 13, 2026-12-01; the only new red
+  of the chain's first whole suite, missed by 12 runs that ran only their own files): every depth-0 comment line that
+  opens with `/* ---` (or `===`, `###`, `──`) is a SECTION heading, and its title must match exactly one feature's
+  `css` regex in `tools/split-by-feature/feature-map.json` ("unmapped CSS section: …"). A new part's first-line heading,
+  or a retitled one, must start with a mapped prefix (`Running detail:` for runs/*, `Statistics view` for stats rules),
+  or be a plain `/* … */` comment (its rules then join the previous section). Check in one call:
+  `splitCss(readStyleCss(), loadMap(root)).problems` (`tools/split-by-feature/css.mjs`, `plan.mjs`).
 
 Unpinned shared rule, checked at `e7cafe732` (run page restyle 06, refine, 2026-11-30): `running-detail-bar.css:293`
 `.rd-stats{display:grid;…}` sits right above the run page's `.rd-facts` rules (`:294-298`) but is the feature page's
