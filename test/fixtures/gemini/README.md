@@ -21,6 +21,7 @@ the row says otherwise.
 | `untrusted.stderr.txt` | `BASE -p …` without trust: exit 55, nothing on stdout |
 | `resume-unknown.stderr.txt` | `gemini -p hi -o stream-json --resume <unknown uuid>`: exit 42, nothing on stdout |
 | `policy-error.stderr.txt` | `--admin-policy` naming a TOML whose rule has `commandPrefix` but no `toolName`: the file is reported on stderr and IGNORED, and the run goes on with no worca rule (the adapter treats this line as fatal) |
+| `policy-unsafe-pattern.stderr.txt` | 0.71.1 (captured 2026-12-01, `GEMINI_API_KEY=x` and a dead `GOOGLE_GEMINI_BASE_URL`, no sign-in needed): `--admin-policy` naming the rule worca wrote for `Read(.env)` before the fix, `argsPattern` `"(?:[^"]*(?:/|\\\\))?\.[Ee][Nn][Vv]"`. The block (header, reason, `Pattern:`, `Suggestion:`) is printed twice, then the run goes on; the adapter's error carries the first block |
 
 Other facts from the same spike (not files):
 
@@ -34,3 +35,14 @@ Other facts from the same spike (not files):
 - Without trust (`--skip-trust` or `GEMINI_CLI_TRUST_WORKSPACE=true`) a headless run exits 55; with `--skip-trust` the
   checkout's MCP servers stay off, so the adapter sets the env var.
 - `result.stats` carries tokens per model and no cost.
+
+Checked on 0.71.1 (2026-12-01), the policy loader only (`packages/core/src/policy/utils.ts` `compileArgsPattern`):
+
+- An `argsPattern` is compiled as RE2 and refused, with its rule, when it is longer than 2048 characters, compiles to
+  more than 2000 instructions, or matches `\([^)]*[*+?{][^\n\r\x{2028}\x{2029}]*\)[*+?{]` (a group holding a quantifier
+  character, itself followed by one: the `?` of `(?:` counts). worca writes optional parts as `(?:|x)`. The Normal and
+  Secure sets' policy files (with server-wide MCP denies added) load with no error; their largest path pattern is 429
+  characters and 135 instructions (a long home, case folded). Gemini's RE2 matcher denies the same paths as before.
+- A rule with `mcpName` and no `toolName` fails the schema ("Field \"rule.0.toolName\": Invalid input"), which drops
+  the whole file; `toolName = "*"` beside it loads.
+- Not re-captured on 0.71.1: the stream-json files above (they need a sign-in).
