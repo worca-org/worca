@@ -1,7 +1,7 @@
 ---
 name: plan-shape-check-paths
 description: How the plan shape check reads repo paths (ranges, globs, the 200-key cap); read before writing or revising a plan's Decisions table or path citations
-updated: 2026-12-01T00:40:54.661Z
+updated: 2026-12-01T11:23:09.099Z
 author: Denislav Prinov
 ---
 
@@ -17,7 +17,11 @@ v3, 2026-12-01, a whole plan-review cycle):
   "not in the repo", even when it exists. Each `path:N` with a new N is its own key. Cite `` `path` `` once, then bare
   `` `:N` `` spans after it (a bare `:N` is not a path).
 - `path:N` is found only when the file has at least N lines (files over 2 MB, e.g. `ui/public/app.js`, skip the check).
-- "(new)" applies to EVERY path on its line.
+- "(new)" applies to EVERY path on its line, and only the exact token `(new)` counts: `(new; …` or "the file is new"
+  elsewhere does not. Every line naming a new file needs it, a Green run line and a mutation-table row included.
+- **Section titles drop the perspective.** The prompt lists headings as `Problem and goal (Product)`, but the check
+  matches the bare title: `## 1. Problem and goal (Product)` fails `sections` ("Missing: Problem and goal …") while
+  `## 1. Problem and goal` passes (slice 2 plan, 2026-12-01).
 - A `|` inside a code span in a table row splits the cell; write "a, b or c" instead.
 - `placeholders` reads code spans line by line: a backticked row name that wraps onto the next line leaves its
   `<img src=x onerror=…>` sample "outside code" and fails ("Placeholder … left in the plan"; v6 refine, 2026-12-01).
