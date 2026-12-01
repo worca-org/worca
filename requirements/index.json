@@ -78,7 +78,7 @@
       "level": "UR",
       "parent": null,
       "status": "draft",
-      "priority": null,
+      "priority": "wont",
       "verify": null,
       "owner": null,
       "tags": [],
@@ -216,7 +216,7 @@
       "level": "UR",
       "parent": null,
       "status": "draft",
-      "priority": null,
+      "priority": "must",
       "verify": null,
       "owner": null,
       "tags": [],
@@ -427,7 +427,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-001"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -450,7 +452,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-002"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -473,7 +477,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-003"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -496,7 +502,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-003"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -519,7 +527,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-004"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -542,7 +552,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-005"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -565,7 +577,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-005"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -588,7 +602,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-005"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -611,7 +627,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-006"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -634,7 +652,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-006"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -657,7 +677,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-007"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -680,7 +702,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-007"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -703,7 +727,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-008"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -726,7 +752,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-008"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -749,7 +777,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-009"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -772,7 +802,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-010"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -795,7 +827,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-010"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -818,7 +852,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-010"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -841,7 +877,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-011"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -864,7 +902,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-012"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -887,7 +927,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-012"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -910,7 +952,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-012"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -933,7 +977,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-012"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -956,7 +1002,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-012"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -979,7 +1027,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-013"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -1002,7 +1052,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-013"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -1025,7 +1077,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-014"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -1048,7 +1102,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-014"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -1071,7 +1127,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-015"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
@@ -1094,7 +1152,9 @@
       "verify": null,
       "owner": null,
       "tags": [],
-      "traces": [],
+      "traces": [
+        "UR-015"
+      ],
       "since": null,
       "deprecated": null,
       "supersededBy": null,
