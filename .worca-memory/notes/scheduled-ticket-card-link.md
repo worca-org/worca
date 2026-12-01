@@ -2,7 +2,7 @@
 name: scheduled-ticket-card-link
 description: Read before changing which fired scheduler ticket may start a run linked to a chat card, or any guard keyed on a ticket's card link (ui/server.mjs startRunHandl
 paths: ui/server.mjs, src/core/scheduler.mjs, src/core/ask/proposal.mjs
-updated: 2026-12-01T08:02:38.797Z
+updated: 2026-12-01T09:47:58.264Z
 author: Denislav Prinov
 ---
 
@@ -23,12 +23,15 @@ review cycle 4.
 
 How to apply:
 - Read the card link as `ticket.askCardId || body.askCardId` (body = the ticket's request) in every fire-time guard.
+  Fixed that way at `fireTicket` (cycle 5). Each arm has its own row in `test/scheduler-presets.test.mjs`: "a ticket
+  from an Ask card never fires on Permissive…" pins the column arm (its fixture keeps the link in the column only; a
+  real once ticket has it in both), and "a series from an Ask card never fires on Permissive either…" pins the body
+  arm, for both Run now and the timed fire.
 - When widening the card-ownership check, list every guard keyed on the card link and run its series twin.
-  `test/scheduler-presets.test.mjs` "a ticket from an Ask card never fires on Permissive" covers once tickets only.
 - The card check is doubled: once before the awaits (~2864) and again before launch (~3608). Dropping either equality
-  alone is caught by the other, so it is equivalent. Dropping both survived all 107 server card/schedule tests. A
-  refusal row needs a fake fired ticket of ANOTHER series: `mod.invokeStartRun(body, { ticket: { id, scheduleId:
-  'sch_0badbeef', runAt } })` must answer 409 and add no `mod.runs` entry.
+  alone is caught by the other, so it is equivalent. Dropping both still survived all 108 server card/schedule tests at
+  cycle 5. A refusal row needs a fake fired ticket of ANOTHER series: `mod.invokeStartRun(body, { ticket: { id,
+  scheduleId: 'sch_0badbeef', runAt } })` must answer 409 and add no `mod.runs` entry.
 - Older race, still open: two schedule POSTs for one proposed card (`Promise.all` of a `repeat` and a `scheduledFor`)
   both answer 202. The card is left with `runId` T and `scheduleId` S: `scheduleRequest` never re-checks the card, and
   the once flip keeps `scheduleId`.
