@@ -1,7 +1,7 @@
 ---
 name: chat-run-proposal-mock-walk
 description: Read before walking the chat run proposal card, the Scheduled line or the Advanced sheet against a WORCA_MOCK server: what the mock cannot produce, how to set e
-updated: 2026-12-01T09:38:11.798Z
+updated: 2026-12-01T10:59:21.039Z
 author: Denislav Prinov
 ---
 
@@ -39,22 +39,30 @@ Learned on the compact proposal cards Web UI walks (2026-12-01, cycles 1 and 2, 
 **Series from a chat card (fix cycle 3, `ownSeries`):**
 - At `b7b5be31d` every fired series ticket of a chat card was refused with 409 `card is scheduled`. The proposal-card
   branch lets them run, and the card stays `scheduled`.
-- That opened a Permissive bypass, which was still open on 2026-12-01:
-  - `fireTicket`'s preset guard checks `ticket.askCardId`, but series tickets (`runScheduleNow`, `materializeNext`)
-    never set it.
-  - `permissiveCardNote` passes `askLink && picked`.
-  - Reproduce in this ORDER: schedule with a Normal preset, THEN turn the preset Permissive, then Run now. The run
-    starts on `permissive`.
+- That opened a Permissive bypass; fix cycle 4 closed it (`ticket.askCardId || body.askCardId`), verified live in web
+  UI review 3 for Run now AND the timed fire (both refused, the reason names the preset).
+  - Reproduce in this ORDER: schedule with a Normal preset, THEN turn the preset Permissive, then Run now.
   - Changing the preset first makes the card's Normal a stored override, so the run stays Normal and looks guarded.
-- The Scheduled line's Run now hold survives a double press, but not a chat switch: two presses on either side of a
-  switch start 2 runs. Hold `/run-now` with `page.route` to see it.
+- The Scheduled line's Run now hold now survives a chat switch too (`st.lineBusy`). A `/run-now` held by `page.route`
+  and never answered keeps the line locked across `context.setOffline` and a chat switch; `route.abort()` releases it.
+
+**More preconditions (review 3):**
+- Presets: `POST /api/presets {name, scope:{kind:'project', projectDir}, setup}`. A `scope.ref` key is refused.
+- A total cost limit cannot be reached in the mock: runs cost $0.00 and `totalCostLimitUsd: 0` is 400. Fulfil
+  `POST /api/run` with the server's own `403 {error:'total cost limit reached', budget}` instead.
+- `source-branch-required` fires only when the POST names no source branch: a checked-out (`current`) card, then
+  `PATCH` the project to `ask` before pressing Start.
+- A waiting run: `POST /api/run {…, after:{kind:'ticket', id}}`. After its ticket is cancelled it reads `scheduled`
+  until the scheduler's next tick (about a minute), then `missed`.
 
 **Browser traps:**
 - Playwright `locator.click()` waits forever on an `aria-disabled` button. A blocked Start looks like that. Press it
   with `page.mouse.click` at its box centre.
-- The side column opens 440 px wide. For 360 px, set `localStorage` `worca-cc.askSide.width='360'`,
-  `worca-cc.askSide.open='1'` and `worca-cc.ask.thread=<id>`, then reload `#runs`. The column sticks open for later
-  steps: set `worca-cc.askSide.open='0'` afterwards.
+- The side column opens 440 px wide. For 360 px, set `localStorage` `worca-cc.askSide.width='360'`. Setting
+  `worca-cc.ask.thread=<id>` + `askSide.open='1'` and reloading `#runs` sometimes opened New chat instead (review 3:
+  the panel restores the stored chat only on a bare first open). What always worked: load `#chat/<id>`, set
+  `askSide.open='0'` and the width, `location.hash='#runs'`, then click `#topnav-ask`. Set `askSide.open='0'` afterwards.
+- A branch picked on a card is lost on any chat switch (the card rebuilds unpicked); re-pick after returning.
 - New run's Feedback loops row (`#agent-body-feedbacks`) is Expert-only; at Advanced it is hidden.
 - Measure the branch line with SHORT names (`main`, `dev`) at 390 px and in the side column, not only the long
   checklist branch. The feature branch takes the width, and the picked source shrank to `i`, or to nothing, on

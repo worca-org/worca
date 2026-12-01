@@ -2,7 +2,7 @@
 name: chat-branch-line-widths
 description: Read before changing how the chat run proposal card's branch line shares its width (run-proposal.css .ask-rpc-src, .ask-rpc-feat, the picker's tip host) or its
 paths: ui/public/chat/run-proposal.css, ui/public/chat/run-proposal-view.mjs, tools/verify-chat-layout-cdp.mjs
-updated: 2026-12-01T09:38:11.798Z
+updated: 2026-12-01T10:59:21.039Z
 author: Denislav Prinov
 ---
 
@@ -35,9 +35,15 @@ Measured on 2026-12-01 in headless Chrome, while fixing web UI review 2, major 3
 - Before a pick, `Pick a source branch` shows about 11 characters beside a 13-character feature tail.
 - Before the fix, the feature's tail painted 8 to 22 px past the card there. No check caught it.
 
-**Equivalent mutants:** `flex-shrink:0` on the plain source or on the picked host. Beside the feature's 1000, the
-source loses under 0.5 px either way, and both stayed green in the sweep. Do not add them back. They also force an
-overflow once the feature is at its floor.
+**Trap: a sub-pixel loss is NOT harmless (web UI review 3, 2026-12-01).** Fix cycle 4 dropped `flex-shrink:0` on the
+plain source and the picked host as "equivalent mutants" (the source loses under 0.5 px beside the feature's 1000).
+That loss is what breaks the line: `.note-mid-head` has `text-overflow:ellipsis`, and Chrome paints the `…` for ANY
+shortfall. Live at 390 px and in the 360 px column (DPR 1 and 2): `ma` got a 14.375 px box for 14.406 px of text, so a
+picked `main` read `m…in`, `dev` read `d…v`, and checked-out read `m…in (chec…`. At 440 px and wider it was whole.
+`verify:chat-layout` stayed green (366 ok): `SRC_SEEN` compares integer `clientWidth`/`scrollWidth`, which round the
+1/32 px away. Prove "shows whole" with a Range: `r = document.createRange(); r.selectNodeContents(head)`; the name is
+whole only if `head.getBoundingClientRect().width >= r.getBoundingClientRect().width`. Look at a screenshot too.
+Which rule fixes it was not tested here.
 
 **Proof traps (`tools/verify-chat-layout-cdp.mjs`):**
 - `TIP()`'s `srcTail` reads only `.note-mid-tail`. It passes while the visible head is squeezed, so measure the head too
