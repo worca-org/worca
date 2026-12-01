@@ -7,7 +7,7 @@ import { SKIP_ACCEPTED } from './prototype.mjs';
 import { STOP_DONE_RE, settledLine } from './run-stops.mjs';
 import { reqChangeLogText } from './req-change.mjs';
 import { storyReceiptLine } from './story.mjs';
-import { NEW_WORDS, rewordStored } from './stored-words.mjs';
+import { NEW_WORDS, rewordStored, rewordGoal } from './stored-words.mjs';
 
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 
@@ -150,7 +150,7 @@ export function buildDecisionLog({ clarify = null, origin = [], sliced = false, 
       detail: clarify.questions.map((q) => `${(q && q.question) || ''} → ${choiceOf(byId.get(String(q && q.id))) || '—'}`) });
   }
   const sliceOf = (i) => slices.find((s) => s.index === i) || null;
-  const goalOf = (i) => { const s = sliceOf(i); return s ? [s.goal ? `Goal: ${s.goal}` : '', ...(s.acceptance || []).map((a) => `✓ ${a}`)].filter(Boolean) : []; };
+  const goalOf = (i) => { const s = sliceOf(i); return s ? [s.goal ? `Goal: ${criteria ? rewordGoal(s.goal) : s.goal}` : '', ...(s.acceptance || []).map((a) => `✓ ${a}`)].filter(Boolean) : []; };
   const walk = (events, run) => {
     let revises = 0;
     events.forEach((text, n) => {

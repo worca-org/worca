@@ -9,7 +9,7 @@ import { stopAnswerSentence, stripRequirementIds, plainRunTitle, GENERIC_STOP_WO
 import { STOP_DONE_RE } from './run-stops.mjs';
 import { CARE_LABELS } from './feature-record.mjs';
 import { noteDecisionSentence } from './note-answers.mjs';
-import { rewordStored } from './stored-words.mjs';
+import { rewordStored, rewordGoal } from './stored-words.mjs';
 
 export const WAITING_LEAD = 'Every choice made while this feature was built. Nothing here needs you.';
 export const GROUP_HEADS = Object.freeze({ worca: 'Decided for you by Worca', you: 'Decided by you' });
@@ -206,7 +206,7 @@ export function decisionTabModel(f, { plain = false, criteria = false, runTitleO
     if (r.source === 'clarify' && Array.isArray(clarifyDetail)) detail = clarifyDetail.map((x) => words(String(x)));
     else if (r.source === 'outline' && r.decision !== 'flat') {
       detail = (Array.isArray(f.slices) ? f.slices : []).map((s) => runLabelOf(s.index));
-    } else if (r.source === 'plan' && run && sliceOf(run)?.goal) detail = [words(`Goal: ${sliceOf(run).goal}`)];
+    } else if (r.source === 'plan' && run && sliceOf(run)?.goal) detail = [words(`Goal: ${c.criteria ? rewordGoal(sliceOf(run).goal) : sliceOf(run).goal}`)];
     const l = line(r, { key: r.key, text, run, detail });
     if (r.source === 'plan' && !(r.rounds > 0)) fold.push(l);
     else rows.push(l);

@@ -167,3 +167,47 @@ test('slice 18: it shoots decisions-older-{theme}-{width}.png for both themes an
   assert.match(s, /wave6-decisions-tab-plain-\$\{[^\n]*narrow-\$\{[\w.]+\}/, 'the still, the narrow one at the narrow width');
   assert.match(s, /decisions-older-vs-still-\$\{[\w.]+\}-\$\{[\w.]+\}\.png/, 'the pair\'s file');
 });
+
+// ── Slice 19 (D9): a fix run's goal under Show, on the Decisions tab and the step log ────────────────────────────────
+/** The "decisions-fix-goal" world alone: from the block that seeds it to the next block's comment or the surface's end. */
+function fixGoalWorld() {
+  const own = ownSection();
+  const seeded = own.indexOf("seed('decisions-fix-goal')");
+  assert.ok(seeded >= 0, 'the decisions surface seeds the world "decisions-fix-goal"');
+  // A world is a block at the surface's own indent; the next one opens with a comment at that indent.
+  const from = Math.max(0, own.lastIndexOf('\n  {', seeded));
+  const next = own.indexOf('\n  // ', seeded);
+  return own.slice(from, next < 0 ? undefined : next);
+}
+
+test('slice 19: "decisions-fix-goal" seeds a fix run whose outline goal is the gap goal, and a plan approved after one revise', () => {
+  assert.match(src(), /'decisions-fix-goal':\s*\{\s*spec:/, 'the world is in SPECS');
+  const s = fixGoalWorld();
+  assert.match(s, /UPDATE shape_features SET outline/, 'the goal is seeded in the saved outline');
+  assert.match(s, /the requirement holds in its own run|GOAL_SENTENCES/, 'the gap goal, in the words Worca saves');
+  assert.ok(s.includes('Plan approval **revise**'), 'one revise');
+  assert.ok(s.includes('Plan approval **approve**'), 'then the approval');
+});
+
+test('slice 19: it opens Show on the Decisions row and the step log, checks the new words, and reads the saved goal back', () => {
+  const s = fixGoalWorld();
+  assert.match(s, /gpage-decisions/, 'the Decisions tab');
+  assert.match(s, /step log/i, 'the step log line');
+  assert.match(s, /chat-rc-log-show/, 'Show');
+  assert.match(s, /\.click\(\)/);
+  assert.match(s, /chat-rc-log-detail/, 'what Show opens is read');
+  assert.ok(s.includes('the criterion holds in its own run'), 'the new lead');
+  assert.ok(s.includes('The criterion and what is missing'), 'the new block sentence');
+  assert.match(s, /outside the fence/i, 'no "requirement" outside the fenced data');
+  assert.match(s, /SELECT outline FROM shape_features/, 'the saved outline is read back');
+  assert.match(s, /\.goal\b[^\n]*===/, 'the saved goal, byte-equal');
+});
+
+test('slice 19: it shoots decisions-fix-goal-{theme}-{width}.png for both themes and widths, beside the Decisions still', () => {
+  const s = fixGoalWorld();
+  assert.match(s, /for \(const theme of THEMES\)/);
+  assert.match(s, /\[WIDE, DECISIONS_NARROW\]/);
+  assert.match(s, /decisions-fix-goal-\$\{[\w.]+\}-\$\{[\w.]+\}\.png/, 'the shot, per theme and width');
+  assert.match(s, /besideStill\(/);
+  assert.match(s, /wave6-decisions-tab-plain-\$\{[^\n]*narrow-\$\{[\w.]+\}/, 'the still, the narrow one at the narrow width');
+});

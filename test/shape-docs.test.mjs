@@ -1530,3 +1530,12 @@ test('slice 18: the guide says an older feature\'s Verifier answers and Clarify 
   assert.ok(says(/\bolder\b/i, /Verifier answers/, /Clarify answers/, /\brows?\b/i, /saved line/i),
     'one sentence: both are rows, read from their saved line and from the feature\'s Clarify answers');
 });
+
+// ── Shaper slice 19 (R-qa-4): a fix run's goal under Show reads the new words ───────────────────────────────────────
+test('slice 19: the guide says a fix run\'s or change run\'s saved goal shows in the new words under Show, and nothing saved changes', () => {
+  const sentences = slices['shape-it-first.md'].split(/(?<=\.)\s+/);
+  const said = sentences.find((s) => /\bfix run/i.test(s) && /\bgoal\b/i.test(s) && /\bShow\b/.test(s)) || '';
+  assert.ok(said, 'a sentence about a fix run\'s goal under Show');
+  assert.deepEqual(missing(said, [/change run/i, /\bold words\b/i, /\bnew words\b/i, 'the criterion holds in its own run', /chat card/i,
+    /Decisions tab/, /flag/i, /saved goal/i, /\bprompt\b/i, /\b(?:not|never)\b[^.]*\bchange|\bunchanged\b/i]), []);
+});

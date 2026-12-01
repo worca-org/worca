@@ -90,6 +90,8 @@
 // Shaper slice 18 adds its case "decisions-older": the two Verifier answer lines and the origin's Clarify answers saved
 // with no record; the Away gap row is in Worca's group, the rest in "Decided by you", no row shows a time
 // (`decisions-older-{theme}-{width}.png`, each beside its `wave6-decisions-tab-plain-*` still).
+// Shaper slice 19 adds its case "decisions-fix-goal": run 3 a fix run whose saved goal is the gap goal; Show on its
+// Decisions plan row and on the chat card's step log reads the new words (`decisions-fix-goal-{theme}-{width}.png`).
 // Shaper slice 5 adds the `log` surface (SURFACE=log): the decisions world's record plus 24 base merges, a later round
 // of changes and a finished Verifier check. Its Log tab is shot in plain wording, light and dark at 1280px and 360px
 // (`log-{theme}-{width}.png`), and in technical wording at Expert with the Run logs fold opened (`log-folds-{theme}-1280.png`).
@@ -190,7 +192,7 @@ const { runRolesOf } = await imp('../src/shared/shape/requirements.mjs');
 const { careRunGraph } = await imp('../src/core/shape/care-run.mjs');
 const { world, SIXTEEN_RUN_STATES, SIXTEEN_RUN_LINKS } = await imp('../test/helpers/shape-sixteen-runs.mjs');
 const { planStop, gateStop } = await imp('../src/shared/shape/run-stops.mjs');
-const { NEW_WORDS } = await imp('../src/shared/shape/stored-words.mjs');
+const { NEW_WORDS, GOAL_SENTENCES } = await imp('../src/shared/shape/stored-words.mjs');
 const { getDb } = await imp('../src/core/db.mjs');
 const { recordCostDelta } = await imp('../src/core/cost-budget.mjs');
 const { logMeta } = await imp('../src/shared/shape/feature-log.mjs');
@@ -341,6 +343,8 @@ const SPECS = {
   'decisions-long-picks': { spec: { done: [1, 2, 3], states: {} } },
   // Shaper slice 18 (R-arch-3): an older feature: its Verifier answers and Clarify answers saved with no record.
   'decisions-older': { spec: { done: [1, 2, 3], states: {} } },
+  // Shaper slice 19 (R-qa-4): run 3 is a fix run whose saved goal is the gap goal, its plan approved after one revise.
+  'decisions-fix-goal': { spec: { done: [1, 2, 3], states: {} } },
   still: { spec: { done: SIXTEEN_RUN_STATES.base.done, states: { ...SIXTEEN_RUN_STATES.base.states, 3: { pipe: 'paused' }, 5: { pipe: 'error' }, 6: { pipe: 'stopped' } } } },
 };
 /** Seeds one world (cancelling the previous world's tickets and live runs) and its Chat thread; returns the routes. */
@@ -1783,6 +1787,61 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'dec
     check(JSON.stringify(saved) === JSON.stringify(OLDER_LINES.map((text) => ({ text, meta: null }))), `decisions-older: the saved lines read back byte-equal, still with no record (${JSON.stringify(saved)})`);
     const row = getDb().prepare('SELECT questions, answers FROM clarify WHERE pipeline_id = ?').get(older.origin);
     check(!!row && row.questions === CLARIFY_ROW[0] && row.answers === CLARIFY_ROW[1], 'decisions-older: the clarify row reads back byte-equal');
+  }
+  // Shaper slice 19 (R-qa-4): a fix run's goal. Run 3's saved goal is the gap goal Worca writes (verifier.mjs gapGoal),
+  // in the old words; its plan was approved after one revise. Show on the Decisions plan row and on the chat card's step
+  // log line reads the new words; nothing outside the fence says "requirement"; the saved goal reads back byte-equal.
+  { const fixGoal = seed('decisions-fix-goal');
+    const GAP_GOAL = `${GOAL_SENTENCES[0].old}\n\n${GOAL_SENTENCES[1].old}\n\n\`\`\`text\nR-po-2: A red build blocks the merge\nWhat is missing: the gate skips forks\n\`\`\``;
+    const o = JSON.parse(getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(fixGoal.featureId).outline);
+    o.slices[2] = { ...o.slices[2], goal: GAP_GOAL };
+    getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify(o), fixGoal.featureId);
+    const threePid = fixGoal.pipelineOf(3);
+    const ins = getDb().prepare('INSERT INTO pipeline_events (pipeline_id, ts, text, actor, meta) VALUES (?, ?, ?, ?, ?)');
+    const plan = (decision) => JSON.stringify(logMeta({ kind: 'decision', by: 'you', source: 'plan', run: 3, facts: { decision } }));
+    ins.run(threePid, new Date(Date.UTC(2026, 10, 28, 9, 0)).toISOString(), 'Plan approval **revise** by proof.', 'proof', plan('revise'));
+    ins.run(threePid, new Date(Date.UTC(2026, 10, 28, 9, 1)).toISOString(), 'Plan approval **approve** by proof.', 'proof', plan('approve'));
+    const NEW_LEAD = 'the criterion holds in its own run';
+    const NEW_BLOCK = 'The criterion and what is missing';
+    /** Clicks Show on the first visible row under `rootSel` whose detail holds a goal, and reads what it opened. */
+    const SHOW_GOAL = (rootSel, rowSel) => `(() => {
+      const root = [...document.querySelectorAll(${JSON.stringify(rootSel)})].find((x) => x.offsetParent); if (!root) return null;
+      const li = [...root.querySelectorAll(${JSON.stringify(rowSel)})].find((x) => [...x.querySelectorAll('.chat-rc-log-detail li')].some((d) => d.textContent.startsWith('Goal: ')));
+      if (!li) return null;
+      const b = li.querySelector('.chat-rc-log-show'); if (b && b.getAttribute('aria-expanded') !== 'true') b.click();
+      const d = li.querySelector('.chat-rc-log-detail');
+      return { expanded: b ? b.getAttribute('aria-expanded') : null, hidden: !d || d.hidden,
+        goal: [...d.querySelectorAll('li')].map((x) => x.textContent).find((t) => t.startsWith('Goal: ')) || '' };
+    })()`;
+    const judge = (where, g) => {
+      check(!!g && g.expanded === 'true' && !g.hidden, `${where}: Show opens the goal, aria-expanded 'true' (${JSON.stringify(g)})`);
+      const text = (g && g.goal) || '';
+      check(text.includes(NEW_LEAD) && text.includes(NEW_BLOCK), `${where}: the goal reads "${NEW_LEAD}" and "${NEW_BLOCK}" (${text.slice(0, 240)})`);
+      const at = text.indexOf('```');
+      check(!/requirement/i.test(at < 0 ? text : text.slice(0, at)), `${where}: no "requirement" outside the fence (${text.slice(0, 240)})`);
+    };
+    for (const theme of THEMES) {
+      for (const width of [WIDE, DECISIONS_NARROW]) {
+        await metrics(width);
+        const where = `decisions-fix-goal, ${theme}, ${width}px`;
+        await go(`${fixGoal.page}/decisions`, theme);
+        if (!await waitFor(`(() => { const t = [...document.querySelectorAll('.gpage-decisions')].find((x) => x.offsetParent); return !!t && !!t.querySelector('h3.shape-decisions-head'); })()`, `${where}: the Decisions tab`)) continue;
+        const row = await ev(SHOW_GOAL('.gpage-decisions', 'li.shape-feature-decision'));
+        judge(`${where}, Decisions plan row`, row);
+        const m = await ev(DECISIONS_MEASURE);
+        check(!!m && m.tab.sw <= m.tab.cw && m.page.sw <= m.page.cw, `${where}: no sideways scroll`);
+        await shotOf('.gpage-decisions', `decisions-fix-goal-${theme}-${width}.png`);
+        await besideStill(`decisions-fix-goal-${theme}-${width}.png`, `wave6-decisions-tab-plain-${width === DECISIONS_NARROW ? `narrow-${theme}` : theme}.png`, `decisions-fix-goal-vs-still-${theme}-${width}.png`, theme);
+        // The step log: the chat card's "Plan approved" line for run 3 (the same paintFeatureLog node the feature view uses).
+        await go(fixGoal.card, theme);
+        if (!await waitFor(`(() => { const r = [...document.querySelectorAll('.chat-rc-log')].find((x) => x.offsetParent); return !!r && [...r.querySelectorAll('.chat-rc-log-detail li')].some((d) => d.textContent.startsWith('Goal: ')); })()`, `${where}: the step log line with a goal`)) continue;
+        const line = await ev(SHOW_GOAL('.chat-rc-log', 'li.chat-rc-log-row'));
+        judge(`${where}, step log`, line);
+        await shotOf('.chat-rc-log', `decisions-fix-goal-log-${theme}-${width}.png`);
+      }
+    }
+    const back = JSON.parse(getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(fixGoal.featureId).outline);
+    check(back.slices[2].goal === GAP_GOAL, `decisions-fix-goal: the saved goal reads back byte-equal (${JSON.stringify(back.slices[2].goal)})`);
   }
   // Shaper slice 11 (H7): saved before the rename. A marked feature holds the two lines the app saved in the old words:
   // an approval line with no record and the Verifier's answer line with its record. The tab reads the approval as today
