@@ -116,6 +116,10 @@
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>
                     <span class="rd-btn-label">Stop</span>
                   </button>
+                  <!-- Run page restyle 10 (C1 row 9, C6): the finished run's buttons: the Try it step, the pull request control (its one
+                       slot, which paintPrCta keeps) and Report (run-head.mjs headSplit's bar, renderHeadButtons). The chat panel
+                       moves the group under the state line (presentRunScreenInPanel). -->
+                  <span class="rd-bar-result" hidden><div class="rd-pr-slot" data-needs-git hidden></div></span>
                   <!-- D31, run 3 D13: every run's Away mode in one menu (paintRdHeader); the tools too on a narrow screen. -->
                   <button type="button" class="btn btn-quiet btn-icon rd-bar-more" aria-haspopup="menu" aria-expanded="false" title="More for this run" aria-label="More for this run" hidden>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>
@@ -172,14 +176,14 @@
                       <header class="rov-card-head"><h2 class="rov-title">Result</h2></header>
                       <ul class="rov-rows"></ul>
                     </section>
-                    <!-- Where the work is: the head buttons (run-head.mjs renderHeadButtons, around the PR control, which
-                         paintPrCta keeps as one node; the hidden feed is the PR status read that repaints them), the route
-                         (renderRoute: the run's places in order) and the Local copy group. -->
+                    <!-- Where the work is: the branch's own buttons (run-head.mjs renderHeadButtons over headSplit's rest; they end the
+                         route's current row), the hidden feed (the PR status read that repaints the head), the route (renderRoute:
+                         the run's places in order) and the Local copy group. The finished run's buttons are the header's. -->
                     <section class="rov-card rov-where">
                       <h2 class="rov-title">Where the work is</h2>
                       <div class="rd-sheet-main">
                         <div class="rd-sheet-head">
-                          <div class="rd-head-acts" hidden><div class="rd-pr-slot" data-needs-git hidden></div></div>
+                          <div class="rd-head-acts" hidden></div>
                           <span class="rd-pr-feed" hidden></span>
                         </div>
                         <div class="rd-route" hidden></div>
@@ -256,7 +260,7 @@
                 <nav class="rd-crumbs" aria-label="Breadcrumb" hidden></nav>
                 <span class="rd-bar-mid"><span class="rd-bar-title"></span></span>
                 <!-- The run page bar's controls, in its order and with its look (style.css shares their
-                     rules): the tools, Run after, the Resume split, Pause, Stop, ⋯. History's own class names, so
+                     rules): the tools, Run after, the Resume split, Pause, Stop, the finished run's buttons, ⋯. History's own class names, so
                      setupHdActions, paintHdAfter, paintHdLive and resumePipeline's busy label reach them. -->
                 <span class="rd-bar-end">
                   <!-- The tool panel's icons (issue 1064), first in the row (run page restyle 09): Terminal, Browser and Files as
@@ -300,6 +304,8 @@
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>
                     <span class="hd-btn-label">Stop</span>
                   </button>
+                  <!-- Run page restyle 10 (C1 row 9, C6): the finished run's buttons, as on the live bar. -->
+                  <span class="rd-bar-result" hidden><div class="rd-pr-slot" data-needs-git hidden></div></span>
                   <!-- Run 3 (D13), slice 2: the run page's one menu (openHistDetail binds it, runMoreItems lists it). -->
                   <button type="button" class="btn btn-quiet btn-icon hd-bar-more" aria-haspopup="menu" aria-expanded="false" title="More for this run" aria-label="More for this run">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>
@@ -348,9 +354,10 @@
                       <h2 class="rov-title">Where the work is</h2>
                       <div class="rd-sheet-main">
                         <div class="rd-sheet-head">
-                          <!-- Slice 3: the head buttons (run-head.mjs renderHeadButtons) around the PR control (paintPrCta keeps its one
-                               node), at every level; the hidden feed is the PR status read (paintRdPrStatus) that repaints them. -->
-                          <div class="rd-head-acts" hidden><div class="rd-pr-slot" data-needs-git hidden></div></div>
+                          <!-- Slice 3: the branch's own buttons (run-head.mjs renderHeadButtons over headSplit's rest), at every level;
+                               the PR control is the header group's (run page restyle 10). The hidden feed is the PR status read
+                               (paintRdPrStatus) that repaints the head. -->
+                          <div class="rd-head-acts" hidden></div>
                           <!-- Publish branch (#618): push a finished run's branch without a PR, beside the PR buttons. Painted by paintHdPublish. -->
                           <button type="button" class="hd-publish btn" hidden data-min-level="advanced" data-needs-git>Publish branch</button>
                           <span class="rd-pr-feed" hidden></span>

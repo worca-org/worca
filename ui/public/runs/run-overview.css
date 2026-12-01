@@ -110,8 +110,9 @@ a.rov-sub:hover{color:var(--ink);}
 .rov-where .rd-route-row:not(:last-child)::before{left:13px;top:32px;width:0;background:none;border-left:2px dotted var(--line-2);}
 .rov-where .rd-route-row.is-linked::before{border-left-style:solid;border-left-color:var(--green);}
 .rov-where:not(:has(.rd-route:not([hidden]),.rd-head-acts:not([hidden]) .btn:not([hidden]),.hd-publish:not([hidden]):not([data-scope="run"]),.rd-result:not([hidden]) .rd-srow,.hd-published:not([hidden]):not(:empty),.hd-base-check:not([hidden]):not(:empty))){display:none;}
-/* Its head: the head buttons (and a saved run's Publish) in one end-aligned row that wraps; they sit at the end of the
-   route's current row (D13), so the head shows only with a button left in it. The shared head's grid, its buttons' grid
+/* Its head: the branch's own buttons (and a saved run's Publish) in one end-aligned row that wraps; they sit at the end
+   of the route's current row (D13), so the head shows only with a button left in it (the finished run's buttons and the
+   pull request control are the header's, run page restyle 10). The shared head's grid, its buttons' grid
    area and margins and the status-block rules are the group page's. :not(.is-bare) leaves an is-bare head to
    .rd-sheet-head.is-bare{display:none}: this rule weighs more and loads later, so it must not match one. A single run's
    Publish is hidden by [data-scope="run"]. */

@@ -139,6 +139,37 @@ test('panel: .crp-head holds only .rd-questions; the saved panel has none', asyn
   assert.ok(saved.querySelector('.hd-sec[data-sec="overview"] .hd-glance .rov-lead > .rov-need'), 'its notices are the Overview row\'s');
 });
 
+// Run page restyle 10 (C1 row 9): in the panel the bar keeps its row (the tools, the state buttons, ⋯, then Open full page
+// and Close) and the finished run's group moves, once, to right under the header's state line, on both screens.
+function panelGroup(screen, header, next) {
+  const line = screen.querySelector(`${header} > .run-state-line`);
+  const group = line.nextElementSibling;
+  assert.ok(group && group.matches('.rd-bar-result'), 'the group is the state line\'s next sibling');
+  assert.equal(group.nextElementSibling, screen.querySelector(`${header} > ${next}`), `then ${next}`);
+  assert.equal(group.closest('.rd-bar-end'), null, 'out of the bar\'s row');
+  const slots = screen.querySelectorAll('.rd-pr-slot');
+  assert.equal(slots.length, 1, 'the screen\'s one PR slot');
+  assert.equal(slots[0].parentElement, group, 'in the group');
+  assert.equal(screen.querySelectorAll('.rd-bar-result').length, 1);
+  const end = screen.querySelector(':is(.rd-bar,.hd-bar) > .rd-bar-end');
+  assert.ok(end.lastElementChild.matches('.crp-bar-btns'), 'Open full page and Close end the bar');
+  assert.ok(end.querySelector(':scope > .tool-icons'), 'the tools stay in the bar');
+  return slots[0];
+}
+test('panel, run page restyle 10: the finished-run group sits under the state line, out of the bar, live and saved', async () => {
+  const ctx = await bootChat({ rows: [ROW] });
+  hello(ctx, [liveRun()]);
+  await ctx.settle(6);
+  const live = await openPanel(ctx, 'r1');
+  const slot = panelGroup(live, '.rd-header', '.rd-meta');
+  hello(ctx, [liveRun({ status: 'done' })]);
+  await ctx.settle(6);
+  assert.equal(live.querySelector('.rd-pr-slot'), slot, 'repaints keep the same slot node');
+  assert.equal(live.querySelector('.run-state-line').nextElementSibling.matches('.rd-bar-result'), true, 'and nothing moves the group back');
+  const saved = await openPanel(ctx, ROW.id, 8);
+  panelGroup(saved, '.hd-header', '.hd-pr-repos');
+});
+
 test('opening a second run in the panel shows no need or numeral of the first', async () => {
   const ctx = await bootChat();
   hello(ctx, [liveRun({ status: 'paused', pauseReason: 'error', pauseDetail: 'npm test failed' }),

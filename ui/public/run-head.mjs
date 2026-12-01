@@ -149,6 +149,20 @@ export function headModel(f) {
   return withBranchActs(runHead(f), f);
 }
 
+/** Run page restyle 10 (C6, D6): one head as two. `bar` is the finished run's buttons, which sit in the header's group
+ *  (`.rd-bar-result`): the Try it step (every `group: 'try'` item and its note), the pull request control, a workspace's
+ *  Create PR (`ship`) and Report. `rest` is the branch's own buttons (`.rd-head-acts`, which ends the route's current
+ *  row), never the control. Both keep the head's key and status and the items' order; the input is not changed. */
+const BAR_AFTER = new Set(['ship', 'report']);
+const inBarBefore = (b) => b.group === 'try' || b.id === 'try-note';
+export function headSplit(head) {
+  const { key, status } = head;
+  return {
+    bar: { key, status, before: head.before.filter(inBarBefore), cta: head.cta, after: head.after.filter((b) => BAR_AFTER.has(b.id)) },
+    rest: { key, status, before: head.before.filter((b) => !inBarBefore(b)), cta: null, after: head.after.filter((b) => !BAR_AFTER.has(b.id)) },
+  };
+}
+
 /** Issue 1692: the branch's own buttons join the head's group. `f.published` ({ state, remote } of the run's branch, or
  *  null) gives Publish / Push changes; `f.baseLine` (the stored base check, app.js baseLineOf) gives Update and
  *  Re-check. Fix conflicts is the row that needs you's (run 07, S16, case 11), with Fix in terminal in its menu; the head
@@ -221,16 +235,18 @@ function runHead(f) {
   // The base branch is the route's: the head says only the state.
   if (s === 'MERGED') return { ...NONE, key: 'merged', status: { line: 'Merged' }, cta: { state: 'merged', href: pr.url, menu: true } };
   if (s === 'OPEN') {
+    // Run page restyle 10 (C6): the Try it step stays while the PR is open (the In review and Conflicts artboards); the
+    // check-out reads the branch, never the PR's state.
     const cta = { state: 'view', href: pr.url, menu: true };
     if (watchStopped(m)) {
       // "Watch stopped" is the route's pull request row: the head says only Needs you, and the row that needs you offers
       // Ask for changes (run 07, case 9). The Runs list and the chat card keep the model's full line.
-      return { ...NONE, key: 'watch-stopped', status: { line: 'Needs you' }, cta };
+      return { ...NONE, key: 'watch-stopped', status: { line: 'Needs you' }, before: tryIt, cta };
     }
     // Fix conflicts is the row's (case 11); the head says the conflict.
-    if (m.pr && m.pr.id === 'conflicts') return { ...NONE, key: 'conflicts', status: { ...AMBER, line: `Needs you · conflicts with ${prBase}` }, cta };
+    if (m.pr && m.pr.id === 'conflicts') return { ...NONE, key: 'conflicts', status: { ...AMBER, line: `Needs you · conflicts with ${prBase}` }, before: tryIt, cta };
     const words = verdictWords(f.prStatus && f.prStatus.status);
-    return { ...NONE, key: 'in-review', status: m.state === 'in-review' ? { line: words ? `In review · ${words}` : 'In review' } : null, cta };
+    return { ...NONE, key: 'in-review', status: m.state === 'in-review' ? { line: words ? `In review · ${words}` : 'In review' } : null, before: tryIt, cta };
   }
   if (f.notMergedBack) {
     return { ...NONE, key: 'not-merged-back', status: { ...AMBER, line: `Needs you · not merged back into ${f.source}` },
@@ -687,7 +703,8 @@ export function renderRoute(host, model, h = {}) {
 /**
  * Issue 1692: the head's button group (`h.acts`, .rd-head-acts) ends the route's current row, or its folded line, so
  * every button of the branch sits in the box. With no route, no current row or no button it goes back to the card's
- * head (`h.actsHome`). The same node moves: the PR control inside keeps its state.
+ * head (`h.actsHome`). The same node moves, so a focused button keeps its focus. On the run pages it holds the branch's
+ * own buttons only (headSplit's `rest`): the PR control is the header group's (run page restyle 10).
  */
 export function placeHeadActs(host, h = {}) {
   const acts = h.acts;
@@ -787,7 +804,8 @@ function routePart(doc, p, h, at = 0) {
   return el;
 }
 
-/** Paint head.before, the PR slot (kept: paintPrCta owns it) and head.after into `host` (.rd-head-acts). `h.onHead(id, button)`
+/** Paint head.before, the PR slot (kept: paintPrCta owns it) and head.after into `host` (.rd-head-acts, or on the run pages
+ *  the header's .rd-bar-result for headSplit's `bar`, with the slot). `h.onHead(id, button)`
  *  runs a button's flow. Rebuilt only when the buttons change; a rebuilt button that had focus gets it back, else the
  *  first item of its `group` (the Try it step changes id as it moves on), else the head's first control. Items: a button; `href` an http(s) link in a
  *  new tab (the model checked it); `busy` an aria-disabled button that keeps the focus and runs nothing; `note` text. */

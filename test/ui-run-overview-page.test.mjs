@@ -507,7 +507,12 @@ test('live, page: the anatomy of C1', async () => {
   assert.equal(where.querySelector(':scope > .rov-title').textContent, 'Where the work is');
   const main = where.querySelector(':scope > .rd-sheet-main');
   assert.deepEqual([...main.children].map((c) => c.classList[0]), ['rd-sheet-head', 'rd-route', 'rd-result']);
-  assert.ok(main.querySelector(':scope > .rd-sheet-head > .rd-head-acts > .rd-pr-slot'), 'the head buttons keep their slot');
+  // Run page restyle 10 (C6): the head keeps the branch's buttons' host, empty; the PR slot is the header group's.
+  const acts = main.querySelector(':scope > .rd-sheet-head > .rd-head-acts');
+  assert.ok(acts, 'the Where card head keeps .rd-head-acts');
+  assert.equal(acts.children.length, 0, 'empty');
+  assert.equal(main.querySelector('.rd-pr-slot'), null, 'no PR slot in the card');
+  assert.ok(screen.querySelector('.rd-header .rd-bar-end > .rd-bar-result > .rd-pr-slot'), 'the slot is in the header');
   // The Details strip is a direct child of the sheet, after the pair.
   const strip = sheet.querySelector(':scope > .rd-kv.rov-strip');
   assert.equal(strip.previousElementSibling, pair);
@@ -550,6 +555,24 @@ test('saved, a No-project run keeps its strip', async () => {
   assert.ok(where.matches(hide[0].sel), 'the Where card matches its hide rule');
   const strip = screen.querySelector('.rd-kv.rov-strip');
   assert.equal(strip.querySelector('[data-fact="tags"]').hidden, false, 'tags shows');
+  noErrors();
+});
+
+// Run page restyle 10 (C2, C6): a failed run with no route had Report as the Where card's only button. Report is the
+// header group's now, so the Where card has nothing and hides, as a done one's does.
+test('saved, a failed No-project run: Report in the header group; the Where card matches its hide rule', async () => {
+  const { screen } = await saved({ status: 'error', workMode: 'none', branch: { workMode: 'none', runRootMode: 'detached' } }, { workMode: 'none' });
+  assert.match(screen.querySelector('.hd-header > .run-state-line').dataset.text, /^Failed/);
+  const group = screen.querySelector('.hd-header .rd-bar-end > .rd-bar-result');
+  assert.equal(group.hidden, false);
+  const report = group.querySelector(':scope > [data-head="report"]');
+  assert.ok(report, 'Report in the header');
+  assert.equal(report.title, 'Report this run');
+  assert.equal(report.classList.contains('btn-primary'), false, 'never primary');
+  const where = whereOf(screen);
+  assert.equal(where.querySelector('.rd-route').hidden, true, 'no route');
+  assert.equal(where.querySelector('[data-head]'), null, 'no button in the Where card');
+  assert.ok(where.matches(ruleSels('.rov-where:not(:has(')[0].sel), 'the Where card matches its hide rule');
   noErrors();
 });
 
@@ -817,7 +840,7 @@ test('the PR stop says nothing while the policy is unread, never "Opens when the
   const NONE = { prAuto: { open: 'none', source: { open: 'default' } } };
   const s = await saved({ status: 'done' }, { pr: null }, { gh: true, arms: (u) => (POLICY.test(u) ? held.gate.then(() => ok(NONE)) : null) });
   assert.equal(prStopText(s.screen), 'Not opened yet', 'unread on a finished run: today\'s words');
-  const create = s.screen.querySelector('.rov-where .rd-head-acts .rd-pr-slot [data-rd-cta]');
+  const create = s.screen.querySelector('.rd-bar-result .rd-pr-slot [data-rd-cta]');
   assert.equal(create.textContent, 'Create PR');
   create.focus();
   held.release();

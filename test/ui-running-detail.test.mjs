@@ -1141,20 +1141,26 @@ test('a finished run: its headline, the facts, what to check, Create pull reques
   assert.equal(result.hidden, false);
   assert.equal(result.querySelector('.issues'), null, 'the things to check live in Overview only');
   assert.equal(result.querySelector('[data-rd-tab]'), null, 'one level: no tab rows on the card (the files tile and the Diff tab have the files)');
-  const pr = rd.querySelector('.rd-head-acts .rd-pr-slot .rd-create-pr');
+  const pr = rd.querySelector('.rd-bar-result .rd-pr-slot .rd-create-pr');
   assert.ok(pr, 'an eligible run offers Create pull request');
   assert.equal(pr.textContent, 'Create PR');
-  // Slice 3: the head is Try it, then the pull request as the one primary; following up is the bar's Run after.
-  assert.deepEqual([...rd.querySelector('.rd-head-acts').children].map((b) => b.dataset.head || b.className), ['try', 'rd-pr-slot']);
-  assert.equal(rd.querySelectorAll('.rd-head-acts .btn-primary').length, 1);
+  // Run page restyle 10 (C6): the header's group is Try it, then the pull request as the one primary, between Stop and ⋯;
+  // following up is the bar's Run after.
+  const group = rd.querySelector('.rd-header .rd-row1 > .rd-bar-end > .rd-bar-result');
+  assert.equal(group.hidden, false);
+  assert.equal(pr.closest('.rd-bar-result'), group, 'the control is in the header');
+  assert.deepEqual([...group.children].map((b) => b.dataset.head || b.className), ['try', 'rd-pr-slot']);
+  assert.equal(group.querySelectorAll('.btn-primary').length, 1);
   assert.deepEqual([...rd.querySelectorAll('.rd-pr-slot > *')].map((b) => b.querySelector(':scope > .ic svg').innerHTML),
     [ICONS['pr-create']]);
-  // PR controls (design system): a 32px primary at its natural width, 16px glyph, at the end of the route's current row.
+  // PR controls (design system): a 32px primary at its natural width, 16px glyph.
   assert.deepEqual([...pr.classList], ['btn', 'btn-primary', 'rd-create-pr']);
   assert.equal(pr.querySelector('.ic').style.width, '16px');
   const route = rd.querySelector('.rd-route');
-  assert.equal(pr.closest('.rd-head-acts').parentElement, route.querySelector('.rd-route-row[aria-current="step"]'));
-  assert.equal(pr.closest('.rd-route-row').className, 'rd-route-row is-done has-acts', 'the branch row: the last place the work reached');
+  const acts = rd.querySelector('.rd-head-acts');
+  assert.equal(acts.hidden, true, 'the branch has no button of its own');
+  assert.equal(acts.parentElement, rd.querySelector('.rd-sheet-head'), 'so its group stays home');
+  assert.equal(route.querySelector('.rd-route-row[aria-current="step"]').className, 'rd-route-row is-done', 'the branch row: the last place the work reached, no button on it');
   assert.equal(rd.querySelector('.rd-sheet-head').classList.contains('is-bare'), true, 'the card keeps no head row');
   assert.deepEqual([...route.querySelectorAll('.rd-route-row .rd-route-dot')].map((d) => d.getAttribute('aria-label')), ['Done', 'Not yet', 'Not yet']);
   assert.equal(route.querySelectorAll('.rd-route-row')[1].querySelector('.rd-route-second').textContent, 'Not opened yet');
@@ -1189,16 +1195,17 @@ test('a finished run whose branch has only a closed pull request: Create pull re
   const rd = await openGlance(ctx);
   frame(ctx, { type: 'done', runId: R1, status: 'done' });
   await settle(window, 10);
-  const pr = rd.querySelector('.rd-head-acts .rd-pr-slot .rd-create-pr');
+  const pr = rd.querySelector('.rd-bar-result .rd-pr-slot .rd-create-pr');
   assert.ok(pr, 'a closed PR still offers Create pull request');
   assert.equal(rd.querySelector('.rd-header > .run-state-line').dataset.text, 'Ready to ship · the PR was closed');
-  // Run page restyle run 08 (C8): the run pages never fold; the closed pull request is its stop, the current one, and the
-  // buttons end its row.
+  // Run page restyle run 08 (C8): the run pages never fold; the closed pull request is its stop, the current one. Run 10
+  // (C6): Try it and Create PR are the header's, so nothing ends that row.
   assert.equal(rd.querySelector('.rd-route .rd-route-fold'), null, 'never folded');
   const closed = rd.querySelector('.rd-route .rd-route-row.is-closed');
   assert.equal(closed.querySelector('.rd-route-second').textContent, 'Closed without merging');
   assert.equal(closed.getAttribute('aria-current'), 'step');
-  assert.equal(pr.closest('.rd-head-acts').parentElement, closed, 'the buttons end the current row');
+  assert.equal(pr.closest('.rd-bar-result').parentElement, rd.querySelector('.rd-header .rd-row1 > .rd-bar-end'), 'the control is in the header');
+  assert.equal(closed.classList.contains('has-acts'), false, 'no button ends the current row');
   click(window, pr);
   assert.equal(window.location.hash, `#history/${KEY}/${P1}`);
   window.dispatchEvent(new window.Event('hashchange'));
@@ -1207,8 +1214,8 @@ test('a finished run whose branch has only a closed pull request: Create pull re
     'the Ship it dialog opens on arrival');
 });
 
-// Slice 3: the run's own PR is the card head's View PR │ ▾ (its ▾ holds Watch, Copy PR link and Fix conflicts) and the
-// tracker's PR step; no PR bar, no View PR in the bar.
+// Slice 3: the run's own PR is View PR │ ▾ (its ▾ holds Watch, Copy PR link and Fix conflicts; the header group's since run
+// page restyle 10) and the tracker's PR step; no PR bar, no View PR in the bar's state buttons.
 const PR_URL = 'https://github.com/o/r/pull/781';
 const prRow = (state, extra = {}) => ({ ...HISTORY_ROW, id: P1, live: true, survived: true, branch: 'worca-cc/dark-p1', sourceBranch: 'main',
   pr: { state, url: PR_URL, number: 781, ...extra } });
@@ -1236,7 +1243,7 @@ async function prGlance({ row = prRow('OPEN'), level = 'advanced', checks = () =
   frame(ctx, { type: 'done', runId: R1, status: 'done' });
   await settle(ctx.window, 10);
   const scr = ctx.window.document.querySelector('#run-detail');
-  const caret = () => scr.querySelector('.rd-head-acts .rd-pr-split .rd-pr-more');
+  const caret = () => scr.querySelector('.rd-bar-result .rd-pr-split .rd-pr-more');
   const menu = () => scr.querySelector('.rd-pr-menu');
   const openMenu = async () => { click(ctx.window, caret()); await settle(ctx.window, 6); return menu(); };
   return { ctx, calls, scr, doc: ctx.window.document, caret, menu, openMenu };
@@ -1245,10 +1252,10 @@ const fail500 = () => Promise.resolve({ ok: false, status: 500, json: async () =
 const itemsOf = (menu) => [...menu.querySelectorAll('[role^="menuitem"]')];
 const labelOf = (b) => (b.querySelector('b') || b.querySelector('.wfv-menu-l') || b).textContent;
 
-test('slice 3: an open PR is View PR │ ▾ in the card head and the route\'s pull request row; no PR bar, no View PR in the bar', async () => {
+test('slice 3: an open PR is View PR │ ▾ in the header group and the route\'s pull request row; no PR bar, no View PR in the bar', async () => {
   const { scr, calls } = await prGlance();
   assert.equal(scr.querySelector('.rd-pr-box'), null, 'no PR bar');
-  const main = scr.querySelector('.rd-head-acts .rd-pr-slot .btn-split.mini.rd-pr-split > a[data-rd-cta]');
+  const main = scr.querySelector('.rd-bar-result .rd-pr-slot .btn-split.mini.rd-pr-split > a[data-rd-cta]');
   assert.ok(main, 'the split button');
   assert.equal(main.getAttribute('href'), PR_URL);
   assert.equal(main.textContent, 'View PR');
@@ -1261,7 +1268,7 @@ test('slice 3: an open PR is View PR │ ▾ in the card head and the route\'s p
   assert.equal(caret.getAttribute('aria-expanded'), 'false');
   assert.equal(scr.querySelector('.rd-bar-end .rd-actions [data-model-action="open-pr"]'), null, 'the bar has no View PR');
   const rows = [...scr.querySelectorAll('.rd-route .rd-route-row')];
-  assert.deepEqual(rows.map((x) => x.className.replace('rd-route-row ', '').replace(' is-linked', '')), ['is-done', 'is-review has-acts', 'is-future']);
+  assert.deepEqual(rows.map((x) => x.className.replace('rd-route-row ', '').replace(' is-linked', '')), ['is-done', 'is-review', 'is-future']);
   assert.equal(rows[1].getAttribute('aria-current'), 'step');
   const link = rows[1].querySelector('.rd-route-place a.rd-fact-link');
   assert.match(link.textContent, /#\d+$/);
@@ -1318,7 +1325,7 @@ test('slice 3: at Simple an in-review run still shows View PR, the ▾ has no Wa
   const { scr, openMenu } = await prGlance({ level: 'simple', row: prRow('OPEN'), checks: () => ok(review) });
   assert.equal(scr.querySelector('.rd-header > .run-state-line').dataset.state, 'in-review');
   assert.equal(scr.querySelector('.rd-header > .run-state-line').dataset.text, 'In review · waiting for a review');
-  assert.ok(scr.querySelector('.rd-head-acts .rd-pr-split a[data-rd-cta]'), 'View PR at Simple');
+  assert.ok(scr.querySelector('.rd-bar-result .rd-pr-split a[data-rd-cta]'), 'View PR at Simple');
   assert.equal(scr.querySelectorAll('.rd-route .rd-route-row').length, 3);
   assert.equal(scr.querySelector('.rd-route').hidden, false);
   assert.equal(scr.querySelector('.rd-actions [data-model-action="open-pr"]'), null);
@@ -1460,7 +1467,7 @@ test('run 07: Escape in the row\'s Ask for changes field is the field\'s, in the
 
 test('slice 3: a merged PR is View PR │ ▾ with the merge glyph, no checks fetch and no Watch', async () => {
   const { ctx, scr, calls, openMenu } = await prGlance({ row: prRow('MERGED') });
-  const main = scr.querySelector('.rd-head-acts .rd-pr-split > a[data-rd-cta]');
+  const main = scr.querySelector('.rd-bar-result .rd-pr-split > a[data-rd-cta]');
   assert.equal(main.textContent, 'View PR');
   assert.equal(main.querySelector(':scope > .ic svg').innerHTML, ICONS.merge);
   assert.deepEqual(calls.checks, [], 'no checks fetch');
@@ -1557,6 +1564,64 @@ test('slice 3 (D12): How to merge on the live page opens the merge commands in t
   assert.equal(doc.getElementById('viewer-card').classList.contains('hidden'), false);
   assert.equal(doc.getElementById('viewer-title').textContent, 'How to merge');
   assert.match(doc.getElementById('viewer').textContent, /git merge --ff-only --no-overwrite-ignore/);
+});
+
+// Run page restyle 10 (C6): the finished run's buttons are the header's (.rd-bar-result, between Stop and ⋯); the branch's
+// own buttons (.rd-head-acts) end the route's current row. A head with both splits them.
+// A function: P1 is minted per test.
+const notMergedBack = () => ({ ...HISTORY_ROW, id: P1, live: true, survived: true, branch: 'worca-cc/feat-ps', sourceBranch: 'main', pr: null, sameAsSource: true,
+  mergeBack: { merged: false, members: [{ projectKey: KEY, source: 'main', branch: 'worca-cc/feat-ps', merged: false, kind: 'dirty',
+    reason: 'main is checked out with 2 uncommitted change(s)' }] } });
+test('run page restyle 10, C6: a not-merged-back run: Create PR in the header group, How to merge ends the route\'s current row', async () => {
+  const { scr } = await prGlance({ row: notMergedBack() });
+  assert.equal(scr.querySelector('.rd-header > .run-state-line').dataset.text, 'Needs you · not merged back into main');
+  const group = scr.querySelector('.rd-header .rd-row1 > .rd-bar-end > .rd-bar-result');
+  assert.equal(group.hidden, false);
+  assert.deepEqual([...group.children].map((b) => b.dataset.head || b.className), ['rd-pr-slot']);
+  assert.equal(group.querySelector('.rd-pr-slot .rd-create-pr')?.textContent, 'Create PR');
+  const acts = scr.querySelector('.rd-head-acts');
+  assert.equal(acts.hidden, false);
+  assert.deepEqual([...acts.children].map((b) => b.dataset.head), ['how-to-merge'], 'only the branch\'s button; never the control');
+  const current = scr.querySelector('.rd-route .rd-route-row[aria-current="step"]');
+  assert.equal(acts.parentElement, current, 'How to merge ends the route\'s current row');
+  assert.ok(current.classList.contains('has-acts'));
+  assert.equal(scr.querySelector('.rd-sheet-head').classList.contains('is-bare'), true, 'the card keeps no head row');
+  assert.equal(group.querySelector('[data-head="how-to-merge"]'), null);
+});
+
+test('run page restyle 10, C6: an in-review run that can be checked out: Try it, then View PR │ ▾, in the header group', async () => {
+  const { scr } = await prGlance();
+  const group = scr.querySelector('.rd-header .rd-row1 > .rd-bar-end > .rd-bar-result');
+  assert.deepEqual([...group.children].map((b) => b.dataset.head || b.className), ['try', 'rd-pr-slot']);
+  assert.equal(group.querySelector('[data-head="try"]').title, 'Check out the branch on this machine');
+  assert.equal(group.querySelector('.btn-primary'), null, 'View PR is a plain .btn: no primary');
+  assert.equal(scr.querySelector('.rd-head-acts').hidden, true, 'the branch has no button of its own');
+});
+
+test('run page restyle 10, C6: the route\'s Watching opens the View PR ▾ menu inside the header\'s split', async () => {
+  const { ctx, scr, menu } = await prGlance({ checks: () => ok({ ...CHECKS, watch: { watching: true, status: 'idle' } }) });
+  const watching = scr.querySelector('.rd-route .rd-route-row.is-review button.rd-fact-watch');
+  assert.equal(watching.textContent, 'Watching');
+  click(ctx.window, watching);
+  await settle(ctx.window, 6);
+  assert.ok(menu(), 'the menu opens');
+  assert.ok(menu().closest('.rd-bar-result .rd-pr-split'), 'in the header group\'s split');
+  assert.equal(scr.querySelector('.rd-bar-result .rd-pr-more').getAttribute('aria-expanded'), 'true');
+});
+
+test('run page restyle 10, C6: a busy Try it (Checking out…) sits in the header group, aria-disabled', async () => {
+  let release = null;
+  const { ctx, scr } = await prGlance({ row: { ...HISTORY_ROW, id: P1, live: true, survived: true, branch: 'worca-cc/dark-p1', sourceBranch: 'main', pr: null },
+    more: (u, o) => (u.includes(`/api/runs/${P1}/checkout`) && o && o.method === 'POST' ? new Promise((r) => { release = r; }) : null) });
+  click(ctx.window, scr.querySelector('.rd-bar-result [data-head="try"]'));
+  await settle(ctx.window, 2);
+  const wait = scr.querySelector('.rd-bar-result [data-head="try-wait"]');
+  assert.equal(wait && wait.textContent, 'Checking out…');
+  assert.equal(wait.getAttribute('aria-disabled'), 'true');
+  assert.equal(wait.nextElementSibling, scr.querySelector('.rd-bar-result > .rd-pr-slot'), 'left of the control');
+  assert.equal(scr.querySelector('.rd-head-acts [data-head^="try"]'), null, 'never on the route');
+  release(ok({ members: [], warnings: [] }));
+  await settle(ctx.window, 4);
 });
 
 test('Details › Diff reads the live worktree while the run goes', async () => {
@@ -2098,14 +2163,14 @@ test('run page: a checkout on History\'s row is the Local copy row, never a box;
   const { doc, discard } = await checkoutGlance('advanced');
   const row = () => doc.querySelector('#run-detail .rd-result .rd-srow-checkout');
   assert.equal(doc.querySelector('#run-detail .retained-banner'), null);
-  assert.equal(doc.querySelector('#run-detail .rd-head-acts [data-head="try"]'), null, 'a local copy is open: no Try it');
+  assert.equal(doc.querySelector('#run-detail .rd-bar-result [data-head="try"]'), null, 'a local copy is open: no Try it');
   assert.equal(doc.querySelector('#run-detail .rd-result [data-rd-tab]'), null, 'one level: no Actions tab row on the card');
   assert.match(row().textContent, /^Local copy open · since \d{1,2}:\d{2}/);
   assert.deepEqual([...row().querySelectorAll('button')].map((b) => b.textContent), ['Discard']);
   assert.doesNotMatch(doc.querySelector('#run-detail .rd-glance').textContent, /worktree/i);
   await discard();
   assert.equal(row(), null, 'a checkout discarded elsewhere clears the row here (rdRepaintOpenGlance repaints the banners)');
-  assert.ok(doc.querySelector('#run-detail .rd-head-acts [data-head="try"]'), 'and the head offers Try it again');
+  assert.ok(doc.querySelector('#run-detail .rd-bar-result [data-head="try"]'), 'and the head offers Try it again');
 });
 
 test('run page, Simple: a checkout gets a plain row with Discard, gone once the checkout clears', async () => {
@@ -2122,7 +2187,8 @@ test('run page, Simple: a checkout gets a plain row with Discard, gone once the 
 const GLANCE_MODEL = { enabled: true, finished: true, workspace: false, stacks: [], stackStates: [], instances: [],
   members: [{ projectKey: KEY, branch: 'worca-cc/dark-p1', setup: null, setupQueued: false,
     actions: [{ id: 'test', label: 'Test', kind: 'task' }, { id: 'web', label: 'Web', kind: 'service' }], builtins: [] }] };
-const runHead = (doc, id) => doc.querySelector(`#run-detail .rd-head-acts [data-head="${id}"]`);
+// Run page restyle 10 (C6): the Try it step is the header group's.
+const runHead = (doc, id) => doc.querySelector(`#run-detail .rd-bar-result [data-head="${id}"]`);
 
 test('run page card head, Simple: a checked-out run shows Start <first service>, not an empty head', async () => {
   const { doc, discard } = await checkoutGlance('simple', { actions: GLANCE_MODEL });
@@ -2441,8 +2507,8 @@ async function openRunPage(status) {
 }
 
 // Run page restyle 09 (C1): the header row reads the tools, Run after, the run's state buttons, then ⋯ (D1). Stop keeps a
-// red glyph and loses its red fill (D5).
-const RD_BAR_ORDER = ['rd-night-wrap', 'tool-icons', 'rd-after', 'rd-actions', 'rd-resume-split', 'rd-stop', 'rd-bar-more', 'run-menu-carriers'];
+// red glyph and loses its red fill (D5). Run 10 (C1 row 9): the finished run's buttons (.rd-bar-result) before ⋯.
+const RD_BAR_ORDER = ['rd-night-wrap', 'tool-icons', 'rd-after', 'rd-actions', 'rd-resume-split', 'rd-stop', 'rd-bar-result', 'rd-bar-more', 'run-menu-carriers'];
 test('run page restyle 09, C1: the live bar\'s children in order; Stop is no danger button', async () => {
   const ctx = await openRunPage('running');
   const end = ctx.screen.querySelector('.rd-header .rd-row1 > .rd-bar-end');

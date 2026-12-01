@@ -99,6 +99,7 @@ const ROWS = [
   ['.chat-panel', 'worca Chat: the run panel slot keeps its hidden twin'],
   ...['.hd-resume', '.hd-pause', '.hd-stop', '.hd-resume-split', '.rd-route', '.rd-pr-slot']
     .map((sel) => [sel, 'ui-history-detail-tabs: the saved run bar shares the run page bar\'s rules']),
+  ['.rd-bar-result', 'run page restyle 10: the finished run\'s group hides with nothing in it'],
   ['.hd-sec', 'ui-projects-view: the projects shell is a twin of the History track'], ['.pd-sec', 'ui-projects-view: the projects shell is a twin of the History track'],
   ['.rd-questions', 'ui-running-detail: the question panel rises in'],
   ['.rd-live', 'ui-running-detail: the live workflow in the card\'s right column goes when the run ends'],
@@ -300,6 +301,86 @@ test('run page bar: every .rd-bar-end button is one height, font size and paddin
     assert.equal(w(stop, 'flex'), '0 0 auto', `${bar} Stop keeps its size (flex:none)`);
     assert.match(winning(stop, 'flex').by, /\.rd-stop,\.hd-stop/, `${bar} Stop's flex:none is by class, not by btn-danger`);
   }
+  document.body.innerHTML = '';
+});
+
+// Run page restyle 10 (C6 Look): the finished run's group in the header row (.rd-bar-end > .rd-bar-result). It shrinks
+// with "…" (the row never wraps, C13); its buttons have the bar's metrics. In the chat panel it is its own wrapping row
+// under the state line, and the View PR ▾ menu opens under the whole group at its left edge.
+const barResult = (menu = '') => `<span class="rd-bar-result">
+    <button class="btn rd-head-btn" data-head="try" data-head-group="try"><span>Try it</span></button>
+    <button class="btn rd-head-btn" data-head="try-wait" data-head-group="try" aria-disabled="true"><span>Checking out…</span></button>
+    <div class="rd-pr-slot"><span class="btn-split mini rd-pr-split"><a class="btn" data-rd-cta><span class="ic"></span><span>View PR</span></a><button class="btn btn-icon rd-pr-more"></button>${menu}</span></div>
+  </span>`;
+test('run page restyle 10 (C6): the header group: one row that gives way with "…", the bar\'s button metrics, Try it\'s busy look', () => {
+  document.body.innerHTML = `<div class="rd"><div class="rd-bar"><span class="rd-bar-end"><button class="btn rd-stop"></button>${barResult()}<button class="btn btn-quiet btn-icon rd-bar-more"></button></span></div></div>`;
+  // An icon button of the group's own keeps the bar's square.
+  document.querySelector('.rd-bar-result').insertAdjacentHTML('beforeend', '<button class="btn btn-icon rd-head-btn" data-k="icon"></button>');
+  const q = (sel) => document.querySelector(sel);
+  const w = (el, p) => winning(el, p).value;
+  const group = q('.rd-bar-result');
+  assert.equal(w(group, 'display'), 'flex', `display (by "${winning(group, 'display').by}")`);
+  assert.equal(w(group, 'flex'), '0 1 auto', `the group shrinks (by "${winning(group, 'flex').by}"), never .rd-bar-end > *'s flex:none`);
+  assert.equal(winning(group, 'flex').by, '.rd-bar-end > .rd-bar-result');
+  assert.equal(w(group, 'min-width'), '0px');
+  assert.equal(w(group, 'gap'), '8px');
+  assert.notEqual(w(group, 'flex-wrap'), 'wrap', 'one row on the full page');
+  assert.equal(w(group, 'margin-top'), undefined, 'no panel margin on the full page');
+  assert.equal(w(group, 'position'), undefined);
+  const slot = q('.rd-pr-slot');
+  const split = q('.rd-pr-split');
+  const cta = q('[data-rd-cta]');
+  for (const [el, name] of [[slot, 'slot'], [split, 'split'], [cta, 'the control'], [q('[data-head="try"]'), 'Try it']]) {
+    assert.equal(w(el, 'min-width'), '0px', `${name}: the shrink chain (by "${winning(el, 'min-width').by}")`);
+  }
+  assert.equal(w(split, 'max-width'), '100%', `the split is capped by the slot (by "${winning(split, 'max-width').by}")`);
+  for (const label of [q('[data-head="try"] > span'), cta.querySelector('span:not(.ic)')]) {
+    assert.equal(w(label, 'text-overflow'), 'ellipsis', `a worded button cuts with "…" (by "${winning(label, 'text-overflow').by}")`);
+    assert.equal(w(label, 'overflow'), 'hidden');
+    assert.equal(w(label, 'min-width'), '0px');
+  }
+  const caret = q('.rd-pr-more');
+  assert.equal(w(caret, 'flex'), '0 0 auto', 'the caret never shrinks');
+  const busy = q('[data-head="try-wait"]');
+  assert.equal(w(busy, 'opacity'), '0.6', `Try it's busy look (by "${winning(busy, 'opacity').by}")`);
+  assert.equal(w(busy, 'cursor'), 'progress');
+  for (const b of [q('[data-head="try"]'), busy]) {
+    assert.equal(w(b, 'height'), '32px', 'the bar\'s 32px');
+    assert.equal(w(b, 'font-size'), 'var(--fs-body)', `the bar's body size (by "${winning(b, 'font-size').by}")`);
+    assert.equal(w(b, 'padding-left'), '12px');
+  }
+  assert.equal(w(caret, 'width'), '32px');
+  const square = q('[data-k="icon"]');
+  assert.equal(w(square, 'width'), '32px');
+  assert.equal(w(square, 'padding-left'), '0px', `an icon button keeps its square (by "${winning(square, 'padding-left').by}")`);
+  document.body.innerHTML = '';
+});
+
+test('run page restyle 10 (C6): in the chat panel the group is a wrapping row under the state line; the open ▾ menu opens under it, at its left', () => {
+  const panel = (menu) => `<div class="crp"><div class="rd"><section class="rd-details"><header class="rd-header"><div class="run-state-line"></div>${barResult(menu)}<div class="rd-meta"></div></header></section></div></div>`;
+  const w = (el, p) => winning(el, p).value;
+  document.body.innerHTML = panel('<div class="menu wfv-menu btn-split-menu rd-pr-menu" role="menu"></div>');
+  const group = document.querySelector('.rd-bar-result');
+  assert.equal(w(group, 'display'), 'flex', `out of .rd-bar-end it has its own display (by "${winning(group, 'display').by}")`);
+  assert.equal(w(group, 'flex-wrap'), 'wrap');
+  assert.equal(w(group, 'margin-top'), '10px');
+  assert.equal(w(group, 'position'), 'relative', 'the open menu\'s containing block');
+  assert.equal(w(group, 'gap'), '8px');
+  assert.equal(w(document.querySelector('.rd-pr-more'), 'flex'), '0 0 auto', `the caret never shrinks in the panel (by "${winning(document.querySelector('.rd-pr-more'), 'flex').by}")`);
+  const slot = document.querySelector('.rd-pr-slot');
+  const split = document.querySelector('.rd-pr-split');
+  const menu = document.querySelector('.rd-pr-menu');
+  assert.equal(w(slot, 'position'), 'static', `while the menu is open the slot is not its containing block (by "${winning(slot, 'position').by}")`);
+  assert.equal(w(split, 'position'), 'static', `nor the split (by "${winning(split, 'position').by}")`);
+  assert.equal(w(menu, 'left'), '0px', `at the group's left edge (by "${winning(menu, 'left').by}")`);
+  assert.equal(w(menu, 'right'), 'auto');
+  assert.equal(w(menu, 'max-width'), '100%', 'never wider than the group');
+  menu.hidden = true;
+  assert.equal(w(slot, 'position'), 'relative', 'a closed menu: the slot stays positioned for its morph');
+  assert.equal(winning(slot, 'position').by, '.rd-pr-slot');
+  assert.equal(w(split, 'position'), 'relative');
+  document.body.innerHTML = panel('');
+  assert.equal(w(document.querySelector('.rd-pr-slot'), 'position'), 'relative', 'no menu: the slot stays positioned');
   document.body.innerHTML = '';
 });
 

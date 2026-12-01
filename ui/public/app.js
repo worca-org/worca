@@ -139,7 +139,7 @@ import { setShipDialogOpener, shipReason, firstOpenControl, addFixRunsOf } from 
 import { focusOncePainted, runNextMain } from './shape/next-step-main.mjs';
 import { pageModel, runCrumbs, paintCrumbs, syncFacts, groupHrefOf } from './run-page-head.mjs';
 import { rerunGate, rerunPrefill, rerunNotes, rerunLinkModel } from './run-rerun.mjs';
-import { headModel, routeModel, routeGroupOf, renderHeadButtons, renderRoute, routeLabelId, prMenuItems, canResolvePr, showsFixConflicts, HD_PR_WATCH_ACTIVE,
+import { headModel, headSplit, routeModel, routeGroupOf, renderHeadButtons, renderRoute, routeLabelId, prMenuItems, canResolvePr, showsFixConflicts, HD_PR_WATCH_ACTIVE,
   hdPrWatchLabel, WATCH_HELP, pushLabel, pushTip, tryServiceOf, withTip, landingOf, prRef } from './run-head.mjs';
 import { delegateQuestion } from './question-delegate.mjs';
 import { loadRunsView, saveRunsView, viewChip, viewMenuItems } from './runs-view-menu.mjs';
@@ -38977,7 +38977,8 @@ function crpBuiltHost() { return (crp.aside && crp.aside.querySelector('.crp-hos
 // The panel presentation of a run screen: Details only (no glance), with the panel's own Open full page
 // and Close at the end of its bar. Panel and page are one layout (run page restyle run 07, D7): only the live screen's
 // waiting question moves under the Details header, answerable from every tab (paintRdQuestions finds it through the
-// screen); the saved screen gets no panel head. The cost, error and network notices are the Overview's row that needs
+// screen); the saved screen gets no panel head. On both screens the finished run's buttons (run 10) leave the bar's row
+// for their own row under the state line. The cost, error and network notices are the Overview's row that needs
 // you and Time and Cost its Progress numerals, as on the page. CSS dresses the rest (style.css "Chat P4: run panel").
 function presentRunScreenInPanel(screen) {
   screen.dataset.presentation = 'panel';
@@ -38992,6 +38993,12 @@ function presentRunScreenInPanel(screen) {
   }
   const end = screen.querySelector('.rd-bar-end');
   if (end) end.appendChild(runPanel.buildPanelBarButtons(document));
+  // Run page restyle 10 (C1): the finished run's buttons leave the bar's one row for their own wrapping row right under
+  // the header's state line, on both screens, once (the same node: the PR slot keeps its state; barIntoHeader, the only
+  // other mover, runs on the full page alone).
+  const result = end && end.querySelector(':scope > .rd-bar-result');
+  const stateLine = screen.querySelector(':is(.rd-header,.hd-header) > .run-state-line');
+  if (result && stateLine) stateLine.after(result);
   // Below a 560px panel the bar goes icon-only (style.css): Stop, the one bar button with neither a title nor an
   // aria-label, keeps its own label as a tooltip.
   for (const stop of screen.querySelectorAll('.rd-stop, .hd-stop')) if (!stop.title) stop.title = stop.textContent.trim();
@@ -40295,7 +40302,8 @@ function paintRunHead(screen, f, h) {
   const route = routeModel(f);
   const home = screen.querySelector('.rd-sheet-head');
   // `screen` is the saved page's glance: the header is the run screen's.
-  const line = screen.closest('.rd, .hd')?.querySelector('.run-state-line');
+  const root = screen.closest('.rd, .hd');
+  const line = root?.querySelector('.run-state-line');
   // C18: beside the line the state line names the step where it named the stage (the bubble's, '' with none).
   paintStateLine(line, m, { stageBar: stageBarOf(m), rest: true, facts: f.lineFacts,
     ...(legacy ? {} : { where: runLineNow.at ? runLineNow.at.label : '' }) });
@@ -40314,18 +40322,24 @@ function paintRunHead(screen, f, h) {
     if (!oldBar.hidden && !oldBar.hasAttribute('tabindex')) { oldBar.tabIndex = 0; oldBar.setAttribute('aria-label', 'Run progress'); }
     else if (oldBar.hidden && oldBar.hasAttribute('tabindex')) { oldBar.removeAttribute('tabindex'); oldBar.removeAttribute('aria-label'); }
   }
-  const slot = screen.querySelector('.rd-head-acts .rd-pr-slot');
+  // Run page restyle 10 (C6): the finished run's buttons and the PR control are the header's group (.rd-bar-result: the
+  // bar's row on the full page, under the state line in the chat panel), so they are found from the root, never the glance.
+  const group = root ? root.querySelector('.rd-bar-result') : null;
+  const slot = group ? group.querySelector(':scope > .rd-pr-slot') : null;
   const c = head.cta;
   if (!c) paintPrCta(slot, { state: 'none' });
   else if (c.state === 'create') paintPrCta(slot, { state: 'create', cls: h.ctaCls || '', onClick: h.onCreate });
   else if (c.state === 'push') paintPrCta(slot, { state: 'push', cls: 'hd-g-push', label: c.label, title: c.title, disabled: c.disabled, onClick: () => h.onHead('push', slot.querySelector('[data-rd-cta]')) });
   else paintPrCta(slot, { state: c.state, href: c.href || '', menu: !!c.menu, ws: !!c.ws, label: c.label || '' });
   if (slot) slot._prMenu = (anchor) => h.onMenu(anchor, f);
-  renderHeadButtons(screen.querySelector('.rd-head-acts'), head, slot, h);
+  const { bar, rest } = headSplit(head);
+  renderHeadButtons(group, bar, slot, h);
   if (slot && slot._prMenuOpen) slot._prMenuOpen(f);
   // storage: app.js's guarded localStorage (reading window.localStorage throws with site data blocked).
-  // Issue 1692: the head's buttons end the route's current row; with no route they stay in the card's head.
-  const acts = slot ? slot.parentNode : screen.querySelector('.rd-head-acts');
+  // Issue 1692: the branch's own buttons end the route's current row; with no route they stay in the card's head. The
+  // node itself, never the slot's parent: that is the header group, which placeHeadActs would carry into the route.
+  const acts = screen.querySelector('.rd-head-acts');
+  renderHeadButtons(acts, rest, null, h);
   // Run page restyle run 08 (C8): the Where card's title names the route (and the card, with no route too); the route
   // never folds here and draws 14px stop icons.
   const routeHost = screen.querySelector('.rd-route');
@@ -40338,8 +40352,9 @@ function paintRunHead(screen, f, h) {
   }
   renderRoute(routeHost, route, { ...h, storage: localStorage, onCopy: (btn, name) => copyFromButton(btn, name), acts, actsHome: home,
     fold: false, labelEl: title, iconSize: 14 });
-  // With its buttons on the route, the Where card's head row is gone (a workspace's may get a Publish).
-  if (home) home.classList.toggle('is-bare', !f.workspace && !!acts && acts.parentNode !== home);
+  // With its buttons on the route, or none left (a hidden group goes home), the Where card's head row is gone (a
+  // workspace's may get a Publish). A shown group with no route stays home: not bare.
+  if (home) home.classList.toggle('is-bare', !f.workspace && !!acts && (acts.hidden || acts.parentNode !== home));
   // Run 07 (C4): the Progress card's last row, the one thing the run needs from the person.
   paintRunNeed(screen, f, h);
   return head;
@@ -40488,7 +40503,8 @@ function headHandlers(screen, cur, { onCreate, kept, ctaCls = '', folderTotal = 
       void Promise.all(cold.map((p) => ensurePrStatus(scopeOf(p.key)).then((s) => { if (!s) failed.add(p.key); })))
         .then(() => rebuild('.sw-item[aria-disabled="true"], .sw-item[title]'));
     },
-    onWatch: (el) => { const caret = screen.querySelector('.rd-head-acts .rd-pr-more'); if (caret) caret.click(); else el.blur(); },
+    // The View PR ▾ is the header group's (run page restyle 10): on the saved page `screen` is the glance, so look from the root.
+    onWatch: (el) => { const caret = screen.closest('.rd, .hd')?.querySelector('.rd-bar-result .rd-pr-more'); if (caret) caret.click(); else el.blur(); },
     onCommit: () => showViewer('Commit it yourself', kept ? kept.commands : ''),
     fixRunHref: (pid) => `#history/${cur().projectKey}/${pid}`,
     onFixRun: (e, pid) => {
@@ -41134,7 +41150,8 @@ async function loadRdPrStatus(host, scope) {
   renderPrHost(host, scope, next);
   if (next.checks?.state === 'pending') {
     host._prTimer = setTimeout(() => {
-      // The card's .rd-pr-feed is hidden (no offsetParent of its own): it polls while its card head shows.
+      // The card's .rd-pr-feed is hidden (no offsetParent of its own): it polls while its card head shows. A bare head (no
+      // button of the branch's own: the PR control is the header group's since run page restyle 10) does not show.
       if (host.dataset.key === key && host.isConnected && (host._prRender ? host.parentElement && host.parentElement.offsetParent : host.offsetParent)) void loadRdPrStatus(host, scope);
     }, PR_STATUS_POLL_MS);
   }

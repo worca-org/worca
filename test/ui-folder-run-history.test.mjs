@@ -183,7 +183,7 @@ test('a folder run shows no git chrome and asks git or a forge nothing', async (
       const doc = ctx.window.document;
       const g = doc.querySelector('#hist-detail .hd-glance');
       assert.equal(g.querySelector('.rd-route .rd-route-copy'), null);
-      assert.equal(g.querySelector('.rd-pr-slot').hidden, true);
+      assert.equal(doc.querySelector('#hist-detail .rd-bar-result > .rd-pr-slot').hidden, true);
       for (const sel of ['.hd-base', '.hd-branch-copy', '.hd-pr', '.hd-publish', '.hd-pr-link', '.hd-push', '.hd-base-check']) {
         assert.equal(doc.querySelector(`#hist-detail ${sel}`).hidden, true, sel);
       }
@@ -224,7 +224,7 @@ test('a folder run shows no git chrome and asks git or a forge nothing', async (
       const doc = ctx.window.document;
       const g = doc.querySelector('#hist-detail .hd-glance');
       assert.equal(g.querySelector('.rd-route .rd-route-copy'), null);
-      assert.equal(g.querySelector('.rd-pr-slot').hidden, true);
+      assert.equal(doc.querySelector('#hist-detail .rd-bar-result > .rd-pr-slot').hidden, true);
       for (const sel of ['.hd-base', '.hd-branch-copy', '.hd-pr', '.hd-publish', '.hd-push']) assert.equal(doc.querySelector(`#hist-detail ${sel}`).hidden, true, sel);
       assert.equal(stateOf(g).text, 'Finished', 'not "Ready to ship": Ship it is hidden');
       const chips = doc.querySelector('#hist-detail .hd-header > .run-state-line .run-state-chips');
@@ -253,7 +253,7 @@ test('a folder run shows no git chrome and asks git or a forge nothing', async (
       await openDetail(ctx, '');
       const doc = ctx.window.document;
       assert.equal(doc.querySelector('#hist-detail .hd-pr-link').hidden, true);
-      assert.equal(doc.querySelector('#hist-detail .hd-glance .rd-pr-slot').hidden, true);
+      assert.equal(doc.querySelector('#hist-detail .rd-bar-result > .rd-pr-slot').hidden, true);
     } },
   ]);
 });
@@ -261,7 +261,7 @@ test('a folder run shows no git chrome and asks git or a forge nothing', async (
 test('a folder run on a machine with gh shows no pull request placeholder', async () => {
   const ctx = await boot({ arms: (url, opts, box) => (url.endsWith('/api/history') ? ok({ pipelines: box.rows, ghAvailable: true }) : folderArms()(url, opts)) });
   await openDetail(ctx, '');
-  const slot = ctx.window.document.querySelector('#hist-detail .hd-glance .rd-pr-slot');
+  const slot = ctx.window.document.querySelector('#hist-detail .rd-bar-result > .rd-pr-slot');
   assert.equal(slot.querySelector('.rd-pr-spin'), null, 'no Checking the pull request… spinner');
   assert.equal(slot.hidden, true);
 });

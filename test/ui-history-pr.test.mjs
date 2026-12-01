@@ -227,7 +227,7 @@ test('same-branch, merged back: Push replaces Create PR and posts /api/push; the
   assert.equal(doc.querySelector('#hist-detail .hd-branch-copy').hidden, true);
   assert.equal(doc.querySelector('#hist-detail .hd-publish').hidden, true);
   assert.equal(doc.querySelector('#hist-detail .hd-glance .rd-route .rd-route-name').textContent, 'main', 'the route\'s source row');
-  const cta = doc.querySelector('#hist-detail .hd-glance .rd-head-acts .rd-pr-slot [data-rd-cta]');
+  const cta = doc.querySelector('#hist-detail .rd-bar-result .rd-pr-slot [data-rd-cta]');
   assert.ok(cta, 'the card head offers Push');
   // PR controls (design system): Push is a primary .btn led by arrow-up, and the head says the header's words.
   assert.equal(cta.textContent, 'Push');
@@ -262,7 +262,7 @@ test('same-branch, merged back: a failed push keeps the label short, the error i
   await ctx.settle();
   const doc = ctx.window.document;
   const push = doc.querySelector('#hist-detail .hd-push');
-  const cta = () => doc.querySelector('#hist-detail .hd-glance .rd-head-acts .rd-pr-slot [data-rd-cta]');
+  const cta = () => doc.querySelector('#hist-detail .rd-bar-result .rd-pr-slot [data-rd-cta]');
   assert.equal(push.textContent, 'Push');
   assert.equal(push.title, `Push to ${LONG}`);
   assert.equal(cta().textContent, 'Push');
@@ -295,7 +295,7 @@ test('same-branch, merged back: the record\'s push state paints both buttons (pu
     ctx.showDetails(row);
     await ctx.settle();
     const doc = ctx.window.document;
-    return [doc.querySelector('#hist-detail .hd-push'), doc.querySelector('#hist-detail .hd-glance .rd-head-acts .rd-pr-slot [data-rd-cta]')];
+    return [doc.querySelector('#hist-detail .hd-push'), doc.querySelector('#hist-detail .rd-bar-result .rd-pr-slot [data-rd-cta]')];
   };
   const same = (btns, { label, title, disabled }) => {
     for (const b of btns) {

@@ -758,7 +758,8 @@ const TRY_MODEL = (instances = []) => ({ enabled: true, finished: true, workspac
     builtins: [] }], instances });
 const WEB_READY = { instanceId: `act:${ROW.id}:${KEY}:web`, runId: ROW.id, member: KEY, actionId: 'web', label: 'Web', kind: 'service',
   status: 'ready', ports: { PORT: 4417 }, url: 'http://localhost:4417', startedAt: 1, readyError: null };
-const headOf = (doc, id) => doc.querySelector(`#hist-detail .hd-glance .rd-head-acts [data-head="${id}"]`);
+// Run page restyle 10 (C6): the Try it step is the header group's.
+const headOf = (doc, id) => doc.querySelector(`#hist-detail .rd-bar-result [data-head="${id}"]`);
 const pathOf = (url) => new URL(url, 'http://localhost:4317').pathname;
 
 test('head Try it: Checking out…, Setting up…, then Start <first service>, then Open :port and Stop', async () => {

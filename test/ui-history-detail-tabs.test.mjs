@@ -1037,12 +1037,13 @@ test('History opens on Overview, one level: page title, status line, facts; the 
 });
 
 // The saved run's bar controls (.rd-bar-end, moved into the header's title row on the full page: barIntoHeader) are the
-// Running bar's in its order (run page restyle 09, C1: the tool group, Run after, the Resume split, Pause, Stop, then ⋯).
+// Running bar's in its order (run page restyle 09, C1: the tool group, Run after, the Resume split, Pause, Stop, then ⋯;
+// run 10 puts the finished run's buttons, .rd-bar-result, between Stop and ⋯).
 // "Resume on <other engine>" lives in the split's menu, never as a button of its own. The Details header keeps only the
 // PR controls (slice 2: its ⋯ joined the bar's), and the glance card carries no run control. Run 3 (D13): the bar ends
 // with its own ⋯ (Save as preset folds into it; CSS hides its carrier). Run after stays a quick button beside Resume
 // and Stop, so ⋯ does not repeat it.
-const HD_BAR_ORDER = ['tool-icons', 'hd-save-preset', 'hd-after', 'rd-actions', 'hd-resume-split', 'hd-pause', 'hd-stop', 'hd-bar-more', 'run-menu-carriers'];
+const HD_BAR_ORDER = ['tool-icons', 'hd-save-preset', 'hd-after', 'rd-actions', 'hd-resume-split', 'hd-pause', 'hd-stop', 'rd-bar-result', 'hd-bar-more', 'run-menu-carriers'];
 // A step in flight: the one run model reads a running run with no step as Starting, which offers no Pause (slice 4).
 const STEPPING = { steps: [{ executionId: 'x:n_impl:1', nodeId: 'n_impl', ordinal: 1, cycle: 1, kind: 'cycle', status: 'start',
   startedAt: '2026-01-01T00:00:00Z' }], active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }] };
@@ -1665,9 +1666,11 @@ test('History glance: the card head\'s Create PR (every level), View PR │ ▾,
       await settle(ctx.window, 6);
       ctx.window.localStorage.removeItem('worca-cc.run.showRoute');
       const glance = ctx.window.document.querySelector('#hist-detail .hd-glance');
-      const slot = glance.querySelector('.rd-pr-slot');
+      const slot = ctx.window.document.querySelector('#hist-detail .hd .rd-pr-slot');
       assert.equal(slot.closest('.hd-result'), null, 'outside the result host paintHdGlance rebuilds');
-      assert.equal(slot.parentElement, glance.querySelector('.rd-sheet-main > .rd-route .rd-route-row[aria-current="step"] > .rd-head-acts'), "the control ends the route's current row");
+      // Run page restyle 10 (C6): the control is the header group's (between Stop and ⋯), never the card's.
+      assert.equal(slot.parentElement, ctx.window.document.querySelector('#hist-detail .hd-header .hd-row1 > .rd-bar-end > .rd-bar-result'), 'the control is in the header');
+      assert.equal(glance.querySelector('.rd-pr-slot'), null, 'not in the card');
       assert.equal(glance.querySelector('.rd-pr-box'), null, 'no PR bar');
       assert.equal(glance.querySelector('.rd-result [data-rd-cta]'), null, 'nothing PR-shaped under Results');
       const steps = [...glance.querySelectorAll('.rd-route .rd-route-row')];
@@ -1726,7 +1729,9 @@ async function pendingGlance(shared = ROW, { ghAvailable = true, level = '' } = 
   if (level) ctx.window.document.documentElement.dataset.level = level;
   await openDetail(ctx, '');
   await settle(ctx.window, 6);
-  return { ctx, slot: ctx.window.document.querySelector('#hist-detail .hd-glance .rd-pr-slot') };
+  const slot = ctx.window.document.querySelector('#hist-detail .hd .rd-pr-slot');
+  assert.ok(slot.parentElement.matches('.rd-bar-result'), 'the slot is the header group\'s (run page restyle 10)');
+  return { ctx, slot };
 }
 
 test('History glance PR lookup pending: a busy placeholder morphs in place into the link, or into Create forwarding to the header button', async (t) => {
@@ -1748,7 +1753,8 @@ test('History glance PR lookup pending: a busy placeholder morphs in place into 
         prBatch(ctx, [{ projectKey: KEY, id: ROW.id, pr: { state: 'MERGED', url } }]);
         await timers.settle();
         await timers.advance(MORPH_MS);
-        assert.equal(ctx.window.document.querySelector('#hist-detail .hd-glance .rd-pr-slot'), slot, 'the slot is never replaced');
+        assert.equal(ctx.window.document.querySelector('#hist-detail .hd .rd-pr-slot'), slot, 'the slot is never replaced');
+        assert.ok(slot.parentElement.matches('.rd-bar-result'));
         assert.equal(slot.getAttribute('aria-busy'), null);
         assert.equal(slot.getAttribute('aria-label'), null);
         const main = slot.querySelector('.rd-pr-split > a[data-rd-cta]');

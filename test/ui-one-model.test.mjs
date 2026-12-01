@@ -336,9 +336,9 @@ test('§5.3 boot: the finished page owns its Resume for a resumable paused row, 
       assert.deepEqual([block.dataset.state, block.dataset.text], [a.dataset.state, `Needs you · ${a.dataset.line}`], 'page and row: one model');
       assert.equal(block.dataset.state, 'needs-you');
     } },
-    { name: 'done, the card head offers Create pull request', run: async () => {
-      const { doc, end } = await finishedPage({ row: { ...hd.ROW, status: 'done', pr: null }, detail: hd.DETAIL, ghAvailable: true });
-      const slot = doc.querySelector('#hist-detail .hd-glance .rd-head-acts .rd-pr-slot');
+    { name: 'done, the header group offers Create pull request', run: async () => {
+      const { end } = await finishedPage({ row: { ...hd.ROW, status: 'done', pr: null }, detail: hd.DETAIL, ghAvailable: true });
+      const slot = end.querySelector(':scope > .rd-bar-result > .rd-pr-slot');
       assert.equal(slot.dataset.state, 'create');
       assert.equal(end.querySelectorAll('.rd-actions [data-model-action="ship"]').length, 0, 'no second Ship it');
     } },

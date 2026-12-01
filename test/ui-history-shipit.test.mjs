@@ -1618,7 +1618,8 @@ const ovPr = (w) => w.document.querySelector('#hist-detail .hd-ov-pr');
 const prRoute = (w) => w.document.querySelector('#hist-detail .rd-route .rd-route-row.is-review');
 const prMenu = (w) => w.document.querySelector('#hist-detail .rd-pr-menu');
 const openPrMenu = async (ctx) => {
-  if (!prMenu(ctx.window)) click(ctx.window, ctx.window.document.querySelector('#hist-detail .rd-head-acts .rd-pr-split .rd-pr-more'));
+  // Run page restyle 10 (C6): the View PR ▾ is the header group's.
+  if (!prMenu(ctx.window)) click(ctx.window, ctx.window.document.querySelector('#hist-detail .rd-bar-result .rd-pr-split .rd-pr-more'));
   await settle(ctx.window, 6);
   return prMenu(ctx.window);
 };
@@ -1664,6 +1665,22 @@ test('an open PR: no Overview row; the head words GitHub\'s verdict, the route t
     const q = new URL(checksGets(ctx)[0].url, 'http://x').searchParams;
     assert.deepEqual([q.get('id'), q.get('projectKey'), q.get('memberKey')], [ROW.id, KEY, null]);
   }
+});
+
+// Run page restyle 10 (C6): the route's Watching (its pull request row) opens the header's View PR ▾. On the saved page the
+// route is in the glance and the header group is not, so a glance-scoped lookup would only blur the button.
+test('saved: the route\'s Watching opens the View PR ▾ menu inside the header group\'s split', async () => {
+  const ctx = await bootAdvanced({ rows: [openRow()], arms: (url) => (/\/api\/pr\/checks\?/.test(url) ? ok(CHECKS()) : null) });
+  await openDetail(ctx, ovHash); await settle(ctx.window, 6);
+  const watching = prRoute(ctx.window).querySelector('button.rd-fact-watch');
+  assert.equal(watching.textContent, 'Watching');
+  assert.equal(watching.closest('.hd-glance') !== null, true, 'the route is the glance\'s');
+  click(ctx.window, watching);
+  await settle(ctx.window, 6);
+  const menu = prMenu(ctx.window);
+  assert.ok(menu, 'the menu opens');
+  assert.ok(menu.closest('.hd-header .rd-bar-result .rd-pr-split'), 'in the header group\'s split');
+  assert.equal(menuSwitch(ctx.window).getAttribute('aria-checked'), 'true');
 });
 
 test('a PR GitHub cannot answer for (another host, older server): the ▾ says Watch unavailable', async () => {

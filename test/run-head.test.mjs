@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { headModel, groupHead, routeModel, routeGroupOf, landingOf, prRef, renderRoute, routeOpenWanted, setRouteOpen, ROUTE_OPEN_KEY,
   renderHeadButtons, prMenuItems, trackerWatchWords, canResolvePr, showsFixConflicts, hdPrWatchLabel, verdictWords,
-  tryStep, tryServiceOf, prStopLine, routeEnds, routeLabelId } from '../ui/public/run-head.mjs';
+  tryStep, tryServiceOf, prStopLine, routeEnds, routeLabelId, headSplit } from '../ui/public/run-head.mjs';
 import { icon, RUN_ICON } from '../ui/public/icons.mjs';   // the remote icon check, the run icon
 import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
 
@@ -29,9 +29,9 @@ const TABLE = {
   pending: [F({ prInput: 'PENDING' }), 'ready', 'Ready to ship · not in dev yet', ['try']],
   push: [F({ push: true }), 'push', 'Ready to ship', ['try']],
   'pr closed': [F({ pr: { ...OPEN, state: 'CLOSED' } }), 'pr-closed', 'Ready to ship · the PR was closed', ['try']],
-  'in review': [F({ m: M('in-review'), pr: OPEN, prStatus: { status: { label: 'Review required' }, watch: null } }), 'in-review', 'In review · waiting for a review', []],
-  conflicts: [F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: { watching: false, status: 'idle' } } }), 'conflicts', 'Needs you · conflicts with dev', []],
-  'watch stopped': [F({ m: STOPPED_WATCH, pr: OPEN, prStatus: { watch: { watching: true, status: 'needs-person' } } }), 'watch-stopped', 'Needs you', []],
+  'in review': [F({ m: M('in-review'), pr: OPEN, prStatus: { status: { label: 'Review required' }, watch: null } }), 'in-review', 'In review · waiting for a review', ['try']],
+  conflicts: [F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: { watching: false, status: 'idle' } } }), 'conflicts', 'Needs you · conflicts with dev', ['try']],
+  'watch stopped': [F({ m: STOPPED_WATCH, pr: OPEN, prStatus: { watch: { watching: true, status: 'needs-person' } } }), 'watch-stopped', 'Needs you', ['try']],
   merged: [F({ m: M('merged', { dot: 'violet' }), pr: { ...OPEN, state: 'MERGED' } }), 'merged', 'Merged', []],
   kept: [F({ kept: { provisional: false } }), 'kept', 'Needs you · the changes could not be committed', []],
   'kept provisional': [F({ kept: { provisional: true } }), 'kept', 'Needs you · the changes could not be committed', []],
@@ -116,6 +116,20 @@ test('Try it step: canTry false + checked out is the next step in headModel\'s b
   assert.deepEqual(failed.before.map((b) => [b.id, b.label, b.tone || '']), [['try-note', 'Setup failed (exit 2)', 'bad'], ['try-actions', 'Actions', '']]);
 });
 
+// Run page restyle 10 (C6): an open pull request keeps the Try it step (the In review and Conflicts artboards); merged has
+// none. The action reads the branch, never the PR's state.
+test('Try it step: the open-PR heads (in review, conflicts, watch stopped) offer it only with canTry; merged never', () => {
+  for (const name of ['in review', 'conflicts', 'watch stopped']) {
+    const f = TABLE[name][0];
+    assert.deepEqual(headModel(f).before.map((b) => b.id), ['try'], name);
+    assert.deepEqual(headModel({ ...f, canTry: false }).before, [], `${name}: no canTry, no Try it`);
+    assert.deepEqual(headModel(TRY({}, { m: f.m, pr: f.pr, prStatus: f.prStatus })).before.map((b) => b.id), ['try-start'], `${name}: checked out`);
+  }
+  const merged = TABLE.merged[0];
+  assert.equal(merged.canTry, true);
+  assert.deepEqual(headModel(merged).before, [], 'merged: nothing to try');
+});
+
 test('Try it step: titles say what runs and where it opens', () => {
   assert.equal(tryStep(TRY({ checkout: CO({ status: 'running' }) }))[0].title, 'Running setup: npm ci');
   assert.equal(tryStep(TRY({ checkout: CO({ status: 'running' }), actions: AM({ setup: null }) }))[0].title, 'Running the setup command');
@@ -188,6 +202,73 @@ test('S16: headModel emits none of fix-conflicts, base-pipeline, discard-kept, a
       assert.ok([...h.before, ...h.after].every((b) => !b.menu), `${name} at ${level}: no split`);
     }
   }
+});
+
+// Run page restyle 10 (C6): headSplit sends the finished run's buttons to the header's group (`bar`) and leaves the
+// branch's own to the route (`rest`). Literal heads, deep-frozen: headModel's NONE is shared, so never split its result.
+const frozen = (o) => { for (const v of Object.values(o)) if (v && typeof v === 'object') frozen(v); return Object.freeze(o); };
+const HEAD = (over) => frozen({ key: 'k', status: { line: 'Ready to ship' }, before: [], cta: null, after: [], ...over });
+const TRY_BTN = { id: 'try', label: 'Try it', group: 'try', title: 'Check out the branch on this machine' };
+const NOTE = { id: 'try-note', label: 'Checked out', note: true };
+const B = (id, extra = {}) => ({ id, label: id, ...extra });
+const split = (head) => {
+  const before = JSON.stringify(head);
+  const { bar, rest } = headSplit(head);
+  assert.equal(JSON.stringify(head), before, 'the input is not changed');
+  for (const h of [bar, rest]) {
+    assert.equal(h.key, head.key);
+    assert.equal(h.status, head.status);
+    assert.ok(Array.isArray(h.before) && Array.isArray(h.after), 'before and after are arrays');
+  }
+  assert.equal(rest.cta, null, 'the route never gets the pull request control');
+  return { bar: [ids({ ...bar }), bar.cta], rest: ids(rest), barBefore: bar.before.map((b) => b.id), restBefore: rest.before.map((b) => b.id) };
+};
+test('run page restyle 10, C6: headSplit sends Try it, the PR control, ship and report to the bar, every other button to the route', () => {
+  const create = { state: 'create' };
+  let r = split(HEAD({ before: [TRY_BTN, NOTE], cta: create }));
+  assert.deepEqual(r.bar, [['try', 'try-note'], create], 'Try it, its note and Create PR');
+  assert.deepEqual(r.rest, []);
+  r = split(HEAD({ before: [NOTE] }));
+  assert.deepEqual(r.bar, [['try-note'], null], 'a lone note (no group) is still the Try it step');
+  assert.deepEqual(r.rest, []);
+  const view = { state: 'view', href: 'https://github.com/o/r/pull/1', menu: true };
+  r = split(HEAD({ before: [B('publish', { minLevel: 'advanced' }), B('base-update', { minLevel: 'advanced' })], cta: view, after: [B('base-terminal')] }));
+  assert.deepEqual(r.bar, [[], view], 'only the control');
+  assert.deepEqual(r.rest, ['publish', 'base-update', 'base-terminal']);
+  r = split(HEAD({ before: [B('discard-folder')], after: [B('apply-folder', { primary: true }), B('report', { title: 'Report this run' })] }));
+  assert.deepEqual(r.bar, [['report'], null], 'only Report');
+  assert.deepEqual(r.rest, ['discard-folder', 'apply-folder']);
+  const ws = { state: 'view', label: 'View PRs', menu: true, ws: true };
+  r = split(HEAD({ key: 'workspace', cta: ws, after: [B('ship', { primary: true, icon: 'pr-create' })] }));
+  assert.deepEqual(r.bar, [['ship'], ws], "a workspace's View PRs and Create PR");
+  assert.deepEqual(r.rest, []);
+  r = split(HEAD({ key: 'no-remote', before: [TRY_BTN, B('merge-local')], after: [B('link-remote', { primary: true })] }));
+  assert.deepEqual(r.bar, [['try'], null], 'no remote: Try it in the header');
+  assert.deepEqual(r.rest, ['merge-local', 'link-remote'], 'How to merge and Link remote stay on the route, in order');
+  r = split(HEAD({ key: 'not-merged-back', before: [B('how-to-merge')], cta: create }));
+  assert.deepEqual(r.bar, [[], create]);
+  assert.deepEqual(r.rest, ['how-to-merge']);
+  // Order is kept on both sides.
+  r = split(HEAD({ before: [B('publish'), TRY_BTN, B('base-update'), NOTE], after: [B('apply-folder'), B('report'), B('base-terminal'), B('ship')] }));
+  assert.deepEqual(r.barBefore, ['try', 'try-note']);
+  assert.deepEqual(r.bar[0], ['try', 'try-note', 'report', 'ship']);
+  assert.deepEqual(r.restBefore, ['publish', 'base-update']);
+  assert.deepEqual(r.rest, ['publish', 'base-update', 'apply-folder', 'base-terminal']);
+  // An empty head splits into two empty heads, never undefined lists.
+  r = split(HEAD({}));
+  assert.deepEqual(r.bar, [[], null]);
+  assert.deepEqual(r.rest, []);
+});
+
+test('run page restyle 10, C6: headSplit over headModel\'s heads: the header gets Try it and the control, the route the branch', () => {
+  const at = (f) => { const { bar, rest } = headSplit(headModel(f)); return [ids(bar), bar.cta && bar.cta.state, ids(rest)]; };
+  assert.deepEqual(at(F()), [['try'], 'create', []]);
+  assert.deepEqual(at(TABLE['in review'][0]), [['try'], 'view', []]);
+  assert.deepEqual(at(F({ notMergedBack: true })), [[], 'create', ['how-to-merge']]);
+  assert.deepEqual(at(F({ noRemote: true })), [['try'], null, ['merge-local', 'link-remote']]);
+  assert.deepEqual(at(TABLE.failed[0]), [['report'], null, []]);
+  assert.deepEqual(at(TABLE.folder[0]), [[], null, ['discard-folder', 'apply-folder']]);
+  assert.deepEqual(at(F({ published: PUB, baseLine: BASE_CLEAN })), [['try'], 'create', ['base-update']]);
 });
 
 test('head: the In review detail is GitHub verdict only; the checks line stays in the route', () => {
@@ -907,9 +988,9 @@ test('1692 head: the branch buttons join the one group, the primary last', () =>
     ['conflicts, no pull request', F({ published: PUB, baseLine: BASE_CONFLICTS }), [], null],
     ['conflicts at Simple: the head stays whole', F({ level: 'simple', published: PUB, baseLine: BASE_CONFLICTS }), ['try'], 'create'],
     ['an open pull request with conflicts', F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: { watching: false, status: 'idle' } }, published: PUB,
-      baseLine: { ...BASE_CONFLICTS, prOpen: true } }), [], 'view'],
+      baseLine: { ...BASE_CONFLICTS, prOpen: true } }), ['try'], 'view'],
     ['an open pull request a watch is fixing', F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: { watching: true, status: 'fixing' } }, published: PUB,
-      baseLine: { ...BASE_CONFLICTS, prOpen: true } }), ['base-terminal'], 'view'],
+      baseLine: { ...BASE_CONFLICTS, prOpen: true } }), ['try', 'base-terminal'], 'view'],
   ];
   for (const [name, f, want, cta] of rows) {
     const h = headModel(f);

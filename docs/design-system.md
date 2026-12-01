@@ -133,9 +133,10 @@ A copy-labelled `.btn` that is not a `.copy-btn`, or a `.copied` toggled outside
 Every pull request button and link looks the same everywhere (`test/ui-pr-controls.test.mjs`).
 1. Variant. Create PR and Push are the ship actions: `.btn.btn-primary`. View PR is navigation: a plain secondary
    `.btn`, for an open PR and a merged one alike. Nothing is a custom pill.
-2. Size by context. On a page (the run page's card head, the History Details header, the Create PR dialog) `.btn`, 32px.
-   Inside a card or bar (the Chat run card, the Chat pull request card, the run and group page bar buttons that
-   `syncActions` makes) `.btn.btn-sm`, 28px. Never full width (`.btn-block`).
+2. Size by context. On a page (the run pages' header group, the History Details header, the Create PR dialog) `.btn`,
+   32px; the run pages' bar brings the buttons `syncActions` makes up to the same 32px. Inside a card or the group
+   page's bar (the Chat run card, the Chat pull request card, the group page bar buttons that `syncActions` makes)
+   `.btn.btn-sm`, 28px. Never full width (`.btn-block`).
 3. Icon. Every PR button leads with one glyph from `icon(doc, name, size)` (`ui/public/icons.mjs`): 16px on `.btn`,
    14px on `.btn-sm`. Create PR `pr-create`; View PR `pull-request` while the PR is open, `merge` once merged; Push
    `arrow-up`.
@@ -161,12 +162,15 @@ Every pull request button and link looks the same everywhere (`test/ui-pr-contro
    labels in it are nouns ("Into", "Push remote", "Draft").
 5. Links. A PR text link (`.rd-prs-link`, the route's PR link `.rd-fact-link`, `.chat-rc-watch-pr`, `.ask-prcard-link`, `.ask-shipcard-pr`,
    `.hd-pr-repo-link`) is `--blue-ink-strong`, weight 600.
-Placement: on the run page the PR control sits in the head's button group at every level (`.rd-head-acts`, the
-`.rd-pr-slot` among the head buttons: Try it, Publish, Update, Re-check, Create PR, Push, How to merge, Discard / Apply to
-folder, Report), with at most one primary, last. Fix conflicts, Ask for changes and kept work's Discard / Apply to branch
-are the row that needs you's (`.rov-need`, below), not the head's. The group ends the current row of "Where the
-work is" (`.rd-route-row.has-acts`; a folded route's one line), so every button of the branch is in that box; under
-420px of route width it wraps under the row, on the text's edge. A card with no route keeps the group in its head
+Placement: on the run pages the PR control sits in the header's finished-run group at every level (`.rd-bar-result`,
+between Stop and ⋯ on the title row: the Try it step, then the `.rd-pr-slot`, a workspace's Create PR, and Report on a
+failed run), with at most one primary (run page restyle 10). Try it stays while a pull request is open; a merged one has
+none. In the Chat run panel the group is its own wrapping row under the state line. The branch's own buttons (Publish /
+Push changes, Update, Re-check, Fix in terminal, How to merge, Link remote, Discard / Apply to folder) are the head's
+button group (`.rd-head-acts`). Fix conflicts, Ask for changes and kept work's Discard / Apply to branch are the row
+that needs you's (`.rov-need`, below), not the head's. The head's group ends the current row of "Where the work is"
+(`.rd-route-row.has-acts`; a folded route's one line), so every button of the branch is in that box; under 420px of
+route width it wraps under the row, on the text's edge. A card with no route keeps the group in its head
 (`.rd-sheet-head`), centred on the status line. The head draws no split of its own now (`.rd-head-split` waits for
 run 8); it keeps "Fix in terminal" as its own button only where the row does not offer it in its
 `Fix conflicts │ ▾`. View PR is a split button `View PR │ ▾`
@@ -176,8 +180,9 @@ The group page has the same head: Create PR, View PR ▾ or View PRs ▾ on the 
 Watch PRs and Copy PR links.
 A user group's dialog offers One / N separate; One waits on the combine check (`The 3 runs combine without conflicts`,
 or why it is off) and ships from a new branch named after the group. Its ship line reads `Any order`.
-Nothing PR-related sits in the bar or in a PR bar; the PR's checks and Watch words are the route's pull request row. Runs list PR
-chips (`.runs-pr`) are chips, not PR controls.
+On a run page the header's finished-run group is the bar's one PR-related place (run page restyle 10 reversed "nothing
+PR-related in the bar" for the run page only); there is no PR bar, and the PR's checks and Watch words are the route's
+pull request row. Runs list PR chips (`.runs-pr`) are chips, not PR controls.
 ### Field
 `.input` / `.select` / text, number and select elements: 32px, 13px, `--field` fill, 6px corner, ink border on focus.
 `.input-sm` / `.select-sm`: 28px, 12px. `.select-fit` on a `.select` inside a `.drow-control` sizes it to its content
@@ -643,8 +648,8 @@ also says the reason, a timing or a verdict for every run ("Paused · cost limit
 time: the step and the reason hide while it is the open tab and show on every other tab. The line's name for a screen
 reader (`data-text`) is the state, the step and the reason, never the facts. Since run 08 the card has no status block: it starts with Progress (`.rov-lead`: the
 headline says the state once, then Time and Cost, then the run status line, or for a line with no steps the old stage
-bar, `.rov-oldbar`), the role reviews are the Now card's rows, and the head buttons end the route's current row, or,
-with no route, sit in the Where the work is card's head. While a question waits, only the state line leads to it. The
+bar, `.rov-oldbar`), the role reviews are the Now card's rows, and the branch's own buttons end the route's current row, or,
+with no route, sit in the Where the work is card's head; the finished run's buttons are the header's (see Run header). While a question waits, only the state line leads to it. The
 state line and the headline are painted from one model, so their words and colour cannot differ.
 
 A card with its own title
@@ -665,14 +670,19 @@ carries `aria-disabled` and its reason as `title` and `aria-description`; a refu
 Create PR and no View PR ▾ in the head: Create N PRs is on the Ship card, and the PR actions are in the page bar's ⋯ menu.
 ### Run header
 The run page's header row (`.rd-bar-end`, live and saved, ending the title row on the full page and the bar in the Chat
-run panel) reads the tools, Run after, the run's state buttons, then ⋯ (run page restyle 09). The tools are the tool
+run panel) reads the tools, Run after, the run's state buttons, the finished run's buttons, then ⋯ (run page restyle 09
+and 10). The tools are the tool
 panel's strip, Terminal, Browser and Files (Design when it shows), drawn as one joined group of 32px icons: each icon
 draws its own edge, neighbours overlap by 1px so one `--line` divider shows, and only the group's outer corners are
 `--r-sm`; the tool panel's Overview icon is not shown there. The group follows the run screen, not the window: under
 760px of the `rd` container it hides and ⋯ lists the tools; the Chat run panel never shows it. Run after (Advanced)
 shows on every run, a shaped one too, and is never a ⋯ item. Resume is the view's one primary wherever it shows (its
 caret too); Stop is a plain `.btn` with a red glyph. While a question waits its card above the tabs holds the one
-primary: the bar has no Answer, on the page or in the panel.
+primary: the bar has no Answer, on the page or in the panel. The finished run's buttons (`.rd-bar-result`, run page
+restyle 10) are the Try it step, then the pull request control (Create PR, Push or View PR │ ▾; a workspace's View PRs ▾,
+then its Create PR while one is due), and Report on a failed run (never primary), at every level, at most one primary.
+On the full page the row never wraps: the group gives way with "…" and the ▾ never shrinks. In the Chat run panel it is
+its own wrapping row right under the state line, and the View PR ▾ menu opens under the whole group at its left edge.
 ### Route
 The run page's read-only "Where the work is" route (`.rd-route`, `ui/public/run-head.mjs` `routeModel` /
 `renderRoute`), in the Where the work is card (`.rov-where`), at every level from the start of the run. The card's
@@ -758,8 +768,8 @@ worktree", "Between steps"). Once the run finished its work Result takes its pla
 `paintRovResult`): the review's verdict as its first row, with the product's chip, then the tasks done, the files
 changed (+added −removed, into the Diff tab; a Folder run's copy, into Changes) and the artifacts (Advanced; Simple on
 a run without a project); a row whose data has not landed is left out, and a card with no row hides. Where the work
-is (`section.rov-card.rov-where`) holds the route (see Route), the head buttons and the Local copy group, and hides
-with nothing to show. The Details strip follows (`dl.rd-kv.rov-strip`, "Details"): Labels, Cost tags, Group
+is (`section.rov-card.rov-where`) holds the route (see Route), the branch's own buttons and the Local copy group, and
+hides with nothing to show (a failed run with no route: its Report is the header's). The Details strip follows (`dl.rd-kv.rov-strip`, "Details"): Labels, Cost tags, Group
 (Advanced: "None" and Add), Sandbox (where the agents run; "Not sandboxed" links Choose a setup), Rerun and, on a saved
 git run, Worktree (Expert: Released, Retained or Checked out, then its note or its path's copy button), each cell its
 label over its value and its one control at the right. Then the blocks the canvas does not draw, each in the card
@@ -1118,7 +1128,7 @@ a coloured word for a state.
   the run page's Details strip, never stacked inside a tile or a numeral. The value is sans with tabular figures.
 - Run and group pages share one head: the bar (Back, a 28px chevron `Back to Runs`, in every layout; the breadcrumb
   `Runs › Run tags › Run 2` beside it when the list stands beside the page; on a run page the tools, Run after, the
-  run's state buttons and ⋯, see Run header; on the group page Run after, then on the right the one primary action,
+  run's state buttons, the finished run's buttons and ⋯, see Run header; on the group page Run after, then on the right the one primary action,
   Stop, ⋯), the title (one line, cut with "…" where the column ends; the cut is CSS only, the stored name is
   whole, its tooltip holds it, and the bar repeats it once the title scrolls away). A run page's title has no kind chip:
   a run in a group has no group row in its facts block, and the breadcrumb names and links its group. A group page's
@@ -1132,10 +1142,11 @@ a coloured word for a state.
   block: the Progress card leads (its headline, Time and Cost, the run status line; see Run page cards and Run status
   line), the state line says the state, the project and the start time, and off the Overview the reason and the step
   the line is on where it named the stage (`Paused · Implementation`), then Now or Result beside Where the work is (its
-  route ends with the head buttons) and the Details strip (Labels, Cost tags, Group, Sandbox, Rerun, Worktree), each
+  route ends with the branch's own buttons; the pull request control is the header's) and the Details strip (Labels, Cost tags, Group, Sandbox, Rerun, Worktree), each
   fact a cell. The
   group and feature pages add their tiles under it (`--fs-stat` sans values with tabular figures, `--pad-tile`
-  padding); the run pages have none. No PR bar, no kept-work, merge-back or Apply box: their actions are head buttons.
+  padding); the run pages have none. No PR bar, no kept-work, merge-back or Apply box: their actions are head buttons
+  (on a run page the pull request control, Try it and Report are the header's).
   The branch's own facts are lines of the route, never of the header: the branch row says "published to origin" or
   "not published", and the base check (`.rd-route-check`, the tone dot, then its files in mono) sits under the row that
   waits: the pull request's while one is open, else the branch's. Those lines carry no buttons.
@@ -1148,7 +1159,8 @@ a coloured word for a state.
   (Terminal Ctrl+`, Browser Ctrl+Shift+F, Files Ctrl+Shift+E; a disabled tool keeps its reason as its tooltip), then
   Report this run and Archive (Restore once archived). Archive asks
   "Archive this run?" and is disabled, with the reason as its tooltip, while a local copy is open or kept work waits.
-  The bar never makes an Archive or Report button: a failed run's Report this run is in ⋯ and in the card head.
+  The bar makes no Archive button. Report this run is in ⋯; a failed run also shows Report in the header's
+  finished-run group.
   ⋯ = this run; ▾ = this pull request.
 - Runs navigation: every row opens its own page in the right pane and the list stays. A group row opens the group
   page; the ⌄ only expands. One row is highlighted at a time, the one whose page is open: a collapsed group whose run
