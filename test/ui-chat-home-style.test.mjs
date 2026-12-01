@@ -108,18 +108,14 @@ test('a feature card opened in Chat › Plans draws no border of its own: the Sh
   assert.match(css, /(?:^|[,}\s])\.chat-home-plan \.shape-feature\{[^}]*border:0;/);
 });
 
-test('the "More you can do" cards are still gradient pictures: one per card, light scheme, no border, nothing moves', () => {
+test('the "More you can do" cards are flat: a --field tile, no picture, no gradient, nothing moves', () => {
   const b = block().replace(/\/\*[\s\S]*?\*\//g, '');
-  assert.match(b, /\.chat-home-promo\{[^}]*border:0;[^}]*background:var\(--field\) center\/cover no-repeat;[^}]*color-scheme:light;/,
-    'the field shows while a picture loads; the card pins a scheme so the ink never follows the page theme');
+  assert.match(b, /\.chat-home-promo\{[^}]*border:0;[^}]*background:var\(--field\);/, 'a plain field tile like the preset chips');
+  assert.doesNotMatch(b, /\.chat-home-promo[\w-]*(?:\[[^\]]*\])?\{[^}]*(?:url\(|gradient|color-scheme|center\/cover)/, 'no picture, gradient or pinned scheme on any promo rule');
+  assert.doesNotMatch(b, /\.chat-home-promo\[data-promo/, 'no per-card styling');
   for (const id of ['workflows', 'away', 'schedules']) {
-    assert.match(b, new RegExp(`\\.chat-home-promo\\[data-promo="${id}"\\]\\{background-image:url\\(/assets/promo-${id}\\.jpg\\);`), id);
-    assert.ok(existsSync(new URL(`../ui/public/assets/promo-${id}.jpg`, import.meta.url)), `promo-${id}.jpg ships`);
+    assert.ok(!existsSync(new URL(`../ui/public/assets/promo-${id}.jpg`, import.meta.url)), `promo-${id}.jpg is gone`);
   }
-  // The red and the night pictures carry light ink; the button is the light one everywhere.
-  for (const id of ['workflows', 'schedules']) assert.match(b, new RegExp(`\\.chat-home-promo\\[data-promo="${id}"\\]\\{[^}]*color-scheme:dark;`), id);
-  assert.doesNotMatch(b, /\.chat-home-promo\[data-promo="away"\]\{[^}]*color-scheme/, 'the pale blue keeps the card\'s light scheme');
-  assert.match(b, /\.chat-home-promo-b\{[^}]*color-scheme:light;/);
   assert.doesNotMatch(b, /\.chat-home-promo[\w-]*(?:\[[^\]]*\])?\{[^}]*(?:animation|transition)/, 'static: no animation on the cards');
   assert.doesNotMatch(b, /\.chat-home-promo[\w-]*(?:\[[^\]]*\])?\{[^}]*-wash\)/, 'no wash on any promo rule');
 });
