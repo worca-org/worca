@@ -19,6 +19,10 @@ export const DECISION_SOURCES = Object.freeze(['clarify', 'care', 'requirements'
   'plan', 'gate', 'concern', 'stop', 'settled', 'verifier', 'note', 'change', 'prototype', 'not-now', 'workflow', 'recovery']);
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const isText = (s) => typeof s === 'string' && s.trim() !== '';
+/** A criteria pick that can draw a row: it stores the question and the chosen answer (slice 13; older picks do not). */
+const pickRows = (facts) => (Array.isArray(facts?.picks) ? facts.picks : [])
+  .filter((p) => p && typeof p === 'object' && isText(p.question) && isText(p.label));
 
 /** "1 decision is waiting for you" or "{n} decisions are waiting for you"; '' for none. Slice 5's Log tab reuses it. */
 export const waitingText = (n) => (!(n > 0) ? '' : n === 1 ? '1 decision is waiting for you' : `${n} decisions are waiting for you`);
@@ -66,7 +70,12 @@ export const DECISION_WORDS = Object.freeze({
   },
   note: (e) => noteDecisionSentence(e.text) ?? withoutWho(e.text),
   change: (e) => withoutWho(e.text),
-  'requirement-picks': (e) => String(e.text || '').replace(/\*\*/g, '').replace(/ by [^ ][^.]*\.$/, '').replace(/\.$/, ''),
+  // Slice 13 (R-po-3): one criteria pick (`e.pick`, from the record's facts), never the saved audit line.
+  'requirement-picks': (e, c) => {
+    const q = (c.plain && isText(e.pick?.plainQuestion) ? e.pick.plainQuestion : e.pick.question).trim();
+    const label = c.plain && isText(e.pick?.plainLabel) ? e.pick.plainLabel : e.pick.label;
+    return /\?$/.test(q) ? `${q} ${label}` : `${q.replace(/[.:]+$/, '')}: ${label}`;
+  },
   prototype: (e) => (e.decision === 'confirm' ? 'The prototype was confirmed' : e.decision === 'skip' ? 'The prototype was skipped'
     : 'The prototype question was answered'),
   'not-now': (e) => `Not now was chosen on ${notNowCard(e.facts?.card)}`,
@@ -174,6 +183,14 @@ export function decisionTabModel(f, { plain = false, criteria = false, runTitleO
   for (const r of read) {
     if (r.source === 'care') continue;
     const run = FEATURE_SOURCES.has(r.source) || !Number.isInteger(r.run) ? null : r.run;
+    if (r.source === 'requirement-picks') {
+      for (const p of pickRows(r.facts)) {
+        const others = c.plain && Array.isArray(p.plainOthers) ? p.plainOthers : Array.isArray(p.others) ? p.others : [];
+        rows.push(line({ ...r }, { key: `${r.key}:${p.id}`, text: words(DECISION_WORDS[r.source]({ ...r, pick: p }, c)), run: null,
+          detail: others.filter(isText).map((x) => words(x)) }));
+      }
+      continue;
+    }
     const text = words(DECISION_WORDS[r.source](r, c));
     let detail = [];
     if (r.source === 'clarify' && Array.isArray(clarifyDetail)) detail = clarifyDetail.map((x) => words(String(x)));

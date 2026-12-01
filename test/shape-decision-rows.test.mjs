@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { reqChangeLogText } from '../src/shared/shape/req-change.mjs';
+import { LOG_ROWS } from './helpers/feature-log-rows.mjs';
 
 const load = () => import('../src/shared/shape/decision-rows.mjs');
 
@@ -41,6 +42,11 @@ const T = (hm) => `2026-11-28T${hm}:00.000Z`;
 const rec = (key, source, text, over = {}) => ({ key, run: 1, at: T('10:00'), kind: 'decision', by: 'you', source, text, ...over });
 /** An older entry: no readable record, so no kind, who or time. */
 const old = (key, text, over = {}) => ({ key, run: 1, text, ...over });
+/** The criteria picks record as the writer saves it: its audit line, and the picks in the facts. */
+const PICKS_AUDIT = 'Approval plan-n_reqrefine-1: 2 decision(s) recorded.';
+const PICKS_FACTS = LOG_ROWS.find((r) => r.source === 'requirement-picks').facts;
+const PICKS = (key, picks = PICKS_FACTS.picks, over = {}) =>
+  rec(key, 'requirement-picks', PICKS_AUDIT, { facts: { count: Array.isArray(picks) ? picks.length : 0, picks }, ...over });
 const PLAN = (key, rounds, over = {}) => rec(key, 'plan', 'Plan approval **approve** by ann.', { rounds, facts: { decision: 'approve' }, ...over });
 /** A requirement stop answered "keep", with the facts the engine writes: the keep answer is an approval of the plan. */
 const KEEP = (key, over = {}, facts = {}) => rec(key, 'stop', 'Run 3: keep · decided by you', { run: 3, facts: { option: 'keep', short: 'keep',
@@ -207,7 +213,6 @@ test('the closed sentence table: one plain sentence for every other decision', a
       'The Verifier\'s gaps were answered in round 1: 1 fix run, 1 ships with a gap'],
     [rec('note', 'note', 'Note 1 → Follow-up · decided by you', { run: null }), 'Verifier note 1: follow-up'],
     [rec('change', 'change', 'R-po-3 changed · run 9 added: a small change run', { run: 2 }), 'R-po-3 changed · run 9 added: a small change run'],
-    [rec('picks', 'requirement-picks', 'Requirement picks **D-1** a, **D-2** b by ann.', { facts: { count: 2 } }), 'Requirement picks D-1 a, D-2 b'],
     [rec('proto-skip', 'prototype', 'Prototype **skip** (step) by ann.', d('skip')), 'The prototype was skipped'],
     [rec('proto-keep', 'prototype', 'Prototype **keep** (remark) by ann.', d('keep')), 'The prototype question was answered'],
     ...[['ship', 'Ship card'], ['changes', 'Changes card'], ['route', 'Route card'], ['req-change', 'Requirement change card']]
@@ -220,8 +225,11 @@ test('the closed sentence table: one plain sentence for every other decision', a
     [rec('rc-pause', 'recovery', 'Recovery decision **pause** by ann.', d('pause')), 'The run was paused after a failed step'],
     [rec('rc-else', 'recovery', 'Recovery decision **answered** by ann.', d('answered')), 'The run\'s recovery question was answered'],
   ];
-  const m = await model(view({ history: cases.map(([e]) => e) }));
+  const m = await model(view({ history: [...cases.map(([e]) => e), PICKS('picks')] }));
   assert.deepEqual(cases.map(([e]) => [e.key, lineOf(m, e.key)?.text]), cases.map(([e, text]) => [e.key, text]));
+  // The criteria picks: one row per stored pick, from the facts, never from the saved audit line.
+  assert.deepEqual(['picks:D-1', 'picks:D-2'].map((k) => lineOf(m, k)?.text), ['Keep the export? Keep it', 'Scope: Only the main branch']);
+  assert.equal(lineOf(m, 'picks'), undefined, 'no row for the audit line itself');
 });
 
 // J8 (D3, D4): a note row reads the card's own result word. The stored log line keeps its form, old or new words.
@@ -556,4 +564,91 @@ test('H9: with criteria a stop answer with no stored text, or with several ids, 
   const off = await model(view({ history }), ctx());
   assert.deepEqual(keys.map((k) => lineOf(off, k).text), ['Kept a requirement as agreed', 'Changed a requirement', 'Kept a requirement as agreed',
     'Kept 2 requirements as agreed', 'Changed 2 requirements', 'Kept the 30-second timeout · R-ux-4']);
+});
+
+// ── Slice 13 (R-po-3): each criteria pick is its own row, "{question}: {chosen answer}", from the record's facts ─────
+const pick = (id, question, label, others = [], over = {}) => ({ id, choice: id, question, label, others, ...over });
+
+test('slice 13: a pick sentence is the question, then the answer: a space after "?", else ": " after a trimmed "." or ":"', async () => {
+  const picks = [pick('d-1', 'Who can override the gate?', 'Release managers only'), pick('d-2', 'Where is it stored.', 'Locally'),
+    pick('d-3', 'Scope:', 'Only the main branch'), pick('d-4', 'Email in export', 'Include them')];
+  const m = await model(view({ history: [PICKS('p', picks)] }));
+  assert.deepEqual(historyKeys(m), ['p:d-1', 'p:d-2', 'p:d-3', 'p:d-4'], 'one row per pick, in the stored order');
+  assert.deepEqual(picks.map((x) => lineOf(m, `p:${x.id}`).text), ['Who can override the gate? Release managers only',
+    'Where is it stored: Locally', 'Scope: Only the main branch', 'Email in export: Include them']);
+});
+
+test('slice 13: a pick record without the question and the answer draws no row and does not throw; a sibling is still drawn', async () => {
+  const history = [
+    PICKS('ids-only', [{ id: 'D-1', choice: 'a' }, { id: 'D-2', choice: 'b' }]),
+    rec('count-only', 'requirement-picks', PICKS_AUDIT, { facts: { count: 2 } }),
+    rec('no-facts', 'requirement-picks', PICKS_AUDIT),
+    PICKS('text', 'D-1'),
+    PICKS('object', { question: 'Which branch?', label: 'main' }),
+    PICKS('half', [null, { id: 'D-1', question: 'No label?' }, { id: 'D-2', label: 'No question' }, pick('D-3', 'Empty label?', ''),
+      pick('D-4', '', 'Empty question'), pick('D-5', 7, 'A number'), pick('D-6', 'Which branch?', 'main'),
+      { id: 'D-7', choice: 'a', question: 'Which remote?', label: 'origin' }]),
+  ];
+  const m = await model(view({ history }));
+  assert.deepEqual(allOf(m).map((l) => l.key), ['care', 'half:D-6', 'half:D-7']);
+  assert.deepEqual(lineOf(m, 'half:D-7').detail, [], 'no stored other answers: nothing to unfold');
+  assert.deepEqual(m.groups.map((g) => [g.by, g.count]), [['you', 3]], 'the count follows the rows drawn');
+});
+
+test('slice 13: a pick row\'s Show lists the labels of the other answers, one per line', async () => {
+  const m = await model(view({ history: [PICKS('p')] }));
+  assert.deepEqual(lineOf(m, 'p:D-1')?.detail, ['Drop it']);
+  assert.deepEqual(lineOf(m, 'p:D-2')?.detail, ['Every branch', 'No branch']);
+});
+
+test('slice 13: plain wording reads the stored plain question and answers, and shows no requirement id; technical keeps it', async () => {
+  const picks = [
+    pick('d-1', 'Email in export', 'Include them', ['Leave them out'], { plainQuestion: 'Should exports include email addresses?',
+      plainLabel: 'Yes, include them', plainOthers: ['No, leave them out'] }),
+    pick('d-2', 'Who may export', 'Owner only', ['Members'], { plainQuestion: 'Who can export?' }),
+    pick('d-3', 'Does R-po-3 apply to members?', 'R-po-3 applies', ['R-po-4 applies instead']),
+  ];
+  const f = view({ history: [PICKS('p', picks)] });
+  const plain = await model(f, ctx({ plain: true }));
+  assert.deepEqual(['p:d-1', 'p:d-2'].map((k) => [lineOf(plain, k)?.text, lineOf(plain, k)?.detail]), [
+    ['Should exports include email addresses? Yes, include them', ['No, leave them out']],
+    ['Who can export? Owner only', ['Members']],
+  ]);
+  const stripped = lineOf(plain, 'p:d-3');
+  assert.ok(stripped, 'a pick without plain text is still drawn');
+  for (const s of [stripped.text, stripped.tip, ...stripped.detail]) assert.doesNotMatch(s, R_ID, s);
+  assert.equal(stripped.detail.length, 1);
+  const technical = await model(f, ctx({ plain: false }));
+  assert.deepEqual(['p:d-1', 'p:d-2', 'p:d-3'].map((k) => [lineOf(technical, k)?.text, lineOf(technical, k)?.detail]), [
+    ['Email in export: Include them', ['Leave them out']],
+    ['Who may export: Owner only', ['Members']],
+    ['Does R-po-3 apply to members? R-po-3 applies', ['R-po-4 applies instead']],
+  ]);
+});
+
+test('slice 13: pick rows are the whole feature\'s, in "Decided by you" with distinct keys; by Away mode they are Worca\'s', async () => {
+  const mine = await model(view({ history: [PICKS('a'), PICKS('b', PICKS_FACTS.picks, { at: T('10:05') })] }));
+  assert.deepEqual(keysOf(mine, 'you'), ['care', 'a:D-1', 'a:D-2', 'b:D-1', 'b:D-2']);
+  assert.equal(groupOf(mine, 'you').count, 5);
+  assert.equal(mine.fold, null);
+  const row = lineOf(mine, 'a:D-1');
+  assert.deepEqual([row.run, row.runLabel, row.href, row.srText], [null, 'the whole feature', null, null]);
+  assert.equal(row.tip, 'Keep the export? Keep it · by you · 10:00');
+  const away = await model(view({ history: [PICKS('a', PICKS_FACTS.picks, { by: 'away' })] }));
+  assert.deepEqual(keysOf(away, 'worca'), ['a:D-1', 'a:D-2']);
+  for (const l of groupOf(away, 'worca').lines) {
+    assert.ok(l.tip.includes('· by Away mode'), l.tip);
+    assert.deepEqual([l.runLabel, l.srText], ['the whole feature', ' · by Away mode']);
+  }
+});
+
+test('slice 13: no Decisions row built from the writers\' log rows reads audit text or an internal step id', async () => {
+  const history = LOG_ROWS.map((r, i) => rec(`row-${i}`, r.source, r.text,
+    { run: r.run, kind: r.kind, by: r.by, ...(r.facts ? { facts: r.facts } : {}) }));
+  const m = await model(view({ history }));
+  const texts = allOf(m).map((l) => l.text);
+  for (const s of allOf(m).flatMap((l) => [l.text, l.tip, ...l.detail])) {
+    assert.doesNotMatch(s, /Approval |plan-n_|decision\(s\)|recorded/, s);
+  }
+  assert.ok(texts.includes('Keep the export? Keep it') && texts.includes('Scope: Only the main branch'), JSON.stringify(texts));
 });

@@ -13,7 +13,10 @@ export const LOG_ROWS = Object.freeze([
   { name: 'Effort under --yes', source: 'care', kind: 'decision', by: 'worca', run: 1, actor: null,
     text: "Effort **balanced** · Worca's pick **balanced**." },
   { name: 'requirement picks', source: 'requirement-picks', kind: 'decision', by: 'you', run: 1, actor: 'ann',
-    text: 'Approval req-1: 2 decision(s) recorded.', facts: { count: 2, picks: [{ id: 'D-1', choice: 'a' }, { id: 'D-2', choice: 'b' }] } },
+    text: 'Approval req-1: 2 decision(s) recorded.', facts: { count: 2, picks: [
+      { id: 'D-1', choice: 'a', question: 'Keep the export?', label: 'Keep it', others: ['Drop it'] },
+      { id: 'D-2', choice: 'b', question: 'Scope:', label: 'Only the main branch', others: ['Every branch', 'No branch'] },
+    ] } },
   { name: 'prototype built', source: 'prototype', kind: 'event', by: 'worca', run: 1, actor: null,
     text: "Prototype built by Design's agents · 2 screens · $2.80." },
   { name: 'Prototype keep by the person', source: 'prototype', kind: 'decision', by: 'you', run: 1, actor: 'ann',

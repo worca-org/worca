@@ -77,3 +77,33 @@ test('slice 11: it reads the new words on screen, then reads the saved lines bac
   assert.ok(s.includes('1 changed criterion'), 'the Verifier row reads the new words');
   assert.match(s, /SELECT text FROM pipeline_events/, 'the DB read-back, to compare with the seed');
 });
+
+// ── Slice 13 (R-po-3): a criteria pick row, with its Show open ───────────────────────────────────────────────────────
+/** seedDecisions' own body: from its head to the closing brace at the margin. */
+function seedBody() {
+  const s = src();
+  const from = s.indexOf('function seedDecisions(');
+  assert.ok(from >= 0, 'seedDecisions');
+  return s.slice(from, s.indexOf('\n}\n', from));
+}
+
+test('slice 13: the decisions seed writes a requirement-picks row with its question, answer and other answers', () => {
+  const s = seedBody();
+  assert.ok(s.includes("'requirement-picks'"), 'a requirement-picks row');
+  for (const field of ['question', 'label', 'others']) assert.match(s, new RegExp(`\\b${field}\\s*:`), field);
+});
+
+test('slice 13: the surface opens the pick row\'s Show and checks the other answers and aria-expanded true', () => {
+  const s = ownSection();
+  assert.match(s, /chat-rc-log-show/, 'the row\'s Show');
+  assert.match(s, /\.click\(\)/);
+  assert.match(s, /chat-rc-log-detail/, 'the other answers are read');
+  assert.match(s, /chat-rc-log-show[\s\S]{0,2000}?(?:expanded|aria-expanded)[^\n]*'true'/, 'aria-expanded true once open');
+});
+
+test('slice 13: it shoots decisions-picks-show-{theme}-{width}.png beside the D-decisions-show-open stills, 420 for narrow', () => {
+  const s = ownSection();
+  assert.match(s, /decisions-picks-show-\$\{[\w.]+\}-\$\{[\w.]+\}\.png/, 'the shot, per theme and width');
+  assert.match(s, /D-decisions-show-open-/, 'the still beside it');
+  assert.match(s, /D-decisions-show-open-[^\n]*420/, 'the 420px still for the narrow shot');
+});

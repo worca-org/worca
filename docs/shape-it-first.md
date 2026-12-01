@@ -1125,7 +1125,9 @@ Show when it has detail; its title says who decided and when. A stop's sentence 
 were when you answered. Rows sit in time order, oldest first, after the Effort row and the Story row. Plans approved
 without changes draw no rows: one closed fold ("2 plans approved without changes") holds them, after both groups.
 Events stay off the tab: dev moved, stopped to ask, the Prototype step's own lines and the copied Effort. A Prototype
-answer, a Not now, a workflow proposal answer and a recovery answer are rows. Every try of a run counts, so a
+answer, a Not now, a workflow proposal answer and a recovery answer are rows. Each answer picked when the criteria
+were agreed is its own row on the whole feature, "{question}: {answer}" ("Who can merge on red? Release managers
+only"), with the other answers under its Show; a pick saved before this row existed draws none. Every try of a run counts, so a
 restarted run keeps the decisions of its earlier tries. A Verifier note's answer reads "Verifier note {i}: accepted"
 (or "fix run to add", "fix run added", "follow-up"), the Ship card's own word, from its stored line, old lines included.
 Lines written before the record go to "Decided by you" with no who or time, except an old Away mode line, which goes to

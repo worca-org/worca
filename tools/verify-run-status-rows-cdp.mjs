@@ -1602,6 +1602,9 @@ function seedDecisions(routes) {
     removed: [] } }), one);
   row(one, "Effort **balanced** · Worca's pick **balanced** by proof.", you('care', 1));
   row(one, 'Slice outline **approve** (round 1) by proof.', you('outline', 1, { decision: 'approve' }));
+  // Shaper slice 13 (R-po-3): the criteria picks, as the writer saves them: the audit line, and each pick's words in the facts.
+  row(one, 'Approval plan-n_reqrefine-1: 1 decision(s) recorded.', you('requirement-picks', 1, { count: 1, picks: [
+    { id: 'd-1', choice: 'managers', question: 'Who can merge on red?', label: 'Release managers only', others: ['Every maintainer', 'Nobody'] }] }));
   row(one, 'Plan approval **approve** by proof.', you('plan', 1, { decision: 'approve' }));
   for (let i = 0; i < 3; i += 1) row(two, 'Plan approval **revise** by proof.', you('plan', 2, { decision: 'revise' }));
   row(two, 'Plan approval **approve** by proof.', you('plan', 2, { decision: 'approve' }));
@@ -1677,6 +1680,21 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'dec
       }
       await shotOf('.gpage-decisions', `decisions-${theme}-${width}.png`);
       await besideStill(`decisions-${theme}-${width}.png`, `wave6-decisions-tab-plain-${width === DECISIONS_NARROW ? `narrow-${theme}` : theme}.png`, `decisions-vs-still-${theme}-${width}.png`, theme);
+      // Slice 13 (R-po-3): the criteria pick is its own row; its Show lists the other answers.
+      await go(`${routes.page}/decisions`, theme);   // besideStill left the page
+      if (!await waitFor(`(() => { const t = [...document.querySelectorAll('.gpage-decisions')].find((x) => x.offsetParent); return !!t && !!t.querySelector('h3.shape-decisions-head'); })()`, `${where}: the Decisions tab again`)) continue;
+      const PICK_ROW = `[...[...document.querySelectorAll('.gpage-decisions')].find((x) => x.offsetParent).querySelectorAll('ul.plan-checks > li')].find((li) => (li.querySelector('.plan-check-label')?.textContent || '').startsWith('Who can merge on red?'))`;
+      const pickText = await ev(`(() => { const li = ${PICK_ROW}; return li ? li.querySelector('.plan-check-label').textContent : null; })()`);
+      check(pickText === 'Who can merge on red? Release managers only', `${where}: the pick reads "Who can merge on red? Release managers only" (${pickText})`);
+      await ev(`(() => { const li = ${PICK_ROW}; const b = li && li.querySelector('.chat-rc-log-show'); if (b) b.click(); return !!b; })()`);
+      await sleep(300);
+      const shown = await ev(`(() => { const li = ${PICK_ROW}; if (!li) return null; const d = li.querySelector('.chat-rc-log-detail');
+        return { expanded: li.querySelector('.chat-rc-log-show')?.getAttribute('aria-expanded'), hidden: !d || d.hidden,
+          answers: d ? [...d.querySelectorAll('li')].map((x) => x.textContent) : [] }; })()`);
+      check(!!shown && shown.expanded === 'true' && !shown.hidden, `${where}: the pick's Show opens, aria-expanded 'true' (${JSON.stringify(shown)})`);
+      check(!!shown && JSON.stringify(shown.answers) === JSON.stringify(['Every maintainer', 'Nobody']), `${where}: the Show lists the other answers (${shown && JSON.stringify(shown.answers)})`);
+      await shotOf('.gpage-decisions', `decisions-picks-show-${theme}-${width}.png`);
+      await besideStill(`decisions-picks-show-${theme}-${width}.png`, `D-decisions-show-open-${width === DECISIONS_NARROW ? '420-' : ''}${theme}.png`, `decisions-picks-show-vs-still-${theme}-${width}.png`, theme);
     }
   }
   // One stop open: the second sentence links to it.

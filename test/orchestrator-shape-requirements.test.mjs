@@ -777,6 +777,47 @@ test('D7: a marked run\'s requirement picks are the person\'s decision, with eac
   assert.deepEqual(row.meta.facts.picks.map((p) => p.id), decisions.map((d) => d.id));
   assert.equal(row.meta.facts.picks.find((p) => p.id === 'd-1').choice, 'include');
   for (const p of row.meta.facts.picks) assert.equal(typeof p.choice, 'string', `${p.id}: a missing pick records the recommended one`);
+  // Slice 13 (R-po-3): each pick carries the words its Decisions row reads; the audit line keeps its form.
+  assert.equal(row.text, `Approval ${reqAskOf(h).id}: ${decisions.length} decision(s) recorded.`);
+  for (const p of row.meta.facts.picks) {
+    const d = decisions.find((x) => x.id === p.id);
+    const chosen = d.options.find((o) => o.value === p.choice);
+    assert.equal(p.question, d.text.slice(0, 200), `${p.id}: question`);
+    assert.equal(p.label, chosen.label.slice(0, 200), `${p.id}: label`);
+    assert.deepEqual(p.others, d.options.filter((o) => o !== chosen).map((o) => o.label.slice(0, 200)), `${p.id}: others`);
+  }
+  const of = (id) => row.meta.facts.picks.find((p) => p.id === id);
+  assert.deepEqual([of('d-1').label, of('d-1').others], ['Include them', ['Leave them out']], 'the picked option, left out of others');
+  assert.equal(of('d-2').choice, 'members', 'left to the default');
+  assert.deepEqual([of('d-2').label, of('d-2').others], ['Require project:read', ['Owner only']], 'the recommended option\'s label');
+  // The plain fields are stored only where the decision or an option has plain words.
+  assert.deepEqual([of('d-1').plainQuestion, 'plainLabel' in of('d-1'), 'plainOthers' in of('d-1')],
+    ['Should exports include email addresses?', false, false]);
+  assert.deepEqual([of('d-2').plainLabel, 'plainOthers' in of('d-2')], ['Anyone who can see the project', false]);
+  assert.deepEqual([of('d-3').plainQuestion, of('d-3').plainLabel, of('d-3').plainOthers],
+    ['What access does exporting need?', 'View access', ['Edit access']]);
+}));
+
+test('slice 13: a long question is stored cut to 200 characters in the pick\'s facts', () => withSmallRuns(true, async () => {
+  const long = `Which of these ${'very '.repeat(45)}long choices applies?`;
+  assert.ok(long.length > 200 && long.length <= 300, String(long.length));
+  _testing.runClaude = async (o) => {
+    const out = await runClaude(o);
+    const m = /^MOCK_ROLE: requirements-refine$/m.test(o.prompt) && /^MOCK_OUTS: (.+)$/m.exec(o.prompt);
+    if (m) {
+      await writeFile(m[1].split('|')[0], JSON.stringify({ decisions: [
+        { text: long, options: [{ value: 'a', label: 'The first' }, { value: 'b', label: 'The second' }], recommended: 'a' },
+      ] }), 'utf8');
+    }
+    return out;
+  };
+  const h = startSR();
+  const res = await h.done;
+  assert.equal(res.status, 'done', `${res.error} | ${h.orch.pauseDetail}`);
+  const picks = recordOf(h.orch, /^Approval .+: \d+ decision\(s\) recorded\.$/).meta.facts.picks;
+  const d1 = picks.find((p) => p.id === 'd-1');
+  assert.deepEqual([d1.question, d1.label, d1.others], [long.slice(0, 200), 'The first', ['The second']]);
+  assert.ok(!('plainQuestion' in d1) && !('plainLabel' in d1) && !('plainOthers' in d1), 'no plain words, no plain fields');
 }));
 
 test('D7: a marked run\'s attached agreement is the person\'s decision, sourced attached', () => withSmallRuns(true, async () => {

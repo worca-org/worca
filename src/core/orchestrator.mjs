@@ -2055,7 +2055,16 @@ export class GraphOrchestrator extends RunHarness {
         if (decisions.length) {
           const facts = { count: decisions.length, picks: decisions.map((x) => {
             const c = picks?.[x.id];
-            return { id: x.id, choice: typeof c === 'string' ? c.slice(0, 200) : (x.recommended ?? null) };
+            // Slice 13 (R-po-3): the words the Decisions tab's row reads; the option is found as decisionClarifications finds it.
+            const opts = Array.isArray(x.options) ? x.options : [];
+            const value = c ?? x.recommended;
+            const chosen = opts.find((o) => o.value === value) || opts.find((o) => o.value === x.recommended) || null;
+            const rest = opts.filter((o) => o !== chosen);
+            const cut = (t) => String(t ?? '').slice(0, 200);
+            return { id: x.id, choice: typeof c === 'string' ? c.slice(0, 200) : (x.recommended ?? null),
+              question: cut(x.text), label: cut(chosen?.label), others: rest.map((o) => cut(o.label)),
+              ...(x.plain ? { plainQuestion: cut(x.plain) } : {}), ...(chosen?.plain ? { plainLabel: cut(chosen.plain) } : {}),
+              ...(rest.some((o) => o.plain) ? { plainOthers: rest.map((o) => cut(o.plain || o.label)) } : {}) };
           }) };
           await appendAudit(this.pipeline.dir, `Approval ${id}: ${decisions.length} decision(s) recorded.`,
             { actor: this.answeredBy(id), meta: this._logMeta({ kind: 'decision', source: 'requirement-picks', actor: this.answeredBy(id), facts }) }).catch(() => {});

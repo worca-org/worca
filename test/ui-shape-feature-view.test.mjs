@@ -1204,6 +1204,33 @@ test('slice 4 (D3): the 520px container rule of the tab wraps the run under the 
   assert.ok(narrow.some((r) => matches(text, r.sel) && /flex-wrap\s*:\s*wrap/.test(r.body)), 'its text cell wraps');
 });
 
+// ── Slice 13 (R-po-3): the criteria picks on the page, one plain row per pick ─────────────────────────────────────────
+test('slice 13: the picks record draws one row per pick; Show lists the other answers; a label is drawn as text', () => {
+  const picks = rec('picks', 'requirement-picks', 'Approval plan-n_reqrefine-1: 2 decision(s) recorded.', { facts: { count: 2, picks: [
+    { id: 'd-1', choice: 'managers', question: 'Who can override the gate?', label: 'Release managers only', others: ['Every maintainer', 'Nobody'] },
+    { id: 'd-2', choice: 'x', question: 'Scope', label: '<b>x</b>', others: ['<b>y</b>'] },
+  ] } });
+  const opts = s4Opts();
+  const host = paintTab(s4Feature({ history: [picks] }), opts);
+  assert.deepEqual(itemsOf(sectionOf(host, 'you')).map((li) => li.dataset.key), ['care', 'picks:d-1', 'picks:d-2']);
+  assert.equal(visibleHead(sectionOf(host, 'you')), 'Decided by you · 3');
+  const rows = ['picks:d-1', 'picks:d-2'].map((key) => itemOf(host, key));
+  assert.deepEqual(rows.map(sentenceOf), ['Who can override the gate? Release managers only', 'Scope: <b>x</b>']);
+  assert.deepEqual(rows.map(runOf), ['the whole feature', 'the whole feature']);
+  const answers = (li) => [...li.querySelectorAll('.chat-rc-log-detail li')].map((x) => x.textContent);
+  assert.deepEqual(rows.map(answers), [['Every maintainer', 'Nobody'], ['<b>y</b>']]);
+  assert.equal(host.querySelector('ul.plan-checks b'), null, 'text, never markup');
+  const show = rows[0].querySelector('.chat-rc-log-show');
+  assert.equal(rows[0].querySelector('.chat-rc-log-detail').hidden, true);
+  show.click();
+  assert.equal(show.getAttribute('aria-expanded'), 'true');
+  assert.equal(rows[0].querySelector('.chat-rc-log-detail').hidden, false);
+  paintTab(s4Feature({ history: [picks, APPROVED('r2', 1, { run: 2, at: at('11:00') })] }), opts, host);
+  assert.equal(itemOf(host, 'picks:d-1').querySelector('.chat-rc-log-show').getAttribute('aria-expanded'), 'true', 'still open after a repaint');
+  const shown = [host.textContent, ...[...host.querySelectorAll('[title]')].map((n) => n.title)].join('\n');
+  assert.doesNotMatch(shown, /decision\(s\)|plan-n_|recorded/);
+});
+
 // ── Shaper slice 5 (E1-E5, R-po-4): the Log tab is one newest-first list of time plus plain sentence ──────────────────
 const LOG_TAB_LEAD = 'What happened while this feature was built, the newest first. Nothing here needs you.';
 const DEV_MOVED = 'Base `dev` moved: merged into `worca/c-3` (3 commits).';
