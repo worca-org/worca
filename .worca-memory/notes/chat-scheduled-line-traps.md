@@ -1,8 +1,8 @@
 ---
 name: chat-scheduled-line-traps
 description: Read before building or reviewing a schedule action or an answered one-line state outside the Schedules page (the chat card's Scheduled / Failed / Declined line
-paths: ui/public/schedule-sheet.mjs, ui/public/ask-panel.mjs, ui/public/chat/run-proposal-lines.mjs, ui/public/schedules-view.mjs
-updated: 2026-12-01T05:07:25.382Z
+paths: ui/public/schedule-sheet.mjs, ui/public/ask-panel.mjs, ui/public/chat/run-proposal-lines.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/schedules-view.mjs, tools/verify-chat-layout-cdp.mjs
+updated: 2026-12-01T05:25:45.275Z
 author: Denislav Prinov
 ---
 
@@ -55,6 +55,21 @@ sheet. Pin it with GET 500 → 0 PATCH, for a series and for a ticket.
 - An `ask-card` frame that changes only `sentence` or `scheduledFor` repaints nothing. That is what `flipCard` sends
   after an Edit PATCH while a turn of that chat is live. With no live turn it sends `ask-message`, and the row repaints.
 - Probe both frame types.
+
+**5. A character cap is not a width bound.** The Scheduled line's time is `flex:none` (bounded); only the title gives
+way. In the 360 px column the line is 291 px and leaves about 105 px for time plus title. `SHORT_MAX` (16 chars) and
+a once ticket's `whenText` (17 chars) were measured on ONE string, `Sat Dec 19, 02:00` (100 px). W and M are wide: a
+review-cycle-2 Chrome probe (2026-12-01) found 135 of 730 once dates push ⋯ out (`Wed May 26, 09:00`, 113.6 px), and
+7 repeat forms within 16 chars too (`Wed every 45 min`). Measure the WIDEST strings (a W/M weekday and month, `every
+45 min`), and seed them in the CDP check, never one date.
+
+## Proving it in verify:chat-layout
+
+- A check that queries the WHOLE page (`document.querySelectorAll('[data-chat-page] …')`) counts every seed card,
+  and other seeds' branch reads land late under load. Waiting `until(n >= 3)` then asserting `=== 3` failed on the
+  unmodified tree (states check, cycle 2: 5 entries, two seeds still `Checking branches…`), and passed in quieter
+  runs. Scope the query to the seed ids, and wait for each seed's FINAL state before measuring.
+- One green run proves nothing for a timing check: run it while other work loads the host, or twice.
 
 ## Rig
 
