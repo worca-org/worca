@@ -16,7 +16,7 @@ export function mountRunAgents(host, snap, { stored, working = false } = {}) {
   if (!host) return null;
   const doc = host.ownerDocument;
   let box = host.querySelector(':scope > .run-agents');
-  const rows = runAgentRows(snap, { working });
+  const rows = runAgentRows(snap, { working, criteria: working });
   if (!rows.length) { if (box) box.remove(); return null; }
   if (!box) {
     box = el(doc, 'div', 'plan-body srows run-agents');
@@ -45,7 +45,7 @@ export function mountAgentsTab(sec, snap, { stored, working = false, sessions, s
   if (box ? box.nextElementSibling !== title : title.parentNode !== sec) { if (box) box.after(title); else sec.prepend(title); }
   if (title.nextElementSibling !== body) title.after(body);
   if (typeof sessions === 'function' && body.__sig !== sessionsSig) { body.__sig = sessionsSig; sessions(body); }
-  return box ? runAgentRows(snap, { working }).length : 0;
+  return box ? runAgentRows(snap, { working, criteria: working }).length : 0;
 }
 
 /** Slice 10 (I6): a flag-started run's Agents tab count shows at Expert only (below it, the rows it counts are not

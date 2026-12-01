@@ -291,7 +291,7 @@ test('s7 the judged block reason says you confirm; the unjudged one keeps naming
   const reason = (ids, roles) => shipLedger(CONF(ids, roles)).reason;
   assert.equal(reason(['R-ux-2']), 'Waiting for you to confirm R-ux-2');
   assert.equal(reason(['R-ux-2', 'R-ux-5']), 'Waiting for you to confirm R-ux-2 and 1 more');
-  assert.equal(reason(['R-ux-2', 'R-ux-5', 'R-sec-1'], ['design', 'design', 'security']), 'Waiting for you to confirm 3 requirements');
+  assert.equal(reason(['R-ux-2', 'R-ux-5', 'R-sec-1'], ['design', 'design', 'security']), 'Waiting for you to confirm 3 criteria');
   const { runs, ...unjudged } = CONF(['R-comp-1'], ['compliance']);
   assert.equal(shipLedger(unjudged).reason, 'Waiting for Compliance to confirm R-comp-1');
   assert.equal(shipLedger({ ...CONF(['R-ux-2']), acceptance: [{ id: 'R-ux-2', mark: 'dropped' }] }).reason, REASON_FIRST, 'needs-reason keeps its words');
@@ -430,4 +430,37 @@ test('s16 shipLedger: of two Fix now notes only the one without a run stays open
   assert.deepEqual([l.blocked, l.reason, l.findings.open], [true, ONE_NOTE_REASON, 1]);
   assert.equal(l.findings.items[0].run, 3);
   assert.equal('run' in l.findings.items[1], false);
+});
+
+// ── Slice 12 (H9, D9): the Effort outcome and the judged reason in the criteria words ──────────────────────────────────
+test('slice 12: careOutcome { effort, criteria } reads "16 of 29 built criteria met"; without criteria today\'s words', () => {
+  const figures = { requirementsMet: { met: 1, total: 9 }, gapsAtEnd: 1, changesAfterShip: 0 };
+  const care = { position: 'balanced', chosenBy: 'default', worcaPick: null };
+  assert.deepEqual(careOutcome(care, figures, { met: 16, total: 29 }, { effort: true, criteria: true }), {
+    choice: "Balanced · Worca's pick",
+    outcome: '16 of 29 built criteria met · 1 gap found at the end · 0 changes after ship so far',
+    line: "Effort: Balanced · Worca's pick · 16 of 29 built criteria met · 1 gap found at the end · 0 changes after ship so far",
+  });
+  const today = "Effort: Balanced · Worca's pick · 16 of 29 built requirements met · 1 gap found at the end · 0 changes after ship so far";
+  assert.equal(careOutcome(care, figures, { met: 16, total: 29 }, { effort: true }).line, today);
+  assert.equal(careOutcome(care, figures, { met: 16, total: 29 }, { effort: true, criteria: false }).line, today);
+  assert.equal(careOutcome(care, null, { met: 16, total: 29 }, { effort: true, criteria: true }).line, "Effort: Balanced · Worca's pick", 'no figures: no outcome');
+});
+
+test('slice 12: careOutcome with criteria and a total of 1 reads "built criterion met"', () => {
+  const figures = { requirementsMet: { met: 1, total: 1 }, gapsAtEnd: 0, changesAfterShip: 2 };
+  const care = { position: 'lean', chosenBy: 'person', worcaPick: 'thorough' };
+  assert.equal(careOutcome(care, figures, { met: 1, total: 1 }, { effort: true, criteria: true }).outcome,
+    '1 of 1 built criterion met · 0 gaps found at the end · 2 changes after ship so far');
+  assert.equal(careOutcome(care, figures, { met: 0, total: 1 }, { effort: true, criteria: true }).outcome,
+    '0 of 1 built criterion met · 0 gaps found at the end · 2 changes after ship so far');
+  assert.doesNotMatch(careOutcome(care, figures, { met: 1, total: 1 }, { criteria: true }).line, /criterions/);
+});
+
+test('slice 12: the judged reason (flag on, marked) counts criteria; the unjudged one keeps requirements', () => {
+  assert.equal(shipLedger(CONF(['R-ux-2', 'R-ux-5', 'R-sec-1'], ['design', 'design', 'security'])).reason, 'Waiting for you to confirm 3 criteria');
+  assert.equal(shipLedger(CONF(['R-ux-2', 'R-sec-1'], ['design', 'security'])).reason, 'Waiting for you to confirm 2 criteria');
+  const { runs: _runs, ...unjudged } = CONF(['R-ux-2', 'R-ux-5', 'R-sec-1'], ['design', 'design', 'security']);
+  assert.equal(shipLedger(unjudged).reason, 'Waiting for Design and Security to confirm 3 requirements');
+  assert.equal(shipLedger(CONF(['R-ux-2', 'R-ux-5'])).reason, 'Waiting for you to confirm R-ux-2 and 1 more', 'one role: the ids, as before');
 });

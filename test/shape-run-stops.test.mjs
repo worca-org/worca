@@ -591,3 +591,32 @@ test('a never-started run keeps "after run {n}": a planned wait, a held resume a
   for (const w of words) assert.doesNotMatch(String(w), /answered/i);
   assert.deepEqual(runStatus({ slice: { index: 9, state: 'planned', nextTurn: true } }), { word: 'next', mark: 'ring' });
 });
+
+// ── Slice 12 (Step 4): a requirement stop built at ask time with { criteria: true } says criterion ───────────────────
+test('slice 12: planStop and concernStop with criteria: "an agreed criterion" in the text, "the criterion" in both option subs', () => {
+  const none = { ...REQ, requirements: [] };
+  for (const [name, make] of [['planStop', (o) => planStop({ run: 5, concern: none, ...o })], ['concernStop', (o) => concernStop({ run: 5, concern: none, ...o })]]) {
+    const on = make({ criteria: true });
+    const off = make({});
+    assert.equal(on.text, 'A reviewer wants an agreed criterion changed: Members only is too strict.', name);
+    assert.deepEqual(on.options.map((o) => o.sub), ['The run goes on with the criterion as agreed', 'The run stops here so the criterion can change'], name);
+    assert.equal(off.text, 'A reviewer wants an agreed requirement changed: Members only is too strict.', `${name}: off`);
+    assert.deepEqual(off.options.map((o) => o.sub), ['The run goes on with the requirement as agreed', 'The run stops here so the requirement can change'], `${name}: off`);
+    assert.deepEqual(make({ criteria: false }), off, `${name}: criteria false is today's stop`);
+    // Only the words change: labels, shorts, payloads, pick and head are the same.
+    assert.deepEqual(on.options.map((o) => [o.value, o.label, o.short, o.payload]), off.options.map((o) => [o.value, o.label, o.short, o.payload]), name);
+    assert.deepEqual([on.reason, on.pick, on.head, on.findingsLine], [off.reason, off.pick, off.head, off.findingsLine], name);
+  }
+});
+
+test('slice 12: with criteria a stop naming its ids keeps them; a proposed change keeps its agent-facing feedback', () => {
+  const named = planStop({ run: 5, concern: REQ, criteria: true });
+  assert.equal(named.text, 'A reviewer wants R-arch-2 changed: Members only is too strict.');
+  assert.equal(named.options[0].sub, 'The run goes on with the criterion as agreed');
+  const concern = { ...REQ, proposals: [{ id: 'R-arch-2', from: 'members only', text: 'reset emails retry once, within 20 seconds' }] };
+  const on = planStop({ run: 5, concern, criteria: true });
+  const off = planStop({ run: 5, concern });
+  assert.deepEqual(on.options.map((o) => o.sub), ['The run goes on with the criterion as agreed', 'Re-plans from the new text below']);
+  assert.deepEqual(on.options.map((o) => o.payload), off.options.map((o) => o.payload), 'the payload is what the agents read: unchanged');
+  assert.equal(on.options[1].payload.feedback, '## Requirement changed\n\nR-arch-2 now reads: reset emails retry once, within 20 seconds\n');
+});

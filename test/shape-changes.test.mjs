@@ -1,7 +1,7 @@
 // test/shape-changes.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { changesCard, applyChanges, routeCard, applyRoute, shapeToolFit, shapeThreadFacts, threadWork, applyRequirementCard } from '../src/core/shape/changes.mjs';
+import { changesCard, applyChanges, routeCard, applyRoute, shapeToolFit, shapeThreadFacts, threadWork, applyRequirementCard, applyRequirementChange } from '../src/core/shape/changes.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 
@@ -323,4 +323,33 @@ test('C4: applyRequirementCard applies the card\'s one change as a chat change',
   const r = applyRequirementCard(card, { apply: (...a) => { calls.push(a); return { ok: true, result: { changes: [] } }; }, by: 'ann' });
   assert.equal(r.ok, true);
   assert.deepEqual(calls, [['f1', [{ id: 'R-po-3', from: 'requirement 3', to: 'reset emails retry once' }], { kind: 'chat', by: 'ann' }]]);
+});
+
+// ── Shaper slice 12 (Step 6): a marked feature's change refusals say "criterion" with the flag on ────────────────────
+function withSmallRunsFlag(on, fn) {
+  const prev = process.env.WORCA_FLAGS;
+  if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+  try { return fn(); } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
+}
+const REQ_VIEW = { id: 'f1', title: 'Reset emails', status: 'active', ship: { acceptance: { agreed: [{ id: 'R-po-1', text: 'requirement 1' }] } } };
+const changeRefusal = (changes, marked = true) => {
+  const r = applyRequirementChange('f1', changes, { kind: 'chat', by: 'ann' }, { view: () => REQ_VIEW, smallRuns: () => marked });
+  return [r.code, r.error];
+};
+
+test('slice 12: change refusals of a marked feature say "criterion" with the flag on; flag off and the unmarked refusals keep today\'s words', () => {
+  withSmallRunsFlag(true, () => {
+    assert.equal(shapeToolFit('requirement', { ...REQ_IN, requirement: 'R-po-9' }, reqWork()).error, 'R-po-9 is not an agreed criterion of Reset emails');
+    assert.equal(shapeToolFit('requirement', REQ_IN, reqWork({ smallRuns: false })).error, 'Reset emails has no runs that own its requirements', 'D13: unmarked stays');
+    assert.deepEqual(changeRefusal([{ id: 'R-po-9', from: 'x', to: 'y' }]), ['UNKNOWN_REQUIREMENT', 'R-po-9 is not an agreed criterion of Reset emails']);
+    assert.deepEqual(changeRefusal([{ id: 'R-2', from: 'x', to: 'y' }]), ['INVALID_ID', 'a criterion id looks like R-po-1']);
+    assert.deepEqual(changeRefusal([]), ['INVALID_ID', 'a criterion id looks like R-po-1']);
+    assert.deepEqual(changeRefusal([{ id: 'R-po-1', from: 'requirement 1', to: 'y' }], false),
+      ['NOT_SMALL_RUNS', 'requirement changes need a feature whose runs own its requirements'], 'D13: unmarked stays');
+  });
+  withSmallRunsFlag(false, () => {
+    assert.equal(shapeToolFit('requirement', { ...REQ_IN, requirement: 'R-po-9' }, reqWork()).error, 'R-po-9 is not an agreed requirement of Reset emails');
+    assert.deepEqual(changeRefusal([{ id: 'R-po-9', from: 'x', to: 'y' }]), ['UNKNOWN_REQUIREMENT', 'R-po-9 is not an agreed requirement of Reset emails']);
+    assert.deepEqual(changeRefusal([]), ['INVALID_ID', 'a requirement id looks like R-po-1']);
+  });
 });

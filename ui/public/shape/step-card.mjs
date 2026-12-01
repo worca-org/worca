@@ -14,7 +14,8 @@ import { buildNoteBody } from './note-body.mjs';
 import { noteTitle } from '../../../src/shared/shape/outline-note.mjs';
 import { paintFeatureLog } from './feature-card.mjs';
 import { renderChangeRule } from './req-change.mjs';
-import { effortOn } from './effort-word.mjs';
+import { effortOn, criteriaOn } from './effort-word.mjs';
+import { criteriaWords } from '../../../src/shared/shape/stored-words.mjs';
 import { careStory } from '../../../src/shared/shape/story.mjs';
 import { describeStop, heldReceiptSentence } from '../../../src/shared/shape/stop-description.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
@@ -45,7 +46,7 @@ export function stepChip(pq, run) {
   // Small runs C5: the Verifier's stop names itself in its head ("Verifier · 1 gap still open"): no chip repeats it.
   if (pq && pq.stop && pq.stop.node === 'n_verify') return '';
   if (pq && pq.stop) return pq.stop.reason === 'objection' ? CHIP.gate : CHIP.plan;
-  if (isRequirementsAsk(pq)) return 'Requirements';
+  if (isRequirementsAsk(pq)) return criteriaWords(criteriaOn(undefined, smallRunsAsk(pq))).name;
   const k = stepKind(pq);
   const f = run && run.shaping && run.shaping.feature;
   if (k === 'plan' && f && Number.isInteger(f.index) && f.index >= 1) return `Plan · run ${f.index}`;
@@ -57,6 +58,9 @@ export const PROTOTYPE_TITLES = Object.freeze({ offered: 'Prototype the screens 
   remark: 'Change the requirement?', failed: 'The prototype did not build', building: "Design's agents are building",
   reviewing: 'Design and Product check the prototype', matching: 'Reading your remark' });
 export const prototypeTitle = (p) => PROTOTYPE_TITLES[(p && (p.moment || p.state)) || ''] || '';
+/** Slice 12 (D2): the remark moment names a criterion with the live flag AND the ask's marker. */
+const prototypeStepTitle = (pq) => { const p = pq.prototype;
+  return (p && (p.moment || p.state)) === 'remark' && criteriaOn(undefined, smallRunsAsk(pq)) ? `Change the ${criteriaWords(true).one}?` : prototypeTitle(p); };
 
 export const SPLIT_APPROVE_TITLE = 'Your turn: approve the runs';
 export const SPLIT_FIX_TITLE = 'Your turn: fix the split';
@@ -72,10 +76,10 @@ export { splitOpenedEdits } from '../../../src/shared/shape/step-stops.mjs';
 /** The visible title; `who` is the step label (nodeLabel), '' when unknown. */
 export function stepTitle(pq, who = '') {
   if (pq && pq.stop) return pq.stop.head;   // Small runs C3 (D11)
-  if (isRequirementsAsk(pq)) return 'Your turn: agree the requirements';
+  if (isRequirementsAsk(pq)) return `Your turn: agree the ${criteriaWords(criteriaOn(undefined, smallRunsAsk(pq))).lower}`;
   switch (stepKind(pq)) {
     case 'care': return effortOn() ? (careStory(pq) ? 'Your turn: check the story and start' : 'Your turn: pick the effort') : 'Your turn: how much care?';
-    case 'prototype': return prototypeTitle(pq.prototype);
+    case 'prototype': return prototypeStepTitle(pq);
     case 'clarify': return 'A few questions before the plan';
     case 'plan': return 'Your turn: approve the plan';
     case 'outline': return pq.plan.smallRuns === true && splitRefused(pq.plan.outline, pq.plan.care) ? SPLIT_FIX_TITLE : SPLIT_APPROVE_TITLE;
@@ -116,6 +120,8 @@ export function stepHead(doc, title, chip) {
   head.className = 'ask-mcard-head step-head';
   const t = doc.createElement('b'); t.className = 'ask-mcard-title'; t.textContent = title;
   const c = doc.createElement('span'); c.className = 'ask-mcard-kind'; c.textContent = chip;
+  // Slice 12 (H6): the step's name carries what story criteria are, as its tooltip and description (no tab stop).
+  if (chip === criteriaWords(true).name) { c.title = criteriaWords(true).tip; c.setAttribute('aria-description', criteriaWords(true).tip); }
   head.append(t, ...(chip ? [c] : []));
   return head;
 }
@@ -303,7 +309,7 @@ function renderStopCard(panel, pq, deps) {
   }
   // Run 7 (brief D1 to D4): with small runs on (`describe`), a stop the shared description knows draws its anatomy.
   const desc = deps.describe
-    ? describeStop(stop, { plain: !!deps.plain, runTitle: deps.runTitle || '', check: pq.plan?.check ?? null }) : null;
+    ? describeStop(stop, { plain: !!deps.plain, runTitle: deps.runTitle || '', check: pq.plan?.check ?? null, criteria: criteriaOn(doc, smallRunsAsk(pq)) }) : null;
   // A held answer is one finished-step row (the feature card's step log row), with no head, chip or box: the row's
   // own text is the only "Run 8" in the stop's area (owner review d0ab08b1b).
   const held = deps.held && stop.options.find((o) => o.value === deps.held.value);
@@ -314,7 +320,7 @@ function renderStopCard(panel, pq, deps) {
     log.className = 'chat-rc-log';
     log.setAttribute('aria-label', 'Steps');
     // Slice 8 (R-po-5, G12, D4): the receipt is the answer's full sentence (the Decisions row's), never the bare option word.
-    const text = heldReceiptSentence(stop, held.value, { plain: !!deps.plain, kind: pq.kind || null })
+    const text = heldReceiptSentence(stop, held.value, { plain: !!deps.plain, kind: pq.kind || null, criteria: criteriaOn(doc, smallRunsAsk(pq)) })
       || stopDoneText(stop, held.payload).replace(/^Run \d+: /, '');
     paintFeatureLog(doc, log, [{ key: `stop-${pq.id}`, run: stop.run, text }]);
     // D5: on the run page and its side panel the receipt is all the panel holds: no question frame (the `.qpanel-head`
@@ -334,7 +340,7 @@ function renderStopCard(panel, pq, deps) {
       panel.appendChild(err);
     }
     // Run 10 (D5): described, the main button follows the picks (src/shared/shape/verifier.mjs).
-    const describe = desc ? (picks) => describeStop(stop, { plain: !!deps.plain, picks }) : null;
+    const describe = desc ? (picks) => describeStop(stop, { plain: !!deps.plain, picks, criteria: criteriaOn(doc, smallRunsAsk(pq)) }) : null;
     // Slice 11 of the small runs (D12, D13): off the run page, a described stop first says why the Verifier runs.
     const q = buildGapQuestion(doc, stop, { submit: deps.submit, describe, why: !!deps.describe && !deps.runPage });
     panel.__gaps = q;                                       // app.js: a 422's marks land under their gaps
@@ -377,7 +383,7 @@ function renderStopCard(panel, pq, deps) {
     const texts = doc.createElement('div');
     texts.className = 'plan-checks srows req-change-texts';
     texts.append(...buildCheckRows(doc, { items: stop.change.map((c) => ({ id: c.id, idCol: true, label: `“${c.to}”`, pass: true, mark: 'none', ariaLabel: 'new text' })) }));
-    const rule = renderChangeRule(doc, stop.landsAs || 'none');
+    const rule = renderChangeRule(doc, stop.landsAs || 'none', { criteria: criteriaOn(doc, smallRunsAsk(pq)) });
     for (const el of [texts, rule]) { if (foot) foot.before(el); else q.el.appendChild(el); }
   }
   // Slice 3 (D11): a held answer the take-in refused was dropped; the open stop says why, above its options.
@@ -416,7 +422,7 @@ function renderDescribedStop(panel, pq, deps, desc) {
     const texts = doc.createElement('div');
     texts.className = 'plan-checks srows req-change-texts';
     texts.append(...buildCheckRows(doc, { items: stop.change.map((c) => ({ id: c.id, idCol: true, label: `“${c.to}”`, pass: true, mark: 'none', ariaLabel: 'new text' })) }));
-    panel.append(texts, renderChangeRule(doc, stop.landsAs || 'none'));
+    panel.append(texts, renderChangeRule(doc, stop.landsAs || 'none', { criteria: criteriaOn(doc, smallRunsAsk(pq)) }));
   }
   if (deps.refused) {
     const refused = errLine(doc);

@@ -10,16 +10,20 @@ export const START_WHY_UNKNOWN = 'Worca writes the requirements down first, then
 export const SIZING_AGAIN = 'Sizing again\u2026';
 
 const SIZES = ['small', 'medium', 'large'];
+/** Slice 12 (H9): the same sentence with no number, naming the story criteria. */
+const START_WHY_UNKNOWN_CRITERIA = 'Worca writes the story criteria down first, then builds.';
 
-/** `{ size, requirements, position }` → the sentence; START_WHY_UNKNOWN without a known size and a positive whole
- *  count. Never throws. */
+/** `{ size, requirements, position, criteria }` → the sentence; START_WHY_UNKNOWN without a known size and a positive
+ *  whole count. `criteria` (live flag AND a marked feature) names the story criteria. Never throws. */
 export function startWhySentence(input) {
+  const unknown = input && input.criteria === true ? START_WHY_UNKNOWN_CRITERIA : START_WHY_UNKNOWN;
   try {
-    const { size, requirements, position } = input;
+    const { size, requirements, position, criteria } = input;
     const runs = careRunCount(requirements, position);
-    if (!SIZES.includes(size) || runs === null) return START_WHY_UNKNOWN;
-    return `This is a ${size} task, about ${requirements} requirements. Worca writes them down first, then builds in about ${runs} ${runs === 1 ? 'run' : 'runs'}.`;
+    if (!SIZES.includes(size) || runs === null) return unknown;
+    const noun = criteria === true ? `story ${requirements === 1 ? 'criterion' : 'criteria'}` : 'requirements';
+    return `This is a ${size} task, about ${requirements} ${noun}. Worca writes them down first, then builds in about ${runs} ${runs === 1 ? 'run' : 'runs'}.`;
   } catch {
-    return START_WHY_UNKNOWN;
+    return unknown;
   }
 }

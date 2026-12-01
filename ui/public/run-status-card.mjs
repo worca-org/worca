@@ -327,7 +327,7 @@ export function memberStatusText(m) {
  *  line, as a short state (`.run-member-state`), with no second line under the title. `suffix(mb)` → an element or
  *  null, drawn right after the title; without it nothing new is drawn. Slice 7 (G6): `working` (a marked feature, the
  *  flag on) paints a live row's working line ("Review · fixing 1 finding") as the one split line (shape/work-line.mjs). */
-export function renderMemberRows(doc, row, { checks, oneLine = false, shortState = null, status = null, buildsOn = null, suffix = null, working = false } = {}) {
+export function renderMemberRows(doc, row, { checks, oneLine = false, shortState = null, status = null, buildsOn = null, suffix = null, working = false, checkLabel = 'Requirements' } = {}) {
   const ol = doc.createElement('ol');
   ol.className = oneLine ? 'run-members is-table is-one-line' : 'run-members is-table';
   const items = [...(row.planning && row.planning.model ? [{ ...row.planning, isPlanning: true }] : []), ...(row.members || [])];
@@ -373,7 +373,7 @@ export function renderMemberRows(doc, row, { checks, oneLine = false, shortState
     if (extra) main.append(extra);
     if (!doneRow) main.append(line);
     const check = checks && !mb.isPlanning ? checks[mb.pipelineId || mb.ticketId] : null;
-    if (check) { const f = buildCheckFold(doc, check, 'Requirements'); main.append(f.line, f.rows); }
+    if (check) { const f = buildCheckFold(doc, check, checkLabel); main.append(f.line, f.rows); }
     const go = doc.createElement('span');
     go.className = 'run-member-go';
     go.setAttribute('aria-hidden', 'true');

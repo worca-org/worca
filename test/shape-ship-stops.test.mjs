@@ -268,3 +268,41 @@ test('J5, D10: no Then while the main is off, whatever the picks', async () => {
     assert.ok(r.offReason, JSON.stringify(counts));
   }
 });
+
+// ── Slice 12 (H9): the Ship mark row in the criteria words, through describeStop(stop, { criteria }) ───────────────────
+/** The Ship row for `counts` with `criteria`, in both wordings (which must read the same). */
+async function rowWith(counts, criteria) {
+  const [{ shipStop }, { describeStop }] = await Promise.all([load(), words()]);
+  const [technical, plain] = WORDINGS.map(([, p]) => describeStop(shipStop(counts), { plain: p, criteria }));
+  assert.deepEqual(plain, technical, 'one wording');
+  return technical;
+}
+
+test('slice 12: with criteria the Ship row reads "Your turn: mark 3 criteria" and "Mark 3 criteria"; without it today\'s', async () => {
+  assert.deepEqual(await rowWith({ marks: 3, notes: 1, prs: 3 }, true), {
+    key: 'ship',
+    title: 'Your turn: mark 3 criteria',
+    body: null,
+    main: { label: 'Create 3 PRs', value: 'create' },
+    then: null,
+    other: null,
+    offReason: 'Blocked: 3 to mark, 1 note to answer',
+    summary: { label: 'Mark 3 criteria', value: 'mark' },
+  });
+  const off = await rowWith({ marks: 3, notes: 1, prs: 3 }, false);
+  assert.deepEqual([off.title, off.summary.label], ['Your turn: mark 3 requirements', 'Mark 3 requirements']);
+});
+
+test('slice 12: with criteria one mark reads "mark 1 criterion"; a fix run to add keeps its main', async () => {
+  const one = await rowWith({ marks: 1, prs: 1 }, true);
+  assert.deepEqual([one.title, one.summary, one.offReason], ['Your turn: mark 1 criterion', { label: 'Mark 1 criterion', value: 'mark' }, 'Blocked: 1 to mark']);
+  const fix = await rowWith({ marks: 1, fixToAdd: 1 }, true);
+  assert.deepEqual([fix.title, fix.main], ['Your turn: mark 1 criterion', { label: 'Add 1 fix run, then check again', value: 'fix-runs' }]);
+});
+
+test('slice 12: criteria leaves the notes, fix-run and ready rows as they are', async () => {
+  for (const counts of [{ notes: 2 }, { fixToAdd: 2, followUps: 1 }, { prs: 2 }, { prs: 1, followUps: 2 }]) {
+    assert.deepEqual(await rowWith(counts, true), await row(counts), JSON.stringify(counts));
+  }
+  assert.equal((await rowWith({ marks: 2 }, true)).title, 'Your turn: mark 2 criteria');
+});

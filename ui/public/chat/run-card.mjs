@@ -38,7 +38,9 @@ import { verifierRunRow, fixCause } from '../shape/verifier-mark.mjs';
 import { paintReqChange } from '../shape/req-change.mjs';
 import { renderShipCard, confirmRequirement, acknowledgeNote, answerNote, addFixRunsOf, firstOpenControl } from '../shape/ship-card.mjs';
 import { namedAnswer, forgetAnswer, REQUIREMENTS_AGREED } from '../shape/step-receipt.mjs';
-import { isRequirementsAsk, answerFieldOpen, plainAsk } from '../shape/step-card.mjs';
+import { isRequirementsAsk, answerFieldOpen, plainAsk, smallRunsAsk } from '../shape/step-card.mjs';
+import { criteriaOn, effortOn } from '../shape/effort-word.mjs';
+import { NEW_WORDS, criteriaWords } from '../../../src/shared/shape/stored-words.mjs';
 import { renderChecklistGroups } from '../shape/checklist-view.mjs';
 import { checkLine, roundCheck } from '../shape/plan-text.mjs';
 import { paintFeatureActions, REPLAN_CONFIRM, haltedResumeOf, noteStopHost } from '../shape/feature-actions.mjs';
@@ -194,7 +196,7 @@ export function answerReceipt(sent, painted) {
   if (named) return named;
   const step = (painted && (painted.step || painted.heading)) || '';
   const tail = (t) => (step ? `${t} · ${step}` : t);
-  if (sent && painted && painted.reqAsk && sent.payload && sent.payload.decision === 'approve') return REQUIREMENTS_AGREED;
+  if (sent && painted && painted.reqAsk && sent.payload && sent.payload.decision === 'approve') return painted.marked === true ? NEW_WORDS.agreed : REQUIREMENTS_AGREED;
   if (sent && painted && painted.planAsk && sent.payload && sent.payload.decision === 'approve') return planApprovedLine(painted.roleReviews);
   if (sent && sent.payload && Array.isArray(sent.payload.answers)) {
     const n = sent.payload.answers.length;
@@ -699,7 +701,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       if (!painted || painted.id !== (q.id || null)) { qErr.hidden = true; sent = null; shownFor = null; planSent = null; }
       const planAsk = askKindOf(pq) === 'plan' && !!pq.plan && !pq.plan.outline;
       painted = { id: q.id || null, runId: stepRef().runId, kind: q.kind || askKindOf(pq), heading: q.heading || '', step: q.step || '',
-        stepCard: !!q.stepCard, stop: !!(q.stop || pq.stop), stopNode: (pq.stop && pq.stop.node) || null, planAsk, reqAsk: isRequirementsAsk(pq), roleReviews: planAsk ? pq.plan.roleReviews || null : null };
+        stepCard: !!q.stepCard, stop: !!(q.stop || pq.stop), stopNode: (pq.stop && pq.stop.node) || null, planAsk, reqAsk: isRequirementsAsk(pq), marked: criteriaOn(doc, smallRunsAsk(pq)), roleReviews: planAsk ? pq.plan.roleReviews || null : null };
       qHead.textContent = painted.heading;
       qHead.hidden = !painted.heading || painted.stepCard;   // a step card's own head says it once (shaper-cards D16)
       qBody.hidden = false;
@@ -1283,7 +1285,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       title: (s && s.title) || '', status: String((lr.m && lr.m.status) || lr.r.status || '') } : null;
     curRow = typeof controls.groupOf === 'function' ? controls.groupOf(ref(), s) || null : null;
     const memo = typeof controls.memoFor === 'function' ? controls.memoFor((lr && lr.r.pipelineId) || pid || (s && s.runId) || '') : null;
-    const opts = { memo, ...(typeof controls.modelOpts === 'function' ? controls.modelOpts() : {}) };   // tests pin now / timeZone
+    const opts = { memo, smallRunsOn: effortOn(doc), ...(typeof controls.modelOpts === 'function' ? controls.modelOpts() : {}) };   // tests pin now / timeZone
     // No snapshot yet (update(null) at build, before the REST read lands): an empty status reads `stopped` in the model,
     // with an Archive that works. Show Starting and no actions until the run is known.
     const m = curRow ? curRow.model : runModel(s ? modelInput(s, status, lr) : { status: 'starting' }, opts);
@@ -1326,7 +1328,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
         return t ? fixCause(doc, t) : null;
       } : null;
       membersEl.replaceChildren(renderMemberRows(doc, curRow, { checks: fm && fm.requirementChecks, oneLine: !!one, ...(shortState ? { shortState } : {}), ...(status ? { status, buildsOn, working } : {}),
-        ...(suffix ? { suffix } : {}) }));
+        ...(suffix ? { suffix } : {}), checkLabel: criteriaWords(!!sliceMap).name }));
       for (const li of membersEl.querySelectorAll('.run-member')) if (opened.includes(li.dataset.key)) li.querySelector('.plan-check-line')?.click();
       membersEl.hidden = false;
     } else { membersEl.replaceChildren(); membersEl.hidden = true; } });
@@ -1364,7 +1366,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       const name = String(sh.approved.file || '').split(/[\\/]/).pop();
       const covered = (Array.isArray(sh.rounds) ? sh.rounds : []).filter((r) => roundCheck(r && r.coverage)).pop();   // the last round with counts
       // a run that agreed its requirements first never had a Clarify
-      shapedEl.replaceChildren(h('span', 'chat-rc-shaped-stages', covered ? `${checkLine(roundCheck(covered.coverage), 'Requirements')} · Plan ✓ · Refine ✓ while planning`
+      shapedEl.replaceChildren(h('span', 'chat-rc-shaped-stages', covered ? `${checkLine(roundCheck(covered.coverage), criteriaWords(smallOn).name)} · Plan ✓ · Refine ✓ while planning`
         : 'Clarify ✓ · Plan ✓ · Refine ✓ while planning'),
         h('span', 'chat-rc-shaped-plan', `Plan: ${name}`));
       if (sh.savedTo) {

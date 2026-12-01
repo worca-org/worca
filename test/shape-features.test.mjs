@@ -1180,7 +1180,7 @@ test('a refused record writes nothing', () => withSmallRuns(true, () => {
   refused({ requirementKinds: { 'R-xx-9': { kind: 'owned' } } }, 'REQUIREMENT_UNKNOWN');
   refused({ care: { position: 'careful' } }, 'CARE_POSITION_UNKNOWN');
   assert.throws(() => mk(2, { pipelineId: earlier.pid, outline: kindsOutline(), requirementKinds: { 'R-sec-1': { kind: 'confirmed', role: 'Legal' } } }),
-    { message: 'R-sec-1: "Legal" cannot confirm a requirement. Pick Product, Engineering, Design, DevOps, Security, Compliance or QA.' });
+    { message: 'R-sec-1: "Legal" cannot confirm a criterion. Pick Product, Engineering, Design, DevOps, Security, Compliance or QA.' });
   assert.deepEqual({ f: countFeatures(), t: countTickets() }, before1);
   assert.equal(getDb().prepare('SELECT status FROM shape_features WHERE id = ?').get(earlier.id).status, 'active');
   for (const t of tickets(earlier.id).map((r) => r.ticket_id).filter(Boolean)) assert.equal(getTicket(t).status, 'scheduled');
@@ -2577,14 +2577,14 @@ function readyWithTwoMarks() {
   return { id: f.id, ids, remove: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
-test('next: 2 marks open at Ship give the main "Mark 2 requirements" (go mark); a finishing run keeps the row out', (t) => withSmallRuns(true, () => {
+test('next: 2 marks open at Ship give the main "Mark 2 criteria" (go mark); a finishing run keeps the row out', (t) => withSmallRuns(true, () => {
   const fx = readyWithTwoMarks();
   t.after(fx.remove);
   const v = featureView(fx.id);
   assert.deepEqual([v.ship.ready, v.ship.smallRuns.waiting], [true, ['R-sec-1', 'R-ux-2']], 'the fixture: ready with 2 marks open');
   assert.deepEqual([v.next?.kind, v.next?.key], ['ship', 'ship']);
-  assert.equal(v.next.technical.title, 'Your turn: mark 2 requirements');
-  assert.deepEqual(v.next.technical.main, { label: 'Mark 2 requirements', value: 'mark', go: 'mark', run: null });
+  assert.equal(v.next.technical.title, 'Your turn: mark 2 criteria');
+  assert.deepEqual(v.next.technical.main, { label: 'Mark 2 criteria', value: 'mark', go: 'mark', run: null });
   assert.equal(FEATURES.featureNextStep(fx.id, { finishing: (pid) => pid === fx.ids[1] })?.kind, 'working');
 }));
 
@@ -2706,4 +2706,23 @@ test('s17 R-qa-14: the Decisions log holds the accepted note\'s line only for a 
     putChecks(unmarked.id, onePlusLater());
     assert.deepEqual(lines(unmarked.id), [later]);
   });
+});
+
+// ── Shaper slice 12 (D9): a marked feature's Effort outcome counts criteria while the flag is on ──────────────────────
+test('slice 12 (D9): the outcome reads "built criteria met" in the Ship model, the slice PR and the one PR with the flag on; Care keeps "requirements"', async () => {
+  const pid = pipe('running');
+  const { id } = withSmallRuns(true, () => mk(2, { pipelineId: pid }));
+  mark(pid);
+  getDb().prepare('INSERT INTO shape_feature_figures (feature_id, care, figures, recorded_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+    .run(id, 'balanced', JSON.stringify({ care: 'balanced', runs: 2, requirementsMet: { met: 0, total: 0 }, gapsAtEnd: 1, changesAfterShip: 0 }),
+      '2026-03-09T00:00:00Z', '2026-03-09T00:00:00Z');
+  const tail = '· 1 gap found at the end · 0 changes after ship so far';
+  for (const [on, line] of [[true, `Effort: Balanced · Worca's pick · 0 of 0 built criteria met ${tail}`],
+    [false, `Care: Balanced · Worca's pick · 0 of 0 built requirements met ${tail}`]]) {
+    await withSmallRunsAsync(on, async () => {
+      assert.equal(featureView(id).ship.smallRuns.care.line, line, `flag ${on}`);
+      assert.ok(slicePreambleOf(pid).split('\n').includes(line), slicePreambleOf(pid));
+      assert.equal(String((await featureShipInput(featureView(id))).preamble).split('\n')[0], line);
+    });
+  }
 });

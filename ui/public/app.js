@@ -32378,7 +32378,7 @@ function buildHdClarify(sec, record, data) {
     h3.append(Object.assign(document.createElement('span'), { className: 'rd-night-count' }));
     away.append(h3, Object.assign(document.createElement('div'), { className: 'rd-night-asks' }));
     wrap.appendChild(away);
-    paintAwayAnswers(away, others, []);
+    paintAwayAnswers(away, others, [], { criteria: flagOn('shaperSmallRuns') && !!groupHomeOf(record && record.id)?.row?.smallRuns });
   }
 }
 
@@ -33595,7 +33595,7 @@ function buildRdOverview(sec, ctx) {
       agents.querySelector(':scope > .run-agents')?.remove();
       agents.querySelector(':scope > .rd-run-subagents')?.remove();
       const inPanel = runDetailState.host === 'panel';
-      mountAgentsNow(agents, rdWorkingWords(run) && runAgentsNow(full, { form: stopLead.plain() ? 'plain' : 'technical', index: info?.index ?? null, title: info?.sliceTitle || '' }), {
+      mountAgentsNow(agents, rdWorkingWords(run) && runAgentsNow(full, { form: stopLead.plain() ? 'plain' : 'technical', index: info?.index ?? null, title: info?.sliceTitle || '', criteria: true }), {
         href: '#' + rdHash(run.runId, 'details', 'agents'), onOpen: inPanel ? null : () => openDetailsTab(rdCtx(run), 'agents') });
     } else {
       agents.querySelector(':scope > .run-agents-now')?.remove();
@@ -36750,7 +36750,7 @@ function runsRoundOf(r, h = null) {
 }
 function runsLiveItem(r) {
   const pq = r.pendingQuestion;
-  const next = flagOn('shaperSmallRuns') ? planningStepNext(pq, { plain: stopLead.plain() }) : null;
+  const next = flagOn('shaperSmallRuns') ? planningStepNext(pq, { plain: stopLead.plain(), criteria: smallRunsAsk(pq) }) : null;
   const g = runsGroupFor({ pipelineId: r.pipelineId || '', projectDir: r.projectDir || '', workspaceId: r.kind === 'workspace-run' ? (r.workspaceId || '') : '', workMode: workModeOf(r) });
   const terminal = RD_TERMINAL.includes(r.status);
   const rec = terminal && r.pipelineId ? rdHistoryRecord(r) : null;
@@ -37501,7 +37501,7 @@ async function paintGroupDecisions(host, row) {
     ul.append(...got.map((t) => Object.assign(document.createElement('li'), { className: 'gpage-receipt', textContent: t })));
     ul.hidden = !got.length;
     sec.append(h3, ul, Object.assign(document.createElement('div'), { className: 'rd-night-asks' }));
-    if (list.length) paintAwayAnswers(sec, list, []);
+    if (list.length) paintAwayAnswers(sec, list, [], { criteria: flagOn('shaperSmallRuns') && !!groupHomeOf(mb.pipelineId)?.row?.smallRuns });
     sec.hidden = false;
     return sec;
   });
@@ -39041,14 +39041,14 @@ function paintAwayNote(note, decisions, toQa) {
  *  what kind of ask it was, when, and — when a review answered it — the model and what that review
  *  cost; one row per answer; a row with a reason opens it underneath. The heading adds what every
  *  Away mode review of the run cost, read from the steps (`steps[].auxCosts.away`). */
-function paintAwayAnswers(sec, decisions, steps = []) {
+function paintAwayAnswers(sec, decisions, steps = [], { criteria = false } = {}) {
   if (!sec) return;
   const list = Array.isArray(decisions) ? decisions : [];
   sec.hidden = !list.length;
   const spent = awayTotalText(runCostBreakdown(steps), fmtUsd);
   // The run page repaints on every frame: rebuild only when the answers or the reviews' cost
   // changed, so an open reason, a hover and the keyboard focus survive.
-  const sig = `${JSON.stringify(list)}|${spent}`;
+  const sig = `${JSON.stringify(list)}|${spent}|${criteria}`;
   if (sec.__awaySig === sig) return;
   sec.__awaySig = sig;
   const counts = awayAnswerCounts(list);
@@ -39067,7 +39067,7 @@ function paintAwayAnswers(sec, decisions, steps = []) {
     cap.className = 'rd-slabel';
     const at = d.at ? startedLabel(d.at).slice(0, 5) : '';
     // One review answers the whole ask, so its model and cost are the group's, never a row's.
-    cap.textContent = [askShort(d), at, ...awayAskCaption(d, {
+    cap.textContent = [askShort(d, { criteria }), at, ...awayAskCaption(d, {
       fmtUsd, modelLabel: (id) => modelById(id)?.label || id, fmtFloor: (v) => floorText(v, fmtUsd),
     })].filter(Boolean).join(' · ');
     const ul = document.createElement('ul');
@@ -39791,7 +39791,7 @@ function rdModelRun(r) {
     ? { ...base, ...(pr ? { pr } : {}), ...(watch ? { watch } : {}), ...(memberPrs.length ? { memberPrs } : {}), ...(inBase ? { inBase } : {}),
       ...(prUnknown ? { prUnknown } : {}) } : base;
 }
-const rdModel = (r) => runModel(rdModelRun(r), { memo: memoFor(r.pipelineId || r.runId) });
+const rdModel = (r) => runModel(rdModelRun(r), { memo: memoFor(r.pipelineId || r.runId), smallRunsOn: flagOn('shaperSmallRuns') });
 /** `r` is the live run from `runs` (never paintRdGlance's rdGlanceRun display copy), so the memo and the PR lookup
  *  key on the real run. Returns the model, which paintRdGlance's is-link toggle reads. */
 function paintRdStatus(screen, r) {

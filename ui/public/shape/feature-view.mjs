@@ -14,6 +14,8 @@ import { buildCheckFold, buildCheckRows } from './check-row.mjs';
 import { featureShipHref } from '../run-page-head.mjs';
 import { decisionTabModel } from '../../../src/shared/shape/decision-rows.mjs';
 import { logTabModel, LOG_CAP } from '../../../src/shared/shape/log-rows.mjs';
+import { criteriaCount, criteriaWords } from '../../../src/shared/shape/stored-words.mjs';
+import { criteriaOn } from './effort-word.mjs';
 
 const range = (xs) => (xs.length === 1 ? `slice ${xs[0]}` : `slices ${xs[0]}–${xs[xs.length - 1]}`);
 
@@ -158,7 +160,7 @@ export function renderFeatureRequirements(doc, f, { runHref = () => null, plain 
   const byPerson = all.filter((x) => !x.owned).length;
   const byNone = all.filter((x) => x.owned && x.e.status === 'unowned').length;
   box.appendChild(h('p', 'cap shape-feature-reqs-cap', all.length
-    ? `${plural(all.length, 'requirement')} · ${all.length - byPerson - byNone} owned by a run · ${byPerson} you confirm${byNone ? ` · ${byNone} owned by no run` : ''}` : '0 requirements'));
+    ? `${criteriaCount(all.length, grid)} · ${all.length - byPerson - byNone} owned by a run · ${byPerson} you confirm${byNone ? ` · ${byNone} owned by no run` : ''}` : criteriaCount(0, grid)));
   if (!all.length) return box;
   const roles = [...CONFIRM_ROLES, RELEASE];
   const groups = roles.map((role) => ({ role, rows: all.filter((x) => x.role === role.key) })).filter((g) => g.rows.length).map(({ role, rows }) => {
@@ -182,7 +184,7 @@ export function renderFeatureRequirements(doc, f, { runHref = () => null, plain 
           ...(href ? { note: e.shown.word, noteLead: { text: e.shown.owner, href } } : { note: e.shown.text }) };
       }) };
   });
-  const { el } = buildRequirementRoleFolds(doc, groups, { roleIcons: grid });
+  const { el } = buildRequirementRoleFolds(doc, groups, { roleIcons: grid, sectionFallback: criteriaWords(grid).name });
   box.appendChild(el);
   return box;
 }
@@ -240,7 +242,7 @@ export function paintFeatureDecisions(doc, host, f, opts = {}) {
   const h = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const titleOf = (n) => (Array.isArray(f.slices) ? f.slices.find((x) => x.index === n)?.title : '') || '';
   const next = f.next && f.next.kind === 'stop' && (f.next.key === 'verifier' || f.next.key === 'replan') ? f.next.key : null;
-  const model = decisionTabModel(f, { plain: !!opts.plain, runTitleOf: opts.runTitleOf || titleOf, runHref: opts.runHref || (() => null),
+  const model = decisionTabModel(f, { plain: !!opts.plain, criteria: criteriaOn(doc, true), runTitleOf: opts.runTitleOf || titleOf, runHref: opts.runHref || (() => null),
     timeOf: opts.timeOf || clockOf, waiting: { stops: Array.isArray(opts.stops) ? opts.stops : [], question: next, ship: markOpen(f) } });
   if (!model) return;
   host.__decisionOpts = opts;
@@ -308,7 +310,7 @@ export function paintFeatureLogTab(doc, host, f, opts = {}) {
   const h = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const titleOf = (n) => (Array.isArray(f.slices) ? f.slices.find((x) => x.index === n)?.title : '') || '';
   const next = f.next && f.next.kind === 'stop' && (f.next.key === 'verifier' || f.next.key === 'replan') ? f.next.key : null;
-  const model = logTabModel(f, { plain: !!opts.plain, runTitleOf: opts.runTitleOf || titleOf, timeOf: opts.timeOf || clockOf,
+  const model = logTabModel(f, { plain: !!opts.plain, criteria: criteriaOn(doc, !!(f.ship && f.ship.smallRuns)), runTitleOf: opts.runTitleOf || titleOf, timeOf: opts.timeOf || clockOf,
     waiting: { stops: Array.isArray(opts.stops) ? opts.stops : [], question: next, ship: markOpen(f) } });
   if (!model) return;
   host.__logOpts = opts;

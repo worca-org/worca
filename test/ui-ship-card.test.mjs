@@ -290,7 +290,7 @@ test('D1 blocked: the title and count line say what is left, a Met / Not met / D
   const { el } = srCard(SR());
   assert.ok(el.classList.contains('is-small-runs'));
   assert.equal(el.querySelector('.ask-shipcard-why'), null, 'no visible reason line');
-  assert.equal(el.querySelector('.ask-shipcard-stats').textContent, 'Your turn: mark 1 requirement');
+  assert.equal(el.querySelector('.ask-shipcard-stats').textContent, 'Your turn: mark 1 criterion');
   assert.equal(countLine(el).textContent, '1 to mark');
   const row = confirmedRows(el)[0];
   const seg = markBtn(el).closest('.seg.seg-sm');
@@ -865,7 +865,7 @@ test('s9: a waiting mark leads the title; the reason names the marks and the not
   const both = NOTED([NOTE(1)], { confirmed: [SR_ROW('waiting')], waiting: ['R-comp-4'], reason: 'Waiting for Compliance to confirm R-comp-4' });
   const { el } = srCard(both);
   assert.equal(noteRows(el).length, 1, 'the note is listed beside the mark');
-  assert.equal(stateLine(el), 'Your turn: mark 1 requirement');
+  assert.equal(stateLine(el), 'Your turn: mark 1 criterion');
   assert.equal(countLine(el).textContent, '1 to mark · 1 note to answer');
   assert.deepEqual(whyLines(el), []);
   assert.equal(createBtn(el).getAttribute('aria-description'), 'Blocked: 1 to mark, 1 note to answer');
@@ -891,7 +891,7 @@ test('s15: a repaint moves the title and Create\'s reason as the blocks change',
   assert.deepEqual(read(), ['Your turn: answer 2 notes', 'Blocked: 2 notes to answer']);
   answerBtn(el, 1).click();
   await tick(); await tick();
-  assert.deepEqual(read(), ['Your turn: mark 1 requirement', 'Blocked: 1 to mark, 1 note to answer']);
+  assert.deepEqual(read(), ['Your turn: mark 1 criterion', 'Blocked: 1 to mark, 1 note to answer']);
   answerBtn(el, 2).click();
   await tick(); await tick();
   assert.deepEqual(read(), ['Your turn: create 3 PRs', null]);
@@ -1156,7 +1156,7 @@ test('R-qa-7: "Create 3 PRs" is off, reachable by Tab, and its accessible descri
   const opened = [];
   setShipDialogOpener((id) => { opened.push(id); });
   const { el, doc } = srCard(TWO_AND_ONE());
-  assert.equal(stateLine(el), 'Your turn: mark 2 requirements');
+  assert.equal(stateLine(el), 'Your turn: mark 2 criteria');
   assert.equal(countLine(el).textContent, '2 to mark · 1 note to answer');
   const b = createBtn(el);
   assert.equal(b.textContent, 'Create 3 PRs');
@@ -2462,4 +2462,14 @@ test('R-arch-9: the shared .seg rules are unchanged', () => {
     '.seg button.on,.seg button[aria-pressed="true"],.seg button[aria-checked="true"]{background:var(--surface);color:var(--ink);}',
     '.seg button:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}',
   ]) assert.ok(lines.includes(line), line);
+});
+
+// Slice 12 (H): a marked feature's ready Ship with the flag on (gridShip) counts its marks as criteria via
+// describeStop(shipStop(...), { criteria }); the flag off keeps today's smallRunsShip title.
+test('slice 12 (H): the Ship title counts marks as criteria for a marked feature with the flag on; flag off keeps today\'s', () => {
+  const title = (el) => el.querySelector('.ask-shipcard-stats').textContent;
+  assert.equal(title(srCard(SR()).el), 'Your turn: mark 1 criterion');
+  assert.equal(title(srCard(TWO_AND_ONE()).el), 'Your turn: mark 2 criteria');
+  assert.doesNotMatch(title(srCard(SR()).el), /requirement|criterions/i);
+  assert.equal(title(srCard(SR(), { flags: '' }).el), 'Your turn: mark what only a person can', 'flag off: today');
 });

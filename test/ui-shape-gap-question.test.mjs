@@ -451,3 +451,17 @@ test('H1: without `why` (the run page) there is no sentence', () => {
   assert.equal(times(mountDescribed({ why: true }), WHY_RUNS), 1, 'the fixture: `why` draws it');
   for (const g of [mountDescribed(), mountDescribed({ why: false }), mount()]) assert.equal(times(g, WHY_RUNS), 0);
 });
+
+// ── Slice 12 (H9): a marked feature's Verifier question with the flag on hints "The criterion as it should read" ────────
+test('H9: flag on and described, the change field\'s placeholder and name read "the criterion as it should read"; flag off, today\'s', () => {
+  const on = mount({ describe: described(STOP), setup: (win) => { win.document.documentElement.dataset.flags = 'shaperSmallRuns'; } });
+  on.pick(0, 'change');
+  const text = on.textOf(0);
+  assert.ok(text, 'the textarea shows');
+  assert.equal(text.placeholder, 'The criterion as it should read');
+  assert.equal(text.getAttribute('aria-label'), 'R-po-2: the criterion as it should read');
+  const off = mount();
+  off.pick(0, 'change');
+  assert.equal(off.textOf(0).placeholder, 'The requirement as it should read', 'flag off: today');
+  assert.equal(off.textOf(0).getAttribute('aria-label'), 'R-po-2: the requirement as it should read');
+});

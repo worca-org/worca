@@ -342,3 +342,190 @@ test('s11: person and model text drawn unchanged, a criterion, a finding and a n
   assert.equal(rewordStored(stop.findingsLine), '1 requirement is unclear');
   assert.equal(JSON.stringify(stop), stored);
 });
+
+// ── Slice 12 (H1-H6, T2): a marked feature with the flag on names the Shaper's items "Story criteria" ─────────────
+// Every module is imported inside its test, so a missing or failing one fails only these tests.
+const H6_TIP = 'Story criteria: what must be true for this story to be done.';
+/** Runs `fn(doc)` on a fresh document whose <html> carries `flags`. It is also the page's document while `fn` runs
+ *  (stepChip and stepTitle read the page's), then the earlier global is put back and the window closed. */
+async function onPage(flags, fn) {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM(`<!doctype html><html data-flags="${flags}"><body></body></html>`, { pretendToBeVisual: true });
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  globalThis.document = dom.window.document;
+  try { return await fn(dom.window.document); } finally {
+    if (had) globalThis.document = prev; else delete globalThis.document;
+    dom.window.close();
+  }
+}
+/** The feature page of a marked feature in the feature layout, as app.js paints it (test/ui-shape-overview-card.test.mjs). */
+async function markedPage(doc, tab = 'requirements') {
+  const { buildGroupPage, paintGroupPage } = await import('../ui/public/group-page.mjs');
+  const { rowOf, featureOf } = await import('./helpers/shape-overview-card.mjs');
+  const root = buildGroupPage(doc);
+  doc.body.append(root);
+  const runs = ['done', 'done', 'done', 'working', 'scheduled'];
+  const row = Object.assign(rowOf(runs), { smallRuns: true });
+  paintGroupPage(root, { row, project: 'acme', tab, overview: true, logs: true, requirements: true, feature: featureOf({ runs }) },
+    { onAction() {}, onTab() {}, mountQuestion() {}, mountOverview() {}, mountDecisions() {}, mountRequirements: () => null, logsHref: (mb) => mb.href || '#' });
+  return root;
+}
+/** A step card's deps as the anatomy harness gives them (test/ui-shape-step-stops-anatomy.test.mjs). */
+const stepDeps = (doc, over = {}) => ({ doc, run: {}, extras: true, fetchPlan: async () => null, title: 'the host\'s own title', describe: true,
+  plain: false, submit: async () => true, confirm: async () => true, ...over });
+const careStartPq = () => ({ id: 'care-1', kind: 'care', care: {
+  size: 'large', facts: { touches: ['payments'], requirements: 16, subsystems: [], screens: false, size: 'large' },
+  pick: { position: 'thorough', reason: 'Worca picks Thorough: it touches payments' },
+  positions: Object.fromEntries(['lean', 'balanced', 'thorough'].map((p) => [p, { description: `${p} does`, estimate: { costUsd: 18, minutes: 10, perRun: 18 } }])),
+  estimateCap: null,
+  history: Object.fromEntries(['lean', 'balanced', 'thorough'].map((p) => [p, { enough: false, features: 0, line: `${p}: not enough history yet` }])),
+  names: { everyday: 'Sonnet', strong: 'Opus', second: 'GPT' }, modelsLine: null } });
+const requirementsPq = () => ({ id: 'q-req-1', kind: 'plan', nodeId: 'requirements', executionId: 'e1',
+  plan: { file: '/x/requirements.md', round: 1, revisable: true, nodeId: 'requirements', smallRuns: true, roleNode: 'n_reqroles', decisions: [], lead: 'architect',
+    criteria: { ok: true, passed: 2, total: 2, criteria: [{ id: 'R-po-1', text: 'A person can export' }, { id: 'R-arch-1', text: 'It reads stored runs' }],
+      items: [{ id: 'R-po-1', label: 'R-po-1 · A person can export', pass: true, example: 'case' }, { id: 'R-arch-1', label: 'R-arch-1 · It reads stored runs', pass: true, example: 'case' }] } } });
+/** 16 of 29 met, 1 gap at the end, no change after ship, Worca's pick: the line written out in full (H9). */
+const CARE = { position: 'balanced', chosenBy: 'default', worcaPick: 'balanced' };
+const FIGURES = { gapsAtEnd: 1, changesAfterShip: 0 };
+const SIXTEEN_OF_29 = { met: 16, total: 29 };
+const EFFORT_LINE = "Effort: Balanced · Worca's pick · 16 of 29 built criteria met · 1 gap found at the end · 0 changes after ship so far";
+
+test('s12 (H5): the marked feature\'s tab data-tab="requirements" reads "Story criteria"; the tab id stays', async () => {
+  await onPage('shaperSmallRuns', async (doc) => {
+    const root = await markedPage(doc);
+    const tab = root.querySelector('.gpage-tabs .rd-tab[data-tab="requirements"]');
+    assert.ok(tab, 'the tab is drawn');
+    assert.equal(tab.textContent, 'Story criteria');
+    assert.equal(tab.getAttribute('aria-selected'), 'true');
+  });
+});
+
+test('s12 (H9): the Effort outcome for 16 met of 29 is the whole line, on the ledger and on the shipped Ship card', async () => {
+  const { careOutcome } = await import('../src/shared/shape/ship-ledger.mjs');
+  const care = careOutcome(CARE, FIGURES, SIXTEEN_OF_29, { effort: true, criteria: true });
+  assert.equal(care.line, EFFORT_LINE);
+  assert.ok(care.line.includes('16 of 29 built criteria met'), care.line);
+  // Without `criteria` the line is today's (R-arch-8).
+  assert.equal(careOutcome(CARE, FIGURES, SIXTEEN_OF_29, { effort: true }).line, EFFORT_LINE.replace('built criteria met', 'built requirements met'));
+  await onPage('shaperSmallRuns', async (doc) => {
+    const { renderShipCard } = await import('../ui/public/shape/ship-card.mjs');
+    const sr = { confirmed: [], owned: [{ id: 'R-po-1', text: 'People see it', run: 1, status: 'holds' }], waiting: [], blocked: false, reason: null,
+      met: SIXTEEN_OF_29, care, base: 'dev', order: [{ index: 1, pipelineId: 'p1', title: 'Pin charts', pr: { number: 11, url: 'https://x/pull/11' }, onto: null }] };
+    const el = renderShipCard(doc, { phase: 'applied', featureId: 'feat_s12', title: 'Charts', runs: 1, smallRuns: sr, result: { mode: 'stacked' } }, {});
+    doc.body.append(el);
+    const rows = el.querySelectorAll('.rd-kv-row[data-fact="care"]');
+    assert.equal(rows.length, 1);
+    const [k, v] = ['.rd-kv-k', '.rd-kv-v'].map((s) => rows[0].querySelector(s).textContent);
+    assert.equal(`${k}: ${v}`, EFFORT_LINE);
+  });
+});
+
+test('s12 (H3): the Start card\'s main button reads "Start shaping"', async () => {
+  await onPage('shaperSmallRuns design', async (doc) => {
+    const { renderCareStart } = await import('../ui/public/shape/proposal.mjs');
+    const { _resetAnswerer } = await import('../ui/public/answerer.mjs');
+    try {
+      const panel = doc.body.appendChild(doc.createElement('div'));
+      panel.className = 'qpanel';
+      renderCareStart(doc, careStartPq(), { ...stepDeps(doc), chip: 'Start' }).render(panel);
+      const shown = [...panel.querySelectorAll('.stopa-actions button')].filter((b) => !b.closest('[hidden]'));
+      assert.deepEqual(shown.map((b) => b.textContent), ['Start shaping']);
+      assert.equal(panel.querySelector('.stopa-main').textContent, 'Start shaping');
+    } finally { _resetAnswerer(); }
+  });
+});
+
+test('s12 (H6): the Requirements step\'s chip reads "Story criteria" with the tip as title and aria-description', async () => {
+  await onPage('shaperSmallRuns design', async (doc) => {
+    const { renderPlanBody } = await import('../ui/public/shape/plan-body.mjs');
+    const { stepChip, stepTitle } = await import('../ui/public/shape/step-card.mjs');
+    const pq = requirementsPq();
+    const panel = doc.body.appendChild(doc.createElement('div'));
+    panel.className = 'qpanel';
+    // As app.js stepDeps hands it over: the chip and title from the step card's own functions.
+    renderPlanBody(panel, pq, { ...stepDeps(doc, { title: stepTitle(pq, '') }), chip: stepChip(pq, {}) });
+    const chip = panel.querySelector('.step-head .ask-mcard-kind');
+    assert.ok(chip, 'the step head draws a chip');
+    assert.equal(chip.textContent, 'Story criteria');
+    assert.equal(chip.getAttribute('title'), H6_TIP);
+    assert.equal(chip.getAttribute('aria-description'), H6_TIP);
+    assert.equal(chip.hasAttribute('tabindex'), false, 'the tip adds no tab stop');
+  });
+});
+
+test('s12 (H6): the Overview card\'s "Story criteria" label carries the tip as title and aria-description', async () => {
+  await onPage('shaperSmallRuns', async (doc) => {
+    const root = await markedPage(doc, 'runs');
+    const label = root.querySelector('.gpage-card > .gpage-labels > .rd-kv-row[data-fact="requirements"] > .rd-kv-k');
+    assert.ok(label, 'the label row is drawn');
+    assert.equal(label.textContent, 'Story criteria');
+    assert.equal(label.getAttribute('title'), H6_TIP);
+    assert.equal(label.getAttribute('aria-description'), H6_TIP);
+  });
+});
+
+test('s12 (R-arch-7): flag off, the same marked page and cards keep today\'s words', async () => {
+  await onPage('', async (doc) => {
+    const root = await markedPage(doc);
+    assert.equal(root.querySelector('.gpage-tabs .rd-tab[data-tab="requirements"]').textContent, 'Requirements');
+    const label = root.querySelector('.gpage-card > .gpage-labels > .rd-kv-row[data-fact="requirements"] > .rd-kv-k');
+    assert.equal(label.textContent, 'Requirements');
+    assert.equal(label.hasAttribute('aria-description'), false);
+    const { stepChip } = await import('../ui/public/shape/step-card.mjs');
+    assert.equal(stepChip(requirementsPq(), {}), 'Requirements');
+  });
+});
+
+// ── R-ux-1's example: the tab "Story criteria", a row saying 16 of 29 met, and the Requirements page unchanged ────────
+test('R-ux-1 example: the tab reads "Story criteria", a row under it reads 16 of 29 met, and the Requirements page still says "acceptance criteria"', async () => {
+  const { careOutcome } = await import('../src/shared/shape/ship-ledger.mjs');
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>', { url: 'http://localhost/#requirements', pretendToBeVisual: true });
+  const names = ['window', 'document', 'location', 'Event', 'HTMLElement', 'navigator', 'fetch'];
+  const had = new Map(names.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  const set = (k, value) => Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
+  const routes = {
+    'GET /api/requirements/4': { turns: [], feature: { seq: 4, id: 'FEAT-4', scopeType: 'project', scopeKey: 'shop-1', title: 'Cancel order', status: 'your_turn',
+      rounds: 1, costUsd: 0, busy: false, orientation: { summary: 'Orders have a status.', files: [], skipped: null },
+      spec: { goal: { text: 'Cancel', measure: '' }, actors: [], flow: [], edgeCases: [], rules: [], outOfScope: [],
+        criteria: [{ id: 'R-po-1', text: 'Cancel while unpaid' }], assumptions: [], openQuestions: [], edited: {} },
+      pending: null, lastError: null, state: 'your_turn', readiness: { ok: false, passed: 0, total: 0, checks: [], overridable: false },
+      starts: [], unaskedRejections: [], changedSinceStart: [] } },
+    'GET /api/projects': { projects: [{ key: 'shop-1', name: 'shop' }] },
+    'GET /api/workspaces': { workspaces: [] },
+  };
+  try {
+    for (const k of ['window', 'document', 'location', 'Event', 'HTMLElement']) set(k, k === 'window' ? dom.window : dom.window[k]);
+    set('navigator', { clipboard: { writeText: async () => {} } });
+    set('fetch', async (url, opts = {}) => {
+      const body = routes[`${opts.method || 'GET'} ${url}`];
+      return { ok: body !== undefined, status: body === undefined ? 404 : 200, json: async () => body ?? { error: 'not found' }, text: async () => '' };
+    });
+    const doc = dom.window.document;
+    // The Requirements page, with the Shaper's flag on: its own items keep their name.
+    const { createRequirementsView } = await import('../ui/public/requirements-view.mjs');
+    const host = doc.body.appendChild(doc.createElement('div'));
+    const view = createRequirementsView({ host, subEl: doc.createElement('div'), msgEl: doc.createElement('p'), deps: { route() {}, openRun() {} } });
+    await view.show('feature/4');
+    assert.equal(host.querySelector('[data-section="criteria"] h4')?.textContent, 'Acceptance criteria');
+    assert.doesNotMatch(host.textContent, /story criteria/i);
+    // The Shaper's feature page and its row.
+    const page = await markedPage(doc);
+    assert.equal(page.querySelector('.gpage-tabs .rd-tab[data-tab="requirements"]').textContent, 'Story criteria');
+    assert.match(careOutcome(CARE, FIGURES, SIXTEEN_OF_29, { effort: true, criteria: true }).line, /· 16 of 29 built criteria met ·/);
+  } finally {
+    for (const [k, d] of had) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
+    dom.window.close();
+  }
+});
+
+// ── R-arch-6: one source of the new words ─────────────────────────────────────────────────────────────────────────────
+test('R-arch-6: "Start shaping" and the H6 tooltip are written once, in stored-words.mjs, and read from there', () => {
+  const files = ['src', 'ui/public'].flatMap((root) => walkFrom(root));
+  for (const words of ['Start shaping', 'Story criteria: what must']) {
+    const at = files.flatMap((file) => literals(noComments(readRepo(file)).replace(/\/\*[\s\S]*?\*\//g, ''))
+      .filter((lit) => lit.includes(words)).map(() => file));
+    assert.deepEqual(at, ['src/shared/shape/stored-words.mjs'], words);
+  }
+});

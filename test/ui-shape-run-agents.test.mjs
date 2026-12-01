@@ -340,3 +340,17 @@ test('D5 subAgentsSig changes with what the sub-agent body reads, and only then'
   }
   assert.doesNotThrow(() => UI.subAgentsSig(null));
 });
+
+// Slice 12 (H, D12): `working` (a marked run, the flag on) also renames the coverage reviewer at its draw site.
+test('slice 12 (H): a working run names the coverage reviewer "Code review · Story criteria" on the section and the Agents tab; otherwise "Code review · Requirements"', () => {
+  const names = (opts) => { const host = doc.createElement('div'); mountRunAgents(host, snapAt(), opts); return [...host.querySelectorAll('.plan-check-label')].map((l) => l.textContent); };
+  const on = names({ working: true });
+  assert.equal(on.length, 9);
+  assert.equal(on.at(-1), 'Code review · Story criteria');
+  assert.doesNotMatch(on.join(' | '), /requirement/i);
+  assert.equal(names({ working: false }).at(-1), 'Code review · Requirements');
+  assert.equal(names().at(-1), 'Code review · Requirements');
+  const { host } = freshDoc();
+  UI.mountAgentsTab(host, snapOf(reviewFix()), { working: true, sessions: () => {} });
+  assert.equal([...host.querySelectorAll('.run-agents .plan-check-label')].at(-1).textContent, 'Code review · Story criteria');
+});

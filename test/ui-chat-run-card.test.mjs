@@ -3258,7 +3258,7 @@ test('R-po-6: the feature card shows the story\'s counts in its care log row and
 });
 
 // ── Slice 11 of the small-runs story (H1, H2): why the Verifier runs, once per card, and a fix run's cause ───────────
-const WHY_RUNS = 'All runs are done, so the result is checked against the requirements.';
+const WHY_RUNS = 'All runs are done, so the result is checked against the story criteria.';
 const WALK = 'the Verifier walks the main flow · 3 of 3 runs done';
 const whyCount = (el) => el.textContent.split(WHY_RUNS).length - 1;
 /** The one card of a Verifier `state` of round `round`. `flag` true: as the server and app.js give it with the flag on
@@ -3388,4 +3388,45 @@ test('R-rel-2: for a plain-wording lead the chat card leaves the id out, a note 
 test('R-arch-9: with the flag off the chat card draws no cause', () => {
   assert.equal(causeCard().$$('.run-member-cause').length, 2, 'the fixture: with the flag it does');
   assert.equal(causeCard({ flag: false }).$$('.run-member-cause').length, 0);
+});
+
+// Slice 12 (H): the Requirements step's approve receipt of a marked ask with the flag on (painted.marked).
+test('slice 12 (H): answerReceipt gives "Story criteria agreed" for a marked painted Requirements ask; unmarked keeps "Requirements agreed"', () => {
+  const sent = { id: 'q', payload: { decision: 'approve' } };
+  assert.equal(answerReceipt(sent, { id: 'q', planAsk: true, reqAsk: true, marked: true, step: 'Requirements' }), 'Story criteria agreed');
+  assert.equal(answerReceipt(sent, { id: 'q', planAsk: true, reqAsk: true, marked: false, step: 'Requirements' }), 'Requirements agreed');
+});
+
+test('slice 12 (H): a marked Requirements ask approved on the card with the flag on collapses into "Story criteria agreed"; flag off or unmarked keep "Requirements agreed"', () => {
+  const REQ = (marked) => ({ id: `plan-n_reqrefine-h12${marked ? 'm' : 'u'}`, kind: 'plan', nodeId: 'n_reqrefine', plan: { nodeId: 'n_reqrefine', port: 'requirements',
+    round: 1, revisable: true, file: 'requirements.md', check: null, perspectives: ['product'], decisions: [], ...(marked ? { smallRuns: true } : {}),
+    criteria: { ok: true, passed: 1, total: 1, items: [{ id: 'R-po-1', label: 'R-po-1 · Export the report', pass: true }] } } });
+  const receiptOf = ({ flag, marked }) => {
+    const pq = REQ(marked);
+    const q = questionStub({ id: pq.id, kind: 'plan', heading: '', step: 'Requirements', stepCard: true }, '<div class="qpanel-foot"></div>');
+    const { card, doc, $ } = mk({ controls: q });
+    if (flag) applyFlags({ shaperSmallRuns: true }, doc);
+    card.update(live({ pendingQuestion: pq }));
+    // what renderPlanBody's send dispatches before it posts: the card's planSent hears it
+    $('.chat-rc-q .qpanel').dispatchEvent(new doc.defaultView.CustomEvent('plan-answer', { bubbles: true, detail: { decision: 'approve' } }));
+    card.update(live());
+    return $('.chat-rc-receipt summary').textContent;
+  };
+  assert.equal(receiptOf({ flag: false, marked: true }), 'Requirements agreed');
+  assert.equal(receiptOf({ flag: true, marked: false }), 'Requirements agreed');
+  assert.equal(receiptOf({ flag: true, marked: true }), 'Story criteria agreed');
+});
+
+test('slice 12 (H): with the flag on, a marked one card names its member check fold "Story criteria"; flag off, or a classic feature card, "Requirements"', () => {
+  const folds = ({ flag, marked }) => {
+    const c = ONE_STATES.S8();
+    if (!marked) c.snap.shaper.card.smallRuns = false;
+    const f = mk({ controls: { paintQuestion: () => null, releaseQuestion() {}, memoFor: () => ({}), groupOf: () => c.row, modelOpts: () => ({ now: NOW }) } });
+    if (flag) applyFlags({ shaperSmallRuns: true }, f.doc);
+    f.card.update(c.snap);
+    return f.$$('.chat-rc-members .plan-check-line').map((l) => l.querySelector('.plan-fold-text').textContent);
+  };
+  assert.deepEqual(folds({ flag: false, marked: true }), ['Requirements 1/2 · 1 to fix']);
+  assert.deepEqual(folds({ flag: true, marked: false }), ['Requirements 1/2 · 1 to fix']);
+  assert.deepEqual(folds({ flag: true, marked: true }), ['Story criteria 1/2 · 1 to fix']);
 });

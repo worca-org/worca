@@ -742,3 +742,20 @@ test('s16: flag off, a stored Fix now note reads byte for byte as before', async
   const { texts } = await holdOf(w, ['note-1'], 'gate');
   assert.deepEqual(texts, [NOTES_HELD(1)]);
 });
+
+// ── Shaper slice 12 (Step 6): the held notice of a marked feature with the flag on says "criterion" ──────────────────
+test('slice 12: one, a marked feature with the flag on: the held notice waits for every agreed criterion; unmarked keeps "requirement"', async () => {
+  const noticeOf = async (marked) => {
+    const acceptance = () => ({ ready: false, items: [{ id: 'a', pass: false }, { id: 'b', pass: false }] });
+    const w = sliceWorld(feature({ acceptance, marked }));
+    w.deps.smallRunsOn = () => true;
+    w.fin = createPrAutoFinisher(w.deps);
+    await w.fin.afterSettled(slice('s2'));
+    assert.equal(w.features.f1.setting.outcome.status, 'held');
+    assert.equal(w.notices.length, 1);
+    return w.notices[0].text;
+  };
+  const tail = 'to be marked (2 left). It opens when the last one is marked, or ship it from the Ship card.';
+  assert.equal(await noticeOf(true), `The feature's pull request waits for every agreed criterion ${tail}`);
+  assert.equal(await noticeOf(false), `The feature's pull request waits for every agreed requirement ${tail}`);
+});

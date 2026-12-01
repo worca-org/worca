@@ -20,6 +20,8 @@ import { requirementsStepStop } from '../../../src/shared/shape/step-stops.mjs';
 import { screenRequirements } from '../../../src/shared/shape/prototype.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
 import { flagOn } from '../flags.mjs';
+import { criteriaOn } from './effort-word.mjs';
+import { criteriaCount, criteriaWords } from '../../../src/shared/shape/stored-words.mjs';
 
 const BLOCKING = new Set(['critical', 'major']);
 const RELEASE = Object.freeze({ key: 'release', label: 'Release' });
@@ -187,18 +189,21 @@ export function renderRequirementsBody(panel, pq, deps) {
   let agreedFold = null;
   let roleFolds = null;                            // small runs: the role folds
   const smallRuns = plan.smallRuns === true;
+  // Slice 12 (H9): a marked ask with the live flag names the Shaper's items criteria.
+  const crit = criteriaOn(doc, smallRuns);
+  const words = criteriaWords(crit);
   if (error) {
     const line = h('div', 'empty-line is-err');
     line.setAttribute('role', 'alert');
-    line.appendChild(h('span', 'el-t', 'Could not load the requirements.'));
+    line.appendChild(h('span', 'el-t', `Could not load the ${words.many}.`));
     if (error.message) line.appendChild(h('span', '', error.message));
     body.appendChild(line);
   } else if (!agreed && !failing) {
     const line = h('div', 'empty-line');
-    line.appendChild(h('span', 'el-t', 'No requirements were written.'));
+    line.appendChild(h('span', 'el-t', `No ${words.many} were written.`));
     body.appendChild(line);
   } else if (smallRuns) {
-    roleFolds = buildRequirementRoleFolds(doc, roleFoldGroups(criteria, plan, decisions, lead), { roleIcons: flagOn('shaperSmallRuns', doc) });
+    roleFolds = buildRequirementRoleFolds(doc, roleFoldGroups(criteria, plan, decisions, lead), { roleIcons: flagOn('shaperSmallRuns', doc), sectionFallback: words.name });
     roleFolds.setPlain(plainLead(lead));
     body.appendChild(roleFolds.el);
   } else {
@@ -224,7 +229,7 @@ export function renderRequirementsBody(panel, pq, deps) {
     body.append(agreedFold.line, agreedFold.rows);
   }
 
-  const typed = plan.revisable ? buildFeedbackRow(doc, { label: 'Changes to the requirements', primary: true, onSend: (text) => {
+  const typed = plan.revisable ? buildFeedbackRow(doc, { label: `Changes to the ${words.many}`, primary: true, onSend: (text) => {
     if (!text) { setErrors([{ path: 'feedback', message: 'Write what should change first' }]); return; }
     send({ decision: 'revise', feedback: text, decisions: picks() });
   } }) : null;
@@ -236,7 +241,7 @@ export function renderRequirementsBody(panel, pq, deps) {
   const failingItems = (criteria && Array.isArray(criteria.items) ? criteria.items : []).filter((i) => !i.pass);
   const noExample = smallRuns && failingItems.length > 0 && failingItems.every((i) => i.code === 'no-example') ? failingItems.length : 0;
   const reason = !agreed && !failing ? `Nothing to agree yet${hint}`
-    : noExample ? `${noExample === 1 ? '1 requirement has' : `${noExample} requirements have`} no example yet${hint}`
+    : noExample ? `${criteriaCount(noExample, crit)} ${noExample === 1 ? 'has' : 'have'} no example yet${hint}`
       : failing ? `${failing} to fix${hint}` : '';
   const primaryChanged = () => panel.dispatchEvent(new doc.defaultView.CustomEvent('step-primary', { bubbles: true }));
   if (described) {
@@ -245,7 +250,7 @@ export function renderRequirementsBody(panel, pq, deps) {
     let row = null;
     const paintRow = () => {
       const desc = describeStop(requirementsStepStop({ agreed, failing, revisable: !!typed, prototypeNext,
-        agreeOff: reason || (waiting ? 'Loading your role…' : ''), waiting }), { plain: deps.plain === true });
+        agreeOff: reason || (waiting ? 'Loading your role…' : ''), waiting }), { plain: deps.plain === true, criteria: crit });
       head.querySelector('.ask-mcard-title').textContent = desc.title;
       const answer = (part) => () => { if (part && part.value === 'approve') send({ decision: 'approve', decisions: picks() }); };
       const next = renderStopActions(doc, desc, { onMain: answer(desc.main), onOther: answer(desc.other) });
@@ -283,7 +288,7 @@ export function renderRequirementsBody(panel, pq, deps) {
     retry.addEventListener('click', (e) => { e.stopPropagation(); send({ decision: 'retry' }); });
     foot.appendChild(retry);
   } else if (!described) {               // described: Agree is a button of the row above
-    agree = btn(`${failing ? '' : 'btn-primary '}plan-approve`, smallRuns ? 'Agree requirements' : 'Agree and plan');
+    agree = btn(`${failing ? '' : 'btn-primary '}plan-approve`, smallRuns ? `Agree ${words.many}` : 'Agree and plan');
     // aria-disabled, not disabled: it stays in the tab order, keeps its words, and setPanelBusy cannot re-enable it
     let waiting = decisions.length > 0;            // the decisions are not on screen yet
     const syncAgree = () => {

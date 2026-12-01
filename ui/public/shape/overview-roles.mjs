@@ -9,6 +9,7 @@ import { CONFIRM_ROLES, perspectiveOfRole } from '../../../src/shared/shape/feat
 import { ROLE_ICONS, NO_ROLE_ICON } from '../chat/role-picker.mjs';
 import { paintStatusDot } from '../status-dot.mjs';
 import { icon } from '../icons.mjs';
+import { criteriaCount } from '../../../src/shared/shape/stored-words.mjs';
 
 /** The badges, in precedence order: a role reads the first that matches. */
 export const ROLE_BADGES = Object.freeze(['your mark', 'asks', 'building', 'done', 'shaping', 'supports']);
@@ -38,9 +39,10 @@ const idsOf = (s) => (s.requirements && Array.isArray(s.requirements.ids) ? s.re
 /**
  * The roles of the Requirements row: the asking role first (a CONFIRM_ROLES key), then the Requirements tab's order,
  * only roles that hold an entry plus the asking role. [] without a small-runs ledger. Pure.
- * @returns {Array<{ key, label, perspective, badge, dot, built, total, name }>}
+ * Slice 12 (H9): `criteria` (live flag AND a marked feature) counts criteria; `count` is the count's tooltip.
+ * @returns {Array<{ key, label, perspective, badge, dot, built, total, name, count }>}
  */
-export function overviewRolesOf(feature, { asking = null } = {}) {
+export function overviewRolesOf(feature, { asking = null, criteria = false } = {}) {
   if (!feature || !feature.ship || !feature.ship.smallRuns) return [];
   const entries = ledgerEntries(feature);
   const slices = slicesOf(feature);
@@ -59,14 +61,15 @@ export function overviewRolesOf(feature, { asking = null } = {}) {
     const done = total > 0 && built === total;
     const badge = mark ? 'your mark' : key === ask ? 'asks' : building ? 'building' : done ? 'done' : !started ? 'shaping' : 'supports';
     const dot = mark || building ? 'peach' : done ? 'green' : 'grey';
+    const count = criteria ? `${built} of ${total} ${total === 1 ? 'criterion' : 'criteria'} built` : `${built} of ${total} requirements built`;
     return { key, label, perspective: key === RELEASE.key ? null : perspectiveOfRole(key), badge, dot, built, total,
-      name: `${label}, ${badge}, ${built} of ${total} requirements built` };
+      name: `${label}, ${badge}, ${count}`, count };
   });
 }
 
 /** D7, D8: the runs that build a role's requirements (their positions, in run order) and each one's row word:
  *  "R-ux-1, R-ux-2 · built" (ids in agreed order), or in plain wording "2 requirements · built". Pure. */
-export function narrowedRunsOf(feature, roleKey, { plain = false } = {}) {
+export function narrowedRunsOf(feature, roleKey, { plain = false, criteria = false } = {}) {
   const positions = [];
   const words = new Map();
   if (!feature || !feature.ship || !feature.ship.smallRuns) return { positions, words };
@@ -76,7 +79,7 @@ export function narrowedRunsOf(feature, roleKey, { plain = false } = {}) {
     const mine = ids.filter((id) => own.has(id));
     if (!mine.length) continue;
     positions.push(s.index);
-    words.set(s.index, `${plain ? plural(mine.length, 'requirement') : mine.join(', ')} · ${runWordOf(s)}`);
+    words.set(s.index, `${plain ? criteriaCount(mine.length, criteria) : mine.join(', ')} · ${runWordOf(s)}`);
   }
   return { positions, words };
 }
@@ -138,7 +141,7 @@ export function renderOverviewRoles(doc, roles) {
     paintStatusDot(dot, { dot: r.dot, state: r.badge });
     b.append(dot, icon(doc, ROLE_ICONS[r.perspective] || NO_ROLE_ICON, 14), span('ov-role-name', r.label), span('badge', r.badge),
       span('ov-role-count', `${r.built} of ${r.total}`));
-    b.lastChild.title = `${r.built} of ${r.total} requirements built`;   // slice 10 (D14): a cut count keeps its tooltip
+    b.lastChild.title = r.count || `${r.built} of ${r.total} requirements built`;   // slice 10 (D14): a cut count keeps its tooltip
     host.append(b);
   }
   return host;

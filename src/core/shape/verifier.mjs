@@ -242,7 +242,7 @@ function gapGoal(g, text) {
     + `\`\`\`text\n${fenceSafe(`${g.id}: ${oneLineText(text)}`)}\n${fenceSafe(`What is missing: ${oneLineText(g.why)}`)}\n\`\`\``;
 }
 
-const notFinished = () => Object.assign(new Error('a requirement can only change here while the run that owns it is finished'),
+const notFinished = (criteria = false) => Object.assign(new Error(`a ${criteria ? 'criterion' : 'requirement'} can only change here while the run that owns it is finished`),
   { code: 'CHANGE_NOT_FINISHED', status: 409 });
 
 /**
@@ -313,7 +313,7 @@ export function recordVerifyResult(featureId, round, { result, headSha = null, d
         const slices0 = f0.outline.slices || [];
         const { plan, after } = planRequirementChange(featureView(f0.id)?.slices || [], changes,
           { source: { kind: 'verify', round }, at: iso(now), by, firstIndex: slices0.length + 1 + fixes.length });
-        if (plan.restart.length || after.live.length || after.paused.length || plan.entries.some((e) => e.case !== 'finished')) throw notFinished();
+        if (plan.restart.length || after.live.length || after.paused.length || plan.entries.some((e) => e.case !== 'finished')) throw notFinished(!!smallRunsOfFeature(f0.id) && shaperSmallRunsOn());
         // D8: every run this answer adds builds on the last run before them, so each starts with all the work so far.
         const dependsOn = slices0.length ? [slices0.at(-1).id] : [];
         const appendFor = [...fixes, ...plan.appendFor].map((a) => ({ ...a, dependsOn }));

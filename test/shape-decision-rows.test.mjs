@@ -524,3 +524,36 @@ test('H7: a marked feature view without history, as the server sends it with the
   assert.deepEqual(allOf(m).map((l) => l.key), ['care']);
   assert.doesNotMatch(JSON.stringify(m), /Verifier|criteri/);
 });
+
+// ── Slice 12 (H9, Step 4): decisionTabModel takes { criteria } and words the agreed row and the stop rows with it ────
+test('H9: with criteria the agreed row reads "The criteria were agreed", for the old and the new approval line; without it today\'s', async () => {
+  const history = [
+    rec('old-words', 'requirements', 'Requirements approval **approve** by ann.', { facts: { decision: 'approve' } }),
+    rec('new-words', 'requirements', 'Story criteria approval **approve** by ann.', { facts: { decision: 'approve' }, at: T('10:05') }),
+  ];
+  const on = await model(view({ history }), ctx({ criteria: true }));
+  assert.deepEqual(['old-words', 'new-words'].map((k) => lineOf(on, k).text), ['The criteria were agreed', 'The criteria were agreed']);
+  for (const c of [ctx(), ctx({ criteria: false })]) {
+    const off = await model(view({ history }), c);
+    assert.deepEqual(['old-words', 'new-words'].map((k) => lineOf(off, k).text), ['The requirements were agreed', 'The requirements were agreed']);
+  }
+});
+
+test('H9: with criteria a stop answer with no stored text, or with several ids, reads criterion / criteria; a stored text is drawn unchanged', async () => {
+  const history = [
+    old('o-keep', 'Run 3: keep · decided by you', { run: 3 }),
+    old('o-change', 'Run 3: change · decided by you', { run: 3 }),
+    rec('no-ids', 'stop', 'Run 3: keep · decided by you', { run: 3, facts: { option: 'keep', short: 'keep', ask: 'concern', plan: 'approve', reason: 'requirement' } }),
+    KEEP('two', {}, { ids: ['R-ux-4', 'R-ux-5'], text: undefined }),
+    rec('two-changed', 'stop', 'Run 3: change · decided by you', { run: 3, facts: { option: 'change', short: 'change', ask: 'concern',
+      reason: 'requirement', ids: ['R-ux-4', 'R-ux-5'] } }),
+    KEEP('text'),
+  ];
+  const keys = ['o-keep', 'o-change', 'no-ids', 'two', 'two-changed', 'text'];
+  const on = await model(view({ history }), ctx({ criteria: true }));
+  assert.deepEqual(keys.map((k) => lineOf(on, k).text), ['Kept a criterion as agreed', 'Changed a criterion', 'Kept a criterion as agreed',
+    'Kept 2 criteria as agreed', 'Changed 2 criteria', 'Kept the 30-second timeout · R-ux-4']);
+  const off = await model(view({ history }), ctx());
+  assert.deepEqual(keys.map((k) => lineOf(off, k).text), ['Kept a requirement as agreed', 'Changed a requirement', 'Kept a requirement as agreed',
+    'Kept 2 requirements as agreed', 'Changed 2 requirements', 'Kept the 30-second timeout · R-ux-4']);
+});

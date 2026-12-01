@@ -14,7 +14,7 @@ import { segmented } from '../ask/widgets-input.mjs';
 import { buildFacts, factRow, setFactText, syncFacts } from '../run-page-head.mjs';
 import { fold, buildCheckFold } from './check-row.mjs';
 import { splitIntentLead } from '../chat/intent.mjs';
-import { stepHead, stepSender, errLine, ownButton } from './step-card.mjs';
+import { stepHead, stepSender, errLine, ownButton, smallRunsAsk } from './step-card.mjs';
 import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
 import { careStepStop, START_FIXED } from '../../../src/shared/shape/step-stops.mjs';
 import { careNotReady, careStory, STORY_NOT_READY } from '../../../src/shared/shape/story.mjs';
@@ -25,7 +25,8 @@ import { NARROW_CARD_MAX, watchCardWidth } from './card-width.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
 import { careRunCount } from '../../../src/shared/shape/slices.mjs';
 import { stripPickCount } from '../../../src/shared/shape/stored-words.mjs';
-import { careWord, effortOn } from './effort-word.mjs';
+import { careWord, effortOn, criteriaOn } from './effort-word.mjs';
+import { criteriaWords } from '../../../src/shared/shape/stored-words.mjs';
 import { effortLineModel, renderEffortPicker, usd } from './effort-line.mjs';
 import { CARE_LABELS, CARE_POSITIONS, CARE_TABLE, careCell, careGivesUp, careGivesUpSentence } from '../../../src/shared/shape/feature-record.mjs';
 
@@ -179,7 +180,7 @@ function roleFactsCard(doc, card, h, fetchFn, { el, offered, supporters, sentRol
     roleValue.textContent = leadLabel(sent);
     roleValue.title = 'Sent with your message';
   } else {
-    leadBtn = picker('shape-lead', 'pick a role', 'The role that leads the requirements');
+    leadBtn = picker('shape-lead', 'pick a role', `The role that leads the ${criteriaWords(true).lower}`);
     leadBtn.addEventListener('click', () => toggleMenu({ doc, anchor: leadBtn, label: 'Your role', items: answererLeadKeys({ smallRuns: true }).map((k) => ({
       label: leadLabel(k), checked: k === shown(), ...(k === saved ? { hint: 'you, last time' } : {}),
       onSelect: () => { picked = k; paint(); emit(); },
@@ -269,6 +270,7 @@ const CARE_ROWS = [['size', 'Size'], ['care', 'Care'], ['does', 'Does'], ['estim
 const EFFORT_ROWS = [['care', 'Care'], ['gives', 'Gives up'], ['models', 'Models']];
 const EFFORT_FOLD_ROWS = [['does', 'Does'], ['estimate', 'Estimate'], ['history', 'History']];
 const CARE_EVERY = 'In every position: every requirement is owned by one run or confirmed by a person; no agent approves its own work.';
+const CARE_EVERY_CRITERIA = 'In every position: every criterion is owned by one run or confirmed by a person; no agent approves its own work.';
 const NOT_ENOUGH = 'not enough history yet';
 const capOf = (doc, text) => { const c = doc.createElement('div'); c.className = 'cap'; c.textContent = text; return c; };
 const lineOf = (doc, text) => { const d = doc.createElement('div'); d.textContent = text; return d; };
@@ -297,7 +299,9 @@ export function renderCareStart(doc, pq, deps = {}) {
   const el = doc.createElement('div');
   el.className = 'care-start';
   // Slice 9 (D7): a marked run with the flag on (`describe`) words its head and foot from the shared description.
-  const desc = deps.describe === true ? describeStop(careStepStop(pq), { plain: deps.plain === true }) : null;
+  // Slice 12 (D2): the live flag AND the ask's marker (a Start ask is a marked run's).
+  const criteria = criteriaOn(doc, smallRunsAsk(pq));
+  const desc = deps.describe === true ? describeStop(careStepStop(pq), { plain: deps.plain === true, criteria }) : null;
   // shaperSmallRuns: the story Refiner filled in, under the head (story-fold.mjs). An edit repaints the step, so the
   // person's pick and the Estimate fold's state come from the Story's view state (story-edit.mjs).
   const story = flagOn('shaperSmallRuns', doc) ? careStory(pq) : null;
@@ -320,7 +324,7 @@ export function renderCareStart(doc, pq, deps = {}) {
     el.appendChild(why);
   }
   const whyText = () => (story && start.sizing === true ? SIZING_AGAIN
-    : startWhySentence({ size: start.size, requirements: facts.requirements, position: sel }));
+    : startWhySentence({ size: start.size, requirements: facts.requirements, position: sel, criteria }));
   const storyFold = story ? renderStoryFold(doc, story, { edit: { pipelineId, seen: pq.version } }) : null;
   // The Story not ready line is a polite live region too: it is connected empty and written only once the card is on
   // the page (a task after render, a later check while the host has not connected it yet, or a repaint), so it is
@@ -422,8 +426,8 @@ export function renderCareStart(doc, pq, deps = {}) {
     if (view.estimateOpen === true) { region.hidden = false; foldBtn.setAttribute('aria-expanded', 'true'); }
     foldBtn.addEventListener('click', () => { view.estimateOpen = !region.hidden; });
   }
-  const tableKv = buildFacts(doc, CARE_TABLE.map((r) => [r.key, r.label]));
-  region.append(...(foldKv ? [foldKv] : []), tableKv, capOf(doc, CARE_EVERY));
+  const tableKv = buildFacts(doc, CARE_TABLE.map((r) => [r.key, criteria && r.key === 'requirements' ? criteriaWords(true).name : r.label]));
+  region.append(...(foldKv ? [foldKv] : []), tableKv, capOf(doc, criteria ? CARE_EVERY_CRITERIA : CARE_EVERY));
 
   // Gives up: one sentence with "Recorded as your choice" on the same line, then every differing row in a fold,
   // closed by default (owner direction d9a830854). Built once, so the fold stays as the person left it.
@@ -456,7 +460,7 @@ export function renderCareStart(doc, pq, deps = {}) {
     }
     // The Effort line with no pick (D10): nothing to give up against, so no Gives up row.
     const against = picker ? worcaPick : pick;
-    const gives = careGivesUp(sel, against, names);
+    const gives = careGivesUp(sel, against, names, { criteria });
     if (gives.length) { givesText.textContent = careGivesUpSentence(sel, against) || gives[0]; givesFold.update(gives); }
     value('gives').replaceChildren(...(gives.length ? [givesBlock] : []));
     if (pickBtn) { if (gives.length) delete pickBtn.dataset.preset; else if (sel === pick) pickBtn.dataset.preset = '1'; }
@@ -471,7 +475,7 @@ export function renderCareStart(doc, pq, deps = {}) {
     if (missing && !missingLive && el.isConnected) { missingLive = true; missing.textContent = STORY_NOT_READY; }
     if (tip) tip.textContent = lineModel().tooltip;
     foldText.textContent = smallRuns ? `Estimate and what ${CARE_LABELS[sel]} does` : `What ${CARE_LABELS[sel]} does`;
-    for (const r of CARE_TABLE) setFactText(tableKv, r.key, careCell(r.key, sel, names));
+    for (const r of CARE_TABLE) setFactText(tableKv, r.key, careCell(r.key, sel, names, { criteria }));
     syncFacts(tableKv);
   }
   paint();

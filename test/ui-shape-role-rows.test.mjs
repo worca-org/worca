@@ -370,3 +370,15 @@ test('s13 CSS: the new rules use tokens only: no colour literal, no motion', () 
   assert.doesNotMatch(all, NO_COLOUR, 'no raw colour');
   assert.doesNotMatch(all, MOTION, 'still');
 });
+
+// Slice 12 (H): the role folds' finding section fallback is an option; marked callers pass "Story criteria".
+test('slice 12 (H): buildRequirementRoleFolds names a finding with no section by sectionFallback; the default stays "Requirements"', async () => {
+  const { buildRequirementRoleFolds } = await import('../ui/public/shape/role-rows.mjs');
+  const finding = { id: 'security-3-1', severity: 'major', title: 'Secrets', fix: 'Mask the token', status: 'open' };
+  const sectionOf = (f, opts) => buildRequirementRoleFolds(doc, [roleGroup({ state: 'open', findings: [f] })], opts)
+    .folds[0].rows.querySelector('.plan-finding-section').textContent;
+  assert.equal(sectionOf(finding, { sectionFallback: 'Story criteria' }), 'Story criteria');
+  assert.equal(sectionOf(finding), 'Requirements', 'default');
+  assert.equal(sectionOf(finding, { roleIcons: true }), 'Requirements', 'another option keeps the default');
+  assert.equal(sectionOf({ ...finding, section: 'R-sec-1' }, { sectionFallback: 'Story criteria' }), 'R-sec-1', 'a finding\'s own section wins');
+});

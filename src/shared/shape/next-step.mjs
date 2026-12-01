@@ -89,7 +89,7 @@ const CLOSED = {
 const CLOSED_OTHER = { word: 'Closed', detail: 'The rest is closed', state: 'stopped' };
 
 /** The reader's words of one pick: the state word, the "Your turn" title, the head's detail and its one main. */
-export function describeNextStep(pick, { plain = false } = {}) {
+export function describeNextStep(pick, { plain = false, criteria = false } = {}) {
   const kind = pick?.kind || 'working';
   const key = pick?.key ?? null;
   if (kind === 'paused') return { kind, key, ...EMPTY, word: 'Paused' };
@@ -98,7 +98,7 @@ export function describeNextStep(pick, { plain = false } = {}) {
   if (kind !== 'stop' && kind !== 'ship') return { kind, key, ...EMPTY };
   const runMatch = /^run-(\d+)$/.exec(String(key));
   const run = runMatch ? Number(runMatch[1]) : null;
-  const d = describeStop(pick.stop, { plain: plain === true, runTitle: pick.runTitle || '', check: pick.check ?? null });
+  const d = describeStop(pick.stop, { plain: plain === true, runTitle: pick.runTitle || '', check: pick.check ?? null, criteria: criteria === true });
   let title; let main = null; let offReason = null; let word = 'Needs you';
   if (!d) {
     const who = plain === true ? (String(pick.runTitle || '').trim() || 'this run') : run !== null ? `run ${run}` : 'Worca';
@@ -120,7 +120,7 @@ export function describeNextStep(pick, { plain = false } = {}) {
 }
 
 /** The feature's one next step in both wordings; the client picks one by the lead's wording. */
-export function nextStepOf(parts, { questionOf } = {}) {
+export function nextStepOf(parts, { questionOf, criteria = false } = {}) {
   const pick = pickNextStop(parts, { questionOf });
-  return { kind: pick.kind, key: pick.key, technical: describeNextStep(pick, { plain: false }), plain: describeNextStep(pick, { plain: true }) };
+  return { kind: pick.kind, key: pick.key, technical: describeNextStep(pick, { plain: false, criteria }), plain: describeNextStep(pick, { plain: true, criteria }) };
 }

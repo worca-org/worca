@@ -400,8 +400,9 @@ test('R-ux-2 example: at Simple a flag-started run shows an Agents tab with role
   const lists = p.sec().querySelectorAll('.run-agents');
   assert.equal(lists.length, 1, 'one list of role rows');
   assert.ok(p.shown(lists[0]), 'the role rows show at Simple');
-  // Today's rows: same words, and a done row's stored detail (the /slice answer's) in place of "done".
-  const expected = runAgentRows(snapOf(p.base), WORKING).map((r) => [r.name, agentDetail(r, sliceAnswer().stored) || r.word]);
+  // Today's rows: same words (a flag-started run names its coverage role "Story criteria", slice 12), and a done row's
+  // stored detail (the /slice answer's) in place of "done".
+  const expected = runAgentRows(snapOf(p.base), { ...WORKING, criteria: true }).map((r) => [r.name, agentDetail(r, sliceAnswer().stored) || r.word]);
   assert.ok(expected.length >= 4, 'the fixture has role rows');
   assert.deepEqual([...lists[0].querySelectorAll('.plan-check-row')]
     .map((r) => [r.querySelector('.plan-check-label').textContent, r.querySelector('.plan-check-detail').textContent]), expected);
@@ -604,5 +605,19 @@ test('a level change while the Agents tab is open keeps the tab; only "Sub-agent
       assert.equal(p.shown(p.sec().querySelector(sel)), false, `${level}: ${sel} is not shown`);
     }
     assert.equal(p.shown(p.tab().querySelector('.rd-tab-badge')), false, `${level}: the count`);
+  }
+});
+
+test('s12 runAgentRows {criteria}: the coverage reviewer reads "Code review · Story criteria"; keys, words, marks and default unchanged', () => {
+  for (const at of ['n_impl', 'n_review']) {
+    const snap = liveAt(at, careRunPlan('lean', { runRoles: ['product', 'security'] }));
+    const on = runAgentRows(snap, { criteria: true });
+    const off = runAgentRows(snap);
+    assert.deepEqual(on.map((r) => r.name), ['Planner', 'Plan review · Product', 'Plan review · Security', 'Tests · the Implementer', 'Implementer',
+      'Code review · Correctness', 'Code review · Security', 'Code review · Project fit', 'Code review · Story criteria'], at);
+    assert.equal(on.at(-1).key, 'code-review-requirements', 'the key stays');
+    assert.deepEqual(on.map(({ name, ...r }) => r), off.map(({ name, ...r }) => r), `${at}: only the name changes`);
+    assert.equal(off.at(-1).name, 'Code review · Requirements');
+    assert.equal(runAgentRows(snap, { criteria: false }).at(-1).name, 'Code review · Requirements');
   }
 });

@@ -1640,7 +1640,7 @@ export class GraphOrchestrator extends RunHarness {
     if (this._stopAnswer?.id === q.id) return Promise.resolve(gateAnswer(this._stopAnswer.payload)?.decision ?? null);
     this._stopAnswer = null;
     const stop = gateStop({ run: this._stopRun(), issues: q.issues, roleReviews: currentPass(this.state.roleReviews, { node: q.nodeId }),
-      fixCycles: q.deliveryNo, nodeId: q.nodeId });
+      fixCycles: q.deliveryNo, nodeId: q.nodeId, criteria: this._recordMarked() && shaperSmallRunsOn() });
     if (!stop) {
       this._stopSettled.add(q.id);
       const line = settledLine('gate', (q.issues || []).length);
@@ -1719,7 +1719,7 @@ export class GraphOrchestrator extends RunHarness {
       if (result.gaps.length) decision = { decision: 'answer', answers: [] };
     } else {
       const id = `verify-${v.round}-${ctx.executionId}`;
-      const full = verifyStop({ gaps: open, round: v.round, fixCycles: v.fixCycles, texts: v.texts });
+      const full = verifyStop({ gaps: open, round: v.round, fixCycles: v.fixCycles, texts: v.texts, criteria: this._recordMarked() && shaperSmallRunsOn() });
       const fullChecked = (raw) => { const r = verifyGateAnswer(full, raw); return r.ok ? r.answer : null; };
       // A replay after a pause passes the full stop's validator, keeping who answered each gap: a stash from before the
       // gate (another / continue) is asked again.
@@ -1751,7 +1751,7 @@ export class GraphOrchestrator extends RunHarness {
         const held = open.filter((g) => !awayIds.has(g.id));
         if (!held.length) decision = mergeGapDecision(open, away, []);
         else {
-          const stop = verifyStop({ gaps: held, round: v.round, fixCycles: v.fixCycles, texts: v.texts, decided: away });
+          const stop = verifyStop({ gaps: held, round: v.round, fixCycles: v.fixCycles, texts: v.texts, decided: away, criteria: this._recordMarked() && shaperSmallRunsOn() });
           const checked = (raw) => { const r = verifyGateAnswer(stop, raw); return r.ok ? r.answer : null; };
           const payload = await this._enqueueAsk(() => this._ask({ id, kind: 'gate', nodeId: ctx.nodeId, executionId: ctx.executionId,
             issues: [], stop, validate: checked }));
@@ -1760,7 +1760,7 @@ export class GraphOrchestrator extends RunHarness {
           if (mine) {
             decision = mergeGapDecision(open, away, mine.answers);
             this._stopAnswer = { id, payload: decision };
-            if (this.pipeline) await appendAudit(this.pipeline.dir, `Verifier: ${gapAnswerSummary(mine.answers)} · decided by you`, { actor: this.answeredBy(id),
+            if (this.pipeline) await appendAudit(this.pipeline.dir, `Verifier: ${gapAnswerSummary(mine.answers, { criteria: this._recordMarked() && shaperSmallRunsOn() })} · decided by you`, { actor: this.answeredBy(id),
               meta: this._logMeta({ kind: 'decision', source: 'verifier', actor: this.answeredBy(id), qid: id, facts: { round: v.round } }) }).catch(() => {});
           }
         }
@@ -1805,7 +1805,7 @@ export class GraphOrchestrator extends RunHarness {
     const conflicts = currentPass(this.state.roleReviews)?.rounds.at(-1)?.conflicts || [];
     // Shaper requirements s3 (D4): findings naming an agreed requirement ride this ask as one concern, never a loop.
     // Derived from the saved role reviews, so a resume re-raises the same concern.
-    const concern = this._changeFrom(requirementConcernOf(currentPass(this.state.roleReviews)?.rounds));
+    const concern = this._changeFrom(requirementConcernOf(currentPass(this.state.roleReviews)?.rounds, { criteria: this._recordMarked() && shaperSmallRunsOn() }));
     const asked = (async () => {
       check = await this._planCheck(q.plan?.file);
       const coverage = spec?.coverage ? await this._planCoverage(q, spec.coverage) : null;
@@ -1818,7 +1818,7 @@ export class GraphOrchestrator extends RunHarness {
       if (sl && (sl.index > 1 || skipsPlanAfterSplit({ smallRuns: this._shapeRec?.smallRuns === true, slice: sl,
         outlineDecided: this.state.shaping?.outline?.decided }))) {
         // Small runs C3 (D5): a marked run stops only for a requirement or a failing check; chat notes alone are settled.
-        stop = this._smallRunsMarked ? planStop({ run: this._stopRun(), check, concern, outlineChange, node: q.nodeId }) : null;
+        stop = this._smallRunsMarked ? planStop({ run: this._stopRun(), check, concern, outlineChange, node: q.nodeId, criteria: this._recordMarked() && shaperSmallRunsOn() }) : null;
         if (this._smallRunsMarked && !stop) {
           await appendAudit(this.pipeline.dir, 'Plan approval **approve** (the plan passed its checks).',
             { meta: this._logMeta({ kind: 'decision', source: 'plan', by: 'worca', facts: { decision: 'approve' } }) }).catch(() => {});
@@ -1836,7 +1836,7 @@ export class GraphOrchestrator extends RunHarness {
         }
         const why = outlineChange ? 'the planner says this slice cannot be built as outlined'
           : notes.length ? 'the chat added notes to this run'
-          : concern ? 'a reviewer raised a requirement concern' : 'the shape check did not pass';
+          : concern ? (this._recordMarked() && shaperSmallRunsOn() ? 'a reviewer raised a concern about a criterion' : 'a reviewer raised a requirement concern') : 'the shape check did not pass';
         await appendAudit(this.pipeline.dir, `Plan approval held: ${why}.`).catch(() => {});
       }
       const perspectives = this._shapePerspectives();
@@ -1881,7 +1881,7 @@ export class GraphOrchestrator extends RunHarness {
         if (payload?.decision === 'approve' && this._shapeRec) this._shapeRec.shapeScore = shapeScoreOf(check);
         if (payload?.decision === 'approve') await this._recordConflictPicks(q, conflicts, payload.conflicts);
         if (payload?.decision === 'approve' && concern) {
-          await appendAudit(this.pipeline.dir, `Requirement concern overridden: ${concern.requirements.join(', ')} kept as agreed.`).catch(() => {});
+          await appendAudit(this.pipeline.dir, `${this._recordMarked() && shaperSmallRunsOn() ? 'Concern about a criterion' : 'Requirement concern'} overridden: ${concern.requirements.join(', ')} kept as agreed.`).catch(() => {});
         }
         return payload;                              // { decision:'approve' } | { decision:'withdrawn' }
       },
@@ -2049,7 +2049,7 @@ export class GraphOrchestrator extends RunHarness {
           return ask(attempt + 1, { message: 'Could not save your picks. Nothing changed.' });
         }
         if (stale) {
-          await appendAudit(this.pipeline.dir, `Approval ${id}: the requirements changed during the hold and their check fails; asking again.`).catch(() => {});
+          await appendAudit(this.pipeline.dir, `Approval ${id}: the ${this._recordMarked() && shaperSmallRunsOn() ? 'criteria' : 'requirements'} changed during the hold and their check fails; asking again.`).catch(() => {});
           return ask(attempt + 1);
         }
         if (decisions.length) {
@@ -2133,7 +2133,7 @@ export class GraphOrchestrator extends RunHarness {
     // Each effect first checks for a pause or a stop, so a paused or stopped run never drives the step on.
     const live = (fn) => async (...a) => { this._protoCheck(); return fn(...a); };
     return runPrototypeStep({
-      rec, position: rec.care?.position, agreed, designOn: flagEnabled('design') === true, registry: !!registryOf(deps),
+      rec, position: rec.care?.position, agreed, designOn: flagEnabled('design') === true, registry: !!registryOf(deps), criteria: this._recordMarked() && shaperSmallRunsOn(),
       ask: (moment, view) => this._prototypeAsk(q, moment, view),
       build: live(async ({ keep }) => {
         // The design is saved (keep) before the round starts, so a replayed Build never makes a second one.
@@ -2685,7 +2685,7 @@ export class GraphOrchestrator extends RunHarness {
     const marked = this._smallRunsMarked && !this.auto;
     const prefix = `plan-concern-${ctx.nodeId}-`;
     const decidedBefore = Object.entries(this._planConcernSeen).some(([k, v]) => k !== id && k.startsWith(prefix) && v === 'decided');
-    const stop = marked ? concernStop({ run: this._stopRun(), concern, nodeId: ctx.nodeId, decidedBefore }) : null;
+    const stop = marked ? concernStop({ run: this._stopRun(), concern, nodeId: ctx.nodeId, decidedBefore, criteria: this._recordMarked() && shaperSmallRunsOn() }) : null;
     let payload;
     if (this.auto) {
       payload = { decision: 'approve' };
@@ -4391,7 +4391,7 @@ export class GraphOrchestrator extends RunHarness {
     if (this.resolved?.wires) this.resolved.wires[wire.id] = { maxCycles: plan.rounds };
     if (wire.maxCycles === plan.rounds) return;
     wire.maxCycles = plan.rounds;
-    if (this.pipeline) await appendAudit(this.pipeline.dir, `${careLabel(shaperSmallRunsOn())} ${CARE_LABELS[this._shapeRec.care.position]}: requirements reviewed in at most ${plan.rounds} round${plan.rounds === 1 ? '' : 's'}.`).catch(() => {});
+    if (this.pipeline) await appendAudit(this.pipeline.dir, `${careLabel(shaperSmallRunsOn())} ${CARE_LABELS[this._shapeRec.care.position]}: ${this._recordMarked() && shaperSmallRunsOn() ? 'criteria' : 'requirements'} reviewed in at most ${plan.rounds} round${plan.rounds === 1 ? '' : 's'}.`).catch(() => {});
     await this._persist();
   }
 
@@ -5010,7 +5010,7 @@ export class GraphOrchestrator extends RunHarness {
       : this.runShape?.size;
     const start = await careStartAsk({
       prompt: this.pipeline?.promptText, size, projectDir: this.projectDir, engine: this.claude.engine || 'claude',
-      fillNotes, effort: shaperSmallRunsOn(), deps: { warn: (m) => this._log('orchestrator', 'warn', m) },
+      fillNotes, effort: shaperSmallRunsOn(), criteria: this._recordMarked() && shaperSmallRunsOn(), deps: { warn: (m) => this._log('orchestrator', 'warn', m) },
     });
     const validate = careAnswerValidator(start, { effort: shaperSmallRunsOn(), sizedAt: () => this._careSizedAt ?? null, storyAt: () => this._careStoryAt ?? null });
     this._careStartAsk = start;   // a story edit re-emits care-1 from this start with the new story

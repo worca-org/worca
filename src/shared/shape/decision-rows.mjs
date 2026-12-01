@@ -45,7 +45,7 @@ export const DECISION_WORDS = Object.freeze({
   clarify: (e) => { const k = Number(e.facts?.answers) || 0; return !k ? 'No question was answered' : k === 1 ? '1 question was answered' : `${k} questions were answered`; },
   outline: (e, c) => (e.decision === 'flat' ? 'The work is planned as one run'
     : `The work is split into ${plural(c.runs, 'run')}${e.kept > 0 ? `; ${plural(e.kept, 'objection')} kept` : ''}`),
-  requirements: () => 'The requirements were agreed',
+  requirements: (e, c) => (c.criteria ? 'The criteria were agreed' : 'The requirements were agreed'),
   attached: () => 'The attached requirements were agreed',
   plan: (e) => (e.rounds > 0 ? `The plan was approved after ${plural(e.rounds, 'round')} of changes` : 'The plan was approved without changes'),
   concern: (e) => (e.decision === 'revise' || e.decision === 'accepted' ? "The Implementer's concern was accepted; the plan goes back to the Planner"
@@ -54,8 +54,9 @@ export const DECISION_WORDS = Object.freeze({
   gate: (e) => (e.decision === 'another' ? 'Another review cycle was started' : 'The review was accepted as it is'),
   settled: (e) => ({ gate: "The review's last minor issues were accepted", notes: 'Your chat notes went to the Planner with the plan',
     concern: "The Implementer's concern went back to the Planner" })[e.facts?.settled] || "The review's last minor issues were accepted",
-  stop: (e, c) => (e.old ? (Object.hasOwn(GENERIC_STOP_WORDS, e.short) ? GENERIC_STOP_WORDS[e.short] : GENERIC_STOP_WORDS.answered)
-    : stopAnswerSentence(e.facts, { plain: c.plain })),
+  stop: (e, c) => (e.old ? (c.criteria && (e.short === 'keep' || e.short === 'change') ? stopAnswerSentence({ short: e.short }, { criteria: true })
+    : Object.hasOwn(GENERIC_STOP_WORDS, e.short) ? GENERIC_STOP_WORDS[e.short] : GENERIC_STOP_WORDS.answered)
+    : stopAnswerSentence(e.facts, { plain: c.plain, criteria: c.criteria })),
   verifier: (e, c) => {
     const round = Number.isInteger(e.facts?.round) ? e.facts.round : null;
     if (typeof e.facts?.gap === 'string') {
@@ -134,10 +135,10 @@ const stableByTime = (lines) => {
  * @param {{plain?: boolean, runTitleOf?: (n:number)=>string, runHref?: (n:number)=>string|null, timeOf?: (at:string)=>string,
  *   waiting?: {stops?: Array<{key:string, failed?:boolean}>, question?: 'verifier'|'replan'|null, ship?: boolean}}} ctx
  */
-export function decisionTabModel(f, { plain = false, runTitleOf = () => '', runHref = () => null, timeOf = () => '', waiting = {} } = {}) {
+export function decisionTabModel(f, { plain = false, criteria = false, runTitleOf = () => '', runHref = () => null, timeOf = () => '', waiting = {} } = {}) {
   const sr = f?.ship?.smallRuns;
   if (!sr || typeof sr !== 'object') return null;
-  const c = { plain: plain === true, runs: Array.isArray(f.slices) ? f.slices.length : 0 };
+  const c = { plain: plain === true, criteria: criteria === true, runs: Array.isArray(f.slices) ? f.slices.length : 0 };
   const words = (s) => {
     if (!c.plain) return s;
     const t = stripRequirementIds(s);

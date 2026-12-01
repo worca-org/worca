@@ -9,3 +9,6 @@ export const effortOn = (doc) => !!(doc || globalThis.document) && flagOn('shape
 
 /** "Effort" or "Care", for a label. */
 export const careWord = (doc) => careLabel(effortOn(doc));
+
+/** Slice 12 (D2): are the story-criteria words on? The live flag AND a marked feature (`marked === true`), never the flag alone. */
+export const criteriaOn = (doc, marked) => marked === true && effortOn(doc);

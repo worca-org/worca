@@ -2111,3 +2111,49 @@ test('R-arch-9: outside the feature layout the page draws no cause', () => {
   paintGroupPage(off, causeView({ requirements: false }), s6Deps());
   assert.equal(off.querySelectorAll('.run-member-cause').length, 0);
 });
+
+// ── Slice 12 (H1, H2, D2, D4): a marked feature with the flag on names its tab "Story criteria"; its id stays `requirements` ──
+/** Runs `fn(doc)` on a fresh page whose <html> carries `flags`; that page is the global document too, so a reader with
+ *  no document reads the same flags. */
+function onCriteriaPage(flags, fn) {
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  const doc = trackDom(new JSDOM(`<!doctype html><html data-flags="${flags}"><body></body></html>`)).window.document;
+  globalThis.document = doc;
+  try { return fn(doc); } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+}
+const criteriaTabOf = (root) => root.querySelector('.gpage-tabs .rd-tab[data-tab="requirements"]');
+const CRITERIA_DEPS = { ...NOOP, mountRequirements: () => null };
+const criteriaView = (requirements, tab = 'requirements') => ({ row: row(), project: 'p', tab, overview: true, logs: true, requirements });
+
+test('H2: flag on and marked, the tab reads "Story criteria" (id, panel and host unchanged); unmarked has no such tab; flag off reads "Requirements"', () => {
+  onCriteriaPage('shaperSmallRuns', (doc) => {
+    const root = buildGroupPage(doc);
+    doc.body.append(root);
+    paintGroupPage(root, criteriaView(true), CRITERIA_DEPS);
+    const tab = criteriaTabOf(root);
+    assert.ok(tab, 'the tab is drawn');
+    assert.equal(tab.textContent, 'Story criteria');
+    assert.equal(tab.getAttribute('aria-selected'), 'true');
+    assert.ok(root.querySelector('.gpage-panel[data-tab="requirements"] > .gpage-requirements'), 'the panel keeps its id and host');
+    assert.deepEqual([...root.querySelectorAll('.gpage-tabs .rd-tab')].filter((t) => !t.hidden).map((t) => t.textContent),
+      ['Overview', 'Story criteria', 'Decisions', 'Cost', 'Log']);
+    assert.doesNotMatch(root.querySelector('.gpage-tabs').textContent, /requirement|criterions/i);
+    paintGroupPage(root, criteriaView(true), CRITERIA_DEPS);
+    assert.equal(root.querySelectorAll('.gpage-tabs .rd-tab[data-tab="requirements"]').length, 1, 'a repaint keeps one tab');
+    assert.equal(criteriaTabOf(root).textContent, 'Story criteria');
+  });
+  onCriteriaPage('shaperSmallRuns', (doc) => {
+    const root = buildGroupPage(doc);
+    doc.body.append(root);
+    paintGroupPage(root, criteriaView(false, 'runs'), CRITERIA_DEPS);
+    assert.equal(criteriaTabOf(root), null, 'an unmarked feature with the flag on: no such tab');
+    assert.deepEqual([...root.querySelectorAll('.gpage-tabs .rd-tab')].map((t) => t.textContent), GROUP_TABS.map(([, l]) => l));
+  });
+  onCriteriaPage('', (doc) => {
+    const root = buildGroupPage(doc);
+    doc.body.append(root);
+    paintGroupPage(root, criteriaView(true), CRITERIA_DEPS);
+    assert.equal(criteriaTabOf(root).textContent, 'Requirements', 'the gate is the live flag AND the marker');
+  });
+});

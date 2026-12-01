@@ -326,7 +326,7 @@ test('a refused change leaves the feature, tickets and slices byte-identical', (
   const before = snapshot(w.f.id);
   const cases = [
     ['FEATURE_NOT_FOUND', 404, () => w.reqChanges.apply('feat_000000000000', [ch(2)], { kind: 'chat', by: 'ann' })],
-    ['UNKNOWN_REQUIREMENT', 422, () => w.chat([ch(9)]), 'R-po-9 is not an agreed requirement of Reset emails'],
+    ['UNKNOWN_REQUIREMENT', 422, () => w.chat([ch(9)]), 'R-po-9 is not an agreed criterion of Reset emails'],
     ['INVALID_TEXT', 422, () => w.chat([ch(2, { to: '  ' })])],
     ['INVALID_TEXT', 422, () => w.chat([ch(2, { to: 'x'.repeat(301) })])],
     ['INVALID_ID', 422, () => w.chat([ch(2, { id: 'R-2' })])],

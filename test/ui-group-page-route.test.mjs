@@ -475,7 +475,7 @@ test('D3: a marked feature with the flag on shows Overview, Requirements, Decisi
   ctx.go('feature/feat_1/requirements');
   await ctx.settle(10);
   const gp = pageOf(ctx).querySelector('.gpage');
-  assert.deepEqual([...gp.querySelectorAll('.gpage-tabs .rd-tab')].map((t) => t.textContent), ['Overview', 'Requirements', 'Decisions', 'Cost', 'Log']);
+  assert.deepEqual([...gp.querySelectorAll('.gpage-tabs .rd-tab')].map((t) => t.textContent), ['Overview', 'Story criteria', 'Decisions', 'Cost', 'Log']);
   assert.equal(gp.querySelector('.rd-tab[aria-selected="true"]').dataset.tab, 'requirements');
   assert.equal(ctx.window.location.hash, '#feature/feat_1/requirements');
   assert.equal(reqNote(ctx, 'R-po-2'), 'run 2 being built');
@@ -705,7 +705,7 @@ test('fail closed: the feature page of an owner-less feature disables Create PR,
   ctx.go('feature/feat_1/requirements');
   await ctx.settle(10);
   assert.equal(gp.querySelector('[data-act="ship-create"]:not([disabled])'), null, 'nor on the Ship card\'s tab');
-  assert.equal(gp.querySelector('.shape-feature-reqs-cap').textContent, '2 requirements · 1 owned by a run · 0 you confirm · 1 owned by no run');
+  assert.equal(gp.querySelector('.shape-feature-reqs-cap').textContent, '2 criteria · 1 owned by a run · 0 you confirm · 1 owned by no run');
   assert.equal(reqNote(ctx, 'R-po-2'), 'owned by no run · confirmed by no person');
   // The member rows of a finished feature keep their own words (Step 7); the list row is held too.
   const row = ctx.window.document.querySelector('.runs-item[data-row-key="chain:feat_1"] > a.runs-row');
@@ -1301,7 +1301,7 @@ test('R-ux-2 example: on run 6, the control reads that it resumes after run 4 (r
 });
 
 // ── Feature page slice 6 (R-ux-3, R-arch-2): Overview · Requirements · Decisions · Cost · Log, Mark and ship ──────
-const S6_TABS = ['Overview', 'Requirements', 'Decisions', 'Cost', 'Log'];
+const S6_TABS = ['Overview', 'Story criteria', 'Decisions', 'Cost', 'Log'];
 const S6_RUNS = (n) => Array.from({ length: n }, (_, i) => i + 1);
 const s6Log = () => [{ key: 'outline', run: null, text: 'Split into 6 runs', detail: [] }, { key: 'r1-plan', run: 1, text: 'Plan approved', detail: [] }];
 /** The small-runs ledger of a ready feature: one confirmed requirement, waiting for its mark unless `state` says so. */
@@ -2521,8 +2521,8 @@ test('overview roles through the app: an Engineering lead\'s role is listed firs
   try {
     const p = await rolesApp(() => json({ lead: 'architect' }));
     assert.ok(p.asked.length >= 1, 'the page asked for the answerer profile');
-    assert.deepEqual(p.names(), ['Engineering, asks, 0 of 1 requirements built', 'Product, done, 1 of 1 requirements built',
-      'Compliance, supports, 0 of 1 requirements built']);
+    assert.deepEqual(p.names(), ['Engineering, asks, 0 of 1 criterion built', 'Product, done, 1 of 1 criterion built',
+      'Compliance, supports, 0 of 1 criterion built']);
     assert.equal(routeRows(p.gp())[0][0], 'feat/p3', 'technical');
   } finally { _resetAnswerer(); }
 });
@@ -2548,7 +2548,7 @@ test('overview roles through the app: leaving the page and re-entering it leaves
     assert.deepEqual(p.keys(), all, 'the whole table');
     assert.equal(p.gp().querySelector('.gpage-narrow-line').textContent, '');
     assert.equal(p.gp().querySelector('.gpage-narrow-all'), null);
-    assert.equal(p.roles()[0].getAttribute('aria-label'), 'Engineering, asks, 0 of 1 requirements built', 'the lead is kept on a re-entry');
+    assert.equal(p.roles()[0].getAttribute('aria-label'), 'Engineering, asks, 0 of 1 criterion built', 'the lead is kept on a re-entry');
   } finally { _resetAnswerer(); }
 });
 

@@ -308,3 +308,29 @@ test('s7 a run paused on the fix step keeps today\'s result: the record\'s rows 
     { key: 'fit', label: 'Project fit', state: '1 minor', live: false },
   ], refine: '' });
 });
+
+// Slice 12 (D12): the coverage role (key `requirements`) reads "Story criteria" where it is drawn; the stored label stays.
+const COVER_ROUND = { pass: 1, round: 1, node: 'n_review', target: 'diff', plan: 'p', roles: [
+  codeRec('correctness', 'Correctness', []),
+  codeRec('requirements', 'Requirements', [{ severity: 'major', title: 'R-po-1 · not covered by the diff', fix: 'cover it' }]),
+] };
+
+test('s12 roleSummaries {criteria}: the coverage role reads "Story criteria", the record keeps "Requirements"; the default is today\'s', () => {
+  const rr = { rounds: [COVER_ROUND] };
+  const stored = JSON.stringify(rr);
+  assert.deepEqual(roleSummaries(rr, { node: 'n_review', criteria: true }).map((r) => [r.key, r.label, r.text]),
+    [['correctness', 'Correctness', 'Correctness · no findings'], ['requirements', 'Story criteria', 'Story criteria · 1 open']]);
+  assert.deepEqual(roleSummaries(rr, { node: 'n_review' }).map((r) => [r.label, r.text]),
+    [['Correctness', 'Correctness · no findings'], ['Requirements', 'Requirements · 1 open']]);
+  assert.equal(roleSummaries(rr, { node: 'n_review', criteria: false })[1].label, 'Requirements');
+  assert.equal(JSON.stringify(rr), stored, 'the stored role label is untouched');
+});
+
+test('s12 liveRoleRows {criteria}: the landed code round names the coverage role "Story criteria"; the default is today\'s', () => {
+  const landed = { status: 'running', progressFacts: { roleReview: { nodeId: 'n_review', round: 1 } },
+    roleReviews: { rounds: [COVER_ROUND] }, active: [], steps: [] };
+  assert.deepEqual(liveRoleRows(landed, { stage: 'review', criteria: true }).rows.map((x) => [x.key, x.label, x.state]),
+    [['correctness', 'Correctness', 'no findings'], ['requirements', 'Story criteria', '1 major']]);
+  assert.deepEqual(liveRoleRows(landed, { stage: 'review' }).rows.map((x) => x.label), ['Correctness', 'Requirements']);
+  assert.equal(COVER_ROUND.roles[1].label, 'Requirements');
+});

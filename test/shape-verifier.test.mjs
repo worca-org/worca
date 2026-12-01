@@ -1090,3 +1090,88 @@ test('s9 invariant: with the flag off, or on an unmarked feature, neither carrie
     });
   }
 });
+
+// ── Slice 12 (H): a marked feature with the flag on names its items criteria; criteria false or absent keeps today's words ──
+const CRIT_GAPS = [{ id: 'R-po-2', why: 'no email', kind: 'requirement' }, { id: 'R-ux-1', why: 'too dense', kind: 'scope' }];
+
+test('s12 verifyStop {criteria}: a requirement gap is held because "the fix changes a criterion"; the default keeps today\'s reason', () => {
+  assert.deepEqual(verifyStop({ gaps: CRIT_GAPS, criteria: true }).gaps.map((g) => g.hold),
+    ['the fix changes a criterion', 'the fix adds a screen or scope']);
+  const off = verifyStop({ gaps: CRIT_GAPS });
+  assert.deepEqual(off.gaps.map((g) => g.hold), ['the fix changes a requirement', 'the fix adds a screen or scope']);
+  assert.deepEqual(verifyStop({ gaps: CRIT_GAPS, criteria: false }), off);
+});
+
+test('s12 verifyStop {criteria}: the change answer reads "Change the criterion"; the other answers and GAP_ANSWERS keep their words', () => {
+  assert.deepEqual(verifyStop({ gaps: CRIT_GAPS, criteria: true }).answers.map((a) => [a.value, a.label, a.sub]), [
+    ['fix', 'Add a fix run', 'One more run closes it, then the Verifier checks again'],
+    ['ship', 'Ship with the gap', 'Say why it can ship as is'],
+    ['change', 'Change the criterion', 'A change run builds the new text, then the Verifier checks it'],
+  ]);
+  assert.deepEqual(verifyStop({ gaps: CRIT_GAPS }).answers, V.GAP_ANSWERS);
+  assert.equal(V.GAP_ANSWERS[2].label, 'Change the requirement', 'the frozen table is untouched');
+});
+
+test('s12 gapAnswerWords(hasChat, {criteria}): the card and page words say "change a criterion"; the default and GAP_REPLY_WORDS stay', () => {
+  assert.equal(V.gapAnswerWords(true, { criteria: true }),
+    'to ship with a gap (a reason is needed) or change a criterion, answer on the feature card');
+  assert.equal(V.gapAnswerWords(undefined, { criteria: true }),
+    'to ship with a gap (a reason is needed) or change a criterion, answer on the feature card');
+  assert.equal(V.gapAnswerWords(false, { criteria: true }),
+    'to ship with a gap (a reason is needed) or change a criterion, answer on the feature page in the Worca UI');
+  assert.equal(V.gapAnswerWords(true, { criteria: false }), V.GAP_REPLY_WORDS.elsewhere);
+  assert.equal(V.gapAnswerWords(false), V.GAP_REPLY_WORDS.page);
+});
+
+test('s12 gapAnswerSummary(answers, {criteria}): "1 changed criterion", "2 changed criteria", never "criterions"; the default keeps "requirement"', () => {
+  const change = (id) => ({ id, answer: 'change', text: 't' });
+  assert.equal(V.gapAnswerSummary([FIX('R-po-2'), change('R-ux-1'), { id: 'R-qa-1', answer: 'ship', reason: 'r' }], { criteria: true }),
+    '1 fix run · 1 changed criterion · 1 ships with a gap');
+  assert.equal(V.gapAnswerSummary([change('R-ux-1'), change('R-qa-1')], { criteria: true }), '2 changed criteria');
+  assert.equal(V.gapAnswerSummary([change('R-ux-1'), change('R-qa-1')]), '2 changed requirements');
+  assert.equal(V.gapAnswerSummary([change('R-ux-1')], { criteria: false }), '1 changed requirement');
+});
+
+test('s12 verifyLines {criteria}: the clean receipt names the owned criteria; the gaps receipt and the default keep their words', () => {
+  const held = (n) => Array.from({ length: n }, (_, i) => `R-h-${i + 1}`);
+  const clean = { checks: [{ round: 2, state: 'clean', result: { held: held(16), gaps: [] }, gapRuns: [] }] };
+  assert.deepEqual(verifyLines(clean, { owned: 16, criteria: true }), ['Verified: the 16 criteria owned by runs hold in the main flow']);
+  assert.deepEqual(verifyLines(clean, { owned: 16 }), ['Verified: the 16 requirements owned by runs hold in the main flow']);
+  const gaps = { checks: [{ round: 1, state: 'gaps', result: { held: held(15), gaps: [{ id: 'R-a', why: 'x', title: 'y' }] }, gapRuns: [11] }] };
+  assert.deepEqual(verifyLines(gaps, { owned: 16, criteria: true }), ['Verifier: 15 of 16 hold · 1 gap · run 11 added for it']);
+});
+
+test('s12 verifyLogEntries {criteria}: a changed gap reads "criterion changed", the clean receipt names criteria; the default is today\'s', () => {
+  const verify = { checks: [
+    { round: 1, state: 'gaps', result: { held: ['R-po-4'], gaps: [gapOf('R-po-3')] }, gapRuns: [7],
+      answers: [{ id: 'R-po-3', answer: 'change', text: 'new', from: 'old' }], gapRunOf: { 'R-po-3': 7 }, answeredBy: { 'R-po-3': 'you' } },
+    { round: 2, state: 'clean', result: { held: ['R-po-3', 'R-po-4'], gaps: [] }, gapRuns: [] },
+  ] };
+  assert.deepEqual(V.verifyLogEntries(verify, { criteria: true }), [
+    { key: 'verify-0', text: 'Verifier: 1 of 2 hold · 1 gap · run 7 added for it' },
+    { key: 'verify-0-R-po-3', text: 'Gap R-po-3 → criterion changed, run 7 added · decided by you' },
+    { key: 'verify-1', text: 'Verified: the 2 criteria owned by runs hold in the main flow' },
+  ]);
+  assert.deepEqual(V.verifyLogEntries(verify).map((e) => e.text), [
+    'Verifier: 1 of 2 hold · 1 gap · run 7 added for it',
+    'Gap R-po-3 → requirement changed, run 7 added · decided by you',
+    'Verified: the 2 requirements owned by runs hold in the main flow',
+  ]);
+});
+
+test('s12 describeStop {criteria}: the plain change part counts criteria, "change the criterion" when mixed, and the text-first reason', async () => {
+  const { describeStop } = await stopWords();
+  const d = (stop, picks, plain, more = {}) => describeStop(stop, { plain, picks, ...more });
+  const on = { criteria: true };
+  const two = picksOf(CHANGED, ['change', 'One line per run']);
+  assert.equal(d(rowStop(2), two, true, on).main.label, 'Change 2 criteria, then check again');
+  assert.equal(d(rowStop(2), picksOf(FIXED, CHANGED), true, on).main.label, 'Add 1 fix run, change the criterion, then check again');
+  for (const plain of [false, true]) {
+    assert.equal(d(rowStop(1), picksOf(['change', '  ']), plain, on).offReason, 'The criterion as it should read first', `plain ${plain}`);
+  }
+  assert.match(d(rowStop(2), two, false, on).main.label, /^Change R-po-2(?:,| and) R-ux-1, then check again$/, 'ids stay ids');
+  assert.equal(d(rowStop(1), picksOf(CHANGED), true, on).main.label, 'Change it, then check again');
+  assert.equal(d(rowStop(2), two, true).main.label, 'Change 2 requirements, then check again');
+  assert.equal(d(rowStop(2), two, true, { criteria: false }).main.label, 'Change 2 requirements, then check again');
+  assert.equal(d(rowStop(1), picksOf(['change', '  ']), false).offReason, TEXT_FIRST);
+});

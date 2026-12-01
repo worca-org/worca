@@ -4,9 +4,10 @@
 // one newest-first list of a stored time plus a plain sentence, under a top sentence and the shared waiting sentence.
 // Pure and browser-safe: no DOM, no clock, no fetch; the page passes the run titles and the label of a stored time.
 import { parseBaseLine, parsePrototypeLine } from './feature-log.mjs';
-import { SKIP_LINES } from './prototype.mjs';
+import { SKIP_ACCEPTED, SKIP_LINES } from './prototype.mjs';
 import { stripRequirementIds, plainRunTitle } from './stop-description.mjs';
 import { waitingOf } from './decision-rows.mjs';
+import { criteriaWords } from './stored-words.mjs';
 
 export const LOG_LEAD = 'What happened while this feature was built, the newest first. Nothing here needs you.';
 /** The rows shown before "Show all {n}". */
@@ -18,7 +19,7 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const joinRuns = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 const BUILT_RE = /^Prototype (built by Design's agents|rebuilt with your remark) · (\d+) screens? · \$(\d+\.\d{2})$/;
-const WORCA_SKIPS = Object.entries(SKIP_LINES).filter(([k]) => k !== 'person').map(([, v]) => v);
+const WORCA_SKIPS = SKIP_ACCEPTED.filter((v) => v !== SKIP_LINES.person);
 
 /** The closed sentence table. `r` is the run's name ("run 3" or a plain title), `R` the same at a sentence start. */
 export const LOG_WORDS = Object.freeze({
@@ -30,12 +31,15 @@ export const LOG_WORDS = Object.freeze({
   replan: ({ runs, plain }) => (plain || !runs.length ? 'The rest is being planned again'
     : `The rest is being planned again (${runs.length === 1 ? `run ${runs[0]}` : `runs ${runs[0]}–${runs[runs.length - 1]}`})`),
   started: ({ R }) => `${R} started`,
-  finished: ({ R, built }) => `${R} finished${built > 0 ? ` · ${plural(built, 'requirement')} built` : ''}`,
+  finished: ({ R, built, criteria }) => {
+    const w = criteriaWords(criteria);
+    return `${R} finished${built > 0 ? ` · ${plural(built, w.one, w.many)} built` : ''}`;
+  },
   round: ({ R, round, request }) => `${R}: round ${round} of changes${request ? ` · ${request}` : ''}`,
   // `names`: the added runs' plain titles (plain wording); without it the runs are named by number.
-  check: ({ state, held, total, gaps, added, names }) => (state === 'accepted' ? `The check ended with ${plural(gaps, 'gap')} open`
-    : state === 'clean' ? `The Verifier checked the feature: ${total === 1 ? 'the 1 requirement holds' : `all ${total} requirements hold`}`
-      : `The Verifier checked the feature: ${held} of ${total} requirements hold${!added.length ? ''
+  check: ({ state, held, total, gaps, added, names, criteria }) => (state === 'accepted' ? `The check ended with ${plural(gaps, 'gap')} open`
+    : state === 'clean' ? `The Verifier checked the feature: ${total === 1 ? `the 1 ${criteriaWords(criteria).one} holds` : `all ${total} ${criteriaWords(criteria).many} hold`}`
+      : `The Verifier checked the feature: ${held} of ${total} ${criteriaWords(criteria).many} hold${!added.length ? ''
         : names ? `; ${joinRuns(names)} ${names.length === 1 ? 'was' : 'were'} added`
           : added.length === 1 ? `; run ${added[0]} was added` : `; runs ${joinRuns(added)} were added`}`),
 });
@@ -60,7 +64,7 @@ const timeAt = (at) => (typeof at === 'string' && !Number.isNaN(Date.parse(at)) 
  * @param {{plain?: boolean, runTitleOf?: (n:number)=>string, timeOf?: (at:string)=>string,
  *   waiting?: {stops?: Array<{key:string, failed?:boolean}>, question?: 'verifier'|'replan'|null, ship?: boolean}}} ctx
  */
-export function logTabModel(f, { plain = false, runTitleOf = () => '', timeOf = () => '', waiting = {} } = {}) {
+export function logTabModel(f, { plain = false, criteria = false, runTitleOf = () => '', timeOf = () => '', waiting = {} } = {}) {
   if (!f || typeof f !== 'object') return null;
   const isPlain = plain === true;
   const nameOf = (n, start) => {
@@ -102,7 +106,7 @@ export function logTabModel(f, { plain = false, runTitleOf = () => '', timeOf = 
     if (r.finishedAt != null || slice?.state === 'done') {
       const check = slice?.requirements?.check;
       const built = check && Number(check.total) > 0 ? Number(check.passed) || 0 : 0;
-      add(`run-${r.run}-finished`, r.run, r.finishedAt, LOG_WORDS.finished({ R, built }));
+      add(`run-${r.run}-finished`, r.run, r.finishedAt, LOG_WORDS.finished({ R, built, criteria }));
     }
   }
   for (const r of listOf(facts.rounds)) {
@@ -114,7 +118,7 @@ export function logTabModel(f, { plain = false, runTitleOf = () => '', timeOf = 
     if (!c || !['clean', 'gaps', 'accepted'].includes(c.state)) return;
     const added = listOf(c.added).filter(Number.isInteger);
     add(`check-${c.round ?? i}`, null, c.at, LOG_WORDS.check({ state: c.state, held: Number(c.held) || 0, total: Number(c.total) || 0,
-      gaps: Number(c.gaps) || 0, added, names: isPlain ? added.map((n) => nameOf(n, false)) : null }));
+      gaps: Number(c.gaps) || 0, added, names: isPlain ? added.map((n) => nameOf(n, false)) : null, criteria }));
   });
 
   // Newest first: timed rows by time, a tie to the later source; then the untimed ones, the later source first.

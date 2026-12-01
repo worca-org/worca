@@ -1174,3 +1174,55 @@ test('css: the new rules use tokens only: no raw colour, no animation, the contr
     || (p === 'border-radius' && !/^(?:var\(--r-ctrl\)|0(?:px)?)$/.test(v))).map(([p, v]) => `${r.sel} { ${p}: ${v} }`));
   assert.deepEqual(bad, []);
 });
+
+// ── Slice 12 (H9, D2, D4): with the flag on, a marked feature's role row counts criteria, "criterion" when m is 1 ──────
+/** Runs `fn(doc)` with a page whose <html> carries `flags` as the global document. */
+async function onCriteriaPage(flags, fn) {
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  const doc = trackDom(new JSDOM(`<!doctype html><html data-flags="${flags}"><body></body></html>`, { url: 'http://localhost/' })).window.document;
+  globalThis.document = doc;
+  try { return await fn(doc); } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+}
+const CRITERIA_NAMES = ['Product, supports, 1 of 2 criteria built', 'Engineering, done, 1 of 1 criterion built',
+  'Design, building, 1 of 3 criteria built', 'Compliance, supports, 0 of 1 criterion built'];
+/** Every text, title and accessible name under `host`. */
+const saidUnder = (host) => [host.textContent, ...[...host.querySelectorAll('*')].flatMap((e) => ['title', 'aria-label', 'aria-description']
+  .map((a) => e.getAttribute(a) || ''))].join('\n');
+
+test('H9: flag on and marked, each role reads "{b} of {m} criteria built", "criterion" when m is 1, in its name and its count tooltip', async () => {
+  const { overviewRolesOf, renderOverviewRoles } = await load();
+  await onCriteriaPage('shaperSmallRuns', (doc) => {
+    const roles = overviewRolesOf(fixture(), { asking: null, criteria: true });
+    assert.deepEqual(roles.map((r) => r.name), CRITERIA_NAMES);
+    const host = renderOverviewRoles(doc, roles);
+    const counts = [...host.querySelectorAll('.ov-role-count')];
+    assert.deepEqual(counts.map((c) => c.title), ['1 of 2 criteria built', '1 of 1 criterion built', '1 of 3 criteria built', '0 of 1 criterion built']);
+    assert.deepEqual(counts.map((c) => c.textContent), ['1 of 2', '1 of 1', '1 of 3', '0 of 1'], 'the visible count keeps its numbers');
+    assert.doesNotMatch(saidUnder(host), /requirement|criterions/i);
+    const qa = overviewRolesOf(fixture(), { asking: 'qa', criteria: true }).find((r) => r.key === 'qa');
+    assert.equal(qa.name, 'QA, asks, 0 of 0 criteria built');
+  });
+  assert.deepEqual((await onCriteriaPage('', () => overviewRolesOf(fixture(), { asking: null }))).map((r) => r.name), NAMES, 'flag off: today');
+});
+
+test('H9: flag on, plain wording counts a narrowed run\'s criteria: "2 criteria · built", "1 criterion · building"', async () => {
+  const { narrowedRunsOf } = await load();
+  const words = await onCriteriaPage('shaperSmallRuns', () => [...narrowedRunsOf(fixture(), 'design', { plain: true, criteria: true }).words]);
+  assert.deepEqual(words, [[2, '2 criteria · built'], [4, '1 criterion · building']]);
+  const off = await onCriteriaPage('', () => [...narrowedRunsOf(fixture(), 'design', { plain: true }).words]);
+  assert.deepEqual(off, [[2, '2 requirements · built'], [4, '1 requirement · building']], 'flag off: today');
+});
+
+test('H9 page: flag on, a marked feature\'s painted role button says criteria in its name and its count tooltip', async () => {
+  await onCriteriaPage('shaperSmallRuns', (doc) => {
+    const root = buildGroupPage(doc);
+    doc.body.append(root);
+    paintGroupPage(root, { row: { ...rowOf(RUNS), groupId: 'feat_1' }, project: 'acme', tab: 'runs', overview: true, logs: true, requirements: true,
+      feature: fixture() }, NOOP);
+    const design = root.querySelector('.gpage-card > .gpage-labels button.ov-role[data-role="design"]');
+    assert.ok(design, 'the Design button');
+    assert.equal(design.getAttribute('aria-label'), 'Design, building, 1 of 3 criteria built');
+    assert.equal(design.querySelector('.ov-role-count').title, '1 of 3 criteria built');
+  });
+});

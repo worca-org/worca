@@ -608,7 +608,7 @@ function smallRunsShip(doc, h, m, handlers, grid = false) {
           tip: `${o.id} · ${o.text} · ${o.shown.text}` }
         : { id: o.id, idCol: true, label: o.text, pass: true,
           note: `${o.run ? `run ${o.run}` : 'a run'} · ${o.status === 'gap-accepted' ? 'gap accepted' : 'holds'}` }));
-      const fold = buildCheckFold(doc, { items }, 'Requirements', { text: () => `${items.length} checked by the runs' reviews and the Verifier` });
+      const fold = buildCheckFold(doc, { items }, grid ? 'Criteria' : 'Requirements', { text: () => `${items.length} checked by the runs' reviews and the Verifier` });
       ownedEl.append(fold.line, fold.rows);
     }
     const notes = sr.findings && Array.isArray(sr.findings.items) ? sr.findings.items : [];
@@ -969,7 +969,8 @@ function gridShip(doc, h, m, handlers) {
     const counts = shipCounts(sr);
     // J5 (D12): the Then line names the notes that go into the pull request.
     const followUps = noteItems().filter((n) => n && answerOf(n) === 'later').length;
-    const d = describeStop(shipStop({ ...counts, followUps }), { plain });
+    // Slice 12 (H9): the grid Ship is a marked feature's with the flag on, so its marks are counted as criteria.
+    const d = describeStop(shipStop({ ...counts, followUps }), { plain, criteria: true });
     // Decision 4: Create is never on while the server says blocked; the case the description does not know (an
     // unowned requirement) keeps "Waiting" with the server's reason.
     // Slice 16 (D9): the notes reason of a ledger whose only open notes are fix runs to add does not turn the add off.
@@ -1006,7 +1007,7 @@ function gridShip(doc, h, m, handlers) {
           tip: `${o.id} · ${o.text} · ${o.shown.text}` }
         : { id: o.id, idCol: true, label: o.text, pass: true,
           note: `${o.run ? `run ${o.run}` : 'a run'} · ${o.status === 'gap-accepted' ? 'gap accepted' : 'holds'}` }));
-      const fold = buildCheckFold(doc, { items }, 'Requirements', { text: () => 'Checked by the runs and the Verifier' });
+      const fold = buildCheckFold(doc, { items }, 'Criteria', { text: () => 'Checked by the runs and the Verifier' });
       fold.rows.classList.add('ask-shipcard-grid');
       fold.line.appendChild(h('span', 'ask-shipcard-sect-count', shipSectionCount('checked', 0, items.length)));
       ownedEl.append(fold.line, fold.rows);

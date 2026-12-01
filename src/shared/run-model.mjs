@@ -305,7 +305,9 @@ function finishedWords(r, mode) {
  * One run's model. Besides `line` (the canonical status line, with the stage), `barLine` is the working line beside
  * a stage bar: the step alone ('' when the step is the stage), or null when no bar names the stage or a round owns the line.
  * @param {object} run   see the header
- * @param {{memo?:object, now?:number, timeZone?:string}} [opts]  `memo` is runProgress's monotonic memo (MUTATED)
+ * @param {{memo?:object, now?:number, timeZone?:string, smallRunsOn?:boolean}} [opts]  `memo` is runProgress's monotonic memo
+ *   (MUTATED); `smallRunsOn` (the live shaperSmallRuns flag) with a marked run (`stepper.careRun`) names the coverage role
+ *   of the live role rows "Story criteria" (slice 12, D12)
  */
 export function runModel(run, opts = {}) {
   const r = run || {};
@@ -340,7 +342,7 @@ export function runModel(run, opts = {}) {
   // Review A12: the live role-review rows (or the Refine line) under the status line; null when there are none.
   // QA 6: "?" means Worca is asking. A run in Needs you through its PR (or a stopped Watch PR) is a plain amber dot.
   return { state, ...meta, ...(fin ? { word: fin.word } : {}), symbol: prNeeds ? null : meta.symbol, line, lineSaysState, barLine, actions: [...actions], pr, prNeeds,
-    round, progress: prog, roles: liveRoleRows(r, { stage: prog ? prog.stage : null }), ...(r.ticket && r.ticket.held ? { held: true } : {}),
+    round, progress: prog, roles: liveRoleRows(r, { stage: prog ? prog.stage : null, criteria: opts.smallRunsOn === true && !!(r.stepper && r.stepper.careRun) }), ...(r.ticket && r.ticket.held ? { held: true } : {}),
     ...(prUnknown ? { prUnknown: true, ...PR_UNKNOWN_LOOK } : {}) };
 }
 

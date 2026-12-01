@@ -1788,3 +1788,22 @@ test('s9 R-arch-2 app wiring: repainting a flag-started row with every run done 
     below('repaint');
   } finally { w.done(); }
 });
+
+// Slice 12 (D17): the Away answers caption of a marked run reads "Story criteria": every paintAwayAnswers call in app.js
+// passes `criteria` in place (flag AND marker on the same line), and the painter hands it to askShort.
+test('s12 (D17) app wiring: every paintAwayAnswers call passes criteria in place, and the painter passes it to askShort', () => {
+  const src = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
+  const lines = src.split('\n');
+  const calls = lines.filter((l) => /\bpaintAwayAnswers\(/.test(l) && !/function paintAwayAnswers\(/.test(l) && !/^\s*(\/\/|\*)/.test(l));
+  assert.equal(calls.length, 2, 'the History run page and the feature page Decisions');
+  for (const l of calls) {
+    assert.match(l, /paintAwayAnswers\([^;]*\bcriteria\b/, l.trim());
+    assert.match(l, /flagOn\('shaperSmallRuns'\)/, `the live flag, in place: ${l.trim()}`);
+    assert.match(l, /smallRuns/, `and the marker: ${l.trim()}`);
+  }
+  const def = lines.find((l) => /function paintAwayAnswers\(/.test(l));
+  assert.match(def, /\bcriteria\b/, 'the painter takes criteria');
+  const start = src.indexOf(def);
+  const body = src.slice(start, src.indexOf('\n}\n', start));
+  assert.match(body, /askShort\(d, \{[^}]*\bcriteria\b/, 'and hands it to askShort');
+});

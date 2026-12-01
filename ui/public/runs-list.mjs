@@ -37,6 +37,7 @@ import { memberShortWord, runWorking } from '../../src/shared/shape/run-agents.m
 import { plainRunTitle, plainRunNames } from '../../src/shared/shape/stop-description.mjs';
 import { STAGE_LABEL, progressWidth } from '../../src/shared/run-progress.mjs';
 import { paintWorkLine } from './shape/work-line.mjs';
+import { effortOn } from './shape/effort-word.mjs';
 import { memberStatusOf, HELD_TURN_WORD } from '../../src/shared/shape/run-status.mjs';
 import { isNeedsYouHold } from '../../src/shared/shape/ship-ledger.mjs';
 
@@ -826,7 +827,7 @@ function foldRounds({ all, rows0, groups, pass, raw, view, archivedIds, now }) {
       raw.set(next, raw.get(row));
       if (live) {
         // D5: the stack is the live round (its state, its line, its needs) under the origin's title, position and href.
-        next.model = runModel(stackRun(liveRaw.run, (raw.get(row) || {}).run), { memo: liveRaw.memo, now });
+        next.model = runModel(stackRun(liveRaw.run, (raw.get(row) || {}).run), { memo: liveRaw.memo, now, smallRunsOn: effortOn() });
         next.needs = list.some((rd) => rd.needs);
         next.needsIcon = (list.find((rd) => rd.needs) || {}).needsIcon || '';
         next.roundsLine = next.model.line;
@@ -898,7 +899,7 @@ export function buildRunsModel({
   const raw = new WeakMap();   // row -> { run, memo }: what its model was built from (D5 rebuilds a stack head's model)
   const withModel = (r, run, memo) => {
     const prs = memberPrsOf(run);   // the row ⋯ menu opens each member PR (rowMenuPrs)
-    const row = { ...r, ...(prs.length ? { memberPrs: prs } : {}), model: runModel(run, { memo: memo || null, now }) };
+    const row = { ...r, ...(prs.length ? { memberPrs: prs } : {}), model: runModel(run, { memo: memo || null, now, smallRunsOn: effortOn() }) };
     raw.set(row, { run, memo: memo || null });
     return row;
   };

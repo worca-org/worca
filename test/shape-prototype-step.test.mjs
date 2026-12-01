@@ -324,3 +324,25 @@ test('D7: a person\'s skip follows an answer; an automatic skip does not', async
     for (const [line, record] of auto.calls.records) assert.deepEqual(record, OWN, line);
   }
 });
+
+// ── Shaper slice 12 (D7, D8): the step's own lines in the new words when `criteria` holds ─────────────────────────────
+test('slice 12: with criteria the no-screens skip and the remark refusal say "criteria" / "criterion"; without, today\'s words', async () => {
+  const on = rig({ agreed: PLAIN });
+  assert.deepEqual(await runPrototypeStep({ ...on.fx, criteria: true }), { state: 'skipped' });
+  assert.deepEqual(on.calls.audits, ['Prototype skipped · no criteria with a screen.']);
+  assert.equal(on.rec.prototype.cause, 'no-screens', 'the stored cause is unchanged');
+  const off = rig({ agreed: PLAIN });
+  await runPrototypeStep({ ...off.fx, criteria: false });
+  assert.deepEqual(off.calls.audits, ['Prototype skipped · no screen requirements.']);
+  const design = rig({ designOn: false });
+  await runPrototypeStep({ ...design.fx, criteria: true });
+  assert.deepEqual(design.calls.audits, ['Prototype skipped · Design is turned off.'], 'other causes keep their words');
+  const proposal = { id: 'R-ux-1', text: 'The preview follows dark mode', example: 'dark page, dark preview', was: 'The template editor shows a preview' };
+  const answers = () => ({ built: [{ decision: 'remark', remark: 'darker' }, { decision: 'confirm' }], remark: [{ decision: 'change' }] });
+  const bad = rig({ match: proposal, rewriteOk: false, answers: answers() });
+  await runPrototypeStep({ ...bad.fx, criteria: true });
+  assert.ok(bad.calls.audits.includes('Remark not applied: R-ux-1 could not be rewritten with a valid example; the criterion is kept.'), bad.calls.audits.join('\n'));
+  const badOff = rig({ match: proposal, rewriteOk: false, answers: answers() });
+  await runPrototypeStep(badOff.fx);
+  assert.ok(badOff.calls.audits.includes('Remark not applied: R-ux-1 could not be rewritten with a valid example; the requirement is kept.'));
+});

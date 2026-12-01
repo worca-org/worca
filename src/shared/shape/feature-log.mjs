@@ -3,7 +3,7 @@
 // harness's audit lines, the clarify row, the feature row); the browser names a receipt with the same words.
 import { verifyLogEntries } from './verifier.mjs';
 import { careRecordLine, careLabel } from './feature-record.mjs';
-import { SKIP_LINES } from './prototype.mjs';
+import { SKIP_ACCEPTED } from './prototype.mjs';
 import { STOP_DONE_RE, settledLine } from './run-stops.mjs';
 import { reqChangeLogText } from './req-change.mjs';
 import { storyReceiptLine } from './story.mjs';
@@ -38,7 +38,7 @@ const PROTO_RES = [/^Prototype (?:built by Design's agents|rebuilt with your rem
 /** A Prototype log line (C1), or null. */
 export function parsePrototypeLine(text) {
   const t = String(text || '').replace(/\.$/, '');
-  if (t === PROTOTYPE_CONFIRMED || Object.values(SKIP_LINES).includes(t) || PROTO_RES.some((re) => re.test(t))) return { kind: 'prototype', text: t };
+  if (t === PROTOTYPE_CONFIRMED || SKIP_ACCEPTED.includes(t) || PROTO_RES.some((re) => re.test(t))) return { kind: 'prototype', text: t };
   return null;
 }
 const AWAY_KEPT_TEXT = 'Plan kept as written · by Away mode · please check';
@@ -110,7 +110,7 @@ const byAway = (text, d) => (d.away ? `${text} · by Away mode` : text);
  *   `oneCard` (Shaper small runs B1, D7): the one card's words, "Requirements agreed" and "Runs approved"; without it a
  *   requirements line reads as the plan approval it was before B1, and the split keeps splitText.
  */
-export function buildDecisionLog({ clarify = null, origin = [], sliced = false, runs = [], slices = [], replan = null, rounds = [], oneCard = false, changes = [], verify = null, effort = false, noteAnswers = false, story = null } = {}) {
+export function buildDecisionLog({ clarify = null, origin = [], sliced = false, runs = [], slices = [], replan = null, rounds = [], oneCard = false, changes = [], verify = null, effort = false, noteAnswers = false, story = null, criteria = oneCard && effort } = {}) {
   const out = [];
   const front = [];
   const qs = clarify && Array.isArray(clarify.questions) ? clarify.questions : [];
@@ -151,7 +151,7 @@ export function buildDecisionLog({ clarify = null, origin = [], sliced = false, 
         if (d.decision === 'revise') revises += 1;
         else if (d.decision === 'approve') { out.push({ key, run, text: byAway(planApprovedText(revises), d), detail: run ? goalOf(run) : [] }); revises = 0; }
       } else if (d.kind === 'requirements') {
-        if (d.decision === 'approve') { out.push({ key, run, text: byAway(REQUIREMENTS_AGREED, d), detail: [] }); revises = 0; }
+        if (d.decision === 'approve') { out.push({ key, run, text: byAway(criteria ? NEW_WORDS.agreed : REQUIREMENTS_AGREED, d), detail: [] }); revises = 0; }
       } else if (d.kind === 'concern') {
         // A person's concern line stays silent. Away's approve is the plan's approval here, and it is one to check.
         if (d.decision === 'overridden' && d.away) { out.push({ key, run, text: AWAY_KEPT_TEXT, detail: [] }); revises = 0; }
@@ -172,7 +172,7 @@ export function buildDecisionLog({ clarify = null, origin = [], sliced = false, 
   // Small runs C5 (D13): one receipt per Verifier check with a result (`verify` = the feature's outline.verify). `kind`
   // draws it as a .srows row, in the gap list's mark and text columns (owner direction d86d13181).
   // Slice 10 (D8): a check with `answeredBy` adds one line per answered gap after its receipt.
-  for (const { key, text } of verifyLogEntries(verify, { noteAnswers })) out.push({ key, run: null, text, detail: [], kind: 'verify' });
+  for (const { key, text } of verifyLogEntries(verify, { noteAnswers, criteria })) out.push({ key, run: null, text, detail: [], kind: 'verify' });
   out.unshift(...front.slice(0, 1));
   if (replan && replan.length) {
     out.push({ key: 'replan', run: null, text: replanText(replan), detail: [...replan].sort((a, b) => a - b).map((i) => { const s = sliceOf(i); return s ? `${i} · ${s.title}` : String(i); }) });

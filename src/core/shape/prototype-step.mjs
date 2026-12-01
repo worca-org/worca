@@ -63,7 +63,7 @@ const usable = (end) => !!end && end.status === 'done' && !end.reason && Array.i
  * @returns {Promise<{state: 'confirmed'|'skipped'|'stopped'}>}
  */
 export async function runPrototypeStep({ rec, position, agreed, designOn, registry, ask, build, change, awaitBuild, review,
-  matchRemark, rewrite, freeze, persist, audit = async () => {}, now = () => new Date() }) {
+  matchRemark, rewrite, freeze, persist, audit = async () => {}, now = () => new Date(), criteria = false }) {
   const stamp = () => now().toISOString();
   let p = normalizePrototype(rec.prototype);
   const save = async (fields, { at = true } = {}) => {
@@ -77,7 +77,7 @@ export async function runPrototypeStep({ rec, position, agreed, designOn, regist
   const FOLLOWS = { kind: 'event', answered: true };
   const skip = async (cause, record = OWN) => {
     await save({ state: 'skipped', cause });
-    await audit(`${skipLine(cause)}.`, record);
+    await audit(`${skipLine(cause, { criteria })}.`, record);
     return { state: 'skipped' };
   };
   if (p && (p.state === 'confirmed' || p.state === 'skipped')) return { state: p.state };
@@ -209,7 +209,7 @@ export async function runPrototypeStep({ rec, position, agreed, designOn, regist
       const { id, proposed, text: said } = p.remark;
       if (a.decision === 'keep') { await save({ state: 'built', remark: undefined }); continue; }
       if (!await rewrite(id, { text: proposed.text, example: proposed.example })) {
-        await audit(`Remark not applied: ${id} could not be rewritten with a valid example; the requirement is kept.`, FOLLOWS);
+        await audit(`Remark not applied: ${id} could not be rewritten with a valid example; the ${criteria ? 'criterion' : 'requirement'} is kept.`, FOLLOWS);
         await save({ state: 'built', remark: undefined });
         continue;
       }

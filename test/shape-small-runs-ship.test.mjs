@@ -1249,3 +1249,18 @@ shipT('flag off: ship.smallRuns has no story key', async () => {
   assert.ok(sr.care, 'fixture: a marked feature');
   assert.equal('story' in sr, false);
 }, { WORCA_FLAGS: undefined });
+
+// ── Shaper slice 12 (Step 6): the confirm and PUT refusals of a marked feature say "criterion" with the flag on ──────
+shipT('slice 12: confirm and PUT refusals of a marked feature say "criterion" with the flag on and "requirement" with it off', async () => {
+  for (const on of [true, false]) {
+    const w = smallWorld();
+    const word = on ? 'criterion' : 'requirement';
+    const out = await withEnvVars(on ? SMALL_ON : { WORCA_FLAGS: undefined }, async () => {
+      const loose = await confirm(w.f.id, { id: 'R-x-9' });
+      const notMet = await putMarks(w.f.id, [{ id: 'R-comp-4', mark: 'not-met', target: 'Run 5' }]);
+      return { loose: [loose.status, await loose.json()], notMet: [notMet.status, await notMet.json()] };
+    });
+    assert.deepEqual(out.loose, [400, { code: 'ACCEPTANCE_INVALID', error: `R-x-9 is not an agreed ${word}` }], `flag ${on}`);
+    assert.deepEqual(out.notMet, [400, { code: 'ACCEPTANCE_INVALID', error: `R-comp-4: a ${word} a person confirms is marked met` }], `flag ${on}`);
+  }
+});

@@ -357,3 +357,62 @@ test('s10: it judges the line, the tab at Simple and Expert, the side panel, the
   assert.match(s, /uiLevel[^\n]*simple|setLevel\([^)]*simple|['"]simple['"]/, 'a Simple walk of the tab');
   assert.match(s, /textDecoration|text-decoration/, 'the underline is read on hover and focus');
 });
+
+// ── Shaper slice 12 (D16, T12, R-qa-9): the criteria surface, a marked feature's Shaper words on five cells ───────────
+/** The `criteria` section of the script: from its SURFACE guard to the next top-level `if (` or the closing log. */
+const criteriaPart = (s) => {
+  const at = s.search(/\|\| process\.env\.SURFACE === 'criteria'\) \{/);
+  if (at < 0) return '';
+  const rest = s.slice(at);
+  const end = rest.slice(1).search(/\n(?:if \(|\/\/ Slice 16 \(R-qa-5\): each ask)/);
+  return end < 0 ? rest : rest.slice(0, end + 1);
+};
+
+test('s12: it adds the criteria surface (SURFACE=criteria), skips the world loop for it, and the header names it', () => {
+  const s = src();
+  assert.match(s, /\(!process\.env\.WORLD && !process\.env\.SURFACE\) \|\| process\.env\.SURFACE === 'criteria'\) \{/, 'run alone or in a full run');
+  assert.match(s, /WORLDS = [^\n]*SURFACE !== 'criteria'/, 'excluded from the default world loop');
+  assert.match(s.slice(0, s.indexOf('\nimport ')), /SURFACE=criteria/, 'the header comment names the surface');
+  assert.ok(criteriaPart(s), 'the criteria section');
+});
+
+test('s12: the five cells of a marked feature, shot light and dark at 1280px and 360px', () => {
+  const part = criteriaPart(src());
+  assert.match(part, /CRITERIA_CELLS = \['tab', 'overview', 'start', 'ship', 'stop'\]/, 'the five cells, in order');
+  assert.match(part, /for \(const theme of THEMES\)/);
+  assert.match(part, /for \(const width of \[WIDE, SIDE_NARROW\]\)/, '1280px and 360px');
+  assert.match(part, /criteria-\$\{[A-Za-z.]*cell[A-Za-z.]*\}-\$\{[A-Za-z.]*theme[A-Za-z.]*\}-\$\{[A-Za-z.]*width[A-Za-z.]*\}\.png/,
+    'shots named criteria-{cell}-{theme}-{width}.png');
+});
+
+test('s12: the cells read the new words: the tab, the Overview label, Start shaping, the Ship card and a run stop', () => {
+  const part = criteriaPart(src());
+  assert.match(part, /\.gpage-tabs \.rd-tab\[data-tab=\\?["']requirements\\?["']\]/, 'the tab is read by its kept id');
+  assert.match(part, /['"]Story criteria['"]/, 'the tab and the Overview label read "Story criteria"');
+  assert.match(part, /\.gpage-labels[^\n]*data-fact=\\?["']requirements\\?["']/, 'the Overview card\'s label row');
+  assert.ok(part.includes("'Start shaping'"), 'the Start card\'s main button');
+  assert.match(part, /\.stopa-main|\.care-go/, 'the Start card\'s main is read');
+  assert.match(part, /ask-shipcard/, 'the Ship card is read');
+  assert.match(part, /\bcriteri(?:on|a)\b[^\n]*(?:stop|Your turn)|(?:stop|Your turn)[^\n]*\bcriteri(?:on|a)\b/, 'a run stop in the new words');
+  assert.match(part, /\/requirement\/i/, 'no cell of the marked feature says "requirement"');
+});
+
+test('s12: at 360px the tab strip shows "Story criteria" whole, and the step chip and the label carry the H6 tip as aria-description', () => {
+  const part = criteriaPart(src());
+  assert.match(part, /\.gpage-tabs/);
+  assert.match(part, /check\([\w.]*\.sw <= [\w.]*\.cw\b[^\n]*(?:SIDE_NARROW|360)/, 'the tab strip: scrollWidth <= clientWidth at 360px');
+  assert.match(part, /\.step-head \.ask-mcard-kind|\.ask-mcard-kind/, 'the Requirements step\'s chip');
+  assert.match(part, /aria-description/);
+  assert.match(part, /NEW_WORDS\.tip|Story criteria: what must be true for this story to be done\./, 'compared with the H6 sentence');
+});
+
+test('s12: a marked feature with the flag off keeps today\'s words, light and dark at 1280px', () => {
+  const part = criteriaPart(src());
+  assert.match(part, /CRITERIA_OFF_CELLS = \['start', 'tab'\]/, 'the two flag-off cells');
+  assert.match(part, /shaperSmallRuns['"]?\s*:\s*false/, 'the flag is turned off for these cells');
+  assert.ok(part.includes("'Start requirements'"), 'the older Start card\'s button');
+  // With the flag off dev draws no feature-layout tab (app.js storeGroupFeature): the walk checks what it does draw.
+  assert.match(part, /['"]Requirements['"]/, 'the walk names today\'s tab word');
+  assert.match(part, /criteria-off-\$\{[A-Za-z.]*cell[A-Za-z.]*\}-\$\{[A-Za-z.]*theme[A-Za-z.]*\}-1280\.png/, 'criteria-off-{cell}-{theme}-1280.png');
+  assert.doesNotMatch(part, /criteria-off-[^\n]*-360/, 'the flag-off cells are shot at 1280px only');
+});

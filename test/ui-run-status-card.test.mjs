@@ -826,3 +826,13 @@ test('s8 sliceHeadModel: a held resume and a never-started wait are not marked s
     assert.ok(!out.still, st.word);
   }
 });
+
+// Slice 12 (H): the member check fold's name is an option; the chat card's marked one card passes "Story criteria".
+test('slice 12 (H): renderMemberRows names the member check fold by checkLabel; without it "Requirements"', () => {
+  const doc = dom();
+  const lineOf = (opts) => renderMemberRows(doc, reqRow(), { checks: { p1: REQ_CHECK }, ...opts })
+    .querySelector('.run-member-main > .plan-check-line .plan-fold-text').textContent;
+  assert.equal(lineOf({ checkLabel: 'Story criteria' }), 'Story criteria 2/3 · 1 to fix');
+  assert.equal(lineOf({}), 'Requirements 2/3 · 1 to fix');
+  assert.equal(lineOf({ oneLine: true }), 'Requirements 2/3 · 1 to fix', 'another option keeps the default');
+});

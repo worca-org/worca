@@ -10,7 +10,8 @@ const load = () => import('../src/shared/shape/stored-words.mjs');
 
 test('the new words are fixed and frozen, and the reader fragment takes both plurals', async () => {
   const W = await load();
-  assert.deepEqual({ ...W.NEW_WORDS }, { agreed: 'Story criteria agreed', approval: 'Story criteria approval', one: 'criterion', many: 'criteria' });
+  assert.deepEqual({ ...W.NEW_WORDS }, { agreed: 'Story criteria agreed', approval: 'Story criteria approval', one: 'criterion', many: 'criteria',
+    name: 'Story criteria', start: 'Start shaping', tip: 'Story criteria: what must be true for this story to be done.' });
   assert.ok(Object.isFrozen(W.NEW_WORDS));
   assert.equal(W.REQ_MANY_SRC, '(?:requirements|criteria)');
 });
@@ -121,4 +122,50 @@ test('R-arch-6: the module has no import line, and holds its own old "agreed" li
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   assert.doesNotMatch(code, /^\s*import\b|^\s*export\b[^;\n]*\bfrom\s+['"]|\bimport\s*\(/m);
   assert.ok(src.includes("'Requirements agreed'"), 'the old line is compared against its own literal');
+});
+
+// ── Slice 12 (H1-H6, H9, D1): the one source of the words, by a boolean ────────────────────────────────────────────────
+const TIP = 'Story criteria: what must be true for this story to be done.';
+
+test('D1: NEW_WORDS also holds the name, the Start button and the H6 tooltip', async () => {
+  const { NEW_WORDS } = await load();
+  assert.equal(NEW_WORDS.name, 'Story criteria');
+  assert.equal(NEW_WORDS.start, 'Start shaping');
+  assert.equal(NEW_WORDS.tip, TIP);
+  assert.ok(Object.isFrozen(NEW_WORDS));
+});
+
+test('D1: criteriaWords(true) gives the new words, criteriaWords(false) today\'s words exactly; both frozen', async () => {
+  const W = await load();
+  assert.equal(typeof W.criteriaWords, 'function', 'stored-words.mjs exports criteriaWords');
+  assert.deepEqual({ ...W.criteriaWords(true) },
+    { name: 'Story criteria', lower: 'story criteria', one: 'criterion', many: 'criteria', start: 'Start shaping', tip: TIP });
+  assert.deepEqual({ ...W.criteriaWords(false) },
+    { name: 'Requirements', lower: 'requirements', one: 'requirement', many: 'requirements', start: 'Start requirements', tip: '' });
+  assert.ok(Object.isFrozen(W.criteriaWords(true)));
+  assert.ok(Object.isFrozen(W.criteriaWords(false)));
+  assert.equal(W.criteriaWords(true).tip, W.NEW_WORDS.tip, 'the tip is read from NEW_WORDS');
+  assert.equal(W.criteriaWords(true).start, W.NEW_WORDS.start, 'the Start label is read from NEW_WORDS');
+  assert.deepEqual({ ...W.criteriaWords() }, { ...W.criteriaWords(false) }, 'no argument reads off');
+});
+
+test('D1: criteriaCount: "1 criterion" / "{n} criteria" on, today\'s "1 requirement" / "{n} requirements" off', async () => {
+  const W = await load();
+  assert.equal(typeof W.criteriaCount, 'function', 'stored-words.mjs exports criteriaCount');
+  assert.deepEqual([0, 1, 2, 29].map((n) => W.criteriaCount(n, true)), ['0 criteria', '1 criterion', '2 criteria', '29 criteria']);
+  assert.deepEqual([0, 1, 2, 29].map((n) => W.criteriaCount(n, false)), ['0 requirements', '1 requirement', '2 requirements', '29 requirements']);
+});
+
+test('D1: criteriaCount reads a non-integer count as 0, in both wordings', async () => {
+  const W = await load();
+  for (const v of [undefined, null, 2.5, Number.NaN, '3', Infinity]) {
+    assert.equal(W.criteriaCount(v, true), '0 criteria', String(v));
+    assert.equal(W.criteriaCount(v, false), '0 requirements', String(v));
+  }
+});
+
+test('D1: never "criterions": no count from 0 to 100 and no word set holds it', async () => {
+  const W = await load();
+  for (let n = 0; n <= 100; n += 1) assert.doesNotMatch(`${W.criteriaCount(n, true)} ${W.criteriaCount(n, false)}`, /criterions|requirementss/i, String(n));
+  assert.doesNotMatch(JSON.stringify([W.criteriaWords(true), W.criteriaWords(false), W.NEW_WORDS]), /criterions/i);
 });

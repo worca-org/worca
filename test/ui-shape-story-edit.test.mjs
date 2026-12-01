@@ -752,7 +752,7 @@ test('R-po-5: postStoryEdit passes a start version through, a whole number or "N
 // ── sized again after each edit: "Sizing again…", the new sentence, and the focus kept across the repaint ──────────
 const SIZING = 'Sizing again…';
 const sentence = (size, requirements, runs) =>
-  `This is a ${size} task, about ${requirements} requirements. Worca writes them down first, then builds in about ${runs} runs.`;
+  `This is a ${size} task, about ${requirements} story criteria. Worca writes them down first, then builds in about ${runs} runs.`;
 const BEFORE = sentence('large', 16, 8);   // Thorough on the first size
 /** The care keys of a frame sized `size` with `requirements`. */
 const sized = (size = 'medium', requirements = 9, over = {}) => ({
@@ -804,7 +804,7 @@ test('R-po-5 (example): removing "Who receives it" raises the open count to 1, s
   assert.equal(card.whyText(), SIZING, 'until the new size arrives');
   card.paint(resizedStory(next), sized('medium', 9));
   await tick();
-  assert.equal(card.whyText(), 'This is a medium task, about 9 requirements. Worca writes them down first, then builds in about 5 runs.');
+  assert.equal(card.whyText(), 'This is a medium task, about 9 story criteria. Worca writes them down first, then builds in about 5 runs.');
 });
 
 test('R-qa-1 / R-qa-10: while sizing Start requirements is enabled, has no aria-disabled, takes the focus and starts', async () => {

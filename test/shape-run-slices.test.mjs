@@ -1,8 +1,9 @@
 // test/shape-run-slices.test.mjs — slice 4 (plan in slices): the shape request fields, the outline answer, and the
 // shaping state that carries the feature and the outline.
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveShapeRequest, validateOutlineAnswer, initialShaping } from '../src/core/shape/run.mjs';
+import { resolveShapeRequest, validateOutlineAnswer, initialShaping, validatePlanAnswer } from '../src/core/shape/run.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 import { DEFAULT_PERSPECTIVES } from '../src/shared/shape/perspectives.mjs';
 
 const sl = (id, over = {}) => ({
@@ -231,3 +232,36 @@ test('resolveShapeRequest C5: a Verifier ticket keeps its requirement texts and 
   assert.deepEqual(r, { ok: true, shape: { verify }, workflowId: 'wf_shape_verify' });
 });
 
+
+// ── Shaper slice 12 (Step 6): plan-answer and start refusals in the new words ────────────────────────────────────────
+useTempHome(after);   // the live flag reads settings too: never the developer's
+function withFlag(on, fn) {
+  const prev = process.env.WORCA_FLAGS;
+  if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+  try { return fn(); } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
+}
+const NO_EX = (n) => ({ ok: false, passed: 8 - n, total: 8, items: Array.from({ length: n }, (_, i) => ({ id: `R-po-${i + 1}`, pass: false, code: 'no-example' })) });
+const OTHER = { ok: false, passed: 7, total: 8, items: [{ id: 'R-po-1', pass: false, code: 'duplicate' }] };
+const refusal = (criteria, smallRuns) => validatePlanAnswer({ decision: 'approve' }, { criteria, smallRuns }).errors[0].message;
+
+test('slice 12: a marked plan answer refused with the flag on counts criteria; unmarked or flag off keeps requirements', () => {
+  withFlag(true, () => {
+    assert.equal(refusal(NO_EX(1), true), '1 criterion has no example yet: ask for changes');
+    assert.equal(refusal(NO_EX(2), true), '2 criteria have no example yet: ask for changes');
+    assert.equal(refusal(OTHER, true), 'the criteria check has 1 to fix: ask for changes');
+    assert.equal(refusal(NO_EX(1), false), '1 requirement has no example yet: ask for changes');
+    assert.equal(refusal(OTHER, false), 'the requirements check has 1 to fix: ask for changes');
+  });
+  withFlag(false, () => {
+    assert.equal(refusal(NO_EX(2), true), '2 requirements have no example yet: ask for changes');
+    assert.equal(refusal(OTHER, true), 'the requirements check has 1 to fix: ask for changes');
+  });
+});
+
+test('slice 12: the requirements-stage start refusals name story criteria with the live flag; flag off keeps today\'s', () => {
+  const ask = (shape, workflowId, on) => withFlag(on, () => resolveShapeRequest({ shape, workflowId }, { internal: true, smallRuns: on }).error);
+  assert.equal(ask({ size: 'small' }, 'wf_shape_req', true), 'the story criteria stage needs a medium or large task');
+  assert.equal(ask({ size: 'small' }, 'wf_shape_req', false), 'the requirements stage needs a medium or large task');
+  assert.equal(ask({ size: 'large' }, 'wf_shape_slice_req', true), 'wf_shape_slice_req runs only as a slice of a feature with agreed criteria');
+  assert.equal(ask({ size: 'large' }, 'wf_shape_slice_req', false), 'wf_shape_slice_req runs only as a slice of a feature with agreed requirements');
+});

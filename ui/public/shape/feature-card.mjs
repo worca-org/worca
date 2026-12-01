@@ -15,7 +15,7 @@ import { describeWorkingRun, VERIFIER_CHECKING } from '../../../src/shared/shape
 import { confirmHold } from '../../../src/shared/shape/ship-ledger.mjs';
 import { runStatus } from '../../../src/shared/shape/run-status.mjs';
 import { stopLinesOf } from './stop-list.mjs';
-import { effortOn } from './effort-word.mjs';
+import { effortOn, criteriaOn } from './effort-word.mjs';
 import { careStory } from '../../../src/shared/shape/story.mjs';
 import { describesRunStops } from './feature-actions.mjs';
 
@@ -135,12 +135,13 @@ const ONE_DETAIL = Object.freeze({
   S0: ({ start, story, reading }) => (start && story && effortOn() ? 'Check the story and start'
     : !start && reading ? READING_DETAIL
     : start ? (effortOn() ? 'Pick the effort' : 'Pick the Care, then the roles write the requirements') : 'Worca sizes the feature'),
-  S1: ({ q }) => `${plural(q, 'decision')}, then you agree the requirements`,
-  S2: () => 'The roles write the requirements',
-  S3: () => 'Agree the requirements, then the Split',
+  // Slice 12 (D2): `criteria` is the live flag AND the card's marker.
+  S1: ({ q, criteria }) => `${plural(q, 'decision')}, then you agree the ${criteria ? 'criteria' : 'requirements'}`,
+  S2: ({ criteria }) => (criteria ? 'The roles write the story criteria' : 'The roles write the requirements'),
+  S3: ({ criteria }) => (criteria ? 'Agree the criteria, then the Split' : 'Agree the requirements, then the Split'),
   S4: () => SPLIT_WORKING,
   // C1 (D21): the Prototype step's detail per moment, from its open ask or the card's saved state.
-  SP: ({ proto }) => prototypeDetail(proto),
+  SP: ({ proto, criteria }) => prototypeDetail(proto, { criteria }),
   S5: () => 'Check the plan, then the Planner proposes the runs',       // until B4 removes plan approval
   S6: () => SPLIT_PROPOSED,
   S7: ({ asking }) => (asking ? SPLIT_PROPOSED : SPLIT_WORKING),
@@ -309,6 +310,7 @@ export function oneCardModel({ own = null, card = null, snapOf = () => null } = 
   const reading = state === 'S0' && !pq && !!own && !!own.shaping && own.shaping.storyReading === true;
   const detail = ONE_DETAIL[state]({
     reading,
+    criteria: criteriaOn(undefined, card.smallRuns === true),
     start: !!pq && pq.kind === 'care',
     story: !!pq && !!careStory(pq),
     proto: pq && pq.kind === 'prototype' ? pq.prototype : card.prototype || null,

@@ -408,3 +408,22 @@ test('D7: a Verifier run of a feature started without the flag writes no record 
   assert.deepEqual(rows.map((r) => r.meta), [null, null]);
   assert.deepEqual(rows.map((r) => r.text), [awayLine('R-po-1').text, 'Verifier: 1 ships with a gap · decided by you']);
 });
+
+// ── Shaper slice 12 (D7): the Verifier's answered line counts a changed criterion on a marked feature ─────────────────
+test('slice 12: a marked feature\'s Verifier line says "1 changed criterion" with the flag on; unmarked or flag off keep "requirement"', { timeout: 150_000 }, async () => {
+  const lineOf = async ({ marked = true, on = true, tag }) => {
+    process.env.WORCA_MOCK_VERIFY = JSON.stringify([['R-po-2']]);
+    const prev = process.env.WORCA_FLAGS;
+    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+    try {
+      const h = start({ ref: { texts: TEXTS, featureId: verifiedFeature({ marked }) }, tag,
+        on: { gate: reply(decide({ id: 'R-po-2', answer: 'change', text: 'requirement 2, new words' })) } });
+      assert.equal((await ended(h.done)).status, 'done');
+      // The "stopped to ask" line of the open question is not the answered line under test.
+      return auditOf(h.orch).filter((t) => t.startsWith('Verifier:') && t !== 'Verifier: stopped to ask');
+    } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
+  };
+  assert.deepEqual(await lineOf({ tag: 's12-on' }), ['Verifier: 1 changed criterion · decided by you']);
+  assert.deepEqual(await lineOf({ marked: false, tag: 's12-unmarked' }), ['Verifier: 1 changed requirement · decided by you']);
+  assert.deepEqual(await lineOf({ on: false, tag: 's12-off' }), ['Verifier: 1 changed requirement · decided by you']);
+});

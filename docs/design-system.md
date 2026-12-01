@@ -441,7 +441,7 @@ on hover, its corner and focus ring), `--field` when pressed, where its badge ta
 `--ov-role-name` column, so the badges of a column share one left edge, and is cut with "…"; the badge never shrinks or
 wraps; in two columns only the count may be cut with "…", its title keeping it in full. No new colour,
 no motion, no theme rule. Keyboard: each role is a button (Tab, Enter or Space); Show all moves the focus to the role it
-cleared. Screen readers: each button reads "Design, building, 1 of 3 requirements built" with `aria-pressed`; the narrowed
+cleared. Screen readers: each button reads "Design, building, 1 of 3 criteria built" with `aria-pressed`; the narrowed
 line is a polite live region that announces each narrowing, the 0 runs line too; clearing announces nothing, and the
 pressed state and the focus carry it.
 
@@ -589,7 +589,7 @@ The Verifier's question when a round finds gaps: one question per gap, before an
 `ui/public/shape/gap-question.mjs` (`buildGapQuestion`), tested by `test/ui-shape-gap-question.test.mjs`; the step card
 (`ui/public/shape/step-card.mjs`) draws it on every surface that answers a stop. It is the card question
 (`buildChatQuestion`, `ui/public/chat/question.mjs`) with one `.qblock` per gap: the gap's id, its why once, and three
-`.qopt` answers (Add a fix run, Ship with the gap, Change the requirement), Add a fix run preset. No list repeats the
+`.qopt` answers (Add a fix run, Ship with the gap, Change the criterion), Add a fix run preset. No list repeats the
 gaps. It adds no class and no CSS of its own. A gap Away mode already answered has no `.qblock`: it is one line above the
 questions, "R-po-1 → fix · decided by Away mode". A gap held for you says why under its title, "Held for you: the
 Verifier calls this a judgement call".

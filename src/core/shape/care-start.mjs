@@ -50,11 +50,11 @@ function historyOf(entry, position) {
 /**
  * The Start step's ask body (`{ kind: 'care', care }`). Never throws: a failing estimate or figures read gives null /
  * "not enough history yet" and one warn. `fillNotes` is the orchestrator's own resolveGraph probe (its registry and
- * agents dir); `effort` words the warn "Effort". Seams: `deps.history`, `deps.figures`, `deps.roleModel(engine, 'everyday'|'deep'|'second')`, `deps.warn`.
+ * agents dir); `effort` words the warn "Effort"; `criteria` (live flag AND a marked feature) counts the pick reason in criteria. Seams: `deps.history`, `deps.figures`, `deps.roleModel(engine, 'everyday'|'deep'|'second')`, `deps.warn`.
  */
-export async function careStartAsk({ prompt, size, projectDir = null, engine = 'claude', fillNotes = null, effort = false, deps = {} } = {}) {
+export async function careStartAsk({ prompt, size, projectDir = null, engine = 'claude', fillNotes = null, effort = false, criteria = false, deps = {} } = {}) {
   const facts = careFactsOf({ prompt, size });
-  const pick = worcaCarePick(facts);
+  const pick = worcaCarePick(facts, { criteria: criteria === true });
   const failed = [];
   let perRun = null;
   try { perRun = estimateGraph(GRAPH_SHAPE_WORKFLOW, (deps.history || stepHistory)()); } catch (err) { failed.push(`estimate: ${err?.message || err}`); }

@@ -5,7 +5,25 @@
 // a saved line; the callers gate the re-word on the live flag and a marked feature.
 
 /** The new words. Slice 12's writers take theirs from here, so a reader and a writer cannot drift apart. */
-export const NEW_WORDS = Object.freeze({ agreed: 'Story criteria agreed', approval: 'Story criteria approval', one: 'criterion', many: 'criteria' });
+export const NEW_WORDS = Object.freeze({ agreed: 'Story criteria agreed', approval: 'Story criteria approval', one: 'criterion', many: 'criteria',
+  name: 'Story criteria', start: 'Start shaping', tip: 'Story criteria: what must be true for this story to be done.' });
+
+const WORDS_ON = Object.freeze({ name: NEW_WORDS.name, lower: 'story criteria', one: NEW_WORDS.one, many: NEW_WORDS.many,
+  start: NEW_WORDS.start, tip: NEW_WORDS.tip });
+const WORDS_OFF = Object.freeze({ name: 'Requirements', lower: 'requirements', one: 'requirement', many: 'requirements',
+  start: 'Start requirements', tip: '' });
+
+/** Slice 12 (D1): the words for the Shaper's items. `on` is the gate (live flag AND a marked feature); off is today's words. */
+export function criteriaWords(on) {
+  return on ? WORDS_ON : WORDS_OFF;
+}
+
+/** "1 criterion" / "{n} criteria" on, "1 requirement" / "{n} requirements" off. A non-integer count reads as 0. */
+export function criteriaCount(n, on) {
+  const k = Number.isInteger(n) ? n : 0;
+  const w = criteriaWords(on);
+  return `${k} ${k === 1 ? w.one : w.many}`;
+}
 
 /** A regex fragment for a counted plural, in either word. */
 export const REQ_MANY_SRC = '(?:requirements|criteria)';

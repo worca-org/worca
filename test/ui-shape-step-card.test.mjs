@@ -956,22 +956,22 @@ test('R-qa-10: the Split whose rule nobody can waive draws no main button, only 
   }
 });
 
-test('R-qa-11: while a check fails, "Agree 16 requirements" is aria-disabled with the app\'s reason as tooltip and aria-description', async () => {
+test('R-qa-11: while a check fails, "Agree 16 criteria" is aria-disabled with the app\'s reason as tooltip and aria-description', async () => {
   const list = Array.from({ length: 17 }, (_, i) => ({ id: `R-po-${i + 1}`, text: `The export keeps rule ${i + 1}` }));
   const items = list.map((c) => ({ id: c.id, label: `${c.id} · ${c.text}`, pass: true, example: 'case' }));
   items.push({ id: 'R-po-1', label: 'R-po-1 · no example', pass: false, code: 'no-example', detail: 'no example yet' });
   const pq = { id: 'q-req-16', kind: 'plan', nodeId: 'requirements', plan: { round: 1, revisable: true, nodeId: 'requirements', smallRuns: true, lead: 'architect', decisions: [],
     criteria: { ok: false, passed: 17, total: 18, items, criteria: list } } };
-  const reason = '1 requirement has no example yet: ask for changes';
+  const reason = '1 criterion has no example yet: ask for changes';
   for (const [where, wrap] of Object.entries(FOUR_HOSTS)) {
     const m = await mountDescribed(pq, wrap);
-    const agree = m.$$('button').find((b) => b.textContent === 'Agree 16 requirements');
-    assert.ok(agree, `${where}: "Agree 16 requirements" is drawn`);
+    const agree = m.$$('button').find((b) => b.textContent === 'Agree 16 criteria');
+    assert.ok(agree, `${where}: "Agree 16 criteria" is drawn`);
     assert.equal(agree.getAttribute('aria-disabled'), 'true', where);
     assert.equal(agree.getAttribute('title'), reason, where);
     assert.equal(agree.getAttribute('aria-description'), reason, where);
     // The main button (Ask for changes) is on, so the Then line stays (brief D7).
-    assert.equal(m.$('.stopa-main')?.textContent, 'Ask for changes to 1 requirement', where);
+    assert.equal(m.$('.stopa-main')?.textContent, 'Ask for changes to 1 criterion', where);
     assert.equal(m.$('.stopa-then')?.textContent, 'Then: the roles write another round.', where);
     agree.click();
     await flush();
@@ -1060,4 +1060,79 @@ test('plainFormDrawn: needs a plain ask, a shown root and a shown .qpanel', () =
   assert.equal(plainFormDrawn(undefined, r), false);
   assert.equal(plainFormDrawn(root(), null), false);
   assert.equal(plainFormDrawn(root(), { ...r, ...SHAPING }), false, 'a Shaper run');
+});
+
+// ── Slice 12 (H2, H6, H9, D2, D6): a marked ask with the flag on names its step "Story criteria", with the tip on the chip ──
+const STORY_CRITERIA_TIP = 'Story criteria: what must be true for this story to be done.';
+/** Runs `fn(d)` with `d`, a page whose <html> carries `flags`, as the global document (stepChip and stepTitle read it). */
+function onCriteriaPage(flags, fn) {
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  const d = new JSDOM(`<!doctype html><html data-flags="${flags}"><body></body></html>`, { pretendToBeVisual: true }).window.document;
+  globalThis.document = d;
+  try { return fn(d); } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+}
+const CRITERIA_ASK = (plan = {}) => ({ id: 'q-req-h', kind: 'plan', nodeId: 'requirements', plan: { round: 1, revisable: true, nodeId: 'requirements',
+  lead: 'architect', decisions: [], criteria: { ok: true, passed: 1, total: 1, items: [{ id: 'R-po-1', label: 'R-po-1 · The export keeps its rule', pass: true, example: 'case' }],
+    criteria: [{ id: 'R-po-1', text: 'The export keeps its rule' }] }, ...plan } });
+
+test('H2: flag on and marked, stepChip reads "Story criteria" and stepTitle "Your turn: agree the story criteria"; unmarked or flag off, today\'s', () => {
+  const marked = CRITERIA_ASK({ smallRuns: true });
+  const unmarked = CRITERIA_ASK();
+  onCriteriaPage('shaperSmallRuns', () => {
+    assert.equal(stepChip(marked, {}), 'Story criteria');
+    assert.equal(stepTitle(marked), 'Your turn: agree the story criteria');
+    assert.equal(stepChip(unmarked, {}), 'Requirements', 'an unmarked ask with the flag on');
+    assert.equal(stepTitle(unmarked), 'Your turn: agree the requirements');
+  });
+  onCriteriaPage('', () => {
+    assert.equal(stepChip(marked, {}), 'Requirements', 'a marked ask with the flag off');
+    assert.equal(stepTitle(marked), 'Your turn: agree the requirements');
+  });
+});
+
+test('H9: flag on, the Prototype remark moment is titled "Change the criterion?"; flag off, today\'s', () => {
+  const remark = { id: 'proto-1', kind: 'prototype', prototype: { moment: 'remark' } };
+  onCriteriaPage('shaperSmallRuns', () => assert.equal(stepTitle(remark), 'Change the criterion?'));
+  onCriteriaPage('', () => assert.equal(stepTitle(remark), 'Change the requirement?'));
+});
+
+test('H6: on the drawn Requirements card of a marked ask with the flag on, the chip alone carries the tip as title and aria-description, with no tab stop', async () => {
+  const { renderPlanBody } = await import('../ui/public/shape/plan-body.mjs');
+  const draw = (flags, pq) => onCriteriaPage(flags, (d) => {
+    const panel = d.body.appendChild(d.createElement('div'));
+    panel.className = 'qpanel';
+    renderPlanBody(panel, pq, { doc: d, run: {}, extras: true, describe: flags !== '' && pq.plan.smallRuns === true, plain: false,
+      title: stepTitle(pq), chip: stepChip(pq), confirm: async () => true, submit: async () => true });
+    return panel;
+  });
+  const on = draw('shaperSmallRuns', CRITERIA_ASK({ smallRuns: true }));
+  const chip = on.querySelector('.ask-mcard-head .ask-mcard-kind');
+  assert.equal(chip.textContent, 'Story criteria');
+  assert.equal(chip.getAttribute('title'), STORY_CRITERIA_TIP);
+  assert.equal(chip.getAttribute('aria-description'), STORY_CRITERIA_TIP);
+  assert.equal(chip.hasAttribute('tabindex'), false, 'no tab stop');
+  assert.equal(on.querySelectorAll(`[title="${STORY_CRITERIA_TIP}"]`).length, 1, 'no other element has the tip');
+  assert.equal(on.querySelectorAll(`[aria-description="${STORY_CRITERIA_TIP}"]`).length, 1);
+  assert.equal(on.querySelector('.ask-mcard-title').hasAttribute('aria-description'), false);
+  for (const [flags, pq, why] of [['', CRITERIA_ASK({ smallRuns: true }), 'marked, flag off'], ['shaperSmallRuns', CRITERIA_ASK(), 'unmarked, flag on']]) {
+    const off = draw(flags, pq);
+    const c = off.querySelector('.ask-mcard-head .ask-mcard-kind');
+    assert.equal(c.textContent, 'Requirements', why);
+    assert.deepEqual([c.hasAttribute('title'), c.hasAttribute('aria-description')], [false, false], why);
+  }
+  const plain = stepHead(doc, 'Your turn: approve the plan', 'Plan').querySelector('.ask-mcard-kind');
+  assert.deepEqual([plain.hasAttribute('title'), plain.hasAttribute('aria-description')], [false, false], 'another chip gets no tip');
+});
+
+test('H9: a described requirement stop on a page with the flag on asks "Your turn: change the criterion?" in plain words; flag off, today\'s', () => {
+  const draw = (flags) => onCriteriaPage(flags, (d) => {
+    const panel = d.body.appendChild(d.createElement('div'));
+    panel.className = 'qpanel';
+    renderGateCard(panel, K_STOP, { doc: d, title: stepTitle(K_STOP), chip: stepChip(K_STOP), tagLevel: () => {}, describe: true, plain: true,
+      submit: async () => true });
+    return panel;
+  });
+  assert.equal(draw('shaperSmallRuns').querySelector('.ask-mcard-title').textContent, 'Your turn: change the criterion?');
+  assert.equal(draw('').querySelector('.ask-mcard-title').textContent, 'Your turn: change the requirement?');
 });

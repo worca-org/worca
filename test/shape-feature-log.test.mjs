@@ -546,3 +546,28 @@ test('D7: a second "stopped to ask" for the same question id writes no second li
   assert.equal(auditStoppedToAsk('asked001', { qid: null, stop: { run: 8 } }), false);
   assert.equal(rows().length, 2);
 });
+
+// ── Slice 12 (Step 3, Step 4): the one card's agreed row in the new words, and the new Prototype skip line read back ────
+const NEW_SKIP = 'Prototype skipped · no criteria with a screen';
+
+test('slice 12: with oneCard and effort (flag on, marked) the agreed row reads "Story criteria agreed"; otherwise today\'s', () => {
+  for (const lead of APPROVALS) {
+    const origin = [`${lead} **approve** by ann.`];
+    assert.deepEqual(buildDecisionLog({ origin, oneCard: true, effort: true }).map((l) => [l.run, l.text]), [[null, 'Story criteria agreed']], lead);
+    assert.deepEqual(buildDecisionLog({ origin, oneCard: true }).map((l) => l.text), [REQUIREMENTS_AGREED], `${lead}: flag off`);
+    assert.deepEqual(buildDecisionLog({ origin, effort: true }).map((l) => l.text), ['Plan approved'], `${lead}: unmarked`);
+  }
+  assert.deepEqual(buildDecisionLog({ origin: ['Requirements approval **approve** by night-mode.'], oneCard: true, effort: true }).map((l) => l.text),
+    ['Story criteria agreed · by Away mode']);
+  assert.equal(REQUIREMENTS_AGREED, 'Requirements agreed', 'the constant keeps its words');
+});
+
+test('D8: parsePrototypeLine reads the new no-screens skip line as it reads the old one, and the one card shows it', () => {
+  for (const l of ['Prototype skipped · no screen requirements', NEW_SKIP]) {
+    assert.deepEqual(LOG.parsePrototypeLine(`${l}.`), { kind: 'prototype', text: l }, l);
+    assert.deepEqual(LOG.parsePrototypeLine(l), { kind: 'prototype', text: l }, `${l}: no full stop`);
+  }
+  assert.deepEqual(buildDecisionLog({ origin: [`${NEW_SKIP}.`], oneCard: true }).map((l) => [l.run, l.text]), [[null, NEW_SKIP]]);
+  assert.deepEqual(buildDecisionLog({ origin: [`${NEW_SKIP}.`] }).map((l) => l.text), [], "not on dev's card");
+  assert.equal(LOG.parsePrototypeLine('Prototype skipped · no criteria'), null, 'only the whole sentence');
+});

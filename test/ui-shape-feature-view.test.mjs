@@ -1046,9 +1046,9 @@ test('slice 4: an old stop row without the record shows the generic sentence, it
     sr: { owned: [{ id: 'R-ux-4', text: 'Today\'s timeout text', shown: null }] } }));
   const row = itemOf(host, 'stop');
   assert.equal(row.closest('section').dataset.by, 'you');
-  assert.equal(sentenceOf(row), 'Kept a requirement as agreed');
+  assert.equal(sentenceOf(row), 'Kept a criterion as agreed');
   assert.equal(runOf(row), 'Run 3 · Retry logic');
-  assert.equal(rowTitle(row), 'Kept a requirement as agreed');
+  assert.equal(rowTitle(row), 'Kept a criterion as agreed');
   assert.doesNotMatch(host.textContent, /Today's timeout text|decided by you/);
 });
 
@@ -1380,7 +1380,7 @@ test('slice 5: run started and finished lines appear for each run from stored da
   const host = paintLog(logFeature({ slices, logFacts }));
   assert.deepEqual(logRows(host).map((li) => [logTimeOf(li).textContent, logTextOf(li)]), [
     ['10:00', 'Run 3 started'], ['09:50', 'Run 2 finished'], ['09:10', 'Run 2 started'],
-    ['09:00', 'Run 1 finished · 4 requirements built'], ['08:00', 'Run 1 started'],
+    ['09:00', 'Run 1 finished · 4 criteria built'], ['08:00', 'Run 1 started'],
   ]);
 });
 
@@ -1498,4 +1498,50 @@ test('slice 5: the Log\'s top sentence takes the Decisions sentence\'s style', a
   const of = (cls) => rules.filter((r) => r.sel.split(',').some((s) => new RegExp(`\\.${cls}(?![\\w-])`).test(s)));
   assert.ok(of('shape-decisions-lead').length > 0, 'the fixture: the Decisions sentence has its rules');
   for (const r of of('shape-decisions-lead')) assert.match(r.sel, /\.shape-log-lead(?![\w-])/, r.sel);
+});
+
+// ── Slice 12 (H9, D4): a marked feature's tabs count criteria with the flag on; the flag off keeps today's words ────────
+const reqsCapOf = (el) => el.querySelector('p.cap.shape-feature-reqs-cap').textContent;
+
+test('H9 Requirements tab: flag on, the caption counts criteria ("1 criterion" for one, "0 criteria" for none); flag off, today\'s', () => {
+  assert.equal(reqsCapOf(gridReqs()), '5 criteria · 4 owned by a run · 1 you confirm');
+  const care = d3Feature().ship.smallRuns.care;
+  const kinds = [{ id: 'R-ux-2', kind: 'confirmed', role: 'design' }];
+  const sr = shipLedger({ agreed: [{ id: 'R-ux-2', text: 'The words say who confirms' }], kinds, acceptance: [], runs: D3_RUNS('done') });
+  const one = feature({ id: 'f_h9_1', requirementKinds: kinds, ship: { ready: true, mode: null, smallRuns: { ...sr, care, base: 'main', order: [] } } });
+  assert.equal(reqsCapOf(gridReqs(one)), '1 criterion · 0 owned by a run · 1 you confirm');
+  const none = feature({ id: 'f_h9_0', requirementKinds: [], ship: { ready: false, mode: null, smallRuns: { owned: [], confirmed: [], care, base: 'main', order: [] } } });
+  assert.equal(reqsCapOf(gridReqs(none)), '0 criteria');
+  assert.equal(reqsCapOf(reqs()), '5 requirements · 4 owned by a run · 1 you confirm', 'flag off: today');
+  assert.equal(reqsCapOf(reqs(one)), '1 requirement · 0 owned by a run · 1 you confirm', 'flag off: today');
+});
+
+test('H9 Decisions tab: flag on, the agreed row and a stop kept for 2 read criteria; flag off, today\'s words', () => {
+  const agreed = rec('reqs', 'requirements', 'Requirements approval **approve** by ann.', { facts: { decision: 'approve' } });
+  const kept2 = KEPT_STOP({ key: 'keep2', facts: { option: 'keep', short: 'keep', ask: 'concern', plan: 'approve', reason: 'requirement', ids: ['R-ux-4', 'R-ux-5'] } });
+  const f = s4Feature({ history: [agreed, kept2] });
+  const on = paintTab(f);
+  assert.match(sentenceOf(itemOf(on, 'reqs')), /^The criteria were agreed\b/);
+  assert.equal(sentenceOf(itemOf(on, 'keep2')), 'Kept 2 criteria as agreed');
+  for (const key of ['reqs', 'keep2']) assert.doesNotMatch(`${itemOf(on, key).textContent}\n${rowTitle(itemOf(on, key))}`, /requirement|criterions/i, key);
+  const off = doc.createElement('div');
+  doc.body.replaceChildren(off);
+  paintFeatureDecisions(doc, off, f, s4Opts());
+  assert.equal(sentenceOf(itemOf(off, 'reqs')), 'The requirements were agreed', 'flag off: today');
+  assert.equal(sentenceOf(itemOf(off, 'keep2')), 'Kept 2 requirements as agreed', 'flag off: today');
+});
+
+test('H9 Log tab: flag on, a finished run counts the criteria built ("1 criterion" for one); flag off, today\'s', () => {
+  const slices = [
+    slice(1, 'done', { title: S4_TITLES[1], pipelineId: 'p1', requirements: { ids: [], check: { passed: 4, total: 4, items: [] } } }),
+    slice(2, 'done', { title: S4_TITLES[2], pipelineId: 'p2', requirements: { ids: [], check: { passed: 1, total: 1, items: [] } } }),
+  ];
+  const logFacts = { rounds: [], checks: [], runs: [{ run: 1, startedAt: at('08:00'), finishedAt: at('09:00') }, { run: 2, startedAt: at('09:10'), finishedAt: at('09:50') }] };
+  const f = logFeature({ slices, logFacts });
+  const finished = (host) => logRows(host).map(logTextOf).filter((t) => /finished/.test(t));
+  assert.deepEqual(finished(paintLog(f)), ['Run 2 finished · 1 criterion built', 'Run 1 finished · 4 criteria built']);
+  const off = doc.createElement('div');
+  doc.body.replaceChildren(off);
+  FeatureView.paintFeatureLogTab(doc, off, f, logOpts());
+  assert.deepEqual(finished(off), ['Run 2 finished · 1 requirement built', 'Run 1 finished · 4 requirements built'], 'flag off: today');
 });

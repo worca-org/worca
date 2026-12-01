@@ -562,3 +562,53 @@ test('D4: a Change answer records the requirement as it read before the change w
   assert.deepEqual(row.meta.facts.ids, ['R-arch-1']);
   assert.equal(row.meta.facts.text, 'Charts live in the store');
 });
+
+// ── Shaper slice 12 (D7): a marked slice run's requirement concern in the new words while the flag is on ────────────
+/** A slice run of `fx` whose plan approval carries a reviewer's concern on R-arch-1 (no proposed text), answered Keep. */
+async function concernKept(fx, on) {
+  const reviews = { rounds: [{ round: 1, pass: 1, target: 'plan', roles: [{ key: 'qa', label: 'QA', findings: [{ id: 'qa-1-1',
+    severity: 'major', title: 'the store is too slow', fix: 'use the DB', status: 'open', requirement: 'R-arch-1' }] }] }] };
+  let injected = false;
+  const stops = [];
+  const h = await withFlag(on, async () => {
+    const x = sliceRun(fx, {
+      shape: { ...SHAPE, slices: 'off', slice: { feature: fx.f.id, index: 2, total: 2, outline: structuredClone(OUTLINE) } },
+      setup: (o) => {
+        passing(o);
+        const real = o._planAsk.bind(o);
+        o._planAsk = (q) => { if (!injected) { injected = true; o.state.roleReviews = reviews; } return real(q); };
+      },
+      on: { plan: (q, orch) => {
+        stops.push(q.stop || null);
+        orch.answer(q.id, q.stop ? q.stop.options.find((o) => o.value === 'keep').payload : { decision: 'approve' });
+      } },
+    });
+    await x.done;
+    return x;
+  });
+  assert.ok(h.asked.some((q) => q.concern?.kind === 'requirement'), 'the fixture: a requirement concern was asked');
+  return { stops: stops.filter(Boolean), lines: auditOf(h.pid()) };
+}
+
+test('slice 12: a marked slice run with the flag on holds, asks and overrides a requirement concern in "criterion" words', async () => {
+  const { stops, lines } = await concernKept(marked, true);
+  assert.equal(stops.length, 1, 'the fixture: one stop');
+  assert.equal(stops[0].reason, 'requirement');
+  assert.deepEqual(stops[0].options.map((o) => [o.value, o.sub]),
+    [['keep', 'The run goes on with the criterion as agreed'], ['change', 'The run stops here so the criterion can change']]);
+  assert.ok(lines.includes('Plan approval held: a reviewer raised a concern about a criterion.'), lines.join('\n'));
+  assert.ok(lines.includes('Concern about a criterion overridden: R-arch-1 kept as agreed.'), lines.join('\n'));
+  assert.ok(!lines.some((t) => /requirement concern/i.test(t)), lines.join('\n'));
+});
+
+test('slice 12: the same concern keeps today\'s words on a marked run with the flag off and on an unmarked run with the flag on', async () => {
+  const off = await concernKept(marked, false);
+  assert.deepEqual(off.stops[0].options.map((o) => o.sub),
+    ['The run goes on with the requirement as agreed', 'The run stops here so the requirement can change']);
+  assert.ok(off.lines.includes('Plan approval held: a reviewer raised a requirement concern.'), off.lines.join('\n'));
+  assert.ok(off.lines.includes('Requirement concern overridden: R-arch-1 kept as agreed.'), off.lines.join('\n'));
+  const plain = await concernKept(unmarked, true);
+  assert.equal(plain.stops.length, 0, 'unmarked: dev\'s plain approval, no stop');
+  assert.ok(plain.lines.includes('Plan approval held: a reviewer raised a requirement concern.'), plain.lines.join('\n'));
+  assert.ok(plain.lines.includes('Requirement concern overridden: R-arch-1 kept as agreed.'), plain.lines.join('\n'));
+});

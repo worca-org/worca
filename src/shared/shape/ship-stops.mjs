@@ -5,6 +5,7 @@
 // or requirement id, so both wordings read the same. This module never builds a payload. Pure and browser-safe.
 
 import { fixRunPending } from './note-answers.mjs';
+import { criteriaCount } from './stored-words.mjs';
 
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 const count = (v) => (Number.isInteger(v) && v > 0 ? v : 0);
@@ -49,7 +50,7 @@ export function shipStop({ marks = 0, notes = 0, fixToAdd = 0, followUps = 0, pr
   return { reason: 'ship', marks: count(marks), notes: count(notes), fixToAdd: count(fixToAdd), followUps: count(followUps), prs: count(prs) || 1, options: [{ value: 'create' }] };
 }
 
-function describeShip(stop) {
+function describeShip(stop, { criteria = false } = {}) {
   const { marks, notes, prs } = stop;
   const fixToAdd = count(stop.fixToAdd);
   const followUps = count(stop.followUps);
@@ -58,8 +59,8 @@ function describeShip(stop) {
   const fix = fixToAdd ? { label: `Add ${plural(fixToAdd, 'fix run')}, then check again`, value: 'fix-runs' } : null;
   const row = (title, offReason, summary, then = null) => ({ key: 'ship', title, body: null, main: fix || create, then, other: null, offReason, summary });
   if (marks) {
-    return row(`Your turn: mark ${plural(marks, 'requirement')}`, `Blocked: ${marks} to mark${notes ? `, ${plural(notes, 'note')} to answer` : ''}`,
-      { label: `Mark ${plural(marks, 'requirement')}`, value: 'mark' });
+    return row(`Your turn: mark ${criteriaCount(marks, criteria)}`, `Blocked: ${marks} to mark${notes ? `, ${plural(notes, 'note')} to answer` : ''}`,
+      { label: `Mark ${criteriaCount(marks, criteria)}`, value: 'mark' });
   }
   if (notes) {
     return row(`Your turn: answer ${plural(notes, 'note')}`, `Blocked: ${plural(notes, 'note')} to answer`,

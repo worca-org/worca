@@ -7,7 +7,7 @@ import { SHAPE_CODE_ROLES, COVERAGE_ROLE } from '../review/requirements-coverage
 import { runStopWord, reviewerStopWord, waitsForRunWord } from './run-stops.mjs';
 import { isFinishedState } from '../run-model.mjs';
 import { describeWorkingRun } from './working-run.mjs';
-import { fixingFacts } from './role-review.mjs';
+import { fixingFacts, coverageLabel } from './role-review.mjs';
 
 /** The word each agent node of a slice graph shows while it works. */
 const WORD_OF = Object.freeze({
@@ -132,7 +132,7 @@ export const memberShortWord = (mb, { working = false } = {}) => cardShortWord(m
  * marked run, the flag on), a live row that would read `building` outside the Build stage reads `fixing`.
  * @returns {Array<{key: string, name: string, word: string, mark: 'live'|'paused'|'check'|'wait'}>}
  */
-export function runAgentRows(snap, { working = false } = {}) {
+export function runAgentRows(snap, { working = false, criteria = false } = {}) {
   const careRun = careRunOf(snap);
   if (!careRun) return [];
   const has = new Set((snap.stepper.graph && Array.isArray(snap.stepper.graph.nodes) ? snap.stepper.graph.nodes : []).map((n) => n && n.id));
@@ -144,7 +144,7 @@ export function runAgentRows(snap, { working = false } = {}) {
       ? { key: 'test-writer', name: 'Test writer', nodes: ['n_tests'] }
       : { key: 'tests-implementer', name: 'Tests · the Implementer', nodes: ['n_impl'] },
     { key: 'implementer', name: 'Implementer', nodes: ['n_impl'] },
-    ...CODE_ROLES.map((r) => ({ key: `code-review-${r.key}`, name: `Code review · ${r.label}`, nodes: CODE_NODES })),
+    ...CODE_ROLES.map((r) => ({ key: `code-review-${r.key}`, name: `Code review · ${coverageLabel(r.key, r.label, criteria)}`, nodes: CODE_NODES })),
   ];
   const active = activeIds(snap);
   const held = isHeld(snap) && String(snap.status || '') !== 'done';
@@ -184,17 +184,18 @@ function whoOf(name) {
  * Shaper small runs slice 10 (D7-D10): who works now on a flag-started run, as one line: the working line (runWorking),
  * then who. On a fix step it names the reviewers whose findings are fixed, in the words of their stage; otherwise the
  * live rows. Several: the first, then " and {n} more". `tip` names the run (by number, or by title in plain wording).
- * Null when no line shows (D8): no working description, a question waits, or no row is live. Never throws.
+ * Null when no line shows (D8): no working description, a question waits, or no row is live. Never throws. `criteria`
+ * (live flag AND a marked run) names the coverage role "Story criteria".
  * @returns {{line: string, who: string, stageLabel: string, detail: string, tip: string}|null}
  */
-export function runAgentsNow(snap, { form = 'technical', index = null, title = '' } = {}) {
+export function runAgentsNow(snap, { form = 'technical', index = null, title = '', criteria = false } = {}) {
   if (!snap || typeof snap !== 'object' || snap.pendingQuestion) return null;
   const work = runWorking(snap, { form, index, title });
   if (!work) return null;
-  const live = runAgentRows(snap, { working: true }).filter((r) => r.mark === 'live');
+  const live = runAgentRows(snap, { working: true, criteria }).filter((r) => r.mark === 'live');
   if (!live.length) return null;
   const run = snap.run && typeof snap.run === 'object' ? snap.run : null;
-  const fix = run ? fixingFacts(run, { stage: work.stage }) : null;
+  const fix = run ? fixingFacts(run, { stage: work.stage, criteria }) : null;
   const names = work.detail.startsWith('fixing') && fix && fix.by.length
     ? fix.by.map((label) => (work.stage === 'plan' ? `${label} plan reviewer` : `${label} reviewer`))
     : live.map((r) => whoOf(r.name));

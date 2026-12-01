@@ -829,3 +829,42 @@ test('painted tiles: no ticking class or anchor, and nothing the Tab key reaches
   assert.equal(host.querySelector('[aria-hidden="true"]'), null, 'a screen reader reads every value and label');
 });
 
+
+// ── Slice 12 (H2, H6, D2, D4): with the flag on, a marked feature's label row and tile say "Story criteria" ──────────────
+const STORY_CRITERIA_TIP = 'Story criteria: what must be true for this story to be done.';
+/** The feature layout's page painted in a document whose <html> carries `flags` (the global document while it paints). */
+function criteriaPage(flags, feature = featureOf({ runs: THREE_OF_FIVE, ledger: NINE_FOUR_BUILT })) {
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  const doc = trackDom(new JSDOM(`<!doctype html><html data-flags="${flags}"><body></body></html>`)).window.document;
+  globalThis.document = doc;
+  try {
+    const root = buildGroupPage(doc);
+    doc.body.append(root);
+    paintGroupPage(root, { row: rowOf(THREE_OF_FIVE), project: 'acme', tab: 'runs', overview: true, logs: true, requirements: true, feature },
+      { onAction: () => {}, onTab: () => {}, mountQuestion: () => {}, mountOverview: () => {}, mountDecisions: () => {}, logsHref: (mb) => mb.href || '#' });
+    return root;
+  } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+}
+const criteriaLabel = (root) => labelRow(root, 'requirements').querySelector('.rd-kv-k');
+
+test('H2, H6: flag on and marked, the label reads "Story criteria" with the tip as title and aria-description and no tab stop; the tile reads "story criteria built"', () => {
+  const root = criteriaPage('shaperSmallRuns');
+  const label = criteriaLabel(root);
+  assert.equal(label.textContent, 'Story criteria');
+  assert.equal(label.getAttribute('title'), STORY_CRITERIA_TIP);
+  assert.equal(label.getAttribute('aria-description'), STORY_CRITERIA_TIP);
+  assert.equal(label.hasAttribute('tabindex'), false, 'no tab stop');
+  assert.equal(root.querySelectorAll(`[title="${STORY_CRITERIA_TIP}"]`).length, 1, 'no other element has the tip');
+  assert.equal(root.querySelectorAll(`[aria-description="${STORY_CRITERIA_TIP}"]`).length, 1);
+  assert.deepEqual(tilesOf(root), [['3 of 5', 'runs done'], ['4 of 9', 'story criteria built'], ['$4.20', 'cost']]);
+  // H1: a marked feature with the flag off, and an unmarked one with the flag on, read as today.
+  const off = criteriaPage('');
+  assert.equal(criteriaLabel(off).textContent, 'Requirements');
+  assert.deepEqual([criteriaLabel(off).hasAttribute('title'), criteriaLabel(off).hasAttribute('aria-description')], [false, false]);
+  assert.deepEqual(tilesOf(off)[1], ['4 of 9', 'requirements built']);
+  const unmarked = criteriaPage('shaperSmallRuns', { ...featureOf({ runs: THREE_OF_FIVE }), ship: { ready: false, mode: null } });
+  assert.equal(criteriaLabel(unmarked).textContent, 'Requirements');
+  assert.equal(criteriaLabel(unmarked).hasAttribute('aria-description'), false);
+  assert.equal(tilesOf(unmarked).some(([, l]) => /criteri/.test(l)), false);
+});

@@ -332,7 +332,7 @@ test('feature page guide: the five tabs in order, the Ship card on Requirements,
   const doc = flat(read('shape-it-first.md'));
   assert.doesNotMatch(doc, /Mark and ship/);
   assert.deepEqual(missing(doc, [/Overview, Requirements, Decisions, Cost(?:,| and) Log\b/,
-    /status head[^.]*Mark (?:\{n\}|\d+) requirements|Mark (?:\{n\}|\d+) requirements[^.]*status head/i,
+    /status head[^.]*Mark (?:\{n\}|\d+) criteria|Mark (?:\{n\}|\d+) criteria[^.]*status head/i,
     /Ship card[^.]*(?:top of|first)[^.]*Requirements|Requirements[^.]*Ship card[^.]*(?:top|first)|Ship card[^.]*Requirements[^.]*(?:top|first)/i,
     /step log/i]), []);
 });
@@ -377,7 +377,7 @@ test('s7: confirm in place in the guide and the design system', () => {
 // Shaper small runs slice 8 (R-po-3): the gate on the Verifier's gaps.
 test('s8 (R-po-3): the Verifier part says it asks from round 1 before any run, with three answers per gap', () => {
   const part = smallPart('Runs stop, change and the Verifier');
-  assert.deepEqual(missing(part, ['from round 1', 'Add a fix run', 'Ship with the gap', 'Change the requirement', 'a reason is required']), []);
+  assert.deepEqual(missing(part, ['from round 1', 'Add a fix run', 'Ship with the gap', 'Change the criterion', 'a reason is required']), []);
   assert.doesNotMatch(part, /stops adding runs by itself/, 'the old bound rule is gone');
 });
 
@@ -793,8 +793,8 @@ test('the guides call the level Effort, and shape-it-first says a marked feature
 
 test('the first step\'s sentence: Effort and its record quotes it with its runs and the one without an estimate; the flag row names it', () => {
   assert.deepEqual({
-    care: missing(smallPart('Effort and its record'), [/about \d+ requirements\. Worca writes them down first, then builds in about \d+ runs/,
-      'Worca writes the requirements down first, then builds.']),
+    care: missing(smallPart('Effort and its record'), [/about \d+ story criteria\. Worca writes them down first, then builds in about \d+ runs/,
+      'Worca writes the story criteria down first, then builds.']),
     flagRow: missing(slices['feature-flags.md'], [/the first step['’]s sentence/]),
   }, { care: [], flagRow: [] });
 });
@@ -807,7 +807,8 @@ test('The first step: a paragraph after While Refiner reads says the head detail
   assert.ok(reads >= 0 && at > reads, 'after **While Refiner reads.**');
   const text = flat(paragraphs[at]);
   assert.deepEqual(missing(text, [/pick the effort/i, /check the story and start/i, /\btitle\b/i, /\bsentence\b/i, /\bStory\b/,
-    'Story not ready', 'fixed after Start', /\b520\b/, 'Gives up', /\bModels\b/, 'Estimate and what', /\bThen\b/, 'Start requirements']), []);
+    'Story not ready', 'fixed after Start', /\b520\b/, 'Gives up', /\bModels\b/, 'Estimate and what', /\bThen\b/, 'Start shaping']), []);
+  assert.doesNotMatch(text, /Start requirements/);
   assert.doesNotMatch(text, HOME_PATH);
 });
 
@@ -821,12 +822,12 @@ test('The first step: the flag row\'s Off part says a Start step already asked k
 // ---- Overview status card (slice 4, R-po-2): the card's parts, its readings and the PR actions in ⋯ ----------------
 test('overview card guide: the card\'s parts in order, the branch and Pull request readings, and the Project row', () => {
   const small = slices['shape-it-first.md'];
-  assert.deepEqual(missing(small, [/Where the work is/, /\d+ of \d+ runs done|\{d\} of \{n\} runs done/i, /Goal[^.]*Effort[^.]*Requirements/,
+  assert.deepEqual(missing(small, [/Where the work is/, /\d+ of \d+ runs done|\{d\} of \{n\} runs done/i, /Goal[^.]*Effort[^.]*Story criteria/,
     'Nothing is in it yet', /runs are in it/, 'Opens at Ship', /Opens after your/, /is open/, /are open/, /base branch/i,
     // Slice 10 (R-ux-6, R-qa-6): one bar, the stage said in words, and the role badges on one axis.
     /runs done" bar|\bone bar\b/i, /Run 6 of 9 · Build/, /badges? (?:share|on) one (?:left edge|axis)/i, /648px/, /Project row/i,
     // Slice 5: the Project row, then the four tiles, in place of the Runs and Total cost facts.
-    /Project row[^.]*tiles[^.]*runs done[^.]*requirements built[^.]*cost[^.]*time/i]), []);
+    /Project row[^.]*tiles[^.]*runs done[^.]*story criteria built[^.]*cost[^.]*time/i]), []);
   assert.doesNotMatch(small, /Project row and the other facts/, 'the Runs and Total cost rows are gone from this Overview');
   assert.doesNotMatch(small, /The run going now/, 'the current run\'s bar is gone from this Overview');
   assert.doesNotMatch(small, /Run \d+ reviewing · next: run/, 'the state line examples use the new wording');
@@ -877,8 +878,8 @@ test('design system: Status dot and symbols names the role row\'s static peach d
 });
 
 test('overview roles guide: the roles, their badge order and count, and narrowing the runs in both wordings', () => {
-  assert.deepEqual(missing(slices['shape-it-first.md'], [/asking role/i, BADGE_ORDER, /\{b\} of \{m\}|\d+ of \d+ requirements built/,
-    /Design · \d+ runs?|\{Role\} · \{n\} runs/, 'Show all', /R-[a-z]+-\d+, R-[a-z]+-\d+ · built/, /\d+ requirements · built/,
+  assert.deepEqual(missing(slices['shape-it-first.md'], [/asking role/i, BADGE_ORDER, /\{b\} of \{m\}|\d+ of \d+ criteria built/,
+    /Design · \d+ runs?|\{Role\} · \{n\} runs/, 'Show all', /R-[a-z]+-\d+, R-[a-z]+-\d+ · built/, /\d+ criteria · built/,
     'waiting for you']), []);
 });
 
@@ -911,8 +912,8 @@ const RUN_STOP_ROWS = {
   'requirement change with a new text': [/Your turn: change [^|]{1,40}?\?/, /Change [^|]{1,40}? and re-plan run/, 'Change it and re-plan',
     /Keep [^|]{1,40}? as agreed/, 'Keep it as agreed'],
   'its Then variants': [/changes? now; run [^|]{1,20}? plans from the new text\. No undo\./, /stops and re-plans\. No undo\./,
-    /run [^|]{1,20}? is added\. No undo\./, 'the requirement changes now; one run is added. No undo.'],
-  'requirement change with no text': [/Your turn: keep [^|]{1,40}? or stop run/, 'Your turn: keep the requirement or stop this run',
+    /run [^|]{1,20}? is added\. No undo\./, 'the criterion changes now; one run is added. No undo.'],
+  'requirement change with no text': [/Your turn: keep [^|]{1,40}? or stop run/, 'Your turn: keep the criterion or stop this run',
     /Keep [^|]{1,40}? and build run/, 'Keep it and build', /run [^|]{1,20}? builds the plan as written\./, /Stop run [^|]{1,20}? so [^|]{1,40}? can change/,
     'Stop this run so it can change'],
   outline: [/Your turn: the outline does not fit run/, /Your turn: the outline does not fit (?!run )/, /Build run [^|]{1,20}? as outlined/,
@@ -938,10 +939,10 @@ test('stop anatomy guide: every other run stop of D7 is listed in both wordings,
 
 // ---- slice 9 (R-po-4): the Start, Requirements, Prototype and Split rows of D7, in the same guide --------------------
 const STEP_STOP_ROWS = {
-  start: ['Your turn: pick the effort', 'Start requirements', /the roles write the requirements\./],
-  requirements: [/Your turn: agree [^|]{1,20}? requirements?/, /\bAgree [^|]{1,20}? requirements?\b/,
-    'the prototype is offered. A requirement can still change later', 'the runs are proposed. A requirement can still change later', 'Ask for changes'],
-  'requirements, a check fails': [/Your turn: fix [^|]{1,20}? requirement/, /Ask for changes to [^|]{1,20}? requirement/, 'the roles write another round'],
+  start: ['Your turn: pick the effort', 'Start shaping', /the roles write the criteria\./],
+  requirements: [/Your turn: agree [^|]{1,20}? criteri(?:on|a)\b/, /\bAgree [^|]{1,20}? criteri(?:on|a)\b/,
+    'the prototype is offered. A criterion can still change later', 'the runs are proposed. A criterion can still change later', 'Ask for changes'],
+  'requirements, a check fails': [/Your turn: fix [^|]{1,20}? criteri(?:on|a)\b/, /Ask for changes to [^|]{1,20}? criteri(?:on|a)\b/, 'the roles write another round'],
   'prototype offered': ['Your turn: prototype the screens first?', 'Build the prototype', /Design['’]s agents build the screens; you confirm before the split/,
     'Skip the prototype'],
   'prototype offered, Lean': ['Your turn: skip the prototype?', 'the split follows now. Cannot be undone'],
@@ -949,7 +950,7 @@ const STEP_STOP_ROWS = {
   'prototype built': ['Your turn: confirm the prototype', /Confirm the prototype of [^|]{1,20}? screens?/,
     'this version becomes the reference; the split follows. No undo.', 'Send remark'],
   'a remark changes a requirement': [/Change [^|]{1,40}? and rebuild its screens/, 'Change it and rebuild its screens',
-    'the requirement is rewritten and Design rebuilds its screens', /Keep [^|]{1,40}? as it is(?! agreed)/, 'Keep it as it is'],
+    'the criterion is rewritten and Design rebuilds its screens', /Keep [^|]{1,40}? as it is(?! agreed)/, 'Keep it as it is'],
   split: [/Your turn: approve [^|]{1,20}? runs/, /Start [^|]{1,20}? runs, one after another/, 'run 1 starts now, the rest follow. Pause and Stop stay'],
   'split, objections open': [/Your turn: [^|]{1,20}? objections? (?:is|are) open/, /Start [^|]{1,20}? runs and keep the split/,
     /run 1 starts now\. Recorded as [^|]{1,20}? objections? kept/],
@@ -985,7 +986,7 @@ const VERIFIER_STOP_ROWS = {
   'verifier gaps': [/Your turn: answer [^|]{1,20}? gaps?/, /Add [^|]{1,30}?fix runs?, then check again/, /Ship with [^|]{1,20}? gaps?/,
     /Change [^|]{1,30}?, then check again/, /the fix run(?:s|\(s\))? start(?:s|\(s\))? without asking; the Verifier checks again\./,
     'listed at Ship with your reason', 'a change run builds the new text; the Verifier checks again', 'Why it can ship as is first',
-    'The requirement as it should read first'],
+    'The criterion as it should read first'],
   'verifier stopped': ['Your turn: the Verifier stopped', 'The check did not finish. Nothing is added or shipped until it runs again.',
     'Run the Verifier check again', 'a fresh check starts.'],
 };
@@ -1021,7 +1022,7 @@ test('next step guide: the Ship rows paragraph says the summarised main in the s
   const at = text.indexOf('Ship rows');
   assert.ok(at >= 0, 'a "Ship rows" paragraph under Small runs');
   const para = flat(text.slice(at).split(/\n\s*\n/)[0]);
-  assert.deepEqual(missing(para, [/Mark (?:\{n\}|\d+) requirements/, /Answer (?:\{k\}|\d+) notes?/, /status head/i,
+  assert.deepEqual(missing(para, [/Mark (?:\{n\}|\d+) criteria/, /Answer (?:\{k\}|\d+) notes?/, /status head/i,
     /first open mark/i, /first (?:open|unanswered) note/i]), []);
 });
 
@@ -1118,7 +1119,7 @@ function anatomyRows() {
     .map((l) => l.split('|').slice(1, -1).map((c) => c.trim()));
 }
 const SHIP_ROWS = {
-  'marks open': { title: /^Your turn: mark (?:\d+|\{n\}) requirements?$/ },
+  'marks open': { title: /^Your turn: mark (?:\d+|\{n\}) criteri(?:on|a)$/ },
   'notes open': { title: /^Your turn: answer (?:\d+|\{n\}|\{k\}) notes?$/ },
   'a fix run chosen': { title: /^Your turn: add (?:\d+|\{a\}) fix runs?(?:\(s\))?$/, main: /Add (?:\d+|\{a\}) fix runs?(?:\(s\))?, then check again/,
     then: /fix runs?(?:\(s\))? starts?(?:\(s\))? and the Verifier checks again/ },
@@ -1210,7 +1211,7 @@ test('design system: Stop anatomy says the Runs list row reads only the stop\'s 
 test('s19: the Goal is the request\'s first sentence, never the split reason', () => {
   const small = slices['shape-it-first.md'];
   assert.deepEqual(missing(small, [/first sentence of the request that started the feature/, /never the Planner's reason for the split/,
-    /open requirement's full text is in its tooltip/]), []);
+    /open criterion's full text is in its tooltip/]), []);
   assert.doesNotMatch(small, /Goal is the feature's stored goal/);
 });
 
@@ -1291,7 +1292,7 @@ test('The story reaches the roles: a paragraph after Quiet composer says the sto
   assert.ok(at >= 0, 'a "**The story reaches the roles.**" paragraph in the Small runs section');
   assert.ok(quiet >= 0 && at > quiet, 'after **Quiet composer.**');
   const text = flat(paragraphs[at]);
-  assert.deepEqual(missing(text, ['Start requirements', /\bRefiner\b/, /\bauthor|\bby (?:Refiner|you|the person)\b/i, /open points?/i,
+  assert.deepEqual(missing(text, ['Start shaping', /\bRefiner\b/, /\bauthor|\bby (?:Refiner|you|the person)\b/i, /open points?/i,
     /\bquoted\b/i, /\bdata\b/i, /\bask/i, /\bsmall\b/i, /\bplanner\b/i, /\bclarify\b/i,
     'Story: ', /\bparts\b/i, /changed by you/i, /left out|leaves? out|\bzero\b|\bonly\b/i, /\bDecisions\b/, /\bStory\b[^.]*\brow\b|\brow\b[^.]*\bStory\b/i,
     /\bsize\b/i, /\bStart\b/, /\bmessage\b/i, /ordinary/i, /\bstory\b/i]), []);
@@ -1308,11 +1309,13 @@ test('R-po-6: the Small runs section says that once Start hands the story over, 
 
 // ── Slice 11 of the small-runs story (R-rel-3, D15, D16): the docs say the Verifier lines, and name Refiner ─────────
 const WHY_RUNS = 'All runs are done, so the result is checked against the requirements.';
+// Slice 12 (H): what a marked feature with the flag on reads, and so what the guide quotes.
+const WHY_MARKED = 'All runs are done, so the result is checked against the story criteria.';
 
 test('R-rel-3: shape-it-first says why the Verifier runs and where: the first line of an open stop', () => {
   assert.equal(VERIFIER.VERIFIER_WHY, WHY_RUNS);
   const parts = smallParagraphs().flatMap((p) => p.split(/\n(?=- )/)).map(flat);
-  const part = parts.find((p) => p.includes(WHY_RUNS)) || '';
+  const part = parts.find((p) => p.includes(WHY_MARKED)) || '';
   assert.ok(part, 'a paragraph quoting the sentence');
   assert.deepEqual(missing(part, [/first line/i, /\bstop(?:ped|s)?\b/i, /\bonce\b/i]), []);
 });
@@ -1353,7 +1356,7 @@ test('R-rel-3: shape-it-first says what happened to a finished round\'s gaps, an
 
 test('R-rel-3 example: the shape doc names Refiner, not Guide, and keeps the quiet composer, the story, the first step\'s order and the one bar', () => {
   const small = slices['shape-it-first.md'];
-  assert.deepEqual(missing(small, [WHY_RUNS, '**Refiner.**', '**Quiet composer.**', 'Story · ', /Then[^.]*Start requirements|Start requirements/,
+  assert.deepEqual(missing(small, [WHY_MARKED, '**Refiner.**', '**Quiet composer.**', 'Story · ', /Then[^.]*Start shaping|Start shaping/,
     /runs done" bar|\bone bar\b/i, "fix from the Verifier's round"]), []);
   // "guide" stays only as a code name (`guide`, GUIDE_*); a person reads Refiner.
   assert.doesNotMatch(read('shape-it-first.md'), /\bGuide\b/);
@@ -1447,4 +1450,55 @@ test('H7: the guide says readers accept both words, and that a saved Verifier li
   assert.ok(says(/Verifier/, /\bsaved\b|\bstored\b/i, /\bold words\b/i, /\bnew words\b/i, /Decisions tab/, /flag/i),
     'a saved Verifier line in the old words shows in the new words on the Decisions tab of a flag-started feature');
   assert.match(small, /nothing (?:that is )?(?:saved|stored) changes/i);
+});
+
+// ── Shaper slice 12 (H10, F1, F2, R-qa-13): the Shaper's items are story criteria ───────────────────────────────────
+const H10_SENTENCE = /The Shaper's items are story criteria; the Requirements feature's items are acceptance criteria\./g;
+/** The Small runs section split at its `### Off` part (flattened): [everything but Off, the Off part]. */
+function offSplit() {
+  const small = DOCS['shape-it-first.md'].text();
+  const at = small.indexOf('\n### Off\n');
+  assert.ok(at >= 0, 'the "### Off" part of the Small runs section');
+  const rest = small.slice(at + 1);
+  const end = rest.indexOf('\n### ', 1);
+  return [flat(small.slice(0, at + 1) + (end < 0 ? '' : rest.slice(end))), flat(end < 0 ? rest : rest.slice(0, end))];
+}
+
+test('s12 (H10): shape-it-first says exactly once, at the top of Small runs, that the Shaper\'s items are story criteria and the Requirements feature\'s are acceptance criteria', () => {
+  assert.equal((flat(read('shape-it-first.md')).match(H10_SENTENCE) || []).length, 1, 'once in the whole guide');
+  const paragraphs = smallParagraphs();
+  const words = paragraphs.findIndex((p) => p.startsWith('**The words.**'));
+  assert.ok(words > 0, 'a "**The words.**" paragraph in the Small runs section');
+  assert.ok(paragraphs.slice(0, words).some((p) => new RegExp(H10_SENTENCE.source).test(flat(p))), 'before **The words.**, at the section\'s top');
+});
+
+test('s12 (H5, D15): Small runs says "Start shaping", and only its Off part names "Start requirements", with the words going back to "Requirements"', () => {
+  const [rest, off] = offSplit();
+  assert.deepEqual(rest.match(/Start requirements/g) || [], [], 'no "Start requirements" outside Off');
+  assert.ok(rest.includes('Start shaping'), '"Start shaping" in the Small runs section');
+  assert.ok(off.includes('Start requirements'), 'the Off part names "Start requirements"');
+  const sentences = off.split(/(?<=\.)\s+/);
+  assert.ok(sentences.some((s) => /["“]Requirements["”]/.test(s) && /["“]Start requirements["”]/.test(s)),
+    'one Off sentence: the words go back to "Requirements" and "Start requirements"');
+  assert.match(off, /\bsaved\b[^.]*\bkeep\b[^.]*\bwords\b/i, 'lines saved while on keep their words');
+});
+
+test('s12 (F2): design-system.md\'s Role row and Gap question quote the criteria words', () => {
+  const role = designPart('Role row (checked)');
+  assert.ok(role.includes('"Design, building, 1 of 3 criteria built"'), 'the role button\'s name');
+  assert.doesNotMatch(role, /requirements built/);
+  const gap = designPart('Gap question');
+  assert.ok(gap.includes('(Add a fix run, Ship with the gap, Change the criterion)'), 'the three answers');
+});
+
+test('s12 (H5): ui-levels.md\'s Start step row ends with "Start shaping"; the Requirements step row reads "Agree criteria"', () => {
+  const rows = read('ui-levels.md').split('\n');
+  const start = rows.find((l) => l.startsWith('| Small runs, Start step:')) || '';
+  assert.ok(start, 'the Start step row');
+  assert.match(start, /, Start shaping \|/);
+  assert.doesNotMatch(start, /Start requirements/);
+  const req = rows.find((l) => /^\| Small runs, (?:Requirements|Story criteria) step:/.test(l)) || '';
+  assert.ok(req, 'the Requirements step row');
+  assert.match(req, /, Agree criteria \|/);
+  assert.doesNotMatch(req, /Agree requirements/);
 });

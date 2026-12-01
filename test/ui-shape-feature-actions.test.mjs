@@ -3,6 +3,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { readFileSync } from 'node:fs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { featureButtons, featureMenu, featureMenuItems, paintFeatureActions } from '../ui/public/shape/feature-actions.mjs';
 import { featureCardModel } from '../ui/public/shape/feature-card.mjs';
@@ -464,3 +465,23 @@ test('s16: the feature card\'s controls carry resumeHeld from the halted run\'s 
   assert.equal(controls(view({}))?.resumeHeld ?? null, null);
 });
 
+
+// Slice 12 (H): the halted Verifier's why line (VERIFIER_WHY) is drawn here on a described (marked, flag-on) feature.
+test('slice 12 (H): the halted Verifier\'s why line reads "story criteria" on a described (marked, flag-on) feature', () => {
+  const dom = track(new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>', { pretendToBeVisual: true }));
+  const doc = dom.window.document;
+  const host = doc.body.appendChild(doc.createElement('div'));
+  paintFeatureActions(doc, host, C({ describe: true, halted: true, haltedRun: null, verifyHalted: true, target: null }),
+    { act: async () => ({ ok: true }), confirm: async () => true, openPlan() {} });
+  assert.equal(host.querySelector('.shape-feature-held-why').textContent, 'All runs are done, so the result is checked against the story criteria.');
+});
+
+// Slice 12 (H, plan Risks): describedOf hands describeStop the gate (c.describe: the server sets `asks` only for a marked
+// feature with the flag on). No held, stopped or Verifier-stopped description says "requirement" today, so the
+// pass-through is pinned on the source.
+test('slice 12 (H): the described stops\' context carries criteria', () => {
+  const src = readFileSync(new URL('../ui/public/shape/feature-actions.mjs', import.meta.url), 'utf8');
+  const ctx = src.split('\n').filter((l) => /const ctx = \(index\) => \(\{/.test(l));
+  assert.equal(ctx.length, 1, 'one describe context');
+  assert.match(ctx[0], /\bcriteria\b/);
+});

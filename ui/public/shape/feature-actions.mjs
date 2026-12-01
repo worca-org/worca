@@ -9,7 +9,8 @@ import { paintStatusDot } from '../status-dot.mjs';
 import { ACTION_LABEL, RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { resumeLabel, heldResumeNote, heldResumeTitle } from '../../../src/shared/shape/run-status.mjs';
 import { describeStop, heldRunStop, stoppedRunStop } from '../../../src/shared/shape/stop-description.mjs';
-import { verifierStoppedStop, VERIFIER_WHY } from '../../../src/shared/shape/verifier.mjs';
+import { verifierStoppedStop, verifierWhy } from '../../../src/shared/shape/verifier.mjs';
+import { criteriaOn } from './effort-word.mjs';
 import { stepHead } from './step-card.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
 
@@ -60,7 +61,9 @@ export function drawsVerifierStop(c) {
  *  footer). */
 function describedOf(c, deps, { stopOpen, resumeListed, omit }) {
   if (!c || !c.describe || !c.active || stopOpen) return { held: null, stopped: null, verifier: null };
-  const ctx = (index) => ({ plain: !!deps.plain, runTitle: typeof deps.runTitleOf === 'function' ? deps.runTitleOf(index) || '' : '' });
+  // Slice 12 (D2): `describe` is set only on a marked feature: the live flag AND that marker.
+  const criteria = criteriaOn(undefined, !!c.describe);
+  const ctx = (index) => ({ plain: !!deps.plain, runTitle: typeof deps.runTitleOf === 'function' ? deps.runTitleOf(index) || '' : '', criteria });
   const heldStop = !c.halted && c.held ? heldRunStop(c.held) : null;
   // A host whose own footer draws Resume (`omit`) keeps it: the Resume shows once.
   const stoppedStop = c.halted && !omit.includes('resume') ? stoppedRunStop(c.haltedRun, c) : null;
@@ -237,7 +240,7 @@ export function paintFeatureActions(doc, host, c, deps, { omit = [], menu: withM
   const stopBlock = (cls, d, acts, { verifier = false } = {}) => {
     const box = doc.createElement('div'); box.className = cls;
     box.appendChild(stepHead(doc, d.title, ''));
-    if (verifier) line(box, VERIFIER_WHY);   // slice 11 of the small runs (D12): why the Verifier runs, first
+    if (verifier) line(box, verifierWhy(criteriaOn(doc, !!c.describe)));   // slice 11 of the small runs (D12): why the Verifier runs, first
     if (d.body) line(box, d.body);
     const actions = renderStopActions(doc, d, { onMain: () => pick[acts[0]](main), onOther: () => pick[acts[1]](other) });
     const main = actions.querySelector('.stopa-main');

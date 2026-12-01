@@ -116,6 +116,12 @@
 // 360px: the first role name whole (.run-work-tail not cut), the whole name in the title and accessible name
 // (`agents-four-{theme}-360.png`). With DEV_SHOTS_DIR set (the same surface run from a checkout of the checkpoint, whose
 // shots carry the same names), each shot is put beside dev's (`agents-vs-dev-…`).
+// Shaper slice 12 adds the `criteria` surface (SURFACE=criteria, H1-H6, H9): a marked feature with the flag on names the
+// Shaper's items story criteria. Five cells, per theme at 1280px and 360px (`criteria-{cell}-{theme}-{width}.png`): the
+// feature page's tab strip ("Story criteria", whole at 360px), the Overview card's "Story criteria" label (the H6 tip as
+// its aria-description), the Start card ("Start shaping") with the Requirements step's chip (the tip again), the Ship card
+// and a run stop ("keep the criterion"); no cell says "requirement". Then two flag-off cells at 1280px
+// (`criteria-off-{cell}-{theme}-1280.png`): the older Start card's "Start requirements" and no "Story criteria" tab.
 // Run: H=$(mktemp -d); env -u FORCE_COLOR HOME=$H VERIFY_PORT=4943 SHOTS_DIR=… node --disable-warning=ExperimentalWarning tools/verify-run-status-rows-cdp.mjs
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
@@ -130,7 +136,7 @@ const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p))
 const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0 ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
 if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
 const THEMES = ['light', 'dark'];
-const WORLDS = ['base', 'busy', 'held', 'change', 'failed'].filter((w) => (!process.env.WORLD || w === process.env.WORLD) && process.env.SURFACE !== 'work' && process.env.SURFACE !== 'stops' && process.env.SURFACE !== 'line' && process.env.SURFACE !== 'links' && process.env.SURFACE !== 'map' && process.env.SURFACE !== 'order' && process.env.SURFACE !== 'waiting' && process.env.SURFACE !== 'decisions' && process.env.SURFACE !== 'log' && process.env.SURFACE !== 'held-answer' && process.env.SURFACE !== 'agents-tab');   // WORLD=held runs one world
+const WORLDS = ['base', 'busy', 'held', 'change', 'failed'].filter((w) => (!process.env.WORLD || w === process.env.WORLD) && process.env.SURFACE !== 'work' && process.env.SURFACE !== 'stops' && process.env.SURFACE !== 'line' && process.env.SURFACE !== 'links' && process.env.SURFACE !== 'map' && process.env.SURFACE !== 'order' && process.env.SURFACE !== 'waiting' && process.env.SURFACE !== 'decisions' && process.env.SURFACE !== 'log' && process.env.SURFACE !== 'held-answer' && process.env.SURFACE !== 'agents-tab' && process.env.SURFACE !== 'criteria');   // WORLD=held runs one world
 const WIDE = 1280;
 const NARROW = 375;
 const SIDE_NARROW = 360;   // s5: the Runs list's narrow shot
@@ -181,6 +187,7 @@ const { runRolesOf } = await imp('../src/shared/shape/requirements.mjs');
 const { careRunGraph } = await imp('../src/core/shape/care-run.mjs');
 const { world, SIXTEEN_RUN_STATES, SIXTEEN_RUN_LINKS } = await imp('../test/helpers/shape-sixteen-runs.mjs');
 const { planStop, gateStop } = await imp('../src/shared/shape/run-stops.mjs');
+const { NEW_WORDS } = await imp('../src/shared/shape/stored-words.mjs');
 const { getDb } = await imp('../src/core/db.mjs');
 const { recordCostDelta } = await imp('../src/core/cost-budget.mjs');
 const { logMeta } = await imp('../src/shared/shape/feature-log.mjs');
@@ -202,7 +209,23 @@ const step = (nodeId, status = 'done') => ({ key: `x:${nodeId}:1`, executionId: 
 const { EventEmitter } = await import('node:events');
 // A stop is the plan approval's real payload (planStop): a requirement stop (an outline change) or a check stop.
 const CHECK = { ok: false, passed: 3, total: 8, items: [{ id: 'tests', label: 'Names its tests', pass: false, detail: 'no test is named' }] };
-const stopOf = (run, reason) => planStop(reason === 'requirement' ? { run, outlineChange: 'the runner cache needs its own run', node: 'n_refine' } : { run, check: CHECK, node: 'n_refine' });
+const stopOf = (run, reason) => planStop(reason === 'criterion'
+  ? { run, concern: { kind: 'requirement', title: 'the runner cache cannot be shared', requirements: [] }, node: 'n_refine', criteria: true }
+  : reason === 'requirement' ? { run, outlineChange: 'the runner cache needs its own run', node: 'n_refine' } : { run, check: CHECK, node: 'n_refine' });
+// Shaper slice 12: the first step (the Care ask) and the Requirements step of a marked run, as their asks carry them.
+const CARE_EST = (costUsd) => ({ costUsd, low: costUsd * 0.8, high: costUsd * 1.2 });
+const CARE_ASK = (run) => ({ id: `q${run}`, kind: 'care', care: { size: 'large',
+  facts: { touches: [], requirements: 12, subsystems: ['server'], screens: true, size: 'large' },
+  pick: { position: 'balanced', reason: 'Worca picks Balanced: it touches the screens and the server' },
+  positions: { lean: { description: 'Lean does', estimate: CARE_EST(12) }, balanced: { description: 'Balanced does', estimate: CARE_EST(18) },
+    thorough: { description: 'Thorough does', estimate: CARE_EST(24) } }, estimateCap: null,
+  history: { lean: { enough: false, line: 'Lean: not enough history yet' }, balanced: { enough: false, line: 'Balanced: not enough history yet' },
+    thorough: { enough: false, line: 'Thorough: not enough history yet' } }, names: {}, modelsLine: null } });
+const REQ_ASK = (run) => ({ id: `q${run}`, kind: 'plan', nodeId: 'n_reqrefine', executionId: 'x:n_reqrefine:1', plan: { nodeId: 'n_reqrefine',
+  port: 'requirements', file: 'requirements.md', round: 1, revisable: true, smallRuns: true, decisions: [],
+  criteria: { ok: true, passed: 2, total: 2, items: [{ id: 'R-po-1', label: 'R-po-1 · The merge gate blocks a red build', pass: true, example: 'a red build' },
+    { id: 'R-qa-1', label: 'R-qa-1 · The gate is tested', pass: true, example: 'a test' }],
+  criteria: [{ id: 'R-po-1', text: 'The merge gate blocks a red build' }, { id: 'R-qa-1', text: 'The gate is tested' }] } } });
 // s13: a gate stop is the review loop's real payload (gateStop): the Reviewer objects after its fix cycles ran out.
 const GATE_ISSUES = [{ severity: 'major', title: 'The cache key misses the lockfile', role: 'Reviewer' }];
 const gateOf = (run) => ({ id: `q${run}`, kind: 'gate', nodeId: 'n_review', executionId: 'x:n_review:1', issues: GATE_ISSUES,
@@ -217,7 +240,8 @@ function liveRun(featureId, run, pid, how) {
   const orch = new EventEmitter();
   // slice 7: the line surface seeds busy run 6 at n_review; s13: a gate stop waits at n_review, a clarify ask at n_clarify
   const at = how.stop === 'objection' ? 'n_review' : how.stop ? 'n_refine' : how.ask === 'clarify' ? 'n_clarify' : how.at || 'n_impl';
-  const pq = how.stop === 'objection' ? gateOf(run) : how.ask === 'clarify' ? clarifyOf(run)
+  const pq = how.stop === 'objection' ? gateOf(run) : how.ask === 'clarify' ? clarifyOf(run) : how.ask === 'care' ? CARE_ASK(run)
+    : how.ask === 'requirements' ? REQ_ASK(run)
     : how.stop ? { id: `q${run}`, kind: 'plan', nodeId: 'n_refine', executionId: 'x:n_refine:1',
       plan: { nodeId: 'n_refine', port: 'plan', file: 'plan.md', round: 1, revisable: true, check: CHECK }, stop: stopOf(run, how.stop) } : null;
   orch.state = { id: pid, status: 'running', title: how.title || `Run ${run}`, projectDir: proj, stepper,
@@ -289,6 +313,19 @@ const SPECS = {
   // review, its four code reviewers at once.
   'agents-tab': { spec: { done: [1, 2, 3, 4, 5, 6, 7, 8], states: { 9: { pipe: 'running', fix: 1, title: WORK_TITLE } } },
     then: (fx) => getDb().prepare('UPDATE shape_feature_slices SET title = ? WHERE feature_id = ? AND idx = ?').run(WORK_TITLE, fx.featureId, 9) },
+  // Shaper slice 12: the criteria surface's worlds: run 2 at a requirement stop with no id; the first step asked on run 1
+  // and the Requirements step on run 2; every run done, for the Ship card.
+  'criteria-stop': { spec: { done: [1], states: { 2: { stop: 'criterion' } } } },
+  'criteria-start': { spec: { done: [], states: { 1: { ask: 'care' }, 2: { ask: 'requirements' } } } },
+  'criteria-ship': { spec: { done: SIXTEEN_RUN_LINKS.map(({ run }) => run), states: {} }, then: (fx) => {
+    // The Verifier's clean check of the last run's head: with the flag on, Ship is ready only then.
+    const last = fx.pipelineOf(SIXTEEN_RUN_LINKS.length);
+    execFileSync('git', ['branch', '-f', `feat/${last}`], { cwd: proj });
+    const o = JSON.parse(getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(fx.featureId).outline);
+    o.verify = { checks: [{ round: 1, state: 'clean', head: { index: SIXTEEN_RUN_LINKS.length, pipelineId: last },
+      headSha: execFileSync('git', ['rev-parse', `feat/${last}`], { cwd: proj, encoding: 'utf8' }).trim(), result: { held: [], gaps: [] } }] };
+    getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify(o), fx.featureId);
+  } },
   'agents-four': { spec: { done: [1, 2, 3, 4, 5, 6, 7, 8], states: { 9: { pipe: 'running' } } }, at: { 9: 'n_review' } },
   // s13 order: base with run 3 paused, run 6 stopped and run 5 failed: each map dot is its row's dot.
   // Shaper slice 4: runs 1 to 3 done, nothing waits; and the same with run 4 stopped on a requirement.
@@ -2198,6 +2235,118 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'age
   }
   for (const [file, theme] of devPairs) await drawDevPair(file, theme);
   await metrics(WIDE);
+}
+
+// Shaper slice 12 (H1-H6, H9, D16): a marked feature's Shaper items read "Story criteria" / "criteria" with the flag on.
+if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'criteria') {
+  const CRITERIA_CELLS = ['tab', 'overview', 'start', 'ship', 'stop'];
+  const CRITERIA_OFF_CELLS = ['start', 'tab'];
+  /** A cell's drawn words: its text, every title / aria-label / aria-description, and the parts each cell checks. */
+  const CELL_READ = (sel) => `(() => {
+    const root = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => x.offsetParent);
+    if (!root) return null;
+    const attrs = [...root.querySelectorAll('*')].flatMap((e) => ['title', 'aria-label', 'aria-description'].map((a) => e.getAttribute(a) || ''));
+    const tab = document.querySelector('.gpage-tabs .rd-tab[data-tab="requirements"]');
+    const strip = document.querySelector('.gpage-tabs');
+    const label = document.querySelector('.gpage-labels [data-fact="requirements"] .rd-kv-k');
+    const chip = [...document.querySelectorAll('.step-head .ask-mcard-kind')].find((c) => c.offsetParent && c.textContent === 'Story criteria') || null;
+    const main = [...root.querySelectorAll('.care-go, .stopa-main')].find((b) => b.offsetParent) || null;
+    return { text: root.innerText, attrs: attrs.filter(Boolean).join(' | '),
+      tab: tab ? { text: tab.textContent, sw: strip.scrollWidth, cw: strip.clientWidth, own: { sw: tab.scrollWidth, cw: tab.clientWidth } } : null,
+      label: label ? { text: label.textContent, desc: label.getAttribute('aria-description'), title: label.getAttribute('title') } : null,
+      chip: chip ? { desc: chip.getAttribute('aria-description'), title: chip.getAttribute('title') } : null,
+      main: main ? main.textContent : null };
+  })()`;
+  const noRequirement = (where, m) => check(!!m && !/requirement/i.test(`${m.text}\n${m.attrs}`),
+    `${where}: no word "requirement" in the cell (${m && (`${m.text}\n${m.attrs}`.match(/[^\n]*requirement[^\n]*/i) || [''])[0]})`);
+  // seed() drops the previous world's live runs, so each cell seeds its world right before it is drawn.
+  let current = null; let routes = null;
+  const worldOf = (name) => { if (current !== name) { routes = seed(name); current = name; } return routes; };
+  const WORLD_OF = { tab: 'criteria-stop', overview: 'criteria-stop', stop: 'criteria-stop', start: 'criteria-start', ship: 'criteria-ship' };
+  const CELLS = {
+    tab: { route: () => routes.page, sel: '#group-detail .gpage-tabs', ready: `!!document.querySelector('.gpage-tabs .rd-tab[data-tab="requirements"]')` },
+    overview: { route: () => routes.page, sel: '#group-detail .gpage-card', ready: `!!document.querySelector('.gpage-labels [data-fact="requirements"] .rd-kv-k')` },
+    start: { route: () => `#running/run-${routes.pipelineOf(1)}`, sel: '#run-detail .care-start', ready: `!!document.querySelector('#run-detail .care-go')` },
+    ship: { route: () => `${routes.page}/requirements`, sel: '#group-detail .ask-shipcard', ready: `!!document.querySelector('#group-detail .ask-shipcard')` },
+    stop: { route: () => routes.card, sel: '.chat-rc', ready: `/Your turn: keep|keep the criterion/i.test(document.querySelector('.chat-rc')?.innerText || '')` },
+  };
+  for (const theme of THEMES) {
+    for (const width of [WIDE, SIDE_NARROW]) {
+      await metrics(width);
+      for (const cell of CRITERIA_CELLS) {
+        const c = CELLS[cell];
+        const where = `criteria ${cell}, ${theme}, ${width}px`;
+        worldOf(WORLD_OF[cell]);
+        await go(c.route(), theme);
+        if (!await waitFor(c.ready, `${where}: the cell is drawn`)) {
+          log(`     ${where}: on screen: ${await ev('document.querySelector("main, body").innerText.slice(0, 600).replace(/\\s+/g, " ")')}`);
+          continue;
+        }
+        await skipWelcome(); await sleep(500);
+        const m = await ev(CELL_READ(c.sel));
+        results.rows.push({ where, m });
+        noRequirement(where, m);
+        if (cell === 'tab') {
+          check(!!m && !!m.tab && m.tab.text === 'Story criteria', `${where}: the tab reads "Story criteria" (${m && m.tab && m.tab.text})`);
+          const own = (m && m.tab && m.tab.own) || { sw: 1, cw: 0 };
+          if (width === SIDE_NARROW) {
+            check(own.sw <= own.cw, `${where}: at ${SIDE_NARROW}px the "Story criteria" tab shows its words whole (${own.sw} > ${own.cw})`);
+            // The group page's strip keeps its sideways scroll at 360px (runs/running-detail-tab.css), with today's word
+            // too: the new word must make it no wider than "Requirements" does.
+            const today = await ev(`(() => { const t = document.querySelector('.gpage-tabs .rd-tab[data-tab="requirements"]');
+              const s = document.querySelector('.gpage-tabs'); const was = t.textContent; t.textContent = 'Requirements'; const r = { sw: s.scrollWidth, cw: s.clientWidth }; t.textContent = was; return r; })()`);
+            results.rows.push({ where: `${where}, today's word`, strip: today });
+            check(!!m && !!m.tab && m.tab.sw <= today.sw, `${where}: the tab strip is no wider than with "Requirements" (${m && m.tab && m.tab.sw} vs ${today.sw})`);
+          }
+        }
+        if (cell === 'overview') {
+          check(!!m && !!m.label && m.label.text === 'Story criteria' && m.label.desc === NEW_WORDS.tip && m.label.title === NEW_WORDS.tip,
+            `${where}: the label reads "Story criteria" with the tip as title and aria-description (${m && JSON.stringify(m.label)})`);
+        }
+        if (cell === 'start') check(!!m && m.main === 'Start shaping', `${where}: the main button reads 'Start shaping' (${m && m.main})`);
+        if (cell === 'ship') check(!!m && /Create (?:PR|\d+ PRs)/.test(m.text), `${where}: the ready Ship card is drawn (${m && m.text.slice(0, 120)})`);
+        if (cell === 'stop') check(!!m && /keep the criterion/i.test(m.text), `${where}: the run stop reads "keep the criterion" (Your turn)`);
+        await shotOf(c.sel, `criteria-${cell}-${theme}-${width}.png`);
+      }
+      // The Requirements step's chip, on run 2's page: the H6 tip as its aria-description.
+      { const where = `criteria step chip, ${theme}, ${width}px`;
+        worldOf('criteria-start');
+        await go(`#running/run-${routes.pipelineOf(2)}`, theme);
+        if (await waitFor(`[...document.querySelectorAll('.step-head .ask-mcard-kind')].some((c) => c.offsetParent && c.textContent === 'Story criteria')`, `${where}: the chip`)) {
+          const m = await ev(CELL_READ('#run-detail'));
+          check(!!m && !!m.chip && m.chip.desc === NEW_WORDS.tip && m.chip.title === NEW_WORDS.tip, `${where}: the chip carries the H6 tip as title and aria-description (${m && JSON.stringify(m.chip)})`);
+        } }
+    }
+  }
+  // Flag off: the same marked feature keeps today's words (the server and the page read the flag live).
+  const OFF_FLAGS = { shaperSmallRuns: false };
+  const was = process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = Object.entries(OFF_FLAGS).filter(([, on]) => on).map(([k]) => k).join(',');
+  await metrics(WIDE);
+  for (const theme of THEMES) {
+    for (const cell of CRITERIA_OFF_CELLS) {
+      const where = `criteria off ${cell}, ${theme}, 1280px`;
+      if (cell === 'start') {
+        worldOf('criteria-start');
+        await go(`#running/run-${routes.pipelineOf(1)}`, theme);
+        if (!await waitFor(`!!document.querySelector('#run-detail .care-go')`, `${where}: the Start card`)) continue;
+        await sleep(500);
+        const m = await ev(CELL_READ('#run-detail .care-start'));
+        check(!!m && m.main === 'Start requirements', `${where}: the older Start card's button reads 'Start requirements' (${m && m.main})`);
+        await shotOf('#run-detail .care-start', `criteria-off-${cell}-${theme}-1280.png`);
+      } else {
+        // With the flag off dev draws no feature-layout tab: the page keeps its four tabs and no "Story criteria".
+        worldOf('criteria-stop');
+        await go(routes.page, theme);
+        if (!await waitFor(`!!document.querySelector('#group-detail .gpage-tabs .rd-tab')`, `${where}: the tab strip`)) continue;
+        await sleep(500);
+        const tabs = await ev(`[...document.querySelectorAll('#group-detail .gpage-tabs .rd-tab')].filter((t) => !t.hidden).map((t) => t.textContent)`);
+        check(!tabs.includes('Story criteria') && !tabs.includes('Requirements'), `${where}: no "Story criteria" tab and none named 'Requirements' (${JSON.stringify(tabs)})`);
+        await shotOf('#group-detail .gpage-tabs', `criteria-off-${cell}-${theme}-1280.png`);
+      }
+    }
+  }
+  if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was;
 }
 
 // Slice 16 (R-qa-5): each ask and failed row word's colour, the computed --bg and their ratio.

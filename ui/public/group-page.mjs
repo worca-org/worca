@@ -23,6 +23,8 @@ import { narrowedRunsOf, narrowLine, paintRolePressed, revealNarrowLine } from '
 import { verifierRunRow, fixCause } from './shape/verifier-mark.mjs';
 import { verifierRunRowOf, fixCauseText } from '../../src/shared/shape/verifier.mjs';
 import { describeWorkingRun } from '../../src/shared/shape/working-run.mjs';
+import { criteriaOn } from './shape/effort-word.mjs';
+import { criteriaWords } from '../../src/shared/shape/stored-words.mjs';
 
 export const GROUP_TABS = Object.freeze([['runs', 'Runs'], ['overview', 'Overview'], ['decisions', 'Decisions'], ['logs', 'Logs']]);
 const el = (doc, tag, cls, text = '') => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
@@ -115,9 +117,11 @@ export function syncRequirementsTab(root, on) {
   const tab = root.querySelector('.gpage-tabs .rd-tab[data-tab="requirements"]');
   const panel = root.querySelector('.gpage-panel[data-tab="requirements"]');
   if (!on) { tab?.remove(); panel?.remove(); return; }
-  if (tab && panel) return;
   const doc = root.ownerDocument;
-  const t = el(doc, 'button', 'rd-tab tab', 'Requirements');
+  // Slice 12 (H2): the tab exists only for a marked feature, so the gate is the live flag; its id stays `requirements`.
+  const name = criteriaWords(criteriaOn(doc, true)).name;
+  if (tab && panel) { if (tab.textContent !== name) tab.textContent = name; return; }
+  const t = el(doc, 'button', 'rd-tab tab', name);
   t.type = 'button';
   t.setAttribute('role', 'tab');
   t.dataset.tab = 'requirements';
@@ -377,7 +381,7 @@ function paintRunsPart(root) {
   syncShowOrder(root, view.order || null, row.groupId, { plain: view.plain === true, words: view.order ? rowWords(row, view) : null });
   const wrap = syncNarrow(root, layout);
   const f = layout ? root.__roleFilter : null;
-  const narrowed = f ? narrowedRunsOf(view.feature, f.role, { plain: view.plain === true }) : null;
+  const narrowed = f ? narrowedRunsOf(view.feature, f.role, { plain: view.plain === true, criteria: criteriaOn(root.ownerDocument, !!view.feature?.ship?.smallRuns) }) : null;
   const order = root.querySelector('.gpage-panel[data-tab="runs"] > .gpage-order');
   if (order && order.hidden !== !!f) order.hidden = !!f;
   if (wrap) {

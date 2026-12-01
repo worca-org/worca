@@ -19,7 +19,7 @@
 // Sized again: 'story-sizing' ("Sizing again…" on an injected card, light and dark at 521) and 'story-sized' (the new
 // sentence after a removal posted on a live mock run started from a chat card, light and dark), each reading the
 // sentence's role and live value and Start's state; Tab reaches Start and the focus stays on it across the repaint.
-// One live mock run (wf_shape) then waits at the Start ask (care-1), presses Left, clicks "Start requirements" and reads
+// One live mock run (wf_shape) then waits at the Start ask (care-1), presses Left, clicks "Start shaping" and reads
 // the stored level. Writes the PNGs, effort-line-measure.json and effort-line-proof.md (each start shot paired with its
 // still B-effort-start-{state}-{theme}.png) to SHOTS_DIR.
 // NOT part of `npm test`: it needs Chrome. It writes the verdict "incomplete" first and stops with "timeout" after 30
@@ -399,7 +399,9 @@ const FIRST_MEASURE = `(() => {
     hostScrollWidth: document.getElementById('effort-proof').scrollWidth, hostClientWidth: document.getElementById('effort-proof').clientWidth };
 })()`;
 const FOLD_OPEN = 'document.querySelector("#effort-proof .care-fold")?.getAttribute("aria-expanded")';
-const { START_WHY_UNKNOWN } = await imp('../ui/public/shape/start-why.mjs');
+const { startWhySentence } = await imp('../ui/public/shape/start-why.mjs');
+// The flag is on and a Start ask is a marked run's, so the sentence with no number names the story criteria.
+const START_WHY_UNKNOWN = startWhySentence({ size: null, criteria: true });
 const firstShots = [];
 const flagsOn = await ev('document.documentElement.dataset.flags || ""');
 await width(WIDE);
@@ -425,7 +427,7 @@ for (const [state, cardWidth, theme] of FIRST_CELLS) {
         `${name}: the cap beside the track (cap.left ${m.cap.left.toFixed(1)} >= track.right ${m.track.right.toFixed(1)}, centres ${Math.abs(m.cap.cy - m.track.cy).toFixed(1)}px apart)`);
       else check(m.cap.top >= m.track.bottom, `${name}: the cap under the track (cap.top ${m.cap.top.toFixed(1)} >= track.bottom ${m.track.bottom.toFixed(1)})`);
       if (state === 'no-estimate') check(m.why === START_WHY_UNKNOWN && !m.dollar, `${name}: the sentence with no number and no "$" (${m.why})`);
-      else check(/^This is a large task, about 16 requirements\. Worca writes them down first, then builds in about 8 runs\.$/.test(m.why || ''), `${name}: the sentence (${m.why})`);
+      else check(/^This is a large task, about 16 story criteria\. Worca writes them down first, then builds in about 8 runs\.$/.test(m.why || ''), `${name}: the sentence (${m.why})`);
       check(m.fold === 'Estimate and what Thorough does', `${name}: the fold reads "${m.fold}"`);
       // The fold by real key presses on its native button: Enter opens it, Space shuts it.
       await ev('document.querySelector("#effort-proof .care-fold").focus(); 0');
@@ -539,7 +541,7 @@ const roTitle = await ev('document.querySelector("#effort-proof .effort-line").g
 check(['img', 'image'].includes(results.ax.readOnly?.role) && results.ax.readOnly.name === roTitle, `AX: the read-only line is an img named by its tooltip (${results.ax.readOnly?.name})`);
 await ev('document.getElementById("effort-proof")?.remove(); 0');
 
-// ---- one live mock run: wf_shape waits at the Start ask (care-1); Left, then "Start requirements"; the stored level.
+// ---- one live mock run: wf_shape waits at the Start ask (care-1); Left, then "Start shaping"; the stored level.
 const started = await (await post('/api/run', { projectDir: proj, prompt: 'Add card payments to checkout', workflowId: 'wf_shape', shape: { perspectives: ['product'] } })).json();
 const runId = started.runId;
 check(!!runId, `the live mock run started (${JSON.stringify(started).slice(0, 160)})`);
@@ -565,7 +567,7 @@ if (pq?.id === 'care-1') {
   results.live = { runId, pipelineId: pid, before, after, stored };
   const want = { lean: null, balanced: 'lean', thorough: 'balanced' }[before];
   check(after === want, `live: Left moves from ${before} to ${after}`);
-  check(stored?.position === want, `live: "Start requirements" stores ${stored?.position} (chosenBy ${stored?.chosenBy})`);
+  check(stored?.position === want, `live: "Start shaping" stores ${stored?.position} (chosenBy ${stored?.chosenBy})`);
   await post('/api/stop', { runId });
 }
 // ---- sized again after an edit: 'story-sizing' (an injected care-1 with a call in flight, `sizing: true`) at a 521px
@@ -593,7 +595,7 @@ for (const theme of THEMES) {
   check(m.why === SIZING_AGAIN, `${name}: the sentence reads "${m.why}"`);
   check(m.role === 'status' && m.live === 'polite', `${name}: a polite live region (role ${m.role}, aria-live ${m.live})`);
   check(ax?.role === 'status' && ax.live === 'polite', `${name}: AX status, live ${ax?.live}, name "${ax?.name ?? ''}"`);
-  check(m.goDisabled === false && m.goAriaDisabled === null, `${name}: Start requirements is enabled, no aria-disabled`);
+  check(m.goDisabled === false && m.goAriaDisabled === null, `${name}: Start shaping is enabled, no aria-disabled`);
   sizedShots.push([name, 'story-sizing', theme]);
   await shot(name);
 }
@@ -628,7 +630,7 @@ if (story?.parts?.length) {
   await ev('document.querySelector(".care-start [role=radio][aria-checked=true]")?.focus(); 0');
   let tabs = 0;
   while (tabs < 30 && !(await ev('document.activeElement?.classList.contains("care-go") || false'))) { await key('Tab'); tabs += 1; }
-  check(await ev('document.activeElement?.classList.contains("care-go") || false'), `Tab reaches Start requirements (${tabs} presses)`);
+  check(await ev('document.activeElement?.classList.contains("care-go") || false'), `Tab reaches Start shaping (${tabs} presses)`);
   const rev = story.revision;
   const gone = story.parts[0];
   const res = await post(`/api/shape/pipelines/${encodeURIComponent(spid)}/story`, { revision: rev, action: 'remove', id: gone.id });
@@ -650,17 +652,17 @@ if (story?.parts?.length) {
     const m = await ev(SIZED_MEASURE);
     const ax = await axOf('.care-start .care-why');
     results.measures.push({ state: 'story-sized', theme, ...m, ax, frame: frame ? { version: frame.version, size: frame.care?.size } : null });
-    check(/^This is a \w+ task, about \d+ requirements\. Worca writes them down first, then builds in about \d+ runs?\.$/.test(m.why || ''),
+    check(/^This is a \w+ task, about \d+ story criteria\. Worca writes them down first, then builds in about \d+ runs?\.$/.test(m.why || ''),
       `${name}: the new sentence (${m.why})`);
     check(m.role === 'status' && ax?.live === 'polite', `${name}: a polite live region (AX live ${ax?.live})`);
-    check(m.goDisabled === false && m.goAriaDisabled === null, `${name}: Start requirements is enabled, no aria-disabled`);
+    check(m.goDisabled === false && m.goAriaDisabled === null, `${name}: Start shaping is enabled, no aria-disabled`);
     sizedShots.push([name, 'story-sized', theme]);
     await shot(name);
   }
 }
 if (sizedRun) await post('/api/stop', { runId: sizedRun });
 
-// ---- 'story-start-open-field': one press of Start requirements with a changed field open saves the change and starts.
+// ---- 'story-start-open-field': one press of Start shaping with a changed field open saves the change and starts.
 // One live mock run per theme, started from a chat card like 'story-sized'. Its story's size is the mock read's size
 // (mockCheck of the same message), so the re-size the change starts returns the size the card shows and cannot cost a
 // second press. A pencil is clicked, the field's text replaced, the card shot, then Start clicked once: the run leaves
@@ -734,7 +736,7 @@ for (const theme of THEMES) {
   for (let i = 0; i < 100 && !left; i += 1) {
     if (runs.get(runId)?.pendingQuestion?.id !== 'care-1') left = true; else await sleep(100);
   }
-  check(left, `${name}: one press of Start requirements leaves care-1 within 10 s`);
+  check(left, `${name}: one press of Start shaping leaves care-1 within 10 s`);
   const errs = await ev('[...document.querySelectorAll(".plan-err")].map((e) => e.textContent).filter(Boolean)');
   check(errs.length === 0, `${name}: no .plan-err shows (${errs.join(' | ')})`);
   const stored = runs.get(runId)?.orch?._shapeRec?.story || null;

@@ -653,7 +653,7 @@ test('small runs: no example: approve refused with the no-example message, the h
   await h.done;
   assert.ok(refused, 'the requirements hold was raised');
   const errors = refused.err?.errors || refused.err?.payload?.errors;
-  assert.deepEqual(errors, [{ path: 'decision', code: 'invalid', message: '1 requirement has no example yet: ask for changes' }]);
+  assert.deepEqual(errors, [{ path: 'decision', code: 'invalid', message: '1 criterion has no example yet: ask for changes' }]);
 })));
 
 test('small runs: an example removed from the file during the hold is caught on approve', () => withSmallRuns(true, async () => {
@@ -671,7 +671,7 @@ test('small runs: an example removed from the file during the hold is caught on 
   });
   await h.done;
   assert.equal(ids.length, 2, 'asked again after the stale approve');
-  assert.ok(auditOf(h.orch).some((t) => /requirements changed during the hold/.test(t)));
+  assert.ok(auditOf(h.orch).some((t) => /criteria changed during the hold/.test(t)));
 }));
 
 const SEC_DESIGN = (round) => JSON.stringify([
@@ -1124,7 +1124,7 @@ test('small runs C2: run 1 follows its Care plan under every position (Test writ
     const audit = getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(h.orch.getState().id).map((r) => r.text);
     assert.ok(audit.some((t) => t.startsWith(`Effort ${label}: tests first, ${tw}, fix cycles ${want.fixCycles}, plan reviewers `)), audit.join('\n'));
     // The requirements review's round budget is audited in the same word.
-    assert.ok(audit.some((t) => t.startsWith(`Effort ${label}: requirements reviewed in at most `)), audit.join('\n'));
+    assert.ok(audit.some((t) => t.startsWith(`Effort ${label}: criteria reviewed in at most `)), audit.join('\n'));
   }
 }));
 
@@ -1147,4 +1147,23 @@ test('small runs C2: an unmarked sliced run 1 has no Care plan, no Test writer a
   assert.equal('careRun' in h.orch.state.stepper, false);
   assert.ok(!h.orch.state.stepper.graph.nodes.some((n) => n.id === 'n_tests'));
   assert.equal(h.orch.state.stepper.graph.wires.find((w) => w.id === 'w9').maxCycles, 3);
+}));
+
+// ── Shaper slice 12 (D7): a marked run's own audit lines in the new words while the flag is on ──────────────────────
+test('slice 12: a marked run with the flag on writes "Story criteria approval" and an Effort budget of criteria; the flag off at Care keeps today\'s words', () => withSmallRuns(true, async () => {
+  const on = startSR({ position: 'lean', projectDir: gitDir('shapereq-s12-on') });
+  assert.equal((await on.done).status, 'done');
+  const a = auditOf(on.orch);
+  assert.ok(a.some((t) => t.startsWith('Story criteria approval **approve**')), a.join('\n'));
+  assert.equal(a.filter((t) => t.startsWith('Requirements approval')).length, 0, a.join('\n'));
+  assert.ok(a.includes('Effort Lean: criteria reviewed in at most 1 round.'), a.join('\n'));
+
+  const off = startSR({ position: 'lean', projectDir: gitDir('shapereq-s12-off') });
+  off.orch.on('question', (q) => { if (q.kind === 'care') delete process.env.WORCA_FLAGS; });   // before startSR's setImmediate answer
+  assert.equal((await off.done).status, 'done');
+  assert.equal(off.orch._shapeRec?.smallRuns, true, 'the fixture: still a marked run');
+  const b = auditOf(off.orch);
+  assert.ok(b.some((t) => t.startsWith('Requirements approval **approve**')), b.join('\n'));
+  assert.ok(b.includes('Care Lean: requirements reviewed in at most 1 round.'), b.join('\n'));
+  assert.equal(b.filter((t) => t.startsWith('Story criteria approval')).length, 0);
 }));

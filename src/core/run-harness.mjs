@@ -187,6 +187,7 @@ import { decideAsk } from './night/decider.mjs';
 import { planRule } from './night/strategies.mjs';
 import { PLAN_ASK_KIND, initialShaping } from './shape/run.mjs';
 import { outlineKeptNote, outlineKeptStub, careAuditLine, logMeta } from '../shared/shape/feature-log.mjs';
+import { NEW_WORDS } from '../shared/shape/stored-words.mjs';
 import { logBy, auditStoppedToAsk } from './shape/feature-history.mjs';
 import { runNightAnalysis, readMemoryText } from './night/analysis.mjs';
 import { resolveDeciderPair } from './night/decider-model.mjs';
@@ -1506,7 +1507,7 @@ export class RunHarness extends EventEmitter {
     else if (pq.kind === PLAN_ASK_KIND && pq.plan?.outline) { line = `Slice outline **${d || 'answered'}** (round ${pq.plan.round || 1}${outlineKeptNote(pq.plan, d, value)})`; source = 'outline'; }
     else if (pq.kind === PLAN_ASK_KIND && pq.concern) { line = `Plan concern **${d === 'revise' ? 'accepted' : d === 'approve' ? 'overridden' : d || 'answered'}**`; source = 'concern'; }
     // B1 (D6): a marked run's requirements approval names its own step ("Requirements agreed" on the one card).
-    else if (pq.kind === PLAN_ASK_KIND && pq.plan?.requirements && this._shapeRec?.smallRuns) { line = `Requirements approval **${d || 'answered'}**`; source = 'requirements'; }
+    else if (pq.kind === PLAN_ASK_KIND && pq.plan?.requirements && this._shapeRec?.smallRuns) { line = shaperSmallRunsOn() ? `${NEW_WORDS.approval} **${d || 'answered'}**` : `Requirements approval **${d || 'answered'}**`; source = 'requirements'; }
     else if (pq.kind === PLAN_ASK_KIND) { line = `Plan approval **${d || 'answered'}**`; source = 'plan'; }
     else if (pq.kind === 'care') line = careAuditLine(value, { effort: shaperSmallRunsOn() });
     else if (pq.kind === 'prototype') line = `Prototype **${d || 'answered'}** (${pq.prototype?.moment || 'step'})`;   // C1

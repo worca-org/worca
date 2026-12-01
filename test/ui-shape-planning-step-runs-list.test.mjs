@@ -143,7 +143,7 @@ test('booted: a new Split with another count repaints the row, although its stat
 
 test('booted: the Requirements and Prototype steps say their step too', async () => {
   const { runId } = await openList(REQUIREMENTS);
-  assert.match(subOf(runId), yourTurn('Your turn: agree 4 requirements'));
+  assert.match(subOf(runId), yourTurn('Your turn: agree 4 criteria'));
   await ask(runId, OFFERED);
   assert.match(subOf(runId), yourTurn('Your turn: prototype the screens first?'));
   await ask(runId, REMARK);
@@ -159,7 +159,7 @@ test('booted: a plain-wording lead\'s row reads the plain remark title', async (
     applyFlags({ shaperSmallRuns: true }, app.document);
     await app.settle(6);
     const { runId } = await openList(REMARK);
-    assert.match(subOf(runId), yourTurn('Your turn: change the requirement?'));
+    assert.match(subOf(runId), yourTurn('Your turn: change the criterion?'));
     assert.doesNotMatch(subOf(runId), /R-ux-2/);
   } finally {
     served.answerer = () => json({ lead: null });

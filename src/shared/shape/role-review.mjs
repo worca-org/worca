@@ -6,10 +6,13 @@ import { extractChecklist } from './checklist.mjs';
 import { rolesForRound as engineRolesForRound, roleTaskId } from '../graph/role-review-step.mjs';
 import { roleCounts } from '../review/findings.mjs';
 import { describeWorkingRun } from './working-run.mjs';
+import { criteriaWords } from './stored-words.mjs';
 
 export const ROLE_REVIEW_MAX_ROUNDS = 2;
 const BLOCKING = new Set(['critical', 'major']);
 const oneLine = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
+/** Slice 12 (D12): the coverage role (key `requirements`) is drawn as "Story criteria" with `criteria`; its stored label stays. */
+export const coverageLabel = (key, label, criteria = false) => (criteria && key === 'requirements' ? criteriaWords(true).name : label);
 
 const asRole = (key) => ({ key, label: perspectiveByKey(key)?.label || key });
 
@@ -129,7 +132,8 @@ export function roleSummaries(roleReviews, scope = {}) {
     findings.sort((a, b) => SEV_ORDER.indexOf(a.severity) - SEV_ORDER.indexOf(b.severity));
     const open = findings.filter((f) => f.status === 'open' && BLOCKING.has(f.severity)).length;
     const counts = roleCounts({ findings });
-    return { key: rec.key, label: rec.label, findings, open, counts, text: `${rec.label} · ${countsText(counts)}` };
+    const shown = coverageLabel(rec.key, rec.label, scope.criteria === true);
+    return { key: rec.key, label: shown, findings, open, counts, text: `${shown} · ${countsText(counts)}` };
   });
 }
 
@@ -176,14 +180,15 @@ const labelOf = (key) => (perspectiveByKey(key) && perspectiveByKey(key).label) 
 /** Slice 7 (R-arch-7): the one fix count. While blocking findings of the last role-review round are being fixed (the
  *  round landed, no role reviews now, another node is active): their count and the labels of the roles that raised them.
  *  A skipped role carries the previous round's findings, so only the roles reviewed now count. Null otherwise. */
-function fixingOf(ctx) {
+function fixingOf(ctx, criteria = false) {
   if (!ctx || ctx.roleExec || !ctx.record || !ctx.active.length) return null;
   const openBy = ctx.record.roles.filter((x) => !x.skipped).flatMap((x) => (x.findings || [])
-    .filter((f) => f.status === 'open' && BLOCKING.has(f.severity)).map(() => x.label || labelOf(x.key)));
+    .filter((f) => f.status === 'open' && BLOCKING.has(f.severity)).map(() => coverageLabel(x.key, x.label || labelOf(x.key), criteria)));
   return openBy.length ? { count: openBy.length, by: [...new Set(openBy)] } : null;
 }
-/** @returns {{count: number, by: string[]}|null} */
-export const fixingFacts = (run, { stage = null } = {}) => fixingOf(roleContext(run, stage));
+/** `criteria` (live flag AND a marked run) names the coverage role "Story criteria" in `by`.
+ *  @returns {{count: number, by: string[]}|null} */
+export const fixingFacts = (run, { stage = null, criteria = false } = {}) => fixingOf(roleContext(run, stage), criteria === true);
 
 /**
  * Spec §4a "who is challenging, live": rows while a role-review round runs, its record's rows until Plan ends, or the
@@ -194,19 +199,19 @@ export const fixingFacts = (run, { stage = null } = {}) => fixingOf(roleContext(
  * The Refine line is the working run's sentence (working-run.mjs), from fixingFacts' count.
  * @returns {{rows:Array<{key:string,label:string,state:string,live:boolean}>, refine:string}|null}
  */
-export function liveRoleRows(run, { stage = null } = {}) {
+export function liveRoleRows(run, { stage = null, criteria = false } = {}) {
   const ctx = roleContext(run, stage);
   if (!ctx) return null;
   const { r, fact, steps, roleExec, rounds, record } = ctx;
   const label = labelOf;
   if (!roleExec) {
     if (!record) return null;
-    const fix = fixingOf(ctx);
+    const fix = fixingOf(ctx, criteria === true);
     if (fix) {
       return { rows: [], refine: describeWorkingRun({ stage, step: FIX_STEP[stage], detail: { fixing: fix.count, fixingBy: fix.by },
         held: false, verifierRound: null }).sentence };
     }
-    return { rows: record.roles.map((x) => ({ key: x.key, label: x.label || label(x.key),
+    return { rows: record.roles.map((x) => ({ key: x.key, label: coverageLabel(x.key, x.label || label(x.key), criteria),
       state: x.skipped ? 'skipped: nothing open' : worstText(x.findings), live: false })), refine: '' };
   }
   // This round's role rows only: a slice row's parentExecutionId is the active role node's execution.
@@ -220,7 +225,7 @@ export function liveRoleRows(run, { stage = null } = {}) {
       ? engineRolesForRound(prev.roles, Number(fact.round) || 1, prev).map(({ key, skip }) => ({ key, skip }))
       : [...new Set(mineRows.map((s) => String(s.taskId).slice('role-'.length)))].map((key) => ({ key, skip: false }));
   // A slice row is titled by its role's label; a skipped role's comes from its last record.
-  const named = (key) => (mine(key) && mine(key).title) || ((prev && prev.roles.find((x) => x.key === key)) || {}).label || label(key);
+  const named = (key) => coverageLabel(key, (mine(key) && mine(key).title) || ((prev && prev.roles.find((x) => x.key === key)) || {}).label || label(key), criteria);
   const rows = keys.map(({ key, skip }) => {
     if (skip) return { key, label: named(key), state: 'skipped: nothing open', live: false };
     const s = mine(key);

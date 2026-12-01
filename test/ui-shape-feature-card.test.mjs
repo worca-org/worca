@@ -1959,3 +1959,22 @@ test('R-po-3 card: the focused Skip goes on a frame with no ask yet, and the ste
   assert.equal(c.doc.activeElement, main, `focus is on ${c.doc.activeElement.tagName}.${c.doc.activeElement.className}`);
   c.done();
 });
+
+// ── Slice 12 (H9): with the flag on, the one card's details under the Requirements step say criteria ─────────────────
+test('H9 oneCardModel: flag on, S1 to S3 read "…then you agree the criteria", "The roles write the story criteria", "Agree the criteria, then the Split"', () => {
+  const WANT = { S1: '2 decisions, then you agree the criteria', 'S1 (one)': '1 decision, then you agree the criteria',
+    S2: 'The roles write the story criteria', S3: 'Agree the criteria, then the Split' };
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  try {
+    globalThis.document = trackDom(new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>')).window.document;
+    for (const [name, want] of Object.entries(WANT)) {
+      const [input, state] = ONE_CASES[name];
+      const m = oneCardModel(input);
+      assert.deepEqual([m.state, m.detail], [state, want], name);
+      assert.doesNotMatch(m.detail, /requirement|criterions/i, name);
+    }
+    globalThis.document = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
+    for (const name of Object.keys(WANT)) assert.equal(oneCardModel(ONE_CASES[name][0]).detail, ONE_CASES[name][3], `${name}, flag off: today`);
+  } finally { if (had) globalThis.document = prev; else delete globalThis.document; }
+});

@@ -361,3 +361,65 @@ test('E1: the waiting object equals the Decisions model\'s for the same input', 
   assert.deepEqual((await model(f, ctx({ waiting: { stops: [{ key: 'run-2' }] } }))).waiting,
     { n: 1, text: '1 decision is waiting for you', target: { kind: 'stop', key: 'run-2' } });
 });
+
+// ── Slice 12 (D8, H9): the new Prototype skip line read back, and the counts in the criteria words ─────────────────────
+const NEW_SKIP = 'Prototype skipped · no criteria with a screen';
+
+test('D8: the old and the new no-screens skip line each give a row, recorded or older, with their stored words', async () => {
+  const OLD_SKIP = SKIP_LINES['no-screens'];
+  const m = await model(view({ history: [
+    ev('e-old', 'prototype', `${OLD_SKIP}.`, { run: 1 }), ev('e-new', 'prototype', `${NEW_SKIP}.`, { run: 1 }),
+    old('o-old', `${OLD_SKIP}.`, { run: 1 }), old('o-new', `${NEW_SKIP}.`, { run: 1 }),
+  ] }));
+  assert.deepEqual(rowOf(m, 'o-new'), { key: 'o-new', run: 1, at: null, time: '', text: NEW_SKIP });
+  assert.deepEqual(rowOf(m, 'o-old'), { key: 'o-old', run: 1, at: null, time: '', text: OLD_SKIP });
+  assert.deepEqual(rowOf(m, 'e-new'), { key: 'e-new', run: 1, at: T('10:00'), time: '10:00', text: NEW_SKIP });
+  assert.deepEqual(rowOf(m, 'e-old'), { key: 'e-old', run: 1, at: T('10:00'), time: '10:00', text: OLD_SKIP });
+  const person = await model(view({ history: [old('p', 'Prototype skipped by you.', { run: 1 })] }));
+  assert.deepEqual(person.rows, [], 'the person\'s skip stays a decision');
+});
+
+test('H9: with criteria a finished run counts "4 criteria built" / "1 criterion built"; without it today\'s words', async () => {
+  const check = (passed, total) => ({ ids: [], check: { passed, total, items: [] } });
+  const slices = [
+    { index: 1, title: 'A', state: 'done', requirements: check(4, 5) },
+    { index: 2, title: 'B', state: 'done', requirements: check(1, 1) },
+    { index: 3, title: 'C', state: 'done', requirements: check(2, 2) },
+  ];
+  const logFacts = { ...NO_FACTS, runs: [1, 2, 3].map((run) => ({ run, startedAt: T('08:00'), finishedAt: T('09:00') })) };
+  const on = await model(view({ slices, logFacts }), ctx({ criteria: true }));
+  assert.deepEqual([1, 2, 3].map((n) => rowOf(on, `run-${n}-finished`).text),
+    ['Run 1 finished · 4 criteria built', 'Run 2 finished · 1 criterion built', 'Run 3 finished · 2 criteria built']);
+  const off = await model(view({ slices, logFacts }), ctx({ criteria: false }));
+  assert.deepEqual([1, 2, 3].map((n) => rowOf(off, `run-${n}-finished`).text),
+    ['Run 1 finished · 4 requirements built', 'Run 2 finished · 1 requirement built', 'Run 3 finished · 2 requirements built']);
+});
+
+test('H9: with criteria a Verifier check reads "all 29 criteria hold", "16 of 29 criteria hold", "the 1 criterion holds"', async () => {
+  const check = (round, state, held, gaps, added) => ({ round, state, held, total: held + gaps, gaps, added, at: T('13:00') });
+  const logFacts = { ...NO_FACTS, checks: [check(1, 'gaps', 16, 13, [6]), check(2, 'gaps', 3, 2, [6, 7]), check(3, 'gaps', 16, 13, []),
+    check(4, 'clean', 29, 0, []), check(5, 'clean', 1, 0, []), check(6, 'accepted', 3, 1, [])] };
+  const texts = async (c) => Object.fromEntries((await model(view({ logFacts }), c)).rows.map((r) => [r.key, r.text]));
+  assert.deepEqual(await texts(ctx({ criteria: true })), {
+    'check-1': 'The Verifier checked the feature: 16 of 29 criteria hold; run 6 was added',
+    'check-2': 'The Verifier checked the feature: 3 of 5 criteria hold; runs 6 and 7 were added',
+    'check-3': 'The Verifier checked the feature: 16 of 29 criteria hold',
+    'check-4': 'The Verifier checked the feature: all 29 criteria hold',
+    'check-5': 'The Verifier checked the feature: the 1 criterion holds',
+    'check-6': 'The check ended with 1 gap open',
+  });
+  assert.deepEqual(await texts(ctx()), {
+    'check-1': 'The Verifier checked the feature: 16 of 29 requirements hold; run 6 was added',
+    'check-2': 'The Verifier checked the feature: 3 of 5 requirements hold; runs 6 and 7 were added',
+    'check-3': 'The Verifier checked the feature: 16 of 29 requirements hold',
+    'check-4': 'The Verifier checked the feature: all 29 requirements hold',
+    'check-5': 'The Verifier checked the feature: the 1 requirement holds',
+    'check-6': 'The check ended with 1 gap open',
+  });
+});
+
+test('H9: in the plain wording with criteria the plain run names stay and only the noun changes', async () => {
+  const logFacts = { ...NO_FACTS, checks: [{ round: 1, state: 'gaps', held: 2, total: 4, gaps: 2, added: [3], at: T('13:00') }] };
+  const m = await model(view({ logFacts }), ctx({ plain: true, criteria: true }));
+  assert.equal(rowOf(m, 'check-1').text, 'The Verifier checked the feature: 2 of 4 criteria hold; Cache the test runner was added');
+});

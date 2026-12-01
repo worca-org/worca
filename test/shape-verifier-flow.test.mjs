@@ -1562,7 +1562,7 @@ test("s10 a person's changed requirement logs its change run and decided by you"
   w.settle(w.pids[3]);
   w.verifierSettles({ result: result(['R-po-3']), headSha: null,
     decision: answeredBy(decide(changeOf('R-po-3', 3, 'requirement 3, now with a filter')), { 'R-po-3': 'you' }) });
-  assert.deepEqual(gapLines(w), ['Gap R-po-3 → requirement changed, run 5 added · decided by you']);
+  assert.deepEqual(gapLines(w), ['Gap R-po-3 → criterion changed, run 5 added · decided by you']);
 });
 
 test('s10 (R-arch-9) a forged id or value is dropped; another, continue and a decision without the field store none', () => {
@@ -1994,4 +1994,17 @@ test('R-arch-9: a later run\'s brief is byte-equal with and without the stored c
   o.slices.push({ ...structuredClone(o.slices[3]), id: 's6', title: 'Later part', dependsOn: ['s5'] });
   const brief = (outline, index) => sliceBrief({ featureTitle: 'Sign-up', outline, index });
   for (const index of [5, 6]) assert.equal(brief(o, index), brief(withoutCauses(o), index), `run ${index}`);
+});
+
+// ── Shaper slice 12 (Step 6): CHANGE_NOT_FINISHED in the new words ───────────────────────────────────────────────────
+test('slice 12: CHANGE_NOT_FINISHED says "criterion" with the flag on and "requirement" with it off', () => {
+  const notFinishedWorld = () => { const w = world(); w.settle(w.pids[3]); setStatus(w.pids[2], 'running'); return w; };
+  const refusalOf = (w) => {
+    try { recordVerifyResult(w.f.id, 1, { result: result(['R-po-3']), headSha: null, decision: decide(changeOf('R-po-3', 3, 'new words')) }); }
+    catch (e) { return [e.code, e.message]; }
+    return null;
+  };
+  assert.deepEqual(refusalOf(notFinishedWorld()), ['CHANGE_NOT_FINISHED', 'a criterion can only change here while the run that owns it is finished']);
+  const w = notFinishedWorld();
+  assert.deepEqual(flagOff(() => refusalOf(w)), ['CHANGE_NOT_FINISHED', 'a requirement can only change here while the run that owns it is finished']);
 });

@@ -249,7 +249,7 @@ export function createPrAutoFinisher(deps = {}) {
       return o;
     };
     const held = (left) => {
-      const text = `The feature's pull request waits for every agreed requirement to be marked (${left} left). It opens when the last one is marked, or ship it from the Ship card.`;
+      const text = `The feature's pull request waits for every agreed ${d.smallRunsOfFeature(featureId) && d.smallRunsOn() ? 'criterion' : 'requirement'} to be marked (${left} left). It opens when the last one is marked, or ship it from the Ship card.`;
       const o = outcome('held', false, { reason: 'requirements', left });
       d.setFeaturePrOutcome(featureId, o);
       say(logTo, 'info', text);

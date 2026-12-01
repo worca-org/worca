@@ -57,21 +57,22 @@ export function normalizeCare(raw, { effort = false } = {}) {
 /** The kind of every agreed requirement as it is stored: one entry per id of `agreedIds`, in that order. An id `raw`
  *  does not name is owned. The first refusal wins.
  *  @returns {{ok: true, kinds: Record<string, {kind: 'owned'} | {kind: 'confirmed', role: string}>} | {ok: false, code: string, error: string}} */
-export function normalizeRequirementKinds(raw, agreedIds) {
+export function normalizeRequirementKinds(raw, agreedIds, { criteria = false } = {}) {
   const ids = Array.isArray(agreedIds) ? agreedIds : [];
   const given = raw ?? {};
-  if (!isObject(given)) return refuse('REQUIREMENT_KIND_UNKNOWN', 'A requirement is owned by a run or confirmed by a person.');
+  const one = criteria ? 'criterion' : 'requirement';
+  if (!isObject(given)) return refuse('REQUIREMENT_KIND_UNKNOWN', `A ${one} is owned by a run or confirmed by a person.`);
   const named = {};
   for (const [id, entry] of Object.entries(given)) {
-    if (!CRITERION_ID_RE.test(id) || !ids.includes(id)) return refuse('REQUIREMENT_UNKNOWN', `${id} is not an agreed requirement of this feature.`);
+    if (!CRITERION_ID_RE.test(id) || !ids.includes(id)) return refuse('REQUIREMENT_UNKNOWN', `${id} is not an agreed ${one} of this feature.`);
     if (!isObject(entry) || !REQUIREMENT_KINDS.includes(entry.kind)) {
-      return refuse('REQUIREMENT_KIND_UNKNOWN', `${id}: a requirement is owned by a run or confirmed by a person.`);
+      return refuse('REQUIREMENT_KIND_UNKNOWN', `${id}: a ${one} is owned by a run or confirmed by a person.`);
     }
     if (entry.kind === 'owned') { named[id] = { kind: 'owned' }; continue; }
     const role = roleKey(entry.role);
     if (!role) {
       const said = typeof entry.role === 'string' ? entry.role.trim().slice(0, ROLE_ECHO_MAX) : '';
-      return refuse('REQUIREMENT_ROLE_NOT_ALLOWED', `${id}: "${said}" cannot confirm a requirement. Pick ${roleNames()}.`);
+      return refuse('REQUIREMENT_ROLE_NOT_ALLOWED', `${id}: "${said}" cannot confirm a ${one}. Pick ${roleNames()}.`);
     }
     named[id] = { kind: 'confirmed', role };
   }
@@ -163,8 +164,9 @@ const labelsOf = (list, keys) => list.filter((x) => keys.includes(x.key)).map((x
 
 /** Worca's Care pick and its reason: any trigger is Thorough; a small feature in at most one part with no screen is
  *  Lean (an unknown size never is); everything else is Balanced. */
-export function worcaCarePick(facts) {
+export function worcaCarePick(facts, { criteria = false } = {}) {
   const f = isObject(facts) ? facts : {};
+  const about = (n) => (criteria ? `about ${n} ${n === 1 ? 'criterion' : 'criteria'}` : `about ${n} requirements`);
   const touches = Array.isArray(f.touches) ? f.touches : [];
   const subsystems = Array.isArray(f.subsystems) ? f.subsystems : [];
   const req = Number.isInteger(f.requirements) ? f.requirements : null;
@@ -174,10 +176,10 @@ export function worcaCarePick(facts) {
   }
   if (req !== null && req <= LEAN_MAX_REQUIREMENTS && subsystems.length <= 1 && !f.screens) {
     const part = subsystems.length ? ` in one part (${labelsOf(CARE_SUBSYSTEMS, subsystems)[0]})` : ', nothing sensitive';
-    return { position: 'lean', reason: `Worca picks Lean: about ${req} requirements${part}, no screen` };
+    return { position: 'lean', reason: `Worca picks Lean: ${about(req)}${part}, no screen` };
   }
   const parts = subsystems.length ? andList(labelsOf(CARE_SUBSYSTEMS, subsystems)) : 'nothing sensitive';
-  const more = req !== null && req > LEAN_MAX_REQUIREMENTS ? `, about ${req} requirements` : '';
+  const more = req !== null && req > LEAN_MAX_REQUIREMENTS ? `, ${about(req)}` : '';
   return { position: 'balanced', reason: `Worca picks Balanced: it touches ${parts}${more}${unknown}` };
 }
 
@@ -197,11 +199,18 @@ export const CARE_TABLE = Object.freeze([
 ]);
 const ROLE_WORDS = Object.freeze({ everyday: 'the everyday model', strong: 'the strong model', second: 'a second model' });
 
+/** Slice 12: a table cell in the story-criteria words (the frozen table keeps today's). */
+const criteriaCell = (text) => text.replace('screen requirements', 'criteria with a screen').replace(/\brequirements\b/g, 'criteria');
+/** Slice 12: a row's label in the story-criteria words (stored-words.mjs NEW_WORDS.name; this module imports only its two
+ *  pinned modules). */
+const criteriaLabel = (r, criteria) => (criteria && r.key === 'requirements' ? 'Story criteria' : r.label);
+
 /** A table cell for `position`, with the model tokens filled (an unset name keeps its role words). */
-export function careCell(rowKey, position, names = {}) {
+export function careCell(rowKey, position, names = {}, { criteria = false } = {}) {
   const r = CARE_TABLE.find((x) => x.key === rowKey);
   const n = isObject(names) ? names : {};
-  const text = r && CARE_POSITIONS.includes(position) ? r.text[position] : '';
+  const raw = r && CARE_POSITIONS.includes(position) ? r.text[position] : '';
+  const text = criteria ? criteriaCell(raw) : raw;
   return text.replace(/\{(everyday|strong|second)\}/g, (_, k) => (typeof n[k] === 'string' && n[k] ? n[k] : ROLE_WORDS[k]));
 }
 
@@ -223,10 +232,11 @@ export function careDescription(position, names = {}) {
 }
 
 /** What picking `picked` gives up against Worca's `pick`: one line per row where it ranks lower. */
-export function careGivesUp(picked, pick, names = {}) {
+export function careGivesUp(picked, pick, names = {}, { criteria = false } = {}) {
   if (!CARE_POSITIONS.includes(picked) || !CARE_POSITIONS.includes(pick)) return [];
+  const o = { criteria };
   return CARE_TABLE.filter((r) => r.rank[picked] < r.rank[pick])
-    .map((r) => `${r.label}: ${careCell(r.key, picked, names)} instead of ${careCell(r.key, pick, names)}`);
+    .map((r) => `${criteriaLabel(r, criteria)}: ${careCell(r.key, picked, names, o)} instead of ${careCell(r.key, pick, names, o)}`);
 }
 
 const GIVES_UP_REVIEWERS = Object.freeze({ lean: 'Product and one more role review each run instead of every role', balanced: 'every role reviews together instead of each on its own' });
