@@ -1,8 +1,8 @@
 ---
 name: ask-card-app-wiring-mutants
-description: Read before planning or reviewing the app.js wiring rows and mutation sweep of a Chat run proposal card (createAskPanel deps, registerChatRunCard), or a card ru
+description: Read before planning or reviewing the app.js wiring rows and mutation sweep of a Chat run proposal card (createAskPanel deps, registerChatRunCard), a card rule
 paths: ui/public/ask-panel.mjs, ui/public/app.js, ui/public/chat/run-card.mjs
-updated: 2026-11-30T23:39:59.324Z
+updated: 2026-12-01T00:23:23.426Z
 author: Denislav Prinov
 ---
 
@@ -34,3 +34,19 @@ author: Denislav Prinov
 - `statusText(m).head` differs from `m.word` only on a plain git run (`ready`: `Ready` vs `Ready to ship`; also
   `Stopped at <step>`). With `prUnknown`, `workMode: 'none'` or `gitChrome: false`, both read `Finished`, so a
   "not m.word" fixture must avoid those.
+
+**Kill rows that another guard masks (QA plan review, compact card v5, 2026-12-01; all read at b7b5be31d):**
+- A project or workspace card's `local.branchGate` starts as `{ status: 'loading' }` at build (`ask-panel.mjs:6255`).
+  So `branchState()` answers `loading, blocked` until the branch list lands (`:6710`). Any row of the form "a press
+  before X lands posts nothing" on such a card is refused by the branch gate, whatever X's own check does. Pin a
+  non-branch loading check on a No project card, where `branchState()` returns `none`.
+- `syncBranchGate` writes `local.branchBlocked` and then calls `refreshStartGate()` on every path (`:6734-6751`). A
+  "read the cached flag instead of a fresh `branchState()`" mutant is therefore equivalent, except for data only the
+  fresh read carries.
+- jsdom has no `Element.prototype.animate` and no `matchMedia`, so the panel's `motionOk()` (`:815`) answers true. A new
+  Web Animations call throws in every jsdom row that reaches it. Use the house guard `typeof el.animate === 'function'`
+  (`chat/home-flip.mjs:45`).
+- Every `buildCardForm` build re-reads its options with `loadCardOptions({ fresh: true })` (`:7029`). A second form
+  instance (a sheet) adds GETs to every pinned request count.
+- The makePanel rig's `confirm` is `async () => true` (`test/helpers/ask-panel-harness.mjs:78`). A row that only counts
+  the request after a confirm stays green with the confirm deleted: record the argument.
