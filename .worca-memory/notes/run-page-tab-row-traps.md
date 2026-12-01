@@ -2,7 +2,7 @@
 name: run-page-tab-row-traps
 description: Adding or changing a Details tab (RD_TABS / HD_TABS), its badge or its count on the run pages — facts that contradicted the run page restyle 11 request.
 paths: ui/public/app.js, ui/public/runs/running-detail-tab.css, ui/public/tab-fold.mjs, ui/public/results-view.mjs
-updated: 2026-12-01T12:09:10.359Z
+updated: 2026-12-01T12:46:56.763Z
 author: Denislav Prinov
 ---
 
@@ -50,6 +50,16 @@ Checked at `269e8c48b` (refining run page restyle 11, the Memory tab, 2026-12-01
 - `resume()` emits its first frames BEFORE `_mountMemory({ resume: true })`.
 - A field set after an await can ride a sibling execution's frame half-updated. Set it synchronously right after
   the change.
+  - Frame rows cannot pin that order, because they read frames after the sync ends. In the review of 2026-12-01,
+    moving `state.memory = …` after `appendAudit` stayed green in both push sites.
+  - What pins it: `orch.on('log')` on the sync's head line (`Memory: +N …`, `Memory: N proposal(s)`), reading
+    `orch.getState().memory` there. `_log` emits synchronously, before the sync's first await.
+- Agent text in a per-frame client path must be total, strings included. A ledger name holding a lone surrogate (U+D800
+  as a JSON escape) survives the restore, and `memoryRoute`'s `encodeURIComponent` throws `URIError`. `ensureRdTabs`
+  runs first in `paintRunDetail`, so the run's page stops repainting (review cycle 1). Pin with that name.
+- D24 filters only the harness restore. `readMemoryLedger` (`artifacts.mjs`) still calls `memoryTotals` on the raw
+  `memory.json` and throws on a `null` entry. Its callers are the History detail (500), `get_run` (caught) and
+  `archivePipeline` via `readPipelineByKey`. This was already open at `269e8c48b`.
 
 **Found in refine cycle 2 (same checkpoint): each turned a reviewed contract wrong**
 - **The restored ledger is unchecked per entry.** `_checkedMemoryLedger` keeps `changes` whole, and `memoryTotals`
