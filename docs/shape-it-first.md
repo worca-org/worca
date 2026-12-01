@@ -1069,8 +1069,9 @@ A feature started without a chat has no feature card, so both texts say to answe
   builds one of its criteria goes, or is waiting for you), done (all built), shaping (no run of the feature has
   started yet), supports. Its name reads "Design, building, 1 of 3 criteria built". Pressing a role narrows the
   runs to the ones that build its criteria: the line "Design · 2 runs" with Show all takes Show order's place, the
-  Ship line is hidden, the open stops stay, and each run row reads that role's ids and one word ("R-ux-1, R-ux-2 · built",
-  "R-ux-3 · building"; plain wording "2 criteria · built"). A role with no run reads "Compliance · 0 runs" and no
+  Ship line is hidden, the open stops stay, and each run row reads that role's ids, then the row's own word as the whole
+  table shows it, none for a done run ("R-ux-1, R-ux-2", "R-ux-3 · Review · fixing 1 finding", "R-ux-3 · waiting for
+  you"; plain wording "2 criteria"). A role with no run reads "Compliance · 0 runs" and no
   table. Pressing it again, or Show all, brings the whole table back; the filter is not in the address and a return to
   the page starts with none. A press that narrows moves the focus to that line and scrolls the narrowed runs into view
   when the line is out of view; nothing scrolls when it is already in view or when the filter clears, and with reduced

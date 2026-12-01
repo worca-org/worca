@@ -775,17 +775,89 @@ test('s8 renderMemberRows: a live row and a row without `status` keep their stat
   assert.equal(member(dev, 0).querySelector('a.run-member-title').getAttribute('title'), 'Run 1');
 });
 
-test('s8 renderMemberRows: a done row whose word says more than its mark (the role-narrowed ids) keeps that word', () => {
-  for (const word of ['R-ux-1, R-ux-2 · built', '2 requirements · built']) {
+// ── Shaper small runs (R-po-5): a role-narrowed row reads its `lead` (the role's ids), then the row's own word ──────
+/** Rows as the narrowed table paints them, `st` the status of run 1 (other runs have none). */
+const leadRows = (st, opts = {}) => rowsOf(MEMBERS, { oneLine: true, working: true, status: (mb) => (mb.position === 1 ? st : null), ...opts });
+/** Run 1's state text (`.run-member-state`), null when the row draws none. */
+const leadState = (ol) => member(ol, 0).querySelector('.run-member-state')?.textContent ?? null;
+/** A part of the split work line, without the separator it carries. */
+const workPart = (ol, name) => {
+  const e = member(ol, 0).querySelector(`.run-member-state > .run-work-${name}`);
+  if (!e) return null;
+  const copy = e.cloneNode(true);
+  copy.querySelectorAll('.run-work-sep').forEach((x) => x.remove());
+  return copy.textContent;
+};
+
+test('lead on a done row: the state line holds the lead alone, one line or two, and the link stays named "{title}, done"', () => {
+  for (const lead of ['R-ux-1, R-ux-2', '2 requirements']) {
     for (const oneLine of [true, false]) {
-      const ol = rowsOf(MEMBERS, { oneLine, status: (mb) => (mb.position === 1 ? { word, mark: 'done' } : null) });
-      const done = member(ol, 0);
-      assert.equal(done.dataset.mark, 'done', `${word}, oneLine ${oneLine}`);
-      assert.equal(done.querySelector(oneLine ? '.run-member-state' : '.run-member-line')?.textContent, word, `${word}, oneLine ${oneLine}`);
+      const where = `${lead}, oneLine ${oneLine}`;
+      const done = member(leadRows({ word: 'done', mark: 'done', lead }, { oneLine }), 0);
+      assert.equal(done.dataset.mark, 'done', where);
+      const lines = done.querySelectorAll('.run-member-state, .run-member-line');
+      assert.equal(lines.length, 1, where);
+      assert.equal(lines[0].className, oneLine ? 'run-member-state' : 'run-member-line', where);
+      assert.equal(lines[0].textContent, lead, `${where}: no state word`);
       const title = done.querySelector('a.run-member-title');
-      assert.equal(title.getAttribute('title'), 'Run 1', 'dev\'s tooltip');
-      assert.equal(title.getAttribute('aria-label'), null);
+      assert.equal(title.textContent, 'Run 1', where);
+      assert.equal(title.getAttribute('title'), 'Run 1, done', where);
+      assert.equal(title.getAttribute('aria-label'), 'Run 1, done', where);
+      assert.ok(done.querySelector('.status-dot').classList.contains('is-green'), `${where}: the mark stays`);
     }
+  }
+});
+
+test('lead on a working row: lead, stage and detail are the one split line; the lead is never cut as a title is', () => {
+  const ol = leadRows({ word: 'Review · fixing 1 finding', mark: 'live', lead: 'R-ux-3' });
+  assert.equal(leadState(ol), 'R-ux-3 · Review · fixing 1 finding');
+  assert.deepEqual([workPart(ol, 'lead'), workPart(ol, 'stage'), workPart(ol, 'detail')], ['R-ux-3', 'Review', 'fixing 1 finding']);
+  const line = member(ol, 0).querySelector('.run-member-state');
+  assert.ok(line.classList.contains('run-work-line'));
+  assert.equal(line.title, 'R-ux-3 · Review · fixing 1 finding', 'the whole line in the tooltip');
+  // A criteria count is a lead too, not a title that may shrink; a stage alone has no detail part.
+  const bare = leadRows({ word: 'Build', mark: 'live', lead: '2 criteria' });
+  assert.equal(leadState(bare), '2 criteria · Build');
+  assert.deepEqual([workPart(bare, 'lead'), workPart(bare, 'stage'), workPart(bare, 'detail')], ['2 criteria', 'Build', null]);
+  assert.equal(member(bare, 0).querySelector('.run-work-lead').classList.contains('is-title'), false);
+});
+
+test('lead on a waiting row reads "{lead} · {word}"', () => {
+  const ol = leadRows({ word: 'waiting for you', mark: 'ask', lead: 'R-ux-1' });
+  assert.equal(leadState(ol), 'R-ux-1 · waiting for you');
+  assert.equal(member(ol, 0).dataset.mark, 'ask');
+});
+
+test('lead on a row with no word (the ring mark) reads the lead alone', () => {
+  const ol = leadRows({ word: '', mark: 'ring', lead: 'R-ux-2' });
+  assert.equal(leadState(ol), 'R-ux-2');
+  assert.equal(member(ol, 0).dataset.mark, 'ring');
+});
+
+test('lead on a held answer: the line carries the ids, the dot is named by the bare word', () => {
+  const word = 'Answered · continues after run 3';
+  const ol = leadRows({ word, mark: 'after', heldAnswer: true, lead: 'R-ux-4' });
+  assert.equal(leadState(ol), `R-ux-4 · ${word}`);
+  const dot = member(ol, 0).querySelector('.status-dot');
+  assert.equal(dot.getAttribute('aria-label'), word, 'the ids are not said twice');
+  assert.equal(dot.title, word);
+});
+
+test('lead on a row whose word is the caller\'s: "{lead} · " then the short state, else dev\'s status text', () => {
+  const st = { word: null, mark: null, lead: 'R-ux-5' };
+  const dev = leadState(leadRows(null));
+  assert.ok(dev, 'the fixture: dev\'s row has a status text');
+  assert.equal(leadState(leadRows(st)), `R-ux-5 · ${dev}`);
+  assert.equal(leadState(leadRows(st, { shortState: () => 'short' })), 'R-ux-5 · short');
+});
+
+test('rows without a lead (none, empty, blank) are byte-identical to rows whose status has no `lead` at all', () => {
+  const rows = [{ word: 'done', mark: 'done' }, { word: 'Review · fixing 1 finding', mark: 'live' },
+    { word: 'Answered · continues after run 1', mark: 'after', heldAnswer: true }];
+  for (const oneLine of [true, false]) {
+    const paint = (more) => rowsOf(MEMBERS, { oneLine, working: true, status: (mb) => ({ ...rows[mb.position - 1], ...more }) }).outerHTML;
+    const today = paint({});
+    for (const lead of [undefined, null, '', '   ']) assert.equal(paint({ lead }), today, `oneLine ${oneLine}, lead ${JSON.stringify(lead)}`);
   }
 });
 

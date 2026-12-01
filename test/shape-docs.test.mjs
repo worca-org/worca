@@ -879,8 +879,24 @@ test('design system: Status dot and symbols names the role row\'s static peach d
 
 test('overview roles guide: the roles, their badge order and count, and narrowing the runs in both wordings', () => {
   assert.deepEqual(missing(slices['shape-it-first.md'], [/asking role/i, BADGE_ORDER, /\{b\} of \{m\}|\d+ of \d+ criteria built/,
-    /Design · \d+ runs?|\{Role\} · \{n\} runs/, 'Show all', /R-[a-z]+-\d+, R-[a-z]+-\d+ · built/, /\d+ criteria · built/,
+    /Design · \d+ runs?|\{Role\} · \{n\} runs/, 'Show all', /R-[a-z]+-\d+ · Review · fixing 1 finding/, /["“]2 criteria["”]/,
     'waiting for you']), []);
+});
+
+test('narrowed rows in both docs: the ids, then the row\'s own word, none for a done run; no "· built" or "· building"', () => {
+  /** From "Pressing a role narrows" to the sentence on a role with no run. */
+  const narrowing = (text) => {
+    const at = text.indexOf('Pressing a role narrows');
+    const end = text.indexOf('A role with', at);
+    return at < 0 || end < 0 ? '' : text.slice(at, end);
+  };
+  for (const [name, text] of [['shape-it-first.md', slices['shape-it-first.md']], ['design-system.md', designPart('Role row (checked)')]]) {
+    const part = narrowing(text);
+    assert.ok(part, `${name}: the narrowing sentences, from "Pressing a role narrows" to "A role with"`);
+    assert.deepEqual(missing(part, [/R-ux-1, R-ux-2["”]/, /["“]R-ux-3 · Review · fixing 1 finding["”]/, /["“]2 criteria["”]/]), [], name);
+    assert.doesNotMatch(part, /· buil(t|ding)\b/, name);
+    assert.doesNotMatch(part, /\bone word\b/, `${name}: a narrowed row adds no state word of its own`);
+  }
 });
 
 // ---- One anatomy for every stop (R-arch-1): the four parts and the plan-check row, then the row for no check ---------

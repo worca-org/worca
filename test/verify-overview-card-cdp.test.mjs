@@ -147,6 +147,18 @@ test('it measures the pressed role, the narrowed line, what gives way, the stops
   assert.deepEqual(needles.filter(([, re]) => !re.test(src)).map(([what]) => what), []);
 });
 
+// R-po-5: a narrowed row is the role's ids, then the row's own word, none for a done run.
+test('it expects the Design rows without a state word of their own, and fails on a narrowed row saying built or building', () => {
+  const src = source();
+  // assert.ok / deepEqual on names: a miss names what is missing instead of printing the whole script.
+  const needles = [
+    ['the done Design row, its ids alone', /\['oq000002', 'R-ux-1, R-ux-2'\]/],
+    ['the waiting Design row', /\['oq000004', 'R-ux-3 · waiting for you'\]/],
+    ['the check for "built" or "building" on a narrowed row', /\\+bbuil\((?:\?:)?(?:t\|ding|ding\|t)\)\\+b/],
+  ];
+  assert.deepEqual(needles.filter(([, re]) => !re.test(src)).map(([what]) => what), []);
+});
+
 // R-po-2: the Goal row reads the seeded request's first sentence, never the seeded split reason.
 test('it reads the Goal row and checks it is the seeded request\'s first sentence', () => {
   const src = source();

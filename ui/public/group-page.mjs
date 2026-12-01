@@ -372,7 +372,7 @@ function rowWords(row, view) {
 
 /** Slice 6 (D8, D10): Show order, the runs table and the Ship line, from the last paint's view. With a role filter in
  *  the feature layout, the line names the role and its runs, Show order gives way, the table lists only the role's runs
- *  (each with its ids and one word; none with 0 runs) and the Ship line is hidden. */
+ *  (each led by its ids, then its own word; none with 0 runs) and the Ship line is hidden. */
 function paintRunsPart(root) {
   const doc = root.ownerDocument;
   const { view, row } = root.__runsPart;
@@ -404,9 +404,10 @@ function paintRunsPart(root) {
   }
   const runsHost = root.querySelector('.gpage-runs');
   const shown = f ? { ...row, planning: null, members: (row.members || []).filter((mb) => narrowed.positions.includes(mb.position)) } : row;
+  // Slice 14 (R-po-5): a narrowed row keeps the whole table's own word and mark and only adds the role's lead.
   const status = f && view.status
-    ? (mb) => { const st = view.status(mb); return { ...(st || {}), mark: st ? st.mark : null, word: narrowed.words.get(mb.position) }; }
-    : f ? (mb) => ({ mark: null, word: narrowed.words.get(mb.position) }) : view.status;
+    ? (mb) => { const st = view.status(mb); return { ...(st || {}), mark: st ? st.mark : null, lead: narrowed.leads.get(mb.position) }; }
+    : f ? (mb) => ({ mark: null, word: null, lead: narrowed.leads.get(mb.position) }) : view.status;
   const hide = !!f && !narrowed.positions.length;
   if (runsHost.hidden !== hide) runsHost.hidden = hide;
   // Slice 14 (G3): the Verifier row after the runs (never a member, so never counted), not while a role narrows.
@@ -414,7 +415,7 @@ function paintRunsPart(root) {
   const chk = verify && verify.pipelineId ? (row.checks || []).find((c) => c.pipelineId === verify.pipelineId) : null;
   const vr = verify ? verifierRunRowOf(verify, { runStatus: chk ? chk.state : null, smallRuns: true }) : null;
   // Slice 11 of the small runs (D7, D8): a fix run's cause after its title; a table narrowed to a role says it plainly
-  // (its row word already lists the ids).
+  // (its row already leads with the ids).
   const plain = !!f || view.plain === true;
   const causeOf = (mb) => { const t = fixCauseText(mb.slice?.cause, { plain }); return t ? fixCause(doc, t) : null; };
   const suffix = layout ? { suffix: causeOf } : {};

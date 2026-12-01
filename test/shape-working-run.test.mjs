@@ -14,7 +14,8 @@ import { memberStatusOf } from '../src/shared/shape/run-status.mjs';
 import { buildRunsModel, groupRow, renderRunsList } from '../ui/public/runs-list.mjs';
 import { paintStateLine, sliceHeadModel } from '../ui/public/run-status-card.mjs';
 import { AGENT_NODES, WALK, NOW, workingGroup, historyOf, snapOf, runState, row } from './helpers/shape-working-states.mjs';
-import { cardHost, pageStatus, runPageStatus } from './helpers/shape-surfaces.mjs';
+import { cardHost, pageHost, pageStatus, runPageStatus } from './helpers/shape-surfaces.mjs';
+import { featureOf } from './helpers/shape-overview-card.mjs';
 
 useTempHome(after, 'worca-shape-working-run-');
 const trackDom = useDomRelease(afterEach);
@@ -304,6 +305,26 @@ test('R-po-5 example: run 9 fixing a review finding reads "Review · fixing 1 fi
   assert.equal(featureRow.textContent, 'Run 9 · Review · fixing 1 finding', 'the feature row');
   assert.equal(liveRoleRows(fix.state, { stage: 'review' })?.refine, 'Fixing 1 finding from Correctness', 'the run page\'s line');
   for (const text of [barred.sub, ...barred.titles, cardWord(group), featureRow.textContent, runPage(group).line]) assert.doesNotMatch(text, /building/i);
+});
+
+// The same example once a role on the Overview card narrows the runs table: the role's ids, then the row's own words.
+test('R-po-5 example, narrowed to a role: run 9\'s row reads "R-ux-9 · Review · fixing 1 finding"; nothing in the table says "building" or "built"', () => {
+  const fix = WALK.find((w) => w.name === 'review fix');
+  const members = groupRow(workingGroup(fix.state), { now: NOW }).members;
+  const runs = members.map((_, i) => (i < 8 ? 'done' : i === 8 ? 'working' : 'scheduled'));
+  const feature = featureOf({ runs, ledger: [{ id: 'R-ux-8', run: 8, built: true }, { id: 'R-ux-9', run: 9 }],
+    slices: runs.map((_, i) => ({ requirements: { ids: i === 7 || i === 8 ? [`R-ux-${i + 1}`] : [] } })) });
+  const host = pageHost(doc(), members, { feature });
+  const design = host.root.querySelector('.gpage-card > .gpage-labels button.ov-role[data-role="design"]');
+  assert.ok(design, 'the Design role button');
+  design.click();
+  const table = host.root.querySelector('.gpage-runs');
+  assert.deepEqual([...table.querySelectorAll('.run-member')].map((li) => [li.querySelector('.run-member-num').textContent,
+    li.querySelector('.run-member-state')?.textContent]), [['8', 'R-ux-8'], ['9', 'R-ux-9 · Review · fixing 1 finding']]);
+  const said = [table.textContent, ...[...table.querySelectorAll('[title], [aria-label]')]
+    .flatMap((e) => [e.getAttribute('title') || '', e.getAttribute('aria-label') || ''])];
+  for (const text of said) assert.doesNotMatch(text, /\bbuil(t|ding)\b/i);
+  host.dispose();
 });
 
 test('a bar ahead of the snapshot (the list\'s memo on Review, the snapshot in Build): the barred row shows the detail alone', () => {

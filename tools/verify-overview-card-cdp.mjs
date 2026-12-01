@@ -652,7 +652,9 @@ for (const [state, id, role] of ROLE_STATES) {
         check(m.stops === before.stops, `${where}: ol.chat-rc-stops is unchanged`);
         check(!!m.stops, `${where}: the stops list present while narrowed`);
       }
-      if (role === 'design') check(JSON.stringify(m.rows) === JSON.stringify([['oq000002', 'R-ux-1, R-ux-2 · built'], ['oq000004', 'R-ux-3 · waiting for you']]), `${where}: the Design runs ${JSON.stringify(m.rows)}`);
+      if (role === 'design') check(JSON.stringify(m.rows) === JSON.stringify([['oq000002', 'R-ux-1, R-ux-2'], ['oq000004', 'R-ux-3 · waiting for you']]), `${where}: the Design runs ${JSON.stringify(m.rows)}`);
+      // Slice 14 (R-po-5): a narrowed row reads the role's ids, then its own word; never "built" or "building".
+      if (role) check(!(m.rows || []).some(([, t]) => /\bbuil(t|ding)\b/.test(t)), `${where}: no narrowed row says built or building ${JSON.stringify(m.rows)}`);
       if (state === 'roles-filter-asking-stop') check(!!m.stops, `${where}: the open stop is listed`);
       if (w === NARROW) {
         check(m.scrollWidth <= m.clientWidth, `${where}: no sideways scroll (${m.scrollWidth} <= ${m.clientWidth})`);

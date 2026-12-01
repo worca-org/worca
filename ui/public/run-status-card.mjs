@@ -326,7 +326,8 @@ export function memberStatusText(m) {
  *  check's fold under its status line. `oneLine` (Shaper's one card): the status sits right of the title on the same
  *  line, as a short state (`.run-member-state`), with no second line under the title. `suffix(mb)` → an element or
  *  null, drawn right after the title; without it nothing new is drawn. Slice 7 (G6): `working` (a marked feature, the
- *  flag on) paints a live row's working line ("Review · fixing 1 finding") as the one split line (shape/work-line.mjs). */
+ *  flag on) paints a live row's working line ("Review · fixing 1 finding") as the one split line (shape/work-line.mjs).
+ *  Slice 14 (R-po-5): `status(mb)` may also give `lead` (a role-narrowed row's ids), painted before the row's word. */
 export function renderMemberRows(doc, row, { checks, oneLine = false, shortState = null, status = null, buildsOn = null, suffix = null, working = false, checkLabel = 'Requirements' } = {}) {
   const ol = doc.createElement('ol');
   ol.className = oneLine ? 'run-members is-table is-one-line' : 'run-members is-table';
@@ -359,9 +360,13 @@ export function renderMemberRows(doc, row, { checks, oneLine = false, shortState
     // Slice 8 (R-po-5, D13): a done row whose word is just `done` is its mark and title; name and tooltip say it.
     const doneRow = mark === 'done' && shown === 'done';
     if (doneRow) { title.title = `${name}, done`; title.setAttribute('aria-label', `${name}, done`); }
-    const line = textEl(doc, 'span', oneLine ? 'run-member-state' : 'run-member-line', shown);
+    // Slice 14 (R-po-5, D3): a role-narrowed row's `lead` (the role's ids, or a criteria count) comes before the row's
+    // own word and never replaces it; a done row shows the lead alone. `shown` stays the bare word (dot, name).
+    const lead = st && typeof st.lead === 'string' ? st.lead.trim() : '';
+    const text = !lead ? shown : doneRow || !shown ? lead : `${lead} · ${shown}`;
+    const line = textEl(doc, 'span', oneLine ? 'run-member-state' : 'run-member-line', text);
     const work = working && mark === 'live' ? splitWorkLine(shown) : null;
-    if (work) paintWorkLine(line, work);
+    if (work) paintWorkLine(line, lead ? { lead, ...work } : work);
     const pr = textEl(doc, 'span', 'run-member-pr', '');
     if (mb.adhoc) pr.append(textEl(doc, 'span', 'runs-indep', 'Independent'));
     if (m.pr && !m.pr.pending) pr.append(prChip(doc, m.pr, { link: true }));
@@ -371,7 +376,7 @@ export function renderMemberRows(doc, row, { checks, oneLine = false, shortState
     // Slice 11 of the small runs (D8): `suffix(mb)` may add one element right after the title (a fix run's cause).
     const extra = typeof suffix === 'function' ? suffix(mb) : null;
     if (extra) main.append(extra);
-    if (!doneRow) main.append(line);
+    if (!doneRow || lead) main.append(line);
     const check = checks && !mb.isPlanning ? checks[mb.pipelineId || mb.ticketId] : null;
     if (check) { const f = buildCheckFold(doc, check, checkLabel); main.append(f.line, f.rows); }
     const go = doc.createElement('span');

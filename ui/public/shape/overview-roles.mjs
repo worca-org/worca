@@ -1,7 +1,7 @@
 // ui/public/shape/overview-roles.mjs — the Overview card's Requirements row (Shaper slice 6, R-ux-2): one button per
 // role that holds a requirement, plus the asking role, each with a status dot, the role's icon, its name, exactly one
 // badge and "{b} of {m}". Pressing a role narrows the runs table to the runs that build its requirements
-// (group-page.mjs) and brings its narrowed line into view (revealNarrowLine). Every badge, dot, count and run word comes from here; the card and the page only paint them.
+// (group-page.mjs) and brings its narrowed line into view (revealNarrowLine). Every badge, dot, count and narrowed lead comes from here; the card and the page only paint them.
 // The roles and their names are the Requirements tab's (feature-view.mjs ledgerEntries), so `ux` reads "Design".
 import { ledgerEntries, markOpen } from './feature-view.mjs';
 import { runStatus } from '../../../src/shared/shape/run-status.mjs';
@@ -16,8 +16,8 @@ export const ROLE_BADGES = Object.freeze(['your mark', 'asks', 'building', 'done
 
 const RELEASE = Object.freeze({ key: 'release', label: 'Release' });
 const ROLES = Object.freeze([...CONFIRM_ROLES, RELEASE]);
-// D5: a run's status mark (run-status.mjs runStatus, the run rows' own) as the one word the badge and the narrowed rows
-// use. No ui module reads req-status.mjs (R-arch-8 of small runs D3), so the marks map to the same words its runWord
+// D5: a run's status mark (run-status.mjs runStatus, the run rows' own) as the one word the role badge uses (the
+// narrowed rows read their own row's word, slice 14). No ui module reads req-status.mjs (R-arch-8 of small runs D3), so the marks map to the same words its runWord
 // gives: done is built, a live run is building, an open ask or a failed run is waiting for you, a run that has not
 // started waits. A run with no mark: paused reads building (the mock's map), stopped or missed waits for you. A held stop
 // answer or a held resume waits on another run, so it reads waits (runWord reads it as being built or paused).
@@ -67,21 +67,22 @@ export function overviewRolesOf(feature, { asking = null, criteria = false } = {
   });
 }
 
-/** D7, D8: the runs that build a role's requirements (their positions, in run order) and each one's row word:
- *  "R-ux-1, R-ux-2 · built" (ids in agreed order), or in plain wording "2 requirements · built". Pure. */
+/** D7, D8, slice 14 (R-po-5): the runs that build a role's requirements (their positions, in run order) and each
+ *  one's lead: "R-ux-1, R-ux-2" (ids in agreed order), or in plain wording "2 requirements". A lead holds no state
+ *  word: the row reads its own word after it (run-status-card.mjs renderMemberRows). Pure. */
 export function narrowedRunsOf(feature, roleKey, { plain = false, criteria = false } = {}) {
   const positions = [];
-  const words = new Map();
-  if (!feature || !feature.ship || !feature.ship.smallRuns) return { positions, words };
+  const leads = new Map();
+  if (!feature || !feature.ship || !feature.ship.smallRuns) return { positions, leads };
   const ids = ledgerEntries(feature).filter((x) => x.role === roleKey).map((x) => x.e.id);
   for (const s of [...slicesOf(feature)].sort((a, b) => a.index - b.index)) {
     const own = new Set(idsOf(s));
     const mine = ids.filter((id) => own.has(id));
     if (!mine.length) continue;
     positions.push(s.index);
-    words.set(s.index, `${plain ? criteriaCount(mine.length, criteria) : mine.join(', ')} · ${runWordOf(s)}`);
+    leads.set(s.index, plain ? criteriaCount(mine.length, criteria) : mine.join(', '));
   }
-  return { positions, words };
+  return { positions, leads };
 }
 
 /** The narrowed line: "Design · 2 runs", "Design · 1 run". */

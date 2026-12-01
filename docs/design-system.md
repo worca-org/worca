@@ -431,8 +431,9 @@ supports. The dot follows the role's state, not its badge: peach with an open ma
 else green when every requirement is built, else grey.
 
 Pressing a role narrows the runs table to the runs that build its requirements: the narrowed line ("Design · 2 runs")
-with Show all takes Show order's place, each row reads the role's ids and one word, the Ship line is hidden and the open
-stops stay. Pressing it again or Show all restores the table; another role switches in one step. A role with 0 runs shows
+with Show all takes Show order's place, each row reads the role's ids, then the row's own word, none for a done run
+("R-ux-1, R-ux-2", "R-ux-3 · Review · fixing 1 finding"; plain wording "2 criteria"), the Ship line is hidden and the
+open stops stay. Pressing it again or Show all restores the table; another role switches in one step. A role with 0 runs shows
 the line alone ("Compliance · 0 runs") and no table. The filter is page state, never in the address. The Verifier row stays out of a narrowed table, and Show all brings it back.
 
 Rules: a row-first grid of 2 columns, 1 when the card is 648px or narrower; rows divided by one `--line` (none above the

@@ -2536,6 +2536,10 @@ test('overview roles through the app: leaving the page and re-entering it leaves
     first.click();
     assert.equal(p.roles()[0].getAttribute('aria-pressed'), 'true');
     assert.deepEqual(p.keys(), ['p2'], 'narrowed to the Engineering run');
+    // R-po-5: the narrowed row leads with the role's ids and never says built or building.
+    const runs = p.gp().querySelector('.gpage-runs');
+    assert.match(runs.querySelector('.run-member[data-key="p2"] .run-member-state')?.textContent ?? '', /^R-arch-1( · |$)/);
+    assert.doesNotMatch(runs.textContent, /\bbuil(t|ding)\b/);
     p.ctx.dispatch({ type: 'run-groups-changed' });
     p.ctx.dispatch({ type: 'shape-feature', id: 'feat_1' });
     await p.ctx.settle(12);

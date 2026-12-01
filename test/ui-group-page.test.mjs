@@ -1828,6 +1828,94 @@ test('outside the feature layout there is no role button and no narrowed line (f
   }
 });
 
+// ── Shaper small runs (R-po-5): a table narrowed to a role reads the whole table's own word after the role's ids ────
+const LEAD_RUNS = ['done', 'working', 'asking', 'scheduled', 'scheduled', 'paused'];
+/** The whole table's status by run number, as runStatus words a marked feature's rows; run 6 leaves its word to the page. */
+const LEAD_STATUS = {
+  1: { word: 'done', mark: 'done' },
+  2: { word: 'Review · fixing 1 finding', mark: 'live' },
+  3: { word: 'waiting for you', mark: 'ask' },
+  4: { word: 'Answered · continues after run 3', mark: 'after', heldAnswer: true },
+  5: { word: '', mark: 'ring' },
+  6: { word: null, mark: null },
+};
+/** A feature page whose run n builds the one Design requirement R-ux-n, so the Design role narrows to every run. */
+const designView = ({ runs, prs = {}, hold = null, mode = null }, more = {}) => s6View({
+  row: rowOf(runs, { prs, hold }), cost: S6_COST,
+  feature: featureOf({ runs, prs, mode, ledger: runs.map((_, i) => ({ id: `R-ux-${i + 1}`, run: i + 1 })),
+    slices: runs.map((_, i) => ({ requirements: { ids: [`R-ux-${i + 1}`] } })) }), ...more });
+const memberRows = (root) => [...root.querySelectorAll('.gpage-runs .run-member:not([data-key="planning"])')];
+/** Each run row's state text by run number; '' where the row draws none. */
+const statesOn = (root) => Object.fromEntries(memberRows(root).map((li) => [li.querySelector('.run-member-num').textContent,
+  li.querySelector('.run-member-state')?.textContent ?? '']));
+const pressDesign = (root) => root.querySelector('.gpage-card > .gpage-labels button.ov-role[data-role="design"]').click();
+/** The page over every state of LEAD_STATUS: the whole table's texts, then the Design role pressed. */
+function leadPage(more = {}) {
+  const { root } = s6Root();
+  paintGroupPage(root, designView({ runs: LEAD_RUNS }, { shortState: (mb) => `short ${mb.position}`, status: (mb) => LEAD_STATUS[mb.position], ...more }), s6Deps());
+  const whole = statesOn(root);
+  pressDesign(root);
+  assert.equal(memberRows(root).length, LEAD_RUNS.length, 'the fixture: Design narrows to every run');
+  return { root, whole, rowAt: (n) => memberRows(root)[n - 1] };
+}
+
+test('narrowed rows read the whole table\'s word after the lead', () => {
+  const { root, whole } = leadPage();
+  assert.deepEqual(whole, { 1: '', 2: 'Review · fixing 1 finding', 3: 'waiting for you', 4: 'Answered · continues after run 3', 5: '', 6: 'short 6' },
+    'the fixture: the whole table');
+  const narrowed = statesOn(root);
+  assert.deepEqual(narrowed, Object.fromEntries(Object.entries(whole).map(([n, word]) => [n, word ? `R-ux-${n} · ${word}` : `R-ux-${n}`])));
+  assert.doesNotMatch(root.querySelector('.gpage-runs').textContent, /\bbuil(t|ding)\b/);
+});
+
+test('a narrowed working row paints lead, stage and the detail "fixing 1 finding"', () => {
+  const line = leadPage().rowAt(2).querySelector('.run-member-state');
+  assert.ok(line.querySelector('.run-work-lead'), 'the split line has its lead');
+  assert.equal(line.querySelector('.run-work-lead').textContent, 'R-ux-2');
+  assert.match(line.querySelector('.run-work-stage')?.textContent || '', /Review$/);
+  const detail = line.querySelector('.run-work-detail').cloneNode(true);
+  detail.querySelector('.run-work-sep')?.remove();
+  assert.equal(detail.textContent, 'fixing 1 finding');
+});
+
+test('a narrowed done row reads the lead alone and stays named "{title}, done"', () => {
+  const li = leadPage().rowAt(1);
+  assert.equal(li.dataset.mark, 'done');
+  assert.equal(li.querySelector('.run-member-state')?.textContent, 'R-ux-1');
+  const title = li.querySelector('a.run-member-title');
+  assert.equal(title.getAttribute('aria-label'), 'Slice 1, done');
+  assert.equal(title.getAttribute('title'), 'Slice 1, done');
+});
+
+test('a narrowed held answer keeps the dot named by the bare word', () => {
+  const li = leadPage().rowAt(4);
+  assert.equal(li.querySelector('.run-member-state').textContent, 'R-ux-4 · Answered · continues after run 3');
+  assert.equal(li.dataset.mark, 'after');
+  assert.equal(li.querySelector('.status-dot').getAttribute('aria-label'), 'Answered · continues after run 3');
+});
+
+test('a narrowed row in plain wording leads with the count, then the whole table\'s word', () => {
+  const { root } = leadPage({ plain: true });
+  assert.equal(statesOn(root)[1], '1 requirement');
+  assert.equal(statesOn(root)[2], '1 requirement · Review · fixing 1 finding');
+});
+
+test('no narrowed row says built or building in any state of the page, with or without a row status', () => {
+  for (const st of OV_STATES) {
+    for (const more of [{}, { shortState: () => 'short' }]) {
+      const where = `${st.name}${more.shortState ? ', short states' : ''}`;
+      const { root } = s6Root();
+      paintGroupPage(root, designView(st, { ...(st.view || {}), ...more }), s6Deps());
+      const whole = Object.fromEntries(memberRows(root).map((li) => [li.querySelector('.run-member-num').textContent,
+        li.querySelector('.run-member-state, .run-member-line')?.textContent ?? '']));
+      pressDesign(root);
+      assert.equal(memberRows(root).length, st.runs.length, `${where}: narrowed to every run`);
+      assert.doesNotMatch(root.querySelector('.gpage-runs').textContent, /\bbuil(t|ding)\b/, where);
+      assert.deepEqual(statesOn(root), Object.fromEntries(Object.entries(whole).map(([n, word]) => [n, word ? `R-ux-${n} · ${word}` : `R-ux-${n}`])), where);
+    }
+  }
+});
+
 // ── Slice 14 (R-ux-4): the Verifier row on the Overview's runs table, never counted as a run done ───────────────────
 const s14Verify = (state, over = {}) => ({ state, round: 1, fixCycles: 0, held: 0, owned: 2, gaps: [], gapsFound: 0, head: null, headSha: null,
   pipelineId: 'v1', ticketId: 'tv', ...over });

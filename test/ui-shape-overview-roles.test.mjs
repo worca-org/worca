@@ -230,30 +230,52 @@ test('run words: built, building (paused too), waiting for you, waits', async ()
   assert.equal(runWordOf({ index: 4, state: 'paused', heldResume: { after: 3 } }), 'waits', 'a paused run held behind run 3');
 });
 
-test('narrowed runs: the runs that build the role\'s requirements, ids in agreed order, one word each', async () => {
+/** narrowedRunsOf's `leads` as entries: what each narrowed row says before its own word. */
+const leadsOf = (got) => {
+  assert.ok(got.leads instanceof Map, `narrowedRunsOf returns a leads Map (it returned ${Object.keys(got).join(', ')})`);
+  return [...got.leads];
+};
+
+test('narrowed runs: the runs that build the role\'s requirements, each led by that role\'s ids in agreed order', async () => {
   const { narrowedRunsOf } = await load();
-  const { positions, words } = narrowedRunsOf(fixture(), 'design');
-  assert.deepEqual(positions, [2, 4]);
-  assert.deepEqual([...words], [[2, 'R-ux-1, R-ux-2 · built'], [4, 'R-ux-3 · building']]);
+  const got = narrowedRunsOf(fixture(), 'design');
+  assert.deepEqual(Object.keys(got).sort(), ['leads', 'positions'], 'no `words`: a lead is not a state word');
+  assert.deepEqual(got.positions, [2, 4]);
+  assert.deepEqual(leadsOf(got), [[2, 'R-ux-1, R-ux-2'], [4, 'R-ux-3']]);
 });
 
 test('narrowed runs: plain wording counts the requirements', async () => {
   const { narrowedRunsOf } = await load();
-  assert.deepEqual([...narrowedRunsOf(fixture(), 'design', { plain: true }).words],
-    [[2, '2 requirements · built'], [4, '1 requirement · building']]);
+  assert.deepEqual(leadsOf(narrowedRunsOf(fixture(), 'design', { plain: true })), [[2, '2 requirements'], [4, '1 requirement']]);
 });
 
-test('narrowed runs: a run names only that role\'s ids; waiting and waiting-for-you words', async () => {
+test('narrowed runs: a run names only that role\'s ids, whatever its state', async () => {
   const { narrowedRunsOf } = await load();
   const f = fixture({ runs: ['asking', 'scheduled'], ledger: [{ id: 'R-ux-1', run: 1 }, { id: 'R-po-1', run: 1 }, { id: 'R-ux-2', run: 2 }],
     owns: [['R-po-1', 'R-ux-1'], ['R-ux-2']] });
-  assert.deepEqual([...narrowedRunsOf(f, 'design').words], [[1, 'R-ux-1 · waiting for you'], [2, 'R-ux-2 · waits']]);
+  assert.deepEqual(leadsOf(narrowedRunsOf(f, 'design')), [[1, 'R-ux-1'], [2, 'R-ux-2']]);
+});
+
+test('narrowed leads: no state word in any lead', async () => {
+  const { narrowedRunsOf } = await load();
+  const states = [['done', null], ['running', null], ['starting', null], ['paused', null], ['approval', null], ['questions', null],
+    ['failed', null], ['planned', null], ['held', { reason: 'check', held: true }], ['running', { reason: 'check', held: false }],
+    ['running', { reason: 'check', held: true }]];
+  for (const [state, stop] of states) {
+    const f = fixture({ runs: ['working'], ledger: [{ id: 'R-ux-1', run: 1 }], owns: [['R-ux-1']], more: [{ state, stop }] });
+    for (const [plain, lead] of [[false, 'R-ux-1'], [true, '1 requirement']]) {
+      const where = `${state} ${JSON.stringify(stop)} plain ${plain}`;
+      const leads = leadsOf(narrowedRunsOf(f, 'design', { plain }));
+      assert.deepEqual(leads, [[1, lead]], where);
+      assert.doesNotMatch(leads[0][1], /\b(built|building|waits|waiting)\b/, where);
+    }
+  }
 });
 
 test('narrowed runs: a role with only confirmed requirements has no run', async () => {
   const { narrowedRunsOf } = await load();
   const got = narrowedRunsOf(fixture(), 'compliance');
-  assert.deepEqual([got.positions, [...got.words]], [[], []]);
+  assert.deepEqual([got.positions, leadsOf(got)], [[], []]);
 });
 
 test('narrowed line: "{Role} · {n} runs", "1 run", "0 runs"', async () => {
@@ -331,6 +353,10 @@ const NOOP = { onAction: () => {}, onTab: () => {}, mountQuestion: () => {}, mou
   mountRequirements: () => null, mountStepLog: () => {}, logsHref: (mb) => mb.href || '#' };
 const STOP_DEPS = { paintQuestion: () => null, releaseQuestion: () => {}, bindQuestion: () => () => {}, resume: async () => ({ ok: true }) };
 
+/** The whole table's own word and mark by run name, as runStatus words a marked feature's rows. */
+const TABLE_STATUS = { done: { word: 'done', mark: 'done' }, working: { word: 'Review · fixing 1 finding', mark: 'live' },
+  scheduled: { word: 'waits for run 4', mark: 'faint' } };
+
 /** The feature page as app.js paints it in the feature layout, with Show order offered and a repaint. */
 function page(first = {}) {
   const doc = newDoc();
@@ -344,7 +370,7 @@ function page(first = {}) {
     const feature = featureOf({ runs, ledger, mode: mode || null, slices: owning(owns, more), verify: verify || null });
     state.row = row;
     paintGroupPage(root, { row, project: 'acme', tab: tab || 'runs', overview: true, logs: true, requirements: layout !== false, feature,
-      order: ORDER, shortState: () => 'short', status: (mb) => ({ word: 'base word', mark: mb.position === 4 ? 'live' : 'done' }),
+      order: ORDER, shortState: () => 'short', status: (mb) => TABLE_STATUS[runs[mb.position - 1]],
       ...(lead === undefined ? {} : { lead }), ...(plain === undefined ? {} : { plain }), ...(stops ? { stops } : {}) },
     { ...NOOP, stopDeps: STOP_DEPS });
   };
@@ -365,7 +391,7 @@ function page(first = {}) {
     ship: q('p.gpage-ship').textContent, shipHidden: q('p.gpage-ship').hidden });
   return { doc, root, state, paint, q, button, buttons, pressed, rows, live, showAll, runsPart };
 }
-const NARROWED = [['p2', 'R-ux-1, R-ux-2 · built'], ['p4', 'R-ux-3 · building']];
+const NARROWED = [['p2', 'R-ux-1, R-ux-2'], ['p4', 'R-ux-3 · Review · fixing 1 finding']];
 /** featureView slice rows that branch, so the page offers Show order. */
 const ORDER = [[1, []], [2, [1]], [3, [1]], [4, [2]], [5, [3]]]
   .map(([index, buildsOn]) => ({ index, title: `Run ${index}`, kind: null, buildsOn, state: 'planned', waitsFor: buildsOn }));
@@ -386,7 +412,7 @@ test('page: the Requirements row lists the role buttons, none pressed, with an e
   assert.equal(p.live().hidden, false);
 });
 
-test('R-ux-2 example: pressing "Design, building, 1 of 3 requirements built" shows "Design · 2 runs" with "Show all" in place of "Show order", and run 2 reads "R-ux-1, R-ux-2 · built"', () => {
+test('R-ux-2 example: pressing "Design, building, 1 of 3 requirements built" shows "Design · 2 runs" with "Show all" in place of "Show order", and run 2 reads "R-ux-1, R-ux-2"', () => {
   const p = page();
   const design = p.button('design');
   assert.equal(design.getAttribute('aria-label'), 'Design, building, 1 of 3 requirements built');
@@ -420,10 +446,10 @@ test('page: narrowed rows are today\'s rows: no planning row, the run numbers an
   assert.equal(p.state.row.members.length, 5);
 });
 
-test('page: plain wording rows read "2 requirements · built", and the line reads the same', () => {
+test('page: plain wording rows lead with "2 requirements", and the line reads the same', () => {
   const p = page({ plain: true });
   p.button('design').click();
-  assert.deepEqual(p.rows(), [['p2', '2 requirements · built'], ['p4', '1 requirement · building']]);
+  assert.deepEqual(p.rows(), [['p2', '2 requirements'], ['p4', '1 requirement · Review · fixing 1 finding']]);
   assert.equal(p.live().textContent, DESIGN_LINE);
 });
 
@@ -520,11 +546,11 @@ test('page: pressing another role switches the filter in one step', () => {
   assert.equal(p.button('design').getAttribute('aria-pressed'), 'false');
   assert.equal(p.button('product').getAttribute('aria-pressed'), 'true');
   assert.equal(p.live().textContent, 'Product · 2 runs');
-  assert.deepEqual(p.rows(), [['p1', 'R-po-1 · built'], ['p5', 'R-po-2 · waits']]);
+  assert.deepEqual(p.rows(), [['p1', 'R-po-1'], ['p5', 'R-po-2 · waits for run 4']]);
   p.button('engineering').click();
   assert.deepEqual(p.pressed(), ['engineering']);
   assert.equal(p.live().textContent, 'Engineering · 1 run');
-  assert.deepEqual(p.rows(), [['p3', 'R-arch-1 · built']]);
+  assert.deepEqual(p.rows(), [['p3', 'R-arch-1']]);
   assert.equal(p.root.querySelectorAll('.gpage-narrow-all').length, 1, 'one Show all');
 });
 
@@ -562,7 +588,7 @@ test('narrowed survives a repaint: the filter, the button node and its focus', (
   assert.equal(p.button('design').getAttribute('aria-label'), 'Design, supports, 1 of 3 requirements built');
   assert.equal(p.doc.activeElement, p.button('design'));
   assert.deepEqual(p.pressed(), ['design']);
-  assert.deepEqual(p.rows(), [['p2', 'R-ux-1, R-ux-2 · built'], ['p4', 'R-ux-3 · built']]);
+  assert.deepEqual(p.rows(), [['p2', 'R-ux-1, R-ux-2'], ['p4', 'R-ux-3']]);
 });
 
 test('page: a tab switch and back keeps the filter', () => {
@@ -1206,12 +1232,12 @@ test('H9: flag on and marked, each role reads "{b} of {m} criteria built", "crit
   assert.deepEqual((await onCriteriaPage('', () => overviewRolesOf(fixture(), { asking: null }))).map((r) => r.name), NAMES, 'flag off: today');
 });
 
-test('H9: flag on, plain wording counts a narrowed run\'s criteria: "2 criteria · built", "1 criterion · building"', async () => {
+test('H9: flag on, plain wording counts a narrowed run\'s criteria: "2 criteria", "1 criterion"', async () => {
   const { narrowedRunsOf } = await load();
-  const words = await onCriteriaPage('shaperSmallRuns', () => [...narrowedRunsOf(fixture(), 'design', { plain: true, criteria: true }).words]);
-  assert.deepEqual(words, [[2, '2 criteria · built'], [4, '1 criterion · building']]);
-  const off = await onCriteriaPage('', () => [...narrowedRunsOf(fixture(), 'design', { plain: true }).words]);
-  assert.deepEqual(off, [[2, '2 requirements · built'], [4, '1 requirement · building']], 'flag off: today');
+  const leads = await onCriteriaPage('shaperSmallRuns', () => leadsOf(narrowedRunsOf(fixture(), 'design', { plain: true, criteria: true })));
+  assert.deepEqual(leads, [[2, '2 criteria'], [4, '1 criterion']]);
+  const off = await onCriteriaPage('', () => leadsOf(narrowedRunsOf(fixture(), 'design', { plain: true })));
+  assert.deepEqual(off, [[2, '2 requirements'], [4, '1 requirement']], 'flag off: today\'s noun');
 });
 
 test('H9 page: flag on, a marked feature\'s painted role button says criteria in its name and its count tooltip', async () => {
