@@ -2,7 +2,7 @@
 name: cdp-proofs-read-real-home
 description: Read when a tools/verify-*-cdp.mjs proof fails before any page loads (e.g. "the mock run never reached the clarify question") on this Mac.
 paths: tools/verify-run-monitor-cdp.mjs, tools/verify-*-cdp.mjs
-updated: 2026-12-01T06:31:09.886Z
+updated: 2026-12-01T18:32:54.241Z
 author: Denislav Prinov
 ---
 
@@ -22,3 +22,11 @@ What works: run every proof with a scratch user layer, from the worktree:
 Check first with `node -e "console.log(require(process.env.HOME+'/.worca-cc/settings.json').nightModeToggle)"`.
 Pick the `CDP_PORT` with `lsof -nP -iTCP:<port> -sTCP:LISTEN`, because the defaults (9334-9336) are shared by every
 run on this Mac.
+
+**`verify:theme` can fail on a toast that is not the change's.** Seen in run page restyle 13 (2026-12-01): `FAIL one
+button style` flagged `button.btn.btn-sm.toast-act` "See what to add" (rule `long-label`) in the `project-actions`
+state.
+- Cause: that state registers a project (`POST /api/projects`, `verify-theme-cdp.mjs:765`). The server's async
+  `readiness-added` frame then raises a one-time toast (`readiness-chip.mjs:87`). The audit catches the toast only
+  when the frame lands before the sample.
+- Re-run once before you blame the diff. It passed on the re-run, on the chain base, and in the reviewer's own run.
