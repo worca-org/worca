@@ -2,7 +2,7 @@
 name: run-page-tab-row-traps
 description: Adding or changing a Details tab (RD_TABS / HD_TABS), its badge or its count on the run pages — facts that contradicted the run page restyle 11 request.
 paths: ui/public/app.js, ui/public/runs/running-detail-tab.css, ui/public/tab-fold.mjs, ui/public/results-view.mjs
-updated: 2026-12-01T13:02:12.133Z
+updated: 2026-12-01T13:25:02.827Z
 author: Denislav Prinov
 ---
 
@@ -96,8 +96,13 @@ Checked at `269e8c48b` (run page restyle 11, the Memory tab, 2026-12-01).
     `{ type: 'state', status: 'done', memory: null }`. Without the guard no tab is selected and no section shows.
   - the keep line's `!(tabs && tabs.cells.has(want))`: Simple, `…/details/logs` (refused), `worca:level` to Advanced,
     then a frame that rebuilds the bar.
-- A connected node can refuse the focus: the run card parked off Overview takes none (jsdom too). Check
-  `activeElement` after `focus()` before giving up on the other arms.
+- A connected node can refuse the focus. Check `activeElement` after `focus()` before giving up on the other arms.
+  - The run card inside a HIDDEN Overview section takes none, in jsdom too: jsdom 30's `focus()` refuses any node
+    under a `[hidden]` ancestor (`helpers/focusing.js` walks computed `display`; its UA sheet hides `[hidden]`).
+  - The card PARKED at the screen's top level takes none in Chrome only (`:is(.rd,.hd) > .rd-glance{display:none}`,
+    `runs/run-card.css:7`). App boots load no style.css, so jsdom focuses it and no jsdom row can pin that arm. It
+    happens when the rebuild never builds Overview: a no-project run (`initial` Artifacts) with a waiting deep link,
+    or a frame that turns `workMode: 'none'`.
 - Equivalent, do not chase: `qa`'s `attn: () => true` (its badge exists only while a question waits) and an
   `isConnected` check on More found by `querySelector` inside the bar.
 - One orchestrator row by name (`tools/test.mjs` takes no name filter): `WORCA_GIT=1`, scratch HOME/USERPROFILE/
