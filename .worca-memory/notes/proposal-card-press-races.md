@@ -2,7 +2,7 @@
 name: proposal-card-press-races
 description: Read before changing or reviewing the compact run proposal card's press paths (startCard, Shape first, Decline, the sheet's Start) in ui/public/ask-panel.mjs; r
 paths: ui/public/ask-panel.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/chat/run-proposal-sheet.mjs
-updated: 2026-12-01T06:06:16.715Z
+updated: 2026-12-01T06:17:09.485Z
 author: Denislav Prinov
 ---
 
@@ -102,3 +102,8 @@ the input, click a textarea outside the card, read `document.activeElement`.
 - A late refusal can meet a NEWER hold of the same card (start or Decline out, the card started and cancelled in
   another window, a new start, then the old answer): the own-token checks are live, not equivalent. The rig's
   `rec.runResponse` is ONE promise shared by every POST, so such a row needs a fetch that holds each POST apart.
+- The `heir` check `cur.heldBy() === hold` is live too (N07 was wrongly recorded as equivalent, review cycle 3). In
+  that interleaving the card shown at the old answer was built BETWEEN the two holds: `heldBy()` is null, and it
+  holds the newer token. Without the check the old refusal idles it mid-start (label back, Advanced live, the stale
+  409 shown). A POST-count assertion cannot see that, and all 12 `hold:` rows stayed green. Assert the card's look
+  after the old answer: aria-busy, Advanced disabled, no error line.
