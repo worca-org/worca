@@ -343,7 +343,7 @@ await goShip(IDS.ship);
   check(m && m.create && m.create.ariaDisabled === 'true' && !m.create.disabled && m.create.tabIndex >= 0,
     `off Create: aria-disabled, never disabled, tabIndex ${m?.create?.tabIndex} (${JSON.stringify(m?.create)})`);
   check(/^Blocked: /.test(m?.create?.description || '') && m.create.title === m.create.description, `off Create: aria-description "${m?.create?.description}" equals its tooltip`);
-  check(m.title === 'Your turn: mark 2 requirements' && m.count === '2 to mark · 1 note to answer', `the title and count line (${m.title} / ${m.count})`);
+  check(m.title === 'Your turn: mark 2 criteria' && m.count === '2 to mark · 1 note to answer', `the title and count line (${m.title} / ${m.count})`);
   check(m.openTips.length === 2 && m.openTips.every((t) => t.ok), `each open To mark row's tooltip is its full text (${JSON.stringify(m.openTips)})`);
   // From the card's last control before the actions row, Tab reaches Create.
   await ev(`(() => { const c = document.querySelector(${JSON.stringify(SHIP)}); const all = [...c.querySelectorAll('button, input')].filter((x) => !x.disabled && x.offsetParent && !x.matches('[data-act="ship-create"]')); all.at(-1).focus(); return 0; })()`);

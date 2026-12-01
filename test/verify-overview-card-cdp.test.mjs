@@ -101,7 +101,7 @@ test('it measures the four tiles: their order under the Project row, one row wid
   const needles = [
     ['the card order', /rd-sheet-head,labels,route,rd-kv,tiles/],
     ['the tiles', /\.gpage-tiles/],
-    ...['runs done', 'requirements built', 'cost', 'time'].map((label) => [`the ${label} tile`, new RegExp(`['"\`]${label}['"\`]`)]),
+    ...['runs done', 'story criteria built', 'cost', 'time'].map((label) => [`the ${label} tile`, new RegExp(`['"\`]${label}['"\`]`)]),
     ['rows and columns from the tiles\' positions', /getBoundingClientRect/],
     ['a 520px card', /\b520\b/],
     ['a 420px card', /\b420\b/],

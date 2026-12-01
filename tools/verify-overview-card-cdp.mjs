@@ -8,7 +8,7 @@
 // `working` and `paused` at 360px too. It measures the 360px fit (scrollWidth <= clientWidth), no button in
 // .rd-sheet-head, the label rows and the three "Where the work is" rows, and (slice 10) the one bar: the runs bar
 // "3 of 5 runs done", a progressbar named "Runs" whose value text the accessibility tree reads, no Plan / Build /
-// Review / Ready bar on the card while going or paused, the bar hidden once shipped. Slice 5: the four tiles under the Project row ("runs done", "requirements built", "cost", "time") in one row at
+// Review / Ready bar on the card while going or paused, the bar hidden once shipped. Slice 5: the four tiles under the Project row ("runs done", "story criteria built", "cost", "time") in one row at
 // 1280px, 2 × 2 at a 520px card, the label rows' labels above their values at a 420px card (both in light only), the
 // Runs and Total cost rows hidden, the panel's order under the card, and nothing focusable in the tiles. Writes the PNGs, overview-card-measure.json and overview-card-proof.md (each shot paired with its still in
 // STILLS_DIR) to SHOTS_DIR. Slice 6 (R-ux-2): a fourth feature, `roles` (Design owns R-ux-1 and R-ux-2 in run 2 and R-ux-3
@@ -56,7 +56,7 @@ const CARD_WIDTHS = [520, 420];   // layout cells, light only: the viewport is s
 const MID = 420;
 const PROGRESS_CARDS = [648, 649];   // slice 10: the roles' last one-column and first two-column card, measure only
 const ROLES_EDGE = 598;   // the .ov-roles one-column query (group-page.css): a 648px card's content width
-const TILE_LABELS = ['runs done', 'requirements built', 'cost', 'time'];
+const TILE_LABELS = ['runs done', 'story criteria built', 'cost', 'time'];
 const UNDER_CARD = ['chat-rc-stops', 'gpage-order', 'gpage-narrow', 'gpage-runs', 'gpage-ship'];
 const STILLS = process.env.STILLS_DIR || '';
 const T0 = Date.now();
@@ -439,13 +439,13 @@ async function proveState(state, id, widths) {
       check(m.facts.join(',') === 'Project', `${where}: the only fact row shown is Project (${m.facts.join(', ')})`);
       checkTiles(m, where, w === WIDE ? 'row' : null);
       check(JSON.stringify(m.route) === JSON.stringify(ROUTE[state]), `${where}: the route reads ${JSON.stringify(m.route)}`);
-      check(m.labels.join(',') === 'Goal,Effort,Requirements', `${where}: the label rows ${m.labels.join(', ')}`);
+      check(m.labels.join(',') === 'Goal,Effort,Story criteria', `${where}: the label rows ${m.labels.join(', ')}`);
       check(m.effort === 'Balanced · 5 runs', `${where}: the Effort row reads ${m.effort}`);
       check(m.goal === 'Let people tag runs.', `${where}: the Goal row reads the request's first sentence, not the split reason (${m.goal})`);
       // Slice 10: one bar, the runs done; no chain bar and no stage bar in the status head; none once shipped.
       check(m.chain === null && !m.stageBar && m.marks === 0, `${where}: no chain bar, no stage bar, no stage names (${m.chain}, ${m.stageBar}, ${m.marks})`);
       if (state === 'open-pr') check(m.runsBar === null, `${where}: no runs bar once the feature is in review`);
-      else check(m.runsBar?.label === '3 of 5 runs done' && m.runsBar.valuetext === '3 of 5 runs done' && m.runsBar.now === '3' && m.runsBar.max === '5'
+      else check(m.runsBar?.label === '3 of 5 runs done' && m.runsBar.valuetext === '3 of 5 runs done' && m.runsBar.now === '3' && m.runsBar.max === '6'   // the Verifier's check is one stretch of the bar
         && m.runsBar.role === 'progressbar' && m.runsBar.tabindex === null, `${where}: the one bar reads 3 of 5 runs done (${JSON.stringify(m.runsBar)})`);
       if (w === NARROW) check(m.scrollWidth <= m.clientWidth, `${where}: no sideways scroll (scrollWidth ${m.scrollWidth} <= clientWidth ${m.clientWidth})`);
       await shot(`${state}-${w}-${theme}`);

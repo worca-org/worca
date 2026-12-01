@@ -604,7 +604,8 @@ function judgeSide(where, side, card) {
   const diff = side.rows.filter((r) => r.word !== said(r) || r.sig !== cat(r.run).sig || r.mark !== cat(r.run).mark);
   check(diff.length === 0, `${where}: every member's word (a barred live one without its stage lead), dot and data-mark equal the card's (${JSON.stringify(diff.map((r) => [r.run, r.word, r.sig, r.mark, '≠', cat(r.run).word, cat(r.run).sig, cat(r.run).mark]))})`);
   const live = side.rows.filter((r) => r.mark === 'live');
-  check(live.every((r) => r.word && !/^working$/i.test(r.word.trim())), `${where}: a live word is never working (${JSON.stringify(live.map((r) => [r.run, r.word]))})`);
+  // A barred working row says only its detail, or nothing: the bar says the stage.
+  check(live.every((r) => !/^working$/i.test(String(r.word || '').trim())), `${where}: a live word is never working (${JSON.stringify(live.map((r) => [r.run, r.word]))})`);
   const staged = live.filter((r) => r.stage);
   check(live.length === 0 || (staged.length > 0 && staged.every((r) => JSON.stringify(r.stage) === JSON.stringify(['Plan', 'Build', 'Review', 'Ready']))),
     `${where}: a live member keeps its .runs-stage strips with the four run-prog-mark marks (${JSON.stringify(live.map((r) => [r.run, r.stage]))})`);
@@ -676,7 +677,8 @@ for (const name of WORLDS) {
     if (await openSide(routes, 'light', where)) {
       await skipWelcome(); await sleep(500);
       const side = await ev(SIDE_ROWS(routes.featureId));
-      const hid = side ? side.rows.filter((r) => !r.numSeen || !r.subSeen) : [];
+      // A done or detail-less working row has no word to see.
+      const hid = side ? side.rows.filter((r) => !r.numSeen || (r.word && !r.subSeen)) : [];
       check(!!side && side.rows.length === 16 && hid.length === 0, `${where}: each member's run number and runs-row-sub word stay visible (${JSON.stringify(hid.map((r) => [r.run, r.word, r.numSeen, r.subSeen]))})`);
       results.rows.push({ where, width: SIDE_NARROW, side: side && side.rows });
       await shotOf(`${groupSel(routes.featureId)}`, 'rows-busy-side-360-light.png');
