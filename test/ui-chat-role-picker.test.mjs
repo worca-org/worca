@@ -201,14 +201,12 @@ test('R-qa-8: the menu is the app menu: 7 roles in order, each with its icon, on
   assert.equal(m.getAttribute('aria-label'), 'Your role');
   assert.equal(s.picker().getAttribute('aria-expanded'), 'true');
   const kids = [...m.children];
-  assert.equal(kids.length, 10);
-  assert.ok(kids[0].matches('.menu-h.wfv-menu-h'));
-  assert.equal(kids[0].textContent, 'Shaping as', 'the composer\'s menu says what the list picks');
-  assert.ok(kids[8].matches('.menu-sep[role="separator"]'));
+  assert.equal(kids.length, 9);
+  assert.ok(kids[7].matches('.menu-sep[role="separator"]'));
   assert.equal(m.querySelectorAll('.menu-sep').length, 1);
   const items = rows(s.doc);
   assert.deepEqual(items.map(rowLabel), [...LABELS, 'No role']);
-  assert.equal(items[7], kids[9], '"No role" is last, after the separator');
+  assert.equal(items[7], kids[8], '"No role" is last, after the separator');
   [...ROLES.map((k) => ICON_OF[k]), 'person'].forEach((name, i) => {
     assert.equal(items[i].querySelector('.wfv-menu-ic svg')?.innerHTML, glyph(s.doc, name), `${rowLabel(items[i])}: ${name}`);
   });

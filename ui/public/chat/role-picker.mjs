@@ -22,10 +22,8 @@ export const NO_ROLE_ICON = 'person';
 
 const FLAG = 'shaperSmallRuns';
 const NAME_NONE = 'Your role';
-// A picked role reads "As {role}" on the button ("As" muted), and the composer's menu is headed "Shaping as", so a
-// person reads what the list picks: the perspective they shape from.
+// A picked role reads "As {role}" on the button ("As" muted): the perspective the person shapes from.
 const AS = 'As ';
-const HEADING = 'Shaping as';
 const TITLE = 'Who is asking: Worca words its questions for you. Remembered; change it in Settings › Chat.';
 const LAST_TIME = 'you, last time';
 
@@ -119,9 +117,8 @@ export function createRolePicker({
   }
 
   /** The role menu, one builder for every opener (the composer's button, the Settings › Chat row). */
-  function openMenu({ doc, anchor, returnFocus = null, heading = '' }) {
+  function openMenu({ doc, anchor, returnFocus = null }) {
     const items = [
-      ...(heading ? [{ header: heading }] : []),
       ...answererLeadKeys({ smallRuns: true }).map((k) => ({
         label: leadLabel(k), icon: ROLE_ICONS[k], checked: k === role,
         ...(k === saved ? { hint: LAST_TIME } : {}),
@@ -192,7 +189,7 @@ export function createRolePicker({
       read();
     }
 
-    btn.addEventListener('click', () => { menu = openMenu({ doc, anchor: btn, returnFocus: input, heading: HEADING }); });
+    btn.addEventListener('click', () => { menu = openMenu({ doc, anchor: btn, returnFocus: input }); });
 
     const offIntent = intent.onChange(decide);
     const offFlag = onFlagChange(FLAG, decide);
