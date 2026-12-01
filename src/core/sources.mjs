@@ -73,6 +73,7 @@ export function listTaskSources() {
         // without a second round trip.
         multiProfile: ts.multiProfile === true,
         profiles: ts.multiProfile === true ? safeProfiles(name) : [],
+        ...(ts.importScope === 'projects' ? { importScope: 'projects' } : {}),
       });
     }
   }

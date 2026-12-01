@@ -80,3 +80,12 @@ test('a file still to be downloaded (D10, D13): status downloading, where from i
   assert.throws(() => insertAttachment({ id: mintAttachmentId(), ownerType: 'feature', ownerId: f.seq, name: 'x.md', kind: 'text', mime: 'text/plain',
     bytes: 1, sha256: 'c', status: 'fetching' }), /unknown status/);
 });
+
+test('linkByTicket compares a GitHub key without case (D12 for owner/repo#N)', () => {
+  const f = createFeature({ ...SCOPE, title: 'From GitHub', description: 'x' });
+  saveExportLink(f.seq, { plugin: 'github-source', sourceId: 'github', profile: null, trackerProject: 'Octo/Hello', key: 'Octo/Hello#1' });
+  const gh = { plugin: 'github-source', sourceId: 'github' };
+  assert.equal(linkByTicket({ ...gh, key: 'octo/hello#1' }).seq, f.seq);
+  assert.equal(linkByTicket({ ...gh, key: 'OCTO/HELLO#1' }).seq, f.seq);
+  assert.equal(linkByTicket({ ...gh, key: 'octo/hello#2' }), null);
+});

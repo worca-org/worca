@@ -8,6 +8,7 @@ import { classifyExtension } from '../ask/attachment-kind.mjs';
 import { LIMITS, clip } from './spec.mjs';
 import { REQ_ATTACH_LIMITS, OFFICE_EXTENSIONS, displayName } from './attachments.mjs';
 import { exportDate } from './ticket.mjs';
+import { keyFileStem } from '../../shared/ticket-ref.mjs';
 
 export const IMPORT_LIMITS = Object.freeze({ comments: 50, commentChars: 4000, page: 20 });
 export const CAP_FILES = 'A feature takes up to 10 files; 10 are picked.';
@@ -83,8 +84,9 @@ export function redactCounted(text) {
   return { text: out, hidden: Math.max(0, marks(out) - marks(s)) };
 }
 
-export const commentsFileName = (key) => `${key} comments.md`;
-export const descriptionFileName = (key) => `${key} description.md`;
+// A file name is built from the key's stem (owner/repo#12 → owner-repo-12): displayName keeps only the last "/" segment, so a GitHub key would lose its owner.
+export const commentsFileName = (key) => `${keyFileStem(key)} comments.md`;
+export const descriptionFileName = (key) => `${keyFileStem(key)} description.md`;
 
 export const AUTHOR_MAX = 80;
 // An address, with the brackets around it: "Ann <ann@acme.test>", "Ann (ann@acme.test)", "ann@acme.test".
@@ -112,6 +114,8 @@ export function commentsMarkdown(key, comments = []) {
 }
 
 const READS = 'Worca reads text, images and PDF.';
+/** A file the connector listed but could not size (a private repository's file, a stale link): shown, never picked. */
+export const UNREACHABLE = 'Not offered: Worca could not reach this file.';
 /** D9: why an attachment is not offered, said for a file not added yet; null when A8 can take it. */
 export function importReason(name, cls, bytes) {
   if (!cls) return OFFICE_EXTENSIONS.includes(extOf(name)) ? `Not offered: ${READS} Save it as PDF to attach it here.` : `Not offered: ${READS}`;
@@ -170,7 +174,7 @@ export function processTicket(raw, { tracker }) {
     const name = displayName(a.name);
     const cls = classifyExtension(extOf(name));
     const bytes = Math.max(0, Number(a.bytes) || 0);
-    return { id: String(a.id), name, kind: cls ? cls.kind : null, mime: cls ? cls.mime : '', bytes, refused: importReason(name, cls, bytes) };
+    return { id: String(a.id), name, kind: cls ? cls.kind : null, mime: cls ? cls.mime : '', bytes, refused: a.unreachable === true ? UNREACHABLE : importReason(name, cls, bytes) };
   });
   const descriptionFile = clipped.clipped
     ? { name: descriptionFileName(key), text: whole, bytes: Buffer.byteLength(whole, 'utf8') } : null;

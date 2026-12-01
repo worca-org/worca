@@ -18,6 +18,7 @@ import { firstLine } from './trackers.mjs';
 import { REQ_ATTACH_LIMITS, displayName, uniqueName } from './attachments.mjs';
 import { mintAttachmentId, insertAttachment, getAttachment, listAttachments, updateAttachment, appendTurn } from './store.mjs';
 import { attachmentsDir, attachmentFile } from './attachment-paths.mjs';
+import { chosenProjects } from '../import-scope.mjs';
 
 /** D17: one download (25 MB over a slow link); the op's answer is a few fields, the body is on disk. */
 export const DOWNLOAD_TIMEOUT_MS = 120_000;
@@ -32,7 +33,7 @@ const trackerOf = (row) => (row && row.fetch && row.fetch.tracker) || 'the track
 
 /** D10: a picked attachment's row before its body exists, inside the caller's transaction: named (unique within the owner), typed
  *  by its extension and sized as the tracker says; `sha256` holds `pending:<id>` (unique) until the body's real hash replaces it. */
-export function insertDownloadRow(owner, { conn, tracker, key, id, name, bytes, from = null } = {}, { by = null } = {}) {
+export function insertDownloadRow(owner, { conn, tracker, key, id, name, bytes, from = null, scope = null } = {}, { by = null } = {}) {
   const shown = uniqueName(displayName(name), listAttachments(owner.type, owner.id).map((r) => r.name));
   const cls = classifyExtension(extOf(shown));
   if (!cls) throw new RequirementsError('BAD_REQUEST', `${shown} was not added: Worca reads text, images and PDF.`);
@@ -40,7 +41,8 @@ export function insertDownloadRow(owner, { conn, tracker, key, id, name, bytes, 
   const rowId = mintAttachmentId();
   const row = insertAttachment({ id: rowId, ownerType: owner.type, ownerId: owner.id, name: shown, kind: cls.kind, mime: cls.mime, bytes: size,
     sha256: `pending:${rowId}`, status: 'downloading',
-    fetch: { plugin: conn.plugin, sourceId: conn.sourceId, profile: conn.profile || null, tracker, key, id: String(id), name: String(name), bytes: size } }, { by });
+    fetch: { plugin: conn.plugin, sourceId: conn.sourceId, profile: conn.profile || null, tracker, key, id: String(id), name: String(name), bytes: size,
+      ...(scope === 'projects' ? { scope } : {}) } }, { by });
   if (owner.type === 'feature') appendTurn(owner.id, { kind: 'file', payload: { action: 'added', id: rowId, name: shown, ...(from ? { from } : {}) } }, { by });
   return row;
 }
@@ -123,7 +125,9 @@ export async function runDownload(e) {
     let r;
     try {
       r = await callOf(d)({ plugin: f.plugin, sourceId: f.sourceId, profile: f.profile || undefined, op: 'downloadAttachment',
-        args: { key: f.key, id: f.id, maxBytes: L.fileBytes, dest: folder.dest }, timeoutMs: d.downloadTimeoutMs || DOWNLOAD_TIMEOUT_MS });
+        args: { key: f.key, id: f.id, maxBytes: L.fileBytes, dest: folder.dest,
+          // a scoped source (D15): the covered projects as they are now, so coverage removed since the import is honoured, and Try again re-reads them
+          ...(f.scope === 'projects' ? { projects: chosenProjects(f.plugin, f.sourceId, f.profile) } : {}) }, timeoutMs: d.downloadTimeoutMs || DOWNLOAD_TIMEOUT_MS });
     } catch (err) {
       console.error(`requirements: the download of file ${row.id} from ${f.key} failed (${(err && err.kind) || 'plugin'}):`, firstLine(err));
       if (!e.cancelled) fail(row, 'DOWNLOAD', REASON[err && err.kind] || 'it answered with an error', e.by);

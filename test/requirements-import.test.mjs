@@ -34,7 +34,7 @@ test("importView (D2, D3): the sources that can import; defaults from an export 
   reset();
   assert.equal(IMPORT_TIMEOUT_MS, 60_000);
   const v0 = await importView(SCOPE, {}, d);
-  assert.deepEqual(v0.sources, [{ plugin: 'jira-source', sourceId: 'jira', name: 'Jira',
+  assert.deepEqual(v0.sources, [{ plugin: 'jira-source', sourceId: 'jira', name: 'Jira', ref: 'jira-key', exports: true,
     profiles: [{ id: 'acme', label: 'acme.atlassian.net (Cloud)' }, { id: 'beta', label: 'jira.beta.test (Data Center)' }] }]);
   assert.deepEqual([v0.defaultConnection, v0.defaultProject], [ACME, null]);
   await saveSetup(SCOPE, { ...ACME, profile: 'beta', project: 'OPS', projectName: 'OPS — Operations', issueType: '10001', issueTypeName: 'Story' }, { by: 'po' }, d);

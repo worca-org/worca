@@ -994,3 +994,19 @@ Read it: [Requirements](../requirements.md#pull-from-requirements)
 Pull requests (add each number when it opens):
 
 - Requirements: attach features in Chat and New run
+
+## Start a feature from a GitHub issue or a Markdown file
+
+**New feature now takes GitHub issues like Jira tickets, and a `.md` file goes straight into Describe it.**
+
+**From a ticket…** lists **GitHub Issues** beside Jira once the GitHub plugin can import. Paste `owner/repo#12` or the issue's web link and Worca switches to GitHub and finds it; search lists open issues only, and a closed issue is reached by pasting it. The issue arrives with its description, its comments and the images and files in it, and the feature stays linked so a run can report back to the issue. Your workspace admin chooses which repositories the connection covers in **Marketplace › Installed › GitHub Issues › Settings** (no flag needed); a pull request or a repository that is not covered is refused with a message that says so. A file Worca cannot reach, such as one in a private repository, is listed as not offered. Requirements offers Update and Comment only for a tracker that can export, so a GitHub-linked feature offers a new ticket only.
+
+On New feature, a `.md` file you pick, drop or paste is added to **Describe it** under a heading with its name, below what you already typed. It never becomes a file and never changes the Title.
+
+Chips: GitHub Issues · open issues only · repositories chosen by the admin · `.md` into Describe it
+
+Read it: [Start from a ticket](../requirements.md#start-from-a-ticket)
+
+Pull requests (add each number when it opens):
+
+- Requirements: start a feature from a GitHub issue or a Markdown file

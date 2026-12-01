@@ -16,6 +16,7 @@ import { COMMIT_SHA_RE, doctorPlugin, installPlugin, installedInventory, linkPlu
 import { readPluginsLock } from '../../../src/core/plugins-lock.mjs';
 import { clearBindingsForProfile } from '../../../src/core/source-bindings.mjs';
 import { registerTicketUpdatesRoutes } from '../../../src/core/ticket-updates-routes.mjs';
+import { registerImportScopeRoutes } from '../../../src/core/import-scope-routes.mjs';
 import { githubWebUrl } from '../../../src/shared/plugin-access.mjs';
 import { randomBytes } from 'node:crypto';
 import { MARKETPLACE_ID_RE, MARKET_JOBS, PLUGIN_NAME_RE, badRequest, broadcast, channelHost, emitPluginsChanged, isTruthy, marketJobFailure, pruneMarketJobs, readInstalledManifest, resolveProjectDir } from '../../server.mjs';
@@ -448,6 +449,7 @@ app.get('/api/plugins/:name/config', async (req, res) => {
         id: s.id,
         schema: s.configSchema,
         multiProfile: s.multiProfile === true,
+        ...(s.importScope === 'projects' ? { importScope: 'projects' } : {}),
         profile,
         profiles: s.multiProfile ? profiles : [],
         values: s.multiProfile && !profile ? {} : redactedConfig(name, s.configSchema, profile),
@@ -624,6 +626,8 @@ app.put('/api/plugins/:name/config', async (req, res) => {
 // Ticket updates (plans/ticket-updates-design.md §5, D8): the projects you work on and the rules for a finished run, beside the
 // config routes, behind the `ticketUpdates` flag. Tracker ops run here through callSource, never from the browser.
 registerTicketUpdatesRoutes(app, { requirePlugin, readManifest: readInstalledManifest, onChanged: () => emitPluginsChanged('config') });
+// Import coverage: the repositories a connection brings tickets in from, chosen in its settings (no flag).
+registerImportScopeRoutes(app, { requirePlugin, readManifest: readInstalledManifest, onChanged: () => emitPluginsChanged('config') });
 
 // GET /api/plugins/:name/model-env?id=<modelId> — the RAW manifest env of one
 // plugin model, for the Models view "Edit a copy" prefill (design §9.6).

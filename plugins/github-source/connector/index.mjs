@@ -6,10 +6,26 @@
 // state onto Worca's four categories (D1), says what its old closeOnComplete setting means (legacyMove, D4), and without a
 // `move` behaves exactly as before. Projects (v2) status fields are not read (decision 2).
 
+import { createHash } from 'node:crypto';
+import { isAbsolute } from 'node:path';
 import { ghFetch } from './github-api.mjs';
 import { ghAuthToken } from './gh-cli.mjs';
+import { findAttachments, probeAttachments, nameFor } from './github-attachments.mjs';
+import { downloadTo } from './github-download.mjs';
 
 const PER_PAGE = 30;
+/** Requirements import: repositories named in one search query (GitHub's Search API takes several repo: qualifiers); more are
+ *  searched in turn. Lower it if GitHub refuses ten. */
+export const REPO_CHUNK = 10;
+const IMPORT_PAGE = 20;
+/** The search call count of one request when the first chunks hold no match. */
+const SEARCH_CALLS = 3;
+/** The newest comments an import keeps (Requirements shows 50). */
+const IMPORT_COMMENTS = 50;
+/** Search text beyond this is not read by GitHub (the free-text part of a query is 256 characters). */
+const SEARCH_WORDS_MAX = 256;
+/** listProjects({ all }): 100 per page, at most this many pages (1,000 repositories). */
+const REPO_PAGES = 10;
 
 /** D1: GitHub Issues' statuses: open is to do, closed as completed done, closed as not planned cancelled; nothing is in
  *  progress. The values are the API's own (`state`, `state_reason`). */
@@ -79,6 +95,21 @@ export function parseIssueRef(search, selectedRepo) {
   return null;
 }
 
+/** The fingerprint of an issue body: as Jira's, line endings, trailing spaces and outer blank lines never count. */
+export function fingerprintOf(text) {
+  const norm = String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.replace(/[ \t]+$/, '')).join('\n').trim();
+  return createHash('sha256').update(norm).digest('hex');
+}
+
+/** The repository an issue lives in, as GitHub names it (GitHub's case), from its repository_url. */
+const repoOf = (issue, fallback) => /\/repos\/([^/]+\/[^/]+)$/.exec(String(issue?.repository_url || ''))?.[1] || fallback;
+const lower = (v) => String(v).toLowerCase();
+/** The covered repositories the host passed, as a lower-cased Set (none passed = nothing covered). */
+const coveredSet = (projects) => new Set((Array.isArray(projects) ? projects : []).filter((p) => typeof p === 'string').map(lower));
+
+/** A ticket row of the import's search: the key is the repository as GitHub names it plus the number. */
+const importSummary = (repo, it) => ({ key: `${repo}#${it.number}`, title: it.title, url: it.html_url, type: null, status: statusOf(it).label, updatedAt: it.updated_at });
+
 function toSummary(repo, it) {
   return {
     id: `${repo}#${it.number}`,
@@ -114,6 +145,26 @@ export default function createTaskSource(ctx, deps = {}) {
 
   /** The token's repositories, the 100 most recently updated (as the Repository input has always listed them). */
   const repoList = async () => (await ghFetch(gh, '/user/repos?per_page=100&sort=updated')).json;
+
+  /** An issue and its newest comments for an import: { issue, comments (oldest first, at most 50), total } or { gone: true }. */
+  async function readIssue(repo, number) {
+    let issue;
+    try { issue = (await ghFetch(gh, `/repos/${repo}/issues/${number}`)).json; } catch (e) {
+      if (e.status === 404 || e.status === 410) return { gone: true };
+      throw e;
+    }
+    const total = Math.max(0, Number(issue.comments) || 0);
+    let comments = [];
+    if (total) {
+      // the last page, and the one before it when that held fewer than 50: the newest 50, oldest first
+      const last = Math.ceil(total / 100);
+      const page = async (p) => (await ghFetch(gh, `/repos/${repo}/issues/${number}/comments?per_page=100&page=${p}`)).json;
+      comments = await page(last);
+      if (comments.length < IMPORT_COMMENTS && last > 1) comments = [...(await page(last - 1)), ...comments];
+      comments = comments.slice(-IMPORT_COMMENTS);
+    }
+    return { issue, comments, total };
+  }
 
   // ---- Ticket updates: one move, before the comment (D11) ----
   /** GitHub's own words for a refusal, without a trailing full stop; "GitHub gave no reason" when it sends none. */
@@ -163,8 +214,17 @@ export default function createTaskSource(ctx, deps = {}) {
 
     /** inputs[].optionsFrom: "listProjects" (Ticket updates, D9: a repository is a project, so New run's list is filtered by
      *  the projects you work on); `name` is the repository's name alone, for the chips (D5). */
-    async listProjects() {
-      return (await repoList()).map((r) => ({ value: r.full_name, label: r.full_name, name: r.name }));
+    async listProjects({ all } = {}) {
+      const asOption = (r) => ({ value: r.full_name, label: r.full_name, name: r.name });
+      if (all !== true) return (await repoList()).map(asOption);
+      // every page until a short one (the connection's settings choose among all of them), at most REPO_PAGES
+      const out = [];
+      for (let page = 1; page <= REPO_PAGES; page += 1) {
+        const json = (await ghFetch(gh, `/user/repos?per_page=100&sort=updated&page=${page}`)).json;
+        out.push(...json);
+        if (json.length < 100) break;
+      }
+      return out.map(asOption);
     },
 
     async listTasks({ inputs = {}, search, cursor } = {}) {
@@ -270,7 +330,96 @@ export default function createTaskSource(ctx, deps = {}) {
     },
 
     capabilities() {
-      return { writeBack: true, incrementalSync: false, ticketUpdates: true };
+      return { writeBack: true, incrementalSync: false, ticketUpdates: true, import: true, ticketRef: 'github-issue' };
+    },
+
+    // ---- Requirements import (plans/requirements-a61-design.md §4): read-only. `projects` is the covered repositories the host
+    // passes (owner/repo); absent or empty means nothing is covered. The host enforces coverage too. ----
+    async importOptions({ projects } = {}) {
+      return { projects: [...(Array.isArray(projects) ? projects : [])].filter((p) => typeof p === 'string').map((p) => ({ value: p, label: p })) };
+    },
+
+    async searchTickets({ projects, project, search, cursor } = {}) {
+      const cov = coveredSet(projects);
+      const scope = typeof project === 'string' && project.trim() ? project.trim() : '';
+      // a pasted id or link names one issue: read it directly, any state; a pull request or an uncovered repository is refused
+      const ref = parseIssueRef(search, scope);
+      if (ref) {
+        if (!REPO_KEY.test(ref.repo) || !cov.has(lower(ref.repo))) return { tickets: [], refused: 'not_covered' };
+        let it;
+        try { it = (await ghFetch(gh, `/repos/${ref.repo}/issues/${ref.number}`)).json; } catch (e) {
+          if (e.status === 404 || e.status === 410) return { tickets: [] };
+          throw e;
+        }
+        if (it.pull_request) return { tickets: [], refused: 'pull_request' };
+        const repo = repoOf(it, ref.repo);
+        if (!cov.has(lower(repo))) return { tickets: [], refused: 'not_covered' };
+        return { tickets: [importSummary(repo, it)] };
+      }
+      if (scope && !cov.has(lower(scope))) return { tickets: [], refused: 'not_covered' };
+      const repos = scope ? [scope] : [...(Array.isArray(projects) ? projects : [])].filter((p) => typeof p === 'string' && REPO_KEY.test(p));
+      if (!repos.length) return { tickets: [] };
+      const chunks = [];
+      for (let i = 0; i < repos.length; i += REPO_CHUNK) chunks.push(repos.slice(i, i + REPO_CHUNK));
+      const words = String(search || '').trim().slice(0, SEARCH_WORDS_MAX);
+      const m = /^(\d+):(\d+)$/.exec(String(cursor || ''));
+      let at = m ? { chunk: Number(m[1]), page: Math.max(1, Number(m[2])) } : { chunk: 0, page: 1 };
+      if (at.page * IMPORT_PAGE > 1000) return { tickets: [] };   // GitHub reads the first 1,000 results only
+      const tickets = [];
+      let next = null;
+      for (let calls = 0; calls < SEARCH_CALLS && at.chunk < chunks.length; calls += 1) {
+        const q = [words, 'is:issue', 'is:open', ...chunks[at.chunk].map((r) => `repo:${r}`), ...(words ? ['in:title,body'] : [])].filter(Boolean).join(' ');
+        const params = new URLSearchParams({ q, sort: 'updated', order: 'desc', per_page: String(IMPORT_PAGE), page: String(at.page) });
+        const res = (await ghFetch(gh, `/search/issues?${params}`)).json;
+        const items = Array.isArray(res?.items) ? res.items : [];
+        for (const it of items) {
+          const repo = repoOf(it, '');
+          if (it.pull_request || it.state !== 'open' || !repo || !cov.has(lower(repo))) continue;   // a pull request, a closed issue (a qualifier typed in the words), or a repository that is not covered (a qualifier typed in the words)
+          tickets.push(importSummary(repo, it));
+        }
+        // the next page of this chunk while it was full (GitHub reads the first 1,000 results only), else the next chunk
+        at = items.length >= IMPORT_PAGE && at.page * IMPORT_PAGE < 1000 ? { chunk: at.chunk, page: at.page + 1 } : { chunk: at.chunk + 1, page: 1 };
+        next = at.chunk < chunks.length ? at : null;
+        if (tickets.length || !next) break;
+      }
+      return { tickets, ...(next ? { cursor: `${next.chunk}:${next.page}` } : {}) };
+    },
+
+    async importTicket({ key, projects } = {}) {
+      const { repo, number } = parseId(key);
+      const cov = coveredSet(projects);
+      if (!cov.has(lower(repo))) return { refused: 'not_covered' };
+      const read = await readIssue(repo, number);
+      if (read.gone) return { gone: true };
+      const { issue, comments: raw, total } = read;
+      if (issue.pull_request) return { refused: 'pull_request' };
+      const home = repoOf(issue, repo);
+      const comments = raw.map((c) => ({ id: String(c.id), author: c.user?.login ?? 'unknown', authorKind: c.user?.type === 'Bot' ? 'app' : 'person',
+        created: c.created_at || null, body: c.body ?? '' }));
+      const found = findAttachments({ body: issue.body, comments: raw.map((c) => ({ body: c.body, created: c.created_at })), created: issue.created_at || null });
+      const attachments = (await probeAttachments(found, { fetch: gh.fetch })).map((a) => ({ id: a.id, name: a.name, mime: a.mime, bytes: a.bytes, created: a.created,
+        ...(a.unreachable ? { unreachable: true } : {}) }));
+      return { key: `${home}#${number}`, url: issue.html_url || null, title: issue.title || `${home}#${number}`, description: issue.body || '', criteria: null,
+        comments, commentsTotal: total, restrictedComments: 0, attachments,
+        meta: { project: home, projectName: home, type: issue.type?.name ? { id: String(issue.type.id ?? issue.type.name), name: issue.type.name } : null,
+          status: statusOf(issue).label, priority: null },
+        fingerprint: fingerprintOf(issue.body) };
+    },
+
+    async downloadAttachment({ key, id, maxBytes, dest, projects } = {}) {
+      const { repo, number } = parseId(key);
+      if (typeof dest !== 'string' || !isAbsolute(dest)) throw Object.assign(new Error('dest must be an absolute path the host made'), { kind: 'plugin' });
+      // coverage first, before any request: no list, an empty one or one without this repository is "may not see it"
+      if (!coveredSet(projects).has(lower(repo))) return { gone: true, forbidden: true };
+      const max = Number(maxBytes) > 0 ? Number(maxBytes) : 25 * 1024 * 1024;
+      const read = await readIssue(repo, number);
+      if (read.gone || read.issue.pull_request) return { gone: true };
+      const item = findAttachments({ body: read.issue.body, comments: read.comments.map((c) => ({ body: c.body, created: c.created_at })) })
+        .find((a) => a.id === String(id));
+      if (!item) return { gone: true };
+      const r = await downloadTo({ url: item.url, dest, maxBytes: max, fetch: gh.fetch });
+      if (r.gone || r.tooLarge) return r;
+      return { name: nameFor(item, r.mime), mime: r.mime || '', bytes: r.bytes };   // never the body in the frame
     },
 
     // ---- Ticket updates (plans/ticket-updates-design.md §3) ----

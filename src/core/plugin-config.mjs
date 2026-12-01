@@ -119,6 +119,8 @@ function files(name) {
     profiles: join(dir, 'profiles.json'),
     // Ticket updates (plans/ticket-updates-design.md §4): Worca's own record per profile and task source, never a connector's.
     ticketUpdates: join(dir, 'ticket-updates.json'),
+    // Import coverage: the projects a connection brings tickets in from, Worca's own record in the same envelope.
+    importScope: join(dir, 'import-scope.json'),
   };
 }
 
@@ -189,7 +191,7 @@ export async function deleteProfile(name, id) {
   // From here to the last write: one sync section (no await between read and write).
   const dropped = vault ? bucketRefs(name, pid, readBucket(f.secrets, pid)) : [];
   writeJsonAtomic(f.profiles, { profiles: listProfiles(name).filter((p) => p.id !== pid) });
-  for (const [file, opts] of [[f.config, undefined], [f.secrets, { mode: 0o600 }], [f.state, undefined], [f.ticketUpdates, undefined]]) {
+  for (const [file, opts] of [[f.config, undefined], [f.secrets, { mode: 0o600 }], [f.state, undefined], [f.ticketUpdates, undefined], [f.importScope, undefined]]) {
     const all = readBuckets(file);
     if (!(pid in all)) continue;
     delete all[pid];
@@ -426,6 +428,31 @@ export function writeTicketUpdates(name, profile, sourceId, record) {
   if (!sid) throw new Error('a task source id is required');
   if (!isBag(record)) throw new Error('a ticket updates record must be an object');
   const file = files(name).ticketUpdates;
+  writeBucket(file, pid, { ...readBucket(file, pid), [sid]: record });
+  return { ok: true };
+}
+
+// ── import coverage ───────────────────────────────────────────────────────────
+// The covered projects of a connection that limits what Requirements imports (a task source with importScope: "projects"), per
+// profile and task source, in the same envelope as ticket-updates.json. Its own file: it needs neither the Ticket updates flag nor
+// its rules. No secrets. deleteProfile drops a profile's bucket here too; uninstall keeps data/, purge removes it.
+
+/** One profile's covered-projects record for one task source, or null when nothing is saved. */
+export function readImportScope(name, profile, sourceId) {
+  const bucket = readBucket(files(name).importScope, profileId(profile));
+  const sid = String(sourceId ?? '');
+  // Own keys only: a source id such as "__proto__" must not read Object.prototype.
+  const rec = Object.hasOwn(bucket, sid) ? bucket[sid] : null;
+  return isBag(rec) ? rec : null;
+}
+
+/** Replace one profile's covered-projects record for one task source; every other profile and source is left alone. Atomic. */
+export function writeImportScope(name, profile, sourceId, record) {
+  const pid = profileId(profile);
+  const sid = String(sourceId ?? '');
+  if (!sid) throw new Error('a task source id is required');
+  if (!isBag(record)) throw new Error('an import scope record must be an object');
+  const file = files(name).importScope;
   writeBucket(file, pid, { ...readBucket(file, pid), [sid]: record });
   return { ok: true };
 }

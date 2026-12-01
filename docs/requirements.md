@@ -416,31 +416,53 @@ anything.
 
 ## Start from a ticket
 
-**New feature › From a ticket…** starts a feature from a ticket your team already wrote in its tracker (Jira today; other
-trackers add the same steps in their own plugins). The button shows once a tracker connection can import; trackers are
-connected on the Marketplace page (**Installed › Jira**, Advanced mode). Importing never changes the ticket: nothing is
-sent to Jira. The import itself costs nothing. Reading the picked comments file and attachments costs what any file read
+**New feature › From a ticket…** starts a feature from a ticket your team already wrote in its tracker: a Jira ticket or a
+GitHub issue (other trackers add the same steps in their own plugins). The button shows once a tracker connection can
+import; trackers are connected on the Marketplace page (**Installed › Jira** or **GitHub Issues**, Advanced mode).
+Importing never changes the ticket: nothing is sent to the tracker. The import itself costs nothing. Reading the picked comments file and attachments costs what any file read
 costs, through the interview model.
 
-- **Find the ticket.** Pick the connection (only with several) and the Jira project, then search by words, or paste the
-  ticket's key or link to find it in any project. An empty search lists the project's most recently updated tickets. On
+- **Find the ticket.** Pick the connection (only with several) and the project (a repository, for GitHub), then search by
+  words, or paste the ticket's id or link to find it in any project. A Jira key is `SHOP-124`; a GitHub issue is
+  `owner/repo#12` or its web link (`https://github.com/owner/repo/issues/12`). Pasting an id switches to the connection that
+  takes it; an id no connected tracker takes says so and searches nothing (a bare word that only looks like a Jira key is searched as words on GitHub). A GitHub search lists **open issues only**; a
+  closed issue is reached by pasting its id or link, and the preview says "Closed". An empty search lists the project's most recently updated tickets. On
   Jira Cloud an empty search in All projects lists tickets updated in the last year. A ticket another feature already
   follows says "Linked to FEAT-7".
+- **GitHub: which repositories.** Search and import cover only the repositories your workspace admin chose for the GitHub
+  connection: **Marketplace › Installed › GitHub Issues › Settings › Repositories this connection covers** (no Labs flag
+  needed). None chosen: nothing can be brought in. A pull request, or an issue in a repository that is not covered, is
+  refused with a message that says which; "Add by name" lists a repository the picker does not show. This list is separate
+  from **Projects you work on** under [Ticket updates](ticket-updates.md) (Labs): that one shortens New run's and the export's
+  project lists, this one decides what Requirements can read.
 - **See what comes along.** The preview shows the title, the description, the acceptance criteria Worca found (in a Jira
   field, or under an "Acceptance criteria" heading in the description), the comments and the attachments, each with a
   checkbox. Keys and passwords in the ticket's text are hidden. Comments by people are ticked, those by apps and automation
   are not; comments visible only to a group or role are left out. Attachments Worca cannot read (Office files, other types,
-  over 25 MB) are not offered, and a new feature takes up to 10 files and 100 MB in all.
+  over 25 MB) are not offered, and a new feature takes up to 10 files and 100 MB in all. A GitHub issue's files are the
+  images and files in its text and comments; one Worca cannot reach (for example in a private repository, where GitHub
+  wants a browser session) is listed as "Not offered: Worca could not reach this file." and the rest comes along.
 - **Use this ticket** fills New feature: the title, the description (yours to change), the criteria and the ticket's
   files. **Change ticket…** picks another one; × stops using it and keeps what you typed.
 - **Start the interview** reads the ticket again and opens the feature at once. The ticked criteria start the spec as your
-  own criteria R-po-1…, tagged "SHOP-124"; the picked comments become one file, "SHOP-124 comments.md", that Worca reads
-  like your other files; the picked attachments show **Downloading…** while Worca gets them from Jira, then **Reading…**.
+  own criteria R-po-1…, tagged "SHOP-124"; the picked comments become one file, "SHOP-124 comments.md" (for GitHub
+  `owner/repo#12`, "owner-repo-12 comments.md"), that Worca reads like your other files; the picked attachments show
+  **Downloading…** while Worca gets them from the tracker, then **Reading…**.
   Round 1 waits for them (at most 6 minutes). A file Worca could not get says why, with **Try again**.
 - **Linked from the start.** The header shows the ticket (**SHOP-124**), and History records the import. **Export ▾ ›
   Export to Jira…** updates or comments on the same ticket (an update keeps the ticket's issue type and priority), and
   **Start in Worca** offers **Report back to SHOP-124**. A ticket another feature already follows starts the new feature
-  unlinked: one ticket follows one feature.
+  unlinked: one ticket follows one feature. A feature linked to a GitHub issue stays linked, and **Start in Worca** reports
+  back to the issue; **Update** and **Add a comment** from Requirements are offered only for a tracker that can export, so
+  for a GitHub issue **Export** offers a new ticket only. (Exporting a feature to GitHub as an issue is not part of this.)
+
+## Add a Markdown file to the description
+
+On **New feature**, a `.md` file you pick, drop or paste is read in the browser and added to **Describe it** under a
+heading with its file name; it is not added as a file, and the Title is never touched. What is already in the box stays as
+it is, with a blank line before the new block. Several files go in the order you added them. An empty file, a file that is
+not text, or one that would take Describe it past 20,000 characters is not added, and a line says why. On the feature
+page, **Add files** still attaches a `.md` as a file.
 
 ## Export to a tracker
 

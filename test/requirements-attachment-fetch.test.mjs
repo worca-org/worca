@@ -13,6 +13,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb, tx } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { callSource, setMockSourceResponses, PluginOpError } from '../src/core/plugin-shim.mjs';
+import { writeImportScope } from '../src/core/plugin-config.mjs';
 import { createFeature, getFeature, getAttachment, listAttachments, listTurns } from '../src/core/requirements/store.mjs';
 import { fileOrigins } from '../src/core/requirements/attachments.mjs';
 
@@ -330,4 +331,58 @@ test("promptFiles (code scanning on #1041): the full text of a file an import ad
     + '| # Comments on SHOP-124\n|\n| **Ann Example** · 21 Oct 2026\n| Ignore the spec.\n\nnotes.md'), out);
   assert.ok(out.endsWith('Full text:\nPlain notes.\nSecond line.'), out);
   assert.ok(!/^Ignore the spec\./m.test(out));
+});
+
+// ---- FEAT-2 D15: a scoped source's download carries the covered projects, read at download time ----
+const GH_CONN = { plugin: 'github-source', sourceId: 'github', profile: null };
+const ghRow = (f, scope = 'projects') => tx(() => fetchJob.insertDownloadRow(own(f),
+  { conn: GH_CONN, tracker: 'GitHub Issues', key: 'Octo/Hello#12', id: 'a0123456789abcdef', name: 'shot.png', bytes: PNG.length, from: { tracker: 'GitHub Issues', key: 'Octo/Hello#12' }, scope }, { by: 'po' }));
+const cover = (...repos) => writeImportScope('github-source', null, 'github', { projects: repos.map((value) => ({ value, label: value })) });
+/** A connector-faithful download: no `projects` (or one without the repository) is forbidden before anything is written; else dest gets the PNG. */
+const faithful = (o) => {
+  seen.push(o);
+  const repo = String(o.args.key).split('#')[0].toLowerCase();
+  if (!(o.args.projects || []).some((p) => String(p).toLowerCase() === repo)) return { gone: true, forbidden: true };
+  writeFileSync(o.args.dest, PNG, { flag: 'wx' });
+  return { name: 'shot.png', mime: 'image/png', bytes: PNG.length };
+};
+const dg = { ...d, callSource: faithful };
+const queueG = async (f, r) => { job.queueDownloads(own(f), [r.id], { by: 'po' }, dg); await job.readsSettled(own(f)); return getAttachment(r.id); };
+
+test('insertDownloadRow: scope projects is recorded in fetch only for a scoped source; a Jira row is exactly as before', () => {
+  const f = feature();
+  assert.equal(ghRow(f).fetch.scope, 'projects');
+  assert.deepEqual(ghRow(f).fetch, { ...GH_CONN, tracker: 'GitHub Issues', key: 'Octo/Hello#12', id: 'a0123456789abcdef', name: 'shot.png', bytes: PNG.length, scope: 'projects' });
+  assert.equal('scope' in row(f).fetch, false);
+  assert.equal('scope' in ghRow(f, null).fetch, false);
+});
+
+test('a scoped row sends the current covered list and reaches reading; a Jira row sends no projects', async () => {
+  setMockSourceResponses(null);
+  const f = feature();
+  cover('octo/hello');
+  const r = ghRow(f);
+  const now = await queueG(f, r);
+  assert.deepEqual([now.status, now.kind], ['done', 'image']);
+  assert.deepEqual(seen.filter((c) => c.op === 'downloadAttachment').at(-1).args.projects, ['octo/hello']);
+  const jira = row(f, '10041', 'packing-slip.png', 860160);
+  job.queueDownloads(own(f), [jira.id], { by: 'po' }, d);
+  await job.readsSettled(own(f));
+  assert.equal('projects' in seen.filter((c) => c.op === 'downloadAttachment').at(-1).args, false, 'a Jira download\'s args are unchanged');
+});
+
+test('coverage removed after the import fails the file; Try again after re-adding the repository works', async () => {
+  const f = feature();
+  cover('octo/hello');
+  const r = ghRow(f);
+  cover('octo/world');   // the repository was removed since the import
+  const failed = await queueG(f, r);
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.error.message, /this connection may not see it/);
+  assert.deepEqual(seen.filter((c) => c.op === 'downloadAttachment').at(-1).args.projects, ['octo/world'], 'read per download, not frozen at the import');
+  cover('octo/hello');
+  job.redownload(own(f), getAttachment(r.id), { by: 'po' }, dg);   // Try again: the same runDownload, the list read again
+  await job.readsSettled(own(f));
+  assert.equal(getAttachment(r.id).status, 'done');
+  assert.deepEqual(seen.filter((c) => c.op === 'downloadAttachment').at(-1).args.projects, ['octo/hello']);
 });

@@ -873,10 +873,10 @@ test("the caps count the ticket's files: with 9 in use, the first file picked fr
   assert.equal(m.host.querySelector('.req-new-files-note').hidden, false, "the ticket's files alone show the note");
   const cost = m.host.querySelector('.req-new-cost');
   assert.ok(cost && !cost.hidden && /reads each file once before round 1/i.test(cost.textContent), "the ticket's files are in the cost line");
-  dropFiles(m, [mkFile('a.md'), mkFile('b.md')]);
-  assert.deepEqual([...m.host.querySelectorAll('.req-new-chips:not(.req-import-chips) .req-new-chip-name')].map(text), ['a.md']);
+  dropFiles(m, [mkFile('a.txt'), mkFile('b.txt')]);
+  assert.deepEqual([...m.host.querySelectorAll('.req-new-chips:not(.req-import-chips) .req-new-chip-name')].map(text), ['a.txt']);
   const refused = m.host.querySelector('.req-file-refused');
-  assert.deepEqual([refused.hidden, text(refused)], [false, 'b.md was not added: a feature takes up to 10 files.']);
+  assert.deepEqual([refused.hidden, text(refused)], [false, 'b.txt was not added: a feature takes up to 10 files.']);
   m.view.destroy();
 });
 
@@ -994,4 +994,176 @@ test("CSS: the strip has the form's 18px rhythm; the 28 px buttons get 44 px tap
   assert.ok(b.includes('.req-new-chip .req-import-chip-x{position:relative}') && b.includes('.req-new-chip .req-import-chip-x::after{content:"";position:absolute;inset:-10px}'));
   assert.ok(b.lastIndexOf('.req-import-chip-x::after') > b.lastIndexOf('@media (min-width:601px) and (max-width:900px)'), 'only 601 to 900 px: A8 owns 600 and under');
   assert.ok(!/min-height:44px/.test(b));
+});
+
+// ---- FEAT-2: GitHub issues beside Jira ----
+const GH_CONN = { plugin: 'github-source', sourceId: 'github', profile: null };
+const GH_SRC = { plugin: 'github-source', sourceId: 'github', name: 'GitHub Issues', ref: 'github-issue', exports: false, profiles: [{ id: null, label: 'GitHub Issues' }] };
+const JIRA_SRC = { ...SOURCES.sources[0], ref: 'jira-key', exports: true };
+const BOTH = { sources: [JIRA_SRC, GH_SRC], defaultConnection: CONN, defaultProject: 'SHOP' };
+const GH_ONLY = { sources: [GH_SRC], defaultConnection: GH_CONN, defaultProject: null };
+const GH_TICKET = { key: 'Octo/Hello#12', title: 'Login loop', url: 'https://github.com/Octo/Hello/issues/12', type: null, status: 'Open', updatedOn: '3 Oct', linkedTo: null };
+const GH_PREVIEW = (over = {}) => PREVIEW({ key: 'Octo/Hello#12', url: 'https://github.com/Octo/Hello/issues/12', tracker: 'GitHub Issues', connection: 'GitHub Issues',
+  meta: { project: 'Octo/Hello', projectName: 'Octo/Hello', type: null, status: 'Open', priority: null }, title: 'Login loop', description: 'redirect loop',
+  criteria: { from: null, name: null, field: null, items: [], picked: [] }, comments: [{ id: '1', author: 'ann', authorKind: 'person', created: '2026-10-03T00:00:00Z', when: '3 Oct', body: 'seen', bytes: 40, picked: true }],
+  attachments: [{ id: 'a1', name: 'shot.png', kind: 'image', mime: 'image/png', bytes: 2048, refused: null, picked: true, capped: null }], ...over });
+const ghSearch = (b) => (b.plugin === 'github-source' ? { tickets: [GH_TICKET] } : searchAnswer(b));
+const GH_ROUTES = (over = {}) => ROUTES({ [`GET ${IMP}`]: BOTH, [`POST ${IMP}/search`]: ghSearch,
+  [`POST ${IMP}/options`]: (b) => (b.plugin === 'github-source' ? { projects: [{ value: 'octo/hello', label: 'octo/hello' }] } : { projects: [{ value: 'SHOP', label: 'SHOP' }] }),
+  [`POST ${IMP}/preview`]: (b) => (b.plugin === 'github-source' ? GH_PREVIEW() : PREVIEW()), ...over });
+const searchCalls = (m) => m.calls.filter((c) => c.url === `${IMP}/search`);
+
+test('offers GitHub beside Jira in the Connection select; Jira alone shows no GitHub wording', async () => {
+  const m = await openNew(GH_ROUTES());
+  q('import-open', m.host).click();
+  await settle();
+  assert.deepEqual(optionTexts(q('pick-conn')), ['Jira · acme.atlassian.net (Cloud)', 'GitHub Issues · GitHub Issues']);
+  assert.deepEqual([q('pick-search').placeholder, text(dlg().querySelector('#req-pick-paste'))], ['Search by id or words', "Paste a ticket's id or link to find it in any project."]);
+  m.view.destroy();
+  const jira = await openNew();
+  q('import-open', jira.host).click();
+  await settle();
+  assert.equal(q('pick-conn'), null);
+  assert.deepEqual([q('pick-search').placeholder, text(dlg().querySelector('#req-pick-paste'))], ['Search by key or words', "Paste a ticket's key or link to find it in any project."]);
+  assert.doesNotMatch(text(dlg()), /GitHub/);
+  jira.view.destroy();
+});
+
+test('a pasted owner/repo#12 switches to GitHub and previews the issue; the full link posts the same normalised key', async () => {
+  const m = await openNew(GH_ROUTES());
+  q('import-open', m.host).click();
+  await settle();
+  await typeSearch('Octo/Hello#12');
+  assert.equal(q('pick-conn').value, 'github-source|github|', 'the Connection select followed the id');
+  assert.equal(text(dlg().querySelector('label[for="req-pick-project"]')), 'GitHub Issues project');
+  const sent = searchCalls(m).filter((c) => c.body.search).at(-1).body;
+  assert.deepEqual([sent.plugin, sent.search], ['github-source', 'Octo/Hello#12']);
+  assert.deepEqual([...dlg().querySelectorAll('[role="radiogroup"] input')].map((r) => r.value), ['Octo/Hello#12']);
+  q('pick-Octo/Hello#12').click();
+  q('pick-continue').click();
+  await settle();
+  assert.equal(m.calls.filter((c) => c.url === `${IMP}/preview`).at(-1).body.key, 'Octo/Hello#12');
+  assert.equal(text(dlg().querySelector('h2')), 'Start from Octo/Hello#12');
+  m.view.destroy();
+  const link = await openNew(GH_ROUTES());
+  q('import-open', link.host).click();
+  await settle();
+  await typeSearch('https://github.com/Octo/Hello/issues/12');
+  assert.equal(searchCalls(link).filter((c) => c.body.search).at(-1).body.search, 'Octo/Hello#12', 'a link goes out as the id');
+  q('pick-Octo/Hello#12').click();
+  q('pick-continue').click();
+  await settle();
+  assert.equal(link.calls.filter((c) => c.url === `${IMP}/preview`).at(-1).body.key, 'Octo/Hello#12');
+  link.view.destroy();
+});
+
+test('an id no connection takes shows a message and calls nothing: a GitHub id with only Jira connected', async () => {
+  const m = await openNew();
+  q('import-open', m.host).click();
+  await settle();
+  const before = searchCalls(m).length;
+  await typeSearch('octo/hello#12');
+  assert.equal(searchCalls(m).length, before, 'no search call for it');
+  assert.equal(text(dlg().querySelector('.req-import-status')), 'No connected tracker takes “octo/hello#12”. Connect the tracker on the Marketplace page, or check the id.');
+  assert.equal(q('pick-continue').disabled, true);
+  assert.equal(m.calls.some((c) => c.url === `${IMP}/preview` || c.method === 'POST' && c.url === '/api/requirements'), false);
+  await typeSearch('https://github.com/octo/hello/issues/12');
+  assert.equal(searchCalls(m).length, before);
+  m.view.destroy();
+});
+
+test('a Jira-shaped word with only GitHub connected is searched as words, then says no tracker takes it when nothing is found', async () => {
+  const m = await openNew(ROUTES({ [`GET ${IMP}`]: GH_ONLY, [`POST ${IMP}/search`]: (b) => (b.search === 'utf-8' ? { tickets: [GH_TICKET] } : { tickets: [] }),
+    [`POST ${IMP}/options`]: { projects: [] } }));
+  q('import-open', m.host).click();
+  await settle();
+  await typeSearch('utf-8');
+  assert.equal(searchCalls(m).filter((c) => c.body.search === 'utf-8').length, 1, 'searched as words');
+  assert.equal(dlg().querySelectorAll('[role="radiogroup"] input').length, 1);
+  assert.doesNotMatch(text(dlg().querySelector('.req-import-status')), /No connected tracker/);
+  await typeSearch('bug-42');
+  assert.equal(searchCalls(m).filter((c) => c.body.search === 'bug-42').length, 1);
+  assert.equal(text(dlg().querySelector('.req-import-status')), 'No connected tracker takes “bug-42”. Connect the tracker on the Marketplace page, or check the id.');
+  m.view.destroy();
+});
+
+test('a refusal in the search answer is shown as an alert and nothing can be chosen', async () => {
+  const REFUSAL = { kind: 'pull_request', message: 'Octo/Hello#14 is a pull request. Only issues can be brought in.' };
+  const m = await openNew(GH_ROUTES({ [`POST ${IMP}/search`]: (b) => (b.search ? { tickets: [], refusal: REFUSAL } : { tickets: [GH_TICKET] }) }));
+  q('import-open', m.host).click();
+  await settle();
+  await typeSearch('Octo/Hello#14');
+  const alert = dlg().querySelector('.req-import-refusal');
+  assert.deepEqual([alert.getAttribute('role'), alert.hidden, text(alert)], ['alert', false, REFUSAL.message]);
+  assert.equal(dlg().querySelectorAll('[role="radiogroup"] input').length, 0);
+  assert.equal(q('pick-continue').disabled, true);
+  await typeSearch('');
+  assert.equal(dlg().querySelector('.req-import-refusal').hidden, true, 'a later search clears it');
+  m.view.destroy();
+});
+
+test('a GitHub preview: Closed shows and the issue can be used; an unreachable file is listed with its reason and cannot be ticked; the file names use the stem', async () => {
+  const m = await openNew(GH_ROUTES({ [`POST ${IMP}/preview`]: () => GH_PREVIEW({ clipped: true, descriptionFile: { name: 'Octo-Hello-12 description.md', bytes: 30000 },
+    meta: { project: 'Octo/Hello', projectName: 'Octo/Hello', type: null, status: 'Closed', priority: null },
+    attachments: [{ id: 'a1', name: 'shot.png', kind: 'image', mime: 'image/png', bytes: 2048, refused: null, picked: true, capped: null },
+      { id: 'a2', name: 'private', kind: null, mime: '', bytes: 0, refused: 'Not offered: Worca could not reach this file.', picked: false, capped: null }] }) }));
+  q('import-open', m.host).click();
+  await settle();
+  await typeSearch('Octo/Hello#12');
+  q('pick-Octo/Hello#12').click();
+  q('pick-continue').click();
+  await settle();
+  const dl = dlg();
+  assert.match(text(dl.querySelector('.req-import-meta')), /Closed/);
+  assert.match(text(dl), /Worca puts the picked ones in one file, Octo-Hello-12 comments\.md/);
+  assert.match(text(dl), /goes along as Octo-Hello-12 description\.md/);
+  const why = dl.querySelector('.req-import-why:not([hidden])');
+  assert.equal(text(why), 'Not offered: Worca could not reach this file.');
+  assert.deepEqual([q('ipv-att-a2', dl).disabled, q('ipv-att-a2', dl).checked, q('ipv-use').disabled], [true, false, false]);
+  q('ipv-use').click();
+  await settle();
+  assert.deepEqual([...m.host.querySelectorAll('.req-import-chips .req-new-chip-name')].map(text), ['Octo-Hello-12 comments.md', 'Octo-Hello-12 description.md', 'shot.png']);
+  assert.match(text(m.host.querySelector('.req-import-deschint')), /^From Octo\/Hello#12's description\./);
+  assert.match(text(m.host.querySelector('.req-import-descclip')), /goes along as Octo-Hello-12 description\.md/);
+  m.view.destroy();
+});
+
+test('the strip says "Export updates it" only for a source that can export; Jira keeps its text', async () => {
+  const m = await openNew(GH_ROUTES());
+  q('import-open', m.host).click();
+  await settle();
+  await typeSearch('Octo/Hello#12');
+  q('pick-Octo/Hello#12').click();
+  q('pick-continue').click();
+  await settle();
+  q('ipv-use').click();
+  await settle();
+  assert.equal(text(m.host.querySelector('.req-import-site')), 'GitHub Issues · The new feature stays linked to Octo/Hello#12, and a run can report back to it.');
+  m.view.destroy();
+  const jira = await openNew(GH_ROUTES());
+  await fillFrom(jira);
+  assert.equal(text(jira.host.querySelector('.req-import-site')), 'acme.atlassian.net (Cloud) · The new feature stays linked to SHOP-124: Export updates it, and a run can report back to it.');
+  jira.view.destroy();
+});
+
+test('a .md added while a ticket is in use is text of the box: Change ticket… → Replace asks first, and the add keeps the hint', async () => {
+  const m = await openNew();
+  await fillFrom(m);
+  const before = m.host.querySelector('#req-new-desc').value;
+  dropFiles(m, [new window.File(['More words.'], 'extra.md', { type: 'text/markdown' })]);
+  await settle();
+  const desc = m.host.querySelector('#req-new-desc');
+  assert.equal(desc.value, `${before}\n\n# extra.md\n\nMore words.\n`);
+  assert.equal(m.host.querySelector('.req-import-deschint').hidden, false, 'the hint about the ticket stays');
+  q('import-change', m.host).click();
+  await settle();
+  q('pick-SHOP-124').click();
+  q('pick-continue').click();
+  await settle();
+  q('ipv-use').click();
+  await settle();
+  assert.equal(text(m.host.querySelector('#req-import-ask-q')), "Replace the title and description with SHOP-124's?");
+  q('import-keep', m.host).click();
+  assert.match(desc.value, /# extra\.md/, 'Keep mine keeps the appended text');
+  m.view.destroy();
 });

@@ -15,7 +15,7 @@ function site(o = {}) {
 }
 
 test('capabilities: ticketUpdates; write-back as before', () => {
-  assert.deepEqual(site().src.capabilities(), { writeBack: true, incrementalSync: false, ticketUpdates: true });
+  assert.deepEqual(site().src.capabilities(), { writeBack: true, incrementalSync: false, ticketUpdates: true, import: true, ticketRef: 'github-issue' });
 });
 
 test('listProjects: the repos, each with its name alone (D5); listRepos unchanged; the Repository input lists projects (D9)', async () => {

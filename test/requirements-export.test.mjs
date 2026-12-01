@@ -771,3 +771,51 @@ test("A6.1: the feature's export view carries the origin and the import's Histor
   const w = await exportView(getFeature(f.seq), listTurns(f.seq), d);
   assert.deepEqual(w.history.map((x) => [x.action, 'linked' in x]), [['updated', false], ['imported', true]], "the import's own turn kind; an export's entry is A6's");
 });
+
+// ---- FEAT-2 D14: Update and Comment go through the link's connection, so they need that connection to export ----
+const NO_EXPORT = (seen2) => ({ callSource: (o) => { seen2.push(o); return o.op === 'capabilities' ? { writeBack: true, import: true, ticketRef: 'github-issue' } : callSource(o); } });
+
+test('a link whose connector cannot export refuses update and comment before any tracker call; new is still allowed; exportView says canUpdate', async () => {
+  reset();
+  _resetExportCaches();
+  const f = readyFeature('Imported from a tracker that cannot export');
+  saveExportLink(f.seq, { plugin: 'jira-source', sourceId: 'jira', profile: 'acme', trackerProject: 'SHOP', key: 'SHOP-500', url: 'https://mock.test/browse/SHOP-500',
+    createdAt: new Date().toISOString(), exportedAt: new Date().toISOString(), spec: readySpec(), fingerprint: 'f', origin: 'import' });
+  const seen2 = [];
+  const dd = NO_EXPORT(seen2);
+  const sentence = 'Jira cannot update this ticket from Requirements. A run still reports back to it.';
+  for (const mode of ['update', 'comment']) {
+    await assert.rejects(previewExport(f.seq, { mode }, { target: TARGET }, dd), (e) => e.code === 'BAD_REQUEST' && e.message === sentence, `preview ${mode}`);
+    await assert.rejects(runExport(f.seq, { mode, previewHash: 'x' }, { by: 'po', target: TARGET }, dd), (e) => e.code === 'BAD_REQUEST' && e.message === sentence, `run ${mode}`);
+  }
+  assert.equal(seen2.some((c) => ['ticketState', 'updateTicket', 'commentTicket', 'findTicket', 'createTicket'].includes(c.op)), false, 'no tracker call but the probe');
+  assert.equal(isExporting(f.seq), false, 'the lock is released');
+  assert.equal((await exportView(getFeature(f.seq), [], dd)).link.canUpdate, false);
+  _resetExportCaches();   // the probe answers are kept for the process
+  assert.equal((await exportView(getFeature(f.seq), [], d)).link.canUpdate, true, 'a Jira link: canUpdate true');
+  // a new ticket uses the setup's connection and is not refused by the link's
+  _resetExportCaches();
+  const p = await previewExport(f.seq, { mode: 'new' }, { target: TARGET }, d);
+  assert.equal(p.mode, 'new');
+  _resetExportCaches();
+});
+
+test('a link whose capability check failed is not refused: the call goes on and canUpdate stays true', async () => {
+  reset();
+  _resetExportCaches();
+  const f = readyFeature('Jira down during the probe');
+  saveExportLink(f.seq, { plugin: 'jira-source', sourceId: 'jira', profile: 'acme', trackerProject: 'SHOP', key: 'SHOP-501', url: 'https://mock.test/browse/SHOP-501',
+    createdAt: new Date().toISOString(), exportedAt: new Date().toISOString(), spec: readySpec(), fingerprint: 'f', origin: 'import' });
+  const seen2 = [];
+  const down = { callSource: (o) => {
+    seen2.push(o);
+    if (o.op === 'capabilities') throw Object.assign(new Error('connector crashed'), { kind: 'plugin' });
+    return callSource(o);
+  } };
+  assert.equal((await exportView(getFeature(f.seq), [], down)).link.canUpdate, true, 'unknown is not a no');
+  for (const mode of ['update', 'comment']) {
+    await previewExport(f.seq, { mode }, { target: TARGET }, down).catch((e) => assert.notEqual(e.code, 'BAD_REQUEST', `preview ${mode}: not the cannot-update refusal`));
+  }
+  assert.equal(seen2.some((c) => ['ticketState', 'updateTicket', 'commentTicket'].includes(c.op)), true, 'the tracker was called');
+  _resetExportCaches();
+});

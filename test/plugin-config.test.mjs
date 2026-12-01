@@ -11,7 +11,7 @@ import { pluginDataDir } from '../src/core/plugins-lock.mjs';
 import {
   readPluginConfig, writePluginConfig, redactedConfig, readPluginState, writePluginState,
   listProfiles, listProfileIds, createProfile, deleteProfile, isValidProfileId, DEFAULT_PROFILE,
-  readTicketUpdates, writeTicketUpdates,
+  readTicketUpdates, writeTicketUpdates, readImportScope, writeImportScope,
 } from '../src/core/plugin-config.mjs';
 import { purgePluginData } from '../src/core/plugin-store.mjs';
 
@@ -250,6 +250,42 @@ test("ticket updates: purge removes the file with the plugin's data", async () =
   await purgePluginData(P);
   assert.equal(existsSync(join(pluginDataDir(P), 'ticket-updates.json')), false);
   assert.equal(readTicketUpdates(P, 'acme', 'jira'), null);
+});
+
+// ── import coverage (src/core/import-scope.mjs): the covered projects, Worca's own record ────────────────────────
+const SCOPE_REC = { projects: [{ value: 'octo/hello', label: 'octo/hello' }], savedAt: '2026-12-01T10:00:00.000Z', savedBy: 'local' };
+
+test('import scope: null until saved; one record per profile and source in the profiles/1 envelope; own keys only', () => {
+  const P = 'is-plugin';
+  assert.equal(readImportScope(P, undefined, 'github'), null);
+  writeImportScope(P, undefined, 'github', SCOPE_REC);
+  writeImportScope(P, 'acme', 'github', { ...SCOPE_REC, savedBy: 'ann' });
+  assert.deepEqual(readImportScope(P, undefined, 'github'), SCOPE_REC);
+  assert.equal(readImportScope(P, 'acme', 'github').savedBy, 'ann');
+  assert.equal(readImportScope(P, 'acme', 'other'), null);
+  const onDisk = JSON.parse(readFileSync(join(pluginDataDir(P), 'import-scope.json'), 'utf8'));
+  assert.equal(onDisk.$format, 'profiles/1');
+  assert.deepEqual(readdirSync(pluginDataDir(P)).filter((f) => f.endsWith('.tmp')), [], 'atomic: no temp litter');
+  assert.throws(() => writeImportScope(P, 'acme', '', SCOPE_REC), /task source/);
+  assert.throws(() => writeImportScope(P, 'acme', 'github', null), /must be an object/);
+  assert.equal(readImportScope(P, 'acme', '__proto__'), null);
+  assert.equal(readTicketUpdates(P, undefined, 'github'), null, 'a separate file from Ticket updates');
+});
+
+test("import scope: deleteProfile drops that profile's record; purge removes the file", async () => {
+  const P = 'is-del';
+  createProfile(P, 'acme', 'Acme');
+  createProfile(P, 'beta', 'Beta');
+  writeImportScope(P, 'acme', 'github', SCOPE_REC);
+  writeImportScope(P, 'beta', 'github', SCOPE_REC);
+  await deleteProfile(P, 'acme');
+  assert.equal(readImportScope(P, 'acme', 'github'), null);
+  assert.deepEqual(readImportScope(P, 'beta', 'github'), SCOPE_REC);
+  const O = 'is-orphan';
+  writeImportScope(O, undefined, 'github', SCOPE_REC);
+  assert.ok(existsSync(join(pluginDataDir(O), 'import-scope.json')));
+  await purgePluginData(O);
+  assert.equal(existsSync(join(pluginDataDir(O), 'import-scope.json')), false);
 });
 
 // ── secretVault on: secrets are vault references bound to NAME/PROFILE/KEY, resolved on read ─────────────────────

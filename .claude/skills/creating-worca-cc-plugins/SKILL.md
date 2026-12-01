@@ -58,6 +58,8 @@ that fails graph validation. If your agent or flow is missing, that line says wh
 
 ## Manifest quick reference
 
+**Ids and coverage.** `capabilities()` may add `ticketRef`: `'jira-key'` (the default) or `'github-issue'` (`owner/repo#12`), which tells Requirements what ids the connector takes; the id is kept in the tracker's own case and never changed. A source with `importScope: "projects"` receives `projects: string[]` on every import op (including `downloadAttachment`); an absent or empty list means nothing is covered, so answer `{tickets: []}`, `{refused: 'not_covered'}` or `{gone: true, forbidden: true}` without calling the tracker. Answer `{refused: 'pull_request' | 'not_covered'}` (from `searchTickets` beside an empty `tickets`) for what you will not bring in; the host words it. An attachment you list but cannot size or reach carries `unreachable: true` (`bytes: 0`): the host shows it as not offered rather than hiding it. Never send the tracker's token to a file host.
+
 Only `name` is required. Unknown fields are warnings (errors under `--strict`).
 
 | Field | Notes |
@@ -70,6 +72,7 @@ Only `name` is required. Unknown fields are warnings (errors under `--strict`).
 | `taskSources[].id` | kebab-case |
 | `taskSources[].module` | must start `./`, no `..`, no backslashes |
 | `taskSources[].configSchema[]` | persistent config — `text` \| `select`, plus `secret`/`required`/`default`/`help`/`options`/`advanced` (`advanced: true` folds an optional tuning field under **More options**; hosts older than this ignore it with an unknown-field warning) |
+| `taskSources[].importScope` | `"projects"` → the connection brings tickets into Requirements only from projects its admin chose (Marketplace › Settings › the covered list). The host passes them as `projects` to every import op, and enforces them itself; none chosen covers nothing |
 | `taskSources[].multiProfile` | `true` → one install holds several independent configurations (two Jira servers, two orgs), each with its own config/secrets/state. Users create profiles in the UI and bind each project/workspace to one. Omit it and the source uses a single implicit `default` profile — identical to before profiles existed |
 | `taskSources[].inputs[]` | per-run UI — see next table. **Exactly one `task-browser` required** |
 | `models[]` | catalog entries: `id`, `label`, `efforts`, `env` (literal or `{"secret": "<key>"}`), `cost` (`{free:true}` \| `{perMtok:{…}}`), and `upstream` for a bridged model — `{provider: "copilot"\|"openai"\|"anthropic", api: "anthropic"\|"openai-chat"\|"openai-responses", model, baseUrl?, apiKey? (a `${VAR}` ref only, never a literal), headers?, capabilities? (toolCalls, vision, reasoning, maxPromptTokens, maxOutputTokens, reasoningEfforts)}`. A `copilot` entry resolves against each user's own sign-in |
@@ -140,10 +143,10 @@ export default function createTaskSource(ctx) {
 | `commentTicket` | `({key, body})` — optional, export | `{ok:true}` \| `{gone:true}` |
 | `ticketState` | `({key})` — optional, export | `{exists:true, url, fingerprint}` \| `{exists:false}` |
 | `findTicket` | `({project, label, marker})` — optional, export | `{key, url, fingerprint, lastLine, marker, labels}` \| `null` |
-| `importOptions` | `({})` — optional, import | `{projects:[{value,label}]}` — may be the same list as `exportOptions({})`'s projects; it is its own op because a source may import without exporting |
-| `searchTickets` | `({project?, search?, cursor?})` — optional, import | `{tickets:[{key,title,url,type,status,updatedAt}], cursor?}` — no search: most recently updated first; a pasted key or ticket link finds that ticket in any project |
-| `importTicket` | `({key, criteriaField?})` — optional, import | `{key, url, title, description, criteria, comments, commentsTotal, restrictedComments, attachments, meta, fingerprint}` \| `{gone:true}` |
-| `downloadAttachment` | `({key, id, maxBytes, dest})` — optional, import | the body written to `dest`, and `{name, mime, bytes}` \| `{tooLarge:true, bytes}` \| `{gone:true, forbidden?}` |
+| `importOptions` | `({projects?})` — optional, import | `{projects:[{value,label}]}` — may be the same list as `exportOptions({})`'s projects; it is its own op because a source may import without exporting |
+| `searchTickets` | `({project?, search?, cursor?, projects?})` — optional, import | `{tickets:[{key,title,url,type,status,updatedAt}], cursor?, refused?}` — no search: most recently updated first; a pasted key or ticket link finds that ticket in any project |
+| `importTicket` | `({key, criteriaField?, projects?})` — optional, import | `{key, url, title, description, criteria, comments, commentsTotal, restrictedComments, attachments, meta, fingerprint}` \| `{gone:true}` \| `{refused}` |
+| `downloadAttachment` | `({key, id, maxBytes, dest, projects?})` — optional, import | the body written to `dest`, and `{name, mime, bytes}` \| `{tooLarge:true, bytes}` \| `{gone:true, forbidden?}` |
 | `listProjects` | `({})` — the project input's `optionsFrom` | `[{value, label, name?}]`; `name` (optional) is the project's name alone, for Ticket updates' chips; `value` is the project's key: at most one `/` (GitHub's `owner/repo`), each part 1 to 100 characters and never `.` or `..`; control characters, `\`, `?`, `#` and `%` are refused |
 | `listStatuses` | `({project})` — optional, Ticket updates | `[{value, label, category}]`, every status of the project once; `category` one of `todo`, `in_progress`, `done`, `cancelled` |
 | `legacyMove` | `({})` — optional, Ticket updates | `{field, target}`: your old "on completion" config key and what it means: `{category: 'done'}`, `{typed: '<text>'}` or `null` |

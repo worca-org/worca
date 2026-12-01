@@ -284,3 +284,9 @@ test('kindTitle / kindWord / genericSummary: a generic binary is a File; a PDF a
   assert.match(genericSummary('Plan.DOCX'), /Save it as PDF and Replace it/);
   assert.equal('notAllowed' in reqUploadOptions(), false);
 });
+
+test('owner/repo#12 comments.md is not shortened by displayName because the host passes the stem', async () => {
+  const { commentsFileName } = await import('../src/core/requirements/ticket-import.mjs');
+  assert.equal(displayName('octo/hello#12 comments.md'), 'hello#12 comments.md', 'a raw key loses its owner at the last "/"');
+  assert.equal(displayName(commentsFileName('octo/hello#12')), 'octo-hello-12 comments.md');
+});

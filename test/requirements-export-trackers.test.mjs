@@ -51,7 +51,7 @@ test('a source is a tracker when capabilities say export; probed with its first 
   _resetExportCaches();
   const callSource = fakeCall({ 'jira-source': { writeBack: false, export: true }, 'mock-source': { writeBack: true } });
   const t = await exportTrackers({ callSource });
-  assert.deepEqual(t, [{ plugin: 'jira-source', sourceId: 'jira', name: 'Jira', multiProfile: true,
+  assert.deepEqual(t, [{ plugin: 'jira-source', sourceId: 'jira', name: 'Jira', multiProfile: true, ref: 'jira-key', exports: true, scope: null,
     profiles: [{ id: 'acme', label: 'acme.atlassian.net (Cloud)' }, { id: 'beta', label: 'jira.beta.test (Data Center)' }] }]);
   assert.deepEqual(callSource.calls.map((c) => [c.plugin, c.op, c.profile, c.timeoutMs]),
     [['jira-source', 'capabilities', 'acme', PROBE_TIMEOUT_MS], ['mock-source', 'capabilities', undefined, PROBE_TIMEOUT_MS]]);

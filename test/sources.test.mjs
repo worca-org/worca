@@ -204,6 +204,19 @@ test('listTaskSources lists enabled plugin sources with inputs; skips disabled +
   assert.ok(plug[0].inputs.some((i) => i.type === 'task-browser'), 'inputs schema passed through');
 });
 
+test('listTaskSources carries importScope only for a source that declares it', () => {
+  for (const [name, scope] of [['scoped-src', 'projects'], ['plain-src', undefined]]) {
+    mkdirSync(pluginCurrentDir(name), { recursive: true });
+    writeFileSync(join(pluginCurrentDir(name), 'worca-cc-plugin.json'), JSON.stringify({ name, taskSources: [{ id: 'issues', module: './connector/index.mjs',
+      ...(scope ? { importScope: scope } : {}), inputs: [{ key: 'task', type: 'task-browser', label: 'Task' }] }] }));
+  }
+  const entry = { repo: 'r', subdir: null, pinnedSha: 'a'.repeat(40), version: null, enabled: true, installedAt: 't' };
+  writePluginsLock({ 'scoped-src': entry, 'plain-src': entry });
+  const by = Object.fromEntries(listTaskSources().filter((s) => s.type === 'plugin').map((s) => [s.plugin, s]));
+  assert.equal(by['scoped-src'].importScope, 'projects');
+  assert.equal('importScope' in by['plain-src'], false);
+});
+
 // ── MAJ-9: a named-but-unreadable prompt file must never run an empty prompt ────
 
 test('MAJ-9: createPipeline throws PROMPT_FILE_UNREADABLE instead of seeding a 0-byte prompt.md', async () => {

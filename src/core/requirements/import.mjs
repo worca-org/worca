@@ -11,6 +11,8 @@ import { RequirementsError, LIMITS, clip } from './spec.mjs';
 import { getExportSetup, linkByTicket, createFeature, saveExportLink, appendTurn, listAttachments } from './store.mjs';
 import { trackersWith, keptList, defaultConnection, connectionLabel, sameConn, reachSentence, firstLine } from './trackers.mjs';
 import { exportDate } from './ticket.mjs';
+import { DEFAULT_REF, KEY_MAX, isTicketKey, normaliseKey, parseTicketRef, projectOfKey } from '../../shared/ticket-ref.mjs';
+import { chosenProjects } from '../import-scope.mjs';
 import { IMPORT_LIMITS, processTicket, pickDefaults, commentsFileName, commentsMarkdown } from './ticket-import.mjs';
 import { REQ_ATTACH_LIMITS, checkNewFiles, displayName } from './attachments.mjs';
 import { addAttachments, queueDownloads } from './attachment-job.mjs';
@@ -25,7 +27,26 @@ const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const CURSOR_MAX = 500;
 const oneLine = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
 const httpUrl = (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : null);
-const KEY_RE = /^[A-Z][A-Z0-9_]*-\d+$/i;
+
+/** The covered projects of a source that limits import to chosen ones (D2): null for any other; else the saved list (D3), which may
+ *  be empty (nothing covered, never "all"), and a case-insensitive test. The host enforces it whatever the connector does. */
+function coverageOf(conn, t) {
+  if (!t || t.scope !== 'projects') return null;
+  const projects = chosenProjects(conn.plugin, conn.sourceId, conn.profile);
+  const have = new Set(projects.map((p) => p.toLowerCase()));
+  return { projects, has: (project) => have.has(String(project || '').toLowerCase()) };
+}
+
+/** D7: the one place the refusal sentences live; `project` is the repository (or ticket) named, `tracker` the source's name. */
+export function refusal(kind, { project = '', key = '', tracker = 'the tracker' } = {}) {
+  const message = kind === 'pull_request' ? `${key || 'This'} is a pull request. Only issues can be brought in.`
+    : kind === 'no_repositories' ? `No repositories are chosen for the ${tracker} connection yet. Ask your workspace admin to add the repositories it covers.`
+      : `${project || 'This repository'} is not covered by the ${tracker} connection. Ask your workspace admin to add that repository to the connection.`;
+  return { kind, message };
+}
+/** A refusal as the error a preview or create answers with (400, nothing created). */
+const refused = (r) => new RequirementsError('BAD_REQUEST', r.message, { refused: r.kind });
+const REFUSALS = new Set(['pull_request', 'not_covered', 'no_repositories']);
 
 /** D2: the sources that can import (A6's probe, its `import` answer). */
 export const importSources = (d = {}) => trackersWith('import', d);
@@ -65,7 +86,7 @@ export function importDefaults(scope, sources, { memberKeys = [] } = {}) {
 /** GET …/import/:scopeType/:scopeKey (§6): no tracker call but the cached probes. */
 export async function importView(scope, { memberKeys = [] } = {}, d = {}) {
   const sources = await importSources(d);
-  return { sources: sources.map((s) => ({ plugin: s.plugin, sourceId: s.sourceId, name: s.name, profiles: s.profiles })),
+  return { sources: sources.map((s) => ({ plugin: s.plugin, sourceId: s.sourceId, name: s.name, ref: s.ref, exports: s.exports === true, profiles: s.profiles })),
     ...importDefaults(scope, sources, { memberKeys }) };
 }
 
@@ -74,6 +95,8 @@ const options = (v) => (Array.isArray(v) ? v.filter((x) => x && x.value != null)
 /** POST …/options (D3): the connection's projects. */
 export async function importOptions(scope, body = {}, d = {}) {
   const { conn, t } = await sourceFor(body, d);
+  const cov = coverageOf(conn, t);
+  if (cov) return { projects: cov.projects.map((value) => ({ value, label: value })) };   // the admin's choice, no connector call
   // kept per connection for 10 minutes (keptList): the tracker pages through all its projects, and the dialog asks on every open
   const r = (await keptList(conn, 'importOptions', () => trackerCall(d, t.name, conn, 'importOptions', {}), d)) || {};
   return { projects: options(r.projects) };
@@ -85,22 +108,33 @@ export async function searchTickets(scope, body = {}, d = {}) {
   const project = text(body.project, 100);
   const search = text(body.search, 200);
   const cursor = text(body.cursor, CURSOR_MAX);
-  const r = (await trackerCall(d, t.name, conn, 'searchTickets', { ...(project ? { project } : {}), ...(search ? { search } : {}), ...(cursor ? { cursor } : {}) })) || {};
-  const tickets = (Array.isArray(r.tickets) ? r.tickets : []).filter((x) => x && typeof x.key === 'string' && KEY_RE.test(x.key))
-    .slice(0, IMPORT_LIMITS.page).map((x) => {
-      const linked = linkByTicket({ ...conn, key: x.key });
-      return { key: x.key.toUpperCase(), title: oneLine(x.title).slice(0, 200) || x.key.toUpperCase(), url: httpUrl(x.url), type: x.type ? oneLine(x.type) : null,
-        status: x.status ? oneLine(x.status) : null, updatedOn: exportDate(x.updatedAt, { year: false }) || null,
-        linkedTo: linked ? { id: linked.id, title: linked.title } : null };
-    });
+  const cov = coverageOf(conn, t);
+  const asked = parseTicketRef(search);
+  const named = asked && asked.ref === t.ref && asked.repo ? asked : null;   // a pasted GitHub id or link names one repository
+  if (cov) {
+    if (!cov.projects.length) return { tickets: [], refusal: refusal('no_repositories', { tracker: t.name }) };
+    if (named && !cov.has(named.repo)) return { tickets: [], refusal: refusal('not_covered', { project: named.repo, tracker: t.name }) };
+  }
+  const r = (await trackerCall(d, t.name, conn, 'searchTickets', { ...(project ? { project } : {}), ...(search ? { search } : {}), ...(cursor ? { cursor } : {}),
+    ...(cov ? { projects: cov.projects } : {}) })) || {};
+  if (REFUSALS.has(r.refused)) return { tickets: [], refusal: refusal(r.refused, { project: named ? named.repo : project, key: named ? named.key : search, tracker: t.name }) };
+  const tickets = (Array.isArray(r.tickets) ? r.tickets : []).filter((x) => x && typeof x.key === 'string' && isTicketKey(t.ref, x.key)
+    && (!cov || cov.has(projectOfKey(t.ref, x.key)))).slice(0, IMPORT_LIMITS.page).map((x) => {
+    const key = normaliseKey(t.ref, x.key);
+    const linked = linkByTicket({ ...conn, key });
+    return { key, title: oneLine(x.title).slice(0, 200) || key, url: httpUrl(x.url), type: x.type ? oneLine(x.type) : null,
+      status: x.status ? oneLine(x.status) : null, updatedOn: exportDate(x.updatedAt, { year: false }) || null,
+      linkedTo: linked ? { id: linked.id, title: linked.title } : null };
+  });
   // A cursor the next search would clip is dropped, so Show more hides instead of failing (M3)
   return { tickets, ...(typeof r.cursor === 'string' && r.cursor && r.cursor.length <= CURSOR_MAX ? { cursor: r.cursor } : {}) };
 }
 
-export function keyOf(v) {
-  const k = text(v, 64);
-  if (!KEY_RE.test(k)) throw new RequirementsError('BAD_REQUEST', 'key must be a ticket key such as SHOP-124');
-  return k.toUpperCase();
+/** The canonical key of a request's `key` for this kind of id: a Jira key upper-cased, a GitHub issue as owner/repo#N in GitHub's case. */
+export function keyOf(v, ref = DEFAULT_REF) {
+  const k = normaliseKey(ref, text(v, KEY_MAX));
+  if (!k) throw new RequirementsError('BAD_REQUEST', ref === 'github-issue' ? 'key must be a GitHub issue such as owner/repo#12' : 'key must be a ticket key such as SHOP-124');
+  return k;
 }
 const formOf = (v) => ({ count: Math.max(0, Math.floor(Number(v && v.count) || 0)), bytes: Math.max(0, Number(v && v.bytes) || 0) });
 
@@ -109,19 +143,34 @@ const formOf = (v) => ({ count: Math.max(0, Math.floor(Number(v && v.count) || 0
 export async function readTicket(d, t, conn, key, scope) {
   const setup = getExportSetup(scope.scopeType, scope.scopeKey);
   const field = setup && sameConn(setup, conn) && setup.criteria && setup.criteria.target === 'field' ? setup.criteria.field : null;
-  const r = await trackerCall(d, t.name, conn, 'importTicket', { key, ...(field ? { criteriaField: field } : {}) });
+  // coverage first, before any issue is read (D2); an uncovered repository is refused here, never asked of the connector
+  const cov = coverageOf(conn, t);
+  if (cov) {
+    if (!cov.projects.length) throw refused(refusal('no_repositories', { tracker: t.name }));
+    const repo = projectOfKey(t.ref, key);
+    if (!cov.has(repo)) throw refused(refusal('not_covered', { project: repo, tracker: t.name }));
+  }
+  const r = await trackerCall(d, t.name, conn, 'importTicket', { key, ...(field ? { criteriaField: field } : {}), ...(cov ? { projects: cov.projects } : {}) });
+  if (r && REFUSALS.has(r.refused)) throw refused(refusal(r.refused, { project: projectOfKey(t.ref, key), key, tracker: t.name }));
   if (!r || r.gone === true) throw new RequirementsError('NOT_FOUND', `${key} was not found in ${t.name}, or this connection cannot see it.`, { gone: true });
-  if (typeof r.key !== 'string' || !KEY_RE.test(r.key)) {
+  const answered = typeof r.key === 'string' ? normaliseKey(t.ref, r.key) : null;
+  if (!answered || (t.ref !== 'jira-key' && answered !== r.key.trim())) {
     console.error(`requirements: importTicket for ${key} answered without a ticket key`);
     throw new RequirementsError('TRACKER', reachSentence(t.name, { kind: 'protocol' }), { kind: 'protocol' });
   }
-  return { ...r, key: r.key.toUpperCase(), url: httpUrl(r.url) };
+  // the issue may live in another repository than asked (a rename or transfer): that repository must be covered too
+  if (cov) {
+    const repo = projectOfKey(t.ref, answered);
+    const project = r.meta && typeof r.meta.project === 'string' ? r.meta.project : repo;
+    if (!cov.has(repo) || !cov.has(project)) throw refused(refusal('not_covered', { project: cov.has(repo) ? project : repo, tracker: t.name }));
+  }
+  return { ...r, key: answered, url: httpUrl(r.url) };
 }
 
 /** POST …/preview (D5–D9, D12): what the new feature would take, with the default ticks; nothing is stored or sent. */
 export async function previewImport(scope, body = {}, d = {}) {
   const { conn, t } = await sourceFor(body, d);
-  const key = keyOf(body.key);
+  const key = keyOf(body.key, t.ref);
   const p = pickDefaults(processTicket(await readTicket(d, t, conn, key, scope), { tracker: t.name }), formOf(body.formFiles));
   const linked = linkByTicket({ ...conn, key: p.key });
   const { fingerprint: _fp, ...shown } = p;
@@ -148,7 +197,7 @@ const ids = (v) => [...new Set((Array.isArray(v) ? v : []).map((x) => String(x))
 export async function prepareImport(scope, ft, { diskFiles = [] } = {}, d = {}) {
   if (!ft || typeof ft !== 'object' || Array.isArray(ft)) throw new RequirementsError('BAD_REQUEST', 'fromTicket must be an object');
   const { conn, t } = await sourceFor(ft, d);
-  const key = keyOf(ft.key);
+  const key = keyOf(ft.key, t.ref);
   const raw = await readTicket(d, t, conn, key, scope);
   const p = processTicket(raw, { tracker: t.name });
   const wantComments = ids(ft.comments);
@@ -176,7 +225,7 @@ export async function prepareImport(scope, ft, { diskFiles = [] } = {}, d = {}) 
   // redacted before clipped (the constraint; final review M4): a secret cut at the limit would no longer match the redactor
   const criteria = (Array.isArray(ft.criteria) ? ft.criteria : []).slice(0, LIMITS.items)
     .map((x) => ({ text: clip(typeof x === 'string' ? redactAskText(x) : x, LIMITS.item), source: p.key }));
-  return { conn, tracker: t.name, key: p.key, url: p.url, meta: p.meta || {}, fingerprint: p.fingerprint, criteriaField: p.criteria.from === 'field' ? p.criteria.field : null,
+  return { conn, tracker: t.name, ref: t.ref, scope: t.scope, key: p.key, url: p.url, meta: p.meta || {}, fingerprint: p.fingerprint, criteriaField: p.criteria.from === 'field' ? p.criteria.field : null,
     criteria, comments: comments.length, generated, diskFiles, downloads, notOnTicket };
 }
 
@@ -199,7 +248,7 @@ export function createImported(scope, { title, description, model = null } = {},
   const f = tx(() => {
     const made = createFeature({ ...scope, title, description, criteria: plan.criteria, model }, { by });
     if (!linked) {
-      saveExportLink(made.seq, { ...plan.conn, trackerProject: plan.meta.project || plan.key.split('-')[0], key: plan.key, url: plan.url, createdAt: at,
+      saveExportLink(made.seq, { ...plan.conn, trackerProject: plan.meta.project || projectOfKey(plan.ref || DEFAULT_REF, plan.key), key: plan.key, url: plan.url, createdAt: at,
         exportedAt: at, spec: made.spec, fields: importFields(plan), fingerprint: plan.fingerprint, origin: 'import' }, { by });
     }
     appendTurn(made.seq, { kind: 'import', payload: { tracker: plan.tracker, key: plan.key, url: plan.url, at, linked: !linked,
@@ -223,7 +272,7 @@ export function createImported(scope, { title, description, model = null } = {},
   let rows = [];
   try {
     rows = tx(() => plan.downloads.map((a) => insertDownloadRow(owner, { conn: plan.conn, tracker: plan.tracker, key: plan.key, id: a.id, name: a.name,
-      bytes: a.bytes, from }, { by })));
+      bytes: a.bytes, from, scope: plan.scope }, { by })));
   } catch (err) { lost(plan.downloads.map((a) => a.name), err); }
   queueDownloads(owner, rows.map((r) => r.id), { by }, d);
   store(plan.diskFiles, {});

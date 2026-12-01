@@ -111,9 +111,9 @@ test('board 15: without the interview model the privacy note says "the interview
 
 test('board 15: dropped files become chips (name, kind · size, ×); a refused one shows the amber alert and is not added', async () => {
   const { host, zone } = await openNew();
-  drop(zone, [mkFile('tickets.pdf', '%PDF-1.7 x', 'application/pdf'), overCap('plan.docx'), mkFile('notes.md', '# n')]);
+  drop(zone, [mkFile('tickets.pdf', '%PDF-1.7 x', 'application/pdf'), overCap('plan.docx'), mkFile('notes.txt', '# n')]);
   const chips = [...host.querySelectorAll('.req-new-chip')];
-  assert.deepEqual(chips.map((c) => c.querySelector('.req-new-chip-name').textContent), ['tickets.pdf', 'notes.md']);
+  assert.deepEqual(chips.map((c) => c.querySelector('.req-new-chip-name').textContent), ['tickets.pdf', 'notes.txt']);
   assert.equal(chips[0].querySelector('.hint').textContent, 'PDF · 10 B');
   assert.equal(chips[1].querySelector('.hint').textContent, 'Text · 3 B');
   assert.equal(chips[0].querySelector('button').getAttribute('aria-label'), 'Remove tickets.pdf');
@@ -123,14 +123,14 @@ test('board 15: dropped files become chips (name, kind · size, ×); a refused o
   assert.equal(host.querySelector('.req-new-files-note').hidden, false);
   assert.equal(host.querySelector('.req-new-files-note').textContent, 'Files stay on the feature. Which files go with a run is chosen later, on the feature page.');
   chips[0].querySelector('button').click();
-  assert.deepEqual([...host.querySelectorAll('.req-new-chip-name')].map((c) => c.textContent), ['notes.md']);
+  assert.deepEqual([...host.querySelectorAll('.req-new-chip-name')].map((c) => c.textContent), ['notes.txt']);
 });
 
 test('board 15: with files the cost words say each file is read once before round 1, about $X a file; "$0.05–0.20" without estimates', async () => {
   const { host, zone } = await openNew({ ...LIST, lookCostUsd: 0.25, readEstimates: { text: 0.05, image: null, binary: 0.12 } });
   const cost = () => host.querySelector('.req-new-cost').textContent;
   assert.equal(cost(), 'About $0.25 for the code look, then cents per round.');
-  drop(zone, [mkFile('a.md', 'a')]);
+  drop(zone, [mkFile('a.txt', 'a')]);
   assert.equal(cost(), 'About $0.25 for the code look, reads each file once before round 1, about $0.05 a file, then cents per round.');
   drop(zone, [mkFile('b.pdf', '%PDF-1.7', 'application/pdf')]);
   assert.match(cost(), /^About \$0\.25 for the code look, reads each file once before round 1, about \$0\.05–0\.12 a file, then cents per round\.$/);
@@ -139,7 +139,7 @@ test('board 15: with files the cost words say each file is read once before roun
   assert.equal(none.host.querySelector('.req-new-cost').textContent, 'Reads each file once before round 1, about $0.05–0.20 a file, then cents per round.');
   const a2 = await openNew({ ...LIST, interview: null, lookCostUsd: null });
   assert.equal(a2.host.querySelector('.req-new-cost'), null, "A2's page without a look estimate has no cost line");
-  drop(a2.zone, [mkFile('d.md', 'd')]);
+  drop(a2.zone, [mkFile('d.txt', 'd')]);
   assert.equal(a2.host.querySelector('.req-new-cost').textContent, 'Reads each file once before round 1, about $0.05–0.20 a file, then cents per round.');
 });
 
@@ -147,11 +147,11 @@ test('board 15: Start the interview sends the files with the create call', async
   const { host, zone, calls, routed } = await openNew(LIST, { 'POST /api/requirements': { feature: { seq: 9 } } });
   host.querySelector('#req-new-title').value = 'Cancel';
   host.querySelector('#req-new-desc').value = 'Before it ships';
-  drop(zone, [mkFile('notes.md', '# n')]);
+  drop(zone, [mkFile('notes.txt', '# n')]);
   [...host.querySelectorAll('.req-new .btn-primary')].at(-1).click();
   await settle();
   const post = calls.find((c) => c.method === 'POST' && c.url === '/api/requirements');
-  assert.deepEqual(post.body.attachments, [{ name: 'notes.md', dataBase64: Buffer.from('# n').toString('base64') }]);
+  assert.deepEqual(post.body.attachments, [{ name: 'notes.txt', dataBase64: Buffer.from('# n').toString('base64') }]);
   assert.deepEqual(routed, ['feature/9']);
 });
 
@@ -175,14 +175,14 @@ test('sizes and the upload batches (at most 100 MB per request)', () => {
 });
 
 test('board 15: a file the server could not store is named on the feature page the create routes to', async () => {
-  const { host, zone, view, msgEl } = await openNew(LIST, { 'POST /api/requirements': { feature: { seq: 4 }, filesNotStored: ['b.md'] },
+  const { host, zone, view, msgEl } = await openNew(LIST, { 'POST /api/requirements': { feature: { seq: 4 }, filesNotStored: ['b.txt'] },
     'GET /api/requirements/4': () => ({ feature: feature(), turns: [] }) });
   host.querySelector('#req-new-title').value = 'Cancel';
-  drop(zone, [mkFile('a.md', 'a'), mkFile('b.md', 'b')]);
+  drop(zone, [mkFile('a.txt', 'a'), mkFile('b.txt', 'b')]);
   [...host.querySelectorAll('.req-new .btn-primary')].at(-1).click();
   await settle();
   await view.show('feature/4');
-  assert.deepEqual([msgEl.textContent, msgEl.className], ['b.md was not added: Worca could not store it. Add it on the feature page.', 'form-msg req-msg-warn'],
+  assert.deepEqual([msgEl.textContent, msgEl.className], ['b.txt was not added: Worca could not store it. Add it on the feature page.', 'form-msg req-msg-warn'],
     'its own amber pair (--amber-ink-strong on --amber-bg, AA), not the shared .form-msg.warn');
   await view.show('feature/4');
   assert.equal(msgEl.textContent, '', 'said once');
@@ -190,18 +190,18 @@ test('board 15: a file the server could not store is named on the feature page t
 
 test('board 15: removing a chip hands the focus to the next chip, then Choose files; a refusal keeps the chips', async () => {
   const { host, zone } = await openNew();
-  drop(zone, [mkFile('a.md', 'a'), mkFile('b.md', 'b')]);
+  drop(zone, [mkFile('a.txt', 'a'), mkFile('b.txt', 'b')]);
   host.querySelector('.req-new-chip-x').click();
-  assert.equal(document.activeElement.getAttribute('aria-label'), 'Remove b.md');
+  assert.equal(document.activeElement.getAttribute('aria-label'), 'Remove b.txt');
   document.activeElement.click();
   assert.equal(document.activeElement.textContent, 'Choose files');
   const input = host.querySelector('#req-new-files-input');
   assert.deepEqual([input.type, input.multiple, input.hidden], ['file', true, true]);
-  pick(input, [mkFile('c.md', 'c'), overCap('d.exe')]);
-  assert.deepEqual([...host.querySelectorAll('.req-new-chip-name')].map((c) => c.textContent), ['c.md']);
+  pick(input, [mkFile('c.txt', 'c'), overCap('d.exe')]);
+  assert.deepEqual([...host.querySelectorAll('.req-new-chip-name')].map((c) => c.textContent), ['c.txt']);
   assert.equal(host.querySelector('.req-file-refused').textContent, 'd.exe was not added: it is over 25 MB.');
   assert.equal(host.querySelector('.req-file-refused b').textContent, 'd.exe');
-  drop(zone, [mkFile('e.md', 'e')]);
+  drop(zone, [mkFile('e.txt', 'e')]);
   assert.equal(host.querySelector('.req-file-refused').hidden, true, 'a clean pick clears the alert');
   assert.equal(zone.getAttribute('tabindex'), '0');
 });
@@ -209,7 +209,7 @@ test('board 15: removing a chip hands the focus to the next chip, then Choose fi
 test('board 15: a second press of Start the interview while the files are sent posts once', async () => {
   const { host, zone, calls } = await openNew(LIST, { 'POST /api/requirements': { feature: { seq: 9 } } });
   host.querySelector('#req-new-title').value = 'Cancel';
-  drop(zone, [mkFile('notes.md', '# n')]);
+  drop(zone, [mkFile('notes.txt', '# n')]);
   const go = [...host.querySelectorAll('.req-new .btn-primary')].at(-1);
   go.click();
   go.click();
@@ -261,7 +261,7 @@ test('a11y: the reading line is one role=status node across paints, so 2 → 1 i
 test('board 15: a refused create says why in the message region and stays on the form', async () => {
   const { host, zone, msgEl, routed } = await openNew(LIST, { 'POST /api/requirements': { __status: 409, body: { error: 'Try again in a moment.' } } });
   host.querySelector('#req-new-title').value = 'Cancel';
-  drop(zone, [mkFile('notes.md', '# n')]);
+  drop(zone, [mkFile('notes.txt', '# n')]);
   [...host.querySelectorAll('.req-new .btn-primary')].at(-1).click();
   await settle();
   assert.deepEqual([msgEl.textContent, msgEl.className], ['Try again in a moment.', 'form-msg err']);
@@ -1555,4 +1555,129 @@ test('style.css: "Earlier text" has a 44 px target at phone width; the Ready chi
   assert.match(phone, /\.req-file-history summary\{position:relative\}/);
   assert.match(phone, /\.req-file-history summary::after\{content:"";position:absolute;inset:-13px -4px\}/, 'a 12px line: 18 + 2 × 13');
   assert.match(css, /\.req-fpick:focus-visible\{outline:2px solid var\(--ink\);outline-offset:2px\}/);
+});
+
+// ---- FEAT-2: a Markdown file on the New feature form goes into "Describe it" ----
+const mdBox = async (list = LIST, extra = {}) => {
+  const m = await openNew(list, extra);
+  return { ...m, desc: m.host.querySelector('#req-new-desc'), title: m.host.querySelector('#req-new-title'),
+    chipNames: () => [...m.host.querySelectorAll('.req-new-chips:not(.req-import-chips) .req-new-chip-name')].map((c) => c.textContent),
+    refusedText: () => text(m.host.querySelector('.req-file-refused')) };
+};
+
+test('a .md goes below the description under its own heading; the text above stays; the Title is never touched; no chip', async () => {
+  const m = await mdBox();
+  m.title.value = 'My own title';
+  m.desc.value = 'Customers cancel the items not picked up yet.';
+  drop(m.zone, [mkFile('spec.md', '# Spec\r\nLine two\r\n', 'text/markdown')]);
+  await settle();
+  assert.equal(m.desc.value, 'Customers cancel the items not picked up yet.\n\n# spec.md\n\n# Spec\nLine two\n');
+  assert.equal(m.title.value, 'My own title');
+  assert.deepEqual(m.chipNames(), []);
+  const hint = m.host.querySelector('.req-md-added');
+  assert.deepEqual([hint.hidden, hint.textContent, hint.getAttribute('aria-live')], [false, 'Added spec.md to Describe it.', 'polite']);
+  m.view.destroy();
+});
+
+test('a .md into an empty box starts with its heading; a single .md still gets its heading; the empty Title stays empty', async () => {
+  const m = await mdBox();
+  pick(m.host.querySelector('#req-new-files-input'), [mkFile('only.md', 'Just this.')]);
+  await settle();
+  assert.equal(m.desc.value, '# only.md\n\nJust this.\n');
+  assert.equal(m.title.value, '');
+  m.view.destroy();
+});
+
+test('several .md files, at once and one after another, land in the order they were added, each under its heading', async () => {
+  const m = await mdBox();
+  drop(m.zone, [mkFile('one.md', '1'), mkFile('two.md', '2')]);
+  drop(m.zone, [mkFile('three.md', '3')]);
+  await settle();
+  assert.equal(m.desc.value, '# one.md\n\n1\n\n# two.md\n\n2\n\n# three.md\n\n3\n');
+  assert.equal(m.host.querySelector('.req-md-added').textContent, 'Added three.md to Describe it.', 'the last batch said it');
+  m.view.destroy();
+});
+
+test('a slow first file still lands first', async () => {
+  const m = await mdBox();
+  const slow = mkFile('slow.md', 'slow body');
+  const read = slow.arrayBuffer.bind(slow);
+  slow.arrayBuffer = () => new Promise((r) => setTimeout(() => r(read()), 40));
+  drop(m.zone, [slow]);
+  drop(m.zone, [mkFile('fast.md', 'fast body')]);
+  await new Promise((r) => setTimeout(r, 120));
+  await settle();
+  assert.equal(m.desc.value, '# slow.md\n\nslow body\n\n# fast.md\n\nfast body\n');
+  m.view.destroy();
+});
+
+test('an empty .md says so and changes nothing; a binary .md and one that would pass 20,000 characters are refused', async () => {
+  const m = await mdBox();
+  m.desc.value = 'Keep me.';
+  drop(m.zone, [mkFile('empty.md', ' \n\n')]);
+  await settle();
+  assert.equal(m.desc.value, 'Keep me.');
+  assert.equal(m.refusedText(), 'empty.md is empty, so nothing was added to Describe it.');
+  assert.equal(m.host.querySelector('.req-md-added').hidden, true);
+  drop(m.zone, [new window.File([new Uint8Array([0x68, 0xff, 0xfe, 0x69])], 'bad.md')]);
+  await settle();
+  assert.equal(m.refusedText(), 'bad.md was not added: it is not text.');
+  assert.equal(m.desc.value, 'Keep me.');
+  m.desc.value = 'x'.repeat(19990);
+  drop(m.zone, [mkFile('big.md', 'y'.repeat(100))]);
+  await settle();
+  assert.equal(m.refusedText(), 'big.md was not added: Describe it takes up to 20,000 characters.');
+  assert.equal(m.desc.value.length, 19990, 'measured on the combined result');
+  m.view.destroy();
+});
+
+test('a .md is not staged or posted; a .png dropped with it still stages; Start sends only the staged files', async () => {
+  const m = await mdBox(LIST, { 'POST /api/requirements': { feature: { seq: 9 } } });
+  m.title.value = 'Cancel';
+  drop(m.zone, [mkFile('notes.md', '# n'), mkFile('shot.png', 'png', 'image/png')]);
+  await settle();
+  assert.deepEqual(m.chipNames(), ['shot.png']);
+  [...m.host.querySelectorAll('.req-new .btn-primary')].at(-1).click();
+  await settle();
+  const post = m.calls.find((c) => c.method === 'POST' && c.url === '/api/requirements');
+  assert.deepEqual(post.body.attachments.map((a) => a.name), ['shot.png']);
+  assert.equal(post.body.description, '# notes.md\n\n# n\n');
+  assert.equal(post.body.title, 'Cancel');
+});
+
+test('a pasted .md goes through the same path', async () => {
+  const m = await mdBox();
+  const ev = new window.Event('paste', { bubbles: true, cancelable: true });
+  ev.clipboardData = { files: [mkFile('pasted.md', 'from the clipboard')], getData: () => '' };
+  m.zone.dispatchEvent(ev);
+  await settle();
+  assert.equal(m.desc.value, '# pasted.md\n\nfrom the clipboard\n');
+  m.view.destroy();
+});
+
+test('Start waits for a .md still being read: the posted description carries its text', async () => {
+  const m = await mdBox(LIST, { 'POST /api/requirements': { feature: { seq: 9 } } });
+  m.title.value = 'Cancel';
+  const slow = mkFile('slow.md', 'slow body');
+  const read = slow.arrayBuffer.bind(slow);
+  slow.arrayBuffer = () => new Promise((r) => setTimeout(() => r(read()), 60));
+  drop(m.zone, [slow]);
+  [...m.host.querySelectorAll('.req-new .btn-primary')].at(-1).click();
+  await new Promise((r) => setTimeout(r, 150));
+  await settle();
+  const post = m.calls.find((c) => c.method === 'POST' && c.url === '/api/requirements');
+  assert.equal(post.body.description, '# slow.md\n\nslow body\n');
+});
+
+test('a .md that finishes later does not wipe the refusal of a later pick', async () => {
+  const m = await mdBox();
+  const slow = mkFile('slow.md', 'slow body');
+  const read = slow.arrayBuffer.bind(slow);
+  slow.arrayBuffer = () => new Promise((r) => setTimeout(() => r(read()), 60));
+  drop(m.zone, [slow]);
+  drop(m.zone, [overCap('x.exe')]);
+  await new Promise((r) => setTimeout(r, 150));
+  await settle();
+  assert.match(m.refusedText(), /x\.exe was not added: it is over 25 MB\./);
+  m.view.destroy();
 });

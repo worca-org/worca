@@ -27,7 +27,7 @@ const notSaved = (tracker) => `Save this connection first. Ticket updates read $
  * a bad profile id 400, a multi-profile source without a roster profile 400. `allowNew` (GET only, Deviation 2): a
  * multi-profile source whose roster is empty may name no profile. null after an answer was sent.
  */
-function guard(req, res, manifest, name, { body = false, allowNew = false } = {}) {
+export function guard(req, res, manifest, name, { body = false, allowNew = false } = {}) {
   const src = body ? (isBag(req.body) ? req.body : {}) : (req.query || {});
   const sources = manifest.taskSources || [];
   const sourceId = typeof src.sourceId === 'string' && src.sourceId ? src.sourceId : (sources.length === 1 ? sources[0].id : '');
@@ -49,7 +49,7 @@ function guard(req, res, manifest, name, { body = false, allowNew = false } = {}
 }
 
 /** 'saved' when the profile is in the roster and every required config field has a stored value (D12), else 'new'. */
-function connectionOf(ctx) {
+export function connectionOf(ctx) {
   if (ctx.source.multiProfile && !ctx.profile) return 'new';
   const schema = list(ctx.source.configSchema);
   const values = redactedConfig(ctx.name, schema, ctx.profile || undefined);

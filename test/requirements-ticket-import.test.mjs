@@ -230,3 +230,20 @@ test('pickDefaults: a smaller attachment after a byte-capped one is still ticked
   const p = pickDefaults(processTicket(raw, { tracker: 'Jira' }), { count: 1, bytes: 85 * MB });
   assert.deepEqual(p.attachments.map((a) => [a.picked, a.capped]), [[false, 'bytes'], [true, null]]);
 });
+
+test('file names use the sanitised stem: owner/repo#12 → owner-repo-12; the header and Jira names keep the real key', () => {
+  assert.equal(commentsFileName('octo/hello#12'), 'octo-hello-12 comments.md');
+  assert.equal(descriptionFileName('octo/hello#12'), 'octo-hello-12 description.md');
+  assert.equal(commentsMarkdown('octo/hello#12', [{ author: 'Ann', body: 'Hi.' }]).split('\n')[0], '# Comments on octo/hello#12');
+  assert.equal(commentsFileName('SHOP-124'), 'SHOP-124 comments.md', 'Jira file names unchanged');
+  for (const name of [commentsFileName('o/r#1'), descriptionFileName('o/r#1')]) assert.equal(/[/\\#]/.test(name), false, 'stem has no separators');
+});
+
+test('an unreachable attachment is refused with its reason, never "empty"; a Jira attachment is unchanged', () => {
+  const p = processTicket({ ...RAW(), attachments: [{ id: 'a1', name: 'shot.png', mime: '', bytes: 0, unreachable: true }, { id: 'a2', name: 'empty.png', mime: 'image/png', bytes: 0 },
+    { id: 'a3', name: 'ok.png', mime: 'image/png', bytes: 10, unreachable: 'yes' }] }, { tracker: 'GitHub' });
+  assert.deepEqual(p.attachments.map((a) => a.refused), ['Not offered: Worca could not reach this file.', 'Not offered: it is empty.', null],
+    'only the literal true counts');
+  const d = pickDefaults(p);
+  assert.deepEqual(d.attachments.map((a) => a.picked), [false, false, true]);
+});

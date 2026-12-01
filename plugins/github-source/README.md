@@ -42,6 +42,31 @@ Verify with "Test connection" in the settings UI, or:
 | token | secret text | — | GitHub token; blank falls back to `gh auth token` (see Auth) |
 | closeOnComplete | select yes/no | no | the old setting: once **Ticket updates** is saved (Labs flag `ticketUpdates`), Worca no longer uses it. Until then: close the issue (`state_reason: completed`) when a run finishes successfully |
 
+## Import
+
+Requirements' **New feature › From a ticket…** can start a feature from a GitHub issue. The plugin answers
+`capabilities()` with `import: true` and `ticketRef: 'github-issue'` (ids are `owner/repo#12`), and its manifest declares
+`"importScope": "projects"`: the host passes the repositories the connection covers as `projects` to every import op and
+enforces them itself. The admin chooses them in **Settings › Repositories this connection covers**; none chosen covers
+nothing. All the import ops only read.
+
+- **importOptions** — the covered repositories.
+- **searchTickets** — words search GitHub's Search API with `is:issue is:open` and one `repo:` qualifier per covered
+  repository (ten repositories per query, `REPO_CHUNK`; more are searched in turn, the cursor is `chunk:page`). Never a
+  closed issue or a pull request. A pasted id or link names one issue and is read directly, in any state; a pull request or an
+  uncovered repository answers `refused`. GitHub allows about 30 searches a minute, and a new issue can take a moment to
+  be searchable: paste it instead.
+- **importTicket** — description (the issue body), the newest 50 comments (a bot is `authorKind: 'app'`), `meta.status`
+  ("Open", "Closed", …) and the attachments. A pull request answers `refused: 'pull_request'`, an uncovered repository
+  `refused: 'not_covered'`.
+- **downloadAttachment** — needs `projects` containing the issue's repository, else `{gone: true, forbidden: true}`.
+
+GitHub has no attachments API: files are the `github.com/user-attachments/…`, `user-images.githubusercontent.com/…` and
+`github.com/<owner>/<repo>/files/…` links in the issue and its comments. They are sized with a ranged request and
+downloaded with **no token and no Authorization header on any hop** (https only, GitHub's hosts only, redirects checked at
+every hop), so a file in a private repository that needs a browser session cannot be reached: it is listed with
+`unreachable: true` and the host shows "Not offered: Worca could not reach this file."
+
 ## Ticket updates
 
 With the Labs flag **Ticket updates** on, Worca decides what a finished run does to its issue (Marketplace › Installed ›
@@ -49,7 +74,8 @@ GitHub Issues › Settings › **Ticket updates**). A repository is a project (`
 repositories, and New run's **Repository** list shows only those. The plugin answers `capabilities()` with
 `ticketUpdates: true` and:
 
-- **listProjects** — the Repository input's list (the 100 repositories updated last), each with its name for the chips.
+- **listProjects** — the Repository input's list (the 100 repositories updated last), each with its name for the chips;
+  `listProjects({ all: true })` (the covered-repositories picker) pages through up to 1,000.
   `listRepos`, its old name, still answers.
 - **listStatuses** — the same three for every repository: Open (to do), Closed (done) and Closed as not planned
   (cancelled). An issue closed as a duplicate counts as cancelled. Projects (v2) status fields are not used.

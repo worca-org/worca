@@ -12,10 +12,10 @@ const nameOf = (p) => String(p.name || p.label || p.value);
 /**
  * @param {{doc:Document, anchor:HTMLElement, host?:Element|null, profileLabel:string, tracker:string, isPicked:(v:string)=>boolean,
  *   pickedCount:()=>number, loadProjects:()=>Promise<Array<{value:string,label:string,name?:string}>>, onToggle:(p:object, on:boolean)=>void,
- *   onClose?:()=>void}} o
+ *   onClose?:()=>void, label?:string}} o
  * @returns {{el:HTMLElement, close:()=>void}}
  */
-export function openProjectsPopover({ doc, anchor, host = null, profileLabel, tracker, isPicked, pickedCount, loadProjects, onToggle, onClose = () => {} }) {
+export function openProjectsPopover({ doc, anchor, host = null, profileLabel, tracker, isPicked, pickedCount, loadProjects, onToggle, onClose = () => {}, label = 'Projects you work on' }) {
   const uid = `mk-tu-pp${++seq}`;
   const mk = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   let all = null;
@@ -25,7 +25,7 @@ export function openProjectsPopover({ doc, anchor, host = null, profileLabel, tr
 
   const el = mk('div', 'mk-tu-pop mk-tu-projpop');
   el.setAttribute('role', 'dialog');
-  el.setAttribute('aria-label', 'Projects you work on');
+  el.setAttribute('aria-label', label);
   const lab = mk('label', 'sr-only', 'Find a project');
   lab.htmlFor = `${uid}-q`;
   const q = mk('input', 'input mk-tu-search');

@@ -170,6 +170,17 @@ test('taskSources normalize with defaults', () => {
   assert.equal(s.inputs[0].optionsFrom, 'listRepos');
 });
 
+test('taskSources: importScope "projects" is kept; any other value is null with a warning', () => {
+  const ok = normalizeManifest({ name: 'p', taskSources: [SRC({ importScope: 'projects' })] });
+  assert.equal(ok.manifest.taskSources[0].importScope, 'projects');
+  assert.deepEqual(ok.warnings, []);
+  assert.equal(normalizeManifest({ name: 'p', taskSources: [SRC()] }).manifest.taskSources[0].importScope, null);
+  const bad = normalizeManifest({ name: 'p', taskSources: [SRC({ importScope: 'all' })] });
+  assert.equal(bad.ok, true);
+  assert.equal(bad.manifest.taskSources[0].importScope, null);
+  assert.match(bad.warnings.join('\n'), /importScope/);
+});
+
 test('taskSources rejections: task-browser count, module path rules (./, no .., relative), field types', async () => {
   const ONE = 'exactly ONE task-browser input per source';
   const MOD = 'module path rules: ./ prefix, relative, no ..';

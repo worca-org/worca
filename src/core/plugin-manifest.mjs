@@ -77,7 +77,7 @@ export function builtinScriptMetas(dir = BUILTIN_SCRIPTS_DIR) {
   return out;
 }
 
-const KNOWN_SOURCE = new Set(['id', 'displayName', 'module', 'configSchema', 'inputs', 'multiProfile']);
+const KNOWN_SOURCE = new Set(['id', 'displayName', 'module', 'configSchema', 'inputs', 'multiProfile', 'importScope']);
 const KNOWN_CHANNEL = new Set(['id', 'displayName', 'platform', 'module', 'ingress', 'capabilities', 'configSchema', 'attachmentHosts']);
 /** chatChannels[].attachmentHosts: the CDN host names the HOST may download a chat message's files from (exact match,
  *  https only). DNS names with a letter TLD: no IP, port, scheme or wildcard. */
@@ -405,9 +405,12 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
       // (two Jira servers, two GitHub orgs), each bound to a project/workspace.
       // Opt-in, because it changes the settings UI from one form to a roster —
       // a single-instance source should not pay that.
+      // importScope: "projects" says the connection brings tickets in only from projects its admin chose (Requirements enforces it)
+      if (s.importScope != null && s.importScope !== 'projects') warnings.push(`${at}: "importScope" must be "projects", got ${JSON.stringify(s.importScope)} (ignored)`);
       taskSources.push({
         id, displayName: str(s.displayName) || id, module, configSchema, inputs,
         multiProfile: s.multiProfile === true,
+        importScope: s.importScope === 'projects' ? 'projects' : null,
       });
     });
   }

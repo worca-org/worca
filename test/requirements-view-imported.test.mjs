@@ -367,3 +367,16 @@ test('D12: History\'s "Imported" line has the key as a link to the ticket', asyn
   assert.deepEqual([a.textContent, a.href, a.target, a.rel], ['SHOP-124', 'https://acme.test/browse/SHOP-124', '_blank', 'noopener']);
   m.view.destroy();
 });
+
+test('a GitHub link shows its chip with the exact key and the issue address', async () => {
+  const gh = { ...LINK, key: 'Octo/Hello#12', url: 'https://github.com/Octo/Hello/issues/12', tracker: 'GitHub Issues', canUpdate: false };
+  const m = await openFeature(feature({ export: XV({ tracker: { name: 'GitHub Issues' }, link: gh,
+    history: [{ action: 'imported', tracker: 'GitHub Issues', key: 'Octo/Hello#12', url: gh.url, reason: null, when: '27 Oct, 09:12', by: 'Ann Example', linked: true, linkedTo: null }] }),
+  attachments: [file('ratt_000000000001', 'Octo-Hello-12 comments.md', 'text', 3072, 'done', { from: { tracker: 'GitHub Issues', key: 'Octo/Hello#12' } })] }));
+  const chip = m.host.querySelector('a.req-export-chip');
+  assert.ok(chip, 'the link chip');
+  assert.equal(chip.href, 'https://github.com/Octo/Hello/issues/12');
+  assert.match(chip.textContent, /Octo\/Hello#12/);
+  assert.match(m.host.textContent, /Octo-Hello-12 comments\.md/);
+  m.view.destroy();
+});

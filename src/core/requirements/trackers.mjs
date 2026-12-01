@@ -9,6 +9,7 @@ import { readPluginsLock } from '../plugins-lock.mjs';
 import { listProfiles, configStamp } from '../plugin-config.mjs';
 import { resolveProfile, listBindingsForScope } from '../source-bindings.mjs';
 import { reachReason, reachSentence } from '../source-reach.mjs';
+import { DEFAULT_REF, refOfCaps } from '../../shared/ticket-ref.mjs';
 
 /** A capability probe's time limit (D3): it runs inside every feature view, so a slow connector must not hold the page. */
 export const PROBE_TIMEOUT_MS = 10_000;
@@ -63,15 +64,16 @@ const installOf = (plugin) => {
 /** A source's connections: a multi-profile source's profiles; a single-profile source is its one configuration. */
 const connectionsOf = (s) => (s.multiProfile === true ? (s.profiles || []) : [{ id: null, label: s.displayName }]);
 
-const NO_CAPS = Object.freeze({ export: false, import: false, ticketUpdates: false });
+const NO_CAPS = Object.freeze({ export: false, import: false, ticketUpdates: false, exports: false, ref: DEFAULT_REF });
 
 async function probe(s, first, d) {
   try {
     const caps = await callOf(d)({ plugin: s.plugin, sourceId: s.sourceId, op: 'capabilities', args: { inputs: {} },
       profile: first.id || undefined, timeoutMs: PROBE_TIMEOUT_MS });
-    // A6 D3, A6.1 D2 and Ticket updates D14: one answer says all three; only `true` counts
+    // A6 D3, A6.1 D2 and Ticket updates D14: one answer says all three; only `true` counts. `ticketRef` (FEAT-2 D1) says what ids the
+    // connector takes; `exports` is `export` kept under the name the views use.
     return { keep: true, caps: { export: !!(caps && caps.export === true), import: !!(caps && caps.import === true),
-      ticketUpdates: !!(caps && caps.ticketUpdates === true) } };
+      ticketUpdates: !!(caps && caps.ticketUpdates === true), exports: !!(caps && caps.export === true), ref: refOfCaps(caps) } };
   } catch (err) {
     // A connector without the op can do neither (kept); any other failure stands for PROBE_RETRY_MS (D3)
     return { keep: (err && err.kind) === 'unimplemented', caps: NO_CAPS };
@@ -101,8 +103,10 @@ export async function trackersWith(cap, d = {}) {
   try { sources = listTaskSources().filter((s) => s.type === 'plugin'); } catch { return []; }
   const found = await Promise.all(sources.map(async (s) => {
     const conns = connectionsOf(s);
-    if (!conns.length || !(await capsOf(s, conns[0], d))[cap]) return null;
+    const caps = conns.length ? await capsOf(s, conns[0], d) : null;
+    if (!caps || !caps[cap]) return null;
     return { plugin: s.plugin, sourceId: s.sourceId, name: s.displayName, multiProfile: s.multiProfile === true,
+      ref: caps.ref, exports: caps.exports === true, scope: s.importScope || null,
       profiles: conns.map((p) => ({ id: p.id || null, label: String(p.label || p.id || s.displayName) })) };
   }));
   return found.filter(Boolean);
@@ -113,6 +117,14 @@ export async function trackersWith(cap, d = {}) {
 export function heardMove(c) {
   const caps = capCache.get(`${c.plugin}/${c.sourceId}@${installOf(c.plugin)}`);
   return !caps || caps.ticketUpdates === true;
+}
+
+/** Is it confirmed that this connection's connector cannot export? Only a kept probe answer that lacks `export` says yes; an
+ *  unknown (a probe that failed or has not run: the plugin disabled, a crash, a timeout) is not a no, so the call goes on and
+ *  reports why it could not reach the tracker. */
+export function exportRefused(c) {
+  const caps = capCache.get(`${c.plugin}/${c.sourceId}@${installOf(c.plugin)}`);
+  return !!caps && caps.export !== true;
 }
 
 let warmLogged = false;

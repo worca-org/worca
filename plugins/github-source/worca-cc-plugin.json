@@ -1,6 +1,6 @@
 {
   "name": "github-source",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Pull tasks from GitHub Issues, write results back",
   "author": "Denislav Prinov",
   "homepage": "https://github.com/denislavprinov/maestro",
@@ -11,6 +11,7 @@
       "id": "github",
       "displayName": "GitHub Issues",
       "module": "./connector/index.mjs",
+      "importScope": "projects",
       "configSchema": [
         {
           "key": "token",

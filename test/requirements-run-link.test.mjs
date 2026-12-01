@@ -413,6 +413,27 @@ test('server: Start with Report back makes a plugin pipeline row; write-back rep
   } finally { await stopRun(runId); }
 });
 
+test('server: reportTo carries a GitHub key exactly: owner/repo#N in GitHub\'s case, the repository as the project', async () => {
+  const { linkPlugin } = await import('../src/core/plugin-store.mjs');
+  const { getDb } = await import('../src/core/db.mjs');
+  const { emptySpec } = await import('../src/core/requirements/spec.mjs');
+  await linkPlugin('github-source', fileURLToPath(new URL('../plugins/github-source', import.meta.url)));
+  const spec = { ...emptySpec(), goal: { text: 'Fix', measure: 'no loop' }, criteria: [{ id: 'R-po-1', text: 'No redirect loop' }] };
+  const f = store.createFeature({ scopeType: 'project', scopeKey: projKey, title: 'From GitHub', description: 'd' });
+  store.appendTurn(f.seq, { kind: 'round', payload: { questions: [], done: true } });
+  store.updateFeature(f.seq, { status: 'done', criteriaSeq: 1, spec });
+  store.saveExportLink(f.seq, { plugin: 'github-source', sourceId: 'github', profile: null, trackerProject: 'Octo/Hello', key: 'Octo/Hello#12',
+    url: 'https://github.com/Octo/Hello/issues/12', createdAt: new Date().toISOString(), exportedAt: new Date().toISOString(), spec, fingerprint: 'f', origin: 'import' });
+  const s = await call('POST', `/api/requirements/${f.seq}/start`, {});
+  assert.equal(s.status, 201, JSON.stringify(s.json));
+  const runId = s.json.runId;
+  try {
+    const pid = await waitFor(() => mod.runs.get(runId)?.orch?.pipeline?.id, 10000, 'the pipeline');
+    const ref = JSON.parse(getDb().prepare('SELECT source_ref FROM pipelines WHERE id = ?').get(pid).source_ref);
+    assert.deepEqual([ref.plugin, ref.sourceId, ref.taskId, ref.project, ref.url], ['github-source', 'github', 'Octo/Hello#12', 'Octo/Hello', 'https://github.com/Octo/Hello/issues/12']);
+  } finally { await stopRun(runId); }
+});
+
 test('server: the browser cannot drive an export op (D18): /api/sources/call refuses createTicket', async () => {
   const r = await call('POST', '/api/sources/call', { plugin: 'jira-source', sourceId: 'jira', op: 'createTicket', profile: 'acme', args: { ticket: {} } });
   assert.deepEqual([r.status, r.json.error], [400, 'op "createTicket" is not allowed for this source']);

@@ -1435,3 +1435,17 @@ test("Ticket updates (D14): Report back's hint says the rule's move; without one
   assert.equal(await hint(null), 'When the run ends, Worca comments with the result and the pull request link, '
     + 'and moves the ticket to Done (the status named in the Jira connection; without one, it only comments).');
 });
+
+test('FEAT-2 D14: a link whose connector cannot export offers no Update and no Comment, says why, asks the tracker nothing; a Jira link is as before', async () => {
+  const { calls } = await openExport(feature({ export: XV({ tracker: { name: 'GitHub Issues' }, link: { ...LINK, key: 'octo/hello#12', tracker: 'GitHub Issues', canUpdate: false } }) }), {});
+  const d = dlg();
+  assert.equal(text(d.querySelector('#req-again-desc')), 'GitHub Issues cannot update this ticket from Requirements. A run still reports back to it.');
+  assert.deepEqual([...d.querySelectorAll('[role="radiogroup"] input')].map((r) => r.value), ['new']);
+  assert.equal(q('again-update'), null);
+  assert.equal(q('again-comment'), null);
+  assert.equal(q('again-continue').disabled, false);
+  assert.equal(calls.some((c) => c.url === PREVIEW_URL), false, 'no preview call: nothing asked of the tracker');
+  const jira = await openExport(feature({ export: XV({ link: { ...LINK, canUpdate: true } }) }), { [`POST ${PREVIEW_URL}`]: (b) => AGAIN({ mode: b.mode }) });
+  assert.deepEqual([...dlg().querySelectorAll('[role="radiogroup"] input')].map((r) => r.value), ['update', 'comment', 'new']);
+  assert.ok(jira.calls.some((c) => c.url === PREVIEW_URL));
+});

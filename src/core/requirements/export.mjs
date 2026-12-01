@@ -21,7 +21,7 @@ import { isBusy } from './interview.mjs';
 import { REASON_MAX } from './start.mjs';
 import { reachReason, reachSentence } from '../source-reach.mjs';
 import { isStarting, STARTING_MESSAGE, markExporting, unmarkExporting, isExporting } from './starting.mjs';
-import { trackersWith, defaultConnection, bindingsOf, sourceName, connectionLabel, sameConn, firstLine, heardMove, _resetTrackerCaches } from './trackers.mjs';
+import { trackersWith, defaultConnection, bindingsOf, sourceName, connectionLabel, sameConn, firstLine, heardMove, exportRefused, _resetTrackerCaches } from './trackers.mjs';
 import { buildTicket, exportChanges, changeSummary, renderExportComment, ticketHash, exportDate, exportTime, exportLabel, normalizeLabels } from './ticket.mjs';
 
 export { isExporting };
@@ -43,6 +43,22 @@ export function _resetExportCaches() { _resetTrackerCaches(); lastDone.clear(); 
 
 /** D1, D3: the sources that can export. */
 export const exportTrackers = (d = {}) => trackersWith('export', d);
+
+/** FEAT-2 D14: can Requirements update or comment on this link's ticket? Yes unless its connector confirmed it cannot export
+ *  (then a ticket imported from that tracker is only reported back to by a run). When the capability check itself failed the
+ *  answer is unknown, so the call goes on and says why the tracker could not be reached. `trackers` are the export trackers,
+ *  listed just before, so the probe answers are fresh. */
+export const canUpdateLink = (link, trackers) => !!link
+  && (trackers.some((t) => t.plugin === link.plugin && t.sourceId === link.sourceId) || !exportRefused(link));
+
+/** Update and comment go through the link's connection: refused before any tracker call when it cannot export. */
+async function assertCanUpdate(f, body, d) {
+  if (!body || (body.mode !== 'update' && body.mode !== 'comment')) return;
+  const row = getExportLink(f.seq);
+  if (!row || !row.key) return;   // planExport answers "no ticket yet"
+  if (canUpdateLink(row, await exportTrackers(d))) return;
+  throw new RequirementsError('BAD_REQUEST', `${sourceName(connOf(row))} cannot update this ticket from Requirements. A run still reports back to it.`);
+}
 
 // ---- the service: setup, preview, export, Forget the link, the feature's view ----
 
@@ -257,6 +273,7 @@ function historyEntry(t) {
 export async function previewExport(seq, body = {}, { target } = {}, d = {}) {
   const f = requireFeature(seq);
   if (f.status === 'archived') throw new RequirementsError('CONFLICT', ARCHIVED);
+  await assertCanUpdate(f, body, d);
   const plan = planExport(f, body, { target, now: nowOf(d) });
   let state = { edited: false, gone: false };
   if (plan.mode === 'update' || plan.mode === 'comment') {
@@ -284,6 +301,7 @@ export async function runExport(seq, body = {}, { by = null, target } = {}, d = 
   if (isStarting(f.seq)) throw new RequirementsError('BUSY', STARTING_MESSAGE);
   markExporting(f.seq);
   try {
+    await assertCanUpdate(f, body, d);   // after the lock is taken (it is taken before the first await), before any tracker call
     const now = nowOf(d);
     const plan = sentPlan(f, body, { target, now });
     const label = exportLabel(f);
@@ -423,7 +441,8 @@ export async function exportView(f, turns = [], d = {}) {
     return {
       tracker, canExport: !!tracker && f.status !== 'archived',
       hasSetup: !!setup && trackers.some((t) => t.plugin === setup.plugin && t.sourceId === setup.sourceId),
-      link: link ? { key: link.key, url: webUrl(link.url), createdAt: link.createdAt, exportedAt: link.exportedAt, ...linkDates(link), tracker: sourceName(connOf(link)) } : null,
+      link: link ? { key: link.key, url: webUrl(link.url), createdAt: link.createdAt, exportedAt: link.exportedAt, ...linkDates(link), tracker: sourceName(connOf(link)),
+        canUpdate: canUpdateLink(link, trackers) } : null,
       exporting: isExporting(f.seq),
       // Report back moves the ticket only to the status its own connection names (D15)
       doneStatus: link && setup && sameConn(setup, link) ? setup.doneStatus || null : null,

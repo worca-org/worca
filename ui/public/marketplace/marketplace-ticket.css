@@ -82,3 +82,10 @@
 .mk-tu-projpop{width:calc(100vw - 16px);}
 }
 
+/* Repositories this connection covers (FEAT-2 D3): the section in the manage sheet, beside Ticket updates' own blocks. */
+.mk-scope{display:flex;flex-direction:column;gap:12px;padding-top:12px;border-top:1px solid var(--line);}
+.mk-scope[hidden]{display:none;}
+.mk-scope-byname{gap:8px;}
+.mk-scope-name{min-width:200px;}
+.mk-scope-msg{margin:0;}
+.mk-scope .btn{min-height:44px;}

@@ -13,6 +13,7 @@ import { channelBadge } from '../plugins-view.mjs';
 import { renderManageHead, renderHealth, renderAdds, renderSource, renderRemoveRow, renderTestResult } from './manage-view.mjs';
 import { flagOn } from '../flags.mjs';
 import { createTicketUpdates } from './ticket-updates-section.mjs';
+import { createImportScope } from './import-scope-section.mjs';
 
 export const TEST_POLL_MS = 5000;
 export const TEST_MAX_MS = 5 * 60 * 1000;
@@ -47,7 +48,7 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
   // A real close (not a hand-off) parks focus on the Installed tab first; P3 then moves it to the opener, and when the
   // opener is gone or hidden (a removed row, a Browse tile behind the Installed tab) it stays there, never on <body>.
   const sheet = createSheet({ doc, win, onClose: () => {
-    for (const g of view?.groups || []) g.tu?.destroy();   // Ticket updates: its open lists and popover go with the sheet
+    for (const g of view?.groups || []) { g.tu?.destroy(); g.scope?.destroy(); }   // Ticket updates and the covered repositories: open lists and popovers go with the sheet
     token += 1; name = null; view = null;
     const a = doc.activeElement;
     if (sheet.root.classList.contains('hidden') && (!a || a === doc.body || sheet.root.contains(a))) doc.querySelector('.mk-tab[data-tab="installed"]')?.focus();
@@ -60,7 +61,7 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
   const changed = (g) => !!g.setup && baselineOf(g) !== g.baseline;
   // A group's Ticket updates section counts as well. It is asked each time (a pick committed on Enter or blur, or a move
   // select's onChange, fires no change event the sheet could catch).
-  const tuDirty = (g) => !!g.tu?.dirty();
+  const tuDirty = (g) => !!g.tu?.dirty() || !!g.scope?.dirty();
   const isDirty = () => !!view && view.groups.some((g) => changed(g) || tuDirty(g));
   const rowOf = (n) => list(page.state.plugins).find((p) => p?.name === n) || null;
 
@@ -235,7 +236,21 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
     }
     if (g.single) g.el.querySelector('.mk-setup-h')?.remove();
     g.baseline = g.setup ? baselineOf(g) : '';
-    if (section.kind === 'source' && !section.broker) mountTicketUpdates(g);
+    if (section.kind === 'source' && !section.broker) { mountImportScope(g); mountTicketUpdates(g); }
+  }
+
+  // Covered repositories (FEAT-2 D3): a source that declares importScope "projects" gets its section after Test connection, with no
+  // flag; it repaints with the group and is never mounted for a source that does not limit what it brings in.
+  function mountImportScope(g) {
+    g.scope?.destroy();
+    g.scope?.el.remove();
+    g.scope = null;
+    if (g.section.importScope !== 'projects') return;
+    const scope = createImportScope({ doc, api: deps.api, plugin: name, sourceId: g.section.id, profile: g.setup?.dataset.profile || null,
+      tracker: g.title, popHost: sheet.panel });
+    g.scope = scope;
+    if (g.tu) g.tu.el.before(scope.el); else g.el.append(scope.el);
+    void scope.load();
   }
 
   // Ticket updates (plans/ticket-updates-design.md D12): a task source's group gets the section after Test connection when the
@@ -319,6 +334,7 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
       // S13 (decided 2026-10-30): the PUT may have just saved the connection (D12), so the section reads it again and state A
       // turns into the live section without reopening; a section with unsaved changes is left as it is
       if (g.tu && !g.tu.dirty()) mountTicketUpdates(g);
+      if (g.scope && !g.scope.dirty()) mountImportScope(g);
     }
     const profile = g.setup.dataset.profile || null;
     const started = now();
@@ -434,6 +450,7 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
       for (const g of todo) {
         // the section Save was pressed on: a profile switch while a PUT is out repaints g.tu, and only this one is marked
         const tu = g.tu;
+        const scope = g.scope;
         if (changed(g)) {
           const c = collectSetupFields(g.setup);
           if (c.newProfile) {
@@ -458,6 +475,14 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
             tu.markSaved(body);
             if (tu.legacyField()) movedField(g, tu.legacyField());
           }
+        }
+        if (scope?.dirty()) {
+          const body = scope.body();
+          const put = await deps.api('PUT', url('/import-scope'), body);
+          if (!live(t)) return { ok: false };
+          if (!put?.ok) { refused(put?.data?.error || 'save failed'); return { ok: false, sent }; }
+          sent = true;
+          if (g.scope === scope) scope.markSaved(body);
         }
       }
       return { ok: true, sent };
@@ -595,7 +620,7 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
     const body = make(doc, 'div', 'mk-manage-body');
     body.append(secEl('settings', { busy: true }), renderHealth(doc, { report: cache.get(n) || null }), secEl('adds', { busy: true }),
       renderRemoveRow(doc, n));
-    for (const g of view?.groups || []) g.tu?.destroy();   // Ticket updates: a sheet opened over another one drops its lists
+    for (const g of view?.groups || []) { g.tu?.destroy(); g.scope?.destroy(); }   // a sheet opened over another one drops its lists
     view = { head, body, settings: null, groups: [], names: {} };
     wire(t, head, body);
     sheet.setBusy(false);

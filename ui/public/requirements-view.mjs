@@ -17,6 +17,8 @@ import { openRunSetupOverlay, RUN_IN_PROGRESS_TEXT } from './run-setup-overlay.m
 import { STATE, READY_CHECKS, RUN_LIVE, liveStart, readyText } from './feature-pull/labels.mjs';
 import { START_AGAIN_TEXT } from './feature-pull/run-flow.mjs';
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
+import { parseTicketRef, keyFileStem } from '../../src/shared/ticket-ref.mjs';
+import { isMarkdownName, decodeMarkdown, appendMarkdown, MAX_DESCRIPTION } from './markdown-intake.mjs';
 import { whoInterviews, recommendationNote, defaultLine, fallbackLine, harnessLine, otherHarnessPrivacy, modelButton, modelDialog, switchConfirm, choiceBox,
   briefRefreshDialog, stepMeta, stepNotices, costDialog, costWord, totalCostWord } from './requirements-model.mjs';
 import {
@@ -703,6 +705,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const askEl = h('div', { class: 'req-import-ask', role: 'group', 'aria-labelledby': 'req-import-ask-q', hidden: true });
     const descFrom = h('p', { class: 'hint req-import-deschint', id: 'req-import-descfrom', hidden: true });
     const descClip = h('p', { class: 'hint req-import-descclip', hidden: true });
+    // a .md added on this form lands in Describe it; this line says so (polite: a screen reader hears it without losing the place)
+    const mdAdded = h('p', { class: 'hint req-md-added', role: 'status', 'aria-live': 'polite', hidden: true });
     // not a `.field`: the form's fields stay Title, Describe it, Files and For (it has no control to label); CSS gives it a field's spacing
     const critField = h('div', { class: 'req-import-critfield', hidden: true });
     let descOwn = false;   // Keep mine: the description is the user's own, so the hint about the ticket's description no longer describes it
@@ -736,13 +740,14 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
           h('button', { type: 'button', class: 'link-btn', 'data-ui': 'import-change', 'aria-haspopup': 'dialog', onclick: () => openPick(importCtx, lastPick) }, 'Change ticket…'),
           icoBtn('remove', `Stop using ${imp.key}`, () => stopUsing(), { cls: 'req-import-x', 'data-ui': 'import-stop' })),
         h('p', { class: 'hint req-import-site', text: imp.linkedTo ? `${imp.connection} · ${imp.key} follows ${imp.linkedTo.id}, so the new feature stays unlinked.`
-          : `${imp.connection} · The new feature stays linked to ${imp.key}: Export updates it, and a run can report back to it.` }),
+          : imp.exports === false ? `${imp.connection} · The new feature stays linked to ${imp.key}, and a run can report back to it.`
+            : `${imp.connection} · The new feature stays linked to ${imp.key}: Export updates it, and a run can report back to it.` }),
         askEl);
       descFrom.textContent = imp.description ? `From ${imp.key}'s description. Change it as you like: the interview starts from what is here.`
         : `${imp.key} has no description. Describe it in a few sentences.`;
       // × on the description file takes the clause about it away: the sentence stops at what is still true
       descClip.textContent = imp.descriptionFile
-        ? `${imp.key}'s description is longer than 20,000 characters. The form keeps the start; the whole text goes along as ${imp.key} description.md.`
+        ? `${imp.key}'s description is longer than 20,000 characters. The form keeps the start; the whole text goes along as ${keyFileStem(imp.key)} description.md.`
         : `${imp.key}'s description is longer than 20,000 characters. The form keeps the start.`;
       critField.replaceChildren(h('span', { class: 'req-export-fl', id: 'req-import-critlabel' }, 'Acceptance criteria ', h('span', { class: 'opt', text: `from ${imp.key}` })),
         h('ul', { class: 'req-import-critlist', 'aria-labelledby': 'req-import-critlabel' }, ...imp.criteria.map((t, i) => h('li', {}, h('code', { text: `R-po-${i + 1}` }), ' ', h('span', { text: t })))),
@@ -759,7 +764,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       lastPick = pick;
       createFail.replaceChildren();
       const edited = !!imp && !!filled && (title.value !== filled.title || desc.value !== filled.description);
-      const fill = () => { title.value = t.title; desc.value = t.description; filled = { title: t.title, description: t.description }; };
+      const fill = () => { title.value = t.title; desc.value = t.description; mdAdded.hidden = true; mdAdded.textContent = ''; filled = { title: t.title, description: t.description }; };
       imp = t;
       descOwn = edited;
       if (!edited) fill();
@@ -977,7 +982,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       const xs = chips.querySelectorAll('.req-new-chip-x');
       (xs[Math.min(at, xs.length - 1)] || choose).focus();
     };
-    const addPicked = (files) => {
+    /** Today's path for a file that is not Markdown: checked, staged as a chip; the refusals it found. */
+    const stageFiles = (files) => {
       const errors = [];
       for (const file of files) {
         // the caps count everything the form holds: the ticket's files and the files picked here (D9)
@@ -986,9 +992,50 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         if (!c.ok) { errors.push(c.error); continue; }
         picked = [...picked.filter((p) => p.name !== file.name), file];
       }
+      return errors;
+    };
+    const showRefused = (errors) => {
       refused.replaceChildren(...errors.flatMap((e, i) => (i ? [' ', refusalLine(e)] : [refusalLine(e)])));
       refused.hidden = !errors.length;
+    };
+    // A read that finishes later adds its lines to what is shown, so it never wipes another pick's refusal.
+    const addRefused = (errors) => {
+      if (!errors.length) return;
+      refused.append(...errors.flatMap((e, i) => (i || !refused.hidden ? [' ', refusalLine(e)] : [refusalLine(e)])));
+      refused.hidden = false;
+    };
+    // A Markdown file is read here and appended to Describe it under a heading with its name; it is never staged as a file, and the
+    // Title is never touched. One queue, so files added together or one after another land in the order they were added.
+    let mdQueue = Promise.resolve();
+    const readMarkdown = async (files, errors) => {
+      const added = [];
+      for (const file of files) {
+        try {
+          const r = decodeMarkdown(await file.arrayBuffer());
+          if (!r.ok) { errors.push(`${file.name} was not added: it is not text.`); continue; }
+          if (!r.text.trim()) { errors.push(`${file.name} is empty, so nothing was added to Describe it.`); continue; }
+          const next = appendMarkdown(desc.value, file.name, r.text);
+          if (next.trim().length > MAX_DESCRIPTION) { errors.push(`${file.name} was not added: Describe it takes up to 20,000 characters.`); continue; }
+          desc.value = next;
+          added.push(file.name);
+        } catch { errors.push(`${file.name} was not added: it could not be read.`); }
+      }
+      return added;
+    };
+    const addPicked = (files) => {
+      const md = files.filter((file) => isMarkdownName(file.name));
+      showRefused(stageFiles(files.filter((file) => !isMarkdownName(file.name))));
       sync();
+      if (!md.length) return;
+      // The queue never rejects: a throw below must not strand every later read, or Create's wait for them.
+      mdQueue = mdQueue.then(async () => {
+        const errors = [];
+        const added = await readMarkdown(md, errors);
+        addRefused(errors);
+        mdAdded.textContent = added.length ? `Added ${joinAnd(added)} to Describe it.` : '';
+        mdAdded.hidden = !added.length;
+        sync();
+      }).catch(() => {});
     };
     input.addEventListener('change', () => { const files = [...(input.files || [])]; input.value = ''; addPicked(files); });
     const namer = createPasteNamer((parts, n, o) => new File(parts, n, o));
@@ -1022,6 +1069,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       createFail.replaceChildren();
       return (async () => {
         try {
+          await mdQueue;   // a .md still being read lands in Describe it before it is posted
           const [scopeType, ...rest] = select.value.split(':');
           const attachments = picked.length ? await Promise.all(picked.map(encodeFile)) : undefined;
           const sent = imp;   // the ticket as posted: Stop using or × while the create runs must not lose its lines
@@ -1062,7 +1110,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         h('div', { class: 'field' },
           h('div', { class: 'req-import-labrow' },
             h('label', { for: 'req-new-desc' }, 'Describe it ', h('span', { class: 'opt', text: 'who needs it, what they want to do, and why' })), fromBtn),
-          desc, descFrom, descClip),
+          desc, mdAdded, descFrom, descClip),
         critField,
         h('div', { class: 'field req-new-files' },
           h('label', { for: 'req-new-files-input' }, 'Files ', h('span', { class: 'opt', id: 'req-new-files-opt', text: 'optional: emails, a spec, screenshots, a mockup' })),
@@ -4604,6 +4652,18 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         else box.show(errText(err), { buttons: [retry] });
       } finally { loading = false; }
     }
+    // FEAT-2 D14: a link whose connector cannot export is not asked about: no Update, no Comment, and a line that says why
+    if (lk0.canUpdate === false) {
+      mode = 'new';
+      data = { link: lk0, changes: [], edited: false };
+      desc.textContent = `${name} cannot update this ticket from Requirements. A run still reports back to it.`;
+      modes.replaceChildren(option('new', 'Create a new ticket', 'For example when the feature was split.'));
+      modes.hidden = false;
+      note.hidden = false;
+      cont.disabled = false;
+      update();
+      return;
+    }
     void load();
   }
 
@@ -4742,20 +4802,17 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   const firstTarget = () => (targets.projects.length ? { scopeType: 'project', scopeKey: targets.projects[0].key }
     : targets.workspaces.length ? { scopeType: 'workspace', scopeKey: targets.workspaces[0].id } : null);
   const SEARCH_MS = 300;
-  const pastedKeyOf = (v) => {
-    const s = String(v || '').trim();
-    if (/^[A-Z][A-Z0-9_]*-\d+$/i.test(s)) return s.toUpperCase();
-    const m = /(?:\/browse\/|[?&]selectedIssue=)([A-Z][A-Z0-9_]*-\d+)\b/i.exec(s);
-    return m ? m[1].toUpperCase() : null;
-  };
+  /** The key a pasted id or link names (Jira's or GitHub's, src/shared/ticket-ref.mjs), or null for free words. */
+  const pastedKeyOf = (v) => { const p = parseTicketRef(v); return p ? p.key : null; };
+  /** The sources of a pick's info that take this kind of id ('jira-key', 'github-issue'); a source that says nothing takes Jira's. */
+  const sourcesForRef = (st, ref) => ((st.info && st.info.sources) || []).filter((x) => (x.ref || 'jira-key') === ref);
+  const NO_TRACKER = (typed) => `No connected tracker takes “${typed}”. Connect the tracker on the Marketplace page, or check the id.`;
   /** An import route's refusal: a gone ticket answers 404 with `gone` and its own sentence, which is not the flag's 404. */
   const importErr = (err) => (err && err.data && err.data.gone && typeof err.data.error === 'string' ? err.data.error : errText(err));
   const sameConnUi = (a, b) => !!a && !!b && a.plugin === b.plugin && a.sourceId === b.sourceId && (a.profile || null) === (b.profile || null);
   /** The tracker's name for a pick's connection (its source's displayName). */
-  const pickTracker = (st) => {
-    const src = st && st.info && st.conn ? (st.info.sources || []).find((x) => x.plugin === st.conn.plugin && x.sourceId === st.conn.sourceId) : null;
-    return (src && src.name) || 'the tracker';
-  };
+  const pickSource = (st) => (st && st.info && st.conn ? (st.info.sources || []).find((x) => x.plugin === st.conn.plugin && x.sourceId === st.conn.sourceId) : null) || null;
+  const pickTracker = (st) => { const src = pickSource(st); return (src && src.name) || 'the tracker'; };
   /** D19 (board 36): a sheet's way back to New feature (shown at 900 px and narrower only, by A6's CSS). */
   const importBack = () => h('button', { type: 'button', class: 'link-btn req-export-back', 'data-ui': 'import-back', 'aria-label': 'Back to New feature',
     onclick: () => { if (dialog && dialog.canClose()) closeDialog(true); } }, '← New feature');
@@ -4764,7 +4821,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   function openPick(ctx, keep = null) {
     closeDialog(false);
     const s = ctx.scope();
-    const st = keep || { info: importInfoCached(s), conn: null, project: '', projects: [], search: '', searched: '', tickets: [], cursor: null, chosen: null, seq: 0, projSeq: 0 };
+    const st = keep || { info: importInfoCached(s), conn: null, project: '', projects: [], search: '', searched: '', tickets: [], cursor: null, chosen: null, seq: 0, projSeq: 0, noTracker: false, refusal: null };
     let timer = null;
     const title = h('h2', { id: 'req-pick-title', tabindex: '-1', text: 'Start from a ticket' });
     const lead = h('p', { class: 'req-dlg-lead', id: 'req-pick-desc' });
@@ -4776,6 +4833,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const status = h('p', { class: 'req-import-status', role: 'status' });   // one node: "Searching SHOP…", then the count line
     const empty = h('p', { class: 'hint req-import-empty', hidden: true, text: "Try other words, or paste the ticket's key or link." });
     const failEl = h('p', { class: 'form-msg err req-export-alert', role: 'alert' });
+    const refusalEl = h('p', { class: 'form-msg err req-import-refusal', role: 'alert', hidden: true });   // the server's refusal: a pull request, an uncovered repository
+    const pasteHint = h('p', { class: 'hint', id: 'req-pick-paste', text: "Paste a ticket's key or link to find it in any project." });
     const note = h('p', { class: 'hint req-import-note', hidden: true }, 'Nothing was changed.', h('span', { 'data-min-level': 'advanced' }));
     // Try again re-runs the step that failed: the sources, the connection's projects (then the search), or the search
     const retry = h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': 'pick-retry', hidden: true,
@@ -4791,8 +4850,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       h('div', { class: 'field req-export-fld' }, projLabel, h('div', { class: 'select-wrap' }, projSel)),
       h('div', { class: 'field req-export-fld' }, h('label', { for: 'req-pick-search' }, 'Find a ticket'),
         h('div', { class: 'req-import-search' }, sharedIcon(document, 'search', 14), search),
-        h('p', { class: 'hint', id: 'req-pick-paste', text: "Paste a ticket's key or link to find it in any project." })),
-      status, empty, failEl, note, retry, results, more,
+        pasteHint),
+      status, empty, refusalEl, failEl, note, retry, results, more,
       h('div', { class: 'req-dlg-btns' },
         h('button', { type: 'button', class: 'btn', 'data-ui': 'pick-cancel', onclick: () => closeDialog(true) }, 'Cancel'), cont));
     openModal(card, { trigger: ctx.trigger, first: title, page: true });
@@ -4813,6 +4872,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const countText = () => {
       const typed = st.searched;
       if (!typed) return where() ? `Recently updated in ${where()}` : 'Recently updated';
+      if (st.noTracker) return NO_TRACKER(typed);
+      if (st.refusal) return '';   // the refusal's own line says it
       const n = st.tickets.length;
       const key = pastedKeyOf(typed);
       if (!n) {
@@ -4824,7 +4885,9 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     };
     function render() {
       status.textContent = countText();
-      empty.hidden = !(st.searched && !st.tickets.length && !pastedKeyOf(st.searched));
+      refusalEl.textContent = st.refusal ? st.refusal.message : '';
+      refusalEl.hidden = !st.refusal;
+      empty.hidden = !(st.searched && !st.tickets.length && !pastedKeyOf(st.searched)) || st.noTracker || !!st.refusal;
       results.replaceChildren(...st.tickets.map((t, i) => {
         // the radio's name is the key and title; the rest of the row (type, status, date, D12's chip) describes it
         const hintId = `req-pick-row-${i}-hint`;
@@ -4842,19 +4905,49 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       more.hidden = !st.cursor;
       cont.disabled = !st.chosen;
     }
+    /** The connection a pasted id belongs to (D12): the one chosen when it takes that kind of id, else the first that does. */
+    const connFor = (ref) => {
+      const have = sourcesForRef(st, ref);
+      if (!have.length) return null;
+      const cur = pickSource(st);
+      if (cur && have.includes(cur)) return st.conn;
+      const t = have[0];
+      return { plugin: t.plugin, sourceId: t.sourceId, profile: ((t.profiles || [])[0] || {}).id || null };
+    };
     async function run({ next = false } = {}) {
       if (!st.conn) return;
       const n = ++st.seq;
       const typed = search.value.trim();
       clearFail();
+      // D12: a pasted id or link is routed before any search. A kind no connection takes is a message and no call; a connection of
+      // that kind that is not the chosen one is chosen (and its projects loaded), then the search goes out with the normalised key.
+      let sent = typed;
+      let asWords = false;
+      const p = !next && typed ? parseTicketRef(typed) : null;
+      if (p && (p.form === 'ref' || p.form === 'link')) {
+        const to = connFor(p.ref);
+        if (!to) {
+          st.searched = typed; st.tickets = []; st.cursor = null; st.chosen = null; st.noTracker = true; st.refusal = null;
+          render();
+          return;
+        }
+        if (!sameConnUi(to, st.conn)) { switchConn(to); return; }
+        if (p.ref === 'github-issue') sent = p.key;
+      } else if (p && p.form === 'key') {
+        const to = connFor('jira-key');
+        if (to && !sameConnUi(to, st.conn)) { switchConn(to); return; }
+        asWords = !to;   // no Jira connection: the text is words (utf-8, bug-42), and only an empty answer says no tracker takes it
+      }
       searching();
       try {
-        const r = await api('POST', importUrl(s, '/search'), { ...st.conn, ...(st.project ? { project: st.project } : {}), ...(typed ? { search: typed } : {}),
+        const r = await api('POST', importUrl(s, '/search'), { ...st.conn, ...(st.project ? { project: st.project } : {}), ...(sent ? { search: sent } : {}),
           ...(next && st.cursor ? { cursor: st.cursor } : {}) });
         if (!live(g) || n !== st.seq) return;   // the dialog is gone, or a newer search (or a Connection change) superseded this one
         const had = next ? st.tickets.length : 0;
         st.searched = typed;
         st.tickets = next ? [...st.tickets, ...(r.tickets || [])] : (r.tickets || []);
+        st.refusal = r.refusal && typeof r.refusal.message === 'string' ? r.refusal : null;
+        st.noTracker = asWords && !st.tickets.length && !st.refusal;
         st.cursor = r.cursor || null;
         if (!next && st.chosen && !st.tickets.some((t) => t.key === st.chosen)) st.chosen = null;
         render();
@@ -4878,6 +4971,34 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       syncSelect(projSel, [{ value: '', label: 'All projects' }, ...st.projects], st.project);
       return true;
     }
+    /** The lead and the project label name the chosen connection's tracker. */
+    function paintNames() {
+      const name = pickTracker(st);
+      lead.textContent = `Pick the ticket this feature starts from. Worca reads it through your ${name} connection and changes nothing in ${name}.`;
+      projLabel.textContent = `${name} project`;
+    }
+    /** A Connection change (the select, or a pasted id that belongs to another connection). The old connection's tickets go at once
+     *  (none can be picked and previewed through the new one), and its search in flight is superseded; the project select keeps only
+     *  All projects until the new projects arrive. */
+    function switchConn(conn) {
+      st.conn = conn;
+      st.project = '';
+      st.chosen = null;
+      importPrefs = { conn: st.conn, project: '' };
+      st.seq += 1;
+      st.tickets = [];
+      st.cursor = null;
+      st.searched = '';
+      st.noTracker = false;
+      st.refusal = null;
+      st.projects = [];
+      const sel = connField.querySelector('select');
+      if (sel) sel.value = connValue(conn);
+      syncSelect(projSel, [{ value: '', label: 'All projects' }], '');
+      render();
+      paintNames();
+      void projectsThenSearch();
+    }
     // The projects, then a search with them (a Connection change, and Try again after a projects call failed)
     const projectsThenSearch = () => {
       clearFail();
@@ -4900,28 +5021,15 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
           st.conn = pref ? pref.conn : st.info.defaultConnection || (conns[0] && conns[0].conn) || null;
           st.project = pref ? importPrefs.project || '' : st.info.defaultProject || '';
         }
-        const name = pickTracker(st);
-        lead.textContent = `Pick the ticket this feature starts from. Worca reads it through your ${name} connection and changes nothing in ${name}.`;
-        projLabel.textContent = `${name} project`;
+        paintNames();
+        // the words say "id" as soon as a tracker whose ids are not Jira keys is connected; Jira alone keeps its words
+        const general = sources.some((t) => (t.ref || 'jira-key') !== 'jira-key');
+        search.placeholder = general ? 'Search by id or words' : 'Search by key or words';
+        pasteHint.textContent = general ? "Paste a ticket's id or link to find it in any project." : "Paste a ticket's key or link to find it in any project.";
         if (conns.length > 1) {
           connField.replaceChildren(h('label', { for: 'req-pick-conn' }, 'Connection'),
             exportSelect({ id: 'req-pick-conn', ui: 'pick-conn', list: conns.map((c) => ({ value: connValue(c.conn), label: c.label })), value: connValue(st.conn),
-              onchange: (e) => {
-                st.conn = connFrom(e.target.value);
-                st.project = '';
-                st.chosen = null;
-                importPrefs = { conn: st.conn, project: '' };
-                // the old connection's tickets go at once (none can be picked and previewed through the new one), and its
-                // search in flight is superseded; the select keeps only All projects until the new projects arrive
-                st.seq += 1;
-                st.tickets = [];
-                st.cursor = null;
-                st.searched = '';
-                st.projects = [];
-                syncSelect(projSel, [{ value: '', label: 'All projects' }], '');
-                render();
-                void projectsThenSearch();
-              } }));
+              onchange: (e) => switchConn(connFrom(e.target.value)) }));
           connField.hidden = false;
         }
         // Back from the preview (`keep`): its search words, project and tickets are on screen before the projects call, so a
@@ -5027,7 +5135,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
           rows[3].querySelector('input').focus();   // the button hid itself: the focus goes to the first comment it unfolded (A6's Show all)
         } }, `Show all ${rows.length} comments`) : null;
       return h('section', { class: 'req-import-sec' }, ui.comHead,
-        rows.length ? h('p', { class: 'hint', text: `Context for the interview, not spec text. Worca puts the picked ones in one file, ${L.key} comments.md, and reads it like your other files. Authors are shown by name only.` }) : null,
+        rows.length ? h('p', { class: 'hint', text: `Context for the interview, not spec text. Worca puts the picked ones in one file, ${keyFileStem(L.key)} comments.md, and reads it like your other files. Authors are shown by name only.` }) : null,
         rows.length ? h('ul', { class: 'req-import-list' }, ...rows) : null, showAll,
         L.olderComments ? h('p', { class: 'hint', text: `and ${plural(L.olderComments, 'older comment')}` }) : null,
         restricted ? h('p', { class: 'hint', text: restricted === 1 ? `1 comment visible only to a ${name} group or role is left out.`
@@ -5068,7 +5176,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
               ? h('div', { class: 'req-export-desc req-import-desc', role: 'region', 'aria-label': 'Description preview', tabindex: '0' }, ...mdBlocks(L.description))
               : h('p', { class: 'hint', text: `${L.key} has no description.` })),
             L.criteria.from === 'section' ? h('p', { class: 'hint', text: 'Without its Acceptance criteria section, which becomes the criteria below.' }) : null,
-            L.clipped ? h('p', { class: 'hint', text: `${L.key}'s description is longer than 20,000 characters. The form keeps the start; the whole text goes along as ${L.key} description.md.` }) : null,
+            L.clipped ? h('p', { class: 'hint', text: `${L.key}'s description is longer than 20,000 characters. The form keeps the start; the whole text goes along as ${keyFileStem(L.key)} description.md.` }) : null,
             hidden ? h('p', { class: 'hint', text: hidden === 1 ? 'Worca hid 1 thing that looked like a key or password.' : `Worca hid ${hidden} things that looked like keys or passwords.` }) : null,
             critSection(L)),
           h('div', { class: 'req-import-col' }, commentsSection(L), attachmentsSection(L))));
@@ -5112,11 +5220,12 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     function chosen() {
       const L = data;
       const comments = L.comments.filter((c) => ui.comments.get(c.id).checked);
-      return { conn: pick.conn, tracker: L.tracker, key: L.key, url: L.url, meta: L.meta || {}, connection: L.connection, linkedTo: L.linkedTo || null,
+      const src = pickSource(pick);
+      return { conn: pick.conn, tracker: L.tracker, key: L.key, url: L.url, exports: !src || src.exports !== false, meta: L.meta || {}, connection: L.connection, linkedTo: L.linkedTo || null,
         title: L.title, description: L.description, clipped: !!L.clipped, descriptionFile: L.descriptionFile || null,
         criteria: ui.crit.filter((c) => c.cb.checked).map((c) => c.text),
         comments: comments.map((c) => ({ id: c.id, author: c.author, when: c.when, bytes: c.bytes })),
-        commentsFile: comments.length ? { name: `${L.key} comments.md`, bytes: comments.reduce((sum, c) => sum + (Number(c.bytes) || 0), 0) } : null,
+        commentsFile: comments.length ? { name: `${keyFileStem(L.key)} comments.md`, bytes: comments.reduce((sum, c) => sum + (Number(c.bytes) || 0), 0) } : null,
         attachments: [...ui.atts.values()].filter((x) => x.cb.checked).map(({ a }) => ({ id: a.id, name: a.name, kind: a.kind, bytes: a.bytes })) };
     }
     async function load() {
