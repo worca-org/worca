@@ -423,3 +423,44 @@ test('Schedules: \'by <creator>\' with Created/Changed by on a shared deployment
     } },
   ]);
 });
+
+// Run page restyle 09 (C4, I18): the person chip and the run's kind chip ride in the header state line's chips, the person
+// first, after every paint path (the person is prepended, the kind appended); the hidden .hd-row2 keeps no person chip.
+test('the state line\'s chips: the person, then the run\'s kind, live and saved, and still in that order after a repaint', async () => {
+  const chipsOf = (doc, screen) => [...doc.querySelectorAll(`${screen} :is(.rd-header,.hd-header) > .run-state-line > .run-state-chips > *`)]
+    .map((c) => (c.classList.contains('person-chip') ? `person:${c.querySelector('.person-chip-name').textContent}`
+      : c.classList.contains('kind-chip') ? `kind:${c.textContent}` : c.className));
+  await checkRows([
+    { name: 'live: a folder run started by another person', run: async () => {
+      const ctx = await boot({ whoami: SHARED, fetchHandler: (u) => (u.endsWith('/api/history') ? ok({ pipelines: [], ghAvailable: false }) : null) });
+      ctx.dispatch({ type: 'hello', runs: [{ runId: 'r-chip1', pipelineId: DETAIL_ROW.id, title: 'Fix it', projectDir: '/tmp/proj',
+        status: 'running', kind: 'run', startedAt: DETAIL_ROW.startedAt, startedBy: 'grace@example.com' }] });
+      ctx.dispatch({ type: 'state', runId: 'r-chip1', id: DETAIL_ROW.id, status: 'running', steps: [], workMode: 'folder', branch: { workMode: 'folder' } });
+      go(ctx.window, 'running/r-chip1');
+      await settle(ctx.window, 6);
+      assert.deepEqual(chipsOf(ctx.doc, '#run-detail'), ['person:grace@example.com', 'kind:Folder']);
+      ctx.dispatch({ type: 'state', runId: 'r-chip1', id: DETAIL_ROW.id, status: 'running', steps: [], workMode: 'folder', branch: { workMode: 'folder' }, totalCostUsd: 0.4 });
+      await settle(ctx.window, 6);
+      assert.deepEqual(chipsOf(ctx.doc, '#run-detail'), ['person:grace@example.com', 'kind:Folder'], 'after a state frame');
+    } },
+    { name: 'saved: a no-project run started by another person', run: async () => {
+      const row = { ...DETAIL_ROW, workMode: 'none', startedBy: 'grace@example.com' };
+      const detail = detailOf({ workMode: 'none', startedBy: 'grace@example.com' });
+      const ctx = await boot({ whoami: SHARED, fetchHandler: (u) => {
+        if (u.endsWith('/api/history/pr')) return ok({ ok: true });
+        if (u.endsWith('/diff')) return fail(404, { error: 'no diff' });
+        if (u.endsWith('/log')) return fail(404, { error: 'no log' });
+        if (u.endsWith('/api/history')) return ok({ pipelines: [{ ...row }], ghAvailable: false });
+        if (u.endsWith(`/api/history/${KEY}/${DETAIL_ROW.id}`)) return ok(detail);
+        return null;
+      } });
+      go(ctx.window, `history/${KEY}/${DETAIL_ROW.id}`);
+      await settle(ctx.window, 8);
+      assert.deepEqual(chipsOf(ctx.doc, '#hist-detail'), ['person:grace@example.com', 'kind:No project']);
+      assert.equal(ctx.doc.querySelector('#hist-detail .hd-row2 .person-chip'), null, 'the hidden status row has none');
+      ctx.dispatch({ type: 'pipelines-changed' });
+      await settle(ctx.window, 8);
+      assert.deepEqual(chipsOf(ctx.doc, '#hist-detail'), ['person:grace@example.com', 'kind:No project'], 'after a History broadcast');
+    } },
+  ]);
+});

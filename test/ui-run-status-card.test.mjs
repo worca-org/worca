@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { runModel, groupModel } from '../src/shared/run-model.mjs';
-import { statusText, memberStatusText, kindLabel, paintRunStatus, syncActions, pauseResumeOwn, renderMemberRows, groupShipLine, FEATURE_KIND, sliceHeadModel } from '../ui/public/run-status-card.mjs';
+import { statusText, memberStatusText, kindLabel, paintRunStatus, paintStateLine, stateLineParts, syncActions, pauseResumeOwn, renderMemberRows, groupShipLine, FEATURE_KIND, sliceHeadModel } from '../ui/public/run-status-card.mjs';
 import { markDot } from '../ui/public/status-dot.mjs';
 import { RUN_STATE_ROWS, NOW, REPLAY_FRAMES } from './helpers/run-states.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
@@ -42,6 +42,53 @@ test('statusText: head and detail split the line; text stays the one-line form',
     assert.deepEqual([t.head, t.detail], [head, detail], m.line);
   }
   assert.equal(statusText({ word: 'Ready', line: 'Ready to ship · not in dev yet' }).text, 'Ready to ship · not in dev yet');
+});
+
+// Run page restyle 09 (C4): the header state line's five children, built once by whichever painter reaches it first
+// (paintStateLine, or a chip painter), so a chip put in before the line's first paint survives it.
+const stagesOf = (label) => ({ mode: 'stages', label, fraction: 0.5, stages: [{ id: label.toLowerCase(), label, state: 'current', agents: [] }] });
+const PAUSED_LINE = { state: 'paused', dot: 'amber', word: 'Paused', line: 'Build · paused · cost limit', progress: stagesOf('Build') };
+
+test('stateLineParts: the dot, word, step, facts and chips, built once in order; a chip put in first survives the paint', () => {
+  const host = dom().createElement('div');
+  const parts = stateLineParts(host);
+  const kids = [parts.dot, parts.word, parts.step, parts.facts, parts.chips];
+  assert.deepEqual([...host.children], kids);
+  assert.deepEqual(kids.slice(1).map((c) => c.className), ['run-state-word', 'run-state-step', 'run-state-facts', 'run-state-chips']);
+  const again = stateLineParts(host);
+  assert.deepEqual([again.dot, again.word, again.step, again.facts, again.chips], kids, 'the same nodes on a second call');
+  const chip = host.ownerDocument.createElement('span');
+  chip.className = 'kind-chip';
+  parts.chips.append(chip);
+  paintStateLine(host, PAUSED_LINE);
+  assert.deepEqual([...host.children], kids, 'the paint builds nothing new');
+  assert.equal(parts.chips.firstChild, chip, 'the chip is still there');
+  assert.equal(parts.dot.classList.contains('status-dot'), true, 'the paint fills the first-built dot');
+  assert.equal(stateLineParts(null), null);
+});
+
+test('paintStateLine facts: " · project · time" after the state, empty ones dropped, none hides the span; data-text never holds them', () => {
+  const host = dom().createElement('div');
+  const { facts } = stateLineParts(host);
+  paintStateLine(host, PAUSED_LINE, { rest: true, where: 'Implementation', facts: ['worca', 'started 13:21'] });
+  assert.equal(facts.textContent, ' · worca · started 13:21');
+  assert.equal(facts.hidden, false);
+  assert.equal(host.dataset.text, 'Paused · Implementation · cost limit', 'data-text: the state, the step and the reason only');
+  assert.equal(host.title, 'Paused · Implementation · cost limit · worca · started 13:21', 'the title adds the facts');
+  paintStateLine(host, PAUSED_LINE, { rest: true, where: 'Implementation', facts: ['', 'started 13:21'] });
+  assert.equal(facts.textContent, ' · started 13:21', 'an empty fact is dropped');
+  assert.equal(stateLineParts(host).facts, facts, 'a second paint rewrites the same node');
+  paintStateLine(host, PAUSED_LINE, { rest: true, where: 'Implementation', facts: ['', ''] });
+  assert.equal(facts.textContent, '');
+  assert.equal(facts.hidden, true, 'no fact left: hidden');
+  assert.equal(host.title, host.dataset.text);
+  paintStateLine(host, PAUSED_LINE, { rest: true, facts: ['worca'] });
+  assert.equal(host.dataset.text, 'Paused · Build · cost limit', 'rest reads as before');
+  paintStateLine(host, PAUSED_LINE, { where: 'Implementation', facts: ['worca'] });
+  assert.equal(host.dataset.text, 'Paused · Implementation', 'where reads as before');
+  paintStateLine(host, PAUSED_LINE);
+  assert.equal(facts.textContent, '', 'no facts given: the line reads as today');
+  assert.equal(host.textContent, host.dataset.text);
 });
 
 test('paintRunStatus: the state word over a detail line; no detail, no line; data-text keeps the one line', () => {

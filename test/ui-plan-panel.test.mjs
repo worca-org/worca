@@ -82,26 +82,38 @@ test('the step card\'s head says whose turn it is, once (the run page heading st
 });
 
 test('shaped run waiting on its plan: question above the tabs, status card hidden whole, Pause hidden, top bar ⋯', async () => {
-  const { ctx } = await openPlan();
+  const { ctx } = await openPlan({ row: { pipelineId: 'pplan001' } });
   const g = glance(ctx);
   assertQuestionAboveTabs(ctx);
   assert.equal(doc(ctx).querySelector('#run-detail .rd-questions').hidden, false);
   assert.equal(g.dataset.shaperWait, 'plan');
   assert.equal(g.querySelector('.rd-wait-more'), null, 'D1: no Run details › — the whole card hides');
   const bar = doc(ctx).querySelector('#run-detail .rd-bar-end');   // the bar's controls, at the end of the header's title row
-  assert.ok(bar.hasAttribute('data-shaped'));
+  // Run page restyle 09 (D4): a shaped run's bar folds nothing; Run after is its own button there too (Advanced).
+  assert.equal(bar.hasAttribute('data-shaped'), false);
+  assert.equal(bar.querySelector('.rd-after').hidden, false);
+  assert.equal(bar.querySelector('.rd-after').dataset.minLevel, 'advanced');
   assert.equal(bar.querySelector('.rd-pause').hidden, true);
   assert.equal(bar.querySelector('.rd-stop').hidden, false);
   const barMore = bar.querySelector('.rd-bar-more');
   assert.equal(barMore.hidden, false);
   click(ctx, barMore);
   const labels = menuLabels(ctx);
-  assert.deepEqual(labels.slice(0, 3), ['As set up', 'Answer for me now', 'Never on this run']);
-  assert.equal(labels.at(-1), 'Terminal');
+  // Run page restyle 09 (C5): Save as preset and Rerun when offered, then Away mode's three options; no tool on a wide page.
+  const away = labels.indexOf('As set up');
+  assert.deepEqual(labels.slice(away, away + 3), ['As set up', 'Answer for me now', 'Never on this run']);
+  assert.ok(away > labels.indexOf('Rerun') && labels.indexOf('Rerun') >= 0, labels.join(', '));
+  assert.ok(labels.slice(0, away).every((l) => l === 'Save as preset' || l === 'Rerun'), labels.join(', '));
+  assert.ok(!labels.includes('Terminal'), 'a wide page lists no tool');
   click(ctx, barMore);                                    // the second click closes it
-  doc(ctx).querySelector('#run-detail > .rd').dataset.presentation = 'panel';   // as presentRunScreenInPanel sets it
+  const rd = doc(ctx).querySelector('#run-detail > .rd');
+  rd.getBoundingClientRect = () => ({ width: 700, height: 600, top: 0, left: 0, right: 700, bottom: 600 });   // a narrow run screen
   click(ctx, barMore);
-  assert.ok(!menuLabels(ctx).includes('Terminal'), 'the Chat panel has no terminal');
+  assert.ok(menuLabels(ctx).includes('Terminal'), 'a narrow full page lists the tools');
+  click(ctx, barMore);
+  rd.dataset.presentation = 'panel';                      // as presentRunScreenInPanel sets it
+  click(ctx, barMore);
+  assert.ok(!menuLabels(ctx).includes('Terminal'), 'the Chat panel lists no tool, narrow or not');
 });
 
 // A step in flight: the one run model reads a running run with no step as Starting, which offers no Pause (slice 4).
@@ -131,7 +143,6 @@ test('an unshaped run: today\'s top bar and layout', async () => {
   assertQuestionAboveTabs(ctx);
   assert.equal(doc(ctx).querySelector('#run-detail .rd-night-sec'), null);
   const bar = doc(ctx).querySelector('#run-detail .rd-bar-end');   // the bar's controls, at the end of the header's title row
-  assert.equal(bar.hasAttribute('data-shaped'), false);
   // Run 3 (D13): every run page's bar folds its secondary controls into ⋯, shaped or not.
   assert.equal(bar.querySelector('.rd-bar-more').hidden, false);
   // The plan still waits: the one run model's Needs you actions (slice 4) less Answer (the card is right under the

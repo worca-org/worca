@@ -31,7 +31,6 @@
 .hd-tags{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;}
 .hd-tags-editor{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;}
 .hd-tags .tag-input{flex:1 1 280px;}
-.rd-page-meta > .tag-chip{margin-left:6px;}
 /* Cost tags (s2): the missing required-key slot, the run page's facts tile. */
 .tag-chip.tag-missing{background:transparent;border:1px dashed var(--amber);color:var(--amber-ink);}
 /* Cost tags under the facts tiles (D15): one wrapping row — the label, the chips and missing-key slots, the control last. */

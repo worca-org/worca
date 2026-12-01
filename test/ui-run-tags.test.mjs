@@ -24,7 +24,8 @@ test('live run page: one set of cost tag chips (in the Cost tags row) after repe
   await ctx.settle();
   const doc = ctx.window.document;
   assert.deepEqual([...doc.querySelectorAll('#run-detail .rd-kv [data-fact="tags"] .tag-chip')].map((c) => c.textContent), ['client:acme']);
-  assert.equal(doc.querySelectorAll('#run-detail .rd-page-meta .tag-chip, #run-detail .rov-lead .tag-chip').length, 0);
+  assert.ok(doc.querySelector('#run-detail .rd-header > .run-state-line'));
+  assert.equal(doc.querySelectorAll('#run-detail .rd-header > .run-state-line .tag-chip, #run-detail .rov-lead .tag-chip').length, 0);
 });
 
 test('finished run page: chips in the Cost tags row + Edit cost tags, an editor that survives a repaint, a PUT, and the server\'s list after Save', async () => {
@@ -240,7 +241,8 @@ test('run page head: no tiles, the Progress numerals; one Cost tags row in the f
   assert.deepEqual([...row.querySelectorAll(':scope > .tag-chip')].map((c) => c.textContent), ['team:web', 'client · missing']);
   assert.ok(row.querySelector(':scope > .tag-missing'));
   assert.equal(row.querySelector('.hd-tags-edit'), null, 'the live page has no editor (D16)');
-  assert.equal(doc.querySelectorAll('#run-detail .rd-page-meta .tag-chip').length, 0);
+  assert.ok(doc.querySelector('#run-detail .rd-header > .run-state-line'));
+  assert.equal(doc.querySelectorAll('#run-detail .rd-header > .run-state-line .tag-chip').length, 0, 'the state line holds no tag chip');
   // "Cost tags" has a lowercase t, so /\bTags\b/ does not match it.
   // "no visible text reads 'Tags' outside identifiers": text nodes and labelling attributes of the whole booted page
   const walker = doc.createTreeWalker(doc.body, ctx.window.NodeFilter.SHOW_TEXT);
@@ -270,5 +272,6 @@ test('finished run page: the Cost tags row holds the chips, the missing key and 
   const nums = [...doc.querySelectorAll('#hist-detail .rov-lead .rov-nums > .rov-num > dt')].map((d) => d.textContent);
   assert.ok(nums.length && nums.every((t) => !/tag/i.test(t)), nums.join(', '));
   assert.equal(doc.querySelector('#hist-detail .rov-lead .rd-cost-row'), null);
-  assert.equal(doc.querySelector('#hist-detail .hd-glance .rd-page-meta .hd-tags'), null);
+  assert.ok(doc.querySelector('#hist-detail .hd-header > .run-state-line'));
+  assert.equal(doc.querySelector('#hist-detail .hd-header > .run-state-line .hd-tags'), null, 'the state line has no tag box');
 });

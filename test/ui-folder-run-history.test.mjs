@@ -168,9 +168,11 @@ test('the folder run glance (board 10): Ready · 14 files changed in a copy, tim
   assert.equal(changes.querySelector('dt').textContent, 'Changes');
   assert.equal(changes.querySelector('a.rov-num-link').dataset.text, '14 files');
   assert.match(changes.querySelector('a.rov-num-link').getAttribute('href'), /\/details\/changes$/);
-  assert.equal(g.querySelector('.rd-page-meta .kind-chip.kind-folder').textContent, 'Folder');
+  // Run page restyle 09 (C4): the kind chip rides in the header state line's chips.
+  const chips = doc.querySelector('#hist-detail .hd-header > .run-state-line .run-state-chips');
+  assert.equal(chips.querySelector('.kind-chip.kind-folder').textContent, 'Folder');
   await deliverRows(ctx, [FROW()]);                                     // a second paint: the old chip must go
-  assert.equal(g.querySelectorAll('.rd-page-meta .kind-chip').length, 1, 'one chip after every repaint');
+  assert.equal(chips.querySelectorAll('.kind-chip').length, 1, 'one chip after every repaint');
 });
 
 test('a folder run shows no git chrome and asks git or a forge nothing', async () => {
@@ -200,7 +202,7 @@ test('a folder run shows no git chrome and asks git or a forge nothing', async (
       const ctx = await boot({ rows: [] });
       await openDetail(ctx, '');
       const doc = ctx.window.document;
-      assert.equal(doc.querySelector('#hist-detail .hd-glance .rd-page-meta .kind-chip').textContent, 'Folder');
+      assert.equal(doc.querySelector('#hist-detail .hd-header > .run-state-line .run-state-chips .kind-chip').textContent, 'Folder');
       assert.equal(doc.querySelector('#hist-detail .hd-base').hidden, true);
       await openDetail(ctx, 'details');
       assert.deepEqual(tabsOf(doc).map((b) => b.dataset.sec), ['overview', 'task', 'changes', 'workflow', 'agents']);
@@ -210,7 +212,9 @@ test('a folder run shows no git chrome and asks git or a forge nothing', async (
       const ctx = await bootDetail();
       await openDetail(ctx, '');
       const g = ctx.window.document.querySelector('#hist-detail .hd-glance');
-      assert.equal(g.querySelector('.rd-page-meta .kind-chip'), null);
+      const chips = ctx.window.document.querySelector('#hist-detail .hd-header > .run-state-line .run-state-chips');
+      assert.ok(chips, 'the chips host is there');
+      assert.equal(chips.querySelector('.kind-chip'), null);
       assert.ok(g.querySelector('.rd-route .rd-route-copy'));
     } },
     { name: 'a git run while git is missing: the same predicates (gitOn() && isGitRun) hide its chrome; the line names nothing hidden', run: async () => {
@@ -223,7 +227,9 @@ test('a folder run shows no git chrome and asks git or a forge nothing', async (
       assert.equal(g.querySelector('.rd-pr-slot').hidden, true);
       for (const sel of ['.hd-base', '.hd-branch-copy', '.hd-pr', '.hd-publish', '.hd-push']) assert.equal(doc.querySelector(`#hist-detail ${sel}`).hidden, true, sel);
       assert.equal(stateOf(g).text, 'Finished', 'not "Ready to ship": Ship it is hidden');
-      assert.equal(g.querySelector('.rd-page-meta .kind-chip'), null, 'still a git run: no Folder chip');
+      const chips = doc.querySelector('#hist-detail .hd-header > .run-state-line .run-state-chips');
+      assert.ok(chips, 'the chips host is there');
+      assert.equal(chips.querySelector('.kind-chip'), null, 'still a git run: no Folder chip');
       assert.ok(!ctx.calls.some((c) => /\/publish|\/base-check/.test(c.url)));
     } },
     { name: 'git comes back: the git run gets its chrome back without a reload (the onGitFlip re-read)', run: async () => {

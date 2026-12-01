@@ -77,6 +77,9 @@
                   <label class="rd-night-wrap" hidden><span class="txt">Away mode on this run</span>
                     <select class="rd-night select input-mini" aria-label="Away mode on this run"></select>
                     <span class="rd-night-pill" aria-live="polite"></span></label>
+                  <!-- The tool panel's icons (issue 1064), first in the row (run page restyle 09): Terminal, Browser and Files as
+                       one joined group; app.js fills it. Under 760px of the run screen they hide and ⋯ lists them. -->
+                  <span class="tool-icons" data-tool-icons role="group" aria-label="Tools"></span>
                   <!-- Chain a run after this one (the list card's old schedule-after button): "Schedule a run
                        after this" while it goes, "Start a follow-up run" once it ends (paintRdHeader). The
                        saved run's bar carries the same button (.hd-after). -->
@@ -109,13 +112,11 @@
                       <button type="button" role="menuitem" class="menu-item rd-resume-at"><b>Resume at…</b><small>Schedule the resume</small></button>
                     </div>
                   </div>
-                  <button type="button" class="btn btn-danger rd-stop" hidden>
+                  <button type="button" class="btn rd-stop" hidden>
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>
                     <span class="rd-btn-label">Stop</span>
                   </button>
-                  <!-- The tool panel's icons (issue 1064): Terminal, Browser (slice 2), Files, Changes; app.js fills it. -->
-                  <span class="tool-icons" data-tool-icons role="group" aria-label="Tools"></span>
-                  <!-- D31, run 3 D13: every run's Away mode and terminal in one menu (paintRdHeader); a shaped run's Run after too. -->
+                  <!-- D31, run 3 D13: every run's Away mode in one menu (paintRdHeader); the tools too on a narrow screen. -->
                   <button type="button" class="btn btn-quiet btn-icon rd-bar-more" aria-haspopup="menu" aria-expanded="false" title="More for this run" aria-label="More for this run" hidden>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>
                   </button>
@@ -186,10 +187,9 @@
                       </div>
                     </section>
                   </div>
-                  <!-- The Details strip (C9): one cell per fact and one place to edit it. The Project cell's value is the
-                       old meta line (paintPageHead owns its first text node). -->
+                  <!-- The Details strip (C9): one cell per fact and one place to edit it. No Project cell (run page restyle 09,
+                       S17): the header's state line names the project and the start time. -->
                   <dl class="rd-kv rov-strip" aria-label="Details">
-                    <div class="rd-kv-row" data-fact="project" hidden><dt class="rd-kv-k">Project</dt><dd class="rd-kv-v rd-page-meta"></dd></div>
                     <div class="rd-kv-row" data-fact="labels" hidden><dt class="rd-kv-k">Labels</dt><dd class="rd-kv-v"></dd></div>
                     <div class="rd-kv-row" data-fact="tags" hidden><dt class="rd-kv-k">Cost tags</dt><dd class="rd-kv-v"></dd></div>
                     <div class="rd-kv-row" data-fact="group" hidden><dt class="rd-kv-k">Group</dt><dd class="rd-kv-v rd-group-line"></dd></div>
@@ -215,7 +215,8 @@
                     <span class="rd-status pill-run"><span class="pdot"></span><span class="rd-status-word"></span></span>
                     <span class="act-pill-slot"></span>
                   </div>
-                  <!-- The run's state on every tab (paintStateLine); the Overview card keeps only the rest. -->
+                  <!-- The run's state on every tab (paintStateLine): the mark, the word, the step and the reason (hidden on the
+                       Overview), the project and the start time, the person and kind chips (run page restyle 09, C4). -->
                   <div class="run-state-line" aria-live="off"></div>
                   <div class="rd-meta mono"></div>
                   <div class="rd-row3">
@@ -255,9 +256,12 @@
                 <nav class="rd-crumbs" aria-label="Breadcrumb" hidden></nav>
                 <span class="rd-bar-mid"><span class="rd-bar-title"></span></span>
                 <!-- The run page bar's controls, in its order and with its look (style.css shares their
-                     rules): Run after, the Resume split, Pause, Stop. History's own class names, so
+                     rules): the tools, Run after, the Resume split, Pause, Stop, ⋯. History's own class names, so
                      setupHdActions, paintHdAfter, paintHdLive and resumePipeline's busy label reach them. -->
                 <span class="rd-bar-end">
+                  <!-- The tool panel's icons (issue 1064), first in the row (run page restyle 09): Terminal, Browser and Files as
+                       one joined group; app.js fills it. Under 760px of the run screen they hide and ⋯ lists them. -->
+                  <span class="tool-icons" data-tool-icons role="group" aria-label="Tools"></span>
                   <button type="button" class="btn hd-save-preset" title="Save this run's setup as a run preset" aria-label="Save as preset" hidden>
                     <span class="hd-btn-label">Save as preset</span>
                   </button>
@@ -271,11 +275,11 @@
                        pauses (paintHdLive); the caret opens the schedule-resume menu, gated at Advanced. -->
                   <span class="rd-actions"></span>
                   <div class="btn-split mini hd-resume-split" hidden>
-                    <button type="button" class="btn hd-resume" hidden>
+                    <button type="button" class="btn btn-primary hd-resume" hidden>
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M7 5l12 7-12 7z"></path></svg>
                       <span class="hd-btn-label">Resume</span>
                     </button>
-                    <button type="button" class="btn btn-icon btn-split-more hd-resume-more" data-min-level="advanced" aria-haspopup="menu" aria-expanded="false" title="More ways to resume" aria-label="More ways to resume">
+                    <button type="button" class="btn btn-primary btn-icon btn-split-more hd-resume-more" data-min-level="advanced" aria-haspopup="menu" aria-expanded="false" title="More ways to resume" aria-label="More ways to resume">
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
                     </button>
                     <div class="menu btn-split-menu hd-resume-menu" role="menu" hidden>
@@ -292,12 +296,10 @@
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1.5"></rect><rect x="14" y="5" width="4" height="14" rx="1.5"></rect></svg>
                     <span class="hd-btn-label">Pause</span>
                   </button>
-                  <button type="button" class="btn btn-danger hd-stop" hidden>
+                  <button type="button" class="btn hd-stop" hidden>
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>
                     <span class="hd-btn-label">Stop</span>
                   </button>
-                  <!-- The tool panel's icons (issue 1064): Terminal, Browser (slice 2), Files, Changes; app.js fills it. -->
-                  <span class="tool-icons" data-tool-icons role="group" aria-label="Tools"></span>
                   <!-- Run 3 (D13), slice 2: the run page's one menu (openHistDetail binds it, runMoreItems lists it). -->
                   <button type="button" class="btn btn-quiet btn-icon hd-bar-more" aria-haspopup="menu" aria-expanded="false" title="More for this run" aria-label="More for this run">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>
@@ -366,10 +368,9 @@
                       </div>
                     </section>
                   </div>
-                  <!-- The Details strip (C9): one cell per fact and one place to edit it. The Project cell's value is the
-                       old meta line (paintPageHead owns its first text node). -->
+                  <!-- The Details strip (C9): one cell per fact and one place to edit it. No Project cell (run page restyle 09,
+                       S17): the header's state line names the project and the start time. -->
                   <dl class="rd-kv rov-strip" aria-label="Details">
-                    <div class="rd-kv-row" data-fact="project" hidden><dt class="rd-kv-k">Project</dt><dd class="rd-kv-v rd-page-meta"></dd></div>
                     <div class="rd-kv-row" data-fact="labels" hidden><dt class="rd-kv-k">Labels</dt><dd class="rd-kv-v"></dd></div>
                     <div class="rd-kv-row" data-fact="tags" hidden><dt class="rd-kv-k">Cost tags</dt><dd class="rd-kv-v"></dd></div>
                     <div class="rd-kv-row" data-fact="group" hidden><dt class="rd-kv-k">Group</dt><dd class="rd-kv-v rd-group-line"></dd></div>

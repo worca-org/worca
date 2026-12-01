@@ -19,9 +19,12 @@ test('the icon strip lives in the run bars; the project title row keeps its term
   assert.equal(html.match(/class="term-opener btn"/g)?.length, 1);
   assert.ok(html.indexOf('class="term-opener', html.indexOf('<h1 class="pd-title"></h1>')) - html.indexOf('<h1 class="pd-title"></h1>') < 400);
   assert.equal(html.match(/<span class="tool-icons" data-tool-icons role="group" aria-label="Tools"><\/span>/g)?.length, 2);
-  for (const anchor of ['<span class="rd-btn-label">Stop</span>', '<span class="hd-btn-label">Stop</span>']) {
-    const at = html.indexOf(anchor);
-    assert.ok(at > 0 && html.indexOf('data-tool-icons', at) - at < 400, anchor);
+  // Run page restyle 09 (C1): each bar's strip leads its row, before that bar's Run after button.
+  for (const after of ['class="btn rd-after"', 'class="btn hd-after"']) {
+    const at = html.indexOf(after);
+    const strip = html.lastIndexOf('data-tool-icons', at);
+    const end = html.lastIndexOf('class="rd-bar-end"', at);
+    assert.ok(at > 0 && end > 0 && strip > end, `${after}: the strip comes first in its bar`);
   }
   assert.doesNotMatch(css + app, /term-handle/);
   assert.doesNotMatch(css, /margin-right:46px/);

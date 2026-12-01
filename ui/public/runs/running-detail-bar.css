@@ -90,10 +90,6 @@
 .rd-page-head{min-width:0;}
 .rd-page-title{margin:0;font:700 var(--fs-page)/var(--lh-title) var(--sans);letter-spacing:-.02em;
   min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-/* A row: the text (app.js paintPageHead), the branch chip, the person chip. A chip too long
-   for the rest of the line wraps under the text and truncates there. */
-.rd-page-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;color:var(--ink-2);}
-.rd-page-meta:empty{display:none;}
 /* The card's head (the group page's; the run pages lay theirs out under .rov-where, run-overview.css): the status line
    top left; top right, level with the state word, the head buttons (.rd-head-acts: run-head.mjs, with the pull request
    control .rd-pr-slot among them), then Publish branch (column 4). Column 2 is empty (the Live view switch's old column). */

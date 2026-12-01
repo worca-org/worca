@@ -103,22 +103,36 @@ function namedStep(sp, rests, S, where) {
   return { head, step, rests: rests.map(swap).filter((p) => p && p !== step) };
 }
 
-/** Paint the run page's state line into `host` (idempotent): the dot or symbol, the state word and the step. Its nodes
- *  are built once, so a live repaint never takes the focus off a line that links to the questions.
- *  `rest` (issue 1692, a finished run whose card has a route): the line also says the reason the card would.
- *  `where` (run page restyle, C18): the step the run page's status line is on ('' with no bubble), said where a stages
- *  progress's stage was; without it (not a string) or without a stage label, the line is as it was. */
-export function paintStateLine(host, m, { stageBar = false, rest = false, where } = {}) {
-  if (!host || !m) return;
-  const doc = host.ownerDocument;
+/** Run page restyle 09 (C4): the state line's parts, `{ dot, word, step, facts, chips }`, built once into `host` and kept
+ *  there (`host.__sl`, the line's one cache), so whichever painter reaches the line first builds it: paintStateLine, or a
+ *  chip painter putting the person or the run's kind into `chips` before the line's first paint. Null without a host. */
+export function stateLineParts(host) {
+  if (!host) return null;
   if (!host.__sl) {
+    const doc = host.ownerDocument;
     const dot = doc.createElement('span');
     const word = textEl(doc, 'span', 'run-state-word', '');
     const step = textEl(doc, 'span', 'run-state-step', '');
-    host.replaceChildren(dot, word, step);
-    host.__sl = { dot, word, step };
+    const facts = textEl(doc, 'span', 'run-state-facts', '');
+    facts.hidden = true;
+    const chips = textEl(doc, 'span', 'run-state-chips', '');
+    host.replaceChildren(dot, word, step, facts, chips);
+    host.__sl = { dot, word, step, facts, chips };
   }
-  const { dot, word, step } = host.__sl;
+  return host.__sl;
+}
+
+/** Paint the run page's state line into `host` (idempotent): the dot or symbol, the state word and the step. Its nodes
+ *  are built once (stateLineParts), so a live repaint never takes the focus off a line that links to the questions.
+ *  `rest` (issue 1692, a finished run whose card has a route): the line also says the reason the card would.
+ *  `where` (run page restyle, C18): the step the run page's status line is on ('' with no bubble), said where a stages
+ *  progress's stage was; without it (not a string) or without a stage label, the line is as it was.
+ *  `facts` (run page restyle 09, C4): strings said after the state (the project, the start time); empty ones drop, and
+ *  with none left the facts span is empty and hidden. `data-text` never holds them (the question link's name reads it);
+ *  the title adds them. */
+export function paintStateLine(host, m, { stageBar = false, rest = false, where, facts = [] } = {}) {
+  if (!host || !m) return;
+  const { dot, word, step, facts: factsEl } = stateLineParts(host);
   const sp = statusSplit(m, { stageBar });
   paintStatusDot(dot, m);
   const S = m.progress && m.progress.mode === 'stages' ? String(m.progress.label || '') : '';
@@ -129,9 +143,13 @@ export function paintStateLine(host, m, { stageBar = false, rest = false, where 
   if (word.textContent !== parts.head) word.textContent = parts.head;
   if (step.textContent !== said) step.textContent = said;
   step.hidden = !said;
+  const kept = (Array.isArray(facts) ? facts : []).filter((f) => typeof f === 'string' && f);
+  const told = kept.length ? `${SEP}${kept.join(SEP)}` : '';
+  if (factsEl.textContent !== told) factsEl.textContent = told;
+  factsEl.hidden = !told;
   host.dataset.state = m.state;
   host.dataset.text = parts.head + said;
-  host.title = parts.head + said;                     // the line ellipsizes: the whole text on hover
+  host.title = parts.head + said + told;              // the line ellipsizes: the whole text on hover
 }
 
 /** The kind word of a feature (Shaper): kindLabel's `Feature · N runs` and, B1, the one card's chip. */

@@ -52,7 +52,7 @@ test('learned from a state frame: the tabs rebuild, no branch row, chip or Sync,
   await ctx.settle();
   assert.deepEqual(tabs(ctx), FOLDER_TABS);
   for (const sel of ['.rd-base', '.rd-branch-copy', '.rd-sync']) assert.equal($(ctx, sel).hidden, true, sel);
-  assert.equal($(ctx, '.rd-page-meta .kind-chip.kind-folder').textContent, 'Folder');
+  assert.equal($(ctx, '.rd-header > .run-state-line .run-state-chips .kind-chip.kind-folder').textContent, 'Folder');
   $(ctx, '.rd-tab[data-sec="changes"]').click();
   await ctx.settle();
   assert.equal($(ctx, '.rd-sec[data-sec="changes"] .hd-diff-empty').textContent, 'No changes yet.');
@@ -67,7 +67,8 @@ test('a git run while git is missing: the composed predicate (gitOn() && isGitRu
   ctx.go('running/r1/details');
   await ctx.settle();
   for (const sel of ['.rd-base', '.rd-branch-copy']) assert.equal($(ctx, sel).hidden, true, sel);
-  assert.equal($(ctx, '.rd-page-meta .kind-chip'), null, 'still a git run');
+  assert.ok($(ctx, '.rd-header > .run-state-line .run-state-chips'), 'the chips host is there');
+  assert.equal($(ctx, '.rd-header > .run-state-line .run-state-chips .kind-chip'), null, 'still a git run');
 });
 
 test('a finished folder run before its saved row lands: Ready · 14 files changed in a copy, Discard · Apply to folder, no pull request, no Actions strip', async () => {

@@ -129,6 +129,8 @@ async function bootRunning({ budget = okBudget(), rows = [HISTORY_ROW] } = {}) {
       if (box.detail && url.endsWith(`/api/history/${KEY}/${box.detail.id}`)) return ok(box.detail.body);
       // C5: the run's PR-when-done answer, only when a test sets box.prAuto.
       if (box.prAuto && url.endsWith('/api/pipelines/p-verify/pr-auto')) return ok({ prAuto: box.prAuto });
+      // Save as preset's read of the run's setup, only when a test sets box.setup (else the carrier stays hidden).
+      if (box.setup && url.endsWith(`/api/pipelines/${P1}/setup`)) return ok({ setup: box.setup });
       return null;
     },
   });
@@ -2203,8 +2205,11 @@ const rdLabel = (b) => b.querySelector('.wfv-menu-l').textContent;
 test('Rerun, live page: greyed with its visible hint while the run runs, enabled once it has ended; inert when greyed', async () => {
   const ctx = await bootRunning({ rows: [liveRow()] });
   await openGlance(ctx, `running/${R1}`, { status: 'running' });
-  const running = openRdMore(ctx).find((b) => rdLabel(b) === 'Rerun');
+  const runItems = openRdMore(ctx);
+  const running = runItems.find((b) => rdLabel(b) === 'Rerun');
   assert.ok(running, 'offered on a run with a pipeline id');
+  // Run page restyle 09 (C5, D8): Rerun comes before Away mode.
+  assert.ok(runItems.map(rdLabel).indexOf('Rerun') < runItems.map(rdLabel).indexOf('As set up'), runItems.map(rdLabel).join(', '));
   assert.equal(running.disabled, true);
   assert.equal(running.querySelector('.wfv-menu-hint').textContent, 'after it ends');
   assert.equal(running.title, 'Rerun is available once the run has ended.');
@@ -2219,8 +2224,62 @@ test('Rerun, live page: greyed with its visible hint while the run runs, enabled
   const rerun = items.find((b) => rdLabel(b) === 'Rerun');
   assert.equal(rerun.disabled, false);
   assert.equal(rerun.querySelector('.wfv-menu-hint'), null);
-  assert.ok(items.map(rdLabel).indexOf('Rerun') < items.map(rdLabel).indexOf('Terminal'));
+  assert.equal(items.map(rdLabel).includes('Terminal'), false, 'a wide screen lists no tool: the bar shows them (C5)');
   assert.deepEqual(items.map(rdLabel).slice(-2), ['Report this run', 'Archive']);
+});
+
+// Run page restyle 09 (C5, D8): ⋯'s groups in the canvas's order, a separator only between two groups that both have
+// items: Save as preset and Rerun, Away mode, the tools (only while the run screen is narrow: the bar's group hides there,
+// C3), then the run-scope items. jsdom reads every width as 0 (wide); a stubbed 700px root is a narrow screen.
+const rdMenuParts = (ctx) => [...ctx.window.document.querySelectorAll('body > .wfv-menu > *')]
+  .map((n) => (n.matches('.menu-sep') ? '|' : n.matches('.menu-h') ? `# ${n.textContent}` : rdLabel(n)));
+const AWAY_PARTS = ['# Away mode on this run', 'As set up', 'Answer for me now', 'Never on this run'];
+test('run page restyle 09, C5: ⋯ reads Save as preset, Rerun, Away mode, the tools on a narrow screen only, then the run scope', async () => {
+  const ctx = await bootRunning({ rows: [liveRow({ status: 'running' })] });
+  ctx.box.setup = { workflowId: 'wf' };                           // the run's setup is known: Save as preset is offered
+  const rd = await openGlance(ctx, `running/${R1}`, { status: 'running' });
+  openRdMore(ctx);
+  assert.deepEqual(rdMenuParts(ctx), ['Save as preset', 'Rerun', '|', ...AWAY_PARTS], 'wide: no tool, no run scope while it runs');
+  openRdMore(ctx);                                                // the toggle closes it
+  rd.getBoundingClientRect = () => ({ width: 700, height: 600, top: 0, left: 0, right: 700, bottom: 600 });
+  const tool = (k) => rd.querySelector(`.rd-bar-end > .tool-icons > .tool-icon[data-tool-kind="${k}"]`);
+  tool('terminal').disabled = false;
+  tool('browser').disabled = true;
+  tool('browser').title = 'Browser: no page to open yet';
+  const items = openRdMore(ctx);
+  assert.deepEqual(rdMenuParts(ctx), ['Save as preset', 'Rerun', '|', ...AWAY_PARTS, '|', 'Terminal', 'Browser', 'Files'], 'narrow: the tools after Away');
+  const item = (l) => items.find((b) => rdLabel(b) === l);
+  assert.deepEqual(['Terminal', 'Browser', 'Files'].map((l) => item(l).querySelector('.wfv-menu-hint')?.textContent),
+    ['Ctrl+`', 'Ctrl+Shift+F', 'Ctrl+Shift+E'], 'the shortcut hints');
+  assert.equal(item('Browser').disabled, true, 'a disabled tool is a disabled item');
+  assert.equal(item('Browser').title, 'Browser: no page to open yet', 'with the icon\'s reason');
+  assert.equal(item('Terminal').disabled, false);
+  let clicked = 0;
+  tool('terminal').addEventListener('click', (e) => { clicked += 1; e.stopPropagation(); }, { once: true });
+  item('Terminal').click();
+  assert.equal(clicked, 1, 'Terminal clicks its icon');
+  // The Chat panel: the run sits beside a chat (or in the tool panel), so ⋯ lists no tool at any width (D3).
+  rd.dataset.presentation = 'panel';
+  openRdMore(ctx);
+  assert.deepEqual(rdMenuParts(ctx), ['Save as preset', 'Rerun', '|', ...AWAY_PARTS], 'the panel lists no tool');
+});
+
+// Run page restyle 09 (D4): Run after is a header button on every run, a shaped run's too, and never a ⋯ item.
+test('run page restyle 09, D4: a shaped run shows Run after in its bar at Advanced; no data-shaped; ⋯ has no Run after', async () => {
+  const ctx = await bootRunning();
+  ctx.window.document.documentElement.dataset.level = 'advanced';
+  frame(ctx, { type: 'hello', runs: [live(R1, { pipelineId: P1, shaping: { perspectives: ['ux'], rounds: [], approved: null, savedTo: null } })] });
+  go(ctx.window, `running/${R1}`);
+  await settle(ctx.window, 6);
+  const end = ctx.window.document.querySelector('#run-detail .rd-header .rd-row1 > .rd-bar-end');
+  assert.equal(end.hasAttribute('data-shaped'), false, 'no shaped fold');
+  const after = end.querySelector('.rd-after');
+  assert.equal(after.hidden, false, 'a shaped run can be followed too');
+  assert.equal(after.dataset.minLevel, 'advanced', 'its level stays (Q12)');
+  assert.equal(after.title, 'Schedule a run after this');
+  const labels = openRdMore(ctx).map(rdLabel);
+  assert.ok(labels.length, 'the menu opened');
+  assert.ok(!labels.includes('Run after'), labels.join(', '));
 });
 
 test('Rerun of …: the live page links the run it was copied from (from its state, no saved-run read), or says it is gone, as text only', async () => {
@@ -2380,6 +2439,40 @@ async function openRunPage(status) {
   ctx.screen = ctx.window.document.querySelector('#run-detail');
   return ctx;
 }
+
+// Run page restyle 09 (C1): the header row reads the tools, Run after, the run's state buttons, then ⋯ (D1). Stop keeps a
+// red glyph and loses its red fill (D5).
+const RD_BAR_ORDER = ['rd-night-wrap', 'tool-icons', 'rd-after', 'rd-actions', 'rd-resume-split', 'rd-stop', 'rd-bar-more', 'run-menu-carriers'];
+test('run page restyle 09, C1: the live bar\'s children in order; Stop is no danger button', async () => {
+  const ctx = await openRunPage('running');
+  const end = ctx.screen.querySelector('.rd-header .rd-row1 > .rd-bar-end');
+  assert.deepEqual([...end.children].map((c) => RD_BAR_ORDER.find((k) => c.classList.contains(k)) || c.className), RD_BAR_ORDER);
+  const stop = end.querySelector('.rd-stop');
+  assert.equal(stop.hidden, false);
+  assert.equal(stop.classList.contains('btn-danger'), false, 'no red fill');
+  assert.ok(stop.classList.contains('btn') && stop.querySelector(':scope > svg'), 'a .btn with its glyph');
+  assert.ok(end.querySelector(':scope > .tool-icons > .tool-icon[data-tool-kind="terminal"]'), 'the tool panel fills the strip');
+});
+
+// Run page restyle 09 (D5): Resume is the primary wherever it shows; the live split's one button flips between Pause
+// and Resume, so paintRdHeader toggles the class (after the Pause guard, touching neither disabled nor the label, I1).
+test('run page restyle 09, D5: a paused run\'s Resume and its caret are the primary; a running run\'s Pause is plain', async () => {
+  const ctx = await openRunPage('paused');
+  const pause = ctx.screen.querySelector('.rd-pause');
+  const more = ctx.screen.querySelector('.rd-resume-more');
+  assert.equal(pause.dataset.action, 'resume');
+  assert.equal(pause.hidden, false);
+  assert.ok(pause.classList.contains('btn-primary'), 'Resume is the primary');
+  assert.ok(more.classList.contains('btn-primary'), 'its caret joins it');
+  frame(ctx, { type: 'state', runId: R1, id: P1, status: 'running', stepper: V2_MANIFEST, steps: V2_STEPS(), active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:2' }], subAgents: [], totalCostUsd: 1 });
+  await settle(ctx.window, 6);
+  assert.equal(pause.dataset.action, 'pause');
+  assert.equal(pause.classList.contains('btn-primary'), false, 'Pause is plain');
+  assert.equal(more.classList.contains('btn-primary'), false);
+  const running = await openRunPage('running');
+  assert.equal(running.screen.querySelector('.rd-pause').classList.contains('btn-primary'), false);
+  assert.equal(running.screen.querySelector('.rd-resume-more').classList.contains('btn-primary'), false);
+});
 
 test('the run page shows Pausing… at the Pause click, keeps it through a stale reconnect, and a CANNOT_PAUSE refusal does not flash Running', async () => {
   await checkRows([
@@ -2869,7 +2962,7 @@ test('the state line sits under the title and says the state on every tab, and t
   for (const key of ['overview', 'task', 'diff', 'qa', 'logs', 'workflow']) {
     click(window, tabOf(window, key));
     await settle(window);
-    assert.match(stateLine(window).textContent, /^Working( · .+)?$/, `${key}: the state line`);
+    assert.match(stateLine(window).dataset.text, /^Working( · .+)?$/, `${key}: the state line`);
     assert.equal(stateLine(window).closest('.rd-sec'), null, `${key}: outside the tab bodies`);
   }
   assert.equal(line.dataset.state, 'working');
@@ -2881,8 +2974,45 @@ test('the state line sits under the title and says the state on every tab, and t
   frame(ctx, { type: 'done', runId: R1, status: 'paused', reason: 'cost_pipeline' });
   await settle(window, 6);
   assert.equal(stateLine(window), line, 'the same node');
-  assert.match(line.textContent, /^Paused( · .+)? · cost limit$/);
+  assert.match(line.dataset.text, /^Paused( · .+)? · cost limit$/);
   assert.equal(window.document.querySelector('#run-detail .rd-glance .run-status'), null);
+});
+
+// Run page restyle 09 (C4, S17): the line under the title names the project and the start time (data-text keeps the
+// state words only), and carries the run-kind chip (folder and no-project runs only); the strip has no Project cell.
+test('run page restyle 09, C4: the state line\'s facts say the project and the start; a no-project run names none and wears its chip', async () => {
+  const { whenLabel } = await import('../ui/public/runs-list.mjs');
+  const ctx = await bootRunning();
+  await openGlance(ctx);
+  const line = stateLine(ctx.window);
+  assert.equal(line.querySelector('.run-state-facts').textContent, ` · proj · started ${whenLabel('2026-08-19T10:00:00Z')}`);
+  assert.doesNotMatch(line.dataset.text, /proj|started/, 'data-text keeps the state words only');
+  assert.equal(line.querySelector('.run-state-chips').children.length, 0, 'a git run has no kind chip');
+  const doc = ctx.window.document;
+  assert.equal(doc.querySelector('#run-detail [data-fact="project"]'), null, 'no Project cell');
+  assert.equal(doc.querySelector('#run-detail .rd-page-meta'), null);
+  const np = await bootRunning();
+  await openGlance(np, `running/${R1}`, { workMode: 'none', projectDir: '/h/.worca-cc/runs/abcd1234/work' });
+  const npLine = stateLine(np.window);
+  assert.equal(npLine.querySelector('.run-state-facts').textContent, ` · started ${whenLabel('2026-08-19T10:00:00Z')}`, 'no project named');
+  assert.deepEqual([...npLine.querySelectorAll('.run-state-chips > .kind-chip')].map((c) => c.textContent), ['No project']);
+  frame(np, { type: 'state', runId: R1, id: P1, status: 'running', workMode: 'none', totalCostUsd: 0.7 });   // a repaint
+  await settle(np.window, 6);
+  assert.equal(npLine.querySelectorAll('.run-state-chips > .kind-chip').length, 1, 'one chip after a repaint');
+});
+
+// Run page restyle 09 (D23, I15): the question card above the tabs holds the view's one primary, in the Chat panel too.
+test('run page restyle 09, D23: the panel\'s bar has no Answer while a question waits; the card holds the one primary', async () => {
+  const ctx = await bootRunning();
+  const rd = await openGlance(ctx);
+  rd.dataset.presentation = 'panel';                              // as presentRunScreenInPanel sets it
+  frame(ctx, { type: 'question', runId: R1, ...clarify() });
+  await settle(ctx.window, 6);
+  assert.equal(rd.querySelector('.rd-questions').hidden, false, 'the question card shows');
+  assert.equal(rd.querySelector('.rd-bar-end [data-model-action="answer"]'), null, 'no Answer in the bar');
+  const primaries = [...rd.querySelectorAll('.btn-primary')].filter((b) => !b.closest('[hidden]'));
+  assert.equal(primaries.length, 1, primaries.map((b) => `${b.className}: ${b.textContent.trim()}`).join(' | '));
+  assert.ok(primaries[0].closest('.rd-questions'), 'the card\'s own');
 });
 
 test('the state line keeps focus across frames and jumps to the question', async () => {
@@ -2899,7 +3029,8 @@ test('the state line keeps focus across frames and jumps to the question', async
   assert.equal(line.getAttribute('role'), 'button');
   assert.equal(line.getAttribute('tabindex'), '0');
   assert.match(line.getAttribute('aria-label'), /^Needs you( · .+)?\. Go to the questions$/, 'the name still says the state');
-  assert.equal(line.getAttribute('aria-label'), `${line.textContent}. Go to the questions`);
+  assert.equal(line.getAttribute('aria-label'), `${line.dataset.text}. Go to the questions`);
+  assert.doesNotMatch(line.getAttribute('aria-label'), /proj/, 'the name says the state, never the facts (I5)');
   const kids = [...line.children];
   line.focus();
   assert.equal(window.document.activeElement, line);

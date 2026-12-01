@@ -1037,12 +1037,12 @@ test('History opens on Overview, one level: page title, status line, facts; the 
 });
 
 // The saved run's bar controls (.rd-bar-end, moved into the header's title row on the full page: barIntoHeader) are the
-// Running bar's in its order (Run after, the Resume split, Pause, Stop, then the terminal button). "Resume on <other engine>" lives in the
-// split's menu, never as a button of its own. The Details header
-// keeps only the PR controls (slice 2: its ⋯ joined the bar's), and the glance card carries no run control. Run 3 (D13): the bar ends
-// with its own ⋯ (Save as preset and Terminal fold into it; CSS hides the two). Run after stays a quick button beside
-// Resume and Stop, so ⋯ does not repeat it.
-const HD_BAR_ORDER = ['hd-save-preset', 'hd-after', 'rd-actions', 'hd-resume-split', 'hd-pause', 'hd-stop', 'tool-icons', 'hd-bar-more', 'run-menu-carriers'];
+// Running bar's in its order (run page restyle 09, C1: the tool group, Run after, the Resume split, Pause, Stop, then ⋯).
+// "Resume on <other engine>" lives in the split's menu, never as a button of its own. The Details header keeps only the
+// PR controls (slice 2: its ⋯ joined the bar's), and the glance card carries no run control. Run 3 (D13): the bar ends
+// with its own ⋯ (Save as preset folds into it; CSS hides its carrier). Run after stays a quick button beside Resume
+// and Stop, so ⋯ does not repeat it.
+const HD_BAR_ORDER = ['tool-icons', 'hd-save-preset', 'hd-after', 'rd-actions', 'hd-resume-split', 'hd-pause', 'hd-stop', 'hd-bar-more', 'run-menu-carriers'];
 // A step in flight: the one run model reads a running run with no step as Starting, which offers no Pause (slice 4).
 const STEPPING = { steps: [{ executionId: 'x:n_impl:1', nodeId: 'n_impl', ordinal: 1, cycle: 1, kind: 'cycle', status: 'start',
   startedAt: '2026-01-01T00:00:00Z' }], active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }] };
@@ -1067,7 +1067,8 @@ test('History bar per finished/paused status: Run after, Resume split only when 
       assert.ok(after.querySelector('svg'), 'the Running bar\'s arrow leads the label');
       click(ctx.window, end.querySelector('.hd-bar-more'));
       const moreLabels = [...ctx.window.document.querySelectorAll('.wfv-menu .wfv-menu-item .wfv-menu-l')].map((n) => n.textContent);
-      assert.ok(moreLabels.includes('Terminal'), `⋯ opened: ${moreLabels}`);
+      assert.ok(moreLabels.length, `⋯ opened: ${moreLabels}`);
+      assert.ok(!moreLabels.includes('Terminal'), 'a wide screen lists no tool: the bar shows them (run page restyle 09, C5)');
       assert.ok(!moreLabels.includes('Run after'), 'Run after is the bar\'s own button, not a ⋯ item');
       click(ctx.window, end.querySelector('.hd-bar-more'));
       const title = finished ? 'Start a follow-up run' : 'Schedule a run after this';
@@ -1076,6 +1077,8 @@ test('History bar per finished/paused status: Run after, Resume split only when 
       assert.equal(end.querySelector('.hd-resume-split').hidden, !resumable);
       assert.equal(end.querySelector('.hd-resume').hidden, !resumable);
       assert.ok(end.querySelector('.hd-resume svg'), 'Resume leads with the play glyph');
+      // Run page restyle 09 (D5): the saved split is only ever Resume, the view's primary (its caret too).
+      for (const sel of ['.hd-resume', '.hd-resume-more']) assert.ok(end.querySelector(sel).classList.contains('btn-primary'), `${sel} is the primary`);
       assert.equal(end.querySelector('.hd-resume-more').dataset.levelKeep, undefined, 'no usage limit: the caret stays Advanced');
       assert.equal(end.querySelector('.hd-pause').hidden, true, 'no live run: nothing to pause');
       // The run model lists Stop for a paused row, which stops through its row; an interrupted one is never stopped (it archives).
@@ -1773,7 +1776,7 @@ test('History glance PR lookup pending: a busy placeholder morphs in place into 
   ]);
 });
 
-// s2: the route's branch row copies the branch (D15); the Project row's value keeps paintPageHead's text.
+// s2: the route's branch row copies the branch (D15); the header's state line names the project (run page restyle 09, C4).
 test('History glance: the route\'s branch row copies the branch, none without a branch', async (t) => {
   await checkRows([
     { name: 'History glance: the route\'s branch row carries the feature branch and one copy button', run: async () => {
@@ -1781,15 +1784,14 @@ test('History glance: the route\'s branch row copies the branch, none without a 
       await openDetail(ctx, '');
       await settle(ctx.window, 6);
       const { window } = ctx;
-      const meta = window.document.querySelector('#hist-detail .hd-glance .rd-kv [data-fact="project"] .rd-page-meta');
+      const facts = window.document.querySelector('#hist-detail .hd-header .run-state-facts');
       const route = window.document.querySelector('#hist-detail .hd-glance .rd-route');
       const copies = route.querySelectorAll('button.rd-route-copy');
       assert.equal(copies.length, 1, 'exactly one copy button');
       const copy = copies[0];
       assert.equal(route.querySelector('.rd-route-name').title, ROW.branch, 'the full name in the tooltip');
       assert.equal(copy.title, ROW.branch);
-      assert.equal(meta.firstChild.nodeType, 3, 'paintPageHead\'s text stays the line\'s first node');
-      assert.match(meta.firstChild.data, /^proj · /);
+      assert.match(facts.textContent, /^ · proj · /, 'the state line names the project');
       const writes = [];
       restoreAfter(t, window.navigator, 'clipboard');
       Object.defineProperty(window.navigator, 'clipboard', { configurable: true, value: { writeText: async (w) => { writes.push(w); } } });
@@ -2313,6 +2315,24 @@ test('D2: flag off, a saved Care run keeps dev\'s Agents tab and no .rd-run-agen
 
 // --- the header state line -------------------------------------------------
 
+// Run page restyle 09 (C4, S17, I16): the saved line names the project and the start (whenLabel's text, its clock, no
+// "started", spec I12); the strip has no Project cell, and the Cost tags cell still gets its control.
+test('run page restyle 09, C4: the saved state line\'s facts say the project and the start; the Cost tags cell keeps its Add', async () => {
+  const { whenLabel } = await import('../ui/public/runs-list.mjs');
+  const ctx = await bootDetail();
+  await openDetail(ctx, '');
+  await settle(ctx.window, 6);
+  const doc = ctx.window.document;
+  const line = doc.querySelector('#hist-detail .hd-header > .run-state-line');
+  assert.equal(line.querySelector('.run-state-facts').textContent, ` · proj · ${whenLabel(ROW.startedAt)}`);
+  assert.doesNotMatch(line.dataset.text, /proj/, 'data-text keeps the state words only');
+  assert.equal(line.title, line.dataset.text + line.querySelector('.run-state-facts').textContent);
+  assert.equal(doc.querySelector('#hist-detail .rd-page-meta'), null);
+  assert.equal(doc.querySelector('#hist-detail [data-fact="project"]'), null, 'no Project cell');
+  const tags = doc.querySelector('#hist-detail .hd-glance .rd-kv [data-fact="tags"] .rd-cost-row');
+  assert.ok(tags.querySelector('.hd-tags-edit'), 'the Cost tags cell keeps its control');
+});
+
 test('saved run: the state line says the state on every tab; the card repeats neither word nor step', async () => {
   const ctx = await bootDetail({ detail: OV_DETAIL });
   await openDetail(ctx, 'details/overview');
@@ -2325,7 +2345,8 @@ test('saved run: the state line says the state on every tab; the card repeats ne
   for (const tab of [...doc.querySelectorAll('#hist-detail .hd-tab')]) {
     click(ctx.window, tab);
     await settle(ctx.window);
-    assert.equal(line.dataset.text, line.textContent, tab.dataset.sec);
+    // Run page restyle 09 (C4): data-text is the word and the step on every tab; the facts never join it.
+    assert.equal(line.dataset.text, line.querySelector('.run-state-word').textContent + line.querySelector('.run-state-step').textContent, tab.dataset.sec);
     assert.ok(line.textContent.startsWith('Ready'), `${tab.dataset.sec}: ${line.textContent}`);
     assert.equal(line.closest('.hd-sec'), null);
   }

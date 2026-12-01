@@ -512,7 +512,7 @@ test('live, page: the anatomy of C1', async () => {
   const strip = sheet.querySelector(':scope > .rd-kv.rov-strip');
   assert.equal(strip.previousElementSibling, pair);
   assert.equal(strip.getAttribute('aria-label'), 'Details');
-  assert.deepEqual([...strip.children].map((c) => c.dataset.fact), ['project', 'labels', 'tags', 'group', 'sandbox', 'rerun']);
+  assert.deepEqual([...strip.children].map((c) => c.dataset.fact), ['labels', 'tags', 'group', 'sandbox', 'rerun'], 'no Project cell (run page restyle 09, S17)');
   const nav = sheet.querySelector(':scope > .rd-sheet-nav');
   assert.equal(nav.previousElementSibling, strip);
   assert.ok(nav.lastElementChild.matches('.rd-live'), 'the workflow graphic is the nav\'s last child');
@@ -534,7 +534,7 @@ test('live, page: the anatomy of C1', async () => {
   assert.ok(sMain.querySelector(':scope > .hd-base-check > .hd-base-members'), 'the base check keeps its list');
   assert.ok(sMain.querySelector(':scope > .rd-result.hd-result'));
   const sStrip = old.screen.querySelector('.hd-glance > .rd-sheet.rov > .rd-kv.rov-strip');
-  assert.deepEqual([...sStrip.children].map((c) => c.dataset.fact), ['project', 'labels', 'tags', 'group', 'sandbox', 'rerun', 'worktree']);
+  assert.deepEqual([...sStrip.children].map((c) => c.dataset.fact), ['labels', 'tags', 'group', 'sandbox', 'rerun', 'worktree']);
   assert.equal(old.screen.querySelector('.run-status'), null);
   assert.equal(sStrip.querySelector('[data-fact="sandbox"]').hidden, false, 'the saved page says it too');
   noErrors();
@@ -549,7 +549,7 @@ test('saved, a No-project run keeps its strip', async () => {
   assert.equal(hide.length, 1);
   assert.ok(where.matches(hide[0].sel), 'the Where card matches its hide rule');
   const strip = screen.querySelector('.rd-kv.rov-strip');
-  for (const fact of ['project', 'tags']) assert.equal(strip.querySelector(`[data-fact="${fact}"]`).hidden, false, `${fact} shows`);
+  assert.equal(strip.querySelector('[data-fact="tags"]').hidden, false, 'tags shows');
   noErrors();
 });
 
@@ -925,10 +925,10 @@ test('saved, finished: the strip\'s cells, each with its label over its value an
     detail: { results: { summary: SUMMARY, keyThingsToCheck: [FINDING] }, skillMount: SKILLS, memory: MEMORY } });
   {
     const strip = screen.querySelector('.rd-sheet.rov > .rd-kv.rov-strip');
-    assert.deepEqual([...strip.children].map((c) => c.dataset.fact), ['project', 'labels', 'tags', 'group', 'sandbox', 'rerun', 'worktree']);
+    assert.deepEqual([...strip.children].map((c) => c.dataset.fact), ['labels', 'tags', 'group', 'sandbox', 'rerun', 'worktree']);
     // Each cell: the label (dt) first, the value (dd) after it, the control the dd's last element.
     const shown = [...strip.children].filter((c) => !c.hidden);
-    assert.deepEqual(shown.map((c) => c.dataset.fact), ['project', 'labels', 'tags', 'group', 'sandbox', 'worktree']);
+    assert.deepEqual(shown.map((c) => c.dataset.fact), ['labels', 'tags', 'group', 'sandbox', 'worktree']);
     for (const c of shown) assert.deepEqual([...c.children].map((x) => x.tagName), ['DT', 'DD'], c.dataset.fact);
     const last = (fact) => cellOf(strip, fact).querySelector('.rd-kv-v').querySelectorAll('button, a, .hint');
     assert.ok([...last('labels')].at(-1).matches('.rd-labels-edit'), 'Labels: Add last');

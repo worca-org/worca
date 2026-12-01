@@ -123,9 +123,10 @@ import { CREATE_PR_LABEL, CREATE_PR_FAILED, CREATING_PR, VIEW_PR_LABEL, VIEW_PRS
 import { worktreeNoticeModel, worktreeRowState, retainedCommands, recoveryPatchKind, uncommittedPatchName, applyConfirmMessage, applyOutcome, checkoutRowValue, memberLabel } from './worktree-notice.mjs';
 import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
 import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintStageBlocks, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
-import { paintStateLine, stageBarOf, syncActions, pauseResumeOwn, sliceHeadModel } from './run-status-card.mjs';
+import { paintStateLine, stateLineParts, stageBarOf, syncActions, pauseResumeOwn, sliceHeadModel } from './run-status-card.mjs';
 import { paintProgressBar } from './run-progress-bar.mjs';
 import { paintRunLine, lineCache } from './run-line.mjs';
+import { runScreenNarrow } from './run-width.mjs';
 import { paintRovHeadline, paintRovNums, progressNums, setNumeral, paintRovNeed, nowModel, paintRovNow, stepRunMs, resultModel, paintRovResult } from './run-overview.mjs';
 import { runNeed } from './run-needs.mjs';
 import { renderAskChanges } from './chat/ask-changes.mjs';
@@ -427,7 +428,7 @@ import { renderReleaseRow } from './shape/release-row.mjs';
 import { featureFocusOf, focusFeatureControl, featureMenuItems, paintResumeMenuTurn, repaintStopHosts, REPLAN_CONFIRM, haltedResumeOf, drawsStoppedStop } from './shape/feature-actions.mjs';
 import { decorateShapingQuestions } from './shape/questions.mjs';
 import { isShapingRun, shaperWait } from './shape/plan-text.mjs';
-import { stepChip, stepTitle, isStepCard, renderGateCard, renderRecoveryCard, questionFocusTarget, answerFieldOpen, smallRunsAsk } from './shape/step-card.mjs';
+import { stepChip, stepTitle, isStepCard, renderGateCard, renderRecoveryCard, questionFocusTarget, smallRunsAsk } from './shape/step-card.mjs';
 import { renderCareStart } from './shape/proposal.mjs';
 import { renderPrototypeBody } from './shape/prototype-body.mjs';
 import { pushPrototypeFrame, onPrototypeFrame } from './shape/prototype-build.mjs';
@@ -26416,11 +26417,7 @@ async function loadHistDetailScreen(screen, record, parsed, ship = null) {
     const m = readLastRun();
     if (m && !m.runId && m.pipelineId === parsed.id && m.projectKey === parsed.projectKey) forgetLastRun();
     const err = screen.querySelector('.hd-error');
-    if (err) { err.hidden = false; err.textContent = `Could not load run: ${e.message}`; }
-    // The meta line's first text node, as paintPageHead writes it: textContent would delete the branch button.
-    const hg = screen.querySelector('.hd-glance');
-    const ht = hg && hg.querySelector('.rd-page-title');
-    paintPageHead(hg, ht ? ht.textContent : '', ['Could not load this run']);
+    if (err) { err.hidden = false; err.textContent = `Could not load run: ${e.message}`; }   // the failed load is said here
     return;
   }
   if (!histDetailState || histDetailState.screen !== screen) return;   // navigated away mid-fetch
@@ -27935,9 +27932,9 @@ function paintHdGlance(screen, record, data) {
   const hdTitle = screen.querySelector('.hd-title');
   const runName = (hdTitle && hdTitle.textContent) || record.title || '';
   screen.querySelector('.hd-bar .rd-bar-title').textContent = runName;
-  const { day, clock } = splitDateStamp(st.startedAt || record.startedAt || record.mtime);
-  paintPageHead(glance, runName, [mode === 'none' ? '' : projectName(record.projectDir), [day, clock].filter(Boolean).join(' ')]);
-  paintRunKindChip(glance.querySelector('.rd-page-meta'), mode);
+  paintPageHead(glance, runName);
+  // Run page restyle 09 (C4): the run's kind chip rides in the header state line's chips, after the person's.
+  paintRunKindChip(stateLineChips(screen), mode);
 
   // Runs redesign slice 4: the one status block and the Group row, as on the live page (no bar: the run is finished).
   // Slice 3: the status block is the card head's (paintHdHead: status line, head buttons, route).
@@ -28688,9 +28685,9 @@ function paintHdCards(screen, record, data) {
   });
 }
 function paintHdTags(screen, record, data) {
-  // D16: the glance's control is the last item of the Cost tags row, on every screen that had the meta-line host.
-  const hosts = { glance: screen.querySelector('.hd-glance .rd-page-meta') ? screen.querySelector('.rd-kv [data-fact="tags"] .rd-cost-row') : null,
-    row2: screen.querySelector('.hd-row2') };
+  // D16: the glance's control is the last item of the Cost tags row, on every screen with a glance (run page restyle 09,
+  // S17: the row itself is the host, now that the Project cell is gone).
+  const hosts = { glance: screen.querySelector('.hd-glance .rd-kv [data-fact="tags"] .rd-cost-row'), row2: screen.querySelector('.hd-row2') };
   const st = data.state;
   // The open editor already in its host is left in place: moving it out and back drops focus and the caret.
   const held = (where, host) => hdTagEditor && hdTagEditor.pipelineId === st.id && hdTagEditor.host === where
@@ -28831,13 +28828,13 @@ function paintHdHeaderMeta(screen, record, data) {
     a.title = `Scheduled for ${fmtDate(st.scheduledFor)}`;
     meta.appendChild(a);
   }
-  // Who started it (shared deployments only): the person chip at the end of the status row,
-  // the full name (never "you"); for a scheduled run, who scheduled it.
-  const row2 = screen.querySelector('.hd-row2');
-  row2?.querySelector('.person-chip')?.remove();
+  // Who started it (shared deployments only): the person chip, the full name (never "you"); for a scheduled run, who
+  // scheduled it. Run page restyle 09 (C4, I18): it leads the header state line's chips, prepended, so paintHdGlance's
+  // kind chip stays after it whichever painter runs last (a PR landing repaints this one alone).
+  const chips = stateLineChips(screen);
+  chips?.querySelector(':scope > .person-chip')?.remove();
   const by = personShown(st.startedBy) || personShown(record && record.startedBy);
-  // Before a held tag editor (paintHdTags leaves it in place), so the chip keeps its spot.
-  if (by && row2) row2.insertBefore(personChip(by, st.scheduledFor ? 'Scheduled by' : 'Started by'), row2.querySelector(':scope > .hd-tags'));
+  if (by && chips) chips.prepend(personChip(by, st.scheduledFor ? 'Scheduled by' : 'Started by'));
   paintHdTags(screen, record, data);
   // spec §8: the End card's result chip, repeated in the header meta (History D5
   // untouched — no model/effort). A path links through the keyed artifact route.
@@ -29274,19 +29271,31 @@ function hdSetArchiveGate(btn, retained, checkout = null) {
   btn.disabled = !!(retained || checkout);
   btn.title = retained ? ARCHIVE_GATE_KEPT : checkout ? ARCHIVE_GATE_CHECKOUT : '';
 }
-/** Slice 2: the run page's one ⋯, live and saved, every level. `away`: the live page's Away mode items (with their
- *  trailing separator); `extra`: items between Save as preset and Terminal (a shaped run's Run after). Run-scope
- *  actions come last, after a separator: Report this run, then Archive (danger) or Restore. */
+/** Slice 2, run page restyle 09 (C5, D8): the run page's one ⋯, live and saved, every level. Its groups, in the canvas's
+ *  order, a separator only between two groups that both have items: Save as preset, Rerun and `extra` (the saved page's
+ *  Use as test example); `away` (the live page's Away mode header and options, while the run goes); the tools, only off
+ *  the Chat panel and only while the run screen is narrow (the bar's tool group hides there, C3): one item per kind
+ *  icon the strip shows (its `hidden` attribute, never layout), which it clicks; then Report this run, and Archive
+ *  (danger) or Restore. */
 function runMoreItems(screen, { away = [], extra = [] } = {}) {
   const offered = (sel) => { const b = screen.querySelector(sel); return b && !b.hidden ? b : null; };
-  const items = [...away];
+  const own = [];
   const preset = offered('.hd-save-preset, .rd-save-preset');
-  if (preset) items.push({ label: 'Save as preset', title: preset.title, onSelect: () => preset.click() });
+  if (preset) own.push({ label: 'Save as preset', title: preset.title, onSelect: () => preset.click() });
   const rerun = offered('.hd-rerun, .rd-rerun');
-  if (rerun) items.push({ label: 'Rerun', icon: RUN_ICON, disabled: rerun.disabled, title: rerun.title, ...(rerun.dataset.hint ? { hint: rerun.dataset.hint } : {}), onSelect: () => rerun.click() });
-  items.push(...extra);
-  // The Chat panel hides the terminal opener on purpose (.crp .term-opener): no Terminal item there either.
-  if (screen.dataset.presentation !== 'panel') items.push({ label: 'Terminal', hint: 'Ctrl+`', onSelect: () => toolPanel?.toggleKind('terminal') });
+  if (rerun) own.push({ label: 'Rerun', icon: RUN_ICON, disabled: rerun.disabled, title: rerun.title, ...(rerun.dataset.hint ? { hint: rerun.dataset.hint } : {}), onSelect: () => rerun.click() });
+  own.push(...extra);
+  // The Chat panel lists no tool at any width (D3): its chat's header has the strip, or the run is inside the tool panel.
+  const tools = [];
+  if (screen.dataset.presentation !== 'panel' && runScreenNarrow(screen)) {
+    for (const b of screen.querySelectorAll('.rd-bar-end > .tool-icons > .tool-icon[data-tool-kind]:not([hidden])')) {
+      const hint = toolKinds.get(b.dataset.toolKind)?.shortcut?.label;
+      // A click on the icon is the strip's own (tool-panel.mjs's document listener): it shows the kind, or does nothing
+      // while the icon is disabled.
+      tools.push({ label: b.getAttribute('aria-label') || b.dataset.toolKind, ...(hint ? { hint } : {}),
+        ...(b.disabled ? { disabled: true, title: b.title } : {}), onSelect: () => b.click() });
+    }
+  }
   const report = offered('.hd-report, .rd-report');
   const archive = offered('.hd-archive, .rd-archive');
   const restore = offered('.hd-restore');
@@ -29294,8 +29303,7 @@ function runMoreItems(screen, { away = [], extra = [] } = {}) {
   if (report) run.push({ label: 'Report this run', onSelect: () => report.click() });
   if (archive) run.push({ label: 'Archive', danger: true, disabled: archive.disabled, title: archive.title, onSelect: () => archive.click() });
   else if (restore) run.push({ label: 'Restore', onSelect: () => restore.click() });
-  if (run.length && items.length && !items.at(-1).sep) items.push({ sep: true });
-  return items.concat(run);
+  return [own, away, tools, run].filter((g) => g.length).flatMap((g, i) => (i ? [{ sep: true }, ...g] : g));
 }
 /** The run page's one Archive (slice 2): confirm, DELETE, toast. `btn` is the hidden carrier the ⋯ item clicks; it
  *  holds the gate and the busy label. `rec` is the History row (id, projectKey, projectDir, title); `run` is the
@@ -38661,13 +38669,9 @@ function openRunDetail(runId, { instant = false, host: where = 'page' } = {}) {
     if (r && r.pipelineId) location.hash = `#new/after/${r.pipelineId}`;
   });
 
-  // Run 4 (D2): a Shaper card set or changed its primary's label: the bar's Answer follows it.
-  screen.addEventListener('step-primary', () => { const r = runs.get(runId); if (r) paintRdActions(screen, r); });
-
-  // D31: a shaped run's ⋯ drives the bar controls CSS hides — the same select, button and pane.
+  // D31: the run's ⋯ drives the bar control CSS hides (Away mode's select), and lists the tools on a narrow screen (C5).
   screen.querySelector('.rd-bar-more').addEventListener('click', (e) => {
     const ns = screen.querySelector('.rd-night');
-    const after = screen.querySelector('.rd-after');
     const away = [];
     if (ns && !ns.closest('.rd-night-wrap').hidden) {
       const pill = screen.querySelector('.rd-night-pill');
@@ -38677,12 +38681,9 @@ function openRunDetail(runId, { instant = false, host: where = 'page' } = {}) {
         away.push({ label: o.label, title: o.tip, checked: on, hint: on && pill ? pill.textContent : '',
           onSelect: () => { if (on) return; ns.value = o.value; ns.dispatchEvent(new Event('change')); } });
       }
-      away.push({ sep: true });
     }
-    // Run after is the bar's own quick button; only a shaped run's bar folds it (D31), so only there does ⋯ carry it.
-    const extra = after && !after.hidden && levelAtLeast('advanced') && screen.querySelector('.rd-bar-end')?.hasAttribute('data-shaped')
-      ? [{ label: after.querySelector('.rd-btn-label').textContent, title: after.title, onSelect: () => after.click() }] : [];
-    toggleMenu({ doc: document, anchor: e.currentTarget, items: runMoreItems(screen, { away, extra }), align: 'end', label: 'More for this run' });
+    // Run after is the bar's own button on every run (run page restyle 09, D4): ⋯ never carries it.
+    toggleMenu({ doc: document, anchor: e.currentTarget, items: runMoreItems(screen, { away }), align: 'end', label: 'More for this run' });
   });
   // Slice 2: the live ⋯'s run-scope carriers (offered and gated by paintRdMenuCarriers on every repaint).
   const rdReport = screen.querySelector('.rd-report');
@@ -39667,16 +39668,11 @@ function paintRdActions(screen, r, m = rdPageModel(r)) {
     own: { ...pauseResumeOwn(pause, st), stop },
     pool: [pause, stop],                                  // a "Pause" left from a run that has ended is hidden
     // Slice 2: Archive and Report live in the ⋯ (runMoreItems); slice 3: the head actions in the card head (run-head.mjs).
-    // The full page draws the waiting question right under its header, on every tab: an Answer that only scrolls to it
-    // is noise there. The Chat panel keeps it.
-    // The Prototype ask is answered on the feature card only: the panel has no Answer for it either.
-    // Small runs C3 (D12): a stop's card draws its own primary on the page and in the panel: no bar Answer beside it.
-    skip: [...MENU_ACTIONS, ...HEAD_ACTIONS, ...(screen.dataset.presentation === 'panel' && !(r.pendingQuestion && (r.pendingQuestion.kind === 'prototype' || r.pendingQuestion.stop)) ? [] : ['answer'])],
+    // Run page restyle 09 (D23): the waiting question's card, above the tabs on every tab, holds the view's one primary,
+    // on the full page and in the Chat panel alike: the bar has no Answer in either host.
+    skip: [...MENU_ACTIONS, ...HEAD_ACTIONS, 'answer'],
     // The model reads pausing as paused, but chatRunControls.resume does nothing while the run is still live.
     disable: { 'ask-changes': "Ask for changes from the run's chat", ...(st === 'pausing' ? { resume: 'Pausing…' } : {}) },
-    labels: { answer: answerLabelOf(screen.querySelector('.rd-questions')) },
-    // Small runs: the step's own button is the one primary (the chat card's `plain: … (oneNow && painted)`).
-    plain: answerFieldOpen(screen.querySelector('.rd-questions')) || smallRunsAsk(r.pendingQuestion) ? ['answer'] : [],
     onAction: (id, b) => runAction({ runId: r.runId, pipelineId: r.pipelineId, title: r.title, status: st, workspaceId: r.workspaceId || null }, id, b, m),
   });
   if (split) split.hidden = !!pause && pause.hidden;      // the split wrapper follows its button
@@ -39856,22 +39852,25 @@ function paintActionsRowValue(screen, checkout, canTry, carrier, kept = null) {
   if (plain) plain.replaceWith(row); else list.appendChild(row);
 }
 
-// The run's name as the glance's page title, with a short meta line under it.
-function paintPageHead(glance, title, meta) {
+// The run's name as the glance's page title. Run page restyle 09 (C4): the project and the start time are the header
+// state line's facts (headFactsOf's lineFacts), so the glance has no meta line.
+function paintPageHead(glance, title) {
   if (!glance) return;
   const h = glance.querySelector('.rd-page-title');
-  const m = glance.querySelector('.rd-page-meta');
   if (h && h.textContent !== title) h.textContent = title;
   if (h && h.title !== title) h.title = title;   // D13: the heading is one line cut with "…"; the full title is the tooltip
-  if (m) {
-    const text = meta.filter(Boolean).join(' · ');
-    const node = m.firstChild && m.firstChild.nodeType === 3 ? m.firstChild : null;
-    if (!node) m.prepend(document.createTextNode(text)); else if (node.data !== text) node.data = text;
-  }
 }
 
-// Projects, any way: the run's kind chip on a run page's meta line (RUN_KIND_CHIP). A span with no handler, so it is
-// safe to rebuild every paint.
+/** Run page restyle 09 (C4): the chips host of the run screen's header state line (the person, then the run's kind), or
+ *  null. stateLineParts builds the line once, whichever painter reaches it first, so a chip put in before the line's first
+ *  paint stays. */
+function stateLineChips(screen) {
+  const line = screen && screen.querySelector(':is(.rd-header,.hd-header) > .run-state-line');
+  return line ? stateLineParts(line).chips : null;
+}
+
+// Projects, any way: the run's kind chip in the run page's state line (RUN_KIND_CHIP), after the person chip. A span
+// with no handler, so it is safe to rebuild every paint.
 function paintRunKindChip(meta, mode) {
   if (!meta) return;
   for (const c of [...meta.children]) if (c.classList.contains('kind-chip')) c.remove();
@@ -40175,7 +40174,7 @@ function paintPrCta(slot, { state = 'none', href = '', onClick = null, cls = '',
  *  a live run has none), `m` the page model, `kept` screen._headKept, `repaint` the page's head painter.
  *  Side effect: it starts the PR status reads it needs (the feed's, and each open workspace member's through
  *  ensurePrStatus); a landed member read calls `repaint`, which then finds it cached, so it cannot loop. */
-function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = null, kept, repaint, liveSource = '', liveBranch = '', pipelineId = '', published = null, baseLine = null, run = null }) {
+function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = null, kept, repaint, liveSource = '', liveBranch = '', pipelineId = '', published = null, baseLine = null, run = null, lineFacts = [] }) {
   // recHasNoRemote reads the status the Projects page loads: a run opened first asks for it, once, and repaints when it lands.
   if (!syncChipsLoaded && rec && rec.target !== 'workspace' && typeof repaint === 'function') { syncChipsWaiters.add(repaint); refreshSyncChips(); }
   const ws = !!rec && rec.target === 'workspace' && hasWsMembers(rec);
@@ -40231,6 +40230,8 @@ function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = 
     published: ws ? null : published, baseLine: ws ? null : baseLine,
     // Run page restyle (C17): the raw run the status line reads, and its pipeline id (a History run object has none).
     run, pipelineId,
+    // Run page restyle 09 (C4): what the header state line says after the state (the project, the start time).
+    lineFacts,
   };
 }
 
@@ -40296,7 +40297,7 @@ function paintRunHead(screen, f, h) {
   // `screen` is the saved page's glance: the header is the run screen's.
   const line = screen.closest('.rd, .hd')?.querySelector('.run-state-line');
   // C18: beside the line the state line names the step where it named the stage (the bubble's, '' with none).
-  paintStateLine(line, m, { stageBar: stageBarOf(m), rest: true,
+  paintStateLine(line, m, { stageBar: stageBarOf(m), rest: true, facts: f.lineFacts,
     ...(legacy ? {} : { where: runLineNow.at ? runLineNow.at.label : '' }) });
   // Run page restyle (plan 2, C2): the line is the Progress card's (on the saved page `screen` is the glance).
   paintRunLine(screen.querySelector('.rov-lead > .rov-line'), legacy ? null : runLineNow);
@@ -40363,8 +40364,12 @@ function paintHdHead(screen, record, data) {
   // or paused is known from `hello` only, with no rows (hdModelRun stays the model's input).
   const tabRun = hdPipelineRun(rec);
   const run = tabRun && Array.isArray(tabRun.steps) && tabRun.steps.length ? rdModelRun(tabRun) : histRun(rec, st);
+  // Run page restyle 09 (C4): the state line names the project and the start (whenLabel's text with its clock; no
+  // "started" on a saved run, spec I12).
+  const { day } = splitDateStamp(st.startedAt || record.startedAt || record.mtime);
   const f = headFactsOf(glance, record, {
     m, mode, gitChrome: gitOn() && isGitRun(hdRunOf(record, data)), kept, repaint, pipelineId: record.id, run,
+    lineFacts: [mode === 'none' ? '' : projectName(record.projectDir), day],
     folder: bar ? { state: bar.state, total: changesCounts(changes).total, dir: record.projectDir || '' } : null,
     canTry: hdCanTry(record, st, held.retained, held.provisional),
     tryIt: tryFactsOf(rec),                             // past Check out: its setup, then the first service
@@ -41352,6 +41357,8 @@ function paintRdHead(screen, r, m = rdPageModel(r)) {
     liveBranch: (r.branch && typeof r.branch === 'object' && r.branch.feature) || r.branchFeature || '',
     pipelineId: r.pipelineId || '',
     run: terminal ? rdGlanceRun(r) : r,                 // S15: an ended run seen only through hello reads its saved ledger
+    // Run page restyle 09 (C4): the state line names the project and when the run started.
+    lineFacts: [isNoProjectRun(r) ? '' : projectName(r.projectDir), r.startedAt ? `started ${whenLabel(r.startedAt)}` : ''],
     folder: bar ? { state: bar.state, total: changesCounts(changes).total, dir: r.projectDir || '' } : null,
     canTry: !!(rec && rec.branch) && terminal && !kept && !!r.pipelineId,
     tryIt: terminal && r.pipelineId ? tryFactsOf(rec) : null,
@@ -41633,8 +41640,7 @@ function paintRunLabels(host, { pipelineId, labels, onSaved = () => {} }) {
 function paintRdHeader(screen, r) {
   screen.querySelector('.rd-title').textContent = r.title || r.runId;
   screen.querySelector('.rd-bar-title').textContent = r.title || r.runId;
-  paintPageHead(screen.querySelector('.rd-glance'), r.title || r.runId,
-    [isNoProjectRun(r) ? '' : projectName(r.projectDir), r.startedAt ? `started ${whenLabel(r.startedAt)}` : '']);
+  paintPageHead(screen.querySelector('.rd-glance'), r.title || r.runId);
   paintAutoBadge(screen.querySelector('.rd-row1 .auto-badge'), r.stepper);
 
   // Status pill: statusPill's family + word (spec §4.3 pins it as the source).
@@ -41653,13 +41659,12 @@ function paintRdHeader(screen, r) {
   pill.className = `rd-status pill-run ${family}` + (parked ? ' parked' : '');
   pill.querySelector('.rd-status-word').textContent = text;
 
-  // Who started it (shared deployments only): the person chip at the end of the page
-  // title's meta line, with the full name — the one place that never says "you".
-  screen.querySelector('.rd-page-meta .person-chip')?.remove();
+  // Who started it (shared deployments only): the person chip, with the full name — the one place that never says "you".
+  // Run page restyle 09 (C4, I18): it leads the header state line's chips (prepended; the kind chip is appended after it).
+  const chips = stateLineChips(screen);
+  chips?.querySelector(':scope > .person-chip')?.remove();
   const starter = personShown(r.startedBy);
-  if (starter) screen.querySelector('.rd-page-meta').append(personChip(starter));
-  // Run tags (#718): read-only chips after the person chip, replaced on every paint.
-  for (const c of screen.querySelectorAll('.rd-page-meta .tag-chip')) c.remove();   // s2: the chips moved to the Cost tags row
+  if (starter && chips) chips.prepend(personChip(starter));
   paintRunLabels(screen.querySelector('.rd-glance .rd-kv [data-fact="labels"] > .rd-kv-v'), { pipelineId: r.pipelineId || '', labels: r.labels, onSaved: (l) => { r.labels = l; } });
   // Run page restyle run 08 (C8): the route's PR stop reads the run's PR policy; a new answer repaints the head while this
   // run is still the one shown.
@@ -41667,7 +41672,7 @@ function paintRdHeader(screen, r) {
   void loadRunPrAuto(r.pipelineId, r.status).then((a) => {
     if (a !== undefined && JSON.stringify(a) !== rdPrAuto && screen.isConnected && runs.get(r.runId) === r) paintRdHead(screen, r);
   });
-  paintRunKindChip(screen.querySelector('.rd-page-meta'), workModeOf(r));
+  paintRunKindChip(chips, workModeOf(r));
   syncFacts(screen.querySelector('.rd-glance .rd-kv'));
 
   // Meta: project · started · elapsed · cost · step n/m · step name.
@@ -41763,9 +41768,7 @@ function paintRdHeader(screen, r) {
   if (r.status === 'interrupted') { stopBtn.disabled = true; stopBtn.title = STOP_INTERRUPTED; }
   else if (stopBtn.title === STOP_INTERRUPTED) { stopBtn.disabled = false; stopBtn.title = ''; }
   // Run 3 (D13): every run page's bar is the primary action, Run after, Stop and ⋯ (D31's fold, for every run now; CSS
-  // hides Away mode and the terminal, and ⋯ drives them; a shaped run's bar folds Run after too).
-  const shapedBar = isShapingRun(r);
-  screen.querySelector('.rd-bar-end')?.toggleAttribute('data-shaped', shapedBar);
+  // hides Away mode, and ⋯ drives it). Run after stays in the bar on every run, a shaped one's too (run page restyle 09).
   const barMore = screen.querySelector('.rd-bar-more');
   if (barMore) barMore.hidden = false;
   paintRdMenuCarriers(screen, r);
@@ -41838,6 +41841,10 @@ function paintRdHeader(screen, r) {
   // caret but disable "Resume at…" (a cap is a live decision).
   const resumeMore = screen.querySelector('.rd-resume-more');
   const resumeAt = screen.querySelector('.rd-resume-at');
+  // Run page restyle 09 (D5): Resume is the view's primary wherever it shows (its caret joins it); Pause is plain. After
+  // the guard above and the class only: it touches neither `disabled` nor the label (I1).
+  pauseBtn.classList.toggle('btn-primary', paused);
+  resumeMore?.classList.toggle('btn-primary', paused);
   if (resumeMore) {
     resumeMore.hidden = terminal || !paused || !r.pipelineId;
     keepVisible(resumeMore, !resumeMore.hidden && pauseNeedsModelMenu({ reason: r.pauseReason, limitScope: r.limitScope }));

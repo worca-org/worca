@@ -30,7 +30,7 @@ test('a member run\'s page has no Group row and no kind chip; its breadcrumb lin
   assert.equal(doc.querySelector('#run-detail .rd-page-head .kind-chip'), null, 'no kind chip');
   assert.equal(doc.querySelector('#run-detail .rd-bar .rd-crumbs a.rd-crumb:not([data-crumb])').getAttribute('href'), '#feature/feat_1');
   assert.deepEqual([...doc.querySelectorAll('#run-detail .rd-bar .rd-crumbs .rd-crumb')].map(text), ['Runs', 'Run tags', 'Run 3']);
-  assert.equal(doc.querySelector('#run-detail .rd-page-head .rd-page-meta'), null, 'the title meta line is gone');
+  assert.equal(doc.querySelector('#run-detail .rd-page-meta'), null, 'the meta line is gone: the header state line names the project');
   ctx.dispatch({ type: 'state', runId: 'r3', status: 'running', steps: [], active: [] });   // a repaint
   await ctx.settle();
   assert.equal(doc.querySelector('#run-detail .rd-page-head .kind-chip'), null, 'still no chip after a repaint');

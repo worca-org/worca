@@ -429,7 +429,7 @@ test('1692 conflicts, no pull request: the lines on the branch row; the row that
   assert.deepEqual(rowActs, ['base-pipeline', 'base-pipeline-more']);
   // The state line says the run's state; the conflicts are the row that needs you's (run 07). The head keeps its group.
   const line = doc(ctx).querySelector('#hist-detail .hd-header > .run-state-line');
-  assert.equal(line.textContent, 'Ready to ship · not in feat/log-ux yet');
+  assert.equal(line.dataset.text, 'Ready to ship · not in feat/log-ux yet');
   assert.equal(glance(ctx).querySelector('.rd-sheet-head').classList.contains('is-bare'), false, 'its group is home');
 
   click(ctx.window, need.querySelector('[data-act="base-pipeline-more"]'));

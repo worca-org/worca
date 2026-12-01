@@ -64,9 +64,9 @@ Every finished run keeps its full record, with one tab for each part:
   lands, every stop shown; before a pull request opens its stop says what the run's PR policy does, "Not opened by
   this run · Worca default"), **Now** says what runs, one row per task or step with its time and model, and once the
   run finished its work **Result** gives the review's verdict, the tasks done, the files changed and the artifacts,
-  each a way into its tab. The **Details** strip holds the project, labels, cost tags, group, where the agents ran
-  (Sandbox), what it reran and, at Expert, its worktree; the findings, the Perspective checklists and the skills
-  follow, each in its own card.
+  each a way into its tab. The **Details** strip holds the labels, cost tags, group, where the agents ran
+  (Sandbox), what it reran and, at Expert, its worktree (the line under the run's title names its project and when it
+  started); the findings, the Perspective checklists and the skills follow, each in its own card.
 - **Task**: the task the run was started with.
 - **Diff**: every changed file with its +/− and patch. It takes line comments ([Diff comments](diff-comments.md)).
 - **Artifacts**: the plans, reviews and other files the steps wrote.

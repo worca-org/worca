@@ -505,7 +505,7 @@ test('paintStateLine: with `where`, the step stands where the stage stood', () =
   };
   paint({ state: 'paused', word: 'Paused', line: 'Build · paused · cost limit', progress: stages('Build') });
   const nodes = [...host.children];
-  assert.equal(nodes.length, 3);
+  assert.equal(nodes.length, 5, 'dot, word, step, facts, chips (run page restyle 09, C4)');
   const paused = { state: 'paused', word: 'Paused', line: 'Build · paused · cost limit', progress: stages('Build') };
   assert.equal(paint(paused), 'Paused · Build', 'today, without where');
   assert.equal(paint(paused, { where: 'Implementation' }), 'Paused · Implementation');
@@ -548,7 +548,7 @@ test('paintStateLine is idempotent: the same nodes after two paints, the text an
   const m = { state: 'working', dot: 'amber', pulse: true, word: 'Working', line: 'Build · Implementation', barLine: 'Implementation', progress: stages('Build') };
   paintStateLine(host, m, { stageBar: true });
   const nodes = [...host.children];
-  assert.equal(nodes.length, 3);
+  assert.equal(nodes.length, 5, 'dot, word, step, facts, chips (run page restyle 09, C4)');
   assert.ok(nodes[0].classList.contains('status-dot') && nodes[0].classList.contains('is-amber'));
   assert.equal(nodes[1].className, 'run-state-word');
   assert.equal(nodes[2].className, 'run-state-step');

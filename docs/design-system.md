@@ -625,7 +625,7 @@ spend card.
 ### Card head
 The first line of a card is its headline. When the page title sits above the card (the group page), the state is the
 headline: `.run-status-word`, 1–3 words at `--fs-section` / 600 / `--lh-title`, never truncated, the status dot centred
-on it and the head buttons and the Live switch centred on its line (`.rd-sheet-head`, `--rd-word-line`). Under it,
+on it and the head buttons centred on its line (`.rd-sheet-head`, `--rd-word-line`). Under it,
 `.run-status-detail`: 12px `--ink-2`, at most 2 lines (the whole text as its tooltip), and only what no row below says
 ("not in dev yet", "Failed · Build · Implementation" → "Build · Implementation", "14 files changed in a copy",
 "conflicts with dev", GitHub's verdict); absent otherwise. A reason that leads somewhere is the status itself as one
@@ -633,11 +633,15 @@ on it and the head buttons and the Live switch centred on its line (`.rd-sheet-h
 your confirmation reads "Needs your confirmation: R-ux-2", linked to its Ship card on Requirements.
 
 On the run page the state is not the card's: the header's state line under the title says it on every tab
-(`.run-state-line`: the dot or symbol, the state word at 13px / 600, then "· step" in `--ink-2`, one line, the
-step cut with "…"). The step is the one the run status line's bubble is on, and none while it has no bubble; a run
+(`.run-state-line`: the dot or symbol, the state word at 13px / 600, then "· step" in `--ink-2`, then the facts,
+"· project · started 13:21" in `--ink-2` (a saved run's day and clock, with no "started"), then the chips: the person
+on a shared deployment, then the run's Folder or No project chip; one line, the facts cut with "…" first, then the
+step). The step is the one the run status line's bubble is on, and none while it has no bubble; a run
 whose line has no steps keeps the step it said (see Run status line). Since run page restyle run 06 the state line
 also says the reason, a timing or a verdict for every run ("Paused · cost limit", "Needs you · conflicts with dev",
-"Ready to ship · not in dev yet"). Since run 08 the card has no status block: it starts with Progress (`.rov-lead`: the
+"Ready to ship · not in dev yet"). Since run 09 the Overview reads as drawn, the mark, the word, the project and the
+time: the step and the reason hide while it is the open tab and show on every other tab. The line's name for a screen
+reader (`data-text`) is the state, the step and the reason, never the facts. Since run 08 the card has no status block: it starts with Progress (`.rov-lead`: the
 headline says the state once, then Time and Cost, then the run status line, or for a line with no steps the old stage
 bar, `.rov-oldbar`), the role reviews are the Now card's rows, and the head buttons end the route's current row, or,
 with no route, sit in the Where the work is card's head. While a question waits, only the state line leads to it. The
@@ -645,8 +649,9 @@ state line and the headline are painted from one model, so their words and colou
 
 A card with its own title
 (the chat run card) keeps the state at 13px / 600 under it. Its head is one row centred on the title's line box (no
-margin on the title, no nudge on the dot), the project is the meta line right under it, and a single run has no kind
-chip, as the run page title (a PR fix run's fix line leads with "PR fix run"); a group keeps its chip
+margin on the title, no nudge on the dot), the project is the meta line right under it, and a single run's title has
+no kind chip, as the run page title, whose state line under it carries the Folder or No project chip (a PR fix run's
+fix line leads with "PR fix run"); a group keeps its chip
 (`Feature · 3 runs`, `Shaping`), as the group page title. Titles are static or short ("Change Away mode?"); dynamic
 names go in the target or meta line (`.ask-mcard-target`); a title that can still grow (a run or feature name) gets
 an ellipsis and its text as a tooltip. Chips say the kind or state once; the line after a chip never repeats its word.
@@ -658,6 +663,16 @@ where that stop's own main is the one primary, and absent while Worca works or t
 carries `aria-disabled` and its reason as `title` and `aria-description`; a refusal shows in a
 `p.run-status-err[role="alert"]` beside it. The chat card's state line holds the same main at its right. There is no
 Create PR and no View PR ▾ in the head: Create N PRs is on the Ship card, and the PR actions are in the page bar's ⋯ menu.
+### Run header
+The run page's header row (`.rd-bar-end`, live and saved, ending the title row on the full page and the bar in the Chat
+run panel) reads the tools, Run after, the run's state buttons, then ⋯ (run page restyle 09). The tools are the tool
+panel's strip, Terminal, Browser and Files (Design when it shows), drawn as one joined group of 32px icons: each icon
+draws its own edge, neighbours overlap by 1px so one `--line` divider shows, and only the group's outer corners are
+`--r-sm`; the tool panel's Overview icon is not shown there. The group follows the run screen, not the window: under
+760px of the `rd` container it hides and ⋯ lists the tools; the Chat run panel never shows it. Run after (Advanced)
+shows on every run, a shaped one too, and is never a ⋯ item. Resume is the view's one primary wherever it shows (its
+caret too); Stop is a plain `.btn` with a red glyph. While a question waits its card above the tabs holds the one
+primary: the bar has no Answer, on the page or in the panel.
 ### Route
 The run page's read-only "Where the work is" route (`.rd-route`, `ui/public/run-head.mjs` `routeModel` /
 `renderRoute`), in the Where the work is card (`.rov-where`), at every level from the start of the run. The card's
@@ -708,7 +723,7 @@ the run card's Progress card, under its headline and numerals (`.rov-line`, `.ro
 four hosts with one painter: the live and the saved run page, each on the full page and in the chat's run panel. It shows at every level.
 A run whose line has no steps (a v1 manifest, an Auto run still choosing its workflow) shows the old stage bar under
 it instead (`.rov-lead > .rov-oldbar`, `paintProgressBar`), with its "Run progress" focus stop on the live page, and
-the header's state line keeps the step it said (with the reason, as for every run since run 06); the Progress card's
+the header's state line keeps the step it said (with the reason off the Overview, as for every run); the Progress card's
 headline is then the page model's word. A line with steps hides that bar, and nothing in it takes the focus. The Runs list,
 the chat run card, the home tile and the group page keep the four-stage bar.
 The line is not a control: nothing in it takes focus, and a step's name and state show on hover (`title`). A screen
@@ -744,7 +759,7 @@ worktree", "Between steps"). Once the run finished its work Result takes its pla
 changed (+added −removed, into the Diff tab; a Folder run's copy, into Changes) and the artifacts (Advanced; Simple on
 a run without a project); a row whose data has not landed is left out, and a card with no row hides. Where the work
 is (`section.rov-card.rov-where`) holds the route (see Route), the head buttons and the Local copy group, and hides
-with nothing to show. The Details strip follows (`dl.rd-kv.rov-strip`, "Details"): Project, Labels, Cost tags, Group
+with nothing to show. The Details strip follows (`dl.rd-kv.rov-strip`, "Details"): Labels, Cost tags, Group
 (Advanced: "None" and Add), Sandbox (where the agents run; "Not sandboxed" links Choose a setup), Rerun and, on a saved
 git run, Worktree (Expert: Released, Retained or Checked out, then its note or its path's copy button), each cell its
 label over its value and its one control at the right. Then the blocks the canvas does not draw, each in the card
@@ -1102,8 +1117,9 @@ a coloured word for a state.
   are the Progress card's numerals. A list of chips goes in its own labelled row, for example the Cost tags cell of
   the run page's Details strip, never stacked inside a tile or a numeral. The value is sans with tabular figures.
 - Run and group pages share one head: the bar (Back, a 28px chevron `Back to Runs`, in every layout; the breadcrumb
-  `Runs › Run tags › Run 2` beside it when the list stands beside the page; Run after; on the right the one primary
-  action, Stop, ⋯), the title (one line, cut with "…" where the column ends; the cut is CSS only, the stored name is
+  `Runs › Run tags › Run 2` beside it when the list stands beside the page; on a run page the tools, Run after, the
+  run's state buttons and ⋯, see Run header; on the group page Run after, then on the right the one primary action,
+  Stop, ⋯), the title (one line, cut with "…" where the column ends; the cut is CSS only, the stored name is
   whole, its tooltip holds it, and the bar repeats it once the title scrolls away). A run page's title has no kind chip:
   a run in a group has no group row in its facts block, and the breadcrumb names and links its group. A group page's
   title keeps its kind chip (`Feature` / `Chain` / `Group`). The run page's header has no box: its edges are the tabs'
@@ -1114,9 +1130,10 @@ a coloured word for a state.
   block (`.rd-kv`: 12px `--ink-2` labels, 13px values, one row per fact and one place to edit it; a quiet button that
   leads a value pulls back by its padding so its text sits on the value column). On the run page there is no status
   block: the Progress card leads (its headline, Time and Cost, the run status line; see Run page cards and Run status
-  line), the state line says the state and the reason and names the step the line is on where it named the stage
-  (`Paused · Implementation`), then Now or Result beside Where the work is (its route ends with the head buttons) and
-  the Details strip (Project, Labels, Cost tags, Group, Sandbox, Rerun, Worktree), each fact a cell. The
+  line), the state line says the state, the project and the start time, and off the Overview the reason and the step
+  the line is on where it named the stage (`Paused · Implementation`), then Now or Result beside Where the work is (its
+  route ends with the head buttons) and the Details strip (Labels, Cost tags, Group, Sandbox, Rerun, Worktree), each
+  fact a cell. The
   group and feature pages add their tiles under it (`--fs-stat` sans values with tabular figures, `--pad-tile`
   padding); the run pages have none. No PR bar, no kept-work, merge-back or Apply box: their actions are head buttons.
   The branch's own facts are lines of the route, never of the header: the branch row says "published to origin" or
@@ -1126,8 +1143,10 @@ a coloured word for a state.
   run's stages are known, it keeps its last paint (its edge still) until the next run has a bar. It hides only when a
   run needs you through its PR, or the group fails, stops or ends. This is the group page's one exception to "waiting
   runs have no bar"; list rows keep that rule, and the run page's status line shows in every state.
-- The run page's ⋯ holds run-scope actions, the same on the live and saved pages at every level: Away mode (while
-  live), Save as preset, Terminal (Ctrl+`), then Report this run and Archive (Restore once archived). Archive asks
+- The run page's ⋯ holds run-scope actions, the same on the live and saved pages at every level: Save as preset,
+  Rerun, Away mode (while live), the tools only while the run screen is under 760px and not in the Chat run panel
+  (Terminal Ctrl+`, Browser Ctrl+Shift+F, Files Ctrl+Shift+E; a disabled tool keeps its reason as its tooltip), then
+  Report this run and Archive (Restore once archived). Archive asks
   "Archive this run?" and is disabled, with the reason as its tooltip, while a local copy is open or kept work waits.
   The bar never makes an Archive or Report button: a failed run's Report this run is in ⋯ and in the card head.
   ⋯ = this run; ▾ = this pull request.

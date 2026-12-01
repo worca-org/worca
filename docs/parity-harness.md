@@ -134,7 +134,7 @@ One row per selector in `tools/parity/visual-masks.json` (`test/parity-visual.te
 | `runs` | `.runs-row-prog` | a run row's progress bar, whose fill tracks the held run's live progress |
 | `live-run` | `.runs-row-sub` | the side list's run rows: the held run's live status or step line |
 | `live-run` | `.runs-row-prog` | the side list's progress bars, filling with the held run's live progress |
-| `live-run` | `.rd-page-meta` | the run's start day and clock in the page head (real server time) |
+| `live-run` | `.run-state-facts` | the run's start day and clock in the header's state line (real server time) |
 | `live-run` | `.rov-nums` | the Progress card's numerals: the live run's ticking time (agent time in its tooltip when parallel) and cost |
 | `live-run` | `.nrun .dur` | a running graph node's elapsed duration |
 | `live-run` | `.nrun .cost` | a running graph node's accumulating cost |
@@ -146,7 +146,7 @@ One row per selector in `tools/parity/visual-masks.json` (`test/parity-visual.te
 | `history` | `.hd-cost` | the run's total cost, summed from per-step usage |
 | `history` | `.hd-cmt-time` | a comment's timestamp (real time of the seeded comment) |
 | `history` | `.rd-cost-row` | the Cost-tags row, whose chips carry the run's cost and dates |
-| `history` | `.rd-page-meta` | the run's start day and clock in the page head (real server time) |
+| `history` | `.run-state-facts` | the run's start day and clock in the header's state line (real server time) |
 | `history` | `.rov-nums` | the Progress card's numerals: the run's elapsed time (agent time in its tooltip when parallel), cost and changes |
 | `chat-home` | `.chat-run-tile-stats` | a run tile's agents done, elapsed time and cost of the held run (removed in 3 runs: the elapsed seconds differed) |
 | `chat-home` | `.runs-row-sub` | the chats list's rows (shown by default): a chat's last activity clock (real server time) |

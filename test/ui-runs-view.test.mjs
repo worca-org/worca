@@ -477,10 +477,11 @@ test('an archived run opened from the loaded feed shows its project in the glanc
   await pickView(window, doc, 'Archived');
   click(window, rowEl(doc, '[data-pipeline-id="cccc0009"]')); await settle(window);
   assert.equal(window.location.hash, `#history/${KEY}/cccc0009`);
-  const meta = doc.querySelector('#hist-detail .hd-glance .rd-page-meta');
-  assert.ok(meta, 'the glance head carries a meta line');
-  assert.doesNotMatch(meta.textContent, /\(no project\)/);
-  assert.match(meta.textContent, /proj/, 'the project name comes from the archived row');
+  // Run page restyle 09 (C4): the header's state line names the project.
+  const facts = doc.querySelector('#hist-detail .hd-header > .run-state-line .run-state-facts');
+  assert.ok(facts, 'the state line carries the facts');
+  assert.doesNotMatch(facts.textContent, /\(no project\)/);
+  assert.match(facts.textContent, /proj/, 'the project name comes from the archived row');
   assert.equal(doc.querySelector('#hist-detail .rd-page-title').textContent, 'Archived thing',
     'the title comes from the archived row, not the raw id');
 });
@@ -492,10 +493,10 @@ test('a deep-linked archived run on a cold feed repairs its stub record once the
   const { window, doc } = await boot({ url: `http://localhost:4317/#history/${KEY}/cccc0009` });
   await settle(window, 8);
   assert.equal(window.location.hash, `#history/${KEY}/cccc0009`);
-  const meta = doc.querySelector('#hist-detail .hd-glance .rd-page-meta');
-  assert.ok(meta, 'the glance head carries a meta line');
-  assert.doesNotMatch(meta.textContent, /\(no project\)/, 'the stub never sticks');
-  assert.match(meta.textContent, /proj/);
+  const facts = doc.querySelector('#hist-detail .hd-header > .run-state-line .run-state-facts');
+  assert.ok(facts, 'the state line carries the facts');
+  assert.doesNotMatch(facts.textContent, /\(no project\)/, 'the stub never sticks');
+  assert.match(facts.textContent, /proj/);
   assert.equal(doc.querySelector('#hist-detail .rd-page-title').textContent, 'Archived thing');
 });
 

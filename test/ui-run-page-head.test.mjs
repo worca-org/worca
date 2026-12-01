@@ -78,10 +78,11 @@ test('facts block: the Details strip\'s cells in their order in both templates (
     const kv = tpl(id).querySelector('.rd-sheet.rov > dl.rd-kv.rov-strip[aria-label="Details"]');
     // No Pull request row: the route's PR stop says the policy (C8). The saved page adds its Worktree cell (Expert, git).
     const saved = id === 'hist-detail-tpl';
-    assert.deepEqual([...kv.children].map((r) => r.dataset.fact), ['project', 'labels', 'tags', 'group', 'sandbox', 'rerun', ...(saved ? ['worktree'] : [])], id);
+    // Run page restyle 09 (S17): no Project cell: the header's state line names the project and the start time.
+    assert.deepEqual([...kv.children].map((r) => r.dataset.fact), ['labels', 'tags', 'group', 'sandbox', 'rerun', ...(saved ? ['worktree'] : [])], id);
     assert.ok(kv.querySelector('[data-fact="group"] > .rd-group-line'), `${id}: the group line is the Group cell's value`);
     assert.deepEqual([...kv.children].map((r) => r.querySelector('.rd-kv-k').textContent),
-      ['Project', 'Labels', 'Cost tags', 'Group', 'Sandbox', 'Rerun', ...(saved ? ['Worktree'] : [])], `${id}: the labels`);
+      ['Labels', 'Cost tags', 'Group', 'Sandbox', 'Rerun', ...(saved ? ['Worktree'] : [])], `${id}: the labels`);
     if (saved) {
       const wt = kv.querySelector('[data-fact="worktree"]');
       assert.equal(wt.dataset.minLevel, 'expert');

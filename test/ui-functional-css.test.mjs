@@ -227,11 +227,15 @@ function winning(el, prop) {
 }
 
 test('run page bar: every .rd-bar-end button is one height, font size and padding on both bars (weight: the primary 600, the rest 500); ⋯ is a bordered square', () => {
+  // Run page restyle 09 (C1, C3): the tool group leads the row (the tool panel's strip: Overview, a hidden Design,
+  // Terminal, Browser, Files), and Stop is a plain .btn with a red glyph.
+  const icon = (kind, extra = '') => `<button class="btn btn-sm btn-quiet btn-icon tool-icon${kind ? '' : ' tool-icon-overview'}"${kind ? ` data-tool-kind="${kind}"` : ''}${extra}></button>`;
   const end = (bar) => `<div class="${bar}"><span class="rd-bar-end">
+    <span class="tool-icons" data-tool-icons role="group">${icon('')}${icon('design', ' hidden')}${icon('terminal')}${icon('browser')}${icon('files')}</span>
     <button class="btn ${bar === 'rd-bar' ? 'rd' : 'hd'}-after"></button>
     <span class="rd-actions"><button class="btn btn-sm btn-primary" data-k="primary"></button><button class="btn btn-sm" data-k="made"></button></span>
     <div class="btn-split mini"><button class="btn" data-k="split"></button><button class="btn btn-icon btn-split-more"></button></div>
-    <button class="btn btn-danger" data-k="stop"></button>
+    <button class="btn ${bar === 'rd-bar' ? 'rd' : 'hd'}-stop" data-k="stop"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"></svg></button>
     <button class="btn btn-quiet btn-icon ${bar === 'rd-bar' ? 'rd' : 'hd'}-bar-more"></button>
     <span class="crp-bar-btns"><button class="btn crp-full"></button></span>
   </span></div>`;
@@ -259,7 +263,77 @@ test('run page bar: every .rd-bar-end button is one height, font size and paddin
     assert.equal(winning(more, 'background').value, 'var(--panel)', `${bar} ⋯ background (by "${winning(more, 'background').by}")`);
     // The chat panel's Open full page / Close keep their own square (padding 0), not the bar's labelled padding.
     assert.equal(winning(q('.crp-full'), 'padding-left').value, '0px', `${bar} .crp-full padding (by "${winning(q('.crp-full'), 'padding-left').by}")`);
+    // C3: the three tools as one joined group, drawn by the icons themselves (single-value properties, read by name; the
+    // source writes a square corner as 0, which jsdom reads back as 0px).
+    const kind = (k) => q(`.tool-icons > .tool-icon[data-tool-kind="${k}"]`);
+    const w = (el, p) => winning(el, p).value;
+    for (const k of ['terminal', 'browser', 'files']) {
+      const el = kind(k);
+      assert.equal(w(el, 'height'), '32px', `${bar} ${k}: height`);
+      assert.equal(w(el, 'width'), '32px', `${bar} ${k}: width`);
+      assert.equal(w(el, 'border-color'), 'var(--line-2)', `${bar} ${k}: border (by "${winning(el, 'border-color').by}")`);
+      assert.equal(w(el, 'background'), 'var(--panel)', `${bar} ${k}: background (by "${winning(el, 'background').by}")`);
+      assert.equal(w(el, 'color'), 'var(--ink)', `${bar} ${k}: colour`);
+    }
+    assert.equal(w(kind('terminal'), 'border-top-left-radius'), 'var(--r-sm)', `${bar} Terminal: the group's left corners`);
+    assert.equal(w(kind('terminal'), 'border-bottom-left-radius'), 'var(--r-sm)');
+    assert.notEqual(w(kind('terminal'), 'margin-left'), '-1px', `${bar} Terminal: the first visible icon does not overlap`);
+    assert.equal(w(kind('terminal'), 'border-top-right-radius'), '0px', `${bar} Terminal: square on the inside`);
+    assert.equal(w(kind('browser'), 'margin-left'), '-1px', `${bar} Browser: overlaps its neighbour by the 1px edge`);
+    assert.equal(w(kind('browser'), 'border-left-color'), 'var(--line)', `${bar} Browser: one divider`);
+    assert.equal(w(kind('browser'), 'border-top-left-radius'), '0px');
+    assert.equal(w(kind('browser'), 'border-bottom-left-radius'), '0px');
+    assert.equal(w(kind('browser'), 'border-top-right-radius'), '0px');
+    assert.equal(w(kind('files'), 'border-top-right-radius'), 'var(--r-sm)', `${bar} Files: the group's right corners`);
+    assert.equal(w(kind('files'), 'border-bottom-right-radius'), 'var(--r-sm)');
+    assert.equal(w(kind('files'), 'border-top-left-radius'), '0px');
+    assert.equal(w(q('.tool-icons'), 'gap'), '0px', `${bar}: the group has no gap`);
+    assert.equal(w(q('.tool-icons > .tool-icon-overview'), 'display'), 'none', `${bar}: no Overview icon on a run screen (D2)`);
+    const pressed = kind('browser');
+    pressed.setAttribute('aria-pressed', 'true');
+    assert.equal(w(pressed, 'background'), 'var(--hover)', `${bar}: a pressed tool keeps its look (by "${winning(pressed, 'background').by}")`);
+    pressed.removeAttribute('aria-pressed');
+    // D5: Stop keeps .btn's fill and wears a red glyph.
+    const stop = q('[data-k="stop"]');
+    assert.equal(winning(stop, 'background').by, '.btn', `${bar} Stop: .btn's fill`);
+    assert.equal(w(stop.querySelector('svg'), 'color'), 'var(--red-ink)', `${bar} Stop: a red glyph`);
+    assert.equal(w(stop, 'flex'), '0 0 auto', `${bar} Stop keeps its size (flex:none)`);
+    assert.match(winning(stop, 'flex').by, /\.rd-stop,\.hd-stop/, `${bar} Stop's flex:none is by class, not by btn-danger`);
   }
+  document.body.innerHTML = '';
+});
+
+test('run page restyle 09 (C3, S2): the tool group hides under 760px of the rd container, never by the window; the panel shows none', () => {
+  const cond = (r) => r.parentRule?.conditionText || r.parentRule?.media?.mediaText || r.parentRule?.cssText?.split('{')[0] || '';
+  const hide = flat.filter((r) => r.parentRule && r.style.getPropertyValue('display') === 'none' && sels(r).some((s) => /\.rd-bar-end > \.tool-icons$/.test(s)));
+  assert.equal(hide.length, 1, hide.map((r) => r.selectorText).join(' | '));
+  assert.match(cond(hide[0]), /^(@container\s+)?rd \(max-width: ?759\.98px\)\s*$/);
+  assert.deepEqual(flat.filter((r) => /\.tool-icons/.test(r.selectorText) && /max-width:\s*760px/.test(cond(r))).map((r) => r.selectorText), [], 'no viewport rule');
+  // I17: no display on the group outside the container hide, so the panel's own hide still wins.
+  document.body.innerHTML = '<div class="crp"><div class="rd"><div class="rd-bar"><span class="rd-bar-end"><span class="tool-icons" data-tool-icons></span></span></div></div></div>';
+  const group = document.querySelector('.tool-icons');
+  assert.equal(winning(group, 'display').value, 'none', `the panel hides the tools (by "${winning(group, 'display').by}")`);
+  document.body.innerHTML = '';
+});
+
+// Run page restyle 09 (D7, Q6): on the Overview the state line reads as drawn (mark, word, project, time): one rule hides
+// the step and the reason while the open tab is Overview; every other tab keeps them. jsdom matches :has().
+test('run page restyle 09 (D7): the state line hides its step and reason on the Overview only; the facts stay', () => {
+  for (const [root, tab] of [['rd', 'rd-tab'], ['hd', 'hd-tab']]) {
+    document.body.innerHTML = `<div class="${root}"><header class="${root}-header"><div class="run-state-line"><span class="run-state-word"></span>`
+      + `<span class="run-state-step"></span><span class="run-state-facts"></span></div></header><div class="${root}-tabs">`
+      + `<button class="${tab} tab active" data-sec="overview"></button><button class="${tab} tab" data-sec="task"></button></div></div>`;
+    const step = document.querySelector('.run-state-step');
+    const facts = document.querySelector('.run-state-facts');
+    assert.equal(winning(step, 'display').value, 'none', `${root}: the Overview hides the step (by "${winning(step, 'display').by}")`);
+    assert.notEqual(winning(facts, 'display').value, 'none', `${root}: the facts stay`);
+    document.querySelector('[data-sec="overview"]').classList.remove('active');
+    document.querySelector('[data-sec="task"]').classList.add('active');
+    assert.notEqual(winning(step, 'display').value, 'none', `${root}: Task keeps the step`);
+  }
+  const rules = flat.filter((r) => /\.run-state-step/.test(r.selectorText) && /:has\(/.test(r.selectorText));
+  assert.equal(rules.length, 1, rules.map((r) => r.selectorText).join(' | '));
+  assert.deepEqual(Array.from({ length: rules[0].style.length }, (_, i) => rules[0].style[i]), ['display'], 'the rule declares nothing else');
   document.body.innerHTML = '';
 });
 

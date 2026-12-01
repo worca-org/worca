@@ -613,26 +613,31 @@ async function openPanelRun(pendingQuestion, route = 'chat/new/run/run-rr') {
 }
 const visiblePrimaries = (root) => [...root.querySelectorAll('.btn-primary')].filter((b) => !b.closest('[hidden], .hidden'));
 
-test('Chat side panel, small-runs Requirements: the bar\'s step button is plain, the step\'s Agree is the one primary', async () => {
+// Run page restyle 09 (D23): the Chat panel's bar has no Answer either: the step's card above the tabs holds the view's
+// one primary, as on the full page.
+test('Chat side panel, small-runs Requirements: no Answer in the bar, the step\'s Agree is the one primary', async () => {
   const { screen, bar } = await openPanelRun(REQ_ASK({ smallRuns: true }));
   assert.equal(screen.dataset.presentation, 'panel');
-  assert.deepEqual(barReads(barAnswer(bar)), ['Agree requirements', false]);
+  assert.equal(barAnswer(bar), null);
   const primaries = visiblePrimaries(screen);
   assert.equal(primaries.length, 1, primaries.map((b) => b.textContent).join(' | '));
   assert.ok(primaries[0].classList.contains('plan-approve'));
 });
 
-test('Chat side panel, no small-runs marker: the bar keeps dev\'s primary', async () => {
+test('Chat side panel, no small-runs marker: no Answer in the bar, the step\'s own button is the one primary', async () => {
   const { screen, bar } = await openPanelRun(REQ_ASK());
   assert.equal(screen.dataset.presentation, 'panel');
-  assert.deepEqual(barReads(barAnswer(bar)), ['Agree and plan', true]);
+  assert.equal(barAnswer(bar), null);
+  const primaries = visiblePrimaries(screen);
+  assert.equal(primaries.length, 1, primaries.map((b) => b.textContent).join(' | '));
+  assert.ok(primaries[0].closest('.rd-questions'), 'the step\'s card');
 });
 
-test('Chat side panel, the Care ask (only asked on a small-runs run): the bar\'s answer is not a primary', async () => {
+test('Chat side panel, the Care ask (only asked on a small-runs run): no Answer in the bar', async () => {
   const { screen, bar } = await openPanelRun({ id: 'care-1', kind: 'care', care: { pick: { position: 'thorough', reason: 'r' } } });
   assert.equal(screen.dataset.presentation, 'panel');
-  assert.ok(barAnswer(bar), 'the bar keeps its step button');
-  assert.equal(barAnswer(bar).classList.contains('btn-primary'), false);
+  assert.equal(barAnswer(bar), null);
+  assert.ok(visiblePrimaries(screen).every((b) => b.closest('.rd-questions')), 'no primary outside the card');
 });
 
 test('Effort: the care ask\'s registered title (the bar and headings read it) follows the flag, as the step card\'s does', async () => {

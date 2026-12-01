@@ -1,0 +1,32 @@
+/* ---------- The run page's header (run page restyle plan 3): the header row and the state line ---------- */
+/* The row reads the tool group, Run after, the run's state buttons, then ⋯ (runs.html). Product controls at their product
+   sizes (S6); narrow is the rd container under 760px (S2). Tokens only (S7); every radius a token or 0. */
+
+/* C3: the tool panel's strip as one joined group of three icons (Terminal, Browser, Files; Design when it shows). The
+   icons draw the edge themselves: a 32px bordered box is 30px inside, so neighbours overlap by 1px and one divider
+   shows. No `display` on the group here: the panel's own hide (.crp .tool-icons) must keep winning (I17). */
+:is(.rd,.hd) .rd-bar-end > .tool-icons{gap:0;}
+:is(.rd,.hd) .rd-bar-end > .tool-icons > .tool-icon-overview{display:none;}
+:is(.rd,.hd) .rd-bar-end > .tool-icons > .tool-icon[data-tool-kind]{background:var(--panel);border-color:var(--line-2);color:var(--ink);
+  border-top-left-radius:0;border-bottom-left-radius:0;border-top-right-radius:0;border-bottom-right-radius:0;}
+:is(.rd,.hd) .rd-bar-end > .tool-icons > .tool-icon[data-tool-kind]:hover:not(:disabled){background-color:var(--btn-hover);}
+:is(.rd,.hd) .rd-bar-end > .tool-icons > .tool-icon[data-tool-kind][aria-pressed="true"]{background:var(--hover);}
+:is(.rd,.hd) .rd-bar-end > .tool-icons > .tool-icon[data-tool-kind]:not([hidden]){border-top-left-radius:var(--r-sm);border-bottom-left-radius:var(--r-sm);}
+:is(.rd,.hd) .rd-bar-end > .tool-icons > .tool-icon[data-tool-kind]:not([hidden]) ~ .tool-icon[data-tool-kind]:not([hidden]){margin-left:-1px;
+  border-left-color:var(--line);border-top-left-radius:0;border-bottom-left-radius:0;}
+:is(.rd,.hd) .rd-bar-end > .tool-icons > .tool-icon[data-tool-kind]:last-child{border-top-right-radius:var(--r-sm);border-bottom-right-radius:var(--r-sm);}
+/* A focused icon is lifted, so its right neighbour does not paint over the ring. */
+:is(.rd,.hd) .rd-bar-end > .tool-icons > .tool-icon:focus-visible{position:relative;z-index:1;}
+@container rd (max-width: 759.98px){ :is(.rd,.hd) .rd-bar-end > .tool-icons{display:none;} }
+
+/* D5: Stop is a plain .btn with a red glyph (the svg is fill="currentColor"). */
+:is(.rd-stop,.hd-stop) > svg{color:var(--red-ink);}
+
+/* C4: the state line under the title. After the mark, the word and the step: the facts (" · project · started …") and
+   the chips (the person, the run's kind). One line cut with "…": the facts give way first, then the step, then the word
+   (run-card.css). white-space:pre keeps the facts' leading space. */
+.run-state-facts{flex:0 1000 auto;min-width:0;white-space:pre;overflow:hidden;text-overflow:ellipsis;color:var(--ink-2);}
+.run-state-chips{flex:none;display:inline-flex;align-items:center;gap:6px;margin-left:8px;}
+.run-state-chips:empty{display:none;}
+/* D7: the Overview reads as drawn (mark, word, project, time): the step and the reason hide while it is the open tab. */
+:is(.rd,.hd):has(:is(.rd-tab,.hd-tab).active[data-sec="overview"]) .run-state-step{display:none;}
