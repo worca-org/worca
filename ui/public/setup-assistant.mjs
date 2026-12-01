@@ -129,6 +129,46 @@ export function initialAnswers({ saved, detect = null, entry = 'first', step = n
 const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** Whether `/api/providers` says Copilot is signed in: here, or on the credential broker's key page. */
 const copilotConnectedIn = (pv) => !!pv?.copilot?.connected || pv?.broker?.providers?.copilot?.state === 'set';
+
+// <tenant>.ghe.com: the tenant is ONE DNS label. The browser cannot load src/core, so this mirrors
+// src/core/ghe-host.mjs normalizeGheHost (a test pins them equal).
+const GHE_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ghe\.com$/;
+/** The bare lower-case tenant host for typed input, or null when it is not one. Never throws. */
+export function normalizeGheHost(input) {
+  if (typeof input !== 'string') return null;
+  let s = input.trim().toLowerCase();
+  if (s.startsWith('https://')) s = s.slice('https://'.length);
+  if (s.endsWith('/')) s = s.slice(0, -1);
+  return GHE_HOST_RE.test(s) ? s : null;
+}
+/** The GitHub host a Copilot plan signs in to: github.com, or the GHE.com tenant (null = no usable host). Mirrors copilotBlockHost. */
+export function copilotHostOf(accountType, host) {
+  return accountType === 'ghe-com' ? normalizeGheHost(host) : 'github.com';
+}
+/** The apply field name the GHE.com host input carries (markField). */
+const HOST_FIELD = 'access.copilot.enterpriseHost';
+/** The server's refusals of the host (settings.mjs) name the field; any other save refusal is not about the host. */
+const HOST_REFUSAL = /enterpriseHost/;
+/** The Host field's gate reason and refusal. */
+export const GHE_HOST_LINE = 'Enter your GHE.com tenant, like acme.ghe.com';
+/** The gate reason while a signed-in account's plan or host asks to move to another GitHub host. */
+export const COPILOT_MOVE_LINE = 'Switch and sign in, or cancel the switch, to continue';
+/**
+ * `{ from, to }` when the plan and host on screen move a connected account to another GitHub host (the server signs the
+ * account out in the same write), else null. `from` is where the saved sign-in lives (null: a tenant setting without a
+ * usable host); `to` is null while the typed host is not valid yet. No move with the credential broker on.
+ */
+export function copilotHostMove(saved, answers) {
+  const pv = saved?.providers || {}; const a = answers?.access;
+  if (pv.broker?.enabled || !a?.copilot || !a.copilotConnected) return null;
+  const from = pv.copilot?.githubHost || (pv.copilot?.accountType === 'ghe-com' ? null : 'github.com');
+  const to = copilotHostOf(a.copilotAccount, a.copilotHost);
+  return to !== from ? { from, to } : null;
+}
+/** The plan on screen as the PATCH /api/providers/copilot body: the host (normalized, null while invalid) only with GHE.com. */
+function copilotPlanBody(a) {
+  return { accountType: a.copilotAccount, ...(a.copilotAccount === 'ghe-com' ? { enterpriseHost: normalizeGheHost(a.copilotHost) } : {}) };
+}
 function answersFrom(saved, detect, entry, step) {
   const s = saved.settings || {}; const p = saved.proxy?.settings || {}; const pv = saved.providers || {};
   let host = ''; let port = '';
@@ -147,7 +187,7 @@ function answersFrom(saved, detect, entry, step) {
     access: {
       claude: check('claude')?.state === 'ok' || (!cpConnected && !pv.openai?.configured && !pv.anthropic?.configured),
       copilot: cpConnected || (entry === 'fix' && step === 'access'),
-      copilotAccount: pv.copilot?.accountType || 'individual', copilotConnected: cpConnected, copilotLogin: pv.copilot?.login || '',
+      copilotAccount: pv.copilot?.accountType || 'individual', copilotHost: pv.copilot?.enterpriseHost || '', copilotConnected: cpConnected, copilotLogin: pv.copilot?.login || '',
       openai: !!pv.openai?.configured, openaiUrl: pv.openai?.baseUrl || '', openaiKey: '',
       anthropic: !!pv.anthropic?.configured, anthropicUrl: pv.anthropic?.baseUrl || '', anthropicKey: '',
       importModels: [],
@@ -206,17 +246,19 @@ export function buildApplyBody(saved, answers) {
   if (login) (body.network ||= {}).login = login;
   const a = answers.access; const pv = saved.providers || {};
   const cpSaved = copilotConnectedIn(pv);
-  // The Plan control is hidden for a saved tenant (paintAccess), so the saved account type decides here too: an answer kept across a
-  // re-read of the saved settings (load({ keepAnswers: true })) must not move a tenant saved elsewhere onto a plan.
-  const account = pv.copilot?.accountType === COPILOT_TENANT ? COPILOT_TENANT : a.copilotAccount;
   if (pv.broker?.enabled) {
     // The sign-in is kept on the key page: the server refuses signIn, and the Plan control is hidden, so only the imports ride.
     if (a.copilot && a.importModels.length) body.access = { ...body.access, copilot: { importModels: a.importModels } };
-  } else if (a.copilot && ((a.copilotConnected && !cpSaved) || account !== (pv.copilot?.accountType || 'individual') || a.importModels.length)) {
-    // An unchanged account type is left out: the server re-checks a tenant's host whenever accountType is sent, so a
-    // tenant setting without a usable host would refuse the whole Apply over an import.
-    body.access = { ...body.access, copilot: { ...(account !== (pv.copilot?.accountType || 'individual') ? { accountType: account } : {}), signIn: true,
-      ...(a.importModels.length ? { importModels: a.importModels } : {}) } };
+  } else if (a.copilot) {
+    // GHE.com: the host rides whenever the plan does, and alone when only the host on screen differs from the saved one.
+    // The raw trimmed text is the fallback for a gate that was bypassed: the server then refuses it as a field error.
+    const tenant = a.copilotAccount === 'ghe-com';
+    const host = tenant ? (normalizeGheHost(a.copilotHost) || String(a.copilotHost || '').trim()) : null;
+    const hostMoved = tenant && (host || null) !== (pv.copilot?.enterpriseHost || null);
+    if ((a.copilotConnected && !cpSaved) || a.copilotAccount !== (pv.copilot?.accountType || 'individual') || hostMoved || a.importModels.length) {
+      body.access = { ...body.access, copilot: { accountType: a.copilotAccount, ...(tenant ? { enterpriseHost: host } : {}), signIn: true,
+        ...(a.importModels.length ? { importModels: a.importModels } : {}) } };
+    }
   }
   for (const name of ['openai', 'anthropic']) {
     if (!a[name]) continue;
@@ -282,6 +324,10 @@ export function nextGate(step, answers, { saved, tested = null, now = Date.now()
   if (step === 'access') {
     const a = answers.access;
     if (!a.claude && !a.copilot && !a.openai && !a.anthropic) return { ok: false, reason: 'Pick at least one source' };
+    if (a.copilot && !saved?.providers?.broker?.enabled) {
+      if (a.copilotAccount === 'ghe-com' && !normalizeGheHost(a.copilotHost)) return { ok: false, reason: GHE_HOST_LINE };
+      if (copilotHostMove(saved, answers)) return { ok: false, reason: COPILOT_MOVE_LINE };
+    }
     if (a.copilot && !a.copilotConnected) return { ok: false, reason: 'Sign in to GitHub Copilot to continue' };
     if (a.openai && !a.openaiUrl.trim()) return { ok: false, reason: 'Enter the server address' };
     const claude = (detect?.checks || []).find((c) => c.id === 'claude');
@@ -333,11 +379,7 @@ const TITLES = Object.freeze({ check: 'Let’s set up Worca', network: 'How does
   models: 'Which models should do the work?', work: 'How do you want to work?', review: 'Check and apply' });
 const CHECK_BADGE = Object.freeze({ ok: ['green', 'OK'], warn: ['amber', 'Check'], no: ['grey', 'No'] });
 const STATE_BADGE = Object.freeze({ ok: ['green', 'Done'], failed: ['red', 'Failed'], skipped: ['grey', 'Skipped'], refused: ['amber', 'Refused'] });
-const COPILOT_PLANS = Object.freeze([['individual', 'Individual'], ['business', 'Business'], ['enterprise', 'Enterprise']]);
-/** The saved account type of a GHE.com tenant. The Plan control has no such plan, so a saved tenant is shown, never re-picked. */
-const COPILOT_TENANT = 'ghe-com';
-/** The line a saved tenant stands in for the Plan control: githubHost is null for a tenant setting without a usable host. */
-const copilotTenantLine = (c) => `GHE.com tenant: ${c.githubHost || 'no valid host saved'}. Change it under Models › Providers.`;
+const COPILOT_PLANS = Object.freeze([['individual', 'Individual'], ['business', 'Business'], ['enterprise', 'Enterprise'], ['ghe-com', 'GHE.com tenant']]);
 const TIMEOUTS = Object.freeze([['connectMs', 'Connect timeout (s)'], ['authMs', 'Login timeout (s)'], ['idleMs', 'Idle timeout (s)']]);
 const LEVEL_HINT = 'Finish to earn your first level.';
 const NO_PROVIDER_LINE = 'Sign in to a model provider to earn your first level.';
@@ -382,7 +424,9 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
   const call = async (url, opts) => { try { return await fetchJson(url, opts); } catch { return { ok: false, status: 0, data: { error: UNREACHABLE } }; } };
   const S = { step, saved: null, detect: null, answers: null, opened: null, loadError: '', tested: null, testing: false, testResults: [],
     applying: false, early: [], job: null, results: new Map(), body: null, done: null, error: '', errField: null, pollT: null, pollFails: 0, passT: null,
-    cpFlow: null, cpT: null, copilotModels: [], expanded: false, more: false, hadLogin: false, retryLogin: null, note: '', sharing: false, team: null,
+    // Model access › Copilot: cpFlow the device code on screen, cpT its poll timer, cpSeq a generation counter that drops an
+    // answer a plan or host change, Cancel or a newer sign-in has overtaken, cpBusy a save or a login start in flight.
+    cpFlow: null, cpT: null, cpSeq: 0, cpBusy: false, cpSwitch: false, copilotModels: [], copilotModelsAsked: false, expanded: false, more: false, hadLogin: false, retryLogin: null, note: '', sharing: false, team: null,
     // Network applies on Next (a network-only apply): netJob while it runs; netRetry { fromStep, body, login } after
     // a failed step; netPending what a Retry would resend; netSaved the line once it is saved.
     netJob: false, netRetry: null, netPending: null, netSaved: '',
@@ -765,18 +809,44 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
         box.append(rows('sa-cp', li));
       }
       else {
-        // A saved GHE.com tenant has no Plan to pick: picking one would move the host and drop the tenant's sign-in
-        // with no warning, so the answer stays the saved account type and Apply sends no account change.
-        if (pv.copilot?.accountType === COPILOT_TENANT) box.append(field('Plan', el('div', 'sa-cp-tenant', copilotTenantLine(pv.copilot)), null));
-        else box.append(field('Plan', seg(COPILOT_PLANS, a.copilotAccount, (v) => { a.copilotAccount = v; paint(); }, { label: 'Plan' }), null));
+        // A pick changes what a pending sign-in is bound to, so a code on screen (or a save in flight) is dropped first.
+        box.append(field('Plan', seg(COPILOT_PLANS, a.copilotAccount, (v) => { a.copilotAccount = v; cancelCopilotFlow(); S.cpSwitch = false; S.error = ''; S.errField = null; paint(); }, { label: 'Plan' }), null));
+        if (a.copilotAccount === 'ghe-com') {
+          // Typing repaints only when it dropped a code or flipped the "moved" state: a repaint on every key (or on blur)
+          // would swap the Sign in and Switch buttons between a press and its click.
+          const host = textInput('text', a.copilotHost, (v) => {
+            const wasMoved = !!copilotHostMove(S.saved, S.answers);
+            a.copilotHost = v;
+            if (cancelCopilotFlow() || !!copilotHostMove(S.saved, S.answers) !== wasMoved) paintBody();
+            else refreshMoveTitle();
+          }, { placeholder: 'acme.ghe.com', autocomplete: 'off', spellcheck: 'false' });
+          host.classList.add('sa-cp-host');
+          const f = field('GHE.com host', host, HOST_FIELD);
+          f.append(el('small', 'hint', 'Your tenant, like acme.ghe.com. Sign-in, models and quota then use it.'));
+          box.append(f);
+        }
         if (a.copilotConnected) {
-          // Use another account: sign out (the endpoint Models › Providers uses), then the device sign-in starts here.
+          // A plan or host that moves the sign-in to another GitHub host asks first (the server signs the account out in
+          // the same write); otherwise Use another account: sign out (the endpoint Models › Providers uses), then the
+          // device sign-in starts here.
+          const moved = copilotHostMove(S.saved, S.answers);
           const li = row(badge('green', 'OK'), `Connected as @${a.copilotLogin || 'github'}`);
-          if (!S.cpSwitch) li.append(btn('Use another account', 'btn btn-sm btn-quiet sa-cp-switch', () => { S.cpSwitch = true; paint(); }));
+          if (!S.cpSwitch && !moved) li.append(btn('Use another account', 'btn btn-sm btn-quiet sa-cp-switch', () => { S.cpSwitch = true; paint(); }));
           const list = rows('sa-cp', li);
-          if (S.cpSwitch) {
+          if (moved) {
+            const ask = row(badge('amber', 'Check'), moveTitle(moved), moveLine(moved));
+            ask.classList.add('sa-cp-move'); ask.querySelector('.sa-row-main > div').classList.add('sa-cp-move-title');
+            const go = btn('Switch and sign in', 'btn btn-sm sa-cp-move-go', () => { void copilotMove(); });
+            go.disabled = S.cpBusy;
+            // The save is already out once busy: Cancel could not send nothing, so it waits for the answer.
+            const cancel = btn('Cancel', 'btn btn-sm btn-quiet sa-cp-move-cancel', () => { cancelMove(); });
+            cancel.disabled = S.cpBusy;
+            ask.append(go, cancel);
+            list.append(ask);
+          } else if (S.cpSwitch) {
             const ask = row(badge('amber', 'Check'), 'Sign out of GitHub Copilot?', 'Models bridged through Copilot stop working until you sign in again.');
             const go = btn('Sign out and sign in again', 'btn btn-sm sa-cp-switch-go', () => { void copilotSwitch(); });
+            go.disabled = S.cpBusy;
             ask.append(go, btn('Cancel', 'btn btn-sm btn-quiet sa-cp-switch-cancel', () => { S.cpSwitch = false; paint(); }));
             list.append(ask);
           }
@@ -784,10 +854,10 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
         }
         else {
           const go = btn('Sign in with GitHub', 'btn btn-sm sa-cp-signin', () => { void copilotSignIn(); });
-          go.disabled = !!S.cpFlow; box.append(go);
+          go.disabled = !!S.cpFlow || S.cpBusy; box.append(go);
           if (S.cpFlow) {
             const flow = renderCopilotSignIn(S.cpFlow, { doc });
-            flow.querySelector('.mv-cp-cancel')?.addEventListener('click', () => { S.cpFlow = null; timers.clearTimeout(S.cpT); paint(); });
+            flow.querySelector('.mv-cp-cancel')?.addEventListener('click', () => { cancelCopilotFlow(); paint(); });
             box.append(flow);
           }
         }
@@ -846,9 +916,11 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
   // (a sign-in in the dialog fetches them itself; a key-page sign-in found by the refresh starts the list over).
   // Until then the pickers show the catalog alone.
   async function loadCopilotModels() {
-    S.copilotModelsAsked = true;
+    S.copilotModelsAsked = true; const seq = S.cpSeq;
     const list = await call('/api/providers/copilot/models');
     if (closed) return;
+    // A plan or host change, a move or a new sign-in meanwhile: this list is not the connection's any more. The step asks again.
+    if (seq !== S.cpSeq) { if (!S.copilotModels.length) S.copilotModelsAsked = false; return; }
     if (list.ok && Array.isArray(list.data?.models)) { S.copilotModels = list.data.models; if (S.step === 'models') paintBody(); }
   }
   // The engines the Models step sets roles for: Claude always, every engine the machine check found ready, the run
@@ -1053,7 +1125,11 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     actions.append(btn(entry === 'first' ? 'Skip all' : 'Cancel', 'btn btn-quiet sa-later', () => { void cancel(); }));
     const gate = S.answers ? nextGate(S.step, S.answers, { saved: S.saved, tested: S.tested, now: now(), detect: S.detect, entry, netSaved: S.netSaved }) : { ok: false, reason: '' };
     const skipLabel = S.answers && idx() >= 1 && idx() <= 4 ? skipLabelFor(gate) : null;
-    if (skipLabel) actions.append(btn(skipLabel, 'btn btn-quiet sa-skip', () => { void skip(); }));
+    if (skipLabel) {
+      const skipBtn = btn(skipLabel, 'btn btn-quiet sa-skip', () => { void skip(); });
+      skipBtn.disabled = copilotBusyOnAccess();   // Skip would reset the answers a save or a sign-in start is about to use
+      actions.append(skipBtn);
+    }
     const nav = el('span', 'sa-nav');
     if (!first) nav.append(btn('Back', 'btn sa-back', () => goTo(stepBefore())));
     const label = S.step === 'check' ? 'Start' : S.step === 'review' ? (gate.finish ? 'Finish' : 'Apply') : 'Next';
@@ -1102,7 +1178,10 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     if (!gate.ok) return 'Skip step';
     return diffRows(S.saved, S.answers).some((r) => r.step === S.step && r.changed) ? 'Use saved values' : null;
   }
+  // A Copilot save or login start in flight on Model access carries on with the answers on screen: Skip waits for it.
+  const copilotBusyOnAccess = () => S.step === 'access' && S.cpBusy;
   async function skip() {
+    if (copilotBusyOnAccess()) return;
     if (S.netRetry && S.step === 'network') {
       S.netRetry = null; S.results = new Map(); S.answers.network.password = '';
       await load({ keepAnswers: true });
@@ -1111,6 +1190,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     const saved = initialAnswers({ saved: S.saved, entry: 'rerun' });
     const group = GROUP_STEP[S.step];
     if (group) S.answers[group] = saved[group];
+    if (group === 'access') cancelCopilotFlow();   // a code on screen belonged to the answers just reset: drop it and its poll
     // Picked Copilot models live in access.importModels, so skipping either step drops them (qa-2-2).
     if (group === 'access' || group === 'models') S.answers.access.importModels = [];
     goTo(SETUP_STEPS[idx() + 1].id);
@@ -1199,16 +1279,20 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     paint();
   }
 
-  // Model access › Copilot › Use another account: sign out, then the device sign-in, as on a first connection.
+  // Model access › Copilot › Use another account: sign out, then the device sign-in, as on a first connection. One at a
+  // time (cpBusy); a plan pick meanwhile leaves the account signed out, as the server is, and starts no sign-in.
   async function copilotSwitch() {
-    const a = S.answers.access;
+    if (S.cpBusy) return;
+    cancelCopilotFlow(); const seq = S.cpSeq; S.cpBusy = true; paint();
     const r = await call('/api/providers/copilot/logout', { method: 'POST', body: {} });
     if (closed) return;
-    if (!r.ok) { S.error = r.data?.error || "Couldn't sign out of GitHub Copilot"; paint(); return; }
+    S.cpBusy = false;
+    if (!r.ok) { if (seq === S.cpSeq) S.error = r.data?.error || "Couldn't sign out of GitHub Copilot"; paint(); return; }
+    const a = S.answers.access;
     S.cpSwitch = false; a.copilotConnected = false; a.copilotLogin = '';
     if (S.saved.providers?.copilot) S.saved.providers.copilot.connected = false;   // a Skip now keeps "signed out", the truth
     paint();
-    await copilotSignIn();
+    if (seq === S.cpSeq) await copilotSignIn();
   }
 
   // Network › Test: POST /api/proxy/test with the values on screen; a pass records { key, at } (A11).
@@ -1246,30 +1330,102 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     paint();
   }
 
-  // Model access › Copilot: start the device flow, poll on the injected timers (A12).
+  // Model access › Copilot: drop the code on screen and make every request still in flight stale (its answer is
+  // ignored by the seq check). The poll timer goes; a save or login start in flight keeps cpBusy until it answers.
+  // True when a code or a request was pending.
+  function cancelCopilotFlow() {
+    const pending = !!S.cpFlow || S.cpBusy;
+    S.cpSeq++; timers.clearTimeout(S.cpT); S.cpT = null; S.cpFlow = null;
+    return pending;
+  }
+
+  // Model access › Copilot: save the plan and host when they differ from what is saved (the device flow reads the
+  // saved Copilot config, so the code is requested on the right GitHub host), start the device flow, poll on the
+  // injected timers (A12).
   async function copilotSignIn() {
     const a = S.answers.access;
-    if (S.saved.providers?.broker?.enabled) return;
+    if (S.saved.providers?.broker?.enabled || S.cpBusy) return;
+    const tenant = a.copilotAccount === 'ghe-com';
+    if (tenant && !normalizeGheHost(a.copilotHost)) { S.error = GHE_HOST_LINE; S.errField = HOST_FIELD; paint(); return; }
+    const seq = ++S.cpSeq; S.cpBusy = true; S.error = ''; S.errField = null; paint();
+    const want = copilotPlanBody(a); const now = S.saved.providers?.copilot || {};
+    if (want.accountType !== (now.accountType || 'individual') || (want.enterpriseHost || null) !== (now.enterpriseHost || null)) {
+      const r = await call('/api/providers/copilot', { method: 'PATCH', body: want });
+      if (closed) return;
+      if (!r.ok || !isRecord(r.data?.copilot)) {
+        S.cpBusy = false;
+        if (seq === S.cpSeq) { S.error = r.data?.error || "Couldn't save the GitHub Copilot plan"; S.errField = tenant && HOST_REFUSAL.test(r.data?.error || '') ? HOST_FIELD : null; }
+        paint(); return;
+      }
+      S.saved.providers = r.data;   // the server's truth, even when this sign-in was overtaken meanwhile
+      if (seq !== S.cpSeq) { S.cpBusy = false; paint(); return; }
+    }
     const start = await call('/api/providers/copilot/login', { method: 'POST', body: {} });
     if (closed) return;
+    S.cpBusy = false;
+    if (seq !== S.cpSeq) { paint(); return; }   // overtaken: the code is dropped and never polled
     if (!start.ok) { S.error = start.data.error || 'Sign-in did not start'; paint(); return; }
-    S.cpFlow = { ...start.data, status: `Waiting for approval on ${start.data.host || 'github.com'}…` }; paint();
+    const flow = { ...start.data, status: `Waiting for approval on ${start.data.host || 'github.com'}…` };
+    S.cpFlow = flow; paint();
     const poll = async () => {
-      if (closed || !S.cpFlow) return;
-      const r = await call(`/api/providers/copilot/login/${encodeURIComponent(S.cpFlow.deviceCode)}`, { method: 'POST', body: {} });
-      if (closed || !S.cpFlow) return;
+      if (closed || S.cpFlow !== flow) return;
+      const r = await call(`/api/providers/copilot/login/${encodeURIComponent(flow.deviceCode)}`, { method: 'POST', body: {} });
+      if (closed || S.cpFlow !== flow) return;
       if (r.data?.ok) {
-        a.copilotConnected = true; a.copilotLogin = r.data.login || ''; S.cpFlow = null;
+        const live = S.answers.access;
+        live.copilotConnected = true; live.copilotLogin = r.data.login || ''; S.cpFlow = null;
         const list = await call('/api/providers/copilot/models');
-        if (closed) return;
+        if (closed || seq !== S.cpSeq) return;   // a move or a plan change meanwhile: this is not that account's list
         S.copilotModels = list.ok && Array.isArray(list.data?.models) ? list.data.models : []; S.copilotModelsAsked = true;
         paint(); return;
       }
-      if (r.status === 0) { S.cpT = timers.setTimeout(poll, Math.max(3, S.cpFlow.interval || 5) * 1000); return; }   // unreachable for a moment (ux-2-5)
-      if (r.data?.error || !r.ok) { S.cpFlow = { ...S.cpFlow, error: r.data?.error || `HTTP ${r.status}` }; paint(); return; }
-      S.cpT = timers.setTimeout(poll, Math.max(3, Number(r.data?.interval) || S.cpFlow.interval || 5) * 1000);
+      if (r.status === 0) { S.cpT = timers.setTimeout(poll, Math.max(3, flow.interval || 5) * 1000); return; }   // unreachable for a moment (ux-2-5)
+      if (r.data?.error || !r.ok) { S.cpFlow = { ...flow, error: r.data?.error || `HTTP ${r.status}` }; paint(); return; }
+      S.cpT = timers.setTimeout(poll, Math.max(3, Number(r.data?.interval) || flow.interval || 5) * 1000);
     };
-    S.cpT = timers.setTimeout(poll, Math.max(3, Number(S.cpFlow.interval) || 5) * 1000);
+    S.cpT = timers.setTimeout(poll, Math.max(3, Number(flow.interval) || 5) * 1000);
+  }
+
+  // The ask a move shows: where the account goes, and why it is signed out. `to` is null while the typed host is not valid yet.
+  const moveTitle = (m) => `Switch to ${m.to || 'your GHE.com tenant'}?`;
+  const moveLine = (m) => `This signs you out of GitHub Copilot${S.answers.access.copilotLogin ? ` (@${S.answers.access.copilotLogin})` : ''}, because the sign-in belongs to ${m.from || 'your GHE.com tenant'}.`;
+  /** Typing in the host field: the ask's title follows it in place (no repaint, so a press on its buttons is never lost). */
+  function refreshMoveTitle() {
+    const m = copilotHostMove(S.saved, S.answers); const t = body.querySelector('.sa-cp-move-title');
+    if (m && t) t.textContent = moveTitle(m);
+  }
+  // Cancel on the ask: the plan and host come back to what is saved. Nothing is sent (the button waits while a save is out).
+  function cancelMove() {
+    if (S.cpBusy) return;
+    const a = S.answers.access; const saved = S.saved.providers?.copilot || {};
+    cancelCopilotFlow();
+    a.copilotAccount = saved.accountType || 'individual'; a.copilotHost = saved.enterpriseHost || ''; S.cpSwitch = false;
+    S.error = ''; S.errField = null;
+    paint();
+  }
+  // Switch and sign in: one save (the server signs the account out in that same write), then the device flow on the new host.
+  // What the save answered is written to the answers on screen, not to the ones it was sent from.
+  async function copilotMove() {
+    if (S.saved.providers?.broker?.enabled || S.cpBusy) return;
+    const a = S.answers.access;
+    const tenant = a.copilotAccount === 'ghe-com';
+    if (tenant && !normalizeGheHost(a.copilotHost)) { S.error = GHE_HOST_LINE; S.errField = HOST_FIELD; paint(); return; }
+    const seq = ++S.cpSeq; S.cpBusy = true; S.error = ''; S.errField = null; paint();
+    const r = await call('/api/providers/copilot', { method: 'PATCH', body: copilotPlanBody(a) });
+    if (closed) return;
+    S.cpBusy = false;
+    if (!r.ok || !isRecord(r.data?.copilot)) {
+      if (seq === S.cpSeq) { S.error = r.data?.error || "Couldn't save the GitHub Copilot plan"; S.errField = tenant && HOST_REFUSAL.test(r.data?.error || '') ? HOST_FIELD : null; }
+      paint(); return;
+    }
+    S.saved.providers = r.data;
+    const live = S.answers.access;
+    live.copilotConnected = copilotConnectedIn(r.data); live.copilotLogin = r.data.copilot?.login || '';
+    S.copilotModels = []; S.copilotModelsAsked = false; S.cpSwitch = false;   // the old account's list
+    // A sign-in the server kept (a token from the shell env) is the truth: connected, nothing to sign in to.
+    if (seq !== S.cpSeq || live.copilotConnected) { paint(); return; }
+    paint();
+    await copilotSignIn();
   }
 
   /**

@@ -106,7 +106,7 @@ The engine is stored in the scan pick, so automatic re-scans reuse it. A non-Cla
 
 Pick **GHE.com tenant**, type `acme.ghe.com` and press **Sign in**: the row is saved with the same checks as **Save**, then the sign-in starts on that host, and the waiting line names it. A save the server refuses shows "Not saved" and starts no sign-in. With nothing changed in the row, Sign in sends no save, as before.
 
-The setup assistant's waiting line now names the host the sign-in started on instead of always saying github.com. A saved GHE.com tenant shows its host there instead of the Plan control, so Apply no longer moves it back to github.com.
+The setup assistant's waiting line now names the host the sign-in started on instead of always saying github.com.
 
 Chips: Models
 
@@ -115,6 +115,20 @@ Read it: [Providers](../models.md#providers)
 Pull requests (add each number when it opens):
 
 - Sign in saves an unsaved GHE.com host first
+
+## Setup assistant signs in to Copilot on your GHE.com tenant
+
+**The first-run Setup assistant now signs in to GitHub Copilot on a GHE.com tenant, not only on github.com.**
+
+On **Model access**, the Copilot plan has a fourth choice, **GHE.com tenant**, and a **GHE.com host** field for `acme.ghe.com`. **Next** waits for a host that is a bare `<tenant>.ghe.com`. **Sign in with GitHub** first saves the plan and the host, the way Models › Providers does, then asks your tenant for the code, so the wait line and the **Open** link name `acme.ghe.com` instead of github.com. The save stays if you close the dialog. Change the plan or the host while a code is on screen and the code is dropped, so a sign-in never lands on an answer the screen no longer shows. When you are already signed in and the plan or host would move the account to another GitHub host, the dialog asks first: **Switch and sign in** signs you out and starts the sign-in on the new host, and **Cancel** puts the old plan and host back. Individual, Business and Enterprise never ask, because all three use github.com. **Apply** carries the host too, and setup's `access.copilot.enterpriseHost` is checked like Models › Providers. With the credential broker on, the Copilot sign-in stays on the broker's key page and the dialog shows no plan or host; the key page signs in on your tenant only when the broker's Copilot slot points at it (`exchangeUrl` and `deviceBaseUrl`), and otherwise uses github.com.
+
+Chips: Setup assistant · GHE.com tenant plan · host field · saved before the code · asks before a host move
+
+Read it: [Setup assistant](../setup-assistant.md)
+
+Pull requests (add each number when it opens):
+
+- Setup assistant: GitHub Copilot sign-in on a GHE.com tenant
 
 ## Chat moments
 

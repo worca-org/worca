@@ -85,6 +85,8 @@ assistant step:
 }
 ```
 
+`access.copilot.enterpriseHost` (with `accountType: "ghe-com"`) is the GHE.com tenant, checked like Models › Providers.
+
 Every group and field is optional. The apply runs in three phases:
 
 1. **Check.** Every group is checked before anything is saved. An invalid value answers 400
@@ -162,11 +164,13 @@ this machine knows is left out with a warning, such as
   leaves Network with values that differ from the saved ones, and opens Model access only once that apply
   succeeded. The proxy is then live before step 3, so the Copilot calls there (`/api/providers/copilot/…`) go
   through it: a proxy turned on at runtime starts the local proxy and re-installs Worca's fetch dispatcher (D8).
-  This is the one exception to "nothing is saved before Apply"; every other group waits for Apply. The dialog
+  This is one of two exceptions to "nothing is saved before Apply" (the other is **Sign in with GitHub**, below); every other group waits for Apply. The dialog
   then reloads the saved values, so its final Apply carries no `network` group.
 - **Sign in to Copilot before Apply.** Apply never starts the Copilot device flow. The dialog runs it
   through `/api/providers/copilot/login` first, and Apply's `copilot-signin` step only checks the stored
-  token.
+  token. **Sign in with GitHub** first saves the plan and the GHE.com host (`PATCH /api/providers/copilot`)
+  when they differ from the saved ones, because the device flow reads the saved Copilot config; the save
+  stays if the dialog is closed.
 - A saved proxy login only works with NTLMv2. A `network.login` while the proxy login is Basic or Digest is a
   400 on `network.login`.
 
@@ -192,7 +196,7 @@ labels put the step back to its saved values and move on:
 |---|---|
 | 1 Check this machine | Nothing. One row per detect check, with OK, Check or No. |
 | 2 Network | Skipped on a first start when the check found a working direct connection and no proxy in the environment (Review's **Change** still opens it). Otherwise: direct, or through a corporate proxy: host and port (**Auto-detect** fills them in from the system settings, see [Auto-detect](network-proxy.md#auto-detect)), login mode, account and password (NTLMv2 only), the hosts that go direct, and under **More** the timeouts (filled in with their defaults) and the local proxy port. **Reset to defaults** puts the login mode, the no-proxy hosts, the local port and the timeouts back. A proxy found in `HTTPS_PROXY` on a first start shows as one "Found in your environment" line with **Change**. **Next** saves and applies these values at once (only when they changed), with its progress inline. |
-| 3 Model access | Which sources to use: Claude Code sign-in, GitHub Copilot, OpenAI-compatible, Anthropic-compatible. Copilot shows the plan and the device sign-in inside the dialog; a saved GHE.com tenant shows its host instead of a plan (none of the plans is a tenant, and picking one would sign the tenant out), to be changed under Models › Providers. With the credential broker on, keys and the Copilot sign-in stay on the broker's key page: the dialog re-checks the Copilot sign-in when you come back to its tab, and **Check again** re-checks it on demand. Already connected: Claude Code's **Sign in again** shows the terminal steps (`claude`, then `/logout` and `/login`) and a **Check again** that reads the sign-in past its cache; Copilot's **Use another account** asks first, signs out and runs the device sign-in in the dialog; a saved API key is replaced by typing a new one. |
+| 3 Model access | Which sources to use: Claude Code sign-in, GitHub Copilot, OpenAI-compatible, Anthropic-compatible. Copilot shows the plan (Individual, Business, Enterprise or GHE.com tenant, which adds a required GHE.com host) and the device sign-in inside the dialog; a plan or host that would move a signed-in account to another GitHub host asks first (**Switch and sign in** or **Cancel**). With the credential broker on, keys and the Copilot sign-in stay on the broker's key page: the dialog re-checks the Copilot sign-in when you come back to its tab, and **Check again** re-checks it on demand. Already connected: Claude Code's **Sign in again** shows the terminal steps (`claude`, then `/logout` and `/login`) and a **Check again** that reads the sign-in past its cache; Copilot's **Use another account** asks first, signs out and runs the device sign-in in the dialog; a saved API key is replaced by typing a new one. |
 | 4 Models | The roles of Models › Jobs: Deep thinking, Everyday tasks and Quick jobs per engine, with an engine switch at every level: Claude, every engine the machine check found ready, your run engine, and any engine that already has roles. Set them here and every step, helper job, Chat and the workspace scan follow them (see [models.md](models.md#model-roles)). Copilot models picked here are imported by Apply (with the credential broker on too); the list shows the models GitHub's own picker offers, under GitHub Copilot. Below them, **Default model for Chat** (model and effort) for Chat's saved engine; its empty choice, "Same as Everyday tasks", stores nothing. A Copilot model picked there is imported too. |
 | 5 How you work | Interface mode, the per-run and total limits, the reset period, AI-written PR descriptions and smart run names. Then **Where agents run**: the default execution environment (`execEnv`). Local (not sandboxed) is always offered; Local sandbox (Docker) when the check found Docker running; E2B sandbox when an E2B key is set; a saved choice stays offered. No pick keeps the saved value. In a container, the hardened box or a hosted Worca it shows the instance's posture (`GET /api/security/posture`) instead of a choice. A link opens [Choose a setup](choose-a-setup.md). |
 | 6 Review | One row per group. With changed roles, "Test models after applying" sits above Apply (on by default): the tests run on the Apply step, once the network, sign-ins and imports are saved. A row that differs from the saved value carries **Changed**, and **Change** jumps back. The Models row lists the Chat model too. A re-run lists only the changed rows, plus Network as **Saved** once Next applied it. |

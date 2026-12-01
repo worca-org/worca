@@ -188,6 +188,61 @@ test('access.copilot.accountType ghe-com without a host is a field error naming 
   assert.deepEqual(writes, []);
 });
 
+test('access.copilot ghe-com with enterpriseHost: stored normalized in the one write; signIn verifies after it', async () => {
+  seed({});
+  const { deps, writes, calls } = fakeDeps();
+  let storedWhenVerified;
+  deps.verifyCopilot = async () => { calls.push('copilot-signin'); storedWhenVerified = read().providers; return { ok: true }; };
+  const { plan, out } = await applyAll({ access: { copilot: { accountType: 'ghe-com', enterpriseHost: ' https://Acme.GHE.com/ ', signIn: true } } }, deps);
+  assert.deepEqual(plan.written, ['providers']);
+  assert.deepEqual(writes, [['providers']]);
+  assert.deepEqual(read().providers, { copilot: { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' } });
+  assert.deepEqual(storedWhenVerified, { copilot: { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' } });   // the sign-in check runs on the tenant, after the write
+  assert.deepEqual(calls, ['copilot-signin']);
+  assert.equal(out.ok, true);
+});
+
+test('access.copilot.enterpriseHost refusals: a bad host and a host without ghe-com are field errors naming the field; nothing written', async () => {
+  seed({ theme: 'dark' });
+  const before = readFileSync(settingsPath(), 'utf8');
+  for (const [copilot, line] of [
+    [{ accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com/x' }, '“GitHub Copilot · GHE.com host” must be a GHE.com host like acme.ghe.com, with no path, port or credentials.'],
+    [{ accountType: 'ghe-com', enterpriseHost: 'http://acme.ghe.com' }, null],
+    [{ accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com:443' }, null],
+    [{ accountType: 'ghe-com', enterpriseHost: 'ghe.com' }, null],
+    [{ accountType: 'ghe-com', enterpriseHost: 'a.b.ghe.com' }, null],
+    [{ accountType: 'business', enterpriseHost: 'acme.ghe.com' }, '“This setting” has a value Worca can’t use.'],
+    [{ enterpriseHost: 'acme.ghe.com' }, '“This setting” has a value Worca can’t use.'],
+  ]) {
+    const { deps, writes } = fakeDeps();
+    await assert.rejects(planSetupApply({ access: { copilot: { ...copilot, signIn: true } } }, deps), (e) => {
+      assert.ok(e instanceof SetupFieldError, JSON.stringify(copilot));
+      assert.equal(e.field, 'access.copilot.enterpriseHost', JSON.stringify(copilot));
+      if (line) assert.equal(e.message, line);
+      assert.doesNotMatch(e.message, /enterpriseHost/);
+      return true;
+    });
+    assert.deepEqual(writes, []);
+  }
+  assert.equal(readFileSync(settingsPath(), 'utf8'), before);
+});
+
+test('a ghe-com apply on the saved tenant keeps the sign-in; another tenant drops token and login in the same write', async () => {
+  const signedIn = { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubToken: 'gho_test', login: 'ada' };
+  seed({ providers: { copilot: signedIn } });
+  const same = fakeDeps();
+  const kept = await applyAll({ access: { copilot: { accountType: 'ghe-com', enterpriseHost: 'ACME.ghe.com', signIn: true } } }, same.deps);
+  assert.deepEqual(kept.plan.written, []);
+  assert.deepEqual(same.writes, []);
+  assert.deepEqual(read().providers.copilot, signedIn);
+  assert.deepEqual(same.calls, ['copilot-signin']);
+
+  const other = fakeDeps();
+  await applyAll({ access: { copilot: { accountType: 'ghe-com', enterpriseHost: 'globex.ghe.com', signIn: true } } }, other.deps);
+  assert.deepEqual(other.writes, [['providers']]);
+  assert.deepEqual(read().providers.copilot, { accountType: 'ghe-com', enterpriseHost: 'globex.ghe.com' });
+});
+
 test('AC-3.3: one write, one ordered result per side effect', async () => {
   seed({});
   const { deps, writes, calls } = fakeDeps();
