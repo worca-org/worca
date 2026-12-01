@@ -42,7 +42,7 @@ test('threads: create/get/update/setThreadTitle; listThreads newest-first with r
       const t = createThread({ model: 'claude-opus-5-5', effort: 'high' });
       assert.match(t.id, /^ask_[0-9a-f]{8}$/);
       assert.deepEqual(Object.keys(t).sort(),
-        ['agentMode', 'archivedAt', 'context', 'contexts', 'createdAt', 'createdBy', 'effort', 'engine', 'groupId', 'id', 'mcpOff', 'model', 'pinnedAt', 'sessionId', 'title', 'totals', 'updatedAt']);
+        ['agentMode', 'archivedAt', 'context', 'contexts', 'createdAt', 'createdBy', 'effort', 'engine', 'groupId', 'id', 'mcpOff', 'model', 'pinnedAt', 'sessionId', 'title', 'totals', 'updatedAt', 'workflowPin']);
       assert.equal(t.mcpOff, null, 'no MCP picker choices yet (v45)');
       assert.equal(t.agentMode, true, 'agent mode is on by default (v51, #574)');
       assert.equal(t.engine, null, 'no engine until the first turn stores one (v53, #635)');
@@ -679,6 +679,17 @@ test('addThreadContexts accumulates; updateThread/scope writes never touch conte
   assert.deepEqual(listThreads().find((x) => x.id === t.id).contexts, [p, s], 'the list carries them too');
   assert.equal(addThreadContexts('ask_ffffffff', [p]), null);
   assert.deepEqual(addThreadContexts(t.id, []), [p, s], 'an empty turn is a no-op');
+});
+
+test('workflowPin round-trips: null by default; a patch stores the id as plain text and null clears it to NULL', () => {
+  const t = createThread();
+  assert.equal(t.workflowPin, null);
+  assert.equal(updateThread(t.id, { workflowPin: 'wf_lean_build' }).workflowPin, 'wf_lean_build');
+  assert.equal(getDb().prepare('SELECT workflow_pin FROM ask_threads WHERE id = ?').get(t.id).workflow_pin, 'wf_lean_build');
+  assert.equal(updateThread(t.id, { title: 'x' }).workflowPin, 'wf_lean_build', 'other patches leave it alone');
+  assert.equal(listThreads().find((r) => r.id === t.id).workflowPin, 'wf_lean_build', 'list rows carry the raw id');
+  assert.equal(updateThread(t.id, { workflowPin: null }).workflowPin, null);
+  assert.equal(getDb().prepare('SELECT workflow_pin FROM ask_threads WHERE id = ?').get(t.id).workflow_pin, null);
 });
 
 test('agentMode (#574): on by default; a patch stores false and true (0/1, never a raw boolean)', () => {

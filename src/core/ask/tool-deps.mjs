@@ -14,6 +14,7 @@ import { DIFF_PATCH_FILE } from '../results.mjs';
 import { GUARDRAIL_PRESETS } from '../guardrails.mjs';
 import { buildCatalog } from './catalog.mjs';
 import { validateProposal } from './proposal.mjs';
+import { threadWorkflowPin } from './workflow-pin.mjs';
 import { chatScopeOf, scopeCardKeys, validateScopeSwitch } from './scope.mjs';
 import { validateQuestion } from './question-card.mjs';
 import { conversationForThread } from '../chat/conversations.mjs';
@@ -174,6 +175,9 @@ export function defaultToolDeps({ threadId, viewer = null }) {
       try { c = getThread(threadId)?.context ?? null; } catch { return null; }
       return chatScopeOf(c);
     },
+    // The chat's workflow pin (the composer's workflow pill): { id, exempt } | null, read fresh from the thread row per
+    // call like the scope. propose_run hands it to validateProposal, which holds the rule.
+    pinnedWorkflow: () => (threadId ? threadWorkflowPin(threadId) : null),
     // propose_scope_switch (P4): the child's check — the parent re-checks and mints the card. The
     // stored scope and the thread's earlier scope cards are read fresh per call; an unreadable
     // thread means no scope and no cards, an unreadable registry no projects. listProjects rows carry

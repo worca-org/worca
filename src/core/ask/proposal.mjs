@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import { listProjects as realListProjects } from '../projects.mjs';
 import { readWorkspace as realReadWorkspace, isGitRepo as realIsGitRepo, memberWorkMode as realMemberWorkMode, WORKSPACE_KEY_RE } from '../workspaces.mjs';
-import { readWorkflow as realReadWorkflow, assertRunnableWorkflow as realAssertRunnableWorkflow, GRAPH_MEMORY_DEFRAG_WORKFLOW } from '../workflows.mjs';
+import { readWorkflow as realReadWorkflow, assertRunnableWorkflow as realAssertRunnableWorkflow, workflowNeedsRepo as realWorkflowNeedsRepo, GRAPH_MEMORY_DEFRAG_WORKFLOW } from '../workflows.mjs';
 import { readGuardrailSet as realReadGuardrailSet } from '../guardrail-store.mjs';
 import { validateMemoryScope } from '../memory-sync.mjs';
 import { checkRunPrBody } from '../pr-auto.mjs';
@@ -54,6 +54,7 @@ import { NO_PROJECT_ERRORS } from '../../shared/no-project.mjs';
 import { ensureHouseBrief } from '../house-brief.mjs';
 import { presetProposalInput, PRESET_PROPOSAL_ERRORS } from './proposal-preset.mjs';
 import { readPreset as readPresetRow } from '../run-presets-store.mjs';
+import { pinDecision, PIN_ERRORS } from '../../shared/workflow-pin.mjs';
 
 /** The set a Chat-card start uses instead of a Permissive it did not pick (permissiveCardNote). */
 export const CARD_FALLBACK_GUARDRAILS = 'normal';
@@ -266,6 +267,9 @@ export function createProposalValidator({
   // Run presets (#712 slice 3): propose_run's presetId. Null by default, so a validator built on fake readers
   // never reads presets; the module singleton below binds the real one.
   readPreset = null,
+  // The chat's workflow pin: does the pinned workflow have an agent that needs a code repository? Asked ONLY for an
+  // applied pin on a No-project proposal.
+  workflowNeedsRepo = (workflowId) => realWorkflowNeedsRepo(workflowId),
   // Chat runs: source branch (target, { sourceBranch, sourceBranchByKey }) → the `require` entries of the one gate
   // (chat-source-branch-gate.mjs). Null by default, so a validator built on fakes never reads git or settings.
   sourceBranchNeeds = null,
@@ -331,14 +335,18 @@ export function createProposalValidator({
   }
   /**
    * @param {object} input  the propose_run tool input
-   * @param {{cardId?:string|null, timeZone?:string|null, nowMs?:number, scheduleDefaults?:object}} [opts]  the server passes the
-   *   minted card id (feature-branch uniqueness); timeZone is the user's (the schedule fields are read in it)
+   * @param {{cardId?:string|null, timeZone?:string|null, nowMs?:number, scheduleDefaults?:object, workflowPin?:{id:string, exempt?:string[]}|null}} [opts]  the server passes the
+   *   minted card id (feature-branch uniqueness); timeZone is the user's (the schedule fields are read in it);
+   *   workflowPin is the chat's pinned workflow and the workflows saved from its own cards (ask/workflow-pin.mjs)
    * @returns {Promise<{ok:true, card:object}|{ok:false, errors:string[]}>}
    */
   // `claudeAuth`: the sign-in answer the Ask turn handed its MCP child (turn.mjs _onProposal), so the card is checked
   // with the answer the model's own call was checked with.
-  async function validateProposal(input, { cardId = null, attachments = [], timeZone = null, nowMs = Date.now(), scheduleDefaults = {}, lookupTask = null, claudeAuth: authAnswer = null, owner = null } = {}) {
+  async function validateProposal(input, { cardId = null, attachments = [], timeZone = null, nowMs = Date.now(), scheduleDefaults = {}, lookupTask = null, claudeAuth: authAnswer = null, owner = null, workflowPin = null } = {}) {
     let inp = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+    const str = (v) => (typeof v === 'string' ? v.trim() : '');
+    // What the model itself named, before a preset fills it (the workflow pin tells the two apart).
+    const explicitWf = str(inp.workflowId);
     // Run presets (D9): the preset's picks fill the input BEFORE every check below, so its broken items are named by them.
     // `owner`: the thread's reader on a shared deployment (null = the local install, which sees every preset).
     let cardPreset = null;
@@ -354,7 +362,6 @@ export function createProposalValidator({
     }
     const errors = [];
     const fail = () => ({ ok: false, errors });
-    const str = (v) => (typeof v === 'string' ? v.trim() : '');
 
     // ── target: exactly one ────────────────────────────────────────────────
     const projectKeyIn = str(inp.projectKey);
@@ -403,6 +410,28 @@ export function createProposalValidator({
       try { return (await hasHouseBrief({ projectKey: target.projectKey, projectDir: target.projectDir })) === true; } catch { return false; }
     })());
 
+    // ── the chat's workflow pin (shared/workflow-pin.mjs pinDecision) ──────────
+    // A pin that does not resolve is ignored: the chat then behaves as unpinned. A Shaper or Memory defragment
+    // proposal and a workflow saved from a card of this thread are left alone. Under a preset the pin never fills.
+    let pin = null;
+    if (workflowPin && typeof workflowPin.id === 'string' && workflowPin.id) {
+      try {
+        const row = await assertRunnableWorkflow(workflowPin.id, { checkGraph: false });
+        if (row) pin = { id: workflowPin.id, name: row.name || workflowPin.id };
+      } catch { pin = null; }
+    }
+    let pinApplied = false;
+    if (pin) {
+      const requested = str(inp.workflowId) || (cardPreset ? cardPreset.workflowId : '');
+      const d = pinDecision({ pinId: pin.id, requested, shaped: inp.shape != null || isShapeWorkflowId(requested),
+        defrag: requested === GRAPH_MEMORY_DEFRAG_WORKFLOW.id, exempt: workflowPin.exempt });
+      if (d.apply && d.mismatch) {
+        return { ok: false, errors: [cardPreset && !explicitWf ? PIN_ERRORS.preset(pin, cardPreset.name, requested) : PIN_ERRORS.mismatch(pin, requested)] };
+      }
+      if (d.apply && d.fill) inp = { ...inp, workflowId: pin.id };
+      pinApplied = d.apply === true;
+    }
+
     // ── Shape it first (spec D9): the card proposes wf_shape (wf_shape_ux with UX); the gate refuses it when off ──
     let shape = null;
     let shapedWorkflowId = null;
@@ -436,11 +465,18 @@ export function createProposalValidator({
     // ── workflow ───────────────────────────────────────────────────────────
     const workflowId = shapedWorkflowId || str(inp.workflowId) || 'wf_default';
     let wf = null;
+    // An applied pin (workflowId is the pin) names itself in what stops it, so the user can change or clear it.
+    const wfError = (reason) => errors.push(pinApplied ? PIN_ERRORS.unusable(pin, reason) : reason);
     try { wf = await assertRunnableWorkflow(workflowId); }
-    catch (err) { errors.push(err && err.message ? err.message : PROPOSAL_ERRORS.unknownWorkflow(workflowId)); }
+    catch (err) { wfError(err && err.message ? err.message : PROPOSAL_ERRORS.unknownWorkflow(workflowId)); }
     // The Workspace scan starts only through the Workspaces routes (D2): POST /api/run refuses it,
     // so a card for it could never start.
-    if (wf && isWorkspaceScanWorkflow(wf.id)) { errors.push(PROPOSAL_ERRORS.scanWorkflow); wf = null; }
+    if (wf && isWorkspaceScanWorkflow(wf.id)) { wfError(PROPOSAL_ERRORS.scanWorkflow); wf = null; }
+    if (wf && pinApplied && none) {
+      let needsRepo = false;
+      try { needsRepo = (await workflowNeedsRepo(pin.id)) === true; } catch { needsRepo = false; }
+      if (needsRepo) { wfError('it has an agent that needs a code repository and this chat is in No project'); wf = null; }
+    }
 
     // ── memoryScope (agent memory §7.3): the same gate as POST /api/run ──────
     let memoryScope = null;

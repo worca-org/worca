@@ -14,6 +14,7 @@ import { createRefChips } from './ask-ref-chips.mjs';
 import { createFileLinks } from './ask-file-links.mjs';
 import { createDotOrbs, turnPhase } from './dot-orb.mjs';
 import { workflowPickerLabel } from './results-view.mjs';
+import { pinLabel, pinMenuRows } from '../../src/shared/workflow-pin.mjs';
 import { renderAutoProposal, AUTO_PROPOSAL_ORDER_CARD } from './auto-proposal.mjs';
 import { createRunProgressCard, snapshotFromState, PROGRESS_CARD_TYPE } from './ask-run-card.mjs';
 import { createCommandCard, createCommandGroup, COMMAND_CARD_TYPE } from './ask-command-card.mjs';
@@ -230,6 +231,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // #397: the thread's project/workspace scope. pinned:false = No project: no page target rides along (CONTRACT §4).
     // label caches the display name once resolved.
     scope: { pinned: false, projectKey: null, workspaceId: null, label: null },
+    // The chat's pinned workflow (the workflow pill): from the thread row only, never the browser's storage.
+    // `workflow` is what the pill shows (a pick paints it at once); `workflowSaved` is the last value the server
+    // answered, which a refused pick falls back to. `workflowQueue` sends the pill's PATCHes one after another.
+    workflow: { id: null, name: null, missing: false },
+    workflowSaved: { id: null, name: null, missing: false },
+    workflowGen: 0,
+    workflowQueue: Promise.resolve(),
     scopeHeld: null,          // S39: the thread id whose scope PATCH a running reply refused; the next send carries it
     leftOut: new Set(),       // Ask worca beside the page: the page chips the person left out (ids on screen only)
     pageChipsSig: null,       // what the chip row shows now: a repaint that changes nothing keeps the row (and its focus)
@@ -1163,8 +1171,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       let id = st.threadId;
       if (!id) {
         let r = null;
+        const pinSent = st.workflow.id;
         try {
-          r = await fetch('/api/ask/threads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
+          // A workflow picked before the chat had a row rides its creation; an unpinned chat sends {} as before.
+          r = await fetch('/api/ask/threads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pinSent ? { workflowPin: pinSent } : {}) });
         } catch { r = null; }
         if (!r || (r.status !== 201 && !r.ok)) { setComposerMsg('could not create the thread'); return false; }
         const body = await r.json();
@@ -1186,11 +1196,21 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         onToolScope({ created: id });     // the tool panel: the same chat, now with an id (it keeps its open state)
         st.model = createThreadModel({ threadId: id });
         st.model.load({ thread: body.thread, messages: [], attachments: [], runLinks: [], inFlight: null });
+        // What the server stored: a pick whose workflow vanished meanwhile shows as unpinned.
+        const pinNow = st.workflow;
+        applyThreadWorkflow(body.thread && body.thread.workflow);
         setContexts(body.thread && body.thread.contexts);
         renderTranscript();
         storeThread(id);
         st.wantThread = id;
         route(id, { replace: true });          // #chat → #chat/<id>, swapped: Back never lands on an empty new chat
+        // The pill changed while the chat was being created (another pick, or New chat reset it): the creation did not
+        // carry that. It is sent now and waited for, so the first reply runs on the workflow the pill shows.
+        if (pinNow.id !== pinSent) {
+          setWorkflowPin(pinNow.id, pinNow.name);
+          await workflowPinSettled();
+          if (st.destroyed || st.threadId !== id) return false;   // the user left meanwhile: the draft stays
+        }
       }
       const sentOff = st.mcp.off;
       // The composer's own send is tagged: the server's echo of the user row carries the tag, and the composer clears
@@ -1412,6 +1432,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     }
     if (!ext || (typeof ext.send !== 'function' && typeof ext.payload !== 'function') || st.destroyed) {
       syncView();
+      updateWorkflowButton();
       if (el.fitBar) el.fitBar();                    // a lent gear or pill left the row
       return null;
     }
@@ -1446,6 +1467,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (ext.scope === 'fixed') el.scopeBtn.disabled = true;
     paintExt();
     syncView();
+    updateWorkflowButton();
     if (el.fitBar) el.fitBar();
     return {
       refresh: () => { if (st.ext === ext) paintExt(); },
@@ -2249,12 +2271,31 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.scopeBtn = scopeBtn;
     row.appendChild(scopeBtn);
     mountAttach(row);        // the Requirements button sits right after the scope pill
+    // The workflow pill: an optional workflow pinned on this chat (docs/chat.md). After the Requirements button; Advanced
+    // and above, and kept at Simple while a workflow is pinned so the pin can always be seen and cleared.
+    const wfBtn = make('button', 'btn btn-sm btn-quiet ask-scope-btn ask-wf-btn is-bare');
+    wfBtn.type = 'button';
+    wfBtn.setAttribute('data-ask-wf-btn', '');
+    wfBtn.setAttribute('aria-haspopup', 'menu');
+    wfBtn.setAttribute('aria-expanded', 'false');
+    wfBtn.dataset.minLevel = 'advanced';
+    el.wfLabel = make('span', 'ask-scope-label ask-wf-label');
+    const wfDot = make('span', 'ask-scope-dot');
+    wfDot.setAttribute('aria-hidden', 'true');
+    wfBtn.append(svgIcon(ICONS.pin, 16, 1.9), el.wfLabel, wfDot);
+    wfBtn.addEventListener('click', () => openWorkflowPopover(wfBtn));
+    el.wfBtn = wfBtn;
+    row.appendChild(wfBtn);
+    updateWorkflowButton();
     // Never a two-letter stub (run 1): when the label would be cut below 56px, show the icon alone; the label stays in
     // the tooltip and the accessible name. The row's width changes with the level, the engine and the window.
     const fitScope = () => {
       scopeBtn.classList.remove('is-compact');
-      const l = el.scopeLabel;
-      if (l.scrollWidth > l.clientWidth + 1 && l.clientWidth < 56) scopeBtn.classList.add('is-compact');
+      wfBtn.classList.remove('is-compact');
+      // The workflow name gives way before the project name.
+      for (const [btn, l] of [[wfBtn, el.wfLabel], [scopeBtn, el.scopeLabel]]) {
+        if (l.scrollWidth > l.clientWidth + 1 && l.clientWidth < 56) btn.classList.add('is-compact');
+      }
     };
     el.fitScope = fitScope;
     // The row fits by measuring itself, not by the window's width (L3): while it really overflows it gives up its least
@@ -4087,6 +4128,137 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     });
   }
 
+  /** The workflow pill is off where a chat has no workflow pin: under a composer extension (a Design chat sends
+   *  through its own composer) and on a surface chat (the Workflows view's composer thread carries a mode). */
+  function workflowPillOff() {
+    const thread = st.model && typeof st.model.thread === 'function' ? st.model.thread() : null;
+    return !!st.ext || !!(thread && thread.mode);
+  }
+  function updateWorkflowButton() {
+    if (!el.wfBtn) return;
+    const { text, state } = pinLabel(st.workflow);
+    el.wfLabel.textContent = text;
+    el.wfBtn.setAttribute('aria-label', `Chat workflow: ${text}`);
+    setTip(el.wfBtn, `Chat workflow: ${text}`);
+    el.wfBtn.classList.toggle('is-bare', state === 'none');
+    el.wfBtn.classList.toggle('is-pinned', state === 'ok');
+    el.wfBtn.classList.toggle('is-missing', state === 'missing');
+    keepVisible(el.wfBtn, !!st.workflow.id);
+    el.wfBtn.hidden = workflowPillOff();
+    if (el.wfBtn.hidden && st.popover && st.popover.trigger === el.wfBtn) closePopover({ focusTrigger: false });
+    if (el.fitBar) el.fitBar();
+  }
+  const pinOf = (workflow) => {
+    const w = workflow && typeof workflow === 'object' && typeof workflow.id === 'string' && workflow.id ? workflow : null;
+    return w ? { id: w.id, name: typeof w.name === 'string' && w.name ? w.name : null, missing: w.missing === true } : { id: null, name: null, missing: false };
+  };
+  function paintWorkflow(pin) {
+    st.workflowGen += 1;
+    st.workflow = pin;
+    updateWorkflowButton();
+  }
+  /** `workflow` is a thread payload's ({ id, name, missing } or null = unpinned): what the server holds. */
+  function applyThreadWorkflow(workflow) {
+    st.workflowSaved = pinOf(workflow);
+    paintWorkflow(st.workflowSaved);
+  }
+  /** Pin `id` on this chat, or clear the pin (null). A chat without a row yet keeps the pick for its creation. */
+  function setWorkflowPin(id, name) {
+    paintWorkflow(pinOf(id ? { id, name: name || id } : null));
+    const tid = st.threadId;
+    if (!tid) return;
+    const gen = st.workflowGen;
+    const latest = () => st.threadId === tid && st.workflowGen === gen;   // no later pick, no other chat
+    // One request at a time: two picks in a row would otherwise race on the server, and it could end on the older one.
+    const run = async () => {
+      // A later pick of this chat waits behind this one and carries the final value.
+      if (st.destroyed || (st.threadId === tid && st.workflowGen !== gen)) return;
+      let r = null;
+      let body = null;
+      try {
+        r = await fetch(`/api/ask/threads/${tid}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workflowPin: id || null }) });
+        try { body = await r.json(); } catch { body = null; }
+      } catch { r = null; }
+      const answered = (b) => !!(b && b.thread && 'workflow' in b.thread);
+      if (r && r.ok) {
+        if (st.threadId !== tid || !answered(body)) return;
+        if (latest()) applyThreadWorkflow(body.thread.workflow);
+        else st.workflowSaved = pinOf(body.thread.workflow);
+        return;
+      }
+      if (!r) {
+        // No answer: the server may have stored the pick all the same, so the chat's row says what holds now.
+        try {
+          const g = await fetch(`/api/ask/threads/${tid}`);
+          const snap = g && g.ok ? await g.json() : null;
+          if (st.threadId === tid && answered(snap)) st.workflowSaved = pinOf(snap.thread.workflow);
+        } catch { /* keep the last answer */ }
+      }
+      if (!latest()) return;
+      const stored = st.workflowSaved;
+      paintWorkflow(stored);
+      if (stored.id !== (id || null)) setComposerMsg(body && typeof body.error === 'string' ? body.error : 'could not change the chat workflow');
+    };
+    st.workflowQueue = st.workflowQueue.then(run).catch(() => { /* the next pick still goes out */ });
+  }
+  /** Resolves once no workflow PATCH is on its way (a pick made while waiting joins the wait). */
+  async function workflowPinSettled() {
+    let q = null;
+    do { q = st.workflowQueue; await q; } while (q !== st.workflowQueue);
+  }
+  function openWorkflowPopover(trigger) {
+    const busy = turnBusy();
+    const panel = openPopover({
+      panelClass: 'ask-pop-wf',
+      trigger,
+      onClose: () => trigger.setAttribute('aria-expanded', 'false'),
+      build: (p) => {
+        const c = make('div', 'ask-pop-caption', busy ? 'Wait for this reply to finish to change the workflow' : 'Workflow for this chat');
+        c.setAttribute('role', 'presentation');
+        p.appendChild(c);
+      },
+    });
+    if (!panel) return;
+    panel.setAttribute('aria-label', 'Chat workflow');
+    trigger.setAttribute('aria-expanded', 'true');
+    // Fresh: a workflow saved in this chat a moment ago is not in the cached list.
+    loadCardOptions({ fresh: true }).then((opts) => {
+      if (!st.popover || st.popover.panel !== panel) return;
+      const workflows = opts.workflows.filter((w) => w && w.id);
+      let rows = pinMenuRows(workflows, st.workflow.id, (w) => workflowPickerLabel(w, null)).filter((r) => r.kind !== 'caption');
+      if (!workflows.length) {
+        // A good answer always holds the built-ins, so an empty list is a failed load: only the clear row, the pin untouched.
+        const note = make('div', 'ask-pop-empty', 'Could not load the workflows. Reopen to retry.');
+        note.setAttribute('role', 'presentation');
+        panel.appendChild(note);
+        rows = rows.filter((r) => r.kind === 'item' && r.id === null);
+      }
+      for (const r of rows) {
+        if (r.kind === 'divider') {
+          const d = make('div', 'ask-pop-divider');
+          d.setAttribute('role', 'separator');
+          panel.appendChild(d);
+          continue;
+        }
+        const it = menuItem('ask-scope-item ask-wf-item', () => {
+          closePopover({ focusTrigger: false });
+          if (r.id !== st.workflow.id) setWorkflowPin(r.id, r.name);
+          focusComposer();
+        });
+        it.setAttribute('role', 'menuitemradio');
+        it.setAttribute('aria-checked', r.checked ? 'true' : 'false');
+        if (busy || r.disabled) it.disabled = true;
+        it.appendChild(make('span', 'ask-model-name', r.label));
+        const slot = make('span', 'ask-scope-check');
+        slot.setAttribute('aria-hidden', 'true');
+        if (r.checked) { const check = checkMark(); check.setAttribute('aria-hidden', 'true'); slot.appendChild(check); }
+        it.appendChild(slot);
+        panel.appendChild(it);
+      }
+      const first = menuItems(panel)[0];
+      if (first) { first.tabIndex = 0; try { first.focus(); } catch { /* ignore */ } }
+    });
+  }
   function openScopePopover(trigger) {
     const caption = (text) => {
       const c = make('div', 'ask-pop-caption', text);
@@ -4318,6 +4490,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     paintTitle('New chat');
     st.scopeHeld = null;                // S39: a held pick belongs to the chat it was made in
     applyThreadScope(null);             // U5: a brand-new chat starts in No project
+    applyThreadWorkflow(null);          // …and with no pinned workflow: a pin is always the user's own pick
     st.scopeFollowsPage = true;         // Ask worca beside the page: in the side column it starts in the page's scope (L3)
     if (!carryAttachedScope() && st.host === 'dock') followPageScope();
     setContexts([]);
@@ -8536,6 +8709,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // the old pick would only be refused.
     const nowEngine = snap.thread && snap.thread.engine;
     if (switched || (wasEngine && nowEngine && nowEngine !== wasEngine)) applyThreadPick(snap.thread);
+    // On a switch only: a resync of the open chat must not undo a workflow picked a moment ago.
+    if (switched) applyThreadWorkflow(snap.thread && snap.thread.workflow);
+    else updateWorkflowButton();
     if (switched) st.mcp.off = mcpOffOf(snap.thread && snap.thread.mcpOff);   // §9.4: the chat's own choices
     scheduleMcpRefresh();
     renderTranscript();

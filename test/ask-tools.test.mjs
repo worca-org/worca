@@ -822,6 +822,21 @@ test('propose_run hands the thread\'s attachment ledger to the validator', async
   assert.deepEqual((await t2.call('propose_run', { projectKey: 'demo-00000001', brief: 'b' })).card.opts, { attachments: [] }, 'no dep → empty ledger');
 });
 
+test('propose_run passes workflowPin only when the chat has one; no pin: validateProposal options are unchanged', async () => {
+  const validateProposal = async (input, opts) => ({ ok: true, card: { input, opts } });
+  const call = { projectKey: 'demo-00000001', brief: 'b' };
+  const pin = { id: 'wf_review', exempt: ['wf_fresh'] };
+  const pinned = await createAskTools({ ...fake, listAttachments: () => [], validateProposal, pinnedWorkflow: () => pin }).call('propose_run', call);
+  assert.deepEqual(pinned.card.opts, { attachments: [], workflowPin: pin });
+  assert.deepEqual(pinned.card.input, call, 'the tool input is not modified: the validator fills the workflow');
+  // no pin: validateProposal options are unchanged
+  for (const pinnedWorkflow of [undefined, () => null, () => { throw new Error('db'); }]) {
+    const r = await createAskTools({ ...fake, listAttachments: () => [], validateProposal, pinnedWorkflow }).call('propose_run', call);
+    assert.deepEqual(r.card.opts, { attachments: [] });
+    assert.deepEqual(r.card.input, call);
+  }
+});
+
 test('defaultToolDeps.listAttachments: thread-scoped, empty without a thread, [] on an unreadable DB', async () => {
   await checkRows([
     { name: 'defaultToolDeps.listAttachments is thread-scoped and empty without a thread', run: async () => {

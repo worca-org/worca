@@ -57,6 +57,27 @@ When a No-project message is clearly about one of your projects, Ask asks with a
 A project you create or add from a chat card, the chat home's **Add project** tile or the scope menu's **Add
 project…** becomes that chat's scope.
 
+## An optional workflow per chat
+
+The composer's workflow button (a pin icon, next to the Requirements button; Advanced and above) pins one workflow on
+the chat. It is optional: every chat starts on **Any workflow**, where Ask picks the workflow for each run, as before.
+
+- The menu lists **Any workflow**, **Auto**, **Default**, **Lean** and your saved workflows. **Any workflow** clears
+  the pin at any time. The pin belongs to the chat and survives a reload; a new chat starts without one.
+- While a workflow is pinned, Ask proposes runs with it. A proposal that names another workflow, or uses a run preset
+  with another workflow, is refused, and Ask tells you to change or clear the pin.
+- Three things still pass: a Memory defragment run, a Shaper run, and a new workflow you ask Ask to build in this chat
+  (and the run with it). Ask proposes a Shaper run or a new workflow in a pinned chat only when you ask for it.
+- If the pinned workflow is deleted or its plugin is disabled, the button reads **Missing workflow** and the chat
+  behaves as if nothing were pinned. Pick another workflow or **Any workflow**.
+- A pinned workflow that cannot serve a run (for example one that needs a repository, in a No-project chat) fails the
+  proposal with a message that names the pin.
+- The run card's own workflow menu still changes that one run only. It never changes the pin.
+- The pin cannot be changed while a reply is running. At the Simple level the button shows only while a workflow is
+  pinned, so you can always clear it.
+- A chat with a design has no workflow button and no pin. If you pinned a workflow before the chat got its design, that
+  pin no longer applies.
+
 ## Changes are cards you confirm
 
 Nothing changes until you apply a card.

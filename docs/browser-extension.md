@@ -20,6 +20,8 @@ and the same builds are attached as zips to each GitHub release. See [Install](#
     scope. If Worca has no projects yet, the list says
     **No projects in this Worca yet** (with **Open Worca**); if the list cannot be loaded, it says
     so (with **Retry**).
+  - The sidebar has no workflow pill. A workflow pinned on a chat in the Worca app still applies to that chat's
+    run proposals here (see [Chat](chat.md#an-optional-workflow-per-chat)).
   - The model button picks the model and, in its **Effort** row, the effort.
   - The chat's cost and its context ring (click it for the context window) sit next to them.
 - **Light and dark.** The sidebar and the Pinpoint toolbar follow your browser's colour scheme.

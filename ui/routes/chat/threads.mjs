@@ -22,9 +22,11 @@ import { actorOf } from '../../../src/core/identity.mjs';
 import { attachmentDisposition } from '../../../src/core/download-filename.mjs';
 import { isInlineServableMime } from '../../../src/shared/artifact-kinds.mjs';
 import { CHAT_BUSY } from '../../../src/shared/chat-busy.mjs';
+import { pinIdShape } from '../../../src/shared/workflow-pin.mjs';
+import { isPinnableWorkflowId, resolveWorkflowPin } from '../../../src/core/ask/workflow-pin.mjs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { ASK_SCOPE_BUSY, ASK_TEXT_PREVIEW_MAX, REMOTE_MODE, SETTLED_RUN, agentMayBeCaller, askBusyReason, askChatEngine, askCommands, askFollowers, askIdParam, askInFlight, askLinkIsPrFix, askTrackingCount, askValidateScope, askViewer, askWorktreesEnvelope, badRequest, broadcast, builtins, channelHost, chatToolFolder, closeChatTerminals, deleteAskThreadFully, emitAskWorktrees, emitChanged, followedRunOf, liveRunEntry, rejectRawTerminalFields, requireTerminal, sendOfficePdf, switchThreadScope, terminalError, terminals, toolTabs } from '../../server.mjs';
+import { ASK_SCOPE_BUSY, ASK_TEXT_PREVIEW_MAX, ASK_WORKFLOW_BUSY, REMOTE_MODE, SETTLED_RUN, agentMayBeCaller, askBusyReason, askChatEngine, askCommands, askFollowers, askIdParam, askInFlight, askLinkIsPrFix, askThreadWorkflow, askTrackingCount, askValidateScope, askViewer, askWorktreesEnvelope, badRequest, broadcast, builtins, channelHost, chatToolFolder, closeChatTerminals, deleteAskThreadFully, emitAskWorktrees, emitChanged, followedRunOf, liveRunEntry, rejectRawTerminalFields, requireTerminal, sendOfficePdf, switchThreadScope, terminalError, terminals, toolTabs } from '../../server.mjs';
 import { currentBranch } from '../../../src/core/worktree.mjs';
 import { tabScope } from '../../../src/core/tool-tabs-mirror.mjs';
 import { isOfficePath } from '../../../src/shared/artifact-kinds.mjs';
@@ -170,7 +172,7 @@ app.delete('/api/ask/threads', async (req, res) => {
   }
 });
 
-app.post('/api/ask/threads', (req, res) => {
+app.post('/api/ask/threads', async (req, res) => {
   try {
     const body = req.body || {};
     // Browser extension: plain Ask threads only — a composer thread carries the Workflows editor's toolset.
@@ -194,30 +196,41 @@ app.post('/api/ask/threads', (req, res) => {
       updateDesign(design.id, { threadId: thread.id });
       return res.status(201).json({ thread: askGetThread(thread.id) });
     }
+    // The composer's workflow pill, picked before the chat had a row: the pick rides the creation. Optional: without
+    // the key the chat starts unpinned.
+    const wantPin = body.workflowPin === undefined ? null : pinIdShape(body.workflowPin);
+    if (wantPin === undefined) return badRequest(res, 'workflowPin must be a workflow id or null');
     // Workflows view (D9): the editor's chat is a composer thread — its own toolset, prompt and history list.
     if (body.mode !== undefined && body.mode !== null && body.mode !== 'composer') return badRequest(res, 'mode must be "composer"');
+    // A workflow that vanished or cannot be pinned never fails the creation: the chat is created unpinned. A composer
+    // chat has no workflow pin.
+    const pin = wantPin && body.mode !== 'composer' ? await resolveWorkflowPin(wantPin) : null;
     const thread = askCreateThread({ createdBy: actorOf(req), mode: body.mode === 'composer' ? 'composer' : null });
     askUpdateThread(thread.id, { context: { pinned: false } });   // P4 (U5): a new chat starts in No project
+    if (pin && !pin.missing) askUpdateThread(thread.id, { workflowPin: pin.id });
     if (title) askUpdateThread(thread.id, { title });
-    res.status(201).json({ thread: askGetThread(thread.id) });
+    const made = askGetThread(thread.id);
+    res.status(201).json({ thread: { ...made, workflow: await askThreadWorkflow(made) } });
   } catch (err) {
     res.status(500).json({ error: err && err.message ? err.message : String(err) });
   }
 });
 
-app.get('/api/ask/threads/:id', (req, res) => {
+app.get('/api/ask/threads/:id', async (req, res) => {
   const id = askIdParam(res, req.params.id, 'thread');
   if (!id) return;
   try {
     const thread = askGetThread(id);
     if (!thread) return res.status(404).json({ error: 'thread not found' });
     if (req.worcaExtension && isSurfaceMode(thread.mode)) return res.status(403).json({ error: 'the browser extension uses Ask threads only', code: 'extension-route' });
+    const workflow = await askThreadWorkflow(thread);
     const job = askInFlight(id);
     res.json({
+      // `workflow`: the chat's pinned workflow as the composer's pill shows it (null, or { id, name, missing }).
       // `engine`: the lock the server enforces (D12), so the panel locks on the same answer even when the chat's model
       // has left the catalog.
       // `designId`: the chat's design (designs.thread_id), so the Chat page mounts its design and its Design tab.
-      thread: { ...thread, engine: askChatEngine(id, thread), ...(designIdForThread(id) ? { designId: designIdForThread(id) } : {}) },
+      thread: { ...thread, engine: askChatEngine(id, thread), workflow, ...(designIdForThread(id) ? { designId: designIdForThread(id) } : {}) },
       messages: askListMessages(id),
       // show_files copies (message_id null, docs/show-files.md) are not uploads: they never join the run card's @ picker.
       attachments: askListAttachments(id).filter((a) => a.messageId != null),
@@ -277,13 +290,19 @@ app.patch('/api/ask/threads/:id', async (req, res) => {
       if (body.pinned !== undefined) askSetPinned(id, body.pinned);
       return res.json({ thread: askGetThread(id) });
     }
+    // The composer's workflow pill: a workflow id pins it, null clears it. Never together with `scope`, whose switch
+    // writes on its own before the patch below (a refused PATCH writes nothing).
+    const pinAsked = body.workflowPin !== undefined;
+    if (pinAsked && body.scope !== undefined) return badRequest(res, 'workflowPin and scope are sent separately');
+    const pinId = pinAsked ? pinIdShape(body.workflowPin) : null;
+    if (pinId === undefined) return badRequest(res, 'workflowPin must be a workflow id or null');
     const patch = {};
     // The Ask panel's model · effort picker, moved while this chat is open: the pair
     // travels together, so a switch away and back finds it before any send.
     const pick = body.model !== undefined || body.effort !== undefined;
     // Title keeps its original contract exactly: a PATCH that names none of the
     // fields still earns the title error, so pre-#397 callers see identical behaviour.
-    if (body.title !== undefined || (body.scope === undefined && body.mcpOff === undefined && body.agentMode === undefined && !pick)) {
+    if (body.title !== undefined || (body.scope === undefined && body.mcpOff === undefined && body.agentMode === undefined && !pinAsked && !pick)) {
       const raw = body.title;
       if (typeof raw !== 'string' || !raw.trim() || raw.length > 120) {
         return badRequest(res, 'title must be a non-empty string of at most 120 characters');
@@ -308,6 +327,21 @@ app.patch('/api/ask/threads/:id', async (req, res) => {
       patch.model = mv.model;
       patch.effort = mv.effort;
     }
+    if (pinAsked) {
+      // Clearing skips the workflow checks: a pin on a workflow that is gone must always be clearable.
+      // The lookup is awaited HERE, with every other await of this handler; from the thread read below to the write
+      // nothing awaits, so no reply can start in between (startAskTurn reserves its slot synchronously).
+      const found = pinId ? await resolveWorkflowPin(pinId) : null;
+      const cur = askGetThread(id);
+      if (!cur) return res.status(404).json({ error: 'thread not found' });
+      // A chat with a design shows no pill either: nothing can be pinned there, but a pin from before the design can go.
+      if (isSurfaceMode(cur.mode) || (pinId && designIdForThread(id))) return res.status(400).json({ error: 'this chat has no workflow pin', code: 'NO_WORKFLOW_PIN' });
+      if (pinId && !isPinnableWorkflowId(pinId)) return res.status(400).json({ error: 'that workflow cannot be pinned to a chat', code: 'WORKFLOW_NOT_PINNABLE' });
+      if (found && found.missing) return res.status(400).json({ error: 'that workflow no longer exists; pick another one', code: 'WORKFLOW_NOT_FOUND' });
+      // Refused while a reply runs, set or clear: that turn's context block and its proposals were built on the old pin.
+      if (askInFlight(id)) return res.status(409).json({ error: ASK_WORKFLOW_BUSY, code: 'TURN_IN_FLIGHT' });
+      patch.workflowPin = pinId;
+    }
     let scopeNext = null;
     if (body.scope !== undefined) {
       // #397 / P4: the chat's scope pill. switchThreadScope replaces only the target keys, so the last page
@@ -323,7 +357,7 @@ app.patch('/api/ask/threads/:id', async (req, res) => {
     if (scopeNext) { try { await switchThreadScope(id, scopeNext.body, { divider: scopeNext.divider }); } catch (err) { if (err.code === 'TURN_IN_FLIGHT') return res.status(409).json({ error: ASK_SCOPE_BUSY, code: 'TURN_IN_FLIGHT' }); throw err; } }
     const thread = Object.keys(patch).length ? askUpdateThread(id, patch) : askGetThread(id);
     if (!thread) return res.status(404).json({ error: 'thread not found' });
-    res.json({ thread });
+    res.json({ thread: { ...thread, workflow: await askThreadWorkflow(thread) } });
   } catch (err) {
     res.status(500).json({ error: err && err.message ? err.message : String(err) });
   }

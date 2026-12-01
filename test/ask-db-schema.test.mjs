@@ -28,7 +28,7 @@ test('fresh DB: user_version = SCHEMA_VERSION, the five ask tables, indexes, the
   for (const t of [...ASK_TABLES, 'ask_worktrees']) assert.ok(tableNames(db).includes(t), `${t} exists`);
   assert.ok(indexNames(db).includes('idx_ask_messages_thread'));
   assert.deepEqual(cols(db, 'ask_threads'),
-    ['id', 'title', 'created_at', 'updated_at', 'model', 'effort', 'session_id', 'context', 'totals', 'created_by', 'mcp_off', 'contexts', 'agent_mode', 'engine', 'mode', 'composer', 'archived_at', 'pinned_at', 'group_id']);   // v37 owner, v45 MCP picker choices, v46 context chips, v51 agent mode, v53 engine appended, v54 composer mode + canvas, v75 archive + pin, v76 topic group
+    ['id', 'title', 'created_at', 'updated_at', 'model', 'effort', 'session_id', 'context', 'totals', 'created_by', 'mcp_off', 'contexts', 'agent_mode', 'engine', 'mode', 'composer', 'archived_at', 'pinned_at', 'group_id', 'workflow_pin']);   // v37 owner, v45 MCP picker choices, v46 context chips, v51 agent mode, v53 engine appended, v54 composer mode + canvas, v75 archive + pin, v76 topic group, v102 workflow pin
   assert.deepEqual(cols(db, 'ask_messages'),
     ['id', 'thread_id', 'seq', 'role', 'text', 'blocks', 'status', 'reason', 'model', 'effort', 'usage', 'cost_usd', 'duration_ms', 'created_at', 'engine', 'superseded_by']);   // v83 (#943): the engine a reply ran on; v97: the voice merge that replaced the row
   // ALTER TABLE ADD COLUMN appends, so the v27 columns (#398) are LAST.
@@ -107,9 +107,24 @@ test('ladder: data-carrying column adds — v26→v27 ask_attachments gains kind
       migrate(db);
       assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
       assert.ok(cols(db, 'ask_threads').includes('contexts'));
+      assert.equal(cols(db, 'ask_threads').at(-1), 'workflow_pin', 'v110: an older DB gains the workflow pin, read NULL');
+      assert.equal(db.prepare('SELECT workflow_pin FROM ask_threads WHERE id = ?').get('ask_00000001').workflow_pin, null);
       const row = db.prepare('SELECT context, contexts FROM ask_threads WHERE id = ?').get('ask_00000001');
       assert.equal(row.contexts, null, 'a pre-v46 chat has no recorded contexts (no indicator)');
       assert.equal(row.context, '{"view":"settings"}', 'the last-context column is untouched');
+    } },
+    { name: "v110 renumber: a DB this branch stamped 102 (the pin's old number, no workflow-tests tables) reaches the current version complete", run: () => {
+      const db = new DatabaseSync(':memory:');
+      migrate(db);
+      for (const t of tableNames(db).filter((n) => n === 'workflow_revisions' || n.startsWith('wf_test_'))) db.exec(`DROP TABLE ${t}`);
+      db.exec('ALTER TABLE workflows DROP COLUMN live_version_no');
+      db.exec('PRAGMA user_version = 102');
+      migrate(db);
+      assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
+      for (const t of ['workflow_revisions', 'wf_test_examples', 'wf_test_example_projects', 'wf_test_judgements']) assert.ok(tableNames(db).includes(t), `${t} created`);
+      assert.ok(indexNames(db).includes('idx_workflow_revisions_wf'), 'the skipped v102 rung\'s index');
+      assert.ok(cols(db, 'workflows').includes('live_version_no'));
+      assert.ok(cols(db, 'ask_threads').includes('workflow_pin'), 'the pin survives');
     } },
   ]);
 });

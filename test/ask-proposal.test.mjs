@@ -465,6 +465,85 @@ test('cardGuardrails: a pick is trimmed, blank falls back; an unpicked Permissiv
   assert.equal(cardGuardrails({ askLink: {}, guardrailsId: 'permissive', fallback: perm }).guardrailsNote, null);
 });
 
+// The chat's workflow pin (the composer's workflow pill): the option `workflowPin` = { id, exempt } from the thread row.
+test('workflow pin: fills a missing workflowId, rejects another one, leaves the exempt proposals and a missing pin alone', async () => {
+  const { PIN_ERRORS } = await import('../src/shared/workflow-pin.mjs');
+  const base = { projectKey: 'demo-00000001', brief: 'x' };
+  const pin = { id: 'wf_review', exempt: [] };
+  const REVIEW = { id: 'wf_review', name: 'Review only' };
+  const gate = (override) => async (id, opts) => {
+    const wf = await deps.readWorkflow(id);
+    const r = override(id, opts, wf);
+    if (r !== undefined) return r;
+    if (!wf) throw Object.assign(new Error(`unknown workflowId "${id}"`), { code: 'NOT_FOUND' });
+    return wf;
+  };
+  await checkRows([
+    { name: 'a pinned chat fills a missing workflowId', run: async () => {
+      const card = ok(await validateProposal(base, { workflowPin: pin }));
+      assert.deepEqual([card.workflowId, card.workflowName], ['wf_review', 'Review only']);
+      assert.equal(ok(await validateProposal({ ...base, workflowId: ' wf_review ' }, { workflowPin: pin })).workflowId, 'wf_review', 'the pin itself is accepted');
+      assert.deepEqual(Object.keys(card).sort(), Object.keys(ok(await validateProposal(base))).sort(), 'the card key set is unchanged');
+    } },
+    { name: 'a different workflowId is rejected naming the pin', run: async () => {
+      assert.deepEqual(errs(await validateProposal({ ...base, workflowId: 'wf_default' }, { workflowPin: pin })), [PIN_ERRORS.mismatch(REVIEW, 'wf_default')]);
+      assert.deepEqual(errs(await validateProposal({ ...base, workflowId: 'wf_nope' }, { workflowPin: pin })), [PIN_ERRORS.mismatch(REVIEW, 'wf_nope')], 'also an unknown one');
+      assert.deepEqual(errs(await validateProposal({ ...base, workflowId: 'wf_auto', every: 'day 09:00' }, { workflowPin: pin })), [PIN_ERRORS.mismatch(REVIEW, 'wf_auto')], 'also for a schedule');
+    } },
+    { name: 'defrag / shape / thread-saved ids are exempt', run: async () => {
+      assert.equal(ok(await validateProposal({ ...base, shape: {} }, { workflowPin: pin })).workflowId, 'wf_shape');
+      assert.equal(ok(await validateProposal({ ...base, workflowId: 'wf_shape' }, { workflowPin: pin })).workflowId, 'wf_shape');
+      assert.equal(ok(await validateProposal({ ...base, workflowId: 'wf_memory_defrag', memoryScope: 'project' }, { workflowPin: pin })).workflowId, 'wf_memory_defrag');
+      assert.equal(ok(await validateProposal({ ...base, workflowId: 'wf_default' }, { workflowPin: { id: 'wf_review', exempt: ['wf_default'] } })).workflowId, 'wf_default');
+    } },
+    { name: 'a missing pin is ignored', run: async () => {
+      for (const code of ['NOT_FOUND', 'ARCHIVED', 'PLUGIN_DISABLED']) {
+        const { validateProposal: v } = createProposalValidator({ ...deps,
+          assertRunnableWorkflow: gate((id) => { if (id === 'wf_gone') throw Object.assign(new Error(code), { code }); }) });
+        assert.equal(ok(await v(base, { workflowPin: { id: 'wf_gone', exempt: [] } })).workflowId, 'wf_default', code);
+        assert.equal(ok(await v({ ...base, workflowId: 'wf_review' }, { workflowPin: { id: 'wf_gone', exempt: [] } })).workflowId, 'wf_review', code);
+      }
+    } },
+    { name: 'the pin is resolved without the graph check; an invalid graph is reported as unusable', run: async () => {
+      const seen = [];
+      const { validateProposal: v } = createProposalValidator({ ...deps,
+        assertRunnableWorkflow: gate((id, opts) => {
+          seen.push([id, opts]);
+          if (id === 'wf_review' && !(opts && opts.checkGraph === false)) throw Object.assign(new Error('workflow "wf_review" has no End node'), { code: 'INVALID_GRAPH' });
+        }) });
+      assert.deepEqual(errs(await v(base, { workflowPin: pin })), [PIN_ERRORS.unusable(REVIEW, 'workflow "wf_review" has no End node')]);
+      assert.deepEqual(seen[0], ['wf_review', { checkGraph: false }]);
+      assert.deepEqual(errs(await v({ ...base, workflowId: 'wf_review' })), ['workflow "wf_review" has no End node'], 'unpinned: the bare message, as before');
+    } },
+    { name: 'a pinned Workspace scan is reported as unusable', run: async () => {
+      const SCAN = { id: 'wf_workspace_scan', name: 'Workspace scan' };
+      const { validateProposal: v } = createProposalValidator({ ...deps, assertRunnableWorkflow: gate((id) => (id === SCAN.id ? SCAN : undefined)) });
+      assert.deepEqual(errs(await v(base, { workflowPin: { id: SCAN.id, exempt: [] } })), [PIN_ERRORS.unusable(SCAN, PROPOSAL_ERRORS.scanWorkflow)]);
+    } },
+    { name: 'a pinned workflow that needs a repo fails in No project', run: async () => {
+      const asked = [];
+      const { validateProposal: v } = createProposalValidator({ ...deps, workflowNeedsRepo: async (id) => { asked.push(id); return id === 'wf_review'; } });
+      assert.deepEqual(errs(await v({ noProject: true, brief: 'x' }, { workflowPin: pin })),
+        [PIN_ERRORS.unusable(REVIEW, 'it has an agent that needs a code repository and this chat is in No project')]);
+      assert.equal(ok(await v({ noProject: true, brief: 'x' }, { workflowPin: { id: 'wf_default', exempt: [] } })).workflowId, 'wf_default');
+      assert.equal(ok(await v(base, { workflowPin: pin })).workflowId, 'wf_review', 'with a project the question is not asked');
+      assert.deepEqual(asked, ['wf_review', 'wf_default']);
+      assert.equal(ok(await v({ noProject: true, brief: 'x', workflowId: 'wf_review' })).workflowId, 'wf_review', 'unpinned: unchanged');
+      assert.equal(asked.length, 2, 'an unpinned proposal never asks');
+      const broken = createProposalValidator({ ...deps, workflowNeedsRepo: async () => { throw new Error('registry'); } }).validateProposal;
+      assert.equal(ok(await broken({ noProject: true, brief: 'x' }, { workflowPin: pin })).workflowId, 'wf_review', 'a failed lookup is no refusal');
+    } },
+    { name: 'no workflowPin option: the same result as today', run: async () => {
+      const opts = { cardId: 'card_3f2a9c01' };
+      for (const input of [base, { ...base, workflowId: 'wf_review' }, { ...base, workflowId: 'wf_nope' }]) {
+        const plain = await validateProposal(input, opts);
+        assert.deepEqual(await validateProposal(input, { ...opts, workflowPin: null }), plain);
+        assert.deepEqual(await validateProposal(input, { ...opts, workflowPin: { id: '', exempt: [] } }), plain);
+      }
+    } },
+  ]);
+});
+
 // Chat runs: source branch — `require` refuses a proposal with no branch, through the injected sourceBranchNeeds dep.
 test('require: a proposal with no source branch is refused and tells the assistant to ask; named branches, Folder and sourceFromPrevious pass', async () => {
   const calls = [];

@@ -13,6 +13,7 @@ import { ON_CONFLICT_MODES, RESOLUTION_CHOICES, exportWorkflow, exportWorkflowPl
 import { exportGraphJson, importGraphWorkflow, isExportUse, nodeDefaultsError, saveGraphWorkflow, workflowFileSlug } from '../../../src/core/workflow-share.mjs';
 import { GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW, LEAN_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_ID, assertRunnableWorkflow, deleteWorkflow, graphNeedsRepo, listWorkflows, setWorkflowNodeDefaults, workflowNodeDefaults } from '../../../src/core/workflows.mjs';
 import { runsOn } from '../../../src/shared/connections.mjs';
+import { isPinnableWorkflowId } from '../../../src/core/ask/workflow-pin.mjs';
 import { ENGINE_NAMES } from '../../../src/shared/engine-switch.mjs';
 import { AGENTS_DIR, MARKETPLACE_ID_RE, badRequest, gitMissing, isTruthy, resolveProjectDir } from '../../server.mjs';
 
@@ -71,7 +72,8 @@ app.get('/api/workflows', async (req, res) => {
     const registry = loadAgentRegistry(AGENTS_DIR);
     res.json({ workflows: [GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW,
       GRAPH_SHAPE_WORKFLOW, ...(await listWorkflows())]
-      .map((wf) => ({ ...wf, needsRepo: graphNeedsRepo(wf, registry) })) });
+      // `pinnable`: whether the Chat composer's workflow pill may pin it (ask/workflow-pin.mjs).
+      .map((wf) => ({ ...wf, needsRepo: graphNeedsRepo(wf, registry), pinnable: isPinnableWorkflowId(wf.id) })) });
   } catch (err) {
     res.status(500).json({ error: err && err.message ? err.message : String(err) });
   }

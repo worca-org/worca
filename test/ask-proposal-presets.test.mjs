@@ -110,3 +110,32 @@ test('list_presets: the viewer\'s presets for the pinned scope, plus any-project
   assert.equal(without.list().some((d) => d.name === 'list_presets'), false, 'not listed without the dep');
   assert.deepEqual(await without.call('list_presets', {}), { presets: [] });
 });
+
+// The chat's workflow pin: the pin never fills a workflow under a preset (its agent picks belong to its own workflow).
+test('workflow pin and presets: a preset with another workflow is rejected naming the pin; an equal one keeps its overlay', async () => {
+  const { PIN_ERRORS } = await import('../src/shared/workflow-pin.mjs');
+  const v = make();
+  const pinOther = { workflowPin: { id: 'wf_other', exempt: [] }, owner: null };
+  const pinReview = { workflowPin: { id: 'wf_review', exempt: [] }, owner: null };
+  const call = { presetId: QUICK.id, brief: 'x', projectKey: PK };
+  // a preset with another workflow is rejected naming the pin
+  const other = await v(call, pinOther);
+  assert.deepEqual(other, { ok: false, errors: [PIN_ERRORS.preset(OTHER, 'Quick fix', 'wf_review')] });
+  // a preset that names no workflow runs Default: rejected under another pin
+  const BARE = { id: 'rp_cccccccccccc', name: 'Bare', scope: { kind: 'global', ref: null }, setup: { guardrailsId: 'normal' } };
+  const bare = await make({ readPreset: async () => BARE })({ ...call, presetId: BARE.id }, pinOther);
+  assert.deepEqual(bare, { ok: false, errors: [PIN_ERRORS.preset(OTHER, 'Bare', 'wf_default')] });
+  // preset plus an explicit other id: the model named it, so the plain mismatch
+  const explicit = await v({ ...call, workflowId: 'wf_review' }, pinOther);
+  assert.deepEqual(explicit, { ok: false, errors: [PIN_ERRORS.mismatch(OTHER, 'wf_review')] });
+  // preset plus the pin named explicitly: today's behaviour (the preset's agent picks are dropped)
+  const named = await v({ ...call, workflowId: 'wf_other' }, pinOther);
+  assert.equal(named.ok, true, JSON.stringify(named));
+  assert.equal(named.card.workflowId, 'wf_other');
+  assert.equal('nodes' in named.card, false);
+  // a preset keeps its own workflow and overlay under an equal pin
+  const same = await v(call, pinReview);
+  assert.deepEqual(same, await v(call, { owner: null }));
+  assert.equal(same.card.nodes.n_plan.model, 'claude-haiku-4-5');
+  assert.deepEqual(same.card.preset.setup.overlay, QUICK.setup.overlay);
+});

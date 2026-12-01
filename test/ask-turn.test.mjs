@@ -1192,6 +1192,68 @@ const proposeRun = (input, result = '{"ok":true}') => async (opts) => {
   return { text: '', exitCode: 0 };
 };
 
+test('the chat workflow pin: _onProposal reads the pin fresh and applies the one rule in validateProposal', async () => {
+  const { createProposalValidator } = await import('../src/core/ask/proposal.mjs');
+  const { PIN_ERRORS } = await import('../src/shared/workflow-pin.mjs');
+  const WFS = { wf_default: { id: 'wf_default', name: 'Default' }, wf_review: { id: 'wf_review', name: 'Review only' } };
+  const real = createProposalValidator({
+    listProjects: async () => [{ key: 'demo-00000001', name: 'Demo', path: '/p/demo', exists: true }],
+    assertRunnableWorkflow: async (id) => { if (!WFS[id]) throw Object.assign(new Error(`unknown workflowId "${id}"`), { code: 'NOT_FOUND' }); return WFS[id]; },
+    readGuardrailSet: async (id) => ({ id }),
+    pathExists: () => true,
+  }).validateProposal;
+  const run = async (input, deps, result) => {
+    const s = seed();
+    const seen = [];
+    const { turn, frames } = makeTurn(s, { pinnedScope: { projectKey: 'demo-00000001' } }, {
+      validateProposal: async (inp, opts) => { seen.push(opts); return real(inp, opts); },
+      runClaudeImpl: proposeRun(input, result),
+      ...deps,
+    });
+    await turn.run();
+    return { s, seen, frames, blocks: getMessage(s.asst.id).blocks };
+  };
+  await checkRows([
+    { name: '_onProposal mints the card with the pin', run: async () => {
+      const asked = [];
+      const { s, seen, blocks } = await run({ brief: 'do it' }, { workflowPin: (id) => { asked.push(id); return { id: 'wf_review', exempt: [] }; } });
+      assert.deepEqual(asked, [s.thread.id]);
+      assert.deepEqual(seen[0].workflowPin, { id: 'wf_review', exempt: [] });
+      assert.equal(blocks.find((b) => b.kind === 'card').card.workflowId, 'wf_review');
+    } },
+    { name: 'a mismatching proposal mints no card', run: async () => {
+      // even when the child answered ok (a pin set between the two reads is impossible; a child bug is not)
+      const { frames, blocks } = await run({ brief: 'do it', workflowId: 'wf_default' }, { workflowPin: () => ({ id: 'wf_review', exempt: [] }) });
+      assert.equal(frames.some((f) => f.type === 'ask-card'), false);
+      assert.equal(blocks.some((b) => b.kind === 'card'), false);
+      assert.deepEqual(blocks.filter((b) => b.kind === 'notice').map((b) => b.text),
+        [`Proposal rejected: ${PIN_ERRORS.mismatch(WFS.wf_review, 'wf_default')}`]);
+    } },
+    { name: 'a workflow saved from a card of this thread is exempt', run: async () => {
+      const { blocks } = await run({ brief: 'do it', workflowId: 'wf_default' }, { workflowPin: () => ({ id: 'wf_review', exempt: ['wf_default'] }) });
+      assert.equal(blocks.find((b) => b.kind === 'card').card.workflowId, 'wf_default');
+    } },
+    { name: 'no pin, a throwing reader, or the default reader on an unpinned thread: the options carry no workflowPin', run: async () => {
+      for (const deps of [{ workflowPin: () => null }, { workflowPin: () => { throw new Error('db'); } }, {}]) {
+        const { seen, blocks } = await run({ brief: 'do it' }, deps);
+        assert.equal('workflowPin' in seen[0], false);
+        assert.equal(blocks.find((b) => b.kind === 'card').card.workflowId, 'wf_default');
+      }
+    } },
+    { name: 'the default reader follows the thread row', run: async () => {
+      const s = seed();
+      updateThread(s.thread.id, { workflowPin: 'wf_lean_build' });
+      let opts = null;
+      const { turn } = makeTurn(s, { pinnedScope: { projectKey: 'demo-00000001' } }, {
+        validateProposal: async (inp, o) => { opts = o; return { ok: true, card: { target: 'project' } }; },
+        runClaudeImpl: proposeRun({ brief: 'do it' }),
+      });
+      await turn.run();
+      assert.deepEqual(opts.workflowPin, { id: 'wf_lean_build', exempt: [] });
+    } },
+  ]);
+});
+
 test('P4 chat scope (#397): a target-less proposal takes the scope (No project → noProject); a named target outside the scope is rejected before validation (a notice only when the child did not refuse); a member of the pinned workspace is in scope; no scopeMismatch ever', async () => {
   await checkRows([
     { name: '#397: a target-less proposal is validated with the pinned scope; a matching card carries no flag', run: async () => {

@@ -404,6 +404,11 @@ export function createAskTools(deps) {
   };
   // P4 (CONTRACT §4; canvas: "project-bound tools act only on the chat's scope"): the gate of the acting tools. A bundle
   // without the scope reader is no chat (unit fakes, reader-only hosts) and has no gate; a failing reader is No project.
+  // The chat's workflow pin ({ id, exempt } | null): handed to validateProposal, never applied to the tool input here.
+  const pinnedWorkflow = () => {
+    try { return typeof deps.pinnedWorkflow === 'function' ? (deps.pinnedWorkflow() || null) : null; }
+    catch { return null; }
+  };
   const hasChat = typeof deps.pinnedScope === 'function';
   const targetOf = (input) => (str(input?.projectKey) ? { projectKey: str(input.projectKey) }
     : str(input?.workspaceId) ? { workspaceId: str(input.workspaceId) } : null);
@@ -518,7 +523,7 @@ export function createAskTools(deps) {
       description: 'Propose a pipeline run for the user to confirm — it never starts anything. Exactly one of projectKey / workspaceId / noProject: true (a run with no project works in its own empty folder: its files are the result; no git, branch or pull request; it cannot be scheduled or chained yet); omitting all three targets the chat\'s scope — in a No-project chat, a run with no project; use that only for work that belongs to no project. A project or workspace outside the chat\'s scope is refused (rule 2). guardrailsId defaults to "normal"; "permissive" is not allowed. To run it LATER give `when` (once) or `every` (repeat) in the user\'s own words — the card then offers Schedule instead of Start; check the phrase with preview_schedule first when unsure. To run it when ANOTHER run ends give `after` (a run id) — `sourceFromPrevious: true` starts it on that run\'s branch. When the user named no branch, never guess one: ask the user which branch to start from when the refusal says so (the "Chat runs: source branch" setting, see sourceBranch). When the work IS a tracker task (an issue in an installed task source), give `source` INSTEAD of brief: the run fetches the task itself when it starts (find_tasks / get_task find it). workflowId "wf_auto" = Auto: the run picks its own workflow from the task when it starts. engine: who runs the agents — claude (Claude Code), or codex, copilot, cursor, gemini, goose, opencode, qwen (all in beta); omit it and the run starts on the default engine (the project\'s, else the user\'s, else the team\'s), which is what you want unless the user names an engine. nodes: per-agent model picks for this run only (rule 18) — a saved workflow\'s agent node ids (list_workflows steps[].nodeId) to { model, effort?, subagentModel?, reason }; the card shows each beside the project default and saves nothing. presetId starts from one of the user\'s run presets (list_presets). Returns {ok:true, card} or {ok:false, errors}; a card may carry warnings (the team policy\'s allowed models, a premium-tier pick) — relay them.',
       inputSchema: SCHEMA.obj({ projectKey: SCHEMA.s('target project key'), workspaceId: SCHEMA.s('target workspace id'),
         noProject: SCHEMA.b('true = a run with no project, in its own empty folder (never with projectKey / workspaceId)'),
-        workflowId: SCHEMA.s('workflow id (default wf_default; "wf_auto" = Auto)'),
+        workflowId: SCHEMA.s('workflow id (default wf_default or the chat\'s pinned workflow; "wf_auto" = Auto)'),
         presetId: SCHEMA.s('a run preset id (rp_…) from list_presets: its workflow, engine, guardrails, agent models, branches and tags fill the card; any field you also pass wins. A preset on Permissive guardrails is refused unless you pass guardrailsId'),
         brief: SCHEMA.s(`the full task description for the run (≤ ${L.briefMaxChars} chars); omit when you give source`),
         source: { type: 'object', additionalProperties: false, required: ['plugin', 'sourceId', 'taskId'],
@@ -2282,9 +2287,12 @@ export function createAskTools(deps) {
       const sch = deps.schedules;
       // The validator reads presets as this thread's reader; `owner` only when there is one.
       const who = viewer() ? { owner: viewer() } : {};
+      // The chat's workflow pin: only a pinned chat passes the option, so an unpinned one validates exactly as before.
+      const wfPin = pinnedWorkflow();
+      const pinOpt = wfPin ? { workflowPin: wfPin } : {};
       const r = await deps.validateProposal(inp, sch
-        ? { attachments, timeZone: sch.timeZone(), nowMs: sch.now(), scheduleDefaults: sch.defaults(), ...who }
-        : { attachments, ...who });
+        ? { attachments, timeZone: sch.timeZone(), nowMs: sch.now(), scheduleDefaults: sch.defaults(), ...who, ...pinOpt }
+        : { attachments, ...who, ...pinOpt });
       // commentIds are a ONE-WAY hand-off: a comment cited here is stamped
       // "sent to #<runId>" the moment the user starts the run, and nothing ever
       // un-stamps it. Refuse ids from a different project/workspace than this

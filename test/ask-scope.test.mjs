@@ -124,6 +124,17 @@ test('the real tool deps: pinnedScope is the chat scope of the stored row (no re
   assert.equal(defaultToolDeps({ threadId: null }).pinnedScope(), null);
 });
 
+test('the real tool deps: pinnedWorkflow follows the thread row between two calls', () => {
+  const t = createThread();
+  const deps = defaultToolDeps({ threadId: t.id });
+  assert.equal(deps.pinnedWorkflow(), null, 'a new chat has no workflow pin');
+  updateThread(t.id, { workflowPin: 'wf_lean_build' });
+  assert.deepEqual(deps.pinnedWorkflow(), { id: 'wf_lean_build', exempt: [] });
+  updateThread(t.id, { workflowPin: null });
+  assert.equal(deps.pinnedWorkflow(), null);
+  assert.equal(defaultToolDeps({ threadId: null }).pinnedWorkflow(), null);
+});
+
 test('the restored prompt replays the divider as a System line (CONTRACT §4)', () => {
   const p = buildRestoredPrompt([
     { role: 'user', text: 'The room photo is tiny on tablets.' },

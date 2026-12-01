@@ -15,6 +15,7 @@ export const WORK_GUIDES = {
       { id: 'scope', title: 'Pick what it looks at', paras: [
         'The scope pill in the composer sets what Chat can see: No project, one project, or a whole workspace.',
         'Narrow the scope and the answers get more specific.',
+        'At the Advanced level a workflow pill sits beside it. Pin a workflow and Chat proposes runs with it; Any workflow hands the choice back to Chat.',
       ] },
       { id: 'cards', title: 'Suggested changes are cards', paras: [
         'When Chat proposes something, it shows a card. Nothing changes until you apply it.',

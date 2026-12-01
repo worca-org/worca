@@ -28,6 +28,13 @@
 .chat-page[data-host="dock"] .ask-composer-row[data-bar="compact"] > [data-ask-scope-btn]{width:28px;padding:0;}
 .chat-page[data-host="dock"] .ask-composer-row[data-bar="compact"] > [data-ask-scope-btn] > .ask-scope-label{display:none;}
 .chat-page[data-host="dock"] .ask-composer-row[data-bar="compact"] > [data-ask-scope-btn].is-pinned > .ask-scope-dot{display:block;}
+/* The workflow pill (ask-panel.mjs updateWorkflowButton): the pin glyph alone while no workflow is pinned (`is-bare`),
+   the glyph and the name once one is; the side chat shows the glyph, with the dot while a workflow is pinned. */
+.ask-composer-row[data-bar="compact"] > [data-ask-wf-btn].is-bare > .ask-scope-label{display:none;}
+.ask-composer-row[data-bar="compact"] > [data-ask-wf-btn].is-compact{width:28px;padding:0;}
+.chat-page[data-host="dock"] .ask-composer-row[data-bar="compact"] > [data-ask-wf-btn]{width:28px;padding:0;}
+.chat-page[data-host="dock"] .ask-composer-row[data-bar="compact"] > [data-ask-wf-btn] > .ask-scope-label{display:none;}
+.chat-page[data-host="dock"] .ask-composer-row[data-bar="compact"] > [data-ask-wf-btn].is-pinned > .ask-scope-dot{display:block;}
 .ask-composer-row[data-bar="compact"] > .ask-model-btn{padding:0 8px;margin-left:2px;}
 .ask-composer-row[data-bar="compact"] > .ask-model-btn > .mdl-mark.sm{width:16px;height:16px;}
 /* Refiner (chat/guide-line.mjs): the app's switch right before the model picker; it never folds out of the bar. Its tip

@@ -597,3 +597,204 @@ test('scope from a pasted link: a No-project send switches to the one project th
     for (const d of dirs) await rm(d, { recursive: true, force: true });
   }
 });
+
+// ── The chat's workflow pin (the composer's workflow pill) ────────────────────
+const WF_GRAPH = { domain: 'general', nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: {} }, { id: 'n_end', kind: 'end', x: 240, y: 0, config: {} }], wires: [] };
+const getThreadBody = async (id) => (await fetch(`${base}/api/ask/threads/${id}`)).json();
+
+test('workflow pin: PATCH sets and clears it, GET returns thread.workflow, every refusal writes nothing', async () => {
+  const { writeGraphWorkflow, deleteWorkflow } = await import('../src/core/workflows.mjs');
+  await checkRows([
+    { name: 'a new thread has no workflow pin', run: async () => {
+      const r = await post('/api/ask/threads', {});
+      assert.equal(r.status, 201);
+      const { thread } = await r.json();
+      assert.deepEqual([thread.workflowPin, thread.workflow], [null, null]);
+      assert.equal((await getThreadBody(thread.id)).thread.workflow, null);
+    } },
+    { name: 'PATCH workflowPin persists and GET returns thread.workflow; a pin-only PATCH is not a title error', run: async () => {
+      await idle();
+      const t = store.createThread();
+      const r = await patch(`/api/ask/threads/${t.id}`, { workflowPin: 'wf_lean_build' });
+      assert.equal(r.status, 200);
+      const { thread } = await r.json();
+      assert.equal(thread.workflowPin, 'wf_lean_build');
+      assert.deepEqual(thread.workflow, { id: 'wf_lean_build', name: thread.workflow.name, missing: false });
+      assert.ok(thread.workflow.name);
+      assert.equal(store.getThread(t.id).workflowPin, 'wf_lean_build');
+      assert.equal(store.getThread(t.id).title, null);
+      const got = (await getThreadBody(t.id)).thread;
+      assert.deepEqual([got.workflowPin, got.workflow], ['wf_lean_build', thread.workflow]);
+      assert.deepEqual((await (await patch(`/api/ask/threads/${t.id}`, { workflowPin: 'wf_auto' })).json()).thread.workflow, { id: 'wf_auto', name: 'Auto', missing: false });
+      const cleared = await patch(`/api/ask/threads/${t.id}`, { workflowPin: null });
+      assert.equal(cleared.status, 200);
+      const off = (await cleared.json()).thread;
+      assert.deepEqual([off.workflowPin, off.workflow], [null, null]);
+      assert.equal(store.getThread(t.id).workflowPin, null);
+    } },
+    { name: 'a pinned chat that gains a design: thread.workflow is null, a set is 400 NO_WORKFLOW_PIN, the old pin can be cleared', run: async () => {
+      await idle();
+      const { createDesign, updateDesign } = await import('../src/core/design/store.mjs');
+      const t = store.createThread();
+      assert.equal((await patch(`/api/ask/threads/${t.id}`, { workflowPin: 'wf_lean_build' })).status, 200);
+      const d = createDesign({ kind: 'web', title: 'Pinned first' }, { by: null });
+      updateDesign(d.id, { threadId: t.id });
+      const got = (await getThreadBody(t.id)).thread;
+      assert.deepEqual([got.designId, got.workflow], [d.id, null]);
+      const set = await patch(`/api/ask/threads/${t.id}`, { workflowPin: 'wf_default' });
+      assert.deepEqual([set.status, await set.json()], [400, { error: 'this chat has no workflow pin', code: 'NO_WORKFLOW_PIN' }]);
+      assert.equal(store.getThread(t.id).workflowPin, 'wf_lean_build', 'the refusal wrote nothing');
+      const cleared = await patch(`/api/ask/threads/${t.id}`, { workflowPin: null });
+      assert.equal(cleared.status, 200);
+      assert.equal((await cleared.json()).thread.workflow, null);
+      assert.equal(store.getThread(t.id).workflowPin, null);
+    } },
+    { name: 'the pin rides with title and model in one PATCH', run: async () => {
+      await idle();
+      const t = store.createThread();
+      const r = await patch(`/api/ask/threads/${t.id}`, { workflowPin: 'wf_default', title: ' Pinned ', ...MODEL });
+      assert.equal(r.status, 200);
+      const row = store.getThread(t.id);
+      assert.deepEqual([row.workflowPin, row.title, row.model, row.effort], ['wf_default', 'Pinned', MODEL.model, MODEL.effort]);
+    } },
+    { name: 'an empty PATCH still earns the title error', run: async () => {
+      const t = store.createThread();
+      const r = await patch(`/api/ask/threads/${t.id}`, {});
+      assert.equal(r.status, 400);
+      assert.deepEqual(await r.json(), { error: 'title must be a non-empty string of at most 120 characters' });
+    } },
+    { name: 'workflowPin with scope is 400 and the scope is unchanged', run: async () => {
+      await idle();
+      const t = threadWithHistory({ pinned: false });
+      const r = await patch(`/api/ask/threads/${t.id}`, { workflowPin: 'wf_default', scope: { pinned: true, projectKey: android.key } });
+      assert.equal(r.status, 400);
+      assert.deepEqual(await r.json(), { error: 'workflowPin and scope are sent separately' });
+      assert.deepEqual(store.getThread(t.id).context, { pinned: false });
+      assert.equal(store.getThread(t.id).workflowPin, null);
+      assert.equal(store.listMessages(t.id).length, 1, 'no divider');
+    } },
+    { name: 'shape, thread, mode, pinnable and resolve refusals', run: async () => {
+      await idle();
+      const t = store.createThread();
+      for (const bad of [7, '', 'wf mine', '../x', true, {}]) {
+        const r = await patch(`/api/ask/threads/${t.id}`, { workflowPin: bad });
+        assert.deepEqual([r.status, await r.json()], [400, { error: 'workflowPin must be a workflow id or null' }], JSON.stringify(bad));
+      }
+      const gone = await patch('/api/ask/threads/ask_0000dead', { workflowPin: 'wf_default' });
+      assert.deepEqual([gone.status, await gone.json()], [404, { error: 'thread not found' }]);
+      const composer = store.createThread({ mode: 'composer' });
+      for (const v of ['wf_default', null]) {
+        const r = await patch(`/api/ask/threads/${composer.id}`, { workflowPin: v });
+        assert.deepEqual([r.status, await r.json()], [400, { error: 'this chat has no workflow pin', code: 'NO_WORKFLOW_PIN' }]);
+      }
+      for (const id of ['wf_memory_defrag', 'wf_shape', 'wf_workspace_scan']) {
+        const r = await patch(`/api/ask/threads/${t.id}`, { workflowPin: id });
+        assert.deepEqual([r.status, await r.json()], [400, { error: 'that workflow cannot be pinned to a chat', code: 'WORKFLOW_NOT_PINNABLE' }], id);
+      }
+      const unknown = await patch(`/api/ask/threads/${t.id}`, { workflowPin: 'wf_never-saved' });
+      assert.deepEqual([unknown.status, await unknown.json()], [400, { error: 'that workflow no longer exists; pick another one', code: 'WORKFLOW_NOT_FOUND' }]);
+      assert.equal(store.getThread(t.id).workflowPin, null);
+    } },
+    { name: 'a refused workflowPin PATCH leaves title and model untouched', run: async () => {
+      await idle();
+      const t = store.createThread();
+      store.updateThread(t.id, { title: 'Before' });
+      const r = await patch(`/api/ask/threads/${t.id}`, { workflowPin: 'wf_never-saved', title: 'After', ...MODEL });
+      assert.equal(r.status, 400);
+      const row = store.getThread(t.id);
+      assert.deepEqual([row.title, row.model, row.effort, row.workflowPin], ['Before', null, null, null]);
+    } },
+    { name: 'PATCH workflowPin during a reply is 409 and changes nothing', run: async () => {
+      await idle();
+      const t = threadWithHistory({ pinned: false });
+      store.updateThread(t.id, { workflowPin: 'wf_default' });
+      mod._testing.askJobs.set(t.id, { status: 'running', messageId: 'askm_0000beef', events: [], seq: 0 });
+      try {
+        for (const v of ['wf_lean_build', null]) {
+          const r = await patch(`/api/ask/threads/${t.id}`, { workflowPin: v, title: 'Busy' });
+          assert.equal(r.status, 409);
+          assert.deepEqual(await r.json(), { error: 'wait for this reply to finish before changing the chat workflow', code: 'TURN_IN_FLIGHT' });
+        }
+        const row = store.getThread(t.id);
+        assert.deepEqual([row.workflowPin, row.title], ['wf_default', null]);
+      } finally { mod._testing.askJobs.delete(t.id); }
+    } },
+    { name: 'a deleted pinned workflow: thread.workflow.missing, no context line, the thread still loads; a missing pin can be cleared', run: async () => {
+      await idle();
+      const wf = await writeGraphWorkflow({ id: 'wf_pin-doomed', name: 'Doomed', ...WF_GRAPH });
+      const t = store.createThread();
+      assert.equal((await patch(`/api/ask/threads/${t.id}`, { workflowPin: wf.id })).status, 200);
+      assert.deepEqual((await mod._testing.resolveAskContext(t.id, {}, [])).workflow, { id: wf.id, name: 'Doomed' });
+      await deleteWorkflow(wf.id);
+      const r = await fetch(`${base}/api/ask/threads/${t.id}`);
+      assert.equal(r.status, 200);
+      const { thread } = await r.json();
+      assert.deepEqual([thread.workflowPin, thread.workflow], [wf.id, { id: wf.id, name: null, missing: true }]);
+      assert.equal('workflow' in (await mod._testing.resolveAskContext(t.id, {}, [])), false);
+      const cleared = await patch(`/api/ask/threads/${t.id}`, { workflowPin: null });
+      assert.equal(cleared.status, 200);
+      assert.equal((await cleared.json()).thread.workflow, null);
+    } },
+    { name: 'resolveAskContext names the pinned workflow from the server', run: async () => {
+      const t = store.createThread();
+      assert.equal('workflow' in (await mod._testing.resolveAskContext(t.id, { workflow: { id: 'wf_evil', name: 'Evil' } }, [])), false, 'never from the client context');
+      store.updateThread(t.id, { workflowPin: 'wf_auto' });
+      const out = await mod._testing.resolveAskContext(t.id, { workflow: { id: 'wf_evil', name: 'Evil' } }, []);
+      assert.deepEqual(out.workflow, { id: 'wf_auto', name: 'Auto' });
+      const composer = store.createThread({ mode: 'composer' });
+      store.updateThread(composer.id, { workflowPin: 'wf_auto' });
+      assert.equal('workflow' in (await mod._testing.resolveAskContext(composer.id, {}, [])), false, 'a composer chat has no pin');
+    } },
+  ]);
+});
+
+test('workflow pin: thread creation takes an optional pick, the mock turn proposes it, /api/workflows says what is pinnable', async () => {
+  await checkRows([
+    { name: 'creating a thread with a pin stores it; a vanished workflow succeeds unpinned; a bad shape is 400', run: async () => {
+      const r = await post('/api/ask/threads', { workflowPin: 'wf_lean_build' });
+      assert.equal(r.status, 201);
+      const { thread } = await r.json();
+      assert.equal(thread.workflowPin, 'wf_lean_build');
+      assert.equal(thread.workflow.missing, false);
+      assert.deepEqual(thread.context, { pinned: false }, 'the new chat still starts in No project');
+      for (const id of ['wf_never-saved', 'wf_memory_defrag']) {
+        const v = await post('/api/ask/threads', { workflowPin: id });
+        assert.equal(v.status, 201, id);
+        const made = (await v.json()).thread;
+        assert.deepEqual([made.workflowPin, made.workflow], [null, null], id);
+      }
+      const before = store.countThreads();
+      for (const bad of [7, '', 'wf mine']) {
+        const b = await post('/api/ask/threads', { workflowPin: bad });
+        assert.deepEqual([b.status, await b.json()], [400, { error: 'workflowPin must be a workflow id or null' }]);
+      }
+      assert.equal(store.countThreads(), before, 'nothing was created');
+      const none = await post('/api/ask/threads', { workflowPin: null });
+      assert.equal(none.status, 201);
+      const composer = await post('/api/ask/threads', { mode: 'composer', workflowPin: 'wf_lean_build' });
+      assert.equal(composer.status, 201);
+      assert.equal(store.getThread((await composer.json()).thread.id).workflowPin, null, 'a composer chat stores no pin');
+    } },
+    { name: 'a mock turn in a pinned chat proposes the pinned workflow', run: async () => {
+      await idle();
+      const cardOf = async (pin) => {
+        const t = store.createThread();
+        store.updateThread(t.id, { context: { pinned: true, projectKey: android.key }, ...(pin ? { workflowPin: pin } : {}) });
+        const r = await post(`/api/ask/threads/${t.id}/messages`, { text: 'please propose a run', ...MODEL, context: { view: 'chat', pinned: true, projectKey: android.key } });
+        assert.equal(r.status, 202);
+        await idle();
+        const blocks = store.listMessages(t.id).flatMap((m) => m.blocks || []);
+        return { card: blocks.find((b) => b.kind === 'card')?.card, notices: blocks.filter((b) => b.kind === 'notice').map((b) => b.text) };
+      };
+      const pinned = await cardOf('wf_lean_build');
+      assert.equal(pinned.card?.workflowId, 'wf_lean_build', JSON.stringify(pinned.notices));
+      assert.equal((await cardOf(null)).card?.workflowId, 'wf_default', 'unpinned: the fixed mock card');
+    } },
+    { name: 'GET /api/workflows rows carry pinnable', run: async () => {
+      const { workflows } = await (await fetch(`${base}/api/workflows`)).json();
+      const of = (id) => workflows.find((w) => w.id === id)?.pinnable;
+      assert.deepEqual([of('wf_default'), of('wf_lean_build'), of('wf_memory_defrag'), of('wf_shape')], [true, true, false, false]);
+      assert.ok(workflows.every((w) => typeof w.pinnable === 'boolean'));
+    } },
+  ]);
+});

@@ -35,6 +35,7 @@ import { materializeSkillMount } from '../skills-registry/mount.mjs';
 import { SIDELOAD_REFUSAL_RE as SIDELOAD_REFUSED_RE } from '../skills-registry/host.mjs';
 import { renderSkillsSection, renderCodexSkillsSection, codexSkillNames } from './prompt.mjs';
 import { validateProposal, proposalClaudeAuth } from './proposal.mjs';
+import { threadWorkflowPin } from './workflow-pin.mjs';
 import { validateQuestion } from './question-card.mjs';
 import { validateMetricsChange } from './metrics-deps.mjs';
 import { validateAwayChange } from './away-deps.mjs';
@@ -261,6 +262,8 @@ class AskTurn extends EventEmitter {
       // probe only when the catalog holds a Claude-run routed model).
       claudeAuthState: deps.claudeAuthState ?? proposalClaudeAuth,
       validateProposal: deps.validateProposal ?? validateProposal,
+      // The chat's workflow pin: (threadId) → { id, exempt } | null, read fresh for every proposal (never a snapshot).
+      workflowPin: deps.workflowPin ?? threadWorkflowPin,
       // P4: the member projects of a workspace scope (the _onProposal gate); its caller catches a throw.
       workspaceMemberKeys: deps.workspaceMemberKeys ?? (async (id) => [...((await readWorkspace(id))?.projectKeys || [])]),
       revalidateWorkflow: deps.revalidateWorkflow ?? revalidateWorkflowProposal,
@@ -426,7 +429,10 @@ class AskTurn extends EventEmitter {
       let defaults = {};
       try { defaults = d.scheduleDefaults() || {}; } catch { defaults = {}; }
       // The sign-in answer this turn handed its MCP child (run()): the card is checked as the model's own call was.
-      const r = await d.validateProposal(inp, { cardId, attachments, timeZone: this.timeZone, nowMs: d.now(), scheduleDefaults: defaults, lookupTask: d.lookupTask, ...(this.claudeAuth ? { claudeAuth: this.claudeAuth } : {}), ...(this.reader ? { owner: this.reader } : {}) });
+      // The chat's workflow pin, read fresh as the MCP child read it (a pin change is refused while a reply runs).
+      let wfPin = null;
+      try { wfPin = d.workflowPin(this.threadId) || null; } catch { wfPin = null; }
+      const r = await d.validateProposal(inp, { cardId, attachments, timeZone: this.timeZone, nowMs: d.now(), scheduleDefaults: defaults, lookupTask: d.lookupTask, ...(this.claudeAuth ? { claudeAuth: this.claudeAuth } : {}), ...(this.reader ? { owner: this.reader } : {}), ...(wfPin ? { workflowPin: wfPin } : {}) });
       if (r && r.ok) {
         // P4: the card is in the chat scope by construction — nothing to flag
         this.reducer.addBlock({ kind: 'card', id: cardId, state: 'proposed', card: r.card });

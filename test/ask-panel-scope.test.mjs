@@ -23,13 +23,20 @@ const OPTIONS = {
 function handler(state) {
   return (url, opts) => {
     const method = ((opts || {}).method || 'GET').toUpperCase();
+    // The workflow pill's tests: `state.workflows` overrides the (empty) workflow list, `state.creates` records the
+    // creation bodies, `state.created` adds to the created thread, `state.createReply` answers the creation (a promise
+    // holds it), `state.patchReply` answers a PATCH.
+    if (url === '/api/workflows' && state.workflows) return { ok: true, status: 200, json: async () => ({ workflows: state.workflows }) };
     if (OPTIONS[url]) return { ok: true, status: 200, json: async () => OPTIONS[url] };
     if (url === '/api/ask/threads' && method === 'POST') {
-      return { ok: true, status: 201, json: async () => ({ thread: { id: TID, title: null, createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} } }) };
+      if (state.creates) state.creates.push(JSON.parse(opts.body));
+      if (state.createReply) return state.createReply(JSON.parse(opts.body));
+      return { ok: true, status: 201, json: async () => ({ thread: { id: TID, title: null, createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {}, ...(state.created || {}) } }) };
     }
     if (url === `/api/ask/threads/${TID}` && method === 'PATCH') {
       state.patches.push(JSON.parse(opts.body));
       if (state.patchBusy) return { ok: false, status: 409, json: async () => ({ error: 'wait for this reply to finish before changing the chat scope', code: 'TURN_IN_FLIGHT' }) };
+      if (state.patchReply) return state.patchReply(JSON.parse(opts.body));
       return { ok: true, status: 200, json: async () => ({ thread: { id: TID } }) };
     }
     if (url === `/api/ask/threads/${TID}` && method === 'GET' && state.snap) {
@@ -505,4 +512,299 @@ test('run 1: a scope label that would be cut under 56px hides; the icon stays an
   assert.ok(!btn.classList.contains('is-compact'), 'the whole label fits again');
   ctx.panel.destroy();
   assert.equal(ro.disconnected, true, 'destroy() disconnects it');
+});
+
+// ── The workflow pill: an optional workflow pinned on the chat ────────────────
+const WORKFLOWS = [
+  { id: 'wf_default', name: 'Default', pinnable: true },
+  { id: 'wf_lean_build', name: 'Lean', pinnable: true },
+  { id: 'wf_memory_defrag', name: 'Memory defragment', pinnable: false },
+  { id: 'wf_shape', name: 'Shaper', pinnable: false },
+  { id: 'wf_mine', name: 'Mine', pinnable: true },
+];
+const wfState = (over = {}) => ({ patches: [], bodies: [], creates: [], snap: null, workflows: WORKFLOWS, ...over });
+const wfBtn = (ctx) => ctx.doc.querySelector('[data-ask-wf-btn]');
+const wfItems = (ctx) => [...ctx.doc.querySelectorAll('.ask-pop-wf .ask-wf-item')];
+const wfRow = (ctx, text) => wfItems(ctx).find((i) => i.querySelector('.ask-model-name').textContent === text);
+const openWf = async (ctx) => { wfBtn(ctx).click(); await ticks(ctx, 5); };
+const pinnedSnap = (workflow, over = {}) => { const snap = snapOf(over); return { ...snap, thread: { ...snap.thread, workflowPin: workflow ? workflow.id : null, workflow }, ...(over.inFlight ? { inFlight: over.inFlight } : {}) }; };
+const wfReply = (workflow) => () => ({ ok: true, status: 200, json: async () => ({ thread: { id: TID, workflowPin: workflow ? workflow.id : null, workflow } }) });
+
+test('workflow pill lists pinnable workflows and Any workflow; picking a workflow shows its name; Any workflow clears the pin', async () => {
+  const state = wfState({ snap: pinnedSnap(null) });
+  const ctx = makePanel({ fetchHandler: handler(state), storage: storeWith(TID) });
+  ctx.panel.open();
+  await ticks(ctx, 4);
+  const btn = wfBtn(ctx);
+  assert.deepEqual([label(btn), btn.classList.contains('is-bare'), btn.classList.contains('is-pinned'), btn.getAttribute('aria-expanded')], ['Any workflow', true, false, 'false']);
+  assert.equal(btn.previousElementSibling, ctx.doc.querySelector('[data-ask-scope-btn]').nextElementSibling, 'scope pill, Requirements, then the workflow pill');
+  await openWf(ctx);
+  const pop = ctx.doc.querySelector('.ask-pop-wf');
+  assert.equal(btn.getAttribute('aria-expanded'), 'true');
+  assert.equal(pop.querySelector('.ask-pop-caption').textContent, 'Workflow for this chat');
+  assert.deepEqual(wfItems(ctx).map((i) => [i.querySelector('.ask-model-name').textContent, i.getAttribute('role'), i.getAttribute('aria-checked')]), [
+    ['Any workflow', 'menuitemradio', 'true'],
+    ['Auto: picks the workflow when the run starts', 'menuitemradio', 'false'],
+    ['Default', 'menuitemradio', 'false'],
+    ['Lean', 'menuitemradio', 'false'],
+    ['Mine', 'menuitemradio', 'false'],
+  ], 'no Memory defragment, no Shaper');
+  assert.equal(wfItems(ctx)[0].querySelectorAll('.ask-model-check').length, 1, 'the check mark sits on the checked row');
+  // picking a workflow shows its name
+  state.patchReply = wfReply({ id: 'wf_mine', name: 'Mine', missing: false });
+  wfRow(ctx, 'Mine').click();
+  assert.equal(label(btn), 'Mine', 'painted at once');
+  await ticks(ctx);
+  assert.equal(ctx.doc.querySelector('.ask-pop-wf'), null, 'the menu closed');
+  assert.deepEqual(state.patches, [{ workflowPin: 'wf_mine' }]);
+  assert.deepEqual([label(btn), btn.classList.contains('is-pinned'), btn.classList.contains('is-bare'), btn.dataset.tip, btn.getAttribute('aria-label'), btn.hasAttribute('title')],
+    ['Mine', true, false, 'Chat workflow: Mine', 'Chat workflow: Mine', false]);
+  await openWf(ctx);
+  assert.deepEqual(wfItems(ctx).filter((i) => i.getAttribute('aria-checked') === 'true').map((i) => i.querySelector('.ask-model-name').textContent), ['Mine']);
+  // Any workflow clears the pin
+  state.patchReply = wfReply(null);
+  wfRow(ctx, 'Any workflow').click();
+  await ticks(ctx);
+  assert.deepEqual(state.patches[1], { workflowPin: null });
+  assert.deepEqual([label(btn), btn.classList.contains('is-bare'), btn.classList.contains('is-pinned')], ['Any workflow', true, false]);
+  ctx.panel.destroy();
+});
+
+test('workflow pill: a thread switch restores it; a resync of the same thread keeps the picked workflow; newThread() resets the pill to Any workflow and stores nothing in the browser', async () => {
+  const state = wfState({ snap: pinnedSnap({ id: 'wf_lean_build', name: 'Lean', missing: false }) });
+  const storage = storeWith(TID);
+  const writes = [];
+  const setItem = storage.setItem;
+  storage.setItem = (k, v) => { writes.push([k, String(v)]); return setItem(k, v); };
+  const ctx = makePanel({ fetchHandler: handler(state), storage });
+  ctx.panel.open();
+  await ticks(ctx, 4);
+  const btn = wfBtn(ctx);
+  assert.deepEqual([label(btn), btn.classList.contains('is-pinned')], ['Lean', true], 'a thread switch restores the workflow pill');
+  // a resync of the same thread keeps the picked workflow (the server still answers the old pin)
+  let release = null;
+  state.patchReply = () => new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => ({ thread: { id: TID, workflowPin: 'wf_mine', workflow: { id: 'wf_mine', name: 'Mine', missing: false } } }) }); });
+  await openWf(ctx);
+  wfRow(ctx, 'Mine').click();
+  await ctx.tick();
+  await ctx.panel.open({ threadId: TID });
+  await ticks(ctx, 4);
+  assert.equal(label(btn), 'Mine', 'the resync did not undo the pick');
+  release();
+  await ticks(ctx);
+  assert.equal(label(btn), 'Mine');
+  // newThread() resets the pill
+  ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click();
+  await ticks(ctx);
+  assert.deepEqual([label(btn), btn.classList.contains('is-bare')], ['Any workflow', true]);
+  assert.ok(!writes.some(([k, v]) => /workflow|wf_/i.test(k) || /wf_(mine|lean_build)/.test(v)), `the pin is never written to the browser: ${JSON.stringify(writes)}`);
+  ctx.panel.destroy();
+});
+
+test('workflow pill: a new chat sends its pick with the thread creation; an unpinned new chat creates its thread with {}', async () => {
+  const state = wfState({ created: { workflowPin: 'wf_mine', workflow: { id: 'wf_mine', name: 'Mine', missing: false } } });
+  const ctx = makePanel({ fetchHandler: handler(state) });
+  ctx.panel.open();
+  await openWf(ctx);
+  wfRow(ctx, 'Mine').click();
+  await ticks(ctx);
+  assert.deepEqual(state.patches, [], 'no thread yet: no request');
+  assert.equal(label(wfBtn(ctx)), 'Mine');
+  await send(ctx, 'hello');
+  assert.deepEqual(state.creates, [{ workflowPin: 'wf_mine' }]);
+  assert.equal(label(wfBtn(ctx)), 'Mine');
+  ctx.panel.destroy();
+
+  // a pin the server dropped (the workflow vanished) shows as unpinned
+  const dropped = wfState({ created: { workflowPin: null, workflow: null } });
+  const ctx2 = makePanel({ fetchHandler: handler(dropped) });
+  ctx2.panel.open();
+  await openWf(ctx2);
+  wfRow(ctx2, 'Mine').click();
+  await send(ctx2, 'hello');
+  assert.deepEqual(dropped.creates, [{ workflowPin: 'wf_mine' }]);
+  assert.equal(label(wfBtn(ctx2)), 'Any workflow');
+  ctx2.panel.destroy();
+
+  // an unpinned new chat creates its thread with {}
+  const plain = wfState();
+  const ctx3 = makePanel({ fetchHandler: handler(plain) });
+  ctx3.panel.open();
+  await send(ctx3, 'hello');
+  assert.deepEqual(plain.creates, [{}]);
+  assert.equal(label(wfBtn(ctx3)), 'Any workflow');
+  ctx3.panel.destroy();
+});
+
+// A reply the test lets go later: `hold.reply` is the handler, `hold.release(answer)` answers the oldest held request.
+const held = () => { const waiting = []; return { reply: () => new Promise((r) => waiting.push(r)), release: (answer) => waiting.shift()(answer), count: () => waiting.length }; };
+const LEAN = { id: 'wf_lean_build', name: 'Lean', missing: false };
+const createdWith = (workflow) => ({ ok: true, status: 201, json: async () => ({ thread: { id: TID, title: null, createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {}, workflowPin: workflow ? workflow.id : null, workflow } }) });
+const threadCalls = (ctx) => ctx.fetchCalls.filter((c) => c.url.startsWith('/api/ask/threads') && ((c.opts || {}).method || 'GET') !== 'GET').map((c) => `${c.opts.method} ${c.url.replace('/api/ask/threads', '') || '/'}`);
+
+test('workflow pill: a pick made while the chat is being created reaches the server before the first message', async () => {
+  for (const [name, pickAgain, want] of [['cleared', 'Any workflow', null], ['picked again', 'Default', 'wf_default']]) {
+    const create = held();
+    const state = wfState({ createReply: create.reply });
+    state.patchReply = (body) => wfReply(body.workflowPin ? { id: body.workflowPin, name: 'Default', missing: false } : null)();
+    const ctx = makePanel({ fetchHandler: handler(state) });
+    ctx.panel.open();
+    await openWf(ctx);
+    wfRow(ctx, 'Lean').click();
+    await send(ctx, 'hello');
+    assert.deepEqual([state.creates, create.count()], [[{ workflowPin: 'wf_lean_build' }], 1], name);
+    await openWf(ctx);
+    wfRow(ctx, pickAgain).click();
+    await ticks(ctx);
+    assert.deepEqual(state.patches, [], `${name}: no thread yet, no request`);
+    create.release(createdWith(LEAN));
+    await ticks(ctx, 8);
+    assert.deepEqual(state.patches, [{ workflowPin: want }], `${name}: the pick the creation did not carry is sent`);
+    assert.deepEqual(threadCalls(ctx), ['POST /', `PATCH /${TID}`, `POST /${TID}/messages`], `${name}: before the message, so the first reply runs on what the pill shows`);
+    assert.equal(label(wfBtn(ctx)), pickAgain, name);
+    ctx.panel.destroy();
+  }
+});
+
+test('workflow pill: New chat while the chat is being created never leaves a pin the pill does not show', async () => {
+  const create = held();
+  const state = wfState({ createReply: create.reply, patchReply: wfReply(null) });
+  const ctx = makePanel({ fetchHandler: handler(state) });
+  ctx.panel.open();
+  await openWf(ctx);
+  wfRow(ctx, 'Lean').click();
+  await send(ctx, 'hello');
+  ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click();
+  await ticks(ctx);
+  assert.equal(label(wfBtn(ctx)), 'Any workflow');
+  create.release(createdWith(LEAN));
+  await ticks(ctx, 8);
+  assert.deepEqual(state.patches, [{ workflowPin: null }], 'the adopted chat was created pinned: the pin is cleared');
+  assert.deepEqual([label(wfBtn(ctx)), wfBtn(ctx).classList.contains('is-bare')], ['Any workflow', true]);
+  ctx.panel.destroy();
+});
+
+test('workflow pill: quick picks are sent one after another; a refused pick falls back to what the server holds', async () => {
+  // two quick picks: the second request waits for the first one's answer, so the server ends on the last pick
+  const hold = held();
+  const state = wfState({ snap: pinnedSnap(null), patchReply: hold.reply });
+  const ctx = makePanel({ fetchHandler: handler(state), storage: storeWith(TID) });
+  ctx.panel.open();
+  await ticks(ctx, 4);
+  const btn = wfBtn(ctx);
+  await openWf(ctx);
+  wfRow(ctx, 'Mine').click();
+  await ticks(ctx);
+  await openWf(ctx);
+  wfRow(ctx, 'Any workflow').click();
+  await ticks(ctx);
+  assert.deepEqual([state.patches, label(btn)], [[{ workflowPin: 'wf_mine' }], 'Any workflow'], 'one request at a time');
+  hold.release(wfReply({ id: 'wf_mine', name: 'Mine', missing: false })());
+  await ticks(ctx);
+  assert.deepEqual([state.patches, label(btn)], [[{ workflowPin: 'wf_mine' }, { workflowPin: null }], 'Any workflow'], 'the older answer does not repaint the pill');
+  hold.release(wfReply(null)());
+  await ticks(ctx);
+  assert.deepEqual([label(btn), btn.classList.contains('is-bare')], ['Any workflow', true]);
+  ctx.panel.destroy();
+
+  // two refused picks: the pill returns to the stored pin, never to the first refused pick
+  const hold2 = held();
+  const state2 = wfState({ snap: pinnedSnap(LEAN), patchReply: hold2.reply });
+  const ctx2 = makePanel({ fetchHandler: handler(state2), storage: storeWith(TID) });
+  ctx2.panel.open();
+  await ticks(ctx2, 4);
+  const refused = { ok: false, status: 400, json: async () => ({ error: 'that workflow no longer exists; pick another one', code: 'WORKFLOW_NOT_FOUND' }) };
+  await openWf(ctx2);
+  wfRow(ctx2, 'Mine').click();
+  await ticks(ctx2);
+  await openWf(ctx2);
+  wfRow(ctx2, 'Default').click();
+  await ticks(ctx2);
+  hold2.release(refused);
+  await ticks(ctx2);
+  assert.equal(label(wfBtn(ctx2)), 'Default', 'the later pick is still on its way');
+  hold2.release(refused);
+  await ticks(ctx2);
+  assert.deepEqual(state2.patches, [{ workflowPin: 'wf_mine' }, { workflowPin: 'wf_default' }]);
+  assert.equal(label(wfBtn(ctx2)), 'Lean');
+  ctx2.panel.destroy();
+
+  // a lost answer: the server may have stored the pick, so the pill takes what the chat's row says
+  const state3 = wfState({ snap: pinnedSnap(null) });
+  const ctx3 = makePanel({ fetchHandler: handler(state3), storage: storeWith(TID) });
+  ctx3.panel.open();
+  await ticks(ctx3, 4);
+  state3.patchReply = () => { state3.snap = pinnedSnap({ id: 'wf_mine', name: 'Mine', missing: false }); return Promise.reject(new Error('network')); };
+  await openWf(ctx3);
+  wfRow(ctx3, 'Mine').click();
+  await ticks(ctx3, 6);
+  assert.deepEqual([label(wfBtn(ctx3)), wfBtn(ctx3).classList.contains('is-pinned')], ['Mine', true]);
+  ctx3.panel.destroy();
+});
+
+test('workflow pill: a missing pin shows Missing workflow and a disabled row; a refused PATCH restores the previous label', async () => {
+  const state = wfState({ snap: pinnedSnap({ id: 'wf_gone', name: null, missing: true }) });
+  const ctx = makePanel({ fetchHandler: handler(state), storage: storeWith(TID) });
+  ctx.panel.open();
+  await ticks(ctx, 4);
+  const btn = wfBtn(ctx);
+  assert.deepEqual([label(btn), btn.classList.contains('is-missing'), btn.classList.contains('is-pinned'), btn.classList.contains('is-bare'), btn.dataset.tip],
+    ['Missing workflow', true, false, false, 'Chat workflow: Missing workflow']);
+  await openWf(ctx);
+  const last = wfItems(ctx).at(-1);
+  assert.deepEqual([last.querySelector('.ask-model-name').textContent, last.disabled, last.getAttribute('aria-checked')], ['wf_gone (missing)', true, 'true']);
+  assert.equal(wfRow(ctx, 'Any workflow').disabled, false, 'a missing pin can be cleared');
+  // a refused PATCH restores the previous label and shows the server's words
+  state.patchReply = () => ({ ok: false, status: 400, json: async () => ({ error: 'that workflow no longer exists; pick another one', code: 'WORKFLOW_NOT_FOUND' }) });
+  wfRow(ctx, 'Mine').click();
+  assert.equal(label(btn), 'Mine');
+  await ticks(ctx);
+  assert.deepEqual([label(btn), btn.classList.contains('is-missing')], ['Missing workflow', true]);
+  assert.equal(ctx.doc.querySelector('.ask-composer-msg').textContent, 'that workflow no longer exists; pick another one');
+  ctx.panel.destroy();
+});
+
+test('workflow pill: rows are disabled while a reply runs; an empty workflow list shows the retry row; the pill is hidden under a composer ext', async () => {
+  // rows disabled while a reply runs
+  const busy = wfState({ snap: pinnedSnap({ id: 'wf_mine', name: 'Mine', missing: false }, { inFlight: { messageId: 'askm_00000001' } }) });
+  const ctx = makePanel({ fetchHandler: handler(busy), storage: storeWith(TID) });
+  ctx.panel.open();
+  await ticks(ctx, 4);
+  await openWf(ctx);
+  assert.equal(ctx.doc.querySelector('.ask-pop-wf .ask-pop-caption').textContent, 'Wait for this reply to finish to change the workflow');
+  assert.ok(wfItems(ctx).length >= 5 && wfItems(ctx).every((i) => i.disabled), 'every row is disabled');
+  ctx.panel.destroy();
+
+  // an empty list (a failed fetch) shows the retry row plus Any workflow, and leaves the pin alone
+  const empty = wfState({ workflows: [], snap: pinnedSnap({ id: 'wf_mine', name: 'Mine', missing: false }) });
+  const ctx2 = makePanel({ fetchHandler: handler(empty), storage: storeWith(TID) });
+  ctx2.panel.open();
+  await ticks(ctx2, 4);
+  await openWf(ctx2);
+  assert.equal(ctx2.doc.querySelector('.ask-pop-wf .ask-pop-empty').textContent, 'Could not load the workflows. Reopen to retry.');
+  assert.deepEqual(wfItems(ctx2).map((i) => i.querySelector('.ask-model-name').textContent), ['Any workflow']);
+  assert.equal(label(wfBtn(ctx2)), 'Mine');
+  ctx2.panel.destroy();
+
+  // hidden while a composer ext is mounted (a Design chat sends through its own composer)
+  let setComposer = null;
+  const designChat = { enabled: () => true, mountStart(slot, api) { setComposer = api.setComposer; }, mount() {}, unmount() {} };
+  const ctx3 = makePanel({ fetchHandler: handler(wfState()), deps: { designChat } });
+  ctx3.panel.open();
+  assert.equal(wfBtn(ctx3).hidden, false);
+  assert.equal(ctx3.panel.startDesign(), true);
+  setComposer({ payload: () => ({}) });
+  assert.equal(wfBtn(ctx3).hidden, true);
+  setComposer(null);
+  assert.equal(wfBtn(ctx3).hidden, false);
+  ctx3.panel.destroy();
+
+  // …and on a composer (Workflows view) thread
+  const surf = pinnedSnap(null);
+  surf.thread.mode = 'composer';
+  const ctx4 = makePanel({ fetchHandler: handler(wfState({ snap: surf })), storage: storeWith(TID) });
+  ctx4.panel.open();
+  await ticks(ctx4, 4);
+  assert.equal(wfBtn(ctx4).hidden, true);
+  ctx4.panel.destroy();
 });
