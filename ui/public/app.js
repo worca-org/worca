@@ -17203,13 +17203,25 @@ function setSettingsLoadMsg(text) {
   else if (el.modelsJobsMsg && el.modelsJobsMsg.textContent.startsWith('Could not load settings: ')) reportStatus(el.modelsJobsMsg, 'form-msg', '');
 }
 
+// A card with unsaved edits is left as it is (the Away card's rule): a settings-changed from another
+// card, tab or the CLI must not redraw it from stored values or mark it clean. Only the load path
+// asks: a card's own save repaints through postSettingsCard's `paint`, while its tracker is still dirty.
+// `whenEdited` refreshes what the page reads from the stored values outside the card's own fields.
+// A paint that awaits before it writes gets `stillClean` and asks again after the await: the person may
+// have typed in the card meanwhile.
+function paintUnlessEdited(saveId, paint, whenEdited = null) {
+  const stillClean = () => !settingsCardDirty(saveId)?.isDirty();
+  if (!stillClean()) return whenEdited?.();
+  return paint(stillClean);
+}
+
 async function loadSettings() {
   if (!el.settingsRoot) return;
   try {
     const res = await fetch('/api/settings');
     const data = await safeJson(res);
     if (!res.ok) { setSettingsLoadMsg(data.error || `HTTP ${res.status}`); return; }
-    paintSettings(data);
+    paintUnlessEdited('settingsSave', () => paintSettings(data));
     paintTheme(data.theme);
     paintScreensaver(data.screensaver);
     levelCtl.confirm(data.uiLevel);
@@ -17219,28 +17231,28 @@ async function loadSettings() {
     void loadSecretVaultCard(document, { confirm: confirmModal });   // Settings › General › Secret vault
     if (el.aboutUpdateCheck) el.aboutUpdateCheck.checked = data.updateCheck !== false;
     void refreshVersionStatus();
-    paintBudgetSettings(data);
-    paintAskSettings(data);
-    paintScheduleSettings(data);
-    paintTagDimsSettings(data);
+    paintUnlessEdited('budgetSave', () => paintBudgetSettings(data));
+    paintUnlessEdited('askLimitsSave', () => paintAskSettings(data), () => { setChatSummariesPref(data.chat); void paintAskEngine(data); });
+    paintUnlessEdited('schedDefaultsSave', () => paintScheduleSettings(data));
+    paintUnlessEdited('tagDimsSave', () => paintTagDimsSettings(data));
     paintNightSettings(data);
-    paintSyncSettings(data);
-    paintNetworkWaitSettings(data);
-    paintRunLimitsSettings(data);
-    paintSmartNamingSettings(data);
+    paintUnlessEdited('syncDefaultsSave', () => paintSyncSettings(data));
+    paintUnlessEdited('networkWaitSave', () => paintNetworkWaitSettings(data));
+    paintUnlessEdited('runLimitsSave', () => paintRunLimitsSettings(data));
+    paintUnlessEdited('smartNamingSave', () => paintSmartNamingSettings(data));
     paintMemoryModelLink(data);
-    paintActionsSettings(data);
-    paintE2bSettings(data);
-    paintDebugSpawnSettings(data);
+    paintUnlessEdited('act-save', () => paintActionsSettings(data), () => setPreviewPortGate(data));
+    paintUnlessEdited('e2b-settings-save', () => paintE2bSettings(data));
+    paintUnlessEdited('debugSpawnSave', () => paintDebugSpawnSettings(data));
     paintKeepAwakeRow(data.keepAwake !== false);
-    paintPrSettings(data);
+    paintUnlessEdited('prSettingsSave', () => paintPrSettings(data));
     paintChatLinksSettings(data);
     syncRunEngine(data);
-    await paintWorkspaceScanModelsSettings(data);
+    await paintUnlessEdited('wsScanModelsSave', (stillClean) => paintWorkspaceScanModelsSettings(data, stillClean));
     paintBudgetReadout();
     paintTeamCapsReadout();                 // team policy (design board 7): each home's caps, read-only
     refreshBudget();
-    paintChatSettings(data.chat);
+    paintUnlessEdited('chatSettingsSave', (stillClean) => paintChatSettings(data.chat, stillClean));
     paintCredentials();
     void paintExtensionInstall();
     void paintExtensionPairings();
@@ -17402,13 +17414,14 @@ function pairRequestResolved(requestId) {
   if (pairPromptUncovered(requestId)) el.confirmCancel.click();
 }
 
-async function paintChatSettings(prefs) {
+async function paintChatSettings(prefs, stillClean = () => true) {
   if (!el.chatSettingsHost) return;
   let channels = [];
   try {
     const cs = await safeJson(await fetch('/api/chat/status'));
     channels = cs.channels || [];
   } catch { /* render prefs-only */ }
+  if (!stillClean()) return;
   el.chatSettingsHost.replaceChildren(renderChatSettings({ prefs, channels }));
   settingsCardPainted('chatSettingsSave');
 }
@@ -18266,7 +18279,6 @@ async function snPaintCost(naming) {
     if (c && typeof c.estimatedUsd === 'number') out.textContent = `${model}About 300 tokens in, 30 out: ≈ $${c.estimatedUsd.toFixed(5)} per suggestion. ${base}`;
     else if (model) out.textContent = `${model}${base}`;
   }
-  settingsCardPainted('smartNamingSave');
 }
 /** Settings › Memory's link to the Defragment model. A defragment run takes its run engine's own "Memory defragment"
  *  job (orchestrator.mjs defragSlotPair): the line names that harness's Helper jobs when it has the job. A harness
@@ -18602,9 +18614,10 @@ async function testModelRow(id, btn) {
 
 // ---- Settings › Runs › Workspaces: the models every scan starts with (D17). Create workspace
 // can change them for one scan; Re-scan uses them.
-async function paintWorkspaceScanModelsSettings(data) {
+async function paintWorkspaceScanModelsSettings(data, stillClean = () => true) {
   if (!document.getElementById('wsScanModel')) return;
   wsScanCatalog = await fetchTitleModelCatalog();
+  if (!stillClean()) return;
   const pick = scanModelsFrom(data);
   paintScanModelPickers(WS_SCAN_SETTINGS_IDS, pick, wsScanCatalog);
   // An EMPTY catalog is a failed GET, not an empty catalog: it condemns nothing (the Auto card's rule).
