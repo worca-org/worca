@@ -268,6 +268,15 @@ tag. `docs:publish` warns when the newest stable tag has no changelog entry.
 - **Release from a clean tree.** `--no-git-tag-version` skips npm's own
   clean-tree check, so this one is on you: the tag must describe exactly what
   CI will build.
+- **The tag publishes on dev CI's verdict.** The workflow's first job,
+  `ci-verdict` (`tools/release-ci-verdict.mjs`), checks that the tagged commit
+  changes only the version (`package.json` and `npm-shrinkwrap.json`) and that
+  ci.yml's push run on its parent passed. Then the release skips its own test
+  shards and publishes in a few minutes. A parent whose CI is still running is
+  waited for, up to 45 minutes. A parent whose CI **failed** stops the release:
+  fix dev and tag a new version. Anything else (more than the version changed,
+  no dev run on the parent) runs the release's own 8 test shards, as before.
+  So tag the version bump on top of a dev commit, not a commit with other changes.
 - **Push the tag explicitly, and make it annotated.** `git push` alone pushes
   no tags, and `--follow-tags` pushes *only annotated* ones — so `git tag <name>`
   followed by `git push --follow-tags` succeeds, pushes the commit, and silently

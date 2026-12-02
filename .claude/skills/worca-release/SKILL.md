@@ -236,6 +236,13 @@ git ls-remote --tags origin "worca-app-v<VERSION>"
 The workflow derives the npm dist-tag from the tag name: `-rc.` → `rc`,
 otherwise `latest`. Nobody has to remember a flag.
 
+Its first job, `dev CI on the tagged code`, reuses dev CI: the Step 4 commit
+changes only the version, so when ci.yml's push run on its parent passed, the
+test shards are skipped and the publish starts in a few minutes. It waits for
+a parent whose CI is still running. Report its line (`reuse=true: …` or why
+not) in the summary. If it says dev CI **failed** on the parent, the release
+stops before publishing: the version is burned, so fix dev and tag the next one.
+
 ```bash
 gh run watch "$(gh run list --workflow=release-npm-app.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
 ```
