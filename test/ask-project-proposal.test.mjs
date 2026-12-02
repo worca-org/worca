@@ -103,7 +103,7 @@ test('validator: a model-typed add name is one line, has no bidirectional contro
     assert.deepEqual(await add(`docs${String.fromCodePoint(cp)}x`), { ok: false, errors: ['the name cannot contain control characters'] }, `U+${cp.toString(16)}`);
   }
   assert.deepEqual(await add('L'.repeat(101)), { ok: false, errors: ['the name may be up to 100 characters'] });
-  assert.equal((await add(`Havn: docs "v2" ${'L'.repeat(80)}`)).ok, true, 'any other printable label stays allowed (a label, not a folder name)');
+  assert.equal((await add(`Shop: docs "v2" ${'L'.repeat(80)}`)).ok, true, 'any other printable label stays allowed (a label, not a folder name)');
   assert.equal((await v()({ kind: 'add', path: dir })).ok, true, 'no name: the folder name');
 });
 

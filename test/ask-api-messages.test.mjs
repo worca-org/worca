@@ -744,7 +744,7 @@ test('supersedes with a new scope: 409 supersede-refused before the switch (scop
   const t = await newThread();
   const frag = await sendSettled(t.id, { text: 'Do you know how' });
   const before = await snapshot(t.id);
-  const r = await post(`/api/ask/threads/${t.id}/messages`, { text: 'Do you know how to bake bread?', ...MODEL, context: { view: 'chat', pinned: true, workspaceId: 'wks-havn-0000abcd' }, supersedes: frag.userMessageId });
+  const r = await post(`/api/ask/threads/${t.id}/messages`, { text: 'Do you know how to bake bread?', ...MODEL, context: { view: 'chat', pinned: true, workspaceId: 'wks-shop-0000abcd' }, supersedes: frag.userMessageId });
   assert.equal(r.status, 409);
   const body = await r.json();
   assert.equal(body.code, 'supersede-refused');

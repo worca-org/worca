@@ -389,8 +389,8 @@ test('readGithubRefusal: message, url, notification id, SSO header; never throws
     { name: 'no text / no headers', run: async () => assert.deepEqual(await readGithubRefusal({ status: 403 }), empty) },
     { name: 'text() rejects', run: async () => assert.deepEqual(await readGithubRefusal({ status: 403, text: async () => { throw new Error('boom'); } }), empty) },
     { name: 'SSO header', run: async () => {
-      const g = await readGithubRefusal(refusalRes(403, {}, { 'x-github-sso': 'required; url=https://bosch.ghe.com/orgs/x/sso?authorization_request=1' }));
-      assert.deepEqual(g.sso, { required: true, url: 'https://bosch.ghe.com/orgs/x/sso?authorization_request=1' });
+      const g = await readGithubRefusal(refusalRes(403, {}, { 'x-github-sso': 'required; url=https://acme.ghe.com/orgs/x/sso?authorization_request=1' }));
+      assert.deepEqual(g.sso, { required: true, url: 'https://acme.ghe.com/orgs/x/sso?authorization_request=1' });
     } },
     { name: 'SSO header with a non-https url', run: async () => {
       const g = await readGithubRefusal(refusalRes(403, {}, { 'x-github-sso': 'required; url=javascript:alert(1)' }));
