@@ -1141,8 +1141,8 @@ test('Model access › Copilot: a saved GHE.com tenant is shown, not offered a P
   assert.equal(a.access.copilotAccount, 'ghe-com', 'the answer is the saved account type');
   assert.equal(buildApplyBody(s, a).access, undefined, 'nothing changed: no account change, so no sign-out of the tenant');
   a.access.importModels = ['gpt-6-sol'];
-  assert.deepEqual(buildApplyBody(s, a).access.copilot, { accountType: 'ghe-com', signIn: true, importModels: ['gpt-6-sol'] }, 'an import keeps the tenant as the account type');
-  const none = saved({ providers: { ...PROVIDERS, copilot: { ...copilot, connected: false, githubHost: null, enterpriseHost: null } } });
+  assert.deepEqual(buildApplyBody(s, a).access.copilot, { signIn: true, importModels: ['gpt-6-sol'] }, 'an import keeps the tenant: no accountType, so the server re-checks no host');
+  const none = saved({ providers: { ...PROVIDERS, copilot: { ...copilot, connected: false, githubHost: null, enterpriseHost: 'acme.ghe.com/path' } } });
   const h2 = await open({ entry: 'rerun', providers: none.providers, routes: COPILOT_ROUTES() });
   try {
     await h2.goTo('access');
@@ -1162,7 +1162,7 @@ test('Model access › Copilot: a tenant saved after the wizard opened is never 
   assert.equal(a.access.copilotAccount, 'individual', 'the kept answer is still the old plan');
   assert.equal(buildApplyBody(tenant, a).access, undefined, 'the saved tenant is the account: nothing to move, nothing to sign out');
   a.access.importModels = ['gpt-6-sol'];
-  assert.deepEqual(buildApplyBody(tenant, a).access.copilot, { accountType: 'ghe-com', signIn: true, importModels: ['gpt-6-sol'] }, 'an import rides on the tenant, never on the kept plan');
+  assert.deepEqual(buildApplyBody(tenant, a).access.copilot, { signIn: true, importModels: ['gpt-6-sol'] }, 'an import rides on the tenant, never on the kept plan');
   // A plan the person picks while no tenant is saved still rides.
   const picked = initialAnswers({ saved: individual, entry: 'rerun' });
   picked.access.copilot = true; picked.access.copilotAccount = 'business';

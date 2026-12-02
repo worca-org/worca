@@ -7,7 +7,7 @@ them into the next page and empties this file.
 
 **Sign in on the GitHub Copilot row now saves an Account and GHE.com host you have not saved yet, so a GHE.com tenant signs in on `<tenant>.ghe.com`, not github.com.**
 
-Pick **GHE.com tenant**, type `bosch.ghe.com` and press **Sign in**: the row is saved with the same checks as **Save**, then the sign-in starts on that host, and the waiting line names it. A save the server refuses shows "Not saved" and starts no sign-in. With nothing changed in the row, Sign in sends no save, as before.
+Pick **GHE.com tenant**, type `acme.ghe.com` and press **Sign in**: the row is saved with the same checks as **Save**, then the sign-in starts on that host, and the waiting line names it. A save the server refuses shows "Not saved" and starts no sign-in. With nothing changed in the row, Sign in sends no save, as before.
 
 The setup assistant's waiting line now names the host the sign-in started on instead of always saying github.com. A saved GHE.com tenant shows its host there instead of the Plan control, so Apply no longer moves it back to github.com.
 

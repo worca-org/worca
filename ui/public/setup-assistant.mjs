@@ -213,7 +213,9 @@ export function buildApplyBody(saved, answers) {
     // The sign-in is kept on the key page: the server refuses signIn, and the Plan control is hidden, so only the imports ride.
     if (a.copilot && a.importModels.length) body.access = { ...body.access, copilot: { importModels: a.importModels } };
   } else if (a.copilot && ((a.copilotConnected && !cpSaved) || account !== (pv.copilot?.accountType || 'individual') || a.importModels.length)) {
-    body.access = { ...body.access, copilot: { accountType: account, signIn: true,
+    // An unchanged account type is left out: the server re-checks a tenant's host whenever accountType is sent, so a
+    // tenant setting without a usable host would refuse the whole Apply over an import.
+    body.access = { ...body.access, copilot: { ...(account !== (pv.copilot?.accountType || 'individual') ? { accountType: account } : {}), signIn: true,
       ...(a.importModels.length ? { importModels: a.importModels } : {}) } };
   }
   for (const name of ['openai', 'anthropic']) {
@@ -335,7 +337,7 @@ const COPILOT_PLANS = Object.freeze([['individual', 'Individual'], ['business', 
 /** The saved account type of a GHE.com tenant. The Plan control has no such plan, so a saved tenant is shown, never re-picked. */
 const COPILOT_TENANT = 'ghe-com';
 /** The line a saved tenant stands in for the Plan control: githubHost is null for a tenant setting without a usable host. */
-const copilotTenantLine = (c) => `GHE.com tenant: ${c.githubHost || c.enterpriseHost || 'no valid host saved'}. Change it under Models › Providers.`;
+const copilotTenantLine = (c) => `GHE.com tenant: ${c.githubHost || 'no valid host saved'}. Change it under Models › Providers.`;
 const TIMEOUTS = Object.freeze([['connectMs', 'Connect timeout (s)'], ['authMs', 'Login timeout (s)'], ['idleMs', 'Idle timeout (s)']]);
 const LEVEL_HINT = 'Finish to earn your first level.';
 const NO_PROVIDER_LINE = 'Sign in to a model provider to earn your first level.';

@@ -21359,6 +21359,18 @@ function restoreProviderEdits(root, edits) {
   }
 }
 
+/** True from a Sign in click until its device flow has started (or failed to). The save's redraw gives the row a fresh
+ *  Sign in button while the page re-reads the catalogue: it is drawn disabled then, so no second device flow starts. */
+let copilotSignInStarting = false;
+
+/** The Copilot row's Sign in button follows copilotSignInStarting (a redraw draws it enabled). */
+function syncCopilotSignInButton() {
+  const b = providerRoot()?.querySelector('.mv-cp-signin');
+  if (!b) return;
+  b.disabled = copilotSignInStarting;
+  if (copilotSignInStarting) b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy');
+}
+
 /** The Providers tab, drawn from mvState (loadModelsView reads it), with the open rows and the catalogue's model
  *  counts; what was typed is carried over. Records what it drew (paintProvidersTab).
  *  No payload (before the first read, or after a failed one, whose line says why): no card, and a card an earlier
@@ -21372,6 +21384,7 @@ function renderProvidersViewBody() {
   stampProviderFields(el.providersList);
   restoreProviderEdits(el.providersList, edits);
   syncCopilotHostField(el.providersList);   // a restored Account choice shows or hides the GHE.com host
+  syncCopilotSignInButton();
   providersDrawnKey = providersKey(counts);
   // OpenRouter's free-model allowance, read afresh each time the card is drawn.
   refreshFreeDaily({ force: true });
@@ -21445,16 +21458,13 @@ function copilotRowEdited() {
   return !!root && providerEdits(root).some((e) => e.row === 'copilot');
 }
 
-/** True from a Sign in click until its device flow has started (or failed to). The save's redraw gives the row a fresh,
- *  idle Sign in button while the page re-reads the catalogue: a click on it then must not start a second device flow. */
-let copilotSignInStarting = false;
-
 /** Sign in. The server signs in on the SAVED host, and the token commit re-checks it, so an unsaved row is saved first
  *  (the row's own Save: same body, same checks); a refused save starts no sign-in. `btn`: the clicked Sign in button. */
 async function copilotSignInFlow(btn = null) {
   if (copilotSignInStarting) return;
   copilotSignInStarting = true;
-  try { await startCopilotSignIn(btn); } finally { copilotSignInStarting = false; }
+  syncCopilotSignInButton();
+  try { await startCopilotSignIn(btn); } finally { copilotSignInStarting = false; syncCopilotSignInButton(); }
 }
 
 async function startCopilotSignIn(btn) {

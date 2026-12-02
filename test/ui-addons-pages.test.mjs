@@ -440,9 +440,9 @@ test('Models is a page of its own: the catalog, the Engines card from GET /api/s
       const { window, doc, calls } = await boot({ routes: {
         // The server signs in on the SAVED config: the tenant once the PATCH moved it, else github.com.
         '/api/providers/copilot/login': () => res(stored.accountType === 'ghe-com'
-          ? { deviceCode: 'dc', userCode: 'BOSCH-1', verificationUri: 'https://bosch.ghe.com/login/device', interval: 5, expiresIn: 900, host: 'bosch.ghe.com' }
+          ? { deviceCode: 'dc', userCode: 'ACME-1', verificationUri: 'https://acme.ghe.com/login/device', interval: 5, expiresIn: 900, host: 'acme.ghe.com' }
           : { deviceCode: 'dc', userCode: 'GH-1', verificationUri: 'https://github.com/login/device', interval: 5, expiresIn: 900, host: 'github.com' }),
-        '/api/providers/copilot': () => { stored = { ...stored, accountType: 'ghe-com', enterpriseHost: 'bosch.ghe.com', githubHost: 'bosch.ghe.com' }; return res({ copilot: stored }); },
+        '/api/providers/copilot': () => { stored = { ...stored, accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubHost: 'acme.ghe.com' }; return res({ copilot: stored }); },
         '/api/providers': () => res({ copilot: stored }),
       } });
       await go(window, 'models/providers');
@@ -454,26 +454,26 @@ test('Models is a page of its own: the catalog, the Engines card from GET /api/s
       sel.value = 'ghe-com';
       sel.dispatchEvent(new window.Event('change', { bubbles: true }));
       await settle();
-      list().querySelector('.mv-cp-host').value = 'bosch.ghe.com';
+      list().querySelector('.mv-cp-host').value = 'acme.ghe.com';
       list().querySelector('.mv-cp-signin').click();
       await settle(16);
-      assert.deepEqual(bodies, ['{"accountType":"ghe-com","enterpriseHost":"bosch.ghe.com","maxConcurrent":4}']);
+      assert.deepEqual(bodies, ['{"accountType":"ghe-com","enterpriseHost":"acme.ghe.com","maxConcurrent":4}']);
       const patched = calls.indexOf('PATCH /api/providers/copilot');
       const login = calls.indexOf('POST /api/providers/copilot/login');
       assert.ok(patched >= 0 && login >= 0, 'both calls were made');
       assert.ok(patched < login, 'the save is committed before the sign-in starts');
-      assert.equal(list().querySelector('.mv-cp-status').textContent, 'Waiting for approval on bosch.ghe.com…');
-      assert.equal(list().querySelector('.mv-cp-open').href, 'https://bosch.ghe.com/login/device');
+      assert.equal(list().querySelector('.mv-cp-status').textContent, 'Waiting for approval on acme.ghe.com…');
+      assert.equal(list().querySelector('.mv-cp-open').href, 'https://acme.ghe.com/login/device');
       list().querySelector('.mv-cp-cancel').click();
     } },
-    { name: 'a second click on the fresh Sign in button while the save\'s refresh is still reading starts no second device flow', run: async () => {
+    { name: 'the fresh Sign in button is disabled while the save\'s refresh is still reading, and starts no second device flow', run: async () => {
       let stored = { connected: false, accountType: 'individual', enterpriseHost: null, githubHost: 'github.com', maxConcurrent: 4 };
       const res = (body) => ({ ok: true, status: 200, json: async () => body });
       let release; const gate = new Promise((r) => { release = r; });
       let hold = false;
       const { window, doc, calls } = await boot({ routes: {
-        '/api/providers/copilot/login': () => res({ deviceCode: 'dc', userCode: 'BOSCH-1', verificationUri: 'https://bosch.ghe.com/login/device', interval: 5, expiresIn: 900, host: 'bosch.ghe.com' }),
-        '/api/providers/copilot': () => { stored = { ...stored, accountType: 'ghe-com', enterpriseHost: 'bosch.ghe.com', githubHost: 'bosch.ghe.com' }; return res({ copilot: stored }); },
+        '/api/providers/copilot/login': () => res({ deviceCode: 'dc', userCode: 'ACME-1', verificationUri: 'https://acme.ghe.com/login/device', interval: 5, expiresIn: 900, host: 'acme.ghe.com' }),
+        '/api/providers/copilot': () => { stored = { ...stored, accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubHost: 'acme.ghe.com' }; return res({ copilot: stored }); },
         '/api/providers': () => (hold ? gate.then(() => res({ copilot: stored })) : res({ copilot: stored })),
       } });
       await go(window, 'models/providers');
@@ -482,7 +482,7 @@ test('Models is a page of its own: the catalog, the Engines card from GET /api/s
       sel.value = 'ghe-com';
       sel.dispatchEvent(new window.Event('change', { bubbles: true }));
       await settle();
-      list().querySelector('.mv-cp-host').value = 'bosch.ghe.com';
+      list().querySelector('.mv-cp-host').value = 'acme.ghe.com';
       hold = true;
       const first = list().querySelector('.mv-cp-signin');
       first.click();
@@ -490,12 +490,13 @@ test('Models is a page of its own: the catalog, the Engines card from GET /api/s
       const fresh = list().querySelector('.mv-cp-signin');
       assert.notEqual(fresh, first, 'the save redrew the row: a new, idle Sign in button');
       assert.equal(calls.includes('POST /api/providers/copilot/login'), false, 'the refresh is still reading: no sign-in yet');
+      assert.equal(fresh.disabled, true, 'the fresh Sign in is drawn disabled while the first one is still starting');
       fresh.click();
       await settle(16);
       release();
       await settle(24);
       assert.equal(calls.filter((c) => c === 'POST /api/providers/copilot/login').length, 1, 'one device flow, not two');
-      assert.equal(list().querySelector('.mv-cp-status').textContent, 'Waiting for approval on bosch.ghe.com…');
+      assert.equal(list().querySelector('.mv-cp-status').textContent, 'Waiting for approval on acme.ghe.com…');
       list().querySelector('.mv-cp-cancel').click();
     } },
     { name: 'Sign in with an unsaved GHE.com row the server refuses shows Not saved and starts no sign-in', run: async () => {
