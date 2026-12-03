@@ -1,7 +1,7 @@
 ---
 name: review-baseline-and-suite-noise
 description: Read before reviewing a worca run's diff or proving new tests catch their fixes — the checkpoint may not be the base, and many guard removals stay green.
-updated: 2026-11-05T20:28:38.456Z
+updated: 2026-12-03T17:53:34.156Z
 author: Bulibas
 ---
 
@@ -66,6 +66,11 @@ route's `if (!check) return`), even when the tests are copied verbatim from a re
   `thisBoxCaller && !hasUiToken`, so the token makes the caller a person and the request APPLIES (200). Such a guard
   is unreachable in-process (G1 answers first without the token): an equivalent mutant; say so, do not demand a red
   row (MCP card plan v3 R-sec-5, 2026-11-04).
+- The cards route's chat-platform 403 (`req._chatOrigin`, `CHAT_REMOTE_REFUSED`) IS reachable in-process:
+  `mod._testing.invokeAskCard({ threadId, cardId, body, actor })` (precedent `test/design-chat-e2e.test.mjs:148`).
+  An implementer's "cannot set `_chatOrigin` in a test" deviation is wrong; demand the row (design-gate card, 2026-12-03).
+- A two-request busy-guard row (`askCardBusy`) often never overlaps: the awaits are too short, so deleting the guard
+  stays green. The row must HOLD the slow step (create, mint) so the second request lands inside the window.
 - The app.js boot `toolMirror.schedule()` is an equivalent mutant: the panel's boot `setPrefs` always saves the model
   (it adds `max:false`), and `onChange` schedules the PUT anyway.
 - A jsdom module test that INJECTS its deps or URL set (`createFilesKind({ previewDeps })`, a viewer `URLS` fixture
