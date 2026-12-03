@@ -47,7 +47,7 @@ test('open() shows the page and focuses the composer; close() hides it, moves no
   assert.equal('toggle' in panel, false, 'toggle() is gone');
 });
 
-test('routing: open({threadId}) loads that chat once (the address echo is a no-op) and shows it as a thread, composer in the dock; open({threadId:null}) is home with the draft kept', async () => {
+test('routing: open({threadId}) loads that chat once (the address echo is a no-op) and shows it as a thread, composer in the dock; open({threadId:null}) is home, and the draft waits with its chat', async () => {
   const rec = {};
   const ctx = makePanel({ fetchHandler: api(rec) });
   ctx.storage.setItem('worca-cc.ask.thread', TID2);                  // a routed open never restores the stored pointer
@@ -72,8 +72,10 @@ test('routing: open({threadId}) loads that chat once (the address echo is a no-o
   assert.equal(page.dataset.view, 'home');
   assert.ok(page.querySelector('[data-chat-hero-slot] > .ask-composer'));
   assert.equal(page.querySelector('.ask-title').textContent, 'New chat');
-  assert.equal(input.value, 'half a thought', 'a new chat keeps the draft');
+  assert.equal(input.value, '', 'a new chat never shows another chat\'s draft');
   assert.equal(ctx.panel.threadId(), null);
+  ctx.panel.open({ threadId: TID });
+  assert.equal(input.value, 'half a thought', 'it is back with its chat');
 });
 
 test('a bare open() (no route) restores the stored chat', async () => {
@@ -615,7 +617,7 @@ test('a send while another chat loads waits for it: nothing is posted, the draft
   }
 });
 
-test('a switch the user makes while a first send creates its chat wins: nothing is sent, the draft stays', async () => {
+test('a switch the user makes while a first send creates its chat wins: nothing is sent, the draft stays in New chat', async () => {
   let releaseCreate;
   const createHeld = new Promise((r) => { releaseCreate = r; });
   const calls = [];
@@ -644,8 +646,10 @@ test('a switch the user makes while a first send creates its chat wins: nothing 
   assert.equal(ctx.panel.threadId(), LA_A, 'chat A shows');
   assert.equal(ctx.doc.querySelector('.ask-title').textContent, 'Chat A');
   assert.equal(calls.filter((c) => /\/messages$/.test(c)).length, 0, 'the message is not sent');
-  assert.equal(input.value, 'question');
+  assert.equal(input.value, '', 'chat A does not take New chat\'s draft');
   assert.deepEqual(routes, [], 'A\'s address is never swapped');
+  ctx.panel.open({ threadId: null });
+  assert.equal(input.value, 'question');
 });
 
 test('a reconnect skipped during a switch that then fails is made up once the shown chat is given back', async () => {

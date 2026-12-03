@@ -22,10 +22,10 @@ export function scanEngineFor(body, { workspace = null, settingsPick = null, run
 }
 
 /** A stored pick this scan can use: an object for THIS engine that the catalog still accepts. */
-export function scanPickUsable(pick, models, engine) {
+export function scanPickUsable(pick, models, engine, allowNullScan = false) {
   if (!pick || typeof pick !== 'object' || pickEngine(pick) !== engine) return false;
   if (!Array.isArray(models) || !models.length) return true;
-  try { assertWorkspaceScanInput(engine !== 'claude' ? { ...pick, engine } : pick, models); return true; } catch { return false; }
+  try { assertWorkspaceScanInput(engine !== 'claude' ? { ...pick, engine } : pick, models, { allowNullScan }); return true; } catch { return false; }
 }
 
 /**
@@ -33,25 +33,31 @@ export function scanPickUsable(pick, models, engine) {
  * falls back through scanFallbackPicks and answers `{needsModel:true, engine, models}` when nothing is usable.
  * A re-scan on Claude with no usable pick and no role also asks (D20).
  * @param {{body?:object, projectPaths:string[], workspace?:object|null, engine?:string}} req
- * @param {{listModels:Function, primaryMemberOf:Function, workspaceScanModels:Function, withScanRole:Function, defaults:object, claudeAuth?:string, utilityModelFor?:Function}} deps
+ * @param {{listModels:Function, primaryMemberOf:Function, workspaceScanModels:Function, modelForJob:Function, resolveJobModel:Function, jobScanModels:Function, defaults:object, claudeAuth?:string}} deps
  */
 export async function scanModelsForScan({ body, projectPaths, workspace = null, engine = 'claude' }, deps) {
   const models = await deps.listModels(deps.primaryMemberOf(projectPaths));
   const settingsPick = deps.workspaceScanModels();
   const wsPick = workspace && workspace.scanModels ? workspace.scanModels : null;
   if (engine === 'claude') {
-    if (workspace && !(body && body.models) && !scanPickUsable(wsPick, models, 'claude') && !scanPickUsable(deps.withScanRole(null, deps.defaults), models, 'claude')) {
+    // The scan job (`workspaceScan`): Settings › Runs › Workspaces, the Everyday role, Worca's default.
+    const pick = await deps.modelForJob('workspaceScan', { engine: 'claude', scope: { workspace: true }, own: settingsPick ? { model: settingsPick.scanModel } : null });
+    if (pick.refusal && !(body && body.models) && !scanPickUsable(wsPick, models, 'claude')) return { refusal: pick.refusal, models };
+    // Only a STORED role stands in for a pick-less workspace's scan pick (Settings or a Worca default never do: the page asks).
+    const rolePick = deps.resolveJobModel('workspaceScan', { scope: { workspace: true }, own: null });
+    const roleScan = rolePick.source === 'role' || rolePick.source === 'cli-decides' ? deps.jobScanModels(null, deps.defaults, rolePick) : null;
+    if (workspace && !(body && body.models) && !scanPickUsable(wsPick, models, 'claude') && !scanPickUsable(roleScan, models, 'claude', true)) {
       return { needsModel: true, models };
     }
     return resolveScanModels({
       engine, explicit: body && body.models,
-      stored: deps.withScanRole(settingsPick, deps.defaults), storedSource: settingsPick ? 'settings' : 'role',
+      stored: deps.jobScanModels(settingsPick, deps.defaults, pick), storedSource: settingsPick ? 'settings' : pick.source === 'worca-default' ? 'default' : 'role',
       workspacePick: wsPick, models,
     });
   }
   const out = resolveScanModels({
     engine, explicit: body && body.models, workspacePick: wsPick, stored: settingsPick, storedSource: 'settings',
-    fallbacks: scanFallbackPicks(engine, { utilityModelFor: deps.utilityModelFor, claudeAuth: deps.claudeAuth }), models,
+    fallbacks: scanFallbackPicks(engine, { claudeAuth: deps.claudeAuth }), models,
   });
   return out.needsModel ? { ...out, models } : out;
 }

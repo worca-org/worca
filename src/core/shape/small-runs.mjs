@@ -4,6 +4,7 @@ import { flagEnabled } from '../flags.mjs';
 import { getDb } from '../db.mjs';
 import { CARE_DEFAULT, careOfRow, normalizeStartCare } from '../../shared/shape/feature-record.mjs';
 import { normalizePrototype } from '../../shared/shape/prototype.mjs';
+import { normalizeStory } from '../../shared/shape/story.mjs';
 
 /** Whether Shaper's small runs are on, read fresh on each call (env plus settings). `deps.flagEnabled` is a test seam. */
 export function shaperSmallRunsOn(deps = {}) {
@@ -63,6 +64,17 @@ export function careOfPipeline(pipelineId, deps = {}) {
   } catch { return null; }
 }
 
+/** E7: a run's saved story (`shape_stats.story`, normalized), only once Start saved its Care; null for no id (before
+ *  any DB access), no Care, no story or an unreadable row. Never throws. */
+export function storyOfPipeline(pipelineId, deps = {}) {
+  if (!pipelineId) return null;
+  try {
+    const row = (deps.getDb || getDb)().prepare('SELECT shape_stats FROM pipelines WHERE id = ?').get(String(pipelineId));
+    const stats = row ? JSON.parse(row.shape_stats) : null;
+    return normalizeStartCare(stats?.care)?.ok ? normalizeStory(stats.story) : null;
+  } catch { return null; }
+}
+
 /** B2: a feature's Care as its row stores it (`careOfRow`), or null for no id (before any DB access) or an unknown
  *  feature. Never throws. */
 export function careOfFeature(featureId, deps = {}) {
@@ -88,11 +100,22 @@ export function originPipelineOfFeature(featureId, deps = {}) {
   try { return (deps.getDb || getDb)().prepare('SELECT origin_pipeline_id FROM shape_features WHERE id = ?').get(String(featureId))?.origin_pipeline_id || null; } catch { return null; }
 }
 
-/** C1 (D14): a feature's prototype record, its origin run's (the confirmed `ref` included), or null. Never throws. */
+/** C1 (D14): a feature's prototype record, its origin run's (the confirmed `ref` included), or null. Never throws.
+ *  A re-planned feature's origin is the Re-plan the rest run, which builds no prototype: the record then comes from the
+ *  feature it replaces, so a re-plan keeps the prototype the person confirmed (at most 20 re-plans back). */
 export function prototypeOfFeature(featureId, deps = {}) {
   if (!featureId) return null;
   try {
-    return protoOf((deps.getDb || getDb)().prepare(`SELECT p.shape_stats FROM shape_features f JOIN pipelines p ON p.id = f.origin_pipeline_id
-      WHERE f.id = ?`).get(String(featureId)));
+    const stmt = (deps.getDb || getDb)().prepare(`SELECT f.replaces, p.shape_stats FROM shape_features f LEFT JOIN pipelines p ON p.id = f.origin_pipeline_id
+      WHERE f.id = ?`);
+    let id = String(featureId);
+    for (let hops = 0; id && hops <= 20; hops += 1) {
+      const row = stmt.get(id);
+      if (!row) return null;
+      const proto = row.shape_stats ? protoOf(row) : null;
+      if (proto) return proto;
+      id = row.replaces || null;
+    }
+    return null;
   } catch { return null; }
 }

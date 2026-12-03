@@ -161,8 +161,21 @@ test('slice variants: `n_task.task` feeds four takers via ws1–ws4 and validate
   }
 });
 
-const DEV_SLICE_GRAPHS = JSON.parse(readFileSync(new URL('./fixtures/shape-slice-graphs-dev.json', import.meta.url), 'utf8'));
+test('the requirements stage reads left to right in its own columns, ahead of a shifted Plan', () => {
+  for (const [wf, baseWf] of [[GRAPH_SHAPE_REQ_WORKFLOW, GRAPH_SHAPE_WORKFLOW], [GRAPH_SHAPE_UX_REQ_WORKFLOW, GRAPH_SHAPE_UX_WORKFLOW]]) {
+    const [task, draft, review, agree, plan] = ['n_task', 'n_req', 'n_reqroles', 'n_reqrefine', 'n_plan'].map((id) => node(wf, id));
+    assert.ok(task.x < draft.x && draft.x < review.x && review.x < agree.x && agree.x < plan.x, `${wf.id}: Task, Draft, Review, Agree, Plan`);
+    assert.ok(review.y > draft.y && review.y > agree.y, `${wf.id}: the review sits below the two it loops between`);
+    const dx = plan.x - node(baseWf, 'n_plan').x;
+    for (const n of baseWf.nodes.filter((b) => b.id !== 'n_clarify')) {
+      assert.equal(node(wf, n.id).x, n.id === 'n_task' ? n.x : n.x + dx, `${wf.id}/${n.id}: one shift for everything right of Task`);
+    }
+  }
+});
 
+const DEV_SLICE_GRAPHS =JSON.parse(readFileSync(new URL('./fixtures/shape-slice-graphs-dev.json', import.meta.url), 'utf8'));
+
+// The fixture's one move since its checkpoint: n_roles sits at y 460, clear of the Refine card the requirements input grows.
 test('C2: the frozen slice templates deep-equal the checkpoint fixture (no Test writer, w9 at 3 cycles)', () => {
   assert.deepEqual(JSON.parse(JSON.stringify(GRAPH_SHAPE_SLICE_REQ_WORKFLOW)), DEV_SLICE_GRAPHS.wf_shape_slice_req);
   assert.deepEqual(JSON.parse(JSON.stringify(GRAPH_SHAPE_UX_SLICE_REQ_WORKFLOW)), DEV_SLICE_GRAPHS.wf_shape_ux_slice_req);

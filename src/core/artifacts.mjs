@@ -22,7 +22,8 @@ import { harvestWork, WORK_ARTIFACT_KIND } from './no-project-work.mjs';
 import { updateRunManifest } from './run-manifest.mjs';
 import { listProjects, worcaHome, runOnboarded } from './projects.mjs';
 import { claimRunDir, claimRunExtras, shareFailureReason } from './agent-pool.mjs';
-import { branchExists, diffShortstat, anyPrHost, lookupPrForBranch, commitsAhead, withRefSnapshot } from './git-info.mjs';
+import { branchExists, diffShortstat, anyPrHost, commitsAhead, withRefSnapshot } from './git-info.mjs';
+import { readPrStatusFor } from './pr-status-read.mjs';
 import { getDb, tx } from './db.mjs';
 import { cleanOutcome } from './shape/rounds.mjs';
 import { rollupMemberPrs, workspaceMembers, changedFileCount } from './workspace-prs.mjs';
@@ -1408,10 +1409,11 @@ function firstMeaningfulLine(text) {
  * ~20 orchestrator call sites need no edit (A4).
  * @param {string} pipelineDir
  * @param {string} markdownLine
+ * @param {{actor?: string|null, meta?: object|null}} [opts] who acted, and the feature log's record (Shaper D7)
  * @returns {Promise<void>}
  */
-export async function appendAudit(pipelineDir, markdownLine, { actor = null } = {}) {
-  appendAuditById(resolvePipelineId(pipelineDir), markdownLine, { actor });
+export async function appendAudit(pipelineDir, markdownLine, { actor = null, meta = null } = {}) {
+  appendAuditById(resolvePipelineId(pipelineDir), markdownLine, { actor, meta });
 }
 
 /**
@@ -1419,15 +1421,21 @@ export async function appendAudit(pipelineDir, markdownLine, { actor = null } = 
  * `actor` = who did it (identity.mjs; 'local' allowed), stored in its own column always;
  * the line's text names the person only when they are not 'local' (byActor), so the
  * History view and the markdown export read "Paused by ada@example.com." Best-effort.
+ * `meta` (Shaper D7): a plain object stored as JSON in its own column (the feature log's record); over
+ * META_MAX characters it is stored without its `facts`. Anything else stores NULL, the INSERT as before.
  */
-export function appendAuditById(id, markdownLine, { actor = null } = {}) {
+export function appendAuditById(id, markdownLine, { actor = null, meta = null } = {}) {
   if (!id) return;
   const ts = new Date().toISOString();
   const text = String(markdownLine ?? '').trim();
   const who = typeof actor === 'string' && actor ? actor.slice(0, 200) : null;
   try {
+    const record = metaJson(meta);
     tx(() => {
-      if (who) {
+      if (record) {
+        getDb().prepare('INSERT INTO pipeline_events (pipeline_id, ts, text, actor, meta) VALUES (?, ?, ?, ?, ?)')
+          .run(id, ts, text, who, record);
+      } else if (who) {
         getDb().prepare('INSERT INTO pipeline_events (pipeline_id, ts, text, actor) VALUES (?, ?, ?, ?)')
           .run(id, ts, text, who);
       } else {
@@ -1436,6 +1444,23 @@ export function appendAuditById(id, markdownLine, { actor = null } = {}) {
       }
     });
   } catch { /* audit is best-effort; never break a run on a logging failure */ }
+}
+
+const META_MAX = 4096;
+/** The stored text of an audit row's `meta`: JSON of a plain object (without `facts` when over META_MAX), else null. */
+function metaJson(meta) {
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
+  const json = JSON.stringify(meta);
+  if (json.length <= META_MAX) return json;
+  const rest = { ...meta };
+  delete rest.facts;
+  return JSON.stringify(rest);
+}
+
+/** True when metaJson stores `meta` whole (its facts kept); what it stores as NULL has no size and fits. */
+export function metaFits(meta) {
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return true;
+  return JSON.stringify(meta).length <= META_MAX;
 }
 
 /** Resolve the 8-hex pipeline id for a run dir: cache hit, else parse the basename. */
@@ -1621,6 +1646,12 @@ export function updatePipelineTitle(pipelineId, title) {
   }
 }
 
+let prRecordedHook = null;
+/** One listener told when a run's recorded PR (or a member's) is new or changes state: `(pipelineId, memberKey|null)`. */
+export function onPrRecorded(fn) { prRecordedHook = typeof fn === 'function' ? fn : null; }
+function tellPrRecorded(pipelineId, memberKey) {
+  if (prRecordedHook) { try { prRecordedHook(pipelineId, memberKey); } catch { /* a listener's own trouble */ } }
+}
 /**
  * Persist the last observed PR facts on the pipeline row (spec §6.8).
  * Best-effort (PR facts are re-observable); NEVER touches updated_at — the
@@ -1631,13 +1662,20 @@ export function updatePipelineTitle(pipelineId, title) {
 export function persistPrState(pipelineId, pr) {
   if (!pipelineId || !pr || !pr.url) return;
   try {
+    let changed = false;
     tx(() => {
+      const was = getDb().prepare('SELECT pr_url, pr_state, pr_verdict FROM pipelines WHERE id = ?').get(pipelineId);
+      let wasDraft = false;
+      try { wasDraft = !!(was?.pr_verdict && JSON.parse(was.pr_verdict).draft); } catch { /* unreadable: not a draft */ }
+      changed = !was || was.pr_url !== pr.url || (was.pr_state ?? 'OPEN') !== (pr.state ?? 'OPEN')
+        || (!!pr.verdict && !!pr.verdict.draft !== wasDraft);   // Draft to Ready changes the chip too
       getDb().prepare(
         `UPDATE pipelines SET pr_url = ?, pr_number = ?, pr_state = ?, pr_checked_at = ?,
            pr_verdict = COALESCE(?, pr_verdict) WHERE id = ?`,
       ).run(pr.url, pr.number ?? null, pr.state ?? 'OPEN', new Date().toISOString(),
         pr.verdict ? JSON.stringify(pr.verdict) : null, pipelineId);   // the verdict is written when the lookup read one, kept otherwise
     });
+    if (changed) tellPrRecorded(pipelineId, null);
   } catch { /* best-effort */ }
 }
 
@@ -1678,7 +1716,10 @@ export function persistMemberPrState(pipelineId, memberKey, pr) {
   if (!pipelineId || !memberKey || !pr || !pr.url) return;
   const now = new Date().toISOString();
   try {
+    let changed = false;
     tx(() => {
+      const was = getDb().prepare('SELECT pr_url, pr_state FROM pipeline_member_prs WHERE pipeline_id = ? AND member_key = ?').get(pipelineId, memberKey);
+      changed = !was || was.pr_url !== pr.url || was.pr_state !== String(pr.state || 'OPEN').toUpperCase();
       getDb().prepare(`
         INSERT INTO pipeline_member_prs (pipeline_id, member_key, pr_url, pr_number, pr_state, pr_checked_at)
         VALUES (?, ?, ?, ?, ?, ?)
@@ -1692,6 +1733,7 @@ export function persistMemberPrState(pipelineId, memberKey, pr) {
           .run(rollup.url, rollup.number, rollup.state, now, pipelineId);
       }
     });
+    if (changed) tellPrRecorded(pipelineId, memberKey);
   } catch { /* best-effort */ }
 }
 
@@ -2095,7 +2137,7 @@ function toPipelineRow(o) {
     review_stats: (() => { const r = runReviewStats(o.roleReviews); return r ? s(r) : null; })(),
     // §5.9 outcome: the derived run-level v2 facts, so a rehydrated state matches
     // a live one. NULL for a v1 run (nothing to say), so v1 rows are unchanged.
-    outcome: (o.engine === 2 || o.endReached !== undefined || (typeof o.runEngine === 'string' && o.runEngine !== 'claude'))
+    outcome: (o.engine === 2 || o.endReached !== undefined || (typeof o.runEngine === 'string' && o.runEngine !== 'claude') || Array.isArray(o.runEngines))
       ? s({
           endReached: !!o.endReached,
           result: o.result ?? null,
@@ -2107,6 +2149,8 @@ function toPipelineRow(o) {
           wireDeliveries: o.wireDeliveries ?? {},
           tokens: o.tokens ?? {},
           ...(typeof o.runEngine === 'string' && o.runEngine && o.runEngine !== 'claude' ? { runEngine: o.runEngine } : {}),
+          // Every harness a run's steps used: only a run that used more than one (its state holds it then).
+          ...(validEngines(o.runEngines) ? { runEngines: validEngines(o.runEngines) } : {}),
           // Session groups (C6): each session's summary — only on a run that has one, so other rows are unchanged.
           ...(o.sessionHosts && typeof o.sessionHosts === 'object' && Object.keys(o.sessionHosts).length ? { sessionHosts: o.sessionHosts } : {}),
           // Where it executed (plans/e2b-execution-design.md): written for a remote run only.
@@ -2454,12 +2498,15 @@ async function workspaceMemberFacts(row, results, opts = {}) {
     out.added = ev.added | 0;
     out.removed = ev.removed | 0;
     if (opts.withPr) {
+      const prior = known[m.memberKey] || null;
       const res = gh && m.projectDir && m.feature
-        ? await lookupPrForBranch({ projectDir: m.projectDir, head: m.feature, prUrl: known[m.memberKey]?.url || null })
+        ? await readPrStatusFor({ projectDir: m.projectDir, head: m.feature, prUrl: prior?.url || null, known: prior, runEndedAt: runEndedAtOf(row.status, Date.parse(row.updated_at)) })
         : { ok: true, pr: null };
-      // A failed lookup is no evidence of "no PR": the member keeps its stored PR, marked stale (null when none).
-      const stored = res.ok ? null : known[m.memberKey];
-      out.pr = res.ok ? withFixing(res.pr) : (stored ? withFixing({ ...stored, stale: true }) : null);
+      // A failed lookup is no evidence of "no PR": the member keeps its last PR, marked stale (null when none, and
+      // then `prUnknown` when one could exist and was never read).
+      const last = res.ok ? null : lastPr(res.last);
+      out.pr = res.ok ? withFixing(res.pr) : (last ? { ...last, stale: true } : null);
+      if (res.unknown) out.prUnknown = true;
     }
     return out;
   }));
@@ -2581,6 +2628,7 @@ async function rowToHistoryEntry(row, repoDir = null, opts = {}) {
     ...(row.limit_scope ? { limitScope: row.limit_scope, limitModel: row.limit_model ?? null } : {}),
     ...(row.model_confirm ? { modelConfirm: j(row.model_confirm, null) } : {}),
     runEngine: row.run_engine || 'claude',
+    ...(runEnginesOfJson(row.run_engines) ? { runEngines: runEnginesOfJson(row.run_engines) } : {}),
     // E2/2.3: the done-run caveat (open issues left by a forced loop, End not reached). Only on a v2 row.
     ...(row.open_issue_count ? { openIssueCount: Number(row.open_issue_count) } : {}),
     ...(row.end_reached === 0 ? { endReached: false } : row.end_reached === 1 ? { endReached: true } : {}),
@@ -2635,19 +2683,23 @@ async function rowToHistoryEntry(row, repoDir = null, opts = {}) {
   if (hasMembers && opts.withPr) {
     const rollup = rollupMemberPrs(Object.fromEntries(entry.members.filter((m) => m.pr).map((m) => [m.memberKey, m.pr])));
     entry.pr = rollup && entry.members.some((m) => m.pr?.stale) ? { ...rollup, stale: true } : rollup;
+    if (!rollup && entry.members.some((m) => m.prUnknown)) entry.prUnknown = true;
   } else if (opts.withPr && repoDir && feature) {
     // Single-project runs AND legacy workspace rows (empty workspace_meta.projects):
     // the unchanged primary-only lookup, pr_url first — never overwritten with null.
     // The fresh lookup wins over the stored row (a PR merged since the last refresh, or a newer PR for the branch);
     // stored fields (the CI verdict) are used only for the same URL. Persisting is the enrich path's job.
+    const prior = row.pr_url ? readPrState(row.id) : null;
     const res = (await anyPrHost())
-      ? await lookupPrForBranch({ projectDir: repoDir, head: feature, prUrl: row.pr_url || null, withVerdict: true })
+      ? await readPrStatusFor({ projectDir: repoDir, head: feature, prUrl: row.pr_url || null, known: prior,
+        runEndedAt: runEndedAtOf(row.status, Date.parse(row.updated_at)), withVerdict: true })
       : { ok: true, pr: null };
-    const found = res.ok ? res.pr : null;
+    const found = res.ok ? keepMerged(res.pr, row.pr_url ? readPrState(row.id) : null) : null;
     if (!res.ok) {
-      // A failed lookup is no evidence of "no PR": keep the stored PR, marked stale (null when nothing is stored).
-      const known = readPrState(row.id);
-      entry.pr = known ? { ...known, stale: true } : null;
+      // A failed lookup is no evidence of "no PR": keep the last PR (the DB's, else the shared store's), marked stale.
+      const last = readPrState(row.id) || lastPr(res.last);
+      entry.pr = last ? { ...last, stale: true } : null;
+      if (res.unknown) entry.prUnknown = true;
     } else if (found) {
       const { verdict, ...fresh } = found;
       const stored = readPrState(row.id);
@@ -2709,6 +2761,7 @@ async function listPipelinesNow(projectDir, opts, workspaceKey) {
            json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.modelConfirm') AS model_confirm,
            resume_point IS NOT NULL AS has_resume_point,
            ${RUN_ENGINE_SQL} AS run_engine,
+           ${RUN_ENGINES_SQL} AS run_engines,
            ${OUTCOME_NOTE_SQL}
     FROM pipelines
     WHERE ${workspaceKey ? 'workspace_key = ?' : 'project_key = ?'} AND archived_at IS NULL AND is_test IS NULL
@@ -2761,6 +2814,7 @@ async function listAllPipelinesNow(opts, { batchSize = 16 } = {}) {
            json_extract(CASE WHEN json_valid(resume_point) THEN resume_point END, '$.modelConfirm') AS model_confirm,
            resume_point IS NOT NULL AS has_resume_point,
            ${RUN_ENGINE_SQL} AS run_engine,
+           ${RUN_ENGINES_SQL} AS run_engines,
            ${OUTCOME_NOTE_SQL}
     FROM pipelines
     WHERE archived_at IS ${opts.archived ? 'NOT NULL' : 'NULL'} AND deleted_at IS NULL AND is_test IS NULL
@@ -2863,6 +2917,46 @@ export function countPipelines({ archived = false } = {}) {
 // enrichPipelinesPr's marker for a row left out of its batch (a failed lookup with nothing stored).
 const OMIT = Symbol('omit');
 
+/** A recorded MERGED is final: a stored or late OPEN answer for the same PR URL never reopens it. */
+function keepMerged(found, stored) {
+  return found?.state === 'OPEN' && stored?.state === 'MERGED' && stored.url === found.url ? { ...found, state: 'MERGED' } : found;
+}
+
+/** A failed read's `last` (the record, or the shared store's answer) in the row shape: verdict flattened, `fixing` added. */
+function lastPr(last) {
+  if (!last) return null;
+  const { verdict, ...pr } = last;
+  return withFixing({ ...pr, ...(verdict || {}) });
+}
+
+/** When a run ended (ms), for how long its "no PR" answer holds; null while it is still live. */
+const LIVE_STATUSES = new Set(['created', 'starting', 'running', 'pausing', 'paused']);
+const runEndedAtOf = (status, updatedMs) => (LIVE_STATUSES.has(status) ? null : updatedMs || null);
+
+/**
+ * What a PR read of one run asks, as the History rows do: its project and branch (a workspace run's: each member's),
+ * with the recorded PR URL. For the readers that go by pipeline id (the run-end hook, run-status.mjs).
+ * @returns {Array<{projectDir:string, head:string, prUrl:(string|null)}>}
+ */
+export function prTargetsOfRun(pipelineId) {
+  const row = findPipelineRowById(pipelineId);
+  if (!row) return [];
+  const isWs = row.target === 'workspace';
+  if (isWs) {
+    const wm = j(row.workspace_meta, null) || {};
+    const members = workspaceMembers({ projects: wm.projects, branches: wm.branches });
+    if (members.length) {
+      const known = readMemberPrStates(row.id);
+      return members.filter((m) => m.projectDir && m.feature)
+        .map((m) => ({ projectDir: m.projectDir, head: m.feature, prUrl: known[m.memberKey]?.url || null }));
+    }
+  }
+  const branch = j(row.branch, null);
+  const head = branch?.feature ?? (typeof branch === 'string' ? branch : null);
+  const projectDir = isWs ? readStoreMeta(row.workspace_key)?.projectPaths?.[0] : projectDirOfRow(row);
+  return projectDir && head ? [{ projectDir, head, prUrl: row.pr_url || null }] : [];
+}
+
 /**
  * Re-walk the skeleton and resolve live PR state per branch, pushed to `onBatch`
  * in parallel batches. Each item sends ONLY `pr`: findPrForBranch's
@@ -2875,11 +2969,13 @@ const OMIT = Symbol('omit');
  * spinner provably clears. A workspace item (a row WITH member facts) also carries
  * `members: [{ memberKey, pr }]`, each `pr` in the same shape; its `pr` is the rollup
  * of the open and merged ones.
- * `null` means a lookup that succeeded and found no PR, never a failure. On a failed lookup
- * (lookupPrForBranch ok:false: quota, network, gh error) nothing is persisted: the row resends its stored PR with
- * `stale: true`, or is left out of the batch when nothing is stored. A failed member resends its stored PR stale
- * (null when none); the rollup is then `stale` too, and a row whose every member failed with nothing stored is left
- * out. `stale` is only ever present as `true`. A batch may hence be shorter than its slice, even empty.
+ * Every read goes through pr-status-read.mjs (stored answers, holding times, the host limit).
+ * `null` means a lookup that succeeded and found no PR, never a failure. On a failed read
+ * (ok:false: limit, network, host error) nothing is persisted: the row resends its last PR with `stale: true`. With
+ * nothing known it sends `pr: null, prUnknown: true` when a PR could exist and was never read, else it is left out of
+ * the batch. A failed member resends its last PR stale (null when none, with its own `prUnknown`); the rollup is then
+ * `stale` too, and a row whose every member failed with nothing known or unknown is left out. `stale` and `prUnknown`
+ * are only ever present as `true`. A batch may hence be shorter than its slice, even empty.
  */
 export async function enrichPipelinesPr(onBatch, { batchSize = 16 } = {}) {
   if (!(await anyPrHost())) { await onBatch([], true); return; } // no PR host: one empty final batch
@@ -2891,38 +2987,45 @@ export async function enrichPipelinesPr(onBatch, { batchSize = 16 } = {}) {
   if (targets.length === 0) { await onBatch([], true); return; }
   for (let i = 0; i < targets.length; i += batchSize) {
     const slice = targets.slice(i, i + batchSize);
-    const items = await Promise.all(slice.map(async (r) => {
+    // One ref read per repository for the batch (branchPushedTo), not one per run; each batch reads afresh.
+    const items = await withRefSnapshot(() => Promise.all(slice.map(async (r) => {
       if (isWs(r)) {
         // Per member: pr_url-first lookup, positive observations persisted (+ rollup).
         const known = readMemberPrStates(r.id);
         let failed = 0;
         const members = await Promise.all(r.members.map(async (m) => {
+          const prior = known[m.memberKey] || null;
           const res = m.projectDir && m.branch
-            ? await lookupPrForBranch({ projectDir: m.projectDir, head: m.branch, prUrl: known[m.memberKey]?.url || null, includeClosed: true })
+            ? await readPrStatusFor({ projectDir: m.projectDir, head: m.branch, prUrl: prior?.url || null, known: prior,
+              runEndedAt: runEndedAtOf(r.status, r.mtime), includeClosed: true })
             : { ok: true, pr: null };
           if (!res.ok) {
-            // A failed member lookup resends its stored PR stale (null when nothing is stored) and writes nothing.
+            // A failed member read resends its last PR stale (null when nothing is known) and writes nothing.
             failed++;
-            const stored = known[m.memberKey];
-            return { memberKey: m.memberKey, pr: stored ? withFixing({ ...stored, stale: true }) : null };
+            const last = lastPr(res.last);
+            return { memberKey: m.memberKey, pr: last ? { ...last, stale: true } : null, ...(res.unknown ? { prUnknown: true } : {}) };
           }
-          const pr = res.pr || null;
+          const pr = keepMerged(res.pr || null, readMemberPrStates(r.id)[m.memberKey]);
           if (pr && pr.state !== 'CLOSED') persistMemberPrState(r.id, m.memberKey, pr);   // a closed PR is shown, never recorded
           return { memberKey: m.memberKey, pr: withFixing(pr) };
         }));
-        if (failed === members.length && !members.some((m) => m.pr)) return OMIT;
+        if (failed === members.length && !members.some((m) => m.pr || m.prUnknown)) return OMIT;
         const rollup = rollupMemberPrs(Object.fromEntries(members.filter((m) => m.pr).map((m) => [m.memberKey, m.pr])));
         const pr = rollup && failed ? { ...rollup, stale: true } : rollup;
-        return { projectKey: r.projectKey, id: r.id, pr, members };
+        return { projectKey: r.projectKey, id: r.id, pr, members, ...(!rollup && members.some((m) => m.prUnknown) ? { prUnknown: true } : {}) };
       }
-      const prUrl = readPrState(r.id)?.url || null;
-      const res = await lookupPrForBranch({ projectDir: r.projectDir, head: r.branch, prUrl, withVerdict: true, includeClosed: true });
+      const known = readPrState(r.id);
+      const prUrl = known?.url || null;
+      const res = await readPrStatusFor({ projectDir: r.projectDir, head: r.branch, prUrl, known,
+        runEndedAt: runEndedAtOf(r.status, r.mtime), withVerdict: true, includeClosed: true });
       if (!res.ok) {
-        // A failed lookup is no evidence of "no PR": resend the last known PR stale, or omit the row. Writes nothing.
-        const known = readPrState(r.id);
-        return known ? { projectKey: r.projectKey, id: r.id, pr: { ...known, stale: true } } : OMIT;
+        // A failed read is no evidence of "no PR": resend the last known PR stale, say it is unknown, or omit the row.
+        // Writes nothing; the store's `last` is never persisted.
+        const last = readPrState(r.id) || lastPr(res.last);
+        if (last) return { projectKey: r.projectKey, id: r.id, pr: { ...last, stale: true } };
+        return res.unknown ? { projectKey: r.projectKey, id: r.id, pr: null, prUnknown: true } : OMIT;
       }
-      const found = res.pr || null;
+      const found = keepMerged(res.pr || null, prUrl ? readPrState(r.id) : null);
       // Positive observations only (null never clears). A closed PR is shown, never
       // recorded: pr_url keeps naming the open or merged PR the other readers act on.
       // The recorded PR itself closing is recorded, so it stops counting as open (a chain's ship ends, Create PR again).
@@ -2934,7 +3037,7 @@ export async function enrichPipelinesPr(onBatch, { batchSize = 16 } = {}) {
       const pr = { ...(stored && stored.url === fresh.url ? stored : {}), ...fresh, ...(verdict || {}),
         ...(watchActive(getWatch(fresh.url)) ? { fixing: true } : {}) };
       return { projectKey: r.projectKey, id: r.id, pr };
-    }));
+    })));
     await onBatch(items.filter((it) => it !== OMIT), i + batchSize >= targets.length); // (items, isFinal)
   }
 }
@@ -3079,6 +3182,8 @@ function rowToState(row) {
   state.limitModel = typeof rp?.limitModel === 'string' ? rp.limitModel : null;
   state.limitScope = rp?.limitScope === 'model' || rp?.limitScope === 'connection' ? rp.limitScope : null;
   state.runEngine = runEngineOfRow(row);
+  const runEngines = runEnginesOfRow(row);
+  if (runEngines) state.runEngines = runEngines;
   // Shaper D28: only a shaped run carries shapeStats (run_size is write-only: Statistics reads the column)
   if (row.shape_stats) state.shapeStats = j(row.shape_stats, null);
   if (row.rerun_of) state.rerunOf = resolveRerunOf(row.rerun_of);   // one lookup, only for a rerun; a source never lists its reruns
@@ -3164,6 +3269,21 @@ export function runEngineOfRow(row) {
   if (outcome && typeof outcome.runEngine === 'string' && outcome.runEngine) return outcome.runEngine;
   const rp = j(row.resume_point, null);
   return typeof rp?.claude?.engine === 'string' && rp.claude.engine ? rp.claude.engine : 'claude';
+}
+/** runEnginesOfRow as a SELECT expression: the outcome's harness list as JSON text, NULL for a one-harness run. */
+const RUN_ENGINES_SQL = `json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.runEngines')`;
+/** A list of harness names (two or more strings), or null. */
+const validEngines = (v) => (Array.isArray(v) && v.length > 1 && v.every((e) => typeof e === 'string' && e) ? [...v] : null);
+/** The `run_engines` column of a list row (JSON text), or null. */
+function runEnginesOfJson(text) {
+  if (typeof text !== 'string' || !text) return null;
+  try { return validEngines(JSON.parse(text)); } catch { return null; }
+}
+/** Every harness a run's steps used (`outcome.runEngines`), or null for a run that used one. */
+export function runEnginesOfRow(row) {
+  if (!row) return null;
+  const outcome = j(row.outcome, null);
+  return validEngines(outcome?.runEngines);
 }
 /** Where a run executed: `outcome.execEnv`, else the resume point's `execEnv.kind`, else null (local). */
 export function execEnvOfRow(row) {

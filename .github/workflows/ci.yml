@@ -146,7 +146,9 @@ jobs:
   test-fast:
     # tools/test.mjs balances the shards by test/timings.json (longest first); each shard has
     # its own runner, WORCA_HOME and real-claude guard log. Every test file that
-    # test/tiers.json does not list as slow.
+    # test/tiers.json does not list as slow. Eight shards, not four: at four the slowest shard was
+    # the whole run's long pole (~17 of ~18 minutes on a dev push, run 46949055316); setup is ~30 s
+    # a runner, so doubling the runners roughly halves the wait for a few minutes of setup.
     # A dev push runs the supported range, both ends and the middle: the exact floor (package.json
     # engines and MIN_NODE), .nvmrc's major (every other job, the release and the image run it) and
     # the newest LTS, so a difference between them (1.15.0-rc.1 failed on one) shows up on dev instead
@@ -154,7 +156,7 @@ jobs:
     # full-node-matrix label (its current labels, so later pushes keep all three). `env` is not
     # available in `strategy`, so both lists are literals; test/supply-chain.test.mjs keeps them in
     # step with .nvmrc and MIN_NODE.
-    name: fast tests (Node ${{ matrix.node }}, ${{ matrix.shard }}/4)
+    name: fast tests (Node ${{ matrix.node }}, ${{ matrix.shard }}/8)
     needs: changes
     # No docs-only skip here: fast tests read pages under docs/, so a docs-only pull request runs them too.
     if: ${{ !cancelled() }}
@@ -164,7 +166,7 @@ jobs:
       fail-fast: false
       matrix:
         node: ${{ fromJSON((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-node-matrix')) && '["22.19.0", 24, 26]' || '[24]') }}
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -190,7 +192,7 @@ jobs:
       # A failure here is real on the first attempt.
       - name: Run fast tests
         env:
-          WORCA_TEST_SHARD: ${{ matrix.shard }}/4
+          WORCA_TEST_SHARD: ${{ matrix.shard }}/8
           # test/suite-guard.test.mjs compares with this base (fetch-depth 2 above): on a pull request HEAD is
           # GitHub's merge commit, so HEAD^1 is the base branch tip; on a dev push it is the previous dev commit.
           WORCA_SUITE_GUARD_BASE: HEAD^1

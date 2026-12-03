@@ -695,7 +695,8 @@ if (!ONLY.length || ONLY.includes('ask-terminal')) {
 
 // ---- Schedules: repeating series and a one-off ticket (the scheduler never ticks in-process) ----
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-const schedule = (proj, title, prompt, extra) => api('/api/run', { projectDir: REPOS[proj], prompt, title, workflowId: 'wf_default', ...extra });
+// `mock: true` as for the runs above: the sandbox HOME has no Claude login, and a real Claude run refuses to start signed out.
+const schedule = (proj, title, prompt, extra) => api('/api/run', { projectDir: REPOS[proj], prompt, title, workflowId: 'wf_default', mock: true, ...extra });
 await schedule('nimbus-crm', 'Nightly dependency audit', 'Run npm audit, upgrade every dependency with a fix that stays inside its semver range, and keep the tests green.',
   { repeat: { rule: { freq: 'weekly', weekdays: ['mo', 'tu', 'we', 'th', 'fr'], time: '02:00', tz: TZ } } });
 await schedule('lumen-docs', 'Weekly broken-link sweep', 'Build the docs, list every broken internal or external link, and fix the internal ones.',
@@ -937,7 +938,7 @@ const statsRange = () => { const d = new Date(); const wd = (d.getDay() + 6) % 7
 const SHOTS = [
   { name: 'history', level: 'simple', hash: () => `history/${DONE['Paginate the search endpoint'].projectKey}/${DONE['Paginate the search endpoint'].pipelineId}`,
     before: "localStorage.removeItem('worca-cc.lingerRuns')",
-    prep: async () => { await until2("document.querySelectorAll('.runs-row-body').length >= 10", 'history rows'); await sleep(800); } },
+    prep: async () => { await until2("document.querySelectorAll('.runs-row-title').length >= 10", 'history rows'); await sleep(800); } },
   { name: 'run-detail', level: 'advanced', hash: () => `history/${csvRun.projectKey}/${csvRun.pipelineId}/details/diff`,
     prep: async () => {
       await until2("document.querySelector('.hd-diff-pane .hd-diff-body:not(.hint)')", 'diff body');
@@ -954,11 +955,11 @@ const SHOTS = [
     cleanup: async () => { await click('#shipit-modal .shipit-cancel'); git(REPOS['nimbus-crm'], ['config', '--unset', 'remote.origin.pushurl']); },
     prep: async () => {
       await until2("document.querySelector('#hist-detail .hd-pr:not([hidden])')", 'Create PR button'); await click('#hist-detail .hd-pr');
-      await until2("!document.getElementById('shipit-modal').classList.contains('hidden') && !document.querySelector('#shipit-modal .shipit-remotes').hidden && !document.querySelector('#shipit-modal .shipit-base-wrap').hidden && document.querySelector('#shipit-modal .shipit-files').textContent.includes('4 file')", 'the Create PR dialog');
+      await until2("!document.getElementById('shipit-modal').classList.contains('hidden') && !document.querySelector('#shipit-modal .shipit-remotes').hidden && !document.querySelector('#shipit-modal .shipit-base-wrap').hidden && document.getElementById('shipit-title-input')?.value", 'the Create PR dialog');
       await ev(`(()=>{const t=document.getElementById('shipit-desc-input');t.value=${JSON.stringify(SHIP_IT_DESCRIPTION)};t.dispatchEvent(new Event('input',{bubbles:true}));
         const w=document.getElementById('shipit-watch-input');if(!w.checked)w.click();return 1;})()`);
       await click('#shipit-modal .shipit-desc-tab[data-mode="preview"]');
-      await until2("document.querySelector('#shipit-modal .shipit-try button')", 'the Try it first buttons');
+      await until2("document.querySelector('#shipit-modal .shipit-try-btn:not([hidden])')", 'the Try it first buttons');
       await ev('document.activeElement?.blur?.();0'); await sleep(500);
     } },
   { name: 'composer', level: 'advanced', hash: () => 'workflows',
@@ -1003,12 +1004,12 @@ const SHOTS = [
     before: "localStorage.setItem('worca-cc.terminal.width','640')",
     cleanup: () => ev("localStorage.removeItem('worca-cc.terminal.open');localStorage.removeItem('worca-cc.terminal.width');0"),
     prep: async () => {
-      await until2("[...document.querySelectorAll('[data-chat-page] .ask-cmd .ask-cmd-pill')].some((p)=>p.textContent==='exit 0')", 'command card exit 0');
-      await until2("document.querySelector('[data-chat-page] .ask-cmd .ask-cmd-toggle:not([hidden])')", 'command output toggle');
-      await click('[data-chat-page] .ask-cmd .ask-cmd-toggle');
-      await until2("document.querySelector('[data-chat-page] .ask-cmd .ask-cmd-out:not([hidden])')", 'command output');
+      // The chat draws a command as one row (a success shows its duration, no "exit 0"); opening the row shows its output.
+      await until2("[...document.querySelectorAll('[data-chat-page] .ask-cmd')].some((c)=>!c.classList.contains('is-live')&&c.querySelector('.ask-cmd-out')?.textContent)", 'command finished');
+      if (!(await ev("!!document.querySelector('[data-chat-page] .ask-cmd.is-open')"))) await click('[data-chat-page] .ask-cmd .ask-cmd-row-btn');
+      await until2("document.querySelector('[data-chat-page] .ask-cmd.is-open .ask-cmd-outbox:not([hidden])')", 'command output');
       await ev("document.querySelector('[data-chat-page] .ask-cmd .ask-cmd-out').scrollTop=0;0");   // it opens at its end, mid-line
-      await click('[data-chat-page] .ask-cmd .ask-cmd-folder');   // shows that shell's tab in the terminal pane
+      await click('[data-chat-page] .ask-cmd .ask-cmd-show');   // Show in terminal: that shell's tab in the terminal pane
       await until2("document.querySelector('.term-pane:not([hidden]) .xterm-rows')?.textContent.includes('pass 1')", 'terminal output');
       await ev('document.activeElement?.blur?.();0'); await sleep(600);
     } },
@@ -1016,7 +1017,7 @@ const SHOTS = [
   { name: 'running', level: 'simple', live: true, hash: () => `history/${csvRun.projectKey}/${csvRun.pipelineId}`,
     before: "localStorage.removeItem('worca-cc.lingerRuns');localStorage.removeItem('worca-cc.history.cache.v1')",
     stage: releaseCheckout,
-    prep: () => until2("document.querySelectorAll('.runs-row-body').length >= 10", 'runs rows') },
+    prep: () => until2("document.querySelectorAll('.runs-row-title').length >= 10", 'runs rows') },
   { name: 'clarify', level: 'simple', live: true, hash: () => `running/${liveIds[0]}`,
     prep: () => until2("document.querySelector('.qpanel-head')", 'clarify panel') },
 ];

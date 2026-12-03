@@ -10,14 +10,12 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { runClaude } from './claude-runner.mjs';
 import { normalizingOnEvent } from './engines/claude-events.mjs';
-import { resolveModelEnv, resolveModelCost, listModels, modelForEngine } from './config.mjs';
-import { utilityModelFor, scopeForRunKey } from './settings-cascade.mjs';
-import { prDescriptionModel as storedPrDescriptionModel } from './settings.mjs';
-import { roleModelFor, jobSlot } from './model-roles.mjs';
+import { resolveModelEnv, resolveModelCost, modelForEngine } from './config.mjs';
+import { resolveJobModel, modelForJob, JobModelRefusal } from './model-roles.mjs';
+import { runsOn } from '../shared/connections.mjs';
 import { AUX_EFFORT, helperEngineFor } from './model-env.mjs';
-import { pickCatalogModel } from './auto/model.mjs';
 import {
-  lookupPipelineRow, runDirForRow, upsertSubAgent, readPipelineExtras, runEngineOfRow,
+  lookupPipelineRow, runDirForRow, upsertSubAgent, readPipelineExtras, runEngineOfRow, projectDirOfRow,
 } from './artifacts.mjs';
 import { RESULTS_FILE, DIFF_PATCH_FILE } from './results.mjs';
 
@@ -69,19 +67,21 @@ export function prDescriptionSystemPrompt(forge = 'github') {
 }
 
 /**
- * Which model drafts the description, decided per call: the stored catalog id
- * while the catalog still carries it, else the Sonnet-class catalog default
- * (auto/model.mjs pickCatalogModel) — never Haiku while a Sonnet exists, and never
- * the run's own model. `stale` names a stored id the catalog no longer carries.
+ * Which model drafts the description on Claude (the PR description job, model-roles.mjs resolveJobModel): the stored
+ * pick, else the Quick jobs role, else Worca's Quick default; a refusal when nothing can run. A `setting` given here is
+ * checked against `models` (a stale id is reported and skipped). For the Settings view (sync).
  * @param {Array<{id:string}>} models the effective catalog (listModels)
- * @param {{setting?:string}} [o] injectable for tests
- * @returns {{model:string, source:'settings'|'default', stale:string|null}}
+ * @param {{setting?:string, roles?:object, claudeAuth?:string}} [o] injectable for tests
+ * @returns {{model:string, source:'settings'|'default', stale:string|null, refusal:object|null}}
  */
-export function resolvePrDescriptionModel(models, { setting = storedPrDescriptionModel() || roleModelFor('claude', 'prDescriptionModel')?.model || '' } = {}) {
-  const configured = typeof setting === 'string' ? setting.trim() : '';
-  const model = pickCatalogModel(models, configured);
-  const source = configured && model.toLowerCase() === configured.toLowerCase() ? 'settings' : 'default';
-  return { model, source, stale: configured && source === 'default' ? configured : null };
+export function resolvePrDescriptionModel(models, { setting, ...deps } = {}) {
+  const rows = (Array.isArray(models) ? models : []).filter((m) => m && typeof m.id === 'string' && runsOn(m, 'claude'));
+  const byLc = (id) => rows.find((m) => m.id.toLowerCase() === String(id || '').trim().toLowerCase());
+  const ctx = { engine: 'claude', owners: (id) => (byLc(id) ? ['claude'] : []), ...deps };
+  if (setting !== undefined) ctx.own = typeof setting === 'string' && setting.trim() ? { model: setting.trim() } : null;
+  const p = resolveJobModel('prDescription', ctx);
+  const model = p.model ? (byLc(p.model)?.id || p.model) : '';
+  return { model, source: p.source === 'slot' ? 'settings' : 'default', stale: p.stale, refusal: p.refusal };
 }
 
 export function buildPrDescriptionPrompt({ title, prompt, baseBranch, patch, results, reviews }) {
@@ -130,12 +130,12 @@ export function sanitizePrDescription(raw) {
 /**
  * On demand: read the persisted artifacts, run a one-shot agent, return the
  * description text. `model` overrides the Settings resolution; `forge` picks the
- * host's system prompt (prDescriptionSystemPrompt); `setting` and `runClaudeImpl` are
- * injectable for tests. Throws 'pipeline not found' for an unknown run and on an empty reply.
+ * host's system prompt (prDescriptionSystemPrompt); `setting`, `pickModel` (modelForJob) and `runClaudeImpl` are
+ * injectable for tests. A job with no model throws a JobModelRefusal (status 409). Throws 'pipeline not found' for an unknown run and on an empty reply.
  * @returns {Promise<string>}
  */
 export async function generatePrDescription(key, id, {
-  model: explicitModel, baseBranch, signal, setting, runClaudeImpl = _runClaude, forge = 'github',
+  model: explicitModel, baseBranch, signal, setting, runClaudeImpl = _runClaude, forge = 'github', pickModel = modelForJob,
 } = {}) {
   const row = lookupPipelineRow(key, id);
   if (!row) throw new Error('pipeline not found');
@@ -143,16 +143,17 @@ export async function generatePrDescription(key, id, {
   const engine = helperEngineFor(runEngineOfRow(row));   // a Cursor run's PR description runs on Claude
   const onClaude = engine === 'claude';
 
-  const slot = utilityModelFor(engine, 'prDescription', scopeForRunKey(key));
-  let model = modelForEngine(typeof explicitModel === 'string' ? explicitModel.trim() : '', engine) || '';
-  // Model roles (D3): an unset non-Claude slot takes the quick role (Claude's comes from resolvePrDescriptionModel).
-  if (!model && !onClaude) model = slot.model || roleModelFor(engine, jobSlot(engine, 'prDescription'))?.model || '';
-  if (!model && onClaude) {
-    const pick = setting !== undefined ? setting : (slot.source === 'project' ? slot.model : undefined);
-    const r = resolvePrDescriptionModel(await listModels(''), pick === undefined ? undefined : { setting: pick });
-    if (r.stale) console.warn(`[worca] prDescriptionModel ${JSON.stringify(r.stale)} is no longer in the catalog — PR descriptions use ${r.model || 'the CLI default'}`);
-    model = r.model;
-  }
+  // The PR description job (model-jobs.mjs `prDescription`): an explicit pick, the slot (project > user), the Quick
+  // role (the project's team roles too; none for a workspace run), Worca's Quick default. Never the run's own model.
+  const explicit = modelForEngine(typeof explicitModel === 'string' ? explicitModel.trim() : '', engine) || '';
+  const scope = String(key).startsWith('workspaces/') ? { workspace: true } : { projectKey: key, projectDir: projectDirOfRow(row) };
+  const pick = await pickModel('prDescription', {
+    engine, scope, ...(explicit ? { explicit: { model: explicit } } : {}),
+    ...(setting !== undefined ? { own: typeof setting === 'string' && setting.trim() ? { model: setting.trim() } : null } : {}),
+  });
+  if (pick.refusal) throw new JobModelRefusal(pick.refusal);
+  if (pick.stale) console.warn(`[worca] prDescriptionModel ${JSON.stringify(pick.stale)} cannot run here — PR descriptions use ${pick.model || 'the CLI default'}`);
+  const model = pick.model || '';
 
   const patch = await readFile(join(dir, DIFF_PATCH_FILE), 'utf8').catch(() => '');
   const results = await readFile(join(dir, RESULTS_FILE), 'utf8').then(JSON.parse).catch(() => null);
@@ -178,7 +179,7 @@ export async function generatePrDescription(key, id, {
     model: model || undefined,
     modelEnv: onClaude ? resolveModelEnv(model) : undefined,
     ...(onClaude ? {} : { engine, sandbox: 'read-only' }),
-    effort: (!onClaude && slot.effort && model === slot.model) ? slot.effort : AUX_EFFORT,
+    effort: pick.effort ?? AUX_EFFORT,
     spawnKind: 'aux',                 // credential broker: a short-lived token (broker-client.mjs)
     signal,
     onEvent: normalizingOnEvent((e) => {

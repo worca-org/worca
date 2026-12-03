@@ -40,6 +40,14 @@ const fail = (m) => { throw Object.assign(new Error(m), { code: 'CLI_FAIL' }); }
 const failedWith = (re) => (e) => e.code === 'CLI_FAIL' && re.test(e.message);
 const flagsRefused = (flags, re) => assert.throws(() => readScheduleFlags({ tz: TZ, ...flags }, { fail, now: NOW, projectDir: proj }), failedWith(re));
 
+// Finding 6 (PR 1788): a scheduled run's --engine and --exec-env are checked when it is scheduled, not when it fires.
+test('--at with an unknown --engine or --exec-env is refused at once', () => {
+  flagsRefused({ at: 'tomorrow 02:00', engine: 'cdx' }, /^--engine: unknown engine "cdx"/);
+  flagsRefused({ at: 'tomorrow 02:00', engine: 'mock' }, /^--engine: "mock" is not a run engine/);
+  flagsRefused({ every: 'weekdays 03:00', execEnv: 'e2c' }, /^--exec-env: unknown execution environment "e2c"/);
+  assert.doesNotThrow(() => readScheduleFlags({ tz: TZ, at: 'tomorrow 02:00', engine: 'codex', execEnv: 'local' }, { fail, now: NOW, projectDir: proj }));
+});
+
 function insertPipeline(id, status = 'running') {
   const iso = new Date().toISOString();
   getDb().prepare(`

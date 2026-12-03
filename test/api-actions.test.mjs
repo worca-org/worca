@@ -416,10 +416,13 @@ test('a stack step on a member the run did not change checks it out itself, so t
   assert.equal((await post(`/api/runs/${factsRun.id}/checkout?${scope}`, { members: [cold] })).status, 409);
 
   assert.equal((await post(`/api/runs/${factsRun.id}/stacks/cold/start?${scope}`, {})).status, 200);
+  // The stack can read `running` a moment before the member's checkout record lands: wait for both, but stop at once
+  // on an error so a real failure shows its message below.
   const model = await waitFor(async () => {
     const m = await getJson(`/api/runs/${factsRun.id}/actions?${scope}`);
     const s = m.stackStates.find((x) => x.stackId === 'cold');
-    return s && s.status !== 'starting' ? m : null;
+    if (!s || s.status === 'starting') return null;
+    return s.error || m.members.find((x) => x.projectKey === cold)?.checkout?.worktreeDir ? m : null;
   });
   const state = model.stackStates.find((x) => x.stackId === 'cold');
   assert.equal(state.error, null, 'not "<name> is not checked out"');

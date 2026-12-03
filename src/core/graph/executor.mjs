@@ -34,6 +34,7 @@
 // task files and what the manifest looks like.
 import { join, dirname, relative, basename, isAbsolute, resolve as resolvePath } from 'node:path';
 import { prototypeBlock } from '../../shared/shape/prototype.mjs';
+import { storyHandoverBlock } from '../../shared/shape/story-handover.mjs';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 
@@ -504,6 +505,12 @@ const PERSPECTIVE_AGENT_KEYS = new Set(['planner', 'refiner']);
 /** Spec §3.8: the agent that may write the slice outline, and the agents that get the slice scope (F15). */
 export const SLICE_PLANNER_KEY = 'planner';
 export const SLICE_SCOPE_AGENT_KEYS = PERSPECTIVE_AGENT_KEYS;
+/** Shaper small runs E6: the agents whose prompt carries the story from the first step, per variant: the agents that
+ *  write the requirements in a requirements run, clarify and the planner in a small run. */
+export const STORY_HANDOVER_KEYS = Object.freeze({
+  requirements: Object.freeze(['requirementsDrafter', 'requirementsReviewer', 'requirementsRefiner']),
+  small: Object.freeze(['clarify', 'planner']),
+});
 /** Shaper small runs C2: the Test writer's agent key (builtin-workflows.mjs `withTestWriter` places it as `n_tests`). */
 export const TEST_WRITER_AGENT_KEY = 'testWriter';
 
@@ -629,6 +636,8 @@ export function buildAgentPrompt(ctx) {
   // Shaper small runs C1 (D14): the confirmed prototype, set by the orchestrator only for a run whose slice owns a screen
   // requirement; every agent node gets it, and every other prompt stays byte-identical.
   const prototype = ctx.shapePrototype ? prototypeBlock(ctx.shapePrototype) : '';
+  // Shaper small runs E6: the story at Start, set by the orchestrator only for the agents of STORY_HANDOVER_KEYS.
+  const story = ctx.shapeStory ? storyHandoverBlock(ctx.shapeStory) : '';
   const title = meta.displayName || node?.key || node?.id || 'agent';
   // Spec §3: a role reviewer's prompt carries ITS role brief only (ctx.role is set per composite slice); a provider's
   // brief carries the house brief for the role that wants it.
@@ -651,6 +660,7 @@ export function buildAgentPrompt(ctx) {
     slicing +
     concern +
     prototype +
+    story +
     modeBlock(selectMode({ ports, bindings, freshPorts: trigger.freshPorts })) +
     fanOutDirective(ctxFanOut(ctx), { omitProjectAgents: relative, subagentModel: ctxSubagentModel(ctx), endpointRouted: routed, investigator: !!ctxSubagentEffort(ctx), engine: node?.engine, personalOff: ctx?.pluginsOff === true }) +
     workspaceFanOutDirective(meta.workspaceStrategy, ctx.workspace, { relative, endpointRouted: routed, serial: node?.noSubagents === true }) +
@@ -1117,7 +1127,7 @@ export async function runClarifierExecution(ctx) {
         const formBy = clarifyAnswerer(ctx, `${CLARIFY_ASK_KIND}-${node.id}-${ordinal}`);
         const formNight = clarifyNightDecision(ctx, `${CLARIFY_ASK_KIND}-${node.id}-${ordinal}`);
         const answerRow = { kind: 'form', form: gate.ask.form, version: gate.ask.version, values, ...(formBy ? { answeredBy: formBy } : {}), ...(formNight ? { night: formNight } : {}) };
-        auditClarify(ctx, meta, node, formBy);
+        auditClarify(ctx, meta, node, formBy, Object.keys(values || {}).length);
         await writeStepQuestions(ctx.pipelineId, ctx.executionId, ordinal, {
           agentKey: node?.key, nodeId: node?.id, answers: answerRow,
         });
@@ -1166,7 +1176,7 @@ export async function runClarifierExecution(ctx) {
         agentKey: node?.key, nodeId: node?.id, answers: row,
       });
       await writeClarify(ctx.pipelineId, { answers: row });
-      auditClarify(ctx, meta, node, by);
+      auditClarify(ctx, meta, node, by, Array.isArray(answers) ? answers.length : null);
     }
   }
 
@@ -1183,7 +1193,7 @@ async function carryClarify(ctx, { node, ports, outputs, answersPath, prompt, me
   const answers = !form && Array.isArray(a?.answers) ? a.answers : [];
   if (ctx.pipelineId) {
     if (q || a) await writeClarify(ctx.pipelineId, { ...(q ? { questions: q } : {}), ...(a ? { answers: a } : {}) });
-    appendAuditById(ctx.pipelineId, `${meta?.displayName || node?.key || 'Clarify'}: skipped, this slice uses the feature's answers.`);
+    appendAuditById(ctx.pipelineId, `${meta?.displayName || node?.key || 'Clarify'}: skipped, this ${ctx.carriedClarify?.replan ? 'run' : 'slice'} uses the feature's answers.`);
   }
   const file = form ? { form: a.form, version: a.version, values: a.values || {} } : { questions, answers };
   await mkdir(dirname(answersPath), { recursive: true }).catch(() => {});
@@ -1204,9 +1214,13 @@ function clarifyAnswerer(ctx, id) {
 }
 
 /** The audit line for a human clarifier answer (actor stored always; named unless 'local'). */
-function auditClarify(ctx, meta, node, by) {
+function auditClarify(ctx, meta, node, by, answers = null) {
   if (!by || !ctx.pipelineId) return;
-  appendAuditById(ctx.pipelineId, `${meta?.displayName || node?.key || 'Clarify'}: questions answered${byActor(by)}.`, { actor: by });
+  // Shaper D7: the orchestrator's logMeta seam gives the row's record (null on a run that is not marked, or no seam).
+  let record = null;
+  try { record = typeof ctx.logMeta === 'function' ? ctx.logMeta({ kind: 'decision', source: 'clarify', actor: by, ...(answers != null ? { facts: { answers } } : {}) }) : null; }
+  catch { record = null; }
+  appendAuditById(ctx.pipelineId, `${meta?.displayName || node?.key || 'Clarify'}: questions answered${byActor(by)}.`, { actor: by, meta: record });
 }
 
 // ── flow executors (pure engine: instant, $0, no process spawn) ───────────────

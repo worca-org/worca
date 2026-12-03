@@ -4,8 +4,9 @@
 // submit of their own: the plan card's Approve carries the picks. Small runs B3: the Requirements card's one fold per
 // role (buildRequirementRoleFolds).
 import { roleSummaries, reviewedLine, currentPass } from '../../../src/shared/shape/role-review.mjs';
-import { fold, buildCheckFold, buildCheckRows, checkMark } from './check-row.mjs';
+import { fold, buildCheckFold, buildCheckRows, checkMark, iconCell } from './check-row.mjs';
 import { perspectiveByKey } from '../../../src/shared/shape/perspectives.mjs';
+import { ROLE_ICONS, NO_ROLE_ICON } from '../chat/role-picker.mjs';
 
 const el = (doc, tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const button = (doc, cls, text) => { const b = el(doc, 'button', cls, text); b.type = 'button'; return b; };
@@ -122,9 +123,11 @@ export function buildConflictCards(doc, roleReviews, { labelOf = (k) => k } = {}
  * its open objections (findingList). `groups`: [{ key, perspective, label, lead, summary, state, findings, rows }].
  * Small runs D3 (the feature page's Requirements): a group may name its own head `mark` and `markWord` for a role that
  * is not clean (`wait`, "not all met"); without them the head is `?` and FOLD_MARK_WORDS' words.
+ * Run 13 (`roleIcons`, flag on): the head draws the role picker's icon (iconCell, named and titled by the role; Release
+ * the person) in place of the letter box, and the visible name is aria-hidden, so the role is read once.
  * @returns {{ el: HTMLElement, folds: Array<{ key: string, line: HTMLElement, rows: HTMLElement, setLead(on: boolean): void }>, setPlain(on: boolean): void }}
  */
-export function buildRequirementRoleFolds(doc, groups) {
+export function buildRequirementRoleFolds(doc, groups, { roleIcons = false, sectionFallback = 'Requirements' } = {}) {
   const box = el(doc, 'div', 'shape-role-folds srows');   // the shared row layout (shape-it.css .srows)
   const folds = (Array.isArray(groups) ? groups : []).map((g) => {
     const state = Object.hasOwn(FOLD_MARK_WORDS, g.state) ? g.state : 'clean';
@@ -133,7 +136,7 @@ export function buildRequirementRoleFolds(doc, groups) {
       text: () => g.summary || '',
       rows: () => {
         const out = buildCheckRows(doc, { items: g.rows || [] });
-        if (findings.length) { const list = findingList(doc, findings, 'Requirements'); list.hidden = false; out.push(list); }
+        if (findings.length) { const list = findingList(doc, findings, sectionFallback); list.hidden = false; out.push(list); }
         return out;
       },
       open: state !== 'clean',
@@ -142,13 +145,15 @@ export function buildRequirementRoleFolds(doc, groups) {
     mark.setAttribute('aria-hidden', 'true');
     const name = el(doc, 'span', 'shape-role-fold-name');
     const nameText = el(doc, 'span', '', g.label);
+    if (roleIcons) nameText.setAttribute('aria-hidden', 'true');
     const asks = el(doc, 'span', 'shape-role-fold-lead');
     const setLead = (on) => { asks.textContent = on ? ' (you ask as)' : ''; };
     setLead(!!g.lead);
     name.append(nameText, asks, el(doc, 'span', 'sr-only', `, ${state !== 'clean' && g.markWord ? g.markWord : FOLD_MARK_WORDS[state]}`));
     f.line.insertBefore(name, f.line.firstChild);
     // Owner direction: the role's perspective icon (perspectives.mjs `icon`) before its name, as the row's title.
-    const glyph = g.perspective ? perspectiveByKey(g.perspective)?.icon : null;
+    const glyph = roleIcons ? null : g.perspective ? perspectiveByKey(g.perspective)?.icon : null;
+    if (roleIcons) f.line.insertBefore(iconCell(doc, { name: ROLE_ICONS[g.perspective] || NO_ROLE_ICON, label: g.label }), name);
     if (glyph) {
       const ic = el(doc, 'span', 'shape-role-fold-ic', glyph);
       ic.setAttribute('aria-hidden', 'true');

@@ -32,7 +32,7 @@ export async function metricsGitEnv(cwd) {
   return parseRemoteUrl(url) ? gitEnvFor('write', url, { asPerson: false }) : githubOnlyEnv('write', { repo: null, asPerson: false });
 }
 import { readTeamMetricsPrefs, writeTeamMetricsPrefs } from '../config.mjs';
-import { readWorkspace, listWorkspaces, isGitRepo } from '../workspaces.mjs';
+import { readWorkspace, listWorkspaces, isGitRepo, primeGitRepoFacts } from '../workspaces.mjs';
 import { withLock } from './lock.mjs';
 import { writeRunLedger, readRunLedger, sweepRunLedger } from './ledger.mjs';
 import { matchesWorkspace } from '../../shared/team-metrics/workspace-match.mjs';
@@ -1200,6 +1200,8 @@ async function countRuns(slug, projectDir) {
 
 /** Status for the Projects page cell and the scope list (§4.11). */
 export async function projectMetricsStatus(p, { discover = false, recordsBySink = new Map() } = {}) {
+  // isGitRepo / canonicalProjectRoot below are sync: their answers are read first without blocking the event loop.
+  if (p?.exists && p.path) await primeGitRepoFacts([p.path]);
   const prefs = await prefsFor(p.path, { discover }) || {};
   const status = {
     key: p.key, name: p.name, path: p.path, exists: p.exists,

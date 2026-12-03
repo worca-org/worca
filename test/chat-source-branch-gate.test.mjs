@@ -3,17 +3,18 @@
 // against fakes, targetsForBody's never-rejecting resolution, cardBranchGate's top-level mode, and the one-decider grep.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { gitDir } from './helpers/git-dir.mjs';
 import { branchNeeds, cardBranchGate, targetsForBody } from '../src/core/chat-source-branch-gate.mjs';
 
 useTempHome(after);
 
 const T = (key, extra = {}) => ({ key, name: key, path: `/repos/${key}`, row: { key, name: key, path: `/repos/${key}`, vcs: 'git' }, ...extra });
-/** Fake deps: per-key modes ({ mode, source }), the user layer under null, everything git unless told otherwise. */
+/** Fake deps: per-key modes ({ mode, source }), `user` as the no-project answer under null, everything git unless told otherwise. */
 function deps({ modes = {}, user = { mode: 'ask', source: 'default' }, gitOn = true, folder = [], notRepo = [], seen = [] } = {}) {
   return {
     gitOn: () => gitOn,
@@ -47,7 +48,7 @@ test('Folder, git off and non-repo targets are never in needs, in all 3 modes', 
   }
 });
 
-test('an unregistered member reads the user layer; a throwing mode read counts as ask', () => {
+test('an unregistered member reads the no-project mode; a throwing mode read counts as ask', () => {
   const seen = [];
   const out = branchNeeds([T('api', { row: null })], {}, deps({ modes: { api: { mode: 'current', source: 'project' } }, user: { mode: 'require', source: 'user' }, seen }));
   assert.deepEqual(seen, [null]);
@@ -65,6 +66,24 @@ test('cardBranchGate: the project\'s mode, the user layer\'s for a workspace, an
   assert.deepEqual({ mode: gate.mode, source: gate.source }, { mode: 'ask', source: 'user' });
   assert.deepEqual(gate.needs, [{ key: 'api', name: 'api', mode: 'require', source: 'project' }]);
   assert.deepEqual(cardBranchGate([], d), { mode: 'ask', source: 'user', needs: [] });
+});
+
+test('an unregistered target uses modeOf(null): the real cascade answers ask by default, whatever settings.json holds', () => {
+  const home = mkdtempSync(join(tmpdir(), 'worca-gate-home-'));
+  const keys = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK'];
+  const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+  const dir = gitDir('gate-unregistered');
+  try {
+    mkdirSync(join(home, '.worca-cc'), { recursive: true });
+    writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify({ chat: { sourceBranch: 'current' } }));
+    const target = { key: 'gate-unreg', name: 'gate-unreg', path: dir, row: null };
+    assert.deepEqual(branchNeeds([target], {}), [{ key: 'gate-unreg', name: 'gate-unreg', mode: 'ask', source: 'default' }]);
+  } finally {
+    for (const k of keys) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
+    rmSync(home, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('targetsForBody resolves to [] for noProject, an unknown workspace and a missing dir, without rejecting', async () => {

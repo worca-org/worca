@@ -488,7 +488,7 @@ test('tabs render with badges; Details opens on Overview, and a tab route opens 
 
   assert.deepEqual(
     tabsOf(doc).map((b) => b.dataset.sec),
-    ['overview', 'task', 'diff', 'clarify', 'logs', 'actions', 'workflow', 'agents'],   // one order on both run pages: the row, then what is under More
+    ['overview', 'task', 'diff', 'actions', 'workflow', 'clarify', 'logs', 'agents'],   // one order on both run pages: the table's
   );
   // filesNew(1) + filesChanged(13). NEVER + filesDeleted: results.mjs:32 buckets
   // 'D' rows into changedFiles (NEW_STATUS is {A,C}) while :29 ALSO counts them in
@@ -1155,6 +1155,17 @@ test('F-11: a finished run with no PR reads Ready to ship; an open PR reads In r
   await openDetail(ctx);
   const word = () => ctx.window.document.querySelector('#hist-detail .hd-status-word').textContent;
   assert.equal(word(), 'Ready to ship');
+  await deliverRows(ctx, [{ ...ROW, pr: { url: 'https://github.com/acme/web/pull/7', number: 7, state: 'OPEN' } }]);
+  await settle(ctx.window, 4);
+  assert.equal(word(), 'In review');
+});
+
+test('F-11: a finished run whose PR status was never read says Finished, not Ready to ship, until a PR answers', async () => {
+  const unknown = { ...ROW, pr: null, prUnknown: true };
+  const ctx = await bootDetail({ rows: [unknown], detail: { ...DETAIL, results: RESULTS } });
+  await openDetail(ctx);
+  const word = () => ctx.window.document.querySelector('#hist-detail .hd-status-word').textContent;
+  assert.equal(word(), 'Finished');
   await deliverRows(ctx, [{ ...ROW, pr: { url: 'https://github.com/acme/web/pull/7', number: 7, state: 'OPEN' } }]);
   await settle(ctx.window, 4);
   assert.equal(word(), 'In review');

@@ -68,9 +68,20 @@ servers, skills, commands, its own title and suggestions, any engine). What the 
   first: set it up (**Providers › Image generation**, the same link as the gear's **Set up**), or draw it without
   one. Choose to set it up and the request waits: say when it is done and the chat builds what you first asked for,
   with pictures. A chat with no design yet asks the same before it starts one.
-- **One design per chat.** A chat that has a design changes that design; for another one, press **Design** in the
-  sidebar.
-- **Deleting.** Deleting the design keeps its chat (its design cards then read as plain lines). Deleting the chat
+- **Several designs in one chat.** Each design has its own Design tab, and a new design opens a new one: the earlier
+  tab keeps its design. Ask the chat for a separate, new design and it starts one in the same chat; otherwise it
+  changes the design you see. A request for another kind of design (a video or slides of a web page) is always a new
+  design, made from the earlier design's files: its first build gets them copied into `.from/` in its source folder,
+  as input only (never shipped, exported or kept in a version), and nothing links the two designs. The chat decides
+  this itself and does not say so: the new tab, or the change's receipt, is the only sign. The tab in front is the
+  design the chat works on: bring another design's tab forward and the chat works on that design; close the tab in
+  front and the chat works on its neighbour's design. With two or more designs, the design's title in the chat head
+  also opens a menu of the chat's designs: pick one and its tab comes forward. Reopen a chat and its Design tabs come
+  back, each on its design, with the chat's active design in front (in the same browser; another browser shows the
+  active design's tab). One build runs at a time in a chat: while one design builds, the others wait. The sidebar's
+  **Design** still starts a design in a new chat.
+- **Deleting.** Deleting a design keeps its chat (its design cards then read as plain lines), and the chat shows its
+  next design, if it has one. Deleting the chat
   keeps the design among your designs, and `#design/<id>` (an Activity row, a tile opened in a new tab) gives it a new,
   empty chat; its files and rounds stay. A rename renames the chat too while the chat still has the design's name.
 - Design chats made before this change became chats with a design on the first start after it.
@@ -78,14 +89,19 @@ servers, skills, commands, its own title and suggestions, any engine). What the 
 ### From any chat
 
 Asked to draw or design something (a page, a poster, an illustration, slides, a video), a chat with no design yet
-starts one **in that chat**: its `start_design` tool makes the design the way the sidebar's **Design** does, names it
-from the brief, attaches it to the chat and starts its first build on the brief. The Design tab opens beside the
-chat, and from the next message on the chat has the design's tools. No second chat is made and no link is given.
+starts one **in that chat**. A chat that has designs starts another when you ask for a separate one, or for another
+kind of design (a different kind is always new); the new design is then the one it shows and works on: its
+`start_design` tool makes the design the way the sidebar's **Design** does, names it from the brief, attaches it to the
+chat and starts its first build on the brief. In a chat that has a design the tool states its decision (new, and why);
+a "change" of the same kind is refused and the chat uses `change_design` instead. With `fromDesignId` (a design of the
+same chat that has something built) the first build gets that design's files in `.from/`. Its own Design tab opens
+beside the chat, and from the next message on the chat has the design's tools. No second chat is made and no link is
+given.
 
 - The engine gate still applies. When the design's engine needs the person's OK, the chat says so and points to the
   sidebar's **Design**, where they can allow it; the chat cannot allow it for them.
-- Only chats with no design have it, and only with the `design` flag on: not the Workflows chat or a chat bound to
-  a chat app.
+- Only with the `design` flag on, and not in the Workflows chat or a chat bound to a chat app. While a design of the
+  chat is building, a new one cannot start until the build ends.
 
 Then the build:
 

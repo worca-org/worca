@@ -99,7 +99,6 @@ async function bootList(view) {
   }
   window.localStorage.clear();
   window.localStorage.setItem('worca-cc.runs.view', JSON.stringify({ show: view, groupBy: 'none', person: '' }));
-  window.localStorage.setItem('worca-cc.whatsNew.runsRedesign', '1');
   await import(pathToFileURL(new URL('ui/public/app.js', ROOT).pathname).href + `?u=${Date.now()}_${Math.random()}`);
   ws._l.open?.forEach((fn) => fn());
   ws._l.message.forEach((fn) => fn({ data: JSON.stringify({ type: 'hello', runs: [] }) }));

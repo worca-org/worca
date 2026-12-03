@@ -12,7 +12,7 @@ import { handoffBudgetChars as askHandoffBudgetChars, validateClientContext } fr
 import { chatScopeOf, sameScope, scopeBody, scopeCardKeys, scopeNoticeText, withChatScope } from '../../../src/core/ask/scope.mjs';
 import { autoScopeKeys, matchScopeFromLinks, messageLinkTargets } from '../../../src/core/ask/scope-links.mjs';
 import { isSurfaceMode } from '../../../src/core/ask/thread-modes.mjs';
-import { appendMessage as askAppendMessage, getThread as askGetThread, listAttachments as askListAttachments, listMessages as askListMessages, listRunLinks as askListRunLinks, newAskId, setArchived as askSetArchived, switchThreadEngine as askSwitchThreadEngine, updateThread as askUpdateThread } from '../../../src/core/ask/store.mjs';
+import { appendMessage as askAppendMessage, getThread as askGetThread, listAttachments as askListAttachments, listMessages as askListMessages, listRunLinks as askListRunLinks, newAskId, setActiveDesign as askSetActiveDesign, setArchived as askSetArchived, switchThreadEngine as askSwitchThreadEngine, updateThread as askUpdateThread } from '../../../src/core/ask/store.mjs';
 import { validateAttachmentUploads } from '../../../src/core/attachment-upload.mjs';
 import { resolveAttachments, unavailableRefusal } from '../../../src/core/requirements/attach.mjs';
 import { STATUS as REQUIREMENTS_STATUS } from '../../../src/core/requirements/routes.mjs';
@@ -21,7 +21,7 @@ import { brokerEngineRefusal } from '../../../src/core/broker-client.mjs';
 import { claudeChatSignedOut } from '../../../src/core/claude-auth.mjs';
 import { mockEnabled } from '../../../src/core/claude-runner.mjs';
 import { budgetStatus } from '../../../src/core/cost-budget.mjs';
-import { designBuildModels, designIdForThread } from '../../../src/core/design/chat-thread.mjs';
+import { designBuildModels, designIdForThread, designIdsForThread } from '../../../src/core/design/chat-thread.mjs';
 import { getDesign } from '../../../src/core/design/store.mjs';
 import { DIRECTION_MAX_CHARS } from '../../../src/core/directions.mjs';
 import { chatDescriptor, chatEngineGate } from '../../../src/core/engines/chat.mjs';
@@ -31,9 +31,10 @@ import { ASK_ENGINES } from '../../../src/core/model-env.mjs';
 import { CLAUDE_SIGNED_OUT_CODE, CLAUDE_SIGNED_OUT_MESSAGE } from '../../../src/core/preflight.mjs';
 import { listProjects } from '../../../src/core/projects.mjs';
 import { changesCard, landingFacts, landingFactsOfFeature } from '../../../src/core/shape/changes.mjs';
+import { refineSwitchAtSend } from '../../../src/core/shape/run.mjs';
 import { isGenericBinary } from '../../../src/shared/artifact-kinds.mjs';
 import { chatAttachRefusal, chatSwitchChanges, engineLabel } from '../../../src/shared/engine-switch.mjs';
-import { askChatEngine, askChatEngineGate, askContextTokens, askCredentialGate, askDeleting, askEngineSwitchText, askIdParam, askInFlight, askRunningCount, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTurnEngine, askViewer, badRequest, broadcast, brokerStartRefusal, factDeps, flipCard, liveRunEntry, postDirection, startAskTurn, switchThreadScope } from '../../server.mjs';
+import { askChatEngine, askChatEngineGate, askContextTokens, askCredentialGate, askDeleting, askEngineSwitchText, askIdParam, askInFlight, askRunningCount, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTurnEngine, askViewer, badRequest, broadcast, broadcastDesignAttached, brokerStartRefusal, factDeps, flipCard, liveRunEntry, postDirection, startAskTurn, switchThreadScope } from '../../server.mjs';
 
 /** A message typed in a design chat closes the chat's open clarifying cards (L5.9): every `design-questions` card still
  *  `asking` reads `closed` (Not answered), so a late answer gets 409 instead of starting an event turn on stale context.
@@ -241,7 +242,12 @@ app.post('/api/ask/threads/:id/messages', async (req, res) => {
     if (!thread) return res.status(404).json({ error: 'thread not found' });
     if (req.worcaExtension && isSurfaceMode(thread.mode)) return res.status(403).json({ error: 'the browser extension uses Ask threads only', code: 'extension-route' });
     // Design P5: a chat with a design (designs.thread_id) is a plain chat that also works on its design while Design is on.
+    // The chat's ACTIVE design. A chat can hold several, and the payload may name another of them (the design the
+    // sending tab shows, switched meanwhile elsewhere): the turn then acts on that one (turnDesignId).
     const designId = flagEnabled('design') ? designIdForThread(id) : null;
+    const designIds = designId ? designIdsForThread(id) : [];
+    const payloadDesignId = typeof req.body?.design?.designId === 'string' && designIds.includes(req.body.design.designId) ? req.body.design.designId : null;
+    const turnDesignId = payloadDesignId || designId;
     const early = askTurnRefusal(id);
     if (early) return res.status(early.status).json(early.body);
     const body = req.body || {};
@@ -258,7 +264,7 @@ app.post('/api/ask/threads/:id/messages', async (req, res) => {
     // Design P5 (L5.12): the chat model is checked above; a build this chat starts spawns the design's lead and builder
     // models too, so a person missing their key is told before the chat spends anything.
     if (designId && !mockEnabled({})) {
-      const refusal = await brokerStartRefusal(req, designBuildModels(getDesign(designId)));
+      const refusal = await brokerStartRefusal(req, designBuildModels(getDesign(turnDesignId)));
       if (refusal) return res.status(409).json({ error: refusal, code: 'credential-missing' });
     }
     const cv = validateClientContext(body.context);
@@ -293,7 +299,7 @@ app.post('/api/ask/threads/:id/messages', async (req, res) => {
     // without them (the Chat page before the design's studio is up, an API caller) keeps the stored ones.
     let designState = null;
     if (designId && body.design !== undefined) {
-      const pd = validateDesignPayload(body.design, { designId });
+      const pd = validateDesignPayload(body.design, { designIds });
       if (!pd.ok) return badRequest(res, pd.error);
       designState = pd.value;
     }
@@ -372,8 +378,15 @@ app.post('/api/ask/threads/:id/messages', async (req, res) => {
     if (composerState) askUpdateThread(id, { composer: composerState });
     if (designId) closeOpenDesignQuestions(id);
     if (designState) askUpdateThread(id, { composer: designState });
+    // After the last refusal, with no await before startAskTurn: the turn reads the design the person was looking at.
+    // Read again: another tab may have switched (or deleted) a design during the awaits above. A message naming no
+    // design runs on the one active now.
+    if (payloadDesignId && payloadDesignId !== designIdForThread(id) && designIdsForThread(id).includes(payloadDesignId)) {
+      askSetActiveDesign(id, payloadDesignId);
+      broadcastDesignAttached(id);
+    }
     if (thread.archivedAt) askSetArchived(id, false);   // #948 s2: a message brings an archived chat back
-    const r = await startAskTurn({ threadId: id, thread, ctx, model: mv.model, effort: mv.effort, text, files, signedIn: askSignedIn(req), reader: askViewer(req), mcpOff: mo.value, agentMode: body.agentMode, handsFree: body.handsFree === true, supersedes: body.supersedes ?? null, sendId: body.sendId ?? null, client: req.worcaExtension ? 'browser-extension' : null, scopeNote }, { features: attached.features });
+    const r = await startAskTurn({ threadId: id, thread, ctx, model: mv.model, effort: mv.effort, text, files, signedIn: askSignedIn(req), reader: askViewer(req), mcpOff: mo.value, agentMode: body.agentMode, handsFree: body.handsFree === true, supersedes: body.supersedes ?? null, sendId: body.sendId ?? null, storySwitch: body.storySwitch === true && refineSwitchAtSend(askViewer(req)), client: req.worcaExtension ? 'browser-extension' : null, scopeNote }, { features: attached.features });
     if (!r.ok) return res.status(r.status).json({ error: r.error, ...(r.code ? { code: r.code } : {}), ...(r.budget ? { budget: r.budget } : {}) });
     // `attachments` carries the store-minted ids so the sender's own echo can key
     // image thumbnails and the thread budget off them (the ask-message broadcast

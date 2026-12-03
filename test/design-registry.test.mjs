@@ -96,6 +96,22 @@ test('the refusals answer in order: each one before the next', async () => {
   assert.ok(again.buildId, 'a paused build does not hold its person');
   await r.settled();
 });
+test('two starts of one design while the sign-in probe is held: one build, the other 409 (the design is read after the probe)', async () => {
+  let release; const held = new Promise((res) => { release = res; });
+  let warms = 0;
+  const { r } = mk({ deps: { staggerMs: 0, retryDelayMs: 0, warmAuth: async () => { warms += 1; await held; } } });
+  const d = newDesign({ createdBy: 'a@x.io' });
+  const a = r.start({ designId: d.id, brief: 'MOCK_HANG_LEAD', by: 'a@x.io' });
+  const b = r.start({ designId: d.id, brief: 'MOCK_HANG_LEAD', by: 'b@x.io' });
+  await waitUntil(() => warms === 2);
+  release();
+  const got = await Promise.allSettled([a, b]);
+  assert.deepEqual(got.map((x) => x.status).sort(), ['fulfilled', 'rejected']);
+  const refused = got.find((x) => x.status === 'rejected').reason;
+  assert.ok(refused.status === 409 && /this design/i.test(refused.message), String(refused?.message));
+  assert.equal(liveOf(r, d).length, 1, 'one round runs on the design');
+  r.pauseAll(); await r.settled();
+});
 test('a throw while creating the build answers a status: 409, 404, 422, else 500', async () => {
   const at = (err) => mk({ deps: { staggerMs: 0, maxBuildersFor: () => { throw err; } } }).r.start({ designId: newDesign().id, brief: 'x', by: 'local' });
   await assert.rejects(at(new DesignError('CONFLICT', 'raced')), (e) => e.status === 409 && e.code === undefined && e.message === 'A build is already running');

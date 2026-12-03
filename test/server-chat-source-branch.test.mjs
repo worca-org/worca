@@ -1,8 +1,8 @@
 // test/server-chat-source-branch.test.mjs — "Chat runs: source branch" end to end in ui/server.mjs: POST /api/run
 // re-checks every chat-card Start or Schedule with no branch under the mode at that moment (400
-// `source-branch-required`, before anything is written), and POST /api/settings lets a good `chat.sourceBranch` through.
-// Each case writes the mode it needs (user: settings.json in the sandbox HOME; project: the cascade's project layer),
-// which is why these cases are not in test/ask-api-cards.test.mjs (that file keeps `current` seeded throughout).
+// `source-branch-required`, before anything is written), and POST /api/settings refuses `chat.sourceBranch`.
+// Each case writes the mode it needs on the project (the cascade's project layer; a value stored in settings.json is
+// ignored), which is why these cases are not in test/ask-api-cards.test.mjs (that file keeps `current` seeded).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -54,13 +54,13 @@ after(async () => {
   for (const d of [sandboxHome, dirA, dirB]) if (d) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
-/** The user layer: settings.json in the sandbox HOME (no mode = nothing stored). */
-function userMode(mode) {
+/** What an older Worca left in settings.json (sandbox HOME; no value = nothing stored): never read. */
+function staleUserValue(mode) {
   mkdirSync(join(sandboxHome, '.worca-cc'), { recursive: true });
   writeFileSync(join(sandboxHome, '.worca-cc', 'settings.json'), JSON.stringify(mode ? { chat: { sourceBranch: mode } } : {}));
 }
 const projectMode = (dir, mode) => writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': mode });
-function setModes({ user = null, a = null, b = null } = {}) { userMode(user); projectMode(dirA, a); projectMode(dirB, b); }
+function setModes({ stale = null, a = null, b = null } = {}) { staleUserValue(stale); projectMode(dirA, a); projectMode(dirB, b); }
 
 let cardN = 0;
 /** A proposed chat card in a fresh thread, as the chat's turn leaves it. */
@@ -109,17 +109,18 @@ test('ask mode with extras posted leaves no orchestrator-extras dir behind (R-ar
 });
 
 test('require mode refuses too; current is accepted', async () => {
-  setModes({ user: 'require' });
+  setModes({ a: 'require' });
   assert.equal((await start({ projectDir: dirA, prompt: 'x', ...proposed({ projectDir: dirA }) })).body.code, 'source-branch-required');
-  setModes({ user: 'current' });
+  setModes({ a: 'current' });
   await accepted({ projectDir: dirA, prompt: 'x', ...proposed({ projectDir: dirA }) });
+  setModes();
 });
 
-test('override: a project current over a user ask is accepted; a project ask under a user current is refused', async () => {
-  setModes({ user: 'ask', a: 'current' });
+test('a stored user value is ignored: current in settings.json does not let a branchless card start', async () => {
+  setModes({ stale: 'current' });
+  assert.equal((await start({ projectDir: dirA, prompt: 'x', ...proposed({ projectDir: dirA }) })).body.code, 'source-branch-required');
+  setModes({ stale: 'require', a: 'current' });
   await accepted({ projectDir: dirA, prompt: 'x', ...proposed({ projectDir: dirA }) });
-  setModes({ user: 'current', a: 'ask' });
-  assert.equal((await start({ projectDir: dirA, prompt: 'x', ...proposed({ projectDir: dirA }) })).status, 400);
   setModes();
 });
 
@@ -142,10 +143,10 @@ test('workspace: api (ask) and web (current) with no branches → 400 naming onl
   setModes();
 });
 
-test('POST /api/settings stores a good chat.sourceBranch and GET returns it', async () => {
-  userMode(null);
+test('POST /api/settings refuses chat.sourceBranch, and GET has no chat.sourceBranch', async () => {
+  setModes();
   const r = await post('/api/settings', { chat: { sourceBranch: 'require' } });
-  assert.equal(r.status, 200, await r.clone().text());
-  assert.equal((await (await fetch(`${base}/api/settings`)).json()).chat.sourceBranch, 'require');
-  userMode(null);
+  assert.equal(r.status, 400, await r.clone().text());
+  assert.equal((await r.json()).field, 'chat.sourceBranch');
+  assert.equal('sourceBranch' in (await (await fetch(`${base}/api/settings`)).json()).chat, false);
 });

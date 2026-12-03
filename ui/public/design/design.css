@@ -427,6 +427,9 @@ input.dsc-sound-key:focus-visible,input.dsc-sound-music:focus-visible{outline:2p
 .chat-head-design{display:inline-flex;align-items:center;gap:2px;min-width:0;flex:none;}
 .chat-head-design[hidden]{display:none;}
 .chat-head-kind{margin-left:8px;color:var(--ink-2);font-size:var(--fs-meta);white-space:nowrap;}
+.chat-head-switch{margin-left:8px;height:28px;max-width:28ch;min-width:0;gap:4px;color:var(--ink-2);border:1px solid var(--line);}
+.chat-head-switch-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.chat-head-switch-icon{display:inline-flex;flex:none;}
 .chat-page[data-host="dock"] .chat-head-design{display:none;}
 .tool-body[data-kind="design"] > .dz-stage{flex:1;min-height:0;}
 .dz-start-composer .ask-composer{padding:0;--ask-col-inset:0px;}

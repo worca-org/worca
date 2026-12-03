@@ -95,3 +95,12 @@ test('D1: normalizeAcceptance drops client attribution: an entry with role, by a
   assert.equal(r.ok, true);
   assert.deepEqual(Object.keys(r.entries[0]), ['id', 'mark']);
 });
+
+test('s12 normalizeAcceptance(raw, agreed, {criteria}): an unknown id is "not an agreed criterion"; the default and other errors keep their words', () => {
+  const unknown = [{ id: 'R-po-9', mark: 'met' }];
+  assert.deepEqual(normalizeAcceptance(unknown, AGREED, { criteria: true }), { ok: false, error: 'R-po-9 is not an agreed criterion' });
+  assert.deepEqual(normalizeAcceptance(unknown, AGREED), { ok: false, error: 'R-po-9 is not an agreed requirement' });
+  assert.equal(normalizeAcceptance(unknown, AGREED, { criteria: false }).error, 'R-po-9 is not an agreed requirement');
+  assert.equal(normalizeAcceptance([{ id: 'R-po-1', mark: 'done' }], AGREED, { criteria: true }).error, 'R-po-1: the mark must be met, not-met or dropped');
+  assert.deepEqual(normalizeAcceptance(MARKED, AGREED, { criteria: true }), normalizeAcceptance(MARKED, AGREED));
+});

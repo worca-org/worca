@@ -124,7 +124,6 @@
   "test/ui-settings-appearance.test.mjs",
   "test/ui-settings-ask.test.mjs",
   "test/ui-settings-budget.test.mjs",
-  "test/ui-settings-chat-runs.test.mjs",
   "test/ui-settings-debug-spawn.test.mjs",
   "test/ui-settings-sync.test.mjs",
   "test/ui-settings-tabs.test.mjs",

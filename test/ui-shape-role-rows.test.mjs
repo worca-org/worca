@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { buildRoleFold, buildConflictCards } from '../ui/public/shape/role-rows.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { readFileSync } from 'node:fs';
+import { cssRules } from './helpers/css-rules.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 
@@ -191,4 +193,192 @@ test('buildRequirementRoleFolds lists open objections through findingList, statu
   assert.match(f.line.textContent, /\(you ask as\)/);
   f.setLead(false);
   assert.doesNotMatch(f.line.textContent, /you ask as/);
+});
+
+// ---- Run 13 (R-ux-3): the role's icon in place of the letter box, and the Requirements tab's rows on the Ship grid ----
+const srcRoles = async () => {
+  const { buildRequirementRoleFolds } = await import('../ui/public/shape/role-rows.mjs');
+  const { ROLE_ICONS, NO_ROLE_ICON } = await import('../ui/public/chat/role-picker.mjs');
+  const { CONFIRM_ROLES, perspectiveOfRole } = await import('../src/shared/shape/feature-record.mjs');
+  const { icon } = await import('../ui/public/icons.mjs');
+  return { buildRequirementRoleFolds, ROLE_ICONS, NO_ROLE_ICON, CONFIRM_ROLES, perspectiveOfRole, icon };
+};
+/** A head's accessible name: its text without the aria-hidden parts, an image read by its aria-label. */
+const accName = (node) => {
+  const read = (n) => {
+    if (n.nodeType === 3) return n.textContent;
+    if (n.getAttribute('aria-hidden') === 'true') return '';
+    if (n.getAttribute('role') === 'img') return ` ${n.getAttribute('aria-label') || ''} `;
+    const inner = [...n.childNodes].map(read).join('');
+    return n.classList.contains('sr-only') ? inner : ` ${inner} `;
+  };
+  return [...node.childNodes].map(read).join('').replace(/\s+/g, ' ').replace(/ ,/g, ',').trim();
+};
+
+test('s13 roleIcons: each head shows the role icon named by the role and no letter box', async () => {
+  const m = await srcRoles();
+  const groups = m.CONFIRM_ROLES.map((r) => roleGroup({ key: r.key, label: r.label, perspective: m.perspectiveOfRole(r.key) }));
+  const { el, folds } = m.buildRequirementRoleFolds(doc, groups, { roleIcons: true });
+  assert.equal(el.querySelector('.shape-role-fold-ic'), null, 'no letter box');
+  assert.equal(folds.length, m.CONFIRM_ROLES.length);
+  folds.forEach((f, i) => {
+    const { label, key } = m.CONFIRM_ROLES[i];
+    assert.deepEqual([...f.line.children].map((c) => c.className),
+      ['plan-check-mark ok', 'plan-check-icon', 'shape-role-fold-name', 'plan-fold-text', 'plan-chev'], label);
+    const ic = f.line.querySelector('.plan-check-icon');
+    assert.deepEqual([ic.getAttribute('role'), ic.getAttribute('aria-label'), ic.getAttribute('title'), ic.getAttribute('aria-hidden')],
+      ['img', label, label, null], label);
+    const glyph = m.ROLE_ICONS[m.perspectiveOfRole(key)];
+    assert.ok(glyph, `${label}: the role picker has an icon`);
+    assert.equal(ic.innerHTML, m.icon(doc, glyph, 14).outerHTML, `${label}: the role picker's icon, 14px`);
+    const name = f.line.querySelector('.shape-role-fold-name');
+    assert.equal(name.firstElementChild.textContent, label, 'the visible name stays');
+  });
+});
+
+test('s13 roleIcons: Release gets the person icon named Release.', async () => {
+  const m = await srcRoles();
+  const groups = [roleGroup({ key: 'release', label: 'Release', perspective: null }), roleGroup({ key: 'release', label: 'Release', perspective: 'release' })];
+  const { el, folds } = m.buildRequirementRoleFolds(doc, groups, { roleIcons: true });
+  assert.equal(el.querySelector('.shape-role-fold-ic'), null);
+  for (const f of folds) {
+    const ic = f.line.querySelector('.plan-check-icon[role="img"]');
+    assert.ok(ic, 'an icon even without a role picker key');
+    assert.deepEqual([ic.getAttribute('aria-label'), ic.getAttribute('title')], ['Release', 'Release']);
+    assert.equal(ic.innerHTML, m.icon(doc, m.NO_ROLE_ICON, 14).outerHTML);
+  }
+});
+
+test('s13: the head\'s accessible name reads the role once, with the state words and the summary; one native button, no new tab stop', async () => {
+  const m = await srcRoles();
+  const group = roleGroup({ key: 'design', label: 'Design', perspective: 'ux', summary: '3 · 3 met · 0 open' });
+  const [f, lead] = m.buildRequirementRoleFolds(doc, [group, { ...group, lead: true }], { roleIcons: true }).folds;
+  const name = accName(f.line);
+  assert.equal(name.split('Design').length - 1, 1, `the role once: ${name}`);
+  assert.equal(name, 'Design, nothing open 3 · 3 met · 0 open');
+  assert.equal(f.line.querySelector('.shape-role-fold-name > :first-child').getAttribute('aria-hidden'), 'true', 'the visible name is not read twice');
+  const led = accName(lead.line);
+  assert.equal(led.split('Design').length - 1, 1, led);
+  assert.match(led, /\(you ask as\)/, '"(you ask as)" stays readable');
+  assert.deepEqual([f.line.tagName, f.line.getAttribute('aria-expanded'), f.line.querySelectorAll(':is(a, button, input, [tabindex])').length], ['BUTTON', 'false', 0]);
+});
+
+test('s13 roleIcons off (the default): the head keeps the letter box and has no .plan-check-icon (R-arch-7)', async () => {
+  const { buildRequirementRoleFolds } = await srcRoles();
+  const groups = [roleGroup({ key: 'design', label: 'Design', perspective: 'ux' })];
+  for (const built of [buildRequirementRoleFolds(doc, groups), buildRequirementRoleFolds(doc, groups, { roleIcons: false })]) {
+    assert.ok(built.el.querySelector('.shape-role-fold-ic'));
+    assert.equal(built.el.querySelector('.plan-check-icon'), null);
+    assert.equal(built.el.querySelector('.shape-role-fold-name > :first-child').hasAttribute('aria-hidden'), false);
+  }
+});
+
+// The CSS block: the tab joins the Ship grid's seven shared rules as a second selector, never inside :is().
+const shapeRules = () => cssRules(readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8'));
+const selectorsOf = (r) => r.sel.split(/,(?![^(]*\))/).map((x) => x.trim().replace(/\s*>\s*/g, ' > '));
+const declOf = (body, prop) => [...body.matchAll(new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, 'g'))].map((x) => x[1].trim()).at(-1) || '';
+const SHIP_ROW = '.ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row';
+const SHIP_PLAIN_ROW = '.ask-shipcard.is-small-runs .ask-shipcard-grid.is-plain > .plan-check-row';
+const TAB_ROW = '.srows.shape-feature-reqs.is-grid .shape-role-fold > .plan-checks > .plan-check-row';
+const TAB_PLAIN_ROW = '.srows.shape-feature-reqs.is-grid.is-plain .shape-role-fold > .plan-checks > .plan-check-row';
+/** [the Ship selector, the tab's twin]: the template, the plain template, the divider, mark, icon, id, text. */
+const SHARED = [
+  [SHIP_ROW, TAB_ROW],
+  [SHIP_PLAIN_ROW, TAB_PLAIN_ROW],
+  [`${SHIP_ROW} + .plan-check-row`, `${TAB_ROW} + .plan-check-row`],
+  [`${SHIP_ROW} > .plan-check-mark`, `${TAB_ROW} > .plan-check-mark`],
+  [`${SHIP_ROW} > .plan-check-icon`, `${TAB_ROW} > .plan-check-icon`],
+  [`${SHIP_ROW} > .plan-check-id`, `${TAB_ROW} > .plan-check-id`],
+  [`${SHIP_ROW} > :is(.plan-check-text,.plan-check-label)`, `${TAB_ROW} > :is(.plan-check-text,.plan-check-label)`],
+];
+const NO_COLOUR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(/;
+const MOTION = /(?:^|;)\s*(?:animation|transition)[\w-]*\s*:/m;
+
+test('s13 CSS: the Requirements tab rows share the Ship grid\'s rules, as a second selector and never in :is()', () => {
+  const rules = shapeRules().filter((r) => !r.media);
+  for (const [ship, tab] of SHARED) {
+    const rule = rules.find((r) => selectorsOf(r).includes(ship));
+    assert.ok(rule, `the Ship rule ${ship} is still there, its selector untouched`);
+    assert.deepEqual(selectorsOf(rule), [ship, tab], `${ship} and its tab twin share one rule`);
+  }
+  // Exactly those seven: no other Ship rule lists a tab selector.
+  const joined = shapeRules().filter((r) => /\.ask-shipcard/.test(r.sel) && /\.shape-feature-reqs/.test(r.sel));
+  assert.equal(joined.length, SHARED.length, joined.map((r) => r.sel).join('\n'));
+  assert.deepEqual(shapeRules().filter((r) => /:is\([^)]*\.ask-shipcard[^)]*\.shape-feature-reqs|:is\([^)]*\.shape-feature-reqs[^)]*\.ask-shipcard/.test(r.sel)).map((r) => r.sel), []);
+});
+
+// The .is-note label (two lines, J2) and the narrow note control cell and pick (J7) changed on purpose: their new rules
+// are pinned here, declaration for declaration. The control cell rule every other row shares stays byte for byte.
+test('s13 CSS (R-qa-13): the Ship card\'s note rules, the .is-note label and the 520px note cells, are pinned; the shared control cell rule is byte-unchanged', () => {
+  const raw = readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8').split('\n');
+  for (const line of [
+    '  .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row > .ask-shipcard-ctl{grid-column:text / end;justify-self:start;margin-block:0;}',
+  ]) assert.ok(raw.includes(line), line);
+  const declsOf = (sel, narrow) => shapeRules()
+    .filter((r) => (narrow ? /@container ask-shipcard \(max-width:\s*520px\)/.test(r.media || '') : !r.media) && selectorsOf(r).includes(sel))
+    .flatMap((r) => r.body.split(';').map((d) => d.trim().replace(/\s*:\s*/, ':')).filter(Boolean)).sort();
+  const NOTE = `${SHIP_ROW}.is-note`;
+  for (const [sel, narrow, want] of [
+    [`${NOTE} > .plan-check-label`, false, ['grid-column:icon / ctl', 'white-space:normal', 'overflow-wrap:anywhere', 'display:-webkit-box',
+      '-webkit-box-orient:vertical', '-webkit-line-clamp:2', 'overflow:hidden']],
+    [`${NOTE}.is-open > .plan-check-label`, false, ['display:block', '-webkit-line-clamp:unset', 'overflow:visible']],
+    [`${NOTE} > .ask-shipcard-ctl`, true, ['grid-column:ctl', 'justify-self:end']],
+  ]) assert.deepEqual(declsOf(sel, narrow), [...want].sort(), `${narrow ? '520px ' : ''}${sel}`);
+  const pick = shapeRules().filter((r) => /@container ask-shipcard \(max-width:\s*520px\)/.test(r.media || '') && selectorsOf(r).some((x) => /\.ask-shipcard-pick$/.test(x)));
+  assert.equal(declOf(pick.map((r) => r.body).join(';'), 'grid-column'), 'icon / end', 'the 520px pick line');
+});
+
+test('s13 CSS: the tab\'s note sits in the control column on one line, and drops under the text at 420px', () => {
+  const rules = shapeRules();
+  const box = rules.filter((r) => !r.media && /\.shape-feature-reqs\.is-grid/.test(r.sel) && /container/.test(r.body));
+  assert.ok(box.length > 0, 'the box is a size container');
+  const body0 = box.map((r) => r.body).join(';');
+  assert.ok(/^feature-reqs\s*\/\s*inline-size$/.test(declOf(body0, 'container'))
+    || (declOf(body0, 'container-name') === 'feature-reqs' && declOf(body0, 'container-type') === 'inline-size'), body0);
+  const noteRules = rules.filter((r) => /\.shape-feature-reqs\.is-grid/.test(r.sel) && /\.plan-check-detail(?![-\w])/.test(r.sel));
+  const wide = noteRules.filter((r) => !r.media).map((r) => r.body).join(';');
+  assert.equal(declOf(wide, 'grid-column'), 'ctl');
+  assert.equal(declOf(wide, 'justify-self'), 'end');
+  assert.equal(declOf(wide, 'white-space'), 'nowrap');
+  const narrow = noteRules.filter((r) => /@container feature-reqs \(max-width:\s*420px\)/.test(r.media)).map((r) => r.body).join(';');
+  assert.ok(narrow, 'an @container feature-reqs (max-width:420px) rule for the note');
+  assert.match(declOf(narrow, 'grid-column'), /^text\s*\/\s*end$/);
+  assert.equal(declOf(narrow, 'justify-self'), 'start');
+  assert.equal(declOf(narrow, 'white-space'), 'normal');
+  assert.equal(declOf(narrow, 'overflow-wrap'), 'anywhere');
+});
+
+test('s13 CSS: the head icon takes the mark column\'s width and the grid\'s icon look; the 480px summary indent follows it', () => {
+  const rules = shapeRules();
+  const head = rules.filter((r) => !r.media && selectorsOf(r).some((s) => /\.shape-role-fold-head > \.plan-check-icon$/.test(s)));
+  assert.ok(head.length > 0, 'a .shape-role-fold-head > .plan-check-icon rule');
+  const body = head.map((r) => r.body).join(';');
+  assert.equal(declOf(body, 'width'), 'var(--row-mark)');
+  assert.equal(declOf(body, 'height'), 'var(--row-line)');
+  assert.equal(declOf(body, 'color'), 'var(--ink-2)');
+  const narrow = rules.filter((r) => /max-width:\s*480px/.test(r.media) && /:has\([^)]*\.plan-check-icon/.test(r.sel) && /\.plan-fold-text/.test(r.sel));
+  assert.ok(narrow.length > 0, 'the 480px rule for a head with an icon (:has)');
+  const pad = declOf(narrow.map((r) => r.body).join(';'), 'padding-left');
+  assert.match(pad, /var\(--row-mark\)/);
+  assert.doesNotMatch(pad, /18px/, 'the letter box\'s width is gone for an icon head');
+});
+
+test('s13 CSS: the new rules use tokens only: no colour literal, no motion', () => {
+  const mine = shapeRules().filter((r) => /feature-reqs\.is-grid|feature-reqs \(|\.shape-role-fold-head[^,]*\.plan-check-icon/.test(`${r.sel} ${r.media}`));
+  assert.ok(mine.length >= SHARED.length + 2, `the tab's rules are there (${mine.length})`);
+  const all = mine.map((r) => r.body).join(';');
+  assert.doesNotMatch(all, NO_COLOUR, 'no raw colour');
+  assert.doesNotMatch(all, MOTION, 'still');
+});
+
+// Slice 12 (H): the role folds' finding section fallback is an option; marked callers pass "Story criteria".
+test('slice 12 (H): buildRequirementRoleFolds names a finding with no section by sectionFallback; the default stays "Requirements"', async () => {
+  const { buildRequirementRoleFolds } = await import('../ui/public/shape/role-rows.mjs');
+  const finding = { id: 'security-3-1', severity: 'major', title: 'Secrets', fix: 'Mask the token', status: 'open' };
+  const sectionOf = (f, opts) => buildRequirementRoleFolds(doc, [roleGroup({ state: 'open', findings: [f] })], opts)
+    .folds[0].rows.querySelector('.plan-finding-section').textContent;
+  assert.equal(sectionOf(finding, { sectionFallback: 'Story criteria' }), 'Story criteria');
+  assert.equal(sectionOf(finding), 'Requirements', 'default');
+  assert.equal(sectionOf(finding, { roleIcons: true }), 'Requirements', 'another option keeps the default');
+  assert.equal(sectionOf({ ...finding, section: 'R-sec-1' }, { sectionFallback: 'Story criteria' }), 'R-sec-1', 'a finding\'s own section wins');
 });

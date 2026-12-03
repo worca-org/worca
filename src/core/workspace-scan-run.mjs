@@ -67,7 +67,7 @@ export function scanRunPrompt({ name, projectNames = [], rescan = false, partial
 export function describeScanModels(m) {
   const on = m.engine && m.engine !== 'claude' ? ` on ${engineLabel(m.engine)}` : '';
   const agents = m.agentModel ? `${subagentAliasLabel(m.agentModel)} · ${m.agentEffort}` : 'on the scan model';
-  return `scan agent ${m.scanModel}${m.scanEffort ? ` · ${m.scanEffort}` : ''}${on}, project agents ${agents}`;
+  return `scan agent ${m.scanModel || 'the CLI default'}${m.scanEffort ? ` · ${m.scanEffort}` : ''}${on}, project agents ${agents}`;
 }
 
 /** The engine a scan pick belongs to: a pick with no engine is a legacy Claude pick. */
@@ -132,7 +132,7 @@ export function resolveScanModels({ engine = 'claude', explicit, stored = null, 
   const done = (answer) => (skippedPick ? { ...answer, replacesPick: true, skippedPick } : answer);
   const tryPick = (source, label, pick) => {
     try {
-      return { ...assertWorkspaceScanInput(engine !== 'claude' ? { ...pick, engine } : pick, models), source, warning: null };
+      return { ...assertWorkspaceScanInput(engine !== 'claude' ? { ...pick, engine } : pick, models, { allowNullScan: source === 'role' }), source, warning: null };
     } catch (err) {
       // A stored pick that no longer fits this catalog degrades (never refuses)…
       degraded = `${source === 'workspace' ? 'The workspace\'s scan pick' : 'Workspace scan models'} (${label}) no longer fit: ${err.message} — ${engine === 'claude' ? `this scan uses ${describeScanModels(WORKSPACE_SCAN_DEFAULT_MODELS)}` : 'this scan uses the next available model, or asks for one'}`;

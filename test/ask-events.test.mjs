@@ -3,7 +3,7 @@
 // (Task 17) only asserts structure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createTurnReducer, normalizeUsage, estimateAgentCosts, matchModelKey, labelForTool, scriptResultNote, scriptToolKey } from '../src/core/ask/events.mjs';
+import { createTurnReducer, normalizeUsage, estimateAgentCosts, matchModelKey, labelForTool, scriptResultNote, scriptToolKey, sessionCostDelta, sessionCostSeen } from '../src/core/ask/events.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 // ── frame builders (the runner envelope: {type, raw}) ───────────────────────
@@ -747,7 +747,7 @@ const RESULT_HOOKS = [
   ['propose_workspace_change: labelled, and its RESULT reaches onWorkspaceProposal with the full input; a sub-agent call never does',
     'propose_workspace_change', 'onWorkspaceProposal', { kind: 'add_members', workspaceId: 'wks-demo-0000abcd', projectKeys: ['k1'] }],
   ['propose_scope_switch: labelled, and its RESULT reaches onScopeSwitch with the full input; a sub-agent call never does',
-    'propose_scope_switch', 'onScopeSwitch', { candidates: ['havn-android-0000aaaa'], reason: 'Both Havn apps have a booking screen.' }],
+    'propose_scope_switch', 'onScopeSwitch', { candidates: ['shop-android-0000aaaa'], reason: 'Both Shop apps have a booking screen.' }],
   ['ask_question: labelled, and its RESULT reaches onQuestion with the full input; a sub-agent call never does',
     'ask_question', 'onQuestion', { answer: 'choice', question: 'Which?', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] }],
   ['propose_project_change: labelled, and its RESULT reaches onProjectProposal with the full input; a sub-agent call never does', 'propose_project_change', 'onProjectProposal', { kind: 'create', name: 'landing-page' }],
@@ -934,6 +934,88 @@ test('agent ctxWindow: each sub-agent gets its own model\'s window at finish; an
   assert.equal(agents.toolu_h.ctxWindow, 200000, 'the Haiku child: its own window');
   assert.equal(agents.toolu_i.ctxWindow, 1000000, 'no model: it inherits the main model, so the main window');
   assert.equal('ctxWindow' in agents.toolu_s, false, 'an alias that never resolved matches nothing: no guess');
+});
+
+// #1479: Claude Code's total_cost_usd is the SESSION's running total (claude-events.mjs `cumulativeCost`) and `--resume`
+// restores it into a turn's first result, so a resumed chat turn books only the difference against the last total the
+// thread booked for that session (`costBaseline`, persisted per thread), the rule of run-harness _sessionCostDelta.
+test('cumulative session cost: a resumed turn books the difference against the thread\'s last total for that session', async () => {
+  await checkRows([
+    { name: 'a resumed session books its total minus the baseline, everywhere the turn reports it; sessionCost is the new total', run: () => {
+      const h = harness({ costBaseline: { sessionId: SID, usd: 0.05 } });
+      h.push(session(), init(), atext('msg_1', 'hi'), result({ total_cost_usd: 0.08 }));
+      assert.equal(h.frames.filter((f) => f.type === 'ask-usage').at(-1).costUsd, 0.03, 'the live frame shows the turn, not the session');
+      assert.equal(h.r.snapshot().costUsd, 0.03);
+      const s = h.r.finish();
+      assert.equal(s.costUsd, 0.03);
+      assert.deepEqual(s.sessionCost, { sessionId: SID, usd: 0.08 }, 'what the next turn subtracts');
+    } },
+    { name: 'no baseline, or one for another session (a fresh or replaced session): the whole figure is this turn\'s', run: () => {
+      for (const costBaseline of [undefined, null, { sessionId: 'sess-other', usd: 0.05 }, { sessionId: SID, usd: 'x' }]) {
+        const h = harness({ costBaseline });
+        h.push(init(), result());
+        const s = h.r.finish();
+        assert.equal(s.costUsd, 0.0234, JSON.stringify(costBaseline));
+        assert.deepEqual(s.sessionCost, { sessionId: SID, usd: 0.0234 });
+      }
+      const exact = harness();
+      exact.push(init(), result({ total_cost_usd: 0.07543725 }));
+      assert.equal(exact.r.finish().costUsd, 0.07543725, 'nothing subtracted: the CLI figure exactly, never rounded');
+    } },
+    { name: 'several results in one turn (a re-woken process): each adds only its own share, never the running total again', run: () => {
+      const h = harness({ costBaseline: { sessionId: SID, usd: 0.01 } });
+      h.push(init(), result({ total_cost_usd: 0.03 }), result({ total_cost_usd: 0.05, origin: { kind: 'task-notification' } }));
+      const s = h.r.finish();
+      assert.equal(s.costUsd, 0.04);
+      assert.deepEqual(s.sessionCost, { sessionId: SID, usd: 0.05 });
+    } },
+    { name: 'a total below the baseline (a killed process that saved less) books nothing and becomes the baseline', run: () => {
+      const h = harness({ costBaseline: { sessionId: SID, usd: 0.5 } });
+      h.push(init(), result({ total_cost_usd: 0.2 }), result({ total_cost_usd: 0.25 }));
+      const s = h.r.finish();
+      assert.equal(s.costUsd, 0.05);
+      assert.deepEqual(s.sessionCost, { sessionId: SID, usd: 0.25 });
+    } },
+    { name: 'an error result below the baseline (a resume that failed before the CLI restored the cost) leaves it', run: () => {
+      const h = harness({ costBaseline: { sessionId: SID, usd: 0.5 } });
+      h.push(init(), result({ subtype: 'error_during_execution', is_error: true, total_cost_usd: 0 }));
+      const s = h.r.finish();
+      assert.equal(s.costUsd, 0);
+      assert.deepEqual(s.sessionCost, { sessionId: SID, usd: 0.5 }, 'the next turn still subtracts 0.5, never books the session again');
+      const later = harness({ costBaseline: s.sessionCost });
+      later.push(init(), result({ total_cost_usd: 0.55 }));
+      assert.equal(later.r.finish().costUsd, 0.05);
+      const watch = sessionCostSeen({ sessionId: SID, usd: 0.5 });
+      assert.equal(sessionCostDelta(watch, { cumulativeCost: true, sessionId: SID, costUsd: 0, isError: true }), 0);
+      assert.equal(watch.get(SID), 0.5, 'the watchdog keeps it too');
+    } },
+    { name: 'several results add up to one subtraction: a fresh session\'s last total is booked exactly, never rounded', run: () => {
+      const h = harness();
+      h.push(init(), result({ total_cost_usd: 0.0123456789 }), result({ total_cost_usd: 0.08018644999999999 }));
+      assert.equal(h.r.finish().costUsd, 0.08018644999999999);
+    } },
+    { name: 'resolveCost re-prices the turn\'s share, not the session total', run: () => {
+      const seen = [];
+      const h = harness({ costBaseline: { sessionId: SID, usd: 0.05 }, resolveCost: (cli) => { seen.push(cli); return cli * 2; } });
+      h.push(init(), result({ total_cost_usd: 0.08 }));
+      assert.equal(h.r.finish().costUsd, 0.06);
+      assert.deepEqual(seen, [0.03]);
+    } },
+    { name: 'a cost that is the result\'s own (no cumulative flag, or no session id) stays last-wins; no result → sessionCost null', run: () => {
+      const own = harness({ costBaseline: { sessionId: SID, usd: 0.05 } });
+      own.push({ type: 'result', text: 'x', isError: false, costUsd: 0.75, sessionId: SID });
+      assert.equal(own.r.finish().costUsd, 0.75);
+      assert.equal(own.r.snapshot().sessionCost, null);
+      const noSid = harness({ costBaseline: { sessionId: SID, usd: 0.05 } });
+      noSid.push(init(), result({ session_id: undefined, total_cost_usd: 0.08 }));
+      assert.equal(noSid.r.finish().costUsd, 0.08);
+      const none = harness({ costBaseline: { sessionId: SID, usd: 0.05 } });
+      none.push(init());
+      const s = none.r.finish();
+      assert.equal(s.costUsd, null);
+      assert.equal(s.sessionCost, null);
+      } },
+    ]);
 });
 
 test('hands-free <spoken> block: split out of the stream into ask-spoken; deltas, textLength and finish() stay clean', async () => {

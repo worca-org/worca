@@ -153,7 +153,7 @@ two records of a run stay readable; it is not itself part of the semantic schema
 For a workspace run, `target` is:
 
 ```json
-{ "kind": "workspace", "workspace": "IoT SP Platform", "workspaceId": "wks-iot-sp-0123abcd", "projects": ["acme/device-registry", "acme/gateway"], "touched": ["acme/gateway"] }
+{ "kind": "workspace", "workspace": "IoT Platform", "workspaceId": "wks-iot-0123abcd", "projects": ["acme/device-registry", "acme/gateway"], "touched": ["acme/gateway"] }
 ```
 
 `workspaceId` is the workspace's stable id on the machine that ran it (additive since 1.x; `null` in older records). The reader matches a record to a workspace by this id first and only falls back to a case-insensitive `workspace` name match when it is absent, so renaming a workspace no longer orphans its history.

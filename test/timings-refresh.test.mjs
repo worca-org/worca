@@ -22,7 +22,7 @@ const T = () => import('../tools/timings-refresh.mjs');
 const MESSAGE = 'Refresh test timings needs the GitHub App secrets: see the CI gate admin checklist step 2';
 const HINT = 'close the open "Refresh test timings" PR and delete the timings-refresh branch; the next run opens a fresh one';
 const REFUSAL = "! [remote rejected] HEAD -> timings-refresh (refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission)";
-const ARTIFACTS = ['test-timings-fast-1', 'test-timings-fast-2', 'test-timings-fast-3', 'test-timings-fast-4', 'test-timings-slow-1', 'test-timings-slow-2'];
+const ARTIFACTS = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `test-timings-fast-${n}`).concat(['test-timings-slow-1', 'test-timings-slow-2']);
 
 const flag = (args, name) => args[args.indexOf(name) + 1];
 const readText = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -37,14 +37,18 @@ const ghRun = (id, extra = {}) => ({
 const artifacts = ({ without = [], expired = [] } = {}) => [...ARTIFACTS.filter((n) => !without.includes(n)), 'test-failures-1-fast-24-1']
   .map((name) => ({ name, expired: expired.includes(name) }));
 const job = (name, end, extra = {}) => ({ name, conclusion: 'success', started_at: '2026-11-20T10:00:00Z', completed_at: end, ...extra });
-// Node 24's four shards end 95 s apart; the other Node legs and the slow tier end far outside that.
+// Node 24's eight shards end 95 s apart; the other Node legs and the slow tier end far outside that.
 const shardJobs = (lastEnd = '2026-11-20T10:07:35Z') => [
-  job('fast tests (Node 24, 1/4)', '2026-11-20T10:06:00Z'),
-  job('fast tests (Node 24, 2/4)', lastEnd),
-  job('fast tests (Node 24, 3/4)', '2026-11-20T10:06:40Z'),
-  job('fast tests (Node 24, 4/4)', '2026-11-20T10:07:00Z'),
-  job('fast tests (Node 22.19.0, 1/4)', '2026-11-20T10:01:00Z'),
-  job('fast tests (Node 26, 1/4)', '2026-11-20T10:30:00Z'),
+  job('fast tests (Node 24, 1/8)', '2026-11-20T10:06:00Z'),
+  job('fast tests (Node 24, 2/8)', lastEnd),
+  job('fast tests (Node 24, 3/8)', '2026-11-20T10:06:40Z'),
+  job('fast tests (Node 24, 4/8)', '2026-11-20T10:07:00Z'),
+  job('fast tests (Node 24, 5/8)', '2026-11-20T10:06:10Z'),
+  job('fast tests (Node 24, 6/8)', '2026-11-20T10:06:20Z'),
+  job('fast tests (Node 24, 7/8)', '2026-11-20T10:06:30Z'),
+  job('fast tests (Node 24, 8/8)', '2026-11-20T10:07:10Z'),
+  job('fast tests (Node 22.19.0, 1/8)', '2026-11-20T10:01:00Z'),
+  job('fast tests (Node 26, 1/8)', '2026-11-20T10:30:00Z'),
   job('slow tests (1/2)', '2026-11-20T10:40:00Z'),
 ];
 
@@ -166,7 +170,7 @@ test('check-secrets CLI with both secrets exits 0; an unknown subcommand exits 2
 
 // ── the source run ──────────────────────────────────────────────────────────────────────────
 
-test('expectedTimingArtifacts on the real ci.yml returns the 6 names fast-1..4, slow-1..2', async () => {
+test('expectedTimingArtifacts on the real ci.yml returns the 10 names fast-1..8, slow-1..2', async () => {
   const { expectedTimingArtifacts } = await T();
   assert.deepEqual(expectedTimingArtifacts(ciDoc()), ARTIFACTS);
 });
@@ -310,11 +314,11 @@ test('postMergeRun returns the oldest green dev push run created at or after mer
   assert.equal(postMergeRun(runs, null), null);
 });
 
-test('shardSpread returns 95 s for 4 Node 24 shards ending 95 s apart, ignores Node 22.19.0/26 jobs, and returns null with 3 completed shards', async () => {
+test('shardSpread returns 95 s for 8 Node 24 shards ending 95 s apart, ignores Node 22.19.0/26 jobs, and returns null with 7 completed shards', async () => {
   const { shardSpread } = await T();
-  assert.equal(shardSpread(shardJobs(), 4).spreadS, 95);
-  const three = shardJobs().map((j) => (j.name === 'fast tests (Node 24, 2/4)' ? { ...j, conclusion: null, completed_at: null } : j));
-  assert.equal(shardSpread(three, 4), null);
+  assert.equal(shardSpread(shardJobs(), 8).spreadS, 95);
+  const seven = shardJobs().map((j) => (j.name === 'fast tests (Node 24, 2/8)' ? { ...j, conclusion: null, completed_at: null } : j));
+  assert.equal(shardSpread(seven, 8), null);
 });
 
 test('diffTimings counts added, removed and re-timed keys', async () => {

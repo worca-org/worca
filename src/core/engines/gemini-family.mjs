@@ -6,7 +6,8 @@
 // settings shape (filling `${VAR}` from their own env) and report tokens but no cost. Their stream formats, rule
 // files and sign-ins differ; those stay in the per-engine files.
 //
-// Verified on gemini 0.63.0 and qwen 0.25.0 (test/fixtures/gemini/README.md, test/fixtures/qwen/README.md).
+// Verified on gemini 0.63.0 (its policy file also on 0.71.1) and qwen 0.25.0 (test/fixtures/gemini/README.md,
+// test/fixtures/qwen/README.md).
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { execCli, cliRefusal } from './exec-cli.mjs';
 import { randomUUID } from 'node:crypto';
@@ -274,6 +275,14 @@ export const FAMILY_ARGV_LIMIT = process.platform === 'win32' ? 8000 : 100_000;
 /** The system prompt folded into the prompt behind a delimiter (no flag, or one too long for argv). */
 export const foldSystemPrompt = (sys, prompt) => (sys ? `=== SYSTEM ===\n${sys}\n=== END SYSTEM ===\n\n${String(prompt ?? '')}` : String(prompt ?? ''));
 
+/** At most this many lines after a fatal stderr line are kept as its reason, and at most FATAL_DETAIL_MAX characters. */
+const FATAL_DETAIL_LINES = 8;
+const FATAL_DETAIL_MAX = 800;
+const fatalDetail = (lines) => {
+  const s = lines.join(' ');
+  return s.length > FATAL_DETAIL_MAX ? `${s.slice(0, FATAL_DETAIL_MAX)}…` : s;
+};
+
 /**
  * Run one turn of a family CLI. Same resolved value and rejection contract as the Claude adapter: {text, exitCode};
  * an Error with `errorClass` on failure.
@@ -290,9 +299,10 @@ export const foldSystemPrompt = (sys, prompt) => (sys ? `=== SYSTEM ===\n${sys}\
  * - `maxTurns` caps the main agent's tool calls, counted as codex counts them.
  * - spec.prepare writes the engine's config (a scratch folder under Worca's home, or the checkout) and returns
  *   {argsFor(session, resume), stdin, env}; spec.fatalStderrRe stops the child on a stderr line that means its rules
- *   did not load.
+ *   did not load, and the error carries that line and the ones after it (the CLI's reason), up to the next such line
+ *   or one matching spec.fatalDetailEndRe.
  * @param {object} spec {name, label, prefix, envPrefixes (a list, or a function of worca's env), classify,
- *   resumeNotFoundRe, fatalStderrRe?, fatalMessage?, askLockdown?, createNormalizer({model, mcpNames}), prepare(ctx)};
+ *   resumeNotFoundRe, fatalStderrRe?, fatalDetailEndRe?, fatalMessage?, askLockdown?, createNormalizer({model, mcpNames}), prepare(ctx)};
  *   prepare's result may carry cleanup(), run when the spawn is over
  */
 export async function runFamilyProcess(spec, {
@@ -358,7 +368,7 @@ export async function runFamilyProcess(spec, {
     const attempt = async (id, resume) => {
       const normalizer = spec.createNormalizer({ model, mcpNames, cwd });
       const ctrl = new AbortController();
-      let toolCalls = 0; let capped = false; let fatal = null; let sawOutput = false;
+      let toolCalls = 0; let capped = false; let fatal = null; let fatalDone = false; let sawOutput = false;
       const spawnSignal = signal ? AbortSignal.any([signal, ctrl.signal]) : ctrl.signal;
       safeEmit(onEvent, { type: 'session', sessionId: prefix + id });
       const res = await superviseSpawn({
@@ -369,7 +379,15 @@ export async function runFamilyProcess(spec, {
         redactText: redactor ? (t) => redactor.text(t) : null,
         spawnError: (err, pfx) => Object.assign(new Error(`${pfx}: ${err.message}`), { errorClass: /ENOENT|EINVAL/.test(String(err.code || err.message)) ? 'network' : null }),
         onDone: (code) => ({ code }),
-        onStderrLine: spec.fatalStderrRe ? (line) => { if (!fatal && spec.fatalStderrRe.test(line)) { fatal = line.trim(); ctrl.abort(); } } : null,
+        onStderrLine: spec.fatalStderrRe ? (line) => {
+          if (!fatal) { if (spec.fatalStderrRe.test(line)) { fatal = [line.trim()]; ctrl.abort(); } return; }
+          if (fatalDone) return;
+          // The lines the CLI prints after it (its reason, the pattern) arrive with it, the child stopped or not.
+          if (spec.fatalStderrRe.test(line) || fatal.length > FATAL_DETAIL_LINES) { fatalDone = true; return; }
+          const t = line.trim();
+          if (t) fatal.push(t);
+          if (spec.fatalDetailEndRe?.test(t)) fatalDone = true;
+        } : null,
         onStdoutLine: (line) => {
           sawOutput = true;
           for (const e of normalizer.push(line)) {
@@ -378,7 +396,7 @@ export async function runFamilyProcess(spec, {
           }
         },
       }).catch((err) => {
-        if (fatal && !signal?.aborted) throw Object.assign(new Error(`${bin}: ${spec.fatalMessage} (${fatal})`), { errorClass: null });
+        if (fatal && !signal?.aborted) throw Object.assign(new Error(`${bin}: ${spec.fatalMessage} (${fatalDetail(fatal)})`), { errorClass: null });
         if (capped && !signal?.aborted) throw turnCap();
         const f = normalizer.finish();
         if (f.error && err?.name !== 'AbortError' && !String(err.message).includes(f.error)) {

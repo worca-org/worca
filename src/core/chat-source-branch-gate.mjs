@@ -6,7 +6,7 @@ import { existsSync, statSync } from 'node:fs';
 import { chatSourceBranchMode } from './settings-cascade.mjs';
 import { workModeForStart } from './project-kind.mjs';
 import { gitAvailable } from './git-available.mjs';
-import { isGitRepo as realIsGitRepo, readWorkspace, WORKSPACE_KEY_RE } from './workspaces.mjs';
+import { isGitRepo as realIsGitRepo, readWorkspace, WORKSPACE_KEY_RE, primeGitRepoFacts } from './workspaces.mjs';
 import { normalizeProjectPath, getProjectByPath } from './projects.mjs';
 import { projectKey } from './store.mjs';
 import { DEFAULT_CHAT_SOURCE_BRANCH, SOURCE_BRANCH_TEXT } from '../shared/chat-source-branch.mjs';
@@ -18,7 +18,7 @@ function withDefaults(deps = {}) {
   const gitOn = deps.gitOn || gitAvailable;
   return {
     gitOn,
-    // An unregistered target (no row) reads the cascade with no project: the user value.
+    // An unregistered target (no row) reads the cascade with no project: the default.
     modeOf: deps.modeOf || ((key) => chatSourceBranchMode(key ? { projectKey: key } : null)),
     // The Start rule: a registered Folder project, or any target while git is missing, runs as Folder.
     workModeOf: deps.workModeOf || ((t) => workModeForStart({ projectDir: t.path }, { getProjectByPath: () => t.row || null, gitAvailable: gitOn })),
@@ -51,7 +51,7 @@ export function branchNeeds(targets, branches, deps = {}) {
   return out;
 }
 
-/** GET /api/run-defaults' `chatSourceBranch`: the first target's mode (a project) or the user layer's (a workspace). */
+/** GET /api/run-defaults' `chatSourceBranch`: the first target's mode (a project) or the default (a workspace). */
 export function cardBranchGate(targets, deps = {}) {
   const d = withDefaults(deps);
   const list = Array.isArray(targets) ? targets : [];
@@ -81,9 +81,12 @@ export async function targetsForBody(body) {
       const ws = WORKSPACE_KEY_RE.test(id) ? await readWorkspace(id) : null;
       if (!ws || !Array.isArray(ws.projectPaths)) return [];
       const keys = Array.isArray(ws.projectKeys) ? ws.projectKeys : [];
+      // Every member's git facts at once, without blocking the event loop: the gate's isGitRepo then answers from its memo.
+      await primeGitRepoFacts(ws.projectPaths);
       return ws.projectPaths.map((p, i) => target(p, keys[i], { member: true }));
     }
     const dir = normalizeProjectPath(body.projectDir);
+    if (dir && isDir(dir)) await primeGitRepoFacts([dir]);
     return dir && isDir(dir) ? [target(dir)] : [];
   } catch { return []; }
 }

@@ -540,21 +540,18 @@ test('a NEW question replaces the panel even though one was already painted', as
 
 // --- T7: tabs ---------------------------------------------------------------
 
-test('Details has nine tabs, the reading tabs in the row and the rest under More; the route picks the open one', async () => {
+test('Details has nine tabs on one line in table order; no More while unmeasured; the route picks the open one', async () => {
   const ctx = await bootRunning();
   await openRun(ctx);
   const { window } = ctx;
   const tabs = [...window.document.querySelectorAll('#run-detail .rd-tab')];
-  assert.deepEqual(tabs.map((b) => b.dataset.sec), ['overview', 'task', 'diff', 'artifacts', 'qa', 'logs', 'actions', 'workflow', 'agents']);
+  assert.deepEqual(tabs.map((b) => b.dataset.sec), ['overview', 'task', 'diff', 'artifacts', 'actions', 'workflow', 'qa', 'logs', 'agents']);
   assert.match(tabs[0].textContent, /Overview/);
   assert.match(tabs[1].textContent, /Task/);
-  assert.match(tabs[6].textContent, /Actions/);
-  assert.match(tabs[5].textContent, /Logs/);
-  assert.match(tabs[4].textContent, /Q&A/);
-  click(window, window.document.querySelector('#run-detail .rd-tabs > .tab-more'));
-  assert.deepEqual([...window.document.querySelectorAll('body > .wfv-menu .wfv-menu-l')].map((n) => n.textContent),
-    ['Actions', 'Workflow', 'Agents']);
-  click(window, window.document.querySelector('#run-detail .rd-tabs > .tab-more'));
+  assert.match(tabs[4].textContent, /Actions/);
+  assert.match(tabs[7].textContent, /Logs/);
+  assert.match(tabs[6].textContent, /Q&A/);
+  assert.equal(window.document.querySelector('#run-detail .rd-tabs > .tab-more'), null);
   // openRun lands on #running/r1/details/logs.
   assert.equal(window.document.querySelector('#run-detail .rd').dataset.mode, 'details');
   assert.ok(tabOf(window, 'logs').classList.contains('active'), 'the routed tab is open');
@@ -1143,13 +1140,15 @@ test('a finished run: its headline, the facts, what to check, Create pull reques
   assert.equal(rd.querySelectorAll('.rd-head-acts .btn-primary').length, 1);
   assert.deepEqual([...rd.querySelectorAll('.rd-pr-slot > *')].map((b) => b.querySelector(':scope > .ic svg').innerHTML),
     [ICONS['pr-create']]);
-  // PR controls (design system): a 32px primary at its natural width, 16px glyph, in the card's head.
+  // PR controls (design system): a 32px primary at its natural width, 16px glyph, at the end of the route's current row.
   assert.deepEqual([...pr.classList], ['btn', 'btn-primary', 'rd-create-pr']);
   assert.equal(pr.querySelector('.ic').style.width, '16px');
-  assert.equal(pr.closest('.rd-head-acts').parentElement, rd.querySelector('.rd-sheet-head'));
   const route = rd.querySelector('.rd-route');
+  assert.equal(pr.closest('.rd-head-acts').parentElement, route.querySelector('.rd-route-row[aria-current="step"]'));
+  assert.equal(pr.closest('.rd-route-row').className, 'rd-route-row is-done has-acts', 'the branch row: the last place the work reached');
+  assert.equal(rd.querySelector('.rd-sheet-head').classList.contains('is-bare'), true, 'the card keeps no head row');
   assert.deepEqual([...route.querySelectorAll('.rd-route-row .rd-route-dot')].map((d) => d.getAttribute('aria-label')), ['Done', 'Not yet', 'Not yet']);
-  assert.equal(route.querySelectorAll('.rd-route-row')[1].querySelector('.rd-route-second').textContent, 'Not opened yet · Create PR from the button above');
+  assert.equal(route.querySelectorAll('.rd-route-row')[1].querySelector('.rd-route-second').textContent, 'Not opened yet');
   assert.equal(rd.querySelector('.rd-actions [data-model-action="ship"]'), null, 'no second Create PR in the bar');
   assert.equal(result.querySelector('.rd-follow-up'), null, 'no follow-up CTA on the card');
   const after = rd.querySelector('.rd-header .rd-row1 > .rd-bar-end .rd-after');
@@ -1185,7 +1184,8 @@ test('a finished run whose branch has only a closed pull request: Create pull re
   assert.ok(pr, 'a closed PR still offers Create pull request');
   assert.equal(rd.querySelector('.rd-sheet .run-status').dataset.line, 'Ready to ship · the PR was closed');
   // Folded (a fresh store's default): the end state's one line.
-  assert.equal(rd.querySelector('.rd-route .rd-route-fold.is-closed').textContent, 'o/r#7 closed without merging');
+  assert.equal(rd.querySelector('.rd-route .rd-route-fold.is-closed .rd-route-fold-tx').textContent, 'o/r#7 closed without merging');
+  assert.equal(pr.closest('.rd-head-acts').parentElement, rd.querySelector('.rd-route .rd-route-fold'), 'the buttons end the folded line');
   click(window, pr);
   assert.equal(window.location.hash, `#history/${KEY}/${P1}`);
   window.dispatchEvent(new window.Event('hashchange'));
@@ -1248,7 +1248,7 @@ test('slice 3: an open PR is View PR │ ▾ in the card head and the route\'s p
   assert.equal(caret.getAttribute('aria-expanded'), 'false');
   assert.equal(scr.querySelector('.rd-bar-end .rd-actions [data-model-action="open-pr"]'), null, 'the bar has no View PR');
   const rows = [...scr.querySelectorAll('.rd-route .rd-route-row')];
-  assert.deepEqual(rows.map((x) => x.className.replace('rd-route-row ', '').replace(' is-linked', '')), ['is-done', 'is-review', 'is-future']);
+  assert.deepEqual(rows.map((x) => x.className.replace('rd-route-row ', '').replace(' is-linked', '')), ['is-done', 'is-review has-acts', 'is-future']);
   assert.equal(rows[1].getAttribute('aria-current'), 'step');
   const link = rows[1].querySelector('.rd-route-place a.rd-fact-link');
   assert.match(link.textContent, /#\d+$/);
@@ -2503,40 +2503,89 @@ async function openCareRun({ flag = true, slice = D2_SLICE, careRun = D2_CARE, r
   return ctx;
 }
 
-test('D2 (D11): flag on, a Care run at Expert: the Agents tab is hidden, one visible .rd-run-agents with an expert .rd-run-subagents of dev\'s groups', async () => {
+const D2_FRAME = () => ({ type: 'state', runId: R1, id: P1, status: 'running', stepper: d2Manifest(D2_CARE), steps: d2Steps(),
+  active: [{ nodeId: 'n_tests', executionId: 'x:n_tests:1' }], subAgents: SUBS() });
+const d2OpenTab = async (window, key) => {
+  click(window, tabOf(window, key));
+  await settle(window, 4);
+};
+
+// Slice 10 (R-ux-2, I7): a flag-started run's agents are on the Agents tab, at every level; the Overview keeps one line.
+test('slice 10 (I2): flag on, a Care run at Expert: the Agents tab shows (level simple) with the role rows, an expert "Sub-agents" title and dev\'s groups; the Overview holds the line, no rows', async () => {
   const ctx = await openCareRun();
   const { window } = ctx;
-  assert.equal(tabOf(window, 'agents').hidden, true);
-  assert.equal(visibleAgentsPlaces(window), 1);
-  const sub = window.document.querySelector('#run-detail .rd-run-agents > .rd-run-subagents');
-  assert.ok(sub, 'dev\'s sub-agent detail is reachable');
+  const d = window.document;
+  const tab = tabOf(window, 'agents');
+  assert.equal(tab.hidden, false);
+  assert.equal(tab.dataset.minLevel, 'simple');
+  assert.equal(d.querySelector('#run-detail .rd-run-agents .run-agents'), null, 'no role rows on the Overview');
+  assert.equal(d.querySelector('#run-detail .rd-run-agents .rd-run-subagents'), null, 'no sessions on the Overview');
+  assert.deepEqual([...d.querySelectorAll('#run-detail .rd-run-agents:not([hidden]) a.run-agents-now')].map((a) => a.textContent),
+    ['Build · writing tests · Test writer']);
+  await d2OpenTab(window, 'agents');
+  assert.ok(tabOf(window, 'agents').classList.contains('active'));
+  const sec = secOf(window, 'agents');
+  const rows = sec.querySelector('.run-agents');
+  assert.ok(rows, 'the role rows');
+  const title = rows.nextElementSibling;
+  assert.ok(title?.matches('h3.shape-cl-title.run-agents-sessions-title'), 'then the short label');
+  assert.equal(title.textContent, 'Sub-agents');
+  assert.equal(title.dataset.minLevel, 'expert');
+  const sub = title.nextElementSibling;
+  assert.ok(sub?.classList.contains('rd-run-subagents'), 'then dev\'s sub-agent detail');
   assert.equal(sub.dataset.minLevel, 'expert');
   assert.ok(sub.querySelector('.rd-ag-group'), 'dev\'s own groups');
-  assert.equal(sub.previousElementSibling.classList.contains('run-agents'), true, 'under the rows');
+  for (const sel of ['.run-agents', '.rd-run-subagents']) assert.equal(d.querySelectorAll(`#run-detail ${sel}`).length, 1, sel);
 });
 
-test('D2 (D11): a frame without careRun (no manifest yet), then one with it: 1 Agents place; an active, focused Agents tab hands over to Overview', async () => {
-  const ctx = await openCareRun({ careRun: null, route: `running/${R1}/details/agents` });
-  const { window } = ctx;
-  assert.equal(visibleAgentsPlaces(window), 1, 'no careRun: dev\'s tab, no box');
-  assert.ok(tabOf(window, 'agents').classList.contains('active'));
-  tabOf(window, 'agents').focus();
-  frame(ctx, { type: 'state', runId: R1, id: P1, status: 'running', stepper: d2Manifest(D2_CARE), steps: d2Steps(),
-    active: [{ nodeId: 'n_tests', executionId: 'x:n_tests:1' }], subAgents: SUBS() });
-  await settle(window, 8);
-  assert.equal(tabOf(window, 'agents').hidden, true);
-  assert.ok(tabOf(window, 'overview').classList.contains('active'));
-  assert.equal(window.document.activeElement, tabOf(window, 'overview'));
-  assert.equal(visibleAgentsPlaces(window), 1);
-});
-
-test('D2 (D11): #running/ID/details/agents with the flag on lands on a visible Overview (active tab overview)', async () => {
+test('slice 10 (D5): a frame that only finishes or adds an agent step (same sub-agents) repaints the tab\'s sub-agent groups', async () => {
   const ctx = await openCareRun({ route: `running/${R1}/details/agents` });
   const { window } = ctx;
+  const head = (node) => [...secOf(window, 'agents').querySelectorAll('.rd-run-subagents .rd-ag-head')]
+    .find((h) => h.querySelector('b').textContent.startsWith(node))?.querySelector('.subs-stat')?.textContent;
+  assert.equal(head('testWriter'), 'running');
+  frame(ctx, { ...D2_FRAME(), steps: d2Steps(['n_clarify', 'n_plan', 'n_roles', 'n_refine', 'n_tests'], 'n_impl'),
+    active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }] });
+  await settle(window, 4);
+  assert.equal(head('testWriter'), 'done', 'the finished step\'s group');
+  assert.equal(head('implementer'), 'running', 'the new step\'s group');
+});
+
+test('slice 10 (D3): a frame without careRun (no manifest yet), then one with it: the bar is rebuilt once at the new level and the open, focused Agents tab is kept', async () => {
+  const ctx = await openCareRun({ careRun: null, route: `running/${R1}/details/agents` });
+  const { window } = ctx;
+  const dev = tabOf(window, 'agents');
+  assert.ok(dev.classList.contains('active'), 'no careRun: dev\'s tab');
+  assert.equal(dev.dataset.minLevel, 'expert');
+  assert.equal(window.document.querySelector('#run-detail .run-agents-now'), null, 'and no line');
+  dev.focus();
+  frame(ctx, D2_FRAME());
+  await settle(window, 8);
+  const tab = tabOf(window, 'agents');
+  assert.equal(tab.hidden, false);
+  assert.equal(tab.dataset.minLevel, 'simple', 'rebuilt with the run\'s level');
+  assert.ok(tab.classList.contains('active'), 'the open tab is kept');
+  assert.equal(secOf(window, 'agents').hidden, false);
+  assert.ok(secOf(window, 'agents').querySelector('.run-agents'), 'the role rows are in it');
+  assert.equal(window.document.activeElement, tab, 'focus stays on the Agents tab, never <body>');
+  assert.equal(window.document.querySelectorAll('#run-detail .rd-tab[data-sec="agents"]').length, 1);
+  frame(ctx, D2_FRAME());
+  await settle(window, 8);
+  assert.equal(tabOf(window, 'agents'), tab, 'rebuilt once: the same tab button');
+  assert.ok(tab.classList.contains('active'));
+});
+
+test('slice 10 (D4): #running/ID/details/agents with the flag on opens the Agents tab, at Simple too', async () => {
+  const ctx = await openCareRun({ route: 'new' });
+  const { window } = ctx;
+  window.document.documentElement.dataset.level = 'simple';
+  go(window, `running/${R1}/details/agents`);
+  await settle(window, 8);
   const active = window.document.querySelector('#run-detail .rd-tab.active');
-  assert.equal(active.dataset.sec, 'overview');
-  assert.equal(secOf(window, 'overview').hidden, false);
-  assert.equal(secOf(window, 'agents').hidden, true);
+  assert.equal(active.dataset.sec, 'agents');
+  assert.equal(secOf(window, 'agents').hidden, false);
+  assert.equal(secOf(window, 'overview').hidden, true);
+  assert.ok(secOf(window, 'agents').querySelector('.run-agents .plan-check-row'), 'with the role rows');
 });
 
 test('D2 (D10, D16): the facts paint from /slice once each; a done-key change asks again exactly once, an identical frame never', async () => {
@@ -2549,8 +2598,10 @@ test('D2 (D10, D16): the facts paint from /slice once each; a done-key change as
   const ov = secOf(window, 'overview').closest('.rd') || d.querySelector('#run-detail');
   assert.equal((ov.textContent.match(/Starts from/g) || []).length, 1);
   for (const id of ['R-po-1', 'R-arch-10']) assert.equal([...ov.querySelectorAll('.plan-check-id')].filter((x) => x.textContent === id).length, 1, id);
-  const planner = [...d.querySelectorAll('#run-detail .run-agents .plan-check-row')].find((r) => r.querySelector('.plan-check-label').textContent === 'Planner');
-  assert.equal(planner.querySelector('.plan-check-detail').textContent, 'plan v2 · after the plan review');
+  await d2OpenTab(window, 'agents');   // slice 10: the rows, and their stored detail, are on the Agents tab
+  const planner = [...secOf(window, 'agents').querySelectorAll('.run-agents .plan-check-row')].find((r) => r.querySelector('.plan-check-label').textContent === 'Planner');
+  assert.equal(planner?.querySelector('.plan-check-detail').textContent, 'plan v2 · after the plan review');
+  await d2OpenTab(window, 'overview');   // the done-key refetch is the Overview's
   const before = sliceGets(ctx);
   frame(ctx, { type: 'state', runId: R1, id: P1, status: 'running', stepper: d2Manifest(D2_CARE), steps: d2Steps(),
     active: [{ nodeId: 'n_tests', executionId: 'x:n_tests:1' }], subAgents: SUBS() });
@@ -2600,10 +2651,10 @@ test('D2: flag off: no .rd-run-facts, no /slice ask from the Overview, dev\'s Ag
   assert.equal(tabOf(window, 'agents').hidden, false);
   assert.equal(visibleAgentsPlaces(window), 2, 'dev: the tab and C2\'s box');
   assert.deepEqual([...window.document.querySelectorAll('#run-detail .rd-tab')].map((b) => b.dataset.sec),
-    ['overview', 'task', 'diff', 'artifacts', 'qa', 'logs', 'actions', 'workflow', 'agents']);
+    ['overview', 'task', 'diff', 'artifacts', 'actions', 'workflow', 'qa', 'logs', 'agents']);
 });
 
-// --- The run time is the engine's elapsed clock; the summed step time is "agent time" ----------
+// --- The run time is the engine's elapsed clock; the summed step time is not shown on run cards ----
 // A state frame carries `elapsedMs` (folded) + `elapsedSince` (the anchor). The header and the
 // Overview time tile read it and tick 1 s per second, however many steps run at once.
 
@@ -2675,35 +2726,30 @@ test('the run time stands still while a question waits', async () => {
   } finally { c.restore(); }
 });
 
-test('agent time tile appears when parallel work exceeds the run time and ticks; its title is the tooltip text; absent for a sequential run', async () => {
+test('parallel work: no agent time tile, live; the time tile ticks and the row is not rebuilt in the same second', async () => {
   const c = await openClocked((t0) => ({ elapsedMs: 10_000, elapsedSince: t0, steps: running(2, t0, 20_000) }));
   try {
     const { window } = c;
-    const agent = rdTile(window, 'agent time');
-    assert.ok(agent, 'agent time (40s) is larger than the run time (10s)');
-    assert.equal(agent.title, AGENT_TIP);
-    assert.equal(agent.querySelector('b').textContent, '40s');
-    assert.ok(agent.querySelector('b').classList.contains('run-agent-time'), 'the tick target');
-    assert.equal(rdTiles(window)[0], rdTile(window, 'time'), 'the time tile stays first');
-    assert.equal(rdTiles(window)[1], agent, 'agent time sits right after the time tile');
-    assert.equal(window.document.querySelectorAll('#run-detail .rd-stats b.run-agent-time').length, 1, 'shown once');
+    const noAgentTime = () => {
+      assert.deepEqual(rdTiles(window).map((t) => t.querySelector('span').textContent).slice(0, 2), ['time', 'cost']);
+      assert.equal(rdTile(window, 'agent time'), null, 'the summed time (40s) is larger than the run time (10s)');
+      assert.equal(window.document.querySelector('#run-detail b.run-agent-time'), null);
+      assert.equal(rdTiles(window).some((t) => t.title === AGENT_TIP), false, 'no tooltip');
+    };
+    noAgentTime();
     c.at(1000);
     assert.equal(tileTime(window), '11s');
-    assert.equal(rdTile(window, 'agent time').querySelector('b').textContent, '42s', 'two steps: 2 s per second of agent time');
+    noAgentTime();
     // A frame in the same second does not rebuild the ticking row.
     const row = window.document.querySelector('#run-detail .rd-facts .rd-stats');
     frame(c.ctx, { type: 'state', runId: R1, id: P1, status: 'running', elapsedMs: 10_000, elapsedSince: c.t0, steps: running(2, c.t0, 20_000) });
     await settle(window);
-    assert.equal(window.document.querySelector('#run-detail .rd-facts .rd-stats'), row, 'the row is kept while only the ticking texts moved');
-    // The parallel work ends below the run time: the tile goes.
-    frame(c.ctx, { type: 'state', runId: R1, id: P1, status: 'running', elapsedMs: 200_000, elapsedSince: c.t0, steps: running(1, c.t0, 20_000) });
-    await settle(window);
-    assert.equal(rdTile(window, 'agent time'), null, 'the tile disappearing rebuilds the row');
+    assert.equal(window.document.querySelector('#run-detail .rd-facts .rd-stats'), row, 'the row is kept while only the ticking text moved');
   } finally { c.restore(); }
 
   const seq = await openClocked((t0) => ({ elapsedMs: 200_000, elapsedSince: t0 }));   // STEPS(): 95 s of step time
   try {
-    assert.equal(rdTile(seq.window, 'agent time'), null, 'a sequential run: elapsed is at least the step time');
+    assert.equal(rdTile(seq.window, 'agent time'), null, 'a sequential run');
     assert.equal(tileTime(seq.window), '3m 20s');
   } finally { seq.restore(); }
 });
@@ -2720,8 +2766,7 @@ test('the finished run shows the engine\'s elapsed figure, same as the last live
     c.at(90_000);
     assert.equal(rdHeadTime(window).textContent, '12s', 'no jump at the end, and no tick after it');
     assert.equal(tileTime(window), '12s');
-    assert.equal(rdTile(window, 'agent time').querySelector('b').textContent, '44s', 'the summed time stays, as agent time');
-    assert.equal(rdTile(window, 'agent time').querySelector('b').classList.contains('run-agent-time'), false, 'a finished tile does not tick');
+    assert.equal(rdTile(window, 'agent time'), null, 'the summed time (44s) is not shown');
   } finally { c.restore(); }
 });
 

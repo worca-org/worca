@@ -505,3 +505,67 @@ test('a clarifier review the user cuts books on the clarifier, even when the nex
   assert.deepEqual(floors.map((f) => f.slice(0, 2)), [['x:n_clar:1', 'away']], 'pinned when the review started, not when it settled');
   assert.equal(deciderRows(orch)[0].stepKey, 'x:n_clar:1');
 });
+
+test('an unset decider follows Deep; the run\'s model sits below the role and above Worca\'s default', async () => {
+  await setNightMode({ enabled: true, strategy: 'analysis', graceMinutes: 1 });
+  await setNightModeToggle('on');
+  await setModelRoles({ claude: { deep: { model: 'claude-opus-5-5', effort: 'high' } } });
+  try {
+    const clock = fakeClock();
+    const { run, seen } = recordingRun();
+    const orch = createOrchestrator({ projectDir: '/tmp/night-role-1', nightClock: clock, nightRunClaude: run, claude: { model: 'claude-sonnet-5-5' } });
+    await answerOne(orch, clock, 'r1');
+    assert.deepEqual([seen[0].model, seen[0].effort], ['claude-opus-5-5', 'high'], 'the Deep role beats the run\'s model, with its effort');
+  } finally { await setModelRoles({ claude: { deep: null } }); }
+  const clock = fakeClock();
+  const { run, seen } = recordingRun();
+  const orch = createOrchestrator({ projectDir: '/tmp/night-role-2', nightClock: clock, nightRunClaude: run, claude: { model: 'claude-sonnet-5-5' } });
+  await answerOne(orch, clock, 'r2');
+  assert.equal(seen[0].model, 'claude-sonnet-5-5', 'an empty role: the run\'s model, above Worca\'s default');
+});
+
+test('a project\'s team Deep role reaches the decider', async () => {
+  const { addProject } = await import('../src/core/projects.mjs');
+  const { writeTeamPolicyPrefs, _resetRoleAuthForTests, _setRoleAuthForTests } = await import('../src/core/config.mjs');
+  const { projectKey } = await import('../src/core/store.mjs');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  await setNightMode({ enabled: true, strategy: 'analysis', graceMinutes: 1 });
+  await setNightModeToggle('on');
+  _resetRoleAuthForTests();
+  const proj = mkdtempSync(join(tmpdir(), 'worca-night-team-'));
+  await addProject({ name: 'night-team', path: proj });
+  writeTeamPolicyPrefs(projectKey(proj), { present: true, hasOrigin: true, docKnown: true, slug: 'acme/gateway', headSha: 'abc1234', delegateTo: null,
+    unknownSchema: false, warnings: [], checkedAt: new Date().toISOString(),
+    doc: { schema: 1, fields: { 'models.roles': { kind: 'default', value: { claude: { deep: { model: 'claude-opus-5-5', effort: 'max' } } } } }, workspaceRuns: {}, catalogs: { guardrailSets: [], models: [] } } });
+  _setRoleAuthForTests('signed-in');
+  try {
+    const clock = fakeClock();
+    const { run, seen } = recordingRun();
+    const orch = createOrchestrator({ projectDir: proj, nightClock: clock, nightRunClaude: run, claude: { model: 'claude-sonnet-5-5' } });
+    await answerOne(orch, clock, 'r3');
+    assert.deepEqual([seen[0].model, seen[0].effort], ['claude-opus-5-5', 'max']);
+  } finally {
+    _resetRoleAuthForTests(); rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test('signed out + empty Deep: no decision, one warn line, the question stays', async () => {
+  const { _setRoleAuthForTests, _resetRoleAuthForTests } = await import('../src/core/config.mjs');
+  await setNightMode({ enabled: true, strategy: 'analysis', graceMinutes: 1 });
+  await setNightModeToggle('on');
+  _setRoleAuthForTests('signed-out');
+  try {
+    const clock = fakeClock();
+    const { run, seen } = recordingRun();
+    const orch = createOrchestrator({ projectDir: '/tmp/night-refused', nightClock: clock, nightRunClaude: run });
+    const logged = [];
+    orch._log = (source, level, text) => logged.push({ source, level, text });
+    orch._ask({ id: 'r4', kind: 'clarify', questions: QA }).catch(() => {});
+    await settle(clock, () => logged.some((l) => /Set the Deep thinking role/.test(l.text)));
+    for (let i = 0; i < 5; i += 1) await clock.tick(60_000);
+    assert.equal(seen.length, 0, 'no review spawned');
+    assert.equal(orch.pendingQuestion?.id, 'r4', 'the question waits for a person');
+    assert.equal(orch.nightDecision('r4'), null);
+    assert.equal(logged.filter((l) => l.level === 'warn' && /Set the Deep thinking role/.test(l.text)).length, 1, JSON.stringify(logged));
+  } finally { _resetRoleAuthForTests(); }
+});

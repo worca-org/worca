@@ -9,8 +9,11 @@ import {
   CARE_TRIGGERS, CARE_SUBSYSTEMS, CARE_TABLE, careFactsOf, worcaCarePick, careDescription, careGivesUp, careGivesUpSentence, careModelRoles,
   careRecordLine, normalizeStartCare, confirmedKindsOf,
 } from '../src/shared/shape/feature-record.mjs';
+// A namespace read, so a missing new export (careLabel) fails only its own test.
+import * as RECORD from '../src/shared/shape/feature-record.mjs';
 import { RUN_REQUIREMENTS_MAX } from '../src/shared/shape/slices.mjs';
 import { criterionPerspective } from '../src/shared/shape/requirements.mjs';
+import { stripPickCount } from '../src/shared/shape/stored-words.mjs';
 
 const IDS = ['R-po-1', 'R-sec-1', 'R-qa-2'];
 const ROLE_NAMES = 'Product, Engineering, Design, DevOps, Security, Compliance or QA';
@@ -178,6 +181,30 @@ test('B2 worcaCarePick: each of the 5 triggers picks Thorough, and the reason na
   assert.equal(pickOf('add sign-in with accounts and store personal data').reason, 'Worca picks Thorough: it touches sign-in or accounts and personal data');
 });
 
+test('R-arch-6 worcaCarePick: under the criteria gate the security trigger reads "security or compliance rules"; off, today\'s reason', () => {
+  const facts = { touches: ['security'], requirements: 8 };
+  assert.deepEqual(worcaCarePick(facts, { criteria: true }),
+    { position: 'thorough', reason: 'Worca picks Thorough: it touches security or compliance rules' });
+  const today = { position: 'thorough', reason: 'Worca picks Thorough: it touches security or compliance requirements' };
+  assert.deepEqual(worcaCarePick(facts, { criteria: false }), today);
+  assert.deepEqual(worcaCarePick(facts), today);
+  assert.equal(worcaCarePick({ touches: ['security'], requirements: null }, { criteria: true }).reason,
+    'Worca picks Thorough: it touches security or compliance rules, and its size is not known');
+  // From a prompt, among other triggers: the facts and the position are the same under both gates.
+  const real = careFactsOf({ prompt: 'take payments and meet SOC 2 compliance requirements', size: 'large' });
+  assert.deepEqual(real.touches, ['payments', 'security']);
+  assert.deepEqual(worcaCarePick(real, { criteria: true }),
+    { position: 'thorough', reason: 'Worca picks Thorough: it touches payments and security or compliance rules' });
+  assert.deepEqual(worcaCarePick(real),
+    { position: 'thorough', reason: 'Worca picks Thorough: it touches payments and security or compliance requirements' });
+  // The other triggers read the same under both gates, and the table keeps today's label for the flag-off path.
+  for (const key of ['accounts', 'personalData', 'payments', 'migration']) {
+    const one = { touches: [key], requirements: 8 };
+    assert.deepEqual(worcaCarePick(one, { criteria: true }), worcaCarePick(one), key);
+  }
+  assert.equal(CARE_TRIGGERS.find((t) => t.key === 'security').label, 'security or compliance requirements');
+});
+
 test('B2 worcaCarePick: small with one part and no screen is Lean; 0 parts says nothing sensitive', () => {
   const one = pickOf('add a health endpoint to the server');
   assert.deepEqual(one, { position: 'lean', reason: 'Worca picks Lean: about 3 requirements in one part (the server), no screen' });
@@ -253,6 +280,31 @@ test('B2 careDescription, careModelRoles and careRecordLine', () => {
   assert.equal(careRecordLine({ position: 'thorough', chosenBy: 'default', worcaPick: 'thorough' }), "Care: Thorough · Worca's pick");
 });
 
+// ── Effort in place of Care: the word, only when the caller asks for it (R-po-3, R-qa-7) ──
+test('careLabel: Effort when asked, else Care', () => {
+  assert.equal(RECORD.careLabel(true), 'Effort');
+  assert.equal(RECORD.careLabel(false), 'Care');
+});
+
+test('careRecordLine { effort: true } reads "Effort: Thorough · Worca\'s pick"; with no option, today\'s "Care: …"', () => {
+  const kept = { position: 'thorough', chosenBy: 'default', worcaPick: 'thorough' };
+  assert.equal(careRecordLine(kept, { effort: true }), "Effort: Thorough · Worca's pick");
+  assert.equal(careRecordLine({ position: 'lean', chosenBy: 'person', worcaPick: 'thorough' }, { effort: true }),
+    'Effort: Lean · your choice · Worca recommended Thorough');
+  assert.equal(careRecordLine(kept), "Care: Thorough · Worca's pick");
+  assert.equal(careRecordLine(kept, { effort: false }), "Care: Thorough · Worca's pick");
+});
+
+test('normalizeCare { effort: true }: the two texts that name the level say Effort; the codes are unchanged', () => {
+  assert.deepEqual(normalizeCare({ position: 'x' }, { effort: true }),
+    { ok: false, code: 'CARE_POSITION_UNKNOWN', error: 'Effort must be Lean, Balanced or Thorough.' });
+  assert.deepEqual(normalizeCare({ position: 'lean', chosenBy: 'team' }, { effort: true }),
+    { ok: false, code: 'CARE_CHOSEN_BY_UNKNOWN', error: 'Effort is chosen by default or by a person.' });
+  assert.deepEqual(normalizeCare({ position: 'lean', worcaPick: 'max' }, { effort: true }),
+    { ok: false, code: 'CARE_PICK_UNKNOWN', error: "Worca's pick must be Lean, Balanced, Thorough or none." });
+  assert.deepEqual(normalizeCare({ position: 'lean' }, { effort: true }), normalizeCare({ position: 'lean' }), 'a valid care is the same');
+});
+
 test('B2 normalizeStartCare: the stored Start Care; bad position and bad facts are refused', () => {
   const facts = careFactsOf({ prompt: 'take payments', size: 'small' });
   const raw = { position: 'lean', chosenBy: 'person', worcaPick: 'thorough', reason: 'r', facts, at: '2026-11-21T10:00:00.000Z' };
@@ -293,4 +345,56 @@ test('C1 (D3): prototypeCare reads the Prototype row: Lean skips, Thorough revie
   assert.deepEqual(CARE_POSITIONS.map((p) => prototypeCare(p)), [
     { primary: 'skip', review: false }, { primary: 'build', review: false }, { primary: 'build', review: true }]);
   assert.deepEqual(prototypeCare('nope'), prototypeCare('balanced'));
+});
+
+// ── Slice 12 (H): the Effort words of a marked feature with the flag on; criteria false or absent keeps today's ──────────
+test('s12 worcaCarePick(facts, {criteria}): the pick reason counts criteria ("1 criterion"); the default keeps "requirements"', () => {
+  const on = { criteria: true };
+  assert.deepEqual(worcaCarePick(careFactsOf({ prompt: 'add a health endpoint to the server', size: 'small' }), on),
+    { position: 'lean', reason: 'Worca picks Lean: about 3 criteria in one part (the server), no screen' });
+  assert.equal(worcaCarePick(careFactsOf({ prompt: 'rename a label', size: 'small' }), on).reason,
+    'Worca picks Lean: about 3 criteria, nothing sensitive, no screen');
+  const large = careFactsOf({ prompt: 'show the server status on the page', size: 'large' });
+  assert.equal(worcaCarePick(large, on).reason, 'Worca picks Balanced: it touches the screens and the server, about 16 criteria');
+  assert.equal(worcaCarePick({ touches: [], subsystems: [], requirements: 1, screens: false }, on).reason,
+    'Worca picks Lean: about 1 criterion, nothing sensitive, no screen');
+  assert.equal(worcaCarePick(large).reason, 'Worca picks Balanced: it touches the screens and the server, about 16 requirements');
+  assert.equal(worcaCarePick(careFactsOf({ prompt: 'rename a label', size: 'small' }), { criteria: false }).reason,
+    'Worca picks Lean: about 3 requirements, nothing sensitive, no screen');
+  // The slice 11 reader strips the count in either word, so a stored reason compares equal.
+  assert.equal(stripPickCount(worcaCarePick(large, on).reason), stripPickCount(worcaCarePick(large).reason));
+});
+
+test('s12 careCell / careGivesUp {criteria}: the Effort table says "Story criteria", "criteria with a screen", "up to 3 criteria"', () => {
+  const on = { criteria: true };
+  assert.equal(RECORD.careCell('prototype', 'balanced', NAMES, on), 'when there are criteria with a screen');
+  assert.equal(RECORD.careCell('prototype', 'thorough', NAMES, on), 'when there are criteria with a screen, reviewed by Design and Product');
+  for (const p of CARE_POSITIONS) assert.equal(RECORD.careCell('runSize', p, NAMES, on), `up to ${RUN_REQUIREMENTS_MAX[p]} criteria`, p);
+  const gives = careGivesUp('lean', 'balanced', NAMES, on);
+  assert.deepEqual(gives.slice(0, 2), [
+    'Story criteria: the asker role plus one challenge round instead of all picked roles add and challenge once',
+    'Prototype: only when asked for instead of when there are criteria with a screen',
+  ]);
+  assert.deepEqual(gives.slice(2), careGivesUp('lean', 'balanced', NAMES).slice(2), 'the other rows keep their words');
+  assert.ok(careGivesUp('balanced', 'thorough', NAMES, on).includes('Run size: up to 3 criteria instead of up to 2 criteria'));
+  // Default and false: today's words; the frozen table itself is unchanged.
+  assert.equal(careGivesUp('lean', 'balanced', NAMES, { criteria: false })[0],
+    'Requirements: the asker role plus one challenge round instead of all picked roles add and challenge once');
+  assert.equal(RECORD.careCell('prototype', 'balanced', NAMES), 'when there are screen requirements');
+  assert.equal(CARE_TABLE[0].label, 'Requirements');
+});
+
+test('s12 normalizeRequirementKinds(raw, ids, {criteria}): the refusals name a criterion; codes and the default words stay', () => {
+  const on = { criteria: true };
+  assert.deepEqual(normalizeRequirementKinds({ 'R-xx-9': { kind: 'owned' } }, IDS, on),
+    { ok: false, code: 'REQUIREMENT_UNKNOWN', error: 'R-xx-9 is not an agreed criterion of this feature.' });
+  assert.deepEqual(normalizeRequirementKinds({ 'R-qa-2': { kind: 'shared' } }, IDS, on),
+    { ok: false, code: 'REQUIREMENT_KIND_UNKNOWN', error: 'R-qa-2: a criterion is owned by a run or confirmed by a person.' });
+  assert.deepEqual(normalizeRequirementKinds('owned', IDS, on),
+    { ok: false, code: 'REQUIREMENT_KIND_UNKNOWN', error: 'A criterion is owned by a run or confirmed by a person.' });
+  assert.deepEqual(normalizeRequirementKinds({ 'R-sec-1': { kind: 'confirmed', role: 'Legal' } }, IDS, on),
+    { ok: false, code: 'REQUIREMENT_ROLE_NOT_ALLOWED', error: `R-sec-1: "Legal" cannot confirm a criterion. Pick ${ROLE_NAMES}.` });
+  assert.equal(normalizeRequirementKinds({ 'R-xx-9': { kind: 'owned' } }, IDS).error, 'R-xx-9 is not an agreed requirement of this feature.');
+  assert.equal(normalizeRequirementKinds('owned', IDS, { criteria: false }).error, 'A requirement is owned by a run or confirmed by a person.');
+  assert.deepEqual(normalizeRequirementKinds(null, IDS, on), normalizeRequirementKinds(null, IDS));
 });

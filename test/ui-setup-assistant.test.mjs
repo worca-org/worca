@@ -486,7 +486,7 @@ test('re-run gate: the saved proxy still needs a Test; Skip keeps it and the bod
     await h.click('.sa-next');
     assert.equal(h.next().disabled, true);
     assert.equal(h.status().textContent, 'Test the connection to continue');
-    assert.equal(h.$('.sa-skip').textContent, 'Skip for now', 'Next is blocked: the way past keeps the saved proxy');
+    assert.equal(h.$('.sa-skip').textContent, 'Skip step', 'Next is blocked: the way past keeps the saved proxy');
     await h.click('.sa-skip');
     assert.equal(h.title(), 'Where should Worca get its models?');
     await applyLimit(h);
@@ -578,7 +578,7 @@ test('Network applies on Next: unchanged values post nothing (D19); Direct after
         }
       } finally { h.close(); }
     } },
-    { name: 'Set up later after Network applied: the dialog says the proxy is saved and on', run: async () => {
+    { name: 'Skip all after Network applied: the dialog says the proxy is saved and on', run: async () => {
       const net = netServer();
       const h = await open({ entry: 'first', step: 'network', routes: net.routes });
       try {
@@ -1108,6 +1108,67 @@ test('Model access › Copilot: Use another account asks first, signs out, then 
   } finally { h.close(); }
 });
 
+test('Model access › Copilot: the waiting line names the host the sign-in started on; github.com when the answer names none', async () => {
+  const tenant = { ...COPILOT_ROUTES(), '/api/providers/copilot/login': reply({ deviceCode: 'd1', userCode: 'ABCD-1234', interval: 0, host: 'acme.ghe.com', verificationUri: 'https://acme.ghe.com/login/device' }) };
+  const h = await open({ routes: tenant });
+  try {
+    await h.goTo('access');
+    if (!h.$('.sa-src-copilot').checked) await h.toggle('.sa-src-copilot');
+    await h.click('.sa-cp-signin');
+    assert.equal(h.$('.mv-cp-status').textContent, 'Waiting for approval on acme.ghe.com…');
+    assert.equal(h.$('.mv-cp-open').href, 'https://acme.ghe.com/login/device');
+  } finally { h.close(); }
+  const plain = await open({ routes: COPILOT_ROUTES() });
+  try {
+    await plain.goTo('access');
+    if (!plain.$('.sa-src-copilot').checked) await plain.toggle('.sa-src-copilot');
+    await plain.click('.sa-cp-signin');
+    assert.equal(plain.$('.mv-cp-status').textContent, 'Waiting for approval on github.com…');
+  } finally { plain.close(); }
+});
+
+test('Model access › Copilot: a saved GHE.com tenant is shown, not offered a Plan; Apply never moves it off the tenant', async () => {
+  const copilot = { connected: true, accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubHost: 'acme.ghe.com', login: 'jdoe' };
+  const providers = { ...PROVIDERS, copilot };
+  const h = await open({ entry: 'rerun', providers, routes: COPILOT_ROUTES() });
+  try {
+    await h.goTo('access');
+    assert.equal(h.$('.sa-copilot .seg'), null, 'no Plan control: none of its plans is the tenant');
+    assert.equal(h.$('.sa-cp-tenant').textContent, 'GHE.com tenant: acme.ghe.com. Change it under Models › Providers.');
+  } finally { h.close(); }
+  const s = saved({ providers });
+  const a = initialAnswers({ saved: s, entry: 'rerun' });
+  assert.equal(a.access.copilotAccount, 'ghe-com', 'the answer is the saved account type');
+  assert.equal(buildApplyBody(s, a).access, undefined, 'nothing changed: no account change, so no sign-out of the tenant');
+  a.access.importModels = ['gpt-6-sol'];
+  assert.deepEqual(buildApplyBody(s, a).access.copilot, { signIn: true, importModels: ['gpt-6-sol'] }, 'an import keeps the tenant: no accountType, so the server re-checks no host');
+  const none = saved({ providers: { ...PROVIDERS, copilot: { ...copilot, connected: false, githubHost: null, enterpriseHost: 'acme.ghe.com/path' } } });
+  const h2 = await open({ entry: 'rerun', providers: none.providers, routes: COPILOT_ROUTES() });
+  try {
+    await h2.goTo('access');
+    if (!h2.$('.sa-src-copilot').checked) await h2.toggle('.sa-src-copilot');
+    assert.match(h2.$('.sa-cp-tenant').textContent, /^GHE\.com tenant: no valid host saved\./, 'a tenant setting without a usable host says so');
+  } finally { h2.close(); }
+});
+
+test('Model access › Copilot: a tenant saved after the wizard opened is never sent off its host, whatever plan the answers kept', () => {
+  const individual = saved();
+  const a = initialAnswers({ saved: individual, entry: 'rerun' });
+  a.access.copilot = true;
+  assert.equal(buildApplyBody(individual, a).access, undefined, 'a saved Individual account with its answer kept: no account change');
+  // Another tab saves a GHE.com tenant, and the wizard re-reads the saved settings but keeps its answers (load({ keepAnswers: true })).
+  const copilot = { connected: true, accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubHost: 'acme.ghe.com', login: 'jdoe' };
+  const tenant = saved({ providers: { ...PROVIDERS, copilot } });
+  assert.equal(a.access.copilotAccount, 'individual', 'the kept answer is still the old plan');
+  assert.equal(buildApplyBody(tenant, a).access, undefined, 'the saved tenant is the account: nothing to move, nothing to sign out');
+  a.access.importModels = ['gpt-6-sol'];
+  assert.deepEqual(buildApplyBody(tenant, a).access.copilot, { signIn: true, importModels: ['gpt-6-sol'] }, 'an import rides on the tenant, never on the kept plan');
+  // A plan the person picks while no tenant is saved still rides.
+  const picked = initialAnswers({ saved: individual, entry: 'rerun' });
+  picked.access.copilot = true; picked.access.copilotAccount = 'business';
+  assert.deepEqual(buildApplyBody(individual, picked).access.copilot, { accountType: 'business', signIn: true });
+});
+
 test('Model access › a saved API key: the field says how to replace it', async () => {
   const providers = { ...PROVIDERS, openai: { configured: true, baseUrl: 'https://llm.example.com/v1', keyMasked: 'sk-…1234' } };
   const h = await open({ entry: 'rerun', providers });
@@ -1168,10 +1229,10 @@ test('foot order: Cancel, then Use saved values, then Back and Next side by side
   } finally { h.close(); }
 });
 
-test('close rules: Set up later / Cancel close at once untouched and ask after an edit; Escape on an edit asks; a backdrop click never closes (AC-4.1)', async () => {
+test('close rules: Skip all / Cancel close at once untouched and ask after an edit; Escape on an edit asks; a backdrop click never closes (AC-4.1)', async () => {
   let h = await open();
   try {
-    assert.equal(h.$('.sa-later').textContent, 'Set up later');
+    assert.equal(h.$('.sa-later').textContent, 'Skip all');
     await h.click('.sa-later');
     assert.deepEqual(h.closes, ['later']);
     assert.equal(discardPrompt(h.doc), null);
@@ -1408,7 +1469,7 @@ test('module source: no HTML sinks, no CSS.escape; built on layoutDialog and gua
   assert.ok(app.includes("setOnboardingPrefs({ setupFinished: true })") && app.includes('loadOnboarding({ recheck: true })') && app.includes('fetchWorcaLevel()'));
   assert.ok(app.includes('if (next) location.hash = next;') && app.includes('if (readyShown || finishing) { gs.welcomeShown = true;') && app.includes('else showWelcome();'));
   const gs = read('docs/getting-started.md');
-  assert.ok(gs.includes('Set up later')); assert.ok(gs.includes('Setup assistant › **Run setup**'));
+  assert.ok(gs.includes('Skip all')); assert.ok(gs.includes('Setup assistant › **Run setup**'));
 });
 
 const bodyOf = (w) => (typeof w.body === 'string' ? JSON.parse(w.body) : w.body);

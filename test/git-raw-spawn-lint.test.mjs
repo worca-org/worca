@@ -30,7 +30,7 @@ const ALLOWED = {
   'src/core/shape/verifier.mjs': [1, 'gitOut(): plumbing (for-each-ref, rev-parse), env from guardedGitEnvSync'],
   'src/core/git-lock.mjs': [1, 'plumbing: rev-parse / for-each-ref'],
   'src/core/in-base.mjs': [1, 'plumbing: merge-base / rev-parse'],
-  'src/core/store.mjs': [1, 'plumbing: rev-parse --git-common-dir'],
+  'src/core/store.mjs': [2, 'plumbing: rev-parse --git-common-dir (sync, and primeGitFacts\' async one)'],
   'src/core/workspaces.mjs': [2, 'plumbing: rev-parse'],
   'src/core/workspace-import.mjs': [1, 'plumbing: rev-parse / remote get-url / for-each-ref, no optional locks'],
   'src/core/script-bench.mjs': [1, 'plumbing: rev-parse HEAD'],

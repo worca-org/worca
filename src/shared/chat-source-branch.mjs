@@ -1,7 +1,7 @@
 // src/shared/chat-source-branch.mjs
 // "Chat runs: source branch": which branch a chat-proposed run card starts from when the chat names none.
 // The modes, labels, default and every hint and refusal sentence, shared by the core (settings, the gate,
-// the proposal check) and the browser (the run card, Settings › Runs, the project Settings). Pure: no imports, no I/O.
+// the proposal check) and the browser (the run card, the Add project dialog, the project Settings). Pure: no imports, no I/O.
 
 export const CHAT_SOURCE_BRANCH_ID = 'chat.sourceBranch';
 export const CHAT_SOURCE_BRANCH_SETTING = 'Chat runs: source branch';
@@ -25,8 +25,7 @@ export function currentBranchLabel(name) {
   return name && name !== 'HEAD' ? `${CHAT_SOURCE_BRANCH_LABELS.current}: ${name}` : CHAT_SOURCE_BRANCH_LABELS.current;
 }
 
-const WHERE_PROJECT = `Set in this project's Settings › Chat › ${CHAT_SOURCE_BRANCH_SETTING}.`;
-const WHERE_USER = `Set in Settings › Runs › ${CHAT_SOURCE_BRANCH_SETTING}.`;
+const WHERE = `Set in this project's Settings › Chat › ${CHAT_SOURCE_BRANCH_SETTING}.`;
 /** A project or member name in assistant-facing text, rendered as data: hard quotes, newlines and quotes escaped. */
 const quoteName = (name) => JSON.stringify(String(name));
 
@@ -35,11 +34,10 @@ export const SOURCE_BRANCH_TEXT = Object.freeze({
   members: (names) => `Pick a source branch for: ${names.join(', ')}.`,
   empty: 'No branches found. Ask in the chat which branch to use.',
   failed: 'Could not load the branches. Ask in the chat which branch to use.',
-  /** Where the mode was set: the project variant only when every source given is 'project' (D16). */
-  where: (sources) => {
-    const list = Array.isArray(sources) ? sources : [sources];
-    return list.length && list.every((s) => s === 'project') ? WHERE_PROJECT : WHERE_USER;
-  },
+  /** Where the mode is set: the setting is per project. */
+  where: WHERE,
+  /** The refusal of a user-level write. */
+  perProject: `${CHAT_SOURCE_BRANCH_ID} is set per project. ${WHERE}`,
   invalid: `${CHAT_SOURCE_BRANCH_ID} must be one of ${CHAT_SOURCE_BRANCH_MODES.join(' | ')}`,
   option: 'Pick a branch…',
   loading: 'Loading branches…',

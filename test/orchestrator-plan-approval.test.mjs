@@ -428,7 +428,7 @@ test('B1 stamp: a resume after the flag flips keeps the stamp it started with, a
   }
 });
 
-test('B1 audit: a real requirements ask answered via answer() writes "Requirements approval **approve**" only on a marked run', async () => {
+test('B1 audit: a real requirements ask answered via answer() writes "Story criteria approval **approve**" only on a marked run', async () => {
   const lines = {};
   for (const on of [true, false]) {
     const req = resolveShapeRequest({ shape: { size: 'large', lead: 'security' } }, {});
@@ -450,7 +450,7 @@ test('B1 audit: a real requirements ask answered via answer() writes "Requiremen
     lines[on] = auditOf(res.pid);
   }
   const count = (texts, head) => texts.filter((t) => t.startsWith(head)).length;
-  assert.equal(count(lines.true, 'Requirements approval **approve**'), 1, 'marked: the requirements line');
+  assert.equal(count(lines.true, 'Story criteria approval **approve**'), 1, 'marked: the requirements line');
   assert.equal(count(lines.false, 'Requirements approval'), 0, 'unmarked: dev\'s lines');
   assert.equal(count(lines.false, 'Plan approval **approve**'), count(lines.true, 'Plan approval **approve**') + 1,
     'the requirements approval is the one line that changed');
@@ -492,7 +492,7 @@ async function marked(fn) {
 }
 const PAY = 'take payments';            // no size: Worca picks Thorough ("it touches payments, and its size is not known")
 const answerCare = (position, extra = {}) => (q, orch) => orch.answer(q.id, { care: { position, ...extra } });
-const careAudit = (pid) => auditOf(pid).filter((t) => t.startsWith('Care **'));
+const careAudit = (pid) => auditOf(pid).filter((t) => /^(Care|Effort) \*\*/.test(t));   // either word, so a wrong one shows
 const cellsOf = (orch) => Object.fromEntries(orch.getState().stepper.graph.nodes.filter((c) => c.kind === 'agent').map((c) => [c.id, c.model]));
 
 test('B2: a marked run raises exactly 1 care ask, before Clarify, with care on the frame; an unmarked run raises none', async () => {
@@ -516,7 +516,7 @@ test('B2: answering Lean under a Thorough pick stores chosenBy person with the p
   assert.deepEqual([care.position, care.chosenBy, care.worcaPick], ['lean', 'person', 'thorough']);
   assert.equal(care.reason, h.asked[0].care.pick.reason);
   assert.deepEqual(careOfPipeline(pid), care);
-  assert.deepEqual(careAudit(pid), ["Care **lean** · Worca's pick **thorough**."]);
+  assert.deepEqual(careAudit(pid), ["Effort **lean** · Worca's pick **thorough**."]);
   for (const [id, model] of Object.entries(cellsOf(h.orch))) assert.equal(model, ROLES.everyday.model, id);
   assert.equal(h.orch.getState().stepper.careFill.position, 'lean');
 });
@@ -576,7 +576,7 @@ test('B2: a bad position throws INVALID_ANSWER and leaves shape_stats without ca
     await x.done; return x;
   });
   assert.equal(refused?.code, 'INVALID_ANSWER');
-  assert.deepEqual(refused.errors, [{ field: 'care', message: 'Care must be Lean, Balanced or Thorough.' }]);
+  assert.deepEqual(refused.errors, [{ field: 'care', message: 'Effort must be Lean, Balanced or Thorough.' }]);
   assert.equal(statsOf(h.orch.getState().id).care.position, 'balanced');
 });
 
@@ -594,7 +594,7 @@ test('B2: --yes stores the pick with chosenBy default and exactly one audit line
   const h = await marked(async () => { const x = start({ projectDir: gitDir('b2-yes'), prompt: PAY, auto: true, onCare: () => {} }, approveAll); await x.done; return x; });
   const pid = h.orch.getState().id;
   assert.deepEqual([statsOf(pid).care.position, statsOf(pid).care.chosenBy], ['thorough', 'default']);
-  assert.deepEqual(careAudit(pid), ["Care **thorough** · Worca's pick **thorough**."]);
+  assert.deepEqual(careAudit(pid), ["Effort **thorough** · Worca's pick **thorough**."]);
 });
 
 test('B2: an Away-owned --yes marked run passes Start with chosenBy default', async () => {
@@ -683,7 +683,7 @@ test('B2: a re-plan copies the feature\'s Care and asks nothing', async () => {
   const care = statsOf(h.orch.getState().id).care;
   assert.deepEqual([care.position, care.chosenBy, care.worcaPick], ['lean', 'person', 'thorough']);
   assert.equal(cellsOf(h.orch).n_plan, ROLES.everyday.model);
-  assert.deepEqual(careAudit(h.orch.getState().id), ["Care **lean** · Worca's pick **thorough**."], 'the copy writes one Care audit line');
+  assert.deepEqual(careAudit(h.orch.getState().id), ["Effort **lean** · Worca's pick **thorough**."], 'the copy writes one Effort audit line');
 });
 
 test('B2: a slice run of a marked Lean feature resolves with the saved Care (every Default agent on everyday) and asks nothing; of an unmarked one it is untouched', async () => {
@@ -715,4 +715,27 @@ test('B2: the split writes the saved Care onto the feature row', async () => {
   const row = getDb().prepare('SELECT care, care_chosen_by, care_worca_pick FROM shape_features WHERE origin_pipeline_id = ?').get(h.orch.getState().id);
   assert.ok(row, 'a feature was created');
   assert.deepEqual(careOfRow(row), { position: 'lean', chosenBy: 'person', worcaPick: 'thorough' });
+});
+
+// ── Shaper slice 12 (D7): the approval line's words follow the live flag on a marked run ──────────────────────────────
+test('slice 12: a marked run whose flag goes off while its requirements ask is open keeps "Requirements approval"', async () => {
+  const req = resolveShapeRequest({ shape: { size: 'large', lead: 'security' } }, {});
+  assert.equal(req.ok, true, req.error);
+  const res = await withSmallRuns(true, async () => {
+    const orch = createOrchestrator({ projectDir: gitDir('s12-req-flag-off'), workflowId: req.workflowId, prompt: 'demo', claude: { mock: true }, shape: req.shape });
+    orch.on('question', (q) => {
+      if (q.kind === 'care') setImmediate(() => pickCare(q, orch));
+      else if (q.kind === 'plan') {
+        if (q.plan?.criteria || q.plan?.error) delete process.env.WORCA_FLAGS;   // flag off before the answer is audited
+        setImmediate(() => orch.answer(q.id, { decision: 'approve' }));
+      } else if (q.kind === 'clarify' || q.kind === 'questions') setImmediate(() => orch.answer(q.id, { answers: [] }));
+    });
+    const r = await orch.run();
+    return { r, pid: orch.getState().id, marked: orch._shapeRec?.smallRuns === true };
+  });
+  assert.equal(res.r.status, 'done', res.r.error);
+  assert.equal(res.marked, true, 'the fixture: a marked run');
+  const lines = auditOf(res.pid);
+  assert.equal(lines.filter((t) => t.startsWith('Requirements approval **approve**')).length, 1);
+  assert.equal(lines.filter((t) => t.startsWith('Story criteria approval')).length, 0);
 });

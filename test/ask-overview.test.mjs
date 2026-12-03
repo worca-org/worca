@@ -402,7 +402,7 @@ test('Artifacts › designs: the design chat\'s own, then the ones its side name
   assert.deepEqual(namedDesignIds(msgs), ['d_00000000000b', 'd_00000000000d']);
   const known = { d_00000000000b: { id: 'd_00000000000b', title: 'Launch deck', kind: 'presentation', updatedAt: '2026-10-09T00:00:00.000Z' },
     d_00000000000e: { id: 'd_00000000000e', title: 'Own page', kind: 'web', updatedAt: '2026-10-01T00:00:00.000Z' } };
-  const o = await buildThreadOverview(TID, deps({ listMessages: () => msgs, designOfThread: () => 'd_00000000000e', getDesign: (id) => known[id] || null }));
+  const o = await buildThreadOverview(TID, deps({ listMessages: () => msgs, designIdsOfThread: () => ['d_00000000000e'], getDesign: (id) => known[id] || null }));
   assert.deepEqual(o.artifacts.filter((a) => a.source === 'design').map((a) => [a.designId, a.name, a.kind]),
     [['d_00000000000b', 'Launch deck', 'presentation'], ['d_00000000000e', 'Own page', 'web']], 'newest first, with the files');
 });
@@ -417,4 +417,12 @@ test('Artifacts › designs: the ones the chat asked for (the stored origin) are
     getDesign: (id) => known[id] || null }));
   assert.deepEqual(seen, [TID]);
   assert.deepEqual(o.artifacts.filter((a) => a.source === 'design').map((a) => a.designId), ['d_0000000000a1', 'd_0000000000a2']);
+});
+
+test('Artifacts › designs: a chat with two designs lists both, once each', async () => {
+  const known = { d_0000000000b1: { id: 'd_0000000000b1', title: 'Page', kind: 'web', updatedAt: '2026-10-05T00:00:00.000Z' },
+    d_0000000000b2: { id: 'd_0000000000b2', title: 'Deck', kind: 'presentation', updatedAt: '2026-10-06T00:00:00.000Z' } };
+  const o = await buildThreadOverview(TID, deps({ listMessages: () => [], designIdsOfThread: () => ['d_0000000000b1', 'd_0000000000b2'],
+    originDesignIds: () => ['d_0000000000b2'], getDesign: (id) => known[id] || null }));
+  assert.deepEqual(o.artifacts.filter((a) => a.source === 'design').map((a) => a.designId), ['d_0000000000b2', 'd_0000000000b1']);
 });

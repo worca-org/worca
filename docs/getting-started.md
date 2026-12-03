@@ -67,7 +67,7 @@ it → know the workflows → real work → scale.
 ## First start
 
 On a fresh install (the welcome not seen, no project and no run: `fresh` in `GET /api/onboarding`, derived and
-never stored), the setup assistant (`docs/setup-assistant.md`) opens before the welcome. **Set up later** closes
+never stored), the setup assistant (`docs/setup-assistant.md`) opens before the welcome. **Skip all** closes
 it at once and goes straight to the welcome; finishing it ends on its ready screen instead: the welcome is marked seen and does not open, and **Start your
 first run** goes to the New run page. A re-run that applied something ends on the welcome's three doors. Settings ›
 General › Setup assistant › **Run setup** reopens it later with the saved values.
@@ -166,10 +166,15 @@ for targets inside an open dialog.
 
 ## How it works
 
-Every main area has a **How it works** button in its top bar. It opens a walkthrough of three to five
-screens that explains the area with made-up examples; opening it never changes anything in your
-workspace or projects.
+Every main area has a **How it works** button: a small **?** at the right end of the page's own top row
+(the intro line, the tabs, or the list header), after the page's main button. Its tooltip names the page,
+for example "How Runs works". It opens a walkthrough of three to five screens that explains the area with
+made-up examples; opening it never changes anything in your workspace or projects.
 
+- The **?** is on an area's main screen. A single project's or workspace's page does not carry it. Chat and
+  Design share the chats list, so its **?** opens the guide of the one you are on. In the Workflows editor
+  it sits bottom right, after the zoom menu.
+- The **?** key is something else: it opens the keyboard shortcuts.
 - The first time you visit an area, its button carries a **new** mark. The mark goes away once you open
   that walkthrough, and it stays gone on every other tab and after a reload (the server remembers which
   areas you have opened).

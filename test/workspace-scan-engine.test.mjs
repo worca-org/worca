@@ -31,3 +31,16 @@ test('scanPickUsable: only a pick of this engine the catalog still accepts; no c
   assert.equal(scanPickUsable(pick('codex'), [], 'codex'), true);
   assert.equal(scanPickUsable(null, catalog, 'claude'), false);
 });
+
+test('a non-Claude scan under a cliDecides Everyday role resolves to a null scan model; a model role keeps it', async () => {
+  const { resolveScanModels } = await import('../src/core/workspace-scan-run.mjs');
+  const { scanFallbackPicks } = await import('../src/core/model-roles.mjs');
+  const catalog = [{ id: 'gpt-5.5', harnesses: ['codex'], efforts: ['low', 'high'] }];
+  const owners = () => ['codex'];
+  const run = (roles) => resolveScanModels({ engine: 'codex', fallbacks: scanFallbackPicks('codex', { roles, owners }), models: catalog });
+  const decides = run({ codex: { everyday: { cliDecides: true } } });
+  assert.equal(decides.scanModel, null);
+  assert.equal(decides.source, 'role');
+  assert.equal(decides.engine, 'codex');
+  assert.equal(run({ codex: { everyday: { model: 'gpt-5.5', effort: 'high' } } }).scanModel, 'gpt-5.5');
+});
