@@ -4,7 +4,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { createProposalValidator } from '../src/core/ask/proposal.mjs';
 import { validateQuestion } from '../src/core/ask/question-card.mjs';
 import { SHAPE_CHOICE_IDS, shapeChoiceCard, shapeChoiceAsk, shapeChoiceLine, isShapeChoiceInput, shapeChoiceState, shapeChoiceGate,
-  shapeChoiceToolResult, readShapeChoiceContext,
+  shapeChoiceToolResult, readShapeChoiceContext, shapeChoiceOn, readShapeChoiceOpenCard, shapeChoiceToolDep, shapeChoiceReplyText,
   SHAPE_CHOICE_PENDING_LINE, withShapeChoicePendingLine } from '../src/core/ask/shape-choice.mjs';
 
 useTempHome(after);
@@ -86,7 +86,7 @@ test('gate: off, follows a feature, runAsIs, answered, open', async () => {
 
 test('shapeChoiceToolResult: ask and wait results', () => {
   const a = shapeChoiceToolResult({ kind: 'ask', line: 'L', ask: { x: 1 } });
-  assert.equal(a.ok, false); assert.equal(a.askFirst, true); assert.equal(a.line, 'L'); assert.deepEqual(a.ask, { x: 1 });
+  assert.equal(a.ok, false); assert.equal(a.askFirst, true); assert.equal(a.line, undefined); assert.deepEqual(a.ask, { x: 1 });
   assert.match(a.note, /No card was made/);
   const w = shapeChoiceToolResult({ kind: 'wait' });
   assert.deepEqual([w.ok, w.waiting], [false, true]);
@@ -157,4 +157,50 @@ test('the pending line: exact words, added once at the end', () => {
   assert.equal(withShapeChoicePendingLine(null), SHAPE_CHOICE_PENDING_LINE);
   assert.equal(withShapeChoicePendingLine(`Hi\n\n${SHAPE_CHOICE_PENDING_LINE}  \n`), `Hi\n\n${SHAPE_CHOICE_PENDING_LINE}`);
   assert.match(shapeChoiceToolResult({ kind: 'wait' }).note, /as usual/);
+});
+
+test('shapeChoiceReplyText: Worca\'s line once, text after the card dropped, progress lines kept', () => {
+  const line = 'This looks like a big task.';
+  const t = (text, cutAt) => shapeChoiceReplyText({ text, line, cutAt });
+  assert.equal(t(`${line}`, 99), line);
+  assert.equal(t(`${line}\n\n${line}`, 99), line);
+  assert.equal(t('Checking.\n\nAfter the card.', 10), 'Checking.\n\n' + line);
+  assert.equal(t(`Checking.\n\n${line}`, 1e9), `Checking.\n\n${line}`);
+  assert.equal(t('', 0), line);
+  assert.equal(shapeChoiceReplyText(), '');
+  assert.equal(shapeChoiceReplyText({ text: 5, line, cutAt: 'x' }), line);
+});
+
+const counting = (extra = {}) => {
+  const n = { listMessages: 0, listRunLinks: 0 };
+  return { n, readers: { conversationForThread: () => null, designIdForThread: () => null, getThread: () => ({ mode: 'chat' }),
+    listMessages: () => { n.listMessages += 1; return []; }, listRunLinks: () => { n.listRunLinks += 1; return []; }, ...extra } };
+};
+
+test('shapeChoiceOn / readShapeChoiceOpenCard read no message history', () => {
+  const { n, readers } = counting({ lastCardOfFlow: () => ({ id: 'c1', state: 'proposed', card: { type: 'question' } }) });
+  assert.equal(shapeChoiceOn('t', { readers }), true);
+  assert.equal(shapeChoiceOn('t', { composer: true, readers }), false);
+  assert.equal(shapeChoiceOn('t', { readers: { ...readers, conversationForThread: () => ({}) } }), false);
+  assert.equal(shapeChoiceOn('t', { readers: { ...readers, designIdForThread: () => { throw new Error('x'); } } }), false);
+  assert.equal(readShapeChoiceOpenCard('t', { readers }), 'c1');
+  assert.equal(readShapeChoiceOpenCard('t', { composer: true, readers }), null);
+  assert.equal(readShapeChoiceOpenCard('t', { readers: { lastCardOfFlow: () => ({ id: 'c1', state: 'answered', card: { type: 'question' } }) } }), null);
+  assert.equal(readShapeChoiceOpenCard('t', { readers: { lastCardOfFlow: () => null } }), null);
+  assert.equal(readShapeChoiceOpenCard('t', { readers: { lastCardOfFlow: () => { throw new Error('db'); } } }), null);
+  assert.deepEqual(n, { listMessages: 0, listRunLinks: 0 });
+});
+
+test('shapeChoiceToolDep: setup reads no history; gate() reads it and asks', () => {
+  const { n, readers } = counting();
+  const dep = shapeChoiceToolDep('t', { readers });
+  assert.deepEqual(n, { listMessages: 0, listRunLinks: 0 });
+  const card = { brief: 'x', projectKey: 'k', nudge: { openDecisions: ['a', 'b'] } };
+  const g = dep.gate(card, {});
+  assert.equal(g.result.askFirst, true);
+  assert.equal(n.listMessages, 1);
+  assert.equal(shapeChoiceToolDep('t', { readers: { ...readers, conversationForThread: () => ({}) } }), null);
+  assert.equal(shapeChoiceToolDep('t', { readers: { ...readers, designIdForThread: () => 'd' } }), null);
+  assert.equal(shapeChoiceToolDep('t', { readers: { ...readers, getThread: () => ({ mode: 'composer' }) } }), null);
+  assert.equal(shapeChoiceToolDep(null), null);
 });

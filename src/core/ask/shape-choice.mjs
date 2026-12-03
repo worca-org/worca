@@ -6,7 +6,7 @@
 // card; a typed message leaves it open and Chat's reply ends with the pending line.
 import { validateQuestion } from './question-card.mjs';
 import { conversationForThread } from '../chat/conversations.mjs';
-import { listMessages, listRunLinks } from './store.mjs';
+import { listMessages, listRunLinks, getThread, lastCardOfFlow } from './store.mjs';
 import { featureOfPipeline } from '../shape/features.mjs';
 import { findPipelineRowById } from '../artifacts.mjs';
 import { isShapeWorkflowId } from '../shape/run.mjs';
@@ -104,23 +104,32 @@ export function shapeChoiceGate({ card, input, on, followsFeature, state } = {})
 /** What the model is told for an `ask` / `wait` gate (D12). */
 export function shapeChoiceToolResult(gate) {
   if (gate && gate.kind === 'ask') {
-    return { ok: false, askFirst: true, line: gate.line, ask: gate.ask,
-      note: 'No card was made. Reply with exactly `line`, call ask_question with `ask`, then end your turn. When the answer arrives, propose_run the same task again: Use Shaper with `shape` (the perspectives you judged), Run as is without `shape`.' };
+    return { ok: false, askFirst: true, ask: gate.ask,
+      note: 'No card was made. Call ask_question with `ask` and end your turn with no more text: Worca writes the one-line lead-in itself and shows the card under it. When the answer arrives, propose_run the same task again: Use Shaper with `shape` (the perspectives you judged), Run as is without `shape`.' };
   }
   return { ok: false, waiting: true,
     note: 'A "plan it first?" question is waiting for an answer in this chat, so no card was made. Answer the person\'s message as usual, do not propose a run again, and end your turn. Worca adds the reminder line itself.' };
 }
 
-const DEFAULT_READERS = { conversationForThread, listMessages, listRunLinks, findPipelineRowById, featureOfPipeline, designIdForThread };
+const DEFAULT_READERS = { conversationForThread, listMessages, listRunLinks, findPipelineRowById, featureOfPipeline, designIdForThread, getThread, lastCardOfFlow };
+
+/** The cheap on/off checks of the gate: no message history is read. Never throws. */
+export function shapeChoiceOn(threadId, { composer = false, readers } = {}) {
+  try {
+    if (!threadId || composer) return false;
+    const r = { ...DEFAULT_READERS, ...(readers || {}) };
+    if (r.conversationForThread(threadId)) return false;
+    if (r.designIdForThread(threadId)) return false;
+    return true;
+  } catch { return false; }
+}
 
 /** The gate's inputs for a thread. Any failure gives `on: false`: today's behaviour. */
 export function readShapeChoiceContext(threadId, { composer = false, readers } = {}) {
   const off = { on: false, followsFeature: false, messages: [] };
   try {
-    if (!threadId || composer) return off;
+    if (!shapeChoiceOn(threadId, { composer, readers })) return off;
     const r = { ...DEFAULT_READERS, ...(readers || {}) };
-    if (r.conversationForThread(threadId)) return off;
-    if (r.designIdForThread(threadId)) return off;
     const messages = r.listMessages(threadId) || [];
     const followsFeature = (r.listRunLinks(threadId) || []).some((l) => {
       if (!l || !l.pipelineId) return false;
@@ -130,4 +139,52 @@ export function readShapeChoiceContext(threadId, { composer = false, readers } =
     });
     return { on: true, followsFeature, messages };
   } catch { return off; }
+}
+
+/** The id of the thread's last shape-choice question card when it is still open, else null. One cheap read. Never throws. */
+export function readShapeChoiceOpenCard(threadId, { composer = false, readers } = {}) {
+  try {
+    if (!threadId || composer) return null;
+    const r = { ...DEFAULT_READERS, ...(readers || {}) };
+    const b = r.lastCardOfFlow(threadId, SHAPE_CHOICE_FLOW);
+    return b && b.state === 'proposed' && b.card && b.card.type === 'question' && typeof b.id === 'string' ? b.id : null;
+  } catch { return null; }
+}
+
+/** The child's `shapeChoice` tool dep: null off a browser chat; setup reads no history, gate() reads it per call. */
+export function shapeChoiceToolDep(threadId, { readers } = {}) {
+  if (!threadId) return null;
+  const r = { ...DEFAULT_READERS, ...(readers || {}) };
+  let composer = false;
+  try { composer = r.getThread(threadId)?.mode === 'composer'; } catch { composer = false; }
+  if (!shapeChoiceOn(threadId, { composer, readers })) return null;
+  let asked = false;
+  return {
+    gate(card, input) {
+      const ctx = readShapeChoiceContext(threadId, { composer, readers });
+      const g = shapeChoiceGate({ card, input, on: ctx.on, followsFeature: ctx.followsFeature, state: shapeChoiceState(ctx.messages) });
+      if (g.kind === 'mint') return g;
+      if (g.kind === 'ask') asked = true;
+      return { kind: 'result', result: shapeChoiceToolResult(g) };
+    },
+    validateQuestion(input) {
+      if (!asked) return { ok: false, errors: ['ask_question: in this chat it only asks the "plan it first?" question, after propose_run answers askFirst'] };
+      if (!isShapeChoiceInput(input)) return { ok: false, errors: ['ask_question: pass the ask input propose_run gave you'] };
+      return { ok: true, card: shapeChoiceCard(), note: 'The card is shown. End your turn now with no more text: Worca writes the one-line lead-in.' };
+    },
+  };
+}
+
+/** The reply of a turn that asked the question: the text written before the card (`cutAt`) without copies of Worca's
+ *  line, then the line once as the last paragraph. Never throws. */
+export function shapeChoiceReplyText({ text, line, cutAt } = {}) {
+  try {
+    const t = typeof text === 'string' ? text : '';
+    const l = typeof line === 'string' ? line : '';
+    if (!l) return t;
+    const n = Number(cutAt);
+    const end = Number.isFinite(n) ? Math.min(Math.max(Math.trunc(n), 0), t.length) : t.length;
+    const kept = t.slice(0, end).split(l).join('').replace(/\n{3,}/g, '\n\n').trim();
+    return kept ? `${kept}\n\n${l}` : l;
+  } catch { return typeof text === 'string' && text ? text : (typeof line === 'string' ? line : ''); }
 }
