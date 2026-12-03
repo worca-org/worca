@@ -1,8 +1,8 @@
 ---
 name: proposal-card-press-races
 description: Read before changing or reviewing the compact run proposal card's press paths (startCard, Shape first, Decline, the sheet's Start) in ui/public/ask-panel.mjs; r
-paths: ui/public/ask-panel.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/chat/run-proposal-sheet.mjs
-updated: 2026-12-01T06:33:20.570Z
+paths: ui/public/ask-panel.mjs, ui/public/chat/run-proposal-card.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/chat/run-proposal-sheet.mjs
+updated: 2026-12-03T14:53:54.089Z
 author: Denislav Prinov
 ---
 
@@ -114,3 +114,10 @@ the input, click a textarea outside the card, read `document.activeElement`.
   already-selected segment too, so a replay guard built on `mine('target')` drops the card's branch and tags on a
   no-op click (review cycle 3). Compare the sheet's scope with the seed's instead. For `WS_CARD`,
   `holdSecond('/api/branches')` holds the CARD's second member read, not the sheet's: hold `/api/tag-dimensions`.
+
+**A press flag must be cleared when the answer lands, not only on failure (M1 integration, 2026-12-03).** The four-line
+card (`chat/run-proposal-card.mjs`) keeps ONE element through every state (`statesInPlace`). `pressDecline` set
+`st.declining` and cleared it only on a failed POST, so Decline → Undo brought the card back with every press
+swallowed (Start not even aria-disabled). Every slice row built the card already `dismissed`. Any busy flag of an
+in-place card is reset where `renderView` takes a non-proposed state; pin it with ONE element: press, push the
+answered block, push `proposed`, press again.
