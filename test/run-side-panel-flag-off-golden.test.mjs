@@ -19,6 +19,11 @@
 // the panel's Overview and tab bar on purpose, so the first fixture (a7ca6adc0) could not hold. The checkpoint is now
 // the restyle branch's tip before that merge (80e2b0361), a tree with the restyled panel and none of slice 10's source,
 // and the merged tree renders the eight cases byte-identical to it.
+//
+// And once more when that branch met #1805 in a merge (no "Not sandboxed" on a started Local run): the restyle had
+// moved those words into the Details strip's Sandbox cell, which a Local run no longer shows, so neither side's
+// fixture could hold. The checkpoint is that merge (97a9f6e59). The only change in the cases is the Local run's
+// Sandbox cell, now empty and hidden (node positions are written in the normalised form).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -29,7 +34,7 @@ import { applyFlags } from '../ui/public/flags.mjs';
 import { levelAtLeast } from '../ui/public/ui-level.mjs';
 
 const FIXTURE = new URL('./fixtures/shaper/run-side-panel-flag-off-golden.json', import.meta.url);
-const CAPTURED_AT = '80e2b0361';
+const CAPTURED_AT = '97a9f6e59';
 const UPDATE = process.env.UPDATE_SHAPER_SIDE_PANEL_GOLDEN === '1';
 if (UPDATE && process.env.CI) throw new Error('the flag-off run side panel golden is never regenerated on CI');
 const golden = UPDATE ? { capturedAt: CAPTURED_AT, cases: {} } : JSON.parse(readFileSync(FIXTURE, 'utf8'));
