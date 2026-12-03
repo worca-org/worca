@@ -169,16 +169,16 @@ test('checklistMarkdown / findings / prompt block', async () => {
         { id: 'R-arch-1', text: 'Defs', status: 'unmet', evidence: 'in caller' },
         { id: 'R-qa-2', text: 'Listed', status: 'missing', evidence: '' }]);
       assert.equal(md, `${CHECKLIST_PR_MARKER}\n## Perspective checklist\n\n` +
-        '- [x] **R-qa-1** Rejects empty. — test x passes\n' +
-        '- [ ] ~~**R-ux-1** Screen~~ — Not applicable: no UI\n' +
-        '- [ ] **R-arch-1** Defs — Not met: in caller\n' +
-        '- [ ] **R-qa-2** Listed — Not reported by the review\n');
+        '- [x] **R-qa-1** Rejects empty. (test x passes)\n' +
+        '- [ ] ~~**R-ux-1** Screen~~ (Not applicable: no UI)\n' +
+        '- [ ] **R-arch-1** Defs (Not met: in caller)\n' +
+        '- [ ] **R-qa-2** Listed (Not reported by the review)\n');
     } },
     { name: 'empty list', run: () => assert.equal(checklistMarkdown([]), '') },
     { name: 'findings markdown', run: () => {
       const md = checklistFindingsMarkdown([{ severity: 'major', title: 'T', detail: 'D', location: 'L' }]);
       assert.match(md, /^## Perspective checklist \(added by Worca\)/);
-      assert.match(md, /- \*\*\[major\]\*\* T — D \(`L`\)/);
+      assert.match(md, /- \*\*\[major\]\*\* T: D \(`L`\)/);
     } },
     { name: 'prompt block', run: () => {
       const b = reviewChecklistBlock(ITEMS);

@@ -154,8 +154,8 @@ test('renderQuestion: gate, workflow, clarify and recovery messages carry their 
       const text = msg.body[0].value;
       assert.match(text, /waiting for approval \(reviewer\)/);
       assert.match(text, /\[critical\] SQL injection/);
-      assert.match(text, /`\/approve \*2951` — no more cycles, continue/);
-      assert.match(text, /`\/retry \*2951` — run another cycle/);
+      assert.match(text, /`\/approve \*2951`: no more cycles, continue/);
+      assert.match(text, /`\/retry \*2951`: run another cycle/);
     } },
     { name: 'gate/recovery reply lines survive Telegram HTML: refs keep their *, no stray italics', run: () => {
       for (const payload of [
@@ -240,18 +240,18 @@ test('renderDone/renderError: severity per outcome, truncation, unread direction
       assert.match(paused.body[0].value, /pipeline cost limit reached/);
       assert.match(paused.body[0].value, /\/resume \*2951/);
       const pausedFree = renderDone(META, { status: 'paused', reason: null });
-      assert.doesNotMatch(pausedFree.body[0].value, / — /);
+      assert.doesNotMatch(pausedFree.body[0].value, /\*\*Status:\*\* paused:/);
 
       const errored = renderDone(META, { status: 'paused', reason: 'error', detail: 'claude exited with code 1: disk full' });
       assert.equal(errored.severity, 'error');
-      assert.match(errored.body[0].value, /\*\*Status:\*\* paused — a step failed/);
+      assert.match(errored.body[0].value, /\*\*Status:\*\* paused: a step failed/);
       assert.match(errored.body[0].value, /\*\*Error:\*\* claude exited with code 1: disk full/);
       assert.match(errored.body[0].value, /\/resume \*2951/);
 
       // A self-parked recoverable pause is a WARNING with a cause, not a failure.
       const recoverable = renderDone(META, { status: 'paused', reason: 'recoverable', detail: 'auth: API Error: 401' });
       assert.equal(recoverable.severity, 'warning');
-      assert.match(recoverable.body[0].value, /\*\*Status:\*\* paused — recoverable error/);
+      assert.match(recoverable.body[0].value, /\*\*Status:\*\* paused: recoverable error/);
       assert.match(recoverable.body[0].value, /\*\*Cause:\*\* auth: API Error: 401/);
 
       // The detail is already bounded and MIDDLE-clipped upstream so the runner's
@@ -291,9 +291,9 @@ test('renderDone/renderError: severity per outcome, truncation, unread direction
     { name: 'renderDone: a run Away mode answered says so, with how many to check', run: () => {
       for (const status of ['done', 'stopped', 'paused']) {
         const m = renderDone({ ...META, night: { decisions: 5, flagged: 2 } }, { status, reason: status === 'paused' ? 'manual' : undefined });
-        assert.match(m.body[0].value, /\*\*Away mode:\*\* 5 answers while you were away — 2 to check/, status);
+        assert.match(m.body[0].value, /\*\*Away mode:\*\* 5 answers while you were away, 2 to check/, status);
       }
-      assert.match(renderError({ ...META, night: { decisions: 1, flagged: 1 } }, { message: 'x' }).body[0].value, /\*\*Away mode:\*\* 1 answer while you were away — 1 to check/);
+      assert.match(renderError({ ...META, night: { decisions: 1, flagged: 1 } }, { message: 'x' }).body[0].value, /\*\*Away mode:\*\* 1 answer while you were away, 1 to check/);
       assert.doesNotMatch(renderDone(META, { status: 'done' }).body[0].value, /Away mode/);
     } },
   ]);
@@ -325,7 +325,7 @@ test('#1450: a model_confirm pause names the model and the two ways on; it never
   const { renderDone } = await import('../src/core/chat/renderers.mjs');
   const msg = renderDone({ runId: 'r-1', title: 'T' }, { status: 'paused', reason: 'model_confirm', detail: 'Paused before Plan: it would run on claude-fable-5-2, a premium model nobody chose.', modelConfirm: { model: 'claude-fable-5-2' } });
   const text = JSON.stringify(msg);
-  assert.match(text, /paused — Waiting for you to confirm the model/);
+  assert.match(text, /paused: Waiting for you to confirm the model/);
   assert.match(text, /Continue on claude-fable-5-2 or switch model in the Worca UI/);
   assert.doesNotMatch(text, /usage limit/);
 });
@@ -344,7 +344,7 @@ test('renderQuestion: a 2-gap Verifier stop lists R-po-1 and R-po-2, says both r
   const lines = text.split('\n').map((l) => l.trim());
   assert.ok(lines.includes('• R-po-1: the export skips archived runs'), text);
   assert.ok(lines.includes('• R-po-2: the list wraps onto two lines (judgement call)'), text);
-  assert.ok(lines.includes('Reply: `/retry *2951` — add a fix run for every gap · to ship with a gap (a reason is needed) or change a requirement, answer on the feature card'), text);
+  assert.ok(lines.includes('Reply: `/retry *2951`: add a fix run for every gap · to ship with a gap (a reason is needed) or change a requirement, answer on the feature card'), text);
   assert.ok(text.includes(VERIFIER.GAP_REPLY_WORDS.elsewhere));
   assert.doesNotMatch(text, /\/approve/);
   assert.doesNotMatch(text, /import test takes 40 s/, 'findings are not listed');
@@ -355,8 +355,8 @@ test('renderQuestion: a 2-gap Verifier stop lists R-po-1 and R-po-2, says both r
 });
 
 // Slice 18 (R-arch-4): a feature with no chat has no card; the reply line names its feature page.
-const CARD_REPLY = 'Reply: `/retry *2951` — add a fix run for every gap · to ship with a gap (a reason is needed) or change a requirement, answer on the feature card';
-const PAGE_REPLY = 'Reply: `/retry *2951` — add a fix run for every gap · to ship with a gap (a reason is needed) or change a requirement, answer on the feature page in the Worca UI';
+const CARD_REPLY = 'Reply: `/retry *2951`: add a fix run for every gap · to ship with a gap (a reason is needed) or change a requirement, answer on the feature card';
+const PAGE_REPLY = 'Reply: `/retry *2951`: add a fix run for every gap · to ship with a gap (a reason is needed) or change a requirement, answer on the feature page in the Worca UI';
 const gapFor = (meta) => renderQuestion(meta, { id: 'verify-1', kind: 'gate', issues: [], stop: verifyStop({ gaps: GAP_PAIR }) });
 
 test('s18 (R-arch-4): with hasChat false the gap message says to answer on the feature page in the Worca UI, never the card', () => {
@@ -395,7 +395,7 @@ test('renderQuestion: a 7-gap stop shows 5 clipped bullets, …and 2 more, and f
 test('renderQuestion: a gate without a gaps stop renders as at 217b540b4', () => {
   const head = '❓ **Run:** `*2951`\n   **Title:** Fix the login redirect loop on mobile Safari and desktop too';
   const want = (value) => ({ title: null, body: [{ kind: 'markdown', value }], severity: 'warning' });
-  const reply = '   Reply: `/approve *2951` — no more cycles, continue · `/retry *2951` — run another cycle';
+  const reply = '   Reply: `/approve *2951`: no more cycles, continue · `/retry *2951`: run another cycle';
   // An unmarked feature's review gate: no stop at all.
   const issues = Array.from({ length: 7 }, (_, i) => ({ severity: i ? 'major' : 'critical', summary: `finding ${i + 1}` }));
   assert.deepEqual(renderQuestion(META, { id: 'gate-2', kind: 'gate', agent: 'reviewer', issues }), want(`${head}

@@ -1,4 +1,4 @@
-# Feature flags — turning experimental features on and off
+# Feature flags: turning experimental features on and off
 
 Worca ships unfinished features behind **feature flags**, so they can land on `dev` early and be
 tried by whoever opts in, without changing the product for everyone else.

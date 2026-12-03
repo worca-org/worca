@@ -42,5 +42,5 @@ export function execCli(spec, bin, args, options, callback) {
 /** The refusal text for a CLI that cannot be run. When the resolver found a shim
  *  (`err.cliHint`), its explanation REPLACES the site's install tail. */
 export function cliRefusal({ bin, err, install }) {
-  return `cannot run ${bin} (${err.code}) — ${err.cliHint ?? install}`;
+  return `cannot run ${bin} (${err.code}): ${err.cliHint ?? install}`;
 }

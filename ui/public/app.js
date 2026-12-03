@@ -10973,7 +10973,7 @@ function renderWsRescan(r) {
     stopped: 'Use Re-scan to refresh the map and the description.',
     paused: 'Resume it under Running, or use Re-scan.',
     skipped: `${String(r.reason || 'The scan could not start').replace(/\.?$/, '.')} Use Re-scan once that is fixed.`,
-    pruned: (r.note ? `${r.note} ` : '') + 'Its edges and reviews left the map. The overview and notes are as the last scan wrote them — use Re-scan any time.',
+    pruned: (r.note ? `${r.note} ` : '') + 'Its edges and reviews left the map. The overview and notes are as the last scan wrote them. Use Re-scan any time.',
   };
   const label = document.createElement('div');
   label.className = 'status-label';
@@ -11040,7 +11040,7 @@ async function postWsMembers(id, body) {
     // A dismiss skips the re-scan with the reason on its card.
     const pick = await scanModelPrompt({
       title: 'Choose a scan model', okLabel: 'Re-scan',
-      message: 'Members changed, but no scan model is saved for this workspace (or the saved one is no longer available). Pick the model to re-scan with — it is saved and reused.',
+      message: 'Members changed, but no scan model is saved for this workspace (or the saved one is no longer available). Pick the model to re-scan with; it is saved and reused.',
       pick: (workspaceById(id) || {}).scanModels || null,
     });
     if (pick) {
@@ -11121,7 +11121,7 @@ function openWsAddMembers(id) {
 // recommended re-scan preselected among none / partial / full (naming a home it clears), then post the
 // choice; an error lands on the page header. A failed lookup still offers the three, full preselected.
 const WS_RESCAN_OPTIONS = [
-  { value: 'none', title: 'No re-scan', hint: 'Keep the pruned map. Instant — no agent runs; the overview and notes stay as the last scan wrote them.' },
+  { value: 'none', title: 'No re-scan', hint: 'Keep the pruned map. Instant, no agent runs; the overview and notes stay as the last scan wrote them.' },
   { value: 'partial', title: 'Partial re-scan', hint: 'One agent rewrites the overview and coordination notes from the pruned map. A few minutes; no member is scanned again.' },
   { value: 'full', title: 'Full re-scan', hint: 'Scan every member left again: graphs, edges, map and description. The slowest; runs in the background.' },
 ];
@@ -11151,7 +11151,7 @@ async function removeWsMember(id, path) {
       name: 'ws-rescan', label: 'Re-scan after the removal', value: recommended,
       options: WS_RESCAN_OPTIONS.map((o) => ({
         ...o,
-        title: o.value === recommended && rec ? `${o.title} — recommended` : o.title,
+        title: o.value === recommended && rec ? `${o.title} (recommended)` : o.title,
         disabled: o.value === 'partial' && rec ? !rec.partialAvailable : false,
       })),
     },
@@ -11255,10 +11255,10 @@ async function rescanWorkspace(w) {
     if (data && data.code === 'SCAN_MODEL_REQUIRED') {
       const pick = await scanModelPrompt({
         title: 'Choose a scan model', okLabel: 'Scan',
-        message: 'No scan model is saved for this workspace (or the saved one is no longer available). Pick the model to scan with — it is saved and reused for later re-scans.',
+        message: 'No scan model is saved for this workspace (or the saved one is no longer available). Pick the model to scan with; it is saved and reused for later re-scans.',
         pick: w.scanModels || null, engine: data.engine,
       });
-      if (!pick) { setWdError(screen, 'Scan cancelled — choose a scan model to run the scan.'); return; }
+      if (!pick) { setWdError(screen, 'Scan cancelled. Choose a scan model to run the scan.'); return; }
       const saved = await putWorkspaceScanModels(w.id, pick);
       if (saved.error) { setWdError(screen, saved.error); return; }
       return start(pick);
@@ -12526,7 +12526,7 @@ function buildPortRow(side, port) {
     // The blank option is "the store's default" (file on a non-void input,
     // nothing on a void one) — NOT the empty string. Without it a void input is
     // unauthorable: the form would always emit as:'file', which the store 400s.
-    top.append(fmField('As', fmSelect('pf-as', [{ value: '', text: '— default' }, ...PORT_AS], p.as || ''), 'pf-f-as'));
+    top.append(fmField('As', fmSelect('pf-as', [{ value: '', text: '(default)' }, ...PORT_AS], p.as || ''), 'pf-f-as'));
   } else {
     top.append(
       fmField('When', fmSelect('pf-when', OUTPUT_WHENS, p.when || 'always'), 'pf-f-when'),
@@ -12836,7 +12836,7 @@ function refreshAgentForm(host) {
       const msgs = [];   // rules the store would 400 on
       const notes = [];  // explanations
       if (id === 'await') {
-        msgs.push(`${label}: port id "await" is reserved — the engine synthesizes the await gate port on every agent node`);
+        msgs.push(`${label}: port id "await" is reserved; the engine synthesizes the await gate port on every agent node`);
       } else if (id && !PORT_ID_RE.test(id)) {
         msgs.push(`${label}: bad port id "${id}"`);
       }
@@ -19721,7 +19721,7 @@ function createTeamMemoryController({ host, msgEl, projectKey, current = null })
     const r = await post('/sync');
     if (!r.ok) { notify({ tone: 'err', title: 'Sync failed', detail: fail(r) }); return; }
     const f = r.data.flush;
-    if (f && f.ok === false) notify({ tone: 'warn', title: 'The push failed', detail: `${firstLine(f.stderr) || f.code}${f.hint ? ` — to fix: ${f.hint}` : ''}` });
+    if (f && f.ok === false) notify({ tone: 'warn', title: 'The push failed', detail: `${firstLine(f.stderr) || f.code}${f.hint ? `. To fix: ${f.hint}` : ''}` });
     else say('Synced with the team.', 'ok');
   }
   async function dismiss() { const r = await post('/seed/dismiss'); if (!r.ok) say(fail(r), 'err'); }
@@ -19736,7 +19736,7 @@ function createTeamMemoryController({ host, msgEl, projectKey, current = null })
     if (!r.ok) { notify({ tone: 'err', title: 'Not undone', detail: fail(r) }); return; }
     const d = r.data;
     const parts = [d.restored.length ? `${d.restored.length} put back` : '', d.released.length ? `${d.released.length} released` : '', d.cancelled.length ? `${d.cancelled.length} not pushed after all` : ''].filter(Boolean);
-    notify({ tone: d.failed.length ? 'warn' : 'ok', title: parts.length ? `Seeding undone: ${parts.join(' · ')}` : 'Seeding undone — nothing needed putting back',
+    notify({ tone: d.failed.length ? 'warn' : 'ok', title: parts.length ? `Seeding undone: ${parts.join(' · ')}` : 'Seeding undone. Nothing needed putting back',
       detail: d.failed.map((x) => `${x.name}.md: ${x.error}`).join('; ') });
   }
   async function removeFromTeam(name) {
@@ -19802,13 +19802,13 @@ function createTeamMemoryController({ host, msgEl, projectKey, current = null })
     const r = await dialogRequest(body, el.pluginModalActions.querySelector('.mem-seed-submit'), '/seed', { decisions: collectSeedDecisions(body) }, 'Sharing…');
     // A refused commit writes nothing (E3).
     if (!r || !(await settleDialog(body, r, { refused: 'Nothing was applied',
-      reopen: async () => { say('Some notes changed since you opened this — review them again.', 'warn'); await openSeeding(); } }))) return;
+      reopen: async () => { say('Some notes changed since you opened this. Review them again.', 'warn'); await openSeeding(); } }))) return;
     const f = r.data.flush;
     // A share the remote refused is blocked, never pending (seedSummary's rule): only one still waiting stays pending.
     const rows = new Map(((r.data.status && r.data.status.notes) || []).map((n) => [n.name, n.state]));
     const pending = (r.data.shared || []).some((n) => rows.get(n) !== 'shared' && rows.get(n) !== 'blocked');
     notify({ tone: f && f.ok === false ? 'warn' : 'ok', title: seedSummary(r.data),
-      detail: f && f.ok === false ? `The push failed (${f.code})${pending ? ' — the notes stay pending' : ''}; the Team view says why.` : '' });
+      detail: f && f.ok === false ? `The push failed (${f.code})${pending ? ', and the notes stay pending' : ''}; the Team view says why.` : '' });
   }
   function paintCompare(body, preview, name, title, cancel) {
     const note = (preview.notes || []).find((n) => n.name === name);
@@ -19840,7 +19840,7 @@ function createTeamMemoryController({ host, msgEl, projectKey, current = null })
     const onTeam = action !== 'share' || mine === 'shared';
     notify({ tone: onTeam ? 'ok' : 'warn', title: action !== 'share' ? `${note.name}.md: the team's version is here now`
       : onTeam ? `${note.name}.md: your version is shared`
-        : `${note.name}.md: your version ${mine === 'blocked' ? 'is blocked' : 'waits to be pushed'} — the Team view says why` });
+        : `${note.name}.md: your version ${mine === 'blocked' ? 'is blocked' : 'waits to be pushed'}; the Team view says why` });
   }
   const onClick = (e) => {
     if (st.busy || gone()) return;   // one request at a time (its controls are disabled meanwhile); never a page that left

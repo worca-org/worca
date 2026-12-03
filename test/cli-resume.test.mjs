@@ -310,7 +310,7 @@ test('resume refuses a v1 resume point: exit 2 and the retirement message', asyn
     });
     const r = await run(['resume', id, '--mock', '--yes'], { cwd: projDir });
     assert.equal(r.code, 2, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
-    assert.match(r.stderr, /^worca resume: paused on the v1 engine before the graph rework — not resumable$/m,
+    assert.match(r.stderr, /^worca resume: paused on the v1 engine before the graph rework, so it is not resumable$/m,
       `stderr: ${r.stderr}`);
   } finally {
     await rm(projDir, { recursive: true, force: true });
@@ -329,7 +329,7 @@ test('resume a run without a project -> its own work folder, never "not onboarde
   const r = await run(['resume', id, '--mock', '--yes']);
   assert.equal(r.code, 1, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
   assert.doesNotMatch(r.stderr, /not onboarded/i, `stderr: ${r.stderr}`);
-  assert.match(r.stderr, /work folder missing: .*[\\/]runs[\\/][0-9a-f]{8}[\\/]work — cannot resume/, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
+  assert.match(r.stderr, /work folder missing: .*[\\/]runs[\\/][0-9a-f]{8}[\\/]work; cannot resume/, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
   void dir;
 });
 

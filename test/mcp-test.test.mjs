@@ -78,7 +78,7 @@ test('a server that dies at once reports its last stderr line', async () => {
   await putMember(setId, 'manual:fx-dead', { enabled: true });
   const r = await testMembership(setId, 'manual:fx-dead');
   assert.equal(r.ok, false);
-  assert.match(r.error, / — \S/, 'the error carries the launcher\'s stderr line');
+  assert.match(r.error, /Connection closed: \S/, 'the error carries the launcher\'s stderr line');
 });
 
 test('the env handed to the launcher is the keep-list plus MCPCHILD_* entries, refs expanded single-pass', async () => {
@@ -236,13 +236,13 @@ test('agent isolation: the probe runs through agentSpawn (sudo) and the group di
 
 test('a server flooding stdout with no newline fails its Test; the worca process lives on', { timeout: 30000 }, async () => {
   await assert.rejects(probe({ command: process.execPath, args: [FIXTURE, 'flood'], env: {} }, { timeoutMs: 15000 }),
-    / — ReadBuffer exceeded maximum size of 10485760 bytes$/);
+    /: ReadBuffer exceeded maximum size of 10485760 bytes$/);
 });
 
 test('a spawn that fails (no sudo on PATH, EMFILE) fails its Test with the spawn error; the worca process lives on', async () => {
   const failing = (file, args, opts) => spawn(join(scratch, 'no-such-binary'), args, opts);
   await assert.rejects(probe({ command: process.execPath, args: ['x'], env: {} }, { spawnImpl: failing, timeoutMs: 5000 }),
-    / — spawn \S*no-such-binary ENOENT$/);
+    /: spawn \S*no-such-binary ENOENT$/);
 });
 
 test('stderr is redacted before its last 2000 characters are cut: no piece of a secret survives the cut', async () => {
@@ -317,12 +317,12 @@ test('a server whose tools/list cursor never ends fails its Test once it passes 
 
 test('a Node server that throws at start reports its error line, not a stack frame or the "Node.js v…" trailer', async () => {
   await assert.rejects(probe({ command: process.execPath, args: ['-e', 'function onError() { throw new Error("DATABASE_URL is not set"); } onError();'], env: {} }, { timeoutMs: 5000 }),
-    / — Error: DATABASE_URL is not set$/);
+    /: Error: DATABASE_URL is not set$/);
 });
 
 test('a server that closes its stdin fails its Test at once (EPIPE); the worca process lives on', async () => {
   await assert.rejects(probe({ command: process.execPath, args: [FIXTURE, 'closein'], env: {} }, { timeoutMs: 3000 }),
-    /Connection closed — write EPIPE$/);
+    /Connection closed: write EPIPE$/);
 });
 
 test('http: a 401 on the optional GET stream is not the token\'s; an unreachable server names fetch\'s cause', async () => {

@@ -403,10 +403,10 @@ test('skipReasonText for every §5.7 reason, skipMessage around it, PROBLEM_REAS
     ['unsafe-text', 'a value would form "${" or a plain-text secret (a token, a URL password, a secret-named query parameter) with the text around it', true],
     ['invalid-url', 'its URL is not https (or loopback http), a secret sits outside its path or query or is not URL-safe (letters, digits, . _ ~ -), or it holds a password or a secret-named query parameter in plain text', true],
     ['command-not-found', 'command not found on PATH', true],
-    ['win-shim-unsupported', 'PowerShell scripts are not supported — use the package\'s node entry point', true],
+    ['win-shim-unsupported', 'PowerShell scripts are not supported; use the package\'s node entry point', true],
     ['win-cmd-metachar', 'an argument holds a character cmd.exe would interpret (& | < > ^ % " !)', true],
     ['name-taken', 'its name and the name with _w are both taken by other MCP servers', true],
-    ['untested', 'not tested — run Test so its tool names can be checked for this model', true],
+    ['untested', 'not tested; run Test so its tool names can be checked for this model', true],
     ['env-collision', 'its secret env name collides with another copy\'s', true],
     ['cap', 'over the MCP server limit for one spawn', true],
   ]) {

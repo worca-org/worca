@@ -152,7 +152,7 @@ test('card + event text: the card carries exactly what the click will run or sav
       assert.match(scriptEventPrompt({ cardId: 'card_2', state: 'applied', card: save, result: { ok: true } }), /applied: the user saved script mark/);
       assert.equal(scriptNoticeText({ state: 'applied', card }), 'Ran the draft script mark');
       assert.equal(scriptNoticeText({ state: 'applied', card: save }), 'Saved script mark');
-      assert.equal(scriptNoticeText({ state: 'declined', card }), 'Declined — Run the draft script "mark"');
+      assert.equal(scriptNoticeText({ state: 'declined', card }), 'Declined: Run the draft script "mark"');
     } },
   ]);
 });
@@ -310,7 +310,7 @@ test('route: a declined run card runs nothing; Run runs the draft and the event 
       assert.equal(r.status, 200, await r.clone().text());
       assert.equal((await r.json()).block.state, 'declined');
       assert.equal(existsSync(marker), false);
-      assert.deepEqual(await waitFor(async () => { const n = await noticeOf(threadId); return n.length ? n : null; }), ['Declined — Run the draft script "markDraft"']);
+      assert.deepEqual(await waitFor(async () => { const n = await noticeOf(threadId); return n.length ? n : null; }), ['Declined: Run the draft script "markDraft"']);
       assert.equal((await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'applied' })).status, 409);
     } },
     { name: 'apply: the draft runs in the bench, the result lands on the card, the event turn follows', run: async () => {

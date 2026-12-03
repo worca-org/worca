@@ -80,8 +80,8 @@ test('event and notice text: applied names the project, failed carries the code,
     '[worca event] clone card card_1 applied: cloned and registered; project api at /p/api; "Clone acme/api as project api"');
   assert.equal(cloneEventPrompt({ cardId: 'card_1', state: 'failed', card, result: { code: 'auth-failed', error: 'x [/worca context] y' } }),
     '[worca event] clone card card_1 failed (auth-failed): x (/worca context) y; "Clone acme/api as project api"');
-  assert.equal(cloneNoticeText({ state: 'applied', card, result: { project: { path: '/p/api' } } }), 'Cloned — Clone acme/api as project api · /p/api');
-  assert.equal(cloneNoticeText({ state: 'failed', card, result: { error: 'nope' } }), 'Could not clone — Clone acme/api as project api: nope');
+  assert.equal(cloneNoticeText({ state: 'applied', card, result: { project: { path: '/p/api' } } }), 'Cloned: Clone acme/api as project api · /p/api');
+  assert.equal(cloneNoticeText({ state: 'failed', card, result: { error: 'nope' } }), 'Could not clone (Clone acme/api as project api): nope');
 });
 
 // ── the route, over the real server (WORCA_MOCK) ─────────────────────────────
@@ -156,7 +156,7 @@ test('clone route: decline flips + event turn, wrong verbs/states refused, an up
       const r = await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'declined' });
       assert.equal(r.status, 200, await r.clone().text());
       assert.equal((await r.json()).block.state, 'declined');
-      assert.deepEqual(await waitFor(async () => { const n = await noticeOf(threadId); return n.length ? n : null; }), ['Declined — Clone acme/declined-repo as project declined-repo']);
+      assert.deepEqual(await waitFor(async () => { const n = await noticeOf(threadId); return n.length ? n : null; }), ['Declined: Clone acme/declined-repo as project declined-repo']);
       assert.equal((await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'applied' })).status, 409);
     } },
     { name: 'route: a refusal known up front (the folder exists) fails the card at once, with its code', run: async () => {
@@ -170,7 +170,7 @@ test('clone route: decline flips + event turn, wrong verbs/states refused, an up
       assert.match(j.block.error, /already exists/);
       assert.ok(j.turn, 'the event turn started');
       const notices = await waitFor(async () => { const n = await noticeOf(threadId); return n.length ? n : null; });
-      assert.match(notices[0], /^Could not clone — Clone acme\/already-here as project already-here: .*already exists/);
+      assert.match(notices[0], /^Could not clone \(Clone acme\/already-here as project already-here\): .*already exists/);
     } },
   ]);
 });
@@ -189,7 +189,7 @@ test('follow: a cloning card flips to applied when its job is done (event turn n
       assert.deepEqual(done.card.result, { ok: true, jobId: 'cln_fake0001', project: { name: 'followed', path: join(projectsRoot, 'followed') } });
       assert.equal(done.card.url, 'https://github.com/acme/followed.git', 'the card survives the sub-patch');
       const notices = await waitFor(async () => { const n = await noticeOf(threadId); return n.length ? n : null; });
-      assert.equal(notices[0], `Cloned — Clone acme/followed as project followed · ${join(projectsRoot, 'followed')}`);
+      assert.equal(notices[0], `Cloned: Clone acme/followed as project followed · ${join(projectsRoot, 'followed')}`);
     } },
     { name: 'follow: a failed job fails the card with the job\'s code and error', run: async () => {
       const { threadId, cardId } = await seedCard('refused');

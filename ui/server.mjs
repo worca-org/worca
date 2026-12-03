@@ -4644,7 +4644,7 @@ const chatQueues = new Map();       // key -> { tail, depth }
 function enqueueChatWork(key, fn) {
   const q = chatQueues.get(key) || { tail: Promise.resolve(), depth: 0 };
   if (q.depth >= CHAT_QUEUE_MAX) {
-    console.error(`[worca-ui] chat queue for ${key} is full (${CHAT_QUEUE_MAX}) — dropping inbound work`);
+    console.error(`[worca-ui] chat queue for ${key} is full (${CHAT_QUEUE_MAX}); dropping inbound work`);
     return q.tail;
   }
   q.depth += 1;
@@ -8453,7 +8453,7 @@ async function applySettingsPatch(body, { person = null } = {}) {
     if (hasTitleModelKey) asSettingsField('titleModel', () => {
       assertTitleModelInput(titleModelInput);
       if (titleModelInput !== '' && titleModelInput !== null && !catalogHasModel(titleModelInput)) {
-        throw new Error(`unknown model ${JSON.stringify(String(titleModelInput))} — pick one from the catalog`);
+        throw new Error(`unknown model ${JSON.stringify(String(titleModelInput))}; pick one from the catalog`);
       }
     });
     if (hasHideBuiltinKey) asSettingsField('hideBuiltinModels', () => assertHideBuiltinModelsInput(body.hideBuiltinModels)); if (hasHideEnginesKey) asSettingsField('hideBuiltinEngines', () => assertHideBuiltinEnginesInput(body.hideBuiltinEngines));
@@ -9101,7 +9101,7 @@ function askWebAccessFor(threadId, ctx) {
     const pinned = chatScopeOf(ctx || {});
     return askWebAccess({ projectKey: pinned?.projectKey || null, chatHosts: chatWebHosts(askListMessages(threadId)) });
   } catch (err) {
-    console.warn(`[worca-ask] web access resolve failed (${err?.message || err}) — web stays off`);
+    console.warn(`[worca-ask] web access resolve failed (${err?.message || err}); web stays off`);
     return WEB_OFF;
   }
 }
@@ -9777,7 +9777,7 @@ async function namingCatalog(scope = null) {
   const picked = resolveNamingModel(await modelForJob('naming', { scope }), rows, modelCostConfig);
   if (picked.stale && !warnedStaleNaming.has(picked.stale)) {
     warnedStaleNaming.add(picked.stale);
-    console.warn(`[worca] namingModel ${JSON.stringify(picked.stale)} is no longer in the catalog — run naming uses ${picked.model || 'no model (its fallback name)'} until the setting is fixed`);
+    console.warn(`[worca] namingModel ${JSON.stringify(picked.stale)} is no longer in the catalog; run naming uses ${picked.model || 'no model (its fallback name)'} until the setting is fixed`);
   }
   return { rows, picked };
 }
@@ -10004,7 +10004,7 @@ async function startAgentGen(input) {
   // Agent generation (Models › Jobs): the stored model, else (unset or stale) the Everyday role, else Worca's default; none: 409.
   const job = await requireJobModel('agentGen');   // a refusal throws JobModelRefusal: the route answers 409
   const pick = resolveAgentGenModel({ model: job.model, effort: job.effort ?? null }, await listModels(''));
-  const stale = job.stale || pick.stale; if (stale) console.warn(`[worca] agentGenModel ${JSON.stringify(stale)} is no longer in the catalog — agent generation uses ${pick.model || 'the CLI default'}`);
+  const stale = job.stale || pick.stale; if (stale) console.warn(`[worca] agentGenModel ${JSON.stringify(stale)} is no longer in the catalog; agent generation uses ${pick.model || 'the CLI default'}`);
   const orch = createAgentGen({
     ...input,
     claude: {
@@ -10403,7 +10403,7 @@ export async function bootMaintenance({ log, onReconciled } = {}) {
       console.log(`[worca-ui] run-root sweep: kept ${r.keep.length}, removed ${r.removed.length}, quarantined ${r.quarantined.length}`);
     }
     if (r.failed.length) {
-      console.error(`[worca-ui] run-root sweep: ${r.failed.length} run root(s) SKIPPED — run-root lookup failed; nothing was removed`);
+      console.error(`[worca-ui] run-root sweep: ${r.failed.length} run root(s) SKIPPED; run-root lookup failed; nothing was removed`);
       for (const w of r.warnings) console.error(`[worca-ui]   ${w}`);
     }
   } catch (err) {
@@ -10433,12 +10433,12 @@ export async function bootMaintenance({ log, onReconciled } = {}) {
         console.log(`[worca-ui] legacy worktree sweep: kept ${r.keep.length}, removed ${r.removed.length}, quarantined ${r.quarantined.length} across ${r.projects} project(s)`);
       }
       if (r.failed.length) {
-        console.error(`[worca-ui] legacy worktree sweep: ${r.failed.length} worktree(s) SKIPPED — pipelines-row lookup failed; nothing was removed`);
+        console.error(`[worca-ui] legacy worktree sweep: ${r.failed.length} worktree(s) SKIPPED; pipelines-row lookup failed; nothing was removed`);
       }
       for (const w of r.warnings) console.warn(`[worca-ui]   ${w}`);
     }
   } catch (err) {
-    console.error(`[worca-ui] legacy worktree sweep failed: ${err && err.message ? err.message : err} — nothing was removed`);
+    console.error(`[worca-ui] legacy worktree sweep failed: ${err && err.message ? err.message : err}; nothing was removed`);
   }
 
   // Terminal (#573): kill shells a crashed server left (and the jobs under them), mark their rows
@@ -10749,7 +10749,7 @@ if (isMain) {
   // block itself; this branch is for `node ui/server.mjs` run by hand or a race.
   server.on('error', (err) => {
     if (err && err.code === 'EADDRINUSE') {
-      console.error(`[worca-ui] port ${PORT} is already in use — is the UI already running?`);
+      console.error(`[worca-ui] port ${PORT} is already in use; is the UI already running?`);
       console.error(`[worca-ui] check with \`worca ui status\`, restart with \`worca ui restart\`, or pick a port: \`worca ui --port <n>\``);
       process.exit(1);
     }
@@ -10799,7 +10799,7 @@ if (isMain) {
       pid: process.pid, host: HOST, port, token: uiControl.token,
       version: PKG_VERSION, startedAt: uiControl.startedAt,
     }).then(() => { wroteInstanceFile = true; }, (err) => {
-      console.error(`[worca-ui] could not write the instance file (\`worca ui stop\` cannot stop this server — use Ctrl+C): ${err && err.message ? err.message : err}`);
+      console.error(`[worca-ui] could not write the instance file (\`worca ui stop\` cannot stop this server; use Ctrl+C): ${err && err.message ? err.message : err}`);
     });
     ensureSetupMarker({ isFresh: isFreshInstall() }).catch((err) => console.error(`[worca-ui] setup marker at boot failed: ${err && err.message ? err.message : err}`));
     try { channelHost.start(); } catch (err) {

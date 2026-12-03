@@ -1082,7 +1082,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     const a = el('a'); a.href = url; a.download = 'team-setup.json'; doc.body.append(a); a.click(); a.remove();
     win.setTimeout(() => win.URL.revokeObjectURL(url), 1000);   // not 0: Firefox can cancel a download whose URL is revoked at once
     const left = (r.data.warnings || []).filter((w) => w.startsWith('models.roles.')).map((w) => {
-      const [path, why] = w.split(': '); return `${ROLE_LABELS[path.split('.').at(-1)] || path} (${why.replace(/ — left out$/, '')})`;
+      const [path, why] = w.split(': '); return `${ROLE_LABELS[path.split('.').at(-1)] || path} (${why.replace(/(?:;| —) left out$/, '')})`;
     });
     S.note = `Saved team-setup.json. It has no network settings, model sources or keys.${left.length ? ` Left out: ${left.join(', ')}.` : ''}`;
     paintFoot();

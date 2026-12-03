@@ -65,7 +65,7 @@ test('event and notice text: scope in words, context tags defused', () => {
     '[worca event] web card card_1 failed: x (worca context) y; "Read jev.example.dev"');
   assert.equal(webNoticeText({ state: 'applied', card, result: { scope: 'chat' } }), 'Allowed jev.example.dev for this chat');
   assert.equal(webNoticeText({ state: 'applied', card, result: { scope: 'always' } }), 'Always allowing jev.example.dev');
-  assert.equal(webNoticeText({ state: 'declined', card }), 'Declined — Read jev.example.dev');
+  assert.equal(webNoticeText({ state: 'declined', card }), 'Declined: Read jev.example.dev');
   assert.equal(webNoticeText({ state: 'failed', card, result: { error: 'nope' } }), 'Could not allow jev.example.dev: nope');
 });
 
@@ -178,7 +178,7 @@ test('route: decline flips the card and runs the event turn; wrong verbs, scopes
   const r = await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'declined' });
   assert.equal(r.status, 200, await r.clone().text());
   assert.equal((await r.json()).block.state, 'declined');
-  assert.deepEqual(await waitFor(async () => { const n = await noticeOf(threadId); return n.length ? n : null; }), ['Declined — Read declined.example']);
+  assert.deepEqual(await waitFor(async () => { const n = await noticeOf(threadId); return n.length ? n : null; }), ['Declined: Read declined.example']);
   assert.equal((await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'applied', scope: 'chat' })).status, 409);
 });
 

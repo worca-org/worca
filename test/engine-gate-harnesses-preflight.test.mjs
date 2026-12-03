@@ -38,7 +38,7 @@ test('Review Focus 2: a Claude-default start with a step pinned to Codex while C
     claude: {}, overlay: { nodes: { n_plan: { model: 'gpt-5.5', engine: 'codex' } } } });
   const r = await o.engineStartRefusal();
   assert.deepEqual([r.overridable, r.engines], [false, ['codex']]);
-  assert.match(r.error, /^engine codex \(Plan\): .* is not signed in — run `codex login`/);
+  assert.match(r.error, /^engine codex \(Plan\): .* is not signed in; run `codex login`/);
 });
 
 test('a saved remote default steps aside BEFORE the engine checks: a signed-out pinned Codex still refuses the start', POSIX, async () => {

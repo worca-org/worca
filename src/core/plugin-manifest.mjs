@@ -145,20 +145,20 @@ export function negotiatedApi(range, apis = WORCA_PLUGIN_APIS) {
  *  layer and appends ` — ignored`; `plugin-workflows` uses NOT_GRAPH_V2 verbatim as a
  *  skip reason. Exported so those three sites can never drift apart — never re-word
  *  either string in a second place. */
-export const NOT_META_V2 = 'not a meta v2 sidecar (declare "metaVersion": 2 with typed inputs/outputs) — plugin API 3 no longer reads channel sidecars';
-export const NOT_GRAPH_V2 = 'not a version-2 graph template (nodes/wires) — port the "steps" pipeline';
+export const NOT_META_V2 = 'not a meta v2 sidecar (declare "metaVersion": 2 with typed inputs/outputs); plugin API 3 no longer reads channel sidecars';
+export const NOT_GRAPH_V2 = 'not a version-2 graph template (nodes/wires); port the "steps" pipeline';
 
 /** The ONE sentence for a plugin that ships agent ask forms without negotiating
  *  the API that honours them. Used verbatim by `agent-registry.scanLayer` (the
  *  load-time strip) and by `validatePluginDir` (the author-time warning), so the
  *  two can never drift — never re-word it in a second place. */
 export const ASK_NEEDS_API_4 = `ask forms need plugin API ${WORCA_ASK_FORMS_API}`
-  + ' (declare "engines": { "worca-cc-api": ">=4 <5" }) — the ask block is ignored and the agent keeps generic questions';
+  + ' (declare "engines": { "worca-cc-api": ">=4 <5" }); the ask block is ignored and the agent keeps generic questions';
 
 /** The ONE sentence for a plugin that declares MCP servers without negotiating
  *  WORCA_MCP_API: validatePluginDir's warning and ignoredContributions' reason. */
 export const MCP_NEEDS_API_5 = `MCP servers need plugin API ${WORCA_MCP_API}`
-  + ' (declare "engines": { "worca-cc-api": ">=5 <6" }) — the mcpServers block is ignored';
+  + ' (declare "engines": { "worca-cc-api": ">=5 <6" }); the mcpServers block is ignored';
 
 /** True when a RAW manifest declares at least one MCP server that this host
  *  strips because the plugin negotiates below WORCA_MCP_API. */
@@ -245,7 +245,7 @@ export function apiMismatchMessage(mismatch) {
   if (!mismatch) return '';
   const { builtFor, agents, workflows, scripts } = mismatch;
   return `built for plugin API ${builtFor ?? 'an older version'}; this version of worca requires `
-    + `plugin API ${WORCA_AGENT_DATA_API} for agents and pipeline templates — update or reinstall the plugin `
+    + `plugin API ${WORCA_AGENT_DATA_API} for agents and pipeline templates; update or reinstall the plugin `
     + `(${agents} agent(s), ${scripts ? `${scripts} script(s), ` : ''}${workflows} template(s) ignored)`;
 }
 
@@ -399,7 +399,7 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
 
       const browsers = inputs.filter((x) => x.type === 'task-browser').length;
       if (browsers !== 1) {
-        errors.push(`${at} ("${id}"): must declare exactly ONE input of type "task-browser" (found ${browsers}) — it is what produces the task (spec §7.4)`);
+        errors.push(`${at} ("${id}"): must declare exactly ONE input of type "task-browser" (found ${browsers}); it is what produces the task (spec §7.4)`);
       }
       // multiProfile: the source can hold several independent configurations
       // (two Jira servers, two GitHub orgs), each bound to a project/workspace.
@@ -452,7 +452,7 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
         ...(capsRaw.liveStatus === true && capsRaw.interactive === true ? { liveStatus: true } : {}),
       };
       if (capsRaw.liveStatus === true && capsRaw.interactive !== true) {
-        warnings.push(`${at} ("${id}"): capabilities.liveStatus needs interactive — ignored`);
+        warnings.push(`${at} ("${id}"): capabilities.liveStatus needs interactive; ignored`);
       }
       if (!capabilities.inbound && !capabilities.outbound) {
         errors.push(`${at} ("${id}"): capabilities cannot disable both inbound and outbound`);
@@ -513,7 +513,7 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
       if (m.efforts !== undefined) {
         if (!Array.isArray(m.efforts)) { errors.push(`${at} ("${id}"): "efforts" must be an array`); return; }
         for (const e of m.efforts) {
-          if (!allowedEfforts.includes(e)) { errors.push(`${at} ("${id}"): unknown effort ${JSON.stringify(e)} — must be one of ${allowedEfforts.join(' | ')}`); return; }
+          if (!allowedEfforts.includes(e)) { errors.push(`${at} ("${id}"): unknown effort ${JSON.stringify(e)}; must be one of ${allowedEfforts.join(' | ')}`); return; }
         }
         efforts.push(...allowedEfforts.filter((e) => m.efforts.includes(e))); // canonical order, deduped
       }
@@ -530,7 +530,7 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
         // host that grows the reserved list (e.g. CLAUDE_CODE_SUBAGENT_MODEL)
         // must not retroactively brick installed/marketplace plugins. The
         // user's own catalog (settings.mjs) still hard-rejects: that author CAN fix it.
-        if (isReservedModelEnvKey(k) || isMcpRegistryEnvKey(k)) { warnings.push(`${at} ("${id}"): env key ${JSON.stringify(k)} is reserved — ignored`); continue; }
+        if (isReservedModelEnvKey(k) || isMcpRegistryEnvKey(k)) { warnings.push(`${at} ("${id}"): env key ${JSON.stringify(k)} is reserved; ignored`); continue; }
         if (isSecretRef(v)) {
           if (!secretKeys.has(v.secret)) { errors.push(`${at} ("${id}"): env ${k} references undeclared modelSecrets key ${JSON.stringify(v.secret)}`); continue; }
           env[k] = { secret: v.secret };
@@ -563,23 +563,23 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
           throw new Error('upstream.apiKey in a plugin must be a ${VAR} reference, never a literal key');
         }
         const clash = upstream ? upstreamEnvConflict(env) : null;
-        if (clash) { warnings.push(`${at} ("${id}"): env key ${JSON.stringify(clash)} is set by the bridge for an upstream entry — ignored`); delete env[clash]; }
+        if (clash) { warnings.push(`${at} ("${id}"): env key ${JSON.stringify(clash)} is set by the bridge for an upstream entry; ignored`); delete env[clash]; }
       } catch (e) {
         errors.push(`${at} ("${id}"): ${e.message}`);
         return;
       }
       // §3.1a: codex ignores routing env; its upstream may only be an OpenAI-compatible Responses endpoint.
       if (engine === 'codex' && Object.keys(env).length) {
-        errors.push(`${at} ("${id}"): a codex model takes no env — codex ignores routing env`);
+        errors.push(`${at} ("${id}"): a codex model takes no env; codex ignores routing env`);
         return;
       }
       // A model of an own-sign-in engine (Cursor, Gemini CLI, Goose, OpenCode, Qwen Code) runs through the engine's own sign-in: no routing env, no upstream.
       if (OWN_SIGNIN_ENGINES.includes(engine) && Object.keys(env).length) {
-        errors.push(`${at} ("${id}"): ${aModelOf(engine)} takes no env — ${ownSignInNote(engine)}`);
+        errors.push(`${at} ("${id}"): ${aModelOf(engine)} takes no env; ${ownSignInNote(engine)}`);
         return;
       }
       if (OWN_SIGNIN_ENGINES.includes(engine) && upstream) {
-        errors.push(`${at} ("${id}"): ${aModelOf(engine)} takes no upstream — ${ownSignInNote(engine)}`);
+        errors.push(`${at} ("${id}"): ${aModelOf(engine)} takes no upstream; ${ownSignInNote(engine)}`);
         return;
       }
       const idWhy = modelIdProblem(engine, id);
@@ -589,7 +589,7 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
       }
       // A copilot model runs through the Copilot CLI's own sign-in: no routing env, no upstream.
       if (engine === 'copilot' && (Object.keys(env).length || upstream)) {
-        errors.push(`${at} ("${id}"): a copilot model takes no ${upstream ? 'upstream' : 'env'} — the Copilot CLI connects with its own sign-in`);
+        errors.push(`${at} ("${id}"): a copilot model takes no ${upstream ? 'upstream' : 'env'}; the Copilot CLI connects with its own sign-in`);
         return;
       }
       const codexWhy = engine === 'codex' ? codexUpstreamProblem(upstream) : null;
@@ -814,7 +814,7 @@ export function validatePluginDir(absDir, { strict = false, builtinMetas } = {})
     for (const f of files.filter((x) => x.endsWith('.md'))) {
       const stem = f.slice(0, -3);
       if (!files.includes(`${stem}.meta.json`)) {
-        push('warn', `agents/${f}: no ${stem}.meta.json sidecar — the registry will ignore it`);
+        push('warn', `agents/${f}: no ${stem}.meta.json sidecar; the registry will ignore it`);
       }
     }
   }

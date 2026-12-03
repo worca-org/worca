@@ -216,7 +216,7 @@ test('renderTeamCard: the switch, the branch line, a push error with 1a\'s hint,
   assert.deepEqual(pressed(on), [['local', 'false'], ['team', 'false'], ['both', 'true']], 'on without a load (an older server) is Both');
   const only = renderTeamCard({ ...TEAM, load: 'team', caps: { teamMaxFiles: 30 } }, { doc });
   assert.deepEqual(pressed(only), [['local', 'false'], ['team', 'true'], ['both', 'false']]);
-  assert.match(only.querySelector('.hint').textContent, /^Runs and chats load the team's notes only — your shared notes and teammates' \(every note scoped to files, and the newest 30 that always load\)/);
+  assert.match(only.querySelector('.hint').textContent, /^Runs and chats load the team's notes only: your shared notes and teammates' \(every note scoped to files, and the newest 30 that always load\)/);
   assert.match(on.querySelector('.mem-team-sync-text').textContent, /^Branch worca-memory at abcdef1 · fetched \d{4}-\d\d-\d\d \d\d:\d\d$/);
   assert.match(on.querySelector('.mem-team-error').textContent, /Last push failed \(.+\): remote: error: GH006/);
   assert.match(on.querySelector('.mem-team-hint').textContent, /^To fix: exempt `worca-memory` from branch protection/);
@@ -247,7 +247,7 @@ test('renderTeamNotes: one label per state (a tracked copy reads Shared), why a 
   const row = (n) => list.querySelector(`.mem-team-row[data-name="${n}"]`);
   assert.deepEqual(['a', 'b', 'c', 'd', 'e', 'f'].map((n) => row(n).querySelector('.badge').textContent), ['Shared', 'Blocked', 'Pending push', 'Held', 'Local only', 'Team only']);
   assert.match(row('b').querySelector('.mem-team-detail').textContent, /line 4: an email address/);
-  assert.equal(row('b').querySelector('.mem-team-findings li').textContent, 'an email address — line 4');
+  assert.equal(row('b').querySelector('.mem-team-findings li').textContent, 'an email address, line 4');
   assert.match(row('c').querySelector('.mem-team-detail').textContent, /PUSH_REJECTED/);
   assert.deepEqual(['d', 'e', 'a'].map((n) => !!row(n).querySelector('.mem-team-compare')), [true, true, false]);
   assert.deepEqual(['a', 'f', 'b'].map((n) => !!row(n).querySelector('.mem-team-remove')), [true, true, false]);
@@ -267,10 +267,10 @@ test('renderTeamNotes copy: a team-only delete promises no local copy; a copy th
   ] }, { doc });
   const detail = (n) => list.querySelector(`.mem-team-row[data-name="${n}"] .mem-team-detail`).textContent;
   assert.match(detail('mine'), /Your local copy stays here\.$/);
-  assert.equal(detail('theirs'), 'Being removed from the team — the last push failed (remote: refused).');
+  assert.equal(detail('theirs'), 'Being removed from the team; the last push failed (remote: refused).');
   assert.match(detail('gone'), /^No longer on the team/);
   assert.match(detail('newer'), /^The team has a newer version/);
-  assert.equal(detail('wait'), 'Waiting to be pushed — the last push failed (fatal: first).');
+  assert.equal(detail('wait'), 'Waiting to be pushed; the last push failed (fatal: first).');
 });
 
 test('renderTeamNotes in Team mode: a local copy that does not load says so — the team\'s version of a clash is the one loaded', () => {

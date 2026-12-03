@@ -260,7 +260,7 @@ test('plugin export: a built-in script key only warns; a user script is BUNDLED 
   const cases = JSON.parse(await readFile(join(target, 'scripts', 'mine.tests.json'), 'utf8'));
   assert.deepEqual(cases.cases.map((k) => k.id), ['scratchy'], 'a project case cannot travel');
   assert.ok(applied.warnings.some((w) =>
-    /script "mine": 1 test case\(s\) that run in a project folder were not bundled — a shared case runs in a scratch folder/.test(w)),
+    /script "mine": 1 test case\(s\) that run in a project folder were not bundled; a shared case runs in a scratch folder/.test(w)),
   applied.warnings.join('\n'));
   assert.equal(applied.validation.ok, true, JSON.stringify(applied.validation.problems));
 
@@ -296,7 +296,7 @@ test("another plugin's script is refused — bundling it would create two owners
     () => exportWorkflowPlugin({ workflowId: tpl.id, targetDir: target, dryRun: true }),
     (e) => {
       assert.equal(e.code, 'UNSUPPORTED');
-      assert.equal(e.message, 'cannot bundle "theirs" (owned by plugin "their-plugin") — a shared workflow bundles '
+      assert.equal(e.message, 'cannot bundle "theirs" (owned by plugin "their-plugin"); a shared workflow bundles '
         + 'only your own scripts; the recipient installs that plugin alongside, or you duplicate the script under your own name');
       return true;
     });

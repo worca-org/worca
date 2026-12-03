@@ -736,7 +736,7 @@ test('guardrails: a Changes round from a run with no stored set lands on Normal,
     await waitFor(() => audit().some((t) => /Guardrails: Normal, not Permissive/.test(t)), 60000);
     const got = await startedGuardrails(runId);
     assert.equal(got.id, 'normal');
-    assert.match(got.note, /Guardrails: Normal, not Permissive — the install default is Permissive/);
+    assert.match(got.note, /Guardrails: Normal, not Permissive: the install default is Permissive/);
   });
 });
 

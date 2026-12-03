@@ -562,7 +562,7 @@ Pull requests (add each number when it opens):
 
 **Use GitHub Copilot with a GitHub Enterprise Cloud data-residency tenant.**
 
-The Copilot card has a fourth account type, **GHE.com tenant**, and a **GHE.com host** field for `acme.ghe.com`. Sign-in, models, quota and every request then go to your tenant instead of github.com, and the sign-in link shows the tenant's own address. Changing the host signs you out first, after asking, because a sign-in belongs to one GitHub host. The same works from `worca models set copilot accountType=ghe-com enterpriseHost=…` and from Ask Worca. On a hosted instance with an outbound allow policy, worca lets the tenant through for you; the credential broker trusts a Copilot slot's own tenant gateway. When GitHub signs you in but then refuses Copilot access, the card now says so with GitHub's own reason (no more "stored token — sign in again"), and the server log records it.
+The Copilot card has a fourth account type, **GHE.com tenant**, and a **GHE.com host** field for `acme.ghe.com`. Sign-in, models, quota and every request then go to your tenant instead of github.com, and the sign-in link shows the tenant's own address. Changing the host signs you out first, after asking, because a sign-in belongs to one GitHub host. The same works from `worca models set copilot accountType=ghe-com enterpriseHost=…` and from Ask Worca. On a hosted instance with an outbound allow policy, worca lets the tenant through for you; the credential broker trusts a Copilot slot's own tenant gateway. When GitHub signs you in but then refuses Copilot access, the card now says so with GitHub's own reason (no more "stored token; sign in again"), and the server log records it.
 
 Chips: GHE.com tenant account type · host field · sign-in on your tenant · signs out on a host change · broker tenant gateway · egress allow added · honest refusal reason
 
@@ -941,8 +941,8 @@ Upgrading: plugin calls that went direct now go to the proxy. Add a tracker on y
 
 **Workspaces stop silently defaulting to a scan model.**
 
-A workspace keeps the scan model it was created with, and every re-scan — the automatic one
-after **Add projects** / **Remove**, and the header's Re-scan — runs on that saved pick. A
+A workspace keeps the scan model it was created with, and every re-scan (the automatic one
+after **Add projects** / **Remove**, and the header's Re-scan) runs on that saved pick. A
 workspace with no saved model (an older workspace, or one whose saved model left the catalog)
 does not fall back to a default: the re-scan opens the choose-a-model window (the same menu as
 the create wizard, pre-filled from Settings › Runs › Workspaces). Save it and the scan runs on
@@ -1003,8 +1003,8 @@ Pull requests (add each number when it opens):
 **The chat that opened a pull request sees its fix runs.**
 
 A pull-request card in Ask Worca now shows the PR's Watch PR status, live. When Watch PR (or Resolve) starts a fix run
-on that PR, the chat gets a live run card for it by itself — what started it (conflicts, failing checks, review
-comments) and, at the end, whether the fix was pushed — even when the chat was closed.
+on that PR, the chat gets a live run card for it by itself, showing what started it (conflicts, failing checks, review
+comments) and, at the end, whether the fix was pushed, even when the chat was closed.
 
 Chips: Ask Worca · Watch PR · fix runs
 

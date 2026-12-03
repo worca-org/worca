@@ -88,7 +88,7 @@ test('project card route: decline, apply create (folder + registry + chat switch
       assert.equal((await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'saved' })).status, 400);
       const r = await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'declined' });
       assert.equal((await r.json()).block.state, 'declined');
-      assert.deepEqual(await waitFor(async () => { const n = await noticeOf(threadId); return n.length ? n : null; }), ['Declined — Create declined-one']);
+      assert.deepEqual(await waitFor(async () => { const n = await noticeOf(threadId); return n.length ? n : null; }), ['Declined: Create declined-one']);
       assert.equal((await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'applied' })).status, 409);
       assert.equal(existsSync(join(projectsRoot, 'declined-one')), false);
       assert.deepEqual((await mod._testing.resolveAskContext(threadId, {}, [])).cards.find((c) => c.id === cardId),
@@ -114,7 +114,7 @@ test('project card route: decline, apply create (folder + registry + chat switch
       assert.deepEqual(snap.messages.slice(at, at + 4).map((m) => m.role), ['assistant', 'system', 'user', 'assistant'], 'card → divider → event → answer');
       const ev = snap.messages[at + 2].blocks[0];
       assert.equal(ev.quiet, true, 'the divider and the card already say it (P4a S3)');
-      assert.equal(ev.text, `Created — Create landing-page · ${join(projectsRoot, 'landing-page')}`);
+      assert.equal(ev.text, `Created: Create landing-page · ${join(projectsRoot, 'landing-page')}`);
     } },
     { name: 'apply broadcasts projects-changed (every Projects list refreshes)', run: async () => {
       const ws = new WebSocket(`${base.replace('http', 'ws')}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
@@ -145,7 +145,7 @@ test('project card route: decline, apply create (folder + registry + chat switch
       assert.ok(!(snap.thread.context && snap.thread.context.projectKey), 'no switch');
       assert.ok(!divider(snap, 'Switched to taken-one'));
       const notices = await waitFor(async () => { const n = await noticeOf(threadId); return n.length ? n : null; });
-      assert.match(notices[0], /^Could not create — Create taken-one: .*already exists/);
+      assert.match(notices[0], /^Could not create \(Create taken-one\): .*already exists/);
     } },
   ]);
 });

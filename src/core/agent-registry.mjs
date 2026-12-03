@@ -270,8 +270,8 @@ export function scanMetaLayer(dir, origin, { normalize, tag, requireMetaV2 = fal
     // layers keep the v1 path until the engine cut-over.
     if (requireMetaV2 && Number(parsed?.metaVersion) !== 2) {
       const builtForText = builtFor == null ? 'an older plugin API' : `plugin API ${builtFor}`;
-      console.warn(`[${tag}] ${origin}/${f}: built for ${builtForText} — ${NOT_META_V2} — ignored`);
-      drop(f, `built for ${builtForText} — ${NOT_META_V2}`);
+      console.warn(`[${tag}] ${origin}/${f}: built for ${builtForText}; ${NOT_META_V2}; ignored`);
+      drop(f, `built for ${builtForText}; ${NOT_META_V2}`);
       continue;
     }
     // Capture the normalizer's own reason rather than re-deriving one: the LAST
@@ -305,7 +305,7 @@ function scanLayer(dir, origin, { requireMetaV2 = false, builtFor = null, onDrop
     // never sees a live-edited linked dir or a hand-written user sidecar.
     if (meta.agentFile
       && (isAbsolute(meta.agentFile) || !resolve(dir, meta.agentFile).startsWith(resolve(dir) + sep))) {
-      console.warn(`[agent-registry] ${origin}/${f}: agentFile "${meta.agentFile}" resolves outside the agents dir — ignored`);
+      console.warn(`[agent-registry] ${origin}/${f}: agentFile "${meta.agentFile}" resolves outside the agents dir; ignored`);
       drop(f, `agentFile "${meta.agentFile}" resolves outside the agents dir`);
       continue;
     }

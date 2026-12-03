@@ -319,7 +319,7 @@ test('a role on a model neither in the catalog nor imported is still refused, fi
     access: { copilot: { importModels: ['claude-opus-5.5'] } },
     models: { modelRoles: { claude: { deep: { model: 'copilot-not-picked' } } } },
   }, deps), (err) => err instanceof SetupFieldError && err.field.startsWith('models.modelRoles')
-    && /unknown model "copilot-not-picked" — add it to the catalog first/.test(err.message));
+    && /unknown model "copilot-not-picked"; add it to the catalog first/.test(err.message));
   assert.equal(readFileSync(settingsPath(), 'utf8'), before);
 });
 
@@ -329,7 +329,7 @@ test('a pending Copilot model on a Codex role is refused: Copilot imports run on
   await assert.rejects(planSetupApply({
     access: { copilot: { importModels: ['claude-opus-5.5'] } },
     models: { modelRoles: { codex: { deep: { model: 'copilot-claude-opus-5.5' } } } },
-  }, deps), (err) => err.field.startsWith('models.modelRoles') && /runs on Claude Code — this slot picks a model OpenAI Codex can run/.test(err.message));
+  }, deps), (err) => err.field.startsWith('models.modelRoles') && /runs on Claude Code; this slot picks a model OpenAI Codex can run/.test(err.message));
 });
 
 test('a failed import marks its role tests not run and offers Retry from the import', async () => {
@@ -521,7 +521,7 @@ test('models.askModels: an unknown model is refused with the Chat model label, f
   await assert.rejects(planSetupApply({ models: { askModels: { claude: { model: 'no-such-model' } } } }, deps), (e) => {
     assert.ok(e instanceof SetupFieldError);
     assert.equal(e.field, 'models.askModels.claude');
-    assert.match(e.message, /^“Chat model”: unknown model "no-such-model" — add it to the catalog first\.$/);
+    assert.match(e.message, /^“Chat model”: unknown model "no-such-model"; add it to the catalog first\.$/);
     assert.doesNotMatch(e.message, INTERNAL_KEY);
     return true;
   });

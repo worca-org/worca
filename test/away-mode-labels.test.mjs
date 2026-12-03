@@ -109,14 +109,14 @@ test('status actions: modes per toggle ("I\'m back" = here), same buttons withou
 });
 
 test('awayAnswersSummary: the one line every end-of-run channel uses', () => {
-  assert.equal(awayAnswersSummary({ decisions: 5, flagged: 2 }), '5 answers while you were away — 2 to check');
-  assert.equal(awayAnswersSummary({ decisions: 1, flagged: 0 }), '1 answer while you were away — nothing to check');
+  assert.equal(awayAnswersSummary({ decisions: 5, flagged: 2 }), '5 answers while you were away, 2 to check');
+  assert.equal(awayAnswersSummary({ decisions: 1, flagged: 0 }), '1 answer while you were away, nothing to check');
   assert.equal(awayAnswersSummary({ decisions: 0, flagged: 0 }), null);
   assert.equal(awayAnswersSummary(null), null);
-  assert.equal(awayAnswersSummary({ decisions: 2, flagged: 9 }), '2 answers while you were away — 2 to check', 'never more to check than answers');
+  assert.equal(awayAnswersSummary({ decisions: 2, flagged: 9 }), '2 answers while you were away, 2 to check', 'never more to check than answers');
   // Per-question counts win over the per-ask ones when the run has them.
-  assert.equal(awayAnswersSummary({ decisions: 1, flagged: 1, answers: 7, checks: 2 }), '7 answers while you were away — 2 to check');
-  assert.equal(awayAnswersSummary({ decisions: 1, flagged: 0, answers: 3, checks: 0 }), '3 answers while you were away — nothing to check');
+  assert.equal(awayAnswersSummary({ decisions: 1, flagged: 1, answers: 7, checks: 2 }), '7 answers while you were away, 2 to check');
+  assert.equal(awayAnswersSummary({ decisions: 1, flagged: 0, answers: 3, checks: 0 }), '3 answers while you were away, nothing to check');
 });
 
 test('awayAnswerCounts: counts the rows the answers list shows, not the stored asks', () => {

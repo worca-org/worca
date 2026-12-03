@@ -344,7 +344,7 @@ test('malformed questions file: audited, no gate, single run', { timeout: 60000 
   assert.equal(runs, 1, 'and must not resume');
   assert.deepEqual(readStepQuestions(orch.getState().id), []);
   assert.ok(auditLines(orch.getState().id).includes(
-    'Implementation: questions file was malformed — proceeding without asking (round 1).'),
+    'Implementation: questions file was malformed; proceeding without asking (round 1).'),
   `audit line missing: ${JSON.stringify(auditLines(orch.getState().id))}`);
 });
 

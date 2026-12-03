@@ -1528,7 +1528,7 @@ test('saved, base conflict and no PR: a level change shows and hides the conflic
 test('saved, quiescent: a v2 run that drained without End says so in the row (case 16); the Overview has no note of its own', async () => {
   const quiet = await saved({ ...moment(7), status: 'done', endReached: false });
   assert.equal(needOf(quiet.screen).dataset.need, 'warnings');
-  assert.equal(needText(quiet.screen), 'finished at quiescence — End not reached');
+  assert.equal(needText(quiet.screen), 'finished at quiescence: End not reached');
   assert.equal(quiet.screen.querySelector('.hd-ov-note'), null, 'the quiescence note went into the row');
   const ended = await saved(moment(7));
   assert.notEqual(needOf(ended.screen).dataset.need, 'warnings', 'a run that reached End has no warning');

@@ -293,14 +293,14 @@ test('a remote run\'s refused write into the rules copy is reported: warn line, 
   assert.deepEqual({ added: ch.added, modified: ch.modified, deleted: ch.deleted, rejected: ch.rejected, proposed: ch.proposed }, { added: [], modified: [], deleted: [], rejected: [], proposed: [] });
   assert.equal(ch.failed.length, 1);
   assert.deepEqual([ch.failed[0].scope, ch.failed[0].name], ['project', 'trap']);
-  assert.match(ch.failed[0].reason, /^written into the read-only rules copy — Claude requested permissions to edit .* which is a sensitive file\.$/);
+  assert.match(ch.failed[0].reason, /^written into the read-only rules copy: Claude requested permissions to edit .* which is a sensitive file\.$/);
   assert.deepEqual(totals, { added: 0, modified: 0, deleted: 0, rejected: 0, failed: 1, proposed: 0 });
   assert.deepEqual(ledger.changes, changes, 'the ledger carries the failed write too');
   assert.deepEqual([detail.memory.changes, detail.memory.totals], [changes, totals]);
-  assert.deepEqual(memoryAudit(detail.auditMarkdown), [['Memory: 0 proposal(s) (1 failed) by implementer', [`failed project/trap.md — ${ch.failed[0].reason}`]]]);
+  assert.deepEqual(memoryAudit(detail.auditMarkdown), [['Memory: 0 proposal(s) (1 failed) by implementer', [`failed project/trap.md: ${ch.failed[0].reason}`]]]);
   const warns = await memoryWarns(pdir);
   assert.deepEqual(warns.map((l) => [l.text, l.nodeId, l.executionId]),
-    [[`memory: project/trap.md written by implementer never reached the writable copy — ${ch.failed[0].reason}`, ...execs[0]]], JSON.stringify(warns));
+    [[`memory: project/trap.md written by implementer never reached the writable copy: ${ch.failed[0].reason}`, ...execs[0]]], JSON.stringify(warns));
   const st = await readScopeState(root, P);
   assert.equal(st.failedWrites, 1); assert.equal(st.lastFailedRunId, orch.pipeline.id); assert.equal(st.lastFailedAt, ch.at);
   assert.deepEqual(await readScopeState(root, GLOBAL_SCOPE), globalBefore, 'only the scope that was written to');
@@ -337,10 +337,10 @@ test('a remote run: a failed write followed by a successful write of the same fi
   assert.deepEqual(ledger.changes, changes);
   assert.deepEqual([detail.memory.changes, detail.memory.totals], [changes, totals]);
   assert.deepEqual(memoryAudit(detail.auditMarkdown), [
-    ['Memory: 1 proposal(s) (1 failed) by implementer', ['failed notes.md — disk full', 'write project/lesson.md']],
-    ['Memory: 0 proposal(s) (1 rejected) by implementer', [`rejected project/my notes.md — ${junk.reason}`]],
+    ['Memory: 1 proposal(s) (1 failed) by implementer', ['failed notes.md: disk full', 'write project/lesson.md']],
+    ['Memory: 0 proposal(s) (1 rejected) by implementer', [`rejected project/my notes.md: ${junk.reason}`]],
   ]);
-  assert.deepEqual((await memoryWarns(pdir)).map((l) => l.text), ['memory: notes.md written by implementer never reached the writable copy — disk full']);
+  assert.deepEqual((await memoryWarns(pdir)).map((l) => l.text), ['memory: notes.md written by implementer never reached the writable copy: disk full']);
   assert.deepEqual((await listProposals(root, { runId: orch.pipeline.id })).map((p) => [p.scope, p.name, p.kind]), [[`projects/${project.pk}`, 'lesson', 'write']]);
   assert.deepEqual(await listMemory(root, P), [], 'and nothing reached the store');
   assert.equal((await readScopeState(root, P)).failedWrites, 0, 'a write beside the scope dirs counts against no scope, and a rejected name is no failed write');
@@ -381,7 +381,7 @@ test('a remote run paused mid-execution: two syncs finishing together are one ch
   const paused = await readJson(join(orch1.getState().pipelineDir, 'memory.json'));
   assert.deepEqual(paused.changes.map((c) => [c.nodeId, c.executionId, c.agentKey, proposedOf(c), storeSide(c)]), [['n_a', 'x:a:1', 'a', ['global/race:write'], NOTHING]], 'ONE change entry, not two, in the ledger the resume reads');
   assert.deepEqual((await listProposals(root, { runId: orch1.pipeline.id })).map((p) => [p.scope, p.name, p.kind, p.agentKey, p.executionId]), [['global', 'race', 'write', 'a', 'x:a:1']], 'ONE proposal, by the execution that synced first');
-  assert.equal(logs.filter((l) => l.text === 'Memory: 1 proposal(s) by a: write global/race.md — waiting for approval in Settings › Memory').length, 1, JSON.stringify(logs.filter((l) => l.source === 'memory')));
+  assert.equal(logs.filter((l) => l.text === 'Memory: 1 proposal(s) by a: write global/race.md; waiting for approval in Settings › Memory').length, 1, JSON.stringify(logs.filter((l) => l.source === 'memory')));
   // The resume: a new harness on the saved point, which reconnects to the parked sandbox.
   const saved = readPipelineForResume(orch1.getState().id);
   assert.equal(saved.resumePoint.execEnv.kind, 'e2b');
@@ -443,7 +443,7 @@ test('a remote run that is stopped still proposes what the interrupted execution
   assert.equal((await readScopeState(root, P)).failedWrites, 1, 'the failed write is counted once');
   const by = ch.nodeId === 'final' ? 'the run end' : 'implementer';
   assert.deepEqual(memoryAudit((await readPipelineByKey(project.pk, orch.pipeline.id)).auditMarkdown),
-    [[`Memory: 1 proposal(s) (1 failed) by ${by}`, [`failed project/trap.md — ${ch.failed[0].reason}`, 'write project/midflight.md']]]);
+    [[`Memory: 1 proposal(s) (1 failed) by ${by}`, [`failed project/trap.md: ${ch.failed[0].reason}`, 'write project/midflight.md']]]);
 });
 
 test('stopPaused() on a remote run: what the paused execution wrote is proposed by the run-end sync, an emptied note as a deletion the store ignores', POSIX, async () => {

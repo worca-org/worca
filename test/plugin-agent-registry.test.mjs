@@ -201,7 +201,7 @@ test('a sidecar whose agentFile escapes its layer dir is DROPPED with a warning 
   try { reg = loadAgentRegistry(builtin, { userAgentsDir: user }); } finally { console.warn = orig; }
   assert.equal(reg.escaper, undefined, 'the escaping sidecar never reaches the registry');
   assert.ok(reg.honest, 'its neighbours in the same layer still load');
-  assert.ok(warned.some((w) => w === '[agent-registry] user/escaper.meta.json: agentFile "../../../../etc/passwd" resolves outside the agents dir \u2014 ignored'),
+  assert.ok(warned.some((w) => w === '[agent-registry] user/escaper.meta.json: agentFile "../../../../etc/passwd" resolves outside the agents dir; ignored'),
     warned.join('; '));
   // an absolute agentFile is refused the same way, even when it happens to
   // point back inside the layer

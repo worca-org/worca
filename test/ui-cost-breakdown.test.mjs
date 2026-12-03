@@ -262,7 +262,7 @@ test('History: the row that needs you counts the stored answers; no "Answered fo
   const note = secOf(ctx.window.document, 'overview').querySelector('.rd-sheet .rov-lead > .rov-need');
   assert.equal(note.hidden, false);
   assert.equal(note.dataset.need, 'away');
-  assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 2 answers while you were away — nothing to check.');
+  assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 2 answers while you were away, nothing to check.');
   assert.equal(note.querySelector('.rov-need-ic').dataset.icon, 'info', 'nothing to check: no warning');
   assert.doesNotMatch(note.textContent, /\$/, 'the row names no cost');
 });

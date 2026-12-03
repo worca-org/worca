@@ -8,7 +8,7 @@ it on start and hourly. There is no server and no account: **authority is push p
 that branch**, so protect it on your git host so only maintainers can push (the opposite of
 `worca-metrics`, which every teammate must be able to push to).
 
-Nothing about a run's own branches changes — `worca-policy` carries only `.worca-policy/policy.json`
+Nothing about a run's own branches changes, `worca-policy` carries only `.worca-policy/policy.json`
 and a README, and is never merged into anything.
 
 ## Soft by design
@@ -22,7 +22,7 @@ Every value in a policy carries a **kind**:
 | `hard` | Reserved. Accepted and treated as soft with a note in the run log; the editor does not offer it. A later version can enforce it without a format change. |
 
 No run is ever blocked by a policy. The two Chat web fields are the exception to "you can go past it": they only narrow (off, or a cap on hosts) and they bind, because web access is each developer's own opt-in. A soft cap that would pause an **unattended** run
-(`--yes`) warns instead — nobody is there to click "continue past" — and the record says so.
+(`--yes`) warns instead, nobody is there to click "continue past", and the record says so.
 
 ## What a policy can set
 
@@ -50,7 +50,7 @@ No run is ever blocked by a policy. The two Chat web fields are the exception to
 | Record runs to team metrics, minimum Worca version | a hint when "Include my runs" is off; a banner on an older client | soft |
 | Tag dimensions (`runs.tagDimensions`) | up to 10 `{ key, label, values?, required?, default? }` run-tag keys: one New run slot each, a picker of the allowed values; `default` pre-fills it (one of the values, when there are values). A mandatory (`required`) key the run does not carry records a `tag-missing:cc` finding: mandatory keys warn, or block a start with Require mandatory tags on. Setting it replaces the developer's Settings › Labels & cost tags rows and makes them read-only | soft |
 | Require mandatory tags (`runs.enforceTags`) | bool. On: a run cannot start (New run, Chat, schedules, Run after, API, CLI) while a mandatory tag has no value after pre-fill, or a tag is outside its values; a scheduled firing is skipped with the reason. Off, or unset under a policy that sets `runs.tagDimensions`: mandatory tags only warn. Unset with no policy list: the developer's own Settings › Labels & cost tags switch applies | soft |
-| Catalogs: guardrail sets, models | distributed as read-only rows with a **policy** badge; model env may use `${VAR}` indirection only — secrets never go on the branch | — |
+| Catalogs: guardrail sets, models | distributed as read-only rows with a **policy** badge; model env may use `${VAR}` indirection only: secrets never go on the branch | — |
 
 A document may also carry a **`workspaceRuns`** block: the same fields, applied instead of the
 project-run values to runs that target a workspace (they span several repositories and are
@@ -102,12 +102,12 @@ project or workspace: the team value, yours, and what your next run will use, wi
 local value where yours is looser than a soft team cap.
 
 - **Cost gates.** At every step boundary the tighter of your cap and a soft team cap applies. A
-  team breach pauses the run on a policy reason (`Paused — team cost cap reached`) with
+  team breach pauses the run on a policy reason (`Paused: team cost cap reached`) with
   "Continue past team cap"; the override persists on the run. The team total cap is acknowledged
   once per reset window per home. Your own local caps keep their existing behaviour and are never
   bypassed by a team acknowledgement.
 - **Run start.** New run lists the policy's notes (off-list model, missing plugin, guardrails
-  below the minimum) — nothing there blocks Start run. `POST /api/run` and `worca run` refuse only
+  below the minimum); nothing there blocks Start run. `POST /api/run` and `worca run` refuse only
   a team total cap that has not been acknowledged; `pastTeamCap` / `--past-team-cap [--reason]`
   records the acknowledgement and proceeds.
 - **Recording.** A run that saw a policy carries a `policy` object in its team-metrics record:
@@ -120,19 +120,19 @@ local value where yours is looser than a soft team cap.
 A policy can add **marketplaces** (metadata only, done automatically once; a marketplace you
 remove is remembered and not re-added) and require **plugins** with a minimum version. Installing
 runs code, so Worca never installs without your click: the Marketplace page's **Installed** tab shows
-a **Team policy** card — each missing, outdated, switched-off or not-yet-set-up plugin with
-**Install**, **Update**, **Turn on** or **Set up** — and its **Set up…** opens the setup checklist
+a **Team policy** card; each missing, outdated, switched-off or not-yet-set-up plugin with
+**Install**, **Update**, **Turn on** or **Set up**; and its **Set up…** opens the setup checklist
 with one combined consent per plugin (source, commit, inventory). A plugin that is installed but
 below the policy's floor gets **Update** instead of Install (applied at once when the new version
 asks for no new access, else its update review opens);
 **Install all…** / **Update all…** / **Install & update all…**
-runs those dialogs one after another — each still waits for its own click, and cancelling one moves
+runs those dialogs one after another; each still waits for its own click, and cancelling one moves
 on to the next. A per-home **trust switch** on this machine may install and update required plugins
 automatically; it is off by default and revocable. Versions are floors, not pins: update whenever
 you like through the normal update preview; when the policy raises the floor you are told.
 Non-secret plugin config (a base URL, a project key) travels with the requirement: **Configure…**
-opens the plugin's settings pane with those values filled into fields that are still blank — saved
-only when you save — and secrets are yours to enter.
+opens the plugin's settings pane with those values filled into fields that are still blank, saved
+only when you save; and secrets are yours to enter.
 
 ## MCP servers: the Team set
 
@@ -202,7 +202,7 @@ servers, and agents call them by that set, like every set skill (`/team-platfor:
 ## Reading and freshness
 
 Discovery runs on server start and hourly, together with team metrics discovery. The document is
-cached in the project's config row; **no git call sits on a run's path** — only a project with no
+cached in the project's config row; **no git call sits on a run's path**; only a project with no
 cache at all pays one bounded fetch. A CLI-only machine refreshes with `worca policy pull`.
 A missing, unreadable or newer-schema policy means your local settings apply, with one loud line
 in the run log and a red chip on the Projects row (the sentence is on the project page's Team tab).
@@ -217,7 +217,7 @@ real controls: a project row → its **Team** tab → **Set up policy…** → t
 A project pointed at another home stays on its page and the block is explained; one with no
 origin remote, or one already on, gets its block ringed with the reason. The tick is derived:
 any project or workspace that resolves a policy from the cached branch reads
-(`listPolicyScopes().anyEnabled`) — the same read the checklist uses for team metrics.
+(`listPolicyScopes().anyEnabled`); the same read the checklist uses for team metrics.
 
 ## The Team policy page
 
@@ -240,12 +240,12 @@ The page is **Manage › Team policy** in the sidebar (Expert level). It separat
 
 ## Editing
 
-The **Team policy** page's editor is tabbed — Document, one tab per field group, Workspace runs,
-Catalog — with Publish beside Cancel editing on the page's header; the Catalog tab edits guardrail
+The **Team policy** page's editor is tabbed. Document, one tab per field group, Workspace runs,
+Catalog; with Publish beside Cancel editing on the page's header; the Catalog tab edits guardrail
 sets and model entries as forms (fields, chips, env rows), never as JSON. Wherever a field names a
 model, a plugin, a marketplace, a guardrail set or a workflow, the input offers what this machine
 knows (the picker's models, the marketplaces' plugins, the installed ones, the sets, the workflows)
-and still takes anything typed — a policy may name something not installed here yet. It writes one
+and still takes anything typed; a policy may name something not installed here yet. It writes one
 commit to the home's branch. A rejection
 (a protected branch you cannot push to) is shown verbatim with the recovery paths: copy the
 JSON and open a pull request against `worca-policy`, or ask a maintainer. Hand edits are fine:

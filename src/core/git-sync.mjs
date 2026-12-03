@@ -616,14 +616,14 @@ export async function syncBaseForRun(dir, { base, remote = 'origin', timeoutMs =
   if (!isSafeBranchName(base)) return { result: 'skipped', reason: 'not-a-branch', log };
   note(`git fetch --prune --no-tags ${remote}`);
   const f = await fetchRemote(dir, { remote, timeoutMs, maxAgeMs: 0 });
-  if (!f.ok && (f.kind === 'no-remote' || f.kind === 'bad-remote')) { note(`no remote "${remote}" — nothing to sync`); return { result: 'skipped', reason: f.kind, log }; }
-  note(f.ok ? `fetched ${remote} (${f.fetchedAt})` : `fetch failed (${f.kind}): ${f.error} — using the last fetch${f.fetchedAt ? ` (${f.fetchedAt})` : ''}`);
+  if (!f.ok && (f.kind === 'no-remote' || f.kind === 'bad-remote')) { note(`no remote "${remote}"; nothing to sync`); return { result: 'skipped', reason: f.kind, log }; }
+  note(f.ok ? `fetched ${remote} (${f.fetchedAt})` : `fetch failed (${f.kind}): ${f.error}; using the last fetch${f.fetchedAt ? ` (${f.fetchedAt})` : ''}`);
   const fetch = f.ok ? { ok: true, fetchedAt: f.fetchedAt } : { ok: false, kind: f.kind, error: f.error, fetchedAt: f.fetchedAt || null };
   try { await stat(join(dir, '.gitmodules')); note('submodules and LFS objects are not synced (out of scope for v1)'); } catch { /* none */ }
   const s = await syncStatus(dir, { base, remote });
   if (!s.ok) return { result: 'skipped', reason: s.kind, fetch, log };
   const common = { fetch, stale: !f.ok, from: s.headSha, remoteSha: s.remoteSha, ahead: s.ahead, behind: s.behind, shallow: s.shallow };
-  if (!s.hasRemote) { note(`${remote}/${base} does not exist — starting from the local ${base}`); return { result: 'no-upstream', ...common, to: s.headSha, log }; }
+  if (!s.hasRemote) { note(`${remote}/${base} does not exist; starting from the local ${base}`); return { result: 'no-upstream', ...common, to: s.headSha, log }; }
   if (!s.hasLocal) {
     const c = await ensureLocalBranch(dir, { base, remote });
     note(c.ok ? `created local ${base} tracking ${remote}/${base} (${short(s.remoteSha)})` : `could not create ${base}: ${c.error}`);

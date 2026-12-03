@@ -229,7 +229,7 @@ test('POST /api/workflows rejects a v1 body with 400 and never writes a row', as
     body: JSON.stringify({ name: 'Legacy', steps: [[{ id: 's0_0', key: 'planner' }]], feedbacks: [] }),
   });
   assert.equal(res.status, 400);
-  assert.equal((await res.json()).error, 'v1 pipeline templates are no longer accepted — save a graph (version 2)');
+  assert.equal((await res.json()).error, 'v1 pipeline templates are no longer accepted; save a graph (version 2)');
   const list = await (await fetch(`${base}/api/workflows`)).json();
   assert.equal(list.workflows.some((w) => w.name === 'Legacy'), false);
 });

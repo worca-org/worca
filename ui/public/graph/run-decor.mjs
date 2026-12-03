@@ -17,7 +17,7 @@ import { sessionsOf, isMemberDispatch, SESSION_DEFAULT_LABEL } from '../../../sr
 import { loopSpans } from '../../../src/shared/graph/steps.mjs';
 
 /** The run-level warning a run that drained without binding End carries. */
-export const QUIESCENCE_WARNING = 'finished at quiescence — End not reached';
+export const QUIESCENCE_WARNING = 'finished at quiescence: End not reached';
 
 /** Composite (kind:'task') rows label from the task title; keep the card readable. */
 const TITLE_MAX = 40;

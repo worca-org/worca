@@ -229,11 +229,11 @@ function explainNow(bin, spec, opts) {
   try { p = probe(bin, spec, opts); } catch { return null; }
   if (p.exe || !p.shims.length) return null;
   if (['npm', 'shim-exe', 'node'].includes(p.resolved.source)) return null;
-  const base = `"${p.name}" resolves to a script shim (${p.shims[0]}) — the npm install of ${spec.label}. ` +
+  const base = `"${p.name}" resolves to a script shim (${p.shims[0]}), the npm install of ${spec.label}. ` +
     'Windows only launches a .exe by name and Node cannot run a .cmd/.bat shim without a shell. ';
   if (p.placeholder) {
     if (spec.placeholderHint) return base + spec.placeholderHint(p.placeholder);
-    return base + `Worca would run the package's native binary instead, but ${p.placeholder} is still npm's placeholder — ` +
+    return base + `Worca would run the package's native binary instead, but ${p.placeholder} is still npm's placeholder; ` +
       `the package's install step did not run (--ignore-scripts / --omit=optional). Reinstall ${spec.label} without those flags, ` +
       `or set ${spec.envVar ?? 'the configured bin'} to the full path of its .exe.`;
   }

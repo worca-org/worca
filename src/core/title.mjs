@@ -168,7 +168,7 @@ export async function generateTitle(prompt, opts = {}, deps) {
       if (slot.stale) pick = { ...pick, stale: slot.stale };
     } catch (err) { report(null, err); return ''; }
   }
-  if (pick.stale) console.warn(`[worca] titleModel ${JSON.stringify(pick.stale)} is no longer in the catalog — titles use ${pick.model || CLI_DEFAULT_LABEL}`);
+  if (pick.stale) console.warn(`[worca] titleModel ${JSON.stringify(pick.stale)} is no longer in the catalog; titles use ${pick.model || CLI_DEFAULT_LABEL}`);
   if (pick.refusal) {
     report(null, new JobModelRefusal(pick.refusal));
     return '';

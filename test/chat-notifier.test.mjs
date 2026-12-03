@@ -247,7 +247,7 @@ test('Watch PR: notifyPrWatch renders started/published as info and needs-person
   notifier.notifyPrWatch({ kind: 'needs-person', title: 'https://github.com/o/r/pull/1', message: 'cap' });
   await settle();
   assert.equal(sent.length, 4);
-  assert.match(sent[0].message.body[0].value, /PR watch — https:\/\/github\.com\/o\/r\/pull\/1:\*\* Fix run 1 of 3 started\./);
+  assert.match(sent[0].message.body[0].value, /PR watch \(https:\/\/github\.com\/o\/r\/pull\/1\):\*\* Fix run 1 of 3 started\./);
   assert.equal(sent[0].message.severity, 'info');
   assert.equal(sent[2].message.severity, 'warning');
   sent.length = 0;

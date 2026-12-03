@@ -23,7 +23,7 @@ async function claudeSignIn() {
   const hint = explainUnspawnableCli(bin, CLAUDE_CLI);
   if (hint) return { refusal: hint };
   const a = await probeClaudeAuth({ bin });
-  return a.state === 'signed-out' ? { refusal: 'Claude Code is not signed in — run claude, then /login' } : {};
+  return a.state === 'signed-out' ? { refusal: 'Claude Code is not signed in; run claude, then /login' } : {};
 }
 
 /** Whether worca's model relay can sign `name`'s calls in a remote sandbox (the credential in the server env: no spawn),

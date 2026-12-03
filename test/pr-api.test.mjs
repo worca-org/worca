@@ -1034,7 +1034,7 @@ test('POST /api/pr Azure fork (push to another repo) -> 422 unsupported before a
   assert.equal(r.status, 422);
   const j = await r.json();
   assert.equal(j.kind, 'unsupported');
-  assert.match(j.error, /forks\) are not supported yet — push to origin/);
+  assert.match(j.error, /forks\) are not supported yet; push to origin/);
   assert.ok(!seen.some((s) => s.argv[1] === 'push'), 'nothing was pushed');
   assert.equal(calls.length, 0, 'no REST call');
 }));
@@ -1170,7 +1170,7 @@ test('POST /api/pr Bitbucket fork (push to another repo) -> 422 unsupported befo
   stubBb(calls);
   const r = await post({ projectKey: betaKey, id: betaId, pushRemote: 'fork', baseRemote: 'origin' });
   assert.equal(r.status, 422);
-  assert.match((await r.json()).error, /Bitbucket pull requests between repositories \(forks\) are not supported yet — push to origin/);
+  assert.match((await r.json()).error, /Bitbucket pull requests between repositories \(forks\) are not supported yet; push to origin/);
   assert.ok(!seen.some((s) => s.argv[1] === 'push'));
   assert.equal(calls.length, 0);
 }));
@@ -1464,8 +1464,8 @@ test('POST /api/pr appends the latest perspective checklist after the Closes lin
   await writeReview(id, 'impl', 1, { issues: [], summary: '', checklist: [item({ status: 'unmet', evidence: 'old' })] });
   await writeReview(id, 'impl', 2, { issues: [], summary: '', checklist: [item(), item({ id: 'R-ux-1', perspective: 'ux', text: 'Empty state.', status: 'na', evidence: 'no UI' })] });
   const section = '<!-- worca:perspective-checklist -->\n## Perspective checklist\n\n' +
-    '- [x] **R-qa-1** Rejects empty input. — test passes\n' +
-    '- [ ] ~~**R-ux-1** Empty state.~~ — Not applicable: no UI';
+    '- [x] **R-qa-1** Rejects empty input. (test passes)\n' +
+    '- [ ] ~~**R-ux-1** Empty state.~~ (Not applicable: no UI)';
 
   let seen = [];
   stubForkRepo(seen);
@@ -1490,7 +1490,7 @@ test('POST /api/pr: a run without checklist rows is unchanged; a run ends with t
   seen = [];
   stubForkRepo(seen);
   assert.equal((await post({ projectKey: betaKey, id: betaId, body: 'Did it.', ...FORK })).status, 200);
-  assert.equal(bodyArg(seen), 'Did it.\n\n<!-- worca:perspective-checklist -->\n## Perspective checklist\n\n- [x] **R-qa-1** T. — e');
+  assert.equal(bodyArg(seen), 'Did it.\n\n<!-- worca:perspective-checklist -->\n## Perspective checklist\n\n- [x] **R-qa-1** T. (e)');
 });
 
 // D22: a slice's PR body starts with its place in the feature.

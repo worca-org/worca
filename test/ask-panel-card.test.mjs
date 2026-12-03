@@ -2698,7 +2698,7 @@ test('project card (ChatCreate board): Name / Folder / Kind rows; Create / Decli
   ctx.doc.querySelector('[data-ask-projectcard="proposed"] [data-ask-project-decline]').click(); await ctx.tick();
   assert.deepEqual(rec.cardPosts.at(-1), ['card_00000022', { state: 'declined' }]);
   push('card_00000022', 'declined', {}, 8);
-  assert.ok([...ctx.doc.querySelectorAll('.ask-card-stub')].some((x) => x.textContent === 'Declined — Create landing-page'));
+  assert.ok([...ctx.doc.querySelectorAll('.ask-card-stub')].some((x) => x.textContent === 'Declined: Create landing-page'));
 });
 
 // P5: lib is a Folder member — the card's members carry workMode 'folder', the live list carries vcs.

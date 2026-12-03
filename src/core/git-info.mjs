@@ -617,7 +617,7 @@ export async function pushBranch(projectDir, branch, remote = 'origin', { gcWait
   return {
     ok: false,
     retried: true,
-    stderr: `${(again.stderr || '').trim()}\n(the remote could not read the pack git sent, twice — a second push waited for ` +
+    stderr: `${(again.stderr || '').trim()}\n(the remote could not read the pack git sent, twice; a second push waited for ` +
       'any running git gc and sent a self-contained pack. Check the local repository with `git fsck --full`.)',
   };
 }
@@ -1048,7 +1048,7 @@ export async function ghForkRepo({ repo, waitMs = 60_000, stepMs = 2_000, sleep 
   for (;;) {
     const v = await _run('gh', ['api', `repos/${full}`, '--jq', '.full_name'], { env: cred.env, timeout: 30_000 });
     if (v.ok && String(v.stdout || '').trim()) break;
-    if (Date.now() >= until) return { ok: false, error: `the fork ${full} was not ready after ${Math.round(waitMs / 1000)} s — try again in a minute` };
+    if (Date.now() >= until) return { ok: false, error: `the fork ${full} was not ready after ${Math.round(waitMs / 1000)} s; try again in a minute` };
     await sleep(stepMs);
   }
   const [owner, name] = full.split('/');

@@ -145,7 +145,7 @@ To move to another E2B server (from a remote one to a local VM, or to E2B Cloud)
 3. Build `worca-agent` there (`npm run e2b:build`, step 1 above), then rebuild each project that has an
    environment spec (`worca exec-env build --project <key>`). Until then a run on that project skips its build
    from the old server, falls back to `WORCA_E2B_TEMPLATE` or `worca-agent`, and says so in the run log; the
-   project page shows "built on another E2B server — Rebuild".
+   project page shows "built on another E2B server. Rebuild".
 
 `worca exec-env status --project <key>` shows the running server's view: the template a run gets, and whether
 the last build is from another server.
@@ -252,7 +252,7 @@ A run picks its template in this order, and never waits for a build:
 A build belongs to one E2B server: its `E2B_API_URL` (E2B Cloud when unset) and the team of its `E2B_API_KEY`.
 The key counts because an SSH tunnel to a remote server and a local one can share `http://localhost:3000`. After
 the server moves (or the key changes), the old build's template does not exist there, so a run skips it, falls
-back to step 3 or 4, and says so in the run log; the project page shows "built on another E2B server — Rebuild".
+back to step 3 or 4, and says so in the run log; the project page shows "built on another E2B server. Rebuild".
 A build recorded before Worca stored the server is still used.
 
 The run log names the template and where it came from, e.g.

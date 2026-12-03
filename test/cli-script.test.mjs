@@ -188,7 +188,7 @@ test('script show --json survives a PIPE: a source past the 64 KiB pipe buffer a
 test('worca script with no verb prints help; an unknown verb exits 2; the top-level help lists it', async () => {
   const h = await run(['script']);
   assert.equal(h.code, 0);
-  assert.match(h.stdout, /worca script — registered scripts/);
+  assert.match(h.stdout, /worca script: registered scripts/);
   assert.match(h.stdout, /worca script test <key>/);
   const bad = await run(['script', 'frobnicate']);
   assert.equal(bad.code, 2);

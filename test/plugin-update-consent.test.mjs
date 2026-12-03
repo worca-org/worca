@@ -34,7 +34,7 @@ test('updatePlugin with expectSha: a moved tip is STALE_PREVIEW and changes noth
   const v3 = await commit('0.3.0');
   await assert.rejects(updatePlugin('consent-plugin', { expectSha: v2 }), {
     code: 'STALE_PREVIEW', candidateSha: v3,
-    message: `plugin "consent-plugin" moved on since the preview (${v2.slice(0, 7)} → ${v3.slice(0, 7)}) — review the update again`,
+    message: `plugin "consent-plugin" moved on since the preview (${v2.slice(0, 7)} → ${v3.slice(0, 7)}); review the update again`,
   });
   assert.equal(readPluginsLock()['consent-plugin'].pinnedSha, v1, 'nothing applied');
   assert.equal(existsSync(join(pluginDir('consent-plugin'), 'versions', v3.slice(0, 7))), false, 'nothing exported');

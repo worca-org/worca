@@ -86,7 +86,7 @@ test('credentials only as ${VAR}: literal env tokens, upstream keys and auth hea
   const { validate } = fixture({ env: { OPENAI_KEY: 'x' } });
   let r = await validate({ kind: 'add_model', model: { id: 'gw', env: { ANTHROPIC_BASE_URL: 'https://gw.example.com', ANTHROPIC_AUTH_TOKEN: 'sk-live-123' } } });
   assert.equal(r.ok, false);
-  assert.match(r.errors[0], /ANTHROPIC_AUTH_TOKEN looks like a credential — pass it as a \$\{VAR\} reference/);
+  assert.match(r.errors[0], /ANTHROPIC_AUTH_TOKEN looks like a credential; pass it as a \$\{VAR\} reference/);
   r = await validate({ kind: 'add_model', model: { id: 'gw', env: { ANTHROPIC_BASE_URL: 'https://gw.example.com', ANTHROPIC_AUTH_TOKEN: '${GW_TOKEN}', CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8192' } } });
   assert.equal(r.ok, true, 'a reference, and a *_TOKENS knob that is no credential');
   assert.match(r.card.warnings.join(' '), /\$\{GW_TOKEN\} is not set in worca's environment/);
@@ -102,13 +102,13 @@ test('credentials only as ${VAR}: literal env tokens, upstream keys and auth hea
 test('warnings: no prompt limit on a translated model (chat and openai-responses), a too-small local window, a provider that is not ready', async () => {
   await checkRows([
     { name: 'warnings: no prompt limit on a translated model, a too-small local window, a provider that is not ready', run: async () => {
-      const { validate } = fixture({ ready: () => ({ ok: false, message: 'provider openai: no API key — open Models › Providers' }) });
+      const { validate } = fixture({ ready: () => ({ ok: false, message: 'provider openai: no API key; open Models › Providers' }) });
       let r = await validate({ kind: 'add_model', model: { id: 'a', upstream: { provider: 'openai', api: 'openai-chat', model: 'gpt-5' } } });
       const w = r.card.warnings.join('\n');
-      assert.match(w, /no API key — open Models › Providers — the model shows "needs sign-in"/);
+      assert.match(w, /no API key; open Models › Providers; the model shows "needs sign-in"/);
       assert.match(w, /no prompt limit \(capabilities\.maxPromptTokens\)/);
       r = await validate({ kind: 'add_model', model: { id: 'b', upstream: { ...LLAMA, capabilities: { maxPromptTokens: 32768 } } } });
-      assert.match(r.card.warnings.join('\n'), new RegExp(`a 32768-token window is too small for pipelines — serve at least ${LOCAL_MIN_WINDOW}`));
+      assert.match(r.card.warnings.join('\n'), new RegExp(`a 32768-token window is too small for pipelines; serve at least ${LOCAL_MIN_WINDOW}`));
     } },
     { name: 'warnings: an openai-responses model without a prompt limit is flagged like a chat one', run: async () => {
       const { validate } = fixture();
@@ -125,7 +125,7 @@ test('read-only sources and unknown ids are refused with a way forward', async (
   assert.match((await validate({ kind: 'remove_model', id: 'team-m' })).errors[0], /comes from the team policy of org\/repo/);
   assert.match((await validate({ kind: 'add_model', model: { id: 'plug-m' } })).errors[0], /read-only/);
   assert.match((await validate({ kind: 'edit_model', id: 'claude-opus-5-5', model: { label: 'x' } })).errors[0], /built-in model .* propose add_model with the same id/);
-  assert.match((await validate({ kind: 'remove_model', id: 'nope' })).errors[0], /unknown model "nope" — list_models/);
+  assert.match((await validate({ kind: 'remove_model', id: 'nope' })).errors[0], /unknown model "nope"; list_models/);
   assert.match((await validate({ kind: 'bogus' })).errors[0], /^kind must be one of add_model, edit_model/);
   assert.match((await validate({ kind: 'edit_model' })).errors[0], /needs an id/);
 });
@@ -175,14 +175,14 @@ test('remove_model: cleared refs, a restored built-in and a memory-defrag model 
       const r = await validate({ kind: 'remove_model', id: 'M1' });
       assert.equal(r.card.target, 'm1', 'the catalog spelling');
       assert.equal(r.card.summary, 'Remove model M1');
-      assert.match(r.card.warnings[0], /^3 workflow nodes use this model — they fall back to the default model$/);
+      assert.match(r.card.warnings[0], /^3 workflow nodes use this model; they fall back to the default model$/);
       assert.match(r.card.warnings[1], /restores the built-in/);
       assert.ok(r.card.rows.every((x) => x.after === null && x.before));
     } },
     { name: 'remove_model: a model Settings › Memory runs defragments on is a warning too', run: async () => {
       const { validate } = fixture({ globals: [{ id: 'm1', label: 'M1', efforts: [] }], refs: () => ({ steps: [], nodes: [], predefinedShadow: false, memoryDefrag: true }) });
       const r = await validate({ kind: 'remove_model', id: 'm1' });
-      assert.deepEqual(r.card.warnings, ['Memory defragment runs use this model (Settings › Memory) — they fall back to the default']);
+      assert.deepEqual(r.card.warnings, ['Memory defragment runs use this model (Settings › Memory); they fall back to the default']);
     } },
   ]);
 });
@@ -202,7 +202,7 @@ test('provider: base URL / key reference / concurrency validate; sign-in fields 
   r = await validate({ kind: 'provider', provider: 'openai', set: { apiKey: 'sk-live' } });
   assert.match(r.errors[0], /openai apiKey must be a \$\{VAR\} reference/);
   r = await validate({ kind: 'provider', provider: 'copilot', set: { githubToken: 'gho_x' } });
-  assert.match(r.errors[0], /githubToken is not settable here — the Copilot sign-in happens under Models › Providers/);
+  assert.match(r.errors[0], /githubToken is not settable here; the Copilot sign-in happens under Models › Providers/);
   // No longer special-cased: the real updateProvider refuses it as an unknown provider field; this file's stub
   // updateProvider (line ~39) accepts any key, so the card shows no visible row and the answer is "nothing changes".
   r = await validate({ kind: 'provider', provider: 'copilot', set: { acknowledgedTerms: new Date().toISOString() } });
@@ -294,7 +294,7 @@ test('imports: import_copilot only offered ids; import_endpoint quotes the serve
           { id: 'qwen3-coder:30b', name: 'qwen3-coder:30b', catalogId: 'ollama-qwen3-coder-30b', servedContext: 65536, trainedContext: 262144, importable: true, inCatalog: false },
           { id: 'small:1b', name: 'small:1b', catalogId: 'ollama-small-1b', servedContext: 8192, trainedContext: 32768, importable: true, inCatalog: true },
           { id: 'unknown:7b', name: 'unknown:7b', catalogId: 'ollama-unknown-7b', servedContext: null, trainedContext: 131072, importable: true, inCatalog: false },
-          { id: 'nomic:latest', name: 'nomic:latest', catalogId: 'ollama-nomic-latest', importable: false, blocked: 'an embedding model — not a chat model' },
+          { id: 'nomic:latest', name: 'nomic:latest', catalogId: 'ollama-nomic-latest', importable: false, blocked: 'an embedding model, not a chat model' },
         ],
       };
       assert.ok(MODEL_CHANGE_KINDS.includes('import_endpoint'));
@@ -439,7 +439,7 @@ test('apply path: applyModelChange replays through the setters; dryRun validates
       assert.deepEqual(log.at(-1), ['openrouter', { sort: 'price' }], 'the OpenRouter row has its own setter');
       assert.deepEqual(await applyModelChange({ kind: 'import_copilot', change: { ids: ['gpt-5', 'x'] } }, io), { ok: true, detail: 'added copilot-gpt-5 · skipped x' });
       assert.deepEqual(await applyModelChange({ kind: 'import_endpoint', change: { ids: ['qwen3-coder:30b'], baseUrl: 'http://127.0.0.1:11434/v1' } }, io),
-        { ok: true, detail: 'added ollama-qwen3-coder-30b · skipped nomic (an embedding model) — from Ollama' });
+        { ok: true, detail: 'added ollama-qwen3-coder-30b · skipped nomic (an embedding model), from Ollama' });
       assert.deepEqual(log.at(-1)[2], { baseUrl: 'http://127.0.0.1:11434/v1' }, 'the card\'s endpoint, not the provider default');
       await assert.rejects(() => applyModelChange({ kind: 'edit_model', change: { id: 'gone', patch: {} } }, io), /no longer in the catalog/);
       await assert.rejects(() => applyModelChange({ kind: 'nope' }, io), /unknown model change kind/);
@@ -585,7 +585,7 @@ test('propose provider copilot on a GHE.com tenant: card rows show both fields; 
   writeFileSync(file, JSON.stringify({ providers: { copilot: { githubToken: 'gho_x', login: 'octo' } } }));
   r = await propose({ accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' });
   assert.equal(r.ok, true);
-  assert.ok(r.card.warnings.includes('changing the GitHub host signs out of GitHub Copilot — the user signs in again under Models › Providers'), JSON.stringify(r.card.warnings));
+  assert.ok(r.card.warnings.includes('changing the GitHub host signs out of GitHub Copilot; the user signs in again under Models › Providers'), JSON.stringify(r.card.warnings));
   // The token is not settable here, and the file is untouched by the dry runs.
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { providers: { copilot: { githubToken: 'gho_x', login: 'octo' } } });
   // A same-type change keeps the sign-in: no warning.

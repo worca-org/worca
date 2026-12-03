@@ -1058,7 +1058,7 @@ test('switching the engine drops a Claude model and posts engine + the codex pic
 
 test('a 428 marks the pick needed: the next Scan sends the pickers', async () => {
   const posts = [];
-  const required = { status: 428, body: { code: 'SCAN_MODEL_REQUIRED', engine: 'codex', error: `No scan model is set for ${engineLabel('codex')} — choose one to scan.` } };
+  const required = { status: 428, body: { code: 'SCAN_MODEL_REQUIRED', engine: 'codex', error: `No scan model is set for ${engineLabel('codex')}; choose one to scan.` } };
   const { window } = await boot({ fetchHandler: withEngine(posts, { ...CLAUDE_SETTINGS, runEngine: 'codex' }, (i) => (i === 0 ? required : null)) });
   goCreate(window);
   await tick(); await tick(); await tick();

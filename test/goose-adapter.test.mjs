@@ -196,7 +196,7 @@ test('spawn: headless env, prompt on stdin, MCP through a wrapper named after th
   assert.match(wrapper, /exec 'gh-mcp' '--stdio'/);
   assert.ok(!wrapper.includes('s3cret'), 'no secret value on disk');
   assert.deepEqual(readdirSync(base), [], 'the wrappers are removed after the spawn');
-  assert.ok(events.some((e) => e.type === 'stderr' && /not attached on goose — web \(remote\)/.test(e.text)));
+  assert.ok(events.some((e) => e.type === 'stderr' && /not attached on goose; web \(remote\)/.test(e.text)));
   const result = events.find((e) => e.type === 'result');
   assert.equal(result.costUsd, 0.0012);
   assert.match(result.sessionId, /^goose:worca-/);
@@ -230,7 +230,7 @@ test('spawn: resume passes --resume --name; a gone session retries fresh once, s
   const events = [];
   const r = await runGooseProcess({ cwd: tmp(), bin: gone.bin, prompt: 'p', resumeSessionId: 'goose:worca-1-abc', scratchBase: tmp(), onEvent: (e) => events.push(e) });
   assert.equal(r.text, 'fresh');
-  assert.ok(events.some((e) => e.type === 'stderr' && /is gone — starting a fresh one/.test(e.text)));
+  assert.ok(events.some((e) => e.type === 'stderr' && /is gone; starting a fresh one/.test(e.text)));
   assert.ok(!second.args().includes('--resume'));
 });
 

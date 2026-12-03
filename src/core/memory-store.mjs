@@ -181,12 +181,12 @@ async function writableScopeDir(root, scope) {
   const [realRoot, realDir] = await Promise.all([realpath(root), realpath(dir)]);
   const rel = relative(realRoot, realDir);
   if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-    throw new MemoryError('EESCAPE', `memory: ${dir} resolves to ${realDir}, outside the memory store — refusing to write`);
+    throw new MemoryError('EESCAPE', `memory: ${dir} resolves to ${realDir}, outside the memory store; refusing to write`);
   }
   return dir;
 }
 function assertName(name) {
-  if (!isValidMemoryName(name)) throw new MemoryError('ENAME', `memory: invalid name ${JSON.stringify(name)} — letters, digits, ".", "_" and "-" only, no extension`);
+  if (!isValidMemoryName(name)) throw new MemoryError('ENAME', `memory: invalid name ${JSON.stringify(name)}; letters, digits, ".", "_" and "-" only, no extension`);
 }
 
 // ── held files (security evaluation 2026-10-21, E5) ───────────────────────────

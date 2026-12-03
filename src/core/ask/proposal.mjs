@@ -68,7 +68,7 @@ export function permissiveCardNote({ askLink, cardStart, picked, resolved }) {
   if (resolved !== 'permissive' || (!askLink && !cardStart)) return null;
   if (askLink && !cardStart && picked) return null;
   const from = picked ? 'the run it changes is on Permissive' : 'the install default is Permissive';
-  return `Guardrails: Normal, not Permissive — ${from}, and a run started from a Chat card uses Permissive only when it is picked on the card`;
+  return `Guardrails: Normal, not Permissive: ${from}, and a run started from a Chat card uses Permissive only when it is picked on the card`;
 }
 
 /** A start's guardrail set: the trimmed pick, else the install default (fallback()); a Chat-card start whose result is a

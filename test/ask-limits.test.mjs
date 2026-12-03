@@ -54,7 +54,7 @@ test('defaults: 400 turns / no cap; absent or invalid stored values fall back to
         }
       } finally { console.warn = orig; }
       assert.equal(warnings.length, 6);
-      for (const w of warnings) assert.match(w, /invalid askMaxBudgetUsd .* — using the default \(no cap\)$/);
+      for (const w of warnings) assert.match(w, /invalid askMaxBudgetUsd .*; using the default \(no cap\)$/);
     } },
     { name: 'invalid persisted values fall back loudly to the defaults', run: async () => {
       await writeFile(settingsFile(), JSON.stringify({ askMaxTurns: 'lots', askMaxBudgetUsd: -3 }), 'utf8');
@@ -66,8 +66,8 @@ test('defaults: 400 turns / no cap; absent or invalid stored values fall back to
         assert.equal(askMaxBudgetUsd(), null);
       } finally { console.warn = orig; }
       assert.equal(warnings.filter((w) => /askMaxTurns|askMaxBudgetUsd/.test(w)).length, 2);
-      assert.ok(warnings.some((w) => w.endsWith('invalid askMaxTurns "lots" — using the default (400)')));
-      assert.ok(warnings.some((w) => w.endsWith('invalid askMaxBudgetUsd -3 — using the default (no cap)')));
+      assert.ok(warnings.some((w) => w.endsWith('invalid askMaxTurns "lots"; using the default (400)')));
+      assert.ok(warnings.some((w) => w.endsWith('invalid askMaxBudgetUsd -3; using the default (no cap)')));
     } },
   ]);
 });

@@ -105,7 +105,7 @@ test('model card: propose → decline changes nothing; propose → apply adds th
   assert.equal(res.body.block.state, 'declined');
   assert.deepEqual(settingsModels(), [], 'decline wrote nothing');
   let snap = await snapshot(t.id);
-  assert.ok(snap.messages.some((m) => (m.blocks || []).some((b) => b.kind === 'notice' && b.text === 'Declined — Add model Local llama')));
+  assert.ok(snap.messages.some((m) => (m.blocks || []).some((b) => b.kind === 'notice' && b.text === 'Declined: Add model Local llama')));
 
   cards = await turn(t.id, 'add a local llama model for my llama.cpp server');
   c = cards[0];

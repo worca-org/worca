@@ -313,9 +313,9 @@ const signInOf = async (deps, id) => (await createAskModels({ pluginModels: () =
 
 test('signInMessage names the Providers row: OpenRouter for a model on openrouter.ai, else the bridged provider\'s row', async () => {
   const listModels = () => [needsKey('or-m'), needsKey('cp-m', { bridged: 'copilot', signInReason: 'not_signed_in' })];
-  assert.equal(await signInOf({ listModels, isOpenRouterModel: () => true }, 'or-m'), 'No API key for OpenRouter — Models › Providers › OpenRouter.');
-  assert.equal(await signInOf({ listModels, isOpenRouterModel: () => false }, 'or-m'), 'No API key for OpenAI-compatible — Models › Providers › OpenAI-compatible.');
-  assert.equal(await signInOf({ listModels, isOpenRouterModel: () => false }, 'cp-m'), 'Not signed in to GitHub Copilot — Models › Providers › GitHub Copilot.');
+  assert.equal(await signInOf({ listModels, isOpenRouterModel: () => true }, 'or-m'), 'No API key for OpenRouter: Models › Providers › OpenRouter.');
+  assert.equal(await signInOf({ listModels, isOpenRouterModel: () => false }, 'or-m'), 'No API key for OpenAI-compatible: Models › Providers › OpenAI-compatible.');
+  assert.equal(await signInOf({ listModels, isOpenRouterModel: () => false }, 'cp-m'), 'Not signed in to GitHub Copilot: Models › Providers › GitHub Copilot.');
 });
 
 test('signInMessage: the default reader finds an OpenRouter model by its catalogue entry\'s openrouter.ai base URL', async () => {
@@ -328,8 +328,8 @@ test('signInMessage: the default reader finds an OpenRouter model by its catalog
       { id: 'oa-m', label: 'OA', upstream: { provider: 'openai', api: 'openai-chat', model: 'gpt-5', baseUrl: 'https://api.openai.com/v1' } },
     ] }));
     const listModels = () => [needsKey('or-m'), needsKey('oa-m')];
-    assert.equal(await signInOf({ listModels }, 'or-m'), 'No API key for OpenRouter — Models › Providers › OpenRouter.');
-    assert.equal(await signInOf({ listModels }, 'oa-m'), 'No API key for OpenAI-compatible — Models › Providers › OpenAI-compatible.');
+    assert.equal(await signInOf({ listModels }, 'or-m'), 'No API key for OpenRouter: Models › Providers › OpenRouter.');
+    assert.equal(await signInOf({ listModels }, 'oa-m'), 'No API key for OpenAI-compatible: Models › Providers › OpenAI-compatible.');
   } finally {
     if (prevAllow === undefined) delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; else process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = prevAllow;
     await rm(join(sandboxHome, '.worca-cc', 'settings.json'), { force: true });

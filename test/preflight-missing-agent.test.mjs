@@ -56,7 +56,7 @@ test('an unknown agent key errors the run BEFORE any pipeline/node work (was: em
   // On the graph engine resolveGraph (workflows.mjs:547) rejects the unknown key
   // BEFORE the harness's _preflightAgentKeys gate can run, so the message is the
   // resolver's. The gate's own two messages are pinned directly below.
-  assert.match(res.error, /unknown agent "ghostAgent" — no such key in the registry/);
+  assert.match(res.error, /unknown agent "ghostAgent"; no such key in the registry/);
   assert.equal(res.pipelineDir, null, 'failed BEFORE createPipeline — no pipeline dir, no node ran');
   assert.equal(execs.length, 0, 'not one execution — not even the preflight bookend');
 });
@@ -84,7 +84,7 @@ test('_preflightAgentKeys: a disabled plugin\'s key says "enable it"; an unknown
       const gate = createOrchestrator({ projectDir: proj, prompt: 'demo', claude: { mock: true } });
       gate.registry = {};
       assert.throws(() => gate._preflightAgentKeys(['ghostAgent']),
-        /agent "ghostAgent" comes from disabled plugin "sleepy-source" — enable it/);
+        /agent "ghostAgent" comes from disabled plugin "sleepy-source"; enable it/);
     } },
     { name: '_preflightAgentKeys: an unknown key with no plugin gets the "not installed" hint', run: () => {
       const gate = createOrchestrator({ projectDir: proj, prompt: 'demo', claude: { mock: true } });

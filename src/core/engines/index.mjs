@@ -37,7 +37,7 @@ const normalized = (run) => (opts) => {
 const claudeRun = normalized(runClaudeAdapter);
 function runClaudeEngine(opts) {
   if (typeof opts.resumeSessionId === 'string' && /^[a-z]+:/.test(opts.resumeSessionId)) {
-    try { opts.onEvent?.({ type: 'stderr', stream: 'err', text: `[worca] claude: stored session ${JSON.stringify(opts.resumeSessionId.slice(0, 16))}… belongs to another engine — starting a fresh session` }); } catch { /* listener errors never break the stream */ }
+    try { opts.onEvent?.({ type: 'stderr', stream: 'err', text: `[worca] claude: stored session ${JSON.stringify(opts.resumeSessionId.slice(0, 16))}… belongs to another engine; starting a fresh session` }); } catch { /* listener errors never break the stream */ }
     return claudeRun({ ...opts, resumeSessionId: undefined });
   }
   return claudeRun(opts);

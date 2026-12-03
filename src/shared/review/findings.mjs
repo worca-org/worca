@@ -126,7 +126,7 @@ export function normalizePicks(rawPicks, conflicts) {
 export function conflictClarifications(conflicts, picks) {
   const byId = new Map((Array.isArray(conflicts) ? conflicts : []).map((c) => [c.id, c]));
   return (Array.isArray(picks) ? picks : []).filter((p) => byId.has(p.id))
-    .map((p) => `- **${p.id}** — ${byId.get(p.id).question} → **${oneLine(p.choice)} (decided at plan approval)**`);
+    .map((p) => `- **${p.id}**: ${byId.get(p.id).question} → **${oneLine(p.choice)} (decided at plan approval)**`);
 }
 
 const CLAR_RE = /^##[ \t]+Clarifications \(Q&A\)[ \t]*$/m;
@@ -134,7 +134,8 @@ const CLAR_RE = /^##[ \t]+Clarifications \(Q&A\)[ \t]*$/m;
  *  "No clarifications were required" line is dropped, and a line already in the file is not added again. */
 export function withClarifications(markdown, rawLines) {
   const text = String(markdown ?? '');
-  const have = new Set(text.split('\n'));
+  // a plan written before the wording change carries `- **id** — q`: count it as the same line
+  const have = new Set(text.split('\n').map((l) => l.replace(/^(- \*\*[^*]+\*\*) — /, '$1: ')));
   const lines = (Array.isArray(rawLines) ? rawLines : []).filter((l) => !have.has(l));
   if (!lines.length) return text;
   const m = CLAR_RE.exec(text);

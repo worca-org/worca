@@ -175,7 +175,7 @@ test('the real CLI routes `worca container help` and lists the subcommand in --h
   });
   const h = await run(['container', 'help']);
   assert.equal(h.code, 0);
-  assert.match(h.stdout, /worca container — run Worca in a container/);
+  assert.match(h.stdout, /worca container: run Worca in a container/);
   const top = await run(['--help']);
   assert.match(top.stdout, /container <cmd> \[\.\.\.\]/);
 });

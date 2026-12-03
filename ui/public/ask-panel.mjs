@@ -5898,7 +5898,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const card = block.card || {};
     const add = card.kind === 'add';
     const summary = card.summary || (add ? 'add a project' : 'create a project');
-    if (block.state === 'declined') return { el: make('div', 'ask-card-stub', `Declined — ${summary}`) };
+    if (block.state === 'declined') return { el: make('div', 'ask-card-stub', `Declined: ${summary}`) };
     const rootEl = make('div', `ask-card ask-mcard ask-projectcard is-${block.state}`);
     rootEl.setAttribute('data-ask-projectcard', block.state);
     const head = make('div', 'ask-mcard-head');
@@ -5962,7 +5962,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   const WS_RESCAN_LABEL = { none: 'no re-scan', partial: 'partial re-scan', full: 'full re-scan' };
   const WS_RESCAN_TITLE = { none: 'No re-scan', partial: 'Partial re-scan', full: 'Full re-scan' };
   const WS_RESCAN_HINT = {
-    none: 'Keep the pruned map. Instant — no agent runs.',
+    none: 'Keep the pruned map. Instant, no agent runs.',
     partial: 'One agent rewrites the overview and notes from the pruned map. A few minutes.',
     full: 'Scan every member left again. The slowest; runs in the background.',
   };
@@ -6026,7 +6026,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           input.type = 'radio'; input.name = `ask-ws-rescan-${block.id}`; input.value = value;
           input.checked = value === chosen && !off; input.disabled = off;
           const text = make('span', 'radio-card-text');
-          text.append(make('b', null, `${WS_RESCAN_TITLE[value]}${value === rec.level ? ' — recommended' : ''}`), make('small', 'hint', WS_RESCAN_HINT[value]));
+          text.append(make('b', null, `${WS_RESCAN_TITLE[value]}${value === rec.level ? ' (recommended)' : ''}`), make('small', 'hint', WS_RESCAN_HINT[value]));
           lab.append(input, text);
           box.appendChild(lab);
         }
@@ -8267,7 +8267,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (own.length) parts.push(`${own.length} file${own.length === 1 ? '' : 's'} not saved`);
     const where = platformName(b.platform) || 'chat';
     box.appendChild(make('summary', 'ask-user-context-h', `Context from ${where}${parts.length ? `: ${parts.join(', ')}` : ''}`));
-    const fileLine = (f) => make('div', 'ask-user-context-f', f.note ? `${f.name} — ${String(f.note)}` : f.name);
+    const fileLine = (f) => make('div', 'ask-user-context-f', f.note ? `${f.name}: ${String(f.note)}` : f.name);
     const quote = (q) => {
       if (!q || typeof q !== 'object') return;
       const row = make('div', 'ask-user-context-q');

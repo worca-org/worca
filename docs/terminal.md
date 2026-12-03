@@ -126,7 +126,7 @@ address loads directly.
   browser tab.
 - **Dev server.** An empty Browser tab lists the running services of its run or project and, while the project
   has no service Action, offers its dev server from `package.json` (`dev`, else `start`): "Dev server:
-  `npm run dev`, on a free Actions port — **Use this**". Use this saves it as a project Action (`PORT` auto, opened at
+  `npm run dev`, on a free Actions port; **Use this**". Use this saves it as a project Action (`PORT` auto, opened at
   `http://localhost:{PORT}`, ready when the port answers), adds the tool's port flag when it ignores `PORT` (Vite,
   Astro, Angular, webpack, Parcel, Gatsby, Storybook, Wrangler, Eleventy, React Router, VitePress:
   `npm run dev -- --port {PORT}`). A
@@ -437,7 +437,7 @@ state and prints the `chmod +x` fix.
 Terminals run **Git Bash** (from Git for Windows), with the same command blocks, Stop and Ask
 commands as bash elsewhere. Worca looks for `bash.exe` in this order:
 
-1. `WORCA_TERMINAL_SHELL` — the full path of a shell (read when a terminal opens; set it before starting Worca)
+1. `WORCA_TERMINAL_SHELL`: the full path of a shell (read when a terminal opens; set it before starting Worca)
 2. `CLAUDE_CODE_GIT_BASH_PATH` (the variable Claude Code reads)
 3. `%ProgramFiles%\Git\bin\bash.exe`, `%ProgramFiles(x86)%\Git\bin\bash.exe`, `%LOCALAPPDATA%\Programs\Git\bin\bash.exe`
 4. `bin\bash.exe` of the Git install whose `git.exe` is first on `PATH`

@@ -136,7 +136,7 @@ test('ui start against another program: three-line conflict on stderr, exit 1', 
 
     r = await run(['ui', 'stop', '--port', String(port)], { home });
     assert.equal(r.code, 1);
-    assert.match(r.stderr, /not a Worca UI — nothing to stop/);
+    assert.match(r.stderr, /not a Worca UI; nothing to stop/);
     r = await run(['ui', 'status', '--port', String(port)], { home });
     assert.equal(r.code, 1);
     assert.match(r.stdout, /in use by another program/);

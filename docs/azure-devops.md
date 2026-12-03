@@ -28,7 +28,7 @@ at a time; agents never get it, in any guardrail set.
 ## What does not work (yet)
 
 - **Forks.** A pull request between two repositories is refused before anything is pushed:
-  *Azure DevOps pull requests between repositories (forks) are not supported yet — push to
+  *Azure DevOps pull requests between repositories (forks) are not supported yet, push to
   origin.* (the message names your base remote). Push to the base repository instead.
 - **On-premises Azure DevOps Server** (TFS). Only `dev.azure.com` and `*.visualstudio.com`.
 - **Service principals and managed identities.** PAT only.

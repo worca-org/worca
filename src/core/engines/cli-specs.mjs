@@ -16,7 +16,7 @@ export const CLAUDE_CLI = Object.freeze({
   candidates: Object.freeze([NPM_CLAUDE_EXE_SEGMENTS]),
   // Supported Claude (>= 2.1) is always native; a node-launched shim is not a layout we know.
   allowNode: false,
-  placeholderHint: (p) => `Worca would run the package's native binary instead, but ${p} is still npm's placeholder — ` +
+  placeholderHint: (p) => `Worca would run the package's native binary instead, but ${p} is still npm's placeholder; ` +
     `the package's postinstall did not run (--ignore-scripts / --omit=optional). Run: node ${join(dirname(dirname(p)), 'install.cjs')}, ` +
     'or reinstall Claude Code without those flags.',
   noNativeHint: 'Install the native Windows build (irm https://claude.ai/install.ps1 | iex), or set WORCA_CLAUDE_BIN to the full path of claude.exe.',

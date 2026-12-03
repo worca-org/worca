@@ -195,7 +195,7 @@ export async function archivePipeline({ projectDir = null, key = null, workspace
   const metaUnreadable = row.target === 'workspace' ? unreadable(row.workspace_meta) : unreadable(row.branch);
   if (metaUnreadable && existsSync(runRoot)) {
     throw err(
-      `cannot archive: retention metadata is unreadable, so retained uncommitted work inside ${runRoot} cannot be ruled out — inspect and remove that run root, then archive again`,
+      `cannot archive: retention metadata is unreadable, so retained uncommitted work inside ${runRoot} cannot be ruled out; inspect and remove that run root, then archive again`,
       'RETAINED_WORKTREE',
     );
   }

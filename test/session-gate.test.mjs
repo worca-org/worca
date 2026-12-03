@@ -58,14 +58,14 @@ test('C26 — an explicit hostModel is inherited by a bare member, and the line 
 
 test('flag off and a no-sub-agent engine degrade with their reason; the kill switch is one line and no decision (C36)', async () => {
   process.env.WORCA_FLAGS = '';
-  assert.deepEqual(await gateFor()._sessionGate(), [`session ${SID}: separate sessions — the Labs flag sessionGroups is off`]);
+  assert.deepEqual(await gateFor()._sessionGate(), [`session ${SID}: separate sessions: the Labs flag sessionGroups is off`]);
   process.env.WORCA_FLAGS = 'sessionGroups'; process.env.WORCA_SESSIONS_DISABLE = '1';
   const k = gateFor();
   assert.deepEqual(await k._sessionGate(), ['Sessions disabled by WORCA_SESSIONS_DISABLE=1: every session runs as separate sessions.']);
   assert.equal(k._sessionsDisabled, true);
   assert.equal(k._sessionDecisions.size, 0);
   delete process.env.WORCA_SESSIONS_DISABLE;
-  assert.deepEqual(await gateFor({ engine: 'gemini' })._sessionGate(), [`session ${SID}: separate sessions — Gemini CLI has no sub-agents`]);
+  assert.deepEqual(await gateFor({ engine: 'gemini' })._sessionGate(), [`session ${SID}: separate sessions: Gemini CLI has no sub-agents`]);
 });
 
 test('M-11 — a real Claude Code CLI without --forward-subagent-text runs separate, by probe', async () => {
@@ -73,14 +73,14 @@ test('M-11 — a real Claude Code CLI without --forward-subagent-text runs separ
   const { SESSION_SUBAGENTS_VERIFIED } = await import('../src/shared/engine-switch.mjs');
   o._claudeCaps = async () => ({ version: '2.1.294', forwardSubagentText: false, mcpConfig: true, pluginDir: true });
   o._sessionVerifiedForTest = { ...SESSION_SUBAGENTS_VERIFIED, claude: true };
-  assert.deepEqual(await o._sessionGate(), [`session ${SID}: separate sessions — Claude Code 2.1.294 cannot forward sub-agent text`]);
+  assert.deepEqual(await o._sessionGate(), [`session ${SID}: separate sessions: Claude Code 2.1.294 cannot forward sub-agent text`]);
 });
 
 test('shared opt-in', async () => {
   // v4 — compared to SESSION_SHARED_RUNTIME, which Task 65 turns on with the shared runtime (both sides pinned below).
   assert.deepEqual(await gateFor({ mode: 'shared' })._sessionGate(), [SESSION_SHARED_RUNTIME
     ? `session ${SID}: one conversation on Claude Code (2 steps: Implementation, Review Implementation)`
-    : `session ${SID}: separate sessions — one conversation is not available yet`]);
+    : `session ${SID}: separate sessions: one conversation is not available yet`]);
 });
 
 test('v4 — shared before its runtime exists runs separate, on every engine and past the closed gate; with the runtime it is one conversation', async () => {
@@ -94,7 +94,7 @@ test('v4 — shared before its runtime exists runs separate, on every engine and
   for (const over of [{}, { mock: false }, { engine: 'gemini' }]) {
     const { lines, d } = await gate(over, { sharedRuntime: false });
     assert.deepEqual(d, over.engine === 'gemini' ? { ...off, firstMemberModel: null } : off, JSON.stringify(over));   // #1450: gemini decides its own model
-    assert.deepEqual(lines, [`session ${SID}: separate sessions — one conversation is not available yet`]);
+    assert.deepEqual(lines, [`session ${SID}: separate sessions: one conversation is not available yet`]);
   }
   const on = await gate({}, { sharedRuntime: true });
   assert.deepEqual(on.d, { mode: 'shared', requested: 'shared', reason: 'chosen in the session settings', firstMemberModel: 'claude-sonnet-5-5' });
@@ -149,7 +149,7 @@ test('v2 — a real Claude Code run reads the shipped gate (compared to the cons
   const [line] = await o._sessionGate();
   assert.equal(line, SESSION_SUBAGENTS_VERIFIED.claude
     ? `session ${SID}: sub-agents on Claude Code (2 steps: Implementation, Review Implementation; main agent the first step's model)`
-    : `session ${SID}: separate sessions — sub-agents are not available on Claude Code yet`);
+    : `session ${SID}: separate sessions: sub-agents are not available on Claude Code yet`);
 });
 
 test('v2 — the CLI floor and an unknown version, by probe', async () => {
@@ -157,11 +157,11 @@ test('v2 — the CLI floor and an unknown version, by probe', async () => {
   const old = gateFor({ mock: false });
   old._claudeCaps = async () => ({ version: '2.1.280', forwardSubagentText: true });
   old._sessionVerifiedForTest = { ...SESSION_SUBAGENTS_VERIFIED, claude: true };
-  assert.deepEqual(await old._sessionGate(), [`session ${SID}: separate sessions — Claude Code 2.1.280 is older than 2.1.281`]);
+  assert.deepEqual(await old._sessionGate(), [`session ${SID}: separate sessions: Claude Code 2.1.280 is older than 2.1.281`]);
   const none = gateFor({ mock: false });
   none._claudeCaps = async () => { throw new Error('no claude'); };
   none._sessionVerifiedForTest = { ...SESSION_SUBAGENTS_VERIFIED, claude: true };
-  assert.deepEqual(await none._sessionGate(), [`session ${SID}: separate sessions — the Claude Code version is unknown`]);
+  assert.deepEqual(await none._sessionGate(), [`session ${SID}: separate sessions: the Claude Code version is unknown`]);
   const ok = gateFor({ mock: false });
   ok._claudeCaps = async () => ({ version: '2.1.281', forwardSubagentText: true });
   ok._sessionVerifiedForTest = { ...SESSION_SUBAGENTS_VERIFIED, claude: true };
@@ -194,7 +194,7 @@ test('v2 — a fresh run audits the gate\'s lines (the call beside the engine ga
 test('v2 — C34: a main agent on another endpoint than its steps runs separate (the host\'s env is compared too, untagged)', async () => {
   await addGlobalModel({ id: 'gw-host-model', env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9/v1', ANTHROPIC_AUTH_TOKEN: 'sk-test' } });
   assert.deepEqual(await gateFor({ settings: { hostModel: 'gw-host-model' } })._sessionGate(),
-    [`session ${SID}: separate sessions — the steps use different model endpoints`]);
+    [`session ${SID}: separate sessions: the steps use different model endpoints`]);
   const both = gateFor({ settings: { hostModel: 'gw-host-model' }, pins: { n_impl: { model: 'gw-host-model' }, n_review: { model: 'gw-host-model' } } });
   assert.match((await both._sessionGate())[0], /: sub-agents on Claude Code \(/, 'one endpoint for all: sub-agents');
 });
@@ -250,7 +250,7 @@ test('v3 — a fresh Auto run that reuses a workflow with a session resolves it 
 
 test('a session whose members sit on two harnesses runs separately; one wholly on Codex is a Codex session', async () => {
   const split = gateFor({ pins: { n_review: { model: 'gpt-5.5', engine: 'codex' } } });
-  assert.deepEqual(await split._sessionGate(), [`session ${SID}: separate sessions — the steps run on different harnesses`]);
+  assert.deepEqual(await split._sessionGate(), [`session ${SID}: separate sessions: the steps run on different harnesses`]);
   const codex = gateFor({ pins: { n_impl: { model: 'gpt-5.5', engine: 'codex' }, n_review: { model: 'gpt-5.5', engine: 'codex' } } });
   const lines = await codex._sessionGate();
   assert.equal(codex._sessionDecisions.get(SID).engine, 'codex');

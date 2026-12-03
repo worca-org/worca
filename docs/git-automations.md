@@ -67,10 +67,10 @@ stands in for the model.
 **Add rule** makes a rule of your own: the event, what to do (propose a fix, full fix, review, or run any
 workflow), and optionally:
 
-- **Only with these labels** — the issue or PR must carry one of them.
-- **Trigger label** (default `worca`) — see below.
-- **Also trust these logins** — people who are not collaborators but may start runs.
-- **Limits** — runs per day (default 10), a cost cap per run (default $5) and how many event runs may
+- **Only with these labels**: the issue or PR must carry one of them.
+- **Trigger label** (default `worca`): see below.
+- **Also trust these logins**: people who are not collaborators but may start runs.
+- **Limits**: runs per day (default 10), a cost cap per run (default $5) and how many event runs may
   run at once in the project (default 1).
 
 Each switch and each rule shows its limits on a line of their own. **Edit limits** changes them: on every rule, and
