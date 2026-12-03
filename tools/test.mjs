@@ -233,10 +233,11 @@ function runSuite(args, opts, timeoutMs) {
  * pid, and each start removes our own folders whose runner is gone and that are `minAgeMs` old (a live runner in a
  * sandbox with its own pid numbers looks gone from here; none outlives its time limit). A birth time carries a fraction
  * of a millisecond and `now()` does not, so a folder born in the sweep's own millisecond reads as slightly negative in
- * age: that counts as 0, and `minAgeMs: 0` sweeps any age. A root we cannot write to gives null (the suite then stays
- * in tmpdir()). Exported for tests.
+ * age: that counts as 0, and `minAgeMs: 0` sweeps any age. Windows has no uid (`uid` null): %TEMP% is the user's own
+ * there, so every dead runner's folder in it is ours. A root we cannot write to gives null (the suite then stays in
+ * tmpdir()). Exported for tests.
  */
-export function suiteTmp(tmp, { platform = process.platform, outsideRoot = '/tmp', pid = process.pid, uid = process.getuid?.(), minAgeMs = SUITE_STALE_MS, now = Date.now } = {}) {
+export function suiteTmp(tmp, { platform = process.platform, outsideRoot = '/tmp', pid = process.pid, uid = process.getuid?.() ?? null, minAgeMs = SUITE_STALE_MS, now = Date.now } = {}) {
   const root = platform !== 'win32' && /(^|\/)\.worca-cc\//.test(`${tmp}/`) ? outsideRoot : tmp;
   let names = [];
   try { names = readdirSync(root); } catch { /* unreadable: nothing to sweep */ }
@@ -244,7 +245,7 @@ export function suiteTmp(tmp, { platform = process.platform, outsideRoot = '/tmp
     const m = /^worca-cc-test-tmp-(\d+)-/.exec(name);
     if (!m || alive(Number(m[1]))) continue;
     const p = join(root, name);
-    try { const st = lstatSync(p); if (st.isDirectory() && st.uid === uid && Math.max(0, now() - st.birthtimeMs) >= minAgeMs) rmSync(p, { recursive: true, force: true }); } catch { /* another user's, or gone */ }
+    try { const st = lstatSync(p); if (st.isDirectory() && (uid === null || st.uid === uid) && Math.max(0, now() - st.birthtimeMs) >= minAgeMs) rmSync(p, { recursive: true, force: true }); } catch { /* another user's, or gone */ }
   }
   try { return mkdtempSync(join(root, `worca-cc-test-tmp-${pid}-`)); } catch { return null; }
 }

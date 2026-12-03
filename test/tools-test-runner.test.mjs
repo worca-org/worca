@@ -535,6 +535,10 @@ test('suiteTmp: the suite gets a temp folder of its own, under TMPDIR or, for a 
     const winRun = join(root, '.worca-cc', 'runs');
     mkdirSync(winRun, { recursive: true });
     assert.ok(suiteTmp(winRun, { platform: 'win32', outsideRoot: join(root, 'missing') }).startsWith(winRun));
+    // Windows has no uid (null): a dead runner's folder is swept whatever lstat reports as its owner.
+    mkdirSync(join(winRun, `worca-cc-test-tmp-${dead}-dddddd`));
+    suiteTmp(winRun, { platform: 'win32', pid: 780, minAgeMs: 0, uid: null });
+    assert.equal(readdirSync(winRun).includes(`worca-cc-test-tmp-${dead}-dddddd`), false);
     assert.equal(suiteTmp(join(root, 'missing'), { platform: 'linux' }), null);
   } finally { rmSync(root, rmOpts); }
 });
