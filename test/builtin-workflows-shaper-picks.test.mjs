@@ -30,3 +30,10 @@ test('shaperPickIds: the result is frozen and has no duplicates', () => {
     assert.equal(new Set(r).size, r.length);
   }
 });
+
+test('shaperPickHome is re-exported from builtin-workflows as the shared function', async () => {
+  const shared = await import('../src/shared/shape/pick-home.mjs');
+  const bw = await import('../src/core/graph/builtin-workflows.mjs');
+  assert.equal(bw.shaperPickHome, shared.shaperPickHome);
+  assert.equal(bw.SHAPER_PICK_HOME, 'wf_shape');
+});

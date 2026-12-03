@@ -66,7 +66,7 @@ const OPEN_BACKOFF_MS = 15;
 /** Latest schema version. Bump + append a new migration step when the DDL grows.
  *  Exported so migration tests assert "reached the module's current version"
  *  instead of hardcoding the number — a schema bump then touches no test file. */
-export const SCHEMA_VERSION = 111;
+export const SCHEMA_VERSION = 112;
 
 /** store_meta row holding the install's default guardrail set id (JSON string). */
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
@@ -2756,6 +2756,27 @@ export function sweepV1Runs(db = getDb()) {
   return rows.map((r) => r.id);
 }
 
+/** v112 (one home for Shaper picks): the stored ids whose node rows move into wf_shape, best rank first. A frozen
+ *  literal: a migration is point-in-time and must not follow the shared list if it grows. */
+export const SHAPER_PICK_SOURCES_V112 = Object.freeze(['wf_shape_ux', 'wf_shape_req', 'wf_shape_slice_req', 'wf_shape_verify', 'wf_shape_ux_req', 'wf_shape_ux_slice_req', 'wf_shape_slice']);
+
+/** Copies, per (project, node) with no wf_shape row, the whole row of the best-ranked source into wf_shape, then drops
+ *  every source row. Runs inside the ladder's transaction. */
+function migrateShaperPicksHome(db) {
+  const sources = SHAPER_PICK_SOURCES_V112;
+  const marks = sources.map(() => '?').join(', ');
+  const cols = db.prepare('PRAGMA table_info(config_workflow_nodes)').all().map((c) => c.name).filter((n) => n !== 'workflow_id');
+  const list = cols.join(', ');
+  const rank = `CASE workflow_id ${sources.map((id, i) => `WHEN '${id}' THEN ${i}`).join(' ')} END`;
+  db.prepare(`INSERT INTO config_workflow_nodes (workflow_id, ${list})
+    SELECT 'wf_shape', ${list} FROM (
+      SELECT *, ROW_NUMBER() OVER (PARTITION BY project_key, node_id ORDER BY ${rank}) AS rk
+      FROM config_workflow_nodes s WHERE workflow_id IN (${marks})
+        AND NOT EXISTS (SELECT 1 FROM config_workflow_nodes h WHERE h.workflow_id = 'wf_shape' AND h.project_key = s.project_key AND h.node_id = s.node_id)
+    ) WHERE rk = 1`).run(...sources);
+  db.prepare(`DELETE FROM config_workflow_nodes WHERE workflow_id IN (${marks})`).run(...sources);
+}
+
 /**
  * Idempotent, versioned, CONCURRENCY-SAFE schema migration. Fast-path no-op when
  * PRAGMA user_version already == SCHEMA_VERSION. Otherwise it takes the write lock
@@ -3036,6 +3057,8 @@ export function migrate(db) {
       db.exec(SLICE_FEATURE_INDEX_DDL);
       db.exec(VERIFY_FEATURE_INDEX_DDL);
     }
+    // v112 (one home for Shaper picks): every Shaper id's node rows move into wf_shape; the card and PATCH /api/config write there
+    if (current < 112 && hasSqliteObject(db, 'table', 'config_workflow_nodes')) migrateShaperPicksHome(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

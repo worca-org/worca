@@ -517,6 +517,8 @@ export const SHAPE_VERIFY_WORKFLOW_IDS = Object.freeze([SHAPE_VERIFY_WORKFLOW_ID
 const SHAPE_UX_PICK_IDS = [SHAPE_UX_WORKFLOW_ID, SHAPE_UX_REQ_WORKFLOW_ID, SHAPE_UX_SLICE_REQ_WORKFLOW_ID];
 const SHAPE_PICK_IDS = [SHAPE_WORKFLOW_ID, SHAPE_REQ_WORKFLOW_ID, SHAPE_SLICE_REQ_WORKFLOW_ID, SHAPE_VERIFY_WORKFLOW_ID, 'wf_shape_slice', ...SHAPE_UX_PICK_IDS];
 
+export { shaperPickHome, SHAPER_PICK_HOME } from '../../shared/shape/pick-home.mjs';
+
 /** Stored workflow ids a run reads its project node picks from, lowest layer first: the Shaper card saves under wf_shape/wf_shape_ux, but runs start under the variants. */
 export function shaperPickIds(workflowId) {
   if (typeof workflowId !== 'string' || !SHAPE_PICK_IDS.includes(workflowId)) return Object.freeze([workflowId]);
