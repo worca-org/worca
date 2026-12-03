@@ -14,7 +14,7 @@
 
 import { getDb, prepare, tx } from './db.mjs';
 import { projectKey } from './store.mjs';
-import { AUTO_WORKFLOW_ID } from './graph/builtin-workflows.mjs';
+import { AUTO_WORKFLOW_ID, shaperPickIds } from './graph/builtin-workflows.mjs';
 import { loadAgentRegistry, registryToSteps } from './agent-registry.mjs';
 import { EFFORTS, CODEX_EFFORTS, ALL_EFFORTS, MODEL_ENGINES, COPILOT_MODEL_PREFIX, prepareModelEnv, withTierModelEnv, withProviderModesOff, PROVIDER_MODE_ENV_KEYS, isSubagentModelValue, subagentModelIssue, BRIDGE_ROUTING_KEYS, bridgeExcludedTools, isTranslatedApi } from './model-env.mjs';
 import { findBridgedEntry, providerReadiness } from './bridge/registry.mjs';
@@ -1925,15 +1925,22 @@ export async function setHumanInLoop(projectDir, value) {
 /**
  * Resolve just the run-config for one workflow into { nodes, feedbacks } maps
  * (the inputs resolveWorkflow overlays on the template). Unconfigured => empties.
+ * A Shaper id's node picks are layered node by node from the Shaper entry (see shaperPickIds); wires and feedbacks stay its own.
  * @param {string} projectDir
  * @param {string} workflowId
  * @returns {Promise<{nodes:Record<string,object>,feedbacks:Record<string,{maxCycles:number}>}>}
  */
 export async function resolveRunConfig(projectDir, workflowId) {
   if (!projectDir) return { nodes: {}, wires: {}, feedbacks: {} };   // defaults-only (global export); avoids projectKey(null). v2 shape incl. wires.
-  const wf = readWorkflowsMap(projectKey(projectDir))[workflowId] || {};
+  const map = readWorkflowsMap(projectKey(projectDir));
+  const wf = map[workflowId] || {};
+  const nodes = {};
+  for (const id of shaperPickIds(workflowId)) {
+    const layer = map[id]?.nodes;
+    if (layer && typeof layer === 'object') Object.assign(nodes, layer);
+  }
   return {
-    nodes: wf.nodes && typeof wf.nodes === 'object' ? wf.nodes : {},
+    nodes,
     wires: wf.wires && typeof wf.wires === 'object' ? wf.wires : {},
     feedbacks: wf.feedbacks && typeof wf.feedbacks === 'object' ? wf.feedbacks : {},
   };
