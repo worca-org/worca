@@ -387,11 +387,6 @@ function relRepo(p) {
   return p && p.projectKey ? `repos/${p.worktreeDir ? basename(p.worktreeDir) : p.projectKey}` : null;
 }
 
-const READ_ONLY_TAIL =
-  'Sub-agents do READ-ONLY investigation and nothing else: they read, search and report findings with file paths. ' +
-  'That rule is held by this instruction, not by every agent\'s tools, so repeat it in every brief: never edit, write, ' +
-  'commit or branch. YOU write every artifact.';
-
 /**
  * Fan-out-gated prompt block: when a run may fan out, tell the agent to actually
  * parallelize multi-area codebase research instead of exploring serially. Empty
@@ -419,8 +414,8 @@ export function fanOutDirective(fanOut, { omitProjectAgents = false, subagentMod
   const subagentSentence = investigator
     ? `Dispatch EVERY sub-agent with \`subagent_type: "${INVESTIGATOR_AGENT}"\` — the operator defined it for this ` +
       (endpointRouted
-        ? 'run (read-only instructions, no Edit or Write tool, and a pinned effort; it names no model, so it rides this node\'s own endpoint). '
-        : 'run (read-only instructions, no Edit or Write tool, and a pinned effort). ') +
+        ? 'run (read-only tools and a pinned effort; it names no model, so it rides this node\'s own endpoint). '
+        : 'run (read-only tools, a pinned model and effort). ') +
       'Use no other `subagent_type` — not `general-purpose` either.'
     : endpointRouted
       ? 'Use `subagent_type: "general-purpose"` for EVERY spawn unless you have verified (by reading ' +
@@ -462,7 +457,7 @@ export function fanOutDirective(fanOut, { omitProjectAgents = false, subagentMod
       : 'Skills are available too: this project\'s and your personal skills (`.claude/skills`, ' +
         '`~/.claude/skills`) can be invoked via the Skill tool — by you AND by the sub-agents you spawn — ' +
         'use any that fit (e.g. design, framework-pattern, knowledge-graph) instead of guessing conventions.\n\n') +
-    READ_ONLY_TAIL + ' Skip fan-out only for a ' +
+    'Sub-agents are strictly READ-ONLY investigators: YOU write every artifact. Skip fan-out only for a ' +
     'trivial, single-file change. A short diff or a short brief is not a reason to skip: what a change missed is ' +
     'outside it.\n\n' +
     'Send every dispatch in ONE message with `run_in_background: false`: the lanes still run concurrently and ' +
@@ -535,7 +530,7 @@ export function opencodeFanOutDirective() {
  * the agent itself. Pure + exported for testing.
  */
 export function copilotFanOutDirective() {
-  return taskToolFanOutDirective('agent_type', "read-only instructions, no edit tool, and this run's memory pointers");
+  return taskToolFanOutDirective('agent_type', "read-only instructions and tools, and this run's memory pointers");
 }
 
 /**

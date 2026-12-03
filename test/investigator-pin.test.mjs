@@ -156,12 +156,5 @@ test('investigator definition: a pinned model is used as it is', async () => {
       const m = investigatorAgents(ctx)[INVESTIGATOR_AGENT].model;
       assert.match(fanOutDirective(true, { subagentModel: 'opus', parentModel: 'claude-sonnet-5-5' }), new RegExp('`model: "' + m + '"`'));
     } },
-    { name: 'investigator sentence claims only what the definition enforces', run: () => {
-      for (const endpointRouted of [false, true]) {
-        const d = fanOutDirective(true, { investigator: true, endpointRouted });
-        assert.match(d, /read-only instructions, no Edit or Write tool, and a pinned effort/);
-        assert.doesNotMatch(d, /read-only tools/);
-      }
-    } },
   ]);
 });

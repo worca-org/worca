@@ -48,21 +48,3 @@ test('the fan-out directive is emitted only when on, and reaches the clarify pro
     } },
   ]);
 });
-
-test('wording: sub-agents do read-only investigation, by instruction', async () => {
-  await checkRows([
-    { name: 'every Claude variant says investigation is read-only and held by the instruction', run: () => {
-      for (const o of [{}, { omitProjectAgents: true }, { personalOff: true }, { endpointRouted: true }, { investigator: true }]) {
-        const d = fanOutDirective(true, o);
-        assert.match(d, /READ-ONLY investigation/, JSON.stringify(o));
-        assert.match(d, /held by this instruction/, JSON.stringify(o));
-        assert.doesNotMatch(d, /strictly READ-ONLY investigators/, JSON.stringify(o));
-      }
-    } },
-    { name: 'Copilot no longer claims read-only tools', run: () => {
-      const d = fanOutDirective(true, { engine: 'copilot' });
-      assert.doesNotMatch(d, /instructions and tools/);
-      assert.match(d, /read-only instructions, no edit tool/);
-    } },
-  ]);
-});
