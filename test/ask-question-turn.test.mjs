@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createAskTurn } from '../src/core/ask/turn.mjs';
 import { createThread, appendMessage, getMessage } from '../src/core/ask/store.mjs';
-import { shapeChoiceCard, shapeChoiceAsk } from '../src/core/ask/shape-choice.mjs';
+import { shapeChoiceCard, shapeChoiceAsk, SHAPE_CHOICE_PENDING_LINE } from '../src/core/ask/shape-choice.mjs';
 
 useTempHome(after);
 const push = (onEvent, raw) => onEvent({ type: raw.type, raw });
@@ -41,23 +41,26 @@ test('_onQuestion: the parent re-validates the input (child ok is not enough) an
 
 // ── "Plan it first?" (shape-choice.mjs): the parent's half of the gate ──
 const bigCard = (extra = {}) => ({ brief: 'build it', projectKey: 'demo-00000001', nudge: { reason: 'large', size: 'large', openDecisions: ['a', 'b'], perspectives: ['product'] }, ...extra });
-async function runShapeTurn({ context, calls, validate = async () => ({ ok: true, card: bigCard() }) }) {
+async function runShapeTurn({ context, calls, replyText = null, frames = null, validate = async () => ({ ok: true, card: bigCard() }) }) {
   const thread = createThread();
   const user = appendMessage(thread.id, { role: 'user', text: 'hi' });
   const asst = appendMessage(thread.id, { role: 'assistant', text: '', status: 'streaming' });
   const turn = createAskTurn({ threadId: thread.id, assistantMessageId: asst.id, userMessageId: user.id, prompt: 'P', systemPrompt: 'S', restoredPrompt: 'R',
     model: 'claude-opus-5-5', effort: 'high', resumeSessionId: null, firstTurn: false, firstText: 'hi', deterministicTitle: null, mock: null, attachmentNames: {},
-    deps: { onFrame: () => {}, onOutOfTurn: () => {}, generateTitle: async () => '', failedBecauseSignedOut: async () => false, claudeAuthState: async () => 'unknown',
+    deps: { onFrame: (f) => { if (frames) frames.push(f); }, onOutOfTurn: () => {}, generateTitle: async () => '', failedBecauseSignedOut: async () => false, claudeAuthState: async () => 'unknown',
       validateProposal: validate, shapeChoiceContext: context,
       runClaudeImpl: async (opts) => {
         calls.forEach(([name, input, out], i) => { toolUse(opts.onEvent, 'msg_1', `toolu_${i}`, `mcp__worca__${name}`, input); toolResult(opts.onEvent, `toolu_${i}`, JSON.stringify(out)); });
+        if (replyText) push(opts.onEvent, { type: 'assistant', message: { id: 'msg_2', content: [{ type: 'text', text: replyText }] }, parent_tool_use_id: null });
         push(opts.onEvent, RESULT);
         return { text: '', exitCode: 0 };
       } },
   });
   await turn.run();
+  lastText = getMessage(asst.id).text;
   return getMessage(asst.id).blocks;
 }
+let lastText = '';
 const browser = (state = []) => () => ({ on: true, followsFeature: false, messages: state });
 const answeredBlock = (choice) => ({ kind: 'card', id: 'card_q', state: 'answered', card: { ...shapeChoiceCard(), choice } });
 const askFirstOut = { ok: false, askFirst: true };
@@ -109,6 +112,15 @@ test('shape-choice parent: with a question open, a second big propose_run mints 
   assert.equal(blocks.some((b) => b.kind === 'notice'), false);
 });
 
+test('shape-choice parent: with a question open, a small card (no nudge) and a runAsIs card mint no run card', async () => {
+  const open = { kind: 'card', id: 'card_q', state: 'proposed', card: shapeChoiceCard() };
+  const small = async () => ({ ok: true, card: { brief: 'small', projectKey: 'demo-00000001' } });
+  const blocks = await runShapeTurn({ context: browser([{ blocks: [open] }]), validate: small, calls: [
+    ['propose_run', { brief: 'small' }, { ok: false, waiting: true }],
+    ['propose_run', { brief: 'small', assess: { runAsIs: true } }, { ok: false, waiting: true }]] });
+  assert.equal(blocks.filter((b) => b.kind === 'card').length, 0);
+});
+
 test('shape-choice parent: a rejected proposal still gives its notice; a context reader that throws mints as today', async () => {
   const rejected = await runShapeTurn({ context: browser(), validate: async () => ({ ok: false, errors: ['nope'] }), calls: [['propose_run', { brief: 'x' }, { ok: false }]] });
   assert.deepEqual(rejected.filter((b) => b.kind === 'notice').map((b) => b.text), ['Proposal rejected: nope']);
@@ -139,4 +151,27 @@ test('cases: Chat follows a Shaper feature and a new idea arrives → routed as 
   assert.equal(cards.length, 1);
   assert.ok(cards[0].card.nudge, 'minted with its nudge');
   assert.equal(cards.some((b) => b.card.type === 'question'), false);
+});
+
+test('shape-choice parent: an open question ends the finished reply with the reminder, in the stored text and the ask-done frame', async () => {
+  const open = { kind: 'card', id: 'card_q', state: 'proposed', card: shapeChoiceCard() };
+  const frames = [];
+  const blocks = await runShapeTurn({ context: browser([{ blocks: [open] }]), frames, replyText: 'Sure.',
+    calls: [['propose_run', { brief: 'x' }, { ok: false, waiting: true }]] });
+  assert.equal(blocks.some((b) => b.kind === 'card'), false);
+  assert.equal(lastText, `Sure.\n\n${SHAPE_CHOICE_PENDING_LINE}`);
+  assert.equal(frames.find((f) => f.type === 'ask-done').text, lastText);
+  await runShapeTurn({ context: browser([{ blocks: [open] }]), replyText: 'It is 4 files.', calls: [] });
+  assert.equal(lastText, `It is 4 files.\n\n${SHAPE_CHOICE_PENDING_LINE}`);
+});
+
+test('shape-choice parent: no reminder when answered, none, gate off, following a feature, asked this turn, or the reader throws', async () => {
+  const open = { kind: 'card', id: 'card_q', state: 'proposed', card: shapeChoiceCard() };
+  const noLine = async (context, calls = []) => { await runShapeTurn({ context, replyText: 'Hello.', calls }); assert.equal(lastText, 'Hello.'); };
+  await noLine(browser([{ blocks: [answeredBlock('run_as_is')] }]));
+  await noLine(browser());
+  await noLine(() => ({ on: false, followsFeature: false, messages: [{ blocks: [open] }] }));
+  await noLine(() => ({ on: true, followsFeature: true, messages: [{ blocks: [open] }] }));
+  await noLine(() => { throw new Error('db'); });
+  await noLine(browser(), [['propose_run', { brief: 'x' }, askFirstOut], ['ask_question', shapeChoiceAsk(), { ok: true, card: {} }]]);
 });

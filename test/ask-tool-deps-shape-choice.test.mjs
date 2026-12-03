@@ -73,3 +73,19 @@ test('a thread without the gate: propose_run unchanged and no browser ask_questi
   assert.ok(r.card.nudge, 'the card keeps its nudge');
   assert.equal(tools.list().some((d) => d.name === 'ask_question'), false);
 });
+
+test('propose_run: an open question holds a small and a runAsIs card; a design chat still mints', async () => {
+  const t = createThread();
+  appendMessage(t.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: 'card_q', state: 'proposed', card: shapeChoiceCard() }] });
+  const tools = toolsFor(t.id);
+  for (const assess of [{ size: 'small', openDecisions: [] }, { ...BIG.assess, runAsIs: true }]) {
+    const r = await tools.call('propose_run', { ...BIG, assess });
+    assert.equal(r.ok, false);
+    assert.equal(r.waiting, true);
+    assert.equal(r.card, undefined);
+  }
+  const designChat = createThread();
+  createDesign({ kind: 'web', title: 'D', threadId: designChat.id });
+  const small = await toolsFor(designChat.id).call('propose_run', { ...BIG, assess: { size: 'small', openDecisions: [] } });
+  assert.equal(small.ok, true);
+});
