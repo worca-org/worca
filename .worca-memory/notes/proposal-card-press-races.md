@@ -2,7 +2,7 @@
 name: proposal-card-press-races
 description: Read before changing or reviewing the compact run proposal card's press paths (startCard, Shape first, Decline, the sheet's Start) in ui/public/ask-panel.mjs; r
 paths: ui/public/ask-panel.mjs, ui/public/chat/run-proposal-card.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/chat/run-proposal-sheet.mjs
-updated: 2026-12-03T15:39:17.407Z
+updated: 2026-12-03T15:55:04.699Z
 author: Denislav Prinov
 ---
 
@@ -133,3 +133,9 @@ its own (unit rigs only, so a unit row cannot see a chat switch: use `test/ui-ru
   never rebuilt.
 - The answered-line branch of `renderView` clears `st.refusal` and `releaseId`s the hold. Each of these four guards
   had a surviving mutant until its own row.
+- TRAP (M1 review cycle 2): once a press may outlive its card (no `st.dead` return after an await), every read after
+  the await must use press-time values. `ctx.requirementsFor` (searches `st.model`) and `collectCardExtras`
+  (`st.threadId` per file) read the chat opened meanwhile: the run started with no requirements, and the second
+  attachment 404'd. Snapshot them before the first await.
+- The rebuilt card's `ended` (Start or Decline accepted while away, the card handed back to proposed, then come back)
+  had no row: dropping `held.ended = ended` or `st.declining = false` in `ended()` stayed green.
