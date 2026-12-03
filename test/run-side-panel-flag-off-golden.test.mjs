@@ -24,7 +24,7 @@ import { applyFlags } from '../ui/public/flags.mjs';
 import { levelAtLeast } from '../ui/public/ui-level.mjs';
 
 const FIXTURE = new URL('./fixtures/shaper/run-side-panel-flag-off-golden.json', import.meta.url);
-const CAPTURED_AT = 'a7ca6adc0';
+const CAPTURED_AT = '4828bacc7';
 const UPDATE = process.env.UPDATE_SHAPER_SIDE_PANEL_GOLDEN === '1';
 if (UPDATE && process.env.CI) throw new Error('the flag-off run side panel golden is never regenerated on CI');
 const golden = UPDATE ? { capturedAt: CAPTURED_AT, cases: {} } : JSON.parse(readFileSync(FIXTURE, 'utf8'));
