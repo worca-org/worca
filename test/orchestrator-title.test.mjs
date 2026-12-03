@@ -4,9 +4,8 @@
 // pipeline id (the client run model has no pipeline id of its own).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
@@ -16,12 +15,13 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { posix } from './helpers/posix-path.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { stopAt, afterStarts } from './helpers/engines.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 const tmpDirs = [];
 async function makeTmpDir() {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-title-'));
+  const dir = tmpDir('worca-cc-title-');
   tmpDirs.push(dir);
   return dir;
 }

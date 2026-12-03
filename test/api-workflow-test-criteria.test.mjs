@@ -4,11 +4,11 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import express from 'express';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { mkdtempSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
+import { writeFileSync, chmodSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let homeDir, prevHome, srv, base, store, cs, prepare;
@@ -47,7 +47,7 @@ async function checkDone(runId, ms = 60000) {
 }
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-wftcapi-'));
+  homeDir = tmpDir('worca-cc-wftcapi-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
@@ -598,7 +598,7 @@ async function sandboxed(fn) {
   const { _resetFollowedJudgeForTests } = await import('../src/core/workflow-tests/judge-models.mjs');
   const keys = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK'];
   const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
-  const home = mkdtempSync(join(tmpdir(), 'worca-cc-wftcapi-jhome-'));
+  const home = tmpDir('worca-cc-wftcapi-jhome-');
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   _resetRoleAuthForTests(); _resetFollowedJudgeForTests();
   try { return await fn(); } finally {
@@ -615,7 +615,7 @@ async function coldSignedOut(fn) {
   const { _resetRoleAuthForTests } = await import('../src/core/config.mjs');
   const { roleAuthState } = await import('../src/core/model-roles.mjs');
   const { _resetFollowedJudgeForTests } = await import('../src/core/workflow-tests/judge-models.mjs');
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-wftcapi-claude-'));
+  const dir = tmpDir('worca-cc-wftcapi-claude-');
   writeFileSync(join(dir, 'claude'), '#!/bin/sh\nif [ "$1" = "auth" ] && [ "$2" = "status" ]; then echo \'{"loggedIn": false}\'; exit 1; fi\nexit 97\n');
   chmodSync(join(dir, 'claude'), 0o755);
   const keys = ['PATH', 'WORCA_MOCK', 'ORCH_MOCK', 'WORCA_BROKER_URL', ...CLAUDE_AUTH_ENV_KEYS, ...CLAUDE_AUTH_ENV_FLAGS];

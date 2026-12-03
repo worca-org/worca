@@ -6,7 +6,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { vaultUnavailableHere, CONTAINER_TEXT, DOCTOR_CONTAINER_LINE } from '../src/core/secrets/place.mjs';
 import { secretVaultEnabled, vaultInUse, vaultNotAvailableHere } from '../src/core/secrets/flag.mjs';
@@ -18,8 +17,9 @@ import { acquireLock } from '../src/core/metrics/lock.mjs';
 import { secretFileProblem } from '../src/core/secret-files.mjs';
 import { VAULT_FILE, VAULT_LOCK_FILE, MIGRATE_LOCK_FILE } from '../src/core/secrets/files.mjs';
 import { fakeVault } from './helpers/vault-on.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
-const dir = mkdtempSync(join(tmpdir(), 'worca-secrets-setups-'));
+const dir = tmpDir('worca-secrets-setups-');
 after(() => rmSync(dir, { recursive: true, force: true }));
 const { vaultOn, vaultOf } = fakeVault(dir);
 const LOGIN = { domain: 'ACME', user: 'jdoe', password: 'S3cret!' };

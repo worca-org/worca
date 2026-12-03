@@ -1,15 +1,14 @@
 // test/member-prs.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { persistMemberPrState, readMemberPrStates, readPrState } from '../src/core/artifacts.mjs';
 import { getStats } from '../src/core/stats.mjs';
 import { seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { refreshFinalPrs } from '../src/core/pipeline-delete.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let home, prevHome, runId;
 const MEMBERS = [
@@ -18,10 +17,10 @@ const MEMBERS = [
 ];
 
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-mpr-'));
+  home = tmpDir('worca-cc-mpr-');
   prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
   _resetForTests();
-  const primary = await mkdtemp(join(tmpdir(), 'worca-cc-mpr-prim-'));
+  const primary = tmpDir('worca-cc-mpr-prim-');
   ({ id: runId } = await seedWorkspacePipeline(primary, 'wks-team-00000001', {
     title: 'WS', status: 'done', startedAt: new Date().toISOString(),
     projects: MEMBERS, projectKeys: MEMBERS.map((m) => m.projectKey),
@@ -61,7 +60,7 @@ test('bad input is a no-op; deleting the run cascades', () => {
 });
 
 test('archive refresh: a workspace run is observed per member, the rollup follows', async () => {
-  const primary = await mkdtemp(join(tmpdir(), 'worca-cc-mpr-arch-'));
+  const primary = tmpDir('worca-cc-mpr-arch-');
   const { id } = await seedWorkspacePipeline(primary, 'wks-arch-00000002', {
     title: 'Arch', status: 'done', projects: MEMBERS, projectKeys: MEMBERS.map((m) => m.projectKey),
     branches: { 'api-00000001': { source: 'main', feature: 'f-api' }, 'web-00000002': { source: 'main', feature: 'f-web' } },

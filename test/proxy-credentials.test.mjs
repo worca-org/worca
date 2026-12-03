@@ -2,10 +2,9 @@
 // and the writeJsonAtomic hooks it relies on (src/core/json-atomic.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, readdirSync, statSync, chmodSync, symlinkSync, mkdirSync, writeFileSync } from 'node:fs';
+import { rmSync, readFileSync, readdirSync, statSync, chmodSync, symlinkSync, mkdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { pbkdf2 } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
 import { writeJsonAtomic } from '../src/core/json-atomic.mjs';
 import { ntHash } from '../src/core/ntlm.mjs';
@@ -15,12 +14,13 @@ import {
   proxyState, stateLine, STATE_TEXT, upstreamEnv, loginView, parseAccount, ownerAclArgs, windowsAccount,
   proxyLoginFile, ProxyLoginError, PROXY_LOGIN_FILE,
 } from '../src/core/proxy-credentials.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = process.platform !== 'win32';
 const PW = 'Pässw0rd!🙂';
 
 function tempHome(t) {
-  const home = mkdtempSync(join(tmpdir(), 'worca-proxy-login-'));
+  const home = tmpDir('worca-proxy-login-');
   t.after(() => rmSync(home, { recursive: true, force: true }));
   return home;
 }

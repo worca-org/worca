@@ -4,7 +4,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { ENGINES } from './helpers/engines.mjs';
@@ -13,11 +12,12 @@ import { createOrchestratorFor } from '../src/core/engine-select.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { WORKSPACE_SCAN_WORKFLOW_ID } from '../src/core/graph/builtin-workflows.mjs';
 import { GITCONFIG, world as makeWorld, teammatePush, commitOnFeat } from './helpers/base-world.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const prevControlCheckMs = process.env.WORCA_CONTROL_CHECK_MS;
 process.env.WORCA_CONTROL_CHECK_MS = '25';
-const scratch = mkdtempSync(join(tmpdir(), 'worca-cc-rhbc-'));
+const scratch = tmpDir('worca-cc-rhbc-');
 const envKeys = ['HOME', 'USERPROFILE', 'WORCA_RUN_ROOT', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM'];
 const prevEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
 before(() => {

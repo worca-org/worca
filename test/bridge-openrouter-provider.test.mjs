@@ -7,13 +7,13 @@
 // the rest; an OpenAI Responses call gets none). No request reaches the real openrouter.ai: `fetch` is injected.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { updateProvider, updateOpenRouter } from '../src/core/settings.mjs';
 import { openRouterKeyFor, openRouterRouting, upstreamSettings, providerReadiness } from '../src/core/bridge/registry.mjs';
 import { handleMessages, semaphore, _resetBridgeWarnings } from '../src/core/bridge/upstream.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const OR = 'https://openrouter.ai/api/v1';
 const LOCAL = 'http://127.0.0.1:11434/v1';
@@ -22,7 +22,7 @@ const entry = (x = {}) => ({ provider: 'openai', api: 'openai-chat', model: 'x-a
 const NONE = { value: '', source: '' };
 
 async function withSandbox(fn) {
-  const home = await mkdtemp(join(tmpdir(), 'worca-cc-or-provider-'));
+  const home = tmpDir('worca-cc-or-provider-');
   const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   try { return await fn(home); } finally {

@@ -5,9 +5,8 @@
 // set, and the mount never enters the worktree diff or the kept branch. Default (detached) mode + a legacy pin.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile, readdir, mkdir, symlink, rename } from 'node:fs/promises';
-import { mkdtempSync, rmSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rm, readFile, writeFile, readdir, mkdir, symlink, rename } from 'node:fs/promises';
+import { rmSync, existsSync } from 'node:fs';
 import { join, sep, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -25,15 +24,16 @@ import { listProposals, proposalsDir } from '../src/core/memory-proposals.mjs';
 import { memoryLoadedPath } from '../src/core/memory-sync.mjs';
 import { memoryCaps, settingsFile } from '../src/core/settings.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 // settings.json (memory caps) resolves under HOME; the detached run context reads
 // the root layer at WORCA_PROJECTS_ROOT — both pinned hermetic, as
 // test/orchestrator-graph.test.mjs and test/run-root-layout.test.mjs do.
 let sandboxHome; const prevEnv = {};
-const HERMETIC_ROOT = mkdtempSync(join(tmpdir(), 'worca-mem-proot-'));
+const HERMETIC_ROOT = tmpDir('worca-mem-proot-');
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-mem-home-'));
+  sandboxHome = tmpDir('worca-mem-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_PROJECTS_ROOT', 'WORCA_RUN_ROOT']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -496,7 +496,7 @@ async function forgedPausedRun() {
   const other = projectScope(projectKey(otherDir));
   await writeMemory(memoryRoot(), other, 'theirs', 'Another project\'s note.\n', { source: 'user', now: NOW, caps: CAPS });
   await writeMemory(memoryRoot(), GLOBAL_SCOPE, 'shared', 'A global note.\n', { source: 'user', now: NOW, caps: CAPS });
-  const outside = await mkdtemp(join(tmpdir(), 'worca-mem-outside-'));
+  const outside = tmpDir('worca-mem-outside-');
   await writeFile(join(outside, 'x.md'), 'Outside the run.\n');
   for (const rel of ['global', 'project', EVIL_REL]) {
     await mkdir(join(outside, rel), { recursive: true });
@@ -569,7 +569,7 @@ test('C8: a memory.json that is a link is no ledger: no resume sync, and the fil
   const { dir, orch: orch1, mkRunners, setRef } = await pausedRun({ onPause: writeBeforePause });
   const pdir = orch1.getState().pipelineDir;
   const pk = orch1.members[0].projectKey;
-  const elsewhere = await mkdtemp(join(tmpdir(), 'worca-mem-ledger-'));
+  const elsewhere = tmpDir('worca-mem-ledger-');
   const target = join(elsewhere, 'memory.json');
   const text = await readFile(join(pdir, 'memory.json'), 'utf8');   // a valid ledger: the run's own
   await writeFile(target, text);
@@ -592,7 +592,7 @@ test('C8: stopPaused() with a memory.json that is a link syncs nothing, and the 
   const { dir, orch: orch1 } = await pausedRun({ onPause: writeBeforePause });
   const pdir = orch1.getState().pipelineDir;
   const pk = orch1.members[0].projectKey;
-  const elsewhere = await mkdtemp(join(tmpdir(), 'worca-mem-ledger-'));
+  const elsewhere = tmpDir('worca-mem-ledger-');
   const target = join(elsewhere, 'memory.json');
   const text = await readFile(join(pdir, 'memory.json'), 'utf8');   // a valid ledger: the run's own
   await writeFile(target, text);
@@ -641,7 +641,7 @@ test('C8: the checked ledger\'s one exception is the run\'s own rules folder, pr
   await rename(rules, away);
   try {
     assert.deepEqual(await check({ mount: rules }), [mount, false], 'the rules folder is gone');
-    const outside = await mkdtemp(join(tmpdir(), 'worca-mem-rules-link-'));
+    const outside = tmpDir('worca-mem-rules-link-');
     await mkdir(join(outside, 'project'));
     await symlink(outside, rules);
     try { assert.deepEqual(await check({ mount: rules }), [mount, false], 'the rules folder is a link'); }
@@ -1403,7 +1403,7 @@ test('I4 rules 4 and 5: a resume whose writable copy lost a scope folder or is a
     ['the frozen set removed', (run) => rm(memoryLoadedPath(run.pdir), { recursive: true }), /memory-loaded is missing/],
     ['a scope folder swapped for a link', async (run) => {
       const dir = join(memoryWorkPath(run.pdir), 'project');
-      const away = await mkdtemp(join(tmpdir(), 'worca-mem-linked-'));
+      const away = tmpDir('worca-mem-linked-');
       linked.push(away);
       await rename(dir, join(away, 'project'));
       await symlink(join(away, 'project'), dir);
@@ -1411,7 +1411,7 @@ test('I4 rules 4 and 5: a resume whose writable copy lost a scope folder or is a
     // C8: the writable copy itself swapped for a link to a folder that holds the paused execution's writes (C emptied, D
     // over the cap). The resume sync reads nothing through it, the resume does not keep it, and its target is untouched.
     ['the writable copy swapped for a link', async (run) => {
-      const away = await mkdtemp(join(tmpdir(), 'worca-mem-linked-'));
+      const away = tmpDir('worca-mem-linked-');
       linked.push(away);
       await rename(memoryWorkPath(run.pdir), join(away, 'memory'));
       await symlink(join(away, 'memory'), memoryWorkPath(run.pdir));
@@ -1567,7 +1567,7 @@ test('C9 in a git run: a .claude/rules swapped for a link is never put back thro
     { name: 'a .claude/rules link', run: async () => {
       const dir = gitDir('mem');
       await seedFrozen(projectKey(dir));
-      const victim = await mkdtemp(join(tmpdir(), 'worca-mem-victim-'));
+      const victim = tmpDir('worca-mem-victim-');
       try {
         await mkdir(join(victim, 'worca', '.worca-cc'), { recursive: true });
         await mkdir(join(victim, 'worca', 'global'));

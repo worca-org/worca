@@ -2,8 +2,7 @@
 // add a folder with Use git, the folder probe. Nothing is created on any refusal. Real git (WORCA_GIT=1).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, basename, dirname } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -15,12 +14,13 @@ import { onboardingStatus } from '../src/core/onboarding.mjs';
 import { noProjectWorkDir, canonicalProjectRoot, _resetCanonicalRootCache } from '../src/core/store.mjs';
 import { checkFolderName, folderNameFor, createProject, addProjectFolder, probeFolder, countFiles, ProjectAddError, runGitInit, checkRemoteUrl, makeGitProject } from '../src/core/project-create.mjs';
 import { planClone } from '../src/core/clone-project.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-cc-pcreate-');
 const made = [];                                                  // every temp folder this file makes; removed in after()
 const keep = (d) => { made.push(d); return d; };
-const ROOT = keep(mkdtempSync(join(tmpdir(), 'worca-pcreate-root-')));
-const tmp = (p) => keep(mkdtempSync(join(tmpdir(), `worca-pcreate-${p}-`)));
+const ROOT = keep(tmpDir('worca-pcreate-root-'));
+const tmp = (p) => keep(tmpDir(`worca-pcreate-${p}-`));
 const gitDir = (tag) => keep(makeGitDir(tag));
 const outcome = async (p) => { try { await p; return 'ok'; } catch (e) { return e instanceof ProjectAddError ? `${e.code}: ${e.message}` : `other: ${e.message}`; } };
 const SEP = 'the name must be one folder name, without / or \\';

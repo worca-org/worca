@@ -1,8 +1,6 @@
 // test/ask-mcp-engine.test.mjs — the worca MCP child of a Codex chat (cascading-settings-design.md §4.6).
 import { test, after } from 'node:test';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { buildMcpConfig, ASK_MCP_SERVER_PATH } from '../src/core/ask/spawn.mjs';
@@ -10,11 +8,12 @@ import { createAskToolServer } from '../src/core/ask/mcp-stdio.mjs';
 import { defaultWorkflowDeps } from '../src/core/ask/workflow-deps.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 // settings.json lives under $HOME/.worca-cc: the classifier slot is a user key, so HOME is a scratch dir too.
 const prevHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
-const scratchHome = mkdtempSync(join(tmpdir(), 'worca-2b-home-'));
+const scratchHome = tmpDir('worca-2b-home-');
 process.env.HOME = scratchHome; process.env.USERPROFILE = scratchHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 after(() => {
   for (const [k, v] of [['HOME', prevHome.HOME], ['USERPROFILE', prevHome.USERPROFILE], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prevHome.ALLOW]]) {

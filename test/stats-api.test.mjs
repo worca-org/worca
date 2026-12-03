@@ -7,8 +7,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
@@ -16,6 +15,7 @@ import { getDb, migrate } from '../src/core/db.mjs';
 import { getStats, shapingGroups, reviewQuality } from '../src/core/stats.mjs';
 import { recordCostDelta, recordAskCostDelta, recordRequirementsCostDelta, recordUtilityCost, budgetStatus } from '../src/core/cost-budget.mjs';
 import { app, runs } from '../ui/server.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after); // DB sandbox (WORCA_HOME)
 
@@ -25,7 +25,7 @@ useTempHome(after); // DB sandbox (WORCA_HOME)
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-cost-'));
+  sandboxHome = tmpDir('worca-cost-');
   for (const k of ['HOME', 'USERPROFILE']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;

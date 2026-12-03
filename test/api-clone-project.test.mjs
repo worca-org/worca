@@ -7,9 +7,8 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, rm, mkdir } from 'node:fs/promises';
+import { rm, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -17,6 +16,7 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { writeFile } from 'node:fs/promises';
 import { resolveSetting } from '../src/core/settings-cascade.mjs';
 import { SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const CLI = resolve(fileURLToPath(import.meta.url), '..', '..', 'src', 'cli', 'worca-cc.mjs');
@@ -25,8 +25,8 @@ let homeDir, rootDir, prevHome, prevRoot, srv, base;
 const post = (b) => fetch(`${base}/api/projects/clone`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-clone-home-'));
-  rootDir = await mkdtemp(join(tmpdir(), 'worca-cc-clone-root-'));
+  homeDir = tmpDir('worca-cc-clone-home-');
+  rootDir = tmpDir('worca-cc-clone-root-');
   prevHome = process.env.WORCA_HOME;
   prevRoot = process.env.WORCA_PROJECTS_ROOT;
   process.env.WORCA_HOME = homeDir;
@@ -107,7 +107,7 @@ test('a clone with a bad chatSourceBranch is 400 before any job starts', async (
 
 test('a clone with chatSourceBranch "current" stores it once the job registers the project', async () => {
   const source = gitDir('clone-source');
-  const hostDir = await mkdtemp(join(tmpdir(), 'worca-cc-clone-host-'));
+  const hostDir = tmpDir('worca-cc-clone-host-');
   const bare = spawnSync('git', ['clone', '-q', '--bare', source, join(hostDir, 'stored.git')], { encoding: 'utf8' });
   assert.equal(bare.status, 0, bare.stderr);
   const gitconfig = join(hostDir, 'gitconfig');

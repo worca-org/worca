@@ -2,17 +2,17 @@
 // The lazy e2b loader and the loopback fake SDK (src/core/exec-env/e2b-sdk.mjs, e2b-fake.mjs).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createFakeE2b } from '../src/core/exec-env/e2b-fake.mjs';
 import { loadE2b, _setE2bForTests } from '../src/core/exec-env/e2b-sdk.mjs';
 import { e2bClient } from '../src/core/exec-env/backends/e2b.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'e2b mode is POSIX-only' : false };
 const scratch = []; after(() => scratch.forEach((d) => rmSync(d, { recursive: true, force: true })));
-const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), p)); scratch.push(d); return d; };
+const tmp = (p) => { const d = tmpDir(p); scratch.push(d); return d; };
 
 test('loadE2b returns the test override', async () => {
   const mod = { Sandbox: {} };

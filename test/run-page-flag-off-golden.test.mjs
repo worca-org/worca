@@ -13,9 +13,7 @@
 // alike and needs no regeneration.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
@@ -28,6 +26,7 @@ import { careRunPlan } from '../src/shared/shape/feature-record.mjs';
 import { applyFlags } from '../ui/public/flags.mjs';
 import { buildRunsModel, renderRunsList } from '../ui/public/runs-list.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const nodeFetch = globalThis.fetch;   // captured before any jsdom boot replaces the global fetch
 
@@ -105,7 +104,7 @@ before(async () => {
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
-  project = mkdtempSync(join(tmpdir(), 'worca-run-page-golden-proj-'));
+  project = tmpDir('worca-run-page-golden-proj-');
   getDb();
   FEATURES.marked = await feature('golden-marked', true);
   FEATURES.plain = await feature('golden-plain', false);

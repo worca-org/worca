@@ -3,8 +3,7 @@
 // gets, and runClaude's dispatch by engine name.
 import { test, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, chmodSync, readFileSync, rmSync, mkdirSync, existsSync, unlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync, chmodSync, readFileSync, rmSync, mkdirSync, existsSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync, execFileSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -25,11 +24,12 @@ import { fakeCursor } from './helpers/fake-cursor.mjs';
 import { removeInjectedPaths, writeRunManifest, readRunManifest } from '../src/core/run-manifest.mjs';
 import { readGuardrailSet } from '../src/core/guardrail-store.mjs';
 import { guardrailsToPermissionRules, gateRules, DEFAULT_GUARDRAILS, GUARDRAIL_PRESETS } from '../src/core/guardrails.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
 const dirs = [];
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'worca-gate-')); dirs.push(d); return d; };
+const tmp = () => { const d = tmpDir('worca-gate-'); dirs.push(d); return d; };
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 
 let prevMock;

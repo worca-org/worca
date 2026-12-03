@@ -8,8 +8,7 @@
 //   UPDATE_EVENT_GOLDEN=1 WORCA_HOME=$(mktemp -d) node --test test/event-golden-replay.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync, mkdtempSync, rmSync, chmodSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -18,6 +17,7 @@ import { createTurnReducer } from '../src/core/ask/events.mjs';
 import { runClaude, MOCK_WRITER_ROLES, extractResultCost } from '../src/core/claude-runner.mjs';
 import { recordShaperFeature } from './helpers/shaper-fixture.mjs';
 import { featureCardModel } from '../ui/public/shape/feature-card.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const REPO = fileURLToPath(new URL('../', import.meta.url));
@@ -86,7 +86,7 @@ for (const file of [...fixtureDir('ask'), ...fixtureDir('hooks')]) {
 
 for (const role of [...MOCK_WRITER_ROLES].sort()) {
   test(`golden: mock ${role}`, async () => {
-    const cwd = mkdtempSync(join(tmpdir(), 'worca-golden-'));
+    const cwd = tmpDir('worca-golden-');
     scratch.push(cwd);
     const events = [];
     await runClaude({
@@ -109,7 +109,7 @@ const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixture' } : {
 for (const file of fixtureDir('ask')) {
   const name = file.split('/').slice(-2).join('-').replace(/\.jsonl$/, '');
   test(`golden (real spawn path): ${name}`, POSIX, async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'worca-golden-spawn-'));
+    const dir = tmpDir('worca-golden-spawn-');
     scratch.push(dir);
     const meta = JSON.parse(readFileSync(file.replace(/\.jsonl$/, '.meta.json'), 'utf8'));
     writeFileSync(join(dir, 'stderr.txt'), (meta.stderr || []).map((l) => `${l}\n`).join(''));

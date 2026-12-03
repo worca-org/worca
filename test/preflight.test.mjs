@@ -5,17 +5,17 @@
 // an agent try Bash, a Skill instruction makes it try the Skill tool.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { detectTools, buildInstruction, _resetToolProbeCache } from '../src/core/preflight.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'fake claude shim is a POSIX shell script (no .exe stand-in on Windows)' : false };
 
 const tmpDirs = [];
 async function makeTmpDir() {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-preflight-'));
+  const dir = tmpDir('worca-cc-preflight-');
   tmpDirs.push(dir);
   return dir;
 }

@@ -2,10 +2,9 @@
 // The cases share state in file order (TH1 from case 2, TH2 from case 7, …): always run the whole file.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, mkdtempSync, readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { setCurrentSourceBranch } from './helpers/source-branch-current.mjs';
@@ -17,6 +16,7 @@ import { getDb, _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { MARK } from '../src/core/chat/receipts.mjs';
 import { SAY } from '../src/core/chat/conversation-bridge.mjs';
 import { readServerSource } from '../src/core/read-server-source.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 process.env.WORCA_MOCK = '1';
 useTempHome(after);
@@ -65,10 +65,10 @@ const behavior = {
 };
 
 before(async () => {
-  cwdSandbox = mkdtempSync(join(tmpdir(), 'worca-cc-ff-cwd-'));
+  cwdSandbox = tmpDir('worca-cc-ff-cwd-');
   gitInit(cwdSandbox);
   process.chdir(cwdSandbox);
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-ff-home-'));
+  home = tmpDir('worca-cc-ff-home-');
   process.env.HOME = home; process.env.USERPROFILE = home;
   const cur = pluginCurrentDir(NAME);
   mkdirSync(join(cur, 'channel'), { recursive: true });
@@ -128,7 +128,7 @@ before(async () => {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
   channelHost.start();
-  projectDir = mkdtempSync(join(tmpdir(), 'worca-cc-ff-proj-'));
+  projectDir = tmpDir('worca-cc-ff-proj-');
   gitInit(projectDir);
   const { addProject, listProjects } = await import('../src/core/projects.mjs');
   await addProject({ name: 'demo', path: projectDir });

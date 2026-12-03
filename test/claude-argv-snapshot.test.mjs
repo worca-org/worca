@@ -18,7 +18,7 @@
 //   UPDATE_ARGV_SNAPSHOTS=1 WORCA_HOME=$(mktemp -d) node --test test/claude-argv-snapshot.test.mjs
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, chmodSync, existsSync } from 'node:fs';
+import { rmSync, readFileSync, writeFileSync, mkdirSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,6 +40,7 @@ import { addGlobalModel, updateProvider } from '../src/core/settings.mjs';
 import { stopBridge } from '../src/core/bridge/server.mjs';
 import { agentHome } from '../src/core/engines/spawn.mjs';
 import { playwrightSocketsDir } from '../src/core/run-manifest.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = process.platform === 'win32'
   ? { skip: 'the fake claude is a node script with a shebang (no .exe stand-in on Windows)' } : {};
@@ -54,7 +55,7 @@ const portsFn = registryPortsFn(REGISTRY);
 const BUILTIN_KEYS = Object.keys(REGISTRY).sort();
 
 const scratch = [];
-const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), p)); scratch.push(d); return d; };
+const tmp = (p) => { const d = tmpDir(p); scratch.push(d); return d; };
 after(async () => {
   await stopBridge();
   for (const d of scratch) rmSync(d, { recursive: true, force: true });

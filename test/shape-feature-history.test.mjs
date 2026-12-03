@@ -3,9 +3,7 @@
 // reads, its gate (flag on, a feature started with it), and that today's `log` stays byte-identical.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { getDb } from '../src/core/db.mjs';
@@ -16,12 +14,13 @@ import { settledLine } from '../src/shared/shape/run-stops.mjs';
 import { reqChangeLogText } from '../src/shared/shape/req-change.mjs';
 import { writeStepQuestions } from '../src/core/artifacts.mjs';
 import { LOG_ROWS, CHANGE_RECORD, NOTE_VERIFY, metaTextOf } from './helpers/feature-log-rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // Loaded per test, so a missing module fails each test that needs it by name instead of the whole file at once.
 const load = () => import('../src/core/shape/feature-history.mjs');
 
 useTempHome(after, 'worca-shape-feature-history-');
-const root = mkdtempSync(join(tmpdir(), 'worca-shape-feature-history-proj-'));
+const root = tmpDir('worca-shape-feature-history-proj-');
 after(() => rmSync(root, { recursive: true, force: true }));
 before(() => { getDb(); });
 

@@ -3,11 +3,10 @@
 // manifest, stored as checked on a schedule — and never written into the project config.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);   // outer isolation: the mock run below works ASYNC in-process
 
@@ -38,8 +37,8 @@ async function untilStepper(entry, ms = 30000) {
 }
 
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-cc-overlay-home-'));
-  projectsRoot = await mkdtemp(join(tmpdir(), 'worca-cc-overlay-proot-'));
+  sandboxHome = tmpDir('worca-cc-overlay-home-');
+  projectsRoot = tmpDir('worca-cc-overlay-proot-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_PROJECTS_ROOT', 'WORCA_MOCK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

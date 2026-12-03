@@ -2,13 +2,13 @@
 // a refused body, schedules, GET /api/run-defaults, GET /api/pipelines/:id/pr-auto, and the server's afterRunSettled step.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { NO_ADO, REMOTES_V, okRun } from './helpers/ship-world.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let sandboxHome, srv, base, runs, mod, projectDir, wsId, K;
@@ -47,7 +47,7 @@ async function startAndStop(extra) {
 }
 
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-cc-prauto-home-'));
+  sandboxHome = tmpDir('worca-cc-prauto-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

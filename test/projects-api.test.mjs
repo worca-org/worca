@@ -2,8 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -12,11 +11,12 @@ import { templateRepo } from './helpers/git-dir.mjs';
 import { existsSync } from 'node:fs';
 import { resolveSetting } from '../src/core/settings-cascade.mjs';
 import { SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let homeDir, srv, base, prevHome;
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-apihome-'));
+  homeDir = tmpDir('worca-cc-apihome-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   // /api/projects drives addProject/listProjects/removeProject (now DB-backed).

@@ -2,9 +2,8 @@
 // --yes and Away exclusion, resume while held, and the unshaped run that never holds (shape-it-first D2, D12).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { rm, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -23,7 +22,7 @@ useTempHome(after);
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-plan-home-'));
+  sandboxHome = tmpDir('worca-plan-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
@@ -481,6 +480,7 @@ test('B1 audit: an outline ask\'s line is unchanged with the marker', async () =
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { careOfPipeline } from '../src/core/shape/small-runs.mjs';
 import { careOfRow } from '../src/shared/shape/feature-record.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const ROLES = { deep: { model: 'claude-sonnet-5' }, everyday: { model: 'claude-haiku-4-5' }, quick: { model: 'claude-haiku-4-5' } };
 /** Runs `fn` with the flag on and the install roles of the fixture, restoring both. */

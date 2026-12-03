@@ -8,10 +8,9 @@
 // repo's `git worktree list` + `git branch --list worca-cc/*` are unchanged.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, mkdir, readFile } from 'node:fs/promises';
+import { rm, writeFile, mkdir, readFile } from 'node:fs/promises';
 import { existsSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -25,6 +24,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { posix } from './helpers/posix-path.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after); // workspace store writes -> isolated temp home, not real ~/.worca-cc
 
@@ -241,7 +241,7 @@ test('per-member source: each member uses its own branch.source, and a member la
   // with NO `main` branch — so b's named source is absent and must fall back.
   const a = await freshRepo();           // on `main`
   spawnSync('git', ['branch', 'develop'], { cwd: a }); // create the branch the member will be based on
-  const b = await mkdtemp(join(tmpdir(), 'worca-cc-ws-master-'));
+  const b = tmpDir('worca-cc-ws-master-');
   created.push(b);
   const g = (args) => spawnSync('git', args, { cwd: b });
   g(['init', '-q', '-b', 'master']);
@@ -533,7 +533,7 @@ test('detached workspace: the §8.21, §8.19 and §5.1 losses are WARNED by memb
   spawnSync('git', ['-C', a, 'commit', '-qm', 'add project agent and settings']);
 
   // A projects root that is an ancestor of NEITHER member: both must be named.
-  const proot = await mkdtemp(join(tmpdir(), 'worca-cc-ws-proot-'));
+  const proot = tmpDir('worca-cc-ws-proot-');
   created.push(proot);
   const ws = workspaceOpts([a, b]);
   const orch = createOrchestrator({ ...ws, prompt: 'x', auto: true, claude: { mock: true } });
@@ -601,7 +601,7 @@ test('detached workspace: §8.21, §8.19 and §5.1 warnings survive pause -> res
   await writeFile(join(a, '.claude', 'settings.json'), JSON.stringify({ hooks: { PostToolUse: [] } }));
   spawnSync('git', ['-C', a, 'add', '-A']);
   spawnSync('git', ['-C', a, 'commit', '-qm', 'agent and settings']);
-  const proot = await mkdtemp(join(tmpdir(), 'worca-cc-ws-proot2-'));
+  const proot = tmpDir('worca-cc-ws-proot2-');
   created.push(proot);
   const ws = workspaceOpts([a, b]);
 

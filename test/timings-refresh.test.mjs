@@ -4,12 +4,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
 import { tierFiles } from '../tools/test.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TOOL = join(ROOT, 'tools', 'timings-refresh.mjs');
@@ -105,7 +106,7 @@ if (tool === 'gh') {
 
 /** A temp folder with stub `gh` and `git` (and, when asked, `node`) first on PATH; every call is logged. */
 function withStubs(config, fn, { node = false } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-timings-refresh-'));
+  const dir = tmpDir('worca-cc-timings-refresh-');
   try {
     const bin = join(dir, 'bin');
     mkdirSync(bin);
@@ -375,7 +376,7 @@ test('prBody lists the run link, the counts, the untimed count and the post-merg
 });
 
 test('body writes the PR body with the source run link and the count of fast and slow tier files still untimed', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-timings-body-'));
+  const dir = tmpDir('worca-cc-timings-body-');
   try {
     const tier = [...tierFiles(ROOT, 'fast').files, ...tierFiles(ROOT, 'slow').files];
     const after = Object.fromEntries(tier.slice(3).map((f) => [f, 1])); // three tier files stay untimed

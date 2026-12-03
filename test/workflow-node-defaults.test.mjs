@@ -4,12 +4,10 @@
 // the setWorkflowNodeDefaults writer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
-process.env.WORCA_HOME = mkdtempSync(join(tmpdir(), 'worca-wfdef-'));
+process.env.WORCA_HOME = tmpDir('worca-wfdef-');
 
 const {
   writeGraphWorkflow, resolveGraph, setWorkflowNodeDefaults,
@@ -17,7 +15,7 @@ const {
 } = await import('../src/core/workflows.mjs');
 const { setStep } = await import('../src/core/config.mjs');
 
-const PROJECT = mkdtempSync(join(tmpdir(), 'worca-wfdef-proj-'));
+const PROJECT = tmpDir('worca-wfdef-proj-');
 
 const PORTS = {
   metaVersion: 2,

@@ -1,8 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { rm, readFile, writeFile } from 'node:fs/promises';
 import { existsSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mountDirs, mountMemory, baselineKey, validateMemoryScope, MEMORY_SCOPES } from '../src/core/memory-sync.mjs';
 import { MEMORY_DEFRAG_WORKFLOW_ID } from '../src/core/graph/builtin-workflows.mjs';
@@ -13,7 +12,7 @@ const CAPS = { softBytesPerFile: 8192, hardBytesPerFile: 32768, maxFilesPerScope
 const NOW = '2026-09-09T10:00:00.000Z';
 const dirs = [];
 after(() => Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))));
-async function tmp(p = 'worca-mem-sync-') { const d = await mkdtemp(join(tmpdir(), p)); dirs.push(d); return d; }
+async function tmp(p = 'worca-mem-sync-') { const d = tmpDir(p); dirs.push(d); return d; }
 const MEMBERS = [{ projectKey: 'beta-2222bbbb', projectName: 'Beta' }, { projectKey: 'alpha-1111aaaa', projectName: 'Alpha' }];
 
 test('mountDirs: single run = global + project; workspace = global + one per member (sorted); memoryScope filters', () => {
@@ -766,6 +765,7 @@ import fs, { readFileSync, realpathSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { rename, chmod } from 'node:fs/promises';
 import { dirname, sep } from 'node:path';
+import { tmpDir } from './helpers/tmp.mjs';
 
 /** Run `fn` with `fs.promises[name]` replaced by `wrap(real)`: the modules' named imports of node:fs/promises follow the
  *  CommonJS object after syncBuiltinESMExports. Put back in every case. */

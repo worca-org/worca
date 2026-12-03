@@ -3,7 +3,6 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createFakeOsStore, fakeAccounts, peekKey, writeFakeState } from './helpers/os-store-fake.mjs';
@@ -12,9 +11,10 @@ import { VAULT_REF_PREFIX, VaultError as RefsVaultError } from '../src/core/secr
 import { TEST_OS_STORE_ENV, osItemName } from '../src/core/secrets/os-store.mjs';
 import { createVault, vaultFile, assertVaultLockFree, openVaultIfEnabled, readVaultEntriesSync, VaultError } from '../src/core/secrets/vault.mjs';
 import { withMcpLock } from '../src/core/mcp/store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-vault-test-');
-const ROOT = mkdtempSync(join(tmpdir(), 'worca-vault-'));
+const ROOT = tmpDir('worca-vault-');
 after(() => rmSync(ROOT, { recursive: true, force: true, maxRetries: 5 }));
 const POSIX = process.platform !== 'win32';
 let n = 0;

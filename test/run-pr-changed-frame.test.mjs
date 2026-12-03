@@ -2,13 +2,12 @@
 // the server sends one `run-pr-changed` frame naming the pipeline and member, so an open chat Overview can refetch.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { _testing as server } from '../ui/server.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
 import { persistPrState, persistMemberPrState } from '../src/core/artifacts.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let home, prevHome, repo, id;
 const got = [];
@@ -16,10 +15,10 @@ const sock = { readyState: 1, OPEN: 1, send: (t) => got.push(JSON.parse(t)) };
 const frames = () => got.filter((m) => m.type === 'run-pr-changed');
 
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-prframe-'));
+  home = tmpDir('worca-cc-prframe-');
   prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
   _resetForTests();
-  repo = await mkdtemp(join(tmpdir(), 'worca-cc-prframe-repo-'));
+  repo = tmpDir('worca-cc-prframe-repo-');
   ({ id } = await seedPipeline(repo, { title: 'T', status: 'done', startedAt: '2026-06-01T00:00:00Z' }));
   server.sockets.add(sock);
 });

@@ -2,8 +2,7 @@
 // A bare express app with the requirements routes and fake run-handler deps: no server, no real run.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import express from 'express';
@@ -19,6 +18,7 @@ import { startFeature, startView } from '../src/core/requirements/start.mjs';
 import { markExporting, unmarkExporting } from '../src/core/requirements/starting.mjs';
 import { registerRequirementsRoutes } from '../src/core/requirements/routes.mjs';
 import { buildRoundPrompt } from '../src/core/requirements/round.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-req-start-');
 const prevFlags = process.env.WORCA_FLAGS;
@@ -33,9 +33,9 @@ let n = 0;
 
 before(async () => {
   const { addProject } = await import('../src/core/projects.mjs');
-  projDir = mkdtempSync(join(tmpdir(), 'req-start-shop-')); scratch.push(projDir);
+  projDir = tmpDir('req-start-shop-'); scratch.push(projDir);
   projKey = (await addProject({ name: 'shop', path: projDir })).find((p) => p.name === 'shop').key;
-  const gone = mkdtempSync(join(tmpdir(), 'req-start-gone-'));
+  const gone = tmpDir('req-start-gone-');
   goneKey = (await addProject({ name: 'gone', path: gone })).find((p) => p.name === 'gone').key;
   rmSync(gone, { recursive: true, force: true });
   const app = express();
@@ -355,7 +355,7 @@ test('without a startRun dep the route answers 500', async () => {
 test('scope change: allowed before a start, 409 after', async () => {
   reset();
   const { addProject } = await import('../src/core/projects.mjs');
-  const other = mkdtempSync(join(tmpdir(), 'req-start-other-')); scratch.push(other);
+  const other = tmpDir('req-start-other-'); scratch.push(other);
   const otherKey = (await addProject({ name: 'other', path: other })).find((p) => p.name === 'other').key;
   const f = readyFeature();
   const before = await call('PATCH', `/api/requirements/${f.seq}`, { scopeType: 'project', scopeKey: otherKey });

@@ -8,8 +8,7 @@ import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { checkRows } from './helpers/rows.mjs';
@@ -26,6 +25,7 @@ import { readStyleCss } from '../src/core/read-style-css.mjs';
 import {
   settingsFile, uiLevel, setUiLevel, assertUiLevelInput, defaultUiLevel, SETTINGS_POST_KEYS,
 } from '../src/core/settings.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const pub = join(__dir, '..', 'ui', 'public');
@@ -287,7 +287,7 @@ test('renderIndexHtml writes data-level beside data-theme; omitted ⇒ no attrib
 
 let home, prevHome, prevProfile;
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-ui-level-'));
+  home = tmpDir('worca-ui-level-');
   prevHome = process.env.HOME; prevProfile = process.env.USERPROFILE;
   process.env.HOME = home; process.env.USERPROFILE = home;
 });

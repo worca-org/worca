@@ -5,21 +5,20 @@
 // done / error (a fake job object; no network clone), plus the restart sweep.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, mkdir } from 'node:fs/promises';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rm, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { createCloneValidator, githubLabel, hostCredentialLabel, cloneEventPrompt, cloneNoticeText } from '../src/core/ask/clone-proposal.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 // ── the validator (pure) ─────────────────────────────────────────────────────
 
-const ROOT = mkdtempSync(join(tmpdir(), 'worca-clone-root-'));
+const ROOT = tmpDir('worca-clone-root-');
 const validator = (extra = {}) => createCloneValidator({
   projectsRoot: () => ROOT, listProjects: async () => [{ name: 'Taken', path: '/x' }], env: {}, ...extra,
 });
@@ -102,8 +101,8 @@ async function waitFor(pred, ms = 10000) {
 }
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askclone-'));
-  projectsRoot = await mkdtemp(join(tmpdir(), 'worca-cc-askclone-projects-'));
+  homeDir = tmpDir('worca-cc-askclone-');
+  projectsRoot = tmpDir('worca-cc-askclone-projects-');
   prevHome = process.env.WORCA_HOME;
   prevRoot = process.env.WORCA_PROJECTS_ROOT;
   process.env.WORCA_HOME = homeDir;

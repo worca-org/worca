@@ -3,8 +3,7 @@
 // estimation from cumulative usage, error classification, and the spawn path.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   buildCodexArgs, tomlString, createCodexNormalizer, estimateCodexCostUsd, classifyCodexError,
@@ -13,12 +12,13 @@ import {
 import { EVENT_TYPES } from '../src/core/engines/events.mjs';
 import { fakeCodex as fakeCodexBin } from './helpers/fake-codex.mjs';
 import { CAPABILITY_KEYS } from '../src/core/engines/capabilities.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const FIX = new URL('./fixtures/codex/', import.meta.url);
 const frames = (name) => readFileSync(new URL(name, FIX), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
 const dirs = [];
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'worca-codex-')); dirs.push(d); return d; };
+const tmp = () => { const d = tmpDir('worca-codex-'); dirs.push(d); return d; };
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 
 function replay(name, opts = {}) {
@@ -337,7 +337,7 @@ test('read-only sandbox: --sandbox read-only, the shell off and no writable dirs
 });
 
 test('a read-only codex spawn (a utility job over untrusted input) gets a scrubbed env; a node spawn keeps the host env', { skip: process.platform === 'win32' }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-codex-env-'));
+  const dir = tmpDir('worca-codex-env-');
   const keys = { AWS_SECRET_ACCESS_KEY: 'aws-secret', ANTHROPIC_API_KEY: 'anthropic-secret', OPENAI_API_KEY: 'openai-key' };
   const prev = Object.fromEntries(Object.keys(keys).map((k) => [k, process.env[k]]));
   Object.assign(process.env, keys);
@@ -349,7 +349,7 @@ test('a read-only codex spawn (a utility job over untrusted input) gets a scrubb
     assert.equal(env.ANTHROPIC_API_KEY, undefined);
     assert.equal(env.OPENAI_API_KEY, 'openai-key', 'codex keeps its own sign-in');
     assert.ok(env.PATH && env.HOME, 'the base env survives');
-    const rw = fakeCodexBin(mkdtempSync(join(tmpdir(), 'worca-codex-env-rw-')), 'ok');
+    const rw = fakeCodexBin(tmpDir('worca-codex-env-rw-'), 'ok');
     await runCodexProcess({ cwd: dir, bin: rw.bin, prompt: 'P', usageDir: dir });
     assert.equal(rw.env().AWS_SECRET_ACCESS_KEY, 'aws-secret', 'an agent node spawn is unchanged (its guardrails decide)');
   } finally {

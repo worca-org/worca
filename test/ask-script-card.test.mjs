@@ -6,9 +6,8 @@
 // store, the card shape and the event text, the reducer hook, and the route over WORCA_MOCK.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { rm, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -23,6 +22,7 @@ import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { JSDOM } from 'jsdom';
 import { cardKit, scriptApprovalCardView } from '../ui/public/workflows/card-views.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -254,8 +254,8 @@ async function waitFor(pred, ms = 10000) {
 }
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askscript-'));
-  osHome = await mkdtemp(join(tmpdir(), 'worca-cc-askscript-os-'));
+  homeDir = tmpDir('worca-cc-askscript-');
+  osHome = tmpDir('worca-cc-askscript-os-');
   prevHome = process.env.WORCA_HOME;
   prevOs = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   process.env.WORCA_HOME = homeDir;

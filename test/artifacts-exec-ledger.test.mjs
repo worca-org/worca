@@ -1,16 +1,14 @@
 // test/artifacts-exec-ledger.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { writeState, createPipeline, readPipeline, readPipelineForResume } from '../src/core/artifacts.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 test('the execution ledger round-trips through pipeline_steps + pipelines.outcome', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-ledger-'));
+  const dir = tmpDir('worca-cc-ledger-');
   const p = await createPipeline(dir, { promptText: 'x', sourceType: 'prompt' });
   const live = {
     id: p.id, projectDir: dir, status: 'done', phase: 'implement', cycle: 2,
@@ -65,7 +63,7 @@ test('the execution ledger round-trips through pipeline_steps + pipelines.outcom
 });
 
 test('a v1 pipeline row is untouched: no outcome, no exec fields', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-ledger-v1-'));
+  const dir = tmpDir('worca-cc-ledger-v1-');
   const p = await createPipeline(dir, { promptText: 'x', sourceType: 'prompt' });
   await writeState(p.dir, { id: p.id, projectDir: dir, status: 'done', phase: 'done', cycle: 0,
     steps: [{ key: '0:s0_0', nodeId: 's0_0', phase: 'planner', stepIndex: 0, cycle: 1, status: 'done', activeMs: 1, runningSince: null }], subAgents: [] });
@@ -78,7 +76,7 @@ test('a v1 pipeline row is untouched: no outcome, no exec fields', async () => {
 });
 
 test('humanHours/humanSignals round-trip on steps, and pipelines.human_hours on the run', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-ledger-human-'));
+  const dir = tmpDir('worca-cc-ledger-human-');
   const p = await createPipeline(dir, { promptText: 'x', sourceType: 'prompt' });
   await writeState(p.dir, {
     id: p.id, projectDir: dir, status: 'done', phase: 'implementer', cycle: 1, engine: 2, humanHours: 45.3,

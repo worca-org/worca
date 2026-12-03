@@ -4,9 +4,7 @@
 // Also: a gateway twin of a built-in id gets an id of its own (R6). Sandboxes HOME (settings.json) and WORCA_HOME.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import {
   connectionOf, harnessesOf, runsOn, effortOn, effortsOn, connectionLabel, connectionKey, suggestModelHandle, runsOnText, codexReaches, pickEffortsOn,
 } from '../src/shared/connections.mjs';
@@ -14,12 +12,13 @@ import { listModels, enginesOfModel, engineOfModel, modelRunsOn, modelForEngine,
 import { addGlobalModel } from '../src/core/settings.mjs';
 import { findCodexEndpointEntry } from '../src/core/engines/codex-endpoint.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const dirs = [];
 const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 beforeEach(async () => {
-  const home = await mkdtemp(join(tmpdir(), 'worca-conn-home-'));
-  const whome = await mkdtemp(join(tmpdir(), 'worca-conn-whome-'));
+  const home = tmpDir('worca-conn-home-');
+  const whome = tmpDir('worca-conn-whome-');
   dirs.push(home, whome);
   _resetForTests();
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_HOME = whome;

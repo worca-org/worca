@@ -4,7 +4,7 @@
 // API under a temp WORCA_HOME. No claude spawn anywhere.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdtempSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { readFile } from 'node:fs/promises';
 import { join, basename } from 'node:path';
@@ -23,6 +23,7 @@ import { WORKSPACE_SCAN_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_ID } from '../src/co
 import { _runOptsForTests as runOpts } from '../src/core/phases.mjs';
 import { keepListNames } from '../src/core/mcp/keep-list.mjs';
 import { bridgedModelInfo } from '../src/core/config.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);   // detached run roots are the default
 
@@ -202,10 +203,10 @@ test('legacy runs never assemble: no registry layer reaches a dispatch', async (
 });
 
 test('the capability path that drops --mcp-config drops the registry layer too', { skip: process.platform === 'win32' && 'POSIX shell stub' }, async () => {
-  const bin = join(mkdtempSync(join(tmpdir(), 'worca-cc-mcp-cap-')), 'claude');
+  const bin = join(tmpDir('worca-cc-mcp-cap-'), 'claude');
   writeFileSync(bin, '#!/bin/sh\necho "2.1.100 (Claude Code)"\n', { mode: 0o755 });
   const orch = createOrchestrator({ projectDir: gitDir('mcp-cap'), claude: { bin } });
-  orch.runRoot = mkdtempSync(join(tmpdir(), 'worca-cc-mcp-cap-rr-'));
+  orch.runRoot = tmpDir('worca-cc-mcp-cap-rr-');
   orch.mcpConfigPath = join(orch.runRoot, 'mcp.json');
   orch.mcpServerGrants = ['mcp__pg_billing'];
   orch.mcpLayer = { env: { MCPSECRET_9FFCEB29: PG_SECRET }, redact: [PG_SECRET], disallowed: [], allowlist: ['PATH'], copies: [] };
@@ -218,7 +219,7 @@ test('the capability probe runs when any step is on Claude Code, and asks Claude
   const { DEFAULT_BIN } = await import('../src/core/engines/claude.mjs');
   const probe = async (engines) => {
     const orch = createOrchestrator({ projectDir: gitDir('mcp-cap-u'), claude: { engine: 'codex', bin: '/opt/codex' } });
-    orch.runRoot = mkdtempSync(join(tmpdir(), 'worca-cc-mcp-cap-u-'));
+    orch.runRoot = tmpDir('worca-cc-mcp-cap-u-');
     orch._harnessPlan = () => ({ engines, steps: new Map() });
     let asked = 0;
     orch._claudeCaps = async () => { asked += 1; return { version: '2.1.300', mcpConfig: true }; };
@@ -247,7 +248,7 @@ test('_resolveMcp: a translated model anywhere in the run sets the 64 limit, so 
 
 test('agent isolation: the agent user\'s ~/.claude.json is not worca\'s, so its names are not taken', async () => {
   const { dir, set } = await fixture();
-  const home = mkdtempSync(join(tmpdir(), 'worca-cc-mcp-iso-'));
+  const home = tmpDir('worca-cc-mcp-iso-');
   writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: { [`pg_${set.slug}`]: { command: 'x' } } }));
   const firstServers = (vars) => withEnv(vars, async () => {
     const seen = [];
@@ -330,7 +331,7 @@ const init = (servers) => ({ type: 'system', raw: { type: 'system', subtype: 'in
 
 test('§10: init statuses become one warning per copy and status, kept in run.json.mcpStatus; concurrent inits lose no key', async () => {
   const orch = createOrchestrator({ projectDir: gitDir('mcp-init'), claude: { mock: true } });
-  orch.runRoot = mkdtempSync(join(tmpdir(), 'worca-cc-mcp-init-'));
+  orch.runRoot = tmpDir('worca-cc-mcp-init-');
   orch.mcpLayer = { env: {}, redact: [], disallowed: [], allowlist: [], copies: [
     { name: 'sentry_billing', setName: 'Billing', untested: false },
     { name: 'pg_billing', setName: 'Billing', untested: true },

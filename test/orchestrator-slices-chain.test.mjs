@@ -2,8 +2,7 @@
 // feature and its tickets are created, slice 2 is planned just in time against slice 1's output (L5, L6, L9, D14).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { existsSync, writeFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
@@ -22,13 +21,14 @@ import { getDb } from '../src/core/db.mjs';
 import { _testing } from '../src/core/graph/executor.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
 import { mergesFeatureBase, mergesLatestOnResume } from '../src/core/run-harness.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-slices-chain-home-'));
+  sandboxHome = tmpDir('worca-slices-chain-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;

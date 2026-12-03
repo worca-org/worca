@@ -3,18 +3,18 @@
 // written into the review Markdown the Implementer reads.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, readFile, utimes } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile, readFile, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { wellShapedPlan } from './helpers/shape-plan.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 const scratch = [];
-const tmp = async () => { const d = await mkdtemp(join(tmpdir(), 'worca-cl-orch-')); scratch.push(d); return d; };
+const tmp = async () => { const d = tmpDir('worca-cl-orch-'); scratch.push(d); return d; };
 after(async () => { for (const d of scratch) await rm(d, { recursive: true, force: true }); });
 
 const SHAPE = { perspectives: ['product', 'architect', 'qa'] };

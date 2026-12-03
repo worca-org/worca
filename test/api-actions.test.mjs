@@ -8,13 +8,13 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm, realpath } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const prev = { WORCA_HOME: process.env.WORCA_HOME, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 const created = [];
@@ -54,7 +54,7 @@ async function waitFor(pred, timeoutMs = 20000) {
 }
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-apiact-home-'));
+  homeDir = tmpDir('worca-cc-apiact-home-');
   process.env.WORCA_HOME = homeDir;
   process.env.HOME = homeDir;               // settingsFile() lives under HOME: defaults, never the developer's
   process.env.USERPROFILE = homeDir;

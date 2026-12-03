@@ -3,8 +3,7 @@
 // through answer(id, payload, 'night-mode'), guardrails pause, and the per-run switch.
 import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { isPause } from '../src/core/run-harness.mjs';
@@ -14,11 +13,12 @@ import { seedPipeline } from './helpers/db-seed.mjs';
 import { artifactPaths, recordArtifact } from '../src/core/artifacts.mjs';
 import { writeNightDecision } from '../src/core/night/store.mjs';
 import { recordCostDelta } from '../src/core/cost-budget.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);                                  // sqlite under WORCA_HOME
 let home; const prev = {};                           // settings.json under HOME
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-night-h-'));
+  home = tmpDir('worca-night-h-');
   for (const k of ['HOME', 'USERPROFILE']) { prev[k] = process.env[k]; process.env[k] = home; }
 });
 after(async () => {
@@ -264,7 +264,7 @@ test('analysis strategy books the nightDecider call on the run', async () => {
 });
 
 test('the review reads task.md and only the newest plan from the store, never superseded versions', async () => {
-  const projectDir = await mkdtemp(join(tmpdir(), 'night-plans-'));
+  const projectDir = tmpDir('night-plans-');
   const { id, dir } = await seedPipeline(projectDir, { title: 'plans' });
   await writeFile(join(dir, 'task.md'), '# task');
   const { root } = artifactPaths(projectDir);
@@ -379,7 +379,7 @@ for (const how of ['run override', 'global toggle']) {
 }
 
 test('night counters continue from the DB (a resumed run does not restart them at 0)', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-night-h19-'));
+  const dir = tmpDir('worca-night-h19-');
   try {
     const { id: pid } = await seedPipeline(dir);
     writeNightDecision(pid, { questionId: 'old-1', kind: 'clarify', choice: 'x', strategy: 'weights', flagged: true });
@@ -399,7 +399,7 @@ test('night counters continue from the DB (a resumed run does not restart them a
 });
 
 test('the night spend cap ignores attended daytime spend and counts the unattended stretch', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-night-h20-'));
+  const dir = tmpDir('worca-night-h20-');
   try {
     const { id: pid } = await seedPipeline(dir);
     const at = (iso) => Date.parse(iso);

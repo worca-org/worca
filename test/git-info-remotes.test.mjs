@@ -12,11 +12,11 @@ import { forgeOf, forgeOfPrUrl, prNumberFromUrl, prIdentity, parsePrRef, prRefMa
 import * as azurePr from '../src/core/pr/azure.mjs';
 import * as bitbucketPr from '../src/core/pr/bitbucket.mjs';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkRows } from './helpers/rows.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const NO_ADO = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined, WORCA_BB_TOKEN: undefined, WORCA_BB_READ_TOKEN: undefined, WORCA_BB_WRITE_TOKEN: undefined };
 /** Every ambient variable that opens a D6/D7/D20 host-lookup gate: Azure credentials, push-as-person, App mode. */
@@ -293,7 +293,7 @@ test('listRemoteBranches: groups local refs by remote (longest prefix), drops HE
 });
 
 test('prBaseBranch: a remote-tracking source names its branch on the remote; local branches stay (real git)', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-prbase-'));
+  const dir = tmpDir('worca-cc-prbase-');
   try {
     const git = (...a) => execFileSync('git', a, { cwd: dir, stdio: 'pipe' });
     git('init', '-q', '-b', 'main');
@@ -802,7 +802,7 @@ const hostRes = (status, body, headers = {}) => ({ status, ok: status >= 200 && 
   headers: { get: (k) => headers[k.toLowerCase()] ?? null }, json: async () => body, text: async () => JSON.stringify(body) });
 /** Run `fn` with host limit windows in a temp dir and a clock the test moves. */
 async function withLimits(fn) {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-remotes-limits-'));
+  const dir = tmpDir('worca-remotes-limits-');
   let at = Date.parse('2026-11-15T12:00:00Z');
   gitInfo.setRunner(() => fail('no gh or git call is expected', 1));
   hostLimits.useDir(dir);
@@ -869,7 +869,7 @@ test('network error and 401 are failures; a 404 is no PR', () => withEnv({ ...NO
 })));
 
 test('branchPushedTo: inside a listing scope it answers from the one ref read, the same as git (real git, #1728)', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-pushed-'));
+  const dir = tmpDir('worca-pushed-');
   try {
     gitInfo.reset();
     const git = (...a) => execFileSync('git', a, { cwd: dir, stdio: 'pipe' });

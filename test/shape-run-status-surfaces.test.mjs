@@ -5,7 +5,6 @@
 import { test, after, afterEach, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
@@ -27,10 +26,11 @@ import { reviewFix, workingGroup, historyOf } from './helpers/shape-working-stat
 import { SIXTEEN_RUN_LINKS, startable } from './helpers/shape-sixteen-runs.mjs';
 import { WALKED, walked, walkWorld, groupItem, cardStatus, pageStatus, sidebarStatus, runPageStatus, headRead, cardHost, pageHost, headLine, rowLine, NOW } from './helpers/shape-surfaces.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-shape-surfaces-');
 const trackDom = useDomRelease(afterEach);
-const root = mkdtempSync(join(tmpdir(), 'worca-shape-surfaces-proj-'));
+const root = tmpDir('worca-shape-surfaces-proj-');
 after(() => rmSync(root, { recursive: true, force: true }));
 before(() => { getDb(); });
 

@@ -4,8 +4,7 @@
 // dir (useDir, after setRunner, which suspends the store).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, existsSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   limitsPath, limitBlocked, noteLimited, parseRetryAfter, isRateLimitText, probeGhReset, RateLimitedError,
@@ -13,13 +12,14 @@ import {
 } from '../src/core/host-rate-limit.mjs';
 import { ghApi, pushBranch, createPr, markPrReady, prLifecycleState, prChecks, _testing as gitInfo } from '../src/core/git-info.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const SEC = 1000, MIN = 60 * SEC;
 const NOW = Date.parse('2026-11-15T12:00:00Z');
 const GQL = { host: 'github.com', resource: 'graphql' };
 const PR = 'https://github.com/o/r/pull/3';
 const dirs = [];
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'worca-hostlimit-')); dirs.push(d); return d; };
+const tmp = () => { const d = tmpDir('worca-hostlimit-'); dirs.push(d); return d; };
 afterEach(() => {
   gitInfo.reset(); limits.reset();
   while (dirs.length) rmSync(dirs.pop(), { recursive: true, force: true });

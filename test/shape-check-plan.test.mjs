@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { checkPlan } from '../src/core/shape/check.mjs';
 import { wellShapedPlan, WELL_SHAPED_PATHS } from './helpers/shape-plan.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const PERSPECTIVES = ['product', 'architect', 'qa'];
 
 async function project() {
-  const dir = await mkdtemp(join(tmpdir(), 'shape-check-'));
+  const dir = tmpDir('shape-check-');
   for (const p of WELL_SHAPED_PATHS) {
     await mkdir(dirname(join(dir, p)), { recursive: true });
     await writeFile(join(dir, p), 'x\n');

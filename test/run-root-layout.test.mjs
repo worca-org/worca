@@ -12,7 +12,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile, mkdir, readFile, readdir, realpath } from 'node:fs/promises';
-import { existsSync, mkdtempSync, rmSync , writeFileSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { execSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -36,6 +36,7 @@ import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { posix } from './helpers/posix-path.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -46,7 +47,7 @@ after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true 
 // base canonicalization) reports /private/var/... — canonicalize here so path
 // assertions compare like with like.
 async function tmp(prefix = 'worca-cc-rr-') {
-  const dir = await mkdtemp(join(tmpdir(), prefix));
+  const dir = tmpDir(prefix);
   created.push(dir);
   return realpath(dir);
 }
@@ -63,7 +64,7 @@ function branchList(dir) {
 // Phase 3's assembleRunContext reads the §5.1 ROOT layer, whose default is the
 // developer's real home. Pin it at an empty dir so these orchestrator-driven tests
 // stay hermetic (a stray ~/CLAUDE.md must never change an assertion).
-const HERMETIC_PROJECTS_ROOT = mkdtempSync(join(tmpdir(), 'worca-cc-rr-proot-'));
+const HERMETIC_PROJECTS_ROOT = tmpDir('worca-cc-rr-proot-');
 after(() => rmSync(HERMETIC_PROJECTS_ROOT, { recursive: true, force: true }));
 
 /** Run `fn` with WORCA_RUN_ROOT pinned, restoring the previous value after. */

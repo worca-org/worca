@@ -1,7 +1,7 @@
 // test/checkout.test.mjs — check out, discard and cap for finished runs (issue #529).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm, symlink, realpath } from 'node:fs/promises';
+import { writeFile, rm, symlink, realpath } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
@@ -19,6 +19,7 @@ import { readRunManifest } from '../src/core/run-manifest.mjs';
 import { checkoutRecordsFor, lookupPipelineRow, runRootSweepLookups } from '../src/core/artifacts.mjs';
 import { archivePipeline } from '../src/core/pipeline-delete.mjs';
 import { canon, checkoutRun, discardCheckout, enforceCheckoutCap, membersOfRow, setSetupState } from '../src/core/checkout.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-cc-checkout-');
 
@@ -45,7 +46,7 @@ async function seedDoneRun(repo, feature, { status = 'done', runRootMode = 'deta
 async function seedWithRemoteOnlyBranch(branch) {
   const origin = await freshRepo();
   git(origin, ['branch', branch]);
-  const repo = await mkdtemp(join(tmpdir(), 'worca-cc-co-clone-'));
+  const repo = tmpDir('worca-cc-co-clone-');
   created.push(repo);
   git(tmpdir(), ['clone', '-q', origin, repo]);
   git(repo, ['config', 'user.email', 't@t']);
@@ -175,7 +176,7 @@ test('a re-checkout after the folder was deleted by hand resets setup to pending
 test('a second checkout of a symlinked or non-canonical recorded path is idempotent', async () => {
   const repo = await freshRepo(); git(repo, ['branch', 'worca-cc/c']);
   const { id } = await seedDoneRun(repo, 'worca-cc/c');
-  const linkParent = await mkdtemp(join(tmpdir(), 'act-link-'));
+  const linkParent = tmpDir('act-link-');
   created.push(linkParent);
   const link = join(linkParent, 'home');
   await symlink(worcaHome(), link, process.platform === 'win32' ? 'junction' : undefined);

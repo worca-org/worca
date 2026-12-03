@@ -3,14 +3,14 @@
 // tool decides. Roles, owners and the Claude sign-in are injected; slot reads hit a temp HOME.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK, TITLE: process.env.WORCA_TITLE_MODEL };
-const home = mkdtempSync(join(tmpdir(), 'worca-mfj-home-'));
+const home = tmpDir('worca-mfj-home-');
 process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 delete process.env.WORCA_TITLE_MODEL;
 after(() => {

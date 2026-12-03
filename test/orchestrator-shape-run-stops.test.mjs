@@ -3,8 +3,7 @@
 // an unmarked run keeps dev's asks; non-decision pauses are unchanged. Seeded as orchestrator-shape-care-run.test.mjs.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -17,6 +16,7 @@ import { MOCK_OUTLINE } from '../src/core/engines/mock.mjs';
 import { _testing } from '../src/core/graph/executor.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
 import { STOP_REASONS } from '../src/shared/shape/run-stops.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -24,7 +24,7 @@ let sandboxHome;
 const prevEnv = {};
 const ENV_KEYS = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_FLAGS', 'WORCA_MOCK_PLAN_CONCERN'];
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-run-stops-home-'));
+  sandboxHome = tmpDir('worca-run-stops-home-');
   for (const k of ENV_KEYS) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;

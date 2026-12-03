@@ -7,9 +7,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
@@ -21,6 +19,7 @@ import {
   drainTimeoutMs, sigtermGraceMs, autoResumeMode, autoResumeCandidates, DRAIN_TIMEOUT_DEFAULT_MS,
 } from '../src/core/drain.mjs';
 import { pauseConsequences, REASON } from '../src/core/failure-policy.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const PUBLIC = 'worca-01.example.com';
 const HB = 'hb-token-0123456789abcdef0123456789abcdef';
@@ -36,7 +35,7 @@ const ENV = {
 };
 
 async function dir(prefix) {
-  const d = await mkdtemp(join(tmpdir(), `worca-cc-drain-${prefix}-`));
+  const d = tmpDir(`worca-cc-drain-${prefix}-`);
   tmp.push(d);
   return d;
 }
@@ -59,7 +58,7 @@ async function resumable(name, { status = 'paused', pauseReason = null, resumeAs
 const status = (id) => getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(id).status;
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-drain-home-'));
+  homeDir = tmpDir('worca-cc-drain-home-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   Object.assign(process.env, ENV);

@@ -1,18 +1,18 @@
 // test/run-log-persist.test.mjs
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { listArtifacts } from '../src/core/artifacts.mjs';
 import { RUN_LOG_FILE, RUN_LOG_KIND } from '../src/core/run-log.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const homes = [];
 beforeEach(async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-rlp-home-'));
+  const dir = tmpDir('worca-cc-rlp-home-');
   homes.push(dir);
   _resetForTests();
   process.env.WORCA_HOME = dir;
@@ -24,7 +24,7 @@ after(async () => {
 });
 
 test('a mock run persists the full log stream (incl. a pre-bind stderr line with its provenance tag) to live-log.ndjson and indexes it', async () => {
-  const projectDir = await mkdtemp(join(tmpdir(), 'worca-cc-rlp-proj-'));
+  const projectDir = tmpDir('worca-cc-rlp-proj-');
   const orch = createOrchestrator({ projectDir, prompt: 'demo task', auto: true, claude: { mock: true } });
   const emitted = [];
   orch.on('log', (l) => emitted.push(l));

@@ -4,9 +4,8 @@
 // It needs the orchestrator and a git dir (no browser, no server).
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { rm, readFile } from 'node:fs/promises';
 import { mkdirSync, readFileSync, writeFileSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -20,6 +19,7 @@ import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { GRAPH_SHAPE_WORKFLOW, GRAPH_DEFAULT_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
 import { DEFAULT_PERSPECTIVES } from '../src/shared/shape/perspectives.mjs';
 import { roundCounts } from '../src/shared/review/findings.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -27,7 +27,7 @@ let sandboxHome;
 const prevEnv = {};
 const ENV = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK_ROLE_REVIEW'];
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-roles-home-'));
+  sandboxHome = tmpDir('worca-roles-home-');
   for (const k of ENV) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;

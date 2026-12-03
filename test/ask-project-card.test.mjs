@@ -4,9 +4,8 @@
 // at apply time that switches nothing.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { mkdtempSync, mkdirSync, existsSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
+import { mkdirSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 
@@ -15,6 +14,7 @@ import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { _testing as gitTesting } from '../src/core/git-available.mjs';
 import { displayPath } from '../src/core/projects.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -34,8 +34,8 @@ async function waitFor(pred, ms = 10000) {
 }
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askproj-'));
-  projectsRoot = await mkdtemp(join(tmpdir(), 'worca-cc-askproj-projects-'));
+  homeDir = tmpDir('worca-cc-askproj-');
+  projectsRoot = tmpDir('worca-cc-askproj-projects-');
   prevHome = process.env.WORCA_HOME;
   prevRoot = process.env.WORCA_PROJECTS_ROOT;
   prevGit = process.env.WORCA_GIT;
@@ -128,7 +128,7 @@ test('project card route: decline, apply create (folder + registry + chat switch
       } finally { ws.close(); }
     } },
     { name: 'apply add with Use git: git init once, vcs git', run: async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'worca-cc-askproj-add-')); made.push(dir);
+      const dir = tmpDir('worca-cc-askproj-add-'); made.push(dir);
       const { threadId, cardId } = await seedCard({ type: 'project', kind: 'add', summary: 'Add docs-folder', name: 'docs-folder', path: dir, vcs: 'git', change: { kind: 'add', name: 'docs-folder', path: dir, useGit: true } });
       const j = await (await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'applied' })).json();
       assert.equal(j.block.card.result.project.vcs, 'git');

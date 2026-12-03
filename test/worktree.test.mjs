@@ -2,7 +2,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile, realpath } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { execSync, spawnSync } from 'node:child_process';
 
@@ -262,7 +261,7 @@ test('removeWorktree non-force surfaces failure on a dirty worktree (M3)', async
 // ── Phase 1: baseDir + checkoutName (the detached run-root placement) ─────────
 test('createWorktree: baseDir relocates the checkout out of the project entirely', async () => {
   const repo = await freshRepo();
-  const base = await mkdtemp(join(tmpdir(), 'worca-cc-wt-base-'));
+  const base = tmpDir('worca-cc-wt-base-');
   created.push(base);
   const wt = await createWorktree({
     projectDir: repo, pipelineId: 'relo1', sourceBranch: 'main', featureBranch: 'worca-cc/relo1',
@@ -281,7 +280,7 @@ test('createWorktree: baseDir relocates the checkout out of the project entirely
 
 test('createWorktree: checkoutName names the dir (projectKey on a detached run)', async () => {
   const repo = await freshRepo();
-  const base = await mkdtemp(join(tmpdir(), 'worca-cc-wt-base2-'));
+  const base = tmpDir('worca-cc-wt-base2-');
   created.push(base);
   const wt = await createWorktree({
     projectDir: repo, pipelineId: 'pid-shared', sourceBranch: 'main', featureBranch: 'worca-cc/named',
@@ -328,7 +327,7 @@ test('createWorktree: a checkoutName that would overflow the fsmonitor socket pa
   mkdirSync(repo, { recursive: true });
   execSync('git init -q -b main && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init', { cwd: repo });
   const limit = process.platform === 'linux' ? 107 : 103;
-  const base = await mkdtemp(join(tmpdir(), 'worca-cc-wt-base4-'));
+  const base = tmpDir('worca-cc-wt-base4-');
   created.push(base);
   const name = 'my-awesome-microservice-1234abcd';
   assert.ok(Buffer.byteLength(join(repo, '.git', 'worktrees', name, 'fsmonitor--daemon.ipc')) > limit, 'precondition: the projectKey overflows');
@@ -355,7 +354,7 @@ test('createWorktree: omitting baseDir preserves the legacy default byte-for-byt
 
 test('createWorktree: rejects a traversal/invalid checkoutName (containment guard)', async () => {
   const repo = await freshRepo();
-  const base = await mkdtemp(join(tmpdir(), 'worca-cc-wt-base3-'));
+  const base = tmpDir('worca-cc-wt-base3-');
   created.push(base);
   for (const bad of ['../escape', '..', '.', 'a/b', 'a\\b']) {
     await assert.rejects(
@@ -371,7 +370,7 @@ test('createWorktree: rejects a traversal/invalid checkoutName (containment guar
 
 // ── m1: detached HEAD default-branch fallback ─────────────────────────────────
 test('resolveDefaultBranch falls back to the HEAD SHA on a detached HEAD with no branches (m1)', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-detached-'));
+  const dir = tmpDir('worca-cc-detached-');
   created.push(dir);
   const g = (a) => spawnSync('git', a, { cwd: dir });
   g(['init', '-q', '-b', 'main']);
@@ -410,7 +409,7 @@ test('createDetachedWorktree: detached HEAD at ref, no branch created, no branch
   await writeFile(join(repo, 'f.txt'), 'x\n');
   g(['add', '-A']); g(['commit', '-qm', 'feat']);
   g(['checkout', '-q', 'main']);
-  const base = await mkdtemp(join(tmpdir(), 'worca-cc-dwt-'));
+  const base = tmpDir('worca-cc-dwt-');
   created.push(base);
   const dir = join(base, 'wt_00000001');
   const { commit } = await createDetachedWorktree({ projectDir: repo, worktreeDir: dir, ref: 'feature' });
@@ -428,7 +427,7 @@ test('createDetachedWorktree: detached HEAD at ref, no branch created, no branch
 
 test('createDetachedWorktree: unknown ref and option-injection are rejected before git worktree add', async () => {
   const repo = await freshRepo();
-  const base = await mkdtemp(join(tmpdir(), 'worca-cc-dwt2-'));
+  const base = tmpDir('worca-cc-dwt2-');
   created.push(base);
   await assert.rejects(() => createDetachedWorktree({ projectDir: repo, worktreeDir: join(base, 'w1'), ref: 'no-such-ref' }), /not a valid commit-ish/);
   await assert.rejects(() => createDetachedWorktree({ projectDir: repo, worktreeDir: join(base, 'w2'), ref: '--force' }), /not a valid commit-ish/);
@@ -440,7 +439,7 @@ test('createDetachedWorktree: unknown ref and option-injection are rejected befo
 // the abort below lands only AFTER git registered the checkout — the loaded-runner race, forced.
 async function withHangingWorktreeAdd(fn) {
   const realGit = execSync('command -v git', { encoding: 'utf8' }).trim();
-  const bin = await mkdtemp(join(tmpdir(), 'worca-cc-hang-git-'));
+  const bin = tmpDir('worca-cc-hang-git-');
   created.push(bin);
   const marker = join(bin, 'added');
   writeFileSync(join(bin, 'git'), `#!/bin/sh
@@ -461,7 +460,7 @@ const registeredIn = (repo, name) => String(spawnSync('git', ['worktree', 'list'
 
 test('createDetachedWorktree: an already-aborted signal throws AbortError before spawning worktree add', async () => {
   const repo = await freshRepo();
-  const base = await mkdtemp(join(tmpdir(), 'worca-cc-dwt-pre-'));
+  const base = tmpDir('worca-cc-dwt-pre-');
   created.push(base);
   const dir = join(base, 'wt_pre');
   const ctrl = new AbortController(); ctrl.abort();
@@ -473,7 +472,7 @@ test('createDetachedWorktree: an already-aborted signal throws AbortError before
 
 test('createDetachedWorktree: an add aborted after git registered the checkout leaves no registration or dir', POSIX, async () => {
   const repo = await freshRepo();
-  const base = await mkdtemp(join(tmpdir(), 'worca-cc-dwt-mid-'));
+  const base = tmpDir('worca-cc-dwt-mid-');
   created.push(base);
   const dir = join(base, 'wt_mid');
   const ctrl = new AbortController();
@@ -509,7 +508,7 @@ test('runGitCapture: plain capture, never throws, ASK_GIT_ENV hardening applied'
 // Mutation-audit: the prune step, the throw-on-failure and the AbortError stamp.
 test('createDetachedWorktree: prunes a stale registration first, throws on git failure, stamps abort', async () => {
   const repo = await freshRepo();
-  const base = await mkdtemp(join(tmpdir(), 'worca-cc-dwt3-'));
+  const base = tmpDir('worca-cc-dwt3-');
   created.push(base);
   const dir = join(base, 'wt_0000000a');
   // 1) a stale registration at the SAME path (dir removed behind git's back) —
@@ -696,6 +695,7 @@ test('commitOf / isAncestor / defaultBranchRef give up when git is slower than t
 
 // ── Conflict runs: git's own auto-merge as the diff base ─────────────────────────────────────
 import { autoMergeBase, newestBaseIn, diffLineCount, pinDiffBase, dropDiffBaseRefs, DIFF_BASE_REF_PREFIX } from '../src/core/worktree.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 /** main with base.txt + shared.txt, a `dev` side that moves on and edits shared.txt, a `feat` side that
  *  edits shared.txt the other way: merging dev into feat conflicts on shared.txt only. */

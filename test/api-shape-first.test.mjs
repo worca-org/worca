@@ -3,7 +3,7 @@
 // Boot = the server-mock-mode recipe (temp home + WORCA_MOCK BEFORE the dynamic import; listen on the MODULE server).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
@@ -16,6 +16,7 @@ import { getDb } from '../src/core/db.mjs';
 import { readRunTags } from '../src/core/run-tags-store.mjs';
 import { editRunLabels, readRunLabels } from '../src/core/run-labels-store.mjs';
 import { createThread, linkRun as askLinkRun, listMessages, appendMessage as askAppendMessage } from '../src/core/ask/store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 useSandboxHome(after);
@@ -270,7 +271,7 @@ test('a shaped run serves its plan text, saves it to plans/, revises with perspe
 });
 
 test('Save to plans/ refuses a workspace run and saves a single-project one', async () => {
-  const tmp = mkdtempSync(join(tmpdir(), 'worca-cc-shape-save-'));
+  const tmp = tmpDir('worca-cc-shape-save-');
   const planFile = join(tmp, 'plan.md');
   writeFileSync(planFile, '# Plan\n');
   const projectDir = gitDir('shape-save');

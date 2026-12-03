@@ -1,15 +1,14 @@
 // test/shape-estimate.test.mjs — the nudge's history-only estimates (estimate.mjs).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, realpath } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm, realpath } from 'node:fs/promises';
 
 import { estimateGraph, estimateChoices, stepHistory, careEstimates, ESTIMATE_MIN_SAMPLES, PLANNING_AGENTS } from '../src/core/shape/estimate.mjs';
 import { getDb, _resetForTests } from '../src/core/db.mjs';
 import {
   GRAPH_DEFAULT_WORKFLOW, GRAPH_SHAPE_WORKFLOW, GRAPH_SHAPE_UX_WORKFLOW, GRAPH_SHAPE_REQ_WORKFLOW, AUTO_WORKFLOW_STUB,
 } from '../src/core/graph/builtin-workflows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const DEFAULT_AGENTS = ['clarify', 'planner', 'refiner', 'implementer', 'reviewer'];
 
@@ -108,7 +107,7 @@ after(async () => {
 });
 
 test('stepHistory: one sample per (done run, agent), loops summed, failed and old runs and scripts ignored', async () => {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), 'worca-cc-estimate-')));
+  const dir = await realpath(tmpDir('worca-cc-estimate-'));
   homes.push(dir);
   _resetForTests();
   process.env.WORCA_HOME = dir;
@@ -138,7 +137,7 @@ test('stepHistory: one sample per (done run, agent), loops summed, failed and ol
 });
 
 test('stepHistory({ pipelineIds }): only the listed runs, old ones too, and [] is empty; no options keeps the 60-day window', async () => {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), 'worca-cc-estimate-')));
+  const dir = await realpath(tmpDir('worca-cc-estimate-'));
   homes.push(dir);
   _resetForTests();
   process.env.WORCA_HOME = dir;

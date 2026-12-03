@@ -4,12 +4,12 @@
 // Claude model; none ready, no model. settings.json lives under HOME, so HOME is sandboxed before src/core loads.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpDir } from './helpers/tmp.mjs';
 
-const home = mkdtempSync(join(tmpdir(), 'worca-cc-guidemodel-home-'));
-const whome = mkdtempSync(join(tmpdir(), 'worca-cc-guidemodel-whome-'));
+const home = tmpDir('worca-cc-guidemodel-home-');
+const whome = tmpDir('worca-cc-guidemodel-whome-');
 const prevEnv = {
   HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME,
   WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK,

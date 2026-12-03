@@ -4,9 +4,9 @@
 // the DB join exist only in the real server, hence the in-process app. Every response body is read.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, mkdir, writeFile, realpath } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, mkdir, writeFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const ENV_KEYS = ['WORCA_HOME', 'HOME', 'USERPROFILE', 'WORCA_MOCK'];
 const prev = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
@@ -14,7 +14,7 @@ let homeDir, srv, base, mod, store, A, B, C, ARCH, OUT_REAL, DZ, DZ_ID;
 const P1 = 'aaaa0001', P2 = 'aaaa0002', P3 = 'aaaa0003', P4 = 'aaaa0004', PB = 'bbbb0001';
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askoverview-'));
+  homeDir = tmpDir('worca-cc-askoverview-');
   Object.assign(process.env, { WORCA_HOME: homeDir, HOME: homeDir, USERPROFILE: homeDir, WORCA_MOCK: '1' });
   const db = await import('../src/core/db.mjs');
   db._resetForTests();

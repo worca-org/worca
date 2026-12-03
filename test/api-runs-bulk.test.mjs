@@ -3,9 +3,8 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { app, runs, _testing } from '../ui/server.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
@@ -14,6 +13,7 @@ import { createSliceFeature } from '../src/core/shape/features.mjs';
 import { getTicket } from '../src/core/scheduler.mjs';
 import { addProject, removeProject } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let srv, base, home, prevHome, PROJECT;
 const OUTLINE = { why: 'w', slices: [1, 2, 3].map((i) => ({ id: `s${i}`, title: `Slice ${i}`, goal: 'g', inScope: [], outOfScope: [],
@@ -33,10 +33,10 @@ const sliceTickets = (fid) => getDb().prepare('SELECT ticket_id FROM shape_featu
   .all(fid).map((r) => r.ticket_id);
 
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-bulk-api-'));
+  home = tmpDir('worca-cc-bulk-api-');
   prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
   _resetForTests();
-  PROJECT = await mkdtemp(join(tmpdir(), 'worca-cc-bulk-proj-'));
+  PROJECT = tmpDir('worca-cc-bulk-proj-');
   await addProject({ name: 'bulk-proj', path: PROJECT });   // an interrupted run with a resume point resumes only while onboarded
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -138,7 +138,7 @@ test('API: the run\'s own Archive (DELETE /api/runs/:id) takes an interrupted ru
 });
 
 test('API: an interrupted run whose project was removed lists as not resumable, archives and deletes; Resume says why', async () => {
-  const gone = await mkdtemp(join(tmpdir(), 'worca-cc-bulk-gone-'));
+  const gone = tmpDir('worca-cc-bulk-gone-');
   try {
     await addProject({ name: 'calculator', path: gone });
     const rp = { version: 2, nodeId: 'n1' };

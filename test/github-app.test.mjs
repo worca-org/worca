@@ -5,12 +5,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { appConfigured, loadAppConfig, appJwt, resolveInstallation, mintInstallationToken } from '../src/core/github-app.mjs';
 import { githubEnv, readGithubCredentials, stripGithubCredentials } from '../src/core/github-credentials.mjs';
 import { githubMode } from '../src/core/deployment.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const PEM = privateKey.export({ type: 'pkcs1', format: 'pem' });   // GitHub hands out PKCS#1
@@ -53,7 +53,7 @@ test('appConfigured / mode: App wins over token modes; the id must be numeric an
 
 test('loadAppConfig: key from base64 or from a file; clear errors that name no secret', () => {
   assert.equal(loadAppConfig(ENV).installationId, '777');
-  const dir = mkdtempSync(join(tmpdir(), 'worca-app-'));
+  const dir = tmpDir('worca-app-');
   writeFileSync(join(dir, 'key.pem'), PEM);
   const fromFile = loadAppConfig({ WORCA_GH_APP_ID: '1', WORCA_GH_APP_KEY_FILE: join(dir, 'key.pem') });
   assert.equal(fromFile.key.asymmetricKeyType, 'rsa');

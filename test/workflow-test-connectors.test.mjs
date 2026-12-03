@@ -4,8 +4,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -26,11 +25,12 @@ import {
   pretendServers, connectorNotes, humanizeTool, nounOf, sentCall, wouldHaveSent, noteSeenServers, seenClaudeAiServers,
   userScopeServerNames, CONNECTOR_CALLS_FILE, readConnectorCalls, stepEngines, scriptSteps, fileServerOffLine, engineNoteLine, pretendCopies,
 } from '../src/core/workflow-tests/connectors.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const scratch = [];
 after(async () => { await Promise.all(scratch.map((d) => rm(d, { recursive: true, force: true }))); });
-const tmp = async () => { const d = await mkdtemp(join(tmpdir(), 'worca-wftconn-')); scratch.push(d); return d; };
+const tmp = async () => { const d = tmpDir('worca-wftconn-'); scratch.push(d); return d; };
 
 test('pretendServers: a stand-in for each server with recorded tools, the rest switched off; no env, no secret', async () => {
   const dir = await tmp();

@@ -4,8 +4,7 @@
 // creates or updates the workspace from the scanner's output.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { templateRepo } from './helpers/git-dir.mjs';
@@ -14,6 +13,7 @@ import { checkNewWorkspace, createWorkspace, readWorkspace, workspaceKey } from 
 import {
   WORKSPACE_SCAN_OUTPUT_FILE, scanRunTitle, scanRunPrompt, finalizeWorkspaceScan,
 } from '../src/core/workspace-scan-run.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const created = [];
@@ -25,7 +25,7 @@ function freshRepo() {
   return dir;
 }
 async function pipelineDirWith(text) {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-scanrun-pl-'));
+  const dir = tmpDir('worca-cc-scanrun-pl-');
   created.push(dir);
   if (text !== null) await writeFile(join(dir, WORKSPACE_SCAN_OUTPUT_FILE), text);
   return dir;

@@ -3,14 +3,14 @@
 // gradients or accent borders.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, statSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, rmSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { cssRules as rules } from './helpers/css-rules.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // Comments blanked but newlines kept, so a rule's line number is its real line.
@@ -241,7 +241,7 @@ test('ui/public no longer defines or uses mv-filter, wfl-chip, proj-fchip or mcp
   assert.deepEqual(REMOVED_CHIPS.flatMap((c) => scan(classRe(c)).map((h) => `${c} — ${h}`)), []);
 });
 test('the removed-selector scan flags a reappearance (self-test)', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'wdl-'));
+  const dir = tmpDir('wdl-');
   const f = join(dir, 'x.css');
   writeFileSync(f, '/* .runs-search in a comment is fine */\n.runs-search { display: flex; }\n.run-prog { }\n');
   try {
@@ -326,7 +326,7 @@ test('every role="tab" / role="tablist" emitter adds .tab / .tabs (impl review 1
   assert.deepEqual(tabEmitterHits(FILES), []);
 });
 test('the tab-emitter scan flags a bare per-view tab (self-test)', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'tab-emit-'));
+  const dir = tmpDir('tab-emit-');
   try {
     const f = join(dir, 'x.mjs');
     writeFileSync(f, "const bar = h(doc, 'div', 'tp-tabs tp-edit-tabs'); bar.setAttribute('role', 'tablist');\n"

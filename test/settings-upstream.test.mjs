@@ -5,8 +5,7 @@
 // Copilot sign-in, and the plugin-manifest / team-policy mirrors.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, rm, mkdir, writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import {
   settingsFile, listGlobalModels, addGlobalModel, updateGlobalModel,
@@ -17,9 +16,10 @@ import { assertModelUpstream, assertModelCapabilities, upstreamEnvConflict, brid
 import { providerReadiness } from '../src/core/bridge/registry.mjs';
 import { normalizeManifest } from '../src/core/plugin-manifest.mjs';
 import { normalizePolicyDoc } from '../src/core/policy/registry.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 async function withSandbox(fn) {
-  const home = await mkdtemp(join(tmpdir(), 'worca-cc-upstream-'));
+  const home = tmpDir('worca-cc-upstream-');
   const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   try { return await fn(home); } finally {

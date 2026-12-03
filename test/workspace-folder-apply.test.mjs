@@ -4,8 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
@@ -22,12 +21,13 @@ import { folderApplyRetainFor, folderFacts, findPipelineRowById, readPipelineSta
 import { terminalTargets } from '../src/core/terminal/context.mjs';
 import { archivePipeline, discardRetainedWorktrees } from '../src/core/pipeline-delete.mjs';
 import { checkoutRun, discardCheckout } from '../src/core/checkout.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let srv, base, home;
 const env0 = { WORCA_HOME: process.env.WORCA_HOME, WORCA_MOCK: process.env.WORCA_MOCK };
 const created = [];
 before(async () => {
-  home = mkdtempSync(join(tmpdir(), 'worca-wsfa-home-'));
+  home = tmpDir('worca-wsfa-home-');
   Object.assign(process.env, { WORCA_HOME: home, WORCA_MOCK: '1' });
   _resetForTests();
   const mod = await import('../ui/server.mjs');
@@ -43,7 +43,7 @@ after(async () => {
 });
 const get = (p) => fetch(`${base}${p}`);
 const post = (p, body = {}) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-const folder = (tag) => { const d = mkdtempSync(join(tmpdir(), `worca-wsfa-${tag}-`)); writeFileSync(join(d, 'notes.txt'), 'n\n'); created.push(d); return d; };
+const folder = (tag) => { const d = tmpDir(`worca-wsfa-${tag}-`); writeFileSync(join(d, 'notes.txt'), 'n\n'); created.push(d); return d; };
 const row = (id) => getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(id);
 const meta = (id) => JSON.parse(row(id).workspace_meta);
 
@@ -212,7 +212,7 @@ test('routes + releaseFolderMember + history + archive on an all-Folder workspac
 
 test('releaseFolderMember keeps the root for a commit-failed Git member; refuses junk keys', async () => {
   const f1 = folder('c1'); const g = folder('cg');
-  const wt = mkdtempSync(join(tmpdir(), 'worca-wsfa-wt-')); created.push(wt);
+  const wt = tmpDir('worca-wsfa-wt-'); created.push(wt);
   const run = await seedRun({ folders: [f1], gitMember: g, commitFailedWt: wt });
   const k1 = projectKey(f1);
   assert.deepEqual(await releaseFolderMember({ worcaHome: worcaHome(), pipelineId: run.id, pipelineDir: run.dir, memberKey: '../x' }), { removed: false, runRootRemoved: false });
@@ -228,7 +228,7 @@ test('releaseFolderMember never removes through a link planted at repos/ or runs
   const linkDir = (target, at) => symlinkSync(target, at, process.platform === 'win32' ? 'junction' : 'dir');
   /** A victim folder holding `<sub>/<key>/sentinel.txt` (the predictable store-dir shape), outside the run root. */
   const victim = (key, sub = '') => {
-    const v = mkdtempSync(join(tmpdir(), 'worca-wsfa-victim-')); created.push(v);
+    const v = tmpDir('worca-wsfa-victim-'); created.push(v);
     mkdirSync(join(v, sub, key), { recursive: true }); writeFileSync(join(v, sub, key, 'sentinel.txt'), 'keep\n');
     return v;
   };
@@ -348,7 +348,7 @@ test('Discard the checkout of a mixed run\'s Git member keeps the run root while
 
 test('Discard worktree of a commit-failed Git member keeps the run root while a Folder member\'s Changes wait', async () => {
   const f1 = folder('d1'); const g = gitRepo('cf');
-  const parent = mkdtempSync(join(tmpdir(), 'worca-wsfa-cfwt-')); created.push(parent);
+  const parent = tmpDir('worca-wsfa-cfwt-'); created.push(parent);
   const wt = join(parent, 'wt');
   const add = spawnSync('git', ['worktree', 'add', '-q', '-b', 'worca-cc/x', wt], { cwd: g, encoding: 'utf8' });
   assert.equal(add.status, 0, add.stderr);
@@ -408,7 +408,7 @@ test('A refused Archive of a mixed run (its Git member checked out, or its commi
     } },
     { name: 'the Git member\'s commit-failed work is kept: 409, no terminal closed', run: async () => {
       const f1 = folder('rf1'); const g = gitRepo('rcf');
-      const parent = mkdtempSync(join(tmpdir(), 'worca-wsfa-rfwt-')); created.push(parent);
+      const parent = tmpDir('worca-wsfa-rfwt-'); created.push(parent);
       const wt = join(parent, 'wt');
       const add = spawnSync('git', ['worktree', 'add', '-q', '-b', 'worca-cc/x', wt], { cwd: g, encoding: 'utf8' });
       assert.equal(add.status, 0, add.stderr);
@@ -418,7 +418,7 @@ test('A refused Archive of a mixed run (its Git member checked out, or its commi
     } },
     { name: 'run.json still retains the Git member\'s commit-failed worktree (the DB stamp never landed): 409, no terminal closed', run: async () => {
       const f1 = folder('rm1'); const g = gitRepo('rmo');
-      const parent = mkdtempSync(join(tmpdir(), 'worca-wsfa-rmwt-')); created.push(parent);
+      const parent = tmpDir('worca-wsfa-rmwt-'); created.push(parent);
       const wt = join(parent, 'wt');
       const add = spawnSync('git', ['worktree', 'add', '-q', '-b', 'worca-cc/x', wt], { cwd: g, encoding: 'utf8' });
       assert.equal(add.status, 0, add.stderr);

@@ -3,9 +3,8 @@
 // Boot idiom: test/ask-api-messages.test.mjs (temp home BEFORE the dynamic import).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { rm, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -14,6 +13,7 @@ import { memoryRoot, GLOBAL_SCOPE, projectScope, writeMemory, readMemory } from 
 import { worcaHome } from '../src/core/projects.mjs';
 import { memoryCaps } from '../src/core/settings.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -42,7 +42,7 @@ function waitFor(pred, timeoutMs = 8000) {
 }
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askmemprompt-'));
+  homeDir = tmpDir('worca-cc-askmemprompt-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';

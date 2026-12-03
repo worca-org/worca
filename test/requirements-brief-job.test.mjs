@@ -2,8 +2,7 @@
 // check on temp repositories; never a real model call (A7 design D3, D5, D8, D9, D13–D16, §5).
 import { test, after, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -18,13 +17,14 @@ import {
   makeBrief, briefSettled, isBriefBusy, recoverBriefs, briefStaleness, briefEstimate, briefTarget,
   MAX_BRIEF_JOBS, BRIEF_MAX_TURNS, BRIEF_TIMEOUT_MS, STALENESS_TIMEOUT_MS, BRIEF_PRESS_PROBE_MS,
 } from '../src/core/requirements/brief-job.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 beforeEach(() => { delete process.env.WORCA_MOCK; delete process.env.ORCH_MOCK; });
 
 const scratch = [];
 after(() => { for (const d of scratch) { try { rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch { /* best effort */ } } });
-const tmp = (prefix) => { const d = realpathSync(mkdtempSync(join(tmpdir(), prefix))); scratch.push(d); return d; };
+const tmp = (prefix) => { const d = realpathSync(tmpDir(prefix)); scratch.push(d); return d; };
 
 /** A temp repository on `branch` with one commit (README.md). */
 function repo(branch = 'main', { empty = false } = {}) {

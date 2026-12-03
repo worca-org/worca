@@ -1,8 +1,7 @@
 // test/orchestrator-plan-concern.test.mjs — #990 s5: the implementer's plan concern re-raises the plan approval.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile, symlink, utimes, unlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, readFile, writeFile, symlink, utimes, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -14,6 +13,7 @@ import { _testing } from '../src/core/graph/executor.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
 import { MOCK_OUTLINE } from '../src/core/engines/mock.mjs';
 import { resolveShapeRequest } from '../src/core/shape/run.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -22,7 +22,7 @@ let sandboxHome;
 const prevEnv = {};
 const ENV = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK_PLAN_CONCERN'];
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-plan-concern-home-'));
+  sandboxHome = tmpDir('worca-plan-concern-home-');
   for (const k of ENV) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
@@ -187,7 +187,7 @@ test('#990 s5 a Default run\'s implementer is not offered a concern', async () =
 });
 
 test('#990 s5 a concern file linked to a target outside the pipeline dir raises no ask and is audited', async () => {
-  const outside = await mkdtemp(join(tmpdir(), 'worca-concern-outside-'));
+  const outside = tmpDir('worca-concern-outside-');
   const target = join(outside, 'c.json');
   await writeFile(target, JSON.stringify(CONCERN), 'utf8');      // fresh: only containment can refuse it
   const h = start({ afterImpl: async (orch) => { await unlink(concernFile(orch)).catch(() => {}); await symlink(target, concernFile(orch)); } });

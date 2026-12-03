@@ -19,10 +19,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import {
-  appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync,
-  statSync, symlinkSync, writeFileSync,
-} from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
@@ -40,6 +37,7 @@ import { removeReadBundle, stageReadBundle } from '../src/core/design/read-bundl
 import { createDesignBuilds } from '../src/core/design/registry.mjs';
 import { getBuild, getDesign } from '../src/core/design/store.mjs';
 import { restoreVersion, snapshotVersion } from '../src/core/design/versions.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useDesignEnv(after);
 const POSIX = { skip: process.platform === 'win32' ? 'POSIX: folder links and FIFOs' : false };
@@ -64,7 +62,7 @@ const inSection = (o, id) => o.cwd.endsWith(`${sep}sections${sep}${id}`);
 
 /** A folder outside every design holding `<name>/keep.txt` for each name; removed after the file. */
 function outside(...names) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'dpl-outside-')));
+  const dir = realpathSync(tmpDir('dpl-outside-'));
   after(() => rmSync(dir, { recursive: true, force: true }));
   for (const n of names) {
     mkdirSync(join(dir, n));

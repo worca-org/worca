@@ -4,13 +4,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'automation-classify-');
 process.env.WORCA_AUTOMATIONS_POLL = '0';
@@ -23,16 +22,16 @@ let sandboxHome;
 before(async () => {
   delete process.env.WORCA_MOCK;
   // settings.json (the Quick jobs role) lives under HOME: HOME sandboxed, the runner's HOME guard lifted.
-  sandboxHome = mkdtempSync(join(tmpdir(), 'worca-triage-home-'));
+  sandboxHome = tmpDir('worca-triage-home-');
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_FLAGS = 'gitAutomations';
-  bin = mkdtempSync(join(tmpdir(), 'worca-triage-bin-'));
+  bin = tmpDir('worca-triage-bin-');
   log = join(bin, 'argv.log');
   // A recording `claude` ahead of the suite's PATH guard: it logs every spawn and answers nothing.
   writeFileSync(join(bin, 'claude'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexit 1\n`);
   chmodSync(join(bin, 'claude'), 0o755);
   process.env.PATH = bin + delimiter + process.env.PATH;
-  repo = await mkdtemp(join(tmpdir(), 'worca-cc-aut-classify-'));
+  repo = tmpDir('worca-cc-aut-classify-');
   const git = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
   git('init', '-q', '-b', 'main');
   git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');

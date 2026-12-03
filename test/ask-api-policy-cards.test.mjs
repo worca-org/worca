@@ -6,16 +6,14 @@
 // card, stores the synthetic notice row and starts the "[worca event] policy card …" turn.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { WebSocket } from 'ws';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { git, makeOrigin, cloneAs, useGitSandbox } from './helpers/metrics-git.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32' ? 'pre-receive hooks / sh not portable to win32' : false;
 useGitSandbox(before, after);   // FIRST: pins HOME / GIT_CONFIG_GLOBAL for the server and the git calls
@@ -30,10 +28,10 @@ const POLICY = (bare) => JSON.parse(git(bare, 'show', 'worca-policy:.worca-polic
 const commits = (bare) => Number(git(bare, 'rev-list', '--count', 'worca-policy'));
 
 before(async () => {
-  root = mkdtempSync(join(tmpdir(), 'worca-cc-askpcards-'));
+  root = tmpDir('worca-cc-askpcards-');
   gwBare = makeOrigin(root, 'gateway'); gw = cloneAs(root, 'm', gwBare, 'gateway');
   process.chdir(gw);
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askpcards-home-'));
+  homeDir = tmpDir('worca-cc-askpcards-home-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
