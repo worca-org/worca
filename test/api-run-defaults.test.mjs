@@ -61,36 +61,40 @@ function setModes({ stale = null, a = null, b = null } = {}) {
   writeProjectSettings({ projectDir: dirB }, { 'chat.sourceBranch': b });
 }
 
-test('run-defaults: a git project under ask lists itself in chatSourceBranch.needs', async () => {
+test('run-defaults: a fresh git project: current, no needs', async () => {
   setModes();
-  assert.deepEqual(await gate(byDir(dirA)), { mode: 'ask', source: 'default', needs: [{ key: keyA, name: 'api', mode: 'ask', source: 'default' }] });
+  assert.deepEqual(await gate(byDir(dirA)), { mode: 'current', source: 'default', branch: null, needs: [] });
 });
 
-test('run-defaults: current needs no branch', async () => {
-  setModes({ a: 'current' });
-  assert.deepEqual(await gate(byDir(dirA)), { mode: 'current', source: 'project', needs: [] });
-  setModes();
+test('run-defaults: require lists the git project in needs; decide and fixed need nothing', async () => {
+  setModes({ a: 'require' });
+  assert.deepEqual(await gate(byDir(dirA)), { mode: 'require', source: 'project', branch: null, needs: [{ key: keyA, name: 'api', mode: 'require', source: 'project' }] });
+  setModes({ a: 'decide' });
+  assert.deepEqual(await gate(byDir(dirA)), { mode: 'decide', source: 'project', branch: null, needs: [] });
+  writeProjectSettings({ projectDir: dirA }, { 'chat.sourceBranch': 'fixed', 'chat.sourceBranchFixed': 'release/x' });
+  assert.deepEqual(await gate(byDir(dirA)), { mode: 'fixed', source: 'project', branch: 'release/x', needs: [] });
+  writeProjectSettings({ projectDir: dirA }, { 'chat.sourceBranch': null, 'chat.sourceBranchFixed': null });
 });
 
-test('run-defaults: a stored user value is ignored: a git project with none of its own reports mode ask, source default, and needs itself', async () => {
-  setModes({ stale: 'current' });
-  assert.deepEqual(await gate(byDir(dirA)), { mode: 'ask', source: 'default', needs: [{ key: keyA, name: 'api', mode: 'ask', source: 'default' }] });
+test('run-defaults: a stored user value is ignored: a git project with none of its own reports mode current, source default', async () => {
+  setModes({ stale: 'require' });
+  assert.deepEqual(await gate(byDir(dirA)), { mode: 'current', source: 'default', branch: null, needs: [] });
   setModes();
 });
 
 test('run-defaults: the project override wins', async () => {
-  setModes({ stale: 'ask', a: 'current' });
-  assert.deepEqual(await gate(byDir(dirA)), { mode: 'current', source: 'project', needs: [] });
+  setModes({ stale: 'require', a: 'current' });
+  assert.deepEqual(await gate(byDir(dirA)), { mode: 'current', source: 'project', branch: null, needs: [] });
   setModes({ stale: 'current', a: 'require' });
-  assert.deepEqual(await gate(byDir(dirA)), { mode: 'require', source: 'project', needs: [{ key: keyA, name: 'api', mode: 'require', source: 'project' }] });
+  assert.deepEqual(await gate(byDir(dirA)), { mode: 'require', source: 'project', branch: null, needs: [{ key: keyA, name: 'api', mode: 'require', source: 'project' }] });
   setModes();
 });
 
 test('run-defaults: a workspace lists only its uncovered git members', async () => {
-  setModes({ stale: 'current', a: 'ask', b: 'current' });
+  setModes({ stale: 'current', a: 'require', b: 'current' });
   const g = await gate(`?workspaceId=${workspaceId}`);
-  assert.deepEqual({ mode: g.mode, source: g.source }, { mode: 'ask', source: 'default' }, 'the top level has no project: the default');
-  assert.deepEqual(g.needs, [{ key: keyA, name: 'api', mode: 'ask', source: 'project' }]);
+  assert.deepEqual({ mode: g.mode, source: g.source }, { mode: 'current', source: 'default' }, 'the top level has no project: the default');
+  assert.deepEqual(g.needs, [{ key: keyA, name: 'api', mode: 'require', source: 'project' }]);
   assert.ok(!g.needs.some((n) => n.key === keyB));
   setModes();
 });
@@ -106,6 +110,6 @@ test('run-defaults: Folder, non-repo and git-off targets never need a branch', a
 
 test('run-defaults: no target returns the default and no needs', async () => {
   setModes({ stale: 'require' });
-  assert.deepEqual(await gate(), { mode: 'ask', source: 'default', needs: [] });
+  assert.deepEqual(await gate(), { mode: 'current', source: 'default', branch: null, needs: [] });
   setModes();
 });

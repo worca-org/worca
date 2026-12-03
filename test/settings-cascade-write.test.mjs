@@ -73,10 +73,26 @@ test('assertSlotModels: a slot takes only its engine\'s catalog models and their
 
 test('chat.sourceBranch: a bad project value is refused with the invalid sentence; null clears it', () => {
   assert.throws(() => writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': 'bogus' }),
-    (err) => err.status === 400 && err.message === 'chat.sourceBranch must be one of current | ask | require');
+    (err) => err.status === 400 && err.message === 'chat.sourceBranch must be one of current | require | decide | fixed');
+  assert.throws(() => writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': 'ask' }), (err) => err.status === 400 && /one of current \| require \| decide \| fixed/.test(err.message));
   writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': 'require' });
   assert.deepEqual(extraOf().settings.chat, { sourceBranch: 'require' });
   assert.equal(resolveSetting('chat.sourceBranch', { projectDir: dir }).source, 'project');
   writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': null });
   assert.equal(extraOf().settings?.chat, undefined);
+});
+
+test('chat.sourceBranch fixed: needs its branch in the same write, nothing changes on a refusal, a bad name is refused', () => {
+  const refused = (patch, re) => assert.throws(() => writeProjectSettings({ projectDir: dir }, patch), (err) => err.status === 400 && re.test(err.message));
+  refused({ 'chat.sourceBranch': 'fixed' }, /needs a branch: set chat\.sourceBranchFixed first/);
+  assert.equal(extraOf().settings?.chat, undefined, 'a refusal changes nothing');
+  refused({ 'chat.sourceBranch': 'fixed', 'chat.sourceBranchFixed': 'bad name' }, /chat\.sourceBranchFixed must be a branch name/);
+  writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': 'fixed', 'chat.sourceBranchFixed': 'release/x' });
+  assert.deepEqual(extraOf().settings.chat, { sourceBranch: 'fixed', sourceBranchFixed: 'release/x' });
+  refused({ 'chat.sourceBranchFixed': null }, /needs a branch/);
+  assert.deepEqual(extraOf().settings.chat, { sourceBranch: 'fixed', sourceBranchFixed: 'release/x' }, 'both ids stay as they were');
+  writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': 'decide' });
+  assert.deepEqual(extraOf().settings.chat, { sourceBranch: 'decide', sourceBranchFixed: 'release/x' }, 'the fixed name is kept when the mode moves away');
+  writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': null, 'chat.sourceBranchFixed': null });
+  assert.equal('settings' in extraOf(), false);
 });

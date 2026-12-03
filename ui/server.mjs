@@ -121,10 +121,10 @@ import {
   askEngineSetting, assertAskEngineInput, setAskEngineSetting, askModelsSetting, assertAskModelsInput, setAskModels,
   chatHomePinsFor, setChatHomePinsFor,
 } from '../src/core/settings.mjs';
-import { resolveSetting, resolveAll, writeProjectSettings, applyCreationSourceBranch, assertProjectSettingsPatch, resolveRunEngine, runExecEnvOpts } from '../src/core/settings-cascade.mjs';
+import { resolveSetting, resolveAll, writeProjectSettings, applyCreationSourceBranch, assertProjectSettingsPatch, resolveRunEngine, runExecEnvOpts, chatSourceBranchMode } from '../src/core/settings-cascade.mjs';
 import { sweepAllBackends } from '../src/core/exec-env/sweep.mjs';
 import { markServerProcess } from '../src/core/exec-env/build.mjs';
-import { branchNeeds, targetsForBody, sourceBranchRefusal } from '../src/core/chat-source-branch-gate.mjs';
+import { chatCardBranchGate } from '../src/core/chat-source-branch-gate.mjs';
 import { SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
 import { resolveNightConfig, validateNightPatch } from '../src/core/night/config.mjs';
 import { effectiveNightConfig, nightLayers } from '../src/core/night/effective.mjs';
@@ -2903,8 +2903,9 @@ const startRunHandler = async (req, res) => {
     }
 
     // Chat runs: source branch — a chat card's Start/Schedule with no branch is re-checked now (never a fired ticket or a sourceFromPrevious chain), before anything is written.
-    const branchless = askLink && !internal && !sched?.sourceFromPrevious && !body.sourceFromPrevious ? branchNeeds(await targetsForBody(body), body) : [];
-    if (branchless.length) return res.status(400).json(sourceBranchRefusal(branchless, { workspace: !!hasWorkspace }));
+    const refused = askLink && !internal && !sched?.sourceFromPrevious && !body.sourceFromPrevious   // also fills a Fixed branch into the body
+      ? await chatCardBranchGate(body, { workspace: !!hasWorkspace, resolveRef: (e) => resolveSourceRef(e.path, e.branch, { remote: effectiveSyncSettings(e.key).remote }) }) : null;
+    if (refused) return res.status(400).json(refused);
 
     // ── Shared resolution (factored BEFORE the target branch, §2.6) ──────────
     // NEW (plugins §7.3): body.source is the task-source descriptor; shape-check
@@ -7441,7 +7442,7 @@ function afterProjectRegistered(project, action = 'created') {
  *  and is skipped without git, for a Folder project or without origin). Its answer reaches the page as projects-changed. */
 function detectTeamMemorySoon(dir) { void detectTeamMemory(dir); }
 
-// POST /api/projects/clone {url, branch?, name?, chatSourceBranch?} -> 202 {jobId}: clone a repository into the
+// POST /api/projects/clone {url, branch?, name?, chatSourceBranch?, chatSourceBranchFixed?} -> 202 {jobId}: clone a repository into the
 // projects folder and register it (src/core/clone-project.mjs). A job, because a large clone
 // outlives a proxied request (Cloudflare closes at 100 s). GET /api/projects/clone/:id polls it;
 // 'clone-changed' broadcasts each transition. Refusals known up front answer at once (4xx).
@@ -7463,7 +7464,7 @@ async function startCloneJob(req) {
     try {
       await pinUiLevel();
       const { project } = await cloneProject(req, { projectsRoot: getProjectsRoot(), listProjects, addProject });
-      applyCreationSourceBranch(project.path, req.chatSourceBranch);   // checked by the route, before the job started
+      applyCreationSourceBranch(project.path, req.chatSourceBranch, req.chatSourceBranchFixed);   // checked by the route, before the job started
       Object.assign(job, { state: 'done', project });
       emitChanged('projects-changed', 'created');
       discoverProject(project.path, { force: true })
@@ -8527,7 +8528,7 @@ async function applySettingsPatch(body, { person = null } = {}) {
     });
     if (hasKeepAwakeKey) asSettingsField('keepAwake', () => assertKeepAwakeInput(body.keepAwake));
     if (hasChatLinksKey) asSettingsField('chatLinksInPanel', () => assertChatLinksInPanelInput(body.chatLinksInPanel));
-    if (has('chat') && body.chat && typeof body.chat === 'object' && 'sourceBranch' in body.chat) asSettingsField('chat', () => { throw new Error(SOURCE_BRANCH_TEXT.perProject); });   // Chat runs: source branch is per project, refused before root is written
+    if (has('chat') && body.chat && typeof body.chat === 'object' && ('sourceBranch' in body.chat || 'sourceBranchFixed' in body.chat)) asSettingsField('chat', () => { throw new Error(SOURCE_BRANCH_TEXT.perProject); });   // Chat runs: source branch is per project, refused before root is written
     if (has('sync')) asSettingsField('sync', () => assertSyncSettingsInput(body.sync));
     if (hasNetworkWaitKey) asSettingsField('networkWait', () => assertNetworkWaitInput(body.networkWait));
     if (hasRunLimitsKey) asSettingsField('runLimits', () => assertRunLimitsInput(body.runLimits));
@@ -9230,7 +9231,7 @@ async function resolveAskContext(threadId, ctx = {}, listedAttachments = [], cur
     // P4: the project line comes from the chat scope only (by key), never from a projectDir.
     if (scope?.projectKey) {
       const p = (await listProjects()).find((x) => x.key === scope.projectKey);
-      if (p) out.project = { name: p.name, key: p.key };
+      if (p) out.project = { name: p.name, key: p.key, sourceBranch: chatSourceBranchMode({ projectKey: p.key }) };
     }
   } catch { /* absent line */ }
   try {
@@ -9243,7 +9244,7 @@ async function resolveAskContext(threadId, ctx = {}, listedAttachments = [], cur
         // the path basenames, same as that precedent.
         out.workspace = {
           name: ws.name, id: ws.id,
-          members: (ws.projectPaths || []).map((p) => path.basename(p)).filter(Boolean),
+          members: (ws.projectPaths || []).map((p) => path.basename(p)).filter(Boolean), sourceBranches: (ws.projectKeys || []).map((key) => ({ key, ...chatSourceBranchMode({ projectKey: key }) })),
         };
       }
     }

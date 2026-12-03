@@ -201,10 +201,22 @@ test('chat.sourceBranch at project scope: listed with the same label and written
   assert.equal(row.label, 'Chat runs: source branch');
   assert.equal(row.group, 'Runs');
   const def = reg.defsFor('project').find((d) => d.id === 'chat.sourceBranch');
-  assert.deepEqual(['current', 'ask', 'require'].map(def.fmt), ['Current (checked out)', 'Ask me on the card', 'Only when the chat names one']);
-  assert.equal(def.allowed, '"current" | "ask" | "require"');
+  assert.deepEqual(['current', 'require', 'decide', 'fixed'].map(def.fmt), ['Auto (HEAD)', 'Chat asks me', 'Chat decides', 'Fixed branch']);
+  assert.equal(def.allowed, '"current" | "require" | "decide" | "fixed"');
   await reg.apply({ id: 'chat.sourceBranch', scope: 'project', projectKey: PROJECT.key, value: 'current' });
   assert.deepEqual(patches, [[PROJECT.key, { 'chat.sourceBranch': 'current' }]]);
+});
+
+test('chat.sourceBranchFixed is a project-only Runs setting; fixed before its branch is refused with the write-rule sentence', async () => {
+  const { reg, patches } = setup({ projectIds: ['chat.sourceBranch', 'chat.sourceBranchFixed'] });
+  const row = (await reg.list({ scope: 'project', projectKey: PROJECT.key })).settings.find((r) => r.id === 'chat.sourceBranchFixed');
+  assert.equal(row.label, 'Chat runs: fixed branch');
+  assert.equal(row.group, 'Runs');
+  const def = reg.defsFor('project').find((d) => d.id === 'chat.sourceBranchFixed');
+  assert.equal(def.allowed, 'a branch name, local or on the remote');
+  assert.equal(reg.defsFor('user').some((d) => d.id === 'chat.sourceBranchFixed'), false);
+  await reg.apply({ id: 'chat.sourceBranchFixed', scope: 'project', projectKey: PROJECT.key, value: 'release/x' });
+  assert.deepEqual(patches.at(-1), [PROJECT.key, { 'chat.sourceBranchFixed': 'release/x' }]);
 });
 
 test('updateCheck is a default-on General boolean that writes exactly { updateCheck }', () => {

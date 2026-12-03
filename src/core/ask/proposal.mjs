@@ -17,8 +17,8 @@ import { flagEnabled } from '../flags.mjs';
 import { sanitizeTitle } from '../title.mjs';
 import { ASK_LIMITS } from './limits.mjs';
 import { resolveScheduleSpec } from './schedule-spec.mjs';
-import { branchNeeds, targetsForBody } from '../chat-source-branch-gate.mjs';
-import { proposalSourceRequired, proposalSourceRequiredMembers } from '../../shared/chat-source-branch.mjs';
+import { branchNeeds, fixedSources, fixedSourceRefusal, targetsForBody } from '../chat-source-branch-gate.mjs';
+import { proposalSourceRequired, proposalSourceRequiredMembers, proposalFixedMissing, proposalFixedMissingMembers } from '../../shared/chat-source-branch.mjs';
 import { validateRunSource, checkTask } from './source-spec.mjs';
 import { listTaskSources as realListTaskSources } from '../sources.mjs';
 import { afterRefOf as realAfterRefOf } from '../scheduler.mjs';
@@ -125,9 +125,11 @@ export const PROPOSAL_ERRORS = Object.freeze({
   byKeyFolder: (k) => `sourceBranchByKey: ${k} is a Folder project and has no branches`,
   byKeyProjectOnly: 'sourceBranchByKey is only valid for a workspace',
   missingSource: (v, remote) => `sourceBranch "${v}" exists neither locally nor on ${remote}`,
-  // Chat runs: source branch = Only when the chat names one: the assistant must ask the user first.
+  // Chat runs: source branch = Chat asks me: the assistant must ask the user first.
   sourceRequired: proposalSourceRequired,
   sourceRequiredMembers: proposalSourceRequiredMembers,
+  fixedMissing: proposalFixedMissing,
+  fixedMissingMembers: proposalFixedMissingMembers,
   shapeSlices: 'shape.slices must be "auto" or "off"',
   shapeScheduled: 'Shaper starts now and waits for the user to approve its plan: drop when / every / after',
   nodesAuto: 'nodes needs a saved workflow — Auto (wf_auto) picks its agents and their models when the run starts',
@@ -269,6 +271,7 @@ export function createProposalValidator({
   // Chat runs: source branch (target, { sourceBranch, sourceBranchByKey }) → the `require` entries of the one gate
   // (chat-source-branch-gate.mjs). Null by default, so a validator built on fakes never reads git or settings.
   sourceBranchNeeds = null,
+  fixedSourceProblems = null,
   // The sandbox preflight (security-deps.mjs defaultExecEnvReady): ({name, engine, isWorkspace, workMode}) → the run start's
   // refusals (Docker not running, E2B not configured, the engine's key missing on the server, a legacy run root). Null by
   // default, so a validator built on fakes never probes Docker; the module singleton below binds the real one.
@@ -620,6 +623,13 @@ export function createProposalValidator({
       }
     }
 
+    // ── Chat runs: source branch = fixed: a card with no branch is refused when the stored branch is gone (advisory: Start re-checks) ──
+    if (typeof fixedSourceProblems === 'function' && !none && !fromPrevious) {
+      let problems = [];
+      try { problems = (await fixedSourceProblems(target, { sourceBranch, sourceBranchByKey })) || []; } catch { problems = []; }
+      errors.push(...problems);
+    }
+
     // ── source branch vs the remote (#527): only for a card that is otherwise valid ──
     let sourceRef = null;
     if (!errors.length && sourceBranch && target.target === 'project' && typeof resolveSourceRef === 'function') {
@@ -711,5 +721,16 @@ export const validateProposal = createProposalValidator({
   sourceBranchNeeds: async (target, branches) => branchNeeds(
     await targetsForBody(target.target === 'workspace' ? { workspaceId: target.workspaceId } : { projectDir: target.projectDir }), branches)
     .filter((n) => n.mode === 'require'),
+  // Fixed branch: a stored branch that is gone (or none picked) refuses a branchless card; an unreachable remote does not.
+  fixedSourceProblems: async (target, branches) => {
+    const entries = fixedSources(
+      await targetsForBody(target.target === 'workspace' ? { workspaceId: target.workspaceId } : { projectDir: target.projectDir }), branches);
+    const refusal = await fixedSourceRefusal(entries, {
+      resolveRef: (e) => resolveGitSourceRef(e.path, e.branch, { remote: effectiveSyncSettings(e.key).remote }) });
+    if (!refusal) return [];
+    const missing = entries.filter((e) => refusal.members.includes(e.key));
+    return [target.target === 'project' ? PROPOSAL_ERRORS.fixedMissing(target.projectName, missing[0]?.branch)
+      : PROPOSAL_ERRORS.fixedMissingMembers(missing)];
+  },
   execEnvReady: defaultExecEnvReady(),
 }).validateProposal;
