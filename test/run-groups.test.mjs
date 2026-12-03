@@ -5,7 +5,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { createSliceFeature, setFeatureAcceptance, shipHold, liveSliceFrom, featureView, featureNextStep, sliceWords } from '../src/core/shape/features.mjs';
-import { listRunGroups, createRunGroup, addToGroup, removeFromGroup, RunGroupError, addRunsToGroup, restoreRunGroups, runNameInputs } from '../src/core/run-groups.mjs';
+import { listRunGroups, featurePipelineIds, FEATURE_RUNS_SQL, createRunGroup, addToGroup, removeFromGroup, RunGroupError, addRunsToGroup, restoreRunGroups, runNameInputs } from '../src/core/run-groups.mjs';
 import { buildRunsModel, renderRunsList } from '../ui/public/runs-list.mjs';
 import { groupModel } from '../src/shared/run-model.mjs';
 import { getStats } from '../src/core/stats.mjs';
@@ -1328,4 +1328,67 @@ test('s9: checkRowsOf without a verify keeps today\'s rows; with one it appends 
     getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run('not json', f.id);
     assert.deepEqual(checkRowsOf(f.id, {}, verify('verifying')), []);
   });
+});
+
+// ---- indexed feature lookup (v111) ----
+const OLD_SQL = {
+  slice: `SELECT pipeline_id AS id FROM scheduled_runs WHERE pipeline_id IS NOT NULL
+    AND json_extract(request, '$.shape.slice.feature') = ?`,
+  withChecks: `SELECT scheduled_runs.pipeline_id AS id, json_extract(request, '$.shape.verify.round') AS round,
+        scheduled_runs.created_at AS at, p.status AS status, json_extract(request, '$.shape.verify.featureId') AS verify
+        FROM scheduled_runs LEFT JOIN pipelines p ON p.id = scheduled_runs.pipeline_id WHERE scheduled_runs.pipeline_id IS NOT NULL
+        AND (json_extract(request, '$.shape.slice.feature') = ? OR json_extract(request, '$.shape.verify.featureId') = ?)`,
+};
+function oldFeaturePipelineIds(featureId, seen = new Set(), checks = null) {
+  if (!featureId || seen.has(featureId)) return [];
+  seen.add(featureId);
+  const db = getDb();
+  const f = db.prepare('SELECT origin_pipeline_id, replaces FROM shape_features WHERE id = ?').get(String(featureId));
+  if (!f) return [];
+  const slices = db.prepare(`SELECT COALESCE(s.pipeline_id, t.pipeline_id) AS id FROM shape_feature_slices s
+    LEFT JOIN scheduled_runs t ON t.id = s.ticket_id WHERE s.feature_id = ?`).all(String(featureId)).map((r) => r.id);
+  const tries = checks
+    ? db.prepare(OLD_SQL.withChecks).all(String(featureId), String(featureId)).map((r) => {
+      if (r.verify === String(featureId)) checks[r.id] = { round: Number(r.round), at: r.at, ...(r.status ? { status: r.status } : {}) };
+      return r.id;
+    })
+    : db.prepare(OLD_SQL.slice).all(String(featureId)).map((r) => r.id);
+  return [f.origin_pipeline_id, ...slices, ...tries, ...oldFeaturePipelineIds(f.replaces, seen, checks)].filter(Boolean);
+}
+
+test('indexed lookup: featurePipelineIds equals the old full-scan result, with and without checks, across replaces', () => {
+  const db = getDb();
+  db.exec('DELETE FROM scheduled_runs; DELETE FROM pipelines');
+  const A = featureWithTwoDone();
+  const B = featureWithTwoDone();
+  db.prepare('UPDATE shape_features SET replaces = ? WHERE id = ?').run(B.id, A.id);
+  const raw = (id, pid, request) => db.prepare(`INSERT INTO scheduled_runs (id, status, pipeline_id, request, run_at, created_at, updated_at, title)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'T')`).run(id, pid ? 'fired' : 'scheduled', pid, JSON.stringify(request), AT(1), AT(1), AT(1));
+  seedPipelineRow({ id: 'old-try', title: 'Old try', status: 'failed' });
+  raw('t-old-try', 'old-try', { shape: { slice: { feature: A.id } } });
+  seedPipelineRow({ id: 'both', title: 'Both', status: 'done' });
+  raw('t-both', 'both', { shape: { slice: { feature: A.id }, verify: { featureId: A.id, round: 1 } } });
+  verifyTicket(A.id, { ticket: 't-v1', pid: 'v-shared', round: 1, status: 'failed', usd: 0.5, at: AT(2) });
+  verifyTicket(A.id, { ticket: 't-v1b', pid: 'v-shared', round: 1, status: 'done', at: AT(3) });
+  verifyTicket(A.id, { ticket: 't-v1c', pid: 'v-retry', round: 1, status: 'done', usd: 1, at: AT(4) });
+  verifyTicket(A.id, { ticket: 't-unfired', round: 2 });
+  verifyTicket(B.id, { ticket: 't-vb', pid: 'v-old', round: 1, status: 'done', usd: 1, at: AT(5) });
+  verifyTicket('other', { ticket: 't-vother', pid: 'v-other', round: 1, status: 'done', usd: 1, at: AT(6) });
+  assert.deepEqual(featurePipelineIds(A.id), oldFeaturePipelineIds(A.id));
+  const now = {}; const then = {};
+  assert.deepEqual(featurePipelineIds(A.id, new Set(), now), oldFeaturePipelineIds(A.id, new Set(), then));
+  assert.deepEqual(now, then);
+  assert.deepEqual(Object.keys(now), Object.keys(then));
+  assert.ok(Object.keys(now).length >= 3);
+  assert.equal(featurePipelineIds(A.id, new Set(), {}).filter((x) => x === 'both').length, 1);
+});
+
+test('indexed lookup: the feature-runs queries use the v111 indexes, never a scan', () => {
+  const plan = (sql, ...args) => getDb().prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args).map((r) => r.detail);
+  const one = plan(FEATURE_RUNS_SQL.slice, 'f');
+  const two = plan(FEATURE_RUNS_SQL.withChecks, 'f', 'f');
+  assert.ok(one.join('\n').includes('idx_scheduled_runs_slice_feature'), one.join('\n'));
+  const j = two.join('\n');
+  assert.ok(j.includes('idx_scheduled_runs_slice_feature') && j.includes('idx_scheduled_runs_verify_feature'), j);
+  for (const d of [...one, ...two]) assert.ok(!/^SCAN scheduled_runs\b/.test(d), d);
 });
