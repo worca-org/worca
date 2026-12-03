@@ -57,7 +57,9 @@ app). No token, SSH agent or host config of the operator reaches a target.
    more, so Chat home's rotating composer placeholder and its graph's animated dots match on both sides.
    Before each shot the page is settled: a style turns off transitions, animations and the caret, the focused element is
    blurred, the mouse moves to (0,0) and two animation frames pass (`steady` in `tools/parity/visual.mjs`), so a focus
-   ring or hover caught mid-transition never differs between sides. The shots' Chrome uses the crawler's deterministic
+   ring or hover caught mid-transition never differs between sides. The same style gives the run pages' state line
+   facts one width: their mask is as wide as their box, and a box as wide as its text follows the digits of the clock
+   each side read. The shots' Chrome uses the crawler's deterministic
    raster flags (`CRAWL_CHROME_ARGS` in `tools/parity/flows.mjs`); without them anti-aliased rounded corners differed
    by 1 px dev vs dev. The flows
    get reduced motion only, because they wait on the app's own polling. The flows: open every page; send a chat message and see the reply; start a mock run from New run and see it hand
