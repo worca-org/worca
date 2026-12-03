@@ -1193,7 +1193,7 @@ async function carryClarify(ctx, { node, ports, outputs, answersPath, prompt, me
   const answers = !form && Array.isArray(a?.answers) ? a.answers : [];
   if (ctx.pipelineId) {
     if (q || a) await writeClarify(ctx.pipelineId, { ...(q ? { questions: q } : {}), ...(a ? { answers: a } : {}) });
-    appendAuditById(ctx.pipelineId, `${meta?.displayName || node?.key || 'Clarify'}: skipped, this slice uses the feature's answers.`);
+    appendAuditById(ctx.pipelineId, `${meta?.displayName || node?.key || 'Clarify'}: skipped, this ${ctx.carriedClarify?.replan ? 'run' : 'slice'} uses the feature's answers.`);
   }
   const file = form ? { form: a.form, version: a.version, values: a.values || {} } : { questions, answers };
   await mkdir(dirname(answersPath), { recursive: true }).catch(() => {});

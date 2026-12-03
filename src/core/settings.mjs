@@ -56,7 +56,7 @@
 import { isAnswererLead, answererLeadKeys } from '../shared/answerer.mjs';
 import { CHAT_SOURCE_BRANCH_MODES, SOURCE_BRANCH_TEXT } from '../shared/chat-source-branch.mjs';
 import { mkdir, writeFile, rename } from 'node:fs/promises';
-import { suggestModelHandle } from '../shared/connections.mjs';
+import { suggestModelHandle, runsOn, effortsOn } from '../shared/connections.mjs';
 export { suggestModelHandle };
 import { readFileSync, existsSync, statSync, mkdirSync, chmodSync, readdirSync } from 'node:fs';
 import { writeJsonAtomic } from './json-atomic.mjs';
@@ -75,7 +75,7 @@ import { refsDropped, resolveSettingsSecretSync, settingsSecretField, settingsSe
 import { MODEL_ROLES } from '../shared/model-roles.mjs';
 import { GHE_COM_ACCOUNT_TYPE, normalizeGheHost, copilotBlockHost } from './ghe-host.mjs';
 import { CODEX_PRICES, listPriceFor } from './list-prices.mjs';
-import { engineLabel } from '../shared/engine-switch.mjs';
+import { engineLabel, ENGINE_NAMES, pinsSubagentModel } from '../shared/engine-switch.mjs';
 import { validateNightPatch, NIGHT_TOGGLES } from './night/config.mjs';
 import { normalizeDomainList, normalizeDomainPattern, domainError, DOMAIN_LIST_MAX, RESERVED_KEY_VAR } from './web-allowlist.mjs';
 import { normaliseDimensions } from '../shared/tag-dimensions.mjs';
@@ -620,19 +620,27 @@ export function workspaceScanModels() {
 }
 
 /**
- * Validate `{ scanModel, scanEffort, agentModel, agentEffort }`, or null / '' to clear. The scan
- * model is a catalog id — with `models` it must name an entry (catalog casing back) that offers
- * scanEffort; a blank scanEffort means the model's default. The project agents' model is a
- * sub-agent alias: the Task tool takes aliases only (model-env.mjs SUBAGENT_MODELS).
- * @returns {{scanModel:string, scanEffort:(string|null), agentModel:string, agentEffort:string}|null}
- * @throws {Error} on any malformed field, an unknown model or an effort the model does not offer
+ * Validate `{ engine?, scanModel, scanEffort, agentModel, agentEffort, allowUnguardedEngine? }`, or null / '' to clear.
+ * The scan model is a catalog id — with `models` it must name an entry (catalog casing back) that the engine runs and
+ * that offers scanEffort on it; a blank scanEffort means the model's default. On Claude the project agents' model is a
+ * sub-agent alias (the Task tool takes aliases only, model-env.mjs SUBAGENT_MODELS); on every other engine project agents
+ * run on the scan model, so both agent fields must be empty and come back null. `engine` is kept only when given (a pick
+ * without one is a legacy Claude pick); `allowUnguardedEngine` is kept only as `true` on a non-Claude engine.
+ * @returns {{scanModel:string, scanEffort:(string|null), agentModel:(string|null), agentEffort:(string|null), engine?:string, allowUnguardedEngine?:true}|null}
+ * @throws {Error} on any malformed field, an unknown model, a model the engine does not run or an effort it does not offer
  */
 export function assertWorkspaceScanInput(input, models = null, { allowNullScan = false } = {}) {
   if (input === '' || input === null || input === undefined) return null;
   if (typeof input !== 'object' || Array.isArray(input)) {
-    throw new Error('workspaceScan must be { scanModel, scanEffort, agentModel, agentEffort } or null');
+    throw new Error('workspaceScan must be { engine?, scanModel, scanEffort, agentModel, agentEffort } or null');
   }
   const s = (v) => (typeof v === 'string' ? v.trim() : '');
+  const engineRaw = input.engine === null || input.engine === undefined ? '' : input.engine;
+  if (typeof engineRaw !== 'string' || (engineRaw.trim() && !ENGINE_NAMES.includes(engineRaw.trim())) || engineRaw.trim() === 'mock') {
+    throw new Error(`workspaceScan.engine must be one of ${ENGINE_NAMES.join(' | ')}`);
+  }
+  const engine = engineRaw.trim();
+  const E = engine || 'claude';
   let scanModel = s(input.scanModel);
   const scanEffort = s(input.scanEffort) || null;
   const agentModel = s(input.agentModel);
@@ -641,27 +649,46 @@ export function assertWorkspaceScanInput(input, models = null, { allowNullScan =
   // no model flag. A stored body always names one.
   if (allowNullScan && (input.scanModel === null || input.scanModel === undefined)) scanModel = null;
   else if (!scanModel || scanModel.length > DEFRAG_MODEL_MAX_LEN) throw new Error('workspaceScan.scanModel must be a catalog model id');
-  if (scanEffort && !EFFORTS.includes(scanEffort)) throw new Error(`workspaceScan.scanEffort must be one of ${EFFORTS.join(' | ')}`);
-  if (!SUBAGENT_MODELS.includes(agentModel)) throw new Error(`workspaceScan.agentModel must be one of ${SUBAGENT_MODELS.join(' | ')}`);
-  if (!EFFORTS.includes(agentEffort)) throw new Error(`workspaceScan.agentEffort must be one of ${EFFORTS.join(' | ')}`);
+  if (!Array.isArray(models) && scanEffort) {
+    const list = effortsForEngine(E);
+    if (!list.includes(scanEffort)) throw new Error(`workspaceScan.scanEffort must be one of ${list.join(' | ')}`);
+  }
+  let outAgentModel = null;
+  let outAgentEffort = null;
+  if (pinsSubagentModel(E)) {
+    if (!SUBAGENT_MODELS.includes(agentModel)) throw new Error(`workspaceScan.agentModel must be one of ${SUBAGENT_MODELS.join(' | ')}`);
+    if (!EFFORTS.includes(agentEffort)) throw new Error(`workspaceScan.agentEffort must be one of ${EFFORTS.join(' | ')}`);
+    outAgentModel = agentModel; outAgentEffort = agentEffort;
+  } else {
+    if (agentModel && (!scanModel || agentModel.toLowerCase() !== scanModel.toLowerCase())) {
+      throw new Error(`workspaceScan.agentModel: project agents on ${engineLabel(E)} run on the scan model — leave it empty`);
+    }
+    if (agentEffort) throw new Error(`workspaceScan.agentEffort: project agents on ${engineLabel(E)} run on the scan model — leave it empty`);
+  }
   if (Array.isArray(models) && scanModel) {
     const hit = models.find((m) => m && typeof m.id === 'string' && m.id.toLowerCase() === scanModel.toLowerCase());
     if (!hit) throw new Error(`unknown model "${scanModel}" — add it to the catalog first`);
     scanModel = hit.id;
-    if (scanEffort && !(Array.isArray(hit.efforts) && hit.efforts.includes(scanEffort))) {
-      throw new Error(`${scanModel} does not offer effort "${scanEffort}"`);
+    if (!runsOn(hit, E)) throw new Error(`${scanModel} does not run on ${engineLabel(E)} — pick a model that engine runs`);
+    const offered = E === 'claude' ? hit.efforts : effortsOn(hit, E);
+    if (scanEffort && !(Array.isArray(offered) && offered.includes(scanEffort))) {
+      throw new Error(`${scanModel} does not offer effort "${scanEffort}" on ${engineLabel(E)}`);
     }
   }
-  return { scanModel, scanEffort, agentModel, agentEffort };
+  const c = input.allowUnguardedEngine;
+  if (c !== undefined && c !== null && typeof c !== 'boolean') throw new Error('workspaceScan.allowUnguardedEngine must be true or absent');
+  const consent = c === true && E !== 'claude';
+  return { scanModel, scanEffort, agentModel: outAgentModel, agentEffort: outAgentEffort, ...(engine ? { engine } : {}), ...(consent ? { allowUnguardedEngine: true } : {}) };
 }
 
 /** Store (or, on null, clear) the pick — read-modify-write of the `workspaces` block. */
 export async function setWorkspaceScanModels(input, { models = null } = {}) {
-  const pick = assertWorkspaceScanInput(input, models);
+  const checked = assertWorkspaceScanInput(input, models);
+  const { allowUnguardedEngine: _consent, ...pick } = checked || {};   // Settings never stores consent (D8)
   const settings = readSettings();
   const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
   const ws = isObj(settings.workspaces) ? { ...settings.workspaces } : {};
-  if (pick) ws.scan = pick; else delete ws.scan;
+  if (checked) ws.scan = pick; else delete ws.scan;
   if (Object.keys(ws).length) settings.workspaces = ws; else delete settings.workspaces;
   await persistSettings(settings);
   return { workspaceScan: workspaceScanModels() };

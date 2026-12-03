@@ -247,7 +247,7 @@ test('the design prompt: a locked-down chat with a design keeps its own prompt (
   const codex = buildSystemPrompt(catalog, { engine: 'codex', designChat: true });
   assert.match(codex, /the worca file tools read_file, grep and glob/, 'its file tools are worca\'s, as in any locked-down chat');
   assert.ok(codex.endsWith(`\n\n${DESIGN_CHAT_RULES}\n${DESIGN_LOCKED_FILES}`), 'the design rules come last, with where its file tools reach the design');
-  assert.match(DESIGN_LOCKED_FILES, /read_file, grep and glob at the absolute paths get_design returns: paths\.work/);
+  assert.match(DESIGN_LOCKED_FILES, /read_file, grep and glob at the absolute paths get_design returns for the active design: paths\.work/);
   assert.ok(buildSystemPrompt(catalog, { engine: 'claude', designChat: true }).endsWith(`\n\n${DESIGN_CHAT_RULES}`), 'Claude keeps Read, Grep and Glob');
   assert.doesNotMatch(buildSystemPrompt(catalog, { engine: 'codex' }), /## The design in this chat/, 'a chat with no design has no design rules');
 });

@@ -205,10 +205,10 @@ export async function buildThreadOverview(threadId, deps) {
     try { real = await realpath(deps.outDir(threadId)); } catch { real = null; }
     if (real) out = out.filter((f) => !sources.has(join(real, ...f.path.split('/'))));
   }
-  // Designs: the design chat's own design, the ones this chat asked for (stored: designs.origin_thread_id), then the ones
+  // Designs: the chat's own designs (every one its designs point at), the ones this chat asked for (stored: designs.origin_thread_id), then the ones
   // the chat's side named (the fallback for designs made before the stored link). getDesign answers only what the viewer
   // may see. Each opens its design chat.
-  const designIds = [...new Set([deps.designOfThread?.(threadId), ...(deps.originDesignIds?.(threadId) || []),
+  const designIds = [...new Set([...(deps.designIdsOfThread?.(threadId) || []), ...(deps.originDesignIds?.(threadId) || []),
     ...namedDesignIds(messages)].filter(Boolean))];
   const designs = typeof deps.getDesign === 'function' ? designIds.map((id) => deps.getDesign(id)).filter((d) => d && d.id)
     .map((d) => ({ source: 'design', designId: d.id, name: d.title || 'Untitled design', kind: d.kind || null, at: d.updatedAt || d.createdAt || null })) : [];

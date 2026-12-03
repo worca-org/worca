@@ -26,6 +26,7 @@ import { routeGraph } from '../../../src/shared/graph/lanes.mjs';
 import { portsOf, resolveOrOutType, findPort } from '../../../src/shared/graph/ports.mjs';
 import { CANVAS_WARNING_CODES } from '../../../src/shared/graph/validate.mjs';
 import { classifyLoops } from '../../../src/shared/graph/loops.mjs';
+import { autoLayout } from '../../../src/shared/graph/layout.mjs';
 import { thumbnailSvg } from '../../../src/shared/graph/thumbnail.mjs';
 import { sanitizeIcon } from '../../../src/shared/graph/manifest.mjs';
 import { KEYED_KINDS, DEFAULT_MAX_CYCLES } from '../../../src/shared/graph/constants.mjs';
@@ -740,17 +741,42 @@ export function createGraphView(host, {
     if (sessLayer) sessLayer.setIssues(sessErr, sessWarn);
   }
 
-  /** flow: lay the caller's template out in rows and return a POSITIONED COPY (never mutate the caller's). */
+  /** A POSITIONED COPY of the caller's template (never mutate the caller's). */
+  const positioned = (template, positions) => (
+    { ...template, nodes: template.nodes.map((n) => (isNodeObj(n) && positions[n.id] ? { ...n, ...positions[n.id] } : n)) });
+
+  /** flow: lay the caller's template out in rows. */
   function layoutFlow(template) {
     flowLay = flowLayout(template, portsFn, { width: flowWidth || FLOW_DEFAULT_WIDTH, scale: S, band: hasBand, agentOrder: order });
     stage.style.height = `${flowLay.height}px`;
-    return { ...template, nodes: template.nodes.map((n) => (isNodeObj(n) && flowLay.positions[n.id] ? { ...n, ...flowLay.positions[n.id] } : n)) };
+    return positioned(template, flowLay.positions);
+  }
+
+  /** Does any card (label row and box) cover another? Run footers are left out: they arrive after the render, and a
+   *  repaint must answer as the first paint did. */
+  function cardsOverlap(nodes) {
+    const rects = nodes.filter(isNodeObj).map((n) => {
+      const x = Number(n.x) || 0;
+      const y = Number(n.y) || 0;
+      const { w, h: height } = nodeSize(n, portsAt(n), geo);
+      return { left: x, right: x + w, top: y - LABEL_H * S, bottom: y + height };
+    });
+    return rects.some((a, i) => rects.slice(i + 1).some((b) => (
+      a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)));
+  }
+
+  /** A run view draws the template its run stored, which an older built-in may have stacked card on card: such a one is
+   *  auto-laid for this drawing. The composer never moves a user's cards on its own, and a proposal well (`describe`)
+   *  lays its template out before it renders. */
+  function untangled(template) {
+    if (mode === 'edit' || describe || !cardsOverlap(template.nodes)) return template;
+    return positioned(template, autoLayout(template, portsAt, { band: hasBand }));
   }
 
   function render(template, state = {}) {
     source = template;
-    current = isFlow ? layoutFlow(template) : template;
-    // ALL FOUR ctx fields read `current`: in flow mode `template` still carries the caller's x/y.
+    current = isFlow ? layoutFlow(template) : untangled(template);
+    // ALL FOUR ctx fields read `current`: when the view laid it out, `template` still carries the caller's x/y.
     const loops = classifyLoops(current, portsFn);
     ctx = {
       byId: new Map(current.nodes.map((n) => [n.id, n])),

@@ -587,7 +587,11 @@ export function checkNewWorkspace(input = {}) {
 export function scanModelsPick(input) {
   const raw = input && typeof input === 'object' ? input : null;
   return raw
-    ? { scanModel: raw.scanModel, scanEffort: raw.scanEffort ?? null, agentModel: raw.agentModel, agentEffort: raw.agentEffort }
+    ? {
+      scanModel: raw.scanModel, scanEffort: raw.scanEffort ?? null, agentModel: raw.agentModel, agentEffort: raw.agentEffort,
+      ...(typeof raw.engine === 'string' && raw.engine ? { engine: raw.engine } : {}),
+      ...(raw.allowUnguardedEngine === true ? { allowUnguardedEngine: true } : {}),
+    }
     : null;
 }
 
@@ -1063,11 +1067,12 @@ export async function readWorkspaceMap(id) {
  * redacts every string it keeps (D21 — the synthesizer is an LLM that may quote a credential it
  * read in a checkout), so every writer, finalize or a direct caller, stores the same safe shape.
  * @param {string} id
- * @param {{description?:string, map?:object|null, synthesis?:object|null, scanModels?:object|null}} result
+ * @param {{description?:string, map?:object|null, synthesis?:object|null, scanModels?:object|null, replaceScanModels?:object|null}} result
+ * (`replaceScanModels`: the stored pick a re-scan passed over because it ran on another engine; `scanModels` replaces it only if it is still stored)
  * @returns {Promise<object>} the annotated workspace
  * @throws err(code: NOT_FOUND)
  */
-export async function saveWorkspaceScanResult(id, { description = '', map = null, synthesis = null, scanModels = null } = {}) {
+export async function saveWorkspaceScanResult(id, { description = '', map = null, synthesis = null, scanModels = null, replaceScanModels = null } = {}) {
   getDb();
   // Member keys are computed before the write lock is taken (projectKey may spawn git). A member
   // change blocks while a scan owns the workspace (the server's live-run guard), so they hold for
@@ -1093,7 +1098,8 @@ export async function saveWorkspaceScanResult(id, { description = '', map = null
     // keeps its own write (createWorkspace) — this param is simply not passed there. cur is re-read
     // inside this write lock, so a pick landing mid-finalize is respected, never clobbered.
     let savedScanModels = cur.scanModels;
-    if (!cur.scanModels && pick) {
+    // Replace only while the stored pick is still the one the scan skipped: a pick saved mid-scan is respected.
+    if (pick && (!cur.scanModels || (replaceScanModels && JSON.stringify(cur.scanModels) === JSON.stringify(scanModelsPick(replaceScanModels))))) {
       prepare('UPDATE workspaces SET scan_models_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(pick), now, id);
       savedScanModels = pick;
     }
@@ -1125,6 +1131,33 @@ export async function setWorkspaceScanPick(id, pick) {
     return { ...cur, scanModels: stored, updatedAt: now };
   });
   return annotate(entry);
+}
+
+/**
+ * Record a re-scan's guardrail consent on the workspace's pick, once the start answered 200. The pick is
+ * re-read inside the write: the consent is stored only while the current pick is still the non-Claude pick
+ * the scan used (same engine, same fields), so a pick saved while the scan started keeps its own value and
+ * never inherits a consent given for another one.
+ * @param {string} id
+ * @param {{engine:string, pick:object}} scan the engine the scan ran on and the pick it read
+ * @returns {Promise<{recorded:boolean, workspace:object}>}
+ * @throws err(code: NOT_FOUND)
+ */
+export async function recordScanConsent(id, { engine, pick } = {}) {
+  getDb();
+  const bare = (x) => JSON.stringify(scanModelsPick(x && { ...x, allowUnguardedEngine: undefined }));
+  const now = new Date().toISOString();
+  const out = tx(() => {
+    const cur = readEntry(id);
+    if (!cur) throw err(`workspace not found: ${id}`, 'NOT_FOUND');
+    const recorded = typeof engine === 'string' && engine !== 'claude'
+      && !!cur.scanModels && cur.scanModels.engine === engine && bare(cur.scanModels) === bare(pick);
+    if (!recorded) return { recorded, entry: cur };
+    const stored = scanModelsPick({ ...cur.scanModels, allowUnguardedEngine: true });
+    prepare('UPDATE workspaces SET scan_models_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(stored), now, id);
+    return { recorded, entry: { ...cur, scanModels: stored, updatedAt: now } };
+  });
+  return { recorded: out.recorded, workspace: annotate(out.entry) };
 }
 
 /**

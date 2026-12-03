@@ -373,7 +373,7 @@ model {
       }
 
       workspaces = module 'Workspaces' {
-        description 'Groups of 2 to 40 repos run as one: per-member worktrees, one review per changed project, per-member PRs, and the cross-repo workspace map.'
+        description 'Groups of 2 to 40 repos run as one: per-member worktrees, one review per changed or consuming project, per-member PRs, and the cross-repo workspace map.'
         technology 'src/core/workspaces.mjs, workspace-scan-run.mjs, workspace-map'
       }
 
@@ -478,7 +478,7 @@ model {
       workspace = catalog 'Shared' {
         description 'Domain shared: the workspace agents and the memory defragmenter.'
         workspaceReviewer = agent 'Workspace Review' {
-          description 'One review per changed project, one cross-project verdict.'
+          description 'One review per changed or consuming project, one cross-project verdict.'
         }
         workspaceScanner = agent 'Workspace Survey' {
           #fanout

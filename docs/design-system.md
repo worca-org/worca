@@ -796,7 +796,7 @@ changed (+added −removed, into the Diff tab; a Folder run's copy, into Changes
 a run without a project); a row whose data has not landed is left out, and a card with no row hides. Where the work
 is (`section.rov-card.rov-where`) holds the route (see Route), the branch's own buttons and the Local copy group, and
 hides with nothing to show (a failed run with no route: its Report is the header's). The Details strip follows (`dl.rd-kv.rov-strip`, "Details"): Labels, Cost tags, Group
-(Advanced: "None" and Add), Sandbox (where the agents run; "Not sandboxed" links Choose a setup), Rerun and, on a saved
+(Advanced: "None" and Add), Sandbox (where the agents run; a Local run has no cell), Rerun and, on a saved
 git run, Worktree (Expert: Released, Retained or Checked out, then its note or its path's copy button), each cell its
 label over its value and its one control at the right. Then the blocks the canvas does not draw, each in the card
 shell: a Shaper run's stop line and facts, its agents, the findings (titled "Findings"), the Perspective checklists and

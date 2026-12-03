@@ -53,6 +53,8 @@ project's working tree, so nothing is ever committed to your repo.
                                         v104: wf_test_example_projects and the project columns of wf_test_tries.
                                         v105: your criteria: wf_test_examples.criteria and .judge, wf_test_judgements,
                                         wf_test_judge_answers, wf_test_checker_rounds, wf_test_liked, wf_test_judge_ledger
+                                        v110: ask_threads.active_design_id (the chat's active design, when it
+                                        holds several; NULL = its newest design).
   backup-<ts>/                          legacy JSON archived on first upgrade (see below)
   store/no-project-00000000/            runs without a project: one store, the History group "No project";
                                         a run's work/ moves into its pipeline folder as work/ when it ends

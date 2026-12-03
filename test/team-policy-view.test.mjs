@@ -313,9 +313,9 @@ test('header panel: the published document — title, source, version, notes, an
   assert.equal(carrier.querySelector('.tp-edit').disabled, false);
   assert.equal(carrier.querySelector('.tp-head-actions .hint'), null);
   assert.equal(renderPolicyHeader(PAYLOAD, { doc, editing: true }).querySelector('.tp-edit').textContent, 'Cancel editing');
-  const ws = renderPolicyHeader({ ...PAYLOAD, scope: { kind: 'workspace', id: 'w', name: 'IoT SP' }, policy: { ...PAYLOAD.policy, workspaceRun: true } }, { doc });
+  const ws = renderPolicyHeader({ ...PAYLOAD, scope: { kind: 'workspace', id: 'w', name: 'IoT Platform' }, policy: { ...PAYLOAD.policy, workspaceRun: true } }, { doc });
   assert.match(ws.querySelectorAll('.tp-facts dd')[0].textContent, /^Policy home gateway · the home follows it through billing-api$/);
-  assert.match(ws.querySelectorAll('.tp-facts dd')[1].textContent, /^Workspace runs of IoT SP/);
+  assert.match(ws.querySelectorAll('.tp-facts dd')[1].textContent, /^Workspace runs of IoT Platform/);
 });
 
 test('editor: a night.criteria row renders five weight inputs and reads back the set ones', () => {

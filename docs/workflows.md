@@ -15,7 +15,7 @@ The built-in agents, by group:
 - **Coding**: Clarify, Plan, Refine Plan, Plan Review, Decompose, Implementation, Review Implementation, Manual
   Tests Checklist, and Manual web UI testing. Decompose splits a plan into vertical-slice tasks, one implementer
   each. Manual web UI testing runs the checklist in a browser through Playwright.
-- **Workspaces**: Workspace Review gives one review per changed project and one verdict across projects. The
+- **Workspaces**: Workspace Review gives one review per changed project, and per project that consumes what a changed one provides, and one verdict across projects. The
   workspace scan adds Workspace Survey, Workspace Usage and Workspace Synthesis, which only the scan can place.
 - **Presentations**: Deck Clarify, Narrative Spine, Visual System, Deck Builder, Deck Audit, Deck Review, Deck
   Outputs and Deck Export.

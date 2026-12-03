@@ -34,6 +34,7 @@ import {
 // A namespace read, so a missing new export (the clash hold) fails only its own test, not the whole file.
 import * as FEATURES from '../src/core/shape/features.mjs';
 import { createPrLabel } from '../ui/public/ship-words.mjs';
+import { featureFilesDir } from '../src/core/run-inherit.mjs';
 import { runOrderLayout } from '../ui/public/shape/run-order-map.mjs';
 
 useTempHome(after, 'worca-shape-features-');
@@ -545,6 +546,29 @@ test('replanRest: cancels open tickets, queues a slicing-auto run from the last 
     workflowId: 'wf_shape', replaces: a.id });
   const old = getDb().prepare('SELECT status, replaced_by FROM shape_features WHERE id = ?').get(a.id);
   assert.deepEqual({ ...old }, { status: 'replanned', replaced_by: b.id });
+});
+
+// Findings 1 and 2 (PR 1788): the copies of run 1's files staged for a feature's later runs end with the feature.
+test("a feature's staged files go when it is canceled, retired or replaced, and stay while it lives", () => {
+  const stage = (fid) => { mkdirSync(featureFilesDir(fid), { recursive: true }); writeFileSync(join(featureFilesDir(fid), 'mockup.html'), 'm'); };
+  const staged = (fid) => { try { readFileSync(join(featureFilesDir(fid), 'mockup.html')); return true; } catch { return false; } };
+  const id = FEATURES.newFeatureId();
+  stage(id);
+  const a = mk(2, { id });
+  assert.equal(a.id, id, 'the id the orchestrator staged the files under');
+  assert.equal(staged(id), true);
+  FEATURES.cancelRest(id);
+  assert.equal(staged(id), false, 'canceled');
+  const b = mk(2);
+  stage(b.id);
+  FEATURES.retireFeaturesOf(b.pid);
+  assert.equal(staged(b.id), false, 'retired');
+  const c = mk(2);
+  stage(c.id);
+  const d = mk(2, { replaces: c.id });
+  stage(d.id);
+  assert.equal(staged(c.id), false, 'replaced by a re-plan');
+  assert.equal(staged(d.id), true, 'the new feature keeps its own');
 });
 
 test('replanRest after a stopped run: the log names it with the canceled ones, every run after the last done', () => {

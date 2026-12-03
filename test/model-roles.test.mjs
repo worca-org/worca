@@ -490,3 +490,25 @@ test('shared cliDecides helpers', () => {
   assert.equal(decidesLabel('Claude Code'), 'Let Claude Code decide');
   assert.equal(toolDecidesText('GitHub Copilot'), "GitHub Copilot decides: Worca can't know which model runs");
 });
+
+test('scanFallbackPicks: Claude has none; codex follows the job resolver (role, then Worca default; "Let <tool> decide" pins nothing)', async () => {
+  const { scanFallbackPicks } = await import('../src/core/model-roles.mjs');
+  assert.deepEqual(scanFallbackPicks('claude', {}), []);
+  const owners = () => ['codex'];
+  const role = scanFallbackPicks('codex', { roles: { codex: { everyday: { model: 'gpt-5.5', effort: 'low' } } }, owners });
+  assert.deepEqual(role, [['role', { engine: 'codex', scanModel: 'gpt-5.5', scanEffort: 'low', agentModel: null, agentEffort: null }]]);
+  assert.deepEqual(scanFallbackPicks('codex', { roles: {}, owners }).map(([s]) => s), ['engine-default'], 'unset role: Worca default');
+  const decides = scanFallbackPicks('codex', { roles: { codex: { everyday: { cliDecides: true } } }, owners });
+  assert.deepEqual(decides.map(([s, p]) => [s, p.scanModel]), [['role', null]], 'cliDecides: a null scan model, never Worca\'s default');
+  assert.deepEqual(scanFallbackPicks('gemini', { roles: {}, owners }), []);
+});
+
+test('scanFallbackPicks: the engine\'s Workspace scan helper slot wins over the Everyday role', async () => {
+  const { scanFallbackPicks } = await import('../src/core/model-roles.mjs');
+  writeUser({ utilityModels: { codex: { workspaceScan: { model: 'gpt-5.5', effort: 'high' } } } });
+  const owners = () => ['codex'];
+  const roles = { codex: { everyday: { model: 'gpt-5.5', effort: 'low' } } };
+  assert.deepEqual(scanFallbackPicks('codex', { roles, owners, inCatalog: () => true }),
+    [['engine-setting', { engine: 'codex', scanModel: 'gpt-5.5', scanEffort: 'high', agentModel: null, agentEffort: null }]]);
+  assert.deepEqual(scanFallbackPicks('codex', { roles: {}, owners, inCatalog: () => true }).map(([s]) => s), ['engine-setting']);
+});

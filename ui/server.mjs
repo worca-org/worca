@@ -131,7 +131,7 @@ import { effectiveNightConfig, nightLayers } from '../src/core/night/effective.m
 import { readNightDecisions, nightAnsweredSince } from '../src/core/night/store.mjs';
 import { createAwayHoursWatch } from '../src/core/night/hours-watch.mjs';
 import { resolveDefragModel, defragDefaultModel, defragWorkflowView, checkStartPair } from '../src/core/memory-defrag-model.mjs';
-import { modelForJob, requireJobModel, resolveJobModel, jobScanModels } from '../src/core/model-roles.mjs';
+import { modelForJob, requireJobModel, resolveJobModel, jobScanModels, roleAuthState } from '../src/core/model-roles.mjs';
 import { parseRunOverlay, checkRunOverlay, overlayWorkflowRefusal, OVERLAY_ERRORS } from '../src/core/run-overlay.mjs';
 import { listPresets, readPreset, createPreset, updatePreset, duplicatePreset, deletePreset, readRunSetup, createPresetFromRun } from '../src/core/run-presets-store.mjs';
 import { presetRefusals, completeSnapshot } from '../src/core/run-presets-check.mjs';
@@ -393,7 +393,7 @@ import { createDesignChatActions } from '../src/core/design/chat-actions.mjs';
 import { cardStart, createSoundCards } from '../src/core/design/sound-cards.mjs';
 import { stageDesignKit } from '../src/core/design/kit.mjs';
 import { designWorkDir } from '../src/core/design/paths.mjs';
-import { designIdForThread, designToolFolder } from '../src/core/design/chat-thread.mjs';
+import { designIdForThread, designIdsForThread, designToolFolder } from '../src/core/design/chat-thread.mjs';
 import { listVersions, restoreVersion, snapshotVersion } from '../src/core/design/versions.mjs';
 import { drainTimeoutMs, autoResumeMode, autoResumeCandidates, DRAIN_ACTIVE_STATUSES } from '../src/core/drain.mjs';
 import { exportWorkflow, exportWorkflowPlugin, ON_CONFLICT_MODES, RESOLUTION_CHOICES } from '../src/core/workflow-export.mjs';
@@ -480,8 +480,10 @@ import { roundsOf, roundOrigin, nextRound, setRoundOutcome } from '../src/core/s
 import { changesCard, applyChanges, applyRoute, landingFacts, landingFactsOfFeature, shapeToolCheck, threadWork, shapeThreadFacts, createRequirementChanges } from '../src/core/shape/changes.mjs';
 import { defaultShapeToolDeps } from '../src/core/ask/shape-tool-deps.mjs';
 import { routeCardVerb, changesCardVerb } from '../src/shared/shape/route.mjs';
-import { scanRunPrompt, scanRunTitle, createWorkspaceWithHomes, resolveScanModels } from '../src/core/workspace-scan-run.mjs';
+import { scanRunPrompt, scanRunTitle, createWorkspaceWithHomes, pickEngine } from '../src/core/workspace-scan-run.mjs';
+import { scanEngineFor, scanModelsForScan } from '../src/core/workspace-scan-engine.mjs';
 import { listWorkspacePipelines, readWorkspacePipeline, appendAuditById, listNetworkWaitRuns } from '../src/core/artifacts.mjs';
+import { streamHandle } from '../src/core/stream-handle.mjs';
 import { createNetworkWatch, NETWORK_ACTOR } from '../src/core/network-wait.mjs';
 import { probeReachable, hostOf } from '../src/core/upstream-probe.mjs';
 import { editRunTags, readRunTags, tagVocabulary } from '../src/core/run-tags-store.mjs';
@@ -1295,6 +1297,7 @@ function broadcast(obj) {
     }
   }
 }
+function broadcastDesignAttached(threadId) { broadcast({ type: 'design-attached', threadId, designId: designIdForThread(threadId) }); }   // ids only, never a title
 // CONTRACT §0: a git flip (installed / removed) reaches every open tab as one `git` frame.
 onGitChange((s) => broadcast({ type: 'git', git: { available: s.available, version: s.version } }));
 
@@ -4100,7 +4103,7 @@ async function fireResumeTicket(ticket, pipelineId) {
       by: scheduledBy || 'local',
       mock: isTruthy(process.env.WORCA_MOCK ?? process.env.ORCH_MOCK),
       ...(engine ? { engine } : {}),
-      ...(internal.autoLimitResume ? { autoLimitResume: true } : {}),
+      ...(internal.autoLimitResume ? { autoLimitResume: true } : {}), ...(saved.resumePoint?.runAuto === true ? { auto: true } : {}),   // --yes stays
     }); if (out?.held) return { ok: false, hold: true, error: `the run waits its turn (after run ${out.after})` };   // slice 7: kept for the next tick
     // The feed learns how the resumed run ends through the same recordOutcome hook a
     // schedule-started run uses (wireRun keys on entry.ticketId).
@@ -5800,10 +5803,8 @@ async function sendRawFile(res, { rel, open, download = false, asPdf = false, no
     // an unforgeable token in the PATH (so relative subresource URLs inherit it),
     // not a header the caller chooses.
     if (res.req?.method === 'HEAD' || size === 0) return res.end();
-    const stream = fh.createReadStream({ start, end, autoClose: true });
     streaming = true;
-    stream.on('error', () => res.destroy());
-    stream.pipe(res);
+    streamHandle(fh, res, { start, end });
   } finally {
     if (!streaming) await fh.close().catch(() => {});
   }
@@ -5844,9 +5845,9 @@ async function sendOfficePdf(res, { name, open, notFound = 'file not found' }) {
     'Content-Disposition': `inline; filename="${safeFilename(`${base}.pdf`)}"`, 'Cache-Control': 'no-store',
   });
   if (res.req?.method === 'HEAD') return res.end();
+  // pipeline, not pipe: a client gone mid-PDF destroys the stream (and closes its fd) instead of leaving it paused.
   const stream = fs.createReadStream(pdf.path);
-  stream.on('error', () => res.destroy());
-  stream.pipe(res);
+  try { pipeline(stream, res, () => {}); } catch { stream.destroy(); }
 }
 
 /** The run dir behind a LIVE id: the pipeline id (what /api/runs/:id/artifact
@@ -7399,8 +7400,8 @@ async function startRunAs(req, body, extra = {}) {
     status(code) { this.statusCode = code; return this; },
     json(payload) { out = { status: this.statusCode, body: payload }; return this; },
   };
-  await startRunHandler(Object.assign(Object.create(req), { body }, extra), res);
-  return out;
+  await startRunHandler(Object.assign(Object.create(req), { body }, extra), res); const drop = extra._dropOnceCopied;   // copies of an origin run's files (run-inherit.mjs): gone once the new run has its own
+  if (typeof drop === 'function') { if (out.status === 200 && out.body?.runId) dropStagedOnceCopied(out.body.runId, drop); else void drop(); } return out;
 }
 
 /** Write each OPEN member PR's related-PRs block (POST /api/pr/crosslink, and a workspace automation's fix). */
@@ -7803,13 +7804,16 @@ async function supersedeRescans(id) {
 async function startAutoRescan(ws, { workflowId = WORKSPACE_SCAN_WORKFLOW_ID, seedPick = false } = {}) {
   const problems = scanMemberProblems(ws.projectPaths);
   if (problems.length) return { skipped: `read-only workspace scan: ${problems.join('; ')}` };
-  let models;
-  try { models = await scanModelsFor({}, ws.projectPaths, ws);
-    if (models && models.needsModel && seedPick && !ws.scanModels) await setWorkspaceScanPick(ws.id, models = await scanModelsFor({}, ws.projectPaths, null)); }
+  let models; let engine;
+  try { const picked = scanEngineFor({}, { workspace: ws, settingsPick: workspaceScanModels(), runEngineDefault: () => resolveRunEngine({ workspace: true }).engine });
+    if (picked.error) return { skipped: picked.error };
+    engine = picked.engine; models = await scanModelsFor({}, ws.projectPaths, ws, engine);
+    if (models && models.needsModel && seedPick && !ws.scanModels) {   // a needsModel seed is never stored: it asks below
+      const seed = await scanModelsFor({}, ws.projectPaths, null, engine); if (!seed.needsModel) await setWorkspaceScanPick(ws.id, seed); models = seed; } }
   catch (err) { return { skipped: err && err.message ? err.message : String(err) }; }
   if (models && models.needsModel) return { needsModel: true };   // legacy, or its model left the catalog: the page asks
   if (models && models.refusal) return { skipped: models.refusal.message };
-  if (!(models && modelHasBaseUrlRouting(models.scanModel))) {
+  if (engine === 'claude' && !(models && modelHasBaseUrlRouting(models.scanModel))) {
     const { state } = await probeClaudeAuth({ bin: configuredClaudeBin(), mock: isTruthy(process.env.WORCA_MOCK ?? process.env.ORCH_MOCK) });
     if (state === 'signed-out') return { skipped: CLAUDE_SIGNED_OUT_MESSAGE };
   }
@@ -7819,7 +7823,7 @@ async function startAutoRescan(ws, { workflowId = WORKSPACE_SCAN_WORKFLOW_ID, se
     status(code) { this.statusCode = code; return this; },
     json(payload) { out = { status: this.statusCode, body: payload }; this.headersSent = true; return this; },
   };
-  await scanRequest({ body: {} }, res, { id: ws.id, name: ws.name, projectPaths: ws.projectPaths, rescan: true, models, workflowId });
+  await scanRequest({ body: {} }, res, { id: ws.id, name: ws.name, projectPaths: ws.projectPaths, rescan: true, models, workflowId, engine, allowUnguardedEngine: ws.scanModels?.allowUnguardedEngine === true && pickEngine(ws.scanModels) === engine });
   const runId = out.body && out.body.runId;
   const entry = runId ? runs.get(runId) : null;
   if (!entry) return { skipped: (out.body && out.body.error) || `the re-scan could not start (HTTP ${out.status})` };
@@ -7945,17 +7949,6 @@ async function refuseSignedOutClaude(res, message = CLAUDE_SIGNED_OUT_MESSAGE) {
   return true;
 }
 
-/** Whether the workspace's OWN stored scan pick still holds against the primary member's catalog.
- *  Missing/empty catalog = "no info" (e.g. a failed catalog GET) condemns nothing, matching
- *  resolveScanModels' defaultScanModelsOrThrow. A pick whose scan model left the catalog (or no
- *  longer offers its effort) is UNUSABLE: it would fail at the endpoint, so the rescan must ask the
- *  user instead of silently degrading to Settings/default (the pick was deliberately chosen once). */
-function workspacePickUsable(pick, models, allowNullScan = false) {
-  if (!pick || typeof pick !== 'object') return false;
-  if (!Array.isArray(models) || !models.length) return true;
-  try { assertWorkspaceScanInput(pick, models, { allowNullScan }); return true; } catch { return false; }
-}
-
 /** The scan's models (D18, D19): the request's pick, else the workspace's stored pick (source
  *  'workspace' — captured at creation, reused by auto re-scans), else Settings › Runs › Workspaces,
  *  else the defaults (only when a known catalog offers the default) — checked against the primary
@@ -7964,21 +7957,8 @@ function workspacePickUsable(pick, models, allowNullScan = false) {
  *  silently only when the Everyday tasks role covers it; else the marker { needsModel: true, models }
  *  asks the user (D20). An explicit body.models always wins (the prompted client sends one; API/CLI callers can
  *  still force a pick). */
-async function scanModelsFor(body, projectPaths, workspace = null) {
-  const models = await listModels(primaryMemberOf(projectPaths));
-  const saved = workspaceScanModels();   // the scan job (`workspaceScan`): Settings › Runs › Workspaces, the Everyday role, Worca's default
-  const pick = await modelForJob('workspaceScan', { engine: 'claude', scope: { workspace: true }, own: saved ? { model: saved.scanModel } : null });
-  if (pick.refusal && !(body && body.models) && !workspacePickUsable(workspace?.scanModels, models)) return { refusal: pick.refusal, models };
-  // Only a STORED role stands in for a pick-less workspace's scan pick (Settings or a Worca default never do: the page asks).
-  const rolePick = resolveJobModel('workspaceScan', { scope: { workspace: true }, own: null });
-  const roleScan = rolePick.source === 'role' || rolePick.source === 'cli-decides' ? jobScanModels(null, WORKSPACE_SCAN_DEFAULT_MODELS, rolePick) : null;
-  if (workspace && !(body && body.models) && !workspacePickUsable(workspace.scanModels, models) && !workspacePickUsable(roleScan, models, true)) return { needsModel: true, models };
-  return resolveScanModels({
-    explicit: body && body.models,
-    stored: jobScanModels(saved, WORKSPACE_SCAN_DEFAULT_MODELS, pick), storedSource: saved ? 'settings' : pick.source === 'worca-default' ? 'default' : 'role',
-    workspacePick: workspace && workspace.scanModels ? workspace.scanModels : null,
-    models,
-  });
+async function scanModelsFor(body, projectPaths, workspace = null, engine = 'claude') {
+  return scanModelsForScan({ body, projectPaths, workspace, engine }, { listModels, primaryMemberOf, workspaceScanModels, modelForJob, resolveJobModel, jobScanModels, defaults: WORKSPACE_SCAN_DEFAULT_MODELS, claudeAuth: roleAuthState() });
 }
 
 /** Start a scan through the ONE run handler (the defragRequest pattern). startRunHandler reads
@@ -7987,7 +7967,7 @@ async function scanModelsFor(body, projectPaths, workspace = null) {
  *  teardown deletes (D5). The live check and the reservation are the first two statements, with
  *  NO await between them: a second request for the same set, arriving while this one is still
  *  inside startRunHandler's awaits, finds the reservation and gets 409 (Review Focus 3). */
-async function scanRequest(req, res, { id, name, projectPaths, rescan, models, workflowId = WORKSPACE_SCAN_WORKFLOW_ID }) {
+async function scanRequest(req, res, { id, name, projectPaths, rescan, models, workflowId = WORKSPACE_SCAN_WORKFLOW_ID, engine = 'claude', allowUnguardedEngine = false }) {
   if (liveOverSet(id, projectPaths)) {
     return res.status(409).json({ error: rescan ? 'a live run exists for this workspace' : 'a scan of this project set is already running' });
   }
@@ -8003,6 +7983,8 @@ async function scanRequest(req, res, { id, name, projectPaths, rescan, models, w
       title: scanRunTitle(name, { partial }),
       workflowId,
       guardrailsId: 'normal',
+      engine,
+      ...(allowUnguardedEngine === true ? { allowUnguardedEngine: true } : {}),
       ...(mock ? { mock: true } : {}),
     };
     return await startRunHandler(req, res);
@@ -9604,9 +9586,8 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
     // can attach (ask/mcp.mjs mcpForEngine): a locked-down chat's lockdown allows them by name beside worca's own server.
     const engine = ASK_ENGINES.includes(modelEngine) ? modelEngine : 'claude';
     const lockedDown = engine !== 'claude';
-    // Design P8 (L8.13): every turn of a chat with a design claims it for the turn's person's agent (a turn with none: the
-    // design's maker's). A refused claim throws its own safe text, which the catch below answers.
-    if (dChat) designBuilds.claim(dChat, { owner: currentOwner() ?? getDesign(dChat)?.createdBy ?? null });
+    // Design P8 (L8.13): every turn claims each design of the chat for the turn's person's agent (else its maker's); a refused claim throws.
+    for (const did of dChat ? designIdsForThread(id) : []) designBuilds.claim(did, { owner: currentOwner() ?? getDesign(did)?.createdBy ?? null });   // every design of the chat: a tool may target any
     // Design P8 (L8.10): a locked-down chat with a design reads its design with worca's file tools: work/ first, then its project.
     const did = lockedDown ? dChat : null;
     const dKey = did ? getDesign(did)?.projectKey : null;
@@ -9623,7 +9604,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
     // tool panel takes its tabs.
     const tabsOn = !surfaceMode && !chatBound && askTabsEnabled();
     const systemPrompt = composerMode ? await askComposerSystemPromptFor(catalog, { web, engine })
-      : await askSystemPromptFor(catalog, { web, mcp: await askMcpPromptInput(mcp), commands: agentOn, engine, tabs: tabsOn && toolPanelOn(), design: tabsOn && askDesignHandoff(id),
+      : await askSystemPromptFor(catalog, { web, mcp: await askMcpPromptInput(mcp), commands: agentOn, engine, tabs: tabsOn && toolPanelOn(), design: tabsOn && askDesignHandoff(id) && !dChat,
         designChat: !!dChat, designPictures: designPicturesReady(), chat: chatConv ? { platform: chatConv.platform } : null });
     // Shared terminal: what the user ran in this chat's Ask tabs since its last user turn (their commands never wake
     // the chat; an event turn leaves them for the next user turn).
@@ -9947,10 +9928,9 @@ async function startMetricsEventTurn(threadId, block) {
   return failedEventTurn(threadId, { error: r.error, status: r.status, ...(r.budget ? { budget: r.budget } : {}) });
 }
 
-/** P4 (CONTRACT §4): switch the chat (when `scope` is given) and start the event turn that continues the user's
- *  message — or queue both while a reply runs (PD5/PD26), so the scope never changes under a running turn. The
- *  switch and the turn's reservation have no I/O between them. P2's create card uses it too (U7). */
-async function startScopeEventTurn(threadId, { scope = null, text, notice, onDeferredStart = null }) {
+/** P4 (CONTRACT §4): switch the chat (when `scope` is given) and start the event turn that continues the user's message —
+ *  or queue both while a reply runs (PD5/PD26). The switch, `beforeStart` (run as the turn starts) and the reservation have no I/O between them. */
+async function startScopeEventTurn(threadId, { scope = null, text, notice, onDeferredStart = null, beforeStart = null }) {
   const thread = askGetThread(threadId);
   if (!thread) return null;
   const mv = await askEventPick(threadId, thread);
@@ -9962,6 +9942,7 @@ async function startScopeEventTurn(threadId, { scope = null, text, notice, onDef
     }
     // CONTRACT §4 / U7: the pick switches the chat even when no model can continue the message.
     if (!mv) return { ok: false, status: 503, error: 'no model available' };
+    beforeStart?.();
     const t = askGetThread(threadId) || thread;
     return startAskTurn({ threadId, thread: t, ctx: t.context || {}, model: mv.model, effort: mv.effort, text, synthetic: { notice, quiet: true } });
   };
@@ -10889,7 +10870,7 @@ if (isMain) {
 }
 
 export { app, server, runs, reqChanges };
-export { AGENTS_DIR, APP_INFO, APP_REPO_URL, ASK_DEFERRED_REPLIES_MAX, ASK_SCOPE_BUSY, ASK_TEXT_PREVIEW_MAX, BRANCH_SETTLED, BUGS_SLUG, CLONE_JOBS, DEPLOYMENT, HOST, MARKETPLACE_ID_RE, MARKET_JOBS, NO_PR_HOST, PKG_VERSION, PLAN_TEXT_MAX, PLUGIN_NAME_RE, PORT, PREVIEW_REFUSED, PROJECT_ROOT, PR_TITLE_MAX, REMOTE_MODE, RUNNING_VERSION, ResumeError, SETTLED_RUN, SETUP_AGENT_TEXT, SETUP_JOBS, SKILLS_DIR, SKILL_FOLDER_IMPORTS, SKILL_MD_UNREACHABLE, STOPS_IN_FLIGHT, STORE_ERROR_CODES, TOOL_RUN_ENDED, actions, actionsEnabledHere, activeActionSnaps, adoWebhookSecret, afterMembersChanged, afterProjectRegistered, agentErrorStatus, agentMayBeCaller, answerRun, applyProjectSettingsPatch, applySettingsPatch, askBusyReason, askChatActions, askChatEngine, askChatEngineGate, askCommandBridges, askCommands, askCommandsEnabled, askContextTokens, askCredentialGate, askDeferred, askDeferredReplies, askDeleting, askEngineSwitchText, askEventPick, askFilesRunDir, askFilesStoreDir, askFollowers, askGroupFor, askGroupThreads, askIdParam, askInFlight, askLinkIsPrFix, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTabBridges, askTabsEnabled, askThreadVisible, askTrackingCount, askTurnEngine, askValidateScope, askViewer, askWebAccessFor, askWorktreesEnvelope, attachAskFollower, autoDetectedBuiltins, automationWorkspaceMembers, automations, awayPersonOf, badRequest, bareWorkspaceKey, bearerMatches, broadcast, broadcastFeature, brokerStartRefusal, builtins, busyActionRunIds, channelHost, chatGroupError, chatLinkRoots, chatLinks, chatNotifier, chatRefusals, chatToolFolder, checkoutRecOf, closeChatTerminals, commentIdParam, commentsCreate, commentsDelete, commentsFail, commentsList, commentsPatch, commentsReply, createRunPr, crosslinkMemberPrs, currentUpdateEligibility, defaultPrRemotes, deleteAskThreadFully, designApi, designBuilds, designChatActions, detectSystemProxyImpl, detectTeamMemorySoon, drainServer, effectiveUiLevel, egressNow, emitAskWorktrees, emitChanged, emitMemoryChanged, emitPluginsChanged, ensureSetup, extensionPairing, factDeps, failedEventTurn, featureShipping, findScheduleItem, findShipCardIn, flipCard, followCloneCard, followedRunOf, forkPrRefusal, frameCheck, fsAllowedRoots, fsLimitedHere, gitMissing, invokeStartRun, isFinishingRun, isFreshInstall, isLiveRun, isPlainObject, isPrStoreKey, isTruthy, kickAutomations, kickPrWatch, labelsOn, lastUpdateResult, liveActionsOf, liveAutoRescan, liveDefragRun, liveDiffOf, livePr, liveProbe, liveRunEntry, liveRunIds, liveSliceOf, marketJobFailure, mcpRunPreview, mcpTargetOf, memberFor, memoryError, modelTestsInFlight, namingBucket, namingCatalog, namingOn, namingPick, noRawCommand, notifReader, openMemberPr, ownsWorkspaceTarget, parseMcpOptOut, pauseRun, pickPrRemotes, pinUiLevel, postAskSystemNotice, postDirection, prTargetFor, prWatchFrame, prWatcher, prWatcherDeps, presetCheckCtx, presetScopeOf, previewPortMode, previewProxy, previewRefusal, previewTokens, primaryMemberOf, projectAutomationRepo, projectDirForKey, projectSettingsState, proxyHost, pruneMarketJobs, prunedNote, publicCloneJob, rawOpts, readInstalledManifest, refuseAgentCaller, refuseSignedOutClaude, registeredProjectForDir, rejectRawTerminalFields, removeRecommendation, requireActions, requireFsAllowed, requireTerminal, resolvePending, resolvePrPipeline, resolveProjectDir, resolveRunScope, resumeEngineOpts, resumeRun, resumeTargetDirs, runGroupIds, runRowForScope, runSourceIssue, runSyncOpts, scanModelsFor, scanRequest, scheduleVerb, sendArtifactRaw, sendCheckoutError, sendMetricsError, sendOfficePdf, sendPolicyError, sendPresetError, sendRawFile, serveAskFile, serverMockMode, settleShipped, setupJobs, setupLate, setupProbesOverride, shipChainNow, shipCtxOf, shipFeatureNow, skillRunPreview, snapshotFor, sockets, soundCards, stackStates, stackTokens, startAgentGen, startAskTurn, startCloneJob, startMetricsEventTurn, startOrQueue, startRunAs, startRunHandler, startScopeEventTurn, startScriptBench, stopCheckoutServices, stopMemberServices, stopPausedPipeline, stopRun, switchThreadScope, syncMode, syncPrecheck, syncProjectAction, syncRoute, tabFailure, tabOwnerOf, tabTools, teamOriginOk, teamWarn, terminalCallerOk, terminalEnabledHere, terminalError, terminalSameOrigin, terminals, tmProject, toolPanelOn, toolTabs, uiControl, unsyncableBlock, updateChecker, updatePort, updatePreview, validateResumeTarget, versionLister, versionPayload, webhookSecret, withAfter, workspaceMembersBusy };
+export { AGENTS_DIR, APP_INFO, APP_REPO_URL, ASK_DEFERRED_REPLIES_MAX, ASK_SCOPE_BUSY, ASK_TEXT_PREVIEW_MAX, BRANCH_SETTLED, BUGS_SLUG, CLONE_JOBS, DEPLOYMENT, HOST, MARKETPLACE_ID_RE, MARKET_JOBS, NO_PR_HOST, PKG_VERSION, PLAN_TEXT_MAX, PLUGIN_NAME_RE, PORT, PREVIEW_REFUSED, PROJECT_ROOT, PR_TITLE_MAX, REMOTE_MODE, RUNNING_VERSION, ResumeError, SETTLED_RUN, SETUP_AGENT_TEXT, SETUP_JOBS, SKILLS_DIR, SKILL_FOLDER_IMPORTS, SKILL_MD_UNREACHABLE, STOPS_IN_FLIGHT, STORE_ERROR_CODES, TOOL_RUN_ENDED, actions, actionsEnabledHere, activeActionSnaps, adoWebhookSecret, afterMembersChanged, afterProjectRegistered, agentErrorStatus, agentMayBeCaller, answerRun, applyProjectSettingsPatch, applySettingsPatch, askBusyReason, askChatActions, askChatEngine, askChatEngineGate, askCommandBridges, askCommands, askCommandsEnabled, askContextTokens, askCredentialGate, askDeferred, askDeferredReplies, askDeleting, askEngineSwitchText, askEventPick, askFilesRunDir, askFilesStoreDir, askFollowers, askGroupFor, askGroupThreads, askIdParam, askInFlight, askLinkIsPrFix, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTabBridges, askTabsEnabled, askThreadVisible, askTrackingCount, askTurnEngine, askValidateScope, askViewer, askWebAccessFor, askWorktreesEnvelope, attachAskFollower, autoDetectedBuiltins, automationWorkspaceMembers, automations, awayPersonOf, badRequest, bareWorkspaceKey, bearerMatches, broadcast, broadcastDesignAttached, broadcastFeature, brokerStartRefusal, builtins, busyActionRunIds, channelHost, chatGroupError, chatLinkRoots, chatLinks, chatNotifier, chatRefusals, chatToolFolder, checkoutRecOf, closeChatTerminals, commentIdParam, commentsCreate, commentsDelete, commentsFail, commentsList, commentsPatch, commentsReply, createRunPr, crosslinkMemberPrs, currentUpdateEligibility, defaultPrRemotes, deleteAskThreadFully, designApi, designBuilds, designChatActions, detectSystemProxyImpl, detectTeamMemorySoon, drainServer, effectiveUiLevel, egressNow, emitAskWorktrees, emitChanged, emitMemoryChanged, emitPluginsChanged, ensureSetup, extensionPairing, factDeps, failedEventTurn, featureShipping, findScheduleItem, findShipCardIn, flipCard, followCloneCard, followedRunOf, forkPrRefusal, frameCheck, fsAllowedRoots, fsLimitedHere, gitMissing, invokeStartRun, isFinishingRun, isFreshInstall, isLiveRun, isPlainObject, isPrStoreKey, isTruthy, kickAutomations, kickPrWatch, labelsOn, lastUpdateResult, liveActionsOf, liveAutoRescan, liveDefragRun, liveDiffOf, livePr, liveProbe, liveRunEntry, liveRunIds, liveSliceOf, marketJobFailure, mcpRunPreview, mcpTargetOf, memberFor, memoryError, modelTestsInFlight, namingBucket, namingCatalog, namingOn, namingPick, noRawCommand, notifReader, openMemberPr, ownsWorkspaceTarget, parseMcpOptOut, pauseRun, pickPrRemotes, pinUiLevel, postAskSystemNotice, postDirection, prTargetFor, prWatchFrame, prWatcher, prWatcherDeps, presetCheckCtx, presetScopeOf, previewPortMode, previewProxy, previewRefusal, previewTokens, primaryMemberOf, projectAutomationRepo, projectDirForKey, projectSettingsState, proxyHost, pruneMarketJobs, prunedNote, publicCloneJob, rawOpts, readInstalledManifest, refuseAgentCaller, refuseSignedOutClaude, registeredProjectForDir, rejectRawTerminalFields, removeRecommendation, requireActions, requireFsAllowed, requireTerminal, resolvePending, resolvePrPipeline, resolveProjectDir, resolveRunScope, resumeEngineOpts, resumeRun, resumeTargetDirs, runGroupIds, runRowForScope, runSourceIssue, runSyncOpts, scanModelsFor, scanRequest, scheduleVerb, sendArtifactRaw, sendCheckoutError, sendMetricsError, sendOfficePdf, sendPolicyError, sendPresetError, sendRawFile, serveAskFile, serverMockMode, settleShipped, setupJobs, setupLate, setupProbesOverride, shipChainNow, shipCtxOf, shipFeatureNow, skillRunPreview, snapshotFor, sockets, soundCards, stackStates, stackTokens, startAgentGen, startAskTurn, startCloneJob, startMetricsEventTurn, startOrQueue, startRunAs, startRunHandler, startScopeEventTurn, startScriptBench, stopCheckoutServices, stopMemberServices, stopPausedPipeline, stopRun, switchThreadScope, syncMode, syncPrecheck, syncProjectAction, syncRoute, tabFailure, tabOwnerOf, tabTools, teamOriginOk, teamWarn, terminalCallerOk, terminalEnabledHere, terminalError, terminalSameOrigin, terminals, tmProject, toolPanelOn, toolTabs, uiControl, unsyncableBlock, updateChecker, updatePort, updatePreview, validateResumeTarget, versionLister, versionPayload, webhookSecret, withAfter, workspaceMembersBusy };
 export const _testing = {
   toolTabs, tabTools, askTabBridge, previewTokens, setPageCapture: (c) => { pageCapture = c || createPageCapture(); },
   chatBridge, invokeAskCard, askBus, chatAgentModeFor, chatTurnIdentity, settleStaleParkedEntries,

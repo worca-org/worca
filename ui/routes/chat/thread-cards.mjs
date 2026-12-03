@@ -4,11 +4,13 @@ import { loadAgentRegistry } from '../../../src/core/agent-registry.mjs';
 import { applyActionsChange } from '../../../src/core/ask/actions-deps.mjs';
 import { applyAwayChange } from '../../../src/core/ask/away-deps.mjs';
 import { composerCardPatch, isComposerCard } from '../../../src/core/ask/composer-payload.mjs';
-import { designAnswersEventPrompt, validateDesignAnswers, validateDesignRequest } from '../../../src/core/ask/design-payload.mjs';
+import { clean as cleanDesignText, decideDesignTask, designAnswersEventPrompt, givenId, validateDesignAnswers, validateDesignDecision, validateDesignRequest } from '../../../src/core/ask/design-payload.mjs';
 import { applyMcpChange } from '../../../src/core/ask/mcp-deps.mjs';
 import { scrub } from '../../../src/core/ask/mcp-proposal.mjs';
-import { designIdForThread } from '../../../src/core/design/chat-thread.mjs';
+import { designIdForThread, designIdsForThread, openBuildInThread, selectThreadDesign } from '../../../src/core/design/chat-thread.mjs';
 import { DESIGN_KINDS } from '../../../src/core/design/ids.mjs';
+import { getDesign } from '../../../src/core/design/store.mjs';
+import { listVersions } from '../../../src/core/design/versions.mjs';
 import { titleFromBrief } from '../../../src/shared/design-names.mjs';
 import { TabToolError } from '../../../src/core/tab-tools.mjs';
 import { applyMetricsChange } from '../../../src/core/ask/metrics-deps.mjs';
@@ -25,7 +27,7 @@ import { mockEnabled } from '../../../src/core/claude-runner.mjs';
 import { chatScopeOf, scopeEventPrompt, scopeNoticeText } from '../../../src/core/ask/scope.mjs';
 import { applyScriptCard } from '../../../src/core/ask/script-approval.mjs';
 import { defaultScriptDeps as askScriptDeps } from '../../../src/core/ask/script-deps.mjs';
-import { findCard as askFindCard, getThread as askGetThread, listMessages as askListMessages } from '../../../src/core/ask/store.mjs';
+import { findCard as askFindCard, getThread as askGetThread, listMessages as askListMessages, setActiveDesign as askSetActiveDesign } from '../../../src/core/ask/store.mjs';
 import { applyTunables, modelsOfEngine, revalidateWorkflowProposal, workflowEventPrompt, workflowNoticeText } from '../../../src/core/ask/workflow-deps.mjs';
 import { applyWorkspaceChange } from '../../../src/core/ask/workspace-deps.mjs';
 import { mintAutoWorkflowId, sanitizeProposalAnswer } from '../../../src/core/auto/proposal.mjs';
@@ -42,6 +44,8 @@ import { HARDENED_CLONE_ONLY_TEXT, isHardenedBox } from '../../../src/core/secur
 import { addAskWebHost } from '../../../src/core/settings.mjs';
 import { applyChanges, applyRoute, applyRequirementCard } from '../../../src/core/shape/changes.mjs';
 import { addFeatureNote, appendFeatureRun, currentFeatureId } from '../../../src/core/shape/features.mjs';
+import { originPipelineOfFeature } from '../../../src/core/shape/small-runs.mjs';
+import { inheritFromRun } from '../../../src/core/run-inherit.mjs';
 import { nextRound } from '../../../src/core/shape/rounds.mjs';
 import { shipCardVerb } from '../../../src/core/shape/ship.mjs';
 import { hostAllowed as askHostAllowed } from '../../../src/core/web-allowlist.mjs';
@@ -50,7 +54,7 @@ import { readWorkflow, writeGraphWorkflow } from '../../../src/core/workflows.mj
 import { RESCAN_CHOICES, memoGitProbe, readWorkspace, removeWorkspaceMember } from '../../../src/core/workspaces.mjs';
 import { formatInstant } from '../../../src/shared/schedule/recurrence.mjs';
 import { changesCardVerb, routeCardVerb } from '../../../src/shared/shape/route.mjs';
-import { AGENTS_DIR, ASK_DEFERRED_REPLIES_MAX, afterMembersChanged, afterProjectRegistered, agentMayBeCaller, askChatActions, askDeferred, askDeferredReplies, askEventPick, askIdParam, askInFlight, askTabBridges, askTabsEnabled, askViewer, askWebAccessFor, badRequest, broadcast, broadcastFeature, chatLinkRoots, chatLinks, designApi, designChatActions, emitChanged, failedEventTurn, flipCard, followCloneCard, fsAllowedRoots, fsLimitedHere, pinUiLevel, postAskSystemNotice, proxyHost, prunedNote, refuseAgentCaller, removeRecommendation, reqChanges, runs, scheduleVerb, schedulerTick, shipFeatureNow, soundCards, startAskTurn, startCloneJob, startMetricsEventTurn, startRunAs, startScopeEventTurn, tabFailure, tabTools, terminalCallerOk, terminalSameOrigin, toolPanelOn, workspaceMembersBusy } from '../../server.mjs';
+import { AGENTS_DIR, ASK_DEFERRED_REPLIES_MAX, afterMembersChanged, afterProjectRegistered, agentMayBeCaller, askChatActions, askDeferred, askDeferredReplies, askEventPick, askIdParam, askInFlight, askTabBridges, askTabsEnabled, askViewer, askWebAccessFor, badRequest, broadcast, broadcastDesignAttached, broadcastFeature, chatLinkRoots, chatLinks, designApi, designChatActions, emitChanged, failedEventTurn, flipCard, followCloneCard, fsAllowedRoots, fsLimitedHere, pinUiLevel, postAskSystemNotice, proxyHost, prunedNote, refuseAgentCaller, removeRecommendation, reqChanges, runs, scheduleVerb, schedulerTick, shipFeatureNow, soundCards, startAskTurn, startCloneJob, startMetricsEventTurn, startRunAs, startScopeEventTurn, tabFailure, tabTools, terminalCallerOk, terminalSameOrigin, toolPanelOn, workspaceMembersBusy } from '../../server.mjs';
 import { FILE_PATH_MAX, FILE_REFS_MAX } from '../../../src/shared/file-refs.mjs';
 
 /** The cards route's handler, set by register(): the chat bridge applies a chat channel's card actions through it
@@ -58,11 +62,12 @@ import { FILE_PATH_MAX, FILE_REFS_MAX } from '../../../src/shared/file-refs.mjs'
 let cardRoute = null;
 export const askCardRoute = (req, res) => cardRoute(req, res);
 
-/** start_design rides the tab bridge of a plain chat with no design yet (one design per chat) and the design flag on;
- *  never a Workflows chat's. The prompt (askSystemPromptFor) and the bridge (askTabBridge) both ask this. */
+/** start_design rides the tab bridge of a plain chat with the design flag on, a chat with designs too (it holds several,
+ *  and a new one becomes its active design); never a Workflows chat's. The prompt (askSystemPromptFor) and the bridge
+ *  (askTabBridge) both ask this. */
 export function askDesignHandoff(threadId) {
   if (!flagEnabled('design')) return false;
-  try { const t = askGetThread(threadId); return !!t && !t.mode && !designIdForThread(threadId); } catch { return false; }
+  try { const t = askGetThread(threadId); return !!t && !t.mode; } catch { return false; }
 }
 
 export function register(app) {
@@ -91,9 +96,9 @@ async function applyScheduleCard(card, { by = null } = {}) {
   return { ok: true, detail, ...(b.runId ? { runId: b.runId } : {}), ...(b.pipelineId ? { pipelineId: b.pipelineId } : {}) };
 }
 /**
- * start_design (a plain chat's hand-off, over the tab bridge): a new design through the Design button's own create path,
+ * start_design (a chat's hand-off, over the tab bridge): a new design through the Design button's own create path,
  * so the engine gate binds it and only the person can allow an unguarded engine (from the Design button), attached to
- * THIS chat; then its first build on the brief (designChatActions, as start_design_build would), whose receipt is a row
+ * THIS chat as its active design (a chat can hold several; refused while one of them builds); then its first build on the brief (designChatActions, as start_design_build would), whose receipt is a row
  * of this chat. The design is the chat's owner's. The name comes from the brief (titleFromBrief), never from the model.
  * → {ok, designId, title, kind, started, notice?}; a refusal throws a TabToolError the model reads.
  */
@@ -103,21 +108,41 @@ async function askStartDesign(threadId, input) {
   const thread = askGetThread(threadId);
   if (!thread) throw no('this chat is gone', 'NOT_FOUND');
   if (thread.mode) throw no('only a plain chat starts a design');
-  if (designIdForThread(threadId)) throw no('this chat has a design already: change it with change_design, or the user presses Design in the sidebar for another');
+  // One build per chat: checked before the design is made, so a refusal makes none.
+  const busy = openBuildInThread(threadId);
+  if (busy) throw no(`a design of this chat is building (${JSON.stringify(cleanDesignText(busy.title, 80))}): one build per chat, start the new design when it ends`);
   const brief = validateDesignRequest({ kind: 'design-start', brief: input.brief });
   if (!brief.ok) throw no(brief.error, 'BAD_INPUT');
   const kind = typeof input.kind === 'string' ? input.kind : '';
   if (!DESIGN_KINDS.includes(kind)) throw no(`kind is one of ${DESIGN_KINDS.join(', ')}`, 'BAD_INPUT');
+  // The "new or change" step: a chat with a design states the verdict; a different kind is always a new design, and
+  // "change" of the same kind is change_design's. A chat with none needs no decision.
+  const activeId = designIdForThread(threadId);
+  const target = activeId ? getDesign(activeId) : null;
+  if (target) {
+    const decision = validateDesignDecision(input.decision);
+    if (!decision.ok) throw no(decision.error, 'BAD_INPUT');
+    if (decideDesignTask({ verdict: decision.value.verdict, kind, target }).verdict === 'change') {
+      throw no(`decision.verdict is "change": call change_design to change the active design ${activeId}`, 'REFUSED');
+    }
+  }
+  // The earlier design of this chat the new one is made from: its files are copied in at the first build (chat-actions).
+  const from = givenId(input.fromDesignId);
+  if (from) {
+    if (!selectThreadDesign(threadId, from).ok) throw no('fromDesignId must be a design of this chat', 'BAD_INPUT');
+    if (!listVersions(from).length) throw no(`fromDesignId ${from} has nothing built yet: start without it`, 'BAD_INPUT');
+  }
   const projectKey = typeof input.projectKey === 'string' && input.projectKey.trim() ? input.projectKey.trim() : null;
   const title = titleFromBrief(brief.value.brief) || 'Untitled design';
   let r;
   try { r = await designApi.create({ kind, title, ...(projectKey ? { projectKey } : {}) }, thread.createdBy ?? null, { threadId }); }
   catch (e) { throw no(String(e?.message || e)); }
   if (!r.ok) throw no(`${r.gate.error} Only the user can allow that: they start this design from the Design button in the sidebar.`, 'GATE');
-  // The design's frame opens its Design tab beside this chat (the panel follows `design-attached`).
-  broadcast({ type: 'design-attached', threadId, designId: r.design.id });
+  // create() made it this chat's active design: its frame opens it in the Design tab (the panel follows `design-attached`).
+  broadcastDesignAttached(threadId);
   // The receipt (or a video's sound card) is a row of its own: this reply is still streaming, the tool call inside it.
-  const a = await designChatActions.apply({ kind: 'design-start', brief: brief.value.brief }, { threadId, by: thread.createdBy || 'local' });
+  const a = await designChatActions.apply({ kind: 'design-start', brief: brief.value.brief, designId: r.design.id, ...(from ? { fromDesignId: from } : {}) },
+    { threadId, by: thread.createdBy || 'local' });
   if (a.ok) a.posted(false);
   return { ok: true, designId: r.design.id, title: r.design.title, kind, started: a.ok, ...(a.ok ? {} : { notice: a.notice }) };
 }
@@ -309,7 +334,15 @@ async function askCardHandler(req, res) {
       try {
         const block = flipCard(id, cardId, { state: 'answered', card: { answers: v.value } });
         if (!block) return res.status(409).json({ error: 'card vanished' });
-        const turn = await startScopeEventTurn(id, { text: designAnswersEventPrompt({ cardId, card: found.block.card, answers: v.value }), notice: 'Answered' });
+        // The card names the design it asked about: answered after a switch, the answer's turn acts on that design. The
+        // switch is made as that turn really starts (queued behind a running reply: at the drain), never under a reply.
+        const about = found.block.card.designId;
+        const toCardDesign = () => {
+          if (typeof about !== 'string' || about === designIdForThread(id) || !designIdsForThread(id).includes(about)) return;
+          askSetActiveDesign(id, about);
+          broadcastDesignAttached(id);
+        };
+        const turn = await startScopeEventTurn(id, { text: designAnswersEventPrompt({ cardId, card: found.block.card, answers: v.value }), notice: 'Answered', beforeStart: toCardDesign });
         return res.json({ block, turn });
       } finally { askCardBusy.delete(cardId); }
     }
@@ -489,6 +522,7 @@ async function askCardHandler(req, res) {
         const by = actorOf(req);
         // D19: every card start is tag-exempt; the round number is read at Start (nextRound, src/core/shape/rounds.mjs).
         const deps = { startRun: (b, extra) => startRunAs(req, b, { ...extra, _cardStart: true }), nextRound,
+          inherit: inheritFromRun, originOf: (fid) => originPipelineOfFeature(currentFeatureId(fid)),
           addNote: (fid, n) => addFeatureNote(currentFeatureId(fid), { ...n, by }),
           appendRun: (fid, o) => appendFeatureRun(currentFeatureId(fid), { ...o, by }), tick: () => { void schedulerTick(); } };
         r = c.type === 'changes' ? await applyChanges(c, deps) : await applyRoute(c, v, deps);

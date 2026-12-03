@@ -129,3 +129,25 @@ test('a partial re-scan of a set that changed again is refused (SET_CHANGED); th
   assert.notEqual(now.synthesis.overview, 'stale partial');
   assert.deepEqual(now.overrides.manual.map((m) => m.display), ['zz-keep']);
 });
+
+test('finalize: a re-scan that skipped another engine\'s pick stores the new pick; a pick saved mid-scan is respected', async () => {
+  const { setWorkspaceScanPick } = await import('../src/core/workspaces.mjs');
+  const a = await freshRepo();
+  const b = await freshRepo();
+  const old = { scanModel: 'claude-sonnet-5', scanEffort: 'low', agentModel: 'sonnet', agentEffort: 'medium' };
+  const codex = { engine: 'codex', scanModel: 'gpt-5.5', scanEffort: 'high', agentModel: null, agentEffort: null };
+  const ws = await createWorkspace({ name: 'Switch', projectPaths: [a, b], description: 'd', scanModels: old });
+  const run = async (models) => finalizeWorkspaceScan({ workspaceId: ws.id, name: 'Switch', projectPaths: [a, b], pipelineDir: await pipelineDirWith(DESC), models });
+  // source 'workspace' without replacesPick: unchanged
+  await run({ ...old, source: 'workspace', warning: null });
+  assert.deepEqual((await readWorkspace(ws.id)).scanModels, old);
+  // the user saved another pick while the scan ran: not clobbered
+  const mid = { ...codex, scanModel: 'other' };
+  await setWorkspaceScanPick(ws.id, mid);
+  await run({ ...codex, source: 'role', warning: null, replacesPick: true, skippedPick: old });
+  assert.deepEqual((await readWorkspace(ws.id)).scanModels, mid);
+  // the stored pick is still the skipped one: replaced
+  await setWorkspaceScanPick(ws.id, old);
+  await run({ ...codex, source: 'role', warning: null, replacesPick: true, skippedPick: old });
+  assert.deepEqual((await readWorkspace(ws.id)).scanModels, codex);
+});

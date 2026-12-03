@@ -109,12 +109,12 @@ is held in memory and never written anywhere.
 | `composer.png` | Workflows (`#workflows`), the Default workflow on the canvas beside the Library | Advanced | built-in workflow, used as a template from the Library's Built-in folder (the canvas shows an Unsaved copy) |
 | `stats.png` | Statistics on a range with several days of data (This week, This month or All time, by date) | Advanced | restaged costs, time and Ask spend |
 | `ask-worca.png` | The Chat page (`#chat/<id>`) with a run card | Simple | stored conversation |
-| `ask-terminal.png` | Agent mode: a chat's `npm test` command card with its output open, beside the terminal pane showing that shell | Simple | real terminal session, stored chat, pane opened from the card's folder button; needs bash's own `bash-<version>$` prompt (macOS), so it is skipped with a log line where a system bashrc sets one with the user and host (Debian, Ubuntu) |
+| `ask-terminal.png` | Agent mode: a chat's `npm test` command row opened to its output, beside the terminal pane showing that shell (Show in terminal) | Simple | real terminal session, stored chat, pane opened from the card's folder button; needs bash's own `bash-<version>$` prompt (macOS), so it is skipped with a log line where a system bashrc sets one with the user and host (Debian, Ubuntu) |
 | `schedules.png` | Schedules, Repeating tab | Advanced | three series and a ticket via `POST /api/run` |
 | `team-metrics.png` | Team metrics for `nimbus-crm`, "Last month" | Expert | records on the `worca-metrics` branch |
 | `workspace-map.png` | The `Nimbus` workspace's Map tab | Advanced | stored scan result |
 | `actions.png` | A finished run's Actions tab after a Test run | Advanced | project actions, checkout, real `npm test` |
-| `ship-it.png` | The CSV run's *Create PR* dialog: files and lines, push and base remotes, a previewed description, Watch PR ticked, Try it first (due for a recapture: the dialog now has the Into / Title and description / After it opens zones and Try it first in the footer) | Advanced | the CSV run's Create PR button; a GitHub push URL set for this shot only, closed with Cancel |
+| `ship-it.png` | The CSV run's *Create PR* dialog: the base under Into, the title and a previewed description, Watch PR on under After it opens, Try it first | Advanced | the CSV run's Create PR button; a GitHub push URL set for this shot only, closed with Cancel |
 | `engine-picker.png` | New run (`#new`) for `nimbus-crm` with a task typed and Engine set to Codex (Beta) | Advanced | the form filled in place; nothing is started |
 | `scripts.png` | Workflows (`#workflows/scripts`), the Library's Scripts section with every domain folder expanded, showing the built-in script rows | Expert | built-in scripts |
 

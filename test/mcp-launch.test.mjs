@@ -37,7 +37,7 @@ test('keepListNames (win32): compared case-insensitively, kept in the casing the
 });
 
 test('keepListNames: exactly the §5.5.1 names, per platform', () => {
-  const POSIX_NAMES = ['HOME', 'LOGNAME', 'PATH', 'SHELL', 'TERM', 'USER', 'TMPDIR', 'LANG'];
+  const POSIX_NAMES = ['HOME', 'LOGNAME', 'PATH', 'SHELL', 'TERM', 'USER', 'TMPDIR', 'PWTEST_SOCKETS_DIR', 'LANG'];
   const WIN32_NAMES = ['APPDATA', 'HOMEDRIVE', 'HOMEPATH', 'LOCALAPPDATA', 'PATH', 'PATHEXT', 'COMSPEC', 'PROCESSOR_ARCHITECTURE',
     'SYSTEMDRIVE', 'SYSTEMROOT', 'TEMP', 'TMP', 'USERNAME', 'USERPROFILE', 'PROGRAMFILES'];
   const NET_NAMES = ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',

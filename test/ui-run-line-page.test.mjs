@@ -304,20 +304,19 @@ test('the Sandbox cell says where the agents run, on both screens (C9)', async (
   ctx.dispatch({ type: 'state', runId, id: pid, ...moment(3) });
   ctx.go(`running/${runId}`);
   const cell = (screen) => screen.querySelector('.rd-sheet.rov > .rov-strip > .rd-kv-row[data-fact="sandbox"]');
-  assert.equal(cell(liveScreen()).hidden, false, 'on the first paint');
+  assert.equal(cell(liveScreen()).hidden, true, 'a Local run has no cell, from the first paint (#1805)');
   await ctx.settle(8);
   const screen = liveScreen();
   const dd = cell(screen).querySelector(':scope > .rd-kv-v');
   assert.equal(cell(screen).querySelector('.rd-kv-k').textContent, 'Sandbox');
-  assert.equal(dd.firstChild.textContent, 'Not sandboxed', 'a Local run on a native install says so, capitalised');
-  const link = dd.querySelector(':scope > a.docs-link');
-  assert.equal(link.textContent, 'Choose a setup');
-  assert.match(link.getAttribute('href'), /choose-a-setup/);
+  assert.equal(cell(screen).hidden, true, 'a Local run says nothing: New run said it');
+  assert.equal(dd.textContent, '');
   assert.equal(screen.querySelector('.rd-exec-line'), null, 'no exec line');
   assert.equal(screen.querySelector('.rd-sheet-head').classList.contains('has-exec'), false);
   // A sandboxed run waiting for its slot: the segment's words, no link.
   ctx.dispatch({ type: 'state', runId, id: pid, ...moment(3), execEnv: 'docker', execEnvWaiting: true });
   await ctx.settle(6);
+  assert.equal(cell(screen).hidden, false, 'a sandboxed run shows the cell');
   assert.equal(dd.textContent, 'Waiting for a docker slot');
   assert.equal(dd.querySelector('a'), null);
   // A finished run whose work did not merge back: How to merge moves into the route, so the Where head goes bare; the
@@ -329,7 +328,7 @@ test('the Sandbox cell says where the agents run, on both screens (C9)', async (
       kind: 'dirty', reason: 'main is checked out with 2 uncommitted change(s)' }] } };
   const nm = await openLive({ rows: [nmRow] });
   helloRun(nm, { runId: nmRun, pipelineId: nmPid, projectDir: PROJECT });
-  nm.dispatch({ type: 'state', runId: nmRun, id: nmPid, ...moment(7), status: 'done' });
+  nm.dispatch({ type: 'state', runId: nmRun, id: nmPid, ...moment(7), status: 'done', execEnv: 'docker' });
   nm.go(`running/${nmRun}`);
   await nm.settle(10);
   const nmScreen = liveScreen();
@@ -337,9 +336,12 @@ test('the Sandbox cell says where the agents run, on both screens (C9)', async (
   assert.ok(nmScreen.querySelector('.rd-route [data-head="how-to-merge"]'), 'How to merge moved into the route');
   assert.equal(nmScreen.querySelector('.rd-sheet-head').classList.contains('is-bare'), true, 'the head has nothing left');
   assert.equal(cell(nmScreen).hidden, false);
-  // The saved page says it from the saved state.
-  const old = await saved({ status: 'done' });
-  assert.equal(cell(old.screen).querySelector('.rd-kv-v').firstChild.textContent, 'Not sandboxed');
+  // The saved page says it from the saved state, and nothing for a Local run.
+  const old = await saved({ status: 'done', execEnv: 'docker' });
+  assert.equal(cell(old.screen).hidden, false);
+  assert.equal(cell(old.screen).querySelector('.rd-kv-v').textContent, 'Docker');
+  const local = await saved({ status: 'done' });
+  assert.equal(cell(local.screen).hidden, true, 'a saved Local run has no cell');
   noErrors();
 });
 

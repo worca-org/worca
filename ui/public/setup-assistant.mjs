@@ -206,11 +206,16 @@ export function buildApplyBody(saved, answers) {
   if (login) (body.network ||= {}).login = login;
   const a = answers.access; const pv = saved.providers || {};
   const cpSaved = copilotConnectedIn(pv);
+  // The Plan control is hidden for a saved tenant (paintAccess), so the saved account type decides here too: an answer kept across a
+  // re-read of the saved settings (load({ keepAnswers: true })) must not move a tenant saved elsewhere onto a plan.
+  const account = pv.copilot?.accountType === COPILOT_TENANT ? COPILOT_TENANT : a.copilotAccount;
   if (pv.broker?.enabled) {
     // The sign-in is kept on the key page: the server refuses signIn, and the Plan control is hidden, so only the imports ride.
     if (a.copilot && a.importModels.length) body.access = { ...body.access, copilot: { importModels: a.importModels } };
-  } else if (a.copilot && ((a.copilotConnected && !cpSaved) || a.copilotAccount !== (pv.copilot?.accountType || 'individual') || a.importModels.length)) {
-    body.access = { ...body.access, copilot: { accountType: a.copilotAccount, signIn: true,
+  } else if (a.copilot && ((a.copilotConnected && !cpSaved) || account !== (pv.copilot?.accountType || 'individual') || a.importModels.length)) {
+    // An unchanged account type is left out: the server re-checks a tenant's host whenever accountType is sent, so a
+    // tenant setting without a usable host would refuse the whole Apply over an import.
+    body.access = { ...body.access, copilot: { ...(account !== (pv.copilot?.accountType || 'individual') ? { accountType: account } : {}), signIn: true,
       ...(a.importModels.length ? { importModels: a.importModels } : {}) } };
   }
   for (const name of ['openai', 'anthropic']) {
@@ -329,6 +334,10 @@ const TITLES = Object.freeze({ check: 'Let’s set up Worca', network: 'How does
 const CHECK_BADGE = Object.freeze({ ok: ['green', 'OK'], warn: ['amber', 'Check'], no: ['grey', 'No'] });
 const STATE_BADGE = Object.freeze({ ok: ['green', 'Done'], failed: ['red', 'Failed'], skipped: ['grey', 'Skipped'], refused: ['amber', 'Refused'] });
 const COPILOT_PLANS = Object.freeze([['individual', 'Individual'], ['business', 'Business'], ['enterprise', 'Enterprise']]);
+/** The saved account type of a GHE.com tenant. The Plan control has no such plan, so a saved tenant is shown, never re-picked. */
+const COPILOT_TENANT = 'ghe-com';
+/** The line a saved tenant stands in for the Plan control: githubHost is null for a tenant setting without a usable host. */
+const copilotTenantLine = (c) => `GHE.com tenant: ${c.githubHost || 'no valid host saved'}. Change it under Models › Providers.`;
 const TIMEOUTS = Object.freeze([['connectMs', 'Connect timeout (s)'], ['authMs', 'Login timeout (s)'], ['idleMs', 'Idle timeout (s)']]);
 const LEVEL_HINT = 'Finish to earn your first level.';
 const NO_PROVIDER_LINE = 'Sign in to a model provider to earn your first level.';
@@ -756,7 +765,10 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
         box.append(rows('sa-cp', li));
       }
       else {
-        box.append(field('Plan', seg(COPILOT_PLANS, a.copilotAccount, (v) => { a.copilotAccount = v; paint(); }, { label: 'Plan' }), null));
+        // A saved GHE.com tenant has no Plan to pick: picking one would move the host and drop the tenant's sign-in
+        // with no warning, so the answer stays the saved account type and Apply sends no account change.
+        if (pv.copilot?.accountType === COPILOT_TENANT) box.append(field('Plan', el('div', 'sa-cp-tenant', copilotTenantLine(pv.copilot)), null));
+        else box.append(field('Plan', seg(COPILOT_PLANS, a.copilotAccount, (v) => { a.copilotAccount = v; paint(); }, { label: 'Plan' }), null));
         if (a.copilotConnected) {
           // Use another account: sign out (the endpoint Models › Providers uses), then the device sign-in starts here.
           const li = row(badge('green', 'OK'), `Connected as @${a.copilotLogin || 'github'}`);
@@ -1241,7 +1253,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     const start = await call('/api/providers/copilot/login', { method: 'POST', body: {} });
     if (closed) return;
     if (!start.ok) { S.error = start.data.error || 'Sign-in did not start'; paint(); return; }
-    S.cpFlow = { ...start.data, status: 'Waiting for approval on github.com…' }; paint();
+    S.cpFlow = { ...start.data, status: `Waiting for approval on ${start.data.host || 'github.com'}…` }; paint();
     const poll = async () => {
       if (closed || !S.cpFlow) return;
       const r = await call(`/api/providers/copilot/login/${encodeURIComponent(S.cpFlow.deviceCode)}`, { method: 'POST', body: {} });

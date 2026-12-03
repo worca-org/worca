@@ -607,7 +607,7 @@ export function renderCopilotRow(providers, { doc = globalThis.document, signIn 
     const o = h(doc, 'option', null, t); o.value = v; if (v === c.accountType) o.selected = true; sel.appendChild(o);
   }
   ctl.appendChild(tippedField(doc, 'Account', sel, 'Picks the Copilot API host. The sign-in itself reports the host it was issued for and wins when it does. GHE.com tenant: everything goes to your tenant.'));
-  // The tenant's host, shown while Account is GHE.com tenant (syncCopilotHostField); Save sends it with the account.
+  // The tenant's host, shown while Account is GHE.com tenant (syncCopilotHostField); Save (and Sign in, when the row is unsaved) sends it with the account.
   const hostIn = h(doc, 'input', 'input mv-cp-host');
   hostIn.type = 'text'; hostIn.placeholder = 'acme.ghe.com';
   hostIn.value = c.enterpriseHost || '';

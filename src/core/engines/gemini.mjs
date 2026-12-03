@@ -15,9 +15,12 @@
 //   also starts it, but the checkout's MCP servers then stay off.) Trust also lets the checkout's own `.gemini/`
 //   settings apply, as Claude Code applies the checkout's `.claude/settings.json`.
 // - `--approval-mode yolo` runs every tool without asking. `--admin-policy <toml>` loads deny rules at the admin tier,
-//   above yolo's allow-all; a TOML file Gemini cannot parse is reported on stderr ("Policy file error") and IGNORED, so
-//   the adapter stops the run on that line. Admin policies passed by flag are skipped when the system policy folder
-//   already holds a .toml file (GEMINI_SYSTEM_POLICY_DIRS), so the adapter refuses then.
+//   above yolo's allow-all; a TOML file Gemini cannot parse is reported on stderr ("Policy file error", then the reason
+//   and a Suggestion line) and IGNORED, so the adapter stops the run on that line and keeps the reason. Admin policies
+//   passed by flag are skipped when the system policy folder already holds a .toml file (GEMINI_SYSTEM_POLICY_DIRS), so
+//   the adapter refuses then.
+// - Verified on 0.71.1: every rule needs a toolName (`"*"` beside mcpName for a whole server; a rule without one drops
+//   the whole file), and an argsPattern must pass the checks noted under "permission rules" below, or the rule is dropped.
 // - Deny rules hold for whole tools (run_shell_command, web_fetch, google_web_search, an MCP server or tool). A
 //   `commandPrefix` rule matches the command's start, so `env git log` and `VAR=x git log` get past a `git log` rule;
 //   a path rule (argsPattern on the file tools' arguments) does not stop the shell.
@@ -124,11 +127,19 @@ export const GEMINI_SYSTEM_POLICY_DIRS = Object.freeze({
 
 // ── permission rules ─────────────────────────────────────────────────────────
 
+// Gemini CLI 0.71 compiles an argsPattern as RE2 (no lookaround, no backreference) and refuses, dropping the rule, a
+// pattern over 2048 characters or 2000 instructions, or one with a group that holds a quantifier character and is itself
+// followed by one (the `?` of `(?:` counts, so any `(?:…)?` or `(?:…){2}`). So an optional part is an empty alternative,
+// `(?:|x)`, a repeat is written out, and no group is ever quantified.
 const reEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // One folder separator inside a JSON string: `/`, or a Windows `\`, which JSON writes as two backslashes.
 const SEP = String.raw`(?:/|\\\\)`;
-// A Windows extended-length or device prefix (`\\?\`, `\\.\`) before a drive, as JSON writes it: each `\` doubled.
-const LONG = String.raw`(?:(?:\\\\){2}[?.]\\\\)?`;
+// Any folders before a name, or none: the value starts there or after a separator.
+const ANY_FOLDERS = String.raw`(?:|[^"]*${SEP})`;
+// A Windows extended-length or device prefix (`\\?\`, `\\.\`) before a drive, or none, as JSON writes it: each `\` doubled.
+const LONG = String.raw`(?:|\\\\\\\\[?.]\\\\)`;
+// A drive (`C:`), or none.
+const DRIVE = '(?:|[A-Za-z]:)';
 // A letter of either case where the file system usually ignores case (macOS, Windows), as Worca's own matcher does
 // (deny-rules.mjs globMatcher): denies more, never less. Anything else escaped.
 const lit = (c, ci) => (ci && c.toLowerCase() !== c.toUpperCase() && c.length === 1 && c.toUpperCase().length === 1
@@ -140,7 +151,7 @@ function globRegex(glob, ci) {
   let out = '';
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i];
-    if (c === '*' && glob[i + 1] === '*') { if (glob[i + 2] === '/') { out += `(?:[^"]*${SEP})?`; i += 2; } else { out += '[^"]*'; i += 1; } }
+    if (c === '*' && glob[i + 1] === '*') { if (glob[i + 2] === '/') { out += ANY_FOLDERS; i += 2; } else { out += '[^"]*'; i += 1; } }
     else if (c === '*') out += '[^/"]*';
     else if (c === '?') out += '[^/"]';
     else if (c === '/') out += SEP;
@@ -165,11 +176,11 @@ function homeRegex(home, ci) {
  *  paths alike). Letters match either case on macOS and Windows. */
 export function geminiPathPattern(body, home = homedir(), { caseInsensitive = process.platform === 'darwin' || process.platform === 'win32' } = {}) {
   const ci = caseInsensitive;
-  if (body.startsWith('//**/')) return `"(?:[^"]*${SEP})?${globRegex(body.slice(5), ci)}"`;
-  if (body.startsWith('//')) return `"${LONG}(?:[A-Za-z]:)?${globRegex(body.slice(1), ci)}"`;
+  if (body.startsWith('//**/')) return `"${ANY_FOLDERS}${globRegex(body.slice(5), ci)}"`;
+  if (body.startsWith('//')) return `"${LONG}${DRIVE}${globRegex(body.slice(1), ci)}"`;
   if (body.startsWith('~/')) return `"(?:~|${LONG}${homeRegex(home, ci)})${globRegex(body.slice(1), ci)}"`;
   const rel = body.startsWith('./') ? body.slice(2) : body.startsWith('/') ? body.slice(1) : body;
-  return `"(?:[^"]*${SEP})?${globRegex(rel, ci)}"`;
+  return `"${ANY_FOLDERS}${globRegex(rel, ci)}"`;
 }
 
 const READ_TOOLS = Object.freeze(['read_file', 'read_many_files']);
@@ -195,7 +206,8 @@ export function geminiRulePlan(permissionRules, { home } = {}) {
     const path = /^(Read|Edit|Write|MultiEdit)\((.+)\)$/.exec(rule);
     if (path && path[2].trim()) { add({ toolName: path[1] === 'Read' ? READ_TOOLS : WRITE_TOOLS, argsPattern: geminiPathPattern(path[2].trim(), home) }, rule, true); continue; }
     const mcp = mcpRuleParts(rule);
-    if (mcp) { add(mcp.tool ? { toolName: mcp.tool, mcpName: mcp.server } : { mcpName: mcp.server }, rule); continue; }
+    // A whole server is `toolName = "*"`: Gemini's schema needs a toolName on every rule, and one without drops the file.
+    if (mcp) { add({ toolName: mcp.tool || '*', mcpName: mcp.server }, rule); continue; }
     out.unenforced.push(rule);
   }
   return out;
@@ -368,7 +380,8 @@ const GEMINI_SPEC = Object.freeze({
   cli: GEMINI_CLI,
   name: 'gemini', label: 'Gemini CLI', prefix: GEMINI_SESSION_PREFIX, envPrefixes: ['GEMINI_', 'GOOGLE_'],
   classify: classifyGeminiError, resumeNotFoundRe: GEMINI_RESUME_NOT_FOUND_RE,
-  fatalStderrRe: GEMINI_POLICY_ERROR_RE, fatalMessage: 'Gemini CLI could not load worca\'s policy file, so the guardrail rules would not hold — stopped',
+  // Gemini prints a policy file error as one block: the file, the reason, its details (the pattern), a Suggestion.
+  fatalStderrRe: GEMINI_POLICY_ERROR_RE, fatalDetailEndRe: /^Suggestion:/, fatalMessage: 'Gemini CLI could not load worca\'s policy file, so the guardrail rules would not hold — stopped',
   createNormalizer: createGeminiNormalizer,
   askLockdown: GEMINI_ASK_LOCKDOWN,
   prepare({ cwd, bin, sys, prompt, model, effort, servers, permissionRules, includeDirs, scratchDir, noGit, ask, probe }) {

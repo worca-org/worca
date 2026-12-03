@@ -159,7 +159,7 @@ test('metrics-scan reports per-member enabled state', { skip }, async () => {
 });
 
 test('PATCH workspaces metricsProject: home must be a member; stale home is reported', { skip }, async () => {
-  const c = await post('/api/workspaces', { name: 'IoT SP Platform', projectPaths: [gw, dr], description: 'x' });
+  const c = await post('/api/workspaces', { name: 'IoT Platform', projectPaths: [gw, dr], description: 'x' });
   assert.equal(c.status, 201);
   wsId = (await c.json()).workspace.id;
   assert.equal((await patch(`/api/workspaces/${wsId}`, { metricsProject: join(root, 'elsewhere') })).status, 400);
@@ -179,7 +179,7 @@ test('PATCH workspaces metricsProject: home must be a member; stale home is repo
 
 test('GET /api/team-metrics in workspace scope groups by workspace name', { skip }, async () => {
   await patch(`/api/workspaces/${wsId}`, { metricsProject: gw });
-  await sync.writeOutbox('gateway', makeRecord({ id: 'ws1', kind: 'workspace', workspace: 'IoT SP Platform', touched: ['gateway'], startedAt: new Date().toISOString() }));
+  await sync.writeOutbox('gateway', makeRecord({ id: 'ws1', kind: 'workspace', workspace: 'IoT Platform', touched: ['gateway'], startedAt: new Date().toISOString() }));
   await sync.flushSlug('gateway');
   assert.equal((await get(`/api/team-metrics?scope=workspace:${wsId}&range=this-month&groupBy=project`)).status, 400, 'spend is never stacked by project');
   const j = await (await get(`/api/team-metrics?scope=workspace:${wsId}&range=this-month`)).json();

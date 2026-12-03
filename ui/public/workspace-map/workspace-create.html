@@ -14,7 +14,7 @@
                 <div class="wiz-main">
                   <div class="field">
                     <label for="wiz-name">Workspace name</label>
-                    <input id="wiz-name" class="input" type="text" placeholder="e.g. IoT SP Platform" spellcheck="false" />
+                    <input id="wiz-name" class="input" type="text" placeholder="e.g. IoT Platform" spellcheck="false" />
                   </div>
                   <div class="field">
                     <div class="wiz-proj-head">
@@ -45,6 +45,10 @@
                 <aside class="wiz-models" aria-label="Scan models">
                   <h3 class="wiz-models-title">Models</h3>
                   <div class="field">
+                    <div class="label-row"><label for="wiz-scan-engine">Engine</label></div>
+                    <select id="wiz-scan-engine" class="select" aria-label="Scan engine"></select>
+                  </div>
+                  <div class="field">
                     <div class="label-row"><label for="wiz-scan-model">Scan agent</label></div>
                     <div class="wiz-model-pair">
                       <select id="wiz-scan-model" class="select" aria-label="Scan agent model"></select>
@@ -58,6 +62,7 @@
                       <select id="wiz-agent-effort" class="select" aria-label="Project agents effort"></select>
                     </div>
                   </div>
+                  <small class="hint" id="wiz-scan-note"></small>
                 </aside>
               </div>
               <div class="actions" style="justify-content:flex-end">

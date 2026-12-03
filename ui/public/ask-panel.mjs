@@ -36,6 +36,7 @@ import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotR
 import { formatQuotedMessage, parseQuotedMessage } from './pinpoint-model.mjs';
 import { ATTACH_MAX_MESSAGE_BYTES, bytesToBase64 as attachBase64, carriesFiles, checkAttachment, createPasteNamer, pastedFiles } from './attach-files.mjs';
 import { notify, dismissSubject, chatSubject } from './feedback.mjs';
+import { DESIGN_GONE } from './tool-design.mjs';
 import { currentLevel, levelShows, keepVisible } from './ui-level.mjs';
 import { chatCardBuilder, composerAddons } from './chat/extensions.mjs';
 import { keepFocus } from './chat/keep-focus.mjs';
@@ -206,6 +207,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     open: false,
     threadId: null,
     designThread: null,       // the design chat whose dock the design slot shows (syncDesign), else null
+    designId: null,           // the design the slot shows (the chat's active design; a chat can hold several)
+    designs: [],              // the chat's designs {id, title, kind}, oldest first: the head's switch lists them
+    designGen: 0,             // a design refresh's ticket: only the newest answer paints (refreshDesign, loadThread)
+    designMount: 0,           // a ticket per mount: a replaced studio's late setComposer is ignored
+    focusChains: new Map(),   // chat id → its focus PATCH chain in flight (focusDesign): { want, refresh, promise }
     listDesigns: false,       // the chats list shows only chats with a design (setListDesigns: the sidebar lights Design)
     listDesignsQueued: false, // a setListDesigns waits for the end of the task
     designStart: false,       // the design slot shows a new design's start (startDesign)
@@ -2535,20 +2541,101 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const want = designChat && designChat.enabled?.() !== false && thread && typeof thread.id === 'string' && typeof thread.designId === 'string' && thread.designId
       ? thread.id : null;
     // The chats list is as the person left it (open by default) on a design's start and its chat, as on any chat.
-    if (want === st.designThread) { syncView(); return; }
+    // The same chat on the same design keeps its dock; a new list of the chat's designs only repaints the head's switch.
+    if (want === st.designThread && (!want || thread.designId === st.designId)) {
+      if (want && Array.isArray(thread.designs) && designsKey(thread.designs) !== designsKey(st.designs)) {
+        st.designs = thread.designs.slice();
+        try { designChat.setDesigns?.(st.designs); } catch { /* the dock's own trouble */ }
+      }
+      syncView();
+      return;
+    }
     if (st.designThread) { setComposerExt(null); try { designChat.unmount(); } catch { /* the dock's own trouble */ } }
     clearHead();
     st.designThread = want;
+    st.designId = want ? thread.designId : null;
+    st.designs = want && Array.isArray(thread.designs) ? thread.designs.slice() : [];
     el.designSlot.hidden = !want;
     el.designSlot.toggleAttribute('data-inline', !!want);
     placeDesignSlot(!!want);
+    const mine = ++st.designMount;   // every remount or unmount: an older studio's late setComposer is ignored (A → B → A too)
     if (want) {
       el.headSlot.hidden = false;
       // The dock sends through this composer (setComposer): its pins, Point and gear join it, and it takes the send.
-      try { designChat.mount(el.designSlot, { threadId: want, designId: thread.designId, headSlot: el.headSlot, setTitle: (text) => paintTitle(text), setComposer: (ext) => (st.designThread === want ? setComposerExt(ext) : null) }); }
+      try { designChat.mount(el.designSlot, { threadId: want, designId: thread.designId, designs: st.designs, onSwitch: (designId) => switchTo(want, designId), headSlot: el.headSlot, setTitle: (text) => paintTitle(text), setComposer: (ext) => (st.designMount === mine ? setComposerExt(ext) : null) }); }
       catch (e) { console.warn('[worca] the design chat failed to open', e); }
     }
     syncView();
+  }
+  /** The chat's designs as one comparable string (id, title, kind each). */
+  function designsKey(list) {
+    return (Array.isArray(list) ? list : []).map((d) => [d?.id, d?.title, d?.kind].join('\u0001')).join('\u0002');
+  }
+  /** The head's switch picked another design of chat `threadId`: it becomes the active one (focusDesign), and a refusal
+   *  leaves the design that shows and says why. */
+  async function switchTo(threadId, designId) {
+    const r = await focusDesign(threadId, designId);
+    if (!r.ok && r.code !== 'NOT_HERE') notify({ tone: 'err', title: 'Could not switch the design', detail: r.error || 'network error', key: `ask-design-${threadId}` }, { doc });
+    return r;
+  }
+  /** Make design `designId` chat `threadId`'s active one on the server (the Design tab in front, the head's switch), and
+   *  show it. One PATCH at a time: a focus asked while one is in flight answers with that chain, which sends the last
+   *  design asked for once the earlier answer is in, so the server ends on the last tab focused whatever the answer
+   *  order. A refresh asked meanwhile (the PATCH's own design-attached frame) reads the chat once, after the chain.
+   *  The chain is the chat's own (keyed by `threadId`): another chat's focus and refresh never join it or wait on it.
+   *  → {ok:true} | {ok:false, code, error?}: NOT_HERE when the chat is not the one on screen with its design. */
+  function focusDesign(threadId, designId) {
+    if (st.destroyed || st.threadId !== threadId || st.designThread !== threadId) return Promise.resolve({ ok: false, code: 'NOT_HERE' });
+    if (!st.designs.some((d) => d && d.id === designId)) return Promise.resolve({ ok: false, code: 'NOT_IN_CHAT', error: DESIGN_GONE });
+    const own = st.focusChains.get(threadId);
+    if (!own && designId === st.designId) return Promise.resolve({ ok: true });
+    if (own) { own.want = designId; return own.promise; }
+    const rec = { want: designId, refresh: false, promise: null };
+    st.focusChains.set(threadId, rec);
+    rec.promise = (async () => {
+      try {
+        let res = null;
+        let body = null;
+        for (;;) {
+          const sent = rec.want;
+          res = null;
+          body = null;
+          try {
+            res = await fetch(`/api/ask/threads/${encodeURIComponent(threadId)}`, { method: 'PATCH',
+              headers: { 'content-type': 'application/json' }, body: JSON.stringify({ activeDesignId: sent }) });
+            body = await res.json().catch(() => null);
+          } catch { res = null; }
+          if (st.destroyed || st.threadId !== threadId) return { ok: false, code: 'NOT_HERE' };
+          if (rec.want === sent) break;
+        }
+        if (res && res.ok && body && body.thread) {
+          ++st.designGen;   // a refresh asked before this answer never paints over it
+          syncDesign({ ...body.thread, id: threadId });
+          return { ok: true };
+        }
+        return { ok: false, code: body && body.code, error: (body && typeof body.error === 'string' && body.error) || 'network error' };
+      } finally {
+        st.focusChains.delete(threadId);   // a later focus of this chat joined this record, so it is still this one
+        if (rec.refresh) void refreshDesign(threadId);
+      }
+    })();
+    return rec.promise;
+  }
+/** Chat `threadId`'s designs changed elsewhere (start_design, a switch in another tab, a delete): read the chat again
+   *  and show its active design. Only the newest answer paints, and only for the chat still on screen; a failed read
+   *  keeps what shows. */
+  async function refreshDesign(threadId) {
+    if (st.destroyed || !threadId || st.threadId !== threadId) return;
+    const chain = st.focusChains.get(threadId);
+    if (chain) { chain.refresh = true; return; }   // read once, after this chat's focus in flight
+    const my = ++st.designGen;
+    let snap = null;
+    try {
+      const res = await fetch(`/api/ask/threads/${threadId}`);
+      snap = res && res.ok ? await res.json() : null;
+    } catch { snap = null; }
+    if (st.destroyed || my !== st.designGen || st.threadId !== threadId) return;
+    if (snap && snap.thread) syncDesign({ ...snap.thread, id: threadId });
   }
   /** The design slot's place: after the transcript's last message (`inline`, a chat with a design), else beside the
    *  transcript (a new design's start, which hides the transcript). */
@@ -8492,6 +8579,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   let queueSeq = 0;   // the queue items' keys (a card's identity across repaints, for its exit and FLIP shift)
   async function loadThread(id) {
     const gen = ++loadGen;
+    ++st.designGen;   // a design refresh asked before this load never paints over its newer answer
     let res = null;
     try { res = await fetch(`/api/ask/threads/${id}`); } catch { if (gen === loadGen) abandonWant(id); return null; }
     if (gen !== loadGen || st.destroyed) return null;
@@ -9038,6 +9126,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     focus: () => focusComposer(),
     announce: (text) => announce(text),
     refit: () => { if (el.fitBar) el.fitBar(); },   // an add-on put a control in the bar or took one out
+    attachedFiles: () => st.pendingFiles.length,     // a send an add-on takes carries text only: it says so instead
   };
   function mountAddons() {
     for (const addon of composerAddons()) {
@@ -9248,11 +9337,20 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     contextChanged: () => onHashChange(),           // P4: the run panel's run changed with no hashchange (replaceState)
     pageChanged: () => onPageChange(),              // Ask worca beside the page: a Details tab or a Diff file changed (no hashchange)
     startDesign,                                    // #chat/new/design: a new design chat
-    /** The chat `threadId` got a design (start_design) or lost it (a delete): its design mounts or goes. */
+    /** The chat `threadId`'s active design changed (start_design, a switch, a delete): with none left its design goes
+     *  at once; else the chat is read again and its active design shows (refreshDesign). */
     setDesign(threadId, designId) {
       if (st.destroyed || !threadId || st.threadId !== threadId) return;
-      syncDesign({ id: threadId, designId: typeof designId === 'string' && designId ? designId : null });
+      if (typeof designId === 'string' && designId) { void refreshDesign(threadId); return; }
+      ++st.designGen;   // a refresh read before the delete never brings the design back
+      // No design left: its Design tabs close (app.js designTabs.sync); the flag off mounts and asks nothing.
+      if (designChat && designChat.enabled?.() !== false) { try { designChat.syncTabs?.(threadId, [], { cleared: true }); } catch { /* the page's own trouble */ } }
+      syncDesign({ id: threadId, designId: null });
     },
+    /** Make design `designId` chat `threadId`'s active one (the Design tab in front): focusDesign. */
+    focusDesign: (threadId, designId) => focusDesign(threadId, designId),
+    /** Read chat `threadId` again and show its active design (a delete in this tab, a frame). */
+    refreshDesign: (threadId) => refreshDesign(threadId),
     /** Chat `id` is not the chat on screen yet (it loads) and its chats-list row has a design. The chat on screen
      *  answers through its mounted design (app.js designStudio). */
     designChatLoading: (id) => typeof id === 'string' && !!id && st.threadId !== id && !!chatsCol && chatsCol.hasDesign(id),

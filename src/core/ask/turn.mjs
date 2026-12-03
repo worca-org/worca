@@ -52,6 +52,7 @@ import { validateEnvProposal } from './env-proposal.mjs';
 import { scriptApprovalCard } from './script-approval.mjs';
 import { defaultScriptDeps } from './script-deps.mjs';
 import { claimFileForAgent } from '../agent-user.mjs';
+import { DESIGN_ID_RE } from '../design/ids.mjs';
 import { agentIdentityFor } from '../agent-pool.mjs';
 import { currentOwner } from '../billing.mjs';
 import { createWebValidator } from './web-proposal.mjs';
@@ -579,11 +580,13 @@ class AskTurn extends EventEmitter {
     if (!out || out.ok !== true) return;
     const d = this.deps;
     if (name === 'design_questions') {
+      // The card names the design it asks about (several designs per chat): its answer makes that design active.
+      const about = typeof out.designId === 'string' && DESIGN_ID_RE.test(out.designId) ? { designId: out.designId } : {};
       const added = this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'asking',
         // `fields` asked: the card carries its compiled form (design-payload.mjs compileDesignFields) instead of questions.
         card: out.form && typeof out.form === 'object'
-          ? { type: 'design-questions', heading: out.heading, form: out.form, summary: out.heading }
-          : { type: 'design-questions', heading: out.heading, questions: out.questions, summary: out.heading } });
+          ? { type: 'design-questions', heading: out.heading, form: out.form, summary: out.heading, ...about }
+          : { type: 'design-questions', heading: out.heading, questions: out.questions, summary: out.heading, ...about } });
       if (added) this._persistBlocks();
       return;
     }

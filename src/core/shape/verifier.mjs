@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { guardedGitEnvSync } from '../git-guard.mjs';
 import { getDb, tx } from '../db.mjs';
 import { MERGE_BACK_WAIT_MS, createTicket, getTicket, previousBranchesOf } from '../scheduler.mjs';
-import { featureView, featureOfPipeline, changeAgreedRequirementsIn, finishedSlices } from './features.mjs';
+import { featureView, featureOfPipeline, changeAgreedRequirementsIn, finishedSlices, requestOptions } from './features.mjs';
 import { latestFinishedSlice } from './chain.mjs';
 import { recordFeatureFigures } from './measure.mjs';
 import { runNow, planRequirementChange } from './changes.mjs';
@@ -185,8 +185,7 @@ export function startVerifyCheck(featureId, { by = null, now = Date.now(), finis
     // this series (never asked again).
     const texts = Object.fromEntries(owned.map((o) => [o.id, o.text]));
     const shipped = shippedCarried(checks, round);
-    const { model, ...top } = f.base || {};
-    const internal = { ...(by ? { startedBy: by } : {}), ...(model ? { model } : {}) };
+    const { top, internal } = requestOptions(f.base, by, SHAPE_VERIFY_WORKFLOW_ID);
     const title = verifierRunTitle(f.title, round);
     const t = createTicket({
       title, projectDir: f.project_dir,

@@ -2545,16 +2545,16 @@ const scopeCall = (input, text, isError = false) => async (opts) => {
 };
 
 test('P4 propose_scope_switch RESULT: a child ok mints ONE proposed scope-switch card, re-checked with the turn scope and thread; a child refusal or a parent refusal adds nothing', async () => {
-  const CARD = { type: 'scope-switch', reason: 'r', summary: 'Havn Android', candidates: [{ projectKey: 'havn-android-0000aaaa', name: 'Havn Android', path: '/p/a', vcs: 'git' }] };
+  const CARD = { type: 'scope-switch', reason: 'r', summary: 'Shop Android', candidates: [{ projectKey: 'shop-android-0000aaaa', name: 'Shop Android', path: '/p/a', vcs: 'git' }] };
   await checkRows([
     { name: 'child ok + parent ok → one proposed card, persisted and framed', run: async () => {
       const s = seed(); let seen = null;
       const { turn, frames } = makeTurn(s, { pinnedScope: null }, {
         validateScopeSwitch: async (input, o) => { seen = { input, o }; return { ok: true, card: CARD }; },
-        runClaudeImpl: scopeCall({ candidates: ['havn-android-0000aaaa'], reason: 'r' }, '{"ok":true}'),
+        runClaudeImpl: scopeCall({ candidates: ['shop-android-0000aaaa'], reason: 'r' }, '{"ok":true}'),
       });
       await turn.run();
-      assert.deepEqual(seen, { input: { candidates: ['havn-android-0000aaaa'], reason: 'r' }, o: { scope: null, threadId: s.thread.id } });
+      assert.deepEqual(seen, { input: { candidates: ['shop-android-0000aaaa'], reason: 'r' }, o: { scope: null, threadId: s.thread.id } });
       const cards = getMessage(s.asst.id).blocks.filter((b) => b.kind === 'card');
       assert.equal(cards.length, 1);
       assert.deepEqual([cards[0].state, cards[0].card], ['proposed', CARD]);
@@ -2602,7 +2602,7 @@ test('P4 propose_scope_switch RESULT: a child ok mints ONE proposed scope-switch
     } },
     { name: 'two calls in one message about the same project mint ONE card (U14: this turn\'s own cards count too)', run: async () => {
       const s = seed();
-      const input = { candidates: ['havn-android-0000aaaa'], reason: 'r' };
+      const input = { candidates: ['shop-android-0000aaaa'], reason: 'r' };
       const { turn } = makeTurn(s, { pinnedScope: null }, {
         validateScopeSwitch: async () => ({ ok: true, card: CARD }),
         runClaudeImpl: async (opts) => {

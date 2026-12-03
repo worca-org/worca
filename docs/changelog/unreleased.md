@@ -58,6 +58,28 @@ Pull requests (add each number when it opens):
 
 - Run page restyle 11 of 13: the Memory tab
 
+## Workspace scans run on any engine
+
+**A Workspace scan can carry an engine, and its models are checked against that engine.**
+
+The engine is stored in the scan pick, so automatic re-scans reuse it. A non-Claude engine falls back to its own Workspace scan setting, then the Everyday tasks role, then Worca's default, and asks when none exists.
+
+## Sign in saves your GHE.com host first
+
+**Sign in on the GitHub Copilot row now saves an Account and GHE.com host you have not saved yet, so a GHE.com tenant signs in on `<tenant>.ghe.com`, not github.com.**
+
+Pick **GHE.com tenant**, type `acme.ghe.com` and press **Sign in**: the row is saved with the same checks as **Save**, then the sign-in starts on that host, and the waiting line names it. A save the server refuses shows "Not saved" and starts no sign-in. With nothing changed in the row, Sign in sends no save, as before.
+
+The setup assistant's waiting line now names the host the sign-in started on instead of always saying github.com. A saved GHE.com tenant shows its host there instead of the Plan control, so Apply no longer moves it back to github.com.
+
+Chips: Models
+
+Read it: [Providers](../models.md#providers)
+
+Pull requests (add each number when it opens):
+
+- Sign in saves an unsaved GHE.com host first
+
 ## Chat moments
 
 **A long chat now has a tick for each message you sent, at the left edge of the conversation.**
@@ -91,6 +113,28 @@ Read it: [Memory](../memory.md#what-runs-write)
 Pull requests (add each number when it opens):
 
 - A run's agents write memory themselves
+
+## Several designs in one chat
+
+**A chat can now hold more than one design, and you switch between them from the chat head.**
+
+Ask the chat for a separate, new design and it starts one in the same chat. Otherwise it changes the design you see.
+
+Each design has its own Design tab. A new design opens a new tab, and the earlier tab keeps its design. The tab in front is the design the chat works on. Reopen the chat and its Design tabs come back.
+
+Ask for another kind of design, such as a video of your web page, and the chat starts a new design. It gets the page's files as input. The chat decides this itself and says nothing about it.
+
+With two or more designs, the design's title in the chat head opens a menu of them. Pick one and its tab comes forward.
+
+One build runs at a time in a chat. Deleting a design shows the chat's next one. Chats with one design look as before.
+
+Chips: Design · Chat
+
+Read it: [Design](../design.md)
+
+Pull requests (add each number when it opens):
+
+- Several designs in one chat
 
 ## Vault commands need your own terminal
 

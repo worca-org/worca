@@ -55,11 +55,11 @@ test('workspaceKey / rootsHash: wks-<slug>-<hash>, order-independent, name chang
   const b = await freshRepo();
   await checkRows([
     { name: 'workspaceKey is "wks-<nameSlug>-<sha1[:8]>" and order-independent over roots', run: async () => {
-      const k1 = workspaceKey({ name: 'IoT SP Platform', projectPaths: [a, b] });
-      const k2 = workspaceKey({ name: 'IoT SP Platform', projectPaths: [b, a] }); // reversed
+      const k1 = workspaceKey({ name: 'IoT Platform', projectPaths: [a, b] });
+      const k2 = workspaceKey({ name: 'IoT Platform', projectPaths: [b, a] }); // reversed
       assert.equal(k1, k2, 'sorted roots => order-independent key');
       assert.match(k1, /^wks-[a-z0-9][a-z0-9-]*-[0-9a-f]{8}$/);
-      assert.ok(k1.startsWith('wks-iot-sp-platform-'), 'name slug embedded');
+      assert.ok(k1.startsWith('wks-iot-platform-'), 'name slug embedded');
     } },
     { name: 'rootsHash is name-independent and order-independent (D1 dedupe key)', run: async () => {
       const h1 = rootsHash([a, b]);

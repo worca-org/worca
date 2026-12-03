@@ -527,12 +527,11 @@ test('live, page: the anatomy of C1', async () => {
   for (const gone of ['.rov-rest', '.rd-now-top', '.run-status', '.rd-nowlist', '.rd-stats', '.rd-banners', '.rd-facts', '.rd-exec-line', '.rd-live']) {
     assert.equal(screen.querySelector(gone), null, `no ${gone}`);
   }
-  // Sandbox: the run's execution environment, a cell of its own (a native install: not sandboxed).
+  // Sandbox: the run's execution environment, a cell of its own; a Local run has none to name, so its cell hides (#1805).
   const sandbox = strip.querySelector('[data-fact="sandbox"]');
-  assert.equal(sandbox.hidden, false);
+  assert.equal(sandbox.hidden, true);
   assert.equal(sandbox.querySelector('.rd-kv-k').textContent, 'Sandbox');
-  assert.equal(sandbox.querySelector('.rd-kv-v').firstChild.textContent, 'Not sandboxed');
-  assert.equal(sandbox.querySelector('.rd-kv-v > a').textContent, 'Choose a setup');
+  assert.equal(sandbox.querySelector('.rd-kv-v').textContent, '');
 
   // The saved page: the same anatomy, with the saved head's Publish and branch lines in the Where card.
   const old = await saved({ status: 'done' });
@@ -544,7 +543,7 @@ test('live, page: the anatomy of C1', async () => {
   const sStrip = old.screen.querySelector('.hd-glance > .rd-sheet.rov > .rd-kv.rov-strip');
   assert.deepEqual([...sStrip.children].map((c) => c.dataset.fact), ['labels', 'tags', 'group', 'sandbox', 'rerun', 'worktree']);
   assert.equal(old.screen.querySelector('.run-status'), null);
-  assert.equal(sStrip.querySelector('[data-fact="sandbox"]').hidden, false, 'the saved page says it too');
+  assert.equal(sStrip.querySelector('[data-fact="sandbox"]').hidden, true, 'a saved Local run has no Sandbox cell either');
   noErrors();
 });
 
@@ -947,7 +946,8 @@ const SKILLS = { base: '/w/skills', plugins: [{ setId: 'general', setName: 'Gene
 const cellOf = (strip, fact) => strip.querySelector(`:scope > .rd-kv-row[data-fact="${fact}"]`);
 
 test('saved, finished: the strip\'s cells, each with its label over its value and its control last', async () => {
-  const { screen } = await saved({ status: 'done', labels: [] }, {}, { level: 'expert', flags: { runLabels: true },
+  // A sandboxed run: a Local one has no Sandbox cell (#1805).
+  const { screen } = await saved({ status: 'done', labels: [], execEnv: 'docker' }, {}, { level: 'expert', flags: { runLabels: true },
     detail: { results: { summary: SUMMARY, keyThingsToCheck: [FINDING] }, skillMount: SKILLS, memory: MEMORY } });
   {
     const strip = screen.querySelector('.rd-sheet.rov > .rd-kv.rov-strip');
@@ -966,7 +966,8 @@ test('saved, finished: the strip\'s cells, each with its label over its value an
     const add = group.querySelector('button.rd-group-add');
     assert.equal(add.textContent, 'Add');
     assert.equal(add.getAttribute('aria-label'), 'Add to group');
-    assert.ok([...last('sandbox')].at(-1).matches('a.docs-link'), 'Sandbox: Choose a setup last');
+    assert.equal(last('sandbox').length, 0, 'Sandbox: its words, no control');
+    assert.equal(cellOf(strip, 'sandbox').querySelector('.rd-kv-v').textContent, 'Docker');
     // Worktree (Expert, git): bare words, then the note.
     const wt = cellOf(strip, 'worktree');
     assert.equal(wt.dataset.minLevel, 'expert');

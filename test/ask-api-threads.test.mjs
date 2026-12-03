@@ -978,6 +978,96 @@ test('designs=1 (the list beside Design): only chats with a design, a chat that 
   assert.ok(all.counts.all > mine.counts.all, 'every chat outnumbers the design chats');
 });
 
+// Several designs per chat (v110): the GET lists them, PATCH { activeDesignId } switches the active one.
+async function twoDesignChat(title = 'two designs') {
+  const store = await import('../src/core/ask/store.mjs');
+  const designs = await import('../src/core/design/store.mjs');
+  const { getDb } = await import('../src/core/db.mjs');
+  const t = store.createThread({ title });
+  const a = designs.createDesign({ kind: 'web', title: 'Landing', threadId: t.id });
+  const b = designs.createDesign({ kind: 'pitch', title: 'Deck', threadId: t.id });
+  getDb().prepare('UPDATE designs SET created_at = ? WHERE id = ?').run('2026-01-01T00:00:00.000Z', a.id);
+  getDb().prepare('UPDATE designs SET created_at = ? WHERE id = ?').run('2026-02-01T00:00:00.000Z', b.id);
+  return { t, a, b, store };
+}
+const openFrames = async () => {
+  const msgs = [];
+  const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
+  return { ws, msgs };
+};
+const waitUntil = async (pred, what) => {
+  for (let i = 0; i < 400; i++) { if (pred()) return; await new Promise((r) => setTimeout(r, 10)); }
+  throw new Error(`${what} timed out`);
+};
+
+test('GET names the active design and lists the chat\'s designs oldest first; a chat with none has neither key', async () => {
+  const { t, a, b, store } = await twoDesignChat();
+  const one = (await (await fetch(`${base}/api/ask/threads/${t.id}`)).json()).thread;
+  assert.equal(one.designId, b.id, 'no pick: the newest');
+  assert.deepEqual(one.designs, [{ id: a.id, title: 'Landing', kind: 'web' }, { id: b.id, title: 'Deck', kind: 'pitch' }]);
+  store.setActiveDesign(t.id, a.id);
+  assert.equal((await (await fetch(`${base}/api/ask/threads/${t.id}`)).json()).thread.designId, a.id, 'the pick');
+  const plain = store.createThread({ title: 'no design' });
+  const p = (await (await fetch(`${base}/api/ask/threads/${plain.id}`)).json()).thread;
+  assert.deepEqual(['designId' in p, 'designs' in p], [false, false]);
+});
+
+test('PATCH activeDesignId switches the chat\'s design without moving its Last activity, and broadcasts design-attached', async () => {
+  const { t, a, b, store } = await twoDesignChat();
+  const before = store.getThread(t.id).updatedAt;
+  const { ws, msgs } = await openFrames();
+  try {
+    const r = await patch(`/api/ask/threads/${t.id}`, { activeDesignId: a.id });
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.thread.designId, a.id);
+    assert.deepEqual(body.thread.designs.map((d) => d.id), [a.id, b.id]);
+    assert.equal(body.thread.id, t.id);
+    assert.equal(store.getThread(t.id).activeDesignId, a.id, 'the stored pick');
+    assert.equal(store.getThread(t.id).updatedAt, before, 'Last activity stays');
+    await waitUntil(() => msgs.some((m) => m.type === 'design-attached' && m.threadId === t.id), 'design-attached');
+    const frames = msgs.filter((m) => m.type === 'design-attached' && m.threadId === t.id);
+    assert.deepEqual(frames, [{ type: 'design-attached', threadId: t.id, designId: a.id }], 'ids only');
+  } finally { ws.close(); }
+});
+
+test('PATCH activeDesignId refusals change nothing', async () => {
+  const { t, a, b, store } = await twoDesignChat();
+  const other = await twoDesignChat('another chat');
+  const { ws, msgs } = await openFrames();
+  try {
+    const refused = async (body, status, code, id = t.id) => {
+      const r = await patch(`/api/ask/threads/${id}`, body);
+      const j = await r.json();
+      assert.equal(r.status, status, JSON.stringify(body));
+      if (code) assert.equal(j.code, code);
+      assert.equal(store.getThread(t.id).activeDesignId, null, 'no pick written');
+      return j;
+    };
+    assert.equal((await refused({ activeDesignId: a.id, title: 'x' }, 400)).error, 'activeDesignId is sent on its own');
+    await refused({ activeDesignId: 'nope' }, 400, 'BAD_INPUT');
+    await refused({ activeDesignId: null }, 400, 'BAD_INPUT');
+    assert.equal((await refused({ activeDesignId: other.a.id }, 404, 'NOT_IN_CHAT')).error, 'design not found in this chat');
+    assert.equal((await refused({ activeDesignId: a.id }, 404, null, 'ask_0000dead')).error, 'thread not found');
+    mod._testing.askJobs.set(t.id, { status: 'running', messageId: 'askm_0000beef', events: [], seq: 0 });
+    try {
+      assert.equal((await refused({ activeDesignId: a.id }, 409, 'TURN_IN_FLIGHT')).error, 'Wait for the reply to finish, then switch designs.');
+    } finally { mod._testing.askJobs.delete(t.id); }
+    // A later switch's frame arrives; none came before it.
+    assert.equal((await patch(`/api/ask/threads/${t.id}`, { activeDesignId: b.id })).status, 200);
+    await waitUntil(() => msgs.some((m) => m.type === 'design-attached' && m.threadId === t.id), 'the later frame');
+    assert.deepEqual(msgs.filter((m) => m.type === 'design-attached' && m.threadId === t.id).map((m) => m.designId), [b.id]);
+  } finally { ws.close(); }
+});
+
+test('designs=1 lists a chat with two designs once', async () => {
+  const { t } = await twoDesignChat('designs twice');
+  const mine = await (await fetch(`${base}/api/ask/threads?show=all&limit=200&designs=1`)).json();
+  assert.equal(mine.threads.filter((x) => x.id === t.id).length, 1);
+});
+
 test('DELETE /api/ask/threads/:id broadcasts ask-thread-deleted naming the chat; a 404 sends none', async () => {
   const store = await import('../src/core/ask/store.mjs');
   const msgs = [];

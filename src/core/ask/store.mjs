@@ -99,6 +99,9 @@ function rowToThread(r) {
     pinnedAt: r.pinned_at ?? null,
     // #948 s3 (v76): the chat's topic group; null = ungrouped.
     groupId: r.group_id ?? null,
+    // v110: the chat's active design as stored (designs.id). The RAW pick, possibly stale (a deleted design, another
+    // chat's): readers use design/chat-thread.mjs designIdForThread, which falls back to the chat's newest design.
+    activeDesignId: r.active_design_id ?? null,
     // Workflows view (v54): a composer chat's mode and the canvas its last message carried. Absent on Ask chats.
     ...(r.mode ? { mode: r.mode } : {}),
     ...(r.composer ? { composer: parse(r.composer, null) } : {}),
@@ -212,7 +215,8 @@ const STARTED_REFS_MAX = 50;
 /** A list row's link counts and what the chat did (the Chats column's kind icon), over `t`. A run card's launch links its
  *  run WITH the card id and a track_run without one; a later track of a run the chat started only patches the row, so
  *  its card id stays. A workflow card is a propose_workflow (`workflow`) or build_workflow (`workflow-build`) card in
- *  any state. The LIKE skips messages that cannot hold one before json_each parses any. */
+ *  any state. The LIKE skips messages that cannot hold one before json_each parses any. `design_id` is the chat's active
+ *  design, by the rule of design/chat-thread.mjs designIdForThread (the stored pick while it is the chat's, else its newest). */
 const LIST_FACTS_SQL = `(SELECT count(*) FROM ask_run_links l WHERE l.thread_id = t.id) AS run_links,
            (SELECT count(*) FROM ask_run_links l WHERE l.thread_id = t.id AND l.card_id IS NOT NULL) AS started_runs,
            (SELECT count(*) FROM ask_run_links l WHERE l.thread_id = t.id AND l.card_id IS NULL) AS tracked_runs,
@@ -222,7 +226,8 @@ const LIST_FACTS_SQL = `(SELECT count(*) FROM ask_run_links l WHERE l.thread_id 
                    WHERE m.thread_id = t.id AND m.blocks LIKE '%"type":"workflow%' AND json_extract(b.value, '$.kind') = 'card'
                      AND json_extract(b.value, '$.card.type') IN ('workflow', 'workflow-build')) AS workflow_card,
            (SELECT count(*) FROM ask_worktrees w WHERE w.thread_id = t.id) AS worktrees,
-           (SELECT d.id FROM designs d WHERE d.thread_id = t.id LIMIT 1) AS design_id`;
+           COALESCE((SELECT d.id FROM designs d WHERE d.id = t.active_design_id AND d.thread_id = t.id),
+                    (SELECT d.id FROM designs d WHERE d.thread_id = t.id ORDER BY d.created_at DESC, d.id DESC LIMIT 1)) AS design_id`;
 
 /** A list row: the thread without its composer canvas, its link counts and, for a message hit, the excerpt. */
 function toListRow(r, q) {
@@ -327,6 +332,20 @@ export function setPinned(id, on) {
     ? prepare('UPDATE ask_threads SET pinned_at = COALESCE(pinned_at, ?) WHERE id = ?').run(now(), id)
     : prepare('UPDATE ask_threads SET pinned_at = NULL WHERE id = ?').run(id);
   return info.changes ? getThread(id) : null;
+}
+
+/** v110: the chat's active design (a designs.id, or null). Never bumps updated_at (a switch does not reorder History),
+ *  and checks no membership: callers resolve the target first (design/chat-thread.mjs selectThreadDesign). True when a
+ *  row changed (the thread exists). */
+export function setActiveDesign(threadId, designId) {
+  getDb();
+  return prepare('UPDATE ask_threads SET active_design_id = ? WHERE id = ?').run(typeof designId === 'string' ? designId : null, threadId).changes > 0;
+}
+
+/** v110: a deleted design is no chat's pick any more. The number of chats it was active in. */
+export function clearActiveDesign(designId) {
+  getDb();
+  return Number(prepare('UPDATE ask_threads SET active_design_id = NULL WHERE active_design_id = ?').run(designId).changes);
 }
 
 // ── chat topic groups (#948 s3, v76) ─────────────────────────────────────────

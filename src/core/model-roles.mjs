@@ -236,6 +236,25 @@ export function jobScanModels(stored, defaults, pick) {
   return { ...defaults, scanModel: pick?.model ?? null, scanEffort: pick?.effort ?? defaults.scanEffort };
 }
 
+/** The picks a Workspace scan on a non-Claude `engine` falls back to when no scan pick fits, in order, as
+ *  `[source, pick]`, built from the job resolver's answer for `workspaceScan` (one resolver: dev's resolveJobModel):
+ *  slot -> 'engine-setting', role -> 'role', worca-default -> 'engine-default', and "Let <tool> decide" (cli-decides)
+ *  -> a 'role' pick with a null scan model (no model flag). No model (none, tool-decides) gives no pick: the scan asks.
+ *  Claude (which has its own chain) gets [].
+ *  @param {string} engine
+ *  @param {{roles?:object, claudeAuth?:string, owners?:Function, inCatalog?:Function}} [deps] resolveJobModel's test seams
+ *  @returns {Array<['engine-setting'|'role'|'engine-default', {engine:string, scanModel:(string|null), scanEffort:(string|null), agentModel:null, agentEffort:null}]>} */
+export function scanFallbackPicks(engine, deps = {}) {
+  if (!engine || engine === 'claude') return [];
+  const seams = {};
+  for (const k of ['roles', 'claudeAuth', 'owners', 'inCatalog']) if (deps[k] !== undefined) seams[k] = deps[k];
+  const r = resolveJobModel('workspaceScan', { engine, scope: { workspace: true }, ...seams });
+  const source = { slot: 'engine-setting', role: 'role', 'worca-default': 'engine-default', 'cli-decides': 'role' }[r.source];
+  if (!source) return [];
+  if (!r.model && r.source !== 'cli-decides') return [];
+  return [[source, { engine, scanModel: r.model || null, scanEffort: r.effort || null, agentModel: null, agentEffort: null }]];
+}
+
 /** What a role shows when no source on this machine serves the team's model (D13, AC-5.3). */
 export const NO_SOURCE_LINE = 'None of your sources offer it.';
 

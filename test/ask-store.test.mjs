@@ -19,8 +19,9 @@ import {
   attachmentPath, attachmentSourcePath, attachmentSourceOrigin,
   linkRun, updateRunLink, listRunLinks,
   listThreadsPage, setArchived, setPinned, THREAD_SORTS, switchThreadEngine,
-  supersedeRefusal, appendSupersedingMessage, firstUserText, SUPERSEDE_MAX_AGE_MS,
+  supersedeRefusal, appendSupersedingMessage, firstUserText, SUPERSEDE_MAX_AGE_MS, setActiveDesign,
 } from '../src/core/ask/store.mjs';
+import { createDesign } from '../src/core/design/store.mjs';
 
 const HOME = useTempHome(after);
 
@@ -42,7 +43,7 @@ test('threads: create/get/update/setThreadTitle; listThreads newest-first with r
       const t = createThread({ model: 'claude-opus-5-5', effort: 'high' });
       assert.match(t.id, /^ask_[0-9a-f]{8}$/);
       assert.deepEqual(Object.keys(t).sort(),
-        ['agentMode', 'archivedAt', 'context', 'contexts', 'createdAt', 'createdBy', 'effort', 'engine', 'groupId', 'id', 'mcpOff', 'model', 'pinnedAt', 'sessionId', 'title', 'totals', 'updatedAt']);
+        ['activeDesignId', 'agentMode', 'archivedAt', 'context', 'contexts', 'createdAt', 'createdBy', 'effort', 'engine', 'groupId', 'id', 'mcpOff', 'model', 'pinnedAt', 'sessionId', 'title', 'totals', 'updatedAt']);
       assert.equal(t.mcpOff, null, 'no MCP picker choices yet (v45)');
       assert.equal(t.agentMode, true, 'agent mode is on by default (v51, #574)');
       assert.equal(t.engine, null, 'no engine until the first turn stores one (v53, #635)');
@@ -1004,4 +1005,35 @@ test('hidden rows are skipped by firstUserText and the History search (S4)', () 
   assert.equal(listThreads({ query: `${tag}fragment` }).length, 0);
   assert.equal(listThreads({ query: `${tag}reply` }).length, 0);
   assert.equal(countThreads({ query: `${tag}reply` }), 0);
+});
+
+test('setActiveDesign writes the pick and leaves updated_at as it was', () => {
+  const t = createThread();
+  const before = getThread(t.id).updatedAt;
+  assert.equal(getThread(t.id).activeDesignId, null);
+  assert.equal(setActiveDesign(t.id, 'd_00000000a0a0'), true);
+  const after = getThread(t.id);
+  assert.equal(after.activeDesignId, 'd_00000000a0a0');
+  assert.equal(after.updatedAt, before, 'a switch does not reorder History');
+  assert.equal(setActiveDesign(t.id, null), true);
+  assert.equal(getThread(t.id).activeDesignId, null);
+  assert.equal(setActiveDesign('ask_0000dead', 'd_00000000a0a0'), false, 'no such thread');
+});
+
+test('the list row names the active design, else the newest', () => {
+  const t = createThread({ title: `two designs ${Date.now().toString(36)}` });
+  const older = createDesign({ kind: 'web', title: 'Older', threadId: t.id });
+  const newer = createDesign({ kind: 'web', title: 'Newer', threadId: t.id });
+  const at = getDb().prepare('UPDATE designs SET created_at = ? WHERE id = ?');
+  at.run('2026-01-01T00:00:00.000Z', older.id);
+  at.run('2026-02-01T00:00:00.000Z', newer.id);
+  const row = () => listThreads({ limit: 500 }).find((r) => r.id === t.id);
+  assert.equal(row().designId, newer.id, 'no pick: the newest');
+  setActiveDesign(t.id, older.id);
+  assert.equal(row().designId, older.id, 'the pick');
+  setActiveDesign(t.id, 'd_000000000000');
+  assert.equal(row().designId, newer.id, 'a dangling pick: the newest again');
+  const elsewhere = createDesign({ kind: 'web', title: 'Elsewhere', threadId: createThread({ title: 'another chat' }).id });
+  setActiveDesign(t.id, elsewhere.id);
+  assert.equal(row().designId, newer.id, 'a pick naming another chat\'s design: the newest of this chat');
 });

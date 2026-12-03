@@ -554,7 +554,7 @@ test('R-ux-1: inserting the switch refits the bar once, through the one new add-
       if (typeof fit === 'function') ctx.refit = () => { refits += 1; fit(); };
     },
   });
-  assert.deepEqual(keys, ['announce', 'doc', 'fetch', 'focus', 'refit', 'runStore', 'scope', 'setPlaceholder', 'thread', 'threadId']);
+  assert.deepEqual(keys, ['announce', 'attachedFiles', 'doc', 'fetch', 'focus', 'refit', 'runStore', 'scope', 'setPlaceholder', 'thread', 'threadId']);
   const set = async () => { c.intent.set('shape', { focus: false }); await c.settle(); };
   refits = 0;   // count from here: only inserts and removals matter
   await set();

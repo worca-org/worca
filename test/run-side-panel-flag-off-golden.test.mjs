@@ -48,6 +48,9 @@ const CANON_RULES = {
   clock: [/\d{1,2}:\d{2}(:\d{2})?/g, 'T'],
   // A graph card's elapsed time is painted by the app's 1 s tick: empty before the first tick, a time after it.
   graphTick: [/<span class="dur">[^<]*<\/span>/g, '<span class="dur"></span>'],
+  // The fixture's agents all sit at x 0, y 0; a run view lays such a stacked template out (view.mjs `untangled`), so a
+  // card's place on the canvas is not what this golden pins. Its markup, labels and states are.
+  cardPlace: [/(class="node [^"]*" [^>]*style="[^"]*?)transform: translate\([^)]*\);/g, '$1transform: translate(Xpx, Ypx);'],
   // `gv-moving` is a transient animation class the graph drops on a timer.
   moving: [/ gv-moving(?=[" ])/g, ''],
   // `is-still` is the run status line's first-paint class (ui/public/run-line.mjs), dropped two 16 ms timers later,
@@ -149,7 +152,7 @@ for (const c of RUNS.slice(0, CASES.length)) {
     // The case is not vacuous: the Agents tab shows at Expert (with its section) and not at Simple.
     assert.equal(shown, c.level === 'expert', `${c.name}: the Agents tab`);
     if (UPDATE) golden.cases[c.name] = record;
-    else assert.deepEqual(record, golden.cases[c.name], c.name);
+    else assert.deepEqual(record, Object.fromEntries(Object.entries(golden.cases[c.name]).map(([k, v]) => [k, canon(v)])), c.name);
   });
 }
 

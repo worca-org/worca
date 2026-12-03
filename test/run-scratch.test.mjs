@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { runOpts } from '../src/core/phases.mjs';
 import { cleanRunEnv, composeSpawnEnv } from '../src/core/engines/spawn.mjs';
 import { isReservedModelEnvKey } from '../src/core/model-env.mjs';
-import { runScratchDir, removeRunScratch, scanStrayEntries } from '../src/core/run-manifest.mjs';
+import { runScratchDir, removeRunScratch, scanStrayEntries, playwrightSocketsDir } from '../src/core/run-manifest.mjs';
+import { keepListNames } from '../src/core/mcp/keep-list.mjs';
 import { sweepRunRoots } from '../src/core/worktree.mjs';
 
 const CALL = { role: 'implementer', prompt: 'p', systemPrompt: 's' };
@@ -27,6 +28,20 @@ test('the scratch folder joins the memory mount and wins over a registry env', (
   assert.deepEqual(o.addDirs, ['/m', SCRATCH]);
   assert.equal(o.spawnEnv.TMPDIR, SCRATCH);
   assert.equal(o.spawnEnv.A, '1');
+});
+
+test('Playwright keeps its sockets out of a deep scratch folder: the server\'s temp dir, or a value already set', () => {
+  const o = runOpts({ projectDir: `${ROOT}/repos/shop`, runRoot: ROOT, claudeOpts: {} }, CALL);
+  assert.equal(o.spawnEnv.PWTEST_SOCKETS_DIR, playwrightSocketsDir());
+  const perUser = join(tmpdir(), `worca-pw-${typeof process.getuid === 'function' ? process.getuid() : 'u'}`);
+  assert.equal(playwrightSocketsDir({}), perUser);
+  assert.equal(playwrightSocketsDir({ PWTEST_SOCKETS_DIR: '/s' }), '/s');
+  assert.equal(playwrightSocketsDir({ PWTEST_SOCKETS_DIR: '' }), perUser);
+  // A socket path may be 103 bytes: <dir>/<domain>/<16 hex>.sock fits with room for Playwright's domain name.
+  assert.ok(Buffer.byteLength(join(playwrightSocketsDir({}), 'mcp-domain', '0123456789abcdef.sock')) <= 103);
+  // It reaches the server through the run env and, for a registry copy, through the launcher's keep-list.
+  assert.equal(cleanRunEnv({ PWTEST_SOCKETS_DIR: '/s' }).PWTEST_SOCKETS_DIR, '/s');
+  assert.ok(keepListNames({ PWTEST_SOCKETS_DIR: '/s' }, 'linux').includes('PWTEST_SOCKETS_DIR'));
 });
 
 test('a run without a run root changes nothing', () => {
