@@ -2,7 +2,7 @@
 name: panel-card-collapse-rows
 description: Writing or reviewing ask-panel rows where two card frames land in one flush, or a rule keyed on a card cache entry field (undoneAt, rev); which frames reach tai
 paths: ui/public/ask-panel.mjs, test/ask-panel-card.test.mjs, test/ui-ask-card.test.mjs
-updated: 2026-12-03T13:48:04.624Z
+updated: 2026-12-03T14:41:44.718Z
 author: Denislav Prinov
 ---
 
@@ -45,3 +45,11 @@ marks `dirty.runLinks`: the cached chat run card is not repainted, and `paintQue
 poke. A row that pushes the frame and asserts at once stays green with the frame's `origin` dropped in
 `ask-model.mjs` (mutant survived). Push the frame, then `store.poke(runId)` + `ctx.flush()`, then assert
 (`test/ui-chat-run-card-carded.test.mjs`).
+
+**An in-place card loses the focus on every live-turn frame (05-3, 2026-12-03).** `renderTail` removes the row's
+cards (those with no `textAt`) BEFORE it calls `buildCard`, so a reused element is detached when its
+`handle.blockChanged` runs: `document.activeElement` is already `<body>` (jsdom fires no focusout), and `keepFocus`
+cannot refocus a control the repaint hid. A card that swaps its controls in place must remember "focus was inside"
+from focusin/focusout (relatedTarget outside the root) and focus its new control in a `queueMicrotask` once
+`root.isConnected` again (`run-proposal-card.mjs` `focusWithin`/`focusOwn`). Kill row: `openWith` live turn, focus
+Decline, push dismissed then proposed `ask-card` frames, assert the same element and the focus on Start.

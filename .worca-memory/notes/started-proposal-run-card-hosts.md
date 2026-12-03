@@ -2,9 +2,17 @@
 name: started-proposal-run-card-hosts
 description: Read before changing how a started Chat run proposal renders (run card head, state word) or before writing a test that asserts it.
 paths: ui/public/chat/run-card.mjs, ui/public/ask-panel.mjs, ui/public/run-status-card.mjs, ui/public/ask-run-card.mjs
-updated: 2026-12-01T12:09:55.040Z
+updated: 2026-12-03T14:41:44.718Z
 author: Denislav Prinov
 ---
+
+**Superseded on the shaper-rebuild branch (plan 05 slice 05-3, 2026-12-03).** While the run-proposal builder is
+registered (`registerChatCard(RUN_PROPOSAL_BUILDER, …)`), `registeredCardBuilder` routes EVERY state of a plain
+proposal (`isPlainRunProposal`) to `chat/run-proposal-card.mjs` before `isProgressBlock` is asked: a started,
+failed-with-run, dismissed, superseded or scheduled card is one `.rpc-line` in the same `.rpc-card` element
+(`handle.statesInPlace`, `blockChanged`). Only track_run, Requirements, PR-fix and shaped cards still reach
+`registerChatRunCard`. The server also posts no "Run started" row any more. The section below holds for those
+cards, and for plain proposals only where the run-proposal builder is not registered.
 
 **Which card a started proposal is depends on the host, and jsdom differs from the real app** (checked at b7b5be31d,
 2026-12-01).
