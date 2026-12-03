@@ -44,6 +44,10 @@ export function paintStatusDot(el, m) {
   else el.removeAttribute('title');
 }
 
+/** Chat widgets (plan 02 C3): done on a row where no word follows the mark. A 16px green check, role img, named "Done";
+ *  the glyph is dark (--on-signal, `.status-sym > g`), as the "?" and "!" are. */
+export const DONE_CHECK = Object.freeze({ state: 'ready', dot: 'done-check', pulse: false, symbol: 'check', word: 'Done' });
+
 /** A new dot for a model. */
 export function renderStatusDot(doc, m) {
   const el = doc.createElement('span');

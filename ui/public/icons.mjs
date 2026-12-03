@@ -115,6 +115,8 @@ export const ICONS = Object.freeze({
   attach: '<path d="M19.5 11.5l-7.3 7.3a4.5 4.5 0 0 1-6.4-6.4l7.6-7.6a3 3 0 0 1 4.2 4.2l-7.6 7.6a1.5 1.5 0 0 1-2.1-2.1l6.9-6.9"></path>',
   tag: '<path d="M3.5 12.5V5A1.5 1.5 0 0 1 5 3.5h7.5l8 8-9 9z"></path><circle cx="8" cy="8" r="1.5"></circle>',
   issue: '<circle cx="12" cy="12" r="8.5"></circle><circle cx="12" cy="12" r="1.5"></circle>',
+  // The chat head's Widgets button (chat/widgets-column.mjs): a rounded rectangle with a line at its right third.
+  'panel-right': '<rect x="3.5" y="4.5" width="17" height="15" rx="2"></rect><path d="M14.5 4.5v15"></path>',
   // The Models page's Jobs and Providers tabs (models/page-tabs.mjs); a plain cloud, unlike `remote`'s arrow.
   briefcase: '<rect x="4" y="8" width="16" height="11" rx="2"></rect><path d="M9 8V6.5A1.5 1.5 0 0 1 10.5 5h3A1.5 1.5 0 0 1 15 6.5V8M4 13h16"></path>',
   cloud: '<path d="M7.5 18a4 4 0 0 1-.6-7.96 5.5 5.5 0 0 1 10.6 1.02A3.5 3.5 0 0 1 17 18z"></path>',

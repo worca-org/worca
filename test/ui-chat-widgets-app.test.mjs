@@ -1,0 +1,166 @@
+// test/ui-chat-widgets-app.test.mjs — a chat's widgets in the real app (plan 02, 02-2a2 Δ6): app.js makes the column's
+// host and passes it to the panel as `chatWidgets`. The jsdom column tests inject their deps, so only a boot sees the
+// wiring line. ONE test() (one app.js boot per file, test/suite-guard.test.mjs); 02-2b and 02-3 add their real-app
+// checks to it (02-3: the run panel's Escape arm stands down while the widgets' sheet is open, Δ2).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { bootChat, ok, fail, pageOf, hello, liveRun, screenOf, esc, click } from './helpers/chat-panel-boot.mjs';
+
+const TID = 'ask_0000c0de';
+const chatRow = { id: TID, title: 'Widgets', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} };
+const said = { id: 'askm_u0000001', threadId: TID, seq: 1, role: 'user', text: 'show the plans', blocks: [], status: null, createdAt: 't' };
+const ATT = 'att_0000a001';
+const ATT_ROW = { id: ATT, name: 'notes.md', bytes: 12, kind: 'markdown', mime: 'text/markdown' };
+const PLANS = { id: 'plans', title: 'Plans', rows: [{ label: 'p1t1-plan.md', state: 'done', open: { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } } }] };
+
+test('app: with chatWidgets on, a chat\'s stored widget shows in the column beside the conversation', async () => {
+  let stored = { rev: 1, widgets: [PLANS], folded: [], hidden: [], holds: {} };
+  let hideFails = false;
+  const arms = (href, opts = {}) => {
+    const path = href.split('?')[0];
+    if (opts.method === 'POST' && path.startsWith(`/api/ask/threads/${TID}/widgets/`)) return hideFails ? fail(500, { error: 'disk full' }) : ok({ ok: true });
+    if (path === `/api/ask/threads/${TID}/widgets`) return ok(stored);
+    if (path === `/api/ask/threads/${TID}`) return ok({ thread: chatRow, messages: [said], attachments: [ATT_ROW], runLinks: [], inFlight: null });
+    return null;
+  };
+  const ctx = await bootChat({ flags: ['toolPanel', 'chatWidgets'], arms });
+  const page = pageOf(ctx);
+  assert.ok(page, 'the Chat page is built at boot');
+  Object.defineProperty(page, 'clientWidth', { get: () => 1216, configurable: true });   // jsdom lays nothing out
+  ctx.go(`chat/${TID}`);
+  await ctx.settle(10);
+  assert.ok(ctx.calls.some((c) => c.url.split('?')[0] === `/api/ask/threads/${TID}/widgets`), 'the column asks for the chat\'s widgets');
+  const aside = page.querySelector(':scope > aside.chat-widgets');
+  const card = aside.querySelector(':scope > section.chat-widget[data-widget="plans"]');
+  assert.ok(card, 'the card is in aside.chat-widgets');
+  assert.equal(card.getAttribute('aria-label'), 'Plans');
+  assert.equal(page.dataset.widgets, 'column');
+
+  // The signal reaches the column through app.js's ask-* fan-out: it reads the column again.
+  stored = { ...stored, rev: 2, widgets: [PLANS, { id: 'notes', title: 'Notes', rows: [{ label: 'One' }] }] };
+  ctx.dispatch({ type: 'ask-widgets', threadId: TID, rev: 2 });
+  await ctx.settle(6);
+  assert.deepEqual([...aside.querySelectorAll(':scope > section.chat-widget')].map((s) => s.dataset.widget), ['plans', 'notes']);
+
+  // 02-2b Δ1: a bound run row reads app.js's run store (`runStore: askRunStore`) and moves on its poke, with no
+  // widget request and no run request.
+  const PID = 'c3d4e5f6';
+  hello(ctx, [liveRun({ runId: 'r7', pipelineId: PID, title: 'Build it' })]);
+  stored = { ...stored, rev: 3, widgets: [PLANS, { id: 'build', title: 'Build', rows: [{ label: 'Build', bind: { run: PID } }] }] };
+  ctx.dispatch({ type: 'ask-widgets', threadId: TID, rev: 3 });
+  await ctx.settle(6);
+  const word = () => aside.querySelector(':scope > section.chat-widget[data-widget="build"] .chat-widget-word')?.textContent;
+  assert.equal(word(), 'Working', 'the held run\'s word');
+  const asked = ctx.calls.length;
+  ctx.dispatch({ type: 'done', runId: 'r7', status: 'stopped' });
+  await ctx.settle(6);
+  assert.equal(word(), 'Stopped', 'moved on the store\'s poke');
+  const after = ctx.calls.slice(asked).map((c) => c.url.split('?')[0]);
+  assert.deepEqual(after.filter((u) => u.startsWith(`/api/ask/threads/${TID}/widgets`) || u.startsWith('/api/ask/runs/')), [],
+    'no widget request, no run request');
+
+  // 02-3 Δ2: the run panel open and the sheet open, Escape (pressed with the focus nowhere, which the run panel's arm
+  // would take) closes only the sheet; the next one closes the run panel.
+  hello(ctx, [liveRun({ runId: 'r7', pipelineId: PID, title: 'Build it' }), liveRun({ runId: 'r9', pipelineId: 'c3d4e5f9', title: 'Other' })]);
+  Object.defineProperty(page, 'clientWidth', { get: () => 700, configurable: true });   // no room: the chip
+  ctx.go(`chat/${TID}/run/r9`);
+  await ctx.settle(8);
+  assert.ok(screenOf(ctx), 'the run panel shows the run');
+  assert.equal(page.dataset.widgets, 'chip', 'the run panel open, 700px: the chip');
+  const chipOpen = page.querySelector('.ask-composer > .chat-widgets-chip > button.chat-widgets-chip-open');
+  assert.ok(chipOpen, 'the chip above the message box');
+  click(ctx, chipOpen);
+  assert.equal(page.dataset.widgetsSheet, 'open', 'the sheet opens');
+  ctx.window.document.activeElement?.blur?.();
+  const first = esc(ctx, ctx.window.document.body);
+  assert.equal(first.defaultPrevented, true);
+  assert.equal(page.dataset.widgetsSheet, undefined, 'Escape closes the sheet');
+  assert.ok(screenOf(ctx), '…and only the sheet: the run panel stays');
+  assert.equal(ctx.window.location.hash, `#chat/${TID}/run/r9`);
+  esc(ctx, ctx.window.document.body);
+  await ctx.settle(4);
+  assert.equal(ctx.window.location.hash, `#chat/${TID}`, 'the next Escape closes the run panel');
+  // One real-app row per wiring line of app.js's createChatWidgets({ … }); openGroup has no row until group facts (02-4).
+  const doc = ctx.window.document;
+  const urls = (from) => ctx.calls.slice(from).map((c) => c.url);
+  const widgetGets = () => ctx.calls.filter((c) => c.url.split('?')[0] === `/api/ask/threads/${TID}/widgets` && !(c.opts && c.opts.method)).length;
+  const cardOf = (id) => aside.querySelector(`:scope > section.chat-widget[data-widget="${id}"]`);
+  const closeViewer = async () => { const x = doc.querySelector('.viewer-modal.apv .apv-close'); if (x) click(ctx, x); await ctx.settle(2); };
+  Object.defineProperty(page, 'clientWidth', { get: () => 1216, configurable: true });
+  const FILES = { id: 'att', title: 'Files', rows: [{ label: 'notes.md', open: { attachment: ATT } }] };
+  stored = { ...stored, rev: 4, widgets: [PLANS, stored.widgets[1], FILES] };
+  ctx.dispatch({ type: 'ask-widgets', threadId: TID, rev: 4 });
+  await ctx.settle(6);
+  assert.equal(page.dataset.widgets, 'column', 'room again: the column');
+
+  // openFile → chatDeps.openArtifact → the artifact popup reads the file over the run's artifact route.
+  let from = ctx.calls.length;
+  click(ctx, cardOf('plans').querySelector('button.chat-widget-row'));
+  await ctx.settle(6);
+  assert.ok(urls(from).includes('/api/runs/3f9a1c2e/artifact?rel=p1t1-plan.md'), 'openFile: ' + JSON.stringify(urls(from)));
+  assert.ok(doc.querySelector('.viewer-modal.apv'), 'the artifact popup opened');
+  await closeViewer();
+  assert.equal(doc.querySelector('.viewer-modal.apv'), null, 'popup closed');
+
+  // openAttachment → chatDeps.openFiles: kind markdown → previewKind markdown → the ?as=text read.
+  from = ctx.calls.length;
+  click(ctx, cardOf('att').querySelector('button.chat-widget-row'));
+  await ctx.settle(6);
+  assert.ok(urls(from).includes(`/api/ask/threads/${TID}/attachments/${ATT}?as=text`), 'openAttachment: ' + JSON.stringify(urls(from)));
+  const v = doc.querySelector('.viewer-modal.apv');
+  assert.ok(v && !v.classList.contains('is-info'), 'a preview, not the no-preview info');
+  await closeViewer();
+
+  // openRun → chatDeps.openRunPanel: the run panel route beside this chat.
+  click(ctx, cardOf('build').querySelector('button.chat-widget-row'));
+  assert.equal(ctx.window.location.hash, `#chat/${TID}/run/r7`, 'openRun');
+  await ctx.settle(8);
+  assert.ok(screenOf(ctx), 'the run panel shows the run');
+  esc(ctx, doc.body);
+  await ctx.settle(6);
+  assert.equal(ctx.window.location.hash, `#chat/${TID}`);
+  await ctx.settle(4);
+
+  // storage → localStorage['worca-cc.chat.widgets']
+  const toggle = page.querySelector('button.chat-widgets-toggle');
+  assert.ok(toggle && !toggle.hidden, 'the head toggle shows: ' + page.dataset.widgets);
+  click(ctx, toggle);
+  assert.deepEqual(JSON.parse(ctx.window.localStorage.getItem('worca-cc.chat.widgets')), { v: 1, closed: [TID] }, 'storage');
+  assert.equal(page.dataset.widgets, 'chip');
+  click(ctx, toggle);
+  assert.deepEqual(JSON.parse(ctx.window.localStorage.getItem('worca-cc.chat.widgets')), { v: 1, closed: [] });
+  assert.equal(page.dataset.widgets, 'column');
+
+  // notify → feedback.mjs's toast
+  hideFails = true;
+  doc.getElementById('toasts').replaceChildren();
+  click(ctx, cardOf('att').querySelector('button.chat-widget-hide'));
+  await ctx.settle(6);
+  const toasts = [...doc.querySelectorAll('#toasts > .toast')];
+  assert.equal(toasts.length, 1, 'one toast');
+  assert.ok(toasts[0].classList.contains('err'));
+  assert.equal(toasts[0].querySelector('.tt').textContent, 'Could not hide the widget.');
+  assert.equal(toasts[0].querySelector('.td').textContent, 'disk full');
+  assert.equal(toasts[0].dataset.subject, `chat:${TID}`);
+  assert.ok(cardOf('att'), 'the card came back');
+  hideFails = false;
+
+  // onFlag: the flags frame turns chatWidgets off → the column clears
+  ctx.dispatch({ type: 'flags', flags: { chatWidgets: false } });
+  await ctx.settle(4);
+  assert.equal(aside.querySelectorAll(':scope > section.chat-widget').length, 0, 'onFlag: the column clears');
+  assert.equal(page.dataset.widgets, 'none');
+
+  // flagOn: a reconnect re-syncs the chat (onHello → loadThread → widgets.reload()); with the flag off nothing is asked
+  const gets = widgetGets();
+  ctx.dispatch({ type: 'hello', runs: [liveRun({ runId: 'r7', pipelineId: PID, title: 'Build it' })], ask: [] });
+  await ctx.settle(10);
+  assert.equal(widgetGets(), gets, 'flagOn: no widget GET while off');
+  assert.equal(aside.querySelectorAll(':scope > section.chat-widget').length, 0);
+
+  // …and on again: the column loads it back
+  ctx.dispatch({ type: 'flags', flags: { chatWidgets: true } });
+  await ctx.settle(6);
+  assert.equal(widgetGets(), gets + 1, 'onFlag(true) reloads');
+  assert.ok(cardOf('plans'), 'back');
+});

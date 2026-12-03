@@ -257,6 +257,7 @@ dot through `markDot` (`ui/public/status-dot.mjs`). This table lists every `.sta
 | amber | `.status-dot.is-amber` | needs you: the "?" while Worca asks, a plain dot for a PR problem |
 | red | `.status-dot.is-red` | failed, with the "!" |
 | green | `.status-dot.is-green` | ready, in review or done |
+| green check | `.status-dot.is-done-check` | done, on a row where no word follows the mark: a chat widget's row; 16px, a dark check on `--green` |
 | violet | `.status-dot.is-violet` | merged |
 | grey | `.status-dot.is-grey` | paused; an idle chat |
 | dark grey | `.status-dot.is-dark-grey` | stopped |
@@ -845,6 +846,51 @@ The track is hidden with fewer than 2 moments, in a window 760px wide or less, w
 under 48px tall. A hidden track does not answer `[` and `]`. The side column, a design's chat and the Workflows chat
 have none.
 A new card type goes into `MOMENT_CARD_TYPES` or `NOT_MOMENT_CARD_TYPES` (`moments.mjs`); a test fails until it does.
+### Chat widgets
+A chat's widgets are small cards beside the conversation (`ui/public/chat/widgets-column.mjs`, `ui/public/chat/widget-card.mjs`,
+`ui/public/chat/chat-widgets.css`), behind the Labs flag `chatWidgets`. The column is `aside.chat-widgets` (named
+"Widgets"), a child of `.chat-page` after `.chat-convo` and before the run panel slot. It is `display:none` until the page
+carries `data-widgets="column"`: 280px wide (`WIDGETS_COLUMN_W`, `chat/widgets-layout.mjs`; a test pins the CSS to it),
+`--panel`, a column of cards 8px apart, scrolling on its own. Its top padding is 64px, the chat head's 52px row plus 12,
+so no card sits beside the head and the head's hairline ends at the column's edge. The cards follow the stored order;
+the browser never sorts them.
+The column shows while the conversation keeps 480px (`WIDGETS_MIN_CONVO`): the page's width, less the Chats list's
+push width, less the run panel slot while it is open, less 280, must be 480 or more. The measure is always the page
+(a `ResizeObserver` on `.chat-page` and `.chat-history`), never `.chat-convo`, whose width follows the decision; one
+pure function decides (`widgetsMode`). In a window 760px wide or less and in the side column the cards never show
+beside the conversation.
+A card (`section.chat-widget`, named by its title) follows the system as it is: `--panel`, a 1px `--line-2` border, the
+8px corner (`--r-md`), no shadow, the 4px grid, padding 12px 16px 8px. It has no title above it. Its head is an `h3`
+holding one button (`.chat-widget-fold`): the title at 13px / 600 and a 12px `--ink-3` sub-line (a count such as
+"4 files" or "Step 2 of 3"); a click folds the card (`aria-expanded`, `data-folded`, the rows `hidden`). Beside it the
+quiet × (`.chat-widget-hide`, "Hide {title}") hides the card, with Undo in a toast; it shows on hover and on focus, and
+always on a touch screen. Rows are a grid of a 16px mark, the text (one line, an ellipsis) and the end text (12px
+`--ink-3`). A row that opens something is a `.row-btn` named "Open {text}", with a 14px chevron, its hover reaching 8px
+past the card's text on each side; a child row (an item of a step) is 28px high, 12px, `--ink-2`, indented 24px. More
+than 12 rows show 11 and a "+N more" row. The mark is the shared status dot: `.status-dot.is-done-check` (the green
+check) for done, the pulsing peach dot for working, the amber "?" for needs you, the grey ring for waiting, the red
+"!" for failed. A mark with no word after it is named (Done, Working, Needs you, Waiting, Failed). A new card rises
+in once per chat and page, as a new chat row does (`wr-rise`, 10px, .2s), and not under reduced motion. Every text is
+drawn as text.
+Keyboard: the cards top to bottom; in a card its fold button, its ×, then its rows that open. A hide moves the focus
+to the next card's fold button, else to the composer.
+When the column has no room (`data-widgets="chip"`: a narrow window, a phone, the side column, or a chat the person
+closed), the cards fold to the chip: `.chat-widgets-chip` in the composer, right before the queue, capped at the text
+column (`--ask-col-max`). It is a group named "Widgets" holding one `button.chat-widgets-chip-open` (32px high, a 1px
+`--line-2` border, the 8px corner, `--panel`): the first card's 16px mark (the same status dot), its title at 600 with an
+ellipsis, and "+N" (`--fs-meta`, `--ink-3`) for the other cards. Its name is "Show widgets: {title}" or "Show widgets:
+{title} and {n} more"; it carries `aria-haspopup="dialog"`, `aria-controls` and `aria-expanded`. A press opens the
+sheet: the page takes `data-widgets-sheet="open"`, the column floats over the right side (`min(320px, 88%)`, 16px
+padding, `role="dialog"` only while open, `--shadow-sheet`, the page's only widget shadow) over a `--scrim-soft` scrim
+(`.chat-widgets-scrim`), the Chats overlay closes, and the focus moves to the first card's fold button. Escape, a press
+on the scrim or the head's button closes it and gives the focus back to the chip; it closes by itself when the column
+gets room. One overlay at a time: opening the Chats overlay closes the sheet, and the panel's Escape closes the sheet
+before anything else.
+The head's button is `button.btn.btn-quiet.btn-icon.chat-head-btn.chat-widgets-toggle` with the 16px `panel-right`
+icon, named and titled "Widgets", `aria-pressed` while the column or the sheet shows. It folds the column to the chip
+for this chat (the closed list, `worca-cc.chat.widgets`, `{ v: 1, closed }`, the newest 200, kept in memory where the
+browser's storage throws), opens it again, or, where there is no room, opens the sheet. It is `hidden` while the chat
+has no widget and in the side column.
 ### Composer bar
 The chat composer's row is compact (`.ask-composer-row[data-bar="compact"]`): project, Requirements and Sets are
 icon buttons, and each icon button names itself in a styled tooltip. The words sit in the button's `data-tip` (the

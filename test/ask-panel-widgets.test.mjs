@@ -1,0 +1,242 @@
+// test/ask-panel-widgets.test.mjs — the panel's seam for a chat's widgets (plan 02 C7, 02-2a2): the aside beside the
+// conversation, the mount and its ctx, the `ask-widgets` signal for the chat on screen, relayout on every change of
+// the page's width, a reload after a reconnect, destroy. `makePanel` with a stub `chatWidgets`; the column module
+// itself is test/ui-chat-widgets-column.test.mjs.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { makePanel, openChat } from './helpers/ask-panel-harness.mjs';
+
+const CHAT_A = 'ask_0000000a';
+const CHAT_B = 'ask_0000000b';
+const reply = (status, body = {}) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+const chatRow = (id) => ({ id, title: id, createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} });
+const said = (id) => ({ id: `askm_u${id.slice(-7)}0`, threadId: id, seq: 1, role: 'user', text: 'hello', blocks: [], status: null, createdAt: 't' });
+const ATT = { id: 'att_00000001', name: 'brief.md', bytes: 12, kind: 'text', mime: 'text/markdown' };
+
+/** A stub `chatWidgets` host that records its mount and every call on the handle; `sheet.open` is what `sheetOpen()` answers. */
+function stubWidgets() {
+  const log = { mounts: [], calls: [] };
+  const sheet = { open: false };
+  const host = {
+    mount(slots, ctx) {
+      log.mounts.push({ slots, ctx });
+      return {
+        onSignal: (frame) => log.calls.push(['onSignal', frame]),
+        relayout: () => log.calls.push(['relayout']),
+        reload: () => log.calls.push(['reload']),
+        destroy: () => log.calls.push(['destroy']),
+        sheetOpen: () => sheet.open,
+        closeSheet: () => { log.calls.push(['closeSheet']); sheet.open = false; },
+      };
+    },
+  };
+  const count = (name) => log.calls.filter((c) => c[0] === name).length;
+  return { host, log, count, sheet };
+}
+
+function rig({ widgets = stubWidgets(), innerWidth = 1440, resizeObserver = false } = {}) {
+  const ctx = makePanel({
+    innerWidth,
+    resizeObserver,
+    deps: widgets ? { chatWidgets: widgets.host } : {},
+    fetchHandler: (url, opts) => {
+      const method = (opts.method || 'GET').toUpperCase();
+      const id = url.match(/^\/api\/ask\/threads\/(ask_[0-9a-f]{8})$/)?.[1];
+      if (id && method === 'GET') {
+        return reply(200, { thread: chatRow(id), messages: [said(id)], attachments: id === CHAT_A ? [ATT] : [], runLinks: [], inFlight: null });
+      }
+      if (url.startsWith('/api/ask/threads')) return reply(200, { threads: [chatRow(CHAT_A), chatRow(CHAT_B)] });
+      return reply(200);
+    },
+  });
+  return Object.assign(ctx, { widgets });
+}
+const pageOf = (ctx) => ctx.doc.querySelector('[data-chat-page]');
+const microtask = () => new Promise((r) => queueMicrotask(r));
+
+test('panel: the aside sits after the conversation and before the run panel slot', () => {
+  const ctx = rig();
+  const page = pageOf(ctx);
+  assert.deepEqual([...page.children].map((c) => `${c.tagName.toLowerCase()}.${c.classList[0]}`).slice(-4),
+    ['div.chat-convo', 'aside.chat-widgets', 'div.chat-widgets-scrim', 'aside.chat-panel']);
+  const aside = page.querySelector(':scope > aside.chat-widgets');
+  assert.equal(aside.id, 'chat-widgets');
+  assert.ok(aside.hasAttribute('data-chat-widgets'));
+  assert.equal(aside.getAttribute('aria-label'), 'Widgets');
+  assert.equal(page.dataset.widgets, 'none', 'the page starts with no widgets');
+
+  assert.equal(ctx.widgets.log.mounts.length, 1, 'mounted once');
+  const { slots, ctx: wctx } = ctx.widgets.log.mounts[0];
+  assert.equal(slots.page, page);
+  assert.equal(slots.column, aside);
+  // 02-3: the sheet's scrim right after the aside, hidden; the chip in the dock before the queue; the head's slot after
+  // the head's meter, before the tool icons.
+  assert.equal(slots.scrim, page.querySelector(':scope > div.chat-widgets-scrim'));
+  assert.equal(slots.scrim.hidden, true);
+  const chip = slots.chip;
+  assert.ok(chip.matches('div.chat-widgets-chip[data-chat-widgets-chip][role="group"][aria-label="Widgets"]'));
+  assert.equal(chip.hidden, true);
+  assert.equal(chip.parentElement, page.querySelector('.ask-composer'));
+  assert.equal(chip.nextElementSibling, page.querySelector('.ask-composer > .ask-queue'), 'before the queue');
+  assert.ok(slots.head.matches('span.chat-widgets-head'));
+  assert.equal(slots.head.children.length, 0, 'empty until the column fills it');
+  assert.equal(slots.head.previousElementSibling, page.querySelector('.chat-head > .chat-head-meter'), 'after the head\'s meter');
+  assert.ok(slots.head.nextElementSibling.matches('[data-tool-icons]'), 'before the tool icons');
+  assert.equal(wctx.doc, ctx.doc);
+  assert.equal(wctx.win, ctx.window);
+  for (const k of ['threadId', 'view', 'host', 'chatsPushWidth', 'panelWidth', 'watch', 'announce', 'attachment', 'revealCard', 'closeChats']) {
+    assert.equal(typeof wctx[k], 'function', k);
+  }
+  assert.equal(wctx.view(), 'home');
+  assert.equal(wctx.host(), 'page');
+  assert.equal(wctx.threadId(), null);
+  ctx.panel.destroy();
+});
+
+test('panel: without chatWidgets the aside is still there, empty, and nothing is mounted', () => {
+  const ctx = rig({ widgets: null });
+  const aside = pageOf(ctx).querySelector(':scope > aside.chat-widgets');
+  assert.ok(aside);
+  assert.equal(aside.children.length, 0);
+  assert.equal(pageOf(ctx).dataset.widgets, 'none');
+  ctx.panel.pushServerFrame({ type: 'ask-widgets', threadId: CHAT_A, rev: 2 });
+  ctx.panel.destroy();
+});
+
+test('panel: the ctx reads the open chat, its attachments, and the widths', async () => {
+  const ctx = rig();
+  await openChat(ctx, CHAT_A);
+  const wctx = ctx.widgets.log.mounts[0].ctx;
+  assert.equal(wctx.threadId(), CHAT_A);
+  assert.equal(wctx.view(), 'thread');
+  assert.deepEqual(wctx.attachment(ATT.id), ATT);
+  assert.equal(wctx.attachment('att_99999999'), null);
+  // jsdom lays nothing out: the widths read 0, and the run panel's only while it is open and shown.
+  const page = pageOf(ctx);
+  const slot = page.querySelector(':scope > [data-chat-panel]');
+  slot.getBoundingClientRect = () => ({ width: 440, height: 0, top: 0, left: 0, right: 440, bottom: 0 });
+  assert.equal(wctx.panelWidth(), 0, 'closed');
+  page.dataset.panel = 'open';
+  assert.equal(wctx.panelWidth(), 0, 'open but hidden (a tab)');
+  slot.hidden = false;
+  assert.equal(wctx.panelWidth(), 440);
+  const hist = page.querySelector(':scope > [data-chat-history]');
+  hist.getBoundingClientRect = () => ({ width: 340, height: 0, top: 0, left: 0, right: 340, bottom: 0 });
+  ctx.panel.setHistoryOpen(true);
+  assert.equal(wctx.chatsPushWidth(), 340, 'the Chats list pushes at 1440px');
+  ctx.panel.setHistoryOpen(false);
+  assert.equal(wctx.chatsPushWidth(), 0);
+  ctx.panel.destroy();
+});
+
+test('panel: ask-widgets reaches the widgets only for the chat on screen', async () => {
+  const ctx = rig();
+  await openChat(ctx, CHAT_A);
+  ctx.panel.pushServerFrame({ type: 'ask-widgets', threadId: CHAT_B, rev: 3 });
+  assert.equal(ctx.widgets.count('onSignal'), 0, 'another chat\'s signal');
+  const frame = { type: 'ask-widgets', threadId: CHAT_A, rev: 4 };
+  ctx.panel.pushServerFrame(frame);
+  assert.deepEqual(ctx.widgets.log.calls.filter((c) => c[0] === 'onSignal'), [['onSignal', frame]]);
+  ctx.panel.destroy();
+});
+
+test('panel: a resize, the Chats list and a host change call relayout', async () => {
+  const ctx = rig({ resizeObserver: true });
+  await openChat(ctx, CHAT_A);   // onWinResize returns while the panel is closed
+  const n = () => ctx.widgets.count('relayout');
+  let before = n();
+  ctx.window.dispatchEvent(new ctx.window.Event('resize'));
+  assert.ok(n() > before, 'a window resize');
+  before = n();
+  const dockRo = ctx.resizeObservers.find((o) => o.targets.includes(pageOf(ctx).querySelector(':scope > .chat-convo')));
+  dockRo.cb([]);
+  assert.ok(n() > before, 'the conversation\'s own observer (the column showing resizes it)');
+  before = n();
+  ctx.panel.setHistoryOpen(true);
+  assert.ok(n() > before, 'the Chats list opens');
+  before = n();
+  ctx.panel.setHistoryOpen(false);
+  assert.ok(n() > before, 'the Chats list closes');
+  before = n();
+  ctx.panel.runPanelChanged();
+  assert.equal(n(), before, 'after the run panel changes, in a microtask: the caller hides its aside first');
+  await microtask();
+  assert.equal(n(), before + 1);
+  before = n();
+  ctx.panel.setHost('dock');
+  assert.ok(n() > before, 'the side column');
+  ctx.panel.destroy();
+});
+
+test('panel: a view change calls relayout', async () => {
+  const ctx = rig();
+  const before = ctx.widgets.count('relayout');
+  await openChat(ctx, CHAT_A);
+  assert.ok(ctx.widgets.count('relayout') > before, 'home to thread');
+  ctx.panel.destroy();
+});
+
+test('panel: a reconnect reloads the widgets; a switch does not', async () => {
+  const ctx = rig();
+  await openChat(ctx, CHAT_A);
+  assert.equal(ctx.widgets.count('reload'), 0, 'opening a chat emits the thread watch, no reload');
+  await openChat(ctx, CHAT_B);
+  assert.equal(ctx.widgets.count('reload'), 0, 'a switch emits the thread watch, no reload');
+  ctx.panel.onHello([]);
+  await ctx.tick(); await ctx.tick(); ctx.flush();
+  assert.equal(ctx.widgets.count('reload'), 1, 'the same chat read again: no watch, so a reload');
+  ctx.panel.destroy();
+});
+
+test('panel: destroy calls destroy', () => {
+  const ctx = rig();
+  ctx.panel.destroy();
+  assert.equal(ctx.widgets.count('destroy'), 1);
+  ctx.panel.destroy();
+  assert.equal(ctx.widgets.count('destroy'), 1, 'once');
+});
+
+test('panel: opening the Chats overlay closes the sheet; closeChats closes only an overlay (Δ3)', async () => {
+  const ctx = rig({ innerWidth: 900 });
+  await openChat(ctx, CHAT_A);
+  const page = pageOf(ctx);
+  const wctx = ctx.widgets.log.mounts[0].ctx;
+  ctx.widgets.sheet.open = true;
+  ctx.panel.setHistoryOpen(true, { persist: false });
+  assert.equal(page.dataset.history, 'open', 'the overlay opened');
+  assert.equal(ctx.widgets.count('closeSheet'), 1, 'one overlay at a time: the sheet closes');
+  wctx.closeChats();
+  assert.equal(page.dataset.history, 'closed', 'the sheet\'s open closes the Chats overlay');
+  ctx.panel.destroy();
+  // At 1440 the Chats list pushes the page: opening it never closes the sheet, and closeChats leaves it open.
+  const wide = rig({ innerWidth: 1440 });
+  await openChat(wide, CHAT_A);
+  wide.widgets.sheet.open = true;
+  wide.panel.setHistoryOpen(true, { persist: false });
+  assert.equal(wide.widgets.count('closeSheet'), 0, 'a push column is no overlay');
+  wide.widgets.log.mounts[0].ctx.closeChats();
+  assert.equal(pageOf(wide).dataset.history, 'open', 'a pushing list stays');
+  wide.panel.destroy();
+});
+
+test('panel: Escape closes the sheet first, before the Chats overlay', async () => {
+  const ctx = rig({ innerWidth: 900 });
+  await openChat(ctx, CHAT_A);
+  ctx.panel.open();
+  const page = pageOf(ctx);
+  ctx.panel.setHistoryOpen(true, { persist: false });
+  ctx.widgets.sheet.open = true;   // (in the app the sheet's open closed the overlay; both open here to prove the order)
+  const before = ctx.widgets.count('closeSheet');
+  const esc = () => {
+    const e = new ctx.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    ctx.doc.body.dispatchEvent(e);
+    return e;
+  };
+  const e = esc();
+  assert.equal(e.defaultPrevented, true);
+  assert.equal(ctx.widgets.count('closeSheet'), before + 1, 'the sheet closed');
+  assert.equal(page.dataset.history, 'open', 'one Escape closes one thing');
+  esc();
+  assert.equal(page.dataset.history, 'closed', 'the next Escape closes the overlay');
+  ctx.panel.destroy();
+});

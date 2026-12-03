@@ -205,7 +205,7 @@ const THREADS_REFRESH_MS = 250;
 const HISTORY_KEY = 'worca-cc.chat.history';
 const HISTORY_OVERLAY_BELOW = 1100;
 
-export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContext, openNewPipeline, openComposer = null, showTerminal = () => {}, openEngineSetup = null, openAddModel = null, engineRows = () => null, loadMarkdown, hljsLoader, storage, raf, now, runStore = null, createVoice = null, voiceLongPressMs = 500, chatDeps = null, onRoute = null, onUnread = null, composerActions = null, summariseCommands = () => true, getPageChips = () => [], getPageScope = () => null, sideActions = null, onToolScope = () => {}, onChatsClosed = () => {}, designChat = null }) {
+export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContext, openNewPipeline, openComposer = null, showTerminal = () => {}, openEngineSetup = null, openAddModel = null, engineRows = () => null, loadMarkdown, hljsLoader, storage, raf, now, runStore = null, createVoice = null, voiceLongPressMs = 500, chatDeps = null, onRoute = null, onUnread = null, composerActions = null, summariseCommands = () => true, getPageChips = () => [], getPageScope = () => null, sideActions = null, onToolScope = () => {}, onChatsClosed = () => {}, designChat = null, chatWidgets = null }) {
   const homePick = browserPick();         // hoisted declaration (defined below)
   const st = {
     open: false,
@@ -269,6 +269,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     commandsGroupOpen: new Map(),  // a group's first blockId → the person's recorded fold (#911)
     commandGroupOf: new Map(),   // blockId → its group { ids, box, live } (#911), for the head's live total
     moments: null,         // the moment track beside the conversation (chat/moments.mjs)
+    widgets: null,         // the chat's widgets beside the conversation (chatWidgets.mount, chat/widgets-column.mjs)
     momentHit: null,       // { el, timer } while a jump's target wears its ring
     pinned: true,
     leftAt: null,          // #958: { threadId, top, pinned } recorded when the page hides; read on the next show
@@ -533,6 +534,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     page.dataset.fresh = 'yes';   // a new chat until syncView says otherwise (the head's New chat hides on it)
     page.dataset.panel = 'closed';
     page.dataset.host = 'page';
+    page.dataset.widgets = 'none';   // column | chip | none: the chat's widgets (chat/widgets-column.mjs, plan 02 C10)
     st.historyAsPush = initialHistoryOpen();          // never below 1100px: there a load starts closed
     page.dataset.history = st.historyAsPush ? 'open' : 'closed';
 
@@ -643,6 +645,19 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.chatDock.appendChild(el.jump);                  // rides the dock's top edge, however tall the draft grows (style.css)
     convo.appendChild(buildDropTarget(convo));
     page.appendChild(convo);
+
+    // The chat's widgets (plan 02 C7): a column beside the conversation, before the run panel slot. Empty, and hidden
+    // by its part (chat/chat-widgets.css), until the column module paints it.
+    el.widgets = make('aside', 'chat-widgets');
+    el.widgets.id = 'chat-widgets';
+    el.widgets.setAttribute('data-chat-widgets', '');
+    el.widgets.setAttribute('aria-label', 'Widgets');
+    page.appendChild(el.widgets);
+    // 02-3: the sheet's scrim. Where the column has no room the same aside opens over the page as a sheet; a press here
+    // closes it (chat/widgets-column.mjs shows and hides it).
+    el.widgetsScrim = make('div', 'chat-widgets-scrim');
+    el.widgetsScrim.hidden = true;
+    page.appendChild(el.widgetsScrim);
 
     el.panelSlot = make('aside', 'chat-panel');
     el.panelSlot.setAttribute('data-chat-panel', '');
@@ -2176,6 +2191,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.queueList = make('ol', 'ask-queue-list');
     el.queueList.setAttribute('aria-label', 'Queued messages');
     el.queue.append(qbar, el.queueList);
+    // The chat's widgets folded to one strip above the queue (plan 02 C11): hidden until chat/widgets-column.mjs fills it.
+    el.widgetsChip = make('div', 'chat-widgets-chip');
+    el.widgetsChip.hidden = true;
+    el.widgetsChip.setAttribute('data-chat-widgets-chip', '');
+    el.widgetsChip.setAttribute('role', 'group');
+    el.widgetsChip.setAttribute('aria-label', 'Widgets');
+    wrap.appendChild(el.widgetsChip);
     wrap.appendChild(el.queue);
     wrap.appendChild(box);
 
@@ -2533,6 +2555,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     }
     paintHistoryCurrent();
     st.moments?.refresh();                           // a view, host or thread switch: the track follows it
+    st.widgets?.relayout();                          // …and the widgets (a no-op while nothing changed)
   }
 
   /** A chat with a design (thread.designId) mounts its design (designChat, app.js) in the slot above the composer: the
@@ -2882,12 +2905,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (e.target && typeof e.target.closest === 'function' && e.target.closest('.term-pane, [data-chat-panel]')) return false;
     // A menu or group picker the Chats column opened closes itself first: one Escape closes one thing.
     if (doc.querySelector('.wfv-menu, .group-picker')) return false;
-    return !!st.popover || historyOverlayOpen() || !!st.moments?.cardOpen();
+    return !!st.popover || historyOverlayOpen() || !!st.moments?.cardOpen() || !!st.widgets?.sheetOpen?.();
   }
 
   function onDocKeydown(e) {
     if (!ownsKey(e)) return;
     e.preventDefault();
+    if (st.widgets?.sheetOpen?.()) { st.widgets.closeSheet(); return; }   // the widgets' sheet first (plan 02 C13)
     if (st.moments?.dismiss()) return;               // the moment card sits on top: it goes first
     if (st.popover) { closePopover({ focusTrigger: true }); return; }
     setHistoryOpen(false, { persist: false });       // the overlay (below 1100px) closes; focus back on its toggle
@@ -3091,6 +3115,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.headMeter.setAttribute('aria-expanded', 'false');
     el.headMeter.addEventListener('click', () => openContext(el.headMeter));
     el.head.appendChild(el.headMeter);
+    // The chat's Widgets button (plan 02 C11): an empty slot chat/widgets-column.mjs fills, between the meter and the tools.
+    el.widgetsHead = make('span', 'chat-widgets-head');
+    el.head.appendChild(el.widgetsHead);
     // The tool panel's header icons (issue 1064): an empty host app.js fills (tool-panel.mjs syncIcons). The page only:
     // the side column's head hides it by CSS.
     el.head.appendChild(Object.assign(make('span', 'tool-icons chat-tool-icons'), { role: 'group' }));
@@ -3162,6 +3189,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!el.page) return;
     el.page.dataset.history = open ? 'open' : 'closed';
     st.historyAsPush = !!open && !overlayMode();
+    if (open && overlayMode()) st.widgets?.closeSheet?.();   // one overlay at a time: the Chats list over the widgets' sheet
     paintHistory();
     if (persist) { try { storage.setItem(HISTORY_KEY, open ? 'open' : 'closed'); } catch { /* a remembered choice is a nicety */ } }
   }
@@ -3184,6 +3212,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const docked = st.host === 'dock';
     if (el.listHowto) el.listHowto.hidden = docked;
     if (el.headHowto) el.headHowto.hidden = docked || open;
+    st.widgets?.relayout();                          // the Chats list pushes the page; every resize and host change come here too
   }
 
   /** Refresh the Chats column. While Chat is hidden it only marks the list stale; the next show fetches it. */
@@ -8724,6 +8753,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (snap.inFlight) { subscribe(id, { force: true }); startElapsed(); }
     repaintProgressCards({ hydrate: true });   // thread load + reconnect (onHello → resync → loadThread): re-resolve + re-hydrate every card
     if (switched) emitWatch('thread');
+    else st.widgets?.reload();                       // a reconnect's resync emits no watch: a signal lost offline is caught up
     return snap;
   }
 
@@ -8911,6 +8941,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (frame.threadId === st.threadId && frame.scope && typeof frame.scope === 'object') {
         applyServerScope(frame.scope, frame.label);
       }
+      return;
+    }
+    if (frame.type === 'ask-widgets') {                         // plan 02 C7: the chat's widgets changed; no payload
+      if (frame.threadId === threadIdNow()) st.widgets?.onSignal(frame);
       return;
     }
     if (THREADS_REFRESH_FRAMES.has(frame.type)) scheduleThreadsRefresh();
@@ -9341,6 +9375,27 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.transcript.scrollTop += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.transcript.clientHeight : 1);
   }, { passive: true });
 
+  // The chat's widgets (plan 02 C7, C8): app.js's host paints the aside; the panel tells it the chat, the view and every
+  // change of the page's width; the chip's slot, the head's slot and the scrim are the sheet's (02-3).
+  const widgetsCtx = {
+    doc, win,
+    threadId: () => threadIdNow(),
+    view: () => el.page.dataset.view,
+    host: () => st.host,
+    chatsPushWidth: () => (historyOpen() && !overlayMode() ? el.history.getBoundingClientRect().width : 0),
+    panelWidth: () => (el.page.dataset.panel === 'open' && !el.panelSlot.hidden ? el.panelSlot.getBoundingClientRect().width : 0),
+    watch: (fn) => watch(fn),
+    announce: (text) => announce(text),
+    attachment: (id) => {
+      const a = (st.model ? st.model.attachments() : []).find((x) => x && x.id === id);
+      return a ? { id: a.id, name: a.name, bytes: a.bytes, kind: a.kind, mime: a.mime } : null;
+    },
+    revealCard: (cardId) => revealCard(cardId),
+    closeChats: () => { if (historyOverlayOpen()) setHistoryOpen(false, { persist: false }); },   // the sheet opens alone
+  };
+  st.widgets = chatWidgets ? chatWidgets.mount({ page: el.page, column: el.widgets, scrim: el.widgetsScrim || null,
+    chip: el.widgetsChip || null, head: el.widgetsHead || null }, widgetsCtx) : null;
+
   function destroy() {
     if (st.destroyed) return;
     st.destroyed = true;
@@ -9366,6 +9421,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     win.removeEventListener('pagehide', saveDraft);
     if (st.moments) st.moments.destroy();
     clearMomentHit();
+    st.widgets?.destroy();
+    st.widgets = null;
     if (dockRo) { dockRo.disconnect(); dockRo = null; }
     if (clearRo) { clearRo.disconnect(); clearRo = null; }
     if (el.scopeRo) { el.scopeRo.disconnect(); el.scopeRo = null; }
@@ -9468,7 +9525,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     setHost,                                        // Ask worca beside the page: 'page' (the Chat section) or 'dock' (the side column)
     host: () => st.host,
     runsChanged: () => { if (chatsCol) chatsCol.runsChanged(); },   // a run moved: the runs under the chats repaint
-    runPanelChanged: () => { if (chatsCol) chatsCol.paintCurrent(); },   // the run panel showed a run or closed
+    runPanelChanged: () => {                       // the run panel showed a run or closed
+      if (chatsCol) chatsCol.paintCurrent();
+      // After the caller's own changes (closeChatRunPanel hides the aside and sets data-panel after this call).
+      queueMicrotask(() => { if (!st.destroyed) st.widgets?.relayout(); });
+    },
     appendToComposer,
     addFiles: (files) => addFiles(files),           // Pick element (issue 1064 slice 3): files the "+" checks take, as chips
     setQuote,

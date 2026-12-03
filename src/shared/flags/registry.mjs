@@ -185,6 +185,18 @@ export const FLAGS = Object.freeze([
     reviewBy: '2027-02-19',
     docs: 'docs/feature-flags.md',
   }),
+  entry({
+    key: 'chatWidgets',
+    title: 'Chat widgets',
+    description: 'Chats keep small cards beside the conversation: a checklist, a list of files, a run\'s progress, a button that offers a run. Off: a chat has no widget tools, its prompt is unchanged, and stored widgets stay stored.',
+    stage: 'experimental',
+    default: false,
+    owner: 'denislavprinov',
+    since: '1.22.0',
+    added: '2026-12-03',
+    reviewBy: '2027-03-03',
+    docs: 'docs/chat.md',
+  }),
 ]);
 
 const BY_KEY = new Map(FLAGS.map((f) => [f.key, f]));

@@ -57,6 +57,8 @@ project's working tree, so nothing is ever committed to your repo.
                                         holds several; NULL = its newest design).
                                         v111: ask_run_links.origin (where a chat's run link came from: card,
                                         sequence, track, feature or fix; NULL = track).
+                                        v112: ask_threads.widgets (the chat's widget column, one JSON document
+                                        per chat; NULL = none).
   backup-<ts>/                          legacy JSON archived on first upgrade (see below)
   store/no-project-00000000/            runs without a project: one store, the History group "No project";
                                         a run's work/ moves into its pipeline folder as work/ when it ends

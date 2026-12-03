@@ -405,3 +405,14 @@ test('catalogue: the chat card\'s Source branch shows at Simple under Ask me on 
   assert.match(row, /stays shown once a branch is picked/);
   assert.match(row, /\|\s*S\b[^|]*\|\s*$/);
 });
+
+test('catalogue: the chat widgets row names the column, the strip above the message box and the head\'s Widgets button, Simple behind the flag', () => {
+  const doc = readFileSync(join(__dir, '..', 'docs', 'ui-levels.md'), 'utf8');
+  const rows = doc.split('\n').filter((l) => l.startsWith('| Chat: widgets'));
+  assert.equal(rows.length, 1, 'the catalogue has one widgets row');
+  const [row] = rows;
+  assert.match(row, /widgets beside the conversation \(cards, their rows, fold, hide\)/);
+  assert.match(row, /the strip above the message box/, 'the chip (02-3) is in the row');
+  assert.match(row, /the chat head's Widgets button/, 'the head\'s button (02-3) is in the row');
+  assert.match(row, /\|\s*S — behind the `chatWidgets` flag\s*\|\s*$/);
+});

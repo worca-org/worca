@@ -409,6 +409,7 @@ import { plainRunNames } from '../../src/shared/shape/stop-description.mjs';
 import { fixCauseText } from '../../src/shared/shape/verifier.mjs';
 import { registerChatRunCard } from './chat/run-card.mjs';
 import { registerRunProposalCard } from './chat/run-proposal-card.mjs';
+import { createChatWidgets } from './chat/widgets-column.mjs';
 import { registerDirectionAddon } from './chat/direction.mjs';
 import { mountNewRunAttach, newRunScope, jsonFetcher as attachFetcher } from './requirements-attach/entries.mjs';
 import { createAttachStore } from './requirements-attach/store.mjs';
@@ -45611,6 +45612,17 @@ function chatPrefill(text) {
 // Mounted HERE, above the boot route, so a boot on Chat (the default) opens it at once. Extension registrations
 // (registerChatCard / registerComposerAddon, worca Chat CONTRACT §2) must run above this line. The panel fetches
 // only when Chat first shows (or on a hello for an open chat).
+// A chat's widgets beside the conversation (docs/chat.md, "Widgets on screen"; behind the Labs flag chatWidgets).
+const chatWidgetsHost = createChatWidgets({
+  fetch: (...a) => fetch(...a), storage: localStorage, now: () => Date.now(), runStore: askRunStore,
+  flagOn: () => flagOn('chatWidgets'), onFlag: (fn) => onFlagChange('chatWidgets', fn),
+  openFile: (run, path) => chatDeps.openArtifact({ pipelineId: run }, { relPath: path }),
+  openRun: (ref) => chatDeps.openRunPanel(ref),
+  openGroup: (id) => { askSide?.uncover?.(); location.hash = `#group/${encodeURIComponent(id)}`; },
+  openAttachment: (threadId, att) => chatDeps.openFiles({ threadId, index: 0,
+    items: [{ attId: att.id, name: att.name, bytes: att.bytes, kind: att.kind }] }),
+  notify: (o) => notify(o),
+});
 askPanel = createAskPanel({
   doc: document,
   designChat: designChatHost,   // a design chat's dock and a new design's start (docs/design.md, "In the chat")
@@ -45647,6 +45659,7 @@ askPanel = createAskPanel({
   createVoice: (hooks) => createVoiceController({ win: window, doc: document, fetch: (...args) => fetch(...args), ...hooks }),
   // worca Chat (CONTRACT §3): the mutable deps later plans swap, the address, the Chat row's dot.
   chatDeps,
+  chatWidgets: chatWidgetsHost,
   onRoute: chatRoute,
   onUnread: paintChatUnread,
   summariseCommands: () => chatSummariesPref,

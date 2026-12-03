@@ -61,6 +61,9 @@ const MEMORY_WRITE_TOOLS = new Set(['mcp__worca__remember', 'mcp__worca__forget'
 // `scripts-changed` broadcast the REST routes emit — a script the chat saved shows up in an
 // open Scripts tab. There is no delete tool, and test_script writes nothing outside the bench.
 const SCRIPT_WRITE_TOOLS = new Set(['mcp__worca__save_script']);
+// …and the widget writer (plan 01 C9): set_widgets writes the chat's widget column in the CHILD (or in the server under
+// the relay), so the parent turns a change into the `ask-widgets` frame (ui/server.mjs, only while the flag is on).
+export const WIDGET_WRITE_TOOLS = new Set(['mcp__worca__set_widgets']);
 // G6: the two calls that wait on the user's card — main stream only (a sub-agent's call mints nothing and ran nothing).
 const SCRIPT_APPROVAL_TOOLS = new Set(['mcp__worca__save_script', 'mcp__worca__test_script']);
 // The direct schedule writes (docs/scheduled-runs.md "Chat"): reversible, never a run start.
@@ -188,6 +191,8 @@ export function labelForTool(name, input = {}, attachmentNames = {}) {
     case 'get_run':
     case 'get_run_diff': return id ? `Reading run ${id.slice(0, 12)}` : 'Reading run';
     case 'list_workflows': return 'Looking at workflows';
+    case 'set_widgets': return 'Updating the widgets';
+    case 'get_widgets': return 'Reading the widgets';
     case 'list_projects': return 'Looking at projects';
     case 'list_branches': return 'Looking at branches';
     case 'propose_run': return 'Preparing a run';
@@ -309,6 +314,23 @@ export function scriptToolKey(name, input = {}) {
 }
 
 /**
+ * What a set_widgets RESULT adds to its thread row (plan 01 D13): `{ widgets: 'changed' | 'unchanged' }` for an
+ * accepted call, `{ widgets: 'refused', codes }` (the unique error codes, at most 8) for a refusal. Enum-shaped like
+ * scriptResultNote: no free text rides along. null = not set_widgets, or an errored call (it keeps its own error).
+ */
+export function widgetResultNote(name, text, isError = false) {
+  if (isError || !WIDGET_WRITE_TOOLS.has(name)) return null;
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch { return null; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  if (parsed.ok === true) return { widgets: parsed.changed === true ? 'changed' : 'unchanged' };
+  if (parsed.ok !== false) return null;
+  const codes = [...new Set((Array.isArray(parsed.errors) ? parsed.errors : [])
+    .map((e) => (e && typeof e.code === 'string' ? e.code.slice(0, 32) : null)).filter(Boolean))].slice(0, 8);
+  return { widgets: 'refused', codes };
+}
+
+/**
  * What a script tool's RESULT adds to its thread row: `save_script runTests → created`,
  * `test_script runTests → blocking, exit 1`. Pure, tiny and enum-shaped on purpose — it is
  * merged into the persisted block.script, so nothing free-text (which would need redaction)
@@ -390,6 +412,7 @@ export function createTurnReducer({
   onMemoryMutation = null,
   onMemoryRead = null,           // read_memory RESULT → { scope, projectKey, name, layer } (memory usage counts; never the body)
   onScriptMutation = null,        // save_script RESULT { ok: true, key, created } → { key, action }
+  onWidgetMutation = null,        // set_widgets RESULT { ok: true, changed: true, rev } → { rev } (main stream and sub-agents)
   onScriptApproval = null,        // G6: save_script / draft test_script RESULT { ok: true, pending: true } → the approval card
   onComposerResult = null,     // Workflows chat: edit_canvas / build_workflow / draft_* RESULT → a composer card (turn.mjs)
   onDesignAction = null,       // Design chat: start_design_build / change_design / design_questions RESULT → the parent acts (turn.mjs)
@@ -794,6 +817,17 @@ export function createTurnReducer({
     } catch { /* unparseable result — no poke; the next open refetches anyway */ }
   }
 
+  // And for widgets: a set_widgets that changed the column, from the assistant or a sub-agent (both wrote it). Like
+  // save_script, a refusal is an ordinary result, so the body (ok, changed) decides; the rev rides the result.
+  function pokeWidgetWrite(name, text, isError) {
+    if (isError || !WIDGET_WRITE_TOOLS.has(name) || typeof onWidgetMutation !== 'function') return;
+    try {
+      const parsed = JSON.parse(text);
+      if (!parsed || parsed.ok !== true || parsed.changed !== true || !Number.isInteger(parsed.rev)) return;
+      onWidgetMutation({ rev: parsed.rev });
+    } catch { /* unparseable result or a broken sink — no poke; the column refetches on its next open */ }
+  }
+
   // And for schedules: pause / resume / skip / mark-read succeeded in the CHILD, so the parent
   // broadcasts the same schedules-changed / notifications-changed frames the REST routes emit.
   function pokeScheduleWrite(name, isError) {
@@ -817,6 +851,7 @@ export function createTurnReducer({
         pokeMemoryWrite(ct.name, text, c.is_error);
         pokeMemoryRead(ct.name, text, c.is_error);
         pokeScriptWrite(ct.name, text, c.is_error);
+        pokeWidgetWrite(ct.name, text, c.is_error);
         pokeScheduleWrite(ct.name, c.is_error);
         if (CHAT_ACTION_TOOLS.has(ct.name) && !c.is_error && typeof onChatAction === 'function') {
           // worca Chat P2: a sub-agent's ok result — the turn says "not applied" (only the assistant's own call acts;
@@ -836,6 +871,8 @@ export function createTurnReducer({
       if (c.is_error) b.error = redact(clipStr(text, limits.blockIoMaxChars));
       const note = scriptResultNote(b.name, text, c.is_error);
       if (note) b.script = { ...(b.script || {}), ...note };                       // §9.3: the row shows what came back
+      const widgetNote = widgetResultNote(b.name, text, c.is_error);
+      if (widgetNote) b.widgets = widgetNote;                                     // D13: changed, unchanged or refused (codes)
       upsertBlock(b);
       if (b.name === 'mcp__worca__propose_run' && typeof onProposal === 'function') {
         let childOk = null;
@@ -1028,6 +1065,7 @@ export function createTurnReducer({
       pokeMemoryWrite(b.name, text, c.is_error);
       pokeMemoryRead(b.name, text, c.is_error);
       pokeScriptWrite(b.name, text, c.is_error);
+      pokeWidgetWrite(b.name, text, c.is_error);
       pokeScheduleWrite(b.name, c.is_error);
     }
   }

@@ -359,6 +359,7 @@ import { actionsEventPrompt, actionsNoticeText } from '../src/core/ask/actions-p
 import { mcpEventPrompt, mcpNoticeText } from '../src/core/ask/mcp-proposal.mjs';
 import { webEventPrompt, webNoticeText, chatWebHosts } from '../src/core/ask/web-proposal.mjs';
 import { createConversationBridge } from '../src/core/chat/conversation-bridge.mjs';
+import { widgetHeaderFacts } from '../src/core/chat-widgets/store.mjs';
 import { fetchChatFiles, fitChatContext, chatContextBlock } from '../src/core/chat/inbound-context.mjs';
 import { createReceipts, commandOutcome } from '../src/core/chat/receipts.mjs';
 import { conversationForThread, listActiveConversations } from '../src/core/chat/conversations.mjs';
@@ -8117,16 +8118,17 @@ async function askPrCardFacts(row) {
 
 const askRelays = new Map();   // token -> { rpc, out, billTo, owner }
 
-function askAgentRelay({ threadId, reader, web = null, engine = 'claude', model = null, skillRoot = null, designRoots = null }) {
+function askAgentRelay({ threadId, reader, web = null, engine = 'claude', model = null, skillRoot = null, designRoots = null, widgets = false, turnOrigin = null }) {
   const token = randomBytes(24).toString('base64url');
   const life = new AbortController();
   const entry = { out: [], billTo: currentBillTo(), owner: currentOwner() };
   // The tools run here, so this turn's web access rides a private env copy (never process.env itself);
   // the search key is read from worca's own environment, where it was set.
   // A locked-down turn's set skills (#635) and a Design chat's design (L8.10): more read roots for this relay (turn) only.
-  const env = { ...process.env, ...askWebMcpEnv(web), ...(lockedChatEngine(engine) ? { WORCA_ASK_ENGINE: engine, ...(typeof model === 'string' && model ? { WORCA_ASK_MODEL: model } : {}), ...(skillRoot ? { WORCA_ASK_SKILL_ROOT: skillRoot } : {}), ...(designRoots ? { WORCA_ASK_DESIGN_ROOTS: JSON.stringify(designRoots) } : {}) } : {}) };
+  // The widget tools (plan 01 C8): this turn's switch; its origin is the argument, never the server's env.
+  const env = { ...process.env, WORCA_ASK_WIDGETS: widgets ? '1' : '', WORCA_ASK_TURN: '', ...askWebMcpEnv(web), ...(lockedChatEngine(engine) ? { WORCA_ASK_ENGINE: engine, ...(typeof model === 'string' && model ? { WORCA_ASK_MODEL: model } : {}), ...(skillRoot ? { WORCA_ASK_SKILL_ROOT: skillRoot } : {}), ...(designRoots ? { WORCA_ASK_DESIGN_ROOTS: JSON.stringify(designRoots) } : {}) } : {}) };
   entry.rpc = createAskToolServer({
-    threadId, reader, signal: life.signal, env, write: (s) => { entry.out.push(s); },
+    threadId, reader, signal: life.signal, env, turnOrigin, write: (s) => { entry.out.push(s); },
     // The tools run in THIS process, which holds the live runs: get_run_diff can read a run
     // still in flight (its worktree against the pre-run checkpoint) before any patch is saved.
     extraDeps: {
@@ -9118,10 +9120,10 @@ function askWebAccessFor(threadId, ctx) {
  *  (`edits`) — with the runtimes this host actually has (the python probe, cached 60 s); plus the web section when `web`
  *  (askWebAccess() for this turn) is on, and the MCP servers section when the turn has registry copies (`mcp`,
  *  askMcpPromptInput()). Memory is mounted, not rendered. */
-async function askSystemPromptFor(catalog, { web = null, mcp = null, commands = false, engine = 'claude', chat = null, tabs = false, design = false, designChat = false } = {}) {
+async function askSystemPromptFor(catalog, { web = null, mcp = null, commands = false, engine = 'claude', chat = null, tabs = false, design = false, designChat = false, widgets = false } = {}) {
   const scripts = { ...(await askScriptPromptInput({ enabled: true })), edits: scriptToolsEnabled() };
   return askBuildSystemPrompt(catalog, { scripts, deployment: DEPLOYMENT, web, mcp, commands, tabs, design, designChat, git: gitAvailable(),
-    ...(engine !== 'claude' ? { engine } : {}), shape: true, ...(chat ? { chat } : {}), ...(flagEnabled('secretVault') ? { vault: true } : {}) });
+    ...(engine !== 'claude' ? { engine } : {}), shape: true, ...(chat ? { chat } : {}), ...(flagEnabled('secretVault') ? { vault: true } : {}), ...(widgets ? { widgets: true } : {}) });
 }
 
 /** The Workflows chat's system prompt (D10): composer rules + catalog + scripts/web — no MCP, no commands, no hosting rule. */
@@ -9452,7 +9454,7 @@ function askSignedIn(req) {
 /** The voice-merge pre-check startAskTurn runs (tests swap it to reach the write's own in-tx refusal). */
 let askSupersedePrecheck = askSupersedeRefusal;
 
-async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, files = [], synthetic = null, signedIn = null, reader = null, mcpOff = undefined, agentMode = undefined, handsFree = false, client = null, onUserRow = null, chatContext = null, scopeNote = null, supersedes = null, sendId = null, storySwitch = false }, { features = [] } = {}) {
+async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, files = [], synthetic = null, signedIn = null, reader = null, mcpOff = undefined, agentMode = undefined, handsFree = false, client = null, onUserRow = null, chatContext = null, scopeNote = null, supersedes = null, sendId = null, storySwitch = false, turnOrigin = null }, { features = [] } = {}) {
   // §6.2.2 ATOMIC re-check + slot reservation. Today every await between the
   // top 409/429 pair and here resolves in microtasks (validateModelEffort ->
   // composeCatalog; askBuildCatalog -> three synchronous better-sqlite3
@@ -9609,13 +9611,15 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
     // Issue 1064 slice 3: the tab tools. Like agent mode, never in a chat bound to a platform conversation: no page or
     // tool panel takes its tabs.
     const tabsOn = !surfaceMode && !chatBound && askTabsEnabled();
+    const widgetsOn = !surfaceMode && flagEnabled('chatWidgets');   // plan 01 C9: decided once per turn (the tools, the section, the line)
     const systemPrompt = composerMode ? await askComposerSystemPromptFor(catalog, { web, engine })
       : await askSystemPromptFor(catalog, { web, mcp: await askMcpPromptInput(mcp), commands: agentOn, engine, tabs: tabsOn && toolPanelOn(), design: tabsOn && askDesignHandoff(id) && !dChat,
-        designChat: !!dChat, designPictures: designPicturesReady(), chat: chatConv ? { platform: chatConv.platform } : null });
+        designChat: !!dChat, designPictures: designPicturesReady(), chat: chatConv ? { platform: chatConv.platform } : null, widgets: widgetsOn });
     // Shared terminal: what the user ran in this chat's Ask tabs since its last user turn (their commands never wake
     // the chat; an event turn leaves them for the next user turn).
     if (!synthetic && !chatBound && askCommandsEnabled()) headerCtx.personCommands = askCommands.takePersonCommands(id);
     if (tabsOn && toolPanelOn()) headerCtx.tabs = tabTools.headerTabs(id);
+    if (widgetsOn) headerCtx.widgets = widgetHeaderFacts(id);
     const header = askBuildContextHeader(headerCtx);
     // The open canvas rides the composer chat's turn prompt (never the 1 KB context header, which clips); a chat with a
     // design gets its [design chat] block (the design, its plan, the open build and the pins) the same way.
@@ -9656,6 +9660,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
       composer: composerMode ? ((askGetThread(id) || {}).composer || null) : null,
       design: !!dChat,
       ...(designRoots ? { designRoots } : {}),
+      widgets: widgetsOn, turnOrigin: turnOrigin || (synthetic ? 'event' : 'person'),   // D4: a person's message, else an event
       suggest: helpers.suggest,                     // ask-suggestion: a user's message only — an event turn suggests nothing
       ...(lockedDown ? {
         engine,
@@ -9688,6 +9693,8 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
         // A save_script in the MCP child is the same change a REST write makes (spec §3.3):
         // the open Scripts tabs drop their list and the composer marks its script list dirty.
         onScriptMutation: () => { emitChanged('scripts-changed', 'updated'); },
+        // A set_widgets that changed the column (the tool child's or the relay's): the open column re-reads it.
+        onWidgetMutation: ({ rev }) => { if (flagEnabled('chatWidgets')) broadcast({ type: 'ask-widgets', threadId: id, rev }); },
         trackRun: (input, { pin } = {}) => askTrackRun(id, input, pin ?? null),
         // #911 slice 2: the Command summaries helper job for a command card the chat left without a summary.
         summariseCommand: (c) => { void summariseCommandCard({ threadId: id, ...c },

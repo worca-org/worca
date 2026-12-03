@@ -8,7 +8,9 @@
 // is drawn whole, one still wider than its well at the 0.3 floor opens at its start edge, and no well is taller than
 // its placed graph needs. The transcript never scrolls sideways, its gutter is --chat-scrollbar-w with the dock fade
 // stopping at it, scrollers inside it keep the page's scrollbar-color (native bars), and its thumb (read from pixels)
-// is at least --chat-thumb-min long, proportional above that, inset at rest and wider on hover. Mock mode:
+// is at least --chat-thumb-min long, proportional above that, inset at rest and wider on hover. A chat with two widgets
+// (plan 02, 02-3; the Labs flag chatWidgets on): the column is 280px, the conversation keeps 480px, and the head's Widgets
+// button folds it to the chip above the composer and back. Mock mode:
 // `worca ui start --mock` as a child on a free port, with a scratch HOME and WORCA_HOME, at 1024 and 1440 px, dark theme. NOT part of `npm test`.
 // Run: npm run verify:chat-layout [-- --root DIR] [--label before|after] [--report-only]
 //   --root DIR    the tree whose CLI is started and whose store seeds the chats (default: this repo)
@@ -59,6 +61,7 @@ try {
   await mkdir(WH, { recursive: true });
   const REAL_ENV = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };   // Chrome keeps the real HOME, as verify-ask-forms does
   Object.assign(process.env, { HOME: home, USERPROFILE: home, WORCA_HOME: WH, WORCA_TEST_ALLOW_HOME_FALLBACK: '1' });
+  process.env.WORCA_FLAGS = 'chatWidgets';   // the widgets column (plan 02, 02-3), for the child's server too
   const port = await freePort();   // never the inherited PORT (the host app's 4317)
   const childEnv = { ...process.env };
   delete childEnv.FORCE_COLOR; delete childEnv.PORT;
@@ -160,6 +163,22 @@ try {
     store.appendMessage(long.id, { role: 'user', text: `Question ${i + 1}: why does the login fail?` });
     store.appendMessage(long.id, { role: 'assistant', status: 'done', text: LOREM });
   }
+  // Chat F — two widgets beside the conversation (plan 02, 02-3), stored as set_widgets stores them. The thread must
+  // exist first: the list is a column of the chat.
+  const { writeWidgetList, readWidgetDoc } = await import(pathToFileURL(path.join(ROOT, 'src/core/chat-widgets/store.mjs')).href);
+  const { checkWidgetInput } = await import(pathToFileURL(path.join(ROOT, 'src/shared/chat-widgets/check.mjs')).href);
+  const wg = store.createThread({ title: 'Layout: widgets' });
+  store.appendMessage(wg.id, { role: 'user', text: 'Keep the plan beside the chat.' });
+  store.appendMessage(wg.id, { role: 'assistant', status: 'done', text: 'Two cards beside the chat.' });
+  const wgIn = checkWidgetInput({ widgets: [
+    { id: 'plan', title: 'Plan', rows: [{ label: 'Split the work', state: 'done' }, { label: 'Review the split', state: 'ask' }] },
+    { id: 'notes', title: 'Notes', rows: [{ label: 'Keep the API stable' }, { label: 'Page with a cursor', value: 'later' }] },
+  ] });
+  if (wgIn.ok) writeWidgetList(wg.id, wgIn.widgets);
+  const wgDoc = readWidgetDoc(wg.id);
+  const wgCount = wgDoc && Array.isArray(wgDoc.widgets) ? wgDoc.widgets.length : 0;
+  check('the widget chat holds two widgets', wgCount === 2, JSON.stringify(wgDoc));
+  if (wgCount < 2) await shutdown(1);
 
   // ---- chrome + cdp (verify-run-monitor-cdp.mjs). Scrollbars stay drawn: the proof measures classic ones.
   profile = await mkdtemp(path.join(tmpdir(), 'worca-chatlayout-profile-'));
@@ -344,8 +363,27 @@ try {
   const near = (x, y, tol) => Math.abs(x - y) <= tol;
   const THREADS = [['cards', a.id, '.chat-rc .chat-rc-well .gv-world .node'], ['proposal', b.id, '.rpc-card .rpc-pick-branch'],
     ['workflows', c.id, '.ask-wfcard .gv-well .gv-world .node'], ['wide', wide.id, '.ask-md table'],
-    ['long', long.id, '.ask-transcript-col > .ask-msg:last-child']];
-  const CARDLESS = ['wide', 'long'];
+    ['long', long.id, '.ask-transcript-col > .ask-msg:last-child'], ['widgets', wg.id, '[data-chat-page] > .chat-widgets > section.chat-widget']];
+  const CARDLESS = ['wide', 'long', 'widgets'];
+  // The widgets column and the chip (plan 02, 02-3): the column's and the conversation's widths, the chip's place.
+  const TOGGLE = '.chat-widgets-toggle';
+  const WIDGETS = `(() => {
+    const page = document.querySelector('[data-chat-page]'); const R = (e) => (e ? e.getBoundingClientRect() : null);
+    const col = R(page.querySelector(':scope > .chat-widgets')), convo = R(page.querySelector(':scope > .chat-convo'));
+    const chip = page.querySelector('.chat-dock .ask-composer > .chat-widgets-chip'), box = R(page.querySelector('.chat-dock .ask-composer-box'));
+    const cb = chip && !chip.hidden ? R(chip) : null;
+    return { mode: page.dataset.widgets, colW: col ? col.width : 0, convoW: convo ? convo.width : 0,
+      cards: page.querySelectorAll(':scope > .chat-widgets > section.chat-widget').length,
+      chip: cb && cb.height > 0 ? { t: cb.top, b: cb.bottom, l: cb.left, r: cb.right } : null, box: box ? { t: box.top, l: box.left, r: box.right } : null };
+  })()`;
+  const pressToggle = async () => {
+    const at = await ev(`(() => { const b = document.querySelector('[data-chat-page] ' + ${JSON.stringify(TOGGLE)}); if (!b || b.hidden) return null;
+      const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    if (!at) return false;
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    return true;
+  };
   let n = 0;
   for (const w of WIDTHS) {
     for (const [t, id, ready] of THREADS) {
@@ -419,6 +457,26 @@ try {
         check(`${w}px ${t}: run proposal card — main checked out shows whole, on one row, the feature's tail inside the card`, set && branchOk(out, 'main') && !out.pick, JSON.stringify(out));
         await shot(`${LABEL}-${t}-${w}-checked-out.png`);
         await patchProject({ 'chat.sourceBranch': null });
+      }
+      if (t === 'widgets') {
+        const w0 = await ev(WIDGETS);
+        check(`${w}px ${t}: the widgets column shows both cards`, w0.mode === 'column' && w0.cards === 2, JSON.stringify(w0));
+        check(`${w}px ${t}: the widgets column is 280px`, near(w0.colW, 280, 0.5), JSON.stringify(w0));
+        check(`${w}px ${t}: the conversation keeps at least 480px beside the widgets`, w0.convoW >= 480, JSON.stringify(w0));
+        const pressed = await pressToggle();
+        const folded = pressed && await until(`document.querySelector('[data-chat-page]').dataset.widgets === 'chip'`);
+        await settle(`${w} ${t} chip`);
+        const w1 = await ev(WIDGETS);
+        check(`${w}px ${t}: a press on the head's Widgets button folds the column to the chip`, !!folded && w1.mode === 'chip', JSON.stringify(w1));
+        check(`${w}px ${t}: the chip sits above the composer, inside its column`, !!w1.chip && !!w1.box && w1.chip.b <= w1.box.t + 0.5
+          && w1.chip.l >= w1.box.l - 0.5 && w1.chip.r <= w1.box.r + 0.5, JSON.stringify(w1));
+        const w1m = await ev(MEASURE);
+        check(`${w}px ${t}: the page has no horizontal overflow with the chip`, w1m.overflowX <= 0, `scrollWidth - innerWidth = ${w1m.overflowX}`);
+        await shot(`${LABEL}-${t}-${w}-chip.png`);
+        const back = await pressToggle() && await until(`document.querySelector('[data-chat-page]').dataset.widgets === 'column'`);
+        await settle(`${w} ${t} column`);
+        const w2 = await ev(WIDGETS);
+        check(`${w}px ${t}: a second press brings the column back`, !!back && w2.mode === 'column' && near(w2.colW, 280, 0.5) && !w2.chip, JSON.stringify(w2));
       }
       if (t === 'cards') {
         // Scroll up the way a reader does (a wheel over the transcript), so the panel unpins and shows the pill.

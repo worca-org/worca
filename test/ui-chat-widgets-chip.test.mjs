@@ -1,0 +1,315 @@
+// test/ui-chat-widgets-chip.test.mjs — the chip, the sheet and the head's button of a chat's widgets (plan 02 C11, C13,
+// 02-3): where the column has no room the cards fold into one strip above the message box; a press opens the same
+// aside as a sheet over the page; the chat head's Widgets button closes the column for this chat and opens it again.
+// jsdom, a fake `fetch`, a fake `storage` and a fake panel ctx with the panel's slots (scrim, chip, head).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import { createChatWidgets } from '../ui/public/chat/widgets-column.mjs';
+import { WIDGETS_KEY } from '../ui/public/chat/widgets-layout.mjs';
+import { BUTTON_SPEC, STRAY_SPEC } from '../tools/button-audit.mjs';
+import { ICONS } from '../ui/public/icons.mjs';
+
+const A = 'ask_0000000a';
+const B = 'ask_0000000b';
+const BUILD = { id: 'build', title: 'Build', rows: [{ label: 'Compile', state: 'done' }, { label: 'Link', state: 'ask' }] };
+const PLANS = { id: 'plans', title: 'Plans', rows: [{ label: 'One', state: 'done' }] };
+const doc0 = (widgets, extra = {}) => ({ rev: 1, widgets, folded: [], hidden: [], holds: {}, ...extra });
+const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const settle = async (n = 4) => { for (let i = 0; i < n; i++) await tick(); };
+
+/** A Map-backed localStorage. */
+function memStorage(seed = {}) {
+  const m = new Map(Object.entries(seed));
+  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); }, m };
+}
+
+/** The panel's page with every slot of the widgets (C7), a fake ctx and the column mounted on it. */
+function rig({ docs = {}, pageW = 1056, chatsW = 340, thread = A, host = 'page', storage = memStorage(), winW = 1440 } = {}) {
+  const dom = new JSDOM('<!doctype html><html><body><div class="chat-page" data-chat-page data-widgets="none">'
+    + '<aside class="chat-history"></aside><div class="chat-convo"><header class="chat-head"><button class="opener-elsewhere">x</button>'
+    + '<span class="chat-widgets-head"></span></header>'
+    + '<div class="ask-composer"><div class="chat-widgets-chip" data-chat-widgets-chip role="group" aria-label="Widgets" hidden></div>'
+    + '<div class="ask-queue" hidden></div><div class="ask-composer-box"><textarea class="ask-input"></textarea></div></div></div>'
+    + '<aside class="chat-widgets" id="chat-widgets" aria-label="Widgets"></aside><div class="chat-widgets-scrim" hidden></div>'
+    + '<aside class="chat-panel" hidden></aside></div></body></html>', { url: 'http://localhost:4317/' });
+  const win = dom.window;
+  const doc = win.document;
+  Object.defineProperty(win, 'innerWidth', { value: winW, configurable: true });
+  const page = doc.querySelector('.chat-page');
+  const width = { page: pageW };
+  Object.defineProperty(page, 'clientWidth', { get: () => width.page, configurable: true });
+  const column = doc.querySelector('.chat-widgets');
+  const scrim = doc.querySelector('.chat-widgets-scrim');
+  const chip = doc.querySelector('.chat-widgets-chip');
+  const head = doc.querySelector('.chat-widgets-head');
+  const calls = [];
+  const fetch = async (url, opts = {}) => {
+    const method = (opts.method || 'GET').toUpperCase();
+    calls.push({ url: String(url), method, body: opts.body ? JSON.parse(opts.body) : null });
+    if (method === 'POST') return json(200, { rev: 2 });
+    const id = String(url).match(/^\/api\/ask\/threads\/(ask_[0-9a-f]{8})\/widgets$/)?.[1];
+    return json(200, docs[id] || doc0([]));
+  };
+  const state = { thread, host, chats: 0 };
+  const ctx = {
+    doc, win,
+    threadId: () => state.thread,
+    view: () => (state.thread ? 'thread' : 'home'),
+    host: () => state.host,
+    chatsPushWidth: () => chatsW,
+    panelWidth: () => 0,
+    watch: () => () => {},
+    announce: () => {},
+    attachment: () => null,
+    revealCard: () => {},
+    closeChats: () => { state.chats += 1; },
+  };
+  const host0 = createChatWidgets({
+    fetch, storage, now: () => 1_000_000, flagOn: () => true, onFlag: () => () => {},
+    openFile() {}, openRun() {}, openGroup() {}, openAttachment() {}, notify() {},
+  });
+  const handle = host0.mount({ page, column, scrim, chip, head }, ctx);
+  const press = (el) => el.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  const escape = (target) => {
+    const e = new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    target.dispatchEvent(e);
+    return e;
+  };
+  return {
+    win, doc, page, column, scrim, chip, head, handle, ctx, width, state, storage, calls, press, escape,
+    open: () => chip.querySelector('button.chat-widgets-chip-open'),
+    toggle: () => head.querySelector('button.chat-widgets-toggle'),
+    sheet: () => page.dataset.widgetsSheet === 'open',
+    go: (id) => { state.thread = id; },
+  };
+}
+
+test('chip: shows the first widget\'s mark, title and +N; named "Show widgets: Build and 1 more"', async () => {
+  const r = rig({ docs: { [A]: doc0([BUILD, PLANS]) } });
+  r.handle.relayout();
+  await settle();
+  assert.equal(r.page.dataset.widgets, 'chip', 'pageW 1056, chatsW 340: 436 left');
+  assert.equal(r.chip.hidden, false);
+  const open = r.open();
+  assert.ok(open, 'the chip\'s left part');
+  assert.equal(open.type, 'button');
+  assert.equal(open.getAttribute('aria-haspopup'), 'dialog');
+  assert.equal(open.getAttribute('aria-controls'), 'chat-widgets');
+  assert.equal(open.getAttribute('aria-expanded'), 'false');
+  assert.equal(open.getAttribute('aria-label'), 'Show widgets: Build and 1 more');
+  assert.equal(open.querySelector('.chat-widgets-chip-title').textContent, 'Build');
+  const more = open.querySelector('.chat-widgets-chip-more');
+  assert.equal(more.textContent, '+1');
+  assert.equal(more.hidden, false);
+  const dot = open.querySelector('.chat-widgets-chip-mark > .status-dot');
+  assert.ok(dot, 'the first widget\'s mark is the shared status dot');
+  assert.equal(dot.dataset.state, 'needs-you', 'widgetMark: a row that asks outranks a done one');
+  assert.deepEqual([...r.chip.children], [open], 'the button part stays empty in M2 (Δ6)');
+  // The column again: the chip hides.
+  r.width.page = 1216;
+  r.handle.relayout();
+  assert.equal(r.page.dataset.widgets, 'column');
+  assert.equal(r.chip.hidden, true);
+  r.handle.destroy();
+});
+
+test('chip: one widget reads "Show widgets: {title}"; no +N; no mark for written rows with no state', async () => {
+  const r = rig({ docs: { [A]: doc0([{ id: 'notes', title: 'Notes', rows: [{ label: 'One' }] }]) } });
+  r.handle.relayout();
+  await settle();
+  assert.equal(r.open().getAttribute('aria-label'), 'Show widgets: Notes');
+  assert.equal(r.open().querySelector('.chat-widgets-chip-more').hidden, true);
+  assert.equal(r.open().querySelector('.chat-widgets-chip-mark').children.length, 0, 'no mark');
+  r.handle.destroy();
+});
+
+test('chip: no button when no widget has one (Δ6: none can before 01-4)', async () => {
+  const withButton = { ...PLANS, buttons: [{ id: 'go', label: 'Go', propose: { title: 'Go' } }] };
+  const r = rig({ docs: { [A]: doc0([withButton]) } });
+  r.handle.relayout();
+  await settle();
+  assert.equal(r.chip.hidden, false);
+  assert.equal(r.chip.querySelector('.btn'), null, 'no button in the chip');
+  r.handle.destroy();
+});
+
+test('chip: opens the sheet, focus moves in, Escape and the scrim close it and give focus back', async () => {
+  const r = rig({ docs: { [A]: doc0([BUILD, PLANS]) } });
+  r.handle.relayout();
+  await settle();
+  assert.equal(r.column.getAttribute('role'), null, 'no dialog while closed (Δ1)');
+  assert.equal(r.handle.sheetOpen(), false);
+  const open = r.open();
+  open.focus();
+  r.press(open);
+  assert.equal(r.page.dataset.widgetsSheet, 'open');
+  assert.equal(r.handle.sheetOpen(), true);
+  assert.equal(r.state.chats, 1, 'opening the sheet closes the Chats overlay (Δ3)');
+  assert.equal(r.column.getAttribute('role'), 'dialog', 'a dialog only while open');
+  assert.equal(r.column.getAttribute('aria-label'), 'Widgets');
+  assert.equal(open.getAttribute('aria-expanded'), 'true');
+  assert.equal(r.scrim.hidden, false);
+  const firstFold = r.column.querySelector('section.chat-widget .chat-widget-fold');
+  assert.equal(r.doc.activeElement, firstFold, 'focus moves to the first card\'s fold button');
+  assert.equal(r.toggle().getAttribute('aria-pressed'), 'true', 'the sheet shows');
+
+  // Escape on the sheet closes it and gives focus back.
+  const e = r.escape(firstFold);
+  assert.equal(e.defaultPrevented, true);
+  assert.equal(r.sheet(), false);
+  assert.equal(r.column.getAttribute('role'), null);
+  assert.equal(r.scrim.hidden, true);
+  assert.equal(open.getAttribute('aria-expanded'), 'false');
+  assert.equal(r.doc.activeElement, open, 'focus back on what opened it');
+  assert.equal(r.toggle().getAttribute('aria-pressed'), 'false');
+
+  // The scrim closes it too.
+  r.press(open);
+  assert.equal(r.sheet(), true);
+  r.press(r.scrim);
+  assert.equal(r.sheet(), false);
+  assert.equal(r.doc.activeElement, open);
+
+  // An Escape the panel already handled (its onDocKeydown closed the sheet first) is not handled again.
+  r.press(open);
+  const other = r.doc.querySelector('.opener-elsewhere');
+  const handled = new r.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  handled.preventDefault();
+  r.column.querySelector('.chat-widget-fold').dispatchEvent(handled);
+  assert.equal(r.sheet(), true, 'a default-prevented Escape is the panel\'s');
+  other.focus();
+  r.handle.closeSheet();
+  assert.equal(r.sheet(), false, 'closeSheet() on the handle');
+  assert.equal(r.doc.activeElement, open, 'and gives focus back to the opener');
+  r.handle.destroy();
+});
+
+test('chip: the sheet closes by itself when the mode becomes column or none', async () => {
+  const r = rig({ docs: { [A]: doc0([BUILD]) } });
+  r.handle.relayout();
+  await settle();
+  r.press(r.open());
+  assert.equal(r.sheet(), true);
+  r.width.page = 1216;
+  r.handle.relayout();
+  assert.equal(r.page.dataset.widgets, 'column');
+  assert.equal(r.sheet(), false, 'room again: the column');
+  assert.equal(r.column.getAttribute('role'), null);
+  r.width.page = 1056;
+  r.handle.relayout();
+  r.press(r.open());
+  assert.equal(r.sheet(), true);
+  r.go(null);
+  r.handle.relayout();
+  assert.equal(r.page.dataset.widgets, 'none');
+  assert.equal(r.sheet(), false, 'off the chat: none');
+  assert.equal(r.scrim.hidden, true);
+  r.handle.destroy();
+});
+
+test('chip: the head\'s button closes the column for this chat and opens it again; a closed chat never opens by itself', async () => {
+  const storage = memStorage();
+  const r = rig({ docs: { [A]: doc0([BUILD]), [B]: doc0([PLANS]) }, pageW: 1216, storage });
+  r.handle.relayout();
+  await settle();
+  assert.equal(r.page.dataset.widgets, 'column', 'default open: the first widget shows in the column by itself');
+  const toggle = r.toggle();
+  assert.ok(toggle.matches('button.btn.btn-quiet.btn-icon.chat-head-btn.chat-widgets-toggle'));
+  assert.equal(toggle.type, 'button');
+  assert.equal(toggle.getAttribute('aria-label'), 'Widgets');
+  assert.equal(toggle.title, 'Widgets');
+  assert.equal(toggle.getAttribute('aria-controls'), 'chat-widgets');
+  assert.ok(toggle.querySelector('svg'), 'the panel-right icon');
+  assert.equal(toggle.getAttribute('aria-pressed'), 'true', 'the column shows');
+  r.press(toggle);
+  assert.equal(r.page.dataset.widgets, 'chip', 'column → closed, the chip');
+  assert.equal(r.sheet(), false);
+  assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(JSON.parse(storage.getItem(WIDGETS_KEY)), { v: 1, closed: [A] }, 'kept per chat in the browser');
+  // Another chat keeps its own: B opens by itself.
+  r.go(B);
+  r.handle.relayout();
+  await settle();
+  assert.equal(r.page.dataset.widgets, 'column', 'B was never closed');
+  // Back on A: it stays closed, however much room there is, and a signal never opens it.
+  r.go(A);
+  r.handle.relayout();
+  await settle();
+  assert.equal(r.page.dataset.widgets, 'chip', 'a closed chat never opens by itself');
+  r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev: 5 });
+  await settle();
+  assert.equal(r.page.dataset.widgets, 'chip');
+  // A second mount (a reload) reads the same list.
+  const r2 = rig({ docs: { [A]: doc0([BUILD]) }, pageW: 1216, storage });
+  r2.handle.relayout();
+  await settle();
+  assert.equal(r2.page.dataset.widgets, 'chip', 'after a reload too');
+  r2.handle.destroy();
+  // The head's button is the only way back: open, then the column when there is room.
+  r.press(toggle);
+  assert.equal(r.page.dataset.widgets, 'column');
+  assert.equal(r.sheet(), false);
+  assert.deepEqual(JSON.parse(storage.getItem(WIDGETS_KEY)), { v: 1, closed: [] });
+  // Closed with no room: open, then the sheet.
+  r.press(toggle);
+  r.width.page = 1056;
+  r.handle.relayout();
+  assert.equal(r.page.dataset.widgets, 'chip');
+  r.press(toggle);
+  assert.equal(JSON.parse(storage.getItem(WIDGETS_KEY)).closed.includes(A), false, 'opened for this chat');
+  assert.equal(r.page.dataset.widgets, 'chip', 'no room');
+  assert.equal(r.sheet(), true, '…so the sheet');
+  // The head's button closes the sheet.
+  r.press(toggle);
+  assert.equal(r.sheet(), false);
+  // The chip for want of room: the head's button opens the sheet, and writes nothing.
+  const before = storage.getItem(WIDGETS_KEY);
+  r.press(toggle);
+  assert.equal(r.sheet(), true);
+  assert.equal(storage.getItem(WIDGETS_KEY), before);
+  r.handle.destroy();
+});
+
+test('chip: the head\'s button is hidden while there is no widget and in the side column', async () => {
+  const r = rig({ docs: { [A]: doc0([]), [B]: doc0([BUILD]) }, pageW: 1216 });
+  r.handle.relayout();
+  await settle();
+  assert.equal(r.page.dataset.widgets, 'none');
+  assert.equal(r.toggle().hidden, true, 'no widget');
+  assert.equal(r.chip.hidden, true);
+  r.go(B);
+  r.handle.relayout();
+  await settle();
+  assert.equal(r.toggle().hidden, false);
+  r.state.host = 'dock';
+  r.handle.relayout();
+  assert.equal(r.page.dataset.widgets, 'chip', 'the side column always shows the chip');
+  assert.equal(r.toggle().hidden, true, 'the side column\'s head has no Widgets button');
+  assert.equal(r.chip.hidden, false);
+  r.handle.destroy();
+});
+
+test('chip: the chip\'s button and the head\'s are a .btn or a control the button audit knows by name (Δ4)', async () => {
+  const r = rig({ docs: { [A]: doc0([BUILD]) } });
+  r.handle.relayout();
+  await settle();
+  const buttons = [r.open(), r.toggle()];
+  const controls = BUTTON_SPEC.controls.join(',');
+  assert.deepEqual(buttons.filter((b) => !b.classList.contains('btn') && !b.closest(controls)).map((b) => b.className), []);
+  assert.ok(STRAY_SPEC.allow.includes('button.chat-widgets-chip-open'), 'by its exact name');
+  assert.equal(STRAY_SPEC.allow.some((a) => /chip"?\]/.test(a) && a.includes('*=')), false, 'never a chip wildcard');
+  const allow = STRAY_SPEC.allow.join(',');
+  assert.deepEqual(buttons.filter((b) => !b.classList.contains('btn') && !b.matches(allow)).map((b) => b.className), [],
+    'a live audit counts no stray');
+  // The head's icon (panel-right): a rounded rectangle with a line at its right third, its own glyph.
+  assert.ok(Object.hasOwn(ICONS, 'panel-right'));
+  assert.match(ICONS['panel-right'], /^<rect [^>]*rx="2"><\/rect><path d="M[\d.]+ [\d.]+v[\d.]+"><\/path>$/);
+  assert.equal(Object.keys(ICONS).find((k) => ICONS[k] === ICONS['panel-right']), 'panel-right', 'copies no earlier glyph');
+  const keys = Object.keys(ICONS);
+  assert.equal(keys[keys.indexOf('panel-right') + 1], 'briefcase', 'between issue and briefcase');
+  assert.equal(keys[keys.indexOf('panel-right') - 1], 'issue');
+  assert.match(r.toggle().innerHTML, /M[\d.]+ [\d.]+v[\d.]+/, 'the toggle draws it');
+  r.handle.destroy();
+});

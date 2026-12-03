@@ -14,10 +14,18 @@ test('verify:chat-layout keeps its #959 checks', () => {
     "every graph well is as wide as its card's content", 'the page has no horizontal overflow', 'scrollWidth - innerWidth',
     'revalidateWorkflowProposal', "'.ask-wfcard .gv-well .gv-world .node'", 'opens at 0.3x at its start edge', 'no well taller than its placed graph',
     'the transcript never scrolls sideways', 'tr.scrollWidth - tr.clientWidth', 'the transcript thumb is at least', 'above the minimum the thumb stays proportional',
-    'the hovered thumb fills out', "'Layout: wide answer'", "'Layout: long thread'", '--chat-scrollbar-w', 'scrollers inside the transcript stay native']) {
+    'the hovered thumb fills out', "'Layout: wide answer'", "'Layout: long thread'", '--chat-scrollbar-w', 'scrollers inside the transcript stay native',
+    // 02-3 Δ5: a chat with two widgets, the flag on, the column at 1024 and 1440, the head's button to the chip and back.
+    "process.env.WORCA_FLAGS = 'chatWidgets'", 'writeWidgetList(', 'readWidgetDoc(', "'Layout: widgets'",
+    'the widget chat holds two widgets', 'the widgets column is 280px', 'the conversation keeps at least 480px beside the widgets',
+    "'.chat-widgets-toggle'", 'a press on the head\'s Widgets button folds the column to the chip',
+    'the chip sits above the composer', 'a second press brings the column back']) {
     assert.ok(src.includes(needle), needle);
   }
   assert.ok(!src.includes('--hide-scrollbars'), 'the proof needs classic scrollbars drawn');
+  // The flag is set before the child's env is copied, so the CLI's server serves the column.
+  assert.ok(src.indexOf("process.env.WORCA_FLAGS = 'chatWidgets'") < src.indexOf('const childEnv = { ...process.env }'), 'the flag before childEnv');
+  assert.match(src, /const CARDLESS = \[[^\]]*'widgets'[^\]]*\]/, 'the widget chat has no message card');
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.match(pkg.scripts['verify:chat-layout'], /tools\/verify-chat-layout-cdp\.mjs/);
 });

@@ -24,7 +24,7 @@ test('ask-panel: shell — the Chat page, open/close as show/hide, ⌘K/Ctrl+K l
       const page = panel.root;
       assert.ok(page.classList.contains('chat-page') && page.hasAttribute('data-chat-page'));
       assert.deepEqual([...page.children].map((c) => `${c.tagName.toLowerCase()}.${c.classList[0]}`),
-        ['aside.chat-history', 'div.chat-scrim', 'div.chat-convo', 'aside.chat-panel']);
+        ['aside.chat-history', 'div.chat-scrim', 'div.chat-convo', 'aside.chat-widgets', 'div.chat-widgets-scrim', 'aside.chat-panel']);
       assert.equal(page.dataset.view, 'home', 'a new chat has no messages');
       assert.equal(page.dataset.panel, 'closed');
       assert.equal(page.querySelector(':scope > [data-chat-panel]').hidden, true);
@@ -99,6 +99,24 @@ test('ask-panel: shell — the Chat page, open/close as show/hide, ⌘K/Ctrl+K l
       modal.className = 'viewer-modal';
       doc.body.appendChild(modal);
       assert.equal(panel.ownsKey(esc(input)), false, 'a dialog over the page owns it');
+    } },
+    { name: 'ask-panel: ownsKey — an open widgets sheet is the panel\'s Escape (Δ2); a handle without sheetOpen owns nothing', run: async () => {
+      const sheet = { open: false };
+      const chatWidgets = { mount: () => ({ onSignal() {}, relayout() {}, reload() {}, destroy() {}, sheetOpen: () => sheet.open, closeSheet() { sheet.open = false; } }) };
+      const { panel, window } = makePanel({ deps: { chatWidgets } });
+      const esc = (target) => {
+        const e = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true });
+        Object.defineProperty(e, 'target', { value: target });
+        return e;
+      };
+      const input = panel.root.querySelector('textarea.ask-input');
+      panel.open();
+      assert.equal(panel.ownsKey(esc(input)), false, 'the sheet closed: nothing to close');
+      sheet.open = true;
+      assert.equal(panel.ownsKey(esc(input)), true, 'the sheet open: owned, so app.js\'s Escape arms stand down');
+      const old = makePanel({ deps: { chatWidgets: { mount: () => ({ onSignal() {}, relayout() {}, reload() {}, destroy() {} }) } } });
+      old.panel.open();
+      assert.equal(old.panel.ownsKey(esc(old.panel.root.querySelector('textarea.ask-input'))), false, '02-2a2\'s handle has no sheetOpen');
     } },
   ]);
 });

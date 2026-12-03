@@ -234,6 +234,48 @@ Files are copied into the chat. Credential files, and anything outside the chat'
 File paths and web links in answers, and the assistant's own tab tools, open in the tool panel
 ([Terminal](terminal.md#the-tool-panel)). This needs **Tool panel** in Settings › **Labs**, which is off by default.
 
+## Widgets beside the chat
+
+With **Chat widgets** on in Settings › **Labs** (off by default), the chat can keep a few small cards, called widgets,
+beside the conversation: a checklist for the work in hand, the plans of a run, a run's progress. The chat writes them
+with its `set_widgets` tool and reads them back with `get_widgets`, so it knows what you see. Turn the switch off and
+the chat has no widget tools and its prompt is as before. Widgets it already wrote stay stored, and show again when you
+turn it back on.
+
+- A chat keeps at most 6 widgets. Each has a title and up to 12 rows.
+- **Written rows** hold what the chat says: a label, a mark (done, waiting, a question for you, failed) and a short
+  value at the right. They change only when the chat writes again. A written row can open a run's file or a file of
+  this chat.
+- **Bound rows** follow a run by themselves: its state, its steps or its files. Worca fills them in from the run and
+  keeps them current while the run goes on, with no turn of the chat. A row can only name a run the chat can see and a
+  file that is there; the chat is told what to fix otherwise, and nothing is stored.
+- **Fold and hide are yours.** Click a widget's title to fold it, and again to unfold it. The × hides it. A widget you
+  hid stays hidden when the chat writes its widgets again: only you bring it back, by asking for it in a message.
+- An event (a run that ended, a scheduled run) can change the widgets too, but never brings back one you hid.
+- Widgets show in the Worca app only, never in a chat app such as Telegram or Discord.
+
+Where they show and how they look: [Widgets on screen](#widgets-on-screen).
+
+## Widgets on screen
+
+With **Chat widgets** on in Settings › **Labs** (off by default), a chat can keep small cards beside the conversation:
+a checklist, a list of plans, the files of a run. The chat writes them; they show to the right of the conversation
+whenever the conversation keeps at least 480px beside them. On a narrow window, a phone or in the side column they
+fold to one strip above the message box instead: the first card's mark and title, and "+N" for the others. Click it
+to open the cards in a sheet over the right side of the chat; Escape, a click beside the sheet or the head's
+**Widgets** button closes it, and the focus goes back to the strip.
+
+- A card has a title and a short count ("4 files"), then its rows. A row that names a file opens it in Worca's file
+  viewer: a run's file, or a file of this chat. A file that is no longer in the chat says so.
+- Click a card's title to fold it, and again to unfold it. The fold is kept for the chat.
+- The small × (shown when you point at the card) hides the card. **Undo** in the toast brings it back, unless the chat
+  changed its cards since.
+- The cards follow the chat as it writes them, with no reload.
+- The **Widgets** button in the chat's head (a panel icon) folds the column to the strip for this chat, and opens it
+  again. A chat you folded this way stays folded until you open it; the browser keeps the last 200 such chats. Where
+  the column has no room, the button opens the sheet. The button is not there while the chat has no widget, or in the
+  side column.
+
 ## Memory
 
 Say "remember …" or state a lasting preference, and Ask saves it to Worca's memory. Global memory is for how you

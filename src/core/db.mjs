@@ -66,7 +66,7 @@ const OPEN_BACKOFF_MS = 15;
 /** Latest schema version. Bump + append a new migration step when the DDL grows.
  *  Exported so migration tests assert "reached the module's current version"
  *  instead of hardcoding the number — a schema bump then touches no test file. */
-export const SCHEMA_VERSION = 111;
+export const SCHEMA_VERSION = 112;
 
 /** store_meta row holding the install's default guardrail set id (JSON string). */
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
@@ -925,7 +925,8 @@ const INCREMENTAL_COLUMNS = {
                             archived_at: 'TEXT',     // v75 (#948 s2): when the chat was archived; NULL = not archived
                             pinned_at: 'TEXT',       // v75 (#948 s2): when the chat was pinned; NULL = not pinned
                             group_id: 'TEXT',        // v76 (#948 s3): the chat's topic group (ask_chat_groups.id); NULL = ungrouped
-                            active_design_id: 'TEXT' },  // v110: the chat's active design (designs.id); NULL = its newest design
+                            active_design_id: 'TEXT',  // v110: the chat's active design (designs.id); NULL = its newest design
+                            widgets: 'TEXT' },  // v112 (chat widgets): the chat's widget column (JSON, src/core/chat-widgets/store.mjs); NULL = none
   shape_features:         { ship_mode: 'TEXT',        // v58 (D24): 'stacked' | 'one'; NULL = not shipped
                             ship_pr_url: 'TEXT',      // v58: the one PR (mode 'one'); NULL otherwise
                             shipped_at: 'TEXT',       // v58: when Ship as ran
@@ -3024,6 +3025,7 @@ export function migrate(db) {
     // v109 (Shaper D7): pipeline_events.meta — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps
     // v110 (several designs per chat): ask_threads.active_design_id — INCREMENTAL_COLUMNS
     // v111 (plan 06): ask_run_links.origin — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps
+    // v112 (chat widgets): ask_threads.widgets — INCREMENTAL_COLUMNS
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

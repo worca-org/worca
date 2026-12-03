@@ -316,7 +316,7 @@ export function webMcpEnv(web) {
  * (path.resolve(process.env.WORCA_HOME) or dirname(worcaHome())) — never
  * worcaHome() itself. The argv twins make the child independent of env forwarding.
  */
-export function buildMcpConfig({ homeBase, threadId, execPath = process.execPath, serverPath, env = process.env, reader = null, relay = null, web = null, extraServers = null, commands = null, proxy = null, tabs = null, engine = 'claude', model = null, skillRoot = null, designRoots = null, claudeAuth = null, git = undefined }) {
+export function buildMcpConfig({ homeBase, threadId, execPath = process.execPath, serverPath, env = process.env, reader = null, relay = null, web = null, extraServers = null, commands = null, proxy = null, tabs = null, engine = 'claude', model = null, skillRoot = null, designRoots = null, claudeAuth = null, git = undefined, widgets = false, turnOrigin = null }) {
   if (!serverPath) throw new Error('buildMcpConfig: serverPath is required');
   if (typeof homeBase !== 'string' || !homeBase.trim()) throw new Error('buildMcpConfig: homeBase is required');
   const base = resolvePath(homeBase);
@@ -360,6 +360,9 @@ export function buildMcpConfig({ homeBase, threadId, execPath = process.execPath
       // Agent mode (#574): the bridge URL only; its token rides spawnEnv (buildAskSpawnOptions), never this file.
       ...(commands && commands.url ? { WORCA_ASK_COMMANDS: JSON.stringify({ url: commands.url }) } : {}),
       ...(proxy && proxy.url ? { WORCA_ASK_PROXY: JSON.stringify({ url: proxy.url }) } : {}),
-      ...(tabs && tabs.url ? { WORCA_ASK_TABS: JSON.stringify({ url: tabs.url, ...(tabs.tabs ? { tabs: true } : {}), ...(tabs.design ? { design: true } : {}) }) } : {}) },
+      ...(tabs && tabs.url ? { WORCA_ASK_TABS: JSON.stringify({ url: tabs.url, ...(tabs.tabs ? { tabs: true } : {}), ...(tabs.design ? { design: true } : {}) }) } : {}),
+      // Chat widgets (plan 01 D3, D4): the server decided the chatWidgets flag for this turn; the turn's origin rides
+      // every classic turn (set_widgets refuses `show` outside a person's turn). The relay env carries neither.
+      ...(widgets ? { WORCA_ASK_WIDGETS: '1' } : {}), ...(turnOrigin ? { WORCA_ASK_TURN: turnOrigin } : {}) },
   });
 }

@@ -374,7 +374,7 @@ test('switch: one 32x18 pill track and a round knob (B6)', () => {
 });
 
 // One border level per card (B2). Inputs, buttons and segments keep theirs.
-const CARD_HOSTS = /\.(?:ask-card|chat-rc|shape-feature)(?![\w-])/;
+const CARD_HOSTS = /\.(?:ask-card|chat-rc|shape-feature|chat-widget)(?![\w-])/;
 const OWN_BORDER = /\b(?:btn|seg|textarea|input|select|field|switch|kbd)\b|input|textarea|select|:focus/;
 const IN_CARD = ['.qpanel', '.qblock', '.af-choice', '.af-form', '.issue-detail', '.opt-row', '.shape-plan-notes',
   '.outline-slice', '.shape-plan-outline-change', '.chat-rc-result', '.shape-card'];
@@ -388,6 +388,20 @@ test('no bordered box inside a bordered card (B2)', () => {
   assert.ok(ov, 'the in-card override rule exists');
   for (const c of IN_CARD) assert.ok(ov.sel.includes(`${c},`) || ov.sel.includes(`${c})`), `${c} is in the override`);
   assert.match(ov.body, /border:0;/);
+});
+
+test('chat widgets: no resting shadow, the 8px corner, 13px titles', () => {
+  // README S26, plan 02 D6: a widget card follows the system as it is (docs/design-system.md › Chat widgets).
+  const widget = ALL.filter((r) => splitTop(r.sel).some((s) => /\.chat-widgets?(?![\w-])|\.chat-widget-/.test(s)));
+  assert.ok(widget.length > 5, 'the part is in style.css');
+  assert.deepEqual(widget.filter((r) => /box-shadow/.test(r.body)).map((r) => where(r, 'box-shadow')), []);
+  const card = ALL.find((r) => r.sel === '.chat-widget' && !r.media);
+  assert.match(card.body, /border-radius:var\(--r-md\);/);
+  assert.match(card.body, /border:1px solid var\(--line-2\);/);
+  const title = ALL.find((r) => r.sel === '.chat-widget-title' && !r.media);
+  assert.match(title.body, /font-size:var\(--fs-body\);/);
+  assert.match(title.body, /font-weight:600;/);
+  assert.match(ALL.find((r) => r.sel === ':root').body, /--fs-body:13px;/);
 });
 
 test('run 4 D6: a question\'s options are divided rows, not boxes', () => {
@@ -1100,12 +1114,27 @@ test('the guide\'s status dot table lists exactly the .status-dot.is-* modifiers
   assert.ok(dotModifiers().includes('pulse'));
   assert.deepEqual(guideDots(), dotModifiers());
 });
-test('every dot value of RUN_STATES and RUN_MARK_DOTS has a .status-dot.is-* rule', async () => {
+test('every dot value of RUN_STATES, RUN_MARK_DOTS and DONE_CHECK has a .status-dot.is-* rule', async () => {
   const { RUN_STATES } = await import('../src/shared/run-model.mjs');
-  const { RUN_MARK_DOTS } = await import('../ui/public/status-dot.mjs');
+  const { RUN_MARK_DOTS, DONE_CHECK } = await import('../ui/public/status-dot.mjs');
   const have = new Set(dotModifiers());
-  const want = [...Object.values(RUN_STATES).map((v) => v.dot), ...Object.values(RUN_MARK_DOTS).map((v) => v.dot)];
+  const want = [...Object.values(RUN_STATES).map((v) => v.dot), ...Object.values(RUN_MARK_DOTS).map((v) => v.dot), DONE_CHECK.dot];
   assert.deepEqual([...new Set(want)].filter((d) => !have.has(d)), []);
+});
+test('the green check: 16px, --green, the glyph in --on-signal, no animation', () => {
+  const r = ALL.find((x) => x.sel === '.status-dot.is-done-check' && !x.media);
+  assert.ok(r, 'the rule exists');
+  assert.match(r.body, /width:\s*16px/);
+  assert.match(r.body, /height:\s*16px/);
+  assert.match(r.body, /color:\s*var\(--green\)/);
+  assert.doesNotMatch(r.body, /animation|box-shadow|#[0-9a-f]{3,8}\b|rgb\(/i);
+  const svg = ALL.find((x) => x.sel === '.status-dot.is-done-check > svg' && !x.media);
+  assert.ok(svg, 'the glyph rule exists');
+  assert.match(svg.body, /width:\s*16px/);
+  assert.match(svg.body, /height:\s*16px/);
+  const glyph = ALL.find((x) => x.sel === '.status-sym > g' && !x.media);
+  assert.match(glyph.body, /stroke:\s*var\(--on-signal\)/, 'the check is dark on --green (D5)');
+  assert.equal(ALL.some((x) => /is-done-check/.test(x.sel) && /animation/.test(x.body)), false, 'no animation');
 });
 test('the dashed ring: 12px, tokens only (--ink-3), cut by a mask, no shadow, no animation', () => {
   const r = ALL.find((x) => x.sel === '.status-dot.is-dashed-ring' && !x.media);

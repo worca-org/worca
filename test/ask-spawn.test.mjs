@@ -267,6 +267,19 @@ test('web on: native WebFetch/WebSearch stay denied and never allowed, and the w
   ]);
 });
 
+test('buildMcpConfig adds the switch and the origin only when given', () => {
+  const at = (more) => buildMcpConfig({ homeBase: '/h', threadId: 'ask_00000001', serverPath: '/s.mjs', env: {}, ...more }).mcpServers.worca.env;
+  assert.deepEqual(at({}), { WORCA_HOME: resolve('/h'), WORCA_ASK_THREAD_ID: 'ask_00000001' }, 'absent by default');
+  assert.deepEqual(at({ widgets: false, turnOrigin: null }), at({}));
+  assert.equal(at({ widgets: true }).WORCA_ASK_WIDGETS, '1');
+  assert.ok(!('WORCA_ASK_TURN' in at({ widgets: true })));
+  assert.equal(at({ turnOrigin: 'event' }).WORCA_ASK_TURN, 'event');
+  assert.ok(!('WORCA_ASK_WIDGETS' in at({ turnOrigin: 'event' })), 'the origin rides every turn, the switch only with the flag');
+  const relay = buildMcpConfig({ homeBase: '/h', threadId: 'ask_00000001', serverPath: '/s.mjs', env: {}, widgets: true, turnOrigin: 'person',
+    relay: { url: 'http://127.0.0.1:1/api/ask/relay', token: 'tok' } }).mcpServers.worca.env;
+  assert.deepEqual(relay, { WORCA_ASK_RELAY_TOKEN: 'tok', WORCA_ASK_THREAD_ID: 'ask_00000001' }, 'the relay child forwards lines only');
+});
+
 test('buildMcpConfig: unchanged without web; WORCA_ASK_WEB with web, never the key value (M1: the json sits in the chat cwd)', () => {
   const plain = buildMcpConfig({ homeBase: '/h', threadId: 't', serverPath: '/s.mjs', env: {} });
   assert.ok(!('WORCA_ASK_WEB' in plain.mcpServers.worca.env));

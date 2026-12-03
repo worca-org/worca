@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { renderStatusDot, paintStatusDot, markDot, RUN_MARK_DOTS } from '../ui/public/status-dot.mjs';
+import { renderStatusDot, paintStatusDot, markDot, RUN_MARK_DOTS, DONE_CHECK } from '../ui/public/status-dot.mjs';
 import { RUN_MARKS } from '../src/shared/shape/run-status.mjs';
 import { RUN_STATES } from '../src/shared/run-model.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -180,4 +180,24 @@ test('markDot is pure: the input model is not changed', () => {
   const m = Object.freeze(dev('working'));
   assert.doesNotThrow(() => markDot(m, 'after', 'after run 3'));
   assert.equal(m.dot, 'peach');
+});
+
+test('the green check: 16px, role img, named Done', () => {
+  assert.deepEqual(DONE_CHECK, { state: 'ready', dot: 'done-check', pulse: false, symbol: 'check', word: 'Done' });
+  assert.ok(Object.isFrozen(DONE_CHECK));
+  const el = doc.createElement('span');
+  paintStatusDot(el, DONE_CHECK);
+  assert.equal(el.className, 'status-dot is-done-check has-sym');
+  assert.equal(el.getAttribute('role'), 'img');
+  assert.equal(el.getAttribute('aria-label'), 'Done');
+  assert.equal(el.getAttribute('aria-hidden'), null);
+  const svg = el.querySelector('svg.status-sym');
+  assert.ok(svg, 'the symbol SVG');
+  assert.equal(el.dataset.symbol, 'check');
+  assert.ok(svg.querySelector('g path'), 'the check glyph');
+  const css = readStyleCss();
+  assert.match(css, /\.status-dot\.is-done-check\{width:16px;height:16px;color:var\(--green\);\}/);
+  assert.match(css, /\.status-dot\.is-done-check > svg\{width:16px;height:16px;\}/);
+  // After the 12px symbol rule, so the 16px wins at equal specificity.
+  assert.ok(css.indexOf('.status-dot.is-done-check{') > css.indexOf('.status-dot.has-sym{width:12px'));
 });

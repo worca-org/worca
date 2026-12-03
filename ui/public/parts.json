@@ -164,6 +164,7 @@
     "chat/chat-moments.css",
     "design/design.css",
     "chat/composer-bar.css",
+    "chat/chat-widgets.css",
     "chat/card-nesting.css"
   ],
   "html": [

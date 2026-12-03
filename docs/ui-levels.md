@@ -484,6 +484,7 @@ missing (`data-needs-git`), at every level.
 | Ask: a classified failure's raw-detail expander ("Details") | E |
 | Ask: proposal cards themselves | all (rule 4) |
 | Ask: files card (show_files) — image tiles, file rows, viewer | S — an answer is never hidden (rule 4) |
+| Chat: widgets beside the conversation (cards, their rows, fold, hide), the strip above the message box, the chat head's Widgets button | S — behind the `chatWidgets` flag |
 | Ask: the context ring and its popover's window fill and topics | S |
 | Ask: the chat scope pill and its menu (No project, projects, workspaces, Add project…) | S |
 | Ask: model picker (with its harness marks, a not-installed engine's *not installed* tag and Set up row, and *Set up a harness* when no engine is installed), cost meter, tool rows, branches, guardrails, "Open in New run" | A |

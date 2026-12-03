@@ -57,6 +57,7 @@ and pinned routes). See [split-by-feature.md](split-by-feature.md).
 | `ui/public/chat/chat-run-panel.css` | 92 |
 | `ui/public/chat/chat-scope.css` | 41 |
 | `ui/public/chat/chat-shell.css` | 149 |
+| `ui/public/chat/chat-widgets.css` | 35 |
 | `ui/public/chat/chat.html` | 3 |
 | `ui/public/chat/group-dialog.css` | 6 |
 | `ui/public/chat/metrics-card.css` | 58 |
@@ -74,6 +75,7 @@ and pinned routes). See [split-by-feature.md](split-by-feature.md).
 | `ui/routes/chat/thread-cards.mjs` | 794 |
 | `ui/routes/chat/thread-turns.mjs` | 363 |
 | `ui/routes/chat/threads.mjs` | 384 |
+| `ui/routes/chat/widgets.mjs` | 58 |
 
 ## new-run
 
