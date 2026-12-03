@@ -110,7 +110,7 @@ test('a node without a role review has no roles key; Auto ignores the project la
 });
 
 test('Shaper: a wf_shape pick reaches the planning, story and Verifier runs through resolveGraph', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-shp-'));
+  const dir = tmpDir('worca-cc-shp-');
   try {
     await setNodeModel(dir, 'wf_shape', 'n_plan', { model: 'claude-opus-5-5' });
     await setNodeModel(dir, 'wf_shape', 'n_verify', { model: 'claude-haiku-4-5' });
@@ -122,7 +122,7 @@ test('Shaper: a wf_shape pick reaches the planning, story and Verifier runs thro
 });
 
 test('Shaper: a wf_shape_ux pick shows on wf_shape_ux_req and not on wf_shape_req', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-shp-'));
+  const dir = tmpDir('worca-cc-shp-');
   try {
     await setNodeModel(dir, 'wf_shape_ux', 'n_plan', { model: 'claude-haiku-4-5' });
     assert.equal((await resolveGraph(dir, 'wf_shape_ux_req', REG())).nodes.n_plan.model, 'claude-haiku-4-5');
@@ -131,7 +131,7 @@ test('Shaper: a wf_shape_ux pick shows on wf_shape_ux_req and not on wf_shape_re
 });
 
 test('Shaper: a per-run overlay still beats the wf_shape project pick', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-shp-'));
+  const dir = tmpDir('worca-cc-shp-');
   try {
     await setNodeModel(dir, 'wf_shape', 'n_plan', { model: 'claude-opus-5-5' });
     const g = await resolveGraph(dir, 'wf_shape_req', REG(), undefined, { overlay: { nodes: { n_plan: { model: 'claude-haiku-4-5' } } } });

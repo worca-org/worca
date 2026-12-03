@@ -462,7 +462,7 @@ test('a run overlay fanOut true turns Implementation\'s fan-out on', async () =>
 });
 
 test('a project pick turns it on, and the run overlay still beats it', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'fanout-pick-'));
+  const dir = tmpDir('fanout-pick-');
   try {
     const reg = loadAgentRegistry();
     await setNodeModel(dir, 'wf_shape', 'n_impl', { fanOut: true });
