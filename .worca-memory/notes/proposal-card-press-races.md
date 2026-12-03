@@ -2,7 +2,7 @@
 name: proposal-card-press-races
 description: Read before changing or reviewing the compact run proposal card's press paths (startCard, Shape first, Decline, the sheet's Start) in ui/public/ask-panel.mjs; r
 paths: ui/public/ask-panel.mjs, ui/public/chat/run-proposal-card.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/chat/run-proposal-sheet.mjs
-updated: 2026-12-03T15:55:04.699Z
+updated: 2026-12-03T16:01:19.078Z
 author: Denislav Prinov
 ---
 
@@ -82,6 +82,12 @@ the input, click a textarea outside the card, read `document.activeElement`.
 - **Each press keeps its own `{ accepted }` record.** Only the press whose start passed `onAccept` idles the card.
 - **Side effects go in `onAccept`, never before `startCard`.** The lead's `commit()` is the case in point.
 - **Every `await` in a press path is followed by the same re-check**: busy, the gate, `dead`. See `shapeFirstReady()`.
+- **A press that goes ON after a chat switch (a panel-level hold) reads the open chat's state before its first await.**
+  `st.threadId`, `st.model` (`requirementsForCard`) and helpers that read them inside a loop (`collectCardExtras`) are
+  the OTHER chat's once `loadThread` ran: the run posted without its requirements and the 2nd attachment GET hit the
+  new chat (four-line card review cycle 2, a major; the old form's `startCard` had the same shape since the checkpoint
+  and also posted the new chat's `askThreadId`). Pin with a held attachment GET, `openChat(ctx, TID2)`, release, then
+  assert every GET URL, `askThreadId` and `requirements` (a user row with a `feature` block + `applyFlags({requirements:true})`).
 - **A focus intent records `at: doc.activeElement` AT THE PRESS, before any await**, and applies only while the
   focus is still there: on body, on a removed node, or inside the old card or its sheet.
   - TRAP (cycle 2, probed): taking `at` in `outcome()` / after `await dismissCard` records wherever the person moved
