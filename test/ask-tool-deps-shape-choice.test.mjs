@@ -52,6 +52,19 @@ test('propose_run on a big task returns askFirst; ask_question refuses before th
   assert.deepEqual(ok, { ok: true, card: shapeChoiceCard() });
 });
 
+test('Chat proposes Shaper itself: a big propose_run with `shape` mints the Shaper card at once and no question is asked', async () => {
+  const t = createThread();
+  const tools = toolsFor(t.id);
+  const r = await tools.call('propose_run', { ...BIG, shape: { perspectives: ['product'] } });
+  assert.equal(r.ok, true);
+  assert.equal(r.card.workflowId, 'wf_shape');
+  assert.ok(r.card.shape);
+  assert.equal(r.nudge, undefined);
+  assert.equal(r.askFirst, undefined);
+  const ask = await tools.call('ask_question', shapeChoiceAsk());
+  assert.equal(ask.ok, false);
+});
+
 test('propose_run: small task mints the card; runAsIs drops the nudge; an open question waits', async () => {
   const t = createThread();
   const tools = toolsFor(t.id);
