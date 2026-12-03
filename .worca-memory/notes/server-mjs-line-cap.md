@@ -2,7 +2,7 @@
 name: server-mjs-line-cap
 description: Read before adding lines to ui/server.mjs (a hard line cap reds two unrelated tests only in the full suite) or a probe orchestrator to its start handler
 paths: ui/server.mjs
-updated: 2026-11-30T21:40:23.136Z
+updated: 2026-12-03T11:21:12.550Z
 author: Denislav Prinov
 ---
 
@@ -12,7 +12,9 @@ then fail two tests only in the full suite:
 - `test/shape-server-slices.test.mjs` "C3: ui/server.mjs stays within its size cap" (`10936 > 10922`)
 - `test/split-by-feature-plan.test.mjs` "the real tree is fully covered…" ("over its ceiling")
 
-At `b7b5be31d` (2026-11-30) the cap is 10936 and the file is exactly 10936 lines: zero headroom.
+At `b7b5be31d` (2026-11-30) the cap is 10936 and the file is exactly 10936 lines: zero headroom. At `b811a8f65`
+(2026-12-03, dev after #1818) the file is 10917 lines, so it has 19 lines of headroom. A plan that "records a raise"
+there is wrong: a raise whose `to` equals the cap fails `from < to` (`test/split-by-feature-plan.test.mjs:274`).
 
 Only the `ui/server.mjs` entry is enforced. Every other `size-caps.json` entry is stale, and no test reads it.
 `nextCaps` only lowers caps, and `--write-caps` never runs in tests. At `b7b5be31d`, many files sat over their entries,
