@@ -23,6 +23,11 @@ review later checks the code against the checklists the plan ended with.
   offers **Shaper** next to **Run as is**, with an estimate of each.
 - **New run.** The New run page links to the same flow.
 
+In a browser Chat, a big task is asked about before it is proposed: Chat writes one line and shows a
+"plan it first?" question, **Use Shaper** or **Run as is**. The answer decides which card Chat proposes next, and
+nothing starts until you press **Start run** on it. The chip, the home pin and "just run it" skip the question.
+Channel chats (Discord and the like), the Workflows chat and chats that follow a Shaper feature are not asked.
+
 ## Questions
 
 A shaping run starts with Clarify. It asks at most 3 questions, each with lettered

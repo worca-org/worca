@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createAskTurn } from '../src/core/ask/turn.mjs';
 import { createThread, appendMessage, getMessage } from '../src/core/ask/store.mjs';
+import { shapeChoiceCard, shapeChoiceAsk } from '../src/core/ask/shape-choice.mjs';
 
 useTempHome(after);
 const push = (onEvent, raw) => onEvent({ type: raw.type, raw });
@@ -18,6 +19,7 @@ test('_onQuestion: the parent re-validates the input (child ok is not enough) an
   const turn = createAskTurn({ threadId: thread.id, assistantMessageId: asst.id, userMessageId: user.id, prompt: 'P', systemPrompt: 'S', restoredPrompt: 'R',
     model: 'claude-opus-5-5', effort: 'high', resumeSessionId: null, firstTurn: false, firstText: 'hi', deterministicTitle: null, mock: null, attachmentNames: {},
     deps: { onFrame: () => {}, onOutOfTurn: () => {}, generateTitle: async () => '', failedBecauseSignedOut: async () => false, claudeAuthState: async () => 'unknown',
+      shapeChoiceContext: () => ({ on: false, followsFeature: false, messages: [] }),
       runClaudeImpl: async (opts) => {
         const ok = '{"ok":true,"card":{}}';
         toolUse(opts.onEvent, 'msg_1', 'toolu_q3', 'mcp__worca__ask_question', Q('Refused?'));
@@ -35,4 +37,83 @@ test('_onQuestion: the parent re-validates the input (child ok is not enough) an
   await turn.run();
   const cards = getMessage(asst.id).blocks.filter((b) => b.kind === 'card');
   assert.deepEqual(cards.map((c) => [c.state, c.card.type, c.card.question]), [['proposed', 'question', 'First?']]);
+});
+
+// ── "Plan it first?" (shape-choice.mjs): the parent's half of the gate ──
+const bigCard = (extra = {}) => ({ brief: 'build it', projectKey: 'demo-00000001', nudge: { reason: 'large', size: 'large', openDecisions: ['a', 'b'], perspectives: ['product'] }, ...extra });
+async function runShapeTurn({ context, calls, validate = async () => ({ ok: true, card: bigCard() }) }) {
+  const thread = createThread();
+  const user = appendMessage(thread.id, { role: 'user', text: 'hi' });
+  const asst = appendMessage(thread.id, { role: 'assistant', text: '', status: 'streaming' });
+  const turn = createAskTurn({ threadId: thread.id, assistantMessageId: asst.id, userMessageId: user.id, prompt: 'P', systemPrompt: 'S', restoredPrompt: 'R',
+    model: 'claude-opus-5-5', effort: 'high', resumeSessionId: null, firstTurn: false, firstText: 'hi', deterministicTitle: null, mock: null, attachmentNames: {},
+    deps: { onFrame: () => {}, onOutOfTurn: () => {}, generateTitle: async () => '', failedBecauseSignedOut: async () => false, claudeAuthState: async () => 'unknown',
+      validateProposal: validate, shapeChoiceContext: context,
+      runClaudeImpl: async (opts) => {
+        calls.forEach(([name, input, out], i) => { toolUse(opts.onEvent, 'msg_1', `toolu_${i}`, `mcp__worca__${name}`, input); toolResult(opts.onEvent, `toolu_${i}`, JSON.stringify(out)); });
+        push(opts.onEvent, RESULT);
+        return { text: '', exitCode: 0 };
+      } },
+  });
+  await turn.run();
+  return getMessage(asst.id).blocks;
+}
+const browser = (state = []) => () => ({ on: true, followsFeature: false, messages: state });
+const answeredBlock = (choice) => ({ kind: 'card', id: 'card_q', state: 'answered', card: { ...shapeChoiceCard(), choice } });
+const askFirstOut = { ok: false, askFirst: true };
+
+test('shape-choice parent: a big propose_run in a browser thread mints no card and no notice; ask_question then mints the canonical card', async () => {
+  const blocks = await runShapeTurn({ context: browser(), calls: [
+    ['propose_run', { brief: 'build it', assess: { size: 'large', openDecisions: ['a', 'b'] } }, askFirstOut],
+    ['ask_question', { ...shapeChoiceAsk(), question: 'my own words', why: 'mine' }, { ok: true, card: {} }],
+  ] });
+  const cards = blocks.filter((b) => b.kind === 'card');
+  assert.equal(blocks.some((b) => b.kind === 'notice'), false);
+  assert.equal(cards.length, 1);
+  assert.deepEqual(cards[0].card, shapeChoiceCard());
+  assert.equal(cards[0].state, 'proposed');
+});
+
+test('shape-choice parent: ask_question mints nothing without the gate having asked, or with other options', async () => {
+  const early = await runShapeTurn({ context: browser(), calls: [['ask_question', shapeChoiceAsk(), { ok: true, card: {} }]] });
+  assert.equal(early.filter((b) => b.kind === 'card').length, 0);
+  const other = await runShapeTurn({ context: browser(), calls: [
+    ['propose_run', { brief: 'x' }, askFirstOut], ['ask_question', Q('Other?'), { ok: true, card: {} }]] });
+  assert.equal(other.filter((b) => b.kind === 'card').length, 0);
+});
+
+test('shape-choice parent: a channel thread (gate off) mints today\'s cards', async () => {
+  const off = () => ({ on: false, followsFeature: false, messages: [] });
+  const blocks = await runShapeTurn({ context: off, calls: [['propose_run', { brief: 'x' }, { ok: true }], ['ask_question', Q('Which?'), { ok: true, card: {} }]] });
+  const cards = blocks.filter((b) => b.kind === 'card');
+  assert.deepEqual(cards.map((c) => c.card.type ?? 'run'), ['run', 'question']);
+  assert.ok(cards[0].card.nudge, 'the run card keeps its nudge');
+});
+
+test('shape-choice parent: after "Run as is" the card mints without nudge; after "Use Shaper" a shaped card mints; no second ask', async () => {
+  const asIs = await runShapeTurn({ context: browser([{ blocks: [answeredBlock('run_as_is')] }]), calls: [['propose_run', { brief: 'x' }, { ok: true }]] });
+  const run = asIs.filter((b) => b.kind === 'card');
+  assert.equal(run.length, 1);
+  assert.equal('nudge' in run[0].card, false);
+  const shaped = await runShapeTurn({ context: browser([{ blocks: [answeredBlock('use_shaper')] }]),
+    validate: async () => ({ ok: true, card: bigCard({ shape: { perspectives: ['product', 'qa'] }, nudge: undefined }) }),
+    calls: [['propose_run', { brief: 'x', shape: { perspectives: ['product', 'qa'] } }, { ok: true }]] });
+  assert.deepEqual(shaped.filter((b) => b.kind === 'card')[0].card.shape, { perspectives: ['product', 'qa'] });
+});
+
+test('shape-choice parent: with a question open, a second big propose_run mints nothing and ask_question adds no second card', async () => {
+  const open = { kind: 'card', id: 'card_q', state: 'proposed', card: shapeChoiceCard() };
+  const blocks = await runShapeTurn({ context: browser([{ blocks: [open] }]), calls: [
+    ['propose_run', { brief: 'x' }, { ok: false, waiting: true }], ['ask_question', shapeChoiceAsk(), { ok: true, card: {} }]] });
+  assert.equal(blocks.filter((b) => b.kind === 'card').length, 0);
+  assert.equal(blocks.some((b) => b.kind === 'notice'), false);
+});
+
+test('shape-choice parent: a rejected proposal still gives its notice; a context reader that throws mints as today', async () => {
+  const rejected = await runShapeTurn({ context: browser(), validate: async () => ({ ok: false, errors: ['nope'] }), calls: [['propose_run', { brief: 'x' }, { ok: false }]] });
+  assert.deepEqual(rejected.filter((b) => b.kind === 'notice').map((b) => b.text), ['Proposal rejected: nope']);
+  const thrown = await runShapeTurn({ context: () => { throw new Error('db'); }, calls: [['propose_run', { brief: 'x' }, { ok: true }]] });
+  const cards = thrown.filter((b) => b.kind === 'card');
+  assert.equal(cards.length, 1);
+  assert.ok(cards[0].card.nudge);
 });
