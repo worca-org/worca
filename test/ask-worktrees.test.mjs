@@ -111,6 +111,46 @@ test('caps: 6th per-thread and 16th global are refused with actionable errors', 
   for (const tt of others) await removeThreadWorktrees(tt.id);
 });
 
+test('global cap: opening frees the oldest clean checkout of an idle chat; changed or recent ones are kept', async () => {
+  const repo = await freshRepo();
+  const p = (await addProject({ name: 'awt-free', path: repo })).find((x) => x.name === 'awt-free');
+  const open = (tid) => openAskWorktree({ threadId: tid, projectKey: p.key, ref: 'main' });
+  const idleFor = (wt, minutesAgo) => {
+    const ts = new Date(Date.now() - minutesAgo * 60_000).toISOString();
+    prepare('UPDATE ask_worktrees SET updated_at = ? WHERE id = ?').run(ts, wt.worktreeId);
+    prepare('UPDATE ask_threads SET updated_at = ? WHERE id = ?').run(ts, wt.threadId);
+  };
+  const threads = [];
+  const wts = [];
+  for (let i = 0; i < ASK_LIMITS.worktreesGlobal; i++) {
+    const tt = createThread(); threads.push(tt);
+    wts.push(await open(tt.id));
+  }
+  const [dirty, oldest, newer] = wts;
+  idleFor(dirty, 300);
+  idleFor(oldest, 200);
+  idleFor(newer, 120);
+  await writeFile(join(dirty.path, 'notes.txt'), 'mine\n');   // an untracked file someone made in the chat's terminal
+
+  const t2 = createThread(); threads.push(t2);
+  const got = await open(t2.id);
+  assert.ok(got && existsSync(got.path), 'the open succeeds at the cap');
+  assert.equal(getAskWorktree(oldest.threadId, oldest.worktreeId), null, 'the oldest clean idle checkout was freed');
+  assert.ok(!existsSync(oldest.path));
+  assert.ok(existsSync(join(dirty.path, 'notes.txt')), 'a checkout with changes is never freed');
+  assert.ok(getAskWorktree(newer.threadId, newer.worktreeId), 'only one is freed per open');
+
+  // The next one frees `newer`; after that only the dirty and the recent ones are left, so the cap refuses.
+  const t3 = createThread(); threads.push(t3);
+  await open(t3.id);
+  assert.equal(getAskWorktree(newer.threadId, newer.worktreeId), null);
+  const t4 = createThread(); threads.push(t4);
+  await assert.rejects(() => open(t4.id), /global worktree cap reached \(15\): every checkout belongs to a chat active in the last hour or has changes/);
+  assert.ok(existsSync(join(dirty.path, 'notes.txt')));
+
+  for (const tt of threads) await removeThreadWorktrees(tt.id);
+});
+
 test('run-id sugar: a single-project run resolves the feature branch; a workspace run needs projectKey and resolves the member branch; a deleted branch errors with the get_run_diff hint', async () => {
   await checkRows([
     { name: 'run-id sugar: single-project run resolves the feature branch; deleted branch errors with the diff hint', run: async () => {
