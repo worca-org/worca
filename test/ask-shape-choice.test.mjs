@@ -108,10 +108,12 @@ test('shapeChoiceState: last card decides; a run card after it uses the choice u
 });
 
 test('readShapeChoiceContext: browser thread on; bound, composer, no id or a read failure off; a Shaper link follows', () => {
-  const readers = { conversationForThread: () => null, listMessages: () => [{ blocks: [] }], listRunLinks: () => [], findPipelineRowById: () => null, featureOfPipeline: () => null };
+  const readers = { conversationForThread: () => null, listMessages: () => [{ blocks: [] }], listRunLinks: () => [], findPipelineRowById: () => null, featureOfPipeline: () => null, designIdForThread: () => null };
   assert.deepEqual(readShapeChoiceContext('t1', { readers }), { on: true, followsFeature: false, messages: [{ blocks: [] }] });
   assert.equal(readShapeChoiceContext('t1', { readers: { ...readers, conversationForThread: () => ({ id: 'c' }) } }).on, false);
   assert.equal(readShapeChoiceContext('t1', { composer: true, readers }).on, false);
+  assert.equal(readShapeChoiceContext('t1', { readers: { ...readers, designIdForThread: () => 'd_000000000001' } }).on, false, 'a design chat');
+  assert.equal(readShapeChoiceContext('t1', { readers: { ...readers, designIdForThread: () => { throw new Error('x'); } } }).on, false);
   assert.equal(readShapeChoiceContext('', { readers }).on, false);
   assert.equal(readShapeChoiceContext('t1', { readers: { ...readers, listMessages: () => { throw new Error('x'); } } }).on, false);
   const link = [{ pipelineId: 'p1' }];

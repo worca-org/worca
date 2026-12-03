@@ -57,6 +57,8 @@ project's working tree, so nothing is ever committed to your repo.
                                         holds several; NULL = its newest design).
                                         v111: expression indexes on scheduled_runs.request for a feature's
                                         tickets (idx_scheduled_runs_slice_feature, _verify_feature).
+                                        v112: Shaper node picks of the other Shaper ids (config_workflow_nodes) move into
+                                        wf_shape; the old rows are removed; wires and feedbacks untouched.
   backup-<ts>/                          legacy JSON archived on first upgrade (see below)
   store/no-project-00000000/            runs without a project: one store, the History group "No project";
                                         a run's work/ moves into its pipeline folder as work/ when it ends

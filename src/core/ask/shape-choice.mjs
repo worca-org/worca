@@ -2,13 +2,14 @@
 // card carries `nudge`) makes no card: Chat asks "Use Shaper / Run as is" and the answer decides the next card. One pure
 // gate, applied by BOTH sides: the MCP child (tools.mjs propose_run, through tool-deps.mjs) and the parent (turn.mjs
 // _onProposal), which mints the card whatever the child answered. Channel chats, the external MCP surface, the Workflows
-// composer and chats that follow a Shaper feature are never gated.
+// composer, design chats and chats that follow a Shaper feature are never gated.
 import { validateQuestion } from './question-card.mjs';
 import { conversationForThread } from '../chat/conversations.mjs';
 import { listMessages, listRunLinks } from './store.mjs';
 import { featureOfPipeline } from '../shape/features.mjs';
 import { findPipelineRowById } from '../artifacts.mjs';
 import { isShapeWorkflowId } from '../shape/run.mjs';
+import { designIdForThread } from '../design/chat-thread.mjs';
 
 export const SHAPE_CHOICE_FLOW = 'shape-choice';
 export const SHAPE_CHOICE_IDS = Object.freeze(['use_shaper', 'run_as_is']);
@@ -131,7 +132,7 @@ export function shapeChoiceToolResult(gate) {
     note: 'A "plan it first?" question is already open in this chat: no card was made. Say it waits for their answer and end your turn.' };
 }
 
-const DEFAULT_READERS = { conversationForThread, listMessages, listRunLinks, findPipelineRowById, featureOfPipeline };
+const DEFAULT_READERS = { conversationForThread, listMessages, listRunLinks, findPipelineRowById, featureOfPipeline, designIdForThread };
 
 /** The gate's inputs for a thread. Any failure gives `on: false`: today's behaviour. */
 export function readShapeChoiceContext(threadId, { composer = false, readers } = {}) {
@@ -140,6 +141,7 @@ export function readShapeChoiceContext(threadId, { composer = false, readers } =
     if (!threadId || composer) return off;
     const r = { ...DEFAULT_READERS, ...(readers || {}) };
     if (r.conversationForThread(threadId)) return off;
+    if (r.designIdForThread(threadId)) return off;
     const messages = r.listMessages(threadId) || [];
     const followsFeature = (r.listRunLinks(threadId) || []).some((l) => {
       if (!l || !l.pipelineId) return false;

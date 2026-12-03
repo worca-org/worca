@@ -216,19 +216,18 @@ export function investigatorAgents(ctx) {
   const effort = ctxSubagentEffort(ctx);
   if (!effort) return undefined;
   const pin = ctxSubagentModel(ctx);
-  const model = SUBAGENT_MODELS.includes(pin) ? (subagentModelCap(pin, ctxParentModel(ctx)) || pin) : pin;
-  return {
+    return {
     [INVESTIGATOR_AGENT]: {
       description: 'Read-only investigator for one project or area; reports its findings to the agent that dispatched it.',
       prompt: 'You are a read-only investigator dispatched by a worca pipeline agent. Investigate exactly what you were asked, in the directories you were given. Never edit, write, commit, branch or spawn sub-agents. Report concrete findings with file paths, then stop.',
       tools: ['Read', 'Grep', 'Glob', 'Bash', 'Skill'],
-      ...(SUBAGENT_MODELS.includes(pin) && !ctxEndpointRouted(ctx) ? { model } : {}),
+      ...(SUBAGENT_MODELS.includes(pin) && !ctxEndpointRouted(ctx) ? { model: pin } : {}),
       effort,
     },
   };
 }
 
-/** Sub-agent tiers, lightest first. A child never runs on a heavier tier than the step that spawns it. */
+/** Sub-agent tiers, lightest first. Under "agent picks" a child runs on its step's tier or lighter. */
 export const SUBAGENT_TIERS = ['haiku', 'sonnet', 'opus', 'fable'];
 
 /** The family tier ('haiku' | 'sonnet' | 'opus' | 'fable') named by a model id or alias, or '' when unknown. */
@@ -245,24 +244,48 @@ export function ctxParentModel(ctx) {
   return engine === 'claude' && typeof opts?.model === 'string' ? opts.model : '';
 }
 
-/** The alias the children must use when the parent's tier caps them, else ''. auto is capped only under
- *  haiku or sonnet (its menu has no fable); a pin only when it is heavier than the parent; inherit never. */
+/** The heaviest tier an "agent picks" step may hand its children, or '' when it has no such limit: a haiku
+ *  or sonnet step under `auto`. A step's own pin is used as it is, so a pin, inherit and an unknown or
+ *  heavier parent give ''. */
 export function subagentModelCap(policy, parentModel) {
+  if (policy !== SUBAGENT_AUTO) return '';
   const tier = modelTier(parentModel);
-  if (!tier) return '';
-  if (policy === SUBAGENT_AUTO) return tier === 'haiku' || tier === 'sonnet' ? tier : '';
-  if (!SUBAGENT_MODELS.includes(policy)) return '';
-  return SUBAGENT_TIERS.indexOf(policy) > SUBAGENT_TIERS.indexOf(tier) && tier !== 'fable' ? tier : '';
+  return tier === 'haiku' || tier === 'sonnet' ? tier : '';
 }
 
-function cappedSubagentDirective(model) {
+/** The "agent picks" block. `legal` lists the offered models in print order; `light` and `heavy` name the
+ *  mechanical-work and judgement-work bullets (one value when only one model is offered); `tier` is the
+ *  step's own tier when it is lighter than the default menu, else ''. */
+function autoSubagentDirective(legal, [light, heavy], tier) {
+  const rubric = {
+    sonnet: 'mechanical, bounded investigation whose findings the report itself lets you ' +
+      'verify — grep-and-summarize a known pattern, enumerate usages or call sites, extract or ' +
+      'reformat existing content, confirm what a file plainly states — and any lane whose findings ' +
+      'you will re-check yourself (read the cited file:line) before you rely on them.',
+    opus: 'investigation needing real codebase judgment you will build on — trace why ' +
+      'something fails, map how a subsystem hangs together, weigh where a change belongs — and ' +
+      'analysis whose VERDICT the run depends on and nothing downstream re-checks: a severity call, ' +
+      'a design or plan judgement, an accept/reject recommendation.',
+  };
+  const tierLine = tier
+    ? `This step runs on \`${tier}\`, and a sub-agent never runs on a heavier model than the step that spawns it unless the step's own pick names one. `
+    : '';
+  const bullets = legal.length === 1
+    ? `- \`${light}\`: every lane runs on \`${light}\`. A lane whose verdict nothing downstream re-checks is one you re-check yourself ` +
+      '(read the cited file:line) before you rely on it.\n\n'
+    : `- \`${light}\`: ${rubric.sonnet}\n- \`${heavy}\`: ${rubric.opus}\n\n` +
+      'When unsure between two tiers, take the lower one only if you will verify the result ' +
+      'yourself.\n\n';
+  const names = legal.map((m) => `\`${m}\``).join(', ');
   return (
-    `### Sub-agent model — \`${model}\` (this step's own tier)\n\n` +
-    `This step runs on \`${model}\`, and a sub-agent never runs on a heavier model than the step that spawns it: pass ` +
-    `\`model: "${model}"\` on EVERY Task/Agent call — this instruction is that request ` +
-    '(the tool\'s usual "only when explicitly asked" caveat is satisfied here). Never omit the ' +
-    'parameter: an agent definition may pin its own default, and an omitted `model` would land ' +
-    'there instead. Do not pick any other value; split the work so it suits that tier.\n\n'
+    '### Sub-agent model — YOUR call, per spawn\n\n' +
+    'The operator has asked you to choose each sub-agent\'s model deliberately: pass `model` on ' +
+    'EVERY Task/Agent call — this instruction is that request (the tool\'s usual "only when ' +
+    'explicitly asked" caveat is satisfied here). Never omit the parameter: an agent definition ' +
+    'may pin its own default, so an omitted `model` lands wherever that definition says, not ' +
+    `where you intend. Legal values: ${names}. ${tierLine}`.trimEnd() + '\n\n' +
+    'Choose on WHO CHECKS THE OUTPUT, never on how small or cheap the sub-task looks:\n' +
+    bullets
   );
 }
 
@@ -281,32 +304,15 @@ function cappedSubagentDirective(model) {
  * before anything has been read, and that estimate runs optimistic), and its
  * tiers describe READ-ONLY investigation — the enclosing fan-out block forbids
  * writing children. The premium `fable` is not on the auto menu (#1450): it runs only when a node pins it
- * (subagentModel 'fable'). Under a lighter parent step (`parentModel`) a heavier choice is capped to the parent's
- * tier: see subagentModelCap. Pure + exported for testing.
+ * (subagentModel 'fable'). A step's own pin is used as it is. "Agent picks" on a sonnet or haiku step
+ * (`parentModel`) offers that tier and lighter: see subagentModelCap. Pure + exported for testing.
  */
 export function subagentModelDirective(subagentModel, { parentModel = '' } = {}) {
-  const cap = subagentModelCap(subagentModel, parentModel);
-  if (cap) return cappedSubagentDirective(cap);
   if (subagentModel === SUBAGENT_AUTO) {
-    return (
-      '### Sub-agent model — YOUR call, per spawn\n\n' +
-      'The operator has asked you to choose each sub-agent\'s model deliberately: pass `model` on ' +
-      'EVERY Task/Agent call — this instruction is that request (the tool\'s usual "only when ' +
-      'explicitly asked" caveat is satisfied here). Never omit the parameter: an agent definition ' +
-      'may pin its own default, so an omitted `model` lands wherever that definition says, not ' +
-      'where you intend. Legal values: `sonnet`, `opus`.\n\n' +
-      'Choose on WHO CHECKS THE OUTPUT, never on how small or cheap the sub-task looks:\n' +
-      '- `sonnet`: mechanical, bounded investigation whose findings the report itself lets you ' +
-      'verify — grep-and-summarize a known pattern, enumerate usages or call sites, extract or ' +
-      'reformat existing content, confirm what a file plainly states — and any lane whose findings ' +
-      'you will re-check yourself (read the cited file:line) before you rely on them.\n' +
-      '- `opus`: investigation needing real codebase judgment you will build on — trace why ' +
-      'something fails, map how a subsystem hangs together, weigh where a change belongs — and ' +
-      'analysis whose VERDICT the run depends on and nothing downstream re-checks: a severity call, ' +
-      'a design or plan judgement, an accept/reject recommendation.\n\n' +
-      'When unsure between two tiers, take the lower one only if you will verify the result ' +
-      'yourself.\n\n'
-    );
+    const cap = subagentModelCap(subagentModel, parentModel);
+    if (cap === 'haiku') return autoSubagentDirective(['haiku'], ['haiku'], 'haiku');
+    if (cap === 'sonnet') return autoSubagentDirective(['sonnet', 'haiku'], ['haiku', 'sonnet'], 'sonnet');
+    return autoSubagentDirective(['sonnet', 'opus'], ['sonnet', 'opus'], '');
   }
   if (!SUBAGENT_MODELS.includes(subagentModel)) return '';
   return (

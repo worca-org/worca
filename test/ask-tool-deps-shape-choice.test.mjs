@@ -6,6 +6,7 @@ import { defaultToolDeps } from '../src/core/ask/tool-deps.mjs';
 import { createThread as makeThread, appendMessage, updateThread } from '../src/core/ask/store.mjs';
 import { createConversation } from '../src/core/chat/conversations.mjs';
 import { shapeChoiceAsk, shapeChoiceCard } from '../src/core/ask/shape-choice.mjs';
+import { createDesign } from '../src/core/design/store.mjs';
 import { createProposalValidator } from '../src/core/ask/proposal.mjs';
 
 useTempHome(after);
@@ -28,6 +29,9 @@ test('defaultToolDeps: shapeChoice on a browser thread only', () => {
   assert.ok(defaultToolDeps({ threadId: bound.id }).chatQuestions);
   const composer = createThread({ mode: 'composer' });
   assert.equal(defaultToolDeps({ threadId: composer.id }).shapeChoice, null);
+  const designChat = createThread();
+  createDesign({ kind: 'web', title: 'D', threadId: designChat.id });
+  assert.equal(defaultToolDeps({ threadId: designChat.id }).shapeChoice, null, 'a chat that holds a design is never asked');
 });
 
 test('propose_run on a big task returns askFirst; ask_question refuses before the gate, accepts the ask input, refuses others', async () => {

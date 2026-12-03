@@ -134,12 +134,12 @@ test('the executor prompt dispatches worca-investigator for a pinned node', asyn
   assert.match(buildAgentPrompt({ ...base, node: { ...node, subagentEffort: '' } }), /BEST-FIT/);
 });
 
-test('investigator definition: the pinned model is capped by the parent step\'s tier', async () => {
+test('investigator definition: a pinned model is used as it is', async () => {
   const withParent = (model, extra = {}, engine = 'claude') => ({ ...pinned(extra), claudeOpts: { engine, model } });
   await checkRows([
-    { name: 'the definition\'s pinned model is lowered to the parent\'s tier', run: () => {
-      assert.equal(investigatorAgents(withParent('claude-sonnet-5-5'))[INVESTIGATOR_AGENT].model, 'sonnet');
-      assert.equal(investigatorAgents(withParent('haiku', { subagentModel: 'sonnet' }))[INVESTIGATOR_AGENT].model, 'haiku');
+    { name: 'the definition\'s pinned model is the pin under a lighter step', run: () => {
+      assert.equal(investigatorAgents(withParent('claude-sonnet-5-5'))[INVESTIGATOR_AGENT].model, 'opus');
+      assert.equal(investigatorAgents(withParent('haiku', { subagentModel: 'sonnet' }))[INVESTIGATOR_AGENT].model, 'sonnet');
     } },
     { name: 'an opus parent keeps the opus pin', run: () => {
       assert.equal(investigatorAgents(withParent('claude-opus-5-5'))[INVESTIGATOR_AGENT].model, 'opus');
@@ -151,7 +151,7 @@ test('investigator definition: the pinned model is capped by the parent step\'s 
       assert.equal('model' in investigatorAgents(withParent('sonnet', { subagentModel: 'auto' }))[INVESTIGATOR_AGENT], false);
       assert.equal('model' in investigatorAgents(withParent('sonnet', { endpointRouted: true }))[INVESTIGATOR_AGENT], false);
     } },
-    { name: 'prompt and definition agree on the capped model', run: () => {
+    { name: 'prompt and definition agree on the pinned model', run: () => {
       const ctx = withParent('claude-sonnet-5-5');
       const m = investigatorAgents(ctx)[INVESTIGATOR_AGENT].model;
       assert.match(fanOutDirective(true, { subagentModel: 'opus', parentModel: 'claude-sonnet-5-5' }), new RegExp('`model: "' + m + '"`'));
