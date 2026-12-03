@@ -1719,3 +1719,320 @@ test('M2 (cycle 2): a fields read still in flight when the issue type changes is
   assert.equal(asked.mapping, undefined, 'the old type\'s remembered mapping is not applied');
   assert.equal(asked.extra, undefined, 'nor its required defaults');
 });
+
+// ── GitHub: the same dialogs with the rules the tracker declares (GitHub issues, Step 10) ──
+const GH = { plugin: 'github-source', sourceId: 'github', profile: 'octo' };
+const GH_RULES = { repoScoped: true, projectWord: 'repository', ticketWord: 'issue', shortName: 'GitHub', sectionTargets: ['comment', 'skip'],
+  worcaLabel: false, priority: false, issueTypeOptional: true, editableTitle: true, maxText: 65536 };
+const GH_URL = 'https://github.com/octo/shop/issues/13';
+const GH_LINK = { ...LINK, key: 'octo/shop#13', url: GH_URL, tracker: 'GitHub' };
+const GH_TRACKERS = [{ plugin: 'github-source', sourceId: 'github', name: 'GitHub', multiProfile: false, profiles: [{ id: 'octo', label: 'octo' }], rules: GH_RULES }];
+const ghOptions = (b) => ({ projects: [{ value: 'octo/shop', label: 'octo/shop' }, { value: 'octo/web', label: 'octo/web' }],
+  ...(b.project ? { issueTypes: b.project === 'octo/shop' ? [{ value: 'Bug', label: 'Bug' }, { value: 'Task', label: 'Task' }] : [] } : {}) });
+const GH_SETUP_ROUTES = (setup = null) => ({ [`GET ${SETUP_URL}`]: { setup, trackers: GH_TRACKERS, defaultProfile: GH },
+  [`POST ${SETUP_URL}/options`]: ghOptions, [`PUT ${SETUP_URL}`]: (b) => ({ setup: { ...b } }) });
+const ghFields = (b = {}) => ({ conn: GH, connection: 'octo', project: { value: b.project || 'octo/shop', label: b.project || 'octo/shop' },
+  issueType: { value: b.issueType || '', label: b.issueTypeName || 'None' }, labels: [], fixedLabel: null, priority: null, criteria: { target: 'description' },
+  summary: 'Cancel an order before it ships', title: 'Cancel an order before it ships' });
+const GH_NAMES = { 'gh-labels': 'Labels', 'gh-assignees': 'Assignees', 'gh-milestone': 'Milestone', 'gh-type': 'Issue type' };
+const ghPreview = (b = {}, over = {}) => preview({ tracker: 'GitHub', rules: GH_RULES, previewHash: `g-${JSON.stringify(b)}`, fields: ghFields(b), ...over });
+/** A GitHub preview that follows the body: the repository it names, the comment a section went to and the values it sets. */
+const ghFollow = (b) => {
+  const extras = Object.entries(b.extra || {}).map(([id, v]) => {
+    const none = v === null || (Array.isArray(v) && !v.length);
+    return { id, name: GH_NAMES[id] || id, text: none ? 'None' : [].concat(v).join(', '), ...(none ? { cleared: true } : {}) };
+  });
+  const sends = [{ id: 'description', name: 'Description', text: '## Goal\n\nCancel an order.' },
+    ...(Object.values(b.mapping || {}).includes('@comment') ? [{ id: '@comment', name: 'New comment', text: 'The goal changed.' }] : []), ...extras];
+  return ghPreview(b, { mode: b.mode, sends, ...(b.mode === 'update' ? { key: 'octo/shop#13', link: { key: 'octo/shop#13', madeOn: '26 Oct', lastOn: '26 Oct' },
+    changes: [{ line: 'Goal: 1 line changed', id: null }] } : {}) });
+};
+const ghPicks = (current = {}) => [
+  { id: 'gh-labels', name: 'Labels', kind: 'list', multi: true, allowed: [{ value: 'bug', label: 'bug' }, { value: 'ui', label: 'ui' }], ...(current.labels ? { current: current.labels } : {}) },
+  { id: 'gh-assignees', name: 'Assignees', kind: 'list', multi: true, allowed: [{ value: 'ann', label: '@ann' }] },
+  { id: 'gh-milestone', name: 'Milestone', kind: 'list', multi: false, allowed: [{ value: '3', label: 'Q4 launch' }, { value: '4', label: 'Q1 cleanup' }],
+    ...(current.milestone ? { current: current.milestone } : {}) }];
+/** The read for a GitHub create (the pickers empty) or for an existing issue (its own values current, and a new comment offered). */
+const ghRead = (b = {}, over = {}) => readOf({ targets: [{ id: 'description', name: 'Description', kind: 'text' }],
+  sections: [{ key: 'goal', heading: 'Goal' }, { key: 'edge_cases', heading: 'Edge cases' }],
+  sectionTargets: b.mode === 'existing' ? ['comment', 'skip'] : ['skip'], title: 'Cancel an order before it ships',
+  settable: ghPicks(b.mode === 'existing' ? { labels: ['bug'], milestone: '3' } : {}), rules: GH_RULES, remembered: { map: {}, values: {} }, ...over });
+const GH_F = (over = {}) => feature({ export: XV({ tracker: { name: 'GitHub' }, ...over }) });
+const openGh = (routes = {}, f = GH_F()) => openExport(f, { ...GH_SETUP_ROUTES(), [`POST ${PREVIEW_URL}`]: ghFollow, [`POST ${FIELDS_URL}`]: ghRead, ...routes });
+/** An imported feature: Export asks what to do, and Continue previews the update of its issue. */
+const openGhUpdate = async (routes = {}) => {
+  const m = await openGh({ [`POST ${EXPORT_URL}`]: () => exportAnswer('updated', 'octo/shop#13'), ...routes }, GH_F({ link: GH_LINK }));
+  q('again-continue').click();
+  await settle();
+  return m;
+};
+const pickMany = (sel, values) => { for (const o of sel.options) o.selected = values.includes(o.value); sel.dispatchEvent(new window.Event('change')); };
+const picked = (sel) => [...sel.selectedOptions].map((o) => o.value);
+
+test('T10.6 R-gh-11: an imported feature shows the link it follows, read-only, in the issue words; Export again says it replaces the description and comments', async () => {
+  await openGh({}, GH_F({ link: GH_LINK }));
+  assert.ok(text(q('again-update').closest('label')).includes('Replaces its description with the sections you choose and adds a comment saying what changed.'));
+  q('again-continue').click();
+  await settle();
+  assert.deepEqual([q('export-link').value, q('export-link').readOnly], [GH_URL, true]);
+  assert.equal(text(dlg().querySelector('label[for="req-exp-link"]')), 'octo/shop#13 · the issue this feature follows');
+});
+
+test('T10.7 R-gh-12: New comment for Goal and Not sent for Edge cases: the mapping goes with the preview and the send; a New comment block shows', async () => {
+  const { calls } = await openGhUpdate();
+  assert.deepEqual(optionTexts(q('export-map-goal')), ['Description', 'New comment', 'Not sent']);
+  pick(q('export-map-goal'), '@comment');
+  await settle();
+  pick(q('export-map-edge_cases'), '@skip');
+  await settle();
+  assert.deepEqual(lastBody(calls, PREVIEW_URL).mapping, { goal: '@comment', edge_cases: '@skip' });
+  assert.equal(text(dlg().querySelector('[data-send="@comment"] .req-export-sendhead')), '→ New comment');
+  q('export-go').click();
+  await settle();
+  assert.deepEqual(calls.find((c) => c.url === EXPORT_URL).body.mapping, { goal: '@comment', edge_cases: '@skip' });
+});
+
+test('M4.1: a remembered New comment is pre-selected; one the tracker does not offer on create falls back to Description', async () => {
+  const remembered = { map: { goal: '@comment', edge_cases: '@skip' }, values: {} };
+  const { calls } = await openGhUpdate({ [`POST ${FIELDS_URL}`]: (b) => ghRead(b, { remembered }) });
+  assert.deepEqual([q('export-map-goal').value, q('export-map-edge_cases').value], ['@comment', '@skip']);
+  assert.deepEqual(lastBody(calls, PREVIEW_URL).mapping, { goal: '@comment', edge_cases: '@skip' });
+  q('export-cancel').click();
+  await openGh({ [`POST ${FIELDS_URL}`]: (b) => ghRead(b, { remembered }) });
+  assert.deepEqual([q('export-map-goal').value, q('export-map-edge_cases').value], ['description', '@skip']);
+});
+
+test('T10.8 R-gh-13: the pickers start from what the issue has; only what changed is sent; None clears the milestone', async () => {
+  const { calls } = await openGhUpdate();
+  assert.deepEqual([q('export-pick-gh-labels').multiple, picked(q('export-pick-gh-labels')), q('export-pick-gh-milestone').value], [true, ['bug'], '3']);
+  assert.deepEqual(optionTexts(q('export-pick-gh-milestone')), ['None', 'Q4 launch', 'Q1 cleanup']);
+  assert.equal(dlg().querySelectorAll('#req-exp-fields-h').length, 1, 'no second heading');
+  assert.equal(lastBody(calls, PREVIEW_URL).extra, undefined, 'nothing changed yet');
+  pickMany(q('export-pick-gh-labels'), ['bug', 'ui']);
+  await settle();
+  assert.deepEqual(lastBody(calls, PREVIEW_URL).extra, { 'gh-labels': ['bug', 'ui'] }, 'the full new list; the milestone is unchanged and not sent');
+  pick(q('export-pick-gh-milestone'), '');
+  await settle();
+  assert.deepEqual(lastBody(calls, PREVIEW_URL).extra, { 'gh-labels': ['bug', 'ui'], 'gh-milestone': null });
+  assert.ok(text(dlg().querySelector('.req-export-desc')).includes('Milestone: None (removed from the issue)'));
+  q('export-go').click();
+  await settle();
+  assert.deepEqual(calls.find((c) => c.url === EXPORT_URL).body.extra, { 'gh-labels': ['bug', 'ui'], 'gh-milestone': null });
+});
+
+test('T10.9: a description over the limit shows the sentence above Send and disables it', async () => {
+  await openGh({ [`POST ${PREVIEW_URL}`]: (b) => ({ ...ghFollow(b), tooLong: [{ id: 'description', name: 'Description', chars: 70000, limit: 65536 }] }) });
+  assert.equal(q('export-go').disabled, true);
+  assert.equal(text(q('export-toolong')), 'The description is 70,000 characters; GitHub takes at most 65,536. Send fewer sections, or send some to a new comment.');
+});
+
+test('T10.10 R-gh-14: another repository reads its lists again: nothing picked for the first goes to the second; the edited title stays', async () => {
+  const { calls } = await openGh();
+  typeIn(q('export-need-title'), 'Cancel before shipping');
+  pickMany(q('export-pick-gh-labels'), ['ui']);
+  await settle();
+  assert.deepEqual(lastBody(calls, PREVIEW_URL).extra, { 'gh-labels': ['ui'] });
+  const asked = (url) => calls.filter((c) => c.url === url).length;
+  const [options, fields] = [asked(`${SETUP_URL}/options`), asked(FIELDS_URL)];
+  pick(q('export-project'), 'octo/web');
+  await settle();
+  assert.ok(asked(`${SETUP_URL}/options`) > options, 'the repository types are read again');
+  assert.equal(asked(FIELDS_URL), fields + 1);
+  assert.deepEqual(lastBody(calls, FIELDS_URL), { ...GH, mode: 'new', project: 'octo/web', issueType: '' });
+  const body = lastBody(calls, PREVIEW_URL);
+  assert.deepEqual([body.project, body.issueType, body.extra, body.title], ['octo/web', '', undefined, 'Cancel before shipping']);
+  assert.deepEqual([q('export-need-title').value, picked(q('export-pick-gh-labels'))], ['Cancel before shipping', []]);
+  assert.equal(q('export-type').closest('.req-export-fld').hidden, true, 'octo/web has no issue types');
+});
+
+test('T10.11 R-gh-15: the title is pre-filled under "GitHub needs these"; Send waits while it is empty', async () => {
+  await openGh();
+  assert.equal(text(dlg().querySelector('#req-exp-need-h')), 'GitHub needs these');
+  assert.deepEqual([q('export-need-title').value, q('export-go').disabled], ['Cancel an order before it ships', false]);
+  typeIn(q('export-need-title'), '');
+  assert.equal(q('export-go').disabled, true);
+  typeIn(q('export-need-title'), 'Cancel early');
+  await settle();
+  assert.equal(q('export-go').disabled, false);
+});
+
+test('T10.19 (m8): a GitHub create has a Title input and no read-only Summary, Priority or Labels row', async () => {
+  await openGh();
+  const shown = [...dlg().querySelectorAll('.req-export-fields > .req-export-fld')].filter((x) => !x.hidden);
+  assert.deepEqual(shown.map((x) => text(x.firstChild)), ['Project', 'Issue type']);
+  assert.ok(q('export-need-title'));
+  assert.equal(q('export-lab-in'), null);
+  assert.equal(dlg().querySelector('.req-export-fixed'), null);
+});
+
+test('T10.12 R-gh-16: a create sends the title, the issue type and the values; the page names the new issue', async () => {
+  const { calls, host } = await openGh({ [`POST ${EXPORT_URL}`]: () => exportAnswer('created', 'Octo/Shop#13') });
+  assert.deepEqual(optionTexts(q('export-type')), ['None', 'Bug', 'Task']);
+  pick(q('export-type'), 'Bug');
+  await settle();
+  pickMany(q('export-pick-gh-labels'), ['ui']);
+  await settle();
+  q('export-go').click();
+  await settle();
+  const sent = calls.find((c) => c.url === EXPORT_URL).body;
+  assert.deepEqual(sent, { mode: 'create', issueType: 'Bug', issueTypeName: 'Bug', title: 'Cancel an order before it ships', extra: { 'gh-labels': ['ui'] },
+    previewHash: ghFollow(lastBody(calls, PREVIEW_URL)).previewHash }, 'what was previewed is what is sent');
+  assert.equal(text(host.querySelector('.req-export-done')), 'Created Octo/Shop#13');
+});
+
+test('T10.12: choosing None for the issue type sends issueType ""', async () => {
+  const { calls } = await openGh({ [`POST ${EXPORT_URL}`]: () => exportAnswer('created', 'Octo/Shop#13') });
+  pick(q('export-type'), 'Bug');
+  await settle();
+  pick(q('export-type'), '');
+  await settle();
+  assert.deepEqual([lastBody(calls, PREVIEW_URL).issueType, q('export-type').value], ['', '']);
+});
+
+const REFUSED = { error: 'GitHub refused two fields.', refused: true, fields: [
+  { id: 'gh-labels', name: 'Labels', message: 'The label “gone” does not exist.', kind: 'list', multi: true, allowed: [{ value: 'bug', label: 'bug' }] },
+  { id: 'gh-milestone', name: 'Milestone', message: 'The milestone is closed.', kind: 'list', multi: false, allowed: [{ value: '4', label: 'Q1 cleanup' }] }] };
+
+test('T10.13 R-gh-17 (m8): a refusal shows each message under its picker, with no second input; the pickers show what is there now', async () => {
+  await openGh({ [`POST ${EXPORT_URL}`]: { __status: 409, body: REFUSED } });
+  pickMany(q('export-pick-gh-labels'), ['bug', 'ui']);
+  await settle();
+  q('export-go').click();
+  await settle();
+  const under = (id) => text(q(`export-pick-${id}`).closest('.req-export-fld').querySelector('.req-export-refmsg'));
+  assert.deepEqual([under('gh-labels'), under('gh-milestone')], ['The label “gone” does not exist.', 'The milestone is closed.']);
+  assert.equal(dlg().querySelectorAll('.req-export-refmsg').length, 2);
+  assert.deepEqual([q('export-need-gh-labels'), q('export-need-gh-milestone')], [null, null]);
+  assert.deepEqual(optionTexts(q('export-pick-gh-labels')), ['bug'], 'a label that is gone disappears');
+  assert.deepEqual(picked(q('export-pick-gh-labels')), ['bug']);
+  assert.equal(q('export-go').disabled, false);
+});
+
+test('M8 (I5): after a refusal narrowed the labels the preview follows, and a stale answer that resets them redraws the picker: it shows what is sent', async () => {
+  let sends = 0;
+  // the label "ui" is gone from GitHub: the refusal and every later read list only "bug", so the picker's lists do not change under it
+  const gone = (b) => { const r = ghRead(b); if (sends) r.settable[0].allowed = [{ value: 'bug', label: 'bug' }]; return r; };
+  const { calls } = await openGh({ [`POST ${FIELDS_URL}`]: gone, [`POST ${EXPORT_URL}`]: () => {
+    sends += 1;
+    return sends === 1 ? { __status: 409, body: { error: 'GitHub refused a label.', refused: true, fields: [{ ...REFUSED.fields[0], message: 'The label “ui” does not exist.' }] } } : STALE_ANSWER;
+  } });
+  pickMany(q('export-pick-gh-labels'), ['bug', 'ui']);
+  await settle();
+  q('export-go').click();
+  await settle();
+  assert.deepEqual(picked(q('export-pick-gh-labels')), ['bug']);
+  assert.deepEqual(lastBody(calls, PREVIEW_URL).extra, { 'gh-labels': ['bug'] }, 'the preview is read again for what is now chosen');
+  q('export-go').click();
+  await settle();
+  // the stale answer reads the fields again: the choices are the defaults, and the picker shows them
+  assert.deepEqual(picked(q('export-pick-gh-labels')), []);
+  assert.equal(lastBody(calls, PREVIEW_URL).extra, undefined);
+});
+
+test('R-gh-17: a refusal without a field shows as a message line', async () => {
+  await openGh({ [`POST ${EXPORT_URL}`]: { __status: 409, body: { error: 'GitHub refused it.', refused: true, fields: [{ message: 'Something is wrong.' }] } } });
+  q('export-go').click();
+  await settle();
+  assert.ok(text(dlg().querySelector('.req-export-needs')).includes('Something is wrong.'));
+});
+
+test('T10.14 R-gh-18: a denied send shows the permission sentence and the dialog stays', async () => {
+  const sentence = 'GitHub refused the export: the token needs the “Issues: Read and write” permission.';
+  await openGh({ [`POST ${EXPORT_URL}`]: { __status: 403, body: { error: sentence, denied: true, permission: 'Issues: Read and write' } } });
+  q('export-go').click();
+  await settle();
+  assert.equal(text(dlg().querySelector('[role="alert"]')), sentence);
+  assert.equal(q('export-go').disabled, false);
+});
+
+test('T10.15 R-gh-19 (m8): a read that failed: no section selects or pickers, the line says so, Send works; no Priority, Labels or fixed label', async () => {
+  const { calls } = await openGh({ [`POST ${FIELDS_URL}`]: () => ({ targets: [], required: [], sections: [], settable: [], readFailed: true, remembered: null }),
+    [`POST ${EXPORT_URL}`]: () => exportAnswer('created', 'Octo/Shop#13') });
+  const d = dlg();
+  assert.equal(d.querySelector('.req-export-map').hidden, true);
+  assert.equal(d.querySelector('[data-ui^="export-pick-"]'), null);
+  assert.equal(d.querySelector('.req-export-needs').hidden, true);
+  assert.equal(text(d.querySelector('p.hint[data-ui="export-read-failed"]')), "Worca could not read the repository's lists, so the whole spec goes to the description.");
+  assert.equal(q('export-go').disabled, false);
+  assert.deepEqual([q('export-prio').closest('.req-export-fld').hidden, q('export-lab-in'), d.querySelector('.req-export-fixed')], [true, null, null]);
+  assert.ok([...d.querySelectorAll('.req-export-fields > .req-export-fld')].some((x) => !x.hidden && text(x.firstChild) === 'Summary'), 'the feature title is shown as it is');
+  q('export-go').click();
+  await settle();
+  assert.equal(calls.find((c) => c.url === EXPORT_URL).body.title, undefined, 'the feature title goes as it is');
+});
+
+test('T10.16 (M1): a comment over the limit shows the sentence and disables Add; a denied Add keeps the dialog and the chip', async () => {
+  const COMMENT = 'Updated in Worca since the last export (26 Oct)\n\nFrom Worca FEAT-7\n';
+  const long = [{ id: '@comment', name: 'Comment', chars: 70000, limit: 65536 }];
+  let tooLong = long;
+  const sentence = 'GitHub refused the export: the token needs the “Issues: Read and write” permission.';
+  const { host, calls } = await openGh({ [`POST ${PREVIEW_URL}`]: (b) => (b.mode === 'comment'
+    ? ghPreview(b, { mode: 'comment', ticket: null, fields: null, comment: COMMENT, previewHash: 'c1', tooLong }) : ghFollow(b)),
+  [`POST ${EXPORT_URL}`]: { __status: 403, body: { error: sentence, denied: true, permission: 'Issues: Read and write' } } }, GH_F({ link: GH_LINK }));
+  q('again-comment').click();
+  q('again-continue').click();
+  await settle();
+  assert.equal(q('comment-add').disabled, true);
+  assert.equal(text(q('export-toolong')), 'The comment is 70,000 characters; GitHub takes at most 65,536.');
+  q('comment-back').click();
+  await settle();
+  tooLong = [];
+  q('again-comment').click();
+  q('again-continue').click();
+  await settle();
+  assert.equal(q('comment-add').disabled, false);
+  q('comment-add').click();
+  await settle();
+  assert.equal(calls.filter((c) => c.url === EXPORT_URL).length, 1);
+  assert.equal(text(dlg().querySelector('[role="alert"]')), sentence);
+  assert.equal(q('comment-add').disabled, false);
+  assert.equal(text(q('export-chip', host)), 'octo/shop#13');
+});
+
+test('T10.20 (m9): the GitHub dialog says issue and repository; Jira keeps ticket and project', async () => {
+  await openGh({}, GH_F());
+  const d = dlg();
+  assert.equal(q('export-link').placeholder, 'Paste an issue link');
+  assert.equal(text(d.querySelector('label[for="req-exp-link"]')), 'Existing issue');
+  assert.equal(text(d.querySelector('.req-export-remember .switch-label')), 'Remember this for octo/shop issues');
+  assert.equal(text(d.querySelector('.req-dlg-lead')), 'This is the issue Worca will create in octo/shop. Pick labels, assignees and milestone below.');
+  assert.ok(!/ticket/i.test(text(d.querySelector('.req-dlg-lead'))));
+  q('export-cancel').click();
+  await openExport(feature(), { [`POST ${PREVIEW_URL}`]: () => preview(), [`POST ${FIELDS_URL}`]: () => readOf() });
+  assert.equal(q('export-link').placeholder, 'Paste a ticket link');
+  assert.equal(text(dlg().querySelector('label[for="req-exp-link"]')), 'Existing ticket');
+  assert.equal(text(dlg().querySelector('.req-export-remember .switch-label')), 'Remember this for SHOP — Shop web tickets');
+});
+
+test('T10.21 (s1): a send that left values unapplied, or a comment that failed, says so on the page', async () => {
+  const notApplied = [{ id: 'gh-labels', name: 'Labels' }, { id: 'gh-milestone', name: 'Milestone' }];
+  let m = await openGh({ [`POST ${EXPORT_URL}`]: () => ({ ...exportAnswer('created', 'Octo/Shop#13'), notApplied }) });
+  q('export-go').click();
+  await settle();
+  assert.equal(text(m.host.querySelector('[data-ui="export-notice"]')), 'GitHub did not apply: Labels, Milestone. The token may lack push access.');
+  assert.ok(text(m.host.querySelector('.req-export-done')).startsWith('Created Octo/Shop#13'));
+  m = await openGhUpdate({ [`POST ${EXPORT_URL}`]: () => ({ ...exportAnswer('updated', 'octo/shop#13'), commentFailed: { message: 'The comment is too long.' } }) });
+  q('export-go').click();
+  await settle();
+  assert.equal(text(m.host.querySelector('[data-ui="export-notice"]')), 'The issue was updated, but the comment was not posted: The comment is too long.');
+});
+
+test('GitHub setup: a repository and an optional issue type; no Priority, no Labels; Save once a repository is chosen', async () => {
+  const { calls } = await openSetupFrom(GH_SETUP_ROUTES(), { export: XV({ tracker: { name: 'GitHub' }, hasSetup: false }) });
+  await settle();
+  const d = dlg();
+  assert.equal(text(d.querySelector('label[for="req-setup-proj"]')), 'GitHub repository');
+  assert.deepEqual(optionTexts(q('setup-type')), ['None', 'Bug', 'Task']);
+  assert.equal(q('setup-type').value, '', 'no Story default');
+  assert.deepEqual([q('setup-prio').closest('.req-export-fld').hidden, d.querySelector('.req-export-labin').closest('.req-export-fld').hidden], [true, true]);
+  assert.equal(calls.filter((c) => c.url === `${SETUP_URL}/options` && c.body.issueType).length, 0, 'no priorities to ask for');
+  assert.equal(q('setup-save').disabled, false);
+  pick(q('setup-project'), 'octo/web');
+  await settle();
+  assert.equal(q('setup-type').closest('.req-export-fld').hidden, true, 'octo/web has no issue types');
+  assert.equal(q('setup-save').disabled, false);
+  q('setup-save').click();
+  await settle();
+  const put = calls.find((c) => c.method === 'PUT');
+  assert.deepEqual([put.body.project, put.body.issueType, put.body.priority, put.body.labels], ['octo/web', '', null, []]);
+});

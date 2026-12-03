@@ -49,11 +49,11 @@ export function exportTime(iso) {
 }
 
 /** The neutral ticket (D4, §4). Its description carries every section; the fields they are mapped to are composed apart (`composeFields`). */
-export function buildTicket(f, { project, issueType, labels = [], priority = null, reason = null, exportedOn, mentionedFiles = [], ownKey = null } = {}) {
+export function buildTicket(f, { project, issueType, labels = [], priority = null, reason = null, exportedOn, mentionedFiles = [], ownKey = null, fixedLabel = true, title = f.title } = {}) {
   return {
-    project, issueType, title: f.title,
+    project, issueType, title,
     description: renderTicketMarkdown(f, { reason, exportedOn, mentionedFiles, ownKey }),
-    labels: normalizeLabels(labels, exportLabel(f)),
+    labels: fixedLabel ? normalizeLabels(labels, exportLabel(f)) : [],
     priority: priority || null,
   };
 }
@@ -67,11 +67,13 @@ const oneLine = (text) => text.split('\n').map((l) => l.replace(/^(?:- |\d+\. )/
  * The description always gets the lead line and the footer, and the sections no field claims, in spec order under their headings.
  * Sections mapped to one text field merge in spec order under their headings; a line field gets its sections' text on one line,
  * joined with " · ". A mapping to a field that is not a target is a stale plan (CONFLICT { stale: true }).
+ * The pseudo targets `pseudo` lists work like fields: '@skip' leaves a section out; '@comment' gathers its sections, in spec order
+ * under their headings, into `commentSections` (the new comment of an update). One that `pseudo` does not list is stale too.
  */
-export function composeFields({ sections, mapping = {}, targets, lead = null, footer = null }) {
+export function composeFields({ sections, mapping = {}, targets, lead = null, footer = null, pseudo = [] }) {
   const byId = new Map(targets.map((t) => [t.id, t]));
   for (const id of Object.values(mapping)) {
-    if (id !== 'description' && !byId.has(id)) throw new RequirementsError('CONFLICT', 'A field the ticket was mapped to is no longer there.', { stale: true });
+    if (id !== 'description' && !byId.has(id) && !pseudo.includes(id)) throw new RequirementsError('CONFLICT', 'A field the ticket was mapped to is no longer there.', { stale: true });
   }
   const to = (sec) => (mapping[sec.key] && mapping[sec.key] !== 'description' ? mapping[sec.key] : 'description');
   const description = byId.get('description');
@@ -83,7 +85,8 @@ export function composeFields({ sections, mapping = {}, targets, lead = null, fo
     if (!mine.length) continue;
     fields.push({ id: t.id, name: t.name, kind: t.kind, text: t.kind === 'line' ? mine.map((sec) => oneLine(sec.text)).join(' · ') : mine.map(sectionBlock).join('\n\n') });
   }
-  return { fields };
+  const commentary = sections.filter((sec) => to(sec) === '@comment');
+  return { fields, commentSections: commentary.length ? commentary.map(sectionBlock).join('\n\n') : null };
 }
 
 const confirmedOf = (spec) => ((spec && spec.assumptions) || []).filter((a) => a && a.status === 'confirmed');
@@ -161,6 +164,17 @@ export function renderExportComment(f, changes, { since, reason = null, after = 
   }
   out.push(`From Worca ${f.id}`);
   return `${out.join('\n\n')}\n`;
+}
+
+/** The one comment of an update: the sections mapped to '@comment' first, then the changes block. Without changes the From line
+ *  closes the sections; with neither there is no comment (null). */
+export function renderUpdateComment(f, { commentSections = null, changes = [], since, after = 'export', reason = null } = {}) {
+  const hasChanges = Array.isArray(changes) && changes.length > 0;
+  if (hasChanges) {
+    const block = renderExportComment(f, changes, { since, after, reason });
+    return commentSections ? `${commentSections}\n\n${block}` : block;
+  }
+  return commentSections ? `${commentSections}\n\nFrom Worca ${f.id}` : null;
 }
 
 const canonical = (v) => (Array.isArray(v) ? v.map(canonical)

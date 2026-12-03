@@ -8,6 +8,7 @@ import { classifyExtension } from '../ask/attachment-kind.mjs';
 import { LIMITS, clip } from './spec.mjs';
 import { REQ_ATTACH_LIMITS, OFFICE_EXTENSIONS, displayName } from './attachments.mjs';
 import { exportDate } from './ticket.mjs';
+import { commentsFileName, descriptionFileName } from '../../shared/ticket-files.mjs';
 
 export const IMPORT_LIMITS = Object.freeze({ comments: 50, commentChars: 4000, page: 20, fields: 30, fieldChars: 4000 });
 const FIELD_ID_MAX = 100;
@@ -93,8 +94,8 @@ function withoutSplitSecret(s) {
   return t.replace(/\s*\S+$/, '');
 }
 
-export const commentsFileName =(key) => `${key} comments.md`;
-export const descriptionFileName = (key) => `${key} description.md`;
+// The generated files' names: shared with the New feature form, which names them before the create.
+export { commentsFileName, descriptionFileName };
 
 export const AUTHOR_MAX = 80;
 // An address, with the brackets around it: "Ann <ann@acme.test>", "Ann (ann@acme.test)", "ann@acme.test".
@@ -126,20 +127,21 @@ const READS = 'Worca reads text, images and PDF.';
 export function importReason(name, cls, bytes) {
   if (!cls) return OFFICE_EXTENSIONS.includes(extOf(name)) ? `Not offered: ${READS} Save it as PDF to attach it here.` : `Not offered: ${READS}`;
   if (Number(bytes) > REQ_ATTACH_LIMITS.fileBytes) return 'Not offered: it is over 25 MB.';
-  if (!(Number(bytes) > 0)) return 'Not offered: it is empty.';
+  if (bytes !== null && !(Number(bytes) > 0)) return 'Not offered: it is empty.';   // null: a size the tracker does not give; the download checks it
   return null;
 }
 
-/** D14: why a file the person cannot read in Jira is not offered, by the connector's reason code. */
+/** D14: why a file the person cannot read in the tracker is not offered, by the connector's reason code. */
 const UNREADABLE = Object.freeze({
-  forbidden: 'Not offered: you are not allowed to read it in Jira.',
-  gone: 'Not offered: it is no longer on the ticket.',
-  tooLarge: 'Not offered: it is over 25 MB.',
+  forbidden: (tracker) => `Not offered: you are not allowed to read it in ${tracker}.`,
+  gone: () => 'Not offered: it is no longer on the ticket.',
+  tooLarge: () => 'Not offered: it is over 25 MB.',
 });
 /** The `unreadable` mark of an attachmentAccess entry ({ ok:false, reason }); null for a readable or an unknown answer. */
-export function unreadableOf(entry) {
+export function unreadableOf(entry, tracker = 'the tracker') {
   if (!entry || entry.ok !== false || typeof entry.reason !== 'string') return null;
-  return { code: entry.reason, reason: UNREADABLE[entry.reason] || 'Not offered: Jira does not let you read it.' };
+  const say = UNREADABLE[entry.reason];
+  return { code: entry.reason, reason: say ? say(tracker) : `Not offered: ${tracker} does not let you read it.` };
 }
 
 const named = (v) => (v && (v.id != null || v.name) ? { id: v.id == null ? null : String(v.id), name: oneLine(v.name) } : null);
@@ -193,8 +195,8 @@ export function processTicket(raw, { tracker, access = null }) {
     const name = displayName(a.name);
     const cls = classifyExtension(extOf(name));
     const bytes = Math.max(0, Number(a.bytes) || 0);
-    return { id: String(a.id), name, kind: cls ? cls.kind : null, mime: cls ? cls.mime : '', bytes, refused: importReason(name, cls, bytes),
-      unreadable: access ? unreadableOf(access[String(a.id)]) : null };
+    return { id: String(a.id), name, kind: cls ? cls.kind : null, mime: cls ? cls.mime : '', bytes, refused: importReason(name, cls, a.bytes === null ? null : bytes),
+      unreadable: access ? unreadableOf(access[String(a.id)], tracker) : null };
   });
   // the fields: redacted whole, then cut (a secret that straddles the cut is still seen), and the limits are the host's own: the ones
   // past the 30th are counted in fieldsMore, and an id or a name is clipped

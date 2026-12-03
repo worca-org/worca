@@ -13,7 +13,8 @@ import { setBinding } from '../src/core/source-bindings.mjs';
 import { PluginOpError } from '../src/core/plugin-shim.mjs';
 import { createFeature } from '../src/core/requirements/store.mjs';
 import { EXPORT_TIMEOUT_MS, exportTrackers, exportFieldsView, linkExport, _resetExportCaches } from '../src/core/requirements/export.mjs';
-import { PROBE_TIMEOUT_MS, PROBE_RETRY_MS, trackersWith, warmTrackerProbe, defaultConnection, reachReason, reachSentence } from '../src/core/requirements/trackers.mjs';
+import { PROBE_TIMEOUT_MS, PROBE_RETRY_MS, trackersWith, warmTrackerProbe, defaultConnection, reachReason, reachSentence,
+  formatOf, DEFAULT_IMPORT_FORMAT, rulesOf, rulesFor } from '../src/core/requirements/trackers.mjs';
 
 useTempHome(after, 'worca-req-export-trackers-');
 const JIRA_DIR = fileURLToPath(new URL('../plugins/jira-source', import.meta.url));
@@ -52,7 +53,7 @@ test('a source is a tracker when capabilities say export; probed with its first 
   _resetExportCaches();
   const callSource = fakeCall({ 'jira-source': { writeBack: false, export: true }, 'mock-source': { writeBack: true } });
   const t = await exportTrackers({ callSource });
-  assert.deepEqual(t, [{ plugin: 'jira-source', sourceId: 'jira', name: 'Jira', multiProfile: true,
+  assert.deepEqual(t.map(({ rules, importFormat, ...row }) => row), [{ plugin: 'jira-source', sourceId: 'jira', name: 'Jira', multiProfile: true,
     profiles: [{ id: 'acme', label: 'acme.atlassian.net (Cloud)' }, { id: 'beta', label: 'jira.beta.test (Data Center)' }] }]);
   assert.deepEqual(callSource.calls.map((c) => [c.plugin, c.op, c.profile, c.timeoutMs]),
     [['jira-source', 'capabilities', 'acme', PROBE_TIMEOUT_MS], ['mock-source', 'capabilities', undefined, PROBE_TIMEOUT_MS]]);
@@ -195,6 +196,95 @@ test('A6.1: import follows what is installed too: a link that adds import is ask
   assert.deepEqual((await exportTrackers({ callSource })).map((x) => x.plugin), ['jira-source'], 'export reads the same answer');
   assert.equal(asked(), 2, 'one probe per install answers export and import');
   writePluginsLock(lock);
+});
+
+// ---- the import key format a source declares in capabilities() (GitHub import D1) ----
+const GITHUB_FORMAT = { keyPattern: '^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}#[1-9]\\d{0,9}$', keyExample: 'octo/shop#12', upperCase: false, oneProject: true };
+
+test('formatOf: no importFormat is the Jira default (SHOP-124 ok, shop-124 ok, octo/shop#1 refused)', () => {
+  for (const raw of [undefined, null, {}, 'x']) {
+    const f = formatOf(raw);
+    assert.deepEqual({ ...f }, { keyPattern: DEFAULT_IMPORT_FORMAT.keyPattern, keyFlags: 'i', keyExample: 'SHOP-124', upperCase: true, oneProject: false });
+    assert.deepEqual(['SHOP-124', 'shop-124', 'octo/shop#1'].map((k) => f.re.test(k)), [true, true, false]);
+    assert.ok(Object.isFrozen(f));
+  }
+  const gh = formatOf(GITHUB_FORMAT);
+  assert.deepEqual({ ...gh }, { ...GITHUB_FORMAT, keyFlags: '' });
+  assert.deepEqual(['octo/Shop#12', 'SHOP-124', 'octo/shop#0'].map((k) => gh.re.test(k)), [true, false, false]);
+});
+
+test('formatOf: a bad, overlong or non-string pattern falls back to the default; never throws', () => {
+  for (const keyPattern of ['([', 'a'.repeat(301), 42, null, '']) {
+    const f = formatOf({ ...GITHUB_FORMAT, keyPattern });
+    assert.deepEqual([f.keyPattern, f.keyFlags, f.keyExample, f.upperCase], [DEFAULT_IMPORT_FORMAT.keyPattern, 'i', 'SHOP-124', true], String(keyPattern).slice(0, 10));
+    assert.equal(f.oneProject, true, 'oneProject is kept: it is not about the key');
+  }
+  assert.equal(formatOf({ ...GITHUB_FORMAT, keyExample: 'x'.repeat(41) }).keyExample, 'SHOP-124', 'an overlong example');
+  assert.equal(formatOf({ ...GITHUB_FORMAT, keyExample: 'a\nb' }).keyExample, 'SHOP-124', 'an example on two lines');
+  assert.deepEqual([formatOf({ ...GITHUB_FORMAT, upperCase: 'yes', oneProject: 1 }).upperCase, formatOf({ oneProject: 1 }).oneProject], [false, false], 'only true counts');
+});
+
+test("trackersWith('import') carries the source's importFormat; a probe answer is kept", async () => {
+  _resetExportCaches();
+  const callSource = fakeCall({ 'jira-source': { export: true, import: true }, 'mock-source': { import: true, importFormat: GITHUB_FORMAT } });
+  const t = await trackersWith('import', { callSource });
+  assert.deepEqual(t.map((x) => [x.plugin, x.importFormat.keyExample, x.importFormat.oneProject]), [['jira-source', 'SHOP-124', false], ['mock-source', 'octo/shop#12', true]]);
+  assert.ok(t[1].importFormat.re.test('octo/shop#12'));
+  assert.equal(JSON.stringify(t[1].importFormat).includes('"re"'), false, 'the compiled RegExp is not serialised');
+  await trackersWith('import', { callSource });
+  assert.equal(callSource.calls.length, 2, 'the format is kept with the probe answer');
+  assert.equal((await trackersWith('import', { callSource }))[1].importFormat.keyExample, 'octo/shop#12');
+});
+
+// ---- the tracker-neutral rules a source declares in capabilities() (GitHub issues D3, D4) ----
+const JIRA_RULES = { repoScoped: false, projectWord: 'project', ticketWord: 'ticket', shortName: null, sectionTargets: [], worcaLabel: true,
+  priority: true, issueTypeOptional: false, editableTitle: false, maxText: null };
+const GITHUB_RAW = { repoScoped: true, projectWord: 'repository', ticketWord: 'issue', shortName: 'GitHub',
+  exportRules: { sectionTargets: ['comment', 'skip'], worcaLabel: false, priority: false, issueTypeOptional: true, editableTitle: true, maxText: 65536 } };
+const GITHUB_RULES = { repoScoped: true, projectWord: 'repository', ticketWord: 'issue', shortName: 'GitHub', sectionTargets: ['comment', 'skip'],
+  worcaLabel: false, priority: false, issueTypeOptional: true, editableTitle: true, maxText: 65536 };
+
+test('T1.1 rulesOf: no declaration is today\'s Jira behaviour, frozen', () => {
+  for (const raw of [undefined, null, {}, 'x', 7, { exportRules: 'x' }]) {
+    const r = rulesOf(raw);
+    assert.deepEqual(r, JIRA_RULES);
+    assert.ok(Object.isFrozen(r));
+  }
+  assert.notEqual(rulesOf(undefined).sectionTargets, rulesOf(undefined).sectionTargets, 'no shared array to mutate');
+});
+
+test('T1.2 rulesOf: GitHub\'s capability normalises; junk falls back to the defaults', () => {
+  assert.deepEqual(rulesOf(GITHUB_RAW), GITHUB_RULES);
+  const junk = rulesOf({ repoScoped: 'yes', projectWord: '', ticketWord: 'x'.repeat(41), shortName: 7,
+    exportRules: { sectionTargets: ['nope', 'skip', 3, 'skip'], worcaLabel: 'no', priority: 0, issueTypeOptional: 1, editableTitle: 'true', maxText: 999 } });
+  assert.deepEqual(junk, { ...JIRA_RULES, sectionTargets: ['skip'] });
+  for (const maxText of [10_000_001, 1500.5, '65536', NaN, Infinity, null]) assert.equal(rulesOf({ exportRules: { maxText } }).maxText, null, String(maxText));
+  assert.deepEqual([1_000, 10_000_000].map((maxText) => rulesOf({ exportRules: { maxText } }).maxText), [1_000, 10_000_000]);
+  assert.deepEqual(rulesOf({ exportRules: { sectionTargets: 'comment' } }).sectionTargets, []);
+  assert.deepEqual([rulesOf({ exportRules: { worcaLabel: false, priority: false } }).worcaLabel, rulesOf({ exportRules: { worcaLabel: true } }).worcaLabel], [false, true]);
+  assert.equal(rulesOf({ projectWord: 'x'.repeat(40) }).projectWord.length, 40);
+});
+
+test('T1.3 trackersWith carries rules (and importFormat) for export and import; rulesFor reads the cached probe and never throws', async () => {
+  createProfile('jira-source', 'acme', 'acme.atlassian.net (Cloud)');
+  _resetExportCaches();
+  const callSource = fakeCall({ 'jira-source': { export: true, import: true }, 'mock-source': { writeBack: true, export: true, import: true, ...GITHUB_RAW } });
+  const exp = await trackersWith('export', { callSource });
+  assert.deepEqual(exp.map((x) => [x.plugin, { ...x.rules }]), [['jira-source', JIRA_RULES], ['mock-source', GITHUB_RULES]]);
+  assert.deepEqual(exp.map((x) => x.importFormat.keyExample), ['SHOP-124', 'SHOP-124']);
+  const imp = await trackersWith('import', { callSource });
+  assert.deepEqual(imp.map((x) => x.rules.repoScoped), [false, true]);
+  assert.equal(callSource.calls.length, 2, 'the rules ride on the one cached probe');
+  assert.deepEqual(await rulesFor({ plugin: 'mock-source', sourceId: 'mock', profile: null }, { callSource }), GITHUB_RULES);
+  assert.deepEqual(await rulesFor({ plugin: 'jira-source', sourceId: 'jira', profile: 'acme' }, { callSource }), JIRA_RULES);
+  assert.equal(callSource.calls.length, 2, 'rulesFor asked nothing more');
+  for (const conn of [{ plugin: 'gone-plugin', sourceId: 'x', profile: null }, null, undefined, {}]) assert.deepEqual(await rulesFor(conn, { callSource }), JIRA_RULES);
+});
+
+test('T1.3b rulesFor: an unreachable connector answers the defaults, not an error', async () => {
+  _resetExportCaches();
+  const callSource = fakeCall({ 'jira-source': new PluginOpError('network', 'down'), 'mock-source': new PluginOpError('network', 'down') });
+  assert.deepEqual(await rulesFor({ plugin: 'jira-source', sourceId: 'jira', profile: 'acme' }, { callSource }), JIRA_RULES);
 });
 
 // ---- the server warms the probe at start (registerRequirementsRoutes' server, on 'listening', flag requirements) ----

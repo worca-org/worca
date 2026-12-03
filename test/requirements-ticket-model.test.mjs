@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   mergeFields, defaultMapping, neededFields, fieldInput, canSend, refusedInputs, connLabel,
+  pseudoOf, sectionTargetOptions, changedValues, settableDefaults, ticketKeyHint,
 } from '../ui/public/requirements-ticket-model.mjs';
 
 const FIELDS = [
@@ -131,4 +132,83 @@ test('refusedInputs: a field a section is mapped to, a refusal with no id and a 
   ], null, { mapped: { goal: 'customfield_7' }, priority: true });
   assert.deepEqual(out.map((x) => [x.id, x.input]), [['customfield_7', null], [null, null], ['priority', null], ['customfield_8', { type: 'text' }]]);
   assert.match(out[0].message, /Too long.*Map its sections to another field/);
+});
+
+const TARGETS = [{ id: 'description', name: 'Description' }, { id: 'customfield_9', name: 'Goal text', kind: 'text' }];
+
+test('pseudoOf: comment and skip map to their pseudo ids', () => {
+  assert.deepEqual(pseudoOf(['comment', 'skip']), ['@comment', '@skip']);
+  assert.deepEqual(pseudoOf(['skip']), ['@skip']);
+  assert.deepEqual(pseudoOf(undefined), []);
+});
+
+test('T10.1 sectionTargetOptions: Jira offers no pseudo options; GitHub update adds New comment, create does not', () => {
+  assert.deepEqual(sectionTargetOptions(TARGETS, []), [
+    { value: 'description', label: 'Description' }, { value: 'customfield_9', label: 'Goal text' },
+  ]);
+  const update = sectionTargetOptions([{ id: 'description', name: 'Description' }], ['comment', 'skip']);
+  assert.deepEqual(update.map((o) => o.value), ['description', '@comment', '@skip']);
+  assert.deepEqual(update.map((o) => o.label), ['Description', 'New comment', 'Not sent']);
+  const create = sectionTargetOptions([{ id: 'description', name: 'Description' }], ['skip']);
+  assert.deepEqual(create.map((o) => o.value), ['description', '@skip']);
+});
+
+test('sectionTargetOptions: Description comes first even when the targets omit it, and is not repeated', () => {
+  assert.deepEqual(sectionTargetOptions([{ id: 'customfield_9', name: 'Goal text' }], []).map((o) => o.value), ['description', 'customfield_9']);
+  assert.equal(sectionTargetOptions(TARGETS, []).filter((o) => o.value === 'description').length, 1);
+});
+
+const SETTABLE = [
+  { id: 'gh-labels', name: 'Labels', kind: 'list', multi: true, allowed: [], current: ['bug', 'ui'] },
+  { id: 'gh-milestone', name: 'Milestone', kind: 'list', allowed: [], current: '3' },
+  { id: 'gh-type', name: 'Type', kind: 'list', allowed: [] },
+];
+
+test('T10.2 changedValues: a multi value in another order is unchanged; unchanged values are dropped', () => {
+  assert.deepEqual(changedValues(SETTABLE, { 'gh-labels': ['ui', 'bug'], 'gh-milestone': '3', 'gh-type': '' }), {});
+  assert.deepEqual(changedValues(SETTABLE, { 'gh-labels': ['ui'], 'gh-milestone': '4' }), { 'gh-labels': ['ui'], 'gh-milestone': '4' });
+});
+
+test('T10.4 changedValues: an emptied field with a current value clears; one with none is left out', () => {
+  assert.deepEqual(changedValues(SETTABLE, { 'gh-milestone': '', 'gh-labels': [], 'gh-type': '' }), { 'gh-milestone': null, 'gh-labels': [] });
+  assert.deepEqual(changedValues(SETTABLE, { 'gh-type': 'Bug' }), { 'gh-type': 'Bug' });
+  assert.deepEqual(changedValues(undefined, {}), {});
+});
+
+test('T10.5 settableDefaults: update fills only fields without current from the remembered; create fills every field', () => {
+  const remembered = { 'gh-labels': ['x'], 'gh-milestone': '9', 'gh-type': 'Bug' };
+  assert.deepEqual(settableDefaults(SETTABLE, remembered, 'existing'), { 'gh-labels': ['bug', 'ui'], 'gh-milestone': '3', 'gh-type': 'Bug' });
+  assert.deepEqual(settableDefaults(SETTABLE, remembered, 'new'), { 'gh-labels': ['x'], 'gh-milestone': '9', 'gh-type': 'Bug' });
+  assert.deepEqual(settableDefaults(SETTABLE, undefined, 'new'), { 'gh-labels': [], 'gh-milestone': '', 'gh-type': '' });
+});
+
+const GH = { keyPattern: '^[^\\s/#]+/[^\\s/#]+#\\d+$', keyFlags: '', keyExample: 'Owner/Repo#12', upperCase: false };
+const JIRA = { keyPattern: '^[A-Z][A-Z0-9_]*-\\d+$', keyFlags: 'i', keyExample: 'SHOP-124', upperCase: true };
+
+test('T10.3 ticketKeyHint: both key formats, bare or pasted as a link', () => {
+  assert.equal(ticketKeyHint(JIRA, ' shop-124 '), 'SHOP-124');
+  assert.equal(ticketKeyHint(JIRA, 'https://acme.atlassian.net/browse/shop-124?x=1'), 'SHOP-124');
+  assert.equal(ticketKeyHint(JIRA, 'https://acme.atlassian.net/board?selectedIssue=SHOP-5'), 'SHOP-5');
+  assert.equal(ticketKeyHint(JIRA, 'login bug'), null);
+  assert.equal(ticketKeyHint(JIRA, 'Octo/Shop#12'), null);
+  assert.equal(ticketKeyHint(GH, 'Octo/Shop#12'), 'Octo/Shop#12');
+  assert.equal(ticketKeyHint(GH, 'https://github.com/Octo/Shop/issues/12'), 'Octo/Shop#12');
+  assert.equal(ticketKeyHint(GH, 'https://github.com/Octo/Shop/pull/7#issuecomment-1'), 'Octo/Shop#7');
+  assert.equal(ticketKeyHint(GH, 'SHOP-124'), null);
+  assert.equal(ticketKeyHint(GH, '#12'), null);
+  assert.equal(ticketKeyHint(GH, ''), null);
+  assert.equal(ticketKeyHint(undefined, 'SHOP-124'), 'SHOP-124');
+});
+
+test('T10.17 (M4.1) defaultMapping: a remembered pseudo id survives only when it is offered', () => {
+  assert.deepEqual(defaultMapping(['goal'], { goal: '@comment' }, [], ['@comment', '@skip']), { goal: '@comment' });
+  assert.deepEqual(defaultMapping(['goal'], { goal: '@comment' }, []), { goal: 'description' });
+  assert.deepEqual(defaultMapping(['goal'], { goal: '@comment' }, [], ['@skip']), { goal: 'description' });
+});
+
+test('T10.18 (m8) refusedInputs: a refused id that has a picker gets no input and keeps its message', () => {
+  const read = { required: [], targets: [], settable: [{ id: 'gh-labels', name: 'Labels', kind: 'list', multi: true, allowed: [] }] };
+  const out = refusedInputs([{ id: 'gh-labels', name: 'Labels', message: 'Label "x" does not exist' }, { id: 'other', name: 'O', message: 'm' }], read);
+  assert.deepEqual(out[0], { id: 'gh-labels', name: 'Labels', message: 'Label "x" does not exist', input: null });
+  assert.deepEqual(out[1].input, { type: 'text' });
 });

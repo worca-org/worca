@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import createTaskSource, { STATUSES, statusOf } from '../plugins/github-source/connector/index.mjs';
+import createTaskSource, { STATUSES, statusOf, IMPORT_FORMAT } from '../plugins/github-source/connector/index.mjs';
 import { fakeGithubIssues } from './helpers/fake-github-issues.mjs';
 
 function site(o = {}) {
@@ -15,7 +15,9 @@ function site(o = {}) {
 }
 
 test('capabilities: ticketUpdates; write-back as before', () => {
-  assert.deepEqual(site().src.capabilities(), { writeBack: true, incrementalSync: false, ticketUpdates: true });
+  assert.deepEqual(site().src.capabilities(), { writeBack: true, incrementalSync: false, ticketUpdates: true, import: true, export: true,
+    importFormat: IMPORT_FORMAT, repoScoped: true, projectWord: 'repository', ticketWord: 'issue', shortName: 'GitHub',
+    exportRules: { sectionTargets: ['comment', 'skip'], worcaLabel: false, priority: false, issueTypeOptional: true, editableTitle: true, maxText: 65536 } });
 });
 
 test('listProjects: the repos, each with its name alone (D5); listRepos unchanged; the Repository input lists projects (D9)', async () => {
@@ -103,9 +105,9 @@ test("a 4xx refusal of the move is a line with GitHub's reason and the comment i
   assert.equal(r.comment.split('\n').at(-1), r.out.note);
   assert.equal((await report({ category: 'done' }, { refusePatch: { status: 422, body: {} } })).out.note,
     'Not moved: GitHub refused the move to Closed: GitHub gave no reason.');
-  for (const [refusal, kind] of [[{ status: 401, body: { message: 'Bad credentials' } }, 'auth'], [{ status: 429, body: {} }, 'plugin'],
+  for (const [refusal, kind] of [[{ status: 401, body: { message: 'Bad credentials' } }, 'auth'], [{ status: 429, body: {} }, 'rate-limit'],
     [{ status: 403, body: { message: 'API rate limit exceeded' }, headers: { 'x-ratelimit-remaining': '0' } }, 'rate-limit'],
-    [{ status: 403, body: { message: 'You have exceeded a secondary rate limit.' } }, 'plugin'], [{ status: 502, body: {} }, 'plugin']]) {
+    [{ status: 403, body: { message: 'You have exceeded a secondary rate limit.' } }, 'rate-limit'], [{ status: 502, body: {} }, 'plugin']]) {
     const s = site({ issues: [{ repo: 'Acme/API', number: 7, state: 'open' }], refusePatch: refusal });
     await assert.rejects(s.src.reportResult('Acme/API#7', { ...RESULT, move: { category: 'done' } }), (e) => e.kind === kind, JSON.stringify(refusal));
     assert.deepEqual(s.gh.issue('Acme/API', 7).comments, [], `${refusal.status}: no comment, so the write-back fails and can be retried`);

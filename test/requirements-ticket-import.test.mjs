@@ -8,6 +8,8 @@ import {
   processTicket, pickDefaults, CAP_FILES, CAP_BYTES, authorLabel, AUTHOR_MAX,
 } from '../src/core/requirements/ticket-import.mjs';
 import { classifyExtension } from '../src/core/ask/attachment-kind.mjs';
+import { displayName } from '../src/core/requirements/attachments.mjs';
+import { ticketFileKey } from '../src/shared/ticket-files.mjs';
 
 const TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
 const MB = 1024 * 1024;
@@ -62,6 +64,18 @@ test('commentsMarkdown: one file in the ticket order, author and date, the body 
     + '**Bo Example** · 22 Oct 2026\nPartial refunds work on cards.\n\n- PayPal too\n');
   assert.equal(commentsFileName('SHOP-124'), 'SHOP-124 comments.md');
   assert.equal(descriptionFileName('SHOP-124'), 'SHOP-124 description.md');
+});
+
+test('commentsFileName/descriptionFileName: a Jira key is unchanged; owner/repo#12 has no path separator and survives displayName whole', () => {
+  assert.equal(commentsFileName('SHOP-124'), 'SHOP-124 comments.md');
+  assert.equal(descriptionFileName('SHOP-124'), 'SHOP-124 description.md');
+  assert.equal(commentsFileName('octo/shop#12'), 'octo-shop#12 comments.md');
+  assert.equal(descriptionFileName('octo/shop#12'), 'octo-shop#12 description.md');
+  assert.equal(ticketFileKey('a\\b:c*d?e"f<g>h|i\u0001j'), 'a-b-c-d-e-f-g-h-i-j');
+  for (const name of [commentsFileName('octo/shop#12'), descriptionFileName('Octo/Shop.web#7')]) {
+    assert.ok(!/[\\/]/.test(name), name);
+    assert.equal(displayName(name), name, 'displayName keeps it whole');
+  }
 });
 
 test('authorLabel (D8, code scanning on #1041): a display name on one short line; never an email address or an account id', () => {

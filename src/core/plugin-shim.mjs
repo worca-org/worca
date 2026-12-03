@@ -69,8 +69,13 @@ function mockMode() {
   return envFlag('WORCA_MOCK', 'ORCH_MOCK');
 }
 
-async function mockCall(op, args) {
-  const entry = _mockResponses && op in _mockResponses ? _mockResponses[op] : (await mockFixtures()).MOCK_DEFAULTS[op];
+async function mockCall(op, args, plugin) {
+  let entry;
+  if (_mockResponses && op in _mockResponses) entry = _mockResponses[op];
+  else {
+    const fixtures = await mockFixtures();
+    entry = (plugin === 'github-source' ? fixtures.MOCK_GITHUB[op] : undefined) ?? fixtures.MOCK_DEFAULTS[op];
+  }
   if (entry === undefined) {
     // Mirror the real child's answer for an unimplemented op — Task 13's
     // capabilities tolerant-default keys on exactly this kind.
@@ -271,7 +276,7 @@ export async function callSource({ plugin, sourceId, op, args = {}, profile, tim
     let mockSource = null;
     try { mockSource = loadSource(plugin, sourceId).source; } catch { mockSource = null; }
     if (mockSource) assertProfileInvariant({ plugin, sourceId, source: mockSource, profile, allowLegacyDefault });
-    const r = await mockCall(op, args);
+    const r = await mockCall(op, args, plugin);
     if (op === 'reportResult') writePluginState(plugin, { lastReport: JSON.stringify(args) }, prof);
     return r;
   }

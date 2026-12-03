@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { linkPlugin } from '../src/core/plugin-store.mjs';
+import { linkPlugin, uninstallPlugin } from '../src/core/plugin-store.mjs';
 import { createProfile, writeTicketUpdates } from '../src/core/plugin-config.mjs';
 import { callSource, setMockSourceResponses, PluginOpError } from '../src/core/plugin-shim.mjs';
 import { emptySpec } from '../src/core/requirements/spec.mjs';
@@ -15,6 +15,9 @@ import {
   getJiraChoice, putJiraChoice,
 } from '../src/core/requirements/store.mjs';
 import { exportTime, buildTicket } from '../src/core/requirements/ticket.mjs';
+import { rememberChoice, choiceKeyFor } from '../src/core/requirements/ticket-choices.mjs';
+import { rulesOf } from '../src/core/requirements/trackers.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { startOrientation, settled, isBusy } from '../src/core/requirements/interview.mjs';
 import { markStarting, unmarkStarting, ticketClaimedBy } from '../src/core/requirements/starting.mjs';
 import {
@@ -1190,3 +1193,501 @@ test('M1 (cycle 2): a value for a field a section is mapped to is refused 400 fi
   await assert.rejects(previewExport(f.seq, { mode: 'create', mapping, extra: { customfield_10070: 'OVERRIDE' } }, { target: TARGET }, d),
     (e) => e.code === 'BAD_REQUEST' && e.data.filled === 'customfield_10070');
 });
+
+// ---- GitHub-shaped export (plans/…-githu-v5.md §3.5): a stand-in connector answers GitHub's shapes; Jira's tests above stay as they were ----
+
+const GH_CONN = { plugin: 'github-source', sourceId: 'github', profile: null };
+const GH_SCOPE = { scopeType: 'project', scopeKey: 'gh-1' };
+const GH_FORMAT = { keyPattern: '^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}#[1-9]\\d{0,9}$', keyExample: 'octo/shop#12', upperCase: false, oneProject: true };
+const GH_CAPS = { writeBack: true, export: true, import: true, importFormat: GH_FORMAT, repoScoped: true, projectWord: 'repository', ticketWord: 'issue', shortName: 'GitHub',
+  exportRules: { sectionTargets: ['comment', 'skip'], worcaLabel: false, priority: false, issueTypeOptional: true, editableTitle: true, maxText: 65536 } };
+const GH_RULES = rulesOf(GH_CAPS);
+const GH_URL = 'https://github.com/Octo/Shop/issues';
+const DENIED = { denied: { permission: 'Issues: Read and write', message: 'forbidden' } };
+const LONG_PROJECT = `${'o'.repeat(39)}/${'r'.repeat(100)}`;
+let gh;
+let covered;
+const settable = () => [
+  { id: 'gh-labels', name: 'Labels', kind: 'list', multi: true, allowed: [{ value: 'bug', label: 'bug' }, { value: 'a', label: 'a' }] },
+  { id: 'gh-milestone', name: 'Milestone', kind: 'list', allowed: [{ value: '3', label: 'v3' }] }];
+const ghReset = () => {
+  // the GitHub scope starts clean in every test: no setup, no remembered choice, no ticket link
+  const db = getDb();
+  db.prepare("DELETE FROM req_export_links WHERE feature_seq IN (SELECT seq FROM req_features WHERE scope_key = 'gh-1')").run();
+  db.prepare("DELETE FROM req_jira_choices WHERE scope_key = 'gh-1'").run();
+  db.prepare("DELETE FROM req_export_setups WHERE scope_key = 'gh-1'").run();
+  covered = ['Octo/Shop', LONG_PROJECT];
+  gh = { calls: [], answers: {}, read: { targets: [{ id: 'description', name: 'Description', kind: 'text' }], required: [], fields: [], settable: settable(), names: {},
+    projectKey: 'Octo/Shop' } };
+};
+const ghDefaults = {
+  createTicket: () => ({ key: 'Octo/Shop#7', url: `${GH_URL}/7`, fingerprint: 'fp-create' }),
+  updateTicket: () => ({ key: 'Octo/Shop#5', url: `${GH_URL}/5`, fingerprint: 'fp-update' }),
+  commentTicket: () => ({ ok: true }),
+  ticketState: () => ({ exists: true, url: `${GH_URL}/5`, fingerprint: 'fp-1' }),
+  findTicket: () => null,
+  exportOptions: () => ({ projects: [{ value: 'Octo/Shop', label: 'Octo/Shop' }, { value: 'other/x', label: 'other/x' }] }),
+  linkKey: (o) => {
+    const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(issues|pull)\/(\d+)$/.exec(o.args.url);
+    return m ? (m[2] === 'pull' ? { notIssue: true } : { key: `${m[1]}#${m[3]}` }) : null;
+  },
+};
+const ghCall = async (o) => {
+  if (o.plugin !== GH_CONN.plugin) return d.callSource(o);
+  gh.calls.push(o);
+  if (o.op === 'capabilities') return GH_CAPS;
+  if (o.op === 'exportFields') return typeof gh.answers.exportFields === 'function' ? gh.answers.exportFields(o) : structuredClone(gh.read);
+  const a = Object.hasOwn(gh.answers, o.op) ? gh.answers[o.op] : ghDefaults[o.op];
+  const r = typeof a === 'function' ? await a(o) : a;
+  if (r instanceof Error) throw r;
+  return r;
+};
+const dg = { callSource: ghCall, coveredRepos: async () => ({ repos: covered, checkouts: 1 }) };
+const ghWrites = () => gh.calls.filter((c) => ['createTicket', 'updateTicket', 'commentTicket'].includes(c.op));
+const ghOps = (op) => gh.calls.filter((c) => c.op === op);
+/** Runs `fn` with github-source linked (a scope of its own, no Jira export setup disturbed) and removed again. */
+async function withGithub(fn) {
+  await linkPlugin('github-source', fileURLToPath(new URL('../plugins/github-source', import.meta.url)));
+  _resetExportCaches();
+  ghReset();
+  try { await fn(); } finally { await uninstallPlugin('github-source', { purge: true }); _resetExportCaches(); }
+}
+function ghFeature(title = 'Cancel order', spec = RICH_SPEC()) {
+  const f = createFeature({ ...GH_SCOPE, title, description: 'Before it ships' });
+  appendTurn(f.seq, { kind: 'round', payload: { questions: [], done: true } });
+  return updateFeature(f.seq, { status: 'done', criteriaSeq: 2, assumptionSeq: 1, spec });
+}
+/** A GitHub feature that follows Octo/Shop#5; the link's spec is `before` (the spec as last exported). */
+function ghLinked({ before = readySpec(), spec = RICH_SPEC(), key = 'Octo/Shop#5', fields = { issueType: '', issueTypeName: '' } } = {}) {
+  const f = ghFeature('Linked issue', spec);
+  saveExportLink(f.seq, { ...GH_CONN, trackerProject: 'Octo/Shop', key, url: `${GH_URL}/5`, createdAt: IMPORTED_AT, exportedAt: IMPORTED_AT, spec: before,
+    fields, fingerprint: 'fp-1', origin: 'export' });
+  return f;
+}
+const ghSetup = (over = {}) => saveSetup(GH_SCOPE, { ...GH_CONN, project: 'Octo/Shop', issueType: '', ...over }, { by: 'po' }, dg);
+const ghPreview = (seq, body) => previewExport(seq, body, { target: TARGET }, dg);
+async function ghExport(seq, body, deps = dg) {
+  const p = await previewExport(seq, body, { target: TARGET }, deps);
+  return runExport(seq, { ...body, previewHash: p.previewHash }, { by: 'po', target: TARGET }, deps);
+}
+const rejects = (promise, check, msg) => assert.rejects(promise, (e) => { assert.ok(check(e) !== false, msg || 'the refusal does not match'); return true; }, msg);
+
+test('T1.7: a GitHub key keeps its case and is read through the source\'s own format; Jira refuses it', () => withGithub(async () => {
+  const f = ghFeature();
+  const v = await exportFieldsView(f.seq, { mode: 'existing', ...GH_CONN, key: 'Octo/Shop#12' }, dg);
+  assert.equal(v.readFailed, false);
+  assert.deepEqual(ghOps('exportFields').map((c) => c.args), [{ key: 'Octo/Shop#12' }], 'not upper-cased');
+  await rejects(exportFieldsView(f.seq, { mode: 'existing', ...GH_CONN, key: 'SHOP-12' }, dg), (e) => e.code === 'BAD_REQUEST' && /such as octo\/shop#12/.test(e.message));
+  await rejects(exportFieldsView(f.seq, { mode: 'existing', ...CONN_ACME, key: 'Octo/Shop#12' }, dg), (e) => e.code === 'BAD_REQUEST' && e.message === 'key must be a ticket key such as SHOP-124');
+}));
+
+test('T1.9: a 140-character repository and key survive uncut, in the preview and the fields view', () => withGithub(async () => {
+  const f = ghFeature();
+  const p = await ghPreview(f.seq, { mode: 'create', ...{ connection: GH_CONN }, project: LONG_PROJECT, issueType: '' });
+  assert.equal(p.fields.project.value, LONG_PROJECT);
+  assert.equal(ghOps('exportFields')[0].args.project, LONG_PROJECT);
+  await exportFieldsView(f.seq, { mode: 'existing', ...GH_CONN, key: `${LONG_PROJECT}#12` }, dg);
+  assert.equal(ghOps('exportFields')[1].args.key, `${LONG_PROJECT}#12`);
+  await ghSetup({ project: LONG_PROJECT });
+  assert.equal(getExportSetup(GH_SCOPE.scopeType, GH_SCOPE.scopeKey).trackerProject, LONG_PROJECT);
+}));
+
+test('T2.13: a repository the scope does not cover is 400 notCovered on a create, a setup and a pasted link, with no connector write', () => withGithub(async () => {
+  const f = ghFeature();
+  const notCovered = (e) => e.code === 'BAD_REQUEST' && e.data.notCovered === true && e.data.repo === 'other/x';
+  await rejects(ghPreview(f.seq, { mode: 'create', connection: GH_CONN, project: 'other/x', issueType: '' }), notCovered);
+  await rejects(ghSetup({ project: 'other/x' }), notCovered);
+  await rejects(ghPreview(f.seq, { mode: 'update', link: { url: 'https://github.com/other/x/issues/1', ...GH_CONN } }), notCovered);
+  await rejects(linkExport(f.seq, { url: 'https://github.com/other/x/issues/1', connection: GH_CONN }, dg), notCovered);
+  await rejects(exportFieldsView(f.seq, { mode: 'existing', ...GH_CONN, key: 'other/x#1' }, dg), notCovered);
+  assert.deepEqual(ghWrites(), []);
+  assert.equal(getExportSetup(GH_SCOPE.scopeType, GH_SCOPE.scopeKey), null, 'nothing was saved');
+  await ghSetup();
+  assert.equal((await linkExport(f.seq, { url: `${GH_URL}/4`, connection: GH_CONN }, dg)).key, 'Octo/Shop#4', 'a covered repository is let through');
+  await rejects(linkExport(f.seq, { url: 'https://github.com/Octo/Shop/pull/4', connection: GH_CONN }, dg), (e) => e.data.notIssue === true);
+}));
+
+test('exportOptions: a repository-scoped tracker is asked only for the covered repositories and shows no other', () => withGithub(async () => {
+  const r = await exportOptions(GH_SCOPE, GH_CONN, dg);
+  assert.deepEqual(ghOps('exportOptions')[0].args, { only: ['Octo/Shop', LONG_PROJECT] });
+  assert.deepEqual(r.projects, [{ value: 'Octo/Shop', label: 'Octo/Shop' }]);
+  await rejects(exportOptions(GH_SCOPE, { ...GH_CONN, project: 'other/x' }, dg), (e) => e.data && e.data.notCovered === true);
+}));
+
+test('saveSetup: GitHub takes no issue type, no labels and no priority; Jira still needs a type', () => withGithub(async () => {
+  const s = await ghSetup({ labels: ['x'], priority: '2', priorityName: 'High' });
+  assert.deepEqual([s.issueType, s.labels, s.priority, s.priorityName], ['', [], null, null]);
+  await rejects(saveSetup({ scopeType: 'project', scopeKey: 'gh-2' }, { ...CONN_ACME, project: 'SHOP' }, {}, dg), (e) => e.code === 'BAD_REQUEST' && e.message === 'issueType is required');
+}));
+
+test('T6.1: an update sends one comment: the sections mapped to it, then what changed; the description loses its sections', () => withGithub(async () => {
+  const f = ghLinked();
+  const body = { mode: 'update', mapping: { goal: '@comment', edge_cases: '@skip' } };
+  const p = await ghPreview(f.seq, body);
+  assert.match(p.comment, /^## Goal\n\nCustomers cancel\n\nMeasure: fewer calls\n\nUpdated in Worca since the last export \(/);
+  assert.deepEqual(p.sends.map((x) => [x.id, x.name]), [['description', 'Description'], ['@comment', 'New comment']]);
+  assert.equal(p.sends[1].text, p.comment);
+  assert.equal(p.rules.maxText, 65536);
+  assert.deepEqual(p.tooLong, []);
+  const r = await runExport(f.seq, { ...body, previewHash: p.previewHash }, { by: 'po', target: TARGET }, dg);
+  assert.deepEqual(r, { action: 'updated', key: 'Octo/Shop#5', url: `${GH_URL}/5` });
+  const upd = ghOps('updateTicket');
+  assert.equal(upd.length, 1);
+  const text = upd[0].args.ticket.fields[0].text;
+  assert.ok(!text.includes('## Goal') && !text.includes('## Edge cases') && text.includes('## Actors'));
+  assert.match(text, /From Worca FEAT-\d+ · exported \d{1,2} [A-Z][a-z]{2} \d{4}\n$/);
+  const com = ghOps('commentTicket');
+  assert.equal(com.length, 1);
+  assert.equal(com[0].args.body, p.comment);
+  assert.ok(gh.calls.indexOf(upd[0]) < gh.calls.indexOf(com[0]), 'the issue first, then the comment');
+  const turns = exportTurns(f.seq);
+  assert.deepEqual([turns.length, turns[0].payload.action, turns[0].payload.comment], [1, 'updated', 'posted']);
+  assert.equal(getExportLink(f.seq).fingerprint, 'fp-update');
+}));
+
+test('T6.2: nothing mapped to the comment and an unchanged spec: no comment is sent', () => withGithub(async () => {
+  const f = ghLinked({ before: RICH_SPEC() });
+  const body = { mode: 'update', mapping: { edge_cases: '@skip' } };
+  const p = await ghPreview(f.seq, body);
+  assert.deepEqual([p.comment, p.sends.map((x) => x.id)], [null, ['description']]);
+  await runExport(f.seq, { ...body, previewHash: p.previewHash }, { by: 'po', target: TARGET }, dg);
+  assert.equal(ghOps('commentTicket').length, 0);
+  assert.equal(ghOps('updateTicket').length, 1);
+  assert.equal(exportTurns(f.seq)[0].payload.comment, undefined);
+}));
+
+test('T6.3: @comment is stale for Jira (409) and refused on a new issue (400)', () => withGithub(async () => {
+  reset();
+  const j = readyFeature('Jira comment');
+  await exportNow(j.seq);
+  await rejects(previewExport(j.seq, { mode: 'update', mapping: { goal: '@comment' } }, { target: TARGET }, d), (e) => e.code === 'CONFLICT' && e.data.stale === true);
+  const g = ghFeature();
+  await ghSetup();
+  await rejects(ghPreview(g.seq, { mode: 'create', mapping: { goal: '@comment' } }), (e) => e.code === 'BAD_REQUEST' && e.message === 'On a new issue every section goes to the description.');
+  assert.equal((await ghPreview(g.seq, { mode: 'create', mapping: { goal: '@skip' } })).ticket.fields[0].text.includes('## Goal'), false);
+}));
+
+test('T6.4: a comment that fails after the update still commits the link and one updated turn, flagged failed', () => withGithub(async () => {
+  const f = ghLinked();
+  gh.answers.commentTicket = new PluginOpError('network', 'down');
+  const r = await ghExport(f.seq, { mode: 'update', mapping: { goal: '@comment' } });
+  assert.equal(r.action, 'updated');
+  assert.equal(typeof r.commentFailed.message, 'string');
+  assert.equal(getExportLink(f.seq).fingerprint, 'fp-update');
+  const turns = exportTurns(f.seq);
+  assert.deepEqual([turns.length, turns[0].payload.action, turns[0].payload.comment], [1, 'updated', 'failed']);
+  for (const answer of [{ gone: true }, DENIED, { tooLong: true }, { refused: { field: 'data', message: 'odd' } }]) {   // M2: a refused comment is a failed one
+    gh.answers.commentTicket = answer;
+    const q = await ghExport(f.seq, { mode: 'update', mapping: { goal: '@comment' }, force: true });
+    assert.equal(typeof q.commentFailed.message, 'string', JSON.stringify(answer));
+    assert.equal(exportTurns(f.seq)[0].payload.comment, 'failed', JSON.stringify(answer));
+  }
+}));
+
+test('T6.5: a new issue needs a title (400 missing, nothing sent); an edited title reaches the connector; an update cannot change it', () => withGithub(async () => {
+  const f = ghFeature('Cancel order');
+  await ghSetup();
+  const p = await ghPreview(f.seq, { mode: 'create', title: '  ' });
+  assert.deepEqual(p.missing, ['title']);
+  await rejects(runExport(f.seq, { mode: 'create', title: '  ', previewHash: p.previewHash }, { by: 'po', target: TARGET }, dg),
+    (e) => e.code === 'BAD_REQUEST' && e.message === 'GitHub needs a value for “Title”.' && e.data.missing[0] === 'title');
+  assert.deepEqual([ghWrites().length, getExportLink(f.seq)], [0, null]);
+  assert.deepEqual([(await ghPreview(f.seq, { mode: 'create' })).fields.title, (await ghPreview(f.seq, { mode: 'create' })).ticket.title], ['Cancel order', 'Cancel order']);
+  await ghExport(f.seq, { mode: 'create', title: 'Customers cancel orders' });
+  assert.equal(ghOps('createTicket')[0].args.ticket.title, 'Customers cancel orders');
+  await rejects(ghPreview(f.seq, { mode: 'update', title: 'New' }), (e) => e.code === 'BAD_REQUEST' && e.message === 'title cannot be changed for this tracker');
+  reset();
+  const j = readyFeature('Jira title');
+  await rejects(previewExport(j.seq, { mode: 'create', title: 'x' }, { target: TARGET }, d), (e) => e.code === 'BAD_REQUEST' && e.message === 'title cannot be changed for this tracker');
+}));
+
+test('T6.6: a create with no issue type goes through for GitHub; for Jira it is "Set up the export first."', () => withGithub(async () => {
+  const f = ghFeature();
+  const r = await ghExport(f.seq, { mode: 'create', connection: GH_CONN, project: 'Octo/Shop', issueType: '' });
+  assert.equal(r.action, 'created');
+  assert.equal(ghOps('createTicket')[0].args.ticket.issueType, '');
+  reset();
+  const j = readyIn('no-setup-shop');
+  await rejects(previewExport(j.seq, { mode: 'create', connection: CONN_ACME, project: 'SHOP' }, { target: TARGET }, d), (e) => e.code === 'CONFLICT' && e.message === 'Set up the export first.');
+}));
+
+test('T6.6b: the fields view of a new GitHub issue needs no issue type and offers the settable fields and the title; Jira still needs one', () => withGithub(async () => {
+  const f = ghFeature('Cancel order');
+  const v = await exportFieldsView(f.seq, { mode: 'new', ...GH_CONN, project: 'octo/shop' }, dg);
+  assert.deepEqual(v.settable.map((x) => x.id), ['gh-labels', 'gh-milestone']);
+  assert.deepEqual([v.title, v.sectionTargets, { ...v.rules }], ['Cancel order', ['skip'], { ...GH_RULES }]);
+  assert.deepEqual(ghOps('exportFields')[0].args, { project: 'octo/shop', issueType: '' });
+  const e = await exportFieldsView(f.seq, { mode: 'existing', ...GH_CONN, key: 'Octo/Shop#5' }, dg);
+  assert.deepEqual([e.sectionTargets, 'title' in e && e.title], [['comment', 'skip'], false]);
+  await rejects(exportFieldsView(f.seq, { mode: 'new', ...CONN_ACME, project: 'SHOP' }, dg), (x) => x.code === 'BAD_REQUEST' && x.message === 'issueType is required');
+}));
+
+test('T6.6c: the setup\'s issue type is used unless the body says "no type"', () => withGithub(async () => {
+  await ghSetup({ issueType: 'Bug', issueTypeName: 'Bug' });
+  const f = ghFeature();
+  assert.equal((await ghPreview(f.seq, { mode: 'create' })).ticket.issueType, 'Bug');
+  assert.equal((await ghPreview(f.seq, { mode: 'create', issueType: '' })).ticket.issueType, '');
+  await ghExport(f.seq, { mode: 'create', issueType: '' });
+  assert.equal(ghOps('createTicket')[0].args.ticket.issueType, '');
+  const g = ghFeature('Second');
+  await ghExport(g.seq, { mode: 'create' });
+  assert.equal(ghOps('createTicket')[1].args.ticket.issueType, 'Bug');
+}));
+
+test('T6.7: GitHub has no fixed label and no priority; Jira keeps both', () => withGithub(async () => {
+  await ghSetup();
+  const f = ghFeature();
+  const p = await ghPreview(f.seq, { mode: 'create', labels: ['x'], priority: '3', priorityName: 'Medium' });
+  assert.deepEqual([p.ticket.labels, p.ticket.priority, p.fields.fixedLabel, p.fields.priority, p.fields.labels], [[], null, null, null, []]);
+  await ghExport(f.seq, { mode: 'create', labels: ['x'], priority: '3' });
+  const sent = ghOps('createTicket')[0].args.ticket;
+  assert.deepEqual([sent.labels, sent.priority], [[], null]);
+  assert.deepEqual(getExportLink(f.seq).fields.labels, []);
+  reset();
+  const j = await previewExport(readyFeature().seq, { mode: 'create', priority: '3', priorityName: 'Medium' }, { target: TARGET }, d);
+  assert.deepEqual([j.ticket.labels.at(-1).startsWith('worca-FEAT-'), j.ticket.priority, j.fields.fixedLabel.startsWith('worca-FEAT-')], [true, '3', true]);
+}));
+
+test('T6.8: values for the settable fields are checked against the fresh lists and forwarded; a stale one is 409', () => withGithub(async () => {
+  await ghSetup();
+  const f = ghFeature();
+  const extra = { 'gh-labels': ['bug'], 'gh-milestone': '3' };
+  const p = await ghPreview(f.seq, { mode: 'create', extra });
+  assert.deepEqual(p.sends.filter((x) => x.id !== 'description').map((x) => [x.id, x.name, x.text]), [['gh-labels', 'Labels', 'bug'], ['gh-milestone', 'Milestone', 'v3']]);
+  await ghExport(f.seq, { mode: 'create', extra });
+  assert.deepEqual(ghOps('createTicket')[0].args.ticket.extra, extra);
+  const g = ghFeature('Second');
+  await rejects(ghPreview(g.seq, { mode: 'create', extra: { 'gh-labels': ['nope'] } }),
+    (e) => e.code === 'CONFLICT' && e.data.stale === true && e.data.fields[0] === 'gh-labels' && e.message === 'A field of the ticket changed in GitHub. Look at the preview again.');
+  await rejects(ghPreview(g.seq, { mode: 'create', extra: { 'gh-milestone': ['3'] } }), (e) => e.data.stale === true, 'a list for a single field');
+}));
+
+test('T6.9: an emptied picker is a clear: shown as None, sent as null / []; only for a field that has a value', () => withGithub(async () => {
+  gh.read.settable[0].current = ['a'];
+  gh.read.settable[1].current = '3';
+  const f = ghLinked();
+  const body = { mode: 'update', extra: { 'gh-milestone': null, 'gh-labels': [] } };
+  const p = await ghPreview(f.seq, body);
+  assert.deepEqual(p.sends.filter((x) => x.id.startsWith('gh-')).map((x) => [x.id, x.text, x.cleared]), [['gh-milestone', 'None', true], ['gh-labels', 'None', true]]);
+  await runExport(f.seq, { ...body, previewHash: p.previewHash }, { by: 'po', target: TARGET }, dg);
+  assert.deepEqual(ghOps('updateTicket')[0].args.ticket.extra, { 'gh-milestone': null, 'gh-labels': [] });
+  await rejects(ghPreview(f.seq, { mode: 'update', extra: { 'gh-milestone': '3', 'gh-labels': [''] } }), (e) => e.data.stale === true && e.data.fields[0] === 'gh-labels', 'an empty value in a list is stale');
+  gh.read.settable[0].multi = false;
+  await rejects(ghPreview(f.seq, { mode: 'update', extra: { 'gh-labels': [] } }), (e) => e.data.stale === true, 'a [] for a single field is the wrong shape');
+  gh.read.settable[0].multi = true;
+  gh.read.settable[1].current = undefined;
+  gh.read.settable[0].current = undefined;
+  await rejects(ghPreview(f.seq, { mode: 'update', extra: { 'gh-milestone': null } }), (e) => e.code === 'BAD_REQUEST', 'a null for a field with no value is refused');
+  assert.deepEqual((await ghPreview(f.seq, { mode: 'update', extra: { 'gh-milestone': '', 'gh-labels': [] } })).sends.map((x) => x.id), ['description'],
+    'an empty value and an empty list for a field with no value are dropped');
+  await ghSetup();
+  const g = ghFeature('New one');
+  await rejects(ghPreview(g.seq, { mode: 'create', extra: { 'gh-milestone': null } }), (e) => e.code === 'BAD_REQUEST', 'no clear on a create');
+  assert.deepEqual(Object.keys((await ghPreview(g.seq, { mode: 'create', extra: { 'gh-labels': [] } })).ticket), ['project', 'issueType', 'title', 'description', 'labels', 'priority', 'fields'], 'an empty list is dropped');
+}));
+
+test('T6.10: a refusal names every field with its kind and allowed values and changes nothing; the corrected send goes through', () => withGithub(async () => {
+  await ghSetup();
+  const f = ghFeature();
+  gh.answers.createTicket = { refused: { field: 'gh-milestone', message: 'GitHub does not accept this milestone.' },
+    refusals: [{ id: 'gh-milestone', name: 'Milestone', message: 'GitHub does not accept this milestone.' }, { id: 'gh-labels', name: 'Labels', message: 'bug is not a label of Octo/Shop.' }] };
+  const body = { mode: 'create', extra: { 'gh-labels': ['bug'], 'gh-milestone': '3' } };
+  await rejects(ghExport(f.seq, body), (e) => {
+    assert.deepEqual([e.code, e.data.refused, e.data.fields.map((x) => [x.id, x.kind, x.multi === true])], ['CONFLICT', true, [['gh-milestone', 'list', false], ['gh-labels', 'list', true]]]);
+    assert.deepEqual(e.data.fields[0].allowed, [{ value: '3', label: 'v3' }]);
+  });
+  assert.deepEqual([getExportLink(f.seq), exportTurns(f.seq).length], [null, 0]);
+  delete gh.answers.createTicket;
+  assert.equal((await ghExport(f.seq, { mode: 'create', extra: { 'gh-labels': ['a'] } })).action, 'created');
+}));
+
+test('T6.11: no permission is 403 naming it; nothing is saved, in every mode, and a create forgets its marker', () => withGithub(async () => {
+  const f = ghLinked();
+  const before = getExportLink(f.seq);
+  gh.answers.updateTicket = DENIED;
+  await rejects(ghExport(f.seq, { mode: 'update' }), (e) => {
+    assert.deepEqual([e.code, e.data, e.message], ['FORBIDDEN', { denied: true, permission: 'Issues: Read and write' },
+      'GitHub refused the export: the token needs the “Issues: Read and write” permission.']);
+  });
+  assert.deepEqual([getExportLink(f.seq), exportTurns(f.seq).length], [before, 0]);
+  await ghSetup();
+  const g = ghFeature('New');
+  gh.answers.createTicket = DENIED;
+  await rejects(ghExport(g.seq, { mode: 'create' }), (e) => e.code === 'FORBIDDEN');
+  assert.deepEqual([getExportLink(g.seq), exportTurns(g.seq).length], [null, 0], 'the pending marker is gone');
+  gh.answers.createTicket = { tooLong: true };
+  await rejects(ghExport(g.seq, { mode: 'create' }), (e) => e.code === 'BAD_REQUEST' && e.data.tooLong.length === 1);
+  assert.deepEqual([getExportLink(g.seq), exportTurns(g.seq).length], [null, 0]);
+}));
+
+const bigSpec = () => ({ ...readySpec(), flow: Array.from({ length: 8 }, (_, i) => `${i}${'x'.repeat(9000)}`) });
+
+test('T6.12: a description over the limit is flagged in the preview and refused at the send before any write', () => withGithub(async () => {
+  await ghSetup();
+  const f = ghFeature('Huge', bigSpec());
+  const p = await ghPreview(f.seq, { mode: 'create' });
+  assert.deepEqual(p.tooLong.map((x) => [x.id, x.name, x.limit, x.chars > 65536]), [['description', 'Description', 65536, true]]);
+  await rejects(runExport(f.seq, { mode: 'create', previewHash: p.previewHash }, { by: 'po', target: TARGET }, dg),
+    (e) => e.code === 'BAD_REQUEST' && e.data.tooLong.length === 1 && /^The description is [\d,]+ characters; GitHub takes at most 65,536\. Send fewer sections, or send some to a new comment\.$/.test(e.message));
+  assert.deepEqual([ghWrites().length, getExportLink(f.seq)], [0, null]);
+  const small = await ghPreview(f.seq, { mode: 'create', mapping: { main_flow: '@skip' } });
+  assert.deepEqual(small.tooLong, []);
+  assert.notEqual(small.previewHash, p.previewHash, 'the hash covers tooLong');
+  const u = ghLinked({ spec: bigSpec() });
+  const q = await ghPreview(u.seq, { mode: 'update', mapping: { main_flow: '@comment' } });
+  assert.deepEqual(q.tooLong.map((x) => x.id), ['@comment'], 'the section moved to the comment is too long there');
+  await rejects(runExport(u.seq, { mode: 'update', mapping: { main_flow: '@comment' }, previewHash: q.previewHash }, { by: 'po', target: TARGET }, dg),
+    (e) => e.code === 'BAD_REQUEST' && /^The comment is [\d,]+ characters; GitHub takes at most 65,536\.$/.test(e.message));
+  assert.deepEqual([ghWrites().length, exportTurns(u.seq).length], [0, 0]);
+}));
+
+test('T6.13 and T6.13b: a failed fields read never blocks the send: the whole spec in the description, no value but a refused one, no clear', () => withGithub(async () => {
+  await ghSetup();
+  const f = ghFeature();
+  gh.answers.exportFields = () => { throw new PluginOpError('plugin', 'boom'); };
+  const body = { mode: 'create', mapping: { goal: '@skip' }, extra: { 'gh-labels': ['bug'] } };
+  const p = await ghPreview(f.seq, body);
+  assert.deepEqual([p.sends.map((x) => x.id), p.ticket.fields[0].text.includes('## Goal'), 'extra' in p.ticket], [['description'], true, false]);
+  assert.equal((await runExport(f.seq, { ...body, previewHash: p.previewHash }, { by: 'po', target: TARGET }, dg)).action, 'created');
+  assert.equal('extra' in ghOps('createTicket')[0].args.ticket, false);
+  const g = ghLinked();
+  const clear = { mode: 'update', extra: { 'gh-milestone': null } };
+  const q = await ghPreview(g.seq, clear);
+  assert.equal((await runExport(g.seq, { ...clear, previewHash: q.previewHash }, { by: 'po', target: TARGET }, dg)).action, 'updated');
+  assert.equal('extra' in ghOps('updateTicket')[0].args.ticket, false, 'no clear is sent');
+  // a field the tracker refused stays fillable while the read fails
+  const h = ghFeature('Refused');
+  gh.answers.createTicket = { refused: { field: 'gh-milestone', message: 'no' }, refusals: [{ id: 'gh-milestone', name: 'Milestone', message: 'no' }] };
+  await rejects(ghExport(h.seq, { mode: 'create' }), (e) => e.data.refused === true);
+  const r = await ghPreview(h.seq, { mode: 'create', extra: { 'gh-milestone': '3' } });
+  assert.deepEqual(r.ticket.extra, { 'gh-milestone': '3' });
+}));
+
+test('T6.21: a comment the token may not post is 403 and writes nothing', () => withGithub(async () => {
+  const f = ghLinked();
+  const before = getExportLink(f.seq);
+  gh.answers.commentTicket = DENIED;
+  await rejects(ghExport(f.seq, { mode: 'comment' }), (e) => e.code === 'FORBIDDEN' && e.data.permission === 'Issues: Read and write' && /GitHub refused the export/.test(e.message));
+  assert.deepEqual(getExportLink(f.seq), before);
+  assert.equal(exportTurns(f.seq).length, 0);
+  gh.answers.commentTicket = { gone: true };
+  await rejects(ghExport(f.seq, { mode: 'comment' }), (e) => e.data.gone === true);
+  assert.deepEqual([getExportLink(f.seq), exportTurns(f.seq).length], [before, 0]);
+}));
+
+test('T6.22: a comment over the limit is flagged and refused before any call; the connector saying so changes nothing either', () => withGithub(async () => {
+  const f = ghLinked({ spec: bigSpec() });
+  const before = getExportLink(f.seq);
+  const p = await ghPreview(f.seq, { mode: 'comment' });
+  assert.deepEqual(p.tooLong.map((x) => [x.id, x.name, x.limit]), [['@comment', 'Comment', 65536]]);
+  await rejects(runExport(f.seq, { mode: 'comment', previewHash: p.previewHash }, { by: 'po', target: TARGET }, dg), (e) => e.code === 'BAD_REQUEST' && e.data.tooLong.length === 1);
+  assert.equal(ghOps('commentTicket').length, 0);
+  const g = ghLinked();
+  const small = getExportLink(g.seq);
+  gh.answers.commentTicket = { tooLong: true };
+  await rejects(ghExport(g.seq, { mode: 'comment' }), (e) => e.code === 'BAD_REQUEST' && Array.isArray(e.data.tooLong));
+  assert.deepEqual([getExportLink(f.seq), getExportLink(g.seq), exportTurns(g.seq).length], [before, small, 0]);
+  gh.answers.commentTicket = { ok: true };
+  assert.equal((await ghExport(g.seq, { mode: 'comment' })).action, 'commented');
+}));
+
+test('a lost create is found again by its marker and footer alone: GitHub has no fixed label', () => withGithub(async () => {
+  await ghSetup();
+  const f = ghFeature();
+  gh.answers.createTicket = new PluginOpError('network', 'reset');
+  await rejects(ghExport(f.seq, { mode: 'create' }), (e) => e.code === 'TRACKER');
+  const marker = getExportLink(f.seq).pendingMarker;
+  assert.match(marker, /^rexp_/);
+  gh.answers.findTicket = () => ({ key: 'Octo/Shop#9', url: `${GH_URL}/9`, marker, labels: [], lastLine: `From Worca ${f.id} · exported 1 Jan 2026`, fingerprint: 'fp-found' });
+  gh.answers.updateTicket = () => ({ key: 'Octo/Shop#9', url: `${GH_URL}/9`, fingerprint: 'fp-after' });
+  const r = await ghExport(f.seq, { mode: 'create' }, { ...dg, now: () => new Date(Date.now() + 121_000) });
+  assert.deepEqual([r.action, r.key], ['updated', 'Octo/Shop#9']);
+  assert.equal(ghOps('createTicket').length, 1, 'no second issue');
+  assert.equal(getExportLink(f.seq).key, 'Octo/Shop#9');
+}));
+
+test('a pasted link is saved under the key GitHub writes when the cases agree, else as pasted; the repository follows the canonical key', () => withGithub(async () => {
+  await ghSetup();
+  const f = ghFeature();
+  gh.answers.linkKey = (o) => ({ key: o.args.url.endsWith('/5') ? 'octo/shop#5' : 'octo/shop#6' });
+  gh.answers.updateTicket = (o) => ({ key: o.args.key === 'octo/shop#5' ? 'Octo/Shop#5' : 'Other#6', url: `${GH_URL}/5`, fingerprint: 'fp-x' });
+  await ghExport(f.seq, { mode: 'update', link: { url: `${GH_URL}/5`, ...GH_CONN } });
+  assert.deepEqual([getExportLink(f.seq).key, getExportLink(f.seq).trackerProject], ['Octo/Shop#5', 'Octo/Shop']);
+  const g = ghFeature('Other');
+  await ghExport(g.seq, { mode: 'update', link: { url: `${GH_URL}/6`, ...GH_CONN } });
+  assert.equal(getExportLink(g.seq).key, 'octo/shop#6');
+}));
+
+const storedChoice = (kind, project, issueType = '') => getJiraChoice({ ...GH_SCOPE, ...GH_CONN, trackerProject: project, kind, issueType });
+const remember = (kind, project, choice) => rememberChoice(kind, choiceKeyFor(kind, { scope: GH_SCOPE, conn: GH_CONN, project, issueType: 'ignored' }, GH_RULES), choice);
+
+test('T6.15: a remembered value the fresh lists no longer have is dropped from the view and from the stored row', () => withGithub(async () => {
+  const f = ghFeature();
+  remember('existing', 'Octo/Shop', { map: { goal: '@comment' }, values: { 'gh-labels': ['gone', 'bug'], 'gh-milestone': '3' } });
+  const v = await exportFieldsView(f.seq, { mode: 'existing', ...GH_CONN, key: 'Octo/Shop#5' }, dg);
+  assert.deepEqual(v.remembered, { map: { goal: '@comment' }, values: { 'gh-labels': ['bug'], 'gh-milestone': '3' } });
+  assert.deepEqual(storedChoice('existing', 'octo/shop'), { map: { goal: '@comment' }, values: { 'gh-labels': ['bug'], 'gh-milestone': '3' } }, 'rewritten, the map as it was');
+}));
+
+test('T6.15b: a failed read prunes nothing and leaves the stored row alone', () => withGithub(async () => {
+  const f = ghFeature();
+  remember('existing', 'Octo/Shop', { map: {}, values: { 'gh-labels': ['gone', 'bug'] } });
+  const was = JSON.stringify(storedChoice('existing', 'octo/shop'));
+  gh.answers.exportFields = () => { throw new PluginOpError('plugin', 'boom'); };
+  const v = await exportFieldsView(f.seq, { mode: 'existing', ...GH_CONN, key: 'Octo/Shop#5' }, dg);
+  assert.deepEqual([v.readFailed, v.remembered.values], [true, {}]);
+  assert.equal(JSON.stringify(storedChoice('existing', 'octo/shop')), was);
+}));
+
+test('T6.15c: a value of a partial list (allowedCut) is kept and nothing is written back', () => withGithub(async () => {
+  const f = ghFeature();
+  gh.read.settable.push({ id: 'gh-assignees', name: 'Assignees', kind: 'list', multi: true, allowed: [{ value: 'ann', label: 'ann' }], allowedCut: true });
+  remember('existing', 'Octo/Shop', { map: {}, values: { 'gh-assignees': ['zed'] } });
+  const was = JSON.stringify(storedChoice('existing', 'octo/shop'));
+  const v = await exportFieldsView(f.seq, { mode: 'existing', ...GH_CONN, key: 'Octo/Shop#5' }, dg);
+  assert.deepEqual(v.remembered.values, { 'gh-assignees': ['zed'] });
+  assert.equal(JSON.stringify(storedChoice('existing', 'octo/shop')), was);
+}));
+
+test('T6.15d: a choice remembered through Octo/Shop is found for octo/shop, directly and through the latest-mapping fallback', () => withGithub(async () => {
+  const f = ghFeature();
+  remember('new', 'Octo/Shop', { map: { goal: '@skip' }, values: { 'gh-labels': ['bug'] } });
+  assert.ok(storedChoice('new', 'octo/shop'), 'stored under the lower-cased repository, no issue type');
+  const direct = await exportFieldsView(f.seq, { mode: 'new', ...GH_CONN, project: 'octo/shop' }, dg);
+  assert.deepEqual(direct.remembered, { map: { goal: '@skip' }, values: { 'gh-labels': ['bug'] } });
+  const other = ghFeature('Other');
+  remember('existing', 'Octo/Shop', { map: { actors: '@skip' } });
+  const through = await exportFieldsView(other.seq, { mode: 'existing', ...GH_CONN, key: 'octo/shop#1' }, dg);
+  assert.deepEqual(through.remembered.map, { actors: '@skip' });
+}));
+
+test('T6.15e: remembered values belong to their own kind: an existing choice\'s values never fill a new issue, nor the reverse', () => withGithub(async () => {
+  const f = ghFeature();
+  remember('existing', 'Octo/Shop', { map: { goal: '@skip' }, values: { 'gh-labels': ['bug'] } });
+  const made = await exportFieldsView(f.seq, { mode: 'new', ...GH_CONN, project: 'octo/shop' }, dg);
+  assert.deepEqual(made.remembered, { map: { goal: '@skip' }, values: {} }, 'the map falls back, the values do not');
+  const ex = await exportFieldsView(f.seq, { mode: 'existing', ...GH_CONN, key: 'Octo/Shop#5' }, dg);
+  assert.deepEqual(ex.remembered.values, { 'gh-labels': ['bug'] });
+  remember('new', 'Octo/Shop', { map: {}, values: { 'gh-milestone': '3' } });
+  assert.deepEqual((await exportFieldsView(f.seq, { mode: 'existing', ...GH_CONN, key: 'Octo/Shop#5' }, dg)).remembered.values, { 'gh-labels': ['bug'] });
+  assert.deepEqual((await exportFieldsView(f.seq, { mode: 'new', ...GH_CONN, project: 'octo/shop' }, dg)).remembered.values, { 'gh-milestone': '3' });
+}));
+
+test('remember: a send stores the mapping and the settable values, never a clear; a read that failed stores nothing', () => withGithub(async () => {
+  await ghSetup();
+  const f = ghFeature();
+  await ghExport(f.seq, { mode: 'create', remember: true, mapping: { goal: '@skip' }, extra: { 'gh-labels': ['bug'], 'gh-milestone': '3' } });
+  assert.deepEqual(storedChoice('new', 'octo/shop'), { map: { goal: '@skip' }, values: { 'gh-labels': ['bug'], 'gh-milestone': '3' } });
+  gh.read.settable[1].current = '3';
+  await ghExport(f.seq, { mode: 'update', remember: true, force: true, extra: { 'gh-milestone': null, 'gh-labels': ['a'] } });
+  assert.deepEqual(storedChoice('existing', 'octo/shop'), { map: {}, values: { 'gh-labels': ['a'] } });
+  const g = ghFeature('Failing');
+  gh.answers.exportFields = () => { throw new PluginOpError('plugin', 'boom'); };
+  const before = JSON.stringify(storedChoice('new', 'octo/shop'));
+  await ghExport(g.seq, { mode: 'create', remember: true, extra: { 'gh-labels': ['a'] } });
+  assert.equal(JSON.stringify(storedChoice('new', 'octo/shop')), before);
+}));
+
+// The runner force-exits a file as soon as its last test ends. With this many tests the last events were still queued on its pipe and
+// were lost (a summary that counted fewer tests than ran), so the file ends with a beat that lets them drain.
+after(() => new Promise((r) => setTimeout(r, 500)));

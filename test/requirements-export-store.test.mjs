@@ -11,6 +11,7 @@ import {
 } from '../src/core/requirements/store.mjs';
 import { TURN_KINDS } from '../src/core/requirements/spec.mjs';
 import { buildRoundPrompt } from '../src/core/requirements/round.mjs';
+import { rememberChoice, choiceKeyFor, choiceProject } from '../src/core/requirements/ticket-choices.mjs';
 
 useTempHome(after, 'worca-req-export-store-');
 const CONN = { plugin: 'jira-source', sourceId: 'jira', profile: 'acme' };
@@ -165,4 +166,21 @@ test('a setup saved before D1 still loads with its criteria_json, which a later 
   assert.deepEqual([saved.issueType, saved.criteria], ['10002', JSON.parse(legacy)], 'the save writes no criteria: the seed stays');
   const fresh = upsertExportSetup({ scopeType: 'project', scopeKey: 'legacy-2', ...SETUP, criteria: { target: 'field', field: 'x', name: 'x' } });
   assert.deepEqual(fresh.criteria, { target: 'description' }, 'a new row gets the default, whatever the caller passed');
+});
+
+test('T6.20: a choice with values round-trips; a repository-scoped key is lower-cased, and a new choice has no issue type', () => {
+  const scope = { scopeType: 'project', scopeKey: 'gh-1' };
+  const conn = { plugin: 'github-source', sourceId: 'github', profile: null };
+  const rules = { repoScoped: true };
+  const choice = { map: { goal: '@comment' }, values: { 'gh-labels': ['bug'], 'gh-milestone': '3' } };
+  rememberChoice('existing', choiceKeyFor('existing', { scope, conn, project: 'Octo/Shop' }, rules), choice);
+  rememberChoice('new', choiceKeyFor('new', { scope, conn, project: 'Octo/Shop', issueType: 'Bug' }, rules), { map: {}, values: { 'gh-labels': ['a'] } });
+  assert.deepEqual(getJiraChoice({ ...scope, ...conn, trackerProject: 'octo/shop', kind: 'existing' }), choice);
+  assert.equal(getJiraChoice({ ...scope, ...conn, trackerProject: 'Octo/Shop', kind: 'existing' }), null, 'only the lower-cased row exists');
+  assert.deepEqual(getJiraChoice({ ...scope, ...conn, trackerProject: 'octo/shop', kind: 'new', issueType: '' }), { map: {}, values: { 'gh-labels': ['a'] } });
+  assert.deepEqual(latestMappingFor(scope, conn, choiceProject(rules, 'OCTO/Shop')), { map: { goal: '@comment' } }, 'the fallback is the existing choice\'s map only');
+  const rows = getDb().prepare("SELECT tracker_project, kind, issue_type FROM req_jira_choices WHERE scope_key = 'gh-1' ORDER BY kind").all();
+  assert.deepEqual(rows.map((r) => [r.tracker_project, r.kind, r.issue_type]), [['octo/shop', 'existing', ''], ['octo/shop', 'new', '']]);
+  const jira = { repoScoped: false };
+  assert.deepEqual(choiceKeyFor('new', { scope, conn: { plugin: 'jira-source', sourceId: 'jira', profile: 'acme' }, project: 'SHOP', issueType: '10001' }, jira).trackerProject, 'SHOP', 'Jira keeps its case');
 });

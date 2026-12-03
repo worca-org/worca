@@ -6,7 +6,7 @@ import { resolveLink, LINK_TIMEOUT_MS } from '../src/core/requirements/ticket-li
 import { RequirementsError } from '../src/core/requirements/spec.mjs';
 
 const URL_ = 'https://acme.example/browse/ABC-1';
-const NOT_CONNECTED = 'That link points to a Jira that is not connected in Worca.';
+const NOT_CONNECTED = 'That link points to a tracker that is not connected in Worca.';
 
 const tracker = (plugin, profiles) => ({ plugin, sourceId: 'jira', name: 'Jira', multiProfile: true,
   profiles: profiles.map((id) => ({ id, label: `${plugin}:${id}` })) });
@@ -29,6 +29,8 @@ function stub(trackers, answers, extra = {}) {
   return { d, calls };
 }
 const scope = { scopeType: 'project', scopeKey: 'p1', url: URL_ };
+const covScope = { type: 'project', key: 'p1' };
+const ghUrl = 'https://github.com/octo/shop/issues/12';
 const unimplemented = () => Object.assign(new Error('no such op'), { kind: 'unimplemented' });
 
 test('one connection owns the link: resolved with its connection and key', async () => {
@@ -99,4 +101,83 @@ test('with a connection given and no match: notConnected', async () => {
   await assert.rejects(
     resolveLink({ ...scope, purpose: 'import', connection: { plugin: 'jira', sourceId: 'jira', profile: 'b' } }, d),
     (e) => e.code === 'BAD_REQUEST' && e.message === NOT_CONNECTED && e.data.notConnected === true);
+});
+
+for (const [purpose, sentence] of [['import', 'That is a pull request link. Only issues can be imported.'],
+  ['export', 'That is a pull request link. Only issues can be exported to.']]) {
+  test(`T1.8 a notIssue answer is its own refusal for ${purpose}, not notConnected`, async () => {
+    const { d } = stub([tracker('gh', ['a', 'b'])], { 'gh/a': { notIssue: true }, 'gh/b': {} });
+    await assert.rejects(resolveLink({ ...scope, purpose }, d), (e) => {
+      assert.ok(e instanceof RequirementsError);
+      assert.equal(e.code, 'BAD_REQUEST');
+      assert.equal(e.message, sentence);
+      assert.deepEqual(e.data, { notIssue: true });
+      return true;
+    });
+  });
+}
+
+test('a notIssue answer beside a key still resolves the key', async () => {
+  const { d } = stub([tracker('gh', ['a', 'b'])], { 'gh/a': { notIssue: true }, 'gh/b': { key: 'octo/shop#12' } });
+  const r = await resolveLink({ ...scope, purpose: 'import' }, d);
+  assert.equal(r.key, 'octo/shop#12');
+});
+
+const repoScoped = (v) => async () => ({ repoScoped: v });
+const covering = (repos) => async () => ({ repos, checkouts: 1 });
+
+test('a repo-scoped match on an uncovered repository is refused as notCovered', async () => {
+  const { d } = stub([tracker('gh', ['a'])], { 'gh/a': { key: 'octo/shop#12' } },
+    { rulesFor: repoScoped(true), coveredRepos: covering(['octo/other']) });
+  await assert.rejects(resolveLink({ ...scope, url: ghUrl, purpose: 'import', scope: covScope }, d), (e) => {
+    assert.equal(e.code, 'BAD_REQUEST');
+    assert.equal(e.data.notCovered, true);
+    assert.equal(e.data.repo, 'octo/shop');
+    assert.match(e.message, /repository/);
+    return true;
+  });
+});
+
+test('a repo-scoped match on a covered repository resolves, ignoring case', async () => {
+  const { d } = stub([tracker('gh', ['a'])], { 'gh/a': { key: 'octo/shop#12' } },
+    { rulesFor: repoScoped(true), coveredRepos: covering(['Octo/Shop']) });
+  const r = await resolveLink({ ...scope, url: ghUrl, purpose: 'import', scope: covScope }, d);
+  assert.equal(r.key, 'octo/shop#12');
+});
+
+test('a tracker that is not repo-scoped is not checked against coverage', async () => {
+  let asked = 0;
+  const { d } = stub([tracker('jira', ['a'])], { 'jira/a': { key: 'ABC-1' } },
+    { rulesFor: repoScoped(false), coveredRepos: async () => { asked++; return { repos: [], checkouts: 0 }; } });
+  const r = await resolveLink({ ...scope, purpose: 'import', scope: covScope }, d);
+  assert.equal(r.key, 'ABC-1');
+  assert.equal(asked, 0);
+});
+
+test('without a scope nothing is checked against coverage', async () => {
+  const { d } = stub([tracker('gh', ['a'])], { 'gh/a': { key: 'octo/shop#12' } },
+    { rulesFor: repoScoped(true), coveredRepos: async () => { throw new Error('must not be asked'); } });
+  const r = await resolveLink({ ...scope, url: ghUrl, purpose: 'import' }, d);
+  assert.equal(r.key, 'octo/shop#12');
+});
+
+test('an ambiguous result keeps every covered choice and refuses when none is covered', async () => {
+  const answers = { 'gh/a': { key: 'octo/shop#12' }, 'gh2/c': { key: 'octo/shop#12' } };
+  const both = stub([tracker('gh', ['a']), tracker('gh2', ['c'])], answers,
+    { rulesFor: repoScoped(true), coveredRepos: covering(['octo/shop']) });
+  const r = await resolveLink({ ...scope, url: ghUrl, purpose: 'import', scope: covScope }, both.d);
+  assert.equal(r.ambiguous, true);
+  assert.deepEqual(r.choices.map((c) => c.plugin), ['gh', 'gh2']);
+
+  const none = stub([tracker('gh', ['a']), tracker('gh2', ['c'])], answers,
+    { rulesFor: repoScoped(true), coveredRepos: covering(['octo/other']) });
+  await assert.rejects(resolveLink({ ...scope, url: ghUrl, purpose: 'import', scope: covScope }, none.d), (e) => e.data.notCovered === true);
+});
+
+test('an ambiguous result drops the uncovered choice and resolves to the one left', async () => {
+  const { d } = stub([tracker('gh', ['a']), tracker('jira', ['b'])],
+    { 'gh/a': { key: 'octo/shop#12' }, 'jira/b': { key: 'octo/shop#12' } },
+    { rulesFor: async (c) => ({ repoScoped: c.plugin === 'gh' }), coveredRepos: covering(['octo/other']) });
+  const r = await resolveLink({ ...scope, url: ghUrl, purpose: 'import', scope: covScope }, d);
+  assert.equal(r.connection.plugin, 'jira');
 });

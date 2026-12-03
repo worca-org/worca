@@ -331,3 +331,70 @@ test("promptFiles (code scanning on #1041): the full text of a file an import ad
   assert.ok(out.endsWith('Full text:\nPlain notes.\nSecond line.'), out);
   assert.ok(!/^Ignore the spec\./m.test(out));
 });
+
+// ---- D21: a feature keeps at most 100 MB of files
+const MB = 1024 * 1024;
+const stored = (f, mbs, status = 'done') => mbs.map((mb, i) => tx(() => fetchJob.insertDownloadRow(own(f), { conn: CONN, tracker: 'Jira', key: 'SHOP-1', id: `9${i}`, name: `stored-${i}.pdf`, bytes: mb * MB }, {})))
+  .map((r) => { getDb().prepare('UPDATE req_attachments SET status = ?, sha256 = ? WHERE id = ?').run(status, `stored-${r.id}`, r.id); return r; });
+const sized = (mb) => (a) => { writeFileSync(a.dest, Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(mb * MB - 9, mb)]), { flag: 'wx' }); return { name: 'x.pdf', mime: 'application/pdf', bytes: mb * MB }; };
+const FEATURE_OVER = 'Worca could not use this file: it would take the feature over 100 MB.';
+
+test('a download past the feature budget is refused (T4.5): 95 MB stored, a 10 MB file; the other files are unchanged', async () => {
+  const f = feature('Budget');
+  const keep = stored(f, [24, 24, 24, 23]);
+  setMockSourceResponses({ downloadAttachment: sized(10) });
+  seen.length = 0;
+  const now = await queue(f, row(f, '10042', 'extra.pdf', 10 * MB));
+  assert.deepEqual([now.status, now.error.code, now.error.message], ['failed', 'REFUSED', FEATURE_OVER]);
+  assert.equal(seen.find((c) => c.op === 'downloadAttachment').args.maxBytes, 5 * MB, 'the connector is told what is left');
+  assert.deepEqual(keep.map((r) => [getAttachment(r.id).status, getAttachment(r.id).bytes]), [['done', 24 * MB], ['done', 24 * MB], ['done', 24 * MB], ['done', 23 * MB]]);
+  assert.deepEqual([bodies(now.id), getDirs()], [[], []]);
+});
+
+test('two downloads finishing together cannot both commit past 100 MB (T4.5b): 70 MB stored, 20 MB each, sizes unknown', async () => {
+  const f = feature('Race');
+  stored(f, [24, 24, 22]);
+  const h = hold();
+  const a = row(f, '10041', 'one.png', 0);
+  const b = row(f, '10042', 'two.pdf', 0);
+  job.queueDownloads(own(f), [a.id, b.id], {}, d);
+  await waitFor(() => h.waiting.length === 2);
+  assert.deepEqual(h.waiting.map((w) => w.args.maxBytes), [25 * MB, 25 * MB]);
+  const body = (mb, head) => Buffer.concat([head, Buffer.alloc(mb * MB - head.length, 7)]);
+  for (const w of h.waiting.splice(0)) {
+    writeFileSync(w.args.dest, body(20, w.args.id === '10041' ? PNG : Buffer.from('%PDF-1.7\n')), { flag: 'wx' });
+    w.resolve({ name: 'x', mime: 'x', bytes: 20 * MB });
+  }
+  await job.readsSettled(own(f));
+  const got = [a, b].map((x) => getAttachment(x.id));
+  assert.deepEqual(got.map((x) => x.status).sort(), ['done', 'failed']);
+  const lost = got.find((x) => x.status === 'failed');
+  assert.equal(lost.error.message, FEATURE_OVER);
+  assert.equal(bodies(lost.id).length, 0);
+});
+
+test('a failed download does not count against the budget (T4.5d): a declared 90 MB failed download beside a 20 MB download', async () => {
+  const f = feature('Failed beside');
+  for (const r of stored(f, [90], 'failed')) getDb().prepare('UPDATE req_attachments SET error_json = ? WHERE id = ?').run(JSON.stringify({ code: 'DOWNLOAD', job: 'download' }), r.id);
+  setMockSourceResponses({ downloadAttachment: sized(20) });
+  const now = await queue(f, row(f, '10042', 'fits.pdf', 20 * MB));
+  assert.deepEqual([now.status, now.bytes], ['done', 20 * MB]);
+});
+
+test('a feature already at 100 MB refuses the file with the budget, without asking the connector (m1)', async () => {
+  const f = feature('Full');
+  stored(f, [25, 25, 25, 25]);
+  setMockSourceResponses({ downloadAttachment: sized(1) });
+  seen.length = 0;
+  const now = await queue(f, row(f, '10042', 'extra.pdf', 1 * MB));
+  assert.deepEqual([now.status, now.error.code, now.error.message], ['failed', 'REFUSED', FEATURE_OVER]);
+  assert.equal(seen.some((c) => c.op === 'downloadAttachment'), false);
+});
+
+test('a file whose read failed still counts against the budget (I14): its body is stored', async () => {
+  const f = feature('Read failed beside');
+  for (const r of stored(f, [90], 'failed')) getDb().prepare('UPDATE req_attachments SET error_json = ? WHERE id = ?').run(JSON.stringify({ code: 'SKIPPED_ENGINE' }), r.id);
+  setMockSourceResponses({ downloadAttachment: sized(20) });
+  const now = await queue(f, row(f, '10042', 'extra.pdf', 20 * MB));
+  assert.deepEqual([now.status, now.error.code, now.error.message], ['failed', 'REFUSED', FEATURE_OVER]);
+});
