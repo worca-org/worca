@@ -1,24 +1,49 @@
 ---
 name: deleted-test-covered-elsewhere
-description: When a plan deletes an old test because "the new module's tests cover it", check the guards it pinned still have a red row
-updated: 2026-11-27T06:59:15.896Z
+description: Read when a plan deletes or moves a test (a host page's view test too) because the new module's tests cover it: its guards can lose their only pin
+updated: 2026-12-03T13:07:44.208Z
 author: Denislav Prinov
 ---
 
-A plan that moves code into a new module often deletes the old module's tests "because the new tests cover them".
-The ported tests copy the happy paths, so a guard that only the deleted test pinned loses its pin.
+When code moves into a new module, a plan often deletes the old tests "because the new tests cover them". The ported
+tests copy the happy paths. A lifted component's guards can be pinned in TWO files: its own test, which gets ported,
+and the host page's view test, which gets deleted with the page. Such plan lines are usually not checked, and they are
+wrong for the race and recovery cases.
 
-What happened (designs on the design start page, 2026-11-26):
-- The plan deleted `test/ui-design-view.test.mjs` "the library: … an older answer paints nothing".
-- That test was the only pin for two guards in `designs-grid.mjs`:
-  - the load-order guard, `my !== seq`;
-  - the error-line clear on a good answer.
-- With either guard removed, all 58 grid, studio and route tests stayed green. That cost a fix cycle.
-- A port of "a failure: … a later answer clears it" did not catch it either. That test re-opened with the list still
-  failing, and the 300 ms loading line clears the error line on its own.
+Seen 2026-11-26 (designs on the design start page, review M1, a fix cycle): the Library grid became
+`ui/public/design/designs-grid.mjs`. The deleted `test/ui-design-view.test.mjs` "the library: … an older answer
+paints nothing" was, through its tail (`an older failure does not paint over the newer list`, `Try again loads the
+list again`), the only pin of two guards: the load-order guard `if (destroyed || my !== seq) return;` and the
+error-line clear on a good answer. With either guard mutated, all 58 grid, studio and route tests stayed green.
+
+Ported test names lie: the ported `a failure: … a later answer clears it` never sent a later good answer (it
+re-opened with the list still failing). Its name was already wrong at the base, where another test happened to cover
+the case.
 
 How to apply:
-- For every test the plan deletes as covered elsewhere, list the guards it reaches.
-- Mutate each guard in the new module and run the new tests.
-- An order guard needs a rig that holds one GET (`hold()` in `test/ui-design-grid.test.mjs`) so an older answer can land after a newer one.
-- An "answer clears the error" row must answer before the loading-line timer fires, because that timer clears the error by itself.
+- Before deleting a test, list each of its assertions and the guard or branch it pins (grep a host test for
+  `older answer`, `Try again`, `destroy`). Name the test that covers each one after the change, mutate that guard in
+  the new module and run only the surviving tests: it must go red. If not, move the case into the new module's tests.
+- Race guards (`my !== seq`, a `destroyed` check after an await) need a fetch fake that HOLDS one answer: the older
+  load is asked, a newer one answers, then the older one is released. `hold()` in `test/ui-design-grid.test.mjs` is
+  the pattern: the held GET answers what was set when it was asked.
+- An "answer clears the error" row must send that good answer, and before the 300 ms loading-line timer fires: that
+  timer clears the error line on its own.
+- Read a ported test's body against its name.
+- When reviewing, run every surviving mutant on the checkpoint code too (a `git archive <checkpoint>` copy). Red
+  there but green now: a pin was lost, and that is this change's defect. Green in both: the gap predates the change.
+
+**A split move leaves the old wrapper's hand-off unpinned (plan 08 slice 08-3, 2026-12-03).** Plan 08 moves functions
+out of the Shaper's folders. A split move cuts the general half of a function into a neutral module, and the old
+function keeps calling it (`shapeToolFit` → `runChangesFit`, `changesCard` → `runChangesCard`). The plan's Δ list
+rewrites the moved cases to call the NEW function directly. After that, nothing calls the OLD entry point with the
+input that is handed over. Deleting the hand-off line (`if (kind === 'changes' && !work.feature …) return
+runChangesFit(…)`) or the early return in `changesCard` stayed green on all 23 files of the slice's command. Without
+the hand-off, the old code fell through to a path that had lost its plain-run branch: a still-going run read "no
+single branch", and a merged run's follow-up card had no `run` body.
+
+What fixes it: for each wrapper, add one row that calls the OLD function with the moved input and asserts the
+neutral verdict. Then mutate the hand-off line and see the row go red.
+
+Equivalent, do not chase: a hand-off whose function also ends in the same fallback. In 08-3, `applyChanges`
+returning `applyRunChanges` for `kind === 'round'` is caught anyway by its trailing `return applyRunChanges(…)`.
