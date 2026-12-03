@@ -2,7 +2,7 @@
 name: proposal-card-press-races
 description: Read before changing or reviewing the compact run proposal card's press paths (startCard, Shape first, Decline, the sheet's Start) in ui/public/ask-panel.mjs; r
 paths: ui/public/ask-panel.mjs, ui/public/chat/run-proposal-card.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/chat/run-proposal-sheet.mjs
-updated: 2026-12-03T14:53:54.089Z
+updated: 2026-12-03T15:39:17.407Z
 author: Denislav Prinov
 ---
 
@@ -121,3 +121,15 @@ card (`chat/run-proposal-card.mjs`) keeps ONE element through every state (`stat
 swallowed (Start not even aria-disabled). Every slice row built the card already `dismissed`. Any busy flag of an
 in-place card is reset where `renderView` takes a non-proposed state; pin it with ONE element: press, push the
 answered block, push `proposed`, press again.
+
+**The four-line card (`chat/run-proposal-card.mjs`, Shaper Rebuild M1, 2026-12-03) keeps its press hold in the PANEL.**
+`createCardHolds()` lives in ask-panel.mjs (`proposalHolds`, passed as `ctx.cardHolds`); a card built without it makes
+its own (unit rigs only, so a unit row cannot see a chat switch: use `test/ui-run-proposal-lines.test.mjs`'s
+`openSwitch`/`away` rig with held POSTs). Rules the cycle-2 review settled:
+- A rebuilt card paints the live hold and becomes its `owner`; a refusal with no owner is `park`ed and shown on return.
+- An ok start ends only on the server's next copy of the card: `serverCopy` runs in `pushServerFrame` (frame text
+  names the card id) and in `loadThread` (a resync is a copy), marks the hold `ending`; `settleEnding()` after
+  `flushExtra()` calls the card's `ended()`. Needed because a card handed back to `proposed` with the same rev is
+  never rebuilt.
+- The answered-line branch of `renderView` clears `st.refusal` and `releaseId`s the hold. Each of these four guards
+  had a surviving mutant until its own row.
