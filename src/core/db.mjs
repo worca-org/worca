@@ -66,7 +66,7 @@ const OPEN_BACKOFF_MS = 15;
 /** Latest schema version. Bump + append a new migration step when the DDL grows.
  *  Exported so migration tests assert "reached the module's current version"
  *  instead of hardcoding the number — a schema bump then touches no test file. */
-export const SCHEMA_VERSION = 110;
+export const SCHEMA_VERSION = 111;
 
 /** store_meta row holding the install's default guardrail set id (JSON string). */
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
@@ -1421,6 +1421,13 @@ CREATE INDEX IF NOT EXISTS idx_shape_feature_notes_feature ON shape_feature_note
 export const ROUND_OF_EXPR = "json_extract(CASE WHEN json_valid(branch) THEN branch END, '$.roundOf.pipelineId')";
 const ROUND_OF_INDEX_DDL = `CREATE INDEX IF NOT EXISTS idx_pipelines_round_of ON pipelines (${ROUND_OF_EXPR})`;
 
+// v111 (run groups): a feature's tickets are found by these two request paths (featurePipelineIds). Guarded by
+// json_valid like ROUND_OF_EXPR: an unguarded index would make every write of a non-JSON request throw.
+export const SLICE_FEATURE_EXPR = "json_extract(CASE WHEN json_valid(request) THEN request END, '$.shape.slice.feature')";
+export const VERIFY_FEATURE_EXPR = "json_extract(CASE WHEN json_valid(request) THEN request END, '$.shape.verify.featureId')";
+const SLICE_FEATURE_INDEX_DDL = `CREATE INDEX IF NOT EXISTS idx_scheduled_runs_slice_feature ON scheduled_runs (${SLICE_FEATURE_EXPR})`;
+const VERIFY_FEATURE_INDEX_DDL = `CREATE INDEX IF NOT EXISTS idx_scheduled_runs_verify_feature ON scheduled_runs (${VERIFY_FEATURE_EXPR})`;
+
 // v72 Requirements (plans/requirements-design.md §3): product-owner feature specs (FEAT-<seq>), their append-only
 // interview thread, the shared context per project/workspace, and the spend counted toward the limit (D9).
 // Reconcile-safe: IF NOT EXISTS + INCREMENTAL_TABLES.
@@ -1754,6 +1761,8 @@ const INCREMENTAL_INDEXES = {
     table: 'scheduled_runs',
     ddl: 'CREATE INDEX IF NOT EXISTS idx_scheduled_runs_after ON scheduled_runs (after_id)',
   },
+  idx_scheduled_runs_slice_feature: { table: 'scheduled_runs', column: 'request', ddl: SLICE_FEATURE_INDEX_DDL },
+  idx_scheduled_runs_verify_feature: { table: 'scheduled_runs', column: 'request', ddl: VERIFY_FEATURE_INDEX_DDL },
   // An expression index on pipelines.branch: a minimal hand-seeded pipelines(id) has no such column to index.
   idx_pipelines_round_of: { table: 'pipelines', column: 'branch', ddl: ROUND_OF_INDEX_DDL },
   // A2: a resumed run finds its start by pipeline id (startByPipelineId); added after req_starts shipped.
@@ -3022,6 +3031,11 @@ export function migrate(db) {
     // v108 (per-step harness): config_workflow_nodes.engine — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps
     // v109 (Shaper D7): pipeline_events.meta — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps
     // v110 (several designs per chat): ask_threads.active_design_id — INCREMENTAL_COLUMNS
+    // v111 (run groups): expression indexes for a feature's tickets (featurePipelineIds)
+    if (current < 111 && hasSqliteObject(db, 'table', 'scheduled_runs')) {
+      db.exec(SLICE_FEATURE_INDEX_DDL);
+      db.exec(VERIFY_FEATURE_INDEX_DDL);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {
