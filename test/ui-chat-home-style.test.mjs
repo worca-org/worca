@@ -108,18 +108,10 @@ test('a feature card opened in Chat › Plans draws no border of its own: the Sh
   assert.match(css, /(?:^|[,}\s])\.chat-home-plan \.shape-feature\{[^}]*border:0;/);
 });
 
-test('the "More you can do" cards are still gradient pictures: one per card, light scheme, no border, nothing moves', () => {
+test('the "More you can do" cards are flat: a plain canvas fill, no picture, no gradient, nothing moves', () => {
   const b = block().replace(/\/\*[\s\S]*?\*\//g, '');
-  assert.match(b, /\.chat-home-promo\{[^}]*border:0;[^}]*background:var\(--field\) center\/cover no-repeat;[^}]*color-scheme:light;/,
-    'the field shows while a picture loads; the card pins a scheme so the ink never follows the page theme');
-  for (const id of ['workflows', 'away', 'schedules']) {
-    assert.match(b, new RegExp(`\\.chat-home-promo\\[data-promo="${id}"\\]\\{background-image:url\\(/assets/promo-${id}\\.jpg\\);`), id);
-    assert.ok(existsSync(new URL(`../ui/public/assets/promo-${id}.jpg`, import.meta.url)), `promo-${id}.jpg ships`);
-  }
-  // The red and the night pictures carry light ink; the button is the light one everywhere.
-  for (const id of ['workflows', 'schedules']) assert.match(b, new RegExp(`\\.chat-home-promo\\[data-promo="${id}"\\]\\{[^}]*color-scheme:dark;`), id);
-  assert.doesNotMatch(b, /\.chat-home-promo\[data-promo="away"\]\{[^}]*color-scheme/, 'the pale blue keeps the card\'s light scheme');
-  assert.match(b, /\.chat-home-promo-b\{[^}]*color-scheme:light;/);
-  assert.doesNotMatch(b, /\.chat-home-promo[\w-]*(?:\[[^\]]*\])?\{[^}]*(?:animation|transition)/, 'static: no animation on the cards');
-  assert.doesNotMatch(b, /\.chat-home-promo[\w-]*(?:\[[^\]]*\])?\{[^}]*-wash\)/, 'no wash on any promo rule');
+  assert.match(b, /\.chat-home-promo\{[^}]*border:0;[^}]*background:var\(--canvas-2\);/);
+  assert.doesNotMatch(b, /\.chat-home-promo[^{]*\{[^}]*(?:url\(|gradient|color-scheme|animation|transition|-wash\))/, 'no picture, gradient, pinned scheme or motion on a promo rule');
+  assert.doesNotMatch(readFileSync(new URL('../ui/public/chat/home.mjs', import.meta.url), 'utf8'), /promo-[a-z]+\.jpg/);
+  for (const id of ['workflows', 'away', 'schedules']) assert.ok(!existsSync(new URL(`../ui/public/assets/promo-${id}.jpg`, import.meta.url)), `promo-${id}.jpg is gone`);
 });
