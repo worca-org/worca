@@ -21,6 +21,7 @@ import { commandRuns } from './ask-command-group.mjs';
 import { buildTrace, scheduleTrace, playAssembly } from './auto-build.mjs';
 import { buildNodeConfigRows, buildRoleRows, pruneNodeSelection, modifiedFieldsOf, healForEngine } from './node-tunables.mjs';
 import { ENGINE_NAMES, engineLabel, isBetaEngine } from '../../src/shared/engine-switch.mjs';
+import { shaperPickHome } from '../../src/shared/shape/pick-home.mjs';
 import { PR_OPEN, PR_OPEN_LABELS, prSourceText } from '../../src/shared/pr-auto.mjs';
 import { SOURCE_BRANCH_TEXT, currentBranchLabel } from '../../src/shared/chat-source-branch.mjs';
 import { lockEngineOptions } from './engine-locks.mjs';
@@ -4682,7 +4683,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const registry = agents && Array.isArray(agents.agents) ? Object.fromEntries(agents.agents.map((a) => [a.key, a])) : {};
     if (!wf || !(Array.isArray(wf.nodes) || Array.isArray(wf.steps)) || !Object.keys(registry).length || !cfg) return null;
     const config = (cfg.config && typeof cfg.config === 'object') ? cfg.config : { steps: {}, customModels: [] };
-    const runConfig = (config.workflows && config.workflows[workflowId]) || { nodes: {}, feedbacks: {} };
+    const own = (config.workflows && config.workflows[workflowId]) || { nodes: {}, feedbacks: {} };
+    // A Shaper card's node picks live under one home (wf_shape) whichever variant it runs; wires and feedbacks stay per id.
+    const home = shaperPickHome(workflowId);
+    const runConfig = home === workflowId ? own : { ...own, nodes: ((config.workflows && config.workflows[home]) || {}).nodes || {} };
     const allModels = Array.isArray(cfg.models) ? cfg.models : [];
     // `models` + `engine`: the rows are built exactly as New pipeline builds them (app.js buildNodeConfigRows) — a pick
     // of the other engine shows as inherit (D10: it is skipped at run time) and rides the row as `enginePair`, so a

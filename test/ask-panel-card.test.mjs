@@ -2862,7 +2862,7 @@ test('#959 run proposal: shared fields (.select/.input), the branch carries its 
 
 // Per-role picks (#990 slice 2): a role-review node's declared roles get one Agents row each — a model select and
 // effort pills only — and an edited row rides the run as overlay.nodes[id].roles[key].
-const { GRAPH_SHAPE_WORKFLOW } = await import('../src/core/graph/builtin-workflows.mjs');
+const { GRAPH_SHAPE_WORKFLOW, GRAPH_SHAPE_UX_WORKFLOW } = await import('../src/core/graph/builtin-workflows.mjs');
 const { loadAgentRegistry } = await import('../src/core/agent-registry.mjs');
 const { PERSPECTIVES } = await import('../src/shared/shape/perspectives.mjs');
 const SHAPE_AGENTS = Object.entries(loadAgentRegistry(undefined, { userAgentsDir: null })).map(([key, m]) => ({ ...m, key }));
@@ -2870,8 +2870,9 @@ const SONNET = { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', efforts: ['medium
 const shapeLane = (rec) => {
   const base = shapeListed(rec);
   Object.assign(rec, { agents: SHAPE_AGENTS, extraModels: [SONNET] });
-  return (url, opts) => (url.split('?')[0] === '/api/workflows/wf_shape'
-    ? { ok: true, status: 200, json: async () => structuredClone(GRAPH_SHAPE_WORKFLOW) } : base(url, opts));
+  const graphs = { wf_shape: GRAPH_SHAPE_WORKFLOW, wf_shape_ux: GRAPH_SHAPE_UX_WORKFLOW };
+  return (url, opts) => (graphs[url.split('?')[0].replace('/api/workflows/', '')] && url.startsWith('/api/workflows/')
+    ? { ok: true, status: 200, json: async () => structuredClone(graphs[url.split('?')[0].replace('/api/workflows/', '')]) } : base(url, opts));
 };
 const roleTile = (lane, key) => lane.querySelector(`.ask-rp-role[data-node-id="n_roles"][data-role="${key}"]`);
 const pickModel = (ctx, sel, id) => { sel.value = id; sel.dispatchEvent(new ctx.window.Event('change', { bubbles: true })); };
@@ -2951,6 +2952,40 @@ test('ask-panel-card: per-role Agents rows on a role-review node', async () => {
       assert.equal(lane.querySelectorAll('.ask-rp-role').length, 0);
       await start(ctx);
       assert.equal(JSON.stringify(rec.runBodies[0].overlay || {}).includes('roles'), false);
+    }),
+  ]);
+});
+
+// One home for Shaper picks: either variant's card reads its stored picks from wf_shape and saves under the id it was given
+// (PATCH /api/config maps it to wf_shape).
+const UX_CARD = { ...SHAPED_CARD, workflowId: 'wf_shape_ux', shape: { perspectives: ['ux'] } };
+test('ask-panel-card: a Shaper card reads its stored picks from wf_shape', async () => {
+  await checkRows([
+    shapeRow('a wf_shape_ux card shows the model stored under wf_shape on its Plan row', async () => {
+      const rec = {};
+      const h = shapeLane(rec);
+      Object.assign(rec, { configWorkflows: { wf_shape: { nodes: { n_plan: { model: SONNET.id } }, feedbacks: {} } } });
+      const ctx = await openWithCard(UX_CARD, rec, { fetchHandler: h });
+      assert.equal(trigger(await laneOf(ctx), 'n_plan').value, SONNET.id);
+    }),
+    shapeRow('a wf_shape card shows it too', async () => {
+      const rec = {};
+      const h = shapeLane(rec);
+      Object.assign(rec, { configWorkflows: { wf_shape: { nodes: { n_plan: { model: SONNET.id } }, feedbacks: {} } } });
+      const ctx = await openWithCard(SHAPED_CARD, rec, { fetchHandler: h });
+      assert.equal(trigger(await laneOf(ctx), 'n_plan').value, SONNET.id);
+    }),
+    shapeRow('on a wf_shape_ux card, Save as project defaults re-sends the other roles stored under wf_shape, under the card\'s own id', async () => {
+      const rec = {};
+      const h = shapeOn(rec, { roles: { product: { model: SONNET.id, effort: 'high' } } });
+      const ctx = await openWithCard(UX_CARD, rec, { fetchHandler: h });
+      const lane = await laneOf(ctx);
+      pickModel(ctx, roleTile(lane, 'security').querySelector('.ask-rp-model'), 'claude-haiku-4-5');
+      const save = ctx.doc.querySelector('[data-ctl="saveDefaults"]');
+      save.checked = true; save.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
+      await start(ctx);
+      assert.equal(rec.configWrites[0].body.workflowId, 'wf_shape_ux');
+      assert.deepEqual(Object.keys(rec.configWrites[0].body.nodes.n_roles.roles).sort(), ['product', 'security']);
     }),
   ]);
 });
