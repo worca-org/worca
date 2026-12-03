@@ -66,9 +66,44 @@ export function shapeChoiceState(messages) {
   if (at < 0) return { state: 'none' };
   const b = blocks[at];
   if (b.state === 'proposed') return { state: 'open', cardId: b.id };
-  if (blocks.slice(at + 1).some(isRunCard)) return { state: 'none' };
+  const runs = blocks.slice(at + 1).filter(isRunCard);
+  // "Run as is" sticks for a change to the same pending run: while the last run card is still proposed (R10).
+  if (runs.length && !(b.state === 'answered' && b.card.choice === 'run_as_is' && runs[runs.length - 1].state === 'proposed')) return { state: 'none' };
   if (b.state === 'answered' && SHAPE_CHOICE_IDS.includes(b.card.choice)) return { state: 'answered', choice: b.card.choice, cardId: b.id };
   return { state: 'none' };
+}
+
+/** The typed replies that answer the open "plan it first?" card (R6): whole-phrase matches only. */
+export const SHAPE_CHOICE_REPLIES = Object.freeze({
+  use_shaper: Object.freeze(['use shaper', 'use the shaper', 'shaper', 'go with shaper', 'with shaper', 'plan it first', 'plan this first', 'plan first', 'plan it']),
+  run_as_is: Object.freeze(['run as is', 'run it as is', 'as is', 'just run it', 'run it', 'no planning', 'no plan', 'skip planning', 'straight to building', 'build it as is']),
+});
+
+const lookupReply = (t) => {
+  for (const id of SHAPE_CHOICE_IDS) if (SHAPE_CHOICE_REPLIES[id].includes(t)) return id;
+  return null;
+};
+
+/** 'use_shaper' | 'run_as_is' | null for a typed message. Never throws. */
+export function matchShapeChoiceReply(text) {
+  if (typeof text !== 'string') return null;
+  let t = text.toLowerCase().trim().replace(/\u2019/g, "'").replace(/-/g, ' ')
+    .replace(/^["'`]+|["'`]+$/g, '').replace(/[.!\s]+$/, '').replace(/\s+/g, ' ').trim();
+  if (!t || t.length > 40) return null;
+  const hit = lookupReply(t);
+  if (hit) return hit;
+  t = t.replace(/^(?:yes|ok|okay|sure),?\s+/, '').replace(/,? please$/, '');
+  return lookupReply(t);
+}
+
+/** { cardId, choice } when the shape-choice card is open and the text is exactly one of its answers; else null. */
+export function typedShapeChoiceAnswer(messages, text) {
+  try {
+    const st = shapeChoiceState(messages);
+    if (st.state !== 'open') return null;
+    const choice = matchShapeChoiceReply(text);
+    return choice ? { cardId: st.cardId, choice } : null;
+  } catch { return null; }
 }
 
 const withoutNudge = (card) => { const { nudge, ...rest } = card; return rest; };

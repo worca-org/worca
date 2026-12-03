@@ -117,3 +117,26 @@ test('shape-choice parent: a rejected proposal still gives its notice; a context
   assert.equal(cards.length, 1);
   assert.ok(cards[0].card.nudge);
 });
+
+test("cases: 'Run as is', then 'change the branch' → updated run card, no new question", async () => {
+  const run = { kind: 'card', id: 'card_r', state: 'proposed', card: { brief: 'x', projectKey: 'demo-00000001' } };
+  const blocks = await runShapeTurn({ context: browser([{ blocks: [answeredBlock('run_as_is'), run] }]), calls: [['propose_run', { brief: 'x' }, { ok: true }]] });
+  const cards = blocks.filter((b) => b.kind === 'card');
+  assert.equal(cards.length, 1);
+  assert.equal('nudge' in cards[0].card, false);
+  assert.equal(cards.some((b) => b.card.type === 'question'), false);
+});
+
+test('shape-choice parent: after the run card started, a new big task asks again', async () => {
+  const run = { kind: 'card', id: 'card_r', state: 'started', card: { brief: 'x', projectKey: 'demo-00000001' } };
+  const blocks = await runShapeTurn({ context: browser([{ blocks: [answeredBlock('run_as_is'), run] }]), calls: [['propose_run', { brief: 'x' }, { ok: true }]] });
+  assert.equal(blocks.filter((b) => b.kind === 'card').length, 0);
+});
+
+test('cases: Chat follows a Shaper feature and a new idea arrives → routed as today', async () => {
+  const blocks = await runShapeTurn({ context: () => ({ on: true, followsFeature: true, messages: [] }), calls: [['propose_run', { brief: 'x' }, { ok: true }]] });
+  const cards = blocks.filter((b) => b.kind === 'card');
+  assert.equal(cards.length, 1);
+  assert.ok(cards[0].card.nudge, 'minted with its nudge');
+  assert.equal(cards.some((b) => b.card.type === 'question'), false);
+});
