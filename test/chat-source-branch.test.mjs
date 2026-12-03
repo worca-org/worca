@@ -22,7 +22,7 @@ test('modes, default and labels', () => {
   assert.equal(DEFAULT_CHAT_SOURCE_BRANCH, 'current');
   assert.deepEqual(CHAT_SOURCE_BRANCH_LABELS, { current: 'Auto (HEAD)', require: 'Chat asks me', decide: 'Chat decides', fixed: 'Fixed branch' });
   assert.equal(CHAT_SOURCE_BRANCH_ROW, 'When the chat names no branch');
-  for (const label of Object.values(CHAT_SOURCE_BRANCH_LABELS)) assert.ok(CHAT_SOURCE_BRANCH_INFO.includes(label), label);
+  assert.ok(CHAT_SOURCE_BRANCH_INFO.length <= 140 && CHAT_SOURCE_BRANCH_INFO.split('. ').length <= 2, 'the hint is a short brief: the options speak for themselves');
 });
 
 test('normalizeChatSourceBranch keeps a mode, reads the retired ask as require and anything else as current', () => {

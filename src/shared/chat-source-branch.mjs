@@ -15,11 +15,7 @@ export const CHAT_SOURCE_BRANCH_FIXED_LABEL = 'Chat runs: fixed branch';
 /** Values an older Worca stored, read as their successor ("Ask me on the card" asked for a pick: now the chat asks). */
 export const RETIRED_CHAT_SOURCE_BRANCH = Object.freeze({ ask: 'require' });
 export const CHAT_SOURCE_BRANCH_ROW = 'When the chat names no branch';
-export const CHAT_SOURCE_BRANCH_INFO = `${CHAT_SOURCE_BRANCH_LABELS.current}: a chat run with no branch starts from the branch the project has checked out. `
-  + `${CHAT_SOURCE_BRANCH_LABELS.require}: the chat must ask you for a branch before it proposes the run. `
-  + `${CHAT_SOURCE_BRANCH_LABELS.decide}: the chat may pick a branch from the conversation, and starts from the checked-out branch when it has nothing to go on. `
-  + `${CHAT_SOURCE_BRANCH_LABELS.fixed}: the run starts from the branch you pick here. `
-  + 'A branch the chat names or you pick on the card always wins.';
+export const CHAT_SOURCE_BRANCH_INFO = 'The branch a chat run starts from when the chat names none. A branch named in the chat or picked on the card always wins.';
 
 /** A stored or posted value → one of the modes; a retired id reads as its successor; anything else reads the default. */
 export function normalizeChatSourceBranch(value) {
