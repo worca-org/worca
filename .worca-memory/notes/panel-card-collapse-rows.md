@@ -2,7 +2,7 @@
 name: panel-card-collapse-rows
 description: Writing or reviewing ask-panel rows where two card frames land in one flush, or a rule keyed on a card cache entry field (undoneAt, rev); which frames reach tai
 paths: ui/public/ask-panel.mjs, test/ask-panel-card.test.mjs, test/ui-ask-card.test.mjs
-updated: 2026-12-03T11:56:56.669Z
+updated: 2026-12-03T13:48:04.624Z
 author: Denislav Prinov
 ---
 
@@ -38,3 +38,10 @@ must carry the same field the server's merge keeps. Reading the block from `st.m
 updates before the flush, while the entry changes at the flush.
 
 **Equivalent:** an intent set after a chat switch (`loadThread` clears intents and prunes entries, `:9326`).
+
+**A run-card rule that reads the chat's run links applies only at the run's next frame** (plan 06 C9, 2026-12-03).
+`cardCtx.questionsCarded(ref)` reads `st.model.runLinks()` (the link's `origin`), but an `ask-run-status` frame only
+marks `dirty.runLinks`: the cached chat run card is not repainted, and `paintQuestion` runs again only on a run-store
+poke. A row that pushes the frame and asserts at once stays green with the frame's `origin` dropped in
+`ask-model.mjs` (mutant survived). Push the frame, then `store.poke(runId)` + `ctx.flush()`, then assert
+(`test/ui-chat-run-card-carded.test.mjs`).
