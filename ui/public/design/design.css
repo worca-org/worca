@@ -435,7 +435,7 @@ input.dsc-sound-key:focus-visible,input.dsc-sound-music:focus-visible{outline:2p
 .dz-start-composer .ask-composer{padding:0;--ask-col-inset:0px;}
 .dz-start-composer .ask-composer-box{border-radius:var(--r-lg);}
 /* As on the chat home (chat-shell.css): the composer's menus open below it, never clipped by the page above. */
-.dz-start-composer .ask-composer > .ask-pop{bottom:auto;top:calc(100% + 6px);max-height:min(420px,calc(90vh - 230px));}
+.dz-start-composer .ask-composer > .ask-pop{bottom:auto;top:calc(100% + 6px);max-height:min(420px,calc(78vh - 260px));}
 @media (max-width:760px){
 .dz-studio{flex-direction:column;}
 .dz-chat{flex:0 0 45%;width:100%;border-right:0;border-top:1px solid var(--line);order:2;}

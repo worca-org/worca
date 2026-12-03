@@ -1043,6 +1043,6 @@ Pull requests (add each number when it opens):
 
 **The Chat home now has four feature tabs, Build, Review, Design and Automate, with a card for each thing you can start, and the top bar has one Activity panel.**
 
-A card sets up the composer and nothing more: New run, Shape a plan and Schedule arm their chip, Fix an issue, Research and the review cards leave a starter prompt, and a Design card adds a removable format chip so your send starts a design. **More actions** holds Add project, Readiness check, Tidy memory and your pinned workflows. The old quick-action row, the run and chat tabs and the promos are gone from the home, and the home is centred in the page.
+A card sets up the composer and nothing more: New run, Shape a plan and Schedule arm their chip, Fix an issue, Research and the review cards leave a starter prompt, and a Design card adds a removable format chip so your send starts a design. **More actions** holds Add project, Readiness check, Tidy memory and your pinned workflows. The old quick-action row, the run and chat tabs and the promos are gone from the home, and the home sits a little above the middle of the page.
 
 **Activity** shows Needs you first, then Recent, then **See all activity**, with one badge: the amber Needs you count, else a neutral count of what is new since you last opened it. The Scheduled tab moved out; Schedules stay in the sidebar.

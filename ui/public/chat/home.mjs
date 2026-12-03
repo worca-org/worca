@@ -3,7 +3,8 @@
 // animates the move (home-flip.mjs) — followed by the feature block (home-features.mjs: tabs, cards, More actions) and
 // the run presets. It works only while it is on screen: a VISIT starts when the Chat section shows with
 // chat-page[data-view="home"] and ends when either changes. Data comes from deps (app.js); findFollowingThread is the
-// one fetch of its own. The host is centred vertically (`is-centred`).
+// one fetch of its own. The stack starts at the top of the host, under a spacer the stylesheet sizes (chat-shell.css
+// `.chat-home::before`).
 import { createHeroTitle } from './home-verbs.mjs';
 import { createFeatureBlock } from './home-features.mjs';
 import { createHeroFlip } from './home-flip.mjs';
@@ -56,7 +57,6 @@ export function createChatHome({ doc, host, heroSlot = null, deps, timers = null
   const section = host.closest('section[data-view="chat"]');
   const st = { visiting: false, visit: 0 };
 
-  host.classList.add('is-centred');
   const hero = createHeroTitle({ doc, win, clock });   // "What should worca <verb>?", the verb turning on a visit
   const title = hero.el;
   host.insertBefore(title, heroSlot && heroSlot.parentNode === host ? heroSlot : host.firstChild);
@@ -161,7 +161,6 @@ export function createChatHome({ doc, host, heroSlot = null, deps, timers = null
       features.destroy();
       title.remove();
       body.remove();
-      host.classList.remove('is-centred');
     },
   };
 }

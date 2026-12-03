@@ -1,8 +1,9 @@
 # Chat home
 
 The Chat home is the page Chat opens on: the heading ("What should worca do?", the verb slowly turning), the composer,
-and below it one block of tabs and cards. The block is centred vertically in the page. A card only arms the composer.
-Nothing is sent until you send.
+and below it one block of tabs and cards. The heading sits a little above the middle of the page (its top at about a
+fifth of the page's height), and the heading, the composer and the tabs stay where they are when you switch tabs. A
+card only arms the composer. Nothing is sent until you send.
 
 The composer is a compact bar of icons, with the engine's mark on the model button (Advanced); the [Chat](chat.md#which-engine-answers)
 page lists them. For the small things in the composer and the chats list, see [Chat basics](chat-basics.md). Chat apps (Telegram, Slack, Discord, Teams) can start a chat and a run too: see [Plugins](plugins.md).

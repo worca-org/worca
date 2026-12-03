@@ -80,7 +80,7 @@ test('the feature block mounts in [data-chat-home]: four tabs, five Build cards;
   card(doc, 'shape').click();
   assert.equal(lead.querySelector('.chat-intent-l').textContent, 'Shape a plan');
   assert.ok(!/Shaper/.test(home.textContent + lead.textContent), 'no "Shaper" on the home');
-  assert.ok(home.classList.contains('is-centred'));
+  assert.ok(!home.classList.contains('is-centred'));
 });
 
 test('a prefill card fills and focuses the real composer; a draft is kept', async () => {

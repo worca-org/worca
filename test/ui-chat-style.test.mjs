@@ -47,16 +47,28 @@ test('home vs thread: home hides the transcript and the dock (and New chat), a t
   assert.equal(ruleBody('.chat-page[data-view="thread"] .chat-home'), 'display:none;');
   assert.match(bare, /\.chat-page\[data-view="home"\] \.ask-transcript,\.chat-page\[data-view="home"\] \.chat-dock\{display:none;\}/);
   assert.equal(ruleBody('.chat-page[data-view="home"] .chat-head [data-ask-new-btn]'), 'visibility:hidden;');
-  // #731 halved the old 16vh/160px top gap and the redesign halved it again (4vh/40px); that sat the heading too tight
-  // under the top bar, so it is back to 10vh, capped at 96px.
-  assert.match(ruleBody('.chat-home'), /;padding:clamp\(32px,10vh,96px\) 16px 32px;$/);
+  // The stack starts at the top, under a spacer of 22% of the home's own height (the optical centre), 48px at least, no cap.
+  assert.equal(ruleBody('.chat-home'), 'flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;align-items:center;padding:0 16px 32px;container-type:size;scrollbar-gutter:stable both-edges;');
+  assert.equal(ruleBody('.chat-home::before'), 'content:"";flex:none;height:max(48px,22cqh);');
+});
+
+test('the side column keeps its own empty state: the home stays hidden there', () => {
+  const hide = bare.match(/\.chat-page\[data-host="dock"\] :is\(([^)]*)\)\{display:none;\}/);
+  assert.ok(hide, 'the dock hide rule');
+  assert.ok(hide[1].split(',').includes('.chat-home'), hide[1]);
+  // The base rule (ruleBody would find the `:is(…,.ask-side-empty){display:none;}` list first).
+  const empty = css.match(/\n\.ask-side-empty\{([^}]*)\}/);
+  assert.ok(empty, 'the empty state rule');
+  assert.match(empty[1], /^flex:1 1 auto;min-height:0;overflow-y:auto;/);
+  assert.match(empty[1].replace(/\s+/g, ' '), /padding:28px 18px /);
 });
 
 test('composer popovers ride the composer: upward in the dock, downward on home, never 70% of the composer\'s height', () => {
   assert.equal(ruleBody('.chat-page .ask-composer'), '--ask-box-top:calc(100% - 10px);');
   assert.equal(ruleBody('.chat-page .ask-composer > .ask-pop'), 'max-height:min(420px,calc(100vh - 240px));');
-  // The home popover opens downward: its room is the window minus the .chat-home top padding (10vh) and the chrome above.
-  assert.equal(ruleBody('.chat-page[data-view="home"] .ask-composer > .ask-pop'), 'bottom:auto;top:calc(100% + 6px);max-height:min(420px,calc(90vh - 230px));');
+  // The home popover opens downward: its room is the window minus the chrome above, the .chat-home spacer (22% of the
+  // home), the heading and the composer.
+  assert.equal(ruleBody('.chat-page[data-view="home"] .ask-composer > .ask-pop'), 'bottom:auto;top:calc(100% + 6px);max-height:min(420px,calc(78vh - 260px));');
   assert.equal(ruleBody('.chat-hero-slot .ask-composer'), 'padding:0;--ask-col-inset:0px;', 'home popovers are flush with the box, like the dock\'s');
 });
 

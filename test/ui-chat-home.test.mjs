@@ -71,9 +71,9 @@ test('the home holds the hero, the composer slot, the feature block and presets 
   assert.deepEqual([...s.host.children].map((c) => c.className), ['chat-hero-slot'], 'destroy takes back everything it added');
 });
 
-test('the host is centred while the home lives', async () => {
+test('the host is never centred: the stack starts at the top', async () => {
   const s = setup();
-  assert.ok(s.host.classList.contains('is-centred'));
+  assert.ok(!s.host.classList.contains('is-centred'));
   s.home.destroy();
   assert.ok(!s.host.classList.contains('is-centred'));
 });

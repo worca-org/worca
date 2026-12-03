@@ -1,5 +1,5 @@
 // test/ui-chat-home-style.test.mjs — the Chat home CSS: one appended section, tokens only (no hex, no coloured left
-// edges), the feature cards and tabs, the narrow container rule, vertical centring, the format chip's look.
+// edges), the feature cards and tabs, the narrow container rule, the top-aligned home, the format chip's look.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -50,8 +50,22 @@ test('the narrow container rule: 2 columns, tabs scroll sideways without wrappin
   assert.doesNotMatch(b, /@container chat-home /);
 });
 
-test('.chat-home.is-centred centres vertically and safely (never clips the top)', () => {
-  assert.match(block(), /\.chat-home\.is-centred\{justify-content:safe center;\}/);
+test('the home is top-aligned: no centring rule anywhere', () => {
+  assert.doesNotMatch(css, /is-centred/);
+  const rules = css.replace(/\/\*[\s\S]*?\*\//g, '').match(/[^{}]+\{[^{}]*\}/g) || [];
+  const home = rules.filter((r) => r.slice(0, r.indexOf('{')).split(',').some((sel) => /\.chat-home(?![-\w])/.test(sel)));
+  assert.ok(home.length > 3, 'the home rules are read');
+  for (const r of home) assert.doesNotMatch(r.slice(r.indexOf('{')), /justify-content/, r);
+});
+
+test("the Design start's popover cap follows the home's", () => {
+  const design = readFileSync(new URL('../ui/public/design/design.css', import.meta.url), 'utf8');
+  const start = design.match(/\.dz-start-composer \.ask-composer > \.ask-pop\{([^}]*)\}/);
+  const home = css.match(/\.chat-page\[data-view="home"\] \.ask-composer > \.ask-pop\{([^}]*)\}/);
+  assert.ok(start && home, 'both rules');
+  assert.match(start[1], /calc\(78vh - 260px\)/);
+  const cap = (body) => body.match(/max-height:([^;]*);/)[1];
+  assert.equal(cap(start[1]), cap(home[1]));
 });
 
 test('.chat-design-format shares the intent chip look (class beside .chat-intent, no second chip rule)', () => {
